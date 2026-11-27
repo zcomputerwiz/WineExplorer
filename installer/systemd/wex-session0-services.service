@@ -26,7 +26,8 @@ UMask=0022
 WorkingDirectory=/
 # session 0's debug channels: -all, or an administrator's WINEDEBUG in /etc/wineexplorer/session0.env (err+all,+exec
 # for example), then "systemctl restart wex-session0". wex-s0-run passes nothing inherited (env -i), so only this
-# one variable is taken from the file, as an argument below
+# one variable is taken from the file, as an argument below. logrotate checks the logs' size once a day only: a
+# heavy channel (+relay) can fill /var/log before then, so remove such settings when the diagnosis is done
 Environment=WINEDEBUG=-all
 EnvironmentFile=-/etc/wineexplorer/session0.env
 # what wineboot and services.exe write; each service writes its own file in /var/log/wineexplorer/services

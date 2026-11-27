@@ -11574,7 +11574,14 @@ Wine `claude/session0-service-logs-r2` (on batch 1258's Wine 022ecf8e; first bui
   environment sends the process's debug output (fd 2) to that file, appended, created 0600 by the process's own
   account, `O_NOFOLLOW`. Unset or relative: nothing changes.
 - `dlls/ntdll/unix/process.c` (`get_debug_log_var`, `spawn_process`): like `WINEDEBUG`, a `WINEDEBUGLOG` in the new
-  process's Windows environment is put into its Unix environment (a child otherwise inherits only the parent's).
+  process's Windows environment is put into its Unix environment (a child otherwise inherits only the parent's),
+  but only a path under `/var/log/wineexplorer/` with no `..` component: the block is the creator's and the new
+  process may run as another account (the broker, runas), which must not create or append to a file its caller
+  chose. Exact spelling only (a variant is ignored). A block that names no `WINEDEBUGLOG` gives the child none
+  (`unsetenv` in the child), not its creator's Unix one: an elevated process gets the administrator's default block
+  (B260) and must not write into the broker's log; a block that names one outside the folder still leaves the Unix
+  one, so a user's own setting keeps reaching its own processes. A session launch (B216, `build_session_envp`)
+  never takes the launcher's.
 - `programs/services/services.c` (`service_log_environment`, `service_start_process`): in session 0 each service
   process gets `WINEDEBUGLOG=/var/log/wineexplorer/services/<name>.log` (name limited to letters, digits, `-`, `_`,
   `.`; shared processes by their group name), and services.exe's `WINEDEBUG` is copied into the services' block
@@ -11587,4 +11594,8 @@ B241, so no other variable of the file reaches session 0);
 `tmpfiles.d/wex-session0.conf` makes `/var/log/wineexplorer` (0755), the log (0600) and `services/` (wexsys, 0700);
 `/etc/logrotate.d/wex-session0` rotates both weekly or at 20 MB (copytruncate). Checked in a VM of the test ISO:
 every session 0 service (lsass, winedevice, wexpolicy, wexmsiserver, wexaccounts, plugplay, eventlog's svchost) had
-its fd 2 on its own file and `WINEDEBUG` from session0.env; user sessions unchanged.
+its fd 2 on its own file and `WINEDEBUG` from session0.env; user sessions unchanged. Suite: `s0_logs` (a session
+0 service's stderr is its own 0600 file), `c7_debuglog` (`WINEDEBUGLOG=/tmp/...` in the block of a limited
+process, an elevated one and a broker caller creates no file; a child whose block names none has no
+`WINEDEBUGLOG`, while the user's own Unix one still reaches its process). The checks in a VM of the test ISO above
+are from the first build (2026-11-26) and were not repeated after the rebase.
