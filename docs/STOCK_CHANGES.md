@@ -11576,5 +11576,7 @@ display: every driver failed, win32u then refused every top-level window ("no dr
 ShellExecuteEx from a session 0 setup failed with it (B108: Edge's `MicrosoftEdgeUpdate.exe /handoff` from the MSI's
 SYSTEM custom action, 0x80004005). As in Windows' non-interactive session 0, its windows now exist and are never
 shown. Test: suite section `s0_window` (`scripts/session0-window-probe.c`, 64-bit and 32-bit in session 0 without
-DISPLAY or WAYLAND_DISPLAY: a window and driver `null`; session 0's account's own `Graphics` value, `x11`, wins
-over the default and fails without a display; a user's session keeps its own driver).
+DISPLAY or WAYLAND_DISPLAY: a window and driver `null`; session 0's account's own `Graphics` value
+(`HKU\S-1-5-18\Software\Wine\Drivers`), `x11`, wins over the default and fails without a display; a user's session
+keeps its own driver). Known limit, not a regression: a session 0 service that renders offscreen with D3D/D2D gets no
+GL context from the null driver (Windows has WARP or the GPU there).
