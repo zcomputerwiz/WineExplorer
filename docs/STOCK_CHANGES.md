@@ -11564,3 +11564,17 @@ D1), d6e0ab75 (a user's server answers too), 282d89d5 (comment). Design: [SID_TO
   (`WEX_LAB_OUTPUT_HOTPLUG=first`): a 1024x768 mode set with `ChangeDisplaySettingsEx` on the second output survives a
   refresh that leaves the host's mode alone, and is gone when the first output goes. `user32:sysparams` (19 failures)
   and `user32:monitor` (60) give the same counts with and without the change, on x86_64 and i386, in this lab.
+
+## Session 0's default graphics driver is the null driver (2026-11-26, rebased 2026-12-21)
+
+Wine `claude/session0-null-driver-r2` (one commit on batch 1258's Wine 022ecf8e; first built on development d4f070ee
+as `claude/session0-null-driver` 182b28c9): `programs/explorer/desktop.c`,
+`load_graphics_driver`. When no driver is named (no `/desktop=...,driver` argument), a process whose session id is 0
+starts from `null` instead of `mac,x11,wayland`; an explicit `HKCU\Software\Wine\Drivers` `Graphics` value is read
+afterwards and still wins. Other sessions (stock Wine's processes are in session 1) are unchanged. Session 0 has no
+display: every driver failed, win32u then refused every top-level window ("no driver could be loaded"), and
+ShellExecuteEx from a session 0 setup failed with it (B108: Edge's `MicrosoftEdgeUpdate.exe /handoff` from the MSI's
+SYSTEM custom action, 0x80004005). As in Windows' non-interactive session 0, its windows now exist and are never
+shown. Test: suite section `s0_window` (`scripts/session0-window-probe.c`, 64-bit and 32-bit in session 0 without
+DISPLAY or WAYLAND_DISPLAY: a window and driver `null`; session 0's account's own `Graphics` value, `x11`, wins
+over the default and fails without a display; a user's session keeps its own driver).
