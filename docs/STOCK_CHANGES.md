@@ -11621,3 +11621,27 @@ D1), d6e0ab75 (a user's server answers too), 282d89d5 (comment). Design: [SID_TO
 - Known limit: with attached threads, when one thread activates the window in the background and the other brings it to the front,
   there is no late raise and no 0x8004 (the marker belongs to the first thread).
 - Known difference left: Windows sends the newly active background window a WM_WINDOWPOSCHANGING with flags 0x3; Wine sends none.
+
+## Session 0 services' logs (2026-11-26, rebased 2026-12-21)
+
+Wine `claude/session0-service-logs-r2` (on batch 1258's Wine 022ecf8e; first built on development d4f070ee as
+`claude/session0-service-logs` 1904701c):
+
+- `dlls/ntdll/unix/debug.c` (`open_debug_log`, first in `init_options`): `WINEDEBUGLOG=/absolute/path` in the Unix
+  environment sends the process's debug output (fd 2) to that file, appended, created 0600 by the process's own
+  account, `O_NOFOLLOW`. Unset or relative: nothing changes.
+- `dlls/ntdll/unix/process.c` (`get_debug_log_var`, `spawn_process`): like `WINEDEBUG`, a `WINEDEBUGLOG` in the new
+  process's Windows environment is put into its Unix environment (a child otherwise inherits only the parent's).
+- `programs/services/services.c` (`service_log_environment`, `service_start_process`): in session 0 each service
+  process gets `WINEDEBUGLOG=/var/log/wineexplorer/services/<name>.log` (name limited to letters, digits, `-`, `_`,
+  `.`; shared processes by their group name), and services.exe's `WINEDEBUG` is copied into the services' block
+  (`create_service_environment`, so both a service account's own block and the SCM's get it).
+
+WineExplorer side: `wex-session0-services.service` appends the unit's own output (wineboot, services.exe) to
+`/var/log/wineexplorer/session0.log` (root, 0600) and takes a `WINEDEBUG` override from
+`/etc/wineexplorer/session0.env` (passed to `wex-s0-run` as `WINEDEBUG=${WINEDEBUG}`: its environment is `env -i`'s,
+B241, so no other variable of the file reaches session 0);
+`tmpfiles.d/wex-session0.conf` makes `/var/log/wineexplorer` (0755), the log (0600) and `services/` (wexsys, 0700);
+`/etc/logrotate.d/wex-session0` rotates both weekly or at 20 MB (copytruncate). Checked in a VM of the test ISO:
+every session 0 service (lsass, winedevice, wexpolicy, wexmsiserver, wexaccounts, plugplay, eventlog's svchost) had
+its fd 2 on its own file and `WINEDEBUG` from session0.env; user sessions unchanged.
