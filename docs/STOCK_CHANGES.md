@@ -6040,3 +6040,20 @@ Wine `claude/b158-inherit-only-label` (on development 1df75250):
   Everyone: an inherit-only High label beside the object's own Low label leaves write; a plain High label takes it).
   The rows follow Windows measurements; two older differences stay `todo_wine`: an unlabelled object counts as Medium
   no-write-up on Windows, and Wine's no-write-up leaves `FILE_DELETE_CHILD`.
+
+## Event Log and the systemd journal, J1 (2026-11-27)
+
+Wine `claude/eventlog-journal-j1-1163` (on development 5e66a811), `docs/EVENTLOG_JOURNAL.md` ("J1 as built"):
+
+- `dlls/wevtsvc/journal.c` (new): session 0's EventLog service keeps the connection to `wex-journal-bridge`, stores the
+  mapped journal events it receives (parsed as untrusted: caps, terminated strings, control characters and escapes
+  stripped) with their cursor in the record's data, and sends back the records it stores otherwise.
+- `dlls/wevtsvc/unixlib.c`, `unixlib.h` (new), `Makefile.in` (`UNIXLIB = wevtsvc.so`): the socket to the bridge's fixed
+  path (Wine's Winsock has no `AF_UNIX`).
+- `dlls/wevtsvc/wevtsvc_msg.mc` (new): the message module of the service's and the bridge's sources, our own wording.
+- `dlls/wevtsvc/wevtsvc.c`, `wevtsvc_private.h`: `evt_build_record` exported within the module; reported records and
+  the service's own go to the bridge (`journal_record`); the completion key `JOURNAL_KEY` dispatches the bridge's
+  events; `journal_start` and `journal_stop` in session 0.
+- `include/wine/wex_journal.h` (new, listed in `include/Makefile.in`): the wire format, shared with the bridge.
+- `loader/wine.inf.in`: the `Linux` log (`CustomSD`: SYSTEM full, administrators read and clear), and the sources
+  Service Control Manager, Disk, EventLog and Linux Kernel with the message module.
