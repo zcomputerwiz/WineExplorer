@@ -20,13 +20,14 @@
  */
 
 /* dwm-material-measure-probe LOGFILE FLAGFILE RESTORE_WALLPAPER: for each of five flat wallpapers (black, white, gray,
- * red, blue), light and dark, and for Mica (2) and Mica Alt (4), one 320x220 window at (200,150) whose whole client
+ * red, blue), light and dark, and for Mica (2), Mica Alt (4) and Acrylic (3), one 320x220 window at (200,150) whose whole client
  * area is the backdrop (frame extended with margins -1). The window is shown and active; the probe appends
  *     state N wall R G B dark D type T
  * to LOGFILE and waits until FLAGFILE exists (then deletes it and goes on, 30 s at most). The host reads the pixel at
  * the middle of the window (360,260) from the virtual machine's own framebuffer, which is what is really displayed
- * (a read inside the guest, BitBlt with CAPTUREBLT, gave other values than the screen). Acrylic (3) is left out: it
- * hung the compositor of the reference VM (no GPU). At the end the wallpaper RESTORE_WALLPAPER is set again.
+ * (a read inside the guest, BitBlt with CAPTUREBLT, gave other values than the screen). Acrylic (3) is included; on a
+ * VM without a GPU path its window hung the compositor. With the arguments WALL DARK TYPE only that state is shown
+ * (one process per state); "RESTORE_WALLPAPER restore" only sets the wallpaper again.
  * Build: x86_64-w64-mingw32-gcc -municode -mwindows -O2 -o dwm-material-measure-probe.exe
  *        dwm-material-measure-probe.c -luser32 -lgdi32 -ldwmapi */
 
@@ -69,7 +70,8 @@ static void pump( DWORD ms )
     MSG msg;
     while (GetTickCount() < end)
     {
-        while (PeekMessageW( &msg, NULL, 0, 0, PM_REMOVE )) DispatchMessageW( &msg );
+        /* bounded by the time too: with transparency on a flood of paint messages must not keep the loop here */
+        while (GetTickCount() < end && PeekMessageW( &msg, NULL, 0, 0, PM_REMOVE )) DispatchMessageW( &msg );
         Sleep( 20 );
     }
 }
@@ -81,7 +83,7 @@ static void wait_for_host( const WCHAR *flag )
     MSG msg;
     while (GetTickCount() < end && GetFileAttributesW( flag ) == INVALID_FILE_ATTRIBUTES)
     {
-        while (PeekMessageW( &msg, NULL, 0, 0, PM_REMOVE )) DispatchMessageW( &msg );
+        while (GetTickCount() < end && PeekMessageW( &msg, NULL, 0, 0, PM_REMOVE )) DispatchMessageW( &msg );
         Sleep( 20 );
     }
     DeleteFileW( flag );
@@ -90,7 +92,7 @@ static void wait_for_host( const WCHAR *flag )
 int wmain( int argc, WCHAR **argv )
 {
     static const int walls[][3] = { {0, 0, 0}, {255, 255, 255}, {128, 128, 128}, {255, 0, 0}, {0, 0, 255} };
-    static const int types[] = { 2, 4 };
+    static const int types[] = { 2, 4, 3 };
     WCHAR bmp_path[MAX_PATH];
     WNDCLASSW wc = { 0 };
     MARGINS margins = { -1, -1, -1, -1 };
@@ -99,6 +101,23 @@ int wmain( int argc, WCHAR **argv )
 
     int only_w = -1, only_d = 0, only_t = 0;
 
+    if (argc == 1)
+    {
+        /* started by a scheduled task without a console: the arguments are on the first line of C:\probe\args.txt */
+        static WCHAR line[1024], *args[16];
+        FILE *f = _wfopen( L"C:\\probe\\args.txt", L"rb" );
+        char buf[1024];
+        int n = 0;
+
+        if (!f) return 2;
+        if (!fgets( buf, sizeof(buf), f )) { fclose( f ); return 2; }
+        fclose( f );
+        MultiByteToWideChar( CP_ACP, 0, buf, -1, line, (int)(sizeof(line) / sizeof(line[0])) );
+        args[n++] = argv[0];
+        for (WCHAR *p = wcstok( line, L" \r\n" ); p && n < 16; p = wcstok( NULL, L" \r\n" )) args[n++] = p;
+        argc = n;
+        argv = args;
+    }
     if (argc < 4) return 2;
     if (argc == 5 && !wcscmp( argv[4], L"restore" ))
     {
@@ -112,6 +131,7 @@ int wmain( int argc, WCHAR **argv )
         only_d = _wtoi( argv[5] );
         only_t = _wtoi( argv[6] );
     }
+    if ((out = _wfsopen( argv[1], L"a", _SH_DENYNO ))) { fprintf( out, "start\n" ); fclose( out ); }
     GetTempPathW( MAX_PATH, bmp_path );
     wcscat( bmp_path, L"flat-wallpaper.bmp" );
     wc.lpfnWndProc = DefWindowProcW;
@@ -126,7 +146,7 @@ int wmain( int argc, WCHAR **argv )
         SystemParametersInfoW( SPI_SETDESKWALLPAPER, 0, bmp_path, SPIF_SENDCHANGE );
         pump( 3000 );   /* the wallpaper fades in */
         for (dark = 0; dark < 2; dark++)
-            for (t = 0; t < 2; t++)
+            for (t = 0; t < 3; t++)
             {
                 BOOL d = dark;
                 DWORD type = types[t];

@@ -115,6 +115,31 @@ with the tint explicit). On X11 over a 3a6ea5 desktop, light Mica Alt now draws 
 The new fact here is the solid fallback of Mica Alt in light mode, 232 against Mica's 243. Acrylic (3) was not
 measured: its window hung this VM's compositor. A real measurement needs a physical Windows machine with transparency effects
 on, or a VM with a GPU.
+### Second run, transparency effects on (VBoxSVGA with 3D, 2026-11-28)
+
+Same probe, 24 states (four flat wallpapers, light and dark, Mica, Mica Alt, Acrylic), pixel at the middle of the window
+from the host's screenshot. Over black, gray and white wallpapers the Mica values do not change, but over red they do, so
+this is no longer a solid fallback:
+
+| Window | Black / gray / white | Red wallpaper |
+| --- | --- | --- |
+| Mica light | 243,243,243 | 249,240,240 |
+| Mica dark | 32,32,32 | 47,26,26 |
+| Mica Alt light | 218,218,218 | 236,210,210 |
+| Mica Alt dark | 10,10,10 | 33,0,0 |
+| Acrylic light | 135 / 181 / 227 (black, gray, white) | 255,123,123 |
+| Acrylic dark | 54 / 100 / 146 | 255,7,7 |
+
+- Mica Alt's own neutral colours are 218 (light) and 10 (dark); the 232 of the no-GPU run was only the fallback.
+- Over neutrals Acrylic is linear in the wallpaper value: out = base + 0.36 x wallpaper, base 135 (light) or 54 (dark). The
+  red wallpaper does not follow that line (G and B fall below the base in dark mode), so the effect is not a plain blend
+  of tint and wallpaper; it also changes saturation. Not fitted further.
+- Mica and Mica Alt are nearly opaque over neutral wallpapers (no dependence), which suggests the table's 50 % and 80 %
+  opacities for Mica are too low for neutral desktops; not changed here, left to the Orchestrator.
+- Method traps: a console window left by a `.cmd` launcher sat behind the probe window (the probe now reads
+  `C:\probe\args.txt` when started without arguments); stopping a background task does not stop the shell script it
+  started, and two drivers running together interleave their screenshots.
+
 Method notes: use one probe process per state (a second window in one process stalled the VM's message pump); keep the log
 file open with shared access when the host copies it out; `guestcontrol` needs the account's password file (never opened or
 printed) and the VM needs its user logged in (it logs in by itself since 2026-11-28).
