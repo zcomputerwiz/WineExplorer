@@ -160,14 +160,15 @@ struct wm_apply_effects_params
     WEX_WINDOW_EFFECT effect;
     DWORD err, reserved;
 };
-C_ASSERT( sizeof(WEX_WINDOW_EFFECT) == 52 );
+C_ASSERT( sizeof(WEX_WINDOW_EFFECT) == 56 );
 C_ASSERT( FIELD_OFFSET(WEX_WINDOW_EFFECT, region) == 16 );
 C_ASSERT( FIELD_OFFSET(WEX_WINDOW_EFFECT, materials) == 48 );
-C_ASSERT( sizeof(struct wm_apply_effects_params) == 112 );
+C_ASSERT( FIELD_OFFSET(WEX_WINDOW_EFFECT, blend) == 52 );
+C_ASSERT( sizeof(struct wm_apply_effects_params) == 120 );
 C_ASSERT( FIELD_OFFSET(struct wm_apply_effects_params, backend) == 8 );
 C_ASSERT( FIELD_OFFSET(struct wm_apply_effects_params, handle) == 16 );
 C_ASSERT( FIELD_OFFSET(struct wm_apply_effects_params, effect) == 52 );
-C_ASSERT( FIELD_OFFSET(struct wm_apply_effects_params, err) == 104 );
+C_ASSERT( FIELD_OFFSET(struct wm_apply_effects_params, err) == 108 );
 extern NTSTATUS wm_apply_effects(void *args);
 extern INT wm_effect_coord(INT value, DWORD scale, int rounding);
 /* Legacy Wayland records remain at their original offsets. The appended X11
@@ -265,7 +266,7 @@ struct composition_shadow_params { UINT64 window; BOOL shadow; DWORD err; };
 extern NTSTATUS composition_shadow(void *args);
 struct composition_corner_params { UINT64 window; DWORD radius; DWORD err; };
 extern NTSTATUS composition_corner(void *args);
-struct composition_backdrop_params { UINT64 window; DWORD backdrop; DWORD tint; INT region[4]; DWORD err; };
+struct composition_backdrop_params { UINT64 window; DWORD backdrop; DWORD tint; INT region[4]; DWORD blend; DWORD err; };
 extern NTSTATUS composition_backdrop(void *args);
 struct composition_thumbs_params { UINT64 thumbs; DWORD count; DWORD err; };
 extern NTSTATUS composition_thumbs(void *args);
@@ -278,7 +279,8 @@ extern DWORD compose_set(void *display, unsigned long root, unsigned long deskto
 extern BOOL compose_enabled(void);
 extern DWORD compose_shadow(unsigned long window, BOOL shadow);
 extern DWORD compose_corner(unsigned long window, unsigned int radius);
-extern DWORD compose_backdrop(unsigned long window, unsigned int backdrop, unsigned int tint, const INT *region);
+extern DWORD compose_backdrop(unsigned long window, unsigned int backdrop, unsigned int tint, const INT *region,
+                              unsigned int blend);
 extern DWORD compose_thumbnails(const struct compose_thumb *thumbs, unsigned int count);
 extern DWORD compose_peek(unsigned long target, const UINT64 *keep, unsigned int count);
 extern DWORD compose_clock(void *page, HANDLE event);

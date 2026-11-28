@@ -132,7 +132,8 @@ static void (*pXDamageSubtract)( Display *, Damage, XserverRegion, XserverRegion
     FUNC(XSync) FUNC(XInternAtom) FUNC(XGetSelectionOwner) FUNC(XSetSelectionOwner) \
     FUNC(XCreateSimpleWindow) FUNC(XDestroyWindow) FUNC(XGetWindowProperty) \
     FUNC(XCreatePixmap) FUNC(XFreePixmap) FUNC(XTranslateCoordinates) FUNC(XSendEvent) \
-    FUNC(XGrabServer) FUNC(XUngrabServer) FUNC(XChangeProperty)
+    FUNC(XGrabServer) FUNC(XUngrabServer) FUNC(XChangeProperty) \
+    FUNC(XGetImage) FUNC(XPutImage) FUNC(XCreateGC) FUNC(XFreeGC)
 #define COMPOSITE_FUNCS \
     FUNC(XCompositeQueryExtension) FUNC(XCompositeQueryVersion) FUNC(XCompositeRedirectSubwindows) \
     FUNC(XCompositeUnredirectSubwindows) FUNC(XCompositeNameWindowPixmap) \
@@ -179,6 +180,7 @@ struct window
     int margin[4];
     unsigned int backdrop;   /* WEX_BACKDROP_* */
     unsigned int tint;       /* with WEX_BACKDROP_TINT: 0xAABBGGRR */
+    unsigned int blend;      /* with WEX_BACKDROP_BLEND: WEX_BLEND_PACK (lightness, luminosity opacity, tint alpha) */
     int region[4];           /* with WEX_BACKDROP_REGION: left, top, right, bottom in the client area */
     BOOL blur_expanded;      /* expand_blur_damage: this frame's damage already covers the blur area */
     Window above;            /* the sibling below, from the last ConfigureNotify */
@@ -372,14 +374,16 @@ static void update_backdrop( struct window *w )
     unsigned long count, left;
     unsigned char *data = NULL;
     w->backdrop = 0;
-    if (pXGetWindowProperty( dpy, w->id, backdrop_atom, 0, 6, False, XA_CARDINAL,
+    w->blend = 0;
+    if (pXGetWindowProperty( dpy, w->id, backdrop_atom, 0, 7, False, XA_CARDINAL,
                              &actual, &format, &count, &left, &data ) == Success &&
-        actual == XA_CARDINAL && format == 32 && count == 6)
+        actual == XA_CARDINAL && format == 32 && (count == 6 || count == 7))
     {
         unsigned long *values = (unsigned long *)data;
         w->backdrop = values[0];
         w->tint = values[1];
         for (i = 0; i < 4; i++) w->region[i] = (int)values[2 + i];
+        if (count == 7 && (w->backdrop & WEX_BACKDROP_BLEND)) w->blend = values[6];
     }
     if (data) pXFree( data );
 }
@@ -723,6 +727,79 @@ static void expand_blur_damage(void)
     } while (grown);
 }
 
+/* The luminosity and colour blend of docs/MATERIAL_BLEND_NOTE.md on a pixmap of the blurred backdrop, per pixel on the
+ * CPU: x = b + L (SetLum(b, Y) - b), out = x + a (SetLum(t, Lum(x)) - x), with the luma weights 0.30, 0.59, 0.11 and
+ * the clip of the non-separable blend modes. blend is WEX_BLEND_PACK(Y, L, a); tint is 0xAABBGGRR (its alpha unused). */
+static double luma( const double *c ) { return 0.30 * c[0] + 0.59 * c[1] + 0.11 * c[2]; }
+
+static void set_lum( double *c, double l )
+{
+    double d = l - luma( c ), n, x;
+    int i;
+
+    for (i = 0; i < 3; i++) c[i] += d;
+    n = min( min( c[0], c[1] ), c[2] );
+    x = max( max( c[0], c[1] ), c[2] );
+    if (n < 0) for (i = 0; i < 3; i++) c[i] = l + (c[i] - l) * l / (l - n);
+    if (x > 1) for (i = 0; i < 3; i++) c[i] = l + (c[i] - l) * (1 - l) / (x - l);
+}
+
+static void blend_rgb( double *c, unsigned int blend, const double *tint )
+{
+    double y = (blend & 0xff) / 255.0, opacity = (blend >> 8 & 0xff) / 255.0, alpha = (blend >> 16 & 0xff) / 255.0;
+    double s[3], x[3], t[3];
+    int i;
+
+    for (i = 0; i < 3; i++) s[i] = c[i];
+    set_lum( s, y );
+    for (i = 0; i < 3; i++) x[i] = c[i] + opacity * (s[i] - c[i]);
+    for (i = 0; i < 3; i++) t[i] = tint[i];
+    set_lum( t, luma( x ) );
+    for (i = 0; i < 3; i++) c[i] = x[i] + alpha * (t[i] - x[i]);
+}
+
+static BOOL blend_pixmap( Pixmap pixmap, int pw, int ph, unsigned int blend, unsigned int tint )
+{
+    XImage *image = pXGetImage( dpy, pixmap, 0, 0, pw, ph, AllPlanes, ZPixmap );
+    double tint_rgb[3] = { (tint & 0xff) / 255.0, (tint >> 8 & 0xff) / 255.0, (tint >> 16 & 0xff) / 255.0 };
+    BOOL ok = FALSE;
+    GC gc;
+    int x, y, i;
+
+    if (!image) return FALSE;
+    /* an image of a pixmap has no masks: the RGB24 format used here is 0x00RRGGBB in a little-endian 32 bit pixel */
+    if (image->bits_per_pixel == 32 && image->byte_order == LSBFirst && (gc = pXCreateGC( dpy, pixmap, 0, NULL )))
+    {
+        for (y = 0; y < ph; y++)
+        {
+            unsigned int *row = (unsigned int *)(image->data + y * image->bytes_per_line);
+            for (x = 0; x < pw; x++)
+            {
+                double c[3] = { (row[x] >> 16 & 0xff) / 255.0, (row[x] >> 8 & 0xff) / 255.0, (row[x] & 0xff) / 255.0 };
+                unsigned int out[3];
+
+                blend_rgb( c, blend, tint_rgb );
+                for (i = 0; i < 3; i++) out[i] = c[i] <= 0 ? 0 : c[i] >= 1 ? 255 : (unsigned int)(c[i] * 255 + 0.5);
+                row[x] = (row[x] & 0xff000000) | out[0] << 16 | out[1] << 8 | out[2];
+            }
+        }
+        pXPutImage( dpy, pixmap, gc, image, 0, 0, 0, 0, pw, ph );
+        pXFreeGC( dpy, gc );
+        ok = TRUE;
+    }
+    if (!ok) WARN( "cannot blend a %dx%d image, %d bits, byte order %d, masks %lx %lx %lx.\n", pw, ph,
+                   image->bits_per_pixel, image->byte_order, image->red_mask, image->green_mask, image->blue_mask );
+    image->f.destroy_image( image );
+    return ok;
+}
+
+/* the tint colour of the blend: the one the shell sent (0xAABBGGRR), else the gray default of the material */
+static unsigned int blend_tint( const struct window *w )
+{
+    unsigned int gray = w->backdrop & WEX_BACKDROP_DARK ? 0x20 : 0xf3;
+    return (w->backdrop & WEX_BACKDROP_TINT) ? w->tint : 0xff000000 | gray << 16 | gray << 8 | gray;
+}
+
 /* A premultiplied tint over the back picture, faded with the window's opacity */
 static void fill_tint( const struct window *w, XRenderColor tint, int x, int y, int width, int height )
 {
@@ -748,6 +825,7 @@ static void paint_accent( const struct window *w )
     XserverRegion area = clip;
     XRenderColor tint = { 0 };
     BOOL acrylic = !!(w->backdrop & WEX_BACKDROP_ACRYLIC);
+    BOOL blended = FALSE;   /* the luminosity and colour blend replaced the blur copy and the tint */
 
     if (!format || !r.width || !r.height) return;
     if (w->backdrop & WEX_BACKDROP_REGION)
@@ -770,12 +848,30 @@ static void paint_accent( const struct window *w )
         pXFixesSetPictureClipRegion( dpy, back_picture, 0, 0, None );
         pXRenderComposite( dpy, PictOpSrc, back_picture, None, copy, r.x, r.y, 0, 0, 0, 0, r.width, r.height );
         pXFixesSetPictureClipRegion( dpy, back_picture, 0, 0, area );
-        blur_into( copy, r.width, r.height, acrylic ? ACRYLIC_STEPS : BLUR_STEPS, back_picture, r.x, r.y, w->alpha );
+        if ((w->blend & WEX_BLEND_VALID) && acrylic)
+        {
+            /* blurred copy, blended on the CPU, then composed under the window's clip and opacity */
+            Pixmap blurred = pXCreatePixmap( dpy, root, r.width, r.height, 24 );
+            Picture blurred_picture = pXRenderCreatePicture( dpy, blurred, format, 0, NULL );
+
+            blur_into( copy, r.width, r.height, ACRYLIC_STEPS, blurred_picture, 0, 0, None );
+            if (blend_pixmap( blurred, r.width, r.height, w->blend, blend_tint( w ) ))
+            {
+                pXRenderComposite( dpy, w->alpha ? PictOpOver : PictOpSrc, blurred_picture, w->alpha, back_picture,
+                                   0, 0, 0, 0, r.x, r.y, r.width, r.height );
+                blended = TRUE;
+            }
+            else blur_into( copy, r.width, r.height, ACRYLIC_STEPS, back_picture, r.x, r.y, w->alpha );
+            pXRenderFreePicture( dpy, blurred_picture );
+            pXFreePixmap( dpy, blurred );
+        }
+        else blur_into( copy, r.width, r.height, acrylic ? ACRYLIC_STEPS : BLUR_STEPS, back_picture, r.x, r.y, w->alpha );
         pXRenderFreePicture( dpy, copy );
         pXFreePixmap( dpy, pixmap );
     }
-    /* ponytail: no luminosity layer or noise under the Acrylic tint */
-    if (w->backdrop & WEX_BACKDROP_TINT)
+    /* ponytail: no noise under the Acrylic tint; the luminosity layer is the blend above when the shell sent one */
+    if (blended) tint.alpha = 0;
+    else if (w->backdrop & WEX_BACKDROP_TINT)
     {
         unsigned int a = w->tint >> 24;
         tint.alpha = a * 257;
@@ -814,6 +910,30 @@ static void paint_mica( const struct window *w )
         alpha = w->tint >> 24;
     }
     if (mica_dirty) build_mica( desk );
+    if ((w->blend & WEX_BLEND_VALID) && mica_picture && desk)
+    {
+        /* the window's box of the cached desktop, blended on the CPU, then composed under the clip and opacity */
+        XRenderPictFormat *format = pXRenderFindStandardFormat( dpy, PictStandardRGB24 );
+        int x = max( w->x, 0 ), y = max( w->y, 0 );
+        int right = min( w->x + w->attr.width + 2 * w->attr.border_width, width );
+        int bottom = min( w->y + w->attr.height + 2 * w->attr.border_width, height );
+
+        if (format && right > x && bottom > y)
+        {
+            Pixmap box = pXCreatePixmap( dpy, root, right - x, bottom - y, 24 );
+            Picture box_picture = pXRenderCreatePicture( dpy, box, format, 0, NULL );
+            BOOL done;
+
+            pXRenderComposite( dpy, PictOpSrc, mica_picture, None, box_picture, x - desk->x, y - desk->y, 0, 0, 0, 0,
+                               right - x, bottom - y );
+            if ((done = blend_pixmap( box, right - x, bottom - y, w->blend, blend_tint( w ) )))
+                pXRenderComposite( dpy, w->alpha ? PictOpOver : PictOpSrc, box_picture, w->alpha, back_picture,
+                                   0, 0, 0, 0, x, y, right - x, bottom - y );
+            pXRenderFreePicture( dpy, box_picture );
+            pXFreePixmap( dpy, box );
+            if (done) return;
+        }
+    }
     tint.alpha = 0xffff;
     if (mica_picture && desk)
     {
@@ -1304,20 +1424,21 @@ DWORD compose_shadow( unsigned long id, BOOL shadow )
 }
 
 /* kept as a property on the X window, like the shadow, so it survives unmapping (minimize) */
-DWORD compose_backdrop( unsigned long id, unsigned int backdrop, unsigned int tint, const INT *region )
+DWORD compose_backdrop( unsigned long id, unsigned int backdrop, unsigned int tint, const INT *region,
+                        unsigned int blend )
 {
-    unsigned long value[6] = { backdrop, tint, region[0], region[1], region[2], region[3] };
+    unsigned long value[7] = { backdrop, tint, region[0], region[1], region[2], region[3], blend };
     XWindowAttributes attr;
     if (!enabled) return ERROR_NOT_SUPPORTED;
     if (backdrop & ~(WEX_BACKDROP_MICA | WEX_BACKDROP_BLUR | WEX_BACKDROP_ACRYLIC | WEX_BACKDROP_GRADIENT |
-                     WEX_BACKDROP_DARK | WEX_BACKDROP_TINT | WEX_BACKDROP_REGION))
+                     WEX_BACKDROP_DARK | WEX_BACKDROP_TINT | WEX_BACKDROP_REGION | WEX_BACKDROP_BLEND))
         return ERROR_INVALID_PARAMETER;
     if (!id || id == root || id == desktop || id == overlay || id == owner)
         return ERROR_INVALID_PARAMETER;
     *x_error = 0;
     if (!pXGetWindowAttributes( dpy, id, &attr )) return ERROR_INVALID_WINDOW_HANDLE;
     pXChangeProperty( dpy, id, backdrop_atom, XA_CARDINAL, 32, PropModeReplace,
-                      (unsigned char *)value, 6 );
+                      (unsigned char *)value, 7 );
     full_repaint = dirty = TRUE;
     return sync_ok() ? ERROR_SUCCESS : ERROR_INVALID_WINDOW_HANDLE;
 }
@@ -1733,7 +1854,8 @@ DWORD compose_set( void *display, unsigned long root, unsigned long desktop, int
 BOOL compose_enabled(void) { return FALSE; }
 DWORD compose_shadow( unsigned long window, BOOL shadow ) { return ERROR_NOT_SUPPORTED; }
 DWORD compose_corner( unsigned long window, unsigned int radius ) { return ERROR_NOT_SUPPORTED; }
-DWORD compose_backdrop( unsigned long window, unsigned int backdrop, unsigned int tint, const INT *region )
+DWORD compose_backdrop( unsigned long window, unsigned int backdrop, unsigned int tint, const INT *region,
+                        unsigned int blend )
 { return ERROR_NOT_SUPPORTED; }
 DWORD compose_clock( void *page, HANDLE event ) { return page ? ERROR_NOT_SUPPORTED : ERROR_SUCCESS; }
 DWORD compose_thumbnails( const struct compose_thumb *list, unsigned int count ) { return count ? ERROR_NOT_SUPPORTED : ERROR_SUCCESS; }

@@ -56,7 +56,7 @@ sleep 15
 (timeout 90 ./wine "Z:$PROBE" 60 >"$OUT/probe.log" 2>&1 &)
 sleep 12
 grim -o HEADLESS-1 "$OUT/screen.png"
-python3 "$HERE/material-parity-check.py" "$OUT/screen.png" "$BG" "$TOL" || RC=1
+python3 "$HERE/material-parity-check.py" "$OUT/screen.png" "$BG" "$TOL" $CHECK_MODE || RC=1
 ./server/wineserver -k; pkill -9 -x wineserver; pkill -9 -x services.exe
 kill $CPID 2>/dev/null; wait $CPID 2>/dev/null
 rm -rf "$R"

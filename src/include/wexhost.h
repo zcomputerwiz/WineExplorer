@@ -355,7 +355,10 @@ typedef struct
     DWORD kind, tint, radius, default_radius;
     RECT region;
     BOOL tinted, has_region, dark, shadow, materials;   /* shadow: 0, WEX_SHADOW_FRAME or WEX_SHADOW_CLASS */
+    DWORD blend;   /* WEX_BLEND_PACK of wex_material_default_blend, or 0: no luminosity blend, the tint is drawn over */
 } WEX_WINDOW_EFFECT;
+#define WEX_BLEND_VALID 0x80000000
+#define WEX_BLEND_PACK( y, l, a ) (WEX_BLEND_VALID | (DWORD)(y) | (DWORD)(l) << 8 | (DWORD)(a) << 16)
 /* The materials' default tints (0xAABBGGRR, straight alpha), one table for both compositors: the shell sends them as
  * the tint, and the X11 composer and wexcomp draw what they are sent. As on Windows, blur behind and an accent gradient
  * without a colour have no tint of their own (FALSE). */
@@ -439,6 +442,7 @@ DWORD WINAPI WexCompositionSetShadow( UINT64 xwindow, BOOL shadow );
 #define WEX_BACKDROP_DARK  0x100   /* flag: dark tint */
 #define WEX_BACKDROP_TINT  0x200   /* flag: tint is the color over the backdrop (0xAABBGGRR), not the default */
 #define WEX_BACKDROP_REGION 0x400  /* flag: the blur covers region only (left, top, right, bottom; client area) */
+#define WEX_BACKDROP_BLEND 0x800   /* flag: the luminosity and colour blend (WEX_BLEND_PACK in the property's seventh value) */
 /* Live thumbnails (DWM P8): the whole list, replaced on each call. Rectangles are left, top, right, bottom;
  * dest relative to the destination window, source relative to the source window. */
 #define WEX_THUMB_VISIBLE    0x1
