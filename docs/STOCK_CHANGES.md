@@ -6,7 +6,7 @@ Convention for experimental items: work that is complete and tested but has no c
 process may set it before then. One helper parses it: `__wine_experimental_enabled(name)` in `include/wine/experimental.h`. Each
 experimental entry below names its feature.
 
-## win32u: NtUserDrawIconEx releases the icon before drawing (UWP, Wine branch `claude/drawiconex-unlock` 0bb6add2 on 99760120, 2026-11-28)
+## win32u: NtUserDrawIconEx releases the icon before drawing (UWP, Wine branch `claude/drawiconex-unlock-v2` 0070e181 on 99760120, 2026-11-28)
 
 * `dlls/win32u/cursoricon.c`: `NtUserDrawIconEx` copies the icon frame (bitmaps, size) and releases the icon object, and with
   it the user lock, before it draws; stock Wine kept the icon, and so the user lock, through the whole drawing.
