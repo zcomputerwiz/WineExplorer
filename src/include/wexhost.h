@@ -400,6 +400,9 @@ typedef struct { DWORD scale; BOOL retry; } WEX_WM_EFFECT_RESULT;
 /* scale as in WEX_WM_EFFECT_RESULT: a new scale needs the effects again, like a new surface. */
 typedef struct { DWORD backend; UINT64 window; char handle[33]; DWORD scale; } WEX_WM_IDENTITY;
 DWORD WINAPI WexWmApplyEffects( HWND hwnd, const WEX_WINDOW_EFFECT *effect, WEX_WM_EFFECT_RESULT *result );
+/* The same with the caller's sizeof(WEX_WINDOW_EFFECT) (at least the size without the blend field, 52): fields beyond it
+ * are zero. Callers resolve it with GetProcAddress and use WexWmApplyEffects against a wexhost without it. */
+DWORD WINAPI WexWmApplyEffectsEx( HWND hwnd, const WEX_WINDOW_EFFECT *effect, DWORD size, WEX_WM_EFFECT_RESULT *result );
 DWORD WINAPI WexWmGetEffectIdentity( HWND hwnd, WEX_WM_IDENTITY *identity );
 DWORD WINAPI WexWmSetClassShadow( HWND hwnd, BOOL shadow );   /* CS_DROPSHADOW, either backend; ERROR_NOT_READY: ask again */
 /* PE-only HWND input; geometry stays in Wine pixels until host adaptation.

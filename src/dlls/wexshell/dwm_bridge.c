@@ -254,6 +254,9 @@ static WEX_WINDOW_EFFECT pending_effect( const struct pending *p )
     return effect;
 }
 
+static DWORD (WINAPI *apply_effects_ex)( HWND, const WEX_WINDOW_EFFECT *, DWORD, WEX_WM_EFFECT_RESULT * );
+static BOOL apply_effects_ex_resolved;
+
 /* 1 applied, 0 waiting for identity/backend, -1 the window is gone. */
 static int apply_window( HWND hwnd, struct pending *p )
 {
@@ -264,7 +267,15 @@ static int apply_window( HWND hwnd, struct pending *p )
     if (!IsWindow( hwnd )) return -1;
     if (WexWmGetEffectIdentity( hwnd, &identity )) return 0;
     effect = pending_effect( p );
-    WexWmApplyEffects( hwnd, &effect, &result );
+    if (!apply_effects_ex_resolved)
+    {
+        HMODULE host = GetModuleHandleW( L"wexhost.dll" );
+        apply_effects_ex = host ? (void *)GetProcAddress( host, "WexWmApplyEffectsEx" ) : NULL;
+        apply_effects_ex_resolved = TRUE;
+    }
+    /* a wexhost without the sized export does not know the blend: the original call, the tint is drawn over */
+    if (apply_effects_ex) apply_effects_ex( hwnd, &effect, sizeof(effect), &result );
+    else WexWmApplyEffects( hwnd, &effect, &result );
     if (!result.retry)
     {
         p->identity = identity;

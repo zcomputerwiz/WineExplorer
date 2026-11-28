@@ -50,3 +50,39 @@ Orchestrator assigns it at merge, as with the server protocol.
 - Linear against sRGB: the fit reproduces the screenshots in sRGB values, so the blend is computed in sRGB.
 - An old wexcomp without `set_material` draws the tint-over look: acceptable (no regression), and `check-wex-protocol.py` must
   not fail on a newer shell XML until wexcomp has it.
+
+## Orchestrator conditions, answered (2026-11-28)
+
+1. **Pixel layout.** `blend_pixmap` takes the layout from the XRender format the pixmap's picture was made with (an image of a
+   pixmap carries no masks): a direct format with 8-bit red, green and blue masks, distinct byte shifts, a 32-bit pixel, either
+   byte order (read and written byte by byte). Anything else returns FALSE and the caller draws the old tint-over look
+   (a warning is also traced). Mica falls back after the blend attempt, Acrylic keeps the plain blur copy and the tint.
+2. **Performance** (`scripts/wexbuild-root/acrylic-bench.sh`, `scripts/dwm-acrylic-bench-probe.c`: Xvfb 1920x1080, an Acrylic
+   window with a window behind it repainted with a new colour about every 16 ms, 20 s, WSL2 on the lab machine):
+
+   | Version | 1920x1080 Acrylic | 220x150 Acrylic | explorer CPU, 20 s (big / small) |
+   | --- | --- | --- | --- |
+   | float blend of the full-size blurred copy | 61 ms per frame | 1.4 ms | not measured |
+   | integer blend (luma 77/151/28 >> 8) of the full-size copy | 50 ms (get 12, blend 34, put 3) | 1.1 ms | 14.2 s / 1.05 s |
+   | **integer blend of the smallest blurred level, then scaled up** | **3.4 ms (get 3.4, blend 0.035, put 0.002)** | **0.2 ms** | **0.45 s / 0.33 s** |
+   | old tint-over path (no blend) | not timed | not timed | 0.44 s / 0.30 s |
+
+   The blend is done where the backdrop is already blurred down by 32 (Acrylic: the last halving level of `blur_into`; Mica:
+   the window's box of the cached desktop sampled down to a 32nd), so it touches about 2000 pixels for a maximized window, not
+   2 million; the scaled-up result matches the full-size blend on flat and smooth backdrops (the parity rows pass at tolerance 1
+   over black, white, gray, red and 3a6ea5). The remaining cost is the synchronous `XGetImage` of the small image: it waits for
+   the server to finish the blur chain that the old path left running asynchronously, so a maximized Acrylic window pays about
+   3.4 ms of stall per frame (0.2 ms for a small window), with no extra CPU in the compositor (0.45 s against 0.44 s). If that
+   stall matters, the next step is XRender-only blending (not available for the clip case) or reading the small image
+   one frame late; not done.
+3. **Struct sizes.** `WEX_WINDOW_EFFECT` (52 to 56 bytes) crosses from the shell (`wexshell.dll`, PE) to `wexhost.dll` (PE)
+   through `WexWmApplyEffects`. Both are separately loaded modules, so the call is now versioned: `wexhost.dll` exports
+   `WexWmApplyEffectsEx( hwnd, effect, size, result )`, which copies `min(size, sizeof)` bytes into a zeroed struct (a field
+   past the caller's size is zero, so no blend), and the original `WexWmApplyEffects` stays and means size 52. The shell
+   resolves the Ex export with `GetProcAddress` at run time: new shell with old wexhost uses the original export (the tint is
+   drawn over); old shell with new wexhost uses the original export (size 52, no blend). `wm_apply_effects_params` (112 to 120
+   bytes) and `composition_backdrop_params` cross only from `wexhost.dll` to `wexhost.so` through the unixlib call table, so
+   they are always one build: the pair is updated together (as for every change of those structs); no D-Bus message and no
+   other process carries either struct. The X window property `_WEX_DWM_BACKDROP` went from 6 to 7 values: the reader accepts
+   6 or 7, so an old writer (6) and a new compositor, or the reverse (an old compositor ignores the seventh value, and
+   the flag bit 0x800 would be rejected by its writer-side check but is never sent by an old shell), both work.

@@ -971,15 +971,21 @@ DWORD WINAPI WexWmGetEffectIdentity( HWND hwnd, WEX_WM_IDENTITY *identity )
     return ERROR_SUCCESS;
 }
 
-DWORD WINAPI WexWmApplyEffects( HWND hwnd, const WEX_WINDOW_EFFECT *effect, WEX_WM_EFFECT_RESULT *result )
+/* size is the caller's sizeof(WEX_WINDOW_EFFECT): fields after it are zero, so a shell built before the blend field
+ * (52 bytes) and one built with it (56) both work against this wexhost. */
+static DWORD apply_effects( HWND hwnd, const WEX_WINDOW_EFFECT *effect_in, DWORD size, WEX_WM_EFFECT_RESULT *result )
 {
     struct wm_apply_effects_params params = { 0 };
+    WEX_WINDOW_EFFECT copy = { 0 };
+    const WEX_WINDOW_EFFECT *effect = &copy;
     RECT wr, cr;
 
     if (!result) return ERROR_INVALID_PARAMETER;
     result->scale = 0;
     result->retry = TRUE;
-    if (!effect || effect->kind > WEX_EFFECT_GRADIENT) return ERROR_INVALID_PARAMETER;
+    if (!effect_in || size < FIELD_OFFSET(WEX_WINDOW_EFFECT, blend)) return ERROR_INVALID_PARAMETER;
+    memcpy( &copy, effect_in, min( size, sizeof(copy) ) );
+    if (effect->kind > WEX_EFFECT_GRADIENT) return ERROR_INVALID_PARAMETER;
     if (!effect_identity( hwnd, WEX_WM_BACKEND_AUTO, &params )) return ERROR_NOT_READY;
     params.effect = *effect;
     result->scale = params.scale;
@@ -1005,6 +1011,19 @@ DWORD WINAPI WexWmApplyEffects( HWND hwnd, const WEX_WINDOW_EFFECT *effect, WEX_
     else WEXHOST_CALL( wm_apply_effects, &params );
     result->retry = params.backend == WEX_WM_BACKEND_X11 ? !!params.err : params.err == ERROR_NOT_READY;
     return params.err;
+}
+
+/* The original export: the effect struct without the blend field */
+DWORD WINAPI WexWmApplyEffects( HWND hwnd, const WEX_WINDOW_EFFECT *effect, WEX_WM_EFFECT_RESULT *result )
+{
+    return apply_effects( hwnd, effect, FIELD_OFFSET(WEX_WINDOW_EFFECT, blend), result );
+}
+
+/* With the caller's struct size, so the struct can grow: the shell resolves this export at run time and falls back to
+ * the original one (no blend, the tint is drawn over) against a wexhost that does not have it. */
+DWORD WINAPI WexWmApplyEffectsEx( HWND hwnd, const WEX_WINDOW_EFFECT *effect, DWORD size, WEX_WM_EFFECT_RESULT *result )
+{
+    return apply_effects( hwnd, effect, size, result );
 }
 
 /* The shadow of a class with CS_DROPSHADOW (D3), one call for both backends: the shell decides which windows and when;
