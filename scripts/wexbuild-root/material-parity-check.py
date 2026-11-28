@@ -15,7 +15,7 @@ tol = int(sys.argv[3])
 rows = [  # name, window x, y, tint 0xAARRGGBB or None (the background), checked
     ("Mica light", 40, 40, 0x80f3f3f3, True), ("Mica dark", 290, 40, 0xcc202020, True),
     ("Glass only", 540, 40, None, True), ("Acrylic light", 40, 240, 0xb3f3f3f3, True),
-    ("Acrylic dark", 290, 240, 0xb3202020, True), ("Mica Alt light", 540, 240, None, False),
+    ("Acrylic dark", 290, 240, 0xb3202020, True), ("Mica Alt light", 540, 240, 0x80dadada, True),
     # an app's own tint (ACCENT_POLICY): explicit alpha 0 is the blur alone, not the default tint; 50 % red as given
     ("Acrylic tint alpha 0", 40, 440, None, True), ("Gradient red 50 %", 290, 440, 0x80ff0000, True)]
 rc = 0
