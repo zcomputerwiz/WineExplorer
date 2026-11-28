@@ -5315,3 +5315,16 @@ Test: suite section `s0_hardening` (fails before the change: the system role was
   the bridge and could connect through the descriptor; B0 refuses it (class system-local or user).
   Tests: lab `s0_x0` test (e) (a claimed SYSTEM group is absent), lab `r8e2e` (`r9_idle_clients_do_not_hold_broker`:
   a standard user's open is refused at the bridge), `s0_eventlog` and `s0_hardening` (a session's SYSTEM is class 4).
+  Rule 3 holds outside development mode only (`session0_dev_mode()`, an accessor in `server/session0.c`): T1 runs
+  session 0 with `WEX_SESSION0_DEV=1`, every session as one account, and opens the name from an ordinary program as a
+  carrier for the bridge's checks; there, where session 0 maps nothing, the name stays a rule 2 pipe as before B132.
+  The fallback for an unmapped SYSTEM is gone: outside development mode every bridged SYSTEM is mapped, so the class
+  alone decides. What keeps development mode off an installed system: session 0's server reads `WEX_SESSION0_DEV`
+  from its own environment once, at start (`init_listener`); it runs from `wex-session0.service` as `wexsys`, whose
+  environment is only what the unit sets (`WINEPREFIX`), and no shipped file names the variable (only the lab and
+  suite scripts do). Changing that environment (the unit, a drop-in, `systemctl set-environment`) takes root, and a
+  user cannot stand in for session 0 (its socket is in `/run/wineexplorer-session0`, a `wexsys` directory of mode
+  0755, and the users' servers check session 0's account at connect). A standard user has no way to set the mode.
+  Follow-up, not built (the reviewer, 2026-11-28): defence in depth against a misconfigured install. Session 0 logs
+  development mode at start (once, as an error) and refuses it when it runs as the installed unit (as `wexsys`, with
+  the machine root `/var/lib/wineexplorer/machine`), so that a stray drop-in cannot quietly switch B132 off.
