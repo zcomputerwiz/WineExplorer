@@ -345,7 +345,10 @@ DWORD WINAPI WexWmFocus( UINT64 window );
  * still clears the Wayland backdrop. This does not enable composition. */
 enum wex_effect_kind
 {
-    WEX_EFFECT_NONE, WEX_EFFECT_BLUR, WEX_EFFECT_ACRYLIC, WEX_EFFECT_MICA, WEX_EFFECT_GRADIENT
+    WEX_EFFECT_NONE, WEX_EFFECT_BLUR, WEX_EFFECT_ACRYLIC, WEX_EFFECT_MICA, WEX_EFFECT_GRADIENT,
+    /* Mica Alt (the tabbed backdrop) has its own tint, but travels as Mica with that tint explicit: this value is only
+     * the key of its row in wex_material_default_tint and is never a WEX_WINDOW_EFFECT.kind */
+    WEX_EFFECT_MICA_ALT
 };
 typedef struct
 {
@@ -353,6 +356,23 @@ typedef struct
     RECT region;
     BOOL tinted, has_region, dark, shadow, materials;   /* shadow: 0, WEX_SHADOW_FRAME or WEX_SHADOW_CLASS */
 } WEX_WINDOW_EFFECT;
+/* The materials' default tints (0xAABBGGRR, straight alpha), one table for both compositors: the shell sends them as
+ * the tint, and the X11 composer and wexcomp draw what they are sent. As on Windows, blur behind and an accent gradient
+ * without a colour have no tint of their own (FALSE). */
+static inline BOOL wex_material_default_tint( DWORD kind, BOOL dark, DWORD *tint )
+{
+    switch (kind)
+    {
+    case WEX_EFFECT_MICA:    *tint = dark ? 0xcc202020 : 0x80f3f3f3; return TRUE;   /* 80 % / 50 % */
+    case WEX_EFFECT_ACRYLIC: *tint = dark ? 0xb3202020 : 0xb3f3f3f3; return TRUE;   /* 70 % */
+    /* Mica Alt: the colours are what Windows 11 draws over neutral (black, gray, white) wallpapers with transparency
+     * effects on: light DADADA, dark 0A0A0A (docs/DWM_MEASUREMENTS.md, 2026-11-28; Mica's own F3F3F3 and 202020 are the
+     * same measurement). The opacities are Mica's and PROVISIONAL: the neutral wallpapers gave the same value, which
+     * says the real material is close to opaque there, so they may be raised. */
+    case WEX_EFFECT_MICA_ALT: *tint = dark ? 0xcc0a0a0a : 0x80dadada; return TRUE;
+    default: return FALSE;
+    }
+}
 /* scale is zero for X11/missing identity, otherwise Wayland thousandths.
  * retry preserves X11's any-error and Wayland's NOT_READY-only retry policy. */
 typedef struct { DWORD scale; BOOL retry; } WEX_WM_EFFECT_RESULT;
