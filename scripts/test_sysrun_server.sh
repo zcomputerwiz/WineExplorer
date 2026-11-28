@@ -5549,6 +5549,18 @@ ok st_hardening_the_system_roles_owner_groups_and_integrity_are_the_users
     [ "$(v integrity <<<"$H_ADM")" = 2000 ] && [ "$(v syaccess <<<"$H_ADM")" = 0 ] && [ "$(v class <<<"$H_ADMC")" = 4 ] ||
     fail "hardening: an administrator's system role is more than the limited token: $H_ADM"
 ok st_hardening_an_administrators_system_role_is_the_limited_token
+# development mode switches off what B132 limits: the machine's own session 0 (its socket named by the configuration,
+# its account the configured one) refuses it at start, before it binds anything (a prefix of its own, so the running
+# session 0 is untouched)
+DEVP="$ROOT/devmode-prefix"; rm -rf "$DEVP"; install -d -o "$S0U" -m 0700 "$DEVP"
+DEVRC=0
+DEVOUT="$( (cd / && runuser -u "$S0U" -- env -i WINEPREFIX="$DEVP" HOME="$M" PATH=/usr/bin:/bin WEX_SESSION0_DEV=1 \
+    timeout 30 "$BUILD/server/wineserver" --session0 -f) 2>&1)" || DEVRC=$?   # it must fail: the section stops at a failing command
+rm -rf "$DEVP"
+[ "$DEVRC" != 0 ] && grep -q 'development mode refused: this is the machine' <<<"$DEVOUT" ||
+    { echo "$DEVOUT" >&2; fail "hardening: the machine's session 0 started in development mode (rc $DEVRC)"; }
+grep -q 'development mode (WEX_SESSION0_DEV=1)' <<<"$DEVOUT" || fail "hardening: development mode was not reported"
+ok st_hardening_development_mode_refused_for_the_machines_session0
 # the positive control: the administrator elevated through the broker keeps Administrators, High, elevated class
 EL_TV="$EL/tokenview.txt"
 el_up "$ADM"
