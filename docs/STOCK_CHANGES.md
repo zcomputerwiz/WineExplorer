@@ -14,7 +14,7 @@ experimental entry below names its feature.
   `update_visible_region` -> `get_win_ptr`). With two threads on the same window DC the two orders deadlocked; a thread
   exiting with the loader lock then queued on the user lock (imm32's thread detach, `NtUserQueryInputContext`) and the whole
   process stopped. Notepad of the Windows App SDK, lab dev1 with WINEDEBUG trace+dxgi: about 1 run in 3 froze (typing stopped
-  after the first key, or the page never loaded); 0 of 10 with the change. Found with a lab-only user-lock owner report
+  after the first key); 0 of 10 with the change. A separate startup stall (the page never loads) is not fixed by this. Found with a lab-only user-lock owner report
   (holder in `NtUserDrawIconEx` -> `NtGdiAlphaBlend`, waiters in `get_user_handle_ptr`).
 * Side effect (review note, orchestrator): after the release a concurrent DestroyIcon/DestroyCursor from another thread can
   free `frame.color`, `frame.mask` or `frame.alpha` before they are selected; the drawing then fails, or, if a handle has been
