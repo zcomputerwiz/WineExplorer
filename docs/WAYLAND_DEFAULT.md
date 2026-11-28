@@ -339,8 +339,18 @@ way.
        `wayland-scale-cycle.sh` passes (3 cycles, twice, 12 of 12 each). **Test environment:** the lab compositor must
        be the pinned wexcomp (`wexcomp-dev` at 1120df36); an older tree gave false failures in cycles 2 and 3 (the plain
        window moved) that were not from either Wine change.
-     - **Open: a hosted foot does not restore from maximized** (with and without a scale change, also without the
-       scaling branches): it comes back maximized-sized and the frame is left at the maximized rectangle.
+     - **A hosted foot restoring from maximized (B140, 2026-11-28): a test artefact, with one real remainder.** The test
+       first maximized and restored the frame with `ShowWindow` from another process, which bypasses the hosted frame's
+       controller (`waylandhost.c` `controller_maximize`, which the caption buttons reach through `WM_SYSCOMMAND` and
+       which negotiates the native size with the compositor): the native client stayed at the maximized size. With
+       `WM_SYSCOMMAND` (`SYSCMD=1`: `smax`/`srestore` in `wex-winctl`) on a single output, maximize and restore both
+       pass for the hosted foot (frame and native back at 240x169; trace: `controller_maximize` queued for 0xf030 and
+       0xf120, group 1 both times). With two outputs at different scales (`OUTPUTS=2`, HEADLESS-2 at 150%) the restore
+       still fails: right after the maximize the shell's scale flips (`scale_window` 100% to 150%), the hosted group
+       goes to status 2 (not ready), and the restore (`0xf120`) is not taken by the controller (its condition needs
+       group status 1), so the frame restores alone. That is the multi-output case (B141: Win32 sees one monitor), not a
+       single-output defect; it needs B141 first. A cross-process `ShowWindow(SW_RESTORE)` on a hosted frame still
+       leaves the native client large; no program does that to a native client's frame.
      - **Not testable yet: a move between outputs of different scales.** With two outputs (HEADLESS-2 right of
        HEADLESS-1 at 150%) Win32 sees one monitor: `EnumDisplayMonitors` and the winstation monitors give a single
        (0,0)-(1280,800), although the driver adds both devices (`wayland_add_device_monitor` has (1280,0) for the
