@@ -84,7 +84,7 @@ static void sleeper(const WCHAR *file, DWORD seconds, DWORD code)
 }
 
 /* X4: read the sleeper's buffer (all of it, so several pieces), an unmapped address, and the read without VM_READ;
- * then its token: prints read=, readbad=, readnoright=, token=, sid=, tsession= */
+ * then its token: prints read=, readbad=, readnoright=, token=, sid=, tsession=, sy= */
 static void readtoken(DWORD pid, ULONG_PTR addr)
 {
     unsigned char *buf = malloc(MARK_SIZE), tu[256];
@@ -92,6 +92,7 @@ static void readtoken(DWORD pid, ULONG_PTR addr)
     SIZE_T got = 0;
     DWORD i, len, session = 0;
     LPSTR sid = NULL;
+    TOKEN_GROUPS *groups = NULL;
 
     if (!(h = OpenProcess(PROCESS_VM_READ | PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid)))
     {
@@ -123,6 +124,25 @@ static void readtoken(DWORD pid, ULONG_PTR addr)
             LocalFree(sid);
         }
         if (GetTokenInformation(token, TokenSessionId, &session, sizeof(session), &len)) printf("tsession=%lu\n", session);
+        /* the local system group (B132: a session's system role keeps it deny-only, never enabled) */
+        if ((groups = malloc(4096)) && GetTokenInformation(token, TokenGroups, groups, 4096, &len))
+        {
+            SID_IDENTIFIER_AUTHORITY nt = {SECURITY_NT_AUTHORITY};
+            PSID system_sid;
+            const char *state = "absent";
+
+            if (AllocateAndInitializeSid(&nt, 1, SECURITY_LOCAL_SYSTEM_RID, 0, 0, 0, 0, 0, 0, 0, &system_sid))
+            {
+                for (i = 0; i < groups->GroupCount; i++)
+                    if (EqualSid(groups->Groups[i].Sid, system_sid))
+                        state = groups->Groups[i].Attributes & SE_GROUP_USE_FOR_DENY_ONLY ? "denyonly" :
+                                groups->Groups[i].Attributes & SE_GROUP_ENABLED ? "enabled" : "disabled";
+                FreeSid(system_sid);
+            }
+            printf("sy=%s\n", state);
+        }
+        else printf("sy=error %lu\n", GetLastError());
+        free(groups);
         CloseHandle(token);
     }
     else printf("token=error %lu\n", GetLastError());
