@@ -5301,3 +5301,17 @@ Test: suite section `s0_hardening` (fails before the change: the system role was
   claimed as a group is deny-only) and resets a primary group of SYSTEM or Administrators to the account's 513;
   `server/wex_x0lab.c` (lab only): `open ... claim=sy` and `reftoken`, with `token_lab_add_group` (token.c, under
   `WEX_X0_LAB_TEST`) and `x_lab_last_ref_token` (session0_x.c). Lab test in `s0_x0`.
+- (follow-up, R9's B0, batch 1150's lab run) `server/token.c`: a mapped token is marked (`session_system`, a flag, no
+  SID) and `token_caller_class` gives it `WEX_CALLER_SESSION_SYSTEM` (`include/wine/wex_caller.h`); the accounts
+  forward keeps it at the user verdict. `token_apply_link_policy` removes SYSTEM, LocalService and NetworkService
+  groups from a description it does not map, instead of making them deny-only. `server/named_pipe.c`: the bridge's
+  rule 3 for `wexelevate.r9`, a session's system role only (that class, or in development mode an unmapped SYSTEM),
+  refused at open before it takes one of B0's instances, with "session0: pipe open refused ... only a session's
+  system role opens this pipe". B0's own descriptor stays `D:P(A;;GA;;;SY)(A;;GRGW;;;AU)`: after the bridge rule
+  the server still checks the pipe's descriptor against the agent's token, which is the account with SYSTEM deny-only
+  and has, by design, no SID of its own (no ACE may match a session's system role), so a SY-only descriptor refuses it.
+  The two gates are both by class, decided by the server: the bridge rule at open, and B0's `r9b_client_ok` at the
+  first read; the descriptor keeps anonymous and unauthenticated callers out. A local process of session 0 is not on
+  the bridge and could connect through the descriptor; B0 refuses it (class system-local or user).
+  Tests: lab `s0_x0` test (e) (a claimed SYSTEM group is absent), lab `r8e2e` (`r9_idle_clients_do_not_hold_broker`:
+  a standard user's open is refused at the bridge), `s0_eventlog` and `s0_hardening` (a session's SYSTEM is class 4).
