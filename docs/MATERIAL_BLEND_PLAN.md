@@ -209,7 +209,7 @@ No crash or error line in the shell log of the last run. A blend would have give
   "221" and "200" readings at one point were this effect seen through other parameters.) The client keeps one handle per
   window (an earlier version shared one variable; the handles are distinct in every run, the effects go to the right windows
   as far as the protocol shows), so the Glass window's backdrop rect really draws a tint it was not given, about two runs
-  in three, in the tint-over case only (with the blend, 28 of 28 checks and 28 of 28 Glass reads were right). Next: print the
+  in three, in the tint-over case only (with the blend, the 28 checks of `gpu-blend-test.sh` passed, its Glass reads included). Next: print the
   compositor's view (which rects exist, their size, colour and parent) after set_effects of both windows; guesses: the
   Acrylic rect is created with the Glass window's size when the two windows' updates interleave, or the Glass rect's colour
   is taken from the other window's effects state. Not found yet.
