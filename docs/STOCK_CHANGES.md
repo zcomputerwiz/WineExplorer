@@ -6,6 +6,20 @@ Convention for experimental items: work that is complete and tested but has no c
 process may set it before then. One helper parses it: `__wine_experimental_enabled(name)` in `include/wine/experimental.h`. Each
 experimental entry below names its feature.
 
+## win32u: NtUserDrawIconEx releases the icon before drawing (UWP, Wine branch `claude/drawiconex-unlock` 0bb6add2 on 99760120, 2026-11-28)
+
+* `dlls/win32u/cursoricon.c`: `NtUserDrawIconEx` copies the icon frame (bitmaps, size) and releases the icon object, and with
+  it the user lock, before it draws; stock Wine kept the icon, and so the user lock, through the whole drawing.
+* Why: drawing locks the destination DC, and updating a window DC takes the user lock after the DC lock (`update_dc` ->
+  `update_visible_region` -> `get_win_ptr`). With two threads on the same window DC the two orders deadlocked; a thread
+  exiting with the loader lock then queued on the user lock (imm32's thread detach, `NtUserQueryInputContext`) and the whole
+  process stopped. Notepad of the Windows App SDK, lab dev1 with WINEDEBUG trace+dxgi: about 1 run in 3 froze (typing stopped
+  after the first key, or the page never loaded); 0 of 10 with the change. Found with a lab-only user-lock owner report
+  (holder in `NtUserDrawIconEx` -> `NtGdiAlphaBlend`, waiters in `get_user_handle_ptr`).
+* Side effect: if another thread destroys the icon during the drawing, the drawing uses freed bitmap handles and fails
+  instead of deadlocking.
+* Tests: user32:cursoricon x86_64 and i386, 5225 tests each, 0 failures.
+
 ## coremessaging: Windows.System.DispatcherQueue, experimental, off unless `WINE_EXPERIMENTAL=dispatcherqueue` (UWP, Wine branch `claude/coremessaging-dq` d840cb8f, 2026-11-27)
 
 * `include/wine/experimental.h` (new, listed in `include/Makefile.in`): the shared `WINE_EXPERIMENTAL` parser described above.
