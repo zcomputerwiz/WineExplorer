@@ -5426,3 +5426,26 @@ its old physical size, and shrank or grew again at the next change. When a maxim
 posts the window a private message and converts `rcNormalPosition` on the window's own thread (`NtUserGetWindowPlacement`,
 `NtUserSetWindowPlacement`), by the same rule. Test: `scripts/wexbuild-root/wayland-placement-cases.sh` (`CASE=max`, plain
 window, all nine checks), and `wayland-scale-cycle.sh` (three cycles, twice, 12 of 12 each) as the regression.
+
+## win32u, server: GetWindowPlacement on a window of another process (B144, 2026-11-28; upstreamable)
+
+`server/protocol.def` (`window_shm_t`: `normal_rect`, `min_x`, `min_y`, `max_x`, `max_y`, `placement_flags`; the request
+`set_window_placement`; the constants `WINDOW_PLACEMENT_VALID`, `WINDOW_PLACEMENT_RESTORE_MAX`), `server/window.c`,
+`dlls/win32u/window.c` (`publish_window_placement`, `get_shared_window_placement`, `get_window_placement`),
+`dlls/win32u/ntuser_private.h` (`WIN_PLACEMENT_PUSHED`), `dlls/user32/tests/win.c`; Wine
+`claude/b144-placement-test` (two commits on development: the test, then the change). What a minimized or maximized window
+restores to (`rcNormalPosition`, the minimized and maximized positions, `WPF_RESTORETOMAXIMIZED`) lived only in the owner's
+WND, so another process got the current rectangle and dummy values (a `FIXME`); a program that asks about another process's
+window (the taskbar's restore, Task Manager) got the maximized rectangle as the place to restore to, and the shell's own
+conversion could not read it. The window's shared data now carries it. win32u sends it with `set_window_placement` when the
+window changes between normal, minimized and maximized, when `SetWindowPlacement` or the internal normal-placement setter
+changes it, and once to clear it when the window is normal again; a window that was never minimized or maximized costs
+nothing. For a window of another process `get_window_placement` reads it from the shared data (no server call). A window
+created already minimized or maximized has none until its first change, and falls back to the current rectangle as before.
+Checked against Windows (a probe running normal, maximize, minimize, restore from a second process: restore rectangle
+unchanged at every step, `WPF_RESTORETOMAXIMIZED` after minimize and after restore-to-maximized) and by
+`test_other_process_window`, 32-bit and 64-bit. **Known remaining difference (low, not part of this change):** the flags of
+a window maximized from the normal state stay `todo_wine`: Windows reports `WPF_RESTORETOMAXIMIZED` for it (checked, also in
+the owner), Wine reports 0 (`WIN_RESTORE_MAX` is only set when a minimized window is restored to maximized or when a
+maximized window is minimized), in the owner as well as in another process. **Server protocol version: the placeholder 999
+(from `make_requests`); the real number is assigned at merge.** The change is general Wine and meant for upstream.
