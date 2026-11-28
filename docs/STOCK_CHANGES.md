@@ -5386,11 +5386,11 @@ real SceneFX `tex.frag` run offscreen on llvmpipe), `scripts/wexbuild-root/acryl
 Vendored SceneFX (wexcomp `subprojects/scenefx`, listed in its `WEXCOMP-NOTES.txt`): `tex.frag` (GLES2 and GLES3) gets the
 two blends behind `material_blend`; `fx_render_texture_options`, `wlr_scene_rect` and `fx_pass.c`/`shaders.c` carry the
 parameters; the source buffers of `link_tex_program` grow to 4096 and 8192 bytes because the longer shader no longer fits
-the upstream 2048 and 4096 (a truncated shader on a real GPU). A rect with the blend is drawn with a copy of the scene's
-blur data without brightness, contrast, saturation and (almost) noise (`wlr_scene.c`); the scene's blur data, shared by
-every blurred surface, is not changed. GPU end-to-end test: `scripts/wexbuild-root/gpu-blend-test.sh`
+the upstream 2048 and 4096 (a truncated shader on a real GPU). GPU end-to-end test: `scripts/wexbuild-root/gpu-blend-test.sh`
 with `scripts/wex-material-client.c` (24 of 24 states equal the Windows values).
-Side effects of this work on the Wayland compositor, measured on a GPU (`docs/MATERIAL_BLEND_PLAN.md`, "Glass"): a plain blur-behind
-window reads 215 over a white wall in wexcomp 9fa2e486 and in this branch, against 225 in e206ca79 (the 25 % white default tint of
-Blur was removed in 9fa2e486, not by the blend); and a blurred surface next to an Acrylic or Mica window with the blend is no longer
-darkened a second time (the per-draw neutral blur copy), which master and 9fa2e486 still do next to a tint-over window.
+wexcomp's own setting (not vendored code), `wex-window.c`: the scene's shared blur is the plain blur (brightness, contrast and
+saturation 1, noise 0) where it had brightness 0.85, saturation 1.25 and noise 0.03 (B151): a blur-behind (Glass) window over a
+white wall read 215 (and 225 before the material defaults), it now reads the wall's own 255, as the X11 composer draws it. The
+blurred surfaces of the Wayland compositor are therefore up to 15 % lighter than before.
+Side effect of the material defaults (wexcomp 9fa2e486, not of the blend): no default tint for Blur, so a plain blur-behind
+window lost its 25 % white tint (225 over white before, measured on a GPU, `docs/MATERIAL_BLEND_PLAN.md`, "Glass").

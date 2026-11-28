@@ -19,7 +19,9 @@
  * along with this program; if not, see <https://www.gnu.org/licenses/>.
  */
 
-/* With GLASS set in the environment a 600x400 blur-behind window (no tint, no material) is opened under the material
+/* With WALLPAPER set in the environment the wall is a window of the desktop layer (the wallpaper that Mica samples; without
+ * it the wall is an ordinary toplevel, which only the live blur of Acrylic and Glass sees).
+ * With GLASS set in the environment a 600x400 blur-behind window (no tint, no material) is opened under the material
  * window (MATERIAL none: only that one), to check that the material does not change another blurred surface.
  * wex-material-client MATERIAL DARK R G B SECONDS [noblend]: connects to wexcomp's privileged socket (WAYLAND_DISPLAY is
  * the shell socket, wex-shell-0), opens a fullscreen wall of the flat colour R G B, then a 320x220 window whose buffer is
@@ -161,6 +163,15 @@ int main( int argc, char **argv )
     xdg_wm_base_add_listener( wm_base, &wm_listener, NULL );
 
     open_window( display, &wall, "wall", 1, 1280, 720, wall_pixel );
+    if (getenv( "WALLPAPER" ))
+    {
+        /* the wall as the wallpaper: a window of the desktop layer, which is what Mica's cached blur samples */
+        struct wex_window_v1 *wall_wex = wex_window_manager_v1_get_window( manager, wall.toplevel );
+        wex_window_v1_add_listener( wall_wex, &wex_listener, NULL );
+        wex_window_v1_set_layer( wall_wex, WEX_WINDOW_V1_LAYER_DESKTOP );
+        wl_display_roundtrip( display );
+        handle[0] = 0;
+    }
     if (getenv( "GLASS" ))
     {
         /* a plain blur-behind window (backdrop 1, no tint, no material) under the material window: it is the check that
@@ -192,6 +203,26 @@ int main( int argc, char **argv )
     printf( "handle %s, manager version %u, %s\n", handle, wex_window_manager_v1_get_version( manager ),
             noblend ? "tint over" : "set_material sent" );
     fflush( stdout );
+    if (getenv( "DIRTY" ))
+    {
+        /* after a second: a small extra window of the desktop layer, which makes wexcomp refresh Mica's cached blur
+         * (a window put into the desktop layer marks it dirty), to see what the refreshed cache samples */
+        struct win extra = { 0 };
+        struct wex_window_v1 *extra_wex;
+        time_t until = time( NULL ) + 2;
+
+        while (time( NULL ) < until)
+        {
+            struct pollfd pfd = { wl_display_get_fd( display ), POLLIN, 0 };
+            wl_display_flush( display );
+            if (poll( &pfd, 1, 100 ) > 0) wl_display_dispatch( display );
+        }
+        open_window( display, &extra, "extra", 0, 64, 64, 0xff000000u );
+        extra_wex = wex_window_manager_v1_get_window( manager, extra.toplevel );
+        wex_window_v1_add_listener( extra_wex, &wex_listener, NULL );
+        wex_window_v1_set_layer( extra_wex, WEX_WINDOW_V1_LAYER_DESKTOP );
+        wl_display_roundtrip( display );
+    }
 run:
     for (end = time( NULL ) + seconds; time( NULL ) < end;)
     {

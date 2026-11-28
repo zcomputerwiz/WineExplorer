@@ -131,17 +131,22 @@ No crash or error line in the shell log of the last run. A blend would have give
   client never got `set_material`; (2) SceneFX's tex shader source buffers (2048 and 4096 bytes) were too small for the
   longer shader: a truncated shader on a real GPU (`shaders.c`, now 4096 and 8192); (3) the shared blur's post effects of
   wexcomp (brightness 0.85, saturation 1.25, noise 0.03) darkened the backdrop before the blend (white came out 13 levels low),
-  so the Acrylic window's own draw gets the scene's blur without the post effects (a copy of the blur data for that rect's
-  draw only, `wlr_scene.c`: SceneFX keeps ONE blur setting for the whole scene, so changing it would have changed every other
-  blurred surface, which the first version did; the scene's values are untouched now). Checked: a plain blur-behind window
-  (Glass) reads 215 over a white wall and 255,0,0 over a red one alone, with an Acrylic window above it and with a Mica one
-  (`gpu-blend-test.sh`, 26 of 26 checks, twice; the first run after a compositor start can show one black frame).
-- **Open item, Mica's cached blur:** with the shared blur on any values other than the old triple (0.85, 1.25, 0.03; changing
-  only one value is enough), Mica over the test wall showed no chroma (the red wall gave 243 flat, a black backdrop), while
-  with the old triple it showed it. The test wall is an ordinary toplevel, while wexcomp's Mica samples `desktop_tree` through
-  `wlr_scene_optimized_blur`; the dependence on the exact values is not understood. Mica therefore keeps the old values
-  (it does not depend on brightness: L is 1). A real wallpaper under Mica on the GPU is not tested yet, and it should
-  be before Mica's chroma can be called right on Wayland.
+  so the shared blur is now neutral (B151, below). The history of that fix: first the shared blur was made neutral while an
+  Acrylic window had the blend (which changed every other blurred surface, since SceneFX keeps ONE blur setting for the
+  scene), then a per-draw copy for the material rect, and finally, once the Glass numbers showed the 15 % dimming is wrong for
+  every surface (X11 shows the backdrop itself), the shared blur neutral for everything; the per-draw copy is gone again.
+  A plain blur-behind window reads the wall's own colour alone and with an Acrylic or Mica window above it
+  (`gpu-blend-test.sh`; the first run after a compositor start can show one black frame, B150).
+- **Mica's cached blur: explained, not a bug (2026-11-28, `gpu/dirty.sh`, `WALLPAPER` and `DIRTY` options of the client).**
+  wexcomp's Mica draws `wlr_scene_optimized_blur`, the blur of `desktop_tree` only (the wallpaper and desktop-layer windows):
+  as on Windows, Mica sees the wallpaper, not the windows. The cache is rendered when it is marked dirty, and before its
+  first render (the first frames, "Failed to use optimized blur" once in the log) Mica shows the live blur of everything
+  behind it. My test wall was an ordinary toplevel, so a refreshed cache is right to show nothing of it: Mica over a red
+  plain wall reads 249,240,240 until a refresh and 243 flat (a black wallpaper) after it; over a red **wallpaper** (the
+  wall in the desktop layer) it reads 249,240,240 before and after, with the old blur values and with neutral ones. The
+  earlier "dependence on the exact blur values" was only this: changing the shared blur data marks the cache dirty
+  (`wlr_scene_set_blur_data`), which refreshed it. Open, minor: the live-blur look of the first frames (windows behind
+  Mica show for an instant until the cache exists).
 - **Wayland lab (WSL2):** broken separately, with and without this change and with master's own wexcomp pin: native foot
   windows show but Wine windows do not appear (`wayland-scale-cycle.sh`); the cause is not found. The Wine shell path of the
   Wayland client (`waylandwm.c`, `set_material` after `set_effects`) is therefore not tested end to end; the protocol and
@@ -187,3 +192,18 @@ No crash or error line in the shell log of the last run. A blend would have give
   above); **B151** Wayland (SceneFX) blurred surfaces are dimmed by the shared blur effects (Glass over white 215, not 255, as
   on X11 and in the parity script); **B152** a blurred surface is darkened a second time next to a tint-over Acrylic or Mica
   window (neighbouring blur effects leak, intermittent).
+
+## B151 and what is left (2026-11-28, later)
+
+- **B151 done in wexcomp (`wex-window.c`):** the shared blur is the plain blur (brightness, contrast, saturation 1, noise 0;
+  radius 12, 4 passes, as before). A Glass window over a white wall reads 255 and over a red wall 255,0,0, the wall itself,
+  as the X11 composer draws it and as the `Glass only` row of `material-parity-check.py` expects (it was 215 and 225 before). Acrylic
+  with the blend is unchanged (the blend was fitted to the plain backdrop; the per-draw neutral copy of the previous version is
+  removed). `gpu-blend-test.sh`: 28 of 28 checks (the 24 states, Glass identical alone and under Acrylic and Mica, and the new
+  check that Glass alone equals the wall). Not kept: SceneFX's noise 0.03 and saturation 1.25 look; Windows Acrylic has a
+  noise layer of 0.02, which X11 does not draw either; to add it later it has to be a per-material setting, not the shared blur.
+- **B152 is not brightness (new data):** with the shared blur neutral a Glass window next to a **tint-over** Acrylic or Mica window
+  (an older shell, `noblend`) still reads 221 instead of 255 in about half of the runs, so the effect is not the effects pass.
+  Not found yet; a guess to test: the blurred copy of the neighbouring window is drawn into the padded damage region (192 px)
+  around it, over the Glass window, or the Glass blur samples stale content (the other window's titlebar) in a partial
+  redraw. With the blend (this branch) it was not seen in 28 of 28 checks (9 of 9 and 26 of 26 earlier).

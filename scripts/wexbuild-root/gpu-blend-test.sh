@@ -83,6 +83,10 @@ for wall in "255 255 255" "255 0 0"; do
     alone=$(glass_pixel none 0 $wall); acrylic=$(glass_pixel acrylic 0 $wall); mica=$(glass_pixel mica 0 $wall)
     if [ "$alone" = "$acrylic" ] && [ "$alone" = "$mica" ]; then r=PASS; else r=FAIL; RC=1; fi
     echo "$r glass pixel over wall ($wall): alone $alone, with acrylic $acrylic, with mica $mica"
+    # B151: a plain blur-behind window shows the backdrop itself, as the X11 composer draws it (the wall's own colour)
+    want=$(echo $wall | awk '{printf "(%d, %d, %d)", $1, $2, $3}')
+    if [ "$alone" = "$want" ]; then r=PASS; else r=FAIL; RC=1; fi
+    echo "$r glass alone equals the wall $want (X11 parity): $alone"
 done
 kill $CPID; wait $CPID 2>/dev/null; rm -rf $R
 exit $RC
