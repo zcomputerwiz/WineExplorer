@@ -49,7 +49,8 @@ static struct wl_compositor *compositor;
 static struct wl_shm *shm;
 static struct xdg_wm_base *wm_base;
 static struct wex_window_manager_v1 *manager;
-static char handle[64];
+static char handle[64];                          /* the material window's */
+static char glass_handle[64], scratch_handle[64];   /* one buffer per window: the handle event of an older window may arrive late */
 
 struct win
 {
@@ -92,7 +93,7 @@ static const struct xdg_surface_listener surface_listener = { surface_configure 
 
 static void window_handle( void *data, struct wex_window_v1 *window, const char *value )
 {
-    snprintf( handle, sizeof(handle), "%s", value );
+    snprintf( data, 64, "%s", value );   /* data is the buffer of this window */
 }
 
 static struct wl_buffer *make_buffer( int width, int height, unsigned int pixel )
@@ -167,10 +168,9 @@ int main( int argc, char **argv )
     {
         /* the wall as the wallpaper: a window of the desktop layer, which is what Mica's cached blur samples */
         struct wex_window_v1 *wall_wex = wex_window_manager_v1_get_window( manager, wall.toplevel );
-        wex_window_v1_add_listener( wall_wex, &wex_listener, NULL );
+        wex_window_v1_add_listener( wall_wex, &wex_listener, scratch_handle );
         wex_window_v1_set_layer( wall_wex, WEX_WINDOW_V1_LAYER_DESKTOP );
         wl_display_roundtrip( display );
-        handle[0] = 0;
     }
     if (getenv( "GLASS" ))
     {
@@ -181,17 +181,16 @@ int main( int argc, char **argv )
 
         open_window( display, &glass, "glass", 0, 600, 400, 0 );
         glass_wex = wex_window_manager_v1_get_window( manager, glass.toplevel );
-        wex_window_v1_add_listener( glass_wex, &wex_listener, NULL );
+        wex_window_v1_add_listener( glass_wex, &wex_listener, glass_handle );
         wl_display_roundtrip( display );
-        if (!handle[0]) { fprintf( stderr, "no handle event\n" ); return 2; }
-        wex_window_manager_v1_set_effects( manager, handle, 0, 1, 0, 0, 0, 0, 0, 0 );
+        if (!glass_handle[0]) { fprintf( stderr, "no handle event\n" ); return 2; }
+        wex_window_manager_v1_set_effects( manager, glass_handle, 0, 1, 0, 0, 0, 0, 0, 0 );
         wl_display_roundtrip( display );
-        handle[0] = 0;
         if (!strcmp( argv[1], "none" )) goto run;
     }
     open_window( display, &window, "material", 0, 320, 220, 0 );
     wex = wex_window_manager_v1_get_window( manager, window.toplevel );
-    wex_window_v1_add_listener( wex, &wex_listener, NULL );
+    wex_window_v1_add_listener( wex, &wex_listener, handle );
     wl_display_roundtrip( display );
     if (!handle[0]) { fprintf( stderr, "no handle event\n" ); return 2; }
     /* set_effects: no corner radius, the backdrop, flags dark (2) and tint (4), the gray tint as 0xAARRGGBB */
@@ -200,8 +199,8 @@ int main( int argc, char **argv )
     if (!noblend && wex_window_manager_v1_get_version( manager ) >= 16)
         wex_window_manager_v1_set_material( manager, handle, y, l, a );
     wl_display_roundtrip( display );
-    printf( "handle %s, manager version %u, %s\n", handle, wex_window_manager_v1_get_version( manager ),
-            noblend ? "tint over" : "set_material sent" );
+    printf( "handle %s (glass %s), manager version %u, %s\n", handle, glass_handle[0] ? glass_handle : "-",
+            wex_window_manager_v1_get_version( manager ), noblend ? "tint over" : "set_material sent" );
     fflush( stdout );
     if (getenv( "DIRTY" ))
     {
@@ -219,7 +218,7 @@ int main( int argc, char **argv )
         }
         open_window( display, &extra, "extra", 0, 64, 64, 0xff000000u );
         extra_wex = wex_window_manager_v1_get_window( manager, extra.toplevel );
-        wex_window_v1_add_listener( extra_wex, &wex_listener, NULL );
+        wex_window_v1_add_listener( extra_wex, &wex_listener, scratch_handle );
         wex_window_v1_set_layer( extra_wex, WEX_WINDOW_V1_LAYER_DESKTOP );
         wl_display_roundtrip( display );
     }

@@ -202,8 +202,14 @@ No crash or error line in the shell log of the last run. A blend would have give
   removed). `gpu-blend-test.sh`: 28 of 28 checks (the 24 states, Glass identical alone and under Acrylic and Mica, and the new
   check that Glass alone equals the wall). Not kept: SceneFX's noise 0.03 and saturation 1.25 look; Windows Acrylic has a
   noise layer of 0.02, which X11 does not draw either; to add it later it has to be a per-material setting, not the shared blur.
-- **B152 is not brightness (new data):** with the shared blur neutral a Glass window next to a **tint-over** Acrylic or Mica window
-  (an older shell, `noblend`) still reads 221 instead of 255 in about half of the runs, so the effect is not the effects pass.
-  Not found yet; a guess to test: the blurred copy of the neighbouring window is drawn into the padded damage region (192 px)
-  around it, over the Glass window, or the Glass blur samples stale content (the other window's titlebar) in a partial
-  redraw. With the blend (this branch) it was not seen in 28 of 28 checks (9 of 9 and 26 of 26 earlier).
+- **B152 narrowed (2026-11-28, `gpu/b152.sh`, six fresh compositors, tint-over Acrylic window above a Glass window, shared
+  blur neutral, row y = 360 of the screenshot):** it is not brightness and not the shared blur values. In 4 of 6 runs the whole
+  area of the Glass window (x 340 to 939, the Glass window's 600 px) reads the Acrylic's opaque tint colour 243, in the other 2
+  only the Acrylic window's own area (480 to 799) does and the Glass window reads the wall's 255 as it should. (The earlier
+  "221" and "200" readings at one point were this effect seen through other parameters.) The client keeps one handle per
+  window (an earlier version shared one variable; the handles are distinct in every run, the effects go to the right windows
+  as far as the protocol shows), so the Glass window's backdrop rect really draws a tint it was not given, about two runs
+  in three, in the tint-over case only (with the blend, 28 of 28 checks and 28 of 28 Glass reads were right). Next: print the
+  compositor's view (which rects exist, their size, colour and parent) after set_effects of both windows; guesses: the
+  Acrylic rect is created with the Glass window's size when the two windows' updates interleave, or the Glass rect's colour
+  is taken from the other window's effects state. Not found yet.
