@@ -85,3 +85,32 @@ What this shows:
 
 Not measured: the blur radius in pixels (the checkerboard strip is in the data; a fit is still to be done), noise or luminosity
 layers, and how the tint depends on `ColorizationColor` and the wallpaper.
+
+## Mica and Mica Alt over flat wallpapers, in the Windows 11 reference VM (2026-11-28; `dwm-material-measure-probe`)
+
+Goal: a table row for Mica Alt (`docs/EFFECT_POLICY_NOTE.md`). A probe sets a flat 16x16 wallpaper (black, white, gray, red or
+blue), shows one 320x220 window whose whole client area is the backdrop (frame extended with margins -1, active, light or dark,
+Mica 2 or Mica Alt 4), and the host reads the pixel at the middle of the window from the VM's own framebuffer
+(`VBoxManage controlvm screenshotpng`; the guest's BitBlt gave the same value for the first window, the host read is what is
+displayed). One process per state; the wallpaper is put back afterwards.
+
+Result, ten of the twenty states (the run stopped when VirtualBox's guest control wedged; the rest was not needed):
+
+| Window | Black wallpaper | White wallpaper | Gray wallpaper |
+| --- | --- | --- | --- |
+| Mica light | 243,243,243 | 243,243,243 | 243,243,243 |
+| Mica Alt light | 232,232,232 | 232,232,232 | 243,243,243 (a stale window, not trusted) |
+| Mica dark | 32,32,32 | 32,32,32 | not recorded |
+| Mica Alt dark | 32,32,32 | 32,32,32 | not recorded |
+
+**The colour does not depend on the wallpaper at all, and is flat across the window.** This VM has no GPU (VirtualBox VGA), so
+Windows draws the backdrop's solid fallback colour instead of the blurred wallpaper under a tint: Mica light 0xF3F3F3 and dark
+0x202020, which are the colours of the shared tint table (`wex_material_default_tint`) and of the X11 painter, and Mica Alt
+light 0xE8E8E8 (232), dark 0x202020. **What this does not give:** the alpha of the real material, so no Mica Alt row for the
+table (a row needs the tint colour and its opacity over the wallpaper, which only a machine with hardware composition
+shows). The one new fact is the solid fallback of Mica Alt in light mode, 232 against Mica's 243. Acrylic (3) was not
+measured: its window hung this VM's compositor. A real measurement needs a physical Windows machine with transparency effects
+on, or a VM with a GPU.
+Method notes: use one probe process per state (a second window in one process stalled the VM's message pump); keep the log
+file open with shared access when the host copies it out; `guestcontrol` needs the account's password file (never opened or
+printed) and the VM needs its user logged in (it logs in by itself since 2026-11-28).
