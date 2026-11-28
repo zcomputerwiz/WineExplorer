@@ -5364,6 +5364,8 @@ nothing. For a window of another process `get_window_placement` reads it from th
 created already minimized or maximized has none until its first change, and falls back to the current rectangle as before.
 Checked against Windows (a probe running normal, maximize, minimize, restore from a second process: restore rectangle
 unchanged at every step, `WPF_RESTORETOMAXIMIZED` after minimize and after restore-to-maximized) and by
-`test_other_process_window`, 32-bit and 64-bit; the flags of a window maximized from the normal state stay `todo_wine`
-(Windows reports `WPF_RESTORETOMAXIMIZED`, Wine does not even in the owner). **Server protocol version: the placeholder 999
+`test_other_process_window`, 32-bit and 64-bit. **Known remaining difference (low, not part of this change):** the flags of
+a window maximized from the normal state stay `todo_wine`: Windows reports `WPF_RESTORETOMAXIMIZED` for it (checked, also in
+the owner), Wine reports 0 (`WIN_RESTORE_MAX` is only set when a minimized window is restored to maximized or when a
+maximized window is minimized), in the owner as well as in another process. **Server protocol version: the placeholder 999
 (from `make_requests`); the real number is assigned at merge.** The change is general Wine and meant for upstream.
