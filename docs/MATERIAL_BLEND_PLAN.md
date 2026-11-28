@@ -202,14 +202,20 @@ No crash or error line in the shell log of the last run. A blend would have give
   removed). `gpu-blend-test.sh`: 28 of 28 checks (the 24 states, Glass identical alone and under Acrylic and Mica, and the new
   check that Glass alone equals the wall). Not kept: SceneFX's noise 0.03 and saturation 1.25 look; Windows Acrylic has a
   noise layer of 0.02, which X11 does not draw either; to add it later it has to be a per-material setting, not the shared blur.
-- **B152 narrowed (2026-11-28, `gpu/b152.sh`, six fresh compositors, tint-over Acrylic window above a Glass window, shared
-  blur neutral, row y = 360 of the screenshot):** it is not brightness and not the shared blur values. In 4 of 6 runs the whole
-  area of the Glass window (x 340 to 939, the Glass window's 600 px) reads the Acrylic's opaque tint colour 243, in the other 2
-  only the Acrylic window's own area (480 to 799) does and the Glass window reads the wall's 255 as it should. (The earlier
-  "221" and "200" readings at one point were this effect seen through other parameters.) The client keeps one handle per
-  window (an earlier version shared one variable; the handles are distinct in every run, the effects go to the right windows
-  as far as the protocol shows), so the Glass window's backdrop rect really draws a tint it was not given, about two runs
-  in three, in the tint-over case only (with the blend, the 28 checks of `gpu-blend-test.sh` passed, its Glass reads included). Next: print the
-  compositor's view (which rects exist, their size, colour and parent) after set_effects of both windows; guesses: the
-  Acrylic rect is created with the Glass window's size when the two windows' updates interleave, or the Glass rect's colour
-  is taken from the other window's effects state. Not found yet.
+- **B152 found and fixed (2026-11-28, wexcomp `claude/b152-blur-damage`, `gpu/b152.sh`):** a Glass window under a tint-over Acrylic
+  window showed, in about two runs in three, a blurred copy of the Acrylic window with a dark halo around it (viewed in the
+  frames: the halo has the shape of the 192 px padding ring around the Acrylic window). It is SceneFX's partial-redraw
+  machinery with two blurred surfaces: before a partial redraw it saves the padding pixels around the blur and draws them back
+  over the blur artifacts afterwards, and those saved pixels were stale. Evidence: with `WLR_SCENE_DEBUG_DAMAGE=rerender` (the
+  whole output redrawn, the path that does not save padding) 7 of 8 runs were right (the eighth was the all-black frame of
+  B150); redrawing all blurred surfaces as a unit did not help (8 of 10 still wrong); damaging the whole output while a
+  blurred surface is visible (the whole-output path of `wlr_scene.c` always taken) gives 12 of 12 right (the Glass window
+  reads 254, the wall, no halo), and `gpu-blend-test.sh` 28 of 28 twice and the Mica cache test unchanged. Not the shared
+  blur values, not brightness, not my client's handles (those were checked first and ruled out).
+  **Cost:** every frame redraws the whole output while a blurred surface is visible (any change anywhere, a moving cursor
+  included, causes a frame); the blur itself is still computed only for the blurred surfaces' own regions. Not measured; the
+  cheaper alternative would be to find why the saved padding is stale (the buffer age of the headless backend's swapchain is a
+  suspect) and keep partial redraws.
+- **B150 is not a damage problem:** the all-black screenshot also appeared under `WLR_SCENE_DEBUG_DAMAGE=rerender` (1 of 8)
+  and once in 6 runs of the pin base with neutral blur (and none in 12 runs with whole-output damage), so redrawing the
+  whole output does not explain it; still open, own investigation (a first frame not presented yet when grim copies?).

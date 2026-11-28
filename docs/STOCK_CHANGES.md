@@ -5394,3 +5394,8 @@ white wall read 215 (and 225 before the material defaults), it now reads the wal
 blurred surfaces of the Wayland compositor are therefore up to 15 % lighter than before.
 Side effect of the material defaults (wexcomp 9fa2e486, not of the blend): no default tint for Blur, so a plain blur-behind
 window lost its 25 % white tint (225 over white before, measured on a GPU, `docs/MATERIAL_BLEND_PLAN.md`, "Glass").
+Vendored SceneFX, `types/scene/wlr_scene.c` (wexcomp `claude/b152-blur-damage`, B152): while a blurred surface is visible the output
+damage is always the whole output (the existing whole-output path of the blur artifact prevention is always taken). SceneFX's partial
+redraw saved the padding around the blur and drew it back over the artifacts, and with two blurred windows those saved pixels were
+stale (a Glass window showed a blurred copy of the Acrylic window above it, with a dark halo). Cost: a full-output redraw per frame
+while a blurred surface is visible. Test: `scripts/wexbuild-root/gpu-blend-test.sh` and the capture in `docs/MATERIAL_BLEND_PLAN.md`.
