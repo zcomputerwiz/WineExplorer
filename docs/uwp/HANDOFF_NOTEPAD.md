@@ -867,7 +867,14 @@ title, File/Edit/View, the formatting toolbar and the status bar ("Ln 1, Col 6",
 - Wine `claude/d2d-update-rect`: slot 9 and slots 6/7 (the slot 6 rectangle is private data of the texture that d2d1 adds to its
   scissor rectangle), tests in d2d1 (`test_context_private_update_rect`, `test_context_d3d11_update_rect`).
 
-Open, intermittent (lab dev1, about 1 run in 3 with WINEDEBUG trace+dxgi, fewer without): three failure shapes.
+**Solved 2026-11-28 (shapes 1 and 2 below): a win32u deadlock.** `NtUserDrawIconEx` held the icon, and so the user lock, while
+drawing into a window DC; another thread on that DC holds the DC lock and takes the user lock (`update_dc`); an exiting
+thread with the loader lock then queues on the user lock. Fix: Wine `claude/drawiconex-unlock` 0bb6add2 (0 of 10 runs froze,
+about 1 in 3 before). Found with lab-only reports of the user-lock owner (`ulock-warn*.py` in the scratchpad: holder thread,
+caller offsets resolved with addr2line). imm32 and the dcomp repaint-sink lookup were bystanders. Shape 3 (a status-bar field
+missing, e.g. no "5 characters") is still open and is not a hang.
+
+Earlier notes, intermittent (lab dev1, about 1 run in 3 with WINEDEBUG trace+dxgi, fewer without): three failure shapes.
 1. Loader-lock deadlock: `err:sync:RtlpWaitForCriticalSection ... loader_section wait timed out ... blocked by 01c4` (runs hc2, he1;
    the holder logs nothing); the whole process stops, typing stops after the first key or earlier. One stack caught (hb9, only
    Wine frames kept): a thread in `LdrShutdownThread` -> imm32 `IMM_FreeThreadData` (+0xb, inside
