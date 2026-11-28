@@ -1006,7 +1006,7 @@ NTSTATUS composition_backdrop( void *args )
 {
     struct composition_backdrop_params *params = args;
     if (!begin_call( &params->err )) return STATUS_SUCCESS;
-    params->err = compose_backdrop( params->window, params->backdrop, params->tint, params->region );
+    params->err = compose_backdrop( params->window, params->backdrop, params->tint, params->region, params->blend );
     end_call();
     return STATUS_SUCCESS;
 }
@@ -1424,6 +1424,13 @@ static NTSTATUS x11_apply_effects(void *args)
         backdrop.backdrop = backdrops[effect->kind];
         if (effect->dark) backdrop.backdrop |= WEX_BACKDROP_DARK;
         if (effect->tinted) backdrop.backdrop |= WEX_BACKDROP_TINT;
+        TRACE( "window %I64x kind %lu tinted %d blend %#lx.\n", (UINT64)params->window, (unsigned long)effect->kind,
+               effect->tinted, (unsigned long)effect->blend );
+        if (effect->blend & WEX_BLEND_VALID)
+        {
+            backdrop.backdrop |= WEX_BACKDROP_BLEND;
+            backdrop.blend = effect->blend;
+        }
         if (effect->has_region)
         {
             backdrop.backdrop |= WEX_BACKDROP_REGION;

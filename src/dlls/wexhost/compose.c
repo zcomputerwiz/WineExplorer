@@ -90,7 +90,8 @@ static void (*pXDamageSubtract)( Display *, Damage, XserverRegion, XserverRegion
     FUNC(XSync) FUNC(XInternAtom) FUNC(XGetSelectionOwner) FUNC(XSetSelectionOwner) \
     FUNC(XCreateSimpleWindow) FUNC(XDestroyWindow) FUNC(XGetWindowProperty) \
     FUNC(XCreatePixmap) FUNC(XFreePixmap) FUNC(XTranslateCoordinates) FUNC(XSendEvent) \
-    FUNC(XGrabServer) FUNC(XUngrabServer) FUNC(XChangeProperty)
+    FUNC(XGrabServer) FUNC(XUngrabServer) FUNC(XChangeProperty) \
+    FUNC(XGetImage) FUNC(XPutImage) FUNC(XCreateGC) FUNC(XFreeGC)
 #define COMPOSITE_FUNCS \
     FUNC(XCompositeQueryExtension) FUNC(XCompositeQueryVersion) FUNC(XCompositeRedirectSubwindows) \
     FUNC(XCompositeUnredirectSubwindows) FUNC(XCompositeNameWindowPixmap) \
@@ -137,6 +138,7 @@ struct window
     int margin[4];
     unsigned int backdrop;   /* WEX_BACKDROP_* */
     unsigned int tint;       /* with WEX_BACKDROP_TINT: 0xAABBGGRR */
+    unsigned int blend;      /* with WEX_BACKDROP_BLEND: WEX_BLEND_PACK (lightness, luminosity opacity, tint alpha) */
     int region[4];           /* with WEX_BACKDROP_REGION: left, top, right, bottom in the client area */
     BOOL blur_expanded;      /* expand_blur_damage: this frame's damage already covers the blur area */
     Window above;            /* the sibling below, from the last ConfigureNotify */
@@ -330,14 +332,16 @@ static void update_backdrop( struct window *w )
     unsigned long count, left;
     unsigned char *data = NULL;
     w->backdrop = 0;
-    if (pXGetWindowProperty( dpy, w->id, backdrop_atom, 0, 6, False, XA_CARDINAL,
+    w->blend = 0;
+    if (pXGetWindowProperty( dpy, w->id, backdrop_atom, 0, 7, False, XA_CARDINAL,
                              &actual, &format, &count, &left, &data ) == Success &&
-        actual == XA_CARDINAL && format == 32 && count == 6)
+        actual == XA_CARDINAL && format == 32 && (count == 6 || count == 7))
     {
         unsigned long *values = (unsigned long *)data;
         w->backdrop = values[0];
         w->tint = values[1];
         for (i = 0; i < 4; i++) w->region[i] = (int)values[2 + i];
+        if (count == 7 && (w->backdrop & WEX_BACKDROP_BLEND)) w->blend = values[6];
     }
     if (data) pXFree( data );
 }
@@ -571,9 +575,17 @@ static struct window *wallpaper_window( struct window *desk )
     return w ? w : desk;
 }
 
+/* The luminosity and colour blend (blend_pixmap) is done on the smallest, blurred image, before it is scaled up: the
+ * backdrop there is smooth, so this is the same picture at a thousandth of the pixels. */
+struct blend_params { unsigned int blend, tint; };
+static BOOL blend_pixmap( Pixmap pixmap, const XRenderPictFormat *format, int pw, int ph, unsigned int blend,
+                          unsigned int tint );
+
 /* Halve source (width x height) steps times, then scale it back up into dest at (x, y), through mask (a window's
- * opacity) if any; the source's transform is reset afterwards. */
-static void blur_into( Picture source, int width, int height, int steps, Picture dest, int x, int y, Picture mask )
+ * opacity) if any; the source's transform is reset afterwards. With bp the smallest image is blended first and
+ * *blended says whether that worked. */
+static void blur_into( Picture source, int width, int height, int steps, Picture dest, int x, int y, Picture mask,
+                       const struct blend_params *bp, BOOL *blended )
 {
     XRenderPictureAttributes attr = { 0 };
     XRenderPictFormat *format = pXRenderFindStandardFormat( dpy, PictStandardRGB24 );
@@ -581,6 +593,7 @@ static void blur_into( Picture source, int width, int height, int steps, Picture
     Picture level[2] = { 0 }, from = source;
     int i, w = width, h = height;
 
+    if (blended) *blended = FALSE;
     if (!format) return;
     attr.repeat = RepeatPad;   /* the upscale samples half a pixel past the edges */
     for (i = 0; i < steps && w > 1 && h > 1; i++)
@@ -596,6 +609,7 @@ static void blur_into( Picture source, int width, int height, int steps, Picture
         w = nw;
         h = nh;
     }
+    if (bp && i > 0 && blended) *blended = blend_pixmap( pixmap[(i - 1) & 1], format, w, h, bp->blend, bp->tint );
     set_scale( from, (double)w / width, (double)h / height, "bilinear" );
     pXRenderComposite( dpy, mask ? PictOpOver : PictOpSrc, from, mask, dest, 0, 0, 0, 0, x, y, width, height );
     set_scale( source, 1, 1, "nearest" );
@@ -619,7 +633,7 @@ static void build_mica( struct window *desk )
     *x_error = 0;
     mica_pixmap = pXCreatePixmap( dpy, root, desk->attr.width, desk->attr.height, 24 );
     mica_picture = pXRenderCreatePicture( dpy, mica_pixmap, format, 0, NULL );
-    blur_into( desk->picture, desk->attr.width, desk->attr.height, MICA_STEPS, mica_picture, 0, 0, None );
+    blur_into( desk->picture, desk->attr.width, desk->attr.height, MICA_STEPS, mica_picture, 0, 0, None, NULL, NULL );
     if (!sync_ok())
     {
         free_mica();
@@ -681,6 +695,196 @@ static void expand_blur_damage(void)
     } while (grown);
 }
 
+/* The luminosity and colour blend of docs/MATERIAL_BLEND_NOTE.md on a pixmap of the blurred backdrop, per pixel on the
+ * CPU: x = b + L (SetLum(b, Y) - b), out = x + a (SetLum(t, Lum(x)) - x), with the luma weights 0.30, 0.59, 0.11 and
+ * the clip of the non-separable blend modes. blend is WEX_BLEND_PACK(Y, L, a); tint is 0xAABBGGRR (its alpha unused). */
+static double luma( const double *c ) { return 0.30 * c[0] + 0.59 * c[1] + 0.11 * c[2]; }
+
+static void set_lum( double *c, double l )
+{
+    double d = l - luma( c ), n, x;
+    int i;
+
+    for (i = 0; i < 3; i++) c[i] += d;
+    n = min( min( c[0], c[1] ), c[2] );
+    x = max( max( c[0], c[1] ), c[2] );
+    if (n < 0) for (i = 0; i < 3; i++) c[i] = l + (c[i] - l) * l / (l - n);
+    if (x > 1) for (i = 0; i < 3; i++) c[i] = l + (c[i] - l) * (1 - l) / (x - l);
+}
+
+static void blend_rgb( double *c, unsigned int blend, const double *tint )
+{
+    double y = (blend & 0xff) / 255.0, opacity = (blend >> 8 & 0xff) / 255.0, alpha = (blend >> 16 & 0xff) / 255.0;
+    double s[3], x[3], t[3];
+    int i;
+
+    for (i = 0; i < 3; i++) s[i] = c[i];
+    set_lum( s, y );
+    for (i = 0; i < 3; i++) x[i] = c[i] + opacity * (s[i] - c[i]);
+    for (i = 0; i < 3; i++) t[i] = tint[i];
+    set_lum( t, luma( x ) );
+    for (i = 0; i < 3; i++) c[i] = x[i] + alpha * (t[i] - x[i]);
+}
+
+/* The pixel layout is the one of the XRender format the pixmap's picture was made with (the pixmap's own image has no
+ * masks): 8 bit channels with distinct byte shifts, a 32 bit pixel, either byte order. Anything else returns FALSE, and
+ * the caller draws the tint over the backdrop as before. */
+static BOOL blend_layout( const XRenderPictFormat *format, const XImage *image, int *shift )
+{
+    const XRenderDirectFormat *d;
+
+    if (!format || format->type != PictTypeDirect || image->bits_per_pixel != 32) return FALSE;
+    d = &format->direct;
+    if (d->redMask != 0xff || d->greenMask != 0xff || d->blueMask != 0xff) return FALSE;
+    if ((d->red | d->green | d->blue) & 7) return FALSE;
+    if (d->red > 24 || d->green > 24 || d->blue > 24) return FALSE;
+    if (d->red == d->green || d->red == d->blue || d->green == d->blue) return FALSE;
+    shift[0] = d->red; shift[1] = d->green; shift[2] = d->blue;
+    return image->byte_order == LSBFirst || image->byte_order == MSBFirst;
+}
+
+static unsigned int get_pixel( const unsigned char *p, int byte_order )
+{
+    return byte_order == LSBFirst ? p[0] | p[1] << 8 | p[2] << 16 | (unsigned int)p[3] << 24
+                                  : p[3] | p[2] << 8 | p[1] << 16 | (unsigned int)p[0] << 24;
+}
+
+static void put_pixel( unsigned char *p, unsigned int v, int byte_order )
+{
+    if (byte_order == LSBFirst) { p[0] = v; p[1] = v >> 8; p[2] = v >> 16; p[3] = v >> 24; }
+    else { p[3] = v; p[2] = v >> 8; p[1] = v >> 16; p[0] = v >> 24; }
+}
+
+/* The same blend in integers, for the common case of a neutral tint (all the materials' own tints): the luma is
+ * (77 r + 151 g + 28 b) >> 8, the weights 0.30, 0.59, 0.11 in 256ths. Y, L and a are 0..255. The luminosity step shifts
+ * every channel by the same amount unless a channel leaves 0..255 (a saturated colour), when SetLum clips toward the
+ * new luma; the colour step with a neutral tint moves each channel toward the luma by a. Equal to blend_rgb to one level. */
+static inline int idiv255( int v ) { return v >= 0 ? (v * 257 + 32768) >> 16 : -((-v * 257 + 32768) >> 16); }
+
+static inline unsigned int blend_neutral( int r, int g, int b, int y, int lop, int alpha )
+{
+    int c[3] = { r, g, b }, i, s[3], d = y - ((77 * r + 151 * g + 28 * b + 128) >> 8);
+    int n = min( min( r, g ), b ) + d, x = max( max( r, g ), b ) + d, lx;
+
+    for (i = 0; i < 3; i++) s[i] = c[i] + d;
+    if (n < 0) for (i = 0; i < 3; i++) s[i] = y + (s[i] - y) * y / (y - n);
+    if (x > 255) for (i = 0; i < 3; i++) s[i] = y + (s[i] - y) * (255 - y) / (x - y);
+    for (i = 0; i < 3; i++) s[i] = c[i] + idiv255( (s[i] - c[i]) * lop );
+    lx = (77 * s[0] + 151 * s[1] + 28 * s[2] + 128) >> 8;
+    for (i = 0; i < 3; i++)
+    {
+        s[i] += idiv255( (lx - s[i]) * alpha );
+        s[i] = s[i] < 0 ? 0 : s[i] > 255 ? 255 : s[i];
+    }
+    return s[0] << 16 | s[1] << 8 | s[2];   /* r, g, b as 0xRRGGBB */
+}
+
+/* trace of the cost of the CPU pass (get image, per pixel blend, put image), a line per 60 calls; +wexhost */
+static void blend_stats( int pw, int ph, double ms, const double *part )
+{
+    static double total, worst, parts[3];
+    static int calls;
+    int i;
+
+    total += ms;
+    for (i = 0; i < 3; i++) parts[i] += part[i];
+    if (ms > worst) worst = ms;
+    if (++calls < 60) return;
+    TRACE( "blend %dx%d: %d calls, mean %.3f ms (get %.3f, blend %.3f, put %.3f), worst %.3f ms.\n", pw, ph, calls,
+           total / calls, parts[0] / calls, parts[1] / calls, parts[2] / calls, worst );
+    calls = 0;
+    total = worst = parts[0] = parts[1] = parts[2] = 0;
+}
+
+static BOOL blend_pixmap_timed( Pixmap pixmap, const XRenderPictFormat *format, int pw, int ph, unsigned int blend,
+                                unsigned int tint, double *part );
+
+static BOOL blend_pixmap( Pixmap pixmap, const XRenderPictFormat *format, int pw, int ph, unsigned int blend,
+                          unsigned int tint )
+{
+    struct timespec t0, t1;
+    double part[3] = { 0, 0, 0 };
+    BOOL ok;
+
+    clock_gettime( CLOCK_MONOTONIC, &t0 );
+    ok = blend_pixmap_timed( pixmap, format, pw, ph, blend, tint, part );
+    clock_gettime( CLOCK_MONOTONIC, &t1 );
+    if (ok) blend_stats( pw, ph, (t1.tv_sec - t0.tv_sec) * 1000.0 + (t1.tv_nsec - t0.tv_nsec) / 1e6, part );
+    return ok;
+}
+
+static double elapsed_ms( const struct timespec *a, const struct timespec *b )
+{
+    return (b->tv_sec - a->tv_sec) * 1000.0 + (b->tv_nsec - a->tv_nsec) / 1e6;
+}
+
+static BOOL blend_pixmap_timed( Pixmap pixmap, const XRenderPictFormat *format, int pw, int ph, unsigned int blend,
+                                unsigned int tint, double *part )
+{
+    struct timespec t0, t1, t2, t3;
+    XImage *image;
+    double tint_rgb[3] = { (tint & 0xff) / 255.0, (tint >> 8 & 0xff) / 255.0, (tint >> 16 & 0xff) / 255.0 };
+    BOOL ok = FALSE, neutral = (tint & 0xff) == (tint >> 8 & 0xff) && (tint & 0xff) == (tint >> 16 & 0xff);
+    int shift[3], x, y, i;
+    GC gc;
+
+    clock_gettime( CLOCK_MONOTONIC, &t0 );
+    image = pXGetImage( dpy, pixmap, 0, 0, pw, ph, AllPlanes, ZPixmap );
+    clock_gettime( CLOCK_MONOTONIC, &t1 );
+    part[0] = elapsed_ms( &t0, &t1 );
+    if (!image) return FALSE;
+    if (blend_layout( format, image, shift ) && (gc = pXCreateGC( dpy, pixmap, 0, NULL )))
+    {
+        unsigned int keep = ~(0xffu << shift[0] | 0xffu << shift[1] | 0xffu << shift[2]);
+        int by = blend & 0xff, bl = blend >> 8 & 0xff, ba = blend >> 16 & 0xff;
+
+        for (y = 0; y < ph; y++)
+        {
+            unsigned char *row = (unsigned char *)image->data + y * image->bytes_per_line;
+            for (x = 0; x < pw; x++)
+            {
+                unsigned int pixel = get_pixel( row + x * 4, image->byte_order ), out;
+
+                if (neutral)
+                {
+                    unsigned int rgb = blend_neutral( pixel >> shift[0] & 0xff, pixel >> shift[1] & 0xff,
+                                                      pixel >> shift[2] & 0xff, by, bl, ba );
+                    out = (pixel & keep) | (rgb >> 16) << shift[0] | (rgb >> 8 & 0xff) << shift[1] | (rgb & 0xff) << shift[2];
+                }
+                else
+                {
+                    double c[3] = { (pixel >> shift[0] & 0xff) / 255.0, (pixel >> shift[1] & 0xff) / 255.0,
+                                    (pixel >> shift[2] & 0xff) / 255.0 };
+
+                    out = pixel & keep;
+                    blend_rgb( c, blend, tint_rgb );
+                    for (i = 0; i < 3; i++)
+                        out |= (c[i] <= 0 ? 0 : c[i] >= 1 ? 255 : (unsigned int)(c[i] * 255 + 0.5)) << shift[i];
+                }
+                put_pixel( row + x * 4, out, image->byte_order );
+            }
+        }
+        clock_gettime( CLOCK_MONOTONIC, &t2 );
+        part[1] = elapsed_ms( &t1, &t2 );
+        pXPutImage( dpy, pixmap, gc, image, 0, 0, 0, 0, pw, ph );
+        pXFreeGC( dpy, gc );
+        clock_gettime( CLOCK_MONOTONIC, &t3 );
+        part[2] = elapsed_ms( &t2, &t3 );
+        ok = TRUE;
+    }
+    else WARN( "no blend for a %dx%d image of %d bits, byte order %d: the tint is drawn over.\n", pw, ph,
+               image->bits_per_pixel, image->byte_order );
+    image->f.destroy_image( image );
+    return ok;
+}
+
+/* the tint colour of the blend: the one the shell sent (0xAABBGGRR), else the gray default of the material */
+static unsigned int blend_tint( const struct window *w )
+{
+    unsigned int gray = w->backdrop & WEX_BACKDROP_DARK ? 0x20 : 0xf3;
+    return (w->backdrop & WEX_BACKDROP_TINT) ? w->tint : 0xff000000 | gray << 16 | gray << 8 | gray;
+}
+
 /* A premultiplied tint over the back picture, faded with the window's opacity */
 static void fill_tint( const struct window *w, XRenderColor tint, int x, int y, int width, int height )
 {
@@ -706,6 +910,7 @@ static void paint_accent( const struct window *w )
     XserverRegion area = clip;
     XRenderColor tint = { 0 };
     BOOL acrylic = !!(w->backdrop & WEX_BACKDROP_ACRYLIC);
+    BOOL blended = FALSE;   /* the luminosity and colour blend replaced the blur copy and the tint */
 
     if (!format || !r.width || !r.height) return;
     if (w->backdrop & WEX_BACKDROP_REGION)
@@ -728,12 +933,19 @@ static void paint_accent( const struct window *w )
         pXFixesSetPictureClipRegion( dpy, back_picture, 0, 0, None );
         pXRenderComposite( dpy, PictOpSrc, back_picture, None, copy, r.x, r.y, 0, 0, 0, 0, r.width, r.height );
         pXFixesSetPictureClipRegion( dpy, back_picture, 0, 0, area );
-        blur_into( copy, r.width, r.height, acrylic ? ACRYLIC_STEPS : BLUR_STEPS, back_picture, r.x, r.y, w->alpha );
+        {
+            struct blend_params bp = { w->blend, blend_tint( w ) };
+            BOOL want = (w->blend & WEX_BLEND_VALID) && acrylic;
+
+            blur_into( copy, r.width, r.height, acrylic ? ACRYLIC_STEPS : BLUR_STEPS, back_picture, r.x, r.y, w->alpha,
+                       want ? &bp : NULL, &blended );
+        }
         pXRenderFreePicture( dpy, copy );
         pXFreePixmap( dpy, pixmap );
     }
-    /* ponytail: no luminosity layer or noise under the Acrylic tint */
-    if (w->backdrop & WEX_BACKDROP_TINT)
+    /* ponytail: no noise under the Acrylic tint; the luminosity layer is the blend above when the shell sent one */
+    if (blended) tint.alpha = 0;
+    else if (w->backdrop & WEX_BACKDROP_TINT)
     {
         unsigned int a = w->tint >> 24;
         tint.alpha = a * 257;
@@ -772,6 +984,46 @@ static void paint_mica( const struct window *w )
         alpha = w->tint >> 24;
     }
     if (mica_dirty) build_mica( desk );
+    if ((w->blend & WEX_BLEND_VALID) && mica_picture && desk)
+    {
+        /* the window's box of the cached desktop (already blurred, so smooth) sampled down to a 32nd, blended on the CPU
+         * there, and scaled up under the clip and opacity */
+        XRenderPictFormat *format = pXRenderFindStandardFormat( dpy, PictStandardRGB24 );
+        XRenderPictureAttributes attr = { 0 };
+        int x = max( w->x, 0 ), y = max( w->y, 0 );
+        int right = min( w->x + w->attr.width + 2 * w->attr.border_width, width );
+        int bottom = min( w->y + w->attr.height + 2 * w->attr.border_width, height );
+        int bw = right - x, bh = bottom - y, nw = max( bw / 32, 1 ), nh = max( bh / 32, 1 );
+
+        if (format && bw > 0 && bh > 0)
+        {
+            Pixmap small = pXCreatePixmap( dpy, root, nw, nh, 24 );
+            Picture small_picture;
+            XTransform transform = {{{ 0 }}};
+            BOOL done;
+
+            attr.repeat = RepeatPad;
+            small_picture = pXRenderCreatePicture( dpy, small, format, CPRepeat, &attr );
+            transform.matrix[0][0] = XDoubleToFixed( (double)bw / nw );
+            transform.matrix[1][1] = XDoubleToFixed( (double)bh / nh );
+            transform.matrix[0][2] = XDoubleToFixed( x - desk->x );
+            transform.matrix[1][2] = XDoubleToFixed( y - desk->y );
+            transform.matrix[2][2] = XDoubleToFixed( 1 );
+            pXRenderSetPictureTransform( dpy, mica_picture, &transform );
+            pXRenderSetPictureFilter( dpy, mica_picture, "bilinear", NULL, 0 );
+            pXRenderComposite( dpy, PictOpSrc, mica_picture, None, small_picture, 0, 0, 0, 0, 0, 0, nw, nh );
+            set_scale( mica_picture, 1, 1, "nearest" );
+            if ((done = blend_pixmap( small, format, nw, nh, w->blend, blend_tint( w ) )))
+            {
+                set_scale( small_picture, (double)nw / bw, (double)nh / bh, "bilinear" );
+                pXRenderComposite( dpy, w->alpha ? PictOpOver : PictOpSrc, small_picture, w->alpha, back_picture,
+                                   0, 0, 0, 0, x, y, bw, bh );
+            }
+            pXRenderFreePicture( dpy, small_picture );
+            pXFreePixmap( dpy, small );
+            if (done) return;
+        }
+    }
     tint.alpha = 0xffff;
     if (mica_picture && desk)
     {
@@ -1262,20 +1514,21 @@ DWORD compose_shadow( unsigned long id, BOOL shadow )
 }
 
 /* kept as a property on the X window, like the shadow, so it survives unmapping (minimize) */
-DWORD compose_backdrop( unsigned long id, unsigned int backdrop, unsigned int tint, const INT *region )
+DWORD compose_backdrop( unsigned long id, unsigned int backdrop, unsigned int tint, const INT *region,
+                        unsigned int blend )
 {
-    unsigned long value[6] = { backdrop, tint, region[0], region[1], region[2], region[3] };
+    unsigned long value[7] = { backdrop, tint, region[0], region[1], region[2], region[3], blend };
     XWindowAttributes attr;
     if (!enabled) return ERROR_NOT_SUPPORTED;
     if (backdrop & ~(WEX_BACKDROP_MICA | WEX_BACKDROP_BLUR | WEX_BACKDROP_ACRYLIC | WEX_BACKDROP_GRADIENT |
-                     WEX_BACKDROP_DARK | WEX_BACKDROP_TINT | WEX_BACKDROP_REGION))
+                     WEX_BACKDROP_DARK | WEX_BACKDROP_TINT | WEX_BACKDROP_REGION | WEX_BACKDROP_BLEND))
         return ERROR_INVALID_PARAMETER;
     if (!id || id == root || id == desktop || id == overlay || id == owner)
         return ERROR_INVALID_PARAMETER;
     *x_error = 0;
     if (!pXGetWindowAttributes( dpy, id, &attr )) return ERROR_INVALID_WINDOW_HANDLE;
     pXChangeProperty( dpy, id, backdrop_atom, XA_CARDINAL, 32, PropModeReplace,
-                      (unsigned char *)value, 6 );
+                      (unsigned char *)value, 7 );
     full_repaint = dirty = TRUE;
     return sync_ok() ? ERROR_SUCCESS : ERROR_INVALID_WINDOW_HANDLE;
 }
@@ -1689,7 +1942,8 @@ DWORD compose_set( void *display, unsigned long root, unsigned long desktop, int
 BOOL compose_enabled(void) { return FALSE; }
 DWORD compose_shadow( unsigned long window, BOOL shadow ) { return ERROR_NOT_SUPPORTED; }
 DWORD compose_corner( unsigned long window, unsigned int radius ) { return ERROR_NOT_SUPPORTED; }
-DWORD compose_backdrop( unsigned long window, unsigned int backdrop, unsigned int tint, const INT *region )
+DWORD compose_backdrop( unsigned long window, unsigned int backdrop, unsigned int tint, const INT *region,
+                        unsigned int blend )
 { return ERROR_NOT_SUPPORTED; }
 DWORD compose_clock( void *page, HANDLE event ) { return page ? ERROR_NOT_SUPPORTED : ERROR_SUCCESS; }
 DWORD compose_thumbnails( const struct compose_thumb *list, unsigned int count ) { return count ? ERROR_NOT_SUPPORTED : ERROR_SUCCESS; }

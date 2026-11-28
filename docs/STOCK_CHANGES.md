@@ -5449,3 +5449,31 @@ a window maximized from the normal state stay `todo_wine`: Windows reports `WPF_
 the owner), Wine reports 0 (`WIN_RESTORE_MAX` is only set when a minimized window is restored to maximized or when a
 maximized window is minimized), in the owner as well as in another process. **Server protocol version: the placeholder 999
 (from `make_requests`); the real number is assigned at merge.** The change is general Wine and meant for upstream.
+
+## Mica, Mica Alt and Acrylic: a luminosity then colour blend, not a tint over the blur (2026-11-28)
+
+WineExplorer and wexcomp only (no stock Wine file): `wexhost.h` (`wex_material_default_blend`, `WEX_WINDOW_EFFECT.blend`),
+`compose.c` (the X11 composer), `wex-window-v1.xml` (`wex_window_manager_v1` 16, `set_material`), wexcomp
+`src/protocols/wex-window.c` and the SceneFX `tex.frag` (`material_blend`). The window's material is the backdrop blurred,
+blended with a solid of lightness Y (a luminosity blend, weight L), then with the tint colour (a colour blend, weight a),
+fitted to our own Windows 11 measurements (`docs/DWM_MEASUREMENTS.md`, `docs/MATERIAL_BLEND_NOTE.md`,
+`scripts/material-blend-model.py`).
+**Reference used:** the structure of the blend (a luminosity blend of the blurred backdrop, then a colour blend of the tint,
+the luma weights, the clip toward the new luma) follows microsoft-ui-xaml (MIT), commit
+7e4b0c2096be402f51cc8f7d203ebf67cff183d0, `controls/dev/Materials/Acrylic/AcrylicBrush.cpp`
+(`CombineNoiseWithTintEffect_Luminosity`, `GetLuminosityColor`, `GetTintOpacityModifier`). Structure only: no code is copied
+and the constants (Y, L, a per material and mode) are not WinUI's but fitted to our measurements. FerroUI (MIT, a Rust port
+of Avalonia) was only the map to that file; nothing of it is used.
+Tests: `scripts/wexbuild-root/x11-material-parity.sh` with `CHECK_MODE=blend`, `scripts/glsl-material-blend-test.c` (the
+real SceneFX `tex.frag` run offscreen on llvmpipe), `scripts/wexbuild-root/acrylic-bench.sh` (cost), `docs/MATERIAL_BLEND_PLAN.md`.
+Vendored SceneFX (wexcomp `subprojects/scenefx`, listed in its `WEXCOMP-NOTES.txt`): `tex.frag` (GLES2 and GLES3) gets the
+two blends behind `material_blend`; `fx_render_texture_options`, `wlr_scene_rect` and `fx_pass.c`/`shaders.c` carry the
+parameters; the source buffers of `link_tex_program` grow to 4096 and 8192 bytes because the longer shader no longer fits
+the upstream 2048 and 4096 (a truncated shader on a real GPU). GPU end-to-end test: `scripts/wexbuild-root/gpu-blend-test.sh`
+with `scripts/wex-material-client.c` (24 of 24 states equal the Windows values).
+wexcomp's own setting (not vendored code), `wex-window.c`: the scene's shared blur is the plain blur (brightness, contrast and
+saturation 1, noise 0) where it had brightness 0.85, saturation 1.25 and noise 0.03 (B151): a blur-behind (Glass) window over a
+white wall read 215 (and 225 before the material defaults), it now reads the wall's own 255, as the X11 composer draws it. The
+blurred surfaces of the Wayland compositor are therefore up to 15 % lighter than before.
+Side effect of the material defaults (wexcomp 9fa2e486, not of the blend): no default tint for Blur, so a plain blur-behind
+window lost its 25 % white tint (225 over white before, measured on a GPU, `docs/MATERIAL_BLEND_PLAN.md`, "Glass").
