@@ -4070,7 +4070,7 @@ true; ); section_leave $?; fi
 if section c5_concurrent; then set +e; ( section_enter
 # One approved request first (B146). Run alone, this section's pair of requests got no consent window in 90 s, with error 6 for A
 # and ERROR_TIMEOUT for B; after c5_click or c5_appx, each of which serves a request before it, the same pair passes. The warm-up
-# makes the section independent of them.
+# makes the section independent of them. The cold case itself (the first two requests, at once, get no window) is B149.
 consent_case c5_concurrent_first_request_is_served 0 approve
 # two requests: approving one does not approve the other
 el_clean
