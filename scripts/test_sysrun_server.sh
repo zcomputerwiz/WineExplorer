@@ -169,6 +169,7 @@ c4_dwm           c4_build           n   c4
 c4_dwm_popup     c4_build           n   c4
 c4_dwm_menu      c4_build           n   c4
 c4_dwm_restart   c4_build           n   c4
+c4_wex_protocol  -                  n   c4
 c4_std           c4_build           n   c4
 c4_noleases      c4_build           n   c4
 c5_build         c4_build           nl  c5
@@ -3860,6 +3861,25 @@ if section c4_dwm_menu; then set +e; ( section_enter; dwm_menu_body normal c4_dw
 # B120: the same after the shell's explorer was killed and started again
 if section c4_dwm_restart; then set +e; ( section_enter; dwm_menu_body restart c4_dwm_restart; true; ); section_leave $?; fi
 amb_down "$ADM"
+# the three copies of wex-window-v1.xml (compositor, shell, Wine) agree: the shell's and Wine's are the compositor's protocol
+# cut at their version, same opcode order and arguments (scripts/check-wex-protocol.py; no program is started)
+if section c4_wex_protocol; then set +e; ( section_enter
+command -v python3 >/dev/null 2>&1 || section_skip "no python3"
+WXC="$SRC/wexcomp/protocols/wex-window-v1.xml"; WXS="$SRC/src/dlls/wexhost/wex-window-v1.xml"; WXW="$SRC/wine/dlls/winewayland.drv/wex-window-v1.xml"
+for f in "$WXC" "$WXS" "$WXW"; do [ -f "$f" ] || section_skip "no $f (the wexcomp or wine tree is not in this checkout)"; done
+python3 -I "$SRC/scripts/check-wex-protocol.py" "$WXC" "$WXS" "$WXW" || fail "wex-window-v1.xml: a copy differs from the compositor's protocol (see above)"
+ok c4_wex_protocol_xml_copies_match
+# the compositors' own default tints (for a client that sets effects without the tint flag) equal the shell's table;
+# exit 3 is a tree from before the shared table (wex_material_default_tint), where there is nothing to compare
+mrc=0
+python3 -I "$SRC/scripts/check-material-defaults.py" "$SRC/src/include/wexhost.h" "$SRC/wexcomp/src/protocols/wex-window.c" \
+    "$SRC/src/dlls/wexhost/compose.c" || mrc=$?
+case "$mrc" in
+    0) ok c4_wex_material_fallbacks_equal_table ;;
+    3) echo "material fallbacks: not applicable in this tree (no shared tint table yet)" ;;
+    *) fail "a compositor's fallback default tint differs from the shell's table (see above)" ;;
+esac
+true; ); section_leave $?; fi
 
 if section c4_std; then set +e; ( section_enter
 # -- 6. a standard user

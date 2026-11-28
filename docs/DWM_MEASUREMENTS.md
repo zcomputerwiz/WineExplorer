@@ -85,3 +85,68 @@ What this shows:
 
 Not measured: the blur radius in pixels (the checkerboard strip is in the data; a fit is still to be done), noise or luminosity
 layers, and how the tint depends on `ColorizationColor` and the wallpaper.
+
+## Mica and Mica Alt over flat wallpapers, in the Windows 11 reference VM (2026-11-28; `dwm-material-measure-probe`)
+
+Goal: a table row for Mica Alt (`docs/EFFECT_POLICY_NOTE.md`). A probe sets a flat 16x16 wallpaper (black, white, gray, red or
+blue), shows one 320x220 window whose whole client area is the backdrop (frame extended with margins -1, active, light or dark,
+Mica 2 or Mica Alt 4), and the host reads the pixel at the middle of the window from the VM's own framebuffer
+(`VBoxManage controlvm screenshotpng`; the guest's BitBlt gave the same value for the first window, the host read is what is
+displayed). One process per state; the wallpaper is put back afterwards.
+
+Result, ten of the twenty states (the run stopped when VirtualBox's guest control wedged; the rest was not needed):
+
+| Window | Black wallpaper | White wallpaper | Gray wallpaper |
+| --- | --- | --- | --- |
+| Mica light | 243,243,243 | 243,243,243 | 243,243,243 |
+| Mica Alt light | 232,232,232 | 232,232,232 | 243,243,243 (a stale window, not trusted) |
+| Mica dark | 32,32,32 | 32,32,32 | not recorded |
+| Mica Alt dark | 32,32,32 | 32,32,32 | not recorded |
+
+**The colour does not depend on the wallpaper at all, and is flat across the window.** This VM has no GPU (VirtualBox VGA), so
+Windows draws the backdrop's solid fallback colour instead of the blurred wallpaper under a tint: Mica light 0xF3F3F3 and dark
+0x202020, which are the colours of the shared tint table (`wex_material_default_tint`) and of the X11 painter, and Mica Alt
+light 0xE8E8E8 (232), dark 0x202020. **What this does not give:** the alpha of the real material (a row needs the tint colour
+and its opacity over the wallpaper, which only a machine with hardware composition shows). Since the Mica row's colours are
+exactly the fallbacks measured here, the table now has a **provisional Mica Alt row**: tint E8E8E8 (light) and 202020 (dark)
+with Mica's opacities (50 % light, 80 % dark), until a GPU measurement gives Mica Alt's own (WineExplorer
+`claude/material-colours` 9522272d, `wex_material_default_tint`, key `WEX_EFFECT_MICA_ALT`; Mica Alt stays Mica on the wire,
+with the tint explicit). On X11 over a 3a6ea5 desktop, light Mica Alt now draws 145,171,198 (before: Mica's 151,177,204).
+The new fact here is the solid fallback of Mica Alt in light mode, 232 against Mica's 243. Acrylic (3) was not
+measured: its window hung this VM's compositor. A real measurement needs a physical Windows machine with transparency effects
+on, or a VM with a GPU.
+### Second run, transparency effects on (VBoxSVGA with 3D, 2026-11-28)
+
+Same probe, 24 states (four flat wallpapers, light and dark, Mica, Mica Alt, Acrylic), pixel at the middle of the window
+from the host's screenshot. Over black, gray and white wallpapers the Mica values do not change, but over red they do, so
+this is no longer a solid fallback:
+
+| Window | Black / gray / white | Red wallpaper |
+| --- | --- | --- |
+| Mica light | 243,243,243 | 249,240,240 |
+| Mica dark | 32,32,32 | 47,26,26 |
+| Mica Alt light | 218,218,218 | 236,210,210 |
+| Mica Alt dark | 10,10,10 | 33,0,0 |
+| Acrylic light | 135 / 181 / 227 (black, gray, white) | 255,123,123 |
+| Acrylic dark | 54 / 100 / 146 | 255,7,7 |
+
+- Mica Alt's own neutral colours are 218 (light) and 10 (dark); the 232 of the no-GPU run was only the fallback.
+- Over neutrals Acrylic is linear in the wallpaper value: out = base + 0.36 x wallpaper, base 135 (light) or 54 (dark). The
+  red wallpaper does not follow that line (G and B fall below the base in dark mode), so the effect is not a plain blend
+  of tint and wallpaper; it also changes saturation. Not fitted further.
+- Mica and Mica Alt are nearly opaque over neutral wallpapers (no dependence), which suggests the table's 50 % and 80 %
+  opacities for Mica are too low for neutral desktops; not changed here, left to the Orchestrator.
+- Method traps: a console window left by a `.cmd` launcher sat behind the probe window (the probe now reads
+  `C:\probe\args.txt` when started without arguments); stopping a background task does not stop the shell script it
+  started, and two drivers running together interleave their screenshots.
+
+Comparison with a published lead (not a source of our numbers): the FerroUI porting notes (MIT, reconstructed from public
+documentation, marked there as unpublished guesses) give Mica Alt ("BaseAlt") a light tint DADADA at 0.5 with fallback E8E8E8,
+and a dark tint 0A0A0A at 0 with fallback 202020. Our two runs agree with that picture: the no-GPU run drew E8E8E8 (light) and
+202020 (dark), the transparency-on run drew DADADA and 0A0A0A over neutral wallpapers. So for Mica Alt the fallback is not
+the tint (unlike Mica, where both are F3F3F3 and 202020). The opacities are not measured by either: they stay an open item for
+a measurement over a wallpaper that is not flat (the red wallpaper here shows the tint is mixed with some wallpaper chroma).
+
+Method notes: use one probe process per state (a second window in one process stalled the VM's message pump); keep the log
+file open with shared access when the host copies it out; `guestcontrol` needs the account's password file (never opened or
+printed) and the VM needs its user logged in (it logs in by itself since 2026-11-28).

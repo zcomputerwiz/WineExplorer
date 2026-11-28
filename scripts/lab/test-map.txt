@@ -109,6 +109,11 @@ wine:dlls/windows.security.authentication.web.core/*  normalsuite
 wine:include/wine/tokenbroker.h         normalsuite
 wine:include/wine/wex_profile.h         normalsuite,lab
 tools/wex-accounts/*                    normalsuite
+scripts/check-wex-protocol.py              normalsuite
+scripts/check-material-defaults.py      normalsuite
+src/dlls/wexhost/wex-window-v1.xml      normalsuite
+wine:dlls/winewayland.drv/wex-window-v1.xml  normalsuite
+wexcomp                                  normalsuite
 src/dlls/wexhost/*                      normalsuite,lab
 src/programs/wexelevate/*               normalsuite,lab
 src/programs/consent/*                  normalsuite,lab
