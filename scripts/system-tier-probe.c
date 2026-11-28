@@ -563,7 +563,7 @@ int __cdecl wmain( int argc, WCHAR **argv )
         CloseServiceHandle( manager );
         return 0;
     }
-    if (argc == 3 && !lstrcmpW( argv[1], L"pipeserve" ))
+    if ((argc == 3 || argc == 4) && !lstrcmpW( argv[1], L"pipeserve" ))   /* pipeserve NAME [SDDL] */
     {
         WCHAR path[MAX_PATH];
         char text[256];
@@ -571,11 +571,19 @@ int __cdecl wmain( int argc, WCHAR **argv )
         ULONG session = ~0u;
         DWORD done = 0;
         HANDLE pipe;
+        SECURITY_ATTRIBUTES sa = { sizeof(sa), NULL, FALSE };
 
+        if (argc == 4 && !ConvertStringSecurityDescriptorToSecurityDescriptorW( argv[3], SDDL_REVISION_1,
+                                                                               &sa.lpSecurityDescriptor, NULL ))
+        {
+            printf( "serve=sddl%lu\n", GetLastError() );
+            return 1;
+        }
         lstrcpyW( path, L"\\\\.\\pipe\\" );
         lstrcpynW( path + 9, argv[2], MAX_PATH - 9 );
         pipe = CreateNamedPipeW( path, PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED,
-                                 PIPE_TYPE_MESSAGE | PIPE_READMODE_MESSAGE, 1, 4096, 4096, 0, NULL );
+                                 PIPE_TYPE_MESSAGE | PIPE_READMODE_MESSAGE, 1, 4096, 4096, 0,
+                                 argc == 4 ? &sa : NULL );
         if (pipe == INVALID_HANDLE_VALUE)
         {
             printf( "serve=error%lu\n", GetLastError() );

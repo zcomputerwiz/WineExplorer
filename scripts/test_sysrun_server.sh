@@ -5549,6 +5549,27 @@ ok st_hardening_the_system_roles_owner_groups_and_integrity_are_the_users
     [ "$(v integrity <<<"$H_ADM")" = 2000 ] && [ "$(v syaccess <<<"$H_ADM")" = 0 ] && [ "$(v class <<<"$H_ADMC")" = 4 ] ||
     fail "hardening: an administrator's system role is more than the limited token: $H_ADM"
 ok st_hardening_an_administrators_system_role_is_the_limited_token
+# TEMPORARY positive control of the B132 measurement (diag branch only, the reviewer, 2026-11-28): a session's system
+# role opens a session 0 pipe that grants SYSTEM only, over the bridge (an ncalrpc name: the pipe's descriptor decides
+# in check_object_access); the refusal must reach b132diag_refused and so /var/tmp/b132diag.log
+rm -f /var/tmp/b132diag.log
+CTLOUT="$ROOT/b132ctl.out"; rm -f "$CTLOUT"
+(cd / && runuser -u "$S0U" -- env -i WINEPREFIX="$M" HOME="$M" PATH=/usr/bin:/bin WINEDEBUG=-all \
+    timeout 60 "$BUILD/wine" "$ROOT/probes/tierprobe64.exe" pipeserve 'lrpc\WexB132Ctl' 'D:P(A;;GA;;;SY)' >"$CTLOUT" 2>&1 &)
+for i in $(seq 1 60); do grep -q '^listening' "$CTLOUT" 2>/dev/null && break; sleep 0.5; done
+grep -q '^listening' "$CTLOUT" || { cat "$CTLOUT" >&2; fail "b132 control: session 0's SY-only pipe did not listen"; }
+for d in system32 syswow64; do mv "$M/drive_c/windows/$d/winedevice.exe" "$M/drive_c/windows/$d/winedevice.exe.ctlorig"; done
+install -m 775 -o root -g "$GRP" "$ROOT/probes/tierprobe64.exe" "$M/drive_c/windows/system32/winedevice.exe"
+install -m 775 -o root -g "$GRP" "$ROOT/probes/tierprobe32.exe" "$M/drive_c/windows/syswow64/winedevice.exe"
+CTLHOLD="$(run_as "$STD" "$ROOT/bin/asgroup.sg" "$BUILD/wine" "$M/drive_c/windows/system32/winedevice.exe" \
+    pipehold 'lrpc\WexB132Ctl' 1 2>&1 | tr -d '\r')" || true
+for d in system32 syswow64; do mv -f "$M/drive_c/windows/$d/winedevice.exe.ctlorig" "$M/drive_c/windows/$d/winedevice.exe"; done
+echo "b132 control: the system role's open: $CTLHOLD"
+echo "b132 control: /var/tmp/b132diag.log: $(cat /var/tmp/b132diag.log 2>/dev/null | head -3)"
+grep -q '^hold=error5' <<<"$CTLHOLD" || fail "b132 control: the system role's open of a SY-only pipe was not refused ($CTLHOLD)"
+grep -q "B132diag: session [0-9]*'s system role refused access" /var/tmp/b132diag.log 2>/dev/null ||
+    fail "b132 control: the refusal did not reach b132diag_refused (no line in /var/tmp/b132diag.log)"
+ok st_hardening_b132_control_the_logger_fires
 # the positive control: the administrator elevated through the broker keeps Administrators, High, elevated class
 EL_TV="$EL/tokenview.txt"
 el_up "$ADM"
