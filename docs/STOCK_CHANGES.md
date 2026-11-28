@@ -5239,3 +5239,15 @@ back with `NtUserSetWindowPos`, and the restored rectangle's position was reques
 window put it at the corner instead of where it was. Both are skipped while the surface is maximized or fullscreen; a
 hosted frame (`WEX_WAYLAND_HOST_PROP`) is placed by Win32 in every state and is exempt. Test:
 `scripts/wexbuild-root/wayland-placement-cases.sh` (`CASE=max`, plain window: restore at the original place).
+
+## winewayland.drv: a maximized window's restore rectangle across a scale change (2026-11-28, B139)
+
+`dlls/winewayland.drv/wayland_surface.c` (`wp_fractional_scale_handle_scale`), `window.c` (`wayland_scale_restore_rect`,
+`WM_WAYLAND_SCALE_RESTORE`), `waylanddrv.h`; Wine `claude/wayland-scale-driver-hold` (third commit). The shell converts the
+placement of restored windows across an output scale change from explorer (top left kept, client area keeps its
+device-independent size), but cannot read the restore rectangle of a maximized window of another process:
+`GetWindowPlacement` gives it the current (maximized) rectangle. A window maximized across a scale change then restored to
+its old physical size, and shrank or grew again at the next change. When a maximized surface's scale changes, the driver
+posts the window a private message and converts `rcNormalPosition` on the window's own thread (`NtUserGetWindowPlacement`,
+`NtUserSetWindowPlacement`), by the same rule. Test: `scripts/wexbuild-root/wayland-placement-cases.sh` (`CASE=max`, plain
+window, all nine checks), and `wayland-scale-cycle.sh` (three cycles, twice, 12 of 12 each) as the regression.
