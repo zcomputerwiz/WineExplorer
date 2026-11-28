@@ -365,10 +365,11 @@ static inline BOOL wex_material_default_tint( DWORD kind, BOOL dark, DWORD *tint
     {
     case WEX_EFFECT_MICA:    *tint = dark ? 0xcc202020 : 0x80f3f3f3; return TRUE;   /* 80 % / 50 % */
     case WEX_EFFECT_ACRYLIC: *tint = dark ? 0xb3202020 : 0xb3f3f3f3; return TRUE;   /* 70 % */
-    /* Mica Alt: the colours are the solid fallbacks Windows 11 draws without a GPU (light E8E8E8, dark 202020;
-     * docs/DWM_MEASUREMENTS.md, 2026-11-28), as Mica's F3F3F3 and 202020 are the fallbacks of the Mica row. The
-     * opacities are Mica's and PROVISIONAL: they need a measurement with hardware composition. */
-    case WEX_EFFECT_MICA_ALT: *tint = dark ? 0xcc202020 : 0x80e8e8e8; return TRUE;
+    /* Mica Alt: the colours are what Windows 11 draws over neutral (black, gray, white) wallpapers with transparency
+     * effects on: light DADADA, dark 0A0A0A (docs/DWM_MEASUREMENTS.md, 2026-11-28; Mica's own F3F3F3 and 202020 are the
+     * same measurement). The opacities are Mica's and PROVISIONAL: the neutral wallpapers gave the same value, which
+     * says the real material is close to opaque there, so they may be raised. */
+    case WEX_EFFECT_MICA_ALT: *tint = dark ? 0xcc0a0a0a : 0x80dadada; return TRUE;
     default: return FALSE;
     }
 }
