@@ -24,6 +24,8 @@
  * placement-probe query FILE: reads the handle from FILE, calls GetWindowPlacement on it from this (another) process, and
  *     appends the result to FILE.
  * Both print: showCmd, flags, rcNormalPosition, ptMinPosition, ptMaxPosition, and the window rectangle.
+ * placement-probe seq FILE: like query, but first drives the window through the steps of test_other_process_window
+ *     (normal, maximize, minimize, restore) with ShowWindow and reports after each.
  * Build: x86_64-w64-mingw32-gcc -municode -mwindows -O2 -o placement-probe.exe placement-probe.c -luser32 */
 
 #include <windows.h>
@@ -80,6 +82,29 @@ int wmain( int argc, WCHAR **argv )
             Sleep( 50 );
         }
         DestroyWindow( hwnd );
+        return 0;
+    }
+    if (!wcscmp( argv[1], L"seq" ))
+    {
+        /* the sequence of user32/tests/win.c test_other_process_window (normal, maximize, minimize, restore), driven from
+         * this second process, with GetWindowPlacement after each step */
+        static const struct { const char *name; int cmd; } steps[] =
+        {
+            { "normal  ", SW_SHOWNORMAL }, { "maximize", SW_SHOWMAXIMIZED },
+            { "minimize", SW_SHOWMINIMIZED }, { "restore ", SW_RESTORE },
+        };
+        void *ptr = NULL;
+        if (!(f = _wfopen( argv[2], L"r" ))) return 2;
+        if (fscanf( f, "%p", &ptr ) != 1) { fclose( f ); return 2; }
+        fclose( f );
+        for (i = 0; i < ARRAYSIZE(steps); i++)
+        {
+            if (steps[i].cmd != SW_SHOWNORMAL) ShowWindow( (HWND)ptr, steps[i].cmd );
+            Sleep( 700 );
+            if (!(f = _wfopen( argv[2], L"a" ))) return 2;
+            report( f, steps[i].name, (HWND)ptr );
+            fclose( f );
+        }
         return 0;
     }
     if (!wcscmp( argv[1], L"query" ))
