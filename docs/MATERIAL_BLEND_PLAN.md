@@ -86,3 +86,24 @@ Orchestrator assigns it at merge, as with the server protocol.
    other process carries either struct. The X window property `_WEX_DWM_BACKDROP` went from 6 to 7 values: the reader accepts
    6 or 7, so an old writer (6) and a new compositor, or the reverse (an old compositor ignores the seventh value, and
    the flag bit 0x800 would be rejected by its writer-side check but is never sent by an old shell), both work.
+
+### Tested module mixes (2026-11-28, lab, X11 parity at tolerance 1, desktop 3a6ea5; `D:\WSL\wex-iso\pc\mix.sh`)
+
+OLD is the tint-over build (no blend field, no `WexWmApplyEffectsEx`), NEW the blend build; a mix swaps `wexshell.dll`, or the
+`wexhost.dll` + `wexhost.so` pair, in the build tree.
+
+| wexshell | wexhost | Check | Result |
+| --- | --- | --- | --- |
+| NEW | NEW | blend values | 8 PASS |
+| NEW | OLD | tint-over values (the blend must not be applied) | 8 PASS: the shell finds no Ex export and uses the original call |
+| OLD | NEW | tint-over values | 8 PASS: 52 bytes arrive, the blend field is zero |
+| OLD | OLD | tint-over values (control) | 8 PASS |
+
+No crash or error line in the shell log of the last run. A blend would have given different pixels (Mica over 3a6ea5:
+239,244,249 against the tint-over 151,177,204), so the mixed runs show the blend really stayed off.
+
+### Later items
+
+- The synchronous `XGetImage` of the small image (about 3.4 ms of stall per frame for a maximized Acrylic window, 0.2 ms for a
+  small one) waits for the server's blur chain. Options: a one-frame-late readback, or XShm. It is not new to this branch (the
+  old path drew the same blur); logged here for later, not done.
