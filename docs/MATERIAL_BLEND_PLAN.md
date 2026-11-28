@@ -157,9 +157,33 @@ No crash or error line in the shell log of the last run. A blend would have give
   client opened while the previous one had just been killed), it is not specific to the blend, a material or a blurred window,
   and it is not reproduced by the timed frames. Whether it is the test (grim capturing at the wrong moment) or a compositor
   fault on a new window's first frame is open; to be logged as its own bug, not fixed here.
-- **Side observation on master (not analysed):** in the glass check the plain blur-behind window reads 225 over the white wall
-  alone and 200 with an Acrylic or Mica window above it (255,64,64 and 228,64,64 over red) on master's compositor, where
-  the Acrylic and Mica windows are drawn as a tint over the blur; with 0fa8290e it reads 215 in all three cases. The value
-  alone also differs between the builds (225 and 215) although the scene blur parameters are the same, so something in
-  the two builds' blur differs that I did not trace (noise is static; a changed copy of the blur data is used only for the
-  material rect). Worth a look before a claim about master's glass is made.
+- **Glass (plain blur behind) on the GPU: what moved it, measured (2026-11-28, `glass.sh`, three fresh compositors per
+  cell, pixel at (390, 360) outside the 320x220 window over a white wall):**
+
+  | wexcomp | Glass alone | with an Acrylic window above (tint over) | with a Mica window above (tint over) |
+  | --- | --- | --- | --- |
+  | e206ca79 (master) | 225, 225, 225 | 200, 225, 200 | 225, 225, 200 |
+  | 9fa2e486 (master + material defaults + shadow strips, batch 1155's pin) | 215, 215, 215 | 181, 181, 215 | 181, 181, 181 |
+  | 0fa8290e (v13) | 215 (9 of 9) | 215 (the Acrylic window sends the blend) | 215 |
+
+  1. **Alone, 225 to 215 is not v13: it is 9fa2e486**, where `compute_backdrop_color` stopped giving Blur a default 25 %
+     white tint ("as on Windows: blur behind has no tint of its own; the X11 compositor does the same", the shell's table
+     has no Glass row). The numbers say it: SceneFX's shared blur darkens a white backdrop to 217 (brightness 0.85), and
+     0.75 x 217 + 0.25 x 255 = 226 (master: 225), without the tint 217 less the static noise (215). Between 9fa2e486 and
+     0fa8290e nothing changes a plain Glass window (the same 215), as the code says (`material_blend` is off for it).
+  2. **215 is right against the tint spec (no tint) but not against the X11 composer and the parity script, which read the
+     backdrop itself (255 over white, the `Glass only` row of `material-parity-check.py`).** The 15 % is SceneFX's shared blur
+     effects (brightness 0.85, saturation 1.25, noise 0.03 in `wex-window.c`), which dim every blurred surface of the
+     Wayland compositor. That is on master too and independent of v13; it is why a Glass window is dimmer on the GPU path than
+     on X11. Not changed here: with the renderer-less (pixman) path the row passes, so only a GPU run sees it.
+  3. **A second, older bug (master and 9fa2e486):** a Glass window is darkened a second time (225 to 200, 215 to 181) while a
+     tint-over Acrylic or Mica window is open above part of it, although the point read is outside that window: 200 is
+     0.75 x (217 x 0.85) + 0.25 x 255 and 181 is about 217 x 0.85, i.e. the brightness is applied twice. The effects pass of the
+     other window's blur reaches the neighbouring region (the blur padding), and it is not constant (one run in three
+     shows the plain value). With v13 the window with a blend draws its blur with neutral parameters, so for it this is
+     gone (215 in 9 of 9); an older shell's tint-over Acrylic still has it.
+  Rows for `KNOWN_BUGS.md` (kept by the Orchestrator, so not edited here): **B150** a whole-output black screenshot a few seconds
+  after a client opened, about 1 in 4 matrix runs, on master and on 0fa8290e, not caught by frame-by-frame screenshots (see
+  above); **B151** Wayland (SceneFX) blurred surfaces are dimmed by the shared blur effects (Glass over white 215, not 255, as
+  on X11 and in the parity script); **B152** a blurred surface is darkened a second time next to a tint-over Acrylic or Mica
+  window (neighbouring blur effects leak, intermittent).

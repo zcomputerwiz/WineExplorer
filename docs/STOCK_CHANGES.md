@@ -5390,3 +5390,7 @@ the upstream 2048 and 4096 (a truncated shader on a real GPU). A rect with the b
 blur data without brightness, contrast, saturation and (almost) noise (`wlr_scene.c`); the scene's blur data, shared by
 every blurred surface, is not changed. GPU end-to-end test: `scripts/wexbuild-root/gpu-blend-test.sh`
 with `scripts/wex-material-client.c` (24 of 24 states equal the Windows values).
+Side effects of this work on the Wayland compositor, measured on a GPU (`docs/MATERIAL_BLEND_PLAN.md`, "Glass"): a plain blur-behind
+window reads 215 over a white wall in wexcomp 9fa2e486 and in this branch, against 225 in e206ca79 (the 25 % white default tint of
+Blur was removed in 9fa2e486, not by the blend); and a blurred surface next to an Acrylic or Mica window with the blend is no longer
+darkened a second time (the per-draw neutral blur copy), which master and 9fa2e486 still do next to a tint-over window.
