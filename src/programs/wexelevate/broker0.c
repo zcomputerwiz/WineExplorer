@@ -214,25 +214,45 @@ static void r9b_release( struct r9b *b, uint32_t outcome )
         r9b_trace( "released" );
 }
 
-/* The client is a session's SYSTEM (the bridge described its token; session 0 bound it to the peer server's
- * account), and session 0's server names the session it came from. */
+/* B132: session 0 maps a session's system role to the account whose uid runs it, so its token no longer says SYSTEM;
+ * session 0's server says what it is, as a caller class (WEX_CALLER_SESSION_SYSTEM, wine/wex_caller.h), as the
+ * EventLog and wexmsiserver gates ask it. The request is in caller_class.c (wine/server.h's protocol header defines a
+ * tag "request" that the broker's struct request collides with); here only the class constants. */
+#define WEX_CALLER_CONSTANTS_ONLY
+#include "wine/wex_caller.h"
+extern unsigned int r9b_caller_class( HANDLE pipe );
+
+/* The client is a session's system role (the bridge described its token; session 0 bound it to the peer server's
+ * account and, since B132, mapped it to that account: WEX_CALLER_SESSION_SYSTEM), and session 0's server names the
+ * session it came from, which binds the request (the tuple's caller_session): an agent acts on its own session's
+ * request only. Development mode, where session 0 maps nothing, still describes SYSTEM itself. Every refusal is
+ * logged with the class. */
 static BOOL r9b_client_ok( HANDLE pipe, DWORD *session )
 {
     PSID system_sid = NULL;
     HANDLE token = NULL;
-    BOOL ok = FALSE;
+    unsigned int class = r9b_caller_class( pipe );
+    BOOL ok = class == WEX_CALLER_SESSION_SYSTEM;
+    char trace[64];
 
     *session = 0;
-    if (!ImpersonateNamedPipeClient( pipe )) return FALSE;
-    if (!OpenThreadToken( GetCurrentThread(), TOKEN_QUERY, TRUE, &token )) token = NULL;
-    wex_revert_to_self();   /* returns only when this thread is itself again; else the process ends */
-    if (!token) return FALSE;
-    if (ConvertStringSidToSidW( L"S-1-5-18", &system_sid ))
+    if (!ok && class == WEX_CALLER_USER)
     {
-        ok = wex_token_user_is( token, system_sid, GetLengthSid( system_sid ) );
-        LocalFree( system_sid );
+        if (!ImpersonateNamedPipeClient( pipe )) return FALSE;
+        if (!OpenThreadToken( GetCurrentThread(), TOKEN_QUERY, TRUE, &token )) token = NULL;
+        wex_revert_to_self();   /* returns only when this thread is itself again; else the process ends */
+        if (token && ConvertStringSidToSidW( L"S-1-5-18", &system_sid ))
+        {
+            ok = wex_token_user_is( token, system_sid, GetLengthSid( system_sid ) );
+            LocalFree( system_sid );
+        }
+        if (token) CloseHandle( token );
     }
-    CloseHandle( token );
+    if (!ok)
+    {
+        snprintf( trace, sizeof(trace), "client refused: caller class %u", class );
+        r9b_trace( trace );
+    }
     if (ok && (!GetNamedPipeClientSessionId( pipe, session ) || !*session)) ok = FALSE;
     return ok;
 }
@@ -389,9 +409,12 @@ static BOOL r9b_new_token( uint8_t token[16] )
     return e1s18_fill_random( token, 16 ) && !e1s18_is_all_zero( token, 16 );
 }
 
-/* One request of one session's agent, from REQUEST to END. */
-static void r9b_request( HANDLE pipe, BOOL busy )
+/* One request of one session's agent, from REQUEST to END. The one request in flight (r9b_busy) is taken only for
+ * an admitted agent, so a caller that the descriptor lets connect but r9b_client_ok refuses never holds it; *held
+ * says whether this request took it. */
+static void r9b_request( HANDLE pipe, BOOL *held )
 {
+    BOOL busy;
     struct r9b *b;
     struct e1r8_tuple head;
     struct e1r8_launched launched;
@@ -428,6 +451,8 @@ static void r9b_request( HANDLE pipe, BOOL busy )
         r9b_trace( "client refused" );
         goto out;
     }
+    busy = InterlockedCompareExchange( &r9b_busy, 1, 0 ) != 0;
+    *held = !busy;
     r9b_trace( "request" );
 
     /* Policy (session 0's registry) and the limits. No prompt on an insecure desktop in this version. */
@@ -516,10 +541,10 @@ out:
 static DWORD WINAPI r9b_client_thread( void *param )
 {
     HANDLE pipe = param;
-    BOOL busy = InterlockedCompareExchange( &r9b_busy, 1, 0 ) != 0;
+    BOOL held = FALSE;
 
-    r9b_request( pipe, busy );
-    if (!busy) InterlockedExchange( &r9b_busy, 0 );
+    r9b_request( pipe, &held );
+    if (held) InterlockedExchange( &r9b_busy, 0 );
     /* The agent reads END and closes: wait for that, bounded and ended by a service stop, so the last message is
      * not cut off by the disconnect. Never FlushFileBuffers here: a client that does not read would hold this
      * worker, and with it one of the broker's few connections, for good (review, 2026-11-13). */
@@ -536,8 +561,12 @@ static DWORD WINAPI r9b_client_thread( void *param )
 
 static HANDLE r9b_create_instance( BOOL first )
 {
-    /* SYSTEM only: a session's agent (its token described over the bridge) and nothing else. */
-    return wex_pipe_create_instances( R9B_PIPE_NAME, L"D:P(A;;GA;;;SY)", first, R9B_FRAME_MAX, R9B_INSTANCES );
+    /* A session's agent (its token described over the bridge) and nothing else. Since B132 that token is the agent's
+     * account (an allow ACE for SY no longer matches it), so the descriptor lets authenticated callers connect and
+     * r9b_client_ok admits only a session's system role, by the server's caller class; anyone else is refused at the
+     * first read, and logged. */
+    return wex_pipe_create_instances( R9B_PIPE_NAME, L"D:P(A;;GA;;;SY)(A;;GRGW;;;AU)", first, R9B_FRAME_MAX,
+                                      R9B_INSTANCES );
 }
 
 /* The service's main loop in session 0, in place of serve(). */

@@ -5366,3 +5366,51 @@ back with `NtUserSetWindowPos`, and the restored rectangle's position was reques
 window put it at the corner instead of where it was. Both are skipped while the surface is maximized or fullscreen; a
 hosted frame (`WEX_WAYLAND_HOST_PROP`) is placed by Win32 in every state and is exempt. Test:
 `scripts/wexbuild-root/wayland-placement-cases.sh` (`CASE=max`, plain window: restore at the original place).
+
+## Link-bound tokens: what session 0 believes of a user's server (B132, 2026-11-27)
+
+Wine `claude/link-bound-hardening` (on development), `docs/SESSION0_CROSS_SERVER.md` ("Link-bound tokens"):
+
+- `server/token.c`, `security.h`: `token_map_service_user` (a described SYSTEM, LocalService or NetworkService
+  becomes the uid's account SID, the service SID a deny-only group, INTERACTIVE added) and `token_apply_link_policy`
+  (BUILTIN aliases but Users and Guests deny-only, unverified and privileged domain groups deny-only, a mapped token's
+  SERVICE groups deny-only, a standard user's privileges, at most Medium, elevation Limited or Default, the owner
+  reset to the user), unless the account is an administrator and the description is its own.
+- `server/session0.c`: `link_policy` in `link_bound_token` (session 0 only, not in development mode), from session
+  0's accounts record at every build; a system role without an account record is refused; one log line per uid and
+  kind.
+- `dlls/wevtsvc/wevtsvc.c`, `include/wine/wex_eventlog.h`: the test operation `WEX_EVTLOG_TOKENVIEW`, answering only
+  while the EventLog key has `WexTestOps` = 1.
+
+Test: suite section `s0_hardening` (fails before the change: the system role was SYSTEM in session 0).
+- (review) `token_apply_link_policy` keeps of the other NT-authority SIDs only the computed logon groups (a role SID
+  claimed as a group is deny-only) and resets a primary group of SYSTEM or Administrators to the account's 513;
+  `server/wex_x0lab.c` (lab only): `open ... claim=sy` and `reftoken`, with `token_lab_add_group` (token.c, under
+  `WEX_X0_LAB_TEST`) and `x_lab_last_ref_token` (session0_x.c). Lab test in `s0_x0`.
+- (follow-up, R9's B0, batch 1150's lab run) `server/token.c`: a mapped token is marked (`session_system`, a flag, no
+  SID) and `token_caller_class` gives it `WEX_CALLER_SESSION_SYSTEM` (`include/wine/wex_caller.h`); the accounts
+  forward keeps it at the user verdict. `token_apply_link_policy` removes SYSTEM, LocalService and NetworkService
+  groups from a description it does not map, instead of making them deny-only. `server/named_pipe.c`: the bridge's
+  rule 3 for `wexelevate.r9`, a session's system role only (that class, or in development mode an unmapped SYSTEM),
+  refused at open before it takes one of B0's instances, with "session0: pipe open refused ... only a session's
+  system role opens this pipe". B0's own descriptor stays `D:P(A;;GA;;;SY)(A;;GRGW;;;AU)`: after the bridge rule
+  the server still checks the pipe's descriptor against the agent's token, which is the account with SYSTEM deny-only
+  and has, by design, no SID of its own (no ACE may match a session's system role), so a SY-only descriptor refuses it.
+  The two gates are both by class, decided by the server: the bridge rule at open, and B0's `r9b_client_ok` at the
+  first read; the descriptor keeps anonymous and unauthenticated callers out. A local process of session 0 is not on
+  the bridge and could connect through the descriptor; B0 refuses it (class system-local or user).
+  Tests: lab `s0_x0` test (e) (a claimed SYSTEM group is absent), lab `r8e2e` (`r9_idle_clients_do_not_hold_broker`:
+  a standard user's open is refused at the bridge), `s0_eventlog` and `s0_hardening` (a session's SYSTEM is class 4).
+  Rule 3 holds outside development mode only (`session0_dev_mode()`, an accessor in `server/session0.c`): T1 runs
+  session 0 with `WEX_SESSION0_DEV=1`, every session as one account, and opens the name from an ordinary program as a
+  carrier for the bridge's checks; there, where session 0 maps nothing, the name stays a rule 2 pipe as before B132.
+  The fallback for an unmapped SYSTEM is gone: outside development mode every bridged SYSTEM is mapped, so the class
+  alone decides. What keeps development mode off an installed system: session 0's server reads `WEX_SESSION0_DEV`
+  from its own environment once, at start (`init_listener`); it runs from `wex-session0.service` as `wexsys`, whose
+  environment is only what the unit sets (`WINEPREFIX`), and no shipped file names the variable (only the lab and
+  suite scripts do). Changing that environment (the unit, a drop-in, `systemctl set-environment`) takes root, and a
+  user cannot stand in for session 0 (its socket is in `/run/wineexplorer-session0`, a `wexsys` directory of mode
+  0755, and the users' servers check session 0's account at connect). A standard user has no way to set the mode.
+  Follow-up, not built (the reviewer, 2026-11-28): defence in depth against a misconfigured install. Session 0 logs
+  development mode at start (once, as an error) and refuses it when it runs as the installed unit (as `wexsys`, with
+  the machine root `/var/lib/wineexplorer/machine`), so that a stray drop-in cannot quietly switch B132 off.
