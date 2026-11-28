@@ -213,3 +213,7 @@ No crash or error line in the shell log of the last run. A blend would have give
   compositor's view (which rects exist, their size, colour and parent) after set_effects of both windows; guesses: the
   Acrylic rect is created with the Glass window's size when the two windows' updates interleave, or the Glass rect's colour
   is taken from the other window's effects state. Not found yet.
+- **Open item, a noise layer per material:** Windows Acrylic has a noise texture (WinUI's recipe uses 0.02); the X11 composer draws
+  none and the shared blur has none since B151. If it is wanted, it has to be a per-material setting (not SceneFX's shared blur),
+  and its strength should come from a measurement of Windows on a GPU, which has not been done (the flat-wallpaper probe reads
+  a single pixel, so it cannot see noise; a patch of pixels and their spread would).
