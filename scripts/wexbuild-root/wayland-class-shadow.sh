@@ -1,4 +1,5 @@
 #!/bin/bash
+LIBDIR=$(cd "$(dirname "$0")" && pwd)
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Copyright 2026 WineExplorer contributors
 # wayland-class-shadow.sh: D3 without a VM. Headless wexcomp, explorer /shell with desktop composition on, and
@@ -14,7 +15,9 @@ mkdir -p $OUT
 R=$(mktemp -d /tmp/wex-wlshadow-XXXXXX); chmod 700 $R
 export XDG_RUNTIME_DIR=$R WLR_BACKENDS=headless WLR_RENDERER=pixman WLR_HEADLESS_OUTPUTS=1 WEX_SHELL_SOCKET=wex-shell-0
 unset DISPLAY
-pkill -9 -x wineserver; pkill -9 -x services.exe; sleep 1
+. "$LIBDIR/lib-stop-mine.sh"
+WINEPREFIX=${WINEPREFIX:-/root/wlshadow-pfx}
+stop_mine; sleep 1
 mkdir -p $R/cfg
 cat > $R/cfg/rc.xml <<'EOF'
 <?xml version="1.0"?>
@@ -46,7 +49,7 @@ sleep 8
 grim $OUT/shadow.png
 touch $WINEPREFIX/drive_c/shadow.stop
 sleep 2
-./server/wineserver -k; pkill -9 -x wineserver; pkill -9 -x services.exe
+stop_mine
 kill $CPID 2>/dev/null; wait $CPID 2>/dev/null
 rm -rf $R
 python3 - <<'EOF'

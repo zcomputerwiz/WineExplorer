@@ -12,3 +12,18 @@ stop_mine() {
     [ -n "$XVFB_DISPLAY" ] && pkill -9 -f "Xvfb $XVFB_DISPLAY " 2>/dev/null
     return 0
 }
+
+# kill_mine_matching PATTERN: kills the processes whose command line matches PATTERN (as pkill -f) and whose environment has
+# this script's WINEPREFIX, so it does not reach another session's processes of the same name (the shell, the DWM
+# service of another prefix).
+kill_mine_matching() {
+    local pid
+    [ -n "$WINEPREFIX" ] || return 0
+    for pid in $(pgrep -f "$1" 2>/dev/null); do
+        [ "$pid" = "$$" ] && continue
+        if tr '\0' '\n' < /proc/$pid/environ 2>/dev/null | grep -qx "WINEPREFIX=$WINEPREFIX"; then
+            kill -9 $pid 2>/dev/null
+        fi
+    done
+    return 0
+}

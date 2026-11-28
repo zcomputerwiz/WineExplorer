@@ -1,8 +1,12 @@
 #!/bin/bash
+LIBDIR=$(cd "$(dirname "$0")" && pwd)
 # p6-test.sh : dwmapi_test.exe dwm_clock on the composited shell desktop (Xvfb), both architectures
 L=/root/p6-wine.log
 cd /root/WE-prefetch/build/wow64
-pkill -9 -x wineserver; pkill -9 -x services.exe; pkill -9 Xvfb; sleep 1
+W=$PWD
+. "$LIBDIR/lib-stop-mine.sh"
+WINEPREFIX=/root/dwm-pfx8; XVFB_DISPLAY=:78
+stop_mine; sleep 1
 unset WAYLAND_DISPLAY
 export DISPLAY=:78 WINEPREFIX=/root/dwm-pfx8 WINEDLLOVERRIDES="mscoree,mshtml=" WINEDEBUG=err+all,trace+wexshell
 rm -f $L
@@ -26,4 +30,4 @@ for a in x86_64 i386; do
   cut -c1-200 /root/p6-out-$a.txt | grep -a -E "tests executed|Test failed|Test succeeded inside todo|frames"
 done
 grep -a "frame clock\|err:wex" $L | head -5 | cut -c1-200
-./server/wineserver -k; pkill -9 -x wineserver; pkill -9 -x services.exe; pkill -9 Xvfb; rm -rf $WINEPREFIX
+stop_mine; rm -rf $WINEPREFIX
