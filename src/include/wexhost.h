@@ -373,6 +373,24 @@ static inline BOOL wex_material_default_tint( DWORD kind, BOOL dark, DWORD *tint
     default: return FALSE;
     }
 }
+/* The materials' blend parameters (docs/MATERIAL_BLEND_NOTE.md, fitted to docs/DWM_MEASUREMENTS.md): the blurred backdrop B
+ * becomes X = B + L * (SetLum(B, Y) - B) (a luminosity blend with a solid of lightness Y at opacity L), then
+ * out = X + a * (SetLum(T, Lum(X)) - X) (a colour blend of the tint T at alpha a; for the neutral tints here that only
+ * removes saturation). lum_y and lum_opacity are 0..255 (L = lum_opacity / 255), tint_alpha is a's 0..255. The tint colour
+ * is the one of wex_material_default_tint. Used when the compositor knows the blend; otherwise the tint-over look above. */
+struct wex_material_blend { BYTE lum_y, lum_opacity, tint_alpha; };
+static inline BOOL wex_material_default_blend( DWORD kind, BOOL dark, struct wex_material_blend *blend )
+{
+    switch (kind)
+    {
+    case WEX_EFFECT_MICA:     blend->lum_y = dark ? 32 : 243;  blend->lum_opacity = 255; blend->tint_alpha = dark ? 0xcc : 0x80; return TRUE;
+    case WEX_EFFECT_MICA_ALT: blend->lum_y = dark ? 10 : 218;  blend->lum_opacity = 255; blend->tint_alpha = dark ? 0 : 0x80; return TRUE;
+    /* Acrylic: Y from the line out = (1 - L) B + L Y over neutrals (base 135 / 54, slope 0.36 so L = 0.64); the colour blend
+     * is not seen in the fit (alpha about 0); an app's own tint (ACCENT_POLICY) is not this row */
+    case WEX_EFFECT_ACRYLIC:  blend->lum_y = dark ? 84 : 211;  blend->lum_opacity = 163; blend->tint_alpha = 0; return TRUE;
+    default: return FALSE;
+    }
+}
 /* scale is zero for X11/missing identity, otherwise Wayland thousandths.
  * retry preserves X11's any-error and Wayland's NOT_READY-only retry policy. */
 typedef struct { DWORD scale; BOOL retry; } WEX_WM_EFFECT_RESULT;
