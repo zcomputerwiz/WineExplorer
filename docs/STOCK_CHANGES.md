@@ -6,6 +6,37 @@ Convention for experimental items: work that is complete and tested but has no c
 process may set it before then. One helper parses it: `__wine_experimental_enabled(name)` in `include/wine/experimental.h`. Each
 experimental entry below names its feature.
 
+## d2d1, d3d11: update rectangles of XAML's text atlas (UWP, Wine branch `claude/d2d-update-rect` 3dc4ca23 on ea866512, 2026-11-28)
+
+* `dlls/d2d1/device.c`: slot 9 of the device context's private interface {2ea67ed7-d42e-4c07-9dd5-a91ea23e01d2} is
+  `(bitmap, const D2D1_RECT_U *rect)`: drawing on that bitmap, Clear included, stays inside the rectangle until `(bitmap, NULL)`.
+  `d2d_device_context_draw` also takes into its scissor rectangle the rectangle that d3d11's slot 6 put on the target's texture.
+* `dlls/d3d11/device.c`: slots 6 `(texture, const RECT *rect, 0)` and 7 `(texture)` of the private compositor interface
+  {26c5dc23-e49c-4b0a-8f79-e7b1ac804d32} begin and end an update of that rectangle of a texture (were no-ops). The rectangle is
+  private data of the texture (GUID {7a0c5d3e-51b2-4f0a-9c6e-2b1d8f43a765}, used by d2d1 only); Direct3D drawing is not confined.
+  Slot 7 flushes the immediate context, so a device that opened the texture through an NT handle sees the update.
+* Why: XAML of the Windows App SDK draws each run of text and each icon into its own rectangle of a shared atlas and clears it
+  first; with the stubs every Clear wiped the whole atlas. The compositor thread samples the atlas on its own device, and Wine's
+  sharing writes back on Flush only, which XAML never calls. Together with dwrite's base-direction method (next entry) Notepad's
+  tab, menu, toolbar and status bar text is drawn (lab dev1, 2026-11-28).
+* Measured on Windows 11 (`tests/uwp/alpc/d2d-m9-probe.cpp`, `d3d11-m6-probe.cpp`, `d3d11-share-probe.cpp`): inside the rectangle
+  the drawing lands, outside it the texture reads zero; after slot 7 the creating device reads zero everywhere and a device that
+  opened the texture does not see the update (Windows hands it to the compositor another way). Wine keeps the pixels outside the
+  rectangle and publishes on slot 7. x86_64 only (the interfaces are).
+* Tests: `dlls/d2d1/tests/d2d1.c` `test_context_private_update_rect`, `test_context_d3d11_update_rect` (only what holds on Windows).
+  Wine d2d1: x86_64 23816, i386 23380 tests, 0 failures. d3d11:d3d11 unchanged (the shared-resource failures at d3d11.c:35434
+  and :35696 and the exit code 5 are the same without the change).
+
+## dwrite: the text analyzer's private method 3, base direction of a range (UWP, Wine branch `claude/dwrite-base-direction` 2896f762 on ea866512, 2026-11-27)
+
+* `dlls/dwrite/analyzer.c`: slot 3 of the private analyzer interface {b7e6163e-7f46-43b4-84b3-e4e6249c365e} is
+  `(source, position, length, BOOL *rtl, BOOL *no_strong, buffer, flags)`: the first strong character of the range (L, R, AL;
+  LRM/RLM count, embedding and isolate controls don't) gives the direction; with none, the paragraph direction and
+  `no_strong` TRUE. Length 0 reads no text; the buffer is never written. x86_64 only.
+* Why: XAML of the Windows App SDK asks it for every run of text it lays out (Notepad's bars).
+* Measured on Windows 11 with `tests/uwp/alpc/dwrite-ta3-probe.cpp`. Test `dlls/dwrite/tests/analyzer.c`
+  `test_private_base_direction` (26 cases, 64-bit). Wine x86_64 454292, i386 454164 tests, 0 failures; Windows 4435750, 0 failures.
+
 ## coremessaging: Windows.System.DispatcherQueue, experimental, off unless `WINE_EXPERIMENTAL=dispatcherqueue` (UWP, Wine branch `claude/coremessaging-dq` d840cb8f, 2026-11-27)
 
 * `include/wine/experimental.h` (new, listed in `include/Makefile.in`): the shared `WINE_EXPERIMENTAL` parser described above.
