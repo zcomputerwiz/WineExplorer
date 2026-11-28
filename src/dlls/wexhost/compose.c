@@ -59,48 +59,6 @@
 
 WINE_DEFAULT_DEBUG_CHANNEL(wexhost);
 
-static pthread_mutex_t clock_mutex = PTHREAD_MUTEX_INITIALIZER;
-static pthread_cond_t clock_cond = PTHREAD_COND_INITIALIZER;
-static UINT64 clock_generation;
-
-/* Callers serialize writers and page detach with their backend mutex. The
- * acquire on the odd transition also keeps following field stores after it. */
-void compose_clock_publish( struct dwm_clock_page *page, UINT32 flags, UINT64 frame, INT64 qpc )
-{
-    __atomic_add_fetch( &page->seq, 1, __ATOMIC_ACQ_REL );
-    page->flags = flags;
-    page->frame = frame;
-    page->qpc_composed = qpc;
-    __atomic_add_fetch( &page->seq, 1, __ATOMIC_RELEASE );
-}
-
-/* Wakes the waiters below: a frame was composed (the Wayland backend calls this too) */
-void compose_clock_wake(void)
-{
-    pthread_mutex_lock( &clock_mutex );
-    clock_generation++;
-    pthread_cond_broadcast( &clock_cond );
-    pthread_mutex_unlock( &clock_mutex );
-}
-
-/* On a Wine thread of the shell: returns once the generation differs from the one given, or after timeout_ms. */
-NTSTATUS composition_clock_wait( void *args )
-{
-    struct composition_clock_wait_params *params = args;
-    struct timespec deadline;
-
-    clock_gettime( CLOCK_REALTIME, &deadline );
-    deadline.tv_sec += params->timeout_ms / 1000;
-    deadline.tv_nsec += (params->timeout_ms % 1000) * 1000000;
-    if (deadline.tv_nsec >= 1000000000) { deadline.tv_sec++; deadline.tv_nsec -= 1000000000; }
-    pthread_mutex_lock( &clock_mutex );
-    while (clock_generation == params->generation)
-        if (pthread_cond_timedwait( &clock_cond, &clock_mutex, &deadline )) break;
-    params->generation = clock_generation;
-    pthread_mutex_unlock( &clock_mutex );
-    return STATUS_SUCCESS;
-}
-
 #ifdef COMPOSE_X11
 
 /* Wine's configure does not probe libXdamage. These are the public Damage 1.0
@@ -1336,16 +1294,14 @@ static void clock_tick(void)
     LARGE_INTEGER now;
     if (!clock_page) return;
     NtQueryPerformanceCounter( &now, NULL );
-    compose_clock_publish( clock_page, clock_page->flags | DWM_CLOCK_COMPOSED, clock_page->frame + 1, now.QuadPart );
-    compose_clock_wake();
+    wex_clock_tick( clock_page, now.QuadPart );   /* the time of the paint: X11 has no better one */
 }
 
 /* composition went off: stop claiming composed frames and wake any waiter once */
 static void clock_disable(void)
 {
     if (!clock_page) return;
-    compose_clock_publish( clock_page, clock_page->flags & ~DWM_CLOCK_COMPOSED, clock_page->frame, clock_page->qpc_composed );
-    compose_clock_wake();
+    wex_clock_stop( clock_page );
 }
 
 DWORD compose_thumbnails( const struct compose_thumb *list, unsigned int count )
