@@ -380,7 +380,7 @@ static void global(void *data, struct wl_registry *registry,uint32_t name,const 
 {
     if (!strcmp(interface,"wex_window_manager_v1") && version >= 3)
     {
-        manager = wl_registry_bind(registry,name,&wex_window_manager_v1_interface,version < 15 ? version : 15);
+        manager = wl_registry_bind(registry,name,&wex_window_manager_v1_interface,version < 16 ? version : 16);
         wex_window_manager_v1_add_listener(manager,&manager_listener,NULL);
     }
     else if (!strcmp(interface,"zwlr_foreign_toplevel_manager_v1") && version >= 3)
@@ -612,6 +612,10 @@ static NTSTATUS wayland_effects(void *args)
             wex_window_manager_v1_set_effects(manager,params->handle,params->radius,params->backdrop,params->flags,
                                               params->tint,params->region[0],params->region[1],params->region[2],
                                               params->region[3]);
+            /* the luminosity and colour blend (version 16); an older compositor draws the tint over the blur */
+            if ((params->blend & WEX_BLEND_VALID) && !request_error(16))
+                wex_window_manager_v1_set_material(manager,params->handle,params->blend & 0xff,
+                                                   params->blend >> 8 & 0xff,params->blend >> 16 & 0xff);
             if (wl_display_flush(display) < 0 && errno != EAGAIN) params->err = ERROR_GEN_FAILURE;
         }
     }
@@ -638,6 +642,8 @@ static NTSTATUS wayland_apply_effects(void *args)
     else if (!radius) radius = effect->default_radius;
     request.radius = wm_effect_coord( radius, scale, 0 );
     request.tint = effect->tint;
+    if (effect->materials && (effect->kind == WEX_EFFECT_ACRYLIC || effect->kind == WEX_EFFECT_MICA))
+        request.blend = effect->blend;   /* only the materials with their own look: 0 when the app tinted */
     if (effect->shadow == WEX_SHADOW_CLASS) request.flags |= WEX_WM_EFFECT_CLASS_SHADOW;
     else if (effect->shadow) request.flags |= WEX_WM_EFFECT_SHADOW;
     if (effect->materials)

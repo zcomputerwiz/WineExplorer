@@ -148,7 +148,7 @@ struct wm_capabilities_params { DWORD backend; DWORD capabilities; DWORD err; };
 struct wm_native_info_params { UINT64 window; WEX_NATIVE_WINDOW info; DWORD err; };
 struct wm_binding_params { UINT64 window; char token[33], controller[33]; DWORD err; };
 /* DWM effects of a Wayland window by its shared handle (wex_window_manager_v1.set_effects, protocol v13) */
-struct wm_effects_params { char handle[33]; DWORD radius, backdrop, flags, tint; INT region[4]; DWORD err; };
+struct wm_effects_params { char handle[33]; DWORD radius, backdrop, flags, tint; INT region[4]; DWORD blend, err; };
 /* New neutral effects call. Identity is resolved on the PE side, XID first as
  * in the original bridge. No HWNDs or native pointers cross this transport.
  * Wayland region is already offset to window coordinates, still in Wine pixels. */

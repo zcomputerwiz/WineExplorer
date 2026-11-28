@@ -107,3 +107,22 @@ No crash or error line in the shell log of the last run. A blend would have give
 - The synchronous `XGetImage` of the small image (about 3.4 ms of stall per frame for a maximized Acrylic window, 0.2 ms for a
   small one) waits for the server's blur chain. Options: a one-frame-late readback, or XShm. It is not new to this branch (the
   old path drew the same blur); logged here for later, not done.
+
+## Status of stages 4 and 5 (2026-11-28)
+
+- **Stage 4, protocol and client:** `wex_window_manager_v1` is 16 with `set_material(handle, lum_y, lum_opacity, tint_alpha)`
+  in both XML copies (the shell's and wexcomp's, identical); `waylandwm.c` binds up to 16 and sends it after `set_effects`
+  for Mica and Acrylic windows that carry a blend (an older compositor: no request, the tint over the blur as before).
+- **Stage 5, wexcomp (`claude/material-blend`):** the request is stored per window (`effects_blend`, cleared by
+  `set_effects`); SceneFX's `tex.frag` (GLES2 and GLES3) has the two blends behind `material_blend`;
+  `wlr_scene_rect_set_backdrop_material` and the `material_*` fields of `fx_render_texture_options` carry the parameters;
+  a mica or acrylic backdrop rect with a blurred backdrop sets them and a transparent colour.
+- **Verified:** the real `tex.frag` of both shader sets, run offscreen on llvmpipe by `scripts/glsl-material-blend-test.c`,
+  gives the measured Windows values over red (all six rows within 1 level) and over black, white and gray; the wexcomp build
+  links with the change.
+- **Not verified:** the compositor end to end. WSL2 has no DRM device, so wlroots cannot create a GLES2 renderer there
+  (`drmGetDevices2 failed`), and the pixman renderer does not blur, so the SceneFX path cannot run in this lab; it needs a
+  machine with a GPU (a linked clone of the B136 template, whose vmwgfx has a render node, with a wexcomp build).
+  Separately, the Wayland lab itself is broken at the moment, with and without this change and with master's own wexcomp pin
+  (e206ca79): native foot windows show but Wine windows do not appear (`wayland-scale-cycle.sh` "no window on the screen",
+  the material parity screen black). The cause is not found; X11 is unaffected.

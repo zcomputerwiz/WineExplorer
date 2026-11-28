@@ -5366,3 +5366,20 @@ back with `NtUserSetWindowPos`, and the restored rectangle's position was reques
 window put it at the corner instead of where it was. Both are skipped while the surface is maximized or fullscreen; a
 hosted frame (`WEX_WAYLAND_HOST_PROP`) is placed by Win32 in every state and is exempt. Test:
 `scripts/wexbuild-root/wayland-placement-cases.sh` (`CASE=max`, plain window: restore at the original place).
+
+## Mica, Mica Alt and Acrylic: a luminosity then colour blend, not a tint over the blur (2026-11-28)
+
+WineExplorer and wexcomp only (no stock Wine file): `wexhost.h` (`wex_material_default_blend`, `WEX_WINDOW_EFFECT.blend`),
+`compose.c` (the X11 composer), `wex-window-v1.xml` (`wex_window_manager_v1` 16, `set_material`), wexcomp
+`src/protocols/wex-window.c` and the SceneFX `tex.frag` (`material_blend`). The window's material is the backdrop blurred,
+blended with a solid of lightness Y (a luminosity blend, weight L), then with the tint colour (a colour blend, weight a),
+fitted to our own Windows 11 measurements (`docs/DWM_MEASUREMENTS.md`, `docs/MATERIAL_BLEND_NOTE.md`,
+`scripts/material-blend-model.py`).
+**Reference used:** the structure of the blend (a luminosity blend of the blurred backdrop, then a colour blend of the tint,
+the luma weights, the clip toward the new luma) follows microsoft-ui-xaml (MIT), commit
+7e4b0c2096be402f51cc8f7d203ebf67cff183d0, `controls/dev/Materials/Acrylic/AcrylicBrush.cpp`
+(`CombineNoiseWithTintEffect_Luminosity`, `GetLuminosityColor`, `GetTintOpacityModifier`). Structure only: no code is copied
+and the constants (Y, L, a per material and mode) are not WinUI's but fitted to our measurements. FerroUI (MIT, a Rust port
+of Avalonia) was only the map to that file; nothing of it is used.
+Tests: `scripts/wexbuild-root/x11-material-parity.sh` with `CHECK_MODE=blend`, `scripts/glsl-material-blend-test.c` (the
+real SceneFX `tex.frag` run offscreen on llvmpipe), `scripts/wexbuild-root/acrylic-bench.sh` (cost), `docs/MATERIAL_BLEND_PLAN.md`.
