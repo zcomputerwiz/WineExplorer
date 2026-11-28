@@ -5414,3 +5414,15 @@ Test: suite section `s0_hardening` (fails before the change: the system role was
   Follow-up, not built (the reviewer, 2026-11-28): defence in depth against a misconfigured install. Session 0 logs
   development mode at start (once, as an error) and refuses it when it runs as the installed unit (as `wexsys`, with
   the machine root `/var/lib/wineexplorer/machine`), so that a stray drop-in cannot quietly switch B132 off.
+
+## winewayland.drv: a maximized window's restore rectangle across a scale change (2026-11-28, B139)
+
+`dlls/winewayland.drv/wayland_surface.c` (`wp_fractional_scale_handle_scale`), `window.c` (`wayland_scale_restore_rect`,
+`WM_WAYLAND_SCALE_RESTORE`), `waylanddrv.h`; Wine `claude/wayland-scale-driver-hold` (third commit). The shell converts the
+placement of restored windows across an output scale change from explorer (top left kept, client area keeps its
+device-independent size), but cannot read the restore rectangle of a maximized window of another process:
+`GetWindowPlacement` gives it the current (maximized) rectangle. A window maximized across a scale change then restored to
+its old physical size, and shrank or grew again at the next change. When a maximized surface's scale changes, the driver
+posts the window a private message and converts `rcNormalPosition` on the window's own thread (`NtUserGetWindowPlacement`,
+`NtUserSetWindowPlacement`), by the same rule. Test: `scripts/wexbuild-root/wayland-placement-cases.sh` (`CASE=max`, plain
+window, all nine checks), and `wayland-scale-cycle.sh` (three cycles, twice, 12 of 12 each) as the regression.

@@ -16,11 +16,14 @@
 # CTL name the compositor, the build, the output directory, the probe and wex-winctl.exe.
 COMP=${COMP:-/root/wexcomp-dev/build/labwc}
 W=${W:-/root/WE-chrome/build/wow64}
+WINEPREFIX=${WINEPREFIX:-/root/pc-pfx}
 OUT=${OUT:-/root/pc-out}
 PROBE=${PROBE:-/root/scale-window-probe.exe}
 CTL=${CTL:-/root/wex-winctl.exe}
 CASE=${CASE:-max}
 NAMES=${NAMES:-plain foot}
+# SYSCMD=1: maximize and restore with WM_SYSCOMMAND, as the caption buttons do (a hosted frame's controller negotiates the native size on them), instead of ShowWindow from another process
+MAXCMD=max; RESTORECMD=restore; [ "${SYSCMD:-0}" = 1 ] && { MAXCMD=smax; RESTORECMD=srestore; }
 SETTLE=${SETTLE:-10}
 TOL=${TOL:-10}
 FOOT_TITLE="Wex real native client"; PLAIN_TITLE="scale probe"
@@ -28,7 +31,7 @@ mkdir -p "$OUT"; rm -f "$OUT"/*.png
 R=$(mktemp -d /tmp/wex-pc-XXXXXX); chmod 700 "$R"
 export XDG_RUNTIME_DIR=$R WLR_BACKENDS=headless WLR_RENDERER=pixman WLR_HEADLESS_OUTPUTS=${OUTPUTS:-2} WEX_SHELL_SOCKET=wex-shell-0
 unset DISPLAY
-pkill -9 -x wineserver; pkill -9 -x services.exe; pkill -9 -x foot; sleep 1
+. "$(dirname "$0")/lib-stop-mine.sh"; stop_mine; sleep 1
 mkdir -p "$R/cfg"
 cat > "$R/cfg/rc.xml" <<'EOF'
 <?xml version="1.0"?>
@@ -119,28 +122,28 @@ if [ "$CASE" = max ]; then
     for name in $NAMES; do
         c=$(colour $name); t=$(title $name)
         # control: maximize and restore with no scale change
-        ctl "$t" max >/dev/null; sleep 3
+        ctl "$t" $MAXCMD >/dev/null; sleep 3
         check_max "maximized (no scale change)" $name "$(bbox $name-max0 $c HEADLESS-1)" 1280
-        ctl "$t" restore >/dev/null; sleep 3
+        ctl "$t" $RESTORECMD >/dev/null; sleep 3
         check "restored (no scale change)" $name "$(bbox $name-res0 $c HEADLESS-1)" 100
         echo "  $name: $(ctl "$t" state)"
         [ "$CONTROL_ONLY" = 1 ] && continue
         # maximized at 100%, scale to 150% while maximized, restore at 150%, back to 100%
-        ctl "$t" max >/dev/null; sleep 3
+        ctl "$t" $MAXCMD >/dev/null; sleep 3
         check_max "maximized at 100%" $name "$(bbox $name-max100 $c HEADLESS-1)" 1280
         randr --output HEADLESS-1 --scale 1.5; sleep "$SETTLE"
         check_max "still maximized at 150%" $name "$(bbox $name-max150 $c HEADLESS-1)" 1280
-        ctl "$t" restore >/dev/null; sleep "$SETTLE"
+        ctl "$t" $RESTORECMD >/dev/null; sleep "$SETTLE"
         check "restored at 150%" $name "$(bbox $name-res150 $c HEADLESS-1)" 150
         randr --output HEADLESS-1 --scale 1; sleep "$SETTLE"
         check "back at 100%" $name "$(bbox $name-res100 $c HEADLESS-1)" 100
         # the other way round: maximized at 150%, back to 100% while maximized, restore at 100%
         randr --output HEADLESS-1 --scale 1.5; sleep "$SETTLE"
-        ctl "$t" max >/dev/null; sleep 3
+        ctl "$t" $MAXCMD >/dev/null; sleep 3
         check_max "maximized at 150%" $name "$(bbox $name-max150b $c HEADLESS-1)" 1280
         randr --output HEADLESS-1 --scale 1; sleep "$SETTLE"
         check_max "still maximized at 100%" $name "$(bbox $name-max100b $c HEADLESS-1)" 1280
-        ctl "$t" restore >/dev/null; sleep "$SETTLE"
+        ctl "$t" $RESTORECMD >/dev/null; sleep "$SETTLE"
         check "restored at 100%" $name "$(bbox $name-res100b $c HEADLESS-1)" 100
         echo "  $name: $(ctl "$t" state)"
     done
@@ -164,8 +167,7 @@ elif [ "$CASE" = move ]; then
     done
 fi
 touch "$WINEPREFIX/drive_c/scale.stop"
-pkill -9 -x foot
-./server/wineserver -k; pkill -9 -x wineserver; pkill -9 -x services.exe
+stop_mine
 kill $CPID 2>/dev/null; wait $CPID 2>/dev/null
 rm -rf "$R"
 [ "$RC" = 0 ] && echo "PASS placement case $CASE" || echo "FAIL placement case $CASE (screenshots in $OUT)"

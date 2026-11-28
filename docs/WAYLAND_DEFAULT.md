@@ -338,14 +338,30 @@ way.
        `item_position` wrote it back as the window's place, so the restored window came back at the corner. Fix: the
        driver ignores the zone position, and does not request one, while the surface is maximized or fullscreen (a
        hosted frame is placed by Win32 in every state, so it is exempt). Passes at 100% with the fix.
-     - **Open: maximized across a scale change.** Maximized at 100%, output to 150% (still maximized and filling the
+     - **Fixed 2026-11-28 (B139, Wine 76ececa8): maximized across a scale change.** Maximized at 100%, output to 150% (still maximized and filling the
        output: passes), restore at 150%: the window comes back at its 100% physical size (312x184 instead of about
-       468x279); at 100% again it then shrinks to two thirds. The other order (maximize at 150%, 100% while maximized,
-       restore) passes. `scale_window` skips maximized windows, so their restore rectangle is not converted; one
-       attempt that converted `rcNormalPosition` for them (a maximized window's device-independent size) had no
-       visible effect and was dropped; the restore rectangle's owner (shell, win32u or driver) is not found yet.
-     - **Open: a hosted foot does not restore from maximized** (with and without a scale change, also without the
-       scaling branches): it comes back maximized-sized and the frame is left at the maximized rectangle.
+       468x279); at 100% again it then shrinks to two thirds. Cause: the shell's `scale_window` (in explorer) skips
+       maximized windows, and could not convert their restore rectangle anyway: `GetWindowPlacement` on a window of
+       another process cannot see the real `rcNormalPosition` and returns the current, maximized, rectangle (traced:
+       `(-4,-4)-(1284,774)` for a window that restores to `(150,100)-(470,320)`). The first attempt, in the shell,
+       therefore had no effect. Fix: the driver, in the window's own process, posts the window `WM_WAYLAND_SCALE_RESTORE`
+       when a maximized surface's scale changes and converts `rcNormalPosition` there (client area keeps its
+       device-independent size, top left kept). All nine checks of `CASE=max` pass for the plain window, and
+       `wayland-scale-cycle.sh` passes (3 cycles, twice, 12 of 12 each). **Test environment:** the lab compositor must
+       be the pinned wexcomp (`wexcomp-dev` at 1120df36); an older tree gave false failures in cycles 2 and 3 (the plain
+       window moved) that were not from either Wine change.
+     - **A hosted foot restoring from maximized (B140, 2026-11-28): a test artefact, with one real remainder.** The test
+       first maximized and restored the frame with `ShowWindow` from another process, which bypasses the hosted frame's
+       controller (`waylandhost.c` `controller_maximize`, which the caption buttons reach through `WM_SYSCOMMAND` and
+       which negotiates the native size with the compositor): the native client stayed at the maximized size. With
+       `WM_SYSCOMMAND` (`SYSCMD=1`: `smax`/`srestore` in `wex-winctl`) on a single output, maximize and restore both
+       pass for the hosted foot (frame and native back at 240x169; trace: `controller_maximize` queued for 0xf030 and
+       0xf120, group 1 both times). With two outputs at different scales (`OUTPUTS=2`, HEADLESS-2 at 150%) the restore
+       still fails: right after the maximize the shell's scale flips (`scale_window` 100% to 150%), the hosted group
+       goes to status 2 (not ready), and the restore (`0xf120`) is not taken by the controller (its condition needs
+       group status 1), so the frame restores alone. That is the multi-output case (B141: Win32 sees one monitor), not a
+       single-output defect; it needs B141 first. A cross-process `ShowWindow(SW_RESTORE)` on a hosted frame still
+       leaves the native client large; no program does that to a native client's frame.
      - **Not testable yet: a move between outputs of different scales.** With two outputs (HEADLESS-2 right of
        HEADLESS-1 at 150%) Win32 sees one monitor: `EnumDisplayMonitors` and the winstation monitors give a single
        (0,0)-(1280,800), although the driver adds both devices (`wayland_add_device_monitor` has (1280,0) for the
