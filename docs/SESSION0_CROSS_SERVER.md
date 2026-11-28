@@ -277,9 +277,16 @@ consumed** (`server/thread.c`). So:
   groups of link-bound tokens against session 0's accounts record (the reviewer's condition).
 - Not in this change: `NtQueryVirtualMemory` (`VirtualQueryEx`) on a remote process is `STATUS_NOT_SUPPORTED`, with
   X3's FIXME, so a lab run shows who asks.
+- **A session's system role's memory is not readable over X4** (access denied): the system role is not dumpable, so
+  its owner, the user's server, cannot read it for anyone. This is deliberate: a read past that would need Linux
+  privileges for session 0 (`CAP_SYS_PTRACE` or root), which session 0 does not have (it is not root-equivalent).
+  Windows differs: there SYSTEM with `SeDebugPrivilege` can read it.
 - Tests (`s0_xproc`): session 0's 64-bit opener reads a 200 KiB buffer of a standard user's process (four pieces)
   byte for byte, an unmapped address gives an error, a handle without `PROCESS_VM_READ` is refused (5); 64-bit and
-  32-bit openers get the process's token, whose user is the standard user's SID and whose session is the user's.
+  32-bit openers get the process's token, whose user is the standard user's SID and whose session is the user's,
+  with no SYSTEM group. With B132: a process of the session's system role opens, its token is the user's mapped
+  token (the user's SID, SYSTEM deny-only, never session 0's SYSTEM), and its memory read is refused (5)
+  (`st_session0_opens_a_system_roles_token_as_the_users_mapped_token`).
 
 ## M4. Global sections: anonymous, exact-sized, sealed (P2)
 

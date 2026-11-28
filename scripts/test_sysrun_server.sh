@@ -1139,24 +1139,26 @@ expect_rpass()   # name user arch mode args...
     ok "$name"
 }
 # a stand-in for a system role program: the probe in place of the machine root's winedevice.exe, started with the
-# system group (that is what the launcher does for the fixed programs); the image is what the server checks
-STANDIN_ON=0
+# system group (that is what the launcher does for the fixed programs); the image is what the server checks.
+# standin_on [PROBE] takes $ROOT/probes/PROBE64.exe and PROBE32.exe (default rolesprobe). standin_off goes by the saved
+# originals on disk, not a variable, so the suite's cleanup restores them after a section (a subshell) that ended early.
 standin_on()
 {
-    local d arch
+    local d arch probe="${1:-rolesprobe}"
     for d in system32 syswow64; do
         [ "$d" = system32 ] && arch=64 || arch=32
-        mv "$M/drive_c/windows/$d/winedevice.exe" "$M/drive_c/windows/$d/winedevice.exe.c3orig"
-        install -m 775 -o root -g "$GRP" "$ROOT/probes/rolesprobe$arch.exe" "$M/drive_c/windows/$d/winedevice.exe"
+        [ -e "$M/drive_c/windows/$d/winedevice.exe.c3orig" ] ||
+            mv "$M/drive_c/windows/$d/winedevice.exe" "$M/drive_c/windows/$d/winedevice.exe.c3orig"
+        install -m 775 -o root -g "$GRP" "$ROOT/probes/$probe$arch.exe" "$M/drive_c/windows/$d/winedevice.exe"
     done
-    STANDIN_ON=1
 }
 standin_off()
 {
     local d
-    [ "$STANDIN_ON" = 1 ] || return 0
-    for d in system32 syswow64; do mv -f "$M/drive_c/windows/$d/winedevice.exe.c3orig" "$M/drive_c/windows/$d/winedevice.exe"; done
-    STANDIN_ON=0
+    for d in system32 syswow64; do
+        [ ! -e "$M/drive_c/windows/$d/winedevice.exe.c3orig" ] ||
+            mv -f "$M/drive_c/windows/$d/winedevice.exe.c3orig" "$M/drive_c/windows/$d/winedevice.exe"
+    done
 }
 sys_probe()   # user arch mode args...: the probe as a system role program
 {
@@ -5920,9 +5922,10 @@ x3_sleeper()   # tag seconds code [32]: a program of $STD's session in the backg
     rm -f "$X3D/$1.pid"
     wine_as "$STD" "$ROOT/probes/x3probe${4:-64}.exe" sleeper "$(winpath "$X3D/$1.pid")" "$2" "$3" >/dev/null 2>&1 &
     for i in $(seq 1 60); do [ "$(wc -l < "$X3D/$1.pid" 2>/dev/null)" = 2 ] && break; sleep 0.5; done
-    head -1 "$X3D/$1.pid" 2>/dev/null | tr -d '\r\n'
+    x3_pid "$1"
 }
-x3_addr() { sed -n 2p "$X3D/$1.pid" 2>/dev/null | tr -d '\r\n'; }   # tag: the sleeper's marked buffer (X4)
+x3_pid()  { head -1 "$X3D/$1.pid" 2>/dev/null | tr -d '\r\n' || true; }    # tag: the sleeper's process id
+x3_addr() { sed -n 2p "$X3D/$1.pid" 2>/dev/null | tr -d '\r\n' || true; }   # tag: the sleeper's marked buffer (X4)
 val() { sed -n "s/^$1=//p" <<<"$2"; }
 for b in 64 32; do
     TP="$(x3_sleeper s$b 6 7)"
@@ -5992,17 +5995,17 @@ ok st_session0_reads_a_sessions_process_and_opens_its_token
 # session's processes, and its token comes over the link mapped: the user's account, SYSTEM deny-only, never
 # session 0's SYSTEM. Its memory is not read: the system role is not dumpable (c2_ptrace), so its owner, the user's
 # server, cannot read it for anyone (5), as for a local reader
-mv "$M/drive_c/windows/system32/winedevice.exe" "$M/drive_c/windows/system32/winedevice.exe.x4orig"
-install -m 775 -o root -g "$GRP" "$ROOT/probes/x3probe64.exe" "$M/drive_c/windows/system32/winedevice.exe"
+standin_on x3probe
 rm -f "$X3D/sys.pid"
 run_as "$STD" "$ROOT/bin/asgroup.sg" "$BUILD/wine" "$M/drive_c/windows/system32/winedevice.exe" sleeper \
     "$(winpath "$X3D/sys.pid")" 60 0 >/dev/null 2>&1 &
 for i in $(seq 1 60); do [ "$(wc -l < "$X3D/sys.pid" 2>/dev/null)" = 2 ] && break; sleep 0.5; done
-TP="$(head -1 "$X3D/sys.pid" 2>/dev/null | tr -d '\r\n')"; TA="$(x3_addr sys)"
-OUT="$(s0_wine "$ROOT/probes/x3probe64.exe" readtoken "$TP" "$TA" | tr -d '\r')"
+TP="$(x3_pid sys)"; TA="$(x3_addr sys)"
+OUT=""
+[ -z "$TP" ] || [ -z "$TA" ] || OUT="$(s0_wine "$ROOT/probes/x3probe64.exe" readtoken "$TP" "$TA" | tr -d '\r' || true)"
 kill_servers
 wait
-mv -f "$M/drive_c/windows/system32/winedevice.exe.x4orig" "$M/drive_c/windows/system32/winedevice.exe"
+standin_off
 echo "s0_xproc X4 system role:"; sed 's/^/  /' <<<"$OUT"
 [ -n "$TP" ] && [ -n "$TA" ] || fail "s0_xproc: the system role's sleeper did not start"
 [ "$(val open "$OUT")" = ok ] || { echo "$OUT" >&2; fail "X4: session 0 cannot open the system role's process"; }
