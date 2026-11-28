@@ -16,8 +16,12 @@ experimental entry below names its feature.
   process stopped. Notepad of the Windows App SDK, lab dev1 with WINEDEBUG trace+dxgi: about 1 run in 3 froze (typing stopped
   after the first key, or the page never loaded); 0 of 10 with the change. Found with a lab-only user-lock owner report
   (holder in `NtUserDrawIconEx` -> `NtGdiAlphaBlend`, waiters in `get_user_handle_ptr`).
-* Side effect: if another thread destroys the icon during the drawing, the drawing uses freed bitmap handles and fails
-  instead of deadlocking.
+* Side effect (review note, orchestrator): after the release a concurrent DestroyIcon/DestroyCursor from another thread can
+  free `frame.color`, `frame.mask` or `frame.alpha` before they are selected; the drawing then fails, or, if a handle has been
+  reused, selects an unrelated bitmap. Windows treats destroying an icon that is being drawn as an application error, so
+  this is accepted. Taking a GDI reference on the bitmaps instead was not done: win32u's GDI objects have no reference count
+  for this, and the copy keeps the change small.
+* Upstream candidate: yes (stock code, independent of WineExplorer).
 * Tests: user32:cursoricon x86_64 and i386, 5225 tests each, 0 failures.
 
 ## coremessaging: Windows.System.DispatcherQueue, experimental, off unless `WINE_EXPERIMENTAL=dispatcherqueue` (UWP, Wine branch `claude/coremessaging-dq` d840cb8f, 2026-11-27)
