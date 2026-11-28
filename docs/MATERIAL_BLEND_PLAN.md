@@ -146,3 +146,12 @@ No crash or error line in the shell log of the last run. A blend would have give
   windows show but Wine windows do not appear (`wayland-scale-cycle.sh`); the cause is not found. The Wine shell path of the
   Wayland client (`waylandwm.c`, `set_material` after `set_effects`) is therefore not tested end to end; the protocol and
   compositor halves are, by the test client above.
+- **Open item, a black first frame (GPU test):** in one of the four full runs, two states early in the run (mica light over the
+  white and the gray wall, the second and third client after the compositor started) gave a completely black screenshot, the
+  wall's corner included (`got 0,0,0`), while the same states passed in the other three runs. So what was black was the
+  whole output, not the material: the wall's first buffer had not reached the screen three seconds after the client opened it.
+  Not analysed: it is not known whether it is the test (a screenshot taken before the first frame of the newest window), or
+  the compositor (a first frame of a new window or of the first blurred surface, with SceneFX's first optimized-blur
+  render, not shown for a while). If a real first window after login can show a black or missing frame, it matters beyond
+  the test; the way to find out is to take screenshots every 200 ms for the first seconds of a client on a fresh compositor
+  and look for how long the output is black, with and without a blurred window.
