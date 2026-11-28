@@ -11,6 +11,8 @@ LIST=${1:?package list}
 export DEBIAN_FRONTEND=noninteractive
 
 printf '[boot]\nsystemd=true\n\n[user]\ndefault=root\n' > /etc/wsl.conf
+# marks this distribution a runner: wex-run.sh refuses to run anywhere else (whatever the distribution's name)
+touch /etc/wineexplorer-runner
 # the suites run the build in /root/WE-prefetch as their test users (wexbuild has /root at 755 too)
 chmod 755 /root
 # the broker's unit test stands in UID 1000 for the caller (wexbuild has its first user there); a distribution

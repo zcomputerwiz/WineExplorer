@@ -385,7 +385,10 @@ VMs at once.
 `scripts/lab/wex-run.sh MODE` does the whole chain above for the worktree it lives in (wexbuild, root):
 `wsl.exe -d wexbuild -u root -- bash /mnt/d/DeepThought/Projects/<worktree>/scripts/lab/wex-run.sh MODE`.
 Run it from PowerShell, not Git Bash (Git Bash rewrites the `/mnt/d/...` path). One run at a time in wexbuild; it
-answers `BUSY` when a suite or build is running.
+answers `BUSY` when a suite or build is running. **Runners only** (since 2026-11-28): it refuses (exit 2, before it
+creates anything) unless the WSL distribution is named `wexbuild*` or `wexgpo*` or has the marker
+`/etc/wineexplorer-runner` (`wexgpo-provision.sh` creates it); `WEX_RUNNER_OK=1` accepts a throwaway machine. Never in
+the owner's `Debian` (the VM test distro, with other agents' guests in it).
 
 | Mode | Does | When | Minutes (2026-11-14) |
 |---|---|---|---|
