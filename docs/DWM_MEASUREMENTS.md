@@ -140,6 +140,13 @@ this is no longer a solid fallback:
   `C:\probe\args.txt` when started without arguments); stopping a background task does not stop the shell script it
   started, and two drivers running together interleave their screenshots.
 
+Comparison with a published lead (not a source of our numbers): the FerroUI porting notes (MIT, reconstructed from public
+documentation, marked there as unpublished guesses) give Mica Alt ("BaseAlt") a light tint DADADA at 0.5 with fallback E8E8E8,
+and a dark tint 0A0A0A at 0 with fallback 202020. Our two runs agree with that picture: the no-GPU run drew E8E8E8 (light) and
+202020 (dark), the transparency-on run drew DADADA and 0A0A0A over neutral wallpapers. So for Mica Alt the fallback is not
+the tint (unlike Mica, where both are F3F3F3 and 202020). The opacities are not measured by either: they stay an open item for
+a measurement over a wallpaper that is not flat (the red wallpaper here shows the tint is mixed with some wallpaper chroma).
+
 Method notes: use one probe process per state (a second window in one process stalled the VM's message pump); keep the log
 file open with shared access when the host copies it out; `guestcontrol` needs the account's password file (never opened or
 printed) and the VM needs its user logged in (it logs in by itself since 2026-11-28).
