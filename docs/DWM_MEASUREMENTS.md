@@ -106,9 +106,13 @@ Result, ten of the twenty states (the run stopped when VirtualBox's guest contro
 **The colour does not depend on the wallpaper at all, and is flat across the window.** This VM has no GPU (VirtualBox VGA), so
 Windows draws the backdrop's solid fallback colour instead of the blurred wallpaper under a tint: Mica light 0xF3F3F3 and dark
 0x202020, which are the colours of the shared tint table (`wex_material_default_tint`) and of the X11 painter, and Mica Alt
-light 0xE8E8E8 (232), dark 0x202020. **What this does not give:** the alpha of the real material, so no Mica Alt row for the
-table (a row needs the tint colour and its opacity over the wallpaper, which only a machine with hardware composition
-shows). The one new fact is the solid fallback of Mica Alt in light mode, 232 against Mica's 243. Acrylic (3) was not
+light 0xE8E8E8 (232), dark 0x202020. **What this does not give:** the alpha of the real material (a row needs the tint colour
+and its opacity over the wallpaper, which only a machine with hardware composition shows). Since the Mica row's colours are
+exactly the fallbacks measured here, the table now has a **provisional Mica Alt row**: tint E8E8E8 (light) and 202020 (dark)
+with Mica's opacities (50 % light, 80 % dark), until a GPU measurement gives Mica Alt's own (WineExplorer
+`claude/material-colours` 9522272d, `wex_material_default_tint`, key `WEX_EFFECT_MICA_ALT`; Mica Alt stays Mica on the wire,
+with the tint explicit). On X11 over a 3a6ea5 desktop, light Mica Alt now draws 145,171,198 (before: Mica's 151,177,204).
+The new fact here is the solid fallback of Mica Alt in light mode, 232 against Mica's 243. Acrylic (3) was not
 measured: its window hung this VM's compositor. A real measurement needs a physical Windows machine with transparency effects
 on, or a VM with a GPU.
 Method notes: use one probe process per state (a second window in one process stalled the VM's message pump); keep the log
