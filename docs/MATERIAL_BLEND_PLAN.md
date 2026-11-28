@@ -120,9 +120,25 @@ No crash or error line in the shell log of the last run. A blend would have give
 - **Verified:** the real `tex.frag` of both shader sets, run offscreen on llvmpipe by `scripts/glsl-material-blend-test.c`,
   gives the measured Windows values over red (all six rows within 1 level) and over black, white and gray; the wexcomp build
   links with the change.
-- **Not verified:** the compositor end to end. WSL2 has no DRM device, so wlroots cannot create a GLES2 renderer there
-  (`drmGetDevices2 failed`), and the pixman renderer does not blur, so the SceneFX path cannot run in this lab; it needs a
-  machine with a GPU (a linked clone of the B136 template, whose vmwgfx has a render node, with a wexcomp build).
-  Separately, the Wayland lab itself is broken at the moment, with and without this change and with master's own wexcomp pin
-  (e206ca79): native foot windows show but Wine windows do not appear (`wayland-scale-cycle.sh` "no window on the screen",
-  the material parity screen black). The cause is not found; X11 is unaffected.
+- **Verified end to end on a GPU (2026-11-28):** a linked clone of the B136 template (VirtualBox, vmwgfx render node, GLES2)
+  with wexcomp built with SceneFX (`-Dscenefx=enabled`, started with `WEX_BLUR=1`, which wexcomp needs for the SceneFX
+  renderer). `scripts/wex-material-client.c` connects as the shell, puts a fullscreen wall of a flat colour behind a
+  transparent window and sends `set_effects` + `set_material` for each material; `scripts/wexbuild-root/gpu-blend-test.sh`
+  grabs the output with grim and compares the middle pixel with the model: **all 24 states pass** (mica, micaalt, acrylic,
+  light and dark, black, white, gray and red walls, tolerance 2), equal to the Windows values (Acrylic over white 227 light and
+  146 dark, Mica over red 249,240,240, and so on).
+  Found and fixed by that test (none was visible at shader level): (1) wexcomp advertised the manager at version 15, so the
+  client never got `set_material`; (2) SceneFX's tex shader source buffers (2048 and 4096 bytes) were too small for the
+  longer shader: a truncated shader on a real GPU (`shaders.c`, now 4096 and 8192); (3) the shared blur's post effects of
+  wexcomp (brightness 0.85, saturation 1.25, noise 0.03) darkened the backdrop before the blend (white came out 13 levels low),
+  so while an Acrylic window has the blend the shared blur is neutral (noise 0.001, not 0: see the open item).
+- **Open item, Mica's cached blur:** with the shared blur on any values other than the old triple (0.85, 1.25, 0.03; changing
+  only one value is enough), Mica over the test wall showed no chroma (the red wall gave 243 flat, a black backdrop), while
+  with the old triple it showed it. The test wall is an ordinary toplevel, while wexcomp's Mica samples `desktop_tree` through
+  `wlr_scene_optimized_blur`; the dependence on the exact values is not understood. Mica therefore keeps the old values
+  (it does not depend on brightness: L is 1). A real wallpaper under Mica on the GPU is not tested yet, and it should
+  be before Mica's chroma can be called right on Wayland.
+- **Wayland lab (WSL2):** broken separately, with and without this change and with master's own wexcomp pin: native foot
+  windows show but Wine windows do not appear (`wayland-scale-cycle.sh`); the cause is not found. The Wine shell path of the
+  Wayland client (`waylandwm.c`, `set_material` after `set_effects`) is therefore not tested end to end; the protocol and
+  compositor halves are, by the test client above.

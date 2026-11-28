@@ -5383,3 +5383,9 @@ and the constants (Y, L, a per material and mode) are not WinUI's but fitted to 
 of Avalonia) was only the map to that file; nothing of it is used.
 Tests: `scripts/wexbuild-root/x11-material-parity.sh` with `CHECK_MODE=blend`, `scripts/glsl-material-blend-test.c` (the
 real SceneFX `tex.frag` run offscreen on llvmpipe), `scripts/wexbuild-root/acrylic-bench.sh` (cost), `docs/MATERIAL_BLEND_PLAN.md`.
+Vendored SceneFX (wexcomp `subprojects/scenefx`, listed in its `WEXCOMP-NOTES.txt`): `tex.frag` (GLES2 and GLES3) gets the
+two blends behind `material_blend`; `fx_render_texture_options`, `wlr_scene_rect` and `fx_pass.c`/`shaders.c` carry the
+parameters; the source buffers of `link_tex_program` grow to 4096 and 8192 bytes because the longer shader no longer fits
+the upstream 2048 and 4096 (a truncated shader on a real GPU). While an Acrylic window has the blend, wexcomp's shared blur
+runs without brightness, saturation and noise (`wex-window.c`). GPU end-to-end test: `scripts/wexbuild-root/gpu-blend-test.sh`
+with `scripts/wex-material-client.c` (24 of 24 states equal the Windows values).
