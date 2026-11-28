@@ -131,7 +131,11 @@ No crash or error line in the shell log of the last run. A blend would have give
   client never got `set_material`; (2) SceneFX's tex shader source buffers (2048 and 4096 bytes) were too small for the
   longer shader: a truncated shader on a real GPU (`shaders.c`, now 4096 and 8192); (3) the shared blur's post effects of
   wexcomp (brightness 0.85, saturation 1.25, noise 0.03) darkened the backdrop before the blend (white came out 13 levels low),
-  so while an Acrylic window has the blend the shared blur is neutral (noise 0.001, not 0: see the open item).
+  so the Acrylic window's own draw gets the scene's blur without the post effects (a copy of the blur data for that rect's
+  draw only, `wlr_scene.c`: SceneFX keeps ONE blur setting for the whole scene, so changing it would have changed every other
+  blurred surface, which the first version did; the scene's values are untouched now). Checked: a plain blur-behind window
+  (Glass) reads 215 over a white wall and 255,0,0 over a red one alone, with an Acrylic window above it and with a Mica one
+  (`gpu-blend-test.sh`, 26 of 26 checks, twice; the first run after a compositor start can show one black frame).
 - **Open item, Mica's cached blur:** with the shared blur on any values other than the old triple (0.85, 1.25, 0.03; changing
   only one value is enough), Mica over the test wall showed no chroma (the red wall gave 243 flat, a black backdrop), while
   with the old triple it showed it. The test wall is an ordinary toplevel, while wexcomp's Mica samples `desktop_tree` through

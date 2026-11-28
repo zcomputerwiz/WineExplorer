@@ -19,7 +19,9 @@
  * along with this program; if not, see <https://www.gnu.org/licenses/>.
  */
 
-/* wex-material-client MATERIAL DARK R G B SECONDS [noblend]: connects to wexcomp's privileged socket (WAYLAND_DISPLAY is
+/* With GLASS set in the environment a 600x400 blur-behind window (no tint, no material) is opened under the material
+ * window (MATERIAL none: only that one), to check that the material does not change another blurred surface.
+ * wex-material-client MATERIAL DARK R G B SECONDS [noblend]: connects to wexcomp's privileged socket (WAYLAND_DISPLAY is
  * the shell socket, wex-shell-0), opens a fullscreen wall of the flat colour R G B, then a 320x220 window whose buffer is
  * fully transparent, and sets its effects through wex_window_manager_v1: MATERIAL is mica, micaalt or acrylic, DARK 0 or 1.
  * The blend parameters are those of wex_material_default_blend (src/include/wexhost.h) and are sent with set_material
@@ -148,6 +150,7 @@ int main( int argc, char **argv )
     if (!strcmp( argv[1], "mica" )) { backdrop = 3; y = dark ? 32 : 243; l = 255; a = dark ? 0xcc : 0x80; }
     else if (!strcmp( argv[1], "micaalt" )) { backdrop = 3; y = dark ? 10 : 218; l = 255; a = dark ? 0 : 0x80; }
     else if (!strcmp( argv[1], "acrylic" )) { backdrop = 2; y = dark ? 84 : 211; l = 163; a = 0; }
+    else if (!strcmp( argv[1], "none" )) { backdrop = 0; y = l = a = 0; }   /* only with GLASS: the blur window alone */
     else return 2;
     gray = dark ? 0x20 : 0xf3;
 
@@ -158,6 +161,23 @@ int main( int argc, char **argv )
     xdg_wm_base_add_listener( wm_base, &wm_listener, NULL );
 
     open_window( display, &wall, "wall", 1, 1280, 720, wall_pixel );
+    if (getenv( "GLASS" ))
+    {
+        /* a plain blur-behind window (backdrop 1, no tint, no material) under the material window: it is the check that
+         * the material's draw does not change how another blurred surface looks */
+        struct win glass = { 0 };
+        struct wex_window_v1 *glass_wex;
+
+        open_window( display, &glass, "glass", 0, 600, 400, 0 );
+        glass_wex = wex_window_manager_v1_get_window( manager, glass.toplevel );
+        wex_window_v1_add_listener( glass_wex, &wex_listener, NULL );
+        wl_display_roundtrip( display );
+        if (!handle[0]) { fprintf( stderr, "no handle event\n" ); return 2; }
+        wex_window_manager_v1_set_effects( manager, handle, 0, 1, 0, 0, 0, 0, 0, 0 );
+        wl_display_roundtrip( display );
+        handle[0] = 0;
+        if (!strcmp( argv[1], "none" )) goto run;
+    }
     open_window( display, &window, "material", 0, 320, 220, 0 );
     wex = wex_window_manager_v1_get_window( manager, window.toplevel );
     wex_window_v1_add_listener( wex, &wex_listener, NULL );
@@ -172,6 +192,7 @@ int main( int argc, char **argv )
     printf( "handle %s, manager version %u, %s\n", handle, wex_window_manager_v1_get_version( manager ),
             noblend ? "tint over" : "set_material sent" );
     fflush( stdout );
+run:
     for (end = time( NULL ) + seconds; time( NULL ) < end;)
     {
         struct pollfd pfd = { wl_display_get_fd( display ), POLLIN, 0 };

@@ -5386,6 +5386,7 @@ real SceneFX `tex.frag` run offscreen on llvmpipe), `scripts/wexbuild-root/acryl
 Vendored SceneFX (wexcomp `subprojects/scenefx`, listed in its `WEXCOMP-NOTES.txt`): `tex.frag` (GLES2 and GLES3) gets the
 two blends behind `material_blend`; `fx_render_texture_options`, `wlr_scene_rect` and `fx_pass.c`/`shaders.c` carry the
 parameters; the source buffers of `link_tex_program` grow to 4096 and 8192 bytes because the longer shader no longer fits
-the upstream 2048 and 4096 (a truncated shader on a real GPU). While an Acrylic window has the blend, wexcomp's shared blur
-runs without brightness, saturation and noise (`wex-window.c`). GPU end-to-end test: `scripts/wexbuild-root/gpu-blend-test.sh`
+the upstream 2048 and 4096 (a truncated shader on a real GPU). A rect with the blend is drawn with a copy of the scene's
+blur data without brightness, contrast, saturation and (almost) noise (`wlr_scene.c`); the scene's blur data, shared by
+every blurred surface, is not changed. GPU end-to-end test: `scripts/wexbuild-root/gpu-blend-test.sh`
 with `scripts/wex-material-client.c` (24 of 24 states equal the Windows values).

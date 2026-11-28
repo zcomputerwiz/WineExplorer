@@ -66,5 +66,23 @@ for mat in $mats; do for dark in 0 1; do for wall in "${walls[@]}"; do
     kill $CL 2>/dev/null; wait $CL 2>/dev/null
 done; done; done
 head -3 client.log
+# the material must not change another blurred surface: a plain blur-behind window (GLASS) is read at a point the material
+# window does not cover, alone and with an Acrylic or Mica window above it, over a white and a red wall
+glass_pixel() {   # glass_pixel MATERIAL DARK R G B
+    GLASS=1 WAYLAND_DISPLAY=wex-shell-0 ./wex-material-client "$@" 5 > client.log 2>&1 &
+    GL=$!
+    sleep 3
+    WAYLAND_DISPLAY=wex-shell-0 grim -o HEADLESS-1 shot.png
+    python3 -c "
+from PIL import Image
+im = Image.open('shot.png').convert('RGB')
+print(im.getpixel((390, im.height // 2)))"
+    kill $GL 2>/dev/null; wait $GL 2>/dev/null
+}
+for wall in "255 255 255" "255 0 0"; do
+    alone=$(glass_pixel none 0 $wall); acrylic=$(glass_pixel acrylic 0 $wall); mica=$(glass_pixel mica 0 $wall)
+    if [ "$alone" = "$acrylic" ] && [ "$alone" = "$mica" ]; then r=PASS; else r=FAIL; RC=1; fi
+    echo "$r glass pixel over wall ($wall): alone $alone, with acrylic $acrylic, with mica $mica"
+done
 kill $CPID; wait $CPID 2>/dev/null; rm -rf $R
 exit $RC
