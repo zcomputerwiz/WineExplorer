@@ -867,6 +867,20 @@ title, File/Edit/View, the formatting toolbar and the status bar ("Ln 1, Col 6",
 - Wine `claude/d2d-update-rect`: slot 9 and slots 6/7 (the slot 6 rectangle is private data of the texture that d2d1 adds to its
   scissor rectangle), tests in d2d1 (`test_context_private_update_rect`, `test_context_d3d11_update_rect`).
 
+Open, intermittent (lab dev1, about 1 run in 3 with WINEDEBUG trace+dxgi, fewer without): three failure shapes.
+1. Loader-lock deadlock: `err:sync:RtlpWaitForCriticalSection ... loader_section wait timed out ... blocked by 01c4` (runs hc2, he1;
+   the holder logs nothing); the whole process stops, typing stops after the first key or earlier. One stack caught (hb9, only
+   Wine frames kept): a thread in `LdrShutdownThread` -> imm32 `IMM_FreeThreadData` (+0xb, inside
+   `NtUserGetThreadState(UserThreadStateDefaultInputContext)`, which creates a default IMC for a thread that had none) while the
+   UI thread is three levels deep in nested message dispatch. With imm32's thread-detach cleanup skipped (lab-only switch
+   `WEX_IMM_SKIP_DETACH`, `imm-skip.py` in the scratchpad) 8 runs had no loader-lock timeout. Not settled: which lock the exiting
+   thread waits for (attaching winedbg to a loader-locked process fails, it needs the lock too).
+2. Startup stall, empty page, small log (hb9, ix5): also with the imm32 switch; seen before the update-rectangle work (1 of 4 dev1
+   runs on 2026-11-27).
+3. Stale status bar (ix7): the editor and the tab title show "hello", the status bar keeps "Ln 1, Col 2, 1 character". Suspected:
+   the compositor only sees an atlas update after slot 7's write-back and its own next draw; a frame composed between XAML's
+   draw and slot 7 keeps the old text until something else redraws.
+
 Seen on the way: Wine's ClearView with a rectangle draws nothing (d3d11-share-probe); a device that opened a shared texture does
 not write back to its creator (one way only). Icon-font glyphs show as boxes in the atlas (Segoe Fluent Icons is not installed;
 the toolbar icons that are geometry draw fine). d2d context slot 10 is still a semi-stub.
