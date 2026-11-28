@@ -5981,12 +5981,36 @@ for b in 64 32; do
     grep -q '^readbad=error ' <<<"$OUT" || { echo "$OUT" >&2; fail "X4: an unmapped address was read ($b)"; }
     [ "$(val readnoright "$OUT")" = "error 5" ] || { echo "$OUT" >&2; fail "X4: a read without PROCESS_VM_READ ($b)"; }
     [ "$(val token "$OUT")" = ok ] && [ -n "$STD_SID" ] && [ "$(val sid "$OUT")" = "$STD_SID" ] &&
-        [ -n "$(val tsession "$OUT")" ] && [ "$(val tsession "$OUT")" != 0 ] ||
+        [ -n "$(val tsession "$OUT")" ] && [ "$(val tsession "$OUT")" != 0 ] && [ "$(val sy "$OUT")" = absent ] ||
         { echo "$OUT (the user: $STD_SID)" >&2; fail "X4: the token is not the session's user's ($b)"; }
 done
 kill_servers
 wait
 ok st_session0_reads_a_sessions_process_and_opens_its_token
+# X4 with B132: a process of the session's system role (SYSTEM in the user's own server, as s0_hardening runs it: a
+# known system program of the machine root, with the system group) is opened by session 0 like any other of the
+# session's processes, and its token comes over the link mapped: the user's account, SYSTEM deny-only, never
+# session 0's SYSTEM. Its memory is not read: the system role is not dumpable (c2_ptrace), so its owner, the user's
+# server, cannot read it for anyone (5), as for a local reader
+mv "$M/drive_c/windows/system32/winedevice.exe" "$M/drive_c/windows/system32/winedevice.exe.x4orig"
+install -m 775 -o root -g "$GRP" "$ROOT/probes/x3probe64.exe" "$M/drive_c/windows/system32/winedevice.exe"
+rm -f "$X3D/sys.pid"
+run_as "$STD" "$ROOT/bin/asgroup.sg" "$BUILD/wine" "$M/drive_c/windows/system32/winedevice.exe" sleeper \
+    "$(winpath "$X3D/sys.pid")" 60 0 >/dev/null 2>&1 &
+for i in $(seq 1 60); do [ "$(wc -l < "$X3D/sys.pid" 2>/dev/null)" = 2 ] && break; sleep 0.5; done
+TP="$(head -1 "$X3D/sys.pid" 2>/dev/null | tr -d '\r\n')"; TA="$(x3_addr sys)"
+OUT="$(s0_wine "$ROOT/probes/x3probe64.exe" readtoken "$TP" "$TA" | tr -d '\r')"
+kill_servers
+wait
+mv -f "$M/drive_c/windows/system32/winedevice.exe.x4orig" "$M/drive_c/windows/system32/winedevice.exe"
+echo "s0_xproc X4 system role:"; sed 's/^/  /' <<<"$OUT"
+[ -n "$TP" ] && [ -n "$TA" ] || fail "s0_xproc: the system role's sleeper did not start"
+[ "$(val open "$OUT")" = ok ] || { echo "$OUT" >&2; fail "X4: session 0 cannot open the system role's process"; }
+[ "$(val read "$OUT")" = "error 5 0" ] ||
+    { echo "$OUT" >&2; fail "X4: the system role's memory (not dumpable) was read, or failed otherwise"; }
+[ "$(val token "$OUT")" = ok ] && [ "$(val sid "$OUT")" = "$STD_SID" ] && [ "$(val sy "$OUT")" = denyonly ] ||
+    { echo "$OUT (the user: $STD_SID)" >&2; fail "X4: the system role's token in session 0 is not the user's mapped token (B132)"; }
+ok st_session0_opens_a_system_roles_token_as_the_users_mapped_token
 # the review's deadline: a stopped user's server cannot hold session 0's opener; the open fails as an unknown id
 # (87) within the deadline (5 s), and the owner's late answer is released (session 0's log says so); afterwards an
 # open works again
