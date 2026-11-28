@@ -92,5 +92,14 @@ a compositor pin change.
   period, twice, then returns), so it is a bound of two periods, not one; no hang. Busy: the frame counter advances on 40 of
   120 calls, never goes back, and `qpcCompose` never goes back and is never ahead of the clock.
 - Not shown by these runs: the effect of the new Wayland stamp (headless frame events arrive at their own time, so the lag
-  `now - qpcCompose` is the same, a median of about 32.6 ms in busy mode, before and after); compositor loss and restart
-  during a wait (step 3's check: kill the compositor during a wait) is not run yet.
+  `now - qpcCompose` is the same, a median of about 32.6 ms in busy mode, before and after).
+- **Compositor loss (step 3's check), 2026-11-28:** `scripts/wexbuild-root/dwm-flush-loss.sh` (headless Wayland, the change
+  applied): a busy probe of 1500 `DwmFlush` calls runs for 12 s, then the compositor is killed with SIGKILL. The probe
+  ended within the second: Wine's Wayland driver loses its display with the compositor, so every Wine client of that
+  session, the shell's explorer included, goes with it; nothing is left waiting in `DwmFlush` or in the shell's wait thread
+  (no hang). With a new compositor and a new shell, a busy probe sees the clock again on a page of its own: frame counter
+  10 to 50 (it advanced on 40 of 120 calls), monotonic, `qpcCompose` not ahead of the clock. **What this does not show:**
+  the stop path itself (the reader exits and calls `wex_clock_stop`, clearing `DWM_CLOCK_COMPOSED` and waking the waiters)
+  runs in a process that is on its way out, so no surviving waiter observes it; the page is freshly mapped by the new
+  shell, so "the counter resumes on a new page" holds trivially. A compositor drop that leaves the Wine clients alive does
+  not exist on this path (the X11 composer's off switch, `clock_disable`, does, and is the same `wex_clock_stop`).
