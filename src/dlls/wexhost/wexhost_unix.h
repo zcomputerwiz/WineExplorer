@@ -224,8 +224,10 @@ extern NTSTATUS wm_wait_frame(void *args);
 extern DWORD wayland_wm_set_clock(void *page);
 extern BOOL wayland_wm_composition(void);
 struct dwm_clock_page;
-extern void compose_clock_publish(struct dwm_clock_page *page, UINT32 flags, UINT64 frame, INT64 qpc);
-extern void compose_clock_wake(void);
+/* the frame clock (clock.c): a composed frame, the end of a clock, a wake, and the wait of the shell's thread */
+extern void wex_clock_tick(struct dwm_clock_page *page, INT64 qpc);
+extern void wex_clock_stop(struct dwm_clock_page *page);
+extern void wex_clock_wake(void);
 extern NTSTATUS wm_binding(void *args);
 extern NTSTATUS wm_native_info(void *args);
 extern NTSTATUS wm_start_ex(void *args);

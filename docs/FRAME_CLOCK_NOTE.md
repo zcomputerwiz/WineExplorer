@@ -74,3 +74,32 @@ Not a move of the Wayland reader or of the X11 paint loop.
 Steps 1 to 3 are one small change (about the size of a move and a handful of call sites). Step 4 is a second change after
 the origin check. They can go after the protocol-check branch (`claude/wex-protocol-check`) and never in the same batch as
 a compositor pin change.
+
+## Status (2026-11-28): steps 1 to 4 done, branch `claude/frame-clock-owner`
+
+- `src/dlls/wexhost/clock.c` owns the generation counter, the page write, the wake and the wait (moved from `compose.c`);
+  entries `wex_clock_tick( page, qpc )`, `wex_clock_stop( page )`, `wex_clock_wake()`. The contract is in the header of
+  `clock.c`. `compose.c` and `waylandwm.c` call them; Wayland's own `clock_frames` counter is gone, so the count is
+  `page->frame + 1` on both and starts again with a new page.
+- The Wayland tick is stamped with the frame's own time: the age of the event (`CLOCK_MONOTONIC` now minus the event's
+  time) is subtracted from the QPC read at the event. This needs no common origin of QPC and `CLOCK_MONOTONIC` (so the origin
+  check of step 4 was not needed); an event time in the future or more than a second old is not trusted and the stamp is
+  the arrival time, as before. `wex_clock_tick` never lets the stamp go back.
+- Test: `scripts/wexbuild-root/dwm-flush-clock.sh` (`BACKEND=x11` or `wayland`) with `scripts/dwm-flush-probe.c`, idle and
+  busy, 120 calls each. Before and after the change, on both backends (headless Wayland with the pixman renderer, X11 on
+  Xvfb), all four runs pass and are the same: idle, `DwmFlush` returns after 32.4 ms (min 32.2, max 32.9 before; max 35.3
+  once after): **two refresh periods** (16.7 ms each), which is dwmapi's fallback (it waits for a composed frame for one
+  period, twice, then returns), so it is a bound of two periods, not one; no hang. Busy: the frame counter advances on 40 of
+  120 calls, never goes back, and `qpcCompose` never goes back and is never ahead of the clock.
+- Not shown by these runs: the effect of the new Wayland stamp (headless frame events arrive at their own time, so the lag
+  `now - qpcCompose` is the same, a median of about 32.6 ms in busy mode, before and after).
+- **Compositor loss (step 3's check), 2026-11-28:** `scripts/wexbuild-root/dwm-flush-loss.sh` (headless Wayland, the change
+  applied): a busy probe of 1500 `DwmFlush` calls runs for 12 s, then the compositor is killed with SIGKILL. The probe
+  ended within the second: Wine's Wayland driver loses its display with the compositor, so every Wine client of that
+  session, the shell's explorer included, goes with it; nothing is left waiting in `DwmFlush` or in the shell's wait thread
+  (no hang). With a new compositor and a new shell, a busy probe sees the clock again on a page of its own: frame counter
+  10 to 50 (it advanced on 40 of 120 calls), monotonic, `qpcCompose` not ahead of the clock. **What this does not show:**
+  the stop path itself (the reader exits and calls `wex_clock_stop`, clearing `DWM_CLOCK_COMPOSED` and waking the waiters)
+  runs in a process that is on its way out, so no surviving waiter observes it; the page is freshly mapped by the new
+  shell, so "the counter resumes on a new page" holds trivially. A compositor drop that leaves the Wine clients alive does
+  not exist on this path (the X11 composer's off switch, `clock_disable`, does, and is the same `wex_clock_stop`).
