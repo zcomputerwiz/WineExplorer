@@ -12,6 +12,7 @@ RC=0
 HERE=$(cd "$(dirname "$0")" && pwd)
 COMP=${COMP:-/root/wexcomp-dev/build/labwc}
 W=${W:-/root/WE-chrome/build/wow64}
+WINEPREFIX=${WINEPREFIX:-/root/wmp-pfx}
 PROBE=${PROBE:-/root/dwm-material-parity-probe.exe}
 OUT=${OUT:-/root/wmp-out}
 BG=${BG:-3a6ea5}
@@ -20,7 +21,7 @@ mkdir -p "$OUT"
 R=$(mktemp -d /tmp/wex-wmp-XXXXXX); chmod 700 "$R"
 export XDG_RUNTIME_DIR=$R WLR_BACKENDS=headless WLR_RENDERER=${WLR_RENDERER:-pixman} WLR_HEADLESS_OUTPUTS=1 WEX_SHELL_SOCKET=wex-shell-0
 unset DISPLAY
-pkill -9 -x wineserver; pkill -9 -x services.exe; sleep 1
+. "$(dirname "$0")/lib-stop-mine.sh"; stop_mine; sleep 1
 mkdir -p "$R/cfg"
 cat > "$R/cfg/rc.xml" <<'EOF'
 <?xml version="1.0"?>
@@ -57,7 +58,7 @@ sleep 15
 sleep 12
 grim -o HEADLESS-1 "$OUT/screen.png"
 python3 "$HERE/material-parity-check.py" "$OUT/screen.png" "$BG" "$TOL" || RC=1
-./server/wineserver -k; pkill -9 -x wineserver; pkill -9 -x services.exe
+stop_mine
 kill $CPID 2>/dev/null; wait $CPID 2>/dev/null
 rm -rf "$R"
 exit $RC

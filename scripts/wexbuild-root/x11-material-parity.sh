@@ -12,6 +12,7 @@
 RC=0
 HERE=$(cd "$(dirname "$0")" && pwd)
 W=${W:-/root/WE-chrome/build/wow64}
+WINEPREFIX=${WINEPREFIX:-/root/mp-pfx}
 PROBE=${PROBE:-/root/dwm-material-parity-probe.exe}
 OUT=${OUT:-/root/mp-out}
 BG=${BG:-3a6ea5}
@@ -19,7 +20,7 @@ TOL=${TOL:-6}
 export DISPLAY=:97 WINEPREFIX=${WINEPREFIX:-/root/mp-pfx} WINEDLLOVERRIDES="mscoree,mshtml=;winemenubuilder.exe=d" WINEDEBUG=${WINEDEBUG:--all}
 unset WAYLAND_DISPLAY
 mkdir -p "$OUT"
-pkill -9 -x Xvfb; pkill -9 -x wineserver; pkill -9 -x services.exe; sleep 1
+. "$(dirname "$0")/lib-stop-mine.sh"; XVFB_DISPLAY=:97; stop_mine; sleep 1
 Xvfb :97 -screen 0 1280x800x24 +extension Composite +extension DAMAGE +extension RENDER >"$OUT/xvfb.log" 2>&1 &
 XPID=$!; sleep 2
 cd "$W"

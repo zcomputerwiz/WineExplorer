@@ -16,6 +16,7 @@
 # CTL name the compositor, the build, the output directory, the probe and wex-winctl.exe.
 COMP=${COMP:-/root/wexcomp-dev/build/labwc}
 W=${W:-/root/WE-chrome/build/wow64}
+WINEPREFIX=${WINEPREFIX:-/root/pc-pfx}
 OUT=${OUT:-/root/pc-out}
 PROBE=${PROBE:-/root/scale-window-probe.exe}
 CTL=${CTL:-/root/wex-winctl.exe}
@@ -28,7 +29,7 @@ mkdir -p "$OUT"; rm -f "$OUT"/*.png
 R=$(mktemp -d /tmp/wex-pc-XXXXXX); chmod 700 "$R"
 export XDG_RUNTIME_DIR=$R WLR_BACKENDS=headless WLR_RENDERER=pixman WLR_HEADLESS_OUTPUTS=${OUTPUTS:-2} WEX_SHELL_SOCKET=wex-shell-0
 unset DISPLAY
-pkill -9 -x wineserver; pkill -9 -x services.exe; pkill -9 -x foot; sleep 1
+. "$(dirname "$0")/lib-stop-mine.sh"; stop_mine; sleep 1
 mkdir -p "$R/cfg"
 cat > "$R/cfg/rc.xml" <<'EOF'
 <?xml version="1.0"?>
@@ -164,8 +165,7 @@ elif [ "$CASE" = move ]; then
     done
 fi
 touch "$WINEPREFIX/drive_c/scale.stop"
-pkill -9 -x foot
-./server/wineserver -k; pkill -9 -x wineserver; pkill -9 -x services.exe
+stop_mine
 kill $CPID 2>/dev/null; wait $CPID 2>/dev/null
 rm -rf "$R"
 [ "$RC" = 0 ] && echo "PASS placement case $CASE" || echo "FAIL placement case $CASE (screenshots in $OUT)"
