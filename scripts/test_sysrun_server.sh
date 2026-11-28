@@ -5926,26 +5926,26 @@ x3_sleeper()   # tag seconds code [32]: a program of $STD's session in the backg
 }
 x3_pid()  { head -1 "$X3D/$1.pid" 2>/dev/null | tr -d '\r\n' || true; }    # tag: the sleeper's process id
 x3_addr() { sed -n 2p "$X3D/$1.pid" 2>/dev/null | tr -d '\r\n' || true; }   # tag: the sleeper's marked buffer (X4)
-val() { sed -n "s/^$1=//p" <<<"$2"; }
+xval() { sed -n "s/^$1=//p" <<<"$2"; }
 for b in 64 32; do
     TP="$(x3_sleeper s$b 6 7)"
     [ -n "$TP" ] || fail "s0_xproc: $STD's sleeper did not start ($b)"
     # PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE | PROCESS_TERMINATE
     OUT="$(s0_wine "$ROOT/probes/x3probe$b.exe" open "$TP" 101001 30000 | tr -d '\r')"
     echo "s0_xproc $b-bit:"; sed 's/^/  /' <<<"$OUT"
-    [ "$(val open "$OUT")" = ok ] || { echo "$OUT" >&2; fail "X3: session 0 cannot open $STD's process ($b)"; }
-    [ "$(val basic "$OUT" | cut -d' ' -f1)" = "$TP" ] && [ "$(val basic "$OUT" | cut -d' ' -f3)" = 103 ] ||
+    [ "$(xval open "$OUT")" = ok ] || { echo "$OUT" >&2; fail "X3: session 0 cannot open $STD's process ($b)"; }
+    [ "$(xval basic "$OUT" | cut -d' ' -f1)" = "$TP" ] && [ "$(xval basic "$OUT" | cut -d' ' -f3)" = 103 ] ||
         { echo "$OUT" >&2; fail "X3: the basic information is not the owner's ($b)"; }
     grep -qi '^image=.*x3probe64\.exe$' <<<"$OUT" && grep -qi '^image32=.*x3probe64\.exe$' <<<"$OUT" ||
         { echo "$OUT" >&2; fail "X3: the image name is not the owner's ($b)"; }
-    S="$(val session "$OUT")"; [ -n "$S" ] && [ "$S" != 0 ] && [ "${S#error}" = "$S" ] ||
+    S="$(xval session "$OUT")"; [ -n "$S" ] && [ "$S" != 0 ] && [ "${S#error}" = "$S" ] ||
         { echo "$OUT" >&2; fail "X3: the session is not the user's ($b)"; }
-    [ "$(val times "$OUT")" = "set 0" ] && [ "$(val wow64 "$OUT")" = 0 ] && [ "$(val priority "$OUT")" = 20 ] ||
+    [ "$(xval times "$OUT")" = "set 0" ] && [ "$(xval wow64 "$OUT")" = 0 ] && [ "$(xval priority "$OUT")" = 20 ] ||
         { echo "$OUT" >&2; fail "X3: times, wow64 or priority class not answered ($b)"; }
-    [ "$(val cmdline "$OUT")" = c00000bb ] && [ "$(val terminate "$OUT")" = "error 50" ] ||
+    [ "$(xval cmdline "$OUT")" = c00000bb ] && [ "$(xval terminate "$OUT")" = "error 50" ] ||
         { echo "$OUT" >&2; fail "X3: an operation outside M3 is not refused as not supported ($b)"; }
-    [ "$(val dupwide "$OUT")" = "error 5" ] || { echo "$OUT" >&2; fail "X3: a handle was widened beyond the grant ($b)"; }
-    [ "$(val wait "$OUT")" = 0 ] && [ "$(val exit "$OUT")" = 7 ] && [ "$(val timesafter "$OUT")" = "set set" ] ||
+    [ "$(xval dupwide "$OUT")" = "error 5" ] || { echo "$OUT" >&2; fail "X3: a handle was widened beyond the grant ($b)"; }
+    [ "$(xval wait "$OUT")" = 0 ] && [ "$(xval exit "$OUT")" = 7 ] && [ "$(xval timesafter "$OUT")" = "set set" ] ||
         { echo "$OUT" >&2; fail "X3: the wait or the exit code is not the process's ($b)"; }
     wait
 done
@@ -5953,7 +5953,7 @@ ok st_session0_waits_on_and_queries_a_sessions_process
 # a wait-only open (SYNCHRONIZE) needs no query right and still ends with the process
 TP="$(x3_sleeper w 3 0)"
 OUT="$(s0_wine "$ROOT/probes/x3probe64.exe" open "$TP" 100000 30000 | tr -d '\r')"
-[ "$(val open "$OUT")" = ok ] && [ "$(val wait "$OUT")" = 0 ] && [ "$(val basic "$OUT")" = "error c0000022" ] ||
+[ "$(xval open "$OUT")" = ok ] && [ "$(xval wait "$OUT")" = 0 ] && [ "$(xval basic "$OUT")" = "error c0000022" ] ||
     { echo "$OUT" >&2; fail "X3: a wait-only open"; }
 wait
 ok st_session0_wait_only_open_of_a_sessions_process
@@ -5965,7 +5965,7 @@ sleep 4
 pkill -9 -u "$STD" -x wineserver 2>/dev/null || true
 wait "$G"
 OUT="$(tr -d '\r' < "$X3D/gone.out")"
-[ "$(val wait "$OUT")" = 0 ] && [ "$(val exit "$OUT")" = c000020c ] ||
+[ "$(xval wait "$OUT")" = 0 ] && [ "$(xval exit "$OUT")" = c000020c ] ||
     { echo "$OUT" >&2; fail "X3: the wait did not end with the session's server"; }
 kill_servers
 ok st_session0_wait_ends_when_the_sessions_server_does
@@ -5980,11 +5980,11 @@ for b in 64 32; do
     [ -n "$TP" ] && [ -n "$TA" ] || fail "s0_xproc: the X4 $b-bit sleeper did not start"
     OUT="$(s0_wine "$ROOT/probes/x3probe$b.exe" readtoken "$TP" "$TA" | tr -d '\r')"
     echo "s0_xproc X4 $b-bit:"; sed 's/^/  /' <<<"$OUT"
-    [ "$(val read "$OUT")" = "ok 204800" ] || { echo "$OUT" >&2; fail "X4: session 0 did not read the session's process's memory ($b)"; }
+    [ "$(xval read "$OUT")" = "ok 204800" ] || { echo "$OUT" >&2; fail "X4: session 0 did not read the session's process's memory ($b)"; }
     grep -q '^readbad=error ' <<<"$OUT" || { echo "$OUT" >&2; fail "X4: an unmapped address was read ($b)"; }
-    [ "$(val readnoright "$OUT")" = "error 5" ] || { echo "$OUT" >&2; fail "X4: a read without PROCESS_VM_READ ($b)"; }
-    [ "$(val token "$OUT")" = ok ] && [ -n "$STD_SID" ] && [ "$(val sid "$OUT")" = "$STD_SID" ] &&
-        [ -n "$(val tsession "$OUT")" ] && [ "$(val tsession "$OUT")" != 0 ] && [ "$(val sy "$OUT")" = absent ] ||
+    [ "$(xval readnoright "$OUT")" = "error 5" ] || { echo "$OUT" >&2; fail "X4: a read without PROCESS_VM_READ ($b)"; }
+    [ "$(xval token "$OUT")" = ok ] && [ -n "$STD_SID" ] && [ "$(xval sid "$OUT")" = "$STD_SID" ] &&
+        [ -n "$(xval tsession "$OUT")" ] && [ "$(xval tsession "$OUT")" != 0 ] && [ "$(xval sy "$OUT")" = absent ] ||
         { echo "$OUT (the user: $STD_SID)" >&2; fail "X4: the token is not the session's user's ($b)"; }
 done
 kill_servers
@@ -6008,10 +6008,10 @@ wait
 standin_off
 echo "s0_xproc X4 system role:"; sed 's/^/  /' <<<"$OUT"
 [ -n "$TP" ] && [ -n "$TA" ] || fail "s0_xproc: the system role's sleeper did not start"
-[ "$(val open "$OUT")" = ok ] || { echo "$OUT" >&2; fail "X4: session 0 cannot open the system role's process"; }
-[ "$(val read "$OUT")" = "error 5 0" ] ||
+[ "$(xval open "$OUT")" = ok ] || { echo "$OUT" >&2; fail "X4: session 0 cannot open the system role's process"; }
+[ "$(xval read "$OUT")" = "error 5 0" ] ||
     { echo "$OUT" >&2; fail "X4: the system role's memory (not dumpable) was read, or failed otherwise"; }
-[ "$(val token "$OUT")" = ok ] && [ "$(val sid "$OUT")" = "$STD_SID" ] && [ "$(val sy "$OUT")" = denyonly ] ||
+[ "$(xval token "$OUT")" = ok ] && [ "$(xval sid "$OUT")" = "$STD_SID" ] && [ "$(xval sy "$OUT")" = denyonly ] ||
     { echo "$OUT (the user: $STD_SID)" >&2; fail "X4: the system role's token in session 0 is not the user's mapped token (B132)"; }
 ok st_session0_opens_a_system_roles_token_as_the_users_mapped_token
 # the review's deadline: a stopped user's server cannot hold session 0's opener; the open fails as an unknown id
@@ -6023,13 +6023,13 @@ T0=$(date +%s)
 OUT="$(s0_wine "$ROOT/probes/x3probe64.exe" open "$TP" 101000 0 | tr -d '\r')"
 T1=$(date +%s)
 pkill -CONT -u "$STD" -x wineserver
-[ "$(val open "$OUT")" = "error 87" ] && [ $((T1 - T0)) -le 12 ] ||
+[ "$(xval open "$OUT")" = "error 87" ] && [ $((T1 - T0)) -le 12 ] ||
     { echo "$OUT ($((T1 - T0)) s)" >&2; fail "X3: the open of a stopped server's process did not end at its deadline"; }
 for i in $(seq 1 20); do grep -qi "x3: a late answer for process 0*$(printf '%x' "$TP"):" "$ROOT/session0.log" && break; sleep 0.5; done
 grep -qi "x3: a late answer for process 0*$(printf '%x' "$TP"):" "$ROOT/session0.log" ||
     { grep 'x3:' "$ROOT/session0.log" | tail -5 >&2; fail "X3: the late answer's reference was not released"; }
 OUT="$(s0_wine "$ROOT/probes/x3probe64.exe" open "$TP" 101000 0 | tr -d '\r')"
-[ "$(val open "$OUT")" = ok ] && [ "$(val wait "$OUT")" = 258 ] ||
+[ "$(xval open "$OUT")" = ok ] && [ "$(xval wait "$OUT")" = 258 ] ||
     { echo "$OUT" >&2; fail "X3: an open after the server went on"; }
 kill_servers
 wait
