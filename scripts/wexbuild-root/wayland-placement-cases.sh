@@ -22,6 +22,8 @@ PROBE=${PROBE:-/root/scale-window-probe.exe}
 CTL=${CTL:-/root/wex-winctl.exe}
 CASE=${CASE:-max}
 NAMES=${NAMES:-plain foot}
+# SYSCMD=1: maximize and restore with WM_SYSCOMMAND, as the caption buttons do (a hosted frame's controller negotiates the native size on them), instead of ShowWindow from another process
+MAXCMD=max; RESTORECMD=restore; [ "${SYSCMD:-0}" = 1 ] && { MAXCMD=smax; RESTORECMD=srestore; }
 SETTLE=${SETTLE:-10}
 TOL=${TOL:-10}
 FOOT_TITLE="Wex real native client"; PLAIN_TITLE="scale probe"
@@ -120,28 +122,28 @@ if [ "$CASE" = max ]; then
     for name in $NAMES; do
         c=$(colour $name); t=$(title $name)
         # control: maximize and restore with no scale change
-        ctl "$t" max >/dev/null; sleep 3
+        ctl "$t" $MAXCMD >/dev/null; sleep 3
         check_max "maximized (no scale change)" $name "$(bbox $name-max0 $c HEADLESS-1)" 1280
-        ctl "$t" restore >/dev/null; sleep 3
+        ctl "$t" $RESTORECMD >/dev/null; sleep 3
         check "restored (no scale change)" $name "$(bbox $name-res0 $c HEADLESS-1)" 100
         echo "  $name: $(ctl "$t" state)"
         [ "$CONTROL_ONLY" = 1 ] && continue
         # maximized at 100%, scale to 150% while maximized, restore at 150%, back to 100%
-        ctl "$t" max >/dev/null; sleep 3
+        ctl "$t" $MAXCMD >/dev/null; sleep 3
         check_max "maximized at 100%" $name "$(bbox $name-max100 $c HEADLESS-1)" 1280
         randr --output HEADLESS-1 --scale 1.5; sleep "$SETTLE"
         check_max "still maximized at 150%" $name "$(bbox $name-max150 $c HEADLESS-1)" 1280
-        ctl "$t" restore >/dev/null; sleep "$SETTLE"
+        ctl "$t" $RESTORECMD >/dev/null; sleep "$SETTLE"
         check "restored at 150%" $name "$(bbox $name-res150 $c HEADLESS-1)" 150
         randr --output HEADLESS-1 --scale 1; sleep "$SETTLE"
         check "back at 100%" $name "$(bbox $name-res100 $c HEADLESS-1)" 100
         # the other way round: maximized at 150%, back to 100% while maximized, restore at 100%
         randr --output HEADLESS-1 --scale 1.5; sleep "$SETTLE"
-        ctl "$t" max >/dev/null; sleep 3
+        ctl "$t" $MAXCMD >/dev/null; sleep 3
         check_max "maximized at 150%" $name "$(bbox $name-max150b $c HEADLESS-1)" 1280
         randr --output HEADLESS-1 --scale 1; sleep "$SETTLE"
         check_max "still maximized at 100%" $name "$(bbox $name-max100b $c HEADLESS-1)" 1280
-        ctl "$t" restore >/dev/null; sleep "$SETTLE"
+        ctl "$t" $RESTORECMD >/dev/null; sleep "$SETTLE"
         check "restored at 100%" $name "$(bbox $name-res100b $c HEADLESS-1)" 100
         echo "  $name: $(ctl "$t" state)"
     done

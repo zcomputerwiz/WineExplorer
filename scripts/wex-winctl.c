@@ -22,6 +22,7 @@
 /* wex-winctl monitors                 one line per monitor: left top right bottom (virtual-screen pixels)
  * wex-winctl TITLE state              window and client rectangles, and min/max/normal; exit 1 if there is none
  * wex-winctl TITLE max | restore      ShowWindow(SW_MAXIMIZE / SW_RESTORE)
+ * wex-winctl TITLE smax | srestore    PostMessage(WM_SYSCOMMAND, SC_MAXIMIZE / SC_RESTORE): what the caption buttons send
  * wex-winctl TITLE move X Y           SetWindowPos to X,Y (window rectangle, size kept)
  * Build: x86_64-w64-mingw32-gcc -municode -O2 -o wex-winctl.exe scripts/wex-winctl.c -luser32 */
 
@@ -57,6 +58,8 @@ int wmain( int argc, WCHAR **argv )
 
     if (!wcscmp( argv[2], L"max" )) ShowWindow( hwnd, SW_MAXIMIZE );
     else if (!wcscmp( argv[2], L"restore" )) ShowWindow( hwnd, SW_RESTORE );
+    else if (!wcscmp( argv[2], L"smax" )) PostMessageW( hwnd, WM_SYSCOMMAND, SC_MAXIMIZE, 0 );
+    else if (!wcscmp( argv[2], L"srestore" )) PostMessageW( hwnd, WM_SYSCOMMAND, SC_RESTORE, 0 );
     else if (!wcscmp( argv[2], L"move" ) && argc >= 5)
         SetWindowPos( hwnd, NULL, _wtoi( argv[3] ), _wtoi( argv[4] ), 0, 0,
                       SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE );
