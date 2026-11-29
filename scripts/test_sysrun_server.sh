@@ -5985,7 +5985,10 @@ x5_s0_hold create WexX5A 65536 'D:(A;;GA;;;SY)(A;;GRGW;;;AU)' s0pattern 60
 x5_std x5_user_opens_session0s_section_and_writes open WexX5A write s0pattern std64
 X5B=32 x5_std x5_user_32bit_sees_the_same_memory open WexX5A write std64 std32
 x5_s0 x5_session0_sees_the_users_write open WexX5A read std32
-x5_std x5_existing_name_gives_already_exists exists WexX5A std32
+# CreateFileMapping of an existing name opens it with STANDARD_RIGHTS_REQUIRED (WRITE_DAC included), as on Windows:
+# a section that grants that
+x5_s0_hold create WexX5G 65536 'D:(A;;GA;;;SY)(A;;GA;;;AU)' gpattern 60
+x5_std x5_existing_name_gives_already_exists exists WexX5G gpattern
 x5_std x5_holders_name_is_session0s name WexX5A
 # the section's descriptor decides
 x5_s0_hold create WexX5R 65536 'D:(A;;GA;;;SY)(A;;GR;;;AU)' ro 60
