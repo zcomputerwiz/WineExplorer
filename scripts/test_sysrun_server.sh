@@ -5231,6 +5231,27 @@ sleep 0.5
 [ "$(x0 "$SP" peers | grep '^peer ' | x0fld stray)" = "$STRAY_U" ] || fail "X0: session 0 answered a reply, a NOTICE or a HELLO"
 [ "$(x0 "$SP" query "$IDK" | x0fld st)" = 0:1 ] || fail "X0: the link after the stray frames"
 ok x0_replies_notices_and_hellos_are_never_answered
+# X5's C4: a descriptor (SCM_RIGHTS) is taken only on the reply to a pending call that asked for one. On every other
+# frame, either way, the receiver closes it and treats the frame as malformed: its descriptor count stays, the frame
+# is logged (session 0) or counted as stray (the user's server), and the link goes on
+x0fds() { ls "/proc/$1/fd" 2>/dev/null | wc -l; }
+x0bad() { grep -ac 'x0: a cut or malformed frame' "$ROOT/session0.log" || true; }
+FD_S0="$(x0fds "$S0")" BAD_S0="$(x0bad)"
+for T in 1 2 3 4 5 6 7 8 9 a b c 80000003 80000009; do x0 "$SP" frame "$T" 123 fd >/dev/null; done
+sleep 1
+[ "$(x0bad)" -ge $((BAD_S0 + 14)) ] || fail "X0: session 0 took a descriptor on a frame: $(x0bad) malformed, $BAD_S0 before"
+[ "$(x0fds "$S0")" -le "$FD_S0" ] || fail "X0: session 0 kept descriptors sent on frames: $(x0fds "$S0") open, $FD_S0 before"
+[ "$(x0 "$SP" query "$IDK" | x0fld st)" = 0:1 ] || fail "X0: the link after the descriptors to session 0"
+ok x0_session0_refuses_a_descriptor_on_every_frame
+FD_U="$(x0fds "$SP")"
+STRAY_U="$(x0 "$SP" peers | grep '^peer ' | x0fld stray || true)"
+for T in 1 2 3 8 9 c 80000002 80000003 80000009; do x0 "$S0" frame "$T" 123 peer="$SESS" fd >/dev/null; done
+sleep 1
+[ "$(x0 "$SP" peers | grep '^peer ' | x0fld stray)" -ge $((STRAY_U + 4)) ] ||
+    fail "X0: the user's server did not refuse the descriptors: $(x0 "$SP" peers), stray $STRAY_U before"
+[ "$(x0fds "$SP")" -le "$FD_U" ] || fail "X0: the user's server kept descriptors: $(x0fds "$SP") open, $FD_U before"
+[ "$(x0 "$SP" query "$IDK" | x0fld st)" = 0:1 ] || fail "X0: the link after the descriptors from session 0"
+ok x0_users_server_refuses_a_descriptor_on_any_frame_but_a_pending_reply
 # a HELLO that names another pid than the connected process's (SO_PEERCRED) is refused
 R="$(grep -ac 'linked again:' "$ROOT/session0.log" || true)"
 x0 "$SP" droplink forge >/dev/null
