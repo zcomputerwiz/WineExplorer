@@ -5615,7 +5615,7 @@ Wine `claude/b162-pipe-instance` (on `claude/b159-pipe-sd`):
   impersonate them. **WineExplorer deviation:** the process that made the first instance (the pipe keeps a reference
   to it) adds instances unchecked, as before: rpcrt4 makes an instance per ncalrpc connection, and an endpoint's
   descriptor follows an ALPC port's on Windows, where no instance right exists. On Windows that process is checked
-  too. Session 0's bridge checks a bridged client for read, write data and write attributes instead of
+  too. It is safe: the creator's first handle has WRITE_DAC, so the exemption grants nothing it could not grant itself. Session 0's bridge checks a bridged client for read, write data and write attributes instead of
   `FILE_GENERIC_WRITE`.
 - Our pipes grant their clients `0x12018b` (FILE_GENERIC_READ | FILE_WRITE_DATA | FILE_WRITE_ATTRIBUTES) instead of
   `GENERIC_WRITE`: eventlog and accounts (Everyone), wexelevate and wexelevate.r9 (Authenticated Users). Their clients
