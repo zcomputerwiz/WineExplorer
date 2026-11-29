@@ -1,16 +1,19 @@
 #!/bin/bash
+LIBDIR=$(cd "$(dirname "$0")" && pwd)
 # DWM Phase P2 (Broker Lifecycle) automated test suite
 # Target: WSL distro wexbuild (root), /root/WE-prefetch/build/wow64
 set -u
 
 cd /root/WE-prefetch/build/wow64 || { echo "FAIL: missing build directory"; exit 1; }
 export WINEPREFIX=/root/dwm-pfx6 WINEDLLOVERRIDES="mscoree,mshtml=" WINEDEBUG=err+explorer
+W=$PWD
+. "$LIBDIR/lib-stop-mine.sh"
 FAILURES=0
 DWM_PAT='C:.windows.system32.[d]wm.exe'
 EXPL_PAT='C:.windows.system32.[e]xplorer.exe /desktop='
 LOG_TEST4=/root/p2-test4-expl.log
 
-cleanup() { pkill -9 -f "$DWM_PAT" 2>/dev/null; pkill -9 -f "$EXPL_PAT" 2>/dev/null; sleep 1; }
+cleanup() { kill_mine_matching "$DWM_PAT"; kill_mine_matching "$EXPL_PAT"; sleep 1; }
 wait_dwm() {
     for _ in {1..30}; do
         [ "$(pgrep -f "$DWM_PAT" | wc -l)" -eq "${1:-1}" ] && return 0
@@ -20,7 +23,7 @@ wait_dwm() {
 }
 
 # Initial clean prefix setup
-pkill -9 -f '[w]ineserver' 2>/dev/null; cleanup
+stop_mine; cleanup
 rm -rf "$WINEPREFIX"
 timeout 120 ./wine wineboot -i >/dev/null 2>&1
 for n in t1a t1b a b test3 test4 test5; do ./wine reg add "HKCU\\Software\\Wine\\Explorer\\Desktops\\$n" /v EnableShell /t REG_DWORD /d 1 /f >/dev/null 2>&1; done
@@ -124,6 +127,6 @@ else
 fi
 cleanup
 
-./server/wineserver -k 2>/dev/null; pkill -9 -x wineserver; rm -rf "$WINEPREFIX"
+stop_mine; rm -rf "$WINEPREFIX"
 echo "=== DWM Phase P2 Results: $FAILURES failure(s) ==="
 exit "$FAILURES"

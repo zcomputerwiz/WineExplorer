@@ -719,3 +719,8 @@ Wine runs without a VM (wexbuild, root):
   `runuser -u wexsys -- env -i HOME=TMPDIR WINEPREFIX=/var/lib/wineexplorer/machine ... /usr/local/bin/wine`. A
   standard user's Wine refuses that prefix ("no session 0 server is running for it"); use `/home/wineuser/.wine`.
 - `timeout` cannot run a shell function ("failed to run command"): put `timeout` inside the function.
+
+**Stopping what a test started (`scripts/wexbuild-root/lib-stop-mine.sh`).** The headless test scripts of `scripts/wexbuild-root`
+stop only their own wineserver (by prefix), foot clients and Xvfb (`stop_mine`), and processes of their own prefix that match a
+pattern (`kill_mine_matching`), never `pkill -9 -x wineserver` or `pkill Xvfb`: another session's suite on the same machine
+uses them (all scripts of the directory were converted; the remaining `pkill` lines are scoped by user, display or app id).

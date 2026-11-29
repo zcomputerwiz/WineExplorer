@@ -1,4 +1,5 @@
 #!/bin/bash
+LIBDIR=$(cd "$(dirname "$0")" && pwd)
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Copyright 2026 WineExplorer contributors
 # acrylic-bench.sh: the cost of the X11 composer's Acrylic pass (luminosity and colour blend, compose.c) per frame.
@@ -16,7 +17,9 @@ OUT=${OUT:-/root/ab-out}
 export DISPLAY=:96 WINEPREFIX WINEDLLOVERRIDES="mscoree,mshtml=;winemenubuilder.exe=d" WINEDEBUG=-all,+wexhost
 unset WAYLAND_DISPLAY
 mkdir -p "$OUT"
-pkill -9 -x Xvfb; pkill -9 -x wineserver; pkill -9 -x services.exe; sleep 1
+. "$LIBDIR/lib-stop-mine.sh"
+XVFB_DISPLAY=:96
+stop_mine; sleep 1
 Xvfb :96 -screen 0 ${BENCH_W}x${BENCH_H}x24 +extension Composite +extension DAMAGE +extension RENDER >"$OUT/xvfb.log" 2>&1 &
 XPID=$!; sleep 2
 cd "$W"
