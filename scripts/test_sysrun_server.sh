@@ -5879,6 +5879,10 @@ true; ); section_leave $?; fi
 if section s0_service; then set +e; ( section_enter
 # T5.4: a service that is not a session's own runs once, in session 0, as its account; a standard user's session sees
 # its state through its own services.exe, and cannot stop it (session 0 checks the user's own token)
+# The user sessions start after this section's session 0 (B156): a session left over from an earlier section (svc_table keeps
+# its own) predates it and reported the running wuauserv as STOPPED, for as long as it was polled. A full suite never saw it
+# because the section before this one ends with kill_servers; the combined run svc_table,s0_service did.
+kill_servers
 s0_wine sc start wuauserv >/dev/null || true
 for i in $(seq 1 20); do pgrep -u "$S0U" -f wuauserv >/dev/null && break; sleep 0.5; done
 if ! pgrep -u "$S0U" -f wuauserv >/dev/null; then
