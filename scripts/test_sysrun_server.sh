@@ -6207,6 +6207,7 @@ wait
 [ -n "$X5OK" ] || fail "x5: the holder's backing is not session 0's sealed memfd"
 ok x5_holders_backing_is_session0s_sealed_memfd
 # the elevated administrator: creates one session 0 opens; not executable; not owned by SYSTEM, not labelled System
+el_up "$ADM"
 el_clean; touch "$EL/approve.all"
 run_as "$ADM" install -m 0755 "$X5P" "$EL/x5probe.exe"
 X5CMD='C:\windows\system32\cmd.exe'
@@ -6228,6 +6229,7 @@ sleep 8
 x5_s0 x5_session0_opens_the_admins_section open WexX5E read adminpat
 wait
 el_clean
+el_down "$ADM"
 kill_servers
 true; ); section_leave $?; fi
 if section s0_xproc; then set +e; ( section_enter
