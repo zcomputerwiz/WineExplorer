@@ -162,6 +162,24 @@ static DWORD WINAPI service_handler(DWORD control, DWORD type, void *data, void 
     return NO_ERROR;
 }
 
+/* a service named WexLrpc*: an ncalrpc-like endpoint, the pipe lrpc\<its name>, made by the service's own process and
+ * kept listening (one instance at a time), so the bridge test sees whose endpoint it is */
+static DWORD WINAPI lrpc_endpoint_thread(void *arg)
+{
+    char path[MAX_PATH];
+
+    snprintf(path, sizeof(path), "\\\\.\\pipe\\lrpc\\%s", svc_name);
+    for (;;)
+    {
+        HANDLE pipe = CreateNamedPipeA(path, PIPE_ACCESS_DUPLEX, PIPE_TYPE_MESSAGE | PIPE_READMODE_MESSAGE | PIPE_WAIT,
+                                       PIPE_UNLIMITED_INSTANCES, 1024, 1024, 0, NULL);
+        if (pipe == INVALID_HANDLE_VALUE) return 1;
+        if (ConnectNamedPipe(pipe, NULL) || GetLastError() == ERROR_PIPE_CONNECTED) DisconnectNamedPipe(pipe);
+        CloseHandle(pipe);
+    }
+    return 0;
+}
+
 static void WINAPI service_main(DWORD argc, char **argv)
 {
     char file[MAX_PATH];
@@ -173,6 +191,7 @@ static void WINAPI service_main(DWORD argc, char **argv)
     status.dwCurrentState = SERVICE_RUNNING;
     status.dwControlsAccepted = SERVICE_ACCEPT_STOP | SERVICE_ACCEPT_SHUTDOWN;
     SetServiceStatus(status_handle, &status);
+    if (!strncmp(svc_name, "WexLrpc", 7)) CloseHandle(CreateThread(NULL, 0, lrpc_endpoint_thread, NULL, 0, NULL));
 
     /* write to a temporary name first: the test script waits for the final one */
     snprintf(file, sizeof(file), "%s.tmp", svc_out);
@@ -198,6 +217,22 @@ static void WINAPI service_main(DWORD argc, char **argv)
     WaitForSingleObject(stop_event, INFINITE);
     status.dwCurrentState = SERVICE_STOPPED;
     SetServiceStatus(status_handle, &status);
+}
+
+/* lrpc-open NAME found|notfound: open the pipe lrpc\NAME as an ncalrpc client does (bridged to session 0 when this
+ * session has no such pipe); found: it opens; notfound: ERROR_FILE_NOT_FOUND */
+static void lrpc_open(const char *name, const char *expect)
+{
+    char path[MAX_PATH], what[160];
+    HANDLE pipe;
+    DWORD err = 0;
+
+    snprintf(path, sizeof(path), "\\\\.\\pipe\\lrpc\\%s", name);
+    pipe = CreateFileA(path, GENERIC_READ | FILE_WRITE_DATA | FILE_WRITE_ATTRIBUTES, 0, NULL, OPEN_EXISTING, 0, NULL);
+    if (pipe == INVALID_HANDLE_VALUE) err = GetLastError();
+    else CloseHandle(pipe);
+    snprintf(what, sizeof(what), "lrpc\\%s is %s (error %lu)", name, expect, err);
+    check(!strcmp(expect, "found") ? !err : err == ERROR_FILE_NOT_FOUND, what);
 }
 
 static void service_mode(const char *name, const char *out, const char *root)
@@ -1199,6 +1234,7 @@ int main(int argc, char **argv)
 
     if (!strcmp(mode, "token")) token_mode();
     else if (!strcmp(mode, "svc") && argc > 4) { service_mode(argv[2], argv[3], argv[4]); return 0; }
+    else if (!strcmp(mode, "lrpc-open") && argc > 3) lrpc_open(argv[2], argv[3]);
     else if (!strcmp(mode, "service-tokens")) service_tokens();
     else if (!strcmp(mode, "proc-denied")) proc_denied(arg);
     else if (!strcmp(mode, "proc-open")) proc_open(arg);

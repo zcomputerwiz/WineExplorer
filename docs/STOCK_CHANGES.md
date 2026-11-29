@@ -5971,3 +5971,29 @@ Wine `claude/b167-endpoint-sd` (on batch 1162's cc5447a1, which has B149):
   admits the caller and the default pipe has no DACL (2 failures); without B166's part the Low caller is refused.
   On a non-elevated Windows host the test skips its server part (firewall), so the Windows evidence is the black-box
   probe of the same cases.
+
+## B171: session 0's bridge never forwards a per-session service's endpoint; msi's custom action endpoint is its own (2026-11-29)
+
+Wine `claude/bridge-session-services` (on `claude/b167-endpoint-sd`):
+
+- `include/wine/wex_caller.h` (`WEX_SERVICE_TOKEN_PER_SESSION`, the marker S-1-87-1), `programs/services/services.c`
+  (`get_service_token`), `server/token.c` (`create_service_token`, `token_add_session_service_group`,
+  `token_is_session_service`), `server/named_pipe.c` (`pipe_bridge_find`): session 0's bridge forwards any static
+  ncalrpc name a session's server lacks (B17: Windows' `\RPC Control` is one directory for the machine). A per-session
+  service (default_session_service, WexSessionService) has no business being reached across sessions: Wine's (the
+  Task Scheduler, MSIServer, ...) check no callers, and on Windows they are one service. When a session lacked its own
+  instance, a standard user's `\pipe\lrpc\atsvc` reached session 0's Task Scheduler. services.exe, the one place
+  that decides which services run per session, starts their processes with `WEX_SERVICE_TOKEN_PER_SESSION` on
+  `create_service_token`, and the server gives that token the marker group S-1-87-1 (a Wine-private authority, 87; no
+  Windows SID uses it and no ACE names it; only `create_service_token`, which only the system role may call, adds it).
+  The bridge then answers an ncalrpc endpoint whose pipe creator carries it as not found. The listed pipes (svcctl,
+  eventlog, accounts, wexelevate.r9) are session 0's by design and stay bridged; so do third-party session-0-only
+  services' endpoints, as on Windows. **Deviation:** the group shows in those processes' token groups.
+- `dlls/msi/custom.c` (`custom_endpoint_sd`): the custom action endpoint (`msi<pid>`) gets
+  `O:<user>D:(A;;GA;;;<user>)(A;;GA;;;SY)`. The custom action hosts the install starts run as its user
+  (`get_admin_token`), so they connect; another account, a session's user bridged to an install in session 0
+  included, does not (B167 makes ncalrpc descriptors effective; the creator's ACE keeps its rights).
+- Tests: suite section `s0_bridge` (two demand-start test services in session 0 whose processes make `lrpc\<name>`:
+  the per-session one's token has the marker and the standard user's session gets not found for its endpoint; session
+  0's own one is reached), `c7_msi` (a per-machine install's deferred custom action still runs, elevated), T1's
+  `lrpc_*` (B17's static names still bridged).
