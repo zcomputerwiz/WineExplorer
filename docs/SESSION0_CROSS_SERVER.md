@@ -356,7 +356,7 @@ Status (2026-11-29): X0 shipped (batch 11.34), X3 and X4 shipped (batch 1157). *
 next and builds M1's namespace routing for sections only (the orchestrator's decision (a), below); X1 later adds
 events to that routing, X2 mutexes and semaphores.
 
-## X5 design: M4 sections (draft 2, 2026-11-29, for sign-off; no code before it)
+## X5 design: M4 sections (draft 2, 2026-11-29; signed off for code by the reviewer)
 
 Written by X0's session after X3 and X4 shipped (batch 1157) and before any X5 code. Draft 1 got the reviewer's design
 GO with option (a) under five conditions (C1-C5) and the orchestrator's answers; draft 2 folds them in, with the
@@ -498,7 +498,10 @@ or shrunk (seals). The holder server enforces the rest as it does for any handle
   evade it. A memfd is sparse, so "committed" costs nothing until a page is touched. **Deviation** (a KNOWN_BUGS row
   and `STOCK_CHANGES.md` with X5): on Windows commit state belongs to the section (measured: a page committed in one
   process is committed, with its data, in another; an uncommitted page stays reserved there), so an uncommitted page
-  faults on Windows and reads zeros here. Agreed by the orchestrator and the reviewer.
+  faults on Windows and reads zeros here. Agreed by the orchestrator and the reviewer. **On the owner's side too:**
+  every anonymous `SEC_RESERVE` section in session 0's `\BaseNamedObjects` is committed whole from its creation, for
+  every mapper (session 0's own processes keep no `mapping->committed` for it), since any of them may be opened across
+  servers later; otherwise a holder could write a page that a session 0 process still treats as reserved.
 - `NtExtendSection`: refused (`STATUS_SECTION_NOT_EXTENDED`); the backing is sealed against growing, and Windows
   extends only file-backed sections.
 
@@ -546,6 +549,8 @@ first: the orchestrator assigns it at batch time). A 5 s deadline as X3's open
   found by a second process of that session only.
 - The creator's descriptor (C3): a session's creation naming SYSTEM as owner, or with a System integrity label, is
   refused.
+- `SEC_RESERVE` on both sides: a holder writes page 1 of a `SEC_RESERVE` section nobody committed, and a session 0
+  process maps it and reads the data without a fault.
 - Holder queries: `NtQueryObject(ObjectNameInformation)` gives `\BaseNamedObjects\WexX5A`; two opens of one section
   in one process give views for which `NtAreMappedFilesTheSame` says the same.
 - `Local\WexX5B` stays per session (two sessions, two sections).
@@ -579,7 +584,11 @@ first: the orchestrator assigns it at batch time). A 5 s deadline as X3's open
 | `NtQueryObject(ObjectNameInformation)` of a section handle | its full path (`\Sessions\1\BaseNamedObjects\Name` for `Local\`) |
 
 Not measurable unelevated: whether the privilege held but disabled suffices (the elevated token holds it enabled by
-default). X5 requires it enabled, as `SeSinglePrivilegeCheck` does; a lab-VM measurement can confirm it later.
+default). X5 requires it enabled, as `SeSinglePrivilegeCheck` does. **Follow-up:** confirm held-but-disabled on the
+lab VM (elevated, privilege disabled with `AdjustTokenPrivileges`).
+
+**Signed off for code** by the reviewer (draft 2, 2026-11-29, with the owner's-side `SEC_RESERVE` clarification above);
+the orchestrator signs off after, and assigns the protocol number at batch time.
 
 ### Open questions for the review
 
