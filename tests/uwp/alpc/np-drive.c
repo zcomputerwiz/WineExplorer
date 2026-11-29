@@ -134,6 +134,56 @@ int main(int argc, char **argv)
             while (*p == ' ') p++;
         }
     }
+    if (getenv("NP_RCLICK") || getenv("NP_WHEEL"))
+    {
+        /* NP_RCLICK="x,y ..." right clicks (then Escape), NP_WHEEL="x,y ..." one wheel notch down, at window coordinates, 3 s
+         * apart; input only while Notepad is the foreground window */
+        int pass;
+
+        for (pass = 0; pass < 2; pass++)
+        {
+            const char *p = getenv(pass ? "NP_WHEEL" : "NP_RCLICK");
+            int x, y, n;
+
+            if (!p) continue;
+            while (sscanf(p, "%d,%d%n", &x, &y, &n) == 2)
+            {
+                INPUT m[2];
+
+                if (GetForegroundWindow() != found) { printf("not in front, %s skipped\n", pass ? "wheel" : "right click"); break; }
+                memset(m, 0, sizeof(m));
+                GetWindowRect(found, &r);
+                SetCursorPos(r.left + x, r.top + y);
+                Sleep(100);
+                m[0].type = m[1].type = INPUT_MOUSE;
+                if (pass)
+                {
+                    m[0].mi.dwFlags = MOUSEEVENTF_WHEEL;
+                    m[0].mi.mouseData = (DWORD)-WHEEL_DELTA;
+                    SendInput(1, &m[0], sizeof(INPUT));
+                }
+                else
+                {
+                    m[0].mi.dwFlags = MOUSEEVENTF_RIGHTDOWN;
+                    m[1].mi.dwFlags = MOUSEEVENTF_RIGHTUP;
+                    SendInput(1, &m[0], sizeof(INPUT)); Sleep(50); SendInput(1, &m[1], sizeof(INPUT));
+                    Sleep(1500);
+                    if (GetForegroundWindow() == found) key(VK_ESCAPE);
+                }
+                Sleep(3000);
+                printf("after the %s at %d,%d\n", pass ? "wheel notch" : "right click", x, y);
+                p += n;
+                while (*p == ' ') p++;
+            }
+        }
+    }
+    if (getenv("NP_CLOSE"))
+    {
+        /* NP_CLOSE=1: close Notepad's window (WM_CLOSE) at the end, so that it tears its islands down */
+        PostMessageA(found, WM_CLOSE, 0, 0);
+        printf("WM_CLOSE posted\n");
+        Sleep(5000);
+    }
     if (getenv("NP_OPEN"))
     {
         /* NP_OPEN=path: Ctrl+O, then the path typed as Unicode characters into the dialog and Enter; Notepad's title after */

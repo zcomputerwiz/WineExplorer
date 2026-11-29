@@ -25,6 +25,17 @@ reaches Notepad's XAML today; mouse input does not: a click on the File menu doe
 5. A click into the text box (a plain Win32 window of the edit thread) is not delegated: `WM_POINTERDOWN`, `WM_LBUTTONDOWN`,
    `WM_POINTERUP`, `WM_LBUTTONUP` reach that window directly.
 
+6. **Right button** on an island: `WM_POINTERDOWN`/`UP` with the second-button flag (wParam high word 0x2026 down, 0x2002 up),
+   to the input thread's message-only window; no `WM_RBUTTON*` and no `WM_CONTEXTMENU` at the island.
+7. **Wheel** over an island is **not** delegated: `WM_POINTERWHEEL` then `WM_MOUSEWHEEL` go to a window of the UI thread (the
+   ordinary route with mouse in pointer on that thread).
+8. **Posted, not sent:** the pointer messages are dispatched through `DispatchMessageW` on the input thread (sent messages are
+   not).
+9. **`UndelegateInput` is not called** when Notepad closes its window: the delegation ends with the windows and the process. Its
+   arguments are therefore not measured; Wine's version clears a sink's delegate when its window or the sink goes away.
+10. Cursor moves made with `SetCursorPos` gave no `WM_POINTERUPDATE` at the delegate. Whether hover (a real `SendInput` move
+    without a button) is delegated is open; the design diverts moves only while a button is down until that is measured.
+
 How Windows decides which island a point belongs to (DWM hit-testing the composition tree) is not observable from the
 application; the design below uses the window that shows the island.
 
@@ -37,30 +48,52 @@ application; the design below uses the window that shows the island.
 
 ## Design
 
-**A. win32u: a sink remembers its delegate and its island window.**
-- `struct composition_input_sink` gains `HWND delegate` (from `DelegateInput`), `DWORD flags`, and `HWND source` (the window that
-  shows the sink's visual, set by dcomp, below).
-- New `NtUserDelegateInput` behaviour behind user32's `DelegateInput`, seven arguments: find the sink by handle (argument 7); the
-  delegate window must be a window of the calling thread (the message-only window); store window and flags; return 1, or 0 with
-  `ERROR_INVALID_PARAMETER` for an unknown sink or a foreign window. The callback and the data block are kept but not called
-  (Windows' use of them is not observable). `UndelegateInput(sink?, ...)` clears it (its arguments are measured before code).
-- An internal entry for dcomp, `NtUserCallTwoParam( hwnd, sink, NtUserCallTwoParam_SetWindowInputSink )` (Wine-only), sets or
-  clears a sink's source window.
+Signed off with conditions by the orchestrator and the Session 0 reviewer (2026-11-29); the conditions are folded in below.
 
-**B. dcomp: a visual's sink names its window.**
-- Visual private method 35 stores the sink handle on the visual (a reference to nothing: the handle value, checked through win32u).
-- At Commit, for each window target, the visuals of its committed tree that carry a sink tell win32u their target's window (the
-  island's `DesktopChildSiteBridge` window, whose target the UI thread made with `CreateTargetForHwnd`); a sink whose visual left
-  every tree is cleared. Outside the device lock and outside every win32u lock (lock rule of the portal design).
+**A. win32u: a sink remembers its delegate.**
+- `struct composition_input_sink` gains `HWND delegate` and `DWORD flags` (from `DelegateInput`).
+- `NtUserDelegateInput` behind user32's `DelegateInput`, seven arguments: the sink (argument 7) must be one this process created
+  (it is in the process's sink list by construction), and the delegate window must be a window of the calling thread; store
+  window and flags; return 1, or 0 with `ERROR_INVALID_PARAMETER` otherwise. The callback and the data block are not called
+  (their use is not observable). A process-wide count of sinks that have a delegate guards every lookup: while it is 0 no mouse
+  message pays anything.
+- The delegate is cleared when its window is destroyed, when the sink is closed, by `UndelegateInput`, and when a post to it fails
+  (input then fails open to the UI thread instead of being dropped).
 
-**C. win32u: mouse input for an island window goes to its delegate.**
-- Where the client turns a mouse message for window W into what the thread sees (`process_mouse_message`): if W, or its
-  `InputSiteWindowClass` child, is the source of a sink with a delegate, the message is not delivered to W. Instead a pointer
-  message (`WM_POINTERUPDATE`/`DOWN`/`UP` for move, button down, button up; pointer id 1; the flags and screen coordinates that the
-  existing mouse-in-pointer code computes) is posted to the delegate window. The input thread retrieves it, and its
-  `GetPointerInfo` answers through the existing per-thread code.
-- While a button is down the pointer stays with that delegate (capture), as Windows' pointer capture does.
-- Keyboard input, and windows without a delegated sink (the text box), are untouched.
+**B. dcomp: the island window carries its sink as a window property.**
+- Visual private method 35 stores the sink handle on the visual.
+- At Commit, for each window target whose committed tree holds a visual with a sink, dcomp sets a private window property
+  `__wine_dcomp_input_sink` (value: the sink handle) on the target's window (the island's `DesktopChildSiteBridge` window), and
+  removes it when no such visual is left in the tree. Same channel and lifetime as `include/wine/dcomp_underlay.h` (it dies with the
+  window); no new syscall. Outside the device lock and outside every win32u lock.
+- **Process boundary:** dcomp sets the property only on windows of its own process (`GetWindowThreadProcessId`); win32u honours a
+  property only when its sink is in the calling process's list and the island window belongs to the process. A test checks that
+  another process's window cannot be made a source.
+
+**C. win32u: mouse input for an island window goes to its delegate (`process_mouse_message`, this version).**
+- Right after `window_from_point` and the `is_current_thread_window` check, before the mouse-in-pointer block, the
+  `WH_JOURNALRECORD` and `WH_MOUSE` hooks, `check_hwnd_filter`, double-click translation and `update_current_mouse_window`: if the
+  hit window, or for the `InputSiteWindowClass` child its parent, has the property, its sink has a delegate, and the message is
+  a button down/up of the left, right, middle or X buttons, or a move while a button is down:
+  - post `WM_POINTERDOWN`/`UP`/`UPDATE` (pointer id 1, the flags of the existing mouse-in-pointer code, the original time and point)
+    to the delegate window;
+  - `accept_hardware_message( hw_id )` and return FALSE, whether or not `remove` is set (a peek followed by GetMessage must not post
+    twice; the message never belonged to the UI thread);
+  - at the diverted button down, set capture on the island window (the UI thread owns the foreground input; the server would not
+    route hardware input to the delegate's message-only window); release it at the last button up, so a drag that leaves the island
+    still comes back to the UI thread and is diverted.
+- The delegate gets pointer messages even when mouse in pointer is not on for its thread. The pointer state is updated on the
+  delegate's thread when it retrieves the message (the existing retrieval-time code), not on the UI thread.
+- The mouse-to-pointer switch (message, flags, PRIMARY/INCONTACT, buttons) is factored into one helper used by the existing
+  mouse-in-pointer send and by the delegate post.
+- Not diverted: the wheel (measured: Windows delivers it to the UI thread), moves without a button (hover, open), keyboard input,
+  and windows without a delegated sink (the text box).
+
+**Known limitation of this version (also in KNOWN_BUGS and STOCK_CHANGES):** the pointer message reaches the input thread only
+after the UI thread has retrieved the mouse message, so input stalls while the UI thread is busy; and a posted message can overtake
+an earlier key still queued as hardware input. Phase 2, its own follow-up: queue the pointer message in the server as hardware
+input on the delegate's thread (`server/queue.c`, where the target thread is chosen), which needs the sink and delegate state in the
+server and a protocol change.
 
 ## Tests
 
@@ -69,15 +102,19 @@ application; the design below uses the window that shows the island.
 - A Wine test of the routing: a window of thread A with a sink whose delegate is a message-only window of thread B; a mouse
   message for A's window (injected with `SendInput` inside the test's own desktop as the user32 input tests do) arrives at B as a
   pointer message, and B's `GetPointerInfo` gives pointer 1 at that point; A gets nothing.
-- 32-bit: the sink block's 32-bit layout is unknown, so the routing test runs 64-bit only; `DelegateInput`'s argument checks run on
-  both.
-- Lab: Notepad's File, Edit and View open with clicks; the text box still takes clicks; B168/B169 rates unchanged.
+- 32-bit: the sink block's 32-bit layout is unknown, so the routing test runs 64-bit only (a gap to measure); `DelegateInput`'s
+  argument checks run on both.
+- A peek with `PM_NOREMOVE` followed by `GetMessage` on the island's thread: exactly one pointer message at the delegate.
+- A drag that starts in the island and leaves it: the delegate's until the button goes up.
+- Regression: a window without a sink, and a thread with mouse in pointer, get today's messages.
+- Process boundary: a window of another process cannot be made a source (the property is ignored).
+- Lab: Notepad's File, Edit and View open with clicks; the text box still takes clicks; B168/B169 rates.
+- STOCK_CHANGES entry for win32u, user32 and dcomp when the code lands.
 
-## Open before code
+## Measured before code (2026-11-29)
 
-1. `UndelegateInput`'s arguments (trace on Windows when an island goes away).
-2. Whether Windows posts or sends the pointer messages (affects ordering with keyboard input); start with post.
-3. Pointer messages for `WM_MOUSEWHEEL` (`WM_POINTERWHEEL`) and right button: same path, measured with a click and a wheel turn.
+`UndelegateInput` (not called on close), post versus send (posted), wheel (not delegated) and right button (delegated):
+points 6 to 9 above. Hover stays open (point 10).
 
 ## Not part of this change
 
