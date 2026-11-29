@@ -89,7 +89,8 @@ static void chord(WORD mod, WORD vk)
     SendInput(4, k, sizeof(INPUT));
 }
 
-/* NP_SEQ="step;step;...": m x,y (hover), c x,y (left click), r x,y (right click), d x,y,x2,y2 (drag), w x,y (wheel notch
+/* NP_SEQ="step;step;...": m x,y (hover), c x,y (left click), 2 x,y (double click), b x,y (middle click), r x,y (right click),
+ * d x,y,x2,y2 (drag), w x,y (wheel notch
  * down), k name (esc, enter, tab, down, up, left, right, f10, f1), ^X (Ctrl+X), t text (typed). Window coordinates. Each step
  * runs only while a window of Notepad's process is in front, then waits 2.5 s and prints the foreground window. */
 static void run_sequence(const char *seq)
@@ -108,6 +109,14 @@ static void run_sequence(const char *seq)
         if (step[0] == 'm' && sscanf(step + 1, "%d,%d", &x, &y) == 2) { move_to(x, y); Sleep(1000); }
         else if (step[0] == 'c' && sscanf(step + 1, "%d,%d", &x, &y) == 2)
         { move_to(x, y); Sleep(100); button(MOUSEEVENTF_LEFTDOWN); Sleep(50); button(MOUSEEVENTF_LEFTUP); }
+        else if (step[0] == 'b' && sscanf(step + 1, "%d,%d", &x, &y) == 2)
+        { move_to(x, y); Sleep(100); button(MOUSEEVENTF_MIDDLEDOWN); Sleep(50); button(MOUSEEVENTF_MIDDLEUP); }
+        else if (step[0] == '2' && sscanf(step + 1, "%d,%d", &x, &y) == 2)
+        {
+            move_to(x, y); Sleep(100);
+            button(MOUSEEVENTF_LEFTDOWN); Sleep(40); button(MOUSEEVENTF_LEFTUP); Sleep(80);
+            button(MOUSEEVENTF_LEFTDOWN); Sleep(40); button(MOUSEEVENTF_LEFTUP);
+        }
         else if (step[0] == 'r' && sscanf(step + 1, "%d,%d", &x, &y) == 2)
         { move_to(x, y); Sleep(100); button(MOUSEEVENTF_RIGHTDOWN); Sleep(50); button(MOUSEEVENTF_RIGHTUP); }
         else if (step[0] == 'd' && sscanf(step + 1, "%d,%d,%d,%d", &x, &y, &x2, &y2) == 4)

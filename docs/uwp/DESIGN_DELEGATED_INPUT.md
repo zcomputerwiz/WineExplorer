@@ -57,6 +57,18 @@ reaches Notepad's XAML today; mouse input does not: a click on the File menu doe
     status bar, and each menu flyout (a popup with its own sink and `DelegateInput`, seven pairs once a flyout has opened). Not
     delegated, ordinary mouse in pointer on their own threads: the text box (the edit thread; a right click there gives
     `WM_RBUTTONDOWN`/`UP`), the tab strip and its new-tab button (the UI thread).
+15. **Keyboard input is not delegated.** With the find box (Ctrl+F) or the menu bar (F10, arrows) focused, `WM_KEYDOWN`,
+    `WM_CHAR`, `WM_KEYUP` and `WM_SYSKEYDOWN`/`UP` reach a window of the UI thread; the input thread gets no key message.
+16. **The delegate keeps the pointer while a button is down** (capture-like). Press on File, drag to the text box (another
+    thread's window), release: the delegate gets `WM_POINTERUPDATE` (0x2016) and `WM_POINTERUP` at the text box's coordinates.
+    **Leaving the window**: hovering from an island to outside Notepad gives the delegate `WM_POINTERLEAVE`. Wine misses both
+    cases in this version (the move or the up is routed to another thread's or process's window): phase 2.
+17. **Middle button and double click.** A middle click on an island is delegated (down 0x2046: third button, in contact,
+    in range, primary; up 0x2002). A double click gives two down/up pairs; there is no pointer double-click message.
+18. **Each island has its own transform.** The status bar: (471, 982), its island at (6, 727) in the window. A menu flyout:
+    (465, 327), the popup's own screen position. Opening a flyout posts `WM_POINTERLEAVE` to the menu bar's delegate between
+    the press and the release. In one run, hovering over the open flyout gave no `WM_POINTERUPDATE`; that case is not
+    settled.
 
 How Windows decides which island a point belongs to (DWM hit-testing the composition tree) is not observable from the
 application; the design below uses the window that shows the island.
