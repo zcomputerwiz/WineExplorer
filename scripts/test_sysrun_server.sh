@@ -6193,6 +6193,8 @@ x5_std x5_standard_user_creates_a_local_section local-create WexX5Lu 0
 # creation from the standard user's session: no SeCreateGlobalPrivilege, anonymous or file-backed (C2)
 x5_std x5_standard_user_cannot_create_a_global_section create-denied WexX5C
 x5_std x5_standard_user_cannot_create_a_file_backed_global_section create-denied WexX5F file
+# a deeper name whose directory does not exist (R1): 3 for the creation and the open, nothing at session 0
+x5_std x5_deeper_global_name_without_its_directory_gives_3 nodir WexX5NoDir WexX5Leaf
 # SEC_RESERVE committed whole on both sides: the user writes page 1, which nobody committed; session 0 reads it
 x5_s0_hold reserve WexX5V 65536 60
 x5_std x5_user_writes_an_uncommitted_page open WexX5V write - +page1
@@ -6278,6 +6280,11 @@ x5_elev()   # name mode args: the elevated administrator's program (through cmd,
 x5_elev x5_elevated_admin_cannot_create_executable exec-create WexX5X
 x5_elev x5_creator_cannot_name_system_as_owner sd-create WexX5O 'O:SYD:(A;;GA;;;WD)' 1307
 x5_elev x5_creator_cannot_label_above_itself sd-create WexX5L 'D:(A;;GA;;;WD)S:(ML;;NW;;;SI)' 1299
+# R1 with the privilege to create: still 3, and no WexX5Leaf at session 0
+x5_elev x5_admins_deeper_global_name_gives_3 nodir WexX5NoDir WexX5Leaf
+x5_s0 x5_no_leaf_was_made_at_session0 wait-gone WexX5Leaf 1
+# R2: a size within a page of 2^64 is refused before it is rounded (the cap below then shows the charge unchanged)
+x5_elev x5_size_near_2_64_is_refused huge WexX5H
 # the creating uid's cap (256 sections, 1 GiB; the administrator holds none here): the 257th and an oversized one
 # give ERROR_NO_SYSTEM_RESOURCES, a closed one frees its place
 x5_elev x5_creators_cap_holds cap WexX5Q 256

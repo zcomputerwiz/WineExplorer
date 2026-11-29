@@ -6062,12 +6062,16 @@ conditions C1-C5. Server protocol 1004.
   `x_create_global_section`, `x_open_global_section`, `x_create_remote_section`), their charge, `global_bno_name`;
   `create_mapping`/`open_mapping` in a session route `Global\` names to session 0. A file-backed `Global\` creation in
   a session stays local (FIXME) and needs `SeCreateGlobalPrivilege`. `SEC_RESERVE` on a global section commits it
-  whole on both sides (deviation, `KNOWN_BUGS`).
+  whole on both sides (deviation, `KNOWN_BUGS`). Without sealed memfds at run time, session 0's own anonymous
+  `Global\` sections fall back to stock's temporary file (not shareable, a FIXME once). Cacheability flags
+  (`SEC_NOCACHE`, `SEC_WRITECOMBINE`) on a session's global creation are dropped (FIXME once).
 - `server/token.c`, `security.h`: `sd_check_new_object` (Windows' rules for a new object's descriptor: the owner,
   a label above the creator's integrity, an audit ACE). Only X5 uses it; local creations do not yet (`KNOWN_BUGS`).
 - `server/protocol.def` (`x_object_result`; generated files), `server/Makefile.in`.
 - `dlls/ntdll/unix/sync.c`: `NtCreateSection`/`NtOpenSection` wait for the call on `STATUS_PENDING`
-  (`global_object_result`); an anonymous executable protection asks for `FILE_EXECUTE`.
+  (`global_object_result`); an anonymous executable protection asks for `FILE_EXECUTE`. The stock server ignores
+  `file_access` for an anonymous mapping (it is read only for a file's), so a local section is unchanged; a
+  session's server reads it for the protection it sends session 0 (which refuses it, C5).
 
 Test: suite section `s0_xsection` (`scripts/x5-section-probe.c`): both ways at 64 and 32 bits, exists, name,
 read-only, denied, mismatch, the standard user's refusals, `SEC_RESERVE`, the backing's mode and seals, the
