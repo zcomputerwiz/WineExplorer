@@ -201,6 +201,7 @@ s0_link2         s0_base            n   s0
 s0_programs      s0_base            n   s0
 s0_service       s0_base            n   s0
 s0_xproc         s0_base            n   s0
+s0_xsection      s0_base            n   s0
 s0_reconnect     s0_base            n   s0
 s0_scmloop       s0_base            n   s0
 s0_eventlog      s0_base,c5_build   n   s0
@@ -6109,6 +6110,107 @@ pgrep -u "$S0U" -f wuauserv >/dev/null || fail "T5.4: a standard user stopped se
 s0_wine sc stop wuauserv >/dev/null || true
 kill_servers
 ok st_services_run_once_in_session0_and_users_cannot_stop_them
+true; ); section_leave $?; fi
+if section s0_xsection; then set +e; ( section_enter
+# X5 (docs/SESSION0_CROSS_SERVER.md, "X5 design"): Global\ sections are session 0's. A program in session 0 and the
+# standard user's program share one section both ways (64-bit and 32-bit); the section's descriptor decides (read
+# only, denied); a standard user cannot create one (no SeCreateGlobalPrivilege; a file-backed one is refused too, C2);
+# the elevated administrator creates one session 0 opens, but not one mapped executable nor one whose descriptor
+# names SYSTEM as owner or carries a System label (C3); an existing name gives ERROR_ALREADY_EXISTS; another type's
+# name gives 6; the holder's name is session 0's; SEC_RESERVE is committed whole on both sides; the backing a holder
+# maps is session 0's sealed memfd (checked by root).
+for b in 64 32; do
+    if [ $b = 64 ]; then CC=x86_64-w64-mingw32-gcc; else CC=i686-w64-mingw32-gcc; fi
+    $CC -O2 -Wall -o "$ROOT/probes/x5probe$b.exe" "$SRC/scripts/x5-section-probe.c" -ladvapi32 ||
+        fail "s0_xsection: cannot build the probe ($b)"
+done
+X5P="$ROOT/probes/x5probe64.exe"
+x5_s0_hold()   # mode args...: a program in session 0 in the background (creates and holds)
+{
+    s0_wine "$X5P" "$@" >/dev/null 2>&1 &
+    sleep 4
+}
+x5_std()   # name mode args...: the standard user's program (64-bit unless X5B=32), PASS expected
+{
+    local name="$1" out; shift
+    out="$(as_wine "$STD" "$ROOT/probes/x5probe${X5B:-64}.exe" "$@" | tr -d '\r')" || true
+    grep -q "^$1=PASS" <<<"$out" || { echo "$out" >&2; fail "$name"; }
+    ok "$name"
+}
+x5_s0()   # name mode args...: a program in session 0, PASS expected
+{
+    local name="$1" out; shift
+    out="$(s0_wine "$X5P" "$@" | tr -d '\r')" || true
+    grep -q "^$1=PASS" <<<"$out" || { echo "$out" >&2; fail "$name"; }
+    ok "$name"
+}
+# both ways, both widths: session 0 creates and writes, the user reads and writes, session 0 sees it
+x5_s0_hold create WexX5A 65536 'D:(A;;GA;;;SY)(A;;GRGW;;;AU)' s0pattern 60
+x5_std x5_user_opens_session0s_section_and_writes open WexX5A write s0pattern std64
+X5B=32 x5_std x5_user_32bit_sees_the_same_memory open WexX5A write std64 std32
+x5_s0 x5_session0_sees_the_users_write open WexX5A read std32
+x5_std x5_existing_name_gives_already_exists exists WexX5A std32
+x5_std x5_holders_name_is_session0s name WexX5A
+# the section's descriptor decides
+x5_s0_hold create WexX5R 65536 'D:(A;;GA;;;SY)(A;;GR;;;AU)' ro 60
+x5_std x5_read_only_section_stays_read_only readonly WexX5R
+x5_s0_hold create WexX5D 65536 'D:(A;;GA;;;SY)' - 60
+x5_std x5_denied_section_is_refused denied WexX5D
+# a type mismatch: an event's name (events are not routed before X1: session 0 made it there)
+x5_s0_hold event WexX5Ev 60
+x5_std x5_another_types_name_gives_6 mismatch WexX5Ev
+# creation from the standard user's session: no SeCreateGlobalPrivilege, anonymous or file-backed (C2)
+x5_std x5_standard_user_cannot_create_a_global_section create-denied WexX5C
+x5_std x5_standard_user_cannot_create_a_file_backed_global_section create-denied WexX5F file
+# SEC_RESERVE committed whole on both sides: the user writes page 1, which nobody committed; session 0 reads it
+x5_s0_hold reserve WexX5V 65536 60
+x5_std x5_user_writes_an_uncommitted_page open WexX5V write - +page1
+x5_s0 x5_session0_reads_that_page open WexX5V read +page1
+# the backing a holder maps: session 0's memfd, 0600, owned by session 0's account, the section's size, sealed
+as_wine "$STD" "$ROOT/probes/x5probe64.exe" hold-open WexX5A 20 >/dev/null 2>&1 &
+sleep 6
+X5OK=
+for P in $(pgrep -u "$STD" -f x5probe64.exe); do
+    for F in /proc/$P/map_files/*; do
+        [ "$(readlink "$F" 2>/dev/null | sed 's/ (deleted)$//')" = "/memfd:wine-global-section" ] || continue
+        python3 - "$F" "$S0U" <<'PYEOF' && X5OK=1
+import fcntl, os, pwd, stat, sys
+fd = os.open(sys.argv[1], os.O_RDONLY)
+st = os.fstat(fd)
+seals = fcntl.fcntl(fd, 1034)  # F_GET_SEALS
+ok = stat.S_IMODE(st.st_mode) == 0o600 and st.st_uid == pwd.getpwnam(sys.argv[2]).pw_uid and st.st_size == 65536 \
+     and (seals & 0x7) == 0x7    # F_SEAL_SEAL | F_SEAL_SHRINK | F_SEAL_GROW
+print("backing: mode %o uid %d size %d seals %x" % (stat.S_IMODE(st.st_mode), st.st_uid, st.st_size, seals))
+sys.exit(0 if ok else 1)
+PYEOF
+    done
+done
+wait
+[ -n "$X5OK" ] || fail "x5: the holder's backing is not session 0's sealed memfd"
+ok x5_holders_backing_is_session0s_sealed_memfd
+# the elevated administrator: creates one session 0 opens; not executable; not owned by SYSTEM, not labelled System
+el_clean; touch "$EL/approve.all"
+run_as "$ADM" install -m 0755 "$X5P" "$EL/x5probe.exe"
+X5CMD='C:\windows\system32\cmd.exe'
+x5_elev()   # name mode args: the elevated administrator's program (through cmd, its output in a file), PASS expected
+{
+    local name="$1" outf="$EL/x5-$1.txt" out; shift
+    rm -f "$outf"
+    out="$(bprobe "$ADM" 64 runcmd "$X5CMD" "/c $(winpath "$EL/x5probe.exe") $* > $(winpath "$outf")" 0)" || true
+    if grep -q '^runcmd=PASS' <<<"$out" && grep -q "^$1=PASS" "$outf" 2>/dev/null; then ok "$name"; return; fi
+    echo "$out" >&2; tr -d '\r' < "$outf" >&2 2>/dev/null
+    fail "$name"
+}
+x5_elev x5_elevated_admin_cannot_create_executable exec-create WexX5X
+x5_elev x5_creator_cannot_name_system_as_owner sd-create WexX5O 'O:SYD:(A;;GA;;;WD)' 1307
+x5_elev x5_creator_cannot_label_above_itself sd-create WexX5L 'D:(A;;GA;;;WD)S:(ML;;NW;;;SI)' 1336
+bprobe "$ADM" 64 runcmd "$X5CMD" "/c $(winpath "$EL/x5probe.exe") create WexX5E 65536 D:(A;;GA;;;SY)(A;;GA;;;BA) adminpat 20" \
+    0 >/dev/null 2>&1 &
+sleep 8
+x5_s0 x5_session0_opens_the_admins_section open WexX5E read adminpat
+wait
+el_clean
+kill_servers
 true; ); section_leave $?; fi
 if section s0_xproc; then set +e; ( section_enter
 # X3 (docs/SESSION0_CROSS_SERVER.md, M3): a program in session 0 opens a process of a user's session (its id is in a
