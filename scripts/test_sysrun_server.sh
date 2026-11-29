@@ -201,7 +201,7 @@ s0_link2         s0_base            n   s0
 s0_programs      s0_base            n   s0
 s0_service       s0_base            n   s0
 s0_xproc         s0_base            n   s0
-s0_xsection      s0_base            n   s0
+s0_xsection      s0_base,c4_build   n   s0
 s0_reconnect     s0_base            n   s0
 s0_scmloop       s0_base            n   s0
 s0_eventlog      s0_base,c5_build   n   s0
