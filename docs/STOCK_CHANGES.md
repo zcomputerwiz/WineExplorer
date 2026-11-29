@@ -24,9 +24,22 @@ experimental entry below names its feature.
 * Upstream candidate: yes (stock code, independent of WineExplorer).
 * Tests: user32:cursoricon x86_64 and i386, 5225 tests each, 0 failures.
 
-## coremessaging: Windows.System.DispatcherQueue, experimental, off unless `WINE_EXPERIMENTAL=dispatcherqueue` (UWP, Wine branch `claude/coremessaging-dq` d840cb8f, 2026-11-27)
+## kernelbase: LCMapStringEx case mapping in place with LCMAP_LINGUISTIC_CASING (UWP, Wine branch `claude/lcmap-inplace-linguistic` f5987497, 2026-11-28)
 
-* `include/wine/experimental.h` (new, listed in `include/Makefile.in`): the shared `WINE_EXPERIMENTAL` parser described above.
+* `dlls/kernelbase/locale.c`: an in-place call (source buffer equals destination) is accepted when the flags are LCMAP_UPPERCASE or
+  LCMAP_LOWERCASE, with or without LCMAP_LINGUISTIC_CASING. Stock Wine refused any flag besides the two case flags.
+  LINGUISTIC_CASING alone and other mappings (HIRAGANA, FULLWIDTH, SORTKEY) still fail with ERROR_INVALID_PARAMETER.
+* Measured on Windows 11 (`tests/uwp/alpc/lcmap-inplace-probe.c`): in place, UPPER and LOWER are accepted, each with or without
+  LINGUISTIC_CASING, as is TITLECASE. LINGUISTIC_CASING alone, HIRAGANA, FULLWIDTH and SORTKEY fail with error 87.
+* Why: XAML of the Windows App SDK upper-cases access keys in place with UPPERCASE | LINGUISTIC_CASING. It fail-fasts when the
+  call returns 0 (microsoft-ui-xaml 8b908ce2, `dxaml/xcp/components/AccessKeys/AccessKey/AccessKey.cpp`). Pressing Alt in Notepad
+  crashed it.
+* Upstream candidate: yes.
+* Tests: kernel32:locale, 2307018 tests, 0 failures on x86_64 and i386. On the Windows host, only its 33 pre-existing
+  regional-format failures (locale.c:1622/1623).
+
+## coremessaging: Windows.System.DispatcherQueue and GetDispatcherQueueForCurrentThread (UWP, Wine branches `claude/coremessaging-dq` d840cb8f, `claude/coremessaging-gdq` 3e57389e, `claude/dispatcherqueue-default` b926d60d, 2026-11-27/28)
+
 * `dlls/coremessaging/dispatcher.c` (new), `main.c`, `private.h`, `classes.idl`, `Makefile.in` (imports user32): a system
   `Windows.System.DispatcherQueue` class (the statics) and a real queue for `DispatcherQueueController::get_DispatcherQueue`,
   `CreateOnDedicatedThread` and `CreateDispatcherQueueController`.
@@ -36,19 +49,40 @@ experimental entry below names its feature.
   * Timers are Win32 timers on the queue's window.
   * `ShutdownQueueAsync` raises ShutdownStarting, runs the queued work, completes, then raises ShutdownCompleted. A controller
     released without a shutdown shuts its queue down. `GetDeferral` on the ShutdownStarting arguments is still a stub.
-* Off (the default): the controller is the earlier stub. `get_DispatcherQueue` and `CreateOnDedicatedThread` return E_NOTIMPL,
-  `ShutdownQueueAsync` completes at once, and the DispatcherQueue class isn't served (CLASS_E_CLASSNOTAVAILABLE).
-* Why: it is a complete, tested Windows API that used to fail with E_NOTIMPL. Notepad doesn't need it: InputHost only calls
-  `GetForCurrentThread`, which returns S_OK and NULL on Windows there. It is kept for upstream; the owner's rule (2026-11-26) is to keep
-  tested work in the code, switched off.
-* Blast radius with the flag off: none, because the behaviour is the earlier stub. Nothing in WineExplorer sets the flag.
+* `GetDispatcherQueueForCurrentThread(IDispatcherQueue **)` (`coremessaging.spec`, undocumented): the same as
+  `DispatcherQueue.GetForCurrentThread`, with a reference for the caller.
+  * Measured on Windows 11 (`tests/uwp/alpc/gdq-probe.cpp`): S_OK and NULL on a thread without a queue.
+  * The Windows App SDK (CoreMessagingXP, for a menu flyout's acrylic) calls it, creates a queue for the thread with
+    `CreateDispatcherQueueController`, then calls it again.
+* On by default since `claude/dispatcherqueue-default` (owner's decision, 2026-11-28, because Notepad's menus need it). It was
+  experimental before (`WINE_EXPERIMENTAL=dispatcherqueue`); the gate, the earlier controller stub and the flag-off test are gone.
+* Why: Notepad's menu flyouts need a thread queue (for the backdrop). Without it XAML fail-fasts when a flyout opens.
 * Test: `dlls/coremessaging/tests/coremessaging.c`.
-  * The tests turn the flag on unless `WINE_EXPERIMENTAL` is already set. The upstream tests lose their todo_wine markers, and
-    `test_DispatcherQueue_Statics` is new: GetForCurrentThread, priority order, a one-shot timer, and a controller released without a
-    shutdown.
-  * `test_experimental_off` (Wine only) clears the variable and checks the stub answers.
-  * Results: 274 tests, 0 failures on Wine x86_64 and i386. With `WINE_EXPERIMENTAL=none`, the upstream tests fail with the stub
-    answers and nothing crashes. The Windows 11 host (x64 and x86) passed the 267 tests of 9464442f; the off test is skipped there.
+  * The upstream tests lose their todo_wine markers.
+  * `test_DispatcherQueue_Statics` is new: GetForCurrentThread, priority order, a one-shot timer, and a controller released
+    without a shutdown.
+  * `test_GetDispatcherQueueForCurrentThread` is new.
+  * Results: 279 tests, 0 failures on Wine x86_64 in a freshly booted prefix. A prefix without the class registration fails
+    the DispatcherQueue statics tests (REGDB_E_CLASSNOTREG).
+
+## windows.ui: Windows.UI.Composition.CompositionCapabilities (UWP, Wine branch `claude/composition-capabilities-v2` fec548d1, 2026-11-28)
+
+* `include/windows.ui.composition.idl`: `ICompositionCapabilities`, `ICompositionCapabilitiesStatics` and the runtime class,
+  from the public metadata (UniversalApiContract 4.0, agile, both threading models).
+* `dlls/windows.ui/compositioncapabilities.c` (new), `main.c`, `private.h`, `classes.idl`, `Makefile.in`.
+  * `GetForCurrentView` fails with E_ACCESSDENIED on a thread without a DispatcherQueue (asked through
+    `GetDispatcherQueueForCurrentThread`). Otherwise it returns a new object per call.
+  * `AreEffectsSupported` and `AreEffectsFast` return FALSE.
+  * `Changed` is accepted and never raised.
+* Measured on Windows 11 (`tests/uwp/alpc/compcaps-probe.cpp`): E_ACCESSDENIED without a queue; with one, a new object per call
+  that reports effects as supported and fast (on a GPU).
+* Why FALSE: Wine's system compositor has no effects (`dlls/windows.ui/compositor_stub.c`). With TRUE, the Windows App SDK
+  builds a Windows.UI.Composition effect graph for the menu's acrylic and fails on the missing
+  `CompositionEffectSourceParameter`. With FALSE the backdrop takes its fallback colour, as on Windows without effect support.
+  That colour is not painted yet: the system compositor is a stub. That is why the flyouts show a black frame and the editor
+  shows through.
+* Tests: `dlls/windows.ui/tests/compositioncapabilities.c`, 17 tests, 0 failures on Wine x86_64 and i386. On Windows the
+  supported/fast values are hardware-dependent (`broken()`).
 
 ## imm32: CtfImmTIMActivate, text services on window activation (UWP, Wine branch `claude/ctfimm-tim`, 2026-11-26)
 
