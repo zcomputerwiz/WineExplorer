@@ -4122,11 +4122,9 @@ consent_appx_case c5_appx_changed_package_is_invalid_signature bad-block "Invali
 true; ); section_leave $?; fi
 
 if section c5_concurrent; then set +e; ( section_enter
-# One approved request first (B146). Run alone, this section's pair of requests got no consent window in 90 s, with error 6 for A
-# and ERROR_TIMEOUT for B; after c5_click or c5_appx, each of which serves a request before it, the same pair passes. The warm-up
-# makes the section independent of them. The cold case itself (the first two requests, at once, get no window) is B149.
-consent_case c5_concurrent_first_request_is_served 0 approve
-# two requests: approving one does not approve the other
+# Two requests at once, the first ones (B149: no warm-up). Both start the stopped broker service from one process: its two
+# threads' first RPC connections must join one association group, or one thread's service handle is unknown on the other's
+# connection (error 6), as before the rpcrt4 fix. Approving one does not approve the other.
 el_clean
 run_as "$ADM" cp "$ROOT/probes/wexelevate_probe64.exe" "/home/$ADM/wexel/a.exe"
 bprobe "$ADM" 64 concurrent "$(winpath /home/$ADM/wexel/a.exe)" "$(winpath /home/$ADM/wexel/b.exe)" "$(winpath $EL/out.a)" "$(winpath $EL/out.b)" \

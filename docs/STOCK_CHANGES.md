@@ -5967,3 +5967,24 @@ Wine `claude/b147-pipe-impersonate` (on `claude/b162-pipe-instance`), server pro
 - Tests: kernel32's impersonation rows (static and dynamic tracking, revert) pass and lost their `todo_wine`;
   `test_impersonate_low_client` (a Low client is Low to the server); `test_impersonate_level_rules` (the measured
   rules above, all on Windows too). Left `todo_wine`: EffectiveOnly (two rows) and the anonymous deviation (one).
+
+## B149: connections of a new RPC association bind into one association group (2026-11-29; upstream candidate)
+
+Wine `claude/b149-rpc-assoc-group` (on development):
+
+- `dlls/rpcrt4/rpc_assoc.c`, `rpc_assoc.h` (`RpcAssoc_GetClientConnection`, `bind_cs`): a client association learned
+  its association group id only when a connection went back to the idle pool. A connection made while the first was
+  still in its first call, or several made at once, bound with group 0, and the server put each in a new group.
+  Context handles belong to their group, so a handle made on one connection was unknown on another, and a call that
+  carried it there faulted with `nca_s_fault_context_mismatch` (`ERROR_INVALID_HANDLE`). Now the group id is recorded
+  as soon as a bind is accepted, and while it is unknown connections bind one at a time, so they all join the group
+  the first `bind_ack` names; a failed bind records nothing and the next one binds as the first; once the group is
+  known nothing waits. A connection counts toward the association before it opens, and the group id is forgotten
+  (under the association's lock, re-checked) only when the last connection goes, so a failed connection cannot reset
+  the group of connections still using it. WineExplorer met it in the elevation clients: two requests that start the stopped broker
+  service at once from one process (one thread's service handle failed while the other's `StartService` held the
+  first connection; KNOWN_BUGS B149).
+- Test: `rpcrt4:server` `ncalrpc_assoc_group` (a new `hold_call` keeps the first connection busy; `get_handle` makes
+  the second; the handle is then used on the first) and `ncalrpc_assoc_group_failed` (a call that fails to bind
+  while a handle's connection is busy must leave that handle usable). The suite's `c5_concurrent` tests the cold case again (the B146
+  warm-up is gone).
