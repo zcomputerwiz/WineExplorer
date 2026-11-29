@@ -5944,10 +5944,27 @@ Wine `claude/b167-endpoint-sd` (on batch 1162's cc5447a1, which has B149):
     helper.
   - The ncacn_np client opens with read, write data and write attributes (`0x12018b`, as the ncalrpc client does), not
     `GENERIC_WRITE`, which the default descriptor does not grant to others.
+- **The review's R1:** an ALPC port has no instances, but a port's GENERIC_ALL or GENERIC_WRITE on Wine's pipe held
+  FILE_CREATE_PIPE_INSTANCE, and GENERIC_ALL also WRITE_DAC and WRITE_OWNER: "Everyone: all" would have let any process
+  add its own instance, take the next client and impersonate it, or rewrite the descriptor. For ncalrpc, an allow
+  ACE's generic rights are mapped to file rights and lose those three, except the creator's (its SID, or OWNER RIGHTS);
+  deny ACEs are kept. **Deviation:** another process cannot change an ncalrpc endpoint's descriptor even when it
+  grants that. (ncacn_np keeps its descriptor as given: there it is Windows' own semantics.)
+- **Who becomes reachable (the review's R2):** session 0's bridge forwards svcctl, eventlog, accounts and
+  wexelevate.r9 (listed) and every other static ncalrpc name a session's server does not have itself (B17: as on
+  Windows, where `\RPC Control` is one directory for the machine). Not bridged since B17: rpcss's epmapper, irot and
+  irpcss, lsass's lsasspirpc, and names made from a process id or OXID (`LRPC<pid>.<n>`, COM's `OLE_<oxid>`).
+  Unlisted ncacn_np endpoints (plugplay, atsvc and epmapper over np) are not bridged either. So of Wine's own
+  endpoints, schedsvc's atsvc and msi's custom action servers (`msi<pid>`) are reachable from a session whose own
+  instance is missing. Before B167 these pipes had no descriptor (the bridge admitted everyone with every right);
+  after it, Everyone 0x12019b still admits everyone, without instances or WRITE_DAC. **No reach widened; rights
+  narrowed.** Neither of those two checks its callers per call; closing that is its own change (same batch).
 - **Deviation (B162's):** Windows refuses an ncacn_np endpoint whose descriptor does not let the server itself add
   instances (`RPC_S_DUPLICATE_ENDPOINT`, 1740, measured); Wine lets a pipe's creator add instances (`todo_wine`).
 - Tests (`rpcrt4:server`): the server registers ncalrpc endpoints that deny Everyone, grant Everyone GENERIC_READ, and
-  carry a Medium no-write-up label, and ncacn_np endpoints with GENERIC_READ | GENERIC_WRITE, GENERIC_READ only and no
+  carry a Medium no-write-up label, one granting Everyone all (OWNER RIGHTS read, so the same user gets no implicit
+  WRITE_DAC: another process may neither add an instance nor open it for WRITE_DAC, Wine only), and ncacn_np
+  endpoints with GENERIC_READ | GENERIC_WRITE, GENERIC_READ only and no
   descriptor; a client process is refused (5) by the first and connects to the others, a Low client process connects
   to the labelled one, and the ncacn_np pipes' DACLs read back as measured (Windows' mapping of the ACEs' generic
   rights at creation is `todo_wine`: Wine keeps them, access checks map them). Without the change the deny endpoint
