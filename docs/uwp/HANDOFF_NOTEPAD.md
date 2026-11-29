@@ -867,6 +867,18 @@ title, File/Edit/View, the formatting toolbar and the status bar ("Ln 1, Col 6",
 - Wine `claude/d2d-update-rect`: slot 9 and slots 6/7 (the slot 6 rectangle is private data of the texture that d2d1 adds to its
   scissor rectangle), tests in d2d1 (`test_context_private_update_rect`, `test_context_d3d11_update_rect`).
 
+**Missing status-bar field (2026-11-28/29, open):** about 1 run in 8 without extra logging shows "Ln 1, Col 6" but no
+"5 characters"; with timing logs or target dumps it did not show in 24 runs (timing-sensitive). In a caught run (mf1) the text
+is in the atlas (slot 7 #74, 0.2 s before "Ln 1, Col 6" #75), so XAML drew it and it was lost on the way to the screen.
+Ruled out: plain DirectComposition surface updates (`dcomp-update-probe.cpp`: two regions updated one after the other keep
+both, Windows 50/50 and Wine 100/100 rounds) and lost or reordered publishes as read by CopyResource on the opening device
+(`d3d11-share-race-probe.cpp`: 0 of 60300 checks wrong; Wine only, Windows does not deliver these updates at all). In normal
+runs slot 7 publishes precede the status-bar pass that loads them. Candidate left: the publish window. The sequence number
+rises only after the readback and the 1.6 MB copy, so a compositor pass drawn in that window uses the old atlas, and the next
+pass redraws only the next dirty field. That needs XAML to commit before slot 7 returns, which these logs cannot show. A real
+fix would share the texture memory between the two devices (as Windows does) instead of copying it; that is a graphics-stack
+change (wined3d), not a Notepad one.
+
 **Solved 2026-11-28 (shapes 1 and 2 below): a win32u deadlock.** `NtUserDrawIconEx` held the icon, and so the user lock, while
 drawing into a window DC; another thread on that DC holds the DC lock and takes the user lock (`update_dc`); an exiting
 thread with the loader lock then queues on the user lock. Fix: Wine `claude/drawiconex-unlock` 0bb6add2 (0 of 10 runs froze,
