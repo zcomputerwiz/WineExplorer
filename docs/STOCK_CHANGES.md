@@ -137,6 +137,9 @@ experimental entry below names its feature.
     (C_ASSERT); `dlls/dcomp/tests/dcomp.c` and windows.ui use the constant instead of a literal 29.
   * windows.ui makes its D3D11 and dcomp devices outside the compositor's lock (they take the loader lock).
   * dcomp tests 2624 (64-bit) / 2616 (32-bit) and windows.ui:compositor 48 (64/32), 0 failures.
+* Follow-up `claude/system-compositor-foreign-root` 11698ca9: a target refuses a sprite visual of another compositor with
+  E_ACCESSDENIED and keeps its root, as Windows 10 19045 does ({dba1813c} slot 4, measured 64/32-bit); the public put_Root
+  refuses it the same way (not measured). windows.ui:compositor 51 (64/32), 0 failures.
 * **Deviation:** where Windows 10 fail-fasts (slot 8 with a handle that is not a shared visual handle), Wine returns E_HANDLE
   (the result of dcomp's OpenSharedObject). Tested on Wine only.
 * Tests: `dlls/windows.ui/tests/compositor.c` (single-threaded apartment; Windows 10 refuses the activation with
