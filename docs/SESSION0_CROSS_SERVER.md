@@ -350,8 +350,11 @@ session 0 keep stock behaviour.
    refused.
 4. **X3: M3 waits and queries.** B76's lab then checks Click-to-Run in session 0 (it also needs X4).
 5. **X4: M3 memory reads and the process token towards session 0.**
-6. **X5: M4 sections** (design below, "X5 design": X1 was not built, so it proposes building M1's routing for sections
-   in X5).
+6. **X5: M4 sections** (design below, "X5 design").
+
+Status (2026-11-29): X0 shipped (batch 11.34), X3 and X4 shipped (batch 1157). **X1 and X2 were never built.** X5 is
+next and builds M1's namespace routing for sections only (the orchestrator's decision (a), below); X1 later adds
+events to that routing, X2 mutexes and semaphores.
 
 ## X5 design: M4 sections (draft 1, 2026-11-29, for sign-off; no code before it)
 
@@ -382,7 +385,7 @@ must go to session 0. Two ways, for the reviewer and the orchestrator to choose:
 - (b) X1 first, as the order of work says, then X5 on it. Costs X1's whole M2 (waits, hints, the coordinator) before
   any section works.
 
-The rest of this note assumes (a).
+**Decided: (a)** (the orchestrator, 2026-11-29). The rest of this note assumes it.
 
 ### Who owns a global section
 
@@ -460,10 +463,11 @@ or shrunk (seals). The holder server enforces the rest as it does for any handle
   - an open from a session that session 0 answers with `STATUS_OBJECT_NAME_NOT_FOUND` then looks in the session's own
     directory too, so a local fallback object of the line above is still found within its session.
 - **`SEC_RESERVE`** (reserve now, commit later per view): the committed ranges are the owner's state today
-  (`mapping->committed`, `add_mapping_committed_range`), and splitting them across servers is not worth it. Proposed:
-  a cross-server `SEC_RESERVE` section is backed and treated as committed whole (a holder's view sees it committed; a
-  `VirtualAlloc(MEM_COMMIT)` on it succeeds). Documented deviation; the alternative is `STATUS_NOT_SUPPORTED`. Open
-  question 2.
+  (`mapping->committed`, `add_mapping_committed_range`), and splitting them across servers is not worth it. A
+  cross-server `SEC_RESERVE` section is backed and treated as committed whole (a holder's view sees it committed; a
+  `VirtualAlloc(MEM_COMMIT)` on it succeeds), and the creation cap counts its full size, so a reservation cannot
+  evade it. **Deviation** (recorded in `STOCK_CHANGES.md` with X5): on Windows the pages are committed per view.
+  Agreed by the orchestrator; the reviewer signs.
 - `NtExtendSection`: refused (`STATUS_SECTION_NOT_EXTENDED`); the backing is sealed against growing, and Windows
   extends only file-backed sections.
 
@@ -471,14 +475,16 @@ or shrunk (seals). The holder server enforces the rest as it does for any handle
 
 Memory of a global section is charged to session 0's account, whoever created it, so creations from sessions get a
 cap of their own beside M0's: per account of the creator, at most **1 GiB** of live global sections created from its
-sessions, and **256** of them. Over it: `STATUS_INSUFFICIENT_RESOURCES`. Logged at half, as M0's caps. Sections
-created by session 0's own processes are not counted (they are the machine's). Open question 3 is the starting value.
+sessions (each counted at its full size, `SEC_RESERVE` included), and **256** of them. Over it:
+`STATUS_INSUFFICIENT_RESOURCES`. Logged at half, as M0's caps. Sections created by session 0's own processes are not
+counted (they are the machine's). Starting values agreed by the orchestrator.
 
 ### ntdll and the server protocol
 
 As X3's `OpenProcess`: `create_mapping` and `open_mapping` in a session's server, for a name in the remote directory,
 answer `STATUS_PENDING` with a call object; `NtCreateSection` and `NtOpenSection` wait on it and take the handle with
-`x_process_result`'s twin for sections (one new request; protocol bump, after F1's 1003). A 5 s deadline as X3's open
+`x_process_result`'s twin for sections (one new request; a server protocol bump, 1004 unless something else lands
+first: the orchestrator assigns it at batch time). A 5 s deadline as X3's open
 (`STATUS_IO_TIMEOUT`), the late answer released.
 
 ### Lifetime (M6)
@@ -505,7 +511,14 @@ answer `STATUS_PENDING` with a call object; `NtCreateSection` and `NtOpenSection
 - `Local\WexX5B` stays per session (two sessions, two sections).
 - Create-or-open of an existing name gives `ERROR_ALREADY_EXISTS` and the same memory; a type mismatch (an event's
   name, made in session 0) gives `ERROR_INVALID_HANDLE` as on Windows.
-- `PAGE_EXECUTE_READWRITE` creation from a session refused; a map with execute refused.
+- Execute: a creation from a session with each `PAGE_EXECUTE*` protection is refused (5); a holder's map with
+  execute is refused; a holder's `DuplicateHandle` asking for `SECTION_MAP_EXECUTE` is refused (5).
+- **The descriptor relaxation, negatively** (the riskiest line of the design): a lab hook makes session 0 (and, the
+  other way, a user's server) attach one descriptor to every other frame kind in turn: `HELLO`, an `OPEN` request, a
+  reply to a process `OPEN`, `QUERY`, `RELEASE`, `SUBSCRIBE`, `CANCEL`, `TRY` and their replies, `NOTICE`, `PING`,
+  `INFO`, `READ`, `TOKEN`, a section reply to a call that is not pending, a section reply with two descriptors, and
+  any frame towards session 0. For each: the frame is refused or ignored as malformed (the lab view's `bad` count
+  rises), and the receiver holds no new descriptor afterwards (its `/proc/<pid>/fd` count is unchanged).
 - The backing, checked by root from outside: the user's process maps a file whose mode is 0600, owned by session 0's
   account, exactly the section's size, with the three seals (a small native helper reads them through
   `/proc/<pid>/map_files`).
@@ -518,9 +531,9 @@ answer `STATUS_PENDING` with a call object; `NtCreateSection` and `NtOpenSection
 
 ### Open questions for the review
 
-1. (a) or (b) above: M1's routing built by X5 for sections, or X1 first.
-2. `SEC_RESERVE` across servers: committed whole (proposed) or `STATUS_NOT_SUPPORTED`.
-3. The creation cap: 1 GiB and 256 sections per account of the creator.
+1. (a) or (b) above: **(a), decided by the orchestrator.**
+2. `SEC_RESERVE` across servers: committed whole, counted at full size (agreed by the orchestrator).
+3. The creation cap: 1 GiB and 256 sections per account of the creator (agreed by the orchestrator).
 4. A file-backed `Global\` section created in a session stays local with a FIXME (proposed), or is refused.
 
 ## Deferred, with the reason
