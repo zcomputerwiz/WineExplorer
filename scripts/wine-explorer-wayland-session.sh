@@ -84,12 +84,15 @@ compositor_failed() {
     exit 1
 }
 # wexcomp-fx is the SceneFX build (backdrop blur and the material blend on a GPU); it runs only on SceneFX's GLES2
-# renderer. It starts when a DRM render node is accessible (and WEX_BLUR is not 0, WEX_WEXCOMP_BIN not set); wexcomp,
-# the plain build (pixman where there is no GPU), starts otherwise and when wexcomp-fx does not come up.
+# renderer. SceneFX is opt-in until B150 (black frames after a start) and B152 (stale blur padding) are fixed:
+# WEX_BLUR=1 starts wexcomp-fx when a DRM render node is accessible; WEX_BLUR=auto does the same (the setting the default
+# becomes in the batch that fixes them: change wex_blur_default); unset or 0 starts wexcomp. WEX_WEXCOMP_BIN skips the
+# choice. wexcomp, the plain build (pixman where there is no GPU), also starts when wexcomp-fx does not come up.
+wex_blur_default=0
 wex_render_node()
 {
     local node
-    for node in /dev/dri/renderD*; do
+    for node in ${WEX_RENDER_NODE_GLOB:-/dev/dri/renderD*}; do
         test -r "$node" && test -w "$node" && return 0
     done
     return 1
@@ -106,8 +109,9 @@ wex_start_compositor()
     done
     test -S "$XDG_RUNTIME_DIR/$shell_socket"
 }
-fx_bin=/usr/local/bin/wexcomp-fx
-if [ -z "${WEX_WEXCOMP_BIN:-}" ] && [ "${WEX_BLUR:-auto}" != 0 ] && [ -x "$fx_bin" ] && wex_render_node; then
+fx_bin="${WEX_WEXCOMP_FX_BIN:-/usr/local/bin/wexcomp-fx}"
+case "${WEX_BLUR:-$wex_blur_default}" in 1|auto) want_fx=1 ;; *) want_fx=0 ;; esac
+if [ -z "${WEX_WEXCOMP_BIN:-}" ] && [ "$want_fx" = 1 ] && [ -x "$fx_bin" ] && wex_render_node; then
     echo "Render node found: starting wexcomp-fx (SceneFX)"
     wex_start_compositor "$fx_bin" || {
         echo "wexcomp-fx did not start; starting wexcomp"

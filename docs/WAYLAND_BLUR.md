@@ -115,8 +115,8 @@ Backdrop blur adoption via SceneFX 0.3 is complete and verified. The default shi
 - From 2026-11-29 the ISO ships two compositors: `wexcomp` (plain, pixman where there is no GPU, tint only) and `wexcomp-fx`
   (built with `-Dscenefx=enabled`). A SceneFX build runs only on SceneFX's renderer (any other one hits the B148 assertion
   in `fx_get_renderer`), so `server.c` of a SceneFX build always creates it, and exits with an error if it cannot. The Wayland
-  session script starts `wexcomp-fx` when a DRM render node is accessible and `wexcomp` otherwise or when `wexcomp-fx` does not
-  come up; `WEX_BLUR=0` keeps `wexcomp`. A SceneFX build no longer reads `WEX_BLUR`.
+  session script starts `wexcomp-fx` only when `WEX_BLUR=1` (or `auto`) is set and a DRM render node is accessible (opt-in until B150 and B152 are fixed; the default then becomes `auto`), and `wexcomp` otherwise or when `wexcomp-fx` does not
+  come up. A SceneFX build itself no longer reads `WEX_BLUR`.
 - Running a SceneFX build by hand on a GPU: `labwc` (the `-Dscenefx=enabled` build). In headless CI / software GLES2
   environments (llvmpipe) it needs `WLR_BACKENDS=headless WLR_RENDERER_ALLOW_SOFTWARE=1`.
 
