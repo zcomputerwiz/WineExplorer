@@ -131,6 +131,12 @@ experimental entry below names its feature.
     CreateHostBackdropBrush, visual collections, CreateTargetForCurrentView.
 * `include/windows.ui.composition.idl`: ICompositor3, IVisual2, ICompositionBackdropBrush and CompositionBackdropBrush, from the
   public metadata.
+* Follow-up `claude/system-compositor-tidy` 3ff45060 (review nits):
+  * `include/wine/dcomp_shared.h` (new): `WINE_DCOMP_OPEN_SHARED_OBJECT_SLOT` (29), the function type and an accessor for dcomp's
+    private OpenSharedObject. `dlls/dcomp/device.c` includes it and checks the slot of its extended vtable at compile time
+    (C_ASSERT); `dlls/dcomp/tests/dcomp.c` and windows.ui use the constant instead of a literal 29.
+  * windows.ui makes its D3D11 and dcomp devices outside the compositor's lock (they take the loader lock).
+  * dcomp tests 2624 (64-bit) / 2616 (32-bit) and windows.ui:compositor 48 (64/32), 0 failures.
 * **Deviation:** where Windows 10 fail-fasts (slot 8 with a handle that is not a shared visual handle), Wine returns E_HANDLE
   (the result of dcomp's OpenSharedObject). Tested on Wine only.
 * Tests: `dlls/windows.ui/tests/compositor.c` (single-threaded apartment; Windows 10 refuses the activation with
