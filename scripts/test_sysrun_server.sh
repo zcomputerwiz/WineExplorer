@@ -169,6 +169,7 @@ c4_dwm           c4_build           n   c4
 c4_dwm_popup     c4_build           n   c4
 c4_dwm_menu      c4_build           n   c4
 c4_dwm_restart   c4_build           n   c4
+c4_wex_protocol  -                  n   c4
 c4_std           c4_build           n   c4
 c4_noleases      c4_build           n   c4
 c5_build         c4_build           nl  c5
@@ -198,8 +199,11 @@ s0_link          s0_base            n   s0
 s0_link2         s0_base            n   s0
 s0_programs      s0_base            n   s0
 s0_service       s0_base            n   s0
+s0_xproc         s0_base            n   s0
+s0_reconnect     s0_base            n   s0
 s0_scmloop       s0_base            n   s0
 s0_eventlog      s0_base,c5_build   n   s0
+s0_hardening     s0_base,c5_build   n   s0
 s0_accounts      s0_base,c5_build   n   s0
 s0_x0            s0_base            l   lab
 s0_accounts_svc  s0_base            n   s0
@@ -304,6 +308,7 @@ section()   # NAME: 0 when the section runs now (its body follows in a subshell)
     mkdir -p "$SEC_DIR"; rm -f "$SEC_DIR/fatal" "$SEC_DIR/skip" "$SEC_DIR/state.vars" "$SEC_DIR/state.funcs"
     snap_take || fatal "the snapshot before section $sec_n failed"
     compgen -v > "$SEC_DIR/vars.before"
+    declare -f > "$SEC_DIR/funcs.before"
     SEC_CUR="$sec_n"; SEC_T0=$SECONDS; SEC_PASS0=$PASS
 }
 section_enter() { set -e; SEC_IN=1; SEC_PID=$BASHPID; trap section_dump EXIT; }
@@ -312,7 +317,7 @@ section_enter() { set -e; SEC_IN=1; SEC_PID=$BASHPID; trap section_dump EXIT; }
 section_skip() { echo "$*" > "$SEC_DIR/skip"; exit 0; }
 section_dump()   # the section's EXIT trap: hands its functions and variables to the suite's shell
 {
-    local sec_rc=$? sec_cmd="$BASH_COMMAND" sec_names
+    local sec_rc=$? sec_cmd="$BASH_COMMAND" sec_names sec_changed
     set +e
     trap - EXIT
     [ "$BASHPID" = "$SEC_PID" ] || exit "$sec_rc"
@@ -320,6 +325,16 @@ section_dump()   # the section's EXIT trap: hands its functions and variables to
     case "$sec_rc:$sec_cmd" in 0:*|*:exit*) ;; *) echo "FAIL: section $SEC_CUR ended at a failing command: $sec_cmd" >&2 ;; esac
     if [ "$sec_rc" = 0 ] && [ "$(sec_forced)" = end ] && [ ! -s "$SEC_DIR/skip" ]; then
         echo "FAIL: forced after the body of section $SEC_CUR (WEX_SECTION_FORCE_FAIL, a test of the restore)" >&2; sec_rc=1
+    fi
+    # the functions are handed on to every later section, so a section may add its own helpers but must not change
+    # one that was defined before it (X3's two-argument val broke the gp sections' val that way): a new name instead
+    sec_changed="$(declare -f | awk 'FNR == 1 { f++ }
+        NF == 2 && $2 == "()" && substr($0, 1, 1) != " " { n = $1; if (f == 1) seen[n] = 1; next }
+        { b[f, n] = b[f, n] $0 "\n" }
+        END { for (n in seen) if ((2, n) in b && b[1, n] != b[2, n]) printf "%s ", n }' "$SEC_DIR/funcs.before" -)"
+    if [ -n "$sec_changed" ]; then
+        echo "FAIL: section $SEC_CUR redefines functions defined before it: ${sec_changed% } (give its own a new name)" >&2
+        sec_rc=1
     fi
     sec_names="$(compgen -v | grep -vxE "$SEC_NOVARS")"
     [ "$sec_rc" = 0 ] || sec_names="$(grep -vxFf "$SEC_DIR/vars.before" <<<"$sec_names"; printf '%s\n' $SEC_KEEP)"
@@ -397,9 +412,11 @@ snap_sig()   # DIR [DEPTH]: names, types, modes, owners, link targets and conten
 {
     [ -e "$1" ] || { echo absent; return 0; }
     # a whole tree: its folder's own owner and mode count too ("."); the files of one folder (DEPTH) are compared alone
-    (cd "$1" && { [ -n "${2:-}" ] || stat -c '. %a %U %G' .; } && find . -mindepth 1 ${2:+-maxdepth $2} \( -name e1s6-lab.py -o -name e1r8.py -o -name evidence.py \) -prune -o \
+    # wex-accounts' temporaries (.accounts-<hex>, written and renamed or removed within microseconds) are no part of a state:
+    # left in, a listing and its contents pass (two finds) or a copy could disagree about a file that was gone in between (B153)
+    (cd "$1" && { [ -n "${2:-}" ] || stat -c '. %a %U %G' .; } && find . -mindepth 1 ${2:+-maxdepth $2} \( -name e1s6-lab.py -o -name e1r8.py -o -name evidence.py -o -name '.accounts-*' \) -prune -o \
             ${2:+-type f} -printf '%p %y %m %U %G %l\n' | LC_ALL=C sort &&
-        find . -mindepth 1 ${2:+-maxdepth $2} \( -name e1s6-lab.py -o -name e1r8.py -o -name evidence.py \) -prune -o -type f -print0 |
+        find . -mindepth 1 ${2:+-maxdepth $2} \( -name e1s6-lab.py -o -name e1r8.py -o -name evidence.py -o -name '.accounts-*' \) -prune -o -type f -print0 |
             LC_ALL=C sort -z | xargs -0r md5sum)
 }
 snap_one()   # FILE: type, mode, owners and the link target or the contents
@@ -408,6 +425,23 @@ snap_one()   # FILE: type, mode, owners and the link target or the contents
     stat -c '%F|%a|%U|%G' "$1"
     if [ -L "$1" ]; then readlink "$1"; else md5sum < "$1"; fi
 }
+snap_copy_tree()   # DIR COPY: like cp -a, but the entries of DIR are copied by name and wex-accounts' temporaries (.accounts-<hex>,
+{                  # written and removed within microseconds) are never named: cp -a of the whole folder lists them, then cannot stat
+                   # the ones that went in between, and the snapshot (and with it the suite) died (B153). A second and third try
+                   # for anything else that moves meanwhile; the last one shows its error.
+    local try
+    for try in 1 2 3; do
+        rm -rf "$2"
+        if mkdir "$2" && chmod --reference="$1" "$2" && chown --reference="$1" "$2" &&
+           { ! command -v getfacl >/dev/null || getfacl -p "$1" 2>/dev/null | setfacl --set-file=- "$2" 2>/dev/null || true; } &&
+           { find "$1" -mindepth 1 -maxdepth 1 ! -name '.accounts-*' -print0 2>/dev/null | xargs -0r cp -a -t "$2" 2>/dev/null
+             [ "${PIPESTATUS[1]}" = 0 ]; }; then
+            return 0
+        fi
+        sleep 0.2
+    done
+    rm -rf "$2"; mkdir "$2" && find "$1" -mindepth 1 -maxdepth 1 ! -name '.accounts-*' -print0 | xargs -0r cp -a -t "$2"
+}
 snap_take()
 {
     local i=0 d f sub
@@ -415,7 +449,7 @@ snap_take()
     while read -r d; do
         i=$((i + 1))
         if [ -e "$d" ]; then
-            cp -a "$d" "$SNAP/tree$i" || return 1
+            snap_copy_tree "$d" "$SNAP/tree$i" || return 1
             rm -f "$SNAP/tree$i/e1s6-lab.py" "$SNAP/tree$i/e1r8.py" "$SNAP/tree$i/evidence.py"
         else : > "$SNAP/tree$i.absent"; fi
     done < <(snap_trees)
@@ -1103,6 +1137,7 @@ add_service WexSvcLs 'NT AUTHORITY\\LocalService' ls 2
 add_service WexSvcNs 'NT AUTHORITY\\NetworkService' ns 2
 add_service WexSvcBad 'wexstd' bad 3
 add_service WexSvcTbl 'LocalSystem' tbl 3   # demand start: the Services snap-in survey (svc_table)
+add_service WexSvcFa 'LocalSystem' fa 3     # demand start: the Recovery page's rule (B119 item 1)
 
 fact() { grep -m1 "^$2=" "$1" | cut -d= -f2-; }
 expect_fact()   # name file key want
@@ -1135,24 +1170,26 @@ expect_rpass()   # name user arch mode args...
     ok "$name"
 }
 # a stand-in for a system role program: the probe in place of the machine root's winedevice.exe, started with the
-# system group (that is what the launcher does for the fixed programs); the image is what the server checks
-STANDIN_ON=0
+# system group (that is what the launcher does for the fixed programs); the image is what the server checks.
+# standin_on [PROBE] takes $ROOT/probes/PROBE64.exe and PROBE32.exe (default rolesprobe). standin_off goes by the saved
+# originals on disk, not a variable, so the suite's cleanup restores them after a section (a subshell) that ended early.
 standin_on()
 {
-    local d arch
+    local d arch probe="${1:-rolesprobe}"
     for d in system32 syswow64; do
         [ "$d" = system32 ] && arch=64 || arch=32
-        mv "$M/drive_c/windows/$d/winedevice.exe" "$M/drive_c/windows/$d/winedevice.exe.c3orig"
-        install -m 775 -o root -g "$GRP" "$ROOT/probes/rolesprobe$arch.exe" "$M/drive_c/windows/$d/winedevice.exe"
+        [ -e "$M/drive_c/windows/$d/winedevice.exe.c3orig" ] ||
+            mv "$M/drive_c/windows/$d/winedevice.exe" "$M/drive_c/windows/$d/winedevice.exe.c3orig"
+        install -m 775 -o root -g "$GRP" "$ROOT/probes/$probe$arch.exe" "$M/drive_c/windows/$d/winedevice.exe"
     done
-    STANDIN_ON=1
 }
 standin_off()
 {
     local d
-    [ "$STANDIN_ON" = 1 ] || return 0
-    for d in system32 syswow64; do mv -f "$M/drive_c/windows/$d/winedevice.exe.c3orig" "$M/drive_c/windows/$d/winedevice.exe"; done
-    STANDIN_ON=0
+    for d in system32 syswow64; do
+        [ ! -e "$M/drive_c/windows/$d/winedevice.exe.c3orig" ] ||
+            mv -f "$M/drive_c/windows/$d/winedevice.exe.c3orig" "$M/drive_c/windows/$d/winedevice.exe"
+    done
 }
 sys_probe()   # user arch mode args...: the probe as a system role program
 {
@@ -1280,6 +1317,11 @@ for u in $C3_USERS; do
         expect_spass c3_set_service_object_security_by_the_system_role "$u" 64 svc-sd-set WexSvcLs
         expect_rpass c3_service_descriptor_that_was_set_applies "$u" 64 svc-start WexSvcLs allowed
         expect_rpass c3_other_services_keep_the_default_descriptor "$u" 64 svc-start WexSvcNs denied
+        # -- the Recovery page's rule without the UI (B119 item 1): a user with CHANGE_CONFIG and no START saves "Take No
+        #    Action" and is refused "Restart the Service" (5, nothing changed); with START the restart saves
+        expect_spass c3_failure_actions_descriptor_grants_change_config_not_start "$u" 64 svc-fa-grant WexSvcFa
+        expect_rpass c3_take_no_action_saves_and_restart_is_denied_without_start "$u" 64 svc-fa-run WexSvcFa
+        expect_spass c3_restart_failure_action_saves_with_start "$u" 64 svc-fa-run WexSvcFa full
 
         # -- a copy of a system program in a user directory gets no role; with the system group it is killed
         run_as "$u" install -d "/home/$u/usr"
@@ -1339,9 +1381,11 @@ for u in $C3_USERS; do
         # the descriptor was saved with the machine hive and is read again by the next services.exe
         prefix_server_env "$u" -k || true; prefix_server_env "$u" -w; wait "$HOLD" 2>/dev/null || true
         hive_flush
-        # wine.inf gives the broker service a descriptor of its own (WexElevate), so the count is not 1 any more
+        # wine.inf gives the broker service a descriptor of its own (WexElevate) and the failure actions check gives
+        # WexSvcFa one: the services that have a saved descriptor are matched by key name, so another descriptor does
+        # not change this check
         [ "$(awk '/^\[/ { in_ls = ($0 ~ /Services.*WexSvcLs\]/) } in_ls && /^"Security"=hex/ { n++ } END { print n + 0 }' "$M/system.reg")" = 1 ] &&
-            [ "$(grep -c '^"Security"=hex' "$M/system.reg")" = 2 ] || fail "the service descriptor was not saved in the machine hive"
+            [ "$(awk '/^\[/ { in_s = (tolower($0) ~ /services.*(wexelevate|wexsvcls|wexsvcfa)\]/) } in_s && /^"Security"=hex/ { n++ } END { print n + 0 }' "$M/system.reg")" = 3 ] || fail "the service descriptor was not saved in the machine hive"
         ok c3_service_descriptor_saved_in_the_machine_hive
         rm -f "$SVCDIR"/*.txt
         probe "$u" 64 hold >/dev/null 2>&1 & HOLD=$!
@@ -2946,7 +2990,7 @@ if [ "${WEX_E1S6_LAB:-0}" = 1 ]; then
         # r9_typed_by_keyboard: the real window, driven by the host keyboard (xdotool on Xvfb), no lab hook: a wrong
         # password, then the right password in the fresh dialog (which shows the error). Screenshots go to
         # $WEX_R8_SHOTS when set.
-        r9_shot() { [ -n "${WEX_R8_SHOTS:-}" ] || return 0; DISPLAY=":$DNUM" xwd -root -silent 2>/dev/null | convert xwd:- "$WEX_R8_SHOTS/$1.png" 2>/dev/null || true; }
+        r9_shot() { [ -n "${WEX_R8_SHOTS:-}" ] || return 0; DISPLAY=":$DNUM" import -window root "$WEX_R8_SHOTS/$1.png" 2>/dev/null || true; }
         r9_wait_log() {   # pattern count: waits up to 60 s for that many matching lines of the brokers' trace
             local i
             for i in $(seq 1 600); do
@@ -3851,6 +3895,25 @@ if section c4_dwm_menu; then set +e; ( section_enter; dwm_menu_body normal c4_dw
 # B120: the same after the shell's explorer was killed and started again
 if section c4_dwm_restart; then set +e; ( section_enter; dwm_menu_body restart c4_dwm_restart; true; ); section_leave $?; fi
 amb_down "$ADM"
+# the three copies of wex-window-v1.xml (compositor, shell, Wine) agree: the shell's and Wine's are the compositor's protocol
+# cut at their version, same opcode order and arguments (scripts/check-wex-protocol.py; no program is started)
+if section c4_wex_protocol; then set +e; ( section_enter
+command -v python3 >/dev/null 2>&1 || section_skip "no python3"
+WXC="$SRC/wexcomp/protocols/wex-window-v1.xml"; WXS="$SRC/src/dlls/wexhost/wex-window-v1.xml"; WXW="$SRC/wine/dlls/winewayland.drv/wex-window-v1.xml"
+for f in "$WXC" "$WXS" "$WXW"; do [ -f "$f" ] || section_skip "no $f (the wexcomp or wine tree is not in this checkout)"; done
+python3 -I "$SRC/scripts/check-wex-protocol.py" "$WXC" "$WXS" "$WXW" || fail "wex-window-v1.xml: a copy differs from the compositor's protocol (see above)"
+ok c4_wex_protocol_xml_copies_match
+# the compositors' own default tints (for a client that sets effects without the tint flag) equal the shell's table;
+# exit 3 is a tree from before the shared table (wex_material_default_tint), where there is nothing to compare
+mrc=0
+python3 -I "$SRC/scripts/check-material-defaults.py" "$SRC/src/include/wexhost.h" "$SRC/wexcomp/src/protocols/wex-window.c" \
+    "$SRC/src/dlls/wexhost/compose.c" || mrc=$?
+case "$mrc" in
+    0) ok c4_wex_material_fallbacks_equal_table ;;
+    3) echo "material fallbacks: not applicable in this tree (no shared tint table yet)" ;;
+    *) fail "a compositor's fallback default tint differs from the shell's table (see above)" ;;
+esac
+true; ); section_leave $?; fi
 
 if section c4_std; then set +e; ( section_enter
 # -- 6. a standard user
@@ -4059,6 +4122,10 @@ consent_appx_case c5_appx_changed_package_is_invalid_signature bad-block "Invali
 true; ); section_leave $?; fi
 
 if section c5_concurrent; then set +e; ( section_enter
+# One approved request first (B146). Run alone, this section's pair of requests got no consent window in 90 s, with error 6 for A
+# and ERROR_TIMEOUT for B; after c5_click or c5_appx, each of which serves a request before it, the same pair passes. The warm-up
+# makes the section independent of them. The cold case itself (the first two requests, at once, get no window) is B149.
+consent_case c5_concurrent_first_request_is_served 0 approve
 # two requests: approving one does not approve the other
 el_clean
 run_as "$ADM" cp "$ROOT/probes/wexelevate_probe64.exe" "/home/$ADM/wexel/a.exe"
@@ -4445,7 +4512,9 @@ fi
 # -- a per-machine MSI by a limited administrator is relaunched once through the broker (one consent) and its deferred
 # custom action runs with the full token; a per-user MSI does not elevate
 if section c7_msi; then set +e; ( section_enter
-if command -v wixl >/dev/null && command -v msibuild >/dev/null; then
+# a missing test tool is a SKIP with its reason, never a PASS (wexbuild had no wixl, and c7_msi "passed" in 1 s)
+command -v wixl >/dev/null || section_skip "no wixl (Debian package wixl)"
+command -v msibuild >/dev/null || section_skip "no msibuild (Debian package msitools)"
 echo "--- msi"
 MS="$ROOT/msi"; install -d -m 755 "$MS"
 echo hello > "$MS/hello.txt"; cp "$ROOT/probes/wexelevate_probe32.exe" "$MS/act.exe"
@@ -4511,9 +4580,6 @@ msi_case c7_msi_per_user_install_does_not_elevate peruser none 1627
 [ -z "$(ls "$EL"/consent.*.shown 2>/dev/null)" ] || fail "the per-user MSI asked for consent"
 ok c7_msi_per_user_install_does_not_elevate_and_asks_nothing
 el_down "$ADM"
-else
-echo "NOTE: wixl or msibuild missing, the MSI checks were not run"
-fi
 true; ); section_leave $?; fi
 
 # -- the S2, S3 and S4 assertions that waited for the broker, as far as this fixture can run them: an administrator's own
@@ -4878,7 +4944,7 @@ if section s0_x0; then set +e; ( section_enter
 # driven through the lab's control sockets (server/wex_x0lab.c, lab build only; scripts/x0lab.py). One check per test
 # of the reviewer's condition 5, and conditions 1 to 4 where they show from outside.
 x0() { X0LAB_TIMEOUT=150 python3 -I "$SRC/scripts/x0lab.py" "$@"; }
-fld() { grep -o "\b$1=[^ ]*" | head -1 | cut -d= -f2 || true; }   # empty when absent (pipefail: never a failure)
+x0fld() { grep -o "\b$1=[^ ]*" | head -1 | cut -d= -f2 || true; }   # empty when absent (pipefail: never a failure)
 s0pid() { pgrep -u "$S0U" -x wineserver | head -1; }
 x0srv()   # the user's launcher-started lab server, once its control socket is up
 {
@@ -4898,7 +4964,7 @@ x0sess()   # USER [SERVER]: the session of the user's linked server, once both s
 {
     local i s
     for i in $(seq 1 300); do
-        s="$(x0 "$S0" peers | grep "^peer .* uid=$(id -u "$1") " | grep 'link=up' | fld session || true)"
+        s="$(x0 "$S0" peers | grep "^peer .* uid=$(id -u "$1") " | grep 'link=up' | x0fld session || true)"
         if [ -n "$s" ] && { [ -z "${2:-}" ] || x0 "$2" peers | grep '^peer ' | grep -q 'link=up'; }; then
             echo "$s"; return 0
         fi
@@ -4906,14 +4972,14 @@ x0sess()   # USER [SERVER]: the session of the user's linked server, once both s
     done
     return 1
 }
-x0notices() { x0 "$SP" notices "$1" | fld notices; }
+x0notices() { x0 "$SP" notices "$1" | x0fld notices; }
 x0waitn()   # ID COUNT: the holder has COUNT notices of ID (within 3 s)
 {
     local i
     for i in $(seq 1 30); do [ "$(x0notices "$1")" = "$2" ] && return 0; sleep 0.1; done
     echo "notices of $1: $(x0 "$SP" notices "$1"), wanted $2" >&2; return 1
 }
-s0refs() { x0 "$S0" peers | grep "^account uid=$1 " | fld refs || true; }
+s0refs() { x0 "$S0" peers | grep "^account uid=$1 " | x0fld refs || true; }
 S0="$(s0pid)"
 [ -S "/proc/$S0/cwd/wex-x0-lab" ] || section_skip "X0: session 0 has no lab control socket (not the X0 lab build)"
 ( while :; do probe "$STD" 64 hold >>"$ROOT/x0-$STD.log" 2>&1; done ) & X0LOOP_STD=$!
@@ -4927,7 +4993,7 @@ SP="$(x0srv "$STD")" || { cat "$ROOT/x0srv.diag"; fail "X0: no lab server of $ST
 AP="$(x0srv "$ADM")" || fail "X0: no lab server of $ADM"
 SESS="$(x0sess "$STD" "$SP")" || { x0 "$S0" peers >&2; tail -20 "$ROOT/session0.log" >&2; fail "X0: session 0 has no X peer for $STD"; }
 x0sess "$ADM" >/dev/null || fail "X0: session 0 has no X peer for $ADM"
-[ "$(x0 "$S0" epoch | fld pid)" = "$S0" ] && [ "$(x0 "$SP" peers | grep '^peer ' | fld pid)" = "$S0" ] ||
+[ "$(x0 "$S0" epoch | x0fld pid)" = "$S0" ] && [ "$(x0 "$SP" peers | grep '^peer ' | x0fld pid)" = "$S0" ] ||
     fail "X0: the epochs: session 0 says [$(x0 "$S0" epoch)], $STD's server sees [$(x0 "$SP" peers)]"
 ok x0_epochs_exchanged_both_ways_on_the_session_link
 # condition 3: session 0's server never opens /dev/ntsync
@@ -4935,95 +5001,105 @@ ok x0_epochs_exchanged_both_ways_on_the_session_link
 [ -e /dev/ntsync ] || echo "x0: this kernel has no /dev/ntsync (the check shows only that session 0 did not open it)"
 ok x0_session0_without_ntsync
 # forged references: refused with the one status that says nothing about other peers' ids
-[ "$(x0 "$SP" query 123456789abcdef raw | fld st)" = c0000008:1 ] || fail "X0: a forged reference was not refused"
-[ "$(x0 "$SP" try 1 raw | fld st)" = c0000008:1 ] || fail "X0: a forged try was not refused"
+[ "$(x0 "$SP" query 123456789abcdef raw | x0fld st)" = c0000008:1 ] || fail "X0: a forged reference was not refused"
+[ "$(x0 "$SP" try 1 raw | x0fld st)" = c0000008:1 ] || fail "X0: a forged try was not refused"
 ok x0_forged_references_refused
-OUT="$(x0 "$SP" open x0a)"; ID="$(fld id <<<"$OUT")"
-[ "$(fld st <<<"$OUT")" = 0:1 ] && [ -n "$ID" ] || fail "X0: open: $OUT"
-[ "$(x0 "$SP" query "$ID" | fld st)" = 0:1 ] || fail "X0: the holder cannot use its reference"
+OUT="$(x0 "$SP" open x0a)"; ID="$(x0fld id <<<"$OUT")"
+[ "$(x0fld st <<<"$OUT")" = 0:1 ] && [ -n "$ID" ] || fail "X0: open: $OUT"
+[ "$(x0 "$SP" query "$ID" | x0fld st)" = 0:1 ] || fail "X0: the holder cannot use its reference"
 # a reference cannot be used over another link (the administrator's server sends the standard user's id)
-[ "$(x0 "$AP" query "$ID" raw | fld st)" = c0000008:1 ] || fail "X0: another server's link used the reference"
-[ "$(x0 "$AP" release "$ID" raw | fld st)" = 0:1 ] && [ "$(x0 "$SP" query "$ID" | fld st)" = 0:1 ] ||
+[ "$(x0 "$AP" query "$ID" raw | x0fld st)" = c0000008:1 ] || fail "X0: another server's link used the reference"
+[ "$(x0 "$AP" release "$ID" raw | x0fld st)" = 0:1 ] && [ "$(x0 "$SP" query "$ID" | x0fld st)" = 0:1 ] ||
     fail "X0: another link's release dropped the reference"
 ok x0_reference_unusable_over_another_link
 # condition 1: link_bound_token refuses a description of another session; the caller's server refuses identification
 # and anonymous impersonation before it describes
-[ "$(x0 "$SP" open x0b session=$((SESS + 1000)) | fld st)" = c0000022:1 ] || fail "X0: a description of another session was accepted"
-[ "$(x0 "$SP" open x0b level=ident | fld st)" = c00000a5:1 ] || fail "X0: an identification-level impersonation was described"
-[ "$(x0 "$SP" open x0b level=anon | fld st)" = c00000a5:1 ] || fail "X0: an anonymous impersonation was described"
+[ "$(x0 "$SP" open x0b session=$((SESS + 1000)) | x0fld st)" = c0000022:1 ] || fail "X0: a description of another session was accepted"
+[ "$(x0 "$SP" open x0b level=ident | x0fld st)" = c00000a5:1 ] || fail "X0: an identification-level impersonation was described"
+[ "$(x0 "$SP" open x0b level=anon | x0fld st)" = c00000a5:1 ] || fail "X0: an anonymous impersonation was described"
 OUT="$(x0 "$SP" open x0b level=imp)"
-[ "$(fld st <<<"$OUT")" = 0:1 ] || fail "X0: an impersonation-level token was refused: $OUT"
-x0 "$SP" release "$(fld id <<<"$OUT")" >/dev/null
+[ "$(x0fld st <<<"$OUT")" = 0:1 ] || fail "X0: an impersonation-level token was refused: $OUT"
+x0 "$SP" release "$(x0fld id <<<"$OUT")" >/dev/null
 grep -aq "x0: OPEN refused for uid $STD_UID, session $SESS" "$ROOT/session0.log" || fail "X0: the refused description is not logged"
 ok x0_other_session_and_identification_level_refused
+# the link-bound token hardening (B132), test (e): a description that claims SYSTEM as an enabled group (a user's
+# server gone wrong; no honest server sends it) comes to session 0 without it: removed, not even deny-only, so that a
+# deny-only SYSTEM means only a session's system role as session 0 mapped it (R9's B0 relies on that)
+OUT="$(x0 "$SP" open hsy claim=sy)"; IDH="$(x0fld id <<<"$OUT")"
+[ "$(x0fld st <<<"$OUT")" = 0:1 ] || fail "hardening: the lab open claiming a SYSTEM group: $OUT"
+OUT="$(x0 "$S0" reftoken)"
+[ "$(x0fld sy <<<"$OUT")" = 0 ] && [ "$(x0fld denied <<<"$OUT")" = 0 ] ||
+    fail "hardening: a claimed SYSTEM group is still in session 0's token: $OUT"
+x0 "$SP" release "$IDH" >/dev/null
+ok x0_hardening_a_claimed_system_group_is_removed
 # condition 4 in X0's terms: a user's server as owner serves callers in session 0 only
 OUT="$(x0 "$S0" open x0c peer="$SESS")"
-[ "$(fld st <<<"$OUT")" = 0:1 ] || fail "X0: session 0 cannot open on the user's server: $OUT"
-[ "$(x0 "$SP" peers | grep '^peer ' | fld refs)" = 1 ] || fail "X0: the user's server does not hold session 0's reference"
-[ "$(x0 "$S0" open x0d peer="$SESS" session=7 | fld st)" = c0000022:1 ] || fail "X0: a user's server accepted a caller of session 7"
-x0 "$S0" release "$(fld id <<<"$OUT")" >/dev/null
-[ "$(x0 "$SP" peers | grep '^peer ' | fld refs)" = 0 ] || fail "X0: session 0's release did not reach the user's server"
+[ "$(x0fld st <<<"$OUT")" = 0:1 ] || fail "X0: session 0 cannot open on the user's server: $OUT"
+[ "$(x0 "$SP" peers | grep '^peer ' | x0fld refs)" = 1 ] || fail "X0: the user's server does not hold session 0's reference"
+[ "$(x0 "$S0" open x0d peer="$SESS" session=7 | x0fld st)" = c0000022:1 ] || fail "X0: a user's server accepted a caller of session 7"
+x0 "$S0" release "$(x0fld id <<<"$OUT")" >/dev/null
+[ "$(x0 "$SP" peers | grep '^peer ' | x0fld refs)" = 0 ] || fail "X0: session 0's release did not reach the user's server"
 ok x0_user_server_serves_session0_callers_only
 # a release sent twice drops one reference, never another
-OUT="$(x0 "$SP" open x0e)"; ID2="$(fld id <<<"$OUT")"
+OUT="$(x0 "$SP" open x0e)"; ID2="$(x0fld id <<<"$OUT")"
 BEFORE="$(s0refs "$STD_UID")"
-[ "$(x0 "$SP" release "$ID2" | fld st)" = 0:1 ] && [ "$(x0 "$SP" release "$ID2" raw | fld st)" = 0:1 ] ||
+[ "$(x0 "$SP" release "$ID2" | x0fld st)" = 0:1 ] && [ "$(x0 "$SP" release "$ID2" raw | x0fld st)" = 0:1 ] ||
     fail "X0: a second release is not idempotent"
 [ "$(s0refs "$STD_UID")" = $((BEFORE - 1)) ] || fail "X0: two releases dropped $((BEFORE - $(s0refs "$STD_UID"))) references"
-[ "$(x0 "$SP" query "$ID" | fld st)" = 0:1 ] || fail "X0: a second release dropped another reference"
-[ "$(x0 "$SP" query "$ID2" raw | fld st)" = c0000008:1 ] || fail "X0: a released reference still works"
+[ "$(x0 "$SP" query "$ID" | x0fld st)" = 0:1 ] || fail "X0: a second release dropped another reference"
+[ "$(x0 "$SP" query "$ID2" raw | x0fld st)" = c0000008:1 ] || fail "X0: a released reference still works"
 ok x0_release_twice_is_idempotent
 # condition 2: level-triggered subscriptions with one notice outstanding; every try re-arms, a failed one too
 x0 "$S0" set lvl 0 >/dev/null
-OUT="$(x0 "$SP" open lvl)"; IDL="$(fld id <<<"$OUT")"
-[ "$(x0 "$SP" sub "$IDL" | fld st)" = 0:1 ] || fail "X0: subscribe"
+OUT="$(x0 "$SP" open lvl)"; IDL="$(x0fld id <<<"$OUT")"
+[ "$(x0 "$SP" sub "$IDL" | x0fld st)" = 0:1 ] || fail "X0: subscribe"
 sleep 0.3; x0waitn "$IDL" 0 || fail "X0: a notice for an object that is not ready"
 x0 "$S0" set lvl 2 >/dev/null; x0waitn "$IDL" 1 || fail "X0: no notice when the object became ready"
 x0 "$S0" set lvl 3 >/dev/null; sleep 0.5; x0waitn "$IDL" 1 || fail "X0: more than one notice outstanding"
-[ "$(x0 "$SP" try "$IDL" | fld st)" = 0:1 ] && x0waitn "$IDL" 2 || fail "X0: a successful try did not re-arm (still ready)"
-[ "$(x0 "$SP" try "$IDL" | fld st)" = 0:1 ] && x0waitn "$IDL" 3 || fail "X0: the second try"
-[ "$(x0 "$SP" try "$IDL" | fld st)" = 0:1 ] && sleep 0.3 && x0waitn "$IDL" 3 || fail "X0: a notice for an empty object"
-[ "$(x0 "$SP" try "$IDL" | fld st)" = 102:1 ] || fail "X0: a try of an empty object did not fail with STATUS_TIMEOUT"
-[ "$(x0 "$S0" get lvl | fld count)" = 0 ] || fail "X0: the counter after the tries: $(x0 "$S0" get lvl)"
+[ "$(x0 "$SP" try "$IDL" | x0fld st)" = 0:1 ] && x0waitn "$IDL" 2 || fail "X0: a successful try did not re-arm (still ready)"
+[ "$(x0 "$SP" try "$IDL" | x0fld st)" = 0:1 ] && x0waitn "$IDL" 3 || fail "X0: the second try"
+[ "$(x0 "$SP" try "$IDL" | x0fld st)" = 0:1 ] && sleep 0.3 && x0waitn "$IDL" 3 || fail "X0: a notice for an empty object"
+[ "$(x0 "$SP" try "$IDL" | x0fld st)" = 102:1 ] || fail "X0: a try of an empty object did not fail with STATUS_TIMEOUT"
+[ "$(x0 "$S0" get lvl | x0fld count)" = 0 ] || fail "X0: the counter after the tries: $(x0 "$S0" get lvl)"
 x0 "$S0" set lvl 1 >/dev/null; x0waitn "$IDL" 4 || fail "X0: a failed try did not re-arm the subscription"
-[ "$(x0 "$SP" cancel "$IDL" | fld st)" = 0:1 ] && [ "$(x0 "$SP" cancel "$IDL" | fld st)" = 0:1 ] || fail "X0: cancel twice"
+[ "$(x0 "$SP" cancel "$IDL" | x0fld st)" = 0:1 ] && [ "$(x0 "$SP" cancel "$IDL" | x0fld st)" = 0:1 ] || fail "X0: cancel twice"
 x0 "$S0" set lvl 4 >/dev/null; sleep 0.5; x0waitn "$IDL" 4 || fail "X0: a notice after the cancel"
 # rights are the owner's: a reference without SYNCHRONIZE cannot subscribe or try
-OUT="$(x0 "$SP" open lvl access=1)"; IDN="$(fld id <<<"$OUT")"
-[ "$(x0 "$SP" sub "$IDN" | fld st)" = c0000022:1 ] && [ "$(x0 "$SP" try "$IDN" | fld st)" = c0000022:1 ] ||
+OUT="$(x0 "$SP" open lvl access=1)"; IDN="$(x0fld id <<<"$OUT")"
+[ "$(x0 "$SP" sub "$IDN" | x0fld st)" = c0000022:1 ] && [ "$(x0 "$SP" try "$IDN" | x0fld st)" = c0000022:1 ] ||
     fail "X0: a reference without SYNCHRONIZE subscribed or tried"
 x0 "$SP" release "$IDN" >/dev/null
 ok x0_level_triggered_subscriptions_and_rearming_tries
 # frames: one of exactly 64 KiB with its header passes both ways; one byte more is refused
-[ "$(x0 "$SP" ping size=65536 | fld st)" = 0:1 ] || fail "X0: a frame at the 64 KiB limit"
-[ "$(x0 "$S0" ping size=65536 peer="$SESS" | fld st)" = 0:1 ] || fail "X0: a frame at the 64 KiB limit from session 0"
-[ "$(x0 "$SP" ping size=65537 raw | fld st)" = c000000d:1 ] || fail "X0: a frame over the limit was not refused"
+[ "$(x0 "$SP" ping size=65536 | x0fld st)" = 0:1 ] || fail "X0: a frame at the 64 KiB limit"
+[ "$(x0 "$S0" ping size=65536 peer="$SESS" | x0fld st)" = 0:1 ] || fail "X0: a frame at the 64 KiB limit from session 0"
+[ "$(x0 "$SP" ping size=65537 raw | x0fld st)" = c000000d:1 ] || fail "X0: a frame over the limit was not refused"
 grep -aq 'x0: a cut or malformed frame' "$ROOT/session0.log" || fail "X0: the cut frame is not logged"
 ok x0_frame_at_the_64k_limit
 # cap: requests in flight per link (the holder's own cap, then the owner's for a raw sender)
 x0 "$S0" defer on >/dev/null
-OUT="$(x0 "$SP" ping n=257 nowait)"; B1="$(fld batch <<<"$OUT")"
-[ "$(fld st <<<"$OUT")" = c000009a:1 ] || fail "X0: the holder sent more than 256 requests at once: $OUT"
-for i in $(seq 1 30); do [ "$(x0 "$S0" peers | grep "^peer .* session=$SESS " | fld inflight)" = 256 ] && break; sleep 0.1; done
-OUT="$(x0 "$SP" ping n=5 raw nowait)"; B2="$(fld batch <<<"$OUT")"
-for i in $(seq 1 30); do [ "$(x0 "$SP" batch "$B2" | fld done)" = 5 ] && break; sleep 0.1; done
-[ "$(x0 "$SP" batch "$B2" | fld st)" = c000009a:5 ] || fail "X0: the owner served a 257th request in flight: $(x0 "$SP" batch "$B2")"
+OUT="$(x0 "$SP" ping n=257 nowait)"; B1="$(x0fld batch <<<"$OUT")"
+[ "$(x0fld st <<<"$OUT")" = c000009a:1 ] || fail "X0: the holder sent more than 256 requests at once: $OUT"
+for i in $(seq 1 30); do [ "$(x0 "$S0" peers | grep "^peer .* session=$SESS " | x0fld inflight)" = 256 ] && break; sleep 0.1; done
+OUT="$(x0 "$SP" ping n=5 raw nowait)"; B2="$(x0fld batch <<<"$OUT")"
+for i in $(seq 1 30); do [ "$(x0 "$SP" batch "$B2" | x0fld done)" = 5 ] && break; sleep 0.1; done
+[ "$(x0 "$SP" batch "$B2" | x0fld st)" = c000009a:5 ] || fail "X0: the owner served a 257th request in flight: $(x0 "$SP" batch "$B2")"
 x0 "$S0" defer off >/dev/null
-for i in $(seq 1 50); do [ "$(x0 "$SP" batch "$B1" | fld done)" = 257 ] && break; sleep 0.1; done
-[ "$(x0 "$SP" batch "$B1" | fld ok)" = 256 ] || fail "X0: the held requests: $(x0 "$SP" batch "$B1")"
+for i in $(seq 1 50); do [ "$(x0 "$SP" batch "$B1" | x0fld done)" = 257 ] && break; sleep 0.1; done
+[ "$(x0 "$SP" batch "$B1" | x0fld ok)" = 256 ] || fail "X0: the held requests: $(x0 "$SP" batch "$B1")"
 grep -aq "x0: uid $STD_UID at half of the requests in flight cap" "$ROOT/session0.log" || fail "X0: half of the in-flight cap is not logged"
 ok x0_cap_requests_in_flight_per_link
 # cap: references per account
 x0 "$SP" release all >/dev/null
 OUT="$(x0 "$SP" open capx n=16385)"
-[ "$(fld ok <<<"$OUT")" = 16384 ] && grep -q 'c000009a:1' <<<"$OUT" || fail "X0: the references cap: $OUT"
+[ "$(x0fld ok <<<"$OUT")" = 16384 ] && grep -q 'c000009a:1' <<<"$OUT" || fail "X0: the references cap: $OUT"
 grep -aq "x0: uid $STD_UID at half of the references cap" "$ROOT/session0.log" || fail "X0: half of the references cap is not logged"
-[ "$(x0 "$SP" release all | fld ok)" = 16384 ] && [ "$(s0refs "$STD_UID")" = 0 ] || fail "X0: releasing the references"
+[ "$(x0 "$SP" release all | x0fld ok)" = 16384 ] && [ "$(s0refs "$STD_UID")" = 0 ] || fail "X0: releasing the references"
 ok x0_cap_references_per_account
 # cap: subscriptions per account
 x0 "$SP" open subx n=4097 >/dev/null
 OUT="$(x0 "$SP" sub all)"
-[ "$(fld ok <<<"$OUT")" = 4096 ] && grep -q 'c000009a:1' <<<"$OUT" || fail "X0: the subscriptions cap: $OUT"
+[ "$(x0fld ok <<<"$OUT")" = 4096 ] && grep -q 'c000009a:1' <<<"$OUT" || fail "X0: the subscriptions cap: $OUT"
 grep -aq "x0: uid $STD_UID at half of the subscriptions cap" "$ROOT/session0.log" || fail "X0: half of the subscriptions cap is not logged"
 x0 "$SP" release all >/dev/null
 ok x0_cap_subscriptions_per_account
@@ -5034,52 +5110,52 @@ ok x0_cap_subscriptions_per_account
 x0 "$SP" pause >/dev/null
 B3S=""
 for burst in 1 2 3 4; do
-    B3S="$B3S $(x0 "$SP" ping n=50 size=60000 nowait | fld batch)"
+    B3S="$B3S $(x0 "$SP" ping n=50 size=60000 nowait | x0fld batch)"
     sleep 1
 done
 STALL=0
-for i in $(seq 1 50); do STALL="$(x0 "$S0" peers | grep "^peer .* session=$SESS " | fld stalled)"; [ "${STALL:-0}" -gt 0 ] && break; sleep 0.1; done
+for i in $(seq 1 50); do STALL="$(x0 "$S0" peers | grep "^peer .* session=$SESS " | x0fld stalled)"; [ "${STALL:-0}" -gt 0 ] && break; sleep 0.1; done
 [ "${STALL:-0}" -gt 0 ] || fail "X0: no request waited over the owner's queued cap: $(x0 "$S0" peers)"
 x0 "$SP" resume >/dev/null
 for B3 in $B3S; do
-    for i in $(seq 1 100); do [ "$(x0 "$SP" batch "$B3" | fld done)" = 50 ] && break; sleep 0.1; done
-    [ "$(x0 "$SP" batch "$B3" | fld ok)" = 50 ] || fail "X0: the requests that waited: $(x0 "$SP" batch "$B3")"
+    for i in $(seq 1 100); do [ "$(x0 "$SP" batch "$B3" | x0fld done)" = 50 ] && break; sleep 0.1; done
+    [ "$(x0 "$SP" batch "$B3" | x0fld ok)" = 50 ] || fail "X0: the requests that waited: $(x0 "$SP" batch "$B3")"
 done
 grep -aq "x0: uid $STD_UID over the queued cap" "$ROOT/session0.log" || fail "X0: the queued cap is not logged"
 # the holder: the owner reads nothing, the holder's own queue passes 4 MiB and its further calls fail at once
 x0 "$S0" pause peer="$SESS" >/dev/null
-OUT="$(x0 "$SP" ping n=150 size=60000 nowait)"; B4="$(fld batch <<<"$OUT")"
+OUT="$(x0 "$SP" ping n=150 size=60000 nowait)"; B4="$(x0fld batch <<<"$OUT")"
 grep -q 'c000009a:' <<<"$OUT" || { x0 "$S0" resume peer="$SESS"; fail "X0: the holder queued past its cap: $OUT"; }
 x0 "$S0" resume peer="$SESS" >/dev/null
-for i in $(seq 1 100); do [ "$(x0 "$SP" batch "$B4" | fld done)" = 150 ] && break; sleep 0.1; done
-[ "$(x0 "$SP" batch "$B4" | fld done)" = 150 ] && [ "$(x0 "$SP" batch "$B4" | fld ok)" -gt 0 ] ||
+for i in $(seq 1 100); do [ "$(x0 "$SP" batch "$B4" | x0fld done)" = 150 ] && break; sleep 0.1; done
+[ "$(x0 "$SP" batch "$B4" | x0fld done)" = 150 ] && [ "$(x0 "$SP" batch "$B4" | x0fld ok)" -gt 0 ] ||
     fail "X0: the holder's queued requests: $(x0 "$SP" batch "$B4")"
 ok x0_cap_queued_bytes_both_sides
 # a holder server killed with live references: the owner drops them all. A try's success still queued for it is
 # given back (the uncancellable try: the owner only counts a success as delivered once it is sent)
 x0 "$S0" set gb 1 >/dev/null
-IDG="$(x0 "$SP" open gb | fld id)"
+IDG="$(x0 "$SP" open gb | x0fld id)"
 x0 "$SP" open k0 n=5 >/dev/null
 [ "$(s0refs "$STD_UID")" = 6 ] || fail "X0: references before the kill: $(s0refs "$STD_UID")"
 x0 "$SP" pause >/dev/null
 x0 "$SP" ping n=20 size=60000 nowait >/dev/null
 sleep 0.5
 x0 "$SP" try "$IDG" nowait >/dev/null
-for i in $(seq 1 30); do [ "$(x0 "$S0" get gb | fld count)" = 0 ] && break; sleep 0.1; done
-[ "$(x0 "$S0" get gb | fld count)" = 0 ] || fail "X0: the try was not served before the kill"
+for i in $(seq 1 30); do [ "$(x0 "$S0" get gb | x0fld count)" = 0 ] && break; sleep 0.1; done
+[ "$(x0 "$S0" get gb | x0fld count)" = 0 ] || fail "X0: the try was not served before the kill"
 kill -9 "$SP"
 probe "$STD" 64 hold >>"$ROOT/x0-$STD.log" 2>&1 &   # a new server now, not when the loop's old client gives up
 for i in $(seq 1 50); do [ "$(s0refs "$STD_UID")" = 0 ] && break; sleep 0.1; done
 [ "$(s0refs "$STD_UID")" = 0 ] || { x0 "$S0" peers >&2; fail "X0: session 0 kept the references of a killed server"; }
 grep -aq "x0: peer pid $SP (uid $STD_UID, session $SESS) ended (its server is gone): 6 references dropped" "$ROOT/session0.log" ||
     { grep -a 'x0: peer' "$ROOT/session0.log" | tail -5 >&2; fail "X0: the drop is not logged"; }
-[ "$(x0 "$S0" get gb | fld count)" = 1 ] && grep -aq 'x0lab: a try.s success could not be sent: gb given back' "$ROOT/session0.log" ||
+[ "$(x0 "$S0" get gb | x0fld count)" = 1 ] && grep -aq 'x0lab: a try.s success could not be sent: gb given back' "$ROOT/session0.log" ||
     fail "X0: the unsent try's success was not given back: $(x0 "$S0" get gb)"
 ok x0_killed_holder_references_dropped_and_unsent_try_given_back
 # link loss while the peer's epoch lives: the references survive the relink
 SP="$(x0srv "$STD")" || { cat "$ROOT/x0srv.diag"; fail "X0: no new lab server of $STD"; }
 SESS="$(x0sess "$STD" "$SP")" || fail "X0: the new server did not link"
-IDK="$(x0 "$SP" open keep | fld id)"
+IDK="$(x0 "$SP" open keep | x0fld id)"
 LINKED="$(grep -ac 'references kept' "$ROOT/session0.log" || true)"
 x0 "$SP" droplink >/dev/null
 for i in $(seq 1 200); do [ "$(grep -ac 'references kept' "$ROOT/session0.log")" -gt "$LINKED" ] && x0 "$SP" peers | grep '^peer ' | grep -q 'link=up' && break; sleep 0.1; done
@@ -5087,7 +5163,7 @@ grep -aq "x0: link to peer pid $SP (uid $STD_UID, session $SESS) lost: 1 referen
     fail "X0: session 0 did not keep the references of a lost link"
 grep -aq "x0: peer pid $SP (uid $STD_UID, session $SESS) linked again: 1 references kept" "$ROOT/session0.log" ||
     { tail -10 "$ROOT/session0.log" >&2; fail "X0: the references did not survive the relink"; }
-[ "$(x0 "$SP" query "$IDK" | fld st)" = 0:1 ] || fail "X0: the reference does not work after the relink"
+[ "$(x0 "$SP" query "$IDK" | x0fld st)" = 0:1 ] || fail "X0: the reference does not work after the relink"
 ok x0_link_loss_keeps_references_while_the_epoch_lives
 # What was inside the socket when the link dropped is gone (SEQPACKET): the calls are sent again on the relink, the
 # owner replays a TRY's success from its cache, and re-arms every subscription (the reviewer's MUST FIX 1)
@@ -5100,25 +5176,25 @@ x0relink()   # BEFORE: wait until session 0 logs one more relink than BEFORE
 x0batch()   # SERVER BATCH TOTAL: wait until the batch is done
 {
     local i
-    for i in $(seq 1 100); do [ "$(x0 "$1" batch "$2" | fld done)" = "$3" ] && return 0; sleep 0.1; done; return 1
+    for i in $(seq 1 100); do [ "$(x0 "$1" batch "$2" | x0fld done)" = "$3" ] && return 0; sleep 0.1; done; return 1
 }
 # a TRY whose success was in the socket (the holder had not read it)
 x0 "$S0" set rt 1 >/dev/null
-IDT="$(x0 "$SP" open rt | fld id)"
+IDT="$(x0 "$SP" open rt | x0fld id)"
 x0 "$SP" pause >/dev/null
-BT="$(x0 "$SP" try "$IDT" nowait | fld batch)"
-for i in $(seq 1 30); do [ "$(x0 "$S0" get rt | fld count)" = 0 ] && break; sleep 0.1; done
-[ "$(x0 "$S0" get rt | fld count)" = 0 ] || fail "X0: the try was not served before the drop"
+BT="$(x0 "$SP" try "$IDT" nowait | x0fld batch)"
+for i in $(seq 1 30); do [ "$(x0 "$S0" get rt | x0fld count)" = 0 ] && break; sleep 0.1; done
+[ "$(x0 "$S0" get rt | x0fld count)" = 0 ] || fail "X0: the try was not served before the drop"
 R="$(grep -ac 'linked again:' "$ROOT/session0.log" || true)"
 x0 "$SP" droplink >/dev/null
 x0relink "$R" || fail "X0: no relink after the drop (TRY)"
 x0batch "$SP" "$BT" 1 || fail "X0: the try in flight never completed: $(x0 "$SP" batch "$BT")"
-[ "$(x0 "$SP" batch "$BT" | fld st)" = 0:1 ] || fail "X0: a TRY's success was lost over the relink: $(x0 "$SP" batch "$BT")"
-[ "$(x0 "$S0" get rt | fld count)" = 0 ] || fail "X0: the replayed try was taken twice or given back: $(x0 "$S0" get rt)"
+[ "$(x0 "$SP" batch "$BT" | x0fld st)" = 0:1 ] || fail "X0: a TRY's success was lost over the relink: $(x0 "$SP" batch "$BT")"
+[ "$(x0 "$S0" get rt | x0fld count)" = 0 ] || fail "X0: the replayed try was taken twice or given back: $(x0 "$S0" get rt)"
 ok x0_relink_keeps_a_try_success_that_was_in_the_socket
 # a NOTICE that was in the socket
 x0 "$S0" set rn 0 >/dev/null
-IDO="$(x0 "$SP" open rn | fld id)"
+IDO="$(x0 "$SP" open rn | x0fld id)"
 x0 "$SP" sub "$IDO" >/dev/null
 sleep 0.3; x0waitn "$IDO" 0 || fail "X0: a notice before the object was ready"
 x0 "$SP" pause >/dev/null
@@ -5130,29 +5206,29 @@ x0relink "$R" || fail "X0: no relink after the drop (NOTICE)"
 x0waitn "$IDO" 1 || fail "X0: a NOTICE in the socket was lost over the relink"
 ok x0_relink_rearms_a_notice_that_was_in_the_socket
 # a RELEASE that was in the socket (session 0 had not read it)
-IDE="$(x0 "$SP" open rr | fld id)"
+IDE="$(x0 "$SP" open rr | x0fld id)"
 BEFORE="$(s0refs "$STD_UID")"
 x0 "$S0" pause peer="$SESS" >/dev/null
-BR="$(x0 "$SP" release "$IDE" nowait | fld batch)"
+BR="$(x0 "$SP" release "$IDE" nowait | x0fld batch)"
 sleep 0.3
 R="$(grep -ac 'linked again:' "$ROOT/session0.log" || true)"
 x0 "$SP" droplink >/dev/null
 x0relink "$R" || fail "X0: no relink after the drop (RELEASE)"
 x0batch "$SP" "$BR" 1 || fail "X0: the release in flight never completed"
-[ "$(x0 "$SP" batch "$BR" | fld st)" = 0:1 ] && [ "$(s0refs "$STD_UID")" = $((BEFORE - 1)) ] ||
+[ "$(x0 "$SP" batch "$BR" | x0fld st)" = 0:1 ] && [ "$(s0refs "$STD_UID")" = $((BEFORE - 1)) ] ||
     fail "X0: a RELEASE in the socket was lost over the relink: $(x0 "$SP" batch "$BR"), refs $(s0refs "$STD_UID") of $BEFORE"
 ok x0_relink_sends_a_release_that_was_in_the_socket_again
 # frames that are never answered: a reply to no call, a NOTICE of an unknown reference, a cut HELLO
-STRAY_S0="$(x0 "$S0" peers | grep "^peer .* session=$SESS " | fld stray || true)"
-STRAY_U="$(x0 "$SP" peers | grep '^peer ' | fld stray || true)"
+STRAY_S0="$(x0 "$S0" peers | grep "^peer .* session=$SESS " | x0fld stray || true)"
+STRAY_U="$(x0 "$SP" peers | grep '^peer ' | x0fld stray || true)"
 x0 "$SP" frame 80000003 123 >/dev/null
 x0 "$SP" frame 8 123 >/dev/null
 x0 "$SP" frame 1 >/dev/null
 sleep 0.5
-[ "$(x0 "$S0" peers | grep "^peer .* session=$SESS " | fld stray)" -gt "$STRAY_S0" ] ||
+[ "$(x0 "$S0" peers | grep "^peer .* session=$SESS " | x0fld stray)" -gt "$STRAY_S0" ] ||
     fail "X0: session 0 did not count the stray reply: $(x0 "$S0" peers)"
-[ "$(x0 "$SP" peers | grep '^peer ' | fld stray)" = "$STRAY_U" ] || fail "X0: session 0 answered a reply, a NOTICE or a HELLO"
-[ "$(x0 "$SP" query "$IDK" | fld st)" = 0:1 ] || fail "X0: the link after the stray frames"
+[ "$(x0 "$SP" peers | grep '^peer ' | x0fld stray)" = "$STRAY_U" ] || fail "X0: session 0 answered a reply, a NOTICE or a HELLO"
+[ "$(x0 "$SP" query "$IDK" | x0fld st)" = 0:1 ] || fail "X0: the link after the stray frames"
 ok x0_replies_notices_and_hellos_are_never_answered
 # a HELLO that names another pid than the connected process's (SO_PEERCRED) is refused
 R="$(grep -ac 'linked again:' "$ROOT/session0.log" || true)"
@@ -5163,13 +5239,13 @@ grep -aq "x0: HELLO from server pid $SP (uid $STD_UID) with an epoch not its own
 [ "$(grep -ac 'linked again:' "$ROOT/session0.log")" = "$R" ] || fail "X0: the forged HELLO got the peer's references"
 x0 "$SP" droplink >/dev/null
 x0relink "$R" || fail "X0: no relink after the forged HELLO"
-[ "$(x0 "$SP" query "$IDK" | fld st)" = 0:1 ] || fail "X0: the reference after the forged HELLO"
+[ "$(x0 "$SP" query "$IDK" | x0fld st)" = 0:1 ] || fail "X0: the reference after the forged HELLO"
 ok x0_hello_with_another_pid_refused
 # both directions busy at once: no stall (each side keeps reading)
-B5="$(x0 "$SP" ping n=60 size=60000 nowait | fld batch)"
-B6="$(x0 "$S0" ping n=60 size=60000 nowait peer="$SESS" | fld batch)"
+B5="$(x0 "$SP" ping n=60 size=60000 nowait | x0fld batch)"
+B6="$(x0 "$S0" ping n=60 size=60000 nowait peer="$SESS" | x0fld batch)"
 x0batch "$SP" "$B5" 60 && x0batch "$S0" "$B6" 60 || fail "X0: a stall with both directions busy: $(x0 "$SP" batch "$B5") / $(x0 "$S0" batch "$B6")"
-[ "$(x0 "$SP" batch "$B5" | fld ok)" = 60 ] && [ "$(x0 "$S0" batch "$B6" | fld ok)" = 60 ] ||
+[ "$(x0 "$SP" batch "$B5" | x0fld ok)" = 60 ] && [ "$(x0 "$S0" batch "$B6" | x0fld ok)" = 60 ] ||
     fail "X0: both directions: $(x0 "$SP" batch "$B5") / $(x0 "$S0" batch "$B6")"
 ok x0_both_directions_saturated_without_a_stall
 # A relink after the owner dropped the peer (its bound for a lost link ran out while the epoch lived): the owner's
@@ -5177,16 +5253,16 @@ ok x0_both_directions_saturated_without_a_stall
 # with them, and its pending calls fail cleanly (the reviewer's 1b). The bound is shortened for the test.
 x0 "$S0" lostbound 3 >/dev/null
 x0 "$S0" set fr 1 >/dev/null
-IDF="$(x0 "$SP" open fr | fld id)"
+IDF="$(x0 "$SP" open fr | x0fld id)"
 x0 "$SP" sub "$IDF" >/dev/null
 x0 "$SP" pause >/dev/null
-BF="$(x0 "$SP" try "$IDF" nowait | fld batch)"
-for i in $(seq 1 30); do [ "$(x0 "$S0" get fr | fld count)" = 0 ] && break; sleep 0.1; done
+BF="$(x0 "$SP" try "$IDF" nowait | x0fld batch)"
+for i in $(seq 1 30); do [ "$(x0 "$S0" get fr | x0fld count)" = 0 ] && break; sleep 0.1; done
 x0 "$SP" droplink hold >/dev/null
 for i in $(seq 1 150); do grep -aq "x0: peer pid $SP (uid $STD_UID, session $SESS) ended (its link did not come back)" "$ROOT/session0.log" && break; sleep 0.1; done
 grep -aq "x0: peer pid $SP (uid $STD_UID, session $SESS) ended (its link did not come back)" "$ROOT/session0.log" ||
     { x0 "$SP" relink; x0 "$S0" lostbound 120; fail "X0: session 0 did not drop the peer after its bound"; }
-[ "$(x0 "$S0" get fr | fld count)" = 1 ] || fail "X0: the unacknowledged try was not given back when the peer was dropped"
+[ "$(x0 "$S0" get fr | x0fld count)" = 1 ] || fail "X0: the unacknowledged try was not given back when the peer was dropped"
 # event log L1, N1: while this server has no session link, the bridge refuses the event log's pipe (link_bound_token
 # would have no session to bind) instead of describing the caller
 [ -f "$ROOT/probes/evp64.exe" ] || x86_64-w64-mingw32-gcc -O2 -Wall -idirafter "$SRC/wine/include" \
@@ -5200,24 +5276,24 @@ ok ev_bridge_refuses_the_event_log_without_a_session_link
 x0 "$SP" relink >/dev/null
 x0 "$S0" lostbound 120 >/dev/null
 x0batch "$SP" "$BF" 1 || fail "X0: the pending try hangs after a fresh relink"
-[ "$(x0 "$SP" batch "$BF" | fld st)" = c000020c:1 ] || fail "X0: the pending try after a fresh relink: $(x0 "$SP" batch "$BF")"
-[ "$(x0 "$SP" query "$IDF" | fld st)" = c000020c:1 ] && [ "$(x0 "$SP" notices "$IDF" | fld live)" = 0 ] ||
+[ "$(x0 "$SP" batch "$BF" | x0fld st)" = c000020c:1 ] || fail "X0: the pending try after a fresh relink: $(x0 "$SP" batch "$BF")"
+[ "$(x0 "$SP" query "$IDF" | x0fld st)" = c000020c:1 ] && [ "$(x0 "$SP" notices "$IDF" | x0fld live)" = 0 ] ||
     fail "X0: a reference into the dropped peer still looks alive"
 x0sess "$STD" "$SP" >/dev/null || fail "X0: no fresh peer after the relink"
-[ "$(x0 "$SP" open fr2 | fld st)" = 0:1 ] || fail "X0: the fresh peer does not serve"
+[ "$(x0 "$SP" open fr2 | x0fld st)" = 0:1 ] || fail "X0: the fresh peer does not serve"
 ok x0_relink_after_the_owner_dropped_the_peer_starts_fresh
 # session 0 restarts: what the user's server held into it is dead (and the old id unknown to the new session 0); what
 # session 0 held into the user's server is dropped there
-IDR="$(x0 "$S0" open r0 peer="$SESS" | fld id)"
-[ -n "$IDR" ] && [ "$(x0 "$SP" peers | grep '^peer ' | fld refs)" = 1 ] || fail "X0: session 0's reference before the restart"
+IDR="$(x0 "$S0" open r0 peer="$SESS" | x0fld id)"
+[ -n "$IDR" ] && [ "$(x0 "$SP" peers | grep '^peer ' | x0fld refs)" = 1 ] || fail "X0: session 0's reference before the restart"
 s0_stop; s0_start
 S0="$(s0pid)"
 for i in $(seq 1 300); do x0 "$SP" peers | grep "^peer pid=$S0 " | grep -q 'link=up' && break; sleep 0.1; done
 x0 "$SP" peers | grep "^peer pid=$S0 " | grep -q 'link=up' || { x0 "$SP" peers >&2; fail "X0: no relink to the new session 0"; }
-[ "$(x0 "$SP" peers | grep -c '^peer ')" = 1 ] && [ "$(x0 "$SP" peers | grep '^peer ' | fld refs)" = 0 ] ||
+[ "$(x0 "$SP" peers | grep -c '^peer ')" = 1 ] && [ "$(x0 "$SP" peers | grep '^peer ' | x0fld refs)" = 0 ] ||
     fail "X0: the user's server kept the old session 0's references: $(x0 "$SP" peers)"
-[ "$(x0 "$SP" query "$IDK" | fld st)" = c000020c:1 ] || fail "X0: a reference into the old session 0 still answers"
-[ "$(x0 "$SP" query "$IDK" raw | fld st)" = c0000008:1 ] || fail "X0: the new session 0 knows a stale reference"
+[ "$(x0 "$SP" query "$IDK" | x0fld st)" = c000020c:1 ] || fail "X0: a reference into the old session 0 still answers"
+[ "$(x0 "$SP" query "$IDK" raw | x0fld st)" = c0000008:1 ] || fail "X0: the new session 0 knows a stale reference"
 ok x0_session0_restart_ends_references_both_ways
 x0stop
 el_down "$STD"; el_down "$ADM"
@@ -5330,9 +5406,10 @@ OUT2="$(sysrole_ev clear WexL1Sys)"
 OUT3="$(sysrole_ev report WexL1 4 11 sysrole-app)"
 OUT4="$(sysrole_ev caller)"
 for d in system32 syswow64; do mv -f "$M/drive_c/windows/$d/winedevice.exe.evorig" "$M/drive_c/windows/$d/winedevice.exe"; done
-# the caller class the server decides (H3): a session's SYSTEM token is a user (neither elevated administrator nor
-# the system); a standard user and a limited administrator are users; session 0's own SYSTEM process is the system
-[ "$(v class <<<"$OUT4")" = 1 ] || { echo "$OUT4" >&2; evfail "eventlog: a session's SYSTEM token is not of class user (H3)"; }
+# the caller class the server decides (H3): a session's SYSTEM token is a session's system role (4, since B132's
+# follow-up: neither elevated administrator nor the system, with a user's rights; the EventLog treats it as a user);
+# a standard user and a limited administrator are users; session 0's own SYSTEM process is the system
+[ "$(v class <<<"$OUT4")" = 4 ] || { echo "$OUT4" >&2; evfail "eventlog: a session's SYSTEM token is not of class session system role (H3)"; }
 [ "$(ev "$STD" caller | v class)" = 1 ] || evfail "eventlog: a standard user is not of class user (H3)"
 [ "$(ev "$ADM" caller | v class)" = 1 ] || evfail "eventlog: a limited administrator is not of class user (H3)"
 [ "$(evs caller | v class)" = 3 ] || evfail "eventlog: session 0's SYSTEM process is not system-local (H3)"
@@ -5482,6 +5559,78 @@ done
 s0_wine reg delete "$EVK\\System\\WexL1Sys" /f >/dev/null || true
 s0_wine reg delete "$EVK\\Security\\WexL1Sec" /f >/dev/null || true
 el_down "$STD"; el_down "$ADM"
+true; ); section_leave $?; fi
+if section s0_hardening; then set +e; ( section_enter
+# Link-bound tokens (docs/SESSION0_CROSS_SERVER.md, "Link-bound tokens"; B132): what a user's server describes beyond
+# its user is checked against session 0's own accounts record. A session's system role (SYSTEM inside the user's own
+# server, under the user's uid) is never session 0's SYSTEM: in session 0 it is that user's limited token, SY
+# deny-only (so a SYSTEM-only access check fails) and its owner the user. Seen through the bridged event log pipe by
+# the service's own impersonation (eventlog-probe's tokenview). Before the fix the system role passed as SYSTEM.
+cc=x86_64-w64-mingw32-gcc
+$cc -O2 -Wall -idirafter "$SRC/wine/include" -o "$ROOT/probes/evh64.exe" "$SRC/scripts/eventlog-probe.c" \
+    -ladvapi32 -lntdll || fail "hardening: cannot build the probe"
+chmod 0755 "$ROOT/probes/evh64.exe"
+v() { grep -o "\b$1=[^ ]*" | head -1 | cut -d= -f2 || true; }
+sid_of() { as_wine "$1" "$ROOT/probes/tierprobe64.exe" whoami | sed -n 's/^user=//p'; }
+STD_SID="$(sid_of "$STD")"; ADM_SID="$(sid_of "$ADM")"
+[ -n "$STD_SID" ] && [ -n "$ADM_SID" ] || fail "hardening: no SIDs for the test accounts"
+# the system role: the probe as a known system program of the machine root (as s0_eventlog does), run with the
+# system group in the user's own session
+mv "$M/drive_c/windows/system32/winedevice.exe" "$M/drive_c/windows/system32/winedevice.exe.hdorig"
+install -m 775 -o root -g "$GRP" "$ROOT/probes/evh64.exe" "$M/drive_c/windows/system32/winedevice.exe"
+sysrole_of() { local u="$1"; shift; run_as "$u" "$ROOT/bin/asgroup.sg" "$BUILD/wine" "$M/drive_c/windows/system32/winedevice.exe" "$@" 2>&1 | tr -d '\r' || true; }
+s0_wine sc start EventLog >/dev/null || true
+for i in $(seq 1 60); do s0_wine sc query EventLog | grep -q RUNNING && break; sleep 0.5; done
+# the service's test operation is on only while this value is set (removed at the end of the section)
+EVKEY='HKLM\System\CurrentControlSet\Services\EventLog'
+[ "$(sysrole_of "$STD" tokenview | v tokenview)" = 1 ] ||
+    fail "hardening: the event log's test operation answers without its switch"
+s0_wine reg add "$EVKEY" /v WexTestOps /t REG_DWORD /d 1 /f >/dev/null || fail "hardening: cannot set WexTestOps"
+H_STD="$(sysrole_of "$STD" tokenview)"; H_STDC="$(sysrole_of "$STD" caller)"
+H_ADM="$(sysrole_of "$ADM" tokenview)"; H_ADMC="$(sysrole_of "$ADM" caller)"
+mv -f "$M/drive_c/windows/system32/winedevice.exe.hdorig" "$M/drive_c/windows/system32/winedevice.exe"
+echo "hardening: $STD's system role: $H_STD (class $(v class <<<"$H_STDC"))"
+echo "hardening: $ADM's system role: $H_ADM (class $(v class <<<"$H_ADMC"))"
+[ "$(v tokenview <<<"$H_STD")" = 0 ] || fail "hardening: no token view of $STD's system role: $H_STD"
+# (a) the hole: the system role passed session 0's checks as SYSTEM
+[ "$(v user <<<"$H_STD")" = "$STD_SID" ] && [ "$(v sy <<<"$H_STD")" = denyonly ] && [ "$(v syaccess <<<"$H_STD")" = 0 ] ||
+    fail "hardening: a standard user's system role is SYSTEM in session 0 (user, SY, a SYSTEM-only check): $H_STD"
+ok st_hardening_a_sessions_system_role_is_not_session0s_system
+# (b) its owner is the user; (c) the limitation: an alias the record does not model (Backup Operators) is never
+# enabled for it, and Administrators is deny-only, Medium
+[ "$(v owner <<<"$H_STD")" = "$STD_SID" ] || fail "hardening: the system role's owner in session 0: $H_STD"
+[ "$(v ba <<<"$H_STD")" = denyonly ] && [ "$(v bo <<<"$H_STD")" != enabled ] && [ "$(v integrity <<<"$H_STD")" = 2000 ] ||
+    fail "hardening: the system role's groups or integrity were believed: $H_STD"
+ok st_hardening_the_system_roles_owner_groups_and_integrity_are_the_users
+# (d) an administrator's system role is the administrator's limited token (no UAC bypass)
+[ "$(v user <<<"$H_ADM")" = "$ADM_SID" ] && [ "$(v sy <<<"$H_ADM")" = denyonly ] && [ "$(v ba <<<"$H_ADM")" = denyonly ] &&
+    [ "$(v integrity <<<"$H_ADM")" = 2000 ] && [ "$(v syaccess <<<"$H_ADM")" = 0 ] && [ "$(v class <<<"$H_ADMC")" = 4 ] ||
+    fail "hardening: an administrator's system role is more than the limited token: $H_ADM"
+ok st_hardening_an_administrators_system_role_is_the_limited_token
+# development mode switches off what B132 limits: the machine's own session 0 (its socket named by the configuration,
+# its account the configured one) refuses it at start, before it binds anything (a prefix of its own, so the running
+# session 0 is untouched)
+DEVP="$ROOT/devmode-prefix"; rm -rf "$DEVP"; install -d -o "$S0U" -m 0700 "$DEVP"
+DEVRC=0
+DEVOUT="$( (cd / && runuser -u "$S0U" -- env -i WINEPREFIX="$DEVP" HOME="$M" PATH=/usr/bin:/bin WEX_SESSION0_DEV=1 \
+    timeout 30 "$BUILD/server/wineserver" --session0 -f) 2>&1)" || DEVRC=$?   # it must fail: the section stops at a failing command
+rm -rf "$DEVP"
+[ "$DEVRC" != 0 ] && grep -q 'development mode refused: this is the machine' <<<"$DEVOUT" ||
+    { echo "$DEVOUT" >&2; fail "hardening: the machine's session 0 started in development mode (rc $DEVRC)"; }
+grep -q 'development mode (WEX_SESSION0_DEV=1)' <<<"$DEVOUT" || fail "hardening: development mode was not reported"
+ok st_hardening_development_mode_refused_for_the_machines_session0
+# the positive control: the administrator elevated through the broker keeps Administrators, High, elevated class
+EL_TV="$EL/tokenview.txt"
+el_up "$ADM"
+el_cmd hardening_elevated_admin_tokenview "$ADM" "$(winpath "$ROOT/probes/evh64.exe") tokenview > $(winpath "$EL_TV") & $(winpath "$ROOT/probes/evh64.exe") caller >> $(winpath "$EL_TV")"
+el_down "$ADM"
+H_EL="$(tr -d '\r' < "$EL_TV" 2>/dev/null)"
+echo "hardening: $ADM elevated: $H_EL"
+[ "$(v user <<<"$H_EL")" = "$ADM_SID" ] && [ "$(v ba <<<"$H_EL")" = enabled ] && [ "$(v integrity <<<"$H_EL")" = 3000 ] &&
+    [ "$(v class <<<"$H_EL")" = 2 ] || fail "hardening: the elevated administrator lost what it has: $H_EL"
+ok st_hardening_the_elevated_administrator_keeps_administrators
+s0_wine reg delete "$EVKEY" /v WexTestOps /f >/dev/null || fail "hardening: cannot remove WexTestOps"
+kill_servers
 true; ); section_leave $?; fi
 if section s0_accounts; then set +e; ( section_enter
 # H1: accounts_forward, the accounts service's way to the root helper. scripts/accounts-probe.c stands in for the
@@ -5768,6 +5917,10 @@ true; ); section_leave $?; fi
 if section s0_service; then set +e; ( section_enter
 # T5.4: a service that is not a session's own runs once, in session 0, as its account; a standard user's session sees
 # its state through its own services.exe, and cannot stop it (session 0 checks the user's own token)
+# The user sessions start after this section's session 0 (B156): a session left over from an earlier section (svc_table keeps
+# its own) predates it and reported the running wuauserv as STOPPED, for as long as it was polled. A full suite never saw it
+# because the section before this one ends with kill_servers; the combined run svc_table,s0_service did.
+kill_servers
 s0_wine sc start wuauserv >/dev/null || true
 for i in $(seq 1 20); do pgrep -u "$S0U" -f wuauserv >/dev/null && break; sleep 0.5; done
 if ! pgrep -u "$S0U" -f wuauserv >/dev/null; then
@@ -5790,6 +5943,196 @@ pgrep -u "$S0U" -f wuauserv >/dev/null || fail "T5.4: a standard user stopped se
 s0_wine sc stop wuauserv >/dev/null || true
 kill_servers
 ok st_services_run_once_in_session0_and_users_cannot_stop_them
+true; ); section_leave $?; fi
+if section s0_xproc; then set +e; ( section_enter
+# X3 (docs/SESSION0_CROSS_SERVER.md, M3): a program in session 0 opens a process of a user's session (its id is in a
+# block the session's server leased) over the X0 link. The session's server checks the rights and answers from its
+# own data; session 0 waits on the process and reads its exit code; other operations on it are not served, and a
+# handle to it cannot be widened. When the session's server ends, the wait ends too (M6). Callers in a session still
+# cannot open session 0's processes. 64-bit and 32-bit openers.
+for b in 64 32; do
+    if [ $b = 64 ]; then CC=x86_64-w64-mingw32-gcc; else CC=i686-w64-mingw32-gcc; fi
+    $CC -O2 -Wall -municode -o "$ROOT/probes/x3probe$b.exe" "$SRC/scripts/x3-process-probe.c" -lntdll -ladvapi32 ||
+        fail "s0_xproc: cannot build the probe ($b)"
+done
+X3D="$ROOT/x3"; rm -rf "$X3D"; install -d -m 1777 "$X3D"
+x3_sleeper()   # tag seconds code [32]: a program of $STD's session in the background; prints its process id
+{
+    rm -f "$X3D/$1.pid"
+    wine_as "$STD" "$ROOT/probes/x3probe${4:-64}.exe" sleeper "$(winpath "$X3D/$1.pid")" "$2" "$3" >/dev/null 2>&1 &
+    for i in $(seq 1 60); do [ "$(wc -l < "$X3D/$1.pid" 2>/dev/null)" = 2 ] && break; sleep 0.5; done
+    x3_pid "$1"
+}
+x3_pid()  { head -1 "$X3D/$1.pid" 2>/dev/null | tr -d '\r\n' || true; }    # tag: the sleeper's process id
+x3_addr() { sed -n 2p "$X3D/$1.pid" 2>/dev/null | tr -d '\r\n' || true; }   # tag: the sleeper's marked buffer (X4)
+xval() { sed -n "s/^$1=//p" <<<"$2"; }
+for b in 64 32; do
+    TP="$(x3_sleeper s$b 6 7)"
+    [ -n "$TP" ] || fail "s0_xproc: $STD's sleeper did not start ($b)"
+    # PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE | PROCESS_TERMINATE
+    OUT="$(s0_wine "$ROOT/probes/x3probe$b.exe" open "$TP" 101001 30000 | tr -d '\r')"
+    echo "s0_xproc $b-bit:"; sed 's/^/  /' <<<"$OUT"
+    [ "$(xval open "$OUT")" = ok ] || { echo "$OUT" >&2; fail "X3: session 0 cannot open $STD's process ($b)"; }
+    [ "$(xval basic "$OUT" | cut -d' ' -f1)" = "$TP" ] && [ "$(xval basic "$OUT" | cut -d' ' -f3)" = 103 ] ||
+        { echo "$OUT" >&2; fail "X3: the basic information is not the owner's ($b)"; }
+    grep -qi '^image=.*x3probe64\.exe$' <<<"$OUT" && grep -qi '^image32=.*x3probe64\.exe$' <<<"$OUT" ||
+        { echo "$OUT" >&2; fail "X3: the image name is not the owner's ($b)"; }
+    S="$(xval session "$OUT")"; [ -n "$S" ] && [ "$S" != 0 ] && [ "${S#error}" = "$S" ] ||
+        { echo "$OUT" >&2; fail "X3: the session is not the user's ($b)"; }
+    [ "$(xval times "$OUT")" = "set 0" ] && [ "$(xval wow64 "$OUT")" = 0 ] && [ "$(xval priority "$OUT")" = 20 ] ||
+        { echo "$OUT" >&2; fail "X3: times, wow64 or priority class not answered ($b)"; }
+    [ "$(xval cmdline "$OUT")" = c00000bb ] && [ "$(xval terminate "$OUT")" = "error 50" ] ||
+        { echo "$OUT" >&2; fail "X3: an operation outside M3 is not refused as not supported ($b)"; }
+    [ "$(xval dupwide "$OUT")" = "error 5" ] || { echo "$OUT" >&2; fail "X3: a handle was widened beyond the grant ($b)"; }
+    [ "$(xval wait "$OUT")" = 0 ] && [ "$(xval exit "$OUT")" = 7 ] && [ "$(xval timesafter "$OUT")" = "set set" ] ||
+        { echo "$OUT" >&2; fail "X3: the wait or the exit code is not the process's ($b)"; }
+    wait
+done
+ok st_session0_waits_on_and_queries_a_sessions_process
+# a wait-only open (SYNCHRONIZE) needs no query right and still ends with the process
+TP="$(x3_sleeper w 3 0)"
+OUT="$(s0_wine "$ROOT/probes/x3probe64.exe" open "$TP" 100000 30000 | tr -d '\r')"
+[ "$(xval open "$OUT")" = ok ] && [ "$(xval wait "$OUT")" = 0 ] && [ "$(xval basic "$OUT")" = "error c0000022" ] ||
+    { echo "$OUT" >&2; fail "X3: a wait-only open"; }
+wait
+ok st_session0_wait_only_open_of_a_sessions_process
+# M6: the session's server ends while session 0 waits: the wait ends, with the owner-gone status
+TP="$(x3_sleeper g 120 0)"
+s0_wine "$ROOT/probes/x3probe64.exe" open "$TP" 101000 60000 > "$X3D/gone.out" &
+G=$!
+sleep 4
+pkill -9 -u "$STD" -x wineserver 2>/dev/null || true
+wait "$G"
+OUT="$(tr -d '\r' < "$X3D/gone.out")"
+[ "$(xval wait "$OUT")" = 0 ] && [ "$(xval exit "$OUT")" = c000020c ] ||
+    { echo "$OUT" >&2; fail "X3: the wait did not end with the session's server"; }
+kill_servers
+ok st_session0_wait_ends_when_the_sessions_server_does
+# X4: session 0 reads a session's process's memory (200 KiB, so several pieces of at most 60 KiB) through its server,
+# is refused a read without PROCESS_VM_READ, gets an error for an unmapped address, and opens the process's token,
+# which is that user's (link_bound_token: the link's account and session). Each opener reads a sleeper of its own
+# width (the 32-bit one's buffer lies below 4 GiB, so the WoW64 read is tested too).
+STD_SID="$(as_wine "$STD" "$ROOT/probes/tierprobe64.exe" whoami | sed -n 's/^user=//p')"
+for b in 64 32; do
+    TP="$(x3_sleeper r$b 60 0 $b)"
+    TA="$(x3_addr r$b)"
+    [ -n "$TP" ] && [ -n "$TA" ] || fail "s0_xproc: the X4 $b-bit sleeper did not start"
+    OUT="$(s0_wine "$ROOT/probes/x3probe$b.exe" readtoken "$TP" "$TA" | tr -d '\r')"
+    echo "s0_xproc X4 $b-bit:"; sed 's/^/  /' <<<"$OUT"
+    [ "$(xval read "$OUT")" = "ok 204800" ] || { echo "$OUT" >&2; fail "X4: session 0 did not read the session's process's memory ($b)"; }
+    grep -q '^readbad=error ' <<<"$OUT" || { echo "$OUT" >&2; fail "X4: an unmapped address was read ($b)"; }
+    [ "$(xval readnoright "$OUT")" = "error 5" ] || { echo "$OUT" >&2; fail "X4: a read without PROCESS_VM_READ ($b)"; }
+    [ "$(xval token "$OUT")" = ok ] && [ -n "$STD_SID" ] && [ "$(xval sid "$OUT")" = "$STD_SID" ] &&
+        [ -n "$(xval tsession "$OUT")" ] && [ "$(xval tsession "$OUT")" != 0 ] && [ "$(xval sy "$OUT")" = absent ] ||
+        { echo "$OUT (the user: $STD_SID)" >&2; fail "X4: the token is not the session's user's ($b)"; }
+done
+kill_servers
+wait
+ok st_session0_reads_a_sessions_process_and_opens_its_token
+# X4 with B132: a process of the session's system role (SYSTEM in the user's own server, as s0_hardening runs it: a
+# known system program of the machine root, with the system group) is opened by session 0 like any other of the
+# session's processes, and its token comes over the link mapped: the user's account, SYSTEM deny-only, never
+# session 0's SYSTEM. Its memory is not read: the system role is not dumpable (c2_ptrace), so its owner, the user's
+# server, cannot read it for anyone (5), as for a local reader
+standin_on x3probe
+rm -f "$X3D/sys.pid"
+run_as "$STD" "$ROOT/bin/asgroup.sg" "$BUILD/wine" "$M/drive_c/windows/system32/winedevice.exe" sleeper \
+    "$(winpath "$X3D/sys.pid")" 60 0 >/dev/null 2>&1 &
+for i in $(seq 1 60); do [ "$(wc -l < "$X3D/sys.pid" 2>/dev/null)" = 2 ] && break; sleep 0.5; done
+TP="$(x3_pid sys)"; TA="$(x3_addr sys)"
+OUT=""
+[ -z "$TP" ] || [ -z "$TA" ] || OUT="$(s0_wine "$ROOT/probes/x3probe64.exe" readtoken "$TP" "$TA" | tr -d '\r' || true)"
+kill_servers
+wait
+standin_off
+echo "s0_xproc X4 system role:"; sed 's/^/  /' <<<"$OUT"
+[ -n "$TP" ] && [ -n "$TA" ] || fail "s0_xproc: the system role's sleeper did not start"
+[ "$(xval open "$OUT")" = ok ] || { echo "$OUT" >&2; fail "X4: session 0 cannot open the system role's process"; }
+[ "$(xval read "$OUT")" = "error 5 0" ] ||
+    { echo "$OUT" >&2; fail "X4: the system role's memory (not dumpable) was read, or failed otherwise"; }
+[ "$(xval token "$OUT")" = ok ] && [ "$(xval sid "$OUT")" = "$STD_SID" ] && [ "$(xval sy "$OUT")" = denyonly ] ||
+    { echo "$OUT (the user: $STD_SID)" >&2; fail "X4: the system role's token in session 0 is not the user's mapped token (B132)"; }
+ok st_session0_opens_a_system_roles_token_as_the_users_mapped_token
+# the review's deadline: a stopped user's server cannot hold session 0's opener; the open fails as an unknown id
+# (87) within the deadline (5 s), and the owner's late answer is released (session 0's log says so); afterwards an
+# open works again
+TP="$(x3_sleeper z 60 0)"
+pkill -STOP -u "$STD" -x wineserver
+T0=$(date +%s)
+OUT="$(s0_wine "$ROOT/probes/x3probe64.exe" open "$TP" 101000 0 | tr -d '\r')"
+T1=$(date +%s)
+pkill -CONT -u "$STD" -x wineserver
+[ "$(xval open "$OUT")" = "error 87" ] && [ $((T1 - T0)) -le 12 ] ||
+    { echo "$OUT ($((T1 - T0)) s)" >&2; fail "X3: the open of a stopped server's process did not end at its deadline"; }
+for i in $(seq 1 20); do grep -qi "x3: a late answer for process 0*$(printf '%x' "$TP"):" "$ROOT/session0.log" && break; sleep 0.5; done
+grep -qi "x3: a late answer for process 0*$(printf '%x' "$TP"):" "$ROOT/session0.log" ||
+    { grep 'x3:' "$ROOT/session0.log" | tail -5 >&2; fail "X3: the late answer's reference was not released"; }
+OUT="$(s0_wine "$ROOT/probes/x3probe64.exe" open "$TP" 101000 0 | tr -d '\r')"
+[ "$(xval open "$OUT")" = ok ] && [ "$(xval wait "$OUT")" = 258 ] ||
+    { echo "$OUT" >&2; fail "X3: an open after the server went on"; }
+kill_servers
+wait
+ok st_session0_open_of_a_stopped_servers_process_ends_at_its_deadline
+# a session still cannot open session 0's processes (M3: callers in session 0 only)
+rm -f "$X3D/s0.pid"
+s0_wine "$ROOT/probes/x3probe64.exe" sleeper "$(winpath "$X3D/s0.pid")" 15 0 >/dev/null &
+for i in $(seq 1 60); do [ "$(wc -l < "$X3D/s0.pid" 2>/dev/null)" = 2 ] && break; sleep 0.5; done
+SP="$(head -1 "$X3D/s0.pid" 2>/dev/null | tr -d '\r\n')"
+[ -n "$SP" ] || fail "s0_xproc: session 0's sleeper did not start"
+OUT="$(as_wine "$STD" "$ROOT/probes/x3probe64.exe" open "$SP" 101000 0)"
+grep -q '^open=error' <<<"$OUT" || { echo "$OUT" >&2; fail "X3: a session opened session 0's process $SP"; }
+wait
+kill_servers
+ok st_sessions_still_cannot_open_session0_processes
+true; ); section_leave $?; fi
+if section s0_reconnect; then set +e; ( section_enter
+# Reconnect to session 0 (B157: closed as by design, kept as a test). A user's server and its services.exe decide once, at
+# their start, whether they are session 0 clients; one that starts with session 0 configured forwards. So: (A) a user session
+# that is live (a program is held in it) when session 0 restarts sees the running wuauserv of the new session 0, and (B) a
+# session that starts while session 0 is down sees it once session 0 is back. The user's view is polled once a second for
+# 30 s. (A session that started before session 0 was configured, as svc_table's does, is standalone for its lifetime: not
+# a case here.)
+kill_servers
+s0_wine sc start wuauserv >/dev/null || true
+for i in $(seq 1 20); do pgrep -u "$S0U" -f wuauserv >/dev/null && break; sleep 0.5; done
+pgrep -u "$S0U" -f wuauserv >/dev/null || fail "reconnect: wuauserv does not run in session 0 before the restart"
+b157_poll()   # label: the user's view of the running wuauserv, once a second for 30 s; fails when it never gives "running"
+{
+    local T0=$SECONDS REC="" SEEN="" st
+    for i in $(seq 1 30); do
+        st="$(as_wine "$STD" "$ROOT/probes/tierprobe64.exe" svcstate wuauserv | sed -n 's/^state=//p')" || true
+        SEEN="$SEEN ${st:-none}"
+        [ "$st" = 4 ] && { REC=$((SECONDS - T0)); break; }
+        sleep 1
+    done
+    echo "reconnect $1: the user's view of the running wuauserv, once a second:$SEEN"
+    [ -n "$REC" ] || fail "reconnect $1: $STD's session does not see the running wuauserv after 30 s (states:$SEEN)"
+    echo "reconnect $1: recovered after $REC s"
+}
+el_up "$STD"   # a program held in the user's session: its server and services.exe live through the restart
+STATE="$(as_wine "$STD" "$ROOT/probes/tierprobe64.exe" svcstate wuauserv | sed -n 's/^state=//p')" || true
+[ "$STATE" = 4 ] || fail "reconnect: $STD's session sees wuauserv as [$STATE] before the restart"
+s0_wine sc stop wuauserv >/dev/null || true
+s0_stop; s0_start
+s0_wine sc start wuauserv >/dev/null || true
+for i in $(seq 1 20); do pgrep -u "$S0U" -f wuauserv >/dev/null && break; sleep 0.5; done
+pgrep -u "$S0U" -f wuauserv >/dev/null || fail "reconnect: wuauserv does not run in the new session 0"
+b157_poll "A (live user session, session 0 restarted)"
+# B: the user's session starts while session 0 is down
+s0_wine sc stop wuauserv >/dev/null || true
+el_down "$STD"; kill_servers
+s0_stop
+probe "$STD" 64 hold >/dev/null 2>&1 & HOLD=$!
+sleep 4
+s0_start
+s0_wine sc start wuauserv >/dev/null || true
+for i in $(seq 1 20); do pgrep -u "$S0U" -f wuauserv >/dev/null && break; sleep 0.5; done
+pgrep -u "$S0U" -f wuauserv >/dev/null || fail "reconnect: wuauserv does not run in the new session 0 (B)"
+b157_poll "B (user session started while session 0 was down)"
+s0_wine sc stop wuauserv >/dev/null || true
+kill "$HOLD" 2>/dev/null || true
+kill_servers
+ok st_user_session_reconnects_to_a_restarted_session0
 true; ); section_leave $?; fi
 if section s0_scmloop; then set +e; ( section_enter
 # B109: the calls that a session forwards to session 0 (T5.4) failed with 1722 after hours of uptime with many elevated
@@ -5958,7 +6301,7 @@ st() { sed -n 's/^status=//p' | head -1; }
 
 # who may read: a standard user and a limited administrator; the record comes back through the chain
 OUT="$(as_chain "$STD" read alice)"
-[ "$(st <<<"$OUT")" = 0 ] && grep -q 'uid=1001 type=1' <<<"$OUT" || { echo "$OUT" >&2; chain_fail "chain: $STD cannot read a user through the chain"; }
+[ "$(st <<<"$OUT")" = 0 ] && grep -q 'uid=50001 type=1' <<<"$OUT" || { echo "$OUT" >&2; chain_fail "chain: $STD cannot read a user through the chain"; }
 ok st_chain_standard_user_reads
 OUT="$(as_chain "$ADM" list)"
 [ "$(st <<<"$OUT")" = 0 ] && grep -q 'names=.*alice' <<<"$OUT" && grep -q 'carol' <<<"$OUT" || { echo "$OUT" >&2; chain_fail "chain: the list through the chain"; }
@@ -6340,30 +6683,30 @@ if section gp_netaccounts; then set +e; ( section_enter
 # out of range are refused
 E='HKLM\Software\WineExplorer\Elevation'
 for v in MinPasswordLength MaxPasswordAge MinPasswordAge ForceLogoff PasswordHistoryLength; do s0_wine reg delete "$E" /v $v /f >/dev/null 2>&1 || true; done
-acc() { as_wine "$STD" net accounts | tr -d '\r'; }
+netacc() { as_wine "$STD" net accounts | tr -d '\r'; }
 line() { sed -n "s/^$1: *//p" <<<"$OUT"; }
-OUT="$(acc)"
+OUT="$(netacc)"
 [ "$(line 'Force user logoff how long after time expires?')" = Never ] && [ "$(line 'Minimum password age (days)')" = 0 ] &&
     [ "$(line 'Maximum password age (days)')" = 42 ] && [ "$(line 'Minimum password length')" = 0 ] &&
     [ "$(line 'Length of password history maintained')" = None ] && [ "$(line 'Computer role')" = WORKSTATION ] ||
     { echo "$OUT" >&2; fail "net accounts: the defaults"; }
 s0_wine net accounts /minpwlen:8 /maxpwage:30 /minpwage:2 /uniquepw:5 /forcelogoff:15 >/dev/null || fail "net accounts: the system sets the password policy"
-OUT="$(acc)"
+OUT="$(netacc)"
 [ "$(line 'Force user logoff how long after time expires?')" = 15 ] && [ "$(line 'Minimum password age (days)')" = 2 ] &&
     [ "$(line 'Maximum password age (days)')" = 30 ] && [ "$(line 'Minimum password length')" = 8 ] &&
     [ "$(line 'Length of password history maintained')" = 5 ] ||
     { echo "$OUT" >&2; fail "net accounts: the values that were set"; }
 s0_wine net accounts /maxpwage:unlimited /forcelogoff:no >/dev/null || fail "net accounts: unlimited and no forced logoff"
-OUT="$(acc)"
+OUT="$(netacc)"
 [ "$(line 'Maximum password age (days)')" = Unlimited ] && [ "$(line 'Force user logoff how long after time expires?')" = Never ] ||
     { echo "$OUT" >&2; fail "net accounts: unlimited and never"; }
 OUT="$(as_wine "$STD" net accounts /minpwlen:9 || true)"
-[ "$(acc | sed -n 's/^Minimum password length: *//p')" = 8 ] || fail "net accounts: a standard user changed the password policy"
+[ "$(netacc | sed -n 's/^Minimum password length: *//p')" = 8 ] || fail "net accounts: a standard user changed the password policy"
 for bad in /minpwlen:15 /maxpwage:0 /minpwage:999 /uniquepw:25 /forcelogoff:0 /domain /sync; do
     if s0_wine net accounts "$bad" >/dev/null 2>&1; then fail "net accounts: $bad was taken"; fi
 done
 if s0_wine net accounts /minpwage:40 /maxpwage:30 >/dev/null 2>&1; then fail "net accounts: a minimum age above the maximum was taken"; fi
-[ "$(acc | sed -n 's/^Minimum password age (days): *//p')" = 2 ] || fail "net accounts: a refused change was kept"
+[ "$(netacc | sed -n 's/^Minimum password age (days): *//p')" = 2 ] || fail "net accounts: a refused change was kept"
 for v in MinPasswordLength MaxPasswordAge MinPasswordAge ForceLogoff PasswordHistoryLength; do s0_wine reg delete "$E" /v $v /f >/dev/null 2>&1 || true; done
 kill_servers
 ok st_net_accounts_password_policy_is_kept_and_shown
@@ -6616,7 +6959,7 @@ secpol_open_threshold()   # the Properties sheet of the lockout threshold, the n
     XD mousemove 50 182 click 1; XD key ctrl+a BackSpace; XD type 3; sleep 1
     XD key Return
 }
-secpol_shot() { DISPLAY=":$DNUM" xwd -root -silent 2>/dev/null | convert xwd:- "/var/tmp/wex-run/secpol-$1.png" 2>/dev/null || true; cp "$POL/secpol-win.out" /var/tmp/wex-run/secpol-win.out 2>/dev/null || true; }
+secpol_shot() { DISPLAY=":$DNUM" import -window root "/var/tmp/wex-run/secpol-$1.png" 2>/dev/null || true; cp "$POL/secpol-win.out" /var/tmp/wex-run/secpol-win.out 2>/dev/null || true; }
 secpol_windows() { XD search --onlyvisible --name 'Local Security Settings' 2>/dev/null | wc -l; }
 secpol_offer() { XD search --onlyvisible --name 'Administrator rights' 2>/dev/null | wc -l; }   # the message box of the offer, by its own title
 # a limited administrator and a standard user: the save is refused with ERROR_ACCESS_DENIED, nothing is left in the spool
@@ -7011,9 +7354,21 @@ for b in 64 32; do
 done
 # the environment (WO 3): USERDOMAIN is the domain's flat name (wineboot's Volatile Environment), USERNAME and the
 # profile folder the plain name; a local account's USERDOMAIN is not the domain
-OUT="$(dom_probe "$DOM" 64 env USERDOMAIN)"; grep -qx 'env=WEXLAB' <<<"$OUT" || { echo "$OUT" >&2; fail "domain: USERDOMAIN of a domain account"; }
-OUT="$(dom_probe "$DOM" 64 env USERNAME)"; grep -qx 'env=wexdom' <<<"$OUT" || { echo "$OUT" >&2; fail "domain: USERNAME of a domain account"; }
-OUT="$(dom_probe "$DOM" 64 env USERPROFILE)"; grep -qix 'env=C:\\users\\wexdom' <<<"$OUT" || { echo "$OUT" >&2; fail "domain: the profile folder of a domain account"; }
+# (env=error203 is ERROR_ENVVAR_NOT_FOUND: the variable was missing from the process; it flaked twice, batches 1143 and
+# 1144, and passed alone. dom_env_fail says what the process saw: its wineserver's start, the Volatile Environment the
+# user's prefix holds and the user's processes, so a third time shows whether wineboot had not written it yet.)
+dom_env_fail()   # dom_env_fail WHAT
+{
+    { echo "--- $1: probe output [$OUT]"; echo "--- the probe's wine log (wineboot, server, environment):"
+      grep -iE 'wineboot|volatile|environment|wineserver|err:' "$ROOT/dom.err" | head -20
+      echo "--- Volatile Environment in $DOM's prefix:"
+      run_as "$DOM" env WINEDEBUG=-all timeout 60 "$BUILD/wine" reg query 'HKCU\Volatile Environment' 2>&1 | tr -d '\r' | head -20
+      echo "--- $DOM's processes:"; ps -u "$DOM" -o pid,etimes,stat,args | head -10; } >&2
+    fail "domain: $1"
+}
+OUT="$(dom_probe "$DOM" 64 env USERDOMAIN)"; grep -qx 'env=WEXLAB' <<<"$OUT" || dom_env_fail "USERDOMAIN of a domain account"
+OUT="$(dom_probe "$DOM" 64 env USERNAME)"; grep -qx 'env=wexdom' <<<"$OUT" || dom_env_fail "USERNAME of a domain account"
+OUT="$(dom_probe "$DOM" 64 env USERPROFILE)"; grep -qix 'env=C:\\users\\wexdom' <<<"$OUT" || dom_env_fail "the profile folder of a domain account"
 OUT="$(dom_probe "$STD" 64 env USERDOMAIN)"; grep -q '^env=.' <<<"$OUT" && ! grep -q '^env=error' <<<"$OUT" && ! grep -q 'WEXLAB' <<<"$OUT" || { echo "$OUT" >&2; fail "domain: USERDOMAIN of a local account"; }
 # SYSTEM (session 0) keeps the computer name, never the well-known SIDs' "NT AUTHORITY"
 OUT="$(s0_wine "$ROOT/probes/tierprobe64.exe" env USERDOMAIN | tr -d '\r')"

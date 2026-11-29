@@ -77,6 +77,7 @@ See [WEXDEV.md](WEXDEV.md) for exact commands, overrides, dependencies and accep
 * `scripts/test_wex_sysrun.sh`: `sudo bash scripts/test_wex_sysrun.sh`; requires gcc, python3, setpriv and runuser. Creates throwaway users/group, a setgid fixture under `/opt/wexsysrun-test-$$`, and temporary homes; trap removes them and kills fixture processes. Prints individual PASS/refusal results. Runtime not stated. `tools/wex-sysrun/wex-sysrun.c` is the launcher and `tools/wex-sysrun/sysrun-probe.c` its fixture, not standalone harness commands.
 * `scripts/test_b3_machine_root.sh`: `sudo bash scripts/test_b3_machine_root.sh`. Exercises `scripts/setup-machine-root.sh` against disposable `/tmp` fixtures using `WEX_MACHINE_ROOT`, `WEX_SKEL_PFX`, `WEX_MACHINE_GROUP`, `WEX_BACKUP_DIR`, `WEX_SKIP_WINEBOOT=1`, `WEX_SYSRUN_ENABLE=0`. Creates/deletes test users/groups and directories, changes fixture ACLs and modes, and writes temporary logs. Requires ACL utilities; runtime not stated. This is Unix-tier testing, not proof of Windows elevation.
 * `scripts/check-dcomp-surface-screen.sh`: `bash scripts/check-dcomp-surface-screen.sh` in its expected wexbuild environment. Hardcodes `/root/WE-prefetch/build/wow64`, `/root/dc-pfx`, display `:79`; kills all matching wineserver and Xvfb processes, replaces `/root/grab`, captures up to 400 X screen frames and reports green/yellow observations. Requires Xvfb, xwd, xwdtopnm and Pillow; Wine test timeout 90 seconds, initialization up to 150 seconds. It is not safe in a shared distro.
+* Screen captures: `xwd -root` (Debian x11-apps 7.7) can return black for a window that lies wholly inside another window of the same visual and colormap, because it reads the overlap through the lower window. This caused B136's false "black Save As". Before chasing anything black, confirm it with `import -window root` or a direct root `XGetImage`. `check-dcomp-surface-screen.sh` and `scripts/wexbuild-root/dc2.sh` still capture with xwd.
 * `scripts/dwm-probes-README.md` lists exact MinGW commands for the four host measurement probes, their outputs and what they measure. For example, from repo root: `x86_64-w64-mingw32-gcc -Wall -O2 scripts/dwm-frame-metrics-probe.c -o dwm-frame-metrics-probe.exe -lgdi32 -luser32 -ldwmapi`. The executable writes stdout and `Z:\tmp\dwm-frame-metrics-probe.txt`; runtimes are not stated. Other `scripts/dwm-*-probe.c` files are separate visual probes; inspect each source and its caller for arguments and lifetime.
 * `scripts/theme-gallery-probe.c`: from repo root, `x86_64-w64-mingw32-gcc -municode -mwindows -o theme-gallery-probe.exe scripts/theme-gallery-probe.c -luxtheme -lcomctl32 -lgdi32 -luser32 -ladvapi32`. Run `theme-gallery-probe.exe STYLE LOG`, where STYLE is a `.msstyles` path or `-` to keep the current style and LOG is optional. It applies a style, opens two control galleries for 40 seconds and overwrites the specified log. Inspect source for temporary manifest behavior before use.
 * `scripts/sync-files.py`: `python3 scripts/sync-files.py BASE [--deleted] [--full]` prints selected project and stock paths; `--deleted` selects deletions, `--full` includes tracked `src` files. Requires initialized Wine submodule; does not itself copy. `python3 scripts/sync-archive.py PATH_LIST > archive.tar` streams listed repo files as tar, normalizing known text extensions to LF and preserving tracked Git modes. `python3 scripts/sync-overlay.py SOURCE PATH_LIST > overlay.tar` streams mapped private overlays. `python3 scripts/sync-delete.py DEST_ROOT < PATH_LIST` unlinks listed files/symlinks inside that root: destructive, validate the list and destination first. Runtime depends on selected files.
@@ -384,7 +385,10 @@ VMs at once.
 `scripts/lab/wex-run.sh MODE` does the whole chain above for the worktree it lives in (wexbuild, root):
 `wsl.exe -d wexbuild -u root -- bash /mnt/d/DeepThought/Projects/<worktree>/scripts/lab/wex-run.sh MODE`.
 Run it from PowerShell, not Git Bash (Git Bash rewrites the `/mnt/d/...` path). One run at a time in wexbuild; it
-answers `BUSY` when a suite or build is running.
+answers `BUSY` when a suite or build is running. **Runners only** (since 2026-11-28): it refuses (exit 2, before it
+creates anything) unless the WSL distribution is named `wexbuild*` or `wexgpo*` or has the marker
+`/etc/wineexplorer-runner` (`wexgpo-provision.sh` creates it); `WEX_RUNNER_OK=1` accepts a throwaway machine. Never in
+the owner's `Debian` (the VM test distro, with other agents' guests in it).
 
 | Mode | Does | When | Minutes (2026-11-14) |
 |---|---|---|---|
@@ -480,6 +484,9 @@ check at minute 4); now:
   a failure only the names that are new are handed back, so the suite's state stays that of the restored snapshot.
   Writing a new section: keep setup that later sections need between sections (outside `if section ...`), put a
   section's own temporary changes inside it, and end it with the state it found (sessions down, files back).
+  A section may define its own helpers but must not change a function defined before it (the suite's or an earlier
+  section's): every later section would get the changed one. The section fails with "redefines functions defined
+  before it"; give the helper a new name (s0_xproc's two-argument `val` broke the gp sections that way).
 - **Lab suite (review decision 1):** `WEX_E1S6_LAB=1` runs the lab's sections (`c4_lab`, `r8e2e`, the R8 cases in
   `c4_r8`) and a smoke set of ordinary sections with the lab build, instead of the whole normal suite again: the
   lab build changes the server (registry, token, process, file, fd, named pipe), wexhost, the profile DLLs of both
@@ -715,3 +722,8 @@ Wine runs without a VM (wexbuild, root):
   `runuser -u wexsys -- env -i HOME=TMPDIR WINEPREFIX=/var/lib/wineexplorer/machine ... /usr/local/bin/wine`. A
   standard user's Wine refuses that prefix ("no session 0 server is running for it"); use `/home/wineuser/.wine`.
 - `timeout` cannot run a shell function ("failed to run command"): put `timeout` inside the function.
+
+**Stopping what a test started (`scripts/wexbuild-root/lib-stop-mine.sh`).** The headless test scripts of `scripts/wexbuild-root`
+stop only their own wineserver (by prefix), foot clients and Xvfb (`stop_mine`), and processes of their own prefix that match a
+pattern (`kill_mine_matching`), never `pkill -9 -x wineserver` or `pkill Xvfb`: another session's suite on the same machine
+uses them (all scripts of the directory were converted; the remaining `pkill` lines are scoped by user, display or app id).

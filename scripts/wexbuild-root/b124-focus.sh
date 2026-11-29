@@ -1,4 +1,5 @@
 #!/bin/bash
+LIBDIR=$(cd "$(dirname "$0")" && pwd)
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Copyright 2026 WineExplorer contributors
 # b124-focus.sh: the keyboard focus of a program that runs across a shell restart (B124), without a VM: headless wexcomp
@@ -13,7 +14,9 @@ W=/root/WE-chrome/build/wow64
 R=$(mktemp -d /tmp/wex-b124-XXXXXX); chmod 700 $R
 export XDG_RUNTIME_DIR=$R WLR_BACKENDS=headless WLR_RENDERER=pixman WLR_HEADLESS_OUTPUTS=1 LABWC_WEX_SHELL_SOCKET=wex-shell-0 WEX_SHELL_SOCKET=wex-shell-0
 unset DISPLAY
-pkill -9 -x wineserver; pkill -9 -x services.exe; sleep 1
+. "$LIBDIR/lib-stop-mine.sh"
+WINEPREFIX=/root/b124-pfx
+stop_mine; sleep 1
 mkdir -p $R/cfg
 cat > $R/cfg/rc.xml <<'EOF'
 <?xml version="1.0"?>
@@ -48,7 +51,7 @@ grep -q "foreground=SHELLDLL_DefView focus=SHELLDLL_DefView" $QL && echo "PASS n
 sleep 8
 echo "--- before the kill"; tail -n 6 $PL
 grim /root/b124-1.png
-pkill -9 -f 'C:.windows.system32.explorer.exe /shell'
+kill_mine_matching 'C:.windows.system32.explorer.exe /shell'
 sleep 3
 (timeout 150 ./wine explorer.exe /shell >>$L 2>&1 &)
 sleep 15
@@ -60,7 +63,7 @@ touch $WINEPREFIX/drive_c/focus.stop
 sleep 2
 echo "--- whole probe log"; grep -v tick $PL | uniq -f1 | head -40
 grep -ai "error\|assert\|warn" $R/comp.log | head -5
-./server/wineserver -k; pkill -9 -x wineserver; pkill -9 -x services.exe
+stop_mine
 kill $CPID 2>/dev/null; wait $CPID 2>/dev/null
 cp $R/comp.log /root/b124-comp.log; rm -rf $R
 exit $RC

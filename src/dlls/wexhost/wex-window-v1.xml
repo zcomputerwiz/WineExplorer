@@ -29,7 +29,7 @@
     for shell components (taskbars), and activation without tokens.
   </description>
 
-  <interface name="wex_window_manager_v1" version="15">
+  <interface name="wex_window_manager_v1" version="16">
     <description summary="manager interface for privileged window controls">
       Allows obtaining a wex_window_v1 interface for an xdg_toplevel.
       Only advertised to privileged clients on the wex-shell socket.
@@ -89,6 +89,7 @@
       <entry name="dark" value="2" summary="dark default tint"/>
       <entry name="tint" value="4" summary="the tint argument replaces the default tint"/>
       <entry name="region" value="8" summary="the backdrop covers the given region only"/>
+      <entry name="class_shadow" value="16" summary="the shadow of a CS_DROPSHADOW window class (XP's: 8 px to the right and below, fading out); a compositor that does not know the bit draws none"/>
     </enum>
     <request name="set_effects" since="13">
       <description summary="set the DWM effects of a window by shared handle">
@@ -100,7 +101,11 @@
 
         corner_radius is clamped to 0..32 like wex_window_v1.set_corner_radius
         (which stays, for a window's owner). tint is straight (non-premultiplied)
-        0xAARRGGBB, used when the tint flag is set. region is in window
+        0xAARRGGBB, used when the tint flag is set; without the tint flag the
+        compositor uses the default tint of the shared table for that material
+        (wex_material_default_tint in the shell's wexhost.h: Mica and Acrylic have
+        one, light and dark; blur and gradient have none), so an explicit tint with
+        alpha 0 is the material without tint. region is in window
         logical coordinates (left, top, right, bottom) and used when the region
         flag is set. The backdrop is drawn behind the window's own pixels, so
         it shows through only where the window is translucent. Without
@@ -224,6 +229,28 @@
       <arg name="modifiers" type="uint"/>
       <arg name="state" type="uint"/>
     </event>
+    <request name="set_material" since="16">
+      <description summary="the luminosity and colour blend of a window's material">
+        Privileged clients only. For the window named by the shared handle
+        (as in set_effects), after set_effects: the backdrop (mica or acrylic,
+        with its blur) is not drawn as a tint over the blurred view but by two
+        blends. First a luminosity blend: the blurred view keeps its hue and
+        saturation and takes the lightness lum_y (0..255) at the weight
+        lum_opacity (0..255, 255 is fully). Then a colour blend: the tint
+        colour of set_effects (its hue and saturation, at the lightness of the
+        result) at the weight tint_alpha (0..255); with a neutral tint that
+        only removes saturation, and its own alpha in set_effects is not used.
+        The luma weights are 0.30, 0.59 and 0.11. set_effects replaces all
+        effects of the window, so it clears the material; blur and gradient
+        backdrops ignore it. An unknown or stale handle is a harmless no-op,
+        and a compositor without this request draws the tint over the blurred
+        view as before.
+      </description>
+      <arg name="handle" type="string"/>
+      <arg name="lum_y" type="uint"/>
+      <arg name="lum_opacity" type="uint"/>
+      <arg name="tint_alpha" type="uint"/>
+    </request>
   </interface>
 
   <interface name="wex_render_surface_v1" version="1">

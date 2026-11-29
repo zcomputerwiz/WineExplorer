@@ -217,6 +217,77 @@ consumed** (`server/thread.c`). So:
 - Threads of another server, handles inside a remote process (`DuplicateHandle`), and memory writes: not in this
   design.
 
+**X3 as built (2026-11-27, Wine `claude/x3-process-waits`, `server/session0_xproc.c`):**
+- Routing: session 0's `open_process` asks `session0_id_owner` whose live block the id is in (not session 0's own) and
+  `x_peer_of_server` for that server's epoch. No link: `STATUS_INVALID_CID`, as before X3.
+- The open is asynchronous, in the `accounts_forward` pattern: `open_process` answers `STATUS_PENDING` with a call
+  object in its handle; `NtOpenProcess` waits on it and takes the handle with the new request `x_process_result`. The
+  call runs `OPEN` (kind `WEX_X_KIND_PROCESS`, the name is the id), then `INFO` (new frame `WEX_X_INFO`, class in the
+  body) when the limited query right was granted, then `SUBSCRIBE` when `SYNCHRONIZE` was. A wait-only open asks the
+  owner nothing more.
+- Queries: the owner answers `INFO` from its own process (`struct wex_x_process_info`: `get_process_info`'s fields and
+  the image's NT name), with the limited query right in the entry, for the listed classes only (others: a FIXME per
+  class at the owner, `STATUS_NOT_SUPPORTED`). Session 0 takes it at the open and again at the death notice, and
+  `get_process_info` / `get_process_image_name` on the remote handle answer from it, so `ProcessBasicInformation`,
+  `ProcessTimes`' creation and exit times, `ProcessSessionInformation`, `ProcessWow64Information`,
+  `ProcessImageFileName(Win32)` and `GetPriorityClass` work without a round trip per query. Limit: a priority class
+  changed after the open is not seen (taken again at the death notice only). User and kernel times are 0, as Wine
+  gives them for any process but the caller's own.
+- **The owner is a user's server, of that user's account.** Session 0 does not take from it what it already knows:
+  a reply whose pid is not the one asked for is refused, and the session is the link's. The image name, exit code,
+  parent id and times stay the owner's claims: session 0 code must not base a security decision on them beyond what
+  that user could claim anyway.
+- **A deadline (the review):** the open ends after 5 s without an answer (a stopped or busy user's server) with
+  `STATUS_INVALID_CID`, as before X3; a late answer releases the owner's entry and frees the held one at once.
+- Every other request on the remote handle (`get_process_from_handle`) is `STATUS_NOT_SUPPORTED`, with a FIXME once
+  per request in session 0's log (so a lab run shows what a program asks for).
+- The remote object has its own type (named "Process", the process type's mapping), so SeDebugPrivilege's rule for
+  processes does not apply to it, and a descriptor that allows exactly the granted rights: `DuplicateHandle` asking
+  for more is `STATUS_ACCESS_DENIED`, for less is narrowed by session 0 as for any handle.
+- Death: the owner's process end calls `x_object_changed` (a stock change); the notice makes session 0 ask `INFO`
+  again (exit code, end time) and signal the object. The owner's epoch ending (M6) signals it with exit status
+  `STATUS_CONNECTION_DISCONNECTED`; so does a refresh the owner cannot answer.
+- The owner refuses the kind in session 0 itself (`STATUS_ACCESS_DENIED`): a user's server never opens session 0's
+  processes or another user's (M3's first rule).
+- `WEX_SESSION0_VERSION` 9 (the new frame and kind). Tests: suite section `s0_xproc` (`scripts/x3-process-probe.c`).
+
+**X4 as built (2026-11-27, Wine `claude/x4-process-read-token`, on X3):**
+- Two frames, `WEX_X_READ` (an address and at most `WEX_X_MAX_READ`, 60 KiB, so the reply is one frame) and
+  `WEX_X_TOKEN` (the access asked for on the token), served through the kind's new `read` and `token` operations.
+- Session 0's side: `read_process_memory` and `open_token` on the remote handle give `STATUS_NOT_SUPPORTED` (as every
+  unserved request, X3); ntdll then calls the new request `x_process_call` (`WEX_PCALL_READ` or `WEX_PCALL_TOKEN`),
+  waits on the call and takes the result with `x_process_result` (the bytes, or the token's handle). A read is split
+  into pieces in ntdll; a later piece's failure gives `STATUS_PARTIAL_COPY`. The same 5 s deadline as the open
+  (`STATUS_IO_TIMEOUT`, an error status), late answers dropped.
+- The owner reads through its own process object (`read_process_memory`, the path a local `VM_READ` read takes),
+  with `PROCESS_VM_READ` in the reference; never a Unix pid from the caller, never a descriptor handed out.
+- The token: the owner checks the requested access against the token's own descriptor for the caller's token (the
+  reference's, from `link_bound_token`), with the limited query right in the reference, and sends the description and
+  the rights given; session 0 builds the token only through `link_bound_token`, bound to the link's account and
+  session, and makes the handle with those rights. The kind is refused in session 0 itself, so a user's server never
+  gets a token this way.
+- **The review's fixes:** the token's descriptor is checked for the caller of `OpenProcessToken` (its thread's token
+  if impersonating, else its process's), described and sent with the request as `OPEN` sends its own, not for the
+  identity that opened the process; and the handle's rights are the owner's mask clamped to the mapped request (all
+  it gives only for `MAXIMUM_ALLOWED`).
+- **The token is a copy made at the open.** Adjusting it (privileges, its default DACL) does not reach the real
+  process; on Windows it is the same object.
+- **Its groups, privileges and elevation are the user's server's claims**; only the user SID is bound to the link's
+  account (T1). X4 is batched only together with the hardening that verifies Administrators and the other privileged
+  groups of link-bound tokens against session 0's accounts record (the reviewer's condition).
+- Not in this change: `NtQueryVirtualMemory` (`VirtualQueryEx`) on a remote process is `STATUS_NOT_SUPPORTED`, with
+  X3's FIXME, so a lab run shows who asks.
+- **A session's system role's memory is not readable over X4** (access denied): the system role is not dumpable, so
+  its owner, the user's server, cannot read it for anyone. This is deliberate: a read past that would need Linux
+  privileges for session 0 (`CAP_SYS_PTRACE` or root), which session 0 does not have (it is not root-equivalent).
+  Windows differs: there SYSTEM with `SeDebugPrivilege` can read it.
+- Tests (`s0_xproc`): session 0's 64-bit opener reads a 200 KiB buffer of a standard user's process (four pieces)
+  byte for byte, an unmapped address gives an error, a handle without `PROCESS_VM_READ` is refused (5); 64-bit and
+  32-bit openers get the process's token, whose user is the standard user's SID and whose session is the user's,
+  with no SYSTEM group. With B132: a process of the session's system role opens, its token is the user's mapped
+  token (the user's SID, SYSTEM deny-only, never session 0's SYSTEM), and its memory read is refused (5)
+  (`st_session0_opens_a_system_roles_token_as_the_users_mapped_token`).
+
 ## M4. Global sections: anonymous, exact-sized, sealed (P2)
 
 Only **anonymous (pagefile-backed) sections** are shared across servers. Session 0 creates the backing itself for a
@@ -417,6 +488,49 @@ session (session 0 as owner: the session of the peer's link; a user's server as 
 `STATUS_ACCESS_DENIED`; malformed: `STATUS_INVALID_PARAMETER`. On the caller's side, `x_describe_caller()` takes the
 thread's effective token (its impersonation token, else the process's) and refuses an impersonation token below
 `SecurityImpersonation` with `STATUS_BAD_IMPERSONATION_LEVEL` before describing anything.
+
+### Link-bound tokens: what session 0 believes (B132, 2026-11-27)
+
+Before this, only the user SID of a user's server's description was bound to the link's account (T1); groups,
+privileges, integrity and elevation were believed, and a service-account user (SYSTEM, LocalService,
+NetworkService) passed as it was. So a session's system role (SYSTEM inside the user's own server, under the user's
+uid) was SYSTEM in session 0, with Administrators enabled and System integrity, and passed every SYSTEM-only access
+check of a session 0 service (reproduced on master: suite section `s0_hardening`, eventlog-probe's `tokenview`).
+Now, in session 0 (`session0.c`, `link_policy`, called by `link_bound_token`; not in development mode):
+
+- **The system role is the account.** A described service-account user is replaced by the uid's own account SID
+  (`accounts_own_sid`); the service SID stays only as a deny-only group (a deny ACE still matches, an allow ACE no
+  longer does), and the token gets INTERACTIVE, as the user's own limited token has. Without an account record the
+  token is refused. This holds for administrators' servers too: SYSTEM in someone's session is never session 0's
+  SYSTEM; the consented paths (the broker, the MSI host) are the way there.
+- **Truth per group: session 0's accounts record**, looked up at every build (`lookup_account`, `accounts_own_domain`;
+  no cache, so a demoted account loses it at its next link or open; tokens already built are copies and are not
+  revisited). An administrator's own description (not a mapped system role) is believed as described, its limited
+  token and the broker's elevated one alike (T1). Every other description is cut as UAC's filtered token is:
+  - every BUILTIN alias but Users (545) and Guests (546) deny-only: the record models only Administrators (the admin
+    group, Domain Admins), so Backup Operators and the others cannot be verified yet (a documented limitation);
+  - domain groups kept only when verified (a domain record's recorded groups, or 513 of the account's own domain, its
+    primary group), never Domain, Schema or Enterprise Admins;
+  - every other NT-authority SID kept only when it is a computed logon group (2 NETWORK, 3 BATCH, 4 INTERACTIVE,
+    7 ANONYMOUS, 11 Authenticated Users, 13 and 14, 15 This Organization, 5-x-y the logon SID, 64-x the
+    authentication package, 113 and 114 the local account groups), else deny-only: SYSTEM, LocalService and
+    NetworkService claimed as groups, SERVICE, NT SERVICE\x, Enterprise Domain Controllers and anything not listed
+    (the review: a role SID claimed as a group would pass its ACEs as the user SID did);
+  - privileges: a standard user's (SeChangeNotify, SeShutdown, SeUndock, SeIncreaseWorkingSet, SeTimeZone; a TODO
+    reads LSA's rights assignment for verified groups);
+  - integrity at most Medium; elevation Limited for an administrator's mapped token, else Default;
+  - the owner reset to the user when it is no longer an enabled group (BA, or SY after the mapping), and a primary
+    group of SYSTEM or Administrators reset to the account's 513 (the user's own domain or machine); the default DACL
+    as described.
+- Tests: `s0_hardening` (normal suite: the system role through the bridged event log pipe, before and after) and,
+  in the lab suite's `s0_x0`, a description that claims SYSTEM as an enabled group (the lab's `open claim=sy`, a
+  user's server gone wrong) comes to session 0 deny-only (`reftoken`).
+- Session 0 logs each uid once per kind (its system role mapped; its description limited).
+- **Not in this change:** the registry channel (`start_registry_client`, `create_bound_token`) still gives a session's
+  system role session 0's HKLM as described. The same hole, worse; tracked as its own bug (a decision of the owner's,
+  since T1 made it so).
+- The EventLog service's test operation `WEX_EVTLOG_TOKENVIEW` answers only while session 0's EventLog key has
+  `WexTestOps` = 1 (the suite sets and removes it); it reports only the caller's own token and a fixed check.
 
 ### Subscriptions and tries (condition 2)
 

@@ -36,6 +36,18 @@ set -u
 # file during a run cannot change the run.
 main() {
 MODE=${1:?labsuite|normalsuite|t1suite|lab|normal|full|labt1|build|clean}
+# Runners only, before anything is created: a run in the owner's shared Debian distribution (the VM test distro,
+# with other agents' guests in it) changed its accounts and /var/tmp (2026-11-28). A runner is a WSL distribution
+# named wexbuild* or wexgpo*, or one with the marker /etc/wineexplorer-runner (the provisioning scripts create it);
+# WEX_RUNNER_OK=1 accepts a throwaway machine.
+case "${WSL_DISTRO_NAME:-}" in
+wexbuild*|wexgpo*) ;;
+*)  if [ ! -e /etc/wineexplorer-runner ] && [ "${WEX_RUNNER_OK:-}" != 1 ]; then
+        echo "wex-run.sh: refused: '${WSL_DISTRO_NAME:-not WSL}' is not a runner (wexbuild*, wexgpo*, or a machine" \
+             "with /etc/wineexplorer-runner); WEX_RUNNER_OK=1 for a throwaway machine (docs/TOOLING.md, \"wex-run\")" >&2
+        exit 2
+    fi ;;
+esac
 D=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 TREE=$(basename "$D")
 SNAP=/root/wex-snap/$TREE
@@ -100,6 +112,8 @@ fi
 # A git worktree's .git file names a Windows path (D:/...): translate it for WSL.
 if [ -f "$D/wine/.git" ]; then
     GD=$(sed -n 's/^gitdir: //p' "$D/wine/.git" | tr -d '\r' | sed 's#^\([A-Za-z]\):#/mnt/\L\1#')
+    # a submodule's gitfile holds a path relative to the submodule's folder: make it absolute
+    case $GD in /*) ;; *) GD=$(cd "$D/wine/$GD" && pwd) ;; esac
     WGIT=(git --git-dir="$GD" --work-tree="$D/wine")
     [ -f "$GD/commondir" ] && GD=$(cd "$GD/$(tr -d '\r' < "$GD/commondir")" && pwd)
 else
@@ -109,6 +123,7 @@ fi
 # the same for the superproject when it is a worktree
 if [ -f "$D/.git" ]; then
     SGD=$(sed -n 's/^gitdir: //p' "$D/.git" | tr -d '\r' | sed 's#^\([A-Za-z]\):#/mnt/\L\1#')
+    case $SGD in /*) ;; *) SGD=$(cd "$D/$SGD" && pwd) ;; esac
     SGIT=(git -C "$D" --git-dir="$SGD" --work-tree="$D")
 else
     SGIT=(git -C "$D")

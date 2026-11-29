@@ -1,5 +1,94 @@
 # Changes to stock Wine / third-party code
 
+Convention for experimental items: work that is complete and tested but has no consumer yet stays in the code, switched off.
+`WINE_EXPERIMENTAL` turns such items on. It is a list of feature names separated by commas or spaces, compared case-insensitively;
+`all` turns every item on, while `none` or an unset variable turns none on. The variable is read when the feature is used, so a
+process may set it before then. One helper parses it: `__wine_experimental_enabled(name)` in `include/wine/experimental.h`. Each
+experimental entry below names its feature.
+
+## coremessaging: Windows.System.DispatcherQueue, experimental, off unless `WINE_EXPERIMENTAL=dispatcherqueue` (UWP, Wine branch `claude/coremessaging-dq` d840cb8f, 2026-11-27)
+
+* `include/wine/experimental.h` (new, listed in `include/Makefile.in`): the shared `WINE_EXPERIMENTAL` parser described above.
+* `dlls/coremessaging/dispatcher.c` (new), `main.c`, `private.h`, `classes.idl`, `Makefile.in` (imports user32): a system
+  `Windows.System.DispatcherQueue` class (the statics) and a real queue for `DispatcherQueueController::get_DispatcherQueue`,
+  `CreateOnDedicatedThread` and `CreateDispatcherQueueController`.
+  * A queue belongs to one thread. It runs its work from that thread's message loop through a message-only window, high priority
+    first, and any thread can queue work. A dedicated-thread queue runs its own loop.
+  * `GetForCurrentThread` returns the calling thread's queue, or NULL with S_OK when the thread has none.
+  * Timers are Win32 timers on the queue's window.
+  * `ShutdownQueueAsync` raises ShutdownStarting, runs the queued work, completes, then raises ShutdownCompleted. A controller
+    released without a shutdown shuts its queue down. `GetDeferral` on the ShutdownStarting arguments is still a stub.
+* Off (the default): the controller is the earlier stub. `get_DispatcherQueue` and `CreateOnDedicatedThread` return E_NOTIMPL,
+  `ShutdownQueueAsync` completes at once, and the DispatcherQueue class isn't served (CLASS_E_CLASSNOTAVAILABLE).
+* Why: it is a complete, tested Windows API that used to fail with E_NOTIMPL. Notepad doesn't need it: InputHost only calls
+  `GetForCurrentThread`, which returns S_OK and NULL on Windows there. It is kept for upstream; the owner's rule (2026-11-26) is to keep
+  tested work in the code, switched off.
+* Blast radius with the flag off: none, because the behaviour is the earlier stub. Nothing in WineExplorer sets the flag.
+* Test: `dlls/coremessaging/tests/coremessaging.c`.
+  * The tests turn the flag on unless `WINE_EXPERIMENTAL` is already set. The upstream tests lose their todo_wine markers, and
+    `test_DispatcherQueue_Statics` is new: GetForCurrentThread, priority order, a one-shot timer, and a controller released without a
+    shutdown.
+  * `test_experimental_off` (Wine only) clears the variable and checks the stub answers.
+  * Results: 274 tests, 0 failures on Wine x86_64 and i386. With `WINE_EXPERIMENTAL=none`, the upstream tests fail with the stub
+    answers and nothing crashes. The Windows 11 host (x64 and x86) passed the 267 tests of 9464442f; the off test is skipped there.
+
+## imm32: CtfImmTIMActivate, text services on window activation (UWP, Wine branch `claude/ctfimm-tim`, 2026-11-26)
+
+* `dlls/imm32/imm.c`, `imm32.spec`: `CtfImmTIMActivate(hkl, activate)` was a bare `@ stub` (a call aborted the process). It now
+  gives the calling thread an apartment (the existing implicit COM initialisation) and an active msctf thread manager
+  (`TF_CreateThreadMgr` + `Activate`, loaded dynamically, kept until the thread's default IME window is destroyed, whatever the apartment: Windows 11 creates it in an MTA thread too and keeps it when the thread leaves the implicit STA for the MTA); with
+  FALSE it does nothing; returns S_OK. The default IME window calls it on `IME_INTERNAL_ACTIVATE` (sent by win32u when a window of
+  the thread is activated).
+* Measured on Windows 11 (`tests/uwp/alpc/tsf-probe.c`, 64- and 32-bit): user32 calls `CtfImmTIMActivate(hkl, TRUE)` on the first
+  activation of a window of the thread (SetForegroundWindow, SetFocus, SW_SHOWDEFAULT, WS_VISIBLE), not on SW_SHOWNOACTIVATE or for
+  message-only windows; afterwards `TF_GetThreadMgr` returns the thread's manager. The 32-bit export takes two stack arguments.
+  Wine now gives the same answers for all probe cases; Windows also creates `CicMarshalWndClass` / `MSCTFIME UI` and loads
+  `TextInputFramework.dll`, which Wine's msctf does not have.
+* Why: Notepad's (Windows App SDK) UI thread gets its text services this way inside `ShowWindow`. On its own this does not move
+  Notepad further (lab b37), but it removes an abort for any caller and matches Windows.
+* Blast radius: every thread that activates a window now loads msctf.dll and holds an activated thread manager (Windows does the
+  same). Programs that create their own manager get the same per-thread object.
+* Test: `dlls/imm32/tests/imm32.c` `test_CtfImmTIMActivate`. Lab: imm32 test x86_64 5600 / i386 5597 tests (with the MTA cases), 0 failures. msctf's
+  `inputprocessor` test times out in the lab with and without the change.
+
+## server: the reply to a synchronous ALPC request goes to its thread only (UWP, Wine branch `claude/alpc-sync-reply` 74e1c977, 2026-11-27)
+
+* `server/alpc.c`: a request sent with `ALPC_MSGFLG_SYNC_REQUEST` remembers its thread, and so does its reply. Only that thread
+  receives the reply, and only that thread's wait finds the port signaled for it. Before, the reply made the port signaled for every
+  waiter, including wait completion packets (which test the object with no waiting thread).
+* Measured on Windows 11: on a waitable port (`ALPC_PORFLG_WAITABLE_PORT` 0x40000, which CoreMessagingXP uses for its connections)
+  the port isn't signaled while nothing waits, and a wait completion packet on it doesn't fire for the reply to a synchronous request.
+  A port without the flag is always signaled on Windows; Wine keeps "signaled when a message is queued" for those (unchanged).
+* Why: CoreMessagingXP keeps a wait packet on its UI thread's ALPC port. Under Wine the packet fired for the reply its own synchronous
+  call had already taken, and the dispatcher then waited forever in a receive. That cost Notepad its second timer tick and its page
+  load in 4 runs of 5. With the fix: 2 of 2 (lab, prefix at 10.0.19045).
+* Test: `dlls/ntdll/tests/alpc.c` `test_alpc_messages` connects a waitable client and checks the port and the packet around a
+  synchronous request. Wine x86_64 and i386, and Windows 11 x64: 1840 tests, 0 failures.
+* Follow-up (Wine branch `claude/alpc-sync-reply-dead` 44892941): if the thread that sent a synchronous request no longer exists
+  when its reply is queued, the reply is queued as an ordinary one, so it doesn't sit in the queue until the port closes. Limits:
+  a thread that exits after its reply was queued still leaves that reply until the port closes, and Windows wasn't measured for
+  this case. Test: ntdll alpc test, Wine x86_64 and i386, 0 failures.
+
+## ntdll: the version name win11_23h2, unused by default (UWP, Wine branch `claude/appdefaults-win11-23h2-off` 8a7764f9 on 98fccfd7, 2026-11-27)
+
+* `dlls/ntdll/version.c`: a new version name `win11_23h2`. It is 10.0.22631, with the Windows 11 suite and product type (workstation)
+  and no CSD. It can be selected with `HKCU\Software\Wine\AppDefaults\<exe>\Version` like the other names.
+* Not set for any program. WineExplorer's shipped build is 10.0.19045, which is below 26100, so the Windows App SDK's CoreMessagingXP
+  already takes the packet mode that works under Wine. An AppDefaults line for Notepad.exe (98fccfd7) was taken out again (8a7764f9):
+  as shipped, it only made Notepad.exe report another version.
+* What made Notepad's page load was the ALPC synchronous-reply fix (entry above), not the version.
+* Rule: if the shipped build is ever raised to 26100 or later before Wine handles CoreMessagingXP's packet mode from 26100 on
+  (keyed packets with APC context 0, whose completion it never notices under Wine, so its DispatcherQueueTimer never ticks), add one
+  `AppDefaults\<app>.exe\Version` = `win11_23h2` line per WinUI 3 app executable to `loader/wine.inf.in` (`[UserRegistry]` and
+  `[CurrentVersion]`, flag 2 so that a user's own value stays), and remove them all together once that mode works. The probe that
+  shows the gap is `tests/uwp/alpc/cmxp-timer-probe.c` (WineExplorer branch `claude/uwp-notepad-strips3`): with the prefix at 26100 it
+  gets 0 Ticks under Wine and 3 on Windows 11.
+* Limits of that mechanism: AppDefaults match the file name only, so any program with that name gets the version (Wine's classic
+  notepad.exe included). Keying by package isn't possible, because the version is fixed in `version_init`, before anything knows the
+  process's package identity.
+* Test: `dlls/ntdll/tests/rtl.c` `test_appdefaults_version` (Wine only): a copy of the test under a name with an AppDefaults entry
+  reports 10.0.22631, and the parent does not. Lab u13, x86_64 and i386: 600368/600369 tests, 0 failures.
+
 ## windows.security.enterprisedata: ProtectionPolicyManager (UWP, Wine branch `claude/enterprisedata-ppm`, 2026-11-26)
 
 * New module `dlls/windows.security.enterprisedata` (a registered WinRT activation DLL, like windows.security.authentication.onlineid) with
@@ -28,6 +117,35 @@
 * Test: `dlls/user32/tests/msg.c` (`test_IsGUIThread`): main thread TRUE; a new thread FALSE twice, then TRUE after PeekMessage, or
   after `IsGUIThread(TRUE)`. Wine lab, x86_64 and i386: the new checks pass; the msg test's other 188 failures (focus, PrintWindow,
   window regions under Xvfb) are the same with and without the change.
+* Follow-up (Wine branch `claude/isguithread-win32k` 46da8d46, 2026-11-27): Windows converts on the first win32k call of any kind
+  (probe: RegisterClassW, GetClassInfoExW, CreateCompatibleDC, LoadCursorW, SystemParametersInfoW, GetKeyState and more all give 1).
+  `dlls/win32u/sysparams.c` `set_gui_thread()`, called at the start of `NtUserRegisterClassExWOW`, `NtUserGetClassInfoEx`
+  (`class.c`) and `alloc_dc_ptr` (`dc.c`), which do not touch the thread's queue or session data. Notepad's UI thread calls only
+  RegisterClassW before CoreMessagingXP asks; it now gets TRUE as on Windows and registers its wake packet directly on its Init2
+  port (no private port). Not counted (client-side in Wine): RegisterWindowMessageW, GetStockObject, GetDpiForSystem,
+  SetThreadDpiAwarenessContext. Test: `msg.c` `is_gui_thread_first_call_proc` (RegisterClassW, GetClassInfoExW, CreateCompatibleDC
+  on a fresh thread). Lab msg test: x86_64 188 failures (as before); i386 207 failures with and without the change, on identical
+  lines (WM_COPYDATA, PrintWindow, focus, regions); none in the IsGUIThread tests.
+
+## ntdll: a package's own DLL beats a builtin of the same name (UWP, Wine branch `claude/package-dll-load-order`, 2026-11-26)
+
+* `dlls/ntdll/unix/loadorder.c`: in `get_load_order()`, for a native file outside the system directory, a file inside a package
+  installation directory gets `native,builtin`. The directory is matched strictly: a component named `WindowsApps` (case-insensitive)
+  with, directly below it, a component that parses as a package full name (five `_` separated fields, the resource id may be empty,
+  a 13 character publisher id from the package manager's base32 alphabet). No substring match, no hard-coded publisher id, no registry
+  or session reads. Order of precedence is unchanged: `WINEDLLOVERRIDES`, the AppDefaults and DllOverrides keys, then the
+  program-as-module rule, then this rule, then the version heuristics.
+* Why: the version heuristic gives a native Microsoft file the builtin first. Notepad ships its own `riched20.dll` (Office RichEdit,
+  class `RichEditD2DPT`) that Wine's builtin lacks; Windows loads the package copy because it is not a known DLL.
+* Blast radius: only DLLs in package folders whose name equals a Wine builtin: `riched20`, the VC runtime (`vcruntime140`,
+  `msvcp140` and variants) and `d3dcompiler_47`. `system32`, `syswow64`, installers and other folders are unaffected. The builtin stays
+  as the fallback, and `riched20=b` in the registry or `WINEDLLOVERRIDES` still forces it.
+* Test: `dlls/kernel32/tests/loader.c` (`test_package_dll_order`): a stand-in native DLL with a Microsoft version resource, loaded by full
+  path from two package folders and from non-package folders (not a package name, wrong parent, publisher id too short or with a
+  letter outside the alphabet, four fields, below a sub-folder, `xWindowsApps`), and by bare name from a copy of the test program in the
+  package folder. No `todo_wine`; passes on Windows 11 (x86_64 and i386, 0 failures) and in Wine x86_64 (0 failures; 3 before the change).
+  The i386 run in Wine fails the same 70 pre-existing cases with and without the change (73 before).
+* Design: `docs/uwp/DESIGN_PACKAGE_DLL_LOAD_ORDER.md`.
 
 ## services, sechost: SERVICE_CONFIG_FAILURE_ACTIONS (B105, 2026-11-25)
 
@@ -4857,6 +4975,7 @@ an empty client id means the client ids the calling process has used); `Invalida
 
 2026-11-23 (UWP, Wine branch `claude/staterepository`, found by running Notepad of the Windows App SDK, `docs/uwp/WINAPPSDK.md`):
 - `server/completion.c`, `server/thread.c`: fixes to the wait completion packets (the port of merge request 6911): the packet is initialised after allocation, it holds the sync object whose queue it is on, the wake loop is safe against removal, an object without a wait state is refused (`STATUS_INVALID_PARAMETER_3`). Wine 0e5c3352.
+- `server/completion.c` (`completion_wait_satisfied`): a wait completion packet taken by a thread already waiting in `NtRemoveIoCompletion` can be associated again; it stayed marked as queued, and the next `NtAssociateWaitCompletionPacket` failed with `STATUS_INVALID_PARAMETER_1` (UWP, 2026-11-27). CoreMessagingXP re-arms its packets every round, among them the one on its DispatcherQueueTimer. Test `test_rearm_wait_completion_packet` in `dlls/ntdll/tests/file.c`: Wine x86_64 3215 / i386 3225 file tests and Windows 11 x64 3227, 0 failures. Wine branch `claude/waitpkt-rearm` 51bb1a35.
 - ALPC (`server/alpc.c`, `server/protocol.def` with the generated `include/wine/server_protocol.h`, `server/request_handlers.h`, `server/request_trace.h`, `dlls/ntdll/unix/alpc.c`, `dlls/wow64/syscall.c`, `server/directory.c`): `NtAlpcConnectPort`, `NtAlpcAcceptConnectPort`, `NtAlpcSendWaitReceivePort`, `NtAlpcDisconnectPort` and `NtAlpcImpersonateClientOfPort` were stubs. The server now keeps the message queues of a connection port and of the two communication ports of each connection; requests, replies, datagrams, the connection request and answer, the port closed message and the context attribute follow what Windows 11 does (test `dlls/ntdll/tests/alpc.c`, 0 failures on Windows 11 and on Wine, x64 and x86; `tests/uwp/alpc/alpc-probe.c` prints the raw behaviour). `\RPC Control`, the directory of the connection ports of Windows, is a new root directory. Server protocol version 987. Not implemented: views, handle and security attributes of messages, completion lists. Wine abf3d5e1. `CoreMessagingXP.dll` of the Windows App Runtime hosts its registrar in the process and needs this.
 - `dlls/ntdll/alpc.c`, `ntdll.spec`, `include/winternl.h`: `NtAlpcQueryInformation`, the basic information class only (Wine 41b441a5).
 - `dlls/twinapi.appcore/static_lifetime.c` (new), `core_application.c`, `private.h`, `Makefile.in`: `IStaticLifetime` of `Windows.ApplicationModel.Core.CoreApplication` and its collection, the process-wide map of the factories of C++/WinRT classes with static lifetime (Wine 372efb0c).
@@ -5222,3 +5341,284 @@ periodic and exit saves use) instead of doing nothing. A server that is killed d
 changes were lost; the logon screen's last user (`DefaultUserName`, `logonui.exe` `save_default_user`, which now
 flushes) was lost this way in the classic stage. Test: `dlls/advapi32/tests/registry.c` `test_flush_key_saves` (a value
 set and flushed is in the prefix's `user.reg`; skipped off Wine).
+
+## Wine's internal locks in \Sessions\N\WineObjects (2026-11-26)
+
+Wine `claude/internal-locks-kernelobjects` (one commit per module on development; the branch name is from the first
+draft, which used `\KernelObjects`), from the audit in `docs/SESSION0_CROSS_SERVER.md` ("Audit: Wine's own names in
+`\BaseNamedObjects`") and the reviewer's choice of directory. Wine's own internal locks were in the session's
+`\BaseNamedObjects` or in `\BaseNamedObjects` itself. Session 0's local namespace is `\BaseNamedObjects`, which M1 will
+share with the sessions, so a session could then hold, or create first, a lock that session 0's processes wait on.
+They are now in `\Sessions\<the PEB's session>\WineObjects`, which no Win32 name reaches and M1 never forwards; each
+keeps the scope it had (the session's; the three absolute names were the server's, the same while a server holds one
+user session).
+
+- `server/directory.c`, `create_session`: a permanent `WineObjects` directory in every session, session 0's included
+  (NULL descriptor, like its siblings).
+- `include/wine/internal_lock.h` (new, LGPL; listed in `include/Makefile.in`): `WINE_INTERNAL_LOCK_DIR_FMT(W)` for code
+  that builds the name itself, and `wine_create_internal_mutex` / `wine_create_internal_semaphore` with `CreateMutexW`'s
+  and `CreateSemaphoreW`'s results and last errors.
+- Names built from the definition: `dlls/kernelbase/security.c` (`WineAppContainerRegistrationLock`, and its tests),
+  `dlls/win32u/font.c` (`__WINE_FONT_MUTEX__`), `dlls/win32u/sysparams.c` (`display_device_init`),
+  `dlls/winewayland.drv/wayland_zones.c` (`WineWaylandZones`).
+- `Create*W` replaced by the helper: `programs/services/services.c` (`__wine_SvcctlInstance`), `dlls/sxs/cache.c`,
+  `dlls/fusion/asmcache.c`, `dlls/winspool.drv/info.c`, `dlls/powrprof/powrprof.c`, `dlls/dinput/joystick_hid.c`,
+  `programs/winemenubuilder/winemenubuilder.c`, `programs/explorer/desktop.c` (the clipboard and display settings
+  restorer mutexes; `src/dlls/wexshell/desktop.c` takes the same objects).
+- `dlls/crypt32/rootstore.c`: the root import lock is a mutex (`crypt32_root_mutex`) instead of a semaphore created at
+  0, so the waiters wake when the importing process dies instead of waiting forever.
+- Test: `dlls/kernel32/tests/sync.c` `test_wine_internal_locks` (services.exe's instance mutex is in
+  `\Sessions\<session>\WineObjects`, not under its Win32 name nor `Global\`; skipped off Wine).
+
+## winewayland.drv: no layout request for a scale change alone (2026-11-27)
+
+`dlls/winewayland.drv/wayland_wex.c` (`wayland_wex_update_hosting`), `waylanddrv.h` (`wex_host_client`,
+`wex_host_scale`); Wine `claude/wayland-scale-driver-hold`. A hosted native group's layout request (`configure_foreign`)
+is not sent when only the output scale changed since the last one (same Win32 client rectangle): the shell converts the
+placement first (`wex_scale_changed`, the window keeps its top left and device-independent size) and the request follows
+the converted rectangle. Sending it at once, from the unconverted rectangle at the new scale, resized the native client
+for the other scale and raced the conversion. Maximized and fullscreen windows keep the driver's own conversion. Test:
+`scripts/wexbuild-root/wayland-scale-cycle.sh`, ten runs, hosted foot and the plain window 60 of 60 checks each
+(`docs/WAYLAND_DEFAULT.md`, "Hosted case fixed").
+
+## winewayland.drv: a maximized toplevel's zone position is not the window's place (2026-11-28)
+
+`dlls/winewayland.drv/wayland_zones.c` (`item_position`, `wayland_zone_place`); Wine `claude/wayland-scale-driver-hold`
+(second commit). The position the compositor reports for a maximized or fullscreen toplevel (the corner) was written
+back with `NtUserSetWindowPos`, and the restored rectangle's position was requested for it, so restoring a maximized
+window put it at the corner instead of where it was. Both are skipped while the surface is maximized or fullscreen; a
+hosted frame (`WEX_WAYLAND_HOST_PROP`) is placed by Win32 in every state and is exempt. Test:
+`scripts/wexbuild-root/wayland-placement-cases.sh` (`CASE=max`, plain window: restore at the original place).
+
+## Link-bound tokens: what session 0 believes of a user's server (B132, 2026-11-27)
+
+Wine `claude/link-bound-hardening` (on development), `docs/SESSION0_CROSS_SERVER.md` ("Link-bound tokens"):
+
+- `server/token.c`, `security.h`: `token_map_service_user` (a described SYSTEM, LocalService or NetworkService
+  becomes the uid's account SID, the service SID a deny-only group, INTERACTIVE added) and `token_apply_link_policy`
+  (BUILTIN aliases but Users and Guests deny-only, unverified and privileged domain groups deny-only, a mapped token's
+  SERVICE groups deny-only, a standard user's privileges, at most Medium, elevation Limited or Default, the owner
+  reset to the user), unless the account is an administrator and the description is its own.
+- `server/session0.c`: `link_policy` in `link_bound_token` (session 0 only, not in development mode), from session
+  0's accounts record at every build; a system role without an account record is refused; one log line per uid and
+  kind.
+- `dlls/wevtsvc/wevtsvc.c`, `include/wine/wex_eventlog.h`: the test operation `WEX_EVTLOG_TOKENVIEW`, answering only
+  while the EventLog key has `WexTestOps` = 1.
+
+Test: suite section `s0_hardening` (fails before the change: the system role was SYSTEM in session 0).
+- (review) `token_apply_link_policy` keeps of the other NT-authority SIDs only the computed logon groups (a role SID
+  claimed as a group is deny-only) and resets a primary group of SYSTEM or Administrators to the account's 513;
+  `server/wex_x0lab.c` (lab only): `open ... claim=sy` and `reftoken`, with `token_lab_add_group` (token.c, under
+  `WEX_X0_LAB_TEST`) and `x_lab_last_ref_token` (session0_x.c). Lab test in `s0_x0`.
+- (follow-up, R9's B0, batch 1150's lab run) `server/token.c`: a mapped token is marked (`session_system`, a flag, no
+  SID) and `token_caller_class` gives it `WEX_CALLER_SESSION_SYSTEM` (`include/wine/wex_caller.h`); the accounts
+  forward keeps it at the user verdict. `token_apply_link_policy` removes SYSTEM, LocalService and NetworkService
+  groups from a description it does not map, instead of making them deny-only. `server/named_pipe.c`: the bridge's
+  rule 3 for `wexelevate.r9`, a session's system role only (that class, or in development mode an unmapped SYSTEM),
+  refused at open before it takes one of B0's instances, with "session0: pipe open refused ... only a session's
+  system role opens this pipe". B0's own descriptor stays `D:P(A;;GA;;;SY)(A;;GRGW;;;AU)`: after the bridge rule
+  the server still checks the pipe's descriptor against the agent's token, which is the account with SYSTEM deny-only
+  and has, by design, no SID of its own (no ACE may match a session's system role), so a SY-only descriptor refuses it.
+  The two gates are both by class, decided by the server: the bridge rule at open, and B0's `r9b_client_ok` at the
+  first read; the descriptor keeps anonymous and unauthenticated callers out. A local process of session 0 is not on
+  the bridge and could connect through the descriptor; B0 refuses it (class system-local or user).
+  Tests: lab `s0_x0` test (e) (a claimed SYSTEM group is absent), lab `r8e2e` (`r9_idle_clients_do_not_hold_broker`:
+  a standard user's open is refused at the bridge), `s0_eventlog` and `s0_hardening` (a session's SYSTEM is class 4).
+  Rule 3 holds outside development mode only (`session0_dev_mode()`, an accessor in `server/session0.c`): T1 runs
+  session 0 with `WEX_SESSION0_DEV=1`, every session as one account, and opens the name from an ordinary program as a
+  carrier for the bridge's checks; there, where session 0 maps nothing, the name stays a rule 2 pipe as before B132.
+  The fallback for an unmapped SYSTEM is gone: outside development mode every bridged SYSTEM is mapped, so the class
+  alone decides. What keeps development mode off an installed system: session 0's server reads `WEX_SESSION0_DEV`
+  from its own environment once, at start (`init_listener`); it runs from `wex-session0.service` as `wexsys`, whose
+  environment is only what the unit sets (`WINEPREFIX`), and no shipped file names the variable (only the lab and
+  suite scripts do). Changing that environment (the unit, a drop-in, `systemctl set-environment`) takes root, and a
+  user cannot stand in for session 0 (its socket is in `/run/wineexplorer-session0`, a `wexsys` directory of mode
+  0755, and the users' servers check session 0's account at connect). A standard user has no way to set the mode.
+  Follow-up, not built (the reviewer, 2026-11-28): defence in depth against a misconfigured install. Session 0 logs
+  development mode at start (once, as an error) and refuses it when it runs as the installed unit (as `wexsys`, with
+  the machine root `/var/lib/wineexplorer/machine`), so that a stray drop-in cannot quietly switch B132 off.
+
+## winewayland.drv: a maximized window's restore rectangle across a scale change (2026-11-28, B139)
+
+`dlls/winewayland.drv/wayland_surface.c` (`wp_fractional_scale_handle_scale`), `window.c` (`wayland_scale_restore_rect`,
+`WM_WAYLAND_SCALE_RESTORE`), `waylanddrv.h`; Wine `claude/wayland-scale-driver-hold` (third commit). The shell converts the
+placement of restored windows across an output scale change from explorer (top left kept, client area keeps its
+device-independent size), but cannot read the restore rectangle of a maximized window of another process:
+`GetWindowPlacement` gives it the current (maximized) rectangle. A window maximized across a scale change then restored to
+its old physical size, and shrank or grew again at the next change. When a maximized surface's scale changes, the driver
+posts the window a private message and converts `rcNormalPosition` on the window's own thread (`NtUserGetWindowPlacement`,
+`NtUserSetWindowPlacement`), by the same rule. Test: `scripts/wexbuild-root/wayland-placement-cases.sh` (`CASE=max`, plain
+window, all nine checks), and `wayland-scale-cycle.sh` (three cycles, twice, 12 of 12 each) as the regression.
+
+## win32u, server: GetWindowPlacement on a window of another process (B144, 2026-11-28; upstreamable)
+
+`server/protocol.def` (`window_shm_t`: `normal_rect`, `min_x`, `min_y`, `max_x`, `max_y`, `placement_flags`; the request
+`set_window_placement`; the constants `WINDOW_PLACEMENT_VALID`, `WINDOW_PLACEMENT_RESTORE_MAX`), `server/window.c`,
+`dlls/win32u/window.c` (`publish_window_placement`, `get_shared_window_placement`, `get_window_placement`),
+`dlls/win32u/ntuser_private.h` (`WIN_PLACEMENT_PUSHED`), `dlls/user32/tests/win.c`; Wine
+`claude/b144-placement-test` (two commits on development: the test, then the change). What a minimized or maximized window
+restores to (`rcNormalPosition`, the minimized and maximized positions, `WPF_RESTORETOMAXIMIZED`) lived only in the owner's
+WND, so another process got the current rectangle and dummy values (a `FIXME`); a program that asks about another process's
+window (the taskbar's restore, Task Manager) got the maximized rectangle as the place to restore to, and the shell's own
+conversion could not read it. The window's shared data now carries it. win32u sends it with `set_window_placement` when the
+window changes between normal, minimized and maximized, when `SetWindowPlacement` or the internal normal-placement setter
+changes it, and once to clear it when the window is normal again; a window that was never minimized or maximized costs
+nothing. For a window of another process `get_window_placement` reads it from the shared data (no server call). A window
+created already minimized or maximized has none until its first change, and falls back to the current rectangle as before.
+Checked against Windows (a probe running normal, maximize, minimize, restore from a second process: restore rectangle
+unchanged at every step, `WPF_RESTORETOMAXIMIZED` after minimize and after restore-to-maximized) and by
+`test_other_process_window`, 32-bit and 64-bit. **Known remaining difference (low, not part of this change):** the flags of
+a window maximized from the normal state stay `todo_wine`: Windows reports `WPF_RESTORETOMAXIMIZED` for it (checked, also in
+the owner), Wine reports 0 (`WIN_RESTORE_MAX` is only set when a minimized window is restored to maximized or when a
+maximized window is minimized), in the owner as well as in another process. **Server protocol version: the placeholder 999
+(from `make_requests`); the real number is assigned at merge.** The change is general Wine and meant for upstream.
+
+## Mica, Mica Alt and Acrylic: a luminosity then colour blend, not a tint over the blur (2026-11-28)
+
+WineExplorer and wexcomp only (no stock Wine file): `wexhost.h` (`wex_material_default_blend`, `WEX_WINDOW_EFFECT.blend`),
+`compose.c` (the X11 composer), `wex-window-v1.xml` (`wex_window_manager_v1` 16, `set_material`), wexcomp
+`src/protocols/wex-window.c` and the SceneFX `tex.frag` (`material_blend`). The window's material is the backdrop blurred,
+blended with a solid of lightness Y (a luminosity blend, weight L), then with the tint colour (a colour blend, weight a),
+fitted to our own Windows 11 measurements (`docs/DWM_MEASUREMENTS.md`, `docs/MATERIAL_BLEND_NOTE.md`,
+`scripts/material-blend-model.py`).
+**Reference used:** the structure of the blend (a luminosity blend of the blurred backdrop, then a colour blend of the tint,
+the luma weights, the clip toward the new luma) follows microsoft-ui-xaml (MIT), commit
+7e4b0c2096be402f51cc8f7d203ebf67cff183d0, `controls/dev/Materials/Acrylic/AcrylicBrush.cpp`
+(`CombineNoiseWithTintEffect_Luminosity`, `GetLuminosityColor`, `GetTintOpacityModifier`). Structure only: no code is copied
+and the constants (Y, L, a per material and mode) are not WinUI's but fitted to our measurements. FerroUI (MIT, a Rust port
+of Avalonia) was only the map to that file; nothing of it is used.
+Tests: `scripts/wexbuild-root/x11-material-parity.sh` with `CHECK_MODE=blend`, `scripts/glsl-material-blend-test.c` (the
+real SceneFX `tex.frag` run offscreen on llvmpipe), `scripts/wexbuild-root/acrylic-bench.sh` (cost), `docs/MATERIAL_BLEND_PLAN.md`.
+Vendored SceneFX (wexcomp `subprojects/scenefx`, listed in its `WEXCOMP-NOTES.txt`): `tex.frag` (GLES2 and GLES3) gets the
+two blends behind `material_blend`; `fx_render_texture_options`, `wlr_scene_rect` and `fx_pass.c`/`shaders.c` carry the
+parameters; the source buffers of `link_tex_program` grow to 4096 and 8192 bytes because the longer shader no longer fits
+the upstream 2048 and 4096 (a truncated shader on a real GPU). GPU end-to-end test: `scripts/wexbuild-root/gpu-blend-test.sh`
+with `scripts/wex-material-client.c` (24 of 24 states equal the Windows values).
+wexcomp's own setting (not vendored code), `wex-window.c`: the scene's shared blur is the plain blur (brightness, contrast and
+saturation 1, noise 0) where it had brightness 0.85, saturation 1.25 and noise 0.03 (B151): a blur-behind (Glass) window over a
+white wall read 215 (and 225 before the material defaults), it now reads the wall's own 255, as the X11 composer draws it. The
+blurred surfaces of the Wayland compositor are therefore up to 15 % lighter than before.
+Side effect of the material defaults (wexcomp 9fa2e486, not of the blend): no default tint for Blur, so a plain blur-behind
+window lost its 25 % white tint (225 over white before, measured on a GPU, `docs/MATERIAL_BLEND_PLAN.md`, "Glass").
+
+## X3: session 0 waits on and queries a session's processes (2026-11-27)
+
+Wine `claude/x3-process-waits` (on development), M3 of `docs/SESSION0_CROSS_SERVER.md` ("X3 as built"):
+
+- `server/session0_xproc.c` (new, LGPL): the process kind (`WEX_X_KIND_PROCESS`) a user's server serves to session 0
+  (open with `link_bound_token`'s token against the process's descriptor; `INFO` for the listed classes) and session
+  0's remote process object (its own "Process" type, a descriptor of exactly the granted rights, signaled at the
+  death notice or the owner's end), the asynchronous open and the request `x_process_result`.
+- `server/session0_x.c`, `session0_x.h`: `WEX_X_INFO` served through the kind's new `info` operation; a held
+  reference's `notify` callback (a `NOTICE`, and once when the owner's epoch ends); `x_peer_of_server`.
+- `server/session0.c`, `session0.h`: `session0_id_owner` (the live server whose id block holds an id);
+  `x_process_init` at start.
+- `include/wine/wex_session0.h`: `WEX_SESSION0_VERSION` 9, `WEX_X_INFO`, `WEX_X_KIND_PROCESS`, `struct
+  wex_x_info_req`, `struct wex_x_process_info`.
+- `server/protocol.def` (`x_process_result`; generated `server_protocol.h`, `request_handlers.h`, `request_trace.h`),
+  `server/Makefile.in`.
+- `server/process.c`: `open_process` starts the remote open in session 0 (`STATUS_PENDING`, the call in the handle);
+  `get_process_info` and `get_process_image_name` answer for a remote process; `get_process_from_handle` gives
+  `STATUS_NOT_SUPPORTED` for one; `process_killed` calls `x_process_ended` (the death notice).
+- `dlls/ntdll/unix/process.c` (`NtOpenProcess`): on `STATUS_PENDING`, waits on the call and takes the handle with
+  `x_process_result`.
+
+Test: suite section `s0_xproc` (`scripts/x3-process-probe.c`, 64-bit and 32-bit openers in session 0).
+
+## X4: session 0 reads a session's process's memory and opens its token (2026-11-27)
+
+Wine `claude/x4-process-read-token` (on `claude/x3-process-waits`), `docs/SESSION0_CROSS_SERVER.md` ("X4 as built"):
+
+- `server/session0_xproc.c`: the process kind's `read` (through `read_process_memory`, `PROCESS_VM_READ` in the
+  reference) and `token` (the token's descriptor checked for the caller's token, the description sent); session 0's
+  request `x_process_call` (a read or the token on a remote handle, with the open's deadline) and `x_process_result`
+  giving the bytes or the token handle (built with `link_bound_token`).
+- `server/session0_x.c`, `session0_x.h`: `WEX_X_READ` and `WEX_X_TOKEN` served through the kind's operations;
+  `x_peer_uid`.
+- `include/wine/wex_session0.h`: `WEX_X_READ`, `WEX_X_TOKEN`, `WEX_X_MAX_READ`, `WEX_PCALL_*`, the request and reply
+  structures.
+- `server/protocol.def` (`x_process_call`; `x_process_result`'s reply data; generated files).
+- `dlls/ntdll/unix/process.c` (`remote_process_read`, `remote_process_token`), `virtual.c` (`NtReadVirtualMemory`),
+  `security.c` (`NtOpenProcessTokenEx`), `unix_private.h`: on `STATUS_NOT_SUPPORTED`, the remote call.
+
+Test: suite section `s0_xproc` (`scripts/x3-process-probe.c` mode `readtoken`).
+
+## Codex Win8 compatibility: RPC interface groups, owner rights, pipe client identity, thread I/O priority, service environment (2026-11-28)
+
+Wine `claude/codex-on-1157` (on `claude/x3x4-on-1155`): the nine commits of `codex/win8-rpc-interface-groups`
+(`d4c5e3ad`..`7ec4caa0`) and the review's fixes (the services fallback; the interface group's descriptors as Windows
+treats them, with the call-time check experimental).
+Server protocol 1001.
+
+- RPC interface groups (`dlls/rpcrt4/rpc_server.c`, `rpc_server.h`, `rpc_transport.c`, `rpc_epmap.c`, `rpcrt4.spec`,
+  `programs/rpcss/epmp.c`, `include/rpcdce.h`, tests in `dlls/rpcrt4/tests/rpc.c`):
+  `RpcServerInterfaceGroupCreateW`, `RpcServerInterfaceGroupActivate`, `RpcServerInterfaceGroupClose` and their types.
+  Each group owns its listeners, registrations and endpoint mapper entries; only local `ncalrpc` groups with an infinite
+  idle period. The endpoint mapper keeps endpoints that share an interface and object UUID apart, resolves with the
+  binding's object UUID, deletes on `RpcEpUnregister` and bounds the towers it returns.
+- Owner rights (`server/token.c`, `server/file.c`, test in `dlls/advapi32/tests/security.c`): the implicit grant to an
+  unrestricted owner is `READ_CONTROL | WRITE_DAC` (was `STANDARD_RIGHTS_REQUIRED | SYNCHRONIZE`); an effective `OWNER
+  RIGHTS` (S-1-3-4) ACE replaces it, an inherit-only one does not. Mode-derived file descriptors grant the owner `DELETE`
+  explicitly, so unix-mode files keep it.
+- `FSCTL_WINE_PIPE_GET_CLIENT_TOKEN` (new `include/wine/pipe.h`, LGPL; `include/Makefile.in`, `server/named_pipe.c`,
+  `dlls/rpcrt4/rpc_transport.c`): the pipe's creating server process gets a `TOKEN_QUERY` identification copy of the local opener's
+  token (its thread token if it was impersonating, else its primary). A bridged client, a client below identification
+  and a client without a recorded token are refused. `create_pipe_client` records the opener's token when the opener
+  impersonates or elevation is enforced; so `query_caller`'s caller class now classifies an impersonating client by
+  its thread token in plain and development prefixes too (before: only under enforcement). The token query in rpcrt4
+  refuses a connection that is not Wine's named-pipe `ncalrpc` (B3).
+- An interface group's descriptors, as measured on Windows (11, build 26300; a server process per group, callers in
+  another process at Medium and at Low, unauthenticated and with NTLM packet privacy, interface flags 0,
+  `ALLOW_SECURE_ONLY`, `ALLOW_LOCAL_ONLY`, `SEC_NO_CACHE`):
+
+  | descriptor | interface template's | endpoint template's (the pipe's) |
+  | --- | --- | --- |
+  | `D:(A;;GA;;;WD)`, none, owner = the server's user granted GA | the call reaches the method | connects |
+  | granted only to SYSTEM; owner only, empty DACL; READ_CONTROL only; deny Everyone | the call reaches the method | `RPC_S_ACCESS_DENIED` |
+  | the interface right (0x1) only | the call reaches the method | connects |
+  | `S:(ML;;NW;;;ME)`, a Low caller | the call reaches the method | connects |
+  | owner the server does not hold (BA unelevated, SY); a label above the server | activation fails, `ERROR_OUTOFMEMORY` | (not measured) |
+
+  So Windows checks the interface descriptor only at activation, not on calls; the endpoint descriptor is the access
+  control (who may connect). Wine now checks the interface descriptor the same way: activation refuses an owner the
+  server could not set (its user or a group it may own) and a label above its integrity with `ERROR_OUTOFMEMORY`. The
+  endpoint descriptor becomes the ncalrpc pipe's, but **Wine does not check a named pipe's descriptor when a client
+  opens it** (stock: `check_object_access` looks at the client end's own descriptor, `obj->sd`, and the pipe's is on the
+  named pipe); a plain pipe with `D:(D;;GA;;;WD)` opens under Wine and is refused on Windows. The endpoint refusals are
+  `todo_wine` in the test; the fix is a separate change (a known bug), since it changes every pipe open. Codex's call-time check of the interface descriptor (with the review's fixes B1, B2 and the
+  inherit-only nit: only the interface right admits a call, labels left to AccessCheck plus an unlabelled-means-Medium
+  default) is stricter than Windows and is kept, tested, off, behind `WINE_EXPERIMENTAL=rpcgroupsd` (the owner's
+  policy for tested but unneeded code). Turning it on by default as a WineExplorer policy needs a concrete threat and
+  the owner's decision. `test_interface_group_security`: the activation cases and every descriptor admitting a call
+  (on Windows too), the endpoint descriptor's verdicts, and, Wine only, the experimental check's.
+  Codex's write-up said the group authorization "matched native Windows"; for the interface descriptor it did not.
+  Its other claims, re-measured on the same host with the branch's own tests: owner rights
+  (`test_accesscheck_owner_rights`), `ThreadIoPriority` (`test_thread_io_priority`: normal hint 2, a set through a
+  query-only handle denied, round trips, an out-of-range value refused, a 3-byte buffer `STATUS_INFO_LENGTH_MISMATCH`)
+  and the endpoint mapper (`test_interface_group_create`: two endpoints of one interface and object UUID, resolution
+  after closing one, `EPT_S_NOT_REGISTERED` after both) all pass on Windows.
+- `ThreadIoPriority` (class 22) in `NtQueryInformationThread` / `NtSetInformationThread` (`dlls/ntdll/unix/thread.c`,
+  `server/thread.c`, `thread.h`, requests `get_thread_io_priority` and `set_thread_io_priority`, test in
+  `dlls/ntdll/tests/info.c`): a stored hint with the handle rights Windows checks; high needs
+  `SeIncreaseBasePriorityPrivilege`. Host I/O scheduling is not changed.
+- Service environment (`programs/services/services.c`): a service started with its account's token gets an environment
+  built from that token (its profile), freed after the process is created. Review fix: if the block cannot be built,
+  a warning is logged and the service gets the SCM's environment, as before, instead of failing the start.
+
+Review notes (not blocking):
+
+- (a) With the experimental check on, a bridged `ncalrpc` client (a session's program calling a session 0 group server)
+  always fails it, since its token is not handed across servers; it would need a `link_bound_token` path.
+- (b) `RPCRT4_group_get_client_token` treats the connection as a named pipe; it checks first (B3).
+- The experimental check (the FSCTL and AccessCheck) runs on every request; a per-connection cache (as without
+  `RPC_IF_SEC_NO_CACHE`) would come with turning it on.
+- Wine refuses the interface flag `RPC_IF_ALLOW_SECURE_ONLY` for groups (`RPC_S_CANNOT_SUPPORT`); Windows accepts it.
+- (c) The client's requested impersonation level (SQOS) is not recorded, so the identification copy is made whatever the
+  client allowed. Identification is the floor, so nothing more can be done with it; the same gap is behind B147.
+
+Open: a restricted token gets no implicit owner rights in either pass of the access check (not a regression: the
+restricted pass ANDed the owner grant before too). Windows' rule for a restricted owner was not checked; a black-box
+test sometime (failing closed is the safe direction).
+
+Tests: the commits' Wine tests; on WineExplorer T1 and the full normal suite (s0_token, s0_hive, s0_hardening, s0_service,
+svc_table, c3).

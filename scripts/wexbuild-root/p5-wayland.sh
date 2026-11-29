@@ -1,4 +1,5 @@
 #!/bin/bash
+LIBDIR=$(cd "$(dirname "$0")" && pwd)
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Copyright 2026 WineExplorer contributors
 # check-wayland-dwm.sh: headless labwc (the wexcomp build, COMP) + the Wine shell on the Wayland driver + a probe exe
@@ -9,7 +10,9 @@ W=/root/WE-prefetch/build/wow64
 R=$(mktemp -d /tmp/wex-p5-XXXXXX); chmod 700 $R
 export XDG_RUNTIME_DIR=$R WLR_BACKENDS=headless WLR_RENDERER=pixman WLR_HEADLESS_OUTPUTS=1 LABWC_WEX_SHELL_SOCKET=wex-shell-0
 unset DISPLAY
-pkill -9 -x wineserver; pkill -9 -x services.exe; sleep 1
+. "$LIBDIR/lib-stop-mine.sh"
+WINEPREFIX=/root/dwm-pfx9
+stop_mine; sleep 1
 mkdir -p $R/cfg
 cat > $R/cfg/rc.xml <<'EOF'
 <?xml version="1.0"?>
@@ -51,6 +54,6 @@ grim /root/${OUT:-p5-wl}.png
 cat /root/p5-probe.log 2>/dev/null | head -8
 grep -a "wayland .* radius\|set_effects\|err:wex\|bridge thread" $L | cut -c1-200 | head -12
 grep -ai "error\|assert" $R/comp.log | head -5
-./server/wineserver -k; pkill -9 -x wineserver; pkill -9 -x services.exe
+stop_mine
 kill $CPID 2>/dev/null; wait $CPID 2>/dev/null
 cp $R/comp.log /root/p5-comp.log; rm -rf $R /root/p5-probe.log

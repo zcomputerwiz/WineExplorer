@@ -1,10 +1,14 @@
 #!/bin/bash
+LIBDIR=$(cd "$(dirname "$0")" && pwd)
 # p4-visual.sh MODE : shell on Xvfb with composition, corner probe, root screenshot. MODE = on (DwmService=1) or off
 # Every Wine process appends to /root/p4-wine.log (O_APPEND, so inherited descriptors never overwrite each other).
 MODE=${1:-on}
 L=/root/p4-wine.log
 cd /root/WE-prefetch/build/wow64
-pkill -9 -x wineserver; pkill -9 -x services.exe; pkill -9 Xvfb; sleep 1
+W=$PWD
+. "$LIBDIR/lib-stop-mine.sh"
+WINEPREFIX=/root/dwm-pfx7; XVFB_DISPLAY=:77
+stop_mine; sleep 1
 unset WAYLAND_DISPLAY
 export DISPLAY=:77 WINEPREFIX=/root/dwm-pfx7 WINEDLLOVERRIDES="mscoree,mshtml="
 export WINEDEBUG=${WINEDEBUG:-err+all,trace+wexshell,trace+wexhost,warn+explorer}
@@ -52,4 +56,4 @@ grep -a "^window \|composition\|bridge\|poll:\|xwin\|no broker\|no x11\|unavaila
 cat /root/p4-probe.log; rm -f /root/p4-probe.log
 xwininfo -display :77 -root -tree | grep -a "corner\|backdrop" | head
 ps -eo args | grep -a "[d]wm.exe" | cut -c1-80
-./server/wineserver -k; pkill -9 -x wineserver; pkill -9 -x services.exe; pkill -9 Xvfb; rm -rf $WINEPREFIX
+stop_mine; rm -rf $WINEPREFIX

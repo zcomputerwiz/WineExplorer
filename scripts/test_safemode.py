@@ -110,7 +110,7 @@ class TestSyntax(unittest.TestCase):
         vm = VM_TEST.read_text(encoding="utf-8")
         desktop = vm[vm.index("\ndesktop() {"):]
         desktop = desktop[:desktop.index("\n}\n")]
-        self.assertLess(desktop.index("gsh 'echo serial=up' 20"), desktop.index('wait_text "Recycle Bin" 5; then'))
+        self.assertLess(desktop.index("gsh 'echo serial=up' 20"), desktop.index('wait_text "$DESKTOP_TEXT" 5; then'))
         self.assertIn("the serial console gave no prompt for", desktop)
         self.assertIn("no answer from the window probe over the serial console: the desktop found by OCR", desktop)
 
@@ -135,7 +135,7 @@ class TestSyntax(unittest.TestCase):
         for stage in ("accounts", "classic", "rundialog", "startrec", "waylanddisplay", "waylandsafe", "waylandcmd"):
             self.assertIn(stage, phases)
             self.assertIn(stage, chain)
-        self.assertIn("STAGES=(defaults startrec wayland classic accounts rundialog)", chain)
+        self.assertIn("STAGES=(defaults startrec wayland classic accounts rundialog popups shellrestart)", chain)
         self.assertIn('bash "$SRC/installer/tests/safe-mode.sh"', chain)   # the copy, not the checkout
         # and the runner itself runs from the copy (an edit of the checkout's copy broke a run once)
         self.assertLess(chain.index("tar -C \"$CHECKOUT\""),
@@ -504,8 +504,10 @@ class TestStartupCheck(TempDirTest):
         bin_dir.mkdir(exist_ok=True)
         self.lastgood_log = self.tmp / "lastgood.log"
         self.lastgood_log.unlink(missing_ok=True)
+        (self.tmp / "advanced.log").unlink(missing_ok=True)
         fakes = {
             "fake-lastgood": 'echo "$*" >> "$LASTGOOD_LOG"\n',
+            "fake-advanced": 'echo "$*" >> "$ADVANCED_LOG"\n',
             "pgrep": 'user=\nwhile [ $# -gt 1 ]; do\n    case "$1" in -u) user=$2; shift 2 ;; *) shift ;; esac\ndone\n'
                      'printf "%s\\n" "$FAKE_PROCS" | while IFS="|" read -r u cmd; do\n'
                      '    [ "$u" = "$user" ] && printf "%s\\n" "$cmd"\ndone | grep -Eq -- "$1"\n',
@@ -529,7 +531,8 @@ class TestStartupCheck(TempDirTest):
                "WEX_STARTUP_TIMEOUT": "0", "WEX_STARTUP_INTERVAL": "0",
                "FAKE_PROCS": "\n".join(processes), "FAKE_SESSIONS": sessions, "FAKE_CLASS": session_class, "FAKE_TYPE": session_type,
                "FAKE_ACTIVE": active, "WEX_LASTGOOD_HELPER": str(bin_dir / "fake-lastgood"),
-               "LASTGOOD_LOG": str(self.lastgood_log), "WEX_MENU_START": str(self.menu_start)}
+               "LASTGOOD_LOG": str(self.lastgood_log), "WEX_MENU_START": str(self.menu_start),
+               "WEX_ADVANCED_OPTIONS": str(bin_dir / "fake-advanced"), "ADVANCED_LOG": str(self.tmp / "advanced.log")}
         result = subprocess.run(["sh", str(STARTUP_CHECK)], env=env, capture_output=True, text=True, timeout=30)
         counted = result.returncode == 0 and "counts as successful" in result.stdout
         return result.returncode, counted, result.stdout
@@ -569,6 +572,17 @@ class TestStartupCheck(TempDirTest):
         self.assertEqual(self.check(stage=True, active="wex-setup.service")[:2], (0, True))
         self.assertEqual(self.check(stage=True, active="wex-oobe.service")[:2], (0, True))
         self.assertEqual(self.check(stage=False, active="wex-setup.service")[:2], (1, False))
+
+    def test_a_successful_start_asks_for_the_failure_to_be_recorded(self):
+        """The failure of the generation a start fell back from is recorded as acknowledged only once the start
+        succeeded (wex-advanced-options --ack-failure); a start that does not finish records nothing."""
+        log = self.tmp / "advanced.log"
+        self.check(processes=[self.WELCOME])
+        self.assertEqual(log.read_text(encoding="ascii").split("\n")[0], "--ack-failure")
+        self.check()                                                          # no logon screen: a failed start
+        self.assertFalse(log.exists())
+        self.check(cmdline=self.VARIANT, mode="safe", processes=[self.WELCOME])   # a Safe Mode start counts nothing
+        self.assertFalse(log.exists())
 
     def test_no_logon_screen_is_a_failed_start(self):
         status, cleared, out = self.check()
@@ -1030,6 +1044,52 @@ class TestMenu(TempDirTest):
         self.assertEqual(failed(self.failing(1, "variant", variant="advanced")), 0)   # through the menu
         self.assertEqual(failed(self.failing(1, "recovery")), 0)
         self.assertEqual(failed(None), 0)
+
+    def falling_back(self, failed=3, fell_back=True, kind="generation", generation=2):
+        report = self.failing(0, kind, generation)
+        report["booted"].update(fell_back=fell_back, fell_back_from=failed, fell_back_attempts=3)
+        return report
+
+    def test_fell_back_from(self):
+        """A start the loader fell back to (`booted.fell_back`, Vintner Boot's docs/status.md) is due the failure
+        screen once: until the failure of that generation is recorded as acknowledged."""
+        self.menu.FELL_BACK_ACK = str(self.tmp / "var" / "ack")
+        fell = self.menu.fell_back_from
+        self.assertEqual(fell(self.falling_back()), 3)
+        self.assertIsNone(fell(self.falling_back(fell_back=False)))
+        self.assertIsNone(fell(self.falling_back(failed=None)))
+        self.assertIsNone(fell(self.falling_back(kind="variant")))
+        self.assertIsNone(fell(self.falling_back(kind="recovery")))
+        self.assertIsNone(fell(self.failing(0)))                              # an older vintner: no fields
+        self.assertIsNone(fell(None))
+        self.assertEqual(fell(self.falling_back(failed=4), acknowledged=3), 4)    # a newer failure is news again
+        self.assertIsNone(fell(self.falling_back(failed=3), acknowledged=3))
+
+    def test_the_failure_screen_for_a_fall_back_and_its_acknowledgement(self):
+        self.menu.FELL_BACK_ACK = str(self.tmp / "var" / "ack")
+        self.menu.PENDING = str(self.tmp / "pending")
+        calls = []
+        self.with_vintner(0, self.falling_back())
+        with contextlib.redirect_stderr(io.StringIO()) as err:
+            self.menu.failure_check(run=self.recording_run(calls))
+        self.assertEqual(calls, [[self.menu.VINTNER, "status", "--json"],
+                                 ["systemctl", "start", "wex-failure-screen.service"]])
+        self.assertIn("generation 3 did not start successfully", err.getvalue())
+        # the screen and the start going on do not record it; only the successful start does (--ack-failure)
+        self.assertFalse(os.path.exists(self.menu.FELL_BACK_ACK))
+        with contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(self.menu.acknowledge_failure(run=self.recording_run([])), 3)
+        self.assertEqual(open(self.menu.FELL_BACK_ACK, encoding="ascii").read(), "3\n")
+        # the next start: Vintner still says fell_back, nothing is shown, nothing is recorded again
+        calls.clear()
+        self.menu.failure_check(run=self.recording_run(calls))
+        self.assertEqual(calls, [[self.menu.VINTNER, "status", "--json"]])
+        self.assertIsNone(self.menu.acknowledge_failure(run=self.recording_run([])))
+        # a start that is not a fall-back records nothing
+        os.remove(self.menu.FELL_BACK_ACK)
+        self.with_vintner(0, self.failing(0))
+        self.assertIsNone(self.menu.acknowledge_failure(run=self.recording_run([])))
+        self.assertFalse(os.path.exists(self.menu.FELL_BACK_ACK))
 
     def test_failure_check_respects_recovery_options_turned_off(self):
         # XP (measured 2026-11-12): "Time to display recovery options when needed" unchecked, a failed start shows no
@@ -1606,7 +1666,7 @@ class TestSessionAndGreeter(unittest.TestCase):
         # certain (XWayland stopped, the compositor alone ended) and LightDM must not restart
         vm = VM_TEST.read_text(encoding="utf-8")
         self.assertRegex(vm, r"\|waylandfallback\|waylandxlock[|)][^\n]*\) ;;")
-        self.assertIn("waylandlogon|waylandfallback|waylandxlock) saved_session restore", vm)
+        self.assertIn("waylandlogon|waylandfallback|waylandxlock|waylandshellrestart) saved_session restore", vm)
         phase = vm[vm.index("phase_waylandxlock() {"):]
         phase = phase[:phase.index("\n}\n")]
         self.assertLess(phase.index("kill -STOP $x && kill -TERM $c"), phase.index("logon_screen"))
@@ -1725,7 +1785,7 @@ class TestSessionAndGreeter(unittest.TestCase):
         # work order D4: the journal on the first serial port, read without logging on (it takes the port over);
         # the next start sends nothing there and the serial logon works
         vm = VM_TEST.read_text(encoding="utf-8")
-        self.assertIn("|rundialog|debugmode|", vm)
+        self.assertIn("|waylandshellrestart|debugmode|", vm)
         self.assertIn("#   debugmode ", vm)
         phase = vm[vm.index("phase_debugmode() {"):]
         phase = phase[:phase.index("\n}\n")]
@@ -2634,6 +2694,10 @@ class TestBoot1(TempDirTest):
         path = self.tmp / "systemctl.log"
         return path.read_text(encoding="ascii").splitlines() if path.exists() else []
 
+    def systemctl_changes(self):
+        """The systemctl calls that change something (not the bless queries, B123)."""
+        return [line for line in self.systemctl_log() if not line.startswith("is-active ")]
+
     def with_vintner(self, menu=0, options=("quiet",), code=0, reply=None):
         """A `vintner` that logs its arguments; menu-timeout and cmdline show answer from MENU and OPTIONS, a set
         answers REPLY (JSON) and exits with CODE."""
@@ -2671,6 +2735,46 @@ class TestBoot1(TempDirTest):
         self.assertTrue(values["AutoRestart"])
         self.assertEqual(self.vintner_log(), ["menu-timeout --json", "cmdline --json show"])
 
+    def test_menu_timeout_waits_for_the_bless(self):
+        """B123: right after a start vintner-bless.service holds boot storage and the ESP read-write, and vintner's
+        read-only mount fails. The read waits while the bless runs, and a failed read is tried once more after it."""
+        helper = self.tmp / "fake-vintner"
+        answer = json.dumps({"ok": True, "firmware": "uefi", "timeout": 5, "uefi": 5})
+        busy = json.dumps({"code": "failed", "error": "bootstorage: mount: device or resource busy"})
+        helper.write_text("#!/bin/sh\n"
+                          f'echo "$@" >> "{self.tmp}/vintner.log"\n'
+                          f'if [ ! -e "{self.tmp}/tried" ]; then : > "{self.tmp}/tried"; echo \'{busy}\'; exit 1; fi\n'
+                          f"echo '{answer}'\n", encoding="ascii")
+        helper.chmod(0o755)
+        self.boot.VINTNER = str(helper)
+        # the bless reports "activating" for its first two queries, then "inactive"
+        state = self.tmp / "bless-queries"
+        systemctl = self.tmp / "fake-systemctl"
+        systemctl.write_text("#!/bin/sh\n"
+                             f'echo "$@" >> "{self.tmp}/systemctl.log"\n'
+                             f'echo x >> "{state}"\n'
+                             f'if [ "$(wc -l < "{state}")" -le 2 ]; then echo activating; exit 3; fi\n'
+                             "echo inactive\nexit 3\n", encoding="ascii")
+        systemctl.chmod(0o755)
+        self.boot.SYSTEMCTL = str(systemctl)
+        sleeps = []
+        self.assertEqual(self.boot.menu_timeout(sleep=sleeps.append), (True, 5))
+        self.assertEqual(self.vintner_log(), ["menu-timeout --json", "menu-timeout --json"])
+        self.assertEqual(sleeps, [1, 1])
+        self.assertTrue(all(line == "is-active vintner-bless.service" for line in self.systemctl_log()))
+
+    def test_menu_timeout_gives_up_after_the_bless(self):
+        """A read that fails twice is a failure: no loader, as before (no endless wait)."""
+        self.with_vintner(menu=0)
+        helper = self.tmp / "fake-vintner"
+        helper.write_text("#!/bin/sh\n"
+                          f'echo "$@" >> "{self.tmp}/vintner.log"\n'
+                          "echo '{\"code\": \"failed\", \"error\": \"busy\"}'\nexit 1\n", encoding="ascii")
+        sleeps = []
+        self.assertEqual(self.boot.menu_timeout(sleep=sleeps.append), (False, 0))
+        self.assertEqual(self.vintner_log(), ["menu-timeout --json", "menu-timeout --json"])
+        self.assertEqual(sleeps, [])
+
     def test_apply_changes_only_what_differs(self):
         self.with_vintner(menu=0)
         self.boot.apply(0, True, 30, False)
@@ -2685,12 +2789,12 @@ class TestBoot1(TempDirTest):
         self.assertEqual((self.tmp / "panic").read_text(encoding="ascii"), "10\n")    # the running kernel too
         # and a crash of systemd itself, which rereads system.conf.d at once
         self.assertIn("[Manager]\nCrashAction=reboot\n", Path(self.boot.CRASH_CONF).read_text(encoding="utf-8"))
-        self.assertEqual(self.systemctl_log(), ["daemon-reload"])
+        self.assertEqual(self.systemctl_changes(), ["daemon-reload"])
         self.assertTrue(self.boot.auto_restart())
         self.boot.apply(30, True, 7, False)
         self.assertIn("kernel.panic = 0\n", Path(self.boot.PANIC_CONF).read_text(encoding="utf-8"))
         self.assertIn("CrashAction=freeze\n", Path(self.boot.CRASH_CONF).read_text(encoding="utf-8"))
-        self.assertEqual(self.systemctl_log(), ["daemon-reload"] * 2)
+        self.assertEqual(self.systemctl_changes(), ["daemon-reload"] * 2)
         self.assertFalse(self.boot.auto_restart())
         # recovery options turned off keep their seconds, as XP keeps bootstat.dat's byte 9
         self.boot.apply(30, False, 7, False)

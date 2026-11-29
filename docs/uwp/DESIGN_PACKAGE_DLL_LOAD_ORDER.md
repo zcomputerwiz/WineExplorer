@@ -1,6 +1,6 @@
 # Design: a package's own DLL beats a Wine builtin of the same name
 
-Status: proposal, not implemented. Needs sign-off from Session 0 (stock Wine load-order change).
+Status: implemented on Wine branch `claude/package-dll-load-order` (signed off by Session 0 with strict package-name matching, loader.c test on the host too).
 
 ## Problem
 

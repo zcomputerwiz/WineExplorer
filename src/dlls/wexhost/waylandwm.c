@@ -12,6 +12,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include <unistd.h>
 #include <wayland-client.h>
 #include <ntstatus.h>
@@ -284,32 +285,40 @@ static void environment(void *data, struct wex_window_manager_v1 *obj,const char
 }
 /* The frame clock of DwmFlush: the compositor sends a frame event after each commit of its output (protocol v14).
  * The shared page is the one dwm_bridge maps (see struct dwm_clock_page); it is written under clock_page_mutex by the
- * reader thread, which is not a Wine thread and so only bumps the generation compose_clock_wait waits on. */
+ * reader thread, which is not a Wine thread and so only calls the shared clock (clock.c), which wakes the waiters. */
 static pthread_mutex_t clock_page_mutex = PTHREAD_MUTEX_INITIALIZER;
 static struct dwm_clock_page *clock_page;
-static UINT64 clock_frames;
 
 /* wl_mutex held, including on reader exit; same order as clock attach. */
 static void clock_disable(void)
 {
     pthread_mutex_lock(&clock_page_mutex);
-    if (clock_page)
-        compose_clock_publish(clock_page,clock_page->flags & ~DWM_CLOCK_COMPOSED,clock_page->frame,
-                              clock_page->qpc_composed);
+    wex_clock_stop(clock_page);
     pthread_mutex_unlock(&clock_page_mutex);
-    compose_clock_wake();
+}
+/* The frame's time in QPC units. The event carries the compositor's frame time in CLOCK_MONOTONIC (the display time
+ * when the output reports presentation, else the commit time); QPC is that clock in 100 ns ticks (ntdll's
+ * monotonic_counter), so the age of the frame at this moment, taken from the two clocks, moves the stamp back from
+ * the QPC read here. This does not depend on either clock's origin. A time in the future, or more than a second old
+ * (another clock, a stalled reader), is not trusted: the stamp is then the time of the event's arrival, as before. */
+static INT64 frame_qpc(uint32_t sec_hi,uint32_t sec_lo,uint32_t nsec)
+{
+    LARGE_INTEGER now, frequency;
+    struct timespec ts;
+    INT64 event_ns, now_ns, age_ns;
+    NtQueryPerformanceCounter(&now,&frequency);
+    clock_gettime(CLOCK_MONOTONIC,&ts);
+    now_ns = (INT64)ts.tv_sec * 1000000000 + ts.tv_nsec;
+    event_ns = (INT64)(((UINT64)sec_hi << 32) | sec_lo) * 1000000000 + nsec;
+    age_ns = now_ns - event_ns;
+    if (age_ns < 0 || age_ns > 1000000000 || !frequency.QuadPart) return now.QuadPart;
+    return now.QuadPart - age_ns * frequency.QuadPart / 1000000000;
 }
 static void frame(void *data, struct wex_window_manager_v1 *obj,uint32_t number,uint32_t sec_hi,uint32_t sec_lo,
                   uint32_t nsec)
 {
-    LARGE_INTEGER now;
     pthread_mutex_lock(&clock_page_mutex);
-    if (clock_page)
-    {
-        NtQueryPerformanceCounter(&now,NULL);
-        compose_clock_publish(clock_page,clock_page->flags | DWM_CLOCK_COMPOSED,++clock_frames,now.QuadPart);
-        compose_clock_wake();
-    }
+    if (clock_page) wex_clock_tick(clock_page,frame_qpc(sec_hi,sec_lo,nsec));
     pthread_mutex_unlock(&clock_page_mutex);
 }
 /* page NULL turns the clock off; readers that still map the old page must stop waiting on it */
@@ -321,12 +330,10 @@ DWORD wayland_wm_set_clock(void *page)
     if (!err)
     {
         pthread_mutex_lock(&clock_page_mutex);
-        if (clock_page && page != clock_page)
-            compose_clock_publish(clock_page,clock_page->flags & ~DWM_CLOCK_COMPOSED,clock_page->frame,
-                                  clock_page->qpc_composed);
+        if (clock_page && page != clock_page) wex_clock_stop(clock_page);
         clock_page = page;
         pthread_mutex_unlock(&clock_page_mutex);
-        compose_clock_wake();
+        wex_clock_wake();
     }
     pthread_mutex_unlock(&wl_mutex);
     return err;
@@ -380,7 +387,7 @@ static void global(void *data, struct wl_registry *registry,uint32_t name,const 
 {
     if (!strcmp(interface,"wex_window_manager_v1") && version >= 3)
     {
-        manager = wl_registry_bind(registry,name,&wex_window_manager_v1_interface,version < 15 ? version : 15);
+        manager = wl_registry_bind(registry,name,&wex_window_manager_v1_interface,version < 16 ? version : 16);
         wex_window_manager_v1_add_listener(manager,&manager_listener,NULL);
     }
     else if (!strcmp(interface,"zwlr_foreign_toplevel_manager_v1") && version >= 3)
@@ -612,6 +619,10 @@ static NTSTATUS wayland_effects(void *args)
             wex_window_manager_v1_set_effects(manager,params->handle,params->radius,params->backdrop,params->flags,
                                               params->tint,params->region[0],params->region[1],params->region[2],
                                               params->region[3]);
+            /* the luminosity and colour blend (version 16); an older compositor draws the tint over the blur */
+            if ((params->blend & WEX_BLEND_VALID) && !request_error(16))
+                wex_window_manager_v1_set_material(manager,params->handle,params->blend & 0xff,
+                                                   params->blend >> 8 & 0xff,params->blend >> 16 & 0xff);
             if (wl_display_flush(display) < 0 && errno != EAGAIN) params->err = ERROR_GEN_FAILURE;
         }
     }
@@ -638,7 +649,10 @@ static NTSTATUS wayland_apply_effects(void *args)
     else if (!radius) radius = effect->default_radius;
     request.radius = wm_effect_coord( radius, scale, 0 );
     request.tint = effect->tint;
-    if (effect->shadow) request.flags |= WEX_WM_EFFECT_SHADOW;
+    if (effect->materials && (effect->kind == WEX_EFFECT_ACRYLIC || effect->kind == WEX_EFFECT_MICA))
+        request.blend = effect->blend;   /* only the materials with their own look: 0 when the app tinted */
+    if (effect->shadow == WEX_SHADOW_CLASS) request.flags |= WEX_WM_EFFECT_CLASS_SHADOW;
+    else if (effect->shadow) request.flags |= WEX_WM_EFFECT_SHADOW;
     if (effect->materials)
     {
         request.backdrop = backdrops[effect->kind];

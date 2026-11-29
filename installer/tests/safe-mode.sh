@@ -117,6 +117,10 @@
 #                probe's list before and after), found in a screendump (installer/tests/popup-check.py). Only when
 #                named, or in the chain's default stages. With composition on the Start menu and the context menu must have
 #                their shadow (popup-check.py strict); the tooltip's missing shadow stays a note (it sits at the taskbar's edge).
+#                A fourth subresult, combo-dropdown, drops the Run dialog's list (one command is run first so the history
+#                has an entry): the list window exists hidden from the combo's creation, so the popup is a window that
+#                became viewable. The dialog is clicked into its edit, then F4, Alt+Down and the arrow button are tried
+#                in turn, each with its window list in $OUT/popups-combo-*.txt (batch 1139: F4 alone opened nothing).
 #   shellrestart  the shell comes back after its explorer is killed (kill -9): the session's supervisor (wex_run_shell,
 #                Winlogon's AutoRestartShell) starts it again, the new explorer takes over the desktop, and its taskbar is
 #                there again; the desktop's context menu then has no black box around it and, with composition on, its
@@ -196,7 +200,7 @@ done
 [ "$SOURCE" != "$TEST" ] || { echo "TEST_VM must differ from SOURCE_VM"; exit 2; }
 for phase in "${PHASES[@]}"; do
     case "$phase" in
-        safe|safenet|safecmd|nowine|bootlog|vga|startnormal|oschoices|normal|lastgood|lastgoodgen|vfailed|vlasttry|accounts|waylandsafe|waylandcmd|waylandauto|waylanddisplay|shellkeys|waylandshellkeys|vgafailed|waylandlogon|waylandfallback|waylandxlock|startrec|classic|rundialog|popups|shellrestart|waylandshellrestart|debugmode|perf) ;;
+        safe|safenet|safecmd|nowine|bootlog|vga|startnormal|oschoices|normal|lastgood|lastgoodgen|vfailed|vlasttry|accounts|waylandsafe|waylandcmd|waylandauto|waylanddisplay|shellkeys|waylandshellkeys|vgafailed|waylandlogon|waylandfallback|waylandxlock|startrec|classic|blanklock|rundialog|popups|shellrestart|waylandshellrestart|debugmode|perf) ;;
         *) echo "Unknown phase: $phase"; exit 2 ;;
     esac
 done
@@ -822,6 +826,9 @@ expect_check() {   # the start-up check (scripts/wex-startup-check.sh) finished 
                    # is in the system journal, which the test user cannot read; whether Vintner Boot counted the
                    # start shows at the next one (vfailed, lastgoodgen).
     local out
+    # the check ends a few seconds after the desktop is up: it records the acknowledged fall-back failure with
+    # `vintner status` (wex-advanced-options --ack-failure) and saves the control set, so wait for it to end first
+    wait_unit_active wex-startup-check.service 90 || true
     out=$(gsh 'systemctl show -p ActiveState -p Result wex-startup-check.service | tr "\n" " "' | grep 'ActiveState=' | tail -n 1)
     echo "  start-up check: $out"
     case " $out " in
@@ -2253,6 +2260,58 @@ phase_classic() {   # the classic "Log On to Windows" dialog (work order C4): se
     shutdown_vm
 }
 
+active_user() {   # the account of the seat's active session
+    gsh 'loginctl show-session "$(loginctl show-seat seat0 -p ActiveSession --value)" -p Name --value' | tr -d '\r' \
+        | grep -m1 -E '^[a-z_][a-z0-9_-]*$'
+}
+
+blank_lock_check() {   # blank_lock_check x11|wayland: the blank account (wexhidden) logs on at the greeter, Win+L locks, and the
+                       # unlock is the greeter's: the blank password unlocks, an empty password for an account that has one
+                       # does not (docs/BLANK_PASSWORDS.md, G5: the lock is LightDM's Seat.Lock, so the lock screen is the
+                       # greeter and the PAM service is the same `lightdm`)
+    local out before after
+    desktop 600
+    to_logon_screen
+    to_classic
+    classic_logon WexHidden ""
+    desktop 600 wexhidden
+    [ "$(active_user)" = wexhidden ] || fail "wexhidden's session is not the active one after a blank logon"
+    before=$(gsh 'loginctl list-sessions --no-legend | awk "\$3 == \"wexhidden\" { print \$1 }"' | tr -d '\r' | grep -m1 -E '^[0-9]+$')
+    [ -n "$before" ] || fail "no session of wexhidden"
+    if [ "$1" = wayland ]; then
+        gsh 'pgrep -c -u wexhidden -x wexcomp' | grep -q '^[1-9]' || fail "wexhidden's session does not run under wexcomp"
+    fi
+    echo "  $1: wexhidden logged on with a blank password (session $before)"
+    sleep 3
+    "${V[@]}" key "$TEST" meta_l-l >/dev/null
+    logon_screen
+    shot locked
+    to_classic
+    classic_logon "$USER_NAME" ""
+    logon_refused "an empty password for $USER_NAME, who has one"
+    classic_logon WexHidden ""
+    desktop 120 wexhidden
+    sleep 3
+    [ "$(active_user)" = wexhidden ] || { shot not-unlocked; fail "the blank password did not unlock wexhidden's session"; }
+    after=$(gsh 'loginctl list-sessions --no-legend | awk "\$3 == \"wexhidden\" { print \$1 }"' | tr -d '\r' | grep -m1 -E '^[0-9]+$')
+    [ "$after" = "$before" ] || fail "unlocking made a new session of wexhidden ($before, then $after)"
+    shot unlocked
+    echo "  $1: Win+L locked; an empty password for $USER_NAME was refused; the blank password unlocked session $after"
+}
+
+phase_blanklock() {   # the lock screen and blank passwords, in the X11 and the Wayland session. Only when named
+    start_vm
+    blank_lock_check x11
+    shutdown_vm
+    wait_off 60 || fail "the VM did not power off"
+    USER_NAME=wexhidden saved_session wine-explorer-wayland || fail "cannot save the Wayland session for wexhidden"
+    start_vm
+    blank_lock_check wayland
+    shutdown_vm
+    wait_off 60 || fail "the VM did not power off"
+    USER_NAME=wexhidden saved_session restore || fail "cannot put the saved session back"
+}
+
 run_command() {   # run_command TEXT WINDOW SHOT [OCR_TEXT]: Win+R, TEXT and Enter, then a window titled WINDOW (a
                   # regular expression; OCR of OCR_TEXT, default WINDOW, on an image without the window probe)
     "${V[@]}" key "$TEST" meta_l-r >/dev/null
@@ -2397,6 +2456,59 @@ phase_shellrestart() {   # see the header
     subresults_end
 }
 
+# The Run dialog's drop-down list. Its list window (ComboLBox, a popup of class explorer.exe, no name) is created with the
+# combo and is hidden (viewable=0) until it drops, so "new" for popup-check.py means hidden before and viewable after.
+# Batch 1139: F4 sent to the dialog opened nothing on any image (the list stayed hidden, 278x132). Now the dialog is
+# clicked into its edit first (a click is what a user does, and it puts the keyboard focus there), the command's console
+# is waited out, and each way of dropping the list is tried in turn and logged: F4, Alt+Down, the arrow button.
+popup_viewable() {   # popup_viewable FILE: how many viewable windows of the probe's list
+    grep -c 'viewable=1' "$1"
+}
+popup_combo_try() {   # popup_combo_try LABEL: the list after a way of dropping it; 0 when a window became viewable
+    local label=$1
+    sleep 1
+    popup_windows > "$OUT/popups-combo-$label.txt"
+    echo "  combo: after $label: $(popup_viewable "$OUT/popups-combo-$label.txt") viewable windows (before: $COMBO_BEFORE_COUNT)"
+    grep -E 'size=[0-9]+x[0-9]+ at=[-0-9]+,[-0-9]+ class=explorer[^ ]* name=$' "$OUT/popups-combo-$label.txt" | sed 's/^/    unnamed: /'
+    [ "$(popup_viewable "$OUT/popups-combo-$label.txt")" -gt "$COMBO_BEFORE_COUNT" ]
+}
+popup_combo_open() {   # the dialog is open with a history entry; drop the list by F4, then Alt+Down, then the arrow
+    local line x y
+    popup_windows > "$OUT/popups-combo-start.txt"
+    COMBO_BEFORE_COUNT=$(popup_viewable "$OUT/popups-combo-start.txt")
+    line=$(grep -m1 -E 'viewable=1 .* name=Run$' "$OUT/popups-combo-start.txt")
+    x=$(echo "$line" | sed -n 's/.* at=\(-\{0,1\}[0-9]*\),\(-\{0,1\}[0-9]*\) .*/\1/p')
+    y=$(echo "$line" | sed -n 's/.* at=\(-\{0,1\}[0-9]*\),\(-\{0,1\}[0-9]*\) .*/\2/p')
+    [ -n "$x" ] && [ -n "$y" ] || { echo "  combo: the Run dialog is not in the window list"; return 1; }
+    echo "  combo: Run at $x,$y; the combo's list before: $(grep -E 'size=[0-9]+x[0-9]+ at=[-0-9]+,[-0-9]+ class=explorer[^ ]* name=$' "$OUT/popups-combo-start.txt" | tr '\n' ';')"
+    "${V[@]}" click "$TEST" $((x + 150)) $((y + 99)) >/dev/null   # into the edit: the keyboard focus is in the combo
+    sleep 1
+    shot combo-before-key
+    "${V[@]}" key "$TEST" f4 >/dev/null
+    popup_combo_try f4 && return 0
+    "${V[@]}" key "$TEST" alt-down >/dev/null
+    popup_combo_try altdown && return 0
+    "${V[@]}" click "$TEST" $((x + 338)) $((y + 99)) >/dev/null   # the arrow button at the combo's right end
+    popup_combo_try arrow && return 0
+    echo "  combo: no way of dropping the list worked (the lists are in $OUT/popups-combo-*.txt)"
+    return 0   # popup-check.py reports "no new viewable window" with the same lists: one failure, with the evidence above
+}
+popup_combo() {   # the Run dialog is opened (Win+R), one command is run so the history has an entry, and it is opened again
+    "${V[@]}" key "$TEST" meta_l-r >/dev/null
+    wait_window '^Run$' 20 "Type the name" || fail "combo: Win+R did not open Run"
+    "${V[@]}" type "$TEST" 'cmd /c exit'
+    "${V[@]}" key "$TEST" ret >/dev/null
+    window_gone '^Run$' 20
+    sleep 3   # the command's console (conhost) has gone and Explorer has the foreground back
+    "${V[@]}" key "$TEST" meta_l-r >/dev/null
+    wait_window '^Run$' 20 "Type the name" || fail "combo: Win+R did not open Run the second time"
+    sleep 1
+    popup_one combo-dropdown popup_combo_open esc
+    local rc=$?
+    close_window esc '^Run$'
+    return $rc
+}
+
 phase_popups() {   # see the header: the shell's popups have no black box, and a shadow with composition on
     start_vm
     desktop 600
@@ -2409,6 +2521,7 @@ phase_popups() {   # see the header: the shell's popups have no black box, and a
     subresult start-menu popup_one start-menu popup_start_menu esc strict
     subresult context-menu popup_one context-menu popup_context_menu esc strict
     subresult tooltip popup_one tooltip popup_tooltip esc
+    subresult combo-dropdown popup_combo
     shutdown_vm
     subresults_end
 }
@@ -2548,6 +2661,13 @@ if ! getent passwd wexhidden >/dev/null; then
     useradd --create-home --comment 'Hidden Test' wexhidden && passwd -d wexhidden >/dev/null
 fi
 echo "wexhidden=$?"
+# wexhidden's empty field must already be in nopasswdlogin when this image is snapshotted: left to the boot-time reconcile,
+# the first boot of a phase writes /etc/group and /etc/gshadow and "the boot changed files under /etc" (batch 1147)
+if [ -x /usr/local/libexec/wineexplorer/wex-accounts-blank-reconcile ]; then
+    /usr/local/libexec/wineexplorer/wex-accounts-blank-reconcile; echo "blankreconcile=$?"
+else
+    echo "blankreconcile=missing"
+fi
 mkdir -p /var/lib/AccountsService/users
 printf '[User]\nSession=wine-explorer\nXSession=wine-explorer\nSystemAccount=false\n' > /var/lib/AccountsService/users/wexhidden
 if [ ! -e /var/lib/lightdm/.wine ] && [ -d /var/lib/lightdm/.wine-logon ]; then

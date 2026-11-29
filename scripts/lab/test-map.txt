@@ -22,7 +22,8 @@ assets/*                                none
 unsloth-tmp/*                           none
 
 # the suites themselves
-scripts/test_sysrun_server.sh           normalsuite
+scripts/test_sysrun_server.sh           normalsuite,sh:scripts/test_snap_race.sh
+scripts/test_snap_race.sh               sh:scripts/test_snap_race.sh
 scripts/dwm-popup-probe.cpp             normalsuite
 scripts/dwm-menu-probe.c               normalsuite
 scripts/dwm-survivor-probe.c           normalsuite
@@ -94,6 +95,7 @@ wine:include/wine/server_protocol.h     normalsuite,t1suite,lab
 wine:include/wine/wex_session0.h        normalsuite,t1suite,lab
 wine:include/wine/wex_eventlog.h        normalsuite
 wine:include/wine/wex_accounts.h        normalsuite
+wine:include/wine/internal_lock.h       normalsuite
 wine:include/Makefile.in                normalsuite
 wine:loader/wine.inf.in                 normalsuite,image
 wine:dlls/wevtsvc/*                     normalsuite
@@ -108,6 +110,11 @@ wine:dlls/windows.security.authentication.web.core/*  normalsuite
 wine:include/wine/tokenbroker.h         normalsuite
 wine:include/wine/wex_profile.h         normalsuite,lab
 tools/wex-accounts/*                    normalsuite
+scripts/check-wex-protocol.py              normalsuite
+scripts/check-material-defaults.py      normalsuite
+src/dlls/wexhost/wex-window-v1.xml      normalsuite
+wine:dlls/winewayland.drv/wex-window-v1.xml  normalsuite
+wexcomp                                  normalsuite
 src/dlls/wexhost/*                      normalsuite,lab
 src/programs/wexelevate/*               normalsuite,lab
 src/programs/consent/*                  normalsuite,lab

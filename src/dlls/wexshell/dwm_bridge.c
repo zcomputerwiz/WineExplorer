@@ -211,6 +211,7 @@ static WEX_WINDOW_EFFECT pending_effect( const struct pending *p )
 {
     WEX_WINDOW_EFFECT effect = { 0 };
     DWORD mode = p->blur & DWM_WINE_BLUR_MODE;
+    struct wex_material_blend blend;
 
     effect.tint = p->tint;
     effect.radius = p->frame == 3 ? 0 : p->radius;
@@ -232,15 +233,29 @@ static WEX_WINDOW_EFFECT pending_effect( const struct pending *p )
         effect.tinted = !!(p->blur & DWM_WINE_BLUR_TINTED);
         effect.has_region = !!(p->blur & DWM_WINE_BLUR_REGION);
     }
+    /* a material without the app's own tint gets the shared default (wexhost.h), so both compositors draw the same */
+    if (!effect.tinted)
+    {
+        /* the tabbed backdrop (Mica Alt) is Mica on the wire, with its own tint */
+        DWORD tint_kind = (effect.kind == WEX_EFFECT_MICA && p->backdrop_type == 4) ? WEX_EFFECT_MICA_ALT : effect.kind;
+        if (wex_material_default_tint( tint_kind, effect.dark, &effect.tint )) effect.tinted = TRUE;
+        /* the material's own look (no tint of the app's): the luminosity and colour blend, where the composer has it */
+        if (effect.tinted && wex_material_default_blend( tint_kind, effect.dark, &blend ))
+            effect.blend = WEX_BLEND_PACK( blend.lum_y, blend.lum_opacity, blend.tint_alpha );
+    }
     if (p->frame == 3)
     {
         /* flat8 owns an opaque accent frame; no compositor backdrop is allowed to show through it. */
         effect.kind = WEX_EFFECT_NONE;
+        effect.blend = 0;
         effect.tinted = FALSE;
         effect.has_region = FALSE;
     }
     return effect;
 }
+
+static DWORD (WINAPI *apply_effects_ex)( HWND, const WEX_WINDOW_EFFECT *, DWORD, WEX_WM_EFFECT_RESULT * );
+static BOOL apply_effects_ex_resolved;
 
 /* 1 applied, 0 waiting for identity/backend, -1 the window is gone. */
 static int apply_window( HWND hwnd, struct pending *p )
@@ -252,7 +267,15 @@ static int apply_window( HWND hwnd, struct pending *p )
     if (!IsWindow( hwnd )) return -1;
     if (WexWmGetEffectIdentity( hwnd, &identity )) return 0;
     effect = pending_effect( p );
-    WexWmApplyEffects( hwnd, &effect, &result );
+    if (!apply_effects_ex_resolved)
+    {
+        HMODULE host = GetModuleHandleW( L"wexhost.dll" );
+        apply_effects_ex = host ? (void *)GetProcAddress( host, "WexWmApplyEffectsEx" ) : NULL;
+        apply_effects_ex_resolved = TRUE;
+    }
+    /* a wexhost without the sized export does not know the blend: the original call, the tint is drawn over */
+    if (apply_effects_ex) apply_effects_ex( hwnd, &effect, sizeof(effect), &result );
+    else WexWmApplyEffects( hwnd, &effect, &result );
     if (!result.retry)
     {
         p->identity = identity;
@@ -638,5 +661,5 @@ BOOL dwm_composition_start(void)
     }
     dwm_bridge_start();
     dwm_clock_start();
-    return !wayland;
+    return TRUE;   /* composition is on with either backend (the class shadow hook needs it under Wayland too) */
 }
