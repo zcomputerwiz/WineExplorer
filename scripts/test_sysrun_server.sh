@@ -143,6 +143,7 @@ c3_std           -                  nl  c3
 c3_adm           -                  n   c3
 svc_table        -                  n   svc
 svc_table_elev   c4_build           n   svc
+f1_svc_config    c4_build           n   svc
 c4_build         -                  nl  c4
 c4_shipping      c4_build           nl  c4
 c4_control       c4_build           nl  c4
@@ -721,8 +722,10 @@ chmod 664 "$M/drive_c/windows/wex_marker.txt" "$M/drive_c/windows/wex_marker2.tx
 reg_append "$M/system.reg" 'Software\\WexProbe' '"FromMachine"="machine"'
 fi
 
+# WEX_WINEDEBUG (diagnostics only): the users' programs' WINEDEBUG instead of -all; WEX_HOLD_LOG: where the standard
+# user's hold (hold_start) sends its stderr, which the session's services.exe inherits
 run_as() { local u="$1"; shift; (cd /tmp && runuser -u "$u" -- env -i HOME="/home/$u" USER="$u" LOGNAME="$u" PATH=/usr/bin:/bin LANG=C \
-    DISPLAY=":$DNUM" WINEDEBUG=-all WINEDLLOVERRIDES='mscoree,mshtml=;winemenubuilder.exe=d' "$@"); }
+    DISPLAY=":$DNUM" WINEDEBUG="${WEX_WINEDEBUG:--all}" WINEDLLOVERRIDES='mscoree,mshtml=;winemenubuilder.exe=d' "$@"); }
 wine_as() { local u="$1"; shift; run_as "$u" "$BUILD/wine" "$@"; }
 probe() { local u="$1" arch="$2" mode="$3"; shift 3; wine_as "$u" "$ROOT/probes/probe$arch.exe" "$mode" "$WINM" "$@" 2>&1; }
 server_pid()   # a live wineserver of the user (a killed one can stay a zombie in a container without init)
@@ -734,8 +737,43 @@ server_pid()   # a live wineserver of the user (a killed one can stay a zombie i
 }
 prefix_server_env() { run_as "$1" env WINEPREFIX="/home/$1/.wine" "$BUILD/server/wineserver" "${@:2}"; }
 
-hold_start() { probe "$STD" 64 hold >/dev/null 2>&1 & HOLD=$!; sleep 4; }   # a client keeps the server alive
+hold_start() { probe "$STD" 64 hold >/dev/null 2>>"${WEX_HOLD_LOG:-/dev/null}" & HOLD=$!; sleep 4; }   # a client keeps the server alive
 hold_stop() { prefix_server_env "$STD" -k || true; prefix_server_env "$STD" -w; wait "$HOLD" 2>/dev/null || true; }
+# Session 0's service manager, as on an installed system (wex-session0-services.service starts it at boot): a session
+# forwards service calls to it (F1) and fails them while it is not running, never serving them itself. A program of
+# session 0 starts it; it then runs as long as session 0's server.
+s0_run() { (cd / && runuser -u "$S0U" -- env -i WINEPREFIX="$M" HOME="$M" PATH=/usr/bin:/bin WINEDEBUG=-all \
+    WINEDLLOVERRIDES='mscoree,mshtml=;winemenubuilder.exe=d' timeout 120 "$BUILD/wine" "$@" </dev/null 2>/dev/null) | tr -d '\r'; }
+winpath() { echo "Z:${1//\//\\}"; }
+# a live services.exe of the running session 0: a section's restore starts session 0's server again and can leave the
+# old server's services.exe behind (an orphan, or a zombie), which no session reaches; it started before the server
+s0_services_live() {
+    local p s server_start
+    for s in $(pgrep -u "$S0U" -f 'wineserver --session0'); do
+        grep -q '^State:.*Z' "/proc/$s/status" 2>/dev/null || { server_start=$(awk '{print $22}' "/proc/$s/stat"); break; }
+    done
+    [ -n "${server_start:-}" ] || return 1
+    for p in $(pgrep -u "$S0U" -f 'services\.exe'); do
+        grep -q '^State:.*Z' "/proc/$p/status" 2>/dev/null && continue
+        [ "$(awk '{print $22}' "/proc/$p/stat" 2>/dev/null || echo 0)" -ge "$server_start" ] && return 0
+    done
+    return 1
+}
+s0_services_up() {
+    s0_services_live && return 0
+    s0_run cmd.exe /c exit >/dev/null || true
+    local i; for i in $(seq 1 60); do s0_services_live && { sleep 2; return 0; }; sleep 1; done
+    fail "session 0's service manager did not start"
+}
+# A fresh session of the standard user whose system role services report: an earlier section's server must be gone
+# first, else the hold joins it, its services (already running) do not report again and wait_files times out
+svc_session_start() {
+    s0_services_up
+    prefix_server_env "$STD" -k 2>/dev/null || true; prefix_server_env "$STD" -w 2>/dev/null || true
+    rm -rf "$SVCDIR"; install -d -m 1777 "$SVCDIR"
+    hold_start
+    wait_files "$SVCDIR/sys.txt" "$SVCDIR/ls.txt" "$SVCDIR/ns.txt"
+}
 
 expect_pass()   # name user arch mode
 {
@@ -1132,9 +1170,10 @@ true; ); section_leave $?; fi
 echo "--- system role (C3)"
 SVCDIR=/tmp/wexsvc
 SVCEXE='Z:\\var\\lib\\wexsys-c2\\probes\\wexsvc.exe'
-add_service WexSvcSys 'LocalSystem' sys 2
-add_service WexSvcLs 'NT AUTHORITY\\LocalService' ls 2
-add_service WexSvcNs 'NT AUTHORITY\\NetworkService' ns 2
+# the session's own services (every session runs them): what C3 checks is a session's system role
+add_service WexSvcSys 'LocalSystem' sys 2 '' 1
+add_service WexSvcLs 'NT AUTHORITY\\LocalService' ls 2 '' 1
+add_service WexSvcNs 'NT AUTHORITY\\NetworkService' ns 2 '' 1
 add_service WexSvcBad 'wexstd' bad 3
 add_service WexSvcTbl 'LocalSystem' tbl 3   # demand start: the Services snap-in survey (svc_table)
 add_service WexSvcFa 'LocalSystem' fa 3     # demand start: the Recovery page's rule (B119 item 1)
@@ -1208,6 +1247,7 @@ C3_USERS="${WEX_C3_USERS:-$STD $ADM}"; [ "$C3_USERS" != - ] || C3_USERS=""   # W
 for u in $C3_USERS; do
     case "$u" in "$STD") C3_SEC=c3_std ;; *) C3_SEC=c3_adm ;; esac
     if section "$C3_SEC"; then set +e; ( section_enter
+    s0_services_up   # the user's calls on session 0's services (WexSvcBad) go there (F1)
     rm -rf "$SVCDIR"; install -d -m 1777 "$SVCDIR"
     echo "--- system role: $u"
     probe "$u" 64 hold >/dev/null 2>&1 & HOLD=$!
@@ -1284,9 +1324,15 @@ for u in $C3_USERS; do
             ok "c3_${nm}_process_has_no_system_group_and_is_not_dumpable"
         done
 
-        # -- starting a service of an account that has no token yet is refused with ERROR_SERVICE_LOGON_FAILED
+        # -- WexSvcBad is session 0's (F1): a session's system role counts as its account there (B132) and pipe
+        # impersonation gives session 0 that token (B147), so the native default descriptor (Authenticated Users:
+        # no SERVICE_START) refuses it. Starting a service of an account that has no token yet is refused with
+        # ERROR_SERVICE_LOGON_FAILED: session 0's own system role checks that.
         standin_on
-        expect_spass c3_service_of_a_user_account_is_refused "$u" 64 start-service WexSvcBad 1069
+        expect_spass c3_session_system_role_cannot_start_a_session0_service "$u" 64 svc-start WexSvcBad denied
+        OUT="$(s0_run "$(winpath "$ROOT/probes/rolesprobe64.exe")" start-service WexSvcBad 1069)" || true
+        grep -q '^start-service=PASS' <<<"$OUT" || { echo "$OUT" >&2; fail c3_service_of_a_user_account_is_refused; }
+        ok c3_service_of_a_user_account_is_refused
 
         # -- services.exe, winedevice.exe: the token of the system role processes
         for arch in 64 32; do
@@ -1313,15 +1359,31 @@ for u in $C3_USERS; do
         done
 
         # -- Services\<name>\Security: the descriptor of a service, read from the registry, written with WRITE_DAC
+        # F1: the one descriptor is session 0's, set there as the caller. A standard user's system role counts as
+        # the user in session 0 (B132) and session 0 now impersonates that token (B147), so it lacks WRITE_DAC (5),
+        # as on Windows; session 0's own system role sets it instead (this block runs for the standard user only).
+        # WexSvcLs starts from the native default here and goes back to it at the end, so an earlier failed run that
+        # left the granted DACL in session 0 cannot leak into this one.
+        C3RPW="$(winpath "$ROOT/probes/rolesprobe64.exe")"
+        C3DEF='D:(A;;0x2018d;;;AU)(A;;0x2a1fd;;;SY)(A;;0xf01ff;;;BA)'   # = svc_sddl in wine/programs/services/rpc.c: keep them equal
+        c3_s0() {   # name mode args...: session 0's own system role does the step, PASS expected
+            local name="$1" out; shift
+            out="$(s0_run "$C3RPW" "$@")" || true
+            grep -q "^$1=PASS" <<<"$out" || { echo "$out" >&2; fail "$name"; }
+            ok "$name"
+        }
+        c3_s0 c3_wexsvcls_starts_from_the_default_descriptor svc-dacl-set WexSvcLs "$C3DEF"
         expect_rpass c3_default_descriptor_does_not_let_users_start "$u" 64 svc-start WexSvcLs denied
-        expect_spass c3_set_service_object_security_by_the_system_role "$u" 64 svc-sd-set WexSvcLs
+        expect_spass c3_standard_users_system_role_cannot_set_a_session0_descriptor "$u" 64 svc-sd-set WexSvcLs denied
+        c3_s0 c3_set_service_object_security_by_the_system_role svc-sd-set WexSvcLs
         expect_rpass c3_service_descriptor_that_was_set_applies "$u" 64 svc-start WexSvcLs allowed
         expect_rpass c3_other_services_keep_the_default_descriptor "$u" 64 svc-start WexSvcNs denied
         # -- the Recovery page's rule without the UI (B119 item 1): a user with CHANGE_CONFIG and no START saves "Take No
         #    Action" and is refused "Restart the Service" (5, nothing changed); with START the restart saves
-        expect_spass c3_failure_actions_descriptor_grants_change_config_not_start "$u" 64 svc-fa-grant WexSvcFa
+        #    WexSvcFa is session 0's: the system role's part is done by session 0's own (F1, as above)
+        c3_s0 c3_failure_actions_descriptor_grants_change_config_not_start svc-fa-grant WexSvcFa
         expect_rpass c3_take_no_action_saves_and_restart_is_denied_without_start "$u" 64 svc-fa-run WexSvcFa
-        expect_spass c3_restart_failure_action_saves_with_start "$u" 64 svc-fa-run WexSvcFa full
+        c3_s0 c3_restart_failure_action_saves_with_start svc-fa-run WexSvcFa full
 
         # -- a copy of a system program in a user directory gets no role; with the system group it is killed
         run_as "$u" install -d "/home/$u/usr"
@@ -1393,6 +1455,8 @@ for u in $C3_USERS; do
         wait_files "$SVCDIR/ls.txt"
         expect_rpass c3_service_descriptor_persists_over_a_restart "$u" 64 svc-start WexSvcLs allowed
         expect_rpass c3_other_services_still_have_the_default_after_a_restart "$u" 64 svc-start WexSvcNs denied
+        # session 0 holds the one descriptor now (F1): WexSvcLs goes back to the native default
+        c3_s0 c3_wexsvcls_default_descriptor_put_back svc-dacl-set WexSvcLs "$C3DEF"
     fi
     prefix_server_env "$u" -k || true; prefix_server_env "$u" -w; wait "$HOLD" 2>/dev/null || true
     true; ); section_leave $?; fi
@@ -1408,10 +1472,7 @@ done
 # docs/SERVICES_SNAPIN.md; each gap is a bug of the service manager.
 if section svc_table; then set +e; ( section_enter
     echo "--- service manager survey (svc_table)"
-    rm -rf "$SVCDIR"; install -d -m 1777 "$SVCDIR"
-    probe "$STD" 64 hold >/dev/null 2>&1 & HOLD=$!
-    sleep 4
-    wait_files "$SVCDIR/sys.txt" "$SVCDIR/ls.txt" "$SVCDIR/ns.txt"
+    svc_session_start
     standin_on
     for who in "$STD" "$ADM"; do
         for arch in 64 32; do
@@ -1429,7 +1490,7 @@ if section svc_table; then set +e; ( section_enter
     OUT="$(sys_probe "$STD" 64 svc-table WexSvcMine create)"; echo "$OUT" > "/var/tmp/wex-run/svc-table-system-64-created.txt"
     grep -q '^row|WexSvcMine|open_scm|' <<<"$OUT" || { echo "$OUT" >&2; fail "svc-table create probe did not run as the system role"; }
     standin_off
-    kill "$HOLD" 2>/dev/null
+    hold_stop
     ok svc_table_survey_recorded
 true; ); section_leave $?; fi
 
@@ -1445,7 +1506,6 @@ echo "--- elevation broker (step 4)"
 EL=/tmp/wexelev
 BROKER_ORIG=""
 el_clean() { rm -rf "$EL"; install -d -m 1777 "$EL"; }
-winpath() { echo "Z:${1//\//\\}"; }
 bprobe() { local u="$1" arch="$2"; shift 2; wine_as "$u" "$ROOT/probes/wexelevate_probe$arch.exe" "$@" 2>&1 | tr -d '\r'; }
 bp()   # name user arch mode args...: the probe must print "<mode>=PASS"
 {
@@ -1663,17 +1723,15 @@ true; ); section_leave $?; fi
 # does not (a gap of the service manager to report); the rows are kept in /var/tmp/wex-run/svc-table-elevated-*.txt.
 if section svc_table_elev; then set +e; ( section_enter
     echo "--- service manager survey as an elevated administrator (svc_table_elev)"
-    rm -rf "$SVCDIR"; install -d -m 1777 "$SVCDIR"
-    probe "$STD" 64 hold >/dev/null 2>&1 & HOLD=$!
-    sleep 4
-    wait_files "$SVCDIR/sys.txt" "$SVCDIR/ls.txt" "$SVCDIR/ns.txt"
+    svc_session_start
     el_clean; touch "$EL/approve.all"
-    run_as "$ADM" install -d -m 0755 "/home/$ADM/wexel"
-    run_as "$ADM" cp "$ROOT/probes/rolesprobe64.exe" "/home/$ADM/wexel/rolesprobe.exe"
+    # the administrator's copy of the probe, where session 0 can read it: the service it creates (WexSvcMine, its own
+    # image) is session 0's, and session 0's service manager starts it there (F1), not in the administrator's session
+    run_as "$ADM" install -m 0755 "$ROOT/probes/rolesprobe64.exe" "$EL/rolesprobe.exe"
     for variant in "WexSvcTbl -" "WexSvcMine create"; do
         set -- $variant; svcname=$1; mode=$2
         outf="$EL/svc-elev-$svcname.txt"; rm -f "$outf"
-        OUT="$(bprobe "$ADM" 64 runcmd "$(winpath /home/$ADM/wexel/rolesprobe.exe)" "svc-table $svcname $mode $(winpath "$outf")" 0)"
+        OUT="$(bprobe "$ADM" 64 runcmd "$(winpath "$EL/rolesprobe.exe")" "svc-table $svcname $mode $(winpath "$outf")" 0)" || true
         grep -q '^runcmd=PASS' <<<"$OUT" || { echo "$OUT" >&2; fail "the elevated survey of $svcname did not run"; }
         tr -d '\r' < "$outf" > "/var/tmp/wex-run/svc-table-elevated-$svcname.txt"
         echo "== elevated administrator 64: $svcname"; grep '^row|' "/var/tmp/wex-run/svc-table-elevated-$svcname.txt"
@@ -1687,7 +1745,117 @@ if section svc_table_elev; then set +e; ( section_enter
         [ "$mode" != create ] || [ "$(row delete_service)" = 0 ] || fail "elevated administrator: delete_service returned '$(row delete_service)'"
         ok "svc_table_elevated_administrator_$svcname"
     done
-    kill "$HOLD" 2>/dev/null
+    hold_stop
+true; ); section_leave $?; fi
+
+# ---- 8d. F1: service and driver configuration through session 0's service manager, as the caller ----------------
+# docs/REGISTRY_CHANNEL_SYSTEM_ROLE.md, F1. A session forwards every configuration call (create, change, delete), for
+# drivers and the session's own services too, to session 0's service manager as the caller; session 0 checks the
+# caller and writes the key. The elevated administrator's create of a service and of a kernel driver reaches session 0
+# and the session sees the service; a standard user's is refused; a change and a delete go through session 0. Fail
+# closed: a session whose services.exe started while session 0's service manager was down fails a create (1722) and
+# writes nothing, and forwards once session 0's service manager is up (B128: it used to serve them itself).
+if section f1_svc_config; then set +e; ( section_enter
+    echo "--- F1: configuration through session 0's service manager (f1_svc_config)"
+    svc_session_start
+    el_clean; touch "$EL/approve.all"
+    SCX='C:\windows\system32\sc.exe'
+    SVCKEY='HKLM\System\CurrentControlSet\Services'
+    elsc() { bprobe "$ADM" 64 runcmd "$SCX" "$1" "${2:-0}"; }   # the elevated administrator's sc.exe and its exit code
+    s0_has() { s0_run sc.exe query "$1" | grep -q "^SERVICE_NAME: $1\$"; }
+    key_seen() { wine_as "$STD" reg.exe query "$SVCKEY\\$1" 2>/dev/null | tr -d '\r' | grep -qi "services\\\\$1"; }
+    # (the section stops at any failing command: expected failures carry || true, and an OUT that a check reads too)
+    for s in WexF1Svc WexF1Drv WexF1Std WexF1Late; do s0_run sc.exe delete $s >/dev/null || true; done
+
+    OUT="$(elsc 'create WexF1Svc binPath= C:\windows\system32\notepad.exe start= demand')" || true
+    grep -q '^runcmd=PASS' <<<"$OUT" || { echo "$OUT" >&2; fail "F1: the elevated administrator's create failed"; }
+    s0_has WexF1Svc || fail "F1: the elevated administrator's service is not in session 0's service manager"
+    ok f1_elevated_service_create_is_session0s
+
+    OUT="$(elsc 'create WexF1Drv type= kernel binPath= C:\windows\system32\drivers\wexf1.sys start= demand')" || true
+    grep -q '^runcmd=PASS' <<<"$OUT" || { echo "$OUT" >&2; fail "F1: the elevated administrator's driver create failed"; }
+    s0_has WexF1Drv || fail "F1: the elevated administrator's driver is not in session 0's service manager"
+    OUT="$(elsc 'query WexF1Drv')" || true
+    grep -q '^runcmd=PASS' <<<"$OUT" || { echo "$OUT" >&2; fail "F1: the administrator's session does not see the new driver"; }
+    ok f1_elevated_driver_create_is_session0s_and_the_session_sees_it
+
+    OUT="$(elsc 'description WexF1Drv WexF1Described')" || true
+    grep -q '^runcmd=PASS' <<<"$OUT" || { echo "$OUT" >&2; fail "F1: the driver's description could not be changed"; }
+    s0_run reg.exe query "$SVCKEY\\WexF1Drv" /v Description | grep -q WexF1Described ||
+        fail "F1: session 0's key does not have the driver's new description"
+    ok f1_driver_change_written_by_session0
+
+    RC=0; wine_as "$STD" "$SCX" create WexF1Std binPath= 'C:\windows\system32\notepad.exe' >/dev/null 2>&1 || RC=$?
+    [ "$RC" = 5 ] || fail "F1: the standard user's create returned $RC, not 5"
+    ! s0_has WexF1Std || fail "F1: the standard user's create reached session 0"
+    ok f1_standard_user_create_refused
+
+    for s in WexF1Svc WexF1Drv; do
+        OUT="$(elsc "delete $s")" || true
+        grep -q '^runcmd=PASS' <<<"$OUT" || { echo "$OUT" >&2; fail "F1: the elevated administrator's delete of $s failed"; }
+    done
+    sleep 2
+    for s in WexF1Svc WexF1Drv; do ! s0_has $s || fail "F1: $s is still in session 0 after its delete"; done
+    ok f1_elevated_delete_is_session0s
+
+    # one descriptor (the reviewer's F1 rule 3): the elevated administrator sets a session service's descriptor
+    # (WexSvcNs, WexSessionService=1: the standard user's session runs its own instance) through session 0; the standard
+    # user's session then checks its own instance against it. SetServiceObjectSecurity is the probe's (Wine's sc sdset
+    # is a stub): svc-sd-set gives Authenticated Users SERVICE_START.
+    expect_rpass f1_session_service_default_descriptor_denies_start "$STD" 64 svc-start WexSvcNs denied
+    run_as "$ADM" install -m 0755 "$ROOT/probes/rolesprobe64.exe" "$EL/rolesprobe.exe"
+    OUT="$(bprobe "$ADM" 64 runcmd "$(winpath "$EL/rolesprobe.exe")" "svc-sd-set WexSvcNs" 0)" || true
+    grep -q '^runcmd=PASS' <<<"$OUT" || { echo "$OUT" >&2; fail "F1: the elevated administrator could not set WexSvcNs's descriptor"; }
+    s0_run reg.exe query "$SVCKEY\\WexSvcNs" /v Security | grep -q 'Security' ||
+        fail "F1: session 0's key has no descriptor for WexSvcNs"
+    expect_rpass f1_descriptor_set_through_session0_governs_the_session_instance "$STD" 64 svc-start WexSvcNs allowed
+
+    # the reviewer's rule 3 test on Spooler, a built-in session service: the elevated administrator sets its DACL
+    # through session 0 (SetServiceObjectSecurity), first letting Authenticated Users stop it, then denying them that;
+    # the standard user's session follows with its own instance, and session 0 and the session return the same DACL.
+    # The DACL is put back afterwards (the section's restore puts the hive back too).
+    RPW="$(winpath "$ROOT/probes/rolesprobe64.exe")"
+    dacl_of() { sed -n 's/^dacl=//p'; }
+    ORIG="$(s0_run "$RPW" svc-dacl-get Spooler | dacl_of)"
+    [ -n "$ORIG" ] || fail "F1: session 0 does not return Spooler's DACL"
+    ALLOW='D:(A;;0x2018d;;;AU)(A;;0x20;;;AU)(A;;0x201fd;;;SY)(A;;0xf01ff;;;BA)'
+    DENY='D:(D;;0x20;;;AU)(A;;0x2018d;;;AU)(A;;0x201fd;;;SY)(A;;0xf01ff;;;BA)'
+    elset() {
+        OUT="$(bprobe "$ADM" 64 runcmd "$(winpath "$EL/rolesprobe.exe")" "svc-dacl-set Spooler $1" 0)" || true
+        grep -q '^runcmd=PASS' <<<"$OUT" || { echo "$OUT" >&2; fail "F1: the elevated administrator could not set Spooler's DACL"; }
+    }
+    elset "$ALLOW"
+    expect_rpass f1_spooler_stop_allowed_by_a_descriptor_set_through_session0 "$STD" 64 svc-stop Spooler allowed
+    elset "$DENY"
+    expect_rpass f1_spooler_stop_denied_by_a_descriptor_set_through_session0 "$STD" 64 svc-stop Spooler denied
+    S0D="$(s0_run "$RPW" svc-dacl-get Spooler | dacl_of)"
+    USD="$(rprobe "$STD" 64 svc-dacl-get Spooler | dacl_of)"
+    echo "Spooler DACL: session 0 [$S0D], the standard user's session [$USD]"
+    case "$S0D" in *"(D;;"*) ;; *) fail "F1: session 0's Spooler DACL is not the one set ($S0D)" ;; esac
+    [ "$USD" = "$S0D" ] || fail "F1: the session's Spooler DACL is not session 0's"
+    ok f1_spooler_dacl_is_the_same_in_session0_and_the_session
+    elset "$ORIG"
+    [ "$(s0_run "$RPW" svc-dacl-get Spooler | dacl_of)" = "$ORIG" ] || fail "F1: Spooler's DACL was not put back"
+
+    # fail closed: the administrator's session starts while session 0's service manager is down
+    hold_stop
+    prefix_server_env "$ADM" -k 2>/dev/null || true; prefix_server_env "$ADM" -w 2>/dev/null || true
+    pkill -u "$S0U" -f 'services\.exe' || true
+    for i in $(seq 1 50); do s0_services_live || break; sleep 0.2; done
+    ! s0_services_live || fail "F1: session 0's service manager did not stop"
+    probe "$ADM" 64 hold >/dev/null 2>&1 & AHOLD=$!
+    sleep 4
+    OUT="$(elsc 'create WexF1Late binPath= C:\windows\system32\notepad.exe start= demand' 1722)" || true
+    grep -q '^runcmd=PASS' <<<"$OUT" || { echo "$OUT" >&2; fail "F1: a create without session 0's service manager did not fail with 1722"; }
+    ! key_seen WexF1Late || fail "F1: a create without session 0's service manager wrote the key"
+    ok f1_create_fails_closed_without_session0s_service_manager
+    s0_services_up
+    OUT="$(elsc 'create WexF1Late binPath= C:\windows\system32\notepad.exe start= demand')" || true
+    grep -q '^runcmd=PASS' <<<"$OUT" || { echo "$OUT" >&2; fail "F1: the session that started first does not forward"; }
+    s0_has WexF1Late || fail "F1: the late create is not in session 0's service manager"
+    elsc 'delete WexF1Late' >/dev/null || true
+    ok f1_a_session_that_started_first_forwards
+    kill "$AHOLD" 2>/dev/null; prefix_server_env "$ADM" -k 2>/dev/null || true
 true; ); section_leave $?; fi
 
 if section c4_unix; then set +e; ( section_enter
