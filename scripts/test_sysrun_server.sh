@@ -6049,6 +6049,10 @@ X5IMG="$(s0_wine reg query "$X5SVC" /v ImagePath | tr -d '\r' | awk '$1 == "Imag
 install -m 775 -o root -g "$GRP" "$ROOT/probes/wexelevate_test.exe" "$SYS32/wexelevate_test.exe"
 install -m 775 -o root -g "$GRP" "$ROOT/probes/wexelevate_stub.exe" "$SYS32/wexelevate_stub.exe"
 s0_wine reg add "$X5SVC" /v ImagePath /t REG_EXPAND_SZ /d 'C:\windows\system32\wexelevate_test.exe' /f >/dev/null
+# no consent policy value: the test broker asks its stub (approve.all), not the consent program (c5's policy 2)
+X5POL='HKLM\Software\Microsoft\Windows\CurrentVersion\Policies\System'
+X5CPB="$(s0_wine reg query "$X5POL" /v ConsentPromptBehaviorAdmin | tr -d '\r' | awk '$1 == "ConsentPromptBehaviorAdmin" { print $NF }')"
+[ -z "$X5CPB" ] || s0_wine reg delete "$X5POL" /v ConsentPromptBehaviorAdmin /f >/dev/null
 kill_servers
 el_up "$ADM"
 el_clean; touch "$EL/approve.all"
@@ -6074,6 +6078,7 @@ wait
 el_clean
 el_down "$ADM"
 [ -n "$X5IMG" ] && s0_wine reg add "$X5SVC" /v ImagePath /t REG_EXPAND_SZ /d "$X5IMG" /f >/dev/null
+[ -z "$X5CPB" ] || s0_wine reg add "$X5POL" /v ConsentPromptBehaviorAdmin /t REG_DWORD /d "$X5CPB" /f >/dev/null
 rm -f "$SYS32/wexelevate_test.exe" "$SYS32/wexelevate_stub.exe"
 kill_servers
 true; ); section_leave $?; fi
