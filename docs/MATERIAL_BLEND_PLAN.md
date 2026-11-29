@@ -217,3 +217,31 @@ No crash or error line in the shell log of the last run. A blend would have give
   none and the shared blur has none since B151. If it is wanted, it has to be a per-material setting (not SceneFX's shared blur),
   and its strength should come from a measurement of Windows on a GPU, which has not been done (the flat-wallpaper probe reads
   a single pixel, so it cannot see noise; a patch of pixels and their spread would).
+
+## Windows 11 Notepad menu flyout (2026-11-29)
+
+Measured on WinRef-EFR (VBoxSVGA + 3D, Windows 11 26300, effects on) for the Notepad/UWP work: Notepad's File flyout opened with the
+keyboard, the window placed so the lower part of the flyout hangs over the wall, a flat wallpaper (a solid bmp) of each colour, light
+and dark app theme (`AppsUseLightTheme`), the VM screenshot read at points of the flyout over the wall (the same value at three
+points: flat, no gradient). Flyout surface, centre of a 7x7 patch:
+
+| Wall | Light | Dark |
+| --- | --- | --- |
+| black (0,0,0) | 214,214,214 | 42,42,42 |
+| gray (128,128,128) | 233,233,233 | 47,47,47 |
+| white (255,255,255) | 252,252,252 | 52,52,52 |
+| red (255,0,0) | 255,213,213 | 135,7,7 |
+| blue (0,0,255) | 214,214,255 | 21,21,223 |
+
+So the flyout is acrylic: it follows the wall (it is not a flat #F9F9F9), and a saturated wall keeps its hue, which is the
+luminosity-then-colour blend of the Acrylic model above, with a more opaque recipe than the window Acrylic (Y 211/84, L 163):
+
+- light: Y = 252, L = 0.851 (217/255), a = 0. Neutral: 0.851 x 252 + 0.149 x wall (214, 233, 252 fit exactly); red wall:
+  X = red + 0.851 x (SetLum(red, 252) - red) = (255, 213.6, 213.6), measured (255, 213, 213).
+- dark: Y = 44, L = 0.961 (245/255), a about 0.15 (0x26) with a gray tint. Neutral: 0.961 x 44 + 0.039 x wall (42, 47, 52 fit);
+  red wall: X = (151, 0, 0), then 0.85 X + 0.15 x 45 = (135, 7, 7) as measured; blue wall gives (21, 21, 223) as measured.
+
+Over the editor area of the window (white or #2B2B2B behind it) the flyout reads 249 to 252 (light) and 43 to 45 (dark), so
+there it looks almost flat. A flat wall cannot show the blur, so the blur radius and the noise are not measured here. The first
+run's light/black state had no flyout (Alt+F was sent before Notepad had focus) and was repeated. Local tools: `flytool.c`,
+`drive.sh`, `an.py` in `D:\WSL\wex-iso\pc\fly` (local only).
