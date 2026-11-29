@@ -112,16 +112,13 @@ Backdrop blur adoption via SceneFX 0.3 is complete and verified. The default shi
   ```
 
 ### How to Run
-- From 2026-11-29 the ISO build enables SceneFX and `WEX_BLUR` defaults to `auto` (SceneFX on a hardware GLES2 renderer, pixman and tint
-  otherwise; `0` off, `1` forced). Checked: pixman headless "tint only", GPU clone (vmwgfx) "using SceneFX", gpu-blend-test 28/28.
-  To force it, set `WEX_BLUR=1` in the environment when launching the compositor:
-  ```bash
-  WEX_BLUR=1 labwc
-  ```
-- In headless CI / software GLES2 environments (llvmpipe):
-  ```bash
-  WLR_BACKENDS=headless WLR_RENDERER=gles2 WLR_RENDERER_ALLOW_SOFTWARE=1 WEX_BLUR=1 labwc
-  ```
+- From 2026-11-29 the ISO ships two compositors: `wexcomp` (plain, pixman where there is no GPU, tint only) and `wexcomp-fx`
+  (built with `-Dscenefx=enabled`). A SceneFX build runs only on SceneFX's renderer (any other one hits the B148 assertion
+  in `fx_get_renderer`), so `server.c` of a SceneFX build always creates it, and exits with an error if it cannot. The Wayland
+  session script starts `wexcomp-fx` when a DRM render node is accessible and `wexcomp` otherwise or when `wexcomp-fx` does not
+  come up; `WEX_BLUR=0` keeps `wexcomp`. A SceneFX build no longer reads `WEX_BLUR`.
+- Running a SceneFX build by hand on a GPU: `labwc` (the `-Dscenefx=enabled` build). In headless CI / software GLES2
+  environments (llvmpipe) it needs `WLR_BACKENDS=headless WLR_RENDERER_ALLOW_SOFTWARE=1`.
 
 ### Test Results
 - **Default build regression test**: `tests/wex/run-effects.sh` passes **32/32 tests** cleanly.

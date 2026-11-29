@@ -83,14 +83,44 @@ compositor_failed() {
     "${WEX_SESSION_CHOICE:-/usr/local/bin/wex-session-choice}" --fallback wine-explorer || true
     exit 1
 }
-"$compositor_bin" -C "$compositor_config" > "$state/compositor.log" 2>&1 &
-compositor=$!
-for ((i=0;i<100;i++)); do
-    test ! -S "$XDG_RUNTIME_DIR/$shell_socket" || break
-    kill -0 "$compositor" 2>/dev/null || compositor_failed
-    sleep .1
-done
-test -S "$XDG_RUNTIME_DIR/$shell_socket" || compositor_failed
+# wexcomp-fx is the SceneFX build (backdrop blur and the material blend on a GPU); it runs only on SceneFX's GLES2
+# renderer. It starts when a DRM render node is accessible (and WEX_BLUR is not 0, WEX_WEXCOMP_BIN not set); wexcomp,
+# the plain build (pixman where there is no GPU), starts otherwise and when wexcomp-fx does not come up.
+wex_render_node()
+{
+    local node
+    for node in /dev/dri/renderD*; do
+        test -r "$node" && test -w "$node" && return 0
+    done
+    return 1
+}
+wex_start_compositor()
+{
+    "$1" -C "$compositor_config" > "$state/compositor.log" 2>&1 &
+    compositor=$!
+    local i
+    for ((i=0;i<100;i++)); do
+        test ! -S "$XDG_RUNTIME_DIR/$shell_socket" || return 0
+        kill -0 "$compositor" 2>/dev/null || return 1
+        sleep .1
+    done
+    test -S "$XDG_RUNTIME_DIR/$shell_socket"
+}
+fx_bin=/usr/local/bin/wexcomp-fx
+if [ -z "${WEX_WEXCOMP_BIN:-}" ] && [ "${WEX_BLUR:-auto}" != 0 ] && [ -x "$fx_bin" ] && wex_render_node; then
+    echo "Render node found: starting wexcomp-fx (SceneFX)"
+    wex_start_compositor "$fx_bin" || {
+        echo "wexcomp-fx did not start; starting wexcomp"
+        cat "$state/compositor.log"
+        kill "$compositor" 2>/dev/null || true
+        wait "$compositor" 2>/dev/null || true
+        compositor=
+        rm -f "$XDG_RUNTIME_DIR/$shell_socket"
+        wex_start_compositor "$compositor_bin" || compositor_failed
+    }
+else
+    wex_start_compositor "$compositor_bin" || compositor_failed
+fi
 export WAYLAND_DISPLAY=$shell_socket
 export WINELOADER="$WINE" WINESERVER="$server_bin"
 wex_prepare_prefix || { echo 'Session setup failed.' >&2; exit 1; }
