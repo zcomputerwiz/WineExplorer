@@ -5623,3 +5623,22 @@ Wine `claude/b162-pipe-instance` (on `claude/b159-pipe-sd`):
   suite's probes (accounts, eventlog, system tier, E1).
 - Test `test_pipe_descriptor` (kernel32): a child process makes the second instance; refused without the right, and
   with a grant of `0x14` (FILE_APPEND_DATA | FILE_WRITE_EA, which `GENERIC_WRITE` needs) its handle has no WRITE_DAC.
+
+## B147: a pipe server impersonates its client's token, as the client's quality of service asks (2026-11-29; upstreamable)
+
+Wine `claude/b147-pipe-impersonate` (on `claude/b162-pipe-instance`), server protocol 1002 (one bump: the
+`sqos` field of `open_file_object`):
+
+- `server/named_pipe.c` (`FSCTL_PIPE_IMPERSONATE`, `create_pipe_client`, `pipe_end_write`, the server disconnect):
+  stock Wine gave the server its own token unless elevation was enforced (the FIXME "use the client token"), so a
+  low-integrity or restricted client was authorized as the server by every `ImpersonateNamedPipeClient` and
+  `RpcImpersonateClient`. Now the opener's token is always recorded and impersonated: with static tracking a copy
+  made at the open (`token_snapshot` in `server/token.c`); with dynamic tracking or no quality of service the
+  client as it is at the open and at each of its writes (its thread token, else its primary). The level is the lower
+  of what the server may have (`token_impersonation_level`) and what the client allowed; an anonymous client gets
+  identification. The server end keeps the client's last token, so impersonation works after the client is gone, as
+  on Windows, until the server disconnects.
+- `server/protocol.def` (`open_file_object`: `sqos`, `OPEN_SQOS_*`), `server/fd.c` (`open_file_sqos` while an open
+  runs), `dlls/ntdll/unix/file.c` (`server_open_file_object` sends the caller's `SecurityQualityOfService`).
+- Tests: kernel32's impersonation rows (static and dynamic tracking, revert) pass and lost their `todo_wine`;
+  `test_impersonate_low_client` (a Low client is Low to the server). Left `todo_wine`: EffectiveOnly (two rows).
