@@ -88,11 +88,11 @@ int main(int argc, char **argv)
     else { printf("usage\n"); return 2; }
     req.body_len = n;
 
-    pipe = CreateFileA(pipe_name, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING, 0, NULL);
+    pipe = CreateFileA(pipe_name, GENERIC_READ | FILE_WRITE_DATA | FILE_WRITE_ATTRIBUTES, 0, NULL, OPEN_EXISTING, 0, NULL);
     for (i = 0; pipe == INVALID_HANDLE_VALUE && i < 20; i++)
     {
         if (GetLastError() == ERROR_PIPE_BUSY) WaitNamedPipeA(pipe_name, 1000); else Sleep(300);
-        pipe = CreateFileA(pipe_name, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING, 0, NULL);
+        pipe = CreateFileA(pipe_name, GENERIC_READ | FILE_WRITE_DATA | FILE_WRITE_ATTRIBUTES, 0, NULL, OPEN_EXISTING, 0, NULL);
     }
     if (pipe == INVALID_HANDLE_VALUE) { printf("open_error=%lu\n", GetLastError()); return 1; }
     SetNamedPipeHandleState(pipe, &mode_msg, NULL, NULL);

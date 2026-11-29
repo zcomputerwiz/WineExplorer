@@ -449,7 +449,7 @@ static int peer( const char *pipe_name )
      * for a pipe that does not exist) */
     while (GetTickCount() - start < 60000)
     {
-        pipe = CreateFileA(pipe_name, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING, 0, NULL);
+        pipe = CreateFileA(pipe_name, GENERIC_READ | FILE_WRITE_DATA | FILE_WRITE_ATTRIBUTES, 0, NULL, OPEN_EXISTING, 0, NULL);
         if (pipe != INVALID_HANDLE_VALUE) break;
         error = GetLastError();
         if (error == ERROR_PIPE_BUSY) WaitNamedPipeA(pipe_name, 1000);

@@ -1561,7 +1561,7 @@ DWORD e1r9_agent_dialog( struct request *req,
 
     /* Step 2: Open pipe to B0 */
     hpipe = CreateFileW( L"\\\\.\\pipe\\WexSession0\\wexelevate.r9",
-                         GENERIC_READ | GENERIC_WRITE,
+                         GENERIC_READ | FILE_WRITE_DATA | FILE_WRITE_ATTRIBUTES,
                          0,
                          NULL,
                          OPEN_EXISTING,

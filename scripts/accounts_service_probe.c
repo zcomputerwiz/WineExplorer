@@ -32,7 +32,7 @@ static HANDLE connect_pipe(void)
 
     for (i = 0; i < 50; i++)
     {
-        p = CreateFileW(pipe_name, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING, 0, NULL);
+        p = CreateFileW(pipe_name, GENERIC_READ | FILE_WRITE_DATA | FILE_WRITE_ATTRIBUTES, 0, NULL, OPEN_EXISTING, 0, NULL);
         if (p != INVALID_HANDLE_VALUE) break;
         if (GetLastError() == ERROR_PIPE_BUSY) WaitNamedPipeW(pipe_name, 1000);
         else Sleep(200);
@@ -266,7 +266,7 @@ int wmain(int argc, WCHAR **argv)
         /* the service makes the next pipe instance after it has taken the last connection: a busy pipe is waited for */
         for (tries = 0; tries < 20; tries++)
         {
-            many[i] = CreateFileW(pipe_name, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING, 0, NULL);
+            many[i] = CreateFileW(pipe_name, GENERIC_READ | FILE_WRITE_DATA | FILE_WRITE_ATTRIBUTES, 0, NULL, OPEN_EXISTING, 0, NULL);
             if (many[i] != INVALID_HANDLE_VALUE) break;
             if (GetLastError() == ERROR_PIPE_BUSY) WaitNamedPipeW(pipe_name, 500);
             else Sleep(50);

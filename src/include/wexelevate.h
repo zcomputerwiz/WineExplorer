@@ -91,7 +91,7 @@ static inline DWORD wexelevate_connect( HANDLE *pipe )
 
     for (i = 0; i < 20; i++)
     {
-        file = CreateFileW( WEXELEVATE_PIPE_NAME, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING,
+        file = CreateFileW( WEXELEVATE_PIPE_NAME, GENERIC_READ | FILE_WRITE_DATA | FILE_WRITE_ATTRIBUTES, 0, NULL, OPEN_EXISTING,
                             SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION, NULL );
         if (file != INVALID_HANDLE_VALUE) break;
         err = GetLastError();
