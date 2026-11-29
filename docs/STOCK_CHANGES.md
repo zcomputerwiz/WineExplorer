@@ -5972,7 +5972,7 @@ Wine `claude/b167-endpoint-sd` (on batch 1162's cc5447a1, which has B149):
   On a non-elevated Windows host the test skips its server part (firewall), so the Windows evidence is the black-box
   probe of the same cases.
 
-## B171: session 0's bridge never forwards a per-session service's endpoint; msi's custom action endpoint is its own (2026-11-29)
+## B173: session 0's bridge never forwards a per-session service's endpoint; msi's custom action endpoint is its own (2026-11-29)
 
 Wine `claude/bridge-session-services` (on `claude/b167-endpoint-sd`):
 
