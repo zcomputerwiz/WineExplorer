@@ -5952,7 +5952,7 @@ if section s0_xsection; then set +e; ( section_enter
 # the elevated administrator creates one session 0 opens, but not one mapped executable nor one whose descriptor
 # names SYSTEM as owner or carries a System label (C3); an existing name gives ERROR_ALREADY_EXISTS; another type's
 # name gives 6; the holder's name is session 0's; SEC_RESERVE is committed whole on both sides; the backing a holder
-# maps is session 0's sealed memfd (checked by root).
+# maps is session 0's sealed memfd (checked by root); Local\ stays per session; the creator's cap holds.
 for b in 64 32; do
     if [ $b = 64 ]; then CC=x86_64-w64-mingw32-gcc; else CC=i686-w64-mingw32-gcc; fi
     $CC -O2 -Wall -o "$ROOT/probes/x5probe$b.exe" "$SRC/scripts/x5-section-probe.c" -ladvapi32 ||
@@ -5998,6 +5998,10 @@ x5_std x5_denied_section_is_refused denied WexX5D
 # a type mismatch: an event's name (events are not routed before X1: session 0 made it there)
 x5_s0_hold event WexX5Ev 60
 x5_std x5_another_types_name_gives_6 mismatch WexX5Ev
+# Local\ is not routed: each session keeps its own (the standard user may create one, session 0's is not visible)
+x5_s0_hold local-create WexX5Lo 60
+x5_std x5_session0s_local_section_is_not_visible local-absent WexX5Lo
+x5_std x5_standard_user_creates_a_local_section local-create WexX5Lu 0
 # creation from the standard user's session: no SeCreateGlobalPrivilege, anonymous or file-backed (C2)
 x5_std x5_standard_user_cannot_create_a_global_section create-denied WexX5C
 x5_std x5_standard_user_cannot_create_a_file_backed_global_section create-denied WexX5F file
@@ -6065,11 +6069,15 @@ x5_elev()   # name mode args: the elevated administrator's program (through cmd,
     out="$(bprobe "$ADM" 64 runcmd "$X5CMD" "/c $(winpath "$EL/x5probe.exe") $* > $(winpath "$outf")" 0)" || true
     if grep -q '^runcmd=PASS' <<<"$out" && grep -q "^$1=PASS" "$outf" 2>/dev/null; then ok "$name"; return; fi
     echo "$out" >&2; { tr -d '\r' < "$outf"; } >&2 2>/dev/null || true
+    { grep -a 'x5:\|x0:' "$ROOT/session0.log" | tail -15; } >&2 2>/dev/null || true
     fail "$name"
 }
 x5_elev x5_elevated_admin_cannot_create_executable exec-create WexX5X
 x5_elev x5_creator_cannot_name_system_as_owner sd-create WexX5O 'O:SYD:(A;;GA;;;WD)' 1307
-x5_elev x5_creator_cannot_label_above_itself sd-create WexX5L 'D:(A;;GA;;;WD)S:(ML;;NW;;;SI)' 1336
+x5_elev x5_creator_cannot_label_above_itself sd-create WexX5L 'D:(A;;GA;;;WD)S:(ML;;NW;;;SI)' 1299
+# the creating uid's cap (256 sections, 1 GiB; the administrator holds none here): the 257th and an oversized one
+# give ERROR_NO_SYSTEM_RESOURCES, a closed one frees its place
+x5_elev x5_creators_cap_holds cap WexX5Q 256
 bprobe "$ADM" 64 runcmd "$X5CMD" "/c $(winpath "$EL/x5probe.exe") create WexX5E 65536 D:(A;;GA;;;SY)(A;;GA;;;BA) adminpat 20" \
     0 >/dev/null 2>&1 &
 sleep 8

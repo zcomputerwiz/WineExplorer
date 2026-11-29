@@ -13,7 +13,10 @@
  *   create-denied NAME [file]                 the creation is refused (5), anonymous or over a file
  *   exec-create NAME                          a creation with each PAGE_EXECUTE* protection is refused (5)
  *   sd-create NAME SDDL ERROR                 a creation with that descriptor gives ERROR (0: created)
- *   event NAME SECONDS                        create the event Global\NAME and hold it
+ *   local-create NAME SECONDS                 create Local\NAME, print created=, hold SECONDS
+ *   local-absent NAME                         Local\NAME (another session's) is not visible (2)
+ *   cap PREFIX COUNT                         COUNT sections fit the creator's cap, the next is refused (1450)
+ *   event NAME SECONDS                       create the event Global\NAME and hold it
  *   hold-open NAME SECONDS                    open and map Global\NAME for read, print pid=, hold
  *   exists NAME PATTERN                       CreateFileMapping of an existing name: ERROR_ALREADY_EXISTS, same memory
  *   mismatch NAME                             OpenFileMapping of a non-section name gives 6
@@ -214,6 +217,76 @@ static void mode_sd_create(const char *name, const char *sddl, DWORD expect)
     if (h) CloseHandle(h);
 }
 
+/* the creating uid's cap: COUNT 64 KiB sections are created, the next gives ERROR_NO_SYSTEM_RESOURCES, closing one
+ * frees its place; a section over the byte cap is refused before anything is allocated */
+static void mode_cap(const char *prefix, DWORD count)
+{
+    static HANDLE held[1024];
+    char name[96], what[200];
+    DWORD i, made = 0, err = 0;
+    HANDLE h;
+
+    if (count >= ARRAYSIZE(held)) count = ARRAYSIZE(held) - 1;
+    for (i = 0; i <= count; i++)
+    {
+        snprintf(name, sizeof(name), "%s%lu", prefix, i);
+        if (!(h = create(name, PAGE_READWRITE, 65536, NULL, INVALID_HANDLE_VALUE)))
+        {
+            err = GetLastError();
+            break;
+        }
+        held[made++] = h;
+    }
+    snprintf(what, sizeof(what), "%lu sections made, then error %lu (expected %lu, then %lu)", made, err, count,
+             (DWORD)ERROR_NO_SYSTEM_RESOURCES);
+    check(made == count && err == ERROR_NO_SYSTEM_RESOURCES, what);
+    if (made)
+    {
+        CloseHandle(held[--made]);
+        snprintf(name, sizeof(name), "%sagain", prefix);
+        h = create(name, PAGE_READWRITE, 65536, NULL, INVALID_HANDLE_VALUE);
+        snprintf(what, sizeof(what), "a closed section frees its place (error %lu)", h ? 0 : GetLastError());
+        check(h != NULL, what);
+        if (h) CloseHandle(h);
+    }
+    while (made) CloseHandle(held[--made]);
+    snprintf(name, sizeof(name), "%sbig", prefix);
+    h = create(name, PAGE_READWRITE, 0x40010000, NULL, INVALID_HANDLE_VALUE);
+    err = h ? 0 : GetLastError();
+    snprintf(what, sizeof(what), "a section over the byte cap gives error %lu, expected %lu", err,
+             (DWORD)ERROR_NO_SYSTEM_RESOURCES);
+    check(err == ERROR_NO_SYSTEM_RESOURCES, what);
+    if (h) CloseHandle(h);
+}
+
+/* Local\ stays in the caller's session: created and held here, absent in another session */
+static void mode_local_create(const char *name, DWORD seconds)
+{
+    char full[128];
+    HANDLE h;
+
+    snprintf(full, sizeof(full), "Local\\%s", name);
+    h = CreateFileMappingA(INVALID_HANDLE_VALUE, NULL, PAGE_READWRITE, 0, 65536, full);
+    check(h != NULL && GetLastError() != ERROR_ALREADY_EXISTS, "create a new Local\\ section");
+    printf("created=%s\n", name);
+    fflush(stdout);
+    Sleep(seconds * 1000);
+    if (h) CloseHandle(h);
+}
+
+static void mode_local_absent(const char *name)
+{
+    char full[128], what[160];
+    HANDLE h;
+
+    snprintf(full, sizeof(full), "Local\\%s", name);
+    h = OpenFileMappingA(FILE_MAP_READ, FALSE, full);
+    snprintf(what, sizeof(what), "another session's Local\\%s is not visible (error %lu)", name,
+             h ? 0 : GetLastError());
+    check(!h && GetLastError() == ERROR_FILE_NOT_FOUND, what);
+    if (h) CloseHandle(h);
+}
+
 static void mode_event(const char *name, DWORD seconds)
 {
     char full[128];
@@ -330,6 +403,9 @@ int main(int argc, char **argv)
     else if (!strcmp(mode, "create-denied") && argc > 2) mode_create_denied(argv[2], argc > 3 && !strcmp(argv[3], "file"));
     else if (!strcmp(mode, "exec-create") && argc > 2) mode_exec_create(argv[2]);
     else if (!strcmp(mode, "sd-create") && argc > 4) mode_sd_create(argv[2], argv[3], strtoul(argv[4], NULL, 0));
+    else if (!strcmp(mode, "local-create") && argc > 3) mode_local_create(argv[2], strtoul(argv[3], NULL, 0));
+    else if (!strcmp(mode, "local-absent") && argc > 2) mode_local_absent(argv[2]);
+    else if (!strcmp(mode, "cap") && argc > 3) mode_cap(argv[2], strtoul(argv[3], NULL, 0));
     else if (!strcmp(mode, "event") && argc > 3) mode_event(argv[2], strtoul(argv[3], NULL, 0));
     else if (!strcmp(mode, "hold-open") && argc > 3) mode_hold_open(argv[2], strtoul(argv[3], NULL, 0));
     else if (!strcmp(mode, "exists") && argc > 3) mode_exists(argv[2], argv[3]);
