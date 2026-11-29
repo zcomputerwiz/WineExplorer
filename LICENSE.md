@@ -22,6 +22,8 @@ The tree combines code under several compatible licenses. Every file keeps the n
 | DXVK 2.4.1 and vkd3d-proton 2.13, optional separate runtime DLLs | zlib/libpng and LGPL-2.1-or-later respectively | Full pinned upstream notices shipped beside the DLLs; off by default. |
 | `src/dlls/mi/MI.h`, the layout of the function tables of `mi.dll` (OMI, Open Management Infrastructure, Microsoft) | MIT (`src/dlls/mi/LICENSE-omi`) | Copyright (c) Microsoft Corporation. Compatible with GPL-2.0-or-later. |
 | Code and skins ported from Open-Shell (`src/dlls/wexshell/startskin.*`, `src/resources/startskins/`) | MIT (`src/resources/startskins/LICENSE`) | Copyright (c) 2009-2017 Ivo Beltchev, Copyright (c) 2017-2018 Open-Shell Team. Compatible with GPL-2.0-or-later. |
+| `wexcomp/` (submodule), the Wayland compositor, a fork of labwc | GPL-2.0-only (`wexcomp/LICENSE`) | A separate program shipped beside WineExplorer, not linked with it; its files keep labwc's headers. Its vendored SceneFX renderer (`wexcomp/subprojects/scenefx`) is MIT. |
+| `vintner/` (submodule), boot integration | GPL-2.0 (`vintner/LICENSE`) | A separate program shipped beside WineExplorer. |
 
 A module that contains GPL code (for example `explorer.exe`, because of `alttab.c`) is distributed under the GPL as a
 whole. GPL-2.0-or-later material may be combined with GPL-3.0, LGPL-3.0 or Apache-2.0 material; the combined module is
