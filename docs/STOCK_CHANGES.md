@@ -5906,9 +5906,12 @@ Wine `claude/b149-rpc-assoc-group` (on development):
   carried it there faulted with `nca_s_fault_context_mismatch` (`ERROR_INVALID_HANDLE`). Now the group id is recorded
   as soon as a bind is accepted, and while it is unknown connections bind one at a time, so they all join the group
   the first `bind_ack` names; a failed bind records nothing and the next one binds as the first; once the group is
-  known nothing waits. WineExplorer met it in the elevation clients: two requests that start the stopped broker
+  known nothing waits. A connection counts toward the association before it opens, and the group id is forgotten
+  (under the association's lock, re-checked) only when the last connection goes, so a failed connection cannot reset
+  the group of connections still using it. WineExplorer met it in the elevation clients: two requests that start the stopped broker
   service at once from one process (one thread's service handle failed while the other's `StartService` held the
   first connection; KNOWN_BUGS B149).
 - Test: `rpcrt4:server` `ncalrpc_assoc_group` (a new `hold_call` keeps the first connection busy; `get_handle` makes
-  the second; the handle is then used on the first). The suite's `c5_concurrent` tests the cold case again (the B146
+  the second; the handle is then used on the first) and `ncalrpc_assoc_group_failed` (a call that fails to bind
+  while a handle's connection is busy must leave that handle usable). The suite's `c5_concurrent` tests the cold case again (the B146
   warm-up is gone).
