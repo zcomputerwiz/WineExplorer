@@ -86,6 +86,31 @@ int main(int argc, char **argv)
             printf("%s\"\n", title);
         }
     }
+    if (getenv("NP_ALT"))
+    {
+        /* NP_ALT=letters: Alt+letter for each (menu access keys), the foreground window 3 s later, then Escape */
+        const char *l;
+
+        for (l = getenv("NP_ALT"); *l; l++)
+        {
+            INPUT k[4] = {{0}};
+            char cls[96] = "", title[128] = "";
+            HWND fg;
+
+            if (*l == ' ') continue;
+            k[0].type = INPUT_KEYBOARD; k[0].ki.wVk = VK_MENU;
+            k[1].type = INPUT_KEYBOARD; k[1].ki.wVk = (WORD)(*l & ~0x20);
+            k[2] = k[1]; k[2].ki.dwFlags = KEYEVENTF_KEYUP;
+            k[3] = k[0]; k[3].ki.dwFlags = KEYEVENTF_KEYUP;
+            SendInput(4, k, sizeof(INPUT));
+            Sleep(3000);
+            fg = GetForegroundWindow();
+            if (fg) { GetClassNameA(fg, cls, sizeof(cls)); GetWindowTextA(fg, title, sizeof(title)); }
+            printf("after Alt+%c: foreground %p class %s title \"%s\"\n", *l & ~0x20, fg, cls, title);
+            key(VK_ESCAPE);
+            Sleep(1500);
+        }
+    }
     if (getenv("NP_CLICK"))
     {
         /* NP_CLICK="x,y x,y ...": left clicks at these window coordinates, 3 s apart, with the foreground window after each */
