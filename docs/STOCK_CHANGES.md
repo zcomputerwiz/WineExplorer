@@ -5716,3 +5716,14 @@ WinUI), light and dark, 10/10 on Xvfb. The parent underlay applies only where no
 top-level). The c4_dwm_popup and c4_dwm_menu checks, run standalone on wexbuild: composition off, both pass before and
 after; composition on, identical before and after (that setup lacks the suite's compositor). Not run: the Wayland session (the flush is shared, so it applies there too), the
 `c4_dwm_popup`/`c4_dwm_menu` suite sections, Notepad itself.
+
+## dxgi: a DComp scene's surfaces are converted and read back once (2026-11-28)
+
+`dlls/dxgi/swapchain.c` (`dcomp_binding_target_scene`, `dcomp_surface_frame`); Wine `claude/dcomp-activate-no-readback`
+(one commit on development). The prepare call translated the layer list and copied every composition surface to a staging
+texture; the activate call did it again, although `wined3d_swapchain_set_target_scene` publishes the snapshot saved by
+the prepare call and uses the scene of the activate call only as a non-NULL marker. Activation now passes a zeroed scene
+(target window, layer count) and converts nothing; a `TRACE(dxgi)` per readback counts them. The cheap argument checks and
+the revoke paths are unchanged. Test: `dlls/dcomp/tests/dcomp.c` as it is (1163 tests, 0 failures, 64-bit and 32-bit);
+readbacks in that run, counted from the trace: 4 before, 2 after. Review item 3 of `GRAPHICS_ARCHITECTURE_REVIEW.md`; the
+UWP agent has no edits in dxgi and confirmed Notepad does not depend on the activate-time conversion.
