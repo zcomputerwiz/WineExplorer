@@ -962,6 +962,15 @@ apartment because Windows 10 refuses the compositor's activation (E_ACCESSDENIED
 follow-up branch: the black border around the flyout (most likely the popup's shadow margin, outside the portal visual's clip)
 and the key-tip popups, which are black boxes the same way.
 
+Follow-ups of the system compositor (Session 0 reviewer's GO for 4f85c9c0, not blocking):
+- one shared typedef and slot constant for IDCompositionDesktopDevice slot 29 (OpenSharedObject) in `include/wine`, used by
+  dcomp, its tests and windows.ui (now hard-coded in `dlls/windows.ui/composition.c` and `dlls/dcomp/tests/dcomp.c`);
+- the compositor factory moved from `compositor_stub.c` into `composition.c` (leave ApiInformation in the stub file);
+- Close semantics: RO_E_CLOSED after Close, and closing the compositor closes its targets;
+- D3D11 and dcomp device creation (and the dcomp load) outside the compositor's lock;
+- tests: get_Root returns another compositor's sprite (kept, not shown); run the second-compositor case on Windows 10 and
+  replace its `broken( FAILED(hr) )` with the measured result.
+
 **Colour target:** the flyout shows Notepad's own fallback colour (#F9F9F9 light), which is what Windows does without effects.
 The target is Windows 11's acrylic as Integration measured it (below): 233 (light) and 47 (dark) over a mid-gray wall, following
 what is behind. Material for flyouts is a separate step with Integration.
