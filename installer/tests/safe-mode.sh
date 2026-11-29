@@ -2762,12 +2762,18 @@ fi
 # ---- the phases ----
 
 LOGON_DELAY=usr/lib/systemd/system/lightdm.service.d/wex-test-delay.conf
-# B161: with LightDM held back, the serial getty (serial-getty@.service is Type=idle) stayed silent in about a quarter of
-# the starts (5 of 18 at idle load; none of 15 without the hold): systemd's reset and size query reached the port, and
-# the banner and login prompt never did, for 150 s and more, so the wait for the serial console gave up ("the serial
-# console did not answer", vfailed). As Type=simple during the hold it came up in 0 to 3 s in 18 of 18 starts. The
-# drop-in goes in and out with the hold; the getty is the test's own (the serial login of a machine started by
-# vmtest.py), so the images under test are not changed
+# B161: with LightDM held back, the serial getty stayed silent in about a quarter of the starts (5 of 18 at idle load;
+# none of 15 without the hold): no login prompt for 150 s and more, so the wait for the serial console gave up ("the
+# serial console did not answer", vfailed). The cause, seen in the guest of failing starts (systemd 257.13): the two
+# getty children, getty@tty1 and serial-getty@ttyS0, serialise on a BSD flock (systemd's terminal reset). The winner
+# keeps the lock for as long as its agetty runs: both children have fd 3 open on /dev/console, which survives the exec
+# (/proc/locks showed the lock held by getty@tty1's agetty, sitting at its login read, with the serial getty's child
+# still named "(agetty)", blocked in flock, NRestarts=0). Both units are Type=idle, and the hold's 90 s LightDM start
+# job decides when their idle waits end, so it decides who gets the lock; in the failing starts it was the serial
+# getty that lost. As Type=simple during the hold the serial getty does not wait for the job queue and took the lock
+# first in 18 of 18 starts (it came up in 0 to 3 s). The drop-in goes in and out with the hold; the getty is the
+# test's own (the serial login of a machine started by vmtest.py, see textsetup/screens.c), so the images under test
+# are not changed
 SERIAL_GETTY_HOLD=etc/systemd/system/serial-getty@.service.d/wex-test-hold.conf
 delay_logon() {   # delay_logon on|off: LightDM starts 90 seconds late for the vfailed phase (outside the records)
     attach rw || return 1
