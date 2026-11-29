@@ -2762,16 +2762,26 @@ fi
 # ---- the phases ----
 
 LOGON_DELAY=usr/lib/systemd/system/lightdm.service.d/wex-test-delay.conf
+# B161: with LightDM held back, the serial getty (serial-getty@.service is Type=idle) stayed silent in about a quarter of
+# the starts (5 of 18 at idle load; none of 15 without the hold): systemd's reset and size query reached the port, and
+# the banner and login prompt never did, for 150 s and more, so the wait for the serial console gave up ("the serial
+# console did not answer", vfailed). As Type=simple during the hold it came up in 0 to 3 s in 18 of 18 starts. The
+# drop-in goes in and out with the hold; the getty is the test's own (the serial login of a machine started by
+# vmtest.py), so the images under test are not changed
+SERIAL_GETTY_HOLD=etc/systemd/system/serial-getty@.service.d/wex-test-hold.conf
 delay_logon() {   # delay_logon on|off: LightDM starts 90 seconds late for the vfailed phase (outside the records)
     attach rw || return 1
     if [ "$1" = on ]; then
         # the start limit is raised with the delay: LightDM's is systemd's default of 90 s, which a 90 s sleep alone
         # can reach, so the unit failed and restarted with no logon screen (b1130b, b1130c)
-        mkdir -p "$(dirname "$MNT/$LOGON_DELAY")" &&
+        mkdir -p "$(dirname "$MNT/$LOGON_DELAY")" "$(dirname "$MNT/$SERIAL_GETTY_HOLD")" &&
             printf '%s\n' '# installer/tests/safe-mode.sh, vfailed phase only' '[Service]' 'ExecStartPre=/bin/sleep 90' \
-                'TimeoutStartSec=180' > "$MNT/$LOGON_DELAY"
+                'TimeoutStartSec=180' > "$MNT/$LOGON_DELAY" &&
+            printf '%s\n' '# installer/tests/safe-mode.sh, vfailed phase only (B161)' '[Service]' 'Type=simple' \
+                > "$MNT/$SERIAL_GETTY_HOLD"
     else
-        rm -f "$MNT/$LOGON_DELAY"
+        rm -f "$MNT/$LOGON_DELAY" "$MNT/$SERIAL_GETTY_HOLD" &&
+            { rmdir "$(dirname "$MNT/$SERIAL_GETTY_HOLD")" 2>/dev/null || true; }   # no empty directory for the /etc comparison
     fi
     local rc=$?
     detach
