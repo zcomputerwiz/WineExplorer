@@ -370,6 +370,11 @@ check other_uid_refused "$?" 1
 U ./server/wineserver -k; sleep 1
 
 WINEPREFIX=$W/s0 ./server/wineserver -k; sleep 1
+# B160: services.exe and two winedevice.exe of the session 0 prefix outlived the server and piled up, one set per run.
+# End whatever still runs with this prefix (only processes whose environment names it, so other runs are untouched).
+for p in $(pgrep -f 'system32\\|wineserver'); do
+    [ "$(tr '\0' '\n' < /proc/$p/environ 2>/dev/null | sed -n 's/^WINEPREFIX=//p')" = "$W/s0" ] && kill -9 "$p" 2>/dev/null
+done
 userdel $OTHER 2>/dev/null
 grep -a -i 'error\|fatal' "$W/s0.log" | head -5
 rm -rf "$W" "$SOCK"
