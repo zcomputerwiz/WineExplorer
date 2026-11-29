@@ -36,6 +36,106 @@ static void key(WORD vk)
     SendInput(2, in, sizeof(INPUT));
 }
 
+/* whether the foreground window belongs to Notepad's process (its menus and flyouts are popups of their own) */
+static BOOL notepad_in_front(void)
+{
+    DWORD pid = 0, np = 0;
+    HWND fg = GetForegroundWindow();
+
+    if (!fg) return FALSE;
+    GetWindowThreadProcessId(fg, &pid);
+    GetWindowThreadProcessId(found, &np);
+    return pid && pid == np;
+}
+
+/* a pointer move to window coordinates in four steps (hover: no button) */
+static void move_to(int x, int y)
+{
+    POINT from;
+    RECT r;
+    int i;
+
+    GetWindowRect(found, &r);
+    GetCursorPos(&from);
+    for (i = 1; i <= 4; i++)
+    {
+        INPUT m = {0};
+        m.type = INPUT_MOUSE;
+        m.mi.dwFlags = MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK;
+        m.mi.dx = MulDiv(from.x + (r.left + x - from.x) * i / 4 - GetSystemMetrics(SM_XVIRTUALSCREEN), 65535,
+                         GetSystemMetrics(SM_CXVIRTUALSCREEN) - 1);
+        m.mi.dy = MulDiv(from.y + (r.top + y - from.y) * i / 4 - GetSystemMetrics(SM_YVIRTUALSCREEN), 65535,
+                         GetSystemMetrics(SM_CYVIRTUALSCREEN) - 1);
+        SendInput(1, &m, sizeof(INPUT));
+        Sleep(30);
+    }
+}
+
+static void button(DWORD flags)
+{
+    INPUT m = {0};
+    m.type = INPUT_MOUSE;
+    m.mi.dwFlags = flags;
+    SendInput(1, &m, sizeof(INPUT));
+}
+
+static void chord(WORD mod, WORD vk)
+{
+    INPUT k[4] = {{0}};
+    k[0].type = INPUT_KEYBOARD; k[0].ki.wVk = mod;
+    k[1].type = INPUT_KEYBOARD; k[1].ki.wVk = vk;
+    k[2] = k[1]; k[2].ki.dwFlags = KEYEVENTF_KEYUP;
+    k[3] = k[0]; k[3].ki.dwFlags = KEYEVENTF_KEYUP;
+    SendInput(4, k, sizeof(INPUT));
+}
+
+/* NP_SEQ="step;step;...": m x,y (hover), c x,y (left click), r x,y (right click), d x,y,x2,y2 (drag), w x,y (wheel notch
+ * down), k name (esc, enter, tab, down, up, left, right, f10, f1), ^X (Ctrl+X), t text (typed). Window coordinates. Each step
+ * runs only while a window of Notepad's process is in front, then waits 2.5 s and prints the foreground window. */
+static void run_sequence(const char *seq)
+{
+    char buf[1024], *step, *ctx = NULL;
+
+    lstrcpynA(buf, seq, sizeof(buf));
+    for (step = strtok_s(buf, ";", &ctx); step; step = strtok_s(NULL, ";", &ctx))
+    {
+        int x, y, x2, y2;
+        char cls[96] = "", title[128] = "";
+        HWND fg;
+
+        while (*step == ' ') step++;
+        if (!notepad_in_front()) { printf("not in front, \"%s\" and the rest skipped\n", step); return; }
+        if (step[0] == 'm' && sscanf(step + 1, "%d,%d", &x, &y) == 2) { move_to(x, y); Sleep(1000); }
+        else if (step[0] == 'c' && sscanf(step + 1, "%d,%d", &x, &y) == 2)
+        { move_to(x, y); Sleep(100); button(MOUSEEVENTF_LEFTDOWN); Sleep(50); button(MOUSEEVENTF_LEFTUP); }
+        else if (step[0] == 'r' && sscanf(step + 1, "%d,%d", &x, &y) == 2)
+        { move_to(x, y); Sleep(100); button(MOUSEEVENTF_RIGHTDOWN); Sleep(50); button(MOUSEEVENTF_RIGHTUP); }
+        else if (step[0] == 'd' && sscanf(step + 1, "%d,%d,%d,%d", &x, &y, &x2, &y2) == 4)
+        { move_to(x, y); Sleep(100); button(MOUSEEVENTF_LEFTDOWN); Sleep(100); move_to(x2, y2); Sleep(100); button(MOUSEEVENTF_LEFTUP); }
+        else if (step[0] == 'w' && sscanf(step + 1, "%d,%d", &x, &y) == 2)
+        {
+            INPUT m = {0};
+            move_to(x, y); Sleep(100);
+            m.type = INPUT_MOUSE; m.mi.dwFlags = MOUSEEVENTF_WHEEL; m.mi.mouseData = (DWORD)-WHEEL_DELTA;
+            SendInput(1, &m, sizeof(INPUT));
+        }
+        else if (step[0] == '^' && step[1]) chord(VK_CONTROL, (WORD)(step[1] >= 'a' && step[1] <= 'z' ? step[1] - 0x20 : step[1]));
+        else if (step[0] == 't' && step[1] == ' ') { const char *t; for (t = step + 2; *t; t++) { key(VkKeyScanA(*t) & 0xff); Sleep(80); } }
+        else if (step[0] == 'k' && step[1] == ' ')
+        {
+            static const struct { const char *name; WORD vk; } keys[] = { {"esc", VK_ESCAPE}, {"enter", VK_RETURN}, {"tab", VK_TAB},
+                {"down", VK_DOWN}, {"up", VK_UP}, {"left", VK_LEFT}, {"right", VK_RIGHT}, {"f10", VK_F10}, {"f1", VK_F1} };
+            unsigned int i;
+            for (i = 0; i < ARRAYSIZE(keys); i++) if (!strcmp(step + 2, keys[i].name)) key(keys[i].vk);
+        }
+        else { printf("unknown step \"%s\"\n", step); continue; }
+        Sleep(2500);
+        fg = GetForegroundWindow();
+        if (fg) { GetClassNameA(fg, cls, sizeof(cls)); GetWindowTextA(fg, title, sizeof(title)); }
+        printf("after \"%s\": foreground %p class %s title \"%s\"\n", step, fg, cls, title);
+    }
+}
+
 int main(int argc, char **argv)
 {
     int wait = argc > 1 ? atoi(argv[1]) : 30, i;
@@ -62,6 +162,7 @@ int main(int argc, char **argv)
     Sleep(1000);
     GetGUIThreadInfo(0, &gti);
     printf("after typing: focus %p, caret %p\n", gti.hwndFocus, gti.hwndCaret);
+    if (getenv("NP_SEQ")) run_sequence(getenv("NP_SEQ"));
     if (getenv("NP_CTRL"))
     {
         /* NP_CTRL=letters: Ctrl+letter for each, with the foreground window's class and title 4 s after each */
