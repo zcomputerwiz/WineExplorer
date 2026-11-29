@@ -35,6 +35,13 @@ reaches Notepad's XAML today; mouse input does not: a click on the File menu doe
    arguments are therefore not measured; Wine's version clears a sink's delegate when its window or the sink goes away.
 10. Cursor moves made with `SetCursorPos` gave no `WM_POINTERUPDATE` at the delegate. Whether hover (a real `SendInput` move
     without a button) is delegated is open; the design diverts moves only while a button is down until that is measured.
+11. **`DelegateInput`'s first argument is the source thread, and the delegate must not be one of its windows** (probe
+    `tests/uwp/alpc/delegateinput-probe.c`, Windows 11 26300, return value and `GetLastError` only). With a valid sink:
+    NULL delegate: 0, `ERROR_INVALID_WINDOW_HANDLE`; the desktop window: 0, `ERROR_ACCESS_DENIED`; a value that is no sink: 0,
+    `ERROR_ACCESS_DENIED`; first argument 0 and a window of the calling thread: 0, `ERROR_ACCESS_DENIED`; first argument 0 and a
+    window of another thread: 1; first argument the id of another thread and a window of the calling thread: 1; first argument a
+    thread or event handle: 0, `ERROR_INVALID_PARAMETER`. So the input of the source thread (0: the caller) goes to a window of
+    another thread; in Notepad the input thread names the UI thread as the source and its own message-only window as the delegate.
 
 How Windows decides which island a point belongs to (DWM hit-testing the composition tree) is not observable from the
 application; the design below uses the window that shows the island.
@@ -51,11 +58,11 @@ application; the design below uses the window that shows the island.
 Signed off with conditions by the orchestrator and the Session 0 reviewer (2026-11-29); the conditions are folded in below.
 
 **A. win32u: a sink remembers its delegate.**
-- `struct composition_input_sink` gains `HWND delegate` and `DWORD flags` (from `DelegateInput`).
-- `NtUserDelegateInput` behind user32's `DelegateInput`, seven arguments: the sink (argument 7) must be one this process created
-  (it is in the process's sink list by construction), and the delegate window must be a window of the calling thread; store
-  window and flags; return 1, or 0 with `ERROR_INVALID_PARAMETER` otherwise. The callback and the data block are not called
-  (their use is not observable). A process-wide count of sinks that have a delegate guards every lookup: while it is 0 no mouse
+- `struct composition_input_sink` gains `HWND delegate` and `DWORD source` (the source thread, from `DelegateInput`).
+- `DelegateInput` (user32, through `NtUserCallHwndParam`), seven arguments, with the checks and error codes of point 11: the source
+  is a thread id of this process (0: the caller); the delegate a window of this process that is neither the desktop window nor a
+  window of the source thread; the sink (argument 7) one this process created. Only the source thread's input is diverted. The
+  callback, the data block and the flags are not used (their use is not observable). A process-wide count of sinks that have a delegate guards every lookup: while it is 0 no mouse
   message pays anything.
 - The delegate is cleared when its window is destroyed, when the sink is closed, by `UndelegateInput`, and when a post to it fails
   (input then fails open to the UI thread instead of being dropped).
@@ -79,9 +86,10 @@ Signed off with conditions by the orchestrator and the Session 0 reviewer (2026-
     to the delegate window;
   - `accept_hardware_message( hw_id )` and return FALSE, whether or not `remove` is set (a peek followed by GetMessage must not post
     twice; the message never belonged to the UI thread);
-  - at the diverted button down, set capture on the island window (the UI thread owns the foreground input; the server would not
-    route hardware input to the delegate's message-only window); release it at the last button up, so a drag that leaves the island
-    still comes back to the UI thread and is diverted.
+  - no capture (the reviewer's condition: capture is observable to the application); the UI thread remembers the delegate of a
+    diverted button down (`pointer_delegate` in its thread info) and diverts moves and ups to it while a button is down. Known
+    deviation: an up that the server routes to a window of another thread (the button released outside the thread's windows) is
+    not diverted, so the delegate misses it.
 - The delegate gets pointer messages even when mouse in pointer is not on for its thread. The pointer state is updated on the
   delegate's thread when it retrieves the message (the existing retrieval-time code), not on the UI thread.
 - The mouse-to-pointer switch (message, flags, PRIMARY/INCONTACT, buttons) is factored into one helper used by the existing
@@ -97,13 +105,12 @@ server and a protocol change.
 
 ## Tests
 
-- user32: `DelegateInput` with a sink of the calling thread's window: returns 1; unknown sink or another thread's window: refused
-  (results measured on Windows first, `tests/uwp/alpc` probe).
+- user32: `DelegateInput`'s checks with the results of point 11 (they pass on Windows too).
 - A Wine test of the routing: a window of thread A with a sink whose delegate is a message-only window of thread B; a mouse
   message for A's window (injected with `SendInput` inside the test's own desktop as the user32 input tests do) arrives at B as a
   pointer message, and B's `GetPointerInfo` gives pointer 1 at that point; A gets nothing.
-- 32-bit: the sink block's 32-bit layout is unknown, so the routing test runs 64-bit only (a gap to measure); `DelegateInput`'s
-  argument checks run on both.
+- 32-bit: the sink block's 32-bit layout is unknown, so the argument and routing tests make sinks on 64-bit only (a gap to
+  measure); the 32-bit run checks that nothing else regresses.
 - A peek with `PM_NOREMOVE` followed by `GetMessage` on the island's thread: exactly one pointer message at the delegate.
 - A drag that starts in the island and leaves it: the delegate's until the button goes up.
 - Regression: a window without a sink, and a thread with mouse in pointer, get today's messages.
