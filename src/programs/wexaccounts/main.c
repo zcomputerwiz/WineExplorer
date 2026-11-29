@@ -388,7 +388,7 @@ static DWORD WINAPI listener_thread( void *param )
     const struct listener *l = param;
     SECURITY_ATTRIBUTES sa = { sizeof(sa), NULL, FALSE };
     /* the system and the administrators in full, everyone may connect and talk; who may change what is the verdict's */
-    static const WCHAR sddl[] = L"D:(A;;GA;;;SY)(A;;GA;;;BA)(A;;GRGW;;;WD)";
+    static const WCHAR sddl[] = L"D:(A;;GA;;;SY)(A;;GA;;;BA)(A;;0x12018b;;;WD)";
     DWORD flags = PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED | FILE_FLAG_FIRST_PIPE_INSTANCE;
     OVERLAPPED ov = {0};
     HANDLE handles[2];

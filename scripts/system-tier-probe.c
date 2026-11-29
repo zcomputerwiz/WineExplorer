@@ -314,7 +314,7 @@ int __cdecl wmain( int argc, WCHAR **argv )
         bind[68] = 2;                       /* NDR version 2 */
         lstrcpyW( path, L"\\\\.\\pipe\\" );
         lstrcpynW( path + 9, argv[2], MAX_PATH - 9 );
-        pipe = CreateFileW( path, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING, 0, NULL );
+        pipe = CreateFileW( path, GENERIC_READ | FILE_WRITE_DATA | FILE_WRITE_ATTRIBUTES, 0, NULL, OPEN_EXISTING, 0, NULL );
         if (pipe == INVALID_HANDLE_VALUE)
         {
             printf( "pipe=error%lu\n", GetLastError() );
@@ -611,7 +611,7 @@ int __cdecl wmain( int argc, WCHAR **argv )
 
         lstrcpyW( path, L"\\\\.\\pipe\\" );
         lstrcpynW( path + 9, argv[2], MAX_PATH - 9 );
-        pipe = CreateFileW( path, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING, 0, NULL );
+        pipe = CreateFileW( path, GENERIC_READ | FILE_WRITE_DATA | FILE_WRITE_ATTRIBUTES, 0, NULL, OPEN_EXISTING, 0, NULL );
         if (pipe == INVALID_HANDLE_VALUE)
         {
             printf( "hold=error%lu\n", GetLastError() );

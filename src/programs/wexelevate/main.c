@@ -2231,7 +2231,7 @@ done:
 static HANDLE create_instance( BOOL first )
 {
     /* SYSTEM and administrators everything, authenticated users read and write (connect) */
-    return wex_pipe_create( WEXELEVATE_PIPE_NAME, L"D:(A;;GA;;;SY)(A;;GA;;;BA)(A;;GRGW;;;AU)", first,
+    return wex_pipe_create( WEXELEVATE_PIPE_NAME, L"D:(A;;GA;;;SY)(A;;GA;;;BA)(A;;0x12018b;;;AU)", first,
                             WEXELEVATE_MAX_REQUEST );
 }
 

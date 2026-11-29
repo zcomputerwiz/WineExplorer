@@ -55,7 +55,7 @@ static HANDLE connect_log(void)
 
     for (i = 0; i < 50; i++)
     {
-        pipe = CreateFileW( WEX_EVTLOG_PIPE, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING, CLIENT_FLAGS, NULL );
+        pipe = CreateFileW( WEX_EVTLOG_PIPE, GENERIC_READ | FILE_WRITE_DATA | FILE_WRITE_ATTRIBUTES, 0, NULL, OPEN_EXISTING, CLIENT_FLAGS, NULL );
         if (pipe != INVALID_HANDLE_VALUE) break;
         if (GetLastError() != ERROR_PIPE_BUSY) return pipe;
         WaitNamedPipeW( WEX_EVTLOG_PIPE, 200 );

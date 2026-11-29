@@ -565,7 +565,7 @@ static HANDLE r9b_create_instance( BOOL first )
      * account (an allow ACE for SY no longer matches it), so the descriptor lets authenticated callers connect and
      * r9b_client_ok admits only a session's system role, by the server's caller class; anyone else is refused at the
      * first read, and logged. */
-    return wex_pipe_create_instances( R9B_PIPE_NAME, L"D:P(A;;GA;;;SY)(A;;GRGW;;;AU)", first, R9B_FRAME_MAX,
+    return wex_pipe_create_instances( R9B_PIPE_NAME, L"D:P(A;;GA;;;SY)(A;;0x12018b;;;AU)", first, R9B_FRAME_MAX,
                                       R9B_INSTANCES );
 }
 
