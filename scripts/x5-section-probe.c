@@ -17,7 +17,8 @@
  *   local-absent NAME                         Local\NAME (another session's) is not visible (2)
  *   cap PREFIX COUNT                         COUNT sections fit the creator's cap, the next is refused (1450)
  *   event NAME SECONDS                       create the event Global\NAME and hold it
- *   hold-open NAME SECONDS                    open and map Global\NAME for read, print pid=, hold
+ *   hold-open NAME SECONDS [PATTERN]          open and map Global\NAME for read, print pid=, hold; PATTERN: at 0
+ *                                             at the start and still at the end
  *   exists NAME PATTERN                       CreateFileMapping of an existing name: ERROR_ALREADY_EXISTS, same memory
  *   mismatch NAME                             OpenFileMapping of a non-section name gives 6
  *   name NAME                                 NtQueryObject(ObjectNameInformation) is \BaseNamedObjects\NAME
@@ -301,7 +302,7 @@ static void mode_event(const char *name, DWORD seconds)
 }
 
 /* map for read and hold, so that root can look at the backing in /proc/<pid>/map_files */
-static void mode_hold_open(const char *name, DWORD seconds)
+static void mode_hold_open(const char *name, DWORD seconds, const char *pattern)
 {
     char full[128];
     HANDLE h;
@@ -310,9 +311,12 @@ static void mode_hold_open(const char *name, DWORD seconds)
     global_name(full, sizeof(full), name);
     if ((h = OpenFileMappingA(FILE_MAP_READ, FALSE, full))) p = MapViewOfFile(h, FILE_MAP_READ, 0, 0, 0);
     check(p != NULL, "open and map it");
+    if (p && pattern) check(!strcmp(p, pattern), "the pattern is there");
     printf("pid=%lu\n", GetCurrentProcessId());
     fflush(stdout);
     Sleep(seconds * 1000);
+    /* the view outlives its owner (session 0 may have restarted meanwhile): the memory is still there */
+    if (p && pattern) check(!strcmp(p, pattern), "the pattern is still there at the end");
 }
 
 static void mode_exists(const char *name, const char *pattern)
@@ -407,7 +411,7 @@ int main(int argc, char **argv)
     else if (!strcmp(mode, "local-absent") && argc > 2) mode_local_absent(argv[2]);
     else if (!strcmp(mode, "cap") && argc > 3) mode_cap(argv[2], strtoul(argv[3], NULL, 0));
     else if (!strcmp(mode, "event") && argc > 3) mode_event(argv[2], strtoul(argv[3], NULL, 0));
-    else if (!strcmp(mode, "hold-open") && argc > 3) mode_hold_open(argv[2], strtoul(argv[3], NULL, 0));
+    else if (!strcmp(mode, "hold-open") && argc > 3) mode_hold_open(argv[2], strtoul(argv[3], NULL, 0), argc > 4 ? argv[4] : NULL);
     else if (!strcmp(mode, "exists") && argc > 3) mode_exists(argv[2], argv[3]);
     else if (!strcmp(mode, "mismatch") && argc > 2) mode_mismatch(argv[2]);
     else if (!strcmp(mode, "name") && argc > 2) mode_name(argv[2]);

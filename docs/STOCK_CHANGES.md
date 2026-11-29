@@ -5953,4 +5953,6 @@ Server protocol 1003.
 
 Test: suite section `s0_xsection` (`scripts/x5-section-probe.c`): both ways at 64 and 32 bits, exists, name,
 read-only, denied, mismatch, the standard user's refusals, `SEC_RESERVE`, the backing's mode and seals, the
-executable refusal, the owner and label refusals, an elevated administrator's section opened by session 0.
+executable refusal, the owner and label refusals, the creator's cap, `Local\` per session, a user's view outliving a
+restart of session 0, an elevated administrator's section opened by session 0. C4 (a descriptor on any other frame
+is refused, both ways): `s0_x0` (lab `frame ... fd`).
