@@ -5988,3 +5988,16 @@ Wine `claude/b149-rpc-assoc-group` (on development):
   the second; the handle is then used on the first) and `ncalrpc_assoc_group_failed` (a call that fails to bind
   while a handle's connection is busy must leave that handle usable). The suite's `c5_concurrent` tests the cold case again (the B146
   warm-up is gone).
+
+## B158: an inherit-only mandatory label does not label the object itself (2026-11-29; upstreamable)
+
+Wine `claude/b158-inherit-only-label` (on development 1df75250):
+
+- `server/token.c` (`token_access_check`, `check_object_access`): both mandatory-label loops applied every label ACE
+  in a SACL, inherit-only ones included, so an object whose label was meant only for its children was labelled too
+  (stricter than Windows). Both now skip `INHERIT_ONLY_ACE`, as the DACL pass already did. Found in review of the RPC
+  interface group check (KNOWN_BUGS B158).
+- Test: `advapi32:security` `test_accesscheck_inherit_only_label` (a Low token against `FILE_ALL_ACCESS` for
+  Everyone: an inherit-only High label beside the object's own Low label leaves write; a plain High label takes it).
+  The rows follow Windows measurements; two older differences stay `todo_wine`: an unlabelled object counts as Medium
+  no-write-up on Windows, and Wine's no-write-up leaves `FILE_DELETE_CHILD`.
