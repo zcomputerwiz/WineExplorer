@@ -5635,10 +5635,19 @@ Wine `claude/b147-pipe-impersonate` (on `claude/b162-pipe-instance`), server pro
   `RpcImpersonateClient`. Now the opener's token is always recorded and impersonated: with static tracking a copy
   made at the open (`token_snapshot` in `server/token.c`); with dynamic tracking or no quality of service the
   client as it is at the open and at each of its writes (its thread token, else its primary). The level is the lower
-  of what the server may have (`token_impersonation_level`) and what the client allowed; an anonymous client gets
-  identification. The server end keeps the client's last token, so impersonation works after the client is gone, as
-  on Windows, until the server disconnects.
+  of what the server may have (`token_impersonation_level`) and what the client allowed. The server end keeps the
+  client's last token (a bridged client's bound token too), so impersonation works after the client is gone, as on
+  Windows, until the server disconnects. The per-message token is its own field (`imp_token`, impersonation only);
+  `client_token` stays the identity the client opened with (caller class, `FSCTL_WINE_PIPE_GET_CLIENT_TOKEN`).
+- Measured on Windows (11, build 26300): a client impersonating below impersonation level gives no context. With
+  dynamic tracking or no quality of service its write fails (`ERROR_BAD_IMPERSONATION_LEVEL`), with static tracking
+  the write goes and the server's view stays; Wine does the same, and refuses a pipe open with such a thread token
+  (Windows refuses any open with it), so a client cannot present a token it holds at identification level. An
+  anonymous client: Windows impersonates a token the server cannot open (`ERROR_CANT_OPEN_ANONYMOUS`). **Deviation:**
+  there is no such token in Wine, so `ImpersonateNamedPipeClient` fails (`ERROR_CANNOT_IMPERSONATE`) and the
+  withheld identity is never handed over.
 - `server/protocol.def` (`open_file_object`: `sqos`, `OPEN_SQOS_*`), `server/fd.c` (`open_file_sqos` while an open
   runs), `dlls/ntdll/unix/file.c` (`server_open_file_object` sends the caller's `SecurityQualityOfService`).
 - Tests: kernel32's impersonation rows (static and dynamic tracking, revert) pass and lost their `todo_wine`;
-  `test_impersonate_low_client` (a Low client is Low to the server). Left `todo_wine`: EffectiveOnly (two rows).
+  `test_impersonate_low_client` (a Low client is Low to the server); `test_impersonate_level_rules` (the measured
+  rules above, all on Windows too). Left `todo_wine`: EffectiveOnly (two rows) and the anonymous deviation (one).
