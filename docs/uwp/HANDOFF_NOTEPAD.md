@@ -907,3 +907,68 @@ Earlier notes, intermittent (lab dev1, about 1 run in 3 with WINEDEBUG trace+dxg
 Seen on the way: Wine's ClearView with a rectangle draws nothing (d3d11-share-probe); a device that opened a shared texture does
 not write back to its creator (one way only). Icon-font glyphs show as boxes in the atlas (Segoe Fluent Icons is not installed;
 the toolbar icons that are geometry draw fine). d2d context slot 10 is still a semi-stub.
+
+## 2026-11-29: the menus open; the menu surface is not painted
+
+**Keyboard menus work** (batch 1159, Wine development 975dbf7a): Alt+F, Alt+E and Alt+V open File, Edit and View and draw their
+items. What it took: DispatcherQueue on by default and `GetDispatcherQueueForCurrentThread`, `CompositionCapabilities`,
+`IsWindowInDestroy` with the Windows timing (`iswindowindestroy-probe.c`: from right after `HCBT_DESTROYWND` for the window
+passed to `DestroyWindow`, only from `WM_NCDESTROY` for a child destroyed with it; the earlier timing made Notepad fail-fast
+after Alt+E in 3 of 3 runs), `CoreDragDropManager::remove_TargetRequested` returning S_OK (`dragdrop-probe.cpp`), and
+`LCMapStringEx` in place. Mouse input to the flyouts is still the InputSite work (DelegateInput is a stub).
+
+Still open:
+- A rare fail-fast in `Microsoft.UI.Input.dll` (offset 0x2b070, c0000602) about 1.3 s after a flyout opens; frequent when the
+  run is slowed by tracing, rare otherwise. The same module builds the flyout's backdrop visual (below).
+- After Escape (access-key mode) the key tips show, but the File/Edit labels and toolbar icons are gone. Not compared with
+  Windows yet.
+
+**The menu surface: what Windows does and what Wine can do.** The flyout draws black around its items and the editor shows
+through. MenuFlyoutPresenter is transparent; its backdrop comes from the system compositor (`Windows.UI.Composition`).
+Measured at the interface boundary (host wintrace with `_O`, `compositor-target-probe.cpp` on Windows 11 26300 and on the
+Windows 10 lab machine 19045.6466):
+
+- Windows 11, per flyout: a worker thread (`wuceffectsi.dll`) builds an acrylic effect brush (`ICompositor` slot 11
+  CreateEffectFactory, `ICompositor3` CreateHostBackdropBrush). On the UI thread `Microsoft.UI.Input.dll` takes the brush's
+  compositor, creates a sprite visual, sets `RelativeSizeAdjustment` (1,1) and the brush. The **system**
+  `Microsoft.Internal.FrameworkUdk.System.dll` then asks the compositor for a private interface `{9cbd9312-...}`, calls its
+  slot 9 with a handle (not the popup window, see below), and gives the visual to what it returns (slot 4).
+- Under Wine `CompositionCapabilities` reports no effects, so the brush is `CreateColorBrushWithColor(#F9F9F9, opaque)`, the
+  documented fallback. Wine has no system FrameworkUdk, so the application's own `Microsoft.Internal.FrameworkUdk.dll` asks
+  for a down-level private interface `{4ba72ec1-8968-4103-9111-0d70575add0f}` instead (as with InputSite, Windows 10 is the
+  reference for Wine's path) and calls its slot 8 with a handle and an out pointer.
+- **The handle is a DirectComposition shared visual handle** (dcomp export 1040, `DCompositionCreateSharedVisualHandle`,
+  which dcompi creates and also hands to dcomp visual private method 35), not a window. The probe runs itself under a small
+  debugger (`compositor-target-probe.exe dbg VARIANT`: exception codes, records and debug strings only) to see why a call
+  fails. Windows 11 `{9cbd9312}` slot 9 with a window: E_HANDLE (0x80070006) in a fail-fast; with a composition surface
+  handle: the same; with a shared visual handle: S_OK. Windows 10 `{4ba72ec1}` slot 8 with a window or a surface handle:
+  fail-fast (c0000602); with a shared visual handle: S_OK. With a BOOL as the second argument it crashes, so the second
+  argument is the out pointer.
+- What it returns: Windows 10 `Windows.UI.Composition.VisualTarget (internal)` (12 IIDs), Windows 11
+  `Windows.UI.Composition.CompositionTarget` (15 IIDs). Both answer ICompositionObject, ICompositionTarget, IClosable,
+  IAgileObject, not IDesktopWindowTarget. The pointer handed out is on both the private interface
+  `{dba1813c-60c5-4a42-a4d2-3380cddce8a1}`, not the IInspectable; its slot 4 takes the root visual (a sprite visual: S_OK;
+  NULL: S_OK).
+- Each Windows compositor serves only its own interface: Windows 10 lists `{4ba72ec1}` and refuses `{9cbd9312}`, Windows 11
+  the reverse.
+- Correction to lab run mbr4: FrameworkUdk did not call `GetRuntimeClassName`. It called slot 4 with the visual (set the
+  root), which in the logging stub's generic table is `GetRuntimeClassName`; the stub wrote a string over the visual and the
+  next call through it faulted. The contract is complete at the boundary.
+
+Plan (orchestrator agreed, 2026-11-29): implement the Windows 10 path in Wine's `Windows.UI.Composition`: serve `{4ba72ec1}`;
+slot 8 takes a shared visual handle and returns a target whose `{dba1813c}` slot 4 sets the root; real Compositor, colour
+brush and sprite visual. In Wine terms such a target is a dcomp portal target on that handle (`PORTAL_SNAPSHOT_DESIGN.md`):
+what it shows appears inside the lifted visual opened from the same handle. The portal code is this (UWP) lane's own
+(`claude/notepad-portal`); the interface from windows.ui to it gets a design note signed off by the Session 0 reviewer and the
+orchestrator, as the portal design was (lock rule: nothing under the surface lock; `include/wine/dcomp_underlay.h` is shared
+with Integration's dce.c backdrop, so a change there is checked against it). Conditions: own header, Wine
+test of the handle contract (a shared visual handle gives a target, a surface handle or a window is refused with an error
+where Windows fail-fasts, slot 4 takes a visual and NULL), STOCK_CHANGES citing both Windows versions.
+
+The flat backdrop of win32u (`WINE_DWM_BACKDROP_PROP`, set by dwmapi, painted by dce.c) is not needed for this.
+
+Colour (Integration, 2026-11-29, Windows 11 Notepad File flyout over flat walls; `docs/MATERIAL_BLEND_PLAN.md` on
+`claude/material-blend-v13` 32ffd5e1): the flyout is **acrylic**, it follows what is behind it. Light: 214 over black, 233 over
+mid-gray, 252 over white; dark: 42, 47, 52. Over Notepad's own editor it reads 249-252 (light) and 43-45 (dark), which is why
+#F9F9F9 looks right there. A flat Wine colour should be the mid-gray values, 233 (light) and 47 (dark); the real material would
+need the compositor's blend (Integration's mechanism B), which is untested for such a popup.
