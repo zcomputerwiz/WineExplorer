@@ -5922,3 +5922,35 @@ Wine `claude/b147-pipe-impersonate` (on `claude/b162-pipe-instance`), server pro
 - Tests: kernel32's impersonation rows (static and dynamic tracking, revert) pass and lost their `todo_wine`;
   `test_impersonate_low_client` (a Low client is Low to the server); `test_impersonate_level_rules` (the measured
   rules above, all on Windows too). Left `todo_wine`: EffectiveOnly (two rows) and the anonymous deviation (one).
+
+## B167, B166: an RPC endpoint's pipes get its descriptor; ncalrpc labels as on Windows (2026-11-29; upstreamable)
+
+Wine `claude/b167-endpoint-sd` (on batch 1162's cc5447a1, which has B149):
+
+- `dlls/rpcrt4/rpc_server.c` (`make_endpoint_sd`, `endpoint_sd_to_pipe`, `RPCRT4_use_protseq`), `rpc_transport.c`,
+  `rpc_binding.h`, `rpc_server.h` (`open_endpoint` takes the descriptor; `RpcConnection.listen_sd`): the
+  SecurityDescriptor of `RpcServerUseProtseq`, `RpcServerUseProtseqEp` and their Ex forms was ignored and every
+  endpoint's pipe had no descriptor, so anyone could open it and add instances to it (FILE_APPEND_DATA is
+  FILE_CREATE_PIPE_INSTANCE) and receive its clients (B167). Each endpoint's listener now keeps its own copy, freed with
+  the listener, and gives it to every instance it creates:
+  - ncacn_np: the caller's descriptor as given; without one, the one Windows' runtime gives (measured on Windows 11):
+    Everyone and Anonymous `0x12019b` (read and write without FILE_APPEND_DATA), the creator full access.
+  - ncalrpc (an ALPC port on Windows): the caller's descriptor with the port's connect right, and GENERIC_READ,
+    GENERIC_WRITE and GENERIC_ALL, mapped to the pipe rights a client opens with (measured: GENERIC_READ alone
+    connects, READ_CONTROL alone does not); without one, the ncacn_np default (any caller connects on Windows). A
+    no-write-up mandatory label is dropped (B166, measured: a Low process connects to an endpoint labelled Medium
+    no-write-up, by `RpcServerUseProtseqEp` and by an interface group).
+  - ncacn_ip_tcp: no descriptor. An endpoint already in use keeps its descriptor; interface group endpoints use the same
+    helper.
+  - The ncacn_np client opens with read, write data and write attributes (`0x12018b`, as the ncalrpc client does), not
+    `GENERIC_WRITE`, which the default descriptor does not grant to others.
+- **Deviation (B162's):** Windows refuses an ncacn_np endpoint whose descriptor does not let the server itself add
+  instances (`RPC_S_DUPLICATE_ENDPOINT`, 1740, measured); Wine lets a pipe's creator add instances (`todo_wine`).
+- Tests (`rpcrt4:server`): the server registers ncalrpc endpoints that deny Everyone, grant Everyone GENERIC_READ, and
+  carry a Medium no-write-up label, and ncacn_np endpoints with GENERIC_READ | GENERIC_WRITE, GENERIC_READ only and no
+  descriptor; a client process is refused (5) by the first and connects to the others, a Low client process connects
+  to the labelled one, and the ncacn_np pipes' DACLs read back as measured (Windows' mapping of the ACEs' generic
+  rights at creation is `todo_wine`: Wine keeps them, access checks map them). Without the change the deny endpoint
+  admits the caller and the default pipe has no DACL (2 failures); without B166's part the Low caller is refused.
+  On a non-elevated Windows host the test skips its server part (firewall), so the Windows evidence is the black-box
+  probe of the same cases.
