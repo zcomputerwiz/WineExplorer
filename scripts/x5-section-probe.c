@@ -15,7 +15,9 @@
  *   sd-create NAME SDDL ERROR                 a creation with that descriptor gives ERROR (0: created)
  *   local-create NAME SECONDS                 create Local\NAME, print created=, hold SECONDS
  *   local-absent NAME                         Local\NAME (another session's) is not visible (2)
- *   cap PREFIX COUNT                         COUNT sections fit the creator's cap, the next is refused (1450)
+ *   nodir DIR LEAF                            Global\DIR\LEAF (no DIR): the creation and the open give 3
+ *   huge NAME                                 NtCreateSection of a size within a page of 2^64 is refused
+ *   cap PREFIX COUNT                        COUNT sections fit the creator's cap, the next is refused (1450)
  *   event NAME SECONDS                       create the event Global\NAME and hold it
  *   hold-open NAME SECONDS [PATTERN]          open and map Global\NAME for read, print pid=, hold; PATTERN: at 0
  *                                             at the start and still at the end
@@ -260,6 +262,52 @@ static void mode_cap(const char *prefix, DWORD count)
     if (h) CloseHandle(h);
 }
 
+/* a deeper name under Global\ whose directory does not exist: the creation and the open give 3, as on Windows */
+static void mode_nodir(const char *dir, const char *leaf)
+{
+    char full[160], what[200];
+    HANDLE h;
+    DWORD err;
+
+    snprintf(full, sizeof(full), "Global\\%s\\%s", dir, leaf);
+    h = CreateFileMappingA(INVALID_HANDLE_VALUE, NULL, PAGE_READWRITE, 0, 65536, full);
+    err = h ? 0 : GetLastError();
+    snprintf(what, sizeof(what), "the creation of %s gives error %lu, expected 3", full, err);
+    check(err == ERROR_PATH_NOT_FOUND, what);
+    if (h) CloseHandle(h);
+    h = OpenFileMappingA(FILE_MAP_READ, FALSE, full);
+    err = h ? 0 : GetLastError();
+    snprintf(what, sizeof(what), "the open of %s gives error %lu, expected 3", full, err);
+    check(err == ERROR_PATH_NOT_FOUND, what);
+    if (h) CloseHandle(h);
+}
+
+/* NtCreateSection of \BaseNamedObjects\NAME with a size within a page of 2^64 is refused */
+static void mode_huge(const char *name)
+{
+    NTSTATUS (WINAPI *create_section)(HANDLE *, ACCESS_MASK, OBJECT_ATTRIBUTES *, LARGE_INTEGER *, ULONG, ULONG,
+                                      HANDLE) =
+        (void *)GetProcAddress(GetModuleHandleA("ntdll.dll"), "NtCreateSection");
+    WCHAR wname[128] = {0};
+    UNICODE_STRING str;
+    OBJECT_ATTRIBUTES attr;
+    LARGE_INTEGER size;
+    HANDLE h = NULL;
+    NTSTATUS status;
+    char what[160];
+
+    _snwprintf(wname, ARRAYSIZE(wname) - 1, L"\\BaseNamedObjects\\%hs", name);
+    str.Buffer = wname;
+    str.Length = (USHORT)(wcslen(wname) * sizeof(WCHAR));
+    str.MaximumLength = str.Length + sizeof(WCHAR);
+    InitializeObjectAttributes(&attr, &str, 0, NULL, NULL);
+    size.QuadPart = (LONGLONG)0xfffffffffffff001ull;
+    status = create_section(&h, SECTION_ALL_ACCESS, &attr, &size, PAGE_READWRITE, SEC_COMMIT, NULL);
+    snprintf(what, sizeof(what), "a section of 0xfffffffffffff001 bytes is refused (status %08lx)", (unsigned long)status);
+    check(status < 0, what);
+    if (status >= 0) CloseHandle(h);
+}
+
 /* Local\ stays in the caller's session: created and held here, absent in another session */
 static void mode_local_create(const char *name, DWORD seconds)
 {
@@ -409,6 +457,8 @@ int main(int argc, char **argv)
     else if (!strcmp(mode, "sd-create") && argc > 4) mode_sd_create(argv[2], argv[3], strtoul(argv[4], NULL, 0));
     else if (!strcmp(mode, "local-create") && argc > 3) mode_local_create(argv[2], strtoul(argv[3], NULL, 0));
     else if (!strcmp(mode, "local-absent") && argc > 2) mode_local_absent(argv[2]);
+    else if (!strcmp(mode, "nodir") && argc > 3) mode_nodir(argv[2], argv[3]);
+    else if (!strcmp(mode, "huge") && argc > 2) mode_huge(argv[2]);
     else if (!strcmp(mode, "cap") && argc > 3) mode_cap(argv[2], strtoul(argv[3], NULL, 0));
     else if (!strcmp(mode, "event") && argc > 3) mode_event(argv[2], strtoul(argv[3], NULL, 0));
     else if (!strcmp(mode, "hold-open") && argc > 3) mode_hold_open(argv[2], strtoul(argv[3], NULL, 0), argc > 4 ? argv[4] : NULL);
