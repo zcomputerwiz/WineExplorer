@@ -6006,12 +6006,19 @@ x5_s0_hold reserve WexX5V 65536 60
 x5_std x5_user_writes_an_uncommitted_page open WexX5V write - +page1
 x5_s0 x5_session0_reads_that_page open WexX5V read +page1
 # the backing a holder maps: session 0's memfd, 0600, owned by session 0's account, the section's size, sealed
-as_wine "$STD" "$ROOT/probes/x5probe64.exe" hold-open WexX5A 20 >/dev/null 2>&1 &
-sleep 6
-X5OK=
-for P in $(pgrep -u "$STD" -f x5probe64.exe); do
-    for F in /proc/$P/map_files/*; do
-        [ "$(readlink "$F" 2>/dev/null | sed 's/ (deleted)$//')" = "/memfd:wine-global-section" ] || continue
+as_wine "$STD" "$ROOT/probes/x5probe64.exe" hold-open WexX5A 45 >/dev/null 2>&1 &
+X5OK= X5F=
+for i in $(seq 1 30); do   # a user's program takes several seconds to start here
+    for P in $(pgrep -u "$STD" -f x5probe64.exe); do
+        for F in /proc/$P/map_files/*; do
+            [ "$(readlink "$F" 2>/dev/null | sed 's/ (deleted)$//')" = "/memfd:wine-global-section" ] && X5F="$F"
+        done
+    done
+    [ -n "$X5F" ] && break
+    sleep 1
+done
+[ -n "$X5F" ] || echo "x5: no wine-global-section mapping in $STD's probe" >&2
+for F in $X5F; do
         python3 - "$F" "$S0U" <<'PYEOF' && X5OK=1
 import fcntl, os, pwd, stat, sys
 fd = os.open(sys.argv[1], os.O_RDONLY)
@@ -6022,7 +6029,6 @@ ok = stat.S_IMODE(st.st_mode) == 0o600 and st.st_uid == pwd.getpwnam(sys.argv[2]
 print("backing: mode %o uid %d size %d seals %x" % (stat.S_IMODE(st.st_mode), st.st_uid, st.st_size, seals))
 sys.exit(0 if ok else 1)
 PYEOF
-    done
 done
 wait
 [ -n "$X5OK" ] || fail "x5: the holder's backing is not session 0's sealed memfd"
