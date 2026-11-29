@@ -1365,7 +1365,7 @@ for u in $C3_USERS; do
         # WexSvcLs starts from the native default here and goes back to it at the end, so an earlier failed run that
         # left the granted DACL in session 0 cannot leak into this one.
         C3RPW="$(winpath "$ROOT/probes/rolesprobe64.exe")"
-        C3DEF='D:(A;;0x2018d;;;AU)(A;;0x2a1fd;;;SY)(A;;0xf01ff;;;BA)'
+        C3DEF='D:(A;;0x2018d;;;AU)(A;;0x2a1fd;;;SY)(A;;0xf01ff;;;BA)'   # = svc_sddl in wine/programs/services/rpc.c: keep them equal
         c3_s0() {   # name mode args...: session 0's own system role does the step, PASS expected
             local name="$1" out; shift
             out="$(s0_run "$C3RPW" "$@")" || true
