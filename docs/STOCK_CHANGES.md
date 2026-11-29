@@ -98,6 +98,49 @@ experimental entry below names its feature.
   * Results: 279 tests, 0 failures on Wine x86_64 in a freshly booted prefix. A prefix without the class registration fails
     the DispatcherQueue statics tests (REGDB_E_CLASSNOTREG).
 
+## windows.ui: a minimal system compositor and the down-level target of a shared visual handle (UWP, Wine branch `claude/system-compositor-downlevel` dd5928f6, 4f85c9c0, 2026-11-29)
+
+* Why: the Windows App SDK paints the backdrop of a popup (Notepad's menu flyouts) with the system compositor. A colour
+  brush and a sprite visual (RelativeSizeAdjustment 1,1) become the root of a target that the system compositor makes from a
+  DirectComposition shared visual handle of the lifted compositor (dcomp export 1040). Wine's compositor was a logging stub
+  that answered every interface, so the flyout drew black and the editor showed through.
+* Measured at the interface boundary (`tests/uwp/alpc/compositor-target-probe.cpp`, with a debugger mode that reads only
+  exception records and debug strings of its own child):
+  * Windows 10 19045 serves the private `{4ba72ec1-8968-4103-9111-0d70575add0f}` (listed by its compositor's GetIids). Slot 8
+    takes (shared visual handle, out target) and returns S_OK and an object of class
+    `Windows.UI.Composition.VisualTarget (internal)`. For a window or a composition surface handle it fail-fasts (c0000602).
+  * Windows 11 26300 refuses `{4ba72ec1}` and serves `{9cbd9312-...}` instead, whose slot 9 does the same
+    (`Windows.UI.Composition.CompositionTarget`; a window: E_HANDLE in a fail-fast). Wine takes the Windows 10 path, because
+    the application's own FrameworkUdk asks for `{4ba72ec1}` when there is no system FrameworkUdk.
+  * On both, the pointer handed out is `{dba1813c-60c5-4a42-a4d2-3380cddce8a1}`, an IUnknown whose slot 4 takes the root
+    visual (a sprite visual or NULL: S_OK); the object also answers ICompositionTarget, ICompositionObject and IClosable.
+* `dlls/windows.ui/composition.c` (new), `composition_private.h` (new: the two private interfaces, with Wine's own names),
+  `compositor_stub.c` (ActivateInstance makes a real compositor per activation), `private.h`, `Makefile.in` (dxguid, uuid,
+  d3d11 delay-loaded; dcomp is loaded at run time, it has no import library).
+  * Compositor: ICompositor (CreateColorBrush, CreateColorBrushWithColor, CreateSpriteVisual), ICompositor3, IClosable and
+    `{4ba72ec1}`. CompositionColorBrush, SpriteVisual (ISpriteVisual, IVisual, IVisual2, IContainerVisual; stored
+    properties) and the target (ICompositionTarget, ICompositionObject, IClosable, `{dba1813c}`).
+  * The target opens the handle as a dcomp portal target (IDCompositionDesktopDevice slot 29, OpenSharedObject) on a dcomp
+    device of its own and shows a visible colour root as a one-pixel surface scaled to cover the portal visual, which clips
+    it. Other roots and brushes, and those of another compositor, are kept and not shown. The compositor's lock is held
+    around dcomp calls; objects that may be another compositor's are queried, referenced and released outside it (review
+    4f85c9c0). No change to dcomp, win32u or dce.c.
+  * **Everything else in Windows.UI.Composition stays a stub** (E_NOTIMPL): effects, animations, clips, surface brushes,
+    CreateHostBackdropBrush, visual collections, CreateTargetForCurrentView.
+* `include/windows.ui.composition.idl`: ICompositor3, IVisual2, ICompositionBackdropBrush and CompositionBackdropBrush, from the
+  public metadata.
+* **Deviation:** where Windows 10 fail-fasts (slot 8 with a handle that is not a shared visual handle), Wine returns E_HANDLE
+  (the result of dcomp's OpenSharedObject). Tested on Wine only.
+* Tests: `dlls/windows.ui/tests/compositor.c` (single-threaded apartment; Windows 10 refuses the activation with
+  E_ACCESSDENIED in the multithreaded one). Wine 48 tests (64/32-bit), Windows 10 19045 38 (64/32, at dd5928f6; the
+  second-compositor case of 4f85c9c0 not run there), Windows 11 26300 11 (64/32, the shared-target part skipped), 0 failures.
+* Notepad on the rebased head (lab, 5 runs): a target and the colour for every flyout, no compositor failure; B168 2/5, B169
+  2/5 (shipped 1159 without it: 3/6 and 3/6).
+* Lab (Notepad, File, Edit and View menus): a target per flyout, the fallback colour #F9F9F9 shown while the flyout is open and
+  cleared when it closes; the items are readable and the editor no longer shows through. Left: a black border around the
+  flyout and black key-tip popups (follow-up). The colour is the application's fallback; Windows 11 shows acrylic
+  (`docs/uwp/HANDOFF_NOTEPAD.md`).
+
 ## windows.ui: Windows.UI.Composition.CompositionCapabilities (UWP, Wine branch `claude/composition-capabilities-v2` fec548d1, 2026-11-28)
 
 * `include/windows.ui.composition.idl`: `ICompositionCapabilities`, `ICompositionCapabilitiesStatics` and the runtime class,

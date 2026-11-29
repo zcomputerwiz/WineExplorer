@@ -955,6 +955,17 @@ Windows 10 lab machine 19045.6466):
   root), which in the logging stub's generic table is `GetRuntimeClassName`; the stub wrote a string over the visual and the
   next call through it faulted. The contract is complete at the boundary.
 
+**Done 2026-11-29 (Wine `claude/system-compositor-downlevel` dd5928f6):** the plan below is implemented and the File flyout's
+surface paints in the lab (items readable, the editor no longer shows through). Test `windows.ui:compositor`: Wine 42 (64/32),
+Windows 10 19045 38 (64/32), Windows 11 11 (64/32, the shared-target part skipped), 0 failures; it runs in a single-threaded
+apartment because Windows 10 refuses the compositor's activation (E_ACCESSDENIED) in the multithreaded one. Left for a
+follow-up branch: the black border around the flyout (most likely the popup's shadow margin, outside the portal visual's clip)
+and the key-tip popups, which are black boxes the same way.
+
+**Colour target:** the flyout shows Notepad's own fallback colour (#F9F9F9 light), which is what Windows does without effects.
+The target is Windows 11's acrylic as Integration measured it (below): 233 (light) and 47 (dark) over a mid-gray wall, following
+what is behind. Material for flyouts is a separate step with Integration.
+
 Plan (orchestrator agreed, 2026-11-29): implement the Windows 10 path in Wine's `Windows.UI.Composition`: serve `{4ba72ec1}`;
 slot 8 takes a shared visual handle and returns a target whose `{dba1813c}` slot 4 sets the root; real Compositor, colour
 brush and sprite visual. In Wine terms such a target is a dcomp portal target on that handle (`PORTAL_SNAPSHOT_DESIGN.md`):
