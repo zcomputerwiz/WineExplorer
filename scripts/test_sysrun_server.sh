@@ -200,6 +200,7 @@ s0_link2         s0_base            n   s0
 s0_programs      s0_base            n   s0
 s0_service       s0_base            n   s0
 s0_xproc         s0_base            n   s0
+s0_reconnect     s0_base            n   s0
 s0_scmloop       s0_base            n   s0
 s0_eventlog      s0_base,c5_build   n   s0
 s0_hardening     s0_base,c5_build   n   s0
@@ -6083,6 +6084,55 @@ grep -q '^open=error' <<<"$OUT" || { echo "$OUT" >&2; fail "X3: a session opened
 wait
 kill_servers
 ok st_sessions_still_cannot_open_session0_processes
+true; ); section_leave $?; fi
+if section s0_reconnect; then set +e; ( section_enter
+# Reconnect to session 0 (B157: closed as by design, kept as a test). A user's server and its services.exe decide once, at
+# their start, whether they are session 0 clients; one that starts with session 0 configured forwards. So: (A) a user session
+# that is live (a program is held in it) when session 0 restarts sees the running wuauserv of the new session 0, and (B) a
+# session that starts while session 0 is down sees it once session 0 is back. The user's view is polled once a second for
+# 30 s. (A session that started before session 0 was configured, as svc_table's does, is standalone for its lifetime: not
+# a case here.)
+kill_servers
+s0_wine sc start wuauserv >/dev/null || true
+for i in $(seq 1 20); do pgrep -u "$S0U" -f wuauserv >/dev/null && break; sleep 0.5; done
+pgrep -u "$S0U" -f wuauserv >/dev/null || fail "reconnect: wuauserv does not run in session 0 before the restart"
+b157_poll()   # label: the user's view of the running wuauserv, once a second for 30 s; fails when it never gives "running"
+{
+    local T0=$SECONDS REC="" SEEN="" st
+    for i in $(seq 1 30); do
+        st="$(as_wine "$STD" "$ROOT/probes/tierprobe64.exe" svcstate wuauserv | sed -n 's/^state=//p')" || true
+        SEEN="$SEEN ${st:-none}"
+        [ "$st" = 4 ] && { REC=$((SECONDS - T0)); break; }
+        sleep 1
+    done
+    echo "reconnect $1: the user's view of the running wuauserv, once a second:$SEEN"
+    [ -n "$REC" ] || fail "reconnect $1: $STD's session does not see the running wuauserv after 30 s (states:$SEEN)"
+    echo "reconnect $1: recovered after $REC s"
+}
+el_up "$STD"   # a program held in the user's session: its server and services.exe live through the restart
+STATE="$(as_wine "$STD" "$ROOT/probes/tierprobe64.exe" svcstate wuauserv | sed -n 's/^state=//p')" || true
+[ "$STATE" = 4 ] || fail "reconnect: $STD's session sees wuauserv as [$STATE] before the restart"
+s0_wine sc stop wuauserv >/dev/null || true
+s0_stop; s0_start
+s0_wine sc start wuauserv >/dev/null || true
+for i in $(seq 1 20); do pgrep -u "$S0U" -f wuauserv >/dev/null && break; sleep 0.5; done
+pgrep -u "$S0U" -f wuauserv >/dev/null || fail "reconnect: wuauserv does not run in the new session 0"
+b157_poll "A (live user session, session 0 restarted)"
+# B: the user's session starts while session 0 is down
+s0_wine sc stop wuauserv >/dev/null || true
+el_down "$STD"; kill_servers
+s0_stop
+probe "$STD" 64 hold >/dev/null 2>&1 & HOLD=$!
+sleep 4
+s0_start
+s0_wine sc start wuauserv >/dev/null || true
+for i in $(seq 1 20); do pgrep -u "$S0U" -f wuauserv >/dev/null && break; sleep 0.5; done
+pgrep -u "$S0U" -f wuauserv >/dev/null || fail "reconnect: wuauserv does not run in the new session 0 (B)"
+b157_poll "B (user session started while session 0 was down)"
+s0_wine sc stop wuauserv >/dev/null || true
+kill "$HOLD" 2>/dev/null || true
+kill_servers
+ok st_user_session_reconnects_to_a_restarted_session0
 true; ); section_leave $?; fi
 if section s0_scmloop; then set +e; ( section_enter
 # B109: the calls that a session forwards to session 0 (T5.4) failed with 1722 after hours of uptime with many elevated
