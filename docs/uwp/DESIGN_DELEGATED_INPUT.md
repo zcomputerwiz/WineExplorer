@@ -94,6 +94,12 @@ application; the design below uses the window that shows the island.
 
 Signed off with conditions by the orchestrator and the Session 0 reviewer (2026-11-29); the conditions are folded in below.
 
+**Status (Wine `claude/delegated-input` e699506c): behind `WINE_EXPERIMENTAL=delegatedinput`.** Everything below works in
+the lab: Notepad's input thread gets the hover, the press and the transform, and reads the same pointer data Windows
+gives (points 12, 13, 19, 20). Then Notepad's UI thread fail-fasts in `Microsoft.UI.Input` (`FAST_FAIL_FATAL_APP_EXIT`,
+`E_UNEXPECTED`), with no Wine call and no fixme between the press and the fail-fast (B175). Without the flag,
+`DelegateInput` does what stock Wine did, and clicks on islands do nothing, as before.
+
 **A. win32u: a sink remembers its delegate.**
 - `struct composition_input_sink` gains `HWND delegate` and `DWORD source` (the source thread, from `DelegateInput`).
 - `DelegateInput` (user32, through `NtUserCallHwndParam`), seven arguments, with the checks and error codes of point 11: the source

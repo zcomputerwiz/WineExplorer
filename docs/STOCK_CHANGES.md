@@ -5922,3 +5922,42 @@ Wine `claude/b147-pipe-impersonate` (on `claude/b162-pipe-instance`), server pro
 - Tests: kernel32's impersonation rows (static and dynamic tracking, revert) pass and lost their `todo_wine`;
   `test_impersonate_low_client` (a Low client is Low to the server); `test_impersonate_level_rules` (the measured
   rules above, all on Windows too). Left `todo_wine`: EffectiveOnly (two rows) and the anonymous deviation (one).
+
+## Delegated input: a click on a WinUI island goes to the Windows App SDK's input thread (2026-11-29)
+
+Wine `claude/delegated-input`; design `docs/uwp/DESIGN_DELEGATED_INPUT.md` (measured on Windows 11 at the interface
+boundary, signed off with conditions by the orchestrator and the Session 0 reviewer):
+
+- **Off by default, behind `WINE_EXPERIMENTAL=delegatedinput`.** With it on, Notepad's UI thread still fail-fasts in
+  the Windows App SDK (`Microsoft.UI.Input`, `E_UNEXPECTED`) after a delegated press (B175). Without it, `DelegateInput`
+  does what stock Wine did (nothing, returns 1), no sink gets a delegate, and nothing below runs on the mouse path.
+- `dlls/user32/input.c`, `user32.spec`: `DelegateInput` (ordinal 2503) takes its seven arguments (stock: six, a stub)
+  and goes to win32u through `NtUserCallHwndParam_DelegateInput` (`include/ntuser.h`, `struct delegate_input_params`).
+  The first argument is the source thread id (0: the caller), the fourth the delegate window, the seventh the sink;
+  the checks and error codes are Windows' (`tests/uwp/alpc/delegateinput-probe.c`). The routing goes by the sink, not
+  by that thread (Notepad names a thread of its own there).
+- `dlls/win32u/input.c`: a composition input sink remembers its delegate, source thread and the island window's
+  screen origin; a process-wide count of delegated sinks keeps every lookup off the mouse path while it is 0; a
+  destroyed delegate is forgotten. The delegate thread's pointer gets `POINTER_FLAG_HASTRANSFORM` and the pressed
+  buttons in `dwKeyStates` (measured).
+- `NtUserGetPointerInputTransform` (stock: a stub syscall; `win32u.spec`, `win32syscalls.h`, `main.c`, a WoW64 thunk in
+  `dlls/wow64win/user.c`, `include/ntuser.h`), behind user32's `GetPointerInputTransform` (stock: not exported): for
+  delegated input the identity translated by the island window's screen position, as measured; otherwise
+  `ERROR_NO_DATA`, as documented.
+- `dlls/dcomp/device.c`: visual private method 35 stores the sink on the visual (stock: dropped); at Commit a window
+  target whose committed tree (portal snapshots included) holds a sink publishes it as the window property
+  `__wine_dcomp_input_sink` (`include/wine/dcomp_underlay.h`), outside the device lock, own-process windows only.
+- `dlls/win32u/message.c` (`process_mouse_message`): button downs, ups and moves (hover too), for a window of the
+  process that carries the property (or whose parent does), are posted to the delegate as `WM_POINTERDOWN`/`UP`/`UPDATE`
+  (pointer 1, primary) and accepted, even on a peek; leaving an island posts `WM_POINTERLEAVE`; the wheel is not
+  diverted (all measured). The delegate's thread updates its pointer state when it retrieves the message, so its
+  `GetPointerInfo` works. The mouse-to-pointer switch is one helper shared with mouse in pointer. X buttons are
+  diverted but were not measured.
+- **Deviations:** no capture (capture is observable), so an up released over another thread's window is not
+  diverted, and leaving the process's windows posts no leave (Windows does both, measured); the pointer message
+  reaches the input thread only after the UI thread has retrieved the mouse message (input waits for a busy UI thread,
+  and can overtake queued keys): B172, phase 2 routes it in the server.
+- Tests: `dlls/user32/tests/input.c` `test_delegated_input` (the argument checks also pass on Windows; the routing,
+  one pointer message per click with a peek first, `GetPointerInfo` and `GetPointerInputTransform` on the delegate's
+  thread, the island gets nothing, and gets the click back without the property). The test sets
+  `WINE_EXPERIMENTAL=delegatedinput` for itself. 64-bit only: the 32-bit sink block layout is not known.
