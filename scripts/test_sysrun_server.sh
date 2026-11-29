@@ -5967,9 +5967,10 @@ x5_s0_hold()   # mode args...: a program in session 0 in the background (creates
 x5_std()   # name mode args...: the standard user's program (64-bit unless X5B=32), PASS expected
 {
     local name="$1" out; shift
-    out="$(as_wine "$STD" "$ROOT/probes/x5probe${X5B:-64}.exe" "$@" | tr -d '\r')" || true
+    out="$(wine_as "$STD" "$ROOT/probes/x5probe${X5B:-64}.exe" "$@" 2>/tmp/x5-std.err | tr -d '\r')" || true
     grep -q "^$1=PASS" <<<"$out" ||
-        { echo "$out" >&2; { grep -a 'x5:\|x0:' "$ROOT/session0.log" | tail -15; } >&2 || true; fail "$name"; }
+        { echo "$out" >&2; { grep -a 'x5:\|x0:' "$ROOT/session0.log" /tmp/x5-std.err | tail -15; } >&2 || true
+          fail "$name"; }
     ok "$name"
 }
 x5_s0()   # name mode args...: a program in session 0, PASS expected
