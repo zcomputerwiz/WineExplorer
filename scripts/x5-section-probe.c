@@ -172,9 +172,12 @@ static void mode_create_denied(const char *name, int over_file)
     if (over_file)
     {
         GetTempPathA(MAX_PATH, path);
+        CreateDirectoryA(path, NULL);  /* a fresh prefix may not have it yet */
         strcat(path, "x5-section-probe.bin");
         file = CreateFileA(path, GENERIC_READ | GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_FLAG_DELETE_ON_CLOSE, NULL);
-        check(file != INVALID_HANDLE_VALUE, "a temporary file");
+        snprintf(what, sizeof(what), "a temporary file %s (error %lu)", path,
+                 file == INVALID_HANDLE_VALUE ? GetLastError() : 0);
+        check(file != INVALID_HANDLE_VALUE, what);
         if (file == INVALID_HANDLE_VALUE) return;
     }
     h = create(name, PAGE_READWRITE, 65536, NULL, file);
