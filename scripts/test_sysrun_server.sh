@@ -400,9 +400,11 @@ snap_sig()   # DIR [DEPTH]: names, types, modes, owners, link targets and conten
 {
     [ -e "$1" ] || { echo absent; return 0; }
     # a whole tree: its folder's own owner and mode count too ("."); the files of one folder (DEPTH) are compared alone
-    (cd "$1" && { [ -n "${2:-}" ] || stat -c '. %a %U %G' .; } && find . -mindepth 1 ${2:+-maxdepth $2} \( -name e1s6-lab.py -o -name e1r8.py -o -name evidence.py \) -prune -o \
+    # wex-accounts' temporaries (.accounts-<hex>, written and renamed or removed within microseconds) are no part of a state:
+    # left in, a listing and its contents pass (two finds) or a copy could disagree about a file that was gone in between (B153)
+    (cd "$1" && { [ -n "${2:-}" ] || stat -c '. %a %U %G' .; } && find . -mindepth 1 ${2:+-maxdepth $2} \( -name e1s6-lab.py -o -name e1r8.py -o -name evidence.py -o -name '.accounts-*' \) -prune -o \
             ${2:+-type f} -printf '%p %y %m %U %G %l\n' | LC_ALL=C sort &&
-        find . -mindepth 1 ${2:+-maxdepth $2} \( -name e1s6-lab.py -o -name e1r8.py -o -name evidence.py \) -prune -o -type f -print0 |
+        find . -mindepth 1 ${2:+-maxdepth $2} \( -name e1s6-lab.py -o -name e1r8.py -o -name evidence.py -o -name '.accounts-*' \) -prune -o -type f -print0 |
             LC_ALL=C sort -z | xargs -0r md5sum)
 }
 snap_one()   # FILE: type, mode, owners and the link target or the contents
@@ -411,6 +413,23 @@ snap_one()   # FILE: type, mode, owners and the link target or the contents
     stat -c '%F|%a|%U|%G' "$1"
     if [ -L "$1" ]; then readlink "$1"; else md5sum < "$1"; fi
 }
+snap_copy_tree()   # DIR COPY: like cp -a, but the entries of DIR are copied by name and wex-accounts' temporaries (.accounts-<hex>,
+{                  # written and removed within microseconds) are never named: cp -a of the whole folder lists them, then cannot stat
+                   # the ones that went in between, and the snapshot (and with it the suite) died (B153). A second and third try
+                   # for anything else that moves meanwhile; the last one shows its error.
+    local try
+    for try in 1 2 3; do
+        rm -rf "$2"
+        if mkdir "$2" && chmod --reference="$1" "$2" && chown --reference="$1" "$2" &&
+           { ! command -v getfacl >/dev/null || getfacl -p "$1" 2>/dev/null | setfacl --set-file=- "$2" 2>/dev/null || true; } &&
+           { find "$1" -mindepth 1 -maxdepth 1 ! -name '.accounts-*' -print0 2>/dev/null | xargs -0r cp -a -t "$2" 2>/dev/null
+             [ "${PIPESTATUS[1]}" = 0 ]; }; then
+            return 0
+        fi
+        sleep 0.2
+    done
+    rm -rf "$2"; mkdir "$2" && find "$1" -mindepth 1 -maxdepth 1 ! -name '.accounts-*' -print0 | xargs -0r cp -a -t "$2"
+}
 snap_take()
 {
     local i=0 d f sub
@@ -418,7 +437,7 @@ snap_take()
     while read -r d; do
         i=$((i + 1))
         if [ -e "$d" ]; then
-            cp -a "$d" "$SNAP/tree$i" || return 1
+            snap_copy_tree "$d" "$SNAP/tree$i" || return 1
             rm -f "$SNAP/tree$i/e1s6-lab.py" "$SNAP/tree$i/e1r8.py" "$SNAP/tree$i/evidence.py"
         else : > "$SNAP/tree$i.absent"; fi
     done < <(snap_trees)

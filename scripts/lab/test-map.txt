@@ -22,7 +22,8 @@ assets/*                                none
 unsloth-tmp/*                           none
 
 # the suites themselves
-scripts/test_sysrun_server.sh           normalsuite
+scripts/test_sysrun_server.sh           normalsuite,sh:scripts/test_snap_race.sh
+scripts/test_snap_race.sh               sh:scripts/test_snap_race.sh
 scripts/dwm-popup-probe.cpp             normalsuite
 scripts/dwm-menu-probe.c               normalsuite
 scripts/dwm-survivor-probe.c           normalsuite
