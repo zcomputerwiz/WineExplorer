@@ -95,6 +95,12 @@
 
 #include "wexelevate_request.h"
 #include "wine/wex_pipe.h"
+#include <stdio.h>
+
+/* B155: plain stderr, so the file still builds standalone with mingw (no wine/debug.h) */
+#define CONSENT_LOG(req, ...) do { \
+    fprintf( stderr, "wexelevate: request %08lx%08lx: ", (DWORD)((req)->id >> 32), (DWORD)(req)->id ); \
+    fprintf( stderr, __VA_ARGS__ ); } while (0)
 
 #ifdef WEXELEVATE_E1S18
 const WCHAR wexelevate_consent_exe[] = CONSENT_EXE;
@@ -1224,6 +1230,7 @@ static DWORD approve_consent( struct request *req, BOOL secure )
     WCHAR dir[MAX_PATH], *cmd;
     HANDLE handles[4];
     DWORD ret, code, len;
+    BOOL got_code;
     size_t cmd_size;
 
     if (wcschr( req->image, '"' )) return ERROR_INVALID_PARAMETER;
@@ -1264,6 +1271,9 @@ static DWORD approve_consent( struct request *req, BOOL secure )
     si.lpDesktop = (WCHAR *)(secure ? L"WinSta0\\Winlogon" : L"WinSta0\\Default");
     if (!CreateProcessW( NULL, cmd, NULL, NULL, FALSE, 0, NULL, dir, &si, &pi ))
     {
+        /* B155: say why a request fails with ERROR_SERVICE_NOT_ACTIVE */
+        CONSENT_LOG( req, "the consent program did not start (error %lu): ERROR_SERVICE_NOT_ACTIVE\n",
+                     GetLastError() );
         free( cmd );
         if (secure) secure_leave();
         return ERROR_SERVICE_NOT_ACTIVE;
@@ -1284,11 +1294,19 @@ static DWORD approve_consent( struct request *req, BOOL secure )
         return ret == WAIT_TIMEOUT ? ERROR_TIMEOUT : ret == WAIT_OBJECT_0 + 3 ? ERROR_FILE_CORRUPT : ERROR_CANCELLED;
     }
     code = ERROR_GEN_FAILURE;
-    GetExitCodeProcess( pi.hProcess, &code );
+    got_code = GetExitCodeProcess( pi.hProcess, &code );
     CloseHandle( pi.hProcess );
     if (secure) secure_leave();
-    if (code == ERROR_SUCCESS) return ERROR_SUCCESS;
-    return code == ERROR_CANCELLED ? ERROR_CANCELLED : ERROR_SERVICE_NOT_ACTIVE;
+    if (got_code && code == ERROR_SUCCESS) return ERROR_SUCCESS;
+    if (got_code && code == ERROR_CANCELLED) return ERROR_CANCELLED;
+    /* B155: the consent program started but ended without an answer (a crash, its window not shown) */
+    if (got_code)
+        CONSENT_LOG( req, "the consent program started and exited with %lu (%#lx): ERROR_SERVICE_NOT_ACTIVE\n",
+                     code, code );
+    else
+        CONSENT_LOG( req, "the consent program ended, exit code unavailable (error %lu): ERROR_SERVICE_NOT_ACTIVE\n",
+                     GetLastError() );
+    return ERROR_SERVICE_NOT_ACTIVE;
 }
 
 #ifdef WEXELEVATE_TEST_APPROVAL
