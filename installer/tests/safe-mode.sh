@@ -2595,6 +2595,20 @@ install -D -m 755 "$HERE/session-run.py" "$MNT$HELPER" || die "cannot install th
 # every SysRq function, so that fail() can log blocked tasks (Debian's default, 438, allows sync but no task dumps)
 printf '%s\n' '# installer/tests/safe-mode.sh' 'kernel.sysrq = 1' > "$MNT/etc/sysctl.d/90-wex-test-sysrq.conf" \
     || die "cannot allow SysRq"
+# B161: the serial getty of this test image is Type=simple. Any boot can lose a race between the two getty children,
+# getty@tty1 and serial-getty@ttyS0, which serialise on a BSD flock (systemd's terminal reset): the winner keeps the
+# lock for as long as its agetty runs, because both children have fd 3 open on /dev/console and it survives the exec
+# (systemd 257.13; /proc/locks showed the lock held by getty@tty1's agetty, sitting at its login read, with the serial
+# getty's child still named "(agetty)", blocked in flock, NRestarts=0). The serial console then gave no login prompt
+# for 150 s and more: "the serial console did not answer" (vfailed; its LightDM hold decides when the Type=idle waits
+# of both gettys end, so it lost in 5 of 18 starts, none of 15 without the hold) and "no answer" / "no boot ID" after
+# a restart (startrec). As Type=simple the serial getty does not wait for the job queue and takes the lock first: 18 of
+# 18 vfailed starts. The getty is the test's own (the serial login of a vmtest.py machine, see textsetup/screens.c),
+# so the images under test are not changed.
+mkdir -p "$MNT/etc/systemd/system/serial-getty@.service.d" &&
+    printf '%s\n' '# installer/tests/safe-mode.sh (B161)' '[Service]' 'Type=simple' \
+        > "$MNT/etc/systemd/system/serial-getty@.service.d/wex-test-simple.conf" \
+    || die "cannot set the serial getty's type"
 if [ -n "$PROBE_DIR" ]; then
     install -m 755 "$PROBE_DIR/safeboot-probe32.exe" "$PROBE_DIR/safeboot-probe64.exe" "$MNT$PROBES/" \
         || die "cannot install the Safe Mode probes"
@@ -2762,32 +2776,16 @@ fi
 # ---- the phases ----
 
 LOGON_DELAY=usr/lib/systemd/system/lightdm.service.d/wex-test-delay.conf
-# B161: with LightDM held back, the serial getty stayed silent in about a quarter of the starts (5 of 18 at idle load;
-# none of 15 without the hold): no login prompt for 150 s and more, so the wait for the serial console gave up ("the
-# serial console did not answer", vfailed). The cause, seen in the guest of failing starts (systemd 257.13): the two
-# getty children, getty@tty1 and serial-getty@ttyS0, serialise on a BSD flock (systemd's terminal reset). The winner
-# keeps the lock for as long as its agetty runs: both children have fd 3 open on /dev/console, which survives the exec
-# (/proc/locks showed the lock held by getty@tty1's agetty, sitting at its login read, with the serial getty's child
-# still named "(agetty)", blocked in flock, NRestarts=0). Both units are Type=idle, and the hold's 90 s LightDM start
-# job decides when their idle waits end, so it decides who gets the lock; in the failing starts it was the serial
-# getty that lost. As Type=simple during the hold the serial getty does not wait for the job queue and took the lock
-# first in 18 of 18 starts (it came up in 0 to 3 s). The drop-in goes in and out with the hold; the getty is the
-# test's own (the serial login of a machine started by vmtest.py, see textsetup/screens.c), so the images under test
-# are not changed
-SERIAL_GETTY_HOLD=etc/systemd/system/serial-getty@.service.d/wex-test-hold.conf
 delay_logon() {   # delay_logon on|off: LightDM starts 90 seconds late for the vfailed phase (outside the records)
     attach rw || return 1
     if [ "$1" = on ]; then
         # the start limit is raised with the delay: LightDM's is systemd's default of 90 s, which a 90 s sleep alone
         # can reach, so the unit failed and restarted with no logon screen (b1130b, b1130c)
-        mkdir -p "$(dirname "$MNT/$LOGON_DELAY")" "$(dirname "$MNT/$SERIAL_GETTY_HOLD")" &&
+        mkdir -p "$(dirname "$MNT/$LOGON_DELAY")" &&
             printf '%s\n' '# installer/tests/safe-mode.sh, vfailed phase only' '[Service]' 'ExecStartPre=/bin/sleep 90' \
-                'TimeoutStartSec=180' > "$MNT/$LOGON_DELAY" &&
-            printf '%s\n' '# installer/tests/safe-mode.sh, vfailed phase only (B161)' '[Service]' 'Type=simple' \
-                > "$MNT/$SERIAL_GETTY_HOLD"
+                'TimeoutStartSec=180' > "$MNT/$LOGON_DELAY"
     else
-        rm -f "$MNT/$LOGON_DELAY" "$MNT/$SERIAL_GETTY_HOLD" &&
-            { rmdir "$(dirname "$MNT/$SERIAL_GETTY_HOLD")" 2>/dev/null || true; }   # no empty directory for the /etc comparison
+        rm -f "$MNT/$LOGON_DELAY"
     fi
     local rc=$?
     detach
