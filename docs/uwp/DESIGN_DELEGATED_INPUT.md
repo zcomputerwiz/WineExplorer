@@ -69,6 +69,16 @@ reaches Notepad's XAML today; mouse input does not: a click on the File menu doe
     (465, 327), the popup's own screen position. Opening a flyout posts `WM_POINTERLEAVE` to the menu bar's delegate between
     the press and the release. In one run, hovering over the open flyout gave no `WM_POINTERUPDATE`; that case is not
     settled.
+19. **The delegate's `GetPointerInfo`** (the output buffer at return): pointerType `PT_MOUSE`, id 1, frame ids counting up per
+    message, pointerFlags with `POINTER_FLAG_HASTRANSFORM` (0x00422002 hover, 0x00412016 press, 0x00442002 release),
+    sourceDevice -1, hwndTarget the delegate window, pixel and himetric locations in screen coordinates, historyCount 1,
+    dwKeyStates `MK_LBUTTON` (1) on the press and 0 on the release, ButtonChangeType 1 on the press and 2 on the release.
+    Wine matched all of it except `POINTER_FLAG_HASTRANSFORM` and dwKeyStates.
+20. **The rest of the input thread's reads, and the UI thread.** `GetPointerDeviceRects(-1)`: device (0,0)-(50800,28575),
+    display (0,0)-(1920,1080), as Wine returns. `GetPointerFrameInfoHistory`: one entry and one pointer, the same
+    `POINTER_INFO` as `GetPointerInfo`. Around a click on an island, the UI thread makes no pointer, capture or focus call
+    (a `SetFocus` later). The thread named in `DelegateInput` does `SetCapture` on its own window and `ReleaseCapture`
+    in pairs all the time, independent of input.
 
 How Windows decides which island a point belongs to (DWM hit-testing the composition tree) is not observable from the
 application; the design below uses the window that shows the island.
