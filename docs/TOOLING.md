@@ -484,6 +484,9 @@ check at minute 4); now:
   a failure only the names that are new are handed back, so the suite's state stays that of the restored snapshot.
   Writing a new section: keep setup that later sections need between sections (outside `if section ...`), put a
   section's own temporary changes inside it, and end it with the state it found (sessions down, files back).
+  A section may define its own helpers but must not change a function defined before it (the suite's or an earlier
+  section's): every later section would get the changed one. The section fails with "redefines functions defined
+  before it"; give the helper a new name (s0_xproc's two-argument `val` broke the gp sections that way).
 - **Lab suite (review decision 1):** `WEX_E1S6_LAB=1` runs the lab's sections (`c4_lab`, `r8e2e`, the R8 cases in
   `c4_r8`) and a smoke set of ordinary sections with the lab build, instead of the whole normal suite again: the
   lab build changes the server (registry, token, process, file, fd, named pipe), wexhost, the profile DLLs of both

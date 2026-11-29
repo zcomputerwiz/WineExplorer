@@ -307,6 +307,7 @@ section()   # NAME: 0 when the section runs now (its body follows in a subshell)
     mkdir -p "$SEC_DIR"; rm -f "$SEC_DIR/fatal" "$SEC_DIR/skip" "$SEC_DIR/state.vars" "$SEC_DIR/state.funcs"
     snap_take || fatal "the snapshot before section $sec_n failed"
     compgen -v > "$SEC_DIR/vars.before"
+    declare -f > "$SEC_DIR/funcs.before"
     SEC_CUR="$sec_n"; SEC_T0=$SECONDS; SEC_PASS0=$PASS
 }
 section_enter() { set -e; SEC_IN=1; SEC_PID=$BASHPID; trap section_dump EXIT; }
@@ -315,7 +316,7 @@ section_enter() { set -e; SEC_IN=1; SEC_PID=$BASHPID; trap section_dump EXIT; }
 section_skip() { echo "$*" > "$SEC_DIR/skip"; exit 0; }
 section_dump()   # the section's EXIT trap: hands its functions and variables to the suite's shell
 {
-    local sec_rc=$? sec_cmd="$BASH_COMMAND" sec_names
+    local sec_rc=$? sec_cmd="$BASH_COMMAND" sec_names sec_changed
     set +e
     trap - EXIT
     [ "$BASHPID" = "$SEC_PID" ] || exit "$sec_rc"
@@ -323,6 +324,16 @@ section_dump()   # the section's EXIT trap: hands its functions and variables to
     case "$sec_rc:$sec_cmd" in 0:*|*:exit*) ;; *) echo "FAIL: section $SEC_CUR ended at a failing command: $sec_cmd" >&2 ;; esac
     if [ "$sec_rc" = 0 ] && [ "$(sec_forced)" = end ] && [ ! -s "$SEC_DIR/skip" ]; then
         echo "FAIL: forced after the body of section $SEC_CUR (WEX_SECTION_FORCE_FAIL, a test of the restore)" >&2; sec_rc=1
+    fi
+    # the functions are handed on to every later section, so a section may add its own helpers but must not change
+    # one that was defined before it (X3's two-argument val broke the gp sections' val that way): a new name instead
+    sec_changed="$(declare -f | awk 'FNR == 1 { f++ }
+        NF == 2 && $2 == "()" && substr($0, 1, 1) != " " { n = $1; if (f == 1) seen[n] = 1; next }
+        { b[f, n] = b[f, n] $0 "\n" }
+        END { for (n in seen) if ((2, n) in b && b[1, n] != b[2, n]) printf "%s ", n }' "$SEC_DIR/funcs.before" -)"
+    if [ -n "$sec_changed" ]; then
+        echo "FAIL: section $SEC_CUR redefines functions defined before it: ${sec_changed% } (give its own a new name)" >&2
+        sec_rc=1
     fi
     sec_names="$(compgen -v | grep -vxE "$SEC_NOVARS")"
     [ "$sec_rc" = 0 ] || sec_names="$(grep -vxFf "$SEC_DIR/vars.before" <<<"$sec_names"; printf '%s\n' $SEC_KEEP)"
@@ -4932,7 +4943,7 @@ if section s0_x0; then set +e; ( section_enter
 # driven through the lab's control sockets (server/wex_x0lab.c, lab build only; scripts/x0lab.py). One check per test
 # of the reviewer's condition 5, and conditions 1 to 4 where they show from outside.
 x0() { X0LAB_TIMEOUT=150 python3 -I "$SRC/scripts/x0lab.py" "$@"; }
-fld() { grep -o "\b$1=[^ ]*" | head -1 | cut -d= -f2 || true; }   # empty when absent (pipefail: never a failure)
+x0fld() { grep -o "\b$1=[^ ]*" | head -1 | cut -d= -f2 || true; }   # empty when absent (pipefail: never a failure)
 s0pid() { pgrep -u "$S0U" -x wineserver | head -1; }
 x0srv()   # the user's launcher-started lab server, once its control socket is up
 {
@@ -4952,7 +4963,7 @@ x0sess()   # USER [SERVER]: the session of the user's linked server, once both s
 {
     local i s
     for i in $(seq 1 300); do
-        s="$(x0 "$S0" peers | grep "^peer .* uid=$(id -u "$1") " | grep 'link=up' | fld session || true)"
+        s="$(x0 "$S0" peers | grep "^peer .* uid=$(id -u "$1") " | grep 'link=up' | x0fld session || true)"
         if [ -n "$s" ] && { [ -z "${2:-}" ] || x0 "$2" peers | grep '^peer ' | grep -q 'link=up'; }; then
             echo "$s"; return 0
         fi
@@ -4960,14 +4971,14 @@ x0sess()   # USER [SERVER]: the session of the user's linked server, once both s
     done
     return 1
 }
-x0notices() { x0 "$SP" notices "$1" | fld notices; }
+x0notices() { x0 "$SP" notices "$1" | x0fld notices; }
 x0waitn()   # ID COUNT: the holder has COUNT notices of ID (within 3 s)
 {
     local i
     for i in $(seq 1 30); do [ "$(x0notices "$1")" = "$2" ] && return 0; sleep 0.1; done
     echo "notices of $1: $(x0 "$SP" notices "$1"), wanted $2" >&2; return 1
 }
-s0refs() { x0 "$S0" peers | grep "^account uid=$1 " | fld refs || true; }
+s0refs() { x0 "$S0" peers | grep "^account uid=$1 " | x0fld refs || true; }
 S0="$(s0pid)"
 [ -S "/proc/$S0/cwd/wex-x0-lab" ] || section_skip "X0: session 0 has no lab control socket (not the X0 lab build)"
 ( while :; do probe "$STD" 64 hold >>"$ROOT/x0-$STD.log" 2>&1; done ) & X0LOOP_STD=$!
@@ -4981,7 +4992,7 @@ SP="$(x0srv "$STD")" || { cat "$ROOT/x0srv.diag"; fail "X0: no lab server of $ST
 AP="$(x0srv "$ADM")" || fail "X0: no lab server of $ADM"
 SESS="$(x0sess "$STD" "$SP")" || { x0 "$S0" peers >&2; tail -20 "$ROOT/session0.log" >&2; fail "X0: session 0 has no X peer for $STD"; }
 x0sess "$ADM" >/dev/null || fail "X0: session 0 has no X peer for $ADM"
-[ "$(x0 "$S0" epoch | fld pid)" = "$S0" ] && [ "$(x0 "$SP" peers | grep '^peer ' | fld pid)" = "$S0" ] ||
+[ "$(x0 "$S0" epoch | x0fld pid)" = "$S0" ] && [ "$(x0 "$SP" peers | grep '^peer ' | x0fld pid)" = "$S0" ] ||
     fail "X0: the epochs: session 0 says [$(x0 "$S0" epoch)], $STD's server sees [$(x0 "$SP" peers)]"
 ok x0_epochs_exchanged_both_ways_on_the_session_link
 # condition 3: session 0's server never opens /dev/ntsync
@@ -4989,105 +5000,105 @@ ok x0_epochs_exchanged_both_ways_on_the_session_link
 [ -e /dev/ntsync ] || echo "x0: this kernel has no /dev/ntsync (the check shows only that session 0 did not open it)"
 ok x0_session0_without_ntsync
 # forged references: refused with the one status that says nothing about other peers' ids
-[ "$(x0 "$SP" query 123456789abcdef raw | fld st)" = c0000008:1 ] || fail "X0: a forged reference was not refused"
-[ "$(x0 "$SP" try 1 raw | fld st)" = c0000008:1 ] || fail "X0: a forged try was not refused"
+[ "$(x0 "$SP" query 123456789abcdef raw | x0fld st)" = c0000008:1 ] || fail "X0: a forged reference was not refused"
+[ "$(x0 "$SP" try 1 raw | x0fld st)" = c0000008:1 ] || fail "X0: a forged try was not refused"
 ok x0_forged_references_refused
-OUT="$(x0 "$SP" open x0a)"; ID="$(fld id <<<"$OUT")"
-[ "$(fld st <<<"$OUT")" = 0:1 ] && [ -n "$ID" ] || fail "X0: open: $OUT"
-[ "$(x0 "$SP" query "$ID" | fld st)" = 0:1 ] || fail "X0: the holder cannot use its reference"
+OUT="$(x0 "$SP" open x0a)"; ID="$(x0fld id <<<"$OUT")"
+[ "$(x0fld st <<<"$OUT")" = 0:1 ] && [ -n "$ID" ] || fail "X0: open: $OUT"
+[ "$(x0 "$SP" query "$ID" | x0fld st)" = 0:1 ] || fail "X0: the holder cannot use its reference"
 # a reference cannot be used over another link (the administrator's server sends the standard user's id)
-[ "$(x0 "$AP" query "$ID" raw | fld st)" = c0000008:1 ] || fail "X0: another server's link used the reference"
-[ "$(x0 "$AP" release "$ID" raw | fld st)" = 0:1 ] && [ "$(x0 "$SP" query "$ID" | fld st)" = 0:1 ] ||
+[ "$(x0 "$AP" query "$ID" raw | x0fld st)" = c0000008:1 ] || fail "X0: another server's link used the reference"
+[ "$(x0 "$AP" release "$ID" raw | x0fld st)" = 0:1 ] && [ "$(x0 "$SP" query "$ID" | x0fld st)" = 0:1 ] ||
     fail "X0: another link's release dropped the reference"
 ok x0_reference_unusable_over_another_link
 # condition 1: link_bound_token refuses a description of another session; the caller's server refuses identification
 # and anonymous impersonation before it describes
-[ "$(x0 "$SP" open x0b session=$((SESS + 1000)) | fld st)" = c0000022:1 ] || fail "X0: a description of another session was accepted"
-[ "$(x0 "$SP" open x0b level=ident | fld st)" = c00000a5:1 ] || fail "X0: an identification-level impersonation was described"
-[ "$(x0 "$SP" open x0b level=anon | fld st)" = c00000a5:1 ] || fail "X0: an anonymous impersonation was described"
+[ "$(x0 "$SP" open x0b session=$((SESS + 1000)) | x0fld st)" = c0000022:1 ] || fail "X0: a description of another session was accepted"
+[ "$(x0 "$SP" open x0b level=ident | x0fld st)" = c00000a5:1 ] || fail "X0: an identification-level impersonation was described"
+[ "$(x0 "$SP" open x0b level=anon | x0fld st)" = c00000a5:1 ] || fail "X0: an anonymous impersonation was described"
 OUT="$(x0 "$SP" open x0b level=imp)"
-[ "$(fld st <<<"$OUT")" = 0:1 ] || fail "X0: an impersonation-level token was refused: $OUT"
-x0 "$SP" release "$(fld id <<<"$OUT")" >/dev/null
+[ "$(x0fld st <<<"$OUT")" = 0:1 ] || fail "X0: an impersonation-level token was refused: $OUT"
+x0 "$SP" release "$(x0fld id <<<"$OUT")" >/dev/null
 grep -aq "x0: OPEN refused for uid $STD_UID, session $SESS" "$ROOT/session0.log" || fail "X0: the refused description is not logged"
 ok x0_other_session_and_identification_level_refused
 # the link-bound token hardening (B132), test (e): a description that claims SYSTEM as an enabled group (a user's
 # server gone wrong; no honest server sends it) comes to session 0 without it: removed, not even deny-only, so that a
 # deny-only SYSTEM means only a session's system role as session 0 mapped it (R9's B0 relies on that)
-OUT="$(x0 "$SP" open hsy claim=sy)"; IDH="$(fld id <<<"$OUT")"
-[ "$(fld st <<<"$OUT")" = 0:1 ] || fail "hardening: the lab open claiming a SYSTEM group: $OUT"
+OUT="$(x0 "$SP" open hsy claim=sy)"; IDH="$(x0fld id <<<"$OUT")"
+[ "$(x0fld st <<<"$OUT")" = 0:1 ] || fail "hardening: the lab open claiming a SYSTEM group: $OUT"
 OUT="$(x0 "$S0" reftoken)"
-[ "$(fld sy <<<"$OUT")" = 0 ] && [ "$(fld denied <<<"$OUT")" = 0 ] ||
+[ "$(x0fld sy <<<"$OUT")" = 0 ] && [ "$(x0fld denied <<<"$OUT")" = 0 ] ||
     fail "hardening: a claimed SYSTEM group is still in session 0's token: $OUT"
 x0 "$SP" release "$IDH" >/dev/null
 ok x0_hardening_a_claimed_system_group_is_removed
 # condition 4 in X0's terms: a user's server as owner serves callers in session 0 only
 OUT="$(x0 "$S0" open x0c peer="$SESS")"
-[ "$(fld st <<<"$OUT")" = 0:1 ] || fail "X0: session 0 cannot open on the user's server: $OUT"
-[ "$(x0 "$SP" peers | grep '^peer ' | fld refs)" = 1 ] || fail "X0: the user's server does not hold session 0's reference"
-[ "$(x0 "$S0" open x0d peer="$SESS" session=7 | fld st)" = c0000022:1 ] || fail "X0: a user's server accepted a caller of session 7"
-x0 "$S0" release "$(fld id <<<"$OUT")" >/dev/null
-[ "$(x0 "$SP" peers | grep '^peer ' | fld refs)" = 0 ] || fail "X0: session 0's release did not reach the user's server"
+[ "$(x0fld st <<<"$OUT")" = 0:1 ] || fail "X0: session 0 cannot open on the user's server: $OUT"
+[ "$(x0 "$SP" peers | grep '^peer ' | x0fld refs)" = 1 ] || fail "X0: the user's server does not hold session 0's reference"
+[ "$(x0 "$S0" open x0d peer="$SESS" session=7 | x0fld st)" = c0000022:1 ] || fail "X0: a user's server accepted a caller of session 7"
+x0 "$S0" release "$(x0fld id <<<"$OUT")" >/dev/null
+[ "$(x0 "$SP" peers | grep '^peer ' | x0fld refs)" = 0 ] || fail "X0: session 0's release did not reach the user's server"
 ok x0_user_server_serves_session0_callers_only
 # a release sent twice drops one reference, never another
-OUT="$(x0 "$SP" open x0e)"; ID2="$(fld id <<<"$OUT")"
+OUT="$(x0 "$SP" open x0e)"; ID2="$(x0fld id <<<"$OUT")"
 BEFORE="$(s0refs "$STD_UID")"
-[ "$(x0 "$SP" release "$ID2" | fld st)" = 0:1 ] && [ "$(x0 "$SP" release "$ID2" raw | fld st)" = 0:1 ] ||
+[ "$(x0 "$SP" release "$ID2" | x0fld st)" = 0:1 ] && [ "$(x0 "$SP" release "$ID2" raw | x0fld st)" = 0:1 ] ||
     fail "X0: a second release is not idempotent"
 [ "$(s0refs "$STD_UID")" = $((BEFORE - 1)) ] || fail "X0: two releases dropped $((BEFORE - $(s0refs "$STD_UID"))) references"
-[ "$(x0 "$SP" query "$ID" | fld st)" = 0:1 ] || fail "X0: a second release dropped another reference"
-[ "$(x0 "$SP" query "$ID2" raw | fld st)" = c0000008:1 ] || fail "X0: a released reference still works"
+[ "$(x0 "$SP" query "$ID" | x0fld st)" = 0:1 ] || fail "X0: a second release dropped another reference"
+[ "$(x0 "$SP" query "$ID2" raw | x0fld st)" = c0000008:1 ] || fail "X0: a released reference still works"
 ok x0_release_twice_is_idempotent
 # condition 2: level-triggered subscriptions with one notice outstanding; every try re-arms, a failed one too
 x0 "$S0" set lvl 0 >/dev/null
-OUT="$(x0 "$SP" open lvl)"; IDL="$(fld id <<<"$OUT")"
-[ "$(x0 "$SP" sub "$IDL" | fld st)" = 0:1 ] || fail "X0: subscribe"
+OUT="$(x0 "$SP" open lvl)"; IDL="$(x0fld id <<<"$OUT")"
+[ "$(x0 "$SP" sub "$IDL" | x0fld st)" = 0:1 ] || fail "X0: subscribe"
 sleep 0.3; x0waitn "$IDL" 0 || fail "X0: a notice for an object that is not ready"
 x0 "$S0" set lvl 2 >/dev/null; x0waitn "$IDL" 1 || fail "X0: no notice when the object became ready"
 x0 "$S0" set lvl 3 >/dev/null; sleep 0.5; x0waitn "$IDL" 1 || fail "X0: more than one notice outstanding"
-[ "$(x0 "$SP" try "$IDL" | fld st)" = 0:1 ] && x0waitn "$IDL" 2 || fail "X0: a successful try did not re-arm (still ready)"
-[ "$(x0 "$SP" try "$IDL" | fld st)" = 0:1 ] && x0waitn "$IDL" 3 || fail "X0: the second try"
-[ "$(x0 "$SP" try "$IDL" | fld st)" = 0:1 ] && sleep 0.3 && x0waitn "$IDL" 3 || fail "X0: a notice for an empty object"
-[ "$(x0 "$SP" try "$IDL" | fld st)" = 102:1 ] || fail "X0: a try of an empty object did not fail with STATUS_TIMEOUT"
-[ "$(x0 "$S0" get lvl | fld count)" = 0 ] || fail "X0: the counter after the tries: $(x0 "$S0" get lvl)"
+[ "$(x0 "$SP" try "$IDL" | x0fld st)" = 0:1 ] && x0waitn "$IDL" 2 || fail "X0: a successful try did not re-arm (still ready)"
+[ "$(x0 "$SP" try "$IDL" | x0fld st)" = 0:1 ] && x0waitn "$IDL" 3 || fail "X0: the second try"
+[ "$(x0 "$SP" try "$IDL" | x0fld st)" = 0:1 ] && sleep 0.3 && x0waitn "$IDL" 3 || fail "X0: a notice for an empty object"
+[ "$(x0 "$SP" try "$IDL" | x0fld st)" = 102:1 ] || fail "X0: a try of an empty object did not fail with STATUS_TIMEOUT"
+[ "$(x0 "$S0" get lvl | x0fld count)" = 0 ] || fail "X0: the counter after the tries: $(x0 "$S0" get lvl)"
 x0 "$S0" set lvl 1 >/dev/null; x0waitn "$IDL" 4 || fail "X0: a failed try did not re-arm the subscription"
-[ "$(x0 "$SP" cancel "$IDL" | fld st)" = 0:1 ] && [ "$(x0 "$SP" cancel "$IDL" | fld st)" = 0:1 ] || fail "X0: cancel twice"
+[ "$(x0 "$SP" cancel "$IDL" | x0fld st)" = 0:1 ] && [ "$(x0 "$SP" cancel "$IDL" | x0fld st)" = 0:1 ] || fail "X0: cancel twice"
 x0 "$S0" set lvl 4 >/dev/null; sleep 0.5; x0waitn "$IDL" 4 || fail "X0: a notice after the cancel"
 # rights are the owner's: a reference without SYNCHRONIZE cannot subscribe or try
-OUT="$(x0 "$SP" open lvl access=1)"; IDN="$(fld id <<<"$OUT")"
-[ "$(x0 "$SP" sub "$IDN" | fld st)" = c0000022:1 ] && [ "$(x0 "$SP" try "$IDN" | fld st)" = c0000022:1 ] ||
+OUT="$(x0 "$SP" open lvl access=1)"; IDN="$(x0fld id <<<"$OUT")"
+[ "$(x0 "$SP" sub "$IDN" | x0fld st)" = c0000022:1 ] && [ "$(x0 "$SP" try "$IDN" | x0fld st)" = c0000022:1 ] ||
     fail "X0: a reference without SYNCHRONIZE subscribed or tried"
 x0 "$SP" release "$IDN" >/dev/null
 ok x0_level_triggered_subscriptions_and_rearming_tries
 # frames: one of exactly 64 KiB with its header passes both ways; one byte more is refused
-[ "$(x0 "$SP" ping size=65536 | fld st)" = 0:1 ] || fail "X0: a frame at the 64 KiB limit"
-[ "$(x0 "$S0" ping size=65536 peer="$SESS" | fld st)" = 0:1 ] || fail "X0: a frame at the 64 KiB limit from session 0"
-[ "$(x0 "$SP" ping size=65537 raw | fld st)" = c000000d:1 ] || fail "X0: a frame over the limit was not refused"
+[ "$(x0 "$SP" ping size=65536 | x0fld st)" = 0:1 ] || fail "X0: a frame at the 64 KiB limit"
+[ "$(x0 "$S0" ping size=65536 peer="$SESS" | x0fld st)" = 0:1 ] || fail "X0: a frame at the 64 KiB limit from session 0"
+[ "$(x0 "$SP" ping size=65537 raw | x0fld st)" = c000000d:1 ] || fail "X0: a frame over the limit was not refused"
 grep -aq 'x0: a cut or malformed frame' "$ROOT/session0.log" || fail "X0: the cut frame is not logged"
 ok x0_frame_at_the_64k_limit
 # cap: requests in flight per link (the holder's own cap, then the owner's for a raw sender)
 x0 "$S0" defer on >/dev/null
-OUT="$(x0 "$SP" ping n=257 nowait)"; B1="$(fld batch <<<"$OUT")"
-[ "$(fld st <<<"$OUT")" = c000009a:1 ] || fail "X0: the holder sent more than 256 requests at once: $OUT"
-for i in $(seq 1 30); do [ "$(x0 "$S0" peers | grep "^peer .* session=$SESS " | fld inflight)" = 256 ] && break; sleep 0.1; done
-OUT="$(x0 "$SP" ping n=5 raw nowait)"; B2="$(fld batch <<<"$OUT")"
-for i in $(seq 1 30); do [ "$(x0 "$SP" batch "$B2" | fld done)" = 5 ] && break; sleep 0.1; done
-[ "$(x0 "$SP" batch "$B2" | fld st)" = c000009a:5 ] || fail "X0: the owner served a 257th request in flight: $(x0 "$SP" batch "$B2")"
+OUT="$(x0 "$SP" ping n=257 nowait)"; B1="$(x0fld batch <<<"$OUT")"
+[ "$(x0fld st <<<"$OUT")" = c000009a:1 ] || fail "X0: the holder sent more than 256 requests at once: $OUT"
+for i in $(seq 1 30); do [ "$(x0 "$S0" peers | grep "^peer .* session=$SESS " | x0fld inflight)" = 256 ] && break; sleep 0.1; done
+OUT="$(x0 "$SP" ping n=5 raw nowait)"; B2="$(x0fld batch <<<"$OUT")"
+for i in $(seq 1 30); do [ "$(x0 "$SP" batch "$B2" | x0fld done)" = 5 ] && break; sleep 0.1; done
+[ "$(x0 "$SP" batch "$B2" | x0fld st)" = c000009a:5 ] || fail "X0: the owner served a 257th request in flight: $(x0 "$SP" batch "$B2")"
 x0 "$S0" defer off >/dev/null
-for i in $(seq 1 50); do [ "$(x0 "$SP" batch "$B1" | fld done)" = 257 ] && break; sleep 0.1; done
-[ "$(x0 "$SP" batch "$B1" | fld ok)" = 256 ] || fail "X0: the held requests: $(x0 "$SP" batch "$B1")"
+for i in $(seq 1 50); do [ "$(x0 "$SP" batch "$B1" | x0fld done)" = 257 ] && break; sleep 0.1; done
+[ "$(x0 "$SP" batch "$B1" | x0fld ok)" = 256 ] || fail "X0: the held requests: $(x0 "$SP" batch "$B1")"
 grep -aq "x0: uid $STD_UID at half of the requests in flight cap" "$ROOT/session0.log" || fail "X0: half of the in-flight cap is not logged"
 ok x0_cap_requests_in_flight_per_link
 # cap: references per account
 x0 "$SP" release all >/dev/null
 OUT="$(x0 "$SP" open capx n=16385)"
-[ "$(fld ok <<<"$OUT")" = 16384 ] && grep -q 'c000009a:1' <<<"$OUT" || fail "X0: the references cap: $OUT"
+[ "$(x0fld ok <<<"$OUT")" = 16384 ] && grep -q 'c000009a:1' <<<"$OUT" || fail "X0: the references cap: $OUT"
 grep -aq "x0: uid $STD_UID at half of the references cap" "$ROOT/session0.log" || fail "X0: half of the references cap is not logged"
-[ "$(x0 "$SP" release all | fld ok)" = 16384 ] && [ "$(s0refs "$STD_UID")" = 0 ] || fail "X0: releasing the references"
+[ "$(x0 "$SP" release all | x0fld ok)" = 16384 ] && [ "$(s0refs "$STD_UID")" = 0 ] || fail "X0: releasing the references"
 ok x0_cap_references_per_account
 # cap: subscriptions per account
 x0 "$SP" open subx n=4097 >/dev/null
 OUT="$(x0 "$SP" sub all)"
-[ "$(fld ok <<<"$OUT")" = 4096 ] && grep -q 'c000009a:1' <<<"$OUT" || fail "X0: the subscriptions cap: $OUT"
+[ "$(x0fld ok <<<"$OUT")" = 4096 ] && grep -q 'c000009a:1' <<<"$OUT" || fail "X0: the subscriptions cap: $OUT"
 grep -aq "x0: uid $STD_UID at half of the subscriptions cap" "$ROOT/session0.log" || fail "X0: half of the subscriptions cap is not logged"
 x0 "$SP" release all >/dev/null
 ok x0_cap_subscriptions_per_account
@@ -5098,52 +5109,52 @@ ok x0_cap_subscriptions_per_account
 x0 "$SP" pause >/dev/null
 B3S=""
 for burst in 1 2 3 4; do
-    B3S="$B3S $(x0 "$SP" ping n=50 size=60000 nowait | fld batch)"
+    B3S="$B3S $(x0 "$SP" ping n=50 size=60000 nowait | x0fld batch)"
     sleep 1
 done
 STALL=0
-for i in $(seq 1 50); do STALL="$(x0 "$S0" peers | grep "^peer .* session=$SESS " | fld stalled)"; [ "${STALL:-0}" -gt 0 ] && break; sleep 0.1; done
+for i in $(seq 1 50); do STALL="$(x0 "$S0" peers | grep "^peer .* session=$SESS " | x0fld stalled)"; [ "${STALL:-0}" -gt 0 ] && break; sleep 0.1; done
 [ "${STALL:-0}" -gt 0 ] || fail "X0: no request waited over the owner's queued cap: $(x0 "$S0" peers)"
 x0 "$SP" resume >/dev/null
 for B3 in $B3S; do
-    for i in $(seq 1 100); do [ "$(x0 "$SP" batch "$B3" | fld done)" = 50 ] && break; sleep 0.1; done
-    [ "$(x0 "$SP" batch "$B3" | fld ok)" = 50 ] || fail "X0: the requests that waited: $(x0 "$SP" batch "$B3")"
+    for i in $(seq 1 100); do [ "$(x0 "$SP" batch "$B3" | x0fld done)" = 50 ] && break; sleep 0.1; done
+    [ "$(x0 "$SP" batch "$B3" | x0fld ok)" = 50 ] || fail "X0: the requests that waited: $(x0 "$SP" batch "$B3")"
 done
 grep -aq "x0: uid $STD_UID over the queued cap" "$ROOT/session0.log" || fail "X0: the queued cap is not logged"
 # the holder: the owner reads nothing, the holder's own queue passes 4 MiB and its further calls fail at once
 x0 "$S0" pause peer="$SESS" >/dev/null
-OUT="$(x0 "$SP" ping n=150 size=60000 nowait)"; B4="$(fld batch <<<"$OUT")"
+OUT="$(x0 "$SP" ping n=150 size=60000 nowait)"; B4="$(x0fld batch <<<"$OUT")"
 grep -q 'c000009a:' <<<"$OUT" || { x0 "$S0" resume peer="$SESS"; fail "X0: the holder queued past its cap: $OUT"; }
 x0 "$S0" resume peer="$SESS" >/dev/null
-for i in $(seq 1 100); do [ "$(x0 "$SP" batch "$B4" | fld done)" = 150 ] && break; sleep 0.1; done
-[ "$(x0 "$SP" batch "$B4" | fld done)" = 150 ] && [ "$(x0 "$SP" batch "$B4" | fld ok)" -gt 0 ] ||
+for i in $(seq 1 100); do [ "$(x0 "$SP" batch "$B4" | x0fld done)" = 150 ] && break; sleep 0.1; done
+[ "$(x0 "$SP" batch "$B4" | x0fld done)" = 150 ] && [ "$(x0 "$SP" batch "$B4" | x0fld ok)" -gt 0 ] ||
     fail "X0: the holder's queued requests: $(x0 "$SP" batch "$B4")"
 ok x0_cap_queued_bytes_both_sides
 # a holder server killed with live references: the owner drops them all. A try's success still queued for it is
 # given back (the uncancellable try: the owner only counts a success as delivered once it is sent)
 x0 "$S0" set gb 1 >/dev/null
-IDG="$(x0 "$SP" open gb | fld id)"
+IDG="$(x0 "$SP" open gb | x0fld id)"
 x0 "$SP" open k0 n=5 >/dev/null
 [ "$(s0refs "$STD_UID")" = 6 ] || fail "X0: references before the kill: $(s0refs "$STD_UID")"
 x0 "$SP" pause >/dev/null
 x0 "$SP" ping n=20 size=60000 nowait >/dev/null
 sleep 0.5
 x0 "$SP" try "$IDG" nowait >/dev/null
-for i in $(seq 1 30); do [ "$(x0 "$S0" get gb | fld count)" = 0 ] && break; sleep 0.1; done
-[ "$(x0 "$S0" get gb | fld count)" = 0 ] || fail "X0: the try was not served before the kill"
+for i in $(seq 1 30); do [ "$(x0 "$S0" get gb | x0fld count)" = 0 ] && break; sleep 0.1; done
+[ "$(x0 "$S0" get gb | x0fld count)" = 0 ] || fail "X0: the try was not served before the kill"
 kill -9 "$SP"
 probe "$STD" 64 hold >>"$ROOT/x0-$STD.log" 2>&1 &   # a new server now, not when the loop's old client gives up
 for i in $(seq 1 50); do [ "$(s0refs "$STD_UID")" = 0 ] && break; sleep 0.1; done
 [ "$(s0refs "$STD_UID")" = 0 ] || { x0 "$S0" peers >&2; fail "X0: session 0 kept the references of a killed server"; }
 grep -aq "x0: peer pid $SP (uid $STD_UID, session $SESS) ended (its server is gone): 6 references dropped" "$ROOT/session0.log" ||
     { grep -a 'x0: peer' "$ROOT/session0.log" | tail -5 >&2; fail "X0: the drop is not logged"; }
-[ "$(x0 "$S0" get gb | fld count)" = 1 ] && grep -aq 'x0lab: a try.s success could not be sent: gb given back' "$ROOT/session0.log" ||
+[ "$(x0 "$S0" get gb | x0fld count)" = 1 ] && grep -aq 'x0lab: a try.s success could not be sent: gb given back' "$ROOT/session0.log" ||
     fail "X0: the unsent try's success was not given back: $(x0 "$S0" get gb)"
 ok x0_killed_holder_references_dropped_and_unsent_try_given_back
 # link loss while the peer's epoch lives: the references survive the relink
 SP="$(x0srv "$STD")" || { cat "$ROOT/x0srv.diag"; fail "X0: no new lab server of $STD"; }
 SESS="$(x0sess "$STD" "$SP")" || fail "X0: the new server did not link"
-IDK="$(x0 "$SP" open keep | fld id)"
+IDK="$(x0 "$SP" open keep | x0fld id)"
 LINKED="$(grep -ac 'references kept' "$ROOT/session0.log" || true)"
 x0 "$SP" droplink >/dev/null
 for i in $(seq 1 200); do [ "$(grep -ac 'references kept' "$ROOT/session0.log")" -gt "$LINKED" ] && x0 "$SP" peers | grep '^peer ' | grep -q 'link=up' && break; sleep 0.1; done
@@ -5151,7 +5162,7 @@ grep -aq "x0: link to peer pid $SP (uid $STD_UID, session $SESS) lost: 1 referen
     fail "X0: session 0 did not keep the references of a lost link"
 grep -aq "x0: peer pid $SP (uid $STD_UID, session $SESS) linked again: 1 references kept" "$ROOT/session0.log" ||
     { tail -10 "$ROOT/session0.log" >&2; fail "X0: the references did not survive the relink"; }
-[ "$(x0 "$SP" query "$IDK" | fld st)" = 0:1 ] || fail "X0: the reference does not work after the relink"
+[ "$(x0 "$SP" query "$IDK" | x0fld st)" = 0:1 ] || fail "X0: the reference does not work after the relink"
 ok x0_link_loss_keeps_references_while_the_epoch_lives
 # What was inside the socket when the link dropped is gone (SEQPACKET): the calls are sent again on the relink, the
 # owner replays a TRY's success from its cache, and re-arms every subscription (the reviewer's MUST FIX 1)
@@ -5164,25 +5175,25 @@ x0relink()   # BEFORE: wait until session 0 logs one more relink than BEFORE
 x0batch()   # SERVER BATCH TOTAL: wait until the batch is done
 {
     local i
-    for i in $(seq 1 100); do [ "$(x0 "$1" batch "$2" | fld done)" = "$3" ] && return 0; sleep 0.1; done; return 1
+    for i in $(seq 1 100); do [ "$(x0 "$1" batch "$2" | x0fld done)" = "$3" ] && return 0; sleep 0.1; done; return 1
 }
 # a TRY whose success was in the socket (the holder had not read it)
 x0 "$S0" set rt 1 >/dev/null
-IDT="$(x0 "$SP" open rt | fld id)"
+IDT="$(x0 "$SP" open rt | x0fld id)"
 x0 "$SP" pause >/dev/null
-BT="$(x0 "$SP" try "$IDT" nowait | fld batch)"
-for i in $(seq 1 30); do [ "$(x0 "$S0" get rt | fld count)" = 0 ] && break; sleep 0.1; done
-[ "$(x0 "$S0" get rt | fld count)" = 0 ] || fail "X0: the try was not served before the drop"
+BT="$(x0 "$SP" try "$IDT" nowait | x0fld batch)"
+for i in $(seq 1 30); do [ "$(x0 "$S0" get rt | x0fld count)" = 0 ] && break; sleep 0.1; done
+[ "$(x0 "$S0" get rt | x0fld count)" = 0 ] || fail "X0: the try was not served before the drop"
 R="$(grep -ac 'linked again:' "$ROOT/session0.log" || true)"
 x0 "$SP" droplink >/dev/null
 x0relink "$R" || fail "X0: no relink after the drop (TRY)"
 x0batch "$SP" "$BT" 1 || fail "X0: the try in flight never completed: $(x0 "$SP" batch "$BT")"
-[ "$(x0 "$SP" batch "$BT" | fld st)" = 0:1 ] || fail "X0: a TRY's success was lost over the relink: $(x0 "$SP" batch "$BT")"
-[ "$(x0 "$S0" get rt | fld count)" = 0 ] || fail "X0: the replayed try was taken twice or given back: $(x0 "$S0" get rt)"
+[ "$(x0 "$SP" batch "$BT" | x0fld st)" = 0:1 ] || fail "X0: a TRY's success was lost over the relink: $(x0 "$SP" batch "$BT")"
+[ "$(x0 "$S0" get rt | x0fld count)" = 0 ] || fail "X0: the replayed try was taken twice or given back: $(x0 "$S0" get rt)"
 ok x0_relink_keeps_a_try_success_that_was_in_the_socket
 # a NOTICE that was in the socket
 x0 "$S0" set rn 0 >/dev/null
-IDO="$(x0 "$SP" open rn | fld id)"
+IDO="$(x0 "$SP" open rn | x0fld id)"
 x0 "$SP" sub "$IDO" >/dev/null
 sleep 0.3; x0waitn "$IDO" 0 || fail "X0: a notice before the object was ready"
 x0 "$SP" pause >/dev/null
@@ -5194,29 +5205,29 @@ x0relink "$R" || fail "X0: no relink after the drop (NOTICE)"
 x0waitn "$IDO" 1 || fail "X0: a NOTICE in the socket was lost over the relink"
 ok x0_relink_rearms_a_notice_that_was_in_the_socket
 # a RELEASE that was in the socket (session 0 had not read it)
-IDE="$(x0 "$SP" open rr | fld id)"
+IDE="$(x0 "$SP" open rr | x0fld id)"
 BEFORE="$(s0refs "$STD_UID")"
 x0 "$S0" pause peer="$SESS" >/dev/null
-BR="$(x0 "$SP" release "$IDE" nowait | fld batch)"
+BR="$(x0 "$SP" release "$IDE" nowait | x0fld batch)"
 sleep 0.3
 R="$(grep -ac 'linked again:' "$ROOT/session0.log" || true)"
 x0 "$SP" droplink >/dev/null
 x0relink "$R" || fail "X0: no relink after the drop (RELEASE)"
 x0batch "$SP" "$BR" 1 || fail "X0: the release in flight never completed"
-[ "$(x0 "$SP" batch "$BR" | fld st)" = 0:1 ] && [ "$(s0refs "$STD_UID")" = $((BEFORE - 1)) ] ||
+[ "$(x0 "$SP" batch "$BR" | x0fld st)" = 0:1 ] && [ "$(s0refs "$STD_UID")" = $((BEFORE - 1)) ] ||
     fail "X0: a RELEASE in the socket was lost over the relink: $(x0 "$SP" batch "$BR"), refs $(s0refs "$STD_UID") of $BEFORE"
 ok x0_relink_sends_a_release_that_was_in_the_socket_again
 # frames that are never answered: a reply to no call, a NOTICE of an unknown reference, a cut HELLO
-STRAY_S0="$(x0 "$S0" peers | grep "^peer .* session=$SESS " | fld stray || true)"
-STRAY_U="$(x0 "$SP" peers | grep '^peer ' | fld stray || true)"
+STRAY_S0="$(x0 "$S0" peers | grep "^peer .* session=$SESS " | x0fld stray || true)"
+STRAY_U="$(x0 "$SP" peers | grep '^peer ' | x0fld stray || true)"
 x0 "$SP" frame 80000003 123 >/dev/null
 x0 "$SP" frame 8 123 >/dev/null
 x0 "$SP" frame 1 >/dev/null
 sleep 0.5
-[ "$(x0 "$S0" peers | grep "^peer .* session=$SESS " | fld stray)" -gt "$STRAY_S0" ] ||
+[ "$(x0 "$S0" peers | grep "^peer .* session=$SESS " | x0fld stray)" -gt "$STRAY_S0" ] ||
     fail "X0: session 0 did not count the stray reply: $(x0 "$S0" peers)"
-[ "$(x0 "$SP" peers | grep '^peer ' | fld stray)" = "$STRAY_U" ] || fail "X0: session 0 answered a reply, a NOTICE or a HELLO"
-[ "$(x0 "$SP" query "$IDK" | fld st)" = 0:1 ] || fail "X0: the link after the stray frames"
+[ "$(x0 "$SP" peers | grep '^peer ' | x0fld stray)" = "$STRAY_U" ] || fail "X0: session 0 answered a reply, a NOTICE or a HELLO"
+[ "$(x0 "$SP" query "$IDK" | x0fld st)" = 0:1 ] || fail "X0: the link after the stray frames"
 ok x0_replies_notices_and_hellos_are_never_answered
 # a HELLO that names another pid than the connected process's (SO_PEERCRED) is refused
 R="$(grep -ac 'linked again:' "$ROOT/session0.log" || true)"
@@ -5227,13 +5238,13 @@ grep -aq "x0: HELLO from server pid $SP (uid $STD_UID) with an epoch not its own
 [ "$(grep -ac 'linked again:' "$ROOT/session0.log")" = "$R" ] || fail "X0: the forged HELLO got the peer's references"
 x0 "$SP" droplink >/dev/null
 x0relink "$R" || fail "X0: no relink after the forged HELLO"
-[ "$(x0 "$SP" query "$IDK" | fld st)" = 0:1 ] || fail "X0: the reference after the forged HELLO"
+[ "$(x0 "$SP" query "$IDK" | x0fld st)" = 0:1 ] || fail "X0: the reference after the forged HELLO"
 ok x0_hello_with_another_pid_refused
 # both directions busy at once: no stall (each side keeps reading)
-B5="$(x0 "$SP" ping n=60 size=60000 nowait | fld batch)"
-B6="$(x0 "$S0" ping n=60 size=60000 nowait peer="$SESS" | fld batch)"
+B5="$(x0 "$SP" ping n=60 size=60000 nowait | x0fld batch)"
+B6="$(x0 "$S0" ping n=60 size=60000 nowait peer="$SESS" | x0fld batch)"
 x0batch "$SP" "$B5" 60 && x0batch "$S0" "$B6" 60 || fail "X0: a stall with both directions busy: $(x0 "$SP" batch "$B5") / $(x0 "$S0" batch "$B6")"
-[ "$(x0 "$SP" batch "$B5" | fld ok)" = 60 ] && [ "$(x0 "$S0" batch "$B6" | fld ok)" = 60 ] ||
+[ "$(x0 "$SP" batch "$B5" | x0fld ok)" = 60 ] && [ "$(x0 "$S0" batch "$B6" | x0fld ok)" = 60 ] ||
     fail "X0: both directions: $(x0 "$SP" batch "$B5") / $(x0 "$S0" batch "$B6")"
 ok x0_both_directions_saturated_without_a_stall
 # A relink after the owner dropped the peer (its bound for a lost link ran out while the epoch lived): the owner's
@@ -5241,16 +5252,16 @@ ok x0_both_directions_saturated_without_a_stall
 # with them, and its pending calls fail cleanly (the reviewer's 1b). The bound is shortened for the test.
 x0 "$S0" lostbound 3 >/dev/null
 x0 "$S0" set fr 1 >/dev/null
-IDF="$(x0 "$SP" open fr | fld id)"
+IDF="$(x0 "$SP" open fr | x0fld id)"
 x0 "$SP" sub "$IDF" >/dev/null
 x0 "$SP" pause >/dev/null
-BF="$(x0 "$SP" try "$IDF" nowait | fld batch)"
-for i in $(seq 1 30); do [ "$(x0 "$S0" get fr | fld count)" = 0 ] && break; sleep 0.1; done
+BF="$(x0 "$SP" try "$IDF" nowait | x0fld batch)"
+for i in $(seq 1 30); do [ "$(x0 "$S0" get fr | x0fld count)" = 0 ] && break; sleep 0.1; done
 x0 "$SP" droplink hold >/dev/null
 for i in $(seq 1 150); do grep -aq "x0: peer pid $SP (uid $STD_UID, session $SESS) ended (its link did not come back)" "$ROOT/session0.log" && break; sleep 0.1; done
 grep -aq "x0: peer pid $SP (uid $STD_UID, session $SESS) ended (its link did not come back)" "$ROOT/session0.log" ||
     { x0 "$SP" relink; x0 "$S0" lostbound 120; fail "X0: session 0 did not drop the peer after its bound"; }
-[ "$(x0 "$S0" get fr | fld count)" = 1 ] || fail "X0: the unacknowledged try was not given back when the peer was dropped"
+[ "$(x0 "$S0" get fr | x0fld count)" = 1 ] || fail "X0: the unacknowledged try was not given back when the peer was dropped"
 # event log L1, N1: while this server has no session link, the bridge refuses the event log's pipe (link_bound_token
 # would have no session to bind) instead of describing the caller
 [ -f "$ROOT/probes/evp64.exe" ] || x86_64-w64-mingw32-gcc -O2 -Wall -idirafter "$SRC/wine/include" \
@@ -5264,24 +5275,24 @@ ok ev_bridge_refuses_the_event_log_without_a_session_link
 x0 "$SP" relink >/dev/null
 x0 "$S0" lostbound 120 >/dev/null
 x0batch "$SP" "$BF" 1 || fail "X0: the pending try hangs after a fresh relink"
-[ "$(x0 "$SP" batch "$BF" | fld st)" = c000020c:1 ] || fail "X0: the pending try after a fresh relink: $(x0 "$SP" batch "$BF")"
-[ "$(x0 "$SP" query "$IDF" | fld st)" = c000020c:1 ] && [ "$(x0 "$SP" notices "$IDF" | fld live)" = 0 ] ||
+[ "$(x0 "$SP" batch "$BF" | x0fld st)" = c000020c:1 ] || fail "X0: the pending try after a fresh relink: $(x0 "$SP" batch "$BF")"
+[ "$(x0 "$SP" query "$IDF" | x0fld st)" = c000020c:1 ] && [ "$(x0 "$SP" notices "$IDF" | x0fld live)" = 0 ] ||
     fail "X0: a reference into the dropped peer still looks alive"
 x0sess "$STD" "$SP" >/dev/null || fail "X0: no fresh peer after the relink"
-[ "$(x0 "$SP" open fr2 | fld st)" = 0:1 ] || fail "X0: the fresh peer does not serve"
+[ "$(x0 "$SP" open fr2 | x0fld st)" = 0:1 ] || fail "X0: the fresh peer does not serve"
 ok x0_relink_after_the_owner_dropped_the_peer_starts_fresh
 # session 0 restarts: what the user's server held into it is dead (and the old id unknown to the new session 0); what
 # session 0 held into the user's server is dropped there
-IDR="$(x0 "$S0" open r0 peer="$SESS" | fld id)"
-[ -n "$IDR" ] && [ "$(x0 "$SP" peers | grep '^peer ' | fld refs)" = 1 ] || fail "X0: session 0's reference before the restart"
+IDR="$(x0 "$S0" open r0 peer="$SESS" | x0fld id)"
+[ -n "$IDR" ] && [ "$(x0 "$SP" peers | grep '^peer ' | x0fld refs)" = 1 ] || fail "X0: session 0's reference before the restart"
 s0_stop; s0_start
 S0="$(s0pid)"
 for i in $(seq 1 300); do x0 "$SP" peers | grep "^peer pid=$S0 " | grep -q 'link=up' && break; sleep 0.1; done
 x0 "$SP" peers | grep "^peer pid=$S0 " | grep -q 'link=up' || { x0 "$SP" peers >&2; fail "X0: no relink to the new session 0"; }
-[ "$(x0 "$SP" peers | grep -c '^peer ')" = 1 ] && [ "$(x0 "$SP" peers | grep '^peer ' | fld refs)" = 0 ] ||
+[ "$(x0 "$SP" peers | grep -c '^peer ')" = 1 ] && [ "$(x0 "$SP" peers | grep '^peer ' | x0fld refs)" = 0 ] ||
     fail "X0: the user's server kept the old session 0's references: $(x0 "$SP" peers)"
-[ "$(x0 "$SP" query "$IDK" | fld st)" = c000020c:1 ] || fail "X0: a reference into the old session 0 still answers"
-[ "$(x0 "$SP" query "$IDK" raw | fld st)" = c0000008:1 ] || fail "X0: the new session 0 knows a stale reference"
+[ "$(x0 "$SP" query "$IDK" | x0fld st)" = c000020c:1 ] || fail "X0: a reference into the old session 0 still answers"
+[ "$(x0 "$SP" query "$IDK" raw | x0fld st)" = c0000008:1 ] || fail "X0: the new session 0 knows a stale reference"
 ok x0_session0_restart_ends_references_both_ways
 x0stop
 el_down "$STD"; el_down "$ADM"
@@ -6622,30 +6633,30 @@ if section gp_netaccounts; then set +e; ( section_enter
 # out of range are refused
 E='HKLM\Software\WineExplorer\Elevation'
 for v in MinPasswordLength MaxPasswordAge MinPasswordAge ForceLogoff PasswordHistoryLength; do s0_wine reg delete "$E" /v $v /f >/dev/null 2>&1 || true; done
-acc() { as_wine "$STD" net accounts | tr -d '\r'; }
+netacc() { as_wine "$STD" net accounts | tr -d '\r'; }
 line() { sed -n "s/^$1: *//p" <<<"$OUT"; }
-OUT="$(acc)"
+OUT="$(netacc)"
 [ "$(line 'Force user logoff how long after time expires?')" = Never ] && [ "$(line 'Minimum password age (days)')" = 0 ] &&
     [ "$(line 'Maximum password age (days)')" = 42 ] && [ "$(line 'Minimum password length')" = 0 ] &&
     [ "$(line 'Length of password history maintained')" = None ] && [ "$(line 'Computer role')" = WORKSTATION ] ||
     { echo "$OUT" >&2; fail "net accounts: the defaults"; }
 s0_wine net accounts /minpwlen:8 /maxpwage:30 /minpwage:2 /uniquepw:5 /forcelogoff:15 >/dev/null || fail "net accounts: the system sets the password policy"
-OUT="$(acc)"
+OUT="$(netacc)"
 [ "$(line 'Force user logoff how long after time expires?')" = 15 ] && [ "$(line 'Minimum password age (days)')" = 2 ] &&
     [ "$(line 'Maximum password age (days)')" = 30 ] && [ "$(line 'Minimum password length')" = 8 ] &&
     [ "$(line 'Length of password history maintained')" = 5 ] ||
     { echo "$OUT" >&2; fail "net accounts: the values that were set"; }
 s0_wine net accounts /maxpwage:unlimited /forcelogoff:no >/dev/null || fail "net accounts: unlimited and no forced logoff"
-OUT="$(acc)"
+OUT="$(netacc)"
 [ "$(line 'Maximum password age (days)')" = Unlimited ] && [ "$(line 'Force user logoff how long after time expires?')" = Never ] ||
     { echo "$OUT" >&2; fail "net accounts: unlimited and never"; }
 OUT="$(as_wine "$STD" net accounts /minpwlen:9 || true)"
-[ "$(acc | sed -n 's/^Minimum password length: *//p')" = 8 ] || fail "net accounts: a standard user changed the password policy"
+[ "$(netacc | sed -n 's/^Minimum password length: *//p')" = 8 ] || fail "net accounts: a standard user changed the password policy"
 for bad in /minpwlen:15 /maxpwage:0 /minpwage:999 /uniquepw:25 /forcelogoff:0 /domain /sync; do
     if s0_wine net accounts "$bad" >/dev/null 2>&1; then fail "net accounts: $bad was taken"; fi
 done
 if s0_wine net accounts /minpwage:40 /maxpwage:30 >/dev/null 2>&1; then fail "net accounts: a minimum age above the maximum was taken"; fi
-[ "$(acc | sed -n 's/^Minimum password age (days): *//p')" = 2 ] || fail "net accounts: a refused change was kept"
+[ "$(netacc | sed -n 's/^Minimum password age (days): *//p')" = 2 ] || fail "net accounts: a refused change was kept"
 for v in MinPasswordLength MaxPasswordAge MinPasswordAge ForceLogoff PasswordHistoryLength; do s0_wine reg delete "$E" /v $v /f >/dev/null 2>&1 || true; done
 kill_servers
 ok st_net_accounts_password_policy_is_kept_and_shown
