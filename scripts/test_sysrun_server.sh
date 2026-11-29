@@ -6006,7 +6006,8 @@ x5_s0_hold reserve WexX5V 65536 60
 x5_std x5_user_writes_an_uncommitted_page open WexX5V write - +page1
 x5_s0 x5_session0_reads_that_page open WexX5V read +page1
 # the backing a holder maps: session 0's memfd, 0600, owned by session 0's account, the section's size, sealed
-as_wine "$STD" "$ROOT/probes/x5probe64.exe" hold-open WexX5A 45 >/dev/null 2>&1 &
+x5_s0_hold create WexX5B 65536 'D:(A;;GA;;;SY)(A;;GR;;;AU)' bpattern 90   # its own: earlier holders have ended
+as_wine "$STD" "$ROOT/probes/x5probe64.exe" hold-open WexX5B 45 >/dev/null 2>&1 &
 X5OK= X5F=
 for i in $(seq 1 30); do   # a user's program takes several seconds to start here
     for P in $(pgrep -u "$STD" -f x5probe64.exe); do
