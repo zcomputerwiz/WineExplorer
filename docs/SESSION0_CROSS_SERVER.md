@@ -356,9 +356,11 @@ Status (2026-11-29): X0 shipped (batch 11.34), X3 and X4 shipped (batch 1157). *
 next and builds M1's namespace routing for sections only (the orchestrator's decision (a), below); X1 later adds
 events to that routing, X2 mutexes and semaphores.
 
-## X5 design: M4 sections (draft 1, 2026-11-29, for sign-off; no code before it)
+## X5 design: M4 sections (draft 2, 2026-11-29, for sign-off; no code before it)
 
-Written by X0's session after X3 and X4 shipped (batch 1157) and before any X5 code. Names follow
+Written by X0's session after X3 and X4 shipped (batch 1157) and before any X5 code. Draft 1 got the reviewer's design
+GO with option (a) under five conditions (C1-C5) and the orchestrator's answers; draft 2 folds them in, with the
+Windows measurements ("Measured on Windows" below). Names follow
 `include/wine/wex_session0.h`, `server/session0_x.c`, `server/session0_xproc.c` and `server/mapping.c` on development
 (Wine 1df75250).
 
@@ -380,7 +382,14 @@ must go to session 0. Two ways, for the reviewer and the orchestrator to choose:
   results passed through faithfully, `SeCreateGlobalPrivilege` for creations from a session other than 0) is built as
   M1 describes it, with kind `WEX_X_KIND_GLOBAL` (1, already reserved for X1) and an object type in its `OPEN` body.
   X5 enables one type, the section; every other type keeps resolving locally, as today (M1's rule, with its FIXME).
-  X1 later adds the event type to the same routing instead of building it. Wine's own names were already moved out
+  X1 later adds the event type to the same routing instead of building it.
+  **Generic from the first line (C1):** the routing (name resolution and alias rebinding under `\BaseNamedObjects`,
+  the `SeCreateGlobalPrivilege` check, results and statuses passed through, the pending call) knows no type. Each type
+  is one entry of a table: `WEX_X_TYPE_SECTION` with its create and open body, its reply decoder and its holder
+  constructor. X1 adds events as one more entry. The result request is one type-keyed request for M1's types,
+  `x_object_result`, which sections use now and events later (X3's `x_process_result` stays as it is).
+  **Transitional deviation until X1:** with only sections routed, a session can hold a local event `Global\Foo` while
+  session 0 holds a section `Global\Foo`: one name, two objects. Wine's own names were already moved out
   of `\BaseNamedObjects` (batch 1151, the audit M1 asked for); there are no Wine sections there.
 - (b) X1 first, as the order of work says, then X5 on it. Costs X1's whole M2 (waits, hints, the coordinator) before
   any section works.
@@ -399,7 +408,9 @@ Session 0 makes every anonymous section created in its `\BaseNamedObjects` (by i
 with a backing of its own, not `create_temp_file`'s (`memfd_create(..., MFD_EXEC)`, mode 0777, unsealed):
 
 - `memfd_create("wine-global-section", MFD_CLOEXEC | MFD_ALLOW_SEALING | MFD_NOEXEC_SEAL)` (Linux 6.3; Debian 13's
-  6.12 has it; without it, `MFD_ALLOW_SEALING` and the mode below);
+  6.12 has it; without it, `MFD_ALLOW_SEALING` and the mode below). `MFD_NOEXEC_SEAL` only stops `execve` of the file
+  and `chmod +x`; it does not stop an `mmap(PROT_EXEC)` of the descriptor (C5, see "Execute" below for the guarantee
+  that holds);
 - `ftruncate` to the section's size rounded to the page (as `mapping_init` rounds an anonymous one), then
   `fchmod(0600)` (session 0's account only, so another account cannot reopen it through `/proc/<pid>/fd`);
 - `F_ADD_SEALS` `F_SEAL_GROW | F_SEAL_SHRINK | F_SEAL_SEAL` (writes stay possible for writers; nothing can resize it
@@ -420,9 +431,12 @@ directories keep `create_temp_file`.
   `SCM_RIGHTS`: the memfd, or for a caller granted `SECTION_MAP_READ` without `SECTION_MAP_WRITE` a read-only one
   session 0 opened from it (`/proc/self/fd/N`, `O_RDONLY`; session 0 owns the inode, so it may).
 - **The one place that refuses descriptors** (`x_conn_frame`'s `bad`, `session0.c`'s receive) is relaxed in exactly
-  one case: a user's server receiving, on its session link, the reply to a section `OPEN` it has pending, with exactly
-  one descriptor. Everything else with a descriptor (any frame to session 0, any other type, a second descriptor, a
-  reply to a call that is not a section open) closes every received descriptor and is malformed, as today.
+  one case (C4): a user's server receiving, on its session link, a reply whose call number matches a section `OPEN`
+  that this server has pending, with exactly one `SCM_RIGHTS` descriptor. Everything else with a descriptor (any frame
+  to session 0, any other type, a second descriptor, a reply to a call that is not a pending section open) closes
+  every received descriptor and is malformed, as today. The existing receive (`session0.c`'s, with
+  `MSG_CMSG_CLOEXEC`, `MSG_TRUNC` and `MSG_CTRUNC` treated as malformed) is the only receive path; X5 adds no second
+  one, only hands the one matched descriptor on.
 - The holder checks what it got before using it, although session 0 is trusted (cheap, and it catches our own bugs):
   a regular file, size equal to the reply's, the seals present (`F_GET_SEALS`), the access mode matching the granted
   rights (`O_RDONLY` without `SECTION_MAP_WRITE`). A mismatch closes it and fails the open (`STATUS_INVALID_PARAMETER`,
@@ -439,7 +453,10 @@ the fd through `get_handle_fd`, `map_view`), `NtQuerySection`'s basic informatio
 `NtAreMappedFilesTheSame` need no change: the views are the holder server's own, recorded where every view is. The
 handle gets exactly the granted rights, with the object's descriptor allowing only those (X3's rule): a
 `DuplicateHandle` asking for more is `STATUS_ACCESS_DENIED`. Named, in the session, it is not: the name lives at
-session 0 only, and a second open goes to session 0 again (a new reference, the same memory).
+session 0 only, and a second open goes to session 0 again (a new reference, the same memory). The holder object keeps
+the full name (`\BaseNamedObjects\Name`) for queries only, so `NtQueryObject(ObjectNameInformation)` answers it as
+Windows does (measured: a section handle's name is its full path). Two holder references of one section are two fd
+objects on one inode: `NtAreMappedFilesTheSame` compares the inode, so it says "the same" (tested).
 
 Rights become Unix limits where they can: a read-only descriptor cannot be mapped writable (`MAP_SHARED` with
 `PROT_WRITE` on an `O_RDONLY` file fails), cannot be reopened writable (mode 0600, another account), cannot be grown
@@ -449,25 +466,39 @@ or shrunk (seals). The holder server enforces the rest as it does for any handle
 
 - An open: the section's descriptor against the caller's token from `link_bound_token()` (so a session's system role
   is its account, B132), for the rights asked; the reply grants what the descriptor allows of them.
-- A creation from a session: the directory's descriptor and **`SeCreateGlobalPrivilege`** in the caller's token
-  (Windows' rule for sections; standard users lack it, administrators and service accounts have it). An existing name
-  is opened instead (create-or-open), as Windows does.
-- **Execute:** `SECTION_MAP_EXECUTE` is never granted to a holder, and a creation from a session with a
-  `PAGE_EXECUTE*` protection is refused (`STATUS_ACCESS_DENIED`), so no session maps global memory executable (M4).
+- A creation from a session: the directory's descriptor and **`SeCreateGlobalPrivilege`**, held and enabled, in the
+  caller's token (Windows' rule; measured: an unelevated administrator's filtered token does not hold it, at Medium or
+  Low, and its `Global\` creations are refused with 5, anonymous and file-backed alike; it is enabled by default where
+  it is held). An existing name is opened instead (create-or-open), as Windows does.
+- **The creator's descriptor (C3)** goes through the server's existing descriptor validation for a new object, with
+  the token from `link_bound_token()`, not a new check: the owner must be the caller or a group it may own by, and a
+  label above the caller's integrity is refused unless the token may relabel. So a session cannot create a section
+  owned by SYSTEM or labelled System.
+- **Execute (C5):** `SECTION_MAP_EXECUTE` is never granted to a holder, and a creation from a session with a
+  `PAGE_EXECUTE*` protection is refused (`STATUS_ACCESS_DENIED`). The guarantee is at the Windows level: session 0's
+  processes never map memory created from a session as executable, and no holder gets an executable mapping right.
+  It is not a Unix-level no-exec: a holder's own process could `mmap(PROT_EXEC)` its own descriptor, which gains it
+  nothing it could not already do with its own memory.
 - Types and kinds that are not served cross-server:
-  - a **file-backed** section created in a session with a `Global\` name stays local to that session's server, as
-    today, with a FIXME once per name (its descriptor would expose the whole file, M4; the file handle is the
-    session's anyway);
+  - a **file-backed** section created in a session with a `Global\` name (C2): without `SeCreateGlobalPrivilege` in
+    the caller's token, `STATUS_ACCESS_DENIED`, checked by the session's own server (local knowledge), as Windows
+    refuses any global creation without it. With it: local to that session's server, as today, with a FIXME once per
+    name (its descriptor would expose the whole file, M4; the file handle is the session's anyway). So no process
+    without the privilege can squat a `Global\` name locally that a service, or an elevated program of the same
+    session, would later trust;
   - opening, from a session, a file-backed or image section that session 0 holds in `\BaseNamedObjects`:
     `STATUS_NOT_SUPPORTED` with a FIXME at session 0;
-  - an open from a session that session 0 answers with `STATUS_OBJECT_NAME_NOT_FOUND` then looks in the session's own
-    directory too, so a local fallback object of the line above is still found within its session.
-- **`SEC_RESERVE`** (reserve now, commit later per view): the committed ranges are the owner's state today
+  - an open **of a section** from a session that session 0 answers with `STATUS_OBJECT_NAME_NOT_FOUND` then looks in
+    the session's own directory too, with the type check kept, so a local file-backed section of the line above
+    (made by a holder of the privilege) is still found within its session. Other types do not fall back.
+- **`SEC_RESERVE`** (reserve now, commit later): the committed ranges are the owner's state today
   (`mapping->committed`, `add_mapping_committed_range`), and splitting them across servers is not worth it. A
   cross-server `SEC_RESERVE` section is backed and treated as committed whole (a holder's view sees it committed; a
   `VirtualAlloc(MEM_COMMIT)` on it succeeds), and the creation cap counts its full size, so a reservation cannot
-  evade it. **Deviation** (recorded in `STOCK_CHANGES.md` with X5): on Windows the pages are committed per view.
-  Agreed by the orchestrator; the reviewer signs.
+  evade it. A memfd is sparse, so "committed" costs nothing until a page is touched. **Deviation** (a KNOWN_BUGS row
+  and `STOCK_CHANGES.md` with X5): on Windows commit state belongs to the section (measured: a page committed in one
+  process is committed, with its data, in another; an uncommitted page stays reserved there), so an uncommitted page
+  faults on Windows and reads zeros here. Agreed by the orchestrator and the reviewer.
 - `NtExtendSection`: refused (`STATUS_SECTION_NOT_EXTENDED`); the backing is sealed against growing, and Windows
   extends only file-backed sections.
 
@@ -477,13 +508,16 @@ Memory of a global section is charged to session 0's account, whoever created it
 cap of their own beside M0's: per account of the creator, at most **1 GiB** of live global sections created from its
 sessions (each counted at its full size, `SEC_RESERVE` included), and **256** of them. Over it:
 `STATUS_INSUFFICIENT_RESOURCES`. Logged at half, as M0's caps. Sections created by session 0's own processes are not
-counted (they are the machine's). Starting values agreed by the orchestrator.
+counted (they are the machine's). The size is checked against the cap before the backing is made (before
+`ftruncate`), and the charge is released when session 0 destroys the object, not when the creator's session ends.
+Starting values agreed by the orchestrator and the reviewer; only creators holding `SeCreateGlobalPrivilege` can reach
+the cap at all.
 
 ### ntdll and the server protocol
 
 As X3's `OpenProcess`: `create_mapping` and `open_mapping` in a session's server, for a name in the remote directory,
 answer `STATUS_PENDING` with a call object; `NtCreateSection` and `NtOpenSection` wait on it and take the handle with
-`x_process_result`'s twin for sections (one new request; a server protocol bump, 1004 unless something else lands
+the type-keyed `x_object_result` (C1; one new request; a server protocol bump, 1004 unless something else lands
 first: the orchestrator assigns it at batch time). A 5 s deadline as X3's open
 (`STATUS_IO_TIMEOUT`), the late answer released.
 
@@ -507,7 +541,13 @@ first: the orchestrator assigns it at batch time). A 5 s deadline as X3's open
   `VirtualProtect` to write and `DuplicateHandle` for `SECTION_MAP_WRITE` are refused (5).
 - A denied descriptor: the open is refused (5).
 - Creation from a session: the standard user's `CreateFileMapping(Global\...)` is refused (5, no
-  `SeCreateGlobalPrivilege`); the elevated administrator's creates one that a program in session 0 opens.
+  `SeCreateGlobalPrivilege`), anonymous and file-backed alike (C2: no local squatter); the elevated administrator's
+  creates one that a program in session 0 opens; the elevated administrator's file-backed one stays local and is
+  found by a second process of that session only.
+- The creator's descriptor (C3): a session's creation naming SYSTEM as owner, or with a System integrity label, is
+  refused.
+- Holder queries: `NtQueryObject(ObjectNameInformation)` gives `\BaseNamedObjects\WexX5A`; two opens of one section
+  in one process give views for which `NtAreMappedFilesTheSame` says the same.
 - `Local\WexX5B` stays per session (two sessions, two sections).
 - Create-or-open of an existing name gives `ERROR_ALREADY_EXISTS` and the same memory; a type mismatch (an event's
   name, made in session 0) gives `ERROR_INVALID_HANDLE` as on Windows.
@@ -525,16 +565,29 @@ first: the orchestrator assigns it at batch time). A 5 s deadline as X3's open
 - The cap: creations past 256 or 1 GiB give `STATUS_INSUFFICIENT_RESOURCES`.
 - A session 0 restart: the user's mapped view still reads, a new `OpenFileMapping` of the name fails until session 0
   creates it again.
-- Before the code: a black-box measurement on the Windows host or the lab VM of what this note asserts from
-  documentation (a standard user's `Global\` section creation; the type-mismatch status; `SEC_RESERVE` commit
-  semantics across processes), folded in before X5's code.
+
+### Measured on Windows (2026-11-29, Windows 11 host, unelevated administrator; probe `x5probe`)
+
+| Case | Result |
+|---|---|
+| `SeCreateGlobalPrivilege` in the filtered (unelevated) token, Medium and Low | absent |
+| `CreateFileMapping(Global\...)`, anonymous, Medium and Low | refused, 5 |
+| `CreateFileMapping(Global\...)` over a file, Medium | refused, 5 |
+| `CreateFileMapping(Local\...)`, Medium and Low | created |
+| `OpenFileMapping` and `CreateFileMapping` of an event's name | refused, 6 (`ERROR_INVALID_HANDLE`) |
+| `SEC_RESERVE`: page 0 committed and written in process A, process B maps the section | page 0 committed in B with A's data; page 1 reserved |
+| `NtQueryObject(ObjectNameInformation)` of a section handle | its full path (`\Sessions\1\BaseNamedObjects\Name` for `Local\`) |
+
+Not measurable unelevated: whether the privilege held but disabled suffices (the elevated token holds it enabled by
+default). X5 requires it enabled, as `SeSinglePrivilegeCheck` does; a lab-VM measurement can confirm it later.
 
 ### Open questions for the review
 
 1. (a) or (b) above: **(a), decided by the orchestrator.**
 2. `SEC_RESERVE` across servers: committed whole, counted at full size (agreed by the orchestrator).
 3. The creation cap: 1 GiB and 256 sections per account of the creator (agreed by the orchestrator).
-4. A file-backed `Global\` section created in a session stays local with a FIXME (proposed), or is refused.
+4. A file-backed `Global\` section created in a session: refused without `SeCreateGlobalPrivilege`, local with a
+   FIXME with it (the reviewer's C2).
 
 ## Deferred, with the reason
 
