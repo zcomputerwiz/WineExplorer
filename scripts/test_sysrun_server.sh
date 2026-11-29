@@ -6017,7 +6017,13 @@ for i in $(seq 1 30); do   # a user's program takes several seconds to start her
     [ -n "$X5F" ] && break
     sleep 1
 done
-[ -n "$X5F" ] || echo "x5: no wine-global-section mapping in $STD's probe" >&2
+if [ -z "$X5F" ]; then
+    echo "x5: no wine-global-section mapping in $STD's probe; its processes and memfd maps:" >&2
+    for P in $(pgrep -u "$STD" -f x5probe64.exe); do
+        echo "  pid $P: $(tr '\0' ' ' < /proc/$P/cmdline 2>/dev/null | cut -c1-120)" >&2
+        grep -a 'memfd\|wine-global' "/proc/$P/maps" 2>/dev/null | head -5 >&2
+    done
+fi
 for F in $X5F; do
         python3 - "$F" "$S0U" <<'PYEOF' && X5OK=1
 import fcntl, os, pwd, stat, sys
