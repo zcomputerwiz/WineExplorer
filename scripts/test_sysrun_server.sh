@@ -199,6 +199,7 @@ s0_link          s0_base            n   s0
 s0_link2         s0_base            n   s0
 s0_programs      s0_base            n   s0
 s0_service       s0_base            n   s0
+s0_xproc         s0_base            n   s0
 s0_scmloop       s0_base            n   s0
 s0_eventlog      s0_base,c5_build   n   s0
 s0_hardening     s0_base,c5_build   n   s0
@@ -1138,24 +1139,26 @@ expect_rpass()   # name user arch mode args...
     ok "$name"
 }
 # a stand-in for a system role program: the probe in place of the machine root's winedevice.exe, started with the
-# system group (that is what the launcher does for the fixed programs); the image is what the server checks
-STANDIN_ON=0
+# system group (that is what the launcher does for the fixed programs); the image is what the server checks.
+# standin_on [PROBE] takes $ROOT/probes/PROBE64.exe and PROBE32.exe (default rolesprobe). standin_off goes by the saved
+# originals on disk, not a variable, so the suite's cleanup restores them after a section (a subshell) that ended early.
 standin_on()
 {
-    local d arch
+    local d arch probe="${1:-rolesprobe}"
     for d in system32 syswow64; do
         [ "$d" = system32 ] && arch=64 || arch=32
-        mv "$M/drive_c/windows/$d/winedevice.exe" "$M/drive_c/windows/$d/winedevice.exe.c3orig"
-        install -m 775 -o root -g "$GRP" "$ROOT/probes/rolesprobe$arch.exe" "$M/drive_c/windows/$d/winedevice.exe"
+        [ -e "$M/drive_c/windows/$d/winedevice.exe.c3orig" ] ||
+            mv "$M/drive_c/windows/$d/winedevice.exe" "$M/drive_c/windows/$d/winedevice.exe.c3orig"
+        install -m 775 -o root -g "$GRP" "$ROOT/probes/$probe$arch.exe" "$M/drive_c/windows/$d/winedevice.exe"
     done
-    STANDIN_ON=1
 }
 standin_off()
 {
     local d
-    [ "$STANDIN_ON" = 1 ] || return 0
-    for d in system32 syswow64; do mv -f "$M/drive_c/windows/$d/winedevice.exe.c3orig" "$M/drive_c/windows/$d/winedevice.exe"; done
-    STANDIN_ON=0
+    for d in system32 syswow64; do
+        [ ! -e "$M/drive_c/windows/$d/winedevice.exe.c3orig" ] ||
+            mv -f "$M/drive_c/windows/$d/winedevice.exe.c3orig" "$M/drive_c/windows/$d/winedevice.exe"
+    done
 }
 sys_probe()   # user arch mode args...: the probe as a system role program
 {
@@ -5901,6 +5904,147 @@ pgrep -u "$S0U" -f wuauserv >/dev/null || fail "T5.4: a standard user stopped se
 s0_wine sc stop wuauserv >/dev/null || true
 kill_servers
 ok st_services_run_once_in_session0_and_users_cannot_stop_them
+true; ); section_leave $?; fi
+if section s0_xproc; then set +e; ( section_enter
+# X3 (docs/SESSION0_CROSS_SERVER.md, M3): a program in session 0 opens a process of a user's session (its id is in a
+# block the session's server leased) over the X0 link. The session's server checks the rights and answers from its
+# own data; session 0 waits on the process and reads its exit code; other operations on it are not served, and a
+# handle to it cannot be widened. When the session's server ends, the wait ends too (M6). Callers in a session still
+# cannot open session 0's processes. 64-bit and 32-bit openers.
+for b in 64 32; do
+    if [ $b = 64 ]; then CC=x86_64-w64-mingw32-gcc; else CC=i686-w64-mingw32-gcc; fi
+    $CC -O2 -Wall -municode -o "$ROOT/probes/x3probe$b.exe" "$SRC/scripts/x3-process-probe.c" -lntdll -ladvapi32 ||
+        fail "s0_xproc: cannot build the probe ($b)"
+done
+X3D="$ROOT/x3"; rm -rf "$X3D"; install -d -m 1777 "$X3D"
+x3_sleeper()   # tag seconds code [32]: a program of $STD's session in the background; prints its process id
+{
+    rm -f "$X3D/$1.pid"
+    wine_as "$STD" "$ROOT/probes/x3probe${4:-64}.exe" sleeper "$(winpath "$X3D/$1.pid")" "$2" "$3" >/dev/null 2>&1 &
+    for i in $(seq 1 60); do [ "$(wc -l < "$X3D/$1.pid" 2>/dev/null)" = 2 ] && break; sleep 0.5; done
+    x3_pid "$1"
+}
+x3_pid()  { head -1 "$X3D/$1.pid" 2>/dev/null | tr -d '\r\n' || true; }    # tag: the sleeper's process id
+x3_addr() { sed -n 2p "$X3D/$1.pid" 2>/dev/null | tr -d '\r\n' || true; }   # tag: the sleeper's marked buffer (X4)
+xval() { sed -n "s/^$1=//p" <<<"$2"; }
+for b in 64 32; do
+    TP="$(x3_sleeper s$b 6 7)"
+    [ -n "$TP" ] || fail "s0_xproc: $STD's sleeper did not start ($b)"
+    # PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE | PROCESS_TERMINATE
+    OUT="$(s0_wine "$ROOT/probes/x3probe$b.exe" open "$TP" 101001 30000 | tr -d '\r')"
+    echo "s0_xproc $b-bit:"; sed 's/^/  /' <<<"$OUT"
+    [ "$(xval open "$OUT")" = ok ] || { echo "$OUT" >&2; fail "X3: session 0 cannot open $STD's process ($b)"; }
+    [ "$(xval basic "$OUT" | cut -d' ' -f1)" = "$TP" ] && [ "$(xval basic "$OUT" | cut -d' ' -f3)" = 103 ] ||
+        { echo "$OUT" >&2; fail "X3: the basic information is not the owner's ($b)"; }
+    grep -qi '^image=.*x3probe64\.exe$' <<<"$OUT" && grep -qi '^image32=.*x3probe64\.exe$' <<<"$OUT" ||
+        { echo "$OUT" >&2; fail "X3: the image name is not the owner's ($b)"; }
+    S="$(xval session "$OUT")"; [ -n "$S" ] && [ "$S" != 0 ] && [ "${S#error}" = "$S" ] ||
+        { echo "$OUT" >&2; fail "X3: the session is not the user's ($b)"; }
+    [ "$(xval times "$OUT")" = "set 0" ] && [ "$(xval wow64 "$OUT")" = 0 ] && [ "$(xval priority "$OUT")" = 20 ] ||
+        { echo "$OUT" >&2; fail "X3: times, wow64 or priority class not answered ($b)"; }
+    [ "$(xval cmdline "$OUT")" = c00000bb ] && [ "$(xval terminate "$OUT")" = "error 50" ] ||
+        { echo "$OUT" >&2; fail "X3: an operation outside M3 is not refused as not supported ($b)"; }
+    [ "$(xval dupwide "$OUT")" = "error 5" ] || { echo "$OUT" >&2; fail "X3: a handle was widened beyond the grant ($b)"; }
+    [ "$(xval wait "$OUT")" = 0 ] && [ "$(xval exit "$OUT")" = 7 ] && [ "$(xval timesafter "$OUT")" = "set set" ] ||
+        { echo "$OUT" >&2; fail "X3: the wait or the exit code is not the process's ($b)"; }
+    wait
+done
+ok st_session0_waits_on_and_queries_a_sessions_process
+# a wait-only open (SYNCHRONIZE) needs no query right and still ends with the process
+TP="$(x3_sleeper w 3 0)"
+OUT="$(s0_wine "$ROOT/probes/x3probe64.exe" open "$TP" 100000 30000 | tr -d '\r')"
+[ "$(xval open "$OUT")" = ok ] && [ "$(xval wait "$OUT")" = 0 ] && [ "$(xval basic "$OUT")" = "error c0000022" ] ||
+    { echo "$OUT" >&2; fail "X3: a wait-only open"; }
+wait
+ok st_session0_wait_only_open_of_a_sessions_process
+# M6: the session's server ends while session 0 waits: the wait ends, with the owner-gone status
+TP="$(x3_sleeper g 120 0)"
+s0_wine "$ROOT/probes/x3probe64.exe" open "$TP" 101000 60000 > "$X3D/gone.out" &
+G=$!
+sleep 4
+pkill -9 -u "$STD" -x wineserver 2>/dev/null || true
+wait "$G"
+OUT="$(tr -d '\r' < "$X3D/gone.out")"
+[ "$(xval wait "$OUT")" = 0 ] && [ "$(xval exit "$OUT")" = c000020c ] ||
+    { echo "$OUT" >&2; fail "X3: the wait did not end with the session's server"; }
+kill_servers
+ok st_session0_wait_ends_when_the_sessions_server_does
+# X4: session 0 reads a session's process's memory (200 KiB, so several pieces of at most 60 KiB) through its server,
+# is refused a read without PROCESS_VM_READ, gets an error for an unmapped address, and opens the process's token,
+# which is that user's (link_bound_token: the link's account and session). Each opener reads a sleeper of its own
+# width (the 32-bit one's buffer lies below 4 GiB, so the WoW64 read is tested too).
+STD_SID="$(as_wine "$STD" "$ROOT/probes/tierprobe64.exe" whoami | sed -n 's/^user=//p')"
+for b in 64 32; do
+    TP="$(x3_sleeper r$b 60 0 $b)"
+    TA="$(x3_addr r$b)"
+    [ -n "$TP" ] && [ -n "$TA" ] || fail "s0_xproc: the X4 $b-bit sleeper did not start"
+    OUT="$(s0_wine "$ROOT/probes/x3probe$b.exe" readtoken "$TP" "$TA" | tr -d '\r')"
+    echo "s0_xproc X4 $b-bit:"; sed 's/^/  /' <<<"$OUT"
+    [ "$(xval read "$OUT")" = "ok 204800" ] || { echo "$OUT" >&2; fail "X4: session 0 did not read the session's process's memory ($b)"; }
+    grep -q '^readbad=error ' <<<"$OUT" || { echo "$OUT" >&2; fail "X4: an unmapped address was read ($b)"; }
+    [ "$(xval readnoright "$OUT")" = "error 5" ] || { echo "$OUT" >&2; fail "X4: a read without PROCESS_VM_READ ($b)"; }
+    [ "$(xval token "$OUT")" = ok ] && [ -n "$STD_SID" ] && [ "$(xval sid "$OUT")" = "$STD_SID" ] &&
+        [ -n "$(xval tsession "$OUT")" ] && [ "$(xval tsession "$OUT")" != 0 ] && [ "$(xval sy "$OUT")" = absent ] ||
+        { echo "$OUT (the user: $STD_SID)" >&2; fail "X4: the token is not the session's user's ($b)"; }
+done
+kill_servers
+wait
+ok st_session0_reads_a_sessions_process_and_opens_its_token
+# X4 with B132: a process of the session's system role (SYSTEM in the user's own server, as s0_hardening runs it: a
+# known system program of the machine root, with the system group) is opened by session 0 like any other of the
+# session's processes, and its token comes over the link mapped: the user's account, SYSTEM deny-only, never
+# session 0's SYSTEM. Its memory is not read: the system role is not dumpable (c2_ptrace), so its owner, the user's
+# server, cannot read it for anyone (5), as for a local reader
+standin_on x3probe
+rm -f "$X3D/sys.pid"
+run_as "$STD" "$ROOT/bin/asgroup.sg" "$BUILD/wine" "$M/drive_c/windows/system32/winedevice.exe" sleeper \
+    "$(winpath "$X3D/sys.pid")" 60 0 >/dev/null 2>&1 &
+for i in $(seq 1 60); do [ "$(wc -l < "$X3D/sys.pid" 2>/dev/null)" = 2 ] && break; sleep 0.5; done
+TP="$(x3_pid sys)"; TA="$(x3_addr sys)"
+OUT=""
+[ -z "$TP" ] || [ -z "$TA" ] || OUT="$(s0_wine "$ROOT/probes/x3probe64.exe" readtoken "$TP" "$TA" | tr -d '\r' || true)"
+kill_servers
+wait
+standin_off
+echo "s0_xproc X4 system role:"; sed 's/^/  /' <<<"$OUT"
+[ -n "$TP" ] && [ -n "$TA" ] || fail "s0_xproc: the system role's sleeper did not start"
+[ "$(xval open "$OUT")" = ok ] || { echo "$OUT" >&2; fail "X4: session 0 cannot open the system role's process"; }
+[ "$(xval read "$OUT")" = "error 5 0" ] ||
+    { echo "$OUT" >&2; fail "X4: the system role's memory (not dumpable) was read, or failed otherwise"; }
+[ "$(xval token "$OUT")" = ok ] && [ "$(xval sid "$OUT")" = "$STD_SID" ] && [ "$(xval sy "$OUT")" = denyonly ] ||
+    { echo "$OUT (the user: $STD_SID)" >&2; fail "X4: the system role's token in session 0 is not the user's mapped token (B132)"; }
+ok st_session0_opens_a_system_roles_token_as_the_users_mapped_token
+# the review's deadline: a stopped user's server cannot hold session 0's opener; the open fails as an unknown id
+# (87) within the deadline (5 s), and the owner's late answer is released (session 0's log says so); afterwards an
+# open works again
+TP="$(x3_sleeper z 60 0)"
+pkill -STOP -u "$STD" -x wineserver
+T0=$(date +%s)
+OUT="$(s0_wine "$ROOT/probes/x3probe64.exe" open "$TP" 101000 0 | tr -d '\r')"
+T1=$(date +%s)
+pkill -CONT -u "$STD" -x wineserver
+[ "$(xval open "$OUT")" = "error 87" ] && [ $((T1 - T0)) -le 12 ] ||
+    { echo "$OUT ($((T1 - T0)) s)" >&2; fail "X3: the open of a stopped server's process did not end at its deadline"; }
+for i in $(seq 1 20); do grep -qi "x3: a late answer for process 0*$(printf '%x' "$TP"):" "$ROOT/session0.log" && break; sleep 0.5; done
+grep -qi "x3: a late answer for process 0*$(printf '%x' "$TP"):" "$ROOT/session0.log" ||
+    { grep 'x3:' "$ROOT/session0.log" | tail -5 >&2; fail "X3: the late answer's reference was not released"; }
+OUT="$(s0_wine "$ROOT/probes/x3probe64.exe" open "$TP" 101000 0 | tr -d '\r')"
+[ "$(xval open "$OUT")" = ok ] && [ "$(xval wait "$OUT")" = 258 ] ||
+    { echo "$OUT" >&2; fail "X3: an open after the server went on"; }
+kill_servers
+wait
+ok st_session0_open_of_a_stopped_servers_process_ends_at_its_deadline
+# a session still cannot open session 0's processes (M3: callers in session 0 only)
+rm -f "$X3D/s0.pid"
+s0_wine "$ROOT/probes/x3probe64.exe" sleeper "$(winpath "$X3D/s0.pid")" 15 0 >/dev/null &
+for i in $(seq 1 60); do [ "$(wc -l < "$X3D/s0.pid" 2>/dev/null)" = 2 ] && break; sleep 0.5; done
+SP="$(head -1 "$X3D/s0.pid" 2>/dev/null | tr -d '\r\n')"
+[ -n "$SP" ] || fail "s0_xproc: session 0's sleeper did not start"
+OUT="$(as_wine "$STD" "$ROOT/probes/x3probe64.exe" open "$SP" 101000 0)"
+grep -q '^open=error' <<<"$OUT" || { echo "$OUT" >&2; fail "X3: a session opened session 0's process $SP"; }
+wait
+kill_servers
+ok st_sessions_still_cannot_open_session0_processes
 true; ); section_leave $?; fi
 if section s0_scmloop; then set +e; ( section_enter
 # B109: the calls that a session forwards to session 0 (T5.4) failed with 1722 after hours of uptime with many elevated

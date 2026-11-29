@@ -5477,3 +5477,45 @@ white wall read 215 (and 225 before the material defaults), it now reads the wal
 blurred surfaces of the Wayland compositor are therefore up to 15 % lighter than before.
 Side effect of the material defaults (wexcomp 9fa2e486, not of the blend): no default tint for Blur, so a plain blur-behind
 window lost its 25 % white tint (225 over white before, measured on a GPU, `docs/MATERIAL_BLEND_PLAN.md`, "Glass").
+
+## X3: session 0 waits on and queries a session's processes (2026-11-27)
+
+Wine `claude/x3-process-waits` (on development), M3 of `docs/SESSION0_CROSS_SERVER.md` ("X3 as built"):
+
+- `server/session0_xproc.c` (new, LGPL): the process kind (`WEX_X_KIND_PROCESS`) a user's server serves to session 0
+  (open with `link_bound_token`'s token against the process's descriptor; `INFO` for the listed classes) and session
+  0's remote process object (its own "Process" type, a descriptor of exactly the granted rights, signaled at the
+  death notice or the owner's end), the asynchronous open and the request `x_process_result`.
+- `server/session0_x.c`, `session0_x.h`: `WEX_X_INFO` served through the kind's new `info` operation; a held
+  reference's `notify` callback (a `NOTICE`, and once when the owner's epoch ends); `x_peer_of_server`.
+- `server/session0.c`, `session0.h`: `session0_id_owner` (the live server whose id block holds an id);
+  `x_process_init` at start.
+- `include/wine/wex_session0.h`: `WEX_SESSION0_VERSION` 9, `WEX_X_INFO`, `WEX_X_KIND_PROCESS`, `struct
+  wex_x_info_req`, `struct wex_x_process_info`.
+- `server/protocol.def` (`x_process_result`; generated `server_protocol.h`, `request_handlers.h`, `request_trace.h`),
+  `server/Makefile.in`.
+- `server/process.c`: `open_process` starts the remote open in session 0 (`STATUS_PENDING`, the call in the handle);
+  `get_process_info` and `get_process_image_name` answer for a remote process; `get_process_from_handle` gives
+  `STATUS_NOT_SUPPORTED` for one; `process_killed` calls `x_process_ended` (the death notice).
+- `dlls/ntdll/unix/process.c` (`NtOpenProcess`): on `STATUS_PENDING`, waits on the call and takes the handle with
+  `x_process_result`.
+
+Test: suite section `s0_xproc` (`scripts/x3-process-probe.c`, 64-bit and 32-bit openers in session 0).
+
+## X4: session 0 reads a session's process's memory and opens its token (2026-11-27)
+
+Wine `claude/x4-process-read-token` (on `claude/x3-process-waits`), `docs/SESSION0_CROSS_SERVER.md` ("X4 as built"):
+
+- `server/session0_xproc.c`: the process kind's `read` (through `read_process_memory`, `PROCESS_VM_READ` in the
+  reference) and `token` (the token's descriptor checked for the caller's token, the description sent); session 0's
+  request `x_process_call` (a read or the token on a remote handle, with the open's deadline) and `x_process_result`
+  giving the bytes or the token handle (built with `link_bound_token`).
+- `server/session0_x.c`, `session0_x.h`: `WEX_X_READ` and `WEX_X_TOKEN` served through the kind's operations;
+  `x_peer_uid`.
+- `include/wine/wex_session0.h`: `WEX_X_READ`, `WEX_X_TOKEN`, `WEX_X_MAX_READ`, `WEX_PCALL_*`, the request and reply
+  structures.
+- `server/protocol.def` (`x_process_call`; `x_process_result`'s reply data; generated files).
+- `dlls/ntdll/unix/process.c` (`remote_process_read`, `remote_process_token`), `virtual.c` (`NtReadVirtualMemory`),
+  `security.c` (`NtOpenProcessTokenEx`), `unix_private.h`: on `STATUS_NOT_SUPPORTED`, the remote call.
+
+Test: suite section `s0_xproc` (`scripts/x3-process-probe.c` mode `readtoken`).
