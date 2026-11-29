@@ -21,8 +21,10 @@ fi
 # renderer (GLES2), so it is a separate binary, wexcomp-fx; wexcomp stays the plain build (pixman where there is no GPU).
 # The session script starts wexcomp-fx when a DRM render node is accessible and wexcomp otherwise.
 if [ ! -f "$fx_build_dir/build.ninja" ]; then
+    # SceneFX is linked in statically (the vendored subproject would otherwise be a private libscenefx-0.3.so that the
+    # package would have to install and dpkg-shlibdeps could not find)
     meson setup "$fx_build_dir" "$source_dir" --prefix=/usr/local -Dxwayland=enabled -Dman-pages=disabled -Dtest=disabled \
-        -Dscenefx=enabled
+        -Dscenefx=enabled -Dscenefx:default_library=static
 fi
 # A stale build of a different checkout must not silently supply the ISO binary.
 for d in "$build_dir" "$fx_build_dir"; do
