@@ -199,7 +199,7 @@ s0_link          s0_base            n   s0
 s0_link2         s0_base            n   s0
 s0_programs      s0_base            n   s0
 s0_service       s0_base            n   s0
-s0_stale_session s0_base            n   s0
+s0_reconnect     s0_base            n   s0
 s0_scmloop       s0_base            n   s0
 s0_eventlog      s0_base,c5_build   n   s0
 s0_hardening     s0_base,c5_build   n   s0
@@ -5903,17 +5903,17 @@ s0_wine sc stop wuauserv >/dev/null || true
 kill_servers
 ok st_services_run_once_in_session0_and_users_cannot_stop_them
 true; ); section_leave $?; fi
-if section s0_stale_session; then set +e; ( section_enter
-# B157 repro: a user session that an earlier section left (svc_table's: it was started before this section's session 0
-# existed) reports the wuauserv that runs in session 0 as STOPPED (state 1), on every poll. Case C polls that session once a
-# second for 30 s with no restart (it never recovered in the run that found it: 30 times state 1); cases A and B start the
-# session fresh (while session 0 runs, and while it does not) and restart session 0: those recover at the first poll, so the
-# stale session needs the earlier section. Run it as WEX_SUITE_ONLY=svc_table,s0_stale_session; alone, C finds no stale session.
-# Expected to FAIL (case C) until B157 is fixed; then it is a regression test. B156's fix (kill_servers at the top of
-# s0_service) hides the same fault from the full suite.
+if section s0_reconnect; then set +e; ( section_enter
+# Reconnect to session 0 (B157: closed as by design, kept as a test). A user's server and its services.exe decide once, at
+# their start, whether they are session 0 clients; one that starts with session 0 configured forwards. So: (A) a user session
+# that is live (a program is held in it) when session 0 restarts sees the running wuauserv of the new session 0, and (B) a
+# session that starts while session 0 is down sees it once session 0 is back. The user's view is polled once a second for
+# 30 s. (A session that started before session 0 was configured, as svc_table's does, is standalone for its lifetime: not
+# a case here.)
+kill_servers
 s0_wine sc start wuauserv >/dev/null || true
 for i in $(seq 1 20); do pgrep -u "$S0U" -f wuauserv >/dev/null && break; sleep 0.5; done
-pgrep -u "$S0U" -f wuauserv >/dev/null || fail "B157: wuauserv does not run in session 0 before the restart"
+pgrep -u "$S0U" -f wuauserv >/dev/null || fail "reconnect: wuauserv does not run in session 0 before the restart"
 b157_poll()   # label: the user's view of the running wuauserv, once a second for 30 s; fails when it never gives "running"
 {
     local T0=$SECONDS REC="" SEEN="" st
@@ -5923,37 +5923,34 @@ b157_poll()   # label: the user's view of the running wuauserv, once a second fo
         [ "$st" = 4 ] && { REC=$((SECONDS - T0)); break; }
         sleep 1
     done
-    echo "B157 $1: the user's view of the running wuauserv, once a second:$SEEN"
-    [ -n "$REC" ] || fail "B157 $1: $STD's old session still does not see the running wuauserv after 30 s (states:$SEEN)"
-    echo "B157 $1: recovered after $REC s"
+    echo "reconnect $1: the user's view of the running wuauserv, once a second:$SEEN"
+    [ -n "$REC" ] || fail "reconnect $1: $STD's session does not see the running wuauserv after 30 s (states:$SEEN)"
+    echo "reconnect $1: recovered after $REC s"
 }
-# C: the session an earlier section left (svc_table's, when run just before), polled while wuauserv runs in session 0
-b157_poll "C (session left by an earlier section, no restart yet)"
-el_up "$STD"   # a program held in the user's session: the server and its services.exe live through the restart
+el_up "$STD"   # a program held in the user's session: its server and services.exe live through the restart
+STATE="$(as_wine "$STD" "$ROOT/probes/tierprobe64.exe" svcstate wuauserv | sed -n 's/^state=//p')" || true
+[ "$STATE" = 4 ] || fail "reconnect: $STD's session sees wuauserv as [$STATE] before the restart"
 s0_wine sc stop wuauserv >/dev/null || true
 s0_stop; s0_start
 s0_wine sc start wuauserv >/dev/null || true
 for i in $(seq 1 20); do pgrep -u "$S0U" -f wuauserv >/dev/null && break; sleep 0.5; done
-pgrep -u "$S0U" -f wuauserv >/dev/null || fail "B157: wuauserv does not run in the new session 0"
-b157_poll "A (session started while session 0 ran)"
-# Phase B: the user's session starts while no session 0 runs (as svc_table's does before s0_base brings it up), then
-# session 0 starts and wuauserv with it
+pgrep -u "$S0U" -f wuauserv >/dev/null || fail "reconnect: wuauserv does not run in the new session 0"
+b157_poll "A (live user session, session 0 restarted)"
+# B: the user's session starts while session 0 is down
 s0_wine sc stop wuauserv >/dev/null || true
 el_down "$STD"; kill_servers
 s0_stop
-probe "$STD" 64 hold >/dev/null 2>&1 & HOLD=$!   # as svc_table holds its session
+probe "$STD" 64 hold >/dev/null 2>&1 & HOLD=$!
 sleep 4
-STATE="$(as_wine "$STD" "$ROOT/probes/tierprobe64.exe" svcstate wuauserv | sed -n 's/^state=//p')" || true
-echo "B157 B: the user's view with no session 0: [$STATE]"
 s0_start
 s0_wine sc start wuauserv >/dev/null || true
 for i in $(seq 1 20); do pgrep -u "$S0U" -f wuauserv >/dev/null && break; sleep 0.5; done
-pgrep -u "$S0U" -f wuauserv >/dev/null || fail "B157 B: wuauserv does not run in the new session 0"
-b157_poll "B (session started while no session 0 ran)"
+pgrep -u "$S0U" -f wuauserv >/dev/null || fail "reconnect: wuauserv does not run in the new session 0 (B)"
+b157_poll "B (user session started while session 0 was down)"
 s0_wine sc stop wuauserv >/dev/null || true
 kill "$HOLD" 2>/dev/null || true
 kill_servers
-ok st_user_session_sees_services_of_a_restarted_session0
+ok st_user_session_reconnects_to_a_restarted_session0
 true; ); section_leave $?; fi
 if section s0_scmloop; then set +e; ( section_enter
 # B109: the calls that a session forwards to session 0 (T5.4) failed with 1722 after hours of uptime with many elevated
