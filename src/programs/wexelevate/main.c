@@ -95,6 +95,9 @@
 
 #include "wexelevate_request.h"
 #include "wine/wex_pipe.h"
+#include "wine/debug.h"
+
+WINE_DEFAULT_DEBUG_CHANNEL(wexelevate);
 
 #ifdef WEXELEVATE_E1S18
 const WCHAR wexelevate_consent_exe[] = CONSENT_EXE;
@@ -1264,6 +1267,9 @@ static DWORD approve_consent( struct request *req, BOOL secure )
     si.lpDesktop = (WCHAR *)(secure ? L"WinSta0\\Winlogon" : L"WinSta0\\Default");
     if (!CreateProcessW( NULL, cmd, NULL, NULL, FALSE, 0, NULL, dir, &si, &pi ))
     {
+        /* B155: say why a request fails with ERROR_SERVICE_NOT_ACTIVE */
+        WARN( "request %s: the consent program did not start (error %lu): ERROR_SERVICE_NOT_ACTIVE\n",
+              wine_dbgstr_longlong( req->id ), GetLastError() );
         free( cmd );
         if (secure) secure_leave();
         return ERROR_SERVICE_NOT_ACTIVE;
@@ -1288,7 +1294,11 @@ static DWORD approve_consent( struct request *req, BOOL secure )
     CloseHandle( pi.hProcess );
     if (secure) secure_leave();
     if (code == ERROR_SUCCESS) return ERROR_SUCCESS;
-    return code == ERROR_CANCELLED ? ERROR_CANCELLED : ERROR_SERVICE_NOT_ACTIVE;
+    if (code == ERROR_CANCELLED) return ERROR_CANCELLED;
+    /* B155: the consent program started but ended without an answer (a crash, its window not shown) */
+    WARN( "request %s: the consent program started and exited with %lu (%#lx): ERROR_SERVICE_NOT_ACTIVE\n",
+          wine_dbgstr_longlong( req->id ), code, code );
+    return ERROR_SERVICE_NOT_ACTIVE;
 }
 
 #ifdef WEXELEVATE_TEST_APPROVAL
