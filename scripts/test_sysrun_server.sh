@@ -199,6 +199,7 @@ s0_link          s0_base            n   s0
 s0_link2         s0_base            n   s0
 s0_programs      s0_base            n   s0
 s0_service       s0_base            n   s0
+s0_stale_session s0_base            n   s0
 s0_scmloop       s0_base            n   s0
 s0_eventlog      s0_base,c5_build   n   s0
 s0_hardening     s0_base,c5_build   n   s0
@@ -5901,6 +5902,58 @@ pgrep -u "$S0U" -f wuauserv >/dev/null || fail "T5.4: a standard user stopped se
 s0_wine sc stop wuauserv >/dev/null || true
 kill_servers
 ok st_services_run_once_in_session0_and_users_cannot_stop_them
+true; ); section_leave $?; fi
+if section s0_stale_session; then set +e; ( section_enter
+# B157 repro: a user session that an earlier section left (svc_table's: it was started before this section's session 0
+# existed) reports the wuauserv that runs in session 0 as STOPPED (state 1), on every poll. Case C polls that session once a
+# second for 30 s with no restart (it never recovered in the run that found it: 30 times state 1); cases A and B start the
+# session fresh (while session 0 runs, and while it does not) and restart session 0: those recover at the first poll, so the
+# stale session needs the earlier section. Run it as WEX_SUITE_ONLY=svc_table,s0_stale_session; alone, C finds no stale session.
+# Expected to FAIL (case C) until B157 is fixed; then it is a regression test. B156's fix (kill_servers at the top of
+# s0_service) hides the same fault from the full suite.
+s0_wine sc start wuauserv >/dev/null || true
+for i in $(seq 1 20); do pgrep -u "$S0U" -f wuauserv >/dev/null && break; sleep 0.5; done
+pgrep -u "$S0U" -f wuauserv >/dev/null || fail "B157: wuauserv does not run in session 0 before the restart"
+b157_poll()   # label: the user's view of the running wuauserv, once a second for 30 s; fails when it never gives "running"
+{
+    local T0=$SECONDS REC="" SEEN="" st
+    for i in $(seq 1 30); do
+        st="$(as_wine "$STD" "$ROOT/probes/tierprobe64.exe" svcstate wuauserv | sed -n 's/^state=//p')" || true
+        SEEN="$SEEN ${st:-none}"
+        [ "$st" = 4 ] && { REC=$((SECONDS - T0)); break; }
+        sleep 1
+    done
+    echo "B157 $1: the user's view of the running wuauserv, once a second:$SEEN"
+    [ -n "$REC" ] || fail "B157 $1: $STD's old session still does not see the running wuauserv after 30 s (states:$SEEN)"
+    echo "B157 $1: recovered after $REC s"
+}
+# C: the session an earlier section left (svc_table's, when run just before), polled while wuauserv runs in session 0
+b157_poll "C (session left by an earlier section, no restart yet)"
+el_up "$STD"   # a program held in the user's session: the server and its services.exe live through the restart
+s0_wine sc stop wuauserv >/dev/null || true
+s0_stop; s0_start
+s0_wine sc start wuauserv >/dev/null || true
+for i in $(seq 1 20); do pgrep -u "$S0U" -f wuauserv >/dev/null && break; sleep 0.5; done
+pgrep -u "$S0U" -f wuauserv >/dev/null || fail "B157: wuauserv does not run in the new session 0"
+b157_poll "A (session started while session 0 ran)"
+# Phase B: the user's session starts while no session 0 runs (as svc_table's does before s0_base brings it up), then
+# session 0 starts and wuauserv with it
+s0_wine sc stop wuauserv >/dev/null || true
+el_down "$STD"; kill_servers
+s0_stop
+probe "$STD" 64 hold >/dev/null 2>&1 & HOLD=$!   # as svc_table holds its session
+sleep 4
+STATE="$(as_wine "$STD" "$ROOT/probes/tierprobe64.exe" svcstate wuauserv | sed -n 's/^state=//p')" || true
+echo "B157 B: the user's view with no session 0: [$STATE]"
+s0_start
+s0_wine sc start wuauserv >/dev/null || true
+for i in $(seq 1 20); do pgrep -u "$S0U" -f wuauserv >/dev/null && break; sleep 0.5; done
+pgrep -u "$S0U" -f wuauserv >/dev/null || fail "B157 B: wuauserv does not run in the new session 0"
+b157_poll "B (session started while no session 0 ran)"
+s0_wine sc stop wuauserv >/dev/null || true
+kill "$HOLD" 2>/dev/null || true
+kill_servers
+ok st_user_session_sees_services_of_a_restarted_session0
 true; ); section_leave $?; fi
 if section s0_scmloop; then set +e; ( section_enter
 # B109: the calls that a session forwards to session 0 (T5.4) failed with 1722 after hours of uptime with many elevated
