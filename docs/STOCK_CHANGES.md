@@ -5602,3 +5602,24 @@ the token broker (its user). Not changed here, noted:
 - Creating a further instance of an existing pipe is not checked for FILE_CREATE_PIPE_INSTANCE; the grants of
   GENERIC_WRITE to WD (eventlog, accounts) and AU (wexelevate, wexelevate.r9) would allow instance squatting once it
   is (they could grant read and write data instead).
+
+## B162: creating a further instance of a named pipe is checked (2026-11-29; upstreamable in part)
+
+Wine `claude/b162-pipe-instance` (on `claude/b159-pipe-sd`):
+
+- `server/named_pipe.c` (`create_named_pipe`): a further instance of an existing pipe needs FILE_CREATE_PIPE_INSTANCE
+  on the pipe's descriptor together with the access asked for, checked before an instance is counted, and the new
+  server end's handle gets exactly what the descriptor grants (the end has no descriptor of its own, and a handle
+  with WRITE_DAC could rewrite the pipe's). Stock Wine checked nothing, so a client allowed `GENERIC_WRITE` (whose
+  FILE_APPEND_DATA is FILE_CREATE_PIPE_INSTANCE) could create its own instance, receive the pipe's clients and
+  impersonate them. **WineExplorer deviation:** the process that made the first instance (the pipe keeps a reference
+  to it) adds instances unchecked, as before: rpcrt4 makes an instance per ncalrpc connection, and an endpoint's
+  descriptor follows an ALPC port's on Windows, where no instance right exists. On Windows that process is checked
+  too. Session 0's bridge checks a bridged client for read, write data and write attributes instead of
+  `FILE_GENERIC_WRITE`.
+- Our pipes grant their clients `0x12018b` (FILE_GENERIC_READ | FILE_WRITE_DATA | FILE_WRITE_ATTRIBUTES) instead of
+  `GENERIC_WRITE`: eventlog and accounts (Everyone), wexelevate and wexelevate.r9 (Authenticated Users). Their clients
+  open with those rights: netapi32's accounts client, wexelevate's (`src/include/wexelevate.h`, `standard.c`) and the
+  suite's probes (accounts, eventlog, system tier, E1).
+- Test `test_pipe_descriptor` (kernel32): a child process makes the second instance; refused without the right, and
+  with a grant of `0x14` (FILE_APPEND_DATA | FILE_WRITE_EA, which `GENERIC_WRITE` needs) its handle has no WRITE_DAC.
