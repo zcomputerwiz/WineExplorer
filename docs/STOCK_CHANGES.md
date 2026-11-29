@@ -5922,3 +5922,16 @@ Wine `claude/b147-pipe-impersonate` (on `claude/b162-pipe-instance`), server pro
 - Tests: kernel32's impersonation rows (static and dynamic tracking, revert) pass and lost their `todo_wine`;
   `test_impersonate_low_client` (a Low client is Low to the server); `test_impersonate_level_rules` (the measured
   rules above, all on Windows too). Left `todo_wine`: EffectiveOnly (two rows) and the anonymous deviation (one).
+
+## B158: an inherit-only mandatory label does not label the object itself (2026-11-29; upstreamable)
+
+Wine `claude/b158-inherit-only-label` (on development 1df75250):
+
+- `server/token.c` (`token_access_check`, `check_object_access`): both mandatory-label loops applied every label ACE
+  in a SACL, inherit-only ones included, so an object whose label was meant only for its children was labelled too
+  (stricter than Windows). Both now skip `INHERIT_ONLY_ACE`, as the DACL pass already did. Found in review of the RPC
+  interface group check (KNOWN_BUGS B158).
+- Test: `advapi32:security` `test_accesscheck_inherit_only_label` (a Low token against `FILE_ALL_ACCESS` for
+  Everyone: an inherit-only High label beside the object's own Low label leaves write; a plain High label takes it).
+  The rows follow Windows measurements; two older differences stay `todo_wine`: an unlabelled object counts as Medium
+  no-write-up on Windows, and Wine's no-write-up leaves `FILE_DELETE_CHILD`.
