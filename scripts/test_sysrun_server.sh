@@ -6216,7 +6216,7 @@ x5_elev()   # name mode args: the elevated administrator's program (through cmd,
     rm -f "$outf"
     out="$(bprobe "$ADM" 64 runcmd "$X5CMD" "/c $(winpath "$EL/x5probe.exe") $* > $(winpath "$outf")" 0)" || true
     if grep -q '^runcmd=PASS' <<<"$out" && grep -q "^$1=PASS" "$outf" 2>/dev/null; then ok "$name"; return; fi
-    echo "$out" >&2; tr -d '\r' < "$outf" >&2 2>/dev/null
+    echo "$out" >&2; { tr -d '\r' < "$outf"; } >&2 2>/dev/null || true
     fail "$name"
 }
 x5_elev x5_elevated_admin_cannot_create_executable exec-create WexX5X
