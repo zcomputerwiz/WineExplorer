@@ -6040,7 +6040,16 @@ done
 wait
 [ -n "$X5OK" ] || fail "x5: the holder's backing is not session 0's sealed memfd"
 ok x5_holders_backing_is_session0s_sealed_memfd
-# the elevated administrator: creates one session 0 opens; not executable; not owned by SYSTEM, not labelled System
+# the elevated administrator: creates one session 0 opens; not executable; not owned by SYSTEM, not labelled System.
+# The s0 group runs the shipping broker (c4's test broker is put back after c4): for these checks the test broker and
+# its stub serve again, through session 0's registry, and the servers start afresh so the administrator's session
+# starts it; the original image is put back after
+X5SVC='HKLM\System\CurrentControlSet\Services\wexelevate'
+X5IMG="$(s0_wine reg query "$X5SVC" /v ImagePath | tr -d '\r' | awk '$1 == "ImagePath" { print $NF }')"
+install -m 775 -o root -g "$GRP" "$ROOT/probes/wexelevate_test.exe" "$SYS32/wexelevate_test.exe"
+install -m 775 -o root -g "$GRP" "$ROOT/probes/wexelevate_stub.exe" "$SYS32/wexelevate_stub.exe"
+s0_wine reg add "$X5SVC" /v ImagePath /t REG_EXPAND_SZ /d 'C:\windows\system32\wexelevate_test.exe' /f >/dev/null
+kill_servers
 el_up "$ADM"
 el_clean; touch "$EL/approve.all"
 run_as "$ADM" install -m 0755 "$X5P" "$EL/x5probe.exe"
@@ -6064,6 +6073,8 @@ x5_s0 x5_session0_opens_the_admins_section open WexX5E read adminpat
 wait
 el_clean
 el_down "$ADM"
+[ -n "$X5IMG" ] && s0_wine reg add "$X5SVC" /v ImagePath /t REG_EXPAND_SZ /d "$X5IMG" /f >/dev/null
+rm -f "$SYS32/wexelevate_test.exe" "$SYS32/wexelevate_stub.exe"
 kill_servers
 true; ); section_leave $?; fi
 if section s0_xproc; then set +e; ( section_enter
