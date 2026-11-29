@@ -5519,3 +5519,83 @@ Wine `claude/x4-process-read-token` (on `claude/x3-process-waits`), `docs/SESSIO
   `security.c` (`NtOpenProcessTokenEx`), `unix_private.h`: on `STATUS_NOT_SUPPORTED`, the remote call.
 
 Test: suite section `s0_xproc` (`scripts/x3-process-probe.c` mode `readtoken`).
+
+## Codex Win8 compatibility: RPC interface groups, owner rights, pipe client identity, thread I/O priority, service environment (2026-11-28)
+
+Wine `claude/codex-on-1157` (on `claude/x3x4-on-1155`): the nine commits of `codex/win8-rpc-interface-groups`
+(`d4c5e3ad`..`7ec4caa0`) and the review's fixes (the services fallback; the interface group's descriptors as Windows
+treats them, with the call-time check experimental).
+Server protocol 1001.
+
+- RPC interface groups (`dlls/rpcrt4/rpc_server.c`, `rpc_server.h`, `rpc_transport.c`, `rpc_epmap.c`, `rpcrt4.spec`,
+  `programs/rpcss/epmp.c`, `include/rpcdce.h`, tests in `dlls/rpcrt4/tests/rpc.c`):
+  `RpcServerInterfaceGroupCreateW`, `RpcServerInterfaceGroupActivate`, `RpcServerInterfaceGroupClose` and their types.
+  Each group owns its listeners, registrations and endpoint mapper entries; only local `ncalrpc` groups with an infinite
+  idle period. The endpoint mapper keeps endpoints that share an interface and object UUID apart, resolves with the
+  binding's object UUID, deletes on `RpcEpUnregister` and bounds the towers it returns.
+- Owner rights (`server/token.c`, `server/file.c`, test in `dlls/advapi32/tests/security.c`): the implicit grant to an
+  unrestricted owner is `READ_CONTROL | WRITE_DAC` (was `STANDARD_RIGHTS_REQUIRED | SYNCHRONIZE`); an effective `OWNER
+  RIGHTS` (S-1-3-4) ACE replaces it, an inherit-only one does not. Mode-derived file descriptors grant the owner `DELETE`
+  explicitly, so unix-mode files keep it.
+- `FSCTL_WINE_PIPE_GET_CLIENT_TOKEN` (new `include/wine/pipe.h`, LGPL; `include/Makefile.in`, `server/named_pipe.c`,
+  `dlls/rpcrt4/rpc_transport.c`): the pipe's creating server process gets a `TOKEN_QUERY` identification copy of the local opener's
+  token (its thread token if it was impersonating, else its primary). A bridged client, a client below identification
+  and a client without a recorded token are refused. `create_pipe_client` records the opener's token when the opener
+  impersonates or elevation is enforced; so `query_caller`'s caller class now classifies an impersonating client by
+  its thread token in plain and development prefixes too (before: only under enforcement). The token query in rpcrt4
+  refuses a connection that is not Wine's named-pipe `ncalrpc` (B3).
+- An interface group's descriptors, as measured on Windows (11, build 26300; a server process per group, callers in
+  another process at Medium and at Low, unauthenticated and with NTLM packet privacy, interface flags 0,
+  `ALLOW_SECURE_ONLY`, `ALLOW_LOCAL_ONLY`, `SEC_NO_CACHE`):
+
+  | descriptor | interface template's | endpoint template's (the pipe's) |
+  | --- | --- | --- |
+  | `D:(A;;GA;;;WD)`, none, owner = the server's user granted GA | the call reaches the method | connects |
+  | granted only to SYSTEM; owner only, empty DACL; READ_CONTROL only; deny Everyone | the call reaches the method | `RPC_S_ACCESS_DENIED` |
+  | the interface right (0x1) only | the call reaches the method | connects |
+  | `S:(ML;;NW;;;ME)`, a Low caller | the call reaches the method | connects |
+  | owner the server does not hold (BA unelevated, SY); a label above the server | activation fails, `ERROR_OUTOFMEMORY` | (not measured) |
+
+  So Windows checks the interface descriptor only at activation, not on calls; the endpoint descriptor is the access
+  control (who may connect). Wine now checks the interface descriptor the same way: activation refuses an owner the
+  server could not set (its user or a group it may own) and a label above its integrity with `ERROR_OUTOFMEMORY`. The
+  endpoint descriptor becomes the ncalrpc pipe's, but **Wine does not check a named pipe's descriptor when a client
+  opens it** (stock: `check_object_access` looks at the client end's own descriptor, `obj->sd`, and the pipe's is on the
+  named pipe); a plain pipe with `D:(D;;GA;;;WD)` opens under Wine and is refused on Windows. The endpoint refusals are
+  `todo_wine` in the test; the fix is a separate change (a known bug), since it changes every pipe open. Codex's call-time check of the interface descriptor (with the review's fixes B1, B2 and the
+  inherit-only nit: only the interface right admits a call, labels left to AccessCheck plus an unlabelled-means-Medium
+  default) is stricter than Windows and is kept, tested, off, behind `WINE_EXPERIMENTAL=rpcgroupsd` (the owner's
+  policy for tested but unneeded code). Turning it on by default as a WineExplorer policy needs a concrete threat and
+  the owner's decision. `test_interface_group_security`: the activation cases and every descriptor admitting a call
+  (on Windows too), the endpoint descriptor's verdicts, and, Wine only, the experimental check's.
+  Codex's write-up said the group authorization "matched native Windows"; for the interface descriptor it did not.
+  Its other claims, re-measured on the same host with the branch's own tests: owner rights
+  (`test_accesscheck_owner_rights`), `ThreadIoPriority` (`test_thread_io_priority`: normal hint 2, a set through a
+  query-only handle denied, round trips, an out-of-range value refused, a 3-byte buffer `STATUS_INFO_LENGTH_MISMATCH`)
+  and the endpoint mapper (`test_interface_group_create`: two endpoints of one interface and object UUID, resolution
+  after closing one, `EPT_S_NOT_REGISTERED` after both) all pass on Windows.
+- `ThreadIoPriority` (class 22) in `NtQueryInformationThread` / `NtSetInformationThread` (`dlls/ntdll/unix/thread.c`,
+  `server/thread.c`, `thread.h`, requests `get_thread_io_priority` and `set_thread_io_priority`, test in
+  `dlls/ntdll/tests/info.c`): a stored hint with the handle rights Windows checks; high needs
+  `SeIncreaseBasePriorityPrivilege`. Host I/O scheduling is not changed.
+- Service environment (`programs/services/services.c`): a service started with its account's token gets an environment
+  built from that token (its profile), freed after the process is created. Review fix: if the block cannot be built,
+  a warning is logged and the service gets the SCM's environment, as before, instead of failing the start.
+
+Review notes (not blocking):
+
+- (a) With the experimental check on, a bridged `ncalrpc` client (a session's program calling a session 0 group server)
+  always fails it, since its token is not handed across servers; it would need a `link_bound_token` path.
+- (b) `RPCRT4_group_get_client_token` treats the connection as a named pipe; it checks first (B3).
+- The experimental check (the FSCTL and AccessCheck) runs on every request; a per-connection cache (as without
+  `RPC_IF_SEC_NO_CACHE`) would come with turning it on.
+- Wine refuses the interface flag `RPC_IF_ALLOW_SECURE_ONLY` for groups (`RPC_S_CANNOT_SUPPORT`); Windows accepts it.
+- (c) The client's requested impersonation level (SQOS) is not recorded, so the identification copy is made whatever the
+  client allowed. Identification is the floor, so nothing more can be done with it; the same gap is behind B147.
+
+Open: a restricted token gets no implicit owner rights in either pass of the access check (not a regression: the
+restricted pass ANDed the owner grant before too). Windows' rule for a restricted owner was not checked; a black-box
+test sometime (failing closed is the safe direction).
+
+Tests: the commits' Wine tests; on WineExplorer T1 and the full normal suite (s0_token, s0_hive, s0_hardening, s0_service,
+svc_table, c3).
