@@ -191,7 +191,7 @@ static void mode_exec_create(const char *name)
     char what[160];
     unsigned int i;
 
-    for (i = 0; i < ARRAY_SIZE(prots); i++)
+    for (i = 0; i < ARRAYSIZE(prots); i++)
     {
         HANDLE h = create(name, prots[i], 65536, NULL, INVALID_HANDLE_VALUE);
         snprintf(what, sizeof(what), "a creation with protection %#lx is refused (error %lu)", prots[i],
