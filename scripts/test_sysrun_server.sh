@@ -6139,7 +6139,8 @@ if section s0_xsection; then set +e; ( section_enter
 # the elevated administrator creates one session 0 opens, but not one mapped executable nor one whose descriptor
 # names SYSTEM as owner or carries a System label (C3); an existing name gives ERROR_ALREADY_EXISTS; another type's
 # name gives 6; the holder's name is session 0's; SEC_RESERVE is committed whole on both sides; the backing a holder
-# maps is session 0's sealed memfd (checked by root); Local\ stays per session; the creator's cap holds.
+# maps is session 0's sealed memfd (checked by root); Local\ stays per session; the creator's cap holds; a
+# user's view outlives a restart of session 0.
 for b in 64 32; do
     if [ $b = 64 ]; then CC=x86_64-w64-mingw32-gcc; else CC=i686-w64-mingw32-gcc; fi
     $CC -O2 -Wall -o "$ROOT/probes/x5probe$b.exe" "$SRC/scripts/x5-section-probe.c" -ladvapi32 ||
@@ -6231,6 +6232,21 @@ done
 wait
 [ -n "$X5OK" ] || fail "x5: the holder's backing is not session 0's sealed memfd"
 ok x5_holders_backing_is_session0s_sealed_memfd
+# session 0 restarts: a user's view outlives it (the memory stays the holder's mapping), the name ends with session 0,
+# and the new session 0's section of that name is served over the new link
+x5_s0_hold create WexX5S 65536 'D:(A;;GA;;;SY)(A;;GR;;;AU)' spattern 120
+wine_as "$STD" "$ROOT/probes/x5probe64.exe" hold-open WexX5S 40 spattern > "$ROOT/x5-restart.out" 2>/dev/null &   # no tr: it would hold pid= back
+X5HP=$!
+for i in $(seq 1 30); do grep -q '^pid=' "$ROOT/x5-restart.out" 2>/dev/null && break; sleep 1; done
+grep -q '^pid=' "$ROOT/x5-restart.out" || { cat "$ROOT/x5-restart.out" >&2; fail "x5: the user's holder did not start"; }
+s0_stop; s0_start
+x5_std x5_session0s_section_ends_with_it wait-gone WexX5S 15
+x5_s0_hold create WexX5S 65536 'D:(A;;GA;;;SY)(A;;GR;;;AU)' spattern2 60
+x5_std x5_new_session0_serves_the_name open WexX5S read spattern2
+wait "$X5HP"
+tr -d '\r' < "$ROOT/x5-restart.out" | grep -q '^hold-open=PASS' ||
+    { cat "$ROOT/x5-restart.out" >&2; fail "x5: the user's view did not outlive session 0's restart"; }
+ok x5_users_view_outlives_session0s_restart
 # the elevated administrator: creates one session 0 opens; not executable; not owned by SYSTEM, not labelled System.
 # The s0 group runs the shipping broker (c4's test broker is put back after c4): for these checks the test broker and
 # its stub serve again, through session 0's registry, and the servers start afresh so the administrator's session
