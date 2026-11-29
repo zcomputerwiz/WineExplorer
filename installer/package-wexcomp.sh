@@ -14,7 +14,10 @@ revision=$(git -C "$source_dir" rev-parse HEAD)
 # "wex" sorts after the "git" of the older versions (0.8.3+git<hash>), so an installed one is upgraded
 commit_time=$(TZ=UTC git -C "$source_dir" log -1 --format=%cd --date=format-local:%Y%m%d%H%M%S HEAD)
 if [ ! -f "$build_dir/build.ninja" ]; then
-    meson setup "$build_dir" "$source_dir" --prefix=/usr/local -Dxwayland=enabled -Dman-pages=disabled -Dtest=disabled
+    # SceneFX gives the blur and the material blend on a GPU; wexcomp picks it itself when the renderer is hardware
+    # (WEX_BLUR=auto, the default) and stays on the tint-only pixman/GLES renderer otherwise.
+    meson setup "$build_dir" "$source_dir" --prefix=/usr/local -Dxwayland=enabled -Dman-pages=disabled -Dtest=disabled \
+        -Dscenefx=enabled
 fi
 # A stale build of a different checkout must not silently supply the ISO binary.
 meson introspect --buildsystem-files "$build_dir" |

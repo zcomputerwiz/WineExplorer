@@ -112,7 +112,9 @@ Backdrop blur adoption via SceneFX 0.3 is complete and verified. The default shi
   ```
 
 ### How to Run
-- Set `WEX_BLUR=1` in the environment when launching the compositor:
+- From 2026-11-29 the ISO build enables SceneFX and `WEX_BLUR` defaults to `auto` (SceneFX on a hardware GLES2 renderer, pixman and tint
+  otherwise; `0` off, `1` forced). Checked: pixman headless "tint only", GPU clone (vmwgfx) "using SceneFX", gpu-blend-test 28/28.
+  To force it, set `WEX_BLUR=1` in the environment when launching the compositor:
   ```bash
   WEX_BLUR=1 labwc
   ```

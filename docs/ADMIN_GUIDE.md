@@ -110,7 +110,7 @@ An empty menu configuration file (`menu.xml`) containing `<openbox_menu/>` is re
 
 ### 3.2 Environment Variables
 
-- `WEX_BLUR=1`: Enables hardware-accelerated SceneFX 0.3 backdrop blur, Acrylic, and Mica effects when `wexcomp` is built with `-Dscenefx=enabled`. If unset or on unaccelerated software renderers, `wexcomp` falls back to solid/translucent tint rectangles.
+- `WEX_BLUR`: selects the compositor renderer (the ISO's `wexcomp` is built with `-Dscenefx=enabled`). Unset or `auto` (the default): the SceneFX renderer (backdrop blur, Acrylic, Mica, material blend) when the standard renderer is a hardware GLES2 one, a DRM render node and no software EGL device; otherwise pixman (or the renderer `WLR_RENDERER` names) and the materials are solid/translucent tint rectangles. `1` forces SceneFX (also on software GLES, slowly); `0` never uses it. A `WLR_RENDERER` other than `gles2` turns `auto` off.
 - `WEX_WAYLAND_NATIVE_WINDOWS=1`: Enables native Linux Wayland application hosting inside Win32 frames with dynamic scale message synchronization.
 - `WLR_RENDERER=gles2` / `WLR_RENDERER_ALLOW_SOFTWARE=1`: Forces the GLES2 renderer in headless/virtual environments using llvmpipe and Mesa surfaceless EGL.
 - `WEX_SHELL_SOCKET`: Defines the socket name for privileged shell communications (default: `wex-shell-0`). Until 2026-11-11 this guide and the session script named it `LABWC_WEX_SHELL_SOCKET`, which wexcomp never read; it worked only because both used the default.
@@ -281,8 +281,8 @@ The repository includes specialized standalone diagnostic probes in `scripts/`:
    - *Cause*: An unprivileged client attempting to bind `wex_window_manager_v1` on `wayland-0`.
    - *Fix*: Privileged shell operations must connect exclusively via `WEX_SHELL_SOCKET` (`wex-shell-0`).
 6. **SceneFX Backdrop Blur Fallback to Flat Tint**:
-   - *Cause*: Running without `WEX_BLUR=1`, or running on unaccelerated Pixman software renderers without GLES2/EGL.
-   - *Fix*: Ensure `WEX_BLUR=1` is exported and Mesa surfaceless EGL patch `0001-fx_renderer-surfaceless-egl.patch` is present.
+   - *Cause*: `WEX_BLUR=0`, `WLR_RENDERER=pixman`/`vulkan`, or no hardware GLES2 renderer (no render node, a VM without 3D): the compositor log says `WEX_BLUR auto: hardware renderer not found, tint only`.
+   - *Fix*: Give the machine a GPU render node (`/dev/dri/renderD*`, the account in `render`), or force `WEX_BLUR=1` (software GLES, slow; needs the Mesa surfaceless EGL patch `0001-fx_renderer-surfaceless-egl.patch`).
 7. **Permission Denied on Multi-User Application Installation**:
    - *Cause*: Standard users attempting to write to `/var/lib/wineexplorer/machine`.
    - *Fix*: Run installers as a user belonging to the `sudo` group, or execute administrative installations using `pkexec` / elevation leases.
