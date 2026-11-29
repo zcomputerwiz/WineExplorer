@@ -893,7 +893,12 @@ merged). No new stock file; the session 0 changes below replace earlier ones of 
   driver reaches session 0 and the session sees the driver; a change is written by session 0; a standard user's create is
   refused; deletes go through session 0; a session that started while session 0's service manager was down fails a create
   with 1722 and writes nothing, then forwards). The suite's own system role services (`WexSvcSys`, `WexSvcLs`, `WexSvcNs`)
-  are marked `WexSessionService`=1: the sessions ran them only because forwarding had latched off.
+  are marked `WexSessionService`=1: the sessions ran them only because forwarding had latched off. Before B147, F1's
+  "as the caller" ran as session 0 itself (its pipe impersonation returned session 0's own token); since B147 a
+  session's system role is checked in session 0 as its account (B132), so a standard user's system role is refused
+  `SERVICE_START` and `WRITE_DAC` on session 0's services by the native default descriptor, as on Windows. Section c3
+  expects those refusals (`c3_session_system_role_cannot_start_a_session0_service`,
+  `c3_standard_users_system_role_cannot_set_a_session0_descriptor`): do not restore the old expectation.
 
 ## rpcrt4: the binding of a generic handle was leaked by every call (B109, 2026-11-25)
 - `dlls/rpcrt4/ndr_stubless.c` (`ndr_client_call`): `finally_ctx.hbinding` was filled from `hbinding` before the call began, when it

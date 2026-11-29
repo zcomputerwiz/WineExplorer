@@ -31,6 +31,7 @@
  *   start-service <name> <err> StartService and expect the error <err> (0 for success)
  *   svc-start <name> <allowed|denied>   OpenService(SERVICE_START) follows the descriptor of the service
  *   svc-sd-set <name>          give Authenticated Users SERVICE_START through SetServiceObjectSecurity
+ *   svc-sd-set <name> denied   the same is refused (access denied at the open or the set) and the DACL stays
  *   scm-allowed                can connect to the SCM and enumerate (positive control)
  *   token-denied               cannot create a token or a service token
  *   low-token                  a Low integrity copy (low-child <pid>) can read this process's token with the limited
@@ -626,6 +627,44 @@ static void svc_sd_set(const char *name)
         check(strstr(after, "(A;;RP;;;AU)") != NULL, "the new DACL is what the service has now");
         CloseServiceHandle(svc);
     }
+    CloseServiceHandle(scm);
+}
+
+/* svc-sd-set NAME denied: the caller may not change the service's descriptor. Windows refuses the
+ * OpenService(WRITE_DAC); a WineExplorer session opens its own instance unchecked and session 0 refuses the
+ * SetServiceObjectSecurity it forwards (F1). Either refusal must be access denied, and the DACL must stay as it was. */
+static void svc_sd_denied(const char *name)
+{
+    SC_HANDLE scm = OpenSCManagerA(NULL, NULL, SC_MANAGER_CONNECT), svc;
+    PSECURITY_DESCRIPTOR sd;
+    char *before = NULL, *after = NULL, what[160];
+    DWORD err;
+    BOOL set;
+
+    check(scm != NULL, "OpenSCManager works");
+    if (!scm) return;
+    SetLastError(0);
+    svc = OpenServiceA(scm, name, WRITE_DAC | READ_CONTROL);
+    err = GetLastError();
+    if (!svc)
+    {
+        snprintf(what, sizeof(what), "OpenService(WRITE_DAC) of %s is denied (error %lu)", name, err);
+        check(err == ERROR_ACCESS_DENIED, what);
+        CloseServiceHandle(scm);
+        return;
+    }
+    check(service_dacl(svc, &before), "QueryServiceObjectSecurity returns the DACL");
+    check(ConvertStringSecurityDescriptorToSecurityDescriptorA("D:(A;;0x2018d;;;AU)(A;;0x10;;;AU)(A;;0x201fd;;;SY)(A;;0xf01ff;;;BA)",
+                                                               SDDL_REVISION_1, &sd, NULL), "build the new DACL");
+    SetLastError(0);
+    set = SetServiceObjectSecurity(svc, DACL_SECURITY_INFORMATION, sd);
+    err = GetLastError();
+    LocalFree(sd);
+    snprintf(what, sizeof(what), "SetServiceObjectSecurity(DACL) of %s is denied (error %lu)", name, err);
+    check(!set && err == ERROR_ACCESS_DENIED, what);
+    check(service_dacl(svc, &after), "QueryServiceObjectSecurity returns the DACL again");
+    check(before && after && !strcmp(before, after), "the DACL did not change");
+    CloseServiceHandle(svc);
     CloseServiceHandle(scm);
 }
 
@@ -1281,6 +1320,7 @@ int main(int argc, char **argv)
     else if (!strcmp(mode, "scm-denied")) scm_denied(arg);
     else if (!strcmp(mode, "scm-allowed")) scm_allowed();
     else if (!strcmp(mode, "svc-start") && argc > 3) svc_start(argv[2], argv[3]);
+    else if (!strcmp(mode, "svc-sd-set") && argc > 3 && !strcmp(argv[3], "denied")) svc_sd_denied(argv[2]);
     else if (!strcmp(mode, "svc-sd-set")) svc_sd_set(arg);
     else if (!strcmp(mode, "svc-dacl-get") && argc > 2) svc_dacl_get(argv[2]);
     else if (!strcmp(mode, "svc-dacl-set") && argc > 3) svc_dacl_set(argv[2], argv[3]);

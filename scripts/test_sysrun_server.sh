@@ -1359,38 +1359,31 @@ for u in $C3_USERS; do
         done
 
         # -- Services\<name>\Security: the descriptor of a service, read from the registry, written with WRITE_DAC
-        expect_rpass c3_default_descriptor_does_not_let_users_start "$u" 64 svc-start WexSvcLs denied
         # F1: the one descriptor is session 0's, set there as the caller. A standard user's system role counts as
-        # the user in session 0 (B132) and session 0 now impersonates that token (B147), so it lacks WRITE_DAC (5);
-        # session 0's own system role sets it instead. The DACL is put back so the next user starts from the default.
+        # the user in session 0 (B132) and session 0 now impersonates that token (B147), so it lacks WRITE_DAC (5),
+        # as on Windows; session 0's own system role sets it instead (this block runs for the standard user only).
+        # WexSvcLs starts from the native default here and goes back to it at the end, so an earlier failed run that
+        # left the granted DACL in session 0 cannot leak into this one.
         C3RPW="$(winpath "$ROOT/probes/rolesprobe64.exe")"
-        C3LS="$(s0_run "$C3RPW" svc-dacl-get WexSvcLs | sed -n 's/^dacl=//p')"
-        [ -n "$C3LS" ] || fail "session 0 does not return WexSvcLs's DACL"
-        if [ "$u" = "$STD" ]; then
-            OUT="$(sys_probe "$u" 64 svc-sd-set WexSvcLs)" || true
-            grep -q 'SetServiceObjectSecurity(DACL) works for the system role (error 5)' <<<"$OUT" ||
-                { echo "$OUT" >&2; fail c3_standard_users_system_role_cannot_set_a_session0_descriptor; }
-            ok c3_standard_users_system_role_cannot_set_a_session0_descriptor
-            OUT="$(s0_run "$C3RPW" svc-sd-set WexSvcLs)" || true
-            grep -q '^svc-sd-set=PASS' <<<"$OUT" || { echo "$OUT" >&2; fail c3_set_service_object_security_by_the_system_role; }
-            ok c3_set_service_object_security_by_the_system_role
-        else
-            expect_spass c3_set_service_object_security_by_the_system_role "$u" 64 svc-sd-set WexSvcLs
-        fi
+        C3DEF='D:(A;;0x2018d;;;AU)(A;;0x2a1fd;;;SY)(A;;0xf01ff;;;BA)'
+        c3_s0() {   # name mode args...: session 0's own system role does the step, PASS expected
+            local name="$1" out; shift
+            out="$(s0_run "$C3RPW" "$@")" || true
+            grep -q "^$1=PASS" <<<"$out" || { echo "$out" >&2; fail "$name"; }
+            ok "$name"
+        }
+        c3_s0 c3_wexsvcls_starts_from_the_default_descriptor svc-dacl-set WexSvcLs "$C3DEF"
+        expect_rpass c3_default_descriptor_does_not_let_users_start "$u" 64 svc-start WexSvcLs denied
+        expect_spass c3_standard_users_system_role_cannot_set_a_session0_descriptor "$u" 64 svc-sd-set WexSvcLs denied
+        c3_s0 c3_set_service_object_security_by_the_system_role svc-sd-set WexSvcLs
         expect_rpass c3_service_descriptor_that_was_set_applies "$u" 64 svc-start WexSvcLs allowed
         expect_rpass c3_other_services_keep_the_default_descriptor "$u" 64 svc-start WexSvcNs denied
         # -- the Recovery page's rule without the UI (B119 item 1): a user with CHANGE_CONFIG and no START saves "Take No
         #    Action" and is refused "Restart the Service" (5, nothing changed); with START the restart saves
-        #    WexSvcFa is session 0's: for a standard user the system role's part is done by session 0's own (F1, as above)
-        c3_role() {   # name mode args...: the system role's step, PASS expected
-            local name="$1" out; shift
-            if [ "$u" = "$STD" ]; then out="$(s0_run "$C3RPW" "$@")" || true; else out="$(sys_probe "$u" 64 "$@")" || true; fi
-            grep -q "^$1=PASS" <<<"$out" || { echo "$out" >&2; fail "$name"; }
-            ok "$name"
-        }
-        c3_role c3_failure_actions_descriptor_grants_change_config_not_start svc-fa-grant WexSvcFa
+        #    WexSvcFa is session 0's: the system role's part is done by session 0's own (F1, as above)
+        c3_s0 c3_failure_actions_descriptor_grants_change_config_not_start svc-fa-grant WexSvcFa
         expect_rpass c3_take_no_action_saves_and_restart_is_denied_without_start "$u" 64 svc-fa-run WexSvcFa
-        c3_role c3_restart_failure_action_saves_with_start svc-fa-run WexSvcFa full
+        c3_s0 c3_restart_failure_action_saves_with_start svc-fa-run WexSvcFa full
 
         # -- a copy of a system program in a user directory gets no role; with the system group it is killed
         run_as "$u" install -d "/home/$u/usr"
@@ -1462,9 +1455,8 @@ for u in $C3_USERS; do
         wait_files "$SVCDIR/ls.txt"
         expect_rpass c3_service_descriptor_persists_over_a_restart "$u" 64 svc-start WexSvcLs allowed
         expect_rpass c3_other_services_still_have_the_default_after_a_restart "$u" 64 svc-start WexSvcNs denied
-        # session 0 holds the one descriptor now (F1): put WexSvcLs's back so the next user starts from the default
-        OUT="$(s0_run "$C3RPW" svc-dacl-set WexSvcLs "$C3LS")" || true
-        grep -q '^svc-dacl-set=PASS' <<<"$OUT" || { echo "$OUT" >&2; fail "WexSvcLs's DACL was not put back"; }
+        # session 0 holds the one descriptor now (F1): WexSvcLs goes back to the native default
+        c3_s0 c3_wexsvcls_default_descriptor_put_back svc-dacl-set WexSvcLs "$C3DEF"
     fi
     prefix_server_env "$u" -k || true; prefix_server_env "$u" -w; wait "$HOLD" 2>/dev/null || true
     true; ); section_leave $?; fi
