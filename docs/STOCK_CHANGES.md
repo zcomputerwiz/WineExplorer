@@ -124,7 +124,9 @@ experimental entry below names its feature.
     device of its own and shows a visible colour root as a one-pixel surface scaled to cover the portal visual, which clips
     it. Other roots and brushes, and those of another compositor, are kept and not shown. The compositor's lock is held
     around dcomp calls; objects that may be another compositor's are queried, referenced and released outside it (review
-    4f85c9c0). No change to dcomp, win32u or dce.c.
+    4f85c9c0). No change to dcomp, win32u or dce.c. windows.ui never writes the dcomp underlay or backdrop properties
+    (`include/wine/dcomp_underlay.h`) on a window: it only opens a portal target from the shared handle, so it cannot
+    overwrite or revoke an application device's underlay (Integration's review).
   * **Everything else in Windows.UI.Composition stays a stub** (E_NOTIMPL): effects, animations, clips, surface brushes,
     CreateHostBackdropBrush, visual collections, CreateTargetForCurrentView.
 * `include/windows.ui.composition.idl`: ICompositor3, IVisual2, ICompositionBackdropBrush and CompositionBackdropBrush, from the
