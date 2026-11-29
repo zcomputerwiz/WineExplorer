@@ -84,6 +84,44 @@ experimental entry below names its feature.
 * Tests: `dlls/windows.ui/tests/compositioncapabilities.c`, 17 tests, 0 failures on Wine x86_64 and i386. On Windows the
   supported/fast values are hardware-dependent (`broken()`).
 
+## user32, win32u: IsWindowInDestroy (UWP, Wine branch `claude/iswindowindestroy` 55a8d5ab, c9cd4cb5, 74567ca9, 2026-11-28/29)
+
+* `dlls/user32/win.c`, `user32.spec`: `IsWindowInDestroy` was missing. The Windows App SDK imports it through
+  `api-ms-win-rtcore-ntuser-private-l1-1-0`, and a call aborted Notepad when switching menus.
+* `dlls/win32u/window.c`, `ntuser_private.h`, `include/ntuser.h`:
+  * `WIN_IN_DESTROY` is set right after the HCBT_DESTROYWND hook in DestroyWindow, before the window is hidden. A child destroyed
+    with its parent gets it just before its WM_NCDESTROY. It stays until the handle is freed.
+  * `NtUserCallHwnd_IsWindowInDestroy` is a new code, appended after `NtUserCallHwnd_PresentClientSurfaces`.
+  * Windows of other processes report FALSE.
+* Measured on Windows 11 (`tests/uwp/alpc/iswindowindestroy-probe.c`):
+  * a live window or the desktop window gives 0;
+  * NULL or a destroyed window gives 0 with ERROR_INVALID_WINDOW_HANDLE;
+  * a window passed to DestroyWindow is in destroy from right after the CBT hook: through its hiding, deactivation and loss of
+    focus, then WM_DESTROY and WM_NCDESTROY. The value is 0x80; Wine returns TRUE;
+  * a child destroyed with its parent is not in destroy during its WM_DESTROY, only from its WM_NCDESTROY on.
+  * Wine's output of the probe now matches these values.
+* Why the timing matters: with the flag set only at WM_DESTROY, and on children at their WM_DESTROY, XAML got different answers
+  than on Windows. Notepad then fail-fasted after Alt+E in 3 of 3 runs (lab, same build). With Windows' timing, 3 of 4 runs
+  get through File, Edit and View.
+* Upstream candidate: yes.
+* Tests: `test_IsWindowInDestroy` in `dlls/user32/tests/win.c`. It checks a live, NULL, desktop and destroyed window, the hiding
+  during DestroyWindow, WM_DESTROY and WM_NCDESTROY, and a child. user32:win on x86_64 and i386 shows only the 3 pre-existing
+  mouse-input failures of the lab (win.c:10628/10693/10694).
+
+## dataexchange: CoreDragDropManager remove_TargetRequested and AreConcurrentOperationsEnabled (UWP, Wine branch `claude/dragdrop-remove-target` c89b1cef, 2026-11-29)
+
+* `dlls/dataexchange/main.c`:
+  * `remove_TargetRequested` returns S_OK for any token. Stock Wine returned E_NOTIMPL.
+  * `AreConcurrentOperationsEnabled` starts FALSE and keeps what is put. Stock Wine returned E_NOTIMPL.
+  * `add_TargetRequested` is unchanged (a stub token): no drop operation raises TargetRequested here.
+* Measured on Windows 11 (`tests/uwp/alpc/dragdrop-probe.cpp`, through `IDragDropManagerInterop::GetForWindow`): remove returns
+  S_OK for the token handed out, for it again, and for a token never handed out, also after DestroyWindow.
+  `AreConcurrentOperationsEnabled` starts FALSE and reads back what is put.
+* Why: XAML of the Windows App SDK registers a drop target for a popup window (a menu flyout) and removes it when the popup
+  closes. It fail-fasts when the removal fails.
+* Upstream candidate: yes. The upstream test already expected these results (its six todo_wine markers are removed).
+* Tests: dataexchange, 32 tests, 0 failures on Wine x86_64 and i386.
+
 ## imm32: CtfImmTIMActivate, text services on window activation (UWP, Wine branch `claude/ctfimm-tim`, 2026-11-26)
 
 * `dlls/imm32/imm.c`, `imm32.spec`: `CtfImmTIMActivate(hkl, activate)` was a bare `@ stub` (a call aborted the process). It now
