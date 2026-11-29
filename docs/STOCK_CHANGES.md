@@ -39,7 +39,40 @@ experimental entry below names its feature.
 
 ## coremessaging: Windows.System.DispatcherQueue, experimental, off unless `WINE_EXPERIMENTAL=dispatcherqueue` (UWP, Wine branch `claude/coremessaging-dq` d840cb8f, 2026-11-27)
 
-* `include/wine/experimental.h` (new, listed in `include/Makefile.in`): the shared `WINE_EXPERIMENTAL` parser described above.
+## win32u: NtUserDrawIconEx releases the icon before drawing (UWP, Wine branch `claude/drawiconex-unlock-v2` 0070e181 on 99760120, 2026-11-28)
+
+* `dlls/win32u/cursoricon.c`: `NtUserDrawIconEx` copies the icon frame (bitmaps, size) and releases the icon object, and with
+  it the user lock, before it draws; stock Wine kept the icon, and so the user lock, through the whole drawing.
+* Why: drawing locks the destination DC, and updating a window DC takes the user lock after the DC lock (`update_dc` ->
+  `update_visible_region` -> `get_win_ptr`). With two threads on the same window DC the two orders deadlocked; a thread
+  exiting with the loader lock then queued on the user lock (imm32's thread detach, `NtUserQueryInputContext`) and the whole
+  process stopped. Notepad of the Windows App SDK, lab dev1 with WINEDEBUG trace+dxgi: about 1 run in 3 froze (typing stopped
+  after the first key); 0 of 10 with the change. A separate startup stall (the page never loads) is not fixed by this. Found with a lab-only user-lock owner report
+  (holder in `NtUserDrawIconEx` -> `NtGdiAlphaBlend`, waiters in `get_user_handle_ptr`).
+* Side effect (review note, orchestrator): after the release a concurrent DestroyIcon/DestroyCursor from another thread can
+  free `frame.color`, `frame.mask` or `frame.alpha` before they are selected; the drawing then fails, or, if a handle has been
+  reused, selects an unrelated bitmap. Windows treats destroying an icon that is being drawn as an application error, so
+  this is accepted. Taking a GDI reference on the bitmaps instead was not done: win32u's GDI objects have no reference count
+  for this, and the copy keeps the change small.
+* Upstream candidate: yes (stock code, independent of WineExplorer).
+* Tests: user32:cursoricon x86_64 and i386, 5225 tests each, 0 failures.
+
+## kernelbase: LCMapStringEx case mapping in place with LCMAP_LINGUISTIC_CASING (UWP, Wine branch `claude/lcmap-inplace-linguistic` f5987497, 2026-11-28)
+
+* `dlls/kernelbase/locale.c`: an in-place call (source buffer equals destination) is accepted when the flags are LCMAP_UPPERCASE or
+  LCMAP_LOWERCASE, with or without LCMAP_LINGUISTIC_CASING. Stock Wine refused any flag besides the two case flags.
+  LINGUISTIC_CASING alone and other mappings (HIRAGANA, FULLWIDTH, SORTKEY) still fail with ERROR_INVALID_PARAMETER.
+* Measured on Windows 11 (`tests/uwp/alpc/lcmap-inplace-probe.c`): in place, UPPER and LOWER are accepted, each with or without
+  LINGUISTIC_CASING, as is TITLECASE. LINGUISTIC_CASING alone, HIRAGANA, FULLWIDTH and SORTKEY fail with error 87.
+* Why: XAML of the Windows App SDK upper-cases access keys in place with UPPERCASE | LINGUISTIC_CASING. It fail-fasts when the
+  call returns 0 (microsoft-ui-xaml 8b908ce2, `dxaml/xcp/components/AccessKeys/AccessKey/AccessKey.cpp`). Pressing Alt in Notepad
+  crashed it.
+* Upstream candidate: yes.
+* Tests: kernel32:locale, 2307018 tests, 0 failures on x86_64 and i386. On the Windows host, only its 33 pre-existing
+  regional-format failures (locale.c:1622/1623).
+
+## coremessaging: Windows.System.DispatcherQueue and GetDispatcherQueueForCurrentThread (UWP, Wine branches `claude/coremessaging-dq` d840cb8f, `claude/coremessaging-gdq` 3e57389e, `claude/dispatcherqueue-default` b926d60d, 2026-11-27/28)
+
 * `dlls/coremessaging/dispatcher.c` (new), `main.c`, `private.h`, `classes.idl`, `Makefile.in` (imports user32): a system
   `Windows.System.DispatcherQueue` class (the statics) and a real queue for `DispatcherQueueController::get_DispatcherQueue`,
   `CreateOnDedicatedThread` and `CreateDispatcherQueueController`.
@@ -49,19 +82,78 @@ experimental entry below names its feature.
   * Timers are Win32 timers on the queue's window.
   * `ShutdownQueueAsync` raises ShutdownStarting, runs the queued work, completes, then raises ShutdownCompleted. A controller
     released without a shutdown shuts its queue down. `GetDeferral` on the ShutdownStarting arguments is still a stub.
-* Off (the default): the controller is the earlier stub. `get_DispatcherQueue` and `CreateOnDedicatedThread` return E_NOTIMPL,
-  `ShutdownQueueAsync` completes at once, and the DispatcherQueue class isn't served (CLASS_E_CLASSNOTAVAILABLE).
-* Why: it is a complete, tested Windows API that used to fail with E_NOTIMPL. Notepad doesn't need it: InputHost only calls
-  `GetForCurrentThread`, which returns S_OK and NULL on Windows there. It is kept for upstream; the owner's rule (2026-11-26) is to keep
-  tested work in the code, switched off.
-* Blast radius with the flag off: none, because the behaviour is the earlier stub. Nothing in WineExplorer sets the flag.
+* `GetDispatcherQueueForCurrentThread(IDispatcherQueue **)` (`coremessaging.spec`, undocumented): the same as
+  `DispatcherQueue.GetForCurrentThread`, with a reference for the caller.
+  * Measured on Windows 11 (`tests/uwp/alpc/gdq-probe.cpp`): S_OK and NULL on a thread without a queue.
+  * The Windows App SDK (CoreMessagingXP, for a menu flyout's acrylic) calls it, creates a queue for the thread with
+    `CreateDispatcherQueueController`, then calls it again.
+* On by default since `claude/dispatcherqueue-default` (owner's decision, 2026-11-28, because Notepad's menus need it). It was
+  experimental before (`WINE_EXPERIMENTAL=dispatcherqueue`); the gate, the earlier controller stub and the flag-off test are gone.
+* Why: Notepad's menu flyouts need a thread queue (for the backdrop). Without it XAML fail-fasts when a flyout opens.
 * Test: `dlls/coremessaging/tests/coremessaging.c`.
-  * The tests turn the flag on unless `WINE_EXPERIMENTAL` is already set. The upstream tests lose their todo_wine markers, and
-    `test_DispatcherQueue_Statics` is new: GetForCurrentThread, priority order, a one-shot timer, and a controller released without a
-    shutdown.
-  * `test_experimental_off` (Wine only) clears the variable and checks the stub answers.
-  * Results: 274 tests, 0 failures on Wine x86_64 and i386. With `WINE_EXPERIMENTAL=none`, the upstream tests fail with the stub
-    answers and nothing crashes. The Windows 11 host (x64 and x86) passed the 267 tests of 9464442f; the off test is skipped there.
+  * The upstream tests lose their todo_wine markers.
+  * `test_DispatcherQueue_Statics` is new: GetForCurrentThread, priority order, a one-shot timer, and a controller released
+    without a shutdown.
+  * `test_GetDispatcherQueueForCurrentThread` is new.
+  * Results: 279 tests, 0 failures on Wine x86_64 in a freshly booted prefix. A prefix without the class registration fails
+    the DispatcherQueue statics tests (REGDB_E_CLASSNOTREG).
+
+## windows.ui: Windows.UI.Composition.CompositionCapabilities (UWP, Wine branch `claude/composition-capabilities-v2` fec548d1, 2026-11-28)
+
+* `include/windows.ui.composition.idl`: `ICompositionCapabilities`, `ICompositionCapabilitiesStatics` and the runtime class,
+  from the public metadata (UniversalApiContract 4.0, agile, both threading models).
+* `dlls/windows.ui/compositioncapabilities.c` (new), `main.c`, `private.h`, `classes.idl`, `Makefile.in`.
+  * `GetForCurrentView` fails with E_ACCESSDENIED on a thread without a DispatcherQueue (asked through
+    `GetDispatcherQueueForCurrentThread`). Otherwise it returns a new object per call.
+  * `AreEffectsSupported` and `AreEffectsFast` return FALSE.
+  * `Changed` is accepted and never raised.
+* Measured on Windows 11 (`tests/uwp/alpc/compcaps-probe.cpp`): E_ACCESSDENIED without a queue; with one, a new object per call
+  that reports effects as supported and fast (on a GPU).
+* Why FALSE: Wine's system compositor has no effects (`dlls/windows.ui/compositor_stub.c`). With TRUE, the Windows App SDK
+  builds a Windows.UI.Composition effect graph for the menu's acrylic and fails on the missing
+  `CompositionEffectSourceParameter`. With FALSE the backdrop takes its fallback colour, as on Windows without effect support.
+  That colour is not painted yet: the system compositor is a stub. That is why the flyouts show a black frame and the editor
+  shows through.
+* Tests: `dlls/windows.ui/tests/compositioncapabilities.c`, 17 tests, 0 failures on Wine x86_64 and i386. On Windows the
+  supported/fast values are hardware-dependent (`broken()`).
+
+## user32, win32u: IsWindowInDestroy (UWP, Wine branch `claude/iswindowindestroy` 55a8d5ab, c9cd4cb5, 74567ca9, 2026-11-28/29)
+
+* `dlls/user32/win.c`, `user32.spec`: `IsWindowInDestroy` was missing. The Windows App SDK imports it through
+  `api-ms-win-rtcore-ntuser-private-l1-1-0`, and a call aborted Notepad when switching menus.
+* `dlls/win32u/window.c`, `ntuser_private.h`, `include/ntuser.h`:
+  * `WIN_IN_DESTROY` is set right after the HCBT_DESTROYWND hook in DestroyWindow, before the window is hidden. A child destroyed
+    with its parent gets it just before its WM_NCDESTROY. It stays until the handle is freed.
+  * `NtUserCallHwnd_IsWindowInDestroy` is a new code, appended after `NtUserCallHwnd_PresentClientSurfaces`.
+  * Windows of other processes report FALSE.
+* Measured on Windows 11 (`tests/uwp/alpc/iswindowindestroy-probe.c`):
+  * a live window or the desktop window gives 0;
+  * NULL or a destroyed window gives 0 with ERROR_INVALID_WINDOW_HANDLE;
+  * a window passed to DestroyWindow is in destroy from right after the CBT hook: through its hiding, deactivation and loss of
+    focus, then WM_DESTROY and WM_NCDESTROY. The value is 0x80; Wine returns TRUE;
+  * a child destroyed with its parent is not in destroy during its WM_DESTROY, only from its WM_NCDESTROY on.
+  * Wine's output of the probe now matches these values.
+* Why the timing matters: with the flag set only at WM_DESTROY, and on children at their WM_DESTROY, XAML got different answers
+  than on Windows. Notepad then fail-fasted after Alt+E in 3 of 3 runs (lab, same build). With Windows' timing, 3 of 4 runs
+  get through File, Edit and View.
+* Upstream candidate: yes.
+* Tests: `test_IsWindowInDestroy` in `dlls/user32/tests/win.c`. It checks a live, NULL, desktop and destroyed window, the hiding
+  during DestroyWindow, WM_DESTROY and WM_NCDESTROY, and a child. user32:win on x86_64 and i386 shows only the 3 pre-existing
+  mouse-input failures of the lab (win.c:10628/10693/10694).
+
+## dataexchange: CoreDragDropManager remove_TargetRequested and AreConcurrentOperationsEnabled (UWP, Wine branch `claude/dragdrop-remove-target` c89b1cef, 2026-11-29)
+
+* `dlls/dataexchange/main.c`:
+  * `remove_TargetRequested` returns S_OK for any token. Stock Wine returned E_NOTIMPL.
+  * `AreConcurrentOperationsEnabled` starts FALSE and keeps what is put. Stock Wine returned E_NOTIMPL.
+  * `add_TargetRequested` is unchanged (a stub token): no drop operation raises TargetRequested here.
+* Measured on Windows 11 (`tests/uwp/alpc/dragdrop-probe.cpp`, through `IDragDropManagerInterop::GetForWindow`): remove returns
+  S_OK for the token handed out, for it again, and for a token never handed out, also after DestroyWindow.
+  `AreConcurrentOperationsEnabled` starts FALSE and reads back what is put.
+* Why: XAML of the Windows App SDK registers a drop target for a popup window (a menu flyout) and removes it when the popup
+  closes. It fail-fasts when the removal fails.
+* Upstream candidate: yes. The upstream test already expected these results (its six todo_wine markers are removed).
+* Tests: dataexchange, 32 tests, 0 failures on Wine x86_64 and i386.
 
 ## imm32: CtfImmTIMActivate, text services on window activation (UWP, Wine branch `claude/ctfimm-tim`, 2026-11-26)
 
