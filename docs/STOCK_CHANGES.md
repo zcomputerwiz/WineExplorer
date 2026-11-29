@@ -5699,3 +5699,20 @@ test sometime (failing closed is the safe direction).
 
 Tests: the commits' Wine tests; on WineExplorer T1 and the full normal suite (s0_token, s0_hive, s0_hardening, s0_service,
 svc_table, c3).
+
+## WinUI islands over their parent, and a flat backdrop in the extended frame (2026-11-27)
+
+Wine `claude/notepad-bars`, two commits on 864886e6. Windows Notepad (WinUI 3) showed a black tab strip and status bar:
+- `dlls/wined3d/swapchain.c` (`dcomp_background_for_window`, `dcomp_capture_background`): a child DirectComposition
+  target with `WS_EX_NOREDIRECTIONBITMAP` (a WinUI island) composes over its parent's GDI pixels under it, not over
+  zeros (before, every island was opaque black). Glass-sheet popup shapes come from the scene's alpha and are unchanged.
+- `dlls/dwmapi/dwmapi_main.c`, `dlls/win32u/dce.c`, `include/wine/dcomp_underlay.h`: a window with a system backdrop
+  (`DWMWA_SYSTEMBACKDROP_TYPE` 2/3/4 or `DWMWA_MICA_EFFECT`) and extended margins, where nothing composes alpha (no
+  DwmAlpha): dwmapi publishes the backdrop colour and the margins (`__wine_dwm_backdrop*` properties), and the window
+  surface flush turns GDI black inside the margins into that colour, as DWM shows the backdrop through GDI's zero alpha.
+  Flat without materials: the theme's face colour, 0x202020 in dark mode. With DwmAlpha the compositor draws it.
+Test: `scripts/wexbuild-root/island-backdrop.sh` (`scripts/island-backdrop-probe.cpp`: Notepad's sequence without
+WinUI), light and dark, 10/10 on Xvfb. The parent underlay applies only where nothing blends alpha (no DwmAlpha on the
+top-level). The c4_dwm_popup and c4_dwm_menu checks, run standalone on wexbuild: composition off, both pass before and
+after; composition on, identical before and after (that setup lacks the suite's compositor). Not run: the Wayland session (the flush is shared, so it applies there too), the
+`c4_dwm_popup`/`c4_dwm_menu` suite sections, Notepad itself.
