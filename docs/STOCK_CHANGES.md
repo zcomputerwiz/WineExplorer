@@ -5894,3 +5894,21 @@ Wine `claude/b162-pipe-instance` (on `claude/b159-pipe-sd`):
   suite's probes (accounts, eventlog, system tier, E1).
 - Test `test_pipe_descriptor` (kernel32): a child process makes the second instance; refused without the right, and
   with a grant of `0x14` (FILE_APPEND_DATA | FILE_WRITE_EA, which `GENERIC_WRITE` needs) its handle has no WRITE_DAC.
+
+## B149: connections of a new RPC association bind into one association group (2026-11-29; upstream candidate)
+
+Wine `claude/b149-rpc-assoc-group` (on development):
+
+- `dlls/rpcrt4/rpc_assoc.c`, `rpc_assoc.h` (`RpcAssoc_GetClientConnection`, `bind_cs`): a client association learned
+  its association group id only when a connection went back to the idle pool. A connection made while the first was
+  still in its first call, or several made at once, bound with group 0, and the server put each in a new group.
+  Context handles belong to their group, so a handle made on one connection was unknown on another, and a call that
+  carried it there faulted with `nca_s_fault_context_mismatch` (`ERROR_INVALID_HANDLE`). Now the group id is recorded
+  as soon as a bind is accepted, and while it is unknown connections bind one at a time, so they all join the group
+  the first `bind_ack` names; a failed bind records nothing and the next one binds as the first; once the group is
+  known nothing waits. WineExplorer met it in the elevation clients: two requests that start the stopped broker
+  service at once from one process (one thread's service handle failed while the other's `StartService` held the
+  first connection; KNOWN_BUGS B149).
+- Test: `rpcrt4:server` `ncalrpc_assoc_group` (a new `hold_call` keeps the first connection busy; `get_handle` makes
+  the second; the handle is then used on the first). The suite's `c5_concurrent` tests the cold case again (the B146
+  warm-up is gone).
