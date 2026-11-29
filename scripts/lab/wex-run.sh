@@ -36,6 +36,18 @@ set -u
 # file during a run cannot change the run.
 main() {
 MODE=${1:?labsuite|normalsuite|t1suite|lab|normal|full|labt1|build|clean}
+# Runners only, before anything is created: a run in the owner's shared Debian distribution (the VM test distro,
+# with other agents' guests in it) changed its accounts and /var/tmp (2026-11-28). A runner is a WSL distribution
+# named wexbuild* or wexgpo*, or one with the marker /etc/wineexplorer-runner (the provisioning scripts create it);
+# WEX_RUNNER_OK=1 accepts a throwaway machine.
+case "${WSL_DISTRO_NAME:-}" in
+wexbuild*|wexgpo*) ;;
+*)  if [ ! -e /etc/wineexplorer-runner ] && [ "${WEX_RUNNER_OK:-}" != 1 ]; then
+        echo "wex-run.sh: refused: '${WSL_DISTRO_NAME:-not WSL}' is not a runner (wexbuild*, wexgpo*, or a machine" \
+             "with /etc/wineexplorer-runner); WEX_RUNNER_OK=1 for a throwaway machine (docs/TOOLING.md, \"wex-run\")" >&2
+        exit 2
+    fi ;;
+esac
 D=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 TREE=$(basename "$D")
 SNAP=/root/wex-snap/$TREE
