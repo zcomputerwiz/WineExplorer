@@ -6240,6 +6240,8 @@ Wine `claude/b187-dxgi-teardown` 6e517921, on the B169 pair. `dlls/dxgi/swapchai
 - The last Release now destroys the composition window after `wined3d_swapchain_decref`, through
   `dcomp_destroy_window`. That means directly on the window's own thread, and with a posted `WM_CLOSE` otherwise.
 - The window handle is saved first, because the swapchain may be freed by the decref.
+- A composition window whose thread never handles messages still leaks until that thread exits, because the posted
+  `WM_CLOSE` waits in its queue. That is no worse than before, when the cross-thread `DestroyWindow` failed outright.
 - Before, `DestroyWindow` ran on the releasing thread, which fails and leaks the window when that thread is not the
   window's. It also ran before the queued presents and the release of the device context.
 - Measured first (WE `tests/uwp/alpc/dcomp-lockorder-probe.cpp`): one thread holds `ID3D11Multithread` and calls
