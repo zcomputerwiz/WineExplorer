@@ -711,6 +711,40 @@ M2's rule stands: all of a wait's objects are evaluated in one place before any 
   `WAIT_ABANDONED`). When the holder's server itself dies or its epoch ends otherwise (M6), the owner abandons every
   mutex owned by an identity of that peer and drops its waits; no `ABANDON` frame is needed for that case.
 
+### The holder's side of a wait (addendum to draft 2, 2026-11-30, for review before the code)
+
+Writing step 3 showed that ntdll cannot drive cancel-then-decide on its own. After a user or kernel APC, ntdll's
+`server_select` calls `select` again with the same handles, so a hook keyed to one `select` call would start a second
+remote wait. A timeout reaches ntdll as a bare wake-up (`{cookie, signaled}`), with no reply in which to say that a
+remote wait is still pending. The holder's own server can do it, with three small hooks in `server/thread.c` beside
+the stock part already passed:
+
+- **Routing** (`wait_on_handles`, one branch, only when `session0_client`): when the objects are stand-ins
+  (`x_rsync`), they are replaced by one **wait call** object (`x_wcall`) that sends `WEX_X_WAIT`. The thread's wait is
+  then a wait on that one object, with the thread's own flags and timeout. The wait call is kept on the thread
+  (`current->x_wcall`) while pending, and a `select` again with the same handles reuses it instead of sending another
+  `WEX_X_WAIT`: the kernel-APC loop and the loop after a user APC. A `select` that finds a user APC already queued
+  (alertable) starts no remote wait: `check_wait` returns the APC first anyway.
+- **Hold, then decide** (`check_wait`, before it returns `STATUS_USER_APC` or `STATUS_TIMEOUT`; `thread_timeout`,
+  before `end_wait`): when the wait is a pending wait call, `x_wait_decided()` sends `WEX_X_CANCEL` once and answers
+  "not yet", and the thread keeps waiting. The owner answers either `STATUS_CANCELLED` or the grant that raced the
+  cancel. The wait call becomes signaled, and its `satisfied` callback sets the wait's status (`set_wait_status`):
+  the grant (index or abandoned), or for "cancelled" the status that was held back (`STATUS_TIMEOUT`,
+  `STATUS_USER_APC`). A user APC is not dequeued while it is held, so after a grant it stays queued for the next
+  alertable wait, as on Windows. Cost on the local path: one test of a flag in `struct thread_wait` at those two
+  places.
+- **Thread end**: `end_wait( STATUS_THREAD_IS_TERMINATING )` removes the wait call from the wait, and its
+  `remove_queue` sends the cancel without waiting. A late grant of a mutex is then covered by the thread's
+  `ABANDON`. A late grant of an event or semaphore is lost with the thread, which Windows cannot show (a thread does
+  not end inside a wait's grant).
+
+Session 0's side: `WEX_X_WAIT` starts `remote_wait_start()`. Its `done()` only records the status and queues the
+reply on a zero-delay timeout (R2). `WEX_X_CANCEL` with the wait's call number in `ref` withdraws the wait, or, if
+the reply is already queued or sent, answers nothing new: the holder gets the grant. A wait's reply is cached like a
+`TRY` until the holder's low-water mark passes it. A cached grant whose peer's epoch ends is given back (mutex:
+abandoned with the peer's identities; semaphore: released; auto-reset event: set). Waits are left out of the mark,
+which advances with `WEX_X_ACK`, and the caps are C2's.
+
 ### Mixed waits
 
 - **Wait-any mixing local and global objects is in X1** (review: yes): M2's hint loop (subscription notices set
