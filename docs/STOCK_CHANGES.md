@@ -6526,7 +6526,7 @@ stored mode; no stale (0,0) stays, an installed system needs no fresh prefix. A 
 
 ## B208: zone positions through the output layout, and the echo of the driver's own request (2026-11-30)
 
-`dlls/winewayland.drv` (`display.c`, `wayland_zones.c`, `waylanddrv.h`; Wine `claude/b208-move-position`, 63456bbe5a9; `wayland_zones.c` is
+`dlls/winewayland.drv` (`display.c`, `wayland_zones.c`, `waylanddrv.h`; Wine `claude/b208-move-position`, ca5b6853cb8; `wayland_zones.c` is
 this project's, `display.c` and `waylanddrv.h` are stock files): the zone's coordinates (the compositor's logical space) and Win32's
 pixels were converted with `map_point_to_surface` / `map_point_from_surface`, one factor from the origin, which is right only while every
 output has the same scale. `wayland_output_layout_map` converts from the origin of the output the point is on (the physical origins are the
@@ -6553,7 +6553,7 @@ a redundant one, so the newest echo clears the older ones by itself; the clearin
 CASE=move`: the window stays at (1340,60) on the 150% output and back restores (150,100) (before (397,18) or (2010,90)); `wayland-scale-cycle.sh`
 with the plain window and with a hosted foot, 2 runs each, 5/5 and 9/9 as without the change; `CASE=max` on one output 14 pass, 5 fail as without
 it (the hosted restore). The version that took the output's scale as the factor from the first moment passed the move case and failed the
-scale cycle (the plain window's top left moved by 1.5 at 150%): the baseline passes, so it was the change. With the final rule (63456bbe5a9):
+scale cycle (the plain window's top left moved by 1.5 at 150%): the baseline passes, so it was the change. With the final rule (ca5b6853cb8):
 `CASE=dpimove` (scripts/dpimove.c under Wine, four awareness variants: every one completes, 80 log lines, the window at (1380,100) on
 monitor 2), `CASE=dragback` 3 of 3, `CASE=move` (the position), `wayland-scale-cycle.sh` 3 runs each, plain 5/5 and hosted foot 9/9.
 Under heavy CPU load (16 busy loops) the hosted foot's scale cycle fails in some runs with and without this change (the window at its logical
