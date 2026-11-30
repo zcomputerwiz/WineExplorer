@@ -6495,7 +6495,7 @@ Details, probes and the upstream text: `docs/SCENEFX_OCCLUDED_BLUR.md`.
 
 ## B141: a display source keeps its position when its driver reports a single mode (2026-11-30; upstream candidate)
 
-`dlls/win32u/sysparams.c`, `add_modes` (Wine `claude/b141-single-mode-position`, 719fbfb2, 7 lines): when the driver reports exactly one
+`dlls/win32u/sysparams.c`, `add_modes` (Wine `claude/b141-single-mode-position`, 48339ed8, 7 lines): when the driver reports exactly one
 host mode, `physical` is that mode, which carries no position, and the monitor rectangle derived from it lost its place in the
 virtual screen (two Wayland outputs side by side, such as a headless or a nested compositor's, were both at (0,0)). The current
 mode's position (`DM_POSITION`) is copied to `physical` in that case. Not a WineExplorer-only fault: stock Wine has the same
@@ -6518,3 +6518,8 @@ development 2f580fd1 alone, then with the change (rebuilt incrementally from tha
 failures, 39 todo at 64 bits and 38 at 32, 11 skipped; sysparams: 10 failures, 29 todo; the failures are the mode changes Xvfb does not
 accept, `ChangeDisplaySettingsExA` returning -2). The two-output check: 2f580fd1 alone reports `0 0 1280 800` twice, with the change
 `0 0 1280 800` and `1280 0 2560 800`.
+
+Upgrade in place (review check, 2026-11-30): a prefix first started on 2f580fd1 alone, which stored the second output at (0,0), then
+started with the change: `0 0 1280 800` and `1280 0 2560 800` at once, `set_winstation_monitors` `virt (1280,0)-(2560,800)`. With a
+single host mode `get_virtual_modes` makes no virtual modes, so `current` stays the driver's (with its position) and is written over the
+stored mode; no stale (0,0) stays, an installed system needs no fresh prefix. A fresh prefix gives the same result.
