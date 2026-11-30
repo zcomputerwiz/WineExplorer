@@ -1,6 +1,6 @@
 # A service starts a process in a user's session (B216 step 2): design note, draft 2
 
-Status: draft 2, 2026-11-30, for the Session 0 reviewer. **No code**: whether the trust edge (session 0 starting a
+Status: draft 2, 2026-11-30, accepted by the Session 0 reviewer with A1. **No code**: whether the trust edge (session 0 starting a
 process in a user's session) is built at all is the owner's decision, which the orchestrator has asked for. Draft 1
 (a3bca307) and the review are at the end.
 
@@ -133,6 +133,11 @@ user), the target session and user, the image path in full, the **command line s
 
 - Session 0 restarts while a launch is pending: a request whose link died before the process was resumed is
   cancelled on the user's side (the suspended process is ended). The service is gone anyway.
+- **A1, an orphaned suspended process.** A service that asked for `CREATE_SUSPENDED`, got 5 from
+  `AssignProcessToJobObject` and closed its handles without resuming would leave the process suspended in the user's
+  session for good (it cannot terminate it either). Rule: when every session 0 stand-in of a launched process is
+  closed while it is still suspended (never resumed), the user's side ends it. The returned process handle does not
+  get `PROCESS_TERMINATE` (kept as small as section 6 says).
 - The user logs off while a launch is pending: 1245 (`ERROR_NOT_LOGGED_ON`).
 - The session's link goes away between `WTSQueryUserToken` and `CreateProcessAsUserW`: the bound token's session has
   no link any more, 1008.
@@ -156,7 +161,14 @@ user), the target session and user, the image path in full, the **command line s
   - the user's side refuses a launch request that did not come over session 0's link (a local caller: 5);
   - the caps: the fifth pending launch and the 31st in a minute give 1450, logged at half;
   - the audit entries (journal and Event Log), the command line shortened;
-  - session 0 restarting while a launch is pending: no process left suspended in the user's session.
+  - session 0 restarting while a launch is pending: no process left suspended in the user's session;
+  - A1: started suspended, the job refused (5), the handles closed without a resume: the process is gone.
+
+## Draft 2's review (2026-11-30)
+
+Accepted, with A1 (added in section 8, with its test row). Ready for the owner's decision; no code before it.
+Context 2 stays out of scope; a possible follow-up ("a launch elevated on the strength of an existing consented
+process of that user") is recorded on B218.
 
 ## Draft 1 and its review (2026-11-30)
 
