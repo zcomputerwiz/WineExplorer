@@ -257,7 +257,7 @@ int main(int argc, char **argv)
     if (!strcmp(argv[1], "recursion"))
     {
         query_fn fn = (query_fn)GetProcAddress(GetModuleHandleA("ntdll.dll"), "NtQueryMutant");
-        LONG info[3] = { 0 };
+        struct { LONG count; BOOLEAN owned, abandoned; } info = { 0 };
         BOOL r1, r2, r3;
 
         h = open_any(argv[2], SYNCHRONIZE | MUTANT_QUERY_STATE);
@@ -266,7 +266,8 @@ int main(int argc, char **argv)
         {
             check(WaitForSingleObject(h, 5000) == 0, "first acquisition");
             check(WaitForSingleObject(h, 0) == 0, "second acquisition (recursive)");
-            check(!fn(h, 0, info, sizeof(info), NULL) && info[1] == 1, "OwnedByCaller while held");
+            check(!fn(h, 0, &info, sizeof(info), NULL) && info.owned && info.count == -1,
+                  "OwnedByCaller while held (CurrentCount -1)");
             r1 = ReleaseMutex(h);
             r2 = ReleaseMutex(h);
             SetLastError(0);
