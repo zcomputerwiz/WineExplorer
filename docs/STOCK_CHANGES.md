@@ -6333,3 +6333,26 @@ Wine `claude/b169-dcomp-close`:
   separate. No deterministic test: the crash needs a sent message to arrive during the release. dxgi_test and
   dcomp_test, 64-bit and 32-bit, give the same results with and without the change (dxgi: the same 67 failures of the
   lab's virtual display, refresh rate and window size, in both; dcomp: 0).
+
+## winex11: VkKeyScanEx answers as Windows' layout tables do (2026-11-30; upstreamable)
+
+Wine `claude/vkkeyscan-us`:
+
+- `dlls/winex11.drv/keyboard.c` (`X11DRV_VkKeyScanEx`, new `find_keysym_key`): compared with Windows 11 on the US
+  layout for every character 0 to 0x2ff (`tests/uwp/alpc/vkscan-probe.c`), Wine differed for 20 characters. '(' and
+  ')' had no key: `XKeysymToKeycode`'s first key for them is evdev's keypad parenthesis, which has no virtual key.
+  '<' gave the pc105 extra key (`VK_OEM_102`, where Windows gives Shift+`VK_OEM_COMMA`). Control characters went
+  through X special keysyms (0x14 Scroll Lock, 0x03 Ctrl+C; 0x00, 0x1c to 0x1f and 0x7f no key), where Windows gives
+  Ctrl combinations of its layout (0x03 `VK_CANCEL`, 0x0a Ctrl+Return, 0x13 Ctrl+S, 0x00 Ctrl+Shift+2, 0x7f
+  Ctrl+Backspace).
+- Control characters (below 0x20 and 0x7f) are now answered by win32u's layout tables (the driver returns -256; the US
+  table has Windows' Ctrl columns). winex11 has no per-layout tables, so with another X layout the control characters
+  follow the US Ctrl combinations: Ctrl+letter is positional by virtual key and right on every layout, but the
+  punctuation rows (Ctrl+`VK_OEM_5`, Ctrl+Shift+2, 6 and minus) can differ from that layout's Windows. For the others every
+  key that has the keysym is considered: one with a virtual key on the lowest shift level, the pc105 extra key only
+  when no other key has it.
+- The Windows App SDK asks `VkKeyScanExW` for 224 characters when Notepad opens its Edit menu.
+- Test: `dlls/user32/tests/input.c` `test_VkKeyScanEx_us`, the measured values; it skips (and checks nothing) unless the
+  thread's layout is US (0x04090409). Run user32:input alone on its display: a shared X display gave keyboard-hook
+  noise. Lab: the probe
+  matches Windows for all 768 characters; user32:input passes on 64-bit and 32-bit.
