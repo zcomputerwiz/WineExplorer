@@ -5930,7 +5930,10 @@ boundary, signed off with conditions by the orchestrator and the Session 0 revie
 
 - **Off by default, behind `WINE_EXPERIMENTAL=delegatedinput`.** With it on, Notepad's UI thread still fail-fasts in
   the Windows App SDK (`Microsoft.UI.Input`, `E_UNEXPECTED`) after a delegated press (B175). Without it, `DelegateInput`
-  does what stock Wine did (nothing, returns 1), no sink gets a delegate, and nothing below runs on the mouse path.
+  does what stock Wine did (nothing, returns 1) and no sink gets a delegate: the mouse path then reads one counter per
+  message and does nothing else. Two parts run regardless of the flag: dcomp still publishes the sink property (inert
+  while no sink has a delegate), and `GetPointerInputTransform` is exported (`ERROR_NO_DATA` for a pointer without a
+  transform, as documented).
 - `dlls/user32/input.c`, `user32.spec`: `DelegateInput` (ordinal 2503) takes its seven arguments (stock: six, a stub)
   and goes to win32u through `NtUserCallHwndParam_DelegateInput` (`include/ntuser.h`, `struct delegate_input_params`).
   The first argument is the source thread id (0: the caller), the fourth the delegate window, the seventh the sink;
@@ -5948,7 +5951,8 @@ boundary, signed off with conditions by the orchestrator and the Session 0 revie
   target whose committed tree (portal snapshots included) holds a sink publishes it as the window property
   `__wine_dcomp_input_sink` (`include/wine/dcomp_underlay.h`), outside the device lock, own-process windows only.
 - `dlls/win32u/message.c` (`process_mouse_message`): button downs, ups and moves (hover too), for a window of the
-  process that carries the property (or whose parent does), are posted to the delegate as `WM_POINTERDOWN`/`UP`/`UPDATE`
+  process that carries the property (or the island's own `InputSiteWindowClass` child of the same thread; a plain
+  child of any thread keeps its input), are posted to the delegate as `WM_POINTERDOWN`/`UP`/`UPDATE`
   (pointer 1, primary) and accepted, even on a peek; leaving an island posts `WM_POINTERLEAVE`; the wheel is not
   diverted (all measured). The delegate's thread updates its pointer state when it retrieves the message, so its
   `GetPointerInfo` works. The mouse-to-pointer switch is one helper shared with mouse in pointer. X buttons are
@@ -5956,8 +5960,11 @@ boundary, signed off with conditions by the orchestrator and the Session 0 revie
 - **Deviations:** no capture (capture is observable), so an up released over another thread's window is not
   diverted, and leaving the process's windows posts no leave (Windows does both, measured); the pointer message
   reaches the input thread only after the UI thread has retrieved the mouse message (input waits for a busy UI thread,
-  and can overtake queued keys): B172, phase 2 routes it in the server.
+  and can overtake queued keys): B172, phase 2 routes it in the server. Until then, a later press with no other
+  button held (or a move with none held) drops a delegate whose up went elsewhere. A window that shows several sinks
+  (several portals) publishes the first, with a FIXME: Windows hit-tests the visuals.
 - Tests: `dlls/user32/tests/input.c` `test_delegated_input` (the argument checks also pass on Windows; the routing,
   one pointer message per click with a peek first, `GetPointerInfo` and `GetPointerInputTransform` on the delegate's
-  thread, the island gets nothing, and gets the click back without the property). The test sets
+  thread, the island gets nothing, a plain child of another thread keeps its clicks, and the island gets the click
+  back without the property). The test sets
   `WINE_EXPERIMENTAL=delegatedinput` for itself. 64-bit only: the 32-bit sink block layout is not known.

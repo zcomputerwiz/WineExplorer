@@ -94,7 +94,7 @@ application; the design below uses the window that shows the island.
 
 Signed off with conditions by the orchestrator and the Session 0 reviewer (2026-11-29); the conditions are folded in below.
 
-**Status (Wine `claude/delegated-input` e699506c): behind `WINE_EXPERIMENTAL=delegatedinput`.** Everything below works in
+**Status (Wine `claude/delegated-input` 2195bfce, reviewed: GO behind the flag): behind `WINE_EXPERIMENTAL=delegatedinput`.** Everything below works in
 the lab: Notepad's input thread gets the hover, the press and the transform, and reads the same pointer data Windows
 gives (points 12, 13, 19, 20). Then Notepad's UI thread fail-fasts in `Microsoft.UI.Input` (`FAST_FAIL_FATAL_APP_EXIT`,
 `E_UNEXPECTED`), with no Wine call and no fixme between the press and the fail-fast (B175). Without the flag,
