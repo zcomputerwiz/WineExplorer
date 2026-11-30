@@ -9,6 +9,8 @@ build_dir="${WEXCOMP_BUILD_DIR:-$ROOT_DIR/build/wexcomp}"
 out_dir="${OUT_DIR:-$ROOT_DIR/installer/live-build/config/packages.chroot}"
 test -f "$source_dir/meson.build" || { echo 'Initialize the wexcomp submodule first.' >&2; exit 1; }
 git -C "$source_dir" diff --quiet HEAD -- || { echo 'Compositor source has uncommitted changes.' >&2; exit 1; }
+# SceneFX is linked statically into wexcomp-fx and its MIT notice must ship with it: check before the long builds
+test -f "$source_dir/subprojects/scenefx/LICENSE" || { echo 'The vendored SceneFX has no LICENSE; its notice must ship with wexcomp-fx.' >&2; exit 1; }
 revision=$(git -C "$source_dir" rev-parse HEAD)
 # the commit's time before its hash, so that a later commit always has the higher version (a hash alone does not sort);
 # "wex" sorts after the "git" of the older versions (0.8.3+git<hash>), so an installed one is upgraded
@@ -40,10 +42,8 @@ mkdir -p "$package_dir/DEBIAN" "$package_dir/usr/local/bin" "$package_dir/usr/sh
 install -m755 "$build_dir/labwc" "$package_dir/usr/local/bin/wexcomp"
 install -m755 "$fx_build_dir/labwc" "$package_dir/usr/local/bin/wexcomp-fx"
 install -m644 "$source_dir/LICENSE" "$package_dir/usr/share/doc/wexcomp/copyright"
-# the vendored SceneFX (MIT) in wexcomp-fx
-if [ -f "$source_dir/subprojects/scenefx/LICENSE" ]; then
-    install -m644 "$source_dir/subprojects/scenefx/LICENSE" "$package_dir/usr/share/doc/wexcomp/scenefx-LICENSE"
-fi
+# the vendored SceneFX (MIT) is linked into wexcomp-fx, so its notice ships with it: a missing file ends the build
+install -m644 "$source_dir/subprojects/scenefx/LICENSE" "$package_dir/usr/share/doc/wexcomp/scenefx-LICENSE"
 if [ -f "$source_dir/subprojects/libsfdo/LICENSE" ]; then
     install -m644 "$source_dir/subprojects/libsfdo/LICENSE" "$package_dir/usr/share/doc/wexcomp/libsfdo-LICENSE"
 fi

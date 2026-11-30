@@ -109,6 +109,23 @@ wex_start_compositor()
     done
     test -S "$XDG_RUNTIME_DIR/$shell_socket"
 }
+# Ends the compositor just started, bounded: SIGTERM, up to about 2 seconds, then SIGKILL. A wexcomp-fx stuck in GPU
+# initialisation (a hung driver, an uninterruptible wait) must not hold the session up, with wexcomp never starting.
+wex_stop_compositor()
+{
+    local i
+    kill "$compositor" 2>/dev/null || true
+    for ((i=0;i<20;i++)); do
+        kill -0 "$compositor" 2>/dev/null || break
+        sleep .1
+    done
+    if kill -0 "$compositor" 2>/dev/null; then
+        echo "The compositor did not end on SIGTERM; sending SIGKILL"
+        kill -KILL "$compositor" 2>/dev/null || true
+    fi
+    wait "$compositor" 2>/dev/null || true
+    compositor=
+}
 fx_bin="${WEX_WEXCOMP_FX_BIN:-/usr/local/bin/wexcomp-fx}"
 case "${WEX_BLUR:-$wex_blur_default}" in 1|auto) want_fx=1 ;; *) want_fx=0 ;; esac
 if [ -z "${WEX_WEXCOMP_BIN:-}" ] && [ "$want_fx" = 1 ] && [ -x "$fx_bin" ] && wex_render_node; then
@@ -116,9 +133,7 @@ if [ -z "${WEX_WEXCOMP_BIN:-}" ] && [ "$want_fx" = 1 ] && [ -x "$fx_bin" ] && we
     wex_start_compositor "$fx_bin" || {
         echo "wexcomp-fx did not start; starting wexcomp"
         cat "$state/compositor.log"
-        kill "$compositor" 2>/dev/null || true
-        wait "$compositor" 2>/dev/null || true
-        compositor=
+        wex_stop_compositor
         rm -f "$XDG_RUNTIME_DIR/$shell_socket"
         wex_start_compositor "$compositor_bin" || compositor_failed
     }
