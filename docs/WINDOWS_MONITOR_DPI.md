@@ -79,3 +79,5 @@ outputs, HEADLESS-2 at 150% to the right of HEADLESS-1 (Wine `2f580fd1` + the B1
 So the size of a window moved to the 150% output (B209) can only come from the shell's conversion today; per Windows (rule 2b) that
 conversion belongs to unaware and system-aware windows, and a per-monitor-aware one would need the driver to report each output's DPI (96
 times its scale) so that win32u sends `WM_DPICHANGED` and the program resizes itself: a larger change of its own, not part of B209.
+
+Until that row lands the shell converts every window (win32u reports 96 DPI on every output and sends no WM_DPICHANGED, so every program is effectively system-aware); once the driver reports per-output DPI, `scale_window` must skip per-monitor-aware windows, or a program that applies WM_DPICHANGED is resized twice.

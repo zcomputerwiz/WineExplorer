@@ -6526,11 +6526,15 @@ stored mode; no stale (0,0) stays, an installed system needs no fresh prefix. A 
 
 ## B208: zone positions through the output layout, and the echo of the driver's own request (2026-11-30)
 
-`dlls/winewayland.drv` (`display.c`, `wayland_zones.c`, `waylanddrv.h`; Wine `claude/b208-move-position`, 63456bbe5a9; `wayland_zones.c` is
+`dlls/winewayland.drv` (`display.c`, `wayland_zones.c`, `waylanddrv.h`; Wine `claude/b208-move-position`, ca5b6853cb8; `wayland_zones.c` is
 this project's, `display.c` and `waylanddrv.h` are stock files): the zone's coordinates (the compositor's logical space) and Win32's
 pixels were converted with `map_point_to_surface` / `map_point_from_surface`, one factor from the origin, which is right only while every
 output has the same scale. `wayland_output_layout_map` converts from the origin of the output the point is on (the physical origins are the
-ones `UpdateDisplayDevices` uses, `output_info_array_arrange_physical_coords`), with that output's own scale as the factor, except when the surface's
+ones `UpdateDisplayDevices` uses, `output_info_array_arrange_physical_coords`), with the surface's scale as the factor (the surface's number as it always was), except when it and that output's own scale differ by 0.005
+or more and another output has exactly the surface's scale: then the output's own scale is the factor. Without that last rule
+the window across two outputs thrashes; when the two agree within the tolerance the surface's exact number is used and not width over logical
+width (1.50059 for 1280 pixels at 1.5), so with one output nothing differs from the calculation before this function (review R1). The earlier
+wording: the output's own scale as the factor, except when the surface's
 scale and that output's disagree and no other output has the surface's scale: then the surface has not caught up with the output (or the
 output with the surface, the two events arrive in either order) and the surface's scale is the factor, as before; the shell's conversion
 and the hosted frames' hold need both directions to use the surface's number meanwhile. A window across two outputs is told by another
@@ -6553,7 +6557,7 @@ a redundant one, so the newest echo clears the older ones by itself; the clearin
 CASE=move`: the window stays at (1340,60) on the 150% output and back restores (150,100) (before (397,18) or (2010,90)); `wayland-scale-cycle.sh`
 with the plain window and with a hosted foot, 2 runs each, 5/5 and 9/9 as without the change; `CASE=max` on one output 14 pass, 5 fail as without
 it (the hosted restore). The version that took the output's scale as the factor from the first moment passed the move case and failed the
-scale cycle (the plain window's top left moved by 1.5 at 150%): the baseline passes, so it was the change. With the final rule (63456bbe5a9):
+scale cycle (the plain window's top left moved by 1.5 at 150%): the baseline passes, so it was the change. With the final rule (ca5b6853cb8):
 `CASE=dpimove` (scripts/dpimove.c under Wine, four awareness variants: every one completes, 80 log lines, the window at (1380,100) on
 monitor 2), `CASE=dragback` 3 of 3, `CASE=move` (the position), `wayland-scale-cycle.sh` 3 runs each, plain 5/5 and hosted foot 9/9.
 Under heavy CPU load (16 busy loops) the hosted foot's scale cycle fails in some runs with and without this change (the window at its logical
@@ -6564,13 +6568,17 @@ Wine do.
 
 ## B209: a window's size follows its own surface's scale (2026-11-30)
 
-`dlls/winewayland.drv/wayland_surface.c` (Wine `claude/b209-window-scale`, 702b1646fcd, on the B208 branch): the surface's scale handler posts the
+`dlls/winewayland.drv/wayland_surface.c` (Wine `claude/b209-window-scale`, f7d3b96301e, on the B208 branch): the surface's scale handler posts the
 registered `WineExplorer.WaylandScaleChanged` message to `Shell_TrayWnd` with the window in lParam (the window got it itself before, and nothing
-else sees it), and the first scale of a surface also sets the property `__wex_scale` (the scale the window's placement is in) unless the window has
-one. Coupled change in `src/dlls/wexshell` (`linux_windows.c`, `systray.c`): `scale_window` converts from the window's `__wex_scale` to its
+else sees it), and the first scale of a surface also sets the property `__wex_placement_scale_120` (`WEX_WAYLAND_PLACEMENT_SCALE_PROP`, include/wexwayland.h) (the scale the window's placement is in) unless the window has
+one. Coupled change in `src/dlls/wexshell` (`linux_windows.c`, `systray.c`): `scale_window` converts from the window's `__wex_placement_scale_120` (`WEX_WAYLAND_PLACEMENT_SCALE_PROP`, include/wexwayland.h) to its
 `WEX_WAYLAND_SCALE_PROP` (the global scale only for a window with neither) and claims the new value before moving the window and also for windows
 that keep their own policy (minimized, maximized, fullscreen); `wex_window_scale_changed` converts one window when the tray gets the message with
 a window in lParam. Without the claim before `SetWindowPos` a plain window was converted twice (702 instead of 468 wide), and without it for the
 maximized window its restore was converted by the stale ratio. Tests (headless, two outputs, my lab): plain window moved to HEADLESS-2 467 wide
 (wanted 468), back 311; `wayland-scale-cycle.sh` hosted foot + plain 10 runs, 9 of 9 each; `CASE=dpimove` 9/9; `CASE=dragback` 3/3 (`OUTPUTS=1`);
 `CASE=max` plain 9/9, hosted foot 5 fail as before (B208 (b)). A hosted foot moved across outputs is still not resized (KNOWN_BUGS B209).
+Two outputs both at 100% with HEADLESS-1 cycled to 150% and back, the window on HEADLESS-1 (review T2, `SECOND_OUTPUT=1 wayland-scale-cycle.sh`, headless): 3 of 3 runs
+pass without any tracking of the outputs a surface is on (wl_surface.enter, tried: it changed nothing). The gap remains in the short moment the
+surface's scale and the output's differ while another output has the surface's old scale: unmeasured. Not covered either: an output's
+transform (the stock arrangement ignores it too).
