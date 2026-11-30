@@ -178,7 +178,9 @@ def loader_menu(run=subprocess.run):
 # disk (a first start from a USB stick, a spinning disk, a virtual disk with a cold cache) can take longer than 30 s.
 # Killed with SIGKILL while it holds the mount, it leaves boot storage mounted read-only at /run/vintner/boot, and the
 # start's `vintner bless` can then never mount it read-write (KNOWN_BUGS B212). So the wait is longer than vintner's own
-# retry, and what runs out first gets SIGTERM, which lets vintner unmount, and only after the grace period SIGKILL.
+# retry, and what runs out gets SIGTERM and a grace period before SIGKILL. (Measured on vintner 89670b9: SIGTERM leaves the
+# mount too, so there only the longer wait helps; vintner-boot#114 makes the mount private to the process, and then neither
+# signal leaves anything.)
 VINTNER_STATUS_SECONDS = 120   # vintner: up to 60 s of busy-mount retry on top of a slow disk's mount and scan
 VINTNER_TERM_GRACE = 20
 
