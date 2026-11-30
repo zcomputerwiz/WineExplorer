@@ -240,7 +240,7 @@ done <<<"$SEC_TABLE"
 SEC_SUITE=n
 if [ "${WEX_E1S6_LAB:-0}" = 1 ]; then SEC_SUITE=l; [ "${WEX_LAB_FULL:-0}" != 1 ] || SEC_SUITE=nl; fi
 SEC_DIR="$ROOT/sections"; SNAP="$ROOT/snapshot"
-SEC_FAILED=""; SEC_FATAL=""; SEC_LAST=""; SEC_CUR=""
+SEC_FAILED=""; SEC_FATAL=""; SEC_LAST=""; SEC_CUR=""; SEC_LEFTOVERS=""
 SEC_EL=""      # the user whose session (el_up) is up between sections: a restore brings it back
 SEC_S0=0       # session 0 runs between sections
 SEC_E1S6=0     # the lab's S6 service runs between sections
@@ -359,6 +359,19 @@ section_leave()   # STATUS of the section's subshell
         SEC_RES[$sec_n]=SKIP; SEC_WHY[$sec_n]="$(cat "$SEC_DIR/skip")"; rm -f "$SEC_DIR/skip"
         echo "--- section $sec_n: SKIP (${SEC_WHY[$sec_n]})"; return 0
     fi
+    if [ "$sec_rc" = 0 ]; then
+        # B199: a passing section is checked for leftovers too (cheaply: the names in system32 and syswow64 and the
+        # programs in SNAP_WATCH), so that what it left behind is named here, not found as an odd failure of a later
+        # section (batch 1165: s0_xsection deleted c4_build's test broker and s0_accounts_chain failed with error 2).
+        # Reported by default; WEX_SECTION_LEFTOVERS=fail makes it the section's failure and restores the state.
+        local sec_left
+        sec_left="$(sec_leftovers 2>/dev/null || true)"
+        if [ -n "$sec_left" ]; then
+            SEC_LEFTOVERS="$SEC_LEFTOVERS $sec_n"
+            echo "WARN: section $sec_n left behind: $(tr '\n' ';' <<<"$sec_left" | sed 's/;$//')"
+            [ "${WEX_SECTION_LEFTOVERS:-warn}" = fail ] && sec_rc=1
+        fi
+    fi
     if [ "$sec_rc" = 0 ]; then SEC_RES[$sec_n]=PASS; echo "--- section $sec_n: PASS ($sec_t s)"; return 0; fi
     SEC_RES[$sec_n]=FAIL; SEC_FAILED="$SEC_FAILED $sec_n"
     echo "--- section $sec_n: FAIL ($sec_t s, status $sec_rc)"; echo "FAIL: section $sec_n" >&2
@@ -384,6 +397,8 @@ section_summary()
         fi
         printf 'SECTION %-16s %s%s\n' "$sec_n" "$sec_r" "${sec_w:+ ($sec_w)}"
     done
+    # B199: sections that passed but left system32/syswow64 names or SNAP_WATCH programs changed (WARN lines above)
+    [ -z "$SEC_LEFTOVERS" ] || echo "LEFTOVERS:$SEC_LEFTOVERS"
 }
 
 # -- what a section may change, and putting it back after a failure
@@ -472,6 +487,20 @@ snap_take()
         d="$M/drive_c/windows/$sub"
         ls -A "$d" | LC_ALL=C sort > "$SNAP/$sub.names" && [ -s "$SNAP/$sub.names" ] || return 1
         for f in $SNAP_WATCH; do [ ! -e "$d/$f" ] && [ ! -L "$d/$f" ] || cp -a "$d/$f" "$SNAP/$sub/$f" || return 1; done
+    done
+}
+sec_leftovers()   # B199: the cheap part of snap_diffs, after a passing section: system32's and syswow64's names and SNAP_WATCH
+{
+    local d f sub gone added
+    for sub in system32 syswow64; do
+        d="$M/drive_c/windows/$sub"
+        [ -s "$SNAP/$sub.names" ] || continue
+        if ! diff -q <(ls -A "$d" | LC_ALL=C sort) "$SNAP/$sub.names" >/dev/null; then
+            gone="$(ls -A "$d" | LC_ALL=C sort | comm -13 - "$SNAP/$sub.names" | head -5 | tr '\n' ' ')"
+            added="$(ls -A "$d" | LC_ALL=C sort | comm -23 - "$SNAP/$sub.names" | head -5 | tr '\n' ' ')"
+            echo "$sub: ${gone:+gone ${gone% }}${gone:+${added:+, }}${added:+new ${added% }}"
+        fi
+        for f in $SNAP_WATCH; do [ "$(snap_one "$d/$f")" = "$(snap_one "$SNAP/$sub/$f")" ] || echo "$sub/$f changed"; done
     done
 }
 snap_diffs()   # what differs from the snapshot; nothing when all is as it was
