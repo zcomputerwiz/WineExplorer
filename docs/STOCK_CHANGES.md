@@ -6561,3 +6561,16 @@ place at 150%); the rate in small samples was 3 to 5 of 8 with the change and 2 
 hosted frame, not shown to be caused by this change, and not understood.
 Not done: the size of a window moved to an output of another scale (KNOWN_BUGS B209); `docs/WINDOWS_MONITOR_DPI.md` has what Windows and
 Wine do.
+
+## B209: a window's size follows its own surface's scale (2026-11-30)
+
+`dlls/winewayland.drv/wayland_surface.c` (Wine `claude/b209-window-scale`, 702b1646fcd, on the B208 branch): the surface's scale handler posts the
+registered `WineExplorer.WaylandScaleChanged` message to `Shell_TrayWnd` with the window in lParam (the window got it itself before, and nothing
+else sees it), and the first scale of a surface also sets the property `__wex_scale` (the scale the window's placement is in) unless the window has
+one. Coupled change in `src/dlls/wexshell` (`linux_windows.c`, `systray.c`): `scale_window` converts from the window's `__wex_scale` to its
+`WEX_WAYLAND_SCALE_PROP` (the global scale only for a window with neither) and claims the new value before moving the window and also for windows
+that keep their own policy (minimized, maximized, fullscreen); `wex_window_scale_changed` converts one window when the tray gets the message with
+a window in lParam. Without the claim before `SetWindowPos` a plain window was converted twice (702 instead of 468 wide), and without it for the
+maximized window its restore was converted by the stale ratio. Tests (headless, two outputs, my lab): plain window moved to HEADLESS-2 467 wide
+(wanted 468), back 311; `wayland-scale-cycle.sh` hosted foot + plain 10 runs, 9 of 9 each; `CASE=dpimove` 9/9; `CASE=dragback` 3/3 (`OUTPUTS=1`);
+`CASE=max` plain 9/9, hosted foot 5 fail as before (B208 (b)). A hosted foot moved across outputs is still not resized (KNOWN_BUGS B209).
