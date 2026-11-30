@@ -6251,6 +6251,11 @@ Server protocol 1005.
   `NtFilterToken`) gets `user_deny_only` (kept by its copies); `token_sid_present` then matches the user for deny ACEs
   only, so an allow ACE for the user grants nothing and the user is not the owner for the owner's implicit rights.
   Before, only groups became deny-only and the user always granted: a restricted token meant to narrow access did not.
+  Such a token is no service account at all (`token_service_account` returns -1, so every system-role gate refuses
+  it, the review's R1: a SYSTEM token with SYSTEM disabled, a sandboxed child's, cannot act as SYSTEM) and takes no
+  desktop. The caller class still follows its groups: a token that keeps Administrators enabled is classed an
+  elevated administrator, as it still passes Administrators' allow ACEs on Windows; a sandbox that wants less disables
+  Administrators too.
 - `server/protocol.def` (`get_token_sid` reply `attributes`; generated files), `dlls/ntdll/unix/security.c`: TokenUser
   reports `SE_GROUP_USE_FOR_DENY_ONLY` for such a token, as Windows does.
 - Measured on Windows 11 (build 26300, the host): TokenUser attributes 0x10; TokenOwner unchanged; with the user's own
