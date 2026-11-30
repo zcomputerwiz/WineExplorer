@@ -160,7 +160,7 @@ c4_args          c4_build           n   c4
 c4_r13           c4_build           n   c4
 c4_r8            c4_build           nl  c4
 c4_e1s5          c4_build           n   c4
-c4_lab           c4_build           l   lab
+c4_lab           c4_r8              l   lab
 e1s10_issue      c4_build           l   lab
 c4_bad           c4_build           n   c4
 c4_race          c4_build           n   c4
@@ -518,6 +518,14 @@ sec_leaves()   # SUB/NAME...: what a section leaves on purpose for the sections 
 {               # it (B199). With WEX_SECTION_LEFTOVERS=fail an undeclared leftover fails the section, and the restore of a
                 # failed section puts its whole snapshot back, the declared outputs too (its dependents are skipped anyway)
     printf '%s\n' "$@" >> "$SEC_DIR/leaves"
+}
+wow_config_mark()   # a 32-bit probe's system32\config is redirected to syswow64\config, which nothing after the section
+{                   # needs (B199: c4_r8, c4_lab): wow_config_drop at the section's end removes it when it was not there here
+    WOW_CONFIG="$M/drive_c/windows/syswow64/config"; WOW_CONFIG_HAD=""; [ ! -e "$WOW_CONFIG" ] || WOW_CONFIG_HAD=1
+}
+wow_config_drop()
+{
+    [ -n "$WOW_CONFIG_HAD" ] || rm -rf "$WOW_CONFIG"
 }
 sec_leftovers()   # B199: the cheap part of snap_diffs, after a passing section: system32's and syswow64's names and SNAP_WATCH
 {                 # (what the section declared with sec_leaves left out)
@@ -2261,9 +2269,7 @@ true; ); section_leave $?; fi
 amb_down "$ADM"   # each R8 case starts its own session
 regpath() { echo "Z:${1//\//\\\\}"; }
 if section c4_r8; then set +e; ( section_enter
-# a 32-bit probe's system32\config is redirected to syswow64\config, which nothing after this section needs: removed
-# at the end when it was not there before (B199)
-R8_WOWCFG="$M/drive_c/windows/syswow64/config"; R8_WOWCFG_HAD=""; [ ! -e "$R8_WOWCFG" ] || R8_WOWCFG_HAD=1
+wow_config_mark
 # R8 step 3: dialog protection, loader pin, dialog image
 hive_copy "$ROOT/system.reg.r8"
 
@@ -2396,7 +2402,7 @@ fi
 el_down "$ADM"
 hive_put "$ROOT/system.reg.r8"
 rm -f "$ROOT/system.reg.r8"
-[ -n "$R8_WOWCFG_HAD" ] || rm -rf "$R8_WOWCFG"
+wow_config_drop
 true; ); section_leave $?; fi
 if sec_ok c4_build; then
 rm -f "$SYS32/wexelevate.exe"
@@ -2420,6 +2426,7 @@ true; ); section_leave $?; fi
 if [ "${WEX_E1S6_LAB:-0}" = 1 ]; then
     e1s6_start "$BUILD/server/wineserver" "$GRP" "$ROOT"; SEC_E1S6=1   # from here on for the rest of the run
     if section c4_lab; then set +e; ( section_enter
+    wow_config_mark
     for arch in 64 32; do
         pimage="$(winpath /home/$ADM/wexel/p$arch.exe)"
         for transport_case in accept stale replay late owner disconnect cancel child-impostor; do
@@ -2598,6 +2605,7 @@ if [ "${WEX_E1S6_LAB:-0}" = 1 ]; then
     grep -q 'site=endorsement-gid ' <<<"$native_case" ||
         fail 'bus impostor was not rejected at its actual sender credentials'
     ok c4_e1s6_same_uid_bus_impostor
+    wow_config_drop
     true; ); section_leave $?; fi
 
     # E1-S10: the security-relevant refusals of token issuance (the lab's create_e1s_account_token), made by an
