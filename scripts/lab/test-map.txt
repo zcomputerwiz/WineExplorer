@@ -5,7 +5,7 @@
 # One rule per line: a glob (bash pattern on the path; "wine:" before it for a path in the Wine tree), then the checks,
 # comma separated. The first rule a path matches decides (specific rules go before general ones). Checks:
 #   none          nothing beyond what wex-test.sh does anyway (documentation)
-#   normalsuite   the normal suite and the broker test (wex-run.sh normalsuite)
+#   normalsuite   the normal suite (both its runs) and the broker test (wex-run.sh normalsuite)
 #   t1suite       the T1 lab (wex-run.sh t1suite)
 #   lab           the lab build and the lab suite (wex-run.sh lab)
 #   image         the VM image smoke check: WEX_BATCH_FWS=uefi wex-batch.sh REV NAME rundialog (printed, not run)

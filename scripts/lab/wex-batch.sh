@@ -16,8 +16,9 @@
 # REV NAME [STAGE...]. REV is a full commit id. Environment: WEX_BATCH_LANES (VMs at once, default 3),
 # WEX_BATCH_FWS (default "bios uefi"); WEX_SESSION0 / WEX_ELEVATION pass through to the packaging (default on).
 # WEX_BATCH_PARTS (default "suite image") runs one part only, to rerun the part that failed (suite or image);
-# WEX_BATCH_SUITE (default full) is the wex-run.sh mode of the suite part (normalsuite, t1suite or labsuite rerun
-# only those suites on the build the batch made; docs/TOOLING.md, "Reruns").
+# WEX_BATCH_SUITE (default full) is the wex-run.sh mode of the suite part (normalsuite, normal1suite, normal2suite,
+# t1suite or labsuite rerun only those suites on the build the batch made; docs/TOOLING.md, "Reruns"). The normal
+# suite runs as two runs, each under the cap; the suite part fails if either fails (wex-run.sh's status).
 # Output: one line per part and its result; logs in /var/tmp/wex-batch/NAME-{suite,iso,chain}.log. The exit status is
 # 0 when both parts passed.
 set -u

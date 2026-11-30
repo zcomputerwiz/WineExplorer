@@ -11,12 +11,13 @@
 #   labsuite  lab suite only, no builds      (lab scripts, verifier, worker or suite script changed)
 #             (the lab suite runs the lab's sections and a smoke set of ordinary ones with the lab build, not the
 #             normal suite again; WEX_LAB_FULL=1 runs every section there)
-#   normalsuite  normal suite and broker test on the existing build, no sync or build
+#   normalsuite  normal suite (both its runs) and broker test on the existing build, no sync or build
+#   normal1suite, normal2suite  one of the normal suite's two runs (normal1suite with the broker test), no build
 #   t1suite   T1 on the existing build, no sync or build
 #             (the suite-only modes refuse a build that was not made from this worktree's wine commit and src: a
 #             rerun after a fix to a test script; WEX_ANY_BUILD=1 overrides)
 #   lab       sync, builds, lab suite        (only code behind the lab build flags changed)
-#   normal    sync, build, normal suite, broker test
+#   normal    sync, build, normal suite (two runs, each under the cap: WEX_NORMAL_PART), broker test
 #   full      sync, builds, T1, normal suite, broker test, lab suite (product code changed)
 #   labt1     sync, builds, T1, lab suite: the half of "full" that "normal" leaves; with "normal" on a second
 #             machine at the same time it is a full run in about half the time (scripts/lab/wex-run-split.sh)
@@ -35,7 +36,7 @@ set -u
 # The whole script is one function, called at the end: bash reads it completely before running, so editing this
 # file during a run cannot change the run.
 main() {
-MODE=${1:?labsuite|normalsuite|t1suite|lab|normal|full|labt1|build|clean}
+MODE=${1:?labsuite|normalsuite|normal1suite|normal2suite|t1suite|lab|normal|full|labt1|build|clean}
 # Runners only, before anything is created: a run in the owner's shared Debian distribution (the VM test distro,
 # with other agents' guests in it) changed its accounts and /var/tmp (2026-11-28). A runner is a WSL distribution
 # named wexbuild* or wexgpo*, or one with the marker /etc/wineexplorer-runner (the provisioning scripts create it);
@@ -91,7 +92,7 @@ clean_fixture()
 }
 
 case $MODE in
-    labsuite|normalsuite|t1suite|lab|normal|full|labt1|build) ;;
+    labsuite|normalsuite|normal1suite|normal2suite|t1suite|lab|normal|full|labt1|build) ;;
     clean) clean_fixture; echo "fixture removed"; exit 0 ;;
     *) echo "unknown mode $MODE"; exit 2 ;;
 esac
@@ -175,20 +176,21 @@ echo "snapshot of $TREE in $SNAP"
 
 T0=$SECONDS; LAST=$SECONDS; RC=0
 stage() { echo "$1 $2 ($(( (SECONDS - LAST + 30) / 60 )) min)"; LAST=$SECONDS; [ "$2" = ok ] || RC=1; }
-suite()  # build dir, script, log
+suite()  # build dir, script, log [run of the normal suite: 1 or 2]
 {
-    local rc t0=$SECONDS cap="${WEX_SUITE_TIMEOUT:-5400}"
+    local rc t0=$SECONDS cap="${WEX_SUITE_TIMEOUT:-5400}" part="${4:-}"
     clean_fixture
     install -d -m 1777 /var/tmp/wex-r8-x
     # WSLg mounts /tmp/.X11-unix read-only, so Xvfb cannot listen there: a private mount namespace with an owned
-    # socket directory bound over it. The cap is 90 minutes (WEX_SUITE_TIMEOUT, seconds): the full normal suite
-    # reached 52 to 55 minutes in batch 1165 and on wexgpo2, so the old 55-minute cap cut it inside its last section.
-    ( cd "$SNAP" && WINE_BUILD_DIR=$1 timeout "$cap" unshare --mount --propagation private sh -c \
+    # socket directory bound over it. The cap is 90 minutes (WEX_SUITE_TIMEOUT, seconds) for each run: the full normal
+    # suite reached 52 to 55 minutes in batch 1165 and 83 in 1167, so it now runs as two runs (WEX_NORMAL_PART), each
+    # with the cap of its own.
+    ( cd "$SNAP" && WINE_BUILD_DIR=$1 WEX_NORMAL_PART=$part timeout "$cap" unshare --mount --propagation private sh -c \
         "mount --bind /var/tmp/wex-r8-x /tmp/.X11-unix && exec bash $2" ) > "$3" 2>&1
     rc=$?
     # the margin to the cap, every run, so a suite growing towards it shows before the cap cuts a section off
     local took=$((SECONDS - t0))
-    echo "SUITE TIME: $2 took $((took / 60)) min of the $((cap / 60))-minute cap ($(( (cap - took) * 100 / cap ))% left)$([ $rc = 124 ] && echo ', CUT BY THE CAP')" | tee -a "$3"
+    echo "SUITE TIME: $2${part:+ (run $part of 2)} took $((took / 60)) min of the $((cap / 60))-minute cap ($(( (cap - took) * 100 / cap ))% left)$([ $rc = 124 ] && echo ', CUT BY THE CAP')" | tee -a "$3"
     # A failed section can leave a subshell of the suite behind (the same command line, GPO 2026-11-25); the next
     # run then says BUSY. One run per distribution, and a distribution sees only its own processes, so any left is ours.
     if pkill -f "^bash $2" 2>/dev/null; then
@@ -212,7 +214,7 @@ built_from()
     echo "wine $w src $s$d"
 }
 case $MODE in
-    labsuite|normalsuite|t1suite)
+    labsuite|normalsuite|normal1suite|normal2suite|t1suite)
         want=$(built_from) have=$(cat "$MAIN/.wex-built" 2>/dev/null)
         if [ "$want" != "$have" ] || [[ "$want" == *dirty* ]]; then
             if [ "${WEX_ANY_BUILD:-0}" = 1 ]; then echo "NOTE: WEX_ANY_BUILD=1: the build is from: ${have:-unknown}"
@@ -234,9 +236,17 @@ if [ "$MODE" = full ] || [ "$MODE" = labt1 ] || [ "$MODE" = t1suite ]; then
     ( cd "$SNAP" && BUILD=$MAIN bash scripts/lab/system-tier-t1.sh ) > $LOGS/t1.log 2>&1
     grep -q '^FAILS=0' $LOGS/t1.log && stage t1 ok || stage t1 FAILED
 fi
-if [ "$MODE" = normal ] || [ "$MODE" = full ] || [ "$MODE" = normalsuite ]; then
-    suite "$MAIN" scripts/test_sysrun_server.sh $LOGS/normal.log && stage "normal: $(passed $LOGS/normal.log)$PARTIAL" ok ||
-        { stage normal FAILED; grep -m3 '^FAIL' $LOGS/normal.log; grep '^SECTION [^ ]* *FAIL' $LOGS/normal.log; }
+# the normal suite as two runs, each with its own cap and SUITE TIME line (logs normal.log and normal2.log); the run
+# fails if either does
+case $MODE in normal|full|normalsuite) NORMAL_RUNS="1 2" ;; normal1suite) NORMAL_RUNS=1 ;; normal2suite) NORMAL_RUNS=2 ;;
+    *) NORMAL_RUNS= ;; esac
+for part in $NORMAL_RUNS; do
+    name=normal$([ "$part" = 1 ] || echo "$part"); log=$LOGS/$name.log
+    rm -f "$log"
+    suite "$MAIN" scripts/test_sysrun_server.sh "$log" "$part" && stage "$name: $(passed "$log")$PARTIAL" ok ||
+        { stage "$name" FAILED; grep -m3 '^FAIL' "$log"; grep '^SECTION [^ ]* *FAIL' "$log"; }
+done
+if [[ " $NORMAL_RUNS " == *" 1 "* ]]; then
     ( cd "$SNAP" && bash scripts/test_broker_e1s18.sh ) > $LOGS/broker.log 2>&1 && stage broker ok ||
         { stage broker FAILED; tail -3 $LOGS/broker.log; }
 fi
