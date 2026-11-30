@@ -1025,7 +1025,8 @@ Go in direction; T1 and T2 are written in above.
 | T1: bound `WEX_X_TIMER_FIRED` at the owner | One in flight per (timer, setter), "fired again" flag, the holder's `WEX_X_ACK`; the row |
 | T2: a relative due time stays monotonic | Sent as Wine's negative monotonic abstime; the clock-change row only in a QEMU guest, the wire form checked in WSL |
 
-Draft 2 was signed off as a design by the reviewer (2026-11-30), with the T2 row moved out of WSL (shared kernel clock). Whether X6 is built now is the orchestrator's decision (no known consumer).
+Draft 2 was signed off as a design by the reviewer (2026-11-30), with the T2 row moved out of WSL (shared kernel clock).
+**Status: parked** (the orchestrator, 2026-11-30: product first). No known consumer; the design is ready to build the moment a trace shows a `Global\` waitable timer shared across sessions.
 
 ## Deferred, with the reason
 
@@ -1050,6 +1051,8 @@ Draft 2 was signed off as a design by the reviewer (2026-11-30), with the T2 row
 
 1. X1's Edge check: does Edge's updater wait on a `Global\` object when the update service is new? From the other
    session's updater log, before X1 is built.
+2. X6 (`Global\` waitable timers) is parked until a trace shows a cross-session waitable timer; its design is signed
+   off ("X6 design").
 
 ## Appendix: X0 wire protocol and how its tests reach it
 
