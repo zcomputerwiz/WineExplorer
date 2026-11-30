@@ -2,8 +2,9 @@
 
 Design draft 3, 2026-11-29 (draft 2 plus the four-token measurement: the creator entry is the token's owner):
 signed off with conditions. KNOWN_BUGS B165 (reviewer, B159 review); X0's area. It comes after B164 (the reviewer's
-order: B164 enforces the descriptors that exist; B165 changes every pipe made without one, local and session 0's own, so it is its own measured change with its own client audit). Wine base: batch 1165's (B179
-and X5 in), with B164 and B183 (claude/b183-proxy-sd-1165).
+order: B164 enforces the descriptors that exist; B165 changes every pipe made without one, local and session 0's own,
+so it is its own measured change with its own client audit). Wine base: batch 1165's (B179 and X5 in), with B164 and
+B183 (claude/b183-proxy-sd-1165).
 
 ## The bug
 
