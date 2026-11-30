@@ -6304,6 +6304,10 @@ Windows 11 and 10 for Medium, Low, elevated and SYSTEM tokens), a behaviour chan
   named default). Every caller gets it: msvcrt `_pipe`, cmd, wshom.ocx, appxdeploymentclient.
 - Nothing changes through the session 0 bridge: a session reaches only explicit descriptors (rpcrt4's endpoints,
   B167; the listed pipes, B164's audit).
+- The effect on programs: one that makes a pipe with a NULL descriptor and expects another account to write to it
+  now gets read-only access for that account, as on Windows (the suite's stand-in ncalrpc endpoint in
+  sysrun_roles_probe did, and now has rpcrt4's descriptor). Wine programs that relied on open-to-all pipes break the
+  way they would on Windows.
 - Tests: kernel32:pipe `test_pipe_default_descriptor` (the five entries and the owner; the Low creator's label; the
   anonymous pipe's DACL equal to the token's default DACL; an explicit NULL DACL open to another account; the
   anonymous token's read and refused write, skipped while Wine has no `ImpersonateAnonymousToken`). advapi32:security
