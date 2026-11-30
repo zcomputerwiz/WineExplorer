@@ -1,26 +1,35 @@
-# A service starts a process in a user's session (B216 step 2): design note, draft 1
+# A service starts a process in a user's session (B216 step 2): design note, draft 2
 
-Status: draft 1, 2026-11-30, for the Session 0 reviewer. **No code before the review**; the new trust edge (session 0
-starting a process in a user's session) is the owner's decision, which the orchestrator has asked for.
+Status: draft 2, 2026-11-30, for the Session 0 reviewer. **No code**: whether the trust edge (session 0 starting a
+process in a user's session) is built at all is the owner's decision, which the orchestrator has asked for. Draft 1
+(a3bca307) and the review are at the end.
 
 ## The case
 
 Office Click-to-Run's service runs in session 0. When it cannot reach the installation source (B215: the source is
 in the user's home, which session 0's account cannot read), it starts its own process in the logged-on user's
-context, which reads the source with the user's rights. On Windows the service does
-`WTSEnumerateSessionsW` (the active "Console" session), `WTSQueryUserToken(session)` and `CreateProcessAsUserW` with
-that token (traced in the C2R lab, run 3: `WTSEnumerateSessionsW` then `WTSQueryUserToken`, docs/KNOWN_BUGS.md B216).
+context, which reads the source with the user's rights. On Windows the service does `WTSEnumerateSessionsW` (the
+active "Console" session), `WTSQueryUserToken(session)` and `CreateProcessAsUserW` with that token; the C2R lab's run
+3 traced the first two (docs/KNOWN_BUGS.md B216). Its log names two contexts it wants there:
 
-Steps 0 and 1 are done: in session 0, `WTSQueryUserToken` gives `ERROR_NO_TOKEN` (1008) instead of the caller's own
-(SYSTEM's) token, and `WTSEnumerateSessionsW` lists the linked sessions with seat0's active one as "Console". Step 2
-is what makes the fallback work.
+- **context 1, the user** ("Failed to spawn process", context 1, then "IdentityContext::ImpersonateAsLoggedOnUser"):
+  the source-reading process; this note is for it;
+- **context 2, the elevated user** (`C2R::SpawnProcessElevated` "Failed to spawn an elevated process from user
+  session", 1245): its elevated process pool. That needs the user's linked full token in the user's session without
+  consent. **Out of scope here**: draft 2 never hands out a full token (see "Why it is a small edge"); B218 records
+  what Click-to-Run does without it (it falls back to a system process, which then loses the pool's single-instance
+  mutex to the setup's own elevated worker).
+
+Steps 0 and 1 are done (Wine `claude/c2r-wts-1169`): in session 0, `WTSQueryUserToken` gives `ERROR_NO_TOKEN` (1008)
+instead of the caller's own (SYSTEM's) token, and `WTSEnumerateSessionsW` lists the linked sessions with seat0's
+active one as "Console". Step 2 is what makes the context-1 fallback work.
 
 ## Why it is a small edge
 
 Session 0 can already put code into every user's logon: HKLM `Run` keys, services, scheduled tasks for a group. This
 adds immediacy (a process now, in a running session), not reach. It does not let session 0 read the user's files
-itself (that stays closed, B215), and it never gives a full (elevated) token: elevation goes only through the
-consent path.
+itself (that stays closed, B215: the service's own file I/O stays its Linux account's), and it never gives a full
+(elevated) token: elevation goes only through the consent path.
 
 ## Design
 
@@ -29,104 +38,134 @@ consent path.
 - Only a caller in session 0 whose token holds **SeTcbPrivilege** gets a user token from `WTSQueryUserToken`; others
   get 1314 (`ERROR_PRIVILEGE_NOT_HELD`), as on Windows. Services running as LocalSystem have it (the system role);
   a service with its own account does not.
-- `CreateProcessAsUserW` with that token also needs **SeAssignPrimaryTokenPrivilege** (or the token being a
-  restricted version of the caller's, which it is not), as on Windows. Without it: 1314.
+- `CreateProcessAsUserW` with that token also needs **SeAssignPrimaryTokenPrivilege**, as on Windows. Without it:
+  1314.
 
 ### 2. The token
 
 - `WTSQueryUserToken(session)` returns the user's **limited** (filtered) token, as Windows does for a UAC
-  administrator: the token the user's explorer runs with, never the linked full token.
-- It is represented as a **session 0 token bound to that session's link** (the H3 / X0 `link_bound_token()` pattern,
-  docs/SESSION0_CROSS_SERVER.md): account and session id from the link, impersonation level primary, groups and
-  integrity as the session's logon token. No new kind of token: what is new is only that session 0 builds one for a
-  linked session on request of a TCB caller.
-- The token is only good for two things in session 0: querying it (`GetTokenInformation`: user, groups, session id,
-  elevation type "limited") and passing it to `CreateProcessAsUserW`. Impersonating it in session 0 is refused, and
-  so is `DuplicateTokenEx` to an impersonation token: session 0 must not act as the user in its own server, where the user's rights mean nothing to Linux and
-  everything to session 0's objects. (Open question 1.)
+  administrator: the token the user's explorer runs with, never the linked full token. `TokenLinkedToken` on it
+  gives an identification-level token only, never a primary one (that is what context 2 would need).
+- It is a **session 0 token bound to that session's link** (the `link_bound_token()` pattern,
+  docs/SESSION0_CROSS_SERVER.md): account and session id from the link. No new kind of token.
+- **Its contents come from session 0's own account data** (the account, its groups, administrator groups deny-only,
+  medium integrity), never from the user's server's description of the token. Otherwise a user's server could claim
+  Administrators and give itself administrator rights in session 0 through any service that impersonates it.
+- **Impersonation is allowed.** Click-to-Run impersonates the logged-on user itself
+  (`IdentityContext::ImpersonateAsLoggedOnUser`), so refusing it would break the path this note is for. A TCB
+  service impersonating a limited user's token in session 0 gets no more than it already has: session 0's objects
+  see a medium-integrity user with deny-only administrator groups, and the file system still sees the service's own
+  Linux account (B215 stays closed: an open of the source while impersonating still gets 5).
+- **No request from session 0 to session N is ever authorized by an impersonated token.** `WEX_X_LAUNCH` (below) is
+  the only operation that acts in the user's server on session 0's behalf; it is authorized by the TCB and
+  assign-primary checks in session 0 and the account check on the user's side, never by "the caller is the user".
+- To trace in the lab before the code: whether Click-to-Run opens the source while impersonating; if it does, that
+  open gets 5 and it must then go on to spawn.
 
 ### 3. The launch: on the user's side
 
 - `CreateProcessAsUserW` in session 0 with a token bound to session N does not create the process in session 0.
   It sends a **launch request** to session N over session 0's attested link: image path, command line, the
-  `STARTUPINFO` subset (show state, desktop name `WinSta0\Default` only), creation flags (`CREATE_SUSPENDED`,
-  `CREATE_UNICODE_ENVIRONMENT`, `CREATE_NO_WINDOW`, `CREATE_NEW_CONSOLE`; everything else refused) and the requested
-  environment and working directory **as hints**.
-- On the user's side the process is started **by the user's uid, in the user's own server**, by the broker's
-  existing launch path, not by a new agent:
-  - the environment and working directory are built by `launch_prep` (sanitized Windows and Unix environment, the
-    profile's variables, a working directory inside the user's own prefix, real-uid changes refused);
-  - the start is `create_process_suspended` (suspended, then resumed once the handles are in place).
-- A new request kind, **"service launch for this session's own user, not elevated"**, is accepted only:
-  - over session 0's attested link (the user's server knows session 0 by the link it made, H3), never from a pipe
-    or a local caller;
+  `STARTUPINFO` subset (show state; desktop `WinSta0\Default` only), creation flags (`CREATE_UNICODE_ENVIRONMENT`,
+  `CREATE_NO_WINDOW`, `CREATE_NEW_CONSOLE`, `CREATE_SUSPENDED`, `CREATE_BREAKAWAY_FROM_JOB`; everything else refused),
+  the requested environment and working directory **as hints**.
+- **Who runs it: `services.exe` in the user's server** (the review's choice). It is resident for the session's life,
+  it is the session's own system process, it is already where session 0's orders go over the link
+  (`session0_send_order`), and the user cannot swap it out more easily than any of their own processes. A
+  `wexelevate` instance in the user's server (draft 1's choice) would itself have to be started by something already
+  running there, so it needs `services.exe` anyway.
+- **One launch path at the source level.** `launch_prep`'s environment and working-directory builders (sanitized
+  Windows and Unix environment, the profile's variables, the working directory checked without following links,
+  real-uid changes refused) move into a small shared static library, used by `services.exe` and by the broker. Only
+  those pure builders leave the lab gating (`WEXELEVATE_E1S18`); the E1-S18 consent and credential parts stay gated.
+  That is a smaller decision than ungating the broker.
+- The start: suspended, the handles set up (below), then resumed unless the service asked for `CREATE_SUSPENDED`.
+- The user's side accepts the request kind **"service launch for this session's own user, not elevated"** only:
+  - over session 0's attested link (the user's server knows session 0 by the link it made), never from a pipe or a
+    local caller;
   - for the session's own user (the token's account must be the session's account);
   - with the limited token (no elevation, no other account).
-- **Who runs it on the user's side.** A server does not create processes; a process in it does. Today
-  `launch_prep` and the E1-S18 broker code are a lab unit (`WEXELEVATE_E1S18`, empty in a shipping build), and the
-  shipping broker (`wexelevate`, a LocalSystem service) runs in session 0 and starts elevated processes there.
-  Choices, for the review (open question 2):
-  - **(a)** the user session's own service manager (`services.exe` in the user's server, which already forwards to
-    session 0, F1) takes the launch order and runs the launch code in-process: no new process, but it puts the
-    launch code into `services.exe`;
-  - **(b)** the user session's broker instance: the same `wexelevate` image started in the user's server for this
-    request kind only (no consent, no elevation code paths), so the launch code stays in one image;
-  - **(c)** the session's shell host (`wexhost` in explorer): always running while the user is logged on, but it
-    is the user's own process and the request would then be checked by code the user controls.
-  Draft 1 proposes **(b)**: one launch path in one image, as the review asked, and the user's side of the check
-  runs in a process the user cannot inject into more easily than any of their own (the same as (a)).
-- The link carries the request as a new X op (`WEX_X_LAUNCH`, session link version 13) with the reply: status,
-  process id, thread id.
+- The link carries it as a new X op, `WEX_X_LAUNCH` (session link version 13), with the reply: status, process id,
+  thread id.
 
-### 4. Handles back to the service
+### 4. Paths
 
-- The service gets the process id and thread id, and a **process handle limited to `SYNCHRONIZE` and
+The service names files as session 0 sees them (the machine prefix); the user's prefix maps `C:` to its own
+`drive_c`. A user prefix links `windows`, `Program Files`, `Program Files (x86)`, `ProgramData` and `Public` to the
+machine root (docs/PREFIX_SPLIT.md, S2), so a path under those is the same file on both sides. So:
+
+- the **image** must resolve, in session 0, to a file under one of those shared trees (after following links in
+  session 0); otherwise the launch is refused with 2 (`ERROR_FILE_NOT_FOUND`). The user's side opens the same
+  Windows path and checks that it is the same file (device and inode, sent with the request); otherwise 2;
+- the **working directory**: a shared tree, or the user's own profile directory when the service asks for none or for
+  `C:\Windows\System32`; any other directory is replaced by the user's profile directory (logged);
+- **paths inside the command line** are passed as they are: the program in the user's session resolves them in its
+  own prefix, as a process started by the user would. The audit record keeps the command line (shortened, below), so
+  a mismatch shows there.
+
+### 5. Caps
+
+Per calling process in session 0: at most 4 launches pending and 30 per minute; past that, 1450
+(`ERROR_NO_SYSTEM_RESOURCES`). Per target session: 16 pending. Each cap logs once at half and at the limit, as the X
+caps do (C2 in docs/SESSION0_CROSS_SERVER.md).
+
+### 6. Handles back to the service
+
+- The process id and thread id, and a **process handle limited to `SYNCHRONIZE` and
   `PROCESS_QUERY_LIMITED_INFORMATION`**, as a remote waitable through X1's holder (a stand-in in session 0, the
   process object in the user's server). Waiting and `GetExitCodeProcess` work; `TerminateProcess`, memory access
-  and thread handles do not.
-- The thread handle in `PROCESS_INFORMATION` is a stand-in with `SYNCHRONIZE` only, or NULL if Click-to-Run accepts
-  that (to measure, open question 3).
-- `CREATE_SUSPENDED` from the service would need a thread handle with `THREAD_SUSPEND_RESUME` to resume it, which
-  the service does not get. Draft 1 refuses `CREATE_SUSPENDED` from a service until a program needs it (Click-to-Run's
-  spawn flags: to trace).
+  and the other rights do not (5).
+- The **thread handle is a stand-in with `SYNCHRONIZE`** (not NULL: programs close `pi.hThread` unconditionally).
+  With `CREATE_SUSPENDED` it also allows `ResumeThread`, forwarded once to the user's side, and nothing else. Many
+  services start suspended to put the process into a job first; a job across servers is not supported (X6's deferred
+  list), so `AssignProcessToJobObject` on the stand-in gives 5 and the launch goes on without the job. Click-to-Run's
+  own creation flags are to trace before the code; if it needs more than this, it comes back to the review.
 
-### 5. Audit
+### 7. Audit
 
-Every launch, accepted or refused, goes to the journal and to the Event Log (System, source "Service Control
-Manager" or our own source, open question 4): the service's identity (image, service name, token user), the target
-session and user, the image and command line, the result.
+Every launch, accepted or refused, goes to the journal and to the Event Log under **our own source** (a WineExplorer
+session 0 source with documented event IDs, not "Service Control Manager": it keeps the clean room, and an
+administrator reading SCM events is not misled). The record: the service's identity (image, service name, token
+user), the target session and user, the image path in full, the **command line shortened to 256 characters**
+(command lines can carry secrets), the result.
 
-### 6. Restarts and races
+### 8. Restarts and races
 
-- Session 0 restarts while a launch is pending: the user's side finishes or abandons it by its own rules (a request
-  whose link died before the process was resumed is cancelled: the suspended process is terminated). The service is
-  gone anyway.
-- The user logs off while a launch is pending: the request fails with 1245 (`ERROR_NOT_LOGGED_ON`).
-- The session's link goes away between `WTSQueryUserToken` and `CreateProcessAsUserW`: the bound token's session no
-  longer has a link, and `CreateProcessAsUserW` gives 1008.
+- Session 0 restarts while a launch is pending: a request whose link died before the process was resumed is
+  cancelled on the user's side (the suspended process is ended). The service is gone anyway.
+- The user logs off while a launch is pending: 1245 (`ERROR_NOT_LOGGED_ON`).
+- The session's link goes away between `WTSQueryUserToken` and `CreateProcessAsUserW`: the bound token's session has
+  no link any more, 1008.
 
-## Tests (suite section, and the lab)
+## Tests (suite section `s0_userlaunch`, and the lab)
 
-- Positive: Click-to-Run's own path in the C2R lab: the source back in the user's home (no `/srv/ODT`), the install
-  gets past B215 (expected: B215 closes) and stops at B217 (licensing) as before.
-- Suite (`s0_wts` or a new `s0_userlaunch`), 64 and 32 bits:
-  - a LocalSystem probe in session 0 gets the linked user's token: its user, session id and "limited" elevation type;
-  - it starts a probe in the user's session; that probe reports its own session, user, integrity (medium) and that
-    it is not elevated, and writes into the user's home (proof it runs as the user's uid);
-  - the service waits for it and reads its exit code; `TerminateProcess` on the returned handle gives 5;
-  - a session 0 caller without SeTcbPrivilege: 1314; with TCB but without SeAssignPrimaryTokenPrivilege: 1314 from
-    `CreateProcessAsUserW`;
-  - no linked session (or a session id that is not linked): 1008;
-  - the user's side refuses a launch request that did not come over session 0's link (a local caller of the request
-    kind gets 5);
-  - impersonating the returned token in session 0 is refused;
+- Positive, in the C2R lab: the source back in the user's home (no `/srv/ODT`); the install gets past B215 (expected:
+  B215 closes) and stops at B217 (licensing) as before. If Click-to-Run does not take that path, the exact case comes
+  back to the review for something narrow, never a general file proxy.
+- Suite, 64 and 32 bits:
+  - a LocalSystem probe in session 0 gets the linked user's token: its user, session id, "limited" elevation type,
+    medium integrity, administrator groups deny-only (from session 0's account data);
+  - it impersonates the token: `GetUserName` gives the user; opening a file in the user's home still gives 5;
+  - it starts a probe in the user's session, which reports its own session, user, integrity and that it is not
+    elevated, and writes into the user's home (it runs as the user's uid);
+  - the service waits for it and reads its exit code; `TerminateProcess` gives 5; closing `pi.hThread` works;
+  - `CREATE_SUSPENDED` then `ResumeThread` on the stand-in;
+  - an image outside the shared trees: 2; a working directory outside them: the profile directory, logged;
+  - a caller without SeTcbPrivilege: 1314; with TCB but without SeAssignPrimaryTokenPrivilege: 1314;
+  - no linked session, or a session id that is not linked: 1008;
+  - the user's side refuses a launch request that did not come over session 0's link (a local caller: 5);
+  - the caps: the fifth pending launch and the 31st in a minute give 1450, logged at half;
+  - the audit entries (journal and Event Log), the command line shortened;
   - session 0 restarting while a launch is pending: no process left suspended in the user's session.
 
-## Open questions for the review
+## Draft 1 and its review (2026-11-30)
 
-1. Refuse impersonation of the user's token in session 0 entirely, or allow `SecurityIdentification` only (enough
-   for `GetTokenInformation`, never for access)?
-2. The user-side executor: (a) `services.exe`, (b) a `wexelevate` instance in the user's server, (c) `wexhost`.
-   Draft 1 proposes (b). (b) and (a) both need `launch_prep` out of the lab gating, a decision of its own.
-3. The thread handle: a `SYNCHRONIZE` stand-in or NULL? `CREATE_SUSPENDED` refused until needed?
-4. The Event Log source for the audit entry.
+| Point | Draft 2 |
+|---|---|
+| Q2: (b) needs something already running to start it; take (a), share only the pure builders | `services.exe` in the user's server; `launch_prep`'s environment and directory builders into a shared static library, the rest stays gated |
+| Q1: do not refuse impersonation (Click-to-Run impersonates itself); state conditions (i) contents from session 0's account data, (ii) no request authorized by an impersonated token | Allowed, with both conditions; trace whether the source is opened while impersonating |
+| Path translation missing | Section 4: image and working directory only from the shared machine trees, checked on both sides |
+| Caps missing | Section 5 |
+| Q3: a `SYNCHRONIZE` stand-in, not NULL; trace the creation flags; `ResumeThread` only if needed | Stand-in; `CREATE_SUSPENDED` with `ResumeThread` only; jobs refused (5) |
+| Q4: our own Event Log source; the command line shortened | Section 7 |
+| (new) Click-to-Run's context 2 wants an elevated process in the user's session | Out of scope: no full token; B218 |
