@@ -2,16 +2,19 @@
 # Read by /etc/initramfs-tools/hooks/zz-wex-trim (docs/INITRD_SIZE.md, KNOWN_BUGS B180).
 # What the installed system's initramfs does not carry: "kind name", kind firmware (a path under /usr/lib/firmware) or
 # module (a module name, every compression suffix). A driver's firmware and its module leave together: the driver then
-# loads from the root file system after switch_root, where its firmware is.
+# loads from the root file system after switch_root, where its firmware is. A firmware line may name the modules it belongs
+# to ("firmware qed qed qede"): it stays when one of them stays. A module that the running system has loaded and that
+# something uses (qed under qedf and qedi, bnx2x under bnx2i and bnx2fc, cxgb4 under cxgb4i and csiostor) stays too, with its
+# firmware: they are the base of the storage drivers that MODULES=most keeps, and a machine that boots from a SAN needs them.
 #
 # Network cards (no root on the network). Estimated 7.3 MiB less initramfs.
-firmware netronome
-firmware liquidio
-firmware cxgb4
-firmware bnx2x
-firmware qed
-firmware phanfw.bin
-firmware intel/ice
+firmware netronome nfp
+firmware liquidio liquidio liquidio_vf liquidio-core
+firmware cxgb4 cxgb4
+firmware bnx2x bnx2x
+firmware qed qed qede
+firmware phanfw.bin netxen_nic
+firmware intel/ice ice
 module nfp
 module liquidio
 module liquidio_vf
@@ -24,7 +27,7 @@ module qede
 module ice
 #
 # NVIDIA's GSP firmware and nouveau, which needs it on Turing and newer cards. Estimated 40.7 MiB less.
-firmware nvidia
+firmware nvidia nouveau
 module nouveau
 #
 # Not here, deliberately: the firmware of amdgpu, i915, xe and radeon with their modules (docs/INITRD_SIZE.md variant C:

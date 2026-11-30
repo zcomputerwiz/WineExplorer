@@ -231,6 +231,20 @@ and the root on AHCI, NVMe and USB, with the screenshots of the splash); the six
 - Six generations (`vintner cmdline set`, one boot): publishes 1 to 6 succeed on bios and uefi, free space 1661, 1372, 1083, 793, 504, 214, 21 MiB. After the reboot into generation 7 and its bless, the next publish succeeds as well (garbage collection removes generation 1; vintner-boot#112), so the stuck state of the untrimmed image does not occur.
 - `update-initramfs -u -k all` on the installed system (hook from the ISO, no manual copy): initrd.img 84.8 MiB, `check-initrd-trim.sh` ALL PASS, Vintner publishes generation 2.
 
+## 7b. Guards (review of the trim, 2026-11-30)
+
+- The hook keeps a listed module that the running system has loaded and that something uses (`/sys/module/NAME/holders` not
+  empty, or `refcnt` above 0), together with the firmware lines that name it, and logs "W: wex-trim: keeping X (in use by Y)".
+  qed, bnx2x and cxgb4 are the bases of storage drivers that MODULES=most keeps (qedf and qedi, bnx2fc and bnx2i through cnic,
+  cxgb4i and csiostor), so a machine that boots from such a SAN would not come up after the next kernel update without them.
+  At install time the running system is the live system, which has loaded what the hardware needs.
+- The hook never fails: no `set -e`, `exit 0` at the end, every removal that goes wrong is a warning. A failing hook would fail
+  mkinitramfs and so update-initramfs, and a kernel update could be left without an initramfs. It warns once when
+  `__MODULES_TO_ADD` is not set (a newer initramfs-tools).
+- `installer/tests/check-trim-hook.sh` runs the hook on a copy of an initramfs tree (no root, no VM): the removals, the queue, a
+  module kept for its holder, garbage in the list, a missing, read-only or unset queue, no directories, an unreadable list, a
+  failing removal.
+
 ## 8. Open: what the lab cannot test
 
 - A machine with a real NVIDIA, AMD or Intel GPU: the native-resolution early splash (kept for AMD and Intel in variant B,
@@ -239,3 +253,9 @@ and the root on AHCI, NVMe and USB, with the screenshots of the splash); the six
 - A machine with one of the removed network cards (nfp, liquidio, cxgb4, bnx2x, qed, ice): its network after boot, with the driver
   loaded from the root.
 - A LUKS or LVM root, when the installer offers one.
+- A LUKS passphrase prompt on an NVIDIA machine: with `nouveau` out of the initramfs the prompt is on simpledrm (UEFI) or the VGA text
+  console (BIOS) until the root is mounted; unseen, as there is no such machine in the lab.
+- A machine that boots from a SAN (FC or iSCSI on a QLogic, Broadcom or Chelsio adapter): the guard in the hook keeps `qed`,
+  `bnx2x` and `cxgb4` with their firmware when the running system has them loaded and in use (qedf and qedi, bnx2fc and bnx2i,
+  cxgb4i and csiostor are the users), and `installer/tests/check-trim-hook.sh` tests that on a copy of an initramfs tree, but the
+  real adapters and a kernel update on such a machine have not been seen.
