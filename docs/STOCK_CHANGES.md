@@ -6040,3 +6040,14 @@ Wine `claude/b158-inherit-only-label` (on development 1df75250):
   Everyone: an inherit-only High label beside the object's own Low label leaves write; a plain High label takes it).
   The rows follow Windows measurements; two older differences stay `todo_wine`: an unlabelled object counts as Medium
   no-write-up on Windows, and Wine's no-write-up leaves `FILE_DELETE_CHILD`.
+
+## B152: a SceneFX node with a backdrop blur occludes nothing (2026-11-30; vendored SceneFX, upstream candidate)
+
+Vendored SceneFX (wexcomp `subprojects/scenefx`, listed in its `WEXCOMP-NOTES.txt`), `types/scene/wlr_scene.c`,
+`scene_node_opaque_region`: a RECT or BUFFER node with `backdrop_blur` reports no opaque region (wexcomp 061de1e4, 11 lines
+with the comment). Upstream counts an opaque blur node as occluding what is below it, so the scene is culled and not
+drawn there; a blurred node below the opaque one (a Glass window under a tinted Acrylic window) samples those undrawn pixels,
+the buffer's old content or black, and shows them as a dark halo (4 of 12 and 10 of 24 fresh compositors, and 12 of 12 with
+the buffer filled black, red or gray before drawing). The cost is that the scene under a blurred opaque node is drawn
+(overdraw under tinted windows; the CPU and context switches per frame were equal in the VM, a real GPU is not measured).
+Details, probes and the upstream text: `docs/SCENEFX_OCCLUDED_BLUR.md`.
