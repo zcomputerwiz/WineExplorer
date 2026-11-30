@@ -6161,3 +6161,74 @@ boundary, signed off with conditions by the orchestrator and the Session 0 revie
   thread, the island gets nothing, a plain child of another thread keeps its clicks, and the island gets the click
   back without the property). The test sets
   `WINE_EXPERIMENTAL=delegatedinput` for itself. 64-bit only: the 32-bit sink block layout is not known.
+
+## B169 (continued): dxgi creates the repaint sink without handling sent messages (2026-11-30)
+
+Wine `claude/b169-dcomp-create` 9ca1b000, on `claude/b169-dcomp-close`:
+
+- `dlls/dxgi/factory.c` `dcomp_create_repaint_sink`: `SendMessageTimeoutW(SMTO_BLOCK, 5 s)` instead of
+  `SendMessageW`. Messages that other threads send to the creating thread no longer run inside
+  `CreateSwapChainForComposition`. The helper only creates a message-only window and sends nothing back, so blocking
+  cannot deadlock.
+- On a timeout the composition window receives its own repaints. A sink that the helper creates later stays unused,
+  which leaks one message-only window.
+- Lab, on 1163 with both B169 changes: B169 in 0 of 6 Notepad runs, all menus in 6 of 6; dxgi and dcomp tests as
+  shipped, 64/32-bit.
+
+## B184: win32u composition input sinks start zeroed; a reused handle value finds its live sink (2026-11-30)
+
+Wine `claude/input-sink-init` 3fed59da, `dlls/win32u/input.c`, a fix to the delegated input code above:
+
+- `NtCreateCompositionInputSink` allocates the entry with `calloc`. With `malloc`, `delegate`, `source` and `origin`
+  held stale heap contents. Closing such a sink decremented the delegated-sink count without a matching increment,
+  even with the flag off, and a lookup could return a stale delegate.
+- A failed `NtAllocateLocallyUniqueId` no longer leaks the kept handle.
+- `find_composition_input_sink` drops every stale entry of a handle value and goes on searching. A sink closed with
+  `NtClose` leaves its handle value to the next sink, whose entry sits behind the stale one.
+- A pointer updated by input that is not delegated no longer keeps an island's transform.
+- user32:input: 0 failures on 64-bit and 32-bit with the flag off. Run it once per wineserver; a second run in the same
+  server fails its key-state checks with or without this change (B194).
+
+## B168: wined3d moves GL contexts off a destroyed swapchain (2026-11-30; upstream candidate)
+
+Wine `claude/b168-context-swapchain` 8884c6cd, `dlls/wined3d/adapter_gl.c`:
+
+- The problem: a GL context belongs to the device and a thread, and points at the swapchain it last drew to
+  (`wined3d_context_gl_activate` re-points it only for a swapchain's texture). Drawing to a texture of no swapchain
+  (offscreen, or a DirectComposition surface) keeps the pointer. Nothing changed it when that swapchain was freed, so
+  the next acquire took the window and the device context from freed memory. That is "wglSetPixelFormatWINE failed
+  ... device context 0" when the memory was zeroed, and a page fault otherwise. Notepad frees a flyout's swap chain
+  whenever a menu closes.
+- The fix: `adapter_gl_destroy_swapchain` frees the swapchain through `wined3d_cs_destroy_object`, after the work
+  queued before it (the buffers' destruction included). On the CS thread, contexts that point at it move to
+  `device->swapchains[0]`.
+- Why no live context is left pointing at NULL: a context exists only after `wined3d_device_init_3d`, which sets
+  `swapchains[0]`. When the dying swapchain is `swapchains[0]` itself, `wined3d_swapchain_decref` first calls
+  `wined3d_device_uninit_3d`. That queues `wined3d_device_gl_delete_opengl_contexts_cs` and empties the swapchain list,
+  and the destroy step is queued after it, so it finds no context. In every other case the target is
+  `swapchains[0]`, which is set.
+- Lab on 1163: B168 in 0 of 8 Notepad runs (shipped about 1 in 6), no device-context-0 errors. d3d11, dxgi and dcomp
+  failure lists are identical to shipped, 64/32-bit.
+- Upstream: stock wined3d has the same pointer; a report with this reasoning is to go upstream.
+
+## B185: dcomp holds the transform object of a visual's state (2026-11-30)
+
+Wine `claude/dcomp-transform-hold` c59a8166, `dlls/dcomp/device.c` and `tests/dcomp.c`:
+
+- `SetTransformObject` keeps the transform without a reference, as Windows does: the caller's count stays 1, measured.
+  The pending and active states now hold it. The object counts its references and these holds in `total` and is freed
+  when both are gone, so the count the application sees is unchanged.
+- A hold is dropped under the device lock while the visual still references the device, so the device release in the
+  free is never the last one.
+- Test: Commit, release the transform (count 0), commit twice more. It passes on Windows 11 and Wine, 64/32-bit. The
+  host run's other 20 failures are known (B195).
+
+## B186: coremessaging keeps a queue alive while its window runs work items (2026-11-30)
+
+Wine `claude/coremessaging-queue-ref` b65235e8, `dlls/coremessaging/dispatcher.c` and `tests/coremessaging.c`:
+
+- The queue's window procedure references the queue around `WM_DQ_PROCESS` and `WM_TIMER`. A work item that released
+  the last controller of a current-thread queue shut the queue down inline, which freed it inside `queue_process`.
+- The loop then ends: the shutdown drains the remaining items itself (as on Windows), and the closed queue takes no
+  new ones, so the next pop is empty.
+- Test: a work item releases the controller. It passes on Windows 11 and Wine, 64/32-bit.
