@@ -2763,17 +2763,37 @@ class TestBoot1(TempDirTest):
         self.assertEqual(sleeps, [1, 1])
         self.assertTrue(all(line == "is-active vintner-bless.service" for line in self.systemctl_log()))
 
-    def test_menu_timeout_gives_up_after_the_bless(self):
-        """A read that fails twice is a failure: no loader, as before (no endless wait)."""
+    def fake_vintner_failing(self, code, reply):
+        """A `vintner` that logs its arguments and answers every call with REPLY (JSON) and exit CODE."""
         self.with_vintner(menu=0)
         helper = self.tmp / "fake-vintner"
         helper.write_text("#!/bin/sh\n"
                           f'echo "$@" >> "{self.tmp}/vintner.log"\n'
-                          "echo '{\"code\": \"failed\", \"error\": \"busy\"}'\nexit 1\n", encoding="ascii")
+                          f"echo '{json.dumps(reply)}'\nexit {code}\n", encoding="ascii")
+
+    def test_menu_timeout_gives_up_after_the_bless(self):
+        """A read that fails twice is a failure: no loader, as before (no endless wait). B198: with vintner's error in
+        the journal, so a HasLoader of False says why (batch 1165a's startrec: boot storage busy)."""
+        self.fake_vintner_failing(1, {"ok": False, "code": "failed", "error": "bootstorage: mount: busy"})
         sleeps = []
-        self.assertEqual(self.boot.menu_timeout(sleep=sleeps.append), (False, 0))
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            self.assertEqual(self.boot.menu_timeout(sleep=sleeps.append), (False, 0))
+        self.assertIn("vintner menu-timeout failed (1): bootstorage: mount: busy", err.getvalue())
         self.assertEqual(self.vintner_log(), ["menu-timeout --json", "menu-timeout --json"])
         self.assertEqual(sleeps, [])
+
+    def test_not_a_vintner_installation_is_silent(self):
+        """B198: vintner's "not-vintner" (exit 3), like no vintner at all, is no loader without a journal line."""
+        self.fake_vintner_failing(3, {"ok": False, "code": "not-vintner", "error": "not a vintner installation"})
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            self.assertEqual(self.boot.menu_timeout(sleep=lambda s: None), (False, 0))
+        self.assertEqual(err.getvalue(), "")
+        self.boot.VINTNER = str(self.tmp / "no-vintner")
+        with contextlib.redirect_stderr(err):
+            self.assertEqual(self.boot.menu_timeout(sleep=lambda s: None), (False, 0))
+        self.assertEqual(err.getvalue(), "")
 
     def test_apply_changes_only_what_differs(self):
         self.with_vintner(menu=0)

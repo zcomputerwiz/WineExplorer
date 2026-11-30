@@ -200,11 +200,18 @@ def wait_bless(run=None, seconds=BLESS_SECONDS, sleep=time.sleep):
     return waited
 
 
+MENU_TIMEOUT_NONE = 3   # vintner menu-timeout's exit code for "not a vintner installation" (JSON code "not-vintner")
+
+
 def menu_timeout(run=None, sleep=time.sleep):
     """(Vintner Boot answers, its menu timeout).
     B123: right after a start, vintner-bless.service holds boot storage and the ESP mounted read-write for several
     seconds, and the kernel refuses vintner's read-only mount meanwhile (it retries for 5 s only). So the read waits for
-    a running bless first, and a read that fails while vintner did run waits again and is tried once more."""
+    a running bless first, and a read that fails while vintner did run waits again and is tried once more.
+    B198: a failed read still shows as no loader (Startup and Recovery greys only the menu setting, where a failed
+    GetAll would grey the whole dialog without a message), but only "not a vintner installation" (exit 3, "not-vintner")
+    or no vintner at all is silent: any other failure is written to the journal with vintner's error, so a HasLoader of
+    False says why (batch 1165a's startrec: boot storage busy, which vintner 89670b9 retries for a minute)."""
     if os.access(VINTNER, os.X_OK):
         wait_bless(run, sleep=sleep)
     code, reply = run_vintner(["menu-timeout", "--json"], run, timeout=60)
@@ -213,6 +220,9 @@ def menu_timeout(run=None, sleep=time.sleep):
         code, reply = run_vintner(["menu-timeout", "--json"], run, timeout=60)
     if code == 0 and reply.get("ok") and isinstance(reply.get("timeout"), int):
         return True, min(max(reply["timeout"], 0), TIMEOUT_MAX)
+    if not ((code is None and not reply) or code == MENU_TIMEOUT_NONE or reply.get("code") == "not-vintner"):
+        print(f"wex-boot1: vintner menu-timeout failed ({code}): {reply.get('error') or 'no answer'}; "
+              "shown as no loader", file=sys.stderr, flush=True)
     return False, 0
 
 
