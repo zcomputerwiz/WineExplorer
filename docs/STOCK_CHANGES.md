@@ -6509,4 +6509,12 @@ the single-mode path). Trace evidence (`WINEDEBUG=-all,+waylanddrv,+system`, two
 `wayland_add_device_monitor name=HEADLESS-2 rc_monitor=rc_work=(1280,0)-(2560,800)` (the driver's rectangle),
 `add_modes current 1280x800 32bits 60Hz ... at (1280,0), host_modes_count 1` (win32u receives the position), and then
 `set_winstation_monitors   flags 0 virt (0,0)-(1280,800)` for that monitor (the rectangle derived from `source->physical`).
-With the change `wex-winctl monitors` lists `0 0 1280 800` and `1280 0 2560 800` (the `set_winstation_monitors` line with the change is to be added from the full build's trace).
+With the change that line reads `virt (1280,0)-(2560,800) dpi 96:1 raw (1280,0)-(2560,800)` and `wex-winctl monitors` lists
+`0 0 1280 800` and `1280 0 2560 800`.
+
+Checked on full WoW64 builds (2026-11-30, wexbuild, `--enable-archs=i386,x86_64`, the WineExplorer overlay assembled): Wine
+development 2f580fd1 alone, then with the change (rebuilt incrementally from that build). `user32:monitor` and `user32:sysparams`, 64 and
+32 bits, under Xvfb (`xvfb-run`, fresh prefix): the same failure, todo and skip lines before and after in all four runs (monitor: 40
+failures, 39 todo at 64 bits and 38 at 32, 11 skipped; sysparams: 10 failures, 29 todo; the failures are the mode changes Xvfb does not
+accept, `ChangeDisplaySettingsExA` returning -2). The two-output check: 2f580fd1 alone reports `0 0 1280 800` twice, with the change
+`0 0 1280 800` and `1280 0 2560 800`.
