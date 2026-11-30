@@ -37,7 +37,10 @@
  *         dupwide=ok|error E        (DuplicateHandle asking PROCESS_ALL_ACCESS)
  *         wait=W                    (WaitForSingleObject, WAIT_MS)
  *         exit=X                    (GetExitCodeProcess, hex)
- *         timesafter=CREATED EXITED (ProcessTimes again: the exit time is set) */
+ *         timesafter=CREATED EXITED (ProcessTimes again: the exit time is set)
+ *   probe proxy PID
+ *       B183: the holder's object has the proxy descriptor: dupdac=error 5 (no implicit WRITE_DAC for its SYSTEM
+ *       owner), aces=2, maxdac=0 (or maxdac=error E), and setsd= only when a WRITE_DAC handle was had */
 
 #include <windows.h>
 #include <winternl.h>
@@ -213,12 +216,57 @@ static void opener(DWORD pid, DWORD access, DWORD wait_ms)
     CloseHandle(h);
 }
 
+/* B183: the holder's object of a session's process has the proxy descriptor (Everyone and OWNER RIGHTS with the
+ * grant): its owner, SYSTEM, gets no implicit WRITE_DAC (DuplicateHandle to it fails, MAXIMUM_ALLOWED lacks it), and
+ * its descriptor cannot be set. Prints dupdac=, aces=, maxdac=, setsd= */
+static void proxy(DWORD pid)
+{
+    HANDLE h = OpenProcess(SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION | READ_CONTROL, FALSE, pid), dup, max;
+    PSECURITY_DESCRIPTOR sd = NULL;
+    BOOL present = FALSE, defaulted;
+    PACL dacl = NULL;
+    DWORD needed = 0;
+    BYTE buf[1024];
+
+    if (!h)
+    {
+        printf("open=error %lu\n", GetLastError());
+        return;
+    }
+    printf("open=ok\n");
+    if (DuplicateHandle(GetCurrentProcess(), h, GetCurrentProcess(), &dup, WRITE_DAC, FALSE, 0))
+    {
+        printf("dupdac=ok\n");
+        sd = (PSECURITY_DESCRIPTOR)buf;
+        InitializeSecurityDescriptor(sd, SECURITY_DESCRIPTOR_REVISION);
+        SetSecurityDescriptorDacl(sd, TRUE, NULL, FALSE);
+        printf("setsd=%lu\n", SetKernelObjectSecurity(dup, DACL_SECURITY_INFORMATION, sd) ? 0 : GetLastError());
+        CloseHandle(dup);
+    }
+    else printf("dupdac=error %lu\n", GetLastError());
+    sd = (PSECURITY_DESCRIPTOR)buf;
+    if (GetKernelObjectSecurity(h, DACL_SECURITY_INFORMATION, sd, sizeof(buf), &needed) &&
+        GetSecurityDescriptorDacl(sd, &present, &dacl, &defaulted) && present && dacl)
+        printf("aces=%u\n", dacl->AceCount);
+    else printf("aces=error %lu\n", GetLastError());
+    if ((max = OpenProcess(MAXIMUM_ALLOWED, FALSE, pid)))
+    {
+        struct { ULONG Attributes; ACCESS_MASK GrantedAccess; ULONG pad[12]; } info = { 0 };
+        NtQueryObject(max, ObjectBasicInformation, &info, sizeof(info), NULL);
+        printf("maxdac=%d\n", (info.GrantedAccess & (WRITE_DAC | WRITE_OWNER)) ? 1 : 0);
+        CloseHandle(max);
+    }
+    else printf("maxdac=error %lu\n", GetLastError());
+    CloseHandle(h);
+}
+
 int wmain(int argc, WCHAR **argv)
 {
     setvbuf(stdout, NULL, _IONBF, 0);
     if (argc == 5 && !wcscmp(argv[1], L"sleeper")) sleeper(argv[2], wcstoul(argv[3], NULL, 10), wcstoul(argv[4], NULL, 10));
     else if (argc == 5 && !wcscmp(argv[1], L"open")) opener(wcstoul(argv[2], NULL, 10), wcstoul(argv[3], NULL, 16),
                                                              wcstoul(argv[4], NULL, 10));
+    else if (argc == 3 && !wcscmp(argv[1], L"proxy")) proxy(wcstoul(argv[2], NULL, 10));
     else if (argc == 4 && !wcscmp(argv[1], L"readtoken"))
         readtoken(wcstoul(argv[2], NULL, 10), (ULONG_PTR)_wcstoui64(argv[3], NULL, 10));
     else

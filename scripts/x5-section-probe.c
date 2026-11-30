@@ -22,7 +22,9 @@
  *   hold-open NAME SECONDS [PATTERN]          open and map Global\NAME for read, print pid=, hold; PATTERN: at 0
  *                                             at the start and still at the end
  *   exists NAME PATTERN                       CreateFileMapping of an existing name: ERROR_ALREADY_EXISTS, same memory
- *   mismatch NAME                             OpenFileMapping of a non-section name gives 6
+ *   proxy NAME                                B183: the holder's section has no WRITE_DAC/WRITE_OWNER (MAXIMUM_ALLOWED,
+ *                                             DuplicateHandle) and a 2-entry proxy descriptor
+ *   mismatch NAME                            OpenFileMapping of a non-section name gives 6
  *   name NAME                                 NtQueryObject(ObjectNameInformation) is \BaseNamedObjects\NAME
  *   wait-gone NAME SECONDS                    the open fails within SECONDS (the section went away)
  */
@@ -383,6 +385,46 @@ static void mode_exists(const char *name, const char *pattern)
     CloseHandle(h);
 }
 
+/* B183: the holder's section has the proxy descriptor: a MAXIMUM_ALLOWED open has no WRITE_DAC or WRITE_OWNER (even
+ * where session 0's descriptor grants them), DuplicateHandle to WRITE_DAC fails (5), and the descriptor has two
+ * entries (Everyone and OWNER RIGHTS) */
+static void mode_proxy(const char *name)
+{
+    static NTSTATUS (WINAPI *query)(HANDLE, OBJECT_INFORMATION_CLASS, void *, ULONG, ULONG *);
+    struct { ULONG Attributes; ACCESS_MASK GrantedAccess; ULONG pad[12]; } info;
+    char full[128], what[160];
+    BYTE buf[1024];
+    PSECURITY_DESCRIPTOR sd = (PSECURITY_DESCRIPTOR)buf;
+    BOOL present = FALSE, defaulted;
+    PACL dacl = NULL;
+    DWORD needed;
+    HANDLE h, dup;
+
+    if (!query) query = (void *)GetProcAddress(GetModuleHandleA("ntdll.dll"), "NtQueryObject");
+    global_name(full, sizeof(full), name);
+    h = OpenFileMappingA(MAXIMUM_ALLOWED, FALSE, full);
+    snprintf(what, sizeof(what), "a MAXIMUM_ALLOWED open (error %lu)", h ? 0 : GetLastError());
+    check(h != NULL, what);
+    if (!h) return;
+    memset(&info, 0, sizeof(info));
+    query(h, ObjectBasicInformation, &info, sizeof(info), NULL);
+    snprintf(what, sizeof(what), "no WRITE_DAC or WRITE_OWNER on the holder's section (%#lx)", info.GrantedAccess);
+    check(info.GrantedAccess && !(info.GrantedAccess & (WRITE_DAC | WRITE_OWNER)), what);
+    SetLastError(0xdeadbeef);
+    if (DuplicateHandle(GetCurrentProcess(), h, GetCurrentProcess(), &dup, WRITE_DAC, FALSE, 0)) CloseHandle(dup);
+    else dup = NULL;
+    snprintf(what, sizeof(what), "DuplicateHandle to WRITE_DAC fails (error %lu)", dup ? 0 : GetLastError());
+    check(!dup && GetLastError() == ERROR_ACCESS_DENIED, what);
+    if (GetKernelObjectSecurity(h, DACL_SECURITY_INFORMATION, sd, sizeof(buf), &needed) &&
+        GetSecurityDescriptorDacl(sd, &present, &dacl, &defaulted) && present && dacl)
+    {
+        snprintf(what, sizeof(what), "the proxy descriptor has 2 entries (%u)", dacl->AceCount);
+        check(dacl->AceCount == 2, what);
+    }
+    else check(0, "the holder's descriptor reads");
+    CloseHandle(h);
+}
+
 static void mode_mismatch(const char *name)
 {
     char full[128], what[160];
@@ -464,6 +506,7 @@ int main(int argc, char **argv)
     else if (!strcmp(mode, "hold-open") && argc > 3) mode_hold_open(argv[2], strtoul(argv[3], NULL, 0), argc > 4 ? argv[4] : NULL);
     else if (!strcmp(mode, "exists") && argc > 3) mode_exists(argv[2], argv[3]);
     else if (!strcmp(mode, "mismatch") && argc > 2) mode_mismatch(argv[2]);
+    else if (!strcmp(mode, "proxy") && argc > 2) mode_proxy(argv[2]);
     else if (!strcmp(mode, "name") && argc > 2) mode_name(argv[2]);
     else if (!strcmp(mode, "wait-gone") && argc > 3) mode_wait_gone(argv[2], strtoul(argv[3], NULL, 0));
     else

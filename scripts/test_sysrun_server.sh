@@ -6351,6 +6351,48 @@ expect_rpass bridge_session0_service_endpoint_is_bridged "$STD" 64 lrpc-open Wex
 ! pgrep -u "$STD" -f "wexsvc.exe svc WexLrpcSess " >/dev/null || fail "the standard user's session ran its own WexLrpcSess"
 s0_wine sc stop WexLrpcSess >/dev/null || true
 s0_wine sc stop WexLrpcS0 >/dev/null || true
+# B164 (docs/B164_BRIDGED_PIPE_ACCESS.md): session 0 checks a bridged open with the client's own access, as a local
+# open (B179's rules, the Windows-measured "other account" column); the session's handle has its own descriptor of
+# what session 0 granted, never WRITE_DAC or WRITE_OWNER; the instance bit gives no authority
+for b in 64 32; do
+    if [ $b = 64 ]; then CC=x86_64-w64-mingw32-gcc; else CC=i686-w64-mingw32-gcc; fi
+    $CC -O2 -Wall -o "$ROOT/probes/b164probe$b.exe" "$SRC/scripts/b164-pipe-probe.c" -ladvapi32 ||
+        fail "s0_bridge: cannot build the B164 probe ($b)"
+done
+B164P="$ROOT/probes/b164probe64.exe"
+b164_serve()   # name sddl duplex|outbound: session 0's pipe lrpc\NAME, in the background
+{
+    s0_wine "$B164P" serve "$1" "$2" "$3" 240 > "$ROOT/b164-$1.out" 2>&1 &
+    for i in $(seq 1 30); do grep -q '^serving=' "$ROOT/b164-$1.out" 2>/dev/null && return 0; sleep 1; done
+    cat "$ROOT/b164-$1.out" >&2; fail "B164: session 0's pipe $1 is not served"
+}
+b164()   # check-name mode args...: the standard user's probe (B164B=32 for the 32-bit one), PASS expected
+{
+    local name="$1" out; shift
+    out="$(wine_as "$STD" "$ROOT/probes/b164probe${B164B:-64}.exe" "$@" 2>/dev/null | tr -d '\r')" || true
+    grep -q "^$1=PASS" <<<"$out" || { echo "$out" >&2; tail -5 "$ROOT/session0.log" >&2; fail "$name"; }
+    ok "$name"
+}
+b164_serve WexB164A 'D:(A;;0x12019b;;;WD)' duplex
+b164_serve WexB164R 'D:(A;;0x120089;;;WD)' duplex
+b164_serve WexB164O 'D:(A;;0x12019b;;;WD)' outbound
+b164_serve WexB164D 'D:(A;;0x16019b;;;WD)' duplex
+b164 b164_generic_read_gets_the_read_grant open WexB164A 80000000 120089
+b164 b164_generic_read_write_passes_without_the_instance_check open WexB164A c0000000 12019f
+b164 b164_generic_write_alone open WexB164A 40000000 120196
+b164 b164_read_write_data_gets_the_base_rights_added open WexB164A 3 100083
+b164 b164_maximum_allowed_gets_the_descriptors_grant open WexB164A 2000000 12019b
+b164 b164_write_dac_not_granted_is_refused open WexB164A 60000 e5
+b164 b164_the_instance_bit_alone_is_granted open WexB164A 4 100084
+b164 b164_read_only_pipe_opens_for_reading open WexB164R 80000000 120089
+b164 b164_read_only_pipe_refuses_writing open WexB164R c0000000 e5
+b164 b164_outbound_pipe_opens_for_reading open WexB164O 80000000 120089
+b164 b164_outbound_pipe_refuses_writing_by_sharing open WexB164O c0000000 e5
+b164 b164_proxy_end_never_holds_write_dac proxy WexB164D
+b164 b164_generic_all_is_refused_on_a_proxy_end open WexB164D 10000000 e5   # GA holds WRITE_DAC, WRITE_OWNER
+b164 b164_instance_bit_gives_no_authority instance WexB164A
+B164B=32 b164 b164_32bit_client open WexB164A c0000000 12019f
+pkill -u "$S0U" -f b164probe64.exe 2>/dev/null || true
 kill_servers
 true; ); section_leave $?; fi
 if section s0_xsection; then set +e; ( section_enter
@@ -6400,6 +6442,9 @@ x5_s0_hold create WexX5G 65536 'D:(A;;GA;;;SY)(A;;GA;;;AU)' gpattern 60
 x5_std x5_existing_name_gives_already_exists exists WexX5G gpattern
 x5_std x5_holders_name_is_session0s name WexX5A
 # the section's descriptor decides
+# B183: the holder's section has the proxy descriptor: even where session 0 grants GA, no WRITE_DAC or WRITE_OWNER
+x5_s0_hold create WexX5P 65536 'D:(A;;GA;;;SY)(A;;GA;;;AU)' ppattern 60
+x5_std x5_holders_section_is_a_proxy_without_write_dac proxy WexX5P
 x5_s0_hold create WexX5R 65536 'D:(A;;GA;;;SY)(A;;GR;;;AU)' ro 60
 x5_std x5_read_only_section_stays_read_only readonly WexX5R
 x5_s0_hold create WexX5D 65536 'D:(A;;GA;;;SY)' - 60
@@ -6596,6 +6641,15 @@ OUT="$(s0_wine "$ROOT/probes/x3probe64.exe" open "$TP" 100000 30000 | tr -d '\r'
     { echo "$OUT" >&2; fail "X3: a wait-only open"; }
 wait
 ok st_session0_wait_only_open_of_a_sessions_process
+# B183: session 0's object for a session's process has the proxy descriptor: its owner, SYSTEM (session 0's programs
+# here), gets no implicit WRITE_DAC through DuplicateHandle or MAXIMUM_ALLOWED; Everyone and OWNER RIGHTS, 2 entries
+TP="$(x3_sleeper p 20 0)"
+OUT="$(s0_wine "$ROOT/probes/x3probe64.exe" proxy "$TP" | tr -d '\r')"
+[ "$(xval open "$OUT")" = ok ] && [ "$(xval dupdac "$OUT")" = "error 5" ] && [ "$(xval aces "$OUT")" = 2 ] &&
+    [ "$(xval maxdac "$OUT")" != 1 ] || { echo "$OUT" >&2; fail "X3/B183: the holder's process object leaks WRITE_DAC"; }
+pkill -u "$STD" -f "x3probe64.exe sleeper" 2>/dev/null || true
+wait
+ok st_session0_process_proxy_has_no_owner_write_dac
 # M6: the session's server ends while session 0 waits: the wait ends, with the owner-gone status
 TP="$(x3_sleeper g 120 0)"
 s0_wine "$ROOT/probes/x3probe64.exe" open "$TP" 101000 60000 > "$X3D/gone.out" &

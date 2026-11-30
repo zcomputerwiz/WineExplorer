@@ -6241,3 +6241,75 @@ the table in docs/B164_BRIDGED_PIPE_ACCESS.md, branch claude/b164-design):
 - Tests: kernel32:pipe `test_pipe_client_access` (the measured rows, granted access by `NtQueryObject`, and a handle
   with only `FILE_CREATE_PIPE_INSTANCE` cannot write, read or set the pipe's state). Both architectures pass apart from
   B170's known lines.
+
+## B164: a bridged pipe open checked with the client's own access (2026-11-29)
+
+Wine `claude/b164-bridged-access-1165` (on batch 1165's Wine), docs/B164_BRIDGED_PIPE_ACCESS.md
+(signed off with the reviewer's conditions). Session link version 11 (10 is X5's).
+
+- `include/wine/wex_session0.h`, `server/session0.c`, `session0.h`: the PIPE request carries the opener's access after
+  its process id; the reply's value is what session 0 granted.
+- `server/named_pipe.c`, session 0 (`pipe_bridge_accept`): the fixed mask (read, write data, write attributes) goes;
+  the client's request is checked by `pipe_client_check` (B179's rules: the instance bit not checked, `SYNCHRONIZE |
+  FILE_READ_ATTRIBUTES` always) with the link-bound token, and the sharing by the generic rights asked, as a local
+  open.
+- `server/named_pipe.c`, the session's server (`pipe_bridge_open_remote`): the grant is intersected with the request
+  (unless `MAXIMUM_ALLOWED`), and the bridged client end gets **its own descriptor** (owner SYSTEM; the grant for
+  everyone and for OWNER RIGHTS), which `pipe_end_get_sd` and `pipe_client_sd` return, so the handle never holds more
+  than session 0 granted. Before, every end shared the proxy pipe's descriptor.
+- Deviations: `WRITE_DAC`, `WRITE_OWNER` and `ACCESS_SYSTEM_SECURITY` on a bridged end could only change the proxy,
+  never session 0's pipe: refused when asked by name (a FIXME once), dropped from `MAXIMUM_ALLOWED` (on Windows the
+  pipe's creator gets `WRITE_DAC` that way), and `SetSecurityInfo` on the end gives 5. So `GENERIC_ALL`, which maps to
+  both, is refused on any bridged open, even where Windows would grant it (a GA ACE for the caller; no audited client
+  asks for it). `NtQuerySecurityObject` on a bridged end shows its own descriptor (Windows shows the server pipe's).
+- Tests: suite section `s0_bridge` (`scripts/b164-pipe-probe.c`): the measured "other account" grants through the
+  bridge, a read-only and an outbound pipe, the proxy end's rows, a `FILE_CREATE_PIPE_INSTANCE` handle's lack of
+  authority, a 32-bit client.
+
+## B183: one proxy descriptor for a holder's objects across Wine servers (2026-11-29)
+
+Wine `claude/b183-proxy-sd-1165` (on B164, on batch 1165's Wine), KNOWN_BUGS B183 (the B164 review):
+
+- `server/token.c`, `security.h`: `make_proxy_sd( granted )` (owner and group SYSTEM; the grant for Everyone and for
+  OWNER RIGHTS, which takes the owner's implicit `READ_CONTROL | WRITE_DAC` away: a session's system role is SYSTEM in
+  its own server) and `proxy_set_sd` (a holder's object refuses a new descriptor with 5: its descriptor only says what
+  session 0 or the session granted, and a change would change nothing there).
+- Users: B164's bridged pipe end (named_pipe.c), X3's remote process (session0_xproc.c, `.set_sd = proxy_set_sd`) and
+  X5's holder section (session0_xsection.c; `mapping_set_sd` in mapping.c refuses for a holder's section). Before,
+  X3's and X5's descriptors had no OWNER RIGHTS entry, so their SYSTEM owner got the implicit `WRITE_DAC`.
+- X3's and X5's holders also drop `WRITE_DAC`, `WRITE_OWNER` and `ACCESS_SYSTEM_SECURITY` from the grant they
+  keep, as B164's end does, but **dropped, not refused**: `PROCESS_ALL_ACCESS` and `FILE_MAP_ALL_ACCESS` are everyday
+  requests, and these holders make the handle from the grant without an access check (`x_object_result`,
+  `alloc_handle_no_access_check`), so the open succeeds without the three rights and a later `SetSecurityInfo` gets 5.
+  B164's end refuses an explicit request instead: there `alloc_handle` checks the request against the end's
+  descriptor, so a refusal is the only coherent outcome (and no audited pipe client asks for them).
+- Tests: `s0_xproc` `st_session0_process_proxy_has_no_owner_write_dac` (session 0's SYSTEM program: DuplicateHandle to
+  `WRITE_DAC` 5, 2 entries, `MAXIMUM_ALLOWED` without it); `s0_xsection`
+  `x5_holders_section_is_a_proxy_without_write_dac` (a section granting GA: no `WRITE_DAC`/`WRITE_OWNER`,
+  DuplicateHandle 5, 2 entries); B164's `s0_bridge` rows.
+
+## B165: a named pipe made without a descriptor gets Windows' default (2026-11-29)
+
+Wine `claude/b165-pipe-default` (on B183), docs/B165_PIPE_DEFAULT_DACL.md (branch claude/b165-design; measured on
+Windows 11 and 10 for Medium, Low, elevated and SYSTEM tokens), a behaviour change for every Wine program:
+
+- `server/token.c`, `security.h`: `make_pipe_default_sd( token )`: owner the token's owner, group its primary group;
+  `FILE_ALL_ACCESS` for SYSTEM, Administrators and the token's owner (the creator: Administrators twice under an
+  elevated token, as Windows writes it), `FILE_GENERIC_READ` for Everyone and anonymous; below Medium the token's
+  label (no write up). `server/named_pipe.c`: a pipe whose first instance comes without a descriptor gets it, from
+  the effective token (an impersonating creator's client is the creator). An explicit descriptor, a NULL DACL
+  included, is kept. Before, such a pipe had no descriptor and opened to everyone with any access.
+- `dlls/kernelbase/sync.c` (`CreatePipe`): an anonymous pipe without a descriptor gets the token's default DACL,
+  copied as it is (Windows gives unnamed objects that; Wine's anonymous pipes are named, so the server would give the
+  named default). Every caller gets it: msvcrt `_pipe`, cmd, wshom.ocx, appxdeploymentclient.
+- Nothing changes through the session 0 bridge: a session reaches only explicit descriptors (rpcrt4's endpoints,
+  B167; the listed pipes, B164's audit).
+- The effect on programs: one that makes a pipe with a NULL descriptor and expects another account to write to it
+  now gets read-only access for that account, as on Windows (the suite's stand-in ncalrpc endpoint in
+  sysrun_roles_probe did, and now has rpcrt4's descriptor). Wine programs that relied on open-to-all pipes break the
+  way they would on Windows.
+- Tests: kernel32:pipe `test_pipe_default_descriptor` (the five entries and the owner; the Low creator's label; the
+  anonymous pipe's DACL equal to the token's default DACL; an explicit NULL DACL open to another account; the
+  anonymous token's read and refused write, skipped while Wine has no `ImpersonateAnonymousToken`). advapi32:security
+  `test_named_pipe_security`'s default descriptor rows pass and are no longer `todo_wine` for the pipe (they stay so
+  for mutexes, events and semaphores, `default_sd_todo`).
