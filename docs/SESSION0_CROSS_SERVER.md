@@ -598,11 +598,13 @@ the orchestrator signs off after, and assigns the protocol number at batch time.
 4. A file-backed `Global\` section created in a session: refused without `SeCreateGlobalPrivilege`, local with a
    FIXME with it (the reviewer's C2).
 
-## X1 design: M1 and M2 for events, mutexes and semaphores (draft 1, 2026-11-30)
+## X1 design: M1 and M2 for events, mutexes and semaphores (draft 2, 2026-11-30)
 
 The orchestrator's assignment: `Global\` events, mutexes and semaphores across servers, on X5's routing and B183's
 descriptor helper, with the waits across servers worked out, before any code. This merges the order of work's X1
-(events) and the ownership half of X2 (mutexes, semaphores); mixed waits are discussed below.
+(events), the ownership half of X2 (mutexes, semaphores) and, after the review, X2's mixed wait-any. Draft 2 folds in
+the reviewer's answers to draft 1 (go in direction, conditions C1 and C2, open question 2 reversed; "Review of
+draft 1" below).
 
 ### Before X1: Wine's own names (done)
 
@@ -623,7 +625,8 @@ Windows too), X1's in-tree users with the GPO lab. WineExplorer's own sources ma
   keyed by type).
 - At session 0, as for sections: `x_open_global_*` or creation with the caller's link-bound token; the creator's
   descriptor through `sd_check_new_object` (C3); no `SeCreateGlobalPrivilege` for these types (M1: Windows requires
-  it for sections and symbolic links only; to be confirmed on the host, below); a name of another type gives
+  it for sections and symbolic links only; to be confirmed on the host, below, and if Windows does require it for
+  any of the three, the design follows Windows); a name of another type gives
   `STATUS_OBJECT_TYPE_MISMATCH`, an existing name `STATUS_OBJECT_NAME_EXISTS`; a cap per creating uid (count only, 4096,
   logged at half, as X5's).
 - The holder's object: one new type, `x_rsync` (a remote event, mutex or semaphore), holding the reference (M0), its
@@ -631,6 +634,17 @@ Windows too), X1's in-tree users with the GPO lab. WineExplorer's own sources ma
   `proxy_set_sd` (set_sd refused). Its name answers `\BaseNamedObjects\NAME`, as X5's sections do. It is not an
   in-process sync: `get_inproc_sync` answers none for it, so with or without `ntsync` a wait on it goes to the
   server's select (M2).
+- **The object at session 0 is a server object (C1).** One coordinator needs every waiter on the object, session 0's
+  own included, in the server's wait queue, and every signal to run the server's `wake_up`. An `ntsync` object at
+  session 0 would break both: session 0's processes would signal it through `/dev/ntsync` and wait on it in the
+  kernel, so a remote waiter in the server's queue would never be woken, and session 0's own waiters would compete
+  outside the coordinator. That is already excluded since X0 (condition 3, appendix "Session 0 without `ntsync`"):
+  `get_inproc_device_fd()` answers -1 in session 0's server at every call (`server/inproc_sync.c`), so every event,
+  mutex and semaphore made there, by session 0's own processes as well as through X calls, is a server object and
+  every wait on it, local or remote, goes through the server's select. X1 adds a guard so that a later change cannot
+  silently undo this: binding a remote waiter or a remote owner to an object whose `get_inproc_sync` is not none fails
+  the call with `STATUS_NOT_SUPPORTED` and logs once (`x1: in-process sync at session 0`). The cost, stated: session
+  0's own waits on all its sync objects, `Global\` or not, take the server path; that is X0's cost, X1 adds none.
 
 ### Operations: one frame
 
@@ -639,7 +653,10 @@ Windows too), X1's in-tree users with the GPO lab. WineExplorer's own sources ma
 checks the handle's rights first (as any handle), the owner again in its reference table (masks are information,
 M0). The reply carries the previous state or count, so `SetEvent`'s and `ReleaseSemaphore`'s out values are
 Windows'. A mutex's owner is a **remote owner identity** `(peer, tid)`; the `tid` is checked against the leases of
-the link's server (`id_of_peer`, R6), so a server can name only its own threads.
+the link's server (`id_of_peer`, R6), so a server can name only its own threads. The recursion count lives at the
+owner with the identity: the same `(peer, tid)` acquiring again increments it, each `RELEASE_MUTEX` decrements it, and
+a release by another identity gives `STATUS_MUTANT_NOT_OWNED`, as locally. `QUERY` and the mutating operations on a
+dead reference (session 0 restarted) fail with `STATUS_INVALID_HANDLE`, as X5's dead references do (Restarts, below).
 
 ### Waits at session 0: one coordinator
 
@@ -659,6 +676,11 @@ M2's rule stands: all of a wait's objects are evaluated in one place before any 
     the X layer's (below);
   - keyed events and ALPC (the other `get_wait_queue_thread` users) are not routed, so a remote waiter never reaches
     them.
+  Accepted by the review on two conditions, which bind the code: `check_wait`'s logic is factored into one function
+  that the local and the remote path both call (no second copy of the wait semantics), and the local path pays one
+  branch (`entry->thread` or the remote waiter), no more. The thread.c and mutex.c diff goes to the reviewer on its own
+  before the rest, and `docs/STOCK_CHANGES.md` lists it with why upstream Wine does not need it (one server per
+  prefix, so every waiter and every mutex owner is a thread of that server).
   The alternative, a waiter loop at the holder with `TRY` and a new all-at-once `TRY_ALL` (X0's tries, no change to
   thread.c), was weighed and set aside: it cannot release a `PulseEvent` to the waits present at that moment, and it
   lets waits made at session 0 overtake every remote one under contention, which M2 accepted only for mixed waits.
@@ -672,32 +694,59 @@ M2's rule stands: all of a wait's objects are evaluated in one place before any 
 - **Long calls and the low-water mark** (the second review's 1a, required before X1): waits are left out of the
   mark, and the holder acknowledges the cached replies it received, batched after the next request's body or in an
   `WEX_X_ACK` (15) frame when it has none. The 1024 per peer cache bound stays as the backstop.
+- **Pending waits have their own caps (C2).** A `WEX_X_WAIT` may stay pending for ever, so it must not hold a slot of
+  the ordinary in-flight budget (256 per link): N `INFINITE` waits would otherwise block every other X call on the
+  link (X3's process opens, X5's section opens, `WEX_X_SYNC`). Waits are counted apart, at both ends:
+  - pending waits: 1024 per peer (one per waiting thread, so per server) and 4096 per account of the holder (over
+    all its servers), logged once at half and again under a quarter, as M0's caps;
+  - their objects: a wait's references (up to 64 for a wait-all) count toward a per-account cap of 16384 object
+    entries over all pending waits, the bound on what waits cost session 0's memory;
+  - over either cap the wait fails at once with `STATUS_INSUFFICIENT_RESOURCES` (`WAIT_FAILED`,
+    `ERROR_NO_SYSTEM_RESOURCES`), refused by the holder before sending and by the owner if it gets one anyway;
+  - `WEX_X_CANCEL` and `WEX_X_ACK` are counted in neither budget and are sent even when the link is at its in-flight
+    cap, so a timeout or an APC can always withdraw a wait;
+  - the appendix's caps table gets the rows ("Pending waits", "Objects in pending waits") and "Subscriptions and
+    waits" becomes "Subscriptions".
 - **Abandonment**: a holder whose thread ends sends `ABANDON` with that thread's id for every remote mutex it owns
   (the holder knows from the wait and create replies); the owner abandons them by Windows' rules (the next waiter gets
-  `WAIT_ABANDONED`). A peer whose epoch ends (M6) has all its remote owners abandoned and its waits cancelled.
+  `WAIT_ABANDONED`). When the holder's server itself dies or its epoch ends otherwise (M6), the owner abandons every
+  mutex owned by an identity of that peer and drops its waits; no `ABANDON` frame is needed for that case.
 
 ### Mixed waits
 
-- **Wait-any mixing local and global objects** is M2's hint loop (subscription notices set hints, ntdll waits on
-  locals plus hints, one `TRY` per winning hint). The order of work put it in X2. **Open question 1**: before X1 a
-  `Global\` event was local, so a program waiting on `{local event, Global\ event}` works today and would fail with
-  `STATUS_NOT_SUPPORTED` after X1 if the loop is deferred. The recommendation is to include the hint loop in X1 (it
-  reuses X0's subscriptions and tries as built) and keep only mixed wait-all refused.
-- **Wait-all mixing local and global objects**: refused with `STATUS_NOT_SUPPORTED`, as M2 says.
+- **Wait-any mixing local and global objects is in X1** (review: yes): M2's hint loop (subscription notices set
+  hints, ntdll waits on locals plus hints, one `TRY` per winning hint), on X0's subscriptions and tries as built.
+  Before X1 a `Global\` event was local, so a program waiting on `{local event, Global\ event}` works today (wrongly
+  scoped, but it works); X1 must not turn that into `STATUS_NOT_SUPPORTED`. Subscriptions keep their own cap (4096
+  per account) and are not pending waits.
+- **Wait-all mixing local and global objects**: refused with `STATUS_NOT_SUPPORTED`, as M2 says, with a KNOWN_BUGS
+  row (number from the orchestrator's range) that names the regression: such a wait worked, scoped per session,
+  before X1.
 
 ### Protocol
 
-- Session link version 12 (11 is B164's), for the types, `WEX_X_SYNC`, `WEX_X_WAIT`, `WEX_X_ACK` and the remote
-  owner identity; the server protocol's next free number when the code lands (after B201's 1005), for the holder's
-  new handle type and the wait's completion.
+- Session link version 12 (11 is B164's), reserved for X1 by the orchestrator, for the types, `WEX_X_SYNC`,
+  `WEX_X_WAIT`, `WEX_X_ACK` and the remote owner identity; the server protocol number the orchestrator assigns when
+  the code goes into a batch (1006 expected, after B200/B201's 1005), for the holder's new handle type and the wait's
+  completion. Both are provisional until then.
 
 ### Restarts (M6)
 
-Session 0 going away: references die and operations fail with `STATUS_CONNECTION_DISCONNECTED`. What a pending remote
-wait returns is **open question 2**: Windows has no "the object's server went away"; the choices are `WAIT_FAILED`
-with `ERROR_INVALID_HANDLE` (the handle is dead) or keeping the waiter until the program closes the handle. The
-recommendation is `WAIT_FAILED`, `ERROR_INVALID_HANDLE`, as for any later use of the dead handle. A mutex the session
-owned there is gone with session 0's object, so nothing is left to abandon.
+Session 0 going away (review: the opposite of draft 1's recommendation). The holder's references die. A dead
+`x_rsync` is an **orphan object that nobody signals**:
+
+- a pending remote wait on it keeps blocking until its own timeout or an APC of an alertable wait, as a wait on an
+  object that is never signaled would on Windows; closing the handle does not end it, as on Windows;
+- later waits on the dead handle behave the same way (a finite wait times out, `INFINITE` blocks);
+- only `QUERY` and the operations that change state (`SetEvent`, `ResetEvent`, `PulseEvent`, `ReleaseMutex`,
+  `ReleaseSemaphore`) fail, with `STATUS_INVALID_HANDLE`, as X5's dead references do;
+- a mixed wait-any's subscription on a dead reference stays unsignaled; its local objects still wake it.
+
+The reason: a program waiting `INFINITE` in a loop on a service's global event would get `WAIT_FAILED` at once on
+every iteration and spin a CPU after every session 0 restart. "Nobody will ever signal it" is a state a Windows
+program can meet; "the wait fails at once" practically never is. A new open of the name after the restart reaches
+the new session 0's object. A mutex the session owned there is gone with session 0's object, so nothing is left to
+abandon.
 
 ### Windows measurements before the code (host, black-box)
 
@@ -714,16 +763,38 @@ in session 0, released, and abandoned when the owner's thread ends; a semaphore'
 two global objects; a timed-out remote wait and a cancel that races a grant (a lab hook delays the cancel); an
 APC interrupting an alertable remote wait; access refused by the descriptor and by a read-only grant (`SetEvent` with
 `SYNCHRONIZE` only gives 5); `ERROR_ALREADY_EXISTS`, the type mismatch, the cap; `Local\` stays per session; userenv's
-machine policy event set by session 0 and seen by a session (the GPO lab's case); session 0 restarting under a
-pending wait (open question 2); if open question 1 is answered yes, a mixed wait-any of a local and a global event in
-both orders, and a mixed wait-all refused.
+machine policy event set by session 0 and seen by a session (the GPO lab's case); a mixed wait-any of a local and a
+global event in both orders, and a mixed wait-all refused. Rows from the review:
 
-### Open questions for the review
+- `x1_session0_ntsync_signal_wakes_session_waiter` (C1): on a kernel with `/dev/ntsync` and Wine's `ntsync` enabled,
+  a session 0 program's `SetEvent` on a `Global\` event wakes the session's waiter, and a session 0 program waiting on
+  it is woken by the session's `SetEvent`;
+- `x1_max_infinite_waits_leave_the_link_usable` (C2): a session with the per-peer maximum of `INFINITE` global waits
+  still sets an event and opens a `Global\` section; the next wait fails with `ERROR_NO_SYSTEM_RESOURCES`; a timeout
+  of one of the pending waits still returns `WAIT_TIMEOUT` (the cancel passes the cap);
+- `x1_restart_under_infinite_wait_uses_no_cpu` (Q2): session 0 restarts under an `INFINITE` wait; the waiting thread
+  stays blocked and its CPU time grows by less than 50 ms over 10 s; a finite wait on the dead handle returns
+  `WAIT_TIMEOUT`; `SetEvent` on it fails with `ERROR_INVALID_HANDLE`; a new open of the name works;
+- `x1_mutex_recursion_from_a_session`: a session thread acquires a session 0 mutex twice, releases twice, and a third
+  release gives `ERROR_NOT_OWNER`; a session 0 waiter gets the mutex only after the second release;
+- `x1_holder_server_death_abandons`: the session's server is killed while one of its threads owns a `Global\` mutex;
+  the session 0 waiter gets `WAIT_ABANDONED`.
 
-1. Mixed wait-any (the hint loop) in X1, to avoid the regression above, or in X2 as planned?
-2. A pending remote wait when session 0 goes away: `WAIT_FAILED` with `ERROR_INVALID_HANDLE`?
-3. The thread.c and mutex.c change (a remote waiter without a thread, a mutex owner identity): acceptable as a
-   stock change, or the holder-side `TRY_ALL` loop despite its `PulseEvent` and fairness limits?
+### Review of draft 1 (Session 0 reviewer, 2026-11-30)
+
+Go in direction, with C1 and C2 required before code; all written in above.
+
+| Point | Draft 2 |
+|---|---|
+| Q3: the owner-side coordinator with remote waiters in thread.c and mutex.c is right; a holder-side `TRY_ALL` loop would be a second, weaker copy of the wait semantics | Kept, with the review's two conditions (one check function, one branch on the local path); the stock diff reviewed on its own |
+| Q1: mixed wait-any in X1 | In X1; mixed wait-all refused with a KNOWN_BUGS row |
+| Q2: a pending wait should keep blocking when session 0 goes away; only mutating operations fail | Restarts rewritten (orphan object); `QUERY` fails too, since it has no state to report |
+| C1: what backs the object at session 0; `ntsync` there would bypass the coordinator | Already excluded by X0 condition 3; X1 adds a guard and the row |
+| C2: pending waits must not use the ordinary in-flight budget; count a wait's references toward memory | Own caps per peer and per account, object-entry cap, cancel and ack outside the budgets; the row |
+| Abandon when the holder server dies | Stated (epoch end) |
+| Recursive acquisition by one remote identity | Count at the owner; the row |
+| `SeCreateGlobalPrivilege` depends on the host measurement | The design follows Windows |
+| Link version and protocol number provisional | Stated |
 
 ## Deferred, with the reason
 
@@ -929,7 +1000,9 @@ Now, in session 0 (`session0.c`, `link_policy`, called by `link_bound_token`; no
 | What | Cap | Counted at | Over the cap |
 |---|---|---|---|
 | References | 16384 | the owner, per account of the holder (session 0: the peer's uid over all its servers) | `OPEN` answers `STATUS_INSUFFICIENT_RESOURCES` |
-| Subscriptions and waits | 4096 | the owner, per account | `SUBSCRIBE` answers `STATUS_INSUFFICIENT_RESOURCES` |
+| Subscriptions | 4096 | the owner, per account | `SUBSCRIBE` answers `STATUS_INSUFFICIENT_RESOURCES` |
+| Pending waits (X1) | 1024 per peer, 4096 per account | both: the holder before sending, the owner; not in the in-flight budget | the wait fails with `STATUS_INSUFFICIENT_RESOURCES` |
+| Objects in pending waits (X1) | 16384 per account | the owner, a wait's reference count | same |
 | Requests in flight | 256 per link | both: the holder before sending, the owner for requests it has not answered yet | the holder fails the call locally, the owner answers `STATUS_INSUFFICIENT_RESOURCES` |
 | Queued bytes | 4 MiB per account | both, bytes waiting for the socket | the holder fails new calls locally; the owner keeps reading the link but serves none of that peer's requests: they wait, counted in flight (so at most 256), until its queue is under half. Nothing is dropped. A peer whose queue at the owner passes 8 MiB anyway loses its link (a link loss: its references wait for the relink) |
 
