@@ -6703,18 +6703,23 @@ Test: suite section `s0_wts` (session 0, 64 and 32 bits: the console session's a
 ## B216 step 1: WTSEnumerateSessions in session 0 lists the users' sessions (2026-11-30)
 
 - `server/protocol.def`, `server/session0.c`: `get_session0_sessions` gives a program of session 0 the users' sessions
-  linked to it (session id, the account's uid, the Unix pid of the session's server); a session's program gets
-  `STATUS_ACCESS_DENIED`. Server protocol 1007 (provisional; the number is the batch's).
+  linked to it (session id, the account's uid, the Unix pid of the session's server) and their number, also with
+  `STATUS_BUFFER_TOO_SMALL`, so the caller asks again with room for all; a session's program gets
+  `STATUS_ACCESS_DENIED`. Server protocol 1007.
 - `dlls/wtsapi32/wtsapi32.c`: `WTSEnumerateSessionsW` (and so the A version) in session 0 lists session 0 as
   "Services", disconnected, and each linked session; the one whose server runs in seat0's active login session is the
   active "Console", the others are disconnected with an empty name. Which one is active comes from logind over D-Bus,
   through WineExplorer's `wexhost.dll` (`WexConsoleSession`, loaded at run time as msi, shell32 and wbemprox load it):
   the user's server is started inside the user's login session, so `GetSessionByPID` of the server names it, compared
-  with seat0's `ActiveSession`. Office Click-to-Run's service looks there for the logged-on user (B216).
+  with seat0's `ActiveSession`; a server with no login session (started from a systemd user unit, say) is matched by
+  the active session's account instead, only when exactly one linked session has that account. If session 0's
+  request fails, `WTSEnumerateSessionsW` there fails with its error, never the stock one-session list. Office
+  Click-to-Run's service looks there for the logged-on user (B216).
   `WTSGetActiveConsoleSessionId` is unchanged: no traced program calls it from session 0 yet.
 
 Why upstream Wine does not need it: one session, no session 0 apart from the user.
 
-Test: suite section `s0_wts` (session 0 lists itself as "Services" and the linked standard user's session,
-disconnected since the suite has no seat0 session; a session's program keeps the stock list); the active "Console"
+Test: suite section `s0_wts` (session 0 lists itself as "Services" and the linked standard user's and
+administrator's sessions, disconnected since the suite has no seat0 session; two sessions outgrow the first reply,
+so the retry is what lists them; a session's program keeps the stock list); the active "Console"
 on an installed image, in the C2R lab (`c2r-o24`, docs/LABS.md).

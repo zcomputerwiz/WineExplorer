@@ -6873,17 +6873,25 @@ done
 # are disconnected with no name. The suite's standard user has no seat0 session here, so it is listed disconnected;
 # the active "Console" is checked on an installed image (the C2R lab, docs/KNOWN_BUGS.md B216). A session's program
 # keeps the stock list (its own session, the active "Console").
-wine_as "$STD" "$ROOT/probes/wtsprobe64.exe" hold 90 >/dev/null 2>&1 &   # the user's server stays linked
+wine_as "$STD" "$ROOT/probes/wtsprobe64.exe" hold 90 >/dev/null 2>&1 &   # the users' servers stay linked
 WTSHOLD=$!
+wine_as "$ADM" "$ROOT/probes/wtsprobe64.exe" hold 90 >/dev/null 2>&1 &
+WTSHOLD2=$!
 sleep 3
 WTSSTD="$(wine_as "$STD" "$ROOT/probes/wtsprobe64.exe" own 2>/dev/null | tr -d '\r' | sed -n 's/^own session //p')"
+WTSADM="$(wine_as "$ADM" "$ROOT/probes/wtsprobe64.exe" own 2>/dev/null | tr -d '\r' | sed -n 's/^own session //p')"
 [ -n "$WTSSTD" ] && [ "$WTSSTD" != 0 ] || fail "s0_wts: no session id for the standard user ($WTSSTD)"
+[ -n "$WTSADM" ] && [ "$WTSADM" != 0 ] && [ "$WTSADM" != "$WTSSTD" ] ||
+    fail "s0_wts: no session id of its own for the administrator ($WTSADM, standard user $WTSSTD)"
+# R1 (the reviewer): with two linked sessions the list outgrows the first reply (room for one) and is asked again;
+# both sessions are listed, never the stock list
 for b in 64 32; do
     wts_s0 "wts_session0_lists_itself_as_services_$b" $b enum-has 0 4 Services
     wts_s0 "wts_session0_lists_the_users_session_$b" $b enum-has "$WTSSTD" 4 -
+    wts_s0 "wts_session0_lists_a_second_session_$b" $b enum-has "$WTSADM" 4 -
     wts_std "wts_session_keeps_stock_list_$b" $b enum-has own 0 Console
 done
-kill $WTSHOLD 2>/dev/null; wait $WTSHOLD 2>/dev/null || true   # killed: a non-zero status, not a failure
+kill $WTSHOLD $WTSHOLD2 2>/dev/null; wait $WTSHOLD $WTSHOLD2 2>/dev/null || true   # killed: not a failure
 kill_servers
 true; ); section_leave $?; fi
 if section s0_x1lab; then set +e; ( section_enter

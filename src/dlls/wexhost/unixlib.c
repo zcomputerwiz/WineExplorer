@@ -1966,27 +1966,68 @@ static BOOL seat0_active_path( DBusConnection *bus, char *out, size_t size )
     return ok;
 }
 
-/* which of the given server processes runs in seat0's active logind session: the user's server is started inside
- * the user's login session (its scope), so GetSessionByPID of the server names the session */
+/* the uid of a logind session (Session.User, a (uo) struct) */
+static BOOL session_uid( DBusConnection *bus, const char *session, dbus_uint32_t *uid )
+{
+    static const char *iface = "org.freedesktop.login1.Session", *prop = "User";
+    DBusMessage *msg, *reply;
+    DBusMessageIter it, var, st;
+    DBusError err;
+    BOOL ok = FALSE;
+
+    if (!(msg = p_dbus_message_new_method_call( LOGIN_DEST, session, "org.freedesktop.DBus.Properties", "Get" )))
+        return FALSE;
+    p_dbus_message_append_args( msg, DBUS_TYPE_STRING, &iface, DBUS_TYPE_STRING, &prop, DBUS_TYPE_INVALID );
+    p_dbus_error_init( &err );
+    reply = p_dbus_connection_send_with_reply_and_block( bus, msg, 5000, &err );
+    p_dbus_message_unref( msg );
+    if (!reply) { p_dbus_error_free( &err ); return FALSE; }
+    if (p_dbus_message_iter_init( reply, &it ) && p_dbus_message_iter_get_arg_type( &it ) == DBUS_TYPE_VARIANT)
+    {
+        p_dbus_message_iter_recurse( &it, &var );
+        if (p_dbus_message_iter_get_arg_type( &var ) == DBUS_TYPE_STRUCT)
+        {
+            p_dbus_message_iter_recurse( &var, &st );
+            if (p_dbus_message_iter_get_arg_type( &st ) == DBUS_TYPE_UINT32)
+            {
+                p_dbus_message_iter_get_basic( &st, uid );
+                ok = TRUE;
+            }
+        }
+    }
+    p_dbus_message_unref( reply );
+    return ok;
+}
+
+/* which of the linked sessions is seat0's active logind session. The user's server is normally started inside the
+ * user's login session (its scope), so GetSessionByPID of the server names the session. A server started outside it
+ * (from a systemd user unit, say) has no login session: then the active session's account decides, but only when
+ * exactly one linked session belongs to that account (the Session 0 reviewer, N1) */
 static NTSTATUS console_session( void *args )
 {
     struct console_session_params *params = args;
     DBusConnection *bus = get_system_bus();
     char active[256], path[256];
-    DWORD i;
+    dbus_uint32_t uid;
+    DWORD i, count = min( params->count, ARRAY_SIZE(params->pids) ), match = ~0u, matches = 0;
 
     params->index = ~0u;
     params->err = 0;
     if (!bus) { params->err = ERROR_NOT_SUPPORTED; return STATUS_SUCCESS; }
     if (seat0_active_path( bus, active, sizeof(active) ))
     {
-        for (i = 0; i < params->count && i < ARRAY_SIZE(params->pids); i++)
+        for (i = 0; i < count; i++)
         {
             if (session_path_of_pid( bus, params->pids[i], path, sizeof(path) ) && !strcmp( path, active ))
             {
                 params->index = i;
                 break;
             }
+        }
+        if (params->index == ~0u && session_uid( bus, active, &uid ))
+        {
+            for (i = 0; i < count; i++) if (params->uids[i] == uid) { match = i; matches++; }
+            if (matches == 1) params->index = match;
         }
     }
     p_dbus_connection_unref( bus );

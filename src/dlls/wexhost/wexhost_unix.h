@@ -65,8 +65,11 @@ struct power_can_params { DWORD action; DWORD result; DWORD err; };
 struct power_do_params { DWORD action; DWORD err; };
 struct battery_get_params { WEX_BATTERY info; DWORD err; };
 struct hostname_get_params { WEX_HOSTNAME info; DWORD err; };
-/* B216: which of the server pids runs in seat0's active logind session (index, or ~0) */
-struct console_session_params { DWORD pids[64]; DWORD count; DWORD index; DWORD err; };
+/* B216: which of the linked sessions (their servers' pids and accounts' uids) is seat0's active logind session (its
+ * index, or ~0) */
+#define WEX_CONSOLE_MAX_SESSIONS 256
+struct console_session_params { DWORD pids[WEX_CONSOLE_MAX_SESSIONS]; DWORD uids[WEX_CONSOLE_MAX_SESSIONS]; DWORD count;
+                                DWORD index; DWORD err; };
 struct hostname_set_params { char name[128]; BOOL pretty; DWORD err; };
 struct boot_get_params { WEX_BOOT info; DWORD err; };
 struct boot_set_params { DWORD menu_timeout; BOOL recovery_enabled; DWORD recovery_timeout; BOOL auto_restart;
