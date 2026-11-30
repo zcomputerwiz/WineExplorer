@@ -489,8 +489,9 @@ snap_take()
         for f in $SNAP_WATCH; do [ ! -e "$d/$f" ] && [ ! -L "$d/$f" ] || cp -a "$d/$f" "$SNAP/$sub/$f" || return 1; done
     done
 }
-sec_leaves()   # SUB/NAME...: what a section leaves on purpose for the sections after it (c4_build's test broker), so
-{               # sec_leftovers does not report it and a WEX_SECTION_LEFTOVERS=fail restore does not take it away (B199)
+sec_leaves()   # SUB/NAME...: what a section leaves on purpose for the sections after it, so sec_leftovers does not report
+{               # it (B199). With WEX_SECTION_LEFTOVERS=fail an undeclared leftover fails the section, and the restore of a
+                # failed section puts its whole snapshot back, the declared outputs too (its dependents are skipped anyway)
     printf '%s\n' "$@" >> "$SEC_DIR/leaves"
 }
 sec_leftovers()   # B199: the cheap part of snap_diffs, after a passing section: system32's and syswow64's names and SNAP_WATCH
