@@ -164,6 +164,43 @@ user), the target session and user, the image path in full, the **command line s
   - session 0 restarting while a launch is pending: no process left suspended in the user's session;
   - A1: started suspended, the job refused (5), the handles closed without a resume: the process is gone.
 
+## Implementation notes (2026-11-30, from mapping the code before building)
+
+Where the code differs from what draft 2 assumed; the design's intent is unchanged:
+
+- **The token is a new builder.** `link_bound_token()` makes a token from the user's server's description and
+  `link_policy` keeps an administrator's described contents (`token_apply_link_policy`). Condition (i) needs a token
+  built from session 0's records alone: the SID from `accounts_own_sid`, the groups from `accounts_own_domain`, the
+  link policy applied as for a limited administrator (BUILTIN aliases other than Users and Guests deny-only, standard
+  privileges, medium integrity, elevation type limited for an administrator), the session id, then
+  `token_set_link_bound`. A new server function, `token_create_session_user` (token.c), used only by the
+  `WTSQueryUserToken` request.
+- **`services.exe` gets a queue; orders do not reach it.** `session0_send_order` ends in the user's wineserver, which
+  answers itself (`session_order`); nothing hands work to a user-mode process. The user's server gets a small queue:
+  `WEX_X_LAUNCH` arriving over session 0's link is queued in the user's server, and `services.exe` (forward mode, a
+  thread started only when the server uses session 0) waits on a new request, `get_session_launch`, that only the
+  session's own `services.exe` may make (checked by the server: its image and its being the first services.exe of
+  the server). It answers with `set_session_launch_result` (process id, thread id, status), which the server turns
+  into the X reply. Still one process, the session's own system process, as the review chose.
+- **The privilege checks are on held privileges.** `token_has_privilege` looks at enabled ones; SYSTEM's
+  `SeAssignPrimaryTokenPrivilege` is held but not enabled. The two checks use `token_find_privilege(..., FALSE)`
+  (held), and they apply whether or not elevation is enforced (the stock `token_check_assign_primary` passes anything
+  when it is not).
+- **The redirect is at `new_process`.** In session 0, a `new_process` request whose token is link-bound to another
+  session does not create a process: it starts the X launch and answers `STATUS_PENDING` with a call handle; ntdll
+  waits on it and fetches the result (the X3 open pattern, `x_open_remote_process`). The process stand-in is X3's
+  `x_rproc`, built from the launch reply instead of an open by pid, with its rights forced to `SYNCHRONIZE |
+  PROCESS_QUERY_LIMITED_INFORMATION`; the other operations on it give 5 instead of X3's `STATUS_NOT_SUPPORTED`.
+- **The thread stand-in is new**, modelled on `x_rproc`; `resume_thread` on it forwards one `WEX_X_RESUME`;
+  `assign_job` on the process stand-in gives 5.
+- **`launch_prep` is one E1-specific function.** Its environment and working-directory pieces are static inside it.
+  They move into `src/programs/wexelevate/launch_env.c` (environment builder, protected and forbidden variables,
+  `verify_and_open_cwd`), compiled into both `wexelevate` and `services.exe` with the `PARENTSRC` pattern that
+  `wexbrowse` and `wexshell` use; the E1-S15/S18 parts stay behind their macros.
+- **The audit source is new.** No session 0 component writes Event Log entries yet. The source
+  "WineExplorer Session 0" is registered in `wine.inf` with its message file and documented IDs in
+  `wevtsvc_msg.mc`; the journal gets the same record through the server's `session0:` log lines.
+
 ## Draft 2's review (2026-11-30)
 
 Accepted, with A1 (added in section 8, with its test row). Ready for the owner's decision; no code before it.
