@@ -204,7 +204,7 @@ s0_programs      s0_base            n   s0
 s0_service       s0_base            n   s0
 s0_bridge        s0_base            n   s0
 s0_xproc         s0_base            n   s0
-s0_xsection      s0_base,c4_build   n   s0
+s0_xsection      s0_base,c4_build   2   s0
 s0_xsync         s0_base            n   s0
 s0_xsync_ntsync  s0_base            n   s0
 s0_reconnect     s0_base            n   s0
