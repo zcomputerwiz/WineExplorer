@@ -37,6 +37,13 @@
 #include <stdlib.h>
 #include <string.h>
 
+#ifndef EVENT_QUERY_STATE
+#define EVENT_QUERY_STATE 0x0001
+#endif
+#ifndef SEMAPHORE_QUERY_STATE
+#define SEMAPHORE_QUERY_STATE 0x0001
+#endif
+
 typedef NTSTATUS (WINAPI *query_fn)( HANDLE, int, void *, ULONG, ULONG * );
 
 static int failures;
