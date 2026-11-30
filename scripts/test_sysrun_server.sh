@@ -5915,8 +5915,8 @@ ok st_journal_service_restart_resumes_without_a_duplicate
 # a standard user copies the oldest real cursor out of System into an Application record of the bridge's source; the
 # service resumes from the cursors it stored itself only (System and Linux, the bridge's own rows): after a restart,
 # no duplicate and no gap Warning (the review's R1)
-NGAP=$(jevs read System | grep -c 'id=6 type=2 source=Linux Kernel')
-NSYS=$(jevs read System | grep -c '^rec=') NLIN=$(jevs read Linux | grep -c '^rec=')
+NGAP=$(jevs read System | grep -c 'id=6 type=2 source=Linux Kernel' || true)   # grep -c exits 1 on a count of 0
+NSYS=$(jevs read System | grep -c '^rec=' || true) NLIN=$(jevs read Linux | grep -c '^rec=' || true)
 OUT="$(as_wine "$STD" "$ROOT/probes/evp64.exe" forgecursor System 'Linux Kernel' 4)"
 grep -q '^forgecursor=0' <<<"$OUT" || { echo "$OUT" >&2; jfail "journal: the standard user's forged cursor record was not written"; }
 N=$(grep -c "serving session 0's EventLog service" "$JB/bridge.log")
