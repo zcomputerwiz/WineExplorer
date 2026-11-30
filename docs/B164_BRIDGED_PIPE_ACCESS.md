@@ -1,7 +1,7 @@
 # B164: a bridged pipe open is checked with the client's own access
 
 Design draft 3, 2026-11-29 (draft 2 plus the reviewer's decisions and conditions, and the C6 measurement): signed
-off with conditions; the client audit (C3) is still to fill before the code. Session link version 11 is reserved for it
+off with conditions; the client audit (C3) is done (no client needs narrowing). Session link version 11 is reserved for it
 (the orchestrator). KNOWN_BUGS B164 (reviewer, B162 review); X0's area. Wine base: the bridge as in batch 1164
 (`claude/bridge-session-services` 8d7fb771, on development 5e66a811).
 
@@ -129,18 +129,18 @@ needed: the restricted token stands in for another account.)
 
 ## Client audit (the reviewer's C3)
 
-To be filled before the code: each client of a bridged pipe, the access it opens with (read from its source), and what
-the pipe's descriptor grants under `pipe_client_check`. Expected: no client needs narrowing (no client opens with
-`WRITE_DAC`, `WRITE_OWNER` or `ACCESS_SYSTEM_SECURITY`; `GENERIC_WRITE` passes on `0x12019b`).
+Each client of a bridged pipe, the access it opens with (from its source, Wine 1164 a8585085 and WE master 5248f51f),
+and what the pipe's descriptor grants it under `pipe_client_check` (checked: the mapped request without the instance
+bit, plus 0x100080). No client opens with `WRITE_DAC`, `WRITE_OWNER` or `ACCESS_SYSTEM_SECURITY`; none needs narrowing.
 
-| client | pipe | opens with | the pipe grants | result |
+| client | pipe (its descriptor) | opens with | checked | result |
 | --- | --- | --- | --- | --- |
-| rpcrt4 ncacn_np (svcctl) | `svcctl` | (to read) | | |
-| advapi32 L2 (eventlog) | `eventlog` | | | |
-| accounts client (H1) | `accounts` | | | |
-| the session agent | `wexelevate.r9` | | | |
-| msi (custom actions) | msi's endpoint | | | |
-| rpcrt4 ncalrpc | services' endpoints (B167) | | | |
+| rpcrt4 ncacn_np and ncalrpc (`RPC_PIPE_CLIENT_ACCESS`, rpc_transport.c) | `svcctl` and the services' endpoints (B167: Everyone `0x12019b`) | `FILE_GENERIC_READ\|FILE_WRITE_DATA\|FILE_WRITE_ATTRIBUTES` (0x12018b) | 0x12018b | granted |
+| netapi32's svcctl open (wexaccounts.c) | `svcctl` (Everyone `0x12019b`) | `GENERIC_READ\|GENERIC_WRITE` | 0x12019b | granted (refused locally today: B179) |
+| netapi32's accounts client (wexaccounts.c) | `accounts` (`D:(A;;GA;;;SY)(A;;GA;;;BA)(A;;0x12018b;;;WD)`) | `GENERIC_READ\|FILE_WRITE_DATA\|FILE_WRITE_ATTRIBUTES` | 0x12018b | granted |
+| the session agent (wexelevate standard.c) | `wexelevate.r9` (`D:P(A;;GA;;;SY)(A;;0x12018b;;;AU)`, rule 3) | `GENERIC_READ\|FILE_WRITE_DATA\|FILE_WRITE_ATTRIBUTES` | 0x12018b | granted |
+| the EventLog clients (the suite's probe; L2's advapi32 to come) | `eventlog` (`D:P(A;;0x12018b;;;WD)(A;;GA;;;SY)`) | `GENERIC_READ\|FILE_WRITE_DATA\|FILE_WRITE_ATTRIBUTES` (eventlog-probe.c; L2 should do the same) | 0x12018b | granted |
+| msi's custom action client (rpcrt4 ncalrpc) | msi's endpoint (B173: `O:user D:(A;;GA;;;user)(A;;GA;;;SY)`) | 0x12018b | 0x12018b | granted (the user) |
 
 ## Tests (suite section s0_bridge, a probe of the session's standard user)
 
