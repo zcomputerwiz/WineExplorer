@@ -66,6 +66,14 @@ while read -r kind name rest; do
 		if [ -d "$mods" ]; then
 			find "$mods" -type f -name "$name.ko*" -exec rm -f {} +
 		fi
+		# and off the queue of the modules the hooks have asked for: mkinitramfs copies that queue (and the firmware of its
+		# modules) once more after the last hook, and Debian's plymouth hook queues every DRM driver with
+		# `copy_modules_dir kernel/drivers/gpu/drm`, so nouveau would come back after this hook. The queue is the file
+		# mkinitramfs exports as __MODULES_TO_ADD (initramfs-tools 0.148, one module name per line, - and _ alike)
+		if [ -n "${__MODULES_TO_ADD:-}" ] && [ -w "$__MODULES_TO_ADD" ]; then
+			re=$(printf '%s' "$name" | sed 's/[-_]/[-_]/g')
+			sed -i "/^${re}\$/d" "$__MODULES_TO_ADD"
+		fi
 		;;
 	*)
 		echo "W: wex-trim: unknown kind $kind in $LIST" >&2
