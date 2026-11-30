@@ -733,10 +733,20 @@ the stock part already passed:
   `STATUS_USER_APC`). A user APC is not dequeued while it is held, so after a grant it stays queued for the next
   alertable wait, as on Windows. Cost on the local path: one test of a flag in `struct thread_wait` at those two
   places.
-- **Thread end**: `end_wait( STATUS_THREAD_IS_TERMINATING )` removes the wait call from the wait, and its
-  `remove_queue` sends the cancel without waiting. A late grant of a mutex is then covered by the thread's
-  `ABANDON`. A late grant of an event or semaphore is lost with the thread, which Windows cannot show (a thread does
-  not end inside a wait's grant).
+- **Thread end (G1, the review's condition)**: `end_wait( STATUS_THREAD_IS_TERMINATING )` removes the wait call
+  from the wait, and its `remove_queue` sends a cancel flagged `WEX_X_CANCEL_THREAD_GONE` without waiting. Session 0
+  gives a grant already decided back itself, whether its reply is still queued or already sent (cached until
+  acknowledged): a mutex is released once as that thread's identity, a semaphore released, an auto-reset event set.
+  The reply then says `STATUS_CANCELLED`. A thread that ends inside a wait consumes nothing, as with TerminateThread on
+  Windows; no extra round trip is needed.
+- **Reuse matching**: a pending wait call is reused only by a `select` with the same whole wait (the handle list in
+  order, the count, wait-all or not), so a different wait on the same handles never inherits another's call. A
+  re-select's own timeout applies to the reused call.
+- **Kernel APCs**: `STATUS_KERNEL_APC` ends the thread's wait but not its pending wait call. A grant arriving while
+  the kernel APC runs is delivered on the re-select.
+- Rows: a thread terminated while its remote semaphore wait races a grant leaves the semaphore's count as it was (a
+  lab hook forces the race); a kernel APC during a pending remote wait sends no second `WEX_X_WAIT` (counted in the
+  lab view); a user APC racing a grant returns the grant, with the APC still queued.
 
 Session 0's side: `WEX_X_WAIT` starts `remote_wait_start()`. Its `done()` only records the status and queues the
 reply on a zero-delay timeout (R2). `WEX_X_CANCEL` with the wait's call number in `ref` withdraws the wait, or, if
