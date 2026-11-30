@@ -200,6 +200,7 @@ s0_link          s0_base            n   s0
 s0_link2         s0_base            n   s0
 s0_programs      s0_base            n   s0
 s0_service       s0_base            n   s0
+s0_bridge        s0_base            n   s0
 s0_xproc         s0_base            n   s0
 s0_reconnect     s0_base            n   s0
 s0_scmloop       s0_base            n   s0
@@ -1177,6 +1178,18 @@ add_service WexSvcNs 'NT AUTHORITY\\NetworkService' ns 2 '' 1
 add_service WexSvcBad 'wexstd' bad 3
 add_service WexSvcTbl 'LocalSystem' tbl 3   # demand start: the Services snap-in survey (svc_table)
 add_service WexSvcFa 'LocalSystem' fa 3     # demand start: the Recovery page's rule (B119 item 1)
+# s0_bridge: two demand-start services whose processes make the pipe lrpc\<name>; WexLrpcSess runs in every session
+# (WexSessionService=1), WexLrpcS0 is session 0's
+add_lrpc_service()   # name report-name [1: every session runs it]
+{
+    local image="$SVCEXE svc $1 Z:\\\\tmp\\\\wexsvc\\\\$2.txt Z:\\\\var\\\\lib\\\\wexsys-c2\\\\machine" session=()
+    [ "${3:-}" = 1 ] && session=('"WexSessionService"=dword:00000001')
+    reg_append "$M/system.reg" 'System\\ControlSet001\\Services\\'"$1" '"ErrorControl"=dword:00000001' \
+        '"ImagePath"="'"$image"'"' '"ObjectName"="LocalSystem"' '"Start"=dword:00000003' '"Type"=dword:00000010' \
+        "${session[@]}"
+}
+add_lrpc_service WexLrpcSess lrpcsess 1
+add_lrpc_service WexLrpcS0 lrpcs0
 
 fact() { grep -m1 "^$2=" "$1" | cut -d= -f2-; }
 expect_fact()   # name file key want
@@ -6109,6 +6122,26 @@ pgrep -u "$S0U" -f wuauserv >/dev/null || fail "T5.4: a standard user stopped se
 s0_wine sc stop wuauserv >/dev/null || true
 kill_servers
 ok st_services_run_once_in_session0_and_users_cannot_stop_them
+true; ); section_leave $?; fi
+if section s0_bridge; then set +e; ( section_enter
+# B167's review (R2): session 0's bridge forwards a static ncalrpc name a session's server lacks (B17: Windows' \RPC
+# Control is one directory for the machine), but never an endpoint a per-session service's process made: services.exe
+# marks those tokens (S-1-87-1), and a session lacking its own instance must not reach session 0's
+kill_servers
+install -d -m 1777 "$SVCDIR"; rm -f "$SVCDIR"/lrpc*.txt
+s0_wine sc start WexLrpcSess >/dev/null || true
+s0_wine sc start WexLrpcS0 >/dev/null || true
+wait_files "$SVCDIR/lrpcsess.txt" "$SVCDIR/lrpcs0.txt"
+grep -q '^group=S-1-87-1:' "$SVCDIR/lrpcsess.txt" || { cat "$SVCDIR/lrpcsess.txt" >&2; fail "the per-session service's token has no marker group"; }
+! grep -q '^group=S-1-87-1:' "$SVCDIR/lrpcs0.txt" || fail "session 0's own service's token has the marker group"
+ok bridge_per_session_service_token_is_marked
+sleep 1
+expect_rpass bridge_per_session_service_endpoint_is_not_bridged "$STD" 64 lrpc-open WexLrpcSess notfound
+expect_rpass bridge_session0_service_endpoint_is_bridged "$STD" 64 lrpc-open WexLrpcS0 found
+! pgrep -u "$STD" -f "wexsvc.exe svc WexLrpcSess " >/dev/null || fail "the standard user's session ran its own WexLrpcSess"
+s0_wine sc stop WexLrpcSess >/dev/null || true
+s0_wine sc stop WexLrpcS0 >/dev/null || true
+kill_servers
 true; ); section_leave $?; fi
 if section s0_xproc; then set +e; ( section_enter
 # X3 (docs/SESSION0_CROSS_SERVER.md, M3): a program in session 0 opens a process of a user's session (its id is in a

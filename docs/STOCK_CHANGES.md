@@ -6040,3 +6040,78 @@ Wine `claude/b158-inherit-only-label` (on development 1df75250):
   Everyone: an inherit-only High label beside the object's own Low label leaves write; a plain High label takes it).
   The rows follow Windows measurements; two older differences stay `todo_wine`: an unlabelled object counts as Medium
   no-write-up on Windows, and Wine's no-write-up leaves `FILE_DELETE_CHILD`.
+
+## B167, B166: an RPC endpoint's pipes get its descriptor; ncalrpc labels as on Windows (2026-11-29; upstreamable)
+
+Wine `claude/b167-endpoint-sd` (on batch 1162's cc5447a1, which has B149):
+
+- `dlls/rpcrt4/rpc_server.c` (`make_endpoint_sd`, `endpoint_sd_to_pipe`, `RPCRT4_use_protseq`), `rpc_transport.c`,
+  `rpc_binding.h`, `rpc_server.h` (`open_endpoint` takes the descriptor; `RpcConnection.listen_sd`): the
+  SecurityDescriptor of `RpcServerUseProtseq`, `RpcServerUseProtseqEp` and their Ex forms was ignored and every
+  endpoint's pipe had no descriptor, so anyone could open it and add instances to it (FILE_APPEND_DATA is
+  FILE_CREATE_PIPE_INSTANCE) and receive its clients (B167). Each endpoint's listener now keeps its own copy, freed with
+  the listener, and gives it to every instance it creates:
+  - ncacn_np: the caller's descriptor as given; without one, the one Windows' runtime gives (measured on Windows 11):
+    Everyone and Anonymous `0x12019b` (read and write without FILE_APPEND_DATA), the creator full access.
+  - ncalrpc (an ALPC port on Windows): the caller's descriptor with the port's connect right, and GENERIC_READ,
+    GENERIC_WRITE and GENERIC_ALL, mapped to the pipe rights a client opens with (measured: GENERIC_READ alone
+    connects, READ_CONTROL alone does not); without one, the ncacn_np default (any caller connects on Windows). A
+    no-write-up mandatory label is dropped (B166, measured: a Low process connects to an endpoint labelled Medium
+    no-write-up, by `RpcServerUseProtseqEp` and by an interface group).
+  - ncacn_ip_tcp: no descriptor. An endpoint already in use keeps its descriptor; interface group endpoints use the same
+    helper.
+  - The ncacn_np client opens with read, write data and write attributes (`0x12018b`, as the ncalrpc client does), not
+    `GENERIC_WRITE`, which the default descriptor does not grant to others.
+- **The review's R1:** an ALPC port has no instances, but a port's GENERIC_ALL or GENERIC_WRITE on Wine's pipe held
+  FILE_CREATE_PIPE_INSTANCE, and GENERIC_ALL also WRITE_DAC and WRITE_OWNER: "Everyone: all" would have let any process
+  add its own instance, take the next client and impersonate it, or rewrite the descriptor. For ncalrpc, an allow
+  ACE's generic rights are mapped to file rights and lose those three, except the creator's (its SID, or OWNER RIGHTS);
+  deny ACEs are kept. **Deviation:** another process cannot change an ncalrpc endpoint's descriptor even when it
+  grants that. (ncacn_np keeps its descriptor as given: there it is Windows' own semantics.)
+- **Who becomes reachable (the review's R2):** session 0's bridge forwards svcctl, eventlog, accounts and
+  wexelevate.r9 (listed) and every other static ncalrpc name a session's server does not have itself (B17: as on
+  Windows, where `\RPC Control` is one directory for the machine). Not bridged since B17: rpcss's epmapper, irot and
+  irpcss, lsass's lsasspirpc, and names made from a process id or OXID (`LRPC<pid>.<n>`, COM's `OLE_<oxid>`).
+  Unlisted ncacn_np endpoints (plugplay, atsvc and epmapper over np) are not bridged either. So of Wine's own
+  endpoints, schedsvc's atsvc and msi's custom action servers (`msi<pid>`) are reachable from a session whose own
+  instance is missing. Before B167 these pipes had no descriptor (the bridge admitted everyone with every right);
+  after it, Everyone 0x12019b still admits everyone, without instances or WRITE_DAC. **No reach widened; rights
+  narrowed.** Neither of those two checks its callers per call; closing that is its own change (same batch).
+- **Deviation (B162's):** Windows refuses an ncacn_np endpoint whose descriptor does not let the server itself add
+  instances (`RPC_S_DUPLICATE_ENDPOINT`, 1740, measured); Wine lets a pipe's creator add instances (`todo_wine`).
+- Tests (`rpcrt4:server`): the server registers ncalrpc endpoints that deny Everyone, grant Everyone GENERIC_READ, and
+  carry a Medium no-write-up label, one granting Everyone all (OWNER RIGHTS read, so the same user gets no implicit
+  WRITE_DAC: another process may neither add an instance nor open it for WRITE_DAC, Wine only), and ncacn_np
+  endpoints with GENERIC_READ | GENERIC_WRITE, GENERIC_READ only and no
+  descriptor; a client process is refused (5) by the first and connects to the others, a Low client process connects
+  to the labelled one, and the ncacn_np pipes' DACLs read back as measured (Windows' mapping of the ACEs' generic
+  rights at creation is `todo_wine`: Wine keeps them, access checks map them). Without the change the deny endpoint
+  admits the caller and the default pipe has no DACL (2 failures); without B166's part the Low caller is refused.
+  On a non-elevated Windows host the test skips its server part (firewall), so the Windows evidence is the black-box
+  probe of the same cases.
+
+## B173: session 0's bridge never forwards a per-session service's endpoint; msi's custom action endpoint is its own (2026-11-29)
+
+Wine `claude/bridge-session-services` (on `claude/b167-endpoint-sd`):
+
+- `include/wine/wex_caller.h` (`WEX_SERVICE_TOKEN_PER_SESSION`, the marker S-1-87-1), `programs/services/services.c`
+  (`get_service_token`), `server/token.c` (`create_service_token`, `token_add_session_service_group`,
+  `token_is_session_service`), `server/named_pipe.c` (`pipe_bridge_find`): session 0's bridge forwards any static
+  ncalrpc name a session's server lacks (B17: Windows' `\RPC Control` is one directory for the machine). A per-session
+  service (default_session_service, WexSessionService) has no business being reached across sessions: Wine's (the
+  Task Scheduler, MSIServer, ...) check no callers, and on Windows they are one service. When a session lacked its own
+  instance, a standard user's `\pipe\lrpc\atsvc` reached session 0's Task Scheduler. services.exe, the one place
+  that decides which services run per session, starts their processes with `WEX_SERVICE_TOKEN_PER_SESSION` on
+  `create_service_token`, and the server gives that token the marker group S-1-87-1 (a Wine-private authority, 87; no
+  Windows SID uses it and no ACE names it; only `create_service_token`, which only the system role may call, adds it).
+  The bridge then answers an ncalrpc endpoint whose pipe creator carries it as not found. The listed pipes (svcctl,
+  eventlog, accounts, wexelevate.r9) are session 0's by design and stay bridged; so do third-party session-0-only
+  services' endpoints, as on Windows. **Deviation:** the group shows in those processes' token groups.
+- `dlls/msi/custom.c` (`custom_endpoint_sd`): the custom action endpoint (`msi<pid>`) gets
+  `O:<user>D:(A;;GA;;;<user>)(A;;GA;;;SY)`. The custom action hosts the install starts run as its user
+  (`get_admin_token`), so they connect; another account, a session's user bridged to an install in session 0
+  included, does not (B167 makes ncalrpc descriptors effective; the creator's ACE keeps its rights).
+- Tests: suite section `s0_bridge` (two demand-start test services in session 0 whose processes make `lrpc\<name>`:
+  the per-session one's token has the marker and the standard user's session gets not found for its endpoint; session
+  0's own one is reached), `c7_msi` (a per-machine install's deferred custom action still runs, elevated), T1's
+  `lrpc_*` (B17's static names still bridged).
