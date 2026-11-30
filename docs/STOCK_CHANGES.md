@@ -6557,3 +6557,52 @@ server. Upstream would need this only if it ever shared objects between servers.
 Test: Wine's own `kernel32:sync`, `ntdll:om`, `ntdll:sync`, `kernel32:thread` and `kernel32:process` at 64 and 32
 bits, unchanged by the factoring (the local path): all pass with 0 failures on wexgpo2 (2026-11-30), as do the
 suite sections `s0_base` and `s0_xsection`; the remote path is exercised by X1's suite section `s0_xsync`.
+
+## X1: Global\ events, mutexes and semaphores across Wine servers (2026-11-30)
+
+Wine `claude/x1-xlayer-1167` (on the stock part above, on batch 1167's `4ddfb9ac`), `docs/SESSION0_CROSS_SERVER.md`
+("X1 design", draft 2 and its addendum, the reviews' C1, C2, R1, R2, G1, A1). Session link version 12, server
+protocol 1006.
+
+- `include/wine/wex_session0.h`: `WEX_SESSION0_VERSION` 12; `WEX_X_TYPE_EVENT`, `_MUTEX`, `_SEMAPHORE`;
+  `WEX_X_SYNC` (13), `WEX_X_WAIT` (14), `WEX_X_ACK` (15) and their structs; `struct wex_x_sync_info`; the wait cancel
+  body (`WEX_X_CANCEL_THREAD_GONE`/`_GIVE_BACK`); the wait caps (1024 per peer, 4096 per account, 16384 objects).
+- `server/session0_xsync.c` (new): session 0's open and creation of the three types (no `SeCreateGlobalPrivilege`,
+  as measured on Windows; the creator's descriptor checked; a mutex created owned is owned by the caller's identity,
+  its thread id checked against the peer's leases), `WEX_X_SYNC`'s operations; a session's stand-in (`x_rsync`: the
+  type's descriptor, B183's proxy descriptor, set_sd refused), its create/open and operation calls
+  (`x_sync_call`/`x_sync_result`), and its waits (`x_wait_route`: one wait call for a pure remote wait, reused across
+  re-selects of the same wait, cancel-then-decide; step 5: a mixed wait-any rewritten in place, a local winner gives a
+  raced grant back; a thread's end withdraws its waits and abandons its remote mutexes).
+- `server/session0_x.c`, `session0_x.h`: `WEX_X_SYNC` served and cached (never done twice on a resend), `WEX_X_WAIT`
+  served (`remote_wait_start`; the reply queued by `done()` on a zero-delay timer, R2), cached until its own
+  `WEX_X_ACK` (the low-water mark skips waits), given back if undelivered (A1: an abandoned mutex goes back
+  abandoned); waits outside the in-flight budget, `CANCEL` always sent; a peer's mutexes abandoned before it is freed;
+  `x_peer_owns_id`, `x_opening_peer`, `x_last_call`; lab hook variables (0 unless the lab build sets them).
+- `server/session0_xsection.c`: the global kind's table gains the three types; `x_object_result` dispatches X1's
+  calls; the reply operation answers `wex_x_sync_info` for them; `x_default_creation_sd` and `x_proxy_set_sd` shared.
+- `server/event.c`, `mutex.c`, `semaphore.c`: `x_global_event/_mutex/_semaphore` (session 0's create or open in the
+  global `\BaseNamedObjects`), `x_event_op`, `x_semaphore_op`, `remote_mutex_give_back`; the create and open handlers
+  route a `Global\` name in a session to session 0 (one call each).
+- `server/thread.c`, `thread.h` (the holder hooks, reviewed on their own): `wait_on_handles` routes a wait on stand-ins
+  (one `session0_client` branch; `x_wait_route`'s fast path is a look at each object's ops); `check_wait` and
+  `thread_timeout` hold a timeout or user APC behind a pending wait call's cancel (`x_holder`, a flag test);
+  `kill_thread` calls `x_thread_end`.
+- `server/session0.c`, `session0.h`: `session0_id_leased_to`. `server/object.h`: the declarations.
+- `server/protocol.def`: `x_sync_call`, `x_sync_result` (generated files).
+- `dlls/ntdll/unix/sync.c`: `NtCreate/OpenEvent`, `Mutant`, `Semaphore` wait for the call on `STATUS_PENDING`
+  (`global_object_result`, X5's); `NtSet/Reset/PulseEvent`, `NtReleaseMutant`, `NtReleaseSemaphore` and the three
+  queries fall back to `remote_sync_op` when the stock request answers `STATUS_OBJECT_TYPE_MISMATCH` (a stand-in).
+- `server/wex_x0lab.c` (lab build only): `x1 delay|lastref|waits`.
+
+Why upstream Wine does not need it: one wineserver per prefix; `Global\` names need no other server.
+
+Deviations (KNOWN_BUGS): B204, a mixed wait-all is refused; B210, `s0_xsync_ntsync` cannot run, and on an ntsync
+kernel a mixed wait-any is refused until M2's hint loop is built; `SignalObjectAndWait` with a stand-in as the
+object to signal fails (no `signal` op; a FIXME for later).
+
+Test: suite sections `s0_xsync` (both ways, 64 and 32 bits: events, auto-reset, PulseEvent on both sides, mutex
+holding, recursion and abandonment, semaphores, wait-all, timeouts, APCs, access, names, `Local\`, mixed wait-any in
+both orders, mixed wait-all refused, the wait cap, session 0's restart under an INFINITE wait), `s0_xsync_ntsync`
+(skipped, B210) and, in the lab build, `s0_x1lab` (R2, G1, kernel and user APC races, a local winner racing a
+semaphore, auto-reset event and abandoned mutex grant); Wine's own sync, thread and process tests.
