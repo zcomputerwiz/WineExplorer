@@ -57,7 +57,13 @@ journal would put every user's journal behind any flaw in that code. So:
 - It reads with `sd-journal`, applies the mapping table and the rate limits, and serves **only mapped events** on a
   Unix socket, `/run/wineexplorer-journal/events` (owner `wexjournal`, group `wexsys`, mode 0660). **Each connection is
   checked by uid with `SO_PEERCRED`: session 0's account only.** The group alone would not do: elevated processes run
-  with the system group (`wexsys`) too.
+  with the system group (`wexsys`) too. **What the bridge trusts is session 0's Unix account, not the EventLog service**:
+  any process of session 0 may take over the single connection or send RECORD frames, which become journal entries
+  as `wex-eventlog`. That is within the agreed model: session 0 is one Unix account, and native code cannot be
+  confined below it. The other way, the service talks only to a peer of the bridge's account (`wexjournal`) or root
+  (its own `SO_PEERCRED` check in `wevtsvc.so`, the J1 review), so nothing else can write System's service and disk
+  rows; and it resumes only from cursors it stored itself, in logs standard users cannot write (System and Linux),
+  in rows the bridge may write there: a client's `ReportEvent` with the cursor magic in its data is never a cursor.
 - The EventLog service in session 0 (`wevtsvc.dll`) connects through a small Unix library of its own (`wevtsvc.so`,
   Wine's usual `__wine_unix_call`: connect to the fixed path, send, receive with a timeout, close), since Wine's Winsock
   has no `AF_UNIX` (correction to draft 2, told to the reviewer before J1), and stores what it receives as records of

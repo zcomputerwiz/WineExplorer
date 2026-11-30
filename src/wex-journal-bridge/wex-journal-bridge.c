@@ -218,6 +218,9 @@ static struct bucket total_bucket;          /* journal to Event Log, all rules *
 static struct bucket total_journal_bucket;  /* Event Log to journal, all sources (any user can make sources, and a full
                                              * table reuses slots: this one is never reset) */
 static uint64_t last_report;
+static struct bucket lookup_bucket;  /* systemd D-Bus lookups (unit descriptions, restart delays) */
+#define LOOKUP_RATE   10.0
+#define LOOKUP_BURST  40.0
 
 static int bucket_take( struct bucket *b, double rate, double burst )
 {
@@ -383,7 +386,15 @@ static int unit_path( const char *unit, char **path )
     const char *p;
     int r;
 
-    if (!bus && sd_bus_open_system( &bus ) < 0) return -1;
+    /* a failure storm or a busy PID 1 must not stall the bridge (the review): lookups are limited before they are
+     * made (beyond the limit the unit's name stands for its description, and no restart delay is waited for), and
+     * each call waits one second at most instead of sd-bus's 25 */
+    if (!bucket_take( &lookup_bucket, LOOKUP_RATE, LOOKUP_BURST )) return -1;
+    if (!bus)
+    {
+        if (sd_bus_open_system( &bus ) < 0) return -1;
+        sd_bus_set_method_call_timeout( bus, 1000000 );
+    }
     r = sd_bus_call_method( bus, "org.freedesktop.systemd1", "/org/freedesktop/systemd1",
                             "org.freedesktop.systemd1.Manager", "GetUnit", &err, &reply, "s", unit );
     if (r >= 0 && sd_bus_message_read( reply, "o", &p ) >= 0) *path = strdup( p );

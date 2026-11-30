@@ -5817,7 +5817,7 @@ cp -r "$SRC/src/common" "$SRC/src/wex-journal-bridge" "$JB/src/" && cp -r "$SRC/
 JBIN="$JB/src/wex-journal-bridge/wex-journal-bridge"
 JSOCK=/run/wineexplorer-journal/events
 R=$(date +%s)   # unit names of this run: the journal of a long-lived boot keeps earlier runs' units
-JUNITS="wexj-start-$R wexj-crash-$R wexj-restart-$R wexj-listed-$R wexj-flood-$R wexj-after-$R"
+JUNITS="wexj-start-$R wexj-crash-$R wexj-restart-$R wexj-listed-$R wexj-flood-$R wexj-after-$R wexj-forged-$R"
 printf 'unit=wexj-listed-%s.service source=WexJ Listed\nunit=wexj-flood-%s.service source=WexJ Flood\n' "$R" "$R" \
     > "$JB/events.conf"
 chmod 644 "$JB/events.conf"
@@ -5912,6 +5912,25 @@ systemd-run --quiet --unit=wexj-after-$R -p Type=oneshot -p 'Description=WexJ Af
 want System 'id=7000 .*first=WexJ After Restart' || jfail "journal: no event after the service's restart"
 [ "$(jevs read System | grep -c 'id=7000 .*first=WexJ Start Test')" = 1 ] || jfail "journal: an event was stored twice after the restart"
 ok st_journal_service_restart_resumes_without_a_duplicate
+# a standard user copies the oldest real cursor out of System into an Application record of the bridge's source; the
+# service resumes from the cursors it stored itself only (System and Linux, the bridge's own rows): after a restart,
+# no duplicate and no gap Warning (the review's R1)
+NGAP=$(jevs read System | grep -c 'id=6 type=2 source=Linux Kernel')
+NSYS=$(jevs read System | grep -c '^rec=') NLIN=$(jevs read Linux | grep -c '^rec=')
+OUT="$(as_wine "$STD" "$ROOT/probes/evp64.exe" forgecursor System 'Linux Kernel' 4)"
+grep -q '^forgecursor=0' <<<"$OUT" || { echo "$OUT" >&2; jfail "journal: the standard user's forged cursor record was not written"; }
+N=$(grep -c "serving session 0's EventLog service" "$JB/bridge.log")
+s0_wine sc stop EventLog >/dev/null || true; sleep 2; s0_wine sc start EventLog >/dev/null || true
+jserving $((N + 1)) || jfail "journal: the restarted service did not connect again (forged cursor)"
+systemd-run --quiet --unit=wexj-forged-$R -p Type=oneshot -p 'Description=WexJ After Forgery' /bin/false 2>/dev/null || true
+want System 'id=7000 .*first=WexJ After Forgery' || jfail "journal: no event after the restart (forged cursor)"
+sleep 2   # anything replayed comes in the same burst
+[ "$(jevs read System | grep -c 'id=7000 .*first=WexJ Start Test')" = 1 ] &&
+    [ "$(jevs read System | grep -c '^rec=')" = $((NSYS + 1)) ] && [ "$(jevs read Linux | grep -c '^rec=')" = "$NLIN" ] ||
+    jfail "journal: a client's forged cursor replayed the journal (System $NSYS, Linux $NLIN before; now $(jevs read System | grep -c '^rec='), $(jevs read Linux | grep -c '^rec='))"
+[ "$(jevs read System | grep -c 'id=6 type=2 source=Linux Kernel')" = "$NGAP" ] ||
+    jfail "journal: a client's forged cursor gave a gap Warning"
+ok st_journal_a_clients_cursor_record_is_never_resumed_from
 # a flood of a listed unit's errors is rate-limited (burst 50), and the minute's notice says how many were dropped
 cat > "$JB/flood.sh" <<'EOF'
 for i in $(seq 1 150); do echo "<3>WEXJ FLOOD $i"; done
