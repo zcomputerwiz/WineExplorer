@@ -6313,3 +6313,23 @@ Windows 11 and 10 for Medium, Low, elevated and SYSTEM tokens), a behaviour chan
   anonymous token's read and refused write, skipped while Wine has no `ImpersonateAnonymousToken`). advapi32:security
   `test_named_pipe_security`'s default descriptor rows pass and are no longer `todo_wine` for the pipe (they stay so
   for mutexes, events and semaphores, `default_sd_todo`).
+
+## B169: a swapchain release no longer waits for dxgi's repaint sink to close (2026-11-30)
+
+Wine `claude/b169-dcomp-close`:
+
+- `dlls/dxgi/factory.c` (`dcomp_destroy_window`): the repaint sink of a composition swapchain (the message-only window
+  on dxgi's `wine_dxgi_dcomp` thread, see above) was closed with `SendMessageW(WM_CLOSE)` from the releasing thread.
+  While a thread waits in `SendMessage` it handles the messages other threads send to it. Notepad's UI thread released
+  a swapchain while it tore its menu flyouts down, and the `WM_SETCURSOR` its text box forwarded to the main window
+  (as `DefWindowProc` does, on Windows too) re-entered the Windows App SDK's input code in the middle of the teardown,
+  which fail-fasts (`Microsoft.UI.Input`, c0000602; B169). On Windows no window of another thread takes part in a
+  swapchain release. The close is now posted, and the release does not wait. Nothing needs the window gone first: the
+  release already removed the swapchain property and the target's sink entry, so a repaint that reaches the window
+  before the close finds no swapchain. The window is message-only (`HWND_MESSAGE`, no owner, style 0), so its destroy
+  sends nothing to other threads.
+- Lab (shipped batch 1163, Alt+F/E/V after typing, ten runs): B169 in 0 of 10, against 3 of 5 without the change and
+  2 of 4 in light-trace runs; all three menus opened and painted in 10 of 10 (2 of 5 before). B168 (2 of 10) is
+  separate. No deterministic test: the crash needs a sent message to arrive during the release. dxgi_test and
+  dcomp_test, 64-bit and 32-bit, give the same results with and without the change (dxgi: the same 67 failures of the
+  lab's virtual display, refresh rate and window size, in both; dcomp: 0).
