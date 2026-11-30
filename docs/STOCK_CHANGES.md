@@ -6161,3 +6161,22 @@ boundary, signed off with conditions by the orchestrator and the Session 0 revie
   thread, the island gets nothing, a plain child of another thread keeps its clicks, and the island gets the click
   back without the property). The test sets
   `WINE_EXPERIMENTAL=delegatedinput` for itself. 64-bit only: the 32-bit sink block layout is not known.
+
+## winex11: VkKeyScanEx answers as Windows' layout tables do (2026-11-30; upstreamable)
+
+Wine `claude/vkkeyscan-us`:
+
+- `dlls/winex11.drv/keyboard.c` (`X11DRV_VkKeyScanEx`, new `find_keysym_key`): compared with Windows 11 on the US
+  layout for every character 0 to 0x2ff (`tests/uwp/alpc/vkscan-probe.c`), Wine differed for 20 characters. '(' and
+  ')' had no key: `XKeysymToKeycode`'s first key for them is evdev's keypad parenthesis, which has no virtual key.
+  '<' gave the pc105 extra key (`VK_OEM_102`, where Windows gives Shift+`VK_OEM_COMMA`). Control characters went
+  through X special keysyms (0x14 Scroll Lock, 0x03 Ctrl+C; 0x00, 0x1c to 0x1f and 0x7f no key), where Windows gives
+  Ctrl combinations of its layout (0x03 `VK_CANCEL`, 0x0a Ctrl+Return, 0x13 Ctrl+S, 0x00 Ctrl+Shift+2, 0x7f
+  Ctrl+Backspace).
+- Control characters (below 0x20 and 0x7f) are now answered by win32u's layout tables (the driver returns -256; the US
+  table has Windows' Ctrl columns; with another X layout they follow the US Ctrl combinations). For the others every
+  key that has the keysym is considered: one with a virtual key on the lowest shift level, the pc105 extra key only
+  when no other key has it.
+- The Windows App SDK asks `VkKeyScanExW` for 224 characters when Notepad opens its Edit menu.
+- Test: `dlls/user32/tests/input.c` `test_VkKeyScanEx_us`, the measured values, when the layout is US. Lab: the probe
+  matches Windows for all 768 characters; user32:input passes on 64-bit and 32-bit.
