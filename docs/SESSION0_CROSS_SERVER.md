@@ -890,6 +890,107 @@ Go in direction, with C1 and C2 required before code; all written in above.
 | Hooks: `x_wait_route` runs on every wait in a session's server | Its fast path (a look at each object's ops, no lock, allocation or lookup) comes first |
 | Hooks: two cancels from a thread's end | `x_thread_end` sends the only one; a second cancel of a call is a no-op at session 0 |
 
+## X6 design: Global\ waitable timers (draft 1, 2026-11-30)
+
+The orchestrator's assignment: the next object family after X1. X1 took in the order of work's X2 (mutexes,
+semaphores, mixed wait-any), and X3 to X5 shipped. That leaves the "Deferred" list: file-backed global sections,
+waitable timers, jobs. **Timers come first**: they are a sync type, so X1's whole machinery (routing, stand-ins,
+`WEX_X_SYNC`, remote waits, cancel-then-decide, give-back) carries them. The one new thing is the completion routine.
+Jobs and file-backed sections stay deferred, with the reasons below.
+
+### What a timer adds over an event
+
+- **Set and cancel with a due time and a period** (`NtSetTimer`: absolute or relative due time, period in ms, an
+  optional APC routine and context, the resume flag; `NtCancelTimer`; `NtQueryTimer`: remaining time, signaled).
+  The state lives at session 0 (`server/timer.c`'s `when`, `period`, `signaled`, its own timeout user). The holder
+  sends `WEX_X_SYNC` with two new ops:
+  - `SET_TIMER`, with the due time (absolute, as Wine keeps `when`; a relative due time is turned into absolute at
+    the holder, on the same host clock), the period and a flag "with APC";
+  - `CANCEL_TIMER`.
+  `QUERY` answers the remaining time and the state. The reply carries the previous signaled state, as the stock
+  request does.
+- **The completion routine runs in the thread that set the timer**, in that thread's own server. Session 0 cannot
+  queue an APC to a thread of another server. So:
+  - the owner records, with the timer, the setter's identity `(peer, tid)` and nothing of the routine;
+  - the routine's address and context stay at the holder, in the stand-in, beside the setter's tid;
+  - when the timer fires at session 0 and the setter is remote, the owner sends `WEX_X_TIMER_FIRED` (16, no reply,
+    like `NOTICE`) with the reference and the expiration time;
+  - the holder queues the APC to that thread, if it still exists and the stand-in still names it (the stock
+    `timer_callback`'s `APC_USER`, with the same three arguments).
+
+  A new `SET_TIMER` or a `CANCEL_TIMER` from anyone replaces or drops the setter at the owner. The owner then sends
+  `WEX_X_TIMER_FIRED` with "dropped" to the old setter's peer, whose holder cancels its queued, not yet run APC
+  (`thread_cancel_apc`), as the stock `cancel_timer` does for a local setter.
+- **Periodic timers** re-arm at session 0, as `timer_callback` does; every expiration sends one
+  `WEX_X_TIMER_FIRED`. A flood is bounded by the period: Windows' minimum is 1 ms. The holder coalesces: at most one
+  pending APC per stand-in, as a local timer queues at most one per expiration.
+- **Waits** are X1's: the stand-in becomes a remote waiter on the timer at session 0. R1's type check in
+  `remote_wait_start` gains `timer_type`. The timer's sync is an internal event sync, whose callbacks do not use the
+  waiter thread, so a remote waiter is safe there. One more line in the stock part, for the reviewer.
+- **Give-back**: a decided grant of a synchronization (auto-reset) timer that was never delivered sets it signaled
+  again, as for an auto-reset event (`x_sync_give_back` gains the timer).
+
+### Routing, rights, names
+
+As X1: `create_timer` and `open_timer` in a session route a `Global\` name with `x_sync_create_routed` and
+`x_sync_open_routed`. Type `WEX_X_TYPE_TIMER` (5); its creation flag is manual or synchronization. Rights
+`TIMER_MODIFY_STATE`, `TIMER_QUERY_STATE` and `SYNCHRONIZE` are checked at the holder and again at the owner. No
+`SeCreateGlobalPrivilege`, if the host measurement says so. Names, `ERROR_ALREADY_EXISTS` and type mismatches pass
+through as for events.
+
+### Restarts, thread end
+
+- Session 0 restarting: the stand-in is an orphan, as X1's (waits block, operations give `STATUS_INVALID_HANDLE`). A
+  pending APC already queued at the holder still runs, as Windows would have run it.
+- The setter thread ending: the holder drops the stand-in's setter, and the next `WEX_X_TIMER_FIRED` for it queues
+  nothing. The timer keeps signaling, as on Windows, where a timer whose setting thread exited still signals but
+  queues no APC.
+- The holder's peer ending: the owner drops it as setter.
+
+### Windows measurements before the code (host, black-box)
+
+- `Global\` timer creation without `SeCreateGlobalPrivilege`;
+- the completion routine when another process opened the same timer and set it last (only the last setter's runs);
+- `CancelWaitableTimer` from another process: the first setter's queued APC does not run;
+- the setting thread exiting before the expiration: the timer still signals, no APC;
+- a periodic timer's APCs while the setting thread is not alertable (how many queue up: one, or one per period);
+- `NtQueryTimer`'s remaining time after the expiration.
+
+### Tests (suite section `s0_xtimer`; probe modes in `scripts/x1-sync-probe.c`)
+
+Both ways, at 64 and 32 bits:
+- a manual and a synchronization timer set on one side, waited on the other;
+- a relative and an absolute due time;
+- a periodic timer's expirations counted by a waiter on the other side;
+- the completion routine runs in the setting thread of a session (session 0 holds the timer), with its argument and
+  the expiration time;
+- the last setter wins; a cancel from the other side drops the first setter's pending APC;
+- the setter thread ending before the expiration;
+- query, access refusals, names, `ERROR_ALREADY_EXISTS`;
+- session 0 restarting under a set timer.
+
+### Protocol
+
+Session link version 13, provisional; the server protocol number is assigned at batch time. `WEX_X_TYPE_TIMER`,
+the `SET_TIMER` and `CANCEL_TIMER` ops, `WEX_X_TIMER_FIRED` (16).
+
+### Why jobs and file-backed sections stay deferred
+
+- **Jobs**: a `Global\` job joins processes of several servers. Its limits, its accounting and kill-on-close act on
+  processes that only their own server can touch, so session 0 would have to drive other servers' processes, a new
+  trust edge beyond M3. No known program in the targets needs a cross-session job; the FIXME stays.
+- **File-backed global sections**: the backing file is opened by a session's process, with that session's rights.
+  Mapping it at session 0 means handing a file descriptor of a session's file to session 0 (or the reverse), plus
+  coherent views of one file across two servers' mappings. X5's sealed memfd does not apply. No known target needs
+  it; the FIXME (a file-backed `Global\` creation stays local and needs `SeCreateGlobalPrivilege`) stays.
+
+### Open questions for the review
+
+1. Timers before the others, as proposed, or a different order?
+2. The completion routine: the routine and context stay at the holder, and the owner only sends "fired" to the
+   setter's peer. Or should the owner carry the routine address as opaque data?
+3. Coalescing periodic APCs at the holder (one pending per stand-in): enough, or follow the host measurement exactly?
+
 ## Deferred, with the reason
 
 - **Sharing `ntsync` objects between servers.** Objects in one wait must belong to the same `/dev/ntsync` instance,
