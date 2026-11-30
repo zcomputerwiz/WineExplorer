@@ -6232,3 +6232,55 @@ Wine `claude/coremessaging-queue-ref` b65235e8, `dlls/coremessaging/dispatcher.c
 - The loop then ends: the shutdown drains the remaining items itself (as on Windows), and the closed queue takes no
   new ones, so the next pop is empty.
 - Test: a work item releases the controller. It passes on Windows 11 and Wine, 64/32-bit.
+
+## B187: dxgi destroys a composition swap chain's window after its wined3d swapchain, on its own thread (2026-11-30)
+
+Wine `claude/b187-dxgi-teardown` 6e517921, on the B169 pair. `dlls/dxgi/swapchain.c`:
+
+- The last Release now destroys the composition window after `wined3d_swapchain_decref`, through
+  `dcomp_destroy_window`. That means directly on the window's own thread, and with a posted `WM_CLOSE` otherwise.
+- The window handle is saved first, because the swapchain may be freed by the decref.
+- Before, `DestroyWindow` ran on the releasing thread, which fails and leaks the window when that thread is not the
+  window's. It also ran before the queued presents and the release of the device context.
+- Measured first (WE `tests/uwp/alpc/dcomp-lockorder-probe.cpp`): one thread holds `ID3D11Multithread` and calls
+  BeginDraw while another commits. That deadlocks on Windows 11 as well, so the lock order is native and the dcomp,
+  dxgi and wined3d lock hierarchy is unchanged. The swap chain variant passes on both.
+- Lab on 1163 with the B168 fix: all menus 8 of 8, B168 0 of 8. Without it, B168 hit 3 of 6, so this change goes with
+  or after the B168 fix.
+
+## B188, B192: combase agile references and HSTRING sizes (2026-11-30)
+
+Wine `claude/b188-combase-agile` 283ab671, 71f86a9b:
+
+- `RoGetAgileReference` references the creating context.
+- A failed delayed marshal keeps the object.
+- `Resolve` clears its output first (measured) and never seeks a stream it does not have.
+- `alloc_string` computes the size in 64 bits and fails when it does not fit `size_t`.
+- Tests:
+  - Resolve of an interface the object lacks: `E_NOINTERFACE` and NULL, as on Windows.
+  - Resolve after the creating STA left: Windows `E_INVALIDARG`, Wine `RPC_E_DISCONNECTED` (todo).
+
+## B189, B190, B192: wintypes PropertyValue arrays, maps, sizes (2026-11-30)
+
+Wine `claude/b189-wintypes` 7c74145d, f77e3354:
+
+- The `Get*Array` methods return the caller's copy (`CoTaskMemAlloc`).
+- The array constructors and `Buffer(capacity)` refuse sizes that wrap.
+- The iterator's `GetMany` writes at most `items_size`, moves on and reports what it wrote.
+- NULL map values are safe.
+- `Split` copies the second half.
+- The multi-threaded map (PropertySet, ValueSet) has its own `IIterable`, which takes its view under the lock.
+- The new tests pass on Windows 11, 64/32-bit.
+- Still open (B190): the single-threaded map releases values under its lock.
+
+## B191, B193: twinapi.appcore NULL objects, interop QueryInterface, agile state (2026-11-30)
+
+Wine `claude/b191-twinapi-appcore` 3f4a5c09:
+
+- DataPackage `SetData(NULL)` returns `E_POINTER` (measured), and the Uri getters ask the stored object for
+  `IUriRuntimeClass` instead of casting it.
+- The static lifetime map accepts NULL values and releases what it replaces or removes after leaving its lock.
+- DataTransferManager's interop object answers only its own IID itself; it forwards every other QueryInterface to the
+  object.
+- The HSTRING and jump list vectors copy, append and remove at the end under their locks.
+- The agile objects' string properties go through one lock (`agile_string_get`/`agile_string_set`, `core_view.c`).
