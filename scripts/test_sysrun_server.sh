@@ -309,7 +309,7 @@ section()   # NAME: 0 when the section runs now (its body follows in a subshell)
         return 1
     fi
     echo "--- section $sec_n"
-    mkdir -p "$SEC_DIR"; rm -f "$SEC_DIR/fatal" "$SEC_DIR/skip" "$SEC_DIR/state.vars" "$SEC_DIR/state.funcs"
+    mkdir -p "$SEC_DIR"; rm -f "$SEC_DIR/fatal" "$SEC_DIR/skip" "$SEC_DIR/state.vars" "$SEC_DIR/state.funcs" "$SEC_DIR/leaves"
     snap_take || fatal "the snapshot before section $sec_n failed"
     compgen -v > "$SEC_DIR/vars.before"
     declare -f > "$SEC_DIR/funcs.before"
@@ -489,18 +489,27 @@ snap_take()
         for f in $SNAP_WATCH; do [ ! -e "$d/$f" ] && [ ! -L "$d/$f" ] || cp -a "$d/$f" "$SNAP/$sub/$f" || return 1; done
     done
 }
+sec_leaves()   # SUB/NAME...: what a section leaves on purpose for the sections after it (c4_build's test broker), so
+{               # sec_leftovers does not report it and a WEX_SECTION_LEFTOVERS=fail restore does not take it away (B199)
+    printf '%s\n' "$@" >> "$SEC_DIR/leaves"
+}
 sec_leftovers()   # B199: the cheap part of snap_diffs, after a passing section: system32's and syswow64's names and SNAP_WATCH
-{
-    local d f sub gone added
+{                 # (what the section declared with sec_leaves left out)
+    local d f sub now gone added leaves=""
+    [ ! -s "$SEC_DIR/leaves" ] || leaves="$(LC_ALL=C sort -u "$SEC_DIR/leaves")"
     for sub in system32 syswow64; do
         d="$M/drive_c/windows/$sub"
         [ -s "$SNAP/$sub.names" ] || continue
-        if ! diff -q <(ls -A "$d" | LC_ALL=C sort) "$SNAP/$sub.names" >/dev/null; then
-            gone="$(ls -A "$d" | LC_ALL=C sort | comm -13 - "$SNAP/$sub.names" | head -5 | tr '\n' ' ')"
-            added="$(ls -A "$d" | LC_ALL=C sort | comm -23 - "$SNAP/$sub.names" | head -5 | tr '\n' ' ')"
-            echo "$sub: ${gone:+gone ${gone% }}${gone:+${added:+, }}${added:+new ${added% }}"
+        now="$(ls -A "$d" | LC_ALL=C sort)"
+        if [ "$now" != "$(cat "$SNAP/$sub.names")" ]; then
+            gone="$(comm -13 <(printf '%s\n' "$now") "$SNAP/$sub.names" | sed "s|^|$sub/|" | grep -vxF -e "${leaves:-//none//}" | sed "s|^$sub/||" | head -5 | tr '\n' ' ')"
+            added="$(comm -23 <(printf '%s\n' "$now") "$SNAP/$sub.names" | sed "s|^|$sub/|" | grep -vxF -e "${leaves:-//none//}" | sed "s|^$sub/||" | head -5 | tr '\n' ' ')"
+            [ -z "$gone$added" ] || echo "$sub: ${gone:+gone ${gone% }}${gone:+${added:+, }}${added:+new ${added% }}"
         fi
-        for f in $SNAP_WATCH; do [ "$(snap_one "$d/$f")" = "$(snap_one "$SNAP/$sub/$f")" ] || echo "$sub/$f changed"; done
+        for f in $SNAP_WATCH; do
+            ! grep -qxF "$sub/$f" <<<"$leaves" || continue
+            [ "$(snap_one "$d/$f")" = "$(snap_one "$SNAP/$sub/$f")" ] || echo "$sub/$f changed"
+        done
     done
 }
 snap_diffs()   # what differs from the snapshot; nothing when all is as it was
