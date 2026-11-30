@@ -991,10 +991,12 @@ Both ways, at 64 and 32 bits:
 - session 0 restarting under a set timer;
 - T1: a 1 ms periodic timer set from a session for 5 s leaves session 0's CPU time and the link's message count
   bounded (the lab counts `WEX_X_TIMER_FIRED` sent, about one per delivered APC);
-- T2: a relative timer set from a session fires on time across a change of the system time. The lab can set the time
-  only on a throwaway runner (the WSL distributions share one kernel clock with the host). Where it cannot, the row
-  states the reasoning: the due time travels as a monotonic abstime, which `settimeofday` does not move. The probe
-  then checks only the wire form (a negative due time) through the lab view.
+- T2: a relative timer set from a session fires on time across a change of the system time. This row runs **only in a
+  QEMU guest with its own kernel** (vmtest). Never in a WSL distribution: they all share one kernel, so setting the time
+  in one sets it for every other (wexbuild, wexgpo, wexgpo2, the U1 guest, other sessions' runs), and a clock change
+  cannot be scoped or undone. In WSL the row checks only the wire form (a negative, monotonic due time) through the lab
+  view and skips the time change, printing why: the due time travels as a monotonic abstime, which `settimeofday`
+  does not move.
 
 ### Protocol
 
@@ -1021,7 +1023,9 @@ Go in direction; T1 and T2 are written in above.
 | Q2: the routine and context stay at the holder; no code address through session 0, even opaque | As drafted, now stated |
 | Q3: follow the measurement (expected: one KAPC per timer, coalescing) | The holder follows it; the count travels in `FIRED` if Windows queues one per expiration |
 | T1: bound `WEX_X_TIMER_FIRED` at the owner | One in flight per (timer, setter), "fired again" flag, the holder's `WEX_X_ACK`; the row |
-| T2: a relative due time stays monotonic | Sent as Wine's negative monotonic abstime; the row, or its reasoning where the lab cannot set the time |
+| T2: a relative due time stays monotonic | Sent as Wine's negative monotonic abstime; the clock-change row only in a QEMU guest, the wire form checked in WSL |
+
+Draft 2 was signed off as a design by the reviewer (2026-11-30), with the T2 row moved out of WSL (shared kernel clock). Whether X6 is built now is the orchestrator's decision (no known consumer).
 
 ## Deferred, with the reason
 
