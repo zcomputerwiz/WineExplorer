@@ -6505,8 +6505,10 @@ Wine `claude/b206-b207-process-protection` (19d8cb88 B207, f6f112c9 B206, on dev
   ignored, as on Windows), IsWow64Process for a 32-bit process on a 64-bit system, IsProcessDeleting once the process
   has exited, the other flags 0 (Wine has no protected, frozen, background, secure or subsystem processes). Any size
   other than the basic or the extended one returns `STATUS_INFO_LENGTH_MISMATCH` and leaves the buffer and the returned
-  length alone, as Windows does (Wine used to write the basic structure and length 48 into a larger buffer). The
-  48-byte call is unchanged. Why: programs probe the extended structure for the WoW64 and protection state of a
+  length alone, as Windows does. Behaviour change: a larger buffer used to get the basic structure written, with
+  `STATUS_INFO_LENGTH_MISMATCH` and length 48; it now gets nothing. Every in-tree caller (kernel32, kernelbase, ntdll,
+  dbghelp, ntoskrnl, taskmgr, winedbg) passes exactly `sizeof(PROCESS_BASIC_INFORMATION)`, so none relied on the
+  partial write. The 48-byte call is unchanged. IsCrossSessionCreate stays 0. Why: programs probe the extended structure for the WoW64 and protection state of a
   process and gave up on Wine's mismatch. Upstream would want it: a documented structure Windows has filled since
   Vista.
 - **B206** (`kernelbase: Refuse CREATE_PROTECTED_PROCESS instead of ignoring it.`): `CreateProcess` dropped
@@ -6523,6 +6525,12 @@ Wine `claude/b206-b207-process-protection` (19d8cb88 B207, f6f112c9 B206, on dev
   protection it did not get; programs that ask for a protected process expect 577 from an unsigned image and fall back.
   Not implemented: protected processes themselves, signature checks (a signed, protection-eligible image is
   unmeasured).
+  **Fail closed, a compatibility change for programs:** before, Wine ignored the request and the program got an
+  ordinary process that ran. Now every protected launch fails with 577, including one that Windows would start
+  protected for a correctly signed, protection-eligible image (an antimalware service, a DRM or anti-cheat launcher).
+  Such launches fail in Wine by design: Wine verifies no signatures and cannot provide protection, and pretending a
+  process is protected when it is not is worse than refusing. A report of "launcher X fails with 577 /
+  ERROR_INVALID_IMAGE_HASH" points here.
 
 Tests: kernel32:process `test_ProtectedProcess`, ntdll:info `test_query_process_extended_basic`. Assembled WoW64 build on wexgpo2 under Xvfb against the 2f580fd1 base:
 kernel32:process 0 failures at 64 and 32 bits (base 0); ntdll:info 0 at 64 bits, 1 at 32 bits on both base and branch
