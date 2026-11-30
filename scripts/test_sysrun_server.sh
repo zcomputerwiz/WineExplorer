@@ -6688,7 +6688,7 @@ x1_bg()   # file std|s0 mode args...: a waiter in the background; returns once i
 }
 x1_bg_done()   # pid file name mode: the background program ended with PASS
 {
-    wait "$1"
+    wait "$1" || true   # its own result is read below
     tr -d '\r' < "$2" | grep -q "^$4=PASS" || { cat "$2" >&2; x1_log; fail "$3"; }
     ok "$3"
 }
@@ -6863,7 +6863,7 @@ x1l_bg()   # file mode args...: the standard user's program in the background, o
 }
 x1l_done()   # pid file name mode
 {
-    wait "$1"
+    wait "$1" || true   # the probe's own result is read below (set -e would end the section here)
     tr -d '\r' < "$2" | grep -q "^$4=PASS" || { cat "$2" >&2; grep -a 'x1\|x0:' "$ROOT/session0.log" | tail -10 >&2; fail "$3"; }
     ok "$3"
 }
