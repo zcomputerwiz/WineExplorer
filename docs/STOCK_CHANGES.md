@@ -6161,3 +6161,41 @@ boundary, signed off with conditions by the orchestrator and the Session 0 revie
   thread, the island gets nothing, a plain child of another thread keeps its clicks, and the island gets the click
   back without the property). The test sets
   `WINE_EXPERIMENTAL=delegatedinput` for itself. 64-bit only: the 32-bit sink block layout is not known.
+
+## X5: global sections across Wine servers (2026-11-29)
+
+Wine `claude/x5-sections-1163` (on development `5e66a811`), `docs/SESSION0_CROSS_SERVER.md` ("X5"), the reviewer's
+conditions C1-C5. Server protocol 1004.
+
+- `include/wine/wex_session0.h`: `WEX_SESSION0_VERSION` 10; `WEX_X_KIND_GLOBAL`, `WEX_X_TYPE_SECTION`,
+  `WEX_X_GLOBAL_OPEN` and `WEX_X_GLOBAL_CREATE`, `struct wex_x_global_open`, `struct wex_x_section_info`.
+- `server/session0_x.c`, `session0_x.h`, `session0.c`: X frames may carry one descriptor (SCM_RIGHTS), accepted only
+  on the reply to a pending `x_call_fd` (C4; any other frame with a descriptor is malformed); a kind's `reply`
+  operation and the OPEN cache's `created`, so a replayed OPEN reply regenerates its descriptor.
+- `server/session0_xsection.c` (new, GPL): the global kind. Session 0 owns every `Global\` section: an anonymous one is
+  backed by a sealed memfd (mode 0600, `F_SEAL_GROW|SHRINK|SEAL`, `MFD_NOEXEC_SEAL`); a session's creation needs
+  `SeCreateGlobalPrivilege` (C2), never `SECTION_MAP_EXECUTE` or an executable protection (C5), the creator's
+  descriptor passes `sd_check_new_object` (C3), and each creating uid is capped at 256 sections and 1 GiB. The
+  holder (the session's server) builds a local section over the received descriptor (read-only reopen for a
+  read-only grant), checks its size and seals, and names it `\BaseNamedObjects\NAME`. New request
+  `x_object_result` (C1, keyed by type) gives ntdll the handle when the call completes.
+- `server/mapping.c`, `file.h`, `directory.c`, `object.h`: global sections (`create_global_backing`,
+  `x_create_global_section`, `x_open_global_section`, `x_create_remote_section`), their charge, `global_bno_name`;
+  `create_mapping`/`open_mapping` in a session route `Global\` names to session 0. A file-backed `Global\` creation in
+  a session stays local (FIXME) and needs `SeCreateGlobalPrivilege`. `SEC_RESERVE` on a global section commits it
+  whole on both sides (deviation, `KNOWN_BUGS`). Without sealed memfds at run time, session 0's own anonymous
+  `Global\` sections fall back to stock's temporary file (not shareable, a FIXME once). Cacheability flags
+  (`SEC_NOCACHE`, `SEC_WRITECOMBINE`) on a session's global creation are dropped (FIXME once).
+- `server/token.c`, `security.h`: `sd_check_new_object` (Windows' rules for a new object's descriptor: the owner,
+  a label above the creator's integrity, an audit ACE). Only X5 uses it; local creations do not yet (`KNOWN_BUGS`).
+- `server/protocol.def` (`x_object_result`; generated files), `server/Makefile.in`.
+- `dlls/ntdll/unix/sync.c`: `NtCreateSection`/`NtOpenSection` wait for the call on `STATUS_PENDING`
+  (`global_object_result`); an anonymous executable protection asks for `FILE_EXECUTE`. The stock server ignores
+  `file_access` for an anonymous mapping (it is read only for a file's), so a local section is unchanged; a
+  session's server reads it for the protection it sends session 0 (which refuses it, C5).
+
+Test: suite section `s0_xsection` (`scripts/x5-section-probe.c`): both ways at 64 and 32 bits, exists, name,
+read-only, denied, mismatch, the standard user's refusals, `SEC_RESERVE`, the backing's mode and seals, the
+executable refusal, the owner and label refusals, the creator's cap, `Local\` per session, a user's view outliving a
+restart of session 0, an elevated administrator's section opened by session 0. C4 (a descriptor on any other frame
+is refused, both ways): `s0_x0` (lab `frame ... fd`).

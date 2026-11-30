@@ -202,6 +202,7 @@ s0_programs      s0_base            n   s0
 s0_service       s0_base            n   s0
 s0_bridge        s0_base            n   s0
 s0_xproc         s0_base            n   s0
+s0_xsection      s0_base,c4_build   n   s0
 s0_reconnect     s0_base            n   s0
 s0_scmloop       s0_base            n   s0
 s0_eventlog      s0_base,c5_build   n   s0
@@ -5409,6 +5410,27 @@ sleep 0.5
 [ "$(x0 "$SP" peers | grep '^peer ' | x0fld stray)" = "$STRAY_U" ] || fail "X0: session 0 answered a reply, a NOTICE or a HELLO"
 [ "$(x0 "$SP" query "$IDK" | x0fld st)" = 0:1 ] || fail "X0: the link after the stray frames"
 ok x0_replies_notices_and_hellos_are_never_answered
+# X5's C4: a descriptor (SCM_RIGHTS) is taken only on the reply to a pending call that asked for one. On every other
+# frame, either way, the receiver closes it and treats the frame as malformed: its descriptor count stays, the frame
+# is logged (session 0) or counted as stray (the user's server), and the link goes on
+x0fds() { ls "/proc/$1/fd" 2>/dev/null | wc -l; }
+x0bad() { grep -ac 'x0: a cut or malformed frame' "$ROOT/session0.log" || true; }
+FD_S0="$(x0fds "$S0")" BAD_S0="$(x0bad)"
+for T in 1 2 3 4 5 6 7 8 9 a b c 80000003 80000009; do x0 "$SP" frame "$T" 123 fd >/dev/null; done
+sleep 1
+[ "$(x0bad)" -ge $((BAD_S0 + 14)) ] || fail "X0: session 0 took a descriptor on a frame: $(x0bad) malformed, $BAD_S0 before"
+[ "$(x0fds "$S0")" -le "$FD_S0" ] || fail "X0: session 0 kept descriptors sent on frames: $(x0fds "$S0") open, $FD_S0 before"
+[ "$(x0 "$SP" query "$IDK" | x0fld st)" = 0:1 ] || fail "X0: the link after the descriptors to session 0"
+ok x0_session0_refuses_a_descriptor_on_every_frame
+FD_U="$(x0fds "$SP")"
+STRAY_U="$(x0 "$SP" peers | grep '^peer ' | x0fld stray || true)"
+for T in 1 2 3 8 9 c 80000002 80000003 80000009; do x0 "$S0" frame "$T" 123 peer="$SESS" fd >/dev/null; done
+sleep 1
+[ "$(x0 "$SP" peers | grep '^peer ' | x0fld stray)" -ge $((STRAY_U + 4)) ] ||
+    fail "X0: the user's server did not refuse the descriptors: $(x0 "$SP" peers), stray $STRAY_U before"
+[ "$(x0fds "$SP")" -le "$FD_U" ] || fail "X0: the user's server kept descriptors: $(x0fds "$SP") open, $FD_U before"
+[ "$(x0 "$SP" query "$IDK" | x0fld st)" = 0:1 ] || fail "X0: the link after the descriptors from session 0"
+ok x0_users_server_refuses_a_descriptor_on_any_frame_but_a_pending_reply
 # a HELLO that names another pid than the connected process's (SO_PEERCRED) is refused
 R="$(grep -ac 'linked again:' "$ROOT/session0.log" || true)"
 x0 "$SP" droplink forge >/dev/null
@@ -6141,6 +6163,174 @@ expect_rpass bridge_session0_service_endpoint_is_bridged "$STD" 64 lrpc-open Wex
 ! pgrep -u "$STD" -f "wexsvc.exe svc WexLrpcSess " >/dev/null || fail "the standard user's session ran its own WexLrpcSess"
 s0_wine sc stop WexLrpcSess >/dev/null || true
 s0_wine sc stop WexLrpcS0 >/dev/null || true
+kill_servers
+true; ); section_leave $?; fi
+if section s0_xsection; then set +e; ( section_enter
+# X5 (docs/SESSION0_CROSS_SERVER.md, "X5 design"): Global\ sections are session 0's. A program in session 0 and the
+# standard user's program share one section both ways (64-bit and 32-bit); the section's descriptor decides (read
+# only, denied); a standard user cannot create one (no SeCreateGlobalPrivilege; a file-backed one is refused too, C2);
+# the elevated administrator creates one session 0 opens, but not one mapped executable nor one whose descriptor
+# names SYSTEM as owner or carries a System label (C3); an existing name gives ERROR_ALREADY_EXISTS; another type's
+# name gives 6; the holder's name is session 0's; SEC_RESERVE is committed whole on both sides; the backing a holder
+# maps is session 0's sealed memfd (checked by root); Local\ stays per session; the creator's cap holds; a
+# user's view outlives a restart of session 0.
+for b in 64 32; do
+    if [ $b = 64 ]; then CC=x86_64-w64-mingw32-gcc; else CC=i686-w64-mingw32-gcc; fi
+    $CC -O2 -Wall -o "$ROOT/probes/x5probe$b.exe" "$SRC/scripts/x5-section-probe.c" -ladvapi32 ||
+        fail "s0_xsection: cannot build the probe ($b)"
+done
+X5P="$ROOT/probes/x5probe64.exe"
+x5_s0_hold()   # mode args...: a program in session 0 in the background (creates and holds)
+{
+    s0_wine "$X5P" "$@" >/dev/null 2>&1 &
+    sleep 4
+}
+x5_std()   # name mode args...: the standard user's program (64-bit unless X5B=32), PASS expected
+{
+    local name="$1" out; shift
+    out="$(wine_as "$STD" "$ROOT/probes/x5probe${X5B:-64}.exe" "$@" 2>/tmp/x5-std.err | tr -d '\r')" || true
+    grep -q "^$1=PASS" <<<"$out" ||
+        { echo "$out" >&2; { grep -a 'x5:\|x0:' "$ROOT/session0.log" /tmp/x5-std.err | tail -15; } >&2 || true
+          fail "$name"; }
+    ok "$name"
+}
+x5_s0()   # name mode args...: a program in session 0, PASS expected
+{
+    local name="$1" out; shift
+    out="$(s0_wine "$X5P" "$@" | tr -d '\r')" || true
+    grep -q "^$1=PASS" <<<"$out" || { echo "$out" >&2; fail "$name"; }
+    ok "$name"
+}
+# both ways, both widths: session 0 creates and writes, the user reads and writes, session 0 sees it
+x5_s0_hold create WexX5A 65536 'D:(A;;GA;;;SY)(A;;GRGW;;;AU)' s0pattern 60
+x5_std x5_user_opens_session0s_section_and_writes open WexX5A write s0pattern std64
+X5B=32 x5_std x5_user_32bit_sees_the_same_memory open WexX5A write std64 std32
+x5_s0 x5_session0_sees_the_users_write open WexX5A read std32
+# CreateFileMapping of an existing name opens it with STANDARD_RIGHTS_REQUIRED (WRITE_DAC included), as on Windows:
+# a section that grants that
+x5_s0_hold create WexX5G 65536 'D:(A;;GA;;;SY)(A;;GA;;;AU)' gpattern 60
+x5_std x5_existing_name_gives_already_exists exists WexX5G gpattern
+x5_std x5_holders_name_is_session0s name WexX5A
+# the section's descriptor decides
+x5_s0_hold create WexX5R 65536 'D:(A;;GA;;;SY)(A;;GR;;;AU)' ro 60
+x5_std x5_read_only_section_stays_read_only readonly WexX5R
+x5_s0_hold create WexX5D 65536 'D:(A;;GA;;;SY)' - 60
+x5_std x5_denied_section_is_refused denied WexX5D
+# a type mismatch: an event's name (events are not routed before X1: session 0 made it there)
+x5_s0_hold event WexX5Ev 60
+x5_std x5_another_types_name_gives_6 mismatch WexX5Ev
+# Local\ is not routed: each session keeps its own (the standard user may create one, session 0's is not visible)
+x5_s0_hold local-create WexX5Lo 60
+x5_std x5_session0s_local_section_is_not_visible local-absent WexX5Lo
+x5_std x5_standard_user_creates_a_local_section local-create WexX5Lu 0
+# creation from the standard user's session: no SeCreateGlobalPrivilege, anonymous or file-backed (C2)
+x5_std x5_standard_user_cannot_create_a_global_section create-denied WexX5C
+x5_std x5_standard_user_cannot_create_a_file_backed_global_section create-denied WexX5F file
+# a deeper name whose directory does not exist (R1): 3 for the creation and the open, nothing at session 0
+x5_std x5_deeper_global_name_without_its_directory_gives_3 nodir WexX5NoDir WexX5Leaf
+# SEC_RESERVE committed whole on both sides: the user writes page 1, which nobody committed; session 0 reads it
+x5_s0_hold reserve WexX5V 65536 60
+x5_std x5_user_writes_an_uncommitted_page open WexX5V write - +page1
+x5_s0 x5_session0_reads_that_page open WexX5V read +page1
+# the backing a holder maps: session 0's memfd, 0600, owned by session 0's account, the section's size, sealed
+x5_s0_hold create WexX5B 65536 'D:(A;;GA;;;SY)(A;;GR;;;AU)' bpattern 90   # its own: earlier holders have ended
+as_wine "$STD" "$ROOT/probes/x5probe64.exe" hold-open WexX5B 45 >/dev/null 2>&1 &
+X5OK= X5F=
+for i in $(seq 1 30); do   # a user's program takes several seconds to start here
+    for P in $(pgrep -u "$STD" -f x5probe64.exe); do
+        for F in /proc/$P/map_files/*; do
+            [ "$(readlink "$F" 2>/dev/null | sed 's/ (deleted)$//')" = "/memfd:wine-global-section" ] && X5F="$F"
+        done
+    done
+    [ -n "$X5F" ] && break
+    sleep 1
+done
+if [ -z "$X5F" ]; then
+    echo "x5: no wine-global-section mapping in $STD's probe; its processes and memfd maps:" >&2
+    for P in $(pgrep -u "$STD" -f x5probe64.exe); do
+        echo "  pid $P: $(tr '\0' ' ' < /proc/$P/cmdline 2>/dev/null | cut -c1-120)" >&2
+        grep -a 'memfd\|wine-global' "/proc/$P/maps" 2>/dev/null | head -5 >&2
+    done
+fi
+for F in $X5F; do
+        python3 - "$F" "$S0U" <<'PYEOF' && X5OK=1
+import fcntl, os, pwd, stat, sys
+fd = os.open(sys.argv[1], os.O_RDONLY)
+st = os.fstat(fd)
+seals = fcntl.fcntl(fd, 1034)  # F_GET_SEALS
+ok = stat.S_IMODE(st.st_mode) == 0o600 and st.st_uid == pwd.getpwnam(sys.argv[2]).pw_uid and st.st_size == 65536 \
+     and (seals & 0x7) == 0x7    # F_SEAL_SEAL | F_SEAL_SHRINK | F_SEAL_GROW
+print("backing: mode %o uid %d size %d seals %x" % (stat.S_IMODE(st.st_mode), st.st_uid, st.st_size, seals))
+sys.exit(0 if ok else 1)
+PYEOF
+done
+wait
+[ -n "$X5OK" ] || fail "x5: the holder's backing is not session 0's sealed memfd"
+ok x5_holders_backing_is_session0s_sealed_memfd
+# session 0 restarts: a user's view outlives it (the memory stays the holder's mapping), the name ends with session 0,
+# and the new session 0's section of that name is served over the new link
+x5_s0_hold create WexX5S 65536 'D:(A;;GA;;;SY)(A;;GR;;;AU)' spattern 120
+wine_as "$STD" "$ROOT/probes/x5probe64.exe" hold-open WexX5S 40 spattern > "$ROOT/x5-restart.out" 2>/dev/null &   # no tr: it would hold pid= back
+X5HP=$!
+for i in $(seq 1 30); do grep -q '^pid=' "$ROOT/x5-restart.out" 2>/dev/null && break; sleep 1; done
+grep -q '^pid=' "$ROOT/x5-restart.out" || { cat "$ROOT/x5-restart.out" >&2; fail "x5: the user's holder did not start"; }
+s0_stop; s0_start
+x5_std x5_session0s_section_ends_with_it wait-gone WexX5S 15
+x5_s0_hold create WexX5S 65536 'D:(A;;GA;;;SY)(A;;GR;;;AU)' spattern2 60
+x5_std x5_new_session0_serves_the_name open WexX5S read spattern2
+wait "$X5HP"
+tr -d '\r' < "$ROOT/x5-restart.out" | grep -q '^hold-open=PASS' ||
+    { cat "$ROOT/x5-restart.out" >&2; fail "x5: the user's view did not outlive session 0's restart"; }
+ok x5_users_view_outlives_session0s_restart
+# the elevated administrator: creates one session 0 opens; not executable; not owned by SYSTEM, not labelled System.
+# The s0 group runs the shipping broker (c4's test broker is put back after c4): for these checks the test broker and
+# its stub serve again, through session 0's registry, and the servers start afresh so the administrator's session
+# starts it; the original image is put back after
+X5SVC='HKLM\System\CurrentControlSet\Services\wexelevate'
+X5IMG="$(s0_wine reg query "$X5SVC" /v ImagePath | tr -d '\r' | awk '$1 == "ImagePath" { print $NF }')"
+install -m 775 -o root -g "$GRP" "$ROOT/probes/wexelevate_test.exe" "$SYS32/wexelevate_test.exe"
+install -m 775 -o root -g "$GRP" "$ROOT/probes/wexelevate_stub.exe" "$SYS32/wexelevate_stub.exe"
+s0_wine reg add "$X5SVC" /v ImagePath /t REG_EXPAND_SZ /d 'C:\windows\system32\wexelevate_test.exe' /f >/dev/null
+# no consent policy value: the test broker asks its stub (approve.all), not the consent program (c5's policy 2)
+X5POL='HKLM\Software\Microsoft\Windows\CurrentVersion\Policies\System'
+X5CPB="$(s0_wine reg query "$X5POL" /v ConsentPromptBehaviorAdmin | tr -d '\r' | awk '$1 == "ConsentPromptBehaviorAdmin" { print $NF }')"
+[ -z "$X5CPB" ] || s0_wine reg delete "$X5POL" /v ConsentPromptBehaviorAdmin /f >/dev/null
+kill_servers
+el_up "$ADM"
+el_clean; touch "$EL/approve.all"
+run_as "$ADM" install -m 0755 "$X5P" "$EL/x5probe.exe"
+X5CMD='C:\windows\system32\cmd.exe'
+x5_elev()   # name mode args: the elevated administrator's program (through cmd, its output in a file), PASS expected
+{
+    local name="$1" outf="$EL/x5-$1.txt" out; shift
+    rm -f "$outf"
+    out="$(bprobe "$ADM" 64 runcmd "$X5CMD" "/c $(winpath "$EL/x5probe.exe") $* > $(winpath "$outf")" 0)" || true
+    if grep -q '^runcmd=PASS' <<<"$out" && grep -q "^$1=PASS" "$outf" 2>/dev/null; then ok "$name"; return; fi
+    echo "$out" >&2; { tr -d '\r' < "$outf"; } >&2 2>/dev/null || true
+    { grep -a 'x5:\|x0:' "$ROOT/session0.log" | tail -15; } >&2 2>/dev/null || true
+    fail "$name"
+}
+x5_elev x5_elevated_admin_cannot_create_executable exec-create WexX5X
+x5_elev x5_creator_cannot_name_system_as_owner sd-create WexX5O 'O:SYD:(A;;GA;;;WD)' 1307
+x5_elev x5_creator_cannot_label_above_itself sd-create WexX5L 'D:(A;;GA;;;WD)S:(ML;;NW;;;SI)' 1299
+# R1 with the privilege to create: still 3, and no WexX5Leaf at session 0
+x5_elev x5_admins_deeper_global_name_gives_3 nodir WexX5NoDir WexX5Leaf
+x5_s0 x5_no_leaf_was_made_at_session0 wait-gone WexX5Leaf 1
+# R2: a size within a page of 2^64 is refused before it is rounded (the cap below then shows the charge unchanged)
+x5_elev x5_size_near_2_64_is_refused huge WexX5H
+# the creating uid's cap (256 sections, 1 GiB; the administrator holds none here): the 257th and an oversized one
+# give ERROR_NO_SYSTEM_RESOURCES, a closed one frees its place
+x5_elev x5_creators_cap_holds cap WexX5Q 256
+bprobe "$ADM" 64 runcmd "$X5CMD" "/c $(winpath "$EL/x5probe.exe") create WexX5E 65536 D:(A;;GA;;;SY)(A;;GA;;;BA) adminpat 20" \
+    0 >/dev/null 2>&1 &
+sleep 8
+x5_s0 x5_session0_opens_the_admins_section open WexX5E read adminpat
+wait
+el_clean
+el_down "$ADM"
+[ -n "$X5IMG" ] && s0_wine reg add "$X5SVC" /v ImagePath /t REG_EXPAND_SZ /d "$X5IMG" /f >/dev/null
+[ -z "$X5CPB" ] || s0_wine reg add "$X5POL" /v ConsentPromptBehaviorAdmin /t REG_DWORD /d "$X5CPB" /f >/dev/null
+rm -f "$SYS32/wexelevate_test.exe" "$SYS32/wexelevate_stub.exe"
 kill_servers
 true; ); section_leave $?; fi
 if section s0_xproc; then set +e; ( section_enter
