@@ -6237,6 +6237,15 @@ OUT="$(s0_wine "$ROOT/probes/x3probe64.exe" open "$TP" 100000 30000 | tr -d '\r'
     { echo "$OUT" >&2; fail "X3: a wait-only open"; }
 wait
 ok st_session0_wait_only_open_of_a_sessions_process
+# B183: session 0's object for a session's process has the proxy descriptor: its owner, SYSTEM (session 0's programs
+# here), gets no implicit WRITE_DAC through DuplicateHandle or MAXIMUM_ALLOWED; Everyone and OWNER RIGHTS, 2 entries
+TP="$(x3_sleeper p 20 0)"
+OUT="$(s0_wine "$ROOT/probes/x3probe64.exe" proxy "$TP" | tr -d '\r')"
+[ "$(xval open "$OUT")" = ok ] && [ "$(xval dupdac "$OUT")" = "error 5" ] && [ "$(xval aces "$OUT")" = 2 ] &&
+    [ "$(xval maxdac "$OUT")" != 1 ] || { echo "$OUT" >&2; fail "X3/B183: the holder's process object leaks WRITE_DAC"; }
+pkill -u "$STD" -f "x3probe64.exe sleeper" 2>/dev/null || true
+wait
+ok st_session0_process_proxy_has_no_owner_write_dac
 # M6: the session's server ends while session 0 waits: the wait ends, with the owner-gone status
 TP="$(x3_sleeper g 120 0)"
 s0_wine "$ROOT/probes/x3probe64.exe" open "$TP" 101000 60000 > "$X3D/gone.out" &
