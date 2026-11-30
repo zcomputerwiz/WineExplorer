@@ -194,3 +194,41 @@ section 6 have been looked at by eye on a real AMD and a real Intel GPU; the lab
 9. A hardware NIC case for A: a machine with one of the removed NICs (nfp, liquidio, cxgb4, bnx2x, qed, ice) comes up with
    its network after boot, the driver having loaded from the root. Not testable in the lab; the risk is the early-probe
    rule of 3.1, which is why modules and firmware go together.
+
+## 7. Results of the build of variant B (2026-11-29, branch `claude/initrd-size-note` at 52d8bfff, second runner)
+
+The hook is `zz-wex-trim` with `wex-trim.list` (variant B: the NIC firmware and modules, NVIDIA's firmware and nouveau).
+
+- Order of the hook: the first build kept `nouveau` and `nvidia/` (initrd 125.5 MiB, only the NIC part gone). mkinitramfs copies
+  the modules of `MODULES=most` before the hooks, but Debian's plymouth hook queues every DRM driver
+  (`copy_modules_dir kernel/drivers/gpu/drm`) and mkinitramfs copies that queue, with the firmware of its modules, once more
+  after the last hook. The hook therefore also deletes the listed names from the queue file mkinitramfs exports as
+  `__MODULES_TO_ADD` (initramfs-tools 0.148.4: a private variable, so the check script is what keeps this honest).
+- The installed system's initramfs from the rebuilt ISO: 88,927,029 bytes (84.81 MiB) on BIOS, 88,943,588 on UEFI (estimate
+  84.8); `installer/tests/check-initrd-trim.sh` passes on both: every listed firmware and module absent, the 26 storage, USB,
+  filesystem, md, dm and virtio modules present, the kept graphics modules and GPU firmware present, both microcode archives,
+  plymouth's two renderers and `label-pango.so`, and 84 MiB below the 95 MiB limit (873 modules instead of 885).
+- Boot storage after the install: 383 MiB used (526.5 before). One generation is 96.51 (UKI) + 96.51 (Advanced Options UKI) +
+  96.43 (BIOS slot: initrd 84.81 + vmlinuz 11.62) = 289.45 MiB, against the 289.5 MiB estimated and the 433.5 MiB before;
+  the recovery slots are unchanged (46.4 MiB each). With 1662 MiB free after the install, five more publishes fit and a sixth
+  needs 289 MiB where 215 are free (estimated, not run).
+- `update-initramfs -u -k all` on the installed image, which is what a kernel update runs (`vintner publish` follows): 88,927,798
+  bytes, the check passes. That run used the fixed hook installed by hand on the image of the first build; the final image
+  carries the same file.
+- The live ISO's own initramfs is untouched: all 19 listed items still in it and live-boot, 141,421,044 bytes against
+  141,421,045 for the ISO built without the hook (`check-initrd-trim.sh --expect-untrimmed`).
+- The Safe Mode chain on the final ISO: install on both firmwares (with `check-vintner.py`) and `defaults` on both: PASS
+  (18 and 27 min).
+
+Not run yet: the boot matrix (`installer/tests/initrd-trim-matrix.sh`: the adapters std, virtio, qxl, cirrus, vmware, `nomodeset`,
+and the root on AHCI, NVMe and USB, with the screenshots of the splash); the six-generation publish check; the
+`update-initramfs` run on an image installed from the final ISO.
+
+## 8. Open: what the lab cannot test
+
+- A machine with a real NVIDIA, AMD or Intel GPU: the native-resolution early splash (kept for AMD and Intel in variant B,
+  gone for NVIDIA's `nouveau` until the root is mounted) and the hand-over of the framebuffer to the vendor driver after
+  switch_root.
+- A machine with one of the removed network cards (nfp, liquidio, cxgb4, bnx2x, qed, ice): its network after boot, with the driver
+  loaded from the root.
+- A LUKS or LVM root, when the installer offers one.
