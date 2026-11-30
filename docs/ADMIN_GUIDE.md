@@ -267,7 +267,7 @@ The repository includes specialized standalone diagnostic probes in `scripts/`:
 
 1. **Virtual Machine Blank Screens or Stale Mouse Cursors**:
    - *Cause*: VirtualBox / QEMU graphics drivers mishandling hardware cursors or Glamor 2D acceleration.
-   - *Fix*: Ensure `/etc/X11/xorg.conf.d/20-wineexplorer-modesetting.conf` specifies `Driver "modesetting"`, `Option "SWcursor" "true"`, and `Option "AccelMethod" "none"`.
+   - *Fix*: Ensure `/etc/X11/xorg.conf.d/20-wineexplorer-modesetting.conf` has an `OutputClass` that specifies `Driver "modesetting"` and `Option "SWcursor" "true"` (a `Device` section that names the driver stops X from falling back to fbdev or vesa under `nomodeset`, KNOWN_BUGS B211).
 2. **Chromium / Electron Application Stack Overflow on Launch**:
    - *Cause*: Tahoma or core TrueType fonts missing from `C:\windows\Fonts`, triggering infinite recursive fallback in DirectWrite.
    - *Fix*: Run `python3 scripts/check-runtime-fonts.py` and ensure metric-compatible open fonts are installed in the machine root.

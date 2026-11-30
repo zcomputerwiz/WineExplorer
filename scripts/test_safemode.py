@@ -55,6 +55,17 @@ class TempDirTest(unittest.TestCase):
 
 
 class TestSyntax(unittest.TestCase):
+    def test_x_configuration_does_not_pin_the_driver_with_a_device_section(self):
+        # KNOWN_BUGS B211: a `Device` section that names the modesetting driver is the only device X will use; with the kernel's
+        # `nomodeset` there is no DRM device for it and X ended with "no screens found", so no desktop. An OutputClass
+        # applies to the KMS devices there are and leaves X free to try fbdev and vesa when there are none.
+        text = (SCRIPTS / "20-wineexplorer-modesetting.conf").read_text(encoding="utf-8")
+        lines = [line.strip() for line in text.splitlines() if not line.strip().startswith("#")]
+        self.assertNotIn('Section "Device"', lines)
+        self.assertIn('Section "OutputClass"', lines)
+        self.assertIn('Driver "modesetting"', lines)
+        self.assertIn('Option "SWcursor" "true"', lines)       # the VirtualBox cursor fix stays
+
     def test_shell_scripts_parse(self):
         # each script on its own (subTest): one that does not parse leaves the others' results standing
         for script in (BOOTMODE, GENERATOR, PAM_CHECK, STARTUP_CHECK, SCRIPTS / "wex-bootlog.sh", LASTGOOD,
@@ -1001,6 +1012,60 @@ class TestMenu(TempDirTest):
         self.assertIsNone(self.menu.vintner_status())
         self.with_vintner(3, None)                                            # not a vintner installation
         self.assertIsNone(self.menu.vintner_status())
+
+    def test_vintner_status_waits_longer_than_vintners_mount_retry(self):
+        # `vintner status` retries a busy mount for up to a minute (vintner-boot#113); a shorter wait ended it with a
+        # kill while it held boot storage (KNOWN_BUGS B212)
+        self.with_vintner(0, self.report())
+        seen = []
+
+        def run(command, **kwargs):
+            seen.append(kwargs)
+            return subprocess.CompletedProcess(command, 0, json.dumps(self.report()), "")
+
+        self.assertEqual(self.menu.vintner_status(run)["previous_good"], 2)
+        self.assertGreaterEqual(seen[0]["timeout"], 120)
+        self.assertGreater(self.menu.VINTNER_STATUS_SECONDS, 60 + self.menu.VINTNER_TERM_GRACE)
+
+    def test_vintner_status_uses_the_gentle_stop_in_production(self):
+        # the callers pass subprocess.run down; vintner_status must not hand vintner to the one that sends SIGKILL
+        self.with_vintner(0, self.report())
+        seen = []
+        original = self.menu.run_stoppable
+
+        def spy(command, **kwargs):
+            seen.append(command)
+            return original(command, **kwargs)
+
+        self.menu.run_stoppable = spy
+        self.assertEqual(self.menu.vintner_status(subprocess.run)["previous_good"], 2)
+        self.assertEqual(len(seen), 1)
+
+    def test_run_stoppable_sends_sigterm_and_lets_the_process_clean_up(self):
+        helper = self.tmp / "slow-vintner"
+        marker = self.tmp / "unmounted"
+        helper.write_text(f'#!/bin/sh\ntrap \'echo unmounted > "{marker}"; exit 0\' TERM\n'
+                          'while :; do sleep 0.05; done\n', encoding="ascii")
+        helper.chmod(0o755)
+        with self.assertRaises(subprocess.TimeoutExpired):
+            self.menu.run_stoppable([str(helper)], timeout=0.5, grace=10)
+        self.assertEqual(marker.read_text(encoding="ascii").strip(), "unmounted", "the TERM handler ran")
+
+    def test_run_stoppable_kills_what_ignores_sigterm_after_the_grace(self):
+        helper = self.tmp / "stuck-vintner"
+        helper.write_text("#!/bin/sh\ntrap '' TERM\nexec sleep 30\n", encoding="ascii")
+        helper.chmod(0o755)
+        start = time.monotonic()
+        with self.assertRaises(subprocess.TimeoutExpired):
+            self.menu.run_stoppable([str(helper)], timeout=0.3, grace=1)
+        self.assertLess(time.monotonic() - start, 10, "SIGKILL after the grace, not after the 30 s")
+
+    def test_run_stoppable_returns_what_run_returns(self):
+        helper = self.tmp / "quick-vintner"
+        helper.write_text('#!/bin/sh\necho out\necho err >&2\nexit 3\n', encoding="ascii")
+        helper.chmod(0o755)
+        done = self.menu.run_stoppable([str(helper)], check=False, capture_output=True, text=True, timeout=10)
+        self.assertEqual((done.returncode, done.stdout.strip(), done.stderr.strip()), (3, "out", "err"))
 
     def test_last_known_good_goes_back_a_generation(self):
         self.with_vintner(0)
