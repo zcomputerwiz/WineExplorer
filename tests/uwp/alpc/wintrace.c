@@ -29,7 +29,7 @@
  * For the last six, only calls on an object with that vtable are counted (the slots may share code with other objects).
  * The label may end in _S (rdx, r8, r9 as C strings), _P (rdx: an array of r8 D3D11_PARAMETER_DESC), _D (the 32 qwords at rcx), _H (rcx is a WinRT string, such as a class name: its text), _E (48 qwords at rdx and r8, at entry and at return), _K (the fifth to eighth arguments, from the stack) or _F (the low float and double of
  * xmm0 to xmm3) or _Q (the 4 qwords that rdx, r8 and r9 point to, at entry and, with R, at return: a call's out arguments);
- * also _I (the objects passed in rdx, r8, r9 are traced like those of _O), _G (rdx points to a GUID), _T (rdx, r8, r9 where they look like WinRT strings), _K (the fifth to eighth arguments) and
+ * also _U (rdx, r8, r9 as wide strings, and the object name of an OBJECT_ATTRIBUTES at r8), _I (the objects passed in rdx, r8, r9 are traced like those of _O), _G (rdx points to a GUID), _T (rdx, r8, r9 where they look like WinRT strings), _K (the fifth to eighth arguments) and
  * _O (with R: when the call succeeds, each object it handed out through a pointer argument is traced too, slot by slot, if its vtable
  * lies in a module of WINTRACE_FOLLOW, default InputHost.dll; such interfaces are logged as v0, v1, ...);
  * the fifth field R logs the return value and what the argument registers point to. With WINTRACE_SKIP_MISSING set, a target that
@@ -316,6 +316,34 @@ static void hit(struct bp *b, DWORD tid)
                 s[n] = 0;
                 for (k = 0; s[k] && ok; k++) ok = s[k] >= 32 && s[k] < 127;
                 if (ok && k > 0) log_line("    %s \"%s\"", names[r], s);
+            }
+        }
+        if (strstr(b->label, "_U"))   /* _U: rdx, r8, r9 as wide strings, and the name of an OBJECT_ATTRIBUTES at r8 (Nt*) */
+        {
+            ULONG_PTR regs[3] = {ctx.Rdx, ctx.R8, ctx.R9};
+            static const char *names[3] = {"rdx", "r8", "r9"};
+            struct { ULONG len; ULONG_PTR root, name; } oa;   /* Length, RootDirectory, ObjectName (the first fields) */
+            struct { USHORT len, max; ULONG_PTR buffer; } us;
+            WCHAR w[128];
+            SIZE_T n = 0;
+            int r;
+
+            for (r = 0; r < 3; r++)
+            {
+                int k, ok = 1;
+
+                memset(w, 0, sizeof(w));
+                if (regs[r] < 0x10000 || !ReadProcessMemory(proc, (void *)regs[r], w, sizeof(w) - sizeof(WCHAR), &n) || !n) continue;
+                for (k = 0; w[k] && ok; k++) ok = w[k] >= 32 && w[k] < 0xd800;
+                if (ok && k > 1) log_line("    %s L\"%ls\"", names[r], w);
+            }
+            if (ctx.R8 >= 0x10000 && ReadProcessMemory(proc, (void *)ctx.R8, &oa, sizeof(oa), &n) && n == sizeof(oa) &&
+                oa.len == 0x30 && oa.name >= 0x10000 &&
+                ReadProcessMemory(proc, (void *)oa.name, &us, sizeof(us), &n) && n == sizeof(us) && us.len && us.buffer >= 0x10000)
+            {
+                memset(w, 0, sizeof(w));
+                if (ReadProcessMemory(proc, (void *)us.buffer, w, min(us.len, sizeof(w) - sizeof(WCHAR)), &n))
+                    log_line("    object name (r8) L\"%ls\"%s", w, oa.root ? " (relative to a directory)" : "");
             }
         }
         if (strstr(b->label, "_P") && ctx.Rdx && ctx.R8 && ctx.R8 < 32)
