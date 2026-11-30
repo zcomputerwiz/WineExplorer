@@ -181,8 +181,9 @@ suite()  # build dir, script, log
     clean_fixture
     install -d -m 1777 /var/tmp/wex-r8-x
     # WSLg mounts /tmp/.X11-unix read-only, so Xvfb cannot listen there: a private mount namespace with an owned
-    # socket directory bound over it
-    ( cd "$SNAP" && WINE_BUILD_DIR=$1 timeout 3300 unshare --mount --propagation private sh -c \
+    # socket directory bound over it. The cap is 90 minutes (WEX_SUITE_TIMEOUT, seconds): the full normal suite
+    # reached 52 to 55 minutes in batch 1165 and on wexgpo2, so the old 55-minute cap cut it inside its last section.
+    ( cd "$SNAP" && WINE_BUILD_DIR=$1 timeout "${WEX_SUITE_TIMEOUT:-5400}" unshare --mount --propagation private sh -c \
         "mount --bind /var/tmp/wex-r8-x /tmp/.X11-unix && exec bash $2" ) > "$3" 2>&1
     rc=$?
     # A failed section can leave a subshell of the suite behind (the same command line, GPO 2026-11-25); the next
