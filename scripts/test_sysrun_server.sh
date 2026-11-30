@@ -5817,7 +5817,7 @@ cp -r "$SRC/src/common" "$SRC/src/wex-journal-bridge" "$JB/src/" && cp -r "$SRC/
 JBIN="$JB/src/wex-journal-bridge/wex-journal-bridge"
 JSOCK=/run/wineexplorer-journal/events
 R=$(date +%s)   # unit names of this run: the journal of a long-lived boot keeps earlier runs' units
-JUNITS="wexj-start-$R wexj-crash-$R wexj-restart-$R wexj-listed-$R wexj-flood-$R wexj-after-$R wexj-forged-$R"
+JUNITS="wexj-start-$R wexj-crash-$R wexj-restart-$R wexj-listed-$R wexj-flood-$R wexj-after-$R wexj-forged-$R wexj-window-$R"
 printf 'unit=wexj-listed-%s.service source=WexJ Listed\nunit=wexj-flood-%s.service source=WexJ Flood\n' "$R" "$R" \
     > "$JB/events.conf"
 chmod 644 "$JB/events.conf"
@@ -5936,6 +5936,26 @@ JNEW="$(diff <(echo "$JSYS") <(jrows | grep -v 'first=WexJ After Forgery') || tr
 [ "$(jevs read System | grep -c 'id=6 type=2 source=Linux Kernel')" = "$NGAP" ] ||
     jfail "journal: a client's forged cursor gave a gap Warning"
 ok st_journal_a_clients_cursor_record_is_never_resumed_from
+# the service restarts while a unit's failure waits for its scheduled restart (the bridge's lookahead): the new
+# connection reads that failure again from the resume point and nothing of the last one's carries over. One 7031 and no
+# 7034 for the unit, and no row stored before the restart is missing after it (the review of 6f976682)
+systemd-run --quiet --unit=wexj-window-$R -p Restart=on-failure -p RestartSec=12 -p 'Description=WexJ Window Test' \
+    /bin/sh -c 'exit 5' || true
+sleep 3   # the failure is read: its pending waits 2 s plus the restart delay
+JBEFORE="$(jrows)"
+N=$(grep -c "serving session 0's EventLog service" "$JB/bridge.log")
+s0_wine sc stop EventLog >/dev/null || true; sleep 2; s0_wine sc start EventLog >/dev/null || true
+jserving $((N + 1)) || jfail "journal: the restarted service did not connect again (lookahead)"
+want System 'id=7031 .*first=WexJ Window Test' || wantlong System 'id=7031 .*first=WexJ Window Test' ||
+    jfail "journal: no 7031 for the unit restarted during the service's restart"
+systemctl stop "wexj-window-$R" 2>/dev/null
+sleep 3
+JLOST="$(comm -23 <(echo "$JBEFORE") <(jrows) || true)"
+[ -z "$JLOST" ] || { echo "$JLOST" >&2; jfail "journal: rows stored before the service's restart are gone"; }
+[ "$(jevs read System | grep -c 'id=7031 .*first=WexJ Window Test' || true)" = 1 ] &&
+    [ "$(jevs read System | grep -c 'id=7034 .*first=\(WexJ Window Test\|wexj-window-\)' || true)" = 0 ] ||
+    { jevs read System | grep -i 'window' >&2; jfail "journal: a failure in the lookahead gave another row after the service's restart"; }
+ok st_journal_a_restart_during_the_lookahead_loses_and_repeats_nothing
 # a flood of a listed unit's errors is rate-limited (burst 50), and the minute's notice says how many were dropped
 cat > "$JB/flood.sh" <<'EOF'
 for i in $(seq 1 150); do echo "<3>WEXJ FLOOD $i"; done

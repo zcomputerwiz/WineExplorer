@@ -830,6 +830,12 @@ static int serve( int fd, int listen_fd )
         log_msg( LOG_WARNING, "no valid HELLO from the service: connection closed" );
         return -1;
     }
+    /* a new connection resumes from what the service stored, possibly behind what the last one read: nothing of the
+     * last connection's reading may carry over (a pending's 7034 with its newest cursor would skip entries never
+     * stored; a pending met again would give a second 7034). Failures are read again from the resume point; the
+     * units' failure counts carry over (the review) */
+    newest_cursor[0] = 0;
+    memset( pendings, 0, sizeof(pendings) );
     if (sd_journal_open( &j, SD_JOURNAL_SYSTEM | SD_JOURNAL_LOCAL_ONLY ) < 0)
     {
         log_msg( LOG_ERR, "cannot open the system journal" );
