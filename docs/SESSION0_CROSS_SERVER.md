@@ -762,6 +762,25 @@ which advances with `WEX_X_ACK`, and the caps are C2's.
   Before X1 a `Global\` event was local, so a program waiting on `{local event, Global\ event}` works today (wrongly
   scoped, but it works); X1 must not turn that into `STATUS_NOT_SUPPORTED`. Subscriptions keep their own cap (4096
   per account) and are not pending waits.
+- **The mechanism (step 5, for review before the code, 2026-11-30)**: the holder's server, not ntdll, as for pure
+  remote waits, and without a new hook. `x_wait_route` rewrites the wait in place:
+  - the remote objects become one wait call (a `WEX_X_WAIT` wait-any over them), placed at the first remote object's
+    position;
+  - the other remote positions get a never-signaled placeholder, so every local object keeps its index;
+  - the wait call's grant maps back to the remote object's own index (abandoned too).
+
+  So it is one ordinary wait in the holder's server. A local object that wins ends it: the wait call's `remove_queue`
+  sends a cancel flagged give-back (the same flag as G1's `THREAD_GONE`), and session 0 gives a grant decided
+  meanwhile back. A remote grant that wins ends it with the remote object's index. One winner per wait either way, and
+  nothing lost or taken twice.
+
+  Index order: a local object ready when the wait starts wins at once (the wait call is never decided synchronously).
+  A local object that becomes ready while a remote grant is in flight can lose to it even with a lower index; on
+  Windows that is the same as the remote object becoming ready first, a race, not an observable order.
+
+  Timeouts and APCs end a mixed wait at once, with no hold: the give-back cancel covers a grant that raced them. A
+  kernel APC also ends the wait call, so the re-select sends a new `WEX_X_WAIT`; the "no second WAIT" property is
+  for pure remote waits only. This replaces M2's ntdll hint loop and needs no subscriptions or `TRY` for these types.
 - **Wait-all mixing local and global objects**: refused with `STATUS_NOT_SUPPORTED`, as M2 says, with KNOWN_BUGS
   row B204 that names the regression: such a wait worked, scoped per session,
   before X1.
