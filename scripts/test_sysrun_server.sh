@@ -1074,6 +1074,8 @@ prefix_server_env "$STD" -k || true; prefix_server_env "$STD" -w
 true; ); section_leave $?; fi
 
 if section c2_wineboot; then set +e; ( section_enter
+# wineboot --init installs comctl32 v6 into system32: its own output, which the machine keeps (B199)
+sec_leaves system32/comctl32_v6.dll
 # ---- 5. wineboot --init runs with the system group and writes the machine root through the server --------------
 echo "--- wineboot --init through the launcher"
 rm -f "$M/.update-timestamp"
@@ -1309,6 +1311,8 @@ C3_USERS="${WEX_C3_USERS:-$STD $ADM}"; [ "$C3_USERS" != - ] || C3_USERS=""   # W
 for u in $C3_USERS; do
     case "$u" in "$STD") C3_SEC=c3_std ;; *) C3_SEC=c3_adm ;; esac
     if section "$C3_SEC"; then set +e; ( section_enter
+    # session 0's services, started here first, make system32\GroupPolicy (Group Policy's own folder): kept (B199)
+    sec_leaves system32/GroupPolicy
     s0_services_up   # the user's calls on session 0's services (WexSvcBad) go there (F1)
     rm -rf "$SVCDIR"; install -d -m 1777 "$SVCDIR"
     echo "--- system role: $u"
@@ -2235,6 +2239,9 @@ true; ); section_leave $?; fi
 amb_down "$ADM"   # each R8 case starts its own session
 regpath() { echo "Z:${1//\//\\\\}"; }
 if section c4_r8; then set +e; ( section_enter
+# a 32-bit probe's system32\config is redirected to syswow64\config, which nothing after this section needs: removed
+# at the end when it was not there before (B199)
+R8_WOWCFG="$M/drive_c/windows/syswow64/config"; R8_WOWCFG_HAD=""; [ ! -e "$R8_WOWCFG" ] || R8_WOWCFG_HAD=1
 # R8 step 3: dialog protection, loader pin, dialog image
 hive_copy "$ROOT/system.reg.r8"
 
@@ -2367,6 +2374,7 @@ fi
 el_down "$ADM"
 hive_put "$ROOT/system.reg.r8"
 rm -f "$ROOT/system.reg.r8"
+[ -n "$R8_WOWCFG_HAD" ] || rm -rf "$R8_WOWCFG"
 true; ); section_leave $?; fi
 if sec_ok c4_build; then
 rm -f "$SYS32/wexelevate.exe"
@@ -4642,6 +4650,8 @@ cp_case()   # name user probe-arch verb image expect action(approve|cancel|none)
 
 # -- the shipping broker with a policy that selects no prompt (0): 21 for ShellExecuteEx, nothing runs
 if section c7_policy0; then set +e; ( section_enter
+# the shipping broker on purpose: the test broker's files go, and are installed again between sections below (B199)
+sec_leaves system32/wexelevate_test.exe system32/wexelevate_stub.exe system32/consent_test.exe
 el_restore_broker
 set_policy 0 1 || fail "policy 0"
 el_up "$ADM"
