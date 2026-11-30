@@ -184,7 +184,7 @@ Keep-on-top behavior was verified earlier with Notepad activated, maximized and 
 
 ## VM graphics caveats
 
-`/etc/X11/xorg.conf.d/20-wineexplorer-modesetting.conf` currently sets `Driver "modesetting"`, `SWcursor "true"` and `AccelMethod "none"`. The software cursor avoids stale VirtualBox hardware cursor shapes. Glamor was subsequently disabled because native Linux Xrender/core drawing was blank or corrupt, while Wine's SHM drawing worked. Earlier notes describing accelerated glamor are historical. This is a working compatibility configuration, not a measured performance improvement or a universal hypervisor recommendation.
+`/etc/X11/xorg.conf.d/20-wineexplorer-modesetting.conf` is an `OutputClass` (not a `Device` section, KNOWN_BUGS B211: a pinned Device made `nomodeset` end with "no screens found"; now X falls back to fbdev and vesa where there is no DRM device) that sets `Driver "modesetting"` and `SWcursor "true"`; `AccelMethod "none"` was in an earlier version of it. The software cursor avoids stale VirtualBox hardware cursor shapes. Glamor was subsequently disabled because native Linux Xrender/core drawing was blank or corrupt, while Wine's SHM drawing worked. Earlier notes describing accelerated glamor are historical. This is a working compatibility configuration, not a measured performance improvement or a universal hypervisor recommendation.
 
 Guest cursor images changed correctly during the original fault; a driver/hypervisor stale presentation cache is plausible but its exact cause was not proven. Hardware cursors and acceleration need independent retesting after graphics-stack updates.
 

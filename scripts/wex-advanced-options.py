@@ -174,13 +174,57 @@ def loader_menu(run=subprocess.run):
     return result.returncode == 0
 
 
-def vintner_status(run=subprocess.run):
+# `vintner status` mounts boot storage and, when the mount is busy, retries for up to a minute (vintner-boot#113); a slow
+# disk (a first start from a USB stick, a spinning disk, a virtual disk with a cold cache) can take longer than 30 s.
+# Killed with SIGKILL while it holds the mount, it leaves boot storage mounted read-only at /run/vintner/boot, and the
+# start's `vintner bless` can then never mount it read-write (KNOWN_BUGS B212). So the wait is longer than vintner's own
+# retry, and what runs out gets SIGTERM and a grace period before SIGKILL. (Measured on vintner 89670b9: SIGTERM leaves the
+# mount too, so there only the longer wait helps; vintner-boot#114 makes the mount private to the process, and then neither
+# signal leaves anything.)
+VINTNER_STATUS_SECONDS = 120   # vintner: up to 60 s of busy-mount retry on top of a slow disk's mount and scan
+VINTNER_TERM_GRACE = 20
+
+
+def _kill(process):
+    """SIGKILL and reap; a grandchild that still holds the pipes does not keep this waiting."""
+    process.kill()
+    try:
+        process.communicate(timeout=5)
+    except subprocess.TimeoutExpired:
+        pass
+
+
+def run_stoppable(command, check=False, capture_output=True, text=True, timeout=None, grace=None):
+    """subprocess.run(command, timeout=) with a gentler end: at the timeout the process gets SIGTERM, GRACE seconds
+    (VINTNER_TERM_GRACE) to leave, and SIGKILL only then. Raises subprocess.TimeoutExpired as subprocess.run does."""
+    grace = VINTNER_TERM_GRACE if grace is None else grace
+    process = subprocess.Popen(command, stdout=subprocess.PIPE if capture_output else None,
+                               stderr=subprocess.PIPE if capture_output else None, text=text)
+    try:
+        stdout, stderr = process.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        process.terminate()
+        try:
+            process.communicate(timeout=grace)
+        except subprocess.TimeoutExpired:
+            _kill(process)
+        raise
+    except BaseException:
+        _kill(process)
+        raise
+    return subprocess.CompletedProcess(command, process.returncode, stdout, stderr)
+
+
+def vintner_status(run=run_stoppable):
     """Vintner Boot's report on the installation and this boot (`vintner status --json`, format 1, its
     docs/status.md, WO-0010 4.5), or None when Vintner Boot did not start this system or gives none."""
     if not vintner_booted():
         return None
+    if run is subprocess.run:   # the callers pass their own `run` down, which is subprocess.run outside the tests
+        run = run_stoppable
     try:
-        result = run([VINTNER, "status", "--json"], check=False, capture_output=True, text=True, timeout=30)
+        result = run([VINTNER, "status", "--json"], check=False, capture_output=True, text=True,
+                     timeout=VINTNER_STATUS_SECONDS)
         status = json.loads(result.stdout) if result.returncode == 0 else None
     except (OSError, ValueError, subprocess.TimeoutExpired):
         return None
