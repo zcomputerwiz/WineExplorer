@@ -167,13 +167,18 @@ static DWORD WINAPI service_handler(DWORD control, DWORD type, void *data, void 
  * kept listening (one instance at a time), so the bridge test sees whose endpoint it is */
 static DWORD WINAPI lrpc_endpoint_thread(void *arg)
 {
+    SECURITY_ATTRIBUTES sa = { sizeof(sa), NULL, FALSE };
     char path[MAX_PATH];
 
+    /* the descriptor rpcrt4 gives an ncalrpc endpoint (B167): a pipe made without one is read-only for other accounts
+     * since B165, as on Windows */
+    ConvertStringSecurityDescriptorToSecurityDescriptorA("D:(A;;0x12019b;;;WD)(A;;0x12019b;;;AN)(A;;FA;;;SY)",
+                                                         SDDL_REVISION_1, &sa.lpSecurityDescriptor, NULL);
     snprintf(path, sizeof(path), "\\\\.\\pipe\\lrpc\\%s", svc_name);
     for (;;)
     {
         HANDLE pipe = CreateNamedPipeA(path, PIPE_ACCESS_DUPLEX, PIPE_TYPE_MESSAGE | PIPE_READMODE_MESSAGE | PIPE_WAIT,
-                                       PIPE_UNLIMITED_INSTANCES, 1024, 1024, 0, NULL);
+                                       PIPE_UNLIMITED_INSTANCES, 1024, 1024, 0, &sa);
         if (pipe == INVALID_HANDLE_VALUE) return 1;
         if (ConnectNamedPipe(pipe, NULL) || GetLastError() == ERROR_PIPE_CONNECTED) DisconnectNamedPipe(pipe);
         CloseHandle(pipe);
