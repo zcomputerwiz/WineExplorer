@@ -177,15 +177,18 @@ T0=$SECONDS; LAST=$SECONDS; RC=0
 stage() { echo "$1 $2 ($(( (SECONDS - LAST + 30) / 60 )) min)"; LAST=$SECONDS; [ "$2" = ok ] || RC=1; }
 suite()  # build dir, script, log
 {
-    local rc
+    local rc t0=$SECONDS cap="${WEX_SUITE_TIMEOUT:-5400}"
     clean_fixture
     install -d -m 1777 /var/tmp/wex-r8-x
     # WSLg mounts /tmp/.X11-unix read-only, so Xvfb cannot listen there: a private mount namespace with an owned
     # socket directory bound over it. The cap is 90 minutes (WEX_SUITE_TIMEOUT, seconds): the full normal suite
     # reached 52 to 55 minutes in batch 1165 and on wexgpo2, so the old 55-minute cap cut it inside its last section.
-    ( cd "$SNAP" && WINE_BUILD_DIR=$1 timeout "${WEX_SUITE_TIMEOUT:-5400}" unshare --mount --propagation private sh -c \
+    ( cd "$SNAP" && WINE_BUILD_DIR=$1 timeout "$cap" unshare --mount --propagation private sh -c \
         "mount --bind /var/tmp/wex-r8-x /tmp/.X11-unix && exec bash $2" ) > "$3" 2>&1
     rc=$?
+    # the margin to the cap, every run, so a suite growing towards it shows before the cap cuts a section off
+    local took=$((SECONDS - t0))
+    echo "SUITE TIME: $2 took $((took / 60)) min of the $((cap / 60))-minute cap ($(( (cap - took) * 100 / cap ))% left)$([ $rc = 124 ] && echo ', CUT BY THE CAP')" | tee -a "$3"
     # A failed section can leave a subshell of the suite behind (the same command line, GPO 2026-11-25); the next
     # run then says BUSY. One run per distribution, and a distribution sees only its own processes, so any left is ours.
     if pkill -f "^bash $2" 2>/dev/null; then
