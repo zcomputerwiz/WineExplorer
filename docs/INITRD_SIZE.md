@@ -224,6 +224,13 @@ Not run yet: the boot matrix (`installer/tests/initrd-trim-matrix.sh`: the adapt
 and the root on AHCI, NVMe and USB, with the screenshots of the splash); the six-generation publish check; the
 `update-initramfs` run on an image installed from the final ISO.
 
+## 7a. Results on the final image (2026-11-30, branch `claude/initrd-trim`, ISO built from 1596b2bf: master 358c8ba5 with vintner 89670b9c)
+
+- Install and the `defaults` stage pass on bios and uefi.
+- Boot matrix (`installer/tests/initrd-trim-matrix.sh`, 18 cases): std (bochs), virtio-vga, qxl, cirrus and the root on ahci pass on both firmwares, nvme passes on uefi; firmware load failures 0 in every passing case. The other cases fail the same way on the untrimmed baseline of master d2c63f94 (b180), so they are not caused by the trim: vmware (`graphical.target` inactive, no DRM device), nomodeset (LightDM failed on the framebuffer), usb root (serial console never answers) and nvme on bios (same). Their causes in the lab (QEMU adapters and controllers, the harness) are not investigated here.
+- Six generations (`vintner cmdline set`, one boot): publishes 1 to 6 succeed on bios and uefi, free space 1661, 1372, 1083, 793, 504, 214, 21 MiB. After the reboot into generation 7 and its bless, the next publish succeeds as well (garbage collection removes generation 1; vintner-boot#112), so the stuck state of the untrimmed image does not occur.
+- `update-initramfs -u -k all` on the installed system (hook from the ISO, no manual copy): initrd.img 84.8 MiB, `check-initrd-trim.sh` ALL PASS, Vintner publishes generation 2.
+
 ## 8. Open: what the lab cannot test
 
 - A machine with a real NVIDIA, AMD or Intel GPU: the native-resolution early splash (kept for AMD and Intel in variant B,
