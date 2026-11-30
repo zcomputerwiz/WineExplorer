@@ -294,6 +294,62 @@ static void service_tokens(void)
 #endif
 }
 
+/* B201: a child of the system role with a restricted copy of its token, SYSTEM disabled (a sandboxed child), is no
+ * system role: the service token request is refused (on Windows its user matches deny ACEs only) */
+static void svctoken_denied(void)
+{
+#ifndef _WIN64
+    printf("ok service tokens are made by the native services.exe only (32-bit probe skips)\n");
+#else
+    char what[120];
+    HANDLE token;
+    NTSTATUS status = create_service_token(0, &token);
+
+    snprintf(what, sizeof(what), "a restricted SYSTEM child's service token request is refused (0x%lx)",
+             (unsigned long)status);
+    check(status != 0, what);
+    if (!status) CloseHandle(token);
+#endif
+}
+
+static void restricted_child(void)
+{
+    char image[MAX_PATH], cmdline[MAX_PATH + 32], what[160];
+    HANDLE process_token, restricted;
+    SID_AND_ATTRIBUTES disable;
+    STARTUPINFOA si = { sizeof(si) };
+    PROCESS_INFORMATION pi;
+    BYTE user_buf[256];
+    DWORD len, code = 1;
+
+    OpenProcessToken(GetCurrentProcess(), TOKEN_ALL_ACCESS, &process_token);
+    GetTokenInformation(process_token, TokenUser, user_buf, sizeof(user_buf), &len);
+    disable.Sid = ((TOKEN_USER *)user_buf)->User.Sid;
+    disable.Attributes = 0;
+    if (!CreateRestrictedToken(process_token, 0, 1, &disable, 0, NULL, 0, NULL, &restricted))
+    {
+        snprintf(what, sizeof(what), "CreateRestrictedToken (error %lu)", GetLastError());
+        check(0, what);
+        return;
+    }
+    GetModuleFileNameA(NULL, image, sizeof(image));
+    snprintf(cmdline, sizeof(cmdline), "\"%s\" svctoken-denied", image);
+    if (!CreateProcessAsUserA(restricted, image, cmdline, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi))
+    {
+        snprintf(what, sizeof(what), "CreateProcessAsUser with the restricted token (error %lu)", GetLastError());
+        check(0, what);
+        return;
+    }
+    WaitForSingleObject(pi.hProcess, 30000);
+    GetExitCodeProcess(pi.hProcess, &code);
+    snprintf(what, sizeof(what), "the restricted child was refused as system role (its exit %lu)", code);
+    check(code == 0, what);
+    CloseHandle(pi.hProcess);
+    CloseHandle(pi.hThread);
+    CloseHandle(restricted);
+    CloseHandle(process_token);
+}
+
 /* ---- processes ------------------------------------------------------------------------------------------ */
 
 /* every process with this image name (the probe's own process excluded) */
@@ -1354,6 +1410,8 @@ int main(int argc, char **argv)
     else if (!strcmp(mode, "svc") && argc > 4) { service_mode(argv[2], argv[3], argv[4]); return 0; }
     else if (!strcmp(mode, "lrpc-open") && argc > 3) lrpc_open(argv[2], argv[3]);
     else if (!strcmp(mode, "service-tokens")) service_tokens();
+    else if (!strcmp(mode, "svctoken-denied")) svctoken_denied();
+    else if (!strcmp(mode, "restricted-child")) restricted_child();
     else if (!strcmp(mode, "proc-denied")) proc_denied(arg);
     else if (!strcmp(mode, "proc-open")) proc_open(arg);
     else if (!strcmp(mode, "proc-token")) proc_token(arg);

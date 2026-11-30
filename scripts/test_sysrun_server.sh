@@ -1416,6 +1416,11 @@ for u in $C3_USERS; do
             grep -q '^service-tokens=PASS' <<<"$OUT" || { echo "$OUT" >&2; fail "service-tokens $arch"; }
             ok "c3_service_token_request_by_system_role_$arch"
         done
+        # B201: a child of the system role with a restricted copy of its token, SYSTEM disabled (deny-only), is no
+        # system role: its service token request is refused
+        OUT="$(sys_probe "$u" 64 restricted-child)" || true
+        grep -q '^restricted-child=PASS' <<<"$OUT" || { echo "$OUT" >&2; fail "a restricted SYSTEM child acted as the system role"; }
+        ok c3_restricted_system_child_is_not_the_system_role
 
         # -- Services\<name>\Security: the descriptor of a service, read from the registry, written with WRITE_DAC
         # F1: the one descriptor is session 0's, set there as the caller. A standard user's system role counts as
