@@ -6241,3 +6241,26 @@ the table in docs/B164_BRIDGED_PIPE_ACCESS.md, branch claude/b164-design):
 - Tests: kernel32:pipe `test_pipe_client_access` (the measured rows, granted access by `NtQueryObject`, and a handle
   with only `FILE_CREATE_PIPE_INSTANCE` cannot write, read or set the pipe's state). Both architectures pass apart from
   B170's known lines.
+
+## B164: a bridged pipe open checked with the client's own access (2026-11-29)
+
+Wine `claude/b164-bridged-access-1165` (on batch 1165's Wine), docs/B164_BRIDGED_PIPE_ACCESS.md
+(signed off with the reviewer's conditions). Session link version 11 (10 is X5's).
+
+- `include/wine/wex_session0.h`, `server/session0.c`, `session0.h`: the PIPE request carries the opener's access after
+  its process id; the reply's value is what session 0 granted.
+- `server/named_pipe.c`, session 0 (`pipe_bridge_accept`): the fixed mask (read, write data, write attributes) goes;
+  the client's request is checked by `pipe_client_check` (B179's rules: the instance bit not checked, `SYNCHRONIZE |
+  FILE_READ_ATTRIBUTES` always) with the link-bound token, and the sharing by the generic rights asked, as a local
+  open.
+- `server/named_pipe.c`, the session's server (`pipe_bridge_open_remote`): the grant is intersected with the request
+  (unless `MAXIMUM_ALLOWED`), and the bridged client end gets **its own descriptor** (owner SYSTEM; the grant for
+  everyone and for OWNER RIGHTS), which `pipe_end_get_sd` and `pipe_client_sd` return, so the handle never holds more
+  than session 0 granted. Before, every end shared the proxy pipe's descriptor.
+- Deviations: `WRITE_DAC`, `WRITE_OWNER` and `ACCESS_SYSTEM_SECURITY` on a bridged end could only change the proxy,
+  never session 0's pipe: refused when asked by name (a FIXME once), dropped from `MAXIMUM_ALLOWED` (on Windows the
+  pipe's creator gets `WRITE_DAC` that way), and `SetSecurityInfo` on the end gives 5. `NtQuerySecurityObject` on a
+  bridged end shows its own descriptor (Windows shows the server pipe's).
+- Tests: suite section `s0_bridge` (`scripts/b164-pipe-probe.c`): the measured "other account" grants through the
+  bridge, a read-only and an outbound pipe, the proxy end's rows, a `FILE_CREATE_PIPE_INSTANCE` handle's lack of
+  authority, a 32-bit client.
