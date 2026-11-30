@@ -243,7 +243,7 @@ done <<<"$SEC_TABLE"
 SEC_SUITE=n
 if [ "${WEX_E1S6_LAB:-0}" = 1 ]; then SEC_SUITE=l; [ "${WEX_LAB_FULL:-0}" != 1 ] || SEC_SUITE=nl; fi
 SEC_DIR="$ROOT/sections"; SNAP="$ROOT/snapshot"
-SEC_FAILED=""; SEC_FATAL=""; SEC_LAST=""; SEC_CUR=""
+SEC_FAILED=""; SEC_FATAL=""; SEC_LAST=""; SEC_CUR=""; SEC_LEFTOVERS=""
 SEC_EL=""      # the user whose session (el_up) is up between sections: a restore brings it back
 SEC_S0=0       # session 0 runs between sections
 SEC_E1S6=0     # the lab's S6 service runs between sections
@@ -312,7 +312,7 @@ section()   # NAME: 0 when the section runs now (its body follows in a subshell)
         return 1
     fi
     echo "--- section $sec_n"
-    mkdir -p "$SEC_DIR"; rm -f "$SEC_DIR/fatal" "$SEC_DIR/skip" "$SEC_DIR/state.vars" "$SEC_DIR/state.funcs"
+    mkdir -p "$SEC_DIR"; rm -f "$SEC_DIR/fatal" "$SEC_DIR/skip" "$SEC_DIR/state.vars" "$SEC_DIR/state.funcs" "$SEC_DIR/leaves"
     snap_take || fatal "the snapshot before section $sec_n failed"
     compgen -v > "$SEC_DIR/vars.before"
     declare -f > "$SEC_DIR/funcs.before"
@@ -362,6 +362,19 @@ section_leave()   # STATUS of the section's subshell
         SEC_RES[$sec_n]=SKIP; SEC_WHY[$sec_n]="$(cat "$SEC_DIR/skip")"; rm -f "$SEC_DIR/skip"
         echo "--- section $sec_n: SKIP (${SEC_WHY[$sec_n]})"; return 0
     fi
+    if [ "$sec_rc" = 0 ]; then
+        # B199: a passing section is checked for leftovers too (cheaply: the names in system32 and syswow64 and the
+        # programs in SNAP_WATCH), so that what it left behind is named here, not found as an odd failure of a later
+        # section (batch 1165: s0_xsection deleted c4_build's test broker and s0_accounts_chain failed with error 2).
+        # Reported by default; WEX_SECTION_LEFTOVERS=fail makes it the section's failure and restores the state.
+        local sec_left
+        sec_left="$(sec_leftovers 2>/dev/null || true)"
+        if [ -n "$sec_left" ]; then
+            SEC_LEFTOVERS="$SEC_LEFTOVERS $sec_n"
+            echo "WARN: section $sec_n left behind: $(tr '\n' ';' <<<"$sec_left" | sed 's/;$//')"
+            [ "${WEX_SECTION_LEFTOVERS:-warn}" = fail ] && sec_rc=1
+        fi
+    fi
     if [ "$sec_rc" = 0 ]; then SEC_RES[$sec_n]=PASS; echo "--- section $sec_n: PASS ($sec_t s)"; return 0; fi
     SEC_RES[$sec_n]=FAIL; SEC_FAILED="$SEC_FAILED $sec_n"
     echo "--- section $sec_n: FAIL ($sec_t s, status $sec_rc)"; echo "FAIL: section $sec_n" >&2
@@ -387,6 +400,8 @@ section_summary()
         fi
         printf 'SECTION %-16s %s%s\n' "$sec_n" "$sec_r" "${sec_w:+ ($sec_w)}"
     done
+    # B199: sections that passed but left system32/syswow64 names or SNAP_WATCH programs changed (WARN lines above)
+    [ -z "$SEC_LEFTOVERS" ] || echo "LEFTOVERS:$SEC_LEFTOVERS"
 }
 
 # -- what a section may change, and putting it back after a failure
@@ -475,6 +490,30 @@ snap_take()
         d="$M/drive_c/windows/$sub"
         ls -A "$d" | LC_ALL=C sort > "$SNAP/$sub.names" && [ -s "$SNAP/$sub.names" ] || return 1
         for f in $SNAP_WATCH; do [ ! -e "$d/$f" ] && [ ! -L "$d/$f" ] || cp -a "$d/$f" "$SNAP/$sub/$f" || return 1; done
+    done
+}
+sec_leaves()   # SUB/NAME...: what a section leaves on purpose for the sections after it, so sec_leftovers does not report
+{               # it (B199). With WEX_SECTION_LEFTOVERS=fail an undeclared leftover fails the section, and the restore of a
+                # failed section puts its whole snapshot back, the declared outputs too (its dependents are skipped anyway)
+    printf '%s\n' "$@" >> "$SEC_DIR/leaves"
+}
+sec_leftovers()   # B199: the cheap part of snap_diffs, after a passing section: system32's and syswow64's names and SNAP_WATCH
+{                 # (what the section declared with sec_leaves left out)
+    local d f sub now gone added leaves=""
+    [ ! -s "$SEC_DIR/leaves" ] || leaves="$(LC_ALL=C sort -u "$SEC_DIR/leaves")"
+    for sub in system32 syswow64; do
+        d="$M/drive_c/windows/$sub"
+        [ -s "$SNAP/$sub.names" ] || continue
+        now="$(ls -A "$d" | LC_ALL=C sort)"
+        if [ "$now" != "$(cat "$SNAP/$sub.names")" ]; then
+            gone="$(comm -13 <(printf '%s\n' "$now") "$SNAP/$sub.names" | sed "s|^|$sub/|" | grep -vxF -e "${leaves:-//none//}" | sed "s|^$sub/||" | head -5 | tr '\n' ' ')"
+            added="$(comm -23 <(printf '%s\n' "$now") "$SNAP/$sub.names" | sed "s|^|$sub/|" | grep -vxF -e "${leaves:-//none//}" | sed "s|^$sub/||" | head -5 | tr '\n' ' ')"
+            [ -z "$gone$added" ] || echo "$sub: ${gone:+gone ${gone% }}${gone:+${added:+, }}${added:+new ${added% }}"
+        fi
+        for f in $SNAP_WATCH; do
+            ! grep -qxF "$sub/$f" <<<"$leaves" || continue
+            [ "$(snap_one "$d/$f")" = "$(snap_one "$SNAP/$sub/$f")" ] || echo "$sub/$f changed"
+        done
     done
 }
 snap_diffs()   # what differs from the snapshot; nothing when all is as it was
@@ -1380,6 +1419,11 @@ for u in $C3_USERS; do
             grep -q '^service-tokens=PASS' <<<"$OUT" || { echo "$OUT" >&2; fail "service-tokens $arch"; }
             ok "c3_service_token_request_by_system_role_$arch"
         done
+        # B201: a child of the system role with a restricted copy of its token, SYSTEM disabled (deny-only), is no
+        # system role: its service token request is refused
+        OUT="$(sys_probe "$u" 64 restricted-child)" || true
+        grep -q '^restricted-child=PASS' <<<"$OUT" || { echo "$OUT" >&2; fail "a restricted SYSTEM child acted as the system role"; }
+        ok c3_restricted_system_child_is_not_the_system_role
 
         # -- Services\<name>\Security: the descriptor of a service, read from the registry, written with WRITE_DAC
         # F1: the one descriptor is session 0's, set there as the caller. A standard user's system role counts as
