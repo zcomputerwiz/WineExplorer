@@ -121,6 +121,11 @@ static DWORD WINAPI abandon_thread(void *arg)
     return WaitForSingleObject((HANDLE)arg, 5000);  /* ends owning it */
 }
 
+static DWORD WINAPI timed_thread(void *arg)
+{
+    return WaitForSingleObject((HANDLE)arg, 20000);
+}
+
 int main(int argc, char **argv)
 {
     char full[128], msg[256];
@@ -394,6 +399,79 @@ int main(int argc, char **argv)
         h = OpenEventA(SYNCHRONIZE, FALSE, local);
         snprintf(msg, sizeof(msg), "another session's Local\\ event is not visible (%lu)", h ? 0 : GetLastError());
         check(!h && GetLastError() == ERROR_FILE_NOT_FOUND, msg);
+        return finish(argv[1]);
+    }
+    if (!strcmp(argv[1], "orphan") && argc >= 5)
+    {
+        /* session 0 restarts during SECONDS: the INFINITE waiter stays blocked without CPU, a finite wait on the dead
+         * handle times out, SetEvent on it gives 6, and NEWNAME (the new session 0's) opens */
+        FILETIME c, e, k0, u0, k1, u1;
+        ULONGLONG cpu;
+        HANDLE t;
+
+        h = open_event(argv[2], SYNCHRONIZE | EVENT_MODIFY_STATE);
+        check(h != NULL, "OpenEvent");
+        if (!h) return finish(argv[1]);
+        t = CreateThread(NULL, 0, (LPTHREAD_START_ROUTINE)WaitForSingleObject, h, 0, NULL);
+        Sleep(1000);
+        GetThreadTimes(t, &c, &e, &k0, &u0);
+        printf("waiting\n");
+        fflush(stdout);
+        Sleep(atoi(argv[3]) * 1000);
+        check(WaitForSingleObject(t, 0) == WAIT_TIMEOUT, "the INFINITE waiter still waits after the restart");
+        GetThreadTimes(t, &c, &e, &k1, &u1);
+        cpu = (((ULONGLONG)k1.dwHighDateTime << 32 | k1.dwLowDateTime) - ((ULONGLONG)k0.dwHighDateTime << 32 | k0.dwLowDateTime)) +
+              (((ULONGLONG)u1.dwHighDateTime << 32 | u1.dwLowDateTime) - ((ULONGLONG)u0.dwHighDateTime << 32 | u0.dwLowDateTime));
+        snprintf(msg, sizeof(msg), "its CPU time grew by %llu ms (under 50)", cpu / 10000);
+        check(cpu < 50 * 10000, msg);
+        r = WaitForSingleObject(h, 500);
+        snprintf(msg, sizeof(msg), "a finite wait on the dead handle gives %lu (258)", r);
+        check(r == WAIT_TIMEOUT, msg);
+        SetLastError(0);
+        snprintf(msg, sizeof(msg), "SetEvent on the dead handle gives 6");
+        check(!SetEvent(h) && GetLastError() == ERROR_INVALID_HANDLE, msg);
+        h2 = open_event(argv[4], SYNCHRONIZE);
+        snprintf(msg, sizeof(msg), "the new session 0's %s opens (%lu)", argv[4], h2 ? 0 : GetLastError());
+        check(h2 != NULL, msg);
+        return finish(argv[1]);
+    }
+    if (!strcmp(argv[1], "caps") && argc >= 4)
+    {
+        /* C2: the per-peer maximum of pending waits (NAME, manual and unsignaled): the next wait fails with 1450, other
+         * X calls still work (an event set, a creation answered), a timed one among them still times out, and the
+         * set releases them all */
+        int n = atoi(argv[3]), i, released = 0;
+        HANDLE *threads = calloc(n, sizeof(HANDLE)), other;
+        DWORD code;
+
+        h = open_event(argv[2], SYNCHRONIZE | EVENT_MODIFY_STATE);
+        check(h != NULL, "OpenEvent");
+        if (!h || !threads) return finish(argv[1]);
+        threads[0] = CreateThread(NULL, 64 * 1024, timed_thread, h, STACK_SIZE_PARAM_IS_A_RESERVATION, NULL);
+        for (i = 1; i < n; i++)
+            threads[i] = CreateThread(NULL, 64 * 1024, (LPTHREAD_START_ROUTINE)WaitForSingleObject, h,
+                                      STACK_SIZE_PARAM_IS_A_RESERVATION, NULL);
+        Sleep(n / 20 * 100 + 3000);
+        r = WaitForSingleObject(h, 2000);
+        snprintf(msg, sizeof(msg), "the wait over the cap gives %lu, error %lu (WAIT_FAILED, 1450)", r, GetLastError());
+        check(r == WAIT_FAILED && GetLastError() == ERROR_NO_SYSTEM_RESOURCES, msg);
+        snprintf(full, sizeof(full), "Global\\%s-other", argv[2]);
+        other = CreateEventA(NULL, TRUE, FALSE, full);
+        snprintf(msg, sizeof(msg), "a creation at the cap is answered (%lu)", other ? 0 : GetLastError());
+        check(other != NULL, msg);
+        check(other && SetEvent(other), "a SetEvent at the cap works");
+        WaitForSingleObject(threads[0], 30000);
+        GetExitCodeThread(threads[0], &code);
+        snprintf(msg, sizeof(msg), "the timed wait among them returned %lu (258)", code);
+        check(code == WAIT_TIMEOUT, msg);
+        check(SetEvent(h), "SetEvent releases the waiters");
+        for (i = 1; i < n; i++)
+        {
+            if (WaitForSingleObject(threads[i], 20000) == 0 && GetExitCodeThread(threads[i], &code) && code == 0)
+                released++;
+        }
+        snprintf(msg, sizeof(msg), "%d of %d waiters released", released, n - 1);
+        check(released == n - 1, msg);
         return finish(argv[1]);
     }
     printf("unknown mode %s\n", argv[1]);

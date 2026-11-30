@@ -6718,6 +6718,17 @@ x1_std x1_another_types_name_gives_6 mismatch WexX1M
 x1_std x1_holders_name_is_session0s name WexX1M
 x1_s0_hold local-event WexX1L 60
 x1_std x1_session0s_local_event_is_not_visible local-absent WexX1L
+# C2: a session with the per-peer maximum of INFINITE global waits still uses the link, and a timed wait among them
+# still times out (its cancel passes the cap)
+x1_s0_hold event WexX1C manual 0 "$X1SD" 180
+x1_std x1_max_infinite_waits_leave_the_link_usable caps WexX1C 1024
+# Q2: session 0 restarts under an INFINITE wait: the waiter stays blocked without CPU, the dead handle times out and
+# refuses SetEvent (6), the new session 0's object opens
+x1_s0_hold event WexX1O manual 0 "$X1SD" 180
+x1_bg "$ROOT/x1-o.out" std orphan WexX1O 45 WexX1O2
+s0_stop; s0_start
+x1_s0_hold event WexX1O2 manual 0 "$X1SD" 60
+x1_bg_done $X1BG "$ROOT/x1-o.out" x1_restart_under_infinite_wait_uses_no_cpu orphan
 wait
 kill_servers
 true; ); section_leave $?; fi
