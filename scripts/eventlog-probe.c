@@ -24,6 +24,7 @@
  *   squat                          create \\.\pipe\WexSession0\eventlog (a session must be refused)
  *   report SOURCE TYPE ID [STR...] RegisterEventSource + ReportEvent
  *   read LOG [back] [seek N]        all records (or from N), one "rec=" line each
+ *   forgecursor LOG SOURCE ID      LOG's oldest journal cursor record's data, reported again through SOURCE
  *   count LOG | oldest LOG | info LOG
  *   clear LOG [FILE]               with FILE: back up first (made here, E3), then clear
  *   backup LOG FILE | openbackup FILE
@@ -172,9 +173,19 @@ static void print_records( const BYTE *buf, DWORD size )
         const WCHAR *source = (const WCHAR *)(rec + 1);
         const WCHAR *str = (const WCHAR *)(buf + pos + rec->StringOffset);
 
+        DWORD i;
+        const WCHAR *s;
+
         if (rec->Length < sizeof(*rec) || rec->Length > size - pos) break;
-        printf( "rec=%lu id=%lu type=%u source=%ls strings=%u first=%ls\n", (unsigned long)rec->RecordNumber,
+        printf( "rec=%lu id=%lu type=%u source=%ls strings=%u first=%ls", (unsigned long)rec->RecordNumber,
                 (unsigned long)rec->EventID, rec->EventType, source, rec->NumStrings, rec->NumStrings ? str : L"" );
+        /* records with several strings (the journal bridge's): every string, "|" between them */
+        if (rec->NumStrings > 1)
+        {
+            printf( " all=" );
+            for (i = 0, s = str; i < rec->NumStrings; i++, s += wcslen( s ) + 1) printf( "%s%ls", i ? "|" : "", s );
+        }
+        printf( "\n" );
         pos += rec->Length;
     }
 }
@@ -536,6 +547,52 @@ int main( int argc, char **argv )
     if ((status = open_handle( pipe, WEX_EVTLOG_OPEN_LOG, wide( argv[2] ), &handle )))
     {
         printf( "%s=%lu (open)\n", argv[1], (unsigned long)status );
+        return 0;
+    }
+    if (!strcmp( argv[1], "forgecursor" ) && argc == 5)
+    {
+        /* the oldest journal cursor record ("WXJC" data) of the open log, its data reported again through SOURCE
+         * with ID by this caller: the service must never resume from a cursor a client wrote (the J1 review) */
+        DWORD flags = EVENTLOG_SEQUENTIAL_READ | EVENTLOG_FORWARDS_READ, bufsize = 0x10000, pos, magic, dlen = 0;
+        unsigned int src;
+        BYTE *data = NULL, *body;
+
+        while (!data && !(status = call( pipe, WEX_EVTLOG_READ, handle, flags, 0, &bufsize, sizeof(bufsize), &out,
+                                         &buf, &size )))
+        {
+            for (pos = 0; !data && pos + sizeof(EVENTLOGRECORD) <= size; )
+            {
+                const EVENTLOGRECORD *rec = (const EVENTLOGRECORD *)(buf + pos);
+
+                if (rec->Length < sizeof(*rec) || rec->Length > size - pos) break;
+                if (rec->DataLength > sizeof(magic) && rec->DataOffset + rec->DataLength <= rec->Length)
+                {
+                    memcpy( &magic, buf + pos + rec->DataOffset, sizeof(magic) );
+                    if (magic == 0x434a5857 && (data = malloc( rec->DataLength )))
+                    {
+                        dlen = rec->DataLength;
+                        memcpy( data, buf + pos + rec->DataOffset, dlen );
+                    }
+                }
+                pos += rec->Length;
+            }
+            free( buf );
+        }
+        if (!data)
+        {
+            printf( "forgecursor=2 (no cursor record)\n" );
+            return 0;
+        }
+        printf( "cursor=%.*s\n", (int)(dlen - sizeof(magic)), (char *)data + sizeof(magic) );
+        if ((status = open_handle( pipe, WEX_EVTLOG_OPEN_SOURCE, wide( argv[3] ), &src )))
+        {
+            printf( "forgecursor=%lu (open)\n", (unsigned long)status );
+            return 0;
+        }
+        body = report_body( EVENTLOG_INFORMATION_TYPE, strtoul( argv[4], NULL, 0 ), 0, NULL, NULL, 0, dlen, &size );
+        memcpy( body + size - dlen, data, dlen );
+        status = call( pipe, WEX_EVTLOG_REPORT, src, 0, 0, body, size, &out, NULL, NULL );
+        printf( "forgecursor=%lu\n", (unsigned long)status );
         return 0;
     }
     if (!strcmp( argv[1], "read" ))
