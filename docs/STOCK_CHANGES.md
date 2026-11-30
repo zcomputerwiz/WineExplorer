@@ -6526,13 +6526,17 @@ stored mode; no stale (0,0) stays, an installed system needs no fresh prefix. A 
 
 ## B208: zone positions through the output layout, and the echo of the driver's own request (2026-11-30)
 
-`dlls/winewayland.drv` (`display.c`, `wayland_zones.c`, `waylanddrv.h`; Wine `claude/b208-move-position`, aa1c4f26; `wayland_zones.c` is
+`dlls/winewayland.drv` (`display.c`, `wayland_zones.c`, `waylanddrv.h`; Wine `claude/b208-move-position`, c6766e1e; `wayland_zones.c` is
 this project's, `display.c` and `waylanddrv.h` are stock files): the zone's coordinates (the compositor's logical space) and Win32's
 pixels were converted with `map_point_to_surface` / `map_point_from_surface`, one factor from the origin, which is right only while every
 output has the same scale. `wayland_output_layout_map` converts from the origin of the output the point is on (the physical origins are the
-ones `UpdateDisplayDevices` uses, `output_info_array_arrange_physical_coords`), with the surface's scale as the factor (its scale follows an
-output's change later than the output's, and the placement logic needs both directions to use the same number at any moment; with one
-output at the origin it is the old calculation). A position the compositor reports back that is one of the positions this driver
+ones `UpdateDisplayDevices` uses, `output_info_array_arrange_physical_coords`), with that output's own scale as the factor, except for two
+seconds after the output's logical size changed (`scale_changed` in the output state, `WAYLAND_SCALE_TRANSIENT_MS`): the surface's scale
+follows an output's change later than the output's, and the shell's conversion and the hosted frames' hold need both directions to use the
+surface's number meanwhile (with one output at the origin and no recent change it is the old calculation). The first version used the
+surface's scale always: a window across two outputs of different scales then never settled (the surface's scale is that of the output the
+compositor judges it to be on, which depends on the position, which was converted with that scale: 14,000 position messages in 30 s,
+`CASE=dpimove`); a second used the output's scale always and failed the scale cycle (below). A position the compositor reports back that is one of the positions this driver
 requested (`zone_requests` in the surface, at most 8) moves nothing; the echo of the newest request ends the matter and clears the
 older ones, so a window the user drags back to where an older request put it is a move like any other, and an older request's echo
 that arrives before the newest's (stale: the compositor answers in order) does not undo the newer move. 8 is a bound on requests in
@@ -6545,6 +6549,9 @@ a redundant one, so the newest echo clears the older ones by itself; the clearin
 `UpdateDisplayDevices`, the zone setup) takes a window's data, so it is a leaf lock. Tests (headless, my lab, Wine 2f580fd1 + B141 + this): `wayland-placement-cases.sh
 CASE=move`: the window stays at (1340,60) on the 150% output and back restores (150,100) (before (397,18) or (2010,90)); `wayland-scale-cycle.sh`
 with the plain window and with a hosted foot, 2 runs each, 5/5 and 9/9 as without the change; `CASE=max` on one output 14 pass, 5 fail as without
-it (the hosted restore). A first version that took the output's scale as the factor passed the move case and failed the scale cycle
-(the plain window's top left moved by 1.5 at 150%): the baseline passes, so it was the change. Not done: the size of a window moved
-to an output of another scale (KNOWN_BUGS B208).
+it (the hosted restore). The version that took the output's scale as the factor from the first moment passed the move case and failed the
+scale cycle (the plain window's top left moved by 1.5 at 150%): the baseline passes, so it was the change. With the transient rule:
+`CASE=dpimove` (scripts/dpimove.c under Wine, four awareness variants: every one completes, 80 log lines, the window at (1380,100) on
+monitor 2), `CASE=dragback` 3 of 3, `CASE=move` (the position), `wayland-scale-cycle.sh` 3 runs each, plain 5/5 and hosted foot 9/9.
+Not done: the size of a window moved to an output of another scale (KNOWN_BUGS B209); `docs/WINDOWS_MONITOR_DPI.md` has what Windows and
+Wine do.

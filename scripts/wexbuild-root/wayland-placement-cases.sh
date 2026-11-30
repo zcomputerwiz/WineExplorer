@@ -10,6 +10,7 @@
 #             stays maximized and fills the output's width; restore at 150%: the restored window is at its 100% top
 #             left with 1.5 times its 100% size (its device-independent size kept); back to 100%: as at the start. Then
 #             the same the other way round: maximize at 150%, back to 100% while maximized, restore at 100%.
+#   CASE=dpimove: scripts/dpimove.c under Wine (DM), four awareness variants: completes, and the window is where it was put on monitor 2.
 #   CASE=dragback (OUTPUTS=1): the plain window asks for (0,0), is dragged away with a virtual pointer (wex-vpointer, VP) and back to
 #             (0,0): both drags must reach Win32; a return to a place the driver once asked for is not an echo to swallow.
 #   CASE=move (a move between outputs at different scales): move each window onto HEADLESS-2 (150%): it is on that
@@ -166,6 +167,28 @@ elif [ "$CASE" = move ]; then
         check "back on HEADLESS-1 (100%)" $name "$(bbox $name-back $c HEADLESS-1)" 100
         on2=$(bbox $name-back-2 $c HEADLESS-2)
         [ "$on2" = none ] && echo "PASS back ($name): no longer on HEADLESS-2" || { RC=1; echo "FAIL back ($name): still on HEADLESS-2 at $on2"; }
+    done
+elif [ "$CASE" = dpimove ]; then
+    # scripts/dpimove.c under Wine (DM names the built exe): a window moved across, straddling and maximized between the two
+    # outputs, every step logged. Checked for each awareness variant: the run completes (a window that thrashes between two
+    # scales never does: it was 14,000 position messages), and the window is where it was asked to be on the second monitor
+    # (top left kept, the size is B209: Windows scales it, the driver does not report a per-monitor DPI, so no WM_DPICHANGED).
+    DM=${DM:-/root/dpimove.exe}
+    read -r ml mt mr mb < <(awk '$1 > 0 || $2 > 0' "$OUT/monitors.txt" | head -1)
+    [ -n "$ml" ] || { echo "FAIL Win32 sees one monitor only"; RC=1; }
+    for v in "pmv2 1" "pmv2 0" "system 0" "unaware 0"; do
+        [ -n "$ml" ] || break
+        set -- $v
+        log="$OUT/dm-$1-$2.log"
+        rm -f "$WINEPREFIX/drive_c/dm-$1-$2.log"
+        WAYLAND_DISPLAY=wex-shell-0 timeout 60 ./wine "Z:$DM" $1 $2 "C:\dm-$1-$2.log" >>"$L" 2>&1
+        cp "$WINEPREFIX/drive_c/dm-$1-$2.log" "$log" 2>/dev/null
+        lines=$(wc -l < "$log" 2>/dev/null || echo 0)
+        if grep -q DONE "$log" 2>/dev/null && [ "$lines" -lt 400 ]; then echo "PASS dpimove $1 apply $2: completed, $lines log lines"
+        else RC=1; echo "FAIL dpimove $1 apply $2: did not complete cleanly ($lines log lines, $(grep -c DONE "$log" 2>/dev/null) end)"; fi
+        read -r wl wt < <(grep "to monitor 2, NOSIZE" "$log" | sed -E 's/.*win \(([0-9-]+),([0-9-]+)\)-.*/\1 \2/' | head -1)
+        if [ -n "$wl" ] && near "$wl" $((ml + 100)) $TOL && near "$wt" 100 $TOL; then echo "PASS dpimove $1 apply $2: on monitor 2 at ($wl,$wt)"
+        else RC=1; echo "FAIL dpimove $1 apply $2: asked for ($((ml + 100)),100) on monitor 2, got (${wl:-none},${wt:-none})"; fi
     done
 elif [ "$CASE" = dragback ]; then
     # The plain window asked to be at (0,0), dragged away with the pointer (the compositor's own moves), then dragged back to
