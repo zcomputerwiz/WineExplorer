@@ -6525,3 +6525,34 @@ Wine `claude/b201-restricted-user` (with B201, the same protocol 1005), KNOWN_BU
   DACL 0xf01ff for Everyone and ANONYMOUS LOGON. Before, a stub returned `STATUS_NOT_IMPLEMENTED`.
 - Test: advapi32:security `test_anonymous_token` (the token's contents; an Everyone entry grants it nothing, an
   ANONYMOUS LOGON entry does). B165's kernel32:pipe anonymous rows, skipped until now, run with it.
+
+## B141: a display source keeps its position when its driver reports a single mode (2026-11-30; upstream candidate)
+
+`dlls/win32u/sysparams.c`, `add_modes` (Wine `claude/b141-single-mode-position`, 48339ed8, 7 lines): when the driver reports exactly one
+host mode, `physical` is that mode, which carries no position, and the monitor rectangle derived from it lost its place in the
+virtual screen (two Wayland outputs side by side, such as a headless or a nested compositor's, were both at (0,0)). The current
+mode's position (`DM_POSITION`) is copied to `physical` in that case. Not a WineExplorer-only fault: stock Wine has the same
+line; real outputs usually list several modes, which is why it is rarely seen. Test: `scripts/wexbuild-root/wayland-placement-cases.sh`
+with two headless outputs (`CASE=move` stopped at "Win32 sees one monitor only" before; it now gets further and finds
+the next faults, KNOWN_BUGS B208).
+
+No Wine unit test is possible through a real driver: the monitor list comes from the driver's `UpdateDisplayDevices`, and
+`user32:monitor` and `user32:sysparams` run on the test machine's own driver (winex11 reports several modes per output, so they never reach
+the single-mode path). Trace evidence (`WINEDEBUG=-all,+waylanddrv,+system`, two headless outputs, before the fix):
+`wayland_add_device_monitor name=HEADLESS-2 rc_monitor=rc_work=(1280,0)-(2560,800)` (the driver's rectangle),
+`add_modes current 1280x800 32bits 60Hz ... at (1280,0), host_modes_count 1` (win32u receives the position), and then
+`set_winstation_monitors   flags 0 virt (0,0)-(1280,800)` for that monitor (the rectangle derived from `source->physical`).
+With the change that line reads `virt (1280,0)-(2560,800) dpi 96:1 raw (1280,0)-(2560,800)` and `wex-winctl monitors` lists
+`0 0 1280 800` and `1280 0 2560 800`.
+
+Checked on full WoW64 builds (2026-11-30, wexbuild, `--enable-archs=i386,x86_64`, the WineExplorer overlay assembled): Wine
+development 2f580fd1 alone, then with the change (rebuilt incrementally from that build). `user32:monitor` and `user32:sysparams`, 64 and
+32 bits, under Xvfb (`xvfb-run`, fresh prefix): the same failure, todo and skip lines before and after in all four runs (monitor: 40
+failures, 39 todo at 64 bits and 38 at 32, 11 skipped; sysparams: 10 failures, 29 todo; the failures are the mode changes Xvfb does not
+accept, `ChangeDisplaySettingsExA` returning -2). The two-output check: 2f580fd1 alone reports `0 0 1280 800` twice, with the change
+`0 0 1280 800` and `1280 0 2560 800`.
+
+Upgrade in place (review check, 2026-11-30): a prefix first started on 2f580fd1 alone, which stored the second output at (0,0), then
+started with the change: `0 0 1280 800` and `1280 0 2560 800` at once, `set_winstation_monitors` `virt (1280,0)-(2560,800)`. With a
+single host mode `get_virtual_modes` makes no virtual modes, so `current` stays the driver's (with its position) and is written over the
+stored mode; no stale (0,0) stays, an installed system needs no fresh prefix. A fresh prefix gives the same result.
