@@ -786,7 +786,7 @@ which advances with `WEX_X_ACK`, and the caps are C2's.
   for pure remote waits only. This replaces M2's ntdll hint loop while the sessions use server syncs, which is every
   configuration shipped and tested today (B210), and needs no subscriptions or `TRY` for these types. Its limit: with
   `/dev/ntsync` in a session, local events, mutexes and semaphores are in-process objects. The server cannot wait on
-  those (`inproc_sync_ops` has no `add_queue`), so a mixed wait there fails with `STATUS_OBJECT_TYPE_MISMATCH`. For
+  those (`inproc_sync_ops` has no `add_queue`), so `mixed_wait` refuses a mixed wait there up front with `STATUS_NOT_SUPPORTED` (a FIXME naming B210). For
   that kernel, M2's hint loop (ntdll waits in the kernel on the locals plus in-process hints) stays the design, to
   build when such a kernel comes (B210).
 - **Wait-all mixing local and global objects**: refused with `STATUS_NOT_SUPPORTED`, as M2 says, with KNOWN_BUGS
