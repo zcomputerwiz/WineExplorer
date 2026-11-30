@@ -194,8 +194,11 @@ int main( int argc, char **argv )
     wl_display_roundtrip( display );
     if (!handle[0]) { fprintf( stderr, "no handle event\n" ); return 2; }
     /* set_effects: no corner radius, the backdrop, flags dark (2) and tint (4), the gray tint as 0xAARRGGBB */
+    /* TINT_ALPHA=hex sets the tint's alpha (default ff). An opaque tint makes the window's blur node opaque (B152: the
+     * scene below it is not drawn); a lower value does not. */
     wex_window_manager_v1_set_effects( manager, handle, 0, backdrop, (dark ? 2 : 0) | 4,
-                                       0xff000000u | gray << 16 | gray << 8 | gray, 0, 0, 0, 0 );
+                                       (getenv( "TINT_ALPHA" ) ? (unsigned int)strtoul( getenv( "TINT_ALPHA" ), NULL, 16 ) & 255 : 0xff) << 24
+                                       | gray << 16 | gray << 8 | gray, 0, 0, 0, 0 );
     if (!noblend && wex_window_manager_v1_get_version( manager ) >= 16)
         wex_window_manager_v1_set_material( manager, handle, y, l, a );
     wl_display_roundtrip( display );

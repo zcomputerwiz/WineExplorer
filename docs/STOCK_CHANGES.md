@@ -6481,3 +6481,14 @@ Wine `claude/b191-twinapi-appcore` 3f4a5c09:
   object.
 - The HSTRING and jump list vectors copy, append and remove at the end under their locks.
 - The agile objects' string properties go through one lock (`agile_string_get`/`agile_string_set`, `core_view.c`).
+
+## B152: a SceneFX node with a backdrop blur occludes nothing (2026-11-30; vendored SceneFX, upstream candidate)
+
+Vendored SceneFX (wexcomp `subprojects/scenefx`, listed in its `WEXCOMP-NOTES.txt`), `types/scene/wlr_scene.c`,
+`scene_node_opaque_region`: a RECT or BUFFER node with `backdrop_blur` reports no opaque region (wexcomp 061de1e4, 11 lines
+with the comment). Upstream counts an opaque blur node as occluding what is below it, so the scene is culled and not
+drawn there; a blurred node below the opaque one (a Glass window under a tinted Acrylic window) samples those undrawn pixels,
+the buffer's old content or black, and shows them as a dark halo (4 of 12 and 10 of 24 fresh compositors, and 12 of 12 with
+the buffer filled black, red or gray before drawing). The cost is that the scene under a blurred opaque node is drawn
+(overdraw under tinted windows; the CPU and context switches per frame were equal in the VM, a real GPU is not measured).
+Details, probes and the upstream text: `docs/SCENEFX_OCCLUDED_BLUR.md`.
