@@ -6241,3 +6241,19 @@ the table in docs/B164_BRIDGED_PIPE_ACCESS.md, branch claude/b164-design):
 - Tests: kernel32:pipe `test_pipe_client_access` (the measured rows, granted access by `NtQueryObject`, and a handle
   with only `FILE_CREATE_PIPE_INSTANCE` cannot write, read or set the pipe's state). Both architectures pass apart from
   B170's known lines.
+
+## B201: a restricted token's disabled user SID is deny-only (2026-11-30)
+
+Wine `claude/b201-restricted-user` (on batch 1165's Wine eb9080f9), KNOWN_BUGS B201 (found by B165's tests).
+Server protocol 1005.
+
+- `server/token.c`: a token filtered with its user SID among the SIDs to disable (`CreateRestrictedToken`,
+  `NtFilterToken`) gets `user_deny_only` (kept by its copies); `token_sid_present` then matches the user for deny ACEs
+  only, so an allow ACE for the user grants nothing and the user is not the owner for the owner's implicit rights.
+  Before, only groups became deny-only and the user always granted: a restricted token meant to narrow access did not.
+- `server/protocol.def` (`get_token_sid` reply `attributes`; generated files), `dlls/ntdll/unix/security.c`: TokenUser
+  reports `SE_GROUP_USE_FOR_DENY_ONLY` for such a token, as Windows does.
+- Measured on Windows 11 (build 26300, the host): TokenUser attributes 0x10; TokenOwner unchanged; with the user's own
+  allow ACE `FILE_READ_DATA` is denied; owner the user with an empty DACL, `READ_CONTROL` is denied; a deny ACE for the
+  user still denies write while Everyone grants read.
+- Test: advapi32:security `test_restricted_token_user` (those rows, both architectures).
