@@ -135,7 +135,7 @@ class TestSyntax(unittest.TestCase):
         for stage in ("accounts", "classic", "rundialog", "startrec", "waylanddisplay", "waylandsafe", "waylandcmd"):
             self.assertIn(stage, phases)
             self.assertIn(stage, chain)
-        self.assertIn("STAGES=(defaults startrec wayland classic accounts rundialog popups shellrestart)", chain)
+        self.assertIn("STAGES=(defaults startrec wayland classic accounts rundialog popups shellrestart journal)", chain)
         self.assertIn('bash "$SRC/installer/tests/safe-mode.sh"', chain)   # the copy, not the checkout
         # and the runner itself runs from the copy (an edit of the checkout's copy broke a run once)
         self.assertLess(chain.index("tar -C \"$CHECKOUT\""),
@@ -1680,7 +1680,7 @@ class TestSessionAndGreeter(unittest.TestCase):
         # work order D5: the dialog opens, the service refuses a change without a password, root's change reaches
         # the next start, and everything goes back (/etc byte for byte, on the stopped disk)
         vm = VM_TEST.read_text(encoding="utf-8")
-        self.assertIn("|waylandxlock|startrec|classic|rundialog|", vm)
+        self.assertIn("|waylandxlock|startrec|classic|blanklock|rundialog|", vm)
         self.assertIn("#   startrec ", vm)
         # the phase and its parts (startrec_*, subresults): from the first part to the phase's end
         phase = vm[vm.index("startrec_defaults() {"):]
@@ -1695,7 +1695,7 @@ class TestSessionAndGreeter(unittest.TestCase):
             self.assertRegex(body, rf"subresult {name} startrec_")
         self.assertIn("needs password dialog && subresult password startrec_password", body)
         self.assertTrue(body.rstrip().endswith("subresults_end"))
-        for change in ("Apply ububb 5 true 7 false false\" >/dev/null", "Apply ububb 0 true 30 true false",
+        for change in ("boot1_call \"Apply ububb 5 true 7 false false\"", "boot1_call \"Apply ububb 0 true 30 true false\"",
                        "startrec_restore ||", "> \"$OUT/startrec-restore\""):
             line = next(l for l in body.splitlines() if change in l)
             self.assertNotIn("subresult", line)
@@ -1799,7 +1799,7 @@ class TestSessionAndGreeter(unittest.TestCase):
         # 2026-11-12: Wine's Run took "control sysdm.cpl,,3" as one file name and found no verb for sysdm.cpl alone;
         # XP runs both. The phase types XP's cases into Run (Win+R) and waits for each window.
         vm = VM_TEST.read_text(encoding="utf-8")
-        self.assertIn("|startrec|classic|rundialog|", vm)
+        self.assertIn("|startrec|classic|blanklock|rundialog|", vm)
         self.assertIn("#   rundialog ", vm)
         # the phase and its variants (run_*), from run_command to the phase's end
         phase = vm[vm.index("run_command() {"):]
