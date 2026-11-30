@@ -6492,3 +6492,14 @@ the buffer's old content or black, and shows them as a dark halo (4 of 12 and 10
 the buffer filled black, red or gray before drawing). The cost is that the scene under a blurred opaque node is drawn
 (overdraw under tinted windows; the CPU and context switches per frame were equal in the VM, a real GPU is not measured).
 Details, probes and the upstream text: `docs/SCENEFX_OCCLUDED_BLUR.md`.
+
+## B141: a display source keeps its position when its driver reports a single mode (2026-11-30; upstream candidate)
+
+`dlls/win32u/sysparams.c`, `add_modes` (Wine `claude/b141-single-mode-position`, 719fbfb2, 7 lines): when the driver reports exactly one
+host mode, `physical` is that mode, which carries no position, and the monitor rectangle derived from it lost its place in the
+virtual screen (two Wayland outputs side by side, such as a headless or a nested compositor's, were both at (0,0)). The current
+mode's position (`DM_POSITION`) is copied to `physical` in that case. Not a WineExplorer-only fault: stock Wine has the same
+line; real outputs usually list several modes, which is why it is rarely seen. Test: `scripts/wexbuild-root/wayland-placement-cases.sh`
+with two headless outputs (`CASE=move` stopped at "Win32 sees one monitor only" before; it now gets further and finds
+the next faults, KNOWN_BUGS B141). No Wine unit test: the monitor list comes from the driver (a test would need a driver with a
+single-mode source).
