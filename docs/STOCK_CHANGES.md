@@ -6278,7 +6278,11 @@ Wine `claude/b183-proxy-sd-1165` (on B164, on batch 1165's Wine), KNOWN_BUGS B18
   X5's holder section (session0_xsection.c; `mapping_set_sd` in mapping.c refuses for a holder's section). Before,
   X3's and X5's descriptors had no OWNER RIGHTS entry, so their SYSTEM owner got the implicit `WRITE_DAC`.
 - X3's and X5's holders also drop `WRITE_DAC`, `WRITE_OWNER` and `ACCESS_SYSTEM_SECURITY` from the grant they
-  keep, as B164's end does (dropped, not refused, for processes: programs open them with `PROCESS_ALL_ACCESS`).
+  keep, as B164's end does, but **dropped, not refused**: `PROCESS_ALL_ACCESS` and `FILE_MAP_ALL_ACCESS` are everyday
+  requests, and these holders make the handle from the grant without an access check (`x_object_result`,
+  `alloc_handle_no_access_check`), so the open succeeds without the three rights and a later `SetSecurityInfo` gets 5.
+  B164's end refuses an explicit request instead: there `alloc_handle` checks the request against the end's
+  descriptor, so a refusal is the only coherent outcome (and no audited pipe client asks for them).
 - Tests: `s0_xproc` `st_session0_process_proxy_has_no_owner_write_dac` (session 0's SYSTEM program: DuplicateHandle to
   `WRITE_DAC` 5, 2 entries, `MAXIMUM_ALLOWED` without it); `s0_xsection`
   `x5_holders_section_is_a_proxy_without_write_dac` (a section granting GA: no `WRITE_DAC`/`WRITE_OWNER`,
