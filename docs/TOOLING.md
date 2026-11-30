@@ -478,7 +478,8 @@ check at minute 4); now:
   `dom_logon`, `s0_save`, the own group). Measured on wexgpo2 with every section in run 1 but run 2's: 45 and 18
   minutes, so `s0_xsection` (14 minutes) moved to run 2: about 31 and 32. `SEC_TABLE`'s suites column says which: `n`
   the first run, `2` the second. A run also runs, again, the sections of the other run that its own sections need
-  (run 2: `c4_build`, `c5_build`, `s0_base`, `s0_token`, about 80 s). `wex-run.sh` runs both in `normal`, `full` and
+  (run 2: `c4_build`, `c5_build`, `s0_base`, `s0_token`, about 80 s). They are computed from `SEC_DEPS`, transitively
+  (`sec_partdep`), not listed by hand: a section that joins a run later brings its dependencies with it. `wex-run.sh` runs both in `normal`, `full` and
   `normalsuite` and fails if either fails (so does `wex-batch.sh`); `normal1suite` and `normal2suite` run one.
   Without `WEX_NORMAL_PART` the script runs both in one, as before. `WEX_SUITE_ONLY` works across both: each run
   takes the named sections that are its own and what they need. Keep the runs balanced when sections grow: move a
