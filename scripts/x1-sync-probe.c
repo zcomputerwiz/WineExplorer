@@ -1,0 +1,393 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later
+ * Copyright 2026 WineExplorer contributors
+ *
+ * X1 (docs/SESSION0_CROSS_SERVER.md, "X1 design"): Global\ events, mutexes and semaphores across servers, for the
+ * suite section s0_xsync. Each mode prints "ok ..." / "FAIL ..." lines and "<mode>=PASS" or "<mode>=FAIL"; exit status
+ * 0 only if all passed. NAME is relative to Global\.
+ *   event NAME manual|auto 0|1 SDDL|- SECONDS     create the event, print created=, hold SECONDS
+ *   mutex NAME owned|free SDDL|- SECONDS          create the mutex (owned: by this thread for the whole hold)
+ *   sem NAME INITIAL MAX SDDL|- SECONDS           create the semaphore, hold SECONDS
+ *   set|reset|pulse NAME                          open the event (EVENT_MODIFY_STATE) and do it
+ *   wait NAME MS EXPECT                           open (SYNCHRONIZE), wait MS ms (-1: INFINITE): EXPECT is the result
+ *                                                 (0, 128 abandoned, 258 timeout)
+ *   waitall NAME1 NAME2 MS EXPECT                 a wait-all on two objects
+ *   waitany NAME1 NAME2 MS EXPECT                 a wait-any on two objects (EXPECT: the index or 258)
+ *   sem-release NAME COUNT PREV|-ERROR            open (SEMAPHORE_MODIFY_STATE) and release COUNT: the previous count,
+ *                                                 or -ERROR when it must fail with that error
+ *   query-event NAME MANUAL STATE                 NtQueryEvent: the type (1 manual) and state
+ *   query-sem NAME COUNT MAX                      NtQuerySemaphore
+ *   recursion NAME                                take the mutex twice, release twice, a third release gives 288;
+ *                                                 OwnedByCaller while held
+ *   hold-mutex NAME MS                            take the mutex, hold MS ms, release it
+ *   abandon NAME                                  a thread takes the mutex and ends without releasing it
+ *   apc NAME                                      an alertable wait on the unsignaled event ends with an APC (192), the
+ *                                                 APC ran once
+ *   modify-denied NAME                            opened with SYNCHRONIZE only: SetEvent gives 5
+ *   open-denied NAME                              the open is refused (5)
+ *   exists NAME                                   CreateEvent of an existing event: a handle and 183
+ *   mismatch NAME                                 CreateMutex and OpenSemaphore of an event's name give 6
+ *   name NAME                                     NtQueryObject(ObjectNameInformation) is \BaseNamedObjects\NAME
+ *   local-absent NAME                             Local\NAME (another session's) is not visible (2)
+ *   local-event NAME SECONDS                      create Local\NAME and hold it
+ */
+#include <windows.h>
+#include <winternl.h>
+#include <sddl.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+typedef NTSTATUS (WINAPI *query_fn)( HANDLE, int, void *, ULONG, ULONG * );
+
+static int failures;
+
+static void check(int ok, const char *what)
+{
+    printf("%s %s\n", ok ? "ok" : "FAIL", what);
+    fflush(stdout);
+    if (!ok) failures++;
+}
+
+static void global_name(char *buf, size_t size, const char *name)
+{
+    snprintf(buf, size, "Global\\%s", name);
+}
+
+static SECURITY_ATTRIBUTES *make_sa(SECURITY_ATTRIBUTES *sa, const char *sddl)
+{
+    sa->nLength = sizeof(*sa);
+    sa->bInheritHandle = FALSE;
+    sa->lpSecurityDescriptor = NULL;
+    if (!sddl || !strcmp(sddl, "-")) return NULL;
+    if (!ConvertStringSecurityDescriptorToSecurityDescriptorA(sddl, SDDL_REVISION_1, &sa->lpSecurityDescriptor, NULL))
+    {
+        printf("FAIL sddl %s (%lu)\n", sddl, GetLastError());
+        failures++;
+        return NULL;
+    }
+    return sa;
+}
+
+static DWORD wait_ms(const char *ms)
+{
+    long v = atol(ms);
+    return v < 0 ? INFINITE : (DWORD)v;
+}
+
+static HANDLE open_event(const char *name, DWORD access)
+{
+    char full[128];
+    global_name(full, sizeof(full), name);
+    return OpenEventA(access, FALSE, full);
+}
+
+/* an event, mutex or semaphore of that name, whichever it is */
+static HANDLE open_any(const char *name, DWORD access)
+{
+    char full[128];
+    HANDLE h;
+
+    global_name(full, sizeof(full), name);
+    if ((h = OpenEventA(access, FALSE, full))) return h;
+    if ((h = OpenMutexA(access, FALSE, full))) return h;
+    return OpenSemaphoreA(access, FALSE, full);
+}
+
+static int finish(const char *mode)
+{
+    printf("%s=%s\n", mode, failures ? "FAIL" : "PASS");
+    fflush(stdout);
+    return failures ? 1 : 0;
+}
+
+static int apc_count;
+static void CALLBACK apc_proc(ULONG_PTR arg) { apc_count++; }
+static DWORD WINAPI apc_thread(void *arg)
+{
+    Sleep(500);
+    QueueUserAPC(apc_proc, (HANDLE)arg, 0);
+    return 0;
+}
+
+static DWORD WINAPI abandon_thread(void *arg)
+{
+    return WaitForSingleObject((HANDLE)arg, 5000);  /* ends owning it */
+}
+
+int main(int argc, char **argv)
+{
+    char full[128], msg[256];
+    SECURITY_ATTRIBUTES sa;
+    HANDLE h, h2;
+    DWORD r;
+
+    if (argc < 3)
+    {
+        printf("usage: see the source\n");
+        return 2;
+    }
+    global_name(full, sizeof(full), argv[2]);
+
+    if (!strcmp(argv[1], "event") && argc >= 7)
+    {
+        h = CreateEventA(make_sa(&sa, argv[5]), !strcmp(argv[3], "manual"), atoi(argv[4]), full);
+        printf("created=%d\n", h && GetLastError() != ERROR_ALREADY_EXISTS);
+        snprintf(msg, sizeof(msg), "CreateEvent %s (%lu)", full, h ? 0 : GetLastError());
+        check(h != NULL, msg);
+        printf("%s=%s\n", argv[1], failures ? "FAIL" : "PASS");
+        fflush(stdout);
+        if (h) Sleep(atoi(argv[6]) * 1000);
+        return failures ? 1 : 0;
+    }
+    if (!strcmp(argv[1], "mutex") && argc >= 6)
+    {
+        h = CreateMutexA(make_sa(&sa, argv[4]), !strcmp(argv[3], "owned"), full);
+        snprintf(msg, sizeof(msg), "CreateMutex %s (%lu)", full, h ? 0 : GetLastError());
+        check(h != NULL, msg);
+        printf("%s=%s\n", argv[1], failures ? "FAIL" : "PASS");
+        fflush(stdout);
+        if (h) Sleep(atoi(argv[5]) * 1000);
+        if (h && !strcmp(argv[3], "owned")) ReleaseMutex(h);
+        return failures ? 1 : 0;
+    }
+    if (!strcmp(argv[1], "sem") && argc >= 7)
+    {
+        h = CreateSemaphoreA(make_sa(&sa, argv[5]), atoi(argv[3]), atoi(argv[4]), full);
+        snprintf(msg, sizeof(msg), "CreateSemaphore %s (%lu)", full, h ? 0 : GetLastError());
+        check(h != NULL, msg);
+        printf("%s=%s\n", argv[1], failures ? "FAIL" : "PASS");
+        fflush(stdout);
+        if (h) Sleep(atoi(argv[6]) * 1000);
+        return failures ? 1 : 0;
+    }
+    if (!strcmp(argv[1], "set") || !strcmp(argv[1], "reset") || !strcmp(argv[1], "pulse"))
+    {
+        BOOL ok;
+        h = open_event(argv[2], EVENT_MODIFY_STATE);
+        snprintf(msg, sizeof(msg), "OpenEvent %s (%lu)", full, h ? 0 : GetLastError());
+        check(h != NULL, msg);
+        if (h)
+        {
+            ok = !strcmp(argv[1], "set") ? SetEvent(h) : !strcmp(argv[1], "reset") ? ResetEvent(h) : PulseEvent(h);
+            snprintf(msg, sizeof(msg), "%s (%lu)", argv[1], ok ? 0 : GetLastError());
+            check(ok, msg);
+        }
+        return finish(argv[1]);
+    }
+    if (!strcmp(argv[1], "wait") && argc >= 5)
+    {
+        DWORD t0;
+        h = open_any(argv[2], SYNCHRONIZE | MUTANT_QUERY_STATE);
+        if (!h) h = open_any(argv[2], SYNCHRONIZE);
+        snprintf(msg, sizeof(msg), "open %s (%lu)", full, h ? 0 : GetLastError());
+        check(h != NULL, msg);
+        if (h)
+        {
+            printf("waiting\n");
+            fflush(stdout);
+            t0 = GetTickCount();
+            r = WaitForSingleObject(h, wait_ms(argv[3]));
+            snprintf(msg, sizeof(msg), "wait gave %lu (expected %s) after %lu ms, error %lu", r, argv[4],
+                     GetTickCount() - t0, r == WAIT_FAILED ? GetLastError() : 0);
+            check(r == (DWORD)atol(argv[4]), msg);
+        }
+        return finish(argv[1]);
+    }
+    if ((!strcmp(argv[1], "waitall") || !strcmp(argv[1], "waitany")) && argc >= 6)
+    {
+        HANDLE hs[2];
+        hs[0] = open_any(argv[2], SYNCHRONIZE);
+        hs[1] = open_any(argv[3], SYNCHRONIZE);
+        check(hs[0] && hs[1], "open both");
+        if (hs[0] && hs[1])
+        {
+            printf("waiting\n");
+            fflush(stdout);
+            r = WaitForMultipleObjects(2, hs, !strcmp(argv[1], "waitall"), wait_ms(argv[4]));
+            snprintf(msg, sizeof(msg), "%s gave %lu (expected %s), error %lu", argv[1], r, argv[5],
+                     r == WAIT_FAILED ? GetLastError() : 0);
+            check(r == (DWORD)atol(argv[5]), msg);
+        }
+        return finish(argv[1]);
+    }
+    if (!strcmp(argv[1], "sem-release") && argc >= 5)
+    {
+        LONG prev = -1;
+        BOOL ok;
+        h = open_any(argv[2], SEMAPHORE_MODIFY_STATE);
+        check(h != NULL, "OpenSemaphore");
+        if (h)
+        {
+            ok = ReleaseSemaphore(h, atoi(argv[3]), &prev);
+            if (argv[4][0] == '-')
+                snprintf(msg, sizeof(msg), "release fails with %s: %d (%lu)", argv[4] + 1, ok, GetLastError()),
+                check(!ok && GetLastError() == (DWORD)atol(argv[4] + 1), msg);
+            else
+                snprintf(msg, sizeof(msg), "release: %d prev %ld (expected %s)", ok, prev, argv[4]),
+                check(ok && prev == atol(argv[4]), msg);
+        }
+        return finish(argv[1]);
+    }
+    if ((!strcmp(argv[1], "query-event") || !strcmp(argv[1], "query-sem")) && argc >= 5)
+    {
+        query_fn fn;
+        ULONG info[2] = { 99, 99 }, len = 0;
+        NTSTATUS st;
+        int is_event = !strcmp(argv[1], "query-event");
+
+        fn = (query_fn)GetProcAddress(GetModuleHandleA("ntdll.dll"), is_event ? "NtQueryEvent" : "NtQuerySemaphore");
+        h = is_event ? open_event(argv[2], EVENT_QUERY_STATE) : open_any(argv[2], SEMAPHORE_QUERY_STATE);
+        check(h != NULL, "open for query");
+        if (h)
+        {
+            st = fn(h, 0, info, sizeof(info), &len);
+            if (is_event) info[0] = info[0] == 0;  /* EVENT_TYPE: NotificationEvent 0 = manual */
+            snprintf(msg, sizeof(msg), "query %08lx: %lu %lu (expected %s %s)", st, info[0], info[1], argv[3], argv[4]);
+            check(!st && info[0] == (ULONG)atol(argv[3]) && info[1] == (ULONG)atol(argv[4]), msg);
+        }
+        return finish(argv[1]);
+    }
+    if (!strcmp(argv[1], "recursion"))
+    {
+        query_fn fn = (query_fn)GetProcAddress(GetModuleHandleA("ntdll.dll"), "NtQueryMutant");
+        LONG info[3] = { 0 };
+        BOOL r1, r2, r3;
+
+        h = open_any(argv[2], SYNCHRONIZE | MUTANT_QUERY_STATE);
+        check(h != NULL, "OpenMutex");
+        if (h)
+        {
+            check(WaitForSingleObject(h, 5000) == 0, "first acquisition");
+            check(WaitForSingleObject(h, 0) == 0, "second acquisition (recursive)");
+            check(!fn(h, 0, info, sizeof(info), NULL) && info[1] == 1, "OwnedByCaller while held");
+            r1 = ReleaseMutex(h);
+            r2 = ReleaseMutex(h);
+            SetLastError(0);
+            r3 = ReleaseMutex(h);
+            snprintf(msg, sizeof(msg), "releases %d %d %d, error %lu", r1, r2, r3, GetLastError());
+            check(r1 && r2 && !r3 && GetLastError() == ERROR_NOT_OWNER, msg);
+        }
+        return finish(argv[1]);
+    }
+    if (!strcmp(argv[1], "hold-mutex") && argc >= 4)
+    {
+        h = open_any(argv[2], SYNCHRONIZE);
+        check(h != NULL, "OpenMutex");
+        if (h)
+        {
+            check(WaitForSingleObject(h, 10000) == 0, "acquired");
+            printf("holding\n");
+            fflush(stdout);
+            Sleep(atoi(argv[3]));
+            check(ReleaseMutex(h), "released");
+        }
+        return finish(argv[1]);
+    }
+    if (!strcmp(argv[1], "abandon"))
+    {
+        HANDLE t;
+        h = open_any(argv[2], SYNCHRONIZE);
+        check(h != NULL, "OpenMutex");
+        if (h)
+        {
+            t = CreateThread(NULL, 0, abandon_thread, h, 0, NULL);
+            WaitForSingleObject(t, 10000);
+            GetExitCodeThread(t, &r);
+            check(r == 0, "the thread took the mutex and ended");
+            Sleep(2000);  /* the waiter in session 0 reports the abandonment */
+        }
+        return finish(argv[1]);
+    }
+    if (!strcmp(argv[1], "apc"))
+    {
+        HANDLE self;
+        h = open_any(argv[2], SYNCHRONIZE);
+        check(h != NULL, "OpenEvent");
+        DuplicateHandle(GetCurrentProcess(), GetCurrentThread(), GetCurrentProcess(), &self, 0, FALSE,
+                        DUPLICATE_SAME_ACCESS);
+        if (h)
+        {
+            CloseHandle(CreateThread(NULL, 0, apc_thread, self, 0, NULL));
+            r = WaitForSingleObjectEx(h, 10000, TRUE);
+            snprintf(msg, sizeof(msg), "alertable wait gave %lu (expected 192), APCs %d", r, apc_count);
+            check(r == WAIT_IO_COMPLETION && apc_count == 1, msg);
+        }
+        return finish(argv[1]);
+    }
+    if (!strcmp(argv[1], "modify-denied"))
+    {
+        h = open_event(argv[2], SYNCHRONIZE);
+        check(h != NULL, "OpenEvent(SYNCHRONIZE)");
+        if (h)
+        {
+            SetLastError(0);
+            snprintf(msg, sizeof(msg), "SetEvent refused (%lu)", GetLastError());
+            check(!SetEvent(h) && GetLastError() == ERROR_ACCESS_DENIED, "SetEvent with SYNCHRONIZE only gives 5");
+        }
+        return finish(argv[1]);
+    }
+    if (!strcmp(argv[1], "open-denied"))
+    {
+        h = open_event(argv[2], SYNCHRONIZE);
+        snprintf(msg, sizeof(msg), "the open is refused with 5 (%lu)", h ? 0 : GetLastError());
+        check(!h && GetLastError() == ERROR_ACCESS_DENIED, msg);
+        return finish(argv[1]);
+    }
+    if (!strcmp(argv[1], "exists"))
+    {
+        SetLastError(0);
+        h = CreateEventA(NULL, TRUE, FALSE, full);
+        snprintf(msg, sizeof(msg), "CreateEvent of an existing name: handle %d, error %lu", h != NULL, GetLastError());
+        check(h && GetLastError() == ERROR_ALREADY_EXISTS, msg);
+        return finish(argv[1]);
+    }
+    if (!strcmp(argv[1], "mismatch"))
+    {
+        SetLastError(0);
+        h = CreateMutexA(NULL, FALSE, full);
+        snprintf(msg, sizeof(msg), "CreateMutex of an event's name gives 6 (%lu)", h ? 0 : GetLastError());
+        check(!h && GetLastError() == ERROR_INVALID_HANDLE, msg);
+        SetLastError(0);
+        h2 = OpenSemaphoreA(SYNCHRONIZE, FALSE, full);
+        snprintf(msg, sizeof(msg), "OpenSemaphore of an event's name gives 6 (%lu)", h2 ? 0 : GetLastError());
+        check(!h2 && GetLastError() == ERROR_INVALID_HANDLE, msg);
+        return finish(argv[1]);
+    }
+    if (!strcmp(argv[1], "name"))
+    {
+        BYTE buf[1024];
+        UNICODE_STRING *us = (UNICODE_STRING *)buf;
+        WCHAR expect[128];
+        ULONG len;
+        h = open_any(argv[2], SYNCHRONIZE);
+        check(h != NULL, "open");
+        swprintf(expect, 128, L"\\BaseNamedObjects\\%hs", argv[2]);
+        if (h && !NtQueryObject(h, 1 /* ObjectNameInformation */, buf, sizeof(buf), &len))
+            check(us->Length == wcslen(expect) * sizeof(WCHAR) && !memcmp(us->Buffer, expect, us->Length),
+                  "the name is \\BaseNamedObjects\\NAME");
+        else check(0, "NtQueryObject");
+        return finish(argv[1]);
+    }
+    if (!strcmp(argv[1], "local-event") && argc >= 4)
+    {
+        char local[128];
+        snprintf(local, sizeof(local), "Local\\%s", argv[2]);
+        h = CreateEventA(NULL, TRUE, FALSE, local);
+        check(h != NULL, "CreateEvent Local");
+        printf("%s=%s\n", argv[1], failures ? "FAIL" : "PASS");
+        fflush(stdout);
+        if (h) Sleep(atoi(argv[3]) * 1000);
+        return failures ? 1 : 0;
+    }
+    if (!strcmp(argv[1], "local-absent"))
+    {
+        char local[128];
+        snprintf(local, sizeof(local), "Local\\%s", argv[2]);
+        h = OpenEventA(SYNCHRONIZE, FALSE, local);
+        snprintf(msg, sizeof(msg), "another session's Local\\ event is not visible (%lu)", h ? 0 : GetLastError());
+        check(!h && GetLastError() == ERROR_FILE_NOT_FOUND, msg);
+        return finish(argv[1]);
+    }
+    printf("unknown mode %s\n", argv[1]);
+    return 2;
+}
