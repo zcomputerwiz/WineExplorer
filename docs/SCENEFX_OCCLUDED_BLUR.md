@@ -48,6 +48,24 @@ then always drawn. The cost is overdraw under tinted blur windows. In the VM the
 were the same with and without the culling (the VM cannot tell: 0% at idle, about 75% of one CPU with a 30 Hz small damage in
 every variant); a real GPU is not measured.
 
+### Why it is the right rule, and what else it changes (Session 0 review, 2026-11-30)
+
+A backdrop-blur node's output depends on what is below it: with the material blend (a luminosity and then a colour blend over
+the blurred backdrop) even a tint alpha of 1 still shows the backdrop, so such a node never truly occludes, and upstream's test,
+which only looks at the colour's alpha, is wrong for it on its own terms. A rule "only when a lower blur reaches in" would still
+be wrong for the node's own material blend. The one case where culling is valid is a blur with an opaque tint and no material
+blend: there the blur itself is invisible, so the better optimisation is to skip that node's blur pass, not to restore the
+culling (a possible follow-up; the overdraw is left for a measurement on a real GPU).
+
+The opaque region has two other users in `wlr_scene.c`, and both are right with the change:
+
+- scene visibility (`scene_node_visibility`, about line 577): surfaces under a blur node now count as visible, so they get frame
+  callbacks, presentation feedback and output enter (correct: they are visible through the blur), and direct scanout is not
+  chosen under them;
+- the render split (about line 1590): the node is drawn blended over its whole box, and with alpha 1 the pixels are the same.
+
+Nothing else uses it, input regions included.
+
 ## For upstream (wlrfx/scenefx, MIT)
 
 Not yet reproduced outside wexcomp. The scene to reproduce it in a tinywl-style compositor: a full-screen opaque white node;
