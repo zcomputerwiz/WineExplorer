@@ -238,6 +238,13 @@ and the root on AHCI, NVMe and USB, with the screenshots of the splash); the six
   qed, bnx2x and cxgb4 are the bases of storage drivers that MODULES=most keeps (qedf and qedi, bnx2fc and bnx2i through cnic,
   cxgb4i and csiostor), so a machine that boots from such a SAN would not come up after the next kernel update without them.
   At install time the running system is the live system, which has loaded what the hardware needs.
+- The same rule applies to every module on the list, `nouveau` included. On a machine whose NVIDIA card runs `nouveau`, the
+  driver has users (the console and the DRM clients; the module's refcount is above 0, other modules may hold it), so the
+  hook keeps `nouveau` and, because the firmware line names it, the 40.7 MiB of NVIDIA firmware. The 84.8 MiB initramfs
+  (289.5 MiB a generation, six generations in boot storage) is therefore the size on a machine without NVIDIA graphics, or
+  with `nouveau` not loaded (the proprietary driver, or `nomodeset`); on a machine with `nouveau` loaded the initramfs stays
+  near the 125 MiB of variant A (the NIC part is still removed where those drivers are not loaded) and a generation near
+  411 MiB, about four generations. The qemu lab has no NVIDIA card, so this was not measured.
 - The hook never fails: no `set -e`, `exit 0` at the end, every removal that goes wrong is a warning. A failing hook would fail
   mkinitramfs and so update-initramfs, and a kernel update could be left without an initramfs. It warns once when
   `__MODULES_TO_ADD` is not set (a newer initramfs-tools).
