@@ -1,8 +1,9 @@
 # B164: a bridged pipe open is checked with the client's own access
 
-Design draft 2, 2026-11-29 (draft 1 plus the Windows measurement and its consequence, step 5), for the reviewer's
-sign-off. Session link version 11 is reserved for it (the orchestrator). KNOWN_BUGS B164 (reviewer, B162 review);
-X0's area. Wine base: the bridge as in batch 1164 (`claude/bridge-session-services` 8d7fb771, on development 5e66a811).
+Design draft 3, 2026-11-29 (draft 2 plus the reviewer's decisions and conditions, and the C6 measurement): signed
+off with conditions; the client audit (C3) is still to fill before the code. Session link version 11 is reserved for it
+(the orchestrator). KNOWN_BUGS B164 (reviewer, B162 review); X0's area. Wine base: the bridge as in batch 1164
+(`claude/bridge-session-services` 8d7fb771, on development 5e66a811).
 
 ## The bug
 
@@ -42,13 +43,25 @@ client's request, and the handle in the session never carries more than session 
      link-bound token (B132) as now; `MAXIMUM_ALLOWED` gives what the descriptor grants;
    - the rule 3 pipes (a session's system role only) and the per-session-service refusal (B173) stay before it.
    The reply's `value` (unused for PIPE today) carries the granted access.
-4. **The handle in the session.** The holder must not hand out more than session 0 granted. `pipe_bridge_open_remote`
-   gets the granted access back from `session0_open_pipe` and keeps it on the client end; the handle's access is
-   narrowed to it where the handle is made. Two ways, the first preferred:
-   - a) the client end's own object gets a descriptor granting exactly the granted rights to everyone (as X5's holder
-     section does, `section_set_sd`), so the ordinary handle check (`alloc_handle`) refuses a request beyond it and
-     resolves `MAXIMUM_ALLOWED` to it. No change outside named_pipe.c;
-   - b) a narrowing hook in the create_file path for bridged ends. More general, but it touches file.c.
+4. **The handle in the session** (the reviewer's Q1, Q2, C1). The holder never hands out more than session 0 granted:
+   - `pipe_bridge_open_remote` gets the granted access back from `session0_open_pipe` and intersects it with its own
+     mapped request (unless `MAXIMUM_ALLOWED`), as `x_object_result` does: session 0 is trusted, the check is cheap
+     and catches our own bugs;
+   - a bridged client end gets **its own descriptor** (a field on the end, set in `pipe_bridge_open_remote`, granting
+     exactly that access to everyone, as X5's `section_set_sd`); `pipe_end_get_sd` and `pipe_client_sd` (B159) return
+     it when set, so the handle check (`alloc_handle`) narrows the handle and resolves `MAXIMUM_ALLOWED` to it. Today
+     every end of a pipe shares the pipe's descriptor; a bridged end's must not, since each bridged client may have been
+     granted a different mask. No file.c hook;
+   - `WRITE_DAC`, `WRITE_OWNER` and `ACCESS_SYSTEM_SECURITY` on a proxy end could only change the proxy, never session
+     0's pipe (a silent no-op claiming success). Session 0 checks the full request as Windows does, so a denial matches
+     Windows; the holder then drops the three from `MAXIMUM_ALLOWED`, fails an explicit request for one with
+     `STATUS_ACCESS_DENIED` (a FIXME once), and `set_sd` on a bridged end gives `STATUS_ACCESS_DENIED`. A deviation
+     for STOCK_CHANGES: on Windows the creator's `MAXIMUM_ALLOWED` gets `WRITE_DAC` (the 0x16019b row);
+   - the holder's proxy pipe (the local `named_pipe` standing for session 0's, `s0_name` set) has the default
+     descriptor and decides nothing: `named_pipe_open_file` sends a session 0 pipe's open to session 0 before any local
+     check, and session 0's check is the only one;
+   - `NtQuerySecurityObject` on a bridged end shows the per-end descriptor (a documented deviation: Windows shows the
+     server pipe's).
    A request session 0 refused never reaches the holder's handle (the open fails with session 0's status).
 5. **The client open's own rules (measured, below), in one helper for both paths.** Windows checks a client open with
    the mapped request plus `SYNCHRONIZE | FILE_READ_ATTRIBUTES`, **without** `FILE_CREATE_PIPE_INSTANCE`
@@ -89,8 +102,45 @@ What it shows:
 - `MAXIMUM_ALLOWED` gives what the descriptor grants (the owner's implicit `READ_CONTROL | WRITE_DAC` for the creator,
   0x16019b on the `0x12019b` pipe).
 
+More descriptors, the creator's opens (the owner, whose implicit `READ_CONTROL | WRITE_DAC` still need 0x100080):
+
+| request | `0x3` | `0x100003` | `0x100083` | `0x12018b` |
+| --- | --- | --- | --- | --- |
+| `FILE_READ_DATA\|FILE_WRITE_DATA` | 5 | 5 | 100083 | 100083 |
+| `GENERIC_READ` | 5 | 5 | 5 | 120089 |
+| `GENERIC_WRITE` | 5 | 5 | 5 | 5 (no `FILE_WRITE_EA`) |
+| `FILE_GENERIC_READ\|FILE_WRITE_DATA` | 5 | 5 | 5 | 12008b |
+| `MAXIMUM_ALLOWED` | 5 | 5 | 160083 | 16018b |
+| `READ_CONTROL\|WRITE_DAC` | 5 | 5 | 160080 | 160080 |
+| `FILE_CREATE_PIPE_INSTANCE` | 5 | 5 | 100084 | 100084 |
+
+So `SYNCHRONIZE | FILE_READ_ATTRIBUTES` are checked, not only granted: without them nothing opens, `MAXIMUM_ALLOWED` and
+the owner's implicit rights included.
+
+The instance bit granted unchecked gives no authority (the reviewer's C6): a client handle opened with only
+`FILE_CREATE_PIPE_INSTANCE` gets 5 from `WriteFile`, `ReadFile` and `SetNamedPipeHandleState`, the creator's and
+another account's, on the NULL and the `0x12019b` pipe; a further instance by name follows the descriptor (B162: the
+creator on the NULL pipe makes one, nobody on `0x12019b`). In Wine a pipe end has no Unix fd, so `NtWriteFile`'s
+`FILE_APPEND_DATA` fallback ends in the server's write request, which needs `FILE_WRITE_DATA`; kernel32's rows prove
+it locally (B179), s0_bridge's bridged.
+
 The rows are the tests' expectations, for local and bridged opens alike. (The lab VM was offered for this and not
 needed: the restricted token stands in for another account.)
+
+## Client audit (the reviewer's C3)
+
+To be filled before the code: each client of a bridged pipe, the access it opens with (read from its source), and what
+the pipe's descriptor grants under `pipe_client_check`. Expected: no client needs narrowing (no client opens with
+`WRITE_DAC`, `WRITE_OWNER` or `ACCESS_SYSTEM_SECURITY`; `GENERIC_WRITE` passes on `0x12019b`).
+
+| client | pipe | opens with | the pipe grants | result |
+| --- | --- | --- | --- | --- |
+| rpcrt4 ncacn_np (svcctl) | `svcctl` | (to read) | | |
+| advapi32 L2 (eventlog) | `eventlog` | | | |
+| accounts client (H1) | `accounts` | | | |
+| the session agent | `wexelevate.r9` | | | |
+| msi (custom actions) | msi's endpoint | | | |
+| rpcrt4 ncalrpc | services' endpoints (B167) | | | |
 
 ## Tests (suite section s0_bridge, a probe of the session's standard user)
 
@@ -100,12 +150,21 @@ needed: the restricted token stands in for another account.)
   `READ_CONTROL|WRITE_DAC` is refused; the handle's access (`NtQueryObject`) is the table's, locally and bridged;
 - `MAXIMUM_ALLOWED`: the handle's access is what session 0 granted, not more; `DuplicateHandle` to `WRITE_DAC` fails;
 - a pipe shared for read only: a read-only open succeeds, a write open is refused (sharing);
+- Q2: an explicit `WRITE_DAC` open is refused (5); a `MAXIMUM_ALLOWED` handle has no `WRITE_DAC`; `SetSecurityInfo`
+  on a bridged handle fails;
+- C6: a handle with only `FILE_CREATE_PIPE_INSTANCE` cannot write, read or set the pipe's state (5 each);
+- `NtQuerySecurityObject` on a bridged end gives the per-end descriptor;
+- one 32-bit client;
 - the existing rows (svcctl, eventlog, accounts, the broker, msi, the B173 refusal) unchanged.
 
-## Questions for the reviewer
+## The reviewer's decisions (draft 1 and 2: GO with conditions)
 
-1. Handle narrowing by a descriptor on the client end (4a), or a create_file hook (4b)?
-2. Should session 0 refuse `WRITE_DAC`, `WRITE_OWNER` and `ACCESS_SYSTEM_SECURITY` on a bridged open outright, as
-   meaningless for a proxy end, or leave them to the descriptor (Windows leaves them to the descriptor)?
-3. B165 (a NULL descriptor gives no default DACL) changes what step 3 grants for such pipes. B165 first, or
-   independent?
+- Q1: a descriptor on the bridged end itself (step 4); no file.c hook.
+- Q2: refused on a proxy end (step 4), a STOCK_CHANGES deviation.
+- Q3: independent, B164 first. B165 (a NULL descriptor's default DACL) changes every NULL-descriptor pipe, local and
+  session 0's own; it is its own measured change with its own client audit (session 0 services that make
+  NULL-descriptor pipes and expect session users to write would break).
+- C1 holder intersection (step 4); C2 settled by the host measurement; C3 the audit table above, before the code;
+  C4 link version 11, reserved by the orchestrator; C5 the tests above; C6 the instance bit's rows (Windows above).
+- The local half of step 5 goes first, alone: B179 (KNOWN_BUGS), Wine `claude/b179-pipe-client-access`, for the batch
+  after 1164; the bridge's use of `pipe_client_check` follows here.
