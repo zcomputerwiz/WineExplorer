@@ -6287,3 +6287,25 @@ Wine `claude/b183-proxy-sd-1165` (on B164, on batch 1165's Wine), KNOWN_BUGS B18
   `WRITE_DAC` 5, 2 entries, `MAXIMUM_ALLOWED` without it); `s0_xsection`
   `x5_holders_section_is_a_proxy_without_write_dac` (a section granting GA: no `WRITE_DAC`/`WRITE_OWNER`,
   DuplicateHandle 5, 2 entries); B164's `s0_bridge` rows.
+
+## B165: a named pipe made without a descriptor gets Windows' default (2026-11-29)
+
+Wine `claude/b165-pipe-default` (on B183), docs/B165_PIPE_DEFAULT_DACL.md (branch claude/b165-design; measured on
+Windows 11 and 10 for Medium, Low, elevated and SYSTEM tokens), a behaviour change for every Wine program:
+
+- `server/token.c`, `security.h`: `make_pipe_default_sd( token )`: owner the token's owner, group its primary group;
+  `FILE_ALL_ACCESS` for SYSTEM, Administrators and the token's owner (the creator: Administrators twice under an
+  elevated token, as Windows writes it), `FILE_GENERIC_READ` for Everyone and anonymous; below Medium the token's
+  label (no write up). `server/named_pipe.c`: a pipe whose first instance comes without a descriptor gets it, from
+  the effective token (an impersonating creator's client is the creator). An explicit descriptor, a NULL DACL
+  included, is kept. Before, such a pipe had no descriptor and opened to everyone with any access.
+- `dlls/kernelbase/sync.c` (`CreatePipe`): an anonymous pipe without a descriptor gets the token's default DACL,
+  copied as it is (Windows gives unnamed objects that; Wine's anonymous pipes are named, so the server would give the
+  named default). Every caller gets it: msvcrt `_pipe`, cmd, wshom.ocx, appxdeploymentclient.
+- Nothing changes through the session 0 bridge: a session reaches only explicit descriptors (rpcrt4's endpoints,
+  B167; the listed pipes, B164's audit).
+- Tests: kernel32:pipe `test_pipe_default_descriptor` (the five entries and the owner; the Low creator's label; the
+  anonymous pipe's DACL equal to the token's default DACL; an explicit NULL DACL open to another account; the
+  anonymous token's read and refused write, skipped while Wine has no `ImpersonateAnonymousToken`). advapi32:security
+  `test_named_pipe_security`'s default descriptor rows pass and are no longer `todo_wine` for the pipe (they stay so
+  for mutexes, events and semaphores, `default_sd_todo`).
