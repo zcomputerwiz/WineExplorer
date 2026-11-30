@@ -6883,7 +6883,7 @@ for b in 64 32; do
     wts_s0 "wts_session0_lists_the_users_session_$b" $b enum-has "$WTSSTD" 4 -
     wts_std "wts_session_keeps_stock_list_$b" $b enum-has own 0 Console
 done
-kill $WTSHOLD 2>/dev/null; wait $WTSHOLD 2>/dev/null
+kill $WTSHOLD 2>/dev/null; wait $WTSHOLD 2>/dev/null || true   # killed: a non-zero status, not a failure
 kill_servers
 true; ); section_leave $?; fi
 if section s0_x1lab; then set +e; ( section_enter
