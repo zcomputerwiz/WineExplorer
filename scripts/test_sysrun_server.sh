@@ -5830,7 +5830,7 @@ jb_done()
     for u in $JUNITS; do systemctl stop "$u" 2>/dev/null || true; systemctl reset-failed "$u" 2>/dev/null || true; done
 }
 jfail() { echo "--- bridge log:" >&2; tail -25 "$JB/bridge.log" >&2; jb_done; fail "$@"; }
-evs() { s0_wine "$ROOT/probes/evp64.exe" "$@" | tr -d '\r' || true; }
+jevs() { s0_wine "$ROOT/probes/evp64.exe" "$@" | tr -d '\r' || true; }
 jserving() { local n="$1"; for i in $(seq 1 80); do [ "$(grep -c "serving session 0's EventLog service" "$JB/bridge.log")" -ge "$n" ] && return 0; sleep 0.5; done; return 1; }
 : > "$JB/bridge.log"
 jb_start
@@ -5863,30 +5863,30 @@ sleep 1
 EOF
 chmod 0755 "$JB" "$JB/listed.sh"
 systemd-run --quiet --unit=wexj-listed-$R -p Type=oneshot /bin/sh "$JB/listed.sh" || true
-want() { for i in $(seq 1 60); do evs read "$1" | grep -q "$2" && return 0; sleep 0.5; done; return 1; }
-wantlong() { for i in $(seq 1 150); do evs read "$1" | grep -q "$2" && return 0; sleep 0.5; done; return 1; }
+want() { for i in $(seq 1 60); do jevs read "$1" | grep -q "$2" && return 0; sleep 0.5; done; return 1; }
+wantlong() { for i in $(seq 1 150); do jevs read "$1" | grep -q "$2" && return 0; sleep 0.5; done; return 1; }
 want System 'id=7000 type=1 source=Service Control Manager strings=2 first=WexJ Start Test all=WexJ Start Test|the process exited with code 1$' ||
-    { evs read System | grep -i wexj >&2; jfail "journal: no 7000 for the unit that failed to start"; }
+    { jevs read System | grep -i wexj >&2; jfail "journal: no 7000 for the unit that failed to start"; }
 want System 'id=7034 type=1 source=Service Control Manager strings=2 first=WexJ Crash Test all=WexJ Crash Test|1$' ||
-    { evs read System | grep -i wexj >&2; jfail "journal: no 7034 for the unit that failed while running"; }
+    { jevs read System | grep -i wexj >&2; jfail "journal: no 7034 for the unit that failed while running"; }
 want System 'id=7031 type=1 source=Service Control Manager strings=5 first=WexJ Restart Test all=WexJ Restart Test|1|1000|1|Restart the service$' ||
-    { evs read System | grep -i wexj >&2; jfail "journal: no 7031 for the unit with a restart"; }
+    { jevs read System | grep -i wexj >&2; jfail "journal: no 7031 for the unit with a restart"; }
 systemctl stop "wexj-restart-$R" 2>/dev/null
-evs read System | grep -q 'id=7034 .*first=WexJ Restart Test' &&
-    { evs read System | grep -i wexj >&2; jfail "journal: 7034 and 7031 for the same failure (R5)"; }
+jevs read System | grep -q 'id=7034 .*first=WexJ Restart Test' &&
+    { jevs read System | grep -i wexj >&2; jfail "journal: 7034 and 7031 for the same failure (R5)"; }
 ok st_journal_unit_failures_become_service_control_manager_events
 want Linux 'source=WexJ Listed strings=1 first=WEXJ REAL  *ERROR *$' ||
-    { evs read Linux | tail -5 >&2; jfail "journal: the listed unit's error is not in the Linux log, escapes stripped"; }
+    { jevs read Linux | tail -5 >&2; jfail "journal: the listed unit's error is not in the Linux log, escapes stripped"; }
 want Linux 'source=WexJ Listed strings=1 first=WEXJ LONG L*\.\.\.$' ||
-    { evs read Linux | tail -5 >&2; jfail "journal: a long string was not cut"; }
-[ "$(evs read Linux | grep 'first=WEXJ LONG' | sed 's/.*first=//' | wc -c)" -le 1026 ] || jfail "journal: the cut string is over the cap"
+    { jevs read Linux | tail -5 >&2; jfail "journal: a long string was not cut"; }
+[ "$(jevs read Linux | grep 'first=WEXJ LONG' | sed 's/.*first=//' | wc -c)" -le 1026 ] || jfail "journal: the cut string is over the cap"
 sleep 2
-ALL="$(evs read System; evs read Linux; evs read Application)"
+ALL="$(jevs read System; jevs read Linux; jevs read Application)"
 ! grep -q 'WexJ Forged\|WEXJ FORGED\|wexjz' <<<"$ALL" || { grep 'WexJ Forged\|WEXJ FORGED\|wexjz' <<<"$ALL" >&2; jfail "journal: a forged entry was mapped (R1)"; }
 ! grep -q 'WEXJ DEBUG LINE' <<<"$ALL" || jfail "journal: a Wine debug line was stored (scope 3)"
 ok st_journal_forged_entries_and_debug_lines_are_not_mapped
 # the Event Log's records go to the journal, with their fields
-evs report WexJTest 4 4242 hello-journal >/dev/null
+jevs report WexJTest 4 4242 hello-journal >/dev/null
 for i in $(seq 1 30); do journalctl -q --since=@"$T0" SYSLOG_IDENTIFIER=wex-eventlog WEX_EVENT_ID=4242 -o verbose | grep -q 'WEX_EVENTLOG_SOURCE=WexJTest' && break; sleep 0.5; done
 journalctl -q --since=@"$T0" SYSLOG_IDENTIFIER=wex-eventlog WEX_EVENT_ID=4242 -o verbose | grep -q 'WEX_EVENTLOG_LOG=Application' ||
     jfail "journal: a reported event did not reach the journal"
@@ -5910,7 +5910,7 @@ s0_wine sc stop EventLog >/dev/null || true; sleep 2; s0_wine sc start EventLog 
 jserving $((N + 1)) || jfail "journal: the restarted service did not connect again"
 systemd-run --quiet --unit=wexj-after-$R -p Type=oneshot -p 'Description=WexJ After Restart' /bin/false 2>/dev/null || true
 want System 'id=7000 .*first=WexJ After Restart' || jfail "journal: no event after the service's restart"
-[ "$(evs read System | grep -c 'id=7000 .*first=WexJ Start Test')" = 1 ] || jfail "journal: an event was stored twice after the restart"
+[ "$(jevs read System | grep -c 'id=7000 .*first=WexJ Start Test')" = 1 ] || jfail "journal: an event was stored twice after the restart"
 ok st_journal_service_restart_resumes_without_a_duplicate
 # a flood of a listed unit's errors is rate-limited (burst 50), and the minute's notice says how many were dropped
 cat > "$JB/flood.sh" <<'EOF'
@@ -5920,7 +5920,7 @@ EOF
 chmod 0755 "$JB/flood.sh"
 systemd-run --quiet --unit=wexj-flood-$R -p Type=oneshot /bin/sh "$JB/flood.sh" || true
 sleep 3
-NF=$(evs read Linux | grep -c 'source=WexJ Flood')
+NF=$(jevs read Linux | grep -c 'source=WexJ Flood')
 [ "$NF" -ge 40 ] && [ "$NF" -le 60 ] || jfail "journal: the flood stored $NF records (the limit's burst is 50)"
 wantlong System "id=5 type=2 source=Linux Kernel strings=3 first=wexj-flood-$R.service all=wexj-flood-$R.service|WexJ Flood|" ||
     jfail "journal: no notice of the dropped entries"
@@ -5930,7 +5930,7 @@ kill "$JBP" 2>/dev/null || true; wait "$JBP" 2>/dev/null || true
 OUT="$(python3 -I "$SRC/scripts/journal-bridge-client.py" "$JSOCK" fakebridge 2>&1)"
 grep -q 'served=1' <<<"$OUT" || { echo "$OUT" >&2; jfail "journal: the service did not connect to the fake bridge"; }
 want Linux 'source=WexJ Fake strings=1 first=WEXJ FAKE ALLOWED$' || jfail "journal: an allowed row of the fake bridge was not stored"
-ALL="$(evs read System; evs read Application)"
+ALL="$(jevs read System; jevs read Application)"
 ! grep -q 'WEXJ FAKE 6005\|WEXJ FAKE EVIL\|WEXJ FAKE 7036' <<<"$ALL" ||
     { grep 'WEXJ FAKE' <<<"$ALL" >&2; jfail "journal: session 0 stored a row the bridge may not write"; }
 ok st_journal_session0_stores_only_the_bridges_rows
