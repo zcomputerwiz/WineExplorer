@@ -6442,6 +6442,9 @@ x5_s0_hold create WexX5G 65536 'D:(A;;GA;;;SY)(A;;GA;;;AU)' gpattern 60
 x5_std x5_existing_name_gives_already_exists exists WexX5G gpattern
 x5_std x5_holders_name_is_session0s name WexX5A
 # the section's descriptor decides
+# B183: the holder's section has the proxy descriptor: even where session 0 grants GA, no WRITE_DAC or WRITE_OWNER
+x5_s0_hold create WexX5P 65536 'D:(A;;GA;;;SY)(A;;GA;;;AU)' ppattern 60
+x5_std x5_holders_section_is_a_proxy_without_write_dac proxy WexX5P
 x5_s0_hold create WexX5R 65536 'D:(A;;GA;;;SY)(A;;GR;;;AU)' ro 60
 x5_std x5_read_only_section_stays_read_only readonly WexX5R
 x5_s0_hold create WexX5D 65536 'D:(A;;GA;;;SY)' - 60
