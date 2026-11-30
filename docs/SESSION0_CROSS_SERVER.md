@@ -851,6 +851,18 @@ Go in direction, with C1 and C2 required before code; all written in above.
 | `SeCreateGlobalPrivilege` depends on the host measurement | The design follows Windows |
 | Link version and protocol number provisional | Stated |
 
+### Review of the stock diff, the addendum and the hooks (Session 0 reviewer, 2026-11-30)
+
+| Point | Code |
+|---|---|
+| Stock diff: R1, a remote wait takes events, mutexes and semaphores only | `remote_wait_start` checks each object's type first |
+| Stock diff: R2, `done()` runs inside `wake_up` | It only records the status; session 0 queues the reply on a zero-delay timer; `remote_wait_cancel` asserts outside `done()` |
+| Addendum: G1, a late grant must not be lost when the thread ends | The thread-end cancel says `THREAD_GONE`; session 0 gives a decided grant back itself |
+| Reuse matching, kernel APCs | The whole wait is compared; a kernel APC leaves the wait call pending |
+| Session 0's side: a WAIT reply is acknowledged on its own (`WEX_X_ACK`, `ref` = its call), and the low-water mark skips waits | Needed: otherwise a later mark could free a decided grant that a link drop lost |
+| Hooks: `x_wait_route` runs on every wait in a session's server | Its fast path (a look at each object's ops, no lock, allocation or lookup) comes first |
+| Hooks: two cancels from a thread's end | `x_thread_end` sends the only one; a second cancel of a call is a no-op at session 0 |
+
 ## Deferred, with the reason
 
 - **Sharing `ntsync` objects between servers.** Objects in one wait must belong to the same `/dev/ntsync` instance,
