@@ -212,6 +212,7 @@ s0_hardening     s0_base,c5_build   n   s0
 s0_accounts      s0_base,c5_build   n   s0
 s0_journal       s0_base            n   s0
 s0_x0            s0_base            l   lab
+s0_x1lab         s0_base            l   lab
 s0_accounts_svc  s0_base            n   s0
 s0_accounts_chain s0_base,c5_build  n   s0
 s0_netapi_lab    s0_base,c5_build   l   lab
@@ -6769,6 +6770,88 @@ wine_as "$STD" "$X1P" set WexX1N2 | tr -d '\r' | grep -q '^set=PASS' || fail "x1
 wait $X1NB
 tr -d '\r' < "$ROOT/x1-n2.out" | grep -q '^wait=PASS' || { cat "$ROOT/x1-n2.out" >&2; fail x1_session_ntsync_signal_wakes_session0_waiter; }
 ok x1_session_ntsync_signal_wakes_session0_waiter
+wait
+kill_servers
+true; ); section_leave $?; fi
+if section s0_x1lab; then set +e; ( section_enter
+# X1's races, with session 0's lab hooks (server/session0_x.c, wex_x0lab.c "x1 ...", lab build only):
+# - R2: an object whose last reference goes after a wait's reply (the lab drops the session's reference then) was not
+#   released inside wake_up: session 0 logs it with one reference left and keeps serving;
+# - G1: a thread terminated while its semaphore wait's grant is decided (the lab holds the reply) leaves the count as
+#   it was;
+# - a kernel APC (cross-process virtual memory queries) during a pending remote wait sends no second WEX_X_WAIT;
+# - a user APC after the grant was decided: the wait returns the grant and the APC stays queued.
+x0() { X0LAB_TIMEOUT=150 python3 -I "$SRC/scripts/x0lab.py" "$@"; }
+x0fld() { grep -o "\b$1=[^ ]*" | head -1 | cut -d= -f2 || true; }
+s0pid() { pgrep -u "$S0U" -x wineserver | head -1; }
+X1P="$ROOT/probes/x1probe64.exe"
+x86_64-w64-mingw32-gcc -O2 -Wall -o "$X1P" "$SRC/scripts/x1-sync-probe.c" -ladvapi32 -lntdll ||
+    fail "s0_x1lab: cannot build the probe"
+X1SD='D:(A;;GA;;;SY)(A;;GA;;;AU)'
+x0 "$(s0pid)" x1 waits | grep -q 'status=0' || section_skip "session 0 is not a lab build (no x1 hooks)"
+x1l_std()   # name mode args...: the standard user's program, PASS expected
+{
+    local name="$1" out; shift
+    out="$(wine_as "$STD" "$X1P" "$@" 2>/dev/null | tr -d '\r')" || true
+    grep -q "^$1=PASS" <<<"$out" || { echo "$out" >&2; grep -a 'x1\|x0:' "$ROOT/session0.log" | tail -10 >&2; fail "$name"; }
+    ok "$name"
+}
+x1l_bg()   # file mode args...: the standard user's program in the background, once it prints "waiting"
+{
+    local file="$1"; shift
+    rm -f "$file"
+    wine_as "$STD" "$X1P" "$@" > "$file" 2>/dev/null &
+    X1BG=$!
+    for i in $(seq 1 40); do grep -aq '^waiting' "$file" 2>/dev/null && break; sleep 0.5; done
+    grep -aq '^waiting' "$file" || { cat "$file" >&2; fail "x1lab: the background program did not start ($*)"; }
+    sleep 1
+}
+x1l_done()   # pid file name mode
+{
+    wait "$1"
+    tr -d '\r' < "$2" | grep -q "^$4=PASS" || { cat "$2" >&2; grep -a 'x1\|x0:' "$ROOT/session0.log" | tail -10 >&2; fail "$3"; }
+    ok "$3"
+}
+# R2
+x0 "$(s0pid)" x1 lastref on >/dev/null
+x1l_std x1_lastref_wait_completes selfset WexX1Z
+x0 "$(s0pid)" x1 lastref off >/dev/null
+grep -aq 'x1lab: after the reply, object 0 has 1 references' "$ROOT/session0.log" ||
+    { grep -a 'x1lab' "$ROOT/session0.log" | tail -5 >&2; fail "x1: the last reference was not the wait's after the reply"; }
+s0_wine "$X1P" event WexX1Z2 manual 0 "$X1SD" 1 | tr -d '\r' | grep -q '^event=PASS' ||
+    fail "x1: session 0 stopped serving after the last reference went"
+ok x1_object_whose_last_reference_goes_after_the_reply_survives_wake_up
+# G1
+s0_wine "$X1P" sem WexX1G 0 2 "$X1SD" 120 >/dev/null 2>&1 &
+sleep 4
+x0 "$(s0pid)" x1 delay 8000 >/dev/null
+x1l_bg "$ROOT/x1l-g.out" kill-waiter WexX1G 9000
+s0_wine "$X1P" sem-release WexX1G 1 0 | tr -d '\r' | grep -q '^sem-release=PASS' || fail "x1: session 0 could not release"
+x1l_done $X1BG "$ROOT/x1l-g.out" x1_waiter_terminated_during_the_grant kill-waiter
+x0 "$(s0pid)" x1 delay 0 >/dev/null
+s0_wine "$X1P" query-sem WexX1G 1 2 | tr -d '\r' | grep -q '^query-sem=PASS' ||
+    { s0_wine "$X1P" query-sem WexX1G 1 2 | tr -d '\r' >&2; fail x1_terminated_waiter_leaves_the_semaphore_count; }
+ok x1_terminated_waiter_leaves_the_semaphore_count
+# kernel APCs during a pending remote wait
+s0_wine "$X1P" event WexX1K manual 0 "$X1SD" 120 >/dev/null 2>&1 &
+sleep 4
+X1W0="$(x0 "$(s0pid)" x1 waits | x0fld waits)"
+x1l_bg "$ROOT/x1l-k.out" wait WexX1K 30000 0
+X1KPID="$(tr -d '\r' < "$ROOT/x1l-k.out" | sed -n 's/^pid=//p' | head -1)"
+x1l_std x1_kernel_apcs_reach_the_waiter vquery "$X1KPID" 20
+X1W1="$(x0 "$(s0pid)" x1 waits | x0fld waits)"
+[ "$((X1W1 - X1W0))" = 1 ] || fail "x1: a kernel APC sent another WAIT ($X1W0 -> $X1W1)"
+ok x1_kernel_apc_sends_no_second_wait
+s0_wine "$X1P" set WexX1K | tr -d '\r' | grep -q '^set=PASS' || fail "x1: session 0 could not set"
+x1l_done $X1BG "$ROOT/x1l-k.out" x1_waiter_gets_the_grant_after_kernel_apcs wait
+# a user APC racing a decided grant
+s0_wine "$X1P" event WexX1Y auto 0 "$X1SD" 120 >/dev/null 2>&1 &
+sleep 4
+x0 "$(s0pid)" x1 delay 15000 >/dev/null
+x1l_bg "$ROOT/x1l-y.out" apc-race WexX1Y 8000
+s0_wine "$X1P" set WexX1Y | tr -d '\r' | grep -q '^set=PASS' || fail "x1: session 0 could not set"
+x1l_done $X1BG "$ROOT/x1l-y.out" x1_user_apc_racing_a_grant_returns_the_grant apc-race
+x0 "$(s0pid)" x1 delay 0 >/dev/null
 wait
 kill_servers
 true; ); section_leave $?; fi

@@ -121,6 +121,14 @@ static DWORD WINAPI abandon_thread(void *arg)
     return WaitForSingleObject((HANDLE)arg, 5000);  /* ends owning it */
 }
 
+static volatile int apc_delay = 1000;
+static DWORD WINAPI apc_thread_ms(void *arg)
+{
+    Sleep(apc_delay);
+    QueueUserAPC(apc_proc, (HANDLE)arg, 0);
+    return 0;
+}
+
 static DWORD WINAPI timed_thread(void *arg)
 {
     return WaitForSingleObject((HANDLE)arg, 20000);
@@ -195,7 +203,7 @@ int main(int argc, char **argv)
         check(h != NULL, msg);
         if (h)
         {
-            printf("waiting\n");
+            printf("pid=%lu\nwaiting\n", GetCurrentProcessId());
             fflush(stdout);
             t0 = GetTickCount();
             r = WaitForSingleObject(h, wait_ms(argv[3]));
@@ -472,6 +480,80 @@ int main(int argc, char **argv)
         }
         snprintf(msg, sizeof(msg), "%d of %d waiters released", released, n - 1);
         check(released == n - 1, msg);
+        return finish(argv[1]);
+    }
+    /* ---- the lab rows (s0_x1lab; session 0's lab hooks hold replies or count waits) ---- */
+    if (!strcmp(argv[1], "selfset"))
+    {
+        /* R2: this program's own Global\ event (session 0 holds it only through this program's reference): a thread
+         * waits, the main thread sets it; the lab drops the reference after the wait's reply */
+        HANDLE t;
+        h = CreateEventA(NULL, FALSE, FALSE, full);
+        check(h != NULL, "CreateEvent");
+        if (!h) return finish(argv[1]);
+        t = CreateThread(NULL, 0, timed_thread, h, 0, NULL);
+        Sleep(1500);
+        check(SetEvent(h), "SetEvent");
+        WaitForSingleObject(t, 25000);
+        GetExitCodeThread(t, &r);
+        snprintf(msg, sizeof(msg), "the waiter got %lu (0)", r);
+        check(r == 0, msg);
+        return finish(argv[1]);
+    }
+    if (!strcmp(argv[1], "kill-waiter") && argc >= 4)
+    {
+        /* G1: a thread waits on the semaphore; after MS (the grant decided meanwhile, its reply held by the lab) it is
+         * terminated */
+        HANDLE t;
+        h = open_any(argv[2], SYNCHRONIZE);
+        check(h != NULL, "OpenSemaphore");
+        if (!h) return finish(argv[1]);
+        t = CreateThread(NULL, 0, (LPTHREAD_START_ROUTINE)WaitForSingleObject, h, 0, NULL);
+        Sleep(500);
+        printf("waiting\n");
+        fflush(stdout);
+        Sleep(atoi(argv[3]));
+        check(WaitForSingleObject(t, 0) == WAIT_TIMEOUT, "the waiter has not returned yet (its reply is held)");
+        check(TerminateThread(t, 77), "TerminateThread");
+        Sleep(6000);
+        return finish(argv[1]);
+    }
+    if (!strcmp(argv[1], "vquery") && argc >= 4)
+    {
+        /* system APCs into another process's waiting thread: NtQueryVirtualMemory across processes */
+        MEMORY_BASIC_INFORMATION mbi;
+        HANDLE p = OpenProcess(PROCESS_QUERY_INFORMATION | PROCESS_VM_OPERATION, FALSE, atoi(argv[2]));
+        int i, n = atoi(argv[3]), good = 0;
+        check(p != NULL, "OpenProcess");
+        for (i = 0; p && i < n; i++)
+        {
+            if (VirtualQueryEx(p, (void *)0x10000, &mbi, sizeof(mbi))) good++;
+            Sleep(100);
+        }
+        snprintf(msg, sizeof(msg), "%d of %d queries answered", good, n);
+        check(good == n, msg);
+        return finish(argv[1]);
+    }
+    if (!strcmp(argv[1], "apc-race") && argc >= 4)
+    {
+        /* a user APC arrives after the grant was decided (the lab holds its reply): the wait returns the grant and the
+         * APC stays queued for the next alertable wait */
+        HANDLE self;
+        h = open_any(argv[2], SYNCHRONIZE);
+        check(h != NULL, "OpenEvent");
+        if (!h) return finish(argv[1]);
+        DuplicateHandle(GetCurrentProcess(), GetCurrentThread(), GetCurrentProcess(), &self, 0, FALSE,
+                        DUPLICATE_SAME_ACCESS);
+        apc_delay = atoi(argv[3]);
+        CloseHandle(CreateThread(NULL, 0, apc_thread_ms, self, 0, NULL));
+        printf("waiting\n");
+        fflush(stdout);
+        r = WaitForSingleObjectEx(h, 40000, TRUE);
+        snprintf(msg, sizeof(msg), "the alertable wait returned %lu (0: the grant), APCs run %d (0)", r, apc_count);
+        check(r == 0 && apc_count == 0, msg);
+        r = SleepEx(0, TRUE);
+        snprintf(msg, sizeof(msg), "the next alertable wait runs the APC: %lu (192), APCs %d (1)", r, apc_count);
+        check(r == WAIT_IO_COMPLETION && apc_count == 1, msg);
         return finish(argv[1]);
     }
     printf("unknown mode %s\n", argv[1]);
