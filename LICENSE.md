@@ -24,7 +24,6 @@ The tree combines code under several compatible licenses. Every file keeps the n
 | Code and skins ported from Open-Shell (`src/dlls/wexshell/startskin.*`, `src/resources/startskins/`) | MIT (`src/resources/startskins/LICENSE`) | Copyright (c) 2009-2017 Ivo Beltchev, Copyright (c) 2017-2018 Open-Shell Team. Compatible with GPL-2.0-or-later. |
 | `wexcomp/` (submodule), the Wayland compositor, a fork of labwc | GPL-2.0-only (`wexcomp/LICENSE`) | A separate program shipped beside WineExplorer, not linked with it; its files keep labwc's headers. Its vendored SceneFX renderer (`wexcomp/subprojects/scenefx`) is MIT. |
 | `vintner/` (submodule), boot integration | GPL-2.0 (`vintner/LICENSE`) | A separate program shipped beside WineExplorer. |
-
 | SceneFX 0.3 (`wexcomp/subprojects/scenefx/`, vendored in the compositor submodule), the backdrop-blur renderer of `/usr/local/bin/wexcomp-fx` | MIT (`wexcomp/subprojects/scenefx/LICENSE`) | Copyright (c) 2017, 2018 Drew DeVault, Copyright (c) 2014 Jari Vetoniemi, with the changes listed in `wexcomp/subprojects/scenefx/WEXCOMP-NOTES.txt`. Built only into `wexcomp-fx`; the licence text is installed as `/usr/share/doc/wexcomp/scenefx-LICENSE`. |
 
 A module that contains GPL code (for example `explorer.exe`, because of `alttab.c`) is distributed under the GPL as a
