@@ -6179,6 +6179,7 @@ b164 b164_read_only_pipe_refuses_writing open WexB164R c0000000 e5
 b164 b164_outbound_pipe_opens_for_reading open WexB164O 80000000 120089
 b164 b164_outbound_pipe_refuses_writing_by_sharing open WexB164O c0000000 e5
 b164 b164_proxy_end_never_holds_write_dac proxy WexB164D
+b164 b164_generic_all_is_refused_on_a_proxy_end open WexB164D 10000000 e5   # GA holds WRITE_DAC, WRITE_OWNER
 b164 b164_instance_bit_gives_no_authority instance WexB164A
 B164B=32 b164 b164_32bit_client open WexB164A c0000000 12019f
 pkill -u "$S0U" -f b164probe64.exe 2>/dev/null || true

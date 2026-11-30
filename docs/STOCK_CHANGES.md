@@ -6179,8 +6179,9 @@ Wine `claude/b164-bridged-access` (on B179, `claude/b179-pipe-client-access`), d
   than session 0 granted. Before, every end shared the proxy pipe's descriptor.
 - Deviations: `WRITE_DAC`, `WRITE_OWNER` and `ACCESS_SYSTEM_SECURITY` on a bridged end could only change the proxy,
   never session 0's pipe: refused when asked by name (a FIXME once), dropped from `MAXIMUM_ALLOWED` (on Windows the
-  pipe's creator gets `WRITE_DAC` that way), and `SetSecurityInfo` on the end gives 5. `NtQuerySecurityObject` on a
-  bridged end shows its own descriptor (Windows shows the server pipe's).
+  pipe's creator gets `WRITE_DAC` that way), and `SetSecurityInfo` on the end gives 5. So `GENERIC_ALL`, which maps to
+  both, is refused on any bridged open, even where Windows would grant it (a GA ACE for the caller; no audited client
+  asks for it). `NtQuerySecurityObject` on a bridged end shows its own descriptor (Windows shows the server pipe's).
 - Tests: suite section `s0_bridge` (`scripts/b164-pipe-probe.c`): the measured "other account" grants through the
   bridge, a read-only and an outbound pipe, the proxy end's rows, a `FILE_CREATE_PIPE_INSTANCE` handle's lack of
   authority, a 32-bit client.
