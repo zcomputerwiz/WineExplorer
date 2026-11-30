@@ -1,0 +1,85 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright 2026 WineExplorer contributors
+#
+# Takes the firmware and the kernel modules listed in /etc/initramfs-tools/wex-trim.list out of the installed system's
+# initramfs (docs/INITRD_SIZE.md, KNOWN_BUGS B180: every generation Vintner publishes holds the initramfs three times).
+# The list has network cards (netronome, liquidio, cxgb4, bnx2x, qed, ice and their firmware) and NVIDIA's GSP firmware
+# with nouveau, none of which mounting the root needs. A driver's firmware and its module always go together: a module
+# that stays in the initramfs without its firmware probes early, fails, and is not probed again once the root is mounted.
+# With both gone, udev loads the module and finds the firmware on the root file system after switch_root.
+#
+# When it runs. mkinitramfs copies the modules (and the firmware that the copied modules name) before it runs any hook,
+# runs /usr/share/initramfs-tools/hooks and then /etc/initramfs-tools/hooks, and runs depmod after both, so this hook sees
+# everything it removes and the module index of the initramfs is made without it. PREREQ is for the hooks that add files
+# of the same kind (plymouth-vintner copies bochs, virtio-gpu; udev and kmod the modules' tools); prerequisites only order
+# the hooks of one directory, so the order that matters is the one above, and the test lists the initramfs to prove it.
+#
+# Which initramfs. Every one that update-initramfs builds on a system that has this file and no live-boot: the installed
+# system's (textsetup builds it in install-vintner.sh after live-boot is purged, Vintner Boot's kernel hooks and every kernel
+# update rebuild it). The live system's own initramfs, which live-build builds in the chroot where live-boot is installed,
+# is left exactly as it is, so the live ISO boots as before. Vintner's recovery images are Vintner's own and are not built here.
+set -e
+
+PREREQ="plymouth-vintner kmod udev"
+prereqs()
+{
+	echo "$PREREQ"
+}
+
+case "$1" in
+prereqs)
+	prereqs
+	exit 0
+	;;
+esac
+
+# WEX_TRIM_LIST and WEX_TRIM_LIVE_HOOK name other files for the test of this hook on a copy of an initramfs tree
+LIST=${WEX_TRIM_LIST:-/etc/initramfs-tools/wex-trim.list}
+LIVE_HOOK=${WEX_TRIM_LIVE_HOOK:-/usr/share/initramfs-tools/hooks/live}
+
+[ -r "$LIST" ] || exit 0
+# the live system (live-boot's hook is there): leave its initramfs alone
+[ -e "$LIVE_HOOK" ] && exit 0
+[ -n "${DESTDIR:-}" ] || exit 0
+
+fw="${DESTDIR}/usr/lib/firmware"
+mods="${DESTDIR}/usr/lib/modules"
+
+while read -r kind name rest; do
+	case "$kind" in
+	'' | '#'*) continue ;;
+	esac
+	[ -n "$name" ] || continue
+	case "$name" in
+	*/../* | ../* | */.. | /*) echo "W: wex-trim: ignoring $name" >&2; continue ;;
+	esac
+	case "$kind" in
+	firmware)
+		# a directory or a file under usr/lib/firmware
+		if [ -e "$fw/$name" ] || [ -L "$fw/$name" ]; then
+			rm -rf "${fw:?}/$name"
+		fi
+		;;
+	module)
+		# every copy of the module, whatever its compression suffix
+		if [ -d "$mods" ]; then
+			find "$mods" -type f -name "$name.ko*" -exec rm -f {} +
+		fi
+		;;
+	*)
+		echo "W: wex-trim: unknown kind $kind in $LIST" >&2
+		;;
+	esac
+done <"$LIST"
+
+# links that now point nowhere and directories that are now empty (the subdirectories of what was removed)
+if [ -d "$fw" ]; then
+	find "$fw" -xtype l -exec rm -f {} + 2>/dev/null || true
+	find "$fw" -mindepth 1 -type d -empty -delete 2>/dev/null || true
+fi
+if [ -d "$mods" ]; then
+	find "$mods" -mindepth 1 -type d -empty -delete 2>/dev/null || true
+fi
+
+exit 0
