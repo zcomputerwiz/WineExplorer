@@ -12,6 +12,7 @@
 @ stdcall WexHostSubscribe(long long long)
 @ stdcall WexHostUnsubscribe(long)
 @ stdcall WexHostnameGet(ptr)
+@ stdcall WexConsoleSession(ptr long ptr)
 @ stdcall WexHostnameSet(long str long)
 @ stdcall WexUserGet(ptr)
 @ stdcall WexNetGetStatus(ptr)

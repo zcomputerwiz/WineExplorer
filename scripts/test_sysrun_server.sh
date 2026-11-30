@@ -6849,7 +6849,7 @@ for b in 64 32; do
     $CC -O2 -Wall -o "$ROOT/probes/wtsprobe$b.exe" "$SRC/scripts/wts-probe.c" -lwtsapi32 -ladvapi32 ||
         fail "s0_wts: cannot build the probe ($b)"
 done
-wts_s0()   # name bits mode args...: the probe in session 0, PASS expected
+wts_s0()   # name bits mode args...: the probe in session 0 (the standard user's server is linked), PASS expected
 {
     local name="$1" b="$2" out; shift 2
     out="$(s0_wine "$ROOT/probes/wtsprobe$b.exe" "$@" | tr -d '\r')" || true
@@ -6868,6 +6868,22 @@ for b in 64 32; do
     wts_s0 "wts_session0_named_session_token_is_no_token_$b" $b token 1 1008
     wts_std "wts_session_keeps_own_token_$b" $b token -1 0
 done
+# B216, step 1: in session 0, WTSEnumerateSessions lists session 0 as "Services" (disconnected) and the users' sessions
+# linked to it; the one whose server runs in seat0's active login session (logind) is the active "Console", the others
+# are disconnected with no name. The suite's standard user has no seat0 session here, so it is listed disconnected;
+# the active "Console" is checked on an installed image (the C2R lab, docs/KNOWN_BUGS.md B216). A session's program
+# keeps the stock list (its own session, the active "Console").
+wine_as "$STD" "$ROOT/probes/wtsprobe64.exe" hold 90 >/dev/null 2>&1 &   # the user's server stays linked
+WTSHOLD=$!
+sleep 3
+WTSSTD="$(wine_as "$STD" "$ROOT/probes/wtsprobe64.exe" own 2>/dev/null | tr -d '\r' | sed -n 's/^own session //p')"
+[ -n "$WTSSTD" ] && [ "$WTSSTD" != 0 ] || fail "s0_wts: no session id for the standard user ($WTSSTD)"
+for b in 64 32; do
+    wts_s0 "wts_session0_lists_itself_as_services_$b" $b enum-has 0 4 Services
+    wts_s0 "wts_session0_lists_the_users_session_$b" $b enum-has "$WTSSTD" 4 -
+    wts_std "wts_session_keeps_stock_list_$b" $b enum-has own 0 Console
+done
+kill $WTSHOLD 2>/dev/null; wait $WTSHOLD 2>/dev/null
 kill_servers
 true; ); section_leave $?; fi
 if section s0_x1lab; then set +e; ( section_enter

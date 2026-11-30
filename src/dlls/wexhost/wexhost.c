@@ -352,6 +352,21 @@ DWORD WINAPI WexBatteryGet( WEX_BATTERY *info )
     return params.err;
 }
 
+/* B216: which of COUNT server pids (the users' sessions linked to session 0) runs in seat0's active login session;
+ * *index gets its position, or ~0 when none does (the greeter, or a session on no seat) */
+DWORD WINAPI WexConsoleSession( const DWORD *pids, DWORD count, DWORD *index )
+{
+    struct console_session_params params;
+
+    if (!unix_ready || !pids || !index) return ERROR_NOT_SUPPORTED;
+    memset( &params, 0, sizeof(params) );
+    params.count = min( count, ARRAY_SIZE(params.pids) );
+    memcpy( params.pids, pids, params.count * sizeof(*pids) );
+    WEXHOST_CALL( console_session, &params );
+    if (!params.err) *index = params.index;
+    return params.err;
+}
+
 DWORD WINAPI WexHostnameGet( WEX_HOSTNAME *info )
 {
     struct hostname_get_params params;

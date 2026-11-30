@@ -1905,6 +1905,94 @@ static NTSTATUS agent_stop( void *args )
     return STATUS_SUCCESS;
 }
 
+/* ------------------------------------------------------------------ login1: the console session (B216) */
+
+/* the logind session of a process, as its object path; FALSE when it has none (a system service) */
+static BOOL session_path_of_pid( DBusConnection *bus, dbus_uint32_t pid, char *out, size_t size )
+{
+    DBusMessage *msg, *reply;
+    DBusMessageIter it;
+    DBusError err;
+    const char *path;
+    BOOL ok = FALSE;
+
+    if (!(msg = p_dbus_message_new_method_call( LOGIN_DEST, LOGIN_PATH, LOGIN_IFACE, "GetSessionByPID" ))) return FALSE;
+    p_dbus_message_append_args( msg, DBUS_TYPE_UINT32, &pid, DBUS_TYPE_INVALID );
+    p_dbus_error_init( &err );
+    reply = p_dbus_connection_send_with_reply_and_block( bus, msg, 5000, &err );
+    p_dbus_message_unref( msg );
+    if (!reply) { p_dbus_error_free( &err ); return FALSE; }
+    if (p_dbus_message_iter_init( reply, &it ) && p_dbus_message_iter_get_arg_type( &it ) == DBUS_TYPE_OBJECT_PATH)
+    {
+        p_dbus_message_iter_get_basic( &it, &path );
+        if (strlen( path ) < size) { strcpy( out, path ); ok = TRUE; }
+    }
+    p_dbus_message_unref( reply );
+    return ok;
+}
+
+/* seat0's active session (Seat.ActiveSession, a (so) struct) as its object path */
+static BOOL seat0_active_path( DBusConnection *bus, char *out, size_t size )
+{
+    static const char *iface = "org.freedesktop.login1.Seat", *prop = "ActiveSession";
+    DBusMessage *msg, *reply;
+    DBusMessageIter it, var, st;
+    DBusError err;
+    const char *path;
+    BOOL ok = FALSE;
+
+    if (!(msg = p_dbus_message_new_method_call( LOGIN_DEST, "/org/freedesktop/login1/seat/seat0",
+                                                "org.freedesktop.DBus.Properties", "Get" ))) return FALSE;
+    p_dbus_message_append_args( msg, DBUS_TYPE_STRING, &iface, DBUS_TYPE_STRING, &prop, DBUS_TYPE_INVALID );
+    p_dbus_error_init( &err );
+    reply = p_dbus_connection_send_with_reply_and_block( bus, msg, 5000, &err );
+    p_dbus_message_unref( msg );
+    if (!reply) { p_dbus_error_free( &err ); return FALSE; }
+    if (p_dbus_message_iter_init( reply, &it ) && p_dbus_message_iter_get_arg_type( &it ) == DBUS_TYPE_VARIANT)
+    {
+        p_dbus_message_iter_recurse( &it, &var );
+        if (p_dbus_message_iter_get_arg_type( &var ) == DBUS_TYPE_STRUCT)
+        {
+            p_dbus_message_iter_recurse( &var, &st );
+            if (p_dbus_message_iter_next( &st ) && p_dbus_message_iter_get_arg_type( &st ) == DBUS_TYPE_OBJECT_PATH)
+            {
+                p_dbus_message_iter_get_basic( &st, &path );
+                /* "/" is logind's answer for a seat without an active session */
+                if (strcmp( path, "/" ) && strlen( path ) < size) { strcpy( out, path ); ok = TRUE; }
+            }
+        }
+    }
+    p_dbus_message_unref( reply );
+    return ok;
+}
+
+/* which of the given server processes runs in seat0's active logind session: the user's server is started inside
+ * the user's login session (its scope), so GetSessionByPID of the server names the session */
+static NTSTATUS console_session( void *args )
+{
+    struct console_session_params *params = args;
+    DBusConnection *bus = get_system_bus();
+    char active[256], path[256];
+    DWORD i;
+
+    params->index = ~0u;
+    params->err = 0;
+    if (!bus) { params->err = ERROR_NOT_SUPPORTED; return STATUS_SUCCESS; }
+    if (seat0_active_path( bus, active, sizeof(active) ))
+    {
+        for (i = 0; i < params->count && i < ARRAY_SIZE(params->pids); i++)
+        {
+            if (session_path_of_pid( bus, params->pids[i], path, sizeof(path) ) && !strcmp( path, active ))
+            {
+                params->index = i;
+                break;
+            }
+        }
+    }
+    p_dbus_connection_unref( bus );
+    return STATUS_SUCCESS;
+}
+
 #else /* SONAME_LIBDBUS_1 */
 
 #define STUB( name, params_type ) static NTSTATUS name( void *args ) { ((params_type *)args)->err = ERROR_NOT_SUPPORTED; return STATUS_SUCCESS; }
@@ -1940,6 +2028,7 @@ STUB( locale_set, struct locale_set_params )
 STUB( root_pass_set, struct root_pass_set_params )
 STUB( user_create, struct user_create_params )
 STUB( user_set_session, struct user_set_session_params )
+STUB( console_session, struct console_session_params )
 
 #endif
 
@@ -3006,6 +3095,7 @@ const unixlib_entry_t __wine_unix_call_funcs[] =
     host_watch_stop,
     host_watch_close,
     tray_wake,
+    console_session,
 };
 
 C_ASSERT( ARRAYSIZE(__wine_unix_call_funcs) == unix_funcs_count );
@@ -3105,6 +3195,7 @@ const unixlib_entry_t __wine_unix_call_wow64_funcs[] =
     host_watch_stop,
     host_watch_close,
     tray_wake,
+    console_session,
 };
 C_ASSERT( ARRAYSIZE(__wine_unix_call_wow64_funcs) == unix_funcs_count );
 #endif
