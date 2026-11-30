@@ -6254,11 +6254,15 @@ its two conditions). Reviewed on its own before the rest of X1. No protocol chan
   it; `wake_up()` takes one branch per queue entry, `wake_thread()` for an entry with a thread and
   `wake_remote_wait()` for one without. `remote_wait_start()` refuses with `STATUS_NOT_SUPPORTED` when the server uses
   in-process syncs (`ntsync`), which are signaled without `wake_up()`; session 0 never does (X0 condition 3).
-  Keyed events and ALPC, the other users of `get_wait_queue_thread()`, are never given a remote waiter.
+  It accepts events, mutexes and semaphores only, `STATUS_OBJECT_TYPE_MISMATCH` otherwise (the review's R1: other
+  types' callbacks expect a waiter thread and would dereference NULL). `done()` runs inside `wake_up()`'s walk of an
+  object's queue, so it may only record the status and queue the reply: it releases no object reference (the X
+  layer defers that), waits, signals or wakes nothing, and never calls `remote_wait_cancel()` (asserted; R2).
 - `server/mutex.c`: a mutex owner is a thread or a remote identity `(peer, tid)`, kept on a list of remotely owned
   mutexes; `do_grab`/`do_release` take either; `remote_mutex_grab`, `remote_mutex_release`, `remote_mutex_query` and
   `abandon_remote_mutexes` (one thread of a peer, or all of them when its server dies) are the X layer's entry points.
-  The recursion count stays at the owner. In-process mutexes are refused (`STATUS_NOT_SUPPORTED`).
+  The recursion count stays at the owner. In-process mutexes are refused (`STATUS_NOT_SUPPORTED`). The peer is
+  compared as a pointer, so the X layer abandons a peer's mutexes before it frees the peer.
 - `server/thread.h`: `struct remote_owner`, `remote_wait_done_fn` and the declarations.
 
 Why upstream Wine does not need it: a stock prefix has one wineserver, so every waiter and every mutex owner is a
