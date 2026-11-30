@@ -22,9 +22,7 @@ cleanup() {
         wait "$COORDINATOR_PID" 2>/dev/null || true
     fi
     rm -rf /run/wex-oobe
-    if [ -n "$X_PID" ] && kill -0 "$X_PID" 2>/dev/null; then
-        kill "$X_PID" 2>/dev/null || true
-    fi
+    wex_setup_stop_xorg
 }
 trap cleanup EXIT
 trap 'exit 130' INT
@@ -74,10 +72,8 @@ if [ -n "$COORDINATOR_PID" ]; then
 fi
 rm -rf /run/wex-oobe
 
-if [ -n "$X_PID" ]; then
-    kill "$X_PID" 2>/dev/null || true
-    X_PID=""
-fi
+# Display :0 must be free before the stage file is removed below: LightDM may start as soon as it is gone (B181)
+wex_setup_stop_xorg
 
 # Apply automatic updates choice
 UPDATES_CHOICE="on"

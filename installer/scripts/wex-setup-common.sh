@@ -62,6 +62,26 @@ wex_setup_start_xorg() {
     return 1
 }
 
+# Stop the setup Xorg and wait until it has exited, so that display :0 is free before the stage file goes away
+# (B181: LightDM's start, queued behind a slow boot service, ran once the stage file was gone while this server
+# was still shutting down; its X server found :0 taken and LightDM hit its start limit, leaving a text login).
+# SIGTERM, up to 10 s, then SIGKILL.
+wex_setup_stop_xorg() {
+    local i
+    [ -n "$X_PID" ] || return 0
+    kill "$X_PID" 2>/dev/null || true
+    for ((i = 0; i < 100; i++)); do
+        kill -0 "$X_PID" 2>/dev/null || break
+        sleep 0.1
+    done
+    if kill -0 "$X_PID" 2>/dev/null; then
+        echo "Setup Xorg did not exit within 10 s of SIGTERM: killing it." >&2
+        kill -KILL "$X_PID" 2>/dev/null || true
+    fi
+    wait "$X_PID" 2>/dev/null || true
+    X_PID=""
+}
+
 wex_setup_resolution() {
     local resolution
     resolution=$(DISPLAY=:0 xdpyinfo 2>/dev/null | grep 'dimensions:' | awk '{print $2}' || true)

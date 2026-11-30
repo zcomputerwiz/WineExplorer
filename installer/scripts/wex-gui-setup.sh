@@ -75,9 +75,7 @@ fi
 chown root:adm /var/log/wineexplorer-setup.log 2>/dev/null || true
 chmod 640 /var/log/wineexplorer-setup.log 2>/dev/null || true
 
-if [ -n "$X_PID" ]; then
-    kill "$X_PID" 2>/dev/null || true
-fi
+wex_setup_stop_xorg
 
 echo "=== GUI-mode Setup stage finished ==="
 
