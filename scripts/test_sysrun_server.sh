@@ -204,6 +204,7 @@ s0_bridge        s0_base            n   s0
 s0_xproc         s0_base            n   s0
 s0_xsection      s0_base,c4_build   n   s0
 s0_xsync         s0_base            n   s0
+s0_xsync_ntsync  s0_base            n   s0
 s0_reconnect     s0_base            n   s0
 s0_scmloop       s0_base            n   s0
 s0_eventlog      s0_base,c5_build   n   s0
@@ -6729,6 +6730,45 @@ x1_bg "$ROOT/x1-o.out" std orphan WexX1O 45 WexX1O2
 s0_stop; s0_start
 x1_s0_hold event WexX1O2 manual 0 "$X1SD" 60
 x1_bg_done $X1BG "$ROOT/x1-o.out" x1_restart_under_infinite_wait_uses_no_cpu orphan
+wait
+kill_servers
+true; ); section_leave $?; fi
+if section s0_xsync_ntsync; then set +e; ( section_enter
+# X1, C1: on a machine with /dev/ntsync, where the users' sessions use it (session 0 never does, X0 condition 3),
+# session 0's program sets a Global\ event and the session's waiter wakes, and the other way round. The session's
+# probe must hold /dev/ntsync open, or the row tests nothing.
+[ -e /dev/ntsync ] || section_skip "no /dev/ntsync on this kernel: the sessions use server syncs here"
+X1P="$ROOT/probes/x1probe64.exe"
+[ -x "$X1P" ] || x86_64-w64-mingw32-gcc -O2 -Wall -o "$X1P" "$SRC/scripts/x1-sync-probe.c" -ladvapi32 -lntdll ||
+    fail "s0_xsync_ntsync: cannot build the probe"
+X1SD='D:(A;;GA;;;SY)(A;;GA;;;AU)'
+s0_wine "$X1P" event WexX1N manual 0 "$X1SD" 120 >/dev/null 2>&1 &
+s0_wine "$X1P" event WexX1N2 manual 0 "$X1SD" 120 >/dev/null 2>&1 &
+sleep 4
+rm -f "$ROOT/x1-n.out"
+wine_as "$STD" "$X1P" wait WexX1N 20000 0 > "$ROOT/x1-n.out" 2>/dev/null &
+X1NB=$!
+for i in $(seq 1 40); do grep -aq '^waiting' "$ROOT/x1-n.out" 2>/dev/null && break; sleep 0.5; done
+sleep 1
+X1NT=
+for P in $(pgrep -u "$STD" -f x1probe64.exe); do
+    ls -l /proc/$P/fd 2>/dev/null | grep -q '/dev/ntsync' && X1NT=1
+done
+[ -n "$X1NT" ] || { kill $X1NB 2>/dev/null; fail "x1: the session's probe does not use /dev/ntsync"; }
+ok x1_session_uses_ntsync
+s0_wine "$X1P" set WexX1N | tr -d '\r' | grep -q '^set=PASS' || fail "x1: session 0 could not set the event"
+wait $X1NB
+tr -d '\r' < "$ROOT/x1-n.out" | grep -q '^wait=PASS' || { cat "$ROOT/x1-n.out" >&2; fail x1_session0_ntsync_signal_wakes_session_waiter; }
+ok x1_session0_ntsync_signal_wakes_session_waiter
+rm -f "$ROOT/x1-n2.out"
+s0_wine "$X1P" wait WexX1N2 20000 0 > "$ROOT/x1-n2.out" 2>/dev/null &
+X1NB=$!
+for i in $(seq 1 40); do grep -aq '^waiting' "$ROOT/x1-n2.out" 2>/dev/null && break; sleep 0.5; done
+sleep 1
+wine_as "$STD" "$X1P" set WexX1N2 | tr -d '\r' | grep -q '^set=PASS' || fail "x1: the session could not set the event"
+wait $X1NB
+tr -d '\r' < "$ROOT/x1-n2.out" | grep -q '^wait=PASS' || { cat "$ROOT/x1-n2.out" >&2; fail x1_session_ntsync_signal_wakes_session0_waiter; }
+ok x1_session_ntsync_signal_wakes_session0_waiter
 wait
 kill_servers
 true; ); section_leave $?; fi
