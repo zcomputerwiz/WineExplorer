@@ -6720,6 +6720,17 @@ x1_std x1_another_types_name_gives_6 mismatch WexX1M
 x1_std x1_holders_name_is_session0s name WexX1M
 x1_s0_hold local-event WexX1L 60
 x1_std x1_session0s_local_event_is_not_visible local-absent WexX1L
+# step 5: a wait-any mixing a local event and a Global\ one: the remote one's index when session 0 sets it (in both
+# orders, set during the wait and already set), the local one's when it wins; a mixed wait-all is refused (B204)
+x1_s0_hold event WexX1Q manual 0 "$X1SD" 120
+x1_s0_hold event WexX1Q2 manual 0 "$X1SD" 120
+x1_bg "$ROOT/x1-q.out" std mixed WexX1Q lg remote 20000
+x1_s0 x1_session0_sets_the_mixed_waits_global_event set WexX1Q
+x1_bg_done $X1BG "$ROOT/x1-q.out" x1_mixed_wait_any_returns_the_remote_index mixed
+x1_std x1_mixed_wait_any_remote_first_already_set mixed WexX1Q gl remote 10000
+x1_std x1_mixed_wait_any_local_wins mixed WexX1Q2 lg local 10000
+x1_std x1_mixed_wait_any_local_wins_second mixed WexX1Q2 gl local 10000
+x1_std x1_mixed_wait_all_is_refused mixed-all WexX1Q2
 # C2: a session with the per-peer maximum of INFINITE global waits still uses the link, and a timed wait among them
 # still times out (its cancel passes the cap)
 x1_s0_hold event WexX1C manual 0 "$X1SD" 180

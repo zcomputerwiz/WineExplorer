@@ -129,6 +129,13 @@ static DWORD WINAPI apc_thread_ms(void *arg)
     return 0;
 }
 
+static DWORD WINAPI set_later_thread(void *arg)
+{
+    Sleep(1500);
+    SetEvent((HANDLE)arg);
+    return 0;
+}
+
 static DWORD WINAPI timed_thread(void *arg)
 {
     return WaitForSingleObject((HANDLE)arg, 20000);
@@ -482,6 +489,47 @@ int main(int argc, char **argv)
         check(released == n - 1, msg);
         return finish(argv[1]);
     }
+    /* ---- step 5: waits mixing a local event (this program's own) and a Global\ object ---- */
+    if (!strcmp(argv[1], "mixed") && argc >= 6)
+    {
+        /* mixed NAME lg|gl local|remote MS: a wait-any on {local, Global\NAME} in that order; "local": this program
+         * sets its local event after 1.5 s; "remote": session 0 sets NAME meanwhile. The index of that one is expected */
+        HANDLE hs[2], l, t;
+        int local_first = !strcmp(argv[3], "lg"), expect;
+
+        l = CreateEventA(NULL, FALSE, FALSE, NULL);
+        h = open_any(argv[2], SYNCHRONIZE);
+        check(l && h, "the local event and the global object");
+        if (!l || !h) return finish(argv[1]);
+        hs[0] = local_first ? l : h;
+        hs[1] = local_first ? h : l;
+        expect = !strcmp(argv[4], "local") ? !local_first : local_first;
+        if (!strcmp(argv[4], "local"))
+        {
+            t = CreateThread(NULL, 0, set_later_thread, l, 0, NULL);
+            CloseHandle(t);
+        }
+        printf("waiting\n");
+        fflush(stdout);
+        r = WaitForMultipleObjects(2, hs, FALSE, wait_ms(argv[5]));
+        snprintf(msg, sizeof(msg), "the mixed wait-any returned %lu (%d: the %s one), error %lu", r, expect, argv[4],
+                 r == WAIT_FAILED ? GetLastError() : 0);
+        check(r == (DWORD)expect, msg);
+        return finish(argv[1]);
+    }
+    if (!strcmp(argv[1], "mixed-all"))
+    {
+        HANDLE hs[2];
+        hs[0] = CreateEventA(NULL, TRUE, TRUE, NULL);
+        hs[1] = open_any(argv[2], SYNCHRONIZE);
+        check(hs[0] && hs[1], "the local event and the global object");
+        if (!hs[0] || !hs[1]) return finish(argv[1]);
+        r = WaitForMultipleObjects(2, hs, TRUE, 1000);
+        snprintf(msg, sizeof(msg), "a mixed wait-all returned %lu, error %lu (WAIT_FAILED, 50: B204)", r, GetLastError());
+        check(r == WAIT_FAILED && GetLastError() == ERROR_NOT_SUPPORTED, msg);
+        return finish(argv[1]);
+    }
+
     /* ---- the lab rows (s0_x1lab; session 0's lab hooks hold replies or count waits) ---- */
     if (!strcmp(argv[1], "selfset"))
     {
