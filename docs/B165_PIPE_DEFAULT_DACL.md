@@ -1,8 +1,8 @@
 # B165: a named pipe made without a descriptor gets Windows' default
 
-Design draft 2, 2026-11-29 (draft 1 plus the reviewer's answers and conditions, the Low measurement and the full
-creator audit): signed off with conditions. KNOWN_BUGS B165 (reviewer, B159 review); X0's area. It comes after B164 (the reviewer's order: B164 enforces the descriptors that exist; B165 changes every pipe made without one,
-local and session 0's own, so it is its own measured change with its own client audit). Wine base: batch 1165's (B179
+Design draft 3, 2026-11-29 (draft 2 plus the four-token measurement: the creator entry is the token's owner):
+signed off with conditions. KNOWN_BUGS B165 (reviewer, B159 review); X0's area. It comes after B164 (the reviewer's
+order: B164 enforces the descriptors that exist; B165 changes every pipe made without one, local and session 0's own, so it is its own measured change with its own client audit). Wine base: batch 1165's (B179
 and X5 in), with B164 and B183 (claude/b183-proxy-sd-1165).
 
 ## The bug
@@ -19,9 +19,18 @@ access. Windows gives such a pipe a default descriptor, and an anonymous pipe (`
 | the same while impersonating a Low copy of the token | the same, plus `S:(ML;;NW;;;LW)`: the effective token decides, its label is written |
 | `CreatePipe(&r, &w, NULL, 0)` | `O:<user>G:<primary group>D:(A;;FA;;;<user>)(A;;FA;;;SY)(A;;0x1200a9;;;<logon session>)`: the token's default DACL |
 
-To come (the lab VM, with the orchestrator's OK: the host's elevated and SYSTEM tokens need an administrator): an
-elevated administrator's (owner and creator entry: the user or Administrators, the token's owner) and a SYSTEM
-service's.
+On the lab Windows 10 VM (22H2, with the orchestrator's OK; the probe run elevated through UAC, and as SYSTEM from a
+one-shot scheduled task, deleted after):
+
+| token | `CreateNamedPipe(..., NULL)` | `CreatePipe(NULL)` |
+| --- | --- | --- |
+| elevated administrator | `O:BAG:<group>D:(A;;FA;;;SY)(A;;FA;;;BA)(A;;FA;;;BA)(A;;FR;;;WD)(A;;FR;;;AN)` | `O:BA...D:(A;;FA;;;BA)(A;;FA;;;SY)(A;;0x1200a9;;;<logon>)` |
+| the same, impersonating a Low copy | as above plus `S:(ML;;NW;;;LW)` | |
+| SYSTEM (a scheduled task) | `O:SYG:SYD:(A;;FA;;;SY)(A;;FA;;;BA)(A;;FA;;;SY)(A;;FR;;;WD)(A;;FR;;;AN)` | `O:SYG:SYD:(A;;FA;;;SY)(A;;RC;;;OW)(A;;FA;;;<the task's service SID>)` |
+
+So **the creator entry is the token's owner** (`TokenOwner`: the user at Medium, Administrators when elevated, SYSTEM
+for SYSTEM), the owner of the pipe the same; a label is written only below Medium (Low: `ML;;NW;;;LW`); an anonymous
+pipe's DACL is the token's default DACL in every case.
 
 So a named pipe's default is the named pipe file system's own (full access for SYSTEM, Administrators and the creator,
 `FILE_GENERIC_READ` for Everyone and anonymous), not the token's default DACL; an anonymous pipe gets the token's
@@ -33,9 +42,9 @@ account's write open of a NULL-descriptor pipe is refused (5), its read open and
 1. **Server** (`server/named_pipe.c`, the create request): when a named pipe is made without a descriptor, the pipe
    gets the default above, built from **the effective token** (the creating thread's impersonation token if it has
    one, else the process's: a service that creates a pipe while impersonating a client makes that client the creator,
-   as the Low row shows): owner and group as for any creation from that token, the creator entry as measured (the
-   token's user at Medium; the elevated measurement decides between user and owner), and the token's mandatory label
-   when it is below Medium. Only the first instance makes the pipe's descriptor (later instances are checked against
+   as the Low row shows): owner and group as for any creation from that token, the creator entry the token's owner
+   (measured: the user at Medium, Administrators elevated, SYSTEM for SYSTEM), and the token's mandatory label when it
+   is below Medium. Only the first instance makes the pipe's descriptor (later instances are checked against
    it, B162), so the default is set once, at the pipe's creation.
 2. **Anonymous pipes** (`CreatePipe`, kernelbase/sync.c; the reviewer's Q1): when `lpSecurityAttributes` or its
    `lpSecurityDescriptor` is NULL, kernelbase passes an explicit descriptor whose DACL is the token's
@@ -85,8 +94,7 @@ the suite (an msi install with a deferred no-impersonate action, `c7_msi`; a con
 ## The reviewer's decisions (draft 1: GO with conditions)
 
 - Q1: kernelbase builds the anonymous pipe's descriptor (step 2), no protocol change.
-- Q2: the creator entry follows the measurement, of four tokens: Medium and Low done (above), elevated and SYSTEM to
-  come on the lab VM.
+- Q2: the creator entry follows the measurement, of four tokens (Medium, Low, elevated, SYSTEM): the token's owner.
 - C1: every creator of a pipe in the audit (the table); C2: the effective token (step 1, and a test); C3: the bridge
   (step 4); C4: the tests above; C5: a STOCK_CHANGES entry and the KNOWN_BUGS close; the two "check" rows (msica_,
   the console signal pipe) are tried in the suite before the code.
