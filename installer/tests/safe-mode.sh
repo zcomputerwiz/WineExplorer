@@ -1109,9 +1109,20 @@ as_root() {   # as_root COMMAND [TIMEOUT]: COMMAND as root in the VM, through su
 }
 
 boot1_settings() {   # Startup and Recovery's settings through org.wineexplorer.Boot1, as the test user (no password):
-                     # one line "settings Key=Value ...", sorted, a space in a value written as +
-    gsh "busctl --system --json=short call $BOOT1 org.freedesktop.DBus.Properties GetAll s org.wineexplorer.Boot1 | python3 -c 'import json, sys; d = json.load(sys.stdin)[\"data\"][0]; print(\"settings\", *(k + \"=\" + str(v[\"data\"]).replace(\" \", \"+\") for k, v in sorted(d.items())))'" 90 \
-        | grep '^settings ' | tail -n 1
+                     # one line "settings Key=Value ...", sorted, a space in a value written as +. busctl waits up to two
+                     # minutes (its default is 25 s, B161: a call under load ran past it) and what it printed instead of
+                     # the settings goes to the log, so that a failure says why
+    local raw
+    raw=$(gsh "busctl --timeout=120 --system --json=short call $BOOT1 org.freedesktop.DBus.Properties GetAll s org.wineexplorer.Boot1 | python3 -c 'import json, sys; d = json.load(sys.stdin)[\"data\"][0]; print(\"settings\", *(k + \"=\" + str(v[\"data\"]).replace(\" \", \"+\") for k, v in sorted(d.items())))'" 150)
+    grep -v '^settings ' <<<"$raw" | grep . | sed 's/^/  boot1 settings: /' >&2
+    grep '^settings ' <<<"$raw" | tail -n 1
+}
+
+boot1_call() {   # boot1_call "METHOD SIGNATURE ARGS...": a call of org.wineexplorer.Boot1 as root; everything busctl printed
+                 # goes to stdout, errors included (B161: the callers kept only the line they expected and reported "no
+                 # answer" for a call that had timed out). busctl waits up to two minutes: its default of 25 s is shorter
+                 # than a publish of a generation under load (Boot1's own callers wait longer)
+    as_root "busctl --timeout=120 --system call $BOOT1 org.wineexplorer.Boot1 $1" 600
 }
 
 boot_id() {   # this start's boot ID, over the serial console (empty while the machine is down or starting)
@@ -1360,11 +1371,11 @@ phase_startrec() {   # Startup and Recovery (sysdm.cpl, work order D5): see the 
     # from here until startrec_restore the phase's own changes are on the disk: a failure in between leaves them to
     # the main loop, which puts them back on the stopped disk before comparing /etc
     printf 'saved=%s crashdir=%s\n' "$saved" "$crashdir" > "$OUT/startrec-restore"
-    as_root "busctl --system call $BOOT1 org.wineexplorer.Boot1 Apply ububb 5 true 7 false false" >/dev/null
-    out=$(as_root "busctl --system call $BOOT1 org.wineexplorer.Boot1 SetOptions sb '$options wextest.d5=1' false" 600 \
-        | grep '^bu ' | tail -n 1)
+    boot1_call "Apply ububb 5 true 7 false false"
+    raw=$(boot1_call "SetOptions sb '$options wextest.d5=1' false")
+    out=$(grep '^bu ' <<<"$raw" | tail -n 1)
     echo "  options published: $out"
-    case "$out" in "bu true "[1-9]*) ;; *) fail "the kernel option was not published: ${out:-no answer}" ;; esac
+    case "$out" in "bu true "[1-9]*) ;; *) fail "the kernel option was not published: ${out:-no answer (${raw:-nothing was printed})}" ;; esac
     expect_settings MenuTimeout=5 RecoveryTimeout=7 AutoRestart=False
     out=$(gsh 'echo files: $(grep -h ^recovery_timeout= /etc/wineexplorer/boot.conf) panic=$(cat /proc/sys/kernel/panic) $(grep -h ^CrashAction= /etc/systemd/system.conf.d/90-wineexplorer-recovery.conf)' \
         | grep '^files:' | tail -n 1)
@@ -1379,10 +1390,10 @@ phase_startrec() {   # Startup and Recovery (sysdm.cpl, work order D5): see the 
     desktop 600
     subresult option startrec_option yes
     # back as it was
-    as_root "busctl --system call $BOOT1 org.wineexplorer.Boot1 Apply ububb 0 true 30 true false" >/dev/null
-    out=$(as_root "busctl --system call $BOOT1 org.wineexplorer.Boot1 SetOptions sb '$options' false" 600 \
-        | grep '^bu ' | tail -n 1)
-    case "$out" in "bu true "[1-9]*) ;; *) fail "the options were not put back: ${out:-no answer}" ;; esac
+    boot1_call "Apply ububb 0 true 30 true false"
+    raw=$(boot1_call "SetOptions sb '$options' false")
+    out=$(grep '^bu ' <<<"$raw" | tail -n 1)
+    case "$out" in "bu true "[1-9]*) ;; *) fail "the options were not put back: ${out:-no answer (${raw:-nothing was printed})}" ;; esac
     expect_settings MenuTimeout=0 RecoveryEnabled=True RecoveryTimeout=30 AutoRestart=True
     shutdown_vm
     wait_off 60 || fail "the VM did not power off"
