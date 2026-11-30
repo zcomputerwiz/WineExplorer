@@ -6536,7 +6536,9 @@ echo "x5: the broker's ImagePath after: ${X5IMGAFTER:-(none)}"
 for f in wexelevate_test.exe wexelevate_stub.exe; do
     if [ -e "$ROOT/x5-keep-$f" ]; then mv -f "$ROOT/x5-keep-$f" "$SYS32/$f"; else rm -f "$SYS32/$f"; fi
 done
-# the broker's image must exist where its ImagePath points (a missing one fails the next runas with 2)
+# the broker's image must exist where its ImagePath points (a missing one fails the next runas with 2). This assumes
+# the image is in system32, as the suite's brokers (wexelevate.exe, wexelevate_test.exe) are: it looks up the file
+# name only
 X5IMGFILE="$(sed -E 's/^"?([^" ]+)"?.*$/\1/' <<<"$X5IMG")"
 [ -z "$X5IMGLINE" ] || [ -e "$M/drive_c/windows/system32/$(basename "$(tr '\\' '/' <<<"$X5IMGFILE")")" ] ||
     fail "x5: the broker's image $X5IMGFILE is missing after the section"
