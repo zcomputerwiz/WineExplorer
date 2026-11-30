@@ -6174,9 +6174,13 @@ Wine `claude/vkkeyscan-us`:
   Ctrl combinations of its layout (0x03 `VK_CANCEL`, 0x0a Ctrl+Return, 0x13 Ctrl+S, 0x00 Ctrl+Shift+2, 0x7f
   Ctrl+Backspace).
 - Control characters (below 0x20 and 0x7f) are now answered by win32u's layout tables (the driver returns -256; the US
-  table has Windows' Ctrl columns; with another X layout they follow the US Ctrl combinations). For the others every
+  table has Windows' Ctrl columns). winex11 has no per-layout tables, so with another X layout the control characters
+  follow the US Ctrl combinations: Ctrl+letter is positional by virtual key and right on every layout, but the
+  punctuation rows (Ctrl+`VK_OEM_5`, Ctrl+Shift+2, 6 and minus) can differ from that layout's Windows. For the others every
   key that has the keysym is considered: one with a virtual key on the lowest shift level, the pc105 extra key only
   when no other key has it.
 - The Windows App SDK asks `VkKeyScanExW` for 224 characters when Notepad opens its Edit menu.
-- Test: `dlls/user32/tests/input.c` `test_VkKeyScanEx_us`, the measured values, when the layout is US. Lab: the probe
+- Test: `dlls/user32/tests/input.c` `test_VkKeyScanEx_us`, the measured values; it skips (and checks nothing) unless the
+  thread's layout is US (0x04090409). Run user32:input alone on its display: a shared X display gave keyboard-hook
+  noise. Lab: the probe
   matches Windows for all 768 characters; user32:input passes on 64-bit and 32-bit.
