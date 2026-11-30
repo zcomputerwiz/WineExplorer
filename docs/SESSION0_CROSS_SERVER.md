@@ -625,8 +625,7 @@ Windows too), X1's in-tree users with the GPO lab. WineExplorer's own sources ma
   keyed by type).
 - At session 0, as for sections: `x_open_global_*` or creation with the caller's link-bound token; the creator's
   descriptor through `sd_check_new_object` (C3); no `SeCreateGlobalPrivilege` for these types (M1: Windows requires
-  it for sections and symbolic links only; to be confirmed on the host, below, and if Windows does require it for
-  any of the three, the design follows Windows); a name of another type gives
+  it for sections and symbolic links only; confirmed on the host, below); a name of another type gives
   `STATUS_OBJECT_TYPE_MISMATCH`, an existing name `STATUS_OBJECT_NAME_EXISTS`; a cap per creating uid (count only, 4096,
   logged at half, as X5's).
 - The holder's object: one new type, `x_rsync` (a remote event, mutex or semaphore), holding the reference (M0), its
@@ -719,8 +718,8 @@ M2's rule stands: all of a wait's objects are evaluated in one place before any 
   Before X1 a `Global\` event was local, so a program waiting on `{local event, Global\ event}` works today (wrongly
   scoped, but it works); X1 must not turn that into `STATUS_NOT_SUPPORTED`. Subscriptions keep their own cap (4096
   per account) and are not pending waits.
-- **Wait-all mixing local and global objects**: refused with `STATUS_NOT_SUPPORTED`, as M2 says, with a KNOWN_BUGS
-  row (number from the orchestrator's range) that names the regression: such a wait worked, scoped per session,
+- **Wait-all mixing local and global objects**: refused with `STATUS_NOT_SUPPORTED`, as M2 says, with KNOWN_BUGS
+  row B204 that names the regression: such a wait worked, scoped per session,
   before X1.
 
 ### Protocol
@@ -748,12 +747,24 @@ program can meet; "the wait fails at once" practically never is. A new open of t
 the new session 0's object. A mutex the session owned there is gone with session 0's object, so nothing is left to
 abandon.
 
-### Windows measurements before the code (host, black-box)
+### Windows measurements (host, black-box, 2026-11-30)
 
-- `Global\` event, mutex and semaphore creation from a session without `SeCreateGlobalPrivilege` (M1 says allowed;
-  a standard user's token on the host stands in for "another session" through a restricted token, as B164's did);
-- `ERROR_ALREADY_EXISTS` and the type mismatch across types for `Global\` names;
-- abandonment reported to a waiter of another process; `PulseEvent` with one waiter in each of two processes.
+A probe of our own, run as the unelevated interactive user in session 1 of the Windows 11 host; its token has no
+`SeCreateGlobalPrivilege` at all, and a restricted token with it deleted, impersonated, gave the same results:
+
+| Case | Windows |
+|---|---|
+| `CreateEvent`, `CreateMutex`, `CreateSemaphore` with a `Global\` name, no `SeCreateGlobalPrivilege` | All succeed (M1 confirmed: the privilege is not needed for these types) |
+| `CreateFileMapping` with a `Global\` name, same token (control) | Fails, `ERROR_ACCESS_DENIED` (5) |
+| `CreateEvent` on an existing event's name | A handle, `ERROR_ALREADY_EXISTS` (183) |
+| `CreateMutex`, `CreateSemaphore`, `OpenMutex`, `CreateFileMapping` on an event's name | No handle, `ERROR_INVALID_HANDLE` (6), i.e. `STATUS_OBJECT_TYPE_MISMATCH` |
+| A child process takes a `Global\` mutex and exits | The parent's wait returns `WAIT_ABANDONED` (0x80); the parent then owns it (a second wait succeeds at once) |
+| Recursion | Two acquisitions, two releases succeed; a third release fails, `ERROR_NOT_OWNER` (288) |
+| `PulseEvent`, manual reset, one waiter in each of two processes | Both released; the event is unsignaled after |
+| `PulseEvent`, auto reset, same | Exactly one released, the other times out; unsignaled after |
+| `SetEvent` on a handle with `SYNCHRONIZE` only | Fails, `ERROR_ACCESS_DENIED` (5) |
+| `ReleaseSemaphore` over the maximum | Fails, `ERROR_TOO_MANY_POSTS` (298); the previous-count out value is not written |
+| `CloseHandle` on the handle a thread is waiting on | The close succeeds; the wait goes on to its timeout (`WAIT_TIMEOUT` after 2 s), as Restarts assumes for an orphan |
 
 ### Tests (suite section `s0_xsync`, normal suite, after `s0_base`; a probe `scripts/x1-sync-probe.c`)
 
@@ -766,8 +777,8 @@ APC interrupting an alertable remote wait; access refused by the descriptor and 
 machine policy event set by session 0 and seen by a session (the GPO lab's case); a mixed wait-any of a local and a
 global event in both orders, and a mixed wait-all refused. Rows from the review:
 
-- `x1_session0_ntsync_signal_wakes_session_waiter` (C1): on a kernel with `/dev/ntsync` and Wine's `ntsync` enabled,
-  a session 0 program's `SetEvent` on a `Global\` event wakes the session's waiter, and a session 0 program waiting on
+- `x1_session0_ntsync_signal_wakes_session_waiter` (C1): on a machine with `/dev/ntsync`, where the users' sessions
+  use it (session 0 never does), a session 0 program's `SetEvent` on a `Global\` event wakes the session's waiter, and a session 0 program waiting on
   it is woken by the session's `SetEvent`;
 - `x1_max_infinite_waits_leave_the_link_usable` (C2): a session with the per-peer maximum of `INFINITE` global waits
   still sets an event and opens a `Global\` section; the next wait fails with `ERROR_NO_SYSTEM_RESOURCES`; a timeout
