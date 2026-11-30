@@ -6265,3 +6265,21 @@ Wine `claude/b164-bridged-access-1165` (on batch 1165's Wine), docs/B164_BRIDGED
 - Tests: suite section `s0_bridge` (`scripts/b164-pipe-probe.c`): the measured "other account" grants through the
   bridge, a read-only and an outbound pipe, the proxy end's rows, a `FILE_CREATE_PIPE_INSTANCE` handle's lack of
   authority, a 32-bit client.
+
+## B183: one proxy descriptor for a holder's objects across Wine servers (2026-11-29)
+
+Wine `claude/b183-proxy-sd-1165` (on B164, on batch 1165's Wine), KNOWN_BUGS B183 (the B164 review):
+
+- `server/token.c`, `security.h`: `make_proxy_sd( granted )` (owner and group SYSTEM; the grant for Everyone and for
+  OWNER RIGHTS, which takes the owner's implicit `READ_CONTROL | WRITE_DAC` away: a session's system role is SYSTEM in
+  its own server) and `proxy_set_sd` (a holder's object refuses a new descriptor with 5: its descriptor only says what
+  session 0 or the session granted, and a change would change nothing there).
+- Users: B164's bridged pipe end (named_pipe.c), X3's remote process (session0_xproc.c, `.set_sd = proxy_set_sd`) and
+  X5's holder section (session0_xsection.c; `mapping_set_sd` in mapping.c refuses for a holder's section). Before,
+  X3's and X5's descriptors had no OWNER RIGHTS entry, so their SYSTEM owner got the implicit `WRITE_DAC`.
+- X3's and X5's holders also drop `WRITE_DAC`, `WRITE_OWNER` and `ACCESS_SYSTEM_SECURITY` from the grant they
+  keep, as B164's end does (dropped, not refused, for processes: programs open them with `PROCESS_ALL_ACCESS`).
+- Tests: `s0_xproc` `st_session0_process_proxy_has_no_owner_write_dac` (session 0's SYSTEM program: DuplicateHandle to
+  `WRITE_DAC` 5, 2 entries, `MAXIMUM_ALLOWED` without it); `s0_xsection`
+  `x5_holders_section_is_a_proxy_without_write_dac` (a section granting GA: no `WRITE_DAC`/`WRITE_OWNER`,
+  DuplicateHandle 5, 2 entries); B164's `s0_bridge` rows.
