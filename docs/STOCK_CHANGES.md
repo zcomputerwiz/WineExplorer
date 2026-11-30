@@ -6244,7 +6244,7 @@ the table in docs/B164_BRIDGED_PIPE_ACCESS.md, branch claude/b164-design):
 
 ## B201: a restricted token's disabled user SID is deny-only (2026-11-30)
 
-Wine `claude/b201-restricted-user` (on batch 1165's Wine eb9080f9), KNOWN_BUGS B201 (found by B165's tests).
+Wine `claude/b201-restricted-user` (on batch 1165's Wine eb9080f9; with B200), KNOWN_BUGS B201 (found by B165's tests).
 Server protocol 1005.
 
 - `server/token.c`: a token filtered with its user SID among the SIDs to disable (`CreateRestrictedToken`,
@@ -6257,3 +6257,15 @@ Server protocol 1005.
   allow ACE `FILE_READ_DATA` is denied; owner the user with an empty DACL, `READ_CONTROL` is denied; a deny ACE for the
   user still denies write while Everyone grants read.
 - Test: advapi32:security `test_restricted_token_user` (those rows, both architectures).
+
+## B200: NtImpersonateAnonymousToken (2026-11-30)
+
+Wine `claude/b201-restricted-user` (with B201, the same protocol 1005), KNOWN_BUGS B200 (found by B165's tests):
+
+- `server/token.c` (`token_create_anonymous`, request `impersonate_anonymous_token`), `server/protocol.def`,
+  `dlls/ntdll/unix/security.c`: the thread impersonates a new anonymous logon token, as Windows 11 makes it
+  (measured on the host): user, owner and primary group ANONYMOUS LOGON; no groups (Everyone does not include
+  anonymous); no privileges; Untrusted integrity; an impersonation token at impersonation level, session 0; its default
+  DACL 0xf01ff for Everyone and ANONYMOUS LOGON. Before, a stub returned `STATUS_NOT_IMPLEMENTED`.
+- Test: advapi32:security `test_anonymous_token` (the token's contents; an Everyone entry grants it nothing, an
+  ANONYMOUS LOGON entry does). B165's kernel32:pipe anonymous rows, skipped until now, run with it.
