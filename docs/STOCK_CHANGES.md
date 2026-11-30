@@ -6501,5 +6501,12 @@ virtual screen (two Wayland outputs side by side, such as a headless or a nested
 mode's position (`DM_POSITION`) is copied to `physical` in that case. Not a WineExplorer-only fault: stock Wine has the same
 line; real outputs usually list several modes, which is why it is rarely seen. Test: `scripts/wexbuild-root/wayland-placement-cases.sh`
 with two headless outputs (`CASE=move` stopped at "Win32 sees one monitor only" before; it now gets further and finds
-the next faults, KNOWN_BUGS B141). No Wine unit test: the monitor list comes from the driver (a test would need a driver with a
-single-mode source).
+the next faults, KNOWN_BUGS B208).
+
+No Wine unit test is possible through a real driver: the monitor list comes from the driver's `UpdateDisplayDevices`, and
+`user32:monitor` and `user32:sysparams` run on the test machine's own driver (winex11 reports several modes per output, so they never reach
+the single-mode path). Trace evidence (`WINEDEBUG=-all,+waylanddrv,+system`, two headless outputs, before the fix):
+`wayland_add_device_monitor name=HEADLESS-2 rc_monitor=rc_work=(1280,0)-(2560,800)` (the driver's rectangle),
+`add_modes current 1280x800 32bits 60Hz ... at (1280,0), host_modes_count 1` (win32u receives the position), and then
+`set_winstation_monitors   flags 0 virt (0,0)-(1280,800)` for that monitor (the rectangle derived from `source->physical`).
+With the change `wex-winctl monitors` lists `0 0 1280 800` and `1280 0 2560 800` (the `set_winstation_monitors` line with the change is to be added from the full build's trace).
