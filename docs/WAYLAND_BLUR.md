@@ -112,14 +112,24 @@ Backdrop blur adoption via SceneFX 0.3 is complete and verified. The default shi
   ```
 
 ### How to Run
-- Set `WEX_BLUR=1` in the environment when launching the compositor:
-  ```bash
-  WEX_BLUR=1 labwc
-  ```
-- In headless CI / software GLES2 environments (llvmpipe):
-  ```bash
-  WLR_BACKENDS=headless WLR_RENDERER=gles2 WLR_RENDERER_ALLOW_SOFTWARE=1 WEX_BLUR=1 labwc
-  ```
+- From 2026-11-29 the ISO ships two compositors: `wexcomp` (plain, pixman where there is no GPU, tint only) and `wexcomp-fx`
+  (built with `-Dscenefx=enabled`). A SceneFX build runs only on SceneFX's renderer (any other one hits the B148 assertion
+  in `fx_get_renderer`), so `server.c` of a SceneFX build always creates it, and exits with an error if it cannot. The Wayland
+  session script starts `wexcomp-fx` only when `WEX_BLUR=1` (or `auto`) is set and a DRM render node is accessible (opt-in until B150 and B152 are fixed; the default then becomes `auto`), and `wexcomp` otherwise or when `wexcomp-fx` does not
+  come up. A SceneFX build itself no longer reads `WEX_BLUR`.
+- Limits while `wexcomp-fx` is opt-in: the fallback to `wexcomp` covers only a start that fails (no `wex-shell-0` socket
+  within 10 seconds, or the process gone). A failure of `wexcomp-fx` after the socket is up, a crash or the exit that
+  follows a failed renderer re-creation after a GPU reset, has no fallback: the session ends, as with a `wexcomp` crash.
+  B150 (a black first frame after a start) is the open fault.
+- Before the default flips to `auto` (the batch that fixes B150 and B152): run the failing-`wexcomp-fx` case on an
+  installed image, not only in a VM with the test hook (2026-11-29 it was run with the hook on the B136 GPU VM, and the
+  other cases on an installed image). `scripts/wex-compositor-choice-test.sh SESSION_SCRIPT PLAIN_BIN FX_BIN` runs the
+  session's choice for real, headless; an `FX_BIN` that exits at once gives the fallback.
+- Lab note, VirtualBox: a VMSVGA 3D guest with `--paravirt-provider kvm` hung in the kernel right after vmwgfx's
+  "unsupported hypervisor" error in 2 of 3 boots (2026-11-29); with `none` the boot was normal. A lab VM setting, not an
+  image fault (not isolated further): use `--paravirt-provider none` for GPU test VMs.
+- Running a SceneFX build by hand on a GPU: `labwc` (the `-Dscenefx=enabled` build). In headless CI / software GLES2
+  environments (llvmpipe) it needs `WLR_BACKENDS=headless WLR_RENDERER_ALLOW_SOFTWARE=1`.
 
 ### Test Results
 - **Default build regression test**: `tests/wex/run-effects.sh` passes **32/32 tests** cleanly.
