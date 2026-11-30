@@ -158,7 +158,7 @@ c4_args          c4_build           n   c4
 c4_r13           c4_build           n   c4
 c4_r8            c4_build           nl  c4
 c4_e1s5          c4_build           n   c4
-c4_lab           c4_build           l   lab
+c4_lab           c4_r8              l   lab
 e1s10_issue      c4_build           l   lab
 c4_bad           c4_build           n   c4
 c4_race          c4_build           n   c4
