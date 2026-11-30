@@ -6492,3 +6492,40 @@ the buffer's old content or black, and shows them as a dark halo (4 of 12 and 10
 the buffer filled black, red or gray before drawing). The cost is that the scene under a blurred opaque node is drawn
 (overdraw under tinted windows; the CPU and context switches per frame were equal in the VM, a real GPU is not measured).
 Details, probes and the upstream text: `docs/SCENEFX_OCCLUDED_BLUR.md`.
+
+## B206, B207: protected process requests fail closed; extended process basic information (2026-11-30)
+
+Wine `claude/b206-b207-process-protection` (19d8cb88 B207, f6f112c9 B206, on development 2f580fd1), two commits, upstream candidates. Measured on Windows 11
+(build 26300, 64- and 32-bit, own probe; the Windows 8 answers from the Codex session agree):
+
+- **B207** (`ntdll: Accept PROCESS_EXTENDED_BASIC_INFORMATION ...`): `include/winternl.h` gains
+  `PROCESS_EXTENDED_BASIC_INFORMATION` (Size, BasicInfo, the flag bits; 64 bytes on x64, 32 on i386), and
+  `NtQueryInformationProcess(ProcessBasicInformation)` (`dlls/ntdll/unix/process.c`, the WoW64 thunk in
+  `dlls/wow64/process.c`, `struct32.h`) fills it for a buffer of exactly that size: Size set (its input value is
+  ignored, as on Windows), IsWow64Process for a 32-bit process on a 64-bit system, IsProcessDeleting once the process
+  has exited, the other flags 0 (Wine has no protected, frozen, background, secure or subsystem processes). Any size
+  other than the basic or the extended one returns `STATUS_INFO_LENGTH_MISMATCH` and leaves the buffer and the returned
+  length alone, as Windows does (Wine used to write the basic structure and length 48 into a larger buffer). The
+  48-byte call is unchanged. Why: programs probe the extended structure for the WoW64 and protection state of a
+  process and gave up on Wine's mismatch. Upstream would want it: a documented structure Windows has filled since
+  Vista.
+- **B206** (`kernelbase: Refuse CREATE_PROTECTED_PROCESS instead of ignoring it.`): `CreateProcess` dropped
+  `CREATE_PROTECTED_PROCESS` and started an ordinary process, reporting success. kernelbase now passes it on as
+  `PROCESS_CREATE_FLAGS_PROTECTED_PROCESS`, and `NtCreateUserProcess` refuses it with `STATUS_INVALID_IMAGE_HASH`
+  (error 577) once the image is known (errors about the image itself, a missing file or a non-image, come first, as on
+  Windows) and before anything is created; a protected request never falls back to exec'ing a Unix binary, and a
+  `PS_ATTRIBUTE_PROTECTION_LEVEL` asking for protection is refused the same way. `UpdateProcThreadAttribute` accepts
+  `PROC_THREAD_ATTRIBUTE_PROTECTION_LEVEL` (a DWORD; other sizes `ERROR_BAD_LENGTH`), and `CreateProcess` answers as
+  Windows does: without `CREATE_PROTECTED_PROCESS`, or with a level above `PROTECTION_LEVEL_PPL_APP` or
+  `PROTECTION_LEVEL_NONE`, error 87; levels 0 to 8, error 577; `PROTECTION_LEVEL_SAME` starts an ordinary process
+  (the caller is not protected either). `include/winbase.h` gains the `PROTECTION_LEVEL_*` constants. Nothing is
+  started on a refusal and `PROCESS_INFORMATION` is zeroed, as on Windows. Why: a caller must never be told it got
+  protection it did not get; programs that ask for a protected process expect 577 from an unsigned image and fall back.
+  Not implemented: protected processes themselves, signature checks (a signed, protection-eligible image is
+  unmeasured).
+
+Tests: kernel32:process `test_ProtectedProcess`, ntdll:info `test_query_process_extended_basic`. Assembled WoW64 build on wexgpo2 under Xvfb against the 2f580fd1 base:
+kernel32:process 0 failures at 64 and 32 bits (base 0); ntdll:info 0 at 64 bits, 1 at 32 bits on both base and branch
+(the existing `ThreadIoPriority is unavailable`). On Windows 11 (64/32) the new tests pass; the files keep the base's
+existing Windows failures (process.c `test_ProcThreadAttributeList` "mismatch", info.c 2 in an older test). Windows
+measurements: the side-session notes `b206-b207-measurements.md`.
