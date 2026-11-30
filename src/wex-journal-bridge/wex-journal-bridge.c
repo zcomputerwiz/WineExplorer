@@ -455,6 +455,7 @@ static void failure_text( const char *result, const struct unit_state *us, char 
  * each other (R5) */
 struct pending { char unit[128]; char desc[256]; char result[64]; char cursor[WEXJ_MAX_CURSOR]; uint64_t deadline; };
 static struct pending pendings[32];
+static char newest_cursor[WEXJ_MAX_CURSOR];  /* the newest entry read (the stored cursors stay in journal order) */
 
 static struct pending *pending_find( const char *unit )
 {
@@ -465,14 +466,21 @@ static struct pending *pending_find( const char *unit )
     return NULL;
 }
 
-static void emit_7034( struct pending *p )
+static void emit_7034( struct pending *p, int expired )
 {
     struct unit_state *us = unit_state( p->unit );
     char count[16];
     const char *strings[2] = { p->desc, count };
+    const char *cursor = expired && newest_cursor[0] ? newest_cursor : p->cursor;
+    unsigned int i;
 
+    /* the service resumes from the cursor of the row it stored last: a 7034 comes after its lookahead, so it carries
+     * the newest entry read (its own failure's cursor would replay the rows stored since). Only while another failure
+     * still waits does it keep its own (older) one, so that failure is read again after a restart (at least once) */
+    for (i = 0; i < sizeof(pendings) / sizeof(pendings[0]); i++)
+        if (pendings[i].unit[0] && &pendings[i] != p) cursor = p->cursor;
     snprintf( count, sizeof(count), "%u", us->failures );
-    send_event( "service-crash", WEXJ_LOG_SYSTEM, "Service Control Manager", EVT_ERROR, 7034, p->cursor, 2, strings );
+    send_event( "service-crash", WEXJ_LOG_SYSTEM, "Service Control Manager", EVT_ERROR, 7034, cursor, 2, strings );
     p->unit[0] = 0;
 }
 
@@ -482,7 +490,7 @@ static void expire_pendings(void)
     unsigned int i;
 
     for (i = 0; i < sizeof(pendings) / sizeof(pendings[0]); i++)
-        if (pendings[i].unit[0] && now >= pendings[i].deadline) emit_7034( &pendings[i] );
+        if (pendings[i].unit[0] && now >= pendings[i].deadline) emit_7034( &pendings[i], 1 );
 }
 
 /* rows 1-3: entries of PID 1 (its _PID and _UID are journald's) */
@@ -526,7 +534,7 @@ static void handle_pid1( sd_journal *j, const char *mid, const char *cursor )
         /* a failure again: the earlier one had no restart; other entries (resource accounting, which comes between
          * the failure and the scheduled restart) decide nothing */
         if (strcmp( mid, MID_UNIT_FAILED )) return;
-        emit_7034( p );
+        emit_7034( p, 0 );
     }
     if (!strcmp( mid, MID_PROCESS_EXIT ))
     {
@@ -541,7 +549,7 @@ static void handle_pid1( sd_journal *j, const char *mid, const char *cursor )
         us = unit_state( unit );
         us->failures++;
         for (i = 0; i < sizeof(pendings) / sizeof(pendings[0]) && pendings[i].unit[0]; i++);
-        if (i == sizeof(pendings) / sizeof(pendings[0])) emit_7034( &pendings[0] );
+        if (i == sizeof(pendings) / sizeof(pendings[0])) emit_7034( &pendings[0], 0 );
         if (i == sizeof(pendings) / sizeof(pendings[0])) i = 0;
         p = &pendings[i];
         snprintf( p->unit, sizeof(p->unit), "%s", unit );
@@ -640,6 +648,7 @@ static void process_entry( sd_journal *j )
     if ((uid_t)strtoul( uid, NULL, 10 ) == own_uid && uid[0] && !strcmp( ident, "wex-eventlog" )) return;
     if (prio >= 7) return;
     if (sd_journal_get_cursor( j, &cursor ) < 0 || !cursor) return;
+    if (strlen( cursor ) < sizeof(newest_cursor)) strcpy( newest_cursor, cursor );
 
     if (!strcmp( pid, "1" ) && !strcmp( uid, "0" )) handle_pid1( j, mid, cursor );
     else if (!strcmp( transport, "kernel" )) handle_kernel( j, prio, msg, cursor );
