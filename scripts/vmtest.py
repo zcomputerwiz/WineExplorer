@@ -132,8 +132,20 @@ def start(a):
     # guest caches it anyway); the balloon's free page reporting hands the pages a guest frees back to the host.
     # VMTEST_HOST_CACHE=1 restores QEMU's default cache mode, for a disk on a file system without O_DIRECT.
     drive_cache = "" if os.environ.get("VMTEST_HOST_CACHE") == "1" else ",cache=none"
+    # VMTEST_DISK_IF: the controller the disk is on (default virtio): ahci (the machine's own SATA controller, port 0), nvme
+    # or usb (usb-storage on the xhci controller), for a test of a root on each (installer/tests/initrd-trim-matrix.sh)
+    disk_if = os.environ.get("VMTEST_DISK_IF", "virtio")
+    if disk_if == "virtio":
+        disk_args = ["-drive", f"file={disk},if=virtio{drive_cache}"]
+    else:
+        controllers = {"ahci": ["-device", "ide-hd,drive=wexdisk,bus=ide.0,bootindex=0"],
+                       "nvme": ["-device", "nvme,drive=wexdisk,serial=wex0,bootindex=0"],
+                       "usb": ["-device", "usb-storage,drive=wexdisk,bootindex=0"]}
+        if disk_if not in controllers:
+            sys.exit(f"VMTEST_DISK_IF is virtio, ahci, nvme or usb, not {disk_if!r}")
+        disk_args = ["-drive", f"file={disk},if=none,id=wexdisk{drive_cache}"] + controllers[disk_if]
     cmd = ["qemu-system-x86_64", "-enable-kvm", "-cpu", "host", "-smp", "2", "-m", str(a.mem), "-machine", "q35",
-           "-drive", f"file={disk},if=virtio{drive_cache}", "-vga", "std", "-display", "none",
+           *disk_args, "-vga", "std", "-display", "none",
            "-nic", "user,model=virtio-net-pci", "-device", "qemu-xhci", "-device", "usb-tablet",
            "-qmp", f"unix:{d}/qmp.sock,server,nowait",
            "-serial", f"unix:{d}/serial.sock,server,nowait",
