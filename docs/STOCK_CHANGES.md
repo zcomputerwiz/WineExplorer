@@ -6492,3 +6492,35 @@ the buffer's old content or black, and shows them as a dark halo (4 of 12 and 10
 the buffer filled black, red or gray before drawing). The cost is that the scene under a blurred opaque node is drawn
 (overdraw under tinted windows; the CPU and context switches per frame were equal in the VM, a real GPU is not measured).
 Details, probes and the upstream text: `docs/SCENEFX_OCCLUDED_BLUR.md`.
+
+## X1 (stock part): a wait may belong to a waiter in another server, and a mutex owner may be one (2026-11-30)
+
+Wine `claude/x1-remote-waiter` (on batch 1165's `eb9080f9`), `docs/SESSION0_CROSS_SERVER.md` ("X1 design", Q3 and
+its two conditions). Reviewed on its own before the rest of X1. No protocol change.
+
+- `server/thread.c`: `check_wait`'s object loop becomes `check_wait_objects()` and `end_wait`'s body `finish_wait()`;
+  a thread's wait and a remote wait both use them, so there is one copy of the wait semantics. `struct thread_wait`
+  gets a remote waiter's identity, a completion callback and its context. `remote_wait_start()` builds a wait with no
+  thread, no timeout and no APCs (the waiter's own server keeps those and cancels); `remote_wait_cancel()` withdraws
+  it; `wake_up()` takes one branch per queue entry, `wake_thread()` for an entry with a thread and
+  `wake_remote_wait()` for one without. `remote_wait_start()` refuses with `STATUS_NOT_SUPPORTED` when the server uses
+  in-process syncs (`ntsync`), which are signaled without `wake_up()`; session 0 never does (X0 condition 3).
+  It accepts events, mutexes and semaphores only, `STATUS_OBJECT_TYPE_MISMATCH` otherwise (the review's R1: other
+  types' callbacks expect a waiter thread and would dereference NULL). `done()` runs inside `wake_up()`'s walk of an
+  object's queue, so it may only record the status and queue the reply: it releases no object reference (the X
+  layer defers that), waits, signals or wakes nothing, and never calls `remote_wait_cancel()` (asserted; R2).
+- `server/mutex.c`: a mutex owner is a thread or a remote identity `(peer, tid)`, kept on a list of remotely owned
+  mutexes; `do_grab`/`do_release` take either; `remote_mutex_grab`, `remote_mutex_release`, `remote_mutex_query` and
+  `abandon_remote_mutexes` (one thread of a peer, or all of them when its server dies) are the X layer's entry points.
+  The recursion count stays at the owner. In-process mutexes are refused (`STATUS_NOT_SUPPORTED`). The peer is
+  compared as a pointer, so the X layer abandons a peer's mutexes before it frees the peer.
+- `server/thread.h`: `struct remote_owner`, `remote_wait_done_fn` and the declarations.
+
+Why upstream Wine does not need it: a stock prefix has one wineserver, so every waiter and every mutex owner is a
+thread of that server. WineExplorer runs session 0 and each user's session in separate servers, and `Global\`
+events, mutexes and semaphores live in session 0's; a session's thread waiting on one, or owning one, is in another
+server. Upstream would need this only if it ever shared objects between servers.
+
+Test: Wine's own `kernel32:sync`, `ntdll:om`, `ntdll:sync`, `kernel32:thread` and `kernel32:process` at 64 and 32
+bits, unchanged by the factoring (the local path): all pass with 0 failures on wexgpo2 (2026-11-30), as do the
+suite sections `s0_base` and `s0_xsection`; the remote path is exercised by X1's suite section `s0_xsync`.
