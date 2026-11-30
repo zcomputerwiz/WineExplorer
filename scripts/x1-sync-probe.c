@@ -29,6 +29,10 @@
  *   name NAME                                     NtQueryObject(ObjectNameInformation) is \BaseNamedObjects\NAME
  *   local-absent NAME                             Local\NAME (another session's) is not visible (2)
  *   local-event NAME SECONDS                      create Local\NAME and hold it
+ *   mixed NAME lg|gl local|remote MS [DELAY]      a wait-any on {local, Global\NAME} in that order; the winner's index
+ *                                                 is expected (local: set by this program after DELAY ms, 1500)
+ *   mixed-all NAME                                a mixed wait-all is refused (50, B204)
+ *   orphan, caps, selfset, kill-waiter, vquery, apc-race: see their comments
  */
 #include <windows.h>
 #include <winternl.h>
@@ -129,9 +133,10 @@ static DWORD WINAPI apc_thread_ms(void *arg)
     return 0;
 }
 
+static volatile int set_delay = 1500;
 static DWORD WINAPI set_later_thread(void *arg)
 {
-    Sleep(1500);
+    Sleep(set_delay);
     SetEvent((HANDLE)arg);
     return 0;
 }
@@ -506,6 +511,7 @@ int main(int argc, char **argv)
         expect = !strcmp(argv[4], "local") ? !local_first : local_first;
         if (!strcmp(argv[4], "local"))
         {
+            if (argc >= 7) set_delay = atoi(argv[6]);  /* the lab rows: after session 0 decided a remote grant */
             t = CreateThread(NULL, 0, set_later_thread, l, 0, NULL);
             CloseHandle(t);
         }

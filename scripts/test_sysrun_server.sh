@@ -6852,7 +6852,7 @@ X1KPID="$(tr -d '\r' < "$ROOT/x1l-k.out" | sed -n 's/^pid=//p' | head -1)"
 x1l_std x1_kernel_apcs_reach_the_waiter vquery "$X1KPID" 20
 X1W1="$(x0 "$(s0pid)" x1 waits | x0fld waits)"
 [ "$((X1W1 - X1W0))" = 1 ] || fail "x1: a kernel APC sent another WAIT ($X1W0 -> $X1W1)"
-ok x1_kernel_apc_sends_no_second_wait
+ok x1_kernel_apc_sends_no_second_wait_for_a_pure_remote_wait
 s0_wine "$X1P" set WexX1K | tr -d '\r' | grep -q '^set=PASS' || fail "x1: session 0 could not set"
 x1l_done $X1BG "$ROOT/x1l-k.out" x1_waiter_gets_the_grant_after_kernel_apcs wait
 # a user APC racing a decided grant
@@ -6863,6 +6863,33 @@ x1l_bg "$ROOT/x1l-y.out" apc-race WexX1Y 8000
 s0_wine "$X1P" set WexX1Y | tr -d '\r' | grep -q '^set=PASS' || fail "x1: session 0 could not set"
 x1l_done $X1BG "$ROOT/x1l-y.out" x1_user_apc_racing_a_grant_returns_the_grant apc-race
 x0 "$(s0pid)" x1 delay 0 >/dev/null
+# step 5: a mixed wait-any whose local event wins while session 0's grant of the global object is decided (its reply
+# held): the grant goes back, so a semaphore's count is unchanged, an auto-reset event is still set, and an abandoned
+# mutex is still abandoned for the next waiter (A1)
+s0_wine "$X1P" sem WexX1MS 0 2 "$X1SD" 120 >/dev/null 2>&1 &
+s0_wine "$X1P" event WexX1ME auto 0 "$X1SD" 120 >/dev/null 2>&1 &
+s0_wine "$X1P" mutex WexX1MA free "$X1SD" 120 >/dev/null 2>&1 &
+sleep 4
+x0 "$(s0pid)" x1 delay 15000 >/dev/null
+x1l_bg "$ROOT/x1l-ms.out" mixed WexX1MS lg local 30000 12000
+s0_wine "$X1P" sem-release WexX1MS 1 0 | tr -d '\r' | grep -q '^sem-release=PASS' || fail "x1: session 0 could not release"
+x1l_done $X1BG "$ROOT/x1l-ms.out" x1_mixed_local_winner_during_a_semaphore_grant mixed
+s0_wine "$X1P" query-sem WexX1MS 1 2 | tr -d '\r' | grep -q '^query-sem=PASS' || fail x1_mixed_local_winner_leaves_the_semaphore_count
+ok x1_mixed_local_winner_leaves_the_semaphore_count
+x1l_bg "$ROOT/x1l-me.out" mixed WexX1ME lg local 30000 12000
+s0_wine "$X1P" set WexX1ME | tr -d '\r' | grep -q '^set=PASS' || fail "x1: session 0 could not set"
+x1l_done $X1BG "$ROOT/x1l-me.out" x1_mixed_local_winner_during_an_auto_event_grant mixed
+x0 "$(s0pid)" x1 delay 0 >/dev/null
+s0_wine "$X1P" wait WexX1ME 0 0 | tr -d '\r' | grep -q '^wait=PASS' || fail x1_mixed_local_winner_leaves_the_auto_event_set
+ok x1_mixed_local_winner_leaves_the_auto_event_set
+x1l_std x1_mutex_abandoned_by_a_sessions_thread abandon WexX1MA
+x0 "$(s0pid)" x1 delay 15000 >/dev/null
+x1l_bg "$ROOT/x1l-ma.out" mixed WexX1MA lg local 30000 12000
+x1l_done $X1BG "$ROOT/x1l-ma.out" x1_mixed_local_winner_during_an_abandoned_mutex_grant mixed
+x0 "$(s0pid)" x1 delay 0 >/dev/null
+s0_wine "$X1P" wait WexX1MA 5000 128 | tr -d '\r' | grep -q '^wait=PASS' ||
+    fail x1_given_back_abandoned_mutex_is_still_abandoned
+ok x1_given_back_abandoned_mutex_is_still_abandoned
 wait
 kill_servers
 true; ); section_leave $?; fi

@@ -152,7 +152,9 @@ consumed** (`server/thread.c`). So:
   Session 0 records the waiting thread under the caller's server's lease, so mutex ownership and abandonment (the
   thread or its server ends) are kept at the owner. Timeouts and alerts (APCs) cancel the remote wait; a cancel that
   crosses a grant gives the grant back by the owner's own rules (it is still one coordinator).
-- **Wait-any mixing local and global objects: a loop in ntdll, with hints.** The caller's server cannot always look
+- **Wait-any mixing local and global objects: a loop in ntdll, with hints.** (X1 replaced this for sessions with
+  server syncs by step 5, a wait call in the holder's server: "X1 design", "Mixed waits". It stays the design for
+  sessions with `/dev/ntsync`, B210.) The caller's server cannot always look
   at its local objects itself: with `/dev/ntsync`, Wine's events, mutexes and semaphores are in-process objects that
   ntdll waits on in the kernel and the server never sees (`server/inproc_sync.c`, `event.c`, `mutex.c`). So:
   - Each remote object in the caller's server has a **hint**: an internal sync object (`create_internal_sync`), set
@@ -757,8 +759,9 @@ which advances with `WEX_X_ACK`, and the caps are C2's.
 
 ### Mixed waits
 
-- **Wait-any mixing local and global objects is in X1** (review: yes): M2's hint loop (subscription notices set
-  hints, ntdll waits on locals plus hints, one `TRY` per winning hint), on X0's subscriptions and tries as built.
+- **Wait-any mixing local and global objects is in X1** (review: yes): by the mechanism below (step 5, in the
+  holder's server), which replaced M2's hint loop for sessions with server syncs; the hint loop stays the design for
+  sessions with `/dev/ntsync` (B210).
   Before X1 a `Global\` event was local, so a program waiting on `{local event, Global\ event}` works today (wrongly
   scoped, but it works); X1 must not turn that into `STATUS_NOT_SUPPORTED`. Subscriptions keep their own cap (4096
   per account) and are not pending waits.
@@ -780,7 +783,12 @@ which advances with `WEX_X_ACK`, and the caps are C2's.
 
   Timeouts and APCs end a mixed wait at once, with no hold: the give-back cancel covers a grant that raced them. A
   kernel APC also ends the wait call, so the re-select sends a new `WEX_X_WAIT`; the "no second WAIT" property is
-  for pure remote waits only. This replaces M2's ntdll hint loop and needs no subscriptions or `TRY` for these types.
+  for pure remote waits only. This replaces M2's ntdll hint loop while the sessions use server syncs, which is every
+  configuration shipped and tested today (B210), and needs no subscriptions or `TRY` for these types. Its limit: with
+  `/dev/ntsync` in a session, local events, mutexes and semaphores are in-process objects. The server cannot wait on
+  those (`inproc_sync_ops` has no `add_queue`), so a mixed wait there fails with `STATUS_OBJECT_TYPE_MISMATCH`. For
+  that kernel, M2's hint loop (ntdll waits in the kernel on the locals plus in-process hints) stays the design, to
+  build when such a kernel comes (B210).
 - **Wait-all mixing local and global objects**: refused with `STATUS_NOT_SUPPORTED`, as M2 says, with KNOWN_BUGS
   row B204 that names the regression: such a wait worked, scoped per session,
   before X1.
@@ -894,7 +902,7 @@ Go in direction, with C1 and C2 required before code; all written in above.
 
 ## Questions answered in review (draft 2)
 
-1. Lowest index among ready objects matters (`{stop, work}` patterns): kept by M2's hint loop.
+1. Lowest index among ready objects matters (`{stop, work}` patterns): kept by M2's hint loop (X1's step 5: kept when the wait starts; a local object becoming ready during a remote grant's flight may lose to it, a race).
 2. A remote process whose owner server died reports signaled, once the epoch is confirmed ended (M6).
 3. B76's query classes cannot be derived statically: a FIXME per unsupported class and one lab run (M3).
 4. Quotas: in-flight caps with the starting values in M0.
