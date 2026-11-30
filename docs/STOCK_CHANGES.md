@@ -6241,3 +6241,31 @@ the table in docs/B164_BRIDGED_PIPE_ACCESS.md, branch claude/b164-design):
 - Tests: kernel32:pipe `test_pipe_client_access` (the measured rows, granted access by `NtQueryObject`, and a handle
   with only `FILE_CREATE_PIPE_INSTANCE` cannot write, read or set the pipe's state). Both architectures pass apart from
   B170's known lines.
+
+## X1 (stock part): a wait may belong to a waiter in another server, and a mutex owner may be one (2026-11-30)
+
+Wine `claude/x1-remote-waiter` (on batch 1165's `eb9080f9`), `docs/SESSION0_CROSS_SERVER.md` ("X1 design", Q3 and
+its two conditions). Reviewed on its own before the rest of X1. No protocol change.
+
+- `server/thread.c`: `check_wait`'s object loop becomes `check_wait_objects()` and `end_wait`'s body `finish_wait()`;
+  a thread's wait and a remote wait both use them, so there is one copy of the wait semantics. `struct thread_wait`
+  gets a remote waiter's identity, a completion callback and its context. `remote_wait_start()` builds a wait with no
+  thread, no timeout and no APCs (the waiter's own server keeps those and cancels); `remote_wait_cancel()` withdraws
+  it; `wake_up()` takes one branch per queue entry, `wake_thread()` for an entry with a thread and
+  `wake_remote_wait()` for one without. `remote_wait_start()` refuses with `STATUS_NOT_SUPPORTED` when the server uses
+  in-process syncs (`ntsync`), which are signaled without `wake_up()`; session 0 never does (X0 condition 3).
+  Keyed events and ALPC, the other users of `get_wait_queue_thread()`, are never given a remote waiter.
+- `server/mutex.c`: a mutex owner is a thread or a remote identity `(peer, tid)`, kept on a list of remotely owned
+  mutexes; `do_grab`/`do_release` take either; `remote_mutex_grab`, `remote_mutex_release`, `remote_mutex_query` and
+  `abandon_remote_mutexes` (one thread of a peer, or all of them when its server dies) are the X layer's entry points.
+  The recursion count stays at the owner. In-process mutexes are refused (`STATUS_NOT_SUPPORTED`).
+- `server/thread.h`: `struct remote_owner`, `remote_wait_done_fn` and the declarations.
+
+Why upstream Wine does not need it: a stock prefix has one wineserver, so every waiter and every mutex owner is a
+thread of that server. WineExplorer runs session 0 and each user's session in separate servers, and `Global\`
+events, mutexes and semaphores live in session 0's; a session's thread waiting on one, or owning one, is in another
+server. Upstream would need this only if it ever shared objects between servers.
+
+Test: Wine's own `kernel32:sync`, `ntdll:om`, `ntdll:sync`, `kernel32:thread` and `kernel32:process` at 64 and 32
+bits, unchanged by the factoring (the local path): all pass with 0 failures on wexgpo2 (2026-11-30), as do the
+suite sections `s0_base` and `s0_xsection`; the remote path is exercised by X1's suite section `s0_xsync`.
