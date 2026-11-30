@@ -5916,9 +5916,11 @@ ok st_journal_service_restart_resumes_without_a_duplicate
 # service resumes from the cursors it stored itself only (System and Linux, the bridge's own rows): after a restart,
 # no duplicate and no gap Warning (the review's R1)
 NGAP=$(jevs read System | grep -c 'id=6 type=2 source=Linux Kernel' || true)   # grep -c exits 1 on a count of 0
-# the bridge's rows (without their record numbers): the service's own start and stop rows come and go on a restart
-jrows() { jevs read System | grep -E 'source=(Service Control Manager|Disk|Linux Kernel) ' | sed 's/^rec=[0-9]* //' | sort; }
-want System "id=7034 .*first=wexj-restart-$R.service" || true   # its lookahead may still run: in the snapshot, not after
+# the bridge's rows (without their record numbers): the service's own start and stop rows come and go on a restart.
+# The restart unit's 7034 is left out: it waits for its lookahead, and a resume may give it again (at least once,
+# docs/EVENTLOG_JOURNAL.md); a forged oldest cursor would replay the section's earlier rows, which stay compared
+jrows() { jevs read System | grep -E 'source=(Service Control Manager|Disk|Linux Kernel) ' |
+          grep -v "id=7034 .*first=\(wexj-restart-$R.service\|WexJ Restart Test\)" | sed 's/^rec=[0-9]* //' | sort; }
 JSYS="$(jrows)" NLIN=$(jevs read Linux | grep -c '^rec=' || true)
 OUT="$(as_wine "$STD" "$ROOT/probes/evp64.exe" forgecursor System 'Linux Kernel' 4)"
 grep -q '^forgecursor=0' <<<"$OUT" || { echo "$OUT" >&2; jfail "journal: the standard user's forged cursor record was not written"; }
