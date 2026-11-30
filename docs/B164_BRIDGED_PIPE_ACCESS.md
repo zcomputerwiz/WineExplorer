@@ -1,7 +1,8 @@
 # B164: a bridged pipe open is checked with the client's own access
 
-Design draft 1, 2026-11-29, for the reviewer's sign-off. KNOWN_BUGS B164 (reviewer, B162 review); X0's area. Wine base:
-the bridge as in batch 1164 (`claude/bridge-session-services` 8d7fb771, on development 5e66a811).
+Design draft 2, 2026-11-29 (draft 1 plus the Windows measurement and its consequence, step 5), for the reviewer's
+sign-off. Session link version 11 is reserved for it (the orchestrator). KNOWN_BUGS B164 (reviewer, B162 review);
+X0's area. Wine base: the bridge as in batch 1164 (`claude/bridge-session-services` 8d7fb771, on development 5e66a811).
 
 ## The bug
 
@@ -29,7 +30,7 @@ client's request, and the handle in the session never carries more than session 
 
 1. **Wire.** The PIPE request carries the client's access after the opener's process id (4 bytes, the value
    `named_pipe_open_file` received, generic bits and `MAXIMUM_ALLOWED` as asked). `WEX_SESSION0_VERSION` goes up by
-   one (the next free number when this lands: X5 takes 10, so 11 unless the orchestrator says otherwise); a server and
+   one, to 11 (reserved; X5 takes 10); a server and
    session 0 of different versions do not link, as for every earlier change of the link protocol. PIPE_WAIT carries
    nothing new (no instance, no access).
 2. **Holder** (the session's server): `named_pipe_open_file` passes `access` to `pipe_bridge_open_remote`, which passes
@@ -49,30 +50,54 @@ client's request, and the handle in the session never carries more than session 
      resolves `MAXIMUM_ALLOWED` to it. No change outside named_pipe.c;
    - b) a narrowing hook in the create_file path for bridged ends. More general, but it touches file.c.
    A request session 0 refused never reaches the holder's handle (the open fails with session 0's status).
-5. **What may change for clients.** A client that opens a session 0 pipe with `GENERIC_WRITE` now asks for
-   `FILE_APPEND_DATA`, which is `FILE_CREATE_PIPE_INSTANCE` for a pipe (the type's write mapping includes it): a pipe
-   whose descriptor does not grant it refuses that client, as the same open from session 0 itself already does since
-   B159. Before the code, every client of a bridged pipe is checked for the access it opens with: svcctl (rpcrt4's
-   ncacn_np client), eventlog (L2's advapi32), accounts (H1), wexelevate.r9 (the agent), msi's custom action endpoint
-   and the services' ncalrpc endpoints (B167 descriptors). A client that asks for more than it uses is narrowed to what
-   it uses (as Windows clients must be, see below); none may need a wider descriptor.
+5. **The client open's own rules (measured, below), in one helper for both paths.** Windows checks a client open with
+   the mapped request plus `SYNCHRONIZE | FILE_READ_ATTRIBUTES`, **without** `FILE_CREATE_PIPE_INSTANCE`
+   (`FILE_APPEND_DATA`, which `GENERIC_WRITE` brings): that bit is never checked against the descriptor on a client
+   open, yet the handle gets it (a client end cannot make instances with it: instances are made on the name, checked
+   apart, B162). So a `GENERIC_WRITE` client of a `0x12019b` pipe gets in on Windows, and Wine's local open (B159)
+   refuses it today: the same deviation as the bridge's. A helper `pipe_client_check( token, pipe, access, &granted )`
+   does it for `named_pipe_open_file` and `pipe_bridge_accept` alike: map, drop `FILE_CREATE_PIPE_INSTANCE` from the
+   check, add `SYNCHRONIZE | FILE_READ_ATTRIBUTES`, check (resolving `MAXIMUM_ALLOWED`), then give back what was asked
+   (the instance bit included) or, for `MAXIMUM_ALLOWED`, what the descriptor grants. No client of a bridged pipe
+   (svcctl, eventlog, accounts, wexelevate.r9, msi's custom action endpoint, the services' ncalrpc endpoints) then
+   needs a wider descriptor; each is still checked once against the new rows.
 
 ## Windows
 
-On Windows the client's open is checked against the pipe's descriptor with the client's own access, and the default
-descriptor gives Everyone read only, so another account's `GENERIC_WRITE` open of a pipe made with a NULL descriptor is
-refused (Microsoft's documentation of named pipe security; B165 is Wine's missing default). To measure before the code,
-with the orchestrator's OK, on the lab Windows VM: a pipe server under one account (NULL descriptor, and one granting
-Everyone `0x12019b`), a client under another account opening with `GENERIC_READ`, `GENERIC_READ|GENERIC_WRITE`,
-`FILE_READ_DATA|FILE_WRITE_DATA`, `MAXIMUM_ALLOWED`, and the granted access read back with `NtQueryObject`. The rows
-become the tests' expectations.
+Measured 2026-11-29 on the Windows host (Windows 11, build 26300; a black-box probe in one process: a pipe instance per
+attempt, the client open by `CreateFile`, the handle's access by `NtQueryObject(ObjectBasicInformation)`). "Other" is
+the same user with a restricted token (the user's SID and Administrators deny-only), so only Everyone-type ACEs apply;
+"anonymous" impersonates the anonymous token. Granted access in hex, or the error:
+
+| request | NULL descriptor: creator | other | anonymous | `D:(A;;0x12019b;;;WD)`: creator | other | anonymous |
+| --- | --- | --- | --- | --- | --- | --- |
+| `GENERIC_READ` | 120089 | 120089 | 120089 | 120089 | 120089 | 5 |
+| `GENERIC_READ\|GENERIC_WRITE` | 12019f | 5 | 5 | 12019f | 12019f | 5 |
+| `GENERIC_WRITE` | 120196 | 5 | 5 | 120196 | 120196 | 5 |
+| `FILE_READ_DATA\|FILE_WRITE_DATA` | 100083 | 5 | 5 | 100083 | 100083 | 5 |
+| `FILE_GENERIC_READ\|FILE_WRITE_DATA` | 12008b | 5 | 5 | 12008b | 12008b | 5 |
+| `MAXIMUM_ALLOWED` | 1f01ff | 120089 | 120089 | 16019b | 12019b | 5 |
+| `READ_CONTROL\|WRITE_DAC` | 160080 | 5 | 5 | 160080 | 5 | 5 |
+| `FILE_CREATE_PIPE_INSTANCE` | 100084 | 100084 | 100084 | 100084 | 100084 | 5 |
+
+What it shows:
+
+- the default descriptor (B165) gives Everyone and anonymous read: their write opens fail with 5;
+- every grant carries `SYNCHRONIZE | FILE_READ_ATTRIBUTES` (0x100080) besides the request;
+- `FILE_CREATE_PIPE_INSTANCE` (4) is not checked on a client open: `GENERIC_WRITE` (0x120196, which has it) gets into
+  a `0x12019b` pipe, and a bare 4 is granted wherever the client may read the attributes;
+- `MAXIMUM_ALLOWED` gives what the descriptor grants (the owner's implicit `READ_CONTROL | WRITE_DAC` for the creator,
+  0x16019b on the `0x12019b` pipe).
+
+The rows are the tests' expectations, for local and bridged opens alike. (The lab VM was offered for this and not
+needed: the restricted token stands in for another account.)
 
 ## Tests (suite section s0_bridge, a probe of the session's standard user)
 
 - a session 0 pipe whose descriptor grants Everyone read only: a read-only open succeeds (refused before), a read and
   write open is refused;
-- a pipe granting `0x12019b`: `GENERIC_READ|GENERIC_WRITE` is refused (`FILE_CREATE_PIPE_INSTANCE`),
-  `FILE_READ_DATA|FILE_WRITE_DATA` succeeds; the handle's access (`NtQueryObject`) is what was asked;
+- a pipe granting `0x12019b`: `GENERIC_READ|GENERIC_WRITE` succeeds with 0x12019f (the instance bit unchecked),
+  `READ_CONTROL|WRITE_DAC` is refused; the handle's access (`NtQueryObject`) is the table's, locally and bridged;
 - `MAXIMUM_ALLOWED`: the handle's access is what session 0 granted, not more; `DuplicateHandle` to `WRITE_DAC` fails;
 - a pipe shared for read only: a read-only open succeeds, a write open is refused (sharing);
 - the existing rows (svcctl, eventlog, accounts, the broker, msi, the B173 refusal) unchanged.
