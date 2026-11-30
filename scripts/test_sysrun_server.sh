@@ -124,8 +124,10 @@ fatal()   # a failure that ends the suite even inside a section (shared state th
 # state must never give passes. The summary lists every section with PASS, FAIL or SKIP; the exit status is 1 when
 # a section failed. What a section defines (functions, variables) is handed back to the suite's shell afterwards;
 # after a failure only the names that are new, so the suite's own state stays that of the restored snapshot.
-# The table: the name, the sections it needs (- for none), the suites it belongs to (n the normal suite, l the lab
-# suite; the lab suite runs its own sections and a smoke set of ordinary ones with the lab build, chosen to cover
+# The table: the name, the sections it needs (- for none), the suites it belongs to (n the normal suite's first run,
+# 2 its second run, l the lab suite; the normal suite runs as two runs, WEX_NORMAL_PART=1 and 2, so that neither nears
+# the cap: a run also runs, again, the sections of the other run that its own sections need; without WEX_NORMAL_PART
+# both run in one; the lab suite runs its own sections and a smoke set of ordinary ones with the lab build, chosen to cover
 # what the lab build's flags change: the server's registry, token, process and file paths, wexhost, the profile
 # DLLs of both ABIs, the broker, consent and session 0; WEX_LAB_FULL=1 runs every section there), and its group.
 # WEX_SUITE_ONLY=NAME[,NAME...] takes section and group names and runs those sections and the ones they need: a
@@ -214,24 +216,24 @@ s0_journal       s0_base            n   s0
 s0_x0            s0_base            l   lab
 s0_x1lab         s0_base            l   lab
 s0_accounts_svc  s0_base            n   s0
-s0_accounts_chain s0_base,c5_build  n   s0
+s0_accounts_chain s0_base,c5_build  2   s0
 s0_netapi_lab    s0_base,c5_build   l   lab
-gp_registry      s0_base            n   gp
-gp_local         s0_base            n   gp
-gp_template      s0_base            n   gp
-gp_netaccounts   s0_base            n   gp
-gp_spool         s0_base            n   gp
-gp_edit          s0_base            n   gp
-gp_users         s0_base            n   gp
-gp_secpol        s0_base            n   gp
-gp_join          s0_base            n   gp
-gp_list          s0_base            n   gp
-gp_domain        s0_base            n   gp
-dom_logon        s0_base            n   gp
-s0_save          s0_token           n   s0
+gp_registry      s0_base            2   gp
+gp_local         s0_base            2   gp
+gp_template      s0_base            2   gp
+gp_netaccounts   s0_base            2   gp
+gp_spool         s0_base            2   gp
+gp_edit          s0_base            2   gp
+gp_users         s0_base            2   gp
+gp_secpol        s0_base            2   gp
+gp_join          s0_base            2   gp
+gp_list          s0_base            2   gp
+gp_domain        s0_base            2   gp
+dom_logon        s0_base            2   gp
+s0_save          s0_token           2   s0
 r8e2e            c4_build           l   lab
-own_prefix       -                  n   own
-own_broker       c4_build           n   own
+own_prefix       -                  2   own
+own_broker       c4_build           2   own
 '
 declare -A SEC_DEPS=() SEC_SUITES=() SEC_GRP=() SEC_RES=() SEC_WHY=() SEC_SEL=()
 SEC_ORDER=()
@@ -240,8 +242,14 @@ while read -r sec_n sec_d sec_s sec_g; do
     SEC_ORDER+=("$sec_n"); SEC_SUITES[$sec_n]="$sec_s"; SEC_GRP[$sec_n]="$sec_g"
     SEC_DEPS[$sec_n]=""; [ "$sec_d" = - ] || SEC_DEPS[$sec_n]="${sec_d//,/ }"
 done <<<"$SEC_TABLE"
-SEC_SUITE=n
-if [ "${WEX_E1S6_LAB:-0}" = 1 ]; then SEC_SUITE=l; [ "${WEX_LAB_FULL:-0}" != 1 ] || SEC_SUITE=nl; fi
+# the suite letters this run takes: the normal suite's two runs (WEX_NORMAL_PART 1 or 2, else both), or the lab suite
+case "${WEX_NORMAL_PART:-}" in
+    1) SEC_SUITE=n ;;
+    2) SEC_SUITE=2 ;;
+    '') SEC_SUITE=n2 ;;
+    *) echo "WEX_NORMAL_PART: 1 or 2, not '$WEX_NORMAL_PART'" >&2; exit 2 ;;
+esac
+if [ "${WEX_E1S6_LAB:-0}" = 1 ]; then SEC_SUITE=l; [ "${WEX_LAB_FULL:-0}" != 1 ] || SEC_SUITE=n2l; fi
 SEC_DIR="$ROOT/sections"; SNAP="$ROOT/snapshot"
 SEC_FAILED=""; SEC_FATAL=""; SEC_LAST=""; SEC_CUR=""; SEC_LEFTOVERS=""
 SEC_EL=""      # the user whose session (el_up) is up between sections: a restore brings it back
@@ -266,13 +274,27 @@ if [ -n "${WEX_SUITE_ONLY:-}" ]; then
     done
     echo "NOTE: WEX_SUITE_ONLY=$WEX_SUITE_ONLY: only these sections and the ones they need run (PARTIAL, not a merge check)"
 fi
+# one run of the normal suite: the sections of the other run that its own (selected) sections need run here too
+declare -A SEC_PARTDEP=()
+sec_partdep() { local sec_d; for sec_d in ${SEC_DEPS[$1]}; do [ -n "${SEC_PARTDEP[$sec_d]:-}" ] || { SEC_PARTDEP[$sec_d]=1; sec_partdep "$sec_d"; }; done; }
+if [ "$SEC_SUITE" = n ] || [ "$SEC_SUITE" = 2 ]; then
+    for sec_n in "${SEC_ORDER[@]}"; do
+        [[ "${SEC_SUITES[$sec_n]}" == *"$SEC_SUITE"* ]] || continue
+        [ -z "${WEX_SUITE_ONLY:-}" ] || [ -n "${SEC_SEL[$sec_n]:-}" ] || continue
+        sec_partdep "$sec_n"
+    done
+    echo "NOTE: the normal suite's run $([ "$SEC_SUITE" = n ] && echo 1 || echo 2) of 2 (WEX_NORMAL_PART)"
+fi
 sec_in_groups() { local sec_n sec_g; for sec_n in "${SEC_ORDER[@]}"; do for sec_g; do [ "${SEC_GRP[$sec_n]}" != "$sec_g" ] || echo "$sec_n"; done; done; }
 sec_ok() { [ "${SEC_RES[$1]:-}" = PASS ]; }
 sec_static_skip()   # NAME: why the section does not run in this run (suite, switches, selection); nothing when it does
 {
     local n="$1"
     case "$SEC_SUITE" in
-        n) [[ "${SEC_SUITES[$n]}" == *n* ]] || { echo "lab suite only"; return; } ;;
+        n|2) [[ "${SEC_SUITES[$n]}" == *"$SEC_SUITE"* ]] || [ -n "${SEC_PARTDEP[$n]:-}" ] || {
+                 if [[ "${SEC_SUITES[$n]}" == *[n2]* ]]; then echo "the normal suite's other run (WEX_NORMAL_PART)"
+                 else echo "lab suite only"; fi; return; } ;;
+        n2) [[ "${SEC_SUITES[$n]}" == *[n2]* ]] || { echo "lab suite only"; return; } ;;
         l) [[ "${SEC_SUITES[$n]}" == *l* ]] || { echo "normal suite only; the lab suite runs its own sections and a smoke set"; return; } ;;
     esac
     case "${SEC_GRP[$n]}" in

@@ -393,10 +393,11 @@ the owner's `Debian` (the VM test distro, with other agents' guests in it).
 | Mode | Does | When | Minutes (2026-11-14) |
 |---|---|---|---|
 | `labsuite` | lab suite only (its own sections and a smoke set since 2026-11-23) | lab scripts, verifier, worker or the suite script changed | about 16 before 2026-11-23, 7 after |
-| `normalsuite` | normal suite and broker test on the recorded build | a rerun after a fix to the normal suite's script | about 23 |
+| `normalsuite` | normal suite (its two runs) and broker test on the recorded build | a rerun after a fix to the normal suite's script | about 23 (85 by 1168) |
+| `normal1suite`, `normal2suite` | one of the normal suite's two runs (`normal1suite` with the broker test) | a rerun of the run that failed | about 45, about 40 |
 | `t1suite` | T1 on the recorded build | a rerun of T1 | about 2 |
 | `lab` | sync, build, lab build, lab suite | only code behind the lab build flags changed | about 20 |
-| `normal` | sync, build, normal suite, broker test | product code, lab suite not needed | about 20 |
+| `normal` | sync, build, normal suite (two runs), broker test | product code, lab suite not needed | about 20 (90 by 1168) |
 | `full` | sync, build, T1, normal suite, broker test, lab build, lab suite | product code changed | about 37 |
 | `labt1` | sync, build, T1, lab build, lab suite | the half of `full` that `normal` leaves (`wex-run-split.sh`) | about 20 |
 | `build` | sync and build only | code the suites do not cover; run its own tests after (e.g. Wine's conformance tests) | about 4 |
@@ -471,6 +472,16 @@ check at minute 4); now:
 - **The summary** (`=== sections ===`, one `SECTION name RESULT (why)` line each) lists every section, skipped and
   not reached included; the last line is `=== sysrun server: N checks passed; sections failed: ... ===` and the exit
   status is 1 when a section failed. `wex-run.sh` shows the failed sections in its stage line.
+- **Two runs of the normal suite (2026-11-30):** batch 1167's normal suite took 83 of the 90-minute cap, so it
+  runs as two runs, each with its own cap and `SUITE TIME` line: `WEX_NORMAL_PART=1` (`normal.log`: c2 to c7 and the
+  s0 group up to `s0_accounts_svc`, about 45 minutes) and `WEX_NORMAL_PART=2` (`normal2.log`: `s0_accounts_chain`,
+  the gp group, `dom_logon`, `s0_save`, the own group, about 40). `SEC_TABLE`'s suites column says which: `n` the
+  first run, `2` the second. A run also runs, again, the sections of the other run that its own sections need
+  (part 2: `c4_build`, `c5_build`, `s0_base`, `s0_token`, about 80 s). `wex-run.sh` runs both in `normal`, `full` and
+  `normalsuite` and fails if either fails (so does `wex-batch.sh`); `normal1suite` and `normal2suite` run one.
+  Without `WEX_NORMAL_PART` the script runs both in one, as before. `WEX_SUITE_ONLY` works across both: each run
+  takes the named sections that are its own and what they need. Keep the runs balanced when sections grow: move a
+  section's letter (from 1167's or a later batch's `--- section NAME: PASS (N s)` lines and the checks' `+Ns`).
 - **Reruns:** `WEX_SUITE_ONLY=NAME[,NAME...]` takes section names and group names (`c2 reg c3 c4 c5 sd c7 s0 gp
   lab own`) and also runs the sections they need. PARTIAL, never a merge check. Rerun the failed sections of a batch
   this way; the full suite runs on the batch.
