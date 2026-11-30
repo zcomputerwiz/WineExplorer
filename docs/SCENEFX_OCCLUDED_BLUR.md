@@ -68,7 +68,13 @@ Nothing else uses it, input regions included.
 
 ## For upstream (wlrfx/scenefx, MIT)
 
-Not yet reproduced outside wexcomp. The scene to reproduce it in a tinywl-style compositor: a full-screen opaque white node;
+Reproduced outside wexcomp with a standalone program that uses only SceneFX's public API
+(`scripts/scenefx-opaque-blur-repro.c`: a headless wlroots 0.18 output, scene rects, the SceneFX renderer, one pixel read back).
+On SceneFX with the original `scene_node_opaque_region` the glass node reads (121,121,255) at (640,215), (105,105,255) at
+(640,245) and (175,175,255) in its corner, where (179,179,255) is expected, with 0 black frames before and with 8 (a fresh
+buffer is already black on this GPU); with the change all read (179,179,255). It needs a GPU render node (the SceneFX renderer
+is made from the backend's DRM device; not tried on surfaceless Mesa), and was run on the vmwgfx GPU of a VirtualBox guest. The scene, in
+words, for a tinywl-style compositor: a full-screen opaque white node;
 a lower node with `backdrop_blur` (translucent, or an untinted blur) larger than the node above it; above that a node with
 `backdrop_blur` and an opaque colour (alpha 1) inside the lower one's box; render into a freshly allocated, not cleared buffer.
 Expected: the lower node's blur shows the white wall. Seen: a halo of the buffer's old content (black on a zeroed buffer)
@@ -81,4 +87,5 @@ partial redraw does not know about it either.
 
 - B150 (a whole-output black screenshot) is a different fault: one run in about 46 on the same VM with `--paravirt-provider none`,
   also with the fix.
-- No real-GPU run; the repro outside wexcomp.
+- No real-GPU run (the VM's GPU only); the standalone repro was run in the VM and not on other drivers.
+- Not filed upstream yet.
