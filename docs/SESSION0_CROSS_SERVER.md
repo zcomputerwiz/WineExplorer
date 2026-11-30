@@ -890,7 +890,7 @@ Go in direction, with C1 and C2 required before code; all written in above.
 | Hooks: `x_wait_route` runs on every wait in a session's server | Its fast path (a look at each object's ops, no lock, allocation or lookup) comes first |
 | Hooks: two cancels from a thread's end | `x_thread_end` sends the only one; a second cancel of a call is a no-op at session 0 |
 
-## X6 design: Global\ waitable timers (draft 1, 2026-11-30)
+## X6 design: Global\ waitable timers (draft 2, 2026-11-30)
 
 The orchestrator's assignment: the next object family after X1. X1 took in the order of work's X2 (mutexes,
 semaphores, mixed wait-any), and X3 to X5 shipped. That leaves the "Deferred" list: file-backed global sections,
@@ -898,14 +898,22 @@ waitable timers, jobs. **Timers come first**: they are a sync type, so X1's whol
 `WEX_X_SYNC`, remote waits, cancel-then-decide, give-back) carries them. The one new thing is the completion routine.
 Jobs and file-backed sections stay deferred, with the reasons below.
 
+**No known consumer (the review's Q1).** By the bar that keeps jobs and file-backed sections deferred, X6 needs a
+target that shares a `Global\` waitable timer across sessions: a service and a user's program, an installer or an
+updater. None is known. The targets traced so far (Edge's updater, Office's Click-to-Run, the Store's Calculator,
+Notepad) showed `Global\` events, mutexes and sections, which X1 and X5 serve. So whether X6 waits behind product
+work is the orchestrator's decision. The design stays ready; a trace that shows such a timer brings it forward.
+
 ### What a timer adds over an event
 
 - **Set and cancel with a due time and a period** (`NtSetTimer`: absolute or relative due time, period in ms, an
   optional APC routine and context, the resume flag; `NtCancelTimer`; `NtQueryTimer`: remaining time, signaled).
   The state lives at session 0 (`server/timer.c`'s `when`, `period`, `signaled`, its own timeout user). The holder
   sends `WEX_X_SYNC` with two new ops:
-  - `SET_TIMER`, with the due time (absolute, as Wine keeps `when`; a relative due time is turned into absolute at
-    the holder, on the same host clock), the period and a flag "with APC";
+  - `SET_TIMER`, with the due time in Wine's own form (T2): an absolute due time is system time (positive, and moved
+    when the system time is set), a relative one is a negative monotonic abstime (`-(monotonic_time + delay)`, not
+    moved by a change of the system time). Both servers share the host's `CLOCK_MONOTONIC`, so the value means the
+    same at session 0. Also the period and a flag "with APC";
   - `CANCEL_TIMER`.
   `QUERY` answers the remaining time and the state. The reply carries the previous signaled state, as the stock
   request does.
@@ -913,17 +921,29 @@ Jobs and file-backed sections stay deferred, with the reasons below.
   queue an APC to a thread of another server. So:
   - the owner records, with the timer, the setter's identity `(peer, tid)` and nothing of the routine;
   - the routine's address and context stay at the holder, in the stand-in, beside the setter's tid;
-  - when the timer fires at session 0 and the setter is remote, the owner sends `WEX_X_TIMER_FIRED` (16, no reply,
-    like `NOTICE`) with the reference and the expiration time;
+  - when the timer fires at session 0 and the setter is remote, the owner sends `WEX_X_TIMER_FIRED` (16) with the
+    reference and the expiration time (never a code address: the owner neither stores nor relays another process's
+    routine or context, the review's Q2);
   - the holder queues the APC to that thread, if it still exists and the stand-in still names it (the stock
     `timer_callback`'s `APC_USER`, with the same three arguments).
 
   A new `SET_TIMER` or a `CANCEL_TIMER` from anyone replaces or drops the setter at the owner. The owner then sends
   `WEX_X_TIMER_FIRED` with "dropped" to the old setter's peer, whose holder cancels its queued, not yet run APC
   (`thread_cancel_apc`), as the stock `cancel_timer` does for a local setter.
-- **Periodic timers** re-arm at session 0, as `timer_callback` does; every expiration sends one
-  `WEX_X_TIMER_FIRED`. A flood is bounded by the period: Windows' minimum is 1 ms. The holder coalesces: at most one
-  pending APC per stand-in, as a local timer queues at most one per expiration.
+- **Periodic timers** re-arm at session 0, as `timer_callback` does. Waiters at session 0 see every expiration (that
+  path is local).
+- **Bounded at the owner (T1).** A session could make thousands of timers under X1's count cap and set each periodic
+  at 1 ms. So the owner keeps at most one `WEX_X_TIMER_FIRED` in flight per (timer, setter):
+  - after it sends one, later expirations only set a "fired again" flag;
+  - the holder answers with `WEX_X_ACK` (its `ref` the timer reference, a flag `queued` or `dropped`) when its APC
+    has been delivered or cancelled;
+  - the owner then sends the next `FIRED` if the flag is set, with the latest expiration time.
+
+  A periodic timer with a remote setter thus costs one message per APC actually delivered, not one per period. The
+  holder keeps at most one pending APC per stand-in, which is what a local timer does if the host measurement shows
+  coalescing (one KAPC per timer: an expiration while it is queued queues no other). If the measurement shows one APC
+  per expiration, the holder follows it: the "fired again" count travels in the next `FIRED`, and the holder queues
+  that many.
 - **Waits** are X1's: the stand-in becomes a remote waiter on the timer at session 0. R1's type check in
   `remote_wait_start` gains `timer_type`. The timer's sync is an internal event sync, whose callbacks do not use the
   waiter thread, so a remote waiter is safe there. One more line in the stock part, for the reviewer.
@@ -953,7 +973,8 @@ through as for events.
 - the completion routine when another process opened the same timer and set it last (only the last setter's runs);
 - `CancelWaitableTimer` from another process: the first setter's queued APC does not run;
 - the setting thread exiting before the expiration: the timer still signals, no APC;
-- a periodic timer's APCs while the setting thread is not alertable (how many queue up: one, or one per period);
+- a periodic timer's APCs while the setting thread is not alertable (how many queue up: one, or one per period; the
+  review's Q3: the holder follows this measurement);
 - `NtQueryTimer`'s remaining time after the expiration.
 
 ### Tests (suite section `s0_xtimer`; probe modes in `scripts/x1-sync-probe.c`)
@@ -967,12 +988,18 @@ Both ways, at 64 and 32 bits:
 - the last setter wins; a cancel from the other side drops the first setter's pending APC;
 - the setter thread ending before the expiration;
 - query, access refusals, names, `ERROR_ALREADY_EXISTS`;
-- session 0 restarting under a set timer.
+- session 0 restarting under a set timer;
+- T1: a 1 ms periodic timer set from a session for 5 s leaves session 0's CPU time and the link's message count
+  bounded (the lab counts `WEX_X_TIMER_FIRED` sent, about one per delivered APC);
+- T2: a relative timer set from a session fires on time across a change of the system time. The lab can set the time
+  only on a throwaway runner (the WSL distributions share one kernel clock with the host). Where it cannot, the row
+  states the reasoning: the due time travels as a monotonic abstime, which `settimeofday` does not move. The probe
+  then checks only the wire form (a negative due time) through the lab view.
 
 ### Protocol
 
 Session link version 13, provisional; the server protocol number is assigned at batch time. `WEX_X_TYPE_TIMER`,
-the `SET_TIMER` and `CANCEL_TIMER` ops, `WEX_X_TIMER_FIRED` (16).
+the `SET_TIMER` and `CANCEL_TIMER` ops, `WEX_X_TIMER_FIRED` (16) and its `WEX_X_ACK` answer.
 
 ### Why jobs and file-backed sections stay deferred
 
@@ -984,12 +1011,17 @@ the `SET_TIMER` and `CANCEL_TIMER` ops, `WEX_X_TIMER_FIRED` (16).
   coherent views of one file across two servers' mappings. X5's sealed memfd does not apply. No known target needs
   it; the FIXME (a file-backed `Global\` creation stays local and needs `SeCreateGlobalPrivilege`) stays.
 
-### Open questions for the review
+### Review of draft 1 (Session 0 reviewer, 2026-11-30)
 
-1. Timers before the others, as proposed, or a different order?
-2. The completion routine: the routine and context stay at the holder, and the owner only sends "fired" to the
-   setter's peer. Or should the owner carry the routine address as opaque data?
-3. Coalescing periodic APCs at the holder (one pending per stand-in): enough, or follow the host measurement exactly?
+Go in direction; T1 and T2 are written in above.
+
+| Point | Draft 2 |
+|---|---|
+| Q1: name a consumer, as for jobs and file-backed sections | None known; the orchestrator decides whether X6 waits behind product work |
+| Q2: the routine and context stay at the holder; no code address through session 0, even opaque | As drafted, now stated |
+| Q3: follow the measurement (expected: one KAPC per timer, coalescing) | The holder follows it; the count travels in `FIRED` if Windows queues one per expiration |
+| T1: bound `WEX_X_TIMER_FIRED` at the owner | One in flight per (timer, setter), "fired again" flag, the holder's `WEX_X_ACK`; the row |
+| T2: a relative due time stays monotonic | Sent as Wine's negative monotonic abstime; the row, or its reasoning where the lab cannot set the time |
 
 ## Deferred, with the reason
 
