@@ -203,6 +203,8 @@ s0_service       s0_base            n   s0
 s0_bridge        s0_base            n   s0
 s0_xproc         s0_base            n   s0
 s0_xsection      s0_base,c4_build   n   s0
+s0_xsync         s0_base            n   s0
+s0_xsync_ntsync  s0_base            n   s0
 s0_reconnect     s0_base            n   s0
 s0_scmloop       s0_base            n   s0
 s0_eventlog      s0_base,c5_build   n   s0
@@ -210,6 +212,7 @@ s0_hardening     s0_base,c5_build   n   s0
 s0_accounts      s0_base,c5_build   n   s0
 s0_journal       s0_base            n   s0
 s0_x0            s0_base            l   lab
+s0_x1lab         s0_base            l   lab
 s0_accounts_svc  s0_base            n   s0
 s0_accounts_chain s0_base,c5_build  n   s0
 s0_netapi_lab    s0_base,c5_build   l   lab
@@ -6631,6 +6634,307 @@ done
 X5IMGFILE="$(sed -E 's/^"?([^" ]+)"?.*$/\1/' <<<"$X5IMG")"
 [ -z "$X5IMGLINE" ] || [ -e "$M/drive_c/windows/system32/$(basename "$(tr '\\' '/' <<<"$X5IMGFILE")")" ] ||
     fail "x5: the broker's image $X5IMGFILE is missing after the section"
+kill_servers
+true; ); section_leave $?; fi
+if section s0_xsync; then set +e; ( section_enter
+# X1 (docs/SESSION0_CROSS_SERVER.md, "X1 design"): Global\ events, mutexes and semaphores are session 0's. Both ways
+# (session 0's program and the standard user's, 64-bit and 32-bit): an event set on one side wakes a waiter on the
+# other; PulseEvent releases the waiters of both sides; an auto-reset event is consumed once; a mutex owned in a
+# session blocks session 0 until released, is recursive, and is abandoned when its thread ends; a semaphore's count
+# crosses; wait-all over two objects; a remote wait times out and an APC ends an alertable one; the descriptor
+# decides (SYNCHRONIZE only gives 5 on SetEvent, none gives 5 on the open); ERROR_ALREADY_EXISTS, another type's name
+# gives 6; the name is session 0's; Local\ stays per session.
+for b in 64 32; do
+    if [ $b = 64 ]; then CC=x86_64-w64-mingw32-gcc; else CC=i686-w64-mingw32-gcc; fi
+    $CC -O2 -Wall -o "$ROOT/probes/x1probe$b.exe" "$SRC/scripts/x1-sync-probe.c" -ladvapi32 -lntdll ||
+        fail "s0_xsync: cannot build the probe ($b)"
+done
+X1P="$ROOT/probes/x1probe64.exe"
+X1SD='D:(A;;GA;;;SY)(A;;GA;;;AU)'
+x1_log()   # the X lines of session 0's log, for a failure
+{
+    { grep -a 'x1:\|x0:' "$ROOT/session0.log" | tail -15; } >&2 2>/dev/null || true
+}
+x1_s0_hold()   # mode args...: a program in session 0 in the background (creates and holds)
+{
+    s0_wine "$X1P" "$@" >/dev/null 2>&1 &
+    sleep 4
+}
+x1_std()   # name mode args...: the standard user's program (64-bit unless X1B=32), PASS expected
+{
+    local name="$1" out; shift
+    out="$(wine_as "$STD" "$ROOT/probes/x1probe${X1B:-64}.exe" "$@" 2>/tmp/x1-std.err | tr -d '\r')" || true
+    grep -q "^$1=PASS" <<<"$out" || { echo "$out" >&2; x1_log; fail "$name"; }
+    ok "$name"
+}
+x1_s0()   # name mode args...: a program in session 0, PASS expected
+{
+    local name="$1" out; shift
+    out="$(s0_wine "$X1P" "$@" | tr -d '\r')" || true
+    grep -q "^$1=PASS" <<<"$out" || { echo "$out" >&2; x1_log; fail "$name"; }
+    ok "$name"
+}
+x1_bg()   # file std|s0 mode args...: a waiter in the background; returns once it prints "waiting" (or "holding")
+{
+    local file="$1" who="$2"; shift 2
+    rm -f "$file"
+    if [ "$who" = std ]; then wine_as "$STD" "$ROOT/probes/x1probe${X1B:-64}.exe" "$@" > "$file" 2>/dev/null &
+    else s0_wine "$X1P" "$@" > "$file" 2>/dev/null &
+    fi
+    X1BG=$!
+    for i in $(seq 1 40); do grep -aq '^waiting\|^holding' "$file" 2>/dev/null && break; sleep 0.5; done
+    grep -aq '^waiting\|^holding' "$file" || { cat "$file" >&2; x1_log; fail "x1: the background program did not start ($*)"; }
+    sleep 1   # its wait has reached session 0
+}
+x1_bg_done()   # pid file name mode: the background program ended with PASS
+{
+    wait "$1" || true   # its own result is read below
+    tr -d '\r' < "$2" | grep -q "^$4=PASS" || { cat "$2" >&2; x1_log; fail "$3"; }
+    ok "$3"
+}
+# an event: session 0 creates, the user waits, session 0 sets (and the other way round)
+x1_s0_hold event WexX1M manual 0 "$X1SD" 120
+x1_std x1_user_queries_session0s_event query-event WexX1M 1 0
+x1_bg "$ROOT/x1-a.out" std wait WexX1M 20000 0
+x1_s0 x1_session0_sets_the_event set WexX1M
+x1_bg_done $X1BG "$ROOT/x1-a.out" x1_users_waiter_is_woken_by_session0 wait
+x1_std x1_user_sees_the_event_signaled query-event WexX1M 1 1
+x1_std x1_user_resets_it reset WexX1M
+x1_s0 x1_session0_sees_it_reset query-event WexX1M 1 0
+# the standard user creates one (no SeCreateGlobalPrivilege needed for events, as measured on Windows)
+wine_as "$STD" "$ROOT/probes/x1probe64.exe" event WexX1U auto 0 'D:(A;;GA;;;WD)' 60 >/dev/null 2>&1 &
+sleep 6
+x1_bg "$ROOT/x1-b.out" s0 wait WexX1U 20000 0
+x1_std x1_user_sets_its_own_global_event set WexX1U
+x1_bg_done $X1BG "$ROOT/x1-b.out" x1_session0s_waiter_is_woken_by_the_user wait
+x1_s0 x1_auto_reset_event_was_consumed_once wait WexX1U 0 258
+# PulseEvent releases the waiters present on both sides, and leaves the event unsignaled
+x1_s0_hold event WexX1P manual 0 "$X1SD" 120
+x1_bg "$ROOT/x1-c.out" std wait WexX1P 20000 0
+X1BG1=$X1BG
+x1_bg "$ROOT/x1-d.out" s0 wait WexX1P 20000 0
+X1BG2=$X1BG
+x1_s0 x1_session0_pulses pulse WexX1P
+x1_bg_done $X1BG1 "$ROOT/x1-c.out" x1_pulse_releases_the_users_waiter wait
+x1_bg_done $X1BG2 "$ROOT/x1-d.out" x1_pulse_releases_session0s_waiter wait
+x1_s0 x1_pulsed_event_is_unsignaled query-event WexX1P 1 0
+# a mutex: recursive from a session; owned in a session, session 0 waits until it is released
+x1_s0_hold mutex WexX1X free "$X1SD" 120
+x1_std x1_user_takes_the_mutex_recursively recursion WexX1X
+x1_bg "$ROOT/x1-e.out" std hold-mutex WexX1X 4000
+x1_s0 x1_session0_cannot_take_the_users_mutex wait WexX1X 500 258
+x1_s0 x1_session0_takes_it_after_the_release wait WexX1X 20000 0
+x1_bg_done $X1BG "$ROOT/x1-e.out" x1_user_held_and_released_the_mutex hold-mutex
+# abandonment: a session's thread takes the mutex and ends; session 0's next wait gets WAIT_ABANDONED
+x1_s0_hold mutex WexX1A free "$X1SD" 120
+x1_std x1_users_thread_ends_owning_the_mutex abandon WexX1A
+x1_s0 x1_session0_gets_the_abandoned_mutex wait WexX1A 5000 128
+# a semaphore's count crosses
+x1_s0_hold sem WexX1S 0 2 "$X1SD" 120
+x1_std x1_user_releases_session0s_semaphore sem-release WexX1S 1 0
+x1_s0 x1_session0_takes_the_count wait WexX1S 0 0
+x1_std x1_release_over_the_maximum_gives_298 sem-release WexX1S 3 -298
+x1_std x1_user_queries_the_semaphore query-sem WexX1S 0 2
+# wait-all over two of session 0's events
+x1_s0_hold event WexX1W1 manual 0 "$X1SD" 120
+x1_s0_hold event WexX1W2 manual 0 "$X1SD" 120
+x1_bg "$ROOT/x1-f.out" std waitall WexX1W1 WexX1W2 20000 0
+x1_s0 x1_session0_sets_the_first set WexX1W1
+sleep 1
+kill -0 $X1BG 2>/dev/null || { cat "$ROOT/x1-f.out" >&2; fail "x1: the wait-all ended with one object signaled"; }
+ok x1_wait_all_waits_for_both
+x1_s0 x1_session0_sets_the_second set WexX1W2
+x1_bg_done $X1BG "$ROOT/x1-f.out" x1_wait_all_ends_with_both waitall
+# a timed-out remote wait; an APC ends an alertable remote wait
+x1_s0_hold event WexX1T manual 0 "$X1SD" 120
+x1_std x1_remote_wait_times_out wait WexX1T 500 258
+x1_std x1_apc_ends_an_alertable_remote_wait apc WexX1T
+# 32-bit
+X1B=32 x1_bg "$ROOT/x1-g.out" std wait WexX1T 20000 0
+x1_s0 x1_session0_sets_for_the_32bit_waiter set WexX1T
+x1_bg_done $X1BG "$ROOT/x1-g.out" x1_32bit_waiter_is_woken wait
+# the descriptor decides
+x1_s0_hold event WexX1R manual 0 'D:(A;;GA;;;SY)(A;;0x00100000;;;AU)' 120
+x1_std x1_synchronize_only_cannot_set modify-denied WexX1R
+x1_s0_hold event WexX1D manual 0 'D:(A;;GA;;;SY)' 120
+x1_std x1_denied_event_is_refused open-denied WexX1D
+# names: an existing name, another type's name, the holder's name, Local\ per session
+x1_std x1_existing_name_gives_183 exists WexX1M
+x1_std x1_another_types_name_gives_6 mismatch WexX1M
+x1_std x1_holders_name_is_session0s name WexX1M
+x1_s0_hold local-event WexX1L 60
+x1_std x1_session0s_local_event_is_not_visible local-absent WexX1L
+# step 5: a wait-any mixing a local event and a Global\ one: the remote one's index when session 0 sets it (in both
+# orders, set during the wait and already set), the local one's when it wins; a mixed wait-all is refused (B204)
+x1_s0_hold event WexX1Q manual 0 "$X1SD" 120
+x1_s0_hold event WexX1Q2 manual 0 "$X1SD" 120
+x1_bg "$ROOT/x1-q.out" std mixed WexX1Q lg remote 20000
+x1_s0 x1_session0_sets_the_mixed_waits_global_event set WexX1Q
+x1_bg_done $X1BG "$ROOT/x1-q.out" x1_mixed_wait_any_returns_the_remote_index mixed
+x1_std x1_mixed_wait_any_remote_first_already_set mixed WexX1Q gl remote 10000
+x1_std x1_mixed_wait_any_local_wins mixed WexX1Q2 lg local 10000
+x1_std x1_mixed_wait_any_local_wins_second mixed WexX1Q2 gl local 10000
+x1_std x1_mixed_wait_all_is_refused mixed-all WexX1Q2
+# C2: a session with the per-peer maximum of INFINITE global waits still uses the link, and a timed wait among them
+# still times out (its cancel passes the cap)
+x1_s0_hold event WexX1C manual 0 "$X1SD" 180
+x1_std x1_max_infinite_waits_leave_the_link_usable caps WexX1C 1024
+# Q2: session 0 restarts under an INFINITE wait: the waiter stays blocked without CPU, the dead handle times out and
+# refuses SetEvent (6), the new session 0's object opens
+x1_s0_hold event WexX1O manual 0 "$X1SD" 180
+x1_bg "$ROOT/x1-o.out" std orphan WexX1O 45 WexX1O2
+s0_stop; s0_start
+x1_s0_hold event WexX1O2 manual 0 "$X1SD" 60
+x1_bg_done $X1BG "$ROOT/x1-o.out" x1_restart_under_infinite_wait_uses_no_cpu orphan
+wait
+kill_servers
+true; ); section_leave $?; fi
+if section s0_xsync_ntsync; then set +e; ( section_enter
+# X1, C1: on a machine with /dev/ntsync, where the users' sessions use it (session 0 never does, X0 condition 3),
+# session 0's program sets a Global\ event and the session's waiter wakes, and the other way round. The session's
+# probe must hold /dev/ntsync open, or the row tests nothing.
+[ -e /dev/ntsync ] || section_skip "no /dev/ntsync on this kernel: the sessions use server syncs here"
+X1P="$ROOT/probes/x1probe64.exe"
+[ -x "$X1P" ] || x86_64-w64-mingw32-gcc -O2 -Wall -o "$X1P" "$SRC/scripts/x1-sync-probe.c" -ladvapi32 -lntdll ||
+    fail "s0_xsync_ntsync: cannot build the probe"
+X1SD='D:(A;;GA;;;SY)(A;;GA;;;AU)'
+s0_wine "$X1P" event WexX1N manual 0 "$X1SD" 120 >/dev/null 2>&1 &
+s0_wine "$X1P" event WexX1N2 manual 0 "$X1SD" 120 >/dev/null 2>&1 &
+sleep 4
+rm -f "$ROOT/x1-n.out"
+wine_as "$STD" "$X1P" wait WexX1N 20000 0 > "$ROOT/x1-n.out" 2>/dev/null &
+X1NB=$!
+for i in $(seq 1 40); do grep -aq '^waiting' "$ROOT/x1-n.out" 2>/dev/null && break; sleep 0.5; done
+sleep 1
+X1NT=
+for P in $(pgrep -u "$STD" -f x1probe64.exe); do
+    ls -l /proc/$P/fd 2>/dev/null | grep -q '/dev/ntsync' && X1NT=1
+done
+[ -n "$X1NT" ] || { kill $X1NB 2>/dev/null; fail "x1: the session's probe does not use /dev/ntsync"; }
+ok x1_session_uses_ntsync
+s0_wine "$X1P" set WexX1N | tr -d '\r' | grep -q '^set=PASS' || fail "x1: session 0 could not set the event"
+wait $X1NB
+tr -d '\r' < "$ROOT/x1-n.out" | grep -q '^wait=PASS' || { cat "$ROOT/x1-n.out" >&2; fail x1_session0_ntsync_signal_wakes_session_waiter; }
+ok x1_session0_ntsync_signal_wakes_session_waiter
+rm -f "$ROOT/x1-n2.out"
+s0_wine "$X1P" wait WexX1N2 20000 0 > "$ROOT/x1-n2.out" 2>/dev/null &
+X1NB=$!
+for i in $(seq 1 40); do grep -aq '^waiting' "$ROOT/x1-n2.out" 2>/dev/null && break; sleep 0.5; done
+sleep 1
+wine_as "$STD" "$X1P" set WexX1N2 | tr -d '\r' | grep -q '^set=PASS' || fail "x1: the session could not set the event"
+wait $X1NB
+tr -d '\r' < "$ROOT/x1-n2.out" | grep -q '^wait=PASS' || { cat "$ROOT/x1-n2.out" >&2; fail x1_session_ntsync_signal_wakes_session0_waiter; }
+ok x1_session_ntsync_signal_wakes_session0_waiter
+wait
+kill_servers
+true; ); section_leave $?; fi
+if section s0_x1lab; then set +e; ( section_enter
+# X1's races, with session 0's lab hooks (server/session0_x.c, wex_x0lab.c "x1 ...", lab build only):
+# - R2: an object whose session reference goes after a wait's reply (the lab drops it then) is still held by the wait
+#   and the cached grant (until the ACK), so it was not released inside wake_up; session 0 keeps serving;
+# - G1: a thread terminated while its semaphore wait's grant is decided (the lab holds the reply) leaves the count as
+#   it was;
+# - a kernel APC (cross-process virtual memory queries) during a pending remote wait sends no second WEX_X_WAIT;
+# - a user APC after the grant was decided: the wait returns the grant and the APC stays queued.
+x0() { X0LAB_TIMEOUT=150 python3 -I "$SRC/scripts/x0lab.py" "$@"; }
+x0fld() { grep -o "\b$1=[^ ]*" | head -1 | cut -d= -f2 || true; }
+s0pid() { pgrep -u "$S0U" -x wineserver | head -1; }
+X1P="$ROOT/probes/x1probe64.exe"
+x86_64-w64-mingw32-gcc -O2 -Wall -o "$X1P" "$SRC/scripts/x1-sync-probe.c" -ladvapi32 -lntdll ||
+    fail "s0_x1lab: cannot build the probe"
+X1SD='D:(A;;GA;;;SY)(A;;GA;;;AU)'
+x0 "$(s0pid)" x1 waits | grep -q 'status=0' || section_skip "session 0 is not a lab build (no x1 hooks)"
+x1l_std()   # name mode args...: the standard user's program, PASS expected
+{
+    local name="$1" out; shift
+    out="$(wine_as "$STD" "$X1P" "$@" 2>/dev/null | tr -d '\r')" || true
+    grep -q "^$1=PASS" <<<"$out" || { echo "$out" >&2; grep -a 'x1\|x0:' "$ROOT/session0.log" | tail -10 >&2; fail "$name"; }
+    ok "$name"
+}
+x1l_bg()   # file mode args...: the standard user's program in the background, once it prints "waiting"
+{
+    local file="$1"; shift
+    rm -f "$file"
+    wine_as "$STD" "$X1P" "$@" > "$file" 2>/dev/null &
+    X1BG=$!
+    for i in $(seq 1 40); do grep -aq '^waiting' "$file" 2>/dev/null && break; sleep 0.5; done
+    grep -aq '^waiting' "$file" || { cat "$file" >&2; fail "x1lab: the background program did not start ($*)"; }
+    sleep 1
+}
+x1l_done()   # pid file name mode
+{
+    wait "$1" || true   # the probe's own result is read below (set -e would end the section here)
+    tr -d '\r' < "$2" | grep -q "^$4=PASS" || { cat "$2" >&2; grep -a 'x1\|x0:' "$ROOT/session0.log" | tail -10 >&2; fail "$3"; }
+    ok "$3"
+}
+# R2
+x0 "$(s0pid)" x1 lastref on >/dev/null
+x1l_std x1_lastref_wait_completes selfset WexX1Z
+x0 "$(s0pid)" x1 lastref off >/dev/null
+grep -aqE 'x1lab: after the reply, object 0 has [1-9][0-9]* references' "$ROOT/session0.log" ||
+    { grep -a 'x1lab' "$ROOT/session0.log" | tail -5 >&2; fail "x1: the waited object was not still held after the reply"; }
+s0_wine "$X1P" event WexX1Z2 manual 0 "$X1SD" 1 | tr -d '\r' | grep -q '^event=PASS' ||
+    fail "x1: session 0 stopped serving after the last reference went"
+ok x1_object_whose_last_reference_goes_after_the_reply_survives_wake_up
+# G1
+s0_wine "$X1P" sem WexX1G 0 2 "$X1SD" 120 >/dev/null 2>&1 &
+sleep 4
+x0 "$(s0pid)" x1 delay 8000 >/dev/null
+x1l_bg "$ROOT/x1l-g.out" kill-waiter WexX1G 9000
+s0_wine "$X1P" sem-release WexX1G 1 0 | tr -d '\r' | grep -q '^sem-release=PASS' || fail "x1: session 0 could not release"
+x1l_done $X1BG "$ROOT/x1l-g.out" x1_waiter_terminated_during_the_grant kill-waiter
+x0 "$(s0pid)" x1 delay 0 >/dev/null
+s0_wine "$X1P" query-sem WexX1G 1 2 | tr -d '\r' | grep -q '^query-sem=PASS' ||
+    { s0_wine "$X1P" query-sem WexX1G 1 2 | tr -d '\r' >&2; fail x1_terminated_waiter_leaves_the_semaphore_count; }
+ok x1_terminated_waiter_leaves_the_semaphore_count
+# kernel APCs during a pending remote wait
+s0_wine "$X1P" event WexX1K manual 0 "$X1SD" 120 >/dev/null 2>&1 &
+sleep 4
+X1W0="$(x0 "$(s0pid)" x1 waits | x0fld waits)"
+x1l_bg "$ROOT/x1l-k.out" wait WexX1K 30000 0
+X1KPID="$(tr -d '\r' < "$ROOT/x1l-k.out" | sed -n 's/^pid=//p' | head -1)"
+x1l_std x1_kernel_apcs_reach_the_waiter vquery "$X1KPID" 20
+X1W1="$(x0 "$(s0pid)" x1 waits | x0fld waits)"
+[ "$((X1W1 - X1W0))" = 1 ] || fail "x1: a kernel APC sent another WAIT ($X1W0 -> $X1W1)"
+ok x1_kernel_apc_sends_no_second_wait_for_a_pure_remote_wait
+s0_wine "$X1P" set WexX1K | tr -d '\r' | grep -q '^set=PASS' || fail "x1: session 0 could not set"
+x1l_done $X1BG "$ROOT/x1l-k.out" x1_waiter_gets_the_grant_after_kernel_apcs wait
+# a user APC racing a decided grant
+s0_wine "$X1P" event WexX1Y auto 0 "$X1SD" 120 >/dev/null 2>&1 &
+sleep 4
+x0 "$(s0pid)" x1 delay 15000 >/dev/null
+x1l_bg "$ROOT/x1l-y.out" apc-race WexX1Y 8000
+s0_wine "$X1P" set WexX1Y | tr -d '\r' | grep -q '^set=PASS' || fail "x1: session 0 could not set"
+x1l_done $X1BG "$ROOT/x1l-y.out" x1_user_apc_racing_a_grant_returns_the_grant apc-race
+x0 "$(s0pid)" x1 delay 0 >/dev/null
+# step 5: a mixed wait-any whose local event wins while session 0's grant of the global object is decided (its reply
+# held): the grant goes back, so a semaphore's count is unchanged, an auto-reset event is still set, and an abandoned
+# mutex is still abandoned for the next waiter (A1)
+s0_wine "$X1P" sem WexX1MS 0 2 "$X1SD" 120 >/dev/null 2>&1 &
+s0_wine "$X1P" event WexX1ME auto 0 "$X1SD" 120 >/dev/null 2>&1 &
+s0_wine "$X1P" mutex WexX1MA free "$X1SD" 120 >/dev/null 2>&1 &
+sleep 4
+x0 "$(s0pid)" x1 delay 15000 >/dev/null
+x1l_bg "$ROOT/x1l-ms.out" mixed WexX1MS lg local 30000 12000
+s0_wine "$X1P" sem-release WexX1MS 1 0 | tr -d '\r' | grep -q '^sem-release=PASS' || fail "x1: session 0 could not release"
+x1l_done $X1BG "$ROOT/x1l-ms.out" x1_mixed_local_winner_during_a_semaphore_grant mixed
+s0_wine "$X1P" query-sem WexX1MS 1 2 | tr -d '\r' | grep -q '^query-sem=PASS' || fail x1_mixed_local_winner_leaves_the_semaphore_count
+ok x1_mixed_local_winner_leaves_the_semaphore_count
+x1l_bg "$ROOT/x1l-me.out" mixed WexX1ME lg local 30000 12000
+s0_wine "$X1P" set WexX1ME | tr -d '\r' | grep -q '^set=PASS' || fail "x1: session 0 could not set"
+x1l_done $X1BG "$ROOT/x1l-me.out" x1_mixed_local_winner_during_an_auto_event_grant mixed
+x0 "$(s0pid)" x1 delay 0 >/dev/null
+s0_wine "$X1P" wait WexX1ME 0 0 | tr -d '\r' | grep -q '^wait=PASS' || fail x1_mixed_local_winner_leaves_the_auto_event_set
+ok x1_mixed_local_winner_leaves_the_auto_event_set
+x1l_std x1_mutex_abandoned_by_a_sessions_thread abandon WexX1MA
+x0 "$(s0pid)" x1 delay 15000 >/dev/null
+x1l_bg "$ROOT/x1l-ma.out" mixed WexX1MA lg local 30000 12000
+x1l_done $X1BG "$ROOT/x1l-ma.out" x1_mixed_local_winner_during_an_abandoned_mutex_grant mixed
+x0 "$(s0pid)" x1 delay 0 >/dev/null
+s0_wine "$X1P" wait WexX1MA 5000 128 | tr -d '\r' | grep -q '^wait=PASS' ||
+    fail x1_given_back_abandoned_mutex_is_still_abandoned
+ok x1_given_back_abandoned_mutex_is_still_abandoned
+wait
 kill_servers
 true; ); section_leave $?; fi
 if section s0_xproc; then set +e; ( section_enter
