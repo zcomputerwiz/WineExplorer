@@ -6475,7 +6475,18 @@ ok x5_users_view_outlives_session0s_restart
 # its stub serve again, through session 0's registry, and the servers start afresh so the administrator's session
 # starts it; the original image is put back after
 X5SVC='HKLM\System\CurrentControlSet\Services\wexelevate'
-X5IMG="$(s0_wine reg query "$X5SVC" /v ImagePath | tr -d '\r' | awk '$1 == "ImagePath" { print $NF }')"
+# the broker's ImagePath exactly as it is (its type, and all of it: an earlier section's may carry arguments), or
+# none; put back as it was at the end, removed if it was absent (a test path left behind breaks the next runas, 2)
+X5IMGLINE="$(s0_wine reg query "$X5SVC" /v ImagePath | tr -d '\r' | grep -m1 '^ *ImagePath  *REG_' || true)"
+X5IMGTYPE="$(awk '{ print $2 }' <<<"$X5IMGLINE")"
+X5IMG="$(sed -E 's/^ *ImagePath +REG_[A-Z_]+ +//' <<<"$X5IMGLINE")"
+echo "x5: the broker's ImagePath before: ${X5IMGLINE:-(none)}"
+# the test broker and its stub as they are (c4_build may have put them there for the sections after this one): kept
+# aside and put back at the end, removed only if they were not there
+for f in wexelevate_test.exe wexelevate_stub.exe; do
+    rm -f "$ROOT/x5-keep-$f"
+    [ ! -e "$SYS32/$f" ] || cp -a "$SYS32/$f" "$ROOT/x5-keep-$f"
+done
 install -m 775 -o root -g "$GRP" "$ROOT/probes/wexelevate_test.exe" "$SYS32/wexelevate_test.exe"
 install -m 775 -o root -g "$GRP" "$ROOT/probes/wexelevate_stub.exe" "$SYS32/wexelevate_stub.exe"
 s0_wine reg add "$X5SVC" /v ImagePath /t REG_EXPAND_SZ /d 'C:\windows\system32\wexelevate_test.exe' /f >/dev/null
@@ -6516,9 +6527,21 @@ x5_s0 x5_session0_opens_the_admins_section open WexX5E read adminpat
 wait
 el_clean
 el_down "$ADM"
-[ -n "$X5IMG" ] && s0_wine reg add "$X5SVC" /v ImagePath /t REG_EXPAND_SZ /d "$X5IMG" /f >/dev/null
+if [ -n "$X5IMGLINE" ]; then s0_wine reg add "$X5SVC" /v ImagePath /t "$X5IMGTYPE" /d "$X5IMG" /f >/dev/null
+else s0_wine reg delete "$X5SVC" /v ImagePath /f >/dev/null 2>&1 || true; fi
+X5IMGAFTER="$(s0_wine reg query "$X5SVC" /v ImagePath | tr -d '\r' | grep -m1 '^ *ImagePath  *REG_' || true)"
+echo "x5: the broker's ImagePath after: ${X5IMGAFTER:-(none)}"
+[ "$X5IMGAFTER" = "$X5IMGLINE" ] || fail "x5: the broker's ImagePath was not put back ($X5IMGAFTER, was ${X5IMGLINE:-none})"
 [ -z "$X5CPB" ] || s0_wine reg add "$X5POL" /v ConsentPromptBehaviorAdmin /t REG_DWORD /d "$X5CPB" /f >/dev/null
-rm -f "$SYS32/wexelevate_test.exe" "$SYS32/wexelevate_stub.exe"
+for f in wexelevate_test.exe wexelevate_stub.exe; do
+    if [ -e "$ROOT/x5-keep-$f" ]; then mv -f "$ROOT/x5-keep-$f" "$SYS32/$f"; else rm -f "$SYS32/$f"; fi
+done
+# the broker's image must exist where its ImagePath points (a missing one fails the next runas with 2). This assumes
+# the image is in system32, as the suite's brokers (wexelevate.exe, wexelevate_test.exe) are: it looks up the file
+# name only
+X5IMGFILE="$(sed -E 's/^"?([^" ]+)"?.*$/\1/' <<<"$X5IMG")"
+[ -z "$X5IMGLINE" ] || [ -e "$M/drive_c/windows/system32/$(basename "$(tr '\\' '/' <<<"$X5IMGFILE")")" ] ||
+    fail "x5: the broker's image $X5IMGFILE is missing after the section"
 kill_servers
 true; ); section_leave $?; fi
 if section s0_xproc; then set +e; ( section_enter
