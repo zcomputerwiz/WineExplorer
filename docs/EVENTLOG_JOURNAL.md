@@ -64,6 +64,9 @@ journal would put every user's journal behind any flaw in that code. So:
   (its own `SO_PEERCRED` check in `wevtsvc.so`, the J1 review), so nothing else can write System's service and disk
   rows; and it resumes only from cursors it stored itself, in logs standard users cannot write (System and Linux),
   in rows the bridge may write there: a client's `ReportEvent` with the cursor magic in its data is never a cursor.
+  System grants write to backup operators, services and administrators, so a session 0 service or an administrator
+  could still plant a cursor there; that is within session 0's trust (one Unix account, and native code could reach
+  the bridge directly anyway).
 - The EventLog service in session 0 (`wevtsvc.dll`) connects through a small Unix library of its own (`wevtsvc.so`,
   Wine's usual `__wine_unix_call`: connect to the fixed path, send, receive with a timeout, close), since Wine's Winsock
   has no `AF_UNIX` (correction to draft 2, told to the reviewer before J1), and stores what it receives as records of
