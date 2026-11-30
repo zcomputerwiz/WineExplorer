@@ -2595,6 +2595,23 @@ install -D -m 755 "$HERE/session-run.py" "$MNT$HELPER" || die "cannot install th
 # every SysRq function, so that fail() can log blocked tasks (Debian's default, 438, allows sync but no task dumps)
 printf '%s\n' '# installer/tests/safe-mode.sh' 'kernel.sysrq = 1' > "$MNT/etc/sysctl.d/90-wex-test-sysrq.conf" \
     || die "cannot allow SysRq"
+# B161: the serial getty of this test image never takes part in systemd's terminal reset: Type=simple, TTYReset=no,
+# TTYVHangup=no. Any boot can lose a race between the two getty children, getty@tty1 and serial-getty@ttyS0, which
+# serialise on a BSD flock (systemd's terminal reset): the winner keeps the lock for as long as its agetty runs, because
+# both children have fd 3 open on /dev/console and it survives the exec (systemd 257.13; /proc/locks showed the lock
+# held by getty@tty1's agetty, sitting at its login read, with the serial getty's child still named "(agetty)",
+# blocked in flock, NRestarts=0). The serial console then gave no login prompt for 150 s and more: "the serial console
+# did not answer" (vfailed: its LightDM hold decides when the Type=idle waits of both gettys end, so the serial getty
+# lost in 5 of 18 starts, none of 15 without the hold) and "no answer" / "no boot ID" after a restart (startrec, on a
+# loaded host). Type=simple alone, so that the serial getty does not wait for the job queue and takes the lock first,
+# gave 18 of 18 vfailed starts; with TTYReset=no and TTYVHangup=no as well (agetty runs with --noreset anyway) the
+# serial getty should not need the reset's lock whoever starts first (not checked directly): 18 of 18 again, and the
+# console answered in 0 to 1 s. The getty is the test's own (the serial login of a vmtest.py machine, see
+# textsetup/screens.c), so the images under test are not changed.
+mkdir -p "$MNT/etc/systemd/system/serial-getty@.service.d" &&
+    printf '%s\n' '# installer/tests/safe-mode.sh (B161)' '[Service]' 'Type=simple' 'TTYReset=no' 'TTYVHangup=no' \
+        > "$MNT/etc/systemd/system/serial-getty@.service.d/wex-test-simple.conf" \
+    || die "cannot set the serial getty's type"
 if [ -n "$PROBE_DIR" ]; then
     install -m 755 "$PROBE_DIR/safeboot-probe32.exe" "$PROBE_DIR/safeboot-probe64.exe" "$MNT$PROBES/" \
         || die "cannot install the Safe Mode probes"
