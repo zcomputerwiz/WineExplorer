@@ -6775,8 +6775,8 @@ kill_servers
 true; ); section_leave $?; fi
 if section s0_x1lab; then set +e; ( section_enter
 # X1's races, with session 0's lab hooks (server/session0_x.c, wex_x0lab.c "x1 ...", lab build only):
-# - R2: an object whose last reference goes after a wait's reply (the lab drops the session's reference then) was not
-#   released inside wake_up: session 0 logs it with one reference left and keeps serving;
+# - R2: an object whose session reference goes after a wait's reply (the lab drops it then) is still held by the wait
+#   and the cached grant (until the ACK), so it was not released inside wake_up; session 0 keeps serving;
 # - G1: a thread terminated while its semaphore wait's grant is decided (the lab holds the reply) leaves the count as
 #   it was;
 # - a kernel APC (cross-process virtual memory queries) during a pending remote wait sends no second WEX_X_WAIT;
@@ -6816,8 +6816,8 @@ x1l_done()   # pid file name mode
 x0 "$(s0pid)" x1 lastref on >/dev/null
 x1l_std x1_lastref_wait_completes selfset WexX1Z
 x0 "$(s0pid)" x1 lastref off >/dev/null
-grep -aq 'x1lab: after the reply, object 0 has 1 references' "$ROOT/session0.log" ||
-    { grep -a 'x1lab' "$ROOT/session0.log" | tail -5 >&2; fail "x1: the last reference was not the wait's after the reply"; }
+grep -aqE 'x1lab: after the reply, object 0 has [1-9][0-9]* references' "$ROOT/session0.log" ||
+    { grep -a 'x1lab' "$ROOT/session0.log" | tail -5 >&2; fail "x1: the waited object was not still held after the reply"; }
 s0_wine "$X1P" event WexX1Z2 manual 0 "$X1SD" 1 | tr -d '\r' | grep -q '^event=PASS' ||
     fail "x1: session 0 stopped serving after the last reference went"
 ok x1_object_whose_last_reference_goes_after_the_reply_survives_wake_up
