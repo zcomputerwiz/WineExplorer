@@ -6040,3 +6040,21 @@ Wine `claude/b158-inherit-only-label` (on development 1df75250):
   Everyone: an inherit-only High label beside the object's own Low label leaves write; a plain High label takes it).
   The rows follow Windows measurements; two older differences stay `todo_wine`: an unlabelled object counts as Medium
   no-write-up on Windows, and Wine's no-write-up leaves `FILE_DELETE_CHILD`.
+
+## B179: a named pipe client open by Windows' rules (2026-11-29)
+
+Wine `claude/b179-pipe-client-access` (on batch 1164's a8585085), measured on the Windows host (build 26300; the table
+in docs/B164_BRIDGED_PIPE_ACCESS.md, branch claude/b164-design):
+
+- `server/named_pipe.c` (`pipe_client_check`, used by `named_pipe_open_file`) and `server/token.c`
+  (`check_object_access` for a local client end, whose descriptor is its pipe's, B159): a client open is checked with
+  the request mapped by the pipe type's file mapping **without** `FILE_CREATE_PIPE_INSTANCE` (`FILE_APPEND_DATA`, which
+  `GENERIC_WRITE` brings; Windows never checks it on a client open, yet grants it) and **with**
+  `SYNCHRONIZE | FILE_READ_ATTRIBUTES` (checked and granted on every client open; without them nothing opens, the
+  owner's implicit rights and `MAXIMUM_ALLOWED` included). Before, since B159, a `GENERIC_WRITE` client of a pipe
+  granting Everyone `0x12019b` (rpcrt4's endpoint default) was refused. The instance bit gives no authority: a pipe end
+  has no Unix fd, so `NtWriteFile`'s `FILE_APPEND_DATA` fallback ends in the server's write request, which needs
+  `FILE_WRITE_DATA`.
+- Tests: kernel32:pipe `test_pipe_client_access` (the measured rows, granted access by `NtQueryObject`, and a handle
+  with only `FILE_CREATE_PIPE_INSTANCE` cannot write, read or set the pipe's state). Both architectures pass apart from
+  B170's known lines.
