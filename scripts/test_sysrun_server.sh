@@ -6865,7 +6865,7 @@ wts_std()   # name bits mode args...: the probe as the standard user, PASS expec
 }
 for b in 64 32; do
     wts_s0 "wts_session0_console_user_token_is_no_token_$b" $b token -1 1008
-    wts_s0 "wts_session0_named_session_token_is_no_token_$b" $b token 1 1008
+    wts_s0 "wts_session0_unlinked_session_token_is_no_token_$b" $b token 999 1008
     wts_std "wts_session_keeps_own_token_$b" $b token -1 0
 done
 # B216, step 1: in session 0, WTSEnumerateSessions lists session 0 as "Services" (disconnected) and the users' sessions
@@ -6891,6 +6891,20 @@ for b in 64 32; do
     wts_s0 "wts_session0_lists_a_second_session_$b" $b enum-has "$WTSADM" 4 -
     wts_std "wts_session_keeps_stock_list_$b" $b enum-has own 0 Console
 done
+# B216 step 2 (docs/SESSION0_USER_LAUNCH.md): a session 0 caller holding SeTcbPrivilege gets the linked user's
+# limited token, built from session 0's records: the session's account, its session, medium integrity,
+# Administrators absent or deny-only (the administrator's token is the limited one); impersonating it gives the
+# user's name but a file in the user's home still gives 5 (B215 stays closed); without SeTcbPrivilege, 1314
+WTSSTDSID="$(wine_as "$STD" "$ROOT/probes/wtsprobe64.exe" own 2>/dev/null | tr -d '\r' | sed -n 's/^own sid //p')"
+WTSADMSID="$(wine_as "$ADM" "$ROOT/probes/wtsprobe64.exe" own 2>/dev/null | tr -d '\r' | sed -n 's/^own sid //p')"
+WTSHOME="$(getent passwd "$STD" | cut -d: -f6)/wts-private.txt"
+echo private > "$WTSHOME"; chown "$STD:" "$WTSHOME"; chmod 600 "$WTSHOME"
+for b in 64 32; do
+    wts_s0 "wts_session0_tcb_gets_user_token_$b" $b utoken "$WTSSTD" "$WTSSTDSID" "$(winpath "$WTSHOME")"
+    wts_s0 "wts_session0_tcb_gets_admins_limited_token_$b" $b utoken "$WTSADM" "$WTSADMSID" -
+    wts_s0 "wts_session0_without_tcb_gets_1314_$b" $b utoken-notcb "$WTSSTD"
+done
+rm -f "$WTSHOME"
 kill $WTSHOLD $WTSHOLD2 2>/dev/null; wait $WTSHOLD $WTSHOLD2 2>/dev/null || true   # killed: not a failure
 kill_servers
 true; ); section_leave $?; fi

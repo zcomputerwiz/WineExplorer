@@ -201,6 +201,23 @@ Where the code differs from what draft 2 assumed; the design's intent is unchang
   "WineExplorer Session 0" is registered in `wine.inf` with its message file and documented IDs in
   `wevtsvc_msg.mc`; the journal gets the same record through the server's `session0:` log lines.
 
+The review of these notes (2026-11-30) accepted them, with four points settled in the code:
+
+- **C1, which process collects launches.** Not an image name or "the first caller" (every process of the user's
+  server has the user's uid): a mark the server records about the session's service manager. The mark used is
+  named in the code and in STOCK_CHANGES when it is built.
+- **C2, nothing collects.** A queued launch that no `services.exe` takes within 30 s fails with 1053
+  (`ERROR_SERVICE_REQUEST_TIMEOUT`); the per-session limit of 16 pending applies to this queue.
+- **C3, each side builds tokens from its own data.** The process `services.exe` starts gets its token from the user's
+  server: the session's own logon token, filtered as the user's explorer has it, with the user server's logon SID (so
+  it can open its window station and desktop); never groups from session 0. Test row: the launched probe's groups
+  equal those of a process the user starts.
+- **C4, the held-privilege checks** (`SeTcbPrivilege`, `SeAssignPrimaryTokenPrivilege`, held rather than enabled; not
+  measured on Windows, the closest black-box behaviour) apply only on the new path, to tokens bound to a session;
+  the stock `token_check_assign_primary` stays as it is for local tokens.
+- The wine.inf entry and the message IDs of the new source are listed in STOCK_CHANGES; a cancel before the resume
+  aborts the launch on the user's side; closing the thread stand-in counts for A1 as closing the process one does.
+
 ## Draft 2's review (2026-11-30)
 
 Accepted, with A1 (added in section 8, with its test row). Ready for the owner's decision; no code before it.
