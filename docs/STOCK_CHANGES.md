@@ -6829,3 +6829,19 @@ broker). Reviewed by Codex in three rounds; rounds 1 and 2 found the gaps the la
   (`standard.c`, through `env_with_doc`); measured as a compile check only (both ABIs, lab and shipping defines).
 - Not covered: registered patches still open from their `LocalPackage` path (HKLM, administrators only), unchecked as
   before; `MsiAdvertiseProductW` is unimplemented.
+## B65: a profile below HKEY_USERS cannot be deleted or renamed (2026-12-01)
+
+Wine `claude/b65-hive-root-delete` (6dc1f2db, a652f521), `server/registry.c`, `delete_key` request handler: a key whose
+parent is `\Registry\User` (each profile and its `_Classes`) is refused with `STATUS_CANNOT_DELETE`; the `rename_key`
+handler refuses it with `STATUS_ACCESS_DENIED` (a rename moved the profile away just as well). On Windows each profile
+is a hive root, and no caller can delete one. LocalService and NetworkService have full control of their own profile
+(Windows does the same), DELETE included, so a service could empty its profile and delete the root. The server's own
+deletions (hive loads and unloads) do not go through the handler and are unchanged.
+
+- Why upstream Wine does not need it: upstream has no per-account profile descriptors (WineExplorer's elevation work
+  adds them); the server user owns every key.
+- Test: suite rows `c3_LocalService_service_cannot_delete_profile_root` and
+  `c3_NetworkService_service_cannot_delete_profile_root` (section c3: the service opens its own profile with DELETE;
+  `NtDeleteKey` gives `0xc0000121`; before the fix, by reading, `0xc0000022` from the subkey check). Lab probe on
+  a plain prefix: deleting an empty key directly below `HKEY_USERS` gives `0xc0000121`, a rename gives 5, and its subkeys still delete and rename (64 and 32 bit; wineboot of a new
+  prefix unchanged).
