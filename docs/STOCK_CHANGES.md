@@ -16,7 +16,7 @@ experimental entry below names its feature.
   HMAC compare, c561f904 c14n.c; second review: b042a8a2 checked lengths, dcb4a294 handle table, 8f70787f xml:*
   attributes, 874ffcbd empty values, 6b3f8997 xmllite, d904a4ba HMACOutputLength, 0d4e5b46 bcrypt NULL buffer,
   7ec5fd7d tests; 164626d8 attribute CR LF; third review: 18394a3d odd-length input, 72e0f038 double free,
-  42647a81 empty handle table, 9b4f0193 encoding guard, 364d45a9 tests.
+  42647a81 empty handle table, 9b4f0193 encoding guard, 364d45a9 tests, 8cda4e7d comment.
 * Decoding: xmllite builds a tree of the document; malformed, truncated or trailing input and a Signature element of the
   wrong shape (no SignedInfo, bad base64) fail with WS_E_INVALID_FORMAT and a null handle, an empty blob with E_INVALIDARG
   (handle untouched), an unknown canonicalization method (C14N 1.1 included) with CRYPT_XML_E_TRANSFORM. Every attribute
