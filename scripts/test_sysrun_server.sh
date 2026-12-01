@@ -6941,10 +6941,12 @@ wts_s0_ul()   # name bits launch-args...: the session 0 probe's launch mode, PAS
     out="$(s0_wine "$ROOT/probes/wtsprobe$b.exe" launch "$@" | tr -d '\r')" || true
     grep -q '^launch=PASS' <<<"$out" ||
         { echo "$out" >&2; grep -a 'session0: launch\|session0: process' "$ROOT/session0.log" | tail -8 >&2
-          grep -a 'launch' "$ROOT/ul-session.log" | tail -8 >&2; fail "$name"; }
+          grep -a 'service' "$ROOT/ul-session.log" | tail -12 >&2; fail "$name"; }
     ok "$name"
 }
-# the user's server and its service manager; its output (services.exe's warnings) for a failure
+# the user's server and its service manager, started afresh so that its output (services.exe's warnings) is kept for
+# a failure
+run_as "$STD" "$BUILD/server/wineserver" -k 2>/dev/null; sleep 1
 WEX_WINEDEBUG="${WEX_UL_WINEDEBUG:-warn+service}" wine_as "$STD" "$ROOT/probes/wtsprobe64.exe" hold 240 \
     > "$ROOT/ul-session.log" 2>&1 &
 ULHOLD=$!
