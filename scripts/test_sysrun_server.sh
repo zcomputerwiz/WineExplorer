@@ -7020,7 +7020,12 @@ ul_s0 ul_launch_cap_31st_in_a_minute_1450 64 "$ULSTD" "$(ul_img 64)" "$(winpath 
 ok ul_launch_audit_in_session0_log
 # R4: the Event Log side of the audit: session 0's server queues each launch's outcome and session 0's EventLog service
 # writes it to the System log under "WineExplorer Session 0", 9100 started or 9101 refused (within about a second)
-ul_evcount() { s0_wine "$ROOT/probes/wtsprobe64.exe" evcount 'WineExplorer Session 0' "$1" 2>&1 | tr -d '\r' || true; }
+# read with the EventLog protocol probe (advapi32's reading API is still a stub: the Event Log's L2 is not built)
+x86_64-w64-mingw32-gcc -O2 -Wall -idirafter "$SRC/wine/include" -o "$ROOT/probes/evp64.exe" "$SRC/scripts/eventlog-probe.c" \
+    -ladvapi32 -lntdll || fail "s0_userlaunch: cannot build the Event Log probe"
+chmod 0755 "$ROOT/probes/evp64.exe"
+ul_evcount() { echo "events $(s0_wine "$ROOT/probes/evp64.exe" read System 2>/dev/null | tr -d '\r' |
+                              grep -c "^rec=[0-9]* id=$1 .*source=WineExplorer Session 0 " || true)"; }
 for i in $(seq 1 20); do
     ULEVO="$(ul_evcount 9100)"; ULEV="$(sed -n 's/^events //p' <<<"$ULEVO")"
     [ "${ULEV:-0}" -ge 5 ] && break; sleep 0.5
