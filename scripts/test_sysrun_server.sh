@@ -6972,7 +6972,9 @@ ok ul_launch_a1_closed_before_it_ran_is_ended
 ul_s0 ul_launch_image_outside_shared_trees_2 64 "$ULSTD" "$(winpath "$ROOT/probes/wtsprobe64.exe")" \
     "$(winpath "$(ul_out outside)")" outside -
 ul_s0 ul_launch_cwd_outside_becomes_profile 64 "$ULSTD" "$(ul_img 64)" "$(winpath "$(ul_out cwd)")" cwd 'Z:\tmp'
-grep -qi '^cwd .*users' "$(ul_out cwd)" || { cat "$(ul_out cwd)" >&2; fail ul_launch_cwd_is_the_profile_directory; }
+grep -qi '^cwd .*users' "$(ul_out cwd)" ||
+    { cat "$(ul_out cwd)" >&2; echo "the user's own:" >&2; grep '^env\|^cwd' "$(ul_out self)" >&2
+      fail ul_launch_cwd_is_the_profile_directory; }
 ok ul_launch_cwd_is_the_profile_directory
 ul_s0 ul_launch_without_assign_primary_1314 64 "$ULSTD" "$(ul_img 64)" "$(winpath "$(ul_out na)")" noassign -
 ul_s0 ul_launch_cap_31st_in_a_minute_1450 64 "$ULSTD" "$(ul_img 64)" "$(winpath "$(ul_out cap)")" cap -

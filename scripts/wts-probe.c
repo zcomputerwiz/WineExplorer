@@ -249,6 +249,16 @@ static int mode_report(const char *path)
         }
     GetCurrentDirectoryA(sizeof(cwd), cwd);
     fprintf(f, "cwd %s\n", cwd);
+    {
+        static const char *vars[] = { "USERPROFILE", "APPDATA", "LOCALAPPDATA", "TEMP", "USERNAME" };
+        char value[MAX_PATH];
+
+        for (i = 0; i < ARRAYSIZE(vars); i++)
+        {
+            if (!GetEnvironmentVariableA(vars[i], value, sizeof(value))) strcpy(value, "-");
+            fprintf(f, "env %s %s\n", vars[i], value);
+        }
+    }
     fclose(f);
     CloseHandle(token);
     return 0;
