@@ -1,8 +1,11 @@
-# Protected processes (PP and PPL) in session 0 (B238 design note, draft 12)
+# Protected processes (PP and PPL) in session 0 (B238 design note, draft 13)
 
-Status: **draft 12, 2026-12-01, for Codex's pass on the start-up sweep (X9) only. Design only, no code.** Codex
-confirmed draft 11's credential-drop order (X6) and that X7 and X8 resolve its recommendations; draft 12 gives the
-sweep a complete protocol and fail-safe (X10, X11) and makes the securebits and preloader assumptions explicit (X12).
+Status: **draft 13, 2026-12-01, for Codex's check of the sweep items Y1-Y6 only. Design only, no code.** Codex
+confirmed X6 (credential order) and X12 (securebits, preloader), and found candidate selection and exit confirmation
+substantially right; draft 13 adds confirmed quiescence (Y1), the closed-creation invariant (Y2), a complete abort
+exit (Y3), rollback that respects earlier stops (Y4), identity-safe `/proc` reading (Y5) and a plain statement of the
+availability cost (Y6). Draft 12 gave the sweep its protocol and fail-safe (X10, X11) and made the securebits and
+preloader assumptions explicit (X12).
 Nothing here is implemented; B206's blanket refusal (577) stays until this note is signed off and built.
 
 Codex on draft 10: after one blocking correction the design is ready to implement, with these kept as
@@ -743,6 +746,30 @@ protocol, run by the helper as root, not a single pass.
   temporarily as `wexsys` in one thread) is **mixed**: it is not killed; if it is still mixed on the next pass, the
   sweep aborts (below), since the inventory should have explained it.
 
+**Reading a process without mistaking it for another (Y5).** The helper uses **process** pidfds (`pidfd_open(pid,
+0)`, never `PIDFD_THREAD`). A pidfd is not a `/proc` directory, so to read `/proc` for it the helper: (1) opens the
+pidfd; (2) opens `/proc/<pid>` as a directory descriptor (`O_DIRECTORY`); (3) checks through the pidfd that the process is still alive (`pidfd_send_signal` with
+signal 0). While a process is alive its pid number cannot be reused, so the directory opened in (2) is that process's;
+from then on every read goes through `openat(dirfd, "status"/"cgroup"/"task/...")`, and reads through a directory
+descriptor of a process that has died fail (`ESRCH`) rather than reading another one. A process that dies between the
+steps is skipped (`ESRCH`); any other failure is an abort.
+
+**The closed-creation invariant (Y2).** Repeated scans find what exists; they cannot rule out a process of **another**
+uid that switches to `wexsys` later (a privileged thread calling `setresuid`), or a process an external manager moves
+into or out of an allowed cgroup afterwards. So the design requires that, **throughout a sweep and throughout
+protected operation**, no such route exists, and checks it:
+
+- **No other process becomes `wexsys`:** on the image, nothing but the helper switches to `wexsys` (the Q2 inventory:
+  `runuser`/`systemd-run`/`su` uses moved to `wex-s0-run`, cron and at closed, no PAM login); the inventory script's
+  output is the gate.
+- **No external migration into or out of the allowed cgroups:** systemd does not touch processes inside the helper's
+  delegated subtree; moving a process into the server's unit cgroup or the subtree from outside needs write access to
+  root-owned `cgroup.procs` files (X1) or a systemd unit operation (`StartTransientUnit` with PIDs, `systemctl
+  --attach`), which polkit refuses `wexsys` (Q2).
+- **Root deliberately breaking it** (running a `setresuid` to `wexsys` by hand, writing `cgroup.procs` as root) stays
+  out of scope, as root does throughout this note.
+- `CLONE_PARENT` and reparenting do not evade the sweep: it enumerates every process in `/proc`, whatever its parent.
+
 **Before the sweep (serialisation, X10).**
 
 1. **Admission is gated.** The helper tells the server a sweep is starting; the server admits no protected process
@@ -754,13 +781,25 @@ protocol, run by the helper as root, not a single pass.
 
 **The passes (X10).** Bounded: at most 10 passes, and at most 5 seconds of wall time.
 
-3. **Discover and validate.** Enumerate `/proc`; for each pid, take a pidfd first (a vanished pid, `ESRCH`, is skipped);
-   read `/proc/<pid>/cgroup` and every `/proc/<pid>/task/<tid>/status`; confirm through the pidfd that it is still the
-   same process (`pidfd_send_signal` with signal 0). Classify: allowed, candidate, mixed, or other user.
+3. **Discover and validate.** Enumerate `/proc`; for each pid, take a process pidfd and its `/proc` directory
+   descriptor as described above (Y5; a vanished pid, `ESRCH`, is skipped); read `cgroup` and every
+   `task/<tid>/status` through that directory descriptor. Classify: allowed, candidate, mixed, or other user.
 4. **Validate the whole new set before touching anything.** If any candidate turns out to be the server, or is in the
    server's unit cgroup or the helper's subtree, the classification is wrong: **abort** (below) before any signal.
-5. **Stop the new candidates.** `pidfd_send_signal(SIGSTOP)` to each (the whole thread group stops; a stopped process
-   cannot fork), recording them in the stopped set. Stopping ends nothing; an abort later continues them.
+5. **Stop the new candidates, and confirm they stopped (Y1, Y4).** First record each candidate's **prior state**: a
+   thread group whose every task is already in state `T` (stopped by someone else before the sweep) is marked
+   *pre-stopped*. Then `pidfd_send_signal(SIGSTOP)` to each (the whole thread group). A delivered signal does not prove
+   every thread stopped (the stop can be pending, a tracer can intercept it, someone can send `SIGCONT`), so a
+   candidate counts as stopped only when **every task** in `task/*/stat` (read through its directory descriptor, Y5)
+   shows state `T`. Within the sweep's bound the helper re-reads until that holds, and:
+   - a task in `t` (stopped by a tracer) counts only if its tracer (`TracerPid` in that task's `status`) is itself a
+     stopped candidate; otherwise the tracer could resume it: abort;
+   - a task in `D` (uninterruptible) is waited for; one that is a **`vfork` parent** waiting for its child (its
+     `wchan` reads the vfork wait) counts as quiescent when that child is a stopped candidate, since it cannot run
+     before the child `execve`s or exits; any other task still in `D` at the bound: abort;
+   - a task found running again after it was confirmed stopped (an outside `SIGCONT`): abort.
+   Confirmed groups go into the stopped set. Stopping ends nothing; an abort continues only what the sweep stopped
+   (below).
 6. **Repeat** from step 3 until a pass finds no candidate that is not already stopped (a clean pass). Processes a
    candidate forked before it was stopped are found as new candidates in the next pass. If no clean pass is reached
    within the bound (something keeps creating unconfined `wexsys` processes: a root daemon the inventory missed),
@@ -768,14 +807,16 @@ protocol, run by the helper as root, not a single pass.
 
 **Ending them (X10).**
 
-7. **Revalidate the whole stopped set** once more (cgroup and per-thread credentials through each pidfd; a stopped
-   process cannot change them itself). Any change: abort, nothing killed.
+7. **Revalidate the whole stopped set** once more: cgroup, per-thread credentials **and every task still in `T`**
+   (or a quiescent `t`/vfork `D` as in step 5), each through its directory descriptor after confirming its pidfd
+   alive (a stopped process cannot change its own credentials or cgroup). Any change or doubt: abort, nothing killed.
 8. **Kill** each with `pidfd_send_signal(SIGKILL)` (the whole thread group).
 9. **Confirm they ended**, rather than trusting the signal's success: wait on each pidfd (readable when the thread
    group has exited), and then check `/proc/<pid>/task` through the pidfd: no task may be in any state but zombie or
    dead. A **fully dead zombie** (every task gone, the leader waiting to be reaped by its parent) is done: it runs
    nothing and holds no credentials that can act. A **zombie leader with live threads** is not done: the sweep waits
-   for those threads. Anything still alive after 5 seconds: abort.
+   for those threads. Anything still alive after 5 seconds, **including a task in uninterruptible sleep (`D`) that
+   has not exited**, is a failure: abort; it is never counted as success.
 10. **One more clean pass** (step 3) must find no candidate at all; otherwise repeat from step 3 within the same
     bound, then abort.
 11. **Report clean**: the helper releases its launch lock and tells the server; admission resumes.
@@ -783,23 +824,37 @@ protocol, run by the helper as root, not a single pass.
 **Logging.** Each kill at warning level: pid, executable, cgroup path, parent's pid and executable, the reason
 "unplaced wexsys process"; each stop at info level; a summary line per sweep (passes, stopped, killed).
 
-**Abort and the fail-safe (X11).** The sweep aborts on: a candidate that is in an allowed place or is the server
-(step 4, step 7); a mixed thread group seen twice; no clean pass within the bound; **any unexplained failure**
-(`/proc` unreadable for a pid that still exists, a pidfd that cannot be opened for a reason other than `ESRCH`, a
-signal that fails for a reason other than the process having exited, a process that does not die). On abort:
+**Abort and the fail-safe (X11, Y3, Y4).** The sweep aborts on: a candidate that is in an allowed place or is the
+server (step 4, step 7); a mixed thread group seen twice; quiescence not confirmed within the bound (step 5); no clean
+pass within the bound; a task that does not exit within 5 seconds (step 9); **any unexplained failure** (`/proc`
+unreadable for a process whose pidfd is alive, a pidfd that cannot be opened for a reason other than `ESRCH`, a signal
+that fails for a reason other than the process having exited). Every abort then does all of the following:
 
-- **before any kill** (steps 3-7): every process in the stopped set is continued (`SIGCONT`), nothing is ended, so
-  "ends nothing" holds for the whole set;
-- **after kills began** (steps 8-10): what is dead stays dead (it was validated as a whole in step 7); the rest is
-  continued;
-- either way an error is logged with the reason, and:
-  - **if no protected process is running** (session 0's start, or a helper restart before any admission), protected
-    admission stays refused until the next session 0 start (C13);
+- **Rollback (Y4):** `SIGCONT` goes only to the thread groups **the sweep stopped**, never to a *pre-stopped* one;
+  "nothing ended" means no sweep-issued `SIGKILL` was sent: before step 8 none was; after kills began (steps 8-10),
+  what is dead stays dead (it was validated as a whole in step 7) and the rest of the sweep's stopped groups are
+  continued.
+- **The launch lock is released** and every queued request is answered, never left waiting (Y3).
+- An error is logged with the reason, and then:
+  - **if no protected process is running** (session 0's start, or a helper restart before any admission): ordinary
+    (unprotected) launches proceed as usual, queued ones included; **protected admission is refused** (queued
+    protected requests fail with 577, as any protected request does while C13's conditions are unmet) until the next
+    session 0 start;
   - **if protected processes are already running** (a helper restart while protection is active), refusing new
-    admissions would not protect the running ones from the unconfined process that could not be removed, so
-    **session 0 is torn down**: the server ends its clients in the order it uses for an orderly stop and exits;
-    systemd restarts `wex-session0.service`, and the next start runs the sweep again before any admission (M6 covers
-    what a restart means for the users' sessions). This is logged as an error naming the reason.
+    admissions would not protect the running ones, so **session 0 is torn down, with a bound and escalation** (Y3):
+    queued launch requests fail; the server starts its orderly stop of its clients; if clients remain after 30
+    seconds, the helper writes `cgroup.kill` on its subtree; the server then exits; `wex-session0.service` has
+    `KillMode=control-group` and `TimeoutStopSec=45`, so systemd kills whatever is left in the server's unit cgroup
+    if the server itself does not exit, and restarts the unit; the next start runs the sweep again before any
+    admission (M6 covers what a restart means for the users' sessions). A task that survives even `cgroup.kill`
+    (uninterruptible) is left to the kernel and logged; the next start's sweep treats it as an abort if it is still
+    there.
+
+**The cost, plainly (Y6).** The sweep chooses **no false protection over availability**: repeated aborts (for example
+an image where something keeps creating unconfined `wexsys` processes) mean **protected processes are never
+admitted** on that machine until the cause is removed, and a failed sweep while protection is active **interrupts
+every session 0 service**, protected or not, through the teardown. Both are logged as errors with the reason, so an
+administrator can find the cause (the inventory script names the usual ones).
 
 **When.** At session 0's start before any protected admission, and after every restart of the helper (with admission
 gated for the whole of it, step 1). **Not the sweep's:** leftovers of an older session 0 epoch inside the helper's
@@ -813,7 +868,12 @@ counted done until the worker exits; a mixed thread group seen twice aborts; a h
 server aborts before any signal, continues the stopped processes, and refuses admission; a helper restart with a
 protected test service running and an unkillable candidate (a hook) tears session 0 down and the next start is clean;
 the server and placed processes survive a helper restart and its sweep; launch requests during a sweep wait and then
-succeed.
+succeed. Draft 13's additions: a candidate under `ptrace` by an unstopped tracer aborts; a `vfork` parent whose child
+is a stopped candidate counts as quiescent, and one whose child is not aborts at the bound; an outside `SIGCONT`
+between steps 5 and 7 aborts; a candidate stopped before the sweep (pre-stopped) is not continued by a rollback;
+after an abort with no protection active, queued ordinary launches complete and queued protected requests fail with
+577; the protection-active teardown finishes within 45 seconds even with a client that ignores the orderly stop and
+one that ignores `SIGTERM`.
 
 ### Landlock signal scoping, measured (S1)
 
@@ -1475,6 +1535,17 @@ measure on Linux (the Debian 13 lab VM, section 2): the K4/K6 rows.
 | Item | Where answered |
 |---|---|
 | The B239/B240 session's Windows measurement: `NtQueryVirtualMemory` needs only `QUERY_LIMITED` for the basic, mapped-file, image and region classes | section 2 inventory and section 6a: memory layout queries stay as Windows; B240 dropped from the prerequisites (section 9); B239's design recorded |
+
+## After draft 12 (draft 13)
+
+| Item | Where answered |
+|---|---|
+| Y1 confirmed quiescence | section 2, sweep step 5: every task in `T` before a group counts as stopped; traced tasks, `vfork` parents and outside `SIGCONT` handled or aborted; step 7 rechecks |
+| Y2 the closed-creation invariant | section 2, "The closed-creation invariant": no other process becomes `wexsys`, no external migration, both disabled or serialised throughout sweeps and protected operation, the inventory as the gate, root out of scope, `CLONE_PARENT` noted |
+| Y3 the abort exit | section 2, abort: the launch lock released and queued requests answered; ordinary launches resume and protected ones fail without protection; a bounded teardown with escalation (30 s orderly, `cgroup.kill`, `TimeoutStopSec=45`) with protection; uninterruptible survivors are failures |
+| Y4 rollback | section 2: pre-stopped groups recorded and never continued; "nothing ended" means no sweep-issued kill |
+| Y5 pidfds and `/proc` | section 2, "Reading a process": process pidfds, `/proc/<pid>` directory opened after the pidfd and confirmed by signal 0, reads through `openat` |
+| Y6 the availability cost | section 2, "The cost, plainly" |
 
 ## After draft 11 (draft 12)
 
