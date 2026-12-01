@@ -208,6 +208,25 @@ Where the code differs from what draft 2 assumed; the design's intent is unchang
   "WineExplorer Session 0" is registered in `wine.inf` with its message file and documented IDs in
   `wevtsvc_msg.mc`; the journal gets the same record through the server's `session0:` log lines.
 
+- **The child's view comes from the user's server (the review, 2026-11-30, after the first runs).** The session's
+  `services.exe` runs with the machine root's view: it was started over the system-role connection, so its
+  `WINEPREFIX` (`/var/lib/wexsys-*/machine`) and its whole Unix environment belong to that start, and a child inherits
+  its parent's Unix environment. A launched program would have seen the machine root's `C:` and the launcher's
+  `HOME`, display and session bus. So `services.exe` starts a launch with `NtCreateUserProcess` and the process
+  attribute `WEX_PS_ATTRIBUTE_LAUNCH_ID`; ntdll sends `WEX_LAUNCH_SESSION_CHILD` with the id in `new_process`; the
+  server accepts it only from the registered launcher (C1) and only for a launch it took, and answers with the
+  child's Unix environment: `WINEPREFIX` = the user server's own prefix, and an allowlist of the server's own
+  variables (the user's first program started it): `HOME`, `USER`, `LOGNAME`, `XDG_RUNTIME_DIR`,
+  `WAYLAND_DISPLAY`, `DISPLAY`, `XAUTHORITY`, `DBUS_SESSION_BUS_ADDRESS`, `LANG`, `LANGUAGE`, `LC_*`, `PATH`. ntdll
+  builds the child's environment from it; of its own only Wine's loader variables pass. No caller-supplied prefix:
+  nothing to verify, nothing to forge; without the flag nothing changes. The working directory is passed in the
+  user's view (kernelbase would check it in the launcher's: the first runs' 267) and checked on disk through the user
+  server's prefix (`Z:` + prefix + `drive_c`; links inside the user's own prefix are followed, which only decides
+  whether the check passes: the child resolves it as the user anyway).
+- **Not this change: the session's other services.** The services the session's `services.exe` starts (T5.4's
+  session services) also run with the machine root's view. That is the system role's existing design; this launch
+  path is for session 0's launches only and is not a template for them without a design of their own.
+
 The review of these notes (2026-11-30) accepted them, with four points settled in the code:
 
 - **C1, which process collects launches.** Not an image name or "the first caller" (every process of the user's

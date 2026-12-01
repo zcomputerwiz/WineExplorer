@@ -6723,3 +6723,48 @@ Test: suite section `s0_wts` (session 0 lists itself as "Services" and the linke
 administrator's sessions, disconnected since the suite has no seat0 session; two sessions outgrow the first reply,
 so the retry is what lists them; a session's program keeps the stock list); the active "Console"
 on an installed image, in the C2R lab (`c2r-o24`, docs/LABS.md).
+
+## B216 step 2: a service in session 0 starts a process in a linked session (2026-11-30)
+
+Design: docs/SESSION0_USER_LAUNCH.md (draft 2, the review's A1, C1 to C4, the implementation notes). Server protocol
+1008, session link version 13 (both provisional). Stock files touched:
+
+- `dlls/wtsapi32/wtsapi32.c`: `WTSQueryUserToken` in session 0 asks the server (`get_session_user_token`): a caller
+  holding SeTcbPrivilege gets the linked user's limited token; 1314 without it, 1008 for a session without a link.
+- `server/token.c`, `server/security.h`: `token_create_session_user` (the token from session 0's own account records
+  only, cut as UAC's filtered token, bound to the session's link, marked `session_launch`), `token_launch_session`,
+  `token_holds_privilege` (held, enabled or not: used only on this path, C4).
+- `server/session0.c`: `get_session_user_token`.
+- `server/process.c`: `new_process` in session 0 with a `session_launch` token starts the launch instead of a
+  process (`x_launch_start`, STATUS_PENDING and the launch's handle); in a user's server, `wex_launch &
+  WEX_LAUNCH_SESSION_CHILD` (the registered launcher only, for a launch it took) answers the child's Unix
+  environment in the new reply field `wex_env` (the user server's prefix and an allowlist of its own variables);
+  `session_logon_token` (the session's first program's token, factored out of `create_process`; also what a launch
+  gets, C3); `end_launch_process`; `assign_job` refuses a stand-in (5); `get_process_from_handle` answers a launch's
+  stand-in with STATUS_ACCESS_DENIED (X3's other stand-ins keep STATUS_NOT_SUPPORTED).
+- `server/thread.c`: `resume_thread` on a launch's thread stand-in sends its one resume; a further one gives 5.
+- `server/protocol.def`: `new_process` gains `wex_launch`, `wex_launch_id`, `wex_file_id`, `wex_file_size` and the
+  reply's `wex_env`; new requests `get_session_user_token`, `x_launch_result`, `register_session_launcher`,
+  `get_session_launch` (its reply: the launch, then the user's name and the user server's prefix),
+  `set_session_launch_result`.
+- `include/wine/wex_session0.h`: `WEX_X_LAUNCH` (16), `WEX_X_LAUNCH_CTL` (17), `struct wex_x_launch_req`,
+  `wex_x_launch_reply`, `wex_x_launch_ctl`, `WEX_LAUNCH_*`, `WEX_PS_ATTRIBUTE_LAUNCH_ID`, `WEX_PCALL_LAUNCH`.
+- `server/session0_x.c`, `session0_x.h`: LAUNCH and LAUNCH_CTL dispatch, a LAUNCH frame carries its caller's
+  description size, `x_peer_reply`, `x_issue_process_ref`; the peer's end ends its launches that never ran.
+- `server/session0_xproc.c`: session 0's side (the launch, its caps, X3's process stand-in, the thread stand-in, A1,
+  `x_launch_result`); `server/session0_xlaunch.c` (new): the user server's queue, C1's registration, C2's time-out
+  (1053), the session child's environment.
+- `dlls/ntdll/unix/process.c`: `NtCreateUserProcess` waits for a launch (STATUS_PENDING) and takes its handles;
+  sends the image's file index and size; with `WEX_PS_ATTRIBUTE_LAUNCH_ID` asks for the session child's view and
+  builds the child's Unix environment from the server's reply (`apply_session_env`: of its own only Wine's loader
+  variables pass).
+- `programs/services/launch.c` (new), `services.c`, `services.h`, `Makefile.in`: the session's service manager
+  collects launches: the image only from the shared machine trees and the file session 0 named, the user's own logon
+  token, the user's environment (CreateEnvironmentBlock, then the profile variables from the user's name; a
+  service's `lpEnvironment` is ignored), the working directory in the user's view, `NtCreateUserProcess` suspended.
+
+Why upstream Wine does not need it: one server per prefix and no session 0.
+
+Test: suite sections `s0_wts` (the token rows) and `s0_userlaunch` (identity, groups and environment equal the
+user's own, the session's Unix environment, the profile in the child's view, wait and exit code, TerminateProcess 5,
+the one resume, A1, an image outside the shared trees 2, the working directory, 1314, 1450, the audit lines).
