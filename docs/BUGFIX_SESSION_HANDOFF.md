@@ -1,10 +1,22 @@
 # Bug-fix session: handoff for the Orchestrator
 
 One document for everything this session (Claude, worktree `project-state-lab-setup-1ed635`, started 2026-12-01)
-has finished or left open. It is kept up to date on branch `claude/bugfix-session-handoff`; merge it with any batch.
-Newest entries first. Bug numbers are the existing KNOWN_BUGS rows; this session took no new numbers.
+has finished or left open. It is kept up to date on branch `claude/bugfix-1172` (it replaced
+`claude/bugfix-session-handoff`, which it contains). Newest entries first. Bug numbers are the existing KNOWN_BUGS
+rows; this session took no new numbers.
 
 ## Ready for a batch
+
+**One branch to merge: WineExplorer `claude/bugfix-1172`.** It starts from `claude/batch-1172` (62ed18ed, Wine pin
+a9bbe92e) and merges the four bug branches below and the handoff branch. The only conflicts were in the docs, and
+they are resolved there:
+
+- `STOCK_CHANGES.md`: batch 1172's dwrite section and each bug's section all append at the end; all are kept.
+- `KNOWN_BUGS.md`: B63, B65 and B83 come from the bug branches (fixed), B64, B82 and B84 from the handoff branch.
+
+The single branches below merge cleanly onto master (4bb4a53d), but not onto batch 1172 or onto each other, because
+of `STOCK_CHANGES.md`. If batch 1172 changes again, merge it into `claude/bugfix-1172` or take the single branches
+and keep both sides of `STOCK_CHANGES.md`.
 
 | Bug | WineExplorer branch | Wine branch (base 02a65bd0) | Suite rows | Status |
 |---|---|---|---|---|
@@ -16,6 +28,17 @@ Newest entries first. Bug numbers are the existing KNOWN_BUGS rows; this session
 All four Wine branches start from the 1171 pin (02a65bd0). B63 (msi, msiexec) and B98 (msxml3) touch their own
 files. B65 and B83 both change `server/registry.c`, but in different functions (the delete and rename handlers
 against `save_subkeys`), so they merge without conflict. Pin after the merge as usual.
+
+Checked again on 2026-12-01 against the newer heads:
+
+- The 1172 pin (a9bbe92e) adds only dwrite and appxdeploymentclient. All four Wine branches merge onto it cleanly,
+  and B83 and B65 merge together.
+- The B239/B240 Wine head (c8941bb6, server, not merged) merges cleanly with B63, B65 and B83.
+- The msi option B branch (WE `claude/msi-noimpersonate-system`, Wine 20f95d63, 2026-11-26, not merged) also
+  changes `dlls/msi/package.c` and `programs/msiexec/msiexec.c`. It already conflicts with the 1172 pin by itself
+  (`dlls/msi/custom.c`, `include/Makefile.in`). B63 adds no conflict of its own, but whoever revives option B must
+  rebase it over B63 and keep the `WEXELEVATE_DOC_NONE` checks.
+- No other branch since batch 1171 mentions B63, B64, B65, B82, B83, B84, B98 or B115.
 
 ## B83: key permissions survive a save by any server
 

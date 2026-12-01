@@ -6781,6 +6781,7 @@ Why upstream Wine needs it too: any font with a COLR table hits both, whatever t
 Test: `dlls/dwrite/tests/font.c` (`test_TranslateColorGlyphRun`, formats 0xff: S_OK for a colour run, DWRITE_E_NOCOLOR for
 a run without colour glyphs; runs where Segoe UI Emoji exists): passes on Windows 11 64/32; dwrite:font under Wine 64/32
 167044 tests, 0 failures, with Seagull installed; Notepad draws its icons with Seagull.
+
 ## B98: msxml3's XPath unary minus (2026-12-01; upstreamable)
 
 Wine `claude/b98-xpath-unary` 7c8f207e:
