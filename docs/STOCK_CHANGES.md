@@ -6762,3 +6762,86 @@ no service in session 0 can get a user's token.
 
 Test: suite section `s0_wts` (session 0, 64 and 32 bits: the console session's and a named session's token give
 1008, with no handle; the standard user's session still gets its own token).
+
+## B216 step 1: WTSEnumerateSessions in session 0 lists the users' sessions (2026-11-30)
+
+- `server/protocol.def`, `server/session0.c`: `get_session0_sessions` gives a program of session 0 the users' sessions
+  linked to it (session id, the account's uid, the Unix pid of the session's server) and their number, also with
+  `STATUS_BUFFER_TOO_SMALL`, so the caller asks again with room for all; a session's program gets
+  `STATUS_ACCESS_DENIED`. Server protocol 1007.
+- `dlls/wtsapi32/wtsapi32.c`: `WTSEnumerateSessionsW` (and so the A version) in session 0 lists session 0 as
+  "Services", disconnected, and each linked session; the one whose server runs in seat0's active login session is the
+  active "Console", the others are disconnected with an empty name. Which one is active comes from logind over D-Bus,
+  through WineExplorer's `wexhost.dll` (`WexConsoleSession`, loaded at run time as msi, shell32 and wbemprox load it):
+  the user's server is started inside the user's login session, so `GetSessionByPID` of the server names it, compared
+  with seat0's `ActiveSession`; a server with no login session (started from a systemd user unit, say) is matched by
+  the active session's account instead, only when exactly one linked session has that account. If session 0's
+  request fails, `WTSEnumerateSessionsW` there fails with its error, never the stock one-session list. Office
+  Click-to-Run's service looks there for the logged-on user (B216).
+  `WTSGetActiveConsoleSessionId` is unchanged: no traced program calls it from session 0 yet.
+
+Why upstream Wine does not need it: one session, no session 0 apart from the user.
+
+Test: suite section `s0_wts` (session 0 lists itself as "Services" and the linked standard user's and
+administrator's sessions, disconnected since the suite has no seat0 session; two sessions outgrow the first reply,
+so the retry is what lists them; a session's program keeps the stock list); the active "Console"
+on an installed image, in the C2R lab (`c2r-o24`, docs/LABS.md).
+
+## B216 step 2: a service in session 0 starts a process in a linked session (2026-11-30)
+
+Design: docs/SESSION0_USER_LAUNCH.md (draft 2, the review's A1, C1 to C4, the implementation notes). Server protocol
+1008, session link version 13 (both provisional). Stock files touched:
+
+- `dlls/wtsapi32/wtsapi32.c`: `WTSQueryUserToken` in session 0 asks the server (`get_session_user_token`): a caller
+  holding SeTcbPrivilege gets the linked user's limited token; 1314 without it, 1008 for a session without a link.
+- `server/token.c`, `server/security.h`: `token_create_session_user` (the token from session 0's own account records
+  only, cut as UAC's filtered token, bound to the session's link, marked `session_launch`), `token_launch_session`,
+  `token_holds_privilege` (held, enabled or not: used only on this path, C4).
+- `server/session0.c`: `get_session_user_token`.
+- `server/process.c`: `new_process` in session 0 with a `session_launch` token starts the launch instead of a
+  process (`x_launch_start`, STATUS_PENDING and the launch's handle); in a user's server, `wex_launch &
+  WEX_LAUNCH_SESSION_CHILD` (the registered launcher only, for a launch it took) answers the child's Unix
+  environment in the new reply field `wex_env` (the user server's prefix and an allowlist of its own variables);
+  `session_logon_token` (the session's first program's token, factored out of `create_process`; also what a launch
+  gets, C3); `end_launch_process`; `assign_job` refuses a stand-in (5); `get_process_from_handle` answers a launch's
+  stand-in with STATUS_ACCESS_DENIED (X3's other stand-ins keep STATUS_NOT_SUPPORTED).
+- `server/thread.c`: `resume_thread` on a launch's thread stand-in sends its one resume; a further one gives 5.
+- `server/protocol.def`: `new_process` gains `wex_launch`, `wex_launch_id`, `wex_file_id`, `wex_file_size` and the
+  reply's `wex_env`; new requests `get_session_user_token`, `x_launch_result`, `register_session_launcher`,
+  `get_session_launch` (its reply: the launch, then the user's name and the user server's prefix),
+  `set_session_launch_result`.
+- `include/wine/wex_session0.h`: `WEX_X_LAUNCH` (16), `WEX_X_LAUNCH_CTL` (17), `struct wex_x_launch_req`,
+  `wex_x_launch_reply`, `wex_x_launch_ctl`, `WEX_LAUNCH_*`, `WEX_PS_ATTRIBUTE_LAUNCH_ID`, `WEX_PCALL_LAUNCH`.
+- `server/session0_x.c`, `session0_x.h`: LAUNCH and LAUNCH_CTL dispatch, a LAUNCH frame carries its caller's
+  description size, `x_peer_reply`, `x_issue_process_ref`; the peer's end ends its launches that never ran.
+- `server/session0_xproc.c`: session 0's side (the launch, its caps, X3's process stand-in, the thread stand-in, A1,
+  `x_launch_result`); `server/session0_xlaunch.c` (new): the user server's queue, C1's registration, C2's time-out
+  (1053), the session child's environment.
+- `dlls/ntdll/unix/process.c`: `NtCreateUserProcess` waits for a launch (STATUS_PENDING) and takes its handles;
+  sends the image's file index and size; with `WEX_PS_ATTRIBUTE_LAUNCH_ID` asks for the session child's view and
+  builds the child's Unix environment from the server's reply (`build_session_envp`: of its own only Wine's loader
+  variables pass).
+- `programs/services/launch.c` (new), `services.c`, `services.h`, `Makefile.in`: the session's service manager
+  collects launches: the image only from the shared machine trees and the file session 0 named, the user's own logon
+  token, the user's environment (CreateEnvironmentBlock, then the profile variables from the user's name; a
+  service's `lpEnvironment` is ignored), the working directory in the user's view, `NtCreateUserProcess` suspended.
+- The audit's Event Log side (R4, A2): `server/session0_xproc.c` keeps each launch's outcome in a ring of numbered
+  records (`launch_audit_*`, at most 64) and answers the new request `get_session_launch_audit` (the first record
+  numbered above the reader's cursor, never removed; SYSTEM with SeTcbPrivilege in session 0 only);
+  `dlls/wevtsvc/launchaudit.c` (new) reads it from the service's loop in session 0 with its own cursor and stores
+  9100/9101 in the System log, 9102 for a gap; `wevtsvc.c` calls it, `wevtsvc_private.h`, `Makefile.in`.
+- `dlls/wevtsvc/wevtsvc_msg.mc`: messages 9100 (`WEX_MSG_SESSION_LAUNCH`), 9101
+  (`WEX_MSG_SESSION_LAUNCH_REFUSED`) and 9102 (`WEX_MSG_SESSION_LAUNCH_LOST`) of our own source "WineExplorer Session 0"; `loader/wine.inf.in` registers the
+  source under `Eventlog\System` (EventMessageFile wevtsvc.dll, TypesSupported 7).
+- The review's R1 to R5 (SESSION0_USER_LAUNCH.md, "The implementation's review"): `new_process` refuses standard
+  handles (STATUS_NOT_SUPPORTED) and modified launch tokens (`token_launch_unchanged`, fields `launch_luid` and
+  `launch_changed` in `struct token`); `new_process` gains `wex_file_dev`; the child's environment fails instead of
+  truncating and is built before `fork` (`build_session_envp`); the launch entry records its process
+  (`x_launch_child_created`); the prefix comes from the server's config directory.
+
+Why upstream Wine does not need it: one server per prefix and no session 0.
+
+Test: suite sections `s0_wts` (the token rows) and `s0_userlaunch` (identity, groups and environment equal the
+user's own, the session's Unix environment, the profile in the child's view, wait and exit code, TerminateProcess 5,
+the one resume, A1, an image outside the shared trees 2, the working directory, 1314, 1450, the audit lines, the
+Event Log's 9100 and 9101 entries, N3's token copy staying in session 0).

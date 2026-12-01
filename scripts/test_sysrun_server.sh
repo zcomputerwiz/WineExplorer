@@ -208,6 +208,7 @@ s0_xsection      s0_base,c4_build   2   s0
 s0_xsync         s0_base            n   s0
 s0_xsync_ntsync  s0_base            n   s0
 s0_wts           s0_base            n   s0
+s0_userlaunch    s0_base            n   s0
 s0_reconnect     s0_base            n   s0
 s0_scmloop       s0_base            n   s0
 s0_eventlog      s0_base,c5_build   n   s0
@@ -6882,7 +6883,7 @@ for b in 64 32; do
     $CC -O2 -Wall -o "$ROOT/probes/wtsprobe$b.exe" "$SRC/scripts/wts-probe.c" -lwtsapi32 -ladvapi32 ||
         fail "s0_wts: cannot build the probe ($b)"
 done
-wts_s0()   # name bits mode args...: the probe in session 0, PASS expected
+wts_s0()   # name bits mode args...: the probe in session 0 (the standard user's server is linked), PASS expected
 {
     local name="$1" b="$2" out; shift 2
     out="$(s0_wine "$ROOT/probes/wtsprobe$b.exe" "$@" | tr -d '\r')" || true
@@ -6898,9 +6899,202 @@ wts_std()   # name bits mode args...: the probe as the standard user, PASS expec
 }
 for b in 64 32; do
     wts_s0 "wts_session0_console_user_token_is_no_token_$b" $b token -1 1008
-    wts_s0 "wts_session0_named_session_token_is_no_token_$b" $b token 1 1008
+    wts_s0 "wts_session0_unlinked_session_token_is_no_token_$b" $b token 999 1008
     wts_std "wts_session_keeps_own_token_$b" $b token -1 0
 done
+# B216, step 1: in session 0, WTSEnumerateSessions lists session 0 as "Services" (disconnected) and the users' sessions
+# linked to it; the one whose server runs in seat0's active login session (logind) is the active "Console", the others
+# are disconnected with no name. The suite's standard user has no seat0 session here, so it is listed disconnected;
+# the active "Console" is checked on an installed image (the C2R lab, docs/KNOWN_BUGS.md B216). A session's program
+# keeps the stock list (its own session, the active "Console").
+wine_as "$STD" "$ROOT/probes/wtsprobe64.exe" hold 90 >/dev/null 2>&1 &   # the users' servers stay linked
+WTSHOLD=$!
+wine_as "$ADM" "$ROOT/probes/wtsprobe64.exe" hold 90 >/dev/null 2>&1 &
+WTSHOLD2=$!
+sleep 3
+WTSSTD="$(wine_as "$STD" "$ROOT/probes/wtsprobe64.exe" own 2>/dev/null | tr -d '\r' | sed -n 's/^own session //p')"
+WTSADM="$(wine_as "$ADM" "$ROOT/probes/wtsprobe64.exe" own 2>/dev/null | tr -d '\r' | sed -n 's/^own session //p')"
+[ -n "$WTSSTD" ] && [ "$WTSSTD" != 0 ] || fail "s0_wts: no session id for the standard user ($WTSSTD)"
+[ -n "$WTSADM" ] && [ "$WTSADM" != 0 ] && [ "$WTSADM" != "$WTSSTD" ] ||
+    fail "s0_wts: no session id of its own for the administrator ($WTSADM, standard user $WTSSTD)"
+# R1 (the reviewer): with two linked sessions the list outgrows the first reply (room for one) and is asked again;
+# both sessions are listed, never the stock list
+for b in 64 32; do
+    wts_s0 "wts_session0_lists_itself_as_services_$b" $b enum-has 0 4 Services
+    wts_s0 "wts_session0_lists_the_users_session_$b" $b enum-has "$WTSSTD" 4 -
+    wts_s0 "wts_session0_lists_a_second_session_$b" $b enum-has "$WTSADM" 4 -
+    wts_std "wts_session_keeps_stock_list_$b" $b enum-has own 0 Console
+done
+# B216 step 2 (docs/SESSION0_USER_LAUNCH.md): a session 0 caller holding SeTcbPrivilege gets the linked user's
+# limited token, built from session 0's records: the session's account, its session, medium integrity,
+# Administrators absent or deny-only (the administrator's token is the limited one); impersonating it gives the
+# user's name but a file in the user's home still gives 5 (B215 stays closed); without SeTcbPrivilege, 1314
+WTSSTDSID="$(wine_as "$STD" "$ROOT/probes/wtsprobe64.exe" own 2>/dev/null | tr -d '\r' | sed -n 's/^own sid //p')"
+WTSADMSID="$(wine_as "$ADM" "$ROOT/probes/wtsprobe64.exe" own 2>/dev/null | tr -d '\r' | sed -n 's/^own sid //p')"
+WTSHOME="$(getent passwd "$STD" | cut -d: -f6)/wts-private.txt"
+echo private > "$WTSHOME"; chown "$STD:" "$WTSHOME"; chmod 600 "$WTSHOME"
+for b in 64 32; do
+    wts_s0 "wts_session0_tcb_gets_user_token_$b" $b utoken "$WTSSTD" "$WTSSTDSID" "$(winpath "$WTSHOME")"
+    wts_s0 "wts_session0_tcb_gets_admins_limited_token_$b" $b utoken "$WTSADM" "$WTSADMSID" -
+    wts_s0 "wts_session0_without_tcb_gets_1314_$b" $b utoken-notcb "$WTSSTD"
+done
+rm -f "$WTSHOME"
+kill $WTSHOLD $WTSHOLD2 2>/dev/null; wait $WTSHOLD $WTSHOLD2 2>/dev/null || true   # killed: not a failure
+kill_servers
+true; ); section_leave $?; fi
+if section s0_userlaunch; then set +e; ( section_enter
+# B216 step 2 (docs/SESSION0_USER_LAUNCH.md): a LocalSystem program of session 0 starts a process in the standard
+# user's session with WTSQueryUserToken and CreateProcessAsUser. The session's service manager starts it, as the
+# user, with the user's own logon token: the same groups as a program the user starts (C3), medium integrity, not
+# elevated, in the user's session, able to write in the user's home. Session 0 gets a process stand-in it can wait
+# on and read the exit code of, but not terminate (5); CREATE_SUSPENDED holds it until ResumeThread on the thread
+# stand-in; a job cannot take it (5) and closing both stand-ins before it ran ends it (A1); an image outside the trees
+# the user's prefix shares with the machine root gives 2; a working directory outside them becomes the profile
+# directory; without SeAssignPrimaryTokenPrivilege 1314; the 31st launch in a minute 1450; every launch is in
+# session 0's log (the audit's journal side).
+for b in 64 32; do
+    if [ $b = 64 ]; then CC=x86_64-w64-mingw32-gcc; else CC=i686-w64-mingw32-gcc; fi
+    $CC -O2 -Wall -o "$ROOT/probes/wtsprobe$b.exe" "$SRC/scripts/wts-probe.c" -lwtsapi32 -ladvapi32 ||
+        fail "s0_userlaunch: cannot build the probe ($b)"
+done
+UL="$M/drive_c/ProgramData/wexwts"
+mkdir -p "$UL" && cp "$ROOT/probes/wtsprobe64.exe" "$ROOT/probes/wtsprobe32.exe" "$UL/" && chmod 755 "$UL" "$UL"/*.exe ||
+    fail "s0_userlaunch: cannot place the probe in ProgramData"
+ul_img() { echo "C:\\ProgramData\\wexwts\\wtsprobe$1.exe"; }
+STDHOME="$(getent passwd "$STD" | cut -d: -f6)"
+# the user's profile folder, as the user's first logon leaves it (the fixture user never logs on; the acceptance tests
+# make it the same way): a launch goes only to a logged-on session, whose profile exists
+install -d -o "$STD" -g "$(id -gn "$STD")" "$STDHOME/.wine/drive_c/users/$STD" ||
+    fail "s0_userlaunch: cannot make the user's profile folder"
+ul_out() { echo "$STDHOME/wts-ul-$1.txt"; }
+ul_s0() { wts_s0_ul "$@"; }
+wts_s0_ul()   # name bits launch-args...: the session 0 probe's launch mode, PASS expected
+{
+    local name="$1" b="$2" out; shift 2
+    out="$(s0_wine "$ROOT/probes/wtsprobe$b.exe" launch "$@" | tr -d '\r')" || true
+    grep -q '^launch=PASS' <<<"$out" ||
+        { echo "$out" >&2; grep -a 'session0: launch\|session0: process' "$ROOT/session0.log" | tail -8 >&2
+          grep -a 'start_launch' "$ROOT/ul-session.log" | tail -4 >&2
+          ls -la "$STDHOME/.wine/" "$STDHOME/.wine/drive_c/" "$STDHOME/.wine/drive_c/users/" >&2 2>&1
+          ls -la "$STDHOME/.wine/dosdevices/" >&2 2>&1
+          for p in $(pgrep -u "$STD" -f 'services.exe'); do
+              echo "services.exe $p: $(tr '\0' '\n' < /proc/$p/environ | grep -a '^WINEPREFIX=\|^HOME=' | tr '\n' ' ')" >&2
+          done; fail "$name"; }
+    ok "$name"
+}
+# the machine's EventLog in session 0 (R4: the launches are written there; the suite's session 0 does not start it on
+# its own, as s0_eventlog does it by hand too)
+(cd / && s0_wine sc start EventLog >/dev/null 2>&1) || true
+for i in $(seq 1 60); do s0_wine sc query EventLog 2>/dev/null | grep -q RUNNING && break; sleep 0.5; done
+s0_wine sc query EventLog 2>/dev/null | grep -q RUNNING || fail "s0_userlaunch: EventLog does not run in session 0"
+# the user's server and its service manager, started afresh so that its output (services.exe's warnings) is kept for
+# a failure
+run_as "$STD" "$BUILD/server/wineserver" -k 2>/dev/null || true   # none running: not a failure
+sleep 1
+WEX_WINEDEBUG="${WEX_UL_WINEDEBUG:-warn+service}" wine_as "$STD" "$ROOT/probes/wtsprobe64.exe" hold 240 \
+    > "$ROOT/ul-session.log" 2>&1 &
+ULHOLD=$!
+sleep 3
+ULSTD="$(wine_as "$STD" "$ROOT/probes/wtsprobe64.exe" own 2>/dev/null | tr -d '\r' | sed -n 's/^own session //p')"
+ULSID="$(wine_as "$STD" "$ROOT/probes/wtsprobe64.exe" own 2>/dev/null | tr -d '\r' | sed -n 's/^own sid //p')"
+[ -n "$ULSTD" ] && [ -n "$ULSID" ] || fail "s0_userlaunch: no session or SID for the standard user"
+rm -f "$STDHOME"/wts-ul-*.txt
+wine_as "$STD" "$ROOT/probes/wtsprobe64.exe" report "$(winpath "$(ul_out self)")" >/dev/null 2>&1
+[ -s "$(ul_out self)" ] || fail "s0_userlaunch: the user's own report is missing"
+for b in 64 32; do
+    ul_s0 "ul_launch_runs_as_the_user_$b" $b "$ULSTD" "$(ul_img $b)" "$(winpath "$(ul_out plain$b)")" plain -
+    R="$(ul_out plain$b)"
+    [ -s "$R" ] || fail "ul_launch_reports_$b: no report from the launched program"
+    grep -qx "session $ULSTD" "$R" && grep -qx "user $ULSID" "$R" && grep -qx 'integrity 0x2000' "$R" &&
+        ! grep -qx 'elevation 2' "$R" ||
+        { cat "$R" >&2; echo "expected session $ULSTD, user $ULSID; the user's own:" >&2; cat "$(ul_out self)" >&2
+          fail "ul_launch_identity_$b"; }
+    ok "ul_launch_identity_$b"
+    # C3: the same groups (the logon SID by kind) as the user's own program
+    [ "$(grep '^group ' "$R" | sort)" = "$(grep '^group ' "$(ul_out self)" | sort)" ] ||
+        { diff <(grep '^group ' "$(ul_out self)" | sort) <(grep '^group ' "$R" | sort) >&2; fail "ul_launch_groups_equal_users_$b"; }
+    ok "ul_launch_groups_equal_users_$b"
+    # the environment is the user's own (CreateEnvironmentBlock, then the profile variables as ntdll gives them)
+    for v in USERPROFILE APPDATA LOCALAPPDATA USERNAME; do
+        [ "$(grep "^env $v " "$R")" = "$(grep "^env $v " "$(ul_out self)")" ] ||
+            { grep '^env' "$R" "$(ul_out self)" >&2; fail "ul_launch_env_is_the_users_$b"; }
+    done
+    ok "ul_launch_env_is_the_users_$b"
+    # the reviewer's points 1-3: the Unix environment is the session's (its prefix and variables), never the
+    # launcher's (the machine root's view), and the profile exists in the child's own view
+    for v in WINEPREFIX HOME USER XDG_RUNTIME_DIR WAYLAND_DISPLAY DISPLAY DBUS_SESSION_BUS_ADDRESS LANG; do
+        [ "$(grep "^unix $v " "$R")" = "$(grep "^unix $v " "$(ul_out self)")" ] ||
+            { grep '^unix' "$R" "$(ul_out self)" >&2; fail "ul_launch_unix_env_is_the_sessions_$b"; }
+    done
+    ! grep -q '^unix WINEPREFIX .*machine' "$R" || fail "ul_launch_unix_env_is_the_sessions_$b: the machine root's prefix"
+    ok "ul_launch_unix_env_is_the_sessions_$b"
+    grep -qi "^env USERPROFILE C:.users.$STD\$" "$R" && grep -qx 'profile-exists 1' "$R" ||
+        { grep '^env USERPROFILE\|^profile' "$R" >&2; fail "ul_launch_profile_exists_in_its_view_$b"; }
+    ok "ul_launch_profile_exists_in_its_view_$b"
+done
+ul_s0 ul_launch_suspended_then_resumed 64 "$ULSTD" "$(ul_img 64)" "$(winpath "$(ul_out susp)")" suspended -
+[ -s "$(ul_out susp)" ] || fail "ul_launch_suspended_runs_after_resume: no report"
+ok ul_launch_suspended_runs_after_resume
+ul_s0 ul_launch_a1_job_refused 64 "$ULSTD" "$(ul_img 64)" "$(winpath "$(ul_out a1)")" a1 -
+sleep 3
+[ ! -e "$(ul_out a1)" ] && ! pgrep -u "$STD" -f 'wts-ul-a1' >/dev/null ||
+    fail "ul_launch_a1_closed_before_it_ran_is_ended: it ran or is still there"
+ok ul_launch_a1_closed_before_it_ran_is_ended
+ul_s0 ul_launch_image_outside_shared_trees_2 64 "$ULSTD" "$(winpath "$ROOT/probes/wtsprobe64.exe")" \
+    "$(winpath "$(ul_out outside)")" outside -
+ul_s0 ul_launch_cwd_outside_becomes_profile 64 "$ULSTD" "$(ul_img 64)" "$(winpath "$(ul_out cwd)")" cwd 'Z:\tmp'
+grep -qi "^cwd .*users.$STD" "$(ul_out cwd)" ||
+    { cat "$(ul_out cwd)" >&2; echo "the user's own:" >&2; grep '^env\|^cwd' "$(ul_out self)" >&2
+      fail ul_launch_cwd_is_the_profile_directory; }
+ok ul_launch_cwd_is_the_profile_directory
+ul_s0 ul_launch_without_assign_primary_1314 64 "$ULSTD" "$(ul_img 64)" "$(winpath "$(ul_out na)")" noassign -
+ul_s0 ul_launch_cap_31st_in_a_minute_1450 64 "$ULSTD" "$(ul_img 64)" "$(winpath "$(ul_out cap)")" cap -
+[ "$(grep -ac 'session0: launch by process' "$ROOT/session0.log")" -ge 5 ] || fail ul_launch_audit_in_session0_log
+ok ul_launch_audit_in_session0_log
+# R4: the Event Log side of the audit: session 0's server queues each launch's outcome and session 0's EventLog service
+# writes it to the System log under "WineExplorer Session 0", 9100 started or 9101 refused (within about a second)
+# read with the EventLog protocol probe (advapi32's reading API is still a stub: the Event Log's L2 is not built)
+x86_64-w64-mingw32-gcc -O2 -Wall -idirafter "$SRC/wine/include" -o "$ROOT/probes/evp64.exe" "$SRC/scripts/eventlog-probe.c" \
+    -ladvapi32 -lntdll || fail "s0_userlaunch: cannot build the Event Log probe"
+chmod 0755 "$ROOT/probes/evp64.exe"
+ul_evcount() { echo "events $(s0_wine "$ROOT/probes/evp64.exe" read System 2>/dev/null | tr -d '\r' |
+                              grep -c "^rec=[0-9]* id=$1 .*source=WineExplorer Session 0 " || true)"; }
+for i in $(seq 1 20); do
+    ULEVO="$(ul_evcount 9100)"; ULEV="$(sed -n 's/^events //p' <<<"$ULEVO")"
+    [ "${ULEV:-0}" -ge 5 ] && break; sleep 0.5
+done
+[ "${ULEV:-0}" -ge 5 ] ||
+    { echo "$ULEVO" >&2; s0_wine sc query EventLog 2>&1 | tr -d '\r' | grep -E 'STATE|EXIT' >&2 || true
+      fail "ul_launch_audit_in_event_log: ${ULEV:-0} entries 9100"; }
+ok ul_launch_audit_in_event_log
+# refused: the image outside the shared trees (the session's answer), 1314 and 1450 (session 0's own refusals)
+ULEVR="$(ul_evcount 9101 | sed -n 's/^events //p')"
+[ "${ULEVR:-0}" -ge 3 ] || fail "ul_launch_refusal_in_event_log: ${ULEVR:-0} entries 9101"
+ok ul_launch_refusal_in_event_log
+# A2: reading removes nothing (a caller holds SeTcb too and must not take its own records away): a restarted EventLog,
+# whose cursor starts again, reads the same records from session 0's ring once more
+s0_wine sc stop EventLog >/dev/null 2>&1 || true
+for i in $(seq 1 60); do s0_wine sc query EventLog 2>/dev/null | grep -q STOPPED && break; sleep 0.5; done
+(cd / && s0_wine sc start EventLog >/dev/null 2>&1) || true
+for i in $(seq 1 30); do
+    ULEV2="$(ul_evcount 9100 | sed -n 's/^events //p')"
+    [ "${ULEV2:-0}" -ge $(( ULEV + 5 )) ] && break; sleep 0.5
+done
+[ "${ULEV2:-0}" -ge $(( ULEV + 5 )) ] ||
+    fail "ul_launch_audit_kept_after_reading: ${ULEV:-0} entries 9100 before the restart, ${ULEV2:-0} after"
+ok ul_launch_audit_kept_after_reading
+# N3: SYSTEM's own token with its TokenSessionId set to the user's session (the classic Windows pattern) is not a
+# launch: the process is created in session 0's server (its prefix the machine root) and is a process of session 0
+# (the process's session comes from its server, not from the token's field); only WTSQueryUserToken's token crosses
+ULN3=/tmp/wts-ul-n3.txt; rm -f "$ULN3"; touch "$ULN3"; chmod 666 "$ULN3"
+s0_wine "$ROOT/probes/wtsprobe64.exe" sessid "$(ul_img 64)" "$ULSTD" "$(winpath "$ULN3")" | tr -d '\r' |
+    grep -q '^sessid=PASS' || fail ul_sessionid_copy_runs_in_session0
+grep -qx "session 0" "$ULN3" && grep -qx "user S-1-5-18" "$ULN3" && grep -q '^unix WINEPREFIX .*machine' "$ULN3" ||
+    { cat "$ULN3" >&2; fail ul_sessionid_copy_runs_in_session0; }
+ok ul_sessionid_copy_runs_in_session0
+rm -f "$ULN3"
+rm -f "$STDHOME"/wts-ul-*.txt; rm -rf "$UL"
+kill $ULHOLD 2>/dev/null; wait $ULHOLD 2>/dev/null || true
 kill_servers
 true; ); section_leave $?; fi
 if section s0_x1lab; then set +e; ( section_enter
