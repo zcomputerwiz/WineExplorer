@@ -88,6 +88,10 @@ REGEDIT4
 "Shonar Bangla"="Noto Sans Bengali"
 "Latha"="Noto Sans Tamil"
 "Gisha"="Noto Sans Hebrew"
+"Palatino Linotype"="TeX Gyre Pagella"
+"Bookman Old Style"="TeX Gyre Bonum"
+"Century Schoolbook"="TeX Gyre Schola"
+"Century Gothic"="TeX Gyre Adventor"
 
 ; The same names for DirectWrite (Edge, Chromium, Copilot and other Skia or DirectWrite programs). GDI reads
 ; FontSubstitutes; Wine's DirectWrite reads Replacements, from HKCU and from the machine's HKLM (B16). On Windows
@@ -176,3 +180,7 @@ REGEDIT4
 "Shonar Bangla"="Noto Sans Bengali"
 "Latha"="Noto Sans Tamil"
 "Gisha"="Noto Sans Hebrew"
+"Palatino Linotype"="TeX Gyre Pagella"
+"Bookman Old Style"="TeX Gyre Bonum"
+"Century Schoolbook"="TeX Gyre Schola"
+"Century Gothic"="TeX Gyre Adventor"

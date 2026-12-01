@@ -88,6 +88,13 @@
     {"ms_font": "Malgun Gothic", "ms_files": [], "replacement": "Noto Sans CJK KR", "kind": "approx", "license": "SIL OFL 1.1", "package": "fonts-noto-cjk"},
     {"ms_font": "Gulim", "ms_files": [], "replacement": "UnDotum", "kind": "approx", "license": "GPL-2.0-only", "package": "fonts-unfonts-core"},
     {"ms_font": "Dotum", "ms_files": [], "replacement": "UnDotum", "kind": "approx", "license": "GPL-2.0-only", "package": "fonts-unfonts-core"},
-    {"ms_font": "Batang", "ms_files": [], "replacement": "UnBatang", "kind": "approx", "license": "GPL-2.0-only", "package": "fonts-unfonts-core"}
+    {"ms_font": "Batang", "ms_files": [], "replacement": "UnBatang", "kind": "approx", "license": "GPL-2.0-only", "package": "fonts-unfonts-core"},
+    {"ms_font": "Palatino Linotype", "ms_files": [], "replacement": "TeX Gyre Pagella", "kind": "metric", "license": "GUST Font License", "package": "fonts-texgyre", "notes": "fontconfig's metric alias (Palatino)"},
+    {"ms_font": "Bookman Old Style", "ms_files": [], "replacement": "TeX Gyre Bonum", "kind": "metric", "license": "GUST Font License", "package": "fonts-texgyre", "notes": "fontconfig's metric alias (ITC Bookman)"},
+    {"ms_font": "Century Schoolbook", "ms_files": [], "replacement": "TeX Gyre Schola", "kind": "metric", "license": "GUST Font License", "package": "fonts-texgyre", "notes": "fontconfig's metric alias (New Century Schoolbook)"},
+    {"ms_font": "Century Gothic", "ms_files": [], "replacement": "TeX Gyre Adventor", "kind": "approx", "license": "GUST Font License", "package": "fonts-texgyre", "notes": "Avant Garde style; fontconfig has no alias for Century Gothic"},
+    {"ms_font": "Symbol", "ms_files": [], "replacement": "Symbol", "kind": "builtin", "license": "LGPL (Wine)", "package": "", "notes": "wine/fonts/symbol.ttf"},
+    {"ms_font": "Webdings", "ms_files": [], "replacement": "Webdings", "kind": "builtin", "license": "LGPL (Wine)", "package": "", "notes": "wine/fonts/webdings.ttf"},
+    {"ms_font": "Wingdings", "ms_files": [], "replacement": "Wingdings", "kind": "builtin", "license": "LGPL (Wine)", "package": "", "notes": "wine/fonts/wingding.ttf"}
   ]
 }
