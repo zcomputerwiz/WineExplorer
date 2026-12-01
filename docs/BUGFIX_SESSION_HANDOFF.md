@@ -8,11 +8,35 @@ Newest entries first. Bug numbers are the existing KNOWN_BUGS rows; this session
 
 | Bug | WineExplorer branch | Wine branch (base 02a65bd0) | Suite rows | Status |
 |---|---|---|---|---|
+| B65 | `claude/b65-hive-root-delete` (head 06486ae6) | `claude/b65-hive-root-delete` (head a652f521) | `c3_LocalService_service_cannot_delete_profile_root`, `c3_NetworkService_service_cannot_delete_profile_root` (not run yet) | lab-verified, Codex reviewed |
 | B63 | `claude/b63-msiexec-unfrozen` (head 64a6f773) | `claude/b63-msi-doc-none` (head df1da7fd) | `c4_msiexec_unread_package_runs_marked_unfrozen`, `c4_msiexec_dll_registration_is_refused` (section `c4_msi_doc`; not run yet) | lab-verified, Codex 4 rounds |
 | B98 | `claude/b98-xpath-unary` (head fa63a049, docs only) | `claude/b98-xpath-unary` (7c8f207e) | Wine `msxml3:domdoc` (7 new rows) | lab + Windows 11 verified, Codex clean |
 
-Both Wine branches start from the 1171 pin (02a65bd0) and touch different files (msi/msiexec vs msxml3): they merge
-into `development` independently. Pin after the merge as usual.
+All three Wine branches start from the 1171 pin (02a65bd0) and touch different files (msi/msiexec, msxml3,
+server/registry.c), so they merge into `development` independently. Pin after the merge as usual.
+
+## B65: service accounts could delete or rename their own profile root
+
+- **Fault:** LocalService and NetworkService have full control of `HKU\S-1-5-19` and `HKU\S-1-5-20`, DELETE
+  included. A service could empty its profile and delete the root, or rename it away. Windows refuses both, because
+  each profile is a hive root.
+- **Fix:** `server/registry.c`.
+  - The `delete_key` handler refuses any key directly below `\Registry\User` with `STATUS_CANNOT_DELETE`.
+  - The `rename_key` handler refuses the same keys with `STATUS_ACCESS_DENIED`.
+  - The ACE is unchanged: subkeys still need DELETE.
+  - The server's own hive load and unload deletions do not go through these handlers.
+- **Measured** (wexgpo2, own full WoW64 build of 02a65bd0 plus the fix, plain prefix, 64 and 32 bit):
+  - Deleting a key directly below HKU: `0xc0000121`, and `RegDeleteKeyW` returns 5.
+  - Renaming it: 5.
+  - Its subkeys still delete and rename.
+  - wineboot of a new prefix is unchanged.
+- **Not measured:** the stock comparison ran on X0's older build (protocol 1006), where the delete succeeded.
+- **Codex:**
+  - Rename gap: found and closed.
+  - Accepted:
+    - `NtUnloadKey` can still remove a profile, but it needs SeRestorePrivilege and is the real unload path.
+    - The probe, run on an unfixed build, attempts the deletion. The profile has subkeys, so that fails; it runs only
+      on disposable suite machines.
 
 ## B63: msiexec started by the elevation broker with no frozen package
 
@@ -66,9 +90,12 @@ into `development` independently. Pin after the merge as usual.
 ## Lab state left behind
 
 - wexgpo2, on loan; X0's tree was used read-only:
-  - `/root/b98-src`, `/root/b98-build`, `/root/b98-pfx`, `/root/b98-msi-pfx`, `/root/b63-we`.
+  - `/root/b98-src`, `/root/b98-build` (now a full build), `/root/b98-pfx`, `/root/b98-msi-pfx`, `/root/b63-we`,
+    `/root/b65-*` (prefixes, `b65-src`, `b65-build`), `/root/b65probe*.exe`, `/root/rolesprobe*.exe`.
   - All are recorded in WineExplorer-local `notes/LAB_MACHINES.md`.
-  - Delete them once B63 and B98 are merged.
+  - Delete them once B63, B65 and B98 are merged.
+- Lab trap: X0's `/root/WE-prefetch/build/wow64` is older than its source (protocol 1006 against 1009). A server
+  built from a newer tree cannot be paired with it; build a whole tree.
 - No VMs are running. Nothing was started on wexbuild or wexgpo.
 
 ## Delegation notes
