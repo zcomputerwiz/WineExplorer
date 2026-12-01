@@ -6762,3 +6762,17 @@ no service in session 0 can get a user's token.
 
 Test: suite section `s0_wts` (session 0, 64 and 32 bits: the console session's and a named session's token give
 1008, with no handle; the standard user's session still gets its own token).
+
+## B83: every server saves the key permissions it loaded (2026-12-01)
+
+Wine `claude/b83-save-key-sd` (7035aa9a), `server/registry.c` `save_subkeys`: a key's stored security descriptor (the
+`#sd=` line) was written only by session 0, while every server reads it. A hive saved by any other server lost each
+permission set on its keys: a plain prefix, or a user's hive that the user's own server keeps. Now every server writes
+it, as Windows keeps a key's descriptor in its hive. Session 0 is unchanged. Stock Wine ignores the line (unknown key
+options are skipped). Strict loading, which refuses it, reads only session 0's managed hives.
+
+- Why upstream Wine does not need it: upstream saves no key permissions at all; that is a WineExplorer addition (system
+  tier). Upstream has the same loss for any permission an application sets, a candidate if the format goes upstream.
+- Measured on a lab build (wexgpo2, Wine 02a65bd0 with this change, plain prefix, 64 and 32 bit): the DACL
+  `D:P(A;;KA;;;WD)(A;;KR;;;BU)` set on `HKCU\Software\B83Test` reads back the same after a server restart (stock: the
+  default descriptor); a new prefix after `wineboot -i` has no `#sd` lines, and `wineboot -u` works.
