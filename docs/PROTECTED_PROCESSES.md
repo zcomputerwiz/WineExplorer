@@ -1,7 +1,8 @@
 # Protected processes (PP and PPL) in session 0 (B238 design note, draft 14)
 
-Status: **draft 14, 2026-12-01, for Codex's check of Z1-Z4 only (Codex: Y2, Y5, Y6 resolved; Y1 and Y3 partly;
-these two, then sign-off). Design only, no code.** Draft 14: any task in `D` at the bound aborts, with no `vfork`
+Status: **draft 14, 2026-12-01: ready for implementation sign-off (Codex and the Session 0 reviewer), with the
+reviewer's last addition (Z5: the abort names its cause, and no restart loop) folded in; for the owner. Design only,
+no code.** Draft 14: any task in `D` at the bound aborts, with no `vfork`
 exception (Z1); the teardown is a real systemd restart job with a stated total bound (Z2); every sweep-issued stop is
 tracked and a failed `SIGCONT` is an abort (Z3); `ENOENT` and `ESRCH` are both ordinary exit races (Z4). Draft 13: Codex
 confirmed X6 (credential order) and X12 (securebits, preloader), and found candidate selection and exit confirmation
@@ -844,7 +845,11 @@ that fails for a reason other than the process having exited). Every abort then 
   what is dead stays dead (it was validated as a whole in step 7) and the rest of the sweep's stopped groups are
   continued.
 - **The launch lock is released** and every queued request is answered, never left waiting (Y3).
-- An error is logged with the reason, and then:
+- **An error is logged naming the cause (Z5)**, so an inventory gap can be closed at once: the failing check (for
+  example "unplaced wexsys process still alive after SIGKILL", "traced by an unstopped tracer", "no clean pass within
+  the bound", "SIGCONT failed"), and for the process that caused it, its pid, executable, **unit** (from its cgroup
+  path), parent's pid and executable; an abort that no single process caused (a `/proc` read failure) names the
+  operation and the error. Then:
   - **if no protected process is running** (session 0's start, or a helper restart before any admission): ordinary
     (unprotected) launches proceed as usual, queued ones included; **protected admission is refused** (queued
     protected requests fail with 577, as any protected request does while C13's conditions are unmet) until the next
@@ -862,6 +867,16 @@ that fails for a reason other than the process having exited). Every abort then 
     before any admission (M6 covers what a restart means for the users' sessions). A task that survives even
     `SIGKILL` (uninterruptible) is left to the kernel and logged; the next start's sweep aborts if it is still
     there.
+- **No restart loop (Z5).** A teardown takes every session 0 service down; repeating it would take the system down
+  over and over for a cause that is still there. So the helper records each abort that led to a teardown (time and
+  cause) in a root-owned file under `/run/wineexplorer` (cleared at reboot). When a **second abort followed by a
+  teardown** happens within the **loop window** (a setting, default 10 minutes, `/etc/wineexplorer/session0.conf`),
+  the restart that follows brings session 0 back with **protected admission refused** for its whole lifetime: its
+  ordinary services run unprotected, the sweep still runs and logs, and an error is logged once naming the cause of
+  both aborts and saying that protection is off until a reset. No further teardown happens in that state (there is
+  nothing protected to defend). This is still no false protection: nothing claims to be protected. **Protection comes
+  back** at the next clean start after a reboot (the record is in `/run`) or after an administrator resets it
+  (`wex-s0-run --server-control protection-reset`, root only, which clears the record and restarts session 0).
 
 **The cost, plainly (Y6).** The sweep chooses **no false protection over availability**: repeated aborts (for example
 an image where something keeps creating unconfined `wexsys` processes) mean **protected processes are never
@@ -890,7 +905,11 @@ one that ignores `SIGTERM`. Draft 14's: the teardown appears as a systemd job (`
 and ends within 45 seconds plus exit time from the job's start; a group that receives the sweep's `SIGSTOP` but
 exits before confirmation is not continued twice and causes no error; a `SIGCONT` that fails (a test hook) aborts and,
 with protection active, tears session 0 down; a process that disappears while its `task/` entries are read is counted
-as exited (`ENOENT`).
+as exited (`ENOENT`). Z5's: each abort's error line names the failing check and the causing process's pid,
+executable, unit, parent pid and executable; two aborts with teardown within the loop window (a test hook keeping an
+unkillable candidate) are followed by a start with protected admission refused, ordinary services running, one error
+line naming both causes and no third teardown; after `protection-reset` (or a reboot) and with the cause removed, the
+next start admits protected processes again.
 
 ### Landlock signal scoping, measured (S1)
 
@@ -1557,6 +1576,7 @@ measure on Linux (the Debian 13 lab VM, section 2): the K4/K6 rows.
 
 | Item | Where answered |
 |---|---|
+| Z5 (the reviewer) name the cause; no restart loop | abort: the error line names the failing check and the process (pid, executable, unit, parent); a second abort with teardown within the loop window (default 10 minutes) brings session 0 back with protected admission refused instead of tearing down again; protection returns after a reboot or `protection-reset`; tests |
 | Z1 the `vfork` exception guessed an identity | sweep step 5: any task in `D` at the bound aborts, no exception |
 | Z2 the teardown needs a real systemd job and a stated bound | abort: the helper calls `RestartUnit`; the unit has no `ExecStop=`, so one 45 s phase: `SIGTERM` at 0, `cgroup.kill` on the helper's subtree at 30 s, `SIGKILL` of the unit's cgroup at 45 s; bounded at about 45 s plus exit time |
 | Z3 rollback of every issued stop; failed `SIGCONT` | abort: every issued `SIGSTOP` recorded and continued; a failed `SIGCONT` is an abort, leading to teardown when protection is active |
