@@ -98,7 +98,8 @@ struct request
     HANDLE doc_event;
     BY_HANDLE_FILE_INFORMATION doc_info;
     BYTE doc_hash[32];
-    int live;             /* in the table: the id can be used once */
+    BOOL msiexec;         /* the image is msiexec, by name or by its bytes (B63); set at the freeze */
+    int live;            /* in the table: the id can be used once */
     DWORD admitted_pid;   /* R12 per-caller admission, client PID of the pipe at accept */
 #ifdef WEXELEVATE_E1S18
     /* WO-16: absolute deadline (CLOCK_MONOTONIC ns), set once at admission. Lab-only like the

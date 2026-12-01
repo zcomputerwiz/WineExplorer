@@ -730,7 +730,7 @@ static WCHAR *doc_of( const struct request *req )
         patch[0] = 0;
         goto absolute;
     }
-    if (_wcsicmp( b, L"msiexec.exe" )) return NULL;
+    if (!req->msiexec) return NULL;
     patch[0] = 0;
     next_arg( &p, arg, MAX_PATH );   /* the program */
     while (next_arg( &p, arg, MAX_PATH ))
@@ -783,33 +783,42 @@ static BOOL wexappx_installs( const struct request *req )
     return next_arg( &p, arg, MAX_PATH ) && !wcscmp( arg, L"install" );
 }
 
-/* Is the image msiexec? By name (trailing dots and spaces dropped, as the file system drops them), or by content: the
- * frozen image has the bytes of the machine's system32 or syswow64 msiexec.exe under another name (B63).
+/* Is the image msiexec (req->msiexec)? By name (trailing dots and spaces dropped, as the file system drops them), or by
+ * content: the frozen image has the bytes of the machine's system32 or syswow64 msiexec.exe under another name (B63).
+ * A reference that exists but cannot be hashed fails the request: the broker cannot tell. Once, after freeze_image.
  * ponytail: an exact copy only; another build of msiexec under another name is an ordinary program to the broker. */
-static BOOL is_msiexec( const struct request *req )
+static DWORD classify_msiexec( struct request *req )
 {
     static const WCHAR *const names[] = { L"\\system32\\msiexec.exe", L"\\syswow64\\msiexec.exe" };
     const WCHAR *b = req->image, *q;
     WCHAR path[MAX_PATH];
     BYTE hash[32];
     HANDLE file;
+    DWORD err;
     UINT len, i;
-    BOOL same = FALSE;
 
+    req->msiexec = FALSE;
     for (q = req->image; *q; q++) if (*q == '\\' || *q == '/') b = q + 1;
     len = lstrlenW( b );
     while (len && (b[len - 1] == '.' || b[len - 1] == ' ')) len--;
-    if (len == 11 && !_wcsnicmp( b, L"msiexec.exe", 11 )) return TRUE;
-    if (!(len = GetWindowsDirectoryW( path, MAX_PATH )) || len >= MAX_PATH - 32) return FALSE;
-    for (i = 0; i < 2 && !same; i++)
+    if (len == 11 && !_wcsnicmp( b, L"msiexec.exe", 11 )) { req->msiexec = TRUE; return ERROR_SUCCESS; }
+    if (!(len = GetWindowsDirectoryW( path, MAX_PATH )) || len >= MAX_PATH - 32) return ERROR_PATH_NOT_FOUND;
+    for (i = 0; i < 2 && !req->msiexec; i++)
     {
         lstrcpyW( path + len, names[i] );
         file = CreateFileW( path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, 0, NULL );
-        if (file == INVALID_HANDLE_VALUE) continue;
-        same = !hash_file( file, hash ) && !memcmp( hash, req->hash, sizeof(hash) );
+        if (file == INVALID_HANDLE_VALUE)
+        {
+            err = GetLastError();
+            if (err == ERROR_FILE_NOT_FOUND || err == ERROR_PATH_NOT_FOUND) continue;
+            return err;
+        }
+        err = hash_file( file, hash );
         CloseHandle( file );
+        if (err) return err;
+        req->msiexec = !memcmp( hash, req->hash, sizeof(hash) );
     }
-    return same;
+    return ERROR_SUCCESS;
 }
 
 /* Does this msiexec request register or unregister a DLL (/y, /z)? msiexec loads that DLL itself, outside msi, so
@@ -834,7 +843,8 @@ static DWORD freeze_doc( struct request *req )
 {
     DWORD err;
 
-    if (is_msiexec( req ) && msiexec_registers_dll( req )) { E1S_AUDIT( "freeze-doc-msiexec-dll" ); return ERROR_INVALID_PARAMETER; }
+    if ((err = classify_msiexec( req ))) { E1S_AUDIT( "freeze-doc-msiexec-identity" ); return err; }
+    if (req->msiexec && msiexec_registers_dll( req )) { E1S_AUDIT( "freeze-doc-msiexec-dll" ); return ERROR_INVALID_PARAMETER; }
     if (!(req->doc = doc_of( req )))
     {
         /* a package install that names no file the broker can hold would run unchecked: refused. msiexec with no
@@ -1576,7 +1586,7 @@ static DWORD launch( struct request *req, DWORD *pid, DWORD *tid, ULONGLONG *han
     }
     else env = default_env;
 
-    if (req->doc_file || is_msiexec( req ))
+    if (req->doc_file || req->msiexec)
     {
         if (!(doc_env = env_with_doc( env ? (const WCHAR *)env : L"", req )))
         {
