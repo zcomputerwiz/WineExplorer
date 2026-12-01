@@ -1,13 +1,14 @@
-# Protected processes (PP and PPL) in session 0 (B238 design note, draft 3)
+# Protected processes (PP and PPL) in session 0 (B238 design note, draft 4)
 
-Status: **draft 3, 2026-11-30, for the Session 0 reviewer and Codex after their reviews of draft 2. Design only, no
-code.** Nothing here is implemented; B206's blanket refusal (577) stays until this note is signed off and built.
+Status: **draft 4, 2026-11-30, for the Session 0 reviewer, then the owner's decisions on C9 and C11. Design only,
+no code.** Nothing here is implemented; B206's blanket refusal (577) stays until this note is signed off and built.
 
-Draft 3 folds in Codex's review of draft 2 (items C1-C15) and the Session 0 reviewer's D1-D3 on top of draft 2's
-R1-R5 and the elevated host measurements. Two of Codex's items are design choices; this draft **proposes** an answer
-for each, marked "Proposal" (C9 accounts per protection value, section 2; C11 a protected SCM, section 1); the
-orchestrator takes them to the owner if they change the scope. "Changes from draft 2" at the end lists every item and
-where it is answered.
+Draft 4 answers the reviewer's blocker on draft 3 (S1: the server signals its clients, so per-account isolation
+breaks it) with **one uid, Landlock signal scoping and seccomp**, tested on a Linux kernel before being written in
+(section 2), and the reviewer's C11 condition (guard the stored launch state with the key's descriptor) with a
+measurement of Windows' service-key descriptors and a proposal (section 1). Draft 3 folded in Codex's C1-C15 and the
+reviewer's D1-D3 on top of draft 2's R1-R5 and the elevated host measurements. "Changes from draft 3" and "Changes
+from draft 2" at the end list every item and where it is answered.
 
 ## Scope (the owner's rule, 2026-11-30)
 
@@ -17,14 +18,15 @@ it will likely be using session 0 ( and we can refuse if it is not ). A compromi
 So:
 
 - **Protection exists only for processes in session 0.** Session 0 has its own wineserver and its own Linux
-  accounts; the server enforces the Windows rules and Linux account separation backs them (section 2).
+  account; the server enforces the Windows rules, and Linux account separation (from user sessions) plus Landlock
+  signal scoping, seccomp and non-dumpable processes (inside session 0) back them (section 2).
 - **Anywhere else, a request for protection is refused**, with the error Windows gives a caller who may not create
   one (measured, section 6). User sessions, a session's system role, plain prefixes, the setup account and
   development mode never run a protected process.
 - **Best effort against Windows-level attackers**: other processes, other users, administrators and SYSTEM acting
   through Windows APIs (Win32, native calls, Wine's server requests made directly). **Out of scope**: root, a
-  compromised Linux system, a Linux user who can act as one of session 0's Linux accounts by Linux means, kernel
-  bugs, and hardware. A route from Windows APIs into one of those accounts **is** in scope (C8).
+  compromised Linux system, a Linux user who can act as session 0's Linux account by Linux means, kernel bugs, and
+  hardware. A route from Windows APIs to an unconstrained process of that account **is** in scope (C8, S1).
 - The users are session 0 services: third-party antimalware services (`SERVICE_LAUNCH_PROTECTED_ANTIMALWARE_LIGHT`;
   the host runs one, a third-party service configured with level 3), LSA-like services, and Wine's own system
   services. Running Microsoft's licensing service under Wine stays paused by the owner and is not part of this
@@ -46,13 +48,19 @@ So:
     embedded-signed image that prints its usage and exits).
   Sources and raw output stay outside the repository (the session group's notes folder, `b238-probes/`). The
   B206/B207 measurements of the same day are reused.
+- **Windows service-key descriptors** (`regsd.c`, unelevated: owner, group, DACL, mandatory label and process trust
+  label need only `READ_CONTROL`; the plain SACL needs SeSecurityPrivilege, and the elevated run for it was declined
+  at the UAC prompt, so the SACL's audit ACEs are unmeasured).
+- **Landlock signal scoping on Linux** (`llscope.c`, run as `nobody` in the runner distribution wexgpo2) and Debian
+  13's packaged kernel configuration (section 2).
 - No disassembly, symbols, kernel debugging or tracing of Windows internals, no debugger attach, no drivers, no
   system settings changed. The lab VMs were not used.
 - **Still unmeasured**: a protected **caller** (dominance between protected processes), PP WinTcb and PPL CodeGen
   targets, `ChangeServiceConfig2` setting a level, job membership and job termination of a protected process, whether
   the creator's extra rights go to the creator or to an attribute-named parent (a probe for it is written,
   `ppparent.c`; its elevated run was not approved at the UAC prompt, so it did not run), inheritance of handles to a
-  protected process, a debugged parent creating a protected child.
+  protected process, a debugged parent creating a protected child, the service keys' audit SACLs, Landlock on Debian
+  13's 6.12 kernel itself (its configuration was read; the probe ran on WSL's 6.18).
 
 ## 1. Levels and signers
 
@@ -160,7 +168,7 @@ service's launch configuration, or restart it unprotected. The alternatives comp
 
 | | Protected SCM (proposed) | Protected launch authority beside an unprotected SCM |
 |---|---|---|
-| What changes | `services.exe` in session 0 becomes an eligible builtin program at WinTcb-light, mode `server`, under its own account (section 2) | a new protected component owns launch levels, image bindings and the protected-service restrictions; the SCM asks it |
+| What changes | `services.exe` in session 0 becomes an eligible builtin program at WinTcb-light, mode `server`, in its own Landlock domain (section 2) | a new protected component owns launch levels, image bindings and the protected-service restrictions; the SCM asks it |
 | Windows parity | yes (the host's `services.exe` is 0x61) | no |
 | Cost | administrators can no longer debug session 0's SCM (as on Windows); all its DLLs are builtins already | a new component and protocol; every SCM path that touches a protected service has to be split |
 | Residual | a bug in the SCM itself | a bug in either, plus the split's seams |
@@ -171,12 +179,37 @@ With a protected SCM:
 - **Launch:** the SCM is started by session 0's server at its start through the admission path (section 3) as
   `scm`-mode eligible program; it **registers once per server lifetime**, and only the process whose admission record
   says "SCM" may register (R1, C12). An SCM that ends is not replaced: session 0 restarts (M6).
-- **Stored launch state (C11):** a protected service's `LaunchProtected` value, `ImagePath`, `ServiceDll` and the
-  service key's descriptor under `HKLM\System\CurrentControlSet\Services\<name>` are **writable only by the SCM**
-  while the level is non-zero: a server registry rule refuses other writers (`STATUS_ACCESS_DENIED`), whatever their
-  token (registry writes already go through session 0, owner 2026-11-14). Lowering the level is the SCM's
-  `ChangeServiceConfig2` path, allowed only to the service itself (Microsoft: the service marks itself unprotected)
-  or a caller that dominates it.
+- **Stored launch state (C11).** Windows stores the level as the `LaunchProtected` value of
+  `HKLM\SYSTEM\CurrentControlSet\Services\<name>` (measured: 3 for WinDefend and MDCoreSvc, 2 for AppXSvc, wscsvc,
+  SecurityHealthService; absent for Spooler). The reviewer asked for the key's descriptor, not a new registry rule,
+  to guard it. **Measured descriptors** (owner, group, DACL, mandatory label, trust label; SACL audit entries
+  unmeasured):
+
+  | Key | Owner | DACL | Mandatory label | Trust label |
+  |---|---|---|---|---|
+  | WinDefend (3), MDCoreSvc (3), AppXSvc (2), Spooler (unprotected) | SYSTEM | the inherited Services DACL: Users read, **Administrators full control**, SYSTEM full control, CREATOR OWNER full control on subkeys, app packages read | none | **none** |
+  | wscsvc (2), SecurityHealthService (2) | SYSTEM | protected (no inheritance): Administrators and Users **read**, SYSTEM full control, two service SIDs full control, interactive and service users read | none | **none** |
+
+  So **Windows uses no trust label** on these keys, and its descriptors do not keep SYSTEM (or, for most protected
+  services, Administrators) from changing a protected service's stored launch state; the change takes effect at the
+  service's next start. (Defender's own tamper protection may add more for its keys; that is outside the descriptor
+  and outside this design.)
+
+  **Proposal (for the reviewer and the owner): a process trust label ACE on a protected service's key, enforced by
+  the server's access check from the caller's process protection.** The reviewer's rule was: a trust label if Windows
+  uses one, otherwise an owner/DACL that only the SCM's identity satisfies. Windows uses neither, and an SCM-only
+  identity in a DACL is weaker than it looks in Wine: an identity is a SID in a token, and the SCM's token reaches
+  other processes (services impersonate their pipe clients, and the SCM is the client of every service's control
+  pipe), so an unprotected service could impersonate the SCM and pass that DACL. A trust label ACE
+  (`S-1-19-512-8192`, PPL WinTcb, with `KEY_READ` as the mask granted to processes below it) is judged against the
+  **calling process's** protection, which impersonation does not carry; P1 needs trust-label evaluation for process
+  objects anyway (the reviewer's point). The SCM adds the ACE to a service's key when it sets a non-zero level and
+  removes it when the level returns to 0 (allowed only to the service itself or a dominating caller, as Microsoft
+  documents); the protected-service restrictions on the key (`ImagePath`, `ServiceDll`, `LaunchProtected`, the
+  descriptor itself) follow from the ACE: any writer below WinTcb-light gets read access only, whatever its token.
+  This is **stronger than Windows** (where SYSTEM can rewrite the key) and is marked as a Wine rule. If the reviewer
+  prefers the DACL form, it needs a dedicated SCM SID that the server puts only into the admitted SCM's token and
+  that never survives into an impersonation by another process; the note would then spell that out.
 - `ChangeServiceConfig2(SERVICE_CONFIG_LAUNCH_PROTECTED)`: values 0-3, others 87. Setting 1 or 2 needs an eligible
   builtin service program with mode `scm`; setting 3 needs the image to verify against a registered antimalware
   signer; otherwise **577 (unmeasured on Windows; the orchestrator's position)**.
@@ -301,38 +334,81 @@ and every Unix loader path in ntdll, with the check each one gets; the list goes
 row checks a sample of each class. The actual ordering of the SeDebugPrivilege shortcut and `MAXIMUM_ALLOWED` in
 `check_object_access()` is verified there against the source, not assumed.
 
-### Linux backing: accounts, placement and the launch invariant
+### Linux backing: one uid, Landlock signal scoping, seccomp, placement and the launch invariant
 
 The server's rule is only as good as the Linux boundary under it. A Linux account can `ptrace`, read
 `/proc/<pid>/mem` and `fd`, send signals, `prlimit` and `sched_setaffinity` any process of the same uid (signals need
 nothing more than the same uid: Codex C9), and write files the process maps.
 
-**Proposal for C9: one Linux account per protection value Wine uses**, so that no process shares a uid with one it
-does not dominate:
+**Why not separate accounts (S1, the reviewer on draft 3).** Every per-account design (R5's two, draft 3's five)
+breaks the server's own control of its clients: session 0's server signals them (`SIGUSR1` for APCs, suspend and
+thread context, `server/thread.c` near lines 946, 1587, 1604; `SIGQUIT` to kill, near line 1766; all through
+`send_thread_signal`/`tgkill`, `server/ptrace.c` near line 253) and reads and writes their memory through
+`/proc/<pid>/mem` (`server/ptrace.c` near lines 363, 398). Linux does not let `session0_user` signal another uid
+without `CAP_KILL`; giving the server `CAP_KILL` makes it root-equivalent (owner 2026-11-24: session 0 is not), a
+saved uid lets everyone signal, and a root relay is too slow for APCs. **Draft 3's C9 proposal is withdrawn.**
 
-| Account | Runs | Byte |
-|---|---|---|
-| `wexsys-tcb` | the SCM (and any later WinTcb-light builtin) | 0x61 |
-| `wexsys-pp` | PP Windows builtins | 0x52 |
-| `wexsys-win` | PPL Windows builtins, `wexci` | 0x51 |
-| `wexsys-lsa` | Lsa-light builtins | 0x41 |
-| `wexsys-am` | third-party Antimalware processes and their `SAME` children | 0x31 |
+**The design: one uid, Landlock signal scoping, seccomp, non-dumpable** (the reviewer's proposal, tested before
+being written in):
 
-Processes of the same value dominate each other (equal type and signer), so sharing a uid inside a row grants nothing
-the server would not; two antimalware vendors may reach each other, as on Windows. The alternative, a kernel
-mechanism (seccomp filters on `kill`/`tgkill`/`pidfd_send_signal`/`prlimit`/`sched_setaffinity`/`ptrace`, or
-Landlock's signal scoping, `LANDLOCK_SCOPE_SIGNAL`, Linux 6.12 and later), keeps one or two accounts but covers only
-the calls it lists and depends on the kernel version; accounts cover every same-uid power at once and need no kernel
-feature. **Accounts are proposed**, with a Landlock signal scope as an added layer where the kernel has it. Five
-accounts instead of two changes R5 (which the orchestrator accepted), so it may go to the owner.
+- **One Linux account, `session0_user`**, for every session 0 client, protected or not. The server and the native
+  helper are the only session 0 processes outside a Landlock domain.
+- **Every session 0 client runs in a Landlock domain with `LANDLOCK_SCOPE_SIGNAL`** from launch: the launcher
+  (section 2's launch invariant: the helper, or the small native launcher that starts session 0's first clients)
+  sets `PR_SET_NO_NEW_PRIVS`, creates a ruleset whose only content is the signal scope, and calls
+  `landlock_restrict_self` before `execve`. Domains survive `execve` and are inherited by every descendant; no
+  process can leave one. So no Windows code in session 0 ever runs outside a domain.
+- **Each protected process gets its own new domain**, created by the helper at its launch (the helper is outside any
+  domain, so the new domain is not nested in a less-protected one). Unprotected clients sit in other domains.
+  A process in a domain cannot signal any process outside its domain or its nested domains (measured below), so no
+  unprotected client, and no lower-protected process, can signal a protected process; protected processes of
+  different values cannot signal each other either (stricter than Windows' dominance, which does not reach Linux
+  signals anyway). **The server, outside every domain, signals everyone** (measured).
+- **Non-dumpable** (launch invariant, below) closes `ptrace`, `/proc/<pid>/mem`, `fd` and `environ` for the same uid;
+  Landlock also refuses `ptrace` from inside a domain to a process outside it.
+- **A small seccomp filter in every unprotected client** (installed by the same launcher, also inherited and
+  irreversible) for what Landlock's scope does not cover, measured below to cross domains: `prlimit64`,
+  `sched_setaffinity`, `sched_setscheduler`, `sched_setparam`, `sched_setattr`, `setpriority` and `ioprio_set` only
+  with pid/who 0 (self); `process_vm_readv`/`writev`, `kcmp`, `process_madvise`, `process_mrelease`, `migrate_pages`
+  and `move_pages` refused for other pids. Wine's own cross-process versions of these go through the server, which is
+  unfiltered; the P5 audit lists every call site in ntdll and the Unix libraries.
+- **The server checks it at every session 0 connection**: `/proc/<pid>/status` shows `NoNewPrivs: 1` and
+  `Seccomp: 2` (filter mode) for an unprotected client, set only by the launcher; a client without them is refused.
+  (Landlock domains are not visible in `/proc`; the seccomp filter installed in the same launcher step is the proof
+  the launcher ran.) Protected processes are checked by the admission record instead (section 3).
+- **No protected admission on a kernel without the signal scope** (C13): the server asks
+  `landlock_create_ruleset(NULL, 0, LANDLOCK_CREATE_RULESET_VERSION)` at start; ABI below 6 means protection is
+  refused (577) for the server's lifetime, with one log line.
 
-**Account placement (C8): every child goes through a placement rule.** A process in a protected account never
-creates a process in its own account except a protected one of the same value:
+**Measured (2026-11-30, probe `llscope.c`, run as `nobody` in wexgpo2, WSL kernel 6.18.33, Landlock ABI 7; one uid
+throughout):**
 
-- protected child (`SAME` or a dominated level): the account of the child's value;
+| From | To | `kill` (0 and `SIGUSR1`), `tgkill`, `pidfd_send_signal` | `prlimit`, `sched_setaffinity`, `setpriority` |
+|---|---|---|---|
+| outside any domain (the server's position) | outside any domain | allowed | allowed |
+| a domain | outside any domain | **EPERM** | allowed |
+| outside any domain | a domain (a protected process) | **allowed** | allowed |
+| a sibling domain | a domain | **EPERM** | **allowed** (hence the seccomp filter) |
+| an outer domain | a domain nested in it | allowed | allowed |
+| a domain | the same domain (a child that inherited it) | allowed | allowed |
+| a nested domain | its outer domain, or a cousin domain | **EPERM** | |
+| kernel-generated `SIGCHLD` from a domain | its parent outside any domain | delivered | |
+
+`ptrace`, `process_vm_readv` and `/proc/<pid>/mem` were refused in every row, including outside any domain, because
+the host kernel runs Yama at `ptrace_scope` 1 (a global setting of the shared WSL kernel, not changed for the probe);
+those rows therefore show Yama, not Landlock, and the design relies on non-dumpable for them. **Debian 13's own
+kernel** (`linux-image-6.12.117+deb13-amd64`, its packaged config read without installing it) has
+`CONFIG_SECURITY_LANDLOCK=y`, `landlock` first in `CONFIG_LSM`, `CONFIG_SECCOMP_FILTER=y` and Yama; the signal scope
+is Landlock ABI 6, which Linux 6.12 introduced. The probe ran on WSL's 6.18, not on 6.12 itself: the suite's first
+`s0_protect` row repeats it on the image's kernel.
+
+**Placement (C8): every child goes through a placement rule.** A protected process's children inherit its domain,
+so an unprotected child must not be its descendant in Linux terms:
+
+- protected child (`SAME` or a dominated level): launched by the helper into a new domain of its own;
 - **unprotected child** of a protected process, `CreateProcessAsUser` and protection downgrades included: launched by
-  the native helper under `session0_user` (session 0's ordinary account), with no inherited descriptors beyond the
-  Windows handles the server passes, no saved credentials, no supplementary groups of the protected account;
+  the native helper (outside any domain) into a new unprotected domain with the seccomp filter, with no inherited
+  descriptors beyond the Windows handles the server passes;
 - ntdll's direct `fork`/`exec` paths (`fork_and_exec`, Unix programs started from Windows code) are refused in a
   protected process; every launch is the helper's.
 
@@ -340,33 +416,36 @@ creates a process in its own account except a protected one of the same value:
 loader code runs before any Windows code (`server/process.c` notes this near line 1400). So:
 
 1. The server creates an **admission record** (section 3) and asks the native helper to launch.
-2. The helper forks, drops to the target account (`setresgid`, `setgroups` to exactly the account's groups,
-   `setresuid`), sets `PR_SET_NO_NEW_PRIVS`, closes every descriptor except the server connection it was given, and
-   `execve`s **Wine's root-owned loader** with a **server-built environment**: none of `LD_*`, `WINEDLLPATH`,
-   `WINEDLLOVERRIDES`, `WINELOADER`, `WINEPREFIX` from the creator, no creator cwd; only the Windows command line and
-   the Windows environment block pass, as data (D1).
+2. The helper forks, stays `session0_user` (it drops to it if it runs with more), sets `PR_SET_NO_NEW_PRIVS`, creates
+   the new Landlock domain (and, for an unprotected child, installs the seccomp filter), closes every descriptor except
+   the server connection it was given, and `execve`s **Wine's root-owned loader** with a **server-built
+   environment**: none of `LD_*`, `WINEDLLPATH`, `WINEDLLOVERRIDES`, `WINELOADER`, `WINEPREFIX` from the creator, no
+   creator cwd; only the Windows command line and the Windows environment block pass, as data (D1).
 3. The loader's first action, before mapping ntdll or any library, is `prctl(PR_SET_DUMPABLE, 0)`; nothing in a
    protected process `execve`s again (Wine's preloader re-exec happens before step 3 or not at all; the design picks
    the order in P2 and the suite checks it).
-4. At its server connection the server checks the peer: uid of the account the record names, a pidfd pin, and
+4. At its server connection the server checks the peer: `session0_user`, a pidfd pin, the admission cookie, and
    **`/proc/<pid>` owned by root** (the kernel makes a non-dumpable process's `/proc` entries root-owned), before it
    accepts the connection as the admitted process. A failure kills the half-started process; there is no fallback to
-   an unprotected or shared-account launch (C13).
+   an unprotected launch (C13).
 5. Protected processes never change credentials afterwards.
 
-Because each account holds only processes of one value (C9) and unprotected children leave it (C8), the window before
-step 3 is not reachable by another process of the same uid; step 3 is defence in depth.
+Between steps 2 and 3 the new process is already in its own domain, so no other client can signal it; it is
+dumpable for those instructions, which is why only root-owned code runs there.
 
 **Files.** The sealed snapshot (section 3) means files writable by `session0_user` do not matter for native images;
 builtins and the loader are root-owned.
 
-**Ordering (R4, C13).** No real protected admission exists until the accounts, the helper's launch invariant and the
-image policy with `wexci` are all in place, **including in `WINE_EXPERIMENTAL` builds**: the environment gate limits
+**Ordering (R4, C13).** No real protected admission exists until the Landlock/seccomp launch of every session 0
+client, the helper's launch invariant and the image policy with `wexci` are all in place, on a kernel with Landlock
+ABI 6, **including in `WINE_EXPERIMENTAL` builds**: the environment gate limits
 availability, it does not supply the boundary. Before that, protection exists only as P1's simulated protection in
 dedicated test binaries (a lab `-D` flag, never in shipped builds).
 
-**What stays open, by the owner's scope:** root, anyone who can become one of these accounts by Linux means, the
-native helper's own bugs, and a session 0 server bug that lets a program steer it.
+**What stays open, by the owner's scope:** root, anyone who can run an unconstrained process as `session0_user` by
+Linux means (a login or a `su` to it: it is not a login account), kernel bugs in Landlock or seccomp, the native
+helper's own bugs, and a session 0 server bug that lets a program steer it. Not open: user sessions' processes (other
+uids, no `CAP_KILL`).
 
 ### Cross-server: X1 holders, X3/X4 remote processes, the session links
 
@@ -467,7 +546,7 @@ Windows.
 
 A protected process is admitted through a **server-owned admission record**, created when the server accepts the
 creation request, holding: the main image's **mapping object** (the sealed snapshot or the classified builtin), the
-resolved `PS_PROTECTION` (`SAME` resolved from the creator), the recorded creator, the target account, the helper
+resolved `PS_PROTECTION` (`SAME` resolved from the creator), the recorded creator, the helper
 launch's identity, and a one-time cookie passed to the helper with the server connection. The child's first server
 connection presents the cookie; the server checks the peer as in section 2's launch invariant, binds the record to
 that process, **consumes it once**, and at `init_process_done` requires that the main image the process mapped is
@@ -476,7 +555,7 @@ verification nor a path name is trusted.
 
 ### `wexci`: the code-integrity service (R2, C12)
 
-- An eligible builtin, **PPL Windows** (R2), mode `scm` (D3: started only as a service), under `wexsys-win`,
+- An eligible builtin, **PPL Windows** (R2), mode `scm` (D3: started only as a service), in its own Landlock domain,
   single-purpose.
 - **Registration (C12):** only the process whose admission record says "code integrity" may register, and **one at a
   time**: a registration carries a generation number; a new `wexci` may register only after the previous one ended,
@@ -489,9 +568,9 @@ verification nor a path name is trusted.
   against the root-owned signer list) is registered. A compromised `wexci` can therefore certify a native image at
   Antimalware at worst, never a builtin-only level.
 - **Its risk:** `wexci`'s parsers (PKCS#7, ASN.1, X.509, the PE hash) see attacker-chosen input; a parser bug is code
-  execution in `wexci`. Running at PPL Windows, in its own account row, under the server's cap, such a compromise can
-  mislabel native images up to Antimalware and nothing more; it cannot reach Lsa or WinTcb processes (different
-  account, not dominated). Mitigations: one request at a time, restart every N requests, answers logged with the
+  execution in `wexci`. Running at PPL Windows, in its own Landlock domain, under the server's cap, such a compromise
+  can mislabel native images up to Antimalware and nothing more; it cannot signal Lsa or WinTcb processes (other
+  domains) or open them (not dominated). Mitigations: one request at a time, restart every N requests, answers logged with the
   image hash, fuzzing in P3's tests.
 
 ## 4. Query surfaces
@@ -515,15 +594,15 @@ In user sessions every surface answers "unprotected".
 | Any protection request outside session 0 | 577 | 577, or 5 when the image has a certificate directory (section 6) |
 | Unelevated caller in session 0 | 577 | 577 / 5, the same split |
 | Elevated administrator or SYSTEM in session 0, an `elevated`-mode program or a registered antimalware image | 577 | the protected process |
-| The SCM starting a service with `SERVICE_CONFIG_LAUNCH_PROTECTED` 3 and a registered signer | (no such config) | PPL Antimalware under `wexsys-am` |
-| The SCM starting an `scm`-mode builtin service at level 1, 2 or 4 | (no such config) | PP / PPL Windows or PPL Lsa in its account |
-| A protected process, `SAME`, or a dominated level | 577 | runs at that level, in that level's account |
+| The SCM starting a service with `SERVICE_CONFIG_LAUNCH_PROTECTED` 3 and a registered signer | (no such config) | PPL Antimalware, in its own domain |
+| The SCM starting an `scm`-mode builtin service at level 1, 2 or 4 | (no such config) | PP / PPL Windows or PPL Lsa, in its own domain |
+| A protected process, `SAME`, or a dominated level | 577 | runs at that level, in its own domain |
 | Image that does not reach the level, a non-listed builtin program, a mode that does not allow the caller | 577 | 577 |
 | A debugged creator, an explicit job list | 577 | 5 (Wine rules, unmeasured) |
 | Entitled caller, levels 5-8 | 577 | 87 |
 | `SAME` from an unprotected caller | ordinary process | unchanged (measured; resolved in the server) |
 | Attribute without the flag, unknown level, `NONE` | 87 | unchanged (measured) |
-| Any request before accounts, launch invariant and `wexci` are in place (C13) | 577 | 577 (no real admission; experimental builds included) |
+| Any request before the Landlock/seccomp launch, the launch invariant and `wexci` are in place, or on a kernel without Landlock ABI 6 (C13) | 577 | 577 (no real admission; experimental builds included) |
 
 ## 6. Error answers outside session 0
 
@@ -544,12 +623,15 @@ might give 577. It only chooses an error code.
    `map_image_view` enforcement, `map_builtin_view` refusal, shared-section refusal, D2 overrides, the admission
    record, error answers.
 3. **P3 `wexci`** (PPL Windows), registration generations, the server's cap, the signer files, fuzzing.
-4. **P5 accounts and launch**: the five accounts, the native helper's launch invariant (D1), placement of
-   unprotected children (C8), the `/proc` ownership check.
+4. **P5 Landlock and seccomp at client launch** (S1): the launcher for session 0's first clients and the native
+   helper put every session 0 client in a signal-scoped domain and every unprotected one under the seccomp filter;
+   the server's connection check (`NoNewPrivs`, `Seccomp: 2`) and its ABI check; the launch invariant (D1),
+   placement of unprotected children (C8), the `/proc` ownership check.
 5. **P4 SCM**: protected `services.exe`, `SERVICE_CONFIG_LAUNCH_PROTECTED`, the stored-state registry rule, the
    protected-service restrictions.
 
-**No real protected admission before P2, P3 and P5 are all in** (C13); P4 after P5 (R4). STOCK_CHANGES lists the
+**No real protected admission before P2, P3 and P5 are all in, and never on a kernel without Landlock ABI 6** (C13);
+P4 after P5 (R4). STOCK_CHANGES lists the
 stock parts; protocol numbers from session 0.
 
 ## 8. Test plan
@@ -571,9 +653,9 @@ stock parts; protocol numbers from session 0.
 `s0_protect` (a probe `scripts/pp-probe.c`, 64- and 32-bit; real admission only once P2, P3, P5 are in):
 
 - **Positive**: a lab antimalware test service (level 3, test signer registered in the lab's signer file) starts
-  protected under `wexsys-am`; its `SAME` child likewise; an `scm`-mode builtin test service at level 2 under
-  `wexsys-win`; an `elevated`-mode builtin test program created by an elevated administrator; the SCM itself reads
-  0x61 under `wexsys-tcb`; the creator holds `PROCESS_TERMINATE` and `THREAD_TERMINATE`; queries through limited
+  protected in its own domain; its `SAME` child likewise; an `scm`-mode builtin test service at level 2; an
+  `elevated`-mode builtin test program created by an elevated administrator; the SCM itself reads 0x61; the creator
+  holds `PROCESS_TERMINATE` and `THREAD_TERMINATE`; queries through limited
   handles.
 - **Access, from a separate unprotected session 0 process as SYSTEM with SeDebugPrivilege and as an elevated
   administrator, for each signer row Wine uses**: every right alone, `MAXIMUM_ALLOWED`, generic rights;
@@ -597,14 +679,24 @@ stock parts; protocol numbers from session 0.
   different main image than admitted → killed, 577; a second SCM registration, a `wexci` registration from a process
   not admitted as code integrity, a stale-generation reply, a reply claiming a builtin-only level for a native image
   → refused/capped.
-- **Launch and accounts (C8, C9, C10, D1)**: `LD_PRELOAD`, `LD_LIBRARY_PATH`, `WINEDLLPATH`, `WINEDLLOVERRIDES` and a
-  creator cwd set by the creator do not reach the protected child; its `/proc/<pid>` is root-owned from its first
-  server request; as `session0_user`, `ptrace` and `/proc/<pid>/mem` fail and `kill -STOP` fails for each protected
-  account; from `wexsys-win` (`wexci`'s account) `kill` of `wexsys-lsa` and `wexsys-tcb` processes fails; an
-  unprotected child of a protected process runs as `session0_user`; a helper failure refuses the creation (no
-  fallback).
+- **Kernel (S1)**: the first row repeats `llscope.c` on the image's own kernel (Debian 13, 6.12): Landlock ABI 6 or
+  later, a domain cannot signal outside it, the unsandboxed side can signal in, siblings cannot signal each other,
+  `prlimit`/`sched_setaffinity`/`setpriority` cross domains without the seccomp filter and fail with it. Every later
+  row depends on it.
+- **Launch and isolation (C8, C10, S1, D1)**: `LD_PRELOAD`, `LD_LIBRARY_PATH`, `WINEDLLPATH`, `WINEDLLOVERRIDES` and
+  a creator cwd set by the creator do not reach the protected child; its `/proc/<pid>` is root-owned from its first
+  server request; every session 0 client shows `NoNewPrivs: 1` and (unprotected) `Seccomp: 2`, and a client started
+  without the launcher is refused at connection; from an unprotected session 0 client, raw `kill`, `tgkill`,
+  `pidfd_send_signal`, `ptrace`, `process_vm_readv`, `/proc/<pid>/mem`, `prlimit`, `sched_setaffinity` and
+  `setpriority` against a protected process all fail; from `wexci` the same against an Lsa or WinTcb process fail;
+  **the server's own signals still work** on protected processes (an APC queued by a dominating caller runs,
+  `SuspendThread` by an allowed caller suspends, termination by the creator ends it); an unprotected child of a
+  protected process is in an unprotected domain under the filter; a helper failure refuses the creation (no
+  fallback); on a kernel reporting Landlock ABI below 6 (a lab boot parameter `lsm=` without landlock) every
+  protected request is 577.
 - **SCM (C11)**: registry writes to a protected service's `LaunchProtected`, `ImagePath`, `ServiceDll` and key
-  descriptor from SYSTEM and administrators → refused; `ChangeServiceConfig(2)`, `ControlService` stop,
+  descriptor from SYSTEM and administrators, directly and while impersonating the SCM's token → refused by the trust
+  label ACE; the ACE added when a level is set and removed when it returns to 0; `ChangeServiceConfig(2)`, `ControlService` stop,
   `DeleteService`, `SetServiceObjectSecurity` → refused; the service lowering its own level → allowed.
 - **Scope**: user session processes asking for every level and `SAME` (577 / 5, nothing started), a session's system
   role, B216's launch with protection, a user's server opening session 0's protected process, the setup account and
@@ -617,10 +709,21 @@ Each failure case asserts that nothing changed (the process still runs, its memo
 
 ## 9. Open questions for the owner
 
-1. **C9 (proposal)**: five Linux accounts, one per protection value, instead of R5's two, with Landlock signal
-   scoping as an added layer where available?
+1. **C9 / S1**: one Linux account with Landlock signal scoping and a seccomp filter for every session 0 client
+   (tested), instead of separate accounts (which would break the server's own signals to its clients)? It requires
+   a kernel with Landlock ABI 6 (Debian 13's 6.12 has it); older kernels get no protected processes.
 2. **C11 (proposal)**: session 0's SCM runs protected (PPL WinTcb, as on Windows), replacing the earlier "SCM stays
-   unprotected" position?
+   unprotected" position, and a protected service's key carries a process trust label ACE (stronger than Windows,
+   which measured no trust label and lets SYSTEM rewrite the key)?
+
+## Changes from draft 3
+
+| Item | Where answered |
+|---|---|
+| S1 the server signals its clients (`SIGUSR1`, `SIGQUIT`, `/proc/<pid>/mem`), so per-account isolation breaks it | section 2: one uid, Landlock signal scoping for every session 0 client, a seccomp filter in unprotected clients, non-dumpable, no admission without Landlock ABI 6; draft 3's C9 accounts withdrawn; measured with `llscope.c` |
+| C11: guard the stored launch state with the key's descriptor; measure Windows' descriptors and trust labels | section 1: measured (no trust label, Administrators or SYSTEM can write); proposal: a trust label ACE judged from the caller's process |
+| P5 | "Landlock + seccomp at client launch" (section 7) |
+| Creator vs attribute parent | stays unmeasured, the actual creator by default |
 
 ## Changes from draft 2
 
@@ -633,8 +736,8 @@ Each failure case asserts that nothing changed (the process still runs, its memo
 | C5 shared writable section backing | section 3, "complete mediation" |
 | C6 `map_builtin_view`, Unix libraries, overrides | section 3, same, and D2 |
 | C7 admission binding, kernelbase dropping the attribute and `SAME` | section 1 (request intact), section 3 "Admission" |
-| C8 unprotected children leave protected accounts | section 2, placement |
-| C9 accounts within `wexsys-pp` | section 2, **proposal**: one account per protection value |
+| C8 unprotected children leave protected accounts | section 2, placement (now: a new unprotected domain from the helper) |
+| C9 accounts within `wexsys-pp` | draft 3 proposed one account per protection value; withdrawn in draft 4 (S1) for Landlock domains |
 | C10 non-dumpable as a launch invariant | section 2, launch invariant |
 | C11 a compromised SCM | section 1, **proposal**: protected SCM; stored state writable only by it |
 | C12 authenticated registration, CI replies, native ceiling | section 1 (SCM), section 3 (`wexci`) |
@@ -665,6 +768,14 @@ Each failure case asserts that nothing changed (the process still runs, its memo
   SeDebugPrivilege, then its `TerminateProcess` (succeeds for levels 1, 2, 7, 8, refused for 3, 4); the creator's
   `TerminateProcess` (succeeds at every level). Every child ended.
 - `ppparent` (creator versus attribute-named parent): written, not run (the elevation prompt was not approved).
+- `regsd` (unelevated; the elevated run for the SACL was declined at UAC): owner, group, DACL, mandatory label and
+  process trust label of the Services keys of WinDefend, MDCoreSvc, AppXSvc, wscsvc, SecurityHealthService and
+  Spooler; their `LaunchProtected` values; a `KEY_SET_VALUE` open (closed at once, nothing written; refused for the
+  unelevated caller).
+- `llscope` (Linux, wexgpo2, WSL kernel 6.18.33, Landlock ABI 7, as `nobody`): signals, `ptrace`, `process_vm_readv`,
+  `/proc/<pid>/mem`, `prlimit`, `sched_setaffinity`, `setpriority` between processes outside any domain, in sibling,
+  nested and shared domains; `SIGCHLD` across a domain. Debian 13's `linux-image-6.12.117+deb13-amd64` configuration
+  read from the package (`CONFIG_SECURITY_LANDLOCK=y`, `landlock` first in `CONFIG_LSM`, `CONFIG_SECCOMP_FILTER=y`).
 - B206/B207 measurements (same host, same day): unsigned image 577; attribute rules; `PROCESS_INFORMATION` zeroed.
 
 ### Microsoft documentation read
@@ -679,6 +790,7 @@ Process Security and Access Rights; Thread Security and Access Rights; `UpdatePr
 debug inheritance, job joins, `terminate_job`), `server/token.c` (`check_object_access`, the SeDebugPrivilege
 shortcut), `server/handle.c` (`duplicate_handle`, `copy_handle_table`, `inherit_handle`, global handles),
 `server/mapping.c` (the builtin marker, `create_mapping`, shared-section backing, `map_image_view`,
-`map_builtin_view`), `server/sysrun.c` (`sysrun_process_is_tcb_system`), `dlls/kernelbase/process.c` (attribute and
+`map_builtin_view`), `server/sysrun.c` (`sysrun_process_is_tcb_system`), `server/thread.c` and `server/ptrace.c`
+(the server's signals to its clients and its `/proc/<pid>/mem` access, line numbers as the reviewer gave them), `dlls/kernelbase/process.c` (attribute and
 flag mapping, `GetProcessInformation`), `dlls/ntdll/unix/process.c` (the B206 refusal, the B207 extended
 information).
