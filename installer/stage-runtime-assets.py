@@ -109,6 +109,12 @@ def main():
         for name in ('selawk', 'selawkb', 'selawkl', 'selawksb', 'selawksl'):
             (fonts / (name + '.ttf')).write_bytes(archive.read(name + '.ttf'))
     copy(assets['LICENSE-selawik'], fonts / 'LICENSE.txt')
+    # Gelasio (SIL OFL 1.1), metric-compatible with Georgia; not packaged in Debian
+    gelasio = share / 'fonts/gelasio'
+    gelasio.mkdir(parents=True, exist_ok=True)
+    for style in ('Regular', 'Italic', 'Bold', 'BoldItalic'):
+        copy(assets['Gelasio-%s.ttf' % style], gelasio / ('Gelasio-%s.ttf' % style))
+    copy(assets['LICENSE-gelasio'], gelasio / 'OFL.txt')
     for name, path in assets.items():
         if name.endswith('.msi'):
             kind = 'mono' if name.startswith('wine-mono') else 'gecko'
