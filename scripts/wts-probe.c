@@ -258,6 +258,34 @@ static int mode_report(const char *path)
             if (!GetEnvironmentVariableA(vars[i], value, sizeof(value))) strcpy(value, "-");
             fprintf(f, "env %s %s\n", vars[i], value);
         }
+        /* B216 step 2: the profile exists in this process's own view */
+        if (GetEnvironmentVariableA("USERPROFILE", value, sizeof(value)))
+            fprintf(f, "profile-exists %d\n",
+                    (GetFileAttributesA(value) != INVALID_FILE_ATTRIBUTES &&
+                     (GetFileAttributesA(value) & FILE_ATTRIBUTE_DIRECTORY)) ? 1 : 0);
+    }
+    {
+        /* the Unix environment this process runs with (its prefix and the session's variables) */
+        static const char *names[] = { "WINEPREFIX=", "HOME=", "USER=", "XDG_RUNTIME_DIR=", "WAYLAND_DISPLAY=",
+                                       "DISPLAY=", "DBUS_SESSION_BUS_ADDRESS=", "LANG=" };
+        static char unix_env[65536];
+        HANDLE h = CreateFileA("Z:\\proc\\self\\environ", GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+        DWORD got = 0, j;
+        char *p;
+
+        if (h != INVALID_HANDLE_VALUE)
+        {
+            ReadFile(h, unix_env, sizeof(unix_env) - 2, &got, NULL);
+            CloseHandle(h);
+        }
+        unix_env[got] = unix_env[got + 1] = 0;
+        for (j = 0; j < ARRAYSIZE(names); j++)
+        {
+            const char *found = "-";
+            for (p = unix_env; p < unix_env + got && *p; p += strlen(p) + 1)
+                if (!strncmp(p, names[j], strlen(names[j]))) { found = p + strlen(names[j]); break; }
+            fprintf(f, "unix %.*s %s\n", (int)strlen(names[j]) - 1, names[j], found);
+        }
     }
     fclose(f);
     CloseHandle(token);

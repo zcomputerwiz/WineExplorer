@@ -6982,6 +6982,17 @@ for b in 64 32; do
             { grep '^env' "$R" "$(ul_out self)" >&2; fail "ul_launch_env_is_the_users_$b"; }
     done
     ok "ul_launch_env_is_the_users_$b"
+    # the reviewer's points 1-3: the Unix environment is the session's (its prefix and variables), never the
+    # launcher's (the machine root's view), and the profile exists in the child's own view
+    for v in WINEPREFIX HOME USER XDG_RUNTIME_DIR WAYLAND_DISPLAY DISPLAY DBUS_SESSION_BUS_ADDRESS LANG; do
+        [ "$(grep "^unix $v " "$R")" = "$(grep "^unix $v " "$(ul_out self)")" ] ||
+            { grep '^unix' "$R" "$(ul_out self)" >&2; fail "ul_launch_unix_env_is_the_sessions_$b"; }
+    done
+    ! grep -q '^unix WINEPREFIX .*machine' "$R" || fail "ul_launch_unix_env_is_the_sessions_$b: the machine root's prefix"
+    ok "ul_launch_unix_env_is_the_sessions_$b"
+    grep -qi "^env USERPROFILE C:.users.$STD\$" "$R" && grep -qx 'profile-exists 1' "$R" ||
+        { grep '^env USERPROFILE\|^profile' "$R" >&2; fail "ul_launch_profile_exists_in_its_view_$b"; }
+    ok "ul_launch_profile_exists_in_its_view_$b"
 done
 ul_s0 ul_launch_suspended_then_resumed 64 "$ULSTD" "$(ul_img 64)" "$(winpath "$(ul_out susp)")" suspended -
 [ -s "$(ul_out susp)" ] || fail "ul_launch_suspended_runs_after_resume: no report"
