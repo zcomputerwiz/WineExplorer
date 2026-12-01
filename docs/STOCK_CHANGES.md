@@ -15,7 +15,7 @@ experimental entry below names its feature.
   PrefixList, cdb03d8e bcrypt, 15bf982a key algorithm, d7de407d text, cf1f706b limits, 42a70b6f serialization, 064c5e57
   HMAC compare, c561f904 c14n.c; second review: b042a8a2 checked lengths, dcb4a294 handle table, 8f70787f xml:*
   attributes, 874ffcbd empty values, 6b3f8997 xmllite, d904a4ba HMACOutputLength, 0d4e5b46 bcrypt NULL buffer,
-  7ec5fd7d tests.
+  7ec5fd7d tests; 164626d8 attribute CR LF.
 * Decoding: xmllite builds a tree of the document; malformed, truncated or trailing input and a Signature element of the
   wrong shape (no SignedInfo, bad base64) fail with WS_E_INVALID_FORMAT and a null handle, an empty blob with E_INVALIDARG
   (handle untouched), an unknown canonicalization method (C14N 1.1 included) with CRYPT_XML_E_TRANSFORM. Every attribute
@@ -54,14 +54,14 @@ experimental entry below names its feature.
   text and attribute values; Windows' xmllite keeps the character (measured on Windows 11). Tests in
   `dlls/xmllite/tests/reader.c`.
 * Not done (each reports failure, never valid): external references, DSA and X509Data keys from KeyInfo, Object
-  elements (`cObject` stays 0), custom transform chains, the encode and sign side. Known difference: native cryptxml
-  turns a literal CR LF in an attribute value into two spaces, Wine (like xmllite and the XML specification) into one.
-  Not testable portably: canonical forms beyond INT_MAX / 3 characters (more memory than a test can use) and calls
+  elements (`cObject` stays 0), custom transform chains, the encode and sign side. Like native cryptxml (not xmllite,
+  measured on Windows 11), a literal CR LF in an attribute value canonicalizes as two spaces: cryptxml makes such
+  pairs CR CR before xmllite reads the input (164626d8); xmllite is unchanged. Not testable portably: canonical forms beyond INT_MAX / 3 characters (more memory than a test can use) and calls
   racing with CryptXmlClose (freed memory on Windows; tested on Wine only).
 * Clean room: Wine source, Microsoft's public CryptXML reference pages and synthetic documents signed for the tests with
   throwaway keys; native behaviour measured black-box with the test itself on the Windows 11 host.
-* Tests: `dlls/cryptxml/tests/cryptxml.c`, 0 failures: Wine x86_64 and i386 (WoW64 build, wexgpo2) 2192 tests,
-  Windows 11 host 64-bit 2176 and 32-bit 2084 (the close race skipped on Windows, the xml:* attribute cases on 32-bit).
+* Tests: `dlls/cryptxml/tests/cryptxml.c`, 0 failures: Wine x86_64 and i386 (WoW64 build, wexgpo2) 2255 tests,
+  Windows 11 host 64-bit 2239 and 32-bit 2147 (the close race skipped on Windows, the xml:* attribute cases on 32-bit).
   bcrypt:bcrypt 23577 and xmllite:reader 2170 tests, 0 failures at both widths under Wine.
 
 ## d2d1, d3d11: update rectangles of XAML's text atlas (UWP, Wine branch `claude/d2d-update-rect` 3dc4ca23 on ea866512, 2026-11-28)
