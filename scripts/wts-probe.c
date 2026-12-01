@@ -18,6 +18,9 @@
  *   utoken-notcb SESSION     a child with a restricted copy of this token (no SeTcbPrivilege) gets 1314
  *   report OUT               (B216 step 2, the user's session) session, user, integrity, elevation, groups and
  *                            directory into OUT; exit 0
+ *   evcount SOURCE ID        (B216 step 2, R4) the System log's entries of SOURCE with event id ID ("events N")
+ *   sessid IMAGE SESSION OUT (B216 step 2, N3, session 0) SYSTEM's token copy with TokenSessionId SESSION starts
+ *                            "IMAGE report OUT" (not a launch: it runs in session 0's server)
  *   launch SESSION IMAGE OUT HOW ARG   (B216 step 2, session 0) start "IMAGE report OUT" in SESSION; HOW: plain,
  *                            suspended, a1, outside, cwd (ARG the directory), noassign, cap (see mode_launch)
  */
@@ -410,6 +413,67 @@ static int mode_launch(const char *self, DWORD session, const char *image, const
     return 0;
 }
 
+/* B216 step 2, the review's N3, in session 0: SYSTEM's own token copied, its TokenSessionId set to SESSION, then
+ * CreateProcessAsUser of "IMAGE report OUT": not a launch (no session 0 user token), so it is created in session 0's
+ * server; the suite reads the report (its session id and its prefix) */
+static int mode_sessid(const char *image, DWORD session, const char *out)
+{
+    STARTUPINFOA si = { sizeof(si) };
+    PROCESS_INFORMATION pi;
+    HANDLE own, copy;
+    char cmd[MAX_PATH * 2 + 32];
+    DWORD code = ~0u;
+
+    OpenProcessToken(GetCurrentProcess(), TOKEN_ALL_ACCESS, &own);
+    if (!DuplicateTokenEx(own, TOKEN_ALL_ACCESS, NULL, SecurityImpersonation, TokenPrimary, &copy))
+    {
+        check(0, "DuplicateTokenEx", GetLastError());
+        return 0;
+    }
+    check(SetTokenInformation(copy, TokenSessionId, &session, sizeof(session)), "SetTokenInformation(TokenSessionId)",
+          GetLastError());
+    snprintf(cmd, sizeof(cmd), "\"%s\" report \"%s\"", image, out);
+    if (!CreateProcessAsUserA(copy, NULL, cmd, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi))
+    {
+        check(0, "CreateProcessAsUser with the copy", GetLastError());
+        return 0;
+    }
+    WaitForSingleObject(pi.hProcess, 60000);
+    GetExitCodeProcess(pi.hProcess, &code);
+    check(code == 0, "the child ran", code);
+    CloseHandle(pi.hProcess);
+    CloseHandle(pi.hThread);
+    return 0;
+}
+
+/* B216 step 2, R4: how many entries of SOURCE with event id ID the System log holds */
+static int mode_evcount(const char *source, DWORD id)
+{
+    static BYTE buf[0x10000];
+    HANDLE log = OpenEventLogA(NULL, "System");
+    DWORD read = 0, needed = 0, count = 0;
+
+    if (!log)
+    {
+        check(0, "OpenEventLog(System)", GetLastError());
+        return 0;
+    }
+    while (ReadEventLogA(log, EVENTLOG_SEQUENTIAL_READ | EVENTLOG_FORWARDS_READ, 0, buf, sizeof(buf), &read, &needed))
+    {
+        BYTE *p = buf;
+        while (p < buf + read)
+        {
+            EVENTLOGRECORD *r = (EVENTLOGRECORD *)p;
+            const char *name = (const char *)(r + 1);
+            if ((r->EventID & 0xffff) == id && !strcmp(name, source)) count++;
+            p += r->Length;
+        }
+    }
+    CloseEventLog(log);
+    printf("events %lu\n", count);
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
     const char *mode = argc > 1 ? argv[1] : "";
@@ -421,6 +485,8 @@ int main(int argc, char **argv)
     else if (!strcmp(mode, "utoken") && argc == 5) mode_utoken(strtoul(argv[2], NULL, 0), argv[3], argv[4]);
     else if (!strcmp(mode, "utoken-notcb") && argc == 3) mode_utoken_notcb(argv[0], strtoul(argv[2], NULL, 0));
     else if (!strcmp(mode, "report") && argc == 3) return mode_report(argv[2]);
+    else if (!strcmp(mode, "sessid") && argc == 5) mode_sessid(argv[2], strtoul(argv[3], NULL, 0), argv[4]);
+    else if (!strcmp(mode, "evcount") && argc == 4) mode_evcount(argv[2], strtoul(argv[3], NULL, 0));
     else if (!strcmp(mode, "launch") && argc == 7)
         mode_launch(argv[0], strtoul(argv[2], NULL, 0), argv[3], argv[4], argv[5], argv[6]);
     else if (!strcmp(mode, "hold") && argc == 3)

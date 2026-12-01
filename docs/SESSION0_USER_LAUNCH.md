@@ -244,6 +244,32 @@ The review of these notes (2026-11-30) accepted them, with four points settled i
 - The wine.inf entry and the message IDs of the new source are listed in STOCK_CHANGES; a cancel before the resume
   aborts the launch on the user's side; closing the thread stand-in counts for A1 as closing the process one does.
 
+## The implementation's review (2026-11-30)
+
+The reviewer's R1 to R5 are built as written; the notes N1 to N5 are answered here and in the Wine commit:
+
+- **R1** the child's environment: a launch whose allowlisted environment does not fit fails (STATUS_BUFFER_TOO_SMALL)
+  instead of being cut at 8 KB; ntdll accepts up to 32 KB.
+- **R2** ntdll builds the child's Unix environment in the parent, before `fork`; the child only assigns `environ`.
+- **R3** the launch entry records the process its launcher created; `set_session_launch_result` accepts only that
+  process, still suspended and the launcher's child. A launch that times out or whose services.exe went away ends
+  its suspended child.
+- **R4** the audit of section 7 is in: the session's service manager reports each launch to the System log under the
+  source **"WineExplorer Session 0"**, event **9100** (started) or **9101** (refused). Inserts: %1 the caller's
+  process in session 0, %2 the session, %3 the user, %4 the image, %5 the command line (at most 256 characters),
+  %6 the result. The server's log line stays.
+- **R5** the prefix given to services.exe comes from the user server's own config directory, not its environment.
+- **N1** standard handles (`STARTF_USESTDHANDLES`, inherited handles) are refused with STATUS_NOT_SUPPORTED: session
+  0's handles mean nothing in the user's server and there is no handle broker.
+- **N2** the launch token must be `WTSQueryUserToken`'s, unchanged: copies with privileges or groups removed
+  (restricted, filtered) and any other modified token give 5; a restriction cannot yet be carried faithfully to the
+  user's server, so it is refused rather than widened.
+- **N3** `SetTokenInformation(TokenSessionId)` on a copy of a session 0 token gives a token that still belongs to
+  session 0's server: `CreateProcessAsUser` with it runs the program in session 0 (reporting the session id set).
+  Only `WTSQueryUserToken`'s token crosses servers. Suite row `ul_sessionid_copy_runs_in_session0`.
+- **N4** the image check compares device as well as file index and size.
+- **N5** the cap table: pending slots are never reused for another caller; a full table refuses (1450), no eviction.
+
 ## Draft 2's review (2026-11-30)
 
 Accepted, with A1 (added in section 8, with its test row). Ready for the owner's decision; no code before it.

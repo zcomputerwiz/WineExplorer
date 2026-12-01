@@ -7013,6 +7013,24 @@ ul_s0 ul_launch_without_assign_primary_1314 64 "$ULSTD" "$(ul_img 64)" "$(winpat
 ul_s0 ul_launch_cap_31st_in_a_minute_1450 64 "$ULSTD" "$(ul_img 64)" "$(winpath "$(ul_out cap)")" cap -
 [ "$(grep -ac 'session0: launch by process' "$ROOT/session0.log")" -ge 5 ] || fail ul_launch_audit_in_session0_log
 ok ul_launch_audit_in_session0_log
+# R4: the Event Log side of the audit (the session's service manager reports each launch it started, 9100, or refused,
+# 9101, under "WineExplorer Session 0" in the System log)
+ULEV="$(s0_wine "$ROOT/probes/wtsprobe64.exe" evcount 'WineExplorer Session 0' 9100 | tr -d '\r' | sed -n 's/^events //p')"
+[ "${ULEV:-0}" -ge 5 ] || fail "ul_launch_audit_in_event_log: ${ULEV:-0} entries 9100"
+ok ul_launch_audit_in_event_log
+ULEVR="$(s0_wine "$ROOT/probes/wtsprobe64.exe" evcount 'WineExplorer Session 0' 9101 | tr -d '\r' | sed -n 's/^events //p')"
+[ "${ULEVR:-0}" -ge 1 ] || fail "ul_launch_refusal_in_event_log: ${ULEVR:-0} entries 9101 (the image outside the shared trees)"
+ok ul_launch_refusal_in_event_log
+# N3: SYSTEM's own token with its TokenSessionId set to the user's session (the classic Windows pattern) is not a
+# launch: the process is created in session 0's server (its prefix the machine root) with session id N, like the
+# consent broker's elevated processes; checks keyed on "session 0's process" must use the server, not the id
+ULN3=/tmp/wts-ul-n3.txt; rm -f "$ULN3"; touch "$ULN3"; chmod 666 "$ULN3"
+s0_wine "$ROOT/probes/wtsprobe64.exe" sessid "$(ul_img 64)" "$ULSTD" "$(winpath "$ULN3")" | tr -d '\r' |
+    grep -q '^sessid=PASS' || fail ul_sessionid_copy_runs_in_session0
+grep -qx "session $ULSTD" "$ULN3" && grep -q '^unix WINEPREFIX .*machine' "$ULN3" ||
+    { cat "$ULN3" >&2; fail ul_sessionid_copy_runs_in_session0; }
+ok ul_sessionid_copy_runs_in_session0
+rm -f "$ULN3"
 rm -f "$STDHOME"/wts-ul-*.txt; rm -rf "$UL"
 kill $ULHOLD 2>/dev/null; wait $ULHOLD 2>/dev/null || true
 kill_servers

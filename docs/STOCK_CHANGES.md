@@ -6756,12 +6756,21 @@ Design: docs/SESSION0_USER_LAUNCH.md (draft 2, the review's A1, C1 to C4, the im
   (1053), the session child's environment.
 - `dlls/ntdll/unix/process.c`: `NtCreateUserProcess` waits for a launch (STATUS_PENDING) and takes its handles;
   sends the image's file index and size; with `WEX_PS_ATTRIBUTE_LAUNCH_ID` asks for the session child's view and
-  builds the child's Unix environment from the server's reply (`apply_session_env`: of its own only Wine's loader
+  builds the child's Unix environment from the server's reply (`build_session_envp`: of its own only Wine's loader
   variables pass).
 - `programs/services/launch.c` (new), `services.c`, `services.h`, `Makefile.in`: the session's service manager
   collects launches: the image only from the shared machine trees and the file session 0 named, the user's own logon
   token, the user's environment (CreateEnvironmentBlock, then the profile variables from the user's name; a
-  service's `lpEnvironment` is ignored), the working directory in the user's view, `NtCreateUserProcess` suspended.
+  service's `lpEnvironment` is ignored), the working directory in the user's view, `NtCreateUserProcess` suspended;
+  each launch is written to the System log (`audit_launch`).
+- `dlls/wevtsvc/wevtsvc_msg.mc`: messages 9100 (`WEX_MSG_SESSION_LAUNCH`) and 9101
+  (`WEX_MSG_SESSION_LAUNCH_REFUSED`) of our own source "WineExplorer Session 0"; `loader/wine.inf.in` registers the
+  source under `Eventlog\System` (EventMessageFile wevtsvc.dll, TypesSupported 7).
+- The review's R1 to R5 (SESSION0_USER_LAUNCH.md, "The implementation's review"): `new_process` refuses standard
+  handles (STATUS_NOT_SUPPORTED) and modified launch tokens (`token_launch_unchanged`, fields `launch_luid` and
+  `launch_changed` in `struct token`); `new_process` gains `wex_file_dev`; the child's environment fails instead of
+  truncating and is built before `fork` (`build_session_envp`); the launch entry records its process
+  (`x_launch_child_created`); the prefix comes from the server's config directory.
 
 Why upstream Wine does not need it: one server per prefix and no session 0.
 
