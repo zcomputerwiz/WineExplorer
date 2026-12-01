@@ -21,7 +21,9 @@ system role on. It is unset when the key or the value is missing or the string i
 Which tree a server reads:
 
 - **Session 0** (`wineserver --session0`, `session0_server`) holds the machine hives and reads its live value.
-  Its `sysrun_active` is 0, so it has no system role; the switch controls its token and registry checks.
+  systemd starts it directly (`installer/systemd/wex-session0.service`), not through the setgid launcher, so
+  `sysrun_init` finds the real and saved groups equal and `sysrun_active` stays 0. It has no system role; the switch
+  controls its token and registry checks.
 - **A user's server** (launcher-started, `sysrun_active`, `session0_client`) loads `system.reg` of the machine root
   once in `init_registry` and never reads it again. R4c (Wine 4720cf25) made session 0 the only writer, so that copy
   is the file as session 0 last saved it.
@@ -56,10 +58,14 @@ Today the value changes at run time in these places:
 
 ## Decision proposed: the switch is a boot setting
 
-Windows reads its equivalent (`EnableLUA`) at boot: a change asks for a restart. WineExplorer does the same: **each
-server fixes the switch once and keeps it for its life, and on a session 0 machine every server takes session 0's
-value.** A change takes effect when session 0 restarts (the machine's boot), and for a user when the user logs on
-again after that.
+Windows reads its equivalent (`EnableLUA`) at boot: a change asks for a restart. WineExplorer does the same: **on a
+session 0 machine every server takes session 0's value, fixed when session 0 starts, and keeps it for its life; a
+user's server whose session 0 comes back with another value ends.** A change takes effect when session 0 restarts
+(the machine's boot), and for a user at the next logon after that.
+
+Plain prefixes (no launcher, no session 0) keep reading their live value, as today. Their token and registry checks
+can therefore still change while the server runs. That is deliberate: they have no system role (`sysrun_active` is
+0) and no second server to disagree with, and the token tests change the value in a running prefix.
 
 ### 1. Session 0 fixes its value at its start
 
@@ -67,23 +73,36 @@ At the end of `init_registry`, when `session0_server` is set, `elevation_helper_
 static. From then on it returns that value and ignores the live tree. `regedit` still shows and changes the value,
 and the change applies from the next start, as on Windows.
 
-### 2. A user's server takes session 0's value at registration
+This runs before `main_loop`. Session 0 creates its listener earlier (in `session0_init`), but it dispatches no
+request until the main loop, so no user's server can register before the value is fixed.
 
-- After `WEX_SESSION0_SESSION_ID` in `session0_init`, a user's server sends one new request,
-  `WEX_SESSION0_ELEVATION`. Session 0 answers with its fixed value in `value` (bit 0 set means enforced). The
-  request and reply structures are unchanged, so no new layout is needed; `WEX_SESSION0_VERSION` goes up by one.
-- The user's server stores the answer before `init_registry` runs. `elevation_helper_unset()` returns it and never
-  reads its own copy.
-- No answer, a refusal or an older session 0: the user's server takes "enforced". `sysrun_active` servers already
-  refuse to start without session 0, so this only covers a mixed update.
-- **Relink** (session 0 restarted while the user's server runs): the server asks again. If the answer differs, it
-  logs `wineserver: session 0 now has elevation <on|off>; this session keeps <..> until the user logs on again` and
-  keeps its own value. It never changes within its life (B115).
+### 2. A user's server takes session 0's value when it registers
+
+- The answer to `WEX_SESSION0_SESSION_ID` carries the policy: `struct wex_session0_reply` gets a `flags` field
+  (bit 0 set means enforced), and `WEX_SESSION0_VERSION` goes up by one.
+  - Every reply grows by 4 bytes. Both sides come from the same build.
+  - Session 0 already refuses any other version (`hdr->version != WEX_SESSION0_VERSION`, `server/session0.c`).
+  - A launcher-started server that cannot register does not start (`session0_init`).
+
+  So a mixed update is refused as it is today, and no "no answer" fallback is needed. There is no separate request,
+  and no extra round trip or timeout.
+- `request_session_id` stores the flag in `session0_init`, before `init_registry` runs. In a user's server,
+  `elevation_helper_unset()` returns it and never reads its own copy. `init_registry` does not set or overwrite it
+  (only `session0_server` fixes it there).
+- **Relink** (session 0 restarted while the user's server runs): `request_session_id( default_session_id )`
+  compares the new reply's flag with the one this server keeps.
+  - If it differs, the relink fails, and the server ends its session: it logs
+    `wineserver: session 0 restarted with elevation <on|off>; this session ran with <off|on> and ends`, then shuts
+    down as on a lost session 0.
+  - A server never changes its value (B115). It also never runs against a session 0 whose policy differs from its
+    own (B84 across a restart). Ending the session costs the user's unsaved work. It happens only when an
+    administrator changes the switch and session 0 restarts, which on Windows is a reboot.
 
 ### 3. ntdll and wexappx ask their own server
 
 - A new server request `get_elevation_policy` (reply: `enforced`), answered from `elevation_enforced()`.
-  `is_elevation_helper_unset()` in `dlls/ntdll/loader.c` calls it instead of reading the key. That makes ntdll agree
+  `is_elevation_helper_unset()` in `dlls/ntdll/loader.c` calls it instead of reading the key. If the request
+  fails, ntdll treats the switch as set (never a silent elevation). That makes ntdll agree
   with its server whatever the registry says, and no registry rename or deletion can make ntdll elevate silently.
 - wexappx and any other user-mode reader that must agree with the server use the same answer, through a Wine-private
   ntdll export (`__wine_elevation_enforced`, one line around the request).
@@ -93,8 +112,10 @@ and the change applies from the next start, as on Windows.
 
 ### 4. B115's per-process record is not needed
 
-The row suggested recording, with each process, the role it was created under. Once no server can see the value
-change, the role cannot differ between a process and its server, so no record is kept.
+The row suggested recording, with each process, the role it was created under. The role exists only in
+`sysrun_active` servers, and every one of them is a user's server on a session 0 machine (it does not start without
+session 0). Each one fixes the value in `session0_init`, before `init_registry` and before it creates any process.
+A process and its server can therefore never have been under different values, so no record is kept.
 
 The B115 latch problem (a new prefix gets its value after its server started) does not come back:
 
@@ -118,14 +139,15 @@ The B115 latch problem (a new prefix gets its value after its server started) do
     user's session still says enforced, and the needs-elevation image goes to the consent dialog, not silent
     elevation.
   - `elev_switch_after_restart`: after a restart of session 0 and a new logon, the new value applies.
-  - `elev_switch_relink_keeps`: restart session 0 with the value changed while a user's server runs; the user's
-    server logs the difference and keeps its value.
+  - `elev_switch_relink_ends`: restart session 0 with the value changed while a user's server runs; the user's
+    server logs the difference and ends. With the value unchanged it relinks as today.
 
 ## Changes to stock Wine (for STOCK_CHANGES)
 
 - `server/protocol.def`: `get_elevation_policy` (one request; protocol version bump).
 - `server/registry.c`: the fixed value in `elevation_helper_unset()`.
-- `server/session0.c`, `include/wine/wex_session0.h`: the WineExplorer link request.
+- `server/session0.c`, `include/wine/wex_session0.h`: the policy flag in the registration reply, the version
+  bump, and the relink check.
 - `dlls/ntdll/loader.c`: `is_elevation_helper_unset()` asks the server.
 - `dlls/ntdll`: the `__wine_elevation_enforced` export.
 
@@ -144,9 +166,32 @@ None of this goes upstream: upstream has no switch.
   started after a run-time change would read the new value from the saved file while session 0 kept the old one, so
   B84 would come back.
 
+## Review (Codex, 2026-12-01, first draft)
+
+The first draft was rejected with two blockers; both are taken into this version:
+
+- **Blocker 1:** a relink with a different policy kept the old value and only logged it, so session 0 and the user's
+  server disagreed. Now the relink fails and the session ends.
+- **Blocker 2:** a separate request with a fallback to "enforced" could never be reached, because session 0 refuses
+  other versions before any request. Now the policy rides on the registration reply, and mixed versions are refused
+  as today.
+
+Should-fixes taken:
+
+- Plain prefixes are named as the one place that stays live.
+- ntdll treats a failed request as enforced.
+- The value is fixed before `main_loop`.
+- Why session 0's `sysrun_active` is 0 is now stated.
+- The per-process record argument now rests on every `sysrun_active` server fixing its value before it creates a
+  process.
+
+Still open, from the review: whether every user-mode reader has been found. A Qwen inventory of the Wine tree is
+attached to the handoff when it returns.
+
 ## Open questions for the Orchestrator
 
 1. Is "a change takes effect at the next restart of session 0" acceptable? Windows asks for a reboot for `EnableLUA`.
 2. Should the AD guest images turn enforcement on at install instead of switching it during the test?
-3. A relink with a different value: should the user's server only log it (proposed), or end the session? Ending the
-   session is closer to a Windows reboot but loses the user's work.
+3. A relink with a different value ends the user's session (proposed). The alternative is to refuse the relink and
+   keep the session without session 0 until the user logs off. That keeps the user's work, but the machine registry
+   fails meanwhile.
