@@ -17,6 +17,15 @@ system role on. It is unset when the key or the value is missing or the string i
 | `system_role_enabled()` | `server/sysrun.c` | `sysrun_active && elevation_enforced()` | every call (process creation, main image, `sysrun_process_is_system`, desktops) |
 | `is_elevation_helper_unset()` | `dlls/ntdll/loader.c` | `NtOpenKey`, which ntdll routes to session 0 on a session 0 machine | once per process, at load: an image that needs elevation is elevated silently when the switch is unset |
 | `elevation_enforced()` | `src/programs/wexappx/wexappx.c` | `RegOpenKeyExW`, routed to session 0 | once per install |
+| `elevation_helper_unset()` | `dlls/advapi32/security.c` | `RegOpenKeyExW` | each `CreateProcessWithTokenW` |
+| `msi_elevation_helper_unset()` | `dlls/msi/custom.c` | `RegOpenKeyExW` | per-machine install through the broker, linked-token elevation |
+| `is_elevation_required()` | `dlls/kernelbase/process.c` | `RegOpenKeyExW` | each `CreateProcess` of an image that needs elevation |
+| `get_elevation_helper()` | `dlls/shell32/shlexec.c` | `RegOpenKeyExW` | each "runas" |
+| `access_checks_enforced()` | `programs/services/rpc.c` | `RegOpenKeyExW` | each SCM client request; **fails open**: any open error but "not found" also returns "not enforced" |
+| `needs_elevation_for_all_users()` | `programs/taskmgr/procpage.c` | `RegGetValueW` | Task Manager's "all users" control; fails open on a read error (UI only) |
+
+The user-mode readers were found by a Qwen inventory of the Wine tree (2026-12-01) and checked by hand. Only the
+advapi32 test writes the value in the Wine tree; setup scripts and tests outside it write it too (see below).
 
 Which tree a server reads:
 
@@ -81,6 +90,12 @@ request until the main loop, so no user's server can register before the value i
 - The answer to `WEX_SESSION0_SESSION_ID` carries the policy: `struct wex_session0_reply` gets a `flags` field
   (bit 0 set means enforced), and `WEX_SESSION0_VERSION` goes up by one.
   - Every reply grows by 4 bytes. Both sides come from the same build.
+  - `struct wex_session0_hive_save` must grow with it (a second reserved field). `hive_link_receive` reads a save
+    frame into a reply buffer and drops any frame whose size differs (`n != sizeof(reply)`). A larger reply with an
+    unchanged save frame would silently drop every user hive save. A
+    `C_ASSERT( sizeof(struct wex_session0_hive_save) == sizeof(struct wex_session0_reply) )` in
+    `wex_session0.h` keeps them equal. These are the only two uses: `wex_session0_reply` appears only in
+    `server/session0.c`. `scripts/lab/system-tier-t1.sh` reads only the version number.
   - Session 0 already refuses any other version (`hdr->version != WEX_SESSION0_VERSION`, `server/session0.c`).
   - A launcher-started server that cannot register does not start (`session0_init`).
 
@@ -92,8 +107,10 @@ request until the main loop, so no user's server can register before the value i
 - **Relink** (session 0 restarted while the user's server runs): `request_session_id( default_session_id )`
   compares the new reply's flag with the one this server keeps.
   - If it differs, the relink fails, and the server ends its session: it logs
-    `wineserver: session 0 restarted with elevation <on|off>; this session ran with <off|on> and ends`, then shuts
-    down as on a lost session 0.
+    `wineserver: session 0 restarted with elevation <on|off>; this session ran with <off|on> and ends`, then calls
+    `shutdown_master_socket()` (`server/process.c`, what `wineserver -k` does). It schedules no further relink.
+  - Today a failed relink only calls `schedule_relink` again (backing off up to a minute). The mismatch is a new,
+    final case next to it, told apart by a distinct return from `request_session_id`.
   - A server never changes its value (B115). It also never runs against a session 0 whose policy differs from its
     own (B84 across a restart). Ending the session costs the user's unsaved work. It happens only when an
     administrator changes the switch and session 0 restarts, which on Windows is a reboot.
@@ -104,8 +121,13 @@ request until the main loop, so no user's server can register before the value i
   `is_elevation_helper_unset()` in `dlls/ntdll/loader.c` calls it instead of reading the key. If the request
   fails, ntdll treats the switch as set (never a silent elevation). That makes ntdll agree
   with its server whatever the registry says, and no registry rename or deletion can make ntdll elevate silently.
-- wexappx and any other user-mode reader that must agree with the server use the same answer, through a Wine-private
-  ntdll export (`__wine_elevation_enforced`, one line around the request).
+- Every user-mode reader in the table uses the same answer, through a Wine-private ntdll export
+  (`__wine_elevation_enforced`, one line around the request): advapi32, msi, kernelbase, shell32, services,
+  taskmgr and wexappx.
+  - Their seven copies of the "unset" rule go away.
+  - The fail-open reads in services and taskmgr go with them.
+  - The services one is worth fixing on its own before the design lands. It is a two-line change: "not found"
+    means unset, any other open error means enforced.
 - **Plain prefixes are unchanged:** their server is not fixed (neither `session0_server` nor `session0_client`) and
   answers from its live tree. That is what ntdll reads today, so `test_token_security_regressions.cpp`, which sets
   every state of the value in a running prefix, still works.
@@ -150,6 +172,8 @@ The B115 latch problem (a new prefix gets its value after its server started) do
   bump, and the relink check.
 - `dlls/ntdll/loader.c`: `is_elevation_helper_unset()` asks the server.
 - `dlls/ntdll`: the `__wine_elevation_enforced` export.
+- `dlls/advapi32`, `dlls/msi`, `dlls/kernelbase`, `dlls/shell32`, `programs/services`, `programs/taskmgr`: call
+  the export instead of reading the key.
 
 None of this goes upstream: upstream has no switch.
 
@@ -185,8 +209,8 @@ Should-fixes taken:
 - The per-process record argument now rests on every `sysrun_active` server fixing its value before it creates a
   process.
 
-Still open, from the review: whether every user-mode reader has been found. A Qwen inventory of the Wine tree is
-attached to the handoff when it returns.
+Still open from the review was whether every user-mode reader had been found. A Qwen inventory of the Wine tree found
+six more, now in the table above.
 
 ## Open questions for the Orchestrator
 
