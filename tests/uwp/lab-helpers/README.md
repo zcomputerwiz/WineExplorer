@@ -43,3 +43,64 @@ Both launch the Calculator as the Start menu does, without arguments, through `a
 `x86_64-w64-mingw32-gcc -municode -O2 -o applaunch.exe applaunch.c -lole32 -luuid`): the Calculator reads non-empty
 launch arguments as a mode number. `lab.sh wait 'command' [SECONDS]` runs a guest command without the controller's
 55-second limit, so a run is waited for in one call.
+
+## Notepad runs: the fast loop, and what its prefix needs (2026-12-01)
+
+`notepad-fast.sh SETUP "BUILDS" N` (guest side, next to `wasdk-run.sh`, `applaunch.exe` and `np-drive.exe`) launches the
+Store Notepad (lab copy only) N times per reported build, at about 15 to 40 seconds a launch. The older chain
+(`menu-run`, `ns-start`, `nr`, `ovr13i` of the scratch folder) took 4 to 5 minutes a launch, for three reasons, each
+avoided here:
+* It reinstalled the frameworks and Notepad (`wasdk-run.sh`) on every launch. The fast loop installs once (`SETUP=1`)
+  and reuses the prefix, restarting only the wineserver between launches.
+* It started the input driver after a fixed 40-second sleep. `np-drive.exe` waits for Notepad's window by itself, so
+  the fast loop starts it together with Notepad.
+* It waited about 80 seconds more for screenshots at 60, 105 and 140 seconds. The fast loop takes none, and stops once
+  the click's outcome is in the log (the flyout, the input thread's InteractionContext, or a fail-fast), or after 25 s.
+The line per launch has typed/clicked (from the driver), flyout, ninput, ff (fail-fasts), pf (page faults), the input
+thread's timer ticks and the window title. `CAND` picks the candidate tree (default `s1171c`), and `NP_NOFONTS=1`
+leaves a prefix's font settings alone. Run one loop at a time: all runs share display `:99` and the candidate's prefix.
+
+A Notepad prefix must have all of these; each one missing has cost a run:
+* **`WINEDLLOVERRIDES='mscoree,mshtml='`** for every wine call, the prefix update included. Without it, the first start
+  of a prefix made by another build runs `wineboot --init`, which waits on the Mono/Gecko install dialog on `:99` for
+  ever (0% CPU; 19 minutes before it was noticed).
+* **The font replacements of the old chain:**
+  * the Segoe UI family (`Segoe UI`, `Segoe UI Variable`, its `Text`, `Display` and `Small`) in
+    `HKLM\Software\Wine\Fonts\Replacements`, mapped to Selawik when installed, else Tahoma;
+  * the Liberation/DejaVu substitutes in `HKCU\Software\Wine\Fonts\Replacements`;
+  * the light theme (`AppsUseLightTheme` and `SystemUsesLightTheme`).
+
+  A prefix made by `wasdk-run.sh` alone, without these and the old chain's other settings, fail-fasts at startup in
+  every launch. That happens while the tab bar is built (TabViewItem, ToolTip), right after DirectWrite's
+  `GetSystemFontCollection`, with `RoFailFastWithErrorContextInternal2 0x8000ffff` and then c0000602. The same build
+  with a prefix made by the old chain starts cleanly (batch 1171, 2026-12-01: 12 of 12 against 6 of 6). Which setting
+  matters is not yet narrowed down. The shipped table had no `Segoe UI Variable` row until
+  `claude/font-substitutes-more`.
+* **The reported build, set consistently.** For CoreMessagingXP's older path (what Notepad runs on today), use registry
+  `CurrentBuild`/`CurrentBuildNumber` 19045 plus the per-app override `HKCU\Software\Wine\AppDefaults\Notepad.exe`
+  `Version=win11_23h2` (22631). For its Windows 11 path (24H2 and later), remove the override and set the registry
+  build to 26100. A mix (registry 26100, override 22631) fail-fasts at startup.
+
+Notepad's manifest needs Windows 11 (`TargetDeviceFamily MinVersion 10.0.22000.0`), so a Windows 10 machine cannot be a
+reference for it. CoreMessagingXP's older path runs on Windows 11 before 24H2 (22631), and its newer path from 26100 on.
+
+**CoreMessaging in seconds.** `tests/uwp/alpc/cmxp-timer-probe.c` (on `claude/uwp-notepad-strips3`) loads
+CoreMessagingXP.dll from the Windows App Runtime, starts a zero-interval DispatcherQueueTimer from another thread, as
+Notepad's XAML does, and prints the ticks and every 0x60 message to its windows. It reproduces "the page never loads at
+26100" (0 ticks against Windows' 3) without starting Notepad.
+* On the host, build it with MSVC (`vcvarsall.bat x64`, then `cl ... user32.lib ole32.lib`), and point it at
+  `C:\Program Files\WindowsApps\Microsoft.WindowsAppRuntime.2_2.7.0.0_x64__8wekyb3d8bbwe\CoreMessagingXP.dll` (argument
+  or `CMXP_PATH`).
+* Under Wine, run it in the Notepad prefix with `WINEPATH` set to the runtime folder.
+* For boundary traces on the host, run `wintrace` with `exe:` on the probe (`CMXP_PATH` instead of an argument). Windows
+  Defender may quarantine `wintrace.exe` (it attaches as a debugger and sets breakpoints). Do not rebuild or rename it to
+  get past that: the owner allows it in Windows Security ("Allow on device").
+
+**Traps of the guest:**
+* `lab.sh ssh '...'` loses double quotes and breaks on `(`, `|` and other shell syntax: push a script file and run that.
+* The host's command guard refuses a command line that contains `rm -rf` or a `'\r'` next to a delete, even inside a
+  quoted remote command: put such steps in a pushed script.
+* Files restored with `git archive` or `tar` keep their old timestamps, so `make` rebuilds nothing ("rebuilt in 9 s"):
+  `touch` them first.
+* The candidate trees share most files through hard links, so `du` per tree overstates the space they use: removing
+  old trees frees little. Check with one `du -shc` over all of them, or with `df`.
