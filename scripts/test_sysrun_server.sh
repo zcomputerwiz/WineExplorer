@@ -7020,8 +7020,12 @@ ul_s0 ul_launch_cap_31st_in_a_minute_1450 64 "$ULSTD" "$(ul_img 64)" "$(winpath 
 ok ul_launch_audit_in_session0_log
 # R4: the Event Log side of the audit (the session's service manager reports each launch it started, 9100, or refused,
 # 9101, under "WineExplorer Session 0" in the System log)
-ULEV="$(s0_wine "$ROOT/probes/wtsprobe64.exe" evcount 'WineExplorer Session 0' 9100 | tr -d '\r' | sed -n 's/^events //p')"
-[ "${ULEV:-0}" -ge 5 ] || fail "ul_launch_audit_in_event_log: ${ULEV:-0} entries 9100"
+ULEVO="$(s0_wine "$ROOT/probes/wtsprobe64.exe" evcount 'WineExplorer Session 0' 9100 2>&1 | tr -d '\r')" || true
+ULEV="$(sed -n 's/^events //p' <<<"$ULEVO")"
+[ "${ULEV:-0}" -ge 5 ] ||
+    { echo "$ULEVO" >&2; grep -a 'launch:\|eventlog\|Event Log' "$ROOT/ul-session.log" | tail -8 >&2
+      s0_wine sc query EventLog 2>&1 | tr -d '\r' | grep -E 'STATE|EXIT' >&2
+      fail "ul_launch_audit_in_event_log: ${ULEV:-0} entries 9100"; }
 ok ul_launch_audit_in_event_log
 ULEVR="$(s0_wine "$ROOT/probes/wtsprobe64.exe" evcount 'WineExplorer Session 0' 9101 | tr -d '\r' | sed -n 's/^events //p')"
 [ "${ULEVR:-0}" -ge 1 ] || fail "ul_launch_refusal_in_event_log: ${ULEVR:-0} entries 9101 (the image outside the shared trees)"
