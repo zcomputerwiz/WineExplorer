@@ -6946,7 +6946,8 @@ wts_s0_ul()   # name bits launch-args...: the session 0 probe's launch mode, PAS
 }
 # the user's server and its service manager, started afresh so that its output (services.exe's warnings) is kept for
 # a failure
-run_as "$STD" "$BUILD/server/wineserver" -k 2>/dev/null; sleep 1
+run_as "$STD" "$BUILD/server/wineserver" -k 2>/dev/null || true   # none running: not a failure
+sleep 1
 WEX_WINEDEBUG="${WEX_UL_WINEDEBUG:-warn+service}" wine_as "$STD" "$ROOT/probes/wtsprobe64.exe" hold 240 \
     > "$ROOT/ul-session.log" 2>&1 &
 ULHOLD=$!
