@@ -4,6 +4,15 @@ Why Seagull Fluent Icons may ship (`LICENSE.md`): the project's own glyph overri
 Fluent UI System Icons, not art traced from the Segoe icon fonts. Audit done 2026-11-30 by an agent working only from the two
 public repositories below; no Windows font or image of Segoe glyphs was opened.
 
+- **What ships:** the pinned `SeagullFluentIcons.otf` (`installer/runtime-assets.json`) is the prebuilt binary in
+  `davidxuang/FluentIcons` at commit 314a8a5f. This audit covered the source SVGs and build scripts at that commit, not a
+  rebuild of the binary; rebuilding it there and comparing hashes is optional and left for later.
+- **Code-point table:** which icon goes at which Segoe private-use code point comes from
+  `robloo/SymbolIconManager` (MIT, `License.txt`), its `Source/Data/Mappings/SegoeFluent.json`, as modified by Seagull
+  (`seagull-icons/generate.toml`). It is a table of names and code points, not glyph art.
+- **Licences:** the repository's `LICENSE` is MIT; `seagull-icons/package.json` says ISC. Both are permissive, and
+  `LICENSE.md` records both.
+
 - **Target repository:** `davidxuang/FluentIcons`, folder `seagull-icons/override/seagull/`, commit `314a8a5f0237fd02ba79e66af327b6e99b21da85`
 - **Upstream reference:** `microsoft/fluentui-system-icons` (MIT), commit `6c2c9075cf8952ef48369b2475233b6e9761efed` (v1.1.347), plus spot-check of upstream commit `a17e130261cd9cd2f5097d9fba1e0e3b66c6e4ab` (Seagull's initial upstream submodule commit in `9c96cbd`, Feb 2024)
 - **Constraint respected:** No Windows font file (`Segoe MDL2 Assets`, `Segoe Fluent Icons`, `segmdl2.ttf`, `SegoeIcons.ttf`) or image of Segoe glyphs (including `seagull-icons/images/comparison.png`) was downloaded, opened, or inspected.
