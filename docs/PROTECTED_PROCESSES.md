@@ -1,6 +1,9 @@
-# Protected processes (PP and PPL) in session 0 (B238 design note, draft 13)
+# Protected processes (PP and PPL) in session 0 (B238 design note, draft 14)
 
-Status: **draft 13, 2026-12-01, for Codex's check of the sweep items Y1-Y6 only. Design only, no code.** Codex
+Status: **draft 14, 2026-12-01, for Codex's check of Z1-Z4 only (Codex: Y2, Y5, Y6 resolved; Y1 and Y3 partly;
+these two, then sign-off). Design only, no code.** Draft 14: any task in `D` at the bound aborts, with no `vfork`
+exception (Z1); the teardown is a real systemd restart job with a stated total bound (Z2); every sweep-issued stop is
+tracked and a failed `SIGCONT` is an abort (Z3); `ENOENT` and `ESRCH` are both ordinary exit races (Z4). Draft 13: Codex
 confirmed X6 (credential order) and X12 (securebits, preloader), and found candidate selection and exit confirmation
 substantially right; draft 13 adds confirmed quiescence (Y1), the closed-creation invariant (Y2), a complete abort
 exit (Y3), rollback that respects earlier stops (Y4), identity-safe `/proc` reading (Y5) and a plain statement of the
@@ -751,8 +754,10 @@ protocol, run by the helper as root, not a single pass.
 pidfd; (2) opens `/proc/<pid>` as a directory descriptor (`O_DIRECTORY`); (3) checks through the pidfd that the process is still alive (`pidfd_send_signal` with
 signal 0). While a process is alive its pid number cannot be reused, so the directory opened in (2) is that process's;
 from then on every read goes through `openat(dirfd, "status"/"cgroup"/"task/...")`, and reads through a directory
-descriptor of a process that has died fail (`ESRCH`) rather than reading another one. A process that dies between the
-steps is skipped (`ESRCH`); any other failure is an abort.
+descriptor of a process that has died fail (`ESRCH`, or `ENOENT` for an entry that is gone) rather than reading
+another one. A process that dies between the steps, or while it is read, is an ordinary exit race (`ESRCH` or
+`ENOENT`): it is skipped when discovered, and counted as exited when it was a stopped candidate; any other failure is
+an abort.
 
 **The closed-creation invariant (Y2).** Repeated scans find what exists; they cannot rule out a process of **another**
 uid that switches to `wexsys` later (a privileged thread calling `setresuid`), or a process an external manager moves
@@ -794,9 +799,9 @@ protected operation**, no such route exists, and checks it:
    shows state `T`. Within the sweep's bound the helper re-reads until that holds, and:
    - a task in `t` (stopped by a tracer) counts only if its tracer (`TracerPid` in that task's `status`) is itself a
      stopped candidate; otherwise the tracer could resume it: abort;
-   - a task in `D` (uninterruptible) is waited for; one that is a **`vfork` parent** waiting for its child (its
-     `wchan` reads the vfork wait) counts as quiescent when that child is a stopped candidate, since it cannot run
-     before the child `execve`s or exits; any other task still in `D` at the bound: abort;
+   - a task in `D` (uninterruptible) is waited for within the bound; **any task still in `D` at the bound: abort**,
+     with no exception (Z1: `wchan` names a kernel function, not which child a `vfork` parent waits on, so the sweep
+     does not guess; a `vfork` child normally `execve`s or exits within milliseconds, so this costs almost nothing);
    - a task found running again after it was confirmed stopped (an outside `SIGCONT`): abort.
    Confirmed groups go into the stopped set. Stopping ends nothing; an abort continues only what the sweep stopped
    (below).
@@ -808,7 +813,7 @@ protected operation**, no such route exists, and checks it:
 **Ending them (X10).**
 
 7. **Revalidate the whole stopped set** once more: cgroup, per-thread credentials **and every task still in `T`**
-   (or a quiescent `t`/vfork `D` as in step 5), each through its directory descriptor after confirming its pidfd
+   (or a quiescent `t` as in step 5), each through its directory descriptor after confirming its pidfd
    alive (a stopped process cannot change its own credentials or cgroup). Any change or doubt: abort, nothing killed.
 8. **Kill** each with `pidfd_send_signal(SIGKILL)` (the whole thread group).
 9. **Confirm they ended**, rather than trusting the signal's success: wait on each pidfd (readable when the thread
@@ -830,7 +835,11 @@ pass within the bound; a task that does not exit within 5 seconds (step 9); **an
 unreadable for a process whose pidfd is alive, a pidfd that cannot be opened for a reason other than `ESRCH`, a signal
 that fails for a reason other than the process having exited). Every abort then does all of the following:
 
-- **Rollback (Y4):** `SIGCONT` goes only to the thread groups **the sweep stopped**, never to a *pre-stopped* one;
+- **Rollback (Y4, Z3):** the sweep records **every `SIGSTOP` it issues** at the moment it issues it, whether or not
+  the group was later confirmed stopped (a stop can be pending or partial), and `SIGCONT` goes to every one of those,
+  never to a *pre-stopped* one; a `SIGCONT` that fails for a reason other than the group having exited (`ESRCH`) is
+  logged as an error and is itself an abort condition: with protection active it leads to the teardown below, never
+  to a silent continuation;
   "nothing ended" means no sweep-issued `SIGKILL` was sent: before step 8 none was; after kills began (steps 8-10),
   what is dead stays dead (it was validated as a whole in step 7) and the rest of the sweep's stopped groups are
   continued.
@@ -841,13 +850,17 @@ that fails for a reason other than the process having exited). Every abort then 
     protected requests fail with 577, as any protected request does while C13's conditions are unmet) until the next
     session 0 start;
   - **if protected processes are already running** (a helper restart while protection is active), refusing new
-    admissions would not protect the running ones, so **session 0 is torn down, with a bound and escalation** (Y3):
-    queued launch requests fail; the server starts its orderly stop of its clients; if clients remain after 30
-    seconds, the helper writes `cgroup.kill` on its subtree; the server then exits; `wex-session0.service` has
-    `KillMode=control-group` and `TimeoutStopSec=45`, so systemd kills whatever is left in the server's unit cgroup
-    if the server itself does not exit, and restarts the unit; the next start runs the sweep again before any
-    admission (M6 covers what a restart means for the users' sessions). A task that survives even `cgroup.kill`
-    (uninterruptible) is left to the kernel and logged; the next start's sweep treats it as an abort if it is still
+    admissions would not protect the running ones, so **session 0 is torn down, with a bound and escalation** (Y3,
+    Z2): queued launch requests fail; the helper (root) **starts a real systemd job**, `RestartUnit` on
+    `wex-session0.service` over the system bus (mode `replace`), so systemd's stop timeout applies, not only an
+    internal request. The unit has **no `ExecStop=`**, `KillMode=control-group`, `KillSignal=SIGTERM` and
+    `TimeoutStopSec=45`, so its stop has one phase. The timeline, from the moment the helper issues the job (t = 0):
+    systemd sends `SIGTERM` to the server, which begins its orderly stop of its clients; at t = 30 s the helper writes
+    `cgroup.kill` on its own subtree (every placed process); at t = 45 s systemd sends `SIGKILL` to everything left in
+    the unit's cgroup (the server and what it started itself). So the whole teardown is bounded at about **45 seconds
+    plus the kernel's time to finish exits**; systemd then starts the unit again, and the next start runs the sweep
+    before any admission (M6 covers what a restart means for the users' sessions). A task that survives even
+    `SIGKILL` (uninterruptible) is left to the kernel and logged; the next start's sweep aborts if it is still
     there.
 
 **The cost, plainly (Y6).** The sweep chooses **no false protection over availability**: repeated aborts (for example
@@ -868,12 +881,16 @@ counted done until the worker exits; a mixed thread group seen twice aborts; a h
 server aborts before any signal, continues the stopped processes, and refuses admission; a helper restart with a
 protected test service running and an unkillable candidate (a hook) tears session 0 down and the next start is clean;
 the server and placed processes survive a helper restart and its sweep; launch requests during a sweep wait and then
-succeed. Draft 13's additions: a candidate under `ptrace` by an unstopped tracer aborts; a `vfork` parent whose child
-is a stopped candidate counts as quiescent, and one whose child is not aborts at the bound; an outside `SIGCONT`
+succeed. Draft 13's additions: a candidate under `ptrace` by an unstopped tracer aborts; a task held in `D` past the bound
+(a test hook) aborts, a `vfork` parent whose child `execve`s quickly is stopped normally; an outside `SIGCONT`
 between steps 5 and 7 aborts; a candidate stopped before the sweep (pre-stopped) is not continued by a rollback;
 after an abort with no protection active, queued ordinary launches complete and queued protected requests fail with
 577; the protection-active teardown finishes within 45 seconds even with a client that ignores the orderly stop and
-one that ignores `SIGTERM`.
+one that ignores `SIGTERM`. Draft 14's: the teardown appears as a systemd job (`systemctl list-jobs` shows the restart)
+and ends within 45 seconds plus exit time from the job's start; a group that receives the sweep's `SIGSTOP` but
+exits before confirmation is not continued twice and causes no error; a `SIGCONT` that fails (a test hook) aborts and,
+with protection active, tears session 0 down; a process that disappears while its `task/` entries are read is counted
+as exited (`ENOENT`).
 
 ### Landlock signal scoping, measured (S1)
 
@@ -1535,6 +1552,15 @@ measure on Linux (the Debian 13 lab VM, section 2): the K4/K6 rows.
 | Item | Where answered |
 |---|---|
 | The B239/B240 session's Windows measurement: `NtQueryVirtualMemory` needs only `QUERY_LIMITED` for the basic, mapped-file, image and region classes | section 2 inventory and section 6a: memory layout queries stay as Windows; B240 dropped from the prerequisites (section 9); B239's design recorded |
+
+## After draft 13 (draft 14)
+
+| Item | Where answered |
+|---|---|
+| Z1 the `vfork` exception guessed an identity | sweep step 5: any task in `D` at the bound aborts, no exception |
+| Z2 the teardown needs a real systemd job and a stated bound | abort: the helper calls `RestartUnit`; the unit has no `ExecStop=`, so one 45 s phase: `SIGTERM` at 0, `cgroup.kill` on the helper's subtree at 30 s, `SIGKILL` of the unit's cgroup at 45 s; bounded at about 45 s plus exit time |
+| Z3 rollback of every issued stop; failed `SIGCONT` | abort: every issued `SIGSTOP` recorded and continued; a failed `SIGCONT` is an abort, leading to teardown when protection is active |
+| Z4 `ENOENT` | "Reading a process": `ENOENT` and `ESRCH` are ordinary exit races |
 
 ## After draft 12 (draft 13)
 
