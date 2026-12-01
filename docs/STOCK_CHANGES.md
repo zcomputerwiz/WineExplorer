@@ -6741,3 +6741,20 @@ Two outputs both at 100% with HEADLESS-1 cycled to 150% and back, the window on 
 pass without any tracking of the outputs a surface is on (wl_surface.enter, tried: it changed nothing). The gap remains in the short moment the
 surface's scale and the output's differ while another output has the surface's old scale: unmeasured. Not covered either: an output's
 transform (the stock arrangement ignores it too).
+
+## B216 step 0: WTSQueryUserToken in session 0 gives no token (2026-11-30)
+
+- `dlls/wtsapi32/wtsapi32.c`: `WTSQueryUserToken` fails with `ERROR_NO_TOKEN` (1008) when the caller is in session 0
+  of the system tier (`ProcessIdToSessionId` gives 0). The semi-stub returned the caller's own token for any session;
+  for a service in session 0 that is SYSTEM's token, so a service starting "the user's" process (Office
+  Click-to-Run's fallback, B215, B216) would start it with service rights. 1008 is Windows' answer for a session
+  without a logged-on user. A plain prefix (its programs are in session 1) and a user's session keep the stock
+  behaviour.
+
+Why upstream Wine does not need it: there is no session 0 with services apart from the user.
+
+Until B216's step 2 (a service starting a process in a user's session, a design for the reviewer and the owner),
+no service in session 0 can get a user's token.
+
+Test: suite section `s0_wts` (session 0, 64 and 32 bits: the console session's and a named session's token give
+1008, with no handle; the standard user's session still gets its own token).

@@ -207,6 +207,7 @@ s0_xproc         s0_base            n   s0
 s0_xsection      s0_base,c4_build   2   s0
 s0_xsync         s0_base            n   s0
 s0_xsync_ntsync  s0_base            n   s0
+s0_wts           s0_base            n   s0
 s0_reconnect     s0_base            n   s0
 s0_scmloop       s0_base            n   s0
 s0_eventlog      s0_base,c5_build   n   s0
@@ -6866,6 +6867,37 @@ wait $X1NB
 tr -d '\r' < "$ROOT/x1-n2.out" | grep -q '^wait=PASS' || { cat "$ROOT/x1-n2.out" >&2; fail x1_session_ntsync_signal_wakes_session0_waiter; }
 ok x1_session_ntsync_signal_wakes_session0_waiter
 wait
+kill_servers
+true; ); section_leave $?; fi
+if section s0_wts; then set +e; ( section_enter
+# B216, step 0 (the Session 0 reviewer, 2026-11-30): in session 0, WTSQueryUserToken never hands a service its own
+# (SYSTEM's) token as "the user's"; it fails with ERROR_NO_TOKEN (1008), Windows' answer for a session without a
+# logged-on user, for the active console session and for a named one, 64-bit and 32-bit. In a user's session the
+# stock behaviour stays (the caller's own token, its own session).
+for b in 64 32; do
+    if [ $b = 64 ]; then CC=x86_64-w64-mingw32-gcc; else CC=i686-w64-mingw32-gcc; fi
+    $CC -O2 -Wall -o "$ROOT/probes/wtsprobe$b.exe" "$SRC/scripts/wts-probe.c" -lwtsapi32 -ladvapi32 ||
+        fail "s0_wts: cannot build the probe ($b)"
+done
+wts_s0()   # name bits mode args...: the probe in session 0, PASS expected
+{
+    local name="$1" b="$2" out; shift 2
+    out="$(s0_wine "$ROOT/probes/wtsprobe$b.exe" "$@" | tr -d '\r')" || true
+    grep -q "^$1=PASS" <<<"$out" || { echo "$out" >&2; fail "$name"; }
+    ok "$name"
+}
+wts_std()   # name bits mode args...: the probe as the standard user, PASS expected
+{
+    local name="$1" b="$2" out; shift 2
+    out="$(wine_as "$STD" "$ROOT/probes/wtsprobe$b.exe" "$@" 2>/dev/null | tr -d '\r')" || true
+    grep -q "^$1=PASS" <<<"$out" || { echo "$out" >&2; fail "$name"; }
+    ok "$name"
+}
+for b in 64 32; do
+    wts_s0 "wts_session0_console_user_token_is_no_token_$b" $b token -1 1008
+    wts_s0 "wts_session0_named_session_token_is_no_token_$b" $b token 1 1008
+    wts_std "wts_session_keeps_own_token_$b" $b token -1 0
+done
 kill_servers
 true; ); section_leave $?; fi
 if section s0_x1lab; then set +e; ( section_enter
