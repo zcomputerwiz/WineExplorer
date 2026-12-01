@@ -6978,7 +6978,9 @@ ok ul_launch_a1_closed_before_it_ran_is_ended
 ul_s0 ul_launch_image_outside_shared_trees_2 64 "$ULSTD" "$(winpath "$ROOT/probes/wtsprobe64.exe")" \
     "$(winpath "$(ul_out outside)")" outside -
 ul_s0 ul_launch_cwd_outside_becomes_profile 64 "$ULSTD" "$(ul_img 64)" "$(winpath "$(ul_out cwd)")" cwd 'Z:\tmp'
-grep -qi '^cwd .*users' "$(ul_out cwd)" ||
+# the profile directory when it exists on disk, else the system directory (a service's default)
+if [ -d "$STDHOME/.wine/drive_c/users/$STD" ]; then ULCWD='^cwd .*users'; else ULCWD='^cwd .*system32'; fi
+grep -qi "$ULCWD" "$(ul_out cwd)" ||
     { cat "$(ul_out cwd)" >&2; echo "the user's own:" >&2; grep '^env\|^cwd' "$(ul_out self)" >&2
       fail ul_launch_cwd_is_the_profile_directory; }
 ok ul_launch_cwd_is_the_profile_directory
