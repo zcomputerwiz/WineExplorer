@@ -7018,17 +7018,20 @@ ul_s0 ul_launch_without_assign_primary_1314 64 "$ULSTD" "$(ul_img 64)" "$(winpat
 ul_s0 ul_launch_cap_31st_in_a_minute_1450 64 "$ULSTD" "$(ul_img 64)" "$(winpath "$(ul_out cap)")" cap -
 [ "$(grep -ac 'session0: launch by process' "$ROOT/session0.log")" -ge 5 ] || fail ul_launch_audit_in_session0_log
 ok ul_launch_audit_in_session0_log
-# R4: the Event Log side of the audit (the session's service manager reports each launch it started, 9100, or refused,
-# 9101, under "WineExplorer Session 0" in the System log)
-ULEVO="$(s0_wine "$ROOT/probes/wtsprobe64.exe" evcount 'WineExplorer Session 0' 9100 2>&1 | tr -d '\r')" || true
-ULEV="$(sed -n 's/^events //p' <<<"$ULEVO")"
+# R4: the Event Log side of the audit: session 0's server queues each launch's outcome and session 0's EventLog service
+# writes it to the System log under "WineExplorer Session 0", 9100 started or 9101 refused (within about a second)
+ul_evcount() { s0_wine "$ROOT/probes/wtsprobe64.exe" evcount 'WineExplorer Session 0' "$1" 2>&1 | tr -d '\r' || true; }
+for i in $(seq 1 20); do
+    ULEVO="$(ul_evcount 9100)"; ULEV="$(sed -n 's/^events //p' <<<"$ULEVO")"
+    [ "${ULEV:-0}" -ge 5 ] && break; sleep 0.5
+done
 [ "${ULEV:-0}" -ge 5 ] ||
-    { echo "$ULEVO" >&2; grep -a 'launch:\|eventlog\|Event Log' "$ROOT/ul-session.log" | tail -8 >&2
-      s0_wine sc query EventLog 2>&1 | tr -d '\r' | grep -E 'STATE|EXIT' >&2
+    { echo "$ULEVO" >&2; s0_wine sc query EventLog 2>&1 | tr -d '\r' | grep -E 'STATE|EXIT' >&2 || true
       fail "ul_launch_audit_in_event_log: ${ULEV:-0} entries 9100"; }
 ok ul_launch_audit_in_event_log
-ULEVR="$(s0_wine "$ROOT/probes/wtsprobe64.exe" evcount 'WineExplorer Session 0' 9101 | tr -d '\r' | sed -n 's/^events //p')"
-[ "${ULEVR:-0}" -ge 1 ] || fail "ul_launch_refusal_in_event_log: ${ULEVR:-0} entries 9101 (the image outside the shared trees)"
+# refused: the image outside the shared trees (the session's answer), 1314 and 1450 (session 0's own refusals)
+ULEVR="$(ul_evcount 9101 | sed -n 's/^events //p')"
+[ "${ULEVR:-0}" -ge 3 ] || fail "ul_launch_refusal_in_event_log: ${ULEVR:-0} entries 9101"
 ok ul_launch_refusal_in_event_log
 # N3: SYSTEM's own token with its TokenSessionId set to the user's session (the classic Windows pattern) is not a
 # launch: the process is created in session 0's server (its prefix the machine root) with session id N, like the
