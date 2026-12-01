@@ -24,7 +24,7 @@ and keep both sides of `STOCK_CHANGES.md`.
 | B65 | `claude/b65-hive-root-delete` (head 06486ae6) | `claude/b65-hive-root-delete` (head a652f521) | `c3_LocalService_service_cannot_delete_profile_root`, `c3_NetworkService_service_cannot_delete_profile_root` (not run yet) | lab-verified, Codex reviewed |
 | B63 | `claude/b63-msiexec-unfrozen` (head 64a6f773) | `claude/b63-msi-doc-none` (head df1da7fd) | `c4_msiexec_unread_package_runs_marked_unfrozen`, `c4_msiexec_dll_registration_is_refused` (section `c4_msi_doc`; not run yet) | lab-verified, Codex 4 rounds |
 | B98 | `claude/b98-xpath-unary` (head fa63a049, docs only) | `claude/b98-xpath-unary` (7c8f207e) | Wine `msxml3:domdoc` (7 new rows) | lab + Windows 11 verified, Codex clean |
-| (no row; found with B84) | `claude/bugfix-1172` (STOCK_CHANGES entry) | `claude/services-elevation-fail-closed` (1422dfde, base a9bbe92e) | none | builds, smoke-tested; Codex review pending |
+| (no row; found with B84) | `claude/bugfix-1172` (STOCK_CHANGES entry) | `claude/services-elevation-fail-closed` (1422dfde, base a9bbe92e) | none | builds, smoke-tested; Codex: no defect, its open point checked (a missing parent key gives `STATUS_OBJECT_NAME_NOT_FOUND`, `server/registry.c` `open_key_prefix`, so still "unset") |
 
 All four Wine branches start from the 1171 pin (02a65bd0). B63 (msi, msiexec) and B98 (msxml3) touch their own
 files. B65 and B83 both change `server/registry.c`, but in different functions (the delete and rename handlers
@@ -69,12 +69,16 @@ Checked again on 2026-12-01 against the newer heads:
 - With the switch set in a plain prefix, `sc query` prints nothing on stock too. This is pre-existing and was not
   looked into.
 
-## B73 closed, B95 not reproduced (doc only, this branch)
+## B73 closed, B95 not reproduced, B103 checked (doc only, this branch)
 
 - **B73:** the same fault as B159 (fixed in batch 1160) and B147 (fixed in 1161). `named_pipe_open_file` checks the
   pipe's descriptor in the 1171 pin.
 - **B95:** a fresh prefix of a full WoW64 build tree of the 1171 pin (wexgpo2) has 899 files in syswow64. The 32-bit
   `cmd.exe` and `reg.exe` run there.
+- **B103:** stock Wine behaviour. A non-alertable `NtDelayExecution` sleeps in `select()` with no fd, so a client
+  notices a killed server only at its next request. No Wine change is proposed: the harness that restarts a session
+  should kill that session's clients itself. Found by Qwen's read-only job and checked by hand. X0's row, so X0
+  decides whether to close it.
 
 ## Upstream: WineHQ refuses LLM-written code
 
