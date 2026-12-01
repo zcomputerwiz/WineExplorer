@@ -6,6 +6,36 @@ Convention for experimental items: work that is complete and tested but has no c
 process may set it before then. One helper parses it: `__wine_experimental_enabled(name)` in `include/wine/experimental.h`. Each
 experimental entry below names its feature.
 
+## cryptxml: real decoding and verification, CryptXmlGetReference, CryptXmlSetHMACSecret (B236, Wine branch `claude/b236-cryptxml` on 02a65bd0, 2026-11-30)
+
+* `dlls/cryptxml/cryptxml.c`, `cryptxml.spec`, `Makefile.in` (imports bcrypt, crypt32, shlwapi, xmllite),
+  `include/cryptxml.h` (two prototypes). Four commits: 1e7d641e decoding, 49678d02 verification, f10200f4
+  `CryptXmlGetReference`, 8281f6dd tests.
+* Decoding: xmllite builds a tree of the document; malformed, truncated or trailing input and a Signature element of the
+  wrong shape (no SignedInfo, bad base64) fail with WS_E_INVALID_FORMAT and a null handle, an empty blob with E_INVALIDARG
+  (handle untouched), an unknown canonicalization method with CRYPT_XML_E_TRANSFORM. Every ds:Signature becomes a
+  CRYPT_XML_SIGNATURE with its references; `SignedInfo.Encoded` is SignedInfo's canonical form; the RSA key of a KeyValue
+  is imported as `hVerifyKey`. A document without a signature decodes to zero signatures.
+* Verification: SignedInfo is canonicalized (Canonical XML 1.0/1.1, Exclusive XML Canonicalization with PrefixList,
+  with or without comments, written here) and the signature value checked with bcrypt (RSA PKCS#1 v1.5 and ECDSA with the
+  caller's key, HMAC with the secret of `CryptXmlSetHMACSecret`). Only a valid signature value leads to the references:
+  same-document URIs (`""`, `#id`, `#xpointer(/)`, `#xpointer(id(...))`), transforms (enveloped signature, the
+  canonicalizations, base64), digests SHA-1/256/384/512. Status and HRESULTs as measured on Windows 11: no key means
+  CRYPT_XML_E_VERIFY_FAILED (KeyInfo's key is not taken on its own), an unresolved reference
+  CRYPT_XML_E_UNRESOLVED_REFERENCE, an unsupported transform CRYPT_XML_E_TRANSFORM, an unsupported digest or signature
+  method CRYPT_XML_E_ALGORITHM; a digest mismatch is S_OK with DIGEST_INVALID. Signature-value and digest results stay
+  apart (SIGNATURE_VALID with DIGEST_INVALID is possible); nothing is marked valid without being checked.
+* `CryptXmlGetReference`: the reference's structure, owned by the document; other handle types CRYPT_XML_E_HANDLE with
+  the pointer cleared, NULL arguments E_INVALIDARG. `CryptXmlClose` of a signature or reference handle is S_FALSE.
+* Not done (each reports failure, never valid): external references, ECDSA/DSA and X509Data keys from KeyInfo (an
+  ECDSA signature verifies with a key passed by the caller; untested), Object elements (`cObject` stays 0), custom
+  transform chains, properties, the encode and sign side. webservices' canonicalization stubs are not used.
+* Clean room: Wine source, Microsoft's public CryptXML reference pages and synthetic documents signed for the tests with
+  a throwaway key; native behaviour measured black-box with the test itself on the Windows 11 host.
+* Tests: `dlls/cryptxml/tests/cryptxml.c` (`test_verify_fixtures`, `test_decode_errors`, `test_handles`; the four
+  todo_wine marks of the existing test are gone). 1037 tests, 0 failures: Wine x86_64 and i386 (WoW64 build, wexgpo2),
+  Windows 11 host 64- and 32-bit.
+
 ## d2d1, d3d11: update rectangles of XAML's text atlas (UWP, Wine branch `claude/d2d-update-rect` 3dc4ca23 on ea866512, 2026-11-28)
 
 * `dlls/d2d1/device.c`: slot 9 of the device context's private interface {2ea67ed7-d42e-4c07-9dd5-a91ea23e01d2} is
