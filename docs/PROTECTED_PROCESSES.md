@@ -1,7 +1,13 @@
-# Protected processes (PP and PPL) in session 0 (B238 design note, draft 5)
+# Protected processes (PP and PPL) in session 0 (B238 design note, draft 6)
 
-Status: **draft 5, 2026-12-01, for the Session 0 reviewer, then Codex. Design only, no code.** Nothing here is
-implemented; B206's blanket refusal (577) stays until this note is signed off and built.
+Status: **draft 6, 2026-12-01, for Codex (the Session 0 reviewer gave draft 5 a GO pending Codex, with three
+additions folded in here). Design only, no code.** Nothing here is implemented; B206's blanket refusal (577) stays
+until this note is signed off and built.
+
+Draft 6 answers Codex's review of draft 5 (items K1-K8 below; all of K1-K5 and K7 are about making Windows' own
+guarantee real on Linux, so they sit in section 6a's "kept for a Wine/Linux reason" column) and the reviewer's
+additions (an eligibility criterion, an SCM launch path, an audit row). "Changes from draft 5" at the end maps each
+item.
 
 **The owner's decisions on draft 4** (2026-12-01, verbatim): "We don't need to go beyond what Windows does for
 security - so yes, a sandbox and protected service manager is a good idea, but we need to make sure it doesn't
@@ -325,6 +331,36 @@ because Wine has extra paths:
 | Creation with a protected **parent** attribute | `PROCESS_CREATE_PROCESS` on the parent | refused at the handle |
 | `NtQuerySystemInformation` process lists, toolhelp | none | protected processes stay visible (measured) |
 
+### Every server path that signals, stops, terminates or queues an APC (K7)
+
+Codex asked for every call site of the server's effect primitives, with the authorization of each external request.
+Listed from Wine 02a65bd0 (a script over `server/*.c`; line numbers approximate):
+
+| Effect | Reached from | Authorization today | Design |
+|---|---|---|---|
+| `terminate_process` | request `terminate_process` (`process.c` ~1920) | handle with `PROCESS_TERMINATE` | the predicate decides at the open; unchanged at use |
+| | `terminate_job` (`process.c` ~456): request `terminate_job` (~2483) and `job_close_handle` kill-on-close (~470) | `JOB_OBJECT_TERMINATE` on the job | members joined only under the assignment rule (section 2, Jobs) |
+| | `kill_process` (~1349) ← `process_poll_event`, `receive_fd`/`send_client_fd` protocol errors (`request.c`), `kill_unverified` (`sysrun.c` ~375) | server-internal: the process's own connection failed, or sysrun refused it | unchanged (the target's own fault) |
+| | `kill_console_processes` (~1232) ← `kill_thread` of a console's last renderer | server-internal | protected processes have no console from a less-protected creator (helper launches are console-less unless the creator dominates) |
+| | `detach_debugged_processes` (~1379), debugger exit with kill-on-exit | the debugger | only a dominating debugger is ever attached (section 2) |
+| | `kill_all_processes` (~1214) | server shutdown | unchanged |
+| `kill_thread` | request `terminate_thread` (`thread.c` ~1982) | `THREAD_TERMINATE` | predicate at the open |
+| | `new_thread` failure cleanup (~1864) | the creator's own new thread | creating a thread in another process needs `PROCESS_CREATE_THREAD` |
+| | protocol errors in `request.c` (~121-354), `thread_poll_event` (~560) | the thread's own connection | unchanged |
+| `stop_thread` (signal) | `suspend_thread` ← requests `suspend_thread` (`thread.c` ~2140) and `suspend_process` (`process.c` ~2538) | `THREAD_SUSPEND_RESUME` / `PROCESS_SUSPEND_RESUME` | predicate at the open (process suspend is open to every caller on Windows too, measured) |
+| | requests `get_thread_context` (~2477), `set_thread_context` (~2562) | `THREAD_GET_CONTEXT` / `THREAD_SET_CONTEXT` | never granted to a non-dominating caller |
+| | `suspend_process` in `debugger.c` (~435-645) | the attached debugger | dominating only |
+| `send_thread_signal` | `queue_apc` (`thread.c` ~1587, ~1604) ← request `queue_apc` (~2400) | user APC: `THREAD_SET_CONTEXT`; system APCs on a process: `PROCESS_VM_OPERATION` (alloc, free, protect, flush, lock, unlock, unmap), `PROCESS_CREATE_THREAD`, `PROCESS_DUP_HANDLE`, WineExplorer's `APC_WEX_REGKEY` `PROCESS_DUP_HANDLE`, **`APC_VIRTUAL_QUERY` only `PROCESS_QUERY_LIMITED_INFORMATION`** (~2342) | all but one are rights a non-dominating caller never gets; **`APC_VIRTUAL_QUERY` is aligned to `PROCESS_QUERY_INFORMATION`, as Windows' `VirtualQueryEx` requires**, for every process (a stock difference: today a `QUERY_LIMITED` holder can read another process's memory layout) |
+| | `thread_queue_apc` ← `async_terminate`, `async_set_result` (`async.c` ~254, ~589), `timer_callback` (`timer.c` ~106) | the thread's own I/O and timers | unchanged (completion of the protected process's own requests, as on Windows) |
+| | `stop_thread` (~946), `kill_thread` (~1766) | the rows above | |
+| | `propagate_console_signal_cb` (`console.c` ~555): Ctrl+C/Break to a console's processes | the console's process group | as above: no console shared with a less-protected creator |
+| `kill` of a Unix pid | `process_sigkill` (`process.c` ~768); console `SIGINT` (`request.c` ~879) | the rows above | |
+
+Draft 6 adds no use-time dominance check (Codex: it would silently defeat the handle model); it checks the right where
+it is granted, and every effect above is reached only through a right, a debugger the rule admits, a job the rule
+admits, or the process's own connection. Tests send each request directly with a handle holding exactly the allowed
+set (section 8).
+
 **The implementation audit (C15)**: before P1 lands, list every server request that takes a process or thread
 handle or object (`server/process.c`, `thread.c`, `debugger.c`, `handle.c`, `token.c`, the X3/X4 and sysrun files)
 and every Unix loader path in ntdll, with the check each one gets; the list goes into the code review and a suite
@@ -353,35 +389,90 @@ being written in):
 - **Only the signal scope is used.** The ruleset handles no filesystem access, no network access and no
   abstract-socket scope, so files, sockets, named pipes, RPC and COM between session 0 processes are unchanged
   (section 6b).
-- **Every session 0 client runs in a Landlock domain with `LANDLOCK_SCOPE_SIGNAL`** from launch: the launcher
-  (section 2's launch invariant: the helper, or the small native launcher that starts session 0's first clients)
-  sets `PR_SET_NO_NEW_PRIVS`, creates a ruleset whose only content is the signal scope, and calls
-  `landlock_restrict_self` before `execve`. Domains survive `execve` and are inherited by every descendant; no
-  process can leave one. So no Windows code in session 0 ever runs outside a domain.
-- **Each protected process gets its own new domain**, created by the helper at its launch (the helper is outside any
-  domain, so the new domain is not nested in a less-protected one). Unprotected clients sit in other domains.
-  A process in a domain cannot signal any process outside its domain or its nested domains (measured below), so no
-  unprotected client, and no lower-protected process, can signal a protected process; protected processes of
-  different values cannot signal each other either (stricter than Windows' dominance, which does not reach Linux
-  signals anyway). **The server, outside every domain, signals everyone** (measured).
-- **Non-dumpable** (launch invariant, below) closes `ptrace`, `/proc/<pid>/mem`, `fd` and `environ` for the same uid;
-  Landlock also refuses `ptrace` from inside a domain to a process outside it.
-- **A small seccomp filter in every unprotected client** (installed by the same launcher, also inherited and
-  irreversible) for what Landlock's scope does not cover, measured below to cross domains: `prlimit64`,
-  `sched_setaffinity`, `sched_setscheduler`, `sched_setparam`, `sched_setattr`, `setpriority` and `ioprio_set` only
-  with pid/who 0 (self); `process_vm_readv`/`writev`, `kcmp`, `process_madvise`, `process_mrelease`, `migrate_pages`
-  and `move_pages` refused for other pids. **Wine's own cross-process versions of these all go through the
-  server**, which is outside every domain and unfiltered (section 6b gives the code paths: `SetPriorityClass` and
-  thread priorities end in `setpriority` on the target thread's tid in `server/thread.c` near line 224, affinity in
-  `sched_setaffinity` near line 775; ntdll's own Unix code calls only `setrlimit` on itself, `sched_yield` and
-  `sched_getcpu`); the P5 audit repeats the search over every Unix library.
-- **The server checks it at every session 0 connection**: `/proc/<pid>/status` shows `NoNewPrivs: 1` and
-  `Seccomp: 2` (filter mode) for an unprotected client, set only by the launcher; a client without them is refused.
-  (Landlock domains are not visible in `/proc`; the seccomp filter installed in the same launcher step is the proof
-  the launcher ran.) Protected processes are checked by the admission record instead (section 3).
-- **No protected admission on a kernel without the signal scope** (C13): the server asks
+- **Every session 0 client runs in a Landlock domain with `LANDLOCK_SCOPE_SIGNAL`** from launch, and **every
+  route to a session 0 connection is bound to a launch the server authorised** (K1, below), so a process outside a
+  domain cannot become a session 0 client by any Windows route. Domains survive `execve` and are inherited by every
+  descendant; no process can leave one.
+- **Where domains come from.** (a) The native helper (outside any domain) creates a new domain for each process it
+  launches: every protected process the SCM does not dominate, every process a less-protected creator asks for, and
+  session 0's first clients. (b) **The protected SCM launches the children it dominates itself** (the reviewer's
+  proposal, with Codex's conditions, K8 below): it forks, and the child sets `PR_SET_NO_NEW_PRIVS`, creates a new
+  domain **nested in the SCM's** and installs the filter before `execve`. A nested child cannot signal the SCM or its
+  siblings (both are outside its domain: measured), and the SCM, which dominates it, can signal it, which matches the
+  Windows rule. (c) An ordinary client creating an ordinary child (`CreateProcess` in an unprotected service) forks
+  as today; the child inherits the parent's domain and filter.
+- **Each protected process the SCM does not dominate gets a sibling domain from the helper** (PP Windows, 0x52, is
+  PP and so not dominated by the PPL WinTcb SCM). A process in a domain cannot signal any process outside its domain
+  or its nested domains (measured), so no unprotected client and no lower-protected process can signal a protected
+  process. **The server, outside every domain, signals everyone** (measured).
+- **Non-dumpable** from the first instruction of the protected process's executable (K4, launch invariant below)
+  closes `ptrace`, `/proc/<pid>/mem`, `fd`, `environ` and `maps` for the same uid; Landlock's own `ptrace` restriction
+  (a domain cannot trace a process outside it, kernel documentation) is a second layer, to be measured with Yama off.
+- **A seccomp filter in every session 0 client, protected ones included** (K2: a compromised `wexci` at PPL Windows
+  must not reach a non-dominated Lsa or WinTcb process either), installed in the same launch step, inherited and
+  irreversible, for what Landlock's scope does not cover (measured below to cross domains):
+  - `prlimit64`, `sched_setaffinity`, `sched_setscheduler`, `sched_setparam`, `sched_setattr`, `setpriority`
+    (`PRIO_PROCESS` with who 0 only; `PRIO_PGRP` and `PRIO_USER` refused) and `ioprio_set` (who 0 only): self only;
+  - `process_vm_readv`/`writev`, `kcmp`, `process_madvise`, `process_mrelease`, `migrate_pages`, `move_pages`: refused
+    for other pids (these are also `ptrace`-checked; the filter does not depend on that);
+  - `io_uring_setup`, `io_uring_enter`, `io_uring_register`: refused (`ENOSYS`), because io_uring operations are not
+    seen by seccomp (K6); Wine does not use io_uring (no call in ntdll or the server);
+  - `userfaultfd` and `/dev/userfaultfd`: refused (K6: a fault handler on a shared mapping could stall another
+    process's faults; Wine does not use it);
+  - both ABIs: the filter has rules for `AUDIT_ARCH_X86_64` and `AUDIT_ARCH_I386` (32-bit code can enter the kernel
+    through `int 0x80` in any process, WoW64 included) and refuses x32 syscall numbers; pid arguments are compared as
+    32-bit values (K6).
+  **Wine's own cross-process versions of the scheduling calls all go through the server**, which is outside every
+  domain and unfiltered (section 6b: `SetPriorityClass` and thread priorities end in `setpriority` on the target
+  thread's tid in `server/thread.c` near line 224, affinity in `sched_setaffinity` near line 775; ntdll's own Unix code
+  calls only `setrlimit` on itself, `sched_yield` and `sched_getcpu`); the P5 audit repeats the search over every Unix
+  library.
+- **Other signal routes (K6), tested rather than assumed:** process-group and session signals (`kill(-pgid)`) are
+  checked per target by Landlock; the helper puts every process it launches in a new session (`setsid`), and an SCM
+  child calls `setsid` too, so no client shares a process group with a process it does not dominate. `F_SETOWN`/`SIGIO`
+  to another process is covered by Landlock's scope (its `file_send_sigiotask` check); `SIGCHLD` goes only to the
+  Linux parent, which is the helper, the SCM or a same-domain parent; a parent-death signal (`PR_SET_PDEATHSIG`) is set
+  by a process on itself and fires when its own parent ends. `pidfd_open` is allowed (a pidfd grants nothing by
+  itself); `pidfd_getfd` and `pidfd_send_signal` are checked like `ptrace` and `kill`.
+- **`/proc` disclosure (K6), classified:** for a non-dumpable process `mem`, `environ`, `fd`, `fdinfo`, `maps`,
+  `smaps`, `stack`, `syscall`, `auxv` and `pagemap` are root-owned or `ptrace`-checked; `cmdline`, `stat`, `statm`,
+  `status` (name, state, ids, memory sizes, signal masks) and `cgroup` stay readable by every process on the machine,
+  as for any Linux process. On Windows a `QUERY_LIMITED` holder gets the image name and times but the command line
+  only with `VM_READ`; so a protected process's **command line is more visible than on Windows**. Accepted, best
+  effort: eligible programs and protected services take no secrets on their command line (a launch-contract item,
+  section 3); mounting `/proc` with `hidepid` is a machine-wide choice outside this design.
+- **No protected admission on a kernel without the signal scope, or when the launch step fails** (C13): the server asks
   `landlock_create_ruleset(NULL, 0, LANDLOCK_CREATE_RULESET_VERSION)` at start; ABI below 6 means protection is
-  refused (577) for the server's lifetime, with one log line.
+  refused (577) for the server's lifetime, with one log line. The launcher reports the result of `landlock_restrict_self`
+  and of the seccomp installation over its connection; any failure ends the launch (no fallback), so the gate is
+  successful enforcement, not only the kernel version (Codex's note on C13).
+
+### Every connection is bound to an authorised launch (K1)
+
+Draft 5 recognised a confined client by `NoNewPrivs: 1` and `Seccomp: 2` in `/proc/<pid>/status`. Any process can set
+both itself (an allow-all filter is still a filter), so that check is **dropped**, and nothing is inferred from
+`/proc` status. Instead, a process can reach session 0's server only through a channel the server created for that
+launch:
+
+- **A child created through `new_process`** (Wine's normal path) receives a server socket the server made for that
+  process object, carried to the child as an inherited descriptor (`WINESERVERSOCKET`). The socket is the one-use
+  record: it belongs to that process object only, the server accepts its first request only from a peer whose pid is
+  the one the launcher reported (`SO_PEERCRED` and a pidfd taken at once), and it cannot be reused after that
+  process's first `init_process`. A forked child of a confined parent is confined by descent; the binding to the
+  reported pid is what makes "descent" checkable.
+- **The master socket** (`<server dir>/socket`, where Wine's first process and tools such as `wineserver -k`
+  connect) accepts, in session 0, only peers holding a **one-use launch record** the server issued to the helper or
+  to the root launcher of session 0's first clients, bound to the pid the helper reports. Any other connection to the
+  master socket is refused and logged. Tools that manage session 0 (`wineserver -k`, the system tier scripts) run
+  through the helper.
+- **The helper and the root launcher** are authenticated by the server as today's trusted peers are
+  (`server/session0.c`: credentials of the configured account, a pidfd pin, not dumpable); they are not reachable from
+  Windows code.
+- **Every route is listed**: `new_process` sockets, the master socket, the sysrun and session-link sockets (which carry
+  other servers, not session 0 clients), and the helper's own channel; the implementation audit checks there is no
+  other `accept` or socket hand-out in the server.
+
+### Landlock signal scoping, measured (S1)
 
 **Measured (2026-11-30, probe `llscope.c`, run as `nobody` in wexgpo2, WSL kernel 6.18.33, Landlock ABI 7; one uid
 throughout):**
@@ -397,6 +488,11 @@ throughout):**
 | a nested domain | its outer domain, or a cousin domain | **EPERM** | |
 | kernel-generated `SIGCHLD` from a domain | its parent outside any domain | delivered | |
 
+Still to measure (K4, K6), on a lab VM with Debian 13's 6.12 kernel where Yama can be set to 0 without touching
+other machines: Landlock's `ptrace` restriction on its own, `process_vm_readv`, `/proc/<pid>/mem` and `pidfd_getfd`
+across domains; `kill(-pgid)` and `F_SETOWN`/`SIGIO` across domains; the seccomp filter from 64-bit and `int 0x80`
+32-bit code; io_uring and userfaultfd refused. These are the first `s0_protect` rows.
+
 `ptrace`, `process_vm_readv` and `/proc/<pid>/mem` were refused in every row, including outside any domain, because
 the host kernel runs Yama at `ptrace_scope` 1 (a global setting of the shared WSL kernel, not changed for the probe);
 those rows therefore show Yama, not Landlock, and the design relies on non-dumpable for them. **Debian 13's own
@@ -405,36 +501,84 @@ kernel** (`linux-image-6.12.117+deb13-amd64`, its packaged config read without i
 is Landlock ABI 6, which Linux 6.12 introduced. The probe ran on WSL's 6.18, not on 6.12 itself: the suite's first
 `s0_protect` row repeats it on the image's kernel.
 
+### Placement, the launch contract and the launch invariant
+
 **Placement (C8): every child goes through a placement rule.** A protected process's children inherit its domain,
-so an unprotected child must not be its descendant in Linux terms:
+so a child must be placed where it belongs:
 
-- protected child (`SAME` or a dominated level): launched by the helper into a new domain of its own;
-- **unprotected child** of a protected process, `CreateProcessAsUser` and protection downgrades included: launched by
-  the native helper (outside any domain) into a new unprotected domain with the seccomp filter, with no inherited
-  descriptors beyond the Windows handles the server passes;
-- ntdll's direct `fork`/`exec` paths (`fork_and_exec`, Unix programs started from Windows code) are refused in a
-  protected process; every launch is the helper's.
+- a protected child the creator dominates (`SAME` or a dominated level), or any child of the SCM it dominates
+  (every unprotected service, PPL Windows, Antimalware and Lsa services): launched by the creator itself into a new
+  nested domain (the SCM path, K8), or by the helper;
+- a protected child the creator does not dominate, or any child of a less-protected creator: the helper, into a
+  sibling domain;
+- **an unprotected child of a protected process other than the SCM**, `CreateProcessAsUser` and protection
+  downgrades included, and **a Unix program started by a protected process** (`fork_and_exec` of a non-PE file,
+  K5): the helper, into a new unprotected domain with the filter. Draft 5 refused Unix launches from protected
+  processes; draft 6 routes them through the helper instead, so a protected service can still run an ordinary Unix
+  helper program.
 
-**The launch invariant (C10, D1).** Non-dumpability set late by ntdll is not enough: `execve` resets it, and native
-loader code runs before any Windows code (`server/process.c` notes this near line 1400). So:
+**The helper launch contract (K5).** What the creator's `CreateProcess` gives the child must not change when the
+helper, not the creator, is the Linux parent. Wine keeps most of it in the server already:
 
-1. The server creates an **admission record** (section 3) and asks the native helper to launch.
-2. The helper forks, stays `session0_user` (it drops to it if it runs with more), sets `PR_SET_NO_NEW_PRIVS`, creates
-   the new Landlock domain (and, for an unprotected child, installs the seccomp filter), closes every descriptor except
-   the server connection it was given, and `execve`s **Wine's root-owned loader** with a **server-built
-   environment**: none of `LD_*`, `WINEDLLPATH`, `WINEDLLOVERRIDES`, `WINELOADER`, `WINEPREFIX` from the creator, no
-   creator cwd; only the Windows command line and the Windows environment block pass, as data (D1).
-3. The loader's first action, before mapping ntdll or any library, is `prctl(PR_SET_DUMPABLE, 0)`; nothing in a
-   protected process `execve`s again (Wine's preloader re-exec happens before step 3 or not at all; the design picks
-   the order in P2 and the suite checks it).
-4. At its server connection the server checks the peer: `session0_user`, a pidfd pin, the admission cookie, and
-   **`/proc/<pid>` owned by root** (the kernel makes a non-dumpable process's `/proc` entries root-owned), before it
-   accepts the connection as the admitted process. A failure kills the half-started process; there is no fallback to
-   an unprotected launch (C13).
-5. Protected processes never change credentials afterwards.
+| Part | Where it lives in Wine | With the helper |
+|---|---|---|
+| Inherited Windows handles, `PROC_THREAD_ATTRIBUTE_HANDLE_LIST` | the server copies them in `new_process` (`copy_handle_table`) | unchanged: server objects, no Unix descriptors |
+| Standard handles (`STARTUPINFO` hStdInput/Output/Error) | handle values in the process parameters; console handles are server objects | unchanged |
+| Unix standard streams and a Unix console/tty (for Unix-side output) | today the creator's fds 0-2 are inherited across fork (`dlls/ntdll/unix/process.c`, `spawn_process` near line 565) | the creator passes its fds 0-2 to the server with Wine's existing fd passing (`send_client_fd`), and the server hands them to the helper for the child; no other creator fd reaches the child |
+| Current directory | the Windows directory in the process parameters; the Unix cwd set before exec | the server derives the Unix cwd from the Windows current directory (D1: never the creator's Unix cwd) |
+| Environment | the Windows block in the process parameters | the Windows block passes as data; the Unix environment is built by the server (D1) |
+| Token, session, job, priority class | the server, in `new_process` | unchanged |
+| `CREATE_SUSPENDED`, debug flags | the server creates the first thread suspended | unchanged |
+| Exit code, waits, `GetExitCodeProcess` | the server's process object; the client reports its exit | unchanged; the helper (the Linux parent) reaps the Unix process and tells the server if it died without reporting (as `process_poll_event` does today) |
+| Failure before the child runs (`execve` error, missing loader) | `spawn_process` reports it through a pipe and `NtCreateUserProcess` returns the status | the helper reports the errno over its channel; the server fails the pending `new_process`, and `NtCreateUserProcess` returns the same status as today |
+| Process group, controlling terminal | inherited from the creator | a new session per helper launch (`setsid`); Unix programs that need the creator's terminal get it as fds 0-2 above |
 
-Between steps 2 and 3 the new process is already in its own domain, so no other client can signal it; it is
-dumpable for those instructions, which is why only root-owned code runs there.
+**Cost.** A helper launch is one extra round trip (creator → server → helper → fork/exec) compared with the creator's
+own fork. It is not claimed to be free: section 6b lists it, and the suite times a service start, a `CreateProcess`
+from a protected service and a Unix helper launch against today's numbers before anything is called acceptable.
+
+**The SCM's own launches (K8).** The SCM dominates every unprotected service and every protected level below PPL
+WinTcb except PP ones, so it launches those itself, without a helper round trip, under these conditions:
+
+- **Post-fork safety in a multithreaded process:** everything the child needs (the filter program, the argument and
+  environment vectors, the descriptor list) is built before `fork`; after `fork` the child makes only raw system calls
+  (`setsid`, `prctl`, `landlock_create_ruleset`, `landlock_restrict_self`, `seccomp`, `close_range`, `dup3`,
+  `execve`, `_exit`), no allocation, no locks, no library calls.
+- **Descriptors:** `close_range` closes everything above the prepared set (the child's server socket and fds 0-2).
+- **Admission:** a protected child of the SCM still has its admission record and cookie; an unprotected one has its
+  `new_process` socket (K1).
+- **Reaping:** the SCM reaps its Unix children with a pidfd per child in its existing wait loop; the server learns of
+  unexpected deaths as above.
+- **Benchmark first:** the reviewer expects this to save the helper round trip for service starts; the suite measures
+  both paths before the SCM path is preferred.
+- **Not equivalent to sibling placement** (Codex): the SCM keeps Linux signal authority over every nested child, which
+  is right only because it dominates them; a child it does not dominate (PP Windows) goes through the helper.
+- **Audit row (the reviewer):** session 0's `services.exe` never uses ntdll's `fork_and_exec`/`spawn_process`; its only
+  launch paths are the SCM path above and the helper.
+
+**The launch invariant (C10, D1, K4).** `execve` resets dumpability, and with a dynamically linked program `ld.so`
+runs before the program's entry point. So the protected process's **first executed code is static**:
+
+1. The server creates an **admission record** (section 3) and asks the helper (or, for a child it dominates, the SCM
+   path) to launch.
+2. Before `execve` the launcher, already `session0_user`, sets `PR_SET_NO_NEW_PRIVS`, calls `setsid`, creates the new
+   Landlock domain and installs the seccomp filter, closes every descriptor except the prepared set, and `execve`s
+   **Wine's preloader**, a statically linked, root-owned executable with no interpreter (`PT_INTERP`) and no dynamic
+   dependencies, with the server-built environment (D1). Between the launcher's `setresuid` and the `execve` the child
+   runs only launcher code; it is outside any domain if the helper launched it, which no confined client can signal or
+   trace (a domain cannot reach outside itself: measured for signals), and inside its new domain if the SCM did.
+3. **The preloader's first instruction sequence**, before it reads its arguments or maps anything, is
+   `prctl(PR_SET_DUMPABLE, 0)` as a raw system call; if it fails, the preloader exits with a status the launcher
+   reports, and the launch fails (no fallback). From then on the process is non-dumpable.
+4. The preloader maps Wine's loader and the dynamic linker itself (as Wine's preloader does today) from Wine's
+   root-owned installation; the dynamic linker resolves dependencies with an empty `LD_*` environment (D1), from the
+   root-owned system library directories and Wine's own `$ORIGIN`-relative paths inside its root-owned tree; the
+   loader then checks each `.so` it `dlopen`s (section 3). Nothing in a protected process `execve`s again, and no
+   credential changes follow (a credential change would reset dumpability).
+5. At its first server request the server checks the peer: the admission cookie on the `new_process` socket or a
+   helper record (K1), `session0_user`, a pidfd pin, and **`/proc/<pid>` owned by root** (the kernel makes a
+   non-dumpable process's `/proc` entries root-owned). A failure kills the half-started process; there is no fallback
+   to an unprotected launch (C13).
 
 **Files.** The sealed snapshot (section 3) means files writable by `session0_user` do not matter for native images;
 builtins and the loader are root-owned.
@@ -497,7 +641,9 @@ package; each entry: the builtin program, its level, and its **mode**:
 
 Each entry is a **reviewed launch contract** (C14): the program's accepted command lines and environment, and the
 extension points it has (none, for these three: no plug-in DLLs, scripts or COM servers loaded by name from
-configuration). A new entry is a reviewed change. **The registered antimalware signers**,
+configuration). **An eligible program loads no script host or interpreter** (the reviewer's criterion, standing in for
+R3 at the builtin levels), takes no secret on its command line (section 2, `/proc` disclosure), and starts Unix
+programs only through the helper. A new entry is a reviewed change. **The registered antimalware signers**,
 `/etc/wineexplorer/protected-signers.d/*.conf` (written by the vendor's Debian package or the Linux administrator),
 also root-owned, never in the registry. `InstallELAMCertificateInfo` returns `ERROR_NOT_SUPPORTED`.
 
@@ -535,14 +681,33 @@ Windows.
 - **Ordinary (non-image) section views** with execute access in a protected process: **allowed, as on Windows**,
   where protection checks image sections only and protected processes may run dynamic code; the documented
   limitation above covers it. Draft 3's refusal of file-backed executable views is dropped.
-- **Writable shared image sections (C5).** On Windows every process that maps the same image shares its shared
-  sections, protected or not; Wine does the same: a protected process may load an image with shared sections, and
-  they are shared with the other processes that map that image. Wine keeps them in a separate temporary backing file
-  reused by source-file identity (`server/mapping.c` near lines 543-550, 660-727, 1899); for a native image the
-  protected process maps the sealed snapshot (below), so its shared sections are shared among the processes that map
-  that snapshot. Draft 3's refusal is dropped. The one Wine-specific point kept: the backing file is opened only by
-  the server and handed to mapping processes as their view, never as a writable handle to any other process
-  (section 6a).
+- **Writable shared image sections (C5, K3).** On Windows every process that maps the same image shares its shared
+  sections, protected or not, and any mapper can write their bytes; Wine does the same. What Linux adds is authority
+  over the **backing file** beyond writing those bytes: Wine keeps the shared sections in a temporary backing file
+  reused by source-file identity and hands each mapper a read/write handle to it (`server/mapping.c` near lines
+  543-550, 660-727, and 1899, where `get_mapping_info` returns `shared_file` with `GENERIC_READ|GENERIC_WRITE`). A
+  holder of that descriptor could truncate it (every other mapper then faults with `SIGBUS`), grow it, or keep writing
+  after unmapping. Draft 6 keeps Windows' sharing and removes the Linux-only extras:
+  - the backing is a `memfd` of exactly the shared sections' size, sealed with `F_SEAL_SHRINK | F_SEAL_GROW |
+    F_SEAL_SEAL` when it is created, so nobody can truncate or resize it; writes stay possible, as on Windows;
+  - the server hands the backing only to a process mapping that image's view, only for the duration of the map
+    request (the client maps it and closes it; the server does not keep a second handle in the client's table), as
+    a descriptor, not a `GENERIC_WRITE` file handle the client could reopen or pass on;
+  - a retained descriptor lets its holder write the shared bytes, which every mapper of that image may do on
+    Windows too; it gives nothing more (no size change, no other file);
+  - for a native image the protected process maps the sealed snapshot (below), so its shared sections are shared with
+    the processes that map that snapshot.
+- **Other shared memory (K3 audit).** Session 0's server shares one session mapping with all its clients: window,
+  class, desktop, queue and object state (`server/mapping.c` `create_session_mapping` near line 1583, set up in
+  `server/directory.c`; win32u maps it, `dlls/win32u/winstation.c`). Clients open it with `SECTION_MAP_READ`, but the
+  section is created with **no descriptor**, so any client could open it for `SECTION_MAP_WRITE` and corrupt the state
+  every other process (protected ones included) and the server read. That is a pre-existing Wine difference from
+  Windows, where the equivalent shared section is read-only to user mode; **the fix is a prerequisite of this design
+  for every process, protected or not**: the server refuses `SECTION_MAP_WRITE` (and `SECTION_EXTEND_SIZE`) on the
+  session mapping for every client, and maps it read-only. Futexes: ntdll's futexes are `FUTEX_*_PRIVATE` on private
+  memory (`dlls/ntdll/unix/sync.c`), and the session objects use seqlocks written only by the server, so once clients
+  cannot write the session mapping, no client can corrupt or block server or protected-process state through Wine's
+  shared memory. The implementation audit repeats this for every `create_mapping`/`alloc_shared_object` caller.
 - **The snapshot.** For a protected caller (and for the main image of a protected admission), `create_mapping` of a
   native image backs the mapping with a **sealed copy** (`memfd_create`, copy, `F_SEAL_WRITE | F_SEAL_GROW |
   F_SEAL_SHRINK`); the level is computed over the copy. Builtins need no copy (root-owned).
@@ -630,13 +795,21 @@ Every rule earlier drafts marked as a Wine rule or stronger than Windows, and wh
 
 | Rule | Windows | Wine (draft 5) | Reason |
 |---|---|---|---|
-| Trust-label ACE on protected services' keys (draft 4) | no trust label; Administrators or SYSTEM can write the key (measured) | **dropped**: Windows' descriptors | the owner's rule |
-| Recipient check on same-access duplication and inheritance (draft 3, C1) | a handle keeps its access when passed on (handle model; the protected case unmeasured) | **dropped**: checked only where access is granted (open, creation, duplication asking for more) | aligned; every granting path checks, so no bypass of a Windows check remains |
+| Trust-label ACE on protected services' keys (draft 4) | no trust label; Administrators or SYSTEM can write the key (measured) | **dropped**: Windows' descriptors | the owner's rule. **The restart limitation, plainly:** an administrator or SYSTEM can set a protected service's `LaunchProtected` to 0 (or change its `ImagePath`), and the service then starts unprotected at its next start, exactly as on Windows |
+| Recipient check on same-access duplication and inheritance (draft 3, C1) | a handle keeps its access when passed on (handle model; the protected case unmeasured) | **relaxed to Windows' handle model, unmeasured**: checked only where access is granted (open, creation, duplication asking for more) | aligned by the owner's rule; the protected-target behaviour was not measured (the elevated probe did not run) |
 | `DUPLICATE_MAKE_GLOBAL` refused for protected targets | no such feature | **kept** | a Wine extension: a handle with no holder would defeat the per-holder rule Windows enforces |
 | No debug object ever (draft 3, C3) | debugging needs rights only a dominating process gets (measured); creation cases unmeasured | **aligned**: a debugger attaches only if it dominates; an inherited debugger is not attached to the protected child | Windows' access rule applied to Wine's attach paths |
 | `get_process_debug_info` needing more than `QUERY_LIMITED` | `ProcessDebugObjectHandle` needs `PROCESS_QUERY_INFORMATION` | **aligned** for every process | a stock difference, fixed |
-| Never in a job (draft 3, C4) | assignment needs `SET_QUOTA` and `TERMINATE` (measured per signer); members are terminated with the job | **aligned**: every join path needs those rights; jobs then work as on Windows | Windows' rule applied to Wine's creation-time joins |
-| Shared writable image sections refused (draft 3, C5) | shared among all mappers | **dropped**: shared as on Windows; the backing file never handed out as a writable handle | aligned |
+| Never in a job (draft 3, C4) | assignment needs `SET_QUOTA` and `TERMINATE` (measured per signer); members are terminated with the job | **relaxed to Windows' assignment rule, creation-time joins unmeasured**: every join path needs those rights; jobs then work as on Windows | Windows' rule applied to Wine's creation-time joins |
+| Shared writable image sections refused (draft 3, C5) | shared among all mappers | **dropped**: shared as on Windows | aligned |
+| Sealed, fixed-size shared-section backing handed out only for the map (K3) | the shared section's size is fixed; mappers write bytes, nothing more | **kept** | a Linux file descriptor would also allow truncation, growth and writes outside any view |
+| The session mapping read-only to clients (K3) | the shared window-manager state is read-only to user mode | **kept** (a stock fix for every process) | Wine creates it without a descriptor |
+| `APC_VIRTUAL_QUERY` needs `PROCESS_QUERY_INFORMATION` (K7) | `VirtualQueryEx` needs it | **aligned** (stock fix) | |
+| Every client connection bound to a server-authorised launch (K1) | the kernel creates every process | **kept** | a same-uid Linux process could otherwise connect to the server outside the sandbox |
+| Seccomp filter in protected clients too (K2) | the kernel refuses cross-process scheduling changes without rights | **kept** | Linux allows them across Landlock domains |
+| io_uring and userfaultfd refused in session 0 clients (K6) | no equivalent bypass | **kept** | io_uring is invisible to seccomp; userfaultfd can stall faults on shared mappings |
+| Static preloader with non-dumpable first; helper launch contract; SCM launch path (K4, K5, K8) | the kernel starts a protected process from the image | **kept** | Linux `execve` resets dumpability and runs `ld.so` first |
+| A protected process's command line readable in `/proc` (K6) | needs `VM_READ` | **accepted difference** (more visible than on Windows) | best effort: no secrets on eligible programs' command lines |
 | File-backed executable views refused (draft 3) | not part of protection (dynamic code allowed) | **dropped** | aligned |
 | Script engines refused at every level (R3) | documented for Antimalware | **aligned** to Antimalware | the owner's rule; R3 can return if the reviewer shows a listed program could load one |
 | IFEO, AppInit, shims ignored (D2) | they only select DLLs; unsigned ones fail the signature check | **aligned**: no separate rule; the map check decides | Windows' mechanism |
@@ -660,7 +833,7 @@ working unchanged; section 8 has a suite row for each.
 
 | Function | How Wine does it | Effect of this design |
 |---|---|---|
-| Start, stop, pause, continue, query, configure services | the SCM (now protected) over its pipe; services start through the native helper | none for unprotected services; the SCM's process starts go through the helper (each service launch is one helper round trip: the suite times it against today's start) |
+| Start, stop, pause, continue, query, configure services | the SCM (now protected) over its pipe | control unchanged; **starts change**: the SCM launches the services it dominates itself (fork, nested domain, filter, exec: no helper round trip) and PP services through the helper; both timed against today's start before being accepted |
 | Services opening, terminating, suspending other unprotected processes | server requests (`open_process`, `terminate_process`, `server/process.c`; the server sends the signals, `server/ptrace.c` near line 253) | none: the target is unprotected; the server is outside every domain |
 | `SetPriorityClass`, thread priorities, `SetProcessAffinityMask`, thread affinity on other processes | `NtSetInformationProcess`/`Thread` → server `set_process_info`/`set_thread_info` → `setpriority(PRIO_PROCESS, thread->unix_tid)` (`server/thread.c` near line 224) and `sched_setaffinity(thread->unix_tid)` (near line 775) | none: done by the server, not by the calling client, so the seccomp filter (pid 0 only) never sees them |
 | Working-set and quota limits (`SetProcessWorkingSetSize`, `ProcessQuotaLimits`) | ntdll and the server record them; no Linux call on another pid | none |
@@ -671,7 +844,9 @@ working unchanged; section 8 has a suite row for each.
 | DLL services in `svchost.exe` | the SCM starts `svchost`, which loads service DLLs | none: `svchost` is unprotected, launched into its own unprotected domain with the seccomp filter |
 | Interactive and desktop services, session 0 window stations | server objects, the session 0 desktop | none |
 | RPC, COM, named pipes, ALPC, shared memory and events between services | server objects, file descriptors and Unix sockets | none: the Landlock ruleset has no filesystem, network or abstract-socket rules |
-| Unix programs started by services (`start /unix`, helpers) | ntdll `fork_and_exec` | none for unprotected services (the child inherits their domain and filter); refused only inside protected processes |
+| Unix programs started by services (`start /unix`, helpers) | ntdll `fork_and_exec` | none for unprotected services (the child inherits their domain and filter); from a protected process, through the helper into an unprotected domain (one round trip, timed) |
+| `CreateProcess` from a protected service | ntdll/server `new_process` | through the SCM path or the helper by placement, with the launch contract above (handles, std streams, cwd, environment, token, suspended start, exit codes, failure statuses as today); timed |
+| Programs using io_uring or userfaultfd inside session 0 | Wine uses neither | such a Unix program started from session 0 gets `ENOSYS`; none is known among session 0's services |
 | Console control events | server (`server/request.c` near line 879) | none |
 | X0's session 0 sections (`s0_base`, `s0_xproc`, `s0_xsync`, `s0_xsync_ntsync`, `s0_xsection`, `s0_wts`, `s0_userlaunch`, the GPO lab) | as documented in `docs/SESSION0_CROSS_SERVER.md` | none intended; each runs unchanged with the sandbox on (section 8) |
 
@@ -690,10 +865,11 @@ protected service, and a running protected service cannot be stopped or reconfig
    record, error answers.
 3. **P3 `wexci`** (PPL Windows), registration generations, the server's cap, the signer files, fuzzing.
 4. **P5 Landlock and seccomp at client launch** (S1): the launcher for session 0's first clients and the native
-   helper put every session 0 client in a signal-scoped domain and every unprotected one under the seccomp filter;
-   the server's connection check (`NoNewPrivs`, `Seccomp: 2`) and its ABI check; the launch invariant (D1),
-   placement of unprotected children (C8), the `/proc` ownership check.
-5. **P4 SCM**: protected `services.exe`, `SERVICE_CONFIG_LAUNCH_PROTECTED`, the stored-state registry rule, the
+   helper put every session 0 client in a signal-scoped domain under the seccomp filter (protected ones included);
+   the launch-bound connections (K1) and the ABI check; the launch invariant with the static preloader (D1, K4), the
+   helper launch contract (K5), placement (C8), the `/proc` ownership check; the session mapping read-only (K3).
+5. **P4 SCM**: protected `services.exe`, its own launch path for children it dominates (K8),
+   `SERVICE_CONFIG_LAUNCH_PROTECTED`, the
    protected-service restrictions.
 
 **No real protected admission before P2, P3 and P5 are all in, and never on a kernel without Landlock ABI 6** (C13);
@@ -752,8 +928,8 @@ stock parts; protocol numbers from session 0.
   row depends on it.
 - **Launch and isolation (C8, C10, S1, D1)**: `LD_PRELOAD`, `LD_LIBRARY_PATH`, `WINEDLLPATH`, `WINEDLLOVERRIDES` and
   a creator cwd set by the creator do not reach the protected child; its `/proc/<pid>` is root-owned from its first
-  server request; every session 0 client shows `NoNewPrivs: 1` and (unprotected) `Seccomp: 2`, and a client started
-  without the launcher is refused at connection; from an unprotected session 0 client, raw `kill`, `tgkill`,
+  server request; a client started without an authorised launch is refused at connection (K1); from an unprotected
+  session 0 client, raw `kill`, `tgkill`,
   `pidfd_send_signal`, `ptrace`, `process_vm_readv`, `/proc/<pid>/mem`, `prlimit`, `sched_setaffinity` and
   `setpriority` against a protected process all fail; from `wexci` the same against an Lsa or WinTcb process fail;
   **the server's own signals still work** on protected processes (an APC queued by a dominating caller runs,
@@ -772,6 +948,27 @@ stock parts; protocol numbers from session 0.
   `winedbg` attaching to an unprotected service as an administrator; a crashing service restarted by its recovery
   action; a DLL service in `svchost`; RPC, COM and a named pipe between two services; a service starting a Unix
   program; a service launch through the helper timed against the same launch today.
+- **Launch binding and bootstrap (K1, K4, K5)**: a process of `session0_user` started outside the launcher (by root
+  in the test) connecting to the master socket → refused; a forged or reused `new_process` socket → refused; the
+  preloader's non-dumpable state checked from its first server request (`/proc/<pid>` owned by root) and, with a test
+  hook, before its first library mapping; `LD_PRELOAD`, `LD_AUDIT`, `LD_LIBRARY_PATH` in the creator's environment
+  without effect; a helper launch reproduces inherited handles, standard handles and Unix fds 0-2, the Windows current
+  directory, the environment, `CREATE_SUSPENDED`, the exit code and an `execve` failure status exactly as a direct
+  launch does; a protected service starting a Unix program through the helper.
+- **Cross-domain edge cases (K2, K6)** on the Debian 13 lab VM with Yama at 0: from `wexci`'s domain against an Lsa or
+  WinTcb process, `prlimit`, `sched_setaffinity`, `setpriority`, `ioprio_set`, `kill`, `kill(-pgid)`, `F_SETOWN`/
+  `SIGIO`, `ptrace`, `process_vm_readv`, `/proc/<pid>/mem`, `pidfd_getfd` all fail and `pidfd_open` succeeds; the same
+  from 32-bit code through `int 0x80`; `io_uring_setup` and `userfaultfd` return `ENOSYS`; `/proc/<pid>/cmdline` of a
+  protected process is readable and `environ`, `maps`, `fd` are not.
+- **Shared memory (K3)**: a client opening the session mapping for `SECTION_MAP_WRITE` → refused (for every process);
+  a mapper of an image with a shared section cannot `ftruncate` or grow the backing descriptor; it can write the
+  shared bytes (as Windows).
+- **Server effects (K7)**: each request in the inventory sent directly to the server with a handle holding exactly the
+  allowed set for the target's signer: permitted effects happen, the others fail at the handle; `APC_VIRTUAL_QUERY`
+  with a `QUERY_LIMITED` handle → `STATUS_ACCESS_DENIED` (for unprotected targets too).
+- **SCM launches (K8)**: services the SCM dominates start through its own path (nested domain: the service cannot
+  signal the SCM or another service; the SCM can signal it), a PP service through the helper; the SCM never calls
+  `fork_and_exec` (audit row); a service start timed through both paths and the helper.
 - **Existing sections unchanged**: `s0_base`, `s0_xproc`, `s0_xsync`, `s0_xsync_ntsync`, `s0_xsection`, `s0_wts`,
   `s0_userlaunch` and the GPO lab pass with the sandbox and the protected SCM on, with no edits to their checks.
 - **Scope**: user session processes asking for every level and `SAME` (577 / 5, nothing started), a session's system
@@ -788,9 +985,26 @@ Each failure case asserts that nothing changed (the process still runs, its memo
 Decided by the owner (2026-12-01): the single-uid Landlock sandbox with seccomp (C9/S1), and the protected SCM (C11),
 with nothing beyond what Windows does (section 6a) and no interference with services (section 6b).
 
-Open, for the reviewer: whether R3 (script engines refused at every level) should return; the rows the elevated
-alignment probe would have measured (debugging at creation, job joins at creation, handle passing) can be measured
-whenever the owner is at the machine for the UAC prompt (`ppalign.c`, in `b238-probes/`).
+Settled with the reviewer on draft 5: R3 stays at Antimalware, with the eligibility criterion "an eligible program
+loads no script host or interpreter"; the inherited-debugger choice stays marked unmeasured. Still unmeasured on
+Windows (the elevated probe `ppalign.c` did not run; it can run whenever the owner is at the machine for the UAC
+prompt): debugging at creation, job joins at creation, handle passing by duplication and inheritance. Still to
+measure on Linux (the Debian 13 lab VM, section 2): the K4/K6 rows.
+
+## Changes from draft 5
+
+| Item | Where answered |
+|---|---|
+| K1 connection check forgeable (NoNewPrivs/Seccomp in `/proc`) | section 2, "Every connection is bound to an authorised launch": the `/proc` check dropped; `new_process` sockets and one-use master-socket records bound to reported pids |
+| K2 seccomp only in unprotected clients | section 2: the filter in every session 0 client, protected included; tests from `wexci`'s domain |
+| K3 writable shared backing; other shared mappings and futexes | section 3: sealed fixed-size backing handed out only for the map; the session mapping made read-only to clients (a pre-existing Wine gap, fixed for all); futexes private |
+| K4 native bootstrap | section 2, launch invariant: static preloader, non-dumpable as its first system call, trusted dependency resolution, the pre-domain window, descriptors; Yama-off tests on a lab VM |
+| K5 helper launch semantics; Unix helpers from protected services | section 2, the helper launch contract table; Unix launches routed through the helper instead of refused; costs timed, "none" withdrawn |
+| K6 edge cases | section 2: both ABIs, argument widths, io_uring, userfaultfd, pidfds, process groups, SIGIO, SIGCHLD, parent death, `/proc` classified |
+| K7 inventory of signal/stop/terminate/APC paths | section 2, the inventory table; `APC_VIRTUAL_QUERY` aligned to `PROCESS_QUERY_INFORMATION` |
+| K8 SCM launching children itself | section 2: for children it dominates, nested domains, post-fork rules, reaping, benchmark first; the helper for the rest |
+| Codex's notes on draft-2 items 1, 4, 11 | section 6a: "relaxed to Windows, unmeasured" stated; the restart limitation stated |
+| Reviewer: eligibility criterion; SCM fork path; audit row; inherited debugger unmeasured | section 3; section 2 (K8); section 2 (audit row); section 2 (Debugging) |
 
 ## Changes from draft 4
 
