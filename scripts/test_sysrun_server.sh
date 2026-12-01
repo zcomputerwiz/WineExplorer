@@ -6960,6 +6960,12 @@ for b in 64 32; do
     [ "$(grep '^group ' "$R" | sort)" = "$(grep '^group ' "$(ul_out self)" | sort)" ] ||
         { diff <(grep '^group ' "$(ul_out self)" | sort) <(grep '^group ' "$R" | sort) >&2; fail "ul_launch_groups_equal_users_$b"; }
     ok "ul_launch_groups_equal_users_$b"
+    # the environment is the user's own (CreateEnvironmentBlock, then the profile variables as ntdll gives them)
+    for v in USERPROFILE APPDATA LOCALAPPDATA USERNAME; do
+        [ "$(grep "^env $v " "$R")" = "$(grep "^env $v " "$(ul_out self)")" ] ||
+            { grep '^env' "$R" "$(ul_out self)" >&2; fail "ul_launch_env_is_the_users_$b"; }
+    done
+    ok "ul_launch_env_is_the_users_$b"
 done
 ul_s0 ul_launch_suspended_then_resumed 64 "$ULSTD" "$(ul_img 64)" "$(winpath "$(ul_out susp)")" suspended -
 [ -s "$(ul_out susp)" ] || fail "ul_launch_suspended_runs_after_resume: no report"
