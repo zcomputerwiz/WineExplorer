@@ -30,7 +30,7 @@ STATE=$VMTEST_DIR/$NAME
 MNT=$STATE/root
 W=(wsl.exe -d wexbuild -u root --)
 WORK=/var/tmp/qs/$NAME
-SCRIPTS=${WEX_REPO_WSL:-/mnt/d/Projects/WineExplorer}/installer/tests
+SCRIPTS=${WEX_REPO_WSL:-/mnt/d/DeepThought/Projects/WineExplorer}/installer/tests  # the main checkout, as WSL sees it
 
 umountit() { mountpoint -q "$MNT" && umount "$MNT"; [ -n "${NBD:-}" ] && qemu-nbd --disconnect "$NBD" >/dev/null; NBD=; }
 trap umountit EXIT
