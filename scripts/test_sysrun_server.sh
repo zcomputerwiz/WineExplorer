@@ -206,6 +206,7 @@ s0_xsection      s0_base,c4_build   n   s0
 s0_xsync         s0_base            n   s0
 s0_xsync_ntsync  s0_base            n   s0
 s0_wts           s0_base            n   s0
+s0_userlaunch    s0_base            n   s0
 s0_reconnect     s0_base            n   s0
 s0_scmloop       s0_base            n   s0
 s0_eventlog      s0_base,c5_build   n   s0
@@ -6906,6 +6907,77 @@ for b in 64 32; do
 done
 rm -f "$WTSHOME"
 kill $WTSHOLD $WTSHOLD2 2>/dev/null; wait $WTSHOLD $WTSHOLD2 2>/dev/null || true   # killed: not a failure
+kill_servers
+true; ); section_leave $?; fi
+if section s0_userlaunch; then set +e; ( section_enter
+# B216 step 2 (docs/SESSION0_USER_LAUNCH.md): a LocalSystem program of session 0 starts a process in the standard
+# user's session with WTSQueryUserToken and CreateProcessAsUser. The session's service manager starts it, as the
+# user, with the user's own logon token: the same groups as a program the user starts (C3), medium integrity, not
+# elevated, in the user's session, able to write in the user's home. Session 0 gets a process stand-in it can wait
+# on and read the exit code of, but not terminate (5); CREATE_SUSPENDED holds it until ResumeThread on the thread
+# stand-in; a job cannot take it (5) and closing both stand-ins before it ran ends it (A1); an image outside the trees
+# the user's prefix shares with the machine root gives 2; a working directory outside them becomes the profile
+# directory; without SeAssignPrimaryTokenPrivilege 1314; the 31st launch in a minute 1450; every launch is in
+# session 0's log (the audit's journal side).
+for b in 64 32; do
+    if [ $b = 64 ]; then CC=x86_64-w64-mingw32-gcc; else CC=i686-w64-mingw32-gcc; fi
+    $CC -O2 -Wall -o "$ROOT/probes/wtsprobe$b.exe" "$SRC/scripts/wts-probe.c" -lwtsapi32 -ladvapi32 ||
+        fail "s0_userlaunch: cannot build the probe ($b)"
+done
+UL="$M/drive_c/ProgramData/wexwts"
+mkdir -p "$UL" && cp "$ROOT/probes/wtsprobe64.exe" "$ROOT/probes/wtsprobe32.exe" "$UL/" && chmod 755 "$UL" "$UL"/*.exe ||
+    fail "s0_userlaunch: cannot place the probe in ProgramData"
+ul_img() { echo "C:\\ProgramData\\wexwts\\wtsprobe$1.exe"; }
+STDHOME="$(getent passwd "$STD" | cut -d: -f6)"
+ul_out() { echo "$STDHOME/wts-ul-$1.txt"; }
+ul_s0() { wts_s0_ul "$@"; }
+wts_s0_ul()   # name bits launch-args...: the session 0 probe's launch mode, PASS expected
+{
+    local name="$1" b="$2" out; shift 2
+    out="$(s0_wine "$ROOT/probes/wtsprobe$b.exe" launch "$@" | tr -d '\r')" || true
+    grep -q '^launch=PASS' <<<"$out" || { echo "$out" >&2; grep -a 'session0: launch\|session0: process' "$ROOT/session0.log" | tail -8 >&2; fail "$name"; }
+    ok "$name"
+}
+wine_as "$STD" "$ROOT/probes/wtsprobe64.exe" hold 240 >/dev/null 2>&1 &   # the user's server and its service manager
+ULHOLD=$!
+sleep 3
+ULSTD="$(wine_as "$STD" "$ROOT/probes/wtsprobe64.exe" own 2>/dev/null | tr -d '\r' | sed -n 's/^own session //p')"
+ULSID="$(wine_as "$STD" "$ROOT/probes/wtsprobe64.exe" own 2>/dev/null | tr -d '\r' | sed -n 's/^own sid //p')"
+[ -n "$ULSTD" ] && [ -n "$ULSID" ] || fail "s0_userlaunch: no session or SID for the standard user"
+rm -f "$STDHOME"/wts-ul-*.txt
+wine_as "$STD" "$ROOT/probes/wtsprobe64.exe" report "$(winpath "$(ul_out self)")" >/dev/null 2>&1
+[ -s "$(ul_out self)" ] || fail "s0_userlaunch: the user's own report is missing"
+for b in 64 32; do
+    ul_s0 "ul_launch_runs_as_the_user_$b" $b "$ULSTD" "$(ul_img $b)" "$(winpath "$(ul_out plain$b)")" plain -
+    R="$(ul_out plain$b)"
+    [ -s "$R" ] || fail "ul_launch_reports_$b: no report from the launched program"
+    grep -qx "session $ULSTD" "$R" && grep -qx "user $ULSID" "$R" && grep -qx 'integrity 0x2000' "$R" &&
+        ! grep -qx 'elevation 2' "$R" || { cat "$R" >&2; fail "ul_launch_identity_$b"; }
+    ok "ul_launch_identity_$b"
+    # C3: the same groups (the logon SID by kind) as the user's own program
+    [ "$(grep '^group ' "$R" | sort)" = "$(grep '^group ' "$(ul_out self)" | sort)" ] ||
+        { diff <(grep '^group ' "$(ul_out self)" | sort) <(grep '^group ' "$R" | sort) >&2; fail "ul_launch_groups_equal_users_$b"; }
+    ok "ul_launch_groups_equal_users_$b"
+done
+ul_s0 ul_launch_suspended_then_resumed 64 "$ULSTD" "$(ul_img 64)" "$(winpath "$(ul_out susp)")" suspended -
+[ -s "$(ul_out susp)" ] || fail "ul_launch_suspended_runs_after_resume: no report"
+ok ul_launch_suspended_runs_after_resume
+ul_s0 ul_launch_a1_job_refused 64 "$ULSTD" "$(ul_img 64)" "$(winpath "$(ul_out a1)")" a1 -
+sleep 3
+[ ! -e "$(ul_out a1)" ] && ! pgrep -u "$STD" -f 'wts-ul-a1' >/dev/null ||
+    fail "ul_launch_a1_closed_before_it_ran_is_ended: it ran or is still there"
+ok ul_launch_a1_closed_before_it_ran_is_ended
+ul_s0 ul_launch_image_outside_shared_trees_2 64 "$ULSTD" "$(winpath "$ROOT/probes/wtsprobe64.exe")" \
+    "$(winpath "$(ul_out outside)")" outside -
+ul_s0 ul_launch_cwd_outside_becomes_profile 64 "$ULSTD" "$(ul_img 64)" "$(winpath "$(ul_out cwd)")" cwd 'Z:\tmp'
+grep -qi '^cwd .*users' "$(ul_out cwd)" || { cat "$(ul_out cwd)" >&2; fail ul_launch_cwd_is_the_profile_directory; }
+ok ul_launch_cwd_is_the_profile_directory
+ul_s0 ul_launch_without_assign_primary_1314 64 "$ULSTD" "$(ul_img 64)" "$(winpath "$(ul_out na)")" noassign -
+ul_s0 ul_launch_cap_31st_in_a_minute_1450 64 "$ULSTD" "$(ul_img 64)" "$(winpath "$(ul_out cap)")" cap -
+[ "$(grep -ac 'session0: launch by process' "$ROOT/session0.log")" -ge 5 ] || fail ul_launch_audit_in_session0_log
+ok ul_launch_audit_in_session0_log
+rm -f "$STDHOME"/wts-ul-*.txt; rm -rf "$UL"
+kill $ULHOLD 2>/dev/null; wait $ULHOLD 2>/dev/null || true
 kill_servers
 true; ); section_leave $?; fi
 if section s0_x1lab; then set +e; ( section_enter

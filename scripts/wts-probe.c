@@ -16,6 +16,10 @@
  *                            medium integrity, Administrators absent or deny-only; impersonating it works and FILE
  *                            (a Unix-side path in the user's home as Z:\..., or "-") still gives 5
  *   utoken-notcb SESSION     a child with a restricted copy of this token (no SeTcbPrivilege) gets 1314
+ *   report OUT               (B216 step 2, the user's session) session, user, integrity, elevation, groups and
+ *                            directory into OUT; exit 0
+ *   launch SESSION IMAGE OUT HOW ARG   (B216 step 2, session 0) start "IMAGE report OUT" in SESSION; HOW: plain,
+ *                            suspended, a1, outside, cwd (ARG the directory), noassign, cap (see mode_launch)
  */
 #include <windows.h>
 #include <sddl.h>
@@ -200,6 +204,171 @@ static int mode_utoken_notcb(const char *self, DWORD session)
     return 0;
 }
 
+/* B216 step 2, in the user's session: this process's identity into a file (the session 0 launch's proof) */
+static int mode_report(const char *path)
+{
+    char buf[4096], *sidstr = NULL, cwd[MAX_PATH];
+    TOKEN_GROUPS *groups = (TOKEN_GROUPS *)buf;
+    TOKEN_ELEVATION_TYPE type = 0;
+    DWORD session = ~0u, len = 0, i, integrity = 0;
+    HANDLE token;
+    FILE *f;
+
+    if (!(f = fopen(path, "w"))) return 1;
+    ProcessIdToSessionId(GetCurrentProcessId(), &session);
+    fprintf(f, "session %lu\n", session);
+    OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token);
+    if (GetTokenInformation(token, TokenUser, buf, sizeof(buf), &len) &&
+        ConvertSidToStringSidA(((TOKEN_USER *)buf)->User.Sid, &sidstr))
+    {
+        fprintf(f, "user %s\n", sidstr);
+        LocalFree(sidstr);
+    }
+    if (GetTokenInformation(token, TokenIntegrityLevel, buf, sizeof(buf), &len))
+    {
+        PSID sid = ((TOKEN_MANDATORY_LABEL *)buf)->Label.Sid;
+        integrity = *GetSidSubAuthority(sid, *GetSidSubAuthorityCount(sid) - 1);
+    }
+    fprintf(f, "integrity 0x%lx\n", integrity);
+    GetTokenInformation(token, TokenElevationType, &type, sizeof(type), &len);
+    fprintf(f, "elevation %d\n", type);
+    if (GetTokenInformation(token, TokenGroups, buf, sizeof(buf), &len))
+        for (i = 0; i < groups->GroupCount; i++)
+        {
+            /* the logon SID (S-1-5-5-x-y) differs per logon: written as its kind, not its value */
+            if (groups->Groups[i].Attributes & SE_GROUP_LOGON_ID)
+            {
+                fprintf(f, "group logon-sid 0x%lx\n", groups->Groups[i].Attributes);
+                continue;
+            }
+            if (ConvertSidToStringSidA(groups->Groups[i].Sid, &sidstr))
+            {
+                fprintf(f, "group %s 0x%lx\n", sidstr, groups->Groups[i].Attributes);
+                LocalFree(sidstr);
+            }
+        }
+    GetCurrentDirectoryA(sizeof(cwd), cwd);
+    fprintf(f, "cwd %s\n", cwd);
+    fclose(f);
+    CloseHandle(token);
+    return 0;
+}
+
+/* B216 step 2, in session 0 (LocalSystem): start "IMAGE report OUT" in SESSION as its user, and check the handles.
+ * how: plain (wait, exit code 0, TerminateProcess 5, close the thread handle) | suspended (not running for 2 s, then
+ * ResumeThread) | a1 (suspended, the job refused with 5, the handles closed: it never runs) | outside (an image outside
+ * the shared trees: 2) | cwd CWD (a working directory outside them: the child reports its profile directory) |
+ * noassign (without SeAssignPrimaryTokenPrivilege: 1314) | cap (31 launches a minute: the last gives 1450) */
+static int mode_launch(const char *self, DWORD session, const char *image, const char *out, const char *how,
+                       const char *arg)
+{
+    STARTUPINFOA si = { sizeof(si) };
+    PROCESS_INFORMATION pi;
+    HANDLE token = NULL, job;
+    char cmd[MAX_PATH * 2 + 64];
+    DWORD code = ~0u, flags = 0, i;
+    BOOL ret;
+
+    if (!WTSQueryUserToken(session, &token))
+    {
+        check(0, "WTSQueryUserToken", GetLastError());
+        return 0;
+    }
+    snprintf(cmd, sizeof(cmd), "\"%s\" report \"%s\"", image, out);
+    if (!strcmp(how, "noassign"))
+    {
+        /* this program again in session 0, with its own token less SeAssignPrimaryTokenPrivilege */
+        HANDLE own, restricted;
+        LUID_AND_ATTRIBUTES del;
+        char cmd2[MAX_PATH * 2 + 64];
+
+        OpenProcessToken(GetCurrentProcess(), TOKEN_ALL_ACCESS, &own);
+        LookupPrivilegeValueA(NULL, "SeAssignPrimaryTokenPrivilege", &del.Luid);
+        del.Attributes = 0;
+        if (!CreateRestrictedToken(own, 0, 0, NULL, 1, &del, 0, NULL, &restricted))
+        {
+            check(0, "CreateRestrictedToken", GetLastError());
+            return 0;
+        }
+        snprintf(cmd2, sizeof(cmd2), "\"%s\" launch %lu \"%s\" \"%s\" expect1314 -", self, session, image, out);
+        if (!CreateProcessAsUserA(restricted, NULL, cmd2, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi))
+        {
+            check(0, "CreateProcessAsUser of the restricted copy", GetLastError());
+            return 0;
+        }
+        WaitForSingleObject(pi.hProcess, 60000);
+        GetExitCodeProcess(pi.hProcess, &code);
+        check(code == 0, "without SeAssignPrimaryTokenPrivilege the launch gives 1314", code);
+        CloseHandle(pi.hProcess);
+        CloseHandle(pi.hThread);
+        return 0;
+    }
+    if (!strcmp(how, "expect1314"))
+    {
+        ret = CreateProcessAsUserA(token, NULL, cmd, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi);
+        check(!ret && GetLastError() == ERROR_PRIVILEGE_NOT_HELD, "the launch gives 1314", ret ? 0 : GetLastError());
+        return 0;
+    }
+    if (!strcmp(how, "cap"))
+    {
+        DWORD last = 0;
+        for (i = 0; i < 31; i++)
+        {
+            if (!CreateProcessAsUserA(token, NULL, cmd, NULL, NULL, FALSE, CREATE_SUSPENDED, NULL, NULL, &si, &pi))
+            {
+                last = GetLastError();
+                break;
+            }
+            CloseHandle(pi.hThread);  /* never resumed: ended there (A1) */
+            CloseHandle(pi.hProcess);
+        }
+        printf("launches before the limit: %lu\n", i);
+        check(i == 30 && last == ERROR_NO_SYSTEM_RESOURCES, "the 31st launch in a minute gives 1450", last);
+        return 0;
+    }
+    if (!strcmp(how, "outside"))
+    {
+        ret = CreateProcessAsUserA(token, NULL, cmd, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi);
+        check(!ret && GetLastError() == ERROR_FILE_NOT_FOUND, "an image outside the shared trees gives 2",
+              ret ? 0 : GetLastError());
+        if (ret) { CloseHandle(pi.hProcess); CloseHandle(pi.hThread); }
+        return 0;
+    }
+    if (!strcmp(how, "suspended") || !strcmp(how, "a1")) flags = CREATE_SUSPENDED;
+    if (!CreateProcessAsUserA(token, NULL, cmd, NULL, NULL, FALSE, flags, NULL,
+                              !strcmp(how, "cwd") ? arg : NULL, &si, &pi))
+    {
+        check(0, "CreateProcessAsUser into the session", GetLastError());
+        return 0;
+    }
+    printf("launched pid %04lx tid %04lx\n", pi.dwProcessId, pi.dwThreadId);
+    if (!strcmp(how, "a1"))
+    {
+        job = CreateJobObjectA(NULL, NULL);
+        ret = AssignProcessToJobObject(job, pi.hProcess);
+        check(!ret && GetLastError() == ERROR_ACCESS_DENIED, "a job cannot take the launch (5)", ret ? 0 : GetLastError());
+        CloseHandle(job);
+        CloseHandle(pi.hThread);
+        CloseHandle(pi.hProcess);
+        /* the suite checks the user's side: the report never appears and no such process is left */
+        return 0;
+    }
+    if (flags & CREATE_SUSPENDED)
+    {
+        check(WaitForSingleObject(pi.hProcess, 2000) == WAIT_TIMEOUT, "suspended: it does not end before the resume", 0);
+        check(ResumeThread(pi.hThread) == 1, "ResumeThread on the stand-in", GetLastError());
+    }
+    check(WaitForSingleObject(pi.hProcess, 60000) == WAIT_OBJECT_0, "the service waits for it", GetLastError());
+    check(GetExitCodeProcess(pi.hProcess, &code) && code == 0, "its exit code", code);
+    ret = TerminateProcess(pi.hProcess, 1);
+    check(!ret && GetLastError() == ERROR_ACCESS_DENIED, "TerminateProcess on the stand-in gives 5",
+          ret ? 0 : GetLastError());
+    check(CloseHandle(pi.hThread), "closing the thread stand-in", GetLastError());
+    CloseHandle(pi.hProcess);
+    CloseHandle(token);
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
     const char *mode = argc > 1 ? argv[1] : "";
@@ -210,6 +379,9 @@ int main(int argc, char **argv)
     else if (!strcmp(mode, "enum-has") && argc == 5) mode_enum_has(argv[2], atoi(argv[3]), argv[4]);
     else if (!strcmp(mode, "utoken") && argc == 5) mode_utoken(strtoul(argv[2], NULL, 0), argv[3], argv[4]);
     else if (!strcmp(mode, "utoken-notcb") && argc == 3) mode_utoken_notcb(argv[0], strtoul(argv[2], NULL, 0));
+    else if (!strcmp(mode, "report") && argc == 3) return mode_report(argv[2]);
+    else if (!strcmp(mode, "launch") && argc == 7)
+        mode_launch(argv[0], strtoul(argv[2], NULL, 0), argv[3], argv[4], argv[5], argv[6]);
     else if (!strcmp(mode, "hold") && argc == 3)
     {
         printf("holding\n");
