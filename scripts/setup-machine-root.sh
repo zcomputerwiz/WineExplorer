@@ -437,6 +437,11 @@ if [ -f "$MACHINE_ROOT/system.reg" ]; then
             # B81: through session 0, which holds the hive
             machine_wine reg.exe add 'HKLM\Software\Wine\Elevation' /v Helper /t REG_SZ \
                 /d 'C:\windows\system32\consent.exe' /f > /dev/null || die "the elevation value was not set through session 0"
+            # B84, B115: session 0 reads the switch when it starts (a boot setting, as EnableLUA on Windows): it
+            # restarts once more to enforce it; sessions take it at their next logon
+            echo "Restarting session 0 so that elevation is enforced..."
+            systemctl restart wex-session0.service || die "session 0 did not restart"
+            systemctl start wex-session0-services.service || die "session 0's services did not start"
         elif pgrep -f 'wineserver --session0' >/dev/null 2>&1; then
             echo "NOTE: session 0 is running; set HKLM\\Software\\Wine\\Elevation\\Helper through it to enforce elevation" >&2
         else
