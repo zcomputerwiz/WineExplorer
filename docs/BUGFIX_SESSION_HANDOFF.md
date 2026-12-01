@@ -8,12 +8,37 @@ Newest entries first. Bug numbers are the existing KNOWN_BUGS rows; this session
 
 | Bug | WineExplorer branch | Wine branch (base 02a65bd0) | Suite rows | Status |
 |---|---|---|---|---|
+| B83 | `claude/b83-save-key-sd` (head 9ff2fb2a, docs) | `claude/b83-save-key-sd` (head 7035aa9a) | none new (format change; the c-sections that save hives cover it) | lab-verified, Codex reviewed |
 | B65 | `claude/b65-hive-root-delete` (head 06486ae6) | `claude/b65-hive-root-delete` (head a652f521) | `c3_LocalService_service_cannot_delete_profile_root`, `c3_NetworkService_service_cannot_delete_profile_root` (not run yet) | lab-verified, Codex reviewed |
 | B63 | `claude/b63-msiexec-unfrozen` (head 64a6f773) | `claude/b63-msi-doc-none` (head df1da7fd) | `c4_msiexec_unread_package_runs_marked_unfrozen`, `c4_msiexec_dll_registration_is_refused` (section `c4_msi_doc`; not run yet) | lab-verified, Codex 4 rounds |
 | B98 | `claude/b98-xpath-unary` (head fa63a049, docs only) | `claude/b98-xpath-unary` (7c8f207e) | Wine `msxml3:domdoc` (7 new rows) | lab + Windows 11 verified, Codex clean |
 
-All three Wine branches start from the 1171 pin (02a65bd0) and touch different files (msi/msiexec, msxml3,
-server/registry.c), so they merge into `development` independently. Pin after the merge as usual.
+All four Wine branches start from the 1171 pin (02a65bd0). B63 (msi, msiexec) and B98 (msxml3) touch their own
+files. B65 and B83 both change `server/registry.c`, but in different functions (the delete and rename handlers
+against `save_subkeys`), so they merge without conflict. Pin after the merge as usual.
+
+## B83: key permissions survive a save by any server
+
+- **Fault:** `#sd` lines (stored key descriptors) were written only by session 0, but every server reads them. A
+  plain prefix, or a user's hive kept by the user's server, lost every permission set on its keys at the next save.
+- **Fix:** `save_subkeys` writes `#sd` in every server. Session 0 is unchanged. Stock Wine skips the line. Strict
+  loading (which refuses it) only reads session 0's managed hives, and their own serializer writes no `#sd`.
+- **Measured** (wexgpo2, plain prefix, 64 and 32 bit):
+  - A `RegSetKeySecurity` DACL survives a server restart; on stock it reverts to the default.
+  - A fresh prefix has 0 `#sd` lines.
+  - `wineboot -i` and `-u` work.
+- **Codex, for session 0** (both pre-existing, not changed here):
+  - The reader drops a descriptor over 64 KiB that the writer saved.
+  - Session 0 accepts a valid `#sd` from a user's hive file. Planting one is possible for anyone who can edit that
+    file. Worth a look for keys the user must not control, such as the policy trees.
+
+## B64 and B84: rows updated (doc only, this branch)
+
+- **B64:** closed, not a bug. In session 0 the server user is SYSTEM, which has its own ACE anyway, and forwarded
+  user and service tokens carry SYSTEM only as deny-only.
+- **B84:** still open, confirmed. The server reads its machine copy, which is loaded once, while ntdll reads through
+  session 0. To be designed with B115.
+- Both were checked by Qwen's read-only job (9 min), then by hand against `server/token.c` and `server/registry.c`.
 
 ## B82: closed as stale (doc only, this branch)
 
