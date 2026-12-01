@@ -506,8 +506,11 @@ class ReceiptIdentityTests(unittest.TestCase):
 class PackagingTests(unittest.TestCase):
     def test_machine_font_update_uses_selected_runtime_and_skip_flag(self):
         source = (ROOT / 'scripts/setup-machine-root.sh').read_text()
-        block = source[source.index('# Reapply our own font mappings'):
-                       source.index('# 2. Ensure ownership, permissions')]
+        # the block calls machine_wine/machine_wine_wait (Wine on the machine root, through session 0 when it runs):
+        # take their definitions from the script too, root's own Wine (S0_CLIENT=0)
+        helpers = source[source.index('# machine_wine [VAR=VALUE...]'):source.index('# 1. Initialize or update machine root')]
+        block = 'S0_CLIENT=0\n' + helpers + source[source.index('# Reapply our own font mappings'):
+                                                     source.index('# 2. Ensure ownership, permissions')]
         with tempfile.TemporaryDirectory(prefix='wex-bootstrap-fonts-') as scratch:
             root = Path(scratch)
             resources = root / 'resources'
