@@ -73,9 +73,13 @@ A Notepad prefix must have all of these; each one missing has cost a run:
   A prefix made by `wasdk-run.sh` alone, without these and the old chain's other settings, fail-fasts at startup in
   every launch. That happens while the tab bar is built (TabViewItem, ToolTip), right after DirectWrite's
   `GetSystemFontCollection`, with `RoFailFastWithErrorContextInternal2 0x8000ffff` and then c0000602. The same build
-  with a prefix made by the old chain starts cleanly (batch 1171, 2026-12-01: 12 of 12 against 6 of 6). Which setting
-  matters is not yet narrowed down. The shipped table had no `Segoe UI Variable` row until
-  `claude/font-substitutes-more`.
+  with a prefix made by the old chain starts cleanly (batch 1171, 2026-12-01: 12 of 12 against 6 of 6). Narrowed
+  down since: what matters is a `Segoe UI` mapping (not the `Variable` family). Shipped images map Segoe UI to
+  Selawik, so only lab prefixes hit this; it is not a product bug.
+* **Fonts for DirectWrite go in a fontconfig directory** (`~/.local/share/fonts`, then `fc-cache -f`), as the image
+  installs them under `/usr/local/share/fonts`. A font copied only into the prefix's `windows\Fonts` does not test
+  what ships. The Seagull Fluent Icons font has a COLR table: without Wine `claude/dwrite-colorglyph-formats`, Notepad
+  draws its icons blank (not as boxes).
 * **The reported build, set consistently.** For CoreMessagingXP's older path (what Notepad runs on today), use registry
   `CurrentBuild`/`CurrentBuildNumber` 19045 plus the per-app override `HKCU\Software\Wine\AppDefaults\Notepad.exe`
   `Version=win11_23h2` (22631). For its Windows 11 path (24H2 and later), remove the override and set the registry
@@ -97,6 +101,13 @@ Notepad's XAML does, and prints the ticks and every 0x60 message to its windows.
   get past that: the owner allows it in Windows Security ("Allow on device").
 
 **Traps of the guest:**
+* A `wine` call inside a `while read` loop reads the loop's input (it swallowed all but the first font pair in
+  `notepad-fast.sh`): give such calls `< /dev/null`.
+* Processes left by a killed run (a hung `wine reg add`, a `wineboot --init` waiting on the Mono dialog) keep their
+  windows on `:99` after their wineserver is gone; screenshots then come out blank. Check with
+  `DISPLAY=:99 xwininfo -root -children` and kill those processes before the next launch.
+* `dwrite_test.exe font` takes 15 minutes or more on its first run in a new prefix (it walks every installed font;
+  later runs take about 90 seconds). Give it a long timeout.
 * `lab.sh ssh '...'` loses double quotes and breaks on `(`, `|` and other shell syntax: push a script file and run that.
 * The host's command guard refuses a command line that contains `rm -rf` or a `'\r'` next to a delete, even inside a
   quoted remote command: put such steps in a pushed script.
