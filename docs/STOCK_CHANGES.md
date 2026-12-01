@@ -6762,3 +6762,18 @@ no service in session 0 can get a user's token.
 
 Test: suite section `s0_wts` (session 0, 64 and 32 bits: the console session's and a named session's token give
 1008, with no handle; the standard user's session still gets its own token).
+
+## B98: msxml3's XPath unary minus (2026-12-01; upstreamable)
+
+Wine `claude/b98-xpath-unary` 7c8f207e:
+
+- `dlls/msxml3/xpath.c` (`xpath_push_unary_step`): the step's `ch2` is set to -1, as libxml2's `PUSH_UNARY_EXPR`
+  does. `xpath_push_step` zeroes a new step, so a unary step had `ch2` 0, and `XPATH_OP_PLUS` (which evaluates `ch2`
+  when it is not -1) evaluated step 0 again for every unary minus: an extra value stayed on the stack and `=` or `!=`
+  compared the wrong pair. `-1 = -1`, `0 = -0`, `2 - -1 = 3` and `number('-1') = -1` were false; `-1 = (0 - 1)` and
+  `-1 < 0` happened to be right. Reviewed by Codex (read-only, 2026-12-01): no findings; the other unary steps (sort,
+  all, not) never read `ch2`.
+- Test: `dlls/msxml3/tests/domdoc.c` `xpath_test`, seven rows with a unary minus. They pass on Windows 11 (msxml3, 64
+  and 32 bit, 0 failures in `domdoc`); stock Wine fails all seven, fixed Wine passes `domdoc` with 0 failures on both
+  architectures (wexgpo2, the batch 1171 pin's msxml3 built alone).
+- Not changed: `--1` (msxml3 on Windows refuses it with E_FAIL; Wine and msxml6 accept it).
