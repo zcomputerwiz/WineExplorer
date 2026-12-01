@@ -6682,3 +6682,41 @@ holding, recursion and abandonment, semaphores, wait-all, timeouts, APCs, access
 both orders, mixed wait-all refused, the wait cap, session 0's restart under an INFINITE wait), `s0_xsync_ntsync`
 (skipped, B210) and, in the lab build, `s0_x1lab` (R2, G1, kernel and user APC races, a local winner racing a
 semaphore, auto-reset event and abandoned mutex grant); Wine's own sync, thread and process tests.
+
+## B208: zone positions through the output layout, and the echo of the driver's own request (2026-11-30)
+
+`dlls/winewayland.drv` (`display.c`, `wayland_zones.c`, `waylanddrv.h`; Wine `claude/b208-move-position`, ca5b6853cb8; `wayland_zones.c` is
+this project's, `display.c` and `waylanddrv.h` are stock files): the zone's coordinates (the compositor's logical space) and Win32's
+pixels were converted with `map_point_to_surface` / `map_point_from_surface`, one factor from the origin, which is right only while every
+output has the same scale. `wayland_output_layout_map` converts from the origin of the output the point is on (the physical origins are the
+ones `UpdateDisplayDevices` uses, `output_info_array_arrange_physical_coords`), with that output's own scale as the factor, except when the surface's
+scale and that output's disagree and no other output has the surface's scale: then the surface has not caught up with the output (or the
+output with the surface, the two events arrive in either order) and the surface's scale is the factor, as before; the shell's conversion
+and the hosted frames' hold need both directions to use the surface's number meanwhile. A window across two outputs is told by another
+output having exactly the surface's scale. A scale change of one output while another keeps the old scale looks the same and is not
+covered. (A first version used the surface's scale for 2 s after an output's change, then until the surface caught up: a traced loaded
+run showed the surface's event arriving before the output's, so a timer cannot say which came first.) The first version used the
+surface's scale always: a window across two outputs of different scales then never settled (the surface's scale is that of the output the
+compositor judges it to be on, which depends on the position, which was converted with that scale: 14,000 position messages in 30 s,
+`CASE=dpimove`); a second used the output's scale always and failed the scale cycle (below). A position the compositor reports back that is one of the positions this driver
+requested (`zone_requests` in the surface, at most 8) moves nothing; the echo of the newest request ends the matter and clears the
+older ones, so a window the user drags back to where an older request put it is a move like any other, and an older request's echo
+that arrives before the newest's (stale: the compositor answers in order) does not undo the newer move. 8 is a bound on requests in
+flight, a request being answered within a frame or two. A position of the compositor's own (not in the list) also clears the list: the
+compositor is not echoing the older requests any more, and a later report equal to one of them (a clamp to a corner the program once
+asked for, a drag back) is a move like any other (review E1). `CASE=dragback` (a plain window asks for (0,0), is dragged to (500,500) and
+back with a virtual pointer): both drags reach Win32, 3 of 3 runs, and also without the clearing: this compositor echoes every request, also
+a redundant one, so the newest echo clears the older ones by itself; the clearing is for a compositor that does not. Lock order:
+`wayland_output_layout_map` takes `output_mutex` inside a window's data lock; nothing holding `output_mutex` (the output handlers,
+`UpdateDisplayDevices`, the zone setup) takes a window's data, so it is a leaf lock. Tests (headless, my lab, Wine 2f580fd1 + B141 + this): `wayland-placement-cases.sh
+CASE=move`: the window stays at (1340,60) on the 150% output and back restores (150,100) (before (397,18) or (2010,90)); `wayland-scale-cycle.sh`
+with the plain window and with a hosted foot, 2 runs each, 5/5 and 9/9 as without the change; `CASE=max` on one output 14 pass, 5 fail as without
+it (the hosted restore). The version that took the output's scale as the factor from the first moment passed the move case and failed the
+scale cycle (the plain window's top left moved by 1.5 at 150%): the baseline passes, so it was the change. With the final rule (ca5b6853cb8):
+`CASE=dpimove` (scripts/dpimove.c under Wine, four awareness variants: every one completes, 80 log lines, the window at (1380,100) on
+monitor 2), `CASE=dragback` 3 of 3, `CASE=move` (the position), `wayland-scale-cycle.sh` 3 runs each, plain 5/5 and hosted foot 9/9.
+Under heavy CPU load (16 busy loops) the hosted foot's scale cycle fails in some runs with and without this change (the window at its logical
+place at 150%); the rate in small samples was 3 to 5 of 8 with the change and 2 to 4 of 8 with the old calculation, so a load-sensitivity of the
+hosted frame, not shown to be caused by this change, and not understood.
+Not done: the size of a window moved to an output of another scale (KNOWN_BUGS B209); `docs/WINDOWS_MONITOR_DPI.md` has what Windows and
+Wine do.
