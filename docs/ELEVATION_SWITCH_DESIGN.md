@@ -101,6 +101,15 @@ request until the main loop, so no user's server can register before the value i
 
   So a mixed update is refused as it is today, and no "no answer" fallback is needed. There is no separate request,
   and no extra round trip or timeout.
+- **Encoding:** session 0 sets `flags` to 0 in every reply and to `WEX_SESSION0_ELEVATION_ENFORCED` (bit 0) or 0
+  in a successful `SESSION_ID` reply. The user's server treats a reply with any other bit set as a failed
+  registration: a launcher-started server does not start, and a relink counts as a mismatch. No bit pattern reads
+  as "not enforced" except an exact 0.
+- **A server that never registered** (a development server, `sysrun_active` 0, whose first `request_session_id`
+  failed and which runs on with `session0_client` set) got no policy. It reads its live value for its whole life, as
+  a plain prefix does. It never adopts a policy later, even if it links afterwards. The policy comes only with the
+  first registration, and the server keeps a `policy_from_session0` flag for that. It has no system role, so this is
+  the plain-prefix case with a session link.
 - `request_session_id` stores the flag in `session0_init`, before `init_registry` runs. In a user's server,
   `elevation_helper_unset()` returns it and never reads its own copy. `init_registry` does not set or overwrite it
   (only `session0_server` fixes it there).
@@ -111,8 +120,11 @@ request until the main loop, so no user's server can register before the value i
     `shutdown_master_socket()` (`server/process.c`, what `wineserver -k` does). It schedules no further relink.
   - Today a failed relink only calls `schedule_relink` again (backing off up to a minute). The mismatch is a new,
     final case next to it, told apart by a distinct return from `request_session_id`.
-  - A server never changes its value (B115). It also never runs against a session 0 whose policy differs from its
-    own (B84 across a restart). Ending the session costs the user's unsaved work. It happens only when an
+  - A server never changes its value (B115).
+  - While its link is down the user's server has no session 0 at all; the mismatch is found at the relink, before
+    the link is used. The server then kills its processes at once (`shutdown_master_socket` → `kill_all_processes`)
+    and exits once they are gone. The shutdown is not instant, but no request of the user's session reaches the new
+    session 0 under the old policy (B84 across a restart). Ending the session costs the user's unsaved work. It happens only when an
     administrator changes the switch and session 0 restarts, which on Windows is a reboot.
 
 ### 3. ntdll and wexappx ask their own server
@@ -128,8 +140,8 @@ request until the main loop, so no user's server can register before the value i
   - The fail-open reads in services and taskmgr go with them.
   - The services one is worth fixing on its own before the design lands. It is a two-line change: "not found"
     means unset, any other open error means enforced.
-- **Plain prefixes are unchanged:** their server is not fixed (neither `session0_server` nor `session0_client`) and
-  answers from its live tree. That is what ntdll reads today, so `test_token_security_regressions.cpp`, which sets
+- **Plain prefixes are unchanged:** their server is not fixed (it is not session 0 and got no policy from session 0)
+  and answers from its live tree. That is what ntdll reads today, so `test_token_security_regressions.cpp`, which sets
   every state of the value in a running prefix, still works.
 
 ### 4. B115's per-process record is not needed
@@ -208,6 +220,16 @@ Should-fixes taken:
 - Why session 0's `sysrun_active` is 0 is now stated.
 - The per-process record argument now rests on every `sysrun_active` server fixing its value before it creates a
   process.
+
+Round 2 (code inlined: Codex's shell failed) accepted it with changes, all taken:
+
+- The relink mismatch returns a distinct result from `request_session_id`, closes the new socket and schedules no
+  retry.
+- The shutdown is not instant; the note now says what is guaranteed.
+- The `flags` encoding and its validation are defined.
+- A development server that never registered reads its live value for life.
+
+Growing both frame structures together keeps every shown send and receive the same size.
 
 Still open from the review was whether every user-mode reader had been found. A Qwen inventory of the Wine tree found
 six more, now in the table above.
