@@ -15,6 +15,13 @@ Newest entries first. Bug numbers are the existing KNOWN_BUGS rows; this session
 All three Wine branches start from the 1171 pin (02a65bd0) and touch different files (msi/msiexec, msxml3,
 server/registry.c), so they merge into `development` independently. Pin after the merge as usual.
 
+## B82: closed as stale (doc only, this branch)
+
+- The row asked for one per-session key list. Wine 9df8f18d (R1a) already made one list, and R4c (4720cf25) removed
+  the server's list and `is_per_session_value` entirely; both commits are in the 1171 pin.
+- The KNOWN_BUGS row is now marked fixed. There is no code change.
+- Found by Qwen's read-only recon (4.5 min, correct with citations), then checked by hand.
+
 ## B65: service accounts could delete or rename their own profile root
 
 - **Fault:** LocalService and NetworkService have full control of `HKU\S-1-5-19` and `HKU\S-1-5-20`, DELETE
@@ -104,4 +111,5 @@ server/registry.c), so they merge into `development` independently. Pin after th
   When its shell failed, the diffs were inlined in the prompt.
 - Antigravity did the upstream check for B98. It needed `allow_all` to fetch pages; the first, read-only run
   returned an empty answer.
-- Qwen was not used.
+- Qwen works through the JSON CLI (`server.mjs call`, see the qwen-bridge skill); no MCP tools are registered in
+  Claude sessions. Its B82 read-only job was correct. Model: Inkling-2-Mini.
