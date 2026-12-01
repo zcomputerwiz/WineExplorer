@@ -1,14 +1,15 @@
-# Protected processes (PP and PPL) in session 0 (B238 design note, draft 10)
+# Protected processes (PP and PPL) in session 0 (B238 design note, draft 11)
 
-Status: **draft 10, 2026-12-01, for the Session 0 reviewer and Codex. Design only, no code.** Nothing here is
-implemented; B206's blanket refusal (577) stays until this note is signed off and built.
+Status: **draft 11, 2026-12-01, for Codex's confirmation pass on the credential-drop order. Design only, no code.**
+Nothing here is implemented; B206's blanket refusal (577) stays until this note is signed off and built.
 
-Draft 10 answers Codex's review of draft 9 (items X1-X5 and two test refinements) and the reviewer's two notes: who may
-write the helper's cgroups (X1), normal completion apart from cancellation (X2), cron/at policy kept exactly as it was
-for everyone else (X3), the D-Bus disposition rested on its real invariant (X4), groups and capabilities set and
-checked on the running processes (X5), the memory descriptor's lifetime and a timing gate for helper launches
-(reviewer). Codex counts V1/V2, T1, Q1, W1, W5 and W6 as resolved. Draft 9 corrected B239's sealing contract and
-added per-launch lifetimes. "After draft 9" at the end maps every item.
+Codex on draft 10: after one blocking correction the design is ready to implement, with these kept as
+implementation-acceptance gates before protection is enabled: the release-image route inventory, kernel enforcement
+on the image's kernel (the Yama-off rows and the forced-write self-test), B239 and B241, script and service
+compatibility, and the helper-route performance threshold (the owner's decision, pending). Draft 11 makes that
+correction (the launch child's credential-drop order, X6), Codex's two recommendations (the server refuses
+unexpected actual groups, X7; a positive first-run check for the passwd home, X8), and the reviewer's start-up sweep
+keyed on cgroup membership (X9). Draft 10 answered X1-X5. "After draft 10" at the end maps every item.
 
 Draft 6 answered Codex's review of draft 5 (items K1-K8 below; all of K1-K5 and K7 are about making Windows' own
 guarantee real on Linux, so they sit in section 6a's "kept for a Wine/Linux reason" column) and the reviewer's
@@ -534,8 +535,11 @@ outside any domain. Each moves to `wex-s0-run`, a root-only command that asks th
   | `setup-machine-root.sh`'s Wine steps | its own temporary home (`S0_WINE_HOME`) | passed with `--home` |
 
   The suite runs first-run initialisation (an empty `session0-state`, a fresh machine root) and an update of the
-  machine root through `wex-s0-run`, and checks no `EACCES` under the passwd home appears in the logs of these
-  programs.
+  machine root through `wex-s0-run`, and checks **positively** (X8) that each program in the table initialised: the
+  machine root's registry and profiles exist, `wexpolicy` wrote its records, `wex-domain-state.sh` wrote its keys,
+  fontconfig and Mesa created their caches under `session0-state`; that a **second run reuses** that state (the
+  caches are not rebuilt, the profiles are the same); and, as a secondary check, that no `EACCES` under the passwd
+  home appears in their logs.
 - **Standard streams:** its own fds 0-2 go to the child (by `SCM_RIGHTS` through the helper); pipes and redirections
   behave as today.
 - **Exit status:** it waits and exits with the child's status, or `128 + signal` if the child was killed by a signal,
@@ -639,12 +643,27 @@ system group only (no `docker`, `lxd`/`incus`, `libvirt`, `disk`, `kvm`, `adm`, 
 account's configuration is not enough, because a running process keeps the groups it started with and passes them to
 children, so the allow-list is applied **at every credential transition** and checked **on running processes**:
 
-- the helper, at each launch, sets the primary group (`setresgid` to `wexsys`'s), the supplementary groups
-  (`setgroups` to exactly the allow-list), drops every capability from the permitted, effective, inheritable,
-  ambient and bounding sets (`capset` to zero, `PR_CAPBSET_DROP` for each, `PR_CAP_AMBIENT_CLEAR_ALL`), sets
-  `PR_SET_NO_NEW_PRIVS`, and only then `setresuid`s to `wexsys`;
-- the server's own unit (`wex-session0.service`) sets `SupplementaryGroups=` to the allow-list and an empty
-  `CapabilityBoundingSet=`, so the server and everything forked from it start that way;
+- **the launch child's credential transition, in this order (X6).** The root helper keeps its own credentials; only
+  the child it forked for a launch (already in its `launch-<n>` cgroup through `CLONE_INTO_CGROUP`) changes, and each
+  step is checked, any failure ending the child with a status the helper reports, before any payload code runs:
+  1. `setresgid(g, g, g)` with `wexsys`'s primary group, and `setgroups` with exactly the allow-list (the child is
+     still root, so it holds `CAP_SETGID`);
+  2. `PR_CAP_AMBIENT_CLEAR_ALL`; `capset` with an empty inheritable set while keeping the permitted and effective sets;
+     `PR_CAPBSET_DROP` for every capability (this needs `CAP_SETPCAP`, still effective);
+  3. `PR_SET_NO_NEW_PRIVS`;
+  4. `setresuid(u, u, u)` with `wexsys`'s uid: changing all three user ids from 0 to non-zero clears the permitted and
+     effective sets (no `SECBIT_KEEP_CAPS` is set);
+  5. verify: `getresuid` and `getresgid` are `wexsys`'s three times; `getgroups` is exactly the allow-list; `capget`
+     shows empty permitted, effective and inheritable sets; `/proc/self/status` shows `CapBnd` and `CapAmb` zero and
+     `NoNewPrivs: 1`;
+  then, unprivileged and under `PR_SET_NO_NEW_PRIVS`, the rest of the launch (section 2, launch invariant): `setsid`,
+  the Landlock domain, the seccomp filter, closing descriptors, `execve`. Draft 10 listed zeroing every capability
+  before `setresuid`, which would have removed `CAP_SETPCAP` and `CAP_SETUID` and failed every launch;
+- **the server's own groups (X7):** systemd's `SupplementaryGroups=` only adds to the groups the account's NSS entry
+  gives, so it cannot narrow them. The server's unit keeps an empty `CapabilityBoundingSet=`, and **the server checks
+  its actual groups at start-up** (`getgroups` and its primary group): any group outside the allow-list makes it log
+  an error and exit (session 0 does not start) rather than run with it. The same check runs in the helper's launch
+  child (step 5 above) and in the inventory script;
 - the inventory script and the suite read `/proc/<pid>/status` (`Groups:`, `CapPrm`, `CapEff`, `CapInh`, `CapBnd`,
   `CapAmb`) of the server, the helper's children, the SCM and representative services and Unix helpers, against the
   allow-list and all-zero capability sets, besides `id -G wexsys`;
@@ -667,7 +686,7 @@ children, so the allow-list is applied **at every credential transition** and ch
 | `wex-accounts.path`, `wex-accounts-blank.path` (`/etc/passwd`, `/etc/shadow`, `/etc/group`) | root | no (root-owned files) | not triggerable by `wexsys` |
 | `wex-accounts.timer` and the boot units (`wex-boot1`, `wex-bootlog`, `wex-failure-check`, `wex-oobe`, `wex-setup`, `wex-textsetup`, `wex-startup-check`, `wex-timesync1`, `wex-locale-gen`, `wex-journal-bridge`) | root or their own accounts, at boot or by timer | no direct trigger | none starts a process as `wexsys` (repository grep for `runuser`, `setpriv`, `su`, `systemd-run` with `User=wexsys`: only the three rows above) |
 | D-Bus `org.wineexplorer.Boot1`, `org.wineexplorer.TimeSync1` | root, activated as `wex-boot1.service`, `wex-timesync1.service`, polkit-gated (`installer/polkit/*.policy`) | callable | act as root on boot and time settings; start nothing as `wexsys`; polkit rules decide who may call |
-| wexhost | a Wine DLL inside the calling client (`src/dlls/wexhost`) | n/a | not a separate service; no root command-running verb. It calls system D-Bus services from the client (polkit-gated, rows below) and launches desktop apps with `g_app_info_launch` and `e1s6.c`'s `fork`. **GLib may launch a `DBusActivatable` application by sending `Activate`/`Open` over the session bus** instead of forking (W3), so the app then runs wherever that bus's activation runs. **Disposition (X4): the invariant is that no unconfined bus or activation manager of `wexsys` is reachable.** A bus a client starts itself runs in that client's domain, so activation through it stays confined; an existing unconfined one would not. It holds because: no systemd user manager exists for `wexsys` (masked), so there is no `/run/user/<uid>/bus` and no systemd-backed activation; nothing on the image starts a `dbus-daemon` as `wexsys` outside the helper (the inventory script checks it); at session 0's start the helper **sweeps**: any process of `wexsys` that is neither the server nor one it placed is ended and logged, so a leftover unconfined bus does not survive into a running session 0; a bus of **another** user (a desktop user's session bus, found through X11 autolaunch or an address file) refuses `wexsys` (D-Bus's `EXTERNAL` authentication checks the connecting uid); the passwd home has no `~/.dbus` address file. Leaving `DBUS_SESSION_BUS_ADDRESS` out of the environment only avoids **accidental** discovery; it is not what enforces confinement, since a client can set it itself. Tests: an unconfined `dbus-daemon` of `wexsys` started by root before session 0 starts is gone after the sweep; a client that sets `DBUS_SESSION_BUS_ADDRESS` to a desktop user's bus is refused by that bus; `/run/user/<uid of wexsys>/bus` does not exist; `dbus-launch --autolaunch` from a client starts a bus in that client's domain; `gio launch` of a `DBusActivatable` test application from a client runs it in the client's domain |
+| wexhost | a Wine DLL inside the calling client (`src/dlls/wexhost`) | n/a | not a separate service; no root command-running verb. It calls system D-Bus services from the client (polkit-gated, rows below) and launches desktop apps with `g_app_info_launch` and `e1s6.c`'s `fork`. **GLib may launch a `DBusActivatable` application by sending `Activate`/`Open` over the session bus** instead of forking (W3), so the app then runs wherever that bus's activation runs. **Disposition (X4): the invariant is that no unconfined bus or activation manager of `wexsys` is reachable.** A bus a client starts itself runs in that client's domain, so activation through it stays confined; an existing unconfined one would not. It holds because: no systemd user manager exists for `wexsys` (masked), so there is no `/run/user/<uid>/bus` and no systemd-backed activation; nothing on the image starts a `dbus-daemon` as `wexsys` outside the helper (the inventory script checks it); at session 0's start, and after every restart of the helper, the **sweep** ends every process of `wexsys` outside the server's unit cgroup and the helper's subtree (section 2, "The start-up sweep"), so a leftover unconfined bus does not survive into a running session 0; a bus of **another** user (a desktop user's session bus, found through X11 autolaunch or an address file) refuses `wexsys` (D-Bus's `EXTERNAL` authentication checks the connecting uid); the passwd home has no `~/.dbus` address file. Leaving `DBUS_SESSION_BUS_ADDRESS` out of the environment only avoids **accidental** discovery; it is not what enforces confinement, since a client can set it itself. Tests: an unconfined `dbus-daemon` of `wexsys` started by root before session 0 starts is gone after the sweep; a client that sets `DBUS_SESSION_BUS_ADDRESS` to a desktop user's bus is refused by that bus; `/run/user/<uid of wexsys>/bus` does not exist; `dbus-launch --autolaunch` from a client starts a bus in that client's domain; `gio launch` of a `DBusActivatable` test application from a client runs it in the client's domain |
 | sshd drop-in (`installer/ssh/sshd-wineexplorer.conf`) | | | WineExplorer installs no SSH server; the drop-in gains `DenyUsers wexsys` (and the helper's account) for images where one is added |
 
 **Debian packages on the image (from the package list):**
@@ -697,6 +716,35 @@ socket, timer and path unit with its trigger and the service's `User=`, every PA
 and `pam_access`), cron/at presence, spools and allow files, udev `RUN` rules, NetworkManager dispatcher scripts,
 CUPS backends, MTA presence, and `/dev/userfaultfd`'s mode. Its output for the release image, with a disposition per
 line, is a gate for real protected admission (C13).
+
+### The start-up sweep (the reviewer, X9)
+
+An unconfined process of `wexsys` left from before session 0 started (a bus, a script started by root) could signal
+protected processes. The sweep finds and ends such processes. It keys on **where a process is in the cgroup tree**,
+not on the helper's memory of what it placed, so a restarted helper (whose memory is empty) does not end all of
+session 0:
+
+- **Who is swept:** every process whose real, effective or saved uid is `wexsys`'s and whose cgroup is in neither the
+  server's unit cgroup (`wex-session0.service`, where the server and the processes it starts itself live) nor the
+  helper's delegated subtree (every placed process, `inv-*/launch-*`).
+- **How, without races:** for each candidate pid the helper (root) first takes a **pidfd**, then reads
+  `/proc/<pid>/cgroup` and `/proc/<pid>/status` (uids) through that pid and confirms with the pidfd that the process
+  is still the same one (`pidfd_send_signal` with signal 0 succeeds; a recycled pid would have failed), then ends it
+  with `pidfd_send_signal` (`SIGKILL`). Pid reuse cannot make it kill a different process.
+- **Logging:** each kill at warning level, with the pid, its executable, its cgroup path, its parent's pid and
+  executable, and the reason "unplaced wexsys process".
+- **Fail-safe:** if the candidate set would include the server, or any process inside the helper's subtree or the
+  server's unit cgroup (a sign that the cgroup reading or the unit layout is not what the design expects), the sweep
+  ends nothing, logs an error, and **protected admission is refused until the next session 0 start** (C13).
+- **When:** at session 0's start before any protected admission, and after every restart of the helper.
+- **Not the sweep's:** leftovers of an older session 0 epoch inside the helper's subtree (placed processes of a server
+  that has since restarted) are M6's to handle (epoch ends, as `docs/SESSION0_CROSS_SERVER.md` describes), not the
+  sweep's.
+
+Tests: a `wexsys` process started by root outside both cgroups (an unconfined `dbus-daemon`, a `sleep`) before session
+0 starts is ended, with the warning line; a placed process and the server survive a helper restart and its sweep; a
+test hook that makes the sweep's candidate set include the server makes it end nothing, log an error and refuse
+protected admission.
 
 ### Landlock signal scoping, measured (S1)
 
@@ -790,7 +838,8 @@ runs before the program's entry point. So the protected process's **first execut
 
 1. The server creates an **admission record** (section 3) and asks the helper (or, for a child it dominates, the SCM
    path) to launch.
-2. Before `execve` the launcher, already `session0_user`, sets `PR_SET_NO_NEW_PRIVS`, calls `setsid`, creates the new
+2. Before `execve` the launcher, already `session0_user` through the credential transition of section 2 (groups,
+   capability sets, `PR_SET_NO_NEW_PRIVS`, `setresuid`, in that order, each verified), calls `setsid`, creates the new
    Landlock domain and installs the seccomp filter, closes every descriptor except the prepared set, and `execve`s
    **Wine's preloader**, a statically linked, root-owned executable with no interpreter (`PT_INTERP`) and no dynamic
    dependencies, with the server-built environment (D1). Between the launcher's `setresuid` and the `execve` the child
@@ -1249,8 +1298,9 @@ stock parts; protocol numbers from session 0.
   `SIGTERM`. `timeout` on `wex-s0-run` ends all four (the TERM-ignoring one by `cgroup.kill` after 10 s); killing only
   the script's `wine` front end ends `long.exe` and its `setsid` descendant but not its Windows child, which ends with
   the invocation; a service the payload starts through the SCM survives the invocation.
-- **Account home (W5)**: first-run initialisation and a machine-root update through `wex-s0-run` with an empty
-  `session0-state`; no `EACCES` under the passwd home in the logs of the programs in section 2's table.
+- **Account home (W5, X8)**: first-run initialisation and a machine-root update through `wex-s0-run` with an empty
+  `session0-state`: each program in section 2's table initialised (its state exists where the table says), a second
+  run reuses that state, and no `EACCES` under the passwd home appears in their logs.
 - **B239 (W1)**: the prohibited mutations listed with B239 in section 9, from a client through a read-write reopen,
   all fail (Codex's refinement: an in-range `fallocate` that changes neither content nor size may succeed and is not
   part of the test; hole punching and size-changing `fallocate` are).
@@ -1262,6 +1312,12 @@ stock parts; protocol numbers from session 0.
   keeps running after `wex-s0-run` returns 0; the boot unit's `wex-s0-run wine wineboot.exe --init` leaves the SCM and
   its services running; with `--supervise`, `systemctl stop` of the unit ends the worker; the cancellation tests
   (timeout, `SIGKILL` of the wrapper before completion, a TERM-ignoring payload) still end everything.
+- **Credential transition (X6)**: a launch child's `/proc/<pid>/status` shows the allow-list groups, `wexsys`'s ids
+  three times, all capability sets zero and `NoNewPrivs: 1` before its payload's first instruction (checked from a
+  stopped child); a test hook failing each of the five steps in turn makes the launch fail with the helper's status
+  and no payload runs.
+- **Server groups (X7)**: with `wexsys` given an extra group in NSS by hand, session 0's server refuses to start and
+  logs why.
 - **Groups and capabilities (X5)**: `/proc/<pid>/status` of the server, the helper's children, the SCM and
   representative services and Unix helpers shows exactly the allowed groups and all-zero capability sets; after
   adding a disallowed group to `wexsys` by hand, setup refuses it, and a session 0 restart is required for any group
@@ -1344,6 +1400,16 @@ measure on Linux (the Debian 13 lab VM, section 2): the K4/K6 rows.
 | Item | Where answered |
 |---|---|
 | The B239/B240 session's Windows measurement: `NtQueryVirtualMemory` needs only `QUERY_LIMITED` for the basic, mapped-file, image and region classes | section 2 inventory and section 6a: memory layout queries stay as Windows; B240 dropped from the prerequisites (section 9); B239's design recorded |
+
+## After draft 10 (draft 11)
+
+| Item | Where answered |
+|---|---|
+| X6 (Codex, blocking) the credential-drop order failed every launch | section 2, groups and capabilities: the launch child sets groups, clears ambient and inheritable and drops the bounding set while `CAP_SETPCAP` is still effective, sets NNP, then `setresuid` clears the rest; each step verified; tests per step |
+| X7 (Codex) `SupplementaryGroups=` only adds | section 2: the server checks its actual groups at start-up and refuses to run with any outside the allow-list |
+| X8 (Codex) the passwd-home check was negative | section 2 and section 8: positive first-run initialisation, persisted state reused by a second run |
+| X9 (the reviewer) the sweep keyed on the helper's memory | section 2, "The start-up sweep": keyed on cgroup membership, pidfd before reading `/proc`, warning per kill, fail-safe refusing admission, at start and after helper restarts, old epochs left to M6 |
+| Codex's acceptance gates | the status paragraph: image inventory, kernel enforcement, B239/B241, compatibility, the performance threshold (pending the owner) |
 
 ## After draft 9 (draft 10)
 
