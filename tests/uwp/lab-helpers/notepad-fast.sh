@@ -29,7 +29,7 @@ t=Tahoma; fc-list | grep -q -i selawik && t=Selawik
   WINEDEBUG=-all $b/wine reg add 'HKLM\Software\Wine\Fonts\Replacements' /v "$n" /t REG_SZ /d "$t" /f > /dev/null 2>&1
 done
 [ -n "$NP_NOFONTS" ] || grep -a -o -E '"[A-Za-z ]+=[A-Za-z ]+"' $c/ovr13i-s71c.sh | tr -d '"' | while IFS= read -r pair; do
-  WINEDEBUG=-all $b/wine reg add 'HKCU\Software\Wine\Fonts\Replacements' /v "${pair%%=*}" /t REG_SZ /d "${pair#*=}" /f > /dev/null 2>&1
+  WINEDEBUG=-all $b/wine reg add 'HKCU\Software\Wine\Fonts\Replacements' /v "${pair%%=*}" /t REG_SZ /d "${pair#*=}" /f > /dev/null 2>&1 < /dev/null
 done
 for v in AppsUseLightTheme SystemUsesLightTheme; do
   WINEDEBUG=-all $b/wine reg add 'HKCU\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize' /v $v /t REG_DWORD /d 1 /f > /dev/null 2>&1
