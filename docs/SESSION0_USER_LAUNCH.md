@@ -254,7 +254,11 @@ The reviewer's R1 to R5 are built as written; the notes N1 to N5 are answered he
 - **R3** the launch entry records the process its launcher created; `set_session_launch_result` accepts only that
   process, still suspended and the launcher's child. A launch that times out or whose services.exe went away ends
   its suspended child.
-- **R4** the audit of section 7 is in: the session's service manager reports each launch to the System log under the
+- **R4** the audit of section 7 is in. Not from the session's service manager: advapi32's `ReportEvent` is still a
+  stub (the Event Log's L2 client is not built), and neither it nor the caller is the one to write its own audit.
+  Session 0's server queues each launch's outcome (at most 64, the oldest dropped; its log keeps every line);
+  session 0's EventLog service takes them (`get_session_launch_audit`: SYSTEM with SeTcbPrivilege in session 0 only)
+  and, at most a second later, writes them to the System log (the launch token's user as the record's SID) under the
   source **"WineExplorer Session 0"**, event **9100** (started) or **9101** (refused). Inserts: %1 the caller's
   process in session 0, %2 the session, %3 the user, %4 the image, %5 the command line (at most 256 characters),
   %6 the result. The server's log line stays.
@@ -265,8 +269,10 @@ The reviewer's R1 to R5 are built as written; the notes N1 to N5 are answered he
   (restricted, filtered) and any other modified token give 5; a restriction cannot yet be carried faithfully to the
   user's server, so it is refused rather than widened.
 - **N3** `SetTokenInformation(TokenSessionId)` on a copy of a session 0 token gives a token that still belongs to
-  session 0's server: `CreateProcessAsUser` with it runs the program in session 0 (reporting the session id set).
-  Only `WTSQueryUserToken`'s token crosses servers. Suite row `ul_sessionid_copy_runs_in_session0`.
+  session 0's server: `CreateProcessAsUser` with it runs the program in session 0's server, as SYSTEM with the machine
+  prefix, and the process is a process of session 0 (its session comes from its server, not from the token's field;
+  Windows would put it in session N). Nothing crosses: only `WTSQueryUserToken`'s token does. Suite row
+  `ul_sessionid_copy_runs_in_session0`.
 - **N4** the image check compares device as well as file index and size.
 - **N5** the cap table: pending slots are never reused for another caller; a full table refuses (1450), no eviction.
 

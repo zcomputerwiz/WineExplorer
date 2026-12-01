@@ -7039,12 +7039,12 @@ ULEVR="$(ul_evcount 9101 | sed -n 's/^events //p')"
 [ "${ULEVR:-0}" -ge 3 ] || fail "ul_launch_refusal_in_event_log: ${ULEVR:-0} entries 9101"
 ok ul_launch_refusal_in_event_log
 # N3: SYSTEM's own token with its TokenSessionId set to the user's session (the classic Windows pattern) is not a
-# launch: the process is created in session 0's server (its prefix the machine root) with session id N, like the
-# consent broker's elevated processes; checks keyed on "session 0's process" must use the server, not the id
+# launch: the process is created in session 0's server (its prefix the machine root) and is a process of session 0
+# (the process's session comes from its server, not from the token's field); only WTSQueryUserToken's token crosses
 ULN3=/tmp/wts-ul-n3.txt; rm -f "$ULN3"; touch "$ULN3"; chmod 666 "$ULN3"
 s0_wine "$ROOT/probes/wtsprobe64.exe" sessid "$(ul_img 64)" "$ULSTD" "$(winpath "$ULN3")" | tr -d '\r' |
     grep -q '^sessid=PASS' || fail ul_sessionid_copy_runs_in_session0
-grep -qx "session $ULSTD" "$ULN3" && grep -q '^unix WINEPREFIX .*machine' "$ULN3" ||
+grep -qx "session 0" "$ULN3" && grep -qx "user S-1-5-18" "$ULN3" && grep -q '^unix WINEPREFIX .*machine' "$ULN3" ||
     { cat "$ULN3" >&2; fail ul_sessionid_copy_runs_in_session0; }
 ok ul_sessionid_copy_runs_in_session0
 rm -f "$ULN3"
