@@ -6929,6 +6929,10 @@ mkdir -p "$UL" && cp "$ROOT/probes/wtsprobe64.exe" "$ROOT/probes/wtsprobe32.exe"
     fail "s0_userlaunch: cannot place the probe in ProgramData"
 ul_img() { echo "C:\\ProgramData\\wexwts\\wtsprobe$1.exe"; }
 STDHOME="$(getent passwd "$STD" | cut -d: -f6)"
+# the user's profile folder, as the user's first logon leaves it (the fixture user never logs on; the acceptance tests
+# make it the same way): a launch goes only to a logged-on session, whose profile exists
+install -d -o "$STD" -g "$(id -gn "$STD")" "$STDHOME/.wine/drive_c/users/$STD" ||
+    fail "s0_userlaunch: cannot make the user's profile folder"
 ul_out() { echo "$STDHOME/wts-ul-$1.txt"; }
 ul_s0() { wts_s0_ul "$@"; }
 wts_s0_ul()   # name bits launch-args...: the session 0 probe's launch mode, PASS expected
@@ -6978,9 +6982,7 @@ ok ul_launch_a1_closed_before_it_ran_is_ended
 ul_s0 ul_launch_image_outside_shared_trees_2 64 "$ULSTD" "$(winpath "$ROOT/probes/wtsprobe64.exe")" \
     "$(winpath "$(ul_out outside)")" outside -
 ul_s0 ul_launch_cwd_outside_becomes_profile 64 "$ULSTD" "$(ul_img 64)" "$(winpath "$(ul_out cwd)")" cwd 'Z:\tmp'
-# the profile directory when it exists on disk, else the system directory (a service's default)
-if [ -d "$STDHOME/.wine/drive_c/users/$STD" ]; then ULCWD='^cwd .*users'; else ULCWD='^cwd .*system32'; fi
-grep -qi "$ULCWD" "$(ul_out cwd)" ||
+grep -qi "^cwd .*users.$STD" "$(ul_out cwd)" ||
     { cat "$(ul_out cwd)" >&2; echo "the user's own:" >&2; grep '^env\|^cwd' "$(ul_out self)" >&2
       fail ul_launch_cwd_is_the_profile_directory; }
 ok ul_launch_cwd_is_the_profile_directory
