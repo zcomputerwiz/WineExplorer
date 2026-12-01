@@ -6491,6 +6491,9 @@ if section s0_xsection; then set +e; ( section_enter
 # name gives 6; the holder's name is session 0's; SEC_RESERVE is committed whole on both sides; the backing a holder
 # maps is session 0's sealed memfd (checked by root); Local\ stays per session; the creator's cap holds; a
 # user's view outlives a restart of session 0.
+# In the normal suite's second run this is the first section to start session 0's services, which make
+# system32\GroupPolicy (Group Policy's own folder; c3_std declares it in the first run): kept (B199)
+sec_leaves system32/GroupPolicy
 for b in 64 32; do
     if [ $b = 64 ]; then CC=x86_64-w64-mingw32-gcc; else CC=i686-w64-mingw32-gcc; fi
     $CC -O2 -Wall -o "$ROOT/probes/x5probe$b.exe" "$SRC/scripts/x5-section-probe.c" -ladvapi32 ||
