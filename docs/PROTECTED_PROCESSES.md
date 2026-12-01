@@ -1,11 +1,16 @@
-# Protected processes (PP and PPL) in session 0 (B238 design note, draft 7)
+# Protected processes (PP and PPL) in session 0 (B238 design note, draft 8)
 
-Status: **draft 7, 2026-12-01, for the Session 0 reviewer and then Codex. Design only, no code.** Draft 7 answers
-the reviewer's two required items on draft 6, both about the owner's "must not interfere with intended
-functionality" and this note's own in-scope rule (a Windows route to an unconfined process of session 0's account):
-Q1, who uses session 0's master socket today and what replaces it (section 2, "Every connection is bound", and
-section 6b); Q2, every Linux route to an unconfined `session0_user` process and what closes it (section 2). Nothing
-here is implemented; B206's blanket refusal (577) stays until this note is signed off and built.
+Status: **draft 8, 2026-12-01, for the Session 0 reviewer and Codex. Design only, no code.** Nothing here is
+implemented; B206's blanket refusal (577) stays until this note is signed off and built.
+
+Draft 8 answers Codex's review of draft 7 (items V1-V8 below) and the reviewer's additions on draft 7 (T1: a launch
+made on a process's behalf gets that process's token and job; supplementary groups; the optional abstract-socket
+scope). The central change (V1, V2): **no session 0 client is admitted on the strength of something it holds**;
+every session 0 Windows process is placed in its domain by a trusted launcher (the native helper or the protected
+SCM) before it runs, and is admitted by its kernel-verified identity against a one-use record that launcher
+registered. Draft 7 answered the reviewer's Q1 (the master socket's users) and Q2 (routes to an unconfined process of
+session 0's account); draft 8 replaces Q2's plan with an inventory of the image (section 2). "Changes from draft 7"
+at the end maps every item.
 
 Draft 6 answered Codex's review of draft 5 (items K1-K8 below; all of K1-K5 and K7 are about making Windows' own
 guarantee real on Linux, so they sit in section 6a's "kept for a Wine/Linux reason" column) and the reviewer's
@@ -391,7 +396,12 @@ being written in):
   helper are the only session 0 processes outside a Landlock domain.
 - **Only the signal scope is used.** The ruleset handles no filesystem access, no network access and no
   abstract-socket scope, so files, sockets, named pipes, RPC and COM between session 0 processes are unchanged
-  (section 6b).
+  (section 6b). **The abstract-socket scope** (`LANDLOCK_SCOPE_ABSTRACT_UNIX_SOCKET`, the reviewer's optional item)
+  is not adopted: it stops a process in a domain from connecting to abstract sockets created outside its domain,
+  which D-Bus session buses and X11 (both use abstract addresses on Linux) and other daemons' sockets rely on, and no
+  protected process is reachable through an abstract socket it did not create (protected processes use Wine's server
+  objects and named pipes, which are server-mediated). It can be added per protected process later if one listens on
+  an abstract socket.
 - **Every session 0 client runs in a Landlock domain with `LANDLOCK_SCOPE_SIGNAL`** from launch, and **every
   route to a session 0 connection is bound to a launch the server authorised** (K1, below), so a process outside a
   domain cannot become a session 0 client by any Windows route. Domains survive `execve` and are inherited by every
@@ -402,8 +412,12 @@ being written in):
   proposal, with Codex's conditions, K8 below): it forks, and the child sets `PR_SET_NO_NEW_PRIVS`, creates a new
   domain **nested in the SCM's** and installs the filter before `execve`. A nested child cannot signal the SCM or its
   siblings (both are outside its domain: measured), and the SCM, which dominates it, can signal it, which matches the
-  Windows rule. (c) An ordinary client creating an ordinary child (`CreateProcess` in an unprotected service) forks
-  as today; the child inherits the parent's domain and filter.
+  Windows rule. (c) **An ordinary client creating an ordinary Windows child** (`CreateProcess` in an unprotected
+  service) no longer forks it itself: the server asks the helper, which places the child in a new domain nested in
+  nothing (a sibling) with the filter (V1: a child the client forked could not be told apart from a process the
+  client handed its connection to). (d) **Unix programs** a client starts (`fork_and_exec` of a non-PE file) are
+  still forked by the client and inherit its domain and filter; they are not Wine clients unless they run `wine`,
+  which then asks for a placed launch (below).
 - **Each protected process the SCM does not dominate gets a sibling domain from the helper** (PP Windows, 0x52, is
   PP and so not dominated by the PPL WinTcb SCM). A process in a domain cannot signal any process outside its domain
   or its nested domains (measured), so no unprotected client and no lower-protected process can signal a protected
@@ -420,8 +434,11 @@ being written in):
     for other pids (these are also `ptrace`-checked; the filter does not depend on that);
   - `io_uring_setup`, `io_uring_enter`, `io_uring_register`: refused (`ENOSYS`), because io_uring operations are not
     seen by seccomp (K6); Wine does not use io_uring (no call in ntdll or the server);
-  - `userfaultfd` and `/dev/userfaultfd`: refused (K6: a fault handler on a shared mapping could stall another
-    process's faults; Wine does not use it);
+  - `userfaultfd(2)`: refused; and the device route (V8): `/dev/userfaultfd` stays mode 0600 root (the kernel's and
+    Debian's default; the image's udev rules and the inventory confirm no rule loosens it), and the filter refuses
+    every `ioctl` whose command is in the userfaultfd range (`USERFAULTFD_IOC_NEW` and the `UFFDIO_*` commands, type
+    0xAA), so neither a device descriptor nor a fault-handler descriptor received from elsewhere can be used (K6: a
+    fault handler on a shared mapping could stall another process's faults; Wine does not use it);
   - both ABIs: the filter has rules for `AUDIT_ARCH_X86_64` and `AUDIT_ARCH_I386` (32-bit code can enter the kernel
     through `int 0x80` in any process, WoW64 included) and refuses x32 syscall numbers; pid arguments are compared as
     32-bit values (K6).
@@ -450,87 +467,170 @@ being written in):
   and of the seccomp installation over its connection; any failure ends the launch (no fallback), so the gate is
   successful enforcement, not only the kernel version (Codex's note on C13).
 
-### Every connection is bound to an authorised launch (K1)
+### Admission: trusted placement, then kernel-verified identity (K1, V1, V2)
 
-Draft 5 recognised a confined client by `NoNewPrivs: 1` and `Seccomp: 2` in `/proc/<pid>/status`. Any process can set
-both itself (an allow-all filter is still a filter), so that check is **dropped**, and nothing is inferred from
-`/proc` status. Instead, a process can reach session 0's server only through a channel the server created for that
-launch:
+Draft 5 trusted `/proc` status bits (forgeable); draft 7 trusted possession of an inherited socket (a confined client
+can pass the real descriptor with `SCM_RIGHTS` to an unconfined process of the same uid, for example one a root
+daemon started, which is in scope), and its `SO_PEERCRED` check named the socketpair's creator, not the child that
+inherited the endpoint (today ntdll creates that socketpair, `dlls/ntdll/unix/process.c` near line 817, and hands an
+end to `new_process`, `server/process.c` near line 888). Draft 8 keeps four checks apart, as Codex asks:
 
-- **A child created through `new_process`** (Wine's normal path) receives a server socket the server made for that
-  process object, carried to the child as an inherited descriptor (`WINESERVERSOCKET`). The socket is the one-use
-  record: it belongs to that process object only, the server accepts its first request only from a peer whose pid is
-  the one the launcher reported (`SO_PEERCRED` and a pidfd taken at once), and it cannot be reused after that
-  process's first `init_process`. A forked child of a confined parent is confined by descent; the binding to the
-  reported pid is what makes "descent" checkable.
-- **The master socket** (`<server dir>/socket`, where Wine's first process and tools such as `wineserver -k`
-  connect) accepts, in session 0, only peers holding a **one-use launch record** the server issued to the helper or
-  to the root launcher of session 0's first clients, bound to the pid the helper reports, or a **descendant-launch
-  capability** (below). Any other connection to the master socket is refused and logged.
-- **Who uses the master socket today (Q1), and the replacement.** Every current user starts Wine as session 0's
-  account from root with `runuser`, which makes a fresh process outside any domain:
+1. **Confinement by placement.** Every session 0 Windows process is created by a **trusted launcher**: the native
+   helper (outside any domain) or, for children it dominates, the protected SCM's own launch path (section 2,
+   placement). The launcher forks, applies `PR_SET_NO_NEW_PRIVS`, the new Landlock domain and the seccomp filter, and
+   only then `execve`s; each step's result goes back to the launcher before `execve`, and a failure ends the launch.
+   No Windows client forks a Wine client any more (section 2, "Where domains come from", c).
+2. **Launch authorisation.** The server creates the process object for a `new_process` request it accepts (from a
+   client, the SCM, `wex-s0-run`, or a placed-launch request, below), and issues a **launch record** for it to the
+   launcher, over the launcher's own authenticated channel.
+3. **Child identity.** The launcher sends the server the child's **pidfd** (by `SCM_RIGHTS`, taken right after
+   `fork`, so pid reuse cannot confuse it) together with the record. The child, at its first message on a fresh
+   connection to the master socket, sends `SCM_CREDENTIALS` (the kernel fills in the sender's real pid, uid and gid;
+   a process cannot claim another pid without `CAP_SYS_ADMIN`, out of scope) and the record's id. The server checks
+   the credentials' pid against the pidfd it holds (the pattern `server/request.c` near lines 380-449 already uses
+   for its trusted peers), the uid against session 0's account, and the pidfd's process still being alive.
+4. **One-use consumption.** The record is consumed by that connection and bound to that process object; a second
+   connection with the same record, or a record whose pidfd's process has exited, is refused and logged.
 
-  | User | Where | What it does | Replacement |
-  |---|---|---|---|
-  | Group Policy refresh (production) | `installer/scripts/wex-gpupdate.sh` near line 151, `s0_wexpolicy()` | runs `wine wexpolicy` as session 0's account on the machine root | `s0_wexpolicy()` calls `wex-s0-run` |
-  | Image build and update | `scripts/setup-machine-root.sh` near line 265, `machine_wine()` | runs Wine steps on the machine root through session 0 | `machine_wine()` calls `wex-s0-run` when `S0_CLIENT=1` |
-  | The suite's session 0 helpers | `scripts/test_sysrun_server.sh` `s0_run()` near line 825 and `s0_wine()` near line 4972, used by nearly every `s0_*` and `gp_*` section | start programs of session 0 (its service manager, probes, `reg`) | both call `wex-s0-run`; nothing else in the sections changes |
-  | Session 0's service manager at boot | `wex-session0-services.service` (the unit `s0_run`'s comment names) | starts `services.exe` | the unit's command becomes `wex-s0-run`, which for `services.exe` takes the protected `server`-mode admission path (section 1) |
-  | `wineserver -k`, `wineserver -w` on session 0 | system tier scripts | control the server, run no Windows code | allowed: these requests are server control from root-started tools; they become `wex-s0-run --server-control`, which the server accepts only for its control requests |
-  | Account and polkit checks | `installer/tests/ad/accountsd-guest.sh` (`runuser -u "$S0_ACCOUNT" -- busctl ...`) | run `busctl` as session 0's account to check that polkit refuses it | not a Wine client: unchanged; they now also confirm the Q2 closures |
+**Nothing a client holds admits anyone.** The `new_process` socketpair goes away for session 0 (the child opens its
+own connection, as above); a descriptor passed to an unconfined process of session 0's account gives it nothing,
+because admission needs a record registered by a trusted launcher for that exact process.
 
-  **`wex-s0-run [--cwd DIR] [VAR=VALUE...] PROGRAM [ARGS...]`** (the reviewer's suggestion): a root-only command
-  (mode 0700, and the helper's control socket accepts only uid 0 for this verb) that asks the native helper to launch
-  `wine PROGRAM ARGS` as session 0's account into a new unprotected domain with the filter, with a one-use launch
-  record bound to the pid it reports. It passes its own fds 0-2 to the child (so pipes such as `| tr -d '\r'` and
-  redirections keep working), the directory, and the listed variables from an allow-list (`WINEDEBUG`,
-  `WINEDLLOVERRIDES`, `LANG`, `LC_*`; `WINEPREFIX` and `HOME` are fixed by the helper to the machine root, as the
-  scripts set them today); it waits and exits with the child's exit status (`timeout` around it keeps working). Each
-  script changes in one function. On a machine without session 0 (`S0_CLIENT=0`, plain prefixes, development mode)
-  the scripts keep their current paths.
-- **A Unix script that a session 0 service runs and that calls `wine` itself is served** (Q1's decision). Windows
-  services run batch files and scripts that start programs, and installers and management agents do the same through
-  Unix helpers; refusing it would break intended functionality. It is safe because the script is a descendant of a
-  confined client and so already in that client's domain under its filter. To let its `wine` connect without the
-  master socket, ntdll's Unix launch (`fork_and_exec`/`spawn_process`) in session 0 gives the child a
-  **descendant-launch capability**: an inherited descriptor (named in the child's environment as `WINE_S0_LAUNCH_FD`)
-  for a socket the server issued to the launching process. A `wine` started anywhere below it connects through that
-  descriptor instead of the master socket; the server accepts the connection as a new process of that launcher's
-  domain (it binds the new connection to the connecting pid, as for any launch). The capability is reachable only by
-  inheritance from a confined process or by `SCM_RIGHTS` from one, so only confined processes hold it; it grants a
-  connection, nothing else (no protection, no other process's handles). A Unix program started by a **protected**
-  process goes through the helper (section 2, placement) and receives a capability for an unprotected domain.
-- **The helper and the root launcher** are authenticated by the server as today's trusted peers are
-  (`server/session0.c`: credentials of the configured account, a pidfd pin, not dumpable); they are not reachable from
-  Windows code.
-- **Every route is listed**: `new_process` sockets, the master socket, the sysrun and session-link sockets (which carry
-  other servers, not session 0 clients), and the helper's own channel; the implementation audit checks there is no
-  other `accept` or socket hand-out in the server.
+**The master socket's other users (Q1, V6, V7).** Every current user starts Wine as session 0's account from root,
+outside any domain. Each moves to `wex-s0-run`, a root-only command that asks the helper for a placed launch:
 
-### Routes to an unconfined `session0_user` process, and what closes each (Q2)
+| User | Where | What it does | Replacement |
+|---|---|---|---|
+| Group Policy refresh (production) | `installer/scripts/wex-gpupdate.sh` near line 151, `s0_wexpolicy()` | `wine wexpolicy` as `wexsys` on the machine root, with a narrow `env -i` environment, `</dev/null 2>/dev/null`, `PIPESTATUS[0]` | `s0_wexpolicy()` calls `wex-s0-run` with exactly the same variables and redirections; `PIPESTATUS[0]` keeps working because `wex-s0-run` exits with the child's status |
+| Policy file staging | `wex-gpupdate.sh` near line 438, `stage_file()` | `runuser -u wexsys -- cat FILE` (reads a file as the account) | unchanged: it runs `cat` with fixed arguments, not a Wine client; it cannot be steered into running code (in the Q2 inventory as such) |
+| Domain state for Windows programs | `installer/scripts/wex-domain-join.sh` near line 156, `refresh_state()` (root, per connection on `wex-domain-join.socket`, which group `wexsys` may connect to) | `systemd-run -p User=wexsys wex-domain-state.sh`, which calls `wine reg add` | `refresh_state()` calls `wex-s0-run` |
+| Image build and update | `scripts/setup-machine-root.sh` near line 265, `machine_wine()` | Wine steps as the account, with a temporary writable `S0_WINE_HOME` (so caches stay out of the machine root), `WINELINKFAKEDLLS=1` and other variables, a configured Wine binary and machine root | `machine_wine()` calls `wex-s0-run --home "$S0_WINE_HOME" --prefix "$MACHINE_ROOT" --wine "$WINE_BIN" --path ... VAR=VALUE...` with exactly today's variables |
+| The suite's session 0 helpers | `scripts/test_sysrun_server.sh` `s0_run()` near line 825, `s0_wine()` near line 4972, used by nearly every `s0_*` and `gp_*` section | start programs of session 0 (its SCM, probes, `reg`), with `timeout 120` | both call `wex-s0-run` with today's variables; `timeout` keeps working (cancellation below) |
+| Session 0's SCM at boot | `wex-session0-services.service` (`User=wexsys`, `ExecStart=wine wineboot.exe --init`) | starts session 0's services | the unit runs `wex-s0-run` as root; for `services.exe` the server takes the protected `server`-mode admission path (section 1) |
+| `wineserver -k`, `-w` on session 0 | system tier scripts | server control, no Windows code | `wex-s0-run --server-control`, accepted only for control requests |
+| Account and polkit checks | `installer/tests/ad/accountsd-guest.sh` | `runuser -u wexsys -- busctl ...` (expects polkit to refuse) | not a Wine client: unchanged |
 
-The sandbox holds only while every process of session 0's account that runs code an attacker could influence is in
-a domain. An unconfined process of that account could signal a protected process directly. Root and Linux-level
-access to the account are out of scope; what is in scope is a **Windows route**: code in a confined session 0 client
-(Windows code, or a Unix program it starts) asking some Linux facility to start a process as `session0_user` outside
-its domain. Every such facility, and what closes it:
+**`wex-s0-run`** (root-only: mode 0700, and the helper accepts this verb only from uid 0, checked with
+`SCM_CREDENTIALS`):
 
-| Route | How it would work | What closes it |
+- **Inputs, selected by root** (root is trusted; the child is confined either way): `--prefix` (default the
+  configured machine root), `--home` (default the machine root; `setup-machine-root.sh` passes its temporary
+  writable home), `--wine` (default the installed Wine; any path given must be root-owned and not writable by group
+  or others, as the loader rules require), `--path`, `--cwd`, and `VAR=VALUE` pairs. The child's environment is
+  exactly these (`env -i` semantics, as the scripts use today); no allow-list, so `WINELINKFAKEDLLS=1` and the others
+  pass; `s0_wexpolicy()` keeps its narrower set by passing only what it passes today. Writable state for programs
+  that do not use `$HOME`: the helper sets `XDG_CACHE_HOME`, `XDG_CONFIG_HOME`, `XDG_DATA_HOME` and `XDG_STATE_HOME`
+  under `/var/lib/wineexplorer/session0-state` (owned by `wexsys`) unless root passes them; a Unix program that
+  writes under `getpwuid()`'s home gets `EACCES` there (the passwd home is root-owned, Q2), a compatibility
+  limitation listed in section 6b.
+- **Standard streams:** its own fds 0-2 go to the child (by `SCM_RIGHTS` through the helper); pipes and redirections
+  behave as today.
+- **Exit status:** it waits and exits with the child's status, or `128 + signal` if the child was killed by a signal,
+  as a shell reports it.
+- **Cancellation (V7):** `wex-s0-run` forwards `SIGTERM`, `SIGINT`, `SIGHUP` and `SIGQUIT` it receives to the helper,
+  which sends the same signal to the child's process group (the child is a session leader). If `wex-s0-run` dies or
+  its connection closes, the helper sends `SIGTERM` to the child's process group, then `SIGKILL` 10 seconds later if
+  it is still there, and reaps it. So `timeout 120 wex-s0-run ...` ends the payload when the timeout fires, and a
+  killed wrapper does not leave a payload behind.
+- **Cgroup and unit ownership (V7):** the helper moves the child into the wrapper's cgroup (writing its pid to that
+  cgroup's `cgroup.procs`) before `execve`, so a unit that runs `wex-s0-run` (the SCM's boot unit, `wex-gpupdate`)
+  owns its payload: `systemctl stop` and the unit's `KillMode=control-group` reach it, resource accounting is
+  unchanged. Launches the server asks for on a Windows creator's behalf go into the creator's cgroup the same way.
+- **Terminal (V7):** the child is a new session (`setsid`) with no controlling terminal. A terminal on fds 0-2 still
+  carries input and output, and Ctrl+C at that terminal reaches the wrapper and is forwarded; job control (Ctrl+Z,
+  `fg`) and programs that need a controlling terminal are **not supported** through `wex-s0-run`. Session 0's users
+  of it are non-interactive (unit commands, scripts, the suite), so nothing current loses anything; it is listed as a
+  limitation.
+- On a machine without session 0 (`S0_CLIENT=0`, plain prefixes, development mode) the scripts keep their current
+  paths.
+
+**A Unix script that a session 0 service runs and that calls `wine` itself is served (Q1, V1, T1).** Windows services
+run scripts that start programs; refusing it would break intended functionality. In session 0, ntdll's Unix launch
+gives the child a **placed-launch capability**: an inherited descriptor (named in the environment as
+`WINE_S0_LAUNCH_FD`) for a socket the server issued to the launching Windows process. It is **a right to ask, not a
+right to connect**: a `wine` started below it sends its command line, current directory, environment block and fds
+0-2 through it, and the server then creates the new process object and has the helper place it (steps 1-4 above),
+like any `CreateProcess`. The `wine` front end waits and relays the exit status. So:
+
+- **T1 (the reviewer):** the new process gets a copy of the **issuing process's primary token and its job**, as if
+  that process had called `CreateProcess` itself; never LocalSystem by default. (Today `server/process.c` near line
+  933 gives every parentless session 0 connection LocalSystem: B241, the orchestrator's, fixed separately before B238
+  with the same capability.)
+- A process that receives the descriptor some other way, including an unconfined process of the account started by a
+  root daemon (V1), can only ask for a **placed, confined** process with the issuer's token and job, which the issuer
+  could have started itself; it is never admitted as a client itself. The capability lives as long as a holder keeps
+  the descriptor open; the token and job are copied when it is issued.
+- A Unix program started by a **protected** process goes through the helper (section 2, placement) and receives a
+  capability for an unprotected process's token, never the protected process's protection.
+
+### Routes to an unconfined process of session 0's account: the image inventory (Q2, V5)
+
+The sandbox holds only while every process of session 0's account (`wexsys`) that runs code an attacker could
+influence is in a domain. An unconfined process of that account could signal a protected process directly. Root and
+Linux-level access to the account stay out of scope; **a trusted root service doing what it was built for, steered
+by a confined client, is in scope** (Codex). The inventory below comes from the image's sources in this repository:
+the live-build package list (`installer/live-build/config/package-lists/wineexplorer.list.chroot`) and WineExplorer's
+own units, D-Bus services, polkit rules and sshd drop-in (`installer/systemd`, `installer/dbus`, `installer/polkit`,
+`installer/ssh`). Debian's own priority-required/important packages that live-build adds, and package postinst
+side effects, are only visible on a built image: the script `scripts/b238-route-inventory.sh` (P5, specified below)
+lists them on an installed image, and its output for the release image is attached to the implementation's review
+(the build machine is the orchestrator's).
+
+**The account itself (found during this inventory).** `wexsys` is created with `--home-dir "$MACHINE_ROOT"`
+(`scripts/setup-machine-root.sh` near line 707): its passwd home is the machine root, **which the account can
+write**, so `.ssh/authorized_keys`, `.forward` or `.config/systemd/user` could be planted there today by any
+session 0 client. Fix: the passwd home becomes `/var/lib/wineexplorer/session0-home`, owned by root, mode 0555 and
+empty; `HOME` stays the machine root in the environment Wine gets (the scripts and the helper set it explicitly), so
+Wine behaves as today. **Supplementary groups (the reviewer):** `wexsys` may be in its own group and session 0's
+system group only (no `docker`, `lxd`/`incus`, `libvirt`, `disk`, `kvm`, `adm`, `shadow`, `sudo`, `video`...); the
+inventory script checks `id -G wexsys` against that allow-list, and setup removes anything else.
+
+**WineExplorer's own units and services (from the repository):**
+
+| Entry | Runs as, trigger | Reachable by `wexsys`? | Disposition |
+|---|---|---|---|
+| `wex-session0.service` | `wexsys`, `wineserver --session0` at boot | no (systemd starts it) | the server: outside any domain by design |
+| `wex-session0-services.service` | `wexsys`, `wine wineboot.exe --init` | no | **today an unconfined Wine client**: becomes `wex-s0-run` (Q1) |
+| `wex-gpupdate.path` → `wex-gpupdate.service` | root; `PathChanged=` on the `Refresh` file in the machine root, which `wexsys` writes | yes: a client can trigger a refresh | the service's Wine step becomes `wex-s0-run` (Q1); its `runuser ... cat` reads files only. Triggering a refresh is intended (gpsvc does it) |
+| `wex-gpupdate.timer` → `wex-gpupdate-background.service` | root, every 5 min | no | as above |
+| `wex-domain-join.socket` (`/run/wex-domain-join.sock`, root:wexsys 0660, `Accept=yes`) → `wex-domain-join@.service` | root, `NoNewPrivileges=true`, per connection | **yes** | its `refresh_state()` starts `wex-domain-state.sh` as `wexsys` through `systemd-run` (an unconfined Wine client): becomes `wex-s0-run` (Q1). Its other verbs act as root on the join (by design, for session 0); the implementation audit lists each verb's inputs |
+| `wex-domain-query.socket` (0666) → `wex-domain-query@.service` | `DynamicUser=true` per connection | yes | runs as a dynamic uid, not `wexsys`: no route to the account |
+| `wex-accountsd.socket` (root:wexsession0 0660) → `wex-accountsd.service` | `wexaccounts` | if `wexsys` is in `wexsession0` | another account; it creates and deletes users through accountsservice under polkit (the account-checks test shows polkit refuses `wexsys`); no process as `wexsys` |
+| `wex-journal-bridge.socket` (wexjournal:wexsys 0660) → service | `wexjournal` | yes | another account; writes the journal; no process as `wexsys` |
+| `wexprefetchd.socket` (0666) | `wexcache` | yes | another account; no process as `wexsys` |
+| `wex-accounts.path`, `wex-accounts-blank.path` (`/etc/passwd`, `/etc/shadow`, `/etc/group`) | root | no (root-owned files) | not triggerable by `wexsys` |
+| `wex-accounts.timer` and the boot units (`wex-boot1`, `wex-bootlog`, `wex-failure-check`, `wex-oobe`, `wex-setup`, `wex-textsetup`, `wex-startup-check`, `wex-timesync1`, `wex-locale-gen`, `wex-journal-bridge`) | root or their own accounts, at boot or by timer | no direct trigger | none starts a process as `wexsys` (repository grep for `runuser`, `setpriv`, `su`, `systemd-run` with `User=wexsys`: only the three rows above) |
+| D-Bus `org.wineexplorer.Boot1`, `org.wineexplorer.TimeSync1` | root, activated as `wex-boot1.service`, `wex-timesync1.service`, polkit-gated (`installer/polkit/*.policy`) | callable | act as root on boot and time settings; start nothing as `wexsys`; polkit rules decide who may call |
+| wexhost | a Wine DLL inside the calling client (`src/dlls/wexhost`) | n/a | not a separate service: it calls system D-Bus services from the client and launches desktop apps (`g_app_info_launch`, `e1s6.c`'s `fork`) **inside the caller's own domain**; no root command-running verb |
+| sshd drop-in (`installer/ssh/sshd-wineexplorer.conf`) | | | WineExplorer installs no SSH server; the drop-in gains `DenyUsers wexsys` (and the helper's account) for images where one is added |
+
+**Debian packages on the image (from the package list):**
+
+| Package (class) | Route | Disposition |
 |---|---|---|
-| `ssh localhost` as `session0_user` | plant a key in the account's `~/.ssh/authorized_keys`, then log in; sshd's session process runs as the user outside any domain | the account has `/usr/sbin/nologin` as its shell and a locked password; its **home is a root-owned directory it cannot write** (not the machine root: the scripts pass `HOME` explicitly, so nothing needs the passwd home), so no `authorized_keys`, `.forward` or user unit can be planted; and a drop-in `/etc/ssh/sshd_config.d/wineexplorer.conf` with `DenyUsers` for session 0's account and the native helper's account |
-| systemd user manager, linger, `systemd-run --user` | a user manager (`user@UID.service`) would run units outside any domain | no login session ever starts one (no shell, `runuser`'s PAM stack does not include `pam_systemd`); linger is refused by a polkit rule for the account (`org.freedesktop.login1.set-user-linger`, `set-self-linger`); `user@UID.service` for the account is masked; `systemd-run --user` then finds no user bus and fails |
-| systemd system units (`systemd-run`, `StartTransientUnit`, `systemctl start`) with `User=` | the system manager starts a unit as the account, outside any domain | polkit `org.freedesktop.systemd1.manage-units` is refused for the account (the account-checks test already confirms polkit refuses it starting units) |
-| D-Bus system services that start programs as the caller | a service spawning a helper with the caller's uid | the image's system services are listed in the audit; none spawns as the caller today (wexhost runs its tools as root and returns results); a polkit rule refuses every action for session 0's account except the ones it needs, by name |
-| polkit, `pkexec` | run a program as another user | `pkexec` is setuid, and `PR_SET_NO_NEW_PRIVS` (set in every session 0 client) makes the kernel ignore setuid and setgid bits, so it cannot gain anything; the polkit rule above refuses the actions anyway |
-| `cron`, `crontab`, `at`, `batch` | schedule a job that cron or atd later starts as the user outside any domain | `crontab` and `at` are setgid/setuid programs, so `PR_SET_NO_NEW_PRIVS` stops them from writing the spool; the account is also listed in `/etc/cron.deny` and `/etc/at.deny` |
-| Mail delivery (`.forward`, procmail) | an MTA runs a `.forward` pipe as the user | the home is root-owned and read-only to the account, so no `.forward`; Debian 13's minimal image installs no MTA |
-| `su`, `sudo`, `login`, `runuser` | log in or switch to the account | no password and a `nologin` shell for the PAM services; `pam_access` (`/etc/security/access.conf`: `-:session0_user:ALL`) as a second refusal; `runuser` and `sudo` need root, which is out of scope |
-| Other setuid programs | any program that switches to the account | `PR_SET_NO_NEW_PRIVS` in every client |
-| A second Wine client from outside (master socket) | start `wine` as the account outside the launcher | K1: refused without a launch record or capability (Q1) |
-| D-Bus session bus, `screen`, `tmux`, other daemons a client starts | a daemon started by a confined client | inherits the client's domain and filter: confined |
+| `sudo`, `pkexec` (setuid) | run a program as another user | `PR_SET_NO_NEW_PRIVS` in every client makes setuid/setgid bits inert, so neither gains anything; no sudoers entry for `wexsys` |
+| `polkitd` | authorisation for other services | a polkit rule (`installer/polkit/49-wexsys.rules`, new) returns `NO` for every action whose subject is `wexsys`, except an explicit list of actions session 0 needs (none known today); it only matters for services that consult polkit, which the rows here record |
+| `systemd` (logind, user managers, `systemd-run`, linger) | a user manager or a transient unit as `wexsys` | no login session exists for `wexsys` (no shell; `runuser`'s PAM stack has no `pam_systemd`); `user@<uid>.service` masked; any existing linger file removed and `set-user-linger`/`set-self-linger` refused by the polkit rule; existing user managers or user buses for `wexsys`: none can exist on an image built this way, and the inventory script reports any (with their `DBUS_SESSION_BUS_ADDRESS`) for cleanup; `manage-units` refused (transient units with `User=`) |
+| `dbus` (system bus activation files) | activating a service | the inventory script lists every `/usr/share/dbus-1/system-services/*.service` with its `User=` and `SystemdService=`; none in the package list runs as `wexsys` (accountsservice, polkit, NetworkManager, wpa_supplicant, logind, hostnamed, timedated, localed, WineExplorer's two: all root or their own accounts) |
+| `network-manager` (dispatcher scripts) | root scripts on connection events | NetworkManager's polkit actions are refused for `wexsys` (no active session, and the rule above), so it cannot change connections; the dispatcher scripts on the image are listed by the inventory script with the data they read |
+| `accountsservice` | create/delete users | polkit-gated (refused for `wexsys`, tested) |
+| `unattended-upgrades` (timer) | root package upgrades | not steerable by `wexsys` (reads root-owned apt configuration) |
+| `spice-vdagent`, `qemu-guest-agent`, `open-vm-tools`, `hyperv-daemons` | host-driven agents; the guest agents can run commands as root on the **hypervisor host's** request | not reachable from session 0 (their channels are root-owned devices); the host is outside the threat model |
+| `lightdm`, Xorg, PAM (`login`, `lightdm`, `su`, `runuser`, `sudo`, `polkit-1`, `cron` if present) | a login as `wexsys` | `wexsys` has `/usr/sbin/nologin` and a locked password; **the inventory script prints each PAM stack in order**, with any `pam_exec` line and whether `pam_access` is called before it; `/etc/security/access.conf` gets `-:wexsys:ALL` and only counts in stacks that call `pam_access` (recorded per stack) |
+| `cron`, `at` (if live-build adds them: not in the package list) | a job started as the user | `crontab` and `at` are setgid/setuid, so `PR_SET_NO_NEW_PRIVS` stops them; existing spools for `wexsys` removed by setup; the allow files are used, not deny files (an existing `cron.allow`/`at.allow` takes precedence over the deny files): setup writes `/etc/cron.allow` and `/etc/at.allow` containing `root` only when the packages are present |
+| CUPS (not in the package list) | backends run as root or `lp` | not installed; if added, its queue administration is polkit- and `lpadmin`-gated (refused for `wexsys`), and the inventory lists backends |
+| udev rules with `RUN` | root programs on device events | `wexsys` cannot cause uevents (writes to `/sys/.../uevent` need root); the inventory script lists `RUN` rules and the units they request |
+| socket-activated units with `User=` | per-connection processes | the inventory script lists every `.socket` with its permissions, `Accept=`, and the service's `User=`; in the package list only WineExplorer's own (above) |
+| root ptrace or crash helpers (`systemd-coredump`, `gdb`) | reading or changing a process's memory | none in the package list; non-dumpable processes produce no core dump (`suid_dumpable` 0); the inventory reports any installed |
+| MTA (`.forward`, procmail) | mail delivery runs a pipe as the user | none in the package list; the passwd home is root-owned and empty anyway |
 
-The audit item: list every setuid/setgid program, every system D-Bus service with a method that starts a process,
-every PAM service and every socket-activated unit with `User=` on the image, and record the closure for each.
+**`scripts/b238-route-inventory.sh`** (P5; run on an installed image as root, read-only): prints setuid/setgid files,
+`id -G wexsys` against the allow-list, `wexsys`'s passwd entry and home ownership, existing processes, user managers,
+linger files and user buses of `wexsys`, every system D-Bus activation file with its `User=`/`SystemdService=`, every
+socket, timer and path unit with its trigger and the service's `User=`, every PAM stack in order (marking `pam_exec`
+and `pam_access`), cron/at presence, spools and allow files, udev `RUN` rules, NetworkManager dispatcher scripts,
+CUPS backends, MTA presence, and `/dev/userfaultfd`'s mode. Its output for the release image, with a disposition per
+line, is a gate for real protected admission (C13).
 
 ### Landlock signal scoping, measured (S1)
 
@@ -605,8 +705,8 @@ WinTcb except PP ones, so it launches those itself, without a helper round trip,
   (`setsid`, `prctl`, `landlock_create_ruleset`, `landlock_restrict_self`, `seccomp`, `close_range`, `dup3`,
   `execve`, `_exit`), no allocation, no locks, no library calls.
 - **Descriptors:** `close_range` closes everything above the prepared set (the child's server socket and fds 0-2).
-- **Admission:** a protected child of the SCM still has its admission record and cookie; an unprotected one has its
-  `new_process` socket (K1).
+- **Admission:** every child of the SCM, protected or not, is admitted as section 2's admission describes: the SCM is
+  a trusted launcher, registers the child's pidfd with its record, and the child connects with `SCM_CREDENTIALS`.
 - **Reaping:** the SCM reaps its Unix children with a pidfd per child in its existing wait loop; the server learns of
   unexpected deaths as above.
 - **Benchmark first:** the reviewer expects this to save the helper round trip for service starts; the suite measures
@@ -635,10 +735,24 @@ runs before the program's entry point. So the protected process's **first execut
    root-owned system library directories and Wine's own `$ORIGIN`-relative paths inside its root-owned tree; the
    loader then checks each `.so` it `dlopen`s (section 3). Nothing in a protected process `execve`s again, and no
    credential changes follow (a credential change would reset dumpability).
-5. At its first server request the server checks the peer: the admission cookie on the `new_process` socket or a
-   helper record (K1), `session0_user`, a pidfd pin, and **`/proc/<pid>` owned by root** (the kernel makes a
+5. At its first server request the server checks the peer: the launch record and the child's identity (its
+   `SCM_CREDENTIALS` against the launcher's pidfd, section 2, admission), `session0_user`, a pidfd pin, and **`/proc/<pid>` owned by root** (the kernel makes a
    non-dumpable process's `/proc` entries root-owned). A failure kills the half-started process; there is no fallback
    to an unprotected launch (C13).
+
+6. **The server's memory authority (V3).** A non-dumpable process refuses `/proc/<pid>/mem` and `process_vm_readv`
+   to the server too: the server is an ordinary process of the same uid, and being outside Landlock does not bypass
+   the kernel's dumpability check. So in the same first exchange the protected process (still in its preloader, before
+   any library is mapped) opens `/proc/self/mem` read-write (a process may always open its own) and passes the
+   descriptor with `SCM_RIGHTS`. The server accepts it only on the authenticated connection, checks that it names
+   that process (`fstat` shows procfs, and `/proc/self/fd/<n>` in the server reads `/proc/<pid>/mem` for the
+   authenticated pid), keeps it for the process's lifetime, and uses `pread`/`pwrite` on it wherever it reads or
+   writes that process's memory today (`server/ptrace.c` near lines 363 and 398, the PEB debug flag at
+   `server/process.c` near line 1454). The kernel takes the memory reference when the file is opened, so the
+   descriptor keeps working after the process becomes non-dumpable; this is verified on the 6.12 lab VM (section 8)
+   before it is relied on. `PR_SET_PTRACER` (ntdll `server.c` near line 1707) is for Yama and stays for unprotected
+   clients. The server still never uses `ptrace` on a protected process; thread context and suspension use its
+   signals, which dumpability does not affect.
 
 **Files.** The sealed snapshot (section 3) means files writable by `session0_user` do not matter for native images;
 builtins and the loader are root-owned.
@@ -782,8 +896,8 @@ Windows.
 A protected process is admitted through a **server-owned admission record**, created when the server accepts the
 creation request, holding: the main image's **mapping object** (the sealed snapshot or the classified builtin), the
 resolved `PS_PROTECTION` (`SAME` resolved from the creator), the recorded creator, the helper
-launch's identity, and a one-time cookie passed to the helper with the server connection. The child's first server
-connection presents the cookie; the server checks the peer as in section 2's launch invariant, binds the record to
+launch's identity, and the child's pidfd registered by the launcher. The child's first server connection presents
+the record id with `SCM_CREDENTIALS`; the server checks the peer as in section 2's admission, binds the record to
 that process, **consumes it once**, and at `init_process_done` requires that the main image the process mapped is
 that exact mapping object. Any mismatch kills the process and fails the creation (577). Neither a client-reported
 verification nor a path name is trusted.
@@ -906,9 +1020,12 @@ working unchanged; section 8 has a suite row for each.
 | RPC, COM, named pipes, ALPC, shared memory and events between services | server objects, file descriptors and Unix sockets | none: the Landlock ruleset has no filesystem, network or abstract-socket rules |
 | Unix programs started by services (`start /unix`, helpers) | ntdll `fork_and_exec` | none for unprotected services (the child inherits their domain and filter); from a protected process, through the helper into an unprotected domain (one round trip, timed) |
 | `CreateProcess` from a protected service | ntdll/server `new_process` | through the SCM path or the helper by placement, with the launch contract above (handles, std streams, cwd, environment, token, suspended start, exit codes, failure statuses as today); timed |
-| Programs using io_uring or userfaultfd inside session 0 | Wine uses neither | such a Unix program started from session 0 gets `ENOSYS`; none is known among session 0's services |
+| Programs using io_uring or userfaultfd inside session 0 | Wine uses neither | **a compatibility limitation**: a native program a service runs that needs io_uring or userfaultfd gets `ENOSYS` (or `EPERM` for the device route); none is known among session 0's services, and the shipped helpers are checked by the inventory |
+| Unix programs that write under the passwd home (`getpwuid()`) | the account's home was the machine root | **a compatibility limitation**: the passwd home is root-owned; `XDG_*` directories and `HOME` point at writable places, which most programs use |
+| Interactive Unix programs through `wex-s0-run` | `runuser` kept the terminal | **a limitation**: no controlling terminal or job control; current users are non-interactive |
+| `CreateProcess` by an ordinary service | the client forked the child | through the helper (placement and admission, section 2): one round trip per launch, timed against today |
 | Group Policy refresh, image build and update, the suite's session 0 helpers, the boot unit of session 0's SCM | `runuser` to session 0's account, then `wine` through the master socket | each calls `wex-s0-run` instead (one function per script); same exit codes and output; the suite runs them through it |
-| A Unix script run by a service that calls `wine` itself | a fresh `wine` connecting to the master socket | served through the descendant-launch capability; unchanged for the script |
+| A Unix script run by a service that calls `wine` itself | a fresh `wine` connecting to the master socket | served: its `wine` asks through the placed-launch capability and waits; the program runs placed, with the service's token and job (T1); unchanged for the script apart from the round trip |
 | Console control events | server (`server/request.c` near line 879) | none |
 | X0's session 0 sections (`s0_base`, `s0_xproc`, `s0_xsync`, `s0_xsync_ntsync`, `s0_xsection`, `s0_wts`, `s0_userlaunch`, the GPO lab) | as documented in `docs/SESSION0_CROSS_SERVER.md` | none intended; each runs unchanged with the sandbox on (section 8) |
 
@@ -1011,7 +1128,7 @@ stock parts; protocol numbers from session 0.
   action; a DLL service in `svchost`; RPC, COM and a named pipe between two services; a service starting a Unix
   program; a service launch through the helper timed against the same launch today.
 - **Launch binding and bootstrap (K1, K4, K5)**: a process of `session0_user` started outside the launcher (by root
-  in the test) connecting to the master socket → refused; a forged or reused `new_process` socket → refused; the
+  in the test) connecting to the master socket → refused; a forged or reused launch record → refused; the
   preloader's non-dumpable state checked from its first server request (`/proc/<pid>` owned by root) and, with a test
   hook, before its first library mapping; `LD_PRELOAD`, `LD_AUDIT`, `LD_LIBRARY_PATH` in the creator's environment
   without effect; a helper launch reproduces inherited handles, standard handles and Unix fds 0-2, the Windows current
@@ -1031,12 +1148,35 @@ stock parts; protocol numbers from session 0.
 - **SCM launches (K8)**: services the SCM dominates start through its own path (nested domain: the service cannot
   signal the SCM or another service; the SCM can signal it), a PP service through the helper; the SCM never calls
   `fork_and_exec` (audit row); a service start timed through both paths and the helper.
+- **Admission (V1, V2)**: a confined client passes its placed-launch descriptor by `SCM_RIGHTS` to (a) an unconfined
+  process of `wexsys` started by root in the test and (b) a process of another uid; neither can connect to the server
+  as a client (no record), and (a) can only obtain a placed, confined process with the issuer's token; duplicated
+  descriptors and 20 concurrent requests through one descriptor each yield separately placed, separately admitted
+  processes; a forged record id, a reused record, a record whose process has exited, and `SCM_CREDENTIALS` claiming
+  another pid (refused by the kernel) are all refused; a process started by root as `wexsys` connecting to the master
+  socket is refused.
+- **T1**: a LocalService test service runs a Unix script that starts `wine whoami-probe`; the probe reports
+  LocalService and its integrity level, and the service's job, never SYSTEM; the same from a SYSTEM service reports
+  SYSTEM.
+- **Server memory authority (V3)**, on the 6.12 lab VM: permitted operations work on a protected process (a
+  dominating debugger reads and writes its memory through the server; the server sets the PEB's debug flag;
+  `VirtualQueryEx` with `QUERY_INFORMATION` from a dominating caller) and on an unprotected one; denied operations
+  fail as before; the self-memory descriptor keeps working after the process became non-dumpable.
+- **`wex-s0-run` (V6, V7)**: `setup-machine-root.sh` builds a machine root through it with its temporary home and
+  `WINELINKFAKEDLLS=1` and the result matches a build through `runuser`; `s0_wexpolicy()` gets exactly its narrow
+  environment and its `PIPESTATUS[0]`; `timeout 5 wex-s0-run <a program that sleeps>` ends the payload (no process
+  left); `kill -9` of the wrapper ends the payload within 10 s; `systemctl stop` of a unit running it ends the payload
+  (it is in the unit's cgroup); exit by signal reports `128 + signal`; a non-root caller is refused.
+- **Groups and home (Q2)**: `id -G wexsys` matches the allow-list; the passwd home is root-owned, mode 0555 and empty;
+  `/dev/userfaultfd` is mode 0600 root and `USERFAULTFD_IOC_NEW` on a descriptor obtained by root in the test and
+  passed to a client is refused by the filter.
+- **Inventory (V5)**: `b238-route-inventory.sh` on the release image produces no line without a disposition.
 - **Master socket users (Q1)**: `wex-gpupdate.sh` refreshes policy through `wex-s0-run` (a `gp_*` section);
   `setup-machine-root.sh` builds and updates the machine root through it; `s0_run` and `s0_wine` work through it; a
   `runuser -u <session 0 account> wine` started the old way is refused by session 0's server; `wex-s0-run` passes
   stdout, stderr and the exit code, and a non-root caller of `wex-s0-run` is refused; a Unix script started by a
-  service runs `wine reg query` successfully through the descendant-launch capability; a process without the
-  capability (started by root in the test) cannot use it.
+  service runs `wine reg query` successfully through the placed-launch capability; a process started by root as
+  `wexsys` connecting to the master socket directly is refused.
 - **Routes to an unconfined process (Q2)**, from a confined client (a Unix program started by a session 0 service):
   `ssh -o BatchMode=yes <account>@localhost true`, `systemd-run --user true`, `systemd-run --uid=<account> true`,
   `loginctl enable-linger`, `crontab -l` and writing a crontab, `echo true | at now`, `pkexec true`, `su`, writing
@@ -1056,11 +1196,21 @@ Each failure case asserts that nothing changed (the process still runs, its memo
 
 ## 9. Decisions and open points
 
-**Prerequisites, fixed separately before B238's implementation** (the orchestrator's general Wine bugs, found during
-draft 6): **B239**, the session shared mapping is created without a descriptor, so a client could open it with
-`SECTION_MAP_WRITE` or `SECTION_EXTEND_SIZE` (section 3); **B240**, `APC_VIRTUAL_QUERY` needs only
-`PROCESS_QUERY_LIMITED_INFORMATION` where Windows' `VirtualQueryEx` needs `PROCESS_QUERY_INFORMATION` (section 2,
-the inventory).
+**Prerequisites, fixed separately before B238's implementation** (the orchestrator's general Wine bugs):
+
+- **B239**, the session shared mapping is created without a descriptor, so a client could open it with
+  `SECTION_MAP_WRITE` or `SECTION_EXTEND_SIZE` (section 3). **Its acceptance criteria must cover the Linux backing,
+  not only the Windows rights (V4):** clients receive only a read-only descriptor for the backing (never the server's
+  read-write one: today `mapping_get_fd()` returns the backing descriptor, `server/mapping.c` near lines 1360 and
+  1588); reopening it read-write through `/proc/self/fd/<n>` must fail (the backing's memfd carries
+  `F_SEAL_FUTURE_WRITE`, which refuses new writable mappings and writes through any descriptor while the server's
+  existing writable mapping keeps working, and `F_SEAL_SHRINK`); no client can truncate or shrink it; the server can
+  still write and grow it (if growth needs a larger backing, the server creates a new sealed block rather than
+  growing a sealed one). The orchestrator's session fixing B239 has these criteria.
+- **B240**, `APC_VIRTUAL_QUERY` needs only `PROCESS_QUERY_LIMITED_INFORMATION` where Windows' `VirtualQueryEx` needs
+  `PROCESS_QUERY_INFORMATION` (section 2, the inventory).
+- **B241**, every parentless session 0 connection gets LocalSystem (`server/process.c` near line 933); fixed with the
+  same capability this note uses for T1 (section 2, admission).
 
 Decided by the owner (2026-12-01): the single-uid Landlock sandbox with seccomp (C9/S1), and the protected SCM (C11),
 with nothing beyond what Windows does (section 6a) and no interference with services (section 6b).
@@ -1070,6 +1220,22 @@ loads no script host or interpreter"; the inherited-debugger choice stays marked
 Windows (the elevated probe `ppalign.c` did not run; it can run whenever the owner is at the machine for the UAC
 prompt): debugging at creation, job joins at creation, handle passing by duplication and inheritance. Still to
 measure on Linux (the Debian 13 lab VM, section 2): the K4/K6 rows.
+
+## Changes from draft 7
+
+| Item | Where answered |
+|---|---|
+| V1 possession of the launch descriptor does not prove confinement | section 2, admission: trusted placement of every session 0 Windows process; the descriptor is a right to ask for a placed launch, never a right to connect |
+| V2 `SO_PEERCRED` names the socketpair's creator; ntdll creates the socketpair | section 2, admission: no inherited socketpair in session 0; the child's own connection with `SCM_CREDENTIALS`, checked against the launcher's pidfd; four separate checks |
+| V3 non-dumpable blocks the server's memory access | section 2, launch invariant step 6: a self-memory descriptor handed over at bootstrap; tests of permitted operations |
+| V4 B239 must cover the Linux backing | section 9, B239's acceptance criteria (read-only descriptors, `F_SEAL_FUTURE_WRITE`, no reopen, no truncation, server growth) |
+| V5 Q2 was a plan | section 2, the inventory from the repository's image sources with a disposition per entry; the `wexsys` home and groups fixed; `b238-route-inventory.sh` for what only a built image shows |
+| V6 `wex-s0-run`'s environment | section 2: root-selected inputs (home, prefix, Wine binary, PATH, any variables), `s0_wexpolicy()`'s narrow set kept, `XDG_*` writable state |
+| V7 timeout, cancellation, terminal, unit ownership | section 2: signal forwarding, disconnect cleanup with escalation, the wrapper's cgroup, no controlling terminal (a limitation) |
+| V8 `/dev/userfaultfd` | section 2: device mode checked, the filter refuses the userfaultfd `ioctl` range |
+| Codex: io_uring/userfaultfd affect native programs | section 6b: stated as compatibility limitations |
+| Reviewer T1, groups, abstract-socket scope | section 2: token and job copied from the issuer (B241 the prerequisite); the group allow-list; the abstract-socket scope not adopted, with the reason |
+| New from the inventory | `wex-domain-join.sh`'s `refresh_state()` started a Wine client as `wexsys` through `systemd-run` (moved to `wex-s0-run`); `wexsys`'s passwd home was the writable machine root |
 
 ## Changes from draft 6
 
