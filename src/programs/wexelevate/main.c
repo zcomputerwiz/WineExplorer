@@ -783,18 +783,39 @@ static BOOL wexappx_installs( const struct request *req )
     return next_arg( &p, arg, MAX_PATH ) && !wcscmp( arg, L"install" );
 }
 
-/* Is the image msiexec? */
+/* Is the image msiexec? By name (trailing dots and spaces dropped, as the file system drops them), or by content: the
+ * frozen image has the bytes of the machine's system32 or syswow64 msiexec.exe under another name (B63).
+ * ponytail: an exact copy only; another build of msiexec under another name is an ordinary program to the broker. */
 static BOOL is_msiexec( const struct request *req )
 {
+    static const WCHAR *const names[] = { L"\\system32\\msiexec.exe", L"\\syswow64\\msiexec.exe" };
     const WCHAR *b = req->image, *q;
+    WCHAR path[MAX_PATH];
+    BYTE hash[32];
+    HANDLE file;
+    UINT len, i;
+    BOOL same = FALSE;
 
     for (q = req->image; *q; q++) if (*q == '\\' || *q == '/') b = q + 1;
-    return !_wcsicmp( b, L"msiexec.exe" );
+    len = lstrlenW( b );
+    while (len && (b[len - 1] == '.' || b[len - 1] == ' ')) len--;
+    if (len == 11 && !_wcsnicmp( b, L"msiexec.exe", 11 )) return TRUE;
+    if (!(len = GetWindowsDirectoryW( path, MAX_PATH )) || len >= MAX_PATH - 32) return FALSE;
+    for (i = 0; i < 2 && !same; i++)
+    {
+        lstrcpyW( path + len, names[i] );
+        file = CreateFileW( path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, 0, NULL );
+        if (file == INVALID_HANDLE_VALUE) continue;
+        same = !hash_file( file, hash ) && !memcmp( hash, req->hash, sizeof(hash) );
+        CloseHandle( file );
+    }
+    return same;
 }
 
 /* Does this msiexec request register or unregister a DLL (/y, /z)? msiexec loads that DLL itself, outside msi, so
  * nothing would check it after the consent. Any argument that reads as /y or /z counts, also one msiexec would read
- * otherwise (a quoted or tab-separated one): refusing more than msiexec runs is safe. */
+ * otherwise (a quoted or tab-separated one): refusing more than msiexec runs is safe. msiexec, which splits its
+ * command line otherwise (""/y is two arguments there), refuses them too when the broker started it. */
 static BOOL msiexec_registers_dll( const struct request *req )
 {
     const WCHAR *p = req->cmdline;
