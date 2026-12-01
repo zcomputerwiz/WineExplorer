@@ -1458,8 +1458,8 @@ static const WCHAR *env_lookup( const WCHAR *block, const WCHAR *name )
  * with this hash, so a path that was made to lead elsewhere after the freeze gets nowhere. With no document (msiexec
  * only), WEXELEVATE_DOC_NONE=1 instead: the user consented to no package file, so msi refuses every one outside the
  * Installer cache (B63; msiexec splits its command line otherwise than doc_of, so what doc_of did not find may still
- * name a package). */
-static WCHAR *env_with_doc( const WCHAR *env, const struct request *req )
+ * name a package). The standard-user path (lab) uses it too. */
+BROKER_SHARED WCHAR *env_with_doc( const WCHAR *env, const struct request *req )
 {
     WCHAR *out, *p, hex[65];
     const WCHAR *q;

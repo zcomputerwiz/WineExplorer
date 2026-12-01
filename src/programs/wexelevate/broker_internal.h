@@ -98,6 +98,8 @@ DWORD consent_timeout( void );
 void report( DWORD state, DWORD error );
 /* the post-approval commit both paths share (design review, finding 1) */
 DWORD commit_approved( struct request *req );
+/* the environment block with the broker's WEXELEVATE_DOC_* variables (B63); malloc'd, NULL when out of memory */
+WCHAR *env_with_doc( const WCHAR *env, const struct request *req );
 
 /* ---- broker0.c -------------------------------------------------------------------------------------------- */
 

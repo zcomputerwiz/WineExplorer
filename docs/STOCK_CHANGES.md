@@ -6765,7 +6765,7 @@ Test: suite section `s0_wts` (session 0, 64 and 32 bits: the console session's a
 
 ## B63: an msiexec the elevation broker started with no frozen package opens only cached packages (2026-12-01)
 
-Wine `claude/b63-msi-doc-none` (b9f56c46, c94f2115, 5607323b), with WineExplorer `claude/b63-msiexec-unfrozen` (the
+Wine `claude/b63-msi-doc-none` (b9f56c46, c94f2115, 5607323b, df1da7fd), with WineExplorer `claude/b63-msiexec-unfrozen` (the
 broker). Reviewed by Codex in three rounds; rounds 1 and 2 found the gaps the later commits close.
 
 - `dlls/msi/package.c`: `msi_broker_froze_a_file` is also TRUE when `WEXELEVATE_DOC_NONE` is set, which the broker
@@ -6775,7 +6775,8 @@ broker). Reviewed by Codex in three rounds; rounds 1 and 2 found the gaps the la
   (`REINSTALLMODE` with `v`) copies to a new file in the Installer directory, checks it, then replaces the cached
   package with `MoveFileExW`: a refused copy used to stay in the cache, where the next maintenance run used it. A recache
   of the cached package itself copies nothing. Each copy is made writable before the check, so a refused copy of a
-  read-only source can be deleted (it stayed, and any file in the Installer directory counts as cached).
+  read-only source can be deleted (it stayed, and any file in the Installer directory counts as cached); a copy that
+  cannot be made writable is refused.
   `msi_create_empty_local_file` fails when all 65536 names are taken instead of handing out an existing file.
 - `programs/msiexec/msiexec.c`: `/y` and `/z` (msiexec loads the DLL itself, outside msi) fail with 5 when the broker
   started the process (`WEXELEVATE_DOC_PATH` or `WEXELEVATE_DOC_NONE` set). msiexec's own parser decides, so `""/y`,
@@ -6791,6 +6792,7 @@ broker). Reviewed by Codex in three rounds; rounds 1 and 2 found the gaps the la
 - The broker's side (`src/programs/wexelevate/main.c`): msiexec is recognised once per request (`classify_msiexec`,
   `req->msiexec`) by name, trailing dots and spaces dropped, or by the SHA-256 of the machine's system32 or syswow64
   msiexec.exe; a reference that exists but cannot be hashed fails the request. `doc_of`, the `/y` `/z` refusal and
-  the environment all use it.
+  the environment all use it. The standard-user launch (lab only, `WEXELEVATE_E1S18`) sets the same variables
+  (`standard.c`, through `env_with_doc`); measured as a compile check only (both ABIs, lab and shipping defines).
 - Not covered: registered patches still open from their `LocalPackage` path (HKLM, administrators only), unchecked as
   before; `MsiAdvertiseProductW` is unimplemented.

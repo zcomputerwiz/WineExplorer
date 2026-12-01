@@ -2982,11 +2982,23 @@ static DWORD default_prep_launch( struct request *req, HANDLE token,
         if (req->cwd && wex_utf16le_to_utf8( (const uint16_t *)req->cwd, cwd_buf, sizeof(cwd_buf) ) != 0)
             return ERROR_ACCESS_DENIED;
         if (!CreateEnvironmentBlock( &block, token, FALSE )) return GetLastError() ? GetLastError() : ERROR_ACCESS_DENIED;
-        for (p = block; *p; p += lstrlenW( p ) + 1) ;
-        size = (size_t)((const char *)(p + 1) - (const char *)block);
-        if (!(copy = malloc( size ))) { DestroyEnvironmentBlock( block ); return ERROR_NOT_ENOUGH_MEMORY; }
-        memcpy( copy, block, size );
-        DestroyEnvironmentBlock( block );
+        if (req->doc_file || req->msiexec)
+        {
+            /* the frozen package (or none) reaches msiexec as on the administrator path (B63) */
+            copy = (char *)env_with_doc( block, req );
+            DestroyEnvironmentBlock( block );
+            if (!copy) return ERROR_NOT_ENOUGH_MEMORY;
+            for (p = (const WCHAR *)copy; *p; p += lstrlenW( p ) + 1) ;
+            size = (size_t)((const char *)(p + 1) - copy);
+        }
+        else
+        {
+            for (p = block; *p; p += lstrlenW( p ) + 1) ;
+            size = (size_t)((const char *)(p + 1) - (const char *)block);
+            if (!(copy = malloc( size ))) { DestroyEnvironmentBlock( block ); return ERROR_NOT_ENOUGH_MEMORY; }
+            memcpy( copy, block, size );
+            DestroyEnvironmentBlock( block );
+        }
         if (req->cwd && out_cwd && !(*out_cwd = strdup( cwd_buf ))) { free( copy ); return ERROR_NOT_ENOUGH_MEMORY; }
         if (out_win_env) *out_win_env = copy; else free( copy );
         if (out_win_env_sz) *out_win_env_sz = size;
