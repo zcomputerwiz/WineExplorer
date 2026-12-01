@@ -193,10 +193,17 @@ Where the code differs from what draft 2 assumed; the design's intent is unchang
   PROCESS_QUERY_LIMITED_INFORMATION`; the other operations on it give 5 instead of X3's `STATUS_NOT_SUPPORTED`.
 - **The thread stand-in is new**, modelled on `x_rproc`; `resume_thread` on it forwards one `WEX_X_RESUME`;
   `assign_job` on the process stand-in gives 5.
-- **`launch_prep` is one E1-specific function.** Its environment and working-directory pieces are static inside it.
-  They move into `src/programs/wexelevate/launch_env.c` (environment builder, protected and forbidden variables,
-  `verify_and_open_cwd`), compiled into both `wexelevate` and `services.exe` with the `PARENTSRC` pattern that
-  `wexbrowse` and `wexshell` use; the E1-S15/S18 parts stay behind their macros.
+- **The environment is the user's, never the service's (a deviation from the shared builders; accepted by the
+  review, 2026-11-30).** `services.exe` builds it with `CreateEnvironmentBlock` from the session user's own logon
+  token, in the user's own server, from the user's own profile. A service's `lpEnvironment` is ignored: the user's
+  block is always used (Windows would hand a caller that passes none its own environment, so this is stricter).
+  Nothing of the service's environment passes on this path, so there is nothing to sanitise, and `launch_prep`
+  stays as it is: no shared `launch_env.c`, no change to its lab gating. The working directory and image rules are
+  in `programs/services/launch.c`.
+- **The thread stand-in carries exactly one resume.** Wine's kernelbase creates every process suspended and calls
+  `NtResumeThread` itself unless the caller asked for `CREATE_SUSPENDED`; that call is the one `WEX_LAUNCH_RESUME`
+  for ordinary callers, and the caller's first `ResumeThread` is it for a `CREATE_SUSPENDED` caller. Any further
+  `ResumeThread` on the stand-in gives 5.
 - **The audit source is new.** No session 0 component writes Event Log entries yet. The source
   "WineExplorer Session 0" is registered in `wine.inf` with its message file and documented IDs in
   `wevtsvc_msg.mc`; the journal gets the same record through the server's `session0:` log lines.

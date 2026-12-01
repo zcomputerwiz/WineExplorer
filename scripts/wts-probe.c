@@ -356,8 +356,11 @@ static int mode_launch(const char *self, DWORD session, const char *image, const
     if (flags & CREATE_SUSPENDED)
     {
         check(WaitForSingleObject(pi.hProcess, 2000) == WAIT_TIMEOUT, "suspended: it does not end before the resume", 0);
-        check(ResumeThread(pi.hThread) == 1, "ResumeThread on the stand-in", GetLastError());
+        check(ResumeThread(pi.hThread) == 1, "ResumeThread on the stand-in (the one RESUME)", GetLastError());
     }
+    /* the stand-in carries exactly one resume: kernelbase's own (no CREATE_SUSPENDED) or the service's first */
+    check(ResumeThread(pi.hThread) == (DWORD)-1 && GetLastError() == ERROR_ACCESS_DENIED,
+          "a further ResumeThread on the stand-in gives 5", GetLastError());
     check(WaitForSingleObject(pi.hProcess, 60000) == WAIT_OBJECT_0, "the service waits for it", GetLastError());
     check(GetExitCodeProcess(pi.hProcess, &code) && code == 0, "its exit code", code);
     ret = TerminateProcess(pi.hProcess, 1);
