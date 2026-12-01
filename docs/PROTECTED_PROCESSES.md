@@ -358,7 +358,7 @@ Listed from Wine 02a65bd0 (a script over `server/*.c`; line numbers approximate)
 | `stop_thread` (signal) | `suspend_thread` ← requests `suspend_thread` (`thread.c` ~2140) and `suspend_process` (`process.c` ~2538) | `THREAD_SUSPEND_RESUME` / `PROCESS_SUSPEND_RESUME` | predicate at the open (process suspend is open to every caller on Windows too, measured) |
 | | requests `get_thread_context` (~2477), `set_thread_context` (~2562) | `THREAD_GET_CONTEXT` / `THREAD_SET_CONTEXT` | never granted to a non-dominating caller |
 | | `suspend_process` in `debugger.c` (~435-645) | the attached debugger | dominating only |
-| `send_thread_signal` | `queue_apc` (`thread.c` ~1587, ~1604) ← request `queue_apc` (~2400) | user APC: `THREAD_SET_CONTEXT`; system APCs on a process: `PROCESS_VM_OPERATION` (alloc, free, protect, flush, lock, unlock, unmap), `PROCESS_CREATE_THREAD`, `PROCESS_DUP_HANDLE`, WineExplorer's `APC_WEX_REGKEY` `PROCESS_DUP_HANDLE`, **`APC_VIRTUAL_QUERY` only `PROCESS_QUERY_LIMITED_INFORMATION`** (~2342) | all but one are rights a non-dominating caller never gets; **`APC_VIRTUAL_QUERY` is aligned to `PROCESS_QUERY_INFORMATION`, as Windows' `VirtualQueryEx` requires** (B240, the orchestrator's, fixed separately before B238's implementation), for every process (a stock difference: today a `QUERY_LIMITED` holder can read another process's memory layout) |
+| `send_thread_signal` | `queue_apc` (`thread.c` ~1587, ~1604) ← request `queue_apc` (~2400) | user APC: `THREAD_SET_CONTEXT`; system APCs on a process: `PROCESS_VM_OPERATION` (alloc, free, protect, flush, lock, unlock, unmap), `PROCESS_CREATE_THREAD`, `PROCESS_DUP_HANDLE`, WineExplorer's `APC_WEX_REGKEY` `PROCESS_DUP_HANDLE`, `APC_VIRTUAL_QUERY` `PROCESS_QUERY_LIMITED_INFORMATION` (~2342) | all but the query are rights a non-dominating caller never gets; **`APC_VIRTUAL_QUERY` with `QUERY_LIMITED` matches Windows** (measured on Windows 11, 64-bit and WoW64, by the B239/B240 session: `NtQueryVirtualMemory` on another process needs only `PROCESS_QUERY_LIMITED_INFORMATION` for `MemoryBasicInformation`, `MemoryMappedFilenameInformation`, `MemoryImageInformation` and `MemoryRegionInformation`; only `MemoryWorkingSetExInformation` needs `PROCESS_QUERY_INFORMATION`). So a non-dominating holder of `QUERY_LIMITED` can read a protected process's memory layout, **as on Windows**: not a gap to close |
 | | `thread_queue_apc` ← `async_terminate`, `async_set_result` (`async.c` ~254, ~589), `timer_callback` (`timer.c` ~106) | the thread's own I/O and timers | unchanged (completion of the protected process's own requests, as on Windows) |
 | | `stop_thread` (~946), `kill_thread` (~1766) | the rows above | |
 | | `propagate_console_signal_cb` (`console.c` ~555): Ctrl+C/Break to a console's processes | the console's process group | as above: no console shared with a less-protected creator |
@@ -978,7 +978,7 @@ Every rule earlier drafts marked as a Wine rule or stronger than Windows, and wh
 | Shared writable image sections refused (draft 3, C5) | shared among all mappers | **dropped**: shared as on Windows | aligned |
 | Sealed, fixed-size shared-section backing handed out only for the map (K3) | the shared section's size is fixed; mappers write bytes, nothing more | **kept** | a Linux file descriptor would also allow truncation, growth and writes outside any view |
 | The session mapping read-only to clients (K3; B239) | the shared window-manager state is read-only to user mode | **kept** (a stock fix for every process) | Wine creates it without a descriptor |
-| `APC_VIRTUAL_QUERY` needs `PROCESS_QUERY_INFORMATION` (K7; B240) | `VirtualQueryEx` needs it | **aligned** (stock fix) | |
+| Memory layout queries (`APC_VIRTUAL_QUERY`) with `QUERY_LIMITED` (K7) | `NtQueryVirtualMemory` on another process needs only `QUERY_LIMITED` for the basic, mapped-file, image and region classes (measured) | **as Windows**: no change for protection (draft 6's proposed restriction withdrawn) | Windows allows it |
 | Every client connection bound to a server-authorised launch (K1) | the kernel creates every process | **kept** | a same-uid Linux process could otherwise connect to the server outside the sandbox |
 | Seccomp filter in protected clients too (K2) | the kernel refuses cross-process scheduling changes without rights | **kept** | Linux allows them across Landlock domains |
 | io_uring and userfaultfd refused in session 0 clients (K6) | no equivalent bypass | **kept** | io_uring is invisible to seccomp; userfaultfd can stall faults on shared mappings |
@@ -1143,8 +1143,8 @@ stock parts; protocol numbers from session 0.
   a mapper of an image with a shared section cannot `ftruncate` or grow the backing descriptor; it can write the
   shared bytes (as Windows).
 - **Server effects (K7)**: each request in the inventory sent directly to the server with a handle holding exactly the
-  allowed set for the target's signer: permitted effects happen, the others fail at the handle; `APC_VIRTUAL_QUERY`
-  with a `QUERY_LIMITED` handle → `STATUS_ACCESS_DENIED` (for unprotected targets too).
+  allowed set for the target's signer: permitted effects happen, the others fail at the handle; `VirtualQueryEx`
+  with a `QUERY_LIMITED` handle on a protected process succeeds, as on Windows.
 - **SCM launches (K8)**: services the SCM dominates start through its own path (nested domain: the service cannot
   signal the SCM or another service; the SCM can signal it), a PP service through the helper; the SCM never calls
   `fork_and_exec` (audit row); a service start timed through both paths and the helper.
@@ -1205,10 +1205,11 @@ Each failure case asserts that nothing changed (the process still runs, its memo
   1588); reopening it read-write through `/proc/self/fd/<n>` must fail (the backing's memfd carries
   `F_SEAL_FUTURE_WRITE`, which refuses new writable mappings and writes through any descriptor while the server's
   existing writable mapping keeps working, and `F_SEAL_SHRINK`); no client can truncate or shrink it; the server can
-  still write and grow it (if growth needs a larger backing, the server creates a new sealed block rather than
-  growing a sealed one). The orchestrator's session fixing B239 has these criteria.
-- **B240**, `APC_VIRTUAL_QUERY` needs only `PROCESS_QUERY_LIMITED_INFORMATION` where Windows' `VirtualQueryEx` needs
-  `PROCESS_QUERY_INFORMATION` (section 2, the inventory).
+  still write and grow it. The orchestrator's session fixing B239 has these criteria; its design is one sealed memfd
+  with a fixed reserve, reopened `O_RDONLY` for clients, which meets them.
+- **B240 is not a prerequisite** (corrected after the B239/B240 session's Windows measurement): Wine's
+  `APC_VIRTUAL_QUERY` with `QUERY_LIMITED` already matched Windows for `VirtualQueryEx`; B240 now fixes the reverse
+  (Wine was stricter than Windows for the mapped-file and image classes), which this design does not depend on.
 - **B241**, every parentless session 0 connection gets LocalSystem (`server/process.c` near line 933); fixed with the
   same capability this note uses for T1 (section 2, admission).
 
@@ -1220,6 +1221,12 @@ loads no script host or interpreter"; the inherited-debugger choice stays marked
 Windows (the elevated probe `ppalign.c` did not run; it can run whenever the owner is at the machine for the UAC
 prompt): debugging at creation, job joins at creation, handle passing by duplication and inheritance. Still to
 measure on Linux (the Debian 13 lab VM, section 2): the K4/K6 rows.
+
+## After draft 8
+
+| Item | Where answered |
+|---|---|
+| The B239/B240 session's Windows measurement: `NtQueryVirtualMemory` needs only `QUERY_LIMITED` for the basic, mapped-file, image and region classes | section 2 inventory and section 6a: memory layout queries stay as Windows; B240 dropped from the prerequisites (section 9); B239's design recorded |
 
 ## Changes from draft 7
 
@@ -1243,7 +1250,7 @@ measure on Linux (the Debian 13 lab VM, section 2): the K4/K6 rows.
 |---|---|
 | Q1: the master-socket refusal breaks real users | section 2, "Every connection is bound": the users listed (Group Policy refresh, image build, the suite's `s0_run`/`s0_wine`, the SCM's boot unit, `wineserver -k`, the account checks) with `wex-s0-run` as the one-function replacement; Unix scripts that call `wine` served through a descendant-launch capability; section 6b and section 8 rows |
 | Q2: routes to an unconfined `session0_user` process | section 2, the new routes table (ssh, systemd user manager and linger, system units, D-Bus services, polkit and `pkexec`, cron and at, mail, PAM, setuid programs, the master socket, daemons) with each closure; a root-owned home for the account; section 8 row |
-| Draft 6 prerequisites | B239 and B240 named (section 9) |
+| Draft 6 prerequisites | B239 and B240 named (section 9); B240 later withdrawn as a prerequisite after the Windows measurement |
 
 ## Changes from draft 5
 
@@ -1255,7 +1262,7 @@ measure on Linux (the Debian 13 lab VM, section 2): the K4/K6 rows.
 | K4 native bootstrap | section 2, launch invariant: static preloader, non-dumpable as its first system call, trusted dependency resolution, the pre-domain window, descriptors; Yama-off tests on a lab VM |
 | K5 helper launch semantics; Unix helpers from protected services | section 2, the helper launch contract table; Unix launches routed through the helper instead of refused; costs timed, "none" withdrawn |
 | K6 edge cases | section 2: both ABIs, argument widths, io_uring, userfaultfd, pidfds, process groups, SIGIO, SIGCHLD, parent death, `/proc` classified |
-| K7 inventory of signal/stop/terminate/APC paths | section 2, the inventory table; `APC_VIRTUAL_QUERY` aligned to `PROCESS_QUERY_INFORMATION` |
+| K7 inventory of signal/stop/terminate/APC paths | section 2, the inventory table (draft 6 also proposed aligning `APC_VIRTUAL_QUERY` to `PROCESS_QUERY_INFORMATION`; withdrawn, Windows needs only `QUERY_LIMITED`) |
 | K8 SCM launching children itself | section 2: for children it dominates, nested domains, post-fork rules, reaping, benchmark first; the helper for the rest |
 | Codex's notes on draft-2 items 1, 4, 11 | section 6a: "relaxed to Windows, unmeasured" stated; the restart limitation stated |
 | Reviewer: eligibility criterion; SCM fork path; audit row; inherited debugger unmeasured | section 3; section 2 (K8); section 2 (audit row); section 2 (Debugging) |
