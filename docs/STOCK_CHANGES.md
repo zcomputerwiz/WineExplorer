@@ -6859,3 +6859,17 @@ options are skipped). Strict loading, which refuses it, reads only session 0's m
 - Measured on a lab build (wexgpo2, Wine 02a65bd0 with this change, plain prefix, 64 and 32 bit): the DACL
   `D:P(A;;KA;;;WD)(A;;KR;;;BU)` set on `HKCU\Software\B83Test` reads back the same after a server restart (stock: the
   default descriptor); a new prefix after `wineboot -i` has no `#sd` lines, and `wineboot -u` works.
+
+## services: the SCM's access checks stay on when the elevation key cannot be opened (2026-12-01)
+
+Wine `claude/services-elevation-fail-closed` (1422dfde, base a9bbe92e), `programs/services/rpc.c`
+`access_checks_enforced`: any `RegOpenKeyExW` failure turned the SCM's access checks off. Now only a missing key
+(`ERROR_FILE_NOT_FOUND`) means "no elevation helper", as in ntdll's `is_elevation_helper_unset`; any other failure
+keeps them on. Found by the inventory of the switch's readers for docs/ELEVATION_SWITCH_DESIGN.md (B84), which
+replaces this reader later.
+
+- Why upstream Wine does not need it: upstream has no elevation switch.
+- Measured on a lab build (wexgpo2, 1171 pin services.exe with this change, plain prefix): builds; with the switch
+  unset `sc query eventlog` reports RUNNING as before. With it set, `sc query` prints nothing on stock and fixed
+  builds alike (a plain prefix with the switch set and no broker; not changed here). The failing-open case (an open
+  error other than a missing key) was not produced in the lab.
