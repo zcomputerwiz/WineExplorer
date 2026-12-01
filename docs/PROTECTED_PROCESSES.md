@@ -1,16 +1,15 @@
-# Protected processes (PP and PPL) in session 0 (B238 design note, draft 8)
+# Protected processes (PP and PPL) in session 0 (B238 design note, draft 9)
 
-Status: **draft 8, 2026-12-01, for the Session 0 reviewer and Codex. Design only, no code.** Nothing here is
-implemented; B206's blanket refusal (577) stays until this note is signed off and built.
+Status: **draft 9, 2026-12-01, for the Session 0 reviewer with all of Codex's findings on draft 8. Design only, no
+code.** Nothing here is implemented; B206's blanket refusal (577) stays until this note is signed off and built.
 
-Draft 8 answers Codex's review of draft 7 (items V1-V8 below) and the reviewer's additions on draft 7 (T1: a launch
-made on a process's behalf gets that process's token and job; supplementary groups; the optional abstract-socket
-scope). The central change (V1, V2): **no session 0 client is admitted on the strength of something it holds**;
-every session 0 Windows process is placed in its domain by a trusted launcher (the native helper or the protected
-SCM) before it runs, and is admitted by its kernel-verified identity against a one-use record that launcher
-registered. Draft 7 answered the reviewer's Q1 (the master socket's users) and Q2 (routes to an unconfined process of
-session 0's account); draft 8 replaces Q2's plan with an inventory of the image (section 2). "Changes from draft 7"
-at the end maps every item.
+Draft 9 answers Codex's review of draft 8 (items W1-W6): B239's sealing contract corrected (W1), a per-launch lifetime
+and cancellation design for placed launches (W2), the remaining Q2 routes made explicit dispositions with acceptance
+tests (W3), the cron/at closure narrowed to session 0's account (W4), conditional compatibility for the account's
+home with the shipped helpers' needs (W5), and the server's memory handoff moved before any library is mapped (W6).
+Codex judged draft 8's admission redesign (trusted placement, launch records, kernel-verified identity, T1) and the
+memory-authority approach sound. Draft 8 made every session 0 Windows process placed by a trusted launcher and
+admitted by its kernel-verified identity against a one-use record. "After draft 8" at the end maps every item.
 
 Draft 6 answered Codex's review of draft 5 (items K1-K8 below; all of K1-K5 and K7 are about making Windows' own
 guarantee real on Linux, so they sit in section 6a's "kept for a Wine/Linux reason" column) and the reviewer's
@@ -521,21 +520,52 @@ outside any domain. Each moves to `wex-s0-run`, a root-only command that asks th
   pass; `s0_wexpolicy()` keeps its narrower set by passing only what it passes today. Writable state for programs
   that do not use `$HOME`: the helper sets `XDG_CACHE_HOME`, `XDG_CONFIG_HOME`, `XDG_DATA_HOME` and `XDG_STATE_HOME`
   under `/var/lib/wineexplorer/session0-state` (owned by `wexsys`) unless root passes them; a Unix program that
-  writes under `getpwuid()`'s home gets `EACCES` there (the passwd home is root-owned, Q2), a compatibility
-  limitation listed in section 6b.
+  writes under `getpwuid()`'s home gets `EACCES` there (the passwd home is root-owned, Q2). This is **conditional
+  compatibility** (W5): the shipped programs that run as `wexsys` and what they write are listed below, each with an
+  explicit writable place, and anything else is a stated limitation (section 6b).
+
+  | Program run as `wexsys` | What it writes, and where it looks | Writable place |
+  |---|---|---|
+  | Wine itself (`wine`, ntdll, the server's clients) | the prefix (`WINEPREFIX`), and `$HOME` only when no prefix is set (ntdll reads `$HOME` before `getpwuid`) | the machine root (`WINEPREFIX` and `HOME` set by the helper) |
+  | Windows services and their profiles (LocalSystem, LocalService, NetworkService) | `C:\windows\system32\config\systemprofile` and the service profiles, inside the prefix | the machine root |
+  | `wexpolicy` (Group Policy writer) | the registry and the policy store, in the prefix | the machine root |
+  | `wex-domain-state.sh` | the registry through `wine reg` | the machine root |
+  | fontconfig, Mesa's shader cache, GLib/GIO, gnupg if used by a script | `XDG_CACHE_HOME`, `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `MESA_SHADER_CACHE_DIR`, `GNUPGHOME` (all honoured before `getpwuid`) | `/var/lib/wineexplorer/session0-state/...`, set by the helper |
+  | `dbus-launch` / session bus autolaunch (only if a client starts one) | `~/.dbus` via `getpwuid()` | none: it fails to save its address file and still starts the bus in its caller's domain; a limitation |
+  | `setup-machine-root.sh`'s Wine steps | its own temporary home (`S0_WINE_HOME`) | passed with `--home` |
+
+  The suite runs first-run initialisation (an empty `session0-state`, a fresh machine root) and an update of the
+  machine root through `wex-s0-run`, and checks no `EACCES` under the passwd home appears in the logs of these
+  programs.
 - **Standard streams:** its own fds 0-2 go to the child (by `SCM_RIGHTS` through the helper); pipes and redirections
   behave as today.
 - **Exit status:** it waits and exits with the child's status, or `128 + signal` if the child was killed by a signal,
   as a shell reports it.
-- **Cancellation (V7):** `wex-s0-run` forwards `SIGTERM`, `SIGINT`, `SIGHUP` and `SIGQUIT` it receives to the helper,
-  which sends the same signal to the child's process group (the child is a session leader). If `wex-s0-run` dies or
-  its connection closes, the helper sends `SIGTERM` to the child's process group, then `SIGKILL` 10 seconds later if
-  it is still there, and reaps it. So `timeout 120 wex-s0-run ...` ends the payload when the timeout fires, and a
-  killed wrapper does not leave a payload behind.
-- **Cgroup and unit ownership (V7):** the helper moves the child into the wrapper's cgroup (writing its pid to that
-  cgroup's `cgroup.procs`) before `execve`, so a unit that runs `wex-s0-run` (the SCM's boot unit, `wex-gpupdate`)
-  owns its payload: `systemctl stop` and the unit's `KillMode=control-group` reach it, resource accounting is
-  unchanged. Launches the server asks for on a Windows creator's behalf go into the creator's cgroup the same way.
+- **Lifetime and cancellation (V7, W2).** A process-group signal is not enough: a script under `wex-s0-run` that runs
+  `wine long.exe` gets a placed payload in its own session, and the payload's own Windows children and `setsid`
+  descendants leave any process group. So every placed launch belongs to an **invocation**, tracked by the helper in
+  its own cgroup subtree (the helper's unit has `Delegate=yes`; nothing is created inside another unit's cgroup):
+  - **An invocation** is created for each `wex-s0-run` call, and for each process the SCM starts (one per service
+    start). Its cgroup is `<helper's cgroup>/inv-<id>`.
+  - **A launch** inside it gets `inv-<id>/launch-<n>`: the payload and its Unix descendants (forked children inherit
+    the cgroup, `setsid` or not).
+  - **Which invocation a placed launch joins:** a launch requested through a placed-launch capability joins the
+    invocation of the process the capability was issued to; a Windows child that a payload creates (`CreateProcess`,
+    placed by the helper) joins its creator's invocation as a **new launch**, not inside its creator's launch, so it
+    survives its creator's end as on Windows; a service the payload asks the SCM to start joins the SCM's invocation
+    for that service, not the caller's, so it survives the caller (Windows semantics of `StartService`).
+  - **Cancelling a launch:** when the requester of a launch (the `wine` front end of a script, or the caller of
+    `wex-s0-run`) receives `SIGTERM`, `SIGINT`, `SIGHUP` or `SIGQUIT`, it forwards it over its launch channel and the
+    helper sends it to every process in `launch-<n>`; when the requester's channel closes (it died, or was killed by
+    `SIGKILL`), the helper sends `SIGTERM` to every process in `launch-<n>`, then writes `cgroup.kill` after 10
+    seconds if any remain (a payload that ignores `SIGTERM` still ends), and reaps.
+  - **Cancelling an invocation:** when `wex-s0-run`'s channel closes or it forwards a signal, the same is applied to
+    the whole `inv-<id>`: every launch in it, including Windows children and `setsid` descendants. So `timeout 120
+    wex-s0-run ...` and `systemctl stop` of a unit running it end everything that invocation started, except services
+    handed to the SCM (which belong to the SCM's invocations, as on Windows).
+  - **Resource accounting:** the payloads are accounted under the helper's subtree, not the calling unit's. Units that
+    need limits for their payload pass them to `wex-s0-run` (`--cgroup-limit`), which the helper applies to the
+    invocation's cgroup.
 - **Terminal (V7):** the child is a new session (`setsid`) with no controlling terminal. A terminal on fds 0-2 still
   carries input and output, and Ctrl+C at that terminal reaches the wrapper and is forwarded; job control (Ctrl+Z,
   `fg`) and programs that need a controlling terminal are **not supported** through `wex-s0-run`. Session 0's users
@@ -593,7 +623,7 @@ inventory script checks `id -G wexsys` against that allow-list, and setup remove
 | `wex-session0-services.service` | `wexsys`, `wine wineboot.exe --init` | no | **today an unconfined Wine client**: becomes `wex-s0-run` (Q1) |
 | `wex-gpupdate.path` → `wex-gpupdate.service` | root; `PathChanged=` on the `Refresh` file in the machine root, which `wexsys` writes | yes: a client can trigger a refresh | the service's Wine step becomes `wex-s0-run` (Q1); its `runuser ... cat` reads files only. Triggering a refresh is intended (gpsvc does it) |
 | `wex-gpupdate.timer` → `wex-gpupdate-background.service` | root, every 5 min | no | as above |
-| `wex-domain-join.socket` (`/run/wex-domain-join.sock`, root:wexsys 0660, `Accept=yes`) → `wex-domain-join@.service` | root, `NoNewPrivileges=true`, per connection | **yes** | its `refresh_state()` starts `wex-domain-state.sh` as `wexsys` through `systemd-run` (an unconfined Wine client): becomes `wex-s0-run` (Q1). Its other verbs act as root on the join (by design, for session 0); the implementation audit lists each verb's inputs |
+| `wex-domain-join.socket` (`/run/wex-domain-join.sock`, root:wexsys 0660, `Accept=yes`) → `wex-domain-join@.service` | root, `NoNewPrivileges=true`, per connection | **yes** | `refresh_state()` started `wex-domain-state.sh` as `wexsys` through `systemd-run` (an unconfined Wine client): becomes `wex-s0-run` (Q1). **Its other verbs (W3)**, from `cmd_serve` (`installer/scripts/wex-domain-join.sh` near lines 736-790): a request is at most 32 `key=value` lines with a fixed set of keys (`op`, `domain`, `user`, `userdomain`, `password`, `ou`, `workgroup`, `name`, `nametype`, `force`, `flags`; others refused); `op` is one of `join`, `leave`, `rename`, `validate`, `verify`, `reset`, `dclist`, `dsgetdc`, `scquery`, `status`; each runs the join tools as root with the values as quoted arguments or on standard input (the password), never as a command or a path to execute, and none starts a process as `wexsys` or touches another process. So it is no route to an unconfined `wexsys` process and no route into a protected process. **Who may ask it to join or leave** is a separate, pre-existing question (any `wexsys` client, not only an administrator's) reported to the orchestrator, outside B238. Test: every `op` from a confined client creates no `wexsys` process outside a domain |
 | `wex-domain-query.socket` (0666) → `wex-domain-query@.service` | `DynamicUser=true` per connection | yes | runs as a dynamic uid, not `wexsys`: no route to the account |
 | `wex-accountsd.socket` (root:wexsession0 0660) → `wex-accountsd.service` | `wexaccounts` | if `wexsys` is in `wexsession0` | another account; it creates and deletes users through accountsservice under polkit (the account-checks test shows polkit refuses `wexsys`); no process as `wexsys` |
 | `wex-journal-bridge.socket` (wexjournal:wexsys 0660) → service | `wexjournal` | yes | another account; writes the journal; no process as `wexsys` |
@@ -601,7 +631,7 @@ inventory script checks `id -G wexsys` against that allow-list, and setup remove
 | `wex-accounts.path`, `wex-accounts-blank.path` (`/etc/passwd`, `/etc/shadow`, `/etc/group`) | root | no (root-owned files) | not triggerable by `wexsys` |
 | `wex-accounts.timer` and the boot units (`wex-boot1`, `wex-bootlog`, `wex-failure-check`, `wex-oobe`, `wex-setup`, `wex-textsetup`, `wex-startup-check`, `wex-timesync1`, `wex-locale-gen`, `wex-journal-bridge`) | root or their own accounts, at boot or by timer | no direct trigger | none starts a process as `wexsys` (repository grep for `runuser`, `setpriv`, `su`, `systemd-run` with `User=wexsys`: only the three rows above) |
 | D-Bus `org.wineexplorer.Boot1`, `org.wineexplorer.TimeSync1` | root, activated as `wex-boot1.service`, `wex-timesync1.service`, polkit-gated (`installer/polkit/*.policy`) | callable | act as root on boot and time settings; start nothing as `wexsys`; polkit rules decide who may call |
-| wexhost | a Wine DLL inside the calling client (`src/dlls/wexhost`) | n/a | not a separate service: it calls system D-Bus services from the client and launches desktop apps (`g_app_info_launch`, `e1s6.c`'s `fork`) **inside the caller's own domain**; no root command-running verb |
+| wexhost | a Wine DLL inside the calling client (`src/dlls/wexhost`) | n/a | not a separate service; no root command-running verb. It calls system D-Bus services from the client (polkit-gated, rows below) and launches desktop apps with `g_app_info_launch` and `e1s6.c`'s `fork`. **GLib may launch a `DBusActivatable` application by sending `Activate`/`Open` over the session bus** instead of forking (W3), so the app then runs wherever that bus's activation runs. Disposition: in session 0 the helper's environment carries **no `DBUS_SESSION_BUS_ADDRESS`** (the server never passes one in), so GLib can only reach a bus started inside a session 0 client's own domain (confined); no session bus of `wexsys` exists outside a domain (the systemd user manager is masked, and the inventory script reports any `dbus-daemon` of `wexsys` outside a domain). Test: from a confined client, `gio launch` of a `DBusActivatable` test application with a planted `DBUS_SESSION_BUS_ADDRESS` pointing to a bus started outside session 0 → refused (no address passed) or the app runs in the caller's domain |
 | sshd drop-in (`installer/ssh/sshd-wineexplorer.conf`) | | | WineExplorer installs no SSH server; the drop-in gains `DenyUsers wexsys` (and the helper's account) for images where one is added |
 
 **Debian packages on the image (from the package list):**
@@ -611,15 +641,15 @@ inventory script checks `id -G wexsys` against that allow-list, and setup remove
 | `sudo`, `pkexec` (setuid) | run a program as another user | `PR_SET_NO_NEW_PRIVS` in every client makes setuid/setgid bits inert, so neither gains anything; no sudoers entry for `wexsys` |
 | `polkitd` | authorisation for other services | a polkit rule (`installer/polkit/49-wexsys.rules`, new) returns `NO` for every action whose subject is `wexsys`, except an explicit list of actions session 0 needs (none known today); it only matters for services that consult polkit, which the rows here record |
 | `systemd` (logind, user managers, `systemd-run`, linger) | a user manager or a transient unit as `wexsys` | no login session exists for `wexsys` (no shell; `runuser`'s PAM stack has no `pam_systemd`); `user@<uid>.service` masked; any existing linger file removed and `set-user-linger`/`set-self-linger` refused by the polkit rule; existing user managers or user buses for `wexsys`: none can exist on an image built this way, and the inventory script reports any (with their `DBUS_SESSION_BUS_ADDRESS`) for cleanup; `manage-units` refused (transient units with `User=`) |
-| `dbus` (system bus activation files) | activating a service | the inventory script lists every `/usr/share/dbus-1/system-services/*.service` with its `User=` and `SystemdService=`; none in the package list runs as `wexsys` (accountsservice, polkit, NetworkManager, wpa_supplicant, logind, hostnamed, timedated, localed, WineExplorer's two: all root or their own accounts) |
-| `network-manager` (dispatcher scripts) | root scripts on connection events | NetworkManager's polkit actions are refused for `wexsys` (no active session, and the rule above), so it cannot change connections; the dispatcher scripts on the image are listed by the inventory script with the data they read |
+| `dbus` (system bus activation) | activating a service | the inventory covers **the bus's effective configuration**, not one directory (W3): the inventory script asks the running system bus for its activatable names (`org.freedesktop.DBus.ListActivatableNames`) and, for each, resolves the activation file the daemon actually uses from every service directory it is configured with (`/usr/share`, `/usr/local/share`, `/etc`, `/run`, `/lib/dbus-1/system-services`, and any `<servicedir>` in `/etc/dbus-1/system.d` and `/usr/share/dbus-1/system.d`), then the `User=` and, for `SystemdService=`, the unit's `User=`/`DynamicUser=`; none in the package list runs as `wexsys` (accountsservice, polkit, NetworkManager, wpa_supplicant, logind, hostnamed, timedated, localed, WineExplorer's two). Session buses: none for `wexsys` outside a domain (wexhost row); their activation directories (`$XDG_DATA_DIRS/dbus-1/services`, `~/.local/share/dbus-1/services`) are root-owned or absent for `wexsys`. Test: activation of every activatable name from a confined client creates no `wexsys` process outside a domain |
+| `network-manager` (dispatcher scripts) | root scripts on connection events | NetworkManager's polkit actions are refused for `wexsys`, so it cannot change connections, hostnames or DNS through NetworkManager. **Dispatcher scripts (W3):** the inventory script lists every file in `/etc/NetworkManager/dispatcher.d` (and its `pre-up.d`, `pre-down.d`, `no-wait.d`) and `/usr/lib/NetworkManager/dispatcher.d`; for each, the events it handles, the environment it reads (`CONNECTION_ID`, `DEVICE_IFACE`, DHCP options, `CONNECTION_FILENAME`), whether any value comes from a source `wexsys` can write (a connection file, the hostname, a file in the machine root), and whether it runs a command chosen by that value. The package list's NetworkManager ships `01-ifupdown` (runs `run-parts /etc/network/if-*.d`, root-owned scripts, with the interface and method as data). Disposition per script; a script that runs anything chosen by `wexsys`-writable data is a finding to fix before release. Test: from a confined client, every NetworkManager D-Bus method that changes state → refused |
 | `accountsservice` | create/delete users | polkit-gated (refused for `wexsys`, tested) |
 | `unattended-upgrades` (timer) | root package upgrades | not steerable by `wexsys` (reads root-owned apt configuration) |
 | `spice-vdagent`, `qemu-guest-agent`, `open-vm-tools`, `hyperv-daemons` | host-driven agents; the guest agents can run commands as root on the **hypervisor host's** request | not reachable from session 0 (their channels are root-owned devices); the host is outside the threat model |
 | `lightdm`, Xorg, PAM (`login`, `lightdm`, `su`, `runuser`, `sudo`, `polkit-1`, `cron` if present) | a login as `wexsys` | `wexsys` has `/usr/sbin/nologin` and a locked password; **the inventory script prints each PAM stack in order**, with any `pam_exec` line and whether `pam_access` is called before it; `/etc/security/access.conf` gets `-:wexsys:ALL` and only counts in stacks that call `pam_access` (recorded per stack) |
-| `cron`, `at` (if live-build adds them: not in the package list) | a job started as the user | `crontab` and `at` are setgid/setuid, so `PR_SET_NO_NEW_PRIVS` stops them; existing spools for `wexsys` removed by setup; the allow files are used, not deny files (an existing `cron.allow`/`at.allow` takes precedence over the deny files): setup writes `/etc/cron.allow` and `/etc/at.allow` containing `root` only when the packages are present |
+| `cron`, `at` (if live-build adds them: not in the package list) | a job started as the user | `crontab` and `at` are setgid/setuid, so `PR_SET_NO_NEW_PRIVS` stops them. **Only `wexsys` is excluded; other users keep their permissions (W4):** where `/etc/cron.allow` (or `/etc/at.allow`) exists, `wexsys` is removed from it (an allow file takes precedence, so that is enough); where it does not exist, `wexsys` is added to `/etc/cron.deny` (`/etc/at.deny`). Setup also removes `wexsys`'s existing jobs (`/var/spool/cron/crontabs/wexsys`; `atq`/`atrm` as root for its `at` jobs). Test: `crontab -l` and `at now` from a confined client fail, and another ordinary Linux user's `crontab -l` behaves as before |
 | CUPS (not in the package list) | backends run as root or `lp` | not installed; if added, its queue administration is polkit- and `lpadmin`-gated (refused for `wexsys`), and the inventory lists backends |
-| udev rules with `RUN` | root programs on device events | `wexsys` cannot cause uevents (writes to `/sys/.../uevent` need root); the inventory script lists `RUN` rules and the units they request |
+| udev rules (`RUN`, `PROGRAM`, `IMPORT{program}`, `SYSTEMD_WANTS`) | root programs or units on device events | events come from the kernel and from daemons as well as from `/sys/.../uevent` writes (W3). Disposition, in two parts: (1) **what `wexsys` can make the kernel or a daemon emit**: the inventory script lists every device node `wexsys` can open (by mode and its groups: expected only `/dev/null`, `zero`, `full`, `random`, `urandom`, `tty`, `ptmx`, `pts/*`, `fuse`, `shm`, and `dri/renderD*` if the render group is in its allow-list, which it is not) and every daemon API it may call (the polkit-gated ones above); opening those creates no device events (pseudo-terminals and FUSE mounts are not uevents; user namespaces' network devices raise events only in their own namespace); (2) **every rule with `RUN`, `PROGRAM`, `IMPORT{program}` or `SYSTEMD_WANTS`**, listed with the subsystem it matches and the properties it passes to the program, so that a later change that lets `wexsys` cause such an event is visible. Test: `udevadm monitor` on the image while a confined client opens every device it can and calls every permitted daemon method → no event from those actions |
 | socket-activated units with `User=` | per-connection processes | the inventory script lists every `.socket` with its permissions, `Accept=`, and the service's `User=`; in the package list only WineExplorer's own (above) |
 | root ptrace or crash helpers (`systemd-coredump`, `gdb`) | reading or changing a process's memory | none in the package list; non-dumpable processes produce no core dump (`suid_dumpable` 0); the inventory reports any installed |
 | MTA (`.forward`, procmail) | mail delivery runs a pipe as the user | none in the package list; the passwd home is root-owned and empty anyway |
@@ -730,29 +760,33 @@ runs before the program's entry point. So the protected process's **first execut
 3. **The preloader's first instruction sequence**, before it reads its arguments or maps anything, is
    `prctl(PR_SET_DUMPABLE, 0)` as a raw system call; if it fails, the preloader exits with a status the launcher
    reports, and the launch fails (no fallback). From then on the process is non-dumpable.
-4. The preloader maps Wine's loader and the dynamic linker itself (as Wine's preloader does today) from Wine's
-   root-owned installation; the dynamic linker resolves dependencies with an empty `LD_*` environment (D1), from the
-   root-owned system library directories and Wine's own `$ORIGIN`-relative paths inside its root-owned tree; the
-   loader then checks each `.so` it `dlopen`s (section 3). Nothing in a protected process `execve`s again, and no
-   credential changes follow (a credential change would reset dumpability).
-5. At its first server request the server checks the peer: the launch record and the child's identity (its
-   `SCM_CREDENTIALS` against the launcher's pidfd, section 2, admission), `session0_user`, a pidfd pin, and **`/proc/<pid>` owned by root** (the kernel makes a
-   non-dumpable process's `/proc` entries root-owned). A failure kills the half-started process; there is no fallback
-   to an unprotected launch (C13).
-
-6. **The server's memory authority (V3).** A non-dumpable process refuses `/proc/<pid>/mem` and `process_vm_readv`
-   to the server too: the server is an ordinary process of the same uid, and being outside Landlock does not bypass
-   the kernel's dumpability check. So in the same first exchange the protected process (still in its preloader, before
-   any library is mapped) opens `/proc/self/mem` read-write (a process may always open its own) and passes the
-   descriptor with `SCM_RIGHTS`. The server accepts it only on the authenticated connection, checks that it names
-   that process (`fstat` shows procfs, and `/proc/self/fd/<n>` in the server reads `/proc/<pid>/mem` for the
-   authenticated pid), keeps it for the process's lifetime, and uses `pread`/`pwrite` on it wherever it reads or
-   writes that process's memory today (`server/ptrace.c` near lines 363 and 398, the PEB debug flag at
-   `server/process.c` near line 1454). The kernel takes the memory reference when the file is opened, so the
-   descriptor keeps working after the process becomes non-dumpable; this is verified on the 6.12 lab VM (section 8)
-   before it is relied on. `PR_SET_PTRACER` (ntdll `server.c` near line 1707) is for Yama and stays for unprotected
-   clients. The server still never uses `ptrace` on a protected process; thread context and suspension use its
-   signals, which dumpability does not affect.
+4. **Admission and the server's memory authority, still in the preloader (W6, V3).** Before mapping anything, the
+   preloader, with raw system calls only: connects to the server's master socket; sends the launch record's id with
+   `SCM_CREDENTIALS`; opens `/proc/self/mem` with `O_RDWR` (a process may always open its own, dumpable or not) and
+   sends that descriptor with `SCM_RIGHTS` on the same connection; then closes its own copy. The server, before
+   accepting: checks the identity (the credentials' pid against the launcher's pidfd, the uid, the record unused,
+   section 2 admission); checks **`/proc/<pid>` owned by root** (the kernel makes a non-dumpable process's `/proc`
+   entries root-owned); checks the descriptor: `fstatfs` reports procfs (`PROC_SUPER_MAGIC`), `fcntl(F_GETFL)` shows
+   `O_RDWR`, and `/proc/self/fd/<n>` in the server reads `/proc/<pid>/mem` for the authenticated pid. Any failure kills
+   the half-started process and fails the launch (no fallback, C13). The server keeps the descriptor for the process's
+   lifetime and uses `pread`/`pwrite` on it wherever it reads or writes that process's memory today
+   (`server/ptrace.c` near lines 363 and 398, the PEB debug flag at `server/process.c` near line 1454). Why it is
+   needed: a non-dumpable process refuses `/proc/<pid>/mem` and `process_vm_readv` to the server too (an ordinary
+   same-uid process; being outside Landlock does not bypass the dumpability check). Why it works: the kernel takes
+   the address-space reference when the file is opened, so the descriptor keeps working after the process is
+   non-dumpable; the process never `execve`s again, so the reference stays its own; Debian 13's 6.12 kernel is built
+   with `CONFIG_PROC_MEM_ALWAYS_FORCE=y` (read from its packaged configuration), so writes through the descriptor reach
+   private read-only pages too (a debugger's breakpoint in code, the PEB flag). The server still never uses `ptrace` on
+   a protected process; thread context and suspension use its signals, which dumpability does not affect.
+   `PR_SET_PTRACER` (ntdll `server.c` near line 1707) is for Yama and stays for unprotected clients.
+5. The preloader then maps Wine's loader and the dynamic linker (as Wine's preloader does today) from Wine's root-owned
+   installation; the dynamic linker resolves dependencies with an empty `LD_*` environment (D1), from the root-owned
+   system library directories and Wine's own `$ORIGIN`-relative paths inside its root-owned tree; the loader then
+   checks each `.so` it `dlopen`s (section 3). Nothing in a protected process `execve`s again, and no credential
+   changes follow (a credential change would reset dumpability). ntdll's later server connection setup uses the
+   connection the preloader opened (the session 0 inherited-socket path in ntdll, `dlls/ntdll/unix/server.c` near
+   lines 1657-1662, is removed for session 0, and so is the server's unconditional process creation on a master-socket
+   connection, `server/request.c` near line 698; B241 covers the latter).
 
 **Files.** The sealed snapshot (section 3) means files writable by `session0_user` do not matter for native images;
 builtins and the loader are root-owned.
@@ -1002,8 +1036,10 @@ Every rule earlier drafts marked as a Wine rule or stronger than Windows, and wh
 ## 6b. What must keep working in session 0 (the owner's rule)
 
 Protection changes behaviour only for requests whose target is a **protected** process or thread, and the sandbox
-changes only Linux-level signals and a few scheduling calls between session 0 processes. Everything below must keep
-working unchanged; section 8 has a suite row for each.
+changes Linux-level signals and a few scheduling calls between session 0 processes, how session 0's processes are
+started, and the account's home. Everything below must keep working, **unchanged except for the limitations stated
+in its row** (io_uring and userfaultfd for native programs, `getpwuid()` writers, no controlling terminal through
+`wex-s0-run`, a helper round trip per launch); section 8 has a suite row for each.
 
 | Function | How Wine does it | Effect of this design |
 |---|---|---|
@@ -1162,11 +1198,23 @@ stock parts; protocol numbers from session 0.
   dominating debugger reads and writes its memory through the server; the server sets the PEB's debug flag;
   `VirtualQueryEx` with `QUERY_INFORMATION` from a dominating caller) and on an unprotected one; denied operations
   fail as before; the self-memory descriptor keeps working after the process became non-dumpable.
+- **Placed-launch lifetimes (W2)**: under `wex-s0-run`, a Unix script that runs `wine long.exe` (a placed payload);
+  that payload's Windows child (`CreateProcess`); a `setsid` descendant of the payload; a payload that ignores
+  `SIGTERM`. `timeout` on `wex-s0-run` ends all four (the TERM-ignoring one by `cgroup.kill` after 10 s); killing only
+  the script's `wine` front end ends `long.exe` and its `setsid` descendant but not its Windows child, which ends with
+  the invocation; a service the payload starts through the SCM survives the invocation.
+- **Account home (W5)**: first-run initialisation and a machine-root update through `wex-s0-run` with an empty
+  `session0-state`; no `EACCES` under the passwd home in the logs of the programs in section 2's table.
+- **B239 (W1)**: the operations listed with B239 in section 9, from a client through a read-write reopen, all fail.
+- **Server memory authority (W6)**: through the self-memory descriptor, a dominating debugger's write of a breakpoint
+  into a private read-only code page of a protected process succeeds, and so does the server's PEB debug flag update;
+  a descriptor that is not procfs, not `O_RDWR`, or names another pid is refused at admission.
 - **`wex-s0-run` (V6, V7)**: `setup-machine-root.sh` builds a machine root through it with its temporary home and
   `WINELINKFAKEDLLS=1` and the result matches a build through `runuser`; `s0_wexpolicy()` gets exactly its narrow
   environment and its `PIPESTATUS[0]`; `timeout 5 wex-s0-run <a program that sleeps>` ends the payload (no process
   left); `kill -9` of the wrapper ends the payload within 10 s; `systemctl stop` of a unit running it ends the payload
-  (it is in the unit's cgroup); exit by signal reports `128 + signal`; a non-root caller is refused.
+  (the wrapper ends, its channel closes, and the helper cancels the invocation); exit by signal reports
+  `128 + signal`; a non-root caller is refused.
 - **Groups and home (Q2)**: `id -G wexsys` matches the allow-list; the passwd home is root-owned, mode 0555 and empty;
   `/dev/userfaultfd` is mode 0600 root and `USERFAULTFD_IOC_NEW` on a descriptor obtained by root in the test and
   passed to a client is refused by the filter.
@@ -1199,14 +1247,18 @@ Each failure case asserts that nothing changed (the process still runs, its memo
 **Prerequisites, fixed separately before B238's implementation** (the orchestrator's general Wine bugs):
 
 - **B239**, the session shared mapping is created without a descriptor, so a client could open it with
-  `SECTION_MAP_WRITE` or `SECTION_EXTEND_SIZE` (section 3). **Its acceptance criteria must cover the Linux backing,
-  not only the Windows rights (V4):** clients receive only a read-only descriptor for the backing (never the server's
-  read-write one: today `mapping_get_fd()` returns the backing descriptor, `server/mapping.c` near lines 1360 and
-  1588); reopening it read-write through `/proc/self/fd/<n>` must fail (the backing's memfd carries
-  `F_SEAL_FUTURE_WRITE`, which refuses new writable mappings and writes through any descriptor while the server's
-  existing writable mapping keeps working, and `F_SEAL_SHRINK`); no client can truncate or shrink it; the server can
-  still write and grow it. The orchestrator's session fixing B239 has these criteria; its design is one sealed memfd
-  with a fixed reserve, reopened `O_RDONLY` for clients, which meets them.
+  `SECTION_MAP_WRITE` or `SECTION_EXTEND_SIZE` (section 3). **Its acceptance criteria cover the Linux backing (V4,
+  W1):** the backing is **one fixed-size memfd** (the whole reserve, sized at creation); the server maps it read-write
+  first and then seals it with `F_SEAL_GROW | F_SEAL_SHRINK | F_SEAL_FUTURE_WRITE | F_SEAL_SEAL`, before any client
+  receives it; clients receive only `O_RDONLY` reopens of it, never the server's descriptor (today `mapping_get_fd()`
+  returns the backing descriptor, `server/mapping.c` near lines 1360 and 1588); growth hands out more of the fixed
+  reserve, never a resize. The requirement is stated as **a reopen cannot confer content, size or seal changes**, not
+  that a reopen fails: a client that reopens `/proc/self/fd/<n>` read-write gets a descriptor through which writes,
+  writable shared mappings (`F_SEAL_FUTURE_WRITE`), truncation, growth (`F_SEAL_SHRINK`, `F_SEAL_GROW`) and new seals
+  (`F_SEAL_SEAL`) all fail, while the server's existing writable mapping keeps working. Tests: from a client, write,
+  `mmap(PROT_WRITE, MAP_SHARED)`, `ftruncate` up and down, `fallocate`, and `F_ADD_SEALS` through a read-write reopen
+  all fail; the server still updates the mapping and hands out more of the reserve. The orchestrator's session fixing
+  B239 implements this shape.
 - **B240 is not a prerequisite** (corrected after the B239/B240 session's Windows measurement): Wine's
   `APC_VIRTUAL_QUERY` with `QUERY_LIMITED` already matched Windows for `VirtualQueryEx`; B240 now fixes the reverse
   (Wine was stricter than Windows for the mapped-file and image classes), which this design does not depend on.
@@ -1227,6 +1279,19 @@ measure on Linux (the Debian 13 lab VM, section 2): the K4/K6 rows.
 | Item | Where answered |
 |---|---|
 | The B239/B240 session's Windows measurement: `NtQueryVirtualMemory` needs only `QUERY_LIMITED` for the basic, mapped-file, image and region classes | section 2 inventory and section 6a: memory layout queries stay as Windows; B240 dropped from the prerequisites (section 9); B239's design recorded |
+
+## After draft 8 (draft 9)
+
+| Item | Where answered |
+|---|---|
+| W1 V4's seals did not prevent reopening or growth | section 9, B239: one fixed-size memfd sealed `GROW|SHRINK|FUTURE_WRITE|SEAL` after the server maps it, `O_RDONLY` reopens, growth from the reserve; "a reopen cannot confer content, size or seal changes"; tests |
+| W2 placed launches escape the wrapper's cancellation | section 2, `wex-s0-run`: invocations and launches as cgroups in the helper's delegated subtree; which descendants are cancelled and which survive (Windows children survive their creator, services survive the caller); `SIGTERM` then `cgroup.kill`; tests |
+| W3 wexhost session activation, D-Bus search paths, udev, NetworkManager, the domain-join helper's other verbs | section 2 inventory: each made an explicit disposition with an acceptance test; the join helper's who-may-join question reported separately |
+| W4 root-only cron/at allow files changed policy for every user | section 2 inventory: only `wexsys` excluded (removed from existing allow files, else deny files), its jobs removed |
+| W5 the passwd home and `getpwuid()` | section 2: conditional compatibility, the shipped programs' writable places, first-run and update tests |
+| W6 memory handoff ordering and checks | section 2, launch invariant step 4: in the preloader before any mapping; `fstatfs`, `F_GETFL`, closing the client's copy; `CONFIG_PROC_MEM_ALWAYS_FORCE=y` read from Debian's kernel; tests of writes to read-only code pages |
+| 6b's "unchanged" | qualified with the stated limitations |
+| Codex's implementation notes | `server/request.c:698` (B241) and `dlls/ntdll/unix/server.c:1657-1662` named in the launch invariant |
 
 ## Changes from draft 7
 
