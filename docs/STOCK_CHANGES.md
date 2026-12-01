@@ -6762,3 +6762,63 @@ no service in session 0 can get a user's token.
 
 Test: suite section `s0_wts` (session 0, 64 and 32 bits: the console session's and a named session's token give
 1008, with no handle; the standard user's session still gets its own token).
+
+## B239, B240: the session mapping is read-only for clients; remote memory query rights as on Windows (2026-12-01)
+
+Wine `claude/b239-b240` (e85f5dd0 B239, c8941bb6 B240, on batch 1171's 02a65bd0), two commits, upstream candidates.
+Measured on the Windows 11 host (build 26300, unelevated, 64-bit and 32-bit under WoW64, own black-box probe;
+measurements in the side-session notes `b239-b240-measurements.md`):
+
+- **B239** (`server: Make the session mapping read-only for clients, through the Windows API and natively.`,
+  `server/directory.c`, `server/mapping.c`): the session mapping (`\KernelObjects\__wine_session`), which holds the
+  window, class, desktop, queue and object state that the server writes and every process reads, was writable by any
+  client two ways. It had no security descriptor, so `SECTION_MAP_WRITE` or `SECTION_EXTEND_SIZE` opened; and its
+  backing was a read-write file that `mapping_get_fd` hands to every client, so a client could write or resize it
+  natively (`pwrite`, a writable shared `mmap`, `ftruncate`, a reopen through `/proc/self/fd`).
+  - The descriptor: owner SYSTEM, `SECTION_MAP_READ | READ_CONTROL` for Everyone and an OWNER RIGHTS entry with the
+    same rights, so the owner gets no implicit `WRITE_DAC` either (B183's `make_proxy_sd`). That is what Windows
+    grants an unelevated client on its own equivalent, the win32k shared section (`\Windows\SharedSection`,
+    `\Sessions\<n>\Windows\SharedSection`): maximum allowed 0x20004; write, extend, execute, query, `WRITE_DAC` and
+    `WRITE_OWNER` refused. It is created at startup with no current thread, so `create_session_mapping` applies the
+    descriptor through `set_sd_defaults_from_token` without a token (`default_set_sd` would dereference `current`).
+    Not measured: an elevated Windows client (Windows' owner is Administrators; Wine's is SYSTEM behind OWNER RIGHTS).
+  - The backing: a memfd (`wine-session`, mode 0600) of a fixed reserve, 256 MB on a 64-bit server and 64 MB on a
+    32-bit one, sparse, so pages cost nothing until used. The server maps all of it writable for itself, closes its
+    writable descriptor and seals the memfd `F_SEAL_GROW | F_SEAL_SHRINK | F_SEAL_FUTURE_WRITE | F_SEAL_SEAL`. The
+    section object, and so every client, gets only an `O_RDONLY` reopen (`/proc/self/fd`). The session grows by
+    handing out further blocks of the reserve and raising the section's size; the file never changes size and no
+    seal is ever loosened. One memfd rather than one per block keeps win32u's offset-based mapping of one section
+    unchanged. Without sealed memfds or `/proc` the server warns and keeps the growable temporary file of before.
+  - Behaviour change: growth past the reserve now fails with `STATUS_NO_MEMORY` (new windows, classes and other
+    shared objects fail) where it used to be unbounded; the server warns once on stderr at 75% of the reserve.
+    Headroom, measured: an idle Wine session uses 1.34 MB; the 3000-window test (64 classes) adds about 560 bytes a window (an upper bound: growth comes in 1.5x steps), 3.0 MB in all, and a second run to 6,500 windows 4.5 MB; the Windows 11 host desktop (Electron apps, Explorer; no Office open, unmeasured) has 1,144 windows, 158 classes and 181 GUI threads, about 2 MB in Wine terms. The 256 MB reserve is about 55 times the heaviest run and 120 times that desktop, the 64 MB one about 14 times the heaviest run; the warning comes at 192 or 48 MB.
+  - Not changed: `__wine_user_shared_data`, also created without a descriptor (a follow-up).
+- **B240** (`server: Require only the limited query right ...`, `server/mapping.c`): Wine was stricter than Windows.
+  Reported first as the opposite, `APC_VIRTUAL_QUERY` accepting `PROCESS_QUERY_LIMITED_INFORMATION` where
+  `VirtualQueryEx` is documented to need `PROCESS_QUERY_INFORMATION`; measured wrong: Windows 11 serves
+  `NtQueryVirtualMemory` on another process with the limited right alone for MemoryBasicInformation,
+  MemoryMappedFilenameInformation, MemoryImageInformation and MemoryRegionInformation (only
+  MemoryWorkingSetExInformation needs `PROCESS_QUERY_INFORMATION`; Wine does not implement it for other processes).
+  So `APC_VIRTUAL_QUERY` stays, with a comment, and the mapped file name (`get_mapping_filename`) and image
+  information (`get_image_view_info`), which asked for `PROCESS_QUERY_INFORMATION`, now need the limited right.
+  Audited and unchanged, as on Windows: `PROCESS_VM_OPERATION` for allocate, free, protect, flush, lock, unlock, map
+  and unmap (it alone suffices; every other right without it is refused); `PROCESS_CREATE_THREAD` for
+  `NtCreateThreadEx`, plus the limited query right for a WoW64 caller (Wine's WoW64 layer queries
+  `ProcessWow64Information` first, as Windows' does); `PROCESS_DUP_HANDLE` for duplicating out of another process.
+  Seen and not acted on: Windows' `CreateRemoteThread` created the thread in the target even through a handle without
+  `PROCESS_CREATE_THREAD`.
+
+Tests: ntdll:om `test_shared_session_section` (Wine's mapping and Windows' SharedSection, whichever exists: the
+API refusals and the refused writable view) and `test_shared_session_growth` (at least 3000 windows of 64 classes,
+more while the server still reuses freed objects, force growth; the new blocks' windows and classes work);
+kernel32:virtual `test_remote_access_rights` (each operation one right short, and with its right alone); the native
+checker `scripts/lab/b239-session-backing.c` against a running Wine process and its wineserver (the client's view not
+writable, its descriptors `O_RDONLY`; `pwrite`, writable shared `mmap`, `ftruncate` grow and shrink refused on the
+client's own descriptor and on `/proc/<pid>/fd` and `map_files` reopens; no writable descriptor in the server).
+
+Results, assembled WoW64 build on wexgpo2 under Xvfb against the 02a65bd0 base: ntdll:om and kernel32:virtual 0
+failures at 64 and 32 bits (base 0 and 0); user32:win 2 and user32:msg 188 failures at each width on base and branch
+alike, the same lines; the native check passes (seals 0x37; read-write reopens through `map_files` refused with
+EPERM; the client caches no descriptor; the server's only descriptor is read-only). On Windows 11 (64/32) the new
+checks pass; the files keep the base's existing Windows failures (kernel32:virtual 378 at 64 bits, ntdll:om 2 at 32
+bits, `NtCreateKey` access).
