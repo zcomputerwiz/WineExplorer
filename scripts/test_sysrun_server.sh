@@ -6944,7 +6944,9 @@ wts_s0_ul()   # name bits launch-args...: the session 0 probe's launch mode, PAS
           grep -a 'start_launch' "$ROOT/ul-session.log" | tail -4 >&2
           ls -la "$STDHOME/.wine/" "$STDHOME/.wine/drive_c/" "$STDHOME/.wine/drive_c/users/" >&2 2>&1
           ls -la "$STDHOME/.wine/dosdevices/" >&2 2>&1
-          ps -eo pid,user,group,supgrp,args | grep -a 'services.exe' | grep -v grep >&2; fail "$name"; }
+          for p in $(pgrep -u "$STD" -f 'services.exe'); do
+              echo "services.exe $p: $(tr '\0' '\n' < /proc/$p/environ | grep -a '^WINEPREFIX=\|^HOME=' | tr '\n' ' ')" >&2
+          done; fail "$name"; }
     ok "$name"
 }
 # the user's server and its service manager, started afresh so that its output (services.exe's warnings) is kept for
