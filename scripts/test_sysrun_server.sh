@@ -6949,6 +6949,11 @@ wts_s0_ul()   # name bits launch-args...: the session 0 probe's launch mode, PAS
           done; fail "$name"; }
     ok "$name"
 }
+# the machine's EventLog in session 0 (R4: the launches are written there; the suite's session 0 does not start it on
+# its own, as s0_eventlog does it by hand too)
+(cd / && s0_wine sc start EventLog >/dev/null 2>&1) || true
+for i in $(seq 1 60); do s0_wine sc query EventLog 2>/dev/null | grep -q RUNNING && break; sleep 0.5; done
+s0_wine sc query EventLog 2>/dev/null | grep -q RUNNING || fail "s0_userlaunch: EventLog does not run in session 0"
 # the user's server and its service manager, started afresh so that its output (services.exe's warnings) is kept for
 # a failure
 run_as "$STD" "$BUILD/server/wineserver" -k 2>/dev/null || true   # none running: not a failure
