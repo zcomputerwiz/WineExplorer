@@ -1,6 +1,8 @@
-# Protected processes (PP and PPL) in session 0 (B238 design note, draft 11)
+# Protected processes (PP and PPL) in session 0 (B238 design note, draft 12)
 
-Status: **draft 11, 2026-12-01, for Codex's confirmation pass on the credential-drop order. Design only, no code.**
+Status: **draft 12, 2026-12-01, for Codex's pass on the start-up sweep (X9) only. Design only, no code.** Codex
+confirmed draft 11's credential-drop order (X6) and that X7 and X8 resolve its recommendations; draft 12 gives the
+sweep a complete protocol and fail-safe (X10, X11) and makes the securebits and preloader assumptions explicit (X12).
 Nothing here is implemented; B206's blanket refusal (577) stays until this note is signed off and built.
 
 Codex on draft 10: after one blocking correction the design is ready to implement, with these kept as
@@ -646,16 +648,19 @@ children, so the allow-list is applied **at every credential transition** and ch
 - **the launch child's credential transition, in this order (X6).** The root helper keeps its own credentials; only
   the child it forked for a launch (already in its `launch-<n>` cgroup through `CLONE_INTO_CGROUP`) changes, and each
   step is checked, any failure ending the child with a status the helper reports, before any payload code runs:
-  1. `setresgid(g, g, g)` with `wexsys`'s primary group, and `setgroups` with exactly the allow-list (the child is
-     still root, so it holds `CAP_SETGID`);
+  1. `prctl(PR_GET_SECUREBITS)` must return 0 (X12: `SECBIT_NO_SETUID_FIXUP` would stop the kernel's automatic
+     clearing at step 4, and `SECBIT_KEEP_CAPS` would keep the permitted set); then `setresgid(g, g, g)` with
+     `wexsys`'s primary group, and `setgroups` with exactly the allow-list (the child is still root, so it holds
+     `CAP_SETGID`);
   2. `PR_CAP_AMBIENT_CLEAR_ALL`; `capset` with an empty inheritable set while keeping the permitted and effective sets;
      `PR_CAPBSET_DROP` for every capability (this needs `CAP_SETPCAP`, still effective);
   3. `PR_SET_NO_NEW_PRIVS`;
   4. `setresuid(u, u, u)` with `wexsys`'s uid: changing all three user ids from 0 to non-zero clears the permitted and
-     effective sets (no `SECBIT_KEEP_CAPS` is set);
+     effective sets under the securebits checked in step 1; then, not relying on that alone (X12), `capset` with
+     empty permitted, effective and inheritable sets (lowering is always allowed);
   5. verify: `getresuid` and `getresgid` are `wexsys`'s three times; `getgroups` is exactly the allow-list; `capget`
-     shows empty permitted, effective and inheritable sets; `/proc/self/status` shows `CapBnd` and `CapAmb` zero and
-     `NoNewPrivs: 1`;
+     shows empty permitted, effective and inheritable sets; `prctl(PR_GET_SECUREBITS)` is 0; `/proc/self/status` shows
+     `CapBnd` and `CapAmb` zero and `NoNewPrivs: 1`;
   then, unprivileged and under `PR_SET_NO_NEW_PRIVS`, the rest of the launch (section 2, launch invariant): `setsid`,
   the Landlock domain, the seccomp filter, closing descriptors, `execve`. Draft 10 listed zeroing every capability
   before `setresuid`, which would have removed `CAP_SETPCAP` and `CAP_SETUID` and failed every launch;
@@ -717,34 +722,98 @@ and `pam_access`), cron/at presence, spools and allow files, udev `RUN` rules, N
 CUPS backends, MTA presence, and `/dev/userfaultfd`'s mode. Its output for the release image, with a disposition per
 line, is a gate for real protected admission (C13).
 
-### The start-up sweep (the reviewer, X9)
+### The start-up sweep (the reviewer, X9; protocol X10, fail-safe X11)
 
 An unconfined process of `wexsys` left from before session 0 started (a bus, a script started by root) could signal
 protected processes. The sweep finds and ends such processes. It keys on **where a process is in the cgroup tree**,
 not on the helper's memory of what it placed, so a restarted helper (whose memory is empty) does not end all of
-session 0:
+session 0. Reading `/proc` is not atomic and credentials and cgroups can change while it reads, so the sweep is a
+protocol, run by the helper as root, not a single pass.
 
-- **Who is swept:** every process whose real, effective or saved uid is `wexsys`'s and whose cgroup is in neither the
-  server's unit cgroup (`wex-session0.service`, where the server and the processes it starts itself live) nor the
-  helper's delegated subtree (every placed process, `inv-*/launch-*`).
-- **How, without races:** for each candidate pid the helper (root) first takes a **pidfd**, then reads
-  `/proc/<pid>/cgroup` and `/proc/<pid>/status` (uids) through that pid and confirms with the pidfd that the process
-  is still the same one (`pidfd_send_signal` with signal 0 succeeds; a recycled pid would have failed), then ends it
-  with `pidfd_send_signal` (`SIGKILL`). Pid reuse cannot make it kill a different process.
-- **Logging:** each kill at warning level, with the pid, its executable, its cgroup path, its parent's pid and
-  executable, and the reason "unplaced wexsys process".
-- **Fail-safe:** if the candidate set would include the server, or any process inside the helper's subtree or the
-  server's unit cgroup (a sign that the cgroup reading or the unit layout is not what the design expects), the sweep
-  ends nothing, logs an error, and **protected admission is refused until the next session 0 start** (C13).
-- **When:** at session 0's start before any protected admission, and after every restart of the helper.
-- **Not the sweep's:** leftovers of an older session 0 epoch inside the helper's subtree (placed processes of a server
-  that has since restarted) are M6's to handle (epoch ends, as `docs/SESSION0_CROSS_SERVER.md` describes), not the
-  sweep's.
+**What is allowed, and what a candidate is.**
 
-Tests: a `wexsys` process started by root outside both cgroups (an unconfined `dbus-daemon`, a `sleep`) before session
-0 starts is ended, with the warning line; a placed process and the server survive a helper restart and its sweep; a
-test hook that makes the sweep's candidate set include the server makes it end nothing, log an error and refuse
-protected admission.
+- **Allowed** processes are those whose cgroup is the server's unit cgroup (`wex-session0.service`: the server and
+  what it starts itself) or inside the helper's delegated subtree (every placed process, `inv-*/launch-*`). The
+  placement invariants keep every legitimate client allowed from its first instruction: helper children are born in
+  their `launch-<n>` (`CLONE_INTO_CGROUP`); a child the SCM forks inherits the SCM's own cgroup, which is inside the
+  subtree, until the helper moves it into its own launch, so it is never outside the allowed set either.
+- **A candidate** is a process outside both whose thread group has **any thread** with a real, effective or saved
+  uid equal to `wexsys`'s (credentials are per thread, so every `/proc/<pid>/task/<tid>/status` is read, not only the
+  leader's). A thread group whose threads hold `wexsys` and other uids at the same time (a root daemon acting
+  temporarily as `wexsys` in one thread) is **mixed**: it is not killed; if it is still mixed on the next pass, the
+  sweep aborts (below), since the inventory should have explained it.
+
+**Before the sweep (serialisation, X10).**
+
+1. **Admission is gated.** The helper tells the server a sweep is starting; the server admits no protected process
+   until the helper reports the sweep clean (at session 0's start, admission has not begun yet).
+2. **Launches and migrations are serialised.** The helper takes its launch lock: it starts no placed launch, moves
+   no SCM child into a launch, and answers launch requests only after the sweep (they wait, they are not refused).
+   The SCM's own forks still happen, but they land in the SCM's cgroup inside the subtree (above), so they are never
+   candidates and cannot race the sweep.
+
+**The passes (X10).** Bounded: at most 10 passes, and at most 5 seconds of wall time.
+
+3. **Discover and validate.** Enumerate `/proc`; for each pid, take a pidfd first (a vanished pid, `ESRCH`, is skipped);
+   read `/proc/<pid>/cgroup` and every `/proc/<pid>/task/<tid>/status`; confirm through the pidfd that it is still the
+   same process (`pidfd_send_signal` with signal 0). Classify: allowed, candidate, mixed, or other user.
+4. **Validate the whole new set before touching anything.** If any candidate turns out to be the server, or is in the
+   server's unit cgroup or the helper's subtree, the classification is wrong: **abort** (below) before any signal.
+5. **Stop the new candidates.** `pidfd_send_signal(SIGSTOP)` to each (the whole thread group stops; a stopped process
+   cannot fork), recording them in the stopped set. Stopping ends nothing; an abort later continues them.
+6. **Repeat** from step 3 until a pass finds no candidate that is not already stopped (a clean pass). Processes a
+   candidate forked before it was stopped are found as new candidates in the next pass. If no clean pass is reached
+   within the bound (something keeps creating unconfined `wexsys` processes: a root daemon the inventory missed),
+   **abort**.
+
+**Ending them (X10).**
+
+7. **Revalidate the whole stopped set** once more (cgroup and per-thread credentials through each pidfd; a stopped
+   process cannot change them itself). Any change: abort, nothing killed.
+8. **Kill** each with `pidfd_send_signal(SIGKILL)` (the whole thread group).
+9. **Confirm they ended**, rather than trusting the signal's success: wait on each pidfd (readable when the thread
+   group has exited), and then check `/proc/<pid>/task` through the pidfd: no task may be in any state but zombie or
+   dead. A **fully dead zombie** (every task gone, the leader waiting to be reaped by its parent) is done: it runs
+   nothing and holds no credentials that can act. A **zombie leader with live threads** is not done: the sweep waits
+   for those threads. Anything still alive after 5 seconds: abort.
+10. **One more clean pass** (step 3) must find no candidate at all; otherwise repeat from step 3 within the same
+    bound, then abort.
+11. **Report clean**: the helper releases its launch lock and tells the server; admission resumes.
+
+**Logging.** Each kill at warning level: pid, executable, cgroup path, parent's pid and executable, the reason
+"unplaced wexsys process"; each stop at info level; a summary line per sweep (passes, stopped, killed).
+
+**Abort and the fail-safe (X11).** The sweep aborts on: a candidate that is in an allowed place or is the server
+(step 4, step 7); a mixed thread group seen twice; no clean pass within the bound; **any unexplained failure**
+(`/proc` unreadable for a pid that still exists, a pidfd that cannot be opened for a reason other than `ESRCH`, a
+signal that fails for a reason other than the process having exited, a process that does not die). On abort:
+
+- **before any kill** (steps 3-7): every process in the stopped set is continued (`SIGCONT`), nothing is ended, so
+  "ends nothing" holds for the whole set;
+- **after kills began** (steps 8-10): what is dead stays dead (it was validated as a whole in step 7); the rest is
+  continued;
+- either way an error is logged with the reason, and:
+  - **if no protected process is running** (session 0's start, or a helper restart before any admission), protected
+    admission stays refused until the next session 0 start (C13);
+  - **if protected processes are already running** (a helper restart while protection is active), refusing new
+    admissions would not protect the running ones from the unconfined process that could not be removed, so
+    **session 0 is torn down**: the server ends its clients in the order it uses for an orderly stop and exits;
+    systemd restarts `wex-session0.service`, and the next start runs the sweep again before any admission (M6 covers
+    what a restart means for the users' sessions). This is logged as an error naming the reason.
+
+**When.** At session 0's start before any protected admission, and after every restart of the helper (with admission
+gated for the whole of it, step 1). **Not the sweep's:** leftovers of an older session 0 epoch inside the helper's
+subtree (placed processes of a server that has since restarted) are M6's to handle (epoch ends, as
+`docs/SESSION0_CROSS_SERVER.md` describes).
+
+**Tests.** An unplaced `wexsys` process started by root (an unconfined `dbus-daemon`, a `sleep`) is ended, with the
+warning line; one that forks continuously (a fork loop) is stopped and ended with all its children within the bound;
+a process whose worker thread alone has `wexsys`'s uid is found; a zombie leader with a live `wexsys` worker is not
+counted done until the worker exits; a mixed thread group seen twice aborts; a hook that makes the set include the
+server aborts before any signal, continues the stopped processes, and refuses admission; a helper restart with a
+protected test service running and an unkillable candidate (a hook) tears session 0 down and the next start is clean;
+the server and placed processes survive a helper restart and its sweep; launch requests during a sweep wait and then
+succeed.
 
 ### Landlock signal scoping, measured (S1)
 
@@ -841,7 +910,11 @@ runs before the program's entry point. So the protected process's **first execut
 2. Before `execve` the launcher, already `session0_user` through the credential transition of section 2 (groups,
    capability sets, `PR_SET_NO_NEW_PRIVS`, `setresuid`, in that order, each verified), calls `setsid`, creates the new
    Landlock domain and installs the seccomp filter, closes every descriptor except the prepared set, and `execve`s
-   **Wine's preloader**, a statically linked, root-owned executable with no interpreter (`PT_INTERP`) and no dynamic
+   **Wine's preloader**, opened by the launcher and checked before it is run (X12: root-owned, not writable by group
+   or others, **no set-user-id or set-group-id bit, no file capabilities** (`security.capability` extended attribute
+   absent); `PR_SET_NO_NEW_PRIVS` would make such bits inert anyway, and a file with capabilities could fail to run
+   under an empty bounding set), then run from that descriptor (`execveat` with `AT_EMPTY_PATH`, so the checked file
+   is the file run), a statically linked executable with no interpreter (`PT_INTERP`) and no dynamic
    dependencies, with the server-built environment (D1). Between the launcher's `setresuid` and the `execve` the child
    runs only launcher code; it is outside any domain if the helper launched it, which no confined client can signal or
    trace (a domain cannot reach outside itself: measured for signals), and inside its new domain if the SCM did.
@@ -1312,6 +1385,8 @@ stock parts; protocol numbers from session 0.
   keeps running after `wex-s0-run` returns 0; the boot unit's `wex-s0-run wine wineboot.exe --init` leaves the SCM and
   its services running; with `--supervise`, `systemctl stop` of the unit ends the worker; the cancellation tests
   (timeout, `SIGKILL` of the wrapper before completion, a TERM-ignoring payload) still end everything.
+- **Securebits and the preloader (X12)**: a helper started with a non-zero securebits mask (a test hook) refuses every
+  launch at step 1; a preloader with a set-id bit or a `security.capability` attribute is refused before it runs.
 - **Credential transition (X6)**: a launch child's `/proc/<pid>/status` shows the allow-list groups, `wexsys`'s ids
   three times, all capability sets zero and `NoNewPrivs: 1` before its payload's first instruction (checked from a
   stopped child); a test hook failing each of the five steps in turn makes the launch fail with the helper's status
@@ -1400,6 +1475,15 @@ measure on Linux (the Debian 13 lab VM, section 2): the K4/K6 rows.
 | Item | Where answered |
 |---|---|
 | The B239/B240 session's Windows measurement: `NtQueryVirtualMemory` needs only `QUERY_LIMITED` for the basic, mapped-file, image and region classes | section 2 inventory and section 6a: memory layout queries stay as Windows; B240 dropped from the prerequisites (section 9); B239's design recorded |
+
+## After draft 11 (draft 12)
+
+| Item | Where answered |
+|---|---|
+| X10 (Codex) the sweep as a protocol | section 2, "The start-up sweep": admission gated and launches serialised; discover with a pidfd first and per-thread credentials; stop, repeat until a clean pass within a bound; revalidate the whole set; kill the thread group and confirm every task ended (zombie leaders with live threads waited for); tests |
+| X11 (Codex) the fail-safe | section 2, same: abort conditions including any unexplained failure; nothing ended before step 8; placement invariants stated; admission gated through a helper restart; session 0 torn down if cleanup fails while protected processes run |
+| X12 (Codex) securebits and the preloader | section 2: securebits checked to be 0 and capability sets zeroed explicitly after `setresuid`; the preloader checked for set-id bits and file capabilities and run from the checked descriptor |
+| X6-X8 | confirmed by Codex |
 
 ## After draft 10 (draft 11)
 
