@@ -18,6 +18,11 @@
 
 docs/*                                  none
 *.md                                    none
+# the font substitutes: three hand-kept copies that scripts/test_font_tables.py keeps in step (before assets/* and src/*,
+# which would match first; the shipped .reg keeps the image check that src/* gave it)
+assets/font_substitutes.json            py:scripts/test_font_tables.py
+src/resources/fonts/*                   py:scripts/test_font_tables.py,image
+scripts/test_font_tables.py             py:scripts/test_font_tables.py
 assets/*                                none
 unsloth-tmp/*                           none
 
