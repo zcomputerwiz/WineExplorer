@@ -6762,12 +6762,13 @@ Design: docs/SESSION0_USER_LAUNCH.md (draft 2, the review's A1, C1 to C4, the im
   collects launches: the image only from the shared machine trees and the file session 0 named, the user's own logon
   token, the user's environment (CreateEnvironmentBlock, then the profile variables from the user's name; a
   service's `lpEnvironment` is ignored), the working directory in the user's view, `NtCreateUserProcess` suspended.
-- The audit's Event Log side (R4): `server/session0_xproc.c` queues each launch's outcome (`launch_audit_*`, at most
-  64) and answers the new request `get_session_launch_audit` (SYSTEM with SeTcbPrivilege in session 0 only);
-  `dlls/wevtsvc/launchaudit.c` (new) drains it from the service's loop in session 0 and stores 9100/9101 in the System
-  log; `wevtsvc.c` calls it, `wevtsvc_private.h`, `Makefile.in`.
-- `dlls/wevtsvc/wevtsvc_msg.mc`: messages 9100 (`WEX_MSG_SESSION_LAUNCH`) and 9101
-  (`WEX_MSG_SESSION_LAUNCH_REFUSED`) of our own source "WineExplorer Session 0"; `loader/wine.inf.in` registers the
+- The audit's Event Log side (R4, A2): `server/session0_xproc.c` keeps each launch's outcome in a ring of numbered
+  records (`launch_audit_*`, at most 64) and answers the new request `get_session_launch_audit` (the first record
+  numbered above the reader's cursor, never removed; SYSTEM with SeTcbPrivilege in session 0 only);
+  `dlls/wevtsvc/launchaudit.c` (new) reads it from the service's loop in session 0 with its own cursor and stores
+  9100/9101 in the System log, 9102 for a gap; `wevtsvc.c` calls it, `wevtsvc_private.h`, `Makefile.in`.
+- `dlls/wevtsvc/wevtsvc_msg.mc`: messages 9100 (`WEX_MSG_SESSION_LAUNCH`), 9101
+  (`WEX_MSG_SESSION_LAUNCH_REFUSED`) and 9102 (`WEX_MSG_SESSION_LAUNCH_LOST`) of our own source "WineExplorer Session 0"; `loader/wine.inf.in` registers the
   source under `Eventlog\System` (EventMessageFile wevtsvc.dll, TypesSupported 7).
 - The review's R1 to R5 (SESSION0_USER_LAUNCH.md, "The implementation's review"): `new_process` refuses standard
   handles (STATUS_NOT_SUPPORTED) and modified launch tokens (`token_launch_unchanged`, fields `launch_luid` and

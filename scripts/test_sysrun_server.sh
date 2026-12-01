@@ -7038,6 +7038,18 @@ ok ul_launch_audit_in_event_log
 ULEVR="$(ul_evcount 9101 | sed -n 's/^events //p')"
 [ "${ULEVR:-0}" -ge 3 ] || fail "ul_launch_refusal_in_event_log: ${ULEVR:-0} entries 9101"
 ok ul_launch_refusal_in_event_log
+# A2: reading removes nothing (a caller holds SeTcb too and must not take its own records away): a restarted EventLog,
+# whose cursor starts again, reads the same records from session 0's ring once more
+s0_wine sc stop EventLog >/dev/null 2>&1 || true
+for i in $(seq 1 60); do s0_wine sc query EventLog 2>/dev/null | grep -q STOPPED && break; sleep 0.5; done
+(cd / && s0_wine sc start EventLog >/dev/null 2>&1) || true
+for i in $(seq 1 30); do
+    ULEV2="$(ul_evcount 9100 | sed -n 's/^events //p')"
+    [ "${ULEV2:-0}" -ge $(( ULEV + 5 )) ] && break; sleep 0.5
+done
+[ "${ULEV2:-0}" -ge $(( ULEV + 5 )) ] ||
+    fail "ul_launch_audit_kept_after_reading: ${ULEV:-0} entries 9100 before the restart, ${ULEV2:-0} after"
+ok ul_launch_audit_kept_after_reading
 # N3: SYSTEM's own token with its TokenSessionId set to the user's session (the classic Windows pattern) is not a
 # launch: the process is created in session 0's server (its prefix the machine root) and is a process of session 0
 # (the process's session comes from its server, not from the token's field); only WTSQueryUserToken's token crosses

@@ -256,18 +256,27 @@ The reviewer's R1 to R5 are built as written; the notes N1 to N5 are answered he
   its suspended child.
 - **R4** the audit of section 7 is in. Not from the session's service manager: advapi32's `ReportEvent` is still a
   stub (the Event Log's L2 client is not built), and neither it nor the caller is the one to write its own audit.
-  Session 0's server queues each launch's outcome (at most 64, the oldest dropped; its log keeps every line);
-  session 0's EventLog service takes them (`get_session_launch_audit`: SYSTEM with SeTcbPrivilege in session 0 only)
-  and, at most a second later, writes them to the System log (the launch token's user as the record's SID) under the
-  source **"WineExplorer Session 0"**, event **9100** (started) or **9101** (refused). Inserts: %1 the caller's
-  process in session 0, %2 the session, %3 the user, %4 the image, %5 the command line (at most 256 characters),
-  %6 the result. The server's log line stays.
+  Session 0's server keeps each launch's outcome in a ring of numbered records (at most 64, the oldest dropped; its
+  log keeps every line); session 0's EventLog service reads them (`get_session_launch_audit`: SYSTEM with
+  SeTcbPrivilege in session 0 only) and, at most a second later, writes them to the System log (the launch token's
+  user as the record's SID) under the source **"WineExplorer Session 0"**, event **9100** (started) or **9101**
+  (refused). Inserts: %1 the caller's process in session 0, %2 the session, %3 the user, %4 the image, %5 the
+  command line (at most 256 characters), %6 the result. The server's log line stays.
+- **A2** (the re-review): reading never removes a record, so the service that made a launch (it holds SeTcb too)
+  cannot take its own records away before the Event Log writes them. The reader asks for the first record numbered
+  above its own cursor; a gap in the numbers (the ring dropped records it never read) is written as **9102** with the
+  count, so a loss is never silent. After a restart of the EventLog service its cursor starts at the oldest record
+  the ring keeps: records may then be written twice, never lost.
 - **R5** the prefix given to services.exe comes from the user server's own config directory, not its environment.
 - **N1** standard handles (`STARTF_USESTDHANDLES`, inherited handles) are refused with STATUS_NOT_SUPPORTED: session
   0's handles mean nothing in the user's server and there is no handle broker.
 - **N2** the launch token must be `WTSQueryUserToken`'s, unchanged: copies with privileges or groups removed
   (restricted, filtered) and any other modified token give 5; a restriction cannot yet be carried faithfully to the
-  user's server, so it is refused rather than widened.
+  user's server, so it is refused rather than widened. **Any change is refused (N2b)**, not only reductions: a new
+  security descriptor, a default DACL, even `TokenSessionId` set to the same session give a new modified id and 5,
+  although the user's side would ignore those changes. A compatibility risk only; if Click-to-Run or another program
+  trips it, the refusal narrows to real reductions (groups or privileges removed, restricting SIDs, a lower
+  integrity, a `TokenSessionId` other than the session's).
 - **N3** `SetTokenInformation(TokenSessionId)` on a copy of a session 0 token gives a token that still belongs to
   session 0's server: `CreateProcessAsUser` with it runs the program in session 0's server, as SYSTEM with the machine
   prefix, and the process is a process of session 0 (its session comes from its server, not from the token's field;
