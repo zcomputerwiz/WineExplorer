@@ -1380,6 +1380,7 @@ for u in $C3_USERS; do
             expect_in "c3_${nm}_service_in_console_logon" "$f" group=S-1-2-1:enabled
             expect_in "c3_${nm}_service_in_this_organization" "$f" group=S-1-5-15:enabled
             expect_fact "c3_${nm}_service_cannot_write_machine_root" "$f" machine_root_write denied
+            expect_fact "c3_${nm}_service_cannot_delete_profile_root" "$f" profile_root_delete 0xc0000121   # B65
         done
         # native table (docs/ELEVATION_LOCAL_VALIDATION_WORKORDER.md); SeImpersonate stays enabled (documented default)
         expect_privs c3_localservice_service_privileges "$SVCDIR/ls.txt" SeAssignPrimaryTokenPrivilege:D SeAuditPrivilege:D \

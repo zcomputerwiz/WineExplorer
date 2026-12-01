@@ -6762,3 +6762,18 @@ no service in session 0 can get a user's token.
 
 Test: suite section `s0_wts` (session 0, 64 and 32 bits: the console session's and a named session's token give
 1008, with no handle; the standard user's session still gets its own token).
+
+## B65: a profile below HKEY_USERS cannot be deleted (2026-12-01)
+
+Wine `claude/b65-hive-root-delete` (6dc1f2db), `server/registry.c`, `delete_key` request handler: a key whose parent
+is `\Registry\User` (each profile and its `_Classes`) is refused with `STATUS_CANNOT_DELETE`. On Windows each profile
+is a hive root, and no caller can delete one. LocalService and NetworkService have full control of their own profile
+(Windows does the same), DELETE included, so a service could empty its profile and delete the root. The server's own
+deletions (hive loads and unloads) do not go through the handler and are unchanged.
+
+- Why upstream Wine does not need it: upstream has no per-account profile descriptors (WineExplorer's elevation work
+  adds them); the server user owns every key.
+- Test: suite rows `c3_LocalService_service_cannot_delete_profile_root` and
+  `c3_NetworkService_service_cannot_delete_profile_root` (section c3: the service opens its own profile with DELETE;
+  `NtDeleteKey` gives `0xc0000121`; before the fix, by reading, `0xc0000022` from the subkey check). Lab probe on
+  a plain prefix: deleting an empty key directly below `HKEY_USERS` gives `0xc0000121`, and its subkeys still delete.
