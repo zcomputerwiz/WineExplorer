@@ -26,7 +26,7 @@ SETTLE=${SETTLE:-10}
 TOL=${TOL:-10}
 mkdir -p "$OUT"
 R=$(mktemp -d /tmp/wex-sc-XXXXXX); chmod 700 "$R"
-export XDG_RUNTIME_DIR=$R WLR_BACKENDS=headless WLR_RENDERER=pixman WLR_HEADLESS_OUTPUTS=1 WEX_SHELL_SOCKET=wex-shell-0
+export XDG_RUNTIME_DIR=$R WLR_BACKENDS=headless WLR_RENDERER=pixman WLR_HEADLESS_OUTPUTS=$([ -n "$SECOND_OUTPUT" ] && echo 2 || echo 1) WEX_SHELL_SOCKET=wex-shell-0
 unset DISPLAY
 . "$(dirname "$0")/lib-stop-mine.sh"; stop_mine; sleep 1
 mkdir -p "$R/cfg"
@@ -42,6 +42,8 @@ CPID=$!
 for i in $(seq 1 60); do [ -S "$R/wex-shell-0" ] && [ -S "$R/wayland-0" ] && break; sleep 0.2; done
 [ -S "$R/wex-shell-0" ] || { echo "compositor socket missing"; head "$OUT/comp.log"; kill $CPID; exit 1; }
 WAYLAND_DISPLAY=wex-shell-0 wlr-randr --output HEADLESS-1 --custom-mode 1280x800 >/dev/null 2>&1 || true
+# SECOND_OUTPUT=1: a second output at 100% (HEADLESS-2 at 1280,0) that keeps its scale while HEADLESS-1 cycles (the laptop and monitor case)
+[ -n "$SECOND_OUTPUT" ] && WAYLAND_DISPLAY=wex-shell-0 wlr-randr --output HEADLESS-1 --pos 0,0 --output HEADLESS-2 --custom-mode 1280x800 --pos 1280,0 --scale 1 >/dev/null 2>&1
 export WINEPREFIX=${WINEPREFIX:-/root/sc-pfx} WINEDLLOVERRIDES="mscoree,mshtml=;winemenubuilder.exe=d" WINEDEBUG=${WINEDEBUG:--all}
 L=$OUT/wine.log; rm -f "$L"
 cd "$W"
@@ -103,7 +105,7 @@ for name in $WINDOWS; do
 done
 for cycle in $(seq 1 "$CYCLES"); do
     WAYLAND_DISPLAY=wex-shell-0 wlr-randr --output HEADLESS-1 --scale 1.5
-    sleep "$SETTLE"
+    sleep "$SETTLE"; WAYLAND_DISPLAY=wex-shell-0 wlr-randr > "$OUT/outputs-150-$cycle.txt" 2>&1
     for name in $WINDOWS; do
         [ $name = foot ] && colour=338855 || colour=0000ff
         check "cycle $cycle at 150%" $name "$(bbox c$cycle-150-$name $colour)" 150

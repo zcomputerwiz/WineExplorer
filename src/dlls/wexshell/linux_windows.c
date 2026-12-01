@@ -52,6 +52,7 @@ WINE_DEFAULT_DEBUG_CHANNEL(explorer);
 #ifndef WEX_WAYLAND_SCALE_PROP
 #define WEX_WAYLAND_SCALE_PROP L"__wine_wayland_scale_120"
 #define WEX_WAYLAND_SCALE_EVENT_MESSAGE L"WineExplorer.WaylandScaleChanged"
+#define WEX_WAYLAND_PLACEMENT_SCALE_PROP L"__wex_placement_scale_120"
 #endif
 
 static const WCHAR host_class[] = L"WineExplorerLinuxWindow";
@@ -799,12 +800,31 @@ static void limit_size( HWND hwnd, SIZE client, POINT *limit )
  * surface's scale stays at its initial 1.0, so the first message we see is already a change. */
 static UINT applied_scale = 120;
 
+/* Each window carries the scale its placement was last converted to (WEX_WAYLAND_PLACEMENT_SCALE_PROP, 120ths; the driver sets it with the
+ * surface's first scale) and the scale of its own surface (WEX_WAYLAND_SCALE_PROP: a window moved to an output of another
+ * scale gets a new one without the taskbar's or a hosted frame's scale message, B209). Both conversions, the global one
+ * for every window and the one for a window the driver reports, go from the first to the second, once. The shell's
+ * `scales` are the fallback for a window that has neither. */
 static BOOL CALLBACK scale_window( HWND hwnd, LPARAM lparam )
 {
     const UINT *scales = (const UINT *)lparam;   /* old, new */
     DWORD style = GetWindowLongW( hwnd, GWL_STYLE );
     RECT rect, monitor;
     int width, height;
+    UINT old_scale = (ULONG_PTR)GetPropW( hwnd, WEX_WAYLAND_PLACEMENT_SCALE_PROP );
+    UINT new_scale = (ULONG_PTR)GetPropW( hwnd, WEX_WAYLAND_SCALE_PROP );
+    UINT own[2];
+
+    if (!old_scale) old_scale = scales[0];
+    if (!new_scale) new_scale = scales[1];
+    if (old_scale == new_scale) return TRUE;
+    own[0] = old_scale;
+    own[1] = new_scale;
+    scales = own;
+    /* Claimed at once, before the window is looked at or moved: SetWindowPos sends messages to the window's thread, and a
+     * second report of the same change must find the window already converted; and a window that keeps its own policy
+     * (minimized, maximized, fullscreen) is in the new scale too, or its next conversion would start from a stale one. */
+    SetPropW( hwnd, WEX_WAYLAND_PLACEMENT_SCALE_PROP, (HANDLE)(ULONG_PTR)new_scale );
 
     if (!IsWindowVisible( hwnd ) || (style & WS_CAPTION) != WS_CAPTION || IsIconic( hwnd ) || IsZoomed( hwnd )) return TRUE;
     if (GetWindow( hwnd, GW_OWNER ) && (GetWindowLongW( hwnd, GWL_EXSTYLE ) & WS_EX_TOOLWINDOW)) return TRUE;
@@ -839,9 +859,19 @@ static BOOL CALLBACK scale_window( HWND hwnd, LPARAM lparam )
         width = frame.right - frame.left;
         height = frame.bottom - frame.top;
     }
-    TRACE( "window %p %s -> %dx%d at the same top left\n", hwnd, wine_dbgstr_rect( &rect ), width, height );
+    TRACE( "window %p %s scale %u -> %u: %dx%d at the same top left\n", hwnd, wine_dbgstr_rect( &rect ), scales[0], scales[1], width, height );
     SetWindowPos( hwnd, NULL, rect.left, rect.top, width, height, SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER );
     return TRUE;
+}
+
+/* The driver reports that one window's surface has a new scale (it moved to an output of another scale, or its
+ * output's changed): convert that window only, from the scale it was last converted to. */
+void wex_window_scale_changed( HWND hwnd )
+{
+    UINT scales[2] = { applied_scale, applied_scale };
+
+    if (!IsWindow( hwnd )) return;
+    scale_window( hwnd, (LPARAM)scales );
 }
 
 /* The output scale is now `scale` (120ths): convert every window's placement once per change, whoever notices first

@@ -2079,7 +2079,12 @@ static LRESULT WINAPI shell_traywnd_proc( HWND hwnd, UINT msg, WPARAM wparam, LP
         /* the taskbar's surface hears the output's scale change too: convert every window's placement (Wayland), once */
         static UINT scale_message;
         if (!scale_message) scale_message = RegisterWindowMessageW( L"WineExplorer.WaylandScaleChanged" );
-        if (msg == scale_message) wex_scale_changed( wparam );
+        if (msg == scale_message)
+        {
+            /* lparam: a window's surface whose scale changed, reported by the driver (B209); none: the taskbar's own */
+            if (lparam) wex_window_scale_changed( (HWND)lparam );
+            else wex_scale_changed( wparam );
+        }
     }
     switch (msg)
     {
