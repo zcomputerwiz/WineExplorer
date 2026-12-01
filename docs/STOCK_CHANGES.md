@@ -6582,3 +6582,16 @@ Two outputs both at 100% with HEADLESS-1 cycled to 150% and back, the window on 
 pass without any tracking of the outputs a surface is on (wl_surface.enter, tried: it changed nothing). The gap remains in the short moment the
 surface's scale and the output's differ while another output has the surface's old scale: unmeasured. Not covered either: an output's
 transform (the stock arrangement ignores it too).
+
+## B213: a hosted frame's layout request waits for the shell's conversion (2026-12-01)
+
+`dlls/winewayland.drv/wayland_wex.c` (`wayland_wex_update_hosting`), `wayland_surface.c`, `waylanddrv.h`, `include/wexwayland.h` (Wine `claude/b213-hosted-scale-hold`,
+e1621ea19ca, on the B209 branch; `wayland_wex.c` is this project's, the others stock files with a few lines): after an output scale change the
+hosted frame's native client is not asked for a layout until the shell has converted the Win32 placement. The shell (`src/dlls/wexshell/linux_windows.c`,
+`scale_window`) writes the property `WEX_WAYLAND_PLACED_SCALE_PROP` (`__wex_placed_scale_120`) after it has moved the window, next to the earlier
+claim (`WEX_WAYLAND_PLACEMENT_SCALE_PROP`, written before the move); the driver sets both with the surface's first scale and waits until the
+placed property is the surface's scale, at most 2 s (an error is logged: a shell that does not convert is a bug), then applies the old test (the frame's
+client rectangle unchanged since the last request, which is also what applies without a shell). Coupled changes: the driver depends on the shell writing the
+property (without it the 2 s wait runs); wexcomp's layout transaction (branch `claude/b208b-hosted-restore`) is what the request goes to. Tests are in
+KNOWN_BUGS B213 (hosted foot scale cycle 40/40 and 74/75), B214 (`CASE=move` 9/9) and B208 (b) (`CASE=max` 10/10).
+
