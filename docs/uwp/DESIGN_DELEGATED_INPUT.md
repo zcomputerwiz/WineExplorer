@@ -94,11 +94,16 @@ application; the design below uses the window that shows the island.
 
 Signed off with conditions by the orchestrator and the Session 0 reviewer (2026-11-29); the conditions are folded in below.
 
-**Status (Wine `claude/delegated-input` 2195bfce, reviewed: GO behind the flag): behind `WINE_EXPERIMENTAL=delegatedinput`.** Everything below works in
-the lab: Notepad's input thread gets the hover, the press and the transform, and reads the same pointer data Windows
-gives (points 12, 13, 19, 20). Then Notepad's UI thread fail-fasts in `Microsoft.UI.Input` (`FAST_FAIL_FATAL_APP_EXIT`,
-`E_UNEXPECTED`), with no Wine call and no fixme between the press and the fail-fast (B175). Without the flag,
-`DelegateInput` does what stock Wine did, and clicks on islands do nothing, as before.
+**Status: on by default since batch 1171 (owner's decision, 2026-11-30; Wine `claude/delegated-input-default`).**
+Shipped in batch 1164 (Wine `claude/delegated-input` 2195bfce) behind `WINE_EXPERIMENTAL=delegatedinput`, because
+Notepad's UI thread then fail-fasted after a delegated press (B175). That was msctf's missing `TF_Notify` (fixed in batch
+1168). The default-on pass on batch 1168 found no failure the flag adds:
+- 32 Notepad menu clicks without a fail-fast;
+- the Notepad scenarios identical with and without the flag, except that menus open only with it;
+- plain Win32 untouched, 64- and 32-bit.
+`tests/uwp/alpc/delegated-stress-probe.c` forces the deviations of the client-side routing, which are accepted until
+phase 2: B172 (clicks wait for a busy UI thread), B225 (no up after a release over another thread's window or the
+desktop) and B226 (no leave to such a window).
 
 **A. win32u: a sink remembers its delegate.**
 - `struct composition_input_sink` gains `HWND delegate` and `DWORD source` (the source thread, from `DelegateInput`).

@@ -6121,12 +6121,12 @@ Wine `claude/bridge-session-services` (on `claude/b167-endpoint-sd`):
 Wine `claude/delegated-input`; design `docs/uwp/DESIGN_DELEGATED_INPUT.md` (measured on Windows 11 at the interface
 boundary, signed off with conditions by the orchestrator and the Session 0 reviewer):
 
-- **Off by default, behind `WINE_EXPERIMENTAL=delegatedinput`.** With it on, Notepad's UI thread still fail-fasts in
-  the Windows App SDK (`Microsoft.UI.Input`, `E_UNEXPECTED`) after a delegated press (B175). Without it, `DelegateInput`
-  does what stock Wine did (nothing, returns 1) and no sink gets a delegate: the mouse path then reads one counter per
-  message and does nothing else. Two parts run regardless of the flag: dcomp still publishes the sink property (inert
-  while no sink has a delegate), and `GetPointerInputTransform` is exported (`ERROR_NO_DATA` for a pointer without a
-  transform, as documented).
+- **On by default since batch 1171 (owner's decision, 2026-11-30; Wine `claude/delegated-input-default`).** Until
+  then it was behind `WINE_EXPERIMENTAL=delegatedinput`, because Notepad's UI thread fail-fasted after a delegated
+  press (B175, fixed in batch 1168: msctf's `TF_Notify`). The deviations below (B172, B225, B226) are accepted until
+  phase 2. While no sink has a delegate (any program that is not a Windows App SDK app), the mouse path reads one
+  counter per message and does nothing else; `GetPointerInputTransform` gives `ERROR_NO_DATA` for a pointer without a
+  transform, as documented.
 - `dlls/user32/input.c`, `user32.spec`: `DelegateInput` (ordinal 2503) takes its seven arguments (stock: six, a stub)
   and goes to win32u through `NtUserCallHwndParam_DelegateInput` (`include/ntuser.h`, `struct delegate_input_params`).
   The first argument is the source thread id (0: the caller), the fourth the delegate window, the seventh the sink;
@@ -6150,17 +6150,17 @@ boundary, signed off with conditions by the orchestrator and the Session 0 revie
   diverted (all measured). The delegate's thread updates its pointer state when it retrieves the message, so its
   `GetPointerInfo` works. The mouse-to-pointer switch is one helper shared with mouse in pointer. X buttons are
   diverted but were not measured.
-- **Deviations:** no capture (capture is observable), so an up released over another thread's window is not
-  diverted, and leaving the process's windows posts no leave (Windows does both, measured); the pointer message
-  reaches the input thread only after the UI thread has retrieved the mouse message (input waits for a busy UI thread,
-  and can overtake queued keys): B172, phase 2 routes it in the server. Until then, a later press with no other
+- **Deviations (accepted, KNOWN_BUGS):** no capture (capture is observable), so an up released over another thread's
+  window or the desktop is not diverted (B225), and leaving the island for such a window posts no leave (B226; Windows
+  does both, measured); the pointer message reaches the input thread only after the UI thread has retrieved the mouse
+  message (input waits for a busy UI thread, and can overtake queued keys): B172. All three have that one cause;
+  phase 2 routes the input in the server. `tests/uwp/alpc/delegated-stress-probe.c` forces each of them. Until then, a later press with no other
   button held (or a move with none held) drops a delegate whose up went elsewhere. A window that shows several sinks
   (several portals) publishes the first, with a FIXME: Windows hit-tests the visuals.
 - Tests: `dlls/user32/tests/input.c` `test_delegated_input` (the argument checks also pass on Windows; the routing,
   one pointer message per click with a peek first, `GetPointerInfo` and `GetPointerInputTransform` on the delegate's
   thread, the island gets nothing, a plain child of another thread keeps its clicks, and the island gets the click
-  back without the property). The test sets
-  `WINE_EXPERIMENTAL=delegatedinput` for itself. 64-bit only: the 32-bit sink block layout is not known.
+  back without the property). 64-bit only: the 32-bit sink block layout is not known.
 
 ## X5: global sections across Wine servers (2026-11-29)
 
