@@ -730,7 +730,7 @@ static WCHAR *doc_of( const struct request *req )
         patch[0] = 0;
         goto absolute;
     }
-    if (_wcsicmp( b, L"msiexec.exe" )) return NULL;
+    if (!req->msiexec) return NULL;
     patch[0] = 0;
     next_arg( &p, arg, MAX_PATH );   /* the program */
     while (next_arg( &p, arg, MAX_PATH ))
@@ -783,15 +783,74 @@ static BOOL wexappx_installs( const struct request *req )
     return next_arg( &p, arg, MAX_PATH ) && !wcscmp( arg, L"install" );
 }
 
+/* Is the image msiexec (req->msiexec)? By name (trailing dots and spaces dropped, as the file system drops them), or by
+ * content: the frozen image has the bytes of the machine's system32 or syswow64 msiexec.exe under another name (B63).
+ * A reference that exists but cannot be hashed fails the request: the broker cannot tell. Once, after freeze_image.
+ * ponytail: an exact copy only; another build of msiexec under another name is an ordinary program to the broker. */
+static DWORD classify_msiexec( struct request *req )
+{
+    static const WCHAR *const names[] = { L"\\system32\\msiexec.exe", L"\\syswow64\\msiexec.exe" };
+    const WCHAR *b = req->image, *q;
+    WCHAR path[MAX_PATH];
+    BYTE hash[32];
+    HANDLE file;
+    DWORD err;
+    UINT len, i;
+
+    req->msiexec = FALSE;
+    for (q = req->image; *q; q++) if (*q == '\\' || *q == '/') b = q + 1;
+    len = lstrlenW( b );
+    while (len && (b[len - 1] == '.' || b[len - 1] == ' ')) len--;
+    if (len == 11 && !_wcsnicmp( b, L"msiexec.exe", 11 )) { req->msiexec = TRUE; return ERROR_SUCCESS; }
+    if (!(len = GetWindowsDirectoryW( path, MAX_PATH )) || len >= MAX_PATH - 32) return ERROR_PATH_NOT_FOUND;
+    for (i = 0; i < 2 && !req->msiexec; i++)
+    {
+        lstrcpyW( path + len, names[i] );
+        file = CreateFileW( path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, 0, NULL );
+        if (file == INVALID_HANDLE_VALUE)
+        {
+            err = GetLastError();
+            if (err == ERROR_FILE_NOT_FOUND || err == ERROR_PATH_NOT_FOUND) continue;
+            return err;
+        }
+        err = hash_file( file, hash );
+        CloseHandle( file );
+        if (err) return err;
+        req->msiexec = !memcmp( hash, req->hash, sizeof(hash) );
+    }
+    return ERROR_SUCCESS;
+}
+
+/* Does this msiexec request register or unregister a DLL (/y, /z)? msiexec loads that DLL itself, outside msi, so
+ * nothing would check it after the consent. Any argument that reads as /y or /z counts, also one msiexec would read
+ * otherwise (a quoted or tab-separated one): refusing more than msiexec runs is safe. msiexec, which splits its
+ * command line otherwise (""/y is two arguments there), refuses them too when the broker started it. */
+static BOOL msiexec_registers_dll( const struct request *req )
+{
+    const WCHAR *p = req->cmdline;
+    WCHAR arg[MAX_PATH];
+
+    next_arg( &p, arg, MAX_PATH );   /* the program */
+    while (next_arg( &p, arg, MAX_PATH ))
+        if ((arg[0] == '/' || arg[0] == '-') && (!_wcsicmp( arg + 1, L"y" ) || !_wcsicmp( arg + 1, L"z" )))
+            return TRUE;
+    return FALSE;
+}
+
 /* open the package (no write sharing), take the lease, record the hash; a file system that gives no leases is
  * read-only media (UDF), where nobody can write: the hash then stands alone */
 static DWORD freeze_doc( struct request *req )
 {
     DWORD err;
 
+    if ((err = classify_msiexec( req ))) { E1S_AUDIT( "freeze-doc-msiexec-identity" ); return err; }
+    if (req->msiexec && msiexec_registers_dll( req )) { E1S_AUDIT( "freeze-doc-msiexec-dll" ); return ERROR_INVALID_PARAMETER; }
     if (!(req->doc = doc_of( req )))
     {
-        /* a package install that names no file the broker can hold would run unchecked: refused */
+        /* a package install that names no file the broker can hold would run unchecked: refused. msiexec with no
+         * package read here (a product code, or a form doc_of does not read: /iX, /j, a long path) still runs: its
+         * environment says the broker froze nothing (env_with_doc), and msi then opens only the Installer cache's
+         * packages (B63) */
         if (wexappx_installs( req )) { E1S_AUDIT( "freeze-doc-wexappx" ); return ERROR_INVALID_PARAMETER; }
         return ERROR_SUCCESS;
     }
@@ -1396,15 +1455,18 @@ static const WCHAR *env_lookup( const WCHAR *block, const WCHAR *name )
 
 /* A copy of the environment block with WEXELEVATE_DOC_PATH and WEXELEVATE_DOC_SHA256 set to the document the broker
  * froze (any such variable of the caller is dropped): the elevated msiexec compares the copy it makes of the package
- * with this hash, so a path that was made to lead elsewhere after the freeze gets nowhere. */
-static WCHAR *env_with_doc( const WCHAR *env, const struct request *req )
+ * with this hash, so a path that was made to lead elsewhere after the freeze gets nowhere. With no document (msiexec
+ * only), WEXELEVATE_DOC_NONE=1 instead: the user consented to no package file, so msi refuses every one outside the
+ * Installer cache (B63; msiexec splits its command line otherwise than doc_of, so what doc_of did not find may still
+ * name a package). The standard-user path (lab) uses it too. */
+BROKER_SHARED WCHAR *env_with_doc( const WCHAR *env, const struct request *req )
 {
     WCHAR *out, *p, hex[65];
     const WCHAR *q;
     SIZE_T size = 2, i;
 
     for (q = env; *q; q += lstrlenW( q ) + 1) size += lstrlenW( q ) + 1;
-    size += lstrlenW( req->doc ) + 64 + 64;
+    size += (req->doc ? lstrlenW( req->doc ) : 0) + 64 + 64;
     if (!(out = malloc( size * sizeof(WCHAR) ))) return NULL;
     p = out;
     for (q = env; *q; q += lstrlenW( q ) + 1)
@@ -1412,6 +1474,13 @@ static WCHAR *env_with_doc( const WCHAR *env, const struct request *req )
         if (!_wcsnicmp( q, L"WEXELEVATE_DOC_", 15 )) continue;
         lstrcpyW( p, q );
         p += lstrlenW( p ) + 1;
+    }
+    if (!req->doc)
+    {
+        lstrcpyW( p, L"WEXELEVATE_DOC_NONE=1" );
+        p += lstrlenW( p ) + 1;
+        *p = 0;
+        return out;
     }
     for (i = 0; i < 32; i++) swprintf( hex + 2 * i, 3, L"%02x", req->doc_hash[i] );
     swprintf( p, size - (p - out), L"WEXELEVATE_DOC_PATH=%ls", req->doc );
@@ -1517,7 +1586,7 @@ static DWORD launch( struct request *req, DWORD *pid, DWORD *tid, ULONGLONG *han
     }
     else env = default_env;
 
-    if (req->doc_file)
+    if (req->doc_file || req->msiexec)
     {
         if (!(doc_env = env_with_doc( env ? (const WCHAR *)env : L"", req )))
         {

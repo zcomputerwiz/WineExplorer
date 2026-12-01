@@ -3765,6 +3765,10 @@ run_as "$ADM" bash -c 'head -c 70000 /dev/urandom > "$1"' _ "/home/$ADM/wexel/ms
 MSIX="$(winpath /home/$ADM/wexel/msi/msiexec.exe)"; MSIPKG="$(winpath /home/$ADM/wexel/msi/pkg.msi)"
 bp c4_msiexec_package_path_and_hash_reach_the_elevated_process "$ADM" 64 docrun "$MSIX" "$MSIPKG" "$(winpath $EL/out.doc)"
 bp c4_existing_writer_on_the_package_is_denied "$ADM" 64 docwriter "$MSIX" "$MSIPKG" "$(winpath $EL/out.docw)"
+# B63: a package form the broker does not read runs with WEXELEVATE_DOC_NONE (msi then opens only cached packages);
+# /y and /z (msiexec loads the DLL itself) are refused
+bp c4_msiexec_unread_package_runs_marked_unfrozen "$ADM" 64 docnone "$MSIX" "$MSIPKG" "$(winpath $EL/out.docnone)"
+bp c4_msiexec_dll_registration_is_refused "$ADM" 64 docdll "$MSIX" "$MSIPKG" "$(winpath $EL/out.docdll)"
 
 # the package replaced while the consent is pending: renamed over the path from Unix, as for the image
 el_clean; touch "$EL/wait-for-gate" "$EL/approve.msiexec.exe"
