@@ -6941,7 +6941,9 @@ wts_s0_ul()   # name bits launch-args...: the session 0 probe's launch mode, PAS
     out="$(s0_wine "$ROOT/probes/wtsprobe$b.exe" launch "$@" | tr -d '\r')" || true
     grep -q '^launch=PASS' <<<"$out" ||
         { echo "$out" >&2; grep -a 'session0: launch\|session0: process' "$ROOT/session0.log" | tail -8 >&2
-          grep -a 'service' "$ROOT/ul-session.log" | tail -12 >&2; fail "$name"; }
+          grep -a 'start_launch' "$ROOT/ul-session.log" | tail -4 >&2
+          ls -la "$STDHOME/.wine/" "$STDHOME/.wine/drive_c/" "$STDHOME/.wine/drive_c/users/" >&2 2>&1
+          ls -la "$STDHOME/.wine/dosdevices/" >&2 2>&1; fail "$name"; }
     ok "$name"
 }
 # the user's server and its service manager, started afresh so that its output (services.exe's warnings) is kept for
