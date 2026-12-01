@@ -350,7 +350,7 @@ Listed from Wine 02a65bd0 (a script over `server/*.c`; line numbers approximate)
 | `stop_thread` (signal) | `suspend_thread` ← requests `suspend_thread` (`thread.c` ~2140) and `suspend_process` (`process.c` ~2538) | `THREAD_SUSPEND_RESUME` / `PROCESS_SUSPEND_RESUME` | predicate at the open (process suspend is open to every caller on Windows too, measured) |
 | | requests `get_thread_context` (~2477), `set_thread_context` (~2562) | `THREAD_GET_CONTEXT` / `THREAD_SET_CONTEXT` | never granted to a non-dominating caller |
 | | `suspend_process` in `debugger.c` (~435-645) | the attached debugger | dominating only |
-| `send_thread_signal` | `queue_apc` (`thread.c` ~1587, ~1604) ← request `queue_apc` (~2400) | user APC: `THREAD_SET_CONTEXT`; system APCs on a process: `PROCESS_VM_OPERATION` (alloc, free, protect, flush, lock, unlock, unmap), `PROCESS_CREATE_THREAD`, `PROCESS_DUP_HANDLE`, WineExplorer's `APC_WEX_REGKEY` `PROCESS_DUP_HANDLE`, **`APC_VIRTUAL_QUERY` only `PROCESS_QUERY_LIMITED_INFORMATION`** (~2342) | all but one are rights a non-dominating caller never gets; **`APC_VIRTUAL_QUERY` is aligned to `PROCESS_QUERY_INFORMATION`, as Windows' `VirtualQueryEx` requires**, for every process (a stock difference: today a `QUERY_LIMITED` holder can read another process's memory layout) |
+| `send_thread_signal` | `queue_apc` (`thread.c` ~1587, ~1604) ← request `queue_apc` (~2400) | user APC: `THREAD_SET_CONTEXT`; system APCs on a process: `PROCESS_VM_OPERATION` (alloc, free, protect, flush, lock, unlock, unmap), `PROCESS_CREATE_THREAD`, `PROCESS_DUP_HANDLE`, WineExplorer's `APC_WEX_REGKEY` `PROCESS_DUP_HANDLE`, **`APC_VIRTUAL_QUERY` only `PROCESS_QUERY_LIMITED_INFORMATION`** (~2342) | all but one are rights a non-dominating caller never gets; **`APC_VIRTUAL_QUERY` is aligned to `PROCESS_QUERY_INFORMATION`, as Windows' `VirtualQueryEx` requires** (B240, the orchestrator's, fixed separately before B238's implementation), for every process (a stock difference: today a `QUERY_LIMITED` holder can read another process's memory layout) |
 | | `thread_queue_apc` ← `async_terminate`, `async_set_result` (`async.c` ~254, ~589), `timer_callback` (`timer.c` ~106) | the thread's own I/O and timers | unchanged (completion of the protected process's own requests, as on Windows) |
 | | `stop_thread` (~946), `kill_thread` (~1766) | the rows above | |
 | | `propagate_console_signal_cb` (`console.c` ~555): Ctrl+C/Break to a console's processes | the console's process group | as above: no console shared with a less-protected creator |
@@ -702,7 +702,7 @@ Windows.
   `server/directory.c`; win32u maps it, `dlls/win32u/winstation.c`). Clients open it with `SECTION_MAP_READ`, but the
   section is created with **no descriptor**, so any client could open it for `SECTION_MAP_WRITE` and corrupt the state
   every other process (protected ones included) and the server read. That is a pre-existing Wine difference from
-  Windows, where the equivalent shared section is read-only to user mode; **the fix is a prerequisite of this design
+  Windows, where the equivalent shared section is read-only to user mode; **the fix (B239, the orchestrator's, fixed separately before B238's implementation) is a prerequisite of this design
   for every process, protected or not**: the server refuses `SECTION_MAP_WRITE` (and `SECTION_EXTEND_SIZE`) on the
   session mapping for every client, and maps it read-only. Futexes: ntdll's futexes are `FUTEX_*_PRIVATE` on private
   memory (`dlls/ntdll/unix/sync.c`), and the session objects use seqlocks written only by the server, so once clients
@@ -803,8 +803,8 @@ Every rule earlier drafts marked as a Wine rule or stronger than Windows, and wh
 | Never in a job (draft 3, C4) | assignment needs `SET_QUOTA` and `TERMINATE` (measured per signer); members are terminated with the job | **relaxed to Windows' assignment rule, creation-time joins unmeasured**: every join path needs those rights; jobs then work as on Windows | Windows' rule applied to Wine's creation-time joins |
 | Shared writable image sections refused (draft 3, C5) | shared among all mappers | **dropped**: shared as on Windows | aligned |
 | Sealed, fixed-size shared-section backing handed out only for the map (K3) | the shared section's size is fixed; mappers write bytes, nothing more | **kept** | a Linux file descriptor would also allow truncation, growth and writes outside any view |
-| The session mapping read-only to clients (K3) | the shared window-manager state is read-only to user mode | **kept** (a stock fix for every process) | Wine creates it without a descriptor |
-| `APC_VIRTUAL_QUERY` needs `PROCESS_QUERY_INFORMATION` (K7) | `VirtualQueryEx` needs it | **aligned** (stock fix) | |
+| The session mapping read-only to clients (K3; B239) | the shared window-manager state is read-only to user mode | **kept** (a stock fix for every process) | Wine creates it without a descriptor |
+| `APC_VIRTUAL_QUERY` needs `PROCESS_QUERY_INFORMATION` (K7; B240) | `VirtualQueryEx` needs it | **aligned** (stock fix) | |
 | Every client connection bound to a server-authorised launch (K1) | the kernel creates every process | **kept** | a same-uid Linux process could otherwise connect to the server outside the sandbox |
 | Seccomp filter in protected clients too (K2) | the kernel refuses cross-process scheduling changes without rights | **kept** | Linux allows them across Landlock domains |
 | io_uring and userfaultfd refused in session 0 clients (K6) | no equivalent bypass | **kept** | io_uring is invisible to seccomp; userfaultfd can stall faults on shared mappings |
@@ -981,6 +981,12 @@ stock parts; protocol numbers from session 0.
 Each failure case asserts that nothing changed (the process still runs, its memory marker unchanged).
 
 ## 9. Decisions and open points
+
+**Prerequisites, fixed separately before B238's implementation** (the orchestrator's general Wine bugs, found during
+draft 6): **B239**, the session shared mapping is created without a descriptor, so a client could open it with
+`SECTION_MAP_WRITE` or `SECTION_EXTEND_SIZE` (section 3); **B240**, `APC_VIRTUAL_QUERY` needs only
+`PROCESS_QUERY_LIMITED_INFORMATION` where Windows' `VirtualQueryEx` needs `PROCESS_QUERY_INFORMATION` (section 2,
+the inventory).
 
 Decided by the owner (2026-12-01): the single-uid Landlock sandbox with seccomp (C9/S1), and the protected SCM (C11),
 with nothing beyond what Windows does (section 6a) and no interference with services (section 6b).
