@@ -92,6 +92,8 @@ REGEDIT4
 "Bookman Old Style"="TeX Gyre Bonum"
 "Century Schoolbook"="TeX Gyre Schola"
 "Century Gothic"="TeX Gyre Adventor"
+"Segoe Fluent Icons"="Seagull Fluent Icons"
+"Segoe MDL2 Assets"="Seagull Fluent Icons"
 
 ; The same names for DirectWrite (Edge, Chromium, Copilot and other Skia or DirectWrite programs). GDI reads
 ; FontSubstitutes; Wine's DirectWrite reads Replacements, from HKCU and from the machine's HKLM (B16). On Windows
@@ -184,3 +186,5 @@ REGEDIT4
 "Bookman Old Style"="TeX Gyre Bonum"
 "Century Schoolbook"="TeX Gyre Schola"
 "Century Gothic"="TeX Gyre Adventor"
+"Segoe Fluent Icons"="Seagull Fluent Icons"
+"Segoe MDL2 Assets"="Seagull Fluent Icons"

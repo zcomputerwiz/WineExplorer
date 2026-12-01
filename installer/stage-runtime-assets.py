@@ -115,6 +115,13 @@ def main():
     for style in ('Regular', 'Italic', 'Bold', 'BoldItalic'):
         copy(assets['Gelasio-%s.ttf' % style], gelasio / ('Gelasio-%s.ttf' % style))
     copy(assets['LICENSE-gelasio'], gelasio / 'OFL.txt')
+    # Seagull Fluent Icons (MIT): Microsoft's Fluent UI System Icons (MIT) at the Segoe MDL2 Assets / Segoe Fluent Icons code
+    # points; both licence texts beside it
+    seagull = share / 'fonts/seagull-icons'
+    seagull.mkdir(parents=True, exist_ok=True)
+    copy(assets['SeagullFluentIcons.otf'], seagull / 'SeagullFluentIcons.otf')
+    copy(assets['LICENSE-seagull'], seagull / 'LICENSE.txt')
+    copy(assets['LICENSE-fluentui-system-icons'], seagull / 'LICENSE-fluentui-system-icons.txt')
     for name, path in assets.items():
         if name.endswith('.msi'):
             kind = 'mono' if name.startswith('wine-mono') else 'gecko'

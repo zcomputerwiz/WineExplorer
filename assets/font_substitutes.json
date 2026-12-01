@@ -95,6 +95,8 @@
     {"ms_font": "Century Gothic", "ms_files": [], "replacement": "TeX Gyre Adventor", "kind": "approx", "license": "GUST Font License", "package": "fonts-texgyre", "notes": "Avant Garde style; fontconfig has no alias for Century Gothic"},
     {"ms_font": "Symbol", "ms_files": [], "replacement": "Symbol", "kind": "builtin", "license": "LGPL (Wine)", "package": "", "notes": "wine/fonts/symbol.ttf"},
     {"ms_font": "Webdings", "ms_files": [], "replacement": "Webdings", "kind": "builtin", "license": "LGPL (Wine)", "package": "", "notes": "wine/fonts/webdings.ttf"},
-    {"ms_font": "Wingdings", "ms_files": [], "replacement": "Wingdings", "kind": "builtin", "license": "LGPL (Wine)", "package": "", "notes": "wine/fonts/wingding.ttf"}
+    {"ms_font": "Wingdings", "ms_files": [], "replacement": "Wingdings", "kind": "builtin", "license": "LGPL (Wine)", "package": "", "notes": "wine/fonts/wingding.ttf"},
+    {"ms_font": "Segoe Fluent Icons", "ms_files": [], "replacement": "Seagull Fluent Icons", "kind": "approx", "license": "MIT", "package": "none (github.com/davidxuang/FluentIcons, a pinned runtime asset)", "notes": "Fluent UI System Icons placed at Segoe's private-use code points (davidxuang/FluentIcons 314a8a5f): 702 of Segoe Fluent Icons' 1574 and of MDL2's 1404, 45 of 46 common WinUI/Notepad glyphs (not EDE3 Tabs); a pinned runtime asset"},
+    {"ms_font": "Segoe MDL2 Assets", "ms_files": [], "replacement": "Seagull Fluent Icons", "kind": "approx", "license": "MIT", "package": "none (github.com/davidxuang/FluentIcons, a pinned runtime asset)", "notes": "Fluent UI System Icons placed at Segoe's private-use code points (davidxuang/FluentIcons 314a8a5f): 702 of Segoe Fluent Icons' 1574 and of MDL2's 1404, 45 of 46 common WinUI/Notepad glyphs (not EDE3 Tabs); a pinned runtime asset"}
   ]
 }

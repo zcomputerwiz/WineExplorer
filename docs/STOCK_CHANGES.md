@@ -6682,3 +6682,22 @@ holding, recursion and abandonment, semaphores, wait-all, timeouts, APCs, access
 both orders, mixed wait-all refused, the wait cap, session 0's restart under an INFINITE wait), `s0_xsync_ntsync`
 (skipped, B210) and, in the lab build, `s0_x1lab` (R2, G1, kernel and user APC races, a local winner racing a
 semaphore, auto-reset event and abandoned mutex grant); Wine's own sync, thread and process tests.
+
+## dwrite: colour glyph runs with image formats Wine cannot draw; COLR version 1 reported (2026-11-30; upstream candidate)
+
+Wine `claude/dwrite-colorglyph-formats` (f4c43d33, eb5c996a on 016e58de), from the Seagull Fluent Icons font work.
+
+- `dlls/dwrite/font.c` (`create_colorglyphenum`): image formats outside TrueType, CFF and COLR are dropped with a one-time
+  FIXME instead of failing with E_NOTIMPL; a request without COLR then answers DWRITE_E_NOCOLOR. WinUI asks
+  `TranslateColorGlyphRun` for all formats (0xff) before drawing a run, so with any font that has a COLR table (Seagull) it
+  drew nothing: Notepad's icons were blank. Measured with `tests/uwp/alpc/dw-glyph-probe.c`: Windows answers
+  DWRITE_E_NOCOLOR (0x8898500c) for an icon run, now Wine too.
+- `dlls/dwrite/opentype.c` (`opentype_get_glyph_image_formats`): a COLR version 1 table adds
+  `DWRITE_GLYPH_IMAGE_FORMATS_COLR_PAINT_TREE`, as on Windows (`test_GetGlyphImageFormats` failed four times with Seagull
+  installed). Paint trees are still not drawn.
+
+Why upstream Wine needs it too: any font with a COLR table hits both, whatever the shell.
+
+Test: `dlls/dwrite/tests/font.c` (`test_TranslateColorGlyphRun`, formats 0xff: S_OK for a colour run, DWRITE_E_NOCOLOR for
+a run without colour glyphs; runs where Segoe UI Emoji exists): passes on Windows 11 64/32; dwrite:font under Wine 64/32
+167044 tests, 0 failures, with Seagull installed; Notepad draws its icons with Seagull.
