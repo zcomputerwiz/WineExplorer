@@ -6952,7 +6952,9 @@ for b in 64 32; do
     R="$(ul_out plain$b)"
     [ -s "$R" ] || fail "ul_launch_reports_$b: no report from the launched program"
     grep -qx "session $ULSTD" "$R" && grep -qx "user $ULSID" "$R" && grep -qx 'integrity 0x2000' "$R" &&
-        ! grep -qx 'elevation 2' "$R" || { cat "$R" >&2; fail "ul_launch_identity_$b"; }
+        ! grep -qx 'elevation 2' "$R" ||
+        { cat "$R" >&2; echo "expected session $ULSTD, user $ULSID; the user's own:" >&2; cat "$(ul_out self)" >&2
+          fail "ul_launch_identity_$b"; }
     ok "ul_launch_identity_$b"
     # C3: the same groups (the logon SID by kind) as the user's own program
     [ "$(grep '^group ' "$R" | sort)" = "$(grep '^group ' "$(ul_out self)" | sort)" ] ||
