@@ -6772,7 +6772,8 @@ Wine `claude/b98-xpath-unary` 7c8f207e:
   when it is not -1) evaluated step 0 again for every unary minus: an extra value stayed on the stack and `=` or `!=`
   compared the wrong pair. `-1 = -1`, `0 = -0`, `2 - -1 = 3` and `number('-1') = -1` were false; `-1 = (0 - 1)` and
   `-1 < 0` happened to be right. Reviewed by Codex (read-only, 2026-12-01): no findings; the other unary steps (sort,
-  all, not) never read `ch2`.
+  all, not) never read `ch2`. Upstream WineHQ master has the same code (checked 2026-12-01: the latest commit to
+  `xpath.c` is 2e688758 of 2026-11-11), and no merge request fixes it: a candidate to send upstream.
 - Test: `dlls/msxml3/tests/domdoc.c` `xpath_test`, seven rows with a unary minus. They pass on Windows 11 (msxml3, 64
   and 32 bit, 0 failures in `domdoc`); stock Wine fails all seven, fixed Wine passes `domdoc` with 0 failures on both
   architectures (wexgpo2, the batch 1171 pin's msxml3 built alone).
