@@ -214,7 +214,7 @@ static int mode_report(const char *path)
     HANDLE token;
     FILE *f;
 
-    if (!(f = fopen(path, "w"))) return 1;
+    if (!(f = fopen(path, "wb"))) return 1;  /* LF lines: the suite matches them whole */
     ProcessIdToSessionId(GetCurrentProcessId(), &session);
     fprintf(f, "session %lu\n", session);
     OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token);
