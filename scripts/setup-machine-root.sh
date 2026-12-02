@@ -443,7 +443,7 @@ if [ -f "$MACHINE_ROOT/system.reg" ]; then
             systemctl restart wex-session0.service || die "session 0 did not restart"
             systemctl start wex-session0-services.service || die "session 0's services did not start"
         elif pgrep -f 'wineserver --session0' >/dev/null 2>&1; then
-            echo "NOTE: session 0 is running; set HKLM\\Software\\Wine\\Elevation\\Helper through it to enforce elevation" >&2
+            echo "NOTE: session 0 is running; set HKLM\\Software\\Wine\\Elevation\\Helper through it, then restart session 0, to enforce elevation" >&2
         else
             cat >> "$MACHINE_ROOT/system.reg" <<'ELEVATION_EOF'
 

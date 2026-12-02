@@ -141,6 +141,7 @@ c2_wineboot      -                  n   c2
 c2_ptrace        -                  n   c2
 reg_hku          -                  nl  reg
 reg_admin_group  -                  n   reg
+reg_elev_switch  -                  nl  reg
 c3_std           -                  nl  c3
 c3_adm           -                  n   c3
 svc_table        -                  n   svc
@@ -1243,6 +1244,67 @@ grep -q '^admins=absent$' <<<"$OUT" && grep -q '^elevation=1$' <<<"$OUT" && grep
 ok c2_unsafe_sysrun_config_gives_standard_token_shape
 chmod 0644 "$CONF"
 prefix_server_env "$ADM" -k || true; prefix_server_env "$ADM" -w
+true; ); section_leave $?; fi
+
+if section reg_elev_switch; then set +e; ( section_enter
+# B84, B115 (docs/ELEVATION_SWITCH_DESIGN.md): on a session 0 machine the elevation switch is a boot setting, as
+# EnableLUA is on Windows. Session 0 fixes it when it starts; a user's server takes session 0's value when it registers
+# and keeps it; ntdll and the other readers ask their server; a session whose session 0 comes back with another value
+# ends. Elevation is enforced here (section 7's setup).
+echo "--- the elevation switch is fixed when session 0 starts (B84, B115)"
+pol() { probe "$1" "$2" elevation-policy | tr -d '\r'; }
+s0_pol() { s0_run "$ROOT/probes/probe64.exe" elevation-policy "$WINM"; }
+user_server_gone() { local i; for i in $(seq 1 200); do pgrep -u "$1" -x wineserver >/dev/null || return 0; sleep 0.1; done; return 1; }
+for u in "$STD" "$ADM"; do prefix_server_env "$u" -k || true; prefix_server_env "$u" -w; done
+OUT="$(pol "$STD" 64)"
+grep -q '^elevation_enforced=1$' <<<"$OUT" && grep -q '^helper_value=set$' <<<"$OUT" ||
+    { echo "$OUT" >&2; fail "elevation is not enforced before the change"; }
+
+# the value goes away while session 0 runs: nothing changes until session 0 restarts
+s0_run reg delete 'HKLM\Software\Wine\Elevation' /v Helper /f >/dev/null
+OUT="$(s0_pol)"
+grep -q '^elevation_enforced=1$' <<<"$OUT" && grep -q '^helper_value=unset$' <<<"$OUT" ||
+    { echo "$OUT" >&2; fail "session 0 followed a run-time change of the elevation switch"; }
+ok c2_elev_switch_fixed_in_session0
+for arch in 64 32; do
+    OUT="$(pol "$STD" $arch)"   # a server that registers after the change takes session 0's fixed value
+    grep -q '^elevation_enforced=1$' <<<"$OUT" && grep -q '^helper_value=unset$' <<<"$OUT" ||
+        { echo "$OUT" >&2; fail "$arch-bit: ntdll's answer is not the server's fixed value"; }
+    ok "c2_elev_switch_ntdll_agrees_with_server_$arch"
+done
+wine_as "$STD" reg add 'HKLM\Software\WexElevSwitch' /v std /d 1 /f >/dev/null 2>&1 &&
+    fail "a standard user wrote HKLM after the switch was removed at run time"
+ok c2_elev_switch_limited_write_still_denied
+
+# session 0 restarts with the value gone: a running session ends; a new logon gets the new value
+probe "$STD" 64 hold >/dev/null 2>&1 &
+HOLD=$!
+for i in $(seq 1 100); do pgrep -u "$STD" -x wineserver >/dev/null && break; sleep 0.1; done
+pgrep -u "$STD" -x wineserver >/dev/null || fail "the user's server did not start"
+s0_stop; s0_start
+user_server_gone "$STD" || { ps -o pid,etime,args -u "$STD" >&2; fail "the user's server kept running after session 0 came back with another elevation policy"; }
+kill "$HOLD" 2>/dev/null; wait "$HOLD" 2>/dev/null
+ok c2_elev_switch_relink_with_other_policy_ends_session
+OUT="$(pol "$STD" 64)"
+grep -q '^elevation_enforced=0$' <<<"$OUT" || { echo "$OUT" >&2; fail "a new logon after the restart did not get the new value"; }
+ok c2_elev_switch_after_restart
+
+# the same value after a restart: the session relinks and keeps running
+probe "$STD" 64 hold >/dev/null 2>&1 &
+HOLD=$!
+for i in $(seq 1 100); do pgrep -u "$STD" -x wineserver >/dev/null && break; sleep 0.1; done
+s0_stop; s0_start
+sleep 3
+pgrep -u "$STD" -x wineserver >/dev/null || fail "the user's server ended although session 0 came back with the same policy"
+kill "$HOLD" 2>/dev/null; wait "$HOLD" 2>/dev/null
+ok c2_elev_switch_relink_with_same_policy_keeps_session
+
+# back to enforced, as the next sections need it
+s0_run reg add 'HKLM\Software\Wine\Elevation' /v Helper /t REG_SZ /d 'C:\windows\system32\consent.exe' /f >/dev/null
+s0_stop; s0_start
+for u in "$STD" "$ADM"; do prefix_server_env "$u" -k || true; prefix_server_env "$u" -w; done
+OUT="$(pol "$STD" 64)"
+grep -q '^elevation_enforced=1$' <<<"$OUT" || { echo "$OUT" >&2; fail "elevation is not enforced again after the restore"; }
 true; ); section_leave $?; fi
 
 # ---- 8. the system role (C3), elevation enforced --------------------------------------------------------------
