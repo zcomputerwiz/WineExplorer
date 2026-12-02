@@ -1,14 +1,14 @@
 # Bug-fix session: handoff for the Orchestrator
 
 One document for everything this session (Claude, worktree `project-state-lab-setup-1ed635`, started 2026-12-01)
-has finished or left open. It is kept up to date on branch `claude/b84-b115-design`, which contains
-`claude/bugfix-1172` and `claude/bugfix-session-handoff`. Newest entries first. Bug numbers are the existing KNOWN_BUGS
+has finished or left open. It is kept up to date on branch `claude/bugfix-round4`, which contains
+`claude/b84-b115-design` (and through it `claude/bugfix-1172` and `claude/bugfix-session-handoff`). Newest entries first. Bug numbers are the existing KNOWN_BUGS
 rows; this session took no new numbers.
 
 ## Ready for a batch
 
-**One WineExplorer branch to merge: `claude/b84-b115-design`.** It holds the B84/B115 work, with `claude/bugfix-1172`
-merged into it. That branch starts from `claude/batch-1172` (62ed18ed, Wine pin a9bbe92e) and merges the four bug
+**One WineExplorer branch to merge: `claude/bugfix-round4`.** It is `claude/b84-b115-design` (the B84/B115 work, with
+`claude/bugfix-1172` merged into it) plus round 4 (B104, B89). That branch starts from `claude/batch-1172` (62ed18ed, Wine pin a9bbe92e) and merges the four bug
 branches below and the handoff branch. The only conflicts were in the docs, and they are resolved there:
 
 - `STOCK_CHANGES.md`: batch 1172's dwrite section and each bug's section all append at the end; all are kept.
@@ -24,6 +24,8 @@ and keep both sides of `STOCK_CHANGES.md`.
 | B65 | `claude/b65-hive-root-delete` (head 06486ae6) | `claude/b65-hive-root-delete` (head a652f521) | `c3_LocalService_service_cannot_delete_profile_root`, `c3_NetworkService_service_cannot_delete_profile_root` (not run yet) | lab-verified, Codex reviewed |
 | B63 | `claude/b63-msiexec-unfrozen` (head 64a6f773) | `claude/b63-msi-doc-none` (head df1da7fd) | `c4_msiexec_unread_package_runs_marked_unfrozen`, `c4_msiexec_dll_registration_is_refused` (section `c4_msi_doc`; not run yet) | lab-verified, Codex 4 rounds |
 | B98 | `claude/b98-xpath-unary` (head fa63a049, docs only) | `claude/b98-xpath-unary` (7c8f207e) | Wine `msxml3:domdoc` (7 new rows) | lab + Windows 11 verified, Codex clean |
+| B104 | `claude/bugfix-round4` (probe, suite rows, docs) | `claude/b104-bridge-sqos` (7e05cc99, on the B84 branch efa57f69) | six `b104_*` rows (`s0_bridge`): the first fails without, all pass with; kernel32:pipe only B170's | lab-verified against Windows 11, Codex reviewed |
+| B89 | `claude/bugfix-round4` (`wexshellpolicy.h`, gpedit text, probe) | `claude/b89-shell-policy` (a9c01190, base a9bbe92e) | Wine `shell32:restrict` (12 cases, also on Windows 11) | lab + Windows 11 verified, Codex reviewed |
 | B84, B115 | `claude/b84-b115-design` (design note, wexappx, setup, AD tests, suite section, docs) | `claude/b84-b115-elevation-switch` (efa57f69, base 1422dfde below, on a9bbe92e) | section `reg_elev_switch` (7 rows): 7 passed on wexgpo2; groups `reg`, `c3`, `own`: 153 passed | lab-verified (own WoW64 build), Codex: design 2 rounds, implementation reviewed |
 | B113, B48 | `claude/b84-b115-design` (suite row, docs) | `claude/b113-hive-exit-wait` (head 23270cde, base a9bbe92e) | `st_server_exit_waits_for_a_busy_session0` (`s0_hive`): fails without, passes with the fix | lab-verified (own build), Codex reviewed |
 | (no row; Codex, B83 review) | same branch (STOCK_CHANGES) | `claude/sd-size-limit` (247fe08f, base a9bbe92e) | none (lab probe) | lab-verified 64/32, Codex reviewed |
@@ -31,11 +33,11 @@ and keep both sides of `STOCK_CHANGES.md`.
 | (no row; found with B84) | same branch (STOCK_CHANGES) | `claude/sc-least-access` (head 25924c96, base a9bbe92e) | none (lab) | lab-verified 64/32, Codex reviewed |
 | (no row; found with B84) | in the same branch (STOCK_CHANGES entry) | `claude/services-elevation-fail-closed` (1422dfde, base a9bbe92e; contained in the B84 branch) | none | builds, smoke-tested; Codex: no defect, its open point checked (a missing parent key gives `STATUS_OBJECT_NAME_NOT_FOUND`, `server/registry.c` `open_key_prefix`, so still "unset") |
 
-**Wine merge:** take `claude/b84-b115-elevation-switch` (it contains the services fix) together with the four bug
-branches and the four small ones (`claude/b113-hive-exit-wait`, `claude/sd-size-limit`, `claude/sc-least-access`,
-`claude/hive-in-use-guard`). All nine merge together cleanly (merge-tree, 2026-12-01). All five were checked with merge-tree on 2026-12-01: they merge together cleanly. The B84 branch bumps the
-server protocol (1007) and the session 0 link version (13), so session 0 and the users' servers must come from the
-same build, as always.
+**Wine merge:** take `claude/b104-bridge-sqos` (it contains the B84 branch and the services fix), `claude/b89-shell-policy`,
+the four bug branches and the four small ones (`claude/b113-hive-exit-wait`, `claude/sd-size-limit`,
+`claude/sc-least-access`, `claude/hive-in-use-guard`). All ten merge together cleanly onto a9bbe92e (merge-tree,
+2026-12-02). The B84 branch bumps the server protocol (1007), and B104 bumps the session 0 link version to 14, so
+session 0 and the users' servers must come from the same build, as always.
 
 The four bug branches start from the 1171 pin (02a65bd0). B63 (msi, msiexec) and B98 (msxml3) touch their own
 files. B65 and B83 both change `server/registry.c`, but in different functions (the delete and rename handlers
@@ -51,6 +53,35 @@ Checked again on 2026-12-01 against the newer heads:
   (`dlls/msi/custom.c`, `include/Makefile.in`). B63 adds no conflict of its own, but whoever revives option B must
   rebase it over B63 and keep the `WEXELEVATE_DOC_NONE` checks.
 - No other branch since batch 1171 mentions B63, B64, B65, B82, B83, B84, B98 or B115.
+
+## Round 4 (2026-12-02): B104 bridged SQOS, B89 policy readers, B90 and B77 closed, consent measured
+
+- **B104, fixed.** Local pipes were already right since B147; the session 0 bridge dropped the client's quality of
+  service, so a session 0 service could impersonate any bridged client. Wine `claude/b104-bridge-sqos` (7e05cc99)
+  carries it over the bridge (link version 14).
+  - It also implements effective only (EffectiveOnly, or no quality of service), measured on Windows 11.
+  - It fixes an ntdll TokenPrivileges size bug that effective only exposed.
+  - Suite rows in `s0_bridge`; kernel32:pipe has only the known B170 failures.
+  - Codex: two points. EffectiveOnly was ignored: now implemented. PIPE_WAIT's size check: fixed.
+  - The branch sits on the B84 branch (link version 13 to 14): merge it instead of `claude/b84-b115-elevation-switch`.
+- **B89, fixed.** Antigravity implemented the work order (Windows rule measured first). Review found the type rule
+  stricter than Windows, so Windows was measured again (any type, raw four bytes) and the readers corrected.
+  - Wine `claude/b89-shell-policy` (a9c01190); WE `wexshellpolicy.h`, gpedit text, probe.
+  - Codex: re-read untested. Windows caches SHRestricted for the process's life (measured), so a re-read check
+    cannot be a conformance test; the deviation is documented. Fixed test key: kept (Wine tests do the same).
+- **B90, closed as stale** (fixed by WE 50bc1037). Windows' consent behaviour measured on `Copilot-Win10-B`.
+  - Owner's OK for this probe, 2026-12-02. The value was restored to 5, the probe folder removed, the VM powered off,
+    and the session's own snapshot deleted.
+  - Measured: 0 elevates with no prompt; 1 and 3 ask for credentials; 2, 4 and 5 ask for consent; 6, 99, 0xFFFFFFFF,
+    a REG_SZ and no value ask for consent.
+  - Ours: 2 and 5 only; anything else makes the broker refuse every request.
+  - **Owner decision needed:** support 1/3 (credentials) and 4 (consent), and treat unknown values as 5, as Windows
+    does? And 0 (no prompt)?
+- **B77, closed:** `ntdll:om` 0 failures on both architectures; Qwen's read of `get_next_thread` agrees.
+- **Delegation this round:**
+  - Antigravity: B89 implementation (reviewed and corrected here); audit of stale KNOWN_BUGS rows (running).
+  - Qwen: B77 read (correct); B94 analysis (running).
+- **Lab:** wexgpo2 `/root/elev-prefetch` now also carries the B104 and B89 patches; prefix `/root/r4-pfx`.
 
 ## Round 3 (2026-12-01): B113/B48, the #sd size limit, sc, and an open question on planted #sd
 

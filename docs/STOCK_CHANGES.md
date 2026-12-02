@@ -6972,3 +6972,48 @@ Wine `claude/hive-in-use-guard` (58331fc9, base a9bbe92e): `server/session0.c` (
   - The probe gives the Windows lines, 64 and 32 bit.
   - Before the change, read, write and delete opened.
   - The whole `s0` group passes.
+
+## B104: a session 0 pipe's server sees its bridged client as the client asks; effective only (2026-12-02)
+
+Wine `claude/b104-bridge-sqos` (7e05cc99, on `claude/b84-b115-elevation-switch` efa57f69): `server/session0.c`,
+`server/session0.h`, `include/wine/wex_session0.h` (link version 14), `server/named_pipe.c`, `server/token.c`
+(`token_duplicate_effective`), `server/security.h`, `dlls/ntdll/unix/security.c`, `dlls/kernel32/tests/pipe.c`.
+
+- **Fault:** a pipe opened through the session 0 bridge (T5.2) reached session 0's server with no quality of service,
+  so the server impersonated any bridged client at the highest level it could have. A client asking for
+  identification (event log, accounts service, any session 0 service an administrator's program reaches) handed over
+  an impersonation token.
+- **Change:**
+  - The PIPE request carries the opener's quality of service after its access (session link version 14; unknown
+    bits are refused). Session 0 records it on both ends of the bridge, so ImpersonateNamedPipeClient caps the level
+    as for a local client (B147).
+  - Effective only (EffectiveOnly, or no quality of service, whose default it is on Windows): the impersonation copy
+    leaves out the client's disabled privileges, local pipes included.
+  - ntdll: TokenPrivileges with a buffer too small for the count fails with STATUS_BUFFER_TOO_SMALL also for a token
+    without privileges (an effective-only copy can have none).
+- **Windows 11** (`scripts/b164-pipe-probe.c` impserve/implevel, local pipe): no quality of service gives
+  impersonation with 1 of a standard user's 5 privileges; identification gives identification; impersonation keeps
+  all 5; EffectiveOnly gives 1; anonymous gives no token (1347); delegation gives 3 (Wine caps at 2).
+- **Not covered:** a dynamic client is seen across the bridge as at its open (the bound token is a copy); disabled
+  groups are kept (not measured).
+- **Measured** (wexgpo2, own build): suite `s0_bridge` six `b104_*` rows pass (the first fails before the change);
+  kernel32:pipe only the nine known failures (B170), its two effective-only `todo_wine` removed.
+
+## B89: the shell's policy values, the machine's first (2026-12-02)
+
+Wine `claude/b89-shell-policy` (a9c01190, base a9bbe92e): `dlls/shell32/shpolicy.c`, `shellord.c`,
+`shfldr_mycomp.c`, `openwith.c`, `dlls/shlwapi/ordinal.c`, `dlls/comdlg32/filedlg.c`, `programs/explorer/desktop.c`,
+new test `dlls/shell32/tests/restrict.c`. WineExplorer: `src/include/wexshellpolicy.h`, `src/dlls/gpedit/policies.c`.
+
+- **Windows 11** (`scripts/shell_policy_probe.c`, SHRestricted with HKLM and HKCU redirected):
+  - The machine's value when it exists (0 included), else the user's, else 0. No OR: the machine's NoDrives 1 over
+    the user's 4 gives 1.
+  - A machine key without the value does not hide the user's value.
+  - Any type is read raw into four bytes (a REG_SZ "1" gives 0x31; a 2-byte value counts); longer counts as absent.
+  - SHRestricted keeps the first value for the process's life.
+- **Fault:** the readers combined the two hives six ways (OR, HKCU first, HKLM first, HKLM key hides HKCU, HKCU
+  only) and two kept a value for the process's life.
+- **Change:** every reader follows the measured rule. They read each time, unlike Windows, so a Group Policy refresh
+  reaches running programs (deliberate).
+- **Measured:** `shell32:restrict` (12 cases) passes on Wine 64/32 and on Windows 11; `shell32:shellole` and
+  `shlwapi:ordinal` unchanged.

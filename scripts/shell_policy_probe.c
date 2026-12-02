@@ -23,10 +23,10 @@
 /* B89 probe: how SHRestricted combines the machine's and the user's Policies\Explorer values.
  * HKLM and HKCU are redirected (RegOverridePredefKey) to volatile keys under HKCU\Software\WexShPolProbe, so no real
  * policy is read or written. One case per process (SHRestricted caches).
- * Usage: shpol_probe CASE   (A..N)  Output: one line.
+ * Usage: shpol_probe CASE   (A..O)  Output: one line (O: two).
  * Windows 11 (2026-12-02), NoRun / NoDrives / NoDesktop:
  *   A 1/0/0  B 1/0/0  C 0/0/0  D 1/0/0  E 0/1/0  F 1/0/0  G 0/0/0  H 0/0/0
- *   I 0/3/0  J 49/0/0  K 0/0/0  L 1/0/0  M 0/0/0  N 48/0/0
+ *   I 0/3/0  J 49/0/0  K 0/0/0  L 1/0/0  M 0/0/0  N 48/0/0  O 1, and still 1 after the value changed (cached)
  * So: the machine's value when it exists, else the user's; any type, read raw into four bytes (shorter: padded with
  * zeros); longer than four bytes counts as absent. */
 #include <windows.h>
@@ -78,11 +78,19 @@ int wmain( int argc, WCHAR **argv )
     case 'K': { WORD w = 0; RegSetValueExW( lmp, L"NoRun", 0, REG_BINARY, (BYTE *)&w, 2 ); set( cup, L"NoRun", 1 ); break; }
     case 'L': { DWORD v[2] = { 0, 0 }; RegSetValueExW( lmp, L"NoRun", 0, REG_BINARY, (BYTE *)v, 8 ); set( cup, L"NoRun", 1 ); break; }
     case 'M': { DWORD v[2] = { 1, 0 }; RegSetValueExW( lmp, L"NoRun", 0, REG_BINARY, (BYTE *)v, 8 ); break; }
+    case 'O': set( cup, L"NoRun", 1 ); break;
     case 'N': RegSetValueExW( lmp, L"NoRun", 0, REG_SZ, (BYTE *)L"0", 4 ); set( cup, L"NoRun", 1 ); break;
     }
     RegOverridePredefKey( HKEY_LOCAL_MACHINE, lm );
     RegOverridePredefKey( HKEY_CURRENT_USER, cu );
     run = shr( REST_NORUN );
+    if (c == 'O')  /* read again after a change in the same process: does SHRestricted cache? */
+    {
+        DWORD again, zero = 0;
+        RegSetValueExW( cup, L"NoRun", 0, REG_DWORD, (BYTE *)&zero, sizeof(zero) );
+        again = shr( REST_NORUN );
+        printf( "case O: first NoRun=%lu, after the user's value changed to 0: %lu\n", run, again );
+    }
     drives = shr( REST_NODRIVES );
     desk = shr( REST_NODESKTOP );
     RegOverridePredefKey( HKEY_LOCAL_MACHINE, NULL );
