@@ -5136,6 +5136,26 @@ el_down "$STD"   # the server exits while session 0 does not answer for 5 s
 wait "$CONT" || true
 grep -q '^"v"="busy"' "/home/$STD/.wine/user.reg" || fail "B113: the server ended before session 0's last save of the user's hive"
 ok st_server_exit_waits_for_a_busy_session0
+# The user's hive is in use while the server serves it, as a loaded NTUSER.DAT is on Windows (measured on Windows 11
+# with the same probe, 2026-12-01: attributes=OPENED, read/write/delete=error 32, replace=error 5, folder_rename=error
+# 32): a program of the session cannot change it behind session 0
+HP="$ROOT/probes/hiveprobe"
+x86_64-w64-mingw32-gcc -O2 -Wall -municode -o "${HP}64.exe" "$SRC/scripts/hive_in_use_probe.c" &&
+    i686-w64-mingw32-gcc -O2 -Wall -municode -o "${HP}32.exe" "$SRC/scripts/hive_in_use_probe.c" || fail "cannot build the hive probe"
+chmod 0755 "${HP}64.exe" "${HP}32.exe"
+for arch in 64 32; do
+    OUT="$(as_wine "$STD" "${HP}$arch.exe" "$(winpath "/home/$STD/.wine/user.reg")")"
+    WANT='attributes=OPENED read=error 32 write=error 32 delete=error 32 replace=error 5 folder_rename=error 32'
+    [ "$(tr '\n' ' ' <<<"$OUT" | sed 's/ $//')" = "$WANT" ] || {
+        echo "$OUT" >&2; wine_as "$STD" "${HP}$arch.exe" "$(winpath "/home/$STD/.wine/user.reg")" 2>&1 | grep note >&2
+        ls -la "/home/$STD" "/home/$STD/.wine" >&2; findmnt -T "/home/$STD/.wine" >&2
+        fail "$arch-bit: the user's hive is not in use as on Windows"; }
+    ok "st_user_hive_in_use_as_on_windows_$arch"
+done
+# (session 0 may write user.reg meanwhile: the probe's own start changes HKCU) still the hive, not the probe's empty file
+head -1 "/home/$STD/.wine/user.reg" | grep -q '^WINE REGISTRY' || fail "the probe replaced user.reg"
+[ ! -e "/home/$STD/.wine/hive-probe.tmp" ] || fail "the probe left its file behind"
+el_down "$STD"
 true; ); section_leave $?; fi
 if section s0_virt; then set +e; ( section_enter
 # T2b: the virtual store. A 32-bit program of a standard user writes under HKLM\Software: the write goes to the
