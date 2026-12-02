@@ -6582,6 +6582,20 @@ b164 b164_proxy_end_never_holds_write_dac proxy WexB164D
 b164 b164_generic_all_is_refused_on_a_proxy_end open WexB164D 10000000 e5   # GA holds WRITE_DAC, WRITE_OWNER
 b164 b164_instance_bit_gives_no_authority instance WexB164A
 B164B=32 b164 b164_32bit_client open WexB164A c0000000 12019f
+# B104: the client's quality of service crosses the bridge; session 0's server impersonates it no higher than asked
+# (the levels measured on Windows 11 for a local pipe; before B104 every bridged client was seen at impersonation).
+# Effective only (asked, or no quality of service, whose default it is): the server sees no disabled privilege; an
+# explicit quality of service without it keeps them (Windows 11: 1 of a standard user's 5 privileges, or all 5).
+# Not checked: delegation (Windows gives 3 locally, Wine caps at 2)
+s0_wine "$B164P" impserve WexB104I 'D:(A;;0x12019f;;;WD)' 240 > "$ROOT/b164-WexB104I.out" 2>&1 &
+for i in $(seq 1 30); do grep -q '^serving=' "$ROOT/b164-WexB104I.out" 2>/dev/null && break; sleep 1; done
+grep -q '^serving=' "$ROOT/b164-WexB104I.out" || { cat "$ROOT/b164-WexB104I.out" >&2; fail "B104: session 0's pipe is not served"; }
+b164 b104_no_quality_of_service_is_impersonation_effective_only implevel WexB104I none 2e
+b164 b104_identification_stays_identification implevel WexB104I identification 1
+b164 b104_impersonation_is_impersonation_with_disabled_privileges implevel WexB104I impersonation 2d
+b164 b104_effective_only_drops_disabled_privileges implevel WexB104I impersonation-effective 2e
+b164 b104_anonymous_gives_no_impersonation implevel WexB104I anonymous x
+B164B=32 b164 b104_32bit_identification_stays_identification implevel WexB104I identification 1
 pkill -u "$S0U" -f b164probe64.exe 2>/dev/null || true
 kill_servers
 true; ); section_leave $?; fi
