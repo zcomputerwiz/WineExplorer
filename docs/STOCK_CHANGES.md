@@ -6939,7 +6939,7 @@ Wine `claude/sc-least-access` (b320597c, base a9bbe92e), `programs/sc/sc.c`.
 
 ## B113, B48: a user's server waits for session 0's last save at its exit (2026-12-01)
 
-Wine `claude/b113-hive-exit-wait` (5dd57603, base a9bbe92e), `server/session0.c` `session0_client_exit`.
+Wine `claude/b113-hive-exit-wait` (head 23270cde, base a9bbe92e), `server/session0.c` `session0_client_exit`.
 
 - **Fault:** the wait for session 0's last save of the user's hive ended at the first 2 s of silence. Session 0 can be
   busy for seconds at a logon (B26), so the greeter's save of the last user's name was lost.
