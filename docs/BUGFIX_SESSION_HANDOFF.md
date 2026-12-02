@@ -81,8 +81,7 @@ Checked again on 2026-12-01 against the newer heads:
   - Measured: 0 elevates with no prompt; 1 and 3 ask for credentials; 2, 4 and 5 ask for consent; 6, 99, 0xFFFFFFFF,
     a REG_SZ and no value ask for consent.
   - Ours: 2 and 5 only; anything else makes the broker refuse every request.
-  - **Owner decision needed:** support 1/3 (credentials) and 4 (consent), and treat unknown values as 5, as Windows
-    does? And 0 (no prompt)?
+  - **Owner's decision (2026-12-02): match Windows for every value.** Done below ("Consent values as on Windows").
 - **B77, closed:** `ntdll:om` 0 failures on both architectures; Qwen's read of `get_next_thread` agrees.
 - **B177, fixed.** Local creations now get Windows' creation checks (owner, label, audit) while elevation is
   enforced. Windows 11 measured: a label above the token's is 1314, not 1299, for a token without SeRelabelPrivilege.
@@ -143,6 +142,15 @@ Checked again on 2026-12-01 against the newer heads:
 - **B52, smallest change done** (Wine `claude/b52-notify-wake` 945f96eb). The watch waits on the notification's
   event instead of sleeping, so a close ends it at once. Built; s0_service and the session 0 SCM sections pass. The
   notification path itself is covered only by a lab script (not run).
+- **Consent values as on Windows** (owner's decision 2026-12-02; WE d4a79605). Measured on the lab VM:
+  - 0 elevates without a prompt; 2, 4, 5 and any other value ask for consent; 1 and 3 ask for credentials.
+  - 1 and 2 use the secure desktop whatever PromptOnSecureDesktop says.
+  - The broker, consent, wexpolicy, secpol and gpedit use one mapping in `wexpreg.h`.
+  - 1 and 3 still fail closed until the broker can verify an administrator's own password: that needs a design (an
+    authenticated identity for the requester, docs/ELEVATION.md D), for the elevation broker's owner.
+  - Lab: `sd_policy` 9 checks pass, `gp_secpol` passes. Codex: no findings.
+  - The VM was used twice with the owner's OK; settings restored, probe folder removed, powered off, snapshots
+    deleted.
 - **Delegation this round:**
   - Antigravity: B89 implementation (reviewed and corrected here); audit of stale KNOWN_BUGS rows (running).
   - Qwen: B77 read (correct); B94 analysis (running).
