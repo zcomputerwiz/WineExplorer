@@ -1444,6 +1444,7 @@ for u in $C3_USERS; do
             expect_in "c3_${nm}_service_in_console_logon" "$f" group=S-1-2-1:enabled
             expect_in "c3_${nm}_service_in_this_organization" "$f" group=S-1-5-15:enabled
             expect_fact "c3_${nm}_service_cannot_write_machine_root" "$f" machine_root_write denied
+            expect_fact "c3_${nm}_service_cannot_delete_profile_root" "$f" profile_root_delete 0xc0000121   # B65
         done
         # native table (docs/ELEVATION_LOCAL_VALIDATION_WORKORDER.md); SeImpersonate stays enabled (documented default)
         expect_privs c3_localservice_service_privileges "$SVCDIR/ls.txt" SeAssignPrimaryTokenPrivilege:D SeAuditPrivilege:D \
@@ -3829,6 +3830,10 @@ run_as "$ADM" bash -c 'head -c 70000 /dev/urandom > "$1"' _ "/home/$ADM/wexel/ms
 MSIX="$(winpath /home/$ADM/wexel/msi/msiexec.exe)"; MSIPKG="$(winpath /home/$ADM/wexel/msi/pkg.msi)"
 bp c4_msiexec_package_path_and_hash_reach_the_elevated_process "$ADM" 64 docrun "$MSIX" "$MSIPKG" "$(winpath $EL/out.doc)"
 bp c4_existing_writer_on_the_package_is_denied "$ADM" 64 docwriter "$MSIX" "$MSIPKG" "$(winpath $EL/out.docw)"
+# B63: a package form the broker does not read runs with WEXELEVATE_DOC_NONE (msi then opens only cached packages);
+# /y and /z (msiexec loads the DLL itself) are refused
+bp c4_msiexec_unread_package_runs_marked_unfrozen "$ADM" 64 docnone "$MSIX" "$MSIPKG" "$(winpath $EL/out.docnone)"
+bp c4_msiexec_dll_registration_is_refused "$ADM" 64 docdll "$MSIX" "$MSIPKG" "$(winpath $EL/out.docdll)"
 
 # the package replaced while the consent is pending: renamed over the path from Unix, as for the image
 el_clean; touch "$EL/wait-for-gate" "$EL/approve.msiexec.exe"

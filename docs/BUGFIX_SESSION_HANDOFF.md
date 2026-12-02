@@ -1,0 +1,214 @@
+# Bug-fix session: handoff for the Orchestrator
+
+One document for everything this session (Claude, worktree `project-state-lab-setup-1ed635`, started 2026-12-01)
+has finished or left open. It is kept up to date on branch `claude/bugfix-1172` (it replaced
+`claude/bugfix-session-handoff`, which it contains). Newest entries first. Bug numbers are the existing KNOWN_BUGS
+rows; this session took no new numbers.
+
+## Ready for a batch
+
+**One branch to merge: WineExplorer `claude/bugfix-1172`.** It starts from `claude/batch-1172` (62ed18ed, Wine pin
+a9bbe92e) and merges the four bug branches below and the handoff branch. The only conflicts were in the docs, and
+they are resolved there:
+
+- `STOCK_CHANGES.md`: batch 1172's dwrite section and each bug's section all append at the end; all are kept.
+- `KNOWN_BUGS.md`: B63, B65 and B83 come from the bug branches (fixed), B64, B82 and B84 from the handoff branch.
+
+The single branches below merge cleanly onto master (4bb4a53d), but not onto batch 1172 or onto each other, because
+of `STOCK_CHANGES.md`. If batch 1172 changes again, merge it into `claude/bugfix-1172` or take the single branches
+and keep both sides of `STOCK_CHANGES.md`.
+
+| Bug | WineExplorer branch | Wine branch (base 02a65bd0) | Suite rows | Status |
+|---|---|---|---|---|
+| B83 | `claude/b83-save-key-sd` (head 9ff2fb2a, docs) | `claude/b83-save-key-sd` (head 7035aa9a) | none new (format change; the c-sections that save hives cover it) | lab-verified, Codex reviewed |
+| B65 | `claude/b65-hive-root-delete` (head 06486ae6) | `claude/b65-hive-root-delete` (head a652f521) | `c3_LocalService_service_cannot_delete_profile_root`, `c3_NetworkService_service_cannot_delete_profile_root` (not run yet) | lab-verified, Codex reviewed |
+| B63 | `claude/b63-msiexec-unfrozen` (head 64a6f773) | `claude/b63-msi-doc-none` (head df1da7fd) | `c4_msiexec_unread_package_runs_marked_unfrozen`, `c4_msiexec_dll_registration_is_refused` (section `c4_msi_doc`; not run yet) | lab-verified, Codex 4 rounds |
+| B98 | `claude/b98-xpath-unary` (head fa63a049, docs only) | `claude/b98-xpath-unary` (7c8f207e) | Wine `msxml3:domdoc` (7 new rows) | lab + Windows 11 verified, Codex clean |
+| (no row; found with B84) | `claude/bugfix-1172` (STOCK_CHANGES entry) | `claude/services-elevation-fail-closed` (1422dfde, base a9bbe92e) | none | builds, smoke-tested; Codex: no defect, its open point checked (a missing parent key gives `STATUS_OBJECT_NAME_NOT_FOUND`, `server/registry.c` `open_key_prefix`, so still "unset") |
+
+All four Wine branches start from the 1171 pin (02a65bd0). B63 (msi, msiexec) and B98 (msxml3) touch their own
+files. B65 and B83 both change `server/registry.c`, but in different functions (the delete and rename handlers
+against `save_subkeys`), so they merge without conflict. Pin after the merge as usual.
+
+Checked again on 2026-12-01 against the newer heads:
+
+- The 1172 pin (a9bbe92e) adds only dwrite and appxdeploymentclient. All four Wine branches merge onto it cleanly,
+  and B83 and B65 merge together.
+- The B239/B240 Wine head (c8941bb6, server, not merged) merges cleanly with B63, B65 and B83.
+- The msi option B branch (WE `claude/msi-noimpersonate-system`, Wine 20f95d63, 2026-11-26, not merged) also
+  changes `dlls/msi/package.c` and `programs/msiexec/msiexec.c`. It already conflicts with the 1172 pin by itself
+  (`dlls/msi/custom.c`, `include/Makefile.in`). B63 adds no conflict of its own, but whoever revives option B must
+  rebase it over B63 and keep the `WEXELEVATE_DOC_NONE` checks.
+- No other branch since batch 1171 mentions B63, B64, B65, B82, B83, B84, B98 or B115.
+
+## Design: the elevation switch (B84, B115)
+
+- **Note:** `docs/ELEVATION_SWITCH_DESIGN.md` on WineExplorer `claude/b84-b115-design` (from master). It is a doc
+  only, and nothing is built yet.
+- **Proposal:** the switch becomes a boot setting, as `EnableLUA` is on Windows.
+  - Session 0 fixes its value when it starts.
+  - Each user's server gets that value in its registration reply and keeps it for life.
+  - ntdll and the six other user-mode readers ask their server.
+  - Plain prefixes stay live.
+  - A user's server whose session 0 comes back with another value ends its session.
+- **Codex:** round 1 rejected (2 blockers), round 2 accepted with changes; all changes are in the note.
+- **Qwen:** inventoried every reader of the switch (six more than the first draft knew).
+- **Decisions for the Orchestrator** (end of the note):
+  - Is a restart of session 0 acceptable for a change?
+  - Should the AD images turn enforcement on at install?
+  - Should a relink mismatch end the session?
+
+## services.exe: SCM access checks failed open
+
+- Found by Qwen's inventory and checked by hand. `access_checks_enforced` turned the checks off for any key-open
+  error.
+- **Fix:** Wine `claude/services-elevation-fail-closed` (1422dfde, base a9bbe92e, 3 lines); STOCK_CHANGES entry
+  on this branch.
+- **Measured:** builds. With the switch unset, `sc query` answers as before.
+- **Not reproduced:** the failing case itself (an open error other than "not found").
+- With the switch set in a plain prefix, `sc query` prints nothing on stock too. This is pre-existing and was not
+  looked into.
+
+## B73 closed, B95 not reproduced, B103 checked (doc only, this branch)
+
+- **B73:** the same fault as B159 (fixed in batch 1160) and B147 (fixed in 1161). `named_pipe_open_file` checks the
+  pipe's descriptor in the 1171 pin.
+- **B95:** a fresh prefix of a full WoW64 build tree of the 1171 pin (wexgpo2) has 899 files in syswow64. The 32-bit
+  `cmd.exe` and `reg.exe` run there.
+- **B103:** stock Wine behaviour. A non-alertable `NtDelayExecution` sleeps in `select()` with no fd, so a client
+  notices a killed server only at its next request. No Wine change is proposed: the harness that restarts a session
+  should kill that session's clients itself. Found by Qwen's read-only job and checked by hand. X0's row, so X0
+  decides whether to close it.
+
+## Upstream: WineHQ refuses LLM-written code
+
+- Wine's Developer FAQ (gitlab.winehq.org wiki, read 2026-12-01) answers "Can I contribute code generated by a
+  Large Language Model (LLM) tool?" with "No".
+- So B98's fix cannot be sent upstream as written. The owner can report the bug upstream (bugs.winehq.org) with the
+  Windows results instead.
+- The same applies to every STOCK_CHANGES entry marked "upstream candidate" or "upstreamable" that an agent wrote.
+  The Orchestrator may want to reword those.
+- Antigravity's check found that the B98 change applies to upstream master as is, so a human-written fix would be
+  one line.
+
+## B83: key permissions survive a save by any server
+
+- **Fault:** `#sd` lines (stored key descriptors) were written only by session 0, but every server reads them. A
+  plain prefix, or a user's hive kept by the user's server, lost every permission set on its keys at the next save.
+- **Fix:** `save_subkeys` writes `#sd` in every server. Session 0 is unchanged. Stock Wine skips the line. Strict
+  loading (which refuses it) only reads session 0's managed hives, and their own serializer writes no `#sd`.
+- **Measured** (wexgpo2, plain prefix, 64 and 32 bit):
+  - A `RegSetKeySecurity` DACL survives a server restart; on stock it reverts to the default.
+  - A fresh prefix has 0 `#sd` lines.
+  - `wineboot -i` and `-u` work.
+- **Codex, for session 0** (both pre-existing, not changed here):
+  - The reader drops a descriptor over 64 KiB that the writer saved.
+  - Session 0 accepts a valid `#sd` from a user's hive file. Planting one is possible for anyone who can edit that
+    file. Worth a look for keys the user must not control, such as the policy trees.
+
+## B64 and B84: rows updated (doc only, this branch)
+
+- **B64:** closed, not a bug. In session 0 the server user is SYSTEM, which has its own ACE anyway, and forwarded
+  user and service tokens carry SYSTEM only as deny-only.
+- **B84:** still open, confirmed. The server reads its machine copy, which is loaded once, while ntdll reads through
+  session 0. To be designed with B115.
+- Both were checked by Qwen's read-only job (9 min), then by hand against `server/token.c` and `server/registry.c`.
+
+## B82: closed as stale (doc only, this branch)
+
+- The row asked for one per-session key list. Wine 9df8f18d (R1a) already made one list, and R4c (4720cf25) removed
+  the server's list and `is_per_session_value` entirely; both commits are in the 1171 pin.
+- The KNOWN_BUGS row is now marked fixed. There is no code change.
+- Found by Qwen's read-only recon (4.5 min, correct with citations), then checked by hand.
+
+## B65: service accounts could delete or rename their own profile root
+
+- **Fault:** LocalService and NetworkService have full control of `HKU\S-1-5-19` and `HKU\S-1-5-20`, DELETE
+  included. A service could empty its profile and delete the root, or rename it away. Windows refuses both, because
+  each profile is a hive root.
+- **Fix:** `server/registry.c`.
+  - The `delete_key` handler refuses any key directly below `\Registry\User` with `STATUS_CANNOT_DELETE`.
+  - The `rename_key` handler refuses the same keys with `STATUS_ACCESS_DENIED`.
+  - The ACE is unchanged: subkeys still need DELETE.
+  - The server's own hive load and unload deletions do not go through these handlers.
+- **Measured** (wexgpo2, own full WoW64 build of 02a65bd0 plus the fix, plain prefix, 64 and 32 bit):
+  - Deleting a key directly below HKU: `0xc0000121`, and `RegDeleteKeyW` returns 5.
+  - Renaming it: 5.
+  - Its subkeys still delete and rename.
+  - wineboot of a new prefix is unchanged.
+- **Not measured:** the stock comparison ran on X0's older build (protocol 1006), where the delete succeeded.
+- **Codex:**
+  - Rename gap: found and closed.
+  - Accepted:
+    - `NtUnloadKey` can still remove a profile, but it needs SeRestorePrivilege and is the real unload path.
+    - The probe, run on an unfixed build, attempts the deletion. The profile has subkeys, so that fails; it runs only
+      on disposable suite machines.
+
+## B63: msiexec started by the elevation broker with no frozen package
+
+- **Fault:** the broker freezes (lease, hash) the package only when it can read it from msiexec's command line.
+  Attached forms (`/iC:\x.msi`, `/packageX`), long paths and `/j` froze nothing, and the elevated msiexec then
+  opened whatever the path led to at run time.
+- **Fix, Wine side:**
+  - The broker now marks every msiexec it starts without a frozen package with `WEXELEVATE_DOC_NONE=1`.
+  - With the marker set, msi opens no package, patch or transform outside `%windir%\Installer`.
+    It refuses the file before downloading or parsing it.
+  - Product-code maintenance (`/x {code}`, repair) still works.
+  - msiexec refuses `/y` and `/z` (DLL registration) when the broker started it.
+  - A recache (`REINSTALLMODE=v`) checks a new copy before it replaces the cached package.
+  - A package copy that cannot be made writable is refused.
+- **Fix, broker side:**
+  - The broker recognises msiexec by its name or by the SHA-256 of the machine's msiexec.exe.
+  - It fails closed when it cannot check.
+  - It refuses `/y` and `/z` before consent.
+  - The lab-only standard-user launch (`WEXELEVATE_E1S18`) now passes the same variables.
+- **Measured** on wexgpo2 (msi and msiexec of the 1171 pin with the change; wine-gecko package):
+  - `/i` of a new package with the marker: 1392, nothing installed.
+  - `/x` by an unfrozen path: 1392.
+  - `/x {code}`: uninstalls.
+  - `/y` and `""/z`: 5 with the marker, the normal load error without it.
+  - Recache with a wrong hash: 1392; the cached package keeps its bytes and no extra file is left behind.
+  - Recache with the right hash: succeeds, and the cache holds the checked copy.
+  - A refused read-only copy leaves no file.
+  - Broker: compiles with x86_64 and i686 MinGW, with the lab defines and the shipping define, under `-Wall -Werror`.
+- **Not covered (in the KNOWN_BUGS row):**
+  - Another build of msiexec under another name is an ordinary program to the broker.
+  - Registered patches open from `LocalPackage` (HKLM, administrators only), unchecked as before.
+  - The standard-user path change is compile-checked only.
+  - Codex round 4, accepted: if clearing the read-only attribute fails, the refused copy may stay in the Installer
+    directory. It cannot be deleted then, and it has a random name. Making that fail needs control of an
+    administrator-only directory.
+- **Upstream:** not needed. Upstream has no broker, and the variables are never set there.
+
+## B98: msxml3 XPath unary minus
+
+- **Fault:** `xpath_push_unary_step` left `ch2` at 0, so a unary minus evaluated step 0 again. Any comparison with a
+  negative number gave the wrong answer (`-1 = -1` was false).
+- **Fix:** one line (`step->ch2 = -1`) plus seven test rows.
+- **Results:**
+  - Fixed Wine (64 and 32 bit) and Windows 11 (64 and 32 bit): 0 failures in `msxml3:domdoc`.
+  - Stock Wine fails all seven new rows.
+- **Not fixed:** Windows msxml3 refuses `--1` with E_FAIL; Wine accepts it (valid XPath 1.0). This is a parity
+  quirk only, with no row.
+- **Upstream:** WineHQ master has the same bug, and there is no merge request yet. The fix cannot be sent as written
+  (WineHQ refuses LLM-written code, see above); the owner can report the bug instead.
+
+## Lab state left behind
+
+- wexgpo2, on loan; X0's tree was used read-only:
+  - `/root/b98-src`, `/root/b98-build` (now a full build), `/root/b98-pfx`, `/root/b98-msi-pfx`, `/root/b63-we`,
+    `/root/b65-*` (prefixes, `b65-src`, `b65-build`), `/root/b65probe*.exe`, `/root/rolesprobe*.exe`.
+  - All are recorded in WineExplorer-local `notes/LAB_MACHINES.md`.
+  - Delete them once B63, B65 and B98 are merged.
+- Lab trap: X0's `/root/WE-prefetch/build/wow64` is older than its source (protocol 1006 against 1009). A server
+  built from a newer tree cannot be paired with it; build a whole tree.
+- No VMs are running. Nothing was started on wexbuild or wexgpo.
+
+## Delegation notes
+
+- Codex reviews ran through `codex exec --sandbox read-only` from PowerShell.
+  When its shell failed, the diffs were inlined in the prompt.
+- Antigravity did the upstream check for B98. It needed `allow_all` to fetch pages; the first, read-only run
+  returned an empty answer.
+- Qwen works through the JSON CLI (`server.mjs call`, see the qwen-bridge skill); no MCP tools are registered in
+  Claude sessions. Its B82 read-only job was correct. Model: Inkling-2-Mini.

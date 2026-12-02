@@ -6762,3 +6762,114 @@ no service in session 0 can get a user's token.
 
 Test: suite section `s0_wts` (session 0, 64 and 32 bits: the console session's and a named session's token give
 1008, with no handle; the standard user's session still gets its own token).
+
+## dwrite: colour glyph runs with image formats Wine cannot draw; COLR version 1 reported (2026-11-30; upstream candidate)
+
+Wine `claude/dwrite-colorglyph-formats` (f4c43d33, eb5c996a on 016e58de), from the Seagull Fluent Icons font work.
+
+- `dlls/dwrite/font.c` (`create_colorglyphenum`): image formats outside TrueType, CFF and COLR are dropped with a one-time
+  FIXME instead of failing with E_NOTIMPL; a request without COLR then answers DWRITE_E_NOCOLOR. WinUI asks
+  `TranslateColorGlyphRun` for all formats (0xff) before drawing a run, so with any font that has a COLR table (Seagull) it
+  drew nothing: Notepad's icons were blank. Measured with `tests/uwp/alpc/dw-glyph-probe.c`: Windows answers
+  DWRITE_E_NOCOLOR (0x8898500c) for an icon run, now Wine too.
+- `dlls/dwrite/opentype.c` (`opentype_get_glyph_image_formats`): a COLR version 1 table adds
+  `DWRITE_GLYPH_IMAGE_FORMATS_COLR_PAINT_TREE`, as on Windows (`test_GetGlyphImageFormats` failed four times with Seagull
+  installed). Paint trees are still not drawn.
+
+Why upstream Wine needs it too: any font with a COLR table hits both, whatever the shell.
+
+Test: `dlls/dwrite/tests/font.c` (`test_TranslateColorGlyphRun`, formats 0xff: S_OK for a colour run, DWRITE_E_NOCOLOR for
+a run without colour glyphs; runs where Segoe UI Emoji exists): passes on Windows 11 64/32; dwrite:font under Wine 64/32
+167044 tests, 0 failures, with Seagull installed; Notepad draws its icons with Seagull.
+
+## B98: msxml3's XPath unary minus (2026-12-01; upstreamable)
+
+Wine `claude/b98-xpath-unary` 7c8f207e:
+
+- `dlls/msxml3/xpath.c` (`xpath_push_unary_step`): the step's `ch2` is set to -1, as libxml2's `PUSH_UNARY_EXPR`
+  does. `xpath_push_step` zeroes a new step, so a unary step had `ch2` 0, and `XPATH_OP_PLUS` (which evaluates `ch2`
+  when it is not -1) evaluated step 0 again for every unary minus: an extra value stayed on the stack and `=` or `!=`
+  compared the wrong pair. `-1 = -1`, `0 = -0`, `2 - -1 = 3` and `number('-1') = -1` were false; `-1 = (0 - 1)` and
+  `-1 < 0` happened to be right. Reviewed by Codex (read-only, 2026-12-01): no findings; the other unary steps (sort,
+  all, not) never read `ch2`. Upstream WineHQ master has the same code (checked 2026-12-01: the latest commit to
+  `xpath.c` is 2e688758 of 2026-11-11), and no merge request fixes it: a candidate to send upstream.
+- Test: `dlls/msxml3/tests/domdoc.c` `xpath_test`, seven rows with a unary minus. They pass on Windows 11 (msxml3, 64
+  and 32 bit, 0 failures in `domdoc`); stock Wine fails all seven, fixed Wine passes `domdoc` with 0 failures on both
+  architectures (wexgpo2, the batch 1171 pin's msxml3 built alone).
+- Not changed: `--1` (msxml3 on Windows refuses it with E_FAIL; Wine and msxml6 accept it).
+## B63: an msiexec the elevation broker started with no frozen package opens only cached packages (2026-12-01)
+
+Wine `claude/b63-msi-doc-none` (b9f56c46, c94f2115, 5607323b, df1da7fd), with WineExplorer `claude/b63-msiexec-unfrozen` (the
+broker). Reviewed by Codex in three rounds; rounds 1 and 2 found the gaps the later commits close.
+
+- `dlls/msi/package.c`: `msi_broker_froze_a_file` is also TRUE when `WEXELEVATE_DOC_NONE` is set, which the broker
+  sets for every msiexec it starts without a frozen package (it used to set nothing, and msi took that as "not started
+  by the broker" and opened any package). Such an msiexec opens no package, patch or transform file but the Installer
+  cache's. `MSI_OpenPackageW` refuses a package the broker did not freeze before it downloads or parses it. A recache
+  (`REINSTALLMODE` with `v`) copies to a new file in the Installer directory, checks it, then replaces the cached
+  package with `MoveFileExW`: a refused copy used to stay in the cache, where the next maintenance run used it. A recache
+  of the cached package itself copies nothing. Each copy is made writable before the check, so a refused copy of a
+  read-only source can be deleted (it stayed, and any file in the Installer directory counts as cached); a copy that
+  cannot be made writable is refused.
+  `msi_create_empty_local_file` fails when all 65536 names are taken instead of handing out an existing file.
+- `programs/msiexec/msiexec.c`: `/y` and `/z` (msiexec loads the DLL itself, outside msi) fail with 5 when the broker
+  started the process (`WEXELEVATE_DOC_PATH` or `WEXELEVATE_DOC_NONE` set). msiexec's own parser decides, so `""/y`,
+  which the broker reads as one argument and msiexec as two, is covered.
+- Why upstream Wine does not need it: there is no elevation broker; the variables are never set.
+- Measured on a lab build (wexgpo2, msi and msiexec of the 1171 pin with these changes, wine-gecko's x86_64 package):
+  with `WEXELEVATE_DOC_NONE=1`, `msiexec /i` of a new package fails with 1392 and installs nothing, `/x` by an
+  unfrozen path fails with 1392, `/x {product-code}` uninstalls, `/y` and `""/z` fail with 5 (1 without the variable:
+  the DLL does not exist); without the variable the install works. A recache under a frozen path with a wrong hash
+  fails with 1392 and leaves the cached package byte for byte, with no extra file in the Installer directory; with the
+  right hash it succeeds and the cache holds the checked copy. A refused first copy of a read-only source leaves no
+  file in the Installer directory.
+- The broker's side (`src/programs/wexelevate/main.c`): msiexec is recognised once per request (`classify_msiexec`,
+  `req->msiexec`) by name, trailing dots and spaces dropped, or by the SHA-256 of the machine's system32 or syswow64
+  msiexec.exe; a reference that exists but cannot be hashed fails the request. `doc_of`, the `/y` `/z` refusal and
+  the environment all use it. The standard-user launch (lab only, `WEXELEVATE_E1S18`) sets the same variables
+  (`standard.c`, through `env_with_doc`); measured as a compile check only (both ABIs, lab and shipping defines).
+- Not covered: registered patches still open from their `LocalPackage` path (HKLM, administrators only), unchecked as
+  before; `MsiAdvertiseProductW` is unimplemented.
+## B65: a profile below HKEY_USERS cannot be deleted or renamed (2026-12-01)
+
+Wine `claude/b65-hive-root-delete` (6dc1f2db, a652f521), `server/registry.c`, `delete_key` request handler: a key whose
+parent is `\Registry\User` (each profile and its `_Classes`) is refused with `STATUS_CANNOT_DELETE`; the `rename_key`
+handler refuses it with `STATUS_ACCESS_DENIED` (a rename moved the profile away just as well). On Windows each profile
+is a hive root, and no caller can delete one. LocalService and NetworkService have full control of their own profile
+(Windows does the same), DELETE included, so a service could empty its profile and delete the root. The server's own
+deletions (hive loads and unloads) do not go through the handler and are unchanged.
+
+- Why upstream Wine does not need it: upstream has no per-account profile descriptors (WineExplorer's elevation work
+  adds them); the server user owns every key.
+- Test: suite rows `c3_LocalService_service_cannot_delete_profile_root` and
+  `c3_NetworkService_service_cannot_delete_profile_root` (section c3: the service opens its own profile with DELETE;
+  `NtDeleteKey` gives `0xc0000121`; before the fix, by reading, `0xc0000022` from the subkey check). Lab probe on
+  a plain prefix: deleting an empty key directly below `HKEY_USERS` gives `0xc0000121`, a rename gives 5, and its subkeys still delete and rename (64 and 32 bit; wineboot of a new
+  prefix unchanged).
+## B83: every server saves the key permissions it loaded (2026-12-01)
+
+Wine `claude/b83-save-key-sd` (7035aa9a), `server/registry.c` `save_subkeys`: a key's stored security descriptor (the
+`#sd=` line) was written only by session 0, while every server reads it. A hive saved by any other server lost each
+permission set on its keys: a plain prefix, or a user's hive that the user's own server keeps. Now every server writes
+it, as Windows keeps a key's descriptor in its hive. Session 0 is unchanged. Stock Wine ignores the line (unknown key
+options are skipped). Strict loading, which refuses it, reads only session 0's managed hives.
+
+- Why upstream Wine does not need it: upstream saves no key permissions at all; that is a WineExplorer addition (system
+  tier). Upstream has the same loss for any permission an application sets, a candidate if the format goes upstream.
+- Measured on a lab build (wexgpo2, Wine 02a65bd0 with this change, plain prefix, 64 and 32 bit): the DACL
+  `D:P(A;;KA;;;WD)(A;;KR;;;BU)` set on `HKCU\Software\B83Test` reads back the same after a server restart (stock: the
+  default descriptor); a new prefix after `wineboot -i` has no `#sd` lines, and `wineboot -u` works.
+
+## services: the SCM's access checks stay on when the elevation key cannot be opened (2026-12-01)
+
+Wine `claude/services-elevation-fail-closed` (1422dfde, base a9bbe92e), `programs/services/rpc.c`
+`access_checks_enforced`: any `RegOpenKeyExW` failure turned the SCM's access checks off. Now only a missing key
+(`ERROR_FILE_NOT_FOUND`) means "no elevation helper", as in ntdll's `is_elevation_helper_unset`; any other failure
+keeps them on. Found by the inventory of the switch's readers for docs/ELEVATION_SWITCH_DESIGN.md (B84), which
+replaces this reader later.
+
+- Why upstream Wine does not need it: upstream has no elevation switch.
+- Measured on a lab build (wexgpo2, 1171 pin services.exe with this change, plain prefix): builds; with the switch
+  unset `sc query eventlog` reports RUNNING as before. With it set, `sc query` prints nothing on stock and fixed
+  builds alike (a plain prefix with the switch set and no broker; not changed here). The failing-open case (an open
+  error other than a missing key) was not produced in the lab.
