@@ -4,9 +4,10 @@
  * an integrity label with no-write-up and no-read-up), so a Low process gets only the query-limited and
  * synchronize rights on a Medium process of its own user.
  *
- * Usage: process_sd_probe            the parent: prints its own descriptor, starts a Low copy of itself, prints
- *                                    the child's lines, and the label of a child it started without a descriptor
- *        process_sd_probe child PID  (the Low child) one line per access: name=OPENED or name=error N
+ * Usage: process_sd_probe            the parent: prints its own and its main thread's descriptor, starts a Low copy
+ *                                    of itself, prints the child's lines and the child's descriptor
+ *        process_sd_probe child PID TID  (the Low child) one line per access: name=OPENED or name=error N; the
+ *                                    thread lines (thread_*) are for the parent's main thread
  *
  * SPDX-License-Identifier: GPL-2.0-or-later
  * Copyright 2026 WineExplorer Desktop Environment Project
@@ -30,7 +31,19 @@ static void try_open( DWORD pid, DWORD access, const char *name )
     else printf( "%s=error %lu\n", name, GetLastError() );
 }
 
-static void child( DWORD pid )
+static void try_thread( DWORD tid, DWORD access, const char *name )
+{
+    HANDLE h = OpenThread( access, FALSE, tid );
+
+    if (h)
+    {
+        printf( "%s=OPENED\n", name );
+        CloseHandle( h );
+    }
+    else printf( "%s=error %lu\n", name, GetLastError() );
+}
+
+static void child( DWORD pid, DWORD tid )
 {
     try_open( pid, PROCESS_QUERY_LIMITED_INFORMATION, "query_limited" );
     try_open( pid, SYNCHRONIZE, "synchronize" );
@@ -40,6 +53,15 @@ static void child( DWORD pid )
     try_open( pid, PROCESS_TERMINATE, "terminate" );
     try_open( pid, PROCESS_DUP_HANDLE, "dup_handle" );
     try_open( pid, READ_CONTROL, "read_control" );
+    if (!tid) return;
+    try_thread( tid, THREAD_QUERY_LIMITED_INFORMATION, "thread_query_limited" );
+    try_thread( tid, SYNCHRONIZE, "thread_synchronize" );
+    try_thread( tid, THREAD_QUERY_INFORMATION, "thread_query" );
+    try_thread( tid, THREAD_GET_CONTEXT, "thread_get_context" );
+    try_thread( tid, THREAD_SET_CONTEXT, "thread_set_context" );
+    try_thread( tid, THREAD_SUSPEND_RESUME, "thread_suspend" );
+    try_thread( tid, THREAD_TERMINATE, "thread_terminate" );
+    try_thread( tid, READ_CONTROL, "thread_read_control" );
 }
 
 /* the descriptor of a process handle, as SDDL with the user's SID shown as "USER" ("ME" is SDDL's Medium label) */
@@ -91,14 +113,15 @@ int main( int argc, char **argv )
 
     if (argc > 2 && !strcmp( argv[1], "child" ))
     {
-        child( strtoul( argv[2], NULL, 10 ) );
+        child( strtoul( argv[2], NULL, 10 ), argc > 3 ? strtoul( argv[3], NULL, 10 ) : 0 );
         return 0;
     }
     print_sd( GetCurrentProcess(), "self" );
+    print_sd( GetCurrentThread(), "self_thread" );
 
     /* a Low copy of this program */
     GetModuleFileNameA( NULL, exe, sizeof(exe) );
-    snprintf( cmd, sizeof(cmd), "\"%s\" child %lu", exe, GetCurrentProcessId() );
+    snprintf( cmd, sizeof(cmd), "\"%s\" child %lu %lu", exe, GetCurrentProcessId(), GetCurrentThreadId() );
     if (!OpenProcessToken( GetCurrentProcess(), TOKEN_DUPLICATE | TOKEN_QUERY | TOKEN_ADJUST_DEFAULT |
                            TOKEN_ASSIGN_PRIMARY, &token ) ||
         !DuplicateTokenEx( token, 0, NULL, SecurityImpersonation, TokenPrimary, &low ) ||

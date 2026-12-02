@@ -5176,10 +5176,10 @@ PP="$ROOT/probes/procsd"
 x86_64-w64-mingw32-gcc -O2 -Wall -o "${PP}64.exe" "$SRC/scripts/process_sd_probe.c" -ladvapi32 &&
     i686-w64-mingw32-gcc -O2 -Wall -o "${PP}32.exe" "$SRC/scripts/process_sd_probe.c" -ladvapi32 || fail "cannot build the B94 probe"
 chmod 0755 "${PP}64.exe" "${PP}32.exe"
-WANT='query_limited=OPENED synchronize=OPENED query=error 5 vm_read=error 5 vm_write=error 5 terminate=OPENED dup_handle=error 5 read_control=error 5'
+WANT='query_limited=OPENED synchronize=OPENED query=error 5 vm_read=error 5 vm_write=error 5 terminate=OPENED dup_handle=error 5 read_control=error 5 thread_query_limited=OPENED thread_synchronize=OPENED thread_query=error 5 thread_get_context=error 5 thread_set_context=error 5 thread_suspend=error 5 thread_terminate=error 5 thread_read_control=error 5'
 for arch in 64 32; do
     OUT="$(as_wine "$STD" "${PP}$arch.exe" | tr -d '\r')"
-    [ "$(grep -v '^self=\|^low_child=' <<<"$OUT" | tr '\n' ' ' | sed 's/ $//')" = "$WANT" ] ||
+    [ "$(grep -v '^self=\|^self_thread=\|^low_child=' <<<"$OUT" | tr '\n' ' ' | sed 's/ $//')" = "$WANT" ] ||
         { echo "$OUT" >&2; fail "$arch-bit: a Low process opens a Medium one beyond what Windows allows"; }
     grep -q '^self=.*(ML;;NWNR;;;ME)' <<<"$OUT" || { echo "$OUT" >&2; fail "$arch-bit: the process has no Medium no-write-up, no-read-up label"; }
     grep -q '^low_child=.*(ML;;NWNR;;;LW)' <<<"$OUT" || { echo "$OUT" >&2; fail "$arch-bit: the Low child has no Low label"; }
