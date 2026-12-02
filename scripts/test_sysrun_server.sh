@@ -5155,6 +5155,36 @@ done
 # (session 0 may write user.reg meanwhile: the probe's own start changes HKCU) still the hive, not the probe's empty file
 head -1 "/home/$STD/.wine/user.reg" | grep -q '^WINE REGISTRY' || fail "the probe replaced user.reg"
 [ ! -e "/home/$STD/.wine/hive-probe.tmp" ] || fail "the probe left its file behind"
+# B177: a new object's descriptor is checked at creation as on Windows (same probe on Windows 11, standard user,
+# 2026-12-02: the lines below): an owner the user may not assign 1307, a label above its own 1314 (it holds no
+# SeRelabelPrivilege), an audit entry 1314; an event, a key in the user's hive (served by session 0) and a pipe; an
+# existing key opens whatever the descriptor
+NP="$ROOT/probes/newobjsd"
+x86_64-w64-mingw32-gcc -O2 -Wall -o "${NP}64.exe" "$SRC/scripts/new_object_sd_probe.c" -ladvapi32 &&
+    i686-w64-mingw32-gcc -O2 -Wall -o "${NP}32.exe" "$SRC/scripts/new_object_sd_probe.c" -ladvapi32 || fail "cannot build the B177 probe"
+chmod 0755 "${NP}64.exe" "${NP}32.exe"
+WANT='event_owner_self=OK event_owner_system=error 1307 event_label_low=OK event_label_high=error 1314 event_label_system=error 1314 event_audit=error 1314 key_owner_system=error 1307 key_label_high=error 1314 key_existing_owner_system=OK pipe_owner_system=error 1307'
+for arch in 64 32; do
+    OUT="$(as_wine "$STD" "${NP}$arch.exe" | tr -d '\r')"
+    [ "$(tr '\n' ' ' <<<"$OUT" | sed 's/ $//')" = "$WANT" ] || { echo "$OUT" >&2; fail "$arch-bit: a new object's descriptor is not checked as on Windows"; }
+    ok "b177_new_object_descriptor_checked_as_on_windows_$arch"
+done
+# B94: a process gets its token's descriptor (owner, default DACL, its integrity as a no-write-up, no-read-up label),
+# so a Low process of the same user may only query, synchronize with and terminate a Medium one (Windows 11, the same
+# probe, 2026-12-02: the child lines below; before B94 it had no descriptor and every open worked)
+PP="$ROOT/probes/procsd"
+x86_64-w64-mingw32-gcc -O2 -Wall -o "${PP}64.exe" "$SRC/scripts/process_sd_probe.c" -ladvapi32 &&
+    i686-w64-mingw32-gcc -O2 -Wall -o "${PP}32.exe" "$SRC/scripts/process_sd_probe.c" -ladvapi32 || fail "cannot build the B94 probe"
+chmod 0755 "${PP}64.exe" "${PP}32.exe"
+WANT='query_limited=OPENED synchronize=OPENED query=error 5 vm_read=error 5 vm_write=error 5 terminate=OPENED dup_handle=error 5 read_control=error 5'
+for arch in 64 32; do
+    OUT="$(as_wine "$STD" "${PP}$arch.exe" | tr -d '\r')"
+    [ "$(grep -v '^self=\|^low_child=' <<<"$OUT" | tr '\n' ' ' | sed 's/ $//')" = "$WANT" ] ||
+        { echo "$OUT" >&2; fail "$arch-bit: a Low process opens a Medium one beyond what Windows allows"; }
+    grep -q '^self=.*(ML;;NWNR;;;ME)' <<<"$OUT" || { echo "$OUT" >&2; fail "$arch-bit: the process has no Medium no-write-up, no-read-up label"; }
+    grep -q '^low_child=.*(ML;;NWNR;;;LW)' <<<"$OUT" || { echo "$OUT" >&2; fail "$arch-bit: the Low child has no Low label"; }
+    ok "b94_low_process_opens_medium_one_as_on_windows_$arch"
+done
 el_down "$STD"
 true; ); section_leave $?; fi
 if section s0_virt; then set +e; ( section_enter
