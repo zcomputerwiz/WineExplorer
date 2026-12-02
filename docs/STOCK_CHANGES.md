@@ -6909,3 +6909,41 @@ docs/ELEVATION_SWITCH_DESIGN.md.
   - Groups `reg`, `c3`, `own`: 153 passed.
   - Plain prefix (1171-pin lab build with the change), 64 and 32 bit: the answer follows the hive, and the SCM answers
     with the switch off.
+
+## Stored key descriptors of any valid size read back (2026-12-01)
+
+Wine `claude/sd-size-limit` (247fe08f, base a9bbe92e), `server/registry.c` `load_key_option`. The reader refused a
+`#sd` line over 65536 bytes, but the writer saves whatever descriptor a key has, and a valid one can be larger: two
+ACLs of up to 0xffff bytes each, plus an owner and a group. The limit is now the largest valid descriptor.
+
+- Found by Codex in the B83 review.
+- Measured (lab build, plain prefix with B83's writer): a 2730-ACE DACL (descriptor 65608 bytes) came back as the
+  default descriptor after a server restart. With this it reads back whole, from 64-bit and 32-bit programs.
+
+## sc asks only for the access each command needs, and reports as Windows does (2026-12-01)
+
+Wine `claude/sc-least-access` (b320597c, base a9bbe92e), `programs/sc/sc.c`.
+
+- **Fault:** sc opened the service manager with `SC_MANAGER_ALL_ACCESS` for every command. With elevation enforced, a
+  limited user's `sc query` failed with error 5 and printed nothing: the error went to a debug channel.
+- **Fix:** as Windows' sc does:
+  - It asks for `SC_MANAGER_CONNECT` (`SC_MANAGER_CREATE_SERVICE` for `create`), and each service only for the right
+    the command needs.
+  - It prints `[SC] <call> FAILED <n>:` with the system's message.
+  - It prints `[SC] <call> SUCCESS` after create, delete, description and failure.
+- **Measured** (lab build, plain prefix, elevation switch on):
+  - `sc query eventlog` reports RUNNING (before: nothing, exit 5).
+  - `sc stop eventlog` prints `[SC] OpenService FAILED 5: Access denied.`
+  - With the switch off, `stop` works as before.
+  - The 32-bit sc behaves the same.
+
+## B113, B48: a user's server waits for session 0's last save at its exit (2026-12-01)
+
+Wine `claude/b113-hive-exit-wait` (5dd57603, base a9bbe92e), `server/session0.c` `session0_client_exit`.
+
+- **Fault:** the wait for session 0's last save of the user's hive ended at the first 2 s of silence. Session 0 can be
+  busy for seconds at a logon (B26), so the greeter's save of the last user's name was lost.
+- **Fix:** the wait ends when session 0 answers, when it is gone, or after 30 s of silence, as the registration
+  waits.
+- **Measured:** the row `st_server_exit_waits_for_a_busy_session0` (wexgpo2) fails without the fix and passes with
+  it.

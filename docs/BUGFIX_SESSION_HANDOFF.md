@@ -25,10 +25,13 @@ and keep both sides of `STOCK_CHANGES.md`.
 | B63 | `claude/b63-msiexec-unfrozen` (head 64a6f773) | `claude/b63-msi-doc-none` (head df1da7fd) | `c4_msiexec_unread_package_runs_marked_unfrozen`, `c4_msiexec_dll_registration_is_refused` (section `c4_msi_doc`; not run yet) | lab-verified, Codex 4 rounds |
 | B98 | `claude/b98-xpath-unary` (head fa63a049, docs only) | `claude/b98-xpath-unary` (7c8f207e) | Wine `msxml3:domdoc` (7 new rows) | lab + Windows 11 verified, Codex clean |
 | B84, B115 | `claude/b84-b115-design` (design note, wexappx, setup, AD tests, suite section, docs) | `claude/b84-b115-elevation-switch` (efa57f69, base 1422dfde below, on a9bbe92e) | section `reg_elev_switch` (7 rows): 7 passed on wexgpo2; groups `reg`, `c3`, `own`: 153 passed | lab-verified (own WoW64 build), Codex: design 2 rounds, implementation reviewed |
+| B113, B48 | `claude/b84-b115-design` (suite row, docs) | `claude/b113-hive-exit-wait` (5dd57603, base a9bbe92e) | `st_server_exit_waits_for_a_busy_session0` (`s0_hive`): fails without, passes with the fix | lab-verified (own build), Codex reviewed |
+| (no row; Codex, B83 review) | same branch (STOCK_CHANGES) | `claude/sd-size-limit` (247fe08f, base a9bbe92e) | none (lab probe) | lab-verified 64/32, Codex reviewed |
+| (no row; found with B84) | same branch (STOCK_CHANGES) | `claude/sc-least-access` (b320597c, base a9bbe92e) | none (lab) | lab-verified 64/32, Codex reviewed |
 | (no row; found with B84) | in the same branch (STOCK_CHANGES entry) | `claude/services-elevation-fail-closed` (1422dfde, base a9bbe92e; contained in the B84 branch) | none | builds, smoke-tested; Codex: no defect, its open point checked (a missing parent key gives `STATUS_OBJECT_NAME_NOT_FOUND`, `server/registry.c` `open_key_prefix`, so still "unset") |
 
 **Wine merge:** take `claude/b84-b115-elevation-switch` (it contains the services fix) together with the four bug
-branches. All five were checked with merge-tree on 2026-12-01: they merge together cleanly. The B84 branch bumps the
+branches and the three small ones (`claude/b113-hive-exit-wait`, `claude/sd-size-limit`, `claude/sc-least-access`). All five were checked with merge-tree on 2026-12-01: they merge together cleanly. The B84 branch bumps the
 server protocol (1007) and the session 0 link version (13), so session 0 and the users' servers must come from the
 same build, as always.
 
@@ -46,6 +49,34 @@ Checked again on 2026-12-01 against the newer heads:
   (`dlls/msi/custom.c`, `include/Makefile.in`). B63 adds no conflict of its own, but whoever revives option B must
   rebase it over B63 and keep the `WEXELEVATE_DOC_NONE` checks.
 - No other branch since batch 1171 mentions B63, B64, B65, B82, B83, B84, B98 or B115.
+
+## Round 3 (2026-12-01): B113/B48, the #sd size limit, sc, and an open question on planted #sd
+
+- **B113, B48 (the classic dialog forgets the last user):** cause found and fixed.
+  - At its exit a user's server waited for session 0's last save of the user's hive only until the first 2 s of
+    silence (`session0_client_exit`).
+  - At a logon session 0 is busy for seconds (B26). That is when the greeter's server ends after logonui saved
+    `DefaultUserName` in its own HKCU, so the save was dropped, mostly under load.
+  - Fix: wait through 30 s of silence. Reproduced in the suite by stopping session 0 for 5 s across a server's exit:
+    it fails before the fix and passes after.
+  - Not run: the chain's `classic` stage. It runs with the batch.
+- **#sd size:** a valid descriptor over 64 KiB (a near-maximal DACL) was saved and then dropped on load. The reader
+  now accepts any valid size. Measured with a 65,608-byte descriptor.
+- **sc:** it now asks only for the access each command needs and prints failures as Windows does. Before, a limited
+  user's `sc query` failed silently with 5 on any machine that enforces elevation.
+- **Planted `#sd` in a user's hive (open, needs a row number):** the owner asked whether this is only the offline
+  edit that Windows allows too. It is not.
+  - A user's `user.reg` stays in the user's prefix while session 0 holds the hive (T4a). The user's own Windows
+    programs can still write it with ordinary file APIs (through Z:).
+  - Session 0 sends a save only when the hive is dirty (`session0_save_user_hive`), so a program can plant a `#sd`
+    line after the last save and before the logoff.
+  - At the next logon the user's server sends the planted file, and session 0 loads the descriptor. A stored
+    descriptor wins over the policy trees' (`key_get_sd` returns `obj->sd` first). The user could then give themself
+    write access to `HKCU\Software\Policies` and keep changing user-scope Group Policy values.
+  - On Windows a loaded NTUSER.DAT cannot be opened by the user's programs (sharing violation).
+  - Proposed fix: the user's server refuses its Windows clients any open of its own hive files while it serves
+    them, as Windows does for a loaded hive. Alternative: session 0 ignores stored descriptors on the policy trees.
+  - Read in the code, not measured. Not built: it waits for the owner's answer.
 
 ## B84, B115: the elevation switch, built
 
