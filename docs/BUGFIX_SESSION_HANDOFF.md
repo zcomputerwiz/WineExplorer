@@ -112,6 +112,16 @@ Checked again on 2026-12-01 against the newer heads:
     - B190: releases outside the lock.
     - B208 (b), B209: hosted foot, per-monitor DPI.
     - B216: steps 1 and 2 not in the 1172 pin.
+- **B53, cause found (not a Wine defect).** The WSL runners expose WSLg's Wayland compositor, so a test that loads
+  user32 gets winewayland's two helper threads. Their thread attach holds the loader lock when
+  test_LdrLockLoaderLock runs. Fails 6 of 6 with WSLg, passes 3 of 3 with
+  `env -u WAYLAND_DISPLAY -u XDG_RUNTIME_DIR`.
+  - **For the Orchestrator:** the batch's module-test runner (not in this repository) should unset both variables
+    for module runs. Other "lab only" test rows may have the same cause.
+- **Wide run of all round-4 changes together** (wexgpo2, own build, groups c3, c4, own, s0): 387 checks pass.
+  - Two sections fail, both from this lab tree: B63's rows (c4_msi_doc) need B63's Wine branch, which this build
+    lacks; B65's row (c3_std) needs B65's service probe source, which my run did not copy.
+  - No section that this round touches fails.
 - **Delegation this round:**
   - Antigravity: B89 implementation (reviewed and corrected here); audit of stale KNOWN_BUGS rows (running).
   - Qwen: B77 read (correct); B94 analysis (running).
