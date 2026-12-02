@@ -33,7 +33,7 @@ check in review:
 
 **Next, after the round 4 push:** a WineExplorer worktree from the new master with Wine pinned to the 11.23 branch;
 `wex-run.sh full` on wexgpo2; Wine tests `dcomp`, `d2d1`, `dwrite`, `propsys`, `ntdll:file`, `advapi32:security`
-(the owner change, B170's lines 6646/6658), `kernel32:time`, `user32:sysparams` and `win32:win`, `shell32:shlfolder`,
+(the owner change, B170's lines 6646/6658), `kernel32:time`, `user32:sysparams` and `user32:win`, `shell32:shlfolder`,
 `msi` on both architectures; then push like round 4. If development moves before that, merge it into the branch.
 
 ## Ready for a batch
