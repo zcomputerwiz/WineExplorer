@@ -6922,7 +6922,7 @@ ACLs of up to 0xffff bytes each, plus an owner and a group. The limit is now the
 
 ## sc asks only for the access each command needs, and reports as Windows does (2026-12-01)
 
-Wine `claude/sc-least-access` (b320597c, base a9bbe92e), `programs/sc/sc.c`.
+Wine `claude/sc-least-access` (head 25924c96, base a9bbe92e), `programs/sc/sc.c`.
 
 - **Fault:** sc opened the service manager with `SC_MANAGER_ALL_ACCESS` for every command. With elevation enforced, a
   limited user's `sc query` failed with error 5 and printed nothing: the error went to a debug channel.
@@ -6947,3 +6947,28 @@ Wine `claude/b113-hive-exit-wait` (head 23270cde, base a9bbe92e), `server/sessio
   waits.
 - **Measured:** the row `st_server_exit_waits_for_a_busy_session0` (wexgpo2) fails without the fix and passes with
   it.
+
+## The user's hive is in use while a launcher-started server serves it (2026-12-01)
+
+Wine `claude/hive-in-use-guard` (58331fc9, base a9bbe92e): `server/session0.c` (`session0_hive_file_in_use`,
+`write_user_hive`), `server/session0.h`, `server/fd.c` (`open_fd`, `set_fd_name`).
+
+- **Windows** (measured on Windows 11 with `scripts/hive_in_use_probe.c`): a loaded NTUSER.DAT or UsrClass.dat opens
+  only for `FILE_READ_ATTRIBUTES`.
+  - Read, write and delete opens fail with 32.
+  - Replacing the file with another fails with 5.
+  - Renaming its folder fails with 32.
+- **Fault:** the user's own programs could write `user.reg` while session 0 held the hive, and plant a `#sd` line
+  after session 0's last save. Session 0 trusted it at the next logon, over its own descriptors for the policy trees.
+- **Change** (launcher-started servers only; plain prefixes unchanged):
+  - The server refuses any client open of the `user.reg` it serves, or of its temporary file, except for the
+    attributes (`STATUS_SHARING_VIOLATION`).
+  - It refuses a rename or link over them (`STATUS_ACCESS_DENIED`).
+  - It refuses an open of its prefix directory for deletion (`STATUS_SHARING_VIOLATION`).
+  - Files are matched by device and inode.
+  - The temporary file is always a new one (`O_EXCL`).
+- **Not covered:** native code that calls Linux itself (docs/TOKEN_SECURITY.md, T5).
+- **Measured** (wexgpo2, own build; suite rows `st_user_hive_in_use_as_on_windows_64` and `_32` in `s0_hive`):
+  - The probe gives the Windows lines, 64 and 32 bit.
+  - Before the change, read, write and delete opened.
+  - The whole `s0` group passes.

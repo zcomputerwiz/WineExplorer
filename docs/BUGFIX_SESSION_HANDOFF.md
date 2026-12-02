@@ -27,11 +27,13 @@ and keep both sides of `STOCK_CHANGES.md`.
 | B84, B115 | `claude/b84-b115-design` (design note, wexappx, setup, AD tests, suite section, docs) | `claude/b84-b115-elevation-switch` (efa57f69, base 1422dfde below, on a9bbe92e) | section `reg_elev_switch` (7 rows): 7 passed on wexgpo2; groups `reg`, `c3`, `own`: 153 passed | lab-verified (own WoW64 build), Codex: design 2 rounds, implementation reviewed |
 | B113, B48 | `claude/b84-b115-design` (suite row, docs) | `claude/b113-hive-exit-wait` (head 23270cde, base a9bbe92e) | `st_server_exit_waits_for_a_busy_session0` (`s0_hive`): fails without, passes with the fix | lab-verified (own build), Codex reviewed |
 | (no row; Codex, B83 review) | same branch (STOCK_CHANGES) | `claude/sd-size-limit` (247fe08f, base a9bbe92e) | none (lab probe) | lab-verified 64/32, Codex reviewed |
-| (no row; found with B84) | same branch (STOCK_CHANGES) | `claude/sc-least-access` (b320597c, base a9bbe92e) | none (lab) | lab-verified 64/32, Codex reviewed |
+| (no row; planted `#sd`) | same branch (probe, suite rows, STOCK_CHANGES) | `claude/hive-in-use-guard` (58331fc9, base a9bbe92e) | `st_user_hive_in_use_as_on_windows_64`/`_32` (`s0_hive`) | lab-verified against Windows 11, Codex reviewed |
+| (no row; found with B84) | same branch (STOCK_CHANGES) | `claude/sc-least-access` (head 25924c96, base a9bbe92e) | none (lab) | lab-verified 64/32, Codex reviewed |
 | (no row; found with B84) | in the same branch (STOCK_CHANGES entry) | `claude/services-elevation-fail-closed` (1422dfde, base a9bbe92e; contained in the B84 branch) | none | builds, smoke-tested; Codex: no defect, its open point checked (a missing parent key gives `STATUS_OBJECT_NAME_NOT_FOUND`, `server/registry.c` `open_key_prefix`, so still "unset") |
 
 **Wine merge:** take `claude/b84-b115-elevation-switch` (it contains the services fix) together with the four bug
-branches and the three small ones (`claude/b113-hive-exit-wait`, `claude/sd-size-limit`, `claude/sc-least-access`). All five were checked with merge-tree on 2026-12-01: they merge together cleanly. The B84 branch bumps the
+branches and the four small ones (`claude/b113-hive-exit-wait`, `claude/sd-size-limit`, `claude/sc-least-access`,
+`claude/hive-in-use-guard`). All nine merge together cleanly (merge-tree, 2026-12-01). All five were checked with merge-tree on 2026-12-01: they merge together cleanly. The B84 branch bumps the
 server protocol (1007) and the session 0 link version (13), so session 0 and the users' servers must come from the
 same build, as always.
 
@@ -70,19 +72,21 @@ Checked again on 2026-12-01 against the newer heads:
   - B113: the wait counted only silent seconds and had no overall limit. Fixed in 23270cde: 30 s in all.
   - sc: no defect from the change. Noted, and older: `start` or `stop` that succeeds then reports a failure if the
     status query is refused, which matters for a service that grants start without query.
-- **Planted `#sd` in a user's hive (open, needs a row number):** the owner asked whether this is only the offline
-  edit that Windows allows too. It is not.
-  - A user's `user.reg` stays in the user's prefix while session 0 holds the hive (T4a). The user's own Windows
-    programs can still write it with ordinary file APIs (through Z:).
-  - Session 0 sends a save only when the hive is dirty (`session0_save_user_hive`), so a program can plant a `#sd`
-    line after the last save and before the logoff.
-  - At the next logon the user's server sends the planted file, and session 0 loads the descriptor. A stored
-    descriptor wins over the policy trees' (`key_get_sd` returns `obj->sd` first). The user could then give themself
-    write access to `HKCU\Software\Policies` and keep changing user-scope Group Policy values.
-  - On Windows a loaded NTUSER.DAT cannot be opened by the user's programs (sharing violation).
-  - Proposed fix: the user's server refuses its Windows clients any open of its own hive files while it serves
-    them, as Windows does for a loaded hive. Alternative: session 0 ignores stored descriptors on the policy trees.
-  - Read in the code, not measured. Not built: it waits for the owner's answer.
+- **Planted `#sd` in a user's hive: fixed** (no row number; the Orchestrator may assign one). The owner asked
+  whether only an offline edit could do it, as on Windows. It could not: the user's own Windows programs could write
+  `user.reg` while session 0 held the hive. Measured, too: before the fix the probe opened it for write.
+  - Fix: Wine `claude/hive-in-use-guard` (58331fc9). The file is "in use", as a loaded NTUSER.DAT is on Windows.
+  - Windows 11 was measured with the same probe, and the fork now gives the same lines, 64 and 32 bit.
+  - Suite rows are in `s0_hive`. The whole `s0` group passes.
+  - Codex's points were checked in the code, and none needed a change:
+    - A symlinked `user.reg` is never served (`O_NOFOLLOW`).
+    - Open by id goes through `open_fd`.
+    - Truncation comes after the check.
+    - Rename, delete and delete-on-close need DELETE.
+  - Native Linux calls from Windows code stay out of scope (T5).
+- **sc output,** measured on Windows 11 as a limited user: `query` prints `EnumQueryServicesStatus:OpenService`,
+  `start` prints `StartService: OpenService`, and the other commands print `OpenService`. Wine's sc now does the same
+  (`claude/sc-least-access`, head 25924c96).
 
 ## B84, B115: the elevation switch, built
 
