@@ -6873,3 +6873,39 @@ replaces this reader later.
   unset `sc query eventlog` reports RUNNING as before. With it set, `sc query` prints nothing on stock and fixed
   builds alike (a plain prefix with the switch set and no broker; not changed here). The failing-open case (an open
   error other than a missing key) was not produced in the lab.
+
+## B84, B115: the elevation switch is a boot setting with one source (2026-12-01)
+
+Wine `claude/b84-b115-elevation-switch` (efa57f69, on `claude/services-elevation-fail-closed`, base a9bbe92e). Design:
+docs/ELEVATION_SWITCH_DESIGN.md.
+
+- `server/registry.c`: `elevation_helper_unset()` answers from a fixed value once one is set (`elevation_fix`).
+  Session 0 fixes it at the end of `init_registry`. A plain prefix reads its live tree, as before. A new request,
+  `get_elevation_policy` (`server/protocol.def`, protocol 1007), answers from it.
+- `server/session0.c`, `include/wine/wex_session0.h` (link version 13):
+  - The `SESSION_ID` reply carries the policy (`flags`, `WEX_SESSION0_ELEVATION_ENFORCED`).
+  - `struct wex_session0_hive_save` grows with the reply, with a size check, because the hive link reads saves into
+    a reply buffer.
+  - A user's server takes the policy at its first registration and keeps it.
+  - A relink to a session 0 with another policy, or with unknown bits, shuts the server down
+    (`shutdown_master_socket`).
+- `dlls/ntdll/reg.c`, `ntdll.spec`, `include/winternl.h`: `__wine_elevation_enforced()` around the request. A failed
+  request counts as enforced.
+- `dlls/ntdll/loader.c`, `dlls/kernelbase/process.c`, `dlls/advapi32/security.c`, `dlls/msi/custom.c`,
+  `dlls/shell32/shlexec.c`, `programs/services/rpc.c`, `programs/taskmgr/procpage.c`: call it instead of reading
+  the key.
+  - shell32 still checks the value for an invalid configuration.
+  - A value removed while enforcement stays on counts as configured.
+  - The services fail-closed fix above is replaced by this call.
+- Why upstream Wine does not need it: upstream has no elevation switch.
+- Measured on wexgpo2:
+  - Own WoW64 build, Wine efa57f69 assembled with this branch's src.
+  - Suite section `reg_elev_switch`: 7 passed.
+    - The switch removed at run time leaves session 0 and new user servers enforcing.
+    - ntdll agrees with the server, 64 and 32 bit.
+    - A limited HKLM write is still denied.
+    - A relink with another policy ends the session; with the same policy it keeps it.
+    - A new logon after the restart gets the new value.
+  - Groups `reg`, `c3`, `own`: 153 passed.
+  - Plain prefix (1171-pin lab build with the change), 64 and 32 bit: the answer follows the hive, and the SCM answers
+    with the switch off.

@@ -1,15 +1,15 @@
 # Bug-fix session: handoff for the Orchestrator
 
 One document for everything this session (Claude, worktree `project-state-lab-setup-1ed635`, started 2026-12-01)
-has finished or left open. It is kept up to date on branch `claude/bugfix-1172` (it replaced
-`claude/bugfix-session-handoff`, which it contains). Newest entries first. Bug numbers are the existing KNOWN_BUGS
+has finished or left open. It is kept up to date on branch `claude/b84-b115-design`, which contains
+`claude/bugfix-1172` and `claude/bugfix-session-handoff`. Newest entries first. Bug numbers are the existing KNOWN_BUGS
 rows; this session took no new numbers.
 
 ## Ready for a batch
 
-**One branch to merge: WineExplorer `claude/bugfix-1172`.** It starts from `claude/batch-1172` (62ed18ed, Wine pin
-a9bbe92e) and merges the four bug branches below and the handoff branch. The only conflicts were in the docs, and
-they are resolved there:
+**One WineExplorer branch to merge: `claude/b84-b115-design`.** It holds the B84/B115 work, with `claude/bugfix-1172`
+merged into it. That branch starts from `claude/batch-1172` (62ed18ed, Wine pin a9bbe92e) and merges the four bug
+branches below and the handoff branch. The only conflicts were in the docs, and they are resolved there:
 
 - `STOCK_CHANGES.md`: batch 1172's dwrite section and each bug's section all append at the end; all are kept.
 - `KNOWN_BUGS.md`: B63, B65 and B83 come from the bug branches (fixed), B64, B82 and B84 from the handoff branch.
@@ -24,9 +24,15 @@ and keep both sides of `STOCK_CHANGES.md`.
 | B65 | `claude/b65-hive-root-delete` (head 06486ae6) | `claude/b65-hive-root-delete` (head a652f521) | `c3_LocalService_service_cannot_delete_profile_root`, `c3_NetworkService_service_cannot_delete_profile_root` (not run yet) | lab-verified, Codex reviewed |
 | B63 | `claude/b63-msiexec-unfrozen` (head 64a6f773) | `claude/b63-msi-doc-none` (head df1da7fd) | `c4_msiexec_unread_package_runs_marked_unfrozen`, `c4_msiexec_dll_registration_is_refused` (section `c4_msi_doc`; not run yet) | lab-verified, Codex 4 rounds |
 | B98 | `claude/b98-xpath-unary` (head fa63a049, docs only) | `claude/b98-xpath-unary` (7c8f207e) | Wine `msxml3:domdoc` (7 new rows) | lab + Windows 11 verified, Codex clean |
-| (no row; found with B84) | `claude/bugfix-1172` (STOCK_CHANGES entry) | `claude/services-elevation-fail-closed` (1422dfde, base a9bbe92e) | none | builds, smoke-tested; Codex: no defect, its open point checked (a missing parent key gives `STATUS_OBJECT_NAME_NOT_FOUND`, `server/registry.c` `open_key_prefix`, so still "unset") |
+| B84, B115 | `claude/b84-b115-design` (design note, wexappx, setup, AD tests, suite section, docs) | `claude/b84-b115-elevation-switch` (efa57f69, base 1422dfde below, on a9bbe92e) | section `reg_elev_switch` (7 rows): 7 passed on wexgpo2; groups `reg`, `c3`, `own`: 153 passed | lab-verified (own WoW64 build), Codex: design 2 rounds, implementation reviewed |
+| (no row; found with B84) | in the same branch (STOCK_CHANGES entry) | `claude/services-elevation-fail-closed` (1422dfde, base a9bbe92e; contained in the B84 branch) | none | builds, smoke-tested; Codex: no defect, its open point checked (a missing parent key gives `STATUS_OBJECT_NAME_NOT_FOUND`, `server/registry.c` `open_key_prefix`, so still "unset") |
 
-All four Wine branches start from the 1171 pin (02a65bd0). B63 (msi, msiexec) and B98 (msxml3) touch their own
+**Wine merge:** take `claude/b84-b115-elevation-switch` (it contains the services fix) together with the four bug
+branches. All five were checked with merge-tree on 2026-12-01: they merge together cleanly. The B84 branch bumps the
+server protocol (1007) and the session 0 link version (13), so session 0 and the users' servers must come from the
+same build, as always.
+
+The four bug branches start from the 1171 pin (02a65bd0). B63 (msi, msiexec) and B98 (msxml3) touch their own
 files. B65 and B83 both change `server/registry.c`, but in different functions (the delete and rename handlers
 against `save_subkeys`), so they merge without conflict. Pin after the merge as usual.
 
@@ -41,10 +47,30 @@ Checked again on 2026-12-01 against the newer heads:
   rebase it over B63 and keep the `WEXELEVATE_DOC_NONE` checks.
 - No other branch since batch 1171 mentions B63, B64, B65, B82, B83, B84, B98 or B115.
 
-## Design: the elevation switch (B84, B115)
+## B84, B115: the elevation switch, built
 
-- **Note:** `docs/ELEVATION_SWITCH_DESIGN.md` on WineExplorer `claude/b84-b115-design` (from master). It is a doc
-  only, and nothing is built yet.
+- **Built 2026-12-01** after the owner chose the note's defaults ("act like Windows where possible").
+  - Wine `claude/b84-b115-elevation-switch` (efa57f69).
+  - WineExplorer `claude/b84-b115-design`.
+  - Details are in STOCK_CHANGES "B84, B115" and in the note.
+- **WineExplorer side:**
+  - wexappx asks the server (with a registry fallback for a Wine without the export).
+  - `setup-machine-root.sh` restarts session 0 after turning enforcement on during an update.
+  - The AD guest tests and the guest-sysrole lab switch elevation only through a restart of session 0. They skip the
+    switch when the image already enforces it, which is the default; Antigravity edited them and I reviewed them.
+  - Suite section `reg_elev_switch` and a probe mode `elevation-policy`.
+- **Measured** on wexgpo2, with an own tree at `/root/elev-prefetch`. X0's tree was not touched; wex-run's pid file
+  was held during the runs.
+  - `reg_elev_switch`: 7 of 7.
+  - Groups `reg`, `c3`, `own`: 153 passed.
+  - Plain prefix, 64 and 32 bit: live, as before.
+- **Codex on the implementation:** wexappx was missing from the Wine diff; it is in the WineExplorer branch. Its other
+  points were checked in the code:
+  - shell32 never reads the helper buffer.
+  - Every relink trigger goes through `relink()`, which stops once the session is ending.
+  - Session 0 dispatches no request before `main_loop`.
+- **Not run:** the AD guest tests (they need the GPO lab) and the full suite. Both belong to the batch.
+- **Earlier, the design** (`docs/ELEVATION_SWITCH_DESIGN.md`):
 - **Proposal:** the switch becomes a boot setting, as `EnableLUA` is on Windows.
   - Session 0 fixes its value when it starts.
   - Each user's server gets that value in its registration reply and keeps it for life.
@@ -53,10 +79,10 @@ Checked again on 2026-12-01 against the newer heads:
   - A user's server whose session 0 comes back with another value ends its session.
 - **Codex:** round 1 rejected (2 blockers), round 2 accepted with changes; all changes are in the note.
 - **Qwen:** inventoried every reader of the switch (six more than the first draft knew).
-- **Decisions for the Orchestrator** (end of the note):
-  - Is a restart of session 0 acceptable for a change?
-  - Should the AD images turn enforcement on at install?
-  - Should a relink mismatch end the session?
+- **Decisions** (end of the note): the owner took all three defaults on 2026-12-01.
+  - A restart of session 0 applies a change.
+  - The images enforce elevation from install.
+  - A relink mismatch ends the session.
 
 ## services.exe: SCM access checks failed open
 

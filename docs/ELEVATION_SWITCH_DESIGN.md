@@ -2,7 +2,9 @@
 
 # The elevation switch: one source, fixed for a server's life (B84, B115 design note)
 
-Status: design draft, 2026-12-01, for the Orchestrator's decision. Nothing is built yet. Code references are to the
+Status: built, 2026-12-01 (the owner chose the defaults: act like Windows). Wine `claude/b84-b115-elevation-switch`
+(efa57f69), WineExplorer `claude/b84-b115-design`; suite section `reg_elev_switch`. The note below is the design as
+reviewed. Code references are to the
 1171 pin (Wine 02a65bd0); batch 1172 (a9bbe92e) changes none of these files.
 
 ## The switch today
