@@ -7017,3 +7017,46 @@ new test `dlls/shell32/tests/restrict.c`. WineExplorer: `src/include/wexshellpol
   reaches running programs (deliberate).
 - **Measured:** `shell32:restrict` (12 cases) passes on Wine 64/32 and on Windows 11; `shell32:shellole` and
   `shlwapi:ordinal` unchanged.
+
+## B177: a new object's descriptor is checked at creation (2026-12-02)
+
+Wine `claude/b177-new-object-sd` (base a9bbe92e): `server/object.c` (`new_object_sd_allowed`), `server/token.c`
+(`sd_check_new_object`'s label error, SeRelabelPrivilege in the administrator token).
+
+- **Windows 11** (`scripts/new_object_sd_probe.c`, standard user, an event, a registry key and a named pipe):
+  - an owner the token may not assign: 1307;
+  - a label above the token's: 1314 (the token holds no SeRelabelPrivilege); X5 measured 1299 for an elevated
+    token, which holds it disabled;
+  - an audit entry without SeSecurityPrivilege: 1314;
+  - opening an existing key with such a descriptor works.
+- **Change** (while elevation is enforced; plain prefixes unchanged): `create_object_with_name` and
+  `create_object_without_name` check a new object's descriptor with `sd_check_new_object` against the effective
+  token. Objects the server makes for itself (no current thread) are not checked.
+- **Not covered:** files (their descriptor only sets Unix modes), and processes, threads and tokens created with a
+  caller's descriptor.
+- **Measured** (wexgpo2): `s0_hive` `b177_*` rows pass 64/32 (fail before); `s0_xsection` (X5) passes.
+
+## B94: a new process gets its token's descriptor; labels on processes (2026-12-02)
+
+Wine `claude/b94-process-sd` (base a9bbe92e): `server/process.c`, `server/token.c` (`token_set_process_sd`,
+`create_security_label_sd`'s policy, the label masks in `check_object_access` and `token_access_check`),
+`server/security.h`, `dlls/sechost/security.c`.
+
+- **Fault:** a process its creator gave no descriptor had none. GetSecurityInfo made one up (Administrators), and
+  check_object_access granted any access to an object without a descriptor before the integrity check, so a Low or
+  AppContainer process could open a Medium process of its user for anything.
+- **Windows 11** (`scripts/process_sd_probe.c`):
+  - A new process's descriptor is the token's owner and group, its default DACL, and its integrity as a label with
+    no-write-up and no-read-up.
+  - A Low process may open its Medium parent for query-limited, synchronize and terminate; query, VM read and
+    write, duplicate handle and READ_CONTROL give 5.
+- **Change** (while elevation is enforced):
+  - `create_process` gives a process with no descriptor after the system role's one from its token. A token with no
+    default DACL gives a NULL DACL with the label.
+  - The integrity checks keep a right the type maps from all three generic rights (READ_CONTROL excepted): Wine's
+    process mapping adds PROCESS_QUERY_LIMITED_INFORMATION to its read and write rights.
+  - sechost prints labels (`ML`, NW/NR/NX) for LABEL_SECURITY_INFORMATION; the label entries only when the SACL was
+    not asked for.
+- **Not done:** threads still have no descriptor unless the system role gives one.
+- **Measured** (wexgpo2): `s0_hive` `b94_*` rows pass 64/32 (fail before); advapi32:security has only the known
+  B170 failures.

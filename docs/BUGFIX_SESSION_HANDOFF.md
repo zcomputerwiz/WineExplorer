@@ -26,6 +26,8 @@ and keep both sides of `STOCK_CHANGES.md`.
 | B98 | `claude/b98-xpath-unary` (head fa63a049, docs only) | `claude/b98-xpath-unary` (7c8f207e) | Wine `msxml3:domdoc` (7 new rows) | lab + Windows 11 verified, Codex clean |
 | B104 | `claude/bugfix-round4` (probe, suite rows, docs) | `claude/b104-bridge-sqos` (7e05cc99, on the B84 branch efa57f69) | six `b104_*` rows (`s0_bridge`): the first fails without, all pass with; kernel32:pipe only B170's | lab-verified against Windows 11, Codex reviewed |
 | B89 | `claude/bugfix-round4` (`wexshellpolicy.h`, gpedit text, probe) | `claude/b89-shell-policy` (a9c01190, base a9bbe92e) | Wine `shell32:restrict` (12 cases, also on Windows 11) | lab + Windows 11 verified, Codex reviewed |
+| B177 | `claude/bugfix-round4` (probe, suite rows, docs) | `claude/b177-new-object-sd` (base a9bbe92e) | `b177_new_object_descriptor_checked_as_on_windows_64`/`_32` (`s0_hive`): fail without, pass with; `s0_xsection` passes | lab + Windows 11 verified, Codex reviewed |
+| B94 | `claude/bugfix-round4` (probe, suite rows, docs) | `claude/b94-process-sd` (head f358749b, base a9bbe92e) | `b94_low_process_opens_medium_one_as_on_windows_64`/`_32` (`s0_hive`): fail without, pass with | lab + Windows 11 verified, Codex reviewed (its 3 points fixed) |
 | B84, B115 | `claude/b84-b115-design` (design note, wexappx, setup, AD tests, suite section, docs) | `claude/b84-b115-elevation-switch` (efa57f69, base 1422dfde below, on a9bbe92e) | section `reg_elev_switch` (7 rows): 7 passed on wexgpo2; groups `reg`, `c3`, `own`: 153 passed | lab-verified (own WoW64 build), Codex: design 2 rounds, implementation reviewed |
 | B113, B48 | `claude/b84-b115-design` (suite row, docs) | `claude/b113-hive-exit-wait` (head 23270cde, base a9bbe92e) | `st_server_exit_waits_for_a_busy_session0` (`s0_hive`): fails without, passes with the fix | lab-verified (own build), Codex reviewed |
 | (no row; Codex, B83 review) | same branch (STOCK_CHANGES) | `claude/sd-size-limit` (247fe08f, base a9bbe92e) | none (lab probe) | lab-verified 64/32, Codex reviewed |
@@ -34,8 +36,9 @@ and keep both sides of `STOCK_CHANGES.md`.
 | (no row; found with B84) | in the same branch (STOCK_CHANGES entry) | `claude/services-elevation-fail-closed` (1422dfde, base a9bbe92e; contained in the B84 branch) | none | builds, smoke-tested; Codex: no defect, its open point checked (a missing parent key gives `STATUS_OBJECT_NAME_NOT_FOUND`, `server/registry.c` `open_key_prefix`, so still "unset") |
 
 **Wine merge:** take `claude/b104-bridge-sqos` (it contains the B84 branch and the services fix), `claude/b89-shell-policy`,
+`claude/b177-new-object-sd`, `claude/b94-process-sd`,
 the four bug branches and the four small ones (`claude/b113-hive-exit-wait`, `claude/sd-size-limit`,
-`claude/sc-least-access`, `claude/hive-in-use-guard`). All ten merge together cleanly onto a9bbe92e (merge-tree,
+`claude/sc-least-access`, `claude/hive-in-use-guard`). All twelve merge together cleanly onto a9bbe92e (merge-tree,
 2026-12-02). The B84 branch bumps the server protocol (1007), and B104 bumps the session 0 link version to 14, so
 session 0 and the users' servers must come from the same build, as always.
 
@@ -78,6 +81,37 @@ Checked again on 2026-12-01 against the newer heads:
   - **Owner decision needed:** support 1/3 (credentials) and 4 (consent), and treat unknown values as 5, as Windows
     does? And 0 (no prompt)?
 - **B77, closed:** `ntdll:om` 0 failures on both architectures; Qwen's read of `get_next_thread` agrees.
+- **B177, fixed.** Local creations now get Windows' creation checks (owner, label, audit) while elevation is
+  enforced. Windows 11 measured: a label above the token's is 1314, not 1299, for a token without SeRelabelPrivilege.
+  `sd_check_new_object` and the administrator token follow that, and X5's rows still pass. Codex: no findings in the
+  code shown; its open questions (other creation paths) are listed as not covered.
+- **B94, fixed (general case), worse than the row said.** Qwen's read found the no-descriptor grant. A Low process
+  could open a Medium process of its user for anything. Processes now get their token's descriptor and label, as
+  measured on Windows 11.
+  - Codex found three points, all fixed in f358749b: a token without a default DACL; the label exemption too wide
+    for files; a label-only SDDL printing audit entries.
+  - Threads are left (no descriptor unless the system role gives one).
+- **Stale-row audit** (Antigravity, read-only; every cited commit checked here with `git merge-base --is-ancestor`
+  against the 1172 pins a9bbe92e and 62ed18ed: all 47 are in). These open-looking rows are already shipped; the
+  Orchestrator may close them:
+  - B3, B4, B6, B10, B12, B13, B14, B18, B23, B26, B42, B44, B45, B47, B66, B67, B86, B87, B88, B97, B99, B112, B114,
+    B117, B118, B132, B180, B199, B212, B229, B235.
+  - B7 the audit links to B15 (Segoe Sans named instances); check before closing.
+  - Partly shipped, the row should say what is left:
+    - B5: the `.msi` compatibility-layer lookup.
+    - B9: RegionPolicyEvaluator, PlatformTelemetryClient.
+    - B17: `ncacn_np` pipes, waiting for an endpoint.
+    - B41: descriptors given at CreateFile/CreateDirectory.
+    - B70: catalogs.
+    - B72: Secret Service, GetPictureAsync.
+    - B76: the post-splash crash.
+    - B79: the 32-bit limited user.
+    - B108: two user-run MSI branches.
+    - B110: an update hold.
+    - B133: P1 (deferred).
+    - B190: releases outside the lock.
+    - B208 (b), B209: hosted foot, per-monitor DPI.
+    - B216: steps 1 and 2 not in the 1172 pin.
 - **Delegation this round:**
   - Antigravity: B89 implementation (reviewed and corrected here); audit of stale KNOWN_BUGS rows (running).
   - Qwen: B77 read (correct); B94 analysis (running).
