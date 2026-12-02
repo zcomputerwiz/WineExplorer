@@ -5,6 +5,37 @@ has finished or left open. It is kept up to date on branch `claude/bugfix-round4
 `claude/b84-b115-design` (and through it `claude/bugfix-1172` and `claude/bugfix-session-handoff`). Newest entries first. Bug numbers are the existing KNOWN_BUGS
 rows; this session took no new numbers.
 
+## Round 4 merge and the Wine 11.23 merge (2026-12-02, owner's go-ahead)
+
+**Round 4 (in progress).** Wine `claude/merge-bugfix-r4` (e214473e) is development 02a65bd0 with batch 1172 and the
+fifteen Wine branches below merged in that order (same tree as the merge-tree trial). WineExplorer
+`claude/merge-bugfix-r4` (5fce423e) is master 4bb4a53d with `claude/bugfix-round4` merged and Wine pinned to
+e214473e. `wex-run.sh full` runs on wexgpo2 from `D:/DeepThought/Projects/WE-merge-r4`. When it passes:
+fast-forward Wine `development` to e214473e and WineExplorer `master` and `development` to the merge (bring in the
+newer `claude/bugfix-round4` docs first), then announce the push.
+
+**Wine 11.23 (prepared, not built).** Upstream `master` is 11.22 plus 362 commits: the 11.23 release (6a4bd25b)
+and 61 after it, mostly macOS. Wine `claude/merge-wine-11.23` (e59f146c) is e214473e with 11.23 merged (3345d59b)
+and the drive rename pair cherry-picked (`shell32: Report SFGAO_CANRENAME for drives` and its test). The rest after
+11.23 waits for 11.24. Twelve files conflicted; the merge commit's message says how each was resolved. Choices to
+check in review:
+
+- Token owner: upstream c18d47f2 makes the admin token's owner the user (it was Domain Users). Taken, for domain
+  accounts too. The elevated token's owner (Administrators on Windows, B134) is still open. No suite row checks the
+  old owner, but the default owner of new files changes, so watch the B41 and file-mode rows.
+- Window DPI: 11.23 turns the window and thread DPI back into a UINT with a separate monitor scale. Our five users
+  of the old `struct ratio` API (work area, GetWindowPlacement of another process, DWM backdrop) are ported; the
+  window shm keeps our placement fields after upstream's `dpi` and `scale`; protocol version 1008.
+- d2d1 rounded rectangle Simplify: ours (measured on Windows 11, with tests) kept instead of upstream's.
+- `dcomp.idl` and `dwrite_3.idl` now use the C++ overloaded names; widl names the second overload `Name_1` in the
+  slot of the old `NameAnimation`/`NameObject` method (checked: the old IDL always had that method first, so the
+  vtables are unchanged). Only our dcomp tests used the old names (34 calls, renamed). WineExplorer `src` uses none.
+
+**Next, after the round 4 push:** a WineExplorer worktree from the new master with Wine pinned to the 11.23 branch;
+`wex-run.sh full` on wexgpo2; Wine tests `dcomp`, `d2d1`, `dwrite`, `propsys`, `ntdll:file`, `advapi32:security`
+(the owner change, B170's lines 6646/6658), `kernel32:time`, `user32:sysparams` and `win32:win`, `shell32:shlfolder`,
+`msi` on both architectures; then push like round 4. If development moves before that, merge it into the branch.
+
 ## Ready for a batch
 
 **One WineExplorer branch to merge: `claude/bugfix-round4`.** It is `claude/b84-b115-design` (the B84/B115 work, with
