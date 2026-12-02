@@ -54,7 +54,7 @@ const struct policy policies[] =
             "drives stay reachable by typing their path.", EXPLORER, "NoDrives" ),
     NUMBER( "computer:NoDrives", POLICY_COMPUTER, POLICY_APPLIES, EXPLORER_CAT, "Hide these drives in My Computer",
             "Hides the chosen drive letters in My Computer for every user. A bit mask: drive A is bit 0, B bit 1, and "
-            "so on. Together with the user setting, the drives hidden by either are hidden.", EXPLORER, "NoDrives" ),
+            "so on. When set, it is used instead of the user setting.", EXPLORER, "NoDrives" ),
     FLAG( "user:NoTrayItemsDisplay", POLICY_USER, POLICY_APPLIES, START_CAT, "Hide the notification area",
           "Removes the notification area (the system tray) from the taskbar and keeps programs from placing icons "
           "there.", EXPLORER, "NoTrayItemsDisplay" ),
