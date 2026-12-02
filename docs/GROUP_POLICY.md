@@ -316,7 +316,8 @@ to the computer.
   not read.
 - Security settings stay when no GPO sets them any more, as on Windows ("tattooing"); nothing is undone.
 - A template with a fault (no `[Version]` signature, a value out of range) changes nothing.
-- The elevation prompt's two settings, `ConsentPromptBehaviorAdmin` (2 or 5; absent is 5) and `PromptOnSecureDesktop`
+- The elevation prompt's two settings, `ConsentPromptBehaviorAdmin` (0 to 5 as on Windows, 2026-12-02; absent or
+  another number is 5) and `PromptOnSecureDesktop`
   (absent is 1), are security options whose one source is the template (2026-11-23), as on Windows, where they are
   not Administrative Templates. A Registry.pol entry that sets or deletes them (`**del.`, `**DeleteValues`, `**DelVals.`
   of the System key, `**DeleteKeys` of the System key itself) is left out and said (`wexpolicy apply`), so the two kinds
@@ -624,7 +625,7 @@ Explain page) with the tree of Windows' Local Security Settings:
 | Account Policies\Account Lockout Policy | account lockout duration, threshold, reset counter: applies (the three values the elevation verifier reads) |
 | Account Policies\Password Policy | the six settings, grayed out (passwords belong to the host's authentication and the domain) |
 | Local Policies\Audit Policy, User Rights Assignment | the common entries, grayed out (nothing here keeps them) |
-| Local Policies\Security Options | the elevation prompt behavior for administrators (2 or 5) and the secure desktop: apply; the other three User Account Control entries are grayed out (the elevation service does not read them) |
+| Local Policies\Security Options | the elevation prompt behavior for administrators (0 to 5, as on Windows; 1 and 3, credentials, are refused until they can be verified) and the secure desktop: apply; the other three User Account Control entries are grayed out (the elevation service does not read them) |
 
 The value shown is the one in the local template (`GroupPolicy\Machine\Microsoft\Windows NT\SecEdit\GptTmpl.inf`,
 readable by anyone), else the one the system keeps now (registry), else the default that is in force when

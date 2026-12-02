@@ -6762,3 +6762,328 @@ no service in session 0 can get a user's token.
 
 Test: suite section `s0_wts` (session 0, 64 and 32 bits: the console session's and a named session's token give
 1008, with no handle; the standard user's session still gets its own token).
+
+## dwrite: colour glyph runs with image formats Wine cannot draw; COLR version 1 reported (2026-11-30; upstream candidate)
+
+Wine `claude/dwrite-colorglyph-formats` (f4c43d33, eb5c996a on 016e58de), from the Seagull Fluent Icons font work.
+
+- `dlls/dwrite/font.c` (`create_colorglyphenum`): image formats outside TrueType, CFF and COLR are dropped with a one-time
+  FIXME instead of failing with E_NOTIMPL; a request without COLR then answers DWRITE_E_NOCOLOR. WinUI asks
+  `TranslateColorGlyphRun` for all formats (0xff) before drawing a run, so with any font that has a COLR table (Seagull) it
+  drew nothing: Notepad's icons were blank. Measured with `tests/uwp/alpc/dw-glyph-probe.c`: Windows answers
+  DWRITE_E_NOCOLOR (0x8898500c) for an icon run, now Wine too.
+- `dlls/dwrite/opentype.c` (`opentype_get_glyph_image_formats`): a COLR version 1 table adds
+  `DWRITE_GLYPH_IMAGE_FORMATS_COLR_PAINT_TREE`, as on Windows (`test_GetGlyphImageFormats` failed four times with Seagull
+  installed). Paint trees are still not drawn.
+
+Why upstream Wine needs it too: any font with a COLR table hits both, whatever the shell.
+
+Test: `dlls/dwrite/tests/font.c` (`test_TranslateColorGlyphRun`, formats 0xff: S_OK for a colour run, DWRITE_E_NOCOLOR for
+a run without colour glyphs; runs where Segoe UI Emoji exists): passes on Windows 11 64/32; dwrite:font under Wine 64/32
+167044 tests, 0 failures, with Seagull installed; Notepad draws its icons with Seagull.
+
+## B98: msxml3's XPath unary minus (2026-12-01; upstreamable)
+
+Wine `claude/b98-xpath-unary` 7c8f207e:
+
+- `dlls/msxml3/xpath.c` (`xpath_push_unary_step`): the step's `ch2` is set to -1, as libxml2's `PUSH_UNARY_EXPR`
+  does. `xpath_push_step` zeroes a new step, so a unary step had `ch2` 0, and `XPATH_OP_PLUS` (which evaluates `ch2`
+  when it is not -1) evaluated step 0 again for every unary minus: an extra value stayed on the stack and `=` or `!=`
+  compared the wrong pair. `-1 = -1`, `0 = -0`, `2 - -1 = 3` and `number('-1') = -1` were false; `-1 = (0 - 1)` and
+  `-1 < 0` happened to be right. Reviewed by Codex (read-only, 2026-12-01): no findings; the other unary steps (sort,
+  all, not) never read `ch2`. Upstream WineHQ master has the same code (checked 2026-12-01: the latest commit to
+  `xpath.c` is 2e688758 of 2026-11-11), and no merge request fixes it: a candidate to send upstream.
+- Test: `dlls/msxml3/tests/domdoc.c` `xpath_test`, seven rows with a unary minus. They pass on Windows 11 (msxml3, 64
+  and 32 bit, 0 failures in `domdoc`); stock Wine fails all seven, fixed Wine passes `domdoc` with 0 failures on both
+  architectures (wexgpo2, the batch 1171 pin's msxml3 built alone).
+- Not changed: `--1` (msxml3 on Windows refuses it with E_FAIL; Wine and msxml6 accept it).
+## B63: an msiexec the elevation broker started with no frozen package opens only cached packages (2026-12-01)
+
+Wine `claude/b63-msi-doc-none` (b9f56c46, c94f2115, 5607323b, df1da7fd), with WineExplorer `claude/b63-msiexec-unfrozen` (the
+broker). Reviewed by Codex in three rounds; rounds 1 and 2 found the gaps the later commits close.
+
+- `dlls/msi/package.c`: `msi_broker_froze_a_file` is also TRUE when `WEXELEVATE_DOC_NONE` is set, which the broker
+  sets for every msiexec it starts without a frozen package (it used to set nothing, and msi took that as "not started
+  by the broker" and opened any package). Such an msiexec opens no package, patch or transform file but the Installer
+  cache's. `MSI_OpenPackageW` refuses a package the broker did not freeze before it downloads or parses it. A recache
+  (`REINSTALLMODE` with `v`) copies to a new file in the Installer directory, checks it, then replaces the cached
+  package with `MoveFileExW`: a refused copy used to stay in the cache, where the next maintenance run used it. A recache
+  of the cached package itself copies nothing. Each copy is made writable before the check, so a refused copy of a
+  read-only source can be deleted (it stayed, and any file in the Installer directory counts as cached); a copy that
+  cannot be made writable is refused.
+  `msi_create_empty_local_file` fails when all 65536 names are taken instead of handing out an existing file.
+- `programs/msiexec/msiexec.c`: `/y` and `/z` (msiexec loads the DLL itself, outside msi) fail with 5 when the broker
+  started the process (`WEXELEVATE_DOC_PATH` or `WEXELEVATE_DOC_NONE` set). msiexec's own parser decides, so `""/y`,
+  which the broker reads as one argument and msiexec as two, is covered.
+- Why upstream Wine does not need it: there is no elevation broker; the variables are never set.
+- Measured on a lab build (wexgpo2, msi and msiexec of the 1171 pin with these changes, wine-gecko's x86_64 package):
+  with `WEXELEVATE_DOC_NONE=1`, `msiexec /i` of a new package fails with 1392 and installs nothing, `/x` by an
+  unfrozen path fails with 1392, `/x {product-code}` uninstalls, `/y` and `""/z` fail with 5 (1 without the variable:
+  the DLL does not exist); without the variable the install works. A recache under a frozen path with a wrong hash
+  fails with 1392 and leaves the cached package byte for byte, with no extra file in the Installer directory; with the
+  right hash it succeeds and the cache holds the checked copy. A refused first copy of a read-only source leaves no
+  file in the Installer directory.
+- The broker's side (`src/programs/wexelevate/main.c`): msiexec is recognised once per request (`classify_msiexec`,
+  `req->msiexec`) by name, trailing dots and spaces dropped, or by the SHA-256 of the machine's system32 or syswow64
+  msiexec.exe; a reference that exists but cannot be hashed fails the request. `doc_of`, the `/y` `/z` refusal and
+  the environment all use it. The standard-user launch (lab only, `WEXELEVATE_E1S18`) sets the same variables
+  (`standard.c`, through `env_with_doc`); measured as a compile check only (both ABIs, lab and shipping defines).
+- Not covered: registered patches still open from their `LocalPackage` path (HKLM, administrators only), unchecked as
+  before; `MsiAdvertiseProductW` is unimplemented.
+## B65: a profile below HKEY_USERS cannot be deleted or renamed (2026-12-01)
+
+Wine `claude/b65-hive-root-delete` (6dc1f2db, a652f521), `server/registry.c`, `delete_key` request handler: a key whose
+parent is `\Registry\User` (each profile and its `_Classes`) is refused with `STATUS_CANNOT_DELETE`; the `rename_key`
+handler refuses it with `STATUS_ACCESS_DENIED` (a rename moved the profile away just as well). On Windows each profile
+is a hive root, and no caller can delete one. LocalService and NetworkService have full control of their own profile
+(Windows does the same), DELETE included, so a service could empty its profile and delete the root. The server's own
+deletions (hive loads and unloads) do not go through the handler and are unchanged.
+
+- Why upstream Wine does not need it: upstream has no per-account profile descriptors (WineExplorer's elevation work
+  adds them); the server user owns every key.
+- Test: suite rows `c3_LocalService_service_cannot_delete_profile_root` and
+  `c3_NetworkService_service_cannot_delete_profile_root` (section c3: the service opens its own profile with DELETE;
+  `NtDeleteKey` gives `0xc0000121`; before the fix, by reading, `0xc0000022` from the subkey check). Lab probe on
+  a plain prefix: deleting an empty key directly below `HKEY_USERS` gives `0xc0000121`, a rename gives 5, and its subkeys still delete and rename (64 and 32 bit; wineboot of a new
+  prefix unchanged).
+## B83: every server saves the key permissions it loaded (2026-12-01)
+
+Wine `claude/b83-save-key-sd` (7035aa9a), `server/registry.c` `save_subkeys`: a key's stored security descriptor (the
+`#sd=` line) was written only by session 0, while every server reads it. A hive saved by any other server lost each
+permission set on its keys: a plain prefix, or a user's hive that the user's own server keeps. Now every server writes
+it, as Windows keeps a key's descriptor in its hive. Session 0 is unchanged. Stock Wine ignores the line (unknown key
+options are skipped). Strict loading, which refuses it, reads only session 0's managed hives.
+
+- Why upstream Wine does not need it: upstream saves no key permissions at all; that is a WineExplorer addition (system
+  tier). Upstream has the same loss for any permission an application sets, a candidate if the format goes upstream.
+- Measured on a lab build (wexgpo2, Wine 02a65bd0 with this change, plain prefix, 64 and 32 bit): the DACL
+  `D:P(A;;KA;;;WD)(A;;KR;;;BU)` set on `HKCU\Software\B83Test` reads back the same after a server restart (stock: the
+  default descriptor); a new prefix after `wineboot -i` has no `#sd` lines, and `wineboot -u` works.
+
+## services: the SCM's access checks stay on when the elevation key cannot be opened (2026-12-01)
+
+Wine `claude/services-elevation-fail-closed` (1422dfde, base a9bbe92e), `programs/services/rpc.c`
+`access_checks_enforced`: any `RegOpenKeyExW` failure turned the SCM's access checks off. Now only a missing key
+(`ERROR_FILE_NOT_FOUND`) means "no elevation helper", as in ntdll's `is_elevation_helper_unset`; any other failure
+keeps them on. Found by the inventory of the switch's readers for docs/ELEVATION_SWITCH_DESIGN.md (B84), which
+replaces this reader later.
+
+- Why upstream Wine does not need it: upstream has no elevation switch.
+- Measured on a lab build (wexgpo2, 1171 pin services.exe with this change, plain prefix): builds; with the switch
+  unset `sc query eventlog` reports RUNNING as before. With it set, `sc query` prints nothing on stock and fixed
+  builds alike (a plain prefix with the switch set and no broker; not changed here). The failing-open case (an open
+  error other than a missing key) was not produced in the lab.
+
+## B84, B115: the elevation switch is a boot setting with one source (2026-12-01)
+
+Wine `claude/b84-b115-elevation-switch` (efa57f69, on `claude/services-elevation-fail-closed`, base a9bbe92e). Design:
+docs/ELEVATION_SWITCH_DESIGN.md.
+
+- `server/registry.c`: `elevation_helper_unset()` answers from a fixed value once one is set (`elevation_fix`).
+  Session 0 fixes it at the end of `init_registry`. A plain prefix reads its live tree, as before. A new request,
+  `get_elevation_policy` (`server/protocol.def`, protocol 1007), answers from it.
+- `server/session0.c`, `include/wine/wex_session0.h` (link version 13):
+  - The `SESSION_ID` reply carries the policy (`flags`, `WEX_SESSION0_ELEVATION_ENFORCED`).
+  - `struct wex_session0_hive_save` grows with the reply, with a size check, because the hive link reads saves into
+    a reply buffer.
+  - A user's server takes the policy at its first registration and keeps it.
+  - A relink to a session 0 with another policy, or with unknown bits, shuts the server down
+    (`shutdown_master_socket`).
+- `dlls/ntdll/reg.c`, `ntdll.spec`, `include/winternl.h`: `__wine_elevation_enforced()` around the request. A failed
+  request counts as enforced.
+- `dlls/ntdll/loader.c`, `dlls/kernelbase/process.c`, `dlls/advapi32/security.c`, `dlls/msi/custom.c`,
+  `dlls/shell32/shlexec.c`, `programs/services/rpc.c`, `programs/taskmgr/procpage.c`: call it instead of reading
+  the key.
+  - shell32 still checks the value for an invalid configuration.
+  - A value removed while enforcement stays on counts as configured.
+  - The services fail-closed fix above is replaced by this call.
+- Why upstream Wine does not need it: upstream has no elevation switch.
+- Measured on wexgpo2:
+  - Own WoW64 build, Wine efa57f69 assembled with this branch's src.
+  - Suite section `reg_elev_switch`: 7 passed.
+    - The switch removed at run time leaves session 0 and new user servers enforcing.
+    - ntdll agrees with the server, 64 and 32 bit.
+    - A limited HKLM write is still denied.
+    - A relink with another policy ends the session; with the same policy it keeps it.
+    - A new logon after the restart gets the new value.
+  - Groups `reg`, `c3`, `own`: 153 passed.
+  - Plain prefix (1171-pin lab build with the change), 64 and 32 bit: the answer follows the hive, and the SCM answers
+    with the switch off.
+
+## Stored key descriptors of any valid size read back (2026-12-01)
+
+Wine `claude/sd-size-limit` (247fe08f, base a9bbe92e), `server/registry.c` `load_key_option`. The reader refused a
+`#sd` line over 65536 bytes, but the writer saves whatever descriptor a key has, and a valid one can be larger: two
+ACLs of up to 0xffff bytes each, plus an owner and a group. The limit is now the largest valid descriptor.
+
+- Found by Codex in the B83 review.
+- Measured (lab build, plain prefix with B83's writer): a 2730-ACE DACL (descriptor 65608 bytes) came back as the
+  default descriptor after a server restart. With this it reads back whole, from 64-bit and 32-bit programs.
+
+## sc asks only for the access each command needs, and reports as Windows does (2026-12-01)
+
+Wine `claude/sc-least-access` (head 25924c96, base a9bbe92e), `programs/sc/sc.c`.
+
+- **Fault:** sc opened the service manager with `SC_MANAGER_ALL_ACCESS` for every command. With elevation enforced, a
+  limited user's `sc query` failed with error 5 and printed nothing: the error went to a debug channel.
+- **Fix:** as Windows' sc does:
+  - It asks for `SC_MANAGER_CONNECT` (`SC_MANAGER_CREATE_SERVICE` for `create`), and each service only for the right
+    the command needs.
+  - It prints `[SC] <call> FAILED <n>:` with the system's message.
+  - It prints `[SC] <call> SUCCESS` after create, delete, description and failure.
+- **Measured** (lab build, plain prefix, elevation switch on):
+  - `sc query eventlog` reports RUNNING (before: nothing, exit 5).
+  - `sc stop eventlog` prints `[SC] OpenService FAILED 5: Access denied.`
+  - With the switch off, `stop` works as before.
+  - The 32-bit sc behaves the same.
+
+## B113, B48: a user's server waits for session 0's last save at its exit (2026-12-01)
+
+Wine `claude/b113-hive-exit-wait` (head 23270cde, base a9bbe92e), `server/session0.c` `session0_client_exit`.
+
+- **Fault:** the wait for session 0's last save of the user's hive ended at the first 2 s of silence. Session 0 can be
+  busy for seconds at a logon (B26), so the greeter's save of the last user's name was lost.
+- **Fix:** the wait ends when session 0 answers, when it is gone, or after 30 s of silence, as the registration
+  waits.
+- **Measured:** the row `st_server_exit_waits_for_a_busy_session0` (wexgpo2) fails without the fix and passes with
+  it.
+
+## The user's hive is in use while a launcher-started server serves it (2026-12-01)
+
+Wine `claude/hive-in-use-guard` (58331fc9, base a9bbe92e): `server/session0.c` (`session0_hive_file_in_use`,
+`write_user_hive`), `server/session0.h`, `server/fd.c` (`open_fd`, `set_fd_name`).
+
+- **Windows** (measured on Windows 11 with `scripts/hive_in_use_probe.c`): a loaded NTUSER.DAT or UsrClass.dat opens
+  only for `FILE_READ_ATTRIBUTES`.
+  - Read, write and delete opens fail with 32.
+  - Replacing the file with another fails with 5.
+  - Renaming its folder fails with 32.
+- **Fault:** the user's own programs could write `user.reg` while session 0 held the hive, and plant a `#sd` line
+  after session 0's last save. Session 0 trusted it at the next logon, over its own descriptors for the policy trees.
+- **Change** (launcher-started servers only; plain prefixes unchanged):
+  - The server refuses any client open of the `user.reg` it serves, or of its temporary file, except for the
+    attributes (`STATUS_SHARING_VIOLATION`).
+  - It refuses a rename or link over them (`STATUS_ACCESS_DENIED`).
+  - It refuses an open of its prefix directory for deletion (`STATUS_SHARING_VIOLATION`).
+  - Files are matched by device and inode.
+  - The temporary file is always a new one (`O_EXCL`).
+- **Not covered:** native code that calls Linux itself (docs/TOKEN_SECURITY.md, T5).
+- **Measured** (wexgpo2, own build; suite rows `st_user_hive_in_use_as_on_windows_64` and `_32` in `s0_hive`):
+  - The probe gives the Windows lines, 64 and 32 bit.
+  - Before the change, read, write and delete opened.
+  - The whole `s0` group passes.
+
+## B104: a session 0 pipe's server sees its bridged client as the client asks; effective only (2026-12-02)
+
+Wine `claude/b104-bridge-sqos` (7e05cc99, on `claude/b84-b115-elevation-switch` efa57f69): `server/session0.c`,
+`server/session0.h`, `include/wine/wex_session0.h` (link version 14), `server/named_pipe.c`, `server/token.c`
+(`token_duplicate_effective`), `server/security.h`, `dlls/ntdll/unix/security.c`, `dlls/kernel32/tests/pipe.c`.
+
+- **Fault:** a pipe opened through the session 0 bridge (T5.2) reached session 0's server with no quality of service,
+  so the server impersonated any bridged client at the highest level it could have. A client asking for
+  identification (event log, accounts service, any session 0 service an administrator's program reaches) handed over
+  an impersonation token.
+- **Change:**
+  - The PIPE request carries the opener's quality of service after its access (session link version 14; unknown
+    bits are refused). Session 0 records it on both ends of the bridge, so ImpersonateNamedPipeClient caps the level
+    as for a local client (B147).
+  - Effective only (EffectiveOnly, or no quality of service, whose default it is on Windows): the impersonation copy
+    leaves out the client's disabled privileges, local pipes included.
+  - ntdll: TokenPrivileges with a buffer too small for the count fails with STATUS_BUFFER_TOO_SMALL also for a token
+    without privileges (an effective-only copy can have none).
+- **Windows 11** (`scripts/b164-pipe-probe.c` impserve/implevel, local pipe): no quality of service gives
+  impersonation with 1 of a standard user's 5 privileges; identification gives identification; impersonation keeps
+  all 5; EffectiveOnly gives 1; anonymous gives no token (1347); delegation gives 3 (Wine caps at 2).
+- **Not covered:** a dynamic client is seen across the bridge as at its open (the bound token is a copy); disabled
+  groups are kept (not measured).
+- **Measured** (wexgpo2, own build): suite `s0_bridge` six `b104_*` rows pass (the first fails before the change);
+  kernel32:pipe only the nine known failures (B170), its two effective-only `todo_wine` removed.
+
+## B89: the shell's policy values, the machine's first (2026-12-02)
+
+Wine `claude/b89-shell-policy` (a9c01190, base a9bbe92e): `dlls/shell32/shpolicy.c`, `shellord.c`,
+`shfldr_mycomp.c`, `openwith.c`, `dlls/shlwapi/ordinal.c`, `dlls/comdlg32/filedlg.c`, `programs/explorer/desktop.c`,
+new test `dlls/shell32/tests/restrict.c`. WineExplorer: `src/include/wexshellpolicy.h`, `src/dlls/gpedit/policies.c`.
+
+- **Windows 11** (`scripts/shell_policy_probe.c`, SHRestricted with HKLM and HKCU redirected):
+  - The machine's value when it exists (0 included), else the user's, else 0. No OR: the machine's NoDrives 1 over
+    the user's 4 gives 1.
+  - A machine key without the value does not hide the user's value.
+  - Any type is read raw into four bytes (a REG_SZ "1" gives 0x31; a 2-byte value counts); longer counts as absent.
+  - SHRestricted keeps the first value for the process's life.
+- **Fault:** the readers combined the two hives six ways (OR, HKCU first, HKLM first, HKLM key hides HKCU, HKCU
+  only) and two kept a value for the process's life.
+- **Change:** every reader follows the measured rule. They read each time, unlike Windows, so a Group Policy refresh
+  reaches running programs (deliberate).
+- **Measured:** `shell32:restrict` (12 cases) passes on Wine 64/32 and on Windows 11; `shell32:shellole` and
+  `shlwapi:ordinal` unchanged.
+
+## B177: a new object's descriptor is checked at creation (2026-12-02)
+
+Wine `claude/b177-new-object-sd` (base a9bbe92e): `server/object.c` (`new_object_sd_allowed`), `server/token.c`
+(`sd_check_new_object`'s label error, SeRelabelPrivilege in the administrator token).
+
+- **Windows 11** (`scripts/new_object_sd_probe.c`, standard user, an event, a registry key and a named pipe):
+  - an owner the token may not assign: 1307;
+  - a label above the token's: 1314 (the token holds no SeRelabelPrivilege); X5 measured 1299 for an elevated
+    token, which holds it disabled;
+  - an audit entry without SeSecurityPrivilege: 1314;
+  - opening an existing key with such a descriptor works.
+- **Change** (while elevation is enforced; plain prefixes unchanged): `create_object_with_name` and
+  `create_object_without_name` check a new object's descriptor with `sd_check_new_object` against the effective
+  token. Objects the server makes for itself (no current thread) are not checked.
+- **Not covered:** files (their descriptor only sets Unix modes), and processes, threads and tokens created with a
+  caller's descriptor.
+- **Measured** (wexgpo2): `s0_hive` `b177_*` rows pass 64/32 (fail before); `s0_xsection` (X5) passes.
+
+## B94: a new process gets its token's descriptor; labels on processes (2026-12-02)
+
+Wine `claude/b94-process-sd` (base a9bbe92e): `server/process.c`, `server/token.c` (`token_set_process_sd`,
+`create_security_label_sd`'s policy, the label masks in `check_object_access` and `token_access_check`),
+`server/security.h`, `dlls/sechost/security.c`.
+
+- **Fault:** a process its creator gave no descriptor had none. GetSecurityInfo made one up (Administrators), and
+  check_object_access granted any access to an object without a descriptor before the integrity check, so a Low or
+  AppContainer process could open a Medium process of its user for anything.
+- **Windows 11** (`scripts/process_sd_probe.c`):
+  - A new process's descriptor is the token's owner and group, its default DACL, and its integrity as a label with
+    no-write-up and no-read-up.
+  - A Low process may open its Medium parent for query-limited, synchronize and terminate; query, VM read and
+    write, duplicate handle and READ_CONTROL give 5.
+- **Change** (while elevation is enforced):
+  - `create_process` gives a process with no descriptor after the system role's one from its token. A token with no
+    default DACL gives a NULL DACL with the label.
+  - The integrity checks keep a right the type maps from all three generic rights (READ_CONTROL excepted): Wine's
+    process mapping adds PROCESS_QUERY_LIMITED_INFORMATION to its read and write rights.
+  - sechost prints labels (`ML`, NW/NR/NX) for LABEL_SECURITY_INFORMATION; the label entries only when the SACL was
+    not asked for.
+- **Threads** (Wine 071a4faa): a thread gets its process token's descriptor the same way; a Low process may
+  open a Medium thread for query-limited and synchronize only (measured). The label masks come from the type's own
+  generic mapping, passed to `token_access_check` apart from the mapping used for the ACEs.
+- **Measured** (wexgpo2): `s0_hive` `b94_*` rows pass 64/32 (fail before); advapi32:security has only the known
+  B170 failures.
+
+## B41: a machine-root file or directory created with a descriptor keeps the system group's bits (2026-12-02)
+
+Wine `claude/b41-create-sd` (f9814213, base a9bbe92e): `server/file.c` (`create_file`, `sd_has_deny`).
+
+- **Fault:** a file or directory created with a descriptor got its Unix mode from the owner's and Everyone's ACEs
+  only. A folder an elevated administrator created on the machine root for SYSTEM and NetworkService (Office's
+  licensing folder) became mode 2000, and CreateDirectory itself failed with 5 (the server could not open it).
+- **Change:**
+  - When the parent is a setgid directory (the new object takes its group), the group bits come from the ACEs for
+    SYSTEM, the service accounts, Administrators and Everyone (`sd_system_group_mode`, as `file_set_sd` already
+    does).
+  - When the DACL gives the creator (the Unix owner, in the system group) nothing and denies nothing, it keeps the
+    group's bits.
+- **Deviation:** the system group stands for an elevated administrator as well, so the administrator may also write
+  in such a folder; Windows refuses it, because the DACL names only SYSTEM and NetworkService.
+- **Accepted:** the parent is looked up apart from the create; whoever can swap a component of the creator's path
+  in between already decides where the file goes.
+- **Measured:** suite `c7_s4` `b41_*` passes; before the change the folder was 2000 and CreateDirectory failed.
+
+## B52: a session 0 status notification ends at once when its service handle is closed (2026-12-02)
+
+Wine `claude/b52-notify-wake` (945f96eb, base a9bbe92e): `programs/services/rpc.c` (`remote_notify_thread`).
+The watch waits on the notification's event with the 250 ms timeout instead of sleeping; closing the service handle
+sets that event. The 250 ms polling stays.

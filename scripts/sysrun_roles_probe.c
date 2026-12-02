@@ -216,6 +216,19 @@ static void WINAPI service_main(DWORD argc, char **argv)
             CloseHandle(h);
             DeleteFileA(file);
         }
+        /* B65: the account's own profile root is a hive root, which cannot be deleted (STATUS_CANNOT_DELETE) */
+        {
+            NTSTATUS (WINAPI *pNtDeleteKey)(HANDLE) = (void *)GetProcAddress(GetModuleHandleA("ntdll.dll"), "NtDeleteKey");
+            HKEY profile;
+            LONG r = RegOpenCurrentUser(DELETE, &profile);
+
+            if (r) fprintf(out, "profile_root_delete=open-%ld\n", r);
+            else
+            {
+                fprintf(out, "profile_root_delete=%#lx\n", (unsigned long)pNtDeleteKey(profile));
+                RegCloseKey(profile);
+            }
+        }
         fclose(out);
         snprintf(file, sizeof(file), "%s.tmp", svc_out);
         MoveFileExA(file, svc_out, MOVEFILE_REPLACE_EXISTING);

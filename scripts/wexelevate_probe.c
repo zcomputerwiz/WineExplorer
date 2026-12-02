@@ -229,6 +229,13 @@ static void facts(FILE *out)
         fprintf(out, "doc_sha=%s\n", n);
         free(n);
     }
+    /* an msiexec request with no package the broker froze (B63) */
+    if (GetEnvironmentVariableW(L"WEXELEVATE_DOC_NONE", var, 256))
+    {
+        char *n = narrow(var);
+        fprintf(out, "doc_none=%s\n", n);
+        free(n);
+    }
     fflush(out);
 }
 
@@ -2742,6 +2749,66 @@ static void docrun_mode(const char *image, const char *pkg, const char *out)
     free(text);
 }
 
+/* msiexec with a command line ARGS after the child's own arguments */
+static DWORD ask_msiexec(const char *image, const char *args, const char *out, HANDLE *process)
+{
+    WCHAR *wimage = widen(image), *cmd;
+    char *narrow_cmd = malloc(2 * strlen(image) + 2 * strlen(out) + strlen(args) + 64);
+    DWORD err;
+
+    sprintf(narrow_cmd, "\"%s\" child %s %s", image, out, args);
+    cmd = widen(narrow_cmd);
+    err = wexelevate_run(wimage, cmd, L"C:\\windows", NULL, 0, SW_SHOWNORMAL, WEXELEVATE_WANT_HANDLE, process, NULL);
+    free(wimage); free(narrow_cmd); free(cmd);
+    return err;
+}
+
+/* B63: a package the broker does not read (the attached form /iPATH) is not frozen; the elevated msiexec runs, told
+ * that the broker froze nothing (WEXELEVATE_DOC_NONE=1, no path or hash), so msi opens only the Installer cache's
+ * packages */
+static void docnone_mode(const char *image, const char *pkg, const char *out)
+{
+    HANDLE process = NULL;
+    char *args = malloc(strlen(pkg) + 8), *text;
+    DWORD err;
+
+    sprintf(args, "/i%s", pkg);
+    err = ask_msiexec(image, args, out, &process);
+    free(args);
+    SetLastError(err);
+    check(err == 0, "the request with an attached package is served");
+    if (err) return;
+    check(wait_exit(process, 42), "the elevated process ran and exited");
+    CloseHandle(process);
+    text = read_text(out);
+    check(text != NULL, "the elevated process wrote its facts");
+    if (!text) return;
+    checkf(fact_is(text, "doc_none", "1"), "the elevated process is told that nothing was frozen",
+           fact(text, "doc_none") ? fact(text, "doc_none") : "absent");
+    check(!fact(text, "doc_path") && !fact(text, "doc_sha"), "the elevated process has no package path or hash");
+    free(text);
+}
+
+/* B63: msiexec /y or /z loads a DLL itself, outside msi's checks: refused before the consent, nothing starts */
+static void docdll_mode(const char *image, const char *dll, const char *out)
+{
+    static const char *forms[] = { "/y", "-Z" };
+    char *args = malloc(strlen(dll) + 8);
+    HANDLE process = NULL;
+    DWORD err, i;
+
+    for (i = 0; i < 2; i++)
+    {
+        sprintf(args, "%s \"%s\"", forms[i], dll);
+        err = ask_msiexec(image, args, out, &process);
+        SetLastError(err);
+        checkf(err == ERROR_INVALID_PARAMETER, "msiexec registering a DLL is refused", forms[i]);
+        if (!err && process) CloseHandle(process);
+        check(GetFileAttributesA(out) == INVALID_FILE_ATTRIBUTES, "the request started nothing");
+    }
+    free(args);
+}
+
 /* a writer holds the package open when the request is made: the broker's read open fails */
 static void docwriter_mode(const char *image, const char *pkg, const char *out)
 {
@@ -2934,6 +3001,8 @@ int main(int argc, char **argv)
     else if (!strcmp(mode, "docrun") && argc > 4) docrun_mode(argv[2], argv[3], argv[4]);
     else if (!strcmp(mode, "docwriter") && argc > 4) docwriter_mode(argv[2], argv[3], argv[4]);
     else if (!strcmp(mode, "docrace") && argc > 4) docrace_mode(argv[2], argv[3], argv[4]);
+    else if (!strcmp(mode, "docnone") && argc > 4) docnone_mode(argv[2], argv[3], argv[4]);
+    else if (!strcmp(mode, "docdll") && argc > 4) docdll_mode(argv[2], argv[3], argv[4]);
     else if (!strcmp(mode, "callerdeath") && argc > 4) callerdeath_mode(argv[2], argv[3], argv[4]);
     else if (!strcmp(mode, "attack") && argc > 4) attack_mode(argv[2], argv[3], argv[4]);
     else if (!strcmp(mode, "jobparent") && argc > 4) jobparent_mode(argv[2], argv[3], argv[4]);

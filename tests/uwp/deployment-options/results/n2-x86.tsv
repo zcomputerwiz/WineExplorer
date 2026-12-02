@@ -1,0 +1,53 @@
+﻿bits	call	uri	options	result
+32	AddPackageAsync	appx	None	threw 0x80073CF0 Package could not be opened. Common::Deployment::MsixvcStagingSession::GetManifestReader in MsixvcStagingSession failed with error 0x80070003.
+32	RegisterPackageAsync	appx	None	threw 0x80070057 The parameter is incorrect. An invalid manifest file name was passed to this function. This file must be named AppxManifest.xml
+32	StagePackageAsync	appx	None	threw 0x80073CF9 Install failed. Please contact your software vendor. (Exception from HRESULT: 0x80073CF9)
+32	UpdatePackageAsync	appx	None	threw 0x80073CF0 Package could not be opened. Common::Deployment::MsixvcStagingSession::GetManifestReader in MsixvcStagingSession failed with error 0x80070003.
+32	AddPackageAsync(volume)	appx	None	threw 0x80070490 Element not found. Element not found.
+32	StagePackageAsync(volume)	appx	None	threw 0x80070490 Element not found. Element not found.
+32	AddPackageAsync(7 args)	appx	None	threw 0x80070490 Element not found. Element not found.
+32	StagePackageAsync(7 args)	appx	None	threw 0x80070490 Element not found. Element not found.
+32	RequestAddPackageAsync	appx	None	threw 0x80070490 Element not found. Element not found.
+32	RequestAddPackageAsync(null volume)	appx	None	threw 0x80073CF0 Package could not be opened. Common::Deployment::MsixvcStagingSession::GetManifestReader in MsixvcStagingSession failed with error 0x80070003.
+32	AddPackageByUriAsync	appx	DeveloperMode=False	threw 0x80073CF0 Package could not be opened. Common::Deployment::MsixvcStagingSession::GetManifestReader in MsixvcStagingSession failed with error 0x80070003.
+32	StagePackageByUriAsync	appx	DeveloperMode=False	threw 0x80073CF9 Install failed. Please contact your software vendor. (Exception from HRESULT: 0x80073CF9)
+32	RegisterPackageByUriAsync	appx	DeveloperMode=False	threw 0x80070057 The parameter is incorrect. The parameter is incorrect.
+32	AddPackageAsync	appx	DevelopmentMode	threw 0x80070057 The parameter is incorrect. Invalid deployment options were provided to the function.
+32	RegisterPackageAsync	appx	DevelopmentMode	threw 0x80070057 The parameter is incorrect. An invalid manifest file name was passed to this function. This file must be named AppxManifest.xml
+32	StagePackageAsync	appx	DevelopmentMode	threw 0x80070057 The parameter is incorrect. Invalid deployment options were provided to the function.
+32	UpdatePackageAsync	appx	DevelopmentMode	threw 0x80070057 The parameter is incorrect. Invalid deployment options were provided to the function.
+32	AddPackageAsync(volume)	appx	DevelopmentMode	threw 0x80070057 The parameter is incorrect. Invalid deployment options were provided to the function.
+32	StagePackageAsync(volume)	appx	DevelopmentMode	threw 0x80070057 The parameter is incorrect. Invalid deployment options were provided to the function.
+32	AddPackageAsync(7 args)	appx	DevelopmentMode	threw 0x80070057 The parameter is incorrect. The parameter is incorrect.
+32	StagePackageAsync(7 args)	appx	DevelopmentMode	threw 0x80070057 The parameter is incorrect. Invalid deployment options were provided to the function.
+32	RequestAddPackageAsync	appx	DevelopmentMode	threw 0x80070057 The parameter is incorrect. The parameter is incorrect.
+32	RequestAddPackageAsync(null volume)	appx	DevelopmentMode	threw 0x80070057 The parameter is incorrect. The parameter is incorrect.
+32	AddPackageByUriAsync	appx	DeveloperMode=True	threw 0x80070057 The parameter is incorrect. The parameter is incorrect.
+32	StagePackageByUriAsync	appx	DeveloperMode=True	threw 0x80070057 The parameter is incorrect. Invalid deployment options were provided to the function.
+32	RegisterPackageByUriAsync	appx	DeveloperMode=True	threw 0x80070057 The parameter is incorrect. The parameter is incorrect.
+32	AddPackageAsync	manifest	None	threw 0x80070057 The parameter is incorrect. An invalid parameter was passed to this function. This function takes a package, not an AppxManifest.xml file. RegisterPackage is the only Appx API that takes an AppxManifest.xml file
+32	RegisterPackageAsync	manifest	None	threw 0x80073CF0 Package could not be opened. error 0x80070003: Opening file from location: AppxManifest.xml failed with error: The system cannot find the path specified. .
+32	StagePackageAsync	manifest	None	threw 0x80070057 The parameter is incorrect. The parameter is incorrect.
+32	UpdatePackageAsync	manifest	None	threw 0x80070057 The parameter is incorrect. An invalid parameter was passed to this function. This function takes a package, not an AppxManifest.xml file. RegisterPackage is the only Appx API that takes an AppxManifest.xml file
+32	AddPackageAsync(volume)	manifest	None	threw 0x80070057 The parameter is incorrect. An invalid parameter was passed to this function. This function takes a package, not an AppxManifest.xml file. RegisterPackage is the only Appx API that takes an AppxManifest.xml file
+32	StagePackageAsync(volume)	manifest	None	threw 0x80070057 The parameter is incorrect. The parameter is incorrect.
+32	AddPackageAsync(7 args)	manifest	None	threw 0x80070057 The parameter is incorrect. The parameter is incorrect.
+32	StagePackageAsync(7 args)	manifest	None	threw 0x80070057 The parameter is incorrect. The parameter is incorrect.
+32	RequestAddPackageAsync	manifest	None	threw 0x80070057 The parameter is incorrect. The parameter is incorrect.
+32	RequestAddPackageAsync(null volume)	manifest	None	threw 0x80070057 The parameter is incorrect. The parameter is incorrect.
+32	AddPackageByUriAsync	manifest	DeveloperMode=False	threw 0x80070057 The parameter is incorrect. The parameter is incorrect.
+32	StagePackageByUriAsync	manifest	DeveloperMode=False	threw 0x80070057 The parameter is incorrect. The parameter is incorrect.
+32	RegisterPackageByUriAsync	manifest	DeveloperMode=False	threw 0x80073CF0 Package could not be opened. error 0x80070003: Opening file from location: AppxManifest.xml failed with error: The system cannot find the path specified. .
+32	AddPackageAsync	manifest	DevelopmentMode	threw 0x80070057 The parameter is incorrect. Invalid deployment options were provided to the function.
+32	RegisterPackageAsync	manifest	DevelopmentMode	threw 0x80073CF0 Package could not be opened. error 0x80070003: Opening file from location: AppxManifest.xml failed with error: The system cannot find the path specified. .
+32	StagePackageAsync	manifest	DevelopmentMode	threw 0x80070057 The parameter is incorrect. Invalid deployment options were provided to the function.
+32	UpdatePackageAsync	manifest	DevelopmentMode	threw 0x80070057 The parameter is incorrect. Invalid deployment options were provided to the function.
+32	AddPackageAsync(volume)	manifest	DevelopmentMode	threw 0x80070057 The parameter is incorrect. Invalid deployment options were provided to the function.
+32	StagePackageAsync(volume)	manifest	DevelopmentMode	threw 0x80070057 The parameter is incorrect. Invalid deployment options were provided to the function.
+32	AddPackageAsync(7 args)	manifest	DevelopmentMode	threw 0x80070057 The parameter is incorrect. The parameter is incorrect.
+32	StagePackageAsync(7 args)	manifest	DevelopmentMode	threw 0x80070057 The parameter is incorrect. Invalid deployment options were provided to the function.
+32	RequestAddPackageAsync	manifest	DevelopmentMode	threw 0x80070057 The parameter is incorrect. The parameter is incorrect.
+32	RequestAddPackageAsync(null volume)	manifest	DevelopmentMode	threw 0x80070057 The parameter is incorrect. The parameter is incorrect.
+32	AddPackageByUriAsync	manifest	DeveloperMode=True	threw 0x80070057 The parameter is incorrect. The parameter is incorrect.
+32	StagePackageByUriAsync	manifest	DeveloperMode=True	threw 0x80070057 The parameter is incorrect. Invalid deployment options were provided to the function.
+32	RegisterPackageByUriAsync	manifest	DeveloperMode=True	threw 0x80073CF0 Package could not be opened. error 0x80070003: Opening file from location: AppxManifest.xml failed with error: The system cannot find the path specified. .

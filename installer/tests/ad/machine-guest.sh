@@ -138,8 +138,8 @@ limit=$(value "$HKLM_POLICY" Limit)
 if [ "$limit" = 0x7 ] || [ "$limit" = 0x9 ]; then ok domain_policy_applied
 else notok domain_policy_applied "Limit [$limit]; $gp"; fi
 
-# 5. Can the user change it? Session 0 refuses the write only while elevation is enforced, which an installed
-# system does not do by default (every user's token is unrestricted there). Reported as a note, not a check:
+# 5. Can the user change it? Session 0 refuses the write while elevation is enforced (the default on installed
+# systems; older or WEX_ELEVATION=0 images leave tokens unrestricted). Reported as a note, not a check:
 # the answer follows from that setting, not from Group Policy. Then the timer.
 if wine_cmd "$INSTALLED_USER" "wine reg add \"$HKLM_POLICY\" /v Limit /t REG_DWORD /d 1 /f" >/dev/null 2>&1 &&
    [ "$(value "$HKLM_POLICY" Limit)" = 0x1 ]; then
@@ -341,13 +341,29 @@ if [ -s /root/wexuser1pw ] && [ -x /usr/local/sbin/wex-domain-admit-pam.sh ]; th
         deny_only() { [ -n "$1" ] && [ $(( 0x$1 & 0x10 )) != 0 ] && [ $(( 0x$1 & 0x4 )) = 0 ]; }
         enabled() { [ -n "$1" ] && [ $(( 0x$1 & 0x4 )) != 0 ] && [ $(( 0x$1 & 0x10 )) = 0 ]; }
         grp() { sed -n "s/^$1=$2 attrs=//p" <<<"$TOK"; }
-        # A default install does not enforce elevation (no elevation helper is configured: HKLM\Software\Wine\Elevation,
-        # Helper), so no token is filtered; the check needs it on, set through session 0 (the machine's registry is
-        # its) for this part, and taken away after it.
+        # Installed images enforce elevation by default (HKLM\Software\Wine\Elevation, Helper). Session 0 reads
+        # Helper once at start and user servers keep that value for their life, so only an image without it needs
+        # the switch set through session 0 and session 0 restarted before wexadmin1 logs on (and restored after).
         s0_reg() { (cd / && runuser -u wexsys -- env -i WINEPREFIX=/var/lib/wineexplorer/machine HOME=/var/lib/wineexplorer/machine \
             PATH=/usr/bin:/bin WINEDEBUG=-all /usr/local/bin/wine "$@" </dev/null 2>/dev/null); }
-        s0_reg reg add 'HKLM\Software\Wine\Elevation' /v Helper /t REG_SZ /d 'C:\windows\system32\consent.exe' /f >/dev/null
-        loginctl terminate-user "$duid"
+        elev_added=0
+        elev_helper=$({ s0_reg reg query 'HKLM\Software\Wine\Elevation' /v Helper || true; } | tr -d '\r' |
+            awk '$1 == "Helper" && NF >= 3 { $1 = $2 = ""; sub(/^[ \t]+/, ""); print }')
+        if [ -n "$elev_helper" ]; then
+            echo "note elevation_switch: already enforced ($elev_helper); skipping add and restart"
+        else
+            if s0_reg reg add 'HKLM\Software\Wine\Elevation' /v Helper /t REG_SZ /d 'C:\windows\system32\consent.exe' /f >/dev/null; then
+                elev_added=1
+                if systemctl restart wex-session0.service && systemctl start wex-session0-services.service; then
+                    echo "note elevation_switch: enabled for section 7d and session 0 restarted"
+                else
+                    notok domain_admin_elevation_restart "could not restart session 0 after setting Helper"
+                fi
+            else
+                notok domain_admin_elevation_enable "could not set Helper through session 0"
+            fi
+        fi
+        loginctl terminate-user "$duid" 2>/dev/null || true
         sleep 5
         if host_step logon "$AUSER"; then
             if loginctl list-sessions --no-legend | awk '{ print $3 }' | grep -qixF "$AUSER"; then ok domain_admin_logon
@@ -408,7 +424,14 @@ BAT
                 fi
             else notok domain_admin_elevated_editor_write_applies "consent step: $HOST_ANSWER"; fi
         else notok domain_admin_logon "$HOST_ANSWER"; fi
-        s0_reg reg delete 'HKLM\Software\Wine\Elevation' /v Helper /f >/dev/null
+        if [ "$elev_added" = 1 ]; then
+            if s0_reg reg delete 'HKLM\Software\Wine\Elevation' /v Helper /f >/dev/null &&
+               systemctl restart wex-session0.service && systemctl start wex-session0-services.service; then
+                echo "note elevation_switch: restored (Helper removed and session 0 restarted)"
+            else
+                notok domain_admin_elevation_restore "could not remove Helper or restart session 0"
+            fi
+        fi
     else
         echo "note domain_admin_logon: skipped (wexadmin1 password $( [ -s /root/wexadmin1pw ] && echo present || echo absent), probe $( [ -f "$PROBE" ] && echo present || echo absent))"
     fi

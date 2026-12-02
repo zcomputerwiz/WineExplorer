@@ -14,6 +14,16 @@
  *                                             everyone)
  *   instance NAME                             a handle with only FILE_CREATE_PIPE_INSTANCE cannot write, read or set
  *                                             the pipe's state (5 each)
+ * B104: the client's security quality of service reaches session 0's pipe server through the bridge.
+ *   impserve NAME SDDL SECONDS                (session 0) the pipe lrpc\NAME; for each client: read a byte,
+ *                                             ImpersonateNamedPipeClient, answer with the thread token's level
+ *                                             (4 bytes; 0x8000xxxx: error xxxx where impersonation or the token
+ *                                             failed); prints serving=NAME; holds SECONDS
+ *   implevel NAME QOS EXPECT                  open lrpc\NAME with QOS (none, anonymous, identification,
+ *                                             impersonation, delegation; "-effective" adds EffectiveOnly); EXPECT:
+ *                                             the level session 0 saw (0-3), then "e" if the token it saw must hold
+ *                                             no disabled privilege or "d" if it must hold some, or x (the server
+ *                                             could not impersonate)
  */
 #include <windows.h>
 #include <winternl.h>
@@ -171,6 +181,113 @@ static void mode_instance(const char *name)
     CloseHandle(h);
 }
 
+static DWORD WINAPI impserve_thread(void *arg)
+{
+    HANDLE h = arg;
+    char byte;
+    DWORD n, answer;
+    HANDLE token;
+    SECURITY_IMPERSONATION_LEVEL level;
+
+    for (;;)
+    {
+        if (!ConnectNamedPipe(h, NULL) && GetLastError() != ERROR_PIPE_CONNECTED) return 0;
+        if (ReadFile(h, &byte, 1, &n, NULL))
+        {
+            if (!ImpersonateNamedPipeClient(h)) answer = 0x80000000 | GetLastError();
+            else
+            {
+                if (!OpenThreadToken(GetCurrentThread(), TOKEN_QUERY, TRUE, &token)) answer = 0x80000000 | GetLastError();
+                else
+                {
+                    TOKEN_PRIVILEGES *privs = malloc(4096);
+                    DWORD i, enabled = 0;
+
+                    answer = GetTokenInformation(token, TokenImpersonationLevel, &level, sizeof(level), &n) ?
+                             (DWORD)level : 0x80000000 | GetLastError();
+                    /* the privileges the server sees: count (bits 8-15) and enabled ones (bits 16-23) */
+                    if (!(answer & 0x80000000) && privs &&
+                        GetTokenInformation(token, TokenPrivileges, privs, 4096, &n))
+                    {
+                        for (i = 0; i < privs->PrivilegeCount; i++)
+                            if (privs->Privileges[i].Attributes & SE_PRIVILEGE_ENABLED) enabled++;
+                        answer |= (min(privs->PrivilegeCount, 255) << 8) | (min(enabled, 255) << 16);
+                    }
+                    free(privs);
+                    CloseHandle(token);
+                }
+                RevertToSelf();
+            }
+            WriteFile(h, &answer, sizeof(answer), &n, NULL);
+            FlushFileBuffers(h);
+        }
+        DisconnectNamedPipe(h);
+    }
+}
+
+static void mode_impserve(const char *name, const char *sddl, DWORD seconds)
+{
+    SECURITY_ATTRIBUTES sa = { sizeof(sa), NULL, FALSE };
+    char path[MAX_PATH];
+    int i, made = 0;
+
+    pipe_path(path, sizeof(path), name);
+    if (!ConvertStringSecurityDescriptorToSecurityDescriptorA(sddl, SDDL_REVISION_1, &sa.lpSecurityDescriptor, NULL))
+    {
+        check(0, "the descriptor converts");
+        return;
+    }
+    for (i = 0; i < 4; i++)
+    {
+        HANDLE h = CreateNamedPipeA(path, PIPE_ACCESS_DUPLEX, PIPE_TYPE_BYTE | PIPE_WAIT, PIPE_UNLIMITED_INSTANCES,
+                                    512, 512, 0, &sa);
+        if (h == INVALID_HANDLE_VALUE) break;
+        CloseHandle(CreateThread(NULL, 0, impserve_thread, h, 0, NULL));
+        made++;
+    }
+    check(made == 4, "4 instances listening");
+    printf("serving=%s\n", name);
+    fflush(stdout);
+    Sleep(seconds * 1000);
+}
+
+static void mode_implevel(const char *name, const char *qos, const char *expect)
+{
+    static const char *names[] = { "anonymous", "identification", "impersonation", "delegation" };
+    DWORD flags = 0, n, answer = 0xdeadbeef, i, privs, enabled;
+    char path[MAX_PATH], what[200], byte = 1;
+    HANDLE h;
+
+    for (i = 0; i < 4; i++)
+        if (!strncmp(qos, names[i], strlen(names[i]))) flags = SECURITY_SQOS_PRESENT | (i << 16);
+    /* "-effective": EffectiveOnly (the server sees no disabled privilege) */
+    if (flags && strstr(qos, "-effective")) flags |= SECURITY_EFFECTIVE_ONLY;
+    if (strcmp(qos, "none") && !flags)
+    {
+        check(0, "a known quality of service");
+        return;
+    }
+    pipe_path(path, sizeof(path), name);
+    h = CreateFileA(path, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING, flags, NULL);
+    if (h == INVALID_HANDLE_VALUE)
+    {
+        snprintf(what, sizeof(what), "open with %s: error %lu", qos, GetLastError());
+        check(0, what);
+        return;
+    }
+    if (!WriteFile(h, &byte, 1, &n, NULL) || !ReadFile(h, &answer, sizeof(answer), &n, NULL) || n != sizeof(answer))
+        answer = 0xdeadbeef;
+    CloseHandle(h);
+    privs = (answer >> 8) & 0xff;
+    enabled = (answer >> 16) & 0xff;
+    snprintf(what, sizeof(what), "a client asking %s: session 0's server saw %#lx (level %lu, %lu privileges, %lu "
+             "enabled), expected %s", qos, answer, answer & 0xff, privs, enabled, expect);
+    /* EXPECT: a level, then optionally "e" (only enabled privileges: none disabled) or "d" (some disabled kept) */
+    if (expect[0] == 'x') check((answer & 0x80000000) && answer != 0xdeadbeef, what);
+    else check(!(answer & 0x80000000) && (answer & 0xff) == strtoul(expect, NULL, 10) &&
+               (expect[1] != 'e' || privs == enabled) && (expect[1] != 'd' || privs > enabled), what);
+}
+
 int main(int argc, char **argv)
 {
     const char *mode = argc > 1 ? argv[1] : "";
@@ -179,6 +296,8 @@ int main(int argc, char **argv)
     else if (!strcmp(mode, "open") && argc > 4) mode_open(argv[2], strtoul(argv[3], NULL, 16), argv[4]);
     else if (!strcmp(mode, "proxy") && argc > 2) mode_proxy(argv[2]);
     else if (!strcmp(mode, "instance") && argc > 2) mode_instance(argv[2]);
+    else if (!strcmp(mode, "impserve") && argc > 4) mode_impserve(argv[2], argv[3], strtoul(argv[4], NULL, 0));
+    else if (!strcmp(mode, "implevel") && argc > 4) mode_implevel(argv[2], argv[3], argv[4]);
     else
     {
         printf("FAIL usage\n");

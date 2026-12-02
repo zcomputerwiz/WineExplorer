@@ -20,8 +20,7 @@
  */
 
 /*
- * Read at the moment of use, not cached: a policy refresh changes what applies while the shell runs. (shell32's
- * SHRestricted caches a value for the life of the process and reads only the user's hive.) Header only.
+ * Read at the moment of use, not cached: a policy refresh changes what applies while the shell runs. Header only.
  */
 
 #ifndef __WEXSHELLPOLICY_H
@@ -31,19 +30,32 @@
 
 #define WEX_EXPLORER_POLICY_KEY L"Software\\Microsoft\\Windows\\CurrentVersion\\Policies\\Explorer"
 
-static inline BOOL wex_shell_policy_value( HKEY root, const WCHAR *name )
+/* The value NAME of Policies\Explorer as shell32's SHRestricted reads it (measured on Windows 11, B89): the
+ * machine's when it exists (0 included), else the user's, else 0. Any type, read raw into four bytes (a shorter
+ * value is padded with zeros, a REG_SZ "1" is 0x31); a longer value counts as absent. */
+static inline DWORD wex_shell_policy_dword( const WCHAR *name )
 {
-    /* a REG_DWORD, or the four bytes of a REG_BINARY that old ADM templates write (a longer one is not a flag) */
-    DWORD value = 0, size = sizeof(value);
+    const HKEY roots[2] = { HKEY_LOCAL_MACHINE, HKEY_CURRENT_USER };
+    unsigned int i;
 
-    return !RegGetValueW( root, WEX_EXPLORER_POLICY_KEY, name, RRF_RT_REG_DWORD | RRF_RT_REG_BINARY, NULL, &value,
-                          &size ) && size == sizeof(value) && value;
+    for (i = 0; i < 2; i++)
+    {
+        DWORD value = 0, size = sizeof(value);
+        LSTATUS ret;
+        HKEY key;
+
+        if (RegOpenKeyExW( roots[i], WEX_EXPLORER_POLICY_KEY, 0, KEY_QUERY_VALUE, &key )) continue;
+        ret = RegQueryValueExW( key, name, NULL, NULL, (BYTE *)&value, &size );
+        RegCloseKey( key );
+        if (!ret) return value;
+    }
+    return 0;
 }
 
-/* TRUE when the value NAME of Policies\Explorer is not 0 for the user or for the machine */
+/* TRUE when the value NAME of Policies\Explorer resolves to a non-zero DWORD */
 static inline BOOL wex_shell_restricted( const WCHAR *name )
 {
-    return wex_shell_policy_value( HKEY_CURRENT_USER, name ) || wex_shell_policy_value( HKEY_LOCAL_MACHINE, name );
+    return wex_shell_policy_dword( name ) != 0;
 }
 
 #endif

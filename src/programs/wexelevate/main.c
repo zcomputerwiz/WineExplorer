@@ -11,9 +11,10 @@
  *    WexLease*): a writer who opens the file makes the pending request fail with ERROR_FILE_CORRUPT, or ends the
  *    running elevated process (only that process) and then goes on;
  *  - gives the request a random single-use id, which is destroyed when the request ends, fails or the caller exits;
- *  - asks for approval: click consent (ConsentPromptBehaviorAdmin 2 or 5, 5 when absent) in the consent window,
- *    which runs on the secure desktop WinSta0\Winlogon (PromptOnSecureDesktop, default 1) that this service makes
- *    with a SYSTEM-only descriptor; any other policy fails closed. A build with WEXELEVATE_TEST_APPROVAL calls a
+ *  - asks for approval as ConsentPromptBehaviorAdmin says, as on Windows: 2, 4 and 5 (and any other value, or none)
+ *    click consent in the consent window, which runs on the secure desktop WinSta0\Winlogon (always for 2,
+ *    PromptOnSecureDesktop for the others, default 1) that this service makes with a SYSTEM-only descriptor; 0 no
+ *    prompt; 1 and 3 (credentials) fail closed until the password can be verified. A build with WEXELEVATE_TEST_APPROVAL calls a
  *    stub program for a request with no policy value, which exists in the test harness only. In Safe Mode there
  *    is no prompt: User Account Control is off there, as on Windows;
  *  - gets the linked full token of the caller's token as a primary token (it can, as the system role), creates
@@ -730,7 +731,7 @@ static WCHAR *doc_of( const struct request *req )
         patch[0] = 0;
         goto absolute;
     }
-    if (_wcsicmp( b, L"msiexec.exe" )) return NULL;
+    if (!req->msiexec) return NULL;
     patch[0] = 0;
     next_arg( &p, arg, MAX_PATH );   /* the program */
     while (next_arg( &p, arg, MAX_PATH ))
@@ -783,15 +784,74 @@ static BOOL wexappx_installs( const struct request *req )
     return next_arg( &p, arg, MAX_PATH ) && !wcscmp( arg, L"install" );
 }
 
+/* Is the image msiexec (req->msiexec)? By name (trailing dots and spaces dropped, as the file system drops them), or by
+ * content: the frozen image has the bytes of the machine's system32 or syswow64 msiexec.exe under another name (B63).
+ * A reference that exists but cannot be hashed fails the request: the broker cannot tell. Once, after freeze_image.
+ * ponytail: an exact copy only; another build of msiexec under another name is an ordinary program to the broker. */
+static DWORD classify_msiexec( struct request *req )
+{
+    static const WCHAR *const names[] = { L"\\system32\\msiexec.exe", L"\\syswow64\\msiexec.exe" };
+    const WCHAR *b = req->image, *q;
+    WCHAR path[MAX_PATH];
+    BYTE hash[32];
+    HANDLE file;
+    DWORD err;
+    UINT len, i;
+
+    req->msiexec = FALSE;
+    for (q = req->image; *q; q++) if (*q == '\\' || *q == '/') b = q + 1;
+    len = lstrlenW( b );
+    while (len && (b[len - 1] == '.' || b[len - 1] == ' ')) len--;
+    if (len == 11 && !_wcsnicmp( b, L"msiexec.exe", 11 )) { req->msiexec = TRUE; return ERROR_SUCCESS; }
+    if (!(len = GetWindowsDirectoryW( path, MAX_PATH )) || len >= MAX_PATH - 32) return ERROR_PATH_NOT_FOUND;
+    for (i = 0; i < 2 && !req->msiexec; i++)
+    {
+        lstrcpyW( path + len, names[i] );
+        file = CreateFileW( path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, 0, NULL );
+        if (file == INVALID_HANDLE_VALUE)
+        {
+            err = GetLastError();
+            if (err == ERROR_FILE_NOT_FOUND || err == ERROR_PATH_NOT_FOUND) continue;
+            return err;
+        }
+        err = hash_file( file, hash );
+        CloseHandle( file );
+        if (err) return err;
+        req->msiexec = !memcmp( hash, req->hash, sizeof(hash) );
+    }
+    return ERROR_SUCCESS;
+}
+
+/* Does this msiexec request register or unregister a DLL (/y, /z)? msiexec loads that DLL itself, outside msi, so
+ * nothing would check it after the consent. Any argument that reads as /y or /z counts, also one msiexec would read
+ * otherwise (a quoted or tab-separated one): refusing more than msiexec runs is safe. msiexec, which splits its
+ * command line otherwise (""/y is two arguments there), refuses them too when the broker started it. */
+static BOOL msiexec_registers_dll( const struct request *req )
+{
+    const WCHAR *p = req->cmdline;
+    WCHAR arg[MAX_PATH];
+
+    next_arg( &p, arg, MAX_PATH );   /* the program */
+    while (next_arg( &p, arg, MAX_PATH ))
+        if ((arg[0] == '/' || arg[0] == '-') && (!_wcsicmp( arg + 1, L"y" ) || !_wcsicmp( arg + 1, L"z" )))
+            return TRUE;
+    return FALSE;
+}
+
 /* open the package (no write sharing), take the lease, record the hash; a file system that gives no leases is
  * read-only media (UDF), where nobody can write: the hash then stands alone */
 static DWORD freeze_doc( struct request *req )
 {
     DWORD err;
 
+    if ((err = classify_msiexec( req ))) { E1S_AUDIT( "freeze-doc-msiexec-identity" ); return err; }
+    if (req->msiexec && msiexec_registers_dll( req )) { E1S_AUDIT( "freeze-doc-msiexec-dll" ); return ERROR_INVALID_PARAMETER; }
     if (!(req->doc = doc_of( req )))
     {
-        /* a package install that names no file the broker can hold would run unchecked: refused */
+        /* a package install that names no file the broker can hold would run unchecked: refused. msiexec with no
+         * package read here (a product code, or a form doc_of does not read: /iX, /j, a long path) still runs: its
+         * environment says the broker froze nothing (env_with_doc), and msi then opens only the Installer cache's
+         * packages (B63) */
         if (wexappx_installs( req )) { E1S_AUDIT( "freeze-doc-wexappx" ); return ERROR_INVALID_PARAMETER; }
         return ERROR_SUCCESS;
     }
@@ -843,20 +903,17 @@ static DWORD verify_doc( struct request *req )
 
 #define POLICY_KEY L"Software\\Microsoft\\Windows\\CurrentVersion\\Policies\\System"
 
-/* The consent policy (writable by administrators only while elevation is enforced). ConsentPromptBehaviorAdmin: 5
- * when absent, as in Windows; 2 and 5 select click consent. Windows' 5 also auto-elevates its own signed programs
- * that ask for it; that is not implemented (a known source of UAC bypasses). 0 (elevate without asking) and any
- * other value select nothing: the broker fails closed, 21. 1 and 3 (credentials) are the polkit work order.
- * Returns 1 for click consent, 0 for none; *absent says whether the value was missing. */
-static BOOL click_consent_selected( BOOL *absent )
+/* The consent policy (writable by administrators only while elevation is enforced): ConsentPromptBehaviorAdmin as
+ * Windows reads it (wexpreg.h, wex_consent_admin_value): 0 to 5, anything else is the default 5. Windows' 5 also
+ * auto-elevates its own signed programs that ask for it; that is not implemented (a known source of UAC bypasses).
+ * Returns the value in effect; *absent says whether the value was missing. */
+static DWORD consent_admin_policy( BOOL *absent )
 {
     DWORD value = 0, size = sizeof(value), err;
 
     err = RegGetValueW( HKEY_LOCAL_MACHINE, POLICY_KEY, L"ConsentPromptBehaviorAdmin", RRF_RT_REG_DWORD, NULL, &value, &size );
     *absent = err == ERROR_FILE_NOT_FOUND;
-    if (*absent) return TRUE;
-    if (err) return FALSE;   /* a value of another type: not a policy we know */
-    return WEX_CONSENT_ADMIN_SUPPORTED( value );
+    return wex_consent_admin_value( value, !err );   /* another type is no value: the default, as on Windows */
 }
 
 /* PromptOnSecureDesktop: 1 when absent. Only a DWORD 0 puts the prompt on the user's desktop. */
@@ -1364,18 +1421,27 @@ static BOOL safe_boot(void)
 static DWORD approve( struct request *req )
 {
     BOOL absent;
+    DWORD policy;
 
     /* only the limited half of an administrator's token gets here (a standard user's request takes its own way) */
     if (safe_boot()) return ERROR_SUCCESS;
-    if (click_consent_selected( &absent ))
+    policy = consent_admin_policy( &absent );
+    switch (wex_consent_admin_kind( policy ))
     {
-#ifdef WEXELEVATE_TEST_APPROVAL
-        if (absent) return approve_stub( req );   /* the test build keeps the step 4 stub for a request with no policy */
-#endif
-        return approve_consent( req, prompt_on_secure_desktop() );
+    case WEX_CONSENT_ADMIN_NO_PROMPT:
+        /* 0: "Elevate without prompting", as on Windows (the owner's decision, 2026-12-02) */
+        return ERROR_SUCCESS;
+    case WEX_CONSENT_ADMIN_CREDENTIALS:
+        /* 1 and 3 ask Windows' administrator for the password of the account itself. The broker has no checked way
+         * to verify it yet (docs/ELEVATION.md, D): it fails closed, 21, without collecting a password */
+        return ERROR_NOT_READY;
+    case WEX_CONSENT_ADMIN_CONSENT:
+        break;
     }
-    /* a policy that selects no click consent (0, 1, 3, an unknown value): fail closed */
-    return ERROR_NOT_READY;
+#ifdef WEXELEVATE_TEST_APPROVAL
+    if (absent) return approve_stub( req );   /* the test build keeps the step 4 stub for a request with no policy */
+#endif
+    return approve_consent( req, wex_consent_admin_forces_secure( policy ) || prompt_on_secure_desktop() );
 }
 
 /* ---- the launch ---------------------------------------------------------------------------------------------- */
@@ -1396,15 +1462,18 @@ static const WCHAR *env_lookup( const WCHAR *block, const WCHAR *name )
 
 /* A copy of the environment block with WEXELEVATE_DOC_PATH and WEXELEVATE_DOC_SHA256 set to the document the broker
  * froze (any such variable of the caller is dropped): the elevated msiexec compares the copy it makes of the package
- * with this hash, so a path that was made to lead elsewhere after the freeze gets nowhere. */
-static WCHAR *env_with_doc( const WCHAR *env, const struct request *req )
+ * with this hash, so a path that was made to lead elsewhere after the freeze gets nowhere. With no document (msiexec
+ * only), WEXELEVATE_DOC_NONE=1 instead: the user consented to no package file, so msi refuses every one outside the
+ * Installer cache (B63; msiexec splits its command line otherwise than doc_of, so what doc_of did not find may still
+ * name a package). The standard-user path (lab) uses it too. */
+BROKER_SHARED WCHAR *env_with_doc( const WCHAR *env, const struct request *req )
 {
     WCHAR *out, *p, hex[65];
     const WCHAR *q;
     SIZE_T size = 2, i;
 
     for (q = env; *q; q += lstrlenW( q ) + 1) size += lstrlenW( q ) + 1;
-    size += lstrlenW( req->doc ) + 64 + 64;
+    size += (req->doc ? lstrlenW( req->doc ) : 0) + 64 + 64;
     if (!(out = malloc( size * sizeof(WCHAR) ))) return NULL;
     p = out;
     for (q = env; *q; q += lstrlenW( q ) + 1)
@@ -1412,6 +1481,13 @@ static WCHAR *env_with_doc( const WCHAR *env, const struct request *req )
         if (!_wcsnicmp( q, L"WEXELEVATE_DOC_", 15 )) continue;
         lstrcpyW( p, q );
         p += lstrlenW( p ) + 1;
+    }
+    if (!req->doc)
+    {
+        lstrcpyW( p, L"WEXELEVATE_DOC_NONE=1" );
+        p += lstrlenW( p ) + 1;
+        *p = 0;
+        return out;
     }
     for (i = 0; i < 32; i++) swprintf( hex + 2 * i, 3, L"%02x", req->doc_hash[i] );
     swprintf( p, size - (p - out), L"WEXELEVATE_DOC_PATH=%ls", req->doc );
@@ -1517,7 +1593,7 @@ static DWORD launch( struct request *req, DWORD *pid, DWORD *tid, ULONGLONG *han
     }
     else env = default_env;
 
-    if (req->doc_file)
+    if (req->doc_file || req->msiexec)
     {
         if (!(doc_env = env_with_doc( env ? (const WCHAR *)env : L"", req )))
         {

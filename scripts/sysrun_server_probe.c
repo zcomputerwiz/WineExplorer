@@ -222,6 +222,27 @@ static void hklm_write(void)
     RegCloseKey(key);
 }
 
+/* B84, B115: the elevation switch as this process's server enforces it (fixed for its life on a session 0 machine)
+ * and as the registry says it now; facts only */
+static void elevation_policy(void)
+{
+    BOOL (__cdecl *server_enforced)(void) = (void *)GetProcAddress(GetModuleHandleW(L"ntdll.dll"),
+                                                                   "__wine_elevation_enforced");
+    WCHAR value[MAX_PATH] = L"";
+    DWORD size = sizeof(value) - sizeof(WCHAR), type;
+    HKEY key;
+    LONG ret = RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"Software\\Wine\\Elevation", 0, KEY_READ | KEY_WOW64_64KEY, &key);
+
+    if (server_enforced) printf("elevation_enforced=%d\n", server_enforced() ? 1 : 0);
+    else printf("elevation_enforced=missing\n");
+    if (!ret)
+    {
+        ret = RegQueryValueExW(key, L"Helper", NULL, &type, (BYTE *)value, &size);
+        RegCloseKey(key);
+    }
+    printf("helper_value=%s\n", ret == ERROR_FILE_NOT_FOUND || (!ret && !value[0]) ? "unset" : ret ? "error" : "set");
+}
+
 int main(int argc, char **argv)
 {
     const char *mode = argc > 1 ? argv[1] : "";
@@ -233,6 +254,7 @@ int main(int argc, char **argv)
     else if (!strcmp(mode, "hklm-read")) hklm_read();
     else if (!strcmp(mode, "hklm-write")) hklm_write();
     else if (!strcmp(mode, "hold")) Sleep(120000);
+    else if (!strcmp(mode, "elevation-policy")) elevation_policy();
     else { printf("usage: probe <mode> [machine-root]\n"); return 2; }
     printf("%s=%s\n", mode, failures ? "FAIL" : "PASS");
     return failures != 0;

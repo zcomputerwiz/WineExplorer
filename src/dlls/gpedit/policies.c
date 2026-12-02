@@ -54,7 +54,7 @@ const struct policy policies[] =
             "drives stay reachable by typing their path.", EXPLORER, "NoDrives" ),
     NUMBER( "computer:NoDrives", POLICY_COMPUTER, POLICY_APPLIES, EXPLORER_CAT, "Hide these drives in My Computer",
             "Hides the chosen drive letters in My Computer for every user. A bit mask: drive A is bit 0, B bit 1, and "
-            "so on. Together with the user setting, the drives hidden by either are hidden.", EXPLORER, "NoDrives" ),
+            "so on. When set, it is used instead of the user setting.", EXPLORER, "NoDrives" ),
     FLAG( "user:NoTrayItemsDisplay", POLICY_USER, POLICY_APPLIES, START_CAT, "Hide the notification area",
           "Removes the notification area (the system tray) from the taskbar and keeps programs from placing icons "
           "there.", EXPLORER, "NoTrayItemsDisplay" ),
@@ -74,9 +74,11 @@ const struct policy policies[] =
      * are listed here grayed, with where to set them. */
     { "computer:ConsentPromptBehaviorAdmin", POLICY_COMPUTER, POLICY_NUMBER, POLICY_NOT_APPLICABLE, SECURITY_CAT,
       "Behavior of the elevation prompt for administrators",
-      "How an administrator is asked before a program runs with full rights. 2: always ask for consent; 5: ask "
-      "for consent for changes to the computer (the default).", SYSTEM, "ConsentPromptBehaviorAdmin", 5, 0,
-      "a security option: set it in Local Security Settings (secpol.msc), Local Policies, Security Options", "2,5" },
+      "How an administrator is asked before a program runs with full rights, as on Windows. 0: no prompt; 1: "
+      "credentials on the secure desktop; 2: consent on the secure desktop; 3: credentials; 4: consent; 5: consent "
+      "for changes to the computer (the default). Credentials are not available yet (the request is refused).",
+      SYSTEM, "ConsentPromptBehaviorAdmin", 5, 0,
+      "a security option: set it in Local Security Settings (secpol.msc), Local Policies, Security Options", "0,1,2,3,4,5" },
     { "computer:PromptOnSecureDesktop", POLICY_COMPUTER, POLICY_FLAG, POLICY_NOT_APPLICABLE, SECURITY_CAT,
       "Show the elevation prompt on the secure desktop",
       "Enabled (the default): the prompt appears on the secure desktop, where other programs cannot reach it. "

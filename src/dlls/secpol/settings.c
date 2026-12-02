@@ -46,7 +46,11 @@
 
 static const struct sec_choice admin_prompt[] =
 {
-    { 2, "Prompt for consent" },
+    { 0, "Elevate without prompting" },
+    { 1, "Prompt for credentials on the secure desktop" },
+    { 2, "Prompt for consent on the secure desktop" },
+    { 3, "Prompt for credentials" },
+    { 4, "Prompt for consent" },
     { 5, "Prompt for consent for changes to the computer (the default)" },
     { 0, NULL }
 };
@@ -104,11 +108,11 @@ const struct sec_setting sec_settings[] =
 
     /* ---- Security Options: the registry values of the policy trees that the elevation service reads ---- */
     { OPTIONS, "User Account Control: Behavior of the elevation prompt for administrators",
-      "How an administrator is asked before a program runs with full rights. A prompt for consent always asks; "
-      "the default asks for changes to the computer. Other behaviors of Windows (elevating without a prompt, asking "
-      "for credentials) are not supported here, and the elevation service refuses a request when the value is one of "
-      "them.", SEC_CHOICE, NULL, "Registry Values", "MACHINE\\" SYSTEM "\\ConsentPromptBehaviorAdmin", SYSTEM,
-      "ConsentPromptBehaviorAdmin", NULL, NULL, 2, 5, 5, NULL, admin_prompt, 0 },
+      "How an administrator is asked before a program runs with full rights, as on Windows: without a prompt, for "
+      "consent, or for credentials, on the secure desktop or as the next setting says. The default asks for consent "
+      "for changes to the computer. Asking for credentials is not available yet: the elevation service refuses a "
+      "request then.", SEC_CHOICE, NULL, "Registry Values", "MACHINE\\" SYSTEM "\\ConsentPromptBehaviorAdmin", SYSTEM,
+      "ConsentPromptBehaviorAdmin", NULL, NULL, 0, 5, 5, NULL, admin_prompt, 0 },
     { OPTIONS, "User Account Control: Switch to the secure desktop when prompting for elevation",
       "Enabled (the default): the prompt appears on the secure desktop, where other programs cannot reach it. "
       "Disabled: it appears on the user's own desktop.", SEC_FLAG, NULL, "Registry Values",

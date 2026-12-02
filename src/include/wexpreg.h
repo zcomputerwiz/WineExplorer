@@ -315,13 +315,43 @@ static inline int preg_utf8_name_is( const char *name, size_t len, const char *w
  * Administrative Templates: a Registry.pol does not set or delete them (wexpolicy apply leaves such an entry out), so
  * the two kinds of policy file cannot undo each other, and gpedit shows them grayed with a pointer to secpol.
  *
- *   ConsentPromptBehaviorAdmin  REG_DWORD 2 or 5 (others: the elevation service refuses every request); absent is 5
+ *   ConsentPromptBehaviorAdmin  REG_DWORD 0 to 5, as on Windows (below); absent, another type or another number is 5
  *   PromptOnSecureDesktop       REG_DWORD; absent is 1, only 0 turns the secure desktop off
  */
 #define PREG_SYSTEM_POLICY_KEY  "software\\microsoft\\windows\\currentversion\\policies\\system"
 #define WEX_CONSENT_ADMIN_DEFAULT       5
 #define WEX_SECURE_DESKTOP_DEFAULT      1
-#define WEX_CONSENT_ADMIN_SUPPORTED(v)  ((v) == 2 || (v) == 5)
+
+/* ConsentPromptBehaviorAdmin as Windows reads it (measured on Windows 10 22H2, owner's decision 2026-12-02): 0
+ * elevates without a prompt; 1 and 3 ask for the administrator's credentials, 2, 4 and 5 for consent; any other
+ * number, another type or no value is the default 5. 1 and 2 always prompt on the secure desktop, 3, 4 and 5 as
+ * PromptOnSecureDesktop says. (Windows' 5 also elevates its own signed programs that ask for it without a prompt;
+ * not done here.) */
+enum wex_consent_admin
+{
+    WEX_CONSENT_ADMIN_NO_PROMPT,
+    WEX_CONSENT_ADMIN_CREDENTIALS,
+    WEX_CONSENT_ADMIN_CONSENT
+};
+
+/* the value in effect: the registry's REG_DWORD when it is 0 to 5 (present: it was read as a REG_DWORD), else 5 */
+static inline unsigned int wex_consent_admin_value( unsigned int value, int present )
+{
+    return present && value <= 5 ? value : WEX_CONSENT_ADMIN_DEFAULT;
+}
+
+static inline enum wex_consent_admin wex_consent_admin_kind( unsigned int value )
+{
+    if (value == 0) return WEX_CONSENT_ADMIN_NO_PROMPT;
+    if (value == 1 || value == 3) return WEX_CONSENT_ADMIN_CREDENTIALS;
+    return WEX_CONSENT_ADMIN_CONSENT;
+}
+
+/* 1 and 2 use the secure desktop whatever PromptOnSecureDesktop says */
+static inline int wex_consent_admin_forces_secure( unsigned int value )
+{
+    return value == 1 || value == 2;
+}
 
 static inline int preg_is_template_option( const uint8_t *key, uint32_t key_len, const uint8_t *value, uint32_t value_len )
 {

@@ -22,9 +22,21 @@ export DEBIAN_FRONTEND=noninteractive
 PROBE=/usr/local/share/wex-lab-probe/tierprobe64.exe
 PW=$(cat /root/adminpw)
 
+elev_added=0
 ok() { echo "ok $1"; }
 notok() { echo "not ok $1: $(printf '%s' "$2" | tr '\n' ' ' | cut -c1-300)"; }
-finish() { ip route del blackhole "$DC/32" 2>/dev/null; rm -f /root/adminpw /tmp/join-pw.txt; echo "AD-GUEST-DONE"; exit 0; }
+restore_elevation()
+{
+    [ "$elev_added" = 1 ] || return 0
+    elev_added=0
+    if s0_reg reg delete 'HKLM\Software\Wine\Elevation' /v Helper /f >/dev/null &&
+       systemctl restart wex-session0.service && systemctl start wex-session0-services.service; then
+        echo "note elevation_switch: restored (Helper removed and session 0 restarted)"
+    else
+        notok elevation_switch_restore "could not remove Helper or restart session 0"
+    fi
+}
+finish() { restore_elevation; ip route del blackhole "$DC/32" 2>/dev/null; rm -f /root/adminpw /tmp/join-pw.txt; echo "AD-GUEST-DONE"; exit 0; }
 wine_cmd() { su - "$1" -c "cd /tmp; DISPLAY=:0 WINEDEBUG=-all timeout ${3:-120} $2" 2>&1; }
 host_step()
 {
@@ -75,10 +87,58 @@ if [ "$perm" = '660 root:wexsys' ]; then ok socket_permissions; else notok socke
 echo "note socket_status: $(systemctl status wex-domain-join.socket 2>&1 | sed -n '1,5p' | tr '\n' '|')"
 if [ -z "$(bash /usr/local/bin/wex-domain-state.sh --print 2>&1)" ]; then ok not_joined_before; else notok not_joined_before "$(bash /usr/local/bin/wex-domain-state.sh --print 2>&1)"; fi
 
-# 2. elevation enforced (a default install does not enforce it), a new session for the user
-s0_reg reg add 'HKLM\Software\Wine\Elevation' /v Helper /t REG_SZ /d 'C:\windows\system32\consent.exe' /f >/dev/null
-# (the user's session stays: an installed image has no automatic logon after a session ends)
-sleep 5
+# 2. elevation enforced: an installed machine enforces it by default (HKLM\Software\Wine\Elevation, Helper).
+# Session 0 reads Helper once at start and user servers keep that value for their life, so only an image without it
+# needs the switch added, session 0 restarted, and the user logged on again.
+elev_helper=$({ s0_reg reg query 'HKLM\Software\Wine\Elevation' /v Helper || true; } | tr -d '\r' |
+    awk '$1 == "Helper" && NF >= 3 { $1 = $2 = ""; sub(/^[ \t]+/, ""); print }')
+if [ -n "$elev_helper" ]; then
+    echo "note elevation_switch: already enforced ($elev_helper); skipping add and restart"
+else
+    if ! s0_reg reg add 'HKLM\Software\Wine\Elevation' /v Helper /t REG_SZ /d 'C:\windows\system32\consent.exe' /f >/dev/null; then
+        notok elevation_switch "could not set Helper through session 0"; finish
+    fi
+    elev_added=1
+    if ! (systemctl restart wex-session0.service && systemctl start wex-session0-services.service); then
+        notok elevation_switch "could not restart session 0 after setting Helper"; finish
+    fi
+    # machine.sh's "host_step logon" only accepts WEXLAB domain accounts (and the machine is not joined yet), so a
+    # new session for the local user relies on LightDM automatic logon (set on unattended-installed images).
+    autologin=$({ grep -h '^[[:space:]]*autologin-user[[:space:]]*=' /etc/lightdm/lightdm.conf.d/*.conf /etc/lightdm/lightdm.conf 2>/dev/null || true; } |
+        tail -1 | cut -d= -f2 | tr -d '[:space:]')
+    if [ "$autologin" != "$INSTALLED_USER" ]; then
+        notok elevation_relogon "cannot log $INSTALLED_USER on again (autologin is [${autologin:-off}] and host_step logon only accepts WEXLAB domain users)"; finish
+    fi
+    loginctl terminate-user "$INSTALLED_USER" 2>/dev/null || true
+    for i in $(seq 1 15); do pgrep -u "$INSTALLED_USER" -x wineserver >/dev/null 2>&1 || break; sleep 1; done
+    if ! systemctl restart lightdm; then
+        notok elevation_relogon "could not restart lightdm for a new $INSTALLED_USER session"; finish
+    fi
+    relogon_ok=0
+    if [ -f /usr/local/libexec/wex-tests/session-run.py ]; then
+        python3 /usr/local/libexec/wex-tests/session-run.py --user "$INSTALLED_USER" --wait-desktop --timeout 180 >/dev/null 2>&1
+        rc=$?
+        if [ "$rc" -eq 0 ]; then relogon_ok=1
+        elif [ "$rc" -eq 3 ]; then
+            for i in $(seq 1 60); do
+                if loginctl list-sessions --no-legend | awk '{ print $3 }' | grep -qixF "$INSTALLED_USER" &&
+                   pgrep -u "$INSTALLED_USER" -x wineserver >/dev/null 2>&1; then relogon_ok=1; break; fi
+                sleep 2
+            done
+        fi
+    else
+        for i in $(seq 1 60); do
+            if loginctl list-sessions --no-legend | awk '{ print $3 }' | grep -qixF "$INSTALLED_USER" &&
+               pgrep -u "$INSTALLED_USER" -x wineserver >/dev/null 2>&1; then relogon_ok=1; break; fi
+            sleep 2
+        done
+    fi
+    if [ "$relogon_ok" -eq 1 ]; then
+        echo "note elevation_switch: enabled, session 0 restarted, and $INSTALLED_USER logged on again"
+    else
+        notok elevation_relogon "$INSTALLED_USER did not get a new desktop after restarting lightdm"; finish
+    fi
+fi
 
 # 3. a user's limited token is refused: netdom reaches the socket from a process outside the system group
 LIM=$(wine_cmd "$INSTALLED_USER" "wine netdom verify" 60 | tr -d '\r')
@@ -336,5 +396,5 @@ BAT
     else notok netdom_rename_consent "$HOST_ANSWER"; fi
 fi
 
-s0_reg reg delete 'HKLM\Software\Wine\Elevation' /v Helper /f >/dev/null
+restore_elevation
 finish

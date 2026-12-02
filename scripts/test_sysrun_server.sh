@@ -141,6 +141,7 @@ c2_wineboot      -                  n   c2
 c2_ptrace        -                  n   c2
 reg_hku          -                  nl  reg
 reg_admin_group  -                  n   reg
+reg_elev_switch  -                  nl  reg
 c3_std           -                  nl  c3
 c3_adm           -                  n   c3
 svc_table        -                  n   svc
@@ -1245,6 +1246,69 @@ chmod 0644 "$CONF"
 prefix_server_env "$ADM" -k || true; prefix_server_env "$ADM" -w
 true; ); section_leave $?; fi
 
+if section reg_elev_switch; then set +e; ( section_enter
+# B84, B115 (docs/ELEVATION_SWITCH_DESIGN.md): on a session 0 machine the elevation switch is a boot setting, as
+# EnableLUA is on Windows. Session 0 fixes it when it starts; a user's server takes session 0's value when it registers
+# and keeps it; ntdll and the other readers ask their server; a session whose session 0 comes back with another value
+# ends. Elevation is enforced here (section 7's setup).
+echo "--- the elevation switch is fixed when session 0 starts (B84, B115)"
+pol() { probe "$1" "$2" elevation-policy | tr -d '\r'; }
+s0_pol() { s0_run "$ROOT/probes/probe64.exe" elevation-policy "$WINM"; }
+user_server_gone() { local i; for i in $(seq 1 200); do pgrep -u "$1" -x wineserver >/dev/null || return 0; sleep 0.1; done; return 1; }
+for u in "$STD" "$ADM"; do prefix_server_env "$u" -k || true; prefix_server_env "$u" -w; done
+OUT="$(pol "$STD" 64)"
+grep -q '^elevation_enforced=1$' <<<"$OUT" && grep -q '^helper_value=set$' <<<"$OUT" ||
+    { echo "$OUT" >&2; fail "elevation is not enforced before the change"; }
+
+# the value goes away while session 0 runs: nothing changes until session 0 restarts
+s0_run reg delete 'HKLM\Software\Wine\Elevation' /v Helper /f >/dev/null
+OUT="$(s0_pol)"
+grep -q '^elevation_enforced=1$' <<<"$OUT" && grep -q '^helper_value=unset$' <<<"$OUT" ||
+    { echo "$OUT" >&2; fail "session 0 followed a run-time change of the elevation switch"; }
+ok c2_elev_switch_fixed_in_session0
+for arch in 64 32; do
+    OUT="$(pol "$STD" $arch)"   # a server that registers after the change takes session 0's fixed value
+    grep -q '^elevation_enforced=1$' <<<"$OUT" && grep -q '^helper_value=unset$' <<<"$OUT" ||
+        { echo "$OUT" >&2; fail "$arch-bit: ntdll's answer is not the server's fixed value"; }
+    ok "c2_elev_switch_ntdll_agrees_with_server_$arch"
+done
+wine_as "$STD" reg add 'HKLM\Software\WexElevSwitch' /v std /d 1 /f >/dev/null 2>&1 &&
+    fail "a standard user wrote HKLM after the switch was removed at run time"
+ok c2_elev_switch_limited_write_still_denied
+
+# session 0 restarts with the value gone: a running session ends; a new logon gets the new value
+probe "$STD" 64 hold >/dev/null 2>&1 &
+HOLD=$!
+for i in $(seq 1 100); do pgrep -u "$STD" -x wineserver >/dev/null && break; sleep 0.1; done
+pgrep -u "$STD" -x wineserver >/dev/null || fail "the user's server did not start"
+s0_stop; s0_start
+user_server_gone "$STD" || { ps -o pid,etime,args -u "$STD" >&2; fail "the user's server kept running after session 0 came back with another elevation policy"; }
+kill "$HOLD" 2>/dev/null || true; wait "$HOLD" 2>/dev/null || true   # gone already when its session ended
+ok c2_elev_switch_relink_with_other_policy_ends_session
+OUT="$(pol "$STD" 64)"
+grep -q '^elevation_enforced=0$' <<<"$OUT" || { echo "$OUT" >&2; fail "a new logon after the restart did not get the new value"; }
+ok c2_elev_switch_after_restart
+
+# the same value after a restart: the session relinks and keeps running
+probe "$STD" 64 hold >/dev/null 2>&1 &
+HOLD=$!
+for i in $(seq 1 100); do pgrep -u "$STD" -x wineserver >/dev/null && break; sleep 0.1; done
+s0_stop; s0_start
+sleep 3
+pgrep -u "$STD" -x wineserver >/dev/null || fail "the user's server ended although session 0 came back with the same policy"
+kill "$HOLD" 2>/dev/null || true; wait "$HOLD" 2>/dev/null || true   # gone already when its session ended
+ok c2_elev_switch_relink_with_same_policy_keeps_session
+
+# back to enforced, as the next sections need it
+s0_run reg add 'HKLM\Software\Wine\Elevation' /v Helper /t REG_SZ /d 'C:\windows\system32\consent.exe' /f >/dev/null
+s0_stop; s0_start
+for u in "$STD" "$ADM"; do prefix_server_env "$u" -k || true; prefix_server_env "$u" -w; done
+OUT="$(pol "$STD" 64)"
+grep -q '^elevation_enforced=1$' <<<"$OUT" || { echo "$OUT" >&2; fail "elevation is not enforced again after the restore"; }
+# session 0's restarts start its services, which make system32\GroupPolicy (Group Policy's own folder): kept (B199)
+sec_leaves system32/GroupPolicy
+true; ); section_leave $?; fi
+
 # ---- 8. the system role (C3), elevation enforced --------------------------------------------------------------
 # services.exe, winedevice.exe and the LocalSystem service report SYSTEM; the LocalService and NetworkService
 # services report their accounts and have no system group; a limited and a standard user cannot get at the system
@@ -1380,6 +1444,7 @@ for u in $C3_USERS; do
             expect_in "c3_${nm}_service_in_console_logon" "$f" group=S-1-2-1:enabled
             expect_in "c3_${nm}_service_in_this_organization" "$f" group=S-1-5-15:enabled
             expect_fact "c3_${nm}_service_cannot_write_machine_root" "$f" machine_root_write denied
+            expect_fact "c3_${nm}_service_cannot_delete_profile_root" "$f" profile_root_delete 0xc0000121   # B65
         done
         # native table (docs/ELEVATION_LOCAL_VALIDATION_WORKORDER.md); SeImpersonate stays enabled (documented default)
         expect_privs c3_localservice_service_privileges "$SVCDIR/ls.txt" SeAssignPrimaryTokenPrivilege:D SeAuditPrivilege:D \
@@ -3765,6 +3830,10 @@ run_as "$ADM" bash -c 'head -c 70000 /dev/urandom > "$1"' _ "/home/$ADM/wexel/ms
 MSIX="$(winpath /home/$ADM/wexel/msi/msiexec.exe)"; MSIPKG="$(winpath /home/$ADM/wexel/msi/pkg.msi)"
 bp c4_msiexec_package_path_and_hash_reach_the_elevated_process "$ADM" 64 docrun "$MSIX" "$MSIPKG" "$(winpath $EL/out.doc)"
 bp c4_existing_writer_on_the_package_is_denied "$ADM" 64 docwriter "$MSIX" "$MSIPKG" "$(winpath $EL/out.docw)"
+# B63: a package form the broker does not read runs with WEXELEVATE_DOC_NONE (msi then opens only cached packages);
+# /y and /z (msiexec loads the DLL itself) are refused
+bp c4_msiexec_unread_package_runs_marked_unfrozen "$ADM" 64 docnone "$MSIX" "$MSIPKG" "$(winpath $EL/out.docnone)"
+bp c4_msiexec_dll_registration_is_refused "$ADM" 64 docdll "$MSIX" "$MSIPKG" "$(winpath $EL/out.docdll)"
 
 # the package replaced while the consent is pending: renamed over the path from Unix, as for the image
 el_clean; touch "$EL/wait-for-gate" "$EL/approve.msiexec.exe"
@@ -4580,7 +4649,10 @@ el_down "$ADM"
 true; ); section_leave $?; fi
 
 if section sd_policy; then set +e; ( section_enter
-# -- the policy: absent is 5 (click consent), 0 and unknown values are refused, PromptOnSecureDesktop 0 stays on Default
+# -- the policy, as Windows reads ConsentPromptBehaviorAdmin (measured on Windows 10 22H2, owner's decision
+# 2026-12-02): absent, 2, 4, 5 and an unknown number ask for consent; 0 elevates without a prompt; 1 and 3 ask for
+# credentials, which fail closed here (21) until they can be verified; 1 and 2 use the secure desktop even with
+# PromptOnSecureDesktop 0, 3, 4 and 5 then stay on Default
 set_val "$POLSEC" ConsentPromptBehaviorAdmin none
 el_up "$ADM"
 sd_request 1223            # no value: Windows' default 5
@@ -4589,14 +4661,30 @@ pkill -u "$ADM" -f "wexelevate_probe64.exe run" 2>/dev/null || true
 wait "$CSP" 2>/dev/null || true; wait_no_consent; wait_input_default || fail "default policy: the input did not return"
 ok sd_default_policy_is_click_consent_on_the_secure_desktop
 el_down "$ADM"
-for v in 0 1 3 4; do
+for v in 4 7; do
     set_val "$POLSEC" ConsentPromptBehaviorAdmin "$v"
     el_up "$ADM"
-    bp "sd_policy_${v}_is_refused" "$ADM" 64 run "$(winpath /home/$ADM/wexel/p64.exe)" 21 "$(winpath $EL/out.sd)" -
+    sd_request 1223
+    input_secure || fail "policy $v: the prompt is not on the secure desktop"
+    pkill -u "$ADM" -f "wexelevate_probe64.exe run" 2>/dev/null || true
+    wait "$CSP" 2>/dev/null || true; wait_no_consent; wait_input_default || fail "policy $v: the input did not return"
+    ok "sd_policy_${v}_is_click_consent"
+    el_down "$ADM"
+done
+for v in 1 3; do
+    set_val "$POLSEC" ConsentPromptBehaviorAdmin "$v"
+    el_up "$ADM"
+    bp "sd_policy_${v}_credentials_fail_closed" "$ADM" 64 run "$(winpath /home/$ADM/wexel/p64.exe)" 21 "$(winpath $EL/out.sd)" -
     ! real_consent || fail "policy $v: a window appeared"
     el_down "$ADM"
 done
-set_policy 2 1 || fail "the policy value was not set"
+set_val "$POLSEC" ConsentPromptBehaviorAdmin 0
+el_up "$ADM"
+el_clean   # the elevated probe writes its facts there
+bp sd_policy_0_elevates_without_a_prompt "$ADM" 64 run "$(winpath /home/$ADM/wexel/p64.exe)" 0 "$(winpath $EL/out.sd)" -
+! real_consent || fail "policy 0: a window appeared"
+el_down "$ADM"
+set_policy 5 1 || fail "the policy value was not set"
 set_val "$POLSEC" PromptOnSecureDesktop 0
 el_up "$ADM"
 sd_request 1223
@@ -4605,6 +4693,14 @@ x11_free || fail "PromptOnSecureDesktop=0: the display is grabbed"
 XD key Escape
 sd_done "PromptOnSecureDesktop 0"
 ok sd_prompt_on_secure_desktop_0_stays_on_default
+el_down "$ADM"
+set_val "$POLSEC" ConsentPromptBehaviorAdmin 2
+el_up "$ADM"
+sd_request 1223
+input_secure || fail "policy 2 with PromptOnSecureDesktop 0: the prompt is not on the secure desktop"
+pkill -u "$ADM" -f "wexelevate_probe64.exe run" 2>/dev/null || true
+wait "$CSP" 2>/dev/null || true; wait_no_consent; wait_input_default || fail "policy 2: the input did not return"
+ok sd_policy_2_uses_the_secure_desktop_whatever_prompt_on_secure_desktop
 el_down "$ADM"
 set_val "$POLSEC" PromptOnSecureDesktop none
 true; ); section_leave $?; fi
@@ -4898,6 +4994,25 @@ el_cmd c7_s4_alice_installs_into_program_files "$ADM" 'mkdir "C:\Program Files\S
 [ -f "$PF/SharedTool/tool.bat" ] || { ls -la "$PF" >&2; fail "S4: the elevated session did not install SharedTool"; }
 [ "$(stat -c %G "$PF/SharedTool/tool.bat")" = "$GRP" ] || [ "$(stat -c %U "$PF/SharedTool/tool.bat")" = "$ADM" ] || fail "S4: unexpected owner of tool.bat"
 ok c7_s4_alice_installs_into_program_files_through_the_broker
+# B41: a directory and a file that an elevated administrator creates on the machine root with a descriptor (SYSTEM
+# and NetworkService full control, as Office's setup does for its licensing folder) keep the system group's bits, so
+# the service accounts can use them (neither the owner nor Everyone is in that DACL); a DACL set later already did
+x86_64-w64-mingw32-gcc -O2 -Wall -o "$ROOT/probes/createsd64.exe" "$SRC/scripts/create_sd_probe.c" -ladvapi32 ||
+    fail "B41: cannot build the probe"
+chmod 0755 "$ROOT/probes/createsd64.exe"
+B41D="$M/drive_c/ProgramData/WexB41"; rm -rf "$B41D"
+install -d -m 1777 "$ROOT/b41"; rm -f "$ROOT/b41/out.txt"
+el_cmd c7_s4_b41_probe "$ADM" "$(winpath "$ROOT/probes/createsd64.exe") C:\\ProgramData\\WexB41 > $(winpath "$ROOT/b41/out.txt")"
+# (Windows: the folder is made, the file in it is refused to the administrator, whom the DACL does not name; here the
+# system group stands for SYSTEM, the services and an elevated administrator alike, so the file may be made: then it
+# has the group bits too)
+B41DM="$(stat -c %a "$B41D" 2>/dev/null || true)"; B41FM="$(stat -c %a "$B41D/file.txt" 2>/dev/null || true)"
+grep -q '^dir=OK' "$ROOT/b41/out.txt" && [ "${B41DM: -2:1}" = 7 ] &&
+    { [ -z "$B41FM" ] || [ "${B41FM: -2:1}" = 6 ] || [ "${B41FM: -2:1}" = 7 ]; } ||
+    { cat "$ROOT/b41/out.txt" >&2; ls -la "$B41D" >&2
+      fail "B41: the new directory and file lost the system group's bits ($B41DM / $B41FM)"; }
+rm -rf "$B41D"
+ok b41_created_with_descriptor_keeps_system_group_bits
 el_down "$ADM"
 el_up "$STD"
 OUT="$(as_wine "$STD" cmd.exe /c 'C:\Program Files\SharedTool\tool.bat')"
@@ -5054,6 +5169,69 @@ grep -q '^"v"="std-hkcu"' "/home/$STD/.wine/user.reg" || fail "T4a: user.reg doe
     fail "T4a: the value is not there in the next session"
 el_down "$STD"
 ok st_user_hive_held_by_session0_and_written_to_user_reg
+# B113: the server's exit waits for session 0's last save while session 0 is busy, as it is at a logon (B26), when a
+# greeter's server ends right after saving the last user's name; it gave up after 2 s of silence
+wine_as "$STD" reg add 'HKCU\Software\WexT4Busy' /v v /d busy /f >/dev/null 2>&1 || fail "B113: a standard user's HKCU write"
+S0PID="$(pgrep -u "$S0U" -x wineserver | head -1)"
+S0PARENT="$(ps -o ppid= -p "$S0PID" | tr -d ' ')"
+kill -STOP "$S0PID"
+# runuser, its parent, stops itself when its child stops (as su does): both go on, or session 0 is never reaped
+( sleep 5; kill -CONT "$S0PID" "$S0PARENT" 2>/dev/null ) &
+CONT=$!
+el_down "$STD"   # the server exits while session 0 does not answer for 5 s
+wait "$CONT" || true
+grep -q '^"v"="busy"' "/home/$STD/.wine/user.reg" || fail "B113: the server ended before session 0's last save of the user's hive"
+ok st_server_exit_waits_for_a_busy_session0
+# The user's hive is in use while the server serves it, as a loaded NTUSER.DAT is on Windows (measured on Windows 11
+# with the same probe, 2026-12-01: attributes=OPENED, read/write/delete=error 32, replace=error 5, folder_rename=error
+# 32): a program of the session cannot change it behind session 0
+HP="$ROOT/probes/hiveprobe"
+x86_64-w64-mingw32-gcc -O2 -Wall -municode -o "${HP}64.exe" "$SRC/scripts/hive_in_use_probe.c" &&
+    i686-w64-mingw32-gcc -O2 -Wall -municode -o "${HP}32.exe" "$SRC/scripts/hive_in_use_probe.c" || fail "cannot build the hive probe"
+chmod 0755 "${HP}64.exe" "${HP}32.exe"
+for arch in 64 32; do
+    OUT="$(as_wine "$STD" "${HP}$arch.exe" "$(winpath "/home/$STD/.wine/user.reg")")"
+    WANT='attributes=OPENED read=error 32 write=error 32 delete=error 32 replace=error 5 folder_rename=error 32'
+    [ "$(tr '\n' ' ' <<<"$OUT" | sed 's/ $//')" = "$WANT" ] || {
+        echo "$OUT" >&2; wine_as "$STD" "${HP}$arch.exe" "$(winpath "/home/$STD/.wine/user.reg")" 2>&1 | grep note >&2
+        ls -la "/home/$STD" "/home/$STD/.wine" >&2; findmnt -T "/home/$STD/.wine" >&2
+        fail "$arch-bit: the user's hive is not in use as on Windows"; }
+    ok "st_user_hive_in_use_as_on_windows_$arch"
+done
+# (session 0 may write user.reg meanwhile: the probe's own start changes HKCU) still the hive, not the probe's empty file
+head -1 "/home/$STD/.wine/user.reg" | grep -q '^WINE REGISTRY' || fail "the probe replaced user.reg"
+[ ! -e "/home/$STD/.wine/hive-probe.tmp" ] || fail "the probe left its file behind"
+# B177: a new object's descriptor is checked at creation as on Windows (same probe on Windows 11, standard user,
+# 2026-12-02: the lines below): an owner the user may not assign 1307, a label above its own 1314 (it holds no
+# SeRelabelPrivilege), an audit entry 1314; an event, a key in the user's hive (served by session 0) and a pipe; an
+# existing key opens whatever the descriptor
+NP="$ROOT/probes/newobjsd"
+x86_64-w64-mingw32-gcc -O2 -Wall -o "${NP}64.exe" "$SRC/scripts/new_object_sd_probe.c" -ladvapi32 &&
+    i686-w64-mingw32-gcc -O2 -Wall -o "${NP}32.exe" "$SRC/scripts/new_object_sd_probe.c" -ladvapi32 || fail "cannot build the B177 probe"
+chmod 0755 "${NP}64.exe" "${NP}32.exe"
+WANT='event_owner_self=OK event_owner_system=error 1307 event_label_low=OK event_label_high=error 1314 event_label_system=error 1314 event_audit=error 1314 key_owner_system=error 1307 key_label_high=error 1314 key_existing_owner_system=OK pipe_owner_system=error 1307'
+for arch in 64 32; do
+    OUT="$(as_wine "$STD" "${NP}$arch.exe" | tr -d '\r')"
+    [ "$(tr '\n' ' ' <<<"$OUT" | sed 's/ $//')" = "$WANT" ] || { echo "$OUT" >&2; fail "$arch-bit: a new object's descriptor is not checked as on Windows"; }
+    ok "b177_new_object_descriptor_checked_as_on_windows_$arch"
+done
+# B94: a process gets its token's descriptor (owner, default DACL, its integrity as a no-write-up, no-read-up label),
+# so a Low process of the same user may only query, synchronize with and terminate a Medium one (Windows 11, the same
+# probe, 2026-12-02: the child lines below; before B94 it had no descriptor and every open worked)
+PP="$ROOT/probes/procsd"
+x86_64-w64-mingw32-gcc -O2 -Wall -o "${PP}64.exe" "$SRC/scripts/process_sd_probe.c" -ladvapi32 &&
+    i686-w64-mingw32-gcc -O2 -Wall -o "${PP}32.exe" "$SRC/scripts/process_sd_probe.c" -ladvapi32 || fail "cannot build the B94 probe"
+chmod 0755 "${PP}64.exe" "${PP}32.exe"
+WANT='query_limited=OPENED synchronize=OPENED query=error 5 vm_read=error 5 vm_write=error 5 terminate=OPENED dup_handle=error 5 read_control=error 5 thread_query_limited=OPENED thread_synchronize=OPENED thread_query=error 5 thread_get_context=error 5 thread_set_context=error 5 thread_suspend=error 5 thread_terminate=error 5 thread_read_control=error 5'
+for arch in 64 32; do
+    OUT="$(as_wine "$STD" "${PP}$arch.exe" | tr -d '\r')"
+    [ "$(grep -v '^self=\|^self_thread=\|^low_child=' <<<"$OUT" | tr '\n' ' ' | sed 's/ $//')" = "$WANT" ] ||
+        { echo "$OUT" >&2; fail "$arch-bit: a Low process opens a Medium one beyond what Windows allows"; }
+    grep -q '^self=.*(ML;;NWNR;;;ME)' <<<"$OUT" || { echo "$OUT" >&2; fail "$arch-bit: the process has no Medium no-write-up, no-read-up label"; }
+    grep -q '^low_child=.*(ML;;NWNR;;;LW)' <<<"$OUT" || { echo "$OUT" >&2; fail "$arch-bit: the Low child has no Low label"; }
+    ok "b94_low_process_opens_medium_one_as_on_windows_$arch"
+done
+el_down "$STD"
 true; ); section_leave $?; fi
 if section s0_virt; then set +e; ( section_enter
 # T2b: the virtual store. A 32-bit program of a standard user writes under HKLM\Software: the write goes to the
@@ -6480,6 +6658,20 @@ b164 b164_proxy_end_never_holds_write_dac proxy WexB164D
 b164 b164_generic_all_is_refused_on_a_proxy_end open WexB164D 10000000 e5   # GA holds WRITE_DAC, WRITE_OWNER
 b164 b164_instance_bit_gives_no_authority instance WexB164A
 B164B=32 b164 b164_32bit_client open WexB164A c0000000 12019f
+# B104: the client's quality of service crosses the bridge; session 0's server impersonates it no higher than asked
+# (the levels measured on Windows 11 for a local pipe; before B104 every bridged client was seen at impersonation).
+# Effective only (asked, or no quality of service, whose default it is): the server sees no disabled privilege; an
+# explicit quality of service without it keeps them (Windows 11: 1 of a standard user's 5 privileges, or all 5).
+# Not checked: delegation (Windows gives 3 locally, Wine caps at 2)
+s0_wine "$B164P" impserve WexB104I 'D:(A;;0x12019f;;;WD)' 240 > "$ROOT/b164-WexB104I.out" 2>&1 &
+for i in $(seq 1 30); do grep -q '^serving=' "$ROOT/b164-WexB104I.out" 2>/dev/null && break; sleep 1; done
+grep -q '^serving=' "$ROOT/b164-WexB104I.out" || { cat "$ROOT/b164-WexB104I.out" >&2; fail "B104: session 0's pipe is not served"; }
+b164 b104_no_quality_of_service_is_impersonation_effective_only implevel WexB104I none 2e
+b164 b104_identification_stays_identification implevel WexB104I identification 1
+b164 b104_impersonation_is_impersonation_with_disabled_privileges implevel WexB104I impersonation 2d
+b164 b104_effective_only_drops_disabled_privileges implevel WexB104I impersonation-effective 2e
+b164 b104_anonymous_gives_no_impersonation implevel WexB104I anonymous x
+B164B=32 b164 b104_32bit_identification_stays_identification implevel WexB104I identification 1
 pkill -u "$S0U" -f b164probe64.exe 2>/dev/null || true
 kill_servers
 true; ); section_leave $?; fi
@@ -7985,38 +8177,38 @@ grep -qxF 'LockoutBadCount = 3' <<<"$TXT" && grep -qF 'PromptOnSecureDesktop = 4
 # refused: a name that is not in the table, a number out of range, a setting that does not apply (no refresh asked)
 [ "$(secpolset NoSuchSetting 1)" = gpset=1168 ] || fail "secpol: an unknown setting gave $(secpolset NoSuchSetting 1)"
 [ "$(secpolset LockoutBadCount 1000)" = gpset=87 ] || fail "secpol: a threshold of 1000 gave $(secpolset LockoutBadCount 1000)"
-[ "$(secpolset ConsentPromptBehaviorAdmin 3)" = gpset=87 ] || fail "secpol: a prompt behavior of 3 gave $(secpolset ConsentPromptBehaviorAdmin 3)"
-# the writer leaves out a prompt behavior that the elevation service does not implement (0 asks for no prompt), in any
-# spelling of the key and of the type, says so, and applies the rest of the template
+[ "$(secpolset ConsentPromptBehaviorAdmin 6)" = gpset=87 ] || fail "secpol: a prompt behavior of 6 gave $(secpolset ConsentPromptBehaviorAdmin 6)"
+# the writer stores every number of the prompt behavior, as Windows does (the elevation service reads an unknown one as
+# the default 5), in any spelling of the key; a line of another type, or one whose number cannot be read, is left out
+# and said, and the rest of the template is applied
 BS='\'
 CK="MACHINE${BS}Software${BS}Microsoft${BS}Windows${BS}CurrentVersion${BS}Policies${BS}System"
-for variant in "$CK${BS}ConsentPromptBehaviorAdmin=4,0" "$CK${BS}${BS}ConsentPromptBehaviorAdmin=4,0" \
-               "$CK${BS}ConsentPromptBehaviorAdmin=1,0" "${CK,,}${BS}consentpromptbehavioradmin=4,3" \
-               "$CK${BS}ConsentPromptBehaviorAdmin=4,5x"; do
+for variant in "$CK${BS}ConsentPromptBehaviorAdmin=4,0:0x0" "$CK${BS}${BS}ConsentPromptBehaviorAdmin=4,4:0x4" \
+               "${CK,,}${BS}consentpromptbehavioradmin=4,3:0x3" "$CK${BS}ConsentPromptBehaviorAdmin=1,0:-" \
+               "$CK${BS}ConsentPromptBehaviorAdmin=4,5x:-"; do
+    want="${variant##*:}"; variant="${variant%:*}"
     TNAME=consent0.inf gpttmpl '[Unicode]' 'Unicode=yes' '[Version]' 'signature="$CHICAGO$"' 'Revision=1' '[Registry Values]' \
         "$variant" "$CK${BS}PromptOnSecureDesktop=4,0"
     chmod 0644 "$POL/consent0.inf"
     s0_wine reg delete "$SYSK" /v PromptOnSecureDesktop /f >/dev/null 2>&1 || true
     BEFORE="$(as_wine "$STD" reg query "$SYSK" /v ConsentPromptBehaviorAdmin | val ConsentPromptBehaviorAdmin || true)"   # (whatever an earlier check left)
     OUT="$(s0_wine wexpolicy security /machine "$(winpath "$POL/consent0.inf")" | tr -d '\r')" || true
-    # (a value of another type is left out by the type's rule: the two template options are REG_DWORD only)
-    grep -q 'security set=1 not-applicable=1 status=0' <<<"$OUT" && grep -qE 'only the values 2 and 5|only a REG_DWORD \(4\)' <<<"$OUT" ||
-        { echo "$OUT" >&2; fail "secpol: the prompt behavior line was not left out alone ($variant)"; }
+    if [ "$want" = - ]; then
+        grep -q 'security set=1 not-applicable=1 status=0' <<<"$OUT" &&
+            grep -qE 'the value is not a number|only a REG_DWORD \(4\)' <<<"$OUT" ||
+            { echo "$OUT" >&2; fail "secpol: the prompt behavior line was not left out alone ($variant)"; }
+        [ "$(as_wine "$STD" reg query "$SYSK" /v ConsentPromptBehaviorAdmin | val ConsentPromptBehaviorAdmin || true)" = "$BEFORE" ] ||
+            fail "secpol: an unreadable prompt behavior was stored ($variant)"
+    else
+        grep -q 'security set=2 not-applicable=0 status=0' <<<"$OUT" ||
+            { echo "$OUT" >&2; fail "secpol: the prompt behavior was not applied ($variant)"; }
+        [ "$(as_wine "$STD" reg query "$SYSK" /v ConsentPromptBehaviorAdmin | val ConsentPromptBehaviorAdmin || true)" = "$want" ] ||
+            fail "secpol: the prompt behavior is not $want ($variant)"
+    fi
     [ "$(as_wine "$STD" reg query "$SYSK" /v PromptOnSecureDesktop | val PromptOnSecureDesktop)" = 0x0 ] ||
         fail "secpol: the rest of the template was not applied ($variant)"
-    [ "$(as_wine "$STD" reg query "$SYSK" /v ConsentPromptBehaviorAdmin | val ConsentPromptBehaviorAdmin || true)" = "$BEFORE" ] ||
-        fail "secpol: a prompt behavior was stored ($variant)"
 done
-# characters that lower-case to themselves but have an upper-case partner (U+017F for S, U+0131 for I), which the registry
-# server compares by: whether Wine's tables make them the same key or not, the value of the real key must not change
-for variant in "$CK${BS}${BS}ConsentPromptBehaviorAdmın=4,0" "${CK/System/ſystem}${BS}ConsentPromptBehaviorAdmin=4,0"; do
-    TNAME=consent0.inf gpttmpl '[Unicode]' 'Unicode=yes' '[Version]' 'signature="$CHICAGO$"' 'Revision=1' '[Registry Values]' "$variant"
-    chmod 0644 "$POL/consent0.inf"
-    BEFORE="$(as_wine "$STD" reg query "$SYSK" /v ConsentPromptBehaviorAdmin | val ConsentPromptBehaviorAdmin || true)"
-    s0_wine wexpolicy security /machine "$(winpath "$POL/consent0.inf")" >/dev/null || true
-    [ "$(as_wine "$STD" reg query "$SYSK" /v ConsentPromptBehaviorAdmin | val ConsentPromptBehaviorAdmin || true)" = "$BEFORE" ] ||
-        fail "secpol: a spelling with U+0131 or U+017F changed the prompt behavior ($variant)"
-done
+s0_wine reg delete "$SYSK" /v ConsentPromptBehaviorAdmin /f >/dev/null 2>&1 || true
 s0_wine reg delete "$SYSK" /v PromptOnSecureDesktop /f >/dev/null 2>&1 || true
 s0_wine reg delete "$ELEV" /v LockoutBadCount /f >/dev/null 2>&1 || true
 rm -rf "$LGP/Machine" "$LGP/User" "$LGP/Spool"

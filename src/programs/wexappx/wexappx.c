@@ -812,11 +812,16 @@ typedef DWORD (WINAPI *WexElevateRun_t)( const WCHAR *, const WCHAR *, const WCH
  * boundary between a limited and a full token: nothing to ask for, and the command goes on as before (msi does the same). */
 static BOOL elevation_enforced(void)
 {
+    /* B84: the server's answer is the one source (on a session 0 machine fixed for the server's life); the registry
+     * read below is only for a Wine without that export */
+    BOOL (CDECL *server_enforced)(void) = (void *)GetProcAddress( GetModuleHandleW( L"ntdll.dll" ),
+                                                                  "__wine_elevation_enforced" );
     WCHAR value[MAX_PATH];
     DWORD type, size = sizeof(value) - sizeof(WCHAR);
     HKEY key;
     LSTATUS status;
 
+    if (server_enforced) return server_enforced();
     status = RegOpenKeyExW( HKEY_LOCAL_MACHINE, L"Software\\Wine\\Elevation", 0, KEY_READ | KEY_WOW64_64KEY, &key );
     if (status == ERROR_FILE_NOT_FOUND) return FALSE;
     if (status) return TRUE;                       /* unreadable: nothing is assumed */
