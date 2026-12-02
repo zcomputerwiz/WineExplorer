@@ -1283,7 +1283,7 @@ for i in $(seq 1 100); do pgrep -u "$STD" -x wineserver >/dev/null && break; sle
 pgrep -u "$STD" -x wineserver >/dev/null || fail "the user's server did not start"
 s0_stop; s0_start
 user_server_gone "$STD" || { ps -o pid,etime,args -u "$STD" >&2; fail "the user's server kept running after session 0 came back with another elevation policy"; }
-kill "$HOLD" 2>/dev/null; wait "$HOLD" 2>/dev/null
+kill "$HOLD" 2>/dev/null || true; wait "$HOLD" 2>/dev/null || true   # gone already when its session ended
 ok c2_elev_switch_relink_with_other_policy_ends_session
 OUT="$(pol "$STD" 64)"
 grep -q '^elevation_enforced=0$' <<<"$OUT" || { echo "$OUT" >&2; fail "a new logon after the restart did not get the new value"; }
@@ -1296,7 +1296,7 @@ for i in $(seq 1 100); do pgrep -u "$STD" -x wineserver >/dev/null && break; sle
 s0_stop; s0_start
 sleep 3
 pgrep -u "$STD" -x wineserver >/dev/null || fail "the user's server ended although session 0 came back with the same policy"
-kill "$HOLD" 2>/dev/null; wait "$HOLD" 2>/dev/null
+kill "$HOLD" 2>/dev/null || true; wait "$HOLD" 2>/dev/null || true   # gone already when its session ended
 ok c2_elev_switch_relink_with_same_policy_keeps_session
 
 # back to enforced, as the next sections need it
@@ -1305,6 +1305,8 @@ s0_stop; s0_start
 for u in "$STD" "$ADM"; do prefix_server_env "$u" -k || true; prefix_server_env "$u" -w; done
 OUT="$(pol "$STD" 64)"
 grep -q '^elevation_enforced=1$' <<<"$OUT" || { echo "$OUT" >&2; fail "elevation is not enforced again after the restore"; }
+# session 0's restarts start its services, which make system32\GroupPolicy (Group Policy's own folder): kept (B199)
+sec_leaves system32/GroupPolicy
 true; ); section_leave $?; fi
 
 # ---- 8. the system role (C3), elevation enforced --------------------------------------------------------------
