@@ -4967,6 +4967,25 @@ el_cmd c7_s4_alice_installs_into_program_files "$ADM" 'mkdir "C:\Program Files\S
 [ -f "$PF/SharedTool/tool.bat" ] || { ls -la "$PF" >&2; fail "S4: the elevated session did not install SharedTool"; }
 [ "$(stat -c %G "$PF/SharedTool/tool.bat")" = "$GRP" ] || [ "$(stat -c %U "$PF/SharedTool/tool.bat")" = "$ADM" ] || fail "S4: unexpected owner of tool.bat"
 ok c7_s4_alice_installs_into_program_files_through_the_broker
+# B41: a directory and a file that an elevated administrator creates on the machine root with a descriptor (SYSTEM
+# and NetworkService full control, as Office's setup does for its licensing folder) keep the system group's bits, so
+# the service accounts can use them (neither the owner nor Everyone is in that DACL); a DACL set later already did
+x86_64-w64-mingw32-gcc -O2 -Wall -o "$ROOT/probes/createsd64.exe" "$SRC/scripts/create_sd_probe.c" -ladvapi32 ||
+    fail "B41: cannot build the probe"
+chmod 0755 "$ROOT/probes/createsd64.exe"
+B41D="$M/drive_c/ProgramData/WexB41"; rm -rf "$B41D"
+install -d -m 1777 "$ROOT/b41"; rm -f "$ROOT/b41/out.txt"
+el_cmd c7_s4_b41_probe "$ADM" "$(winpath "$ROOT/probes/createsd64.exe") C:\\ProgramData\\WexB41 > $(winpath "$ROOT/b41/out.txt")"
+# (Windows: the folder is made, the file in it is refused to the administrator, whom the DACL does not name; here the
+# system group stands for SYSTEM, the services and an elevated administrator alike, so the file may be made: then it
+# has the group bits too)
+B41DM="$(stat -c %a "$B41D" 2>/dev/null || true)"; B41FM="$(stat -c %a "$B41D/file.txt" 2>/dev/null || true)"
+grep -q '^dir=OK' "$ROOT/b41/out.txt" && [ "${B41DM: -2:1}" = 7 ] &&
+    { [ -z "$B41FM" ] || [ "${B41FM: -2:1}" = 6 ] || [ "${B41FM: -2:1}" = 7 ]; } ||
+    { cat "$ROOT/b41/out.txt" >&2; ls -la "$B41D" >&2
+      fail "B41: the new directory and file lost the system group's bits ($B41DM / $B41FM)"; }
+rm -rf "$B41D"
+ok b41_created_with_descriptor_keeps_system_group_bits
 el_down "$ADM"
 el_up "$STD"
 OUT="$(as_wine "$STD" cmd.exe /c 'C:\Program Files\SharedTool\tool.bat')"
