@@ -7057,6 +7057,27 @@ Wine `claude/b94-process-sd` (base a9bbe92e): `server/process.c`, `server/token.
     process mapping adds PROCESS_QUERY_LIMITED_INFORMATION to its read and write rights.
   - sechost prints labels (`ML`, NW/NR/NX) for LABEL_SECURITY_INFORMATION; the label entries only when the SACL was
     not asked for.
-- **Not done:** threads still have no descriptor unless the system role gives one.
+- **Threads** (Wine 071a4faa): a thread gets its process token's descriptor the same way; a Low process may
+  open a Medium thread for query-limited and synchronize only (measured). The label masks come from the type's own
+  generic mapping, passed to `token_access_check` apart from the mapping used for the ACEs.
 - **Measured** (wexgpo2): `s0_hive` `b94_*` rows pass 64/32 (fail before); advapi32:security has only the known
   B170 failures.
+
+## B41: a machine-root file or directory created with a descriptor keeps the system group's bits (2026-12-02)
+
+Wine `claude/b41-create-sd` (f9814213, base a9bbe92e): `server/file.c` (`create_file`, `sd_has_deny`).
+
+- **Fault:** a file or directory created with a descriptor got its Unix mode from the owner's and Everyone's ACEs
+  only. A folder an elevated administrator created on the machine root for SYSTEM and NetworkService (Office's
+  licensing folder) became mode 2000, and CreateDirectory itself failed with 5 (the server could not open it).
+- **Change:**
+  - When the parent is a setgid directory (the new object takes its group), the group bits come from the ACEs for
+    SYSTEM, the service accounts, Administrators and Everyone (`sd_system_group_mode`, as `file_set_sd` already
+    does).
+  - When the DACL gives the creator (the Unix owner, in the system group) nothing and denies nothing, it keeps the
+    group's bits.
+- **Deviation:** the system group stands for an elevated administrator as well, so the administrator may also write
+  in such a folder; Windows refuses it, because the DACL names only SYSTEM and NetworkService.
+- **Accepted:** the parent is looked up apart from the create; whoever can swap a component of the creator's path
+  in between already decides where the file goes.
+- **Measured:** suite `c7_s4` `b41_*` passes; before the change the folder was 2000 and CreateDirectory failed.

@@ -27,7 +27,9 @@ and keep both sides of `STOCK_CHANGES.md`.
 | B104 | `claude/bugfix-round4` (probe, suite rows, docs) | `claude/b104-bridge-sqos` (7e05cc99, on the B84 branch efa57f69) | six `b104_*` rows (`s0_bridge`): the first fails without, all pass with; kernel32:pipe only B170's | lab-verified against Windows 11, Codex reviewed |
 | B89 | `claude/bugfix-round4` (`wexshellpolicy.h`, gpedit text, probe) | `claude/b89-shell-policy` (a9c01190, base a9bbe92e) | Wine `shell32:restrict` (12 cases, also on Windows 11) | lab + Windows 11 verified, Codex reviewed |
 | B177 | `claude/bugfix-round4` (probe, suite rows, docs) | `claude/b177-new-object-sd` (base a9bbe92e) | `b177_new_object_descriptor_checked_as_on_windows_64`/`_32` (`s0_hive`): fail without, pass with; `s0_xsection` passes | lab + Windows 11 verified, Codex reviewed |
-| B94 | `claude/bugfix-round4` (probe, suite rows, docs) | `claude/b94-process-sd` (head f358749b, base a9bbe92e) | `b94_low_process_opens_medium_one_as_on_windows_64`/`_32` (`s0_hive`): fail without, pass with | lab + Windows 11 verified, Codex reviewed (its 3 points fixed) |
+| B94 | `claude/bugfix-round4` (probe, suite rows, docs) | `claude/b94-process-sd` (head 071a4faa, base a9bbe92e) | `b94_low_process_opens_medium_one_as_on_windows_64`/`_32` (`s0_hive`): fail without, pass with | lab + Windows 11 verified, Codex reviewed (its 3 points fixed) |
+| B41 (creation) | `claude/bugfix-round4` (probe, suite row, docs) | `claude/b41-create-sd` (head f9814213, base a9bbe92e) | `b41_created_with_descriptor_keeps_system_group_bits` (`c7_s4`): fails without, passes with | lab-verified, Codex reviewed (its 2 points fixed) |
+| B8 | (docs only) | `claude/b8-msi-basic-ui` (**not ready**: UI-thread rework in progress) | msi tests; `/qb` under Xvfb | do not merge yet |
 | B84, B115 | `claude/b84-b115-design` (design note, wexappx, setup, AD tests, suite section, docs) | `claude/b84-b115-elevation-switch` (efa57f69, base 1422dfde below, on a9bbe92e) | section `reg_elev_switch` (7 rows): 7 passed on wexgpo2; groups `reg`, `c3`, `own`: 153 passed | lab-verified (own WoW64 build), Codex: design 2 rounds, implementation reviewed |
 | B113, B48 | `claude/b84-b115-design` (suite row, docs) | `claude/b113-hive-exit-wait` (head 23270cde, base a9bbe92e) | `st_server_exit_waits_for_a_busy_session0` (`s0_hive`): fails without, passes with the fix | lab-verified (own build), Codex reviewed |
 | (no row; Codex, B83 review) | same branch (STOCK_CHANGES) | `claude/sd-size-limit` (247fe08f, base a9bbe92e) | none (lab probe) | lab-verified 64/32, Codex reviewed |
@@ -36,9 +38,9 @@ and keep both sides of `STOCK_CHANGES.md`.
 | (no row; found with B84) | in the same branch (STOCK_CHANGES entry) | `claude/services-elevation-fail-closed` (1422dfde, base a9bbe92e; contained in the B84 branch) | none | builds, smoke-tested; Codex: no defect, its open point checked (a missing parent key gives `STATUS_OBJECT_NAME_NOT_FOUND`, `server/registry.c` `open_key_prefix`, so still "unset") |
 
 **Wine merge:** take `claude/b104-bridge-sqos` (it contains the B84 branch and the services fix), `claude/b89-shell-policy`,
-`claude/b177-new-object-sd`, `claude/b94-process-sd`,
+`claude/b177-new-object-sd`, `claude/b94-process-sd`, `claude/b41-create-sd`,
 the four bug branches and the four small ones (`claude/b113-hive-exit-wait`, `claude/sd-size-limit`,
-`claude/sc-least-access`, `claude/hive-in-use-guard`). All twelve merge together cleanly onto a9bbe92e (merge-tree,
+`claude/sc-least-access`, `claude/hive-in-use-guard`). All thirteen (fourteen with B8) merge together cleanly onto a9bbe92e (merge-tree,
 2026-12-02). The B84 branch bumps the server protocol (1007), and B104 bumps the session 0 link version to 14, so
 session 0 and the users' servers must come from the same build, as always.
 
@@ -122,6 +124,21 @@ Checked again on 2026-12-01 against the newer heads:
   - Two sections fail, both from this lab tree: B63's rows (c4_msi_doc) need B63's Wine branch, which this build
     lacks; B65's row (c3_std) needs B65's service probe source, which my run did not copy.
   - No section that this round touches fails.
+- **B94 threads, done** (Wine 071a4faa). Windows 11 measured: a Low process gets only query-limited and synchronize
+  on a Medium thread. The label masks now come from the type's own generic mapping, passed separately to
+  `token_access_check`. Codex's one point compared against an intermediate commit; NtAccessCheck is unchanged against
+  the base.
+- **B41 creation part, fixed** (Wine `claude/b41-create-sd` f9814213). It was worse than the row said: the
+  elevated administrator's CreateDirectory for a SYSTEM/NetworkService folder failed outright (mode 2000).
+  - Codex found two points. The owner-bits rule could override an explicit deny: now only without deny entries. A
+    trailing slash named the wrong parent: fixed.
+  - The stat-then-create race is accepted (noted in the code).
+- **B8 (msiexec /qb progress window), implemented but not ready.** Antigravity wrote the basic UI and the
+  `/qb!` and `/qb+` handling; msi tests pass and a real `/qb` install works.
+  - Codex found threading defects; Antigravity is reworking the window onto its own UI thread.
+  - Do not merge `claude/b8-msi-basic-ui` until that is reviewed and tested.
+- **Lab slip, corrected:** a suite run I thought had not started was running when I rebuilt the server under it.
+  I stopped it, cleaned its marker and reran; the B41 results above come from clean runs only.
 - **Delegation this round:**
   - Antigravity: B89 implementation (reviewed and corrected here); audit of stale KNOWN_BUGS rows (running).
   - Qwen: B77 read (correct); B94 analysis (running).
