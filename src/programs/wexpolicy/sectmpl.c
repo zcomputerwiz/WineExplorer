@@ -139,15 +139,6 @@ static DWORD registry_data( INFCONTEXT *ctx, DWORD type, BYTE *data, DWORD room 
     }
 }
 
-/* whether a line of [Registry Values] names the value ConsentPromptBehaviorAdmin of the System policy key, compared as
- * the registry reads names (wexpreg.h: without case, repeated backslashes as one), so that a doubled backslash or a
- * long s does not make another key of it */
-static BOOL is_consent_value( const WCHAR *key, size_t length, const WCHAR *value )
-{
-    return preg_key_is( (const uint8_t *)key, length, PREG_SYSTEM_POLICY_KEY ) &&
-           preg_name_is( (const uint8_t *)value, wcslen( value ), "consentpromptbehavioradmin" );
-}
-
 /* either of the two options that only the template sets (wexpreg.h): the elevation service reads them as REG_DWORD */
 static BOOL is_template_option( const WCHAR *key, size_t length, const WCHAR *value )
 {
@@ -188,24 +179,17 @@ static DWORD registry_values( HINF inf, BOOL write )
             }
             continue;
         }
-        /* The elevation service reads ConsentPromptBehaviorAdmin and fails closed for any other number than the two it
-         * implements (2 and 5): a line that would store another value (0 asks for no prompt at all) is left out as not
-         * applicable, and said. */
-        if (is_consent_value( path + 8, name - (path + 8), name + 1 ))
+        /* Every number is stored, as on Windows: the elevation service reads ConsentPromptBehaviorAdmin as Windows does
+         * (wexpreg.h; an unknown number is the default 5). A line whose number cannot be read is left out as not
+         * applicable, and said, so that the rest of the template still applies. */
+        if (is_template_option( path + 8, name - (path + 8), name + 1 ) && !registry_data( &ctx, type, data, sizeof(data) ))
         {
-            DWORD behavior = 0;
-
-            if (type != REG_DWORD || !registry_data( &ctx, type, data, sizeof(data) )) behavior = 0;
-            else memcpy( &behavior, data, sizeof(behavior) );
-            if (!WEX_CONSENT_ADMIN_SUPPORTED( behavior ))
+            if (write)
             {
-                if (write)
-                {
-                    count_not_applicable++;
-                    say( "wexpolicy: [Registry Values] %ls: only the values 2 and 5 (REG_DWORD) are taken, the line is left out\n", name + 1 );
-                }
-                continue;
+                count_not_applicable++;
+                say( "wexpolicy: [Registry Values] %ls: the value is not a number, the line is left out\n", name + 1 );
             }
+            continue;
         }
         if (!(size = registry_data( &ctx, type, data, sizeof(data) ))) return ERROR_BAD_FORMAT;
         if (!write) continue;

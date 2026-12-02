@@ -4649,7 +4649,10 @@ el_down "$ADM"
 true; ); section_leave $?; fi
 
 if section sd_policy; then set +e; ( section_enter
-# -- the policy: absent is 5 (click consent), 0 and unknown values are refused, PromptOnSecureDesktop 0 stays on Default
+# -- the policy, as Windows reads ConsentPromptBehaviorAdmin (measured on Windows 10 22H2, owner's decision
+# 2026-12-02): absent, 2, 4, 5 and an unknown number ask for consent; 0 elevates without a prompt; 1 and 3 ask for
+# credentials, which fail closed here (21) until they can be verified; 1 and 2 use the secure desktop even with
+# PromptOnSecureDesktop 0, 3, 4 and 5 then stay on Default
 set_val "$POLSEC" ConsentPromptBehaviorAdmin none
 el_up "$ADM"
 sd_request 1223            # no value: Windows' default 5
@@ -4658,14 +4661,30 @@ pkill -u "$ADM" -f "wexelevate_probe64.exe run" 2>/dev/null || true
 wait "$CSP" 2>/dev/null || true; wait_no_consent; wait_input_default || fail "default policy: the input did not return"
 ok sd_default_policy_is_click_consent_on_the_secure_desktop
 el_down "$ADM"
-for v in 0 1 3 4; do
+for v in 4 7; do
     set_val "$POLSEC" ConsentPromptBehaviorAdmin "$v"
     el_up "$ADM"
-    bp "sd_policy_${v}_is_refused" "$ADM" 64 run "$(winpath /home/$ADM/wexel/p64.exe)" 21 "$(winpath $EL/out.sd)" -
+    sd_request 1223
+    input_secure || fail "policy $v: the prompt is not on the secure desktop"
+    pkill -u "$ADM" -f "wexelevate_probe64.exe run" 2>/dev/null || true
+    wait "$CSP" 2>/dev/null || true; wait_no_consent; wait_input_default || fail "policy $v: the input did not return"
+    ok "sd_policy_${v}_is_click_consent"
+    el_down "$ADM"
+done
+for v in 1 3; do
+    set_val "$POLSEC" ConsentPromptBehaviorAdmin "$v"
+    el_up "$ADM"
+    bp "sd_policy_${v}_credentials_fail_closed" "$ADM" 64 run "$(winpath /home/$ADM/wexel/p64.exe)" 21 "$(winpath $EL/out.sd)" -
     ! real_consent || fail "policy $v: a window appeared"
     el_down "$ADM"
 done
-set_policy 2 1 || fail "the policy value was not set"
+set_val "$POLSEC" ConsentPromptBehaviorAdmin 0
+el_up "$ADM"
+el_clean   # the elevated probe writes its facts there
+bp sd_policy_0_elevates_without_a_prompt "$ADM" 64 run "$(winpath /home/$ADM/wexel/p64.exe)" 0 "$(winpath $EL/out.sd)" -
+! real_consent || fail "policy 0: a window appeared"
+el_down "$ADM"
+set_policy 5 1 || fail "the policy value was not set"
 set_val "$POLSEC" PromptOnSecureDesktop 0
 el_up "$ADM"
 sd_request 1223
@@ -4674,6 +4693,14 @@ x11_free || fail "PromptOnSecureDesktop=0: the display is grabbed"
 XD key Escape
 sd_done "PromptOnSecureDesktop 0"
 ok sd_prompt_on_secure_desktop_0_stays_on_default
+el_down "$ADM"
+set_val "$POLSEC" ConsentPromptBehaviorAdmin 2
+el_up "$ADM"
+sd_request 1223
+input_secure || fail "policy 2 with PromptOnSecureDesktop 0: the prompt is not on the secure desktop"
+pkill -u "$ADM" -f "wexelevate_probe64.exe run" 2>/dev/null || true
+wait "$CSP" 2>/dev/null || true; wait_no_consent; wait_input_default || fail "policy 2: the input did not return"
+ok sd_policy_2_uses_the_secure_desktop_whatever_prompt_on_secure_desktop
 el_down "$ADM"
 set_val "$POLSEC" PromptOnSecureDesktop none
 true; ); section_leave $?; fi
@@ -8150,38 +8177,38 @@ grep -qxF 'LockoutBadCount = 3' <<<"$TXT" && grep -qF 'PromptOnSecureDesktop = 4
 # refused: a name that is not in the table, a number out of range, a setting that does not apply (no refresh asked)
 [ "$(secpolset NoSuchSetting 1)" = gpset=1168 ] || fail "secpol: an unknown setting gave $(secpolset NoSuchSetting 1)"
 [ "$(secpolset LockoutBadCount 1000)" = gpset=87 ] || fail "secpol: a threshold of 1000 gave $(secpolset LockoutBadCount 1000)"
-[ "$(secpolset ConsentPromptBehaviorAdmin 3)" = gpset=87 ] || fail "secpol: a prompt behavior of 3 gave $(secpolset ConsentPromptBehaviorAdmin 3)"
-# the writer leaves out a prompt behavior that the elevation service does not implement (0 asks for no prompt), in any
-# spelling of the key and of the type, says so, and applies the rest of the template
+[ "$(secpolset ConsentPromptBehaviorAdmin 6)" = gpset=87 ] || fail "secpol: a prompt behavior of 6 gave $(secpolset ConsentPromptBehaviorAdmin 6)"
+# the writer stores every number of the prompt behavior, as Windows does (the elevation service reads an unknown one as
+# the default 5), in any spelling of the key; a line of another type, or one whose number cannot be read, is left out
+# and said, and the rest of the template is applied
 BS='\'
 CK="MACHINE${BS}Software${BS}Microsoft${BS}Windows${BS}CurrentVersion${BS}Policies${BS}System"
-for variant in "$CK${BS}ConsentPromptBehaviorAdmin=4,0" "$CK${BS}${BS}ConsentPromptBehaviorAdmin=4,0" \
-               "$CK${BS}ConsentPromptBehaviorAdmin=1,0" "${CK,,}${BS}consentpromptbehavioradmin=4,3" \
-               "$CK${BS}ConsentPromptBehaviorAdmin=4,5x"; do
+for variant in "$CK${BS}ConsentPromptBehaviorAdmin=4,0:0x0" "$CK${BS}${BS}ConsentPromptBehaviorAdmin=4,4:0x4" \
+               "${CK,,}${BS}consentpromptbehavioradmin=4,3:0x3" "$CK${BS}ConsentPromptBehaviorAdmin=1,0:-" \
+               "$CK${BS}ConsentPromptBehaviorAdmin=4,5x:-"; do
+    want="${variant##*:}"; variant="${variant%:*}"
     TNAME=consent0.inf gpttmpl '[Unicode]' 'Unicode=yes' '[Version]' 'signature="$CHICAGO$"' 'Revision=1' '[Registry Values]' \
         "$variant" "$CK${BS}PromptOnSecureDesktop=4,0"
     chmod 0644 "$POL/consent0.inf"
     s0_wine reg delete "$SYSK" /v PromptOnSecureDesktop /f >/dev/null 2>&1 || true
     BEFORE="$(as_wine "$STD" reg query "$SYSK" /v ConsentPromptBehaviorAdmin | val ConsentPromptBehaviorAdmin || true)"   # (whatever an earlier check left)
     OUT="$(s0_wine wexpolicy security /machine "$(winpath "$POL/consent0.inf")" | tr -d '\r')" || true
-    # (a value of another type is left out by the type's rule: the two template options are REG_DWORD only)
-    grep -q 'security set=1 not-applicable=1 status=0' <<<"$OUT" && grep -qE 'only the values 2 and 5|only a REG_DWORD \(4\)' <<<"$OUT" ||
-        { echo "$OUT" >&2; fail "secpol: the prompt behavior line was not left out alone ($variant)"; }
+    if [ "$want" = - ]; then
+        grep -q 'security set=1 not-applicable=1 status=0' <<<"$OUT" &&
+            grep -qE 'the value is not a number|only a REG_DWORD \(4\)' <<<"$OUT" ||
+            { echo "$OUT" >&2; fail "secpol: the prompt behavior line was not left out alone ($variant)"; }
+        [ "$(as_wine "$STD" reg query "$SYSK" /v ConsentPromptBehaviorAdmin | val ConsentPromptBehaviorAdmin || true)" = "$BEFORE" ] ||
+            fail "secpol: an unreadable prompt behavior was stored ($variant)"
+    else
+        grep -q 'security set=2 not-applicable=0 status=0' <<<"$OUT" ||
+            { echo "$OUT" >&2; fail "secpol: the prompt behavior was not applied ($variant)"; }
+        [ "$(as_wine "$STD" reg query "$SYSK" /v ConsentPromptBehaviorAdmin | val ConsentPromptBehaviorAdmin || true)" = "$want" ] ||
+            fail "secpol: the prompt behavior is not $want ($variant)"
+    fi
     [ "$(as_wine "$STD" reg query "$SYSK" /v PromptOnSecureDesktop | val PromptOnSecureDesktop)" = 0x0 ] ||
         fail "secpol: the rest of the template was not applied ($variant)"
-    [ "$(as_wine "$STD" reg query "$SYSK" /v ConsentPromptBehaviorAdmin | val ConsentPromptBehaviorAdmin || true)" = "$BEFORE" ] ||
-        fail "secpol: a prompt behavior was stored ($variant)"
 done
-# characters that lower-case to themselves but have an upper-case partner (U+017F for S, U+0131 for I), which the registry
-# server compares by: whether Wine's tables make them the same key or not, the value of the real key must not change
-for variant in "$CK${BS}${BS}ConsentPromptBehaviorAdmın=4,0" "${CK/System/ſystem}${BS}ConsentPromptBehaviorAdmin=4,0"; do
-    TNAME=consent0.inf gpttmpl '[Unicode]' 'Unicode=yes' '[Version]' 'signature="$CHICAGO$"' 'Revision=1' '[Registry Values]' "$variant"
-    chmod 0644 "$POL/consent0.inf"
-    BEFORE="$(as_wine "$STD" reg query "$SYSK" /v ConsentPromptBehaviorAdmin | val ConsentPromptBehaviorAdmin || true)"
-    s0_wine wexpolicy security /machine "$(winpath "$POL/consent0.inf")" >/dev/null || true
-    [ "$(as_wine "$STD" reg query "$SYSK" /v ConsentPromptBehaviorAdmin | val ConsentPromptBehaviorAdmin || true)" = "$BEFORE" ] ||
-        fail "secpol: a spelling with U+0131 or U+017F changed the prompt behavior ($variant)"
-done
+s0_wine reg delete "$SYSK" /v ConsentPromptBehaviorAdmin /f >/dev/null 2>&1 || true
 s0_wine reg delete "$SYSK" /v PromptOnSecureDesktop /f >/dev/null 2>&1 || true
 s0_wine reg delete "$ELEV" /v LockoutBadCount /f >/dev/null 2>&1 || true
 rm -rf "$LGP/Machine" "$LGP/User" "$LGP/Spool"

@@ -837,15 +837,13 @@ static BOOL is_credentials_mode_required(void)
         DWORD val_size = sizeof(mode);
         status = RegQueryValueExW(hkey, L"ConsentPromptBehaviorAdmin", NULL, &value_type, (BYTE *)&mode, &val_size);
         RegCloseKey(hkey);
-        if (status != ERROR_FILE_NOT_FOUND && (status != ERROR_SUCCESS
-                || value_type != REG_DWORD || val_size != sizeof(mode) || mode > 5))
-            return TRUE;
+        /* as on Windows and in the broker (wexpreg.h): another type, size or number is the default 5 */
+        mode = wex_consent_admin_value(mode, status == ERROR_SUCCESS && value_type == REG_DWORD &&
+                                             val_size == sizeof(mode));
     }
     else if (status != ERROR_FILE_NOT_FOUND) return TRUE;
-    /* Click consent only for the values the broker accepts (WEX_CONSENT_ADMIN_SUPPORTED, as in its
-     * click_consent_selected); every other value, 0 and 4 included, asks for credentials, which the shipping dialog
-     * refuses (fails closed). */
-    return !WEX_CONSENT_ADMIN_SUPPORTED( mode );
+    /* 1 and 3 ask for credentials, which the shipping dialog refuses (fails closed) until they can be verified */
+    return wex_consent_admin_kind(mode) == WEX_CONSENT_ADMIN_CREDENTIALS;
 }
 
 #define HOOK_DIR L"Z:\\tmp\\wexelev\\"

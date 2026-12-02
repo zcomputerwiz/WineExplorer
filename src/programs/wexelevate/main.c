@@ -11,9 +11,10 @@
  *    WexLease*): a writer who opens the file makes the pending request fail with ERROR_FILE_CORRUPT, or ends the
  *    running elevated process (only that process) and then goes on;
  *  - gives the request a random single-use id, which is destroyed when the request ends, fails or the caller exits;
- *  - asks for approval: click consent (ConsentPromptBehaviorAdmin 2 or 5, 5 when absent) in the consent window,
- *    which runs on the secure desktop WinSta0\Winlogon (PromptOnSecureDesktop, default 1) that this service makes
- *    with a SYSTEM-only descriptor; any other policy fails closed. A build with WEXELEVATE_TEST_APPROVAL calls a
+ *  - asks for approval as ConsentPromptBehaviorAdmin says, as on Windows: 2, 4 and 5 (and any other value, or none)
+ *    click consent in the consent window, which runs on the secure desktop WinSta0\Winlogon (always for 2,
+ *    PromptOnSecureDesktop for the others, default 1) that this service makes with a SYSTEM-only descriptor; 0 no
+ *    prompt; 1 and 3 (credentials) fail closed until the password can be verified. A build with WEXELEVATE_TEST_APPROVAL calls a
  *    stub program for a request with no policy value, which exists in the test harness only. In Safe Mode there
  *    is no prompt: User Account Control is off there, as on Windows;
  *  - gets the linked full token of the caller's token as a primary token (it can, as the system role), creates
@@ -902,20 +903,17 @@ static DWORD verify_doc( struct request *req )
 
 #define POLICY_KEY L"Software\\Microsoft\\Windows\\CurrentVersion\\Policies\\System"
 
-/* The consent policy (writable by administrators only while elevation is enforced). ConsentPromptBehaviorAdmin: 5
- * when absent, as in Windows; 2 and 5 select click consent. Windows' 5 also auto-elevates its own signed programs
- * that ask for it; that is not implemented (a known source of UAC bypasses). 0 (elevate without asking) and any
- * other value select nothing: the broker fails closed, 21. 1 and 3 (credentials) are the polkit work order.
- * Returns 1 for click consent, 0 for none; *absent says whether the value was missing. */
-static BOOL click_consent_selected( BOOL *absent )
+/* The consent policy (writable by administrators only while elevation is enforced): ConsentPromptBehaviorAdmin as
+ * Windows reads it (wexpreg.h, wex_consent_admin_value): 0 to 5, anything else is the default 5. Windows' 5 also
+ * auto-elevates its own signed programs that ask for it; that is not implemented (a known source of UAC bypasses).
+ * Returns the value in effect; *absent says whether the value was missing. */
+static DWORD consent_admin_policy( BOOL *absent )
 {
     DWORD value = 0, size = sizeof(value), err;
 
     err = RegGetValueW( HKEY_LOCAL_MACHINE, POLICY_KEY, L"ConsentPromptBehaviorAdmin", RRF_RT_REG_DWORD, NULL, &value, &size );
     *absent = err == ERROR_FILE_NOT_FOUND;
-    if (*absent) return TRUE;
-    if (err) return FALSE;   /* a value of another type: not a policy we know */
-    return WEX_CONSENT_ADMIN_SUPPORTED( value );
+    return wex_consent_admin_value( value, !err );   /* another type is no value: the default, as on Windows */
 }
 
 /* PromptOnSecureDesktop: 1 when absent. Only a DWORD 0 puts the prompt on the user's desktop. */
@@ -1423,18 +1421,27 @@ static BOOL safe_boot(void)
 static DWORD approve( struct request *req )
 {
     BOOL absent;
+    DWORD policy;
 
     /* only the limited half of an administrator's token gets here (a standard user's request takes its own way) */
     if (safe_boot()) return ERROR_SUCCESS;
-    if (click_consent_selected( &absent ))
+    policy = consent_admin_policy( &absent );
+    switch (wex_consent_admin_kind( policy ))
     {
-#ifdef WEXELEVATE_TEST_APPROVAL
-        if (absent) return approve_stub( req );   /* the test build keeps the step 4 stub for a request with no policy */
-#endif
-        return approve_consent( req, prompt_on_secure_desktop() );
+    case WEX_CONSENT_ADMIN_NO_PROMPT:
+        /* 0: "Elevate without prompting", as on Windows (the owner's decision, 2026-12-02) */
+        return ERROR_SUCCESS;
+    case WEX_CONSENT_ADMIN_CREDENTIALS:
+        /* 1 and 3 ask Windows' administrator for the password of the account itself. The broker has no checked way
+         * to verify it yet (docs/ELEVATION.md, D): it fails closed, 21, without collecting a password */
+        return ERROR_NOT_READY;
+    case WEX_CONSENT_ADMIN_CONSENT:
+        break;
     }
-    /* a policy that selects no click consent (0, 1, 3, an unknown value): fail closed */
-    return ERROR_NOT_READY;
+#ifdef WEXELEVATE_TEST_APPROVAL
+    if (absent) return approve_stub( req );   /* the test build keeps the step 4 stub for a request with no policy */
+#endif
+    return approve_consent( req, wex_consent_admin_forces_secure( policy ) || prompt_on_secure_desktop() );
 }
 
 /* ---- the launch ---------------------------------------------------------------------------------------------- */
