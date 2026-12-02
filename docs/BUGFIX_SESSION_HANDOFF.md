@@ -19,8 +19,20 @@ Wine branches below, merged in that order. WineExplorer `master` and `developmen
   pass; kernel32:pipe 9 and advapi32:security 10 failures, B170's known ones.
 - No other session was online to tell; this note is the announcement.
 
-**Wine 11.23 (prepared, not built).** Upstream `master` is 11.22 plus 362 commits: the 11.23 release (6a4bd25b)
-and 61 after it, mostly macOS. Wine `claude/merge-wine-11.23` (e59f146c) is e214473e with 11.23 merged (3345d59b)
+**Wine 11.23: merged and pushed (2026-12-02).** Wine `development` e214473e to f93ccfd2; WineExplorer `master` and
+`development` pin it (branch `claude/merge-wine-11.23` in both repositories).
+
+- `wex-run.sh full` on wexgpo2 (97 min): all stages pass, no row changed.
+- Wine tests under Xvfb, both architectures, against the round 4 build: the same results except
+  `advapi32:security` (10 failures to 8) and `shell32:shlfolder`, which aborted. The new upstream test enumerates My
+  Computer and asks each item for its parsing name; our My Computer lists My Documents, whose folder looked for its
+  CLSID in the first item of `My Computer\{My Documents}`, asked My Computer for the path and bound itself again:
+  a stack overflow. Fixed (f93ccfd2, `shfldr_fs.c` Initialize uses the last item); this was the same bug that made
+  `shell32:brsfolder` abort on round 4 too, which passes now (28 tests). shlfolder's 3 remaining failures (line
+  4737, size range) and `propsys:propstore` rc 1 are as on round 4.
+
+Upstream `master` is 11.22 plus 362 commits: the 11.23 release (6a4bd25b)
+and 61 after it, mostly macOS. The branch is e214473e with 11.23 merged (3345d59b)
 and the drive rename pair cherry-picked (`shell32: Report SFGAO_CANRENAME for drives` and its test). The rest after
 11.23 waits for 11.24. Twelve files conflicted; the merge commit's message says how each was resolved. Choices to
 check in review:
@@ -36,10 +48,7 @@ check in review:
   slot of the old `NameAnimation`/`NameObject` method (checked: the old IDL always had that method first, so the
   vtables are unchanged). Only our dcomp tests used the old names (34 calls, renamed). WineExplorer `src` uses none.
 
-**Next:** the 11.23 branch sits on e214473e, which is development now. A WineExplorer worktree from master 0f5f5fcf with Wine pinned to the 11.23 branch;
-`wex-run.sh full` on wexgpo2; Wine tests `dcomp`, `d2d1`, `dwrite`, `propsys`, `ntdll:file`, `advapi32:security`
-(the owner change, B170's lines 6646/6658), `kernel32:time`, `user32:sysparams` and `user32:win`, `shell32:shlfolder`,
-`msi` on both architectures; then push like round 4. If development moves before that, merge it into the branch.
+**Next:** the next batch builds on these pins; the 61 upstream commits after 11.23 come with 11.24.
 
 ## Ready for a batch
 
