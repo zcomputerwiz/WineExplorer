@@ -7,12 +7,17 @@ rows; this session took no new numbers.
 
 ## Round 4 merge and the Wine 11.23 merge (2026-12-02, owner's go-ahead)
 
-**Round 4 (in progress).** Wine `claude/merge-bugfix-r4` (e214473e) is development 02a65bd0 with batch 1172 and the
-fifteen Wine branches below merged in that order (same tree as the merge-tree trial). WineExplorer
-`claude/merge-bugfix-r4` (5fce423e) is master 4bb4a53d with `claude/bugfix-round4` merged and Wine pinned to
-e214473e. `wex-run.sh full` runs on wexgpo2 from `D:/DeepThought/Projects/WE-merge-r4`. When it passes:
-fast-forward Wine `development` to e214473e and WineExplorer `master` and `development` to the merge (bring in the
-newer `claude/bugfix-round4` docs first), then announce the push.
+**Round 4: merged and pushed (2026-12-02).** Wine `development` 02a65bd0 to e214473e: batch 1172 and the fifteen
+Wine branches below, merged in that order. WineExplorer `master` and `development` 4bb4a53d to 0f5f5fcf:
+`claude/bugfix-round4` merged, Wine pinned to e214473e. So batch 1172 is in both repositories now.
+
+- `wex-run.sh full` on wexgpo2 (96 min): 545 checks passed in run 1, run 2 and the broker passed; the lab suite and
+  run 1 failed only `c4_shipping` and `c7_policy0`. Those two rows still expected ConsentPromptBehaviorAdmin 0 to fail
+  closed (21); since the owner's decision it elevates without a prompt, as on Windows. Rows fixed (38067b3e) and the
+  two sections rerun on the same build: pass.
+- Wine tests on the merged build, both architectures: msi format/package/install, msxml3:domdoc, shell32:restrict
+  pass; kernel32:pipe 9 and advapi32:security 10 failures, B170's known ones.
+- No other session was online to tell; this note is the announcement.
 
 **Wine 11.23 (prepared, not built).** Upstream `master` is 11.22 plus 362 commits: the 11.23 release (6a4bd25b)
 and 61 after it, mostly macOS. Wine `claude/merge-wine-11.23` (e59f146c) is e214473e with 11.23 merged (3345d59b)
@@ -31,7 +36,7 @@ check in review:
   slot of the old `NameAnimation`/`NameObject` method (checked: the old IDL always had that method first, so the
   vtables are unchanged). Only our dcomp tests used the old names (34 calls, renamed). WineExplorer `src` uses none.
 
-**Next, after the round 4 push:** a WineExplorer worktree from the new master with Wine pinned to the 11.23 branch;
+**Next:** the 11.23 branch sits on e214473e, which is development now. A WineExplorer worktree from master 0f5f5fcf with Wine pinned to the 11.23 branch;
 `wex-run.sh full` on wexgpo2; Wine tests `dcomp`, `d2d1`, `dwrite`, `propsys`, `ntdll:file`, `advapi32:security`
 (the owner change, B170's lines 6646/6658), `kernel32:time`, `user32:sysparams` and `user32:win`, `shell32:shlfolder`,
 `msi` on both architectures; then push like round 4. If development moves before that, merge it into the branch.
