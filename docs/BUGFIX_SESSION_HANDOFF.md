@@ -29,7 +29,7 @@ and keep both sides of `STOCK_CHANGES.md`.
 | B177 | `claude/bugfix-round4` (probe, suite rows, docs) | `claude/b177-new-object-sd` (base a9bbe92e) | `b177_new_object_descriptor_checked_as_on_windows_64`/`_32` (`s0_hive`): fail without, pass with; `s0_xsection` passes | lab + Windows 11 verified, Codex reviewed |
 | B94 | `claude/bugfix-round4` (probe, suite rows, docs) | `claude/b94-process-sd` (head 071a4faa, base a9bbe92e) | `b94_low_process_opens_medium_one_as_on_windows_64`/`_32` (`s0_hive`): fail without, pass with | lab + Windows 11 verified, Codex reviewed (its 3 points fixed) |
 | B41 (creation) | `claude/bugfix-round4` (probe, suite row, docs) | `claude/b41-create-sd` (head f9814213, base a9bbe92e) | `b41_created_with_descriptor_keeps_system_group_bits` (`c7_s4`): fails without, passes with | lab-verified, Codex reviewed (its 2 points fixed) |
-| B8 | (docs only) | `claude/b8-msi-basic-ui` (ad8af6af, **not ready**: Codex round 3's edge cases, round 4 in progress) | msi tests pass 32/64; `/qb` under Xvfb works | do not merge yet |
+| B8 | (docs only) | `claude/b8-msi-basic-ui` (bcdbd737, base a9bbe92e) | msi format/package/install pass 32/64; `/qb` under Xvfb shows the window, rc 0, no process left | lab-verified, Codex 4 rounds |
 | B52 | (docs only) | `claude/b52-notify-wake` (945f96eb, base a9bbe92e) | none (s0_service, s0_scmloop pass) | built; notification path not exercised |
 | B84, B115 | `claude/b84-b115-design` (design note, wexappx, setup, AD tests, suite section, docs) | `claude/b84-b115-elevation-switch` (efa57f69, base 1422dfde below, on a9bbe92e) | section `reg_elev_switch` (7 rows): 7 passed on wexgpo2; groups `reg`, `c3`, `own`: 153 passed | lab-verified (own WoW64 build), Codex: design 2 rounds, implementation reviewed |
 | B113, B48 | `claude/b84-b115-design` (suite row, docs) | `claude/b113-hive-exit-wait` (head 23270cde, base a9bbe92e) | `st_server_exit_waits_for_a_busy_session0` (`s0_hive`): fails without, passes with the fix | lab-verified (own build), Codex reviewed |
@@ -41,8 +41,9 @@ and keep both sides of `STOCK_CHANGES.md`.
 **Wine merge:** take `claude/b104-bridge-sqos` (it contains the B84 branch and the services fix), `claude/b89-shell-policy`,
 `claude/b177-new-object-sd`, `claude/b94-process-sd`, `claude/b41-create-sd`, `claude/b52-notify-wake`,
 the four bug branches and the four small ones (`claude/b113-hive-exit-wait`, `claude/sd-size-limit`,
-`claude/sc-least-access`, `claude/hive-in-use-guard`). All fourteen (fifteen with B8) merge together cleanly onto a9bbe92e (merge-tree,
-2026-12-02). The B84 branch bumps the server protocol (1007), and B104 bumps the session 0 link version to 14, so
+`claude/sc-least-access`, `claude/hive-in-use-guard`) and `claude/b8-msi-basic-ui`. All fifteen, with
+`claude/batch-1172` first, merge together cleanly onto Wine `development` 02a65bd0 (merge-tree, 2026-12-02; trial
+tip 04a6e65f, 58 files). The combined tree has not been built or run as one yet. The B84 branch bumps the server protocol (1007), and B104 bumps the session 0 link version to 14, so
 session 0 and the users' servers must come from the same build, as always.
 
 The four bug branches start from the 1171 pin (02a65bd0). B63 (msi, msiexec) and B98 (msxml3) touch their own
@@ -133,10 +134,16 @@ Checked again on 2026-12-01 against the newer heads:
   - Codex found two points. The owner-bits rule could override an explicit deny: now only without deny entries. A
     trailing slash named the wrong parent: fixed.
   - The stat-then-create race is accepted (noted in the code).
-- **B8 (msiexec /qb progress window), implemented but not ready.** Antigravity wrote the basic UI and the
-  `/qb!` and `/qb+` handling; msi tests pass and a real `/qb` install works.
-  - Codex found threading defects; Antigravity is reworking the window onto its own UI thread.
-  - Do not merge `claude/b8-msi-basic-ui` until that is reviewed and tested.
+- **B8 (msiexec /qb progress window), done** (Wine `claude/b8-msi-basic-ui` bcdbd737). Antigravity wrote the
+  basic UI and the `/qb!` and `/qb+` handling; the window runs on its own UI thread.
+  - Round 4 replaced the private thread messages with state flags plus a work event
+    (`MsgWaitForMultipleObjectsEx`), so a nested modal loop only delays work; the end dialog is shown once per
+    package whatever the UI state.
+  - msi format/package/install pass on both architectures (0 failures); a real `/qb` install under Xvfb shows the
+    window, returns 0 and leaves no msiexec process.
+  - Codex round 4: its three round-3 points fixed. Its one new point (a destroy cannot interrupt an end dialog
+    already showing) cannot happen: `msi_basic_ui_destroy` runs only from `MSI_FreePackage` at refcount zero, while
+    the end dialog runs inside the install with the package held. Windows' end dialog is modal the same way.
 - **Lab slip, corrected:** a suite run I thought had not started was running when I rebuilt the server under it.
   I stopped it, cleaned its marker and reran; the B41 results above come from clean runs only.
 - **B52, smallest change done** (Wine `claude/b52-notify-wake` 945f96eb). The watch waits on the notification's
