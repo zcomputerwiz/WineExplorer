@@ -29,7 +29,7 @@ and keep both sides of `STOCK_CHANGES.md`.
 | B177 | `claude/bugfix-round4` (probe, suite rows, docs) | `claude/b177-new-object-sd` (base a9bbe92e) | `b177_new_object_descriptor_checked_as_on_windows_64`/`_32` (`s0_hive`): fail without, pass with; `s0_xsection` passes | lab + Windows 11 verified, Codex reviewed |
 | B94 | `claude/bugfix-round4` (probe, suite rows, docs) | `claude/b94-process-sd` (head 071a4faa, base a9bbe92e) | `b94_low_process_opens_medium_one_as_on_windows_64`/`_32` (`s0_hive`): fail without, pass with | lab + Windows 11 verified, Codex reviewed (its 3 points fixed) |
 | B41 (creation) | `claude/bugfix-round4` (probe, suite row, docs) | `claude/b41-create-sd` (head f9814213, base a9bbe92e) | `b41_created_with_descriptor_keeps_system_group_bits` (`c7_s4`): fails without, passes with | lab-verified, Codex reviewed (its 2 points fixed) |
-| B8 | (docs only) | `claude/b8-msi-basic-ui` (**not ready**: UI-thread rework in progress) | msi tests; `/qb` under Xvfb | do not merge yet |
+| B8 | (docs only) | `claude/b8-msi-basic-ui` (ad8af6af, **not ready**: Codex round 3's edge cases, round 4 in progress) | msi tests pass 32/64; `/qb` under Xvfb works | do not merge yet |
 | B52 | (docs only) | `claude/b52-notify-wake` (945f96eb, base a9bbe92e) | none (s0_service, s0_scmloop pass) | built; notification path not exercised |
 | B84, B115 | `claude/b84-b115-design` (design note, wexappx, setup, AD tests, suite section, docs) | `claude/b84-b115-elevation-switch` (efa57f69, base 1422dfde below, on a9bbe92e) | section `reg_elev_switch` (7 rows): 7 passed on wexgpo2; groups `reg`, `c3`, `own`: 153 passed | lab-verified (own WoW64 build), Codex: design 2 rounds, implementation reviewed |
 | B113, B48 | `claude/b84-b115-design` (suite row, docs) | `claude/b113-hive-exit-wait` (head 23270cde, base a9bbe92e) | `st_server_exit_waits_for_a_busy_session0` (`s0_hive`): fails without, passes with the fix | lab-verified (own build), Codex reviewed |
@@ -151,6 +151,10 @@ Checked again on 2026-12-01 against the newer heads:
   - Lab: `sd_policy` 9 checks pass, `gp_secpol` passes. Codex: no findings.
   - The VM was used twice with the owner's OK; settings restored, probe folder removed, powered off, snapshots
     deleted.
+- **B96, not reproduced:** 40 runs of `ntdll:info` under glibc's heap checker were clean. Qwen's main suspect
+  (`build_argv`) cannot overrun.
+- **B8 status:** the first two Codex rounds' threading defects are fixed (dedicated UI thread). Round 3 found
+  smaller edge cases; Antigravity is doing round 4. The branch stays out of the batch until then.
 - **Delegation this round:**
   - Antigravity: B89 implementation (reviewed and corrected here); audit of stale KNOWN_BUGS rows (running).
   - Qwen: B77 read (correct); B94 analysis (running).
