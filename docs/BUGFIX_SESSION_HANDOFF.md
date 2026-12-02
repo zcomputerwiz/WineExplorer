@@ -30,6 +30,7 @@ and keep both sides of `STOCK_CHANGES.md`.
 | B94 | `claude/bugfix-round4` (probe, suite rows, docs) | `claude/b94-process-sd` (head 071a4faa, base a9bbe92e) | `b94_low_process_opens_medium_one_as_on_windows_64`/`_32` (`s0_hive`): fail without, pass with | lab + Windows 11 verified, Codex reviewed (its 3 points fixed) |
 | B41 (creation) | `claude/bugfix-round4` (probe, suite row, docs) | `claude/b41-create-sd` (head f9814213, base a9bbe92e) | `b41_created_with_descriptor_keeps_system_group_bits` (`c7_s4`): fails without, passes with | lab-verified, Codex reviewed (its 2 points fixed) |
 | B8 | (docs only) | `claude/b8-msi-basic-ui` (**not ready**: UI-thread rework in progress) | msi tests; `/qb` under Xvfb | do not merge yet |
+| B52 | (docs only) | `claude/b52-notify-wake` (945f96eb, base a9bbe92e) | none (s0_service, s0_scmloop pass) | built; notification path not exercised |
 | B84, B115 | `claude/b84-b115-design` (design note, wexappx, setup, AD tests, suite section, docs) | `claude/b84-b115-elevation-switch` (efa57f69, base 1422dfde below, on a9bbe92e) | section `reg_elev_switch` (7 rows): 7 passed on wexgpo2; groups `reg`, `c3`, `own`: 153 passed | lab-verified (own WoW64 build), Codex: design 2 rounds, implementation reviewed |
 | B113, B48 | `claude/b84-b115-design` (suite row, docs) | `claude/b113-hive-exit-wait` (head 23270cde, base a9bbe92e) | `st_server_exit_waits_for_a_busy_session0` (`s0_hive`): fails without, passes with the fix | lab-verified (own build), Codex reviewed |
 | (no row; Codex, B83 review) | same branch (STOCK_CHANGES) | `claude/sd-size-limit` (247fe08f, base a9bbe92e) | none (lab probe) | lab-verified 64/32, Codex reviewed |
@@ -38,9 +39,9 @@ and keep both sides of `STOCK_CHANGES.md`.
 | (no row; found with B84) | in the same branch (STOCK_CHANGES entry) | `claude/services-elevation-fail-closed` (1422dfde, base a9bbe92e; contained in the B84 branch) | none | builds, smoke-tested; Codex: no defect, its open point checked (a missing parent key gives `STATUS_OBJECT_NAME_NOT_FOUND`, `server/registry.c` `open_key_prefix`, so still "unset") |
 
 **Wine merge:** take `claude/b104-bridge-sqos` (it contains the B84 branch and the services fix), `claude/b89-shell-policy`,
-`claude/b177-new-object-sd`, `claude/b94-process-sd`, `claude/b41-create-sd`,
+`claude/b177-new-object-sd`, `claude/b94-process-sd`, `claude/b41-create-sd`, `claude/b52-notify-wake`,
 the four bug branches and the four small ones (`claude/b113-hive-exit-wait`, `claude/sd-size-limit`,
-`claude/sc-least-access`, `claude/hive-in-use-guard`). All thirteen (fourteen with B8) merge together cleanly onto a9bbe92e (merge-tree,
+`claude/sc-least-access`, `claude/hive-in-use-guard`). All fourteen (fifteen with B8) merge together cleanly onto a9bbe92e (merge-tree,
 2026-12-02). The B84 branch bumps the server protocol (1007), and B104 bumps the session 0 link version to 14, so
 session 0 and the users' servers must come from the same build, as always.
 
@@ -139,6 +140,9 @@ Checked again on 2026-12-01 against the newer heads:
   - Do not merge `claude/b8-msi-basic-ui` until that is reviewed and tested.
 - **Lab slip, corrected:** a suite run I thought had not started was running when I rebuilt the server under it.
   I stopped it, cleaned its marker and reran; the B41 results above come from clean runs only.
+- **B52, smallest change done** (Wine `claude/b52-notify-wake` 945f96eb). The watch waits on the notification's
+  event instead of sleeping, so a close ends it at once. Built; s0_service and the session 0 SCM sections pass. The
+  notification path itself is covered only by a lab script (not run).
 - **Delegation this round:**
   - Antigravity: B89 implementation (reviewed and corrected here); audit of stale KNOWN_BUGS rows (running).
   - Qwen: B77 read (correct); B94 analysis (running).

@@ -7081,3 +7081,9 @@ Wine `claude/b41-create-sd` (f9814213, base a9bbe92e): `server/file.c` (`create_
 - **Accepted:** the parent is looked up apart from the create; whoever can swap a component of the creator's path
   in between already decides where the file goes.
 - **Measured:** suite `c7_s4` `b41_*` passes; before the change the folder was 2000 and CreateDirectory failed.
+
+## B52: a session 0 status notification ends at once when its service handle is closed (2026-12-02)
+
+Wine `claude/b52-notify-wake` (945f96eb, base a9bbe92e): `programs/services/rpc.c` (`remote_notify_thread`).
+The watch waits on the notification's event with the 250 ms timeout instead of sleeping; closing the service handle
+sets that event. The 250 ms polling stays.
