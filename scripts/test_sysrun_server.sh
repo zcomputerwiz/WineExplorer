@@ -5123,6 +5123,19 @@ grep -q '^"v"="std-hkcu"' "/home/$STD/.wine/user.reg" || fail "T4a: user.reg doe
     fail "T4a: the value is not there in the next session"
 el_down "$STD"
 ok st_user_hive_held_by_session0_and_written_to_user_reg
+# B113: the server's exit waits for session 0's last save while session 0 is busy, as it is at a logon (B26), when a
+# greeter's server ends right after saving the last user's name; it gave up after 2 s of silence
+wine_as "$STD" reg add 'HKCU\Software\WexT4Busy' /v v /d busy /f >/dev/null 2>&1 || fail "B113: a standard user's HKCU write"
+S0PID="$(pgrep -u "$S0U" -x wineserver | head -1)"
+S0PARENT="$(ps -o ppid= -p "$S0PID" | tr -d ' ')"
+kill -STOP "$S0PID"
+# runuser, its parent, stops itself when its child stops (as su does): both go on, or session 0 is never reaped
+( sleep 5; kill -CONT "$S0PID" "$S0PARENT" 2>/dev/null ) &
+CONT=$!
+el_down "$STD"   # the server exits while session 0 does not answer for 5 s
+wait "$CONT" || true
+grep -q '^"v"="busy"' "/home/$STD/.wine/user.reg" || fail "B113: the server ended before session 0's last save of the user's hive"
+ok st_server_exit_waits_for_a_busy_session0
 true; ); section_leave $?; fi
 if section s0_virt; then set +e; ( section_enter
 # T2b: the virtual store. A 32-bit program of a standard user writes under HKLM\Software: the write goes to the
