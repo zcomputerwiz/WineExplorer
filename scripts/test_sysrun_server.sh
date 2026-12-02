@@ -1812,19 +1812,22 @@ done
 true; ); section_leave $?; fi
 
 if section c4_shipping; then set +e; ( section_enter
-# -- the shipping broker with a policy that selects no prompt (0: elevate without asking) fails closed; a standard user is not served
+# -- the shipping broker with the policy that selects no prompt (0) elevates an administrator without asking, as
+# Windows does (owner, 2026-12-02: every ConsentPromptBehaviorAdmin value as on Windows); a consent window would
+# wait for an answer nobody gives, so the run returning 0 shows none came; a standard user is not served
 set_val "$POLSEC" ConsentPromptBehaviorAdmin 0
 el_clean
 el_up "$ADM"
 for arch in 64 32; do
-    bp "c4_shipping_broker_fails_closed_admin_$arch" "$ADM" "$arch" run "$(winpath /home/$ADM/wexel/p$arch.exe)" 21 "$(winpath $EL/out.ship)" -
+    bp "c4_shipping_broker_no_prompt_policy_elevates_admin_$arch" "$ADM" "$arch" run "$(winpath /home/$ADM/wexel/p$arch.exe)" 0 "$(winpath $EL/out.ship)" -
 done
 el_down "$ADM"
+rm -f "$EL/out.ship"
 el_up "$STD"
 bp c4_standard_user_not_supported_shipping "$STD" 64 run "$(winpath /home/$STD/wexel/p64.exe)" 50 "$(winpath $EL/out.ship)" -
 [ ! -e "$EL/out.ship" ] || fail "a refused request started a process"
 el_down "$STD"
-ok c4_nothing_started_without_consent
+ok c4_nothing_started_for_a_standard_user
 
 set_val "$POLSEC" ConsentPromptBehaviorAdmin none
 true; ); section_leave $?; fi
@@ -4775,15 +4778,15 @@ cp_case()   # name user probe-arch verb image expect action(approve|cancel|none)
     ok "$name"
 }
 
-# -- the shipping broker with a policy that selects no prompt (0): 21 for ShellExecuteEx, nothing runs
+# -- the shipping broker with the policy that selects no prompt (0): ShellExecuteEx runas elevates without asking,
+# as on Windows (owner, 2026-12-02)
 if section c7_policy0; then set +e; ( section_enter
 # the shipping broker on purpose: the test broker's files go, and are installed again between sections below (B199)
 sec_leaves system32/wexelevate_test.exe system32/wexelevate_stub.exe system32/consent_test.exe
 el_restore_broker
 set_policy 0 1 || fail "policy 0"
 el_up "$ADM"
-cp_case c7_policy_without_prompt_is_error_not_ready "$ADM" 64 runas "/home/$ADM/wexel/p64.exe" 21 none -
-[ ! -e "$EL/out.cp" ] || fail "a program ran with the no-prompt policy"
+cp_case c7_policy_without_prompt_elevates_without_asking "$ADM" 64 runas "/home/$ADM/wexel/p64.exe" 0 none 2
 el_down "$ADM"
 set_policy none 0 || fail "policy none"
 true; ); section_leave $?; fi
