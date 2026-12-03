@@ -5,7 +5,7 @@ has finished or left open. Master has rounds 1 to 6 and the Wine 11.23 merge (ro
 `claude/bugfix-round6`). Newest entries first. Bug numbers are the existing KNOWN_BUGS rows; this session took no new
 numbers.
 
-## Round 7 (2026-12-03, in progress): round 6's open items
+## Round 7 (2026-12-03, merged): round 6's open items
 
 Branches `claude/bugfix-round7` in WineExplorer (worktree `WE-r6`, from ca141c63) and Wine (from 6ed8c343). Owner's
 request: plan the open items, with Qwen and Antigravity where they fit (Codex also available for review).
@@ -39,6 +39,12 @@ Status (details in STOCK_CHANGES under each section's "Round 7" entries):
   keeps the elevation type", Left).
 - Lab note: scratchpad module-test scripts build in `/root/WE-prefetch`, the tree `wex-run.sh` uses; never run
   both at once (they collided once this round; restored).
+- Measured (2026-12-03, wexgpo2, `wex-run.sh full` on f65f3765 with Wine 49aae6a7, 80 min): normal run 2 76 checks,
+  broker, lab 347 checks pass; normal run 1 failed only `c4_e1s5_token-replaced_64`: item 1 refuses the broker's
+  token swap on the running caller (as Windows), which the lab fixture relied on. Fixed in the fixture (60034f07: on
+  STATUS_NOT_SUPPORTED it checks the H2 comparison and the unchanged binding and cancels); `WEX_SUITE_ONLY=c4_e1s5`
+  then passes every case, 64 and 32 bit. Merged and pushed: Wine `development` 49aae6a7, WineExplorer `master` and
+  `development` 60034f07 (+ this note).
 
 The plan, in order of priority:
 

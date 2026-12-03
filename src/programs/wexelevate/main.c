@@ -1904,6 +1904,7 @@ static BOOL e1s_test_token_replacement( struct request *req, struct e1s_attempt 
     struct { HANDLE Token, Thread; } info = { 0 };
     HANDLE process = NULL, original = NULL, replacement = NULL;
     BOOL ok = FALSE, denied, advanced;
+    NTSTATUS status;
     NTSTATUS (WINAPI *set_process)( HANDLE, ULONG, void *, ULONG ) =
         (void *)GetProcAddress( GetModuleHandleW( L"ntdll.dll" ), "NtSetInformationProcess" );
 
@@ -1914,7 +1915,19 @@ static BOOL e1s_test_token_replacement( struct request *req, struct e1s_attempt 
         !DuplicateTokenEx( original, TOKEN_QUERY | TOKEN_ASSIGN_PRIMARY, NULL, SecurityImpersonation, TokenPrimary,
                            &replacement )) goto done;
     info.Token = replacement;
-    if (!NT_SUCCESS(set_process( process, 9, &info, sizeof(info) ))) goto done;
+    status = set_process( process, 9, &info, sizeof(info) );
+    if (status == (NTSTATUS)0xc00000bb /* STATUS_NOT_SUPPORTED */)
+    {
+        /* Windows 11 (measured) and Wine since 418fd7f6 give a running process a new primary token only from the
+         * process itself: the broker cannot swap the caller's. What is left to check is the H2 comparison itself (the
+         * duplicate is another object than the recorded token) and that the refused swap changed nothing; the
+         * attempt is then cancelled as a detected replacement would be. */
+        E1S_AUDIT( "probe-token-replacement-refused-by-platform" );
+        ok = !e1s_test_same_object( replacement, req->caller_token ) &&
+             !check_binding( req, req->caller_pid, NULL, FALSE ) && e1s_cancel( a ) && a->state == E1S_CANCELLED;
+        goto done;
+    }
+    if (!NT_SUCCESS(status)) goto done;
     denied = check_binding( req, req->caller_pid, NULL, FALSE ) == ERROR_ACCESS_DENIED;
     advanced = e1s_advance( req, a, next, now, current );
     info.Token = original;
