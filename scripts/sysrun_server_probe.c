@@ -29,6 +29,8 @@
  *   native-children  the same client starts /bin/sh, which has no token: native-children <machine-root>
  *                  <machine-root-as-Unix-path>; it sees the group-only file with this process's token, not as the
  *                  child of a Low designated parent, nor after this process lowered its own token to Low
+ *   self-lower     the same client: a suspended child given a Low token (ProcessAccessToken) runs without the
+ *                  group, and this process loses the group and the raised access when it lowers its own token
  *   registry       HKU\S-1-5-18 and HKU\.DEFAULT are not writable, HKCU is
  *   hklm-read      HKLM\Software\WexProbe\FromMachine is "machine" (the value comes from the machine root)
  *   hklm-write     writes HKLM\Software\WexProbe\Written
@@ -390,6 +392,64 @@ static void sandbox_children(void)
     CloseHandle(own);
 }
 
+/* An administrator's client with the system group: a suspended child given a Low token in place of this process's
+ * (ProcessAccessToken) runs without the group and the raised access; then this process lowers its own token to Low
+ * and loses both at once (its Unix group and the server's raised access to the machine root). */
+static void self_lower(void)
+{
+    LONG (WINAPI *set_info)(HANDLE, ULONG, void *, ULONG) =
+        (void *)GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "NtSetInformationProcess");
+    BYTE low[SECURITY_MAX_SID_SIZE];
+    TOKEN_MANDATORY_LABEL tml = { { low, SE_GROUP_INTEGRITY } };
+    struct { HANDLE token; HANDLE thread; } info;
+    WCHAR self[MAX_PATH], cmd[2 * MAX_PATH + 64], file[MAX_PATH];
+    STARTUPINFOW si = { sizeof(si) };
+    PROCESS_INFORMATION pi;
+    HANDLE own, token, h;
+    DWORD size = sizeof(low), code = 1;
+    LONG status;
+
+    CreateWellKnownSid(WinLowLabelSid, NULL, low, &size);
+    if (!check(OpenProcessToken(GetCurrentProcess(), TOKEN_ALL_ACCESS, &own), "open the own token")) return;
+    check(group_only_visible(), "this process has the system group (it sees the group-only file)");
+
+    GetModuleFileNameW(NULL, self, MAX_PATH);
+    swprintf(cmd, ARRAYSIZE(cmd), L"\"%ls\" child-files \"%ls\" swapped denied", self, machine);
+    fflush(stdout);
+    if (check((token = with_label(own, low)) != NULL, "token at Low") &&
+        check(CreateProcessW(NULL, cmd, NULL, NULL, TRUE, CREATE_SUSPENDED, NULL, NULL, &si, &pi), "a suspended child"))
+    {
+        info.token = token;
+        info.thread = NULL;
+        status = set_info(pi.hProcess, 9 /* ProcessAccessToken */, &info, sizeof(info));
+        SetLastError(status);
+        check(!status, "the suspended child takes the Low token (status as error)");
+        ResumeThread(pi.hThread);
+        WaitForSingleObject(pi.hProcess, 60000);
+        GetExitCodeProcess(pi.hProcess, &code);
+        SetLastError(code);
+        check(!code, "the swapped child finds the machine root denied (exit code as error)");
+        CloseHandle(pi.hThread);
+        CloseHandle(pi.hProcess);
+    }
+    if (token) CloseHandle(token);
+
+    if (check(SetTokenInformation(own, TokenIntegrityLevel, &tml, sizeof(tml) + GetLengthSid(low)),
+              "lower the own token"))
+    {
+        check(!group_only_visible(), "after lowering its token, this process does not see the group-only file");
+        path_of(file, L"drive_c\\windows\\wex_probe_child.txt");
+        h = CreateFileW(file, GENERIC_WRITE, 0, NULL, CREATE_NEW, 0, NULL);
+        check(h == INVALID_HANDLE_VALUE, "after lowering its token, this process cannot create a file in the machine root");
+        if (h != INVALID_HANDLE_VALUE)
+        {
+            CloseHandle(h);
+            DeleteFileW(file);
+        }
+    }
+    CloseHandle(own);
+}
+
 /* starts /bin/sh -p, which writes "visible" or "hidden" (the group-only file) to /tmp, read back through Z: */
 static void run_native(const WCHAR *unix_root, const WCHAR *variant, HANDLE parent, const char *expect)
 {
@@ -483,6 +543,7 @@ int main(int argc, char **argv)
     else if (!strcmp(mode, "sandbox-children")) sandbox_children();
     else if (!strcmp(mode, "child-files") && argc > 4) child_files(argv[3], argv[4]);
     else if (!strcmp(mode, "native-children") && argc > 3) native_children(argv[3]);
+    else if (!strcmp(mode, "self-lower")) self_lower();
     else if (!strcmp(mode, "registry")) registry();
     else if (!strcmp(mode, "hklm-read")) hklm_read();
     else if (!strcmp(mode, "hklm-write")) hklm_write();

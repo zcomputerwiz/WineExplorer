@@ -984,6 +984,14 @@ for arch in 64 32; do
     grep -q '^native-children=PASS' <<<"$OUT" || { MSG="native-children $arch: no PASS"; break; }
     ok "c2_unix_child_follows_token_$arch"
 done
+# A running process whose token stops keeping the group loses the group and the raised access at once: the client
+# lowers its own token to Low, and a suspended child it gives a Low token (ProcessAccessToken) runs without them.
+for arch in 64 32; do
+    [ -z "$MSG" ] || break
+    OUT="$(run_as "$STD" "$ROOT/bin/asgroup.sg" "$BUILD/wine" "$ROOT/probes/probe$arch.exe" self-lower "$WINM" 2>&1)"
+    grep -q '^self-lower=PASS' <<<"$OUT" || { MSG="self-lower $arch: no PASS"; break; }
+    ok "c2_lowered_process_loses_system_group_$arch"
+done
 rm -f /tmp/wex_native_*.txt
 rm -rf "$M/wex_grponly"
 [ -z "$MSG" ] || { echo "$OUT" >&2; fail "$MSG"; }
