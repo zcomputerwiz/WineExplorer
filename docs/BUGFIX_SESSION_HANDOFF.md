@@ -7,8 +7,8 @@ numbers.
 
 ## Round 6 (2026-12-02): sandboxes lose the system group, the pipe server's session and attributes
 
-Wine `claude/bugfix-round6` (on e409bb57, round 5's head: 5d883674, b481c183, 3b68f38c, 75e06551; server protocol
-1009) and WineExplorer `claude/bugfix-round6` (worktree `WE-r6`: the c2 rows, docs, Wine pin). Owner's request:
+Wine `claude/bugfix-round6` (on e409bb57, round 5's head: 5d883674, b481c183, 3b68f38c, 75e06551, 2b02cb2a; server
+protocol 1009) and WineExplorer `claude/bugfix-round6` (worktree `WE-r6`: the c2 rows, docs, Wine pin). Owner's request:
 related bugs and roadmap items, with Qwen, Antigravity and Codex.
 
 **Status:** committed; the targeted runs (c2 rows, `kernel32:pipe`, `ntdll:pipe`) and the full suite follow on
@@ -19,6 +19,7 @@ wexgpo2 after round 5's.
 | A sandbox a system group process starts (Administrators deny-only, restricting SIDs, Low, AppContainer, or an inherited token the parent lowered) loses the Unix group and the server's raised access, with and without enforced elevation (STOCK_CHANGES) | 5d883674, b481c183 | Codex (High); Windows 11 tokens measured with `elevprobe.c`; rows `c2_sandbox_child_loses_system_group_64/_32` |
 | GetNamedPipeServerSessionId reports the server's session (0 through the session 0 bridge) | 3b68f38c | `kernel32:pipe` 3667/3668 todo removed |
 | The server's attributes on FSCTL_PIPE_GET_PIPE_ATTRIBUTE, the client's on the connection FSCTL; Windows' error codes | 75e06551 | Antigravity's research, then measured on Windows 11 (`pipeattr` probes); new `ntdll:pipe` test; 3463, 3478, 3620 todo removed |
+| FSCTL_PIPE_GET_HANDLE_ATTRIBUTE answers `STATUS_NOT_FOUND` (was `STATUS_NOT_SUPPORTED`); a client bridged from a session keeps its session until the disconnect, as a local one | 2b02cb2a | Codex's pipe review; handle FSCTL measured on Windows 11, 64 and 32 bit; `ntdll:pipe` checks |
 
 - **Codex reviews** (read-only, gpt-6.1-sol): the sandbox finding came from the round 5 review. Its review of
   5d883674 found that without enforced elevation (the c2 fixture, the machine setup) every token says Limited, so
@@ -32,14 +33,28 @@ wexgpo2 after round 5's.
   attributes it named the pipe FSCTL, which the host measurement confirmed. On `shell32:shlfolder` 2324: XP returned
   the localized name for SHGDN_FOREDITING (the Wine test passed on XP when it was added in 2008; only Windows 2000
   was marked broken).
-- **Qwen:** read-only inventory of the elevation and system group gates (job db34ef42); result to come.
+- **Codex pipe review** (of 3b68f38c and 75e06551): ordinary local pipes match Windows in every state; four gaps,
+  all in the session 0 bridge or the handle FSCTL. Two fixed in 2b02cb2a, two older ones open (below).
+- **Qwen** (job db34ef42, read-only, on round 5's tree): an inventory of 69 elevation gates (server, ntdll,
+  kernelbase, shell32, msi, advapi32, programs, the broker) against five tokens. It confirms the round 5 gap round 6
+  closes: every gate keyed on the elevation type alone (`token_is_elevated`, the ntdll group gate) took a sandbox
+  derived from an elevated token for elevated, while the integrity-keyed gates (`token_caller_class`, the managed
+  profile's High check, the token broker, pipe labels) already refused a Low one. Checked from it: ntdll's
+  `sysrun_safe_shell_gate` still keys on the type, but it is only the first gate of the launcher's safe-shell; the
+  server's `sysrun_main_image` check (now `token_is_elevated`) decides, so no change.
 
 **Open:**
 
 - A running process that lowers its own token, or whose token is replaced through ProcessAccessToken, keeps its Unix
   group and raised access (its children do not). Fix idea: drop in-process when the process token stops qualifying.
-- LUA_TOKEN alignment (Windows: Full, High, TokenIsElevated 0): the system group gate no longer blocks it, the
-  Full-type checks of registry virtualization (`wex_regkey.c`), the loader and the broker still do.
+- LUA_TOKEN alignment (Windows: Full, High, TokenIsElevated 0): the system group gate no longer blocks it; the
+  Full-type checks still do (Qwen's inventory): registry virtualization `virt_qualifies` (`wex_regkey.c`), the
+  loader's `elevate_token`, kernelbase `is_elevation_required`, the `get_admin_token` of shell32 and msi,
+  `msi_install_through_broker` (Limited only) and the broker's caller gate (`wexelevate`, Limited only).
+- Session 0 bridge (Codex, from before round 6): the bridged client end reports ServerProcessId 0 (the bridge's open
+  reply carries no server id), and a remote DisconnectNamedPipe reaches it as end of file (closing state, still
+  answering) instead of `STATUS_PIPE_DISCONNECTED`. Fix idea: the server id in the open reply; a disconnect message
+  distinct from a close.
 - `shell32:shlfolder` 2324: XP's rename of a folder with a LocalizedResourceName is being researched before
   SHGDN_FOREDITING returns the localized name.
 

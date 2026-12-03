@@ -7175,22 +7175,30 @@ Wine `claude/bugfix-round6` (3b68f38c, base e409bb57): `server/named_pipe.c` (`s
 
 ## The server's pipe attributes are pipe attributes; Windows' error codes (2026-12-02)
 
-Wine `claude/bugfix-round6` (75e06551): `include/winioctl.h` (`FSCTL_PIPE_GET_PIPE_ATTRIBUTE`), `server/named_pipe.c`
-(`pipe_end_get_connection_attribute`, `pipe_end_ioctl`), `dlls/kernel32/sync.c`, tests in `dlls/ntdll/tests/pipe.c`
-(`test_pipe_attributes`) and `dlls/kernel32/tests/pipe.c`.
+Wine `claude/bugfix-round6` (75e06551, 2b02cb2a): `include/winioctl.h` (`FSCTL_PIPE_GET_PIPE_ATTRIBUTE`,
+`FSCTL_PIPE_GET_HANDLE_ATTRIBUTE`), `server/named_pipe.c` (`pipe_end_disconnect`, `pipe_end_get_connection_attribute`,
+`pipe_end_ioctl`), `dlls/kernel32/sync.c`, tests in `dlls/ntdll/tests/pipe.c` (`test_pipe_attributes`) and
+`dlls/kernel32/tests/pipe.c`.
 
 - **Windows 11** (host, `pipeattr` probes, exported APIs only, both ends, 64 and 32 bit):
   - `FSCTL_PIPE_GET_PIPE_ATTRIBUTE` answers ServerProcessId and ServerSessionId; `FSCTL_PIPE_GET_CONNECTION_ATTRIBUTE`
     ClientProcessId and ClientSessionId. Each fails the other's names, ClientComputerName of a local pipe and unknown
     names with `STATUS_NOT_FOUND`; `FSCTL_PIPE_GET_HANDLE_ATTRIBUTE` fails all of them the same way.
-  - An output buffer of 0 or 2 bytes: `STATUS_BUFFER_TOO_SMALL`; a name without its terminating null, or none:
-    `STATUS_INVALID_PARAMETER`.
+  - An output buffer of 0 or 2 bytes: `STATUS_BUFFER_TOO_SMALL`, but an unknown name fails first (the handle FSCTL
+    too); a name without its terminating null, or none: `STATUS_INVALID_PARAMETER`, on all three FSCTLs.
   - kernel32's GetNamedPipeServerSessionId, GetNamedPipeServerProcessId and GetNamedPipeClientProcessId without a
     buffer fail with ERROR_INSUFFICIENT_BUFFER.
 - **Change:** the server answers the two FSCTLs as above (it answered every name on the connection FSCTL, unknown
   names with `STATUS_ILLEGAL_FUNCTION` and a short buffer with `STATUS_INFO_LENGTH_MISMATCH`). kernel32 asks for the
-  server's attributes with the pipe FSCTL and passes no output size without a buffer. The handle FSCTL is not served
-  (nothing sets handle attributes). Every caller in the tree goes through kernel32.
+  server's attributes with the pipe FSCTL and passes no output size without a buffer. The handle FSCTL validates the
+  name and then fails every name with `STATUS_NOT_FOUND` (nothing sets handle attributes; it was
+  `STATUS_NOT_SUPPORTED`). Every caller in the tree goes through kernel32.
+- **Change** (Codex review): a client bridged from a session to a pipe of session 0 kept its id but lost its session
+  when it closed, unlike a local client; the session (it names no process) now stays until DisconnectNamedPipe. Its
+  id still goes on close: its lease guards only the id block, and the id could name another process later.
+- **Left** (Codex review, from before this round): through the session 0 bridge, ServerProcessId of the bridged
+  client end is 0 (the bridge's open reply carries no server id); a remote DisconnectNamedPipe reaches the bridged
+  client as end of file, so it goes to the closing state and keeps answering instead of `STATUS_PIPE_DISCONNECTED`.
 - **Measured:** to come (wexgpo2, `kernel32:pipe` and `ntdll:pipe`, 64 and 32 bit; five todo markers removed: 3463,
   3478, 3620, 3667, 3668). The new ntdll test's expectations pass on Windows 11, 64 and 32 bit.
 
