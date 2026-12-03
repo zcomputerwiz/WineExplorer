@@ -21,6 +21,11 @@
  * Usage: probe.exe <mode> [machine-root-as-Z:-path]
  *   files-denied   a limited client cannot create, write, rename or delete in the machine root
  *   files-allowed  a client with the system group can (positive control)
+ *   sandbox-children  an elevated client with the system group: its children with tokens derived from its own keep
+ *                  the group (full, no privileges, Medium) or lose it (Administrators deny-only, restricting SIDs,
+ *                  Low, inherited after lowering its own token); needs <machine-root>\wex_grponly\f.txt, which only
+ *                  the system group can see
+ *   child-files    a child of sandbox-children: child-files <machine-root> <variant> <allowed|denied>
  *   registry       HKU\S-1-5-18 and HKU\.DEFAULT are not writable, HKCU is
  *   hklm-read      HKLM\Software\WexProbe\FromMachine is "machine" (the value comes from the machine root)
  *   hklm-write     writes HKLM\Software\WexProbe\Written
@@ -243,6 +248,141 @@ static void elevation_policy(void)
     printf("helper_value=%s\n", ret == ERROR_FILE_NOT_FOUND || (!ret && !value[0]) ? "unset" : ret ? "error" : "set");
 }
 
+/* The test's group-only file (root and the system group, in a directory only the group may enter). The client looks a
+ * name up itself, with its own Unix ids (the server opens files, not /proc/self of the client), so it sees the file
+ * only while its process has the system group. */
+static BOOL group_only_visible(void)
+{
+    WCHAR file[MAX_PATH];
+
+    path_of(file, L"wex_grponly\\f.txt");
+    return exists(file);
+}
+
+/* a child of sandbox_children (or a limited client, as the negative control): its own Unix group, then the server's
+ * raised access to the machine root */
+static void child_files(const char *variant, const char *expect)
+{
+    WCHAR file[MAX_PATH];
+    char what[128];
+    HANDLE h;
+
+    if (!strcmp(expect, "allowed"))
+    {
+        snprintf(what, sizeof(what), "the %s child kept the system group (it sees the group-only file)", variant);
+        check(group_only_visible(), what);
+        files_allowed();
+        return;
+    }
+    snprintf(what, sizeof(what), "the %s child lost the system group (it does not see the group-only file)", variant);
+    check(!group_only_visible(), what);
+    path_of(file, L"drive_c\\windows\\wex_probe_child.txt");
+    h = CreateFileW(file, GENERIC_WRITE, 0, NULL, CREATE_NEW, 0, NULL);
+    snprintf(what, sizeof(what), "the %s child cannot create a file in the machine root", variant);
+    check(h == INVALID_HANDLE_VALUE, what);
+    if (h != INVALID_HANDLE_VALUE)
+    {
+        CloseHandle(h);
+        DeleteFileW(file);
+    }
+}
+
+static void run_child(HANDLE token, const WCHAR *variant, const WCHAR *expect)
+{
+    WCHAR self[MAX_PATH], cmd[2 * MAX_PATH + 64];
+    STARTUPINFOW si = { sizeof(si) };
+    PROCESS_INFORMATION pi;
+    DWORD code = 1;
+    char what[128];
+    BOOL ok;
+
+    GetModuleFileNameW(NULL, self, MAX_PATH);
+    swprintf(cmd, ARRAYSIZE(cmd), L"\"%ls\" child-files \"%ls\" %ls %ls", self, machine, variant, expect);
+    fflush(stdout);
+    ok = token ? CreateProcessAsUserW(token, NULL, cmd, NULL, NULL, TRUE, 0, NULL, NULL, &si, &pi)
+               : CreateProcessW(NULL, cmd, NULL, NULL, TRUE, 0, NULL, NULL, &si, &pi);
+    snprintf(what, sizeof(what), "the %ls child starts", variant);
+    check(ok, what);
+    if (!ok) return;
+    WaitForSingleObject(pi.hProcess, 60000);
+    GetExitCodeProcess(pi.hProcess, &code);
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    snprintf(what, sizeof(what), "the %ls child finds the machine root %ls (exit code as error)", variant, expect);
+    SetLastError(code);
+    check(!code, what);
+}
+
+/* a primary copy of the token at another integrity level */
+static HANDLE with_label(HANDLE own, PSID label)
+{
+    TOKEN_MANDATORY_LABEL tml = { { label, SE_GROUP_INTEGRITY } };
+    HANDLE token;
+
+    if (!DuplicateTokenEx(own, TOKEN_ALL_ACCESS, NULL, SecurityImpersonation, TokenPrimary, &token)) return NULL;
+    if (SetTokenInformation(token, TokenIntegrityLevel, &tml, sizeof(tml) + GetLengthSid(label))) return token;
+    CloseHandle(token);
+    return NULL;
+}
+
+/* An elevated client with the system group starts children with tokens derived from its own. Windows keeps such a
+ * token Full and TokenIsElevated, and its access checks keep a sandbox out of the machine root; here the child must
+ * lose the system group. The full token, one without privileges and one at Medium keep it. Last, this process lowers
+ * its own token to Low: a child that inherits it loses the group too. */
+static void sandbox_children(void)
+{
+    BYTE admins[SECURITY_MAX_SID_SIZE], everyone[SECURITY_MAX_SID_SIZE], low[SECURITY_MAX_SID_SIZE];
+    BYTE medium[SECURITY_MAX_SID_SIZE], user[sizeof(TOKEN_USER) + SECURITY_MAX_SID_SIZE];
+    TOKEN_MANDATORY_LABEL tml = { { low, SE_GROUP_INTEGRITY } };
+    SID_AND_ATTRIBUTES disable = { admins, 0 }, rsids[2];
+    TOKEN_ELEVATION_TYPE type = 0;
+    HANDLE own, token;
+    DWORD size;
+
+    size = sizeof(admins); CreateWellKnownSid(WinBuiltinAdministratorsSid, NULL, admins, &size);
+    size = sizeof(everyone); CreateWellKnownSid(WinWorldSid, NULL, everyone, &size);
+    size = sizeof(low); CreateWellKnownSid(WinLowLabelSid, NULL, low, &size);
+    size = sizeof(medium); CreateWellKnownSid(WinMediumLabelSid, NULL, medium, &size);
+    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_ALL_ACCESS, &own) ||
+        !GetTokenInformation(own, TokenUser, user, sizeof(user), &size))
+    {
+        check(FALSE, "open and read the own token");
+        return;
+    }
+    /* the premises: this process is elevated and has the system group */
+    GetTokenInformation(own, TokenElevationType, &type, sizeof(type), &size);
+    check(type == TokenElevationTypeFull, "this process's token is elevated (TokenElevationTypeFull)");
+    check(group_only_visible(), "this process has the system group (it sees the group-only file)");
+    rsids[0].Sid = ((TOKEN_USER *)user)->User.Sid;
+    rsids[0].Attributes = 0;
+    rsids[1].Sid = everyone;
+    rsids[1].Attributes = 0;
+
+    check(DuplicateTokenEx(own, TOKEN_ALL_ACCESS, NULL, SecurityImpersonation, TokenPrimary, &token), "full token");
+    run_child(token, L"full", L"allowed");
+    CloseHandle(token);
+    check(CreateRestrictedToken(own, DISABLE_MAX_PRIVILEGE, 0, NULL, 0, NULL, 0, NULL, &token), "token without privileges");
+    run_child(token, L"nomaxpriv", L"allowed");
+    CloseHandle(token);
+    check((token = with_label(own, medium)) != NULL, "token at Medium");
+    run_child(token, L"medium", L"allowed");
+    CloseHandle(token);
+
+    check(CreateRestrictedToken(own, 0, 1, &disable, 0, NULL, 0, NULL, &token), "token with Administrators deny-only");
+    run_child(token, L"admins-denyonly", L"denied");
+    CloseHandle(token);
+    check(CreateRestrictedToken(own, 0, 0, NULL, 0, NULL, 2, rsids, &token), "token with restricting SIDs");
+    run_child(token, L"restricting", L"denied");
+    CloseHandle(token);
+    check((token = with_label(own, low)) != NULL, "token at Low");
+    run_child(token, L"low", L"denied");
+    CloseHandle(token);
+
+    check(SetTokenInformation(own, TokenIntegrityLevel, &tml, sizeof(tml) + GetLengthSid(low)), "lower the own token");
+    run_child(NULL, L"lowered", L"denied");
+    CloseHandle(own);
+}
+
 int main(int argc, char **argv)
 {
     const char *mode = argc > 1 ? argv[1] : "";
@@ -250,6 +390,8 @@ int main(int argc, char **argv)
     if (argc > 2) MultiByteToWideChar(CP_ACP, 0, argv[2], -1, machine, MAX_PATH);
     if (!strcmp(mode, "files-denied")) files_denied();
     else if (!strcmp(mode, "files-allowed")) files_allowed();
+    else if (!strcmp(mode, "sandbox-children")) sandbox_children();
+    else if (!strcmp(mode, "child-files") && argc > 4) child_files(argv[3], argv[4]);
     else if (!strcmp(mode, "registry")) registry();
     else if (!strcmp(mode, "hklm-read")) hklm_read();
     else if (!strcmp(mode, "hklm-write")) hklm_write();
