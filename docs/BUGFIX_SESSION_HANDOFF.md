@@ -5,6 +5,38 @@ has finished or left open. Master has rounds 1 to 6 and the Wine 11.23 merge (ro
 `claude/bugfix-round6`). Newest entries first. Bug numbers are the existing KNOWN_BUGS rows; this session took no new
 numbers.
 
+## Round 7 (planned 2026-12-03): round 6's open items
+
+Branches `claude/bugfix-round7` in WineExplorer (worktree `WE-r6`, from ca141c63) and Wine (from 6ed8c343). Owner's
+request: plan the open items, with Qwen and Antigravity where they fit. In order of priority:
+
+1. **A process that lowers its own token keeps the system group** (security). Qwen inventories every path that
+   changes a running process's primary token (integrity level, groups, ProcessAccessToken, a handle another
+   process holds); Antigravity researches Windows' rules for each and the programs that lower themselves (Chromium's
+   delayed integrity level). Then here: the server clears the raised access when the token stops qualifying
+   (`token_keeps_system_group`), and the process drops its Unix group in-process. If another process lowers the
+   token, a system APC is the likely way to reach it (a protocol change; decided after the inventory). Rows: a
+   64- and 32-bit probe that lowers itself and then fails to write a system-group file.
+2. **LUA_TOKEN** (Windows: Full, High, TokenIsElevated 0). Antigravity researches what Windows keys each decision
+   on (CreateProcess's ERROR_ELEVATION_REQUIRED, registry virtualization, ShellExecute and MSI elevation, the SAFER
+   Basic User level). Measured here on the Windows 11 host with exported APIs only: the LUA token's type, integrity,
+   TokenIsElevated, the virtualization flags, CreateProcess of a requireAdministrator program (740 or not). Then
+   the token and the six gates (`virt_qualifies`, `elevate_token`, `is_elevation_required`, `get_admin_token` in
+   shell32 and msi, `msi_install_through_broker`, `wexelevate`'s caller gate) read the elevated state.
+3. **Localized rename: the read-only attribute.** Wine drops FILE_ATTRIBUTE_READONLY on a directory
+   (`fd_set_file_info`, ntdll `file.c`: only HIDDEN and SYSTEM go into the xattr), and shell32 reads desktop.ini
+   only for a folder with the system attribute (`shlfolder.c` ~82), so marking the folder read-only as Windows does
+   would lose its localized name. Plan: a directory's READONLY is kept in the DOS xattr (never as Unix mode bits);
+   shell32 reads desktop.ini for a folder that is system or read-only, as `PathIsSystemFolder` does; SetNameOf
+   marks the folder as `PathMakeSystemFolder` does. Antigravity confirms Windows' rule (UseSystemForSystemFolders).
+   Tests: `ntdll:file` (a directory keeps read-only, stays writable), `shell32:shlfolder`.
+4. **The session 0 bridge's 4 MB limit at a disconnect.** Windows discards unread data on DisconnectNamedPipe, so
+   the user side needs only to reach the mark. Qwen (resuming a21de29e) compares the ways: the user side reads past
+   its limit and discards once a disconnect is known, session 0 drops its unsent queue at a message boundary
+   before the mark, or another channel. Lowest priority: if no small fix exists, it stays a documented deviation.
+
+Qwen runs one job at a time: item 1's inventory first, item 4 after it.
+
 ## Round 6 (2026-12-02): sandboxes lose the system group, the pipe server's session and attributes
 
 Wine `claude/bugfix-round6` (on e409bb57, round 5's head: 5d883674, b481c183, 3b68f38c, 75e06551, 2b02cb2a,
