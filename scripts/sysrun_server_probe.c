@@ -21,10 +21,10 @@
  * Usage: probe.exe <mode> [machine-root-as-Z:-path]
  *   files-denied   a limited client cannot create, write, rename or delete in the machine root
  *   files-allowed  a client with the system group can (positive control)
- *   sandbox-children  an elevated client with the system group: its children with tokens derived from its own keep
- *                  the group (full, no privileges, Medium) or lose it (Administrators deny-only, restricting SIDs,
- *                  Low, inherited after lowering its own token); needs <machine-root>\wex_grponly\f.txt, which only
- *                  the system group can see
+ *   sandbox-children  an administrator's client with the system group: its children with tokens derived from its
+ *                  own keep the group (full, no privileges, Medium) or lose it (Administrators deny-only, restricting
+ *                  SIDs, Low, inherited after lowering its own token); needs <machine-root>\wex_grponly\f.txt, which
+ *                  only the system group can see
  *   child-files    a child of sandbox-children: child-files <machine-root> <variant> <allowed|denied>
  *   registry       HKU\S-1-5-18 and HKU\.DEFAULT are not writable, HKCU is
  *   hklm-read      HKLM\Software\WexProbe\FromMachine is "machine" (the value comes from the machine root)
@@ -39,10 +39,11 @@
 
 static int failures;
 
-static void check(int ok, const char *what)
+static int check(int ok, const char *what)
 {
     printf(ok ? "ok %s\n" : "FAIL %s (error %lu)\n", what, GetLastError());
     if (!ok) failures++;
+    return ok;
 }
 
 static WCHAR machine[MAX_PATH];
@@ -287,6 +288,7 @@ static void child_files(const char *variant, const char *expect)
     }
 }
 
+/* runs this probe as a child-files child with the token (closed here), or with the own token if there is none */
 static void run_child(HANDLE token, const WCHAR *variant, const WCHAR *expect)
 {
     WCHAR self[MAX_PATH], cmd[2 * MAX_PATH + 64];
@@ -301,6 +303,7 @@ static void run_child(HANDLE token, const WCHAR *variant, const WCHAR *expect)
     fflush(stdout);
     ok = token ? CreateProcessAsUserW(token, NULL, cmd, NULL, NULL, TRUE, 0, NULL, NULL, &si, &pi)
                : CreateProcessW(NULL, cmd, NULL, NULL, TRUE, 0, NULL, NULL, &si, &pi);
+    if (token) CloseHandle(token);
     snprintf(what, sizeof(what), "the %ls child starts", variant);
     check(ok, what);
     if (!ok) return;
@@ -325,17 +328,17 @@ static HANDLE with_label(HANDLE own, PSID label)
     return NULL;
 }
 
-/* An elevated client with the system group starts children with tokens derived from its own. Windows keeps such a
- * token Full and TokenIsElevated, and its access checks keep a sandbox out of the machine root; here the child must
- * lose the system group. The full token, one without privileges and one at Medium keep it. Last, this process lowers
- * its own token to Low: a child that inherits it loses the group too. */
+/* An administrator's client with the system group starts children with tokens derived from its own. Windows keeps
+ * such a token elevated (TokenIsElevated), and its access checks keep a sandbox out of the machine root; here the
+ * child must lose the system group. A copy, one without privileges and one at Medium keep it. Last, this process
+ * lowers its own token to Low: a child that inherits it loses the group too. */
 static void sandbox_children(void)
 {
     BYTE admins[SECURITY_MAX_SID_SIZE], everyone[SECURITY_MAX_SID_SIZE], low[SECURITY_MAX_SID_SIZE];
     BYTE medium[SECURITY_MAX_SID_SIZE], user[sizeof(TOKEN_USER) + SECURITY_MAX_SID_SIZE];
     TOKEN_MANDATORY_LABEL tml = { { low, SE_GROUP_INTEGRITY } };
     SID_AND_ATTRIBUTES disable = { admins, 0 }, rsids[2];
-    TOKEN_ELEVATION_TYPE type = 0;
+    BOOL admin = FALSE;
     HANDLE own, token;
     DWORD size;
 
@@ -349,37 +352,38 @@ static void sandbox_children(void)
         check(FALSE, "open and read the own token");
         return;
     }
-    /* the premises: this process is elevated and has the system group */
-    GetTokenInformation(own, TokenElevationType, &type, sizeof(type), &size);
-    check(type == TokenElevationTypeFull, "this process's token is elevated (TokenElevationTypeFull)");
+    /* the premises: this process has Administrators enabled (with enforced elevation only an elevated one does) and
+     * the system group */
+    check(CheckTokenMembership(NULL, admins, &admin) && admin, "this process's token has Administrators enabled");
     check(group_only_visible(), "this process has the system group (it sees the group-only file)");
     rsids[0].Sid = ((TOKEN_USER *)user)->User.Sid;
     rsids[0].Attributes = 0;
     rsids[1].Sid = everyone;
     rsids[1].Attributes = 0;
 
-    check(DuplicateTokenEx(own, TOKEN_ALL_ACCESS, NULL, SecurityImpersonation, TokenPrimary, &token), "full token");
-    run_child(token, L"full", L"allowed");
-    CloseHandle(token);
-    check(CreateRestrictedToken(own, DISABLE_MAX_PRIVILEGE, 0, NULL, 0, NULL, 0, NULL, &token), "token without privileges");
-    run_child(token, L"nomaxpriv", L"allowed");
-    CloseHandle(token);
-    check((token = with_label(own, medium)) != NULL, "token at Medium");
-    run_child(token, L"medium", L"allowed");
-    CloseHandle(token);
+    token = NULL;
+    if (check(DuplicateTokenEx(own, TOKEN_ALL_ACCESS, NULL, SecurityImpersonation, TokenPrimary, &token), "full token"))
+        run_child(token, L"full", L"allowed");
+    token = NULL;
+    if (check(CreateRestrictedToken(own, DISABLE_MAX_PRIVILEGE, 0, NULL, 0, NULL, 0, NULL, &token),
+              "token without privileges"))
+        run_child(token, L"nomaxpriv", L"allowed");
+    if (check((token = with_label(own, medium)) != NULL, "token at Medium"))
+        run_child(token, L"medium", L"allowed");
 
-    check(CreateRestrictedToken(own, 0, 1, &disable, 0, NULL, 0, NULL, &token), "token with Administrators deny-only");
-    run_child(token, L"admins-denyonly", L"denied");
-    CloseHandle(token);
-    check(CreateRestrictedToken(own, 0, 0, NULL, 0, NULL, 2, rsids, &token), "token with restricting SIDs");
-    run_child(token, L"restricting", L"denied");
-    CloseHandle(token);
-    check((token = with_label(own, low)) != NULL, "token at Low");
-    run_child(token, L"low", L"denied");
-    CloseHandle(token);
+    token = NULL;
+    if (check(CreateRestrictedToken(own, 0, 1, &disable, 0, NULL, 0, NULL, &token),
+              "token with Administrators deny-only"))
+        run_child(token, L"admins-denyonly", L"denied");
+    token = NULL;
+    if (check(CreateRestrictedToken(own, 0, 0, NULL, 0, NULL, 2, rsids, &token), "token with restricting SIDs"))
+        run_child(token, L"restricting", L"denied");
+    if (check((token = with_label(own, low)) != NULL, "token at Low"))
+        run_child(token, L"low", L"denied");
 
-    check(SetTokenInformation(own, TokenIntegrityLevel, &tml, sizeof(tml) + GetLengthSid(low)), "lower the own token");
-    run_child(NULL, L"lowered", L"denied");
+    if (check(SetTokenInformation(own, TokenIntegrityLevel, &tml, sizeof(tml) + GetLengthSid(low)),
+              "lower the own token"))
+        run_child(NULL, L"lowered", L"denied");
     CloseHandle(own);
 }
 

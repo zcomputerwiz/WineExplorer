@@ -957,23 +957,27 @@ for arch in 64 32; do
     grep -q '^files-allowed=PASS' <<<"$OUT" || { echo "$OUT" >&2; fail "files-allowed $arch: no PASS"; }
     ok "c2_system_group_client_can_write_machine_root_$arch"
 done
-# An elevated client with the system group starts children with tokens derived from its own. A child keeps the group
-# and the server's raised access only with a token still elevated in full (a copy, one without privileges, one at
-# Medium); Administrators deny-only, restricting SIDs, Low, and an inherited token the client lowered lose both, as
-# such a token keeps out of the machine root on Windows. The group-only file shows the child's own Unix group (the
-# client looks names up with its own ids), the machine root the server's raised access. A limited client is the
-# negative control of the fixture.
+# An administrator's client with the system group starts children with tokens derived from its own. A child keeps
+# the group and the server's raised access only with a token no sandbox narrows (a copy, one without privileges, one
+# at Medium); Administrators deny-only, restricting SIDs, Low, and an inherited token the client lowered lose both, as
+# such a token keeps out of the machine root on Windows. This fixture does not enforce elevation (its tokens are all
+# the administrator's); with it the same holds for an elevated client. The group-only file shows the child's own Unix
+# group (the client looks names up with its own ids), the machine root the server's raised access. A limited client
+# is the negative control of the fixture, which is removed before any failure is reported.
+rm -rf "$M/wex_grponly"
 install -d -m 0750 -o root -g "$GRP" "$M/wex_grponly"
 : > "$M/wex_grponly/f.txt"; chown "root:$GRP" "$M/wex_grponly/f.txt"; chmod 0640 "$M/wex_grponly/f.txt"
+MSG=""
 OUT="$(probe "$STD" 64 child-files limited denied)"
-grep -q '^child-files=PASS' <<<"$OUT" || { echo "$OUT" >&2; fail "a limited client sees the group-only file or writes the machine root"; }
+grep -q '^child-files=PASS' <<<"$OUT" || MSG="a limited client sees the group-only file or writes the machine root"
 for arch in 64 32; do
-    OUT="$(run_as "$STD" "$ROOT/bin/asgroup.sg" "$BUILD/wine" "$ROOT/probes/probe$arch.exe" sandbox-children "$WINM" 2>&1)" ||
-        { echo "$OUT" >&2; fail "sandbox-children $arch"; }
-    grep -q '^sandbox-children=PASS' <<<"$OUT" || { echo "$OUT" >&2; fail "sandbox-children $arch: no PASS"; }
-    ok "c2_elevated_process_sandbox_child_loses_system_group_$arch"
+    [ -z "$MSG" ] || break
+    OUT="$(run_as "$STD" "$ROOT/bin/asgroup.sg" "$BUILD/wine" "$ROOT/probes/probe$arch.exe" sandbox-children "$WINM" 2>&1)"
+    grep -q '^sandbox-children=PASS' <<<"$OUT" || { MSG="sandbox-children $arch: no PASS"; break; }
+    ok "c2_sandbox_child_loses_system_group_$arch"
 done
 rm -rf "$M/wex_grponly"
+[ -z "$MSG" ] || { echo "$OUT" >&2; fail "$MSG"; }
 [ -z "$(ls "$M/drive_c/windows" | grep -E '^wex_(probe_child|wexsys_)' || true)" ] ||
     fail "a child left files in the machine root: $(ls "$M/drive_c/windows" | grep -E '^wex_(probe_child|wexsys_)')"
 true; ); section_leave $?; fi
