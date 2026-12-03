@@ -5,10 +5,35 @@ has finished or left open. Master has rounds 1 to 6 and the Wine 11.23 merge (ro
 `claude/bugfix-round6`). Newest entries first. Bug numbers are the existing KNOWN_BUGS rows; this session took no new
 numbers.
 
-## Round 7 (planned 2026-12-03): round 6's open items
+## Round 7 (2026-12-03, in progress): round 6's open items
 
 Branches `claude/bugfix-round7` in WineExplorer (worktree `WE-r6`, from ca141c63) and Wine (from 6ed8c343). Owner's
-request: plan the open items, with Qwen and Antigravity where they fit. In order of priority:
+request: plan the open items, with Qwen and Antigravity where they fit (Codex also available for review).
+
+Status (details in STOCK_CHANGES under each section's "Round 7" entries):
+
+- Item 1 done: Wine 418fd7f6 (a token lowered below Medium, or swapped by ProcessAccessToken, loses the group;
+  ProcessAccessToken refused for a started process, as Windows 11) and 6e2e8987 (wow64 ThreadIoPriority, a
+  pre-existing gap from 1ed7b9fe: i386 `ntdll:info` 2585). Rows `c2_lowered_process_loses_system_group_64/_32`
+  pass (c2_launcher 14 checks). Left: another process lowering a running process's token takes its raised access
+  at once, its Unix group only when it lowers itself (system APC needed). Codex (Sol) reviews items 1 and 2.
+- Item 2: host measured (`elevprobe.c`): LUA_TOKEN keeps Full/High (and Limited/Medium), TokenIsElevated 0,
+  Administrators 0x10, five privileges, virtualization not allowed, linked token kept. Change written (server
+  `token_apply_filter`, `token_has_elevated_rights`; kernelbase `is_elevation_required`; ntdll
+  `sysrun_safe_shell_gate`; test `advapi32:security` `test_lua_token`), module tests clean; commit after the
+  Antigravity and Codex reviews. Of the six gates only `is_elevation_required` changes: `virt_qualifies` (Full:
+  no virtualization, as Windows), `elevate_token` (a filtered token is not raised), `get_admin_token` (the
+  linked token of a Full token is the limited one), `msi_install_through_broker` and the broker (Limited
+  callers only; a filtered Full caller is refused, a deviation: Windows would prompt) stay.
+- Item 3 done: 5480faeb, plus a0ec5132 (shlwapi PathMakeSystemFolder/PathUnmakeSystemFolder as measured: hidden
+  stays; UseSystemForSystemFolders was read backwards) and the read-only directory follow-up (server: a read-only
+  directory is not deleted, also non-empty and by delete-on-close; created read-only it stays writable).
+- Item 4: Qwen addab23a designs; Antigravity confirmed Windows discards unread data on DisconnectNamedPipe and
+  keeps it on CloseHandle (reads then ERROR_BROKEN_PIPE).
+- Lab note: scratchpad module-test scripts build in `/root/WE-prefetch`, the tree `wex-run.sh` uses; never run
+  both at once (they collided once this round; restored).
+
+The plan, in order of priority:
 
 1. **A process that lowers its own token keeps the system group** (security). Qwen inventories every path that
    changes a running process's primary token (integrity level, groups, ProcessAccessToken, a handle another

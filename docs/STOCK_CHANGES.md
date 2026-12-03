@@ -7143,9 +7143,7 @@ Wine `claude/bugfix-round5` (e88065b6, c8febbce): `server/token.c` (`create_owne
     for it would reach other users' programs through session 0. `advapi32:security` 6659 ("DACL shall not
     reference token user if it is different from token owner") would fail if it ran elevated; the batches run it
     limited.
-  - LUA_TOKEN still makes a token Limited and Medium: the elevation gates (the server's `token_is_elevated`, ntdll's
-    system group and registry virtualization, the broker) take a Full token for an elevated one, so a filtered
-    token that stayed Full would keep the raised file access (Codex review).
+  - LUA_TOKEN made a token Limited and Medium until round 7 (the section "LUA_TOKEN keeps the elevation type").
   - The primary group stays S-1-5-21-0-0-0-513 for a local user outside a link (Windows: the machine's 513).
 - **Effect:** objects an elevated program creates without a descriptor, and its processes (B94), are owned by
   Administrators, and a limited program of the same user gets read and execute on them, not all.
@@ -7225,12 +7223,33 @@ Wine `claude/bugfix-round6` (cab19c6e): `dlls/shell32/shfldr_fs.c` (`GetDisplayN
   - Stock Wine dropped READONLY on a directory (only HIDDEN and SYSTEM went into the `user.DOSATTRIB` xattr). A
     directory's READONLY now goes into the xattr, never into the Unix mode, so the directory stays writable. The
     rename marks the folder; the shell reports SFGAO_READONLY for files only.
-  - **Left:** removing a read-only directory still succeeds (the server's delete check reads only the Unix mode);
-    `kernel32:directory` marks it todo. Wine's shell still reads desktop.ini of a folder with neither attribute
-    (Windows does not; kept for file systems without xattrs).
+  - **Left:** Wine's shell still reads desktop.ini of a folder with neither attribute (Windows does not; kept for
+    file systems without xattrs).
+- **Round 7, a read-only directory** (Wine 190e2482; `server/fd.c` `dir_is_readonly`, `set_fd_disposition`,
+  `open_fd`; `server/file.c` `create_file`; `dlls/ntdll/unix/file.c` `NtCreateFile`; tests `kernel32:directory`
+  `test_ReadOnlyDirectory`, `ntdll:file` `test_readonly_directory_create`):
+  - Windows 11 (host, `rodel.c`, `rocreate.c`, 64 and 32 bit): removing a read-only directory fails with
+    ERROR_ACCESS_DENIED, also when it is not empty (read-only is checked first); opening it delete-on-close fails
+    the same way; FILE_DISPOSITION_IGNORE_READONLY_ATTRIBUTE deletes it. A directory created read-only with
+    NtCreateFile keeps the attribute (0x13 with hidden) and files can be created in it.
+  - The server reads a directory's read-only attribute from the `user.DOSATTRIB` xattr (where ntdll keeps it) for
+    the disposition and the delete-on-close open. A new directory is created writable (it was 0555 when created
+    read-only) and ntdll stores its read-only attribute in the xattr. The `kernel32:directory` todo is removed.
+  - **Measured:** 2026-12-03 on wexgpo2: `kernel32:directory`, `ntdll:directory`, `shell32:shlfolder` 0 failures;
+    `kernel32:file` (7), `ntdll:file` (8), `shell32:shlfileop` (1) the same failures as before; 64 and 32 bit.
   - **Measured:** 2026-12-03 on wexgpo2: `kernel32:directory`, `ntdll:directory`, `shell32:shlfolder`,
     `shell32:shellpath` 0 failures, 64 and 32 bit; `kernel32:file` (7), `ntdll:file` (8) and `shell32:shlfileop`
     (1) fail exactly as before the change (root ignores the Unix mode).
+- **Round 7, PathMakeSystemFolder** (Wine a0ec5132; `dlls/shlwapi/path.c` `SHLWAPI_UseSystemForSystemFolders`,
+  `PathMakeSystemFolderW`, `PathUnmakeSystemFolderA/W`; `SetNameOf` calls it; test `shlwapi:path`
+  `test_PathMakeSystemFolder`):
+  - Windows 11 (host, `psf.c`, 64 and 32 bit, no UseSystemForSystemFolders value): PathMakeSystemFolder clears
+    SYSTEM and sets READONLY, HIDDEN stays; PathUnmakeSystemFolder clears READONLY and SYSTEM, HIDDEN stays. The
+    documented rule: the shell reads desktop.ini only of a folder with READONLY or SYSTEM, and
+    `HKLM\Software\Microsoft\Windows\CurrentVersion\Explorer\UseSystemForSystemFolders` (DWORD 1) selects SYSTEM.
+  - Stock Wine (and ReactOS) cleared HIDDEN in both, kept READONLY on unmake, and read the value backwards: an
+    absent value selected SYSTEM. The value now counts only when present and nonzero.
+  - **Measured:** 2026-12-03 on wexgpo2: `shlwapi:path` and `shell32:shlfolder` 0 failures, 64 and 32 bit.
 
 ## The server's pipe attributes are pipe attributes; Windows' error codes (2026-12-02)
 
@@ -7260,6 +7279,43 @@ Wine `claude/bugfix-round6` (75e06551, 2b02cb2a): `include/winioctl.h` (`FSCTL_P
 - **Measured:** 2026-12-03 on wexgpo2: `kernel32:pipe` and `ntdll:pipe` 0 failures, 64 and 32 bit (five todo
   markers removed: 3463, 3478, 3620, 3667, 3668; `ntdll:pipe` with 6ed8c343, which expects Windows 11's
   FILE_READ_ATTRIBUTES on a SYNCHRONIZE client). The new ntdll test's expectations pass on Windows 11, 64 and 32 bit.
+
+## LUA_TOKEN keeps the elevation type (2026-12-03)
+
+Wine `claude/bugfix-round7` (49aae6a7): `server/token.c` (`lua_filtered`, `token_full_elevated`,
+`privilege_is_lua`, `token_apply_filter`, `token_make_filtered`, `token_make_full`, `get_token_info`,
+`security_set_thread_token`, `token_check_assign_primary`, `token_impersonation_level`),
+`dlls/kernelbase/process.c` (`is_elevation_required`), `dlls/ntdll/unix/sysrun.c` (`sysrun_safe_shell_gate`,
+`sysrun_client_holds_system`), `dlls/ntdll/unix/process.c` (`unix_child_drops_group`); test `advapi32:security`
+`test_lua_token`.
+
+- **Windows 11** (host, `elevprobe.c`, 64 and 32 bit): CreateRestrictedToken with LUA_TOKEN keeps the elevation type
+  and integrity (an elevated token stays Full and High, a limited one Limited and Medium), makes Administrators
+  deny-only (0x10), keeps only SeChangeNotify, SeShutdown, SeUndock, SeIncreaseWorkingSet and SeTimeZone, keeps the
+  linked token and TokenVirtualizationAllowed, and reports TokenIsElevated 0. A Full token narrowed any other way
+  (Administrators deny-only, restricting SIDs, DISABLE_MAX_PRIVILEGE, all three, Low or Medium) stays elevated.
+- **Fault:** Wine made a LUA token Limited and Medium (round 6 deviation) so that gates reading "Full" as "elevated"
+  kept it out.
+- **Change:** the filter keeps type and label, cuts the privileges and marks the token `lua_filtered`;
+  `token_make_filtered` (the logon's limited half) sets Limited and Medium itself; `token_make_full` clears the
+  mark. TokenIsElevated and the assignment and impersonation gates (primary token, thread token, pipe client) use
+  `token_full_elevated` (Full and not filtered), so a filtered Full process may not assign or impersonate an
+  elevated token without the privilege (Codex and Antigravity reviews). CreateProcess asks TokenIsElevated, so a
+  filtered Full process gets ERROR_ELEVATION_REQUIRED for a requireAdministrator program. The system group needs
+  Administrators enabled (unchanged); the safe-shell gate now asks the server's rule (`keep_group`) instead of the
+  type, and dropping the group also sees a saved system gid (`getresgid`; Codex review).
+- **Unchanged, by type:** registry virtualization (Full: none, as Windows), the loader's `elevate_token` (a filtered
+  token is not raised to its linked one), `get_admin_token` in shell32 and msi (the linked token of a Full token is
+  the limited one).
+- **Deviations:** the broker and `msi_install_through_broker` elevate only a Limited caller: a filtered Full caller
+  is refused (ERROR_NOT_SUPPORTED) where Windows would prompt. A group disabled through CreateRestrictedToken's
+  SidsToDisable reads 0x19 (Windows 0x10; pre-existing).
+- **Left** (Codex review): the in-process group drop follows the server's token change, so other threads of a
+  process that lowers itself keep the Unix group until the drop (hostile code inside the process only);
+  `ProcessWineGrantAdminToken` (explorer's desktop, a TCB caller under enforcement) keeps the raised access.
+- **Measured:** 2026-12-03 on wexgpo2: the probe's TokenIsElevated column matches Windows in every row;
+  `advapi32:security` only the 4 root-only failures; `kernel32:process`, `ntdll:info`, `kernel32:pipe` 0 failures;
+  64 and 32 bit.
 
 ## A sandbox loses the system group (2026-12-02)
 
@@ -7294,8 +7350,29 @@ and `get_token_info` replies `keep_group`), `dlls/ntdll/unix/process.c` (`NtCrea
     after the starter lowered its own token, and to the child of a narrowed designated parent). An explicit token,
     or no answer, drops it; a group that cannot be dropped fails the start like a failed exec.
 - **Left:** a running process that lowers its own token, or whose token is replaced (`ProcessAccessToken`), keeps
-  its Unix group and raised access; its children, Windows or Unix programs, do not. LUA_TOKEN alignment (Full, High, TokenIsElevated 0) no
-  longer meets this gate (Administrators is deny-only there) but still meets the Full-type checks of registry
-  virtualization, the loader and the broker.
+  its Unix group and raised access; its children, Windows or Unix programs, do not (round 7 below). LUA_TOKEN
+  alignment: done in round 7 (the section "LUA_TOKEN keeps the elevation type").
 - **Measured:** 2026-12-02 on wexgpo2: the c2 rows passed (12 checks); 2026-12-03 `wex-run.sh full` passed with
   round 6 (557, 76 and 347 checks).
+- **Round 7, a running process** (Wine 418fd7f6; `server/token.c` `set_token_integrity_level`, `server/process.c`
+  `processes_lose_system_group` and the ProcessAccessToken branch of `set_process_info`, `dlls/ntdll/unix/process.c`
+  `sysrun_drop_group_if_lowered`, `dlls/ntdll/unix/security.c` TokenIntegrityLevel, `dlls/ntdll/unix/server.c` and
+  `thread.c` `started_suspended`; test `ntdll:info` `test_process_token`; WineExplorer c2 rows
+  `c2_lowered_process_loses_system_group_64/_32`, `sysrun_server_probe.c` mode `self-lower`):
+  - Windows 11 (host, `selflower.c` and `runtoken.c`, 64 and 32 bit): ProcessAccessToken on a running process, the
+    caller itself or a child, fails with STATUS_NOT_SUPPORTED; a child whose initial thread never ran takes the new
+    token. Integrity can be lowered, not raised.
+  - A token lowered below Medium (TokenIntegrityLevel) stops keeping the group: the server takes the raised access
+    of every process running with it, and a process that lowered its own token drops its Unix group right after the
+    call (setresgid to the real group, as a child does). ProcessAccessToken is refused for another process once it
+    ran; a suspended child given a token that does not keep the group drops it when first resumed (`wait_suspend`),
+    and the server takes its raised access at the swap.
+  - **Deviation:** a process may still set its own token (Windows refuses): the loader's `elevate_token` needs it.
+  - **Left:** another process lowering a running process's token through a token handle takes the raised access at
+    once, but that process's Unix group stays until it lowers its own token (reaching it needs a system APC, a
+    protocol change).
+  - **Measured:** 2026-12-03 on wexgpo2: `ntdll:info`, `kernel32:process` 0 failures; `advapi32:security` (4) and
+    `ntdll:file` (8) fail as before (root-only); 64 and 32 bit.
+- **Round 7, wow64** (Wine 6e2e8987, `dlls/wow64/process.c`): ThreadIoPriority, implemented in ntdll by 1ed7b9fe
+  (2026-11-28), was missing from the WoW64 thunks, so a 32-bit program got STATUS_INVALID_INFO_CLASS (`ntdll:info`
+  2585 on i386). Both the query and the set list pass it now; i386 `ntdll:info` 0 failures.
