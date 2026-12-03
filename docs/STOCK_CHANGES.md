@@ -3811,7 +3811,7 @@ Project modules: `dlls/wexhost` (`elevate.c`, export `WexElevateRun`, imports `a
 | `dlls/user32/user32.rc` (`SYSMENU`) | the window menu ends with Close, as on Windows: Wine's "About Wine" item and its separator are removed (the `SC_ABOUTWINE` handler stays, unused) | always |
 | `dlls/shell32` (`shlview_cmenu.c`, `new_menu.c`, `shlfileop.c`, `shlview.c`, `shell32.rc`) | Windows XP folder background menu (View, Arrange Icons By, Refresh, Paste, Paste Shortcut, New, Properties); New lists Folder and the ShellNew file types and starts renaming the new item; `FOF_RENAMEONCOLLISION` names copies "Copy of X"; Create Shortcut / Paste Shortcut implemented; items added by path notifications are read again for sizes and dates; notifications for items outside the folder (they are recursive) are ignored and a move in or out shows as an add or a removal; the background menu takes the "pastelink" verb | always |
 | `dlls/shell32` (`shlfolder.c` `SHELL32_BindToChild`, `folders.c`) | folder shortcuts work as on Windows: a folder whose desktop.ini names `CLSID_FolderShortcut` opens the folder its `target.lnk` points to; a desktop.ini `IconFile` is used (it was read and dropped) | always |
-| `dlls/shell32` (`shfldr_fs.c` display names, `shlview_cmenu.c` Send To) | a folder is shown by its desktop.ini `LocalizedResourceName` (not for parsing or editing), as Windows shows "Documents" by another name; the item menu has Send To (Desktop (create shortcut), My Documents, SendTo-folder shortcuts, removable drives) | always |
+| `dlls/shell32` (`shfldr_fs.c` display names, `shlview_cmenu.c` Send To) | a folder is shown by its desktop.ini `LocalizedResourceName` (not for parsing; for editing too, and a rename sets it, cab19c6e), as Windows shows "Documents" by another name; the item menu has Send To (Desktop (create shortcut), My Documents, SendTo-folder shortcuts, removable drives) | always |
 | `dlls/shell32` (`brsfolder.c`) | SHBrowseForFolder returns the target of a folder shortcut unless `BIF_NOTRANSLATETARGETS`, as Windows does | always |
 | `dlls/shell32` (`shlview.c` keys, `shlfileop.c`, `shell32.rc` confirmations) | Ctrl+A, Ctrl+C, Ctrl+X and Ctrl+V in the shell view; the delete confirmations use the XP captions (Confirm File Delete, Confirm Folder Delete, Confirm Multiple File Delete, Confirm File Replace) and name the item by its display name | always |
 | `dlls/shell32` (`shfldr_mycomp.c`, `shell32.rc`) | drives without a label are named "Local Disk (C:)", "CD Drive (D:)" and so on, with that Type; columns "Total Size" and "Free Space"; `HideMyComputerIcons` (set for Control Panel in `wine.inf`) hides an item from the My Computer window but not from folder trees | always |
@@ -7173,6 +7173,49 @@ Wine `claude/bugfix-round6` (3b68f38c, base e409bb57): `server/named_pipe.c` (`s
   kernel32 asks the server for the `ServerSessionId` attribute; an unknown session fails with `STATUS_NOT_FOUND`
   (0 would be session 0's, the answer a service trusts most).
 
+## A session's client of a session 0 pipe: the server's id and its disconnect (2026-12-03)
+
+Wine `claude/bugfix-round6` (232d7f46): `server/named_pipe.c` (`pipe_bridge_open_remote`, `pipe_bridge_accept`,
+`pipe_bridge_closed`, `pipe_bridge_poll_event`, `pipe_end_disconnect`), `server/session0.c` (the PIPE request,
+`pipe_request`, `session0_open_pipe`), `server/session0.h`, `include/wine/wex_session0.h` (the reply's `flags`).
+WineExplorer: `scripts/b164-pipe-probe.c` modes `endserve`, `endclient`; `s0_bridge` rows
+`bridge_client_gets_the_server_process_id_and_disconnect`, `bridge_server_close_stays_a_close`,
+`bridge_32bit_client_gets_the_disconnect`.
+
+- **Fault** (Codex review; design by Qwen): GetNamedPipeServerProcessId on a session's client end of a pipe that
+  session 0 serves answered 0 (session 0's open reply carried no server id). A DisconnectNamedPipe in session 0
+  reached the client only as the socket's end, so the client end was closed (`ERROR_BROKEN_PIPE`, still answering,
+  data kept) instead of disconnected.
+- **Windows:** one namespace; the client gets the server's process id, and after the server's disconnect reads and
+  attribute queries fail with `ERROR_PIPE_NOT_CONNECTED` (unread data is dropped), as Wine's local pipes already do
+  (`kernel32:pipe`).
+- **Change:** the reply's `flags` word (0 in a PIPE reply until now; no version change) carries the id of the process
+  that made the server end. Session 0's ids come from blocks no session's server has (R6), so the id names no process
+  in the session; it stays after the server closes, as a local one. Session 0's bridge sends a length that is no
+  message (0xffffffff) ahead of the socket's end when its server end disconnects and no message is half sent; the
+  session's bridge disconnects its client end with `STATUS_PIPE_DISCONNECTED`, as a local disconnect. Session 0 takes
+  that length from no session (a client cannot disconnect a server end): there it ends the connection as before.
+- **Left:** a client with 4 MB or more unread when the disconnect comes still sees a close (the bridge stops reading
+  at that much, as for data).
+- **Measured:** to come (wexgpo2, `s0_bridge`).
+
+## A folder shown by its localized name is renamed by that name (2026-12-03)
+
+Wine `claude/bugfix-round6` (cab19c6e): `dlls/shell32/shfldr_fs.c` (`GetDisplayNameOf`, `SetNameOf`),
+`dlls/shell32/tests/shlfolder.c` (`test_LocalizedNames`). Builds on the fork's LocalizedResourceName display (the
+`shfldr_fs.c` row of the shell table).
+
+- **Fault:** the editing name was the file name, and a rename moved the directory while the folder kept showing the
+  localized name, so the rename looked ignored (`shell32:shlfolder` 2324 todo).
+- **Windows 11** (host, `locfolder.c`, IShellFolder only): SHGDN_FOREDITING returns the localized name;
+  SetNameOf without SHGDN_FORPARSING writes the new name into LocalizedResourceName (also over an indirect
+  `@module,-id` string) and keeps the directory's name, returning a pidl whose name is the new one; with
+  SHGDN_FORPARSING it renames the directory and leaves desktop.ini alone. Windows also turns the folder's system
+  attribute into read-only.
+- **Change:** as measured, except the attribute change, which is not done. The 2324 todo is removed and the rename
+  is tested.
+- **Measured:** to come (wexgpo2, `shell32:shlfolder`, 64 and 32 bit).
+
 ## The server's pipe attributes are pipe attributes; Windows' error codes (2026-12-02)
 
 Wine `claude/bugfix-round6` (75e06551, 2b02cb2a): `include/winioctl.h` (`FSCTL_PIPE_GET_PIPE_ATTRIBUTE`,
@@ -7197,8 +7240,7 @@ Wine `claude/bugfix-round6` (75e06551, 2b02cb2a): `include/winioctl.h` (`FSCTL_P
   when it closed, unlike a local client; the session (it names no process) now stays until DisconnectNamedPipe. Its
   id still goes on close: its lease guards only the id block, and the id could name another process later.
 - **Left** (Codex review, from before this round): through the session 0 bridge, ServerProcessId of the bridged
-  client end is 0 (the bridge's open reply carries no server id); a remote DisconnectNamedPipe reaches the bridged
-  client as end of file, so it goes to the closing state and keeps answering instead of `STATUS_PIPE_DISCONNECTED`.
+  client end was 0 and a remote DisconnectNamedPipe reached it as a close; fixed in 232d7f46 (the next section).
 - **Measured:** to come (wexgpo2, `kernel32:pipe` and `ntdll:pipe`, 64 and 32 bit; five todo markers removed: 3463,
   3478, 3620, 3667, 3668). The new ntdll test's expectations pass on Windows 11, 64 and 32 bit.
 

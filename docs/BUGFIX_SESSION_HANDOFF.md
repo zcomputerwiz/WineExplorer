@@ -8,11 +8,11 @@ numbers.
 ## Round 6 (2026-12-02): sandboxes lose the system group, the pipe server's session and attributes
 
 Wine `claude/bugfix-round6` (on e409bb57, round 5's head: 5d883674, b481c183, 3b68f38c, 75e06551, 2b02cb2a,
-76d38ca3; server protocol 1009) and WineExplorer `claude/bugfix-round6` (worktree `WE-r6`: the c2 rows, docs, Wine pin). Owner's request:
+76d38ca3, cab19c6e, 232d7f46; server protocol 1009) and WineExplorer `claude/bugfix-round6` (worktree `WE-r6`: the c2 rows, docs, Wine pin). Owner's request:
 related bugs and roadmap items, with Qwen, Antigravity and Codex.
 
-**Status:** committed; the targeted runs (c2 rows, `kernel32:pipe`, `ntdll:pipe`) and the full suite follow on
-wexgpo2 after round 5's.
+**Status:** committed; `c2_launcher` passed on wexgpo2 (12 checks, 2026-12-02); `s0_bridge`, the module tests
+(`kernel32:pipe`, `ntdll:pipe`, `shell32:shlfolder`) and the full suite follow.
 
 | Change | Wine commits | Found by / measured |
 |---|---|---|
@@ -21,6 +21,8 @@ wexgpo2 after round 5's.
 | GetNamedPipeServerSessionId reports the server's session (0 through the session 0 bridge) | 3b68f38c | `kernel32:pipe` 3667/3668 todo removed |
 | The server's attributes on FSCTL_PIPE_GET_PIPE_ATTRIBUTE, the client's on the connection FSCTL; Windows' error codes | 75e06551 | Antigravity's research, then measured on Windows 11 (`pipeattr` probes); new `ntdll:pipe` test; 3463, 3478, 3620 todo removed |
 | FSCTL_PIPE_GET_HANDLE_ATTRIBUTE answers `STATUS_NOT_FOUND` (was `STATUS_NOT_SUPPORTED`); a client bridged from a session keeps its session until the disconnect, as a local one | 2b02cb2a | Codex's pipe review; handle FSCTL measured on Windows 11, 64 and 32 bit; `ntdll:pipe` checks |
+| A session's client of a session 0 pipe gets the server's process id (was 0) and sees DisconnectNamedPipe as a disconnect (was a close) | 232d7f46 | Codex's pipe review; Qwen's design (job a21de29e); `s0_bridge` rows `bridge_client_gets_the_server_process_id_and_disconnect`, `bridge_server_close_stays_a_close`, `bridge_32bit_client_gets_the_disconnect` |
+| Renaming a folder shown by its desktop.ini LocalizedResourceName sets that name (SHGDN_FOREDITING gives it); a parsing rename moves the directory | cab19c6e | Antigravity (XP gave the localized name); measured on Windows 11 (`locfolder.c`); `shell32:shlfolder` 2324 todo removed |
 
 - **Codex reviews** (read-only, gpt-6.1-sol): the sandbox finding came from the round 5 review. Its review of
   5d883674 found that without enforced elevation (the c2 fixture, the machine setup) every token says Limited, so
@@ -46,6 +48,10 @@ wexgpo2 after round 5's.
   profile's High check, the token broker, pipe labels) already refused a Low one. Checked from it: ntdll's
   `sysrun_safe_shell_gate` still keys on the type, but it is only the first gate of the launcher's safe-shell; the
   server's `sysrun_main_image` check (now `token_is_elevated`) decides, so no change.
+- **Qwen** (job a21de29e, read-only): the session 0 bridge's map and the two gaps' smallest fixes: the server id in
+  the open reply's unused `flags` word (no wire or version change; trusted as the granted access is, over the
+  SO_PEERCRED link), and a length above the message limit as the disconnect mark. Implemented in 232d7f46, with the
+  mark accepted only from session 0.
 
 **Open:**
 
@@ -55,12 +61,9 @@ wexgpo2 after round 5's.
   Full-type checks still do (Qwen's inventory): registry virtualization `virt_qualifies` (`wex_regkey.c`), the
   loader's `elevate_token`, kernelbase `is_elevation_required`, the `get_admin_token` of shell32 and msi,
   `msi_install_through_broker` (Limited only) and the broker's caller gate (`wexelevate`, Limited only).
-- Session 0 bridge (Codex, from before round 6): the bridged client end reports ServerProcessId 0 (the bridge's open
-  reply carries no server id), and a remote DisconnectNamedPipe reaches it as end of file (closing state, still
-  answering) instead of `STATUS_PIPE_DISCONNECTED`. Fix idea: the server id in the open reply; a disconnect message
-  distinct from a close.
-- `shell32:shlfolder` 2324: XP's rename of a folder with a LocalizedResourceName is being researched before
-  SHGDN_FOREDITING returns the localized name.
+- Session 0 bridge: a client with 4 MB or more unread when session 0's server disconnects still sees a close (the
+  bridge stops reading at that much; ordinary data has the same limit when the server closes).
+- Localized folder rename: Windows also turns the folder's system attribute into read-only; not done.
 
 ## Round 5 (2026-12-02): B170's real failures, B134, the item menu's ids
 
