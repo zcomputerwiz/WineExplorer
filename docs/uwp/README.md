@@ -22,12 +22,14 @@ owned U1 guest. Wine code is on `codex/uwp-runtime`, merged to Wine `development
 | U1.5 `StorageFolder`, `StorageFile`, `FileIO`, `PathIO`, file streams, `DataReader`, `DataWriter` | done | 87 |
 | Package installer (`wexappx`) | done, without a signature check | 63, 59 |
 | U1.6 package resources (`resources.pri`, `ResourceLoader`, `ResourceManager`, `ResourceContext`, `ms-resource:`) | done | 43 |
-| Installer signature check (`appxsip`, `wexappx`) | done; two Wine branches not merged: `SIGNATURE_CHECK.md` | fixtures, x64 and x86 |
+| Installer signature check (`appxsip`, `wexappx`) | done; merged (WineExplorer master 8abf708e and later): `SIGNATURE_CHECK.md` | fixtures, x64 and x86 |
 | Install for every user (`wexappx install --all-users`: elevation broker, consent, machine catalog) | done in the lab; the path through the broker runs in session 0's suite: `SIGNATURE_CHECK.md` | 64, 59 |
 | Server-side compatibility gate (`set_token_package` asks the registry itself) | done | 18 context negatives |
-| Microsoft Store app (lab copy) | installs and starts; stops waiting for its own app service: `STORE_APP.md` | |
-| Windows App SDK applications (lab copy of Notepad on runtime 2.7) | install and start; stop at `profapi` ordinal 114: `WINAPPSDK.md` | |
-| `Windows.UI.Xaml` (U2) | plan only: `PLAN_XAML.md`, waits for the owner's decision | |
+| Microsoft Store app (lab copy) | installs and starts; stops waiting for its own app service: `STORE_APP.md` (no change since 2026-11-24) | |
+| Windows App SDK applications (lab copy of Notepad on runtime 2.7) | Notepad installs and runs with a per-app build override to 22631 (owner decision 2026-11-27); the page loads, typing, Ctrl+N, Save As, Find and Replace work (KNOWN_BUGS B227, B228 fixed in batch 1171), the tab, menu, toolbar and status-bar text draw, the keyboard menus open and the File flyout's surface paints. Open: at the real build number (26100) a XAML `DispatcherQueueTimer` never ticks so the page does not load; mouse input to flyouts (`InputSite`; B172, B225, B226 accepted limitations); an intermittent missing status-bar field; the flyout's black border and key-tip popups; B171. Details: `HANDOFF_NOTEPAD.md` | |
+| `Windows.UI.Xaml` (U2) | the Uno route (XamlShim 0.3.3, `tests/uwp/xaml/shim`) runs compiled C++/CX XAML probes and the Calculator flows (`tests/uwp/calculator/README.md` and `GAPS.md`); folding the native proxy into Wine's `windows.ui.xaml.dll`, x86 and a setup component are not done (`PLAN_XAML.md`) | |
+
+Status checked 2026-12-03.
 
 Not done inside the finished items: thumbnails, file queries, `KnownFolders`, pickers, `GetParentAsync`,
 `MapChanged` events of the settings, `GetPublisherCacheFolder`. Storage operations finish on the calling thread.

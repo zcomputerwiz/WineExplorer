@@ -4,6 +4,11 @@ Copyright 2026 WineExplorer contributors
 -->
 # UWP track: where to resume (written 2026-11-13, updated 2026-11-14)
 
+**State on 2026-12-03:** the status table in README.md is current; the Windows App SDK (Notepad) work is in
+HANDOFF_NOTEPAD.md. The sections below are the state of 2026-11-14 and are kept for their commands and traps. Not
+started: app-service hosting for the Store (STORE_APP.md), the storage gaps listed under Next steps, the Copilot MSI
+and Office.
+
 Read this first when the UWP work is picked up again. The status table is in `README.md` of this folder; the measured
 behaviour is in `tests/uwp/u1_1/README.md` and `tests/uwp/u1_3/README.md`.
 
