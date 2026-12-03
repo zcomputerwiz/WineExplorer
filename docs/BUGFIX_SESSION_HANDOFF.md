@@ -23,7 +23,9 @@ request: plan the open items, with Qwen and Antigravity where they fit. In order
    TokenIsElevated, the virtualization flags, CreateProcess of a requireAdministrator program (740 or not). Then
    the token and the six gates (`virt_qualifies`, `elevate_token`, `is_elevation_required`, `get_admin_token` in
    shell32 and msi, `msi_install_through_broker`, `wexelevate`'s caller gate) read the elevated state.
-3. **Localized rename: the read-only attribute.** Wine drops FILE_ATTRIBUTE_READONLY on a directory
+3. **Localized rename: the read-only attribute.** Done in Wine 5480faeb (STOCK_CHANGES, the localized rename
+   section): measured on Windows 11 that hidden stays and a read-only folder has no SFGAO_READONLY; module tests 0
+   new failures on wexgpo2; full suite still to run with the round. Before it: Wine drops FILE_ATTRIBUTE_READONLY on a directory
    (`fd_set_file_info`, ntdll `file.c`: only HIDDEN and SYSTEM go into the xattr), and shell32 reads desktop.ini
    only for a folder with the system attribute (`shlfolder.c` ~82), so marking the folder read-only as Windows does
    would lose its localized name. Plan: a directory's READONLY is kept in the DOS xattr (never as Unix mode bits);

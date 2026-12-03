@@ -7216,6 +7216,21 @@ Wine `claude/bugfix-round6` (cab19c6e): `dlls/shell32/shfldr_fs.c` (`GetDisplayN
 - **Change:** as measured, except the attribute change, which is not done. The 2324 todo is removed and the rename
   is tested.
 - **Measured:** 2026-12-03 on wexgpo2: `shell32:shlfolder` 0 failures, 64 and 32 bit.
+- **Round 7** (Wine 5480faeb; `dlls/ntdll/unix/file.c` `XATTR_DIR_ATTRIBS_MASK`, `parse_samba_dos_attrib_data`,
+  `fd_set_dos_attrib`, `fd_set_file_info`; `dlls/shell32/shfldr_fs.c` `SetNameOf`; `dlls/shell32/shlfolder.c`
+  `SHELL32_GetItemAttributes`; tests `kernel32:directory` `test_ReadOnlyDirectory`, `shell32:shlfolder`):
+  - Windows 11 (host, `dirattr.c` and the test itself, 64 and 32 bit): the localized rename turns SYSTEM into
+    READONLY and keeps HIDDEN; a directory keeps READONLY and files can still be created in it; a read-only folder
+    reports no SFGAO_READONLY; removing a read-only directory fails with ERROR_ACCESS_DENIED.
+  - Stock Wine dropped READONLY on a directory (only HIDDEN and SYSTEM went into the `user.DOSATTRIB` xattr). A
+    directory's READONLY now goes into the xattr, never into the Unix mode, so the directory stays writable. The
+    rename marks the folder; the shell reports SFGAO_READONLY for files only.
+  - **Left:** removing a read-only directory still succeeds (the server's delete check reads only the Unix mode);
+    `kernel32:directory` marks it todo. Wine's shell still reads desktop.ini of a folder with neither attribute
+    (Windows does not; kept for file systems without xattrs).
+  - **Measured:** 2026-12-03 on wexgpo2: `kernel32:directory`, `ntdll:directory`, `shell32:shlfolder`,
+    `shell32:shellpath` 0 failures, 64 and 32 bit; `kernel32:file` (7), `ntdll:file` (8) and `shell32:shlfileop`
+    (1) fail exactly as before the change (root ignores the Unix mode).
 
 ## The server's pipe attributes are pipe attributes; Windows' error codes (2026-12-02)
 
