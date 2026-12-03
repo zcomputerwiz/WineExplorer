@@ -53,6 +53,7 @@ WINE_DEFAULT_DEBUG_CHANNEL(explorer);
 #define WEX_WAYLAND_SCALE_PROP L"__wine_wayland_scale_120"
 #define WEX_WAYLAND_SCALE_EVENT_MESSAGE L"WineExplorer.WaylandScaleChanged"
 #define WEX_WAYLAND_PLACEMENT_SCALE_PROP L"__wex_placement_scale_120"
+#define WEX_WAYLAND_PLACED_SCALE_PROP L"__wex_placed_scale_120"
 #endif
 
 static const WCHAR host_class[] = L"WineExplorerLinuxWindow";
@@ -805,7 +806,7 @@ static UINT applied_scale = 120;
  * scale gets a new one without the taskbar's or a hosted frame's scale message, B209). Both conversions, the global one
  * for every window and the one for a window the driver reports, go from the first to the second, once. The shell's
  * `scales` are the fallback for a window that has neither. */
-static BOOL CALLBACK scale_window( HWND hwnd, LPARAM lparam )
+static BOOL scale_window_inner( HWND hwnd, LPARAM lparam )
 {
     const UINT *scales = (const UINT *)lparam;   /* old, new */
     DWORD style = GetWindowLongW( hwnd, GWL_STYLE );
@@ -862,6 +863,18 @@ static BOOL CALLBACK scale_window( HWND hwnd, LPARAM lparam )
     TRACE( "window %p %s scale %u -> %u: %dx%d at the same top left\n", hwnd, wine_dbgstr_rect( &rect ), scales[0], scales[1], width, height );
     SetWindowPos( hwnd, NULL, rect.left, rect.top, width, height, SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER );
     return TRUE;
+}
+
+/* The conversion is done when the window has been moved: the driver's hosted-frame layout request waits for this mark
+ * (WEX_WAYLAND_PLACED_SCALE_PROP), not for the claim, which is made before the move (B213: a request made between the
+ * claim and the move asked for a client rectangle of the unconverted size). */
+static BOOL CALLBACK scale_window( HWND hwnd, LPARAM lparam )
+{
+    BOOL ret = scale_window_inner( hwnd, lparam );
+    ULONG_PTR claimed = (ULONG_PTR)GetPropW( hwnd, WEX_WAYLAND_PLACEMENT_SCALE_PROP );
+
+    if (claimed) SetPropW( hwnd, WEX_WAYLAND_PLACED_SCALE_PROP, (HANDLE)claimed );
+    return ret;
 }
 
 /* The driver reports that one window's surface has a new scale (it moved to an output of another scale, or its

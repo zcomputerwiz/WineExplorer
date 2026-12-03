@@ -7386,3 +7386,15 @@ and `get_token_info` replies `keep_group`), `dlls/ntdll/unix/process.c` (`NtCrea
 - **Round 7, wow64** (Wine 6e2e8987, `dlls/wow64/process.c`): ThreadIoPriority, implemented in ntdll by 1ed7b9fe
   (2026-11-28), was missing from the WoW64 thunks, so a 32-bit program got STATUS_INVALID_INFO_CLASS (`ntdll:info`
   2585 on i386). Both the query and the set list pass it now; i386 `ntdll:info` 0 failures.
+## B213: a hosted frame's layout request waits for the shell's conversion (2026-12-01)
+
+`dlls/winewayland.drv/wayland_wex.c` (`wayland_wex_update_hosting`), `wayland_surface.c`, `waylanddrv.h`, `include/wexwayland.h` (Wine `claude/b213-hosted-scale-hold`,
+e1621ea19ca, on the B209 branch; `wayland_wex.c` is this project's, the others stock files with a few lines): after an output scale change the
+hosted frame's native client is not asked for a layout until the shell has converted the Win32 placement. The shell (`src/dlls/wexshell/linux_windows.c`,
+`scale_window`) writes the property `WEX_WAYLAND_PLACED_SCALE_PROP` (`__wex_placed_scale_120`) after it has moved the window, next to the earlier
+claim (`WEX_WAYLAND_PLACEMENT_SCALE_PROP`, written before the move); the driver sets both with the surface's first scale and waits until the
+placed property is the surface's scale, at most 2 s (an error is logged: a shell that does not convert is a bug), then applies the old test (the frame's
+client rectangle unchanged since the last request, which is also what applies without a shell). Coupled changes: the driver depends on the shell writing the
+property (without it the 2 s wait runs); wexcomp's layout transaction (branch `claude/b208b-hosted-restore`) is what the request goes to. Tests are in
+KNOWN_BUGS B213 (hosted foot scale cycle 40/40 and 74/75), B214 (`CASE=move` 9/9) and B208 (b) (`CASE=max` 10/10).
+
