@@ -24,6 +24,13 @@
  *                                             the level session 0 saw (0-3), then "e" if the token it saw must hold
  *                                             no disabled privilege or "d" if it must hold some, or x (the server
  *                                             could not impersonate)
+ * Round 6: the bridged client end's server process id, and the server's disconnect seen as a disconnect.
+ *   endserve NAME SDDL SECONDS                (session 0) the pipe lrpc\NAME; for each client: write its own process
+ *                                             id (4 bytes), read a byte: 1 DisconnectNamedPipe, 2 close the instance
+ *                                             (and make a new one); prints serving=NAME; holds SECONDS
+ *   endclient NAME disconnect|close           GetNamedPipeServerProcessId is the id the server wrote; after the
+ *                                             server's disconnect a read fails with 233 and the id query too, after
+ *                                             its close a read fails with 109 and the id is still answered
  */
 #include <windows.h>
 #include <winternl.h>
@@ -288,6 +295,79 @@ static void mode_implevel(const char *name, const char *qos, const char *expect)
                (expect[1] != 'e' || privs == enabled) && (expect[1] != 'd' || privs > enabled), what);
 }
 
+struct endserve { char path[MAX_PATH]; SECURITY_ATTRIBUTES sa; HANDLE h; };
+
+static DWORD WINAPI endserve_thread(void *arg)
+{
+    struct endserve *s = arg;
+    DWORD n, pid = GetCurrentProcessId();
+    char byte;
+
+    for (;;)
+    {
+        if (!ConnectNamedPipe(s->h, NULL) && GetLastError() != ERROR_PIPE_CONNECTED) return 0;
+        if (WriteFile(s->h, &pid, sizeof(pid), &n, NULL) && ReadFile(s->h, &byte, 1, &n, NULL) && byte == 2)
+        {
+            CloseHandle(s->h);
+            s->h = CreateNamedPipeA(s->path, PIPE_ACCESS_DUPLEX, PIPE_TYPE_BYTE | PIPE_WAIT, PIPE_UNLIMITED_INSTANCES,
+                                    512, 512, 0, &s->sa);
+            if (s->h == INVALID_HANDLE_VALUE) return 0;
+        }
+        else DisconnectNamedPipe(s->h);
+    }
+}
+
+static void mode_endserve(const char *name, const char *sddl, DWORD seconds)
+{
+    static struct endserve s[4];
+    int i, made = 0;
+
+    for (i = 0; i < 4; i++)
+    {
+        pipe_path(s[i].path, sizeof(s[i].path), name);
+        s[i].sa.nLength = sizeof(s[i].sa);
+        if (!ConvertStringSecurityDescriptorToSecurityDescriptorA(sddl, SDDL_REVISION_1,
+                                                                  &s[i].sa.lpSecurityDescriptor, NULL))
+            break;
+        s[i].h = CreateNamedPipeA(s[i].path, PIPE_ACCESS_DUPLEX, PIPE_TYPE_BYTE | PIPE_WAIT, PIPE_UNLIMITED_INSTANCES,
+                                  512, 512, 0, &s[i].sa);
+        if (s[i].h == INVALID_HANDLE_VALUE) break;
+        CloseHandle(CreateThread(NULL, 0, endserve_thread, &s[i], 0, NULL));
+        made++;
+    }
+    check(made == 4, "4 instances listening");
+    printf("serving=%s\n", name);
+    fflush(stdout);
+    Sleep(seconds * 1000);
+}
+
+static void mode_endclient(const char *name, const char *how)
+{
+    int disconnect = !strcmp(how, "disconnect");
+    DWORD err, n, pid = 0, reported = 0, read_err, query_err;
+    char what[200], byte = disconnect ? 1 : 2, buf[4];
+    HANDLE h = open_pipe(name, GENERIC_READ | GENERIC_WRITE, &err);
+
+    snprintf(what, sizeof(what), "the open (error %lu)", err);
+    check(!err, what);
+    if (err) return;
+    if (!ReadFile(h, &pid, sizeof(pid), &n, NULL) || n != sizeof(pid)) pid = 0;
+    SetLastError(0xdeadbeef);
+    if (!GetNamedPipeServerProcessId(h, &reported)) reported = 0x80000000 | GetLastError();
+    snprintf(what, sizeof(what), "GetNamedPipeServerProcessId %#lx is the server's id %#lx", reported, pid);
+    check(pid && reported == pid, what);
+    WriteFile(h, &byte, 1, &n, NULL);
+    SetLastError(0xdeadbeef);
+    read_err = ReadFile(h, buf, sizeof(buf), &n, NULL) ? 0 : GetLastError();
+    SetLastError(0xdeadbeef);
+    query_err = GetNamedPipeServerProcessId(h, &reported) ? 0 : GetLastError();
+    snprintf(what, sizeof(what), "after the server's %s: read error %lu, id query error %lu (id %#lx)", how, read_err,
+             query_err, reported);
+    if (disconnect) check(read_err == ERROR_PIPE_NOT_CONNECTED && query_err == ERROR_PIPE_NOT_CONNECTED, what);
+    else check(read_err == ERROR_BROKEN_PIPE && !query_err && reported == pid, what);
+    CloseHandle(h);
+}
+
 int main(int argc, char **argv)
 {
     const char *mode = argc > 1 ? argv[1] : "";
@@ -298,6 +378,8 @@ int main(int argc, char **argv)
     else if (!strcmp(mode, "instance") && argc > 2) mode_instance(argv[2]);
     else if (!strcmp(mode, "impserve") && argc > 4) mode_impserve(argv[2], argv[3], strtoul(argv[4], NULL, 0));
     else if (!strcmp(mode, "implevel") && argc > 4) mode_implevel(argv[2], argv[3], argv[4]);
+    else if (!strcmp(mode, "endserve") && argc > 4) mode_endserve(argv[2], argv[3], strtoul(argv[4], NULL, 0));
+    else if (!strcmp(mode, "endclient") && argc > 3) mode_endclient(argv[2], argv[3]);
     else
     {
         printf("FAIL usage\n");

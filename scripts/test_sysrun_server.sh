@@ -6707,6 +6707,15 @@ b164 b104_impersonation_is_impersonation_with_disabled_privileges implevel WexB1
 b164 b104_effective_only_drops_disabled_privileges implevel WexB104I impersonation-effective 2e
 b164 b104_anonymous_gives_no_impersonation implevel WexB104I anonymous x
 B164B=32 b164 b104_32bit_identification_stays_identification implevel WexB104I identification 1
+# Round 6: the session's client end reports session 0's server process id (it was 0); session 0's DisconnectNamedPipe
+# reaches it as a disconnect (233, the id query fails too, as a local disconnect), its close as a close (109, the id
+# stays), as on Windows
+s0_wine "$B164P" endserve WexR6End 'D:(A;;0x12019f;;;WD)' 240 > "$ROOT/b164-WexR6End.out" 2>&1 &
+for i in $(seq 1 30); do grep -q '^serving=' "$ROOT/b164-WexR6End.out" 2>/dev/null && break; sleep 1; done
+grep -q '^serving=' "$ROOT/b164-WexR6End.out" || { cat "$ROOT/b164-WexR6End.out" >&2; fail "round 6: session 0's pipe is not served"; }
+b164 bridge_client_gets_the_server_process_id_and_disconnect endclient WexR6End disconnect
+b164 bridge_server_close_stays_a_close endclient WexR6End close
+B164B=32 b164 bridge_32bit_client_gets_the_disconnect endclient WexR6End disconnect
 pkill -u "$S0U" -f b164probe64.exe 2>/dev/null || true
 kill_servers
 true; ); section_leave $?; fi
