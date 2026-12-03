@@ -7175,7 +7175,7 @@ Wine `claude/bugfix-round6` (3b68f38c, base e409bb57): `server/named_pipe.c` (`s
 
 ## A session's client of a session 0 pipe: the server's id and its disconnect (2026-12-03)
 
-Wine `claude/bugfix-round6` (232d7f46): `server/named_pipe.c` (`pipe_bridge_open_remote`, `pipe_bridge_accept`,
+Wine `claude/bugfix-round6` (19f7cd92): `server/named_pipe.c` (`pipe_bridge_open_remote`, `pipe_bridge_accept`,
 `pipe_bridge_closed`, `pipe_bridge_poll_event`, `pipe_end_disconnect`), `server/session0.c` (the PIPE request,
 `pipe_request`, `session0_open_pipe`), `server/session0.h`, `include/wine/wex_session0.h` (the reply's `flags`).
 WineExplorer: `scripts/b164-pipe-probe.c` modes `endserve`, `endclient`; `s0_bridge` rows
@@ -7240,7 +7240,7 @@ Wine `claude/bugfix-round6` (75e06551, 2b02cb2a): `include/winioctl.h` (`FSCTL_P
   when it closed, unlike a local client; the session (it names no process) now stays until DisconnectNamedPipe. Its
   id still goes on close: its lease guards only the id block, and the id could name another process later.
 - **Left** (Codex review, from before this round): through the session 0 bridge, ServerProcessId of the bridged
-  client end was 0 and a remote DisconnectNamedPipe reached it as a close; fixed in 232d7f46 (the next section).
+  client end was 0 and a remote DisconnectNamedPipe reached it as a close; fixed in 19f7cd92 (the next section).
 - **Measured:** to come (wexgpo2, `kernel32:pipe` and `ntdll:pipe`, 64 and 32 bit; five todo markers removed: 3463,
   3478, 3620, 3667, 3668). The new ntdll test's expectations pass on Windows 11, 64 and 32 bit.
 
