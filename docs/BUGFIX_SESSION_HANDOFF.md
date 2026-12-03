@@ -1,9 +1,9 @@
 # Bug-fix session: handoff for the Orchestrator
 
 One document for everything this session (Claude, worktree `project-state-lab-setup-1ed635`, started 2026-12-01)
-has finished or left open. It is kept up to date on branch `claude/bugfix-round5` (from master d0b51512, which has
-rounds 1 to 4 and the Wine 11.23 merge). Newest entries first. Bug numbers are the existing KNOWN_BUGS rows; this
-session took no new numbers.
+has finished or left open. Master has rounds 1 to 5 and the Wine 11.23 merge; round 6 is on branch
+`claude/bugfix-round6`. Newest entries first. Bug numbers are the existing KNOWN_BUGS rows; this session took no new
+numbers.
 
 ## Round 5 (2026-12-02): B170's real failures, B134, the item menu's ids
 
@@ -11,7 +11,9 @@ Wine `claude/bugfix-round5` (base f93ccfd2, head e409bb57, eight commits) and Wi
 (docs, Wine pin). Owner's request: fix the remaining module-test failures with a real cause, remove the todo markers
 the fork now passes, fix B134.
 
-**Status:** built and module-tested on wexgpo2, both architectures; `wex-run.sh full` and the push follow.
+**Status:** merged and pushed 2026-12-02 after `wex-run.sh full` passed on wexgpo2 (550, 76 and 347 checks, 87
+minutes): Wine `development` e409bb57, WineExplorer `master` and `development` 544ad92a, branches
+`claude/bugfix-round5` in both.
 
 | Change | Wine commits | Measured (wexgpo2, Xvfb, 64 and 32 bit) |
 |---|---|---|
