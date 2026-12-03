@@ -7087,3 +7087,75 @@ Wine `claude/b41-create-sd` (f9814213, base a9bbe92e): `server/file.c` (`create_
 Wine `claude/b52-notify-wake` (945f96eb, base a9bbe92e): `programs/services/rpc.c` (`remote_notify_thread`).
 The watch waits on the notification's event with the 250 ms timeout instead of sleeping; closing the service handle
 sets that event. The 250 ms polling stays.
+
+## A pipe reports its client's id until DisconnectNamedPipe (2026-12-02)
+
+Wine `claude/bugfix-round5` (1a903f70 and 34e0e23d, base f93ccfd2): `server/named_pipe.c` (`pipe_end_disconnect`,
+`pipe_end_get_connection_attribute`, `named_pipe_open_file`, `pipe_bridge_accept`).
+
+- **Fault:** a pipe end forgot its client's process id and session when either end closed, and after
+  DisconnectNamedPipe it still answered; `kernel32:pipe` failed 10 checks (B170).
+- **Windows** (`kernel32:pipe`): the server end reports the client's id and session also after the client closed its
+  end (the closing state); DisconnectNamedPipe clears them. Then the client end answers ERROR_PIPE_NOT_CONNECTED, the
+  server end ERROR_NOT_FOUND for its client's id and still its own id.
+- **Change:**
+  - Only DisconnectNamedPipe clears a local client's id, lease and session (this replaces "A disconnect clears the
+    client's pid, lease and session" of the B112 hardening above).
+  - While it reports the id, the server end holds a reference on that client's process (`client_held`), so the id
+    cannot name a later process (ids are freed with the process).
+  - A bridged client's id is still cleared when either end closes: its lease guards only the block, and another
+    process of the same server could get the id once the client has exited (Codex review).
+  - A disconnected client end answers `STATUS_PIPE_DISCONNECTED` for every attribute; a disconnected or listening
+    server end answers `STATUS_NOT_FOUND` for `ClientProcessId`.
+- **Left:** GetNamedPipeServerSessionId is still the stub (the caller's own session): `pipe.c` 3667/3668 stay todo,
+  and a client of a session 0 pipe reads its own session there.
+- **Measured** (wexgpo2): `kernel32:pipe` 0 failures, 64 and 32 bit; ten todo markers removed.
+
+## ACCESS_SYSTEM_SECURITY needs SeSecurityPrivilege also without a DACL (2026-12-02)
+
+Wine `claude/bugfix-round5` (ab661280): `server/token.c` (`token_access_check`, `check_object_access`).
+An object with a NULL DACL or no descriptor granted ACCESS_SYSTEM_SECURITY with everything else, so a token without
+SeSecurityPrivilege enabled could read and set its SACL (`advapi32:security` 7099, a registry key). Now it fails with
+`STATUS_PRIVILEGE_NOT_HELD` whatever the DACL, as on Windows. Measured: `advapi32:security` 7062, 7085 and 7099 pass,
+64 and 32 bit (two todo markers removed).
+
+## B134: an elevated token is owned by Administrators (2026-12-02)
+
+Wine `claude/bugfix-round5` (e88065b6, c8febbce): `server/token.c` (`create_owner_dacl`, `token_set_owner_dacl`,
+`token_create_admin`, `token_make_full`, `token_apply_filter`, `token_apply_link_policy`).
+
+- **Windows 11** (host, `tokenowner.c` probe, 2026-12-02):
+  - Limited token: owner the user; default DACL user and SYSTEM all, the logon read and execute (0xa0000000).
+  - Elevated (linked) token: owner BUILTIN\Administrators; default DACL Administrators and SYSTEM all, the logon
+    read and execute; Administrators 0xf.
+  - An elevated token filtered with LUA_TOKEN (CreateRestrictedToken): owner the user, default DACL unchanged,
+    Administrators 0x10, elevation type Full, High, TokenIsElevated 0.
+- **Change:**
+  - `token_create_admin` gives the full token the owner Administrators and the default DACL Administrators and
+    SYSTEM all, its user read and execute; the other tokens keep the user and its DACL. Safe Mode's
+    `token_make_full` does the same.
+  - Session 0's link policy, when the owner is no longer an enabled group, gives the user's owner and DACL back
+    together.
+  - LUA_TOKEN resets the owner to the user and keeps the default DACL; the UAC filtered groups become deny-only and
+    nothing else (0x10; they were 0x19, mandatory and owner).
+- **Deviations:**
+  - The logon's entry names the user: every token of a server has the same logon SID (S-1-5-5-0-0), and an entry
+    for it would reach other users' programs through session 0. `advapi32:security` 6659 ("DACL shall not
+    reference token user if it is different from token owner") would fail if it ran elevated; the batches run it
+    limited.
+  - LUA_TOKEN still makes a token Limited and Medium: the elevation gates (the server's `token_is_elevated`, ntdll's
+    system group and registry virtualization, the broker) take a Full token for an elevated one, so a filtered
+    token that stayed Full would keep the raised file access (Codex review).
+  - The primary group stays S-1-5-21-0-0-0-513 for a local user outside a link (Windows: the machine's 513).
+- **Effect:** objects an elevated program creates without a descriptor, and its processes (B94), are owned by
+  Administrators, and a limited program of the same user gets read and execute on them, not all.
+- **Measured** (wexgpo2, plain prefix, 64 and 32 bit): the probe shows the shapes above (logon entry as the user);
+  `advapi32:security` has only the 4 root-only failures (B170).
+
+## The item menu's Open With and Send To ids (2026-12-02)
+
+Wine `claude/bugfix-round5` (57638ecf and e409bb57): `dlls/shell32/openwith.c`, `dlls/shell32/shlview_cmenu.c`.
+Both submenus were inserted with InsertMenu(MF_POPUP), so their items' ids were the submenus' handles
+(`shell32:shlfolder` 4737). Each submenu's item now takes the id after its commands; the returned maximum includes
+it. Both menus are added only when the caller's range holds their fixed ids, and Send To keeps at most 127 entries,
+so its ids end before Open With's (Codex review). Measured: `shell32:shlfolder` 0 failures, 64 and 32 bit.

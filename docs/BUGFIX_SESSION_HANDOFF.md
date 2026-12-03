@@ -1,9 +1,51 @@
 # Bug-fix session: handoff for the Orchestrator
 
 One document for everything this session (Claude, worktree `project-state-lab-setup-1ed635`, started 2026-12-01)
-has finished or left open. It is kept up to date on branch `claude/bugfix-round4`, which contains
-`claude/b84-b115-design` (and through it `claude/bugfix-1172` and `claude/bugfix-session-handoff`). Newest entries first. Bug numbers are the existing KNOWN_BUGS
-rows; this session took no new numbers.
+has finished or left open. It is kept up to date on branch `claude/bugfix-round5` (from master d0b51512, which has
+rounds 1 to 4 and the Wine 11.23 merge). Newest entries first. Bug numbers are the existing KNOWN_BUGS rows; this
+session took no new numbers.
+
+## Round 5 (2026-12-02): B170's real failures, B134, the item menu's ids
+
+Wine `claude/bugfix-round5` (base f93ccfd2, head e409bb57, eight commits) and WineExplorer `claude/bugfix-round5`
+(docs, Wine pin). Owner's request: fix the remaining module-test failures with a real cause, remove the todo markers
+the fork now passes, fix B134.
+
+**Status:** built and module-tested on wexgpo2, both architectures; `wex-run.sh full` and the push follow.
+
+| Change | Wine commits | Measured (wexgpo2, Xvfb, 64 and 32 bit) |
+|---|---|---|
+| A pipe keeps its client's id and session until DisconnectNamedPipe; a local client's process is held meanwhile, a bridged client's id still goes when an end closes | 1a903f70, 34e0e23d | `kernel32:pipe` 0 failures (was 9); ten todo markers removed |
+| ACCESS_SYSTEM_SECURITY needs SeSecurityPrivilege also on an object without a DACL | ab661280 | `advapi32:security` 7062, 7085, 7099 pass; two todo markers removed |
+| B134: the elevated token is owned by Administrators, default DACL Administrators and SYSTEM all, the user read and execute (Windows 11 measured, STOCK_CHANGES) | e88065b6, c8febbce | host probe shapes match Windows except the documented deviations |
+| The item menu's Open With and Send To submenu items get ids in the caller's range (they had their submenu handles); both are added only when the range holds them | 57638ecf, e409bb57 | `shell32:shlfolder` 0 failures (was 3, line 4737), `shell32:shlexec` 0 |
+| Todo markers the fork passes | 58bcba06 | `advapi32:security` 3805, 3884; `shell32:shlfolder` 2314; `shell32:shlexec` 1786, 1788, 1790 |
+
+- **advapi32:security, the 4 left (4133, 4142, 4152, 4185, "CreateFile error 0"):** root-only. The lab runs module
+  tests as root, and root opens a file whose DACL denies it (Unix permissions do not stop root). Run as uid 65534,
+  both architectures, they pass. Not a Wine bug: either run the module tests as an unprivileged user or keep them as
+  B170's known rows. As uid 65534, other lines fail for the environment only (4035 to 4171 error 2, 4994, 5079,
+  5092, 8116 to 8149), the same on both builds.
+- **propsys:propstore rc 1** (round 4 and 11.23 notes above): not a bug. The comparison script asked for a test that
+  does not exist ("Fatal: test 'propstore' does not exist").
+- **Codex review** (read-only, from PowerShell): three findings, all fixed. A LUA-filtered token that stayed Full
+  would keep the system group's file access, because every elevation gate takes Full for elevated (c8febbce). A
+  bridged client's id could name another process of the same server after the client exits (34e0e23d). Open With
+  and Send To ids could leave a small caller range, and a long Send To list could reach Open With's ids (e409bb57).
+- **Qwen:** the B134 job (e34e4360) stalled: its worker was gone and the recorded owner pid belonged to another
+  program. Its `active.json` lock was renamed to `active.json.stale-e34e4360`; the bridge reports ready. The job
+  record still says running and has no result. B134 was done in this session.
+- **Lab cleanup** (wexgpo2): the B98, B63, B65 and B83 trees, prefixes, probes and stock copies are deleted (all
+  merged in round 4, about 17.6 GB).
+
+**Open:**
+
+- GetNamedPipeServerSessionId is still the stub (the caller's own session): `kernel32:pipe` 3667 and 3668 stay todo.
+- LUA_TOKEN keeps making a token Limited and Medium (Windows: Full, High, TokenIsElevated 0). Matching Windows needs
+  the elevation gates to read the elevated state instead of the elevation type first.
+- `shell32:shlfolder` 2324 stays todo: `shfldr_fs.c` deliberately gives the file name, not desktop.ini's
+  LocalizedResourceName, for SHGDN_FOREDITING. Windows 11 gives the localized name; XP is not measured yet.
+- The 61 upstream commits after 11.23 wait for 11.24.
 
 ## Round 4 merge and the Wine 11.23 merge (2026-12-02, owner's go-ahead)
 
@@ -50,7 +92,7 @@ check in review:
 
 **Next:** the next batch builds on these pins; the 61 upstream commits after 11.23 come with 11.24.
 
-## Ready for a batch
+## Ready for a batch (round 4: merged 2026-12-02, kept for the record)
 
 **One WineExplorer branch to merge: `claude/bugfix-round4`.** It is `claude/b84-b115-design` (the B84/B115 work, with
 `claude/bugfix-1172` merged into it) plus round 4 (B104, B89). That branch starts from `claude/batch-1172` (62ed18ed, Wine pin a9bbe92e) and merges the four bug
@@ -422,13 +464,15 @@ Checked again on 2026-12-01 against the newer heads:
 
 ## Lab state left behind
 
-- wexgpo2, on loan; X0's tree was used read-only:
-  - `/root/b98-src`, `/root/b98-build` (now a full build), `/root/b98-pfx`, `/root/b98-msi-pfx`, `/root/b63-we`,
-    `/root/b65-*` (prefixes, `b65-src`, `b65-build`), `/root/b65probe*.exe`, `/root/rolesprobe*.exe`.
-  - All are recorded in WineExplorer-local `notes/LAB_MACHINES.md`.
-  - Delete them once B63, B65 and B98 are merged.
-- Lab trap: X0's `/root/WE-prefetch/build/wow64` is older than its source (protocol 1006 against 1009). A server
-  built from a newer tree cannot be paired with it; build a whole tree.
+- wexgpo2, on loan:
+  - The B98, B63, B65 and B83 files are deleted (2026-12-02).
+  - `/root/WE-prefetch` (the wex-run tree) builds whatever the worktree a run syncs from holds. Round 5's module
+    tests copied its files in by hand; the f93ccfd2 originals are in `/root/r5-orig`.
+  - Kept: `/root/elev-prefetch` (round 4 comparison build), prefixes `/root/cmp-pfx-new`, `/root/cmp-pfx-old`,
+    `/root/merge-mt-pfx`, `/root/w1123-mt-pfx`; round 5 logs `/root/r5-*.log` and `/root/r5-*.out`, probes
+    `/root/tokenowner{64,32}.exe`; `Xvfb :97` runs for module tests.
+  - All are recorded in WineExplorer-local `notes/LAB_MACHINES.md`; they may go once the 11.23 merge has been
+    through a batch.
 - No VMs are running. Nothing was started on wexbuild or wexgpo.
 
 ## Delegation notes
