@@ -390,7 +390,7 @@ static void sandbox_children(void)
     CloseHandle(own);
 }
 
-/* starts /bin/sh, which writes "visible" or "hidden" (the group-only file) to /tmp, read back through Z: */
+/* starts /bin/sh -p, which writes "visible" or "hidden" (the group-only file) to /tmp, read back through Z: */
 static void run_native(const WCHAR *unix_root, const WCHAR *variant, HANDLE parent, const char *expect)
 {
     WCHAR out[MAX_PATH], cmd[2 * MAX_PATH + 160];
@@ -403,7 +403,8 @@ static void run_native(const WCHAR *unix_root, const WCHAR *variant, HANDLE pare
 
     swprintf(out, ARRAYSIZE(out), L"Z:\\tmp\\wex_native_%lu_%ls.txt", GetCurrentProcessId(), variant);
     DeleteFileW(out);
-    swprintf(cmd, ARRAYSIZE(cmd), L"sh -c \"if test -r %ls/wex_grponly/f.txt; then printf visible; else printf hidden;"
+    /* -p: the shell keeps an effective group that differs from the real one (it drops it otherwise) */
+    swprintf(cmd, ARRAYSIZE(cmd), L"sh -p -c \"if test -r %ls/wex_grponly/f.txt; then printf visible; else printf hidden;"
              L" fi > /tmp/wex_native_%lu_%ls.txt\"", unix_root, GetCurrentProcessId(), variant);
     memset(&si, 0, sizeof(si));
     si.StartupInfo.cb = sizeof(si.StartupInfo);
