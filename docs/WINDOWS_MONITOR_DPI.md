@@ -81,3 +81,30 @@ conversion belongs to unaware and system-aware windows, and a per-monitor-aware 
 times its scale) so that win32u sends `WM_DPICHANGED` and the program resizes itself: a larger change of its own, not part of B209.
 
 Until that row lands the shell converts every window (win32u reports 96 DPI on every output and sends no WM_DPICHANGED, so every program is effectively system-aware); once the driver reports per-output DPI, `scale_window` must skip per-monitor-aware windows, or a program that applies WM_DPICHANGED is resized twice.
+
+## Second series: live scale change, mouse drag, fractional scales (Windows 10 22H2, measured 2026-12-03)
+
+Setup: the lab VM (VirtualBox, Windows 10 Pro 22H2, VBoxSVGA, Guest Additions), two monitors: monitor 1 1600x900 at (0,0), 100%;
+monitor 2 2560x1600 at (1600,0). Monitor 2's scale set with the display-config calls the Settings app uses, relative to the recommended
+100% (allowed steps 100% to 250%). A per-monitor-aware v2 probe (500x400, WS_OVERLAPPEDWINDOW) run in the logged-on user's interactive
+session; the steps run on a second thread so the window's thread keeps pumping (the system's messages during a scale change and the
+caption drag's modal loop need it).
+
+8. **A live scale change of the window's own monitor sends `WM_DPICHANGED`** (about 150-230 ms after the change), with the same rule as a
+   move (rule 2): the window's current top left kept, the size scaled by new DPI / old DPI from the window's current size. With APPLY=1, a
+   500x400 window on monitor 2 went 100% -> 150% -> 125% -> 175% -> 100%: suggested 750x600, 625x500, 875x700, 500x400, all at (1700,100).
+   With APPLY=0 the window stays 500x400 and the suggestions are computed from that: 750x600 (to 144), 417x333 (144 to 120), 700x560
+   (120 to 168), 286x229 (168 to 96). The work area changes with the scale too (the taskbar's height is scaled: bottom 1540 at 150%, 1550
+   at 125%, 1530 at 175%, 1560 at 100%).
+9. **A mouse drag across the boundary switches the DPI by rule 1 on the dragged rectangle, during the drag**, and the suggested rectangle
+   keeps the **grab point** under the cursor, scaled: the caption was grabbed 150 px from the left edge at 96 dpi; the switch to 144 came
+   with the cursor at x=1510 (the dragged window at 1360-1860: 240 px on monitor 1, 260 on monitor 2), suggested (1285,100)-(2035,700),
+   750x600, so the cursor is 225 px (150 x 1.5) from the new left edge. Dragging back switched to 96 with the cursor at 1440 (the window at
+   1215-1965: 385 px on monitor 1, 365 on monitor 2), suggested (1290,100)-(1790,500): 150 px again. The top is kept. Releasing changes
+   nothing more; the message comes inside the modal move loop, and the window applies it there.
+10. **Fractional scales: 125% is 120 dpi, 175% is 168 dpi** (`GetDpiForMonitor` and `WM_DPICHANGED`'s wParam), and the suggested size is
+    rounded to the nearest pixel: 500x400 to 120 is 625x500, to 168 is 875x700; back from 120 an explicit 500x400 (rule 3) is 400x320, from
+    168 it is 286x229 (285.7 and 228.6 rounded).
+
+So the per-monitor DPI design's open questions (`WAYLAND_PER_MONITOR_DPI.md`) are answered: a live change follows rule 2; a drag follows
+rule 1 continuously and keeps the grab point (scaled) instead of the top left; DPIs are 96 x scale; sizes round to nearest.

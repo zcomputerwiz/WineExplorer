@@ -83,12 +83,14 @@ Review: Codex (2026-12-03) checked the claims above against the code; its correc
 composes, the DPI is written by the server, ties, the driver's restore conversion, the client-size policy, Explorer v1,
 rounding as policy).
 
-## Open, to measure on Windows first
+## Measured on Windows (2026-12-03, `WINDOWS_MONITOR_DPI.md` rules 8 to 10)
 
-- A live change of one monitor's scale in Settings (not a move): does a per-monitor v2 window get `WM_DPICHANGED` with the
-  same suggested-rectangle rule? (Expected yes; not measured in `WINDOWS_MONITOR_DPI.md`.)
-- A mouse drag across the boundary (rule 1 is measured for `SetWindowPos` only).
-- Fractional scales (1.25, 1.75): the DPI Windows reports (120, 168) and the rounding of the suggested rectangle.
+- A live change of one monitor's scale sends a per-monitor v2 window `WM_DPICHANGED` with rule 2's suggested rectangle (top left kept,
+  size scaled from the current size); the work area changes with it.
+- A mouse drag switches the DPI by rule 1 on the dragged rectangle during the drag, and the suggested rectangle keeps the grab point
+  (scaled by the ratio) under the cursor, not the top left.
+- 125% is 120 dpi and 175% is 168 dpi; suggested sizes round to the nearest pixel. Step 1's DPI is therefore 96 x scale with no quarter-step
+  rounding beyond what the scale itself gives.
 
 ## Not in scope
 
