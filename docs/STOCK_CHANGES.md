@@ -7197,7 +7197,8 @@ WineExplorer: `scripts/b164-pipe-probe.c` modes `endserve`, `endclient`; `s0_bri
   that length from no session (a client cannot disconnect a server end): there it ends the connection as before.
 - **Left:** a client with 4 MB or more unread when the disconnect comes still sees a close (the bridge stops reading
   at that much, as for data).
-- **Measured:** to come (wexgpo2, `s0_bridge`).
+- **Measured:** 2026-12-03 on wexgpo2: `s0_bridge` passed (28 checks, the three new rows, 64 and 32 bit), then
+  `wex-run.sh full` passed (557, 76 and 347 checks); `kernel32:pipe` 0 failures, 64 and 32 bit.
 
 ## A folder shown by its localized name is renamed by that name (2026-12-03)
 
@@ -7214,7 +7215,7 @@ Wine `claude/bugfix-round6` (cab19c6e): `dlls/shell32/shfldr_fs.c` (`GetDisplayN
   attribute into read-only.
 - **Change:** as measured, except the attribute change, which is not done. The 2324 todo is removed and the rename
   is tested.
-- **Measured:** to come (wexgpo2, `shell32:shlfolder`, 64 and 32 bit).
+- **Measured:** 2026-12-03 on wexgpo2: `shell32:shlfolder` 0 failures, 64 and 32 bit.
 
 ## The server's pipe attributes are pipe attributes; Windows' error codes (2026-12-02)
 
@@ -7241,8 +7242,9 @@ Wine `claude/bugfix-round6` (75e06551, 2b02cb2a): `include/winioctl.h` (`FSCTL_P
   id still goes on close: its lease guards only the id block, and the id could name another process later.
 - **Left** (Codex review, from before this round): through the session 0 bridge, ServerProcessId of the bridged
   client end was 0 and a remote DisconnectNamedPipe reached it as a close; fixed in 19f7cd92 (the next section).
-- **Measured:** to come (wexgpo2, `kernel32:pipe` and `ntdll:pipe`, 64 and 32 bit; five todo markers removed: 3463,
-  3478, 3620, 3667, 3668). The new ntdll test's expectations pass on Windows 11, 64 and 32 bit.
+- **Measured:** 2026-12-03 on wexgpo2: `kernel32:pipe` and `ntdll:pipe` 0 failures, 64 and 32 bit (five todo
+  markers removed: 3463, 3478, 3620, 3667, 3668; `ntdll:pipe` with 6ed8c343, which expects Windows 11's
+  FILE_READ_ATTRIBUTES on a SYNCHRONIZE client). The new ntdll test's expectations pass on Windows 11, 64 and 32 bit.
 
 ## A sandbox loses the system group (2026-12-02)
 
@@ -7280,4 +7282,5 @@ and `get_token_info` replies `keep_group`), `dlls/ntdll/unix/process.c` (`NtCrea
   its Unix group and raised access; its children, Windows or Unix programs, do not. LUA_TOKEN alignment (Full, High, TokenIsElevated 0) no
   longer meets this gate (Administrators is deny-only there) but still meets the Full-type checks of registry
   virtualization, the loader and the broker.
-- **Measured:** to come (wexgpo2, the c2 rows, then the full suite).
+- **Measured:** 2026-12-02 on wexgpo2: the c2 rows passed (12 checks); 2026-12-03 `wex-run.sh full` passed with
+  round 6 (557, 76 and 347 checks).

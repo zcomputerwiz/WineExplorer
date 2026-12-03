@@ -1,8 +1,8 @@
 # Bug-fix session: handoff for the Orchestrator
 
 One document for everything this session (Claude, worktree `project-state-lab-setup-1ed635`, started 2026-12-01)
-has finished or left open. Master has rounds 1 to 5 and the Wine 11.23 merge; round 6 is on branch
-`claude/bugfix-round6`. Newest entries first. Bug numbers are the existing KNOWN_BUGS rows; this session took no new
+has finished or left open. Master has rounds 1 to 6 and the Wine 11.23 merge (round 6 also on branch
+`claude/bugfix-round6`). Newest entries first. Bug numbers are the existing KNOWN_BUGS rows; this session took no new
 numbers.
 
 ## Round 6 (2026-12-02): sandboxes lose the system group, the pipe server's session and attributes
@@ -11,9 +11,11 @@ Wine `claude/bugfix-round6` (on e409bb57, round 5's head: 5d883674, b481c183, 3b
 76d38ca3, cab19c6e, 19f7cd92, 6ed8c343; server protocol 1009) and WineExplorer `claude/bugfix-round6` (worktree `WE-r6`: the c2 rows, docs, Wine pin). Owner's request:
 related bugs and roadmap items, with Qwen, Antigravity and Codex.
 
-**Status:** committed; on wexgpo2 `c2_launcher` passed (12 checks, 2026-12-02), `s0_bridge` passed (28 checks, the
-three new rows included, 2026-12-03); `kernel32:pipe` and `shell32:shlfolder` 0 failures, 64 and 32 bit; `ntdll:pipe`
-had 5 failures that predate round 6 (6ed8c343, rerun after the full suite), which follows.
+**Status:** merged and pushed 2026-12-03. Wine `development` e409bb57 to 6ed8c343; WineExplorer `master` and
+`development` a7eb2a2c to 4e5cc158. On wexgpo2: `c2_launcher` passed (12 checks, 2026-12-02); `s0_bridge` passed (28
+checks, the three new rows included); `wex-run.sh full` passed (557, 76 and 347 checks, 78 min); `kernel32:pipe`,
+`ntdll:pipe` and `shell32:shlfolder` 0 failures, 64 and 32 bit (`ntdll:pipe` after 6ed8c343; its 5 failures predated
+round 6). Logs on wexgpo2: /root/r6-*.log, /root/r6-*.out, /var/tmp/wex-run/.
 
 | Change | Wine commits | Found by / measured |
 |---|---|---|
