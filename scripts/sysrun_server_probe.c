@@ -26,6 +26,9 @@
  *                  SIDs, Low, inherited after lowering its own token); needs <machine-root>\wex_grponly\f.txt, which
  *                  only the system group can see
  *   child-files    a child of sandbox-children: child-files <machine-root> <variant> <allowed|denied>
+ *   native-children  the same client starts /bin/sh, which has no token: native-children <machine-root>
+ *                  <machine-root-as-Unix-path>; it sees the group-only file with this process's token, not as the
+ *                  child of a Low designated parent, nor after this process lowered its own token to Low
  *   registry       HKU\S-1-5-18 and HKU\.DEFAULT are not writable, HKCU is
  *   hklm-read      HKLM\Software\WexProbe\FromMachine is "machine" (the value comes from the machine root)
  *   hklm-write     writes HKLM\Software\WexProbe\Written
@@ -387,6 +390,88 @@ static void sandbox_children(void)
     CloseHandle(own);
 }
 
+/* starts /bin/sh, which writes "visible" or "hidden" (the group-only file) to /tmp, read back through Z: */
+static void run_native(const WCHAR *unix_root, const WCHAR *variant, HANDLE parent, const char *expect)
+{
+    WCHAR out[MAX_PATH], cmd[2 * MAX_PATH + 160];
+    STARTUPINFOEXW si;
+    PROCESS_INFORMATION pi = { 0 };
+    SIZE_T size = 0;
+    char what[128];
+    BOOL ok;
+    int i;
+
+    swprintf(out, ARRAYSIZE(out), L"Z:\\tmp\\wex_native_%lu_%ls.txt", GetCurrentProcessId(), variant);
+    DeleteFileW(out);
+    swprintf(cmd, ARRAYSIZE(cmd), L"sh -c \"if test -r %ls/wex_grponly/f.txt; then printf visible; else printf hidden;"
+             L" fi > /tmp/wex_native_%lu_%ls.txt\"", unix_root, GetCurrentProcessId(), variant);
+    memset(&si, 0, sizeof(si));
+    si.StartupInfo.cb = sizeof(si.StartupInfo);
+    if (parent)
+    {
+        si.StartupInfo.cb = sizeof(si);
+        InitializeProcThreadAttributeList(NULL, 1, 0, &size);
+        si.lpAttributeList = HeapAlloc(GetProcessHeap(), 0, size);
+        InitializeProcThreadAttributeList(si.lpAttributeList, 1, 0, &size);
+        UpdateProcThreadAttribute(si.lpAttributeList, 0, PROC_THREAD_ATTRIBUTE_PARENT_PROCESS, &parent, sizeof(parent),
+                                  NULL, NULL);
+    }
+    fflush(stdout);
+    ok = CreateProcessW(L"Z:\\bin\\sh", cmd, NULL, NULL, FALSE, parent ? EXTENDED_STARTUPINFO_PRESENT : 0, NULL, NULL,
+                        &si.StartupInfo, &pi);
+    if (parent)
+    {
+        DeleteProcThreadAttributeList(si.lpAttributeList);
+        HeapFree(GetProcessHeap(), 0, si.lpAttributeList);
+    }
+    snprintf(what, sizeof(what), "the %ls Unix child starts", variant);
+    if (!check(ok, what)) return;
+    if (pi.hThread) CloseHandle(pi.hThread);
+    if (pi.hProcess) CloseHandle(pi.hProcess);
+    for (i = 0; i < 300 && !content_is(out, "visible") && !content_is(out, "hidden"); i++) Sleep(100);
+    snprintf(what, sizeof(what), "the %ls Unix child: group-only file %s", variant, expect);
+    check(content_is(out, expect), what);
+    DeleteFileW(out);
+}
+
+/* A Unix program has no token; it keeps the system group only when the token it would run with keeps it: this
+ * process's own (an administrator's: kept), a designated parent's at Low, this process's after lowering it to Low
+ * (both lost). */
+static void native_children(const char *unix_root_a)
+{
+    BYTE low[SECURITY_MAX_SID_SIZE];
+    TOKEN_MANDATORY_LABEL tml = { { low, SE_GROUP_INTEGRITY } };
+    STARTUPINFOW si = { sizeof(si) };
+    PROCESS_INFORMATION pi;
+    WCHAR unix_root[MAX_PATH], self[MAX_PATH], cmd[MAX_PATH + 16];
+    HANDLE own, token;
+    DWORD size = sizeof(low);
+
+    MultiByteToWideChar(CP_ACP, 0, unix_root_a, -1, unix_root, MAX_PATH);
+    CreateWellKnownSid(WinLowLabelSid, NULL, low, &size);
+    if (!check(OpenProcessToken(GetCurrentProcess(), TOKEN_ALL_ACCESS, &own), "open the own token")) return;
+    check(group_only_visible(), "this process has the system group (it sees the group-only file)");
+    run_native(unix_root, L"own", NULL, "visible");
+
+    GetModuleFileNameW(NULL, self, MAX_PATH);
+    swprintf(cmd, ARRAYSIZE(cmd), L"\"%ls\" hold", self);
+    if (check((token = with_label(own, low)) != NULL, "token at Low") &&
+        check(CreateProcessAsUserW(token, NULL, cmd, NULL, NULL, FALSE, CREATE_SUSPENDED, NULL, NULL, &si, &pi),
+              "a suspended process at Low"))
+    {
+        run_native(unix_root, L"parent-low", pi.hProcess, "hidden");
+        TerminateProcess(pi.hProcess, 0);
+        CloseHandle(pi.hThread);
+        CloseHandle(pi.hProcess);
+    }
+    if (token) CloseHandle(token);
+
+    if (check(SetTokenInformation(own, TokenIntegrityLevel, &tml, sizeof(tml) + GetLengthSid(low)),
+              "lower the own token"))
+        run_native(unix_root, L"lowered", NULL, "hidden");
+    CloseHandle(own);
+}
+
 int main(int argc, char **argv)
 {
     const char *mode = argc > 1 ? argv[1] : "";
@@ -396,6 +481,7 @@ int main(int argc, char **argv)
     else if (!strcmp(mode, "files-allowed")) files_allowed();
     else if (!strcmp(mode, "sandbox-children")) sandbox_children();
     else if (!strcmp(mode, "child-files") && argc > 4) child_files(argv[3], argv[4]);
+    else if (!strcmp(mode, "native-children") && argc > 3) native_children(argv[3]);
     else if (!strcmp(mode, "registry")) registry();
     else if (!strcmp(mode, "hklm-read")) hklm_read();
     else if (!strcmp(mode, "hklm-write")) hklm_write();

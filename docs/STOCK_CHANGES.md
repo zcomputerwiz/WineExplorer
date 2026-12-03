@@ -7204,13 +7204,14 @@ Wine `claude/bugfix-round6` (75e06551, 2b02cb2a): `include/winioctl.h` (`FSCTL_P
 
 ## A sandbox loses the system group (2026-12-02)
 
-Wine `claude/bugfix-round6` (5d883674, b481c183; server protocol 1009): `server/token.c`
-(`token_is_unrestricted_primary`, `token_is_elevated`, `token_keeps_system_group`), `server/sysrun.c`
-(`sysrun_process_created`), `server/process.c` (`new_process`), `server/protocol.def` (`new_process` reply
-`keep_group`), `dlls/ntdll/unix/process.c` (`NtCreateUserProcess`, `spawn_process`, `fork_and_exec`),
-`dlls/ntdll/unix/sysrun.c` and `unix_private.h` (`sysrun_must_drop_group` removed). WineExplorer: the c2 rows
-`c2_sandbox_child_loses_system_group_64/_32` (`scripts/sysrun_server_probe.c` modes `sandbox-children`,
-`child-files`).
+Wine `claude/bugfix-round6` (5d883674, b481c183, 76d38ca3; server protocol 1009): `server/token.c`
+(`token_is_unrestricted_primary`, `token_is_elevated`, `token_keeps_system_group`, `get_token_info`),
+`server/sysrun.c` (`sysrun_process_created`), `server/process.c` (`new_process`), `server/protocol.def` (`new_process`
+and `get_token_info` replies `keep_group`), `dlls/ntdll/unix/process.c` (`NtCreateUserProcess`, `spawn_process`,
+`fork_and_exec`, `unix_child_drops_group`, `__wine_unix_spawnvp`), `dlls/ntdll/unix/sysrun.c` and `unix_private.h`
+(`sysrun_must_drop_group` removed). WineExplorer: the c2 rows `c2_sandbox_child_loses_system_group_64/_32` and
+`c2_unix_child_follows_token_64/_32` (`scripts/sysrun_server_probe.c` modes `sandbox-children`, `child-files`,
+`native-children`).
 
 - **Fault** (Codex review): a process with the system group that started a child with a token derived from its own
   (Administrators deny-only, restricting SIDs, Low integrity, an AppContainer) gave the child the group and the
@@ -7228,10 +7229,13 @@ Wine `claude/bugfix-round6` (5d883674, b481c183; server protocol 1009): `server/
   - `new_process` returns the answer; ntdll drops the Unix group in the child before the exec otherwise (also for a
     child that inherits the token of a process that lowered its own), and `sysrun_process_created` clears the raised
     access by the same answer whenever the system role is active, with or without enforced elevation.
-  - A native Unix program started with an explicit token drops the group (no server decides there); a group that
-    cannot be dropped fails the start like a failed exec.
+  - A Unix program runs without a token but with its starter's Unix group: it keeps the group only when the token it
+    would run with keeps it, the designated parent's or the starter's own (`get_token_info` answers
+    `token_keeps_system_group`), in `NtCreateUserProcess` and `__wine_unix_spawnvp` (Codex: both passed the group on
+    after the starter lowered its own token, and to the child of a narrowed designated parent). An explicit token,
+    or no answer, drops it; a group that cannot be dropped fails the start like a failed exec.
 - **Left:** a running process that lowers its own token, or whose token is replaced (`ProcessAccessToken`), keeps
-  its Unix group and raised access; its children do not. LUA_TOKEN alignment (Full, High, TokenIsElevated 0) no
+  its Unix group and raised access; its children, Windows or Unix programs, do not. LUA_TOKEN alignment (Full, High, TokenIsElevated 0) no
   longer meets this gate (Administrators is deny-only there) but still meets the Full-type checks of registry
   virtualization, the loader and the broker.
 - **Measured:** to come (wexgpo2, the c2 rows, then the full suite).

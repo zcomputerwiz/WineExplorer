@@ -7,8 +7,8 @@ numbers.
 
 ## Round 6 (2026-12-02): sandboxes lose the system group, the pipe server's session and attributes
 
-Wine `claude/bugfix-round6` (on e409bb57, round 5's head: 5d883674, b481c183, 3b68f38c, 75e06551, 2b02cb2a; server
-protocol 1009) and WineExplorer `claude/bugfix-round6` (worktree `WE-r6`: the c2 rows, docs, Wine pin). Owner's request:
+Wine `claude/bugfix-round6` (on e409bb57, round 5's head: 5d883674, b481c183, 3b68f38c, 75e06551, 2b02cb2a,
+76d38ca3; server protocol 1009) and WineExplorer `claude/bugfix-round6` (worktree `WE-r6`: the c2 rows, docs, Wine pin). Owner's request:
 related bugs and roadmap items, with Qwen, Antigravity and Codex.
 
 **Status:** committed; the targeted runs (c2 rows, `kernel32:pipe`, `ntdll:pipe`) and the full suite follow on
@@ -17,6 +17,7 @@ wexgpo2 after round 5's.
 | Change | Wine commits | Found by / measured |
 |---|---|---|
 | A sandbox a system group process starts (Administrators deny-only, restricting SIDs, Low, AppContainer, or an inherited token the parent lowered) loses the Unix group and the server's raised access, with and without enforced elevation (STOCK_CHANGES) | 5d883674, b481c183 | Codex (High); Windows 11 tokens measured with `elevprobe.c`; rows `c2_sandbox_child_loses_system_group_64/_32` |
+| A Unix program a system group client starts keeps the group only when the token it would run with does (the designated parent's or the client's own; `get_token_info` answers), also in `__wine_unix_spawnvp` | 76d38ca3 | Codex's final review (High); rows `c2_unix_child_follows_token_64/_32` |
 | GetNamedPipeServerSessionId reports the server's session (0 through the session 0 bridge) | 3b68f38c | `kernel32:pipe` 3667/3668 todo removed |
 | The server's attributes on FSCTL_PIPE_GET_PIPE_ATTRIBUTE, the client's on the connection FSCTL; Windows' error codes | 75e06551 | Antigravity's research, then measured on Windows 11 (`pipeattr` probes); new `ntdll:pipe` test; 3463, 3478, 3620 todo removed |
 | FSCTL_PIPE_GET_HANDLE_ATTRIBUTE answers `STATUS_NOT_FOUND` (was `STATUS_NOT_SUPPORTED`); a client bridged from a session keeps its session until the disconnect, as a local one | 2b02cb2a | Codex's pipe review; handle FSCTL measured on Windows 11, 64 and 32 bit; `ntdll:pipe` checks |
@@ -35,6 +36,9 @@ wexgpo2 after round 5's.
   was marked broken).
 - **Codex pipe review** (of 3b68f38c and 75e06551): ordinary local pipes match Windows in every state; four gaps,
   all in the session 0 bridge or the handle FSCTL. Two fixed in 2b02cb2a, two older ones open (below).
+- **Codex final review** (e409bb57..2b02cb2a): b481c183 and 2b02cb2a resolve what they answer; protocol 1009's
+  generated files agree; no other path creates a Windows process past `keep_group`. One High finding: Unix programs
+  skipped the decision (fixed in 76d38ca3).
 - **Qwen** (job db34ef42, read-only, on round 5's tree): an inventory of 69 elevation gates (server, ntdll,
   kernelbase, shell32, msi, advapi32, programs, the broker) against five tokens. It confirms the round 5 gap round 6
   closes: every gate keyed on the elevation type alone (`token_is_elevated`, the ntdll group gate) took a sandbox
