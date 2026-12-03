@@ -7159,3 +7159,71 @@ Both submenus were inserted with InsertMenu(MF_POPUP), so their items' ids were 
 (`shell32:shlfolder` 4737). Each submenu's item now takes the id after its commands; the returned maximum includes
 it. Both menus are added only when the caller's range holds their fixed ids, and Send To keeps at most 127 entries,
 so its ids end before Open With's (Codex review). Measured: `shell32:shlfolder` 0 failures, 64 and 32 bit.
+
+## GetNamedPipeServerSessionId reports the pipe server's session (2026-12-02)
+
+Wine `claude/bugfix-round6` (3b68f38c, base e409bb57): `server/named_pipe.c` (`struct pipe_end` `server_session`,
+`init_pipe_end`, the server end's creation, `named_pipe_open_file`, `pipe_bridge_accept`, `pipe_bridge_open_remote`,
+`pipe_end_get_connection_attribute`), `dlls/kernel32/sync.c` (`GetNamedPipeServerSessionId`).
+
+- **Fault:** GetNamedPipeServerSessionId was a stub that returned the caller's own session, so a client of a session
+  0 pipe read its own session (`kernel32:pipe` 3667/3668 todo).
+- **Change:** the server end records the session of the process that created it (its token's; unknown without a
+  token), the client end gets it at connect, and a client end bridged from a session to a pipe of session 0 gets 0.
+  kernel32 asks the server for the `ServerSessionId` attribute; an unknown session fails with `STATUS_NOT_FOUND`
+  (0 would be session 0's, the answer a service trusts most).
+
+## The server's pipe attributes are pipe attributes; Windows' error codes (2026-12-02)
+
+Wine `claude/bugfix-round6` (75e06551): `include/winioctl.h` (`FSCTL_PIPE_GET_PIPE_ATTRIBUTE`), `server/named_pipe.c`
+(`pipe_end_get_connection_attribute`, `pipe_end_ioctl`), `dlls/kernel32/sync.c`, tests in `dlls/ntdll/tests/pipe.c`
+(`test_pipe_attributes`) and `dlls/kernel32/tests/pipe.c`.
+
+- **Windows 11** (host, `pipeattr` probes, exported APIs only, both ends, 64 and 32 bit):
+  - `FSCTL_PIPE_GET_PIPE_ATTRIBUTE` answers ServerProcessId and ServerSessionId; `FSCTL_PIPE_GET_CONNECTION_ATTRIBUTE`
+    ClientProcessId and ClientSessionId. Each fails the other's names, ClientComputerName of a local pipe and unknown
+    names with `STATUS_NOT_FOUND`; `FSCTL_PIPE_GET_HANDLE_ATTRIBUTE` fails all of them the same way.
+  - An output buffer of 0 or 2 bytes: `STATUS_BUFFER_TOO_SMALL`; a name without its terminating null, or none:
+    `STATUS_INVALID_PARAMETER`.
+  - kernel32's GetNamedPipeServerSessionId, GetNamedPipeServerProcessId and GetNamedPipeClientProcessId without a
+    buffer fail with ERROR_INSUFFICIENT_BUFFER.
+- **Change:** the server answers the two FSCTLs as above (it answered every name on the connection FSCTL, unknown
+  names with `STATUS_ILLEGAL_FUNCTION` and a short buffer with `STATUS_INFO_LENGTH_MISMATCH`). kernel32 asks for the
+  server's attributes with the pipe FSCTL and passes no output size without a buffer. The handle FSCTL is not served
+  (nothing sets handle attributes). Every caller in the tree goes through kernel32.
+- **Measured:** to come (wexgpo2, `kernel32:pipe` and `ntdll:pipe`, 64 and 32 bit; five todo markers removed: 3463,
+  3478, 3620, 3667, 3668). The new ntdll test's expectations pass on Windows 11, 64 and 32 bit.
+
+## A sandbox loses the system group (2026-12-02)
+
+Wine `claude/bugfix-round6` (5d883674, b481c183; server protocol 1009): `server/token.c`
+(`token_is_unrestricted_primary`, `token_is_elevated`, `token_keeps_system_group`), `server/sysrun.c`
+(`sysrun_process_created`), `server/process.c` (`new_process`), `server/protocol.def` (`new_process` reply
+`keep_group`), `dlls/ntdll/unix/process.c` (`NtCreateUserProcess`, `spawn_process`, `fork_and_exec`),
+`dlls/ntdll/unix/sysrun.c` and `unix_private.h` (`sysrun_must_drop_group` removed). WineExplorer: the c2 rows
+`c2_sandbox_child_loses_system_group_64/_32` (`scripts/sysrun_server_probe.c` modes `sandbox-children`,
+`child-files`).
+
+- **Fault** (Codex review): a process with the system group that started a child with a token derived from its own
+  (Administrators deny-only, restricting SIDs, Low integrity, an AppContainer) gave the child the group and the
+  server's raised file access. The ntdll gate dropped the group only for an explicit token that was not Full, and
+  the server's gate only asked for Full; without enforced elevation the server cleared nothing.
+- **Windows 11** (host, `elevprobe.c`, tokens derived from the linked full token): Administrators deny-only,
+  restricting SIDs, DISABLE_MAX_PRIVILEGE, Medium and Low labels all stay TokenElevationTypeFull and TokenIsElevated;
+  only LUA_TOKEN gives TokenIsElevated 0. The access checks keep such sandboxes out of C:\Windows; Unix file access
+  makes none of those checks, so here the group must go.
+- **Change:** the server decides on the new process's own token after inheritance and the primary conversion:
+  - `token_keeps_system_group`: an unrestricted SYSTEM token; with enforced elevation an elevated administrator's
+    (Full, Administrators enabled); without it any administrator's token (they all are; their type still says
+    Limited, as in stock Wine). "Unrestricted" means primary, no restricting SIDs, no AppContainer, the user not
+    deny-only, at least Medium.
+  - `new_process` returns the answer; ntdll drops the Unix group in the child before the exec otherwise (also for a
+    child that inherits the token of a process that lowered its own), and `sysrun_process_created` clears the raised
+    access by the same answer whenever the system role is active, with or without enforced elevation.
+  - A native Unix program started with an explicit token drops the group (no server decides there); a group that
+    cannot be dropped fails the start like a failed exec.
+- **Left:** a running process that lowers its own token, or whose token is replaced (`ProcessAccessToken`), keeps
+  its Unix group and raised access; its children do not. LUA_TOKEN alignment (Full, High, TokenIsElevated 0) no
+  longer meets this gate (Administrators is deny-only there) but still meets the Full-type checks of registry
+  virtualization, the loader and the broker.
+- **Measured:** to come (wexgpo2, the c2 rows, then the full suite).

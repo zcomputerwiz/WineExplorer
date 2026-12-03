@@ -5,6 +5,44 @@ has finished or left open. Master has rounds 1 to 5 and the Wine 11.23 merge; ro
 `claude/bugfix-round6`. Newest entries first. Bug numbers are the existing KNOWN_BUGS rows; this session took no new
 numbers.
 
+## Round 6 (2026-12-02): sandboxes lose the system group, the pipe server's session and attributes
+
+Wine `claude/bugfix-round6` (on e409bb57, round 5's head: 5d883674, b481c183, 3b68f38c, 75e06551; server protocol
+1009) and WineExplorer `claude/bugfix-round6` (worktree `WE-r6`: the c2 rows, docs, Wine pin). Owner's request:
+related bugs and roadmap items, with Qwen, Antigravity and Codex.
+
+**Status:** committed; the targeted runs (c2 rows, `kernel32:pipe`, `ntdll:pipe`) and the full suite follow on
+wexgpo2 after round 5's.
+
+| Change | Wine commits | Found by / measured |
+|---|---|---|
+| A sandbox a system group process starts (Administrators deny-only, restricting SIDs, Low, AppContainer, or an inherited token the parent lowered) loses the Unix group and the server's raised access, with and without enforced elevation (STOCK_CHANGES) | 5d883674, b481c183 | Codex (High); Windows 11 tokens measured with `elevprobe.c`; rows `c2_sandbox_child_loses_system_group_64/_32` |
+| GetNamedPipeServerSessionId reports the server's session (0 through the session 0 bridge) | 3b68f38c | `kernel32:pipe` 3667/3668 todo removed |
+| The server's attributes on FSCTL_PIPE_GET_PIPE_ATTRIBUTE, the client's on the connection FSCTL; Windows' error codes | 75e06551 | Antigravity's research, then measured on Windows 11 (`pipeattr` probes); new `ntdll:pipe` test; 3463, 3478, 3620 todo removed |
+
+- **Codex reviews** (read-only, gpt-6.1-sol): the sandbox finding came from the round 5 review. Its review of
+  5d883674 found that without enforced elevation (the c2 fixture, the machine setup) every token says Limited, so
+  ntdll dropped the group of every child while the server kept the raised access, and a sandbox kept it (fixed in
+  b481c183); a native program whose group could not be dropped looked started (fixed); the probe reused failed token
+  handles and the rows left their fixture behind on a failure (fixed in the WineExplorer commits).
+- **Antigravity** (read-only research): Windows' TokenIsElevated rule (any enabled admin-equivalent group or a "god"
+  privilege) agrees with the Windows 11 measurements; Chromium derives its sandbox tokens straight from the broker's
+  own token (lockdown: all groups deny-only, restricting SIDs, Low/Untrusted), so an elevated Edge's renderers are
+  exactly the case fixed here; WebView2 runs its browser process at Medium as the interactive user. On the pipe
+  attributes it named the pipe FSCTL, which the host measurement confirmed. On `shell32:shlfolder` 2324: XP returned
+  the localized name for SHGDN_FOREDITING (the Wine test passed on XP when it was added in 2008; only Windows 2000
+  was marked broken).
+- **Qwen:** read-only inventory of the elevation and system group gates (job db34ef42); result to come.
+
+**Open:**
+
+- A running process that lowers its own token, or whose token is replaced through ProcessAccessToken, keeps its Unix
+  group and raised access (its children do not). Fix idea: drop in-process when the process token stops qualifying.
+- LUA_TOKEN alignment (Windows: Full, High, TokenIsElevated 0): the system group gate no longer blocks it, the
+  Full-type checks of registry virtualization (`wex_regkey.c`), the loader and the broker still do.
+- `shell32:shlfolder` 2324: XP's rename of a folder with a LocalizedResourceName is being researched before
+  SHGDN_FOREDITING returns the localized name.
+
 ## Round 5 (2026-12-02): B170's real failures, B134, the item menu's ids
 
 Wine `claude/bugfix-round5` (base f93ccfd2, head e409bb57, eight commits) and WineExplorer `claude/bugfix-round5`
