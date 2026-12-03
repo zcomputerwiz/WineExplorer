@@ -17,19 +17,26 @@ Status (details in STOCK_CHANGES under each section's "Round 7" entries):
   pre-existing gap from 1ed7b9fe: i386 `ntdll:info` 2585). Rows `c2_lowered_process_loses_system_group_64/_32`
   pass (c2_launcher 14 checks). Left: another process lowering a running process's token takes its raised access
   at once, its Unix group only when it lowers itself (system APC needed). Codex (Sol) reviews items 1 and 2.
-- Item 2: host measured (`elevprobe.c`): LUA_TOKEN keeps Full/High (and Limited/Medium), TokenIsElevated 0,
-  Administrators 0x10, five privileges, virtualization not allowed, linked token kept. Change written (server
-  `token_apply_filter`, `token_has_elevated_rights`; kernelbase `is_elevation_required`; ntdll
-  `sysrun_safe_shell_gate`; test `advapi32:security` `test_lua_token`), module tests clean; commit after the
-  Antigravity and Codex reviews. Of the six gates only `is_elevation_required` changes: `virt_qualifies` (Full:
+- Item 2 done (Wine 49aae6a7): host measured (`elevprobe.c`): LUA_TOKEN keeps Full/High (and Limited/Medium), TokenIsElevated 0,
+  Administrators 0x10, five privileges, virtualization not allowed, linked token kept. Change (server
+  `token_apply_filter`, the `lua_filtered` mark and `token_full_elevated`, which also guards token assignment and
+  impersonation; kernelbase `is_elevation_required`; ntdll `sysrun_safe_shell_gate` and the saved-gid drop; test
+  `advapi32:security` `test_lua_token`), module tests clean, reviewed by Antigravity and Codex. Windows keeps every
+  other narrowed Full token elevated (all-three sandbox, Low): TokenIsElevated 0 marks LUA_TOKEN alone. Of the six gates only `is_elevation_required` changes: `virt_qualifies` (Full:
   no virtualization, as Windows), `elevate_token` (a filtered token is not raised), `get_admin_token` (the
   linked token of a Full token is the limited one), `msi_install_through_broker` and the broker (Limited
   callers only; a filtered Full caller is refused, a deviation: Windows would prompt) stay.
 - Item 3 done: 5480faeb, plus a0ec5132 (shlwapi PathMakeSystemFolder/PathUnmakeSystemFolder as measured: hidden
   stays; UseSystemForSystemFolders was read backwards) and the read-only directory follow-up (server: a read-only
   directory is not deleted, also non-empty and by delete-on-close; created read-only it stays writable).
-- Item 4: Qwen addab23a designs; Antigravity confirmed Windows discards unread data on DisconnectNamedPipe and
-  keeps it on CloseHandle (reads then ERROR_BROKEN_PIPE).
+- Item 4: stays a documented deviation (STOCK_CHANGES, "A session's client of a session 0 pipe", Left). Qwen
+  (addab23a) showed no in-band fix exists; its smallest proposal, a `MSG_OOB` byte, fails on the full socket this
+  case is (EAGAIN, measured on the lab kernel). The working design is a second socket per bridge for the
+  disconnect notice (~60-100 lines in session0.c and named_pipe.c): a follow-up. Antigravity confirmed Windows
+  discards unread data on DisconnectNamedPipe and keeps it on CloseHandle (reads then ERROR_BROKEN_PIPE).
+- Codex (Sol) reviewed items 1 and 2: its assignment/impersonation finding and the saved-gid finding are fixed in
+  49aae6a7; the in-process drop window and ProcessWineGrantAdminToken are documented (STOCK_CHANGES, "LUA_TOKEN
+  keeps the elevation type", Left).
 - Lab note: scratchpad module-test scripts build in `/root/WE-prefetch`, the tree `wex-run.sh` uses; never run
   both at once (they collided once this round; restored).
 

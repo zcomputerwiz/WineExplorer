@@ -7194,7 +7194,17 @@ WineExplorer: `scripts/b164-pipe-probe.c` modes `endserve`, `endclient`; `s0_bri
   session's bridge disconnects its client end with `STATUS_PIPE_DISCONNECTED`, as a local disconnect. Session 0 takes
   that length from no session (a client cannot disconnect a server end): there it ends the connection as before.
 - **Left:** a client with 4 MB or more unread when the disconnect comes still sees a close (the bridge stops reading
-  at that much, as for data).
+  at that much, as for data). Round 7 looked for a small fix and found none (Qwen's analysis, checked here):
+  - in-band: session 0's socket then holds part of a message, so a length mark after it can never be parsed, and
+    treating any end mid-message as a disconnect would misread a plain close;
+  - `MSG_OOB` on the AF_UNIX socket (Linux 5.15+, `CONFIG_AF_UNIX_OOB=y` on the lab's 6.18 kernel): the
+    out-of-band byte counts against the same buffer, and a send on a full socket fails with EAGAIN (`oob.c`,
+    2026-12-03) — the full socket is this very case.
+  - The fix that works is a second socket per bridge for the disconnect notice alone (session 0 writes one byte
+    there; the user side polls it and disconnects its client end with `STATUS_PIPE_DISCONNECTED`, discarding the
+    unread data as Windows does: DisconnectNamedPipe discards it, a plain close keeps it and the reads then end with
+    ERROR_BROKEN_PIPE). It touches `session0_open_pipe`, the link's SCM_RIGHTS passing and `struct pipe_bridge`
+    (about 60 to 100 lines); not done in round 7.
 - **Measured:** 2026-12-03 on wexgpo2: `s0_bridge` passed (28 checks, the three new rows, 64 and 32 bit), then
   `wex-run.sh full` passed (557, 76 and 347 checks); `kernel32:pipe` 0 failures, 64 and 32 bit.
 
