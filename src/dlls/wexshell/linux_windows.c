@@ -602,6 +602,17 @@ static void observe_wayland_window(struct linux_window *lw, const WEX_WM_EVENT *
     HWND wanted_owner;
     DWORD style, ex_style;
     BOOL minimized;
+    WEX_WM_EVENT untagged;
+    /* D6's tags serve per-monitor DPI, where WM_DPICHANGED places the frame. Without it the shell converts every
+     * placement itself on the scale message: a tagged client-made change at the new scale was followed first and then
+     * converted again, and the frame shrank by the ratio twice. Untagged, the observation is held as before D6. */
+    if (event->scale && !wex_dpi_switch())
+    {
+        untagged = *event;
+        untagged.serial = 0;
+        untagged.scale = 0;
+        event = &untagged;
+    }
     if (!event->scale) wex_scale_hold_observation( lw );   /* untagged geometry only (D6) */
     mapped = native_event_to_wine( event, lw->host );
     frame = mapped.rect;
