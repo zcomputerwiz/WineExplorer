@@ -46,6 +46,9 @@ WINE_DEFAULT_DEBUG_CHANNEL(explorer);
 
 #define DESKTOP_CLASS_ATOM ((LPCWSTR)MAKEINTATOM(32769))
 #define DESKTOP_ALL_ACCESS 0x01ff
+#ifndef WM_DPICHANGED
+#define WM_DPICHANGED 0x02E0
+#endif
 
 static const WCHAR default_driver[] = L"mac,x11,wayland";
 
@@ -125,6 +128,7 @@ static WCHAR *desktop_folder_public;
 static int icon_cx, icon_cy, icon_offset_cx, icon_offset_cy;
 static int title_cx, title_cy, title_offset_cx, title_offset_cy;
 static int desktop_width, launcher_size, launchers_per_row;
+static UINT desktop_dpi;
 
 static struct launcher **launchers;
 static unsigned int nb_launchers, nb_allocated;
@@ -325,7 +329,10 @@ static void draw_launchers( HDC hdc, RECT update_rect )
     LOGFONTW lf;
     HFONT font;
 
-    SystemParametersInfoW( SPI_GETICONTITLELOGFONT, sizeof(lf), &lf, 0 );
+    if (desktop_dpi)
+        SystemParametersInfoForDpi( SPI_GETICONTITLELOGFONT, sizeof(lf), &lf, 0, desktop_dpi );
+    else
+        SystemParametersInfoW( SPI_GETICONTITLELOGFONT, sizeof(lf), &lf, 0 );
     font = SelectObject( hdc, CreateFontIndirectW( &lf ) );
 
     for (i = 0; i < nb_launchers; i++)
@@ -501,7 +508,10 @@ static BOOL get_icon_text_metrics( HWND hwnd, TEXTMETRICW *tm )
     HFONT hfont;
 
     hdc = GetDC( hwnd );
-    SystemParametersInfoW( SPI_GETICONTITLELOGFONT, sizeof(lf), &lf, 0 );
+    if (desktop_dpi)
+        SystemParametersInfoForDpi( SPI_GETICONTITLELOGFONT, sizeof(lf), &lf, 0, desktop_dpi );
+    else
+        SystemParametersInfoW( SPI_GETICONTITLELOGFONT, sizeof(lf), &lf, 0 );
     hfont = SelectObject( hdc, CreateFontIndirectW( &lf ) );
     ret = GetTextMetricsW( hdc, tm );
     hfont = SelectObject( hdc, hfont );
@@ -635,16 +645,15 @@ static void add_folder( const WCHAR *folder )
 #define PADDING_SIZE 4
 #define TITLE_CHARS  14
 
-static void initialize_launchers( HWND hwnd )
+static BOOL update_launcher_metrics( HWND hwnd )
 {
-    HRESULT hr, init;
     TEXTMETRICW tm;
     int icon_size;
 
-    if (!(get_icon_text_metrics( hwnd, &tm ))) return;
+    if (!(get_icon_text_metrics( hwnd, &tm ))) return FALSE;
 
-    icon_cx = GetSystemMetrics( SM_CXICON );
-    icon_cy = GetSystemMetrics( SM_CYICON );
+    icon_cx = desktop_dpi ? GetSystemMetricsForDpi( SM_CXICON, desktop_dpi ) : GetSystemMetrics( SM_CXICON );
+    icon_cy = desktop_dpi ? GetSystemMetricsForDpi( SM_CYICON, desktop_dpi ) : GetSystemMetrics( SM_CYICON );
     icon_size = max( icon_cx, icon_cy );
     title_cy = tm.tmHeight * 2;
     title_cx = max( tm.tmAveCharWidth * TITLE_CHARS, icon_size + PADDING_SIZE + title_cy );
@@ -656,6 +665,14 @@ static void initialize_launchers( HWND hwnd )
     desktop_width = GetSystemMetrics( SM_CXSCREEN );
     launchers_per_row = desktop_width / launcher_size;
     if (!launchers_per_row) launchers_per_row = 1;
+    return TRUE;
+}
+
+static void initialize_launchers( HWND hwnd )
+{
+    HRESULT hr, init;
+
+    if (!update_launcher_metrics( hwnd )) return;
 
     hr = SHGetKnownFolderPath( &FOLDERID_Desktop, KF_FLAG_CREATE, NULL, &desktop_folder );
     if (FAILED( hr ))
@@ -919,6 +936,20 @@ static LRESULT WINAPI desktop_wnd_proc( HWND hwnd, UINT message, WPARAM wp, LPAR
             desktop_view_on_display_change(new_w, new_h);
         }
         return result;
+    }
+
+    case WM_DPICHANGED:
+    {
+        UINT dpi = HIWORD(wp);
+
+        if (dpi) desktop_dpi = dpi;
+        if (shell_mode)
+            desktop_view_on_display_change(GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN));
+        else if (!using_root)
+            update_launcher_metrics(hwnd);
+        /* The desktop window is anchored at the screen origin; do not move it to the suggested rect. */
+        RedrawWindow(hwnd, NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_UPDATENOW);
+        return 0;
     }
 
     case WM_SIZE:
