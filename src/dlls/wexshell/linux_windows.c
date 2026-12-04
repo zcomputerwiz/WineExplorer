@@ -121,55 +121,6 @@ static struct linux_window *find_window( UINT64 window )
     return NULL;
 }
 
-static WEX_WM_EVENT native_event_to_wine(const WEX_WM_EVENT *event, HWND hwnd)
-{
-    WEX_WM_EVENT mapped = *event;
-    HWND host = hwnd;
-    UINT scale = 0;
-    if (!wayland_mode) return mapped;
-    if (!hwnd) hwnd = FindWindowW(L"Shell_TrayWnd",NULL);
-    /* A compositor of wex-window manager version 18 says which scale its logical coordinates are in (D6). */
-    scale = event->scale ? event->scale : (ULONG_PTR)GetPropW(hwnd,WEX_WAYLAND_SCALE_PROP);
-    if (!scale && host) scale = (ULONG_PTR)GetPropW(FindWindowW(L"Shell_TrayWnd",NULL),WEX_WAYLAND_SCALE_PROP);
-    if (!scale) scale = 120;
-    mapped.rect.left = MulDiv(event->rect.left,scale,120);
-    mapped.rect.top = MulDiv(event->rect.top,scale,120);
-    mapped.rect.right = MulDiv(event->rect.right,scale,120);
-    mapped.rect.bottom = MulDiv(event->rect.bottom,scale,120);
-    mapped.min_size.cx = MulDiv(event->min_size.cx,scale,120);
-    mapped.min_size.cy = MulDiv(event->min_size.cy,scale,120);
-    mapped.max_size.cx = MulDiv(event->max_size.cx,scale,120);
-    mapped.max_size.cy = MulDiv(event->max_size.cy,scale,120);
-    if (host && scale != 120)
-    {
-        RECT frame;
-        POINT margin = {0}, hole;
-        int width = mapped.rect.right - mapped.rect.left, height = mapped.rect.bottom - mapped.rect.top;
-        if (GetWindowRect(host,&frame) && ClientToScreen(host,&margin))
-        {
-            margin.x -= frame.left; margin.y -= frame.top;
-            hole.x = MulDiv(margin.x,120,scale); hole.y = MulDiv(margin.y,120,scale);
-            /* Hosting validates a frame-local hole, not independently rounded
-             * global endpoints. As in the driver's resize conversion, retain
-             * the usual physical rectangle wherever it already maps exactly. */
-            if (MulDiv(mapped.rect.left-margin.x,120,scale)+hole.x != event->rect.left)
-                mapped.rect.left = MulDiv(event->rect.left-hole.x,scale,120)+margin.x;
-            if (MulDiv(mapped.rect.top-margin.y,120,scale)+hole.y != event->rect.top)
-                mapped.rect.top = MulDiv(event->rect.top-hole.y,scale,120)+margin.y;
-            if (MulDiv(margin.x+width,120,scale)-hole.x != event->rect.right-event->rect.left)
-                width = MulDiv(hole.x+event->rect.right-event->rect.left,scale,120)-margin.x;
-            if (MulDiv(margin.y+height,120,scale)-hole.y != event->rect.bottom-event->rect.top)
-                height = MulDiv(hole.y+event->rect.bottom-event->rect.top,scale,120)-margin.y;
-            mapped.rect.right = mapped.rect.left + width; mapped.rect.bottom = mapped.rect.top + height;
-            if (event->min_size.cx) mapped.min_size.cx = MulDiv(hole.x+event->min_size.cx,scale,120)-margin.x;
-            if (event->min_size.cy) mapped.min_size.cy = MulDiv(hole.y+event->min_size.cy,scale,120)-margin.y;
-            if (event->max_size.cx) mapped.max_size.cx = MulDiv(hole.x+event->max_size.cx,scale,120)-margin.x;
-            if (event->max_size.cy) mapped.max_size.cy = MulDiv(hole.y+event->max_size.cy,scale,120)-margin.y;
-        }
-    }
-    return mapped;
-}
-
 static void destroy_host( struct linux_window *lw )
 {
     struct linux_window *child;
@@ -444,12 +395,14 @@ static void fit_dialog( const struct linux_window *lw, HWND owner, DWORD style, 
 
 static void map_window( const WEX_WM_EVENT *event )
 {
-    WEX_WM_EVENT native = *event, mapped = native_event_to_wine(event,NULL);
+    WEX_WM_EVENT native = *event, mapped;
     struct linux_window *lw, *owner = event->owner ? find_window( event->owner ) : NULL;
     DWORD style, ex_style;
-    RECT rect = mapped.rect, work;
+    RECT rect, work;
     int x, y, width, height;
 
+    WexWmMapEvent( &native, NULL, &mapped );
+    rect = mapped.rect;
     event = &mapped;
     TRACE("native %I64x flags %#lx states %#lx geometry %s\n",event->window,event->flags,
           event->states,wine_dbgstr_rect(&event->rect));
@@ -535,7 +488,7 @@ static void map_window( const WEX_WM_EVENT *event )
     if (!lw->dpi) lw->dpi = GetDpiForWindow( lw->host );
     if (wayland_mode)
     {
-        mapped = native_event_to_wine(&native,lw->host);
+        WexWmMapEvent( &native, lw->host, &mapped );
         lw->observed_geometry = mapped.rect;
         lw->min_size = mapped.min_size; lw->max_size = mapped.max_size;
         rect = mapped.rect;
@@ -614,7 +567,7 @@ static void observe_wayland_window(struct linux_window *lw, const WEX_WM_EVENT *
         event = &untagged;
     }
     if (!event->scale) wex_scale_hold_observation( lw );   /* untagged geometry only (D6) */
-    mapped = native_event_to_wine( event, lw->host );
+    WexWmMapEvent( event, lw->host, &mapped );
     frame = mapped.rect;
     lw->native_snapshot = *event;
     event = &mapped;
@@ -1315,7 +1268,9 @@ static LRESULT CALLBACK host_proc( HWND hwnd, UINT msg, WPARAM wp, LPARAM lp )
         {
             if (wayland_mode && lw->managed)
             {
-                WEX_WM_EVENT mapped = native_event_to_wine( &lw->native_snapshot, hwnd );
+                WEX_WM_EVENT mapped;
+                /* the stored event is in logical coordinates: map it again with the frame's new DPI */
+                WexWmMapEvent( &lw->native_snapshot, hwnd, &mapped );
                 lw->observed_geometry = mapped.rect;
                 lw->min_size = mapped.min_size;
                 lw->max_size = mapped.max_size;

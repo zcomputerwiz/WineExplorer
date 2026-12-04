@@ -301,6 +301,11 @@ DWORD WINAPI WexWmStart( UINT64 desktop_window, WEX_WM_CALLBACK callback, void *
  * explicit selection until complete acceptance. Missing support returns ERROR_NOT_SUPPORTED. */
 DWORD WINAPI WexWmStartEx( DWORD backend, UINT64 desktop_window, WEX_WM_CALLBACK callback, void *context );
 DWORD WINAPI WexWmGetCapabilities( DWORD *backend, DWORD *capabilities );
+/* An event's geometry (rect, min_size, max_size) in Wine pixels: a Wayland backend's logical coordinates are scaled
+ * by the event's scale (else the host's or the taskbar's) and the frame-local client hole of host is kept exact; X11
+ * events are copied unchanged. host is NULL before the event has a frame. Call it on the host's thread when the event
+ * is handled, and again on a stored event when the host's DPI changes. */
+DWORD WINAPI WexWmMapEvent( const WEX_WM_EVENT *event, HWND host, WEX_WM_EVENT *mapped );
 /* Backend-neutral host binding; platform window identifiers stay in wexhost.
  * Explicit Wayland backend: bind before ShowWindow (especially owned HWNDs).
  * ERROR_IO_PENDING means the request is installed; repeat on the owning UI

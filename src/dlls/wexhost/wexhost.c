@@ -738,6 +738,7 @@ static void lock_wm_lifetime(void)
 }
 static WEX_WM_CALLBACK wm_callback;
 static void *wm_context;
+static BOOL wm_logical;     /* the running backend reports logical coordinates (Wayland) */
 
 DWORD WINAPI WexCompositionSetEnabled( BOOL enabled )
 {
@@ -806,6 +807,11 @@ DWORD WINAPI WexWmStartEx( DWORD backend, UINT64 desktop_window, WEX_WM_CALLBACK
         LeaveCriticalSection( &wm_lifetime_lock );
         return params.err;
     }
+    {
+        struct wm_capabilities_params caps = { 0 };
+        WEXHOST_CALL( wm_capabilities, &caps );
+        wm_logical = caps.backend == WEX_WM_BACKEND_WAYLAND;
+    }
     wm_thread = CreateThread( NULL, 0, wm_event_thread, NULL, 0, NULL );
     if (!wm_thread)
     {
@@ -817,6 +823,61 @@ DWORD WINAPI WexWmStartEx( DWORD backend, UINT64 desktop_window, WEX_WM_CALLBACK
         return ERROR_NOT_ENOUGH_MEMORY;
     }
     LeaveCriticalSection( &wm_lifetime_lock );
+    return ERROR_SUCCESS;
+}
+
+/* The PE side of the event adapter: a Wayland backend reports geometry in the compositor's logical coordinates, the
+ * shell works in Wine pixels. X11 geometry is already in Wine pixels. host: the Win32 frame the event belongs to, NULL
+ * while it has none (the taskbar's scale is used then). Called on the frame's thread, when the event is handled, and
+ * again for a stored event when the frame's DPI changes: the frame's margins and scale are read then (A2). */
+DWORD WINAPI WexWmMapEvent( const WEX_WM_EVENT *event, HWND host, WEX_WM_EVENT *mapped )
+{
+    HWND hwnd = host;
+    UINT scale = 0;
+
+    if (!event || !mapped) return ERROR_INVALID_PARAMETER;
+    *mapped = *event;
+    if (!wm_logical) return ERROR_SUCCESS;
+    if (!hwnd) hwnd = FindWindowW( L"Shell_TrayWnd", NULL );
+    /* A compositor of wex-window manager version 18 says which scale its logical coordinates are in (D6). */
+    scale = event->scale ? event->scale : (ULONG_PTR)GetPropW( hwnd, L"__wine_wayland_scale_120" );
+    if (!scale && host) scale = (ULONG_PTR)GetPropW( FindWindowW( L"Shell_TrayWnd", NULL ), L"__wine_wayland_scale_120" );
+    if (!scale) scale = 120;
+    mapped->rect.left = MulDiv( event->rect.left, scale, 120 );
+    mapped->rect.top = MulDiv( event->rect.top, scale, 120 );
+    mapped->rect.right = MulDiv( event->rect.right, scale, 120 );
+    mapped->rect.bottom = MulDiv( event->rect.bottom, scale, 120 );
+    mapped->min_size.cx = MulDiv( event->min_size.cx, scale, 120 );
+    mapped->min_size.cy = MulDiv( event->min_size.cy, scale, 120 );
+    mapped->max_size.cx = MulDiv( event->max_size.cx, scale, 120 );
+    mapped->max_size.cy = MulDiv( event->max_size.cy, scale, 120 );
+    if (host && scale != 120)
+    {
+        RECT frame;
+        POINT margin = { 0 }, hole;
+        int width = mapped->rect.right - mapped->rect.left, height = mapped->rect.bottom - mapped->rect.top;
+        if (GetWindowRect( host, &frame ) && ClientToScreen( host, &margin ))
+        {
+            margin.x -= frame.left; margin.y -= frame.top;
+            hole.x = MulDiv( margin.x, 120, scale ); hole.y = MulDiv( margin.y, 120, scale );
+            /* Hosting validates a frame-local hole, not independently rounded
+             * global endpoints. As in the driver's resize conversion, retain
+             * the usual physical rectangle wherever it already maps exactly. */
+            if (MulDiv( mapped->rect.left - margin.x, 120, scale ) + hole.x != event->rect.left)
+                mapped->rect.left = MulDiv( event->rect.left - hole.x, scale, 120 ) + margin.x;
+            if (MulDiv( mapped->rect.top - margin.y, 120, scale ) + hole.y != event->rect.top)
+                mapped->rect.top = MulDiv( event->rect.top - hole.y, scale, 120 ) + margin.y;
+            if (MulDiv( margin.x + width, 120, scale ) - hole.x != event->rect.right - event->rect.left)
+                width = MulDiv( hole.x + event->rect.right - event->rect.left, scale, 120 ) - margin.x;
+            if (MulDiv( margin.y + height, 120, scale ) - hole.y != event->rect.bottom - event->rect.top)
+                height = MulDiv( hole.y + event->rect.bottom - event->rect.top, scale, 120 ) - margin.y;
+            mapped->rect.right = mapped->rect.left + width; mapped->rect.bottom = mapped->rect.top + height;
+            if (event->min_size.cx) mapped->min_size.cx = MulDiv( hole.x + event->min_size.cx, scale, 120 ) - margin.x;
+            if (event->min_size.cy) mapped->min_size.cy = MulDiv( hole.y + event->min_size.cy, scale, 120 ) - margin.y;
+            if (event->max_size.cx) mapped->max_size.cx = MulDiv( hole.x + event->max_size.cx, scale, 120 ) - margin.x;
+            if (event->max_size.cy) mapped->max_size.cy = MulDiv( hole.y + event->max_size.cy, scale, 120 ) - margin.y;
+        }
+    }
     return ERROR_SUCCESS;
 }
 
