@@ -37,6 +37,7 @@
 #include <wexwayland.h>
 
 #include "wine/debug.h"
+#include "wine/experimental.h"
 #include "wine/list.h"
 #include "linux_windows.h"
 #include "shellres.h"
@@ -49,6 +50,12 @@ WINE_DEFAULT_DEBUG_CHANNEL(explorer);
 #define IDT_MANAGE      1
 #define MANAGE_RETRIES  40              /* 50 ms each: the host's X window reaches the server with Wine's next flush */
 #define ICON_PIXELS     (256 * 256)
+#ifndef WM_DPICHANGED
+#define WM_DPICHANGED   0x02E0
+#endif
+#ifndef USER_DEFAULT_SCREEN_DPI
+#define USER_DEFAULT_SCREEN_DPI 96
+#endif
 #ifndef WEX_WAYLAND_SCALE_PROP
 #define WEX_WAYLAND_SCALE_PROP L"__wine_wayland_scale_120"
 #define WEX_WAYLAND_SCALE_EVENT_MESSAGE L"WineExplorer.WaylandScaleChanged"
@@ -83,6 +90,7 @@ struct linux_window
     LONG   saved_style;
     RECT   saved_rect;
     HICON  icon, small_icon;
+    UINT   dpi;
 };
 
 #define WM_POPUPSYSTEMMENU 0x0313   /* undocumented: what the taskbar sends to show a window's system menu */
@@ -114,10 +122,16 @@ static WEX_WM_EVENT native_event_to_wine(const WEX_WM_EVENT *event, HWND hwnd)
 {
     WEX_WM_EVENT mapped = *event;
     HWND host = hwnd;
-    UINT scale;
+    UINT scale = 0;
     if (!wayland_mode) return mapped;
     if (!hwnd) hwnd = FindWindowW(L"Shell_TrayWnd",NULL);
-    scale = (ULONG_PTR)GetPropW(hwnd,WEX_WAYLAND_SCALE_PROP);
+    if (wex_dpi_switch())
+    {
+        struct linux_window *lw = host ? (struct linux_window *)GetWindowLongPtrW( host, GWLP_USERDATA ) : NULL;
+        UINT dpi = (lw && lw->dpi) ? lw->dpi : (hwnd ? GetDpiForWindow( hwnd ) : 0);
+        if (dpi) scale = MulDiv( dpi, 120, USER_DEFAULT_SCREEN_DPI );
+    }
+    if (!scale) scale = (ULONG_PTR)GetPropW(hwnd,WEX_WAYLAND_SCALE_PROP);
     if (!scale && host) scale = (ULONG_PTR)GetPropW(FindWindowW(L"Shell_TrayWnd",NULL),WEX_WAYLAND_SCALE_PROP);
     if (!scale) scale = 120;
     mapped.rect.left = MulDiv(event->rect.left,scale,120);
@@ -281,12 +295,14 @@ HICON linux_windows_copy_icon( HWND hwnd, DWORD size )
 
 static void update_icon( struct linux_window *lw )
 {
-    HICON icon = get_icon( lw->window, GetSystemMetrics( SM_CXICON ) );
-    HICON small_icon = get_icon( lw->window, GetSystemMetrics( SM_CXSMICON ) );
+    int big_cx = (wex_dpi_switch() && lw->dpi) ? GetSystemMetricsForDpi( SM_CXICON, lw->dpi ) : GetSystemMetrics( SM_CXICON );
+    int small_cx = (wex_dpi_switch() && lw->dpi) ? GetSystemMetricsForDpi( SM_CXSMICON, lw->dpi ) : GetSystemMetrics( SM_CXSMICON );
+    HICON icon = get_icon( lw->window, big_cx );
+    HICON small_icon = get_icon( lw->window, small_cx );
 
     /* like a Windows program without an icon: the generic program icon (shell32 resource 3) */
-    if (!icon) icon = shellres_icon( 3, GetSystemMetrics( SM_CXICON ) );
-    if (!small_icon) small_icon = shellres_icon( 3, GetSystemMetrics( SM_CXSMICON ) );
+    if (!icon) icon = shellres_icon( 3, big_cx );
+    if (!small_icon) small_icon = shellres_icon( 3, small_cx );
 
     SendMessageW( lw->host, WM_SETICON, ICON_BIG, (LPARAM)icon );
     SendMessageW( lw->host, WM_SETICON, ICON_SMALL, (LPARAM)small_icon );
@@ -498,6 +514,7 @@ static void map_window( const WEX_WM_EVENT *event )
         return;
     }
     TRACE( "window %I64x host %p\n", lw->window, lw->host );
+    if (!lw->dpi) lw->dpi = GetDpiForWindow( lw->host );
     if (wayland_mode)
     {
         mapped = native_event_to_wine(&native,lw->host);
@@ -865,13 +882,40 @@ static BOOL scale_window_inner( HWND hwnd, LPARAM lparam )
     return TRUE;
 }
 
+static BOOL is_hosted_frame( HWND hwnd )
+{
+    DWORD pid = 0;
+    WCHAR cls[64];
+
+    if (!hwnd || !GetWindowThreadProcessId( hwnd, &pid ) || pid != GetCurrentProcessId())
+        return FALSE;
+    return GetClassNameW( hwnd, cls, ARRAY_SIZE(cls) ) && !wcscmp( cls, host_class );
+}
+
+BOOL wex_dpi_switch(void)
+{
+    static LONG state;   /* 0: unread, 1: off, 2: on */
+    LONG v = InterlockedCompareExchange( &state, 0, 0 );
+
+    if (!v)
+    {
+        v = __wine_experimental_enabled( L"waylanddpi" ) ? 2 : 1;
+        InterlockedExchange( &state, v );
+    }
+    return v == 2;
+}
+
 /* The conversion is done when the window has been moved: the driver's hosted-frame layout request waits for this mark
  * (WEX_WAYLAND_PLACED_SCALE_PROP), not for the claim, which is made before the move (B213: a request made between the
  * claim and the move asked for a client rectangle of the unconverted size). */
 static BOOL CALLBACK scale_window( HWND hwnd, LPARAM lparam )
 {
-    BOOL ret = scale_window_inner( hwnd, lparam );
-    ULONG_PTR claimed = (ULONG_PTR)GetPropW( hwnd, WEX_WAYLAND_PLACEMENT_SCALE_PROP );
+    BOOL ret;
+    ULONG_PTR claimed;
+
+    if (wex_dpi_switch() && !is_hosted_frame( hwnd )) return TRUE;
+    ret = scale_window_inner( hwnd, lparam );
+    claimed = (ULONG_PTR)GetPropW( hwnd, WEX_WAYLAND_PLACEMENT_SCALE_PROP );
 
     if (claimed && claimed != (ULONG_PTR)GetPropW( hwnd, WEX_WAYLAND_PLACED_SCALE_PROP ))
     {
@@ -993,6 +1037,7 @@ static BOOL CALLBACK scale_window_or_queue( HWND hwnd, LPARAM lparam )
     struct scale_work *work, *new;
     DWORD pid = 0;
 
+    if (wex_dpi_switch() && !is_hosted_frame( hwnd )) return TRUE;
     GetWindowThreadProcessId( hwnd, &pid );
     if (pid == GetCurrentProcessId()) return scale_window( hwnd, lparam );
     /* no worker (out of resources): convert here, as before */
@@ -1105,8 +1150,51 @@ static LRESULT CALLBACK host_proc( HWND hwnd, UINT msg, WPARAM wp, LPARAM lp )
     case WM_NCCREATE:
         lw = ((CREATESTRUCTW *)lp)->lpCreateParams;
         lw->host = hwnd;
+        lw->dpi = GetDpiForWindow( hwnd );
         SetWindowLongPtrW( hwnd, GWLP_USERDATA, (LONG_PTR)lw );
         break;
+    case WM_DPICHANGED:
+    {
+        const RECT *suggested = (const RECT *)lp;
+        UINT dpi = HIWORD( wp );
+
+        if (lw && dpi)
+        {
+            lw->dpi = dpi;
+            if (wayland_mode && lw->managed)
+            {
+                UINT scale = MulDiv( dpi, 120, USER_DEFAULT_SCREEN_DPI );
+                SetPropW( hwnd, WEX_WAYLAND_PLACEMENT_SCALE_PROP, (HANDLE)(ULONG_PTR)scale );
+                SetPropW( hwnd, WEX_WAYLAND_PLACED_SCALE_PROP, (HANDLE)(ULONG_PTR)scale );
+            }
+        }
+        if (suggested)
+            SetWindowPos( hwnd, NULL, suggested->left, suggested->top,
+                          suggested->right - suggested->left, suggested->bottom - suggested->top,
+                          SWP_NOZORDER | SWP_NOACTIVATE );
+        lw = (struct linux_window *)GetWindowLongPtrW( hwnd, GWLP_USERDATA );
+        if (lw)
+        {
+            if (wayland_mode && lw->managed)
+            {
+                WEX_WM_EVENT mapped = native_event_to_wine( &lw->native_snapshot, hwnd );
+                lw->observed_geometry = mapped.rect;
+                lw->min_size = mapped.min_size;
+                lw->max_size = mapped.max_size;
+                if (!(lw->flags & WEX_WM_NO_BORDER) && GetPropW( hwnd, WEX_WAYLAND_HOST_PROP ))
+                {
+                    client_geometry( lw, &client, &screen );
+                    lw->requested_geometry = screen;
+                    lw->geometry_requested_at = GetTickCount();
+                    lw->geometry_pending = TRUE;
+                    lw->scale_hold = TRUE;
+                }
+            }
+            update_icon( lw );
+        }
+        RedrawWindow( hwnd, NULL, NULL, RDW_INVALIDATE | RDW_FRAME );
+        return 0;
+    }
     case WM_WINDOWPOSCHANGED:
         if (lw && lw->managed && !IsIconic( hwnd ))
         {

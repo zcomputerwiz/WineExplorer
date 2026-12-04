@@ -45,6 +45,7 @@
 #include "wextheme.h"
 #include <wincodec.h>
 #include "desktop_view.h"
+#include "linux_windows.h"
 #include "shellfolders.h"
 #include "shellres.h"
 #include "wexwlan.h"
@@ -55,6 +56,12 @@ WINE_DEFAULT_DEBUG_CHANNEL(explorer);
 
 #define DESKTOP_VIEW_CLASS L"SHELLDLL_DefView"
 #define WM_RECYCLE_BIN_CHANGED (WM_APP + 61)
+#ifndef WM_DPICHANGED
+#define WM_DPICHANGED 0x02E0
+#endif
+#ifndef USER_DEFAULT_SCREEN_DPI
+#define USER_DEFAULT_SCREEN_DPI 96
+#endif
 
 #define IDM_ARRANGE_NAME      101
 #define IDM_ARRANGE_SIZE      102
@@ -207,7 +214,7 @@ static void update_recycle_bin_icon(void)
         DESKTOP_ITEM *item = g_desktop_view.items[i];
         if (item->csidl == CSIDL_BITBUCKET)
         {
-            HICON icon = shellfolder_icon(CSIDL_BITBUCKET, full ? L"full" : L"empty", 32);
+            HICON icon = shellfolder_icon(CSIDL_BITBUCKET, full ? L"full" : L"empty", g_desktop_view.icon_size);
             if (icon) { if (item->icon) DestroyIcon(item->icon); item->icon = icon; }
         }
     }
@@ -240,7 +247,7 @@ void desktop_view_refresh(void)
             if (!shellfolder_name(csidls[i], name, ARRAY_SIZE(name))) continue;
             if (csidls[i] == CSIDL_NETWORK && shell_restricted(L"NoNetHood")) continue;   /* Group Policy */
             add_desktop_item(DESKTOP_ITEM_NAMESPACE, name, shellfolder_clsid(csidls[i]),
-                             shellfolder_icon(csidls[i], csidls[i] == CSIDL_BITBUCKET ? L"empty" : NULL, 32), col, row);
+                             shellfolder_icon(csidls[i], csidls[i] == CSIDL_BITBUCKET ? L"empty" : NULL, g_desktop_view.icon_size), col, row);
             g_desktop_view.items[g_desktop_view.item_count - 1]->csidl = csidls[i];
             next_cell(&row, &col);
         }
@@ -454,7 +461,9 @@ static void draw_safe_mode(HDC hdc, int screen_w, int screen_h)
 
     FillRect(hdc, &screen_rc, GetStockObject(BLACK_BRUSH));
     if (!SystemParametersInfoW(SPI_GETWORKAREA, 0, &work, 0)) work = screen_rc;
-    if (SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, sizeof(ncm), &ncm, 0))
+    if (g_desktop_view.dpi
+            ? SystemParametersInfoForDpi(SPI_GETNONCLIENTMETRICS, sizeof(ncm), &ncm, 0, g_desktop_view.dpi)
+            : SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, sizeof(ncm), &ncm, 0))
     {
         ncm.lfCaptionFont.lfQuality = ANTIALIASED_QUALITY;
         if ((font = CreateFontIndirectW(&ncm.lfCaptionFont))) SelectObject(hdc, font);
@@ -652,7 +661,10 @@ static void draw_desktop_item(HDC hdc, DESKTOP_ITEM *item, HFONT font)
 static HFONT create_label_font(void)
 {
     LOGFONTW lf;
-    SystemParametersInfoW(SPI_GETICONTITLELOGFONT, sizeof(lf), &lf, 0);
+    if (g_desktop_view.dpi)
+        SystemParametersInfoForDpi(SPI_GETICONTITLELOGFONT, sizeof(lf), &lf, 0, g_desktop_view.dpi);
+    else
+        SystemParametersInfoW(SPI_GETICONTITLELOGFONT, sizeof(lf), &lf, 0);
     return CreateFontIndirectW(&lf);
 }
 
@@ -953,6 +965,37 @@ static LRESULT CALLBACK desktop_view_proc(HWND hwnd, UINT msg, WPARAM wparam, LP
         int w = LOWORD(lparam);
         int h = HIWORD(lparam);
         desktop_view_on_display_change(w, h);
+        return 0;
+    }
+
+    case WM_DPICHANGED:
+    {
+        UINT dpi = HIWORD(wparam);
+        int screen_w = GetSystemMetrics(SM_CXSCREEN);
+        int screen_h = GetSystemMetrics(SM_CYSCREEN);
+        int i;
+
+        if (dpi)
+        {
+            int icon_size = GetSystemMetricsForDpi(SM_CXICON, dpi);
+            g_desktop_view.dpi = dpi;
+            g_desktop_view.icon_size = icon_size > 0 ? icon_size : MulDiv(32, dpi, USER_DEFAULT_SCREEN_DPI);
+            g_desktop_view.grid_cx = MulDiv(81, dpi, USER_DEFAULT_SCREEN_DPI);
+            g_desktop_view.grid_cy = MulDiv(81, dpi, USER_DEFAULT_SCREEN_DPI);
+            if (!g_desktop_view.auto_arrange && g_desktop_view.align_to_grid)
+            {
+                for (i = 0; i < g_desktop_view.item_count; i++)
+                {
+                    DESKTOP_ITEM *item = g_desktop_view.items[i];
+                    item->pos.x = item->grid_x * g_desktop_view.grid_cx;
+                    item->pos.y = item->grid_y * g_desktop_view.grid_cy;
+                    update_item_bounds(item, g_desktop_view.grid_cx, g_desktop_view.grid_cy);
+                }
+            }
+        }
+        /* Desktop surface fills the screen from (0,0): take the screen size only, never the suggested position. */
+        desktop_view_on_display_change(screen_w, screen_h);
+        RedrawWindow(hwnd, NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_UPDATENOW);
         return 0;
     }
 
@@ -1316,6 +1359,17 @@ HWND desktop_view_create(HWND parent_desktop, int width, int height)
                                           WS_POPUP | WS_CLIPCHILDREN | WS_CLIPSIBLINGS,
                                           0, 0, width, height,
                                           parent_desktop, NULL, wc.hInstance, NULL);
+
+    /* waylanddpi: start at the DPI of the view's monitor; WM_DPICHANGED follows changes */
+    if (g_desktop_view.hwnd && wex_dpi_switch())
+    {
+        UINT dpi = GetDpiForWindow(g_desktop_view.hwnd);
+        int icon_size = GetSystemMetricsForDpi(SM_CXICON, dpi);
+
+        g_desktop_view.dpi = dpi;
+        g_desktop_view.icon_size = icon_size > 0 ? icon_size : MulDiv(32, dpi, USER_DEFAULT_SCREEN_DPI);
+        g_desktop_view.grid_cx = g_desktop_view.grid_cy = MulDiv(81, dpi, USER_DEFAULT_SCREEN_DPI);
+    }
 
     if (g_desktop_view.hwnd)
     {

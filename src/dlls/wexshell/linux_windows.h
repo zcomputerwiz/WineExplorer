@@ -25,6 +25,8 @@
 
 void linux_windows_start(void);
 void linux_windows_stop(void);
+/* WINE_EXPERIMENTAL=waylanddpi: win32u owns window scale, the shell converts only its own frames. */
+BOOL wex_dpi_switch(void);
 /* The output scale is now SCALE (120ths): the shell converts every window's placement, once per change (Wayland). */
 void wex_scale_changed(UINT scale);
 void wex_window_scale_changed(HWND hwnd);

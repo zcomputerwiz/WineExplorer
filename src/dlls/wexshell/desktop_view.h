@@ -68,6 +68,7 @@ typedef struct _DESKTOP_VIEW
     int grid_cx;
     int grid_cy;
     int icon_size;
+    UINT dpi;
 
     BOOL auto_arrange;
     BOOL align_to_grid;
