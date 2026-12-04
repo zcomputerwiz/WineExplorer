@@ -108,3 +108,20 @@ caption drag's modal loop need it).
 
 So the per-monitor DPI design's open questions (`WAYLAND_PER_MONITOR_DPI.md`) are answered: a live change follows rule 2; a drag follows
 rule 1 continuously and keeps the grab point (scaled) instead of the top left; DPIs are 96 x scale; sizes round to nearest.
+
+## Third series: what unaware and system-aware programs see (Windows 10 22H2, measured 2026-12-04)
+
+Same VM, monitor 1 1600x900 at (0,0) (primary), monitor 2 1920x1440 at (1600,0); system DPI 96. `GetMonitorInfo` and a window's
+rectangle read from unaware, system-aware and per-monitor v2 threads.
+
+11. **Virtual coordinates scale each monitor around (0,0), except that a monitor which would then overlap a monitor of another DPI keeps
+    its physical top left.**
+    - 100% / 150%: unaware and system-aware threads see monitor 2 at (1600,0)-(2880,960) (physical left kept, size x 96/144), the
+      virtual screen 2880x960. An unaware window put at (1700,100) is at (1750,150)-(2500,750) physically: scaled around the
+      monitor's top left.
+    - 150% / 150%: monitor 1 (0,0)-(1067,600), monitor 2 (1067,0)-(2347,960): both scaled around (0,0). An unaware window at
+      (1167,100) is at (1750,150) physically.
+    - 150% / 100%: monitor 1 (0,0)-(1067,600), monitor 2 (1600,0)-(3520,1440) (its own DPI is 96: unchanged).
+
+Wine scaled every monitor around (0,0), which put a 150% monitor right of a 100% primary over the primary for an unaware program
+(win32u `monitor_virt_shift`, 2026-12-04, follows rule 11).

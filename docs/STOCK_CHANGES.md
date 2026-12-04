@@ -18,6 +18,19 @@ experimental entry below names its feature.
   them. Other roles keep the compositor's hint. Switch off: unchanged.
 * Why: one owner of a window's scale (win32u, with D2 below); the shell side is D4 in `WAYLAND_PER_MONITOR_DPI.md`.
 
+## win32u: mixed-DPI virtual coordinates and cross-DPI moves as on Windows (D5 of WAYLAND_PER_MONITOR_DPI.md, Wine branch `claude/wl-dpi-core` 9c759569, 45c13cc4, 11e215a2, 2026-12-04)
+
+* `dlls/win32u/sysparams.c` `monitor_virt_shift`, used by `map_monitor_rect_raw_to_virt`, `map_monitor_rect_virt_to_raw` and
+  `monitor_get_rect`: in an unaware or system-aware view a monitor scales around (0,0), except that one which would then overlap
+  a monitor of another DPI keeps its physical top left (rule 11 of `WINDOWS_MONITOR_DPI.md`, measured on Windows 10 22H2).
+* `dlls/win32u/window.c` `notify_dpi_change`: `WM_DPICHANGED`'s rectangle is the window's own rectangle (a per-monitor aware
+  window's coordinates do not depend on its DPI), not one mapped through the old DPI.
+* `dlls/win32u/window.c` `map_dpi_winpos`: a `SetWindowPos` of a top-level window between a monitor-aware and an unaware
+  context maps through the monitor (`map_rect_raw_to_virt` / `map_rect_virt_to_raw`) instead of scaling by the window DPI;
+  child windows keep the plain scaling.
+* Why: an unaware program on the 150% monitor of a 100/150 pair saw the monitor at the wrong place, and a cross-DPI move of a
+  top-level window landed scaled around (0,0). Without monitors of different DPI nothing changes.
+
 ## server, win32u: a top-level window's monitor DPI and WM_DPICHANGED as on Windows (D2 of WAYLAND_PER_MONITOR_DPI.md, Wine branch `claude/wl-dpi-core` ed7fe035 on 6d382ebe, 2026-12-04)
 
 * `server/window.c` `set_window_monitor_dpi`: on a tie between the two largest parts of a window, the monitor its previous
