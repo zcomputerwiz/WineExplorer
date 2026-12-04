@@ -17,13 +17,14 @@ rows are B231-B234 (its range B230-B234, all used). From 2026-12-04 its new rows
   `user32:sysparams` 17, `win` 2, `monitor` 58 failures on 64 and 32 bit, as in round 9. B233: WineExplorer-FX (svga)
   shadow edges monotonic; llvmpipe blur 42 of 42, Mica 18 of 18.
 - Open: B234 (a hosted foot lost its frame once, switch on, untraced); the G1b check "Surface Effects Sync Cached" fails
-  on svga (182,0,73 where red is wanted: the corner radius shows before the parent's commit), never run on a GPU before:
-  BGFX-1.
+  on svga: BGFX-1, fixed the same day (wexcomp f969ae90, pinned; the buffer edge fade started inside the edge, not the
+  cached state). BGFX-2: foot placed 1.5x once in 12 switch-on cycle runs, untraced.
 - Agent branches (written by Claude sessions, under test on wexgpo3, not merged): A2 `claude/a2-shell-caps` (shell by
   backend capability; X11 hosted window maps), A4 `claude/a4-x11-present-1f1da7` (X Present ticks the frame clock;
   DwmFlush passes on x11 and wayland), Wine `claude/wl-driver-nits` (4.3 refresh for hosted frames only; output
   rotation, not yet verified: the rotation probe did not reach the compositor). One switch-on `cycle` run of the combined
-  build placed foot at 1.5 times its position at 150%: being repeated on the base build and the combined one.
+  build placed foot at 1.5 times its position at 150% (BGFX-2); 5 of 5 more on each build pass, so not the agents'.
+  Rotation failed (0 modes when rotated): fixed in win32u `add_modes`, Wine `claude/wl-rotation-fix` 30e81055, under test.
   Being written: G2 (`WGL_WINE_layer`, layer surfaces), A2b (conversion in the adapter thread).
 
 ## Round 9 (2026-12-04, merged): per-monitor DPI on Wayland (D1-D5) and the DComp layer protocol (G1)

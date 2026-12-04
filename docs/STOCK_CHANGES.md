@@ -32,7 +32,7 @@ experimental entry below names its feature.
 * Why: the driver sent the native client the old physical client size at the new scale, before the shell's `WM_DPICHANGED`
   resize, so the client was asked for 1.5 or 2/3 of its size and the frame followed (B231).
 
-## wexcomp: hosted geometry says which configure it answers, maximized Wine windows follow a layout change, surface effects, shadow edge (D6a, B232, G1b, B233, 2026-12-04)
+## wexcomp: hosted geometry says which configure it answers, maximized Wine windows follow a layout change, surface effects, shadow and buffer edges (D6a, B232, G1b, B233, BGFX-1, 2026-12-04)
 
 * D6a, `protocols/wex-window-v1.xml` and `src/protocols/wex-window.c` (branch `claude/wexcomp-geometry-source` c6850a70):
   `wex_foreign_window_v1.geometry_source(serial, scale)` (v18) before each native geometry event: the serial of the group's
@@ -51,6 +51,11 @@ experimental entry below names its feature.
   is inset 1 px instead of 0.75 px, so it ends on the window's edge. Why: with svga's pixel centres the first column outside
   the window sat inside the ramp and kept only 84 % of its shadow; the edge falloff was not monotonic. Noted in
   `subprojects/scenefx/WEXCOMP-NOTES.txt`.
+* BGFX-1, SceneFX `tex.frag`, `quad_round.frag`, `quad_grad_round.frag` (gles2 and gles3; branch
+  `claude/wexcomp-bgfx1-edge` f969ae90): a buffer's and a rounded rect's edge fade starts on the edge
+  (`corner_alpha(size, position)`), not 0.25 px (buffers) or 0.5 px (rects) inside it. Why: with svga's pixel centres
+  the left and top columns of every buffer were drawn at 84 % (rounded rects would be 50 %). On llvmpipe straight edges
+  are unchanged; rounded-corner bands move 0.25 or 0.5 px outward.
 
 ## winewayland.drv: per-monitor DPI on Wayland, D1+D3, experimental, off unless `WINE_EXPERIMENTAL=waylanddpi` (Wine branch `claude/wl-dpi-driver` dff534b6, merged into `claude/wl-dpi-core` 4be1cd5f, 2026-12-04)
 
