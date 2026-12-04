@@ -91,6 +91,8 @@ struct linux_window
     RECT   saved_rect;
     HICON  icon, small_icon;
     UINT   dpi;
+    SIZE   intended;        /* client size in 96-DPI units, as placed by the program, the user or the shell */
+    BOOL   sizing_internal; /* the frame follows a snapped answer or a DPI change: not a new intended size */
 };
 
 #define WM_POPUPSYSTEMMENU 0x0313   /* undocumented: what the taskbar sends to show a window's system menu */
@@ -631,8 +633,8 @@ static void observe_wayland_window(struct linux_window *lw, const WEX_WM_EVENT *
      * rectangle answers it, with the size the client chose, and is not allowed to write the placement back before
      * it has caught up (the usual two seconds are too short for a client that snaps its size). */
     /* D6 (WAYLAND_PER_MONITOR_DPI.md): a compositor that tags its geometry says which configure of the frame's group
-     * it answers. The frame owns the layout: an answer, current or stale, never moves it, and a client whose answer
-     * differs (a terminal snapping to whole rows) stays in the frame's hole; only a change the native client made on
+     * it answers. The frame owns the layout: an answer never moves it; the frame takes the size of an answer to its
+     * latest request (a terminal snapping to whole rows), as a console window does; a change the native client made on
      * its own (serial 0) is taken, as a program's own SetWindowPos would be. No size matching, no timers. */
     if (event->scale)
     {
@@ -645,6 +647,28 @@ static void observe_wayland_window(struct linux_window *lw, const WEX_WM_EVENT *
               (ULONG_PTR)GetPropW(lw->host,L"__wine_wayland_group_serial"),event->scale,relayout ? " (relayout)" : "");
         lw->geometry_pending=event->serial || relayout;
         lw->scale_hold=FALSE;
+        /* The native client answered the frame's latest request with a size of its own (a terminal snaps to whole
+         * cells). As a Windows console window does, the frame takes that size, keeping its top left: wexcomp holds
+         * the group until the frame commits the matching size, and a frame that never follows ends in its timeout and
+         * a rollback to the old place (B231). The driver's next request then matches the answer. */
+        if (event->serial && event->serial == (DWORD)(ULONG_PTR)GetPropW(lw->host,L"__wine_wayland_group_serial") &&
+            !minimized && !lw->interactive && !(lw->flags & WEX_WM_NO_BORDER) &&
+            !(event->states & (WEX_WM_STATE_MAXIMIZED | WEX_WM_STATE_FULLSCREEN)))
+        {
+            int dw, dh;
+            client_geometry(lw,&client,&screen);
+            dw = (event->rect.right - event->rect.left) - (screen.right - screen.left);
+            dh = (event->rect.bottom - event->rect.top) - (screen.bottom - screen.top);
+            if ((abs(dw) > 1 || abs(dh) > 1) && GetWindowRect(lw->host,&current))
+            {
+                TRACE("host %p follows the answer: client %s answer %s\n",lw->host,wine_dbgstr_rect(&screen),
+                      wine_dbgstr_rect(&event->rect));
+                lw->sizing_internal=TRUE;
+                SetWindowPos(lw->host,NULL,0,0,current.right-current.left+dw,current.bottom-current.top+dh,
+                             SWP_NOMOVE|SWP_NOZORDER|SWP_NOACTIVATE);
+                lw->sizing_internal=FALSE;
+            }
+        }
     }
     else if (lw->geometry_pending && (EqualRect(&lw->requested_geometry,&event->rect) ||
         (lw->scale_hold && scale_answer(&lw->requested_geometry,&event->rect)) ||
@@ -1201,6 +1225,13 @@ static LRESULT CALLBACK host_proc( HWND hwnd, UINT msg, WPARAM wp, LPARAM lp )
         TRACE( "host %p dpi %u suggested %s\n", hwnd, dpi, suggested ? wine_dbgstr_rect( suggested ) : "-" );
         if (lw && dpi)
         {
+            RECT area;
+            /* a host created at its size has had no sizing move yet: its intended size is its size now */
+            if (!lw->intended.cx && lw->dpi && GetClientRect( hwnd, &area ))
+            {
+                lw->intended.cx = MulDiv( area.right, USER_DEFAULT_SCREEN_DPI, lw->dpi );
+                lw->intended.cy = MulDiv( area.bottom, USER_DEFAULT_SCREEN_DPI, lw->dpi );
+            }
             lw->dpi = dpi;
             if (wayland_mode && lw->managed)
             {
@@ -1210,9 +1241,27 @@ static LRESULT CALLBACK host_proc( HWND hwnd, UINT msg, WPARAM wp, LPARAM lp )
             }
         }
         if (suggested)
-            SetWindowPos( hwnd, NULL, suggested->left, suggested->top,
-                          suggested->right - suggested->left, suggested->bottom - suggested->top,
+        {
+            RECT target = *suggested, window, area;
+            /* A hosted client keeps its size in device-independent units across DPI changes, as a Windows window
+             * does: scaling the client's snapped answer instead (a terminal rounds down to whole cells at each scale)
+             * shrank the window a little on every change (B231). The frame's margins are the current ones. */
+            if (lw && dpi && wayland_mode && lw->managed && wex_dpi_switch() && lw->intended.cx && lw->intended.cy &&
+                !(lw->flags & WEX_WM_NO_BORDER) && !IsZoomed( hwnd ) &&
+                GetWindowRect( hwnd, &window ) && GetClientRect( hwnd, &area ))
+            {
+                target.right = target.left + MulDiv( lw->intended.cx, dpi, USER_DEFAULT_SCREEN_DPI ) +
+                               (window.right - window.left) - area.right;
+                target.bottom = target.top + MulDiv( lw->intended.cy, dpi, USER_DEFAULT_SCREEN_DPI ) +
+                                (window.bottom - window.top) - area.bottom;
+                TRACE( "host %p intended %ldx%ld: %s\n", hwnd, lw->intended.cx, lw->intended.cy,
+                       wine_dbgstr_rect( &target ) );
+            }
+            if (lw) lw->sizing_internal = TRUE;
+            SetWindowPos( hwnd, NULL, target.left, target.top, target.right - target.left, target.bottom - target.top,
                           SWP_NOZORDER | SWP_NOACTIVATE );
+            if (lw) lw->sizing_internal = FALSE;
+        }
         lw = (struct linux_window *)GetWindowLongPtrW( hwnd, GWLP_USERDATA );
         if (lw)
         {
@@ -1240,6 +1289,12 @@ static LRESULT CALLBACK host_proc( HWND hwnd, UINT msg, WPARAM wp, LPARAM lp )
         if (lw && lw->managed && !IsIconic( hwnd ))
         {
             client_geometry( lw, &client, &screen );
+            if (wayland_mode && !lw->sizing_internal && lw->dpi && !IsZoomed( hwnd ) &&
+                !(((WINDOWPOS *)lp)->flags & SWP_NOSIZE))
+            {
+                lw->intended.cx = MulDiv( screen.right - screen.left, USER_DEFAULT_SCREEN_DPI, lw->dpi );
+                lw->intended.cy = MulDiv( screen.bottom - screen.top, USER_DEFAULT_SCREEN_DPI, lw->dpi );
+            }
             if (wayland_mode && !lw->reconciling &&
                 (((WINDOWPOS *)lp)->flags & (SWP_NOMOVE|SWP_NOSIZE)) != (SWP_NOMOVE|SWP_NOSIZE))
             {
