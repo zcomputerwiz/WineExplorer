@@ -6,6 +6,22 @@ Convention for experimental items: work that is complete and tested but has no c
 process may set it before then. One helper parses it: `__wine_experimental_enabled(name)` in `include/wine/experimental.h`. Each
 experimental entry below names its feature.
 
+## server, win32u: a top-level window's monitor DPI and WM_DPICHANGED as on Windows (D2 of WAYLAND_PER_MONITOR_DPI.md, Wine branch `claude/wl-dpi-core` ed7fe035 on 6d382ebe, 2026-12-04)
+
+* `server/window.c` `set_window_monitor_dpi`: on a tie between the two largest parts of a window, the monitor its previous
+  rectangle was on wins; a minimized window keeps its DPI. New `update_window_monitor_dpis`, called by
+  `set_winstation_monitors` (`server/winstation.c`) when the monitors changed: every top-level window gets its monitor's DPI again,
+  and a visible one whose DPI changed is posted the new internal message `WM_WINE_DPICHANGED` (old DPI in wparam,
+  `include/ntuser.h`, name in `dlls/win32u/spy.c`).
+* `dlls/win32u/sysparams.c` `monitor_dpi_from_window_rect`: the same tie rule for a top-level window's surface scale, used by
+  `get_window_surface` and `apply_window_pos` (`dlls/win32u/window.c`); a minimized window keeps its stored scale.
+* `dlls/win32u/window.c` `notify_dpi_change`, called after `WM_WINDOWPOSCHANGED` in `set_window_pos` and for
+  `WM_WINE_DPICHANGED` (`message.c`): when the window's DPI changed it refreshes the frame (surface scale, non-client metrics); a
+  per-monitor aware window then gets `WM_DPICHANGED` with its top-left and its size scaled new/old, or for a maximized window its
+  unchanged rectangle while its restore size scales old/new. Unaware and system-aware windows get no message.
+* Why: Windows' rules 1, 2 and 5-8 of `WINDOWS_MONITOR_DPI.md`; with this win32u owns a window's scale and the driver only
+  reports monitors. Without monitors of different DPI nothing changes.
+
 ## d2d1, d3d11: update rectangles of XAML's text atlas (UWP, Wine branch `claude/d2d-update-rect` 3dc4ca23 on ea866512, 2026-11-28)
 
 * `dlls/d2d1/device.c`: slot 9 of the device context's private interface {2ea67ed7-d42e-4c07-9dd5-a91ea23e01d2} is
