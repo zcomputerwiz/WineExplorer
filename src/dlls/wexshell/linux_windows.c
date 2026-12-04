@@ -37,6 +37,7 @@
 #include <wexwayland.h>
 
 #include "wine/debug.h"
+#include "wine/experimental.h"
 #include "wine/list.h"
 #include "linux_windows.h"
 #include "shellres.h"
@@ -865,13 +866,40 @@ static BOOL scale_window_inner( HWND hwnd, LPARAM lparam )
     return TRUE;
 }
 
+static BOOL is_hosted_frame( HWND hwnd )
+{
+    DWORD pid = 0;
+    WCHAR cls[64];
+
+    if (!hwnd || !GetWindowThreadProcessId( hwnd, &pid ) || pid != GetCurrentProcessId())
+        return FALSE;
+    return GetClassNameW( hwnd, cls, ARRAY_SIZE(cls) ) && !wcscmp( cls, host_class );
+}
+
+BOOL wex_dpi_switch(void)
+{
+    static LONG state;   /* 0: unread, 1: off, 2: on */
+    LONG v = InterlockedCompareExchange( &state, 0, 0 );
+
+    if (!v)
+    {
+        v = __wine_experimental_enabled( L"waylanddpi" ) ? 2 : 1;
+        InterlockedExchange( &state, v );
+    }
+    return v == 2;
+}
+
 /* The conversion is done when the window has been moved: the driver's hosted-frame layout request waits for this mark
  * (WEX_WAYLAND_PLACED_SCALE_PROP), not for the claim, which is made before the move (B213: a request made between the
  * claim and the move asked for a client rectangle of the unconverted size). */
 static BOOL CALLBACK scale_window( HWND hwnd, LPARAM lparam )
 {
-    BOOL ret = scale_window_inner( hwnd, lparam );
-    ULONG_PTR claimed = (ULONG_PTR)GetPropW( hwnd, WEX_WAYLAND_PLACEMENT_SCALE_PROP );
+    BOOL ret;
+    ULONG_PTR claimed;
+
+    if (wex_dpi_switch() && !is_hosted_frame( hwnd )) return TRUE;
+    ret = scale_window_inner( hwnd, lparam );
+    claimed = (ULONG_PTR)GetPropW( hwnd, WEX_WAYLAND_PLACEMENT_SCALE_PROP );
 
     if (claimed && claimed != (ULONG_PTR)GetPropW( hwnd, WEX_WAYLAND_PLACED_SCALE_PROP ))
     {
@@ -993,6 +1021,7 @@ static BOOL CALLBACK scale_window_or_queue( HWND hwnd, LPARAM lparam )
     struct scale_work *work, *new;
     DWORD pid = 0;
 
+    if (wex_dpi_switch() && !is_hosted_frame( hwnd )) return TRUE;
     GetWindowThreadProcessId( hwnd, &pid );
     if (pid == GetCurrentProcessId()) return scale_window( hwnd, lparam );
     /* no worker (out of resources): convert here, as before */
