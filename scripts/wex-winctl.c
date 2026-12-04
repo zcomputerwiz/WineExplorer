@@ -49,6 +49,18 @@ int wmain( int argc, WCHAR **argv )
         EnumDisplayMonitors( NULL, NULL, monitor_proc, 0 );
         return 0;
     }
+    if (argc >= 2 && !wcscmp( argv[1], L"tray" ))
+    {
+        /* how long the taskbar's thread takes to answer (KNOWN_BUGS B209 F1: it must not wait for a hung program) */
+        HWND tray = FindWindowW( L"Shell_TrayWnd", NULL );
+        DWORD start = GetTickCount();
+        DWORD_PTR result;
+        BOOL ok;
+        if (!tray) { printf( "tray none\n" ); return 1; }
+        ok = !!SendMessageTimeoutW( tray, WM_NULL, 0, 0, SMTO_NORMAL, 5000, &result );
+        printf( "tray %s %lu ms\n", ok ? "answered" : "timeout", GetTickCount() - start );
+        return ok ? 0 : 1;
+    }
     if (argc < 3)
     {
         fprintf( stderr, "usage: wex-winctl monitors | TITLE state | TITLE max | TITLE restore | TITLE move X Y\n" );

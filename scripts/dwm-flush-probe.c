@@ -20,8 +20,8 @@
  */
 
 /* dwm-flush-probe MODE [CALLS]: calls DwmFlush CALLS times (default 120) and reads DwmGetCompositionTimingInfo after each.
- *   idle   nothing is drawn: the compositor sends no frames, DwmFlush must still return (dwmapi waits at most two
- *          refresh periods for a new composed frame, then returns)
+ *   idle   nothing is drawn: the compositor sends no frames, DwmFlush must still return at the next refresh (Windows 11:
+ *          idle calls take one refresh period, median 16.7 ms at 60 Hz); the median must not exceed one period
  *   busy   a window is repainted before every call, so every call has a frame to wait for
  * Prints one summary line and PASS or FAIL; exit status 0 on PASS. Checks: no call takes longer than three refresh
  * periods (a hang), a frame clock is published (a refresh period), in busy mode the frame counter advances on at least
@@ -108,6 +108,7 @@ int wmain( int argc, WCHAR **argv )
     qsort( lag_ms, calls, sizeof(double), cmp_double );
     if (period_ms <= 0) { bad++; why = "no refresh period (no frame clock is published)"; period_ms = 16.7; }
     if (flush_ms[calls - 1] > 3 * period_ms + 20) { bad++; why = "a DwmFlush call took longer than three refresh periods"; }
+    if (!busy && flush_ms[calls / 2] > period_ms + 2) { bad++; why = "idle: DwmFlush takes longer than one refresh period"; }
     if (busy && advanced < calls / 10) { bad++; why = "busy: the frame counter advanced on fewer than a tenth of the calls"; }
     fprintf( f, "%s: %d calls, period %.1f ms; DwmFlush ms min %.1f median %.1f max %.1f; frames %llu -> %llu (advanced on %d); "
              "qpcCompose lag ms min %.1f median %.1f max %.1f\n", busy ? "busy" : "idle", calls, period_ms, flush_ms[0],

@@ -103,20 +103,46 @@ for name in $WINDOWS; do
     OX0[$name]=$x0; OY0[$name]=$y0; OW[$name]=$((x1 - x0 + 1)); OH[$name]=$((y1 - y0 + 1))
     echo "$name at 100%: bbox $first"
 done
+# HANG=1 (KNOWN_BUGS B209 F1): a second probe (red, "hang") stops answering messages before the first change; the
+# taskbar must still answer within 1 s after each change, and the plain window is converted as before (the hung one
+# is converted once it answers again, at the end).
+WINCTL=${WINCTL:-$CTL}
+if [ -n "$HANG" ]; then
+    (WAYLAND_DISPLAY=wex-shell-0 timeout 900 ./wine "Z:$PROBE" hang >>"$L" 2>&1 &)
+    sleep 3
+    touch "$WINEPREFIX/drive_c/scale.hang"
+    sleep 7   # IsHungAppWindow: no messages for 5 s
+fi
+tray_check() {   # tray_check LABEL
+    [ -n "$HANG" ] || return 0
+    local t; t=$(WAYLAND_DISPLAY=wex-shell-0 ./wine "Z:$WINCTL" tray 2>/dev/null | tr -d '\r')
+    local ms; ms=$(echo "$t" | awk '/answered/ {print $3}')
+    if [ -n "$ms" ] && [ "$ms" -lt 1000 ]; then echo "PASS $1: the taskbar answers with a hung program ($t)"
+    else RC=1; echo "FAIL $1: the taskbar does not answer with a hung program (${t:-no answer})"; fi
+}
 for cycle in $(seq 1 "$CYCLES"); do
     WAYLAND_DISPLAY=wex-shell-0 wlr-randr --output HEADLESS-1 --scale 1.5
+    sleep 2; tray_check "cycle $cycle, 2 s after the change to 150%"
     sleep "$SETTLE"; WAYLAND_DISPLAY=wex-shell-0 wlr-randr > "$OUT/outputs-150-$cycle.txt" 2>&1
     for name in $WINDOWS; do
         [ $name = foot ] && colour=338855 || colour=0000ff
         check "cycle $cycle at 150%" $name "$(bbox c$cycle-150-$name $colour)" 150
     done
     WAYLAND_DISPLAY=wex-shell-0 wlr-randr --output HEADLESS-1 --scale 1
+    sleep 2; tray_check "cycle $cycle, 2 s after the change back to 100%"
     sleep "$SETTLE"
     for name in $WINDOWS; do
         [ $name = foot ] && colour=338855 || colour=0000ff
         check "cycle $cycle back at 100%" $name "$(bbox c$cycle-100-$name $colour)" 100
     done
 done
+if [ -n "$HANG" ]; then
+    # the hung program answers again: its conversion, put back while it was hung, is made (it ends where the
+    # scale now is, 100%: its first size; red, 320x220 window at 900,520 at 100%, clear of the other two at 150%)
+    rm -f "$WINEPREFIX/drive_c/scale.hang"; sleep 5
+    box=$(bbox hang-end ff0000)
+    echo "the hung window after it answers again: $box"
+fi
 touch "$WINEPREFIX/drive_c/scale.stop"
 stop_mine
 kill $CPID 2>/dev/null; wait $CPID 2>/dev/null

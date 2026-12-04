@@ -5,7 +5,7 @@
 # BACKEND=wayland (default): headless wexcomp (pixman), explorer /shell with WEX_WAYLAND_NATIVE_WINDOWS=1, composition on.
 # BACKEND=x11: Xvfb with Composite, Damage and Render, explorer /desktop=Default,1280x800 /shell, composition on.
 # Then scripts/dwm-flush-probe.c twice, idle (nothing drawn: the compositor sends no frames, DwmFlush must still return,
-# within dwmapi's two refresh periods) and busy (a window repainted before each call). The probe checks that no call
+# at the next refresh, as Windows 11 does: idle calls take one refresh period) and busy (a window repainted before each call). The probe checks that no call
 # hangs, the frame counter and qpcCompose never go back, qpcCompose is never ahead of the clock, and (busy) the counter
 # advances. Run the Wayland case through `unshare -m` with a tmpfs on /tmp/.X11-unix (see wayland-scale-cycle.sh).
 # COMP, W, PROBE, OUT, CALLS name the compositor, the build, the probe, the output directory and the number of calls.

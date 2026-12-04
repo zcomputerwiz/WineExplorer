@@ -32,6 +32,12 @@ static LRESULT CALLBACK proc( HWND hwnd, UINT msg, WPARAM wp, LPARAM lp )
     if (msg == WM_TIMER)
     {
         if (GetFileAttributesW( L"C:\\scale.stop" ) != INVALID_FILE_ATTRIBUTES) PostQuitMessage( 0 );
+        /* "hang" on the command line: once C:\scale.hang exists, stop answering messages (a hung program, KNOWN_BUGS
+         * B209 F1) until it is gone or C:\scale.stop exists */
+        else if (GetWindowLongPtrW( hwnd, GWLP_USERDATA ))
+            while (GetFileAttributesW( L"C:\\scale.hang" ) != INVALID_FILE_ATTRIBUTES &&
+                   GetFileAttributesW( L"C:\\scale.stop" ) == INVALID_FILE_ATTRIBUTES)
+                Sleep( 200 );
         return 0;
     }
     return DefWindowProcW( hwnd, msg, wp, lp );
@@ -48,9 +54,21 @@ int WINAPI wWinMain( HINSTANCE inst, HINSTANCE prev, LPWSTR cmdline, int show )
     wc.hbrBackground = CreateSolidBrush( RGB(0, 0, 255) );
     wc.lpszClassName = L"ScaleWindowProbe";
     RegisterClassW( &wc );
-    hwnd = CreateWindowExW( 0, L"ScaleWindowProbe", L"scale probe", WS_OVERLAPPEDWINDOW | WS_VISIBLE,
-                            150, 100, 320, 220, NULL, NULL, inst, NULL );
-    if (!hwnd) return 1;
+    {
+        BOOL hang = cmdline && !lstrcmpW( cmdline, L"hang" );
+        /* the hanging one is red, at another place, so the screenshots tell the two apart */
+        if (hang)
+        {
+            wc.hbrBackground = CreateSolidBrush( RGB(255, 0, 0) );
+            wc.lpszClassName = L"ScaleWindowProbeHang";
+            RegisterClassW( &wc );
+        }
+        hwnd = CreateWindowExW( 0, wc.lpszClassName, hang ? L"scale probe hang" : L"scale probe",
+                                WS_OVERLAPPEDWINDOW | WS_VISIBLE, hang ? 900 : 150, hang ? 520 : 100, 320, 220,
+                                NULL, NULL, inst, NULL );
+        if (!hwnd) return 1;
+        SetWindowLongPtrW( hwnd, GWLP_USERDATA, hang );
+    }
     SetTimer( hwnd, 1, 500, NULL );
     while (GetMessageW( &msg, NULL, 0, 0 ) > 0) { TranslateMessage( &msg ); DispatchMessageW( &msg ); }
     return 0;
