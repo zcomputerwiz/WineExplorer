@@ -238,7 +238,8 @@ DWORD WINAPI WexDisplaySet(const WEX_DISPLAY_MODE *mode, BOOL persist);
                                * left, as _NET_WM_MOVERESIZE), 8 move; rect.left/top: pointer on the screen */
 #define WEX_WM_DRAG      12   /* the pointer moved during it (rect.left/top), value 1 when the button is released */
 #define WEX_WM_MENU      13   /* show the window menu at rect.left/top */
-#define WEX_WM_OBSERVED  14   /* complete observed state, not a request */
+#define WEX_WM_OBSERVED  14   /* complete observed state, not a request; X11: only rect and serial, the answer to a
+                               * _NET_WM_SYNC_REQUEST resize (the client has drawn at that size) */
 
 #define WEX_WM_TYPE_NORMAL   0
 #define WEX_WM_TYPE_DIALOG   1
@@ -287,8 +288,11 @@ typedef struct
     DWORD  value;
     SIZE   min_size;      /* MAP, HINTS: client size limits, 0 when none */
     SIZE   max_size;
-    DWORD  serial;        /* Wayland: the hosting group's configure this geometry answers, 0 when the client changed it */
-    DWORD  scale;         /* Wayland: the output scale of the logical geometry (120ths), 0 when the compositor does not say */
+    DWORD  serial;        /* the configure this geometry answers, 0 when the client changed it; Wayland: the hosting
+                           * group's serial; X11 (OBSERVED): the window's count of resizes sent with
+                           * _NET_WM_SYNC_REQUEST, reported once the client has drawn at that size */
+    DWORD  scale;         /* Wayland: the output scale of the logical geometry (120ths), 0 when the compositor does not say;
+                           * always 0 on X11 */
 } WEX_WM_EVENT;
 
 /* Called on a wexhost thread for every event, like WEX_AGENT_CALLBACK. */
