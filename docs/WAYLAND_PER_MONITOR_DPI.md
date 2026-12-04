@@ -92,10 +92,73 @@ helper. Until the switch is the default, the legacy conversions stay and run onl
   `WM_DPICHANGED` like Windows' per-monitor-aware shell: repaint at the new DPI; the taskbar keeps its work-area
   reservation.
 - **D5, checks.** Below; run on the merged branches with the switch on and off.
+- **D6, hosted frames by serial and scale (B231, 2026-12-04).** See the next section.
 
 ### Order
 
 D1 and D2 are independent and land together behind the switch; D3 needs D1; D4 needs D2's message. D5 after all four.
+D6 after D5; it replaces the timing patches of `claude/b231-host-wait` (Wine 83ec039d) and `claude/b231-foot-scale`.
+
+## D6: a hosted frame and its native client by serial and scale
+
+**What goes wrong (B231).** A hosted frame (Explorer's Win32 frame around a native Wayland client, foot in the checks)
+is placed by two parties. The driver sends the frame's client hole to wexcomp (`configure_foreign`, serial
+`wex_group_serial`, answered by `configured_foreign`), and wexcomp sizes the native client into it. The shell reads the
+native client's rectangle back (`wex_foreign_window_v1.geometry`, through wexhost's `WEX_WM_EVENT`) and moves the frame
+to it (`observe_wayland_window`). The geometry event carries neither the scale it was computed in nor the request it
+answers. So the shell guesses both: the scale from a window property that changes at another time than the compositor's
+layout, and the request from a size match (`scale_answer`) and timers (the 2- and 10-second holds). Traces of
+2026-12-04 show each guess failing. The driver configured the native client from the old hole at the new scale before
+WM_DPICHANGED resized the frame. Then a stale answer matched the old held size, and the frame was rebuilt with metrics
+of the wrong DPI. Patching the timing moved the failures around without removing them.
+
+**Prior art** (read 2026-12-04; licences compatible: Mutter GPL-2.0+, sway MIT):
+- Mutter (`src/wayland/meta-window-wayland.c`, `meta-wayland-window-configuration.h`): every configure is a
+  configuration with a serial and the geometry scale it was made in, kept in a pending list. The client's
+  `ack_configure(serial)` picks the configuration it answers, and older pending ones are dropped unapplied. On a scale
+  change Mutter rescales its own rectangles once, locally (`meta_window_wayland_main_monitor_changed`), in physical
+  pixels. A client's answer never rewrites them.
+- sway (`sway/desktop/transaction.c`): a layout change is a transaction with one instruction per window. The answers
+  are matched by serial (size only as a fallback), with a 200 ms timeout and one transaction in flight; changes that
+  come meanwhile merge into one pending transaction. A client that answers another size is centred and clipped in its
+  slot, not taken as the new layout.
+- mutter-x11-frames: the frame is drawn by a separate process, as ours is by Wine. Core decides the frame's and the
+  client's size; the frames process only reports its border extents.
+
+**Rules for D6.**
+1. **One owner.** The Win32 frame's placement (physical pixels) is the layout; win32u and WM_DPICHANGED decide it
+   across a scale change (D2, rule 2). The native client's answer never moves or resizes the frame. The only exception
+   is a change the native client starts itself: a new size hint, a client-side resize, or its own `set_window_geometry`.
+   These are adopted as a request to Win32, the way a Win32 program's `SetWindowPos` is.
+2. **Serial.** wexcomp tags every geometry event of a hosted native client with the group serial of the
+   `configure_foreign` it answers, or 0 when the client started the change. The shell ignores events whose serial is
+   older than the driver's last one; the driver exposes that on the frame (`__wine_wayland_group_serial`). An event
+   with the current serial is the answer. If its size differs, as a terminal snapping to whole rows does, the frame is
+   not moved and the native client stays in the hole: sway's centre-and-clip (D6a checks what wexcomp does with a
+   client smaller or larger than its hole today).
+3. **Scale.** The same event carries the scale wexcomp used for its logical coordinates (120ths). The shell maps with
+   that scale, never with a window property or the monitor's DPI.
+4. **One request in flight.** The driver already sends one `configure_foreign` at a time and re-runs
+   `wayland_wex_update_hosting` on `configured_foreign`, which merges what came meanwhile (sway's queued and pending
+   transactions). Kept; the 2-second wait of 83ec039d goes. A scale change no longer needs a wait: the request the
+   driver makes before WM_DPICHANGED is superseded by the next serial, and its answer is ignored by rule 2.
+5. **Frame metrics.** A frame is rebuilt from a client rectangle with the host's own margins (5a15ed9f), only for
+   client-started changes.
+
+**Work orders.**
+- **D6a, wexcomp (`wex_foreign_window_v1` v11, manager v18, on G1b's v17).** The new event `geometry_source(serial, scale)`, sent
+  before `geometry` and `done`. The serial is the hosting group's last applied `configure_foreign` serial when the
+  geometry results from it, otherwise 0; the scale is that of the output the client's logical coordinates use.
+  Test in `tests/wex`: a configured group reports its serial, a client-side resize reports 0, a scale change reports
+  the new scale.
+- **D6b, wexhost.** `got_geometry_source` stores both in the snapshot; `WEX_WM_EVENT` gains `serial` and `scale`
+  (appended; zero from older compositors, which keeps today's behaviour).
+- **D6c, driver (Wine).** Set the frame's `__wine_wayland_group_serial` property to `wex_group_serial` when sending
+  `configure_foreign`. Revert 83ec039d.
+- **D6d, shell.** `observe_wayland_window`: with a serial, apply rules 1-3. The scale hold, `scale_answer` and the
+  timers stay only for events without a serial (older compositors).
+- **D6e, checks.** cycle, max (OUTPUTS=1 and 2), move, dpimove and dragback with the switch on, 10 runs each; the
+  switch-off series unchanged.
 
 ## Earlier order of work (kept for the review trail)
 
