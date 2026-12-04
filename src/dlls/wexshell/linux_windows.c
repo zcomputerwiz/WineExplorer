@@ -885,6 +885,122 @@ static BOOL CALLBACK scale_window( HWND hwnd, LPARAM lparam )
     return ret;
 }
 
+/* KNOWN_BUGS B209 F1: SetWindowPos on another program's window waits for that program's thread, so converting it here (on
+ * the taskbar's thread) let a program that stopped answering stall the taskbar on every scale change and every move
+ * across outputs. Windows of other processes are converted on one worker thread, in the order the changes came (the
+ * claim, the move and the placed mark keep their order: scale_window runs whole there). Explorer's own windows, hosted
+ * frames among them, stay on the calling thread, where the hold logic after the conversion expects them converted.
+ * A window whose program is already hung (IsHungAppWindow: no messages for 5 s) stays queued and is retried a second
+ * later, so it is converted once it answers and does not hold up the windows behind it; it is not dropped (claim and
+ * mark are made only when it is converted). A window has at most one waiting conversion: a newer change for it updates
+ * the target scale of the waiting one (keeping the scale it converts from), so a retried conversion never applies an
+ * older target after a newer one. A destroyed window's work is dropped (IsWindow; Wine's window handles carry a
+ * generation, so a reused handle is not the same value).
+ * ponytail: one worker, so a program that hangs during its conversion (not yet 5 s hung) delays the windows queued
+ * after it (not the taskbar); a worker per window if that ever matters. */
+struct scale_work
+{
+    struct list entry;
+    HWND hwnd;
+    UINT scales[2];
+    DWORD retry;            /* GetTickCount() before which a hung window is not tried again */
+    BOOL deferred;
+};
+static struct list scale_queue = LIST_INIT( scale_queue );
+static CRITICAL_SECTION scale_queue_cs;
+static HANDLE scale_queue_event;
+static INIT_ONCE scale_worker_once = INIT_ONCE_STATIC_INIT;
+
+static DWORD WINAPI scale_worker( void *arg )
+{
+    for (;;)
+    {
+        struct scale_work *work = NULL, *item;
+        DWORD now = GetTickCount(), wait = INFINITE;
+
+        EnterCriticalSection( &scale_queue_cs );
+        LIST_FOR_EACH_ENTRY( item, &scale_queue, struct scale_work, entry )
+        {
+            LONG left = item->deferred ? (LONG)(item->retry - now) : 0;
+            if (left <= 0)
+            {
+                work = item;
+                list_remove( &item->entry );
+                break;
+            }
+            if ((DWORD)left < wait) wait = left;
+        }
+        LeaveCriticalSection( &scale_queue_cs );
+        if (!work)
+        {
+            WaitForSingleObject( scale_queue_event, wait );
+            continue;
+        }
+        if (!IsWindow( work->hwnd )) free( work );
+        else if (IsHungAppWindow( work->hwnd ))
+        {
+            work->deferred = TRUE;
+            work->retry = GetTickCount() + 1000;
+            EnterCriticalSection( &scale_queue_cs );
+            list_add_tail( &scale_queue, &work->entry );
+            LeaveCriticalSection( &scale_queue_cs );
+        }
+        else
+        {
+            scale_window( work->hwnd, (LPARAM)work->scales );
+            free( work );
+        }
+    }
+    return 0;
+}
+
+static BOOL CALLBACK start_scale_worker( INIT_ONCE *once, void *param, void **context )
+{
+    HANDLE thread;
+
+    InitializeCriticalSection( &scale_queue_cs );
+    if (!(scale_queue_event = CreateEventW( NULL, FALSE, FALSE, NULL ))) return FALSE;
+    if (!(thread = CreateThread( NULL, 0, scale_worker, NULL, 0, NULL )))
+    {
+        CloseHandle( scale_queue_event );
+        scale_queue_event = NULL;
+        return FALSE;
+    }
+    CloseHandle( thread );
+    return TRUE;
+}
+
+static BOOL CALLBACK scale_window_or_queue( HWND hwnd, LPARAM lparam )
+{
+    const UINT *scales = (const UINT *)lparam;
+    struct scale_work *work;
+    DWORD pid = 0;
+
+    GetWindowThreadProcessId( hwnd, &pid );
+    if (pid == GetCurrentProcessId()) return scale_window( hwnd, lparam );
+    /* no worker (out of resources): convert here, as before */
+    if (!InitOnceExecuteOnce( &scale_worker_once, start_scale_worker, NULL, NULL ) || !scale_queue_event)
+        return scale_window( hwnd, lparam );
+    EnterCriticalSection( &scale_queue_cs );
+    LIST_FOR_EACH_ENTRY( work, &scale_queue, struct scale_work, entry )
+    {
+        if (work->hwnd != hwnd) continue;
+        work->scales[1] = scales[1];    /* the waiting conversion now goes to the newest target */
+        LeaveCriticalSection( &scale_queue_cs );
+        return TRUE;
+    }
+    LeaveCriticalSection( &scale_queue_cs );
+    if (!(work = calloc( 1, sizeof(*work) ))) return scale_window( hwnd, lparam );
+    work->hwnd = hwnd;
+    work->scales[0] = scales[0];
+    work->scales[1] = scales[1];
+    EnterCriticalSection( &scale_queue_cs );
+    list_add_tail( &scale_queue, &work->entry );
+    LeaveCriticalSection( &scale_queue_cs );
+    SetEvent( scale_queue_event );
+    return TRUE;
+}
+
 /* The driver reports that one window's surface has a new scale (it moved to an output of another scale, or its
  * output's changed): convert that window only, from the scale it was last converted to. */
 void wex_window_scale_changed( HWND hwnd )
@@ -892,7 +1008,7 @@ void wex_window_scale_changed( HWND hwnd )
     UINT scales[2] = { applied_scale, applied_scale };
 
     if (!IsWindow( hwnd )) return;
-    scale_window( hwnd, (LPARAM)scales );
+    scale_window_or_queue( hwnd, (LPARAM)scales );
 }
 
 /* The output scale is now `scale` (120ths): convert every window's placement once per change, whoever notices first
@@ -908,7 +1024,7 @@ void wex_scale_changed( UINT scale )
     scales[0] = applied_scale;
     scales[1] = scale;
     applied_scale = scale;
-    EnumWindows( scale_window, (LPARAM)scales );
+    EnumWindows( scale_window_or_queue, (LPARAM)scales );
     /* A hosted frame's native client answers the conversion with a size of its own, through observations that can
      * arrive before this frame's own scale message: hold every hosted frame's converted placement now, so none of
      * those observations writes the native rectangle back as the placement (wex_scale_hold_observation). */
