@@ -45,6 +45,7 @@
 #include "wextheme.h"
 #include <wincodec.h>
 #include "desktop_view.h"
+#include "linux_windows.h"
 #include "shellfolders.h"
 #include "shellres.h"
 #include "wexwlan.h"
@@ -1358,6 +1359,17 @@ HWND desktop_view_create(HWND parent_desktop, int width, int height)
                                           WS_POPUP | WS_CLIPCHILDREN | WS_CLIPSIBLINGS,
                                           0, 0, width, height,
                                           parent_desktop, NULL, wc.hInstance, NULL);
+
+    /* waylanddpi: start at the DPI of the view's monitor; WM_DPICHANGED follows changes */
+    if (g_desktop_view.hwnd && wex_dpi_switch())
+    {
+        UINT dpi = GetDpiForWindow(g_desktop_view.hwnd);
+        int icon_size = GetSystemMetricsForDpi(SM_CXICON, dpi);
+
+        g_desktop_view.dpi = dpi;
+        g_desktop_view.icon_size = icon_size > 0 ? icon_size : MulDiv(32, dpi, USER_DEFAULT_SCREEN_DPI);
+        g_desktop_view.grid_cx = g_desktop_view.grid_cy = MulDiv(81, dpi, USER_DEFAULT_SCREEN_DPI);
+    }
 
     if (g_desktop_view.hwnd)
     {

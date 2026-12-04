@@ -2022,7 +2022,8 @@ static void do_show_systray(void)
     hdc = GetDC( 0 );
 
     ncm.cbSize = sizeof(NONCLIENTMETRICSW);
-    SystemParametersInfoW( SPI_GETNONCLIENTMETRICS, sizeof(NONCLIENTMETRICSW), &ncm, 0 );
+    if (tray_dpi) SystemParametersInfoForDpi( SPI_GETNONCLIENTMETRICS, sizeof(NONCLIENTMETRICSW), &ncm, 0, tray_dpi );
+    else SystemParametersInfoW( SPI_GETNONCLIENTMETRICS, sizeof(NONCLIENTMETRICSW), &ncm, 0 );
     font = CreateFontIndirectW( &ncm.lfCaptionFont );
     /* FIXME: Implement BCM_GETIDEALSIZE and use that instead. */
     SelectObject( hdc, font );
@@ -2030,7 +2031,7 @@ static void do_show_systray(void)
     taskbar_button_width = size.cx;
     GetTextExtentPointW( hdc, start_label, lstrlenW(start_label), &size );
     /* add some margins (FIXME) */
-    size.cx += 12 + GetSystemMetrics( SM_CXSMICON );
+    size.cx += 12 + tray_metric( SM_CXSMICON );
     size.cy += 4;
     ReleaseDC( 0, hdc );
     DeleteObject( font );
@@ -2625,6 +2626,9 @@ void initialize_systray( BOOL arg_using_root, BOOL arg_enable_shell, BOOL arg_sh
         ERR( "Could not create tray window\n" );
         return;
     }
+
+    /* waylanddpi: start at the DPI of the taskbar's monitor; WM_DPICHANGED follows changes */
+    if (wex_dpi_switch()) refresh_tray_dpi_metrics( GetDpiForWindow( tray_window ) );
 
     LoadStringW( NULL, IDS_START_LABEL, start_label, ARRAY_SIZE( start_label ));
 
