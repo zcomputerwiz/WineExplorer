@@ -890,14 +890,14 @@ static BOOL CALLBACK scale_window( HWND hwnd, LPARAM lparam )
  * across outputs. Windows of other processes are converted on one worker thread, in the order the changes came (the
  * claim, the move and the placed mark keep their order: scale_window runs whole there). Explorer's own windows, hosted
  * frames among them, stay on the calling thread, where the hold logic after the conversion expects them converted.
- * A window whose program is already hung (IsHungAppWindow: no messages for 5 s) stays queued and is retried a second
+ * A window whose program is hung (IsHungAppWindow, or no answer to WM_NULL in 0.5 s) stays queued and is retried a second
  * later, so it is converted once it answers and does not hold up the windows behind it; it is not dropped (claim and
  * mark are made only when it is converted). A window has at most one waiting conversion: a newer change for it updates
  * the target scale of the waiting one (keeping the scale it converts from), so a retried conversion never applies an
  * older target after a newer one. A destroyed window's work is dropped (IsWindow; Wine's window handles carry a
  * generation, so a reused handle is not the same value).
- * ponytail: one worker, so a program that hangs during its conversion (not yet 5 s hung) delays the windows queued
- * after it (not the taskbar); a worker per window if that ever matters. */
+ * ponytail: one worker, so a program that stops answering between the WM_NULL and its conversion delays the windows
+ * queued after it (not the taskbar); a worker per window if that ever matters. */
 struct scale_work
 {
     struct list entry;
@@ -937,7 +937,10 @@ static DWORD WINAPI scale_worker( void *arg )
             continue;
         }
         if (!IsWindow( work->hwnd )) free( work );
-        else if (IsHungAppWindow( work->hwnd ))
+        /* IsHungAppWindow says so only after 5 s without messages: a program that stopped answering just now would
+         * block the worker in SetWindowPos with the windows behind it, so it is asked first (WM_NULL, 0.5 s) */
+        else if (IsHungAppWindow( work->hwnd ) ||
+                 !SendMessageTimeoutW( work->hwnd, WM_NULL, 0, 0, SMTO_ABORTIFHUNG, 500, NULL ))
         {
             work->deferred = TRUE;
             work->retry = GetTickCount() + 1000;
