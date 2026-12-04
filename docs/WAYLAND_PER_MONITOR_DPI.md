@@ -1,5 +1,5 @@
 <!-- SPDX-License-Identifier: GPL-2.0-or-later -->
-# Per-monitor DPI on Wayland: design note (draft, 2026-12-03)
+# Per-monitor DPI on Wayland: design (2026-12-03, owner's go-ahead the same day)
 
 The next item on the way to Wayland as the default session (`WAYLAND_DEFAULT.md`, item 6, and `KNOWN_BUGS.md` B209's
 residual): Win32 sees 96 DPI on every Wayland output, so no program is told about an output's scale. Windows' rules are
@@ -32,7 +32,72 @@ of work. For review by Codex and the reviewer before any code.
 - **Explorer is per-monitor aware v1**: both manifests (`programs/explorer/explorer.manifest`,
   `src/dlls/wexshell/explorer.manifest`) declare `true/pm`, which user32 reads as v1.
 
-## Order of work
+## Design: win32u is the only owner of a window's scale
+
+Today four places decide a window's scale: wexcomp (the fractional-scale hint), the driver (`choose_scale`,
+`scale_output_id`, `preferred_scale_overhang`, `WM_WAYLAND_CHOOSE_SCALE`, `WM_WAYLAND_SCALE_RESTORE`, `wex_scale_wait`),
+the shell (`linux_windows.c`'s scale worker resizing other processes' windows) and win32u (per-monitor virtualisation,
+idle because every output reports the system DPI). Windows has one: the window manager assigns a top-level window its
+monitor's DPI, and the window's own thread is told with `WM_DPICHANGED`. We do the same:
+
+| Who | Owns | Does not |
+| --- | --- | --- |
+| wineserver | A top-level window's monitor and DPI (`set_window_monitor_dpi`, written while the window is positioned), by Windows' rule 1: largest intersection, a tie keeps the current monitor; minimized windows keep theirs | choose by the compositor's hint |
+| win32u | `WM_DPICHANGED` to per-monitor-aware windows (rules 2, 3, 6, 7, 8, 9); scaled drawing for unaware and system-aware windows (rule 5); the surface's raw size | resize anything itself (`DefWindowProc` does nothing, rule 4) |
+| winewayland.drv | Each output's DPI (`wayland_add_device_source`: 96 x mode / logical size, rule 10); the surface scale = the window's monitor DPI / 96 (`wp_viewport` destination = raw size / scale) | choose an output; convert restore rectangles |
+| wexshell | Nothing for ordinary windows. Explorer's own hosted frames (a Wine frame holding a native Wayland client) answer `WM_DPICHANGED` in the frame's window procedure, as any per-monitor-aware program does | resize other processes' windows |
+| wexcomp | The native client's scale (fractional scale) and the frame's logical placement | Wine windows' DPI |
+
+What this removes once the switch is the default: the driver's own output choice and its restore conversion (B208's
+`choose_scale` machinery, B139's `wayland_scale_restore_rect`), and the shell's scale worker with its hung-window
+handling (B209). A hung program can then stall nothing: each window resizes on its own thread, as on Windows.
+
+The switch: `WINE_EXPERIMENTAL=waylanddpi`, set for the whole session (the session environment that starts wexcomp and
+Explorer), never per program, because the server, the driver in every process and Explorer must agree. Only the
+driver's DPI report reads it: with every output at the system DPI no window's DPI ever changes, so the server and
+win32u parts are inert without it and need no switch of their own. Unix code cannot use `wine/experimental.h` (it calls
+`GetEnvironmentVariableW`); add a `getenv` twin under `WINE_UNIX_LIB` with the same parsing. The shell reads the PE
+helper. Until the switch is the default, the legacy conversions stay and run only when it is off.
+
+### Parts (work orders in `WAYLAND_SCALE_WORKORDERS.md`)
+
+- **D1, driver report (winewayland.drv).** With the switch on, `wayland_add_device_source` passes 96 x current mode
+  width / logical width, rounded to the nearest integer (125% is 120, 175% is 168; rule 10), instead of the system DPI.
+  Rotated outputs: longer side over longer side, as `display.c` already does for the scale. Without logical sizes
+  (no xdg-output) keep the system DPI.
+- **D2, server and win32u (core).**
+  - Rule 1 in `server/window.c` `get_monitor_from_rect`/`set_window_monitor_dpi` and in win32u's
+    `get_monitor_from_rect`: keep the current monitor on a tie. Iconic windows keep their DPI. This is Windows'
+    behaviour whatever the switch; it is unconditional.
+  - Notification. When a top-level window's stored DPI changes (`set_window_pos` reply carries old and new DPI), the
+    mover's thread, if it is the window's thread, sends `WM_DPICHANGED` synchronously before `WM_WINDOWPOSCHANGED`
+    returns to the caller; otherwise it posts an internal `WM_WINE_DPICHANGED` (old DPI, the suggested rectangle in a
+    small server-free struct copied into the message) that the window's thread turns into the send. wParam: the new
+    DPI in both words. lParam: the suggested rectangle in the new DPI's raw coordinates: the requested top left (the
+    grab point under the cursor during a move-size loop, rule 9) and the outer size scaled by new/old (rule 2; rule 3
+    for an explicit `SetWindowPos` size). Only per-monitor-aware (v1, v2) top-level windows get it (rule 5); a v2
+    window's non-client metrics follow the new DPI before the message (rule 4).
+  - Maximized windows: rule 6 (same size, new top left) and rule 7 (the restore rectangle scaled by the ratio, done by
+    win32u when the placement is stored, not by the driver).
+  - A monitor whose DPI changes under standing windows (rule 8): when the display cache is rebuilt with a new DPI for a
+    source, the server re-evaluates every top-level window on it and the same notification runs.
+- **D3, driver scale (winewayland.drv).** With the switch on, a top-level surface's scale is the window's monitor DPI
+  from win32u (`NtUserCallHwndParam( hwnd, MDT_EFFECTIVE_DPI, NtUserCallHwndParam_GetWinMonitorDpi )` / 96, read in
+  `WAYLAND_WindowPosChanged`), the
+  compositor's hint is ignored for top-level windows (kept for other roles), and `WM_WAYLAND_CHOOSE_SCALE`,
+  `WM_WAYLAND_SCALE_RESTORE` and the `wex_scale_wait` hold are not used.
+- **D4, shell (wexshell).** With the switch on, `scale_window`/the worker skip every window except Explorer's own hosted
+  frames, and the frame's window procedure applies the suggested rectangle from `WM_DPICHANGED` (keeping its
+  `AdjustWindowRectEx` frame metrics for the new DPI). Explorer's other windows (taskbar, desktop, Start menu) handle
+  `WM_DPICHANGED` like Windows' per-monitor-aware shell: repaint at the new DPI; the taskbar keeps its work-area
+  reservation.
+- **D5, checks.** Below; run on the merged branches with the switch on and off.
+
+### Order
+
+D1 and D2 are independent and land together behind the switch; D3 needs D1; D4 needs D2's message. D5 after all four.
+
+## Earlier order of work (kept for the review trail)
 
 0. **Units and owners first.** Write down, for each path, which coordinates are raw (physical), virtual (per-thread DPI)
    and logical (Wayland), and who owns a window's placement during a DPI transition (win32u for `WM_DPICHANGED`, the shell
