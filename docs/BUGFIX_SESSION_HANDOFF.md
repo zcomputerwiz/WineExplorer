@@ -5,6 +5,52 @@ has finished or left open. Master has rounds 1 to 6 and the Wine 11.23 merge (ro
 `claude/bugfix-round6`). Newest entries first. Bug numbers are the existing KNOWN_BUGS rows; this session took no new
 numbers.
 
+## Round 8 (2026-12-03): Wayland, DWM and compositor against Windows
+
+Owner's request: find and fix UI/DWM differences from Windows (probing Windows where needed), batch them, with Qwen,
+Antigravity, the Windows VMs and Integration's fixes (Integration is offline until Saturday; this section is their
+briefing too). Branches:
+
+- Wine (all on `development` 49aae6a7): `claude/b208-scale-choice` (scale by Windows' monitor rule, aab05987 review
+  fixes; also carries 2425b5bf hosted-frame wait and 0e728731 DragFullWindows), `claude/wayland-perf` (zone placement
+  echoes, DwmFlush), `claude/dwmflush-review` (951b78a8, on wayland-perf), `claude/maxsize-primary` (230a8b54).
+  Batch merge `claude/wl-batch-test` 93538ebf.
+- wexcomp: `claude/wexcomp-mica-dirty` (d9991150 Mica dirty per output, 5c8d2e18, a992aa99, 12035fff, b1ca06f9), batch
+  `claude/wexcomp-batch-test` 2fa535c9; `claude/b208b-cap-timer` 8d23cf64.
+- WineExplorer: `claude/wayland-b208` (worktree `WE-wl`: 34ab7d72 B213 refresh, ecd88afd + b27c1506 + 6ad4ec27 B209 F1
+  worker, 2eb1ab91 scripts, docs).
+
+Done (details in STOCK_CHANGES, KNOWN_BUGS B208, B209, B213):
+
+- B208 (b): a maximized hosted frame overhanging a 150% output flipped scale; the driver now chooses by Windows' rule
+  (largest intersection, a tie keeps the current output) and win32u's default maximized size is the primary monitor's
+  in the desktop's process too. `CASE=max OUTPUTS=2` 10 of 10 (was 0 of 10), `OUTPUTS=1` 10 of 10.
+- B209 F1: other processes' windows are converted on a worker; a hung program no longer stalls the taskbar (0-1 ms).
+- DwmFlush returns at the next refresh, as measured on Windows 11 (idle 16.2 ms median, was 32.3 ms), on both backends.
+- SceneFX's optimized blur is cached on every output (was the first output only); Mica's node follows layout changes.
+- Review: Antigravity reviewed every diff (15 findings): 12 fixed, 5.1 was not present in our tree, 4.3 (an extra async
+  frame refresh per scale change for non-hosted windows) and 1.6's wider part (the driver ignores output rotation, as
+  stock Wine) are left as nits.
+- Batch 1 (Wine db8f09b5, wexcomp 63806f20): max 2/1 outputs 10+10 of 10, cycle 10 of 10, move 10 of 10, dpimove 3,
+  dragback 3, DwmFlush both backends, 32-bit check pass; `cycle HANG=1` 2 of 3 (fixed by 6ad4ec27: a program that hung
+  at the change blocked the worker before IsHungAppWindow's 5 s); the wexcomp suites ran nothing (WSLg mounts
+  `/tmp/.X11-unix` read-only twice and `run.sh` unmounts only once; the batch now unmounts every layer). Batch 2 on the
+  review fixes: running.
+
+For Integration (compositor): cherry-picked from their branches a6e37faa (`renderer-auto`, WEX_FRAME_TRACE, B150; as
+dedf5a72) and f7baf93a (`mica-per-output`, the two-output Mica test; as 589151ca). Superseded, not merged: 76c83f99 (`b152-blur-damage`, whole-output
+damage while a blur is visible; the per-output dirty tracking replaces it), 2dc09a20 (`scale-adopt-wip`, re-adopting a
+dropped group; the scale choice and the placed-scale mark replace it) and 364ddb84 (`drag-full-windows`, a template
+prefix value; Wine's default is TRUE now, 0e728731). Compositor sign-off: reviewer plus orchestrator while Integration is
+offline (owner 2026-11-24).
+
+Lab: VirtualBox VM `WineExplorer-FX` (Debian, VMSVGA 3D) checks SceneFX on a real GL driver (details and access in
+WineExplorer-local `notes/LAB_MACHINES.md`); `fx-guest.sh` runs blur, Mica and B148 there. wexgpo2 has no DRM render
+node, so B148 (SceneFX start without WEX_BLUR) only runs there.
+
+Open, for the owner: G4B (zero-copy buffers) and per-monitor DPI (WM_DPICHANGED, B209's remark) are large designs;
+not started.
+
 ## Round 7 (2026-12-03, merged): round 6's open items
 
 Branches `claude/bugfix-round7` in WineExplorer (worktree `WE-r6`, from ca141c63) and Wine (from 6ed8c343). Owner's

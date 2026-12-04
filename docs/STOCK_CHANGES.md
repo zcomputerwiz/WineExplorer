@@ -7397,4 +7397,86 @@ placed property is the surface's scale, at most 2 s (an error is logged: a shell
 client rectangle unchanged since the last request, which is also what applies without a shell). Coupled changes: the driver depends on the shell writing the
 property (without it the 2 s wait runs); wexcomp's layout transaction (branch `claude/b208b-hosted-restore`) is what the request goes to. Tests are in
 KNOWN_BUGS B213 (hosted foot scale cycle 40/40 and 74/75), B214 (`CASE=move` 9/9) and B208 (b) (`CASE=max` 10/10).
+Follow-up (2026-12-03, Codex review): the move that converts the window runs the driver's hosting update before the mark
+exists, and a waiting update schedules no retry, so the shell refreshes the frame once after writing the mark
+(`scale_window`, `SetWindowPos` with `SWP_FRAMECHANGED | SWP_ASYNCWINDOWPOS`; WineExplorer only).
+
+## win32u: DragFullWindows defaults to on (2026-12-03)
+
+`dlls/win32u/sysparams.c` (Wine `claude/wayland-b208` 0e728731, one line): the `SPI_GETDRAGFULLWINDOWS` default is TRUE,
+as on Windows (Wine had FALSE). Without a registry value a window was dragged as an outline.
+
+## wexcomp: the kept hosted group's cap fires on a timer (2026-12-03)
+
+wexcomp `src/protocols/wex-scene.c` (branch `claude/b208b-cap-timer` 8d23cf64, on 526370d4): the 2 s cap on keeping a
+hosted group whose frame's maximized state changed (KNOWN_BUGS B208 (b)) was checked only on the next native commit, so
+a client that never commits again kept the group forever; a `wl_event_loop` timer (`keep_timer`) now drops it after 2 s
+and is disarmed whenever the keep ends (`keep_clear`) and on scene destruction.
+
+## winewayland.drv: a toplevel's scale follows the output it is on by Windows' rule (2026-12-03)
+
+`dlls/winewayland.drv` (`display.c` `wayland_output_scale_for_rect`, `wayland_surface.c` `choose_scale` and
+`wayland_surface_update_scale`, `window.c` `wayland_surfaces_choose_scale` and `WM_WAYLAND_CHOOSE_SCALE`,
+`wayland_output.c`, `waylanddrv.h`; Wine `claude/b208-scale-choice` 0c68fee1, eb92cacb, 13b64928, 568b7127, 24b5baf7).
+Stock Wine applies the compositor's fractional-scale hint, which wlroots and SceneFX send for the output with the
+largest VISIBLE area of the surface. Windows assigns a window the monitor with the largest intersection of its window
+rectangle, occlusion ignored, a tie keeping the current monitor (`docs/WINDOWS_MONITOR_DPI.md`, rule 1). With two outputs
+a maximized hosted frame whose border overhung a 150% output, its 100% part covered by an opaque native client, flipped
+between 1.0 and 1.5 hundreds of times (KNOWN_BUGS B208 (b)). The driver now chooses a toplevel's output and scale by
+Windows' rule when the window intersects two outputs or more; the output is chosen again only when the window's top
+left moved or it left the output, and for every toplevel when an output's state changes (output done). On one output the
+compositor's hint is kept (a live change of that output's scale reaches the window as the hint first, before the
+output's own events; the rule there made a hosted frame drift 18 px in the one-output scale cycle), unless the hint was
+held while the window intersected two outputs or more (`preferred_scale_overhang`, cleared by the next hint): then the
+rule decides, so a restored maximized frame does not take the 1.5 of its overhang. Other roles keep the hint.
+Review fixes (aab05987, Antigravity review): the output is recorded on one output too (a tie later keeps it, and a resize
+or restack no longer posts a new choice); a window on no output (minimized at -32000) keeps its scale instead of taking
+an overhang's hint; only toplevels are asked to choose again; removing an output chooses again; the scale of a rotated
+output compares the longer sides (the driver otherwise ignores `wl_output` transforms, as stock Wine); the initial scale
+properties are rounded like the hosting check; the 2 s conversion wait uses 32-bit tick arithmetic and is reset while the
+window is maximized or fullscreen.
+
+## winewayland.drv: zone placement echoes and state changes (2026-12-03)
+
+`dlls/winewayland.drv/wayland_zones.c` (Wine `claude/wayland-perf` d6847c7d, c4ca18b8): a zone placement the compositor
+has already reported for the window is not requested again (each request costs the compositor a layout and the window a
+configure), and the reported position is forgotten when the toplevel's state changes (maximized, fullscreen), whose
+zone position is not the window's place.
+
+## dwmapi: DwmFlush returns at the next refresh (2026-12-03)
+
+`dlls/dwmapi/dwmapi_main.c` `DwmFlush` (Wine `claude/wayland-perf` b3c88c27, 759e745c). With the compositor's frame
+clock, DwmFlush waited for a new composed frame for at most two refresh periods; an idle compositor composes nothing,
+so idle calls took two periods, where Windows 11 returns at the next vertical blank (one period, measured). It now
+waits for a new frame until the next refresh on the last composed frame's timeline (`qpc_composed` plus whole periods),
+the wait rounded up to whole milliseconds: truncated, a call in the last millisecond before the refresh returned at once,
+and a caller flushing in a loop spun without its frames advancing (busy: 0 of 120 calls saw a new frame). Measured
+(`dwm-flush-clock.sh`, Wayland and X11): busy median 16.2 ms, frames advanced on 26 of 120 calls; idle median 17.1 ms
+(was 32.3 ms). Without the frame event (its open failed while the clock page opened) the wait returned at once and spun;
+DwmFlush then sleeps to the refresh (branch `claude/dwmflush-review` 951b78a8).
+
+## win32u: the default maximized size is the primary monitor's in the desktop's process too (2026-12-03)
+
+`dlls/win32u/window.c` `get_min_max_info` (Wine `claude/maxsize-primary` 230a8b54, 4 lines). The default
+`ptMaxSize` sent with `WM_GETMINMAXINFO` was the parent's client area, then adapted to the window's own monitor only if
+it still equalled the primary monitor's size. In every other process the desktop window is the primary monitor's
+rectangle, but in the desktop's own process (explorer, which in WineExplorer also owns the shell's windows and the
+hosted native frames) it is a real window spanning the virtual screen, so those windows maximized across all monitors
+(a hosted foot on two 1280x800 outputs: (-4,-4)-(2564,804)). The default is now the primary monitor's rectangle when the
+parent is the desktop, as Windows documents for `ptMaxSize`. Test: `wayland-placement-cases.sh CASE=max OUTPUTS=2
+SYSCMD=1`, the hosted foot maximizes to (-4,-4)-(1284,774); with the scale choice above 3 of 3 runs pass (was 0 of 10).
+
+## wexcomp (SceneFX): the optimized blur is redrawn for every output (2026-12-03)
+
+wexcomp `subprojects/scenefx` (`include/scenefx/types/wlr_scene.h`, `types/scene/wlr_scene.c`) and
+`src/protocols/wex-window.c` (branch `claude/wexcomp-mica-dirty` d9991150). SceneFX's optimized blur node keeps one
+`dirty` flag for a cache that is per output: the first output to draw it cleared the flag, and every other output had
+no cached blur and fell back to live blur ("Failed to use optimized blur"); SceneFX 0.5 upstream still has the single
+flag. The node now records which outputs have drawn it (`drawn_outputs`, a bit per output index) and is clean only once
+every output its box intersects has; `wlr_scene_optimized_blur_mark_dirty` clears the bits. wexcomp also marks the Mica
+node dirty right after creating it (SceneFX creates it clean, so nothing was ever cached until the wallpaper changed).
+The corner antialiasing check in `tests/wex/verify.py` accepts the band one pixel off (half-pixel centres differ between
+llvmpipe and the VMSVGA GPU, branch commit 5c8d2e18). Review fixes: the Mica node follows an output layout change (its
+box, and drawn again everywhere, since an added output may reuse the index of one that had drawn it; a992aa99); a passing
+corner check prints no FAIL lines (12035fff); the handles test creates its screenshot directory (b1ca06f9).
 
