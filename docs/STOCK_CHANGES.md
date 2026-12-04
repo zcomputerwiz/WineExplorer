@@ -6,6 +6,38 @@ Convention for experimental items: work that is complete and tested but has no c
 process may set it before then. One helper parses it: `__wine_experimental_enabled(name)` in `include/wine/experimental.h`. Each
 experimental entry below names its feature.
 
+## win32u: maximized windows follow a new work area in their own DPI (B232, Wine branch `claude/b232-workarea-dpi` b4057076, 2026-12-04)
+
+* `dlls/win32u/sysparams.c` (`SPI_SETWORKAREA` with a non-zero uiParam, our re-maximize of the maximized windows on the
+  changed monitor): `get_min_max_info` and the `SetWindowPos` run in the window's DPI awareness context.
+* Why: `get_min_max_info` answers in the window's DPI and the position was set in the caller's (Explorer, per-monitor aware),
+  so a DPI-unaware window maximized on an output whose scale changed got its 96-dpi size as pixels and shrank by the scale.
+  Without monitors of another DPI the two contexts give the same numbers.
+
+## winewayland.drv: hosted frames and per-monitor DPI, D6 (WAYLAND_PER_MONITOR_DPI.md, B231, Wine branch `claude/b231-host-wait` f135da78, 006de870, ba5e80dd, 2026-12-04)
+
+* D6c, `wayland_wex.c` and `include/wexwayland.h`: a hosted frame's property `__wine_wayland_group_serial`
+  (`WEX_WAYLAND_GROUP_SERIAL_PROP`) holds the serial of the last `configure_foreign` sent for its group. The shell compares it
+  with the serial wexcomp tags the native client's geometry with (`wex_foreign_window_v1.geometry_source`, v18) to tell the
+  answer to the current layout from a stale report. Always on; read only.
+* Experimental (`waylanddpi`), `wayland_wex_update_hosting`: when a hosted top-level's scale changed and the frame's client
+  size is still the one sent at the old scale, the group is not reconfigured until the frame is resized (`WM_DPICHANGED`), at
+  most 2 seconds (then an ERR and the old behaviour). The size is compared, not the rectangle: a frame dragged to another
+  output has moved before its DPI change resizes it. Switch off: unchanged.
+* Why: the driver sent the native client the old physical client size at the new scale, before the shell's `WM_DPICHANGED`
+  resize, so the client was asked for 1.5 or 2/3 of its size and the frame followed (B231).
+
+## wexcomp: hosted geometry says which configure it answers, and maximized Wine windows follow a layout change (D6a, B232, 2026-12-04)
+
+* D6a, `protocols/wex-window-v1.xml` and `src/protocols/wex-window.c` (branch `claude/wexcomp-geometry-source` c6850a70):
+  `wex_foreign_window_v1.geometry_source(serial, scale)` (v18) before each native geometry event: the serial of the group's
+  `configure_foreign` the geometry answers (0 for a change the native client made itself) and the output scale used, in
+  units of 1/120. Test in `tests/wex`.
+* B232, `src/view.c` `view_adjust_for_layout_change` (branch `claude/wexcomp-b232-max-relayout` f9189b75): a maximized or
+  fullscreen Wine window that hosts no native client gets its maximized or fullscreen geometry again on a layout change.
+  Wine's other windows are still left to Wine. Why: a maximized xdg toplevel takes its size from the configure; Wine
+  re-maximizes it for the new work area and waits for that configure, and none came after an output scale change.
+
 ## winewayland.drv: per-monitor DPI on Wayland, D1+D3, experimental, off unless `WINE_EXPERIMENTAL=waylanddpi` (Wine branch `claude/wl-dpi-driver` dff534b6, merged into `claude/wl-dpi-core` 4be1cd5f, 2026-12-04)
 
 * `include/wine/experimental.h`: `__wine_experimental_enabled_unix(name)` for unix libraries (`WINE_UNIX_LIB`), reading
