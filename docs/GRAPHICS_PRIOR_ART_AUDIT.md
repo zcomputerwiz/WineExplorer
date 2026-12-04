@@ -63,6 +63,20 @@ Work, behaviour-neutral:
 Check: hosted-window suite rows on both sessions, unchanged traces of `observe`/`configure`.
 Priority: medium. Do it after D6, because D6 touches the same functions.
 
+Work order (written 2026-12-04, to start once D6 and B232 are on master):
+
+- Base: WineExplorer `master` with D6 (`claude/b231-foot-scale`) merged; branch `claude/a2-shell-caps`. Wine and wexcomp are not
+  touched.
+- Files: `src/dlls/wexshell/linux_windows.c` (32 `wayland_mode` tests on 2026-12-04), `src/dlls/wexhost/wexhost.c` (the PE
+  event adapter), `src/include/wexhost.h` only if a capability bit is missing.
+- Trap: the shell re-maps the last native event at `WM_DPICHANGED` (`native_event_to_wine( &lw->native_snapshot, hwnd )`),
+  with the frame's new DPI. If wexhost converts, the event the shell keeps must still be re-mappable: keep the logical event
+  next to the mapped one, or give the shell a wexhost call that maps a stored event again. The D6 fields (`serial`, `scale`)
+  pass through unchanged.
+- No behaviour change: the switch-on set (`wayland-scale-cycle.sh`, `wayland-placement-cases.sh` cycle, max OUTPUTS=1/2, move,
+  dpimove, dragback with `WINE_EXPERIMENTAL=waylanddpi`), the same set with the switch off, and the X11 hosted-window rows
+  pass as before. One commit per step above, each built for WoW64.
+
 ### A3. X11 compositor: maintenance only
 
 KWin and Mutter draw both sessions with one renderer. We have two: `compose.c` (XRender) and wexcomp (GL). Shared
