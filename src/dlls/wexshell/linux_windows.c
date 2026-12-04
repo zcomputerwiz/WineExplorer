@@ -873,7 +873,15 @@ static BOOL CALLBACK scale_window( HWND hwnd, LPARAM lparam )
     BOOL ret = scale_window_inner( hwnd, lparam );
     ULONG_PTR claimed = (ULONG_PTR)GetPropW( hwnd, WEX_WAYLAND_PLACEMENT_SCALE_PROP );
 
-    if (claimed) SetPropW( hwnd, WEX_WAYLAND_PLACED_SCALE_PROP, (HANDLE)claimed );
+    if (claimed && claimed != (ULONG_PTR)GetPropW( hwnd, WEX_WAYLAND_PLACED_SCALE_PROP ))
+    {
+        SetPropW( hwnd, WEX_WAYLAND_PLACED_SCALE_PROP, (HANDLE)claimed );
+        /* The move above ran the driver's hosting update on the window's thread before the mark existed, and a waiting
+         * update schedules no retry: refresh the frame once more so the driver sees the mark (Codex review of B213).
+         * Asynchronous, so a window whose thread stops answering does not stall the taskbar. */
+        SetWindowPos( hwnd, NULL, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE |
+                      SWP_NOOWNERZORDER | SWP_FRAMECHANGED | SWP_ASYNCWINDOWPOS );
+    }
     return ret;
 }
 
