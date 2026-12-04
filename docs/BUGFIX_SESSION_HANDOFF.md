@@ -2,8 +2,9 @@
 
 One document for everything this session (Claude, worktree `project-state-lab-setup-1ed635`, started 2026-12-01)
 has finished or left open. Master has rounds 1 to 10 and the Wine 11.23 merge (round 6 also on branch
-`claude/bugfix-round6`). Newest entries first. Bug numbers are the existing KNOWN_BUGS rows; this session's new
-numbers are B231-B234 (its whole range B230-B234 is used; more needed from the orchestrator).
+`claude/bugfix-round6`). Newest entries first. Bug numbers are the existing KNOWN_BUGS rows; this session's numbered
+rows are B231-B234 (its range B230-B234, all used). From 2026-12-04 its new rows are `BGFX-<n>`, its own series
+(KNOWN_BUGS, "Numbering"), so it needs no more ranges.
 
 ## Round 10 (2026-12-04, merged): D6 hosted frames, B231, B232, B233
 
@@ -16,8 +17,8 @@ numbers are B231-B234 (its whole range B230-B234 is used; more needed from the o
   `user32:sysparams` 17, `win` 2, `monitor` 58 failures on 64 and 32 bit, as in round 9. B233: WineExplorer-FX (svga)
   shadow edges monotonic; llvmpipe blur 42 of 42, Mica 18 of 18.
 - Open: B234 (a hosted foot lost its frame once, switch on, untraced); the G1b check "Surface Effects Sync Cached" fails
-  on svga (182,0,73 where red is wanted: the corner radius shows before the parent's commit), never run on a GPU before,
-  unnumbered until the orchestrator gives this session more numbers.
+  on svga (182,0,73 where red is wanted: the corner radius shows before the parent's commit), never run on a GPU before:
+  BGFX-1.
 - Agent branches (written by Claude sessions, under test on wexgpo3, not merged): A2 `claude/a2-shell-caps` (shell by
   backend capability; X11 hosted window maps), A4 `claude/a4-x11-present-1f1da7` (X Present ticks the frame clock;
   DwmFlush passes on x11 and wayland), Wine `claude/wl-driver-nits` (4.3 refresh for hosted frames only; output
