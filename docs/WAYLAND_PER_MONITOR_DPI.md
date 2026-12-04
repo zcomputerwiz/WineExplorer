@@ -126,10 +126,9 @@ D1 and D2 are independent and land together behind the switch; D3 needs D1; D4 n
 4. **Retire the legacy conversions while the switch is on.** The shell's `scale_window` skips per-monitor-aware windows
    (`GetWindowDpiAwarenessContext`; they get `WM_DPICHANGED`) and unaware or system-aware ones (win32u scales their drawing,
    their virtual size stays), and the driver's `WM_WAYLAND_SCALE_RESTORE` is not posted (rule 7 comes from step 2). Hosted
-   frames (a Wine frame holding a native Wayland client) are the exception and keep the shell's conversion: the native
-   client is scaled by the compositor, and the frame is Explorer's window, per-monitor aware v1, which would otherwise
-   resize itself only if Explorer handled `WM_DPICHANGED` for it. Test maximize, move, restore in both directions for
-   both kinds.
+   frames (a Wine frame holding a native Wayland client) are Explorer's windows, per-monitor aware v1: Explorer handles
+   `WM_DPICHANGED` for them (applies the suggested rectangle), so with the switch on the shell's conversion skips them too
+   (D5 found both running, which resized a frame twice). Test maximize, move, restore in both directions for both kinds.
 
 ## Checks
 

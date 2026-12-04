@@ -125,13 +125,7 @@ static WEX_WM_EVENT native_event_to_wine(const WEX_WM_EVENT *event, HWND hwnd)
     UINT scale = 0;
     if (!wayland_mode) return mapped;
     if (!hwnd) hwnd = FindWindowW(L"Shell_TrayWnd",NULL);
-    if (wex_dpi_switch())
-    {
-        struct linux_window *lw = host ? (struct linux_window *)GetWindowLongPtrW( host, GWLP_USERDATA ) : NULL;
-        UINT dpi = (lw && lw->dpi) ? lw->dpi : (hwnd ? GetDpiForWindow( hwnd ) : 0);
-        if (dpi) scale = MulDiv( dpi, 120, USER_DEFAULT_SCREEN_DPI );
-    }
-    if (!scale) scale = (ULONG_PTR)GetPropW(hwnd,WEX_WAYLAND_SCALE_PROP);
+    scale = (ULONG_PTR)GetPropW(hwnd,WEX_WAYLAND_SCALE_PROP);
     if (!scale && host) scale = (ULONG_PTR)GetPropW(FindWindowW(L"Shell_TrayWnd",NULL),WEX_WAYLAND_SCALE_PROP);
     if (!scale) scale = 120;
     mapped.rect.left = MulDiv(event->rect.left,scale,120);
@@ -882,16 +876,6 @@ static BOOL scale_window_inner( HWND hwnd, LPARAM lparam )
     return TRUE;
 }
 
-static BOOL is_hosted_frame( HWND hwnd )
-{
-    DWORD pid = 0;
-    WCHAR cls[64];
-
-    if (!hwnd || !GetWindowThreadProcessId( hwnd, &pid ) || pid != GetCurrentProcessId())
-        return FALSE;
-    return GetClassNameW( hwnd, cls, ARRAY_SIZE(cls) ) && !wcscmp( cls, host_class );
-}
-
 BOOL wex_dpi_switch(void)
 {
     static LONG state;   /* 0: unread, 1: off, 2: on */
@@ -913,7 +897,10 @@ static BOOL CALLBACK scale_window( HWND hwnd, LPARAM lparam )
     BOOL ret;
     ULONG_PTR claimed;
 
-    if (wex_dpi_switch() && !is_hosted_frame( hwnd )) return TRUE;
+    /* With per-monitor DPI on, win32u sends WM_DPICHANGED: per-monitor-aware windows (hosted frames included, Explorer
+     * is per-monitor aware) resize themselves there, the others are drawn scaled by win32u (WINDOWS_MONITOR_DPI.md rules
+     * 2b and 5). Converting here as well resized a frame twice. */
+    if (wex_dpi_switch()) return TRUE;
     ret = scale_window_inner( hwnd, lparam );
     claimed = (ULONG_PTR)GetPropW( hwnd, WEX_WAYLAND_PLACEMENT_SCALE_PROP );
 
@@ -1037,7 +1024,7 @@ static BOOL CALLBACK scale_window_or_queue( HWND hwnd, LPARAM lparam )
     struct scale_work *work, *new;
     DWORD pid = 0;
 
-    if (wex_dpi_switch() && !is_hosted_frame( hwnd )) return TRUE;
+    if (wex_dpi_switch()) return TRUE;   /* see scale_window */
     GetWindowThreadProcessId( hwnd, &pid );
     if (pid == GetCurrentProcessId()) return scale_window( hwnd, lparam );
     /* no worker (out of resources): convert here, as before */
@@ -1158,6 +1145,7 @@ static LRESULT CALLBACK host_proc( HWND hwnd, UINT msg, WPARAM wp, LPARAM lp )
         const RECT *suggested = (const RECT *)lp;
         UINT dpi = HIWORD( wp );
 
+        TRACE( "host %p dpi %u suggested %s\n", hwnd, dpi, suggested ? wine_dbgstr_rect( suggested ) : "-" );
         if (lw && dpi)
         {
             lw->dpi = dpi;

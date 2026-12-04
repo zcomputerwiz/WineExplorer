@@ -95,9 +95,15 @@ check() {   # check LABEL NAME "x0 y0 x1 y1" PERCENT [anywhere]: top left kept (
     read -r x0 y0 x1 y1 <<<"$box"
     w=$((x1 - x0 + 1)); h=$((y1 - y0 + 1))
     ew=$((OW[$name] * percent / 100)); eh=$((OH[$name] * percent / 100))
+    local ex=${OX0[$name]} ey=${OY0[$name]}
+    # WINE_EXPERIMENTAL=waylanddpi: the plain probe is DPI-unaware; on HEADLESS-1 (top left (0,0)) win32u draws it
+    # scaled around the output's top left and its virtual placement stays (docs/WINDOWS_MONITOR_DPI.md rule 5)
+    if [ "$name" = plain ] && [[ ",$WINE_EXPERIMENTAL," == *,waylanddpi,* ]]; then
+        ex=$((ex * percent / 100)); ey=$((ey * percent / 100))
+    fi
     if [ "$5" != anywhere ]; then
-        near $x0 ${OX0[$name]} $TOL || { ok=0; why="$why left $x0 (was ${OX0[$name]})"; }
-        near $y0 ${OY0[$name]} $TOL || { ok=0; why="$why top $y0 (was ${OY0[$name]})"; }
+        near $x0 $ex $TOL || { ok=0; why="$why left $x0 (want about $ex)"; }
+        near $y0 $ey $TOL || { ok=0; why="$why top $y0 (want about $ey)"; }
     fi
     near $w $ew $(sizetol $ew) || { ok=0; why="$why width $w (want about $ew)"; }
     near $h $eh $(sizetol $eh) || { ok=0; why="$why height $h (want about $eh)"; }

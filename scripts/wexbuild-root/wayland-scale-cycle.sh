@@ -87,9 +87,15 @@ check() {   # check LABEL NAME "x0 y0 x1 y1" PERCENT: top left kept; size at PER
     ew=$((OW[$name] * percent / 100)); eh=$((OH[$name] * percent / 100))
     tw=$((ew * 15 / 100)); [ $tw -lt 24 ] && tw=24
     th=$((eh * 15 / 100)); [ $th -lt 24 ] && th=24
-    local ok=1 why=""
-    [ $((x0 > OX0[$name] ? x0 - OX0[$name] : OX0[$name] - x0)) -le "$TOL" ] || { ok=0; why="$why left $x0 (was ${OX0[$name]})"; }
-    [ $((y0 > OY0[$name] ? y0 - OY0[$name] : OY0[$name] - y0)) -le "$TOL" ] || { ok=0; why="$why top $y0 (was ${OY0[$name]})"; }
+    local ok=1 why="" ex=${OX0[$name]} ey=${OY0[$name]}
+    # WINE_EXPERIMENTAL=waylanddpi: the plain probe is DPI-unaware, so win32u draws it scaled around the output's top
+    # left (0,0) and its virtual placement stays (docs/WINDOWS_MONITOR_DPI.md rule 5); the hosted frame is per-monitor
+    # aware and keeps its top left (rule 8).
+    if [ "$name" = plain ] && [[ ",$WINE_EXPERIMENTAL," == *,waylanddpi,* ]]; then
+        ex=$((ex * percent / 100)); ey=$((ey * percent / 100))
+    fi
+    [ $((x0 > ex ? x0 - ex : ex - x0)) -le "$TOL" ] || { ok=0; why="$why left $x0 (want about $ex)"; }
+    [ $((y0 > ey ? y0 - ey : ey - y0)) -le "$TOL" ] || { ok=0; why="$why top $y0 (want about $ey)"; }
     [ $((w > ew ? w - ew : ew - w)) -le $tw ] || { ok=0; why="$why width $w (want about $ew)"; }
     [ $((h > eh ? h - eh : eh - h)) -le $th ] || { ok=0; why="$why height $h (want about $eh)"; }
     if [ "$ok" = 1 ]; then echo "PASS $label ($name): bbox $box"
