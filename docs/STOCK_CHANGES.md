@@ -6,6 +6,18 @@ Convention for experimental items: work that is complete and tested but has no c
 process may set it before then. One helper parses it: `__wine_experimental_enabled(name)` in `include/wine/experimental.h`. Each
 experimental entry below names its feature.
 
+## winewayland.drv: per-monitor DPI on Wayland, D1+D3, experimental, off unless `WINE_EXPERIMENTAL=waylanddpi` (Wine branch `claude/wl-dpi-driver` dff534b6, merged into `claude/wl-dpi-core` 4be1cd5f, 2026-12-04)
+
+* `include/wine/experimental.h`: `__wine_experimental_enabled_unix(name)` for unix libraries (`WINE_UNIX_LIB`), reading
+  `getenv("WINE_EXPERIMENTAL")` with the PE function's rules. `wayland.c` `wayland_experimental_dpi()` reads `waylanddpi` once.
+* D1, `display.c` `wayland_add_device_source`: each output reports its DPI, 96 x longer side of the mode / longer side of the
+  logical size, rounded (the system DPI without a mode or logical size).
+* D3, top-level surfaces: the scale is the window's monitor DPI / 96 from win32u (`wayland_surface_update_scale`, called from
+  `WAYLAND_WindowPosChanged` and at `wayland_surface_make_toplevel`); the compositor's preferred scale, `choose_scale`,
+  `WM_WAYLAND_CHOOSE_SCALE`, `WM_WAYLAND_SCALE_RESTORE` and the shell's conversion wait (`wayland_wex.c`) are not used for
+  them. Other roles keep the compositor's hint. Switch off: unchanged.
+* Why: one owner of a window's scale (win32u, with D2 below); the shell side is D4 in `WAYLAND_PER_MONITOR_DPI.md`.
+
 ## server, win32u: a top-level window's monitor DPI and WM_DPICHANGED as on Windows (D2 of WAYLAND_PER_MONITOR_DPI.md, Wine branch `claude/wl-dpi-core` ed7fe035 on 6d382ebe, 2026-12-04)
 
 * `server/window.c` `set_window_monitor_dpi`: on a tie between the two largest parts of a window, the monitor its previous
