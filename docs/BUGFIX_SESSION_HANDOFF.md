@@ -2,8 +2,37 @@
 
 One document for everything this session (Claude, worktree `project-state-lab-setup-1ed635`, started 2026-12-01)
 has finished or left open. Master has rounds 1 to 8 and the Wine 11.23 merge (round 6 also on branch
-`claude/bugfix-round6`). Newest entries first. Bug numbers are the existing KNOWN_BUGS rows; this session took no new
-numbers.
+`claude/bugfix-round6`). Newest entries first. Bug numbers are the existing KNOWN_BUGS rows; this session's only new
+number is B231 (from its range B230-B234).
+
+## Round 9 (2026-12-04, merged): per-monitor DPI on Wayland (D1-D5) and the DComp layer protocol (G1)
+
+Owner's go-ahead (2026-12-03): write the design, assign the work, be Windows-like where it helps. Design:
+`WAYLAND_PER_MONITOR_DPI.md` (D1-D5) and `WAYLAND_DCOMP_LAYERS.md` (G0-G4). Everything is behind
+`WINE_EXPERIMENTAL=waylanddpi`, except the win32u rules, which only act with monitors of different DPI.
+
+- Wine `development` 11e215a2 (fast-forward from 6d382ebe): D2 ed7fe035 (server/win32u monitor DPI, WM_DPICHANGED),
+  D1+D3 via `claude/wl-dpi-driver` (merged 4be1cd5f), D5 9c759569 (rule 11: an unaware view keeps a mixed-DPI monitor's
+  physical origin where scaling around (0,0) would overlap), 45c13cc4 (WM_DPICHANGED's rectangle in the window's own
+  coordinates), 11e215a2 (cross-DPI SetWindowPos of a top-level window maps through its monitor).
+- WineExplorer: D4 (shell), 084b6682 (hosted frames follow WM_DPICHANGED only; the checks expect unaware windows drawn
+  scaled), docs f8fc7c9a, 601c26e9.
+- Rule 11 measured on Copilot-Win10-B (two monitors, 100/150, 150/150, 150/100; `WINDOWS_MONITOR_DPI.md`, third series).
+- Tests on wexgpo2: switch off, 10/10 cycle, max OUTPUTS=1 and 2, move; 3/3 cycle HANG=1, dpimove, dragback; 32-bit
+  check. Switch on: dpimove and dragback pass; Linux (foot) windows and maximized windows do not follow a change yet:
+  **B231**, open. Mapping foot's coordinates with the monitor DPI instead of the surface-scale property was tried and
+  made it worse (frame x1.5 per cycle). The next step is tagging each observation with the scale the compositor used.
+  `user32:sysparams` 7505 tests, 17 failures, the same as on round 8's tree (display modes on Xvfb and nine todo
+  successes at sysparams.c:3714). `user32:win` has 2 failures (win.c:10785-10786, hit test of a transparent window).
+  `user32:monitor` has 58, all display modes or VREFRESH (Xvfb has one mode). These counts are the same for 64-bit
+  and 32-bit.
+- G1 (wexcomp, branch `claude/wexcomp-layer-surface`, not pushed): Antigravity found that a `wl_surface` cannot be
+  both a `wl_subsurface` and a `wex_render_surface_v1`. G1b (53b5c24d, 1ebcd2c2) is the role-less
+  `wex_surface_effects_v1` from `get_surface_effects` (manager v17): corner radius and filter, double-buffered. Tests
+  on wexgpo2: SceneFX 41/41, pixman 42/42. Reviewed and accepted. It stays unpinned until G2 (driver layer
+  surfaces) uses it. Nits for G2:
+  - every commit of an effects surface walks the whole scene; cache the surface's scene buffers;
+  - an unknown filter value is ignored instead of posting a protocol error.
 
 ## Round 8 (2026-12-03, merged): Wayland, DWM and compositor against Windows
 
@@ -669,6 +698,10 @@ Checked again on 2026-12-01 against the newer heads:
   - All are recorded in WineExplorer-local `notes/LAB_MACHINES.md`; they may go once the 11.23 merge has been
     through a batch.
 - No VMs are running. Nothing was started on wexbuild or wexgpo.
+- Copilot-Win10-B (round 9, rule 11): powered off by ACPI and handed back with `monitorcount` 1 again. Left in the
+  guest: `C:\dpiprobe` (the probe) and DISPLAY2's mode in the guest registry (1920x1440).
+- wexgpo2, round 9: `/root/WE-wl` (D5 build, Wine 11e215a2), `/root/wexcomp-wl`, runs in `/root/wl-runs`, user32 logs
+  `/root/u32-*.log`.
 
 ## Delegation notes
 
