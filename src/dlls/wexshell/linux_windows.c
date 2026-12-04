@@ -942,7 +942,19 @@ static DWORD WINAPI scale_worker( void *arg )
             work->deferred = TRUE;
             work->retry = GetTickCount() + 1000;
             EnterCriticalSection( &scale_queue_cs );
-            list_add_tail( &scale_queue, &work->entry );
+            /* a change queued for the window while it was out of the queue: that one goes to the newer target, from
+             * the scale this one would have converted from (the window was never converted to this target) */
+            LIST_FOR_EACH_ENTRY( item, &scale_queue, struct scale_work, entry )
+            {
+                if (item->hwnd != work->hwnd) continue;
+                item->scales[0] = work->scales[0];
+                item->deferred = TRUE;
+                item->retry = work->retry;
+                free( work );
+                work = NULL;
+                break;
+            }
+            if (work) list_add_tail( &scale_queue, &work->entry );
             LeaveCriticalSection( &scale_queue_cs );
         }
         else
@@ -958,10 +970,12 @@ static BOOL CALLBACK start_scale_worker( INIT_ONCE *once, void *param, void **co
 {
     HANDLE thread;
 
-    InitializeCriticalSection( &scale_queue_cs );
     if (!(scale_queue_event = CreateEventW( NULL, FALSE, FALSE, NULL ))) return FALSE;
+    InitializeCriticalSection( &scale_queue_cs );
     if (!(thread = CreateThread( NULL, 0, scale_worker, NULL, 0, NULL )))
     {
+        /* InitOnce runs this again on the next call: leave nothing initialised */
+        DeleteCriticalSection( &scale_queue_cs );
         CloseHandle( scale_queue_event );
         scale_queue_event = NULL;
         return FALSE;
@@ -973,7 +987,7 @@ static BOOL CALLBACK start_scale_worker( INIT_ONCE *once, void *param, void **co
 static BOOL CALLBACK scale_window_or_queue( HWND hwnd, LPARAM lparam )
 {
     const UINT *scales = (const UINT *)lparam;
-    struct scale_work *work;
+    struct scale_work *work, *new;
     DWORD pid = 0;
 
     GetWindowThreadProcessId( hwnd, &pid );
@@ -981,21 +995,21 @@ static BOOL CALLBACK scale_window_or_queue( HWND hwnd, LPARAM lparam )
     /* no worker (out of resources): convert here, as before */
     if (!InitOnceExecuteOnce( &scale_worker_once, start_scale_worker, NULL, NULL ) || !scale_queue_event)
         return scale_window( hwnd, lparam );
+    /* allocated first, so the lookup and the insertion are one step under the lock */
+    if (!(new = calloc( 1, sizeof(*new) ))) return scale_window( hwnd, lparam );
+    new->hwnd = hwnd;
+    new->scales[0] = scales[0];
+    new->scales[1] = scales[1];
     EnterCriticalSection( &scale_queue_cs );
     LIST_FOR_EACH_ENTRY( work, &scale_queue, struct scale_work, entry )
     {
         if (work->hwnd != hwnd) continue;
         work->scales[1] = scales[1];    /* the waiting conversion now goes to the newest target */
         LeaveCriticalSection( &scale_queue_cs );
+        free( new );
         return TRUE;
     }
-    LeaveCriticalSection( &scale_queue_cs );
-    if (!(work = calloc( 1, sizeof(*work) ))) return scale_window( hwnd, lparam );
-    work->hwnd = hwnd;
-    work->scales[0] = scales[0];
-    work->scales[1] = scales[1];
-    EnterCriticalSection( &scale_queue_cs );
-    list_add_tail( &scale_queue, &work->entry );
+    list_add_tail( &scale_queue, &new->entry );
     LeaveCriticalSection( &scale_queue_cs );
     SetEvent( scale_queue_event );
     return TRUE;
