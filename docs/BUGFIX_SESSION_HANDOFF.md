@@ -1,9 +1,29 @@
 # Bug-fix session: handoff for the Orchestrator
 
 One document for everything this session (Claude, worktree `project-state-lab-setup-1ed635`, started 2026-12-01)
-has finished or left open. Master has rounds 1 to 8 and the Wine 11.23 merge (round 6 also on branch
-`claude/bugfix-round6`). Newest entries first. Bug numbers are the existing KNOWN_BUGS rows; this session's only new
-number is B231 (from its range B230-B234).
+has finished or left open. Master has rounds 1 to 10 and the Wine 11.23 merge (round 6 also on branch
+`claude/bugfix-round6`). Newest entries first. Bug numbers are the existing KNOWN_BUGS rows; this session's new
+numbers are B231-B234 (its whole range B230-B234 is used; more needed from the orchestrator).
+
+## Round 10 (2026-12-04, merged): D6 hosted frames, B231, B232, B233
+
+- Wine `development` fast-forwarded to 8e863dae: D6 host wait (`claude/b231-host-wait` f135da78, 006de870, ba5e80dd) and
+  B232 (`claude/b232-workarea-dpi` b4057076, 8e863dae). wexcomp pinned at 1b281755 (pushed as `claude/wl-round10`): G1b
+  (53b5c24d, 1ebcd2c2), D6a `geometry_source` v18 (c6850a70), B232 relayout (f9189b75), B233 shadow edge (1b281755).
+  WineExplorer: fcbe0483 (switch off: tagged geometry observed untagged, as before D6).
+- Tests, wexgpo2 (Wine 8e863dae, wexcomp f9189b75): switch off, max OUTPUTS=2 and 1, cycle, move 10 of 10 each, cycle
+  HANG=1 3 of 3, dpimove, dragback; switch on, max OUTPUTS=1 and 2 3 of 3, cycle, move, dpimove, dragback; 32-bit check;
+  `user32:sysparams` 17, `win` 2, `monitor` 58 failures on 64 and 32 bit, as in round 9. B233: WineExplorer-FX (svga)
+  shadow edges monotonic; llvmpipe blur 42 of 42, Mica 18 of 18.
+- Open: B234 (a hosted foot lost its frame once, switch on, untraced); the G1b check "Surface Effects Sync Cached" fails
+  on svga (182,0,73 where red is wanted: the corner radius shows before the parent's commit), never run on a GPU before,
+  unnumbered until the orchestrator gives this session more numbers.
+- Agent branches (written by Claude sessions, under test on wexgpo3, not merged): A2 `claude/a2-shell-caps` (shell by
+  backend capability; X11 hosted window maps), A4 `claude/a4-x11-present-1f1da7` (X Present ticks the frame clock;
+  DwmFlush passes on x11 and wayland), Wine `claude/wl-driver-nits` (4.3 refresh for hosted frames only; output
+  rotation, not yet verified: the rotation probe did not reach the compositor). One switch-on `cycle` run of the combined
+  build placed foot at 1.5 times its position at 150%: being repeated on the base build and the combined one.
+  Being written: G2 (`WGL_WINE_layer`, layer surfaces), A2b (conversion in the adapter thread).
 
 ## Round 9 (2026-12-04, merged): per-monitor DPI on Wayland (D1-D5) and the DComp layer protocol (G1)
 

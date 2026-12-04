@@ -6,13 +6,18 @@ Convention for experimental items: work that is complete and tested but has no c
 process may set it before then. One helper parses it: `__wine_experimental_enabled(name)` in `include/wine/experimental.h`. Each
 experimental entry below names its feature.
 
-## win32u: maximized windows follow a new work area in their own DPI (B232, Wine branch `claude/b232-workarea-dpi` b4057076, 2026-12-04)
+## win32u: maximized windows follow a new work area in their own DPI; bits survive a surface swap (B232, Wine branch `claude/b232-workarea-dpi` b4057076, 8e863dae, 2026-12-04)
 
 * `dlls/win32u/sysparams.c` (`SPI_SETWORKAREA` with a non-zero uiParam, our re-maximize of the maximized windows on the
   changed monitor): `get_min_max_info` and the `SetWindowPos` run in the window's DPI awareness context.
 * Why: `get_min_max_info` answers in the window's DPI and the position was set in the caller's (Explorer, per-monitor aware),
   so a DPI-unaware window maximized on an output whose scale changed got its 96-dpi size as pixels and shrank by the scale.
   Without monitors of another DPI the two contexts give the same numbers.
+* `dlls/win32u/window.c` `apply_window_pos` (8e863dae): when a `SWP_NOREDRAW` move replaces the window's surface, the old
+  client bits are copied into the new surface, as `update_window_state` does.
+* Why: `calc_ncsize` leaves no valid rects for `SWP_NOREDRAW` and nothing is repainted. A scale change swaps a scaled
+  surface for the driver's own, so the new surface stayed blank: a maximized DPI-unaware window going from 150% to 100%
+  showed a white client until something else invalidated it. On Windows the bits stay with the window.
 
 ## winewayland.drv: hosted frames and per-monitor DPI, D6 (WAYLAND_PER_MONITOR_DPI.md, B231, Wine branch `claude/b231-host-wait` f135da78, 006de870, ba5e80dd, 2026-12-04)
 
@@ -27,7 +32,7 @@ experimental entry below names its feature.
 * Why: the driver sent the native client the old physical client size at the new scale, before the shell's `WM_DPICHANGED`
   resize, so the client was asked for 1.5 or 2/3 of its size and the frame followed (B231).
 
-## wexcomp: hosted geometry says which configure it answers, and maximized Wine windows follow a layout change (D6a, B232, 2026-12-04)
+## wexcomp: hosted geometry says which configure it answers, maximized Wine windows follow a layout change, surface effects, shadow edge (D6a, B232, G1b, B233, 2026-12-04)
 
 * D6a, `protocols/wex-window-v1.xml` and `src/protocols/wex-window.c` (branch `claude/wexcomp-geometry-source` c6850a70):
   `wex_foreign_window_v1.geometry_source(serial, scale)` (v18) before each native geometry event: the serial of the group's
@@ -37,6 +42,15 @@ experimental entry below names its feature.
   fullscreen Wine window that hosts no native client gets its maximized or fullscreen geometry again on a layout change.
   Wine's other windows are still left to Wine. Why: a maximized xdg toplevel takes its size from the configure; Wine
   re-maximizes it for the new work area and waits for that configure, and none came after an output scale change.
+* G1b, `protocols/wex-window-v1.xml`, `src/protocols/wex-window.c`, `src/xdg.c` (branch `claude/wexcomp-layer-surface`
+  53b5c24d, test 1ebcd2c2): `wex_window_manager_v1.get_surface_effects` (manager v17) gives any `wl_surface` a role-less
+  `wex_surface_effects_v1` with double-buffered `set_corner_radius` and `set_filter`, applied with the surface's committed
+  (or a synchronized subsurface's cached) state. Why: a layer is a `wl_subsurface` and cannot also take the
+  `wex_render_surface_v1` role (`WAYLAND_DCOMP_LAYERS.md`). No consumer until G2.
+* B233, SceneFX `box_shadow.frag` (gles2 and gles3; branch `claude/wexcomp-b233-shadow` 1b281755): the shadow's clip ramp
+  is inset 1 px instead of 0.75 px, so it ends on the window's edge. Why: with svga's pixel centres the first column outside
+  the window sat inside the ramp and kept only 84 % of its shadow; the edge falloff was not monotonic. Noted in
+  `subprojects/scenefx/WEXCOMP-NOTES.txt`.
 
 ## winewayland.drv: per-monitor DPI on Wayland, D1+D3, experimental, off unless `WINE_EXPERIMENTAL=waylanddpi` (Wine branch `claude/wl-dpi-driver` dff534b6, merged into `claude/wl-dpi-core` 4be1cd5f, 2026-12-04)
 
