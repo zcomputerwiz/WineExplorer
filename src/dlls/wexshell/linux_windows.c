@@ -93,6 +93,7 @@ struct linux_window
     UINT   dpi;
     SIZE   intended;        /* client size in 96-DPI units, as placed by the program, the user or the shell */
     BOOL   sizing_internal; /* the frame follows a snapped answer or a DPI change: not a new intended size */
+    DWORD  answered;        /* the newest group serial the compositor has tagged an answer with (D6) */
 };
 
 #define WM_POPUPSYSTEMMENU 0x0313   /* undocumented: what the taskbar sends to show a window's system menu */
@@ -541,6 +542,12 @@ static void map_window( const WEX_WM_EVENT *event )
         host_frame_rect(lw->host,&rect,style,ex_style);
         SetWindowPos(lw->host,NULL,rect.left,rect.top,rect.right-rect.left,rect.bottom-rect.top,
                      SWP_NOZORDER|SWP_NOACTIVATE|SWP_FRAMECHANGED);
+        /* the size the client was created with is its intended size until it, the user or a program resizes it */
+        if (lw->dpi)
+        {
+            lw->intended.cx = MulDiv( mapped.rect.right - mapped.rect.left, USER_DEFAULT_SCREEN_DPI, lw->dpi );
+            lw->intended.cy = MulDiv( mapped.rect.bottom - mapped.rect.top, USER_DEFAULT_SCREEN_DPI, lw->dpi );
+        }
     }
     /* Wine paints the host's surface with IncludeInferiors, over the program's window.  A client surface
      * (format -1, as for Vulkan) keeps the client area out of the host's surface, as for OpenGL windows.
@@ -643,15 +650,22 @@ static void observe_wayland_window(struct linux_window *lw, const WEX_WM_EVENT *
          * growing it by the ratio); following this as well scaled the frame twice (B231). */
         BOOL relayout = !event->serial && wex_dpi_switch() && lw->dpi &&
                         event->scale != (DWORD)MulDiv(lw->dpi,120,USER_DEFAULT_SCREEN_DPI);
-        TRACE("host %p serial %lu (group %Iu) scale %lu%s\n",lw->host,event->serial,
-              (ULONG_PTR)GetPropW(lw->host,L"__wine_wayland_group_serial"),event->scale,relayout ? " (relayout)" : "");
-        lw->geometry_pending=event->serial || relayout;
+        DWORD group = (DWORD)(ULONG_PTR)GetPropW(lw->host,L"__wine_wayland_group_serial");
+        /* A client-made change reported while the frame's latest request has no answer yet is the client's state
+         * from before that request (a terminal still at its maximized size after a restore): the answer comes next
+         * and the frame's request wins, as a frame's own SetWindowPos would (B231). The compositor answers every
+         * request, including one that changes nothing. */
+        BOOL stale = !event->serial && group && (LONG)(group - lw->answered) > 0;
+        if (event->serial && (LONG)(event->serial - lw->answered) > 0) lw->answered = event->serial;
+        TRACE("host %p serial %lu (group %lu) scale %lu%s%s\n",lw->host,event->serial,group,event->scale,
+              relayout ? " (relayout)" : "",stale ? " (before the answer)" : "");
+        lw->geometry_pending=event->serial || relayout || stale;
         lw->scale_hold=FALSE;
         /* The native client answered the frame's latest request with a size of its own (a terminal snaps to whole
          * cells). As a Windows console window does, the frame takes that size, keeping its top left: wexcomp holds
          * the group until the frame commits the matching size, and a frame that never follows ends in its timeout and
          * a rollback to the old place (B231). The driver's next request then matches the answer. */
-        if (event->serial && event->serial == (DWORD)(ULONG_PTR)GetPropW(lw->host,L"__wine_wayland_group_serial") &&
+        if (event->serial && event->serial == group &&
             !minimized && !lw->interactive && !(lw->flags & WEX_WM_NO_BORDER) &&
             !(event->states & (WEX_WM_STATE_MAXIMIZED | WEX_WM_STATE_FULLSCREEN)))
         {
@@ -1227,7 +1241,7 @@ static LRESULT CALLBACK host_proc( HWND hwnd, UINT msg, WPARAM wp, LPARAM lp )
         {
             RECT area;
             /* a host created at its size has had no sizing move yet: its intended size is its size now */
-            if (!lw->intended.cx && lw->dpi && GetClientRect( hwnd, &area ))
+            if (!lw->intended.cx && lw->dpi && !IsZoomed( hwnd ) && GetClientRect( hwnd, &area ))
             {
                 lw->intended.cx = MulDiv( area.right, USER_DEFAULT_SCREEN_DPI, lw->dpi );
                 lw->intended.cy = MulDiv( area.bottom, USER_DEFAULT_SCREEN_DPI, lw->dpi );
@@ -1261,6 +1275,29 @@ static LRESULT CALLBACK host_proc( HWND hwnd, UINT msg, WPARAM wp, LPARAM lp )
             SetWindowPos( hwnd, NULL, target.left, target.top, target.right - target.left, target.bottom - target.top,
                           SWP_NOZORDER | SWP_NOACTIVATE );
             if (lw) lw->sizing_internal = FALSE;
+        }
+        /* A maximized window keeps its size, and Windows shrinks its restore rectangle by old/new DPI
+         * (WINDOWS_MONITOR_DPI.md rule 7); a per-monitor-aware program sets its own. The frame restores to the
+         * client's intended size at the new DPI, at the same top left (B231). */
+        if (lw && dpi && wayland_mode && lw->managed && wex_dpi_switch() && lw->intended.cx && lw->intended.cy &&
+            !(lw->flags & WEX_WM_NO_BORDER) && IsZoomed( hwnd ))
+        {
+            WINDOWPLACEMENT placement = { sizeof(placement) };
+            RECT window, area;
+
+            /* Wine's frame margins are the same maximized or not, at every DPI (host_frame_rect) */
+            if (GetWindowPlacement( hwnd, &placement ) && GetWindowRect( hwnd, &window ) && GetClientRect( hwnd, &area ))
+            {
+                placement.rcNormalPosition.right = placement.rcNormalPosition.left +
+                    MulDiv( lw->intended.cx, dpi, USER_DEFAULT_SCREEN_DPI ) + (window.right - window.left) - area.right;
+                placement.rcNormalPosition.bottom = placement.rcNormalPosition.top +
+                    MulDiv( lw->intended.cy, dpi, USER_DEFAULT_SCREEN_DPI ) + (window.bottom - window.top) - area.bottom;
+                placement.showCmd = SW_SHOWNA;   /* stays maximized; SW_SHOWMAXIMIZED would activate it */
+                TRACE( "host %p restores to %s\n", hwnd, wine_dbgstr_rect( &placement.rcNormalPosition ) );
+                lw->sizing_internal = TRUE;
+                SetWindowPlacement( hwnd, &placement );
+                lw->sizing_internal = FALSE;
+            }
         }
         lw = (struct linux_window *)GetWindowLongPtrW( hwnd, GWLP_USERDATA );
         if (lw)
