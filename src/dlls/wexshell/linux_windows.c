@@ -124,6 +124,14 @@ static struct linux_window *find_window( UINT64 window )
     return NULL;
 }
 
+/* Give back a native window the shell does not host: a parented X window is shown without a frame, an observed
+ * toplevel stays the compositor's. */
+static void release_native( UINT64 window )
+{
+    if (wm_caps & WEX_WM_CAP_X11_PARENT) WexWmManage( window, 0, NULL, NULL );
+    else WexWmRelease( window, NULL );
+}
+
 static void destroy_host( struct linux_window *lw )
 {
     struct linux_window *child;
@@ -364,8 +372,7 @@ static void manage( struct linux_window *lw )
         return;
     }
     ERR( "could not place window %I64x into %p, showing it without a frame\n", lw->window, lw->host );
-    if (wm_caps & WEX_WM_CAP_X11_PARENT) WexWmManage( lw->window, 0, NULL, NULL );
-    else WexWmRelease(lw->window,NULL);
+    release_native( lw->window );
     lw->gone = TRUE;
     destroy_host( lw );
 }
@@ -394,6 +401,65 @@ static void fit_dialog( const struct linux_window *lw, HWND owner, DWORD style, 
     rect->top = max( monitor.rcWork.top, min( rect->top, monitor.rcWork.bottom - height ) );
     rect->right = rect->left + width;
     rect->bottom = rect->top + height;
+}
+
+/* The new host's first placement. An observed toplevel is already on the screen: the frame goes around its client
+ * area with the margins the host has now, and that size is the client's intended size. A parented X window gets a
+ * client surface instead. */
+static void map_place( struct linux_window *lw, const WEX_WM_EVENT *native, DWORD style, DWORD ex_style )
+{
+    if (wm_caps & WEX_WM_CAP_OBSERVE)
+    {
+        WEX_WM_EVENT mapped;
+        RECT rect;
+
+        WexWmMapEvent( native, lw->host, &mapped );
+        lw->observed_geometry = mapped.rect;
+        lw->min_size = mapped.min_size; lw->max_size = mapped.max_size;
+        rect = mapped.rect;
+        host_frame_rect(lw->host,&rect,style,ex_style);
+        SetWindowPos(lw->host,NULL,rect.left,rect.top,rect.right-rect.left,rect.bottom-rect.top,
+                     SWP_NOZORDER|SWP_NOACTIVATE|SWP_FRAMECHANGED);
+        /* the size the client was created with is its intended size until it, the user or a program resizes it */
+        if (lw->dpi)
+        {
+            lw->intended.cx = MulDiv( mapped.rect.right - mapped.rect.left, USER_DEFAULT_SCREEN_DPI, lw->dpi );
+            lw->intended.cy = MulDiv( mapped.rect.bottom - mapped.rect.top, USER_DEFAULT_SCREEN_DPI, lw->dpi );
+        }
+    }
+    /* Wine paints the host's surface with IncludeInferiors, over the program's window.  A client surface
+     * (format -1, as for Vulkan) keeps the client area out of the host's surface, as for OpenGL windows.
+     * SendMessageTimeout, because SendMessage within a thread calls the window procedure from user32 directly
+     * and only win32u handles Wine's internal messages. */
+    if (wm_caps & WEX_WM_CAP_X11_PARENT)
+        SendMessageTimeoutW( lw->host, WM_WINE_SETPIXELFORMAT, (WPARAM)-1, TRUE, SMTO_NORMAL, 1000, NULL );
+}
+
+/* Bind an observed toplevel to its new host before the host is shown (owned hosts especially), and give the host's
+ * native children their owner. A parented X window is bound by manage(), after ShowWindow. FALSE: the host is gone. */
+static BOOL map_bind( struct linux_window *lw )
+{
+    struct linux_window *child;
+    DWORD err;
+
+    if (!(wm_caps & WEX_WM_CAP_OBSERVE)) return TRUE;
+    err = WexWmBindHost(lw->window,lw->host,NULL,NULL);
+    if (err != ERROR_SUCCESS && err != ERROR_IO_PENDING)
+    {
+        WARN("native %I64x initial host binding failed: %lu\n",lw->window,err);
+        lw->gone = TRUE;
+        WexWmRelease(lw->window,NULL);
+        destroy_host(lw);
+        return FALSE;
+    }
+#ifdef WEX_WAYLAND_RESIZE_ENABLE_PROP
+    if (!(lw->flags & WEX_WM_NO_BORDER))
+        SetPropW(lw->host,WEX_WAYLAND_RESIZE_ENABLE_PROP,(HANDLE)1);
+#endif
+    LIST_FOR_EACH_ENTRY(child,&windows,struct linux_window,entry)
+        if (child != lw && child->owner == lw->window)
+            SetWindowLongPtrW(child->host,GWLP_HWNDPARENT,(LONG_PTR)lw->host);
+    return TRUE;
 }
 
 static void map_window( const WEX_WM_EVENT *event )
@@ -483,56 +549,15 @@ static void map_window( const WEX_WM_EVENT *event )
         ERR( "could not create a host for window %I64x\n", event->window );
         list_remove( &lw->entry );
         free( lw );
-        if (wm_caps & WEX_WM_CAP_X11_PARENT) WexWmManage( event->window, 0, NULL, NULL );
-        else WexWmRelease(event->window,NULL);
+        release_native( event->window );
         return;
     }
     TRACE( "window %I64x host %p\n", lw->window, lw->host );
     if (!lw->dpi) lw->dpi = GetDpiForWindow( lw->host );
-    if (wm_caps & WEX_WM_CAP_OBSERVE)
-    {
-        WexWmMapEvent( &native, lw->host, &mapped );
-        lw->observed_geometry = mapped.rect;
-        lw->min_size = mapped.min_size; lw->max_size = mapped.max_size;
-        rect = mapped.rect;
-        host_frame_rect(lw->host,&rect,style,ex_style);
-        SetWindowPos(lw->host,NULL,rect.left,rect.top,rect.right-rect.left,rect.bottom-rect.top,
-                     SWP_NOZORDER|SWP_NOACTIVATE|SWP_FRAMECHANGED);
-        /* the size the client was created with is its intended size until it, the user or a program resizes it */
-        if (lw->dpi)
-        {
-            lw->intended.cx = MulDiv( mapped.rect.right - mapped.rect.left, USER_DEFAULT_SCREEN_DPI, lw->dpi );
-            lw->intended.cy = MulDiv( mapped.rect.bottom - mapped.rect.top, USER_DEFAULT_SCREEN_DPI, lw->dpi );
-        }
-    }
-    /* Wine paints the host's surface with IncludeInferiors, over the program's window.  A client surface
-     * (format -1, as for Vulkan) keeps the client area out of the host's surface, as for OpenGL windows.
-     * SendMessageTimeout, because SendMessage within a thread calls the window procedure from user32 directly
-     * and only win32u handles Wine's internal messages. */
-    if (wm_caps & WEX_WM_CAP_X11_PARENT)
-        SendMessageTimeoutW( lw->host, WM_WINE_SETPIXELFORMAT, (WPARAM)-1, TRUE, SMTO_NORMAL, 1000, NULL );
+    map_place( lw, &native, style, ex_style );
     update_title( lw );
     update_icon( lw );
-    if (wm_caps & WEX_WM_CAP_OBSERVE)
-    {
-        DWORD err = WexWmBindHost(lw->window,lw->host,NULL,NULL);
-        struct linux_window *child;
-        if (err != ERROR_SUCCESS && err != ERROR_IO_PENDING)
-        {
-            WARN("native %I64x initial host binding failed: %lu\n",lw->window,err);
-            lw->gone = TRUE;
-            WexWmRelease(lw->window,NULL);
-            destroy_host(lw);
-            return;
-        }
-#ifdef WEX_WAYLAND_RESIZE_ENABLE_PROP
-        if (!(lw->flags & WEX_WM_NO_BORDER))
-            SetPropW(lw->host,WEX_WAYLAND_RESIZE_ENABLE_PROP,(HANDLE)1);
-#endif
-        LIST_FOR_EACH_ENTRY(child,&windows,struct linux_window,entry)
-            if (child != lw && child->owner == lw->window)
-                SetWindowLongPtrW(child->host,GWLP_HWNDPARENT,(LONG_PTR)lw->host);
-    }
+    if (!map_bind( lw )) return;
     ShowWindow( lw->host, ((wm_caps & WEX_WM_CAP_OBSERVE) || (event->flags & WEX_WM_EXISTING)) ? SW_SHOWNOACTIVATE : SW_SHOWNORMAL );
     manage( lw );
 }
@@ -1106,6 +1131,16 @@ void wex_window_scale_changed( HWND hwnd )
     scale_window_or_queue( hwnd, (LPARAM)scales );
 }
 
+/* An observed frame's placement (screen: its client area) is the shell's across a scale change: observations do not
+ * write it back until the native client has answered it (observe_wayland_window). */
+static void hold_placement( struct linux_window *lw, const RECT *screen )
+{
+    lw->requested_geometry = *screen;
+    lw->geometry_requested_at = GetTickCount();
+    lw->geometry_pending = TRUE;
+    lw->scale_hold = TRUE;
+}
+
 /* The output scale is now `scale` (120ths): convert every window's placement once per change, whoever notices first
  * (a hosted frame's or the taskbar's scale message). */
 void wex_scale_changed( UINT scale )
@@ -1138,10 +1173,7 @@ void wex_scale_changed( UINT scale )
             screen.right = screen.left + MulDiv( screen.right - screen.left, scale, old_scale );
             screen.bottom = screen.top + MulDiv( screen.bottom - screen.top, scale, old_scale );
         }
-        lw->requested_geometry = screen;
-        lw->geometry_requested_at = GetTickCount();
-        lw->geometry_pending = TRUE;
-        lw->scale_hold = TRUE;
+        hold_placement( lw, &screen );
     }
 }
 
@@ -1156,6 +1188,34 @@ static void wex_scale_hold_observation( struct linux_window *lw )
     if (!(scale = (ULONG_PTR)GetPropW( lw->host, WEX_WAYLAND_SCALE_PROP )))
         scale = (ULONG_PTR)GetPropW( FindWindowW( L"Shell_TrayWnd", NULL ), WEX_WAYLAND_SCALE_PROP );
     if (scale && scale != applied_scale) wex_scale_changed( scale );
+}
+
+/* The host moved or was sized: the backend follows (a parented X window is configured, an observed toplevel's frame
+ * mask is updated). For an observed toplevel the shell also keeps the client's intended size (DIPs) and the placement
+ * it asked for, until an observation answers it. */
+static void configure_host( struct linux_window *lw, const WINDOWPOS *pos )
+{
+    HWND hwnd = lw->host;
+    RECT client, screen;
+
+    client_geometry( lw, &client, &screen );
+    if (wm_caps & WEX_WM_CAP_OBSERVE)
+    {
+        if (!lw->sizing_internal && lw->dpi && !IsZoomed( hwnd ) && !(pos->flags & SWP_NOSIZE))
+        {
+            lw->intended.cx = MulDiv( screen.right - screen.left, USER_DEFAULT_SCREEN_DPI, lw->dpi );
+            lw->intended.cy = MulDiv( screen.bottom - screen.top, USER_DEFAULT_SCREEN_DPI, lw->dpi );
+        }
+        if (!lw->reconciling && (pos->flags & (SWP_NOMOVE|SWP_NOSIZE)) != (SWP_NOMOVE|SWP_NOSIZE))
+        {
+            lw->requested_geometry=screen;
+            lw->geometry_requested_at=GetTickCount();
+            lw->geometry_pending=!EqualRect(&screen,&lw->observed_geometry);
+        }
+    }
+    TRACE("host %p configure screen %s dpi %u scale %Iu\n",hwnd,wine_dbgstr_rect(&screen),
+          GetDpiForWindow(hwnd),(ULONG_PTR)GetPropW(hwnd,WEX_WAYLAND_SCALE_PROP));
+    WexWmConfigure( lw->window, &client, &screen );
 }
 
 static LRESULT CALLBACK host_proc( HWND hwnd, UINT msg, WPARAM wp, LPARAM lp )
@@ -1178,10 +1238,7 @@ static LRESULT CALLBACK host_proc( HWND hwnd, UINT msg, WPARAM wp, LPARAM lp )
         if (!(lw->flags & WEX_WM_NO_BORDER) && GetPropW(hwnd,WEX_WAYLAND_HOST_PROP))
         {
             client_geometry(lw,&client,&screen);
-            lw->requested_geometry=screen;
-            lw->geometry_requested_at=GetTickCount();
-            lw->geometry_pending=TRUE;
-            lw->scale_hold=TRUE;
+            hold_placement( lw, &screen );
         }
         else lw->geometry_pending = FALSE;
         /* tagged geometry (D6) is mapped with its own scale when it comes: the saved one needs nothing now, and taking
@@ -1280,10 +1337,7 @@ static LRESULT CALLBACK host_proc( HWND hwnd, UINT msg, WPARAM wp, LPARAM lp )
                 if (!(lw->flags & WEX_WM_NO_BORDER) && GetPropW( hwnd, WEX_WAYLAND_HOST_PROP ))
                 {
                     client_geometry( lw, &client, &screen );
-                    lw->requested_geometry = screen;
-                    lw->geometry_requested_at = GetTickCount();
-                    lw->geometry_pending = TRUE;
-                    lw->scale_hold = TRUE;
+                    hold_placement( lw, &screen );
                 }
             }
             update_icon( lw );
@@ -1292,26 +1346,7 @@ static LRESULT CALLBACK host_proc( HWND hwnd, UINT msg, WPARAM wp, LPARAM lp )
         return 0;
     }
     case WM_WINDOWPOSCHANGED:
-        if (lw && lw->managed && !IsIconic( hwnd ))
-        {
-            client_geometry( lw, &client, &screen );
-            if ((wm_caps & WEX_WM_CAP_OBSERVE) && !lw->sizing_internal && lw->dpi && !IsZoomed( hwnd ) &&
-                !(((WINDOWPOS *)lp)->flags & SWP_NOSIZE))
-            {
-                lw->intended.cx = MulDiv( screen.right - screen.left, USER_DEFAULT_SCREEN_DPI, lw->dpi );
-                lw->intended.cy = MulDiv( screen.bottom - screen.top, USER_DEFAULT_SCREEN_DPI, lw->dpi );
-            }
-            if ((wm_caps & WEX_WM_CAP_OBSERVE) && !lw->reconciling &&
-                (((WINDOWPOS *)lp)->flags & (SWP_NOMOVE|SWP_NOSIZE)) != (SWP_NOMOVE|SWP_NOSIZE))
-            {
-                lw->requested_geometry=screen;
-                lw->geometry_requested_at=GetTickCount();
-                lw->geometry_pending=!EqualRect(&screen,&lw->observed_geometry);
-            }
-            TRACE("host %p configure screen %s dpi %u scale %Iu\n",hwnd,wine_dbgstr_rect(&screen),
-                  GetDpiForWindow(hwnd),(ULONG_PTR)GetPropW(hwnd,WEX_WAYLAND_SCALE_PROP));
-            WexWmConfigure( lw->window, &client, &screen );
-        }
+        if (lw && lw->managed && !IsIconic( hwnd )) configure_host( lw, (const WINDOWPOS *)lp );
         break;
     case WM_ENTERSIZEMOVE:
         if (lw && (wm_caps & WEX_WM_CAP_OBSERVE)) lw->interactive=TRUE;
