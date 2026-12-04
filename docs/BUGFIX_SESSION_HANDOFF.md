@@ -1,22 +1,22 @@
 # Bug-fix session: handoff for the Orchestrator
 
 One document for everything this session (Claude, worktree `project-state-lab-setup-1ed635`, started 2026-12-01)
-has finished or left open. Master has rounds 1 to 6 and the Wine 11.23 merge (round 6 also on branch
+has finished or left open. Master has rounds 1 to 8 and the Wine 11.23 merge (round 6 also on branch
 `claude/bugfix-round6`). Newest entries first. Bug numbers are the existing KNOWN_BUGS rows; this session took no new
 numbers.
 
-## Round 8 (2026-12-03): Wayland, DWM and compositor against Windows
+## Round 8 (2026-12-03, merged): Wayland, DWM and compositor against Windows
 
 Owner's request: find and fix UI/DWM differences from Windows (probing Windows where needed), batch them, with Qwen,
 Antigravity, the Windows VMs and Integration's fixes (Integration is offline until Saturday; this section is their
 briefing too). Branches:
 
-- Wine (all on `development` 49aae6a7): `claude/b208-scale-choice` (scale by Windows' monitor rule, aab05987 review
+- Wine (merged into `development` as 6d382ebe, the tested batch tree): `claude/b208-scale-choice` (scale by Windows' monitor rule, aab05987 review
   fixes; also carries 2425b5bf hosted-frame wait and 0e728731 DragFullWindows), `claude/wayland-perf` (zone placement
   echoes, DwmFlush), `claude/dwmflush-review` (951b78a8, on wayland-perf), `claude/maxsize-primary` (230a8b54).
   Batch merge `claude/wl-batch-test` 93538ebf.
 - wexcomp: `claude/wexcomp-mica-dirty` (d9991150 Mica dirty per output, 5c8d2e18, a992aa99, 12035fff, b1ca06f9), batch
-  `claude/wexcomp-batch-test` 2fa535c9; `claude/b208b-cap-timer` 8d23cf64.
+  `claude/wexcomp-batch-test` 2fa535c9, pushed as `claude/wl-round8` and pinned; `claude/b208b-cap-timer` 8d23cf64.
 - WineExplorer: `claude/wayland-b208` (worktree `WE-wl`: 34ab7d72 B213 refresh, ecd88afd + b27c1506 + 6ad4ec27 B209 F1
   worker, 2eb1ab91 scripts, docs).
 
@@ -34,8 +34,16 @@ Done (details in STOCK_CHANGES, KNOWN_BUGS B208, B209, B213):
 - Batch 1 (Wine db8f09b5, wexcomp 63806f20): max 2/1 outputs 10+10 of 10, cycle 10 of 10, move 10 of 10, dpimove 3,
   dragback 3, DwmFlush both backends, 32-bit check pass; `cycle HANG=1` 2 of 3 (fixed by 6ad4ec27: a program that hung
   at the change blocked the worker before IsHungAppWindow's 5 s); the wexcomp suites ran nothing (WSLg mounts
-  `/tmp/.X11-unix` read-only twice and `run.sh` unmounts only once; the batch now unmounts every layer). Batch 2 on the
-  review fixes: running.
+  `/tmp/.X11-unix` read-only twice and `run.sh` unmounts only once; the batch now unmounts every layer).
+- Batch 2 on the review fixes (Wine 93538ebf, wexcomp 2fa535c9): all pass. Wine and wexcomp build; wexcomp `run.sh` 83,
+  `run-effects` 31, `run-frame-primary` 2, `run-blur` 22 (its one FAIL line is the Acrylic test's expected "Images
+  differ"), `run-mica-outputs` 18 of 18; DwmFlush on both backends; max 2/1 outputs 10+10 of 10, cycle 10 of 10,
+  `cycle HANG=1` 3 of 3, move 10 of 10, dpimove 3, dragback 3; 32-bit check.
+- On the VM's real GL driver (VMSVGA, Mesa svga): B148 starts, Mica 18 of 18, blur all but one. **Soft Shadow: right
+  edge (840..860, 400) is not monotonic** ("232 -> 229" at step 1, every run). Not from this round: the old build
+  fails it the same way under the new tests; the old tests stopped at the corner-AA check (fixed by 12035fff) before
+  reaching it, so it never ran on a GPU before. llvmpipe passes. Unnumbered; to file and look at (shadow texture edge
+  on GLES, or the test's tolerance).
 
 For Integration (compositor): cherry-picked from their branches a6e37faa (`renderer-auto`, WEX_FRAME_TRACE, B150; as
 dedf5a72) and f7baf93a (`mica-per-output`, the two-output Mica test; as 589151ca). Superseded, not merged: 76c83f99 (`b152-blur-damage`, whole-output
@@ -49,7 +57,10 @@ WineExplorer-local `notes/LAB_MACHINES.md`); `fx-guest.sh` runs blur, Mica and B
 node, so B148 (SceneFX start without WEX_BLUR) only runs there.
 
 Open, for the owner: G4B (zero-copy buffers) and per-monitor DPI (WM_DPICHANGED, B209's remark) are large designs;
-not started.
+not started. Proposed (2026-12-03): make win32u the only owner of a window's scale (the driver reports each output's
+DPI; the driver's own output choice, its restore conversion and the shell's scale worker then go, except for hosted
+frames), and for G4B let wexcomp compose DComp layers as subsurfaces (viewport, alpha modifier) instead of wined3d's
+CPU reference compositor on Wayland. `user32:sysparams` for DragFullWindows (0e728731) is still to run.
 
 ## Round 7 (2026-12-03, merged): round 6's open items
 
