@@ -301,6 +301,21 @@ DWORD WINAPI WexWmStart( UINT64 desktop_window, WEX_WM_CALLBACK callback, void *
  * explicit selection until complete acceptance. Missing support returns ERROR_NOT_SUPPORTED. */
 DWORD WINAPI WexWmStartEx( DWORD backend, UINT64 desktop_window, WEX_WM_CALLBACK callback, void *context );
 DWORD WINAPI WexWmGetCapabilities( DWORD *backend, DWORD *capabilities );
+/* As WexWmStartEx, for a shell that frames native windows in Win32 windows of its own. The callback runs on the calling
+ * thread, which must handle sent messages (and calls WexWmStop), and the geometry of MAP and OBSERVED events (rect,
+ * min_size, max_size) is in Wine pixels on every backend: Wayland's logical coordinates are mapped as the event is
+ * delivered, against the frame WexWmSetHost names for the window (the taskbar's scale while it has none).
+ * WEX_WM_HOSTED_UNTAGGED: the frames do not follow per-monitor DPI; an observation of a framed window comes without
+ * its configure serial and scale (D6) and is mapped with the frame's scale. */
+#define WEX_WM_HOSTED_UNTAGGED  0x01
+DWORD WINAPI WexWmStartHosted( DWORD backend, UINT64 desktop_window, DWORD flags, WEX_WM_CALLBACK callback,
+                               void *context );
+/* The Win32 window that frames window from now on, NULL when the frame is gone. Call it on the WexWmStartHosted
+ * thread, as soon as the frame exists (WM_NCCREATE). */
+DWORD WINAPI WexWmSetHost( UINT64 window, HWND host );
+/* The last MAP or OBSERVED geometry delivered for window, mapped again against its frame as it is now (after a DPI or
+ * scale change). ERROR_NOT_FOUND: nothing was delivered for it. WexWmStartHosted thread only. */
+DWORD WINAPI WexWmGetEvent( UINT64 window, WEX_WM_EVENT *event );
 /* An event's geometry (rect, min_size, max_size) in Wine pixels: a Wayland backend's logical coordinates are scaled
  * by the event's scale (else the host's or the taskbar's) and the frame-local client hole of host is kept exact; X11
  * events are copied unchanged. host is NULL before the event has a frame. Call it on the host's thread when the event

@@ -33,6 +33,7 @@
 #include "waylandhost.h"
 
 static BOOL unix_ready;
+static HINSTANCE wexhost_instance;
 static HANDLE agent_thread;
 static WEX_AGENT_CALLBACK agent_callback;
 static void *agent_context;
@@ -114,6 +115,7 @@ BOOL WINAPI DllMain( HINSTANCE inst, DWORD reason, void *reserved )
     if (reason == DLL_PROCESS_ATTACH)
     {
         DisableThreadLibraryCalls( inst );
+        wexhost_instance = inst;
         unix_ready = !__wine_init_unix_call();
     }
     return TRUE;
@@ -767,77 +769,17 @@ DWORD WINAPI WexCompositionSetShadow( UINT64 window, BOOL shadow )
     return params.err;
 }
 
-static DWORD WINAPI wm_event_thread( void *arg )
-{
-    for (;;)
-    {
-        struct wm_next_event_params params;
-
-        WEXHOST_CALL( wm_next_event, &params );
-        if (params.event.type == WEX_WM_STOP) break;
-        wm_callback( &params.event, wm_context );
-    }
-    return 0;
-}
-
-DWORD WINAPI WexWmStart( UINT64 desktop_window, WEX_WM_CALLBACK callback, void *context )
-{
-    return WexWmStartEx( WEX_WM_BACKEND_AUTO, desktop_window, callback, context );
-}
-
-DWORD WINAPI WexWmStartEx( DWORD backend, UINT64 desktop_window, WEX_WM_CALLBACK callback, void *context )
-{
-    struct wm_start_ex_params params = { desktop_window, backend };
-
-    if (!unix_ready || !callback) return ERROR_NOT_SUPPORTED;
-    lock_wm_lifetime();
-    if (wm_thread && WaitForSingleObject( wm_thread, 0 ) == WAIT_OBJECT_0)
-    {
-        CloseHandle( wm_thread );
-        wm_thread = NULL;
-    }
-    if (wm_thread) { LeaveCriticalSection( &wm_lifetime_lock ); return ERROR_ALREADY_EXISTS; }
-    wm_callback = callback;
-    wm_context = context;
-    WEXHOST_CALL( wm_start_ex, &params );
-    if (params.err)
-    {
-        wm_callback = NULL;
-        wm_context = NULL;
-        LeaveCriticalSection( &wm_lifetime_lock );
-        return params.err;
-    }
-    {
-        struct wm_capabilities_params caps = { 0 };
-        WEXHOST_CALL( wm_capabilities, &caps );
-        wm_logical = caps.backend == WEX_WM_BACKEND_WAYLAND;
-    }
-    wm_thread = CreateThread( NULL, 0, wm_event_thread, NULL, 0, NULL );
-    if (!wm_thread)
-    {
-        struct wm_stop_params stop;
-        WEXHOST_CALL( wm_stop, &stop );
-        wm_callback = NULL;
-        wm_context = NULL;
-        LeaveCriticalSection( &wm_lifetime_lock );
-        return ERROR_NOT_ENOUGH_MEMORY;
-    }
-    LeaveCriticalSection( &wm_lifetime_lock );
-    return ERROR_SUCCESS;
-}
-
 /* The PE side of the event adapter: a Wayland backend reports geometry in the compositor's logical coordinates, the
  * shell works in Wine pixels. X11 geometry is already in Wine pixels. host: the Win32 frame the event belongs to, NULL
- * while it has none (the taskbar's scale is used then). Called on the frame's thread, when the event is handled, and
+ * while it has none (the taskbar's scale is used then). Run on the frame's thread, when the event is delivered, and
  * again for a stored event when the frame's DPI changes: the frame's margins and scale are read then (A2). */
-DWORD WINAPI WexWmMapEvent( const WEX_WM_EVENT *event, HWND host, WEX_WM_EVENT *mapped )
+static void map_event( const WEX_WM_EVENT *event, HWND host, WEX_WM_EVENT *mapped )
 {
     HWND hwnd = host;
     UINT scale = 0;
 
-    if (!event || !mapped) return ERROR_INVALID_PARAMETER;
     *mapped = *event;
-    if (!wm_logical) return ERROR_SUCCESS;
+    if (!wm_logical) return;
     if (!hwnd) hwnd = FindWindowW( L"Shell_TrayWnd", NULL );
     /* A compositor of wex-window manager version 18 says which scale its logical coordinates are in (D6). */
     scale = event->scale ? event->scale : (ULONG_PTR)GetPropW( hwnd, L"__wine_wayland_scale_120" );
@@ -878,6 +820,246 @@ DWORD WINAPI WexWmMapEvent( const WEX_WM_EVENT *event, HWND host, WEX_WM_EVENT *
             if (event->max_size.cy) mapped->max_size.cy = MulDiv( hole.y + event->max_size.cy, scale, 120 ) - margin.y;
         }
     }
+}
+
+DWORD WINAPI WexWmMapEvent( const WEX_WM_EVENT *event, HWND host, WEX_WM_EVENT *mapped )
+{
+    if (!event || !mapped) return ERROR_INVALID_PARAMETER;
+    map_event( event, host, mapped );
+    return ERROR_SUCCESS;
+}
+
+/* Hosted delivery (WexWmStartHosted): the events of each native window, mapped against the Win32 frame that hosts it,
+ * on the thread that started the backend. Everything here belongs to that thread: no lock. */
+struct hosted_window
+{
+    struct hosted_window *next;
+    UINT64 window;
+    HWND host;              /* WexWmSetHost; NULL while the shell has no frame for the window */
+    BOOL has_event;
+    WEX_WM_EVENT event;     /* the last MAP or OBSERVED geometry the shell took, in the backend's coordinates */
+};
+static struct hosted_window *hosted_windows;
+static HWND wm_delivery;    /* message window on the starting thread; NULL: events go to the callback on the event thread */
+static DWORD wm_hosted_thread, wm_hosted_flags;
+#define WM_WEXHOST_DELIVER (WM_APP + 1)
+
+static struct hosted_window *find_hosted( UINT64 window )
+{
+    struct hosted_window *hw;
+    for (hw = hosted_windows; hw; hw = hw->next) if (hw->window == window) return hw;
+    return NULL;
+}
+
+static struct hosted_window *get_hosted( UINT64 window )
+{
+    struct hosted_window *hw = find_hosted( window );
+    if (hw || !(hw = calloc( 1, sizeof(*hw) ))) return hw;
+    hw->window = window;
+    hw->next = hosted_windows;
+    hosted_windows = hw;
+    return hw;
+}
+
+static void remove_hosted( UINT64 window )
+{
+    struct hosted_window **p, *hw;
+    for (p = &hosted_windows; (hw = *p); p = &hw->next)
+    {
+        if (hw->window != window) continue;
+        *p = hw->next;
+        free( hw );
+        return;
+    }
+}
+
+static void free_hosted(void)
+{
+    struct hosted_window *hw;
+    while ((hw = hosted_windows))
+    {
+        hosted_windows = hw->next;
+        free( hw );
+    }
+}
+
+/* An OBSERVED event of a window that has a frame is mapped against the frame and kept as its geometry. MAP, and
+ * OBSERVED of a window without a frame, are mapped with the taskbar's scale; the geometry is kept for the frame the
+ * shell may create while it handles the event (WexWmSetHost, then WexWmGetEvent). A MAP of a window that has a frame
+ * is not taken by the shell and changes nothing. Other events carry no geometry the shell uses and pass unchanged. */
+static void deliver_hosted( const WEX_WM_EVENT *event )
+{
+    struct hosted_window *hw = find_hosted( event->window );
+    WEX_WM_EVENT logical = *event, mapped;
+    BOOL framed = hw && hw->host;
+
+    if (event->type == WEX_WM_WITHDRAW && hw && !framed) remove_hosted( event->window );
+    if (event->type != WEX_WM_MAP && event->type != WEX_WM_OBSERVED)
+    {
+        wm_callback( event, wm_context );
+        return;
+    }
+    if (event->type != WEX_WM_OBSERVED) framed = FALSE;
+    /* D6's tags serve per-monitor DPI, where WM_DPICHANGED places the frame. Without it the shell converts every
+     * placement itself on the scale message: a tagged client-made change at the new scale was followed first and then
+     * converted again, and the frame shrank by the ratio twice. Untagged, the observation is held as before D6. */
+    if (framed && logical.scale && (wm_hosted_flags & WEX_WM_HOSTED_UNTAGGED))
+    {
+        logical.serial = 0;
+        logical.scale = 0;
+    }
+    if (framed || !hw || !hw->host)
+    {
+        if (!hw) hw = get_hosted( event->window );
+        if (hw)
+        {
+            hw->event = logical;
+            hw->has_event = TRUE;
+        }
+    }
+    map_event( &logical, framed ? hw->host : NULL, &mapped );
+    wm_callback( &mapped, wm_context );
+}
+
+static LRESULT CALLBACK delivery_proc( HWND hwnd, UINT msg, WPARAM wp, LPARAM lp )
+{
+    if (msg == WM_WEXHOST_DELIVER)
+    {
+        deliver_hosted( (const WEX_WM_EVENT *)lp );
+        return 0;
+    }
+    return DefWindowProcW( hwnd, msg, wp, lp );
+}
+
+static DWORD WINAPI wm_event_thread( void *arg )
+{
+    HWND delivery = arg;
+
+    for (;;)
+    {
+        struct wm_next_event_params params;
+
+        WEXHOST_CALL( wm_next_event, &params );
+        if (params.event.type == WEX_WM_STOP) break;
+        if (delivery) SendMessageW( delivery, WM_WEXHOST_DELIVER, 0, (LPARAM)&params.event );
+        else wm_callback( &params.event, wm_context );
+    }
+    return 0;
+}
+
+static DWORD wm_start( DWORD backend, UINT64 desktop_window, BOOL hosted, DWORD flags, WEX_WM_CALLBACK callback,
+                       void *context )
+{
+    static const WCHAR delivery_class[] = L"WexWmDelivery";
+    struct wm_start_ex_params params = { desktop_window, backend };
+    WNDCLASSW cls = { 0 };
+    HWND delivery = NULL;
+
+    if (!unix_ready || !callback) return ERROR_NOT_SUPPORTED;
+    lock_wm_lifetime();
+    if (wm_thread && WaitForSingleObject( wm_thread, 0 ) == WAIT_OBJECT_0)
+    {
+        CloseHandle( wm_thread );
+        wm_thread = NULL;
+    }
+    if (wm_thread) { LeaveCriticalSection( &wm_lifetime_lock ); return ERROR_ALREADY_EXISTS; }
+    /* a backend that stopped on its own left the last hosted start's window and registry */
+    if (wm_delivery && wm_hosted_thread == GetCurrentThreadId()) DestroyWindow( wm_delivery );
+    wm_delivery = NULL;
+    free_hosted();
+    if (hosted)
+    {
+        cls.lpfnWndProc = delivery_proc;
+        cls.hInstance = wexhost_instance;
+        cls.lpszClassName = delivery_class;
+        RegisterClassW( &cls );
+        if (!(delivery = CreateWindowExW( 0, delivery_class, NULL, 0, 0, 0, 0, 0, HWND_MESSAGE, 0,
+                                          wexhost_instance, NULL )))
+        {
+            LeaveCriticalSection( &wm_lifetime_lock );
+            return GetLastError() ? GetLastError() : ERROR_NOT_ENOUGH_MEMORY;
+        }
+    }
+    wm_callback = callback;
+    wm_context = context;
+    WEXHOST_CALL( wm_start_ex, &params );
+    if (params.err)
+    {
+        if (delivery) DestroyWindow( delivery );
+        wm_callback = NULL;
+        wm_context = NULL;
+        LeaveCriticalSection( &wm_lifetime_lock );
+        return params.err;
+    }
+    {
+        struct wm_capabilities_params caps = { 0 };
+        WEXHOST_CALL( wm_capabilities, &caps );
+        wm_logical = caps.backend == WEX_WM_BACKEND_WAYLAND;
+    }
+    wm_delivery = delivery;
+    wm_hosted_thread = hosted ? GetCurrentThreadId() : 0;
+    wm_hosted_flags = flags;
+    wm_thread = CreateThread( NULL, 0, wm_event_thread, delivery, 0, NULL );
+    if (!wm_thread)
+    {
+        struct wm_stop_params stop;
+        WEXHOST_CALL( wm_stop, &stop );
+        if (delivery) DestroyWindow( delivery );
+        wm_delivery = NULL;
+        wm_hosted_thread = 0;
+        wm_callback = NULL;
+        wm_context = NULL;
+        LeaveCriticalSection( &wm_lifetime_lock );
+        return ERROR_NOT_ENOUGH_MEMORY;
+    }
+    LeaveCriticalSection( &wm_lifetime_lock );
+    return ERROR_SUCCESS;
+}
+
+DWORD WINAPI WexWmStart( UINT64 desktop_window, WEX_WM_CALLBACK callback, void *context )
+{
+    return WexWmStartEx( WEX_WM_BACKEND_AUTO, desktop_window, callback, context );
+}
+
+DWORD WINAPI WexWmStartEx( DWORD backend, UINT64 desktop_window, WEX_WM_CALLBACK callback, void *context )
+{
+    return wm_start( backend, desktop_window, FALSE, 0, callback, context );
+}
+
+DWORD WINAPI WexWmStartHosted( DWORD backend, UINT64 desktop_window, DWORD flags, WEX_WM_CALLBACK callback,
+                               void *context )
+{
+    if (flags & ~WEX_WM_HOSTED_UNTAGGED) return ERROR_INVALID_PARAMETER;
+    return wm_start( backend, desktop_window, TRUE, flags, callback, context );
+}
+
+DWORD WINAPI WexWmSetHost( UINT64 window, HWND host )
+{
+    struct hosted_window *hw;
+
+    if (!wm_hosted_thread) return ERROR_NOT_SUPPORTED;
+    if (wm_hosted_thread != GetCurrentThreadId()) return ERROR_INVALID_THREAD_ID;
+    /* the frame is gone: so is what it took (a new frame starts from its own MAP or OBSERVED) */
+    if (!host)
+    {
+        remove_hosted( window );
+        return ERROR_SUCCESS;
+    }
+    if (!(hw = get_hosted( window ))) return ERROR_NOT_ENOUGH_MEMORY;
+    hw->host = host;
+    return ERROR_SUCCESS;
+}
+
+DWORD WINAPI WexWmGetEvent( UINT64 window, WEX_WM_EVENT *event )
+{
+    struct hosted_window *hw;
+
+    if (!event) return ERROR_INVALID_PARAMETER;
+    memset( event, 0, sizeof(*event) );
+    if (!wm_hosted_thread) return ERROR_NOT_SUPPORTED;
+    if (wm_hosted_thread != GetCurrentThreadId()) return ERROR_INVALID_THREAD_ID;
+    if (!(hw = find_hosted( window )) || !hw->has_event) return ERROR_NOT_FOUND;
+    map_event( &hw->event, hw->host, event );
     return ERROR_SUCCESS;
 }
 
@@ -1334,6 +1516,10 @@ void WINAPI WexWmStop( void )
     }
     CloseHandle( wm_thread );
     wm_thread = NULL;
+    if (wm_delivery) DestroyWindow( wm_delivery );
+    wm_delivery = NULL;
+    wm_hosted_thread = 0;
+    free_hosted();
     SetLastError( ERROR_SUCCESS );
     LeaveCriticalSection( &wm_lifetime_lock );
 }
