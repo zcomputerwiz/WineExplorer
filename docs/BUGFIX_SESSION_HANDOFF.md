@@ -24,8 +24,13 @@ rows are B231-B234 (its range B230-B234, all used). From 2026-12-04 its new rows
   DwmFlush passes on x11 and wayland), Wine `claude/wl-driver-nits` (4.3 refresh for hosted frames only; output
   rotation, not yet verified: the rotation probe did not reach the compositor). One switch-on `cycle` run of the combined
   build placed foot at 1.5 times its position at 150% (BGFX-2); 5 of 5 more on each build pass, so not the agents'.
-  Rotation failed (0 modes when rotated): fixed in win32u `add_modes`, Wine `claude/wl-rotation-fix` 30e81055, under test.
-  Being written: G2 (`WGL_WINE_layer`, layer surfaces), A2b (conversion in the adapter thread).
+  Rotation failed at first (0 modes when rotated): fixed in win32u `add_modes` (30e81055). Merged: Wine `development`
+  30e81055 (6fd0ff1c 4.3, 76f01ebe rotation, 30e81055), pinned in d8c63440; orientation 1/2/3/0 for 90/180/270/normal,
+  user32 unchanged. A2b `claude/a2b-adapter-convert` 85d9cf34 (wexhost converts on delivery) under test on wexgpo2.
+  G2 Wine `claude/g2-layer-surfaces` c73935a4 (`WGL_WINE_layer`, five commits, compiles) under test on wexgpo3. G3
+  (wined3d routing onto layers, `WINE_EXPERIMENTAL=dcomplayers`) being written on `claude/g3-layer-routing`.
+  Wine `claude/dpi-nits` 9c4d0bf8: parentheses for `-Wlogical-not-parentheses` in `map_dpi_winpos` (the logic was
+  right: both sides are 0 or 1). wexcomp `claude/wexcomp-d6-debug` (local only, never merge) kept for BGFX-2's trace.
 
 ## Round 9 (2026-12-04, merged): per-monitor DPI on Wayland (D1-D5) and the DComp layer protocol (G1)
 
