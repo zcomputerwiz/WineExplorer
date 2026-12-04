@@ -822,13 +822,6 @@ static void map_event( const WEX_WM_EVENT *event, HWND host, WEX_WM_EVENT *mappe
     }
 }
 
-DWORD WINAPI WexWmMapEvent( const WEX_WM_EVENT *event, HWND host, WEX_WM_EVENT *mapped )
-{
-    if (!event || !mapped) return ERROR_INVALID_PARAMETER;
-    map_event( event, host, mapped );
-    return ERROR_SUCCESS;
-}
-
 /* Hosted delivery (WexWmStartHosted): the events of each native window, mapped against the Win32 frame that hosts it,
  * on the thread that started the backend. Everything here belongs to that thread: no lock. */
 struct hosted_window

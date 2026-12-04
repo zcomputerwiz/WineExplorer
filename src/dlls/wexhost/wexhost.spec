@@ -24,7 +24,6 @@
 @ stdcall WexWmStart(int64 ptr ptr)
 @ stdcall WexWmStartEx(long int64 ptr ptr)
 @ stdcall WexWmGetCapabilities(ptr ptr)
-@ stdcall WexWmMapEvent(ptr ptr ptr)
 @ stdcall WexWmStartHosted(long int64 long ptr ptr)
 @ stdcall WexWmSetHost(int64 ptr)
 @ stdcall WexWmGetEvent(int64 ptr)

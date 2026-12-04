@@ -316,11 +316,6 @@ DWORD WINAPI WexWmSetHost( UINT64 window, HWND host );
 /* The last MAP or OBSERVED geometry delivered for window, mapped again against its frame as it is now (after a DPI or
  * scale change). ERROR_NOT_FOUND: nothing was delivered for it. WexWmStartHosted thread only. */
 DWORD WINAPI WexWmGetEvent( UINT64 window, WEX_WM_EVENT *event );
-/* An event's geometry (rect, min_size, max_size) in Wine pixels: a Wayland backend's logical coordinates are scaled
- * by the event's scale (else the host's or the taskbar's) and the frame-local client hole of host is kept exact; X11
- * events are copied unchanged. host is NULL before the event has a frame. Call it on the host's thread when the event
- * is handled, and again on a stored event when the host's DPI changes. */
-DWORD WINAPI WexWmMapEvent( const WEX_WM_EVENT *event, HWND host, WEX_WM_EVENT *mapped );
 /* Backend-neutral host binding; platform window identifiers stay in wexhost.
  * Explicit Wayland backend: bind before ShowWindow (especially owned HWNDs).
  * ERROR_IO_PENDING means the request is installed; repeat on the owning UI
