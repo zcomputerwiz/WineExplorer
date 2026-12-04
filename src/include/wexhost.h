@@ -266,6 +266,9 @@ DWORD WINAPI WexDisplaySet(const WEX_DISPLAY_MODE *mode, BOOL persist);
 #define WEX_WM_CAP_FOREIGN_FRAME 0x02
 #define WEX_WM_CAP_NATIVE_ENV   0x04
 #define WEX_WM_CAP_OBSERVE      0x08
+/* X11: the backend sends _NET_WM_SYNC_REQUEST with each resize of a client that supports it, and reports the client's
+ * answer as OBSERVED with rect and the configure serial (the server has SYNC and libXext loaded). */
+#define WEX_WM_CAP_SYNC_SERIAL  0x10
 
 typedef struct
 {

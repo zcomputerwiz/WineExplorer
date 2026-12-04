@@ -1565,12 +1565,25 @@ static NTSTATUS x11_apply_effects(void *args)
     return STATUS_SUCCESS;
 }
 
+static NTSTATUS x11_wm_capabilities( void *args )
+{
+    struct wm_capabilities_params *params = args;
+
+    pthread_mutex_lock( &x_mutex );
+    params->backend = WEX_WM_BACKEND_X11;
+    params->capabilities = WEX_WM_CAP_X11_PARENT;
+    if (running && sync_event_base) params->capabilities |= WEX_WM_CAP_SYNC_SERIAL;
+    params->err = ERROR_SUCCESS;
+    pthread_mutex_unlock( &x_mutex );
+    return STATUS_SUCCESS;
+}
+
 const struct wm_backend_ops x11_wm_backend =
 {
     WEX_WM_BACKEND_X11, WEX_WM_CAP_X11_PARENT,
     x11_wm_start, x11_wm_next_event, x11_wm_manage, x11_wm_configure,
     x11_wm_set_state, x11_wm_close, x11_wm_release, x11_wm_get_title,
     x11_wm_get_icon, x11_wm_stop, x11_wm_focus, NULL,
-    NULL, NULL, NULL, x11_thumbnails, x11_peek, x11_apply_effects,
+    NULL, x11_wm_capabilities, NULL, x11_thumbnails, x11_peek, x11_apply_effects,
     x11_clock, wm_wait_frame
 };

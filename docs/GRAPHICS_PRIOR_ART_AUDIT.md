@@ -52,7 +52,9 @@ watches the counter. When it reaches the last number, wexhost sends `WEX_WM_OBSE
 and `serial` = the count. An answer to a superseded request is dropped. Client-made changes (ConfigureRequest) stay
 `WEX_WM_CONFIGURE` with serial 0. `scale` is 0. `OBSERVED` and not `CONFIGURE`: the shell's X11 path handles
 `CONFIGURE` by placing the frame again (`fit_dialog`), and ignores `OBSERVED` today. So the shell sees no change until it
-uses the serial. Clients without the protocol get no new events.
+uses the serial. Clients without the protocol get no new events. `WexWmGetCapabilities` reports
+`WEX_WM_CAP_SYNC_SERIAL` while the X11 backend runs with SYNC. Hosted delivery (A2b) keeps the X11 `OBSERVED` as the
+frame's last event and passes it on unmapped, as X11 coordinates are already Wine pixels.
 
 Open for the shell: on Wayland the current serial is on the frame (`__wine_wayland_group_serial`). On X11 the shell does
 not learn it yet: `WexWmConfigure` returns only an error code. Rule 2 needs it returned or published on the host window.
