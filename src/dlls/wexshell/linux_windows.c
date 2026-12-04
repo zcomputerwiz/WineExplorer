@@ -217,6 +217,26 @@ static void client_geometry( const struct linux_window *lw, RECT *client, RECT *
     OffsetRect( client, -window.left, -window.top );
 }
 
+/* The frame around a client rectangle. With per-monitor DPI on, the host's own margins: AdjustWindowRectEx takes the
+ * thread's DPI and AdjustWindowRectExForDpi the window's, while Wine draws the frame with the same metrics at every DPI,
+ * so after a scale change every observation moved the frame by the difference and the native window crept (B231). */
+static void host_frame_rect( HWND host, RECT *rect, DWORD style, DWORD ex_style )
+{
+    RECT window, client;
+    POINT origin = { 0, 0 };
+
+    if (wex_dpi_switch() && host && GetWindowRect( host, &window ) && GetClientRect( host, &client ) &&
+        client.right > 0 && client.bottom > 0 && ClientToScreen( host, &origin ))
+    {
+        rect->left -= origin.x - window.left;
+        rect->top -= origin.y - window.top;
+        rect->right += window.right - (origin.x + client.right);
+        rect->bottom += window.bottom - (origin.y + client.bottom);
+        return;
+    }
+    AdjustWindowRectEx( rect, style, FALSE, ex_style );
+}
+
 static void send_states( struct linux_window *lw, BOOL focused )
 {
     DWORD states = 0;
@@ -515,7 +535,7 @@ static void map_window( const WEX_WM_EVENT *event )
         lw->observed_geometry = mapped.rect;
         lw->min_size = mapped.min_size; lw->max_size = mapped.max_size;
         rect = mapped.rect;
-        AdjustWindowRectEx(&rect,style,FALSE,ex_style);
+        host_frame_rect(lw->host,&rect,style,ex_style);
         SetWindowPos(lw->host,NULL,rect.left,rect.top,rect.right-rect.left,rect.bottom-rect.top,
                      SWP_NOZORDER|SWP_NOACTIVATE|SWP_FRAMECHANGED);
     }
@@ -594,8 +614,11 @@ static void observe_wayland_window(struct linux_window *lw, const WEX_WM_EVENT *
     if (GetWindow(lw->host,GW_OWNER) != wanted_owner)
         SetWindowLongPtrW(lw->host,GWLP_HWNDPARENT,(LONG_PTR)wanted_owner);
     minimized=!!(event->states & WEX_WM_STATE_MINIMIZED);
-    TRACE("host %p observed states %#lx iconic %d pending %d requested %#lx\n",
-          lw->host,event->states,IsIconic(lw->host),lw->state_pending,lw->requested_states);
+    TRACE("host %p observed states %#lx iconic %d pending %d requested %#lx native %s mapped %s scale %Iu geometry pending %d hold %d requested %s\n",
+          lw->host,event->states,IsIconic(lw->host),lw->state_pending,lw->requested_states,
+          wine_dbgstr_rect(&lw->native_snapshot.rect),wine_dbgstr_rect(&event->rect),
+          (ULONG_PTR)GetPropW(lw->host,WEX_WAYLAND_SCALE_PROP),lw->geometry_pending,lw->scale_hold,
+          wine_dbgstr_rect(&lw->requested_geometry));
     lw->observed_states=event->states & WEX_WM_STATE_MINIMIZED;
     if (lw->state_pending && lw->requested_states == lw->observed_states) lw->state_pending=FALSE;
     if (!lw->state_pending && !!IsIconic(lw->host) != minimized)
@@ -621,8 +644,9 @@ static void observe_wayland_window(struct linux_window *lw, const WEX_WM_EVENT *
         if (!EqualRect(&screen,&event->rect))
         {
             style=GetWindowLongW(lw->host,GWL_STYLE); ex_style=GetWindowLongW(lw->host,GWL_EXSTYLE);
-            AdjustWindowRectEx(&frame,style,FALSE,ex_style);
+            host_frame_rect(lw->host,&frame,style,ex_style);
             GetWindowRect(lw->host,&current);
+            TRACE("host %p frame %s current %s\n",lw->host,wine_dbgstr_rect(&frame),wine_dbgstr_rect(&current));
             if (!EqualRect(&frame,&current))
                 SetWindowPos(lw->host,NULL,frame.left,frame.top,frame.right-frame.left,frame.bottom-frame.top,
                              SWP_NOZORDER|SWP_NOACTIVATE|SWP_FRAMECHANGED);
@@ -639,7 +663,7 @@ static void configure_window( struct linux_window *lw, const WEX_WM_EVENT *event
 
     if (!lw->managed || lw->fullscreen || IsZoomed( lw->host ) || IsIconic( lw->host )) return;
     GetWindowRect( lw->host, &window );
-    AdjustWindowRectEx( &rect, style, FALSE, ex_style );
+    host_frame_rect( lw->host, &rect, style, ex_style );
     OffsetRect( &rect, event->rect.left - rect.left, event->rect.top - rect.top );
     if (!(event->flags & WEX_WM_MOVE))
         OffsetRect( &rect, window.left - rect.left, window.top - rect.top );
@@ -795,7 +819,7 @@ static void limit_size( HWND hwnd, SIZE client, POINT *limit )
 {
     RECT rect = { 0, 0, client.cx, client.cy };
     if (client.cx <= 0 && client.cy <= 0) return;
-    AdjustWindowRectEx( &rect, GetWindowLongW( hwnd, GWL_STYLE ), FALSE, GetWindowLongW( hwnd, GWL_EXSTYLE ) );
+    host_frame_rect( hwnd, &rect, GetWindowLongW( hwnd, GWL_STYLE ), GetWindowLongW( hwnd, GWL_EXSTYLE ) );
     if (client.cx > 0) limit->x = rect.right - rect.left;
     if (client.cy > 0) limit->y = rect.bottom - rect.top;
 }
@@ -1083,6 +1107,15 @@ void wex_scale_changed( UINT scale )
         if (!lw->managed || !lw->host || (lw->flags & WEX_WM_NO_BORDER) ||
             !GetPropW( lw->host, WEX_WAYLAND_HOST_PROP )) continue;
         client_geometry( lw, &client, &screen );
+        /* With per-monitor DPI on, a frame that WM_DPICHANGED has not reached yet is about to keep its top left and
+         * grow by the ratio (rule 2): that is what its native client has to answer. Holding the old size took the
+         * client's answer from the old frame for the answer to the change (B231). */
+        if (wex_dpi_switch() && lw->dpi)
+        {
+            UINT old_scale = MulDiv( lw->dpi, 120, USER_DEFAULT_SCREEN_DPI );
+            screen.right = screen.left + MulDiv( screen.right - screen.left, scale, old_scale );
+            screen.bottom = screen.top + MulDiv( screen.bottom - screen.top, scale, old_scale );
+        }
         lw->requested_geometry = screen;
         lw->geometry_requested_at = GetTickCount();
         lw->geometry_pending = TRUE;
@@ -1115,6 +1148,7 @@ static LRESULT CALLBACK host_proc( HWND hwnd, UINT msg, WPARAM wp, LPARAM lp )
          * native observation is in the previous logical coordinate space;
          * multiplying it by the new scale would enlarge and move the frame
          * before the driver's coordinated layout update can complete. */
+        TRACE( "host %p scale message %Iu\n", hwnd, wp );
         wex_scale_changed( wp );   /* converts every window's placement (once per change); this frame's included */
         /* Every hosted frame, whether its group is active or not at this moment: a native client that commits at the
          * new scale drops the group, and following its rectangle (the other scale's logical place) is what the hold
@@ -1194,6 +1228,8 @@ static LRESULT CALLBACK host_proc( HWND hwnd, UINT msg, WPARAM wp, LPARAM lp )
                 lw->geometry_requested_at=GetTickCount();
                 lw->geometry_pending=!EqualRect(&screen,&lw->observed_geometry);
             }
+            TRACE("host %p configure screen %s dpi %u scale %Iu\n",hwnd,wine_dbgstr_rect(&screen),
+                  GetDpiForWindow(hwnd),(ULONG_PTR)GetPropW(hwnd,WEX_WAYLAND_SCALE_PROP));
             WexWmConfigure( lw->window, &client, &screen );
         }
         break;
