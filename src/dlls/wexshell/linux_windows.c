@@ -125,7 +125,8 @@ static WEX_WM_EVENT native_event_to_wine(const WEX_WM_EVENT *event, HWND hwnd)
     UINT scale = 0;
     if (!wayland_mode) return mapped;
     if (!hwnd) hwnd = FindWindowW(L"Shell_TrayWnd",NULL);
-    scale = (ULONG_PTR)GetPropW(hwnd,WEX_WAYLAND_SCALE_PROP);
+    /* A compositor of wex-window manager version 18 says which scale its logical coordinates are in (D6). */
+    scale = event->scale ? event->scale : (ULONG_PTR)GetPropW(hwnd,WEX_WAYLAND_SCALE_PROP);
     if (!scale && host) scale = (ULONG_PTR)GetPropW(FindWindowW(L"Shell_TrayWnd",NULL),WEX_WAYLAND_SCALE_PROP);
     if (!scale) scale = 120;
     mapped.rect.left = MulDiv(event->rect.left,scale,120);
@@ -592,7 +593,7 @@ static void observe_wayland_window(struct linux_window *lw, const WEX_WM_EVENT *
     HWND wanted_owner;
     DWORD style, ex_style;
     BOOL minimized;
-    wex_scale_hold_observation( lw );
+    if (!event->scale) wex_scale_hold_observation( lw );   /* untagged geometry only (D6) */
     mapped = native_event_to_wine( event, lw->host );
     frame = mapped.rect;
     lw->native_snapshot = *event;
@@ -629,7 +630,23 @@ static void observe_wayland_window(struct linux_window *lw, const WEX_WM_EVENT *
     /* After a scale change the shell's own placement is authoritative (wex_scale_changed): the native client's
      * rectangle answers it, with the size the client chose, and is not allowed to write the placement back before
      * it has caught up (the usual two seconds are too short for a client that snaps its size). */
-    if (lw->geometry_pending && (EqualRect(&lw->requested_geometry,&event->rect) ||
+    /* D6 (WAYLAND_PER_MONITOR_DPI.md): a compositor that tags its geometry says which configure of the frame's group
+     * it answers. The frame owns the layout: an answer, current or stale, never moves it, and a client whose answer
+     * differs (a terminal snapping to whole rows) stays in the frame's hole; only a change the native client made on
+     * its own (serial 0) is taken, as a program's own SetWindowPos would be. No size matching, no timers. */
+    if (event->scale)
+    {
+        /* A client-made change in another scale than the frame's is the compositor's relayout for a scale change that
+         * WM_DPICHANGED has not brought to the frame yet: the conversion places the frame (keeping its top left,
+         * growing it by the ratio); following this as well scaled the frame twice (B231). */
+        BOOL relayout = !event->serial && wex_dpi_switch() && lw->dpi &&
+                        event->scale != (DWORD)MulDiv(lw->dpi,120,USER_DEFAULT_SCREEN_DPI);
+        TRACE("host %p serial %lu (group %Iu) scale %lu%s\n",lw->host,event->serial,
+              (ULONG_PTR)GetPropW(lw->host,L"__wine_wayland_group_serial"),event->scale,relayout ? " (relayout)" : "");
+        lw->geometry_pending=event->serial || relayout;
+        lw->scale_hold=FALSE;
+    }
+    else if (lw->geometry_pending && (EqualRect(&lw->requested_geometry,&event->rect) ||
         (lw->scale_hold && scale_answer(&lw->requested_geometry,&event->rect)) ||
         (!lw->interactive && (DWORD)(GetTickCount()-lw->geometry_requested_at)>=(lw->scale_hold ? 10000 : 2000))))
     {
@@ -1162,7 +1179,9 @@ static LRESULT CALLBACK host_proc( HWND hwnd, UINT msg, WPARAM wp, LPARAM lp )
             lw->scale_hold=TRUE;
         }
         else lw->geometry_pending = FALSE;
-        observe_wayland_window(lw,&lw->native_snapshot);
+        /* tagged geometry (D6) is mapped with its own scale when it comes: the saved one needs nothing now, and taking
+         * a client-made one again would undo WM_DPICHANGED's rectangle */
+        if (!lw->native_snapshot.scale) observe_wayland_window(lw,&lw->native_snapshot);
         return 0;
     }
 

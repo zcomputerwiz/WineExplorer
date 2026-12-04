@@ -287,6 +287,8 @@ typedef struct
     DWORD  value;
     SIZE   min_size;      /* MAP, HINTS: client size limits, 0 when none */
     SIZE   max_size;
+    DWORD  serial;        /* Wayland: the hosting group's configure this geometry answers, 0 when the client changed it */
+    DWORD  scale;         /* Wayland: the output scale of the logical geometry (120ths), 0 when the compositor does not say */
 } WEX_WM_EVENT;
 
 /* Called on a wexhost thread for every event, like WEX_AGENT_CALLBACK. */

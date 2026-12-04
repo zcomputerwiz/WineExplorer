@@ -163,6 +163,13 @@ static void got_geometry(void *data, struct wex_foreign_window_v1 *obj,
     window->supplemental_ready = FALSE;
     window->snapshot.rect = (RECT){x,y,x+width,y+height};
 }
+/* D6 (WAYLAND_PER_MONITOR_DPI.md): sent before each geometry by compositors of manager version 18 */
+static void got_geometry_source(void *data, struct wex_foreign_window_v1 *obj, uint32_t serial, uint32_t scale)
+{
+    struct native_window *window = data;
+    window->snapshot.serial = serial;
+    window->snapshot.scale = scale;
+}
 static void got_controller(void *data, struct wex_foreign_window_v1 *obj, const char *handle)
 {
     struct native_window *window = data;
@@ -207,6 +214,7 @@ static const struct wex_foreign_window_v1_listener supplement_listener = {
     .size_hints=got_hints, .done=got_done, .closed=got_closed,
     .controller_handle=got_controller,
     .maximum_size=got_maximum_size,
+    .geometry_source=got_geometry_source,
 };
 static void title(void *data, struct zwlr_foreign_toplevel_handle_v1 *obj, const char *title)
 {
@@ -387,7 +395,7 @@ static void global(void *data, struct wl_registry *registry,uint32_t name,const 
 {
     if (!strcmp(interface,"wex_window_manager_v1") && version >= 3)
     {
-        manager = wl_registry_bind(registry,name,&wex_window_manager_v1_interface,version < 16 ? version : 16);
+        manager = wl_registry_bind(registry,name,&wex_window_manager_v1_interface,version < 18 ? version : 18);
         wex_window_manager_v1_add_listener(manager,&manager_listener,NULL);
     }
     else if (!strcmp(interface,"zwlr_foreign_toplevel_manager_v1") && version >= 3)

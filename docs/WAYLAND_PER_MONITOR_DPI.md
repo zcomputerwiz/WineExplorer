@@ -132,10 +132,12 @@ of the wrong DPI. Patching the timing moved the failures around without removing
    These are adopted as a request to Win32, the way a Win32 program's `SetWindowPos` is.
 2. **Serial.** wexcomp tags every geometry event of a hosted native client with the group serial of the
    `configure_foreign` it answers, or 0 when the client started the change. The shell ignores events whose serial is
-   older than the driver's last one; the driver exposes that on the frame (`__wine_wayland_group_serial`). An event
-   with the current serial is the answer. If its size differs, as a terminal snapping to whole rows does, the frame is
-   not moved and the native client stays in the hole: sway's centre-and-clip (D6a checks what wexcomp does with a
-   client smaller or larger than its hole today).
+   neither 0 nor the driver's last one (a recreated surface restarts its serials, so "older" cannot be compared); the
+   driver exposes the last one on the frame (`__wine_wayland_group_serial`). An event
+   with the current serial is the answer and never moves the frame from the shell. If its size differs, as a terminal
+   snapping to whole rows does, wexcomp's reconfigure transaction resizes the frame's own toplevel to follow it
+   (`wex-scene.c` `reconfigure_commit`; `docs/D6A_NOTES.md` in wexcomp). That is Windows' behaviour too: a console window
+   snaps its own size. The change reaches Win32 as the frame's configure, one path, not as the shell's adoption.
 3. **Scale.** The same event carries the scale wexcomp used for its logical coordinates (120ths). The shell maps with
    that scale, never with a window property or the monitor's DPI.
 4. **One request in flight.** The driver already sends one `configure_foreign` at a time and re-runs
@@ -146,7 +148,9 @@ of the wrong DPI. Patching the timing moved the failures around without removing
    client-started changes.
 
 **Work orders.**
-- **D6a, wexcomp (`wex_foreign_window_v1` v11, manager v18, on G1b's v17).** The new event `geometry_source(serial, scale)`, sent
+- **D6a, wexcomp (manager v18, on G1b's v17).** A foreign window takes its manager's version (its events are numbered
+  by manager version: `controller_handle` since 4, `maximum_size` since 9), so the new event is `since="18"`. The new
+  event `geometry_source(serial, scale)`, sent
   before `geometry` and `done`. The serial is the hosting group's last applied `configure_foreign` serial when the
   geometry results from it, otherwise 0; the scale is that of the output the client's logical coordinates use.
   Test in `tests/wex`: a configured group reports its serial, a client-side resize reports 0, a scale change reports
