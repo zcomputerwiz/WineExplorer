@@ -6,6 +6,24 @@ Convention for experimental items: work that is complete and tested but has no c
 process may set it before then. One helper parses it: `__wine_experimental_enabled(name)` in `include/wine/experimental.h`. Each
 experimental entry below names its feature.
 
+## winewayland.drv, win32u: rotated outputs; frame change on a scale change for hosted frames only (Wine branches `claude/wl-driver-nits` 6fd0ff1c, 76f01ebe and `claude/wl-rotation-fix` 30e81055, 2026-12-04)
+
+* `dlls/winewayland.drv/window.c` (6fd0ff1c): the `WM_WAYLAND_WEX_UPDATE` after a scale change runs the
+  `SWP_FRAMECHANGED` `SetWindowPos` only for a hosted frame (`WEX_WAYLAND_HOST_PROP`); other windows take the refresh
+  without it. Why: every window got a full frame recalculation and repaint per scale change; only a hosted frame's
+  client-hole extents need it, and win32u already changes the others (review nit 4.3 of B208).
+* `dlls/winewayland.drv/wayland_output.c`, `display.c`, `waylanddrv.h` (76f01ebe): the output's `wl_output` transform is
+  read. While it rotates by 90 or 270 degrees the current mode has width and height swapped, and every mode reports
+  `dmDisplayOrientation` (DMDO_90/180/270, mapped as winex11 maps RandR's rotation). Why: a rotated panel kept its
+  landscape mode, so its monitor rectangle and the logical-to-physical map were wrong (review nit 1.6 of B208).
+* `dlls/win32u/sysparams.c` `add_modes` (30e81055): when the emulated current mode kept from the registry has another
+  orientation than the driver's current mode, the physical mode is used. Why: a driver with one host mode (Wayland)
+  gets an emulated mode list; after a rotation the kept landscape mode stayed current while every generated mode had
+  the new orientation, so `EnumDisplaySettings` without `EDS_ROTATEDMODE` listed none. On Windows, rotating changes
+  the current mode.
+* Checked on wexgpo3: orientation 1/2/3/0 for transforms 90/180/270/normal, 800x1280 and 18 portrait modes at 90/270,
+  dpi 144 at scale 1.5 + 90; placement series with the switch on and off; `user32` counts unchanged.
+
 ## win32u: maximized windows follow a new work area in their own DPI; bits survive a surface swap (B232, Wine branch `claude/b232-workarea-dpi` b4057076, 8e863dae, 2026-12-04)
 
 * `dlls/win32u/sysparams.c` (`SPI_SETWORKAREA` with a non-zero uiParam, our re-maximize of the maximized windows on the
