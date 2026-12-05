@@ -74,6 +74,24 @@ void wex_clock_wake(void)
     pthread_mutex_unlock( &clock_mutex );
 }
 
+/* A frame's time in QPC units from its CLOCK_MONOTONIC time in ns (Wayland's frame event, X Present's UST). QPC is
+ * that clock in 100 ns ticks (ntdll's monotonic_counter), so the age of the frame at this moment, taken from the two
+ * clocks, moves the stamp back from the QPC read here. This does not depend on either clock's origin. A time in the
+ * future, or more than a second old (another clock or machine, a stalled reader), is not trusted: the stamp is then
+ * the time of the call. */
+INT64 wex_clock_qpc( INT64 monotonic_ns )
+{
+    LARGE_INTEGER now, frequency;
+    struct timespec ts;
+    INT64 now_ns, age_ns;
+    NtQueryPerformanceCounter( &now, &frequency );
+    clock_gettime( CLOCK_MONOTONIC, &ts );
+    now_ns = (INT64)ts.tv_sec * 1000000000 + ts.tv_nsec;
+    age_ns = now_ns - monotonic_ns;
+    if (age_ns < 0 || age_ns > 1000000000 || !frequency.QuadPart) return now.QuadPart;
+    return now.QuadPart - age_ns * frequency.QuadPart / 1000000000;
+}
+
 /* One composed frame: the count goes up by one, the stamp is the frame's time in QPC units (100 ns, CLOCK_MONOTONIC,
  * ntdll's monotonic_counter), which never goes back; the waiters are woken. */
 void wex_clock_tick( struct dwm_clock_page *page, INT64 qpc )

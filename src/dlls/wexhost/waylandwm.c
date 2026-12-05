@@ -304,29 +304,14 @@ static void clock_disable(void)
     wex_clock_stop(clock_page);
     pthread_mutex_unlock(&clock_page_mutex);
 }
-/* The frame's time in QPC units. The event carries the compositor's frame time in CLOCK_MONOTONIC (the display time
- * when the output reports presentation, else the commit time); QPC is that clock in 100 ns ticks (ntdll's
- * monotonic_counter), so the age of the frame at this moment, taken from the two clocks, moves the stamp back from
- * the QPC read here. This does not depend on either clock's origin. A time in the future, or more than a second old
- * (another clock, a stalled reader), is not trusted: the stamp is then the time of the event's arrival, as before. */
-static INT64 frame_qpc(uint32_t sec_hi,uint32_t sec_lo,uint32_t nsec)
-{
-    LARGE_INTEGER now, frequency;
-    struct timespec ts;
-    INT64 event_ns, now_ns, age_ns;
-    NtQueryPerformanceCounter(&now,&frequency);
-    clock_gettime(CLOCK_MONOTONIC,&ts);
-    now_ns = (INT64)ts.tv_sec * 1000000000 + ts.tv_nsec;
-    event_ns = (INT64)(((UINT64)sec_hi << 32) | sec_lo) * 1000000000 + nsec;
-    age_ns = now_ns - event_ns;
-    if (age_ns < 0 || age_ns > 1000000000 || !frequency.QuadPart) return now.QuadPart;
-    return now.QuadPart - age_ns * frequency.QuadPart / 1000000000;
-}
+/* The event carries the compositor's frame time in CLOCK_MONOTONIC (the display time when the output reports
+ * presentation, else the commit time); wex_clock_qpc turns it into the stamp. */
 static void frame(void *data, struct wex_window_manager_v1 *obj,uint32_t number,uint32_t sec_hi,uint32_t sec_lo,
                   uint32_t nsec)
 {
+    INT64 event_ns = (INT64)(((UINT64)sec_hi << 32) | sec_lo) * 1000000000 + nsec;
     pthread_mutex_lock(&clock_page_mutex);
-    if (clock_page) wex_clock_tick(clock_page,frame_qpc(sec_hi,sec_lo,nsec));
+    if (clock_page) wex_clock_tick(clock_page,wex_clock_qpc(event_ns));
     pthread_mutex_unlock(&clock_page_mutex);
 }
 /* page NULL turns the clock off; readers that still map the old page must stop waiting on it */

@@ -34,6 +34,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <dlfcn.h>
+#include <stdint.h>
 #include <pthread.h>
 #include <time.h>
 #if defined(SONAME_LIBX11) && defined(SONAME_LIBXCOMPOSITE) && defined(SONAME_LIBXFIXES) && defined(SONAME_LIBXRENDER)
@@ -85,13 +86,35 @@ static Damage (*pXDamageCreate)( Display *, Drawable, int );
 static void (*pXDamageDestroy)( Display *, Damage );
 static void (*pXDamageSubtract)( Display *, Damage, XserverRegion, XserverRegion );
 
+/* X Present (docs/GRAPHICS_PRIOR_ART_AUDIT.md A4): the frame clock ticks at the vertical blank that shows a composed
+ * paint, stamped with PresentCompleteNotify's UST, as wexcomp ticks on its output's present event. Wine's configure
+ * probes neither xcb nor libXpresent, so the two requests go through xcb on the Display's own connection
+ * (libX11-xcb), declared here from the public ABI and loaded like Xdamage. Xlib drops the generic events of an
+ * extension without a handler: present_wire keeps them in Xlib's queue as cookies, and compose_event reads them. Only
+ * the first 32 bytes of the protocol's CompleteNotify are read: evtype at 8, serial at 20, UST at 24. */
+typedef struct xcb_connection_t xcb_connection_t;
+typedef struct { unsigned int sequence; } xcb_void_cookie_t;
+static xcb_connection_t *(*pXGetXCBConnection)( Display * );
+static Bool (*(*pXESetWireToEventCookie)( Display *, int, Bool (*)( Display *, XGenericEventCookie *, void * ) ))
+            ( Display *, XGenericEventCookie *, void * );
+static uint32_t (*pxcb_generate_id)( xcb_connection_t * );
+static int (*pxcb_flush)( xcb_connection_t * );
+static xcb_void_cookie_t (*pxcb_present_select_input)( xcb_connection_t *, uint32_t eid, uint32_t window,
+                                                       uint32_t mask );
+static xcb_void_cookie_t (*pxcb_present_notify_msc)( xcb_connection_t *, uint32_t window, uint32_t serial,
+                                                     uint64_t target_msc, uint64_t divisor, uint64_t remainder );
+#define PRESENT_COMPLETE_NOTIFY      1
+#define PRESENT_COMPLETE_NOTIFY_MASK 2
+#define PRESENT_LOST_US              500000   /* a blank that never comes: tick at the paint as without Present */
+
 #define X11_FUNCS \
     FUNC(XQueryTree) FUNC(XGetWindowAttributes) FUNC(XFree) FUNC(XSelectInput) \
     FUNC(XSync) FUNC(XInternAtom) FUNC(XGetSelectionOwner) FUNC(XSetSelectionOwner) \
     FUNC(XCreateSimpleWindow) FUNC(XDestroyWindow) FUNC(XGetWindowProperty) \
     FUNC(XCreatePixmap) FUNC(XFreePixmap) FUNC(XTranslateCoordinates) FUNC(XSendEvent) \
     FUNC(XGrabServer) FUNC(XUngrabServer) FUNC(XChangeProperty) \
-    FUNC(XGetImage) FUNC(XPutImage) FUNC(XCreateGC) FUNC(XFreeGC)
+    FUNC(XGetImage) FUNC(XPutImage) FUNC(XCreateGC) FUNC(XFreeGC) \
+    FUNC(XQueryExtension) FUNC(XGetEventData) FUNC(XFreeEventData)
 #define COMPOSITE_FUNCS \
     FUNC(XCompositeQueryExtension) FUNC(XCompositeQueryVersion) FUNC(XCompositeRedirectSubwindows) \
     FUNC(XCompositeUnredirectSubwindows) FUNC(XCompositeNameWindowPixmap) \
@@ -163,6 +186,13 @@ static long desktop_added_mask;
  * not call Nt* waits or events: it bumps clock_generation, and a Wine thread of the shell waits for it in
  * compose_clock_wait and pulses the Win32 event. */
 static struct dwm_clock_page *clock_page;
+/* X Present (see above): present_conn is set while the root's CompleteNotify events are selected; one NotifyMSC is
+ * outstanding at a time (present_pending), present_again asks for the next blank too (a paint after the request). */
+static xcb_connection_t *present_conn;
+static int present_opcode;
+static uint32_t present_eid, present_serial;
+static BOOL present_pending, present_again;
+static UINT64 present_sent_us;
 /* live thumbnails, replaced as a whole by compose_thumbnails under x_mutex */
 static struct compose_thumb thumbs[WEX_THUMB_MAX];
 static unsigned int thumb_count;
@@ -1551,13 +1581,132 @@ DWORD compose_corner( unsigned long id, unsigned int radius )
     return ERROR_SUCCESS;
 }
 
-/* one composed frame: bump the counter, stamp it, and wake the waiters */
-static void clock_tick(void)
+static UINT64 now_us(void)
 {
-    LARGE_INTEGER now;
-    if (!clock_page) return;
-    NtQueryPerformanceCounter( &now, NULL );
-    wex_clock_tick( clock_page, now.QuadPart );   /* the time of the paint: X11 has no better one */
+    struct timespec ts;
+    clock_gettime( CLOCK_MONOTONIC, &ts );
+    return ts.tv_sec * (UINT64)1000000 + ts.tv_nsec / 1000;
+}
+
+/* one shown frame at shown_us (CLOCK_MONOTONIC): bump the counter, stamp it, and wake the waiters */
+static void clock_tick( UINT64 shown_us )
+{
+    if (clock_page) wex_clock_tick( clock_page, wex_clock_qpc( (INT64)shown_us * 1000 ) );
+}
+
+static BOOL load_present(void)
+{
+    static BOOL tried, loaded;
+    void *lib;
+    if (tried) return loaded;
+    tried = TRUE;
+    if (!(lib = dlopen( SONAME_LIBX11, RTLD_NOW )) ||
+        !(pXESetWireToEventCookie = dlsym( lib, "XESetWireToEventCookie" ))) return FALSE;
+    if (!(lib = dlopen( "libX11-xcb.so.1", RTLD_NOW )) ||
+        !(pXGetXCBConnection = dlsym( lib, "XGetXCBConnection" ))) return FALSE;
+    if (!(lib = dlopen( "libxcb.so.1", RTLD_NOW )) || !(pxcb_generate_id = dlsym( lib, "xcb_generate_id" )) ||
+        !(pxcb_flush = dlsym( lib, "xcb_flush" ))) return FALSE;
+    if (!(lib = dlopen( "libxcb-present.so.0", RTLD_NOW )) ||
+        !(pxcb_present_select_input = dlsym( lib, "xcb_present_select_input" )) ||
+        !(pxcb_present_notify_msc = dlsym( lib, "xcb_present_notify_msc" ))) return FALSE;
+    return loaded = TRUE;
+}
+
+/* Xlib's wire-to-cookie hook for the Present opcode: a copy of the event's first 32 bytes is the cookie's data */
+static Bool present_wire( Display *display, XGenericEventCookie *cookie, void *wire )
+{
+    const unsigned char *bytes = wire;
+    uint16_t evtype;
+    memcpy( &evtype, bytes + 8, sizeof(evtype) );
+    cookie->type = GenericEvent;
+    cookie->serial = 0;
+    cookie->send_event = (bytes[0] & 0x80) != 0;
+    cookie->display = display;
+    cookie->extension = bytes[1];
+    cookie->evtype = evtype;
+    if ((cookie->data = malloc( 32 ))) memcpy( cookie->data, bytes, 32 );
+    return True;
+}
+
+/* Composition on: select the root's CompleteNotify events, or say once why the clock keeps ticking at the paint */
+static void present_start(void)
+{
+    static BOOL reported;
+    const char *missing = NULL;
+    int event, error;
+    present_conn = NULL;
+    present_pending = present_again = FALSE;
+    if (!load_present()) missing = "libX11-xcb, libxcb or libxcb-present";
+    else if (!pXQueryExtension( dpy, "Present", &present_opcode, &event, &error )) missing = "Present extension";
+    else if (!(present_conn = pXGetXCBConnection( dpy ))) missing = "xcb connection";
+    if (missing)
+    {
+        present_opcode = 0;
+        if (!reported) WARN( "no %s: the frame clock ticks when a frame is composed, not when it is shown\n", missing );
+        reported = TRUE;
+        return;
+    }
+    pXESetWireToEventCookie( dpy, present_opcode, present_wire );
+    present_eid = pxcb_generate_id( present_conn );
+    pxcb_present_select_input( present_conn, present_eid, root, PRESENT_COMPLETE_NOTIFY_MASK );
+    pxcb_flush( present_conn );
+    TRACE( "X Present: the frame clock follows the vertical blank\n" );
+}
+
+static void present_stop(void)
+{
+    if (!present_conn) return;
+    pxcb_present_select_input( present_conn, present_eid, root, 0 );
+    pxcb_flush( present_conn );
+    present_conn = NULL;
+    present_pending = FALSE;
+}
+
+/* an event at the root's next vertical blank (target 0, divisor 1: the next MSC) */
+static void present_request(void)
+{
+    pxcb_present_notify_msc( present_conn, root, ++present_serial, 0, 1, 0 );
+    pxcb_flush( present_conn );
+    present_pending = TRUE;
+    present_again = FALSE;
+    present_sent_us = now_us();
+}
+
+/* A paint was composed: without Present it counts now (the caller flushes X right after); with Present it counts at
+ * the blank that shows it, and paints before that blank are the same frame. */
+static void present_paint(void)
+{
+    UINT64 now = now_us();
+    if (!present_conn) clock_tick( now );
+    else if (!present_pending) present_request();
+    else if (now - present_sent_us > PRESENT_LOST_US)
+    {
+        clock_tick( now );
+        present_request();
+    }
+    else present_again = TRUE;
+}
+
+/* CompleteNotify of the outstanding request: the frame was shown at UST */
+static void present_complete( XGenericEventCookie *cookie )
+{
+    const unsigned char *wire;
+    uint32_t serial;
+    UINT64 ust;
+    if (!pXGetEventData( dpy, cookie )) return;
+    if ((wire = cookie->data) && cookie->evtype == PRESENT_COMPLETE_NOTIFY)
+    {
+        memcpy( &serial, wire + 20, sizeof(serial) );
+        memcpy( &ust, wire + 24, sizeof(ust) );
+        if (present_conn && present_pending && serial == present_serial)
+        {
+            present_pending = FALSE;
+            clock_tick( ust );
+            /* a paint after the request may only be shown at the next blank */
+            if (present_again) present_request();
+        }
+    }
+    pXFreeEventData( dpy, cookie );
 }
 
 /* composition went off: stop claiming composed frames and wake any waiter once */
@@ -1627,6 +1776,7 @@ DWORD compose_set( void *display, unsigned long root_window, unsigned long deskt
         if (pXGetSelectionOwner( dpy, selection ) == owner)
             pXSetSelectionOwner( dpy, selection, None, CurrentTime );
         pXDestroyWindow( dpy, owner );
+        present_stop();
         pXSync( dpy, False );
         owner = damage_region = scratch = clip = 0;
         enabled = dirty = tree_dirty = full_repaint = FALSE;
@@ -1688,6 +1838,7 @@ DWORD compose_set( void *display, unsigned long root_window, unsigned long deskt
         return result;
     }
     tree_dirty = TRUE;
+    present_start();
     /* ICCCM manager announcement for clients watching compositor ownership. */
     {
         XEvent message = { 0 };
@@ -1733,6 +1884,11 @@ void compose_event( void *xevent )
     if (event->type == SelectionClear && event->xselectionclear.selection == selection)
     {
         compose_set( dpy, root, desktop, x_error, FALSE );
+        return;
+    }
+    if (event->type == GenericEvent && present_opcode && event->xcookie.extension == present_opcode)
+    {
+        present_complete( &event->xcookie );
         return;
     }
     if (event->type == damage_base)
@@ -1826,13 +1982,6 @@ void compose_event( void *xevent )
 /* P14 measurement: with +wexhost traces each frame waits for the server, and every 2 s the frame count, the average
  * and worst frame time (client and server work) and the full repaints are traced. */
 static struct { UINT64 start, frames, total_us, worst_us, full; } stats;
-
-static UINT64 now_us(void)
-{
-    struct timespec ts;
-    clock_gettime( CLOCK_MONOTONIC, &ts );
-    return ts.tv_sec * (UINT64)1000000 + ts.tv_nsec / 1000;
-}
 
 static void frame_stats( UINT64 begin, BOOL full )
 {
@@ -1928,8 +2077,7 @@ void compose_paint(void)
                        0, 0, 0, 0, 0, 0, width, height );
     pXFixesSetRegion( dpy, damage_region, NULL, 0 );
     dirty = full_repaint = FALSE;
-    /* the frame is composed (the caller flushes X right after): publish it and wake the waiters */
-    clock_tick();
+    present_paint();
     if (begin) frame_stats( begin, full );
 }
 

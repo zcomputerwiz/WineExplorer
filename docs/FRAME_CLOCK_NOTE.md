@@ -103,3 +103,15 @@ a compositor pin change.
   runs in a process that is on its way out, so no surviving waiter observes it; the page is freshly mapped by the new
   shell, so "the counter resumes on a new page" holds trivially. A compositor drop that leaves the Wine clients alive does
   not exist on this path (the X11 composer's off switch, `clock_disable`, does, and is the same `wex_clock_stop`).
+
+## X11 Present (2026-12-04, audit A4)
+
+The X11 tick follows the display, as Wayland's does: after a composed paint `compose.c` asks for `PresentNotifyMSC`
+on the root (target 0, divisor 1: the next MSC) and ticks at the `PresentCompleteNotify` with its UST
+(`CLOCK_MONOTONIC` microseconds), through `wex_clock_qpc`, the conversion Wayland's frame event uses (moved to
+`clock.c`). Paints before that blank are one frame; a paint after the request asks for the next blank too. The
+requests go through xcb on the Display's connection (libX11-xcb, libxcb-present, loaded at run time; both on the
+ISO); Xlib keeps the events in x11wm's queue through `XESetWireToEventCookie`. Fallback, reported once with a
+WARN: no such library, or a server without Present (Xvnc), ticks at the paint as before; a blank that does not come
+within 500 ms (a blanked Xorg screen runs Present at 1 Hz) ticks at the paint. Xvfb runs Present at a fake 60 Hz.
+dwmapi's idle `DwmFlush` deadline is computed from `qpc_composed`, which is now on the blank's phase.

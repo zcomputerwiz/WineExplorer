@@ -229,6 +229,7 @@ struct dwm_clock_page;
 extern void wex_clock_tick(struct dwm_clock_page *page, INT64 qpc);
 extern void wex_clock_stop(struct dwm_clock_page *page);
 extern void wex_clock_wake(void);
+extern INT64 wex_clock_qpc(INT64 monotonic_ns);
 extern NTSTATUS wm_binding(void *args);
 extern NTSTATUS wm_native_info(void *args);
 extern NTSTATUS wm_start_ex(void *args);

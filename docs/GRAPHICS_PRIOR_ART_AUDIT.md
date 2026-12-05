@@ -21,7 +21,7 @@ itself (DWM composes, applications never read their own frames back).
 | Effect requests (materials, corners, shadow) | `WEX_WINDOW_EFFECT` + `WexWmApplyEffects(Ex)`, one material table (`wex_material_default_blend`) | KWin effect plugins over one scene | Shared request and parameters. Keep. |
 | Renderers | X11: `compose.c` (XRender + small CPU blend); Wayland: wexcomp (wlroots + SceneFX GL) | KWin and Mutter: one renderer for both sessions | Two renderers. X11 is maintenance only (A3). |
 | Blur | X11: halving downsample/upsample chain; wexcomp: SceneFX dual Kawase | KWin dual Kawase | Same family, parity rows hold. Keep. |
-| Frame clock (`DwmFlush`) | `clock.c` shared; X11 ticks on composed paint, Wayland on page-flip time | Mutter `ClutterFrameClock`, KWin `RenderLoop`: presentation feedback | Matches on Wayland. X11 has no flip time (A4, small). |
+| Frame clock (`DwmFlush`) | `clock.c` shared; X11 ticks at the X Present blank after a paint (the paint without Present), Wayland on page-flip time | Mutter `ClutterFrameClock`, KWin `RenderLoop`: presentation feedback | Matches on both (A4, to test). |
 | Thumbnails and Peek | One HWND API, backend ops; wexcomp renders offscreen | KWin thumbnails in the scene | Keep. |
 | DComp layers (G4B) | Layer = synchronized `wl_subsurface` + viewport + alpha modifier + dmabuf, rounded clip via `wex_surface_effects_v1` | Chromium Ozone/Wayland overlay delegation; wlroots direct scanout | Same shape. Keep; use upstream protocols first (A5). |
 | Shell keys, session lock | `shellkeys.c` table + X11 grab / Wayland `set_shell_keys` adapters; one D-Bus lock | KWin global shortcuts per backend | Shared core with thin shims. Keep. |
@@ -118,6 +118,12 @@ the X11 session exists for (no GL, Xvfb/VNC, broken KMS). Therefore:
 
 `compose.c` ticks the clock when the paint is composed, not when it is shown. Adding X Present (`DWM_ARCHITECTURE.md`
 4.1) would give the flip time, as on Wayland. Low priority, X11 fallback only.
+
+Written 2026-12-04 (branch `claude/a4-x11-present-1f1da7`, not yet built or tested): after a composed paint
+`compose.c` asks for `PresentNotifyMSC` on the root at the next MSC and ticks `clock.c` with the
+`PresentCompleteNotify` UST, converted by `wex_clock_qpc` (moved from `waylandwm.c`, shared). Paints before that
+blank are one frame. Without libX11-xcb, libxcb-present or the server's Present extension (Xvnc) the tick stays at
+the paint, with one WARN.
 
 ### A5. Upstream protocols before `wex_*` ones
 
