@@ -50,7 +50,10 @@ Both admission sites refuse:
 - ntdll's connect (server.c).
 
 The refusal is logged as `session0: a program connected to the master socket without a launch capability (pid, uid):
-refused`. A refused program never gets a reduced token instead. Paths with `S0_CLIENT=0` are unchanged.
+refused`. The pid and uid come from SO_PEERCRED and are only logged; nothing is decided on them. A refused program
+never gets a reduced token instead. Its connection closes before its first thread's fd arrives, so ntdll ends it with
+"the wineserver refused this program's connection" and exit status 1, not stock Wine's quiet exit 0. Paths with
+`S0_CLIENT=0` are unchanged.
 
 ## wex-s0-run
 
@@ -96,7 +99,7 @@ The lab dev-mode scripts (system-tier-t1, system-tier-perf) still use the old pa
 | lc_variable_unset_refused, lc_descriptor_closed_refused | without the variable or the fd, the connection is refused |
 | lc_wex_s0_run_is_system, lc_wex_s0_run_exit_status, lc_wex_s0_run_unix_every_wine | root gets SYSTEM, the exit status comes back, `--unix` covers every Wine program |
 | lc_domain_state_refresh | the domain state tool runs through `--unix` |
-| lc_wex_s0_run_not_root_eperm, lc_root_launch_request_refused_for_others | non-root callers are refused |
+| lc_wex_s0_run_not_root_eperm, lc_root_launch_request_refused_for_others | non-root callers are refused: the wrapper with EPERM; session 0's own account asking for a root launch gets 5, at accept, because its link is neither a trusted server nor root's |
 | lc_master_socket_refused | a bare master socket connection is refused and logged |
 
 The existing s0_* and gp_* sections must pass unchanged.
