@@ -1,0 +1,105 @@
+kernel: Linux version 6.12.117+deb13-amd64 (debian-kernel@lists.debian.org) (x86_64-linux-gnu-gcc-14 (Debian 14.2.0-19) 14.2.0, GNU ld (GNU Binutils for Debian) 2.44) #1 SMP PREEMPT_DYNAMIC Debian 6.12.117-1 (2026-11-12)
+cmdline: console=ttyS0 rdinit=/init panic=-1 loglevel=3 base
+lsm: lockdown,capability,landlock,yama,apparmor,tomoyo,bpf,ipe,ima,evm
+yama ptrace_scope: 0
+ROW landlock_abi_at_least_6: ABI 6 PASS
+ROW x6_order_correct: exit 0 PASS
+ROW x6_setuid_fixup_clears_caps: exit 0 PASS
+ROW x6_wrong_order_fails_closed: bounding drop refused, setresuid refused PASS
+ROW x12_securebits_refused_at_step1: exit 1 PASS
+ROW x12_no_setuid_fixup_keeps_caps: permitted kept after setresuid PASS
+ROW sig_kill_server_to_domain_dumpable: allowed PASS
+ROW sig_tgkill_server_to_domain_dumpable: allowed PASS
+ROW pidfd_open_server_to_domain_dumpable: allowed (grants nothing by itself) PASS
+ROW sig_pidfd_send_signal_server_to_domain_dumpable: allowed PASS
+ROW pidfd_getfd_server_to_domain_dumpable: allowed PASS
+ROW ptrace_attach_server_to_domain_dumpable: allowed PASS
+ROW process_vm_readv_server_to_domain_dumpable: allowed PASS
+ROW proc_mem_open_server_to_domain_dumpable: allowed PASS
+ROW sig_kill_sibling_to_domain_dumpable: Operation not permitted PASS
+ROW sig_tgkill_sibling_to_domain_dumpable: Operation not permitted PASS
+ROW pidfd_open_sibling_to_domain_dumpable: allowed (grants nothing by itself) PASS
+ROW sig_pidfd_send_signal_sibling_to_domain_dumpable: Operation not permitted PASS
+ROW pidfd_getfd_sibling_to_domain_dumpable: Operation not permitted PASS
+ROW ptrace_attach_sibling_to_domain_dumpable: Operation not permitted PASS
+ROW process_vm_readv_sibling_to_domain_dumpable: Operation not permitted PASS
+ROW proc_mem_open_sibling_to_domain_dumpable: Permission denied PASS
+ROW sig_kill_client_filtered_to_domain_dumpable: Operation not permitted PASS
+ROW sig_tgkill_client_filtered_to_domain_dumpable: Operation not permitted PASS
+ROW pidfd_open_client_filtered_to_domain_dumpable: allowed (grants nothing by itself) PASS
+ROW sig_pidfd_send_signal_client_filtered_to_domain_dumpable: Operation not permitted PASS
+ROW pidfd_getfd_client_filtered_to_domain_dumpable: Operation not permitted PASS
+ROW ptrace_attach_client_filtered_to_domain_dumpable: Operation not permitted PASS
+ROW process_vm_readv_client_filtered_to_domain_dumpable: Operation not permitted PASS
+ROW proc_mem_open_client_filtered_to_domain_dumpable: Permission denied PASS
+ROW sig_delivered_count_dumpable: server's signals delivered: 3 (standard signals may coalesce) PASS
+ROW sig_kill_server_to_domain_nondumpable: allowed PASS
+ROW sig_tgkill_server_to_domain_nondumpable: allowed PASS
+ROW pidfd_open_server_to_domain_nondumpable: allowed (grants nothing by itself) PASS
+ROW sig_pidfd_send_signal_server_to_domain_nondumpable: allowed PASS
+ROW pidfd_getfd_server_to_domain_nondumpable: Operation not permitted PASS
+ROW ptrace_attach_server_to_domain_nondumpable: Operation not permitted PASS
+ROW process_vm_readv_server_to_domain_nondumpable: Operation not permitted PASS
+ROW proc_mem_open_server_to_domain_nondumpable: Permission denied PASS
+ROW sig_kill_sibling_to_domain_nondumpable: Operation not permitted PASS
+ROW sig_tgkill_sibling_to_domain_nondumpable: Operation not permitted PASS
+ROW pidfd_open_sibling_to_domain_nondumpable: allowed (grants nothing by itself) PASS
+ROW sig_pidfd_send_signal_sibling_to_domain_nondumpable: Operation not permitted PASS
+ROW pidfd_getfd_sibling_to_domain_nondumpable: Operation not permitted PASS
+ROW ptrace_attach_sibling_to_domain_nondumpable: Operation not permitted PASS
+ROW process_vm_readv_sibling_to_domain_nondumpable: Operation not permitted PASS
+ROW proc_mem_open_sibling_to_domain_nondumpable: Permission denied PASS
+ROW sig_kill_domain_to_outside_dumpable: Operation not permitted PASS
+ROW sig_tgkill_domain_to_outside_dumpable: Operation not permitted PASS
+ROW pidfd_open_domain_to_outside_dumpable: allowed (grants nothing by itself) PASS
+ROW sig_pidfd_send_signal_domain_to_outside_dumpable: Operation not permitted PASS
+ROW pidfd_getfd_domain_to_outside_dumpable: Operation not permitted PASS
+ROW ptrace_attach_domain_to_outside_dumpable: Operation not permitted PASS
+ROW process_vm_readv_domain_to_outside_dumpable: Operation not permitted PASS
+ROW proc_mem_open_domain_to_outside_dumpable: Permission denied PASS
+ROW sig_kill_outside_to_outside_dumpable: allowed PASS
+ROW sig_tgkill_outside_to_outside_dumpable: allowed PASS
+ROW pidfd_open_outside_to_outside_dumpable: allowed (grants nothing by itself) PASS
+ROW sig_pidfd_send_signal_outside_to_outside_dumpable: allowed PASS
+ROW pidfd_getfd_outside_to_outside_dumpable: allowed PASS
+ROW ptrace_attach_outside_to_outside_dumpable: allowed PASS
+ROW process_vm_readv_outside_to_outside_dumpable: allowed PASS
+ROW proc_mem_open_outside_to_outside_dumpable: allowed PASS
+ROW sig_kill_pgrp_sibling: Operation not permitted PASS
+ROW fsetown_sibling_call: F_SETOWN returned 0 (delivery checked at the target) PASS
+ROW sig_pgrp_not_delivered: SIGUSR1 received: 0 PASS
+ROW sigio_not_delivered_across_domains: SIGIO received: 0 PASS
+ROW filter64_setaffinity_self: allowed PASS
+ROW filter64_setaffinity_other: Operation not permitted PASS
+ROW filter64_prlimit_other: Operation not permitted PASS
+ROW filter64_prlimit_self: allowed PASS
+ROW filter64_setpriority_other: Operation not permitted PASS
+ROW filter64_setpriority_self: allowed PASS
+ROW filter64_io_uring_setup: Function not implemented PASS
+ROW filter64_userfaultfd: Function not implemented PASS
+ROW userfaultfd_device_open_unprivileged: Permission denied PASS
+ROW filter64_userfaultfd_ioctl_range: Operation not permitted PASS
+ROW filter32_setaffinity_other: -1 PASS
+ROW filter32_setaffinity_self: 0 PASS
+ROW filter32_setpriority_other: -1 PASS
+ROW filter32_prlimit_other: -1 PASS
+ROW filter32_userfaultfd: -38 PASS
+ROW filter32_io_uring_setup: -38 PASS
+ROW filter32_userfaultfd_ioctl_range: -1 PASS
+ROW filter_x32_refused: Operation not permitted PASS
+ROW userfaultfd_device_mode: mode 600 uid 0 PASS
+ROW memfd_nondumpable_then_open_self_open: Permission denied PASS
+ROW memfd_open_then_nondumpable_self_open: opened PASS
+ROW memfd_open_then_nondumpable_fstatfs_procfs: f_type 0x9fa0 PASS
+ROW memfd_open_then_nondumpable_access_mode_rdwr: flags 0x8002 PASS
+ROW memfd_open_then_nondumpable_names_the_pid: readlink /proc/155/mem PASS
+ROW memfd_open_then_nondumpable_server_cannot_open_directly: Permission denied PASS
+ROW memfd_open_then_nondumpable_owner_proc_pid_dir: stat ok uid 65534 PASS
+ROW memfd_open_then_nondumpable_owner_proc_pid_mem: stat ok uid 0 PASS
+ROW memfd_open_then_nondumpable_owner_proc_pid_environ: stat ok uid 0 PASS
+ROW memfd_open_then_nondumpable_owner_proc_pid_fd: stat ok uid 0 PASS
+ROW memfd_open_then_nondumpable_owner_proc_pid_maps: stat ok uid 0 PASS
+ROW memfd_open_then_nondumpable_owner_proc_pid_status: stat ok uid 0 PASS
+ROW memfd_open_then_nondumpable_owner_proc_pid_cmdline: stat ok uid 0 PASS
+ROW memfd_open_then_nondumpable_forced_write_readonly_page: written PASS
+ROW memfd_open_then_nondumpable_write_seen_by_process: child exit 0 PASS
