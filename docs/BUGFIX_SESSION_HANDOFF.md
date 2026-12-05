@@ -29,8 +29,16 @@ rows are B231-B234 (its range B230-B234, all used). From 2026-12-04 its new rows
   present before the fix too.
 - Wine `development` c14f732f: G2 56e3fde6 and `claude/dpi-nits` merged onto 30e81055, pinned. Tests on wexgpo3:
   `opengl32:opengl` on Xvfb 9562, 0 failures (the layer test skips), the layer test on headless wexcomp (skips: no
-  dmabuf in WSL), 64- and 32-bit. G3 rebased onto it: `claude/g3-layer-routing` 31a84ddf, compiles, FX VM test next
-  (`side-session-notes/g3-routing.md` in the G3 worktree has the run notes and the STOCK_CHANGES text).
+  dmabuf in WSL), 64- and 32-bit.
+- Wine `development` 4478f7a3: G3 db22a01e merged (experimental, `WINE_EXPERIMENTAL=dcomplayers`), pinned. FX VM runs:
+  31a84ddf never entered the route (the probe's target is a glass sheet without DwmAlpha; refusals were silent);
+  cb76ca06 (target's DC, traced fallback reasons) showed the layer over an opaque white target; db22a01e clears the
+  target's surface. Final: DwmAlpha=1, alpha visual probe 64- and 32-bit, switch on pixel-identical to switch off,
+  every Present a layer commit, one clear, 0 fallbacks, 0 refused buffers. Scripts: scratchpad `wl/g3fx.sh`
+  (`G3_REF`), `g3fx-vm.sh`, `g3fx32.sh`, `vmrun.sh`. Not yet checked: the counters (G4 probe) and multi-layer scenes.
+- BGFX-3: cause found (EGL swap at interval 1 waits for a frame callback; `vblank_mode=0` finishes the file), fix
+  assigned to the winewayland session. The shared Wine config had `core.worktree` again; removed (the main checkout
+  keeps its own in `config.worktree`).
 - Lab: `/root/wine-tools` on wexgpo3 is a stable copy of WE-wl's tools for agents' compile checks; the FX VM has the
   G2 build in `/opt/wine-g2` (relocatable `install-lib`), prefix `/root/g2fx-pfx` with `Graphics=wayland`, and
   `libxkbregistry0` installed.

@@ -7644,3 +7644,28 @@ the presentation part) without `wp_presentation`. Passes on the WineExplorer-FX 
 The same merge set parenthesizes `(!dpi_from) != to_raw` in `win32u/window.c` `map_dpi_winpos` (branch
 `claude/dpi-nits` 9c4d0bf8; no behaviour change, silences `-Wlogical-not-parentheses`).
 
+## wined3d: DirectComposition scenes as compositor layers (G3, 2026-12-04, experimental)
+
+`dlls/wined3d/swapchain.c`, `wined3d_private.h`, `adapter_gl.c`, `wined3d_gl.h` (Wine `claude/g3-layer-routing`
+31e8d927..db22a01e, merged in 4478f7a3; design `WAYLAND_DCOMP_LAYERS.md`, G3).
+
+With `WINE_EXPERIMENTAL=dcomplayers` and the private `WGL_WINE_layer` extension (G2), a DComp target scene the
+compositor can express is no longer composed by wined3d. Each producer swapchain's back buffers are exported once as
+a compositor layer of the target window. Every Present shows the buffer just drawn and rotates (flip model, no
+readback, blit or `wglSwapBuffers`), and waits at most 100 ms for the compositor to release the next buffer. The
+scene's geometry, clip, opacity, rounded corners, filter and z order go to the layers, committed at once on the
+target's DC. A target without a redirection bitmap keeps its window surface cleared under the layers (on entering the
+route, after a client-size change, and at a repaint that left pixels in it).
+
+The rule: offsets and positive scales only, no soft borders, swapchain content only (BGRA/RGBA UNORM, 2-8 buffers, no
+MSAA, not `DXGI_ALPHA_MODE_IGNORE`), rounded clips only as the leaf's whole destination with one circular radius, group
+opacity only over one layer, and a topmost target or one without a redirection bitmap (not a glass sheet without
+DwmAlpha, whose region is cut from composed pixels). Anything else, and any failure (no extension, export or import
+refused, an effect the compositor lacks), keeps the existing routes; export or import failures for the producer's
+life. Each fallback reason is traced once per swapchain (`+dcomplayers`). Off by default; with the switch off the
+behaviour is unchanged.
+
+Test: `scripts/dwm-dcomp-alpha-visual-probe.cpp` on the WineExplorer-FX VM (Mesa svga, wexcomp 3258e502, DwmAlpha=1),
+64- and 32-bit: with the switch every Present is a layer commit and the screen is pixel-identical to the switch-off
+route.
+
