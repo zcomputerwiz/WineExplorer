@@ -1,7 +1,8 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later
  * Copyright 2026 WineExplorer contributors
  *
- * b239-session-backing PID SERVER_PID: B239's native check of the session mapping's backing (Linux, run as root or
+ * b239-session-backing PID SERVER_PID [MEMFD]: B239 and B244 native check of a sealed backing, the session mapping by
+ * default or the memfd MEMFD (wine-user-shared-data for the user shared data) (Linux, run as root or
  * as the Wine processes' user with ptrace rights). A Wine client (PID) must hold the backing only read-only, and
  * neither its own descriptor nor a reopen through /proc may write, map writable shared, grow or shrink it; the
  * wineserver (SERVER_PID) must keep no writable descriptor to it. Prints one line per check and a last line
@@ -22,7 +23,7 @@
 #ifndef F_GET_SEALS
 #define F_GET_SEALS 1034
 #endif
-#define NAME "/memfd:wine-session"
+static const char *NAME = "/memfd:wine-session";  /* or "/memfd:" ARGV[3] (B244: wine-user-shared-data) */
 
 static int failures;
 
@@ -108,9 +109,17 @@ int main( int argc, char **argv )
     char path[96], line[512];
     FILE *maps;
 
-    if (argc < 3) { fprintf( stderr, "usage: %s PID SERVER_PID\n", argv[0] ); return 2; }
+    static char name[80];
+
+    if (argc < 3) { fprintf( stderr, "usage: %s PID SERVER_PID [MEMFD]\n", argv[0] ); return 2; }
     pid = atoi( argv[1] );
     server = atoi( argv[2] );
+    if (argc > 3)
+    {
+        snprintf( name, sizeof(name), "/memfd:%s", argv[3] );
+        NAME = name;
+    }
+    printf( "     backing %s\n", NAME );
 
     /* the client's view must be a read-only shared mapping */
     snprintf( path, sizeof(path), "/proc/%d/maps", pid );
