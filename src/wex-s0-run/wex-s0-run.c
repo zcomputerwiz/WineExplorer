@@ -210,7 +210,7 @@ int main( int argc, char **argv )
     const char *vars[MAX_VARS], *control = NULL;
     char prefix[PATH_MAX], account[64], socket_path[256], capbuf[16], server_bin[PATH_MAX];
     char *envp[MAX_VARS + 8], **args;
-    int nvars = 0, nenv = 0, unix_mode = 0, cap = -1, status, i, tty = -1;
+    int nvars = 0, nenv = 0, unix_mode = 0, cap = -1, status, i, prog, tty = -1;
     struct passwd *pw;
     struct sigaction sa;
     pid_t pid, guardian;
@@ -245,6 +245,7 @@ int main( int argc, char **argv )
         vars[nvars++] = argv[i];
     }
     if (control ? i != argc : i == argc) usage();
+    prog = i;  /* the program and its arguments: argv[prog..] (i is reused below) */
     if (prefix[0] != '/') die( "%s: the prefix must be an absolute path", prefix );
     if (!home) home = prefix;
 
@@ -297,7 +298,7 @@ int main( int argc, char **argv )
     /* the program's argv */
     if (!(args = calloc( argc + 3, sizeof(*args) ))) die( "%s", "out of memory" );
     {
-        int n = 0, first = i;
+        int n = 0, first = prog;
         if (control) { args[n++] = (char *)wineserver; args[n++] = (char *)control; }
         else
         {
