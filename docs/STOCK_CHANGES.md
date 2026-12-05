@@ -17,6 +17,27 @@ experimental entry below names its feature.
 * Tests in `dlls/user32/tests/msg.c` `test_InSendMessage` (other thread; same thread with data 1 and 0) pass on Windows 11;
   lab user32:msg x86_64 and i386 show no new failures.
 
+## wow64: ALPC messages for 32-bit processes as on Windows 11 WoW64 (BNPAD-1, Wine branch `claude/alpc-wow64-tests` 68512813, 2026-12-05)
+
+* `dlls/wow64/wow64_private.h` `alpc_port_message_64to32`: a received message's type gets 0x1000;
+  `alpc_port_message_attributes_64to32`: the context attribute's message and callback ids are left as the caller had them.
+* Why: measured on Windows 11 with `ntdll:alpc` at 32 bit (18 failures before). No Wine module receives ALPC messages
+  in 32-bit code, so only programs see the change.
+* `dlls/ntdll/tests/alpc.c` expects the WoW64 values and skips the token checks where `TokenIsRestricted` fails (BNPAD-2);
+  passes on Windows 11 at 64 and 32 bit and in the lab.
+
+## server, ntdll: ALPC ports with ALPC_PORTFLG_NON_BLOCKING_RECEIVE do not wait for a message (B230 side finding, Wine branch `claude/alpc-nonblocking-receive` 34bf2261, 2026-12-05)
+
+* `server/alpc.c` `alpc_send_receive`: an empty receive on a port created with `ALPC_PORTFLG_NON_BLOCKING_RECEIVE` fails
+  with `STATUS_UNSUCCESSFUL` at once, timeout or not; a synchronous request still waits for its reply.
+* `dlls/ntdll/unix/alpc.c` `NtAlpcConnectPort`: the connection waits for the server's answer as a synchronous request, so
+  a non-blocking client port still connects.
+* Why: CoreMessaging creates its registrar port with flags 0x70000. On Windows 11 (black-box probe) an empty receive on
+  such a port returns at once and leaves the buffer alone; Wine waited, and CoreMessaging sent itself an extra wake-up
+  datagram. This does not fix B230 itself.
+* Test `test_alpc_nonblocking_receive` in `dlls/ntdll/tests/alpc.c` passes on Windows 11 at 64 and 32 bit and in the lab
+  (alpc x86_64 and i386: 0 failures).
+
 ## winewayland.drv, win32u: rotated outputs; frame change on a scale change for hosted frames only (Wine branches `claude/wl-driver-nits` 6fd0ff1c, 76f01ebe and `claude/wl-rotation-fix` 30e81055, 2026-12-04)
 
 * `dlls/winewayland.drv/window.c` (6fd0ff1c): the `WM_WAYLAND_WEX_UPDATE` after a scale change runs the
