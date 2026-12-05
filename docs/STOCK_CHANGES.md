@@ -6,6 +6,15 @@ Convention for experimental items: work that is complete and tested but has no c
 process may set it before then. One helper parses it: `__wine_experimental_enabled(name)` in `include/wine/experimental.h`. Each
 experimental entry below names its feature.
 
+## wow64: ALPC messages for 32-bit processes as on Windows 11 WoW64 (BNPAD-1, Wine branch `claude/alpc-wow64-tests` 68512813, 2026-12-05)
+
+* `dlls/wow64/wow64_private.h` `alpc_port_message_64to32`: a received message's type gets 0x1000;
+  `alpc_port_message_attributes_64to32`: the context attribute's message and callback ids are left as the caller had them.
+* Why: measured on Windows 11 with `ntdll:alpc` at 32 bit (18 failures before). No Wine module receives ALPC messages
+  in 32-bit code, so only programs see the change.
+* `dlls/ntdll/tests/alpc.c` expects the WoW64 values and skips the token checks where `TokenIsRestricted` fails (BNPAD-2);
+  passes on Windows 11 at 64 and 32 bit and in the lab.
+
 ## server, ntdll: ALPC ports with ALPC_PORTFLG_NON_BLOCKING_RECEIVE do not wait for a message (B230 side finding, Wine branch `claude/alpc-nonblocking-receive` 34bf2261, 2026-12-05)
 
 * `server/alpc.c` `alpc_send_receive`: an empty receive on a port created with `ALPC_PORTFLG_NON_BLOCKING_RECEIVE` fails
