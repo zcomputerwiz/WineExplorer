@@ -7832,7 +7832,8 @@ of becoming LocalSystem. Stock files touched:
 - `server/process.c`: `create_process` refuses a parentless connection in session 0 (logged, STATUS_ACCESS_DENIED)
   unless it comes with `WEX_CREATE_LAUNCH_CAP` and a token (development mode, `WEX_SESSION0_DEV=1`, still admits it
   as LocalSystem, logged); `process_join_job`; a job's `terminated` flag and `process_job_ended`, so that an
-  admission never joins a terminated job.
+  admission never joins a terminated job. `server/session0_launchcap.c` keeps the admission's pidfd as the
+  process's `wex_pin_pidfd`.
 - `server/session0_launchcap.c` (new), `server/Makefile.in`: the capability object (a SEQPACKET socket pair with
   SO_PASSCRED and SO_PASSPIDFD, bound to a copy of the issuer's token, its job and its session), the admission
   (SCM_RIGHTS, SCM_CREDENTIALS and SCM_PIDFD checked; a new process with its own token copy per connection), the
@@ -7854,4 +7855,4 @@ mode 0700); every caller that ran Wine as session 0's account moved to it.
 Test: suite section `s0_launchcap` (a LocalService script's wine is LocalService; unset or closed capability refused;
 wex-s0-run gives SYSTEM, passes the exit status, `--unix` covers every Wine program; non-root EPERM; the root request
 refused for others; a bare master socket connection refused and logged; a script started through
-CreateProcessAsUser refused; the domain state refresh).
+CreateProcessAsUser refused; a terminated job admits nothing; the domain state refresh).
