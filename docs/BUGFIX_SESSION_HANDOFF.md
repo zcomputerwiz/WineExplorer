@@ -22,7 +22,10 @@ rows are B231-B234 (its range B230-B234, all used). From 2026-12-04 its new rows
   was restored (cf34eb4c); deleting it breaks `git fetch` in the Wine module. wexcomp branches were not touched.
 - Labs: wexgpo3 is clean (the winewayland session's leftovers deleted, 12 GB); nothing of this session runs there.
   WineExplorer-FX VM: `/opt/wine-g2` holds Wine ca2accdb (G2 runtime, prefix `/root/g2fx-pfx`), `/opt/wine-g3` G3's
-  last build; no Wine or labwc processes left. Test scripts: scratchpad `wl/wr11c.sh` (`WR_REF=<wine ref>`: Xvfb,
+  last build; no Wine or labwc processes left. The VM was powered off and on again at 09:26 (host time) on 2026-12-05:
+  the dropped BGFX-10 attempt wedged its virtual GPU (kworkers in `vmw_fence_wait`, load 16, runs timing out at
+  `opengl.c:2681`); a guest reboot did not help and the next run aborted the VM process. If that recurs, power-cycle
+  with `VBoxManage startvm WineExplorer-FX --type headless` after it stops; ca2accdb then gave 13/12 failures again. Test scripts: scratchpad `wl/wr11c.sh` (`WR_REF=<wine ref>`: Xvfb,
   pixman, FX VM whole `opengl32:opengl`), `wl/vmrun.sh <script>` (runs a script on the FX VM under the timing lock).
 
 ## Round 12 (2026-12-05, merged): BGFX-5
