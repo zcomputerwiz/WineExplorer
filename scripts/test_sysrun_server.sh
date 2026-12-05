@@ -7448,12 +7448,12 @@ ok lc_wex_s0_run_unix_every_wine
 DSKEY='HKLM\Software\WineExplorer\Domain'
 DSCN='HKLM\System\CurrentControlSet\Control\ComputerName'
 lc_cn() { s0_wine reg query "$DSCN\\$1" /v ComputerName 2>/dev/null | tr -d '\r' | awk '/ComputerName/ && NF >= 3 {print $NF}'; }
-DSCN1="$(lc_cn ComputerName)"; DSCN2="$(lc_cn ActiveComputerName)"   # the tool sets the host's name: put back below
+DSCN1="$(lc_cn ComputerName)" || true; DSCN2="$(lc_cn ActiveComputerName)" || true   # the tool sets the host's name: put back below
 s0_wine reg add "$DSKEY" /v FlatName /d WEXLCSTALE /f >/dev/null || fail "s0_launchcap: cannot seed the domain key"
 DSJOIN="$("${S0X[@]}" --unix WINE="$BUILD/wine" /bin/sh "$SRC/installer/scripts/wex-domain-state.sh" --print 2>/dev/null)" || true
 LCRC=0; "${S0X[@]}" --unix WINE="$BUILD/wine" WINEDEBUG=-all /bin/sh "$SRC/installer/scripts/wex-domain-state.sh" \
     </dev/null >/dev/null 2>&1 || LCRC=$?
-DSNOW="$(s0_wine reg query "$DSKEY" /v FlatName 2>/dev/null | tr -d '\r' | awk '/FlatName/ {print $NF}')"
+DSNOW="$(s0_wine reg query "$DSKEY" /v FlatName 2>/dev/null | tr -d '\r' | awk '/FlatName/ {print $NF}')" || true
 [ -z "$DSCN1" ] || s0_wine reg add "$DSCN\\ComputerName" /v ComputerName /d "$DSCN1" /f >/dev/null
 [ -z "$DSCN2" ] || s0_wine reg add "$DSCN\\ActiveComputerName" /v ComputerName /d "$DSCN2" /f >/dev/null
 if [ -z "$DSJOIN" ]; then
@@ -7472,7 +7472,7 @@ import socket, struct, sys
 s = socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET)
 s.connect(sys.argv[1])
 s.send(struct.pack("<5I", 0x30535857, 16, 0, 9, 0))
-print("%08x" % struct.unpack("<3I", s.recv(64)[:12])[1])' "$S0RUN/session0" 2>&1)"
+print("%08x" % struct.unpack("<3I", s.recv(64)[:12])[1])' "$S0RUN/session0" 2>&1)" || true
 [ "$LCST" = c0000022 ] || fail "lc_root_launch_request_refused_for_others: $LCST"
 ok lc_root_launch_request_refused_for_others
 # the old way (runuser to session 0's account, then wine): refused and logged
