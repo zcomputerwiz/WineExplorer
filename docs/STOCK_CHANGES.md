@@ -7975,7 +7975,8 @@ of becoming LocalSystem. Stock files touched:
 - `server/request.c`, `process.h`: `pidfd_pid` shared.
 - `server/protocol.def`: the request `get_launch_capability`.
 - `dlls/ntdll/unix/server.c`: with `WINE_S0_LAUNCH_FD`, `server_init_process` connects through the capability, never
-  the master socket; a gone capability is fatal.
+  the master socket; a gone capability is fatal; the server closing the connection before the first thread's fd (a
+  refusal) is a fatal error (exit 1), not the usual quiet exit 0.
 - `dlls/ntdll/unix/process.c`: session 0's Unix spawns (`__wine_unix_spawnvp`, `fork_and_exec`) hand the child a
   capability of its own.
 
