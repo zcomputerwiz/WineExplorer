@@ -27,6 +27,10 @@ rows are B231-B234 (its range B230-B234, all used). From 2026-12-04 its new rows
   differ" line (rc 0, as on 1edd4dd2); FX VM blur, B148, `es2gears_wayland` and the Wine GL windows stay connected,
   the G2 layer test 50 tests 0 failures 64- and 32-bit. Its early window tests show BGFX-5 (svga bitmap rendering),
   present before the fix too.
+- Wine `development` c14f732f: G2 56e3fde6 and `claude/dpi-nits` merged onto 30e81055, pinned. Tests on wexgpo3:
+  `opengl32:opengl` on Xvfb 9562, 0 failures (the layer test skips), the layer test on headless wexcomp (skips: no
+  dmabuf in WSL), 64- and 32-bit. G3 rebased onto it: `claude/g3-layer-routing` 31a84ddf, compiles, FX VM test next
+  (`side-session-notes/g3-routing.md` in the G3 worktree has the run notes and the STOCK_CHANGES text).
 - Lab: `/root/wine-tools` on wexgpo3 is a stable copy of WE-wl's tools for agents' compile checks; the FX VM has the
   G2 build in `/opt/wine-g2` (relocatable `install-lib`), prefix `/root/g2fx-pfx` with `Graphics=wayland`, and
   `libxkbregistry0` installed.

@@ -7602,3 +7602,45 @@ llvmpipe and the VMSVGA GPU, branch commit 5c8d2e18). Review fixes: the Mica nod
 box, and drawn again everywhere, since an added output may reuse the index of one that had drawn it; a992aa99); a passing
 corner check prints no FAIL lines (12035fff); the handles test creates its screenshot directory (b1ca06f9).
 
+## win32u, opengl32, winewayland.drv: WGL_WINE_layer, DComp layers as compositor subsurfaces (G2, 2026-12-04)
+
+`dlls/opengl32/winegl.xml` (and the files `make_opengl` generates from it: `thunks.c`, `thunks.h`, `unix_thunks.c`,
+`unixlib.h`, `include/wine/wgl.h`), `make_opengl` (one hand-written thunk), `wgl.c`, `include/wine/opengl_driver.h`,
+`dlls/win32u/opengl.c`, `window.c`, `win32u_private.h`, `dlls/winewayland.drv/wayland_layer.c` (new), `opengl.c`,
+`wayland.c`, `wayland_surface.c`, `window.c`, `waylanddrv.h`, `Makefile.in`, `linux-dmabuf-v1.xml` (new),
+`presentation-time.xml` (new), `wex-window-v1.xml` (synced to wexcomp's manager v18), `dlls/opengl32/tests/opengl.c`
+(Wine `claude/g2-layer-surfaces` b1a5122f..56e3fde6, merged in c14f732f; design `WAYLAND_DCOMP_LAYERS.md`, G2).
+
+A private WGL extension, `WGL_WINE_layer`, like Wine's own `WGL_WINE_query_renderer`, for wined3d's DirectComposition
+route (G3). It can:
+
+- create a layer for a window;
+- export a swapchain's back buffers once as dmabufs (`EGL_MESA_image_dma_buf_export`);
+- set a layer's state as one attribute list: position and size, source crop, opacity, corner radius and mask, scaling
+  filter, z order;
+- show a buffer;
+- commit all layers of a window at once, as DComp's Commit does;
+- report the buffer last presented on screen, and which buffers the compositor has released.
+
+win32u converts positions from the window's client coordinates to raw physical ones, as it does for client surfaces.
+It checks buffer counts, buffer sizes and coordinate ranges before use. It advertises the extension only when the
+driver has layers and EGL can export.
+
+On Wayland, each layer is a synchronized `wl_subsurface` of the window surface with an empty input region,
+`wp_viewport` and `wp_alpha_modifier_v1`, and with wexcomp's role-less `wex_surface_effects_v1`.
+`wex_surface_effects_v1` needs manager version 17. The driver binds the manager a second time at 17 for it and keeps
+its own binding at 11, because managers bound at 14 and later receive a per-frame event.
+
+Buffers are imported with `zwp_linux_dmabuf_v1` version 3, checked against its modifier list, and created
+asynchronously. A refused buffer makes the call fail (the caller falls back, logged once) instead of a protocol
+error. A commit applies every layer's state and then commits the window surface. `wp_presentation` feedback reports
+the presented buffer, and `wl_buffer.release` the released ones. Destroying a target window unmaps its layers.
+
+Nothing calls the extension until G3, so default behaviour is unchanged. X11 and other drivers do not offer it.
+Test: `opengl32:opengl` `test_wine_layer`, skipped without the extension, without dmabuf export or import, or (for
+the presentation part) without `wp_presentation`. Passes on the WineExplorer-FX VM (Mesa svga, wexcomp 3258e502),
+64- and 32-bit.
+
+The same merge set parenthesizes `(!dpi_from) != to_raw` in `win32u/window.c` `map_dpi_winpos` (branch
+`claude/dpi-nits` 9c4d0bf8; no behaviour change, silences `-Wlogical-not-parentheses`).
+
