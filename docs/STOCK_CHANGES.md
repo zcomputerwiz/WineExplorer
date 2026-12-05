@@ -7956,3 +7956,32 @@ Test: suite sections `s0_wts` (the token rows) and `s0_userlaunch` (identity, gr
 user's own, the session's Unix environment, the profile in the child's view, wait and exit code, TerminateProcess 5,
 the one resume, A1, an image outside the shared trees 2, the working directory, 1314, 1450, the audit lines, the
 Event Log's 9100 and 9101 entries, N3's token copy staying in session 0).
+
+## B241: session 0's Unix programs come in through launch capabilities (2026-12-05)
+
+Design: docs/SESSION0_LAUNCH_CAPABILITY.md. Server protocol 1012, session link version 16 (on B216 step 2, Wine
+`claude/b241-s0-launch-cap-1173`). A program that connects to session 0's master socket on its own is refused instead
+of becoming LocalSystem. Stock files touched:
+
+- `server/process.c`: `create_process` refuses a parentless connection in session 0 (logged, STATUS_ACCESS_DENIED)
+  unless it comes with `WEX_CREATE_LAUNCH_CAP` and a token; `process_join_job`.
+- `server/session0_launchcap.c` (new), `server/Makefile.in`: the capability object (a SEQPACKET socket pair with
+  SO_PASSCRED and SO_PASSPIDFD, bound to a copy of the issuer's token, its job and its session), the admission
+  (SCM_RIGHTS, SCM_CREDENTIALS and SCM_PIDFD checked; a new process with its own token copy per connection), the
+  request `get_launch_capability` (session 0 only; none for protected processes or registry clients) and
+  `launch_cap_for_root`.
+- `server/session0.c`, `session0.h`, `include/wine/wex_session0.h`: root's links are accepted untrusted, for
+  `WEX_SESSION0_ROOT_LAUNCH` only (a one-use or `--unix` multi-use LocalSystem capability); `WEX_CREATE_LAUNCH_CAP`.
+- `server/request.c`, `process.h`: `pidfd_pid` shared.
+- `server/protocol.def`: the request `get_launch_capability`.
+- `dlls/ntdll/unix/server.c`: with `WINE_S0_LAUNCH_FD`, `server_init_process` connects through the capability, never
+  the master socket; a gone capability is fatal.
+- `dlls/ntdll/unix/process.c`: session 0's Unix spawns (`__wine_unix_spawnvp`, `fork_and_exec`) hand the child a
+  capability of its own.
+
+WineExplorer side: `src/wex-s0-run` (new, root only, installed by `package-wine.sh` as `/usr/local/sbin/wex-s0-run`
+mode 0700); every caller that ran Wine as session 0's account moved to it.
+
+Test: suite section `s0_launchcap` (a LocalService script's wine is LocalService; unset or closed capability refused;
+wex-s0-run gives SYSTEM, passes the exit status, `--unix` covers every Wine program; non-root EPERM; the root request
+refused for others; a bare master socket connection refused and logged; the domain state refresh).
