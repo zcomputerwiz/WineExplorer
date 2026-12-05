@@ -36,8 +36,10 @@ rows are B231-B234 (its range B230-B234, all used). From 2026-12-04 its new rows
   target's surface. Final: DwmAlpha=1, alpha visual probe 64- and 32-bit, switch on pixel-identical to switch off,
   every Present a layer commit, one clear, 0 fallbacks, 0 refused buffers. Scripts: scratchpad `wl/g3fx.sh`
   (`G3_REF`), `g3fx-vm.sh`, `g3fx32.sh`, `vmrun.sh`. Not yet checked: the counters (G4 probe) and multi-layer scenes.
-- BGFX-3: cause found (EGL swap at interval 1 waits for a frame callback; `vblank_mode=0` finishes the file), fix
-  assigned to the winewayland session. The shared Wine config had `core.worktree` again; removed (the main checkout
+- BGFX-3 fixed: Wine `development` de411c4d (swap wait bounded, 8-bit EGL configs first), pinned. Tests: Xvfb 9562/0,
+  wexgpo3 pixman no hang (3 and 4 failures), FX VM unchanged against 4478f7a3. New rows: BGFX-6 (svga run exits after
+  the sync tests, pre-existing), BGFX-7 (`opengl.c:5528`, a fresh 8-8-8-0 surface reads back uninitialized).
+- G2 opaque layers (for G3's `DXGI_ALPHA_MODE_IGNORE`) assigned to the G2 session; G3 wires it after. The shared Wine config had `core.worktree` again; removed (the main checkout
   keeps its own in `config.worktree`).
 - Lab: `/root/wine-tools` on wexgpo3 is a stable copy of WE-wl's tools for agents' compile checks; the FX VM has the
   G2 build in `/opt/wine-g2` (relocatable `install-lib`), prefix `/root/g2fx-pfx` with `Graphics=wayland`, and

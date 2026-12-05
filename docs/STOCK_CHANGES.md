@@ -7669,3 +7669,17 @@ Test: `scripts/dwm-dcomp-alpha-visual-probe.cpp` on the WineExplorer-FX VM (Mesa
 64- and 32-bit: with the switch every Present is a layer commit and the screen is pixel-identical to the switch-off
 route.
 
+## winewayland.drv, win32u: a swap interval never blocks SwapBuffers; 8-bit pixel formats first (2026-12-04)
+
+`dlls/winewayland.drv/opengl.c`, `dlls/win32u/opengl.c` (Wine `claude/bgfx3-wl-swap` 254b93bd, 6ab6d9a7, merged in
+de411c4d; BGFX-3). With a swap interval, EGL's Wayland swap waits for the previous frame's `wl_surface.frame` callback
+with no bound. The compositor sends none for a surface it does not show (hidden, occluded, a render surface without a
+parent), so `wglSwapBuffers` never returned; on Windows it always returns. The driver now sets EGL's interval to 0
+whenever a surface becomes current and paces the swap itself: it requests the frame callback on its own queue before
+`eglSwapBuffers` commits, and at the next swap waits for it for at most the interval times the slowest output's refresh
+period (17 ms without a mode). A visible window still runs at the refresh rate (62.9 swaps/s at interval 1; hidden
+60.5/s on the time bound). win32u lists deep colour EGL configs (more than 8 bits a channel) after the 8-bit ones, as
+Windows drivers do, so `ChoosePixelFormat` for 32-bit RGBA no longer returns RGB10A2 on Mesa/Wayland. Test:
+`opengl32:opengl` on headless wexcomp pixman, 64- and 32-bit, without `vblank_mode`: no hang, 3 and 4 failures (10
+before); Xvfb unchanged (0 failures); the FX VM unchanged (BGFX-5, BGFX-6).
+
