@@ -97,19 +97,21 @@ prefix (`WINEDEBUG=-all`, mscoree/mshtml disabled); no session 0.
 
 No call failed (`failed=0` in all ten runs). Raw output: `/root/b238-wo0c/bench-20261205-110559.txt` on wexgpo3.
 
-### The rule for measuring the 10% gate (agreed with the orchestrator, 2026-12-05)
+### The rule for measuring the 10% gate (orchestrator 2026-12-05; machine rule replaced after the reviewer's G1)
 
 WO-4, WO-8 and WO-9 measure the 10% gate the same way:
 
-1. **Machine and setup:** both routes in **session 0, on one machine, same build, same prefix, same long-lived
-   server.** The old route is the unprotected launch; the new one is the protected route (launcher, helper,
-   admission).
+1. **Machine and setup:** a **QEMU/KVM guest on the release kernel**, as WO-0b runs (WSL's kernel has no Landlock
+   ABI 6, so the protected route cannot run there), with **pinned vCPUs**; both routes in session 0 in that guest,
+   same build, same prefix, same long-lived server. The old route is the unprotected launch; the new one is the
+   protected route (launcher, helper, admission).
 2. **Interleaved A/B:** runs alternate (A, B, A, B, ...); they are not grouped by route.
 3. **Run count:** **at least 11 runs per route and per architecture** (64-bit and 32-bit), each a 200-call burst of
    `scripts/b238-createprocess-bench.c`.
-4. **Locking:** every timed run under `flock -o /mnt/wsl/wex-timing.lock`.
+4. **Locking:** the guest's runs hold `flock -o /mnt/wsl/wex-timing.lock` on the host side for their whole series.
 5. **Pass test:** compare the **medians** per architecture. The gate passes when the protected median is at most
-   1.10 × the unprotected median. Report both medians, the ratio, all run times, the machine and the build.
+   1.10 × the unprotected median. Report both medians, **each route's interquartile range**, the ratio, all run
+   times, the guest's vCPU pinning, the kernel and the build.
 
 The WO-0c numbers below are a reference only; they never stand in for the A route.
 
@@ -119,8 +121,8 @@ The WO-0c numbers below are a reference only; they never stand in for the A rout
   average stayed near 3 throughout (other distributions share the WSL kernel; the exclusive timing lock serializes
   only timed runs that take it). A median of 5 on this machine cannot resolve a 10% difference reliably. WO-4 must
   therefore measure the old and new routes **interleaved** (A/B/A/B in one session, same server, same prefix), with
-  more runs (at least 11 per route and architecture), and compare the medians; or run on a quiet bare-metal or QEMU
-  guest. The numbers above are a reference for orders of magnitude, not the gate's comparison partner.
+  more runs (at least 11 per route and architecture), and compare the medians, in a pinned QEMU/KVM guest (the rule
+  above). The numbers above are a reference for orders of magnitude, not the gate's comparison partner.
 - **This is today's direct-fork route in a plain prefix.** The gate compares the protected route (session 0's
   launcher, helper, admission) against the unprotected route **in session 0 on the same machine and build**; WO-4
   measures both. wexgpo3 has no session 0 set up.

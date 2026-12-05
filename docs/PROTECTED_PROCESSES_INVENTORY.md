@@ -42,17 +42,25 @@ with those parameters: 101/101 (`docs/PROTECTED_PROCESSES_GATES.md`).
 
 | # | Finding | Line(s) | Fix, work order |
 | --- | --- | --- | --- |
-| F1 | `wexsys`'s passwd home is the machine root (`/var/lib/wineexplorer/machine`, `root:wexsys 2775`), writable by the account (known from the design) | `account home` | passwd home `/var/lib/wineexplorer/session0-home`, root-owned 0555, empty; WO-6 |
-| F2 | `wex-session0-services.service` runs session 0's Wine services (services.exe, lsass.exe, svchost.exe, winedevice.exe, plugplay.exe, wexaccounts.exe, wexpolicy.exe) as unconfined `wexsys` processes (known: Q1) | `process *` in that cgroup | `wex-s0-run`; WO-5 |
-| F3 | `wex-domain-join@.service` (Accept=yes, one instance per connection, **root**, `NoNewPrivileges`, no `User=` on the image: checked in the installed unit) runs `wex-domain-join.sh serve` for any client of `wex-domain-join.socket` (root:wexsys 0660), which every session 0 client can reach; its `refresh_state()` starts `wex-domain-state.sh` as `wexsys` through `systemd-run`, an unconfined Wine client (known: design section 2, own-units table, and the join helper's who-may-join question) | `unit wex-domain-join.socket` | `refresh_state()` through `wex-s0-run` (WO-5); the other verbs' dispositions and who may join (WO-6) |
-| F4 | `wex-gpupdate.path` is triggered by a file `wexsys` writes; the root service's Wine step starts an unconfined `wexsys` client (known: Q1; triggering is intended) | `unit wex-gpupdate.path`, `unit wex-gpupdate.timer` | its Wine step through `wex-s0-run`; WO-5 |
+| F1 | `wexsys`'s passwd home is the machine root (`/var/lib/wineexplorer/machine`, `root:wexsys 2775`), writable by the account (known from the design) | `account home` | **B242**; passwd home `/var/lib/wineexplorer/session0-home`, root-owned 0555, empty; WO-6 takes B242 over or references it (fixed once) |
+| F2 | `wex-session0-services.service` runs session 0's Wine services (services.exe, lsass.exe, svchost.exe, winedevice.exe, plugplay.exe, wexaccounts.exe, wexpolicy.exe) as unconfined `wexsys` processes (known: Q1) | `process *` in that cgroup | moves onto `wex-s0-run` with B241 (aimed at batch 1174; no second launcher); WO-5 then adds Landlock, seccomp and the helper cgroup to `wex-s0-run` and its admission. **The F2 dispositions keep matching until WO-5**: after B241 the services still run unconfined, only through the one launcher |
+| F3 | `wex-domain-join@.service` (Accept=yes, one instance per connection, **root**, `NoNewPrivileges`, no `User=` on the image: checked in the installed unit) runs `wex-domain-join.sh serve` for any client of `wex-domain-join.socket` (root:wexsys 0660), which every session 0 client can reach; its `refresh_state()` starts `wex-domain-state.sh` as `wexsys` through `systemd-run`, an unconfined Wine client (known: design section 2, own-units table, and the join helper's who-may-join question) | `unit wex-domain-join.socket` | `refresh_state()` onto `wex-s0-run` with B241, confined by WO-5; who may join is **B243**, which WO-6 takes over or references (fixed once) |
+| F4 | `wex-gpupdate.path` is triggered by a file `wexsys` writes; the root service's Wine step starts an unconfined `wexsys` client (known: Q1; triggering is intended) | `unit wex-gpupdate.path`, `unit wex-gpupdate.timer` | its Wine step onto `wex-s0-run` with B241, confined by WO-5 |
 | F5 | `user@996.service` (`wexsys`'s systemd user manager) is `static`, not masked, as the design requires; nothing runs it today (no PAM login, no linger) | `usermgr user@996*` | `systemctl mask user@<uid>.service` in setup; WO-6 |
 | F6 | `/etc/security/access.conf` is empty; the design adds `-:wexsys:ALL` (counts only in `login`, the one stack that calls `pam_access`) | `pam access.conf` | setup writes the line; WO-6 |
-| F7 | cron is installed (live-build adds it), with neither `/etc/cron.allow` nor `/etc/cron.deny`; `crontab` is setgid, so `PR_SET_NO_NEW_PRIVS` (set on every `wexsys` process found: `NoNewPrivs: 1`) already stops it | `cron *` | the X3 "neither file" case: create `/etc/cron.deny` with `wexsys` only (everyone else's permission unchanged), remove any `wexsys` crontab; WO-6 |
+| F7 | cron is installed (live-build adds it), with neither `/etc/cron.allow` nor `/etc/cron.deny`; `crontab` is setgid; `PR_SET_NO_NEW_PRIVS` (set on every `wexsys` process found: `NoNewPrivs: 1`, all started by the service units) stops it there. **Not on every path yet**: `wex-s0-run` started from a root shell does not set NoNewPrivs, so F7 is not stopped on that path until B241 R4 (`prctl(PR_SET_NO_NEW_PRIVS)` after the uid change, asked of X0 by the reviewer) | `cron *` | the X3 "neither file" case: create `/etc/cron.deny` with `wexsys` only (everyone else's permission unchanged), remove any `wexsys` crontab; WO-6 |
 | F8 | The server's and the services' bounding sets are full (`CapBnd: 000001ffffffffff`); the design says the server's unit keeps an empty `CapabilityBoundingSet=`. Not a route today (all other capability sets are 0 and `NoNewPrivs` is 1, so no exec can gain a capability), but the design's statement is not yet true | `process *` `CapBnd` | `CapabilityBoundingSet=` (empty) on `wex-session0.service` and the services unit, checked by the server at start-up; WO-3 |
 
 No line showed a route the design did not already know, except F5's "static" state (the design assumed it would be
 masked), F8, and the device and namespace lines explained below, which extend the design's expected list.
+
+Dependencies (reviewer, WO-0 review): every "NNP" disposition below assumes NoNewPrivs on every `wexsys` process; it
+holds for the processes the units start, and for `wex-s0-run` from a root shell only after B241 R4. One launcher
+only: F2, F3's `refresh_state()` and F4 move onto `wex-s0-run` with B241; WO-5 confines `wex-s0-run`. The
+`wex-s0.scope` row is a placeholder that WO-3 renames to its real scope name.
+
+**Release mode (WO-9's enabling gate):** `b238-route-inventory-check.py --strict` fails on any FINDING as well as
+on an unexplained line. Protection is enabled only when a fresh release image passes it on BIOS and UEFI.
 
 ## Dispositions
 
@@ -92,11 +100,12 @@ Rows are matched in order; the first match wins. Keys and details are `fnmatch` 
 | `groups` | `wexsys` | `allow-listed=yes` | primary group |
 | `groups` | `wexsession0` | `allow-listed=yes` | session 0's system group |
 | `home-file` | `*` | | FINDING F1: nothing may exist in the passwd home (WO-6) |
-| `process` | `wineserver` | `*CapBnd:000001ffffffffff*` | FINDING F8 (WO-3): full bounding set |
+| `process` | `*` | `*cgroup /system.slice/wex-session0-services.service *CapBnd:*[1-9a-f]* CapAmb:*` | FINDING F2 (WO-5) and F8 (WO-3): unconfined Wine service with a non-empty bounding set |
+| `process` | `*` | `*CapBnd:*[1-9a-f]* CapAmb:*` | FINDING F8 (WO-3): any non-empty bounding set on a `wexsys` process, ahead of every other process row so that no later row hides it |
 | `process` | `wineserver` | `*cgroup /system.slice/wex-session0.service *` | the server: outside every domain by design |
 | `process` | `*` | `*cgroup /system.slice/wex-session0-services.service *` | FINDING F2 (WO-5): today unconfined Wine services; NoNewPrivs 1, no capabilities |
 | `process` | `*` | `*cgroup /system.slice/wex-session0.service/*` | started by the server inside its own unit: allowed by the sweep |
-| `process` | `*` | `*cgroup /wex.slice/wex-s0.scope/*` | inside the helper's delegated subtree (after WO-3; name to match the implementation) |
+| `process` | `*` | `*cgroup /wex.slice/wex-s0.scope/*` | inside the helper's delegated subtree (placeholder name: WO-3 renames this glob to its real scope, G8) |
 | `usermgr` | `user@*.state` | `inactive (enabled: masked)` | as designed |
 | `usermgr` | `user@*.state` | `inactive *` | FINDING F5 (WO-6): not masked; nothing runs it today |
 | `usermgr` | `user@*` | `masked` | as designed |
@@ -108,8 +117,23 @@ Rows are matched in order; the first match wins. Keys and details are `fnmatch` 
 | `setid` | `/usr/lib/xorg/Xorg.wrap` | | Debian's; NNP on every `wexsys` process ignores setuid/setgid bits |
 | `setid` | `/usr/sbin/pppd` | `-rwsr-xr--*root:dip*` | not executable by `wexsys` (not in `dip`) |
 | `setid` | `/usr/bin/crontab` | | FINDING F7 (WO-6) for the allow/deny files; NNP stops it today |
-| `setid` | `/usr/bin/*` | | Debian's setuid/setgid tools (passwd, chfn, chsh, gpasswd, newgrp, su, sudo, mount, umount, fusermount3, pkexec, chage, expiry, vmware-user-suid-wrapper): NNP on every `wexsys` process (`NoNewPrivs: 1`) means their bits give nothing; su, sudo and pkexec also need authentication `wexsys` cannot give |
-| `setid` | `/usr/lib/*` | | Debian's helpers (dbus-daemon-launch-helper, polkit-agent-helper-1, utempter): NNP; the D-Bus launch helper only starts activatable system services (`dbus` rows) |
+| `setid` | `/usr/bin/passwd` | `*root:root passwd` | Debian's setuid/setgid tools, named one by one so that a new one shows as unexplained: NNP on every `wexsys` process started through the service units (`NoNewPrivs: 1`; not yet on every path, G3) means their bits give nothing; su, sudo and pkexec also need authentication `wexsys` cannot give |
+| `setid` | `/usr/bin/chfn` | `*root:root passwd` | as `passwd` |
+| `setid` | `/usr/bin/chsh` | `*root:root passwd` | as `passwd` |
+| `setid` | `/usr/bin/gpasswd` | `*root:root passwd` | as `passwd` |
+| `setid` | `/usr/bin/chage` | `*root:shadow passwd` | as `passwd` |
+| `setid` | `/usr/bin/expiry` | `*root:shadow passwd` | as `passwd` |
+| `setid` | `/usr/bin/newgrp` | `*root:root login` | as `passwd` |
+| `setid` | `/usr/bin/su` | `*root:root util-linux` | as `passwd` |
+| `setid` | `/usr/bin/sudo` | `*root:root sudo` | as `passwd` |
+| `setid` | `/usr/bin/pkexec` | `*root:root pkexec` | as `passwd` |
+| `setid` | `/usr/bin/mount` | `*root:root mount` | as `passwd` |
+| `setid` | `/usr/bin/umount` | `*root:root mount` | as `passwd` |
+| `setid` | `/usr/bin/fusermount3` | `*root:root fuse3` | as `passwd` |
+| `setid` | `/usr/bin/vmware-user-suid-wrapper` | `*root:root open-vm-tools-desktop` | as `passwd` |
+| `setid` | `/usr/lib/dbus-1.0/dbus-daemon-launch-helper` | `*root:messagebus dbus` | NNP; it only starts activatable system services (`dbus` rows) |
+| `setid` | `/usr/lib/polkit-1/polkit-agent-helper-1` | `*root:root polkitd` | NNP; authentication `wexsys` cannot give |
+| `setid` | `/usr/lib/x86_64-linux-gnu/utempter/utempter` | `*root:utmp libutempter0` | NNP |
 | `setid` | `/usr/sbin/unix_chkpwd` | | PAM's password checker: NNP |
 | `filecaps` | `getcap` | `not installed` | no file capabilities can be listed; NNP blocks file capabilities anyway |
 | `filecaps` | `*` | | file capabilities do not apply under NNP |
@@ -119,7 +143,19 @@ Rows are matched in order; the first match wins. Keys and details are `fnmatch` 
 | `unit` | `dbus.socket` | | the system bus; activation rows above |
 | `unit` | `spice-vdagentd.socket` | | VM guest agent (root), serves the desktop's agent; no `wexsys` process |
 | `unit` | `syslog.socket` | | no syslog daemon in the image (inactive) |
-| `unit` | `systemd-*.socket` | | systemd's own sockets: root services, varlink APIs check the caller's uid; none starts a `wexsys` process |
+| `unit` | `systemd-creds.socket` | | systemd's own sockets, named one by one so that a new one shows as unexplained: root services (networkd its own user), varlink APIs check the caller's uid; none starts a `wexsys` process |
+| `unit` | `systemd-hostnamed.socket` | | as `systemd-creds.socket` |
+| `unit` | `systemd-initctl.socket` | | as `systemd-creds.socket` (FIFO, 0600) |
+| `unit` | `systemd-journald.socket` | | as `systemd-creds.socket` |
+| `unit` | `systemd-journald-dev-log.socket` | | as `systemd-creds.socket` |
+| `unit` | `systemd-journald-audit.socket` | | as `systemd-creds.socket` (netlink, disabled) |
+| `unit` | `systemd-networkd.socket` | | as `systemd-creds.socket` (netlink, disabled) |
+| `unit` | `systemd-pcrextend.socket` | | as `systemd-creds.socket` (0600) |
+| `unit` | `systemd-pcrlock.socket` | | as `systemd-creds.socket` (0600) |
+| `unit` | `systemd-rfkill.socket` | | as `systemd-creds.socket` |
+| `unit` | `systemd-sysext.socket` | | as `systemd-creds.socket` |
+| `unit` | `systemd-udevd-control.socket` | | as `systemd-creds.socket` |
+| `unit` | `systemd-udevd-kernel.socket` | | as `systemd-creds.socket` (netlink) |
 | `unit` | `uuidd.socket` | | runs as `uuidd` |
 | `unit` | `wex-accountsd.socket` | | `wexaccounts` account, root:root 0660: not reachable by `wexsys` |
 | `unit` | `wex-domain-join.socket` | | FINDING F3 (WO-5, WO-6): root per connection, reachable by group `wexsys`; starts an unconfined `wexsys` Wine client |
