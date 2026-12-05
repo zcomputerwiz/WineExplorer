@@ -7435,7 +7435,7 @@ for s in WexLcRun WexLcUnset WexLcClosed; do s0_wine sc delete "$s" >/dev/null 2
 "${S0X[@]}" WINEDEBUG=-all "$LC/wtsprobe64.exe" report "$(winpath "$LC/root.txt")" </dev/null >/dev/null 2>&1
 [ "$(lc_val root.txt user)" = S-1-5-18 ] || { cat "$LC/root.txt" >&2; fail lc_wex_s0_run_is_system; }
 ok lc_wex_s0_run_is_system
-"${S0X[@]}" WINEDEBUG=-all cmd.exe /c exit 7 </dev/null >/dev/null 2>&1; LCRC=$?
+LCRC=0; "${S0X[@]}" WINEDEBUG=-all cmd.exe /c exit 7 </dev/null >/dev/null 2>&1 || LCRC=$?
 [ "$LCRC" = 7 ] || fail "lc_wex_s0_run_exit_status: $LCRC"
 ok lc_wex_s0_run_exit_status
 "${S0X[@]}" --unix WINEDEBUG=-all /bin/sh "$LC/twice.sh" </dev/null >/dev/null 2>&1
@@ -7450,9 +7450,9 @@ DSCN='HKLM\System\CurrentControlSet\Control\ComputerName'
 lc_cn() { s0_wine reg query "$DSCN\\$1" /v ComputerName 2>/dev/null | tr -d '\r' | awk '/ComputerName/ && NF >= 3 {print $NF}'; }
 DSCN1="$(lc_cn ComputerName)"; DSCN2="$(lc_cn ActiveComputerName)"   # the tool sets the host's name: put back below
 s0_wine reg add "$DSKEY" /v FlatName /d WEXLCSTALE /f >/dev/null || fail "s0_launchcap: cannot seed the domain key"
-DSJOIN="$("${S0X[@]}" --unix WINE="$BUILD/wine" /bin/sh "$SRC/installer/scripts/wex-domain-state.sh" --print 2>/dev/null)"
-"${S0X[@]}" --unix WINE="$BUILD/wine" WINEDEBUG=-all /bin/sh "$SRC/installer/scripts/wex-domain-state.sh" \
-    </dev/null >/dev/null 2>&1; LCRC=$?
+DSJOIN="$("${S0X[@]}" --unix WINE="$BUILD/wine" /bin/sh "$SRC/installer/scripts/wex-domain-state.sh" --print 2>/dev/null)" || true
+LCRC=0; "${S0X[@]}" --unix WINE="$BUILD/wine" WINEDEBUG=-all /bin/sh "$SRC/installer/scripts/wex-domain-state.sh" \
+    </dev/null >/dev/null 2>&1 || LCRC=$?
 DSNOW="$(s0_wine reg query "$DSKEY" /v FlatName 2>/dev/null | tr -d '\r' | awk '/FlatName/ {print $NF}')"
 [ -z "$DSCN1" ] || s0_wine reg add "$DSCN\\ComputerName" /v ComputerName /d "$DSCN1" /f >/dev/null
 [ -z "$DSCN2" ] || s0_wine reg add "$DSCN\\ActiveComputerName" /v ComputerName /d "$DSCN2" /f >/dev/null
@@ -7464,7 +7464,7 @@ fi
 ok lc_domain_state_refresh
 # not root: the wrapper says EPERM, and session 0 refuses the request itself (session 0's own account asks)
 install -m 0755 "$S0RUNBIN" "$LC/wex-s0-run-copy"
-LCOUT="$(cd / && runuser -u "$STD" -- "$LC/wex-s0-run-copy" cmd.exe 2>&1)"; LCRC=$?
+LCRC=0; LCOUT="$(cd / && runuser -u "$STD" -- "$LC/wex-s0-run-copy" cmd.exe 2>&1)" || LCRC=$?
 [ "$LCRC" = 126 ] && grep -q 'Operation not permitted' <<<"$LCOUT" || { echo "$LCOUT" >&2; fail "lc_wex_s0_run_not_root_eperm: $LCRC"; }
 ok lc_wex_s0_run_not_root_eperm
 LCST="$(cd / && runuser -u "$S0U" -- python3 -I -c '
@@ -7476,8 +7476,9 @@ print("%08x" % struct.unpack("<3I", s.recv(64)[:12])[1])' "$S0RUN/session0" 2>&1
 [ "$LCST" = c0000022 ] || fail "lc_root_launch_request_refused_for_others: $LCST"
 ok lc_root_launch_request_refused_for_others
 # the old way (runuser to session 0's account, then wine): refused and logged
+LCRC=0
 (cd / && runuser -u "$S0U" -- env -i WINEPREFIX="$M" HOME="$M" PATH=/usr/bin:/bin WINEDEBUG=-all \
-    timeout 60 "$BUILD/wine" "$LC/wtsprobe64.exe" report "$(winpath "$LC/old.txt")" </dev/null >/dev/null 2>&1); LCRC=$?
+    timeout 60 "$BUILD/wine" "$LC/wtsprobe64.exe" report "$(winpath "$LC/old.txt")" </dev/null >/dev/null 2>&1) || LCRC=$?
 [ "$LCRC" != 0 ] && [ ! -s "$LC/old.txt" ] || fail "lc_master_socket_refused: rc $LCRC"
 ok lc_master_socket_refused
 rm -rf "$LC"
