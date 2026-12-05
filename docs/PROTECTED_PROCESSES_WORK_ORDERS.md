@@ -114,6 +114,9 @@ depend on the implementation and their first results can change it.
   `MAXIMUM_ALLOWED`, generic rights, duplication, debug, jobs, the K7 requests sent directly); every existing `s0_*`
   section unchanged.
 - **Gate:** the reviewer's review; conformance tests pass on Wine and Windows; no change for unprotected processes.
+- **B245 first:** the review found that `new_thread` into another process had no access check (every build, not
+  only protected processes). Its fix is WO-2's first commit, on its own so it can be cherry-picked: creating the
+  initial thread needs `PROCESS_CREATE_THREAD`, except for the process's own creator.
 
 ## WO-3: the native helper, credentials, cgroups, sandbox (§2: X1, X5, X6, X12, S1, K2, K6, V8)
 
@@ -190,6 +193,19 @@ depend on the implementation and their first results can change it.
 
 ## WO-9: enable protection
 
+- **Settle WO-2's open review items first** (the reviewer's WO-2 review, 2026-12-05; details in
+  `PROTECTED_PROCESSES_WO2.md`, "Review"). Each needs its measurement or fix, a test row, and the reviewer's sign-off
+  before the switch below:
+  - **D1, same-access duplication into an unrelated process.** WO-2 checks only growth of access when a handle to a
+    protected target is duplicated. Measure on Windows (own probe, from `C:\Excluded`) whether duplicating such a
+    handle with the same access into an unrelated process works; if Windows strips or refuses it, apply
+    `protection_permits( obj, access, dst )` on every duplication of a protected target.
+  - **D2, a sandboxed job's process escaping by asking for a protected level.** WO-2 skips the inherited job for a
+    level that may not join one. It must fail closed (error 5) where the job chain would keep the process, and skip
+    the job only where breakaway is allowed.
+  - **D3, the debug object at creation.** Settled in WO-2 (Wine `claude/b238-wo2-server-core`, the D3 commit): the
+    creator and the debug object (its creator's level) must both dominate the requested level, else error 5. Recheck it with the WO-3 probe
+    mode (protected creators, inherited debugger).
 - **Rerun every pre-enable gate on the release image:** WO-0a inventory (no unexplained line), WO-0b kernel rows and
   the server's forced-write self-test on the shipped kernel and boot parameters, the WO-0c benchmark (at most 10%),
   B239 sealed (no fallback taken), B241, the full `s0_protect` section, every existing `s0_*` section and the GPO lab
