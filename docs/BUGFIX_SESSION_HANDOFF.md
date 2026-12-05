@@ -41,6 +41,10 @@ rows are B231-B234 (its range B230-B234, all used). From 2026-12-04 its new rows
   the sync tests, pre-existing), BGFX-7 (`opengl.c:5528`, a fresh 8-8-8-0 surface reads back uninitialized).
 - G2 opaque layers (for G3's `DXGI_ALPHA_MODE_IGNORE`) assigned to the G2 session; G3 wires it after. The shared Wine config had `core.worktree` again; removed (the main checkout
   keeps its own in `config.worktree`).
+- Opaque layers merged: Wine 2e213be3 (G2 `claude/g2-opaque-layers` acd9e4b1, G3 `claude/g3-opaque-layers` 4ecfd8cb),
+  probe `--ignore` (G3's 80c765ed). FX VM: layer test 56/0 (opaque part skipped), `--ignore` falls back on the refused
+  XB24 import, alpha probe still 164 layer commits; screens identical to switch off. BGFX-9: positive path untested
+  (svga lists no XB24). The shared Wine config had `core.worktree` again before the push; removed.
 - Lab: `/root/wine-tools` on wexgpo3 is a stable copy of WE-wl's tools for agents' compile checks; the FX VM has the
   G2 build in `/opt/wine-g2` (relocatable `install-lib`), prefix `/root/g2fx-pfx` with `Graphics=wayland`, and
   `libxkbregistry0` installed.

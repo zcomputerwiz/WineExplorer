@@ -7644,6 +7644,14 @@ the presentation part) without `wp_presentation`. Passes on the WineExplorer-FX 
 The same merge set parenthesizes `(!dpi_from) != to_raw` in `win32u/window.c` `map_dpi_winpos` (branch
 `claude/dpi-nits` 9c4d0bf8; no behaviour change, silences `-Wlogical-not-parentheses`).
 
+Opaque layers (Wine `claude/g2-opaque-layers` 158bf36b, acd9e4b1, merged in 2e213be3): `WGL_LAYER_OPAQUE_WINE` (0
+or 1) marks a layer's buffers as having no alpha, for `DXGI_ALPHA_MODE_IGNORE`; the next `wglSetLayerBuffersWINE`
+takes it. On Wayland the same dmabufs are imported with the X variant of the exported format (AB24 as XB24, AR24 as
+XR24). A compositor that does not list that variant refuses the import, and the call fails as before, so the caller
+falls back. While a layer is fully opaque and not rounded, its surface gets an opaque region. Test: `test_wine_layer`
+skips the opaque part when the variant is not listed. The FX VM (Mesa svga) lists AB24, AR24 and XR24 but not XB24,
+so the positive path is untested there (BGFX-9).
+
 ## wined3d: DirectComposition scenes as compositor layers (G3, 2026-12-04, experimental)
 
 `dlls/wined3d/swapchain.c`, `wined3d_private.h`, `adapter_gl.c`, `wined3d_gl.h` (Wine `claude/g3-layer-routing`
@@ -7658,7 +7666,8 @@ target's DC. A target without a redirection bitmap keeps its window surface clea
 route, after a client-size change, and at a repaint that left pixels in it).
 
 The rule: offsets and positive scales only, no soft borders, swapchain content only (BGRA/RGBA UNORM, 2-8 buffers, no
-MSAA, not `DXGI_ALPHA_MODE_IGNORE`), rounded clips only as the leaf's whole destination with one circular radius, group
+MSAA; `DXGI_ALPHA_MODE_IGNORE` producers become opaque layers, Wine `claude/g3-opaque-layers` 4ecfd8cb, merged in
+2e213be3), rounded clips only as the leaf's whole destination with one circular radius, group
 opacity only over one layer, and a topmost target or one without a redirection bitmap (not a glass sheet without
 DwmAlpha, whose region is cut from composed pixels). Anything else, and any failure (no extension, export or import
 refused, an effect the compositor lacks), keeps the existing routes; export or import failures for the producer's
@@ -7667,7 +7676,8 @@ behaviour is unchanged.
 
 Test: `scripts/dwm-dcomp-alpha-visual-probe.cpp` on the WineExplorer-FX VM (Mesa svga, wexcomp 3258e502, DwmAlpha=1),
 64- and 32-bit: with the switch every Present is a layer commit and the screen is pixel-identical to the switch-off
-route.
+route. With `--ignore` (an IGNORE swap chain) the FX VM refuses the opaque import (no XB24), the producer falls back,
+and the screen is pixel-identical to the switch-off route.
 
 ## winewayland.drv, win32u: a swap interval never blocks SwapBuffers; 8-bit pixel formats first (2026-12-04)
 
