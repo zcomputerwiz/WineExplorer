@@ -921,7 +921,7 @@ S0X=("$S0RUNBIN" --prefix "$M" --wine "$BUILD/wine" --path /usr/bin:/bin)
 s0_bootstrap()   # session 0's account, its two configuration lines, and session 0 itself, from here on
 {
     echo "--- system tier: session 0 from here on"
-    install -d -m 0700 "$ROOT/bin"
+    # the tool alone is root's (0700): $ROOT/bin stays 0755, other users run asgroup.sg and probes from it
     gcc -std=gnu11 -Wall -Wextra -O2 -D_GNU_SOURCE -I"$SRC/wine/include/wine" -o "$S0RUNBIN" \
         "$SRC/src/wex-s0-run/wex-s0-run.c" || fail "wex-s0-run does not build"
     chmod 0700 "$S0RUNBIN"
