@@ -7802,8 +7802,10 @@ bits, `NtCreateKey` access).
 
 ## B244: the user shared data is read-only for clients (2026-12-05)
 
-Wine `claude/b244-usd-sealed` fda1bc15 (`server: Make the user shared data read-only for clients, through the
-Windows API and natively.`), one commit on 84110844 (ca2accdb merged with B239/B240), upstream candidate. Protocol
+Wine `claude/b244-usd-sealed` 35e05b2e: `server: Make the user shared data read-only for clients, through the
+Windows API and natively.` and the review's `server: B244 review: the user shared data's sender is a process object,
+handed on if it dies first.` (to be squashed into one at the rebase), on 84110844 (ca2accdb merged with B239/B240),
+upstream candidate. Protocol
 1011 (1010 is another branch's; whichever merges second renumbers). Files: `server/mapping.c`, `server/directory.c`,
 `server/process.c`, `server/process.h`, `server/protocol.def` (and the generated headers), `dlls/ntdll/unix/virtual.c`,
 `dlls/ntdll/unix/env.c`.
@@ -7827,9 +7829,13 @@ Windows API and natively.`), one commit on 84110844 (ca2accdb merged with B239/B
   `STATUS_ACCESS_DENIED`; on the base, by the code and not run, reprotecting writable would have succeeded on the
   read-write file and written through to every process.
 - The static fields: ntdll still computes them (`virtual_init_user_shared_data`), but sends the whole structure in the
-  new `set_user_shared_data` request. The server takes it once, only from its first process: the first one created
-  without a parent, before any other client exists (`first_process_id`). In session 0 that is the launcher root's
-  process; WineExplorer's system-group clients used to skip the initialisation in `run_wineboot` and now send it.
+  new `set_user_shared_data` request. The server takes it once, only from its designated sender (`usd_sender` in
+  `server/process.c`): the first process created without a parent, before any other client exists, held as the
+  process object (ids are reused). If that process dies before sending (a first run interrupted, a first client that
+  never reaches `run_wineboot`), the next parentless process becomes the sender, with one stderr line ("first process
+  ... exited before setting the user shared data; ... will"), instead of every process seeing a zeroed page for the
+  server's life (TickCountMultiplier 0: GetTickCount stuck at 0). In session 0 the first process is the launcher
+  root's; WineExplorer's system-group clients used to skip the initialisation in `run_wineboot` and now send it.
   Another caller before that is refused with `STATUS_ACCESS_DENIED` and a line on the server's stderr; later calls
   (every parentless launch sends it) are refused silently. The data is validated (tick multiplier, large page size,
   processor and group counts, version, architecture, feature flags 0 or 1, XState sizes) and a malformed structure
@@ -7839,7 +7845,10 @@ Windows API and natively.`), one commit on 84110844 (ca2accdb merged with B239/B
 Tests: kernel32:virtual `test_user_shared_data_protection` (each refusal above, with Windows' codes; the page still
 read-only and unchanged afterwards); ntdll:om `test_shared_session_section` now also takes
 `\KernelObjects\__wine_user_shared_data`; the native checker `scripts/lab/b239-session-backing.c` with the backing
-name as its third argument.
+name as its third argument; `scripts/lab/b244-usd-handover.sh` (a native connection is the server's first process
+and closes before sending; the next Wine program must become the sender and see the page set); suite section
+`s0_service`: `scripts/b244-usd-probe.c` (static fields set, GetTickCount advancing) at 64 and 32 bits in session 0
+beside the running wuauserv and in a standard user's session, and no refused or replaced sender in session 0's log.
 
 Results, assembled WoW64 build on wexgpo2 under Xvfb against the 84110844 base: kernel32:virtual, ntdll:time,
 ntdll:info and user32:win 0 failures at 64 and 32 bits (base 0); ntdll:om the base's one line at each width (om.c:2361,
@@ -7848,3 +7857,12 @@ B244 does not touch. The native check passes for both backings (`wine-session` a
 0x37, `pwrite`, writable shared `mmap` and `ftruncate` refused with EPERM through a `map_files` reopen, no writable
 descriptor in the client or the server). On Windows 11 (64/32) the new checks pass; the files keep the base's existing
 Windows failures (kernel32:virtual 378 at 64 bits, ntdll:om 2 at 32 bits).
+
+After the review (35e05b2e, wexgpo2): kernel32:virtual and ntdll:time 0 failures at 64 and 32 bits, ntdll:om the
+base's line; the handover test passes (the server names the handover, both probes PASS); `WEX_SUITE_ONLY=s0_base,
+s0_xproc,s0_service,s0_wts wex-run.sh normal` ALL PASS (PARTIAL; the three B244 rows pass) and `t1suite` ALL PASS. A
+B216 launch (lab only: B244 merged onto X0's Wine `claude/b216-step2-1173` 1d75c4e1 as e9d79017, with WE
+`claude/b216-1173` b4d5dff5's `s0_userlaunch`): the probe launched by session 0 into the user's session through
+WTSQueryUserToken and CreateProcessAsUser sees the page set and ticking at 64 and 32 bits, and neither server logged
+a refused or replaced sender (`WEX_SUITE_ONLY=s0_userlaunch`, 32 checks, ALL PASS). Those rows go into
+`s0_userlaunch` when B216 step 2 and B244 meet in a batch.
