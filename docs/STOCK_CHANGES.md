@@ -7729,3 +7729,13 @@ client surface becomes the holder's desynchronized subsurface at its origin. Sur
 the render role themselves as before, and no surface requests a second role. Tests: `opengl32:opengl` on headless
 wexcomp pixman, 64- and 32-bit: no protocol error, `test_other_process_parent` completes, 2 failures each (2753); Xvfb 0
 failures; the FX VM only BGFX-5's failures, no role error.
+
+## winewayland.drv: pbuffers render to the back buffer (2026-12-05)
+
+`dlls/winewayland.drv/opengl.c` (Wine `claude/bgfx5-pbuffer-front` ca2accdb, development fast-forwarded; BGFX-5).
+Wayland has no pbuffers, so a pbuffer (also the GL surface of a memory DC) is a hidden window surface. It kept the
+default buffer mapping and drew to `GL_FRONT`, which Mesa's hardware Wayland path keeps per context: win32u copies a
+memory DC's bitmap in and out with an internal context, so GL drawing into a DIB or DDB never reached the bitmap.
+Pbuffers now map the front buffer to the back buffer, as winewayland's window drawables already do. Tests:
+`opengl32:opengl` on Xvfb 0 failures; headless wexcomp pixman 0 (was 2, `2753`); WineExplorer-FX VM (Mesa svga) 13 and
+12 failures, was 51 and 50 (64- and 32-bit), the rest BGFX-10 to BGFX-12.

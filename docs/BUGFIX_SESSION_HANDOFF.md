@@ -1,10 +1,37 @@
 # Bug-fix session: handoff for the Orchestrator
 
 One document for everything this session (Claude, worktree `project-state-lab-setup-1ed635`, started 2026-12-01)
-has finished or left open. Master has rounds 1 to 10 and the Wine 11.23 merge (round 6 also on branch
+has finished or left open. Master has rounds 1 to 12 and the Wine 11.23 merge (round 6 also on branch
 `claude/bugfix-round6`). Newest entries first. Bug numbers are the existing KNOWN_BUGS rows; this session's numbered
 rows are B231-B234 (its range B230-B234, all used). From 2026-12-04 its new rows are `BGFX-<n>`, its own series
 (KNOWN_BUGS, "Numbering"), so it needs no more ranges.
+
+## State for returning agents (2026-12-05)
+
+- Pins: Wine `development` ca2accdb (BGFX-5 pbuffer fix on top of 9bda22f9: Wine 11.23, opaque layers, BGFX-8/9),
+  WineExplorer `master` = `development` pins it. wexcomp `claude/wl-round10` unchanged (pinned 3258e502 line).
+- Open rows of this session: BGFX-2 and B234 (intermittent DPI placement, untraced; debug branch
+  `claude/wexcomp-d6-debug` daffba1a, never merge), BGFX-10 (single-buffered `SwapBuffers` on Wayland), BGFX-11
+  (contents after two swaps, low), BGFX-12 (svga persistent coherent buffers, low). Everything else of BGFX-1 to BGFX-9
+  is fixed and merged.
+- Branches: merged agent branches (`claude/`, `codex/`, `agy/`, `gemini/`, `copilot/`) were deleted on 2026-12-05,
+  locally and on origin, in WineExplorer (202 local, 157 origin) and Wine (175, 175). Branches checked out in a
+  worktree, unmerged branches and `upstream/`, `wineexplorer/`, `feature/` branches were kept. Names and shas for
+  restoring one: `WineExplorer-local/notes/pruned-branches-{we,wine}-2026-12-05.txt` (`git push origin
+  <sha>:refs/heads/<name>`). Wine's shared config fetches `codex/uwp-runtime` by an explicit refspec, so that branch
+  was restored (cf34eb4c); deleting it breaks `git fetch` in the Wine module. wexcomp branches were not touched.
+- Labs: wexgpo3 is clean (the winewayland session's leftovers deleted, 12 GB); nothing of this session runs there.
+  WineExplorer-FX VM: `/opt/wine-g2` holds Wine ca2accdb (G2 runtime, prefix `/root/g2fx-pfx`), `/opt/wine-g3` G3's
+  last build; no Wine or labwc processes left. Test scripts: scratchpad `wl/wr11c.sh` (`WR_REF=<wine ref>`: Xvfb,
+  pixman, FX VM whole `opengl32:opengl`), `wl/vmrun.sh <script>` (runs a script on the FX VM under the timing lock).
+
+## Round 12 (2026-12-05, merged): BGFX-5
+
+- BGFX-5 traced on the FX VM (`+wgl`, `MESA_DEBUG=1`): no GL errors; the memory DC's pbuffer is a Wayland window
+  surface drawing to `GL_FRONT`, private per context on Mesa svga, so win32u's copy context missed the client's pixels.
+  Fixed in Wine ca2accdb (pbuffers map front to back). FX VM 51/50 to 13/12 failures, pixman 2 to 0, Xvfb 0.
+- Remaining FX VM lines split into BGFX-10 (`5572`), BGFX-11 (`5664`, `5750`), BGFX-12 (`5397`). A `SwapBuffers`
+  change for BGFX-10 (Wine 1f188737) failed `5572` on Xvfb and pixman too and was dropped, not merged.
 
 ## Round 11 (2026-12-04, merged): A2, A2b, A1, A4; G1b review; BGFX-3, BGFX-4
 
@@ -49,7 +76,6 @@ rows are B231-B234 (its range B230-B234, all used). From 2026-12-04 its new rows
   surface for a former subsurface's render role). Xvfb 0 failures; pixman 2 (2753) each; FX VM only BGFX-5 lines (now
   5572/5664/5750), layer test with the opaque part. The winewayland session's wexgpo3 leftovers (`/root/b8fix-WE`,
   `bgfx3-pfx`, `bgfx3-probe`, bgfx3*/bgfx7* logs, 12 GB) deleted 2026-12-05 with the owner's OK for lab cleanup.
-- Next: BGFX-5 (svga GL into DIB/DDB and other-process readbacks), probed on the FX VM.
 - Lab: `/root/wine-tools` on wexgpo3 is a stable copy of WE-wl's tools for agents' compile checks; the FX VM has the
   G2 build in `/opt/wine-g2` (relocatable `install-lib`), prefix `/root/g2fx-pfx` with `Graphics=wayland`, and
   `libxkbregistry0` installed.
