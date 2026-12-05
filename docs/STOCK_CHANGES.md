@@ -6,6 +6,18 @@ Convention for experimental items: work that is complete and tested but has no c
 process may set it before then. One helper parses it: `__wine_experimental_enabled(name)` in `include/wine/experimental.h`. Each
 experimental entry below names its feature.
 
+## server, ntdll: ALPC ports with ALPC_PORTFLG_NON_BLOCKING_RECEIVE do not wait for a message (B230 side finding, Wine branch `claude/alpc-nonblocking-receive` 34bf2261, 2026-12-05)
+
+* `server/alpc.c` `alpc_send_receive`: an empty receive on a port created with `ALPC_PORTFLG_NON_BLOCKING_RECEIVE` fails
+  with `STATUS_UNSUCCESSFUL` at once, timeout or not; a synchronous request still waits for its reply.
+* `dlls/ntdll/unix/alpc.c` `NtAlpcConnectPort`: the connection waits for the server's answer as a synchronous request, so
+  a non-blocking client port still connects.
+* Why: CoreMessaging creates its registrar port with flags 0x70000. On Windows 11 (black-box probe) an empty receive on
+  such a port returns at once and leaves the buffer alone; Wine waited, and CoreMessaging sent itself an extra wake-up
+  datagram. This does not fix B230 itself.
+* Test `test_alpc_nonblocking_receive` in `dlls/ntdll/tests/alpc.c` passes on Windows 11 at 64 and 32 bit and in the lab
+  (alpc x86_64 and i386: 0 failures).
+
 ## winewayland.drv, win32u: rotated outputs; frame change on a scale change for hosted frames only (Wine branches `claude/wl-driver-nits` 6fd0ff1c, 76f01ebe and `claude/wl-rotation-fix` 30e81055, 2026-12-04)
 
 * `dlls/winewayland.drv/window.c` (6fd0ff1c): the `WM_WAYLAND_WEX_UPDATE` after a scale change runs the
@@ -127,6 +139,67 @@ experimental entry below names its feature.
   unchanged rectangle while its restore size scales old/new. Unaware and system-aware windows get no message.
 * Why: Windows' rules 1, 2 and 5-8 of `WINDOWS_MONITOR_DPI.md`; with this win32u owns a window's scale and the driver only
   reports monitors. Without monitors of different DPI nothing changes.
+
+## cryptxml: real decoding and verification, CryptXmlGetReference, CryptXmlSetHMACSecret; bcrypt: a key's algorithm name; xmllite: character references (B236, Wine branch `claude/b236-cryptxml` on 02a65bd0, 2026-11-30/12-01)
+
+* `dlls/cryptxml/cryptxml.c`, new `c14n.c` and `cryptxml_private.h`, `cryptxml.spec`, `Makefile.in` (imports bcrypt,
+  crypt32, shlwapi, xmllite), `include/cryptxml.h` (two prototypes); `dlls/bcrypt/bcrypt_main.c` (one property);
+  `dlls/xmllite/reader.c` (one line). Commits: 1e7d641e decoding, 49678d02 verification, f10200f4
+  `CryptXmlGetReference`, 8281f6dd tests; first review: 6693b5f2 identifiers, 43e87f5d no C14N 1.1, e11d750c no
+  PrefixList, cdb03d8e bcrypt, 15bf982a key algorithm, d7de407d text, cf1f706b limits, 42a70b6f serialization, 064c5e57
+  HMAC compare, c561f904 c14n.c; second review: b042a8a2 checked lengths, dcb4a294 handle table, 8f70787f xml:*
+  attributes, 874ffcbd empty values, 6b3f8997 xmllite, d904a4ba HMACOutputLength, 0d4e5b46 bcrypt NULL buffer,
+  7ec5fd7d tests; 164626d8 attribute CR LF; third review: 18394a3d odd-length input, 72e0f038 double free,
+  42647a81 empty handle table, 9b4f0193 encoding guard, 364d45a9 tests, 8cda4e7d comment.
+* Decoding: xmllite builds a tree of the document; malformed, truncated or trailing input and a Signature element of the
+  wrong shape (no SignedInfo, bad base64) fail with WS_E_INVALID_FORMAT and a null handle, an empty blob with E_INVALIDARG
+  (handle untouched), an unknown canonicalization method (C14N 1.1 included) with CRYPT_XML_E_TRANSFORM. Every attribute
+  whose local name is "id" in any case and namespace names an element; two elements of one name fail the decode with
+  CRYPT_XML_E_NON_UNIQUE_ID (signature wrapping). Limits at native's measured thresholds: 16 signatures by default
+  (CRYPT_XML_PROPERTY_MAX_SIGNATURES, CRYPT_XML_E_TOO_MANY_SIGNATURES), nesting 31 and 128 attributes per element,
+  namespace declarations included (WS_E_QUOTA_EXCEEDED). CRYPT_XML_PROPERTY_MAX_HEAP_SIZE limits the decode's
+  structures with WS_E_QUOTA_EXCEEDED, text not counted as on native; Wine's accounting is its own, so only clearly
+  small and large limits match native (100 bytes fail, 1 MiB passes for a small document), not the exact threshold.
+  An empty DigestValue or SignatureValue fails with CRYPT_XML_E_UNEXPECTED_XML; HMACOutputLength must be a 32-bit
+  unsigned number (WS_E_INVALID_FORMAT, WS_E_NUMERIC_OVERFLOW). Buffer and array sizes are checked; a canonical form is
+  limited to INT_MAX / 3 characters so that it converts to UTF-8 whole. Every ds:Signature becomes a
+  CRYPT_XML_SIGNATURE with its references; `SignedInfo.Encoded` is SignedInfo's canonical form; the RSA key of a
+  KeyValue is imported as `hVerifyKey`.
+* Verification: SignedInfo is canonicalized (Canonical XML 1.0 and Exclusive XML Canonicalization, with or without
+  comments, `c14n.c`; an InclusiveNamespaces PrefixList is ignored on SignedInfo and refused in a transform, like
+  native) and the signature value checked with bcrypt: RSA PKCS#1 v1.5 or ECDSA with the caller's key, whose algorithm
+  must match the method (`BCRYPT_ALGORITHM_NAME`), HMAC with the secret of `CryptXmlSetHMACSecret` and no key, compared
+  in constant time over the full length (HMACOutputLength is not read, as on native). Only a valid signature value leads
+  to the references: same-document URIs, transforms (enveloped signature, the canonicalizations, base64), digests
+  SHA-1/256/384/512. HRESULTs as measured on Windows 11: no key or a mismatched key CRYPT_XML_E_VERIFY_FAILED, an
+  unresolved reference CRYPT_XML_E_UNRESOLVED_REFERENCE, an unsupported transform CRYPT_XML_E_TRANSFORM, an unsupported
+  digest or signature method CRYPT_XML_E_ALGORITHM; a digest mismatch is S_OK with DIGEST_INVALID. Signature-value and
+  digest results stay apart; nothing is marked valid without being checked. A reference to an element that has or
+  inherits xml:* attributes other than xml:base (xml:id, xml:lang) is DIGEST_INVALID, as on native 64-bit (native 32-bit
+  crashes there).
+* Threads: handles are looked up in a table of live handles under a global lock, never dereferenced before; a call
+  takes its document reference under the lock, CryptXmlClose removes the document's handles under it; calls on a
+  document are serialized unless CRYPT_XML_FLAG_NO_SERIALIZE.
+* `CryptXmlGetReference`: the reference's structure, owned by the document; other handle types CRYPT_XML_E_HANDLE with
+  the pointer cleared, NULL arguments E_INVALIDARG. `CryptXmlClose` of a signature or reference handle is S_FALSE.
+* `dlls/bcrypt/bcrypt_main.c`: `BCryptGetProperty(BCRYPT_ALGORITHM_NAME)` on a key handle returns its algorithm's name
+  ("RSA", "ECDSA_P256" as on Windows 11), and its size for a NULL buffer; was STATUS_NOT_SUPPORTED. Test in
+  `dlls/bcrypt/tests/bcrypt.c`.
+* `dlls/xmllite/reader.c`: a character reference for a tab, line feed or carriage return was returned as a space, in
+  text and attribute values; Windows' xmllite keeps the character (measured on Windows 11). Tests in
+  `dlls/xmllite/tests/reader.c`.
+* Not done (each reports failure, never valid): external references, DSA and X509Data keys from KeyInfo, Object
+  elements (`cObject` stays 0), custom transform chains, the encode and sign side. Like native cryptxml (not xmllite,
+  measured on Windows 11), a literal CR LF in an attribute value canonicalizes as two spaces: cryptxml makes such
+  pairs CR CR before xmllite reads the input (164626d8), only in UTF-8, UTF-16 and declared ASCII-compatible
+  encodings; xmllite is unchanged. UTF-16 of an odd length fails with WS_E_INVALID_FORMAT, as on native. Open: Wine's
+  xmllite detects no UTF-16BE without a declaration and knows few declared encodings (existing limitations). Not testable portably: canonical forms beyond INT_MAX / 3 characters (more memory than a test can use) and calls
+  racing with CryptXmlClose (freed memory on Windows; tested on Wine only).
+* Clean room: Wine source, Microsoft's public CryptXML reference pages and synthetic documents signed for the tests with
+  throwaway keys; native behaviour measured black-box with the test itself on the Windows 11 host.
+* Tests: `dlls/cryptxml/tests/cryptxml.c`, 0 failures: Wine x86_64 and i386 (WoW64 build, wexgpo2) 2361 tests,
+  Windows 11 host 64-bit 2345 and 32-bit 2253 (the close race skipped on Windows, the xml:* attribute cases on 32-bit).
+  bcrypt:bcrypt 23577 and xmllite:reader 2170 tests, 0 failures at both widths under Wine.
 
 ## d2d1, d3d11: update rectangles of XAML's text atlas (UWP, Wine branch `claude/d2d-update-rect` 3dc4ca23 on ea866512, 2026-11-28)
 
@@ -7739,3 +7812,77 @@ memory DC's bitmap in and out with an internal context, so GL drawing into a DIB
 Pbuffers now map the front buffer to the back buffer, as winewayland's window drawables already do. Tests:
 `opengl32:opengl` on Xvfb 0 failures; headless wexcomp pixman 0 (was 2, `2753`); WineExplorer-FX VM (Mesa svga) 13 and
 12 failures, was 51 and 50 (64- and 32-bit), the rest BGFX-10 to BGFX-12.
+
+## B239, B240: the session mapping is read-only for clients; remote memory query rights as on Windows (2026-12-01)
+
+Wine `claude/b239-b240` (e85f5dd0 B239, c8941bb6 B240, on batch 1171's 02a65bd0), two commits, upstream candidates.
+Measured on the Windows 11 host (build 26300, unelevated, 64-bit and 32-bit under WoW64, own black-box probe;
+measurements in the side-session notes `b239-b240-measurements.md`):
+
+- **B239** (`server: Make the session mapping read-only for clients, through the Windows API and natively.`,
+  `server/directory.c`, `server/mapping.c`): the session mapping (`\KernelObjects\__wine_session`), which holds the
+  window, class, desktop, queue and object state that the server writes and every process reads, was writable by any
+  client two ways. It had no security descriptor, so `SECTION_MAP_WRITE` or `SECTION_EXTEND_SIZE` opened; and its
+  backing was a read-write file that `mapping_get_fd` hands to every client, so a client could write or resize it
+  natively (`pwrite`, a writable shared `mmap`, `ftruncate`, a reopen through `/proc/self/fd`).
+  - The descriptor: owner SYSTEM, `SECTION_MAP_READ | READ_CONTROL` for Everyone and an OWNER RIGHTS entry with the
+    same rights, so the owner gets no implicit `WRITE_DAC` either (B183's `make_proxy_sd`). That is what Windows
+    grants an unelevated client on its own equivalent, the win32k shared section (`\Windows\SharedSection`,
+    `\Sessions\<n>\Windows\SharedSection`): maximum allowed 0x20004; write, extend, execute, query, `WRITE_DAC` and
+    `WRITE_OWNER` refused. It is created at startup with no current thread, so `create_session_mapping` applies the
+    descriptor through `set_sd_defaults_from_token` without a token (`default_set_sd` would dereference `current`).
+    Not measured: an elevated Windows client (Windows' owner is Administrators; Wine's is SYSTEM behind OWNER RIGHTS).
+  - The backing: a memfd (`wine-session`, mode 0600) of a fixed reserve, 256 MB on a 64-bit server and 64 MB on a
+    32-bit one, sparse, so pages cost nothing until used. The server maps all of it writable for itself, closes its
+    writable descriptor and seals the memfd `F_SEAL_GROW | F_SEAL_SHRINK | F_SEAL_FUTURE_WRITE | F_SEAL_SEAL`. The
+    section object, and so every client, gets only an `O_RDONLY` reopen (`/proc/self/fd`). The session grows by
+    handing out further blocks of the reserve and raising the section's size; the file never changes size and no
+    seal is ever loosened. One memfd rather than one per block keeps win32u's offset-based mapping of one section
+    unchanged. Without sealed memfds or `/proc` the server warns and keeps the growable temporary file of before.
+  - Behaviour change: growth past the reserve now fails with `STATUS_NO_MEMORY` (new windows, classes and other
+    shared objects fail) where it used to be unbounded; the server warns once on stderr at 75% of the reserve.
+    Headroom, measured: an idle Wine session uses 1.34 MB; the 3000-window test (64 classes) adds about 560 bytes a window (an upper bound: growth comes in 1.5x steps), 3.0 MB in all, and a second run to 6,500 windows 4.5 MB; the Windows 11 host desktop (Electron apps, Explorer; no Office open, unmeasured) has 1,144 windows, 158 classes and 181 GUI threads, about 2 MB in Wine terms. The 256 MB reserve is about 55 times the heaviest run and 120 times that desktop, the 64 MB one about 14 times the heaviest run; the warning comes at 192 or 48 MB.
+  - Not changed: `__wine_user_shared_data`, also created without a descriptor (a follow-up).
+- **B240** (`server: Require only the limited query right ...`, `server/mapping.c`): Wine was stricter than Windows.
+  Reported first as the opposite, `APC_VIRTUAL_QUERY` accepting `PROCESS_QUERY_LIMITED_INFORMATION` where
+  `VirtualQueryEx` is documented to need `PROCESS_QUERY_INFORMATION`; measured wrong: Windows 11 serves
+  `NtQueryVirtualMemory` on another process with the limited right alone for MemoryBasicInformation,
+  MemoryMappedFilenameInformation, MemoryImageInformation and MemoryRegionInformation (only
+  MemoryWorkingSetExInformation needs `PROCESS_QUERY_INFORMATION`; Wine does not implement it for other processes).
+  So `APC_VIRTUAL_QUERY` stays, with a comment, and the mapped file name (`get_mapping_filename`) and image
+  information (`get_image_view_info`), which asked for `PROCESS_QUERY_INFORMATION`, now need the limited right.
+  Audited and unchanged, as on Windows: `PROCESS_VM_OPERATION` for allocate, free, protect, flush, lock, unlock, map
+  and unmap (it alone suffices; every other right without it is refused); `PROCESS_CREATE_THREAD` for
+  `NtCreateThreadEx`, plus the limited query right for a WoW64 caller (Wine's WoW64 layer queries
+  `ProcessWow64Information` first, as Windows' does); `PROCESS_DUP_HANDLE` for duplicating out of another process.
+  Seen and not acted on: Windows' `CreateRemoteThread` created the thread in the target even through a handle without
+  `PROCESS_CREATE_THREAD`.
+
+Tests: ntdll:om `test_shared_session_section` (Wine's mapping and Windows' SharedSection, whichever exists: the
+API refusals and the refused writable view) and `test_shared_session_growth` (at least 3000 windows of 64 classes,
+more while the server still reuses freed objects, force growth; the new blocks' windows and classes work);
+kernel32:virtual `test_remote_access_rights` (each operation one right short, and with its right alone); the native
+checker `scripts/lab/b239-session-backing.c` against a running Wine process and its wineserver (the client's view not
+writable, its descriptors `O_RDONLY`; `pwrite`, writable shared `mmap`, `ftruncate` grow and shrink refused on the
+client's own descriptor and on `/proc/<pid>/fd` and `map_files` reopens; no writable descriptor in the server).
+
+Results, assembled WoW64 build on wexgpo2 under Xvfb against the 02a65bd0 base: ntdll:om and kernel32:virtual 0
+failures at 64 and 32 bits (base 0 and 0); user32:win 2 and user32:msg 188 failures at each width on base and branch
+alike, the same lines; the native check passes (seals 0x37; read-write reopens through `map_files` refused with
+EPERM; the client caches no descriptor; the server's only descriptor is read-only). On Windows 11 (64/32) the new
+checks pass; the files keep the base's existing Windows failures (kernel32:virtual 378 at 64 bits, ntdll:om 2 at 32
+bits, `NtCreateKey` access).
+
+## advapi32: GetCurrentHwProfile reads the hardware profile (2026-12-05)
+
+`dlls/advapi32/advapi.c`, `dlls/advapi32/tests/hwprofile.c`, `programs/wineboot/wineboot.c` (Wine
+`claude/b237-hwprofile-1173` 91d03b9a; B237). Stock Wine's `GetCurrentHwProfileW` is a stub and the A function returns a
+fixed GUID. Both now read `HKLM\System\CurrentControlSet\Control\IDConfigDB` as Windows does and create the profile's
+GUID and "Undocked Profile" name when missing; wineboot creates them at machine setup, since a standard user cannot
+write HKLM. Tests: `advapi32:hwprofile`, 23 tests on Windows 11 and Wine, 64- and 32-bit.
+
+## ntdll tests: more NtQueryLicenseValue cases (2026-12-05)
+
+`dlls/ntdll/tests/reg.c` (Wine `claude/licensevalue-tests-1173` 5a99c0ff, written by Qwen). Tests only: NULL and empty
+names, NULL result length and type, buffer sizes, measured on Windows 11 (64- and 32-bit); Wine-only cases use
+synthetic values under `HKLM\Software\Wine\LicenseInformation`.
