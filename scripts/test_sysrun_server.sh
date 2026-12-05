@@ -6638,9 +6638,37 @@ STOP="$(as_wine "$STD" "$ROOT/probes/tierprobe64.exe" svcstop wuauserv | sed -n 
     fail "T5.4: $STD's session does not keep its own PlugPlay"
 pgrep -u "$S0U" -f wuauserv >/dev/null || fail "T5.4: a standard user stopped session 0's wuauserv"
 ! pgrep -u "$STD" -f wuauserv >/dev/null || fail "T5.4: wuauserv also runs in $STD's session"
+ok st_services_run_once_in_session0_and_users_cannot_stop_them
+# B244 (the Session 0 reviewer's R3): the user shared data's static fields come from the server's designated sender
+# (its first parentless process), which in session 0 is the launcher root's process; services and every other process
+# of session 0 map the server's one page, so a program in session 0 beside the running wuauserv sees what services
+# see. Also a standard user's session, whose server the launcher's client started: its fields set, its ticks
+# running, and no server refusing a sender
+for b in 64 32; do
+    if [ $b = 64 ]; then CC=x86_64-w64-mingw32-gcc; else CC=i686-w64-mingw32-gcc; fi
+    $CC -O2 -Wall -o "$ROOT/probes/usdprobe$b.exe" "$SRC/scripts/b244-usd-probe.c" ||
+        fail "s0_service: cannot build the B244 probe ($b)"
+done
+for b in 64 32; do
+    OUT="$(s0_wine "$ROOT/probes/usdprobe$b.exe" | tr -d '\r')" || true
+    grep -q '^usd=PASS' <<<"$OUT" || { echo "$OUT" >&2; tail -10 "$ROOT/session0.log" >&2;
+        fail "B244: session 0's $b-bit program sees an unset or stopped user shared data"; }
+done
+ok b244_session0_user_shared_data_is_set_and_ticking
+! grep -E 'not the first process|exited before setting the user shared data|invalid user shared data' \
+    "$ROOT/session0.log" >&2 || fail "B244: session 0's server refused or replaced the user shared data's sender"
+ok b244_session0_server_took_the_launchers_user_shared_data
+prefix_server_env "$STD" -k 2>/dev/null || true
+prefix_server_env "$STD" -w 2>/dev/null || true
+for b in 64 32; do
+    OUT="$(wine_as "$STD" "$ROOT/probes/usdprobe$b.exe" 2>&1 | tr -d '\r')" || true
+    grep -q '^usd=PASS' <<<"$OUT" || { echo "$OUT" >&2; fail "B244: $STD's $b-bit program sees an unset or stopped user shared data"; }
+    ! grep -E 'not the first process|exited before setting the user shared data|invalid user shared data' <<<"$OUT" >&2 ||
+        fail "B244: $STD's server refused or replaced the user shared data's sender"
+done
+ok b244_user_session_user_shared_data_is_set_and_ticking
 s0_wine sc stop wuauserv >/dev/null || true
 kill_servers
-ok st_services_run_once_in_session0_and_users_cannot_stop_them
 true; ); section_leave $?; fi
 if section s0_bridge; then set +e; ( section_enter
 # B167's review (R2): session 0's bridge forwards a static ncalrpc name a session's server lacks (B17: Windows' \RPC
