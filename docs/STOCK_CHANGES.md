@@ -7834,7 +7834,7 @@ Pbuffers now map the front buffer to the back buffer, as winewayland's window dr
 
 ## B239, B240: the session mapping is read-only for clients; remote memory query rights as on Windows (2026-12-01)
 
-Wine `claude/b239-b240` (e85f5dd0 B239, c8941bb6 B240, on batch 1171's 02a65bd0), two commits, upstream candidates.
+Wine `claude/b239-b240` (e85f5dd0 B239, c8941bb6 B240, on batch 1171's 02a65bd0), two commits.
 Measured on the Windows 11 host (build 26300, unelevated, 64-bit and 32-bit under WoW64, own black-box probe;
 measurements in the side-session notes `b239-b240-measurements.md`):
 
