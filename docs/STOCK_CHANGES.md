@@ -6,6 +6,18 @@ Convention for experimental items: work that is complete and tested but has no c
 process may set it before then. One helper parses it: `__wine_experimental_enabled(name)` in `include/wine/experimental.h`. Each
 experimental entry below names its feature.
 
+## server, ntdll: ALPC ports with ALPC_PORTFLG_NON_BLOCKING_RECEIVE do not wait for a message (B230 side finding, Wine branch `claude/alpc-nonblocking-receive` 34bf2261, 2026-12-05)
+
+* `server/alpc.c` `alpc_send_receive`: an empty receive on a port created with `ALPC_PORTFLG_NON_BLOCKING_RECEIVE` fails
+  with `STATUS_UNSUCCESSFUL` at once, timeout or not; a synchronous request still waits for its reply.
+* `dlls/ntdll/unix/alpc.c` `NtAlpcConnectPort`: the connection waits for the server's answer as a synchronous request, so
+  a non-blocking client port still connects.
+* Why: CoreMessaging creates its registrar port with flags 0x70000. On Windows 11 (black-box probe) an empty receive on
+  such a port returns at once and leaves the buffer alone; Wine waited, and CoreMessaging sent itself an extra wake-up
+  datagram. This does not fix B230 itself.
+* Test `test_alpc_nonblocking_receive` in `dlls/ntdll/tests/alpc.c` passes on Windows 11 at 64 and 32 bit and in the lab
+  (alpc x86_64 and i386: 0 failures).
+
 ## winewayland.drv, win32u: rotated outputs; frame change on a scale change for hosted frames only (Wine branches `claude/wl-driver-nits` 6fd0ff1c, 76f01ebe and `claude/wl-rotation-fix` 30e81055, 2026-12-04)
 
 * `dlls/winewayland.drv/window.c` (6fd0ff1c): the `WM_WAYLAND_WEX_UPDATE` after a scale change runs the
