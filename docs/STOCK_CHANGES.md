@@ -7822,8 +7822,10 @@ Windows API and natively.`), one commit on 84110844 (ca2accdb merged with B239/B
   SYSTEM, `SECTION_MAP_READ | READ_CONTROL` for Everyone and OWNER RIGHTS. The server keeps writing its time fields
   through its own mapping. Without sealed memfds or `/proc` it warns and keeps the old writable file.
 - ntdll: opens the section with `SECTION_MAP_READ`; refuses NtProtectVirtualMemory and NtFreeVirtualMemory on the
-  page with `STATUS_INVALID_PAGE_PROTECTION`, as Windows does. Before, a process could free its own page, and
-  reprotecting it writable succeeded on the writable file (and wrote through to every process).
+  page with `STATUS_INVALID_PAGE_PROTECTION`, as Windows does. Without that check a process freed its own page (seen
+  on the branch: the test crashed at its next tick-count read) and reprotecting failed with Wine's own
+  `STATUS_ACCESS_DENIED`; on the base, by the code and not run, reprotecting writable would have succeeded on the
+  read-write file and written through to every process.
 - The static fields: ntdll still computes them (`virtual_init_user_shared_data`), but sends the whole structure in the
   new `set_user_shared_data` request. The server takes it once, only from its first process: the first one created
   without a parent, before any other client exists (`first_process_id`). In session 0 that is the launcher root's
