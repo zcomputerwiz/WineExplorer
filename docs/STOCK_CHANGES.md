@@ -269,7 +269,7 @@ experimental entry below names its feature.
   reused, selects an unrelated bitmap. Windows treats destroying an icon that is being drawn as an application error, so
   this is accepted. Taking a GDI reference on the bitmaps instead was not done: win32u's GDI objects have no reference count
   for this, and the copy keeps the change small.
-* Upstream candidate: yes (stock code, independent of WineExplorer).
+* Stock code, independent of WineExplorer.
 * Tests: user32:cursoricon x86_64 and i386, 5225 tests each, 0 failures.
 
 ## kernelbase: LCMapStringEx case mapping in place with LCMAP_LINGUISTIC_CASING (UWP, Wine branch `claude/lcmap-inplace-linguistic` f5987497, 2026-11-28)
@@ -282,7 +282,6 @@ experimental entry below names its feature.
 * Why: XAML of the Windows App SDK upper-cases access keys in place with UPPERCASE | LINGUISTIC_CASING. It fail-fasts when the
   call returns 0 (microsoft-ui-xaml 8b908ce2, `dxaml/xcp/components/AccessKeys/AccessKey/AccessKey.cpp`). Pressing Alt in Notepad
   crashed it.
-* Upstream candidate: yes.
 * Tests: kernel32:locale, 2307018 tests, 0 failures on x86_64 and i386. On the Windows host, only its 33 pre-existing
   regional-format failures (locale.c:1622/1623).
 
@@ -406,7 +405,6 @@ experimental entry below names its feature.
 * Why the timing matters: with the flag set only at WM_DESTROY, and on children at their WM_DESTROY, XAML got different answers
   than on Windows. Notepad then fail-fasted after Alt+E in 3 of 3 runs (lab, same build). With Windows' timing, 3 of 4 runs
   get through File, Edit and View.
-* Upstream candidate: yes.
 * Tests: `test_IsWindowInDestroy` in `dlls/user32/tests/win.c`. It checks a live, NULL, desktop and destroyed window, the hiding
   during DestroyWindow, WM_DESTROY and WM_NCDESTROY, and a child. user32:win on x86_64 and i386 shows only the 3 pre-existing
   mouse-input failures of the lab (win.c:10628/10693/10694).
@@ -422,7 +420,7 @@ experimental entry below names its feature.
   `AreConcurrentOperationsEnabled` starts FALSE and reads back what is put.
 * Why: XAML of the Windows App SDK registers a drop target for a popup window (a menu flyout) and removes it when the popup
   closes. It fail-fasts when the removal fails.
-* Upstream candidate: yes. The upstream test already expected these results (its six todo_wine markers are removed).
+* The upstream test already expected these results (its six todo_wine markers are removed).
 * Tests: dataexchange, 32 tests, 0 failures on Wine x86_64 and i386.
 
 ## imm32: CtfImmTIMActivate, text services on window activation (UWP, Wine branch `claude/ctfimm-tim`, 2026-11-26)
@@ -612,7 +610,7 @@ experimental entry below names its feature.
 ## services, sechost: SERVICE_CONFIG_FAILURE_ACTIONS (B105, 2026-11-25)
 
 Wine branch `claude/b105-failure-actions` (9a0dd03a). Stock Wine accepted `ChangeServiceConfig2W(FAILURE_ACTIONS)`
-with a FIXME and stored nothing, and `QueryServiceConfig2W` answered `ERROR_INVALID_LEVEL`. Upstreamable.
+with a FIXME and stored nothing, and `QueryServiceConfig2W` answered `ERROR_INVALID_LEVEL`.
 
 - `programs/services/services.c`, `services.h`: the service entry keeps the reset period, the actions, the reboot
   message and the command. They are loaded from and saved to the service's key as Windows does (measured on Windows
@@ -860,7 +858,7 @@ Wine `claude/server-init-hardening` (b2fc74c2, 0b4256f8, 862b4bed, faa81a3e), ba
 ## ntdll: FSCTL_SET_ZERO_DATA (B110, 2026-11-25)
 
 Wine 7217a7389b7 (branch `claude/edge-signin-stacking`), pinned on the owner's word without an update hold (see the
-effect). Upstreamable.
+effect).
 
 - `dlls/ntdll/unix/file.c` (`NtFsControlFile`, new `zero_file_range`): the range is deallocated with
   `fallocate(FALLOC_FL_PUNCH_HOLE | FALLOC_FL_KEEP_SIZE)`, or written with zeros where the file system does not
@@ -877,7 +875,7 @@ effect). Upstreamable.
 
 ## ntdll, server, wow64: ProcessCommandLineInformation (B108, 2026-11-24)
 
-Wine 0ec8719014e (branch `claude/edge-signin-stacking`). Upstreamable.
+Wine 0ec8719014e (branch `claude/edge-signin-stacking`).
 
 - `server/process.c`, `process.h`, `protocol.def` (new request `get_process_command_line`, protocol 994): a process
   keeps the command line of the startup data it was created with (`cmdline`, `cmdlinelen`); the request answers it
@@ -1409,7 +1407,7 @@ App-V API (`OISVAPI::ConfigurePackage`) loads a deployment configuration schema 
 
 ## start.exe: fall back to ShellExecuteEx on ERROR_ELEVATION_REQUIRED (B38, 2026-11-18)
 
-Wine branch `claude/b38-start-elevation`. Upstreamable.
+Wine branch `claude/b38-start-elevation`.
 
 - `programs/start/start.c`: when launching a binary via `CreateProcessW` fails with `ERROR_ELEVATION_REQUIRED` (740),
   fall back to `ShellExecuteExW` instead of terminating with `fatal_string_error`. When elevation is enforced,
@@ -2144,12 +2142,12 @@ Wine branch `claude/b41-b42-acl` on `974f5a00`.
 
 * `dlls/kernelbase/registry.c` (B42): `RegCreateKeyExW`/`A` pass `SECURITY_ATTRIBUTES.lpSecurityDescriptor` to the
   `NtCreateKey` that creates the last key of the path (keys created on the way get inheritance only). Stock Wine
-  ignored the argument. Upstreamable.
+  ignored the argument.
 * `server/registry.c` (B42): `key_inherit_sd`: a newly created key whose parent has a descriptor of its own gets the
   parent's inheritable ACEs after its explicit ones, unless its DACL is protected: container-inherit ACEs become
   inherited ACEs (generic rights mapped, plus an inherit-only copy that keeps them), object-inherit-only ACEs become
   inherit-only, no-propagate ACEs apply to this key only. Keys under the built-in default descriptors are unchanged.
-  Upstreamable in principle (Wine has no inheritance for any object).
+  (Wine has no inheritance for any object.)
 * `dlls/advapi32/tests/registry.c`: `test_reg_create_key_security` (the descriptor given at creation, inheritance,
   generic rights).
 * `server/file.c`, `file.h`, `change.c` (B41, WineExplorer-specific): `sd_system_group_mode`: with the system role, on
@@ -3411,7 +3409,7 @@ marked unconditional. Work order: `ELEVATION_REGISTRY_ENFORCEMENT_WORKORDER.md`.
 `ccr-work`): `91b53ca8`, `c28aafba`, `437525d3`, `2487739e`, `9bb835d1`, `a252e52b`, `d668329f`.
 
 - `dlls/win32u/sysparams.c` (`reg_empty_key`): stops at the first failed delete instead of enumerating index 0
-  forever. **Unconditional**, upstreamable.
+  forever. **Unconditional**.
 - `server/token.c` (`check_object_access`): a registry key without an explicit descriptor is checked against its
   default one (`key_get_sd`) instead of being granted.
 - `server/registry.c`:
@@ -3452,7 +3450,7 @@ marked unconditional. Work order: `ELEVATION_REGISTRY_ENFORCEMENT_WORKORDER.md`.
   `GENERIC_READ|GENERIC_WRITE`. `RpcSs` is openable for start and status by anyone, because Wine starts it on demand
   (`shortcut:` comment).
 - Callers that asked for `KEY_ALL_ACCESS` on `HKLM` only to read: `dlls/ntdll/version.c` (Windows version values,
-  `KEY_READ`), `dlls/kernelbase/locale.c` (NLS and time zone keys, `KEY_READ`). Upstreamable.
+  `KEY_READ`), `dlls/kernelbase/locale.c` (NLS and time zone keys, `KEY_READ`).
 - `dlls/shell32/shellpath.c` (`_SHOpenProfilesKey`): when the create with `KEY_ALL_ACCESS` is denied, opens
   `ProfileList` for `KEY_READ`, so shell folders resolve for a limited token.
 - `programs/explorer/desktop.c`: the display driver key is created with `MAXIMUM_ALLOWED`; creating a missing
@@ -3995,10 +3993,10 @@ Project modules: `dlls/wexhost` (`elevate.c`, export `WexElevateRun`, imports `a
 | `programs/explorer/desktop.c` | `/shell` switch (before the program to run) enables the shell for that desktop; used by the Winlogon-style session script | only when given |
 | `programs/explorer/explorer.c` | `/wlan`, `/netstatus`, `/netprops` helper switches; `::{CLSID}` paths and `/e` accepted | token-based, only when given as arguments |
 | `dlls/desk.cpl` | theme/background/appearance/settings pages added in front of Wine's Settings page; installed theme discovery, isolated style previews, direct shared themeui Apply, host-supported modes and keep/revert confirmation (see DISPLAY.md); themeui now persists Classic colors before cross-process reload | always |
-| `dlls/uxtheme` (`msstyles.c`, `msstyles_v4.c`, `draw.c`, `property.c`, `msstyles.h`) | Binary Vista-format VARIANT parsing, typed properties, WIC PNG decoding, DPI variants and atlas regions; ApplyTheme reads typed SysMetrics | always; reviewed fork through f0108dc; standard-only four-commit upstream candidate c16f0bda39..43c139255b, including fixes; full MIT notice, no unused generated tables; source-built tests pass both architectures |
+| `dlls/uxtheme` (`msstyles.c`, `msstyles_v4.c`, `draw.c`, `property.c`, `msstyles.h`) | Binary Vista-format VARIANT parsing, typed properties, WIC PNG decoding, DPI variants and atlas regions; ApplyTheme reads typed SysMetrics | always; reviewed fork through f0108dc; standard-only four commits c16f0bda39..43c139255b, including fixes; full MIT notice, no unused generated tables; source-built tests pass both architectures |
 | `dlls/uxtheme/system.c` | MUI/filename documentation and fabricated scheme display-name fallbacks for installed styles lacking localized strings | fork-only convenience behavior; excluded from the cleaned upstream series and its assertions |
 | `dlls/uxtheme` (`system.c`, `msstyles.c`, `metric.c`) | implement private ordinal 16 `OpenThemeDataFromFile`; metrics follow the supplied theme handle; activating a preview applies metrics even when its classes are already parsed | always |
-| `dlls/uxtheme/msstyles.c` | convert non-client theme font heights from points to 96-DPI pixels; trim token whitespace before a comma (`MSSTYLES_GetNextToken`) | always; token trimming is an independent upstream candidate |
+| `dlls/uxtheme/msstyles.c` | convert non-client theme font heights from points to 96-DPI pixels; trim token whitespace before a comma (`MSSTYLES_GetNextToken`) | always; token trimming is independent of the rest |
 | `dlls/uxtheme/system.c`, `uxthemedll.h` | watch ThemeManager registry changes and reload the active theme in other processes without reapplying global metrics | theme queries/opening theme data |
 | `dlls/winex11.drv/window.c` | virtual desktop resize does not wait for fullscreen hint acknowledgements; standalone shell sessions have no host window manager to supply them | virtual desktop root window only |
 | `programs/wmplayer` | Wine's stub `main.c` replaced by ReactOS mplay32 | always |
@@ -4006,7 +4004,7 @@ Project modules: `dlls/wexhost` (`elevate.c`, export `WexElevateRun`, imports `a
 | `dlls/shdoclc` | icon 190 (Wine's `iexplore.ico`): `iexplore.inf` names it as the Internet Explorer desktop icon, stock Wine has none | always |
 | `programs/calc`, `programs/mspaint` | new programs (ReactOS calc; own mspaint) | always |
 | `dlls/ntdll/unix/system.c` | `SystemPowerCapabilities.SystemBatteriesPresent` uses Wine's existing `fill_battery_state` helper with zero-initialized state; `SystemBatteryState` and its sysfs implementation are already stock in wine-11.19 | always (replaces the hard-coded FALSE capability; no-battery state remains FALSE) |
-| `server/fd.c` | recompute the DST-adjusted timezone bias when DST starts/ends (a long-running session never saw it before) | always (bug fix, upstreamable) |
+| `server/fd.c` | recompute the DST-adjusted timezone bias when DST starts/ends (a long-running session never saw it before) | always (bug fix) |
 | `dlls/ntdll/unix/system.c` | drop the cached zone info when `/etc/localtime` changes | always (bug fix) |
 | `dlls/kernelbase/locale.c` | preserve a locale selected through Regional and Language Options while the remembered Unix locale remains unchanged; a changed Unix locale becomes the new default | always; upstream suitability requires review in P0 |
 | `dlls/user32` (`cursoricon.c`, `user_private.h`, `sysparams.c`, `defwnd.c`) | load system cursor schemes from `HKCU\Control Panel\Cursors` and cache the file-backed cursors, falling back to built-ins; `reset_scheme_cursors()` flushes cached cursor handles on `SPI_SETCURSORS` and `WM_SETTINGCHANGE` for live scheme updates | system cursor resource loads; cache/refresh semantics require review in P0 |
@@ -4016,12 +4014,12 @@ Project modules: `dlls/wexhost` (`elevate.c`, export `WexElevateRun`, imports `a
 | `dlls/winex11.drv/event.c` (`X11DRV_ActivateWindow`) | in a virtual desktop the window that becomes active is raised to the top of the Win32 z-order, as Windows does on activation (Wine leaves it to the X window manager, and the row above removed the X raise); the X stacking follows, below topmost windows. Before, clicking a window or its taskbar button activated it without bringing it to the front | only in a virtual desktop, unmanaged windows |
 | `dlls/win32u/sysparams.c` (`SPI_SETWORKAREA`/`SPI_GETWORKAREA`) | the work area is the monitor's and every process sees it, like on Windows and ReactOS (stock kept it per process, so windows maximized in other processes covered the taskbar): it is written to the monitor's registry key, the monitor serial is bumped so other processes reload, and a volatile copy in `HKLM\Software\Wine\WorkArea` (by monitor path) is applied again whenever the monitors are rebuilt from the driver, which every process entering a virtual desktop does; it is dropped once it no longer fits the monitor. `SPI_GETWORKAREA` reads the primary monitor every time. As on Windows, the rectangle has to lie on one monitor, and a non-zero uiParam (the taskbar passes TRUE) fits the maximized windows of that monitor to the new work area | always (only matters once something sets a work area) |
 | `dlls/shell32` (`shell32.rc`, `shresdef.h`, `shell32.rgs`) | Windows XP names in the namespace: string 8964 "Recycle Bin" (was "Trash", with the delete prompts worded like XP), new string 9227 "My Documents" as the `LocalizedString` of CLSID_MyDocuments (string 46 stays the folder name "Documents") | always |
-| `dlls/shell32/shell32.rc` | icon 32 (`IDI_SHELL_EMPTY_RECYCLE_BIN`, Wine's own `trash_file.ico`): stock Wine defines the id and returns it for `SIID_RECYCLER`, but has no such icon, so an empty Recycle Bin was drawn blank | always (bug fix, upstreamable) |
+| `dlls/shell32/shell32.rc` | icon 32 (`IDI_SHELL_EMPTY_RECYCLE_BIN`, Wine's own `trash_file.ico`): stock Wine defines the id and returns it for `SIID_RECYCLER`, but has no such icon, so an empty Recycle Bin was drawn blank | always (bug fix) |
 | `dlls/shell32/iconcache.c`, `shellord.c` (`FileIconInit`) | shell32's own icons can be replaced through `HKLM\...\Explorer\Shell Icons` like on Windows and ReactOS (stock Wine only did it for overlays): value `n` replaces icon index n, an icon asked for by resource id stands for index id - 1 for the first 54 icons (no gaps there), and beyond that a value named after the negative id (`-137`) is used, which Windows has no use for. A replacement that cannot be loaded falls back to shell32's icon. WineExplorer addition: the icons of a module in the system directory (Control Panel applets such as `desk.cpl`) are taken from the file named by the value of that module's name (no extension) in `HKCU\Software\WineExplorer\Module Icons`, with the module's own icon ids; other modules are never replaced. `FileIconInit(TRUE)` (was a stub) reloads the cached icons of shell32 and of system modules in place so a theme change shows without new image indexes. Explorer writes both keys from the theme's icon pack (`src/dlls/wexres/shellres.c`) | always (only matters when Shell Icons or Module Icons has values) |
 | `server/winstation.c` (`remove_desktop_user`), `include/ntuser.h` | new Wine desktop flag `DF_WINE_SHELL_DESKTOP`: a desktop with it is not timed out when only its owner is left (stock wineserver unlinks the desktop's name and posts `WM_CLOSE` then; with a shell that happened whenever the shell was alone and one of its threads ended, and new programs could no longer open the desktop). Explorer sets it in shell mode | only on desktops that have the flag |
-| `dlls/shell32/folders.c` (`IExtractIconW::GetIconLocation`) | a shortcut without an icon of its own shows the icon of its target, as on Windows and ReactOS (stock Wine showed the blank file icon, e.g. for the Start menu shortcuts in search results); shortcut targets use the default fallback to prevent recursive icon lookup through cycles | always (bug fix, upstreamable) |
-| `dlls/comctl32/propsheet.c` (`PROPSHEET_SetWizButtons`) | when the focused wizard button ends up disabled or hidden (Next swapped for Finish), the focus moves to the default button; before, nothing had the focus on a wizard's last page and Enter did nothing | always (bug fix, upstreamable) |
-| `dlls/comctl32/imagelist.c` (`add_dib_bits`) | an image without alpha clears the item's alpha flag; before, replacing a 32-bit image with one without alpha (`ImageList_ReplaceIcon`) kept the flag and the new image drew fully transparent | always (bug fix, upstreamable) |
+| `dlls/shell32/folders.c` (`IExtractIconW::GetIconLocation`) | a shortcut without an icon of its own shows the icon of its target, as on Windows and ReactOS (stock Wine showed the blank file icon, e.g. for the Start menu shortcuts in search results); shortcut targets use the default fallback to prevent recursive icon lookup through cycles | always (bug fix) |
+| `dlls/comctl32/propsheet.c` (`PROPSHEET_SetWizButtons`) | when the focused wizard button ends up disabled or hidden (Next swapped for Finish), the focus moves to the default button; before, nothing had the focus on a wizard's last page and Enter did nothing | always (bug fix) |
+| `dlls/comctl32/imagelist.c` (`add_dib_bits`) | an image without alpha clears the item's alpha flag; before, replacing a 32-bit image with one without alpha (`ImageList_ReplaceIcon`) kept the flag and the new image drew fully transparent | always (bug fix) |
 | `dlls/shell32/shellord.c` (`SHFindFiles`) | opens the Search Results folder (`explorer.exe ::{E17D4FC0-...}`, whose window shows the Search Companion) like Windows and ReactOS, honoring `REST_NOFIND`; was a stub returning FALSE. The folder to look in and saved searches are not passed yet | always |
 | `dlls/user32/user32.rc` (`SYSMENU`) | the window menu ends with Close, as on Windows: Wine's "About Wine" item and its separator are removed (the `SC_ABOUTWINE` handler stays, unused) | always |
 | `dlls/shell32` (`shlview_cmenu.c`, `new_menu.c`, `shlfileop.c`, `shlview.c`, `shell32.rc`) | Windows XP folder background menu (View, Arrange Icons By, Refresh, Paste, Paste Shortcut, New, Properties); New lists Folder and the ShellNew file types and starts renaming the new item; `FOF_RENAMEONCOLLISION` names copies "Copy of X"; Create Shortcut / Paste Shortcut implemented; items added by path notifications are read again for sizes and dates; notifications for items outside the folder (they are recursive) are ignored and a move in or out shows as an add or a removal; the background menu takes the "pastelink" verb | always |
@@ -4062,7 +4060,7 @@ Project modules: `dlls/wexhost` (`elevate.c`, export `WexElevateRun`, imports `a
 | `server/fd.c` | leaf symlink preservation in `dup_fd_name` / `open_fd()`: ensures `fd->unix_name` retains the leaf symbolic link when opening a symlink, so closing with `FILE_DELETE_ON_CLOSE` unlinks the link rather than the package target | symlinks opened with delete-on-close |
 | `loader/wine.inf.in`, `programs/wineboot/wineboot.c` | `[UserInstall]` section (`UserRegisterDlls` for `shell32.dll`, `UserRegistry` for 19 per-user `HKCU` settings, and `ThemeManager`) in `wine.inf.in`; when `C:\windows` is a reparse point (`FILE_ATTRIBUTE_REPARSE_POINT`) pointing to a shared machine root, `update_wineprefix()` runs only `[UserInstall]` and `update_user_profile()` so per-user `wineboot --init` / `wineboot -u` skips machine-level DLL creation and `HKLM` device installation | only when `C:\windows` has `FILE_ATTRIBUTE_REPARSE_POINT` |
 | `server/registry.c` | **Removed by R4c (2026-11-23; the entry at the top): no server but session 0 writes a machine hive any more.** Phase S3 shared machine hive handling: (1) `save_branch()` checks target write permissions (`EACCES`/`EROFS`), clearing dirty state, resetting `mod_seq` and freeing tombstones, returning success without modifying the file or replacing symlinks (Option a1 in-memory writes for limited users); (2) saves to temporary `reg<pid><count>.tmp` in target hive's directory, fsyncs, and executes atomic `rename()` over realpath target; (3) Administrator merge-on-save under `flock(LOCK_EX)` on `<target_dir>/.reg.lock` replaying session dirty keys/values (`mod_seq > 0`) and tombstones (`reg_tombstone` deleted nodes) onto on-disk hive base loaded into `tmp_root` without resurrecting deleted keys; (4) resets branch `mod_seq` and frees tombstones after each successful save so past mutations are not replayed indefinitely; (5) limits per-session filtering and merge strictly to branches loaded as symbolic links into the shared machine root (`info->is_shared_machine`), preserving stock Wine behavior for ordinary unlinked prefixes; (6) limits `OBJ_OPENLINK` in `create_key_recursive()` strictly to merge operations (`in_merge`) | shared machine registry hives (`system.reg`, `userdef.reg`) |
-| `dlls/advapi32/security.c` (`SetNamedSecurityInfoW`, `GetNamedSecurityInfoW`), `dlls/advapi32/tests/security.c` | an object is opened with `WRITE_OWNER` (set) or `READ_CONTROL` (get) also when only `LABEL_SECURITY_INFORMATION` is asked for, as Windows does; stock Wine asked for those rights only for the owner, group and DACL, so setting a label failed with `ERROR_ACCESS_DENIED` (the server's `set_security_object` needs `WRITE_OWNER` for a label). Chromium's AppContainer profile creation calls `SetNamedSecurityInfoW(dir, SE_FILE_OBJECT, DACL \| LABEL \| UNPROTECTED_DACL)` on its profile directory; in a prefix without the AppContainer registration that failed, Chromium rolled the profile back and restarted the network service without its sandbox, and the fixture page never reached the network stack. New conformance test `test_named_security_info_label` fails without the change (x86_64 and i386); Wine keeps no label on files, so the read-back is `todo_wine`; see `docs/CHROMIUM_APPCONTAINER_LABEL_20261101.md` | always (bug fix, upstreamable; upstream master has the same conditions) |
+| `dlls/advapi32/security.c` (`SetNamedSecurityInfoW`, `GetNamedSecurityInfoW`), `dlls/advapi32/tests/security.c` | an object is opened with `WRITE_OWNER` (set) or `READ_CONTROL` (get) also when only `LABEL_SECURITY_INFORMATION` is asked for, as Windows does; stock Wine asked for those rights only for the owner, group and DACL, so setting a label failed with `ERROR_ACCESS_DENIED` (the server's `set_security_object` needs `WRITE_OWNER` for a label). Chromium's AppContainer profile creation calls `SetNamedSecurityInfoW(dir, SE_FILE_OBJECT, DACL \| LABEL \| UNPROTECTED_DACL)` on its profile directory; in a prefix without the AppContainer registration that failed, Chromium rolled the profile back and restarted the network service without its sandbox, and the fixture page never reached the network stack. New conformance test `test_named_security_info_label` fails without the change (x86_64 and i386); Wine keeps no label on files, so the read-back is `todo_wine`; see `docs/CHROMIUM_APPCONTAINER_LABEL_20261101.md` | always (bug fix; upstream master has the same conditions) |
 
 ## D2 compositor effects and capture
 
@@ -4181,7 +4179,7 @@ Project modules: `dlls/wexhost` (`elevate.c`, export `WexElevateRun`, imports `a
     current path is the S7 PAM worker, which calls `pam_authenticate` with
     `PAM_DISALLOW_NULL_AUTHTOK`, so an account without a password never authenticates.)
   - Added root-only opt-in fixture `/etc/wineexplorer/test-elevation.conf`.
-- `dlls/shell32/shell32_main.c`, `shellpath.c`, `shell32_main.h` (always; upstreamable): `DllInstall(TRUE, L"U")` (was a stub) does the per-user setup, as Windows' Active Setup does at first logon (`regsvr32 /s /n /i:U shell32.dll`): `_SHRegisterUserShellFolders(FALSE)` (HKCU, creates the user's folders) and `create_extra_folders(TRUE)` (TEMP/TMP, Temp, Themes, AccountPictures, Screenshots; not the COMMON_APPDATA step). It writes no HKLM, so it works when the elevation helper denies machine writes, where `DllRegisterServer` stops at its first HKLM write and never creates the folders. `DllRegisterServer` and other `DllInstall` arguments are unchanged.
+- `dlls/shell32/shell32_main.c`, `shellpath.c`, `shell32_main.h` (always): `DllInstall(TRUE, L"U")` (was a stub) does the per-user setup, as Windows' Active Setup does at first logon (`regsvr32 /s /n /i:U shell32.dll`): `_SHRegisterUserShellFolders(FALSE)` (HKCU, creates the user's folders) and `create_extra_folders(TRUE)` (TEMP/TMP, Temp, Themes, AccountPictures, Screenshots; not the COMMON_APPDATA step). It writes no HKLM, so it works when the elevation helper denies machine writes, where `DllRegisterServer` stops at its first HKLM write and never creates the folders. `DllRegisterServer` and other `DllInstall` arguments are unchanged.
 
 ## License headers
 
@@ -4204,7 +4202,7 @@ Modified Wine files keep their original header. ReactOS-derived programs keep th
 - `dlls/user32/{user_main.c,hook.c,nonclient.c,user_private.h}`, `dlls/wow64win/user.c`: callback plumbing and default (declines).
 - `dlls/uxtheme/{window.c,system.c,uxthemedll.h}`: `UXTHEME_NonClientFrameDraw` draws `Window` caption, frame and buttons from the active msstyles.
 - `dlls/uxtheme/window.c`: the themed caption title takes its colour and shadow from the restored caption part (`WP_CAPTION`/`WP_SMALLCAPTION`) when the maximized part lacks those properties; the open style defines them only on the restored part, so a maximized title was drawn white on white.
-- `dlls/uxtheme/{window.c,system.c,uxthemedll.h}`: the themed frame draws classic when the application cleared `STAP_ALLOW_NONCLIENT` (`SetThemeAppProperties`) and opens its theme through `UXTHEME_OpenNonClientTheme`; `OpenThemeData` returns no theme when `STAP_ALLOW_CONTROLS` is cleared, as on Windows (stock Wine ignored both; the `OpenThemeData` part is upstreamable). Used by GUI-mode setup for XP's classic look.
+- `dlls/uxtheme/{window.c,system.c,uxthemedll.h}`: the themed frame draws classic when the application cleared `STAP_ALLOW_NONCLIENT` (`SetThemeAppProperties`) and opens its theme through `UXTHEME_OpenNonClientTheme`; `OpenThemeData` returns no theme when `STAP_ALLOW_CONTROLS` is cleared, as on Windows (stock Wine ignored both). Used by GUI-mode setup for XP's classic look.
 
 ## Explorer window (file browser)
 - `dlls/shell32/shell32.rc`: shell view column titles "File"/"Modified" are now "Name"/"Date Modified" (Windows wording).
@@ -5184,7 +5182,7 @@ Calculator's Standard mode and Settings page run without a missing Wine class (7
   key `Control\Video\{gpu}\NNNN` exists already, it is opened with `OBJ_OPENLINK` and its `SymbolicLinkValue`
   rewritten. The old fallback created it with `REG_OPTION_OPEN_LINK`, which `NtCreateKey` ignores (as on Windows), so it
   opened the link's target: the new link value went into the old source key and the link kept pointing at the old
-  source. **Unconditional**, upstreamable. Found on an image with session 0 and enforced elevation, where the volatile
+  source. **Unconditional**. Found on an image with session 0 and enforced elevation, where the volatile
   machine keys outlive a user's server: the greeter's prefix update (no display) left a 1024x768 `Default` source, and
   the logon screen then had two stacked monitors and drew below the visible screen (black screen, a blue bar).
 
@@ -5945,7 +5943,7 @@ posts the window a private message and converts `rcNormalPosition` on the window
 `NtUserSetWindowPlacement`), by the same rule. Test: `scripts/wexbuild-root/wayland-placement-cases.sh` (`CASE=max`, plain
 window, all nine checks), and `wayland-scale-cycle.sh` (three cycles, twice, 12 of 12 each) as the regression.
 
-## win32u, server: GetWindowPlacement on a window of another process (B144, 2026-11-28; upstreamable)
+## win32u, server: GetWindowPlacement on a window of another process (B144, 2026-11-28)
 
 `server/protocol.def` (`window_shm_t`: `normal_rect`, `min_x`, `min_y`, `max_x`, `max_y`, `placement_flags`; the request
 `set_window_placement`; the constants `WINDOW_PLACEMENT_VALID`, `WINDOW_PLACEMENT_RESTORE_MAX`), `server/window.c`,
@@ -6146,7 +6144,7 @@ the revoke paths are unchanged. Test: `dlls/dcomp/tests/dcomp.c` as it is (1163 
 readbacks in that run, counted from the trace: 4 before, 2 after. Review item 3 of `GRAPHICS_ARCHITECTURE_REVIEW.md`; the
 UWP agent has no edits in dxgi and confirmed Notepad does not depend on the activate-time conversion.
 
-## B159: a named pipe's descriptor is checked when a client opens it (2026-11-28; upstreamable)
+## B159: a named pipe's descriptor is checked when a client opens it (2026-11-28)
 
 Wine `claude/b159-pipe-sd` (on `claude/codex-on-1157`):
 
@@ -6177,7 +6175,7 @@ the token broker (its user). Not changed here, noted:
   GENERIC_WRITE to WD (eventlog, accounts) and AU (wexelevate, wexelevate.r9) would allow instance squatting once it
   is (they could grant read and write data instead).
 
-## B162: creating a further instance of a named pipe is checked (2026-11-29; upstreamable in part)
+## B162: creating a further instance of a named pipe is checked (2026-11-29)
 
 Wine `claude/b162-pipe-instance` (on `claude/b159-pipe-sd`):
 
@@ -6198,7 +6196,7 @@ Wine `claude/b162-pipe-instance` (on `claude/b159-pipe-sd`):
 - Test `test_pipe_descriptor` (kernel32): a child process makes the second instance; refused without the right, and
   with a grant of `0x14` (FILE_APPEND_DATA | FILE_WRITE_EA, which `GENERIC_WRITE` needs) its handle has no WRITE_DAC.
 
-## B147: a pipe server impersonates its client's token, as the client's quality of service asks (2026-11-29; upstreamable)
+## B147: a pipe server impersonates its client's token, as the client's quality of service asks (2026-11-29)
 
 Wine `claude/b147-pipe-impersonate` (on `claude/b162-pipe-instance`), server protocol 1002 (one bump: the
 `sqos` field of `open_file_object`):
@@ -6226,7 +6224,7 @@ Wine `claude/b147-pipe-impersonate` (on `claude/b162-pipe-instance`), server pro
   `test_impersonate_low_client` (a Low client is Low to the server); `test_impersonate_level_rules` (the measured
   rules above, all on Windows too). Left `todo_wine`: EffectiveOnly (two rows) and the anonymous deviation (one).
 
-## B149: connections of a new RPC association bind into one association group (2026-11-29; upstream candidate)
+## B149: connections of a new RPC association bind into one association group (2026-11-29)
 
 Wine `claude/b149-rpc-assoc-group` (on development):
 
@@ -6247,7 +6245,7 @@ Wine `claude/b149-rpc-assoc-group` (on development):
   while a handle's connection is busy must leave that handle usable). The suite's `c5_concurrent` tests the cold case again (the B146
   warm-up is gone).
 
-## B158: an inherit-only mandatory label does not label the object itself (2026-11-29; upstreamable)
+## B158: an inherit-only mandatory label does not label the object itself (2026-11-29)
 
 Wine `claude/b158-inherit-only-label` (on development 1df75250):
 
@@ -6260,7 +6258,7 @@ Wine `claude/b158-inherit-only-label` (on development 1df75250):
   The rows follow Windows measurements; two older differences stay `todo_wine`: an unlabelled object counts as Medium
   no-write-up on Windows, and Wine's no-write-up leaves `FILE_DELETE_CHILD`.
 
-## B167, B166: an RPC endpoint's pipes get its descriptor; ncalrpc labels as on Windows (2026-11-29; upstreamable)
+## B167, B166: an RPC endpoint's pipes get its descriptor; ncalrpc labels as on Windows (2026-11-29)
 
 Wine `claude/b167-endpoint-sd` (on batch 1162's cc5447a1, which has B149):
 
@@ -6553,7 +6551,7 @@ Wine `claude/b169-dcomp-close`:
   dcomp_test, 64-bit and 32-bit, give the same results with and without the change (dxgi: the same 67 failures of the
   lab's virtual display, refresh rate and window size, in both; dcomp: 0).
 
-## winex11: VkKeyScanEx answers as Windows' layout tables do (2026-11-30; upstreamable)
+## winex11: VkKeyScanEx answers as Windows' layout tables do (2026-11-30)
 
 Wine `claude/vkkeyscan-us`:
 
@@ -6603,7 +6601,7 @@ Wine `claude/input-sink-init` 3fed59da, `dlls/win32u/input.c`, a fix to the dele
 - user32:input: 0 failures on 64-bit and 32-bit with the flag off. Run it once per wineserver; a second run in the same
   server fails its key-state checks with or without this change (B194).
 
-## B168: wined3d moves GL contexts off a destroyed swapchain (2026-11-30; upstream candidate)
+## B168: wined3d moves GL contexts off a destroyed swapchain (2026-11-30)
 
 Wine `claude/b168-context-swapchain` 8884c6cd, `dlls/wined3d/adapter_gl.c`:
 
@@ -6701,7 +6699,7 @@ Wine `claude/b191-twinapi-appcore` 3f4a5c09:
 - The HSTRING and jump list vectors copy, append and remove at the end under their locks.
 - The agile objects' string properties go through one lock (`agile_string_get`/`agile_string_set`, `core_view.c`).
 
-## B152: a SceneFX node with a backdrop blur occludes nothing (2026-11-30; vendored SceneFX, upstream candidate)
+## B152: a SceneFX node with a backdrop blur occludes nothing (2026-11-30; vendored SceneFX)
 
 Vendored SceneFX (wexcomp `subprojects/scenefx`, listed in its `WEXCOMP-NOTES.txt`), `types/scene/wlr_scene.c`,
 `scene_node_opaque_region`: a RECT or BUFFER node with `backdrop_blur` reports no opaque region (wexcomp 061de1e4, 11 lines
@@ -6745,7 +6743,7 @@ Wine `claude/b201-restricted-user` (with B201, the same protocol 1005), KNOWN_BU
 - Test: advapi32:security `test_anonymous_token` (the token's contents; an Everyone entry grants it nothing, an
   ANONYMOUS LOGON entry does). B165's kernel32:pipe anonymous rows, skipped until now, run with it.
 
-## B141: a display source keeps its position when its driver reports a single mode (2026-11-30; upstream candidate)
+## B141: a display source keeps its position when its driver reports a single mode (2026-11-30)
 
 `dlls/win32u/sysparams.c`, `add_modes` (Wine `claude/b141-single-mode-position`, 48339ed8, 7 lines): when the driver reports exactly one
 host mode, `physical` is that mode, which carries no position, and the monitor rectangle derived from it lost its place in the
@@ -6778,7 +6776,7 @@ stored mode; no stale (0,0) stays, an installed system needs no fresh prefix. A 
 
 ## B206, B207: protected process requests fail closed; extended process basic information (2026-11-30)
 
-Wine `claude/b206-b207-process-protection` (19d8cb88 B207, f6f112c9 B206, on development 2f580fd1), two commits, upstream candidates. Measured on Windows 11
+Wine `claude/b206-b207-process-protection` (19d8cb88 B207, f6f112c9 B206, on development 2f580fd1), two commits. Measured on Windows 11
 (build 26300, 64- and 32-bit, own probe; the Windows 8 answers from the Codex session agree):
 
 - **B207** (`ntdll: Accept PROCESS_EXTENDED_BASIC_INFORMATION ...`): `include/winternl.h` gains
@@ -6978,7 +6976,7 @@ no service in session 0 can get a user's token.
 Test: suite section `s0_wts` (session 0, 64 and 32 bits: the console session's and a named session's token give
 1008, with no handle; the standard user's session still gets its own token).
 
-## dwrite: colour glyph runs with image formats Wine cannot draw; COLR version 1 reported (2026-11-30; upstream candidate)
+## dwrite: colour glyph runs with image formats Wine cannot draw; COLR version 1 reported (2026-11-30)
 
 Wine `claude/dwrite-colorglyph-formats` (f4c43d33, eb5c996a on 016e58de), from the Seagull Fluent Icons font work.
 
@@ -6991,13 +6989,14 @@ Wine `claude/dwrite-colorglyph-formats` (f4c43d33, eb5c996a on 016e58de), from t
   `DWRITE_GLYPH_IMAGE_FORMATS_COLR_PAINT_TREE`, as on Windows (`test_GetGlyphImageFormats` failed four times with Seagull
   installed). Paint trees are still not drawn.
 
-Why upstream Wine needs it too: any font with a COLR table hits both, whatever the shell.
+Scope: any program drawing with a font that has a COLR table hits both, whatever the shell; both changes act as Windows
+does.
 
 Test: `dlls/dwrite/tests/font.c` (`test_TranslateColorGlyphRun`, formats 0xff: S_OK for a colour run, DWRITE_E_NOCOLOR for
 a run without colour glyphs; runs where Segoe UI Emoji exists): passes on Windows 11 64/32; dwrite:font under Wine 64/32
 167044 tests, 0 failures, with Seagull installed; Notepad draws its icons with Seagull.
 
-## B98: msxml3's XPath unary minus (2026-12-01; upstreamable)
+## B98: msxml3's XPath unary minus (2026-12-01)
 
 Wine `claude/b98-xpath-unary` 7c8f207e:
 
@@ -7007,7 +7006,7 @@ Wine `claude/b98-xpath-unary` 7c8f207e:
   compared the wrong pair. `-1 = -1`, `0 = -0`, `2 - -1 = 3` and `number('-1') = -1` were false; `-1 = (0 - 1)` and
   `-1 < 0` happened to be right. Reviewed by Codex (read-only, 2026-12-01): no findings; the other unary steps (sort,
   all, not) never read `ch2`. Upstream WineHQ master has the same code (checked 2026-12-01: the latest commit to
-  `xpath.c` is 2e688758 of 2026-11-11), and no merge request fixes it: a candidate to send upstream.
+  `xpath.c` is 2e688758 of 2026-11-11), and no merge request fixes it.
 - Test: `dlls/msxml3/tests/domdoc.c` `xpath_test`, seven rows with a unary minus. They pass on Windows 11 (msxml3, 64
   and 32 bit, 0 failures in `domdoc`); stock Wine fails all seven, fixed Wine passes `domdoc` with 0 failures on both
   architectures (wexgpo2, the batch 1171 pin's msxml3 built alone).
