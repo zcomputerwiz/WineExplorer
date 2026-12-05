@@ -7649,8 +7649,16 @@ or 1) marks a layer's buffers as having no alpha, for `DXGI_ALPHA_MODE_IGNORE`; 
 takes it. On Wayland the same dmabufs are imported with the X variant of the exported format (AB24 as XB24, AR24 as
 XR24). A compositor that does not list that variant refuses the import, and the call fails as before, so the caller
 falls back. While a layer is fully opaque and not rounded, its surface gets an opaque region. Test: `test_wine_layer`
-skips the opaque part when the variant is not listed. The FX VM (Mesa svga) lists AB24, AR24 and XR24 but not XB24,
-so the positive path is untested there (BGFX-9).
+skips the opaque part when the variant is not listed and the compositor is not wexcomp.
+
+Without the X variant (Mesa svga's AB24 has no XB24 in wexcomp's table), an opaque set on wexcomp keeps its own format
+and is made opaque by the layer's opaque region, which wexcomp's scene draws without blending (SceneFX
+`scene_entry_render`, blend mode none under the opaque region). Such a set has no opacity or corners in
+`WGL_LAYER_EFFECTS_WINE`, and wined3d reads the effects after setting the buffers, so scenes that need them are composed
+(Wine `claude/g2-opaque-fallback` 4e449f3a..ac2b8fa5, merged in 9bda22f9; BGFX-9). This relies on wexcomp's scene
+behaviour, not on the protocol; the `--ignore` alpha probe guards it. Test: the FX VM, 64- and 32-bit, layer test 58
+of 58 with the opaque part; `--ignore` probe with the switch on: 157 layer commits, screen pixel-identical to the
+switch-off route.
 
 ## wined3d: DirectComposition scenes as compositor layers (G3, 2026-12-04, experimental)
 
@@ -7676,8 +7684,7 @@ behaviour is unchanged.
 
 Test: `scripts/dwm-dcomp-alpha-visual-probe.cpp` on the WineExplorer-FX VM (Mesa svga, wexcomp 3258e502, DwmAlpha=1),
 64- and 32-bit: with the switch every Present is a layer commit and the screen is pixel-identical to the switch-off
-route. With `--ignore` (an IGNORE swap chain) the FX VM refuses the opaque import (no XB24), the producer falls back,
-and the screen is pixel-identical to the switch-off route.
+route, also with `--ignore` (an IGNORE swap chain, an opaque layer since BGFX-9).
 
 ## winewayland.drv, win32u: a swap interval never blocks SwapBuffers; 8-bit pixel formats first (2026-12-04)
 
@@ -7710,3 +7717,15 @@ before calling it. On a GL 4.1 driver (Mesa svga) the test called NULL and the r
 Tests: `opengl32:opengl` on Xvfb 9562, 0 failures; headless wexcomp pixman 9365, 3 failures, 64- and 32-bit; the
 WineExplorer-FX VM runs the whole file (8669 and 8663 tests; the failures are BGFX-5's).
 
+
+## winewayland.drv: a former subsurface gets a foreign render parent through a holder (2026-12-04)
+
+`dlls/winewayland.drv/wayland_surface.c`, `waylanddrv.h` (Wine `claude/bgfx8-render-role` df977df9, merged in 9bda22f9;
+BGFX-8). A Wayland role is permanent. A client surface that was a `wl_subsurface` (its window was in-process) and then
+got a parent in another process asked for the `wex_render_surface_v1` role as well: a protocol error that cut the
+process off the compositor, as when a plugin host reparents a GL/Vulkan window into another process. EGL and Vulkan
+keep the surface, so it cannot be replaced. The render role now goes to a transparent 1x1 holder surface, and the
+client surface becomes the holder's desynchronized subsurface at its origin. Surfaces that were never subsurfaces take
+the render role themselves as before, and no surface requests a second role. Tests: `opengl32:opengl` on headless
+wexcomp pixman, 64- and 32-bit: no protocol error, `test_other_process_parent` completes, 2 failures each (2753); Xvfb 0
+failures; the FX VM only BGFX-5's failures, no role error.

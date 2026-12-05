@@ -45,6 +45,11 @@ rows are B231-B234 (its range B230-B234, all used). From 2026-12-04 its new rows
   probe `--ignore` (G3's 80c765ed). FX VM: layer test 56/0 (opaque part skipped), `--ignore` falls back on the refused
   XB24 import, alpha probe still 164 layer commits; screens identical to switch off. BGFX-9: positive path untested
   (svga lists no XB24). The shared Wine config had `core.worktree` again before the push; removed.
+- Wine 9bda22f9: BGFX-9 (G2 ac2b8fa5, opaque by the opaque region on wexcomp) and BGFX-8 (winewayland df977df9, holder
+  surface for a former subsurface's render role). Xvfb 0 failures; pixman 2 (2753) each; FX VM only BGFX-5 lines (now
+  5572/5664/5750), layer test with the opaque part. Lab leftovers on wexgpo3 waiting for the owner: the winewayland
+  session's `/root/b8fix-WE` (9.2 GB), `bgfx3-pfx`, `bgfx3-probe` and its bgfx3*/bgfx7* logs (its rm under /root is
+  blocked by a guard).
 - Lab: `/root/wine-tools` on wexgpo3 is a stable copy of WE-wl's tools for agents' compile checks; the FX VM has the
   G2 build in `/opt/wine-g2` (relocatable `install-lib`), prefix `/root/g2fx-pfx` with `Graphics=wayland`, and
   `libxkbregistry0` installed.
