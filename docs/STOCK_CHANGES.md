@@ -7860,3 +7860,17 @@ alike, the same lines; the native check passes (seals 0x37; read-write reopens t
 EPERM; the client caches no descriptor; the server's only descriptor is read-only). On Windows 11 (64/32) the new
 checks pass; the files keep the base's existing Windows failures (kernel32:virtual 378 at 64 bits, ntdll:om 2 at 32
 bits, `NtCreateKey` access).
+
+## advapi32: GetCurrentHwProfile reads the hardware profile (2026-12-05)
+
+`dlls/advapi32/advapi.c`, `dlls/advapi32/tests/hwprofile.c`, `programs/wineboot/wineboot.c` (Wine
+`claude/b237-hwprofile-1173` 91d03b9a; B237). Stock Wine's `GetCurrentHwProfileW` is a stub and the A function returns a
+fixed GUID. Both now read `HKLM\System\CurrentControlSet\Control\IDConfigDB` as Windows does and create the profile's
+GUID and "Undocked Profile" name when missing; wineboot creates them at machine setup, since a standard user cannot
+write HKLM. Tests: `advapi32:hwprofile`, 23 tests on Windows 11 and Wine, 64- and 32-bit.
+
+## ntdll tests: more NtQueryLicenseValue cases (2026-12-05)
+
+`dlls/ntdll/tests/reg.c` (Wine `claude/licensevalue-tests-1173` 5a99c0ff, written by Qwen). Tests only: NULL and empty
+names, NULL result length and type, buffer sizes, measured on Windows 11 (64- and 32-bit); Wine-only cases use
+synthetic values under `HKLM\Software\Wine\LicenseInformation`.
