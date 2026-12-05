@@ -1,0 +1,249 @@
+B238-INVENTORY-BEGIN 2026-12-05T20:58:04Z WEX-PC
+INV kernel release | 6.12.118+deb13-amd64
+INV kernel cmdline | root=UUID=d8bbf6ba-ed7e-49f1-8175-47ebb20c35a7 ro quiet splash vt.global_cursor_default=0 plymouth.ignore-serial-consoles vintner.bootstorage=PARTUUID=816cda38-1659-445c-a8ab-d6ea02ebbedd
+INV kernel lsm | lockdown,capability,landlock,yama,apparmor,tomoyo,bpf,ipe,ima,evm
+INV sysctl kernel.yama.ptrace_scope | 0
+INV sysctl fs.suid_dumpable | 0
+INV sysctl vm.unprivileged_userfaultfd | 0
+INV sysctl kernel.unprivileged_bpf_disabled | 2
+INV sysctl kernel.io_uring_disabled | 0
+INV sysctl kernel.unprivileged_userns_clone | 1
+INV sysctl user.max_user_namespaces | 15116
+INV sysctl kernel.kptr_restrict | 0
+INV sysctl kernel.dmesg_restrict | 1
+INV sysctl kernel.perf_event_paranoid | 3
+INV kconfig CONFIG_SECURITY_LANDLOCK | CONFIG_SECURITY_LANDLOCK=y
+INV kconfig CONFIG_SECCOMP_FILTER | CONFIG_SECCOMP_FILTER=y
+INV kconfig CONFIG_IA32_EMULATION | CONFIG_IA32_EMULATION=y
+INV kconfig CONFIG_X86_X32_ABI | CONFIG_X86_X32_ABI=y
+INV kconfig CONFIG_USERFAULTFD | CONFIG_USERFAULTFD=y
+INV kconfig CONFIG_PROC_MEM_ALWAYS_FORCE | CONFIG_PROC_MEM_ALWAYS_FORCE=y
+INV kconfig CONFIG_PROC_MEM_FORCE_PTRACE | # CONFIG_PROC_MEM_FORCE_PTRACE is not set
+INV kconfig CONFIG_PROC_MEM_NO_FORCE | # CONFIG_PROC_MEM_NO_FORCE is not set
+INV kconfig CONFIG_SECURITY_YAMA | CONFIG_SECURITY_YAMA=y
+INV kconfig CONFIG_LSM | CONFIG_LSM="landlock,lockdown,yama,loadpin,safesetid,integrity,apparmor,selinux,smack,tomoyo,bpf,ipe"
+INV kconfig CONFIG_CGROUPS | CONFIG_CGROUPS=y
+INV kconfig CONFIG_IO_URING | CONFIG_IO_URING=y
+INV account passwd | wexsys:x:996:985::/var/lib/wineexplorer/machine:/usr/sbin/nologin
+INV account home | /var/lib/wineexplorer/machine root:wexsys 2775
+INV account shell | /usr/sbin/nologin
+INV account password | L
+INV groups wexsys | allow-listed=yes
+INV groups wexsession0 | allow-listed=yes
+INV process wineserver | pid 741 cgroup /system.slice/wex-session0.service Groups:983 CapInh:0000000000000000 CapPrm:0000000000000000 CapEff:0000000000000000 CapBnd:000001ffffffffff CapAmb:0000000000000000 NoNewPrivs:1 Seccomp:0 
+INV process services.exe | pid 812 cgroup /system.slice/wex-session0-services.service Groups:983 CapInh:0000000000000000 CapPrm:0000000000000000 CapEff:0000000000000000 CapBnd:000001ffffffffff CapAmb:0000000000000000 NoNewPrivs:1 Seccomp:0 
+INV process lsass.exe | pid 835 cgroup /system.slice/wex-session0-services.service Groups:983 CapInh:0000000000000000 CapPrm:0000000000000000 CapEff:0000000000000000 CapBnd:000001ffffffffff CapAmb:0000000000000000 NoNewPrivs:1 Seccomp:0 
+INV process winedevice.exe | pid 842 cgroup /system.slice/wex-session0-services.service Groups:983 CapInh:0000000000000000 CapPrm:0000000000000000 CapEff:0000000000000000 CapBnd:000001ffffffffff CapAmb:0000000000000000 NoNewPrivs:1 Seccomp:0 
+INV process wexaccounts.exe | pid 851 cgroup /system.slice/wex-session0-services.service Groups:983 CapInh:0000000000000000 CapPrm:0000000000000000 CapEff:0000000000000000 CapBnd:000001ffffffffff CapAmb:0000000000000000 NoNewPrivs:1 Seccomp:0 
+INV process wexpolicy.exe | pid 858 cgroup /system.slice/wex-session0-services.service Groups:983 CapInh:0000000000000000 CapPrm:0000000000000000 CapEff:0000000000000000 CapBnd:000001ffffffffff CapAmb:0000000000000000 NoNewPrivs:1 Seccomp:0 
+INV process svchost.exe | pid 863 cgroup /system.slice/wex-session0-services.service Groups:983 CapInh:0000000000000000 CapPrm:0000000000000000 CapEff:0000000000000000 CapBnd:000001ffffffffff CapAmb:0000000000000000 NoNewPrivs:1 Seccomp:0 
+INV process plugplay.exe | pid 886 cgroup /system.slice/wex-session0-services.service Groups:983 CapInh:0000000000000000 CapPrm:0000000000000000 CapEff:0000000000000000 CapBnd:000001ffffffffff CapAmb:0000000000000000 NoNewPrivs:1 Seccomp:0 
+INV process winedevice.exe | pid 893 cgroup /system.slice/wex-session0-services.service Groups:983 CapInh:0000000000000000 CapPrm:0000000000000000 CapEff:0000000000000000 CapBnd:000001ffffffffff CapAmb:0000000000000000 NoNewPrivs:1 Seccomp:0 
+INV usermgr user@996 | static
+INV usermgr user@996.state | inactive (enabled: static)
+INV usermgr linger | absent
+INV usermgr runtime-bus | absent
+INV setid /usr/bin/chage | -rwxr-sr-x root:shadow passwd
+INV setid /usr/bin/chfn | -rwsr-xr-x root:root passwd
+INV setid /usr/bin/chsh | -rwsr-xr-x root:root passwd
+INV setid /usr/bin/crontab | -rwxr-sr-x root:crontab cron
+INV setid /usr/bin/expiry | -rwxr-sr-x root:shadow passwd
+INV setid /usr/bin/fusermount3 | -rwsr-xr-x root:root fuse3
+INV setid /usr/bin/gpasswd | -rwsr-xr-x root:root passwd
+INV setid /usr/bin/mount | -rwsr-xr-x root:root mount
+INV setid /usr/bin/newgrp | -rwsr-xr-x root:root login
+INV setid /usr/bin/passwd | -rwsr-xr-x root:root passwd
+INV setid /usr/bin/pkexec | -rwsr-xr-x root:root pkexec
+INV setid /usr/bin/su | -rwsr-xr-x root:root util-linux
+INV setid /usr/bin/sudo | -rwsr-xr-x root:root sudo
+INV setid /usr/bin/umount | -rwsr-xr-x root:root mount
+INV setid /usr/bin/vmware-user-suid-wrapper | -rwsr-xr-x root:root open-vm-tools-desktop
+INV setid /usr/lib/dbus-1.0/dbus-daemon-launch-helper | -rwsr-xr-x root:messagebus dbus
+INV setid /usr/lib/polkit-1/polkit-agent-helper-1 | -rwsr-xr-x root:root polkitd
+INV setid /usr/lib/x86_64-linux-gnu/utempter/utempter | -rwxr-sr-x root:utmp libutempter0
+INV setid /usr/lib/xorg/Xorg.wrap | -rwsr-sr-x root:root xserver-xorg-legacy
+INV setid /usr/local/libexec/wineexplorer/wex-sysrun | -rwxr-sr-x root:wexsys 
+INV setid /usr/sbin/pppd | -rwsr-xr-- root:dip ppp
+INV setid /usr/sbin/unix_chkpwd | -rwxr-sr-x root:shadow libpam-modules-bin
+INV dbus org.freedesktop.login1 | file /usr/share/dbus-1/system-services/org.freedesktop.login1.service User=root SystemdService=dbus-org.freedesktop.login1.service unitUser= unitDynamicUser=no unitLoadState=loaded 
+INV dbus org.freedesktop.timesync1 | file /usr/share/dbus-1/system-services/org.freedesktop.timesync1.service User=root SystemdService=dbus-org.freedesktop.timesync1.service unitUser=systemd-timesync unitDynamicUser=no unitLoadState=loaded 
+INV dbus org.wineexplorer.Boot1 | file /usr/share/dbus-1/system-services/org.wineexplorer.Boot1.service User=root SystemdService=wex-boot1.service unitUser= unitDynamicUser=no unitLoadState=loaded 
+INV dbus org.freedesktop.systemd1 | file /usr/share/dbus-1/system-services/org.freedesktop.systemd1.service User=root SystemdService= 
+INV dbus org.freedesktop.PolicyKit1 | file /usr/share/dbus-1/system-services/org.freedesktop.PolicyKit1.service User=root SystemdService=polkit.service unitUser=polkitd unitDynamicUser=no unitLoadState=loaded 
+INV dbus org.freedesktop.nm_priv_helper | file /usr/share/dbus-1/system-services/org.freedesktop.nm_priv_helper.service User=root SystemdService=nm-priv-helper.service unitUser= unitDynamicUser=no unitLoadState=loaded 
+INV dbus org.freedesktop.hostname1 | file /usr/share/dbus-1/system-services/org.freedesktop.hostname1.service User=root SystemdService=dbus-org.freedesktop.hostname1.service unitUser= unitDynamicUser=no unitLoadState=loaded 
+INV dbus org.freedesktop.ModemManager1 | file /usr/share/dbus-1/system-services/org.freedesktop.ModemManager1.service User=root SystemdService=dbus-org.freedesktop.ModemManager1.service unitUser=root unitDynamicUser=no unitLoadState=loaded 
+INV dbus org.freedesktop.network1 | file /usr/share/dbus-1/system-services/org.freedesktop.network1.service User=root SystemdService=dbus-org.freedesktop.network1.service unitUser= unitDynamicUser=no unitLoadState=not-found 
+INV dbus org.wineexplorer.TimeSync1 | file /usr/share/dbus-1/system-services/org.wineexplorer.TimeSync1.service User=root SystemdService=wex-timesync1.service unitUser= unitDynamicUser=no unitLoadState=loaded 
+INV dbus org.freedesktop.timedate1 | file /usr/share/dbus-1/system-services/org.freedesktop.timedate1.service User=root SystemdService=dbus-org.freedesktop.timedate1.service unitUser= unitDynamicUser=no unitLoadState=loaded 
+INV dbus fi.w1.wpa_supplicant1 | file /usr/share/dbus-1/system-services/fi.w1.wpa_supplicant1.service User=root SystemdService=wpa_supplicant.service unitUser= unitDynamicUser=no unitLoadState=loaded 
+INV dbus org.freedesktop.Accounts | file /usr/share/dbus-1/system-services/org.freedesktop.Accounts.service User=root SystemdService=accounts-daemon.service unitUser= unitDynamicUser=no unitLoadState=loaded 
+INV dbus org.freedesktop.locale1 | file /usr/share/dbus-1/system-services/org.freedesktop.locale1.service User=root SystemdService=dbus-org.freedesktop.locale1.service unitUser= unitDynamicUser=no unitLoadState=loaded 
+INV dbus org.freedesktop.nm_dispatcher | file /usr/share/dbus-1/system-services/org.freedesktop.nm_dispatcher.service User=root SystemdService=dbus-org.freedesktop.nm-dispatcher.service unitUser= unitDynamicUser=no unitLoadState=loaded 
+INV unit dbus.socket | static/active triggers dbus.service:User=messagebus,Dyn=no listen=/run/dbus/system_bus_socket (Stream)  accept=no mode=0666 socketuser= socketgroup=
+INV unit spice-vdagentd.socket | static/inactive triggers spice-vdagentd.service:User=,Dyn=no listen=/run/spice-vdagentd/spice-vdagent-sock (Stream)  accept=no mode=0666 socketuser= socketgroup=
+INV unit syslog.socket | static/inactive triggers syslog.service:User=,Dyn=no listen=/run/systemd/journal/syslog (Datagram)  accept=no mode=0666 socketuser= socketgroup=
+INV unit systemd-creds.socket | static/active triggers systemd-creds@.service:User=, listen=/run/systemd/io.systemd.Credentials (Stream)  accept=yes mode=0666 socketuser= socketgroup=
+INV unit systemd-hostnamed.socket | static/active triggers systemd-hostnamed.service:User=,Dyn=no listen=/run/systemd/io.systemd.Hostname (Stream)  accept=no mode=0666 socketuser= socketgroup=
+INV unit systemd-initctl.socket | static/active triggers systemd-initctl.service:User=,Dyn=no listen=/run/initctl (FIFO)  accept=no mode=0600 socketuser= socketgroup=
+INV unit systemd-journald-audit.socket | disabled/inactive triggers systemd-journald.service:User=,Dyn=no listen=audit 1 (Netlink)  accept=no mode=0666 socketuser= socketgroup=
+INV unit systemd-journald-dev-log.socket | static/active triggers systemd-journald.service:User=,Dyn=no listen=/run/systemd/journal/dev-log (Datagram)  accept=no mode=0666 socketuser= socketgroup=
+INV unit systemd-journald.socket | static/active triggers systemd-journald.service:User=,Dyn=no listen=/run/systemd/journal/socket (Datagram) /run/systemd/journal/stdout (Stream)  accept=no mode=0666 socketuser= socketgroup=
+INV unit systemd-networkd.socket | disabled/inactive triggers systemd-networkd.service:User=systemd-network,Dyn=no listen=route 1361 (Netlink)  accept=no mode=0666 socketuser= socketgroup=
+INV unit systemd-pcrextend.socket | disabled/inactive triggers systemd-pcrextend@.service:User=, listen=/run/systemd/io.systemd.PCRExtend (Stream)  accept=yes mode=0600 socketuser= socketgroup=
+INV unit systemd-pcrlock.socket | static/inactive triggers systemd-pcrlock@.service:User=, listen=/run/systemd/io.systemd.PCRLock (Stream)  accept=yes mode=0600 socketuser= socketgroup=
+INV unit systemd-rfkill.socket | static/active triggers systemd-rfkill.service:User=,Dyn=no listen=/dev/rfkill (Special)  accept=no mode=0666 socketuser= socketgroup=
+INV unit systemd-sysext.socket | disabled/active triggers systemd-sysext@.service:User=, listen=/run/systemd/io.systemd.sysext (Stream)  accept=yes mode=0600 socketuser= socketgroup=
+INV unit systemd-udevd-control.socket | static/active triggers systemd-udevd.service:User=,Dyn=no listen=/run/udev/control (SequentialPacket)  accept=no mode=0600 socketuser= socketgroup=
+INV unit systemd-udevd-kernel.socket | static/active triggers systemd-udevd.service:User=,Dyn=no listen=kobject-uevent 1 (Netlink)  accept=no mode=0666 socketuser= socketgroup=
+INV unit uuidd.socket | enabled/active triggers uuidd.service:User=uuidd,Dyn=no listen=/run/uuidd/request (Stream)  accept=no mode=0666 socketuser= socketgroup=
+INV unit wex-accountsd.socket | enabled/active triggers wex-accountsd.service:User=wexaccounts,Dyn=no listen=/run/wineexplorer/accounts.sock (SequentialPacket)  accept=no mode=0660 socketuser=root socketgroup=wexsession0
+INV unit wex-domain-join.socket | enabled/active triggers wex-domain-join@.service:User=, listen=/run/wex-domain-join.sock (Stream)  accept=yes mode=0660 socketuser=root socketgroup=wexsys
+INV unit wex-domain-query.socket | enabled/active triggers wex-domain-query@.service:DynamicUser=true, listen=/run/wex-domain-query.sock (Stream)  accept=yes mode=0666 socketuser=root socketgroup=root
+INV unit wex-journal-bridge.socket | enabled/active triggers wex-journal-bridge.service:User=wexjournal,Dyn=no listen=/run/wineexplorer-journal/events (Stream)  accept=no mode=0660 socketuser=wexjournal socketgroup=wexsys
+INV unit wexprefetchd.socket | enabled/active triggers wexprefetchd.service:User=wexcache,Dyn=no listen=/run/wineexplorer/prefetch.sock (SequentialPacket)  accept=no mode=0666 socketuser=wexcache socketgroup=wexcache
+INV unit apt-daily-upgrade.timer | enabled/active triggers apt-daily-upgrade.service:User=,Dyn=no 
+INV unit apt-daily.timer | enabled/active triggers apt-daily.service:User=,Dyn=no 
+INV unit dpkg-db-backup.timer | enabled/active triggers dpkg-db-backup.service:User=,Dyn=no 
+INV unit e2scrub_all.timer | enabled/active triggers e2scrub_all.service:User=,Dyn=no 
+INV unit fstrim.timer | enabled/active triggers fstrim.service:User=,Dyn=no 
+INV unit logrotate.timer | enabled/active triggers logrotate.service:User=,Dyn=no 
+INV unit man-db.timer | enabled/active triggers man-db.service:User=man,Dyn=no 
+INV unit mdcheck_continue.timer | enabled/inactive triggers mdcheck_continue.service:User=,Dyn=no 
+INV unit mdcheck_start.timer | enabled/inactive triggers mdcheck_start.service:User=,Dyn=no 
+INV unit mdmonitor-oneshot.timer | enabled/inactive triggers mdmonitor-oneshot.service:User=,Dyn=no 
+INV unit systemd-tmpfiles-clean.timer | static/active triggers systemd-tmpfiles-clean.service:User=,Dyn=no 
+INV unit wex-accounts.timer | enabled/active triggers wex-accounts.service:User=,Dyn=no 
+INV unit wex-gpupdate.timer | enabled/active triggers wex-gpupdate-background.service:User=,Dyn=no 
+INV unit systemd-ask-password-console.path | static/inactive triggers systemd-ask-password-console.service:User=,Dyn=no paths=/run/systemd/ask-password (DirectoryNotEmpty)
+INV unit systemd-ask-password-plymouth.path | static/active triggers systemd-ask-password-plymouth.service:User=,Dyn=no paths=/run/systemd/ask-password (DirectoryNotEmpty)
+INV unit systemd-ask-password-wall.path | static/active triggers systemd-ask-password-wall.service:User=,Dyn=no paths=/run/systemd/ask-password (DirectoryNotEmpty)
+INV unit wex-accounts-blank.path | enabled/active triggers wex-accounts-blank.service:User=,Dyn=no paths=/etc/passwd (PathChanged) /etc/shadow (PathChanged)
+INV unit wex-accounts.path | enabled/active triggers wex-accounts.service:User=,Dyn=no paths=/etc/group (PathChanged) /etc/passwd (PathChanged)
+INV unit wex-gpupdate.path | enabled/active triggers wex-gpupdate.service:User=,Dyn=no paths=/var/lib/wineexplorer/machine/drive_c/windows/system32/GroupPolicy/Refresh (PathChanged)
+INV pam chfn | auth:pam_rootok.so @include:@common-auth @include:@common-account @include:@common-session 
+INV pam chpasswd | @include:@common-password 
+INV pam chsh | auth:pam_shells.so auth:pam_rootok.so @include:@common-auth @include:@common-account @include:@common-session 
+INV pam common-account | account:pam_unix.so account:pam_deny.so account:pam_permit.so 
+INV pam common-auth | auth:pam_unix.so auth:pam_deny.so auth:pam_permit.so 
+INV pam common-password | password:pam_unix.so password:pam_deny.so password:pam_permit.so 
+INV pam common-session | [pam_systemd] session:pam_permit.so session:pam_deny.so session:pam_permit.so session:pam_umask.so session:pam_unix.so session:pam_systemd.so 
+INV pam common-session-noninteractive | session:pam_permit.so session:pam_deny.so session:pam_permit.so session:pam_umask.so session:pam_unix.so 
+INV pam cron | @include:@common-auth session:pam_loginuid.so session:pam_env.so session:pam_env.so @include:@common-account @include:@common-session-noninteractive session:pam_limits.so 
+INV pam lightdm | [pam_exec] auth:pam_nologin.so session:pam_env.so session:pam_env.so auth:pam_succeed_if.so auth:pam_unix.so @include:@common-auth -auth:pam_gnome_keyring.so @include:@common-account session:pam_selinux.so session:pam_limits.so session:pam_loginuid.so @include:@common-session session:pam_selinux.so -session:pam_gnome_keyring.so @include:@common-password account:pam_exec.so account:pam_exec.so 
+INV pam lightdm-autologin | [pam_exec] auth:pam_succeed_if.so auth:pam_nologin.so session:pam_env.so session:pam_env.so auth:pam_succeed_if.so auth:pam_permit.so @include:@common-account session:pam_selinux.so session:pam_limits.so session:pam_loginuid.so @include:@common-session session:pam_selinux.so password:pam_deny.so @include:@common-password account:pam_exec.so account:pam_exec.so 
+INV pam lightdm-greeter | [pam_systemd] session:pam_env.so session:pam_env.so auth:pam_permit.so account:pam_permit.so password:pam_deny.so session:pam_unix.so session:pam_systemd.so @include:@common-session 
+INV pam login | [pam_access] auth:pam_faildelay.so auth:pam_nologin.so session:pam_selinux.so session:pam_loginuid.so session:pam_motd.so session:pam_motd.so session:pam_selinux.so session:pam_env.so session:pam_env.so @include:@common-auth auth:pam_group.so session:pam_limits.so session:pam_mail.so session:pam_keyinit.so @include:@common-account @include:@common-session @include:@common-password 
+INV pam newusers | @include:@common-password 
+INV pam other | @include:@common-auth @include:@common-account @include:@common-password @include:@common-session 
+INV pam passwd | @include:@common-password 
+INV pam ppp | auth:pam_nologin.so @include:@common-auth @include:@common-account @include:@common-session 
+INV pam runuser | auth:pam_rootok.so session:pam_keyinit.so session:pam_limits.so session:pam_unix.so 
+INV pam runuser-l | [pam_systemd] auth:runuser session:pam_keyinit.so -session:pam_systemd.so session:runuser 
+INV pam su | auth:pam_rootok.so session:pam_env.so session:pam_env.so session:pam_mail.so session:pam_limits.so @include:@common-auth @include:@common-account @include:@common-session 
+INV pam su-l | auth:su account:su password:su session:pam_keyinit.so session:su 
+INV pam sudo | session:pam_limits.so @include:@common-auth @include:@common-account @include:@common-session-noninteractive 
+INV pam sudo-i | session:pam_limits.so @include:@common-auth @include:@common-account @include:@common-session 
+INV pam vmtoolsd | @include:@common-auth account:pam_shells.so @include:@common-account 
+INV pam access.conf | 
+INV cron cron | /usr/sbin/cron
+INV cron crontab | /usr/bin/crontab
+INV cron /var/spool/cron/crontabs | 
+INV cron /etc/crontab | present
+INV cron /etc/cron.d/e2scrub_all | root 644
+INV cron /etc/cron.daily/apt-compat | root 755
+INV cron /etc/cron.daily/dpkg | root 755
+INV cron /etc/cron.daily/logrotate | root 755
+INV cron /etc/cron.daily/man-db | root 755
+INV cron /etc/cron.weekly/man-db | root 755
+INV udev 40-usb_modeswitch.rules:PROGRAM | usb_modeswitch
+INV udev 40-usb_modeswitch.rules:RUN | usb_modeswitch
+INV udev 50-udev-default.rules:RUN | $env{REMOVE_CMD}
+INV udev 51-sbig-debian.rules:RUN | /sbin/fxload
+INV udev 55-dm.rules:IMPORT{program} | /usr/sbin/dmsetup
+INV udev 60-cdrom_id.rules:IMPORT{program} | cdrom_id
+INV udev 60-cdrom_id.rules:RUN | cdrom_id
+INV udev 60-fido-id.rules:IMPORT{program} | fido_id
+INV udev 60-hyperv-daemons.rules:ENV{SYSTEMD_WANTS} | hv-kvp-daemon.service
+INV udev 60-hyperv-daemons.rules:ENV{SYSTEMD_WANTS} | hv-vss-daemon.service
+INV udev 60-persistent-storage-tape.rules:IMPORT{program} | scsi_id
+INV udev 60-persistent-storage.rules:IMPORT{program} | ata_id
+INV udev 60-persistent-storage.rules:IMPORT{program} | scsi_id
+INV udev 60-persistent-storage.rules:PROGRAM | scsi_id
+INV udev 60-persistent-v4l.rules:IMPORT{program} | v4l_id
+INV udev 60-qemu-guest-agent.rules:ENV{SYSTEMD_WANTS} | qemu-guest-agent.service
+INV udev 63-md-raid-arrays.rules:ENV{SYSTEMD_WANTS} | mdadm-grow-continue@%c.service
+INV udev 63-md-raid-arrays.rules:ENV{SYSTEMD_WANTS} | mdmon@%c.service
+INV udev 63-md-raid-arrays.rules:ENV{SYSTEMD_WANTS} | mdmon@initrd-%c.service
+INV udev 63-md-raid-arrays.rules:ENV{SYSTEMD_WANTS} | mdmonitor.service
+INV udev 63-md-raid-arrays.rules:IMPORT{program} | /usr/sbin/mdadm
+INV udev 63-md-raid-arrays.rules:PROGRAM | /usr/bin/basename
+INV udev 63-md-raid-arrays.rules:PROGRAM | /usr/bin/readlink
+INV udev 64-btrfs.rules:RUN | /usr/bin/udevadm
+INV udev 64-md-raid-assembly.rules:ENV{SYSTEMD_WANTS} | mdadm-last-resort@$env{MD_DEVICE}.timer
+INV udev 64-md-raid-assembly.rules:IMPORT{program} | /usr/sbin/mdadm
+INV udev 64-md-raid-assembly.rules:RUN | /usr/sbin/mdadm
+INV udev 69-md-clustered-confirm-device.rules:PROGRAM | /usr/sbin/blkid
+INV udev 69-md-clustered-confirm-device.rules:RUN | /usr/sbin/mdadm
+INV udev 69-wacom.rules:ENV{SYSTEMD_WANTS} | wacom-inputattach@%k.service
+INV udev 70-memory.rules:IMPORT{program} | dmi_memory_id
+INV udev 70-nvmf-autoconnect.rules:RUN | /usr/bin/systemctl
+INV udev 70-nvmf-keys.rules:RUN | /usr/sbin/nvme
+INV udev 70-spice-vdagentd.rules:ENV{SYSTEMD_WANTS} | spice-vdagentd.socket
+INV udev 71-seat.rules:RUN | /usr/bin/loginctl
+INV udev 71-seat.rules:RUN | /usr/bin/udevadm
+INV udev 73-seat-late.rules:RUN{builtin} | uaccess
+INV udev 73-special-net-names.rules:PROGRAM | /bin/sh
+INV udev 75-probe_mtd.rules:IMPORT{program} | mtd_probe
+INV udev 80-debian-compat.rules:RUN{builtin} | kmod
+INV udev 80-drivers.rules:RUN{builtin} | kmod
+INV udev 80-ifupdown.rules:RUN | ifupdown-hotplug
+INV udev 80-libinput-device-groups.rules:IMPORT{program} | libinput-device-group
+INV udev 84-nm-drivers.rules:PROGRAM | /bin/sh
+INV udev 90-iocost.rules:RUN | iocost
+INV udev 90-libinput-fuzz-override.rules:IMPORT{program} | libinput-fuzz-extract
+INV udev 90-libinput-fuzz-override.rules:RUN{program} | libinput-fuzz-to-zero
+INV udev 90-nm-thunderbolt.rules:RUN{builtin} | kmod
+INV udev 95-dm-notify.rules:RUN | /usr/sbin/dmsetup
+INV udev 99-meadedsi.rules:RUN | /sbin/fxload
+INV udev 99-systemd.rules:ENV{SYSTEMD_USER_WANTS} | bluetooth.target
+INV udev 99-systemd.rules:ENV{SYSTEMD_USER_WANTS} | printer.target
+INV udev 99-systemd.rules:ENV{SYSTEMD_USER_WANTS} | smartcard.target
+INV udev 99-systemd.rules:ENV{SYSTEMD_USER_WANTS} | sound.target
+INV udev 99-systemd.rules:ENV{SYSTEMD_WANTS} | bluetooth.target
+INV udev 99-systemd.rules:ENV{SYSTEMD_WANTS} | printer.target
+INV udev 99-systemd.rules:ENV{SYSTEMD_WANTS} | smartcard.target
+INV udev 99-systemd.rules:ENV{SYSTEMD_WANTS} | sound.target
+INV udev 99-systemd.rules:ENV{SYSTEMD_WANTS} | sys-fs-fuse-connections.mount
+INV udev 99-systemd.rules:ENV{SYSTEMD_WANTS} | sys-kernel-config.mount
+INV udev 99-systemd.rules:ENV{SYSTEMD_WANTS} | systemd-backlight@backlight:$name.service
+INV udev 99-systemd.rules:ENV{SYSTEMD_WANTS} | systemd-backlight@leds:$name.service
+INV udev 99-systemd.rules:ENV{SYSTEMD_WANTS} | systemd-rfkill.socket
+INV udev 99-systemd.rules:ENV{SYSTEMD_WANTS} | tpm2.target
+INV udev 99-systemd.rules:ENV{SYSTEMD_WANTS} | usb-gadget.target
+INV udev 99-systemd.rules:RUN | /usr/lib/systemd/systemd-sysctl
+INV cups backends | not installed
+INV mta sendmail | not installed
+INV crash core_pattern | core
+INV device /dev/userfaultfd | crw------- root:root
+INV device /dev/autofs | crw-r--r-- root:root
+INV device /dev/bus/usb/001/001 | crw-rw-r-- root:root
+INV device /dev/bus/usb/001/002 | crw-rw-r-- root:root
+INV device /dev/bus/usb/002/001 | crw-rw-r-- root:root
+INV device /dev/full | crw-rw-rw- root:root
+INV device /dev/fuse | crw-rw-rw- root:root
+INV device /dev/kmsg | crw-r--r-- root:root
+INV device /dev/net/tun | crw-rw-rw- root:root
+INV device /dev/null | crw-rw-rw- root:root
+INV device /dev/ptmx | crw-rw-rw- root:tty
+INV device /dev/random | crw-rw-rw- root:root
+INV device /dev/rfkill | crw-rw-r-- root:netdev
+INV device /dev/tty | crw-rw-rw- root:tty
+INV device /dev/urandom | crw-rw-rw- root:root
+INV device /dev/vfio/vfio | crw-rw-rw- root:root
+INV device /dev/zero | crw-rw-rw- root:root
+INV cgroup /sys/fs/cgroup/system.slice/wex-session0-services.service/memory.pressure | -rw-r--r-- wexsys:wexsys
+INV cgroup /sys/fs/cgroup/system.slice/wex-session0.service/memory.pressure | -rw-r--r-- wexsys:wexsys
+INV cgroup-owned /sys/fs/cgroup/system.slice/wex-session0-services.service/memory.pressure | -rw-r--r-- owner
+INV cgroup-owned /sys/fs/cgroup/system.slice/wex-session0.service/memory.pressure | -rw-r--r-- owner
+B238-INVENTORY-DONE

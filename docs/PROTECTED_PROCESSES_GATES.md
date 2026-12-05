@@ -6,8 +6,8 @@ script, so a later run can be compared row by row.
 
 | WO | What | State |
 | --- | --- | --- |
-| WO-0a | Release-image inventory (kernel, config, LSMs, boot parameters of the shipped ISO) | waits for batch 1173's image |
-| WO-0b | Kernel enforcement probe | **done 2026-12-05: 101/101 rows pass** on Debian 13's 6.12.117 kernel |
+| WO-0a | Release-image route inventory | **done 2026-12-05** on batch 1173 (BIOS and UEFI): 247 lines each, 0 unexplained, findings F1-F8 (`docs/PROTECTED_PROCESSES_INVENTORY.md`) |
+| WO-0b | Kernel enforcement probe | **done 2026-12-05: 101/101 rows pass** on Debian 13's 6.12.117 kernel, and **101/101 on batch 1173's release kernel 6.12.118 with its boot parameters** |
 | WO-0c | CreateProcess burst baseline (the 10% gate's reference) | **done 2026-12-05** on Wine `ca2accdb` |
 
 ## WO-0b: kernel enforcement probe
@@ -63,10 +63,18 @@ loglevel=3` (no extra parameters; tag `base`).
    `environ`, `fd`, `maps`, `status`, `cmdline`) become root-owned. The admission check "`/proc/<pid>` owned by root"
    would have refused every protected process; it is now "`/proc/<pid>/mem` owned by root".
 
-### Still owed for WO-0b
+### Rerun on the release kernel (batch 1173)
 
-- A rerun on the kernel the release image ships, with its boot parameters (WO-0a gives both), so the result applies
-  to the product and not only to Debian's package.
+The kernel and config copied out of an overlay of batch 1173's installed disk (`vmlinuz-6.12.118+deb13-amd64`,
+Debian 6.12.118-1 of 2026-11-20, SHA-256 `f080f76ab2012d27d408635dab803f4cda43f706639c8f98515702762df60b2d`), booted with the release image's own parameters
+(`root=UUID=... ro quiet splash vt.global_cursor_default=0 plymouth.ignore-serial-consoles vintner.bootstorage=...
+vintner.image=os-1`, after the probe's `console=ttyS0 rdinit=/init`): `B238_KERNEL=... B238_KCONFIG=...
+scripts/lab/b238-kernel-probe.sh "<parameters>" rel1173`. Same config values and active LSMs as the base run,
+Landlock ABI 6, Yama 0. **101 rows, 101 PASS.** Output: `docs/b238/wo0b-rows-6.12.118-rel1173.txt`. The installed
+machines (WO-0a) report the same kernel, LSM list and sysctls.
+
+### Note
+
 - WO-0b ran in a bare guest. Under WSL the host kernel is Microsoft's and is shared by all distributions; WSL is a lab
   runner, not a product target, and its results are not used for these gates.
 

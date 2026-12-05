@@ -5,8 +5,10 @@
 # b238-kernel-probe.sh [EXTRA KERNEL ARGS] [TAG]: WO-0b. Boots Debian 13's packaged kernel in QEMU/KVM with
 # scripts/b238-kernel-probe.c as /init (no disk, no network), prints one ROW line per check and the PASS/FAIL count.
 # Runs as root on an agent's runner (wexgpo3), never on the shared Debian distribution; needs qemu, kvm, gcc, cpio.
-# B238 WO-0b: boot Debian 13's packaged kernel in QEMU with the static probe as /init; no disk, no network.
-# Work dir /root/b238-wo0b on the runner; output in result-<tag>.txt. Usage: run-wo0b.sh [extra kernel args]
+# Work dir $B238_WO0B_DIR (default /root/b238-wo0b); output in result-TAG.txt and rows-TAG.txt.
+#
+#   B238_KERNEL=PATH   use this kernel image instead of Debian's package (the release image's, WO-0a); with
+#                      B238_KCONFIG=PATH its config. EXTRA then carries the release image's boot parameters.
 set -eu
 SRC=$(cd "$(dirname "$0")/.." && pwd)    # scripts/
 W=${B238_WO0B_DIR:-/root/b238-wo0b}
@@ -14,7 +16,11 @@ mkdir -p "$W" && cd "$W"
 EXTRA="${1:-}"
 TAG="${2:-base}"
 
-if [ ! -f vmlinuz ]; then
+if [ -n "${B238_KERNEL:-}" ]; then
+    cp "$B238_KERNEL" vmlinuz
+    echo "kernel image: $B238_KERNEL" | tee kernel.txt
+    [ -n "${B238_KCONFIG:-}" ] && grep -E '^CONFIG_(SECURITY_LANDLOCK|LSM|SECURITY_YAMA|SECCOMP_FILTER|PROC_MEM_ALWAYS_FORCE|USERFAULTFD|IA32_EMULATION)=' "$B238_KCONFIG" | tee -a kernel.txt
+elif [ ! -f vmlinuz ]; then
     pkg=$(apt-cache depends linux-image-amd64 | awk '/Depends: linux-image-[0-9]/{print $2; exit}')
     ver=$(apt-cache policy "$pkg" | awk '/Candidate/{print $2}')
     echo "kernel package: $pkg $ver" | tee kernel.txt
