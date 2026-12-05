@@ -7374,10 +7374,12 @@ lc_val() { tr -d '\r' < "$LC/$1" | sed -n "s/^$2 //p" | head -1; }
 LCPROBE="$(winpath "$LC/wtsprobe64.exe")"
 # the service's scripts: the probe's report through "wine", with the capability, without the variable, with the
 # descriptor closed (the exit status of wine in a .rc file)
-for f in self.txt child.txt unset.txt unset.rc closed.txt closed.rc closed.fds closed.err root.txt twice1.txt twice2.txt old.txt; do lc_file "$f"; done
+for f in self.txt child.txt unset.txt unset.rc closed.txt closed.rc closed.fds closed.err asuser.txt asuser.rc root.txt twice1.txt twice2.txt old.txt; do lc_file "$f"; done
 printf '#!/bin/sh\n"%s" "%s" report "%s"\n' "$BUILD/wine" "$LC/wtsprobe64.exe" "$(winpath "$LC/child.txt")" > "$LC/run.sh"
 printf '#!/bin/sh\nunset WINE_S0_LAUNCH_FD\n"%s" "%s" report "%s"\necho $? > "%s"\n' \
     "$BUILD/wine" "$LC/wtsprobe64.exe" "$(winpath "$LC/unset.txt")" "$LC/unset.rc" > "$LC/unset.sh"
+printf '#!/bin/sh\n"%s" "%s" report "%s"\necho $? > "%s"\n' \
+    "$BUILD/wine" "$LC/wtsprobe64.exe" "$(winpath "$LC/asuser.txt")" "$LC/asuser.rc" > "$LC/asuser.sh"
 # bash: the capability's descriptor is above 9, which dash's redirections cannot name ("exec 23>&-" ends a dash script)
 printf '#!/bin/bash\necho "fd $WINE_S0_LAUNCH_FD" > "%s.fds"\neval "exec ${WINE_S0_LAUNCH_FD}>&-"\nls -l /proc/$$/fd >> "%s.fds" 2>&1\n"%s" "%s" report "%s" 2> "%s.err"\necho $? > "%s"\n' \
     "$LC/closed" "$LC/closed" "$BUILD/wine" "$LC/wtsprobe64.exe" "$(winpath "$LC/closed.txt")" "$LC/closed" \
@@ -7386,10 +7388,10 @@ printf '#!/bin/sh\n"%s" "%s" report "%s" && "%s" "%s" report "%s"\n' \
     "$BUILD/wine" "$LC/wtsprobe64.exe" "$(winpath "$LC/twice1.txt")" \
     "$BUILD/wine" "$LC/wtsprobe64.exe" "$(winpath "$LC/twice2.txt")" > "$LC/twice.sh"
 chmod 0755 "$LC"/*.sh
-lc_service()   # NAME SCRIPT: a LocalService service of session 0 that reports itself (self.txt), then runs SCRIPT
-{
+lc_service()   # NAME SCRIPT [MODE]: a LocalService service of session 0 that reports itself (self.txt), then runs
+{              # SCRIPT (MODE svcrun-asuser: through CreateProcessAsUser)
     s0_wine sc delete "$1" >/dev/null 2>&1 || true
-    s0_wine sc create "$1" binPath= "$LCPROBE svcrun $(winpath "$LC/$2") $(winpath "$LC/self.txt")" type= own \
+    s0_wine sc create "$1" binPath= "$LCPROBE ${3:-svcrun} $(winpath "$LC/$2") $(winpath "$LC/self.txt")" type= own \
         obj= "NT AUTHORITY\\LocalService" >/dev/null || fail "s0_launchcap: cannot create the service $1"
     s0_wine sc start "$1" >/dev/null || true
 }
@@ -7430,7 +7432,13 @@ fi
 [ "$(cat "$LC/closed.rc")" != 0 ] && [ ! -s "$LC/closed.txt" ] ||
     { cat "$LC/closed.rc" "$LC/closed.txt" >&2; fail lc_descriptor_closed_refused; }
 ok lc_descriptor_closed_refused
-for s in WexLcRun WexLcUnset WexLcClosed; do s0_wine sc delete "$s" >/dev/null 2>&1 || true; done
+# a script started with another token (CreateProcessAsUser, R1): no capability, its wine refused, never the service
+lc_file self.txt; lc_service WexLcAsUser asuser.sh svcrun-asuser
+lc_wait asuser.rc || { cat "$LC/self.txt" >&2; fail "s0_launchcap: the CreateProcessAsUser script did not finish"; }
+[ "$(cat "$LC/asuser.rc")" != 0 ] && [ ! -s "$LC/asuser.txt" ] ||
+    { cat "$LC/asuser.rc" "$LC/asuser.txt" >&2; fail lc_create_process_as_user_script_refused; }
+ok lc_create_process_as_user_script_refused
+for s in WexLcRun WexLcUnset WexLcClosed WexLcAsUser; do s0_wine sc delete "$s" >/dev/null 2>&1 || true; done
 # root through wex-s0-run: LocalSystem, the exit status passed back; --unix: every wine of the root-started script
 "${S0X[@]}" WINEDEBUG=-all "$LC/wtsprobe64.exe" report "$(winpath "$LC/root.txt")" </dev/null >/dev/null 2>&1
 [ "$(lc_val root.txt user)" = S-1-5-18 ] || { cat "$LC/root.txt" >&2; fail lc_wex_s0_run_is_system; }

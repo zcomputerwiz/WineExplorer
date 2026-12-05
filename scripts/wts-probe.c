@@ -19,6 +19,7 @@
  *   report OUT               (B216 step 2, the user's session) session, user, integrity, elevation, groups and
  *                            directory into OUT; exit 0
  *   svcrun SCRIPT SELF       (B241) as a service: its own report to SELF, then the Unix script SCRIPT (Windows path)
+ *   svcrun-asuser SCRIPT SELF  the same, with the script started through CreateProcessAsUser (a copy of its token)
  *   sessid IMAGE SESSION OUT (B216 step 2, N3, session 0) SYSTEM's token copy with TokenSessionId SESSION starts
  *                            "IMAGE report OUT" (not a launch: it runs in session 0's server)
  *   launch SESSION IMAGE OUT HOW ARG   (B216 step 2, session 0) start "IMAGE report OUT" in SESSION; HOW: plain,
@@ -450,6 +451,7 @@ static int mode_sessid(const char *image, DWORD session, const char *out)
  * path to a non-PE file: ntdll's Unix spawn, which hands it session 0's launch capability) and stops */
 static SERVICE_STATUS_HANDLE svc_handle;
 static const char *svc_script, *svc_self;
+static BOOL svc_asuser;   /* svcrun-asuser: the script through CreateProcessAsUser */
 
 static DWORD WINAPI svc_ctrl(DWORD ctrl, DWORD type, void *data, void *ctx)
 {
@@ -472,7 +474,18 @@ static void WINAPI svc_main(DWORD argc, char **argv)
     svc_status(SERVICE_RUNNING);
     mode_report(svc_self);
     snprintf(cmd, sizeof(cmd), "\"%s\"", svc_script);
-    if (CreateProcessA(NULL, cmd, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi))
+    if (svc_asuser)
+    {
+        /* with a token of its own (a copy of the service's): the script gets no launch capability */
+        HANDLE token = NULL, dup = NULL;
+        BOOL ok = OpenProcessToken(GetCurrentProcess(), TOKEN_ALL_ACCESS, &token) &&
+                  DuplicateTokenEx(token, TOKEN_ALL_ACCESS, NULL, SecurityImpersonation, TokenPrimary, &dup) &&
+                  CreateProcessAsUserA(dup, NULL, cmd, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi);
+        if (token) CloseHandle(token);
+        if (dup) CloseHandle(dup);
+        if (!ok) pi.hProcess = pi.hThread = NULL;
+    }
+    else if (CreateProcessA(NULL, cmd, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi))
     {
         if (pi.hProcess) CloseHandle(pi.hProcess);
         if (pi.hThread) CloseHandle(pi.hThread);
@@ -502,6 +515,11 @@ int main(int argc, char **argv)
     else if (!strcmp(mode, "report") && argc == 3) return mode_report(argv[2]);
     else if (!strcmp(mode, "sessid") && argc == 5) mode_sessid(argv[2], strtoul(argv[3], NULL, 0), argv[4]);
     else if (!strcmp(mode, "svcrun") && argc == 4) return mode_svcrun(argv[2], argv[3]);
+    else if (!strcmp(mode, "svcrun-asuser") && argc == 4)
+    {
+        svc_asuser = TRUE;
+        return mode_svcrun(argv[2], argv[3]);
+    }
     else if (!strcmp(mode, "launch") && argc == 7)
         mode_launch(argv[0], strtoul(argv[2], NULL, 0), argv[3], argv[4], argv[5], argv[6]);
     else if (!strcmp(mode, "hold") && argc == 3)
