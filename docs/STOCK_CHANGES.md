@@ -6885,7 +6885,7 @@ no service in session 0 can get a user's token.
 Test: suite section `s0_wts` (session 0, 64 and 32 bits: the console session's and a named session's token give
 1008, with no handle; the standard user's session still gets its own token).
 
-## dwrite: colour glyph runs with image formats Wine cannot draw; COLR version 1 reported (2026-11-30; upstream candidate)
+## dwrite: colour glyph runs with image formats Wine cannot draw; COLR version 1 reported (2026-11-30)
 
 Wine `claude/dwrite-colorglyph-formats` (f4c43d33, eb5c996a on 016e58de), from the Seagull Fluent Icons font work.
 
@@ -6898,7 +6898,8 @@ Wine `claude/dwrite-colorglyph-formats` (f4c43d33, eb5c996a on 016e58de), from t
   `DWRITE_GLYPH_IMAGE_FORMATS_COLR_PAINT_TREE`, as on Windows (`test_GetGlyphImageFormats` failed four times with Seagull
   installed). Paint trees are still not drawn.
 
-Why upstream Wine needs it too: any font with a COLR table hits both, whatever the shell.
+Scope: any program drawing with a font that has a COLR table hits both, whatever the shell; both changes act as Windows
+does.
 
 Test: `dlls/dwrite/tests/font.c` (`test_TranslateColorGlyphRun`, formats 0xff: S_OK for a colour run, DWRITE_E_NOCOLOR for
 a run without colour glyphs; runs where Segoe UI Emoji exists): passes on Windows 11 64/32; dwrite:font under Wine 64/32
