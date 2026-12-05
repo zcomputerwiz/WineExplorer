@@ -7769,7 +7769,7 @@ measurements in the side-session notes `b239-b240-measurements.md`):
   - Behaviour change: growth past the reserve now fails with `STATUS_NO_MEMORY` (new windows, classes and other
     shared objects fail) where it used to be unbounded; the server warns once on stderr at 75% of the reserve.
     Headroom, measured: an idle Wine session uses 1.34 MB; the 3000-window test (64 classes) adds about 560 bytes a window (an upper bound: growth comes in 1.5x steps), 3.0 MB in all, and a second run to 6,500 windows 4.5 MB; the Windows 11 host desktop (Electron apps, Explorer; no Office open, unmeasured) has 1,144 windows, 158 classes and 181 GUI threads, about 2 MB in Wine terms. The 256 MB reserve is about 55 times the heaviest run and 120 times that desktop, the 64 MB one about 14 times the heaviest run; the warning comes at 192 or 48 MB.
-  - Not changed: `__wine_user_shared_data`, also created without a descriptor (a follow-up).
+  - Not changed here: `__wine_user_shared_data`, also created without a descriptor (done in B244, below).
 - **B240** (`server: Require only the limited query right ...`, `server/mapping.c`): Wine was stricter than Windows.
   Reported first as the opposite, `APC_VIRTUAL_QUERY` accepting `PROCESS_QUERY_LIMITED_INFORMATION` where
   `VirtualQueryEx` is documented to need `PROCESS_QUERY_INFORMATION`; measured wrong: Windows 11 serves
@@ -7799,3 +7799,50 @@ alike, the same lines; the native check passes (seals 0x37; read-write reopens t
 EPERM; the client caches no descriptor; the server's only descriptor is read-only). On Windows 11 (64/32) the new
 checks pass; the files keep the base's existing Windows failures (kernel32:virtual 378 at 64 bits, ntdll:om 2 at 32
 bits, `NtCreateKey` access).
+
+## B244: the user shared data is read-only for clients (2026-12-05)
+
+Wine `claude/b244-usd-sealed` fda1bc15 (`server: Make the user shared data read-only for clients, through the
+Windows API and natively.`), one commit on 84110844 (ca2accdb merged with B239/B240), upstream candidate. Protocol
+1011 (1010 is another branch's; whichever merges second renumbers). Files: `server/mapping.c`, `server/directory.c`,
+`server/process.c`, `server/process.h`, `server/protocol.def` (and the generated headers), `dlls/ntdll/unix/virtual.c`,
+`dlls/ntdll/unix/env.c`.
+
+- The problem: `\KernelObjects\__wine_user_shared_data` (KUSER_SHARED_DATA, mapped at 0x7ffe0000 in every process)
+  had no descriptor and a read-write backing file that every client got, and ntdll opened it with
+  `SECTION_ALL_ACCESS` to write the static fields. Any process could rewrite the time, version, processor-feature,
+  XState and policy fields every other process reads.
+- Measured on the Windows 11 host (build 26300, unelevated, 64-bit and 32-bit, own black-box probe): there is no
+  named object for it; its page is a read-only MEM_PRIVATE page that refuses VirtualProtect (error 87),
+  NtProtectVirtualMemory and NtFreeVirtualMemory (`STATUS_INVALID_PAGE_PROTECTION`), NtWriteVirtualMemory
+  (`STATUS_PARTIAL_COPY`), WriteProcessMemory (error 998) and NtUnmapViewOfSection (`STATUS_NOT_MAPPED_VIEW`).
+- The backing and descriptor, as B239: a memfd (`wine-user-shared-data`, mode 0600, one page) that the server maps
+  writable, seals `F_SEAL_GROW | F_SEAL_SHRINK | F_SEAL_FUTURE_WRITE | F_SEAL_SEAL` and reopens `O_RDONLY` for the
+  section object, through a helper shared with the session mapping (`create_sealed_backing`); the descriptor owner
+  SYSTEM, `SECTION_MAP_READ | READ_CONTROL` for Everyone and OWNER RIGHTS. The server keeps writing its time fields
+  through its own mapping. Without sealed memfds or `/proc` it warns and keeps the old writable file.
+- ntdll: opens the section with `SECTION_MAP_READ`; refuses NtProtectVirtualMemory and NtFreeVirtualMemory on the
+  page with `STATUS_INVALID_PAGE_PROTECTION`, as Windows does. Before, a process could free its own page, and
+  reprotecting it writable succeeded on the writable file (and wrote through to every process).
+- The static fields: ntdll still computes them (`virtual_init_user_shared_data`), but sends the whole structure in the
+  new `set_user_shared_data` request. The server takes it once, only from its first process: the first one created
+  without a parent, before any other client exists (`first_process_id`). In session 0 that is the launcher root's
+  process; WineExplorer's system-group clients used to skip the initialisation in `run_wineboot` and now send it.
+  Another caller before that is refused with `STATUS_ACCESS_DENIED` and a line on the server's stderr; later calls
+  (every parentless launch sends it) are refused silently. The data is validated (tick multiplier, large page size,
+  processor and group counts, version, architecture, feature flags 0 or 1, XState sizes) and a malformed structure
+  is refused with `STATUS_INVALID_PARAMETER` and a stderr line; only the static ranges are copied, the server's time
+  fields untouched.
+
+Tests: kernel32:virtual `test_user_shared_data_protection` (each refusal above, with Windows' codes; the page still
+read-only and unchanged afterwards); ntdll:om `test_shared_session_section` now also takes
+`\KernelObjects\__wine_user_shared_data`; the native checker `scripts/lab/b239-session-backing.c` with the backing
+name as its third argument.
+
+Results, assembled WoW64 build on wexgpo2 under Xvfb against the 84110844 base: kernel32:virtual, ntdll:time,
+ntdll:info and user32:win 0 failures at 64 and 32 bits (base 0); ntdll:om the base's one line at each width (om.c:2361,
+a todo that succeeds); ntdll:virtual's only failures are syscall-table lines for WineExplorer's own syscalls, which
+B244 does not touch. The native check passes for both backings (`wine-session` and `wine-user-shared-data`: seals
+0x37, `pwrite`, writable shared `mmap` and `ftruncate` refused with EPERM through a `map_files` reopen, no writable
+descriptor in the client or the server). On Windows 11 (64/32) the new checks pass; the files keep the base's existing
+Windows failures (kernel32:virtual 378 at 64 bits, ntdll:om 2 at 32 bits).
