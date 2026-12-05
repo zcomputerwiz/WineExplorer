@@ -148,16 +148,17 @@ join_kind() { "$STATE_TOOL" --kind 2>/dev/null; }
 
 # tell Windows programs (HKLM\Software\WineExplorer\Domain): the state tool runs as session 0's account in a unit of
 # its own, as it does when session 0's services start (wex-session0-services.service); the engine's own unit has a
-# private /tmp, in which the Wine server of session 0 is not to be found. A failure is a note, not a failed join
+# private /tmp, in which the Wine server of session 0 is not to be found. Session 0 serves its "wine reg" calls through
+# root's launch capability (wex-s0-run --unix, B241). A failure is a note, not a failed join
+WEX_S0_RUN=${WEX_S0_RUN:-/usr/local/sbin/wex-s0-run}
 refresh_state()
 {
     local out
     [ -z "${WEX_NO_STATE_REFRESH:-}" ] || return 0
-    id -u wexsys >/dev/null 2>&1 && command -v systemd-run >/dev/null 2>&1 || return 0
+    id -u wexsys >/dev/null 2>&1 && command -v systemd-run >/dev/null 2>&1 && [ -x "$WEX_S0_RUN" ] || return 0
     out=$(mktemp) || { note "warning: the state for Windows programs was not updated (no temporary file)"; return 0; }
-    timeout 90 systemd-run --quiet --wait --collect --pipe -p User=wexsys -p Group=wexsys -p WorkingDirectory=/ \
-        -p Environment=WINEPREFIX=/var/lib/wineexplorer/machine -p Environment=HOME=/var/lib/wineexplorer/machine \
-        -p Environment=WINEDEBUG=-all -p Environment=WINEDLLOVERRIDES=mscoree,mshtml=\;winemenubuilder.exe=d \
+    timeout 90 systemd-run --quiet --wait --collect --pipe -p WorkingDirectory=/ \
+        "$WEX_S0_RUN" --unix WINEDEBUG=-all 'WINEDLLOVERRIDES=mscoree,mshtml=;winemenubuilder.exe=d' \
         "$STATE_TOOL" > "$out" 2>&1 ||
         note "warning: the state for Windows programs was not updated: $(tr '\n' ' ' < "$out" | cut -c1-300)"
     rm -f "$out"

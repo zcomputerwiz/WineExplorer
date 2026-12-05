@@ -406,6 +406,9 @@ install -m644 "$SCRIPT_DIR/systemd/prefetch.conf.example" "$STAGE_SESSION/etc/wi
 echo /etc/wineexplorer/prefetch.conf >> "$STAGE_SESSION/DEBIAN/conffiles"
 # the journal bridge (docs/EVENTLOG_JOURNAL.md): socket-activated, its own account in systemd-journal
 make -C "$ROOT_DIR/src/wex-journal-bridge" >/dev/null
+# B241: root's way to start session 0's programs (docs/SESSION0_LAUNCH_CAPABILITY.md); root only, mode 0700
+make -C "$ROOT_DIR/src/wex-s0-run" >/dev/null
+install -D -m700 "$ROOT_DIR/src/wex-s0-run/wex-s0-run" "$STAGE_SESSION/usr/local/sbin/wex-s0-run"
 install -D -m755 "$ROOT_DIR/src/wex-journal-bridge/wex-journal-bridge" \
     "$STAGE_SESSION/usr/local/libexec/wineexplorer/wex-journal-bridge"
 cp "$SCRIPT_DIR/systemd/wex-journal-bridge.socket" "$SCRIPT_DIR/systemd/wex-journal-bridge.service" \
