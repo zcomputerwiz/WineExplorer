@@ -80,6 +80,12 @@ experimental entry below names its feature.
   to discover buffers: for a surface with none tracked, and after a tracking allocation failed. Thumbnail mirrors get the
   corner clip but never the filter. `set_filter` with a value outside the enum raises the new `invalid_filter` error.
   Why: every commit of a surface with effects walked the whole scene.
+* BGFX-4, `src/server.c` (branch `claude/wexcomp-bgfx4-vmwgfx` 3258e502): wexcomp installs its own linux-dmabuf check
+  (`wlr_linux_dmabuf_v1_set_check_dmabuf_callback`). It imports the buffer's planes with `DRM_IOCTL_PRIME_FD_TO_HANDLE`
+  and closes the handles with `DRM_IOCTL_GEM_CLOSE`, as wlroots does. The first time a close fails it logs once and from
+  then on checks each buffer by importing it into the renderer (`wlr_texture_from_dmabuf`, then destroying the texture).
+  Why: wlroots 0.18.2 refuses every client dmabuf when closing the imported handle fails, and vmwgfx (VirtualBox,
+  VMware) always fails that close with EINVAL, so Wine's GL windows were killed (`invalid_wl_buffer`).
 
 ## winewayland.drv: per-monitor DPI on Wayland, D1+D3, experimental, off unless `WINE_EXPERIMENTAL=waylanddpi` (Wine branch `claude/wl-dpi-driver` dff534b6, merged into `claude/wl-dpi-core` 4be1cd5f, 2026-12-04)
 
