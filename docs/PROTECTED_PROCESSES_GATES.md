@@ -89,6 +89,22 @@ prefix (`WINEDEBUG=-all`, mscoree/mshtml disabled); no session 0.
 
 No call failed (`failed=0` in all ten runs). Raw output: `/root/b238-wo0c/bench-20261205-110559.txt` on wexgpo3.
 
+### The rule for measuring the 10% gate (agreed with the orchestrator, 2026-12-05)
+
+WO-4, WO-8 and WO-9 measure the 10% gate the same way:
+
+1. **Machine and setup:** both routes in **session 0, on one machine, same build, same prefix, same long-lived
+   server.** The old route is the unprotected launch; the new one is the protected route (launcher, helper,
+   admission).
+2. **Interleaved A/B:** runs alternate (A, B, A, B, ...); they are not grouped by route.
+3. **Run count:** **at least 11 runs per route and per architecture** (64-bit and 32-bit), each a 200-call burst of
+   `scripts/b238-createprocess-bench.c`.
+4. **Locking:** every timed run under `flock -o /mnt/wsl/wex-timing.lock`.
+5. **Pass test:** compare the **medians** per architecture. The gate passes when the protected median is at most
+   1.10 × the unprotected median. Report both medians, the ratio, all run times, the machine and the build.
+
+The WO-0c numbers below are a reference only; they never stand in for the A route.
+
 ### Caveats for the 10% gate (WO-4)
 
 - **Noise is larger than the gate.** The 64-bit runs spread from 4.2 s to 6.1 s (min to max about 45%), and the load
