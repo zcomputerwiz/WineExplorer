@@ -1,0 +1,166 @@
+# B238 WO-2: the P1 server core with simulated protection
+
+Work order WO-2 of `docs/PROTECTED_PROCESSES_WORK_ORDERS.md` (design `docs/PROTECTED_PROCESSES.md`, sections 1, 2,
+4 and 6a). Wine branch `claude/b238-wo2-server-core` on development 19b3dba3; this repository's branch
+`claude/b238-wo2-probe` holds the probe and this note.
+
+**Nothing here protects a real process.** A shipped build answers every protection request as B206 does (577,
+`STATUS_INVALID_IMAGE_HASH`). Only a server compiled with `-DWEX_B238_PP_LAB_TEST` grants the requested level, so
+that the rules below can be tested. The rules themselves (handle checks, debug, jobs, the creator's rights) are in
+every build, and with no protected process they change nothing.
+
+## What the change does
+
+| Part | Where | What |
+|---|---|---|
+| The protection byte | `server/process.h`, `process.c` | `struct process` gets `protection` (the `PS_PROTECTION` byte, 0 = unprotected) and `pp_creator` (the creating process, retained) |
+| Rules | `server/protection.c` (new) | dominance (type and signer; App only with App), the measured allowed sets per signer, the creator's `TERMINATE`, `protection_permits()`, the creator's narrowed handles, admission |
+| Admission | `protection_for_new_process()` | no attribute: unprotected; the flag alone or a type-0 byte with the flag: 577; `PROTECTION_LEVEL_SAME` resolved from the creator in the server (unprotected creator: an ordinary process, measured); a byte with the CodeGen, WinTcb or WinSystem signer: 577 (levels 0, 5, 6, measured); other bytes: 87 if malformed; then 577 in shipped builds, the level in the lab build (a protected creator must dominate the level it asks for) |
+| Granting paths | `handle.c` | `alloc_handle()` (every open and every checked allocation), the growth path of `duplicate_handle()` (for the caller and the destination), `DUPLICATE_MAKE_GLOBAL` refused for protected targets |
+| Creation | `process.c`, `thread.c` | the creator's process and first-thread handles narrowed to the allowed set plus `TERMINATE` unless it dominates (measured `0x103901`/`0x101c03` on the base row); only the creator may create a protected process's initial thread |
+| Debug | `debugger.c`, `process.c` | a debug object records its creator's protection; `debug_process` attaches only when the caller and the object both dominate; an explicit debug object at creation must dominate; an inherited debugger is not attached to a protected child it does not dominate; `get_process_debug_info` needs `PROCESS_QUERY_INFORMATION` |
+| Jobs | `process.c` | an explicit job list needs `SET_QUOTA \| TERMINATE` on the new process for the creator (else the creation fails); an inherited job is skipped |
+| Resume | `thread.c` | `resume_thread` accepts `THREAD_RESUME` alone, as Windows does: it is the right the base row's creator gets instead of `THREAD_SUSPEND_RESUME` |
+| X3 | `session0_xproc.c` | `xproc_open` refuses a mask the predicate refuses (the proxy then never holds it) |
+| Drivers | `device.c` | `get_kernel_object_handle` gets no more than its process's own rights (drivers run in a user process here) |
+| Queries | `protocol.def`; ntdll `process.c`, `server.c`; wow64 `process.c` | `get_process_info` and `init_first_thread` return the byte; `ProcessProtectionInformation` (class 61; a larger buffer is accepted, size 0 leaves the length alone, measured); `IsProtectedProcess` in the extended basic information; the PEB's `IsProtectedProcess` and `IsProtectedProcessLight` (also in the 32-bit PEB) |
+| Requests | kernelbase `process.c`, ntdll `process.c` | kernelbase sends `PS_ATTRIBUTE_PROTECTION_LEVEL` with the level's byte (`SAME` as it is) and no longer drops the flag for `SAME`; ntdll forwards it to the server instead of refusing it itself; `GetProcessInformation(ProcessProtectionLevelInfo)` (ERROR_BAD_LENGTH for any other size, measured) |
+
+Protocol: `new_process` gains `protection`, `get_process_info` and `init_first_thread` gain a reply byte. The branch
+says 1010; at merge it takes the next free number (1014 expected).
+
+## The implementation audit (C15, K7)
+
+Every server request that takes a process or thread handle or object, and the check it gets. "Open" means the right
+is checked where the handle is granted (`alloc_handle()` and duplication growth); the request then checks only that
+the handle holds the right, as on Windows.
+
+### Requests through a handle
+
+| Request | Right | Reachable by a non-dominating holder of a protected target? |
+|---|---|---|
+| `terminate_process` | `PROCESS_TERMINATE` | Windows, App, Authenticode rows and the creator (measured) |
+| `suspend_process`, `resume_process` | `PROCESS_SUSPEND_RESUME` | yes, every row (measured on Windows) |
+| `get_process_info`, `get_process_image_name`, `get_process_vm_counters`, `get_process_io_counters`, `get_process_command_line` (via `QUERY_LIMITED`), `open_token` (query), mapping image queries (`mapping.c` ~2179, ~2225) | `PROCESS_QUERY_LIMITED_INFORMATION` | yes, as Windows |
+| `get_process_debug_info` (changed), `get_process_handle_table`, `process_in_job`, `get_next_thread`'s process | `PROCESS_QUERY_INFORMATION` | no |
+| `set_process_info` | `PROCESS_SET_INFORMATION` (`SET_LIMITED` classes go through the client's limited mask) | `SET_LIMITED` only |
+| `read_process_memory`, `write_process_memory` | `PROCESS_VM_READ`, `PROCESS_VM_WRITE` | no |
+| `queue_apc` system APCs: virtual alloc/free/protect/flush/lock/unlock/unmap, create thread, dup handle, WineExplorer's registry key | `VM_OPERATION`, `CREATE_THREAD`, `DUP_HANDLE` | no |
+| `queue_apc` `APC_VIRTUAL_QUERY` | `PROCESS_QUERY_LIMITED_INFORMATION` | yes, **as Windows** (measured on a PPL Antimalware target; design section 2) |
+| `dup_handle` from or into it | `PROCESS_DUP_HANDLE` | no |
+| `new_process` with it as parent | `PROCESS_CREATE_PROCESS` | no |
+| `assign_job` | `PROCESS_SET_QUOTA \| PROCESS_TERMINATE` | Windows and App rows only (they hold both) |
+| `debug_process` | `VM_READ \| VM_WRITE \| SUSPEND_RESUME` plus dominance (changed) | no |
+| `make_process_system`, `grant_process_admin_token` (Wine/WineExplorer private) | `PROCESS_SET_INFORMATION` | no |
+| `new_thread` into another process | the initial thread only, and only by the creator for a protected process (changed) | no |
+| `terminate_thread` | `THREAD_TERMINATE` | creator only (its first thread) |
+| `suspend_thread` | `THREAD_SUSPEND_RESUME` | Windows, App, Authenticode rows |
+| `resume_thread` | `THREAD_SUSPEND_RESUME` or `THREAD_RESUME` (changed) | yes |
+| `get_thread_info`, `get_thread_times`, `get_thread_page_priority`, `get_thread_io_priority`, `open_token` on a thread (query) | `THREAD_QUERY_LIMITED_INFORMATION` | yes |
+| `set_thread_page_priority`, `set_thread_io_priority` | `THREAD_SET_LIMITED_INFORMATION` | yes |
+| `set_thread_info` | `THREAD_SET_INFORMATION` (or the limited mask for limited classes) | limited only |
+| `get_thread_context`, `set_thread_context`, user APCs | `THREAD_GET_CONTEXT`, `THREAD_SET_CONTEXT` | no |
+| `impersonate` (token.c ~1293) | `THREAD_IMPERSONATE` | no |
+| `cancel_async` on a thread (async.c ~898) | `THREAD_TERMINATE` | creator only |
+| `get_next_process`, `get_next_thread` | none on the last one; the new handle goes through `alloc_handle()` | the new handle is checked |
+| `set_security_object`, `get_security_object` | `WRITE_DAC`/`WRITE_OWNER`, `READ_CONTROL` | no |
+
+### Handles allocated without the access check
+
+| Site | Object | Check now |
+|---|---|---|
+| `new_process` reply (`process.c`) | the new process | `protection_creator_access()` |
+| `new_thread` reply (`thread.c`) | the new thread | `protection_creator_access()` |
+| `duplicate_handle` growth (`handle.c`) | any | `protection_permits()` for caller and destination; same-access copies pass, as on Windows |
+| `get_kernel_object_handle` (`device.c`) | a process or thread a driver refers to | `protection_permits()` (changed) |
+| X3 `rproc` replies (`session0_xproc.c` ~915) | a proxy whose mask `xproc_open` checked | checked at `xproc_open` (changed) |
+| `create_object_with_name`, ALPC, named pipes, tokens, sections, sync results, sockets, desktops, IRPs, registry keys | never a process or thread | not applicable |
+| debug event handles (`debugger.c` ~199-211) | process and thread for the debugger | `alloc_handle()` (checked); the debugger dominates or is not attached |
+
+### Paths by id, not by handle
+
+| Path | Effect | Why it is not a hole |
+|---|---|---|
+| `continue_debug_event`, `queue_exception_event` | resumes a debuggee | needs the attached debug object; only a dominating one attaches |
+| `session0_xproc` lookup by pid (~83) | X3 open | `xproc_open` check (above) |
+| hooks (`hook.c`), window messages, `attach_thread_input` (`queue.c`), console | user32 behaviour | as on Windows: no process right is involved; hook DLLs are judged at the map (design section 3, later work orders) |
+| `request.c` thread lookup (~537) | the server's own fd transfer | the caller's own connection |
+
+### Server-internal effects (K7)
+
+Unchanged and reached only through the rows above: `kill_process` on a process's own protocol errors or sysrun's
+refusal; `kill_console_processes` (a protected process from a less-protected creator has no shared console);
+`detach_debugged_processes` (dominating debugger only); `terminate_job` (members joined under the assignment rule);
+`kill_all_processes` at shutdown; `thread_queue_apc` for a process's own I/O and timers.
+
+### `check_object_access()` order (C15, verified in the source)
+
+`token.c` ~2304: with `sysrun_active` and SeDebugPrivilege enabled, a process or thread open returns the whole mask
+(`MAXIMUM_ALLOWED` becomes `GENERIC_ALL` mapped) before the descriptor is read. `protection_permits()` runs after it
+in `alloc_handle()`, so SeDebugPrivilege feeds the mask and the predicate then judges it as a whole: a non-dominating
+caller asking `MAXIMUM_ALLOWED` fails with 5 instead of being narrowed. That is what Windows does (measured: the
+allowed sets did not change with SeDebugPrivilege; `MAXIMUM_ALLOWED` and generic rights fail as a whole).
+
+### Linux side
+
+The same Linux account can still `ptrace`, read `/proc/<pid>/mem`, signal and `prlimit` a simulated protected
+process. That is WO-3's and WO-9's work (native helper, Landlock signal scoping, non-dumpable); WO-2 is the server
+model only.
+
+## Tests
+
+- `dlls/kernel32/tests/process.c` (`test_ProtectedProcess`): `GetProcessInformation(ProcessProtectionLevelInfo)` on
+  the caller (`PROTECTION_LEVEL_NONE`; any other size `ERROR_BAD_LENGTH`), besides B206's refusal rows.
+- `dlls/ntdll/tests/info.c` (`test_query_process_protection`): class 61 (byte 0, length 1; a 4-byte buffer accepted;
+  size 0 `STATUS_INFO_LENGTH_MISMATCH` with the length untouched); extended basic information not protected.
+- `scripts/b238-pp-probe.c` (64- and 32-bit): `query`, `create LEVEL`, `open PID TID`, `child` rows. On the Windows host
+  it is the baseline (577 for every level but `SAME`, the query rows above); in a lab server it prints the simulated
+  rows: the creator's handles, duplication, a job, every process and thread right alone, `MAXIMUM_ALLOWED`, the
+  generic rights, a non-dominating debugger, resuming, and the child's own PEB and query rows.
+
+## Results (2026-12-05)
+
+Build: WE ef777236 + Wine `claude/b238-wo2-server-core` ded486b3, WoW64 (`--enable-archs=i386,x86_64`), wexgpo3,
+`/root/b238-wo2`; no compiler warning in the touched files. The lab server is the same tree with
+`server/protection.o` rebuilt with `-DWEX_B238_PP_LAB_TEST` (the normal object restored afterwards).
+
+| Run | 64-bit | 32-bit |
+|---|---|---|
+| `ntdll:info`, normal build | 3123 tests, 0 failures | 3062 tests, 0 failures |
+| `kernel32:process`, normal build, headless | 3432 tests, 50 failures | 3415 tests, 50 failures |
+| `kernel32:process` under a pseudo-terminal | 3427 tests, 2 failures (console rendering made the lines unreadable) | not run |
+| `ntdll:info` on the Windows host | 2 failures, both `ProcessHandleTable` (line 2534-2535, not this change); the new function passes | same |
+| `kernel32:process` on the Windows host | quarantined by Defender as unwanted software (false positive) before a complete run; not retried | 0 failures in `test_ProtectedProcess`; other files' failures are the host's (child start-up and environment) |
+| probe, Windows host (`docs/b238/wo2-host-probe.txt`) | baseline rows | baseline rows |
+| probe, normal build (`docs/b238/wo2-normal-probe.txt`) | **identical to the host** | **identical to the host** |
+| probe, lab server (`docs/b238/wo2-lab-probe-64.txt`, `-32.txt`) | 547 rows, all as measured | 547 rows, all as measured |
+
+The headless `kernel32:process` failures are all in `test_Console` (lines 1648-1742) and the standard-handle
+inheritance cases (3715-3724): there is no terminal there. Under a pseudo-terminal they drop to 2. None is in
+`test_ProtectedProcess`, the job tests or the debug tests.
+
+**Normal build = Windows:** `SAME` creates an ordinary process; the flag alone and every level 0-8 give 577; the
+caller reads byte 0, length 1 (a 4-byte buffer accepted, size 0 `c0000004` with the length untouched), extended
+flags 0, `PROTECTION_LEVEL_NONE`, `ERROR_BAD_LENGTH` (24) for an 8-byte `GetProcessInformation` buffer.
+
+**Lab server** (each level from an unprotected creator, both architectures the same):
+
+| Level | Byte | Creator's process / thread handle | Job | Non-creator: process rights that open alone | Thread rights that open alone | PEB (protected, light) |
+|---|---|---|---|---|---|---|
+| 0, 5, 6 | | 577 (as Windows) | | | | |
+| 1 Windows | 52 | `0x103901` / `0x101c03` | ok | TERMINATE, SET_QUOTA, SUSPEND_RESUME, QUERY_LIMITED, SET_LIMITED, SYNCHRONIZE | SUSPEND_RESUME, SET_LIMITED, QUERY_LIMITED, RESUME, SYNCHRONIZE | 1, 0 |
+| 2 Windows light | 51 | `0x103901` / `0x101c03` | ok | as level 1 | as level 1 | 1, 1 |
+| 3 Antimalware light | 31 | `0x103801` / `0x101c01` | 5 | SUSPEND_RESUME, QUERY_LIMITED, SET_LIMITED, SYNCHRONIZE | SET_LIMITED, QUERY_LIMITED, RESUME, SYNCHRONIZE | 1, 1 |
+| 4 Lsa light | 41 | `0x103801` / `0x101c01` | 5 | as level 3 | as level 3 | 1, 1 |
+| 7 Authenticode | 12 | `0x103801` / `0x101c03` | 5 | TERMINATE, SUSPEND_RESUME, QUERY_LIMITED, SET_LIMITED, SYNCHRONIZE | as level 1 | 1, 0 |
+| 8 App light | 81 | `0x103901` / `0x101c03` | ok | as level 1 | as level 1 | 1, 1 |
+
+Every other single right, `MAXIMUM_ALLOWED`, the four generic rights and `*_ALL_ACCESS` fail with 5, never narrowed.
+A non-dominating debugger (`DebugActiveProcess`) fails with 5. Duplication: same access passes, a grown mask
+(`VM_READ`, `GET_CONTEXT`) fails with 5, a narrower allowed mask (`QUERY_LIMITED`) passes. The creator resumes the
+child at every level (Antimalware and Lsa through `THREAD_RESUME` alone). The child reads its own byte, level,
+extended flag and PEB bits as listed. These are the allowed sets measured on Windows 11 (design section 2).
+
+Not covered yet: a protected creator (dominance between two protected levels and `SAME` from a protected process),
+the K7 requests sent directly with an exact-mask handle, and an inherited debugger or job. The lab flag lets a
+protected probe create further children; that is the next probe mode.

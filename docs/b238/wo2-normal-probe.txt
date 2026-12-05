@@ -1,0 +1,38 @@
+ROW arch | 64-bit
+ROW self peb | protected=0 light=0
+ROW self class61 | status=00000000 byte=00 len=1
+ROW self class61-size4 | status=00000000 len=1
+ROW self class61-size0 | status=c0000004 len=52428
+ROW self extbasic | status=00000000 protected=0
+ROW self levelinfo | ok=1 err=0 level=0xfffffffe
+ROW self levelinfo-size8 | ok=0 err=24
+ROW create same | ok err=0
+ROW create none | fail err=577
+ROW create 0 | fail err=577
+ROW create 1 | fail err=577
+ROW create 2 | fail err=577
+ROW create 3 | fail err=577
+ROW create 4 | fail err=577
+ROW create 5 | fail err=577
+ROW create 6 | fail err=577
+ROW create 7 | fail err=577
+ROW create 8 | fail err=577
+ROW arch | 32-bit
+ROW self peb | protected=0 light=0
+ROW self class61 | status=00000000 byte=00 len=1
+ROW self class61-size4 | status=00000000 len=1
+ROW self class61-size0 | status=c0000004 len=52428
+ROW self extbasic | status=00000000 protected=0
+ROW self levelinfo | ok=1 err=0 level=0xfffffffe
+ROW self levelinfo-size8 | ok=0 err=24
+ROW create same | ok err=0
+ROW create none | fail err=577
+ROW create 0 | fail err=577
+ROW create 1 | fail err=577
+ROW create 2 | fail err=577
+ROW create 3 | fail err=577
+ROW create 4 | fail err=577
+ROW create 5 | fail err=577
+ROW create 6 | fail err=577
+ROW create 7 | fail err=577
+ROW create 8 | fail err=577

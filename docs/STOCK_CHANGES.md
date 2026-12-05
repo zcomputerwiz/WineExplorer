@@ -8021,3 +8021,17 @@ Test: suite section `s0_launchcap` (a LocalService script's wine is LocalService
 wex-s0-run gives SYSTEM, passes the exit status, `--unix` covers every Wine program; non-root EPERM; the root request
 refused for others; a bare master socket connection refused and logged; a script started through
 CreateProcessAsUser refused; a terminated job admits nothing; the domain state refresh).
+
+## B238 WO-2: protected processes, server core with simulated protection (2026-12-05)
+
+Wine `claude/b238-wo2-server-core` ded486b3 on development 19b3dba3 (not yet merged). New `server/protection.c`;
+`server/process.c`, `process.h`, `thread.c`, `handle.c`, `debugger.c`, `device.c`, `session0_xproc.c`, `protocol.def`
+(`new_process` gains `protection`; `get_process_info` and `init_first_thread` gain a reply byte: protocol 1010 on the
+branch, the next free number at merge); kernelbase `process.c` (level → `PS_PROTECTION` byte, `SAME` passed to the
+server, `GetProcessInformation(ProcessProtectionLevelInfo)`); ntdll `unix/process.c` (forwards the request,
+`ProcessProtectionInformation`, `IsProtectedProcess`), `unix/server.c` (PEB bits); wow64 `process.c` (class 61);
+`include/processthreadsapi.h` (`PROCESS_PROTECTION_LEVEL_INFORMATION`). Shipped builds still answer every protection
+request with 577 (B206); only a server built with `-DWEX_B238_PP_LAB_TEST` grants a level. The rules (handle checks,
+debug, jobs, the creator's rights, `resume_thread` accepting `THREAD_RESUME`, the initial thread of a protected
+process created only by its creator) apply in every build and change nothing for unprotected processes. Details,
+the implementation audit and results: `docs/PROTECTED_PROCESSES_WO2.md`.
