@@ -7416,12 +7416,17 @@ tail -n +"$LCLOG0" "$ROOT/session0.log" | grep -aq 'connected to the master sock
     fail lc_variable_unset_refused
 ok lc_variable_unset_refused
 lc_file self.txt; lc_service WexLcClosed closed.sh
-lc_wait closed.rc || { cat "$LC/closed.fds" "$LC/closed.err" >&2
-                       ps -eo pid,ppid,stat,wchan:20,args | grep -a "$LC\|wtsprobe" | grep -v grep >&2
-                       for p in $(pgrep -f "wtsprobe64.exe.*closed.txt"); do echo "--- /proc/$p/fd:"
-                           ls -l /proc/$p/fd; cat /proc/$p/stack 2>/dev/null | head -8; done >&2
-                       echo "--- strace (last 60):" >&2; tail -60 "$LC/closed.strace" >&2
-                       fail "s0_launchcap: the closed script did not finish"; }
+if ! lc_wait closed.rc; then
+    { echo "--- fds, err:"; cat "$LC/closed.fds" "$LC/closed.err"; echo "--- self.txt:"; cat "$LC/self.txt"
+      echo "--- sc query:"; s0_wine sc query WexLcClosed 2>&1 | tr -d '\r' | head -8
+      echo "--- session 0 servers:"; pgrep -af 'wineserver --session0' || true
+      echo "--- processes:"; ps -eo pid,ppid,stat,wchan:20,args | grep -a "$LC\|wtsprobe" | grep -v grep || true
+      for p in $(pgrep -f "wtsprobe64.exe.*closed.txt"); do echo "--- /proc/$p/fd:"
+          ls -l /proc/$p/fd; cat /proc/$p/stack 2>/dev/null | head -8; done
+      echo "--- strace (last 60):"; tail -60 "$LC/closed.strace"
+      echo "--- session0.log since the section:"; tail -n +"$LCLOG0" "$ROOT/session0.log" | tail -30; } >&2
+    fail "s0_launchcap: the closed script did not finish"
+fi
 [ "$(cat "$LC/closed.rc")" != 0 ] && [ ! -s "$LC/closed.txt" ] ||
     { cat "$LC/closed.rc" "$LC/closed.txt" >&2; fail lc_descriptor_closed_refused; }
 ok lc_descriptor_closed_refused
