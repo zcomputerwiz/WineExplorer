@@ -7200,9 +7200,12 @@ for b in 64 32; do
     if [ $b = 64 ]; then CC=x86_64-w64-mingw32-gcc; else CC=i686-w64-mingw32-gcc; fi
     $CC -O2 -Wall -o "$ROOT/probes/wtsprobe$b.exe" "$SRC/scripts/wts-probe.c" -lwtsapi32 -ladvapi32 ||
         fail "s0_userlaunch: cannot build the probe ($b)"
+    $CC -O2 -Wall -o "$ROOT/probes/b244probe$b.exe" "$SRC/scripts/b244-usd-probe.c" ||
+        fail "s0_userlaunch: cannot build the B244 probe ($b)"
 done
 UL="$M/drive_c/ProgramData/wexwts"
-mkdir -p "$UL" && cp "$ROOT/probes/wtsprobe64.exe" "$ROOT/probes/wtsprobe32.exe" "$UL/" && chmod 755 "$UL" "$UL"/*.exe ||
+mkdir -p "$UL" && cp "$ROOT/probes/wtsprobe64.exe" "$ROOT/probes/wtsprobe32.exe" "$ROOT/probes/b244probe64.exe" \
+    "$ROOT/probes/b244probe32.exe" "$UL/" && chmod 755 "$UL" "$UL"/*.exe ||
     fail "s0_userlaunch: cannot place the probe in ProgramData"
 ul_img() { echo "C:\\ProgramData\\wexwts\\wtsprobe$1.exe"; }
 STDHOME="$(getent passwd "$STD" | cut -d: -f6)"
@@ -7254,6 +7257,12 @@ for b in 64 32; do
         { cat "$R" >&2; echo "expected session $ULSTD, user $ULSID; the user's own:" >&2; cat "$(ul_out self)" >&2
           fail "ul_launch_identity_$b"; }
     ok "ul_launch_identity_$b"
+    # B244 (R3): the launched program sees the user shared data's static fields set and its ticks running
+    ul_s0 "b244_ul_launch_runs_$b" $b "$ULSTD" "C:\\ProgramData\\wexwts\\b244probe$b.exe" \
+        "$(winpath "$(ul_out b244$b)")" plain -
+    grep -q '^usd=PASS' "$(ul_out b244$b)" 2>/dev/null ||
+        { cat "$(ul_out b244$b)" >&2; fail "b244_ul_launched_user_shared_data_is_set_and_ticking_$b"; }
+    ok "b244_ul_launched_user_shared_data_is_set_and_ticking_$b"
     # C3: the same groups (the logon SID by kind) as the user's own program
     [ "$(grep '^group ' "$R" | sort)" = "$(grep '^group ' "$(ul_out self)" | sort)" ] ||
         { diff <(grep '^group ' "$(ul_out self)" | sort) <(grep '^group ' "$R" | sort) >&2; fail "ul_launch_groups_equal_users_$b"; }
@@ -7340,6 +7349,11 @@ rm -f "$ULN3"
 rm -f "$STDHOME"/wts-ul-*.txt; rm -rf "$UL"
 kill $ULHOLD 2>/dev/null; wait $ULHOLD 2>/dev/null || true
 kill_servers
+# B244 (R3): neither the user's session server nor session 0's refused or replaced the user shared data's sender
+! grep -aE 'not the first process|exited before setting the user shared data|invalid user shared data' \
+    "$ROOT/ul-session.log" "$ROOT/session0.log" >&2 ||
+    fail "b244_ul_servers_took_their_first_process_user_shared_data"
+ok b244_ul_servers_took_their_first_process_user_shared_data
 true; ); section_leave $?; fi
 if section s0_x1lab; then set +e; ( section_enter
 # X1's races, with session 0's lab hooks (server/session0_x.c, wex_x0lab.c "x1 ...", lab build only):
