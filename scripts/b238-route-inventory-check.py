@@ -3,7 +3,7 @@
 # Copyright 2026 WineExplorer contributors
 """B238 WO-0a: check that every line of scripts/b238-route-inventory.sh's output has a disposition.
 
-    b238-route-inventory-check.py docs/PROTECTED_PROCESSES_INVENTORY.md INVENTORY_OUTPUT
+    b238-route-inventory-check.py [--strict] docs/PROTECTED_PROCESSES_INVENTORY.md INVENTORY_OUTPUT
 
 The dispositions are the rows of the table under "## Dispositions" in the document:
 
@@ -12,6 +12,8 @@ The dispositions are the rows of the table under "## Dispositions" in the docume
 A line "INV <section> <key> | <detail>" is explained by the first row whose section is equal and whose key and detail
 globs match (fnmatch, case-sensitive). A disposition that starts with "FINDING" counts as explained but is listed
 separately. Exits 1 if any line is unexplained or the output has no DONE marker.
+
+--strict (the release mode, WO-9's enabling gate): any FINDING fails too.
 """
 import fnmatch
 import re
@@ -37,10 +39,13 @@ def rows(doc):
 
 
 def main():
-    if len(sys.argv) != 3:
+    args = sys.argv[1:]
+    strict = "--strict" in args
+    args = [a for a in args if a != "--strict"]
+    if len(args) != 2:
         sys.exit(__doc__)
-    table = rows(sys.argv[1])
-    text = open(sys.argv[2], encoding="utf-8", errors="replace").read()
+    table = rows(args[0])
+    text = open(args[1], encoding="utf-8", errors="replace").read()
     unexplained, findings, n = [], [], 0
     for line in text.splitlines():
         m = re.match(r"^INV (\S+) (\S+) \| ?(.*)$", line)
@@ -61,6 +66,9 @@ def main():
         print("UNEXPLAINED:", u)
     if "B238-INVENTORY-DONE" not in text:
         print("no B238-INVENTORY-DONE marker: the inventory did not finish")
+        return 1
+    if strict and findings:
+        print(f"strict: {len(findings)} findings fail the release gate")
         return 1
     return 1 if unexplained else 0
 
