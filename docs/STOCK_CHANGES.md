@@ -74,6 +74,12 @@ experimental entry below names its feature.
   (`corner_alpha(size, position)`), not 0.25 px (buffers) or 0.5 px (rects) inside it. Why: with svga's pixel centres
   the left and top columns of every buffer were drawn at 84 % (rounded rects would be 50 %). On llvmpipe straight edges
   are unchanged; rounded-corner bands move 0.25 or 0.5 px outward.
+* G1b review, `src/protocols/wex-window.c`, `protocols/wex-window-v1.xml` (branch `claude/wexcomp-fx-nits-v2` f73fa284,
+  2ed64656, 1edd4dd2): a `wex_surface_effects_v1` tracks the scene buffers that show its surface (a `wlr_addon` on each
+  buffer node, dropped with the node) and pushes its state to them only when it changed. A whole-scene walk remains only
+  to discover buffers: for a surface with none tracked, and after a tracking allocation failed. Thumbnail mirrors get the
+  corner clip but never the filter. `set_filter` with a value outside the enum raises the new `invalid_filter` error.
+  Why: every commit of a surface with effects walked the whole scene.
 
 ## winewayland.drv: per-monitor DPI on Wayland, D1+D3, experimental, off unless `WINE_EXPERIMENTAL=waylanddpi` (Wine branch `claude/wl-dpi-driver` dff534b6, merged into `claude/wl-dpi-core` 4be1cd5f, 2026-12-04)
 
