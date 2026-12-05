@@ -7683,3 +7683,20 @@ Windows drivers do, so `ChoosePixelFormat` for 32-bit RGBA no longer returns RGB
 `opengl32:opengl` on headless wexcomp pixman, 64- and 32-bit, without `vblank_mode`: no hang, 3 and 4 failures (10
 before); Xvfb unchanged (0 failures); the FX VM unchanged (BGFX-5, BGFX-6).
 
+## win32u: a new window surface starts black; opengl32 tests skip GL 4.3 queries (2026-12-04)
+
+`dlls/win32u/opengl.c`, `include/wine/opengl_driver.h` (Wine `claude/bgfx7-clear-surface` 517fda2f, merged in
+9ce161a5; BGFX-7). A new window surface reads back black on Windows. EGL leaves its first back buffer undefined, and
+Mesa llvmpipe on Wayland returned garbage for an XRGB8888 surface, which single-buffered windows (front buffer mapped
+to the back buffer) read before drawing (`opengl32:opengl` 5528). The first time a client context makes a window
+drawable current, win32u clears its colour buffer once, from the internal context, so the client's GL state is
+untouched. The framebuffer emulation and drawables without an EGL surface are skipped. `struct opengl_drawable` gains
+`cleared`, and `WINE_OPENGL_DRIVER_VERSION` goes to 42.
+
+`dlls/opengl32/tests/opengl.c` (Wine `claude/bgfx6-fbo-params-skip` 5c851bd0..; BGFX-6): `test_framebuffer` skips
+without `glGetFramebufferParameteriv` (GL 4.3) and the named variants, and the other-process window tests check for it
+before calling it. On a GL 4.1 driver (Mesa svga) the test called NULL and the run ended after the sync tests.
+
+Tests: `opengl32:opengl` on Xvfb 9562, 0 failures; headless wexcomp pixman 9365, 3 failures, 64- and 32-bit; the
+WineExplorer-FX VM runs the whole file (8669 and 8663 tests; the failures are BGFX-5's).
+
