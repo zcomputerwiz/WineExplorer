@@ -6,6 +6,17 @@ Convention for experimental items: work that is complete and tested but has no c
 process may set it before then. One helper parses it: `__wine_experimental_enabled(name)` in `include/wine/experimental.h`. Each
 experimental entry below names its feature.
 
+## win32u: SendMessageCallback without a callback is a notification (B230 side finding, Wine branch `claude/smcb-notify-flags` c76b1441, 2026-12-05)
+
+* `dlls/win32u/message.c` `send_message_callback`: with a NULL callback the message is sent as `MSG_NOTIFY`, not
+  `MSG_CALLBACK`; `process_message` still queues a same-thread `MSG_NOTIFY` without a callback when its data is 1, and
+  `send_notify_message` clears the new fields.
+* Why: on Windows (black-box probe, 64 and 32 bit) a queued SendMessageCallback without a callback reaches the window
+  procedure with `InSendMessageEx` == `ISMEX_NOTIFY`, and `ReplyMessage` returns TRUE without adding `ISMEX_REPLIED`;
+  Wine gave `ISMEX_CALLBACK`. The server drops a `MSG_CALLBACK`'s data, so the sender picks the type.
+* Tests in `dlls/user32/tests/msg.c` `test_InSendMessage` (other thread; same thread with data 1 and 0) pass on Windows 11;
+  lab user32:msg x86_64 and i386 show no new failures.
+
 ## winewayland.drv, win32u: rotated outputs; frame change on a scale change for hosted frames only (Wine branches `claude/wl-driver-nits` 6fd0ff1c, 76f01ebe and `claude/wl-rotation-fix` 30e81055, 2026-12-04)
 
 * `dlls/winewayland.drv/window.c` (6fd0ff1c): the `WM_WAYLAND_WEX_UPDATE` after a scale change runs the
