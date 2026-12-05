@@ -128,6 +128,67 @@ experimental entry below names its feature.
 * Why: Windows' rules 1, 2 and 5-8 of `WINDOWS_MONITOR_DPI.md`; with this win32u owns a window's scale and the driver only
   reports monitors. Without monitors of different DPI nothing changes.
 
+## cryptxml: real decoding and verification, CryptXmlGetReference, CryptXmlSetHMACSecret; bcrypt: a key's algorithm name; xmllite: character references (B236, Wine branch `claude/b236-cryptxml` on 02a65bd0, 2026-11-30/12-01)
+
+* `dlls/cryptxml/cryptxml.c`, new `c14n.c` and `cryptxml_private.h`, `cryptxml.spec`, `Makefile.in` (imports bcrypt,
+  crypt32, shlwapi, xmllite), `include/cryptxml.h` (two prototypes); `dlls/bcrypt/bcrypt_main.c` (one property);
+  `dlls/xmllite/reader.c` (one line). Commits: 1e7d641e decoding, 49678d02 verification, f10200f4
+  `CryptXmlGetReference`, 8281f6dd tests; first review: 6693b5f2 identifiers, 43e87f5d no C14N 1.1, e11d750c no
+  PrefixList, cdb03d8e bcrypt, 15bf982a key algorithm, d7de407d text, cf1f706b limits, 42a70b6f serialization, 064c5e57
+  HMAC compare, c561f904 c14n.c; second review: b042a8a2 checked lengths, dcb4a294 handle table, 8f70787f xml:*
+  attributes, 874ffcbd empty values, 6b3f8997 xmllite, d904a4ba HMACOutputLength, 0d4e5b46 bcrypt NULL buffer,
+  7ec5fd7d tests; 164626d8 attribute CR LF; third review: 18394a3d odd-length input, 72e0f038 double free,
+  42647a81 empty handle table, 9b4f0193 encoding guard, 364d45a9 tests, 8cda4e7d comment.
+* Decoding: xmllite builds a tree of the document; malformed, truncated or trailing input and a Signature element of the
+  wrong shape (no SignedInfo, bad base64) fail with WS_E_INVALID_FORMAT and a null handle, an empty blob with E_INVALIDARG
+  (handle untouched), an unknown canonicalization method (C14N 1.1 included) with CRYPT_XML_E_TRANSFORM. Every attribute
+  whose local name is "id" in any case and namespace names an element; two elements of one name fail the decode with
+  CRYPT_XML_E_NON_UNIQUE_ID (signature wrapping). Limits at native's measured thresholds: 16 signatures by default
+  (CRYPT_XML_PROPERTY_MAX_SIGNATURES, CRYPT_XML_E_TOO_MANY_SIGNATURES), nesting 31 and 128 attributes per element,
+  namespace declarations included (WS_E_QUOTA_EXCEEDED). CRYPT_XML_PROPERTY_MAX_HEAP_SIZE limits the decode's
+  structures with WS_E_QUOTA_EXCEEDED, text not counted as on native; Wine's accounting is its own, so only clearly
+  small and large limits match native (100 bytes fail, 1 MiB passes for a small document), not the exact threshold.
+  An empty DigestValue or SignatureValue fails with CRYPT_XML_E_UNEXPECTED_XML; HMACOutputLength must be a 32-bit
+  unsigned number (WS_E_INVALID_FORMAT, WS_E_NUMERIC_OVERFLOW). Buffer and array sizes are checked; a canonical form is
+  limited to INT_MAX / 3 characters so that it converts to UTF-8 whole. Every ds:Signature becomes a
+  CRYPT_XML_SIGNATURE with its references; `SignedInfo.Encoded` is SignedInfo's canonical form; the RSA key of a
+  KeyValue is imported as `hVerifyKey`.
+* Verification: SignedInfo is canonicalized (Canonical XML 1.0 and Exclusive XML Canonicalization, with or without
+  comments, `c14n.c`; an InclusiveNamespaces PrefixList is ignored on SignedInfo and refused in a transform, like
+  native) and the signature value checked with bcrypt: RSA PKCS#1 v1.5 or ECDSA with the caller's key, whose algorithm
+  must match the method (`BCRYPT_ALGORITHM_NAME`), HMAC with the secret of `CryptXmlSetHMACSecret` and no key, compared
+  in constant time over the full length (HMACOutputLength is not read, as on native). Only a valid signature value leads
+  to the references: same-document URIs, transforms (enveloped signature, the canonicalizations, base64), digests
+  SHA-1/256/384/512. HRESULTs as measured on Windows 11: no key or a mismatched key CRYPT_XML_E_VERIFY_FAILED, an
+  unresolved reference CRYPT_XML_E_UNRESOLVED_REFERENCE, an unsupported transform CRYPT_XML_E_TRANSFORM, an unsupported
+  digest or signature method CRYPT_XML_E_ALGORITHM; a digest mismatch is S_OK with DIGEST_INVALID. Signature-value and
+  digest results stay apart; nothing is marked valid without being checked. A reference to an element that has or
+  inherits xml:* attributes other than xml:base (xml:id, xml:lang) is DIGEST_INVALID, as on native 64-bit (native 32-bit
+  crashes there).
+* Threads: handles are looked up in a table of live handles under a global lock, never dereferenced before; a call
+  takes its document reference under the lock, CryptXmlClose removes the document's handles under it; calls on a
+  document are serialized unless CRYPT_XML_FLAG_NO_SERIALIZE.
+* `CryptXmlGetReference`: the reference's structure, owned by the document; other handle types CRYPT_XML_E_HANDLE with
+  the pointer cleared, NULL arguments E_INVALIDARG. `CryptXmlClose` of a signature or reference handle is S_FALSE.
+* `dlls/bcrypt/bcrypt_main.c`: `BCryptGetProperty(BCRYPT_ALGORITHM_NAME)` on a key handle returns its algorithm's name
+  ("RSA", "ECDSA_P256" as on Windows 11), and its size for a NULL buffer; was STATUS_NOT_SUPPORTED. Test in
+  `dlls/bcrypt/tests/bcrypt.c`.
+* `dlls/xmllite/reader.c`: a character reference for a tab, line feed or carriage return was returned as a space, in
+  text and attribute values; Windows' xmllite keeps the character (measured on Windows 11). Tests in
+  `dlls/xmllite/tests/reader.c`.
+* Not done (each reports failure, never valid): external references, DSA and X509Data keys from KeyInfo, Object
+  elements (`cObject` stays 0), custom transform chains, the encode and sign side. Like native cryptxml (not xmllite,
+  measured on Windows 11), a literal CR LF in an attribute value canonicalizes as two spaces: cryptxml makes such
+  pairs CR CR before xmllite reads the input (164626d8), only in UTF-8, UTF-16 and declared ASCII-compatible
+  encodings; xmllite is unchanged. UTF-16 of an odd length fails with WS_E_INVALID_FORMAT, as on native. Open: Wine's
+  xmllite detects no UTF-16BE without a declaration and knows few declared encodings (existing limitations). Not testable portably: canonical forms beyond INT_MAX / 3 characters (more memory than a test can use) and calls
+  racing with CryptXmlClose (freed memory on Windows; tested on Wine only).
+* Clean room: Wine source, Microsoft's public CryptXML reference pages and synthetic documents signed for the tests with
+  throwaway keys; native behaviour measured black-box with the test itself on the Windows 11 host.
+* Tests: `dlls/cryptxml/tests/cryptxml.c`, 0 failures: Wine x86_64 and i386 (WoW64 build, wexgpo2) 2361 tests,
+  Windows 11 host 64-bit 2345 and 32-bit 2253 (the close race skipped on Windows, the xml:* attribute cases on 32-bit).
+  bcrypt:bcrypt 23577 and xmllite:reader 2170 tests, 0 failures at both widths under Wine.
+
 ## d2d1, d3d11: update rectangles of XAML's text atlas (UWP, Wine branch `claude/d2d-update-rect` 3dc4ca23 on ea866512, 2026-11-28)
 
 * `dlls/d2d1/device.c`: slot 9 of the device context's private interface {2ea67ed7-d42e-4c07-9dd5-a91ea23e01d2} is
