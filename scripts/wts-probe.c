@@ -18,6 +18,7 @@
  *   utoken-notcb SESSION     a child with a restricted copy of this token (no SeTcbPrivilege) gets 1314
  *   report OUT               (B216 step 2, the user's session) session, user, integrity, elevation, groups and
  *                            directory into OUT; exit 0
+ *   svcrun SCRIPT SELF       (B241) as a service: its own report to SELF, then the Unix script SCRIPT (Windows path)
  *   sessid IMAGE SESSION OUT (B216 step 2, N3, session 0) SYSTEM's token copy with TokenSessionId SESSION starts
  *                            "IMAGE report OUT" (not a launch: it runs in session 0's server)
  *   launch SESSION IMAGE OUT HOW ARG   (B216 step 2, session 0) start "IMAGE report OUT" in SESSION; HOW: plain,
@@ -445,6 +446,49 @@ static int mode_sessid(const char *image, DWORD session, const char *out)
     return 0;
 }
 
+/* B241: a service (any account) that writes its own report to SELF, then starts the Unix script SCRIPT (a Windows
+ * path to a non-PE file: ntdll's Unix spawn, which hands it session 0's launch capability) and stops */
+static SERVICE_STATUS_HANDLE svc_handle;
+static const char *svc_script, *svc_self;
+
+static DWORD WINAPI svc_ctrl(DWORD ctrl, DWORD type, void *data, void *ctx)
+{
+    return NO_ERROR;
+}
+
+static void svc_status(DWORD state)
+{
+    SERVICE_STATUS st = { SERVICE_WIN32_OWN_PROCESS, state, 0, NO_ERROR, 0, 0, 0 };
+    SetServiceStatus(svc_handle, &st);
+}
+
+static void WINAPI svc_main(DWORD argc, char **argv)
+{
+    STARTUPINFOA si = { sizeof(si) };
+    PROCESS_INFORMATION pi;
+    char cmd[MAX_PATH + 4];
+
+    svc_handle = RegisterServiceCtrlHandlerExA("", svc_ctrl, NULL);
+    svc_status(SERVICE_RUNNING);
+    mode_report(svc_self);
+    snprintf(cmd, sizeof(cmd), "\"%s\"", svc_script);
+    if (CreateProcessA(NULL, cmd, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi))
+    {
+        if (pi.hProcess) CloseHandle(pi.hProcess);
+        if (pi.hThread) CloseHandle(pi.hThread);
+    }
+    svc_status(SERVICE_STOPPED);
+}
+
+static int mode_svcrun(const char *script, const char *self)
+{
+    SERVICE_TABLE_ENTRYA table[] = { { (char *)"", svc_main }, { NULL, NULL } };
+
+    svc_script = script;
+    svc_self = self;
+    return StartServiceCtrlDispatcherA(table) ? 0 : 1;
+}
+
 int main(int argc, char **argv)
 {
     const char *mode = argc > 1 ? argv[1] : "";
@@ -457,6 +501,7 @@ int main(int argc, char **argv)
     else if (!strcmp(mode, "utoken-notcb") && argc == 3) mode_utoken_notcb(argv[0], strtoul(argv[2], NULL, 0));
     else if (!strcmp(mode, "report") && argc == 3) return mode_report(argv[2]);
     else if (!strcmp(mode, "sessid") && argc == 5) mode_sessid(argv[2], strtoul(argv[3], NULL, 0), argv[4]);
+    else if (!strcmp(mode, "svcrun") && argc == 4) return mode_svcrun(argv[2], argv[3]);
     else if (!strcmp(mode, "launch") && argc == 7)
         mode_launch(argv[0], strtoul(argv[2], NULL, 0), argv[3], argv[4], argv[5], argv[6]);
     else if (!strcmp(mode, "hold") && argc == 3)

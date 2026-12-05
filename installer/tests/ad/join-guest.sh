@@ -47,8 +47,8 @@ host_step()
     HOST_ANSWER=$(cat "/root/host-done-$name" 2>/dev/null)
     [ "$HOST_ANSWER" = ok ]
 }
-s0_reg() { (cd / && runuser -u wexsys -- env -i WINEPREFIX=/var/lib/wineexplorer/machine HOME=/var/lib/wineexplorer/machine \
-    PATH=/usr/bin:/bin WINEDEBUG=-all /usr/local/bin/wine "$@" </dev/null 2>/dev/null); }
+s0_reg() { (cd / && /usr/local/sbin/wex-s0-run --path /usr/bin:/bin \
+    WINEDEBUG=-all "$@" </dev/null 2>/dev/null); }
 
 # the lab network and the engine's packages (the join itself is netdom's)
 LAB_IF=$(ip -o link | grep -i "$LAB_MAC" | awk -F': ' '{ print $2 }')

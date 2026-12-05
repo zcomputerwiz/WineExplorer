@@ -344,8 +344,8 @@ if [ -s /root/wexuser1pw ] && [ -x /usr/local/sbin/wex-domain-admit-pam.sh ]; th
         # Installed images enforce elevation by default (HKLM\Software\Wine\Elevation, Helper). Session 0 reads
         # Helper once at start and user servers keep that value for their life, so only an image without it needs
         # the switch set through session 0 and session 0 restarted before wexadmin1 logs on (and restored after).
-        s0_reg() { (cd / && runuser -u wexsys -- env -i WINEPREFIX=/var/lib/wineexplorer/machine HOME=/var/lib/wineexplorer/machine \
-            PATH=/usr/bin:/bin WINEDEBUG=-all /usr/local/bin/wine "$@" </dev/null 2>/dev/null); }
+        s0_reg() { (cd / && /usr/local/sbin/wex-s0-run --path /usr/bin:/bin \
+            WINEDEBUG=-all "$@" </dev/null 2>/dev/null); }
         elev_added=0
         elev_helper=$({ s0_reg reg query 'HKLM\Software\Wine\Elevation' /v Helper || true; } | tr -d '\r' |
             awk '$1 == "Helper" && NF >= 3 { $1 = $2 = ""; sub(/^[ \t]+/, ""); print }')

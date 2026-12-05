@@ -210,6 +210,7 @@ s0_xsync         s0_base            n   s0
 s0_xsync_ntsync  s0_base            n   s0
 s0_wts           s0_base            n   s0
 s0_userlaunch    s0_base            n   s0
+s0_launchcap     s0_base            n   s0
 s0_reconnect     s0_base            n   s0
 s0_scmloop       s0_base            n   s0
 s0_eventlog      s0_base,c5_build   n   s0
@@ -825,8 +826,8 @@ hold_stop() { prefix_server_env "$STD" -k || true; prefix_server_env "$STD" -w; 
 # Session 0's service manager, as on an installed system (wex-session0-services.service starts it at boot): a session
 # forwards service calls to it (F1) and fails them while it is not running, never serving them itself. A program of
 # session 0 starts it; it then runs as long as session 0's server.
-s0_run() { (cd / && runuser -u "$S0U" -- env -i WINEPREFIX="$M" HOME="$M" PATH=/usr/bin:/bin WINEDEBUG=-all \
-    WINEDLLOVERRIDES='mscoree,mshtml=;winemenubuilder.exe=d' timeout 120 "$BUILD/wine" "$@" </dev/null 2>/dev/null) | tr -d '\r'; }
+s0_run() { (cd / && timeout 120 "${S0X[@]}" WINEDEBUG=-all \
+    WINEDLLOVERRIDES='mscoree,mshtml=;winemenubuilder.exe=d' "$@" </dev/null 2>/dev/null) | tr -d '\r'; }
 winpath() { echo "Z:${1//\//\\}"; }
 # a live services.exe of the running session 0: a section's restore starts session 0's server again and can leave the
 # old server's services.exe behind (an orphan, or a zombie), which no session reaches; it started before the server
@@ -912,15 +913,29 @@ reg_append_file()   # file section line...: the fixture library's plain append (
     { printf '\n[%s] 1700000000\n#time=1d9a0000000000\n' "$section"; printf '%s\n' "$@"; } >> "$file"
 }
 reg_append() { hive_edit reg_append_file "$@"; }
+# B241: session 0 serves no program that connects to its master socket on its own; root's programs of session 0 start
+# through wex-s0-run (src/wex-s0-run), built here: "${S0X[@]}" [VAR=VALUE...] PROGRAM [ARGS...] runs wine PROGRAM as
+# session 0's account on $M (env -i's environment, the exit status passed back)
+S0RUNBIN="$ROOT/bin/wex-s0-run"
+S0X=("$S0RUNBIN" --prefix "$M" --wine "$BUILD/wine" --path /usr/bin:/bin)
 s0_bootstrap()   # session 0's account, its two configuration lines, and session 0 itself, from here on
 {
     echo "--- system tier: session 0 from here on"
+    install -d -m 0700 "$ROOT/bin"
+    gcc -std=gnu11 -Wall -Wextra -O2 -D_GNU_SOURCE -I"$SRC/wine/include/wine" -o "$S0RUNBIN" \
+        "$SRC/src/wex-s0-run/wex-s0-run.c" || fail "wex-s0-run does not build"
+    chmod 0700 "$S0RUNBIN"
     id "$S0U" >/dev/null 2>&1 && fail "user $S0U exists"
     useradd --system -g "$GRP" -M -d "$M" -s /usr/sbin/nologin "$S0U"; S0_CREATED=1
     install -d -m 0755 -o "$S0U" -g "$GRP" "$S0RUN"
     s0_conf_on
     s0_start
     SEC_S0=1
+    # B241: every session 0 helper goes through wex-s0-run: a first program says at once when that path is broken
+    (cd / && timeout -k 10 120 "${S0X[@]}" WINEDEBUG=err+all cmd.exe /c exit 0 </dev/null >"$ROOT/s0x-first.log" 2>&1) ||
+        { echo "--- wex-s0-run (rc $?):"; tail -30 "$ROOT/s0x-first.log"; echo "--- session 0:"; tail -25 "$ROOT/session0.log"
+          ps -eo pid,ppid,pgid,user,stat,etime,args | grep -a "wine\|wex-s0\|$S0U" | grep -v grep; } >&2 &&
+        fail "wex-s0-run: session 0's first program"
 }
 s0_bootstrap
 
@@ -2921,8 +2936,8 @@ if [ "${WEX_E1S6_LAB:-0}" = 1 ]; then
         e1s6_line_before=$(wc -l < "$ROOT/e1s6-service.log")
         wine_line_before=$(wc -l < "$ROOT/e1s6-wine.log")
         # session 0 starts its services; wexelevate there is the broker. Its trace goes to the case's log.
-        (cd / && runuser -u "$S0U" -- env -i WINEPREFIX="$M" HOME="$M" PATH=/usr/bin:/bin WINEDEBUG=-all \
-            WINEDLLOVERRIDES='mscoree,mshtml=;winemenubuilder.exe=d' timeout 120 "$BUILD/wine" sc query wexelevate \
+        (cd / && timeout 120 "${S0X[@]}" WINEDEBUG=-all \
+            WINEDLLOVERRIDES='mscoree,mshtml=;winemenubuilder.exe=d' sc query wexelevate \
             </dev/null >>"$ROOT/e1s6-wine.log" 2>&1) || true
         for _ in $(seq 1 300); do
             wine_new_log="$(tail -n +"$((wine_line_before + 1))" "$ROOT/e1s6-wine.log" 2>/dev/null || true)"
@@ -3008,8 +3023,8 @@ if [ "${WEX_E1S6_LAB:-0}" = 1 ]; then
         # Session 0 restarted: its services start again, wexelevate there is B0 (its trace goes to the case's log).
         r9_b0_serving() {
             wine_line_before=$(wc -l < "$ROOT/e1s6-wine.log")
-            (cd / && runuser -u "$S0U" -- env -i WINEPREFIX="$M" HOME="$M" PATH=/usr/bin:/bin WINEDEBUG=-all \
-                WINEDLLOVERRIDES='mscoree,mshtml=;winemenubuilder.exe=d' timeout 120 "$BUILD/wine" sc query wexelevate \
+            (cd / && timeout 120 "${S0X[@]}" WINEDEBUG=-all \
+                WINEDLLOVERRIDES='mscoree,mshtml=;winemenubuilder.exe=d' sc query wexelevate \
                 </dev/null >>"$ROOT/e1s6-wine.log" 2>&1) || true
             for _ in $(seq 1 300); do
                 wine_new_log="$(tail -n +"$((wine_line_before + 1))" "$ROOT/e1s6-wine.log" 2>/dev/null || true)"
@@ -3290,8 +3305,8 @@ if [ "${WEX_E1S6_LAB:-0}" = 1 ]; then
         [ ! -e "$EL/r9_broker_gone.txt" ] || fail "r9_broker_gone_denies: program ran"
         # Start service again afterwards
         wine_line_before=$(wc -l < "$ROOT/e1s6-wine.log")
-        (cd / && runuser -u "$S0U" -- env -i WINEPREFIX="$M" HOME="$M" PATH=/usr/bin:/bin WINEDEBUG=-all \
-            WINEDLLOVERRIDES='mscoree,mshtml=;winemenubuilder.exe=d' timeout 120 "$BUILD/wine" sc start wexelevate \
+        (cd / && timeout 120 "${S0X[@]}" WINEDEBUG=-all \
+            WINEDLLOVERRIDES='mscoree,mshtml=;winemenubuilder.exe=d' sc start wexelevate \
             </dev/null >>"$ROOT/e1s6-wine.log" 2>&1) || true
         for _ in $(seq 1 300); do
             wine_new_log="$(tail -n +"$((wine_line_before + 1))" "$ROOT/e1s6-wine.log" 2>/dev/null || true)"
@@ -5129,8 +5144,8 @@ s0q() { as_wine "$1" reg query 'HKLM\Software\WexTier' /v "$2" | awk -v n="$2" '
 R32='C:\windows\syswow64\reg.exe'
 v32() { as_wine "$STD" "$R32" "$@"; }
 val() { awk -v n="$1" '$1 == n { print $NF }'; }
-s0_wine() { (cd / && runuser -u "$S0U" -- env -i WINEPREFIX="$M" HOME="$M" PATH=/usr/bin:/bin WINEDEBUG=-all \
-    WINEDLLOVERRIDES='mscoree,mshtml=;winemenubuilder.exe=d' timeout 120 "$BUILD/wine" "$@" </dev/null 2>/dev/null); }
+s0_wine() { (cd / && timeout 120 "${S0X[@]}" WINEDEBUG=-all \
+    WINEDLLOVERRIDES='mscoree,mshtml=;winemenubuilder.exe=d' "$@" </dev/null 2>/dev/null); }
 POL="$ROOT/policy"; mkdir -p "$POL"; chmod 755 "$POL"
 LGP="$M/drive_c/windows/system32/GroupPolicy"
 # the refresh request gpsvc leaves for wex-gpupdate.path; every gp section that waits for a refresh reads it, so it is
@@ -5146,7 +5161,7 @@ gp_tree()
     chown "$S0U:$GRP" "$LGP"; chmod 2755 "$LGP"
     setfacl -R -b "$LGP" 2>/dev/null || true
 }
-local_gpupdate() { WEX_MACHINE_ROOT="$M" WINE="$BUILD/wine" WEX_SESSION0_USER="$S0U" bash "$SRC/installer/scripts/wex-gpupdate.sh" 2>&1; }
+local_gpupdate() { WEX_MACHINE_ROOT="$M" WINE="$BUILD/wine" WEX_SESSION0_USER="$S0U" WEX_S0_RUN="$S0RUNBIN" bash "$SRC/installer/scripts/wex-gpupdate.sh" 2>&1; }
 gpttmpl() { { printf '\xff\xfe'; printf '%s\r\n' "$@" | iconv -f UTF-8 -t UTF-16LE; } > "$POL/$TNAME"; }
 if section s0_base; then set +e; ( section_enter
 [ "$(stat -c '%U %a' "$S0RUN/session0")" = "$S0U 666" ] || fail "session 0 socket: $(stat -c '%U %a' "$S0RUN/session0")"
@@ -5868,8 +5883,8 @@ ev_restart()   # stop and start the service in session 0 (its svchost)
 # session 0 restarted, so that this start is what starts its service manager
 EVSVCERR="$ROOT/s0-services.err"; : > "$EVSVCERR"; chmod 666 "$EVSVCERR"
 s0_stop; s0_start
-(cd / && runuser -u "$S0U" -- env -i WINEPREFIX="$M" HOME="$M" PATH=/usr/bin:/bin WINEDEBUG=err+all,+seh,+eventlog \
-    WINEDLLOVERRIDES='mscoree,mshtml=;winemenubuilder.exe=d' timeout 120 "$BUILD/wine" sc start EventLog \
+(cd / && timeout 120 "${S0X[@]}" WINEDEBUG=err+all,+seh,+eventlog \
+    WINEDLLOVERRIDES='mscoree,mshtml=;winemenubuilder.exe=d' sc start EventLog \
     </dev/null >/dev/null 2>>"$EVSVCERR") || true
 ev_up || evfail "eventlog: the service in session 0 does not answer a session's client"
 s0_wine sc query EventLog | grep -q RUNNING || evfail "eventlog: the service does not run in session 0"
@@ -6623,8 +6638,8 @@ kill_servers
 s0_wine sc start wuauserv >/dev/null || true
 for i in $(seq 1 20); do pgrep -u "$S0U" -f wuauserv >/dev/null && break; sleep 0.5; done
 if ! pgrep -u "$S0U" -f wuauserv >/dev/null; then
-    (cd / && runuser -u "$S0U" -- env -i WINEPREFIX="$M" HOME="$M" PATH=/usr/bin:/bin WINEDEBUG=err+all,+service \
-        timeout 60 "$BUILD/wine" sc start wuauserv </dev/null 2>&1 | grep -v 'trace:service:load_service_config' | tail -25) >&2 || true
+    (cd / && timeout 60 "${S0X[@]}" WINEDEBUG=err+all,+service \
+        sc start wuauserv </dev/null 2>&1 | grep -v 'trace:service:load_service_config' | tail -25) >&2 || true
     s0_wine "$ROOT/probes/tierprobe64.exe" whoami >&2 || true
     tail -15 "$ROOT/session0.log" >&2 || true
     fail "T5.4: wuauserv does not run in session 0"
@@ -7340,6 +7355,118 @@ rm -f "$ULN3"
 rm -f "$STDHOME"/wts-ul-*.txt; rm -rf "$UL"
 kill $ULHOLD 2>/dev/null; wait $ULHOLD 2>/dev/null || true
 kill_servers
+true; ); section_leave $?; fi
+if section s0_launchcap; then set +e; ( section_enter
+# B241 (docs/SESSION0_LAUNCH_CAPABILITY.md): session 0 serves no program that connects to its master socket on its own.
+# A Unix program a process of session 0 starts gets a launch capability (WINE_S0_LAUNCH_FD) bound to that process's
+# token: a LocalService service's script running "wine x" runs x as LocalService, never SYSTEM. Root starts session
+# 0's programs through wex-s0-run.
+LC=/tmp/wex-lc; rm -rf "$LC"; install -d -m 0755 "$LC"
+x86_64-w64-mingw32-gcc -O2 -Wall -o "$LC/wtsprobe64.exe" "$SRC/scripts/wts-probe.c" -lwtsapi32 -ladvapi32 ||
+    fail "s0_launchcap: cannot build the probe"
+chmod 0755 "$LC/wtsprobe64.exe"
+lc_file() { rm -f "$LC/$1"; : > "$LC/$1"; chmod 666 "$LC/$1"; }
+lc_wait() { local i; for i in $(seq 1 120); do [ -s "$LC/$1" ] && return 0; sleep 0.5; done; return 1; }
+lc_val() { tr -d '\r' < "$LC/$1" | sed -n "s/^$2 //p" | head -1; }
+LCPROBE="$(winpath "$LC/wtsprobe64.exe")"
+# the service's scripts: the probe's report through "wine", with the capability, without the variable, with the
+# descriptor closed (the exit status of wine in a .rc file)
+for f in self.txt child.txt unset.txt unset.rc closed.txt closed.rc root.txt twice1.txt twice2.txt old.txt; do lc_file "$f"; done
+printf '#!/bin/sh\n"%s" "%s" report "%s"\n' "$BUILD/wine" "$LC/wtsprobe64.exe" "$(winpath "$LC/child.txt")" > "$LC/run.sh"
+printf '#!/bin/sh\nunset WINE_S0_LAUNCH_FD\n"%s" "%s" report "%s"\necho $? > "%s"\n' \
+    "$BUILD/wine" "$LC/wtsprobe64.exe" "$(winpath "$LC/unset.txt")" "$LC/unset.rc" > "$LC/unset.sh"
+printf '#!/bin/sh\neval "exec ${WINE_S0_LAUNCH_FD}>&-"\n"%s" "%s" report "%s"\necho $? > "%s"\n' \
+    "$BUILD/wine" "$LC/wtsprobe64.exe" "$(winpath "$LC/closed.txt")" "$LC/closed.rc" > "$LC/closed.sh"
+printf '#!/bin/sh\n"%s" "%s" report "%s" && "%s" "%s" report "%s"\n' \
+    "$BUILD/wine" "$LC/wtsprobe64.exe" "$(winpath "$LC/twice1.txt")" \
+    "$BUILD/wine" "$LC/wtsprobe64.exe" "$(winpath "$LC/twice2.txt")" > "$LC/twice.sh"
+chmod 0755 "$LC"/*.sh
+lc_service()   # NAME SCRIPT: a LocalService service of session 0 that reports itself (self.txt), then runs SCRIPT
+{
+    s0_wine sc delete "$1" >/dev/null 2>&1 || true
+    s0_wine sc create "$1" binPath= "$LCPROBE svcrun $(winpath "$LC/$2") $(winpath "$LC/self.txt")" type= own \
+        obj= "NT AUTHORITY\\LocalService" >/dev/null || fail "s0_launchcap: cannot create the service $1"
+    s0_wine sc start "$1" >/dev/null || true
+}
+LCLOG0=$(wc -l < "$ROOT/session0.log")
+lc_service WexLcRun run.sh
+lc_wait self.txt || fail "s0_launchcap: the LocalService service did not run"
+lc_wait child.txt || { tail -n +"$LCLOG0" "$ROOT/session0.log" | grep -a 'session0: ' | tail -8 >&2
+                       fail lc_localservice_script_wine_is_localservice; }
+[ "$(lc_val self.txt user)" = S-1-5-19 ] || { cat "$LC/self.txt" >&2; fail "s0_launchcap: the service is not LocalService"; }
+if [ "$(lc_val child.txt user)" != S-1-5-19 ] || [ "$(lc_val child.txt session)" != 0 ] ||
+   [ "$(lc_val child.txt integrity)" != "$(lc_val self.txt integrity)" ]; then
+    { echo "--- the service:"; cat "$LC/self.txt"; echo "--- its script's wine:"; cat "$LC/child.txt"; } >&2
+    fail lc_localservice_script_wine_is_localservice
+fi
+ok lc_localservice_script_wine_is_localservice
+tail -n +"$LCLOG0" "$ROOT/session0.log" | grep -aq "admitted as process .* through the process's launch capability" ||
+    fail lc_admission_logged
+ok lc_admission_logged
+# the variable dropped, or the descriptor closed: refused (fail closed), never another token
+lc_file self.txt; lc_service WexLcUnset unset.sh
+lc_wait unset.rc || fail "s0_launchcap: the unset script did not finish"
+[ "$(cat "$LC/unset.rc")" != 0 ] && [ ! -s "$LC/unset.txt" ] ||
+    { cat "$LC/unset.rc" "$LC/unset.txt" >&2; fail lc_variable_unset_refused; }
+tail -n +"$LCLOG0" "$ROOT/session0.log" | grep -aq 'connected to the master socket without a launch capability' ||
+    fail lc_variable_unset_refused
+ok lc_variable_unset_refused
+lc_file self.txt; lc_service WexLcClosed closed.sh
+lc_wait closed.rc || fail "s0_launchcap: the closed script did not finish"
+[ "$(cat "$LC/closed.rc")" != 0 ] && [ ! -s "$LC/closed.txt" ] ||
+    { cat "$LC/closed.rc" "$LC/closed.txt" >&2; fail lc_descriptor_closed_refused; }
+ok lc_descriptor_closed_refused
+for s in WexLcRun WexLcUnset WexLcClosed; do s0_wine sc delete "$s" >/dev/null 2>&1 || true; done
+# root through wex-s0-run: LocalSystem, the exit status passed back; --unix: every wine of the root-started script
+"${S0X[@]}" WINEDEBUG=-all "$LC/wtsprobe64.exe" report "$(winpath "$LC/root.txt")" </dev/null >/dev/null 2>&1
+[ "$(lc_val root.txt user)" = S-1-5-18 ] || { cat "$LC/root.txt" >&2; fail lc_wex_s0_run_is_system; }
+ok lc_wex_s0_run_is_system
+"${S0X[@]}" WINEDEBUG=-all cmd.exe /c exit 7 </dev/null >/dev/null 2>&1; LCRC=$?
+[ "$LCRC" = 7 ] || fail "lc_wex_s0_run_exit_status: $LCRC"
+ok lc_wex_s0_run_exit_status
+"${S0X[@]}" --unix WINEDEBUG=-all /bin/sh "$LC/twice.sh" </dev/null >/dev/null 2>&1
+[ "$(lc_val twice1.txt user)" = S-1-5-18 ] && [ "$(lc_val twice2.txt user)" = S-1-5-18 ] ||
+    { cat "$LC/twice1.txt" "$LC/twice2.txt" >&2; fail lc_wex_s0_run_unix_every_wine; }
+ok lc_wex_s0_run_unix_every_wine
+# the domain state refresh (wex-domain-join's refresh_state and the boot unit's ExecStartPost): the state tool's
+# "wine reg" calls go through wex-s0-run --unix; on a host that is not joined it removes the key, on a joined one it
+# writes the flat name
+DSKEY='HKLM\Software\WineExplorer\Domain'
+DSCN='HKLM\System\CurrentControlSet\Control\ComputerName'
+lc_cn() { s0_wine reg query "$DSCN\\$1" /v ComputerName 2>/dev/null | tr -d '\r' | awk '/ComputerName/ && NF >= 3 {print $NF}'; }
+DSCN1="$(lc_cn ComputerName)"; DSCN2="$(lc_cn ActiveComputerName)"   # the tool sets the host's name: put back below
+s0_wine reg add "$DSKEY" /v FlatName /d WEXLCSTALE /f >/dev/null || fail "s0_launchcap: cannot seed the domain key"
+DSJOIN="$("${S0X[@]}" --unix WINE="$BUILD/wine" /bin/sh "$SRC/installer/scripts/wex-domain-state.sh" --print 2>/dev/null)"
+"${S0X[@]}" --unix WINE="$BUILD/wine" WINEDEBUG=-all /bin/sh "$SRC/installer/scripts/wex-domain-state.sh" \
+    </dev/null >/dev/null 2>&1; LCRC=$?
+DSNOW="$(s0_wine reg query "$DSKEY" /v FlatName 2>/dev/null | tr -d '\r' | awk '/FlatName/ {print $NF}')"
+[ -z "$DSCN1" ] || s0_wine reg add "$DSCN\\ComputerName" /v ComputerName /d "$DSCN1" /f >/dev/null
+[ -z "$DSCN2" ] || s0_wine reg add "$DSCN\\ActiveComputerName" /v ComputerName /d "$DSCN2" /f >/dev/null
+if [ -z "$DSJOIN" ]; then
+    [ "$LCRC" = 0 ] && [ -z "$DSNOW" ] || fail "lc_domain_state_refresh: not joined, rc $LCRC, FlatName '$DSNOW'"
+else
+    [ "$LCRC" = 0 ] && [ "$DSNOW" = "${DSJOIN%% *}" ] || fail "lc_domain_state_refresh: joined ($DSJOIN), rc $LCRC, FlatName '$DSNOW'"
+fi
+ok lc_domain_state_refresh
+# not root: the wrapper says EPERM, and session 0 refuses the request itself (session 0's own account asks)
+install -m 0755 "$S0RUNBIN" "$LC/wex-s0-run-copy"
+LCOUT="$(cd / && runuser -u "$STD" -- "$LC/wex-s0-run-copy" cmd.exe 2>&1)"; LCRC=$?
+[ "$LCRC" = 126 ] && grep -q 'Operation not permitted' <<<"$LCOUT" || { echo "$LCOUT" >&2; fail "lc_wex_s0_run_not_root_eperm: $LCRC"; }
+ok lc_wex_s0_run_not_root_eperm
+LCST="$(cd / && runuser -u "$S0U" -- python3 -I -c '
+import socket, struct, sys
+s = socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET)
+s.connect(sys.argv[1])
+s.send(struct.pack("<5I", 0x30535857, 14, 0, 9, 0))
+print("%08x" % struct.unpack("<3I", s.recv(64)[:12])[1])' "$S0RUN/session0" 2>&1)"
+[ "$LCST" = c0000022 ] || fail "lc_root_launch_request_refused_for_others: $LCST"
+ok lc_root_launch_request_refused_for_others
+# the old way (runuser to session 0's account, then wine): refused and logged
+(cd / && runuser -u "$S0U" -- env -i WINEPREFIX="$M" HOME="$M" PATH=/usr/bin:/bin WINEDEBUG=-all \
+    timeout 60 "$BUILD/wine" "$LC/wtsprobe64.exe" report "$(winpath "$LC/old.txt")" </dev/null >/dev/null 2>&1); LCRC=$?
+[ "$LCRC" != 0 ] && [ ! -s "$LC/old.txt" ] || fail "lc_master_socket_refused: rc $LCRC"
+ok lc_master_socket_refused
+rm -rf "$LC"
 true; ); section_leave $?; fi
 if section s0_x1lab; then set +e; ( section_enter
 # X1's races, with session 0's lab hooks (server/session0_x.c, wex_x0lab.c "x1 ...", lab build only):
@@ -8610,8 +8737,8 @@ for b in 1; do
     ! grep -qi 'restart' <<<"$NDOUT" || fail 'netdom join asked for a restart'
     # a password of * is asked for: one line from standard input when there is no console
     : > "$JREQ"
-    NDOUT="$(printf 'p w\n' | (cd / && runuser -u "$S0U" -- env -i WINEPREFIX="$M" HOME="$M" PATH=/usr/bin:/bin WINEDEBUG=-all \
-        WINEDLLOVERRIDES='mscoree,mshtml=;winemenubuilder.exe=d' timeout 120 "$BUILD/wine" netdom join /domain:d.example /userd:admin '/passwordd:*' 2>/dev/null) | tr -d '\r')"
+    NDOUT="$(printf 'p w\n' | (cd / && timeout 120 "${S0X[@]}" WINEDEBUG=-all \
+        WINEDLLOVERRIDES='mscoree,mshtml=;winemenubuilder.exe=d' netdom join /domain:d.example /userd:admin '/passwordd:*' 2>/dev/null) | tr -d '\r')"
     grep -qxF 'password=p w' "$JREQ" && grep -q 'Type the password' <<<"$NDOUT" || { echo "$NDOUT" >&2; cat "$JREQ" >&2; fail 'netdom join: the password asked for'; }
     # refused before the engine
     n=$(reqs)
@@ -8652,8 +8779,8 @@ nt()   # ARGS...: nltest as session 0's account; standard output and error in $N
 {
     NTRC=0
     # (s0_wine drops standard error, which is where nltest's failures go: the same call with it kept)
-    (cd / && runuser -u "$S0U" -- env -i WINEPREFIX="$M" HOME="$M" PATH=/usr/bin:/bin WINEDEBUG=-all \
-        WINEDLLOVERRIDES='mscoree,mshtml=;winemenubuilder.exe=d' timeout 120 "$BUILD/wine" nltest "$@" </dev/null >/tmp/nltest.out 2>&1) || NTRC=$?
+    (cd / && timeout 120 "${S0X[@]}" WINEDEBUG=-all \
+        WINEDLLOVERRIDES='mscoree,mshtml=;winemenubuilder.exe=d' nltest "$@" </dev/null >/tmp/nltest.out 2>&1) || NTRC=$?
     NTOUT="$(tr -d '\r' </tmp/nltest.out)"
 }
 {
