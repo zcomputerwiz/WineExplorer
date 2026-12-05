@@ -1,8 +1,10 @@
 # Protected processes (PP and PPL) in session 0 (B238 design note, draft 14)
 
-Status: **draft 14, 2026-12-01: ready for implementation sign-off (Codex and the Session 0 reviewer), with the
-reviewer's last addition (Z5: the abort names its cause, and no restart loop) folded in; for the owner. Design only,
-no code.** Draft 14: any task in `D` at the bound aborts, with no `vfork`
+Status: **signed off by the owner, 2026-12-01** ("Sign off, 10% limit"), after Codex and the Session 0 reviewer
+found draft 14 ready for implementation. The implementation follows the work orders in
+`docs/PROTECTED_PROCESSES_WORK_ORDERS.md`. No code yet; draft 14 with the reviewer's last addition (Z5: the abort
+names its cause, and no restart loop) and, after sign-off, the owner's threshold (10%) and the sealed session mapping
+as an admission condition.** Draft 14: any task in `D` at the bound aborts, with no `vfork`
 exception (Z1); the teardown is a real systemd restart job with a stated total bound (Z2); every sweep-issued stop is
 tracked and a failed `SIGCONT` is an abort (Z3); `ENOENT` and `ESRCH` are both ordinary exit races (Z4). Draft 13: Codex
 confirmed X6 (credential order) and X12 (securebits, preloader), and found candidate selection and exit confirmation
@@ -15,7 +17,7 @@ Nothing here is implemented; B206's blanket refusal (577) stays until this note 
 Codex on draft 10: after one blocking correction the design is ready to implement, with these kept as
 implementation-acceptance gates before protection is enabled: the release-image route inventory, kernel enforcement
 on the image's kernel (the Yama-off rows and the forced-write self-test), B239 and B241, script and service
-compatibility, and the helper-route performance threshold (the owner's decision, pending). Draft 11 makes that
+compatibility, and the helper-route performance threshold (**10%**, the owner's decision at sign-off). Draft 11 makes that
 correction (the launch child's credential-drop order, X6), Codex's two recommendations (the server refuses
 unexpected actual groups, X7; a positive first-run check for the passwd home, X8), and the reviewer's start-up sweep
 keyed on cgroup membership (X9). Draft 10 answered X1-X5. "After draft 10" at the end maps every item.
@@ -474,6 +476,11 @@ being written in):
   refused (577) for the server's lifetime, with one log line. The launcher reports the result of `landlock_restrict_self`
   and of the seccomp installation over its connection; any failure ends the launch (no fallback), so the gate is
   successful enforcement, not only the kernel version (Codex's note on C13).
+- **No protected admission unless the session mapping is sealed, with no fallback** (the reviewer, after B239's
+  design): B239 falls back to the old temporary backing file, with a server warning, where sealed memfds or `/proc`
+  are unavailable. On a server that took that fallback, protected admission is refused (577) for the server's lifetime,
+  with one log line, exactly like the Landlock ABI check: the sealed, fixed-size, read-only-to-clients session mapping
+  (section 9, B239) is one of protection's preconditions.
 
 ### Admission: trusted placement, then kernel-verified identity (K1, V1, V2)
 
@@ -1323,7 +1330,7 @@ in its row** (io_uring and userfaultfd for native programs, `getpwuid()` writers
 | Programs using io_uring or userfaultfd inside session 0 | Wine uses neither | **a compatibility limitation**: a native program a service runs that needs io_uring or userfaultfd gets `ENOSYS` (or `EPERM` for the device route); none is known among session 0's services, and the shipped helpers are checked by the inventory |
 | Unix programs that write under the passwd home (`getpwuid()`) | the account's home was the machine root | **a compatibility limitation**: the passwd home is root-owned; `XDG_*` directories and `HOME` point at writable places, which most programs use |
 | Interactive Unix programs through `wex-s0-run` | `runuser` kept the terminal | **a limitation**: no controlling terminal or job control; current users are non-interactive |
-| `CreateProcess` by an ordinary service | the client forked the child | through the helper (placement and admission, section 2): one round trip per launch. **A gate, not just a measurement (the reviewer):** an installer-like burst of 200 `CreateProcess` calls from an unprotected session 0 service, timed through the helper route against today's direct fork; **threshold: the owner's decision, pending** |
+| `CreateProcess` by an ordinary service | the client forked the child | through the helper (placement and admission, section 2): one round trip per launch. **A gate, not just a measurement (the reviewer):** an installer-like burst of 200 `CreateProcess` calls from an unprotected session 0 service, timed through the helper route against today's direct fork; **threshold: 10%** (the owner, 2026-12-01): the burst through the helper route may take at most 10% longer than today's |
 | Group Policy refresh, image build and update, the suite's session 0 helpers, the boot unit of session 0's SCM | `runuser` to session 0's account, then `wine` through the master socket | each calls `wex-s0-run` instead (one function per script); same exit codes and output; the suite runs them through it |
 | A Unix script run by a service that calls `wine` itself | a fresh `wine` connecting to the master socket | served: its `wine` asks through the placed-launch capability and waits; the program runs placed, with the service's token and job (T1); unchanged for the script apart from the round trip |
 | Console control events | server (`server/request.c` near line 879) | none |
@@ -1494,7 +1501,8 @@ stock parts; protocol numbers from session 0.
   adding a disallowed group to `wexsys` by hand, setup refuses it, and a session 0 restart is required for any group
   change to take effect.
 - **Helper-route timing (the reviewer's gate)**: 200 `CreateProcess` calls in a burst from an unprotected service,
-  through the helper route and through today's fork, on the same machine; within the owner's threshold (pending).
+  through the helper route and through today's fork, on the same machine; **at most 10% slower** (the owner's
+  threshold, 2026-12-01), as the median of 5 runs each, measured exclusively (no other timed run on the machine).
 - **Server memory authority (W6)**: through the self-memory descriptor, a dominating debugger's write of a breakpoint
   into a private read-only code page of a protected process succeeds, and so does the server's PEB debug flag update;
   a descriptor that is not procfs, not `O_RDWR`, or names another pid is refused at admission; the server's startup
