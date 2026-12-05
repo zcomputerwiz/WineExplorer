@@ -42,6 +42,28 @@ request with each configure and reports the counter as `WEX_WM_EVENT.serial` (0 
 X11. The shell's D6 rule 2 (accept serial 0 or the current serial) then serves both backends without a branch.
 Priority: low. X11 is the fallback session and has no per-window scale race.
 
+Status (2026-12-04, wexhost side done, not lab-tested): `x11wm.c` loads XSync from libXext (optional; without it, or
+without the server's SYNC extension, nothing changes) and lists `_NET_WM_SYNC_REQUEST` in `_NET_SUPPORTED`. A client
+that lists the protocol in `WM_PROTOCOLS` and has `_NET_WM_SYNC_REQUEST_COUNTER` when it is managed gets a request before
+each resize (`x11_wm_configure` when the size changes, and the initial size in `x11_wm_manage`), as Mutter does. Moves and
+the ICCCM answer to a request that changes nothing carry none: a client draws nothing for them and would not answer. The
+number is the counter's value at manage time plus a per-window count from 1 (low 32 bits never 0). An XSync alarm
+watches the counter. When it reaches the last number, wexhost sends `WEX_WM_OBSERVED` with the geometry of that configure
+and `serial` = the count. An answer to a superseded request is dropped. Client-made changes (ConfigureRequest) stay
+`WEX_WM_CONFIGURE` with serial 0. `scale` is 0. `OBSERVED` and not `CONFIGURE`: the shell's X11 path handles
+`CONFIGURE` by placing the frame again (`fit_dialog`), and ignores `OBSERVED` today. So the shell sees no change until it
+uses the serial. Clients without the protocol get no new events. `WexWmGetCapabilities` reports
+`WEX_WM_CAP_SYNC_SERIAL` while the X11 backend runs with SYNC. Hosted delivery (A2b) keeps the X11 `OBSERVED` as the
+frame's last event and passes it on unmapped, as X11 coordinates are already Wine pixels.
+
+Open for the shell: on Wayland the current serial is on the frame (`__wine_wayland_group_serial`). On X11 the shell does
+not learn it yet: `WexWmConfigure` returns only an error code. Rule 2 needs it returned or published on the host window.
+
+Lab test: on an X11 session, drag-resize a GTK window (gtk3-demo) and foot under Xwayland. Frame and client must stay in
+step, with no frame drawn ahead of the client. `WINEDEBUG=+wexhost` shows `drew serial N` once per settled resize, with N
+rising. `xprop -root _NET_SUPPORTED` lists `_NET_WM_SYNC_REQUEST`. A client without the protocol (xterm) resizes as
+before and produces no `drew serial` lines. Include a 32-bit Win32 program in the same session as the regression check.
+
 ### A2. Shell sees one coordinate space and backend capabilities, not `wayland_mode`
 
 `linux_windows.c` branches on `wayland_mode` about 30 times. `native_event_to_wine` turns logical Wayland coordinates

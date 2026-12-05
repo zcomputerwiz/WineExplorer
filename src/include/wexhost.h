@@ -238,7 +238,8 @@ DWORD WINAPI WexDisplaySet(const WEX_DISPLAY_MODE *mode, BOOL persist);
                                * left, as _NET_WM_MOVERESIZE), 8 move; rect.left/top: pointer on the screen */
 #define WEX_WM_DRAG      12   /* the pointer moved during it (rect.left/top), value 1 when the button is released */
 #define WEX_WM_MENU      13   /* show the window menu at rect.left/top */
-#define WEX_WM_OBSERVED  14   /* complete observed state, not a request */
+#define WEX_WM_OBSERVED  14   /* complete observed state, not a request; X11: only rect and serial, the answer to a
+                               * _NET_WM_SYNC_REQUEST resize (the client has drawn at that size) */
 
 #define WEX_WM_TYPE_NORMAL   0
 #define WEX_WM_TYPE_DIALOG   1
@@ -265,6 +266,9 @@ DWORD WINAPI WexDisplaySet(const WEX_DISPLAY_MODE *mode, BOOL persist);
 #define WEX_WM_CAP_FOREIGN_FRAME 0x02
 #define WEX_WM_CAP_NATIVE_ENV   0x04
 #define WEX_WM_CAP_OBSERVE      0x08
+/* X11: the backend sends _NET_WM_SYNC_REQUEST with each resize of a client that supports it, and reports the client's
+ * answer as OBSERVED with rect and the configure serial (the server has SYNC and libXext loaded). */
+#define WEX_WM_CAP_SYNC_SERIAL  0x10
 
 typedef struct
 {
@@ -287,8 +291,11 @@ typedef struct
     DWORD  value;
     SIZE   min_size;      /* MAP, HINTS: client size limits, 0 when none */
     SIZE   max_size;
-    DWORD  serial;        /* Wayland: the hosting group's configure this geometry answers, 0 when the client changed it */
-    DWORD  scale;         /* Wayland: the output scale of the logical geometry (120ths), 0 when the compositor does not say */
+    DWORD  serial;        /* the configure this geometry answers, 0 when the client changed it; Wayland: the hosting
+                           * group's serial; X11 (OBSERVED): the window's count of resizes sent with
+                           * _NET_WM_SYNC_REQUEST, reported once the client has drawn at that size */
+    DWORD  scale;         /* Wayland: the output scale of the logical geometry (120ths), 0 when the compositor does not say;
+                           * always 0 on X11 */
 } WEX_WM_EVENT;
 
 /* Called on a wexhost thread for every event, like WEX_AGENT_CALLBACK. */
@@ -301,6 +308,21 @@ DWORD WINAPI WexWmStart( UINT64 desktop_window, WEX_WM_CALLBACK callback, void *
  * explicit selection until complete acceptance. Missing support returns ERROR_NOT_SUPPORTED. */
 DWORD WINAPI WexWmStartEx( DWORD backend, UINT64 desktop_window, WEX_WM_CALLBACK callback, void *context );
 DWORD WINAPI WexWmGetCapabilities( DWORD *backend, DWORD *capabilities );
+/* As WexWmStartEx, for a shell that frames native windows in Win32 windows of its own. The callback runs on the calling
+ * thread, which must handle sent messages (and calls WexWmStop), and the geometry of MAP and OBSERVED events (rect,
+ * min_size, max_size) is in Wine pixels on every backend: Wayland's logical coordinates are mapped as the event is
+ * delivered, against the frame WexWmSetHost names for the window (the taskbar's scale while it has none).
+ * WEX_WM_HOSTED_UNTAGGED: the frames do not follow per-monitor DPI; an observation of a framed window comes without
+ * its configure serial and scale (D6) and is mapped with the frame's scale. */
+#define WEX_WM_HOSTED_UNTAGGED  0x01
+DWORD WINAPI WexWmStartHosted( DWORD backend, UINT64 desktop_window, DWORD flags, WEX_WM_CALLBACK callback,
+                               void *context );
+/* The Win32 window that frames window from now on, NULL when the frame is gone. Call it on the WexWmStartHosted
+ * thread, as soon as the frame exists (WM_NCCREATE). */
+DWORD WINAPI WexWmSetHost( UINT64 window, HWND host );
+/* The last MAP or OBSERVED geometry delivered for window, mapped again against its frame as it is now (after a DPI or
+ * scale change). ERROR_NOT_FOUND: nothing was delivered for it. WexWmStartHosted thread only. */
+DWORD WINAPI WexWmGetEvent( UINT64 window, WEX_WM_EVENT *event );
 /* Backend-neutral host binding; platform window identifiers stay in wexhost.
  * Explicit Wayland backend: bind before ShowWindow (especially owned HWNDs).
  * ERROR_IO_PENDING means the request is installed; repeat on the owning UI

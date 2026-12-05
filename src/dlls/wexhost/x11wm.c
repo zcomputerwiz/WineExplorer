@@ -52,6 +52,7 @@
 #include <X11/Xatom.h>
 #include <X11/keysym.h>
 #include <X11/cursorfont.h>
+#include <X11/extensions/sync.h>
 enum { x_control_mask = ControlMask, x_lock_mask = LockMask, x_numlock_mask = Mod2Mask };
 #undef Status
 #undef ControlMask
@@ -80,8 +81,13 @@ WINE_DEFAULT_DEBUG_CHANNEL(wexhost);
     FUNC(XGetWMHints) FUNC(XGetTextProperty) FUNC(Xutf8TextPropertyToTextList) FUNC(XFreeStringList) \
     FUNC(XLookupKeysym) FUNC(XGrabPointer) FUNC(XUngrabPointer) FUNC(XCreateFontCursor) FUNC(XFreeCursor) \
     FUNC(XCheckTypedEvent) FUNC(XGrabKeyboard) FUNC(XUngrabKeyboard)
+/* libXext, optional: without it no client gets _NET_WM_SYNC_REQUEST */
+#define XSYNC_FUNCS \
+    FUNC(XSyncQueryExtension) FUNC(XSyncInitialize) FUNC(XSyncQueryCounter) FUNC(XSyncCreateAlarm) \
+    FUNC(XSyncChangeAlarm) FUNC(XSyncDestroyAlarm)
 #define FUNC(name) static typeof(name) *p##name;
 X11_FUNCS
+XSYNC_FUNCS
 #undef FUNC
 
 enum atom
@@ -96,6 +102,7 @@ enum atom
     NET_WM_WINDOW_TYPE_MENU, NET_WM_WINDOW_TYPE_DROPDOWN_MENU, NET_WM_WINDOW_TYPE_POPUP_MENU,
     NET_WM_WINDOW_TYPE_TOOLTIP, NET_WM_WINDOW_TYPE_NOTIFICATION, NET_WM_WINDOW_TYPE_COMBO, NET_WM_WINDOW_TYPE_DND,
     MOTIF_WM_HINTS, NET_WM_MOVERESIZE, GTK_SHOW_WINDOW_MENU, NET_WM_PID,
+    NET_WM_SYNC_REQUEST, NET_WM_SYNC_REQUEST_COUNTER,
     ATOM_COUNT
 };
 
@@ -112,6 +119,7 @@ static const char * const atom_names[ATOM_COUNT] =
     "_NET_WM_WINDOW_TYPE_POPUP_MENU", "_NET_WM_WINDOW_TYPE_TOOLTIP", "_NET_WM_WINDOW_TYPE_NOTIFICATION",
     "_NET_WM_WINDOW_TYPE_COMBO", "_NET_WM_WINDOW_TYPE_DND",
     "_MOTIF_WM_HINTS", "_NET_WM_MOVERESIZE", "_GTK_SHOW_WINDOW_MENU", "_NET_WM_PID",
+    "_NET_WM_SYNC_REQUEST", "_NET_WM_SYNC_REQUEST_COUNTER",
 };
 
 #define MWM_HINTS_DECORATIONS 2
@@ -123,6 +131,12 @@ struct client
     BOOL   managed;
     int    ignore_unmaps; /* unmaps caused by reparenting a mapped window */
     RECT   screen;        /* client area on the screen, as last configured */
+    /* EWMH _NET_WM_SYNC_REQUEST, for clients that list it and give a counter (sync_request) */
+    XSyncCounter sync_counter;   /* None without the protocol */
+    XSyncAlarm   sync_alarm;     /* fires when the counter reaches sync_base + sync_count */
+    UINT64       sync_base;      /* the counter's value when the window was managed */
+    UINT64       sync_count;     /* resizes sent with a request: the serial of the last one (its low 32 bits) */
+    RECT         sync_rect;      /* the geometry sent with it */
 };
 
 #define MAX_CLIENTS 512
@@ -145,12 +159,24 @@ static KeyCode grab_codes[16];   /* the keycodes of shell_key_grabs (shellkeys.c
 static pthread_t loop_thread;
 static int wake_pipe[2] = { -1, -1 };
 static BOOL running;
+static BOOL xsync_loaded;
+static int sync_event_base;   /* 0 when the server has no SYNC extension */
 
 static pthread_mutex_t queue_mutex = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t queue_cond = PTHREAD_COND_INITIALIZER;
 static WEX_WM_EVENT queue[EVENT_QUEUE];
 static unsigned int queue_head, queue_count;
 static BOOL queue_stopped;
+
+static BOOL load_xsync(void)
+{
+    void *xext = dlopen( "libXext.so.6", RTLD_NOW );
+    if (!xext) return FALSE;
+#define FUNC(name) if (!(p##name = dlsym( xext, #name ))) return FALSE;
+    XSYNC_FUNCS
+#undef FUNC
+    return TRUE;
+}
 
 static void load_library(void)
 {
@@ -160,6 +186,7 @@ static void load_library(void)
     X11_FUNCS
 #undef FUNC
     loaded = TRUE;
+    xsync_loaded = load_xsync();
 }
 
 /* Windows vanish between an event and our requests about them, so errors on our display are normal. */
@@ -229,6 +256,7 @@ static struct client *add_client( Window window )
 static void remove_client( struct client *client )
 {
     if (client->window == active_window) active_window = 0;
+    if (client->sync_alarm) pXSyncDestroyAlarm( display, client->sync_alarm );
     *client = clients[--client_count];
 }
 
@@ -285,7 +313,8 @@ static BOOL has_protocol( Window window, Atom protocol )
     return ret;
 }
 
-static void send_protocol( Window window, Atom protocol )
+/* value: the 64-bit number of _NET_WM_SYNC_REQUEST, 0 for the other protocols */
+static void send_protocol( Window window, Atom protocol, UINT64 value )
 {
     XEvent event;
     memset( &event, 0, sizeof(event) );
@@ -295,6 +324,8 @@ static void send_protocol( Window window, Atom protocol )
     event.xclient.format = 32;
     event.xclient.data.l[0] = protocol;
     event.xclient.data.l[1] = CurrentTime;
+    event.xclient.data.l[2] = (DWORD)value;
+    event.xclient.data.l[3] = (DWORD)(value >> 32);
     pXSendEvent( display, window, False, NoEventMask, &event );
 }
 
@@ -306,7 +337,7 @@ static void focus_client( struct client *client )
 
     if (hints) pXFree( hints );
     if (input) pXSetInputFocus( display, client->window, RevertToParent, CurrentTime );
-    if (has_protocol( client->window, atoms[WM_TAKE_FOCUS] )) send_protocol( client->window, atoms[WM_TAKE_FOCUS] );
+    if (has_protocol( client->window, atoms[WM_TAKE_FOCUS] )) send_protocol( client->window, atoms[WM_TAKE_FOCUS], 0 );
 }
 
 /* ICCCM 4.1.5: tell the program where its window really is on the screen */
@@ -324,6 +355,76 @@ static void send_configure( struct client *client )
     event.xconfigure.height = client->screen.bottom - client->screen.top;
     event.xconfigure.above = None;
     pXSendEvent( display, client->window, False, StructureNotifyMask, &event );
+}
+
+/* EWMH _NET_WM_SYNC_REQUEST, as Mutter and KWin use it: a resize carries a new number, the client sets its counter to
+ * that number once it has drawn at the new size, and the alarm then reports the geometry to the shell as the answer to
+ * that configure (sync_answer, WEX_WM_EVENT.serial; D6 in docs/WAYLAND_PER_MONITOR_DPI.md).  Only resizes carry one, as
+ * in Mutter: a client draws nothing for a move and would never answer. */
+static UINT64 sync_value( XSyncValue value )
+{
+    return ((UINT64)(unsigned int)value.hi << 32) | value.lo;
+}
+
+static void sync_setup( struct client *client )
+{
+    unsigned long *data;
+    XSyncValue value;
+
+    if (!sync_event_base || !has_protocol( client->window, atoms[NET_WM_SYNC_REQUEST] )) return;
+    if (get_property( client->window, atoms[NET_WM_SYNC_REQUEST_COUNTER], XA_CARDINAL, 1, &data ) &&
+        pXSyncQueryCounter( display, data[0], &value ))
+    {
+        client->sync_counter = data[0];
+        /* the numbers go on from the counter's value: an earlier window manager may have left it above ours */
+        client->sync_base = sync_value( value );
+    }
+    if (data) pXFree( data );
+}
+
+static void sync_request( struct client *client )
+{
+    const unsigned long mask = XSyncCACounter | XSyncCAValueType | XSyncCAValue | XSyncCATestType | XSyncCADelta |
+                               XSyncCAEvents;
+    XSyncAlarmAttributes attr;
+    UINT64 value;
+
+    if (!client->sync_counter) return;
+    do client->sync_count++; while (!(DWORD)client->sync_count);   /* serial 0 means the client's own change */
+    client->sync_rect = client->screen;
+    value = client->sync_base + client->sync_count;
+    send_protocol( client->window, atoms[NET_WM_SYNC_REQUEST], value );
+    /* delta 0: the alarm fires once, when the counter reaches the value, and waits for the next request */
+    memset( &attr, 0, sizeof(attr) );
+    attr.trigger.counter = client->sync_counter;
+    attr.trigger.value_type = XSyncAbsolute;
+    attr.trigger.wait_value.hi = value >> 32;
+    attr.trigger.wait_value.lo = (DWORD)value;
+    attr.trigger.test_type = XSyncPositiveComparison;
+    attr.events = True;
+    if (client->sync_alarm) pXSyncChangeAlarm( display, client->sync_alarm, mask, &attr );
+    else client->sync_alarm = pXSyncCreateAlarm( display, mask, &attr );
+}
+
+static void sync_answer( const XSyncAlarmNotifyEvent *notify )
+{
+    struct client *client;
+    WEX_WM_EVENT event;
+    unsigned int i;
+
+    for (i = 0; i < client_count; i++) if (clients[i].sync_alarm == notify->alarm) break;
+    if (i == client_count) return;
+    client = &clients[i];
+    /* the answer to an earlier request, read after the alarm moved on: that configure is superseded */
+    if (!client->managed || sync_value( notify->counter_value ) < client->sync_base + client->sync_count) return;
+    memset( &event, 0, sizeof(event) );
+    /* an observation, not a request: a CONFIGURE would make the shell place the frame again (fit_dialog) */
+    event.type = WEX_WM_OBSERVED;
+    event.window = client->window;
+    event.rect = client->sync_rect;
+    event.serial = (DWORD)client->sync_count;
+    TRACE( "%lx drew serial %u at %s\n", client->window, event.serial, wine_dbgstr_rect( &event.rect ) );
+    push_event( &event );
 }
 
 static void set_frame_extents( Window window )
@@ -630,7 +731,7 @@ static void client_message( XClientMessageEvent *message )
         push_simple( WEX_WM_MINIMIZE, client->window, 0 );
     else if (message->message_type == atoms[NET_CLOSE_WINDOW])
     {
-        if (has_protocol( client->window, atoms[WM_DELETE_WINDOW] )) send_protocol( client->window, atoms[WM_DELETE_WINDOW] );
+        if (has_protocol( client->window, atoms[WM_DELETE_WINDOW] )) send_protocol( client->window, atoms[WM_DELETE_WINDOW], 0 );
         else pXKillClient( display, client->window );
     }
     else if (message->message_type == atoms[NET_WM_MOVERESIZE] && client->managed)
@@ -700,6 +801,11 @@ static void handle_event( XEvent *event )
     struct client *client;
 
     compose_event( event );
+    if (sync_event_base && event->type == sync_event_base + XSyncAlarmNotify)
+    {
+        sync_answer( (XSyncAlarmNotifyEvent *)event );
+        return;
+    }
     switch (event->type)
     {
     case MapRequest:
@@ -804,11 +910,13 @@ static void set_supported(void)
         NET_WM_STATE_FOCUSED, NET_WM_WINDOW_TYPE, NET_WM_WINDOW_TYPE_NORMAL, NET_WM_WINDOW_TYPE_DIALOG,
         NET_WM_WINDOW_TYPE_UTILITY, NET_WM_WINDOW_TYPE_SPLASH, NET_WM_MOVERESIZE, GTK_SHOW_WINDOW_MENU,
     };
-    Atom list[ARRAYSIZE(supported)];
+    Atom list[ARRAYSIZE(supported) + 1];
     static const char name[] = "WineExplorer";
-    unsigned int i;
+    unsigned int i, count;
 
     for (i = 0; i < ARRAYSIZE(supported); i++) list[i] = atoms[supported[i]];
+    count = i;
+    if (sync_event_base) list[count++] = atoms[NET_WM_SYNC_REQUEST];
     check_window = pXCreateSimpleWindow( display, root, -1, -1, 1, 1, 0, 0, 0 );
     pXChangeProperty( display, check_window, atoms[NET_SUPPORTING_WM_CHECK], XA_WINDOW, 32, PropModeReplace,
                       (unsigned char *)&check_window, 1 );
@@ -816,8 +924,7 @@ static void set_supported(void)
                       (const unsigned char *)name, sizeof(name) - 1 );
     pXChangeProperty( display, root, atoms[NET_SUPPORTING_WM_CHECK], XA_WINDOW, 32, PropModeReplace,
                       (unsigned char *)&check_window, 1 );
-    pXChangeProperty( display, root, atoms[NET_SUPPORTED], XA_ATOM, 32, PropModeReplace, (unsigned char *)list,
-                      ARRAYSIZE(list) );
+    pXChangeProperty( display, root, atoms[NET_SUPPORTED], XA_ATOM, 32, PropModeReplace, (unsigned char *)list, count );
     pXDeleteProperty( display, root, atoms[NET_CLIENT_LIST] );
     pXDeleteProperty( display, root, atoms[NET_ACTIVE_WINDOW] );
 }
@@ -869,6 +976,13 @@ NTSTATUS x11_wm_start( void *args )
         return STATUS_SUCCESS;
     }
     pXInternAtoms( display, (char **)atom_names, ATOM_COUNT, False, atoms );
+    sync_event_base = 0;
+    if (xsync_loaded)
+    {
+        int error, major = SYNC_MAJOR_VERSION, minor = SYNC_MINOR_VERSION;
+        if (!pXSyncQueryExtension( display, &sync_event_base, &error ) || !pXSyncInitialize( display, &major, &minor ))
+            sync_event_base = 0;
+    }
     {
         unsigned int i;
         for (i = 0; i < ARRAYSIZE(grab_codes); i++)
@@ -1092,6 +1206,8 @@ NTSTATUS x11_wm_manage( void *args )
             if (x_error) WARN( "input grabs on %lx failed, error %d\n", window, x_error );
             set_wm_state( window, NormalState );
             set_frame_extents( window );
+            sync_setup( client );
+            sync_request( client );   /* the size the host gave it, answered with its first frame */
             pXMapWindow( display, window );
             send_configure( client );
             update_client_list();
@@ -1115,9 +1231,13 @@ NTSTATUS x11_wm_configure( void *args )
     if (!(client = find_client( params->window )) || !client->managed) params->err = ERROR_INVALID_WINDOW_HANDLE;
     else
     {
+        BOOL resize = params->screen.right - params->screen.left != client->screen.right - client->screen.left ||
+                      params->screen.bottom - params->screen.top != client->screen.bottom - client->screen.top;
+
+        client->screen = params->screen;
+        if (resize) sync_request( client );   /* EWMH: before the resize */
         pXMoveResizeWindow( display, client->window, rc->left, rc->top, max( 1, rc->right - rc->left ),
                             max( 1, rc->bottom - rc->top ) );
-        client->screen = params->screen;
         send_configure( client );
     }
     end_call();
@@ -1193,7 +1313,7 @@ NTSTATUS x11_wm_close( void *args )
     if (!begin_call( &params->err )) return STATUS_SUCCESS;
     params->err = ERROR_SUCCESS;
     if (!(client = find_client( params->window ))) params->err = ERROR_INVALID_WINDOW_HANDLE;
-    else if (has_protocol( client->window, atoms[WM_DELETE_WINDOW] )) send_protocol( client->window, atoms[WM_DELETE_WINDOW] );
+    else if (has_protocol( client->window, atoms[WM_DELETE_WINDOW] )) send_protocol( client->window, atoms[WM_DELETE_WINDOW], 0 );
     else pXKillClient( display, client->window );
     end_call();
     return STATUS_SUCCESS;
@@ -1445,12 +1565,25 @@ static NTSTATUS x11_apply_effects(void *args)
     return STATUS_SUCCESS;
 }
 
+static NTSTATUS x11_wm_capabilities( void *args )
+{
+    struct wm_capabilities_params *params = args;
+
+    pthread_mutex_lock( &x_mutex );
+    params->backend = WEX_WM_BACKEND_X11;
+    params->capabilities = WEX_WM_CAP_X11_PARENT;
+    if (running && sync_event_base) params->capabilities |= WEX_WM_CAP_SYNC_SERIAL;
+    params->err = ERROR_SUCCESS;
+    pthread_mutex_unlock( &x_mutex );
+    return STATUS_SUCCESS;
+}
+
 const struct wm_backend_ops x11_wm_backend =
 {
     WEX_WM_BACKEND_X11, WEX_WM_CAP_X11_PARENT,
     x11_wm_start, x11_wm_next_event, x11_wm_manage, x11_wm_configure,
     x11_wm_set_state, x11_wm_close, x11_wm_release, x11_wm_get_title,
     x11_wm_get_icon, x11_wm_stop, x11_wm_focus, NULL,
-    NULL, NULL, NULL, x11_thumbnails, x11_peek, x11_apply_effects,
+    NULL, x11_wm_capabilities, NULL, x11_thumbnails, x11_peek, x11_apply_effects,
     x11_clock, wm_wait_frame
 };
