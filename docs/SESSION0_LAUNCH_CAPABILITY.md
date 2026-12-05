@@ -1,6 +1,6 @@
 # Session 0's Unix programs: launch capabilities and wex-s0-run (B241)
 
-Status: built, 2026-12-05 (Wine `claude/b241-s0-launch-cap-1173`, WineExplorer `claude/b241-s0-launch-cap-1173`). Design
+Status: built, 2026-12-05 (Wine `claude/b241-s0-launch-cap-1174`, WineExplorer `claude/b241-s0-launch-cap-1174`). Design
 agreed with the Session 0 reviewer; Codex's review points (a), (b), finding 6 and both admission sites are covered below.
 
 ## The bug

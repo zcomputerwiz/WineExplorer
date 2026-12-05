@@ -7960,7 +7960,7 @@ Event Log's 9100 and 9101 entries, N3's token copy staying in session 0).
 ## B241: session 0's Unix programs come in through launch capabilities (2026-12-05)
 
 Design: docs/SESSION0_LAUNCH_CAPABILITY.md. Server protocol 1012, session link version 16 (on B216 step 2, Wine
-`claude/b241-s0-launch-cap-1173`). A program that connects to session 0's master socket on its own is refused instead
+`claude/b241-s0-launch-cap-1174`). A program that connects to session 0's master socket on its own is refused instead
 of becoming LocalSystem. Stock files touched:
 
 - `server/process.c`: `create_process` refuses a parentless connection in session 0 (logged, STATUS_ACCESS_DENIED)
