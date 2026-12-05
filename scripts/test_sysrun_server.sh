@@ -7471,8 +7471,16 @@ LCST="$(cd / && runuser -u "$S0U" -- python3 -I -c '
 import socket, struct, sys
 s = socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET)
 s.connect(sys.argv[1])
-s.send(struct.pack("<5I", 0x30535857, 16, 0, 9, 0))
-print("%08x" % struct.unpack("<3I", s.recv(64)[:12])[1])' "$S0RUN/session0" 2>&1)" || true
+# a peer session 0 does not take is answered at accept and closed: read that first (a request it never read would
+# reset the connection and lose the answer); a peer it takes gets its answer to the request
+s.settimeout(2)
+try:
+    r = s.recv(64)
+except socket.timeout:
+    s.settimeout(10)
+    s.send(struct.pack("<5I", 0x30535857, 16, 0, 9, 0))
+    r = s.recv(64)
+print("%08x" % struct.unpack("<3I", r[:12])[1])' "$S0RUN/session0" 2>&1)" || true
 [ "$LCST" = c0000022 ] || fail "lc_root_launch_request_refused_for_others: $LCST"
 ok lc_root_launch_request_refused_for_others
 # the old way (runuser to session 0's account, then wine): refused and logged
