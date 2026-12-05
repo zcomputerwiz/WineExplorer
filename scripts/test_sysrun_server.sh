@@ -932,13 +932,13 @@ s0_bootstrap()   # session 0's account, its two configuration lines, and session
     s0_start
     SEC_S0=1
     # B241: every session 0 helper goes through wex-s0-run: a first program says at once when that path is broken
-    (cd / && timeout -k 10 120 "${S0X[@]}" WINEDEBUG=err+all cmd.exe /c exit 0 </dev/null >"$ROOT/s0x-first.log" 2>&1) ||
+    if ! (cd / && timeout -k 10 120 "${S0X[@]}" WINEDEBUG=err+all cmd.exe /c exit 0 </dev/null >"$ROOT/s0x-first.log" 2>&1)
+    then
         { echo "--- wex-s0-run (rc $?):"; tail -30 "$ROOT/s0x-first.log"; echo "--- session 0:"; tail -25 "$ROOT/session0.log"
           ps -eo pid,ppid,pgid,user,stat,etime,args | grep -a "wine\|wex-s0\|$S0U" | grep -v grep
-          echo "--- full path, set:"; (cd / && timeout -k 10 60 "${S0X[@]}" 'C:\windows\system32\cmd.exe' /c set </dev/null 2>&1 | tail -40)
-          echo "--- full path, whoami:"; (cd / && timeout -k 10 60 "${S0X[@]}" 'C:\windows\system32\whoami.exe' </dev/null 2>&1 | tail -5)
-          echo "--- with cwd $M/drive_c:"; (cd / && timeout -k 10 60 "${S0X[@]}" --cwd "$M/drive_c" cmd.exe /c echo ok </dev/null 2>&1 | tail -5); } >&2 &&
+          echo "--- full path, whoami:"; (cd / && timeout -k 10 60 "${S0X[@]}" 'C:\windows\system32\whoami.exe' </dev/null 2>&1 | tail -5); } >&2
         fail "wex-s0-run: session 0's first program"
+    fi
 }
 s0_bootstrap
 
