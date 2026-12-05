@@ -24,20 +24,23 @@ done
 "$BUILD/wine" wineboot -i >/dev/null 2>&1
 "$BUILD/server/wineserver" -w
 
+# the server's directory, as Wine names it: the prefix's device and inode in hex
+SOCK=/tmp/.wine-$(id -u)/$(printf 'server-%x-%x' $(stat -c '%d %i' "$WINEPREFIX"))/socket
+rm -f "$SOCK"   # a socket the earlier server left
 "$BUILD/server/wineserver" -p -f 2> "$W/server.log" &
-SOCK=
-for i in $(seq 1 100); do
-    SOCK=$(find "/tmp/.wine-$(id -u)" -name socket -newer "$W/server.log" 2>/dev/null | head -1)
-    [ -n "$SOCK" ] && break
-    sleep 0.1
-done
-[ -n "$SOCK" ] || { cat "$W/server.log"; echo "the server's socket did not appear"; exit 2; }
+SERVER=$!
+trap '"$BUILD/server/wineserver" -k 2>/dev/null; kill $SERVER 2>/dev/null' EXIT   # persistent: never left behind
+for i in $(seq 1 100); do [ -S "$SOCK" ] && break; sleep 0.1; done
+[ -S "$SOCK" ] && kill -0 $SERVER 2>/dev/null ||
+    { cat "$W/server.log"; ls -la "$(dirname "$SOCK")"; echo "the server's socket $SOCK did not appear"; exit 2; }
 python3 -I -c 'import socket, sys; s = socket.socket(socket.AF_UNIX); s.connect(sys.argv[1]); s.close()' "$SOCK" ||
     fail "native connection to $SOCK"
 sleep 1
 
 for b in 64 32; do
-    OUT=$("$BUILD/wine" "$W/usdprobe$b.exe" 2>&1 | tr -d '\r')
+    # to a file: the services a persistent server keeps would hold a pipe open
+    "$BUILD/wine" "$W/usdprobe$b.exe" > "$W/probe$b.out" 2>&1 < /dev/null
+    OUT=$(tr -d '\r' < "$W/probe$b.out")
     echo "$OUT" | sed "s/^/  $b: /"
     grep -q '^usd=PASS' <<<"$OUT" || fail "the $b-bit program sees an unset or stopped user shared data after the handover"
 done
