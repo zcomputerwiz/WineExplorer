@@ -47,8 +47,8 @@ host_step()
     HOST_ANSWER=$(cat "/root/host-done-$name" 2>/dev/null)
     [ "$HOST_ANSWER" = ok ]
 }
-s0_reg() { (cd / && runuser -u wexsys -- env -i WINEPREFIX=/var/lib/wineexplorer/machine HOME=/var/lib/wineexplorer/machine \
-    PATH=/usr/bin:/bin WINEDEBUG=-all /usr/local/bin/wine "$@" </dev/null 2>/dev/null); }
+s0_reg() { (cd / && /usr/local/sbin/wex-s0-run --path /usr/bin:/bin \
+    WINEDEBUG=-all "$@" </dev/null 2>/dev/null); }
 
 # the lab network and the engine's packages (the join itself is netdom's)
 LAB_IF=$(ip -o link | grep -i "$LAB_MAC" | awk -F': ' '{ print $2 }')
@@ -262,7 +262,7 @@ if wait_stage renamed; then
     net ads testjoin >/dev/null 2>&1 && ok ps_rename_testjoin || notok ps_rename_testjoin "$(net ads testjoin 2>&1)"
     echo "note ps_cim_renamed (the running session keeps its start-up name): $(res cim_renamed)"
     echo "note ps_regname: $(s0_reg reg query 'HKLM\System\CurrentControlSet\Control\ComputerName\ActiveComputerName' 2>&1 | tr -d '\r' | tr '\n' ' ')"
-    echo "note ps_state_tool: $(systemd-run --quiet --wait --collect --pipe -p User=wexsys -p WorkingDirectory=/ -p Environment=WINEPREFIX=/var/lib/wineexplorer/machine -p Environment=HOME=/var/lib/wineexplorer/machine -p Environment=WINEDEBUG=-all /usr/local/bin/wex-domain-state.sh 2>&1 | tr '\n' '|')"
+    echo "note ps_state_tool: $(systemd-run --quiet --wait --collect --pipe -p WorkingDirectory=/ /usr/local/sbin/wex-s0-run --unix WINEDEBUG=-all /usr/local/bin/wex-domain-state.sh 2>&1 | tr '\n' '|')"
     echo "note ps_regname_after: $(s0_reg reg query 'HKLM\System\CurrentControlSet\Control\ComputerName\ActiveComputerName' 2>&1 | tr -d '\r' | tr '\n' ' ')"
     touch /tmp/ps-continue-renamed
 else notok ps_stage_renamed "the script did not reach the stage: $(tr -d '\r' < /tmp/ps-join.out | tail -5 | tr '\n' '|')"; fi

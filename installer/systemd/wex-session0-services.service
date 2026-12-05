@@ -19,20 +19,18 @@ Before=display-manager.service
 [Service]
 Type=oneshot
 RemainAfterExit=yes
-User=wexsys
-Group=wexsys
+# B241 (docs/SESSION0_LAUNCH_CAPABILITY.md): session 0 serves no program that connects to its master socket on its
+# own, so the unit runs as root and starts its programs through wex-s0-run, which runs them as session 0's account
+# (sysrun.conf's session0_user) on the machine root with a launch capability, as LocalSystem
 UMask=0022
 WorkingDirectory=/
-Environment=WINEPREFIX=/var/lib/wineexplorer/machine
-Environment=HOME=/var/lib/wineexplorer/machine
-Environment=WINEDEBUG=-all
-Environment=WINEDLLOVERRIDES=mscoree,mshtml=;winemenubuilder.exe=d
 # wex-session0.service is Type=notify: it is started (After=) only once its socket listens; this check only refuses
 # to run wineboot against a server that has none
 ExecStartPre=/bin/test -S /run/wineexplorer-session0/session0
-ExecStart=/usr/local/bin/wine wineboot.exe --init
+ExecStart=/usr/local/sbin/wex-s0-run WINEDEBUG=-all "WINEDLLOVERRIDES=mscoree,mshtml=;winemenubuilder.exe=d" wineboot.exe --init
 # the host's domain join, for Windows programs (docs/GROUP_POLICY.md, step 2); a failure does not fail the unit
-ExecStartPost=-/usr/local/bin/wex-domain-state.sh
+# (a Unix script that calls wine several times: --unix gives its tree the capability)
+ExecStartPost=-/usr/local/sbin/wex-s0-run --unix WINEDEBUG=-all "WINEDLLOVERRIDES=mscoree,mshtml=;winemenubuilder.exe=d" /usr/local/bin/wex-domain-state.sh
 TimeoutStartSec=180
 # wineboot returns; services.exe and its services stay while the unit is active (RemainAfterExit). When the
 # unit stops, which it does before the server stops or restarts, systemd ends them (the default kill mode):

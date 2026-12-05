@@ -242,6 +242,7 @@ WINESERVER_BIN="${WEX_WINESERVER_BIN:-/usr/local/bin/wineserver}"
 # them. Sessions that are logged in need a new logon after a Wine upgrade anyway.
 S0_CLIENT=0
 S0_WINE_ACCOUNT="${WEX_SESSION0_USER:-wexsys}"
+WEX_S0_RUN="${WEX_S0_RUN:-/usr/local/sbin/wex-s0-run}"
 if [ -d "$MACHINE_ROOT/drive_c/windows/system32" ] && [ -d /run/systemd/system ] &&
    systemctl is-active --quiet wex-session0.service 2>/dev/null; then
     id "$S0_WINE_ACCOUNT" >/dev/null 2>&1 || die "session 0 runs, but its account $S0_WINE_ACCOUNT does not exist"
@@ -262,8 +263,10 @@ machine_wine()
     local vars=()
     while [ $# -gt 0 ] && [[ "$1" == *=* ]]; do vars+=("$1"); shift; done
     if [ "$S0_CLIENT" = 1 ]; then
-        runuser -u "$S0_WINE_ACCOUNT" -- env -i HOME="$S0_WINE_HOME" WINEPREFIX="$MACHINE_ROOT" PATH=/usr/local/bin:/usr/bin:/bin \
-            LANG=C.UTF-8 WINEDEBUG=-all WINEDLLOVERRIDES=winemenubuilder.exe=d "${vars[@]}" "$WINE_BIN" "$@"
+        # B241: through root's wex-s0-run (session 0 serves no program that connects to its master socket on its own);
+        # the account is sysrun.conf's session0_user, the temporary home and the variables as before
+        "$WEX_S0_RUN" --prefix "$MACHINE_ROOT" --home "$S0_WINE_HOME" --wine "$WINE_BIN" --path /usr/local/bin:/usr/bin:/bin \
+            LANG=C.UTF-8 WINEDEBUG=-all WINEDLLOVERRIDES=winemenubuilder.exe=d "${vars[@]}" "$@"
     else
         env WINEPREFIX="$MACHINE_ROOT" WINEDLLOVERRIDES=winemenubuilder.exe=d "${vars[@]}" "$WINE_BIN" "$@"
     fi

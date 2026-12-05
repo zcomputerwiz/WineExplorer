@@ -110,14 +110,17 @@ class Session0Tests(Fixture):
         with c.MachineWine(self.machine) as wine:
             command = wine.command(['/usr/local/bin/wine', 'reg.exe', 'query', 'HKLM'], timeout=90, isolate=True)
             self.assertEqual(command[0], '/usr/bin/systemd-run')
-            self.assertIn(f'--uid={ACCOUNT.pw_uid}', command)
-            self.assertIn(f'--gid={ACCOUNT.pw_gid}', command)
+            # B241: the unit is root's; wex-s0-run --unix starts the program as the account with session 0's capability
+            self.assertNotIn(f'--uid={ACCOUNT.pw_uid}', command)
             self.assertIn('NoNewPrivileges=yes', command)
             self.assertIn('PrivateNetwork=yes', command)
             self.assertNotIn('PrivateNetwork=yes', wine.command(['x'], timeout=90))
             inner = command[command.index('--') + 1:]
-            self.assertEqual(inner[:4], ['/usr/bin/timeout', '--signal=TERM', '--kill-after=10s', '90s'])
-            settings = dict(arg[len('--setenv='):].split('=', 1) for arg in command if arg.startswith('--setenv='))
+            self.assertEqual(inner[:2], [c.S0_RUN, '--unix'])
+            self.assertEqual(inner[inner.index('--prefix') + 1], str(self.machine))
+            timeout_at = inner.index('/usr/bin/timeout')
+            self.assertEqual(inner[timeout_at:timeout_at + 4], ['/usr/bin/timeout', '--signal=TERM', '--kill-after=10s', '90s'])
+            settings = dict(arg.split('=', 1) for arg in inner[:timeout_at] if '=' in arg and not arg.startswith('-'))
             self.assertEqual(settings['WINEPREFIX'], str(self.machine))
             self.assertEqual(settings['WINESERVER'], c.MAINTENANCE_WINESERVER)
             # winetricks cannot detect the WoW64 style from a script: it is told

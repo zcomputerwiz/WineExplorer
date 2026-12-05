@@ -46,6 +46,8 @@ ARGS=("$@")
 MACHINE_ROOT=${WEX_MACHINE_ROOT:-$(wex_machine_root)}
 S0_USER=${WEX_SESSION0_USER:-wexsys}
 WINE=${WINE:-/usr/local/bin/wine}
+# B241: session 0's programs start through root's wex-s0-run (docs/SESSION0_LAUNCH_CAPABILITY.md)
+WEX_S0_RUN=${WEX_S0_RUN:-/usr/local/sbin/wex-s0-run}
 MAP=${WEX_ACCOUNTS_MAP:-/etc/wineexplorer/accounts.map}
 STAGE=/run/wineexplorer-policy
 LISTS=
@@ -148,8 +150,8 @@ schedule_background()
 # wexpolicy's own exit status is the function's (not tr's): a failed apply or record is not lost
 s0_wexpolicy()
 {
-    (cd / && runuser -u "$S0_USER" -- env -i WINEPREFIX="$MACHINE_ROOT" HOME="$MACHINE_ROOT" PATH=/usr/bin:/bin \
-        WINEDEBUG=-all "$WINE" wexpolicy "$@" </dev/null 2>/dev/null) | tr -d '\r'
+    (cd / && "$WEX_S0_RUN" --prefix "$MACHINE_ROOT" --home "$MACHINE_ROOT" --wine "$WINE" --path /usr/bin:/bin \
+        WINEDEBUG=-all wexpolicy "$@" </dev/null 2>/dev/null) | tr -d '\r'
     return "${PIPESTATUS[0]}"
 }
 

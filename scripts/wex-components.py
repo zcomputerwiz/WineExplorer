@@ -2329,6 +2329,9 @@ SYSRUN_CONF = Path('/etc/wineexplorer/sysrun.conf')
 SYSRUN_CONF_READER = '/usr/local/libexec/wineexplorer/wex-is-admin'
 # winetricks' "$WINESERVER -w/-k" for an install that runs as a client of session 0 (see MachineWine)
 MAINTENANCE_WINESERVER = '/usr/local/libexec/wineexplorer/wex-maint-wineserver'
+# B241: session 0 serves no program that connects to its master socket on its own; root starts its programs (and
+# winetricks' many wine calls) through wex-s0-run --unix (docs/SESSION0_LAUNCH_CAPABILITY.md)
+S0_RUN = '/usr/local/sbin/wex-s0-run'
 HIVE_SAVE_TIMEOUT = 20      # session 0 saves a changed hive every 5 seconds (server/registry.c)
 IN_CLOSE_WRITE, IN_MOVED_TO = 0x08, 0x80
 
@@ -2504,20 +2507,24 @@ class MachineWine:
                     XDG_CACHE_HOME=home + '/.cache')
 
     def command(self, argv, *, timeout, isolate=False):
-        """ARGV bounded by TIMEOUT seconds; ISOLATE: without a network. With session 0 inside a transient unit as the
-        account (a deadline of systemd's too, past the inner one)."""
+        """ARGV bounded by TIMEOUT seconds; ISOLATE: without a network. With session 0 inside a transient unit (a
+        deadline of systemd's too, past the inner one), started by root's wex-s0-run --unix as the account with the
+        environment below, so that the program's wine calls reach session 0 (B241)."""
         bounded = ['/usr/bin/timeout', '--signal=TERM', '--kill-after=10s', f'{timeout}s', *argv]
         if not self.session0:
             return ['/usr/bin/unshare', '--net', *bounded] if isolate else bounded
+        home = str(self.run_dir / 'home')
         command = ['/usr/bin/systemd-run', '--quiet', '--wait', '--pipe', '--collect', '--service-type=exec',
                    '--unit=wex-components-' + uuid.uuid4().hex[:12],
-                   f'--uid={self.account.pw_uid}', f'--gid={self.account.pw_gid}',
-                   '--working-directory=' + str(self.run_dir / 'home'),
+                   '--working-directory=' + home,
                    '-p', 'NoNewPrivileges=yes', '-p', f'RuntimeMaxSec={timeout + 60}']
         if isolate:
             command += ['-p', 'PrivateNetwork=yes']
-        command += [f'--setenv={key}={value}' for key, value in sorted(self.environment().items())]
-        return command + ['--', *bounded]
+        env = self.environment()
+        launcher = [S0_RUN, '--unix', '--prefix', str(self.machine), '--home', env['HOME'], '--cwd', home,
+                    '--path', env.get('PATH', '/usr/local/bin:/usr/bin:/bin')]
+        launcher += [f'{key}={value}' for key, value in sorted(env.items())]
+        return command + ['--', *launcher, *bounded]
 
     def run(self, argv, *, timeout, isolate=False, **kwargs):
         """Run ARGV (see command()). Without session 0 root's environment is the program's; with it systemd-run gets
