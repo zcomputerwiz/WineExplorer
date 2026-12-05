@@ -7830,7 +7830,9 @@ Design: docs/SESSION0_LAUNCH_CAPABILITY.md. Server protocol 1012, session link v
 of becoming LocalSystem. Stock files touched:
 
 - `server/process.c`: `create_process` refuses a parentless connection in session 0 (logged, STATUS_ACCESS_DENIED)
-  unless it comes with `WEX_CREATE_LAUNCH_CAP` and a token; `process_join_job`.
+  unless it comes with `WEX_CREATE_LAUNCH_CAP` and a token (development mode, `WEX_SESSION0_DEV=1`, still admits it
+  as LocalSystem, logged); `process_join_job`; a job's `terminated` flag and `process_job_ended`, so that an
+  admission never joins a terminated job.
 - `server/session0_launchcap.c` (new), `server/Makefile.in`: the capability object (a SEQPACKET socket pair with
   SO_PASSCRED and SO_PASSPIDFD, bound to a copy of the issuer's token, its job and its session), the admission
   (SCM_RIGHTS, SCM_CREDENTIALS and SCM_PIDFD checked; a new process with its own token copy per connection), the
@@ -7844,11 +7846,12 @@ of becoming LocalSystem. Stock files touched:
   the master socket; a gone capability is fatal; the server closing the connection before the first thread's fd (a
   refusal) is a fatal error (exit 1), not the usual quiet exit 0.
 - `dlls/ntdll/unix/process.c`: session 0's Unix spawns (`__wine_unix_spawnvp`, `fork_and_exec`) hand the child a
-  capability of its own.
+  capability of its own, except a Unix program started with a token or a parent attribute, which gets none.
 
 WineExplorer side: `src/wex-s0-run` (new, root only, installed by `package-wine.sh` as `/usr/local/sbin/wex-s0-run`
 mode 0700); every caller that ran Wine as session 0's account moved to it.
 
 Test: suite section `s0_launchcap` (a LocalService script's wine is LocalService; unset or closed capability refused;
 wex-s0-run gives SYSTEM, passes the exit status, `--unix` covers every Wine program; non-root EPERM; the root request
-refused for others; a bare master socket connection refused and logged; the domain state refresh).
+refused for others; a bare master socket connection refused and logged; a script started through
+CreateProcessAsUser refused; the domain state refresh).

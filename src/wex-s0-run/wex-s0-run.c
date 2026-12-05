@@ -145,7 +145,7 @@ static int get_capability( const char *socket_path, int multi_use )
     req.version = WEX_SESSION0_VERSION;
     req.desc_size = 0;
     req.type = WEX_SESSION0_ROOT_LAUNCH;
-    req.unused = multi_use ? 1 : 0;
+    req.launch_use = multi_use ? WEX_LAUNCH_MULTI_USE : WEX_LAUNCH_ONE_USE;
     if (send( sock, &req, sizeof(req), MSG_NOSIGNAL ) != sizeof(req)) die( "cannot ask session 0 on %s", socket_path );
 
     memset( &msg, 0, sizeof(msg) );

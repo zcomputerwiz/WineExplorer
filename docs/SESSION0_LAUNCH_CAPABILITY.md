@@ -23,6 +23,12 @@ Session 0's server admits a parentless program in one of two ways. Every other c
      fallback to the master socket.
    - Protected processes' children (`wex_dialog_image`, `sysrun_protected`) and registry-channel clients get no
      capability.
+   - A Unix program started with another token or another parent (CreateProcessAsUser, or
+     PROC_THREAD_ATTRIBUTE_PARENT_PROCESS) gets no capability either, because a capability carries the issuer's own
+     token. Its Wine programs are refused rather than run as the issuer (review R1). Binding the requested token
+     instead can come later if something needs it.
+   - Once the issuer's job (or a job above it) has been terminated, the capability admits nothing more. The attempt
+     is logged as a refusal and the capability ends (review R2).
 2. **Root, through `wex-s0-run`.** Root's tools ask over session 0's link socket for a one-use capability
    (`WEX_SESSION0_ROOT_LAUNCH`, link version 16). This is the only way to get LocalSystem from outside. Root links are
    accepted as untrusted links that can only make this request.
@@ -55,6 +61,11 @@ never gets a reduced token instead. Its connection closes before its first threa
 "the wineserver refused this program's connection" and exit status 1, not stock Wine's quiet exit 0. Paths with
 `S0_CLIENT=0` are unchanged.
 
+**Development mode** (`WEX_SESSION0_DEV=1`, which already trusts any peer of session 0's uid) admits a master socket
+connection as before: LocalSystem, protected as a system process. Each admission is logged as `session0: development
+mode: pid N admitted without a launch capability`. The lab scripts (system-tier-t1, system-tier-perf) run their
+session 0 as root in this mode, and wex-s0-run refuses a root payload (review R3). Production keeps refusing.
+
 ## wex-s0-run
 
 ```
@@ -76,7 +87,9 @@ wex-s0-run --server-control -k|-w
   SIGKILL after 10 s. The payload stays in the wrapper's cgroup, so systemd units keep their accounting.
 - **`--unix` (deviation from the one-use design).** It asks for a multi-use capability and runs a Unix PROGRAM (a
   script such as wex-domain-state.sh) that starts several Wine programs. Without it, the one capability is spent by
-  the first Wine program. The capability still dies with the payload's last copy of the fd.
+  the first Wine program. The capability still dies with the payload's last copy of the fd. A descendant that
+  daemonises escapes the guardian's kill and keeps the capability, except under a systemd unit, whose cgroup kill
+  covers it. The boundary is the uid (B238's Landlock work).
 
 ## Callers moved
 
@@ -88,7 +101,11 @@ All callers moved in the same change:
 - `wex-components.py` (MachineWine) and its test.
 - The AD guest tests and `guest-sysrole-user.sh`.
 
-The lab dev-mode scripts (system-tier-t1, system-tier-perf) still use the old path. They are a follow-up.
+The lab dev-mode scripts (system-tier-t1, system-tier-perf) keep plain `wine`: development mode admits it (above).
+
+Follow-ups (not needed for merge): keep the admission's pidfd on the process for B238's admission records and the
+/proc/self/mem handoff (it is closed now). For B244, whichever merges second: an admission through a process's
+capability never becomes `usd_sender`; only a root capability (issuer 0) or a plain first process may.
 
 ## Rows (scripts/test_sysrun_server.sh, section s0_launchcap)
 
@@ -97,6 +114,7 @@ The lab dev-mode scripts (system-tier-t1, system-tier-perf) still use the old pa
 | lc_localservice_script_wine_is_localservice | a LocalService service's Unix script runs wine; whoami reports LocalService, session 0 and the service's integrity |
 | lc_admission_logged | the admission is logged |
 | lc_variable_unset_refused, lc_descriptor_closed_refused | without the variable or the fd, the connection is refused |
+| lc_create_process_as_user_script_refused | the service starts the script through CreateProcessAsUser (a copy of its token): the script's wine is refused |
 | lc_wex_s0_run_is_system, lc_wex_s0_run_exit_status, lc_wex_s0_run_unix_every_wine | root gets SYSTEM, the exit status comes back, `--unix` covers every Wine program |
 | lc_domain_state_refresh | the domain state tool runs through `--unix` |
 | lc_wex_s0_run_not_root_eperm, lc_root_launch_request_refused_for_others | non-root callers are refused: the wrapper with EPERM; session 0's own account asking for a root launch gets 5, at accept, because its link is neither a trusted server nor root's |
