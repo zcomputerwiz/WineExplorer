@@ -19,9 +19,10 @@ S0_HOME=
 cleanup() { [ -z "$S0_HOME" ] || rm -rf "$S0_HOME"; }
 trap cleanup EXIT
 s0_reg() {
-  (cd / && runuser -u "$S0_USER" -- env -i WINEPREFIX="$M" HOME="$S0_HOME" \
-    PATH=/usr/local/bin:/usr/bin:/bin LANG=C.UTF-8 WINEDEBUG=-all \
-    WINEDLLOVERRIDES=winemenubuilder.exe=d "$WINE_BIN" "$@" </dev/null 2>/dev/null)
+  # B241: session 0's programs start through root's wex-s0-run (its account is sysrun.conf's session0_user)
+  (cd / && /usr/local/sbin/wex-s0-run --prefix "$M" --home "$S0_HOME" --wine "$WINE_BIN" \
+    --path /usr/local/bin:/usr/bin:/bin LANG=C.UTF-8 WINEDEBUG=-all \
+    WINEDLLOVERRIDES=winemenubuilder.exe=d "$@" </dev/null 2>/dev/null)
 }
 # Session 0 holds the machine hive and reads Helper once at start (boot setting): write through session 0 and
 # restart it when active; append to system.reg only when no session 0 server is running.

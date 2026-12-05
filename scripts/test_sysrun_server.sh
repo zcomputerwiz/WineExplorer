@@ -7457,7 +7457,7 @@ LCST="$(cd / && runuser -u "$S0U" -- python3 -I -c '
 import socket, struct, sys
 s = socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET)
 s.connect(sys.argv[1])
-s.send(struct.pack("<5I", 0x30535857, 14, 0, 9, 0))
+s.send(struct.pack("<5I", 0x30535857, 16, 0, 9, 0))
 print("%08x" % struct.unpack("<3I", s.recv(64)[:12])[1])' "$S0RUN/session0" 2>&1)"
 [ "$LCST" = c0000022 ] || fail "lc_root_launch_request_refused_for_others: $LCST"
 ok lc_root_launch_request_refused_for_others
