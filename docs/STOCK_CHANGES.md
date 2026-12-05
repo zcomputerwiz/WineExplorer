@@ -7739,3 +7739,17 @@ memory DC's bitmap in and out with an internal context, so GL drawing into a DIB
 Pbuffers now map the front buffer to the back buffer, as winewayland's window drawables already do. Tests:
 `opengl32:opengl` on Xvfb 0 failures; headless wexcomp pixman 0 (was 2, `2753`); WineExplorer-FX VM (Mesa svga) 13 and
 12 failures, was 51 and 50 (64- and 32-bit), the rest BGFX-10 to BGFX-12.
+
+## advapi32: GetCurrentHwProfile reads the hardware profile (2026-12-05)
+
+`dlls/advapi32/advapi.c`, `dlls/advapi32/tests/hwprofile.c`, `programs/wineboot/wineboot.c` (Wine
+`claude/b237-hwprofile-1173` 91d03b9a; B237). Stock Wine's `GetCurrentHwProfileW` is a stub and the A function returns a
+fixed GUID. Both now read `HKLM\System\CurrentControlSet\Control\IDConfigDB` as Windows does and create the profile's
+GUID and "Undocked Profile" name when missing; wineboot creates them at machine setup, since a standard user cannot
+write HKLM. Tests: `advapi32:hwprofile`, 23 tests on Windows 11 and Wine, 64- and 32-bit.
+
+## ntdll tests: more NtQueryLicenseValue cases (2026-12-05)
+
+`dlls/ntdll/tests/reg.c` (Wine `claude/licensevalue-tests-1173` 5a99c0ff, written by Qwen). Tests only: NULL and empty
+names, NULL result length and type, buffer sizes, measured on Windows 11 (64- and 32-bit); Wine-only cases use
+synthetic values under `HKLM\Software\Wine\LicenseInformation`.
