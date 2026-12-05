@@ -7374,12 +7374,13 @@ lc_val() { tr -d '\r' < "$LC/$1" | sed -n "s/^$2 //p" | head -1; }
 LCPROBE="$(winpath "$LC/wtsprobe64.exe")"
 # the service's scripts: the probe's report through "wine", with the capability, without the variable, with the
 # descriptor closed (the exit status of wine in a .rc file)
-for f in self.txt child.txt unset.txt unset.rc closed.txt closed.rc closed.fds closed.err closed.strace root.txt twice1.txt twice2.txt old.txt; do lc_file "$f"; done
+for f in self.txt child.txt unset.txt unset.rc closed.txt closed.rc closed.fds closed.err root.txt twice1.txt twice2.txt old.txt; do lc_file "$f"; done
 printf '#!/bin/sh\n"%s" "%s" report "%s"\n' "$BUILD/wine" "$LC/wtsprobe64.exe" "$(winpath "$LC/child.txt")" > "$LC/run.sh"
 printf '#!/bin/sh\nunset WINE_S0_LAUNCH_FD\n"%s" "%s" report "%s"\necho $? > "%s"\n' \
     "$BUILD/wine" "$LC/wtsprobe64.exe" "$(winpath "$LC/unset.txt")" "$LC/unset.rc" > "$LC/unset.sh"
-printf '#!/bin/sh\necho "fd $WINE_S0_LAUNCH_FD" > "%s.fds"\neval "exec ${WINE_S0_LAUNCH_FD}>&-"\nls -l /proc/$$/fd >> "%s.fds" 2>&1\nstrace -f -tt -e trace=desc,network -o "%s.strace" "%s" "%s" report "%s" 2> "%s.err"\necho $? > "%s"\n' \
-    "$LC/closed" "$LC/closed" "$LC/closed" "$BUILD/wine" "$LC/wtsprobe64.exe" "$(winpath "$LC/closed.txt")" "$LC/closed" \
+# bash: the capability's descriptor is above 9, which dash's redirections cannot name ("exec 23>&-" ends a dash script)
+printf '#!/bin/bash\necho "fd $WINE_S0_LAUNCH_FD" > "%s.fds"\neval "exec ${WINE_S0_LAUNCH_FD}>&-"\nls -l /proc/$$/fd >> "%s.fds" 2>&1\n"%s" "%s" report "%s" 2> "%s.err"\necho $? > "%s"\n' \
+    "$LC/closed" "$LC/closed" "$BUILD/wine" "$LC/wtsprobe64.exe" "$(winpath "$LC/closed.txt")" "$LC/closed" \
     "$LC/closed.rc" > "$LC/closed.sh"
 printf '#!/bin/sh\n"%s" "%s" report "%s" && "%s" "%s" report "%s"\n' \
     "$BUILD/wine" "$LC/wtsprobe64.exe" "$(winpath "$LC/twice1.txt")" \
@@ -7423,7 +7424,6 @@ if ! lc_wait closed.rc; then
       echo "--- processes:"; ps -eo pid,ppid,stat,wchan:20,args | grep -a "$LC\|wtsprobe" | grep -v grep || true
       for p in $(pgrep -f "wtsprobe64.exe.*closed.txt"); do echo "--- /proc/$p/fd:"
           ls -l /proc/$p/fd; cat /proc/$p/stack 2>/dev/null | head -8; done
-      echo "--- strace (last 60):"; tail -60 "$LC/closed.strace"
       echo "--- session0.log since the section:"; tail -n +"$LCLOG0" "$ROOT/session0.log" | tail -30; } >&2
     fail "s0_launchcap: the closed script did not finish"
 fi
