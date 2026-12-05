@@ -1156,6 +1156,7 @@ prompt_focus() {   # the password prompt is Explorer's window (wexhost's polkit 
                    # has the keyboard: once (UEFI, 2026-11-12) the keys meant for it went to Startup and Recovery.
                    # A click on its text gives it the keyboard; the focus stays in its password box.
     "${V[@]}" clicktext "$TEST" "type an administrator" >/dev/null 2>&1 || true   # OCR reads "password,"
+    "${V[@]}" move "$TEST" 1250 700 >/dev/null   # the pointer off the prompt's text again, for the next OCR
     sleep 1
 }
 
@@ -1233,6 +1234,9 @@ startrec_password() {   # OK with a change asks for an administrator's password 
                         # the dialog stays open with no message (Boot1's Cancelled); the Administrator's password then
                         # saves the change.
     local out try
+    # the pointer off the prompt: it opens at the screen's centre, where the pointer covered "administrator password"
+    # for OCR (batch 1173, every run)
+    "${V[@]}" move "$TEST" 1250 700 >/dev/null
     "${V[@]}" key "$TEST" alt-t >/dev/null   # Time to display list of operating systems: on, 30 seconds
     "${V[@]}" key "$TEST" ret >/dev/null
     wait_text "type an administrator password" 60 || { shot no-password; fail "OK did not ask for an administrator's password"; }
