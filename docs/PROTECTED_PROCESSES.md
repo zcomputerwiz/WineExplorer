@@ -1022,16 +1022,25 @@ runs before the program's entry point. So the protected process's **first execut
    dependencies, with the server-built environment (D1). Between the launcher's `setresuid` and the `execve` the child
    runs only launcher code; it is outside any domain if the helper launched it, which no confined client can signal or
    trace (a domain cannot reach outside itself: measured for signals), and inside its new domain if the SCM did.
-3. **The preloader's first instruction sequence**, before it reads its arguments or maps anything, is
-   `prctl(PR_SET_DUMPABLE, 0)` as a raw system call; if it fails, the preloader exits with a status the launcher
-   reports, and the launch fails (no fallback). From then on the process is non-dumpable.
+3. **The preloader's first two system calls**, before it reads its arguments or maps anything, are
+   `open("/proc/self/mem", O_RDWR)` and then `prctl(PR_SET_DUMPABLE, 0)`; if either fails, the preloader exits with
+   a status the launcher reports, and the launch fails (no fallback). From then on the process is non-dumpable.
+   **The order is measured, not chosen (WO-0b, 2026-12-05, Debian 13's 6.12 kernel):** once a process is
+   non-dumpable the kernel makes `/proc/<pid>/mem` (and `environ`, `fd`, `maps`, `status`, `cmdline`) root-owned,
+   so an unprivileged process can no longer open its **own** `/proc/self/mem` (`EACCES`); a descriptor opened one
+   system call earlier keeps working after the process becomes non-dumpable (the server's forced write through it
+   into a read-only page succeeded and was seen by the process). The one system call during which the process is
+   dumpable runs in its own new Landlock domain, which no other client shares; with Yama at 0, `ptrace`,
+   `process_vm_readv`, `/proc/<pid>/mem` and `pidfd_getfd` from another domain were all refused (WO-0b), so only the
+   server and the helper, outside every domain, could reach it in that instant.
 4. **Admission and the server's memory authority, still in the preloader (W6, V3).** Before mapping anything, the
    preloader, with raw system calls only: connects to the server's master socket; sends the launch record's id with
-   `SCM_CREDENTIALS`; opens `/proc/self/mem` with `O_RDWR` (a process may always open its own, dumpable or not) and
-   sends that descriptor with `SCM_RIGHTS` on the same connection; then closes its own copy. The server, before
+   `SCM_CREDENTIALS`, and the `/proc/self/mem` descriptor it opened in step 3 with `SCM_RIGHTS` on the same
+   connection; then closes its own copy. The server, before
    accepting: checks the identity (the credentials' pid against the launcher's pidfd, the uid, the record unused,
-   section 2 admission); checks **`/proc/<pid>` owned by root** (the kernel makes a non-dumpable process's `/proc`
-   entries root-owned); checks the descriptor: `fstatfs` reports procfs (`PROC_SUPER_MAGIC`), `fcntl(F_GETFL)` shows
+   section 2 admission); checks **`/proc/<pid>/mem` owned by root** (measured in WO-0b: the entries inside
+   `/proc/<pid>` of a non-dumpable process are root-owned, but the `/proc/<pid>` directory itself keeps the process's
+   uid, so the directory is not the thing to check); checks the descriptor: `fstatfs` reports procfs (`PROC_SUPER_MAGIC`), `fcntl(F_GETFL)` shows
    `O_RDWR`, and `/proc/self/fd/<n>` in the server reads `/proc/<pid>/mem` for the authenticated pid. Any failure kills
    the half-started process and fails the launch (no fallback, C13). The server keeps the descriptor for the process's
    lifetime and uses `pread`/`pwrite` on it wherever it reads or writes that process's memory today
@@ -1414,7 +1423,7 @@ stock parts; protocol numbers from session 0.
   `prlimit`/`sched_setaffinity`/`setpriority` cross domains without the seccomp filter and fail with it. Every later
   row depends on it.
 - **Launch and isolation (C8, C10, S1, D1)**: `LD_PRELOAD`, `LD_LIBRARY_PATH`, `WINEDLLPATH`, `WINEDLLOVERRIDES` and
-  a creator cwd set by the creator do not reach the protected child; its `/proc/<pid>` is root-owned from its first
+  a creator cwd set by the creator do not reach the protected child; its `/proc/<pid>/mem` is root-owned from its first
   server request; a client started without an authorised launch is refused at connection (K1); from an unprotected
   session 0 client, raw `kill`, `tgkill`,
   `pidfd_send_signal`, `ptrace`, `process_vm_readv`, `/proc/<pid>/mem`, `prlimit`, `sched_setaffinity` and
@@ -1437,7 +1446,7 @@ stock parts; protocol numbers from session 0.
   program; a service launch through the helper timed against the same launch today.
 - **Launch binding and bootstrap (K1, K4, K5)**: a process of `session0_user` started outside the launcher (by root
   in the test) connecting to the master socket → refused; a forged or reused launch record → refused; the
-  preloader's non-dumpable state checked from its first server request (`/proc/<pid>` owned by root) and, with a test
+  preloader's non-dumpable state checked from its first server request (`/proc/<pid>/mem` owned by root) and, with a test
   hook, before its first library mapping; `LD_PRELOAD`, `LD_AUDIT`, `LD_LIBRARY_PATH` in the creator's environment
   without effect; a helper launch reproduces inherited handles, standard handles and Unix fds 0-2, the Windows current
   directory, the environment, `CREATE_SUSPENDED`, the exit code and an `execve` failure status exactly as a direct
