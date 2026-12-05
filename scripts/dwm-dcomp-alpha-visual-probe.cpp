@@ -23,7 +23,8 @@
 /* A striped popup fills the screen; over it a 400x300 WS_EX_NOREDIRECTIONBITMAP popup at (100,100) presents through
  * DirectComposition: a premultiplied composition swap chain holding an opaque white bar at the top, red at 50 % on
  * the left and nothing on the right. With DwmAlpha the stripes must show through, reddened on the left and unchanged
- * on the right. One Commit, then a Present every 100 ms. An argument names a log file.
+ * on the right. One Commit, then a Present every 100 ms. An argument names a log file; a leading --ignore makes the
+ * swap chain DXGI_ALPHA_MODE_IGNORE.
  * Build: x86_64-w64-mingw32-g++ -municode -mwindows -o dwm-dcomp-alpha-visual-probe.exe
  *        dwm-dcomp-alpha-visual-probe.cpp -ld3d11 -ldxgi -ldcomp -luser32 -lgdi32 */
 
@@ -72,6 +73,9 @@ int WINAPI wWinMain( HINSTANCE inst, HINSTANCE prev, LPWSTR cmdline, int show )
     HRESULT hr;
     DWORD deadline;
 
+    /* --ignore: DXGI_ALPHA_MODE_IGNORE; the popup is then opaque: dark red on the left, black on the right */
+    BOOL ignore = cmdline && !wcsncmp( cmdline, L"--ignore", 8 ) && (!cmdline[8] || cmdline[8] == ' ');
+    if (ignore) for (cmdline += 8; *cmdline == ' '; ++cmdline);
     if (cmdline && *cmdline) _wfreopen( cmdline, L"w", stdout );
     wc.lpfnWndProc   = stripes_proc;
     wc.hInstance     = inst;
@@ -102,7 +106,7 @@ int WINAPI wWinMain( HINSTANCE inst, HINSTANCE prev, LPWSTR cmdline, int show )
     desc.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
     desc.BufferCount = 2;
     desc.SwapEffect = DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL;
-    desc.AlphaMode = DXGI_ALPHA_MODE_PREMULTIPLIED;
+    desc.AlphaMode = ignore ? DXGI_ALPHA_MODE_IGNORE : DXGI_ALPHA_MODE_PREMULTIPLIED;
     hr = factory->CreateSwapChainForComposition( device, &desc, NULL, &swapchain );
     printf( "CreateSwapChainForComposition hr %08lx\n", hr );
     if (FAILED(hr)) return 1;
