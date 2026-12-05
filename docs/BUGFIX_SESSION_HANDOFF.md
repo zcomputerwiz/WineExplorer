@@ -6,6 +6,27 @@ has finished or left open. Master has rounds 1 to 10 and the Wine 11.23 merge (r
 rows are B231-B234 (its range B230-B234, all used). From 2026-12-04 its new rows are `BGFX-<n>`, its own series
 (KNOWN_BUGS, "Numbering"), so it needs no more ranges.
 
+## Round 11 (2026-12-04, merged): A2, A2b, A1, A4; G1b review; BGFX-3, BGFX-4
+
+- wexcomp `claude/wl-round10` fast-forwarded to 1edd4dd2 (G1b review: effects track their scene buffers, mirrors get
+  no filter, `invalid_filter`), pinned in 88a7f8e0. Tests: wexgpo3 pixman `run.sh` 147, `run-effects.sh` 79, llvmpipe
+  blur 45/45, Mica 18/18; WineExplorer-FX (svga) blur 45/45, Mica 18/18, B148.
+- WineExplorer merges a78f4f54 (A2 shell by backend capability, A2b hosted events in Wine pixels from wexhost, A1
+  `WEX_WM_CAP_SYNC_SERIAL`) and a4d455dc (A4 X Present frame tick). Tests on wexgpo2 (Wine 30e81055, wexcomp 1edd4dd2):
+  A2b alone, switch on and off, every placement case; combined: X11 hosted window, DwmFlush clock on wayland and x11,
+  switch off max, cycle, move, switch on cycle, max; `user32` 64- and 32-bit.
+- G2 Wine `claude/g2-layer-surfaces` 56e3fde6 (all seven review findings fixed, released-buffers mask 0x81AF, presented
+  buffer from `wp_presentation`): Xvfb 9562 tests, 0 failures, layer test skipped. WSL cannot run layers (llvmpipe has
+  no dmabuf export; the render node cannot allocate). On WineExplorer-FX the extension is offered and the test passes
+  its checks (23, 0 failures, 64 and 32 bit) but the compositor refuses the import: BGFX-4. Not merged until a layer
+  is shown. G3 `claude/g3-layer-routing` 422585d0 rebased on it, compiles, untested for the same reason.
+- BGFX-3: `opengl32:opengl` hangs on winewayland in WSL (other-process and read-DC tests), also on 76f01ebe. Open.
+- BGFX-4: wlroots 0.18.2 refuses a client dmabuf when closing the imported handle fails, and on vmwgfx it always fails.
+  Fix on wexcomp `claude/wexcomp-bgfx4-vmwgfx` 3258e502 (renderer import check once the close fails), under test.
+- Lab: `/root/wine-tools` on wexgpo3 is a stable copy of WE-wl's tools for agents' compile checks; the FX VM has the
+  G2 build in `/opt/wine-g2` (relocatable `install-lib`), prefix `/root/g2fx-pfx` with `Graphics=wayland`, and
+  `libxkbregistry0` installed.
+
 ## Round 10 (2026-12-04, merged): D6 hosted frames, B231, B232, B233
 
 - Wine `development` fast-forwarded to 8e863dae: D6 host wait (`claude/b231-host-wait` f135da78, 006de870, ba5e80dd) and
