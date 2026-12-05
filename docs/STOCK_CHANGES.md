@@ -43,7 +43,7 @@ experimental entry below names its feature.
   #2669/#2670 arguments, results and stack delta.
 * Test: `dlls/user32/tests/msg.c` `test_core_completion_list` (the drain, the wait and its wake, the slot cleared).
 * Lab (U1 guest, tree s1171c with this branch's files): cmxp-timer-probe at 26100 ticks (64 and 32 bit; 0 before);
-  `test_core_completion_list` passes at 64 and 32 bit; Notepad at 26100 opens the File menu in 6 of 6 launches
+  `test_core_completion_list` passes at 64 bit; Notepad at 26100 opens the File menu in 6 of 6 launches
   (fast-np.sh, no fail-fast).
 
 ## wow64: TokenIsRestricted refused to 32-bit processes (BNPAD-2, Wine branch `claude/wow64-token-isrestricted` 54ef7036, 2026-12-05)
