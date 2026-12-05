@@ -6,8 +6,9 @@ the **gate** it must pass before the next one that depends on it starts. Section
 
 Rules that apply to every WO:
 
-- **Bases** (as of 2026-12-05): WineExplorer `master` 023e5d92; Wine `development` ca2accdb. Server protocol 1009 is
-  taken; **B238 takes 1010** for its first protocol change and asks the orchestrator for each further number. Each WO
+- **Bases** (as of 2026-12-05): WineExplorer `master` 023e5d92; Wine `development` ca2accdb (protocol 1009 there).
+  **Protocol numbers are not hard-coded:** 1010 is X0's (B216 step 2) and 1011 is B244's; each B238 change takes the
+  next number free when it merges, asked of the orchestrator then. Each WO
   is a new branch off the current heads (`claude/b238-wo<N>-<topic>` in both repositories where both change); never on
   top of a branch already approved for a batch.
 - **Read `docs/TOOLING.md`** before running any harness, VM or build script. Runs go on the agent's own runners
@@ -54,7 +55,7 @@ depend on the implementation and their first results can change it.
   directories under `/sys/fs/cgroup` writable by `wexsys`.
 - **Plus** `docs/PROTECTED_PROCESSES_INVENTORY.md`: the dispositions table, one row per line of the script's output,
   starting from §2's repository-based tables.
-- **Run:** on the current release image (the build machine is the orchestrator's: ask for the image or a slot).
+- **Run:** on the release image of batch 1173 (the orchestrator sends its path, or a wexbuild slot, once it ships).
 - **Tests:** the script on a stock Debian 13 VM and on the release image; it exits non-zero if any line lacks a
   disposition in the table.
 - **Gate:** no line without a disposition; every "fix before release" finding filed (known so far: `wexsys`'s home is
@@ -69,7 +70,8 @@ depend on the implementation and their first results can change it.
   filter from 64-bit code and from 32-bit code through `int 0x80`; io_uring and userfaultfd (syscall and device)
   refused; a self-opened `/proc/self/mem` descriptor handed to another process writing a private read-only page after
   the owner became non-dumpable; securebits and the credential-transition order of §2 (X6, X12).
-- **Run:** in a QEMU guest with Debian 13's packaged kernel (`linux-image-6.12.117+deb13-amd64` or the image's), where
+- **Runner:** wexgpo3 (the agent's own; wexgpo2 is shared and keeps its one-suite-run rule). **Run:** in a QEMU guest
+  with Debian 13's packaged kernel (`linux-image-6.12.117+deb13-amd64` or the image's), where
   Yama can be set without touching the shared WSL kernel (`scripts/vmtest.py`); also once on the release image's kernel
   with its real boot parameters (`proc_mem.force_override` as shipped).
 - **Gate:** every row as §2 expects. A row that differs changes the design before WO-3 (report to the reviewer).
@@ -79,7 +81,8 @@ depend on the implementation and their first results can change it.
 - **Deliver:** `scripts/b238-createprocess-bench.c` (a 64- and a 32-bit probe: 200 `CreateProcess` calls of a small
   console program in a burst, as an installer does, each waited for, timing the burst) and a suite helper that runs
   it from an unprotected session 0 service.
-- **Run now:** today's direct-fork route on the current master, under `/mnt/wsl/wex-timing.lock`, median of 5 runs,
+- **Run now:** today's direct-fork route on Wine ca2accdb, on wexgpo3, under `flock -o /mnt/wsl/wex-timing.lock`,
+  median of 5 runs,
   64- and 32-bit; record machine, build and numbers in the inventory document's appendix.
 - **Gate (applied in WO-4 and again in WO-9):** through the helper route, the median burst time is **at most 10%**
   above this baseline on the same machine and build family.
@@ -87,16 +90,16 @@ depend on the implementation and their first results can change it.
 ## WO-1: prerequisites (the orchestrator's)
 
 - **B239**: the session mapping as one fixed-size memfd sealed `GROW|SHRINK|FUTURE_WRITE|SEAL`, `O_RDONLY` reopens for
-  clients (§9). As of master 023e5d92 its Wine head (c8941bb6) is not merged. Protected admission later checks that
+  clients (§9). B239/B240 are in batch 1173 (Wine 19b3dba3). Protected admission later checks that
   the server did **not** take B239's fallback (§2: "sealed, with no fallback").
 - **B241**: no parentless session 0 connection gets LocalSystem (`server/process.c` near line 933), with the placed-
-  launch capability the T1 design uses.
+  launch capability the T1 design uses. With X0 as of 2026-12-05.
 - **Gate:** both merged into Wine `development` and pinned on WineExplorer `master`; their tests pass.
 
 ## WO-2: P1 server core, simulated protection (§1, §2, §4, §6a)
 
-- **Base:** Wine `development` with WO-1; protocol **1010** (the `get_process_info` protection field, debug/job
-  rules' requests if any).
+- **Base:** Wine `development` with WO-1; the next free protocol number at merge (the `get_process_info` protection
+  field, debug/job rules' requests if any).
 - **Deliver:** `PS_PROTECTION` on `struct process`; `protection_dominates()`; the measured allowed sets per signer;
   the creator record and creator rights; `protection_permits()` on every **granting** path (opens, creation, growth
   duplication, debug-event handles, X3 objects, launch/sysrun paths) with the SeDebugPrivilege shortcut feeding the
