@@ -103,9 +103,11 @@ All callers moved in the same change:
 
 The lab dev-mode scripts (system-tier-t1, system-tier-perf) keep plain `wine`: development mode admits it (above).
 
-Follow-ups (not needed for merge): keep the admission's pidfd on the process for B238's admission records and the
-/proc/self/mem handoff (it is closed now). For B244, whichever merges second: an admission through a process's
-capability never becomes `usd_sender`; only a root capability (issuer 0) or a plain first process may.
+The admission's pidfd stays on the process (`wex_pin_pidfd`, with the credentials' pid and uid), for B238's
+admission records and the /proc/self/mem handoff; it closes with the process.
+
+For B244 (stacked on B241, protocol 1013): an admission through a process's capability never becomes
+`usd_sender`; only a root capability (issuer 0) or a plain first process may.
 
 ## Rows (scripts/test_sysrun_server.sh, section s0_launchcap)
 
@@ -115,6 +117,7 @@ capability never becomes `usd_sender`; only a root capability (issuer 0) or a pl
 | lc_admission_logged | the admission is logged |
 | lc_variable_unset_refused, lc_descriptor_closed_refused | without the variable or the fd, the connection is refused |
 | lc_create_process_as_user_script_refused | the service starts the script through CreateProcessAsUser (a copy of its token): the script's wine is refused |
+| lc_terminated_job_admits_nothing | the service starts the script from a job of its own, then terminates the job: the script's later wine is refused and logged |
 | lc_wex_s0_run_is_system, lc_wex_s0_run_exit_status, lc_wex_s0_run_unix_every_wine | root gets SYSTEM, the exit status comes back, `--unix` covers every Wine program |
 | lc_domain_state_refresh | the domain state tool runs through `--unix` |
 | lc_wex_s0_run_not_root_eperm, lc_root_launch_request_refused_for_others | non-root callers are refused: the wrapper with EPERM; session 0's own account asking for a root launch gets 5, at accept, because its link is neither a trusted server nor root's |

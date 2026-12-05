@@ -20,6 +20,8 @@
  *                            directory into OUT; exit 0
  *   svcrun SCRIPT SELF       (B241) as a service: its own report to SELF, then the Unix script SCRIPT (Windows path)
  *   svcrun-asuser SCRIPT SELF  the same, with the script started through CreateProcessAsUser (a copy of its token)
+ *   jobkill SCRIPT           (B241 R2) in a job of its own: starts SCRIPT, then terminates the job (and itself)
+ *   svcrun-jobkill SCRIPT SELF  svcrun, with the script started as jobkill starts it
  *   sessid IMAGE SESSION OUT (B216 step 2, N3, session 0) SYSTEM's token copy with TokenSessionId SESSION starts
  *                            "IMAGE report OUT" (not a launch: it runs in session 0's server)
  *   launch SESSION IMAGE OUT HOW ARG   (B216 step 2, session 0) start "IMAGE report OUT" in SESSION; HOW: plain,
@@ -452,6 +454,8 @@ static int mode_sessid(const char *image, DWORD session, const char *out)
 static SERVICE_STATUS_HANDLE svc_handle;
 static const char *svc_script, *svc_self;
 static BOOL svc_asuser;   /* svcrun-asuser: the script through CreateProcessAsUser */
+static BOOL svc_jobkill;  /* svcrun-jobkill: the script from a job that is then terminated */
+static int mode_jobkill(const char *script);
 
 static DWORD WINAPI svc_ctrl(DWORD ctrl, DWORD type, void *data, void *ctx)
 {
@@ -474,6 +478,7 @@ static void WINAPI svc_main(DWORD argc, char **argv)
     svc_status(SERVICE_RUNNING);
     mode_report(svc_self);
     snprintf(cmd, sizeof(cmd), "\"%s\"", svc_script);
+    if (svc_jobkill) mode_jobkill(svc_script);  /* ends this process */
     if (svc_asuser)
     {
         /* with a token of its own (a copy of the service's): the script gets no launch capability */
@@ -491,6 +496,24 @@ static void WINAPI svc_main(DWORD argc, char **argv)
         if (pi.hThread) CloseHandle(pi.hThread);
     }
     svc_status(SERVICE_STOPPED);
+}
+
+/* B241 R2: in a job of its own, starts the Unix script SCRIPT (its launch capability bound to that job), then
+ * terminates the job, which ends this process too; the script's later Wine programs must be refused */
+static int mode_jobkill(const char *script)
+{
+    STARTUPINFOA si = { sizeof(si) };
+    PROCESS_INFORMATION pi;
+    char cmd[MAX_PATH + 4];
+    HANDLE job = CreateJobObjectA(NULL, NULL);
+
+    if (!job || !AssignProcessToJobObject(job, GetCurrentProcess())) return 2;
+    snprintf(cmd, sizeof(cmd), "\"%s\"", script);
+    if (!CreateProcessA(NULL, cmd, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi)) return 3;
+    if (pi.hProcess) CloseHandle(pi.hProcess);
+    if (pi.hThread) CloseHandle(pi.hThread);
+    TerminateJobObject(job, 9);
+    return 4;  /* not reached */
 }
 
 static int mode_svcrun(const char *script, const char *self)
@@ -515,6 +538,12 @@ int main(int argc, char **argv)
     else if (!strcmp(mode, "report") && argc == 3) return mode_report(argv[2]);
     else if (!strcmp(mode, "sessid") && argc == 5) mode_sessid(argv[2], strtoul(argv[3], NULL, 0), argv[4]);
     else if (!strcmp(mode, "svcrun") && argc == 4) return mode_svcrun(argv[2], argv[3]);
+    else if (!strcmp(mode, "jobkill") && argc == 3) return mode_jobkill(argv[2]);
+    else if (!strcmp(mode, "svcrun-jobkill") && argc == 4)
+    {
+        svc_jobkill = TRUE;
+        return mode_svcrun(argv[2], argv[3]);
+    }
     else if (!strcmp(mode, "svcrun-asuser") && argc == 4)
     {
         svc_asuser = TRUE;

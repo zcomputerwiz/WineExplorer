@@ -7374,12 +7374,15 @@ lc_val() { tr -d '\r' < "$LC/$1" | sed -n "s/^$2 //p" | head -1; }
 LCPROBE="$(winpath "$LC/wtsprobe64.exe")"
 # the service's scripts: the probe's report through "wine", with the capability, without the variable, with the
 # descriptor closed (the exit status of wine in a .rc file)
-for f in self.txt child.txt unset.txt unset.rc closed.txt closed.rc closed.fds closed.err asuser.txt asuser.rc root.txt twice1.txt twice2.txt old.txt; do lc_file "$f"; done
+for f in self.txt child.txt unset.txt unset.rc closed.txt closed.rc closed.fds closed.err asuser.txt asuser.rc jobkill.txt jobkill.rc root.txt twice1.txt twice2.txt old.txt; do lc_file "$f"; done
 printf '#!/bin/sh\n"%s" "%s" report "%s"\n' "$BUILD/wine" "$LC/wtsprobe64.exe" "$(winpath "$LC/child.txt")" > "$LC/run.sh"
 printf '#!/bin/sh\nunset WINE_S0_LAUNCH_FD\n"%s" "%s" report "%s"\necho $? > "%s"\n' \
     "$BUILD/wine" "$LC/wtsprobe64.exe" "$(winpath "$LC/unset.txt")" "$LC/unset.rc" > "$LC/unset.sh"
 printf '#!/bin/sh\n"%s" "%s" report "%s"\necho $? > "%s"\n' \
     "$BUILD/wine" "$LC/wtsprobe64.exe" "$(winpath "$LC/asuser.txt")" "$LC/asuser.rc" > "$LC/asuser.sh"
+# started from a job that is terminated at once: wine comes after the job was terminated
+printf '#!/bin/sh\nsleep 3\n"%s" "%s" report "%s"\necho $? > "%s"\n' \
+    "$BUILD/wine" "$LC/wtsprobe64.exe" "$(winpath "$LC/jobkill.txt")" "$LC/jobkill.rc" > "$LC/jobkill.sh"
 # bash: the capability's descriptor is above 9, which dash's redirections cannot name ("exec 23>&-" ends a dash script)
 printf '#!/bin/bash\necho "fd $WINE_S0_LAUNCH_FD" > "%s.fds"\neval "exec ${WINE_S0_LAUNCH_FD}>&-"\nls -l /proc/$$/fd >> "%s.fds" 2>&1\n"%s" "%s" report "%s" 2> "%s.err"\necho $? > "%s"\n' \
     "$LC/closed" "$LC/closed" "$BUILD/wine" "$LC/wtsprobe64.exe" "$(winpath "$LC/closed.txt")" "$LC/closed" \
@@ -7438,7 +7441,15 @@ lc_wait asuser.rc || { cat "$LC/self.txt" >&2; fail "s0_launchcap: the CreatePro
 [ "$(cat "$LC/asuser.rc")" != 0 ] && [ ! -s "$LC/asuser.txt" ] ||
     { cat "$LC/asuser.rc" "$LC/asuser.txt" >&2; fail lc_create_process_as_user_script_refused; }
 ok lc_create_process_as_user_script_refused
-for s in WexLcRun WexLcUnset WexLcClosed WexLcAsUser; do s0_wine sc delete "$s" >/dev/null 2>&1 || true; done
+# a script whose issuer's job was terminated (R2): its later wine is refused, logged, and the capability ends
+lc_file self.txt; lc_service WexLcJob jobkill.sh svcrun-jobkill
+lc_wait jobkill.rc || { cat "$LC/self.txt" >&2; fail "s0_launchcap: the job script did not finish"; }
+[ "$(cat "$LC/jobkill.rc")" != 0 ] && [ ! -s "$LC/jobkill.txt" ] ||
+    { cat "$LC/jobkill.rc" "$LC/jobkill.txt" >&2; fail lc_terminated_job_admits_nothing; }
+tail -n +"$LCLOG0" "$ROOT/session0.log" | grep -aq 'refused: its job was terminated' ||
+    { tail -n +"$LCLOG0" "$ROOT/session0.log" | grep -a 'session0: ' | tail -6 >&2; fail lc_terminated_job_admits_nothing; }
+ok lc_terminated_job_admits_nothing
+for s in WexLcRun WexLcUnset WexLcClosed WexLcAsUser WexLcJob; do s0_wine sc delete "$s" >/dev/null 2>&1 || true; done
 # root through wex-s0-run: LocalSystem, the exit status passed back; --unix: every wine of the root-started script
 "${S0X[@]}" WINEDEBUG=-all "$LC/wtsprobe64.exe" report "$(winpath "$LC/root.txt")" </dev/null >/dev/null 2>&1
 [ "$(lc_val root.txt user)" = S-1-5-18 ] || { cat "$LC/root.txt" >&2; fail lc_wex_s0_run_is_system; }
