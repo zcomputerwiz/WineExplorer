@@ -7461,6 +7461,10 @@ ok lc_wex_s0_run_exit_status
 [ "$(lc_val twice1.txt user)" = S-1-5-18 ] && [ "$(lc_val twice2.txt user)" = S-1-5-18 ] ||
     { cat "$LC/twice1.txt" "$LC/twice2.txt" >&2; fail lc_wex_s0_run_unix_every_wine; }
 ok lc_wex_s0_run_unix_every_wine
+# R4: the payload runs with no_new_privs (setuid and setgid tools give session 0's account nothing)
+LCNNP="$("${S0X[@]}" --unix /bin/grep '^NoNewPrivs:' /proc/self/status </dev/null 2>&1)" || true
+[ "$(awk '{print $2}' <<<"$LCNNP")" = 1 ] || fail "lc_wex_s0_run_payload_no_new_privs: $LCNNP"
+ok lc_wex_s0_run_payload_no_new_privs
 # the domain state refresh (wex-domain-join's refresh_state and the boot unit's ExecStartPost): the state tool's
 # "wine reg" calls go through wex-s0-run --unix; on a host that is not joined it removes the key, on a joined one it
 # writes the flat name

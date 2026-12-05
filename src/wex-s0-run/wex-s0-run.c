@@ -334,6 +334,13 @@ int main( int argc, char **argv )
             perror( "wex-s0-run: cannot become session 0's account" );
             _exit( 125 );
         }
+        /* R4: nothing the payload runs gains privileges (setuid or setgid tools, file capabilities), from a shell or
+         * script as from a unit with NoNewPrivileges= */
+        if (prctl( PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0 ) == -1)
+        {
+            perror( "wex-s0-run: PR_SET_NO_NEW_PRIVS" );
+            _exit( 125 );
+        }
         if (chdir( cwd ) == -1)
         {
             perror( "wex-s0-run: --cwd" );

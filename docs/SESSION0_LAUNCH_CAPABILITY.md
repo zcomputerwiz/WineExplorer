@@ -79,6 +79,8 @@ wex-s0-run --server-control -k|-w
   `/etc/wineexplorer/sysrun.conf`. `--wine` and `--wineserver` must be owned by root and not writable by group or
   others.
 - **Payload.** The payload runs as session 0's account, after the wrapper checks that it cannot set its uid back to 0.
+  It runs with `no_new_privs` (PR_SET_NO_NEW_PRIVS, review R4): setuid and setgid tools give session 0's account
+  nothing, from a shell or a script as from a unit with NoNewPrivileges= (B238's inventory relies on it).
   - It gets fds 0–2 and an `env -i` environment: WINEPREFIX, HOME, PATH, plus each VAR=VALUE (a later one replaces an
     earlier one of the same name).
   - It runs in its own process group, with the terminal handed over.
@@ -119,6 +121,7 @@ For B244 (stacked on B241, protocol 1013): an admission through a process's capa
 | lc_create_process_as_user_script_refused | the service starts the script through CreateProcessAsUser (a copy of its token): the script's wine is refused |
 | lc_terminated_job_admits_nothing | the service starts the script from a job of its own, then terminates the job: the script's later wine is refused and logged |
 | lc_wex_s0_run_is_system, lc_wex_s0_run_exit_status, lc_wex_s0_run_unix_every_wine | root gets SYSTEM, the exit status comes back, `--unix` covers every Wine program |
+| lc_wex_s0_run_payload_no_new_privs | a `--unix` payload reads NoNewPrivs: 1 |
 | lc_domain_state_refresh | the domain state tool runs through `--unix` |
 | lc_wex_s0_run_not_root_eperm, lc_root_launch_request_refused_for_others | non-root callers are refused: the wrapper with EPERM; session 0's own account asking for a root launch gets 5, at accept, because its link is neither a trusted server nor root's |
 | lc_master_socket_refused | a bare master socket connection is refused and logged |
