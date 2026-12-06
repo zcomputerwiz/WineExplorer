@@ -146,7 +146,8 @@ class TestSyntax(unittest.TestCase):
         for stage in ("accounts", "classic", "rundialog", "startrec", "waylanddisplay", "waylandsafe", "waylandcmd"):
             self.assertIn(stage, phases)
             self.assertIn(stage, chain)
-        self.assertIn("STAGES=(defaults startrec wayland classic accounts rundialog popups shellrestart journal)", chain)
+        self.assertIn("STAGES=(defaults startrec wayland classic accounts rundialog popups shellrestart journal uwpxaml)",
+                      chain)
         self.assertIn('bash "$SRC/installer/tests/safe-mode.sh"', chain)   # the copy, not the checkout
         # and the runner itself runs from the copy (an edit of the checkout's copy broke a run once)
         self.assertLess(chain.index("tar -C \"$CHECKOUT\""),
