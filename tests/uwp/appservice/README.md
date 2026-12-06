@@ -1,0 +1,92 @@
+<!-- SPDX-License-Identifier: GPL-2.0-or-later -->
+<!-- Copyright 2026 WineExplorer contributors -->
+# App services probe (phase 2 of docs/uwp/APP_SERVICES.md)
+
+A test package whose expected results were measured on Windows 11 (build 26300, x64 and x86 builds, identical). The same
+package is later run on WineExplorer (phases 3-5) and compared with the same lists.
+
+## Package
+
+| Application | Executable | Declares |
+|---|---|---|
+| `Client` | appsvc.exe | in-process service `com.wineexplorer.self`; full-trust extension (companion.exe, group `Second`) |
+| `Provider` | provider.exe (a copy of appsvc.exe) | in-process service `com.wineexplorer.probe` |
+| `Companion` | companion.exe | Windows.FullTrustApplication, no tile |
+
+appsvc.exe chooses its role from its application id. On a launch, the Client runs the checks. On a background
+activation, either role serves the requests: echo, hello, size, defer, noresponse, callback, respond_twice and ping.
+companion.exe opens both services. The Client starts it twice through FullTrustProcessLauncher, and run.ps1 starts it
+once more without package identity.
+
+## Running (Windows)
+
+```powershell
+tests\uwp\appservice\build.cmd x64 C:\Excluded\appsvc\x64
+tests\uwp\appservice\package.ps1 -Architecture x64 -BuildDirectory C:\Excluded\appsvc\x64 -WorkDirectory C:\Excluded\appsvc\pkg -CertificateThumbprint <trusted test certificate>
+tests\uwp\appservice\run.ps1 -WorkDirectory C:\Excluded\appsvc\pkg -ResultsDirectory C:\Excluded\appsvc\res -Launcher <U1.0 launcher.exe> -Expected tests\uwp\appservice\expected-default.txt
+```
+
+For `package.ps1 -NoClientService`, compare with `expected-single-declarer.txt`. Variants that are not compared:
+
+- `-ProviderFirst` (manifest order): the same results as the default.
+- `-ProviderId AProvider`: AProvider serves every service.
+- `-DuplicateService`: MakeAppx refuses the package.
+
+`stable.txt` leaves out the per-connection lines. Two things vary between runs and architectures: the order in which
+connections arrive, and whether a refused open counts as a connection.
+
+## What Windows does
+
+**Which process serves a service**
+
+- All in-process app services of a package are served by one application. It is the application whose Id comes first
+  in alphabetical order among the applications that declare an in-process service. The manifest order and which
+  application declared the service do not matter.
+  - In the default package, Client serves `com.wineexplorer.probe` as well.
+  - Without the Client's own service, Provider serves.
+  - With Provider renamed AProvider, AProvider serves both services, even while the Client is running.
+- A background start runs the serving application's executable with `-ServerName:<AppId>.AppX<id>.mca`. The usual
+  CoreApplication start-up happens: CreateView and Initialize run, and the activation arrives as BackgroundActivated.
+  When the serving application is already running, the connection goes to that running process.
+- About 0.5 s after its last connection closes, the process is suspended, not ended.
+
+**Opening a service**
+
+- Service names are case-insensitive. The provider sees the name with the caller's casing.
+- A package cannot declare the same service name twice: MakeAppx refuses it.
+- OpenAsync results:
+
+  | Case | Result |
+  |---|---|
+  | Unknown family | 1 (AppNotInstalled) |
+  | Unknown name | 3 (AppServiceUnavailable) |
+  | Empty name or empty family | throws 0x8000000E |
+  | Reopen after Close | 0 |
+
+**Sending messages**
+
+| Case | Result |
+|---|---|
+| SendMessageAsync before Open | 0x8000000E |
+| SendMessageAsync after Close | 0x80000013 |
+
+- Every primitive, array, DateTime, TimeSpan, Guid, Point, Size, Rect, nested ValueSet and null round-trips unchanged.
+- A Uri object fails with 0x8007065E.
+- A string of 4,194,304 characters (8 MB) goes through; no size limit was hit.
+- A request the provider completes without SendResponseAsync gives status 0 and an empty message.
+- A second SendResponseAsync gives 0x8000000E.
+- A deferral works.
+- The provider can call back into the client while a request is open.
+- Four concurrent requests are all answered.
+- Close raises no ServiceClosed on the side that closed.
+
+**Callers**
+
+- A packaged caller of the same package is seen with its family.
+- A process without package identity is seen with no family, and it can open the services.
+
+**FullTrustProcessLauncher**
+
+- companion.exe gets the arguments `/InvokerPRAID: Client` or `/InvokerPRAID: Client <group parameters>`.
+- It runs with the invoking application's identity (`Client`), not the Companion application's.
+- An unknown parameter group gives 0x80070057.
