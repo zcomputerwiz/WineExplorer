@@ -147,21 +147,45 @@ record is older).
 One broker per user and session, started on demand, never in session 0: the token broker's pattern
 (`src/programs/tokenbroker`), pipe name `\\.\pipe\WexAppService-<user SID>-<session>`, created with
 `wex_pipe_create_instances`, a DACL for the user and `wex_pipe_grant_appcontainers` so that AppContainer
-processes reach it. Clients check the server with `wex_pipe_server_is`.
+processes reach it.
 
-* **One instance.** Wine does not implement `FILE_FLAG_FIRST_PIPE_INSTANCE` (`CreateNamedPipeW` opens with
-  `OBJ_OPENIF`, the server never refuses), so a second broker would only add pipe instances and split the callers
-  between two processes. The guard is a mutex `Local\WexAppServiceBroker-<user SID>-<session>` with a DACL for the
-  user alone, held for the broker's life; a broker that finds it exits at once. An idle broker that is ending while
-  a new one starts can make that start exit too: the client retries its start once the pipe is gone. The gap in
-  Wine is reported as a general bug (the token broker relies on the same flag).
+* **Every client checks the server first** (a requirement of the client commit): `wex_pipe_server_is` (the image
+  `appservicebroker.exe` in the system directory, running with an ordinary token) once per connection, before it
+  sends anything.
+* **One instance.** The pipe's descriptor gives the user and AppContainers read and write but never
+  `FILE_CREATE_PIPE_INSTANCE` (`0x12018b` for both), and an OWNER RIGHTS ACE with the same mask takes the owner's
+  implicit `WRITE_DAC` away. The Wine server lets the creator of a pipe add instances and checks that right for every
+  other process (B162), so a second broker's create fails and it exits at once. `FILE_FLAG_FIRST_PIPE_INSTANCE`,
+  which the first create asks for, adds Windows' own refusal once Wine honours it (B252; Wine ignored it until then).
+  There is no named object besides the pipe: a mutex would be a second name that anything in the session's `Local\`
+  namespace could create first.
+* **Own token.** The broker runs with an ordinary token only (`wex_token_is_ordinary` on itself: not an
+  AppContainer, not restricted, medium integrity or above) and exits otherwise. A client never starts it with its own
+  `CreateProcess`, which would give an AppContainer client's token to the broker. The starter is a D-Bus request
+  through `wexhost` (the project's rule: D-Bus over spawning), which starts `appservicebroker.exe` in the caller's
+  session with the session's ordinary token; the client commit adds it. Until then only tests start the broker,
+  from a desktop program.
+* **Fixed paths.** The machine catalog is always `C:\ProgramData\WineExplorer\appx-catalog`, the path the Wine server
+  reads (`server/uwp_context.c`), never `%ProgramData%` from an inherited environment. The user catalog is the
+  prefix directory's `appx-catalog`, found through `WINECONFIGDIR`: ntdll sets that variable from the prefix it runs
+  in at every process start, over any value the parent passed (`dlls/ntdll/unix/env.c`, `add_dynamic_environment`,
+  on both the first process's and a child's start), so a parent cannot point the broker at another catalog.
 
-* **Caller identity** comes from the pipe's client process as the Wine server recorded it at connect
-  (`GetNamedPipeClientProcessId`), and that process's primary token, as the token broker does: the token's user and
-  session must be the broker's, and through `TokenWinePackage` it gives the caller's package family and application
-  (empty for a desktop program). Nothing the client says about itself is trusted. (`NtQueryWexPipeCallerBinding`,
-  which also binds the token at open, is answered for session 0's system role only, so a per-user broker cannot use
-  it; measured in the phase 3 lab, 0xc0000022.)
+* **Caller identity** combines two sources and needs both to agree:
+  1. The identity is the client's token as the Wine server recorded it when the pipe was opened (B147: bound to the
+     connection, kept after the client exits), read by impersonation: `ImpersonateNamedPipeClient`,
+     `OpenThreadToken` (OpenAsSelf), `RevertToSelf`. A client that opened anonymously, or a failed impersonation, is
+     refused. A pending package context (`set_token_package`, no image checked yet) never follows a token into an
+     impersonation duplicate (B254), so a package on this token is one an executable vouched for.
+  2. The cross-check is the client process's own primary token, found by the process id the server recorded
+     (`GetNamedPipeClientProcessId`, `OpenProcess`, `OpenProcessToken`). User and session must be the broker's in
+     both, and the package full name and application id must be the same in both (or both absent). Otherwise the
+     caller is refused. A reused process id can therefore only cause a refusal, never another identity; this
+     matters most for `HOST`.
+
+  Through `TokenWinePackage` the identity gives the caller's package family and application (empty for a desktop
+  program). Nothing the client says about itself is trusted. (`NtQueryWexPipeCallerBinding` is answered for session
+  0's system role only; measured in the phase 3 lab, 0xc0000022.)
 * **Open:** `OPEN {family, name}` → the broker reads the catalogs the caller can see (the user's prefix catalog and
   the machine catalog, the same lookup `set_token_package` does), under the same strict grammar as the server's
   reader (one shared parser, never a lenient third one). It finds the service by name, compared case-insensitively,
@@ -205,12 +229,21 @@ processes reach it. Clients check the server with `wex_pipe_server_is`.
     status.
   * (d) **Admission.** The first chunk's header carries the message's whole length. Before the broker forwards that
     chunk, it reserves the whole length against the receiving process's byte budget
-    (`BROKER_RECEIVER_BUDGET`, our choice: 160 MB, one message at the cap plus room for small ones). A message that
-    does not fit waits, in arrival order, until earlier messages toward that process are acknowledged; its chunks
-    stay in the broker, within the sender's window. A message larger than the budget fails at once with
-    `ResourceLimitsExceeded`. Once admitted, a message always completes (its bytes are already reserved), so
-    admission cannot deadlock. The reservation is released when the receiver has acknowledged the message's last
-    byte.
+    (`BROKER_RECEIVER_BUDGET`, our choice: 256 MB). One sending process holds at most half of it
+    (`BROKER_SENDER_SHARE`, 128 MB, so a message at the cap always fits). A message that does not fit the budget
+    waits, in arrival order, until earlier messages toward that process are acknowledged; one that fits the budget
+    but not its sender's share waits for that sender's own messages, and the others go past it. Its chunks stay in
+    the broker, within the sender's window. A message larger than the share fails at once with
+    `ResourceLimitsExceeded`. The reservation is released when the receiver has acknowledged the message's last
+    byte. A message never goes on with a hole or without its reservation: a held chunk that cannot be queued, or a
+    reservation that cannot be recorded, closes the connection with `ResourceLimitsExceeded` (review R1, R5).
+  * (d') **Progress.** A sender that started a message and sends nothing for 30 s (`BROKER_PROGRESS_MS`) while its
+    window has room loses the connection (`ResourceLimitsExceeded`), and the message's reservation or place in line
+    goes with it (R2). Time spent waiting for acknowledgements does not count.
+  * (d'') **Queues.** Everything the broker queues toward a client counts against that client's cap (48 MB, each
+    message with a 64-byte overhead), control replies included. Data over the cap closes its connection; a control
+    reply over it means the client does not read, and the broker ends that client (R3). Opens that wait for a
+    provider count against the 32 connections of the process (R4).
   * (e) **Acknowledgements come from the receiving end's pipe reader**, as soon as a chunk is copied into the
     message being assembled, never from the application's `RequestReceived` handler. A handler that calls back
     into the other end while a large frame is arriving cannot deadlock the connection.
@@ -292,7 +325,7 @@ its own review before phase 5.
 | 1 | `wexappx` writes them (manifest parsing, refusal of what does not fit); the reader's cross-checks | WineExplorer, Wine `server/uwp_context.c` (written) | wexappx tests, record round trip |
 | 2 | fixture package: a client app, a provider app (in-process service), a full-trust companion that opens the service; measured on Windows 11 x64 and x86, expected list | `tests/uwp/appservice` (done) | Windows runs |
 | 3a | one record grammar (`include/wine/wex_appx_record.h`) for the server, `wexappx` and the broker | Wine, WineExplorer | done: batch 1179 |
-| 3f | the server checks a dependency's record with `wex_record_check`; a corrupt framework record makes the dependent application's context corrupt (behaviour change: its own commit and review) | Wine `server/uwp_context.c` | a package with a corrupt framework record fails to launch; a good one still launches |
+| 3f | the server checks every dependency's record with `wex_record_check`: a corrupt one (framework or not), or one that is there but cannot be read as a file, makes the dependent application's context corrupt; a dependency that is not installed, and a well-formed record that is not a framework's, are left out as before (behaviour change: its own commit and review) | Wine `server/uwp_context.c` (`claude/appsvc-strict-deps`) | a package with a corrupt framework record, or one replaced by a directory or a link, fails to start (0xD0000102); a good one still starts |
 | 3 | broker plus client end: open, send, respond, close, statuses | WineExplorer `src/programs`, Wine `windows.applicationmodel` | fixture on Wine x64 and x86; caller identity negatives (forged family, desktop caller) |
 | 4 | background activation (running and started provider) | Wine `twinapi.appcore` | fixture; a provider started only for the background shows no window |
 | 5 | `FullTrustProcessLauncher`; XamlShim's `OnBackgroundActivated` routing | Wine, uno-uwp | fixture's companion; a XAML provider probe |

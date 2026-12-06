@@ -457,6 +457,145 @@ static int run_other( const WCHAR *family )
 
 /* ---- the runner ---- */
 
+/* ---- B254: a pending package never reaches an impersonation token ---- */
+
+#define TOKEN_WINE_PACKAGE ((TOKEN_INFORMATION_CLASS)1000)   /* TokenWinePackage (Wine's winternl.h) */
+#define STATUS_NOT_FOUND_ ((LONG)0xc0000225)
+
+static LONG (WINAPI *pNtSetInformationToken)( HANDLE, TOKEN_INFORMATION_CLASS, void *, ULONG );
+static LONG (WINAPI *pNtQueryInformationToken)( HANDLE, TOKEN_INFORMATION_CLASS, void *, ULONG, ULONG * );
+
+static LONG query_package( HANDLE token )
+{
+    BYTE buffer[4096];
+    ULONG size = 0;
+
+    return pNtQueryInformationToken( token, TOKEN_WINE_PACKAGE, buffer, sizeof(buffer), &size );
+}
+
+/* A desktop program gives a primary duplicate of its own token the Host application's package (pending: no image
+ * checked), duplicates that as an impersonation token, impersonates it and opens the broker's pipe. The
+ * impersonation token must carry no package, and the broker must see a desktop program: no HOST, no family. */
+static void forged_package( const WCHAR *family )
+{
+    HMODULE ntdll = GetModuleHandleW( L"ntdll.dll" );
+    HANDLE self = NULL, primary = NULL, imp = NULL;
+    struct endpoint forged;
+    WCHAR aumid[256];
+    UINT32 status = ~0u, conn = 0, rstatus;
+    BYTE *answer = NULL;
+    UINT64 len;
+    struct msg m;
+    LONG ret;
+    BOOL connected;
+
+    pNtSetInformationToken = (void *)GetProcAddress( ntdll, "NtSetInformationToken" );
+    pNtQueryInformationToken = (void *)GetProcAddress( ntdll, "NtQueryInformationToken" );
+    swprintf( aumid, ARRAY_SIZE(aumid), L"%ls!Host", family );
+    check( OpenProcessToken( GetCurrentProcess(), TOKEN_DUPLICATE | TOKEN_QUERY, &self ) &&
+           DuplicateTokenEx( self, MAXIMUM_ALLOWED, NULL, SecurityImpersonation, TokenPrimary, &primary ),
+           "B254: a primary duplicate of the own token" );
+    ret = pNtSetInformationToken( primary, TOKEN_WINE_PACKAGE, aumid, wcslen( aumid ) * sizeof(WCHAR) );
+    check( !ret, "B254: it takes the Host application's package, pending (0x%08lx)", ret );
+    ret = query_package( primary );
+    check( !ret, "B254: the primary token has it (0x%08lx)", ret );
+    check( DuplicateTokenEx( primary, MAXIMUM_ALLOWED, NULL, SecurityImpersonation, TokenImpersonation, &imp ),
+           "B254: an impersonation duplicate" );
+    ret = query_package( imp );
+    check( ret == STATUS_NOT_FOUND_, "B254: the impersonation duplicate has no package (0x%08lx)", ret );
+
+    /* the broker, opened while impersonating it */
+    connected = SetThreadToken( NULL, imp ) && ep_connect( &forged, 5000 );
+    RevertToSelf();
+    check( connected, "B254: the pipe opened as the impersonation token" );
+    if (connected)
+    {
+        BOOL ok;
+
+        /* (each result is taken before it is printed: C evaluates arguments in no fixed order) */
+        m.hdr.status = ~0u;
+        ok = send_raw( &forged, APPSERVICE_HOST, 0, 1, 0, 0, 0, NULL, 0 ) &&
+             wait_for( &forged, APPSERVICE_HOSTED, ~0u, &m, 5000 ) && m.hdr.status == E_ACCESSDENIED;
+        check( ok, "B254: the broker sees a desktop program: HOST refused (0x%08x)", (unsigned)m.hdr.status );
+        ok = open_service( &forged, family, L"com.wineexplorer.probe", &status, &conn, 10000 ) && !status &&
+             request( &forged, conn, (const BYTE *)"name?", 5, &rstatus, &answer, &len ) &&
+             !strcmp( (char *)answer, "com.wineexplorer.probe|" );
+        check( ok, "B254: the provider sees no family: %s", answer ? (char *)answer : "(none)" );
+        free( answer );
+        ep_close( &forged );
+    }
+    if (imp) CloseHandle( imp );
+    if (primary) CloseHandle( primary );
+    if (self) CloseHandle( self );
+}
+
+/* ---- the broker's limits ---- */
+
+/* R2: a sender that sends the first chunk of a message and stops loses the connection */
+static void stalled_sender( struct endpoint *ep, const WCHAR *family, const BYTE *data )
+{
+    UINT32 status = ~0u, conn = 0;
+    DWORD start;
+    struct msg m;
+    BOOL ok;
+
+    check( open_service( ep, family, L"com.wineexplorer.probe", &status, &conn, 10000 ) && !status,
+           "R2: open for the stalled sender" );
+    send_raw( ep, APPSERVICE_DATA, conn, next_req++, 0, APPSERVICE_FLAG_FIRST, 2 * CHUNK, data, CHUNK );
+    ep->unacked[conn] += CHUNK;
+    start = GetTickCount();
+    m.hdr.status = ~0u;
+    ok = wait_for( ep, APPSERVICE_CLOSED, conn, &m, 60000 ) && m.hdr.status == APPSERVICE_CLOSED_RESOURCE_LIMITS;
+    check( ok, "R2: a sender stalled after its first chunk: CLOSED ResourceLimits (%u) after %lu ms",
+           (unsigned)m.hdr.status, GetTickCount() - start );
+}
+
+/* R4: opens that wait for a provider count against the connections of the process */
+static void open_flood( const WCHAR *family )
+{
+    BYTE payload[1024];
+    size_t flen = wcslen( family ) * sizeof(WCHAR), nlen = sizeof(L"com.wineexplorer.probe") - sizeof(WCHAR);
+    struct endpoint flood;
+    unsigned int i, refused = 0;
+    struct msg m;
+
+    if (!ep_connect( &flood, 5000 ))
+    {
+        check( FALSE, "R4: a client for the open flood" );
+        return;
+    }
+    memcpy( payload, family, flen );
+    memcpy( payload + flen, L"com.wineexplorer.probe", nlen );
+    for (i = 0; i < 40; i++) send_raw( &flood, APPSERVICE_OPEN, 0, 100 + i, 0, 0, flen, payload, flen + nlen );
+    while (wait_for( &flood, APPSERVICE_OPENED, ~0u, &m, 3000 ))
+        if (m.hdr.status == APPSERVICE_STATUS_UNKNOWN) refused++;
+    check( refused == 40 - 32, "R4: 40 opens without a provider: 32 wait, the rest Unknown at once (%u)", refused );
+    ep_close( &flood );
+}
+
+/* R3: a client that sends and never reads is ended once its replies pass the queue cap */
+static void deaf_client(void)
+{
+    struct endpoint deaf;
+    DWORD start = GetTickCount();
+    unsigned int sent = 0;
+
+    if (!ep_connect( &deaf, 5000 ))
+    {
+        check( FALSE, "R3: a client that never reads" );
+        return;
+    }
+    DWORD elapsed;
+
+    while (sent < 2000000 && GetTickCount() - start < 180000 &&
+           send_raw( &deaf, APPSERVICE_HELLO, 0, sent, 0, 0, 0, NULL, 0 ))
+        sent++;
+    elapsed = GetTickCount() - start;
+    check( sent < 2000000 && elapsed < 180000,
+           "R3: a client that never reads is ended (after %u HELLOs, %lu ms)", sent, elapsed );
+    ep_close( &deaf );
+}
+
 static HANDLE start_broker(void)
 {
     WCHAR path[MAX_PATH];
@@ -619,6 +758,20 @@ static int run_main( const WCHAR *family )
            "the other clients go on" );
     free( answer ); answer = NULL;
 
+    /* B254 and the limits while the host serves */
+    forged_package( family );
+    big = malloc( CHUNK );
+    memset( big, 0x5a, CHUNK );
+    stalled_sender( &ep, family, big );
+    free( big );
+    check( request( &ep, conn, (const BYTE *)"ping", 4, &rstatus, &answer, &len ) && len == 4,
+           "the connection beside the stalled one goes on" );
+    free( answer ); answer = NULL;
+    deaf_client();
+    check( request( &ep, conn, (const BYTE *)"ping", 4, &rstatus, &answer, &len ) && len == 4,
+           "the other clients go on after the deaf one" );
+    free( answer ); answer = NULL;
+
     /* the host ends; an open then waits for a provider and gives AppUnavailable */
     request( &ep, conn, (const BYTE *)"quit", 4, &rstatus, &answer, &len );
     free( answer ); answer = NULL;
@@ -628,6 +781,7 @@ static int run_main( const WCHAR *family )
     check( open_service( &ep, family, L"com.wineexplorer.probe", &status, &conn, 40000 ) &&
            status == APPSERVICE_STATUS_APP_UNAVAILABLE, "no provider: AppUnavailable (%u) after %lu ms", status,
            GetTickCount() - start );
+    open_flood( family );
 
     /* a second broker does not take the pipe */
     {

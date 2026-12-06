@@ -3,7 +3,7 @@
  *
  * The app-service broker: what the package catalogs say about a service (docs/uwp/APP_SERVICES.md §1, §2).
  * The catalogs the caller can see: the user's own (the prefix's appx-catalog), then the machine's
- * (%ProgramData%\WineExplorer\appx-catalog), the order the Wine server uses. A record is judged by the one shared
+ * (C:\ProgramData\WineExplorer\appx-catalog), the order the Wine server uses. A record is judged by the one shared
  * grammar (wine/wex_appx_record.h): a record that fails is corrupt, and its package has no services.
  */
 
@@ -13,14 +13,18 @@
 
 WINE_DEFAULT_DEBUG_CHANNEL(appsvcbroker);
 
+/* Fixed paths, never what an inherited environment says (§2):
+ *  - the machine's catalog is always C:\ProgramData\WineExplorer\appx-catalog, the path the Wine server reads
+ *    (server/uwp_context.c, MACHINE_CATALOG_DIR), whatever %ProgramData% holds;
+ *  - the user's is the prefix directory's appx-catalog. WINECONFIGDIR is not inherited: ntdll sets it from the
+ *    prefix it runs in at every process start, over any value the parent passed (dlls/ntdll/unix/env.c,
+ *    add_dynamic_environment, on both the first process's and a child's path). */
 static BOOL catalog_dir( BOOL machine, WCHAR *path, size_t size )
 {
     if (machine)
     {
-        DWORD len = GetEnvironmentVariableW( L"ProgramData", path, size );
-
-        if (!len || len + 40 > size || len < 3 || path[1] != ':' || path[2] != '\\') wcscpy( path, L"C:\\ProgramData" );
-        wcscat( path, L"\\WineExplorer\\appx-catalog\\" );
+        if (size < 64) return FALSE;
+        wcscpy( path, L"C:\\ProgramData\\WineExplorer\\appx-catalog\\" );
         return TRUE;
     }
     else

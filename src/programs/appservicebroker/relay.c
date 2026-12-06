@@ -11,9 +11,14 @@
  *    process the bytes in flight are at most BROKER_CONNECTIONS_PER_PROCESS windows (relay rule a); one connection's
  *    large message never stops another's (rule b). Everything queued counts against BROKER_TOTAL_QUEUED.
  *  - Admission (rule d): a message's whole length is reserved against the receiving process's budget
- *    (BROKER_RECEIVER_BUDGET) before its first chunk goes on; one that does not fit waits in arrival order with its
- *    chunks held (at most a window), one larger than the budget gets ResourceLimitsExceeded. An admitted message
- *    always completes; its reservation ends when the receiver has acknowledged its last byte.
+ *    (BROKER_RECEIVER_BUDGET) before its first chunk goes on, and one sending process holds at most
+ *    BROKER_SENDER_SHARE of it; one that does not fit waits in arrival order with its chunks held (at most a window).
+ *    Its reservation ends when the receiver has acknowledged its last byte. A message is never relayed with a hole or
+ *    without its reservation: a held chunk that cannot go on, or a reservation that cannot be recorded, closes the
+ *    connection with ResourceLimits (R1, R5), and so does a sender that stops in the middle of a message for
+ *    BROKER_PROGRESS_MS while its window has room (R2).
+ *  - Every message toward a client counts against its queue cap (BROKER_CLIENT_QUEUED); a client whose control
+ *    replies do not fit is not reading and is ended (R3). Opens waiting for a provider count as connections (R4).
  *  - record checks (wex_record_check, about 20 KB of stack) run on the client threads, which have the default stack.
  *  - A sender that breaks the protocol or the window loses the connection; the other end gets CLOSED and drops the
  *    message it was receiving (rule c).
@@ -76,6 +81,7 @@ struct direction
     struct list held;       /* struct out_message: chunks of the waiting message, as received */
     UINT64  held_bytes;
     struct list wait_entry; /* in waiting_list while waiting */
+    DWORD   progress;       /* when the message under way last moved: a chunk from this end, or an ACK toward it */
     struct connection *conn;
     int     side;
     struct pending_request pending[BROKER_PENDING_PER_CONNECTION];  /* this end's requests awaiting the response */
@@ -88,6 +94,7 @@ struct connection
     UINT32           id[2];         /* the id each end knows it by */
     struct client   *end[2];        /* 0: the end that opened, 1: the provider */
     struct direction dir[2];
+    BOOL             doomed;        /* to be closed with ResourceLimits once the admission walk is over (R1, R5) */
 };
 
 struct pending_open
@@ -109,18 +116,39 @@ static UINT32 next_id = 1;
 static BOOL forward_chunk( struct connection *conn, int side, UINT32 request_id, UINT32 status, UINT32 flags,
                            UINT64 total, const void *payload, UINT32 len );
 
+/* End a client from inside the lock (R3): its stop event ends the writer's and the reader's pipe I/O (both wait on
+ * it), and the client thread then ends it as if it had gone (relay_client_gone). */
+static void end_client( struct client *client )
+{
+    if (client->ending || client->overflowed) return;
+    WARN( "pid %lu: its queue is over the limit (it does not read): ended\n", client->pid );
+    client->overflowed = TRUE;
+    SetEvent( client->stop );
+}
+
+/* Queue a message toward a client. Every kind counts against the client's cap (BROKER_CLIENT_QUEUED), each message
+ * with BROKER_QUEUE_OVERHEAD besides its bytes, and DATA against the broker's too. Over a cap DATA is refused (the
+ * caller closes the connection with ResourceLimits); any other kind ends the client, which is not reading. */
 BOOL relay_send( struct client *client, UINT16 kind, UINT32 connection, UINT32 request_id, UINT32 status,
                  UINT32 flags, UINT64 total, const void *payload, UINT32 payload_len )
 {
     struct appservice_header *hdr;
     struct out_message *msg;
     UINT32 size = sizeof(*hdr) + payload_len;
+    SIZE_T cost = size + BROKER_QUEUE_OVERHEAD;
 
-    if (client->ending) return FALSE;
+    if (client->ending || client->overflowed) return FALSE;
     if (payload_len > APPSERVICE_PIPE_MESSAGE - sizeof(*hdr)) return FALSE;
-    /* data counts against the broker's cap; the small control messages always go */
-    if (kind == APPSERVICE_DATA && total_queued + size > BROKER_TOTAL_QUEUED) return FALSE;
-    if (!(msg = malloc( offsetof( struct out_message, data[size] ) ))) return FALSE;
+    if (client->queued + cost > BROKER_CLIENT_QUEUED || total_queued + cost > BROKER_TOTAL_QUEUED)
+    {
+        if (kind != APPSERVICE_DATA) end_client( client );
+        return FALSE;
+    }
+    if (!(msg = malloc( offsetof( struct out_message, data[size] ) )))
+    {
+        if (kind != APPSERVICE_DATA) end_client( client );
+        return FALSE;
+    }
     msg->size = size;
     hdr = (struct appservice_header *)msg->data;
     memset( hdr, 0, sizeof(*hdr) );
@@ -135,8 +163,8 @@ BOOL relay_send( struct client *client, UINT16 kind, UINT32 connection, UINT32 r
     hdr->total = total;
     if (payload_len) memcpy( msg->data + sizeof(*hdr), payload, payload_len );
     list_add_tail( &client->queue, &msg->entry );
-    client->queued += size;
-    total_queued += size;
+    client->queued += cost;
+    total_queued += cost;
     SetEvent( client->wake );
     return TRUE;
 }
@@ -165,8 +193,8 @@ DWORD WINAPI writer_thread( void *arg )
         err = wex_pipe_io_until( client->pipe, TRUE, msg->data, size, &done, event, INFINITE, client->stop );
         free( msg );
         EnterCriticalSection( &broker_cs );
-        client->queued -= size;
-        total_queued -= size;
+        client->queued -= size + BROKER_QUEUE_OVERHEAD;
+        total_queued -= size + BROKER_QUEUE_OVERHEAD;
         LeaveCriticalSection( &broker_cs );
         if (err || done != size)
         {
@@ -206,70 +234,132 @@ static void free_held( struct direction *dir )
     dir->held_bytes = 0;
 }
 
-/* reserve a message's bytes toward the receiver of dir (an empty message reserves nothing) */
-static void reserve( struct direction *dir, UINT64 total )
+/* reserve a message's bytes toward the receiver of dir (an empty message reserves nothing); FALSE when the
+ * reservation cannot be recorded: the caller closes the connection with ResourceLimits, the bytes never flow
+ * unreserved (R5) */
+static BOOL reserve( struct direction *dir, UINT64 total )
 {
     struct admitted *adm;
 
-    if (!total) return;
-    if (!(adm = calloc( 1, sizeof(*adm) ))) return;   /* nothing reserved: the bytes still flow within the window */
+    if (!total) return TRUE;
+    if (!(adm = calloc( 1, sizeof(*adm) ))) return FALSE;
     adm->total = adm->unacked = total;
     dir->conn->end[1 - dir->side]->reserved += total;
     list_add_tail( &dir->admitted, &adm->entry );
+    return TRUE;
 }
 
-/* The waiting direction at the head of its receiver's queue fits: reserve its message and forward the held chunks.
- * The held chunks may hold the start of the sender's next message too; that one is admitted in turn when it fits,
- * and otherwise keeps the direction waiting, still first in line. Returns FALSE when it still waits. */
-static BOOL admit( struct direction *dir, UINT64 total )
+/* what the sender of dir holds admitted toward its receiver, over all their connections */
+static UINT64 sender_reserved( const struct direction *dir )
+{
+    const struct client *sender = dir->conn->end[dir->side], *receiver = dir->conn->end[1 - dir->side];
+    const struct connection *conn;
+    const struct admitted *adm;
+    UINT64 sum = 0;
+    int side;
+
+    LIST_FOR_EACH_ENTRY( conn, &connections, struct connection, entry )
+        for (side = 0; side < 2; side++)
+            if (conn->end[side] == sender && conn->end[1 - side] == receiver)
+                LIST_FOR_EACH_ENTRY( adm, &conn->dir[side].admitted, struct admitted, entry ) sum += adm->total;
+    return sum;
+}
+
+enum fit { FITS, OVER_BUDGET, OVER_SHARE };
+
+/* does a message of total bytes from dir's sender fit its receiver's budget, and the sender's share of it? */
+static enum fit fits( const struct direction *dir, UINT64 total )
+{
+    if (dir->conn->end[1 - dir->side]->reserved + total > BROKER_RECEIVER_BUDGET) return OVER_BUDGET;
+    if (sender_reserved( dir ) + total > BROKER_SENDER_SHARE) return OVER_SHARE;
+    return FITS;
+}
+
+/* A waiting direction fits: reserve its message and forward the held chunks. The held chunks may hold the start of
+ * the sender's next message too; that one is admitted in turn when it fits, and otherwise keeps the direction
+ * waiting, in its place. A chunk that cannot be queued, or a reservation that cannot be recorded, would leave a hole
+ * in the message: the connection is doomed instead (R1, R5; closed by close_doomed). Returns how it ends: FITS when
+ * everything held went on. */
+static enum fit admit( struct direction *dir, UINT64 total )
 {
     struct connection *conn = dir->conn;
-    struct client *receiver = conn->end[1 - dir->side];
     struct out_message *msg;
     struct list *head;
+    enum fit fit;
     BOOL first = TRUE;
 
-    reserve( dir, total );
+    if (!reserve( dir, total )) goto doomed;
+    dir->progress = GetTickCount();
     while ((head = list_head( &dir->held )))
     {
         const struct appservice_header *hdr;
+        BOOL ok;
 
         msg = LIST_ENTRY( head, struct out_message, entry );
         hdr = (const struct appservice_header *)msg->data;
         if (!first && (hdr->flags & APPSERVICE_FLAG_FIRST))
         {
-            if (receiver->reserved + hdr->total > BROKER_RECEIVER_BUDGET)
+            if ((fit = fits( dir, hdr->total )) != FITS)
             {
                 dir->total = hdr->total;
-                return FALSE;
+                return fit;
             }
-            reserve( dir, hdr->total );
+            if (!reserve( dir, hdr->total )) goto doomed;
         }
         first = FALSE;
         list_remove( &msg->entry );
         dir->held_bytes -= msg->size - sizeof(*hdr);
         total_queued -= msg->size;   /* counted again as it is queued toward the receiver */
-        if (!forward_chunk( conn, dir->side, hdr->request_id, hdr->status, hdr->flags, hdr->total,
-                            msg->data + sizeof(*hdr), msg->size - sizeof(*hdr) ))
-            WARN( "connection %u: a held chunk could not be queued\n", conn->id[dir->side] );
+        ok = forward_chunk( conn, dir->side, hdr->request_id, hdr->status, hdr->flags, hdr->total,
+                            msg->data + sizeof(*hdr), msg->size - sizeof(*hdr) );
         free( msg );
+        if (!ok) goto doomed;
     }
     dir->waiting = FALSE;
     list_remove( &dir->wait_entry );
-    return TRUE;
+    return FITS;
+
+doomed:
+    WARN( "connection %u: a held message could not go on: closed\n", conn->id[dir->side] );
+    conn->doomed = TRUE;
+    return OVER_BUDGET;   /* stays in the list until close_doomed closes it */
 }
 
-/* the messages waiting for this receiver, in arrival order, while they fit; the first that does not fit stops it */
+static void close_connection( struct connection *conn, int closing_side, UINT32 status );
+
+/* close the connections that admission doomed; each close may admit (and doom) others, so start over every time */
+static void close_doomed(void)
+{
+    struct connection *conn, *found;
+
+    for (;;)
+    {
+        found = NULL;
+        LIST_FOR_EACH_ENTRY( conn, &connections, struct connection, entry )
+            if (conn->doomed) { found = conn; break; }
+        if (!found) return;
+        found->doomed = FALSE;
+        close_connection( found, -1, APPSERVICE_CLOSED_RESOURCE_LIMITS );
+    }
+}
+
+/* The messages waiting for this receiver, in arrival order, while they fit its budget: the first that does not
+ * stops the walk. One that is over only its sender's share waits for that sender's own messages, and the walk goes
+ * on past it, so one sender never holds up the others. */
 static void admit_waiting( struct client *receiver )
 {
     struct direction *dir, *next;
+    enum fit fit;
 
     LIST_FOR_EACH_ENTRY_SAFE( dir, next, &waiting_list, struct direction, wait_entry )
     {
-        if (dir->conn->end[1 - dir->side] != receiver) continue;
-        if (receiver->reserved + dir->total > BROKER_RECEIVER_BUDGET) break;
-        if (!admit( dir, dir->total )) break;   /* admit removes only dir from the list */
+        if (dir->conn->end[1 - dir->side] != receiver || dir->conn->doomed) continue;
+        if ((fit = fits( dir, dir->total )) == OVER_SHARE) continue;
+        if (fit == OVER_BUDGET) break;
+        /* admit removes only dir from the list */
+        if ((fit = admit( dir, dir->total )) == OVER_BUDGET) break;
     }
+    close_doomed();
 }
 
 /* hold a chunk of a waiting direction (its header kept: request id, status, flags, total) */
@@ -464,9 +554,9 @@ static void handle_open( struct client *client, const struct appservice_header *
         relay_send( client, APPSERVICE_OPENED, 0, hdr->request_id, APPSERVICE_STATUS_UNKNOWN, 0, 0, NULL, 0 );
         return;
     }
-    if (client->connections >= BROKER_CONNECTIONS_PER_PROCESS)
+    if (client->connections + client->pending_opens >= BROKER_CONNECTIONS_PER_PROCESS)
     {
-        WARN( "pid %lu has too many connections\n", client->pid );
+        WARN( "pid %lu has too many connections and opens\n", client->pid );
         relay_send( client, APPSERVICE_OPENED, 0, hdr->request_id, APPSERVICE_STATUS_UNKNOWN, 0, 0, NULL, 0 );
         return;
     }
@@ -495,6 +585,7 @@ static void handle_open( struct client *client, const struct appservice_header *
     memcpy( open->name, name, name_len * sizeof(WCHAR) );
     open->name_len = name_len;
     list_add_tail( &pending_opens, &open->entry );
+    client->pending_opens++;
 }
 
 static void handle_host( struct client *client, const struct appservice_header *hdr )
@@ -517,6 +608,7 @@ static void handle_host( struct client *client, const struct appservice_header *
         if (wcsicmp( open->target.full_name, client->full_name ) || wcsicmp( open->target.host_app, client->app_id ))
             continue;
         list_remove( &open->entry );
+        open->client->pending_opens--;
         open_connection( open->client, open->request_id, client, open->name, open->name_len );
         free( open );
     }
@@ -589,8 +681,9 @@ static void handle_data( struct client *client, const struct appservice_header *
             in->discard = TRUE;
             answer_requester( conn, side, hdr->request_id, APPSERVICE_RESPONSE_RESOURCE_LIMITS );
         }
-        /* admission (§2 d): a message larger than the receiver's whole budget never fits */
-        if (!in->discard && hdr->total > BROKER_RECEIVER_BUDGET)
+        /* admission (§2 d): a message larger than a sender's share of the budget never fits (a message the
+         * protocol allows always does: BROKER_SENDER_SHARE >= APPSERVICE_MAX_MESSAGE) */
+        if (!in->discard && hdr->total > BROKER_SENDER_SHARE)
         {
             in->discard = TRUE;
             if (!in->flags) remove_pending( in, hdr->request_id );
@@ -602,6 +695,7 @@ static void handle_data( struct client *client, const struct appservice_header *
     in->remaining -= len;
     if (!!(hdr->flags & APPSERVICE_FLAG_LAST) != !in->remaining) goto broken;
     if (!in->remaining) in->in_message = FALSE;
+    in->progress = GetTickCount();
 
     if (in->discard)
     {
@@ -614,13 +708,19 @@ static void handle_data( struct client *client, const struct appservice_header *
         struct client *receiver = conn->end[other];
 
         /* admitted at once when it fits and nothing waits ahead of it for that receiver */
-        if (receiver->reserved + hdr->total <= BROKER_RECEIVER_BUDGET && !receiver_has_waiters( receiver ))
-            reserve( in, hdr->total );
+        if (!receiver_has_waiters( receiver ) && fits( in, hdr->total ) == FITS)
+        {
+            if (!reserve( in, hdr->total )) goto limits;
+        }
         else
         {
             in->waiting = TRUE;
             in->total = hdr->total;
             list_add_tail( &waiting_list, &in->wait_entry );
+            if (!hold_chunk( in, in->request_id, in->status, hdr->flags, hdr->total, payload, len )) goto limits;
+            /* the ones ahead of it may wait only for their own senders' shares */
+            admit_waiting( receiver );
+            return;
         }
     }
     if (in->waiting)
@@ -653,6 +753,8 @@ static void handle_ack( struct client *client, const struct appservice_header *h
         return;
     }
     conn->dir[side].unacked -= hdr->total;
+    /* room in the window: the other end's message under way may move again (R2 counts from here) */
+    conn->dir[1 - side].progress = GetTickCount();
     relay_send( conn->end[1 - side], APPSERVICE_ACK, conn->id[1 - side], 0, 0, 0, hdr->total, NULL, 0 );
     /* acknowledged bytes are the receiver's now: a fully acknowledged message frees its reservation */
     release_acked( conn, side, hdr->total );
@@ -710,6 +812,7 @@ void relay_client_gone( struct client *client )
     {
         if (open->client != client) continue;
         list_remove( &open->entry );
+        client->pending_opens--;
         free( open );
     }
     client->ending = TRUE;
@@ -717,15 +820,15 @@ void relay_client_gone( struct client *client )
     LIST_FOR_EACH_ENTRY_SAFE( msg, next_msg, &client->queue, struct out_message, entry )
     {
         list_remove( &msg->entry );
-        client->queued -= msg->size;
-        total_queued -= msg->size;
+        client->queued -= msg->size + BROKER_QUEUE_OVERHEAD;
+        total_queued -= msg->size + BROKER_QUEUE_OVERHEAD;
         free( msg );
     }
     LeaveCriticalSection( &broker_cs );
     SetEvent( client->stop );
 }
 
-/* deadlines: opens that found no provider, requests that got no response */
+/* deadlines: opens that found no provider, requests that got no response, messages that stopped moving */
 void relay_timer(void)
 {
     struct pending_open *open, *next_open;
@@ -739,6 +842,7 @@ void relay_timer(void)
     {
         if ((LONG)(now - open->deadline) < 0) continue;
         list_remove( &open->entry );
+        open->client->pending_opens--;
         relay_send( open->client, APPSERVICE_OPENED, 0, open->request_id, APPSERVICE_STATUS_APP_UNAVAILABLE,
                     0, 0, NULL, 0 );
         free( open );
@@ -749,6 +853,16 @@ void relay_timer(void)
         {
             struct direction *dir = &conn->dir[side];
 
+            /* R2: a sender that started a message and stopped sending while its window had room would hold the
+             * receiver's reservation (or its place in line) for ever */
+            if (dir->in_message && !dir->discard && now - dir->progress > BROKER_PROGRESS_MS &&
+                dir->held_bytes + conn->dir[1 - side].unacked < APPSERVICE_WINDOW)
+            {
+                WARN( "connection %u: pid %lu stopped in the middle of a message\n", conn->id[side],
+                      conn->end[side]->pid );
+                conn->doomed = TRUE;
+            }
+
             for (i = 0; i < dir->pending_count; )
             {
                 if (now - dir->pending[i].start < BROKER_REQUEST_DEADLINE_MS) { i++; continue; }
@@ -757,5 +871,6 @@ void relay_timer(void)
             }
         }
     }
+    close_doomed();
     LeaveCriticalSection( &broker_cs );
 }
