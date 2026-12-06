@@ -34,7 +34,8 @@ mkdir -p "$OUT"; rm -f "$OUT"/*.png
 R=$(mktemp -d /tmp/wex-pc-XXXXXX); chmod 700 "$R"
 export XDG_RUNTIME_DIR=$R WLR_BACKENDS=headless WLR_RENDERER=pixman WLR_HEADLESS_OUTPUTS=${OUTPUTS:-2} WEX_SHELL_SOCKET=wex-shell-0
 unset DISPLAY
-. "$(dirname "$0")/lib-stop-mine.sh"; stop_mine; sleep 1
+SELF_DIR=$(cd "$(dirname "$0")" && pwd)   # the script changes directory later
+. "$SELF_DIR/lib-stop-mine.sh"; stop_mine; sleep 1
 mkdir -p "$R/cfg"
 cat > "$R/cfg/rc.xml" <<'EOF'
 <?xml version="1.0"?>
@@ -64,8 +65,22 @@ rm -f "$WINEPREFIX/drive_c/scale.stop"
 sleep 15
 (WAYLAND_DISPLAY=wex-shell-0 timeout 900 ./wine "Z:$PROBE" >>"$L" 2>&1 &)
 sleep 3
-(WAYLAND_DISPLAY=wayland-0 GDK_BACKEND=wayland foot --title="$FOOT_TITLE" --app-id=wex-real -w240x180 \
-    -o colors.background=338855 /usr/bin/sleep 1500 >"$OUT/foot.log" 2>&1 &)
+# NATIVE=resnap (BINT-3 cases): scripts/wayland-resnap-client.c instead of foot, same title and colour; RESNAP_SNAP and
+# RESNAP_NOACK pass through (a client that rounds every size, one that stops answering), its configures in foot.log
+if [ "${NATIVE:-foot}" = resnap ]; then
+    P=$R/proto; mkdir -p "$P"
+    for x in stable/xdg-shell/xdg-shell unstable/xdg-decoration/xdg-decoration-unstable-v1; do
+        n=$(basename $x); n=${n%-unstable-v1}
+        wayland-scanner client-header /usr/share/wayland-protocols/$x.xml "$P/$n-client.h"
+        wayland-scanner private-code /usr/share/wayland-protocols/$x.xml "$P/$n-code.c"
+    done
+    gcc -I"$P" -o "$R/resnap-client" "$SELF_DIR/../wayland-resnap-client.c" "$P/xdg-shell-code.c" "$P/xdg-decoration-code.c" \
+        -lwayland-client || { echo "FAIL the resnap client does not build"; exit 1; }
+    (WAYLAND_DISPLAY=wayland-0 RESNAP_TITLE="$FOOT_TITLE" "$R/resnap-client" "$R/never" 240 169 >"$OUT/foot.log" 2>&1 &)
+else
+    (WAYLAND_DISPLAY=wayland-0 GDK_BACKEND=wayland foot --title="$FOOT_TITLE" --app-id=wex-real -w240x180 \
+        -o colors.background=338855 /usr/bin/sleep 1500 >"$OUT/foot.log" 2>&1 &)
+fi
 sleep 8
 ctl() { WAYLAND_DISPLAY=wex-shell-0 ./wine "Z:$CTL" "$@" 2>>"$OUT/ctl.err" | tr -d '\r'; }
 ctl monitors > "$OUT/monitors.txt"
@@ -225,6 +240,7 @@ elif [ "$CASE" = dragback ]; then
     else RC=1; echo "FAIL the drag back to (0,0) was swallowed: Win32 keeps ($x2,$y2)"; fi
 fi
 touch "$WINEPREFIX/drive_c/scale.stop"
+[ "${NATIVE:-foot}" = resnap ] && pkill -9 -f "$R/resnap-client" 2>/dev/null
 stop_mine
 kill $CPID 2>/dev/null; wait $CPID 2>/dev/null
 rm -rf "$R"

@@ -24,6 +24,12 @@
  *
  *   wayland-resnap-client FLAGFILE [WIDTH HEIGHT [DW DH]]      defaults 240 180 +30 -6
  *
+ * Environment (BINT-3 cases): RESNAP_SNAP=N answers every configure with its size rounded down to a multiple of N (a
+ * terminal's cells: it never commits a box it cannot fill exactly); RESNAP_NOACK=max stops acknowledging configures from
+ * the first one that maximizes it (a client that hangs); RESNAP_TITLE sets the title. Each configure is printed ("configure W H"), so
+ * a case can count them; 20 within one second print "configure storm" once (a compositor configuring on every round
+ * trip).
+ *
  * Build: wayland-scanner client-header /usr/share/wayland-protocols/stable/xdg-shell/xdg-shell.xml xdg-shell-client.h
  *        wayland-scanner private-code  /usr/share/wayland-protocols/stable/xdg-shell/xdg-shell.xml xdg-shell-code.c
  *        wayland-scanner client-header /usr/share/wayland-protocols/unstable/xdg-decoration/xdg-decoration-unstable-v1.xml xdg-decoration-client.h
@@ -37,6 +43,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
+#include <time.h>
 #include <unistd.h>
 #include <wayland-client.h>
 #include "xdg-shell-client.h"
@@ -48,6 +55,9 @@ static struct wl_shm *shm;
 static struct xdg_wm_base *wm_base;
 static struct wl_surface *surface;
 static int width = 240, height = 180, want_w, want_h;
+static int snap;               /* RESNAP_SNAP */
+static const char *noack;      /* RESNAP_NOACK */
+static int hung;               /* RESNAP_NOACK=max and maximized once: no acknowledgement any more */
 
 static void buffer_attach(int w, int h)
 {
@@ -79,16 +89,37 @@ static const struct xdg_wm_base_listener wm_listener = { wm_ping };
 
 static void surface_configure(void *data, struct xdg_surface *xdg, uint32_t serial)
 {
+    int w = want_w, h = want_h;
+
+    /* a compositor that configures on every round trip (BINT-3 review: a maximized native asked again after each of
+     * its commits) shows as 20 configures within a second; a case greps for the line */
+    static double times[20];
+    static int next, storm;
+    struct timespec now;
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    double t = now.tv_sec + now.tv_nsec / 1e9;
+    if (times[next] && t - times[next] < 1.0 && !storm) { storm = 1; printf("configure storm\n"); }
+    times[next] = t;
+    next = (next + 1) % 20;
+    printf("configure %d %d\n", want_w, want_h);
+    fflush(stdout);
+    if (hung) return;   /* no acknowledgement, no commit */
     xdg_surface_ack_configure(xdg, serial);
-    if (want_w > 0 && want_h > 0 && (want_w != width || want_h != height)) buffer_attach(want_w, want_h);
-    else if (!want_w) buffer_attach(width, height);
+    if (snap > 1 && w > snap && h > snap) { w -= w % snap; h -= h % snap; }
+    /* every acknowledged configure is answered with a new frame (as a terminal redraws), at the size it chose */
+    if (w > 0 && h > 0) buffer_attach(w, h);
+    else buffer_attach(width, height);
 }
 static const struct xdg_surface_listener surface_listener = { surface_configure };
 
 static void top_configure(void *data, struct xdg_toplevel *top, int32_t w, int32_t h, struct wl_array *states)
 {
+    uint32_t *state;
+
     want_w = w;
     want_h = h;
+    wl_array_for_each(state, states)
+        if (*state == XDG_TOPLEVEL_STATE_MAXIMIZED && noack && !strcmp(noack, "max")) hung = 1;
 }
 static void top_close(void *data, struct xdg_toplevel *top) { exit(0); }
 static void top_bounds(void *data, struct xdg_toplevel *top, int32_t w, int32_t h) {}
@@ -121,6 +152,8 @@ int main(int argc, char **argv)
     if (argc < 2 || !display) { fprintf(stderr, "usage: %s FLAGFILE [W H [DW DH]]\n", argv[0]); return 1; }
     if (argc >= 4) { width = atoi(argv[2]); height = atoi(argv[3]); }
     if (argc >= 6) { dw = atoi(argv[4]); dh = atoi(argv[5]); }
+    if (getenv("RESNAP_SNAP")) snap = atoi(getenv("RESNAP_SNAP"));
+    noack = getenv("RESNAP_NOACK");
     registry = wl_display_get_registry(display);
     wl_registry_add_listener(registry, &registry_listener, NULL);
     wl_display_roundtrip(display);
@@ -133,7 +166,7 @@ int main(int argc, char **argv)
     if (decoration_manager)
         zxdg_toplevel_decoration_v1_set_mode(zxdg_decoration_manager_v1_get_toplevel_decoration(decoration_manager, top),
                                              ZXDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE);
-    xdg_toplevel_set_title(top, "Wex resnap client");
+    xdg_toplevel_set_title(top, getenv("RESNAP_TITLE") ? getenv("RESNAP_TITLE") : "Wex resnap client");
     xdg_toplevel_set_app_id(top, "wex-real");
     wl_surface_commit(surface);
     for (;;)
