@@ -7861,7 +7861,7 @@ measurements in the side-session notes `b239-b240-measurements.md`):
   - Behaviour change: growth past the reserve now fails with `STATUS_NO_MEMORY` (new windows, classes and other
     shared objects fail) where it used to be unbounded; the server warns once on stderr at 75% of the reserve.
     Headroom, measured: an idle Wine session uses 1.34 MB; the 3000-window test (64 classes) adds about 560 bytes a window (an upper bound: growth comes in 1.5x steps), 3.0 MB in all, and a second run to 6,500 windows 4.5 MB; the Windows 11 host desktop (Electron apps, Explorer; no Office open, unmeasured) has 1,144 windows, 158 classes and 181 GUI threads, about 2 MB in Wine terms. The 256 MB reserve is about 55 times the heaviest run and 120 times that desktop, the 64 MB one about 14 times the heaviest run; the warning comes at 192 or 48 MB.
-  - Not changed: `__wine_user_shared_data`, also created without a descriptor (a follow-up).
+  - Not changed here: `__wine_user_shared_data`, also created without a descriptor (done in B244, below).
 - **B240** (`server: Require only the limited query right ...`, `server/mapping.c`): Wine was stricter than Windows.
   Reported first as the opposite, `APC_VIRTUAL_QUERY` accepting `PROCESS_QUERY_LIMITED_INFORMATION` where
   `VirtualQueryEx` is documented to need `PROCESS_QUERY_INFORMATION`; measured wrong: Windows 11 serves
@@ -8021,3 +8021,106 @@ Test: suite section `s0_launchcap` (a LocalService script's wine is LocalService
 wex-s0-run gives SYSTEM, passes the exit status, `--unix` covers every Wine program; non-root EPERM; the root request
 refused for others; a bare master socket connection refused and logged; a script started through
 CreateProcessAsUser refused; a terminated job admits nothing; the domain state refresh).
+
+## B244: the user shared data is read-only for clients (2026-12-05)
+
+Wine `claude/b244-usd-sealed-1174` 16c640b0: `server: Make the user shared data read-only for clients, through the
+Windows API and natively.` (one commit: the first version, the review's process-object sender, the
+`usd_offer_sender` rule, and the version fields and handover sending found by the stacked run), on B241
+(`claude/b241-s0-launch-cap-1174` 90ac4017, on development 19b3dba3). The reviewed history stays on
+`claude/b244-usd-sealed` (fda1bc15, 35e05b2e, 245dad04). Protocol 1013 (B216 1010, B241 1012, in merge order). Files:
+`server/mapping.c`, `server/directory.c`, `server/process.c`, `server/process.h`, `server/session0_launchcap.c`,
+`server/protocol.def` (and the generated headers), `dlls/ntdll/unix/virtual.c`, `dlls/ntdll/unix/env.c`,
+`programs/wineboot/wineboot.c`.
+
+- The problem: `\KernelObjects\__wine_user_shared_data` (KUSER_SHARED_DATA, mapped at 0x7ffe0000 in every process)
+  had no descriptor and a read-write backing file that every client got, and ntdll opened it with
+  `SECTION_ALL_ACCESS` to write the static fields. Any process could rewrite the time, version, processor-feature,
+  XState and policy fields every other process reads.
+- Measured on the Windows 11 host (build 26300, unelevated, 64-bit and 32-bit, own black-box probe): there is no
+  named object for it; its page is a read-only MEM_PRIVATE page that refuses VirtualProtect (error 87),
+  NtProtectVirtualMemory and NtFreeVirtualMemory (`STATUS_INVALID_PAGE_PROTECTION`), NtWriteVirtualMemory
+  (`STATUS_PARTIAL_COPY`), WriteProcessMemory (error 998) and NtUnmapViewOfSection (`STATUS_NOT_MAPPED_VIEW`).
+- The backing and descriptor, as B239: a memfd (`wine-user-shared-data`, mode 0600, one page) that the server maps
+  writable, seals `F_SEAL_GROW | F_SEAL_SHRINK | F_SEAL_FUTURE_WRITE | F_SEAL_SEAL` and reopens `O_RDONLY` for the
+  section object, through a helper shared with the session mapping (`create_sealed_backing`); the descriptor owner
+  SYSTEM, `SECTION_MAP_READ | READ_CONTROL` for Everyone and OWNER RIGHTS. The server keeps writing its time fields
+  through its own mapping. Without sealed memfds or `/proc` it warns and keeps the old writable file.
+- ntdll: opens the section with `SECTION_MAP_READ`; refuses NtProtectVirtualMemory and NtFreeVirtualMemory on the
+  page with `STATUS_INVALID_PAGE_PROTECTION`, as Windows does. Without that check a process freed its own page (seen
+  on the branch: the test crashed at its next tick-count read) and reprotecting failed with Wine's own
+  `STATUS_ACCESS_DENIED`; on the base, by the code and not run, reprotecting writable would have succeeded on the
+  read-write file and written through to every process.
+- The static fields: ntdll still computes them (`virtual_init_user_shared_data`), but sends the whole structure in the
+  new `set_user_shared_data` request. The server takes it once, only from its designated sender (`usd_sender` in
+  `server/process.c`): the first process created without a parent, before any other client exists, held as the
+  process object (ids are reused). If that process dies before sending (a first run interrupted, a first client that
+  never reaches `run_wineboot`), the next parentless process becomes the sender, with one stderr line ("first process
+  ... exited before setting the user shared data; ... will"), instead of every process seeing a zeroed page for the
+  server's life (TickCountMultiplier 0: GetTickCount stuck at 0). In session 0 the first process is the launcher
+  root's; WineExplorer's system-group clients used to skip the initialisation in `run_wineboot` and now send it.
+  Another caller before that is refused with `STATUS_ACCESS_DENIED` and a line on the server's stderr; later calls
+  (every parentless launch sends it) are refused silently. The data is validated (tick multiplier, large page size,
+  processor and group counts, version, architecture, feature flags 0 or 1, XState sizes) and a malformed structure
+  is refused with `STATUS_INVALID_PARAMETER` and a stderr line; only the static ranges are copied, the server's time
+  fields untouched.
+- Who may become the sender (`usd_offer_sender`, the Session 0 reviewer's C1): a plain parentless process, or in
+  session 0 a program admitted through root's launch capability (LocalSystem through `wex-s0-run`, issuer 0). Never
+  a registry channel of a user's program (a parentless process of session 0 with that user's token) and never a
+  program admitted through a process's launch capability (the issuer's token, possibly LocalService): otherwise,
+  once session 0's first process had died before sending, a lower-privileged program could set the fields every
+  process reads. `create_process` offers neither kind; `session0_launchcap.c` offers root's admissions.
+- Every parentless process sends the static fields in `run_wineboot`, also one that finds the wineboot event made
+  already: before, only the process that started wineboot sent them, so after a handover in a running session 0 the
+  new sender never sent and the page stayed zeroed (found by the `s0_launchcap` rows).
+- The version fields (stacked run, batch 1174): wineboot's `create_user_shared_data` wrote NtBuildNumber,
+  NtProductType, ProductTypeIsValid, NtMajorVersion, NtMinorVersion, SuiteMask and NtSystemRoot into the page from
+  `RtlGetVersion` (the configured Windows version); with the page read-only that open failed (`c0000022`) and the
+  fields stayed 0. wineboot now sends them in `set_user_shared_data_version`, which the server takes only from a
+  process holding a one-shot right (the Session 0 reviewer's V1-V5): `create_process` sets it on a child only when
+  the sender itself creates it and asks for it with `NEW_PROCESS_WEX_USD_VERSION` in `new_process`'s flags, which its
+  ntdll passes only for its `wineboot --init` (`run_wineboot`); never on an admission or a registry channel, never
+  inherited, not moved at a handover, gone with the process. The first call consumes it, refused or not. The server
+  validates the values (the versions Wine knows: major version 2 to 10, minor up to 99, product type 1 to 3, or 0
+  before NT 5 (Win32s, Windows 9x, as stock wrote it); a bad one: `STATUS_INVALID_PARAMETER`, nothing written) and
+  sets ProductTypeIsValid itself; NtSystemRoot (`C:\windows`) is the server's own, written when it makes the page and
+  again after the static fields' copy, so it is set even if no version is published; a process without the right
+  is refused with a stderr line ("has no right to set the user shared data's version"). If that wineboot dies first
+  the fields stay 0 (fail closed); so does a session 0 whose first process died before sending, since the program
+  that takes over found wineboot started and starts none. They are set once per server (`usd_version_set`, on a
+  successful write): afterwards `create_process` grants no right and the request refuses one granted earlier
+  (`STATUS_ACCESS_DENIED`). A version change therefore shows on the page after a server restart, as on Windows
+  after a reboot (GetVersionEx and RtlGetVersion follow the registry at each process start); in stock Wine any later
+  wineboot run, or any process, could rewrite them. With the system-tier launcher its wineboot-init (a system client)
+  is not the sender; the user's flagged wineboot --init that follows it sets them.
+
+Tests: kernel32:virtual `test_user_shared_data_protection` (each refusal above, with Windows' codes; the page still
+read-only and unchanged afterwards); ntdll:om `test_shared_session_section` now also takes
+`\KernelObjects\__wine_user_shared_data`; the native checker `scripts/lab/b239-session-backing.c` with the backing
+name as its third argument; `scripts/lab/b244-usd-handover.sh` (a native connection is the server's first process
+and closes before sending; the next Wine program must become the sender and see the page set); suite section
+`s0_service`: `scripts/b244-usd-probe.c` (static fields set, GetTickCount advancing) at 64 and 32 bits in session 0
+beside the running wuauserv and in a standard user's session, and no refused or replaced sender in session 0's log;
+`s0_userlaunch` (B216): the probe launched into the user's session at 64 and 32 bits, no refused or replaced sender
+in either server's log; `s0_launchcap`: a fresh session 0 (its own log, `s0_start LOG`) whose first process, a
+native stand-in through root's capability (`scripts/lab/b244-s0-first.py`), exits before sending; a probe admitted
+through a LocalSystem program's process capability (`b244-usd-probe.c spawn`) is refused and sees the page unset, a
+user program's registry channel does not take the role, and the next `wex-s0-run` program does (one handover line,
+from the stand-in to it) and sees the page set.
+
+Results, assembled WoW64 build on wexgpo2 under Xvfb against the 84110844 base: kernel32:virtual, ntdll:time,
+ntdll:info and user32:win 0 failures at 64 and 32 bits (base 0); ntdll:om the base's one line at each width (om.c:2361,
+a todo that succeeds); ntdll:virtual's only failures are syscall-table lines for WineExplorer's own syscalls, which
+B244 does not touch. The native check passes for both backings (`wine-session` and `wine-user-shared-data`: seals
+0x37, `pwrite`, writable shared `mmap` and `ftruncate` refused with EPERM through a `map_files` reopen, no writable
+descriptor in the client or the server). On Windows 11 (64/32) the new checks pass; the files keep the base's existing
+Windows failures (kernel32:virtual 378 at 64 bits, ntdll:om 2 at 32 bits).
+
+After the review (35e05b2e, wexgpo2): kernel32:virtual and ntdll:time 0 failures at 64 and 32 bits, ntdll:om the
+base's line; the handover test passes (the server names the handover, both probes PASS); `WEX_SUITE_ONLY=s0_base,
+s0_xproc,s0_service,s0_wts wex-run.sh normal` ALL PASS (PARTIAL; the three B244 rows pass) and `t1suite` ALL PASS. A
+B216 launch (lab only: B244 merged onto X0's Wine `claude/b216-step2-1173` 1d75c4e1 as e9d79017, with WE
+`claude/b216-1173` b4d5dff5's `s0_userlaunch`): the probe launched by session 0 into the user's session through
+WTSQueryUserToken and CreateProcessAsUser sees the page set and ticking at 64 and 32 bits, and neither server logged
+a refused or replaced sender (`WEX_SUITE_ONLY=s0_userlaunch`, 32 checks, ALL PASS). Those rows go into
+`s0_userlaunch` when B216 step 2 and B244 meet in a batch.

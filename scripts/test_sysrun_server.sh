@@ -878,14 +878,15 @@ s0_conf_on()   # the machine with session 0: its two lines in the launcher's con
     printf 'session0_socket=%s\nsession0_user=%s\n' "$S0RUN/session0" "$S0U" >> "$CONF"
     kill_servers
 }
-s0_start()
+s0_start()   # [LOG]: session 0's stderr to LOG instead of session0.log (B244's rows in s0_launchcap)
 {
+    local log="${1:-$ROOT/session0.log}"
     # the socket of the last session 0 may still be there: wait for the new server's own
     rm -f "$S0RUN/session0"
     (cd / && runuser -u "$S0U" -- env -i WINEPREFIX="$M" HOME="$M" PATH=/usr/bin:/bin \
-        "$BUILD/server/wineserver" --session0 -f >>"$ROOT/session0.log" 2>&1 &)
+        "$BUILD/server/wineserver" --session0 -f >>"$log" 2>&1 &)
     local i; for i in $(seq 1 50); do [ -S "$S0RUN/session0" ] && pgrep -u "$S0U" -x wineserver >/dev/null && return 0; sleep 0.1; done
-    cat "$ROOT/session0.log" >&2; fail "session 0 did not start"
+    cat "$log" >&2; fail "session 0 did not start"
 }
 s0_stop()
 {
@@ -1175,7 +1176,18 @@ OUT="$(probe "$STD" 64 hklm-read)" || fail "start after removing .update-timesta
 [ -f "$M/.update-timestamp" ] || fail "wineboot-init did not write the machine root's .update-timestamp"
 [ "$(stat -c '%u:%G' "$M/.update-timestamp")" = "$STD_UID:$GRP" ] || fail ".update-timestamp owner or group: $(stat -c '%u:%G' "$M/.update-timestamp")"
 ok c2_wineboot_init_with_system_group_writes_machine_root
-hold_stop
+# B244 (the Session 0 reviewer's R1): with the launcher's wineboot-init (a system client, not the sender: the user's
+# first program is) the version fields still come from the user's flagged wineboot --init, at 64 and 32 bits
+for b in 64 32; do
+    if [ $b = 64 ]; then CC=x86_64-w64-mingw32-gcc; else CC=i686-w64-mingw32-gcc; fi
+    $CC -O2 -Wall -o "$ROOT/probes/usdprobe$b.exe" "$SRC/scripts/b244-usd-probe.c" ||
+        fail "c2_wineboot: cannot build the B244 probe ($b)"
+    chmod 755 "$ROOT/probes/usdprobe$b.exe"
+    OUT="$(wine_as "$STD" "$ROOT/probes/usdprobe$b.exe" 2>&1 | tr -d '\r')" || true
+    grep -q '^usd=PASS' <<<"$OUT" && grep -q '^version=PASS' <<<"$OUT" ||
+        { echo "$OUT" >&2; fail "B244: the $b-bit program sees no version with the launcher's wineboot-init"; }
+done
+ok b244_c2_wineboot_init_version_fields_set
 true; ); section_leave $?; fi
 
 if section c2_ptrace; then set +e; ( section_enter
@@ -6657,9 +6669,39 @@ STOP="$(as_wine "$STD" "$ROOT/probes/tierprobe64.exe" svcstop wuauserv | sed -n 
     fail "T5.4: $STD's session does not keep its own PlugPlay"
 pgrep -u "$S0U" -f wuauserv >/dev/null || fail "T5.4: a standard user stopped session 0's wuauserv"
 ! pgrep -u "$STD" -f wuauserv >/dev/null || fail "T5.4: wuauserv also runs in $STD's session"
+ok st_services_run_once_in_session0_and_users_cannot_stop_them
+# B244 (the Session 0 reviewer's R3): the user shared data's static fields come from the server's designated sender
+# (its first parentless process), which in session 0 is the launcher root's process; services and every other process
+# of session 0 map the server's one page, so a program in session 0 beside the running wuauserv sees what services
+# see. Also a standard user's session, whose server the launcher's client started: its fields set, its ticks
+# running, and no server refusing a sender
+for b in 64 32; do
+    if [ $b = 64 ]; then CC=x86_64-w64-mingw32-gcc; else CC=i686-w64-mingw32-gcc; fi
+    $CC -O2 -Wall -o "$ROOT/probes/usdprobe$b.exe" "$SRC/scripts/b244-usd-probe.c" ||
+        fail "s0_service: cannot build the B244 probe ($b)"
+done
+for b in 64 32; do
+    OUT="$(s0_wine "$ROOT/probes/usdprobe$b.exe" | tr -d '\r')" || true
+    grep -q '^usd=PASS' <<<"$OUT" && grep -q '^version=PASS' <<<"$OUT" ||
+        { echo "$OUT" >&2; tail -10 "$ROOT/session0.log" >&2
+          fail "B244: session 0's $b-bit program sees an unset or stopped user shared data"; }
+done
+ok b244_session0_user_shared_data_is_set_and_ticking
+! grep -E 'not the first process|exited before setting the user shared data|invalid user shared data' \
+    "$ROOT/session0.log" >&2 || fail "B244: session 0's server refused or replaced the user shared data's sender"
+ok b244_session0_server_took_the_launchers_user_shared_data
+prefix_server_env "$STD" -k 2>/dev/null || true
+prefix_server_env "$STD" -w 2>/dev/null || true
+for b in 64 32; do
+    OUT="$(wine_as "$STD" "$ROOT/probes/usdprobe$b.exe" 2>&1 | tr -d '\r')" || true
+    grep -q '^usd=PASS' <<<"$OUT" && grep -q '^version=PASS' <<<"$OUT" ||
+        { echo "$OUT" >&2; fail "B244: $STD's $b-bit program sees an unset or stopped user shared data"; }
+    ! grep -E 'not the first process|exited before setting the user shared data|invalid user shared data' <<<"$OUT" >&2 ||
+        fail "B244: $STD's server refused or replaced the user shared data's sender"
+done
+ok b244_user_session_user_shared_data_is_set_and_ticking
 s0_wine sc stop wuauserv >/dev/null || true
 kill_servers
-ok st_services_run_once_in_session0_and_users_cannot_stop_them
 true; ); section_leave $?; fi
 if section s0_bridge; then set +e; ( section_enter
 # B167's review (R2): session 0's bridge forwards a static ncalrpc name a session's server lacks (B17: Windows' \RPC
@@ -7218,9 +7260,12 @@ for b in 64 32; do
     if [ $b = 64 ]; then CC=x86_64-w64-mingw32-gcc; else CC=i686-w64-mingw32-gcc; fi
     $CC -O2 -Wall -o "$ROOT/probes/wtsprobe$b.exe" "$SRC/scripts/wts-probe.c" -lwtsapi32 -ladvapi32 ||
         fail "s0_userlaunch: cannot build the probe ($b)"
+    $CC -O2 -Wall -o "$ROOT/probes/b244probe$b.exe" "$SRC/scripts/b244-usd-probe.c" ||
+        fail "s0_userlaunch: cannot build the B244 probe ($b)"
 done
 UL="$M/drive_c/ProgramData/wexwts"
-mkdir -p "$UL" && cp "$ROOT/probes/wtsprobe64.exe" "$ROOT/probes/wtsprobe32.exe" "$UL/" && chmod 755 "$UL" "$UL"/*.exe ||
+mkdir -p "$UL" && cp "$ROOT/probes/wtsprobe64.exe" "$ROOT/probes/wtsprobe32.exe" "$ROOT/probes/b244probe64.exe" \
+    "$ROOT/probes/b244probe32.exe" "$UL/" && chmod 755 "$UL" "$UL"/*.exe ||
     fail "s0_userlaunch: cannot place the probe in ProgramData"
 ul_img() { echo "C:\\ProgramData\\wexwts\\wtsprobe$1.exe"; }
 STDHOME="$(getent passwd "$STD" | cut -d: -f6)"
@@ -7272,6 +7317,12 @@ for b in 64 32; do
         { cat "$R" >&2; echo "expected session $ULSTD, user $ULSID; the user's own:" >&2; cat "$(ul_out self)" >&2
           fail "ul_launch_identity_$b"; }
     ok "ul_launch_identity_$b"
+    # B244 (R3): the launched program sees the user shared data's static fields set and its ticks running
+    ul_s0 "b244_ul_launch_runs_$b" $b "$ULSTD" "C:\\ProgramData\\wexwts\\b244probe$b.exe" \
+        "$(winpath "$(ul_out b244$b)")" plain -
+    grep -q '^usd=PASS' "$(ul_out b244$b)" 2>/dev/null && grep -q '^version=PASS' "$(ul_out b244$b)" ||
+        { cat "$(ul_out b244$b)" >&2; fail "b244_ul_launched_user_shared_data_is_set_and_ticking_$b"; }
+    ok "b244_ul_launched_user_shared_data_is_set_and_ticking_$b"
     # C3: the same groups (the logon SID by kind) as the user's own program
     [ "$(grep '^group ' "$R" | sort)" = "$(grep '^group ' "$(ul_out self)" | sort)" ] ||
         { diff <(grep '^group ' "$(ul_out self)" | sort) <(grep '^group ' "$R" | sort) >&2; fail "ul_launch_groups_equal_users_$b"; }
@@ -7358,6 +7409,11 @@ rm -f "$ULN3"
 rm -f "$STDHOME"/wts-ul-*.txt; rm -rf "$UL"
 kill $ULHOLD 2>/dev/null; wait $ULHOLD 2>/dev/null || true
 kill_servers
+# B244 (R3): neither the user's session server nor session 0's refused or replaced the user shared data's sender
+! grep -aE 'not the first process|exited before setting the user shared data|invalid user shared data' \
+    "$ROOT/ul-session.log" "$ROOT/session0.log" >&2 ||
+    fail "b244_ul_servers_took_their_first_process_user_shared_data"
+ok b244_ul_servers_took_their_first_process_user_shared_data
 true; ); section_leave $?; fi
 if section s0_launchcap; then set +e; ( section_enter
 # B241 (docs/SESSION0_LAUNCH_CAPABILITY.md): session 0 serves no program that connects to its master socket on its own.
@@ -7512,6 +7568,67 @@ LCRC=0
     timeout 60 "$BUILD/wine" "$LC/wtsprobe64.exe" report "$(winpath "$LC/old.txt")" </dev/null >/dev/null 2>&1) || LCRC=$?
 [ "$LCRC" != 0 ] && [ ! -s "$LC/old.txt" ] || fail "lc_master_socket_refused: rc $LCRC"
 ok lc_master_socket_refused
+# B244 x B241 (usd_offer_sender): in a fresh session 0 whose first process (root's capability) exits before setting the
+# user shared data, neither a program admitted through a process's launch capability nor a user program's registry
+# channel becomes the sender; the next program root starts through wex-s0-run does, and the server names it
+x86_64-w64-mingw32-gcc -O2 -Wall -o "$LC/b244probe64.exe" "$SRC/scripts/b244-usd-probe.c" ||
+    fail "s0_launchcap: cannot build the B244 probe"
+chmod 0755 "$LC/b244probe64.exe"
+for f in b244-first.pid b244-go b244-cap.txt b244-cap.rc b244-root.txt; do lc_file "$f"; done
+printf '#!/bin/sh\necho go > "%s"\nwhile kill -0 "$(cat "%s")" 2>/dev/null; do sleep 0.2; done\nsleep 1\n"%s" "%s" report "%s"\necho $? > "%s"\n' \
+    "$LC/b244-go" "$LC/b244-first.pid" "$BUILD/wine" "$LC/b244probe64.exe" "$(winpath "$LC/b244-cap.txt")" \
+    "$LC/b244-cap.rc" > "$LC/b244-cap.sh"
+chmod 0755 "$LC/b244-cap.sh"
+UBLOG="$ROOT/b244-s0.log"; rm -f "$UBLOG"
+s0_stop; s0_start "$UBLOG"   # session 0 on a log of its own: the other sections check session0.log for refusals
+UB0=1
+# the admissions in order, "ID" for an issuer's capability, "ID L" for root's (LocalSystem; wex-s0-run --unix uses a
+# multi-use one, logged as a "process's" capability with "(LocalSystem)")
+ub_adm() { sed -n 's/.*admitted as process \([0-9a-f]*\) through the .* launch capability\(.*\)$/\1\2/p' "$UBLOG" |
+           sed 's/ *(LocalSystem)$/ L/'; }
+ub_id() { case "$1" in first) ub_adm | sed -n '1s/ .*//p' ;; issuer) ub_adm | grep -v ' L$' | head -1 ;;
+                      root) ub_adm | grep ' L$' | tail -1 | sed 's/ .*//' ;; esac; }
+(cd / && timeout 300 "${S0X[@]}" --unix /usr/bin/python3 -I "$SRC/scripts/lab/b244-s0-first.py" "$LC/b244-first.pid" \
+    "$LC/b244-go" </dev/null >/dev/null 2>&1) & UBP=$!
+lc_wait b244-first.pid || fail "s0_launchcap: B244's first process did not connect"
+for i in $(seq 1 50); do UBFIRST="$(ub_id first)"; [ -z "$UBFIRST" ] || break; sleep 0.1; done   # logged after its send
+# a program of session 0 (root's, LocalSystem) whose Unix script lets the first process go, then runs a probe through
+# this program's launch capability (issuer not 0)
+(cd / && timeout 300 "${S0X[@]}" WINEDEBUG=-all "$LC/b244probe64.exe" spawn "$(winpath "$LC/b244-cap.sh")" \
+    </dev/null >/dev/null 2>&1)
+lc_wait b244-cap.rc || fail "s0_launchcap: B244's capability script did not finish"
+wait $UBP 2>/dev/null
+UBCAP="$(ub_id issuer)"
+# a user program: its registry channel is a parentless process in session 0 (the user's server restarted: one
+# started before this session 0 holds no link to it)
+prefix_server_env "$STD" -k 2>/dev/null || true
+prefix_server_env "$STD" -w 2>/dev/null || true
+OUT="$(probe "$STD" 64 hklm-read 2>&1)" || true
+grep -q '^hklm-read=PASS' <<<"$OUT" ||
+    { echo "--- probe:"; echo "$OUT"; echo "--- b244-s0.log:"; tail -20 "$UBLOG"; } >&2
+grep -q '^hklm-read=PASS' <<<"$OUT" || fail "s0_launchcap: B244's user program did not read HKLM"
+(cd / && "${S0X[@]}" WINEDEBUG=-all "$LC/b244probe64.exe" report "$(winpath "$LC/b244-root.txt")" </dev/null >/dev/null 2>&1) ||
+    true   # its report is checked below
+UBROOT="$(ub_id root)"   # the last of root's admissions: this one
+cp "$UBLOG" /var/tmp/b244-s0-last.log 2>/dev/null || true   # kept past the section's restore, for a failure's reading
+UBHAND="$(tail -n +"$UB0" "$UBLOG" | grep -a 'exited before setting the user shared data')"
+ub_show() { { echo "first $UBFIRST, capability admission $UBCAP, root's program $UBROOT"; echo "--- handover:"
+              echo "$UBHAND"; echo "--- probe through the capability:"; cat "$LC/b244-cap.txt"
+              echo "--- probe of root's program:"; cat "$LC/b244-root.txt"
+              echo "--- b244-s0.log:"; tail -n +"$UB0" "$UBLOG" | grep -a 'session0: \|wineserver: ' | tail -16; } >&2; }
+[ -n "$UBFIRST" ] && [ -n "$UBCAP" ] && [ -n "$UBROOT" ] || { ub_show; fail "s0_launchcap: B244's admissions not logged"; }
+if ! tail -n +"$UB0" "$UBLOG" | grep -aq "process $UBCAP (not the first process) tried to set" ||
+   grep -aq "; $UBCAP will" <<<"$UBHAND" || grep -q '^usd=PASS' "$LC/b244-cap.txt"; then
+    ub_show; fail b244_s0_process_capability_admission_never_becomes_sender
+fi
+ok b244_s0_process_capability_admission_never_becomes_sender
+# one handover only, from the first process straight to root's program: no registry channel took the role between
+[ "$(grep -ac . <<<"$UBHAND")" = 1 ] && grep -aq "first process $UBFIRST exited before setting the user shared data; $UBROOT will" <<<"$UBHAND" ||
+    { ub_show; fail b244_s0_registry_channel_never_becomes_sender; }
+ok b244_s0_registry_channel_never_becomes_sender
+grep -q '^usd=PASS' "$LC/b244-root.txt" || { ub_show; fail b244_s0_root_program_takes_over_and_sets_it; }
+ok b244_s0_root_program_takes_over_and_sets_it
+s0_stop; s0_start   # session 0 as the other sections expect it: its first program is the sender
 rm -rf "$LC"
 true; ); section_leave $?; fi
 if section s0_x1lab; then set +e; ( section_enter
