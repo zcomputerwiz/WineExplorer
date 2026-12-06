@@ -157,11 +157,15 @@ processes reach it. Clients check the server with `wex_pipe_server_is`.
   (`{connection, request id, kind, length, payload}`, payload opaque to the broker) in both directions. It never
   decodes a `ValueSet`. A broken pipe or `CLOSE` closes the pair and sends `CLOSED {status}` to the survivor; all of a
   process's connections close when it exits. Limits:
-  * a frame size cap of 64 MB, beyond which the answer is `MessageSizeTooLarge`. This is our choice, not a Windows
-    limit: Windows hit none at 8 MB, and none at a 64 MB string either (see Measured). A 64 MB string plus its
-    encoding is slightly above the cap; whether to raise the cap is open (see the review section);
+  * a message size cap of 128 MB, beyond which the answer is `MessageSizeTooLarge`. This is our choice: it sits
+    above the 64 MB string Windows passed (see Measured), and Windows' own limit is unknown. The broker checks the
+    header's length against the cap before it forwards any byte. It relays a large frame in chunks as they arrive
+    and never buffers a whole message;
   * caps on connections and pending requests per process, and on the broker's total memory
-    (`ResourceLimitsExceeded`).
+    (`ResourceLimitsExceeded`). These caps count what the broker actually holds (queued chunks and pending-request
+    state), not message sizes. A reader that stops reading stalls only its own connection, and the broker never
+    grows past its total cap;
+  * the receiving application's decoder still checks every length against the bytes it actually received.
 
 Why a relay and not handles handed to both ends: the broker stays the only place that knows who talks to whom (both
 ends' identities, limits, closing on exit), no handle crosses into an AppContainer, and the cost (one copy per
@@ -298,8 +302,8 @@ The reviewer's items and the orchestrator's decisions on the measurements; the s
 * Names are compared case-insensitively, and the caller's casing passes through.
 * The status table above is the expected list.
 * A `Uri` value fails with 0x8007065E.
-* The frame cap is 64 MB, and per-connection and total memory caps still apply. Open: Windows passed a 64 MB string,
-  so either the cap rises, for example to 128 MB, or a 64 MB string is knowingly refused.
+* The message cap is 128 MB (raised from 64 MB because Windows passed a 64 MB string). Frames are relayed in chunks,
+  and the per-process and total caps count what the broker holds (§2).
 * An idle background provider ends after Suspending, as a stand-in until real suspend exists (§4).
 
 **Before phase 5:**
