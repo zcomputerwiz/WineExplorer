@@ -337,6 +337,8 @@ static int run_host(void)
     if (!ep_connect( &ep, 10000 )) return 2;
     send_raw( &ep, APPSERVICE_HOST, 0, 1, 0, 0, 0, NULL, 0 );
     if (!wait_for( &ep, APPSERVICE_HOSTED, ~0u, &m, 10000 )) return 3;
+    /* the package's image, for the token swap case of the main test */
+    if (GetModuleFileNameA( NULL, line, sizeof(line) ) < sizeof(line)) write_file( L"host-image.txt", line );
     sprintf( line, "hosted 0x%08x\n", (unsigned)m.hdr.status );
     write_file( L"host-ready.txt", line );
     if (m.hdr.status) return 4;
@@ -529,7 +531,123 @@ static void forged_package( const WCHAR *family )
     if (self) CloseHandle( self );
 }
 
+/* The route the broker's process-token cross-check closes: a pending package on a primary token, used as the thread
+ * token to open the pipe (the server records that token by reference), then settled by CreateProcessAsUser of the
+ * package's real image with the same token. The connection's token can then show a checked package; the opener's
+ * own process token never had one, and the broker must refuse the caller. */
+static void token_swap( const WCHAR *family )
+{
+    HMODULE ntdll = GetModuleHandleW( L"ntdll.dll" );
+    HANDLE self = NULL, primary = NULL;
+    STARTUPINFOW si = { sizeof(si) };
+    PROCESS_INFORMATION pi;
+    WCHAR aumid[256], image[MAX_PATH], cmd[MAX_PATH + 16];
+    struct endpoint swapped;
+    struct msg m;
+    DWORD err = 0;
+    char *text;
+    LONG ret;
+    BOOL connected, started, ok;
+
+    pNtSetInformationToken = (void *)GetProcAddress( ntdll, "NtSetInformationToken" );
+    pNtQueryInformationToken = (void *)GetProcAddress( ntdll, "NtQueryInformationToken" );
+    if (!(text = read_file( L"host-image.txt", 1000 )))
+    {
+        check( FALSE, "token swap: the Host image is known" );
+        return;
+    }
+    MultiByteToWideChar( CP_ACP, 0, text, -1, image, MAX_PATH );
+    free( text );
+    swprintf( aumid, ARRAY_SIZE(aumid), L"%ls!Host", family );
+    ok = OpenProcessToken( GetCurrentProcess(), TOKEN_DUPLICATE | TOKEN_QUERY, &self ) &&
+         DuplicateTokenEx( self, MAXIMUM_ALLOWED, NULL, SecurityImpersonation, TokenPrimary, &primary ) &&
+         !pNtSetInformationToken( primary, TOKEN_WINE_PACKAGE, aumid, wcslen( aumid ) * sizeof(WCHAR) );
+    check( ok, "token swap: a primary token with the Host application's package, pending" );
+    if (!ok) goto done;
+    if (!SetThreadToken( NULL, primary ))
+    {
+        /* Windows, and Wine with B257, refuse a primary token as a thread token: the route is closed at its source */
+        err = GetLastError();
+        check( err == ERROR_BAD_TOKEN_TYPE, "token swap: a primary token is refused as a thread token (error %lu)", err );
+        goto done;
+    }
+    printf( "token swap: SetThreadToken took a primary token (a server without B257)\n" );
+    connected = ep_connect( &swapped, 5000 );
+    RevertToSelf();
+    check( connected, "token swap: the pipe opened with the primary token as the thread token" );
+    if (!connected) goto done;
+    swprintf( cmd, ARRAY_SIZE(cmd), L"\"%ls\" swapped", image );
+    if (!(started = CreateProcessAsUserW( primary, image, cmd, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi )))
+        err = GetLastError();
+    else
+    {
+        if (WaitForSingleObject( pi.hProcess, 10000 )) TerminateProcess( pi.hProcess, 1 );
+        CloseHandle( pi.hProcess );
+        CloseHandle( pi.hThread );
+    }
+    ret = query_package( primary );
+    printf( "token swap: CreateProcessAsUser of the Host image %s (%lu); the token's package query 0x%08lx\n",
+            started ? "ran" : "failed", err, ret );
+    /* the caller must never host: refused at identification (no HOSTED), or seen as what its token shows to the
+     * broker (a desktop program here: HOSTED with E_ACCESSDENIED) */
+    m.hdr.status = ~0u;
+    ok = send_raw( &swapped, APPSERVICE_HOST, 0, 1, 0, 0, 0, NULL, 0 );
+    if (ok && wait_for( &swapped, APPSERVICE_HOSTED, ~0u, &m, 5000 ))
+    {
+        UINT32 status = ~0u, conn = 0, rstatus;
+        BYTE *answer = NULL;
+        UINT64 len;
+
+        check( m.hdr.status != 0, "token swap: the caller may not host (HOSTED 0x%08x)", (unsigned)m.hdr.status );
+        /* and it never carries the package: the provider sees no family */
+        ok = open_service( &swapped, family, L"com.wineexplorer.probe", &status, &conn, 10000 ) && !status &&
+             request( &swapped, conn, (const BYTE *)"name?", 5, &rstatus, &answer, &len ) &&
+             !strcmp( (char *)answer, "com.wineexplorer.probe|" );
+        check( ok, "token swap: the broker sees a desktop program, the provider no family: %s",
+               answer ? (char *)answer : "(none)" );
+        free( answer );
+    }
+    else
+        check( ok, "token swap: the broker refuses the caller (no HOSTED)" );
+    ep_close( &swapped );
+done:
+    if (primary) CloseHandle( primary );
+    if (self) CloseHandle( self );
+}
+
 /* ---- the broker's limits ---- */
+
+/* C3: progress is room used, not chunks: a sender that trickles a byte every 10 s is ended in about 30 s */
+static void trickle_sender( struct endpoint *ep, const WCHAR *family )
+{
+    UINT32 status = ~0u, conn = 0, req = next_req++;
+    DWORD start, elapsed;
+    unsigned int sent = 0;
+    struct msg m;
+    BOOL closed = FALSE;
+
+    if (!open_service( ep, family, L"com.wineexplorer.probe", &status, &conn, 10000 ) || status)
+    {
+        check( FALSE, "C3: open for the trickling sender (%u)", status );
+        return;
+    }
+    start = GetTickCount();
+    send_raw( ep, APPSERVICE_DATA, conn, req, 0, APPSERVICE_FLAG_FIRST, 2 * CHUNK, "x", 1 );
+    ep->unacked[conn] += 1;
+    sent = 1;
+    m.hdr.status = ~0u;
+    while (GetTickCount() - start < 90000)
+    {
+        if ((closed = wait_for( ep, APPSERVICE_CLOSED, conn, &m, 10000 ))) break;
+        send_raw( ep, APPSERVICE_DATA, conn, req, 0, 0, 0, "x", 1 );
+        ep->unacked[conn] += 1;
+        sent++;
+    }
+    elapsed = GetTickCount() - start;
+    check( closed && m.hdr.status == APPSERVICE_CLOSED_RESOURCE_LIMITS && elapsed < 45000,
+           "C3: a sender that trickles a byte every 10 s: CLOSED ResourceLimits (%u) after %lu ms, %u bytes",
+           (unsigned)m.hdr.status, elapsed, sent );
+}
 
 /* R2: a sender that sends the first chunk of a message and stops loses the connection */
 static void stalled_sender( struct endpoint *ep, const WCHAR *family, const BYTE *data )
@@ -550,30 +668,36 @@ static void stalled_sender( struct endpoint *ep, const WCHAR *family, const BYTE
            (unsigned)m.hdr.status, GetTickCount() - start );
 }
 
-/* R4: opens that wait for a provider count against the connections of the process */
+/* R4: opens that wait for a provider count against the connections of the process; C2: over all its pipes (two
+ * pipes of this process, 20 opens on each: 32 wait, 8 are refused) */
 static void open_flood( const WCHAR *family )
 {
     BYTE payload[1024];
     size_t flen = wcslen( family ) * sizeof(WCHAR), nlen = sizeof(L"com.wineexplorer.probe") - sizeof(WCHAR);
-    struct endpoint flood;
-    unsigned int i, refused = 0;
+    struct endpoint flood[2];
+    unsigned int i, j, refused = 0;
     struct msg m;
 
-    if (!ep_connect( &flood, 5000 ))
+    if (!ep_connect( &flood[0], 5000 ) || !ep_connect( &flood[1], 5000 ))
     {
-        check( FALSE, "R4: a client for the open flood" );
+        check( FALSE, "R4: two clients for the open flood" );
         return;
     }
     memcpy( payload, family, flen );
     memcpy( payload + flen, L"com.wineexplorer.probe", nlen );
-    for (i = 0; i < 40; i++) send_raw( &flood, APPSERVICE_OPEN, 0, 100 + i, 0, 0, flen, payload, flen + nlen );
-    while (wait_for( &flood, APPSERVICE_OPENED, ~0u, &m, 3000 ))
-        if (m.hdr.status == APPSERVICE_STATUS_UNKNOWN) refused++;
-    check( refused == 40 - 32, "R4: 40 opens without a provider: 32 wait, the rest Unknown at once (%u)", refused );
-    ep_close( &flood );
+    for (j = 0; j < 2; j++)
+        for (i = 0; i < 20; i++)
+            send_raw( &flood[j], APPSERVICE_OPEN, 0, 100 + i, 0, 0, flen, payload, flen + nlen );
+    for (j = 0; j < 2; j++)
+        while (wait_for( &flood[j], APPSERVICE_OPENED, ~0u, &m, 3000 ))
+            if (m.hdr.status == APPSERVICE_STATUS_UNKNOWN) refused++;
+    check( refused == 40 - 32, "R4/C2: 40 opens over two pipes of one process without a provider: 32 wait, the rest "
+           "Unknown at once (%u)", refused );
+    ep_close( &flood[0] );
+    ep_close( &flood[1] );
 }
 
-/* R3: a client that sends and never reads is ended once its replies pass the queue cap */
+/* R3: a client that sends and never reads is ended once its replies pass its control cap (1 MB, C1) */
 static void deaf_client(void)
 {
     struct endpoint deaf;
@@ -760,12 +884,17 @@ static int run_main( const WCHAR *family )
 
     /* B254 and the limits while the host serves */
     forged_package( family );
+    token_swap( family );
     big = malloc( CHUNK );
     memset( big, 0x5a, CHUNK );
     stalled_sender( &ep, family, big );
     free( big );
     check( request( &ep, conn, (const BYTE *)"ping", 4, &rstatus, &answer, &len ) && len == 4,
            "the connection beside the stalled one goes on" );
+    free( answer ); answer = NULL;
+    trickle_sender( &ep, family );
+    check( request( &ep, conn, (const BYTE *)"ping", 4, &rstatus, &answer, &len ) && len == 4,
+           "the connection beside the trickling one goes on" );
     free( answer ); answer = NULL;
     deaf_client();
     check( request( &ep, conn, (const BYTE *)"ping", 4, &rstatus, &answer, &len ) && len == 4,

@@ -181,7 +181,12 @@ processes reach it.
      (`GetNamedPipeClientProcessId`, `OpenProcess`, `OpenProcessToken`). User and session must be the broker's in
      both, and the package full name and application id must be the same in both (or both absent). Otherwise the
      caller is refused. A reused process id can therefore only cause a refusal, never another identity; this
-     matters most for `HOST`.
+     matters most for `HOST`. What binds the identity are two server rules: a thread token is always an
+     impersonation token (B257, as on Windows) and a pending context never reaches an impersonation duplicate
+     (B254). The cross-check is defence in depth. Before B257 it was the only guard against a pending package on a
+     primary token used as the thread token to open the pipe and then settled by starting the package's image with
+     it (`CreateProcessAsUser`); `brokertest`'s token swap case covers that route (with B257: `ERROR_BAD_TOKEN_TYPE`
+     at `SetThreadToken`).
 
   Through `TokenWinePackage` the identity gives the caller's package family and application (empty for a desktop
   program). Nothing the client says about itself is trusted. (`NtQueryWexPipeCallerBinding` is answered for session
@@ -237,13 +242,23 @@ processes reach it.
     `ResourceLimitsExceeded`. The reservation is released when the receiver has acknowledged the message's last
     byte. A message never goes on with a hole or without its reservation: a held chunk that cannot be queued, or a
     reservation that cannot be recorded, closes the connection with `ResourceLimitsExceeded` (review R1, R5).
-  * (d') **Progress.** A sender that started a message and sends nothing for 30 s (`BROKER_PROGRESS_MS`) while its
-    window has room loses the connection (`ResourceLimitsExceeded`), and the message's reservation or place in line
-    goes with it (R2). Time spent waiting for acknowledgements does not count.
-  * (d'') **Queues.** Everything the broker queues toward a client counts against that client's cap (48 MB, each
-    message with a 64-byte overhead), control replies included. Data over the cap closes its connection; a control
-    reply over it means the client does not read, and the broker ends that client (R3). Opens that wait for a
-    provider count against the 32 connections of the process (R4).
+  * (d') **Progress, in bytes.** A sender that started a message and leaves its window's room unused for 30 s
+    (`BROKER_PROGRESS_MS`) loses the connection (`ResourceLimitsExceeded`), and the message's reservation or place in
+    line goes with it (R2). The timer starts with the message and restarts only when a chunk fills the window, the
+    message ends, or an acknowledgement gives room to a sender whose window was full (second review C3): a byte now
+    and then does not keep a reservation alive, and time spent waiting for acknowledgements does not count. A chunk
+    over the window (held and unacknowledged bytes together) is a protocol break, `CLOSED Unknown` (N3).
+  * (d'') **Queues.** Each message the broker queues toward a client costs its bytes plus 64. Data counts against
+    the client's cap (48 MB) and the broker's (256 MB); over either it closes its connection
+    (`ResourceLimitsExceeded`). Control messages (acknowledgements, `OPENED`, `CLOSED`, `INCOMING`, ...) count only
+    against the client's control cap (1 MB, `BROKER_CLIENT_CONTROL`): one over it means the client does not read, and
+    the broker ends that client (R3). A full broker never ends a client that reads (C1); the control headroom is at
+    most 64 clients times 1 MB. An open toward a provider whose control queue is over half its cap gets
+    `AppUnavailable` (AppServiceConnectionStatus has no resource-limits value), so other apps' opens and closes refuse
+    the opener, never end the provider (N2).
+  * (d''') **Per process.** Connections (32, both ends), opens waiting for a provider (counted with them, R4) and a
+    sender's share are added up over all of a process's pipes; the broker serves at most 64 pipes at once, and a
+    client over that waits for a pipe instance (C2).
   * (e) **Acknowledgements come from the receiving end's pipe reader**, as soon as a chunk is copied into the
     message being assembled, never from the application's `RequestReceived` handler. A handler that calls back
     into the other end while a large frame is arriving cannot deadlock the connection.

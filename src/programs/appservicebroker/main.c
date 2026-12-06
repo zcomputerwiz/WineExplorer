@@ -19,6 +19,9 @@
  *  - A caller is the client's token the Wine server recorded when the pipe was opened, read by impersonation, cross-
  *    checked against the client process's token (identify_caller): user and session must be the broker's, package
  *    and application the same in both. Its package and application never come from a message.
+ *  - The relay's limits on connections, waiting opens and a sender's share are per process, added up over all of a
+ *    process's pipes (struct process), and at most BROKER_MAX_CLIENTS pipes are served at once (a client over that
+ *    waits for a pipe instance, ERROR_PIPE_BUSY): C2.
  *  - Nothing a message carries is logged beyond names and sizes.
  */
 
@@ -34,6 +37,7 @@ WINE_DEFAULT_DEBUG_CHANNEL(appsvcbroker);
 static SID *own_sid;
 static DWORD own_session;
 static LONG active_clients;
+static HANDLE client_slots;     /* semaphore: BROKER_MAX_CLIENTS pipe instances and client threads (C2) */
 
 static SID *token_user_sid( HANDLE token )
 {
@@ -142,12 +146,16 @@ static HANDLE client_process_token( HANDLE pipe, ULONG *pid )
     return token;
 }
 
-/* Who opened the pipe (§2). The identity is the client's token the server recorded at open, read by impersonation;
- * a pending package context never reaches such a token (B254), so its package is one an image vouched for. The
- * client process's own token, found by the recorded process id, is the cross-check: user, session, package full name
- * and application id must be the same in both. A process id that was reused can only make them differ, so a race
- * refuses the caller and never gives it another identity. Nothing the client says about itself counts. FALSE refuses
- * the caller. */
+/* Who opened the pipe (§2). The identity is the client's token the server recorded at open, read by impersonation.
+ * Two server rules bind it: a thread token is always an impersonation token (B257: a primary token is refused, as on
+ * Windows), so the recorded token is never a primary token whose pending package an image check could settle later,
+ * and a pending package context never reaches an impersonation duplicate (B254). The client process's own token,
+ * found by the recorded process id, is the cross-check, as defence in depth: user, session, package full name and
+ * application id must be the same in both. (Before B257 it was the guard against a pending package on a primary
+ * token used as the thread token to open the pipe and then settled by CreateProcessAsUser of the package's image;
+ * brokertest's token_swap case.) A process id that was reused can only make the two differ, so a race refuses the
+ * caller and never gives it another identity. Nothing the client says about itself counts. FALSE refuses the
+ * caller. */
 static BOOL identify_caller( HANDLE pipe, struct client *client )
 {
     struct identity bound, process;
@@ -234,6 +242,7 @@ static DWORD WINAPI client_thread( void *arg )
                 WARN( "a caller of another user or session was refused\n" );
                 break;
             }
+            if (!relay_client_identified( client )) break;
             identified = TRUE;
             TRACE( "pid %lu: %s\n", client->pid, client->packaged ?
                    wine_dbg_sprintf( "%s!%s", debugstr_w( client->family ), debugstr_w( client->app_id ) ) :
@@ -265,6 +274,7 @@ done:
     DisconnectNamedPipe( pipe );
     CloseHandle( pipe );
     InterlockedDecrement( &active_clients );
+    ReleaseSemaphore( client_slots, 1, NULL );
     return 0;
 }
 
@@ -315,11 +325,15 @@ int __cdecl wmain( int argc, WCHAR *argv[] )
     if (!(ov.hEvent = CreateEventW( NULL, TRUE, FALSE, NULL ))) return 1;
     /* AppContainer clients check the server with wex_pipe_server_is */
     wex_pipe_grant_appcontainers();
+    if (!(client_slots = CreateSemaphoreW( NULL, BROKER_MAX_CLIENTS, BROKER_MAX_CLIENTS, NULL ))) return 1;
     if (!(thread = CreateThread( NULL, 0, timer_thread, NULL, 0, NULL ))) return 1;
     CloseHandle( thread );
 
     for (;;)
     {
+        /* a pipe instance only with a free slot: the clients' threads and pipes are bounded (C2); every client
+         * holds its slot until its thread ends, so while none is free the broker is not idle */
+        while (WaitForSingleObject( client_slots, BROKER_IDLE_MS ) == WAIT_TIMEOUT) continue;
         if ((pipe = wex_pipe_create( name, sddl, first, APPSERVICE_PIPE_MESSAGE )) == INVALID_HANDLE_VALUE)
         {
             if (first)
@@ -342,12 +356,14 @@ int __cdecl wmain( int argc, WCHAR *argv[] )
                 if (wait != WAIT_OBJECT_0)
                 {
                     CloseHandle( pipe );
+                    ReleaseSemaphore( client_slots, 1, NULL );
                     continue;
                 }
             }
             else if (GetLastError() != ERROR_PIPE_CONNECTED)
             {
                 CloseHandle( pipe );
+                ReleaseSemaphore( client_slots, 1, NULL );
                 continue;
             }
         }
@@ -357,6 +373,7 @@ int __cdecl wmain( int argc, WCHAR *argv[] )
             InterlockedDecrement( &active_clients );
             DisconnectNamedPipe( pipe );
             CloseHandle( pipe );
+            ReleaseSemaphore( client_slots, 1, NULL );
             continue;
         }
         CloseHandle( thread );
