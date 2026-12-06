@@ -1813,9 +1813,11 @@ static int install( const WCHAR *package, BOOL development, BOOL machine )
         goto done;
     }
     file = CreateFileW( temp_path, GENERIC_WRITE, 0, NULL, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL );
+    /* on disk before it is published: after a crash a renamed record must never be empty or partial, since a corrupt
+     * framework record stops every dependent package from starting (review N3) */
     if (file == INVALID_HANDLE_VALUE ||
         !WriteFile( file, record, wcslen( record ) * sizeof(WCHAR), &written, NULL ) ||
-        written != wcslen( record ) * sizeof(WCHAR))
+        written != wcslen( record ) * sizeof(WCHAR) || !FlushFileBuffers( file ))
     {
         fail( L"cannot write the catalog record (error %lu)", GetLastError() );
         if (file != INVALID_HANDLE_VALUE) CloseHandle( file );

@@ -129,6 +129,16 @@ the broker treats the record as corrupt. The checks:
 reader, `wexappx` and the broker all use it; `wexappx` runs `wex_record_check` on every record before it writes it.
 Only `kernelbase`'s package-information reader stays lenient (it reads, and never decides on, a record).
 
+**Dependencies fail closed (phase 3f).** The server checks the record of every dependency of the package it makes a
+context for, as strictly as the package's own. A dependency's record that fails the check (framework or not), or that
+is there but cannot be read as a file (a link, a directory, no access), makes the context corrupt: a new start of
+the dependent application fails with `STATUS_FILE_CORRUPT_ERROR` (0xD0000102); running processes are not affected. A
+dependency that is not installed, a well-formed record that is not a framework's, and classes over the table limit
+are left out as before. A `dependency` line must name a valid package full name, or the record is corrupt.
+`wexappx` flushes a record before it publishes it, so a crash never leaves an empty record under a framework's
+name. This puts the machine catalog's folders under the same rule as the rest of the machine root: root or session 0
+owns them, and only the machine group may write besides the owner.
+
 The Store's manifest (lab copy) goes through this grammar with no change: its record gets four `appservice` lines
 and two `fulltrust` lines.
 

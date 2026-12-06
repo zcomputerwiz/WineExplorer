@@ -116,6 +116,17 @@ for arch in x64 x86; do
         sleep 2
         if [ ! -f "$output" ] && grep -q 'D0000102' "$out/launch-corrupt.log"; then note "$arch PASS a corrupt framework record fails the dependent package's start"
         else note "$arch FAIL a corrupt framework record did not fail the start"; overall=1; fi
+        # a record that is there but cannot be read as a file is corrupt too, never "not installed" (review N2)
+        for kind in directory symlink; do
+            rm -f "$record"
+            if [ "$kind" = directory ]; then mkdir "$record"; else ln -s "$out/framework-record.bak" "$record"; fi
+            rm -f "$output"
+            wine_run "$out/launch-$kind.log" "$u10/$arch/launcher.exe" "$family!Dep" positive 'C:\u1out\dep.txt' "$full" || true
+            sleep 2
+            if [ ! -f "$output" ] && grep -q 'D0000102' "$out/launch-$kind.log"; then note "$arch PASS a framework record replaced by a $kind fails the start"
+            else note "$arch FAIL a framework record replaced by a $kind did not fail the start"; overall=1; fi
+            rm -rf "$record"
+        done
         cp "$out/framework-record.bak" "$record"
         rm -f "$output"
         wine_run "$out/launch-machine.log" "$u10/$arch/launcher.exe" "$family!Dep" positive 'C:\u1out\dep.txt' "$full" || true
