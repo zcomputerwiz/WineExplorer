@@ -42,6 +42,8 @@ if [ -n "$NOACK" ]; then
     [ "$RC" = 0 ] && echo "PASS a native that never answers ends in the bound" || echo "FAIL (logs in $OUT)"
     exit $RC
 fi
+# The unforced SNAP run is also the regression for KNOWN_BUGS BINT-5: under waylanddpi a native that answers its first
+# placement with a size of its own was never hosted; wexcomp now adopts that first group (comp.log names it).
 declare -A BASE
 if [ -n "$SNAP" ]; then
     for mode in $MODES; do
@@ -50,7 +52,14 @@ if [ -n "$SNAP" ]; then
         env "${native_env[@]}" ${experimental:+WINE_EXPERIMENTAL=$experimental} OUT="$o" CASE=$CASE OUTPUTS=2 NAMES=foot \
             bash "$SELF_DIR/wayland-placement-cases.sh" > "$o/result.txt" 2>&1
         BASE[$mode]=$(grep -c '^configure' "$o/foot.log")
-        echo "unforced run ($mode, snap $SNAP): $(grep -q '^PASS placement case' "$o/result.txt" && echo passes || echo FAILS), ${BASE[$mode]} configures"
+        first=$(grep -c "not at its frame's first client box" "$o/comp.log" 2>/dev/null)
+        if grep -q '^PASS placement case' "$o/result.txt"; then
+            echo "PASS unforced run ($mode, snap $SNAP): ${BASE[$mode]} configures, first group adopted ${first:-0} time(s)"
+        else
+            echo "FAIL unforced run ($mode, snap $SNAP): ${BASE[$mode]} configures (KNOWN_BUGS BINT-5 if never hosted)"
+            grep '^FAIL' "$o/result.txt" | head -4 | sed 's/^/    /'
+            RC=1
+        fi
     done
 fi
 for mode in $MODES; do
