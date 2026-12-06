@@ -8335,3 +8335,6 @@ The session starter (closes BAPPS-1, 2026-12-06):
   file (`installer/dbus/session`), `package-wine.sh`. APP_SERVICES.md §3, "The session starter".
 - `dlls/windows.applicationmodel/appservice_link.c`, the fixup's follow-ups: the rehoster on a re-armed threadpool
   timer (no WORK_REHOST); a lazy re-HOST over the next link after the rehoster gave up (BAPPS-2).
+- Same file, review round (C2, N1): the app's own `WexAppServiceHost` bumps a host generation and drops the lost
+  callback, so no rehoster registers an old callback over it; the pipe wait counts from after the starter's call.
+  WineExplorer's side (C1): the starter gives the broker a whitelisted environment (KNOWN_BUGS BAPPS-3 for the bus).

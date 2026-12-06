@@ -330,7 +330,10 @@ After the client end's review (E1-E4, 2026-12-06):
   times; each time the same provider process answers again.
 * Follow-ups (with the session starter): the rehoster is a threadpool timer re-armed between tries, so no thread
   waits; after its last try the next link the process opens registers the host again at once (lazy re-HOST,
-  KNOWN_BUGS BAPPS-2; a refusal is still final). The inline INCOMING's callback runs on the reader thread and would
+  KNOWN_BUGS BAPPS-2; a refusal is still final). The app's own `WexAppServiceHost` call wins over a rehoster: it
+  drops the lost callback, and a rehoster that was started before it (a generation count) neither registers its old
+  callback nor gives up into a lost one. The wait for the broker's pipe counts from after the starter's call
+  returns. The inline INCOMING's callback runs on the reader thread and would
   deadlock the link if it waited for broker traffic: accepted, only when the thread pool is exhausted.
 
 **Who starts the broker (orchestrator's decision, 2026-12-06).** In phase 3 the client end starts it: when no broker
@@ -358,8 +361,15 @@ up to 10 s for the pipe (a new Wine process) and checks the server's image as be
   caller's is read. It refuses to run as root (no user session runs as root, and nothing on the app-service path may: the broker is
   what AppContainer programs talk to) or set-id, takes the name with DO_NOT_QUEUE (a second starter exits),
   and runs `/usr/local/bin/wine C:\windows\system32\appservicebroker.exe` in its own Unix session, with no
-  descriptors of its own, the bus's activation environment (the session's prefix: `WINEPREFIX`, else `~/.wine`) and
-  that prefix's system32 as its directory.
+  descriptors of its own and that prefix's system32 as its directory. The broker's environment is a whitelist from
+  the bus's activation environment, never all of it: every process of the user (Low and AppContainer ones too) could
+  set that environment, and the broker is the identity boundary for AppContainer callers. It gets `HOME`, `USER`,
+  `LOGNAME`, `XDG_RUNTIME_DIR`, `DBUS_SESSION_BUS_ADDRESS`, `LANG` and `LC_*`; `WINEPREFIX` only when it is an
+  absolute path to a directory (not a symbolic link, `lstat`) owned by the user, else none (`~/.wine`); and a fixed
+  `PATH`. No `LD_*`, `WINEDLL*`, `WINELOADER`, `WINESERVER` or `WINEDEBUG`.
+* The session bus is open to every process of the user's uid today, sandboxed ones included (they have no Unix
+  containment yet). When they get it, the bus must be closed to them and an AppContainer caller's start needs another
+  route (KNOWN_BUGS BAPPS-3).
 * The broker started this way has no Windows parent: the Wine server gives it the session's logon token, filtered as
   the user's explorer has it (`session_logon_token`), so an ordinary, unelevated token whoever asked. In Safe Mode an
   administrator's session token is the full one, so neither start passes the rule there and app services are
@@ -376,7 +386,9 @@ test at Low integrity (its token fails the broker's rule, as an AppContainer's d
 not an AppContainer in the lab's compatibility mode) opens toward a missing family, first with no session bus
 (AppUnavailable, the client end may not start the broker) and then on a private session bus (`dbus-run-session`
 with the starter's service file), where it gets AppNotInstalled from the broker the starter started, which serves
-the pipe.
+the pipe. The bus's environment there carries `LD_PRELOAD` and `WINEDLLOVERRIDES` markers the caller does not have;
+the round reads the broker's `/proc/<pid>/environ` and checks that neither marker nor any other excluded variable
+reached it, and that it has the fixed `PATH` and the run's `WINEPREFIX`.
 
 **The provider end before phase 4.** `WexAppServiceHost( callback, context )` is a private export of
 `windows.applicationmodel` (`include/wine/appservice_host.h`), for `windows.applicationmodel` itself, phase 4's

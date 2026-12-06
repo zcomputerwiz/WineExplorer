@@ -59,30 +59,81 @@ static long long now_ms( void )
     return ts.tv_sec * 1000LL + ts.tv_nsec / 1000000;
 }
 
-/* the prefix's system32 as a Unix path, for the broker's current directory; empty when unknown */
-static void system_dir( char *dir, size_t size )
+/* WINEPREFIX from the activation environment, only when it is an absolute path to a directory (not a symbolic
+ * link) owned by this user; NULL otherwise, and Wine then uses ~/.wine */
+static const char *checked_prefix( void )
 {
-    const char *prefix = getenv( "WINEPREFIX" ), *home = getenv( "HOME" );
+    const char *prefix = getenv( "WINEPREFIX" );
+    struct stat st;
+
+    if (!prefix || prefix[0] != '/' || lstat( prefix, &st ) || !S_ISDIR( st.st_mode ) || st.st_uid != getuid())
+        return NULL;
+    return prefix;
+}
+
+/* the prefix's system32 as a Unix path, for the broker's current directory; empty when unknown */
+static void system_dir( const char *prefix, char *dir, size_t size )
+{
+    const char *home = getenv( "HOME" );
     struct stat st;
     int len;
 
     dir[0] = 0;
-    if (prefix && prefix[0] == '/') len = snprintf( dir, size, "%s/drive_c/windows/system32", prefix );
+    if (prefix) len = snprintf( dir, size, "%s/drive_c/windows/system32", prefix );
     else if (home && home[0] == '/') len = snprintf( dir, size, "%s/.wine/drive_c/windows/system32", home );
     else return;
     if (len < 0 || (size_t)len >= size || stat( dir, &st ) || !S_ISDIR( st.st_mode )) dir[0] = 0;
 }
 
+/* The broker's environment: a short list from the activation environment, never the rest of it. Every Wine process
+ * of the user (Low and AppContainer ones too) has this uid and could set the session bus's activation environment,
+ * and the broker is the identity boundary for AppContainer callers: no LD_*, WINEDLL*, WINELOADER, WINESERVER or
+ * WINEDEBUG. NULL when out of memory. */
+#define BROKER_PATH "PATH=/usr/local/bin:/usr/bin:/bin"
+
+static char **broker_environment( const char *prefix )
+{
+    static const char * const names[] =
+        { "HOME", "USER", "LOGNAME", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS", "LANG" };
+    extern char **environ;
+    size_t count = 0, i, n;
+    char **env, **e;
+
+    for (e = environ; *e; e++) count++;
+    if (!(env = calloc( count + 3, sizeof(*env) ))) return NULL;
+    n = 0;
+    for (e = environ; *e; e++)
+    {
+        const char *eq = strchr( *e, '=' );
+        size_t len = eq ? (size_t)(eq - *e) : 0;
+
+        if (!len) continue;
+        if (len > 3 && !strncmp( *e, "LC_", 3 )) env[n++] = *e;
+        else if (len == 10 && !strncmp( *e, "WINEPREFIX", 10 )) { if (eq + 1 == prefix) env[n++] = *e; }
+        else for (i = 0; i < sizeof(names) / sizeof(names[0]); i++)
+            if (strlen( names[i] ) == len && !strncmp( *e, names[i], len )) { env[n++] = *e; break; }
+    }
+    env[n++] = (char *)BROKER_PATH;
+    env[n] = NULL;
+    return env;
+}
+
 static pid_t start_broker( void )
 {
-    char dir[PATH_MAX];
+    const char *prefix = checked_prefix();
+    char dir[PATH_MAX], **env;
     pid_t pid;
     int fd;
 
-    system_dir( dir, sizeof(dir) );
-    if ((pid = fork()) != 0) return pid;
+    system_dir( prefix, dir, sizeof(dir) );
+    if (!(env = broker_environment( prefix ))) return -1;
+    if ((pid = fork()) != 0)
+    {
+        free( env );
+        return pid;
+    }
 
-    /* the child: its own session, no descriptors of ours, the session's environment as the bus passed it */
+    /* the child: its own session, no descriptors of ours, the environment above */
     setsid();
     if ((fd = open( "/dev/null", O_RDWR )) >= 0)
     {
@@ -101,7 +152,11 @@ static pid_t start_broker( void )
     }
     if (dir[0] && chdir( dir )) dir[0] = 0;
     if (!dir[0] && chdir( "/" )) _exit( 126 );
-    execl( WEX_WINE_LOADER, "wine", BROKER_IMAGE, (char *)NULL );
+    {
+        char *argv[] = { (char *)"wine", (char *)BROKER_IMAGE, NULL };
+
+        execve( WEX_WINE_LOADER, argv, env );
+    }
     _exit( 127 );
 }
 

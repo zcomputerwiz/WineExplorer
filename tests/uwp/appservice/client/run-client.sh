@@ -66,12 +66,31 @@ starter_round() {
     if [ "$mode" = absent ]; then
       (unset DBUS_SESSION_BUS_ADDRESS; w "$run/$arch-starter-$mode.log" "$exe" starter - - "$mode"); rc=$?
     else
-      DBUS_SESSION_BUS_ADDRESS= timeout --kill-after=10s 300s dbus-run-session --config-file="$busconf" -- \
+      # markers in the bus's (the activation) environment only, not in the caller's: none may reach the broker
+      DBUS_SESSION_BUS_ADDRESS= LD_PRELOAD=/wex-c1-marker.so WINEDLLOVERRIDES=wexc1marker=n \
+          timeout --kill-after=10s 300s dbus-run-session --config-file="$busconf" -- \
+          env -u LD_PRELOAD WINEDLLOVERRIDES="mscoree,mshtml=" \
           "$build/wine" "$exe" starter - - "$mode" > "$run/$arch-starter-$mode.log" 2>&1; rc=$?
     fi
     tr -d '\r' < "$run/$arch-starter-$mode.log" | sed "s/^/$arch starter $mode: /" | tee -a "$run/summary.txt" |
         grep -E ': (FAIL|ALL PASS|FAILURES)'
     [ "$rc" = 0 ] && grep -q "^$arch starter $mode: ALL PASS" "$run/summary.txt"; check $? "$arch starter ($mode)"
+    if [ "$mode" = started ]; then
+      # C1: the broker the starter ran (it stays BROKER_IDLE_MS) has the whitelisted environment only
+      local pids pid envf envok=1
+      pids=$(pgrep -u "$(id -u)" -f 'appservicebroker\.exe')
+      [ -n "$pids" ] || envok=0
+      for pid in $pids; do
+        envf="$run/$arch-broker-$pid.environ"
+        tr '\0' '\n' < "/proc/$pid/environ" > "$envf" 2>/dev/null || { envok=0; continue; }
+        grep -qE '^(LD_[A-Z_]*|WINEDLL[A-Z_]*|WINELOADER|WINESERVER|WINEDEBUG)=' "$envf" && envok=0
+        grep -q 'wex-c1-marker\|wexc1marker' "$envf" && envok=0
+        grep -qx 'PATH=/usr/local/bin:/usr/bin:/bin' "$envf" || envok=0
+        grep -qx "WINEPREFIX=$WINEPREFIX" "$envf" || envok=0
+        note "$arch broker $pid environment: $(cut -d= -f1 "$envf" | sort | tr '\n' ' ')"
+      done
+      [ "$envok" = 1 ]; check $? "$arch starter: the broker's environment is whitelisted (C1)"
+    fi
     "$WINESERVER" -k 2>/dev/null; "$WINESERVER" -w 2>/dev/null
   done
 }
