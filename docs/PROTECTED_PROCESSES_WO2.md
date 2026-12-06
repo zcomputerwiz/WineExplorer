@@ -203,3 +203,37 @@ extended flag and PEB bits as listed. These are the allowed sets measured on Win
 Not covered yet: a protected creator (dominance between two protected levels and `SAME` from a protected process),
 the K7 requests sent directly with an exact-mask handle, and an inherited debugger or job. The lab flag lets a
 protected probe create further children; that is the next probe mode.
+
+## B245, the exited-process crash, and the rebase onto batch 1174 (2026-12-05)
+
+Wine `claude/b238-wo2-server-core` on development 39b0b2b0, protocol 1014, in this order:
+
+1. **B245** (every build): `new_thread` into another process needs `PROCESS_CREATE_THREAD` on the handle, except for
+   the process's own creator (`initial_creator`, recorded by `new_process`, released once the initial thread
+   exists). On Windows the creator's initial thread is made inside `NtCreateUserProcess` whatever access it asked
+   for; anyone else needs the right (`CreateRemoteThread`).
+2. **The exited-process crash** (every build, found with B245's rows): `new_thread` into a process whose last thread
+   has exited fails with `STATUS_PROCESS_IS_TERMINATING`. Before, the server created the thread in the dead process
+   (its handle table, views and desktop already gone) and crashed: reproduced on plain 19b3dba3 with a
+   `QUERY_LIMITED | SYNCHRONIZE` handle by pid to an exited child, server in the foreground: "wineserver crashed".
+3. **WO-2**, then **D3**. The WO-2 commit also turns two kernel32 todos into passes: `get_process_debug_info` now
+   needs `PROCESS_QUERY_INFORMATION`, so `ProcessDebugPort` and `ProcessDebugFlags` through a limited handle give
+   `STATUS_ACCESS_DENIED` as on Windows (`todo_wine_if(i == ProcessExecuteFlags)` remains for the third class).
+
+`new_process` was full (B216 step 2), so `protection` moved into the padding after `machine` as an `unsigned short`
+(the protocol paragraph above).
+
+Results, WE master 0c250807 + Wine c83913a2, WoW64, wexgpo3, headless (`env -u WAYLAND_DISPLAY -u XDG_RUNTIME_DIR`):
+
+- `b238-pp-probe.c b245` (built with `-DB245_REQ_NEW_THREAD` from the build's `server_protocol.h`: 8 after B216,
+  2 before), 64- and 32-bit: a `QUERY_LIMITED | SYNCHRONIZE` handle by pid gets 0xC0000022 for a suspended and for an
+  exited child; a `PROCESS_CREATE_THREAD` handle gets 0xC0000022 for the suspended child (it has its thread) and
+  0xC000010A for the exited one, as does the creator's own handle; normal, `CREATE_SUSPENDED` and other-architecture
+  children start and exit 0 (64 → 32 and 32 → 64).
+- Lab probe (`-DWEX_B238_PP_LAB_TEST`): 547 rows each width, identical to the run on 19b3dba3.
+- `ntdll:info`: 0 failures, 64- and 32-bit.
+- `kernel32:process` against plain development 19b3dba3 (assembled base build, same machine and environment):
+  48 failures each width in both. The 43 `process.c:N: Test failed` lines that match are identical, with identical
+  messages, and all lie in `test_Console` (lines 1648-1742) and `test_StdHandleInheritance` (3715-3724), the
+  headless console and standard-handle cases that need a terminal; the summary's other 5 do not match the line
+  pattern in either build. 0 new failures, no "succeeded inside todo".

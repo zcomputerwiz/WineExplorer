@@ -277,8 +277,10 @@ struct raw_call
 };
 typedef char raw_count_offset[(offsetof(struct raw_call, count) == 88) ? 1 : -1];
 
+/* REQ_new_thread from the tested build's include/wine/server_protocol.h (its place in enum request): pass it with
+ * -DB245_REQ_NEW_THREAD=N. 2 up to development 19b3dba3; B216 step 2 (batch 1174) moved it. */
 #ifndef B245_REQ_NEW_THREAD
-#define B245_REQ_NEW_THREAD 2      /* REQ_new_thread: the third request since the protocol began */
+#error "build with -DB245_REQ_NEW_THREAD=<REQ_new_thread of the tested build>"
 #endif
 typedef unsigned int (__cdecl *server_call_fn)( void * );
 
@@ -342,15 +344,19 @@ static int b245_rows( const char *self, const char *other )
     }
     limited = OpenProcess( PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, FALSE, pi.dwProcessId );
     full = OpenProcess( PROCESS_CREATE_THREAD, FALSE, pi.dwProcessId );
+    printf( "ROW b245 handles | limited=%08lx create-thread=%08lx creator=%08lx\n", granted( limited ),
+            granted( full ), granted( pi.hProcess ) );
     printf( "ROW b245 suspended limited | %08lx\n", raw_new_thread( call, limited ) );
     printf( "ROW b245 suspended create-thread | %08lx\n", raw_new_thread( call, full ) );
 
-    /* the same child once it has exited: create_thread refuses a terminating process, so the access check is
-     * what tells the two handles apart (before B245 both got STATUS_PROCESS_IS_TERMINATING) */
+    /* the same child once it has exited: the limited handle is refused for its access (0xC0000022), the others
+     * because the process is gone (0xC000010A). Before B245 and its companion fix, the first of these rows
+     * crashed the wineserver. */
     ResumeThread( pi.hThread );
     WaitForSingleObject( pi.hProcess, 30000 );
     printf( "ROW b245 exited limited | %08lx\n", raw_new_thread( call, limited ) );
     printf( "ROW b245 exited create-thread | %08lx\n", raw_new_thread( call, full ) );
+    printf( "ROW b245 exited creator | %08lx\n", raw_new_thread( call, pi.hProcess ) );
     CloseHandle( limited );
     CloseHandle( full );
     CloseHandle( pi.hProcess );
