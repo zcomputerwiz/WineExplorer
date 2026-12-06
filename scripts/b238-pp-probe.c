@@ -321,6 +321,28 @@ static void start_row( const char *what, const char *exe, DWORD flags )
     CloseHandle( pi.hThread );
 }
 
+/* NtCreateThreadEx into process, suspended, at ExitThread (the same address in a child of the same architecture);
+ * a thread that was created is terminated at once. Returns the status. */
+typedef NTSTATUS (WINAPI *ncte_fn)( HANDLE *, ACCESS_MASK, void *, HANDLE, void *, void *, ULONG, SIZE_T, SIZE_T,
+                                    SIZE_T, void * );
+static NTSTATUS api_thread( HANDLE process )
+{
+    ncte_fn create = (ncte_fn)(void *)GetProcAddress( GetModuleHandleA( "ntdll.dll" ), "NtCreateThreadEx" );
+    void *start = (void *)GetProcAddress( GetModuleHandleA( "kernel32.dll" ), "ExitThread" );
+    HANDLE thread = NULL;
+    NTSTATUS status;
+
+    if (!create) return 0xffffffff;
+    status = create( &thread, THREAD_ALL_ACCESS, NULL, process, start, NULL, 1 /* create suspended */, 0, 0, 0,
+                     NULL );
+    if (!status && thread)
+    {
+        TerminateThread( thread, 0 );
+        CloseHandle( thread );
+    }
+    return status;
+}
+
 static int b245_rows( const char *self, const char *other )
 {
     server_call_fn call = (server_call_fn)(void *)GetProcAddress( GetModuleHandleA( "ntdll.dll" ), "wine_server_call" );
@@ -333,9 +355,8 @@ static int b245_rows( const char *self, const char *other )
     start_row( "b245 start suspended", self, CREATE_SUSPENDED );
     if (other) start_row( "b245 start other-arch", other, 0 );
     if (other) start_row( "b245 start other-arch suspended", other, CREATE_SUSPENDED );
-    if (!call) { printf( "ROW b245 raw | skip (no wine_server_call: not Wine)\n" ); return 0; }
 
-    /* a suspended child: its initial thread exists, so every second thread from outside is refused */
+    /* a suspended child, then the same child once it has exited */
     snprintf( cmd, sizeof(cmd), "\"%s\" child", self );
     if (!CreateProcessA( self, cmd, NULL, NULL, FALSE, CREATE_SUSPENDED, NULL, NULL, &si, &pi ))
     {
@@ -346,17 +367,32 @@ static int b245_rows( const char *self, const char *other )
     full = OpenProcess( PROCESS_CREATE_THREAD, FALSE, pi.dwProcessId );
     printf( "ROW b245 handles | limited=%08lx create-thread=%08lx creator=%08lx\n", granted( limited ),
             granted( full ), granted( pi.hProcess ) );
-    printf( "ROW b245 suspended limited | %08lx\n", raw_new_thread( call, limited ) );
-    printf( "ROW b245 suspended create-thread | %08lx\n", raw_new_thread( call, full ) );
+    /* NtCreateThreadEx, measurable on Windows too (on Wine a thread in another process goes through an APC to
+     * it, not new_thread) */
+    printf( "ROW b245 api suspended limited | %08lx\n", api_thread( limited ) );
+    printf( "ROW b245 api suspended create-thread | %08lx\n", api_thread( full ) );
+    /* the raw server request (Wine only): the initial thread exists, so every second thread from outside is
+     * refused (a Wine limit of this request) */
+    if (call)
+    {
+        printf( "ROW b245 suspended limited | %08lx\n", raw_new_thread( call, limited ) );
+        printf( "ROW b245 suspended create-thread | %08lx\n", raw_new_thread( call, full ) );
+    }
 
-    /* the same child once it has exited: the limited handle is refused for its access (0xC0000022), the others
-     * because the process is gone (0xC000010A). Before B245 and its companion fix, the first of these rows
-     * crashed the wineserver. */
+    /* exited: the limited handle is refused for its access (0xC0000022), the others because the process is gone
+     * (0xC000010A). Before B245 and its companion fix, the first raw row crashed the wineserver. */
     ResumeThread( pi.hThread );
     WaitForSingleObject( pi.hProcess, 30000 );
-    printf( "ROW b245 exited limited | %08lx\n", raw_new_thread( call, limited ) );
-    printf( "ROW b245 exited create-thread | %08lx\n", raw_new_thread( call, full ) );
-    printf( "ROW b245 exited creator | %08lx\n", raw_new_thread( call, pi.hProcess ) );
+    printf( "ROW b245 api exited limited | %08lx\n", api_thread( limited ) );
+    printf( "ROW b245 api exited create-thread | %08lx\n", api_thread( full ) );
+    printf( "ROW b245 api exited creator | %08lx\n", api_thread( pi.hProcess ) );
+    if (call)
+    {
+        printf( "ROW b245 exited limited | %08lx\n", raw_new_thread( call, limited ) );
+        printf( "ROW b245 exited create-thread | %08lx\n", raw_new_thread( call, full ) );
+        printf( "ROW b245 exited creator | %08lx\n", raw_new_thread( call, pi.hProcess ) );
+    }
+    else printf( "ROW b245 raw | skip (no wine_server_call: not Wine)\n" );
     CloseHandle( limited );
     CloseHandle( full );
     CloseHandle( pi.hProcess );

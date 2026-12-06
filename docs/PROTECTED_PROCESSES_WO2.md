@@ -230,6 +230,21 @@ Results, WE master 0c250807 + Wine c83913a2, WoW64, wexgpo3, headless (`env -u W
   exited child; a `PROCESS_CREATE_THREAD` handle gets 0xC0000022 for the suspended child (it has its thread) and
   0xC000010A for the exited one, as does the creator's own handle; normal, `CREATE_SUSPENDED` and other-architecture
   children start and exit 0 (64 → 32 and 32 → 64).
+- Windows 11 host (build 26300, unelevated, `C:\Excluded\b238`), the same mode's `NtCreateThreadEx` rows ("api"),
+  suspended then exited child:
+
+  | Handle | Windows 64 | Wine 64 | Windows 32 (WoW64) | Wine 32 |
+  |---|---|---|---|---|
+  | `QUERY_LIMITED \| SYNCHRONIZE`, suspended | C0000022 | C0000022 | C0000022 | C0000022 |
+  | `PROCESS_CREATE_THREAD` alone, suspended | 0 (created) | 0 | C0000022 | C0000022 |
+  | `QUERY_LIMITED \| SYNCHRONIZE`, exited | C0000022 | C0000022 | C0000022 | C0000022 |
+  | `PROCESS_CREATE_THREAD` alone, exited | C000010A | C000010A | C0000022 | C0000022 |
+  | creator's handle (`0x1fffff`), exited | C000010A | C000010A | C0000022 | C000010A |
+
+  So on Windows `PROCESS_CREATE_THREAD` is the right that matters (B245) and an exited target answers
+  `STATUS_PROCESS_IS_TERMINATING` (the crash fix). A WoW64 caller needs more than `PROCESS_CREATE_THREAD`; the one
+  difference (last row, 32-bit) is Wine's WoW64 layer, unchanged by these commits. On Wine a thread created in
+  another process through the API goes to that process as an APC; the raw rows test the server request itself.
 - Lab probe (`-DWEX_B238_PP_LAB_TEST`): 547 rows each width, identical to the run on 19b3dba3.
 - `ntdll:info`: 0 failures, 64- and 32-bit.
 - `kernel32:process` against plain development 19b3dba3 (assembled base build, same machine and environment):
