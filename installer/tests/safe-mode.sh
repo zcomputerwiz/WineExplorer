@@ -141,8 +141,11 @@
 #                nothing installed; after the install, the backend's verification passes, the directory, ComponentPath
 #                and every class of the receipt registered to windows.ui.xaml.dll; after the uninstall, none of them.
 #                The guest downloads from GitHub (QEMU's user network) unless WEX_TEST_XAML_ZIP names the zip, which is
-#                then put in the component cache before the start. The prepared terms (under /etc) and the helper are
-#                removed on the stopped disk afterwards, outside the records. Only when named.
+#                then put in the component cache before the start. The log says which source the install used and,
+#                for the cache, the zip's digest against the backend's pin; a cached zip that is not the pinned one
+#                (a pin change without a new cache) fails the phase instead of falling back to a download. The
+#                prepared terms (under /etc) and the helper are removed on the stopped disk afterwards, outside the
+#                records. Only when named, or in the chain's default stages.
 # Provisioning also gives the Administrator account a random test password ($OUT/admin-password) and adds the
 # account wexhidden ("Hidden Test", no password) with a value of 0 under SpecialAccounts\UserList in the logon
 # prefix's registry.
@@ -1874,6 +1877,19 @@ phase_uwpxaml() {   # setup's component uwp-xaml: install and uninstall through 
     out=$(uwpxaml_state)
     echo "  before: $out"
     case "$out" in "installed=no receipt=no dir=no path=no "*) ;; *) fail "uwp-xaml is not absent on the fresh image: ${out:-no answer}" ;; esac
+    # where the payload comes from, against the installed backend's pin: a cached zip that is not the pinned one is a
+    # failure, never a quiet download (the host's cache must change with the pin)
+    out=$(as_root "python3 $PROBES/uwpxaml-check.py source" 120 | tr -d '\r' | grep '^source=' | tail -n 1)
+    echo "  payload: $out"
+    case "$out" in
+        "source=cache "*" match=yes") echo "  payload source: cache (WEX_TEST_XAML_ZIP), digest checked against the pin" ;;
+        "source=cache "*) fail "the cached zip does not match the backend's pin (stale WEX_TEST_XAML_ZIP?): $out" ;;
+        "source=download "*" stale=-")
+            [ -z "$XAML_ZIP" ] || fail "WEX_TEST_XAML_ZIP $(basename "$XAML_ZIP") is not the pinned payload's name: $out"
+            echo "  payload source: download (no cached zip)" ;;
+        "source=download "*) fail "the cache holds a zip that is not the pinned one (stale after a pin change): $out" ;;
+        *) fail "no answer about the payload's source: ${out:-none}" ;;
+    esac
     # the terms, as Review terms fetches them (a small text from the pinned release)
     out=$(as_root "/usr/local/bin/wex-components --prepare-terms uwp-xaml 2>&1; echo prepare-rc=\$?" 300 | tr -d '\r')
     grep -q '^prepare-rc=0$' <<< "$out" || { grep -v '^prepare-rc=' <<< "$out" | tail -n 5 | sed 's/^/  /'; fail "--prepare-terms failed"; }

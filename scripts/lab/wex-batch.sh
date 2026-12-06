@@ -76,7 +76,20 @@ image() {
             $cc -O2 -o "/var/tmp/wex-probes/display-probe$a.exe" "$REPO/installer/tests/display-probe.c" -luser32 -lgdi32 ||
             return 1
     done
+    # the uwpxaml stage's payload from the host's component cache (outside the repository), so the chain does not
+    # download it from GitHub: the zip of REV's pin, else the newest zip there (a pin change without a new cache: the
+    # stage then fails and says so, instead of downloading); none, and the guest downloads
+    local xcache=/mnt/d/WSL/wex-iso/component-cache/uwp-xaml xname xzip=
+    xname=$(grep -o "xamlshim-[0-9][0-9.]*-win-x64\.zip" "$REPO/scripts/wex-components.py" | head -n 1)
+    if [ -n "$xname" ] && [ -f "$xcache/$xname" ]; then
+        xzip=$xcache/$xname
+    else
+        xzip=$(ls -t "$xcache"/xamlshim-*-win-x64.zip 2>/dev/null | head -n 1)
+    fi
+    if [ -n "$xzip" ]; then part "image: uwpxaml payload from the cache: $(basename "$xzip") (pin: ${xname:-?})"
+    else part "image: uwpxaml payload: no cached zip in $xcache, the guests download ${xname:-it}"; fi
     part "image: chain on ${WEX_BATCH_FWS:-bios uefi}, ${WEX_BATCH_LANES:-3} at once: ${*:-all stages}"
+    WEX_TEST_XAML_ZIP=$xzip \
     VMTEST_DIR=/var/tmp/vmtest-gpt WEX_TEST_PROBES=/var/tmp/wex-probes bash "$REPO/installer/tests/run-chain.sh" \
         -j "${WEX_BATCH_LANES:-3}" --fws "${WEX_BATCH_FWS:-bios uefi}" --iso "$ISO" "$NAME" "$@" \
         > "$LOGS/$NAME-chain.log" 2>&1

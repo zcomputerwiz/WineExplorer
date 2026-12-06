@@ -5,6 +5,10 @@
 installer/tests/safe-mode.sh). Runs as root in the guest; reads only, prints one line.
 
   uwpxaml-check.py digest    the accepted digest of the prepared terms (what the setup front end passes to --install)
+  uwpxaml-check.py source    before the install: where the payload will come from, against the backend's pin:
+                             "source=cache file=NAME sha256=X pin=Y match=yes|no" for the pinned name in the
+                             component cache, "source=download pin=Y stale=NAME,..." when it is not there (stale lists
+                             other zips in the cache: a cache left behind by a pin change, which the backend ignores)
   uwpxaml-check.py state     "installed=yes|no receipt=yes|no dir=yes|no path=yes|no classes=N/M files=N reason=..."
                              (classes: registered to windows.ui.xaml.dll / listed by the receipt, or by the list saved
                              at the last state with a receipt, so that an uninstall can be checked class by class)
@@ -58,12 +62,27 @@ def state(m):
           f'classes={registered}/{len(classes)} files={files} reason={reason}')
 
 
+def source(m):
+    payload = m.uwp_xaml_payload(VERB)
+    cache = m.CACHE / VERB
+    target = cache / payload['name']
+    if target.is_file():
+        digest = m.file_sha256(target)
+        match = digest == payload['sha256'] and target.stat().st_size == payload['size']
+        print(f'source=cache file={target.name} sha256={digest} pin={payload["sha256"]} match={"yes" if match else "no"}')
+        return
+    others = sorted(p.name for p in cache.glob('*.zip')) if cache.is_dir() else []
+    print(f'source=download pin={payload["sha256"]} stale={",".join(others) or "-"}')
+
+
 def main():
-    if len(sys.argv) != 2 or sys.argv[1] not in ('digest', 'state'):
+    if len(sys.argv) != 2 or sys.argv[1] not in ('digest', 'source', 'state'):
         sys.exit(__doc__)
     m = backend()
     if sys.argv[1] == 'digest':
         print('digest=' + m.license_text(VERB)[1])
+    elif sys.argv[1] == 'source':
+        source(m)
     else:
         state(m)
 

@@ -11,8 +11,8 @@
 #   NAME      the installed test disks are NAME-bios and NAME-uefi (VMTEST_DIR, default /var/tmp/vmtest-gpt)
 #   --iso     install them first from FILE.iso (built with --unattended or not: the test's unattend.sif is put in),
 #             both firmwares at once, through Vintner Boot (install-unattended.sh, check-vintner.py)
-#   STAGE     defaults accounts classic rundialog popups shellrestart wayland startrec journal (all when none is named),
-#             waylandrestart, uwpxaml (only when named), or NAME=PHASE,PHASE
+#   STAGE     defaults accounts classic rundialog popups shellrestart wayland startrec journal uwpxaml (all when none
+#             is named), waylandrestart (only when named), or NAME=PHASE,PHASE
 #             for other phases of safe-mode.sh. Each stage on each firmware is one job on its own overlay
 #             (NAME-STAGE-FW), so jobs do not share a disk. The overlays are forked from one provisioned baseline
 #             per firmware (NAME-base-FW: the test accounts and the provisioning boot, once; WEX_CHAIN_BASELINE=0
@@ -20,11 +20,12 @@
 #   -j        jobs at once (default 3). Each VM has 4 GB and 2 CPUs; WSL's memory (15 GB on the test machine) is the
 #             limit, not the CPUs.
 #
-# Environment passed on to safe-mode.sh: WEX_TEST_PROBES, WEX_TEST_WINE, WEX_SAFEMODE_FILES (default installed).
+# Environment passed on to safe-mode.sh: WEX_TEST_PROBES, WEX_TEST_WINE, WEX_SAFEMODE_FILES (default installed),
+# WEX_TEST_XAML_ZIP (uwpxaml; scripts/lab/wex-batch.sh sets it from the host's component cache).
 # Results: /var/tmp/wex-chain/NAME/ (one log per job, the failure screenshots, summary.txt); the exit status is 0
 # when every job passed. A firmware whose install or baseline failed is left out, and the others' stages still run.
 set -u
-usage() { sed -n '7,25p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+usage() { sed -n '7,26p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
 
 LANES=3
 FWS="bios uefi"
@@ -60,7 +61,7 @@ stage_name() { echo "${1%%=*}"; }
 
 STAGES=("$@")
 # the longest first, so the short ones fill the lanes around it
-[ ${#STAGES[@]} -gt 0 ] || STAGES=(defaults startrec wayland classic accounts rundialog popups shellrestart journal)
+[ ${#STAGES[@]} -gt 0 ] || STAGES=(defaults startrec wayland classic accounts rundialog popups shellrestart journal uwpxaml)
 for s in "${STAGES[@]}"; do
     phases_of "$s" >/dev/null || { echo "unknown stage $s"; exit 2; }
 done
