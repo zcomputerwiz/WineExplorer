@@ -1,7 +1,8 @@
 # B238 WO-2: the P1 server core with simulated protection
 
 Work order WO-2 of `docs/PROTECTED_PROCESSES_WORK_ORDERS.md` (design `docs/PROTECTED_PROCESSES.md`, sections 1, 2,
-4 and 6a). Wine branch `claude/b238-wo2-server-core` on development 19b3dba3; this repository's branch
+4 and 6a). Wine branch `claude/b238-wo2-server-core` on development 39b0b2b0 (batch 1174; written and first tested on
+19b3dba3); this repository's branch
 `claude/b238-wo2-probe` holds the probe and this note.
 
 **Nothing here protects a real process.** A shipped build answers every protection request as B206 does (577,
@@ -26,8 +27,11 @@ every build, and with no protected process they change nothing.
 | Queries | `protocol.def`; ntdll `process.c`, `server.c`; wow64 `process.c` | `get_process_info` and `init_first_thread` return the byte; `ProcessProtectionInformation` (class 61; a larger buffer is accepted, size 0 leaves the length alone, measured); `IsProtectedProcess` in the extended basic information; the PEB's `IsProtectedProcess` and `IsProtectedProcessLight` (also in the 32-bit PEB) |
 | Requests | kernelbase `process.c`, ntdll `process.c` | kernelbase sends `PS_ATTRIBUTE_PROTECTION_LEVEL` with the level's byte (`SAME` as it is) and no longer drops the flag for `SAME`; ntdll forwards it to the server instead of refusing it itself; `GetProcessInformation(ProcessProtectionLevelInfo)` (ERROR_BAD_LENGTH for any other size, measured) |
 
-Protocol: `new_process` gains `protection`, `get_process_info` and `init_first_thread` gain a reply byte. The branch
-says 1010; at merge it takes the next free number (1014 expected).
+Protocol 1014: `new_process` gains `protection`, `get_process_info` and `init_first_thread` gain a reply byte. Since
+B216 step 2 filled `new_process` to the 88-byte limit, `protection` is an `unsigned short` in the padding after
+`machine`: the `PS_PROTECTION` byte, or `NEW_PROCESS_PROTECTION_SAME` (0xffff), `_NONE` (0xfffe, no attribute) or
+`_INVALID` (0xfffd, any other value the caller passed; the server answers `STATUS_INVALID_PARAMETER`). ntdll maps
+the attribute's 32-bit value to these; the server maps them back before deciding.
 
 ## The implementation audit (C15, K7)
 
@@ -85,6 +89,41 @@ the handle holds the right, as on Windows.
 | `session0_xproc` lookup by pid (~83) | X3 open | `xproc_open` check (above) |
 | hooks (`hook.c`), window messages, `attach_thread_input` (`queue.c`), console | user32 behaviour | as on Windows: no process right is involved; hook DLLs are judged at the map (design section 3, later work orders) |
 | `request.c` thread lookup (~537) | the server's own fd transfer | the caller's own connection |
+| `open_process`, `open_thread` by id | a new handle | through `alloc_handle()`: checked |
+| `get_process_image_name` by pid | the image name only | as Windows allows by pid (no handle right) |
+| ALPC's `sync_tid` lookup (`alpc.c` ~614) | whether the thread is alive | liveness only, no effect on it |
+| queue, window and winstation lookups by thread id (`queue.c`, `window.c`, `winstation.c`) | user32 state | as on Windows: no process right involved |
+
+## Review (Session 0 reviewer, 2026-12-05): GO as the lab-only server core
+
+Accepted: the four extra changes (creator-only initial thread, `THREAD_RESUME`, levels as bytes, class 61 buffer
+rules). Open items, owed before WO-9 enables protection (D1, D2) or settled since (D3); D4 is a general bug:
+
+- **D1 (measure first):** duplication with the same access checks neither destination nor caller; the predicate
+  runs only on growth. Measure on Windows whether a holder's handle duplicated into an unrelated process is stripped
+  or refused; if so, apply `protection_permits(obj, access, dst)` to every duplication of a protected target. Part of
+  the next probe mode (the probe so far duplicated into itself, which does not tell the cases apart).
+- **D2 (fix):** an inherited job is skipped silently when the creator may not hold `SET_QUOTA|TERMINATE`
+  (Antimalware, Lsa, Authenticode rows), so a process in a job that forbids breakaway escapes it by asking for a
+  protected level. Fail the creation with 5 where the job chain would have kept the process; skip the job only where
+  breakaway is allowed anyway (or follow a Windows measurement with such a job).
+- **D3 (done on the branch):** the explicit debug object at creation now needs the creator to dominate too, as
+  `debug_process` does.
+- **D4 (pre-existing, every build):** `new_thread` into another process takes any handle (access 0) to a process
+  with no running threads; Windows needs `PROCESS_CREATE_THREAD`. Became **B245**, fixed in WO-2's first commit
+  (orchestrator's decision): creating the initial thread needs `PROCESS_CREATE_THREAD` on the handle, except for the
+  process's own creator (recorded by `new_process`, released once the initial thread exists), checked before the
+  running-threads and terminating checks. The protected rule (only `pp_creator`) stays on top of it.
+
+D1 to D3 are tracked in the WO-9 section of `PROTECTED_PROCESSES_WORK_ORDERS.md` (branch
+`claude/b238-protected-design`).
+
+The next probe mode (protected creators, exact-mask K7 requests, inherited debugger and job, D1's measurement) is
+needed before WO-3.
+
+**Assumption, not a measurement:** `protection_dominates()` orders signers by number. Public descriptions of
+Windows' dominance table suggest that not every pair is numeric (Lsa against Antimalware, for example). No Wine
+image pairs those signers today; the order is to be measured or taken from documentation before a pair is used.
 
 ### Server-internal effects (K7)
 
@@ -130,7 +169,7 @@ Build: WE ef777236 + Wine `claude/b238-wo2-server-core` ded486b3, WoW64 (`--enab
 | `kernel32:process`, normal build, headless | 3432 tests, 50 failures | 3415 tests, 50 failures |
 | `kernel32:process` under a pseudo-terminal | 3427 tests, 2 failures (console rendering made the lines unreadable) | not run |
 | `ntdll:info` on the Windows host | 2 failures, both `ProcessHandleTable` (line 2534-2535, not this change); the new function passes | same |
-| `kernel32:process` on the Windows host | quarantined by Defender as unwanted software (false positive) before a complete run; not retried | 0 failures in `test_ProtectedProcess`; other files' failures are the host's (child start-up and environment) |
+| `kernel32:process` on the Windows host | 0 failures in `test_ProtectedProcess`; the file's other failures are lines 4637 (attribute-list layout) and 5935 (job-kill child), not this change. (Defender had quarantined the 64-bit `kernel32_test.exe` as a false positive; the owner restored it for this run) | 0 failures in `test_ProtectedProcess`; the other functions' failures are the host's (child start-up and environment) |
 | probe, Windows host (`docs/b238/wo2-host-probe.txt`) | baseline rows | baseline rows |
 | probe, normal build (`docs/b238/wo2-normal-probe.txt`) | **identical to the host** | **identical to the host** |
 | probe, lab server (`docs/b238/wo2-lab-probe-64.txt`, `-32.txt`) | 547 rows, all as measured | 547 rows, all as measured |

@@ -14,10 +14,14 @@
  *        b238pp.exe open PID TID        the open rows: every process and thread right alone, MAXIMUM_ALLOWED and
  *                                       the generic rights, from an unprotected non-creator
  *        b238pp.exe child               the created child: prints its own query rows, exits 0
+ *        b238pp.exe b245 [OTHER]        B245: normal, suspended and other-architecture children still start; a raw
+ *                                       new_thread request through a QUERY_LIMITED|SYNCHRONIZE handle is refused
+ *                                       (Wine only; OTHER is the probe built for the other architecture)
  * Own test program (MinGW, 64- and 32-bit). On Windows every level but "same" fails with 577 for this unsigned
  * image (the baseline); in a server built with -DWEX_B238_PP_LAB_TEST the level is simulated. */
 #include <windows.h>
 #include <winternl.h>
+#include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -261,6 +265,99 @@ static int create_rows( const char *level_arg, const char *self )
     return 0;
 }
 
+/* ---- B245: new_thread into another process needs PROCESS_CREATE_THREAD (Wine only: a raw server request) ---- */
+
+/* wine_server_call's carrier (wine/server.h, __server_request_info), as in e1s10_issue_probe.c */
+struct raw_call
+{
+    union { BYTE bytes[88]; ULONGLONG align; } u;
+    unsigned int count;
+    void *reply;
+    struct { const void *ptr; unsigned int size; } data[5];
+};
+typedef char raw_count_offset[(offsetof(struct raw_call, count) == 88) ? 1 : -1];
+
+#ifndef B245_REQ_NEW_THREAD
+#define B245_REQ_NEW_THREAD 2      /* REQ_new_thread: the third request since the protocol began */
+#endif
+typedef unsigned int (__cdecl *server_call_fn)( void * );
+
+/* new_thread { header; process; access; flags; request_fd; is_system } with no object attributes: the
+ * server's reply status, and the new thread's handle closed if one came back */
+static DWORD raw_new_thread( server_call_fn call, HANDLE process )
+{
+    struct raw_call r;
+    DWORD status, handle;
+    memset( &r, 0, sizeof(r) );
+    *(DWORD *)(r.u.bytes + 0) = B245_REQ_NEW_THREAD;
+    *(DWORD *)(r.u.bytes + 12) = (DWORD)(ULONG_PTR)process;
+    *(DWORD *)(r.u.bytes + 16) = THREAD_ALL_ACCESS;
+    *(int *)(r.u.bytes + 24) = -1;      /* request_fd: none (a thread in another process gets none) */
+    status = call( &r );
+    handle = *(DWORD *)(r.u.bytes + 12);    /* reply: header (8), tid, handle */
+    if (!status && handle) CloseHandle( (HANDLE)(ULONG_PTR)handle );
+    return status;
+}
+
+static void start_row( const char *what, const char *exe, DWORD flags )
+{
+    STARTUPINFOA si = { sizeof(si) };
+    PROCESS_INFORMATION pi;
+    char cmd[2 * MAX_PATH];
+    DWORD wait = 0, code = 0xffffffff;
+    BOOL ok;
+
+    snprintf( cmd, sizeof(cmd), "\"%s\" child", exe );
+    ok = CreateProcessA( exe, cmd, NULL, NULL, FALSE, flags, NULL, NULL, &si, &pi );
+    if (!ok) { printf( "ROW %s | create error %lu\n", what, GetLastError() ); return; }
+    if (flags & CREATE_SUSPENDED) ResumeThread( pi.hThread );
+    wait = WaitForSingleObject( pi.hProcess, 30000 );
+    GetExitCodeProcess( pi.hProcess, &code );
+    printf( "ROW %s | wait=%lu code=%lu\n", what, wait, code );
+    if (wait) TerminateProcess( pi.hProcess, 1 );
+    CloseHandle( pi.hProcess );
+    CloseHandle( pi.hThread );
+}
+
+static int b245_rows( const char *self, const char *other )
+{
+    server_call_fn call = (server_call_fn)(void *)GetProcAddress( GetModuleHandleA( "ntdll.dll" ), "wine_server_call" );
+    STARTUPINFOA si = { sizeof(si) };
+    PROCESS_INFORMATION pi;
+    char cmd[2 * MAX_PATH];
+    HANDLE limited, full;
+
+    start_row( "b245 start normal", self, 0 );
+    start_row( "b245 start suspended", self, CREATE_SUSPENDED );
+    if (other) start_row( "b245 start other-arch", other, 0 );
+    if (other) start_row( "b245 start other-arch suspended", other, CREATE_SUSPENDED );
+    if (!call) { printf( "ROW b245 raw | skip (no wine_server_call: not Wine)\n" ); return 0; }
+
+    /* a suspended child: its initial thread exists, so every second thread from outside is refused */
+    snprintf( cmd, sizeof(cmd), "\"%s\" child", self );
+    if (!CreateProcessA( self, cmd, NULL, NULL, FALSE, CREATE_SUSPENDED, NULL, NULL, &si, &pi ))
+    {
+        printf( "ROW b245 raw | create error %lu\n", GetLastError() );
+        return 1;
+    }
+    limited = OpenProcess( PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, FALSE, pi.dwProcessId );
+    full = OpenProcess( PROCESS_CREATE_THREAD, FALSE, pi.dwProcessId );
+    printf( "ROW b245 suspended limited | %08lx\n", raw_new_thread( call, limited ) );
+    printf( "ROW b245 suspended create-thread | %08lx\n", raw_new_thread( call, full ) );
+
+    /* the same child once it has exited: create_thread refuses a terminating process, so the access check is
+     * what tells the two handles apart (before B245 both got STATUS_PROCESS_IS_TERMINATING) */
+    ResumeThread( pi.hThread );
+    WaitForSingleObject( pi.hProcess, 30000 );
+    printf( "ROW b245 exited limited | %08lx\n", raw_new_thread( call, limited ) );
+    printf( "ROW b245 exited create-thread | %08lx\n", raw_new_thread( call, full ) );
+    CloseHandle( limited );
+    CloseHandle( full );
+    CloseHandle( pi.hProcess );
+    CloseHandle( pi.hThread );
+    return 0;
+}
+
 int main( int argc, char **argv )
 {
     char self[MAX_PATH];
@@ -274,6 +371,8 @@ int main( int argc, char **argv )
     if (argc >= 4 && !strcmp( argv[1], "open" ))
         return open_rows( strtoul( argv[2], NULL, 0 ), strtoul( argv[3], NULL, 0 ) );
     if (argc >= 3 && !strcmp( argv[1], "create" )) return create_rows( argv[2], self );
-    fprintf( stderr, "usage: %s query | create LEVEL|same|none | open PID TID | child\n", argv[0] );
+    if (argc >= 2 && !strcmp( argv[1], "b245" )) return b245_rows( self, argc >= 3 ? argv[2] : NULL );
+    fprintf( stderr, "usage: %s query | create LEVEL|same|none | open PID TID | child | b245 [OTHER-ARCH-EXE]\n",
+             argv[0] );
     return 2;
 }
