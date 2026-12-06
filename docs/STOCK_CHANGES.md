@@ -8196,3 +8196,23 @@ request with 577 (B206); only a server built with `-DWEX_B238_PP_LAB_TEST` grant
 debug, jobs, the creator's rights, `resume_thread` accepting `THREAD_RESUME`, the initial thread of a protected
 process created only by its creator) apply in every build and change nothing for unprotected processes. Details,
 the implementation audit and results: `docs/PROTECTED_PROCESSES_WO2.md`.
+
+## AppInfo.Current; a CoreWindow's caption is the application's display name (2026-12-05)
+
+Wine `claude/appinfo-window-title` (34e92e28 on development 39b0b2b0), from the XAML work: under Wine the Calculator's
+window was titled `CalculatorApp.exe`; Windows titles it "Calculator" (frame and CoreWindow alike), the application's
+VisualElements DisplayName, not the package's Properties DisplayName ("Windows Calculator").
+
+- `dlls/windows.applicationmodel/appinfo.c` (new), `main.c`, `classes.idl`, `private.h`, `Makefile.in`:
+  `Windows.ApplicationModel.AppInfo` (statics `Current`; `IAppInfo`, `IAppInfo2`, `AppDisplayInfo`). Id and package
+  family name come from the AppUserModelId, DisplayName and Description from
+  `Applications/Application[@Id]/VisualElements` in the manifest, with ms-resource names resolved through the
+  package's resources.pri. Without a package, as measured on Windows 11: E_POINTER for NULL, else 0x80073d57 with the
+  value untouched. `GetFromAppUserModelId` and `GetLogo` are stubs.
+- `dlls/windows.ui/window.c`, `private.h`: the native CoreWindow's caption is `AppInfo.Current`'s display name; the
+  executable's name only without a package.
+- Tests: `model.c` (unpackaged, the measured errors), `application.c` (packaged; the test manifest's VisualElements
+  now differ from its Properties).
+
+Lab (U1 guest, s1174b + this): windows.applicationmodel model 111 tests, 0 failures, x86_64 and i386; the Calculator's
+window is "Calculator" (`ms-resource:AppName` resolved).
