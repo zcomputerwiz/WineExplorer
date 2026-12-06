@@ -1,0 +1,101 @@
+client callback 0 Int32:0 Int32:42
+client client_respond_twice_first 0
+client client_respond_twice_second 0x8000000E
+client companion_first_done 1
+client companion_second_done 1
+client concurrent_requests_answered 4
+client defer 0 Boolean:true
+client echo_status 0
+client first_connection_closed_event_after_own_close -1
+client fulltrust_launch ok
+client fulltrust_launch_group ok
+client fulltrust_launch_unknown_group 0x80070057
+client key_with_spaces 0 1
+client noresponse 0 keys=0
+client open_after_close 0
+client open_empty_family 0x8000000E
+client open_empty_name 0x8000000E
+client open_name_of_another_application_case 0
+client open_probe 0
+client open_probe_again 0
+client open_self 0
+client open_unknown_family 1
+client open_unknown_name 3
+client provider_app String:"Client"
+client provider_in_another_process 0
+client provider_sees_caller String:"<own>"
+client respond_twice 0 Int32:1
+client second_connection_same_provider_process 1
+client self_sees_caller String:"<own>"
+client self_served_by String:"Client"
+client self_served_in_this_process 1
+client send_after_close 0x80000013
+client send_before_open 0x8000000E
+client size_1024 0 UInt32:1024
+client size_1048576 0 UInt32:1048576
+client size_16384 0 UInt32:16384
+client size_262144 0 UInt32:262144
+client size_4194304 0 UInt32:4194304
+client size_65536 0 UInt32:65536
+client value_boolean 0 same
+client value_boolean_array 0 same
+client value_char16 0 same
+client value_datetime 0 same
+client value_double 0 same
+client value_double_array 0 same
+client value_empty_int32_array 0 same
+client value_empty_string 0 same
+client value_guid 0 same
+client value_int16 0 same
+client value_int32 0 same
+client value_int32_array 0 same
+client value_int64 0 same
+client value_nested_value_set 0 same
+client value_null 0 same
+client value_point 0 same
+client value_rect 0 same
+client value_single 0 same
+client value_size 0 same
+client value_string 0 same
+client value_string_array 0 same
+client value_timespan 0 same
+client value_uint16 0 same
+client value_uint32 0 same
+client value_uint64 0 same
+client value_uint8 0 same
+client value_uint8_array 0 same
+client value_uri_object 0x8007065E
+client value_value_set 0 same
+companion-first first_application Client
+companion-first first_arguments "/InvokerPRAID: Client"
+companion-first first_identity packaged
+companion-first first_open_client_self_service 0
+companion-first first_open_probe 0
+companion-first first_probe_hello 0
+companion-first first_probe_sees_caller String:"<own>"
+companion-first first_probe_served_by String:"Client"
+companion-first first_self_hello 0
+companion-first first_self_sees_caller String:"<own>"
+companion-first first_self_served_by String:"Client"
+companion-second second_application Client
+companion-second second_arguments "/InvokerPRAID: Client second run"
+companion-second second_identity packaged
+companion-second second_open_client_self_service 0
+companion-second second_open_probe 0
+companion-second second_probe_hello 0
+companion-second second_probe_sees_caller String:"<own>"
+companion-second second_probe_served_by String:"Client"
+companion-second second_self_hello 0
+companion-second second_self_sees_caller String:"<own>"
+companion-second second_self_served_by String:"Client"
+unpackaged unpackaged_application none
+unpackaged unpackaged_identity none
+unpackaged unpackaged_open_client_self_service 0
+unpackaged unpackaged_open_probe 0
+unpackaged unpackaged_open_unknown_family 1
+unpackaged unpackaged_probe_hello 0
+unpackaged unpackaged_probe_sees_caller String:"<none>"
+unpackaged unpackaged_probe_served_by String:"Client"
+unpackaged unpackaged_self_hello 0
+unpackaged unpackaged_self_sees_caller String:"<none>"
+unpackaged unpackaged_self_served_by String:"Client"

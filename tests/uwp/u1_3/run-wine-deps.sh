@@ -6,7 +6,8 @@
 # installed with wexappx in a fresh prefix per architecture: the dependent package is refused without its framework
 # (and leaves nothing behind), both are installed, the dependent program is activated through the U1.0 launcher and its
 # checks are compared with expected.txt (it loads the framework's library by name and asks for its package graph),
-# then both are uninstalled.
+# then both are uninstalled. Then both are installed for all users once more: a corrupt framework record fails the
+# dependent program's start, the restored record lets it start (app services phase 3f).
 #
 #   run-wine-deps.sh WINE_BUILD_DIR U1_0_DIR U1_3_DIR RESULTS_DIR
 #
@@ -100,6 +101,42 @@ for arch in x64 x86; do
     wine_run "$out/framework-uninstall.log" wexappx uninstall "$fw_full" || { note "$arch FAIL framework uninstall"; overall=1; }
     if [ -z "$(ls "$catalog" 2>/dev/null)" ] && [ -z "$(ls "$store" 2>/dev/null)" ]; then note "$arch PASS both packages uninstall and leave nothing"
     else note "$arch FAIL leftovers after uninstall"; overall=1; fi
+
+    # Installed for all users, the framework's record is read for its classes (the machine catalog): a corrupt
+    # framework record fails the dependent package's start (STATUS_FILE_CORRUPT_ERROR), a good one does not.
+    machine="$WINEPREFIX/drive_c/ProgramData/WineExplorer/appx-catalog"
+    if wine_run "$out/fw-machine.log" wexappx install --development --all-users "Z:$out/framework.appx" &&
+       wine_run "$out/app-machine.log" wexappx install --development --all-users "Z:$out/app.appx"; then
+        record="$machine/$fw_full.wexappx"
+        cp "$record" "$out/framework-record.bak"
+        python3 -c 'import sys; open(sys.argv[1], "ab").write(sys.argv[2].replace("|", chr(9)).encode("utf-16-le") + b"\x0a\x00")' \
+            "$record" 'class|WineExplorer.U1Bad|..\evil.dll'
+        rm -f "$output"
+        wine_run "$out/launch-corrupt.log" "$u10/$arch/launcher.exe" "$family!Dep" positive 'C:\u1out\dep.txt' "$full" || true
+        sleep 2
+        if [ ! -f "$output" ] && grep -q 'D0000102' "$out/launch-corrupt.log"; then note "$arch PASS a corrupt framework record fails the dependent package's start"
+        else note "$arch FAIL a corrupt framework record did not fail the start"; overall=1; fi
+        # a record that is there but cannot be read as a file is corrupt too, never "not installed" (review N2)
+        for kind in directory symlink; do
+            rm -f "$record"
+            if [ "$kind" = directory ]; then mkdir "$record"; else ln -s "$out/framework-record.bak" "$record"; fi
+            rm -f "$output"
+            wine_run "$out/launch-$kind.log" "$u10/$arch/launcher.exe" "$family!Dep" positive 'C:\u1out\dep.txt' "$full" || true
+            sleep 2
+            if [ ! -f "$output" ] && grep -q 'D0000102' "$out/launch-$kind.log"; then note "$arch PASS a framework record replaced by a $kind fails the start"
+            else note "$arch FAIL a framework record replaced by a $kind did not fail the start"; overall=1; fi
+            rm -rf "$record"
+        done
+        cp "$out/framework-record.bak" "$record"
+        rm -f "$output"
+        wine_run "$out/launch-machine.log" "$u10/$arch/launcher.exe" "$family!Dep" positive 'C:\u1out\dep.txt' "$full" || true
+        sleep 2
+        if [ -f "$output" ] && [ "$(tr -d '\r' < "$output" | grep -c '^PASS ')" = "$(expected "$u13/expected.txt" | wc -l)" ]; then
+            note "$arch PASS the dependent package starts again with the framework record restored"
+        else note "$arch FAIL start with the restored framework record"; overall=1; fi
+        wine_run "$out/app-machine-uninstall.log" wexappx uninstall --all-users "$full" || { note "$arch FAIL app uninstall (all users)"; overall=1; }
+        wine_run "$out/fw-machine-uninstall.log" wexappx uninstall --all-users "$fw_full" || { note "$arch FAIL framework uninstall (all users)"; overall=1; }
+    else note "$arch FAIL install for all users"; overall=1; fi
 
     killed=0; waited=0
     timeout --kill-after=5s 30s "$WINESERVER" -k > /dev/null 2>&1 || killed=$?

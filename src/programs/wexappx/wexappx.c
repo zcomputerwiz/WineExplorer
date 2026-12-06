@@ -60,6 +60,8 @@
 #include <wchar.h>
 #include <zlib.h>
 
+#include "wine/wex_appx_record.h"   /* the record grammar, shared with the Wine server and the app-service broker */
+
 /*
  * The package family functions are looked up at run time and their flags are defined here: a Wine without them
  * (before the package information APIs, WineExplorer UWP U1.2) still builds and installs packages that have no
@@ -116,6 +118,26 @@ struct item   /* an application or an activatable class of the manifest */
 };
 
 #define MAX_DEPENDENCIES 16
+/* the catalog reader's limits (wine/server/uwp_context.h) */
+#define MAX_APPS             100    /* the manifest schema's limit of applications in a package */
+#define MAX_APP_SERVICES     256
+#define MAX_FULLTRUST        256
+#define MAX_SERVICE_NAME     255
+#define MAX_PARAMETER_GROUP  1024   /* "GroupId=Parameters" */
+
+struct app_service   /* a windows.appService extension of an application */
+{
+    unsigned int app;               /* index in apps */
+    WCHAR name[MAX_SERVICE_NAME + 1];
+    WCHAR entry[257];               /* the EntryPoint of a background task, if it has one */
+};
+
+struct fulltrust   /* a windows.fullTrustProcess extension of an application: one per parameter group */
+{
+    unsigned int app;               /* index in apps */
+    WCHAR path[MAX_REL_PATH + 1];
+    WCHAR group[MAX_PARAMETER_GROUP + 1];   /* "GroupId=Parameters", empty for the launch without a group */
+};
 
 struct dependency   /* a PackageDependency of the manifest */
 {
@@ -137,6 +159,10 @@ struct manifest
     WCHAR        arch[32];
     struct item *apps, *classes;
     unsigned int app_count, class_count;
+    struct app_service *services;  /* MAX_APP_SERVICES, allocated when the manifest has any */
+    unsigned int service_count;
+    struct fulltrust *fulltrust;   /* MAX_FULLTRUST, allocated when the manifest has any */
+    unsigned int fulltrust_count;
 };
 
 static const BYTE *archive;
@@ -171,31 +197,20 @@ static BOOL uwp_compatibility_enabled(void)
     return type == REG_DWORD && size == sizeof(value) && value == 1;
 }
 
-/* A relative path as the catalog accepts it: printable ASCII components separated by single backslashes,
- * none of them "." or "..", none ending in a dot or a space, no drive, stream or wildcard syntax. */
+/* the record grammar (wine/wex_appx_record.h) on a NUL-terminated string */
+static struct wex_record_field record_field( const WCHAR *str )
+{
+    struct wex_record_field field = { str, wcslen( str ) };
+    return field;
+}
+
+/* A relative path as the catalog accepts it (the reader's own check): printable ASCII components separated by single
+ * backslashes, none of them "." or "..", none ending in a dot or a space, none a DOS device name, no drive, stream or
+ * wildcard syntax. */
 static BOOL valid_relative_path( const WCHAR *path )
 {
-    size_t i, start = 0, len = wcslen( path );
-
-    if (!len || len > MAX_REL_PATH) return FALSE;
-    for (i = 0; i <= len; i++)
-    {
-        WCHAR ch = i < len ? path[i] : '\\';
-
-        if (ch == '\\')
-        {
-            size_t n = i - start;
-
-            if (!n) return FALSE;
-            if (path[start] == '.' && (n == 1 || (n == 2 && path[start + 1] == '.'))) return FALSE;
-            if (path[i - 1] == '.' || path[i - 1] == ' ') return FALSE;
-            start = i + 1;
-        }
-        else if (ch < 0x20 || ch > 0x7e || ch == '/' || ch == ':' || ch == '"' || ch == '<' || ch == '>' ||
-                 ch == '|' || ch == '?' || ch == '*')
-            return FALSE;
-    }
-    return TRUE;
+    struct wex_record_field field = record_field( path );
+    return wex_record_valid_relative_path( &field );
 }
 
 /* the EntryPoint of an application: a class name, or the full-trust marker */
@@ -213,19 +228,11 @@ static BOOL valid_entry_point( const WCHAR *entry )
     return TRUE;
 }
 
+/* an application id or an activatable class id, as the reader accepts them */
 static BOOL valid_id( const WCHAR *id, BOOL class_id )
 {
-    size_t i, len = wcslen( id );
-
-    if (!len || len > (class_id ? 255 : 64)) return FALSE;
-    for (i = 0; i < len; i++)
-    {
-        WCHAR ch = id[i];
-        if ((ch >= '0' && ch <= '9') || (ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z') || ch == '.') continue;
-        if (class_id && (ch == '_' || ch == '-')) continue;
-        return FALSE;
-    }
-    return TRUE;
+    struct wex_record_field field = record_field( id );
+    return class_id ? wex_record_valid_class_id( &field ) : wex_record_valid_app_id( &field );
 }
 
 /* an archive member name: UTF-8 restricted to ASCII, percent-encoded where the packaging rules require it */
@@ -481,8 +488,95 @@ static BOOL get_attribute( IXmlReader *reader, const WCHAR *name, WCHAR *value, 
     return ret;
 }
 
+/* plain printable ASCII of 1 to max characters (no tab or line feed: they separate the record's fields) */
+static BOOL valid_record_text( const WCHAR *text, size_t max )
+{
+    size_t i, len = wcslen( text );
+
+    if (!len || len > max) return FALSE;
+    for (i = 0; i < len; i++) if (text[i] < 0x20 || text[i] > 0x7e) return FALSE;
+    return TRUE;
+}
+
+/* a parameter group id: what the catalog reader accepts before the "=" */
+static BOOL valid_group_id( const WCHAR *id )
+{
+    size_t i, len = wcslen( id );
+
+    if (!len) return FALSE;
+    for (i = 0; i < len; i++)
+    {
+        WCHAR ch = id[i];
+        if (!((ch >= '0' && ch <= '9') || (ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z') || ch == '.' || ch == '-'))
+            return FALSE;
+    }
+    return TRUE;
+}
+
+/* the app service extension of an application: uap:Extension Category="windows.appService" [EntryPoint] with a
+ * uap:AppService Name child */
+static int add_app_service( struct manifest *manifest, int app, const WCHAR *name, const WCHAR *entry )
+{
+    struct app_service *service;
+    unsigned int i;
+
+    if (app < 0) return fail( L"an app service outside an application in the manifest" );
+    if (!valid_record_text( name, MAX_SERVICE_NAME ) || (entry[0] && !valid_entry_point( entry )))
+        return fail( L"unsupported app service declaration in the manifest" );
+    /* the name is unique in the package, ignoring case (MakeAppx refuses a duplicate) */
+    for (i = 0; i < manifest->service_count; i++)
+        if (!wcsicmp( manifest->services[i].name, name ))
+            return fail( L"the manifest declares the app service %s twice", name );
+    if (!manifest->services && !(manifest->services = calloc( MAX_APP_SERVICES, sizeof(*manifest->services) )))
+        return fail( L"out of memory" );
+    if (manifest->service_count >= MAX_APP_SERVICES) return fail( L"the manifest declares too many app services" );
+    service = &manifest->services[manifest->service_count++];
+    service->app = app;
+    wcscpy( service->name, name );
+    wcscpy( service->entry, entry );
+    return 0;
+}
+
+/* one line of a full-trust process extension: the launch without a group (group empty) or one parameter group */
+static int add_fulltrust( struct manifest *manifest, int app, const WCHAR *path, const WCHAR *group_id,
+                          const WCHAR *parameters )
+{
+    struct fulltrust *line;
+    unsigned int i;
+
+    if (app < 0) return fail( L"a full-trust process outside an application in the manifest" );
+    if (!valid_relative_path( path )) return fail( L"unsupported full-trust process executable %s in the manifest", path );
+    if (group_id[0] && (!valid_group_id( group_id ) || (parameters[0] && !valid_record_text( parameters, MAX_PARAMETER_GROUP )) ||
+                        wcslen( group_id ) + 1 + wcslen( parameters ) > MAX_PARAMETER_GROUP))
+        return fail( L"unsupported parameter group %s in the manifest", group_id );
+    for (i = 0; i < manifest->fulltrust_count; i++)
+    {
+        const struct fulltrust *other = &manifest->fulltrust[i];
+        size_t len = wcslen( group_id );
+
+        if (other->app != app) continue;
+        if (wcsicmp( other->path, path ))
+            return fail( L"application %s declares two full-trust executables", manifest->apps[app].id );
+        if (!group_id[0] ? !other->group[0]
+                         : other->group[0] && !_wcsnicmp( other->group, group_id, len ) && other->group[len] == '=')
+            return fail( L"application %s declares the full-trust parameter group %s twice", manifest->apps[app].id,
+                         group_id[0] ? group_id : L"(none)" );
+    }
+    if (!manifest->fulltrust && !(manifest->fulltrust = calloc( MAX_FULLTRUST, sizeof(*manifest->fulltrust) )))
+        return fail( L"out of memory" );
+    if (manifest->fulltrust_count >= MAX_FULLTRUST) return fail( L"the manifest declares too many full-trust processes" );
+    line = &manifest->fulltrust[manifest->fulltrust_count++];
+    line->app = app;
+    wcscpy( line->path, path );
+    if (group_id[0]) swprintf( line->group, ARRAY_SIZE(line->group), L"%s=%s", group_id, parameters );
+    return 0;
+}
+
 static int parse_manifest( const BYTE *data, DWORD size, struct manifest *manifest )
 {
+    WCHAR ext_entry[257] = L"", ext_exe[MAX_REL_PATH + 1] = L"", group_id[MAX_PARAMETER_GROUP + 1],
+          parameters[MAX_PARAMETER_GROUP + 1], service_name[MAX_SERVICE_NAME + 1];
+    int current_app = -1;   /* the Application element being read */
     IXmlReader *reader = NULL;
     IStream *stream = NULL;
     XmlNodeType type;
@@ -575,10 +669,76 @@ static int parse_manifest( const BYTE *data, DWORD size, struct manifest *manife
                     fail( L"unsupported application declaration in the manifest" );
                     goto done;
                 }
+                /* application ids are unique ignoring case (Windows refuses to register Client and client) */
+                for (i = 0; i + 1 < manifest->app_count; i++)
+                {
+                    if (wcsicmp( manifest->apps[i].id, app->id )) continue;
+                    fail( L"the manifest declares the application %s twice", app->id );
+                    goto done;
+                }
+                if (manifest->app_count > MAX_APPS)
+                {
+                    fail( L"the manifest declares more than %u applications", MAX_APPS );
+                    goto done;
+                }
+                current_app = empty ? -1 : manifest->app_count - 1;
             }
             else if (!wcscmp( name, L"Extension" ))
             {
                 get_attribute( reader, L"Category", category, ARRAY_SIZE(category) );
+                if (!wcscmp( category, L"windows.appService" ) &&
+                    IXmlReader_MoveToAttributeByName( reader, L"EntryPoint", NULL ) == S_OK)
+                {
+                    IXmlReader_MoveToElement( reader );
+                    if (!get_attribute( reader, L"EntryPoint", ext_entry, ARRAY_SIZE(ext_entry) ))
+                    {
+                        fail( L"unsupported app service declaration in the manifest" );
+                        goto done;
+                    }
+                }
+                else ext_entry[0] = 0;
+                if (!wcscmp( category, L"windows.fullTrustProcess" ))
+                {
+                    /* the launch without a group, then one line per parameter group (children) */
+                    if (!get_attribute( reader, L"Executable", ext_exe, ARRAY_SIZE(ext_exe) ))
+                    {
+                        if (IXmlReader_MoveToAttributeByName( reader, L"Executable", NULL ) == S_OK)
+                        {
+                            IXmlReader_MoveToElement( reader );
+                            fail( L"the full-trust process executable in the manifest is too long" );
+                        }
+                        else fail( L"a full-trust process without an executable in the manifest" );
+                        goto done;
+                    }
+                    if (add_fulltrust( manifest, current_app, ext_exe, L"", L"" )) goto done;
+                }
+                if (empty) category[0] = 0;
+            }
+            else if (!wcscmp( name, L"AppService" ) && !wcscmp( category, L"windows.appService" ))
+            {
+                if (!get_attribute( reader, L"Name", service_name, ARRAY_SIZE(service_name) ))
+                {
+                    fail( L"unsupported app service declaration in the manifest" );
+                    goto done;
+                }
+                if (add_app_service( manifest, current_app, service_name, ext_entry )) goto done;
+            }
+            else if (!wcscmp( name, L"ParameterGroup" ) && !wcscmp( category, L"windows.fullTrustProcess" ))
+            {
+                if (!get_attribute( reader, L"GroupId", group_id, ARRAY_SIZE(group_id) ) || !group_id[0])
+                {
+                    fail( L"a full-trust parameter group without a GroupId in the manifest" );
+                    goto done;
+                }
+                /* Parameters may be absent (or empty); one that does not fit is refused, never shortened to nothing */
+                if (!get_attribute( reader, L"Parameters", parameters, ARRAY_SIZE(parameters) ) &&
+                    IXmlReader_MoveToAttributeByName( reader, L"Parameters", NULL ) == S_OK)
+                {
+                    IXmlReader_MoveToElement( reader );
+                    fail( L"the parameters of the full-trust parameter group %s in the manifest are too long", group_id );
+                    goto done;
+                }
+                if (add_fulltrust( manifest, current_app, ext_exe, group_id, parameters )) goto done;
             }
             else if (!wcscmp( name, L"InProcessServer" ) && !wcscmp( category, L"windows.activatableClass.inProcessServer" ))
             {
@@ -632,6 +792,7 @@ static int parse_manifest( const BYTE *data, DWORD size, struct manifest *manife
             else if (!wcscmp( name, L"Framework" )) in_framework = FALSE;
             else if (!wcscmp( name, L"DisplayName" )) in_display = FALSE;
             else if (!wcscmp( name, L"Extension" )) category[0] = 0;
+            else if (!wcscmp( name, L"Application" )) current_app = -1;
             else if (in_server && !wcscmp( name, L"InProcessServer" ))
             {
                 if (!valid_relative_path( server_path ))
@@ -754,7 +915,10 @@ static int get_full_name( const struct manifest *manifest, WCHAR full_name[PACKA
 }
 
 /* the catalog directory, with a trailing backslash: the prefix's (for this user), or with machine the machine's,
- * %ProgramData%\WineExplorer\appx-catalog, which every user's server reads (only an administrator writes there) */
+ * %ProgramData%\WineExplorer\appx-catalog, which every user's server reads (only an administrator writes there).
+ * The machine's is never made here: made by session 0 it would belong to session 0's account, which could then
+ * change its permissions, and the components back end refuses such a folder (review N1). The machine root's setup
+ * makes it, owned by root (scripts/setup-machine-root.sh); install() says so when it is missing. */
 static BOOL get_catalog_dir( WCHAR *path, unsigned int size, BOOL machine )
 {
     if (machine)
@@ -762,12 +926,8 @@ static BOOL get_catalog_dir( WCHAR *path, unsigned int size, BOOL machine )
         DWORD len = GetEnvironmentVariableW( L"ProgramData", path, size );
 
         if (!len || len + 40 > size || len < 3 || path[1] != ':' || path[2] != '\\') wcscpy( path, L"C:\\ProgramData" );
-        wcscat( path, L"\\WineExplorer" );
-        CreateDirectoryW( path, NULL );
-        wcscat( path, L"\\appx-catalog" );
-        CreateDirectoryW( path, NULL );
-        wcscat( path, L"\\" );
-        return GetFileAttributesW( path ) != INVALID_FILE_ATTRIBUTES;
+        wcscat( path, L"\\WineExplorer\\appx-catalog\\" );
+        return TRUE;
     }
     else
     {
@@ -780,22 +940,33 @@ static BOOL get_catalog_dir( WCHAR *path, unsigned int size, BOOL machine )
 }
 
 /* the package directory, with a trailing backslash; it has to be on drive C: (the user's own, or with machine
- * C:\Program Files\WindowsApps, where Windows keeps the packages of every user) */
+ * C:\Program Files\WindowsApps, where Windows keeps the packages of every user; like the machine catalog, that one is
+ * the machine root setup's to make, never made here) */
 static BOOL get_store_dir( WCHAR *path, unsigned int size, BOOL machine )
 {
     DWORD len = GetEnvironmentVariableW( machine ? L"ProgramFiles" : L"LOCALAPPDATA", path, size );
 
     if (!len || len + 32 > size) return FALSE;
     if ((path[0] != 'C' && path[0] != 'c') || path[1] != ':' || path[2] != '\\') return FALSE;
-    if (!machine)
+    if (machine)
     {
-        wcscat( path, L"\\WineExplorer" );
-        CreateDirectoryW( path, NULL );
+        wcscat( path, L"\\WindowsApps\\" );
+        return TRUE;
     }
+    wcscat( path, L"\\WineExplorer" );
+    CreateDirectoryW( path, NULL );
     wcscat( path, L"\\WindowsApps" );
     CreateDirectoryW( path, NULL );
     wcscat( path, L"\\" );
     return GetFileAttributesW( path ) != INVALID_FILE_ATTRIBUTES;
+}
+
+/* a machine folder that the machine root's setup makes: there, and a directory */
+static BOOL machine_dir_ready( const WCHAR *path )
+{
+    DWORD attr = GetFileAttributesW( path );
+
+    return attr != INVALID_FILE_ATTRIBUTES && (attr & FILE_ATTRIBUTE_DIRECTORY);
 }
 
 /*
@@ -1534,7 +1705,10 @@ static int install( const WCHAR *package, BOOL development, BOOL machine )
         return fail( machine ? L"no package directory on drive C: (Program Files\\WindowsApps)" : L"no per-user package directory on drive C:" );
     if (!get_catalog_dir( catalog, ARRAY_SIZE(catalog), machine ))
         return fail( machine ? L"the machine catalog is not known" : L"the prefix directory is not known" );
-    CreateDirectoryW( catalog, NULL );
+    if (machine && (!machine_dir_ready( store ) || !machine_dir_ready( catalog )))
+        return fail( L"%s or %s is missing: the machine root's setup makes them (wex-setup-machine.sh --update)", store,
+                     catalog );
+    if (!machine) CreateDirectoryW( catalog, NULL );
     /* a package for every user can use only what every user has: its dependencies are in the machine catalog too */
     for (i = 0; machine && i < manifest.dep_count; i++)
     {
@@ -1581,11 +1755,52 @@ static int install( const WCHAR *package, BOOL development, BOOL machine )
         if (!append_record( record, L"class\t%s\t%s\n", manifest.classes[i].id,
                             entry ? entry->name : manifest.classes[i].path )) goto too_long;
     }
+    /* information for the app-service broker and FullTrustProcessLauncher (the reader checks them since phase 0) */
+    for (i = 0; i < manifest.service_count; i++)
+    {
+        const struct app_service *service = &manifest.services[i];
+
+        if (service->entry[0])
+        {
+            if (!append_record( record, L"appservice\t%s\t%s\t%s\n", manifest.apps[service->app].id, service->name,
+                                service->entry )) goto too_long;
+        }
+        else if (!append_record( record, L"appservice\t%s\t%s\n", manifest.apps[service->app].id, service->name ))
+            goto too_long;
+    }
+    for (i = 0; i < manifest.fulltrust_count; i++)
+    {
+        const struct fulltrust *line = &manifest.fulltrust[i];
+
+        if (!(entry = find_entry( line->path )))
+        {
+            fail( L"the full-trust executable %s of application %s is not in the package", line->path,
+                  manifest.apps[line->app].id );
+            goto done;
+        }
+        if (line->group[0])
+        {
+            if (!append_record( record, L"fulltrust\t%s\t%s\t%s\n", manifest.apps[line->app].id, entry->name,
+                                line->group )) goto too_long;
+        }
+        else if (!append_record( record, L"fulltrust\t%s\t%s\n", manifest.apps[line->app].id, entry->name ))
+            goto too_long;
+    }
     for (i = 0; record[i]; i++)
     {
         if (record[i] != '\t' && record[i] != '\n' && (record[i] < 0x20 || record[i] > 0x7e))
         {
             fail( L"the package directory or a declared name is not plain ASCII; that is not supported yet" );
+            goto done;
+        }
+    }
+    /* the record as the readers will judge it, before anything is published */
+    {
+        struct wex_record_field name_field = record_field( full_name ), root, root_rel;
+
+        if (!wex_record_check( record, wcslen( record ), &name_field, &root, &root_rel ))
+        {
+            fail( L"internal error: the record for %s does not pass the catalog's checks", full_name );
             goto done;
         }
     }
@@ -1611,9 +1826,11 @@ static int install( const WCHAR *package, BOOL development, BOOL machine )
         goto done;
     }
     file = CreateFileW( temp_path, GENERIC_WRITE, 0, NULL, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL );
+    /* on disk before it is published: after a crash a renamed record must never be empty or partial, since a corrupt
+     * framework record stops every dependent package from starting (review N3) */
     if (file == INVALID_HANDLE_VALUE ||
         !WriteFile( file, record, wcslen( record ) * sizeof(WCHAR), &written, NULL ) ||
-        written != wcslen( record ) * sizeof(WCHAR))
+        written != wcslen( record ) * sizeof(WCHAR) || !FlushFileBuffers( file ))
     {
         fail( L"cannot write the catalog record (error %lu)", GetLastError() );
         if (file != INVALID_HANDLE_VALUE) CloseHandle( file );

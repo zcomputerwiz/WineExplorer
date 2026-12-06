@@ -8253,3 +8253,33 @@ Wine `claude/appsvc-catalog-reader` (43106cd6 on development 1208a993), `docs/uw
   lines to the registered application's record and writes nine records with a bad line each). Lab (wexgpo3, a copy of
   a WoW64 build with this server): context negatives 27 checks, all pass, x64 and x86; with the old reader the record
   with the new lines is corrupt (control: `registered_application` 0xc0000102).
+
+## App services, phase 1: the reader's cross-checks, wexappx writes app service and full-trust lines (2026-12-06)
+
+Wine `claude/appsvc-catalog-checks` (350810ec on phase 0's 43106cd6), `docs/uwp/APP_SERVICES.md` phase 1:
+
+- `server/uwp_context.c`, `server/uwp_context.h`:
+  - A relative path never has a DOS device name as a component (CON, PRN, AUX, NUL, COM1-9, LPT1-9, CONIN$, CONOUT$,
+    with or without an extension).
+  - A record whose lines disagree is corrupt: duplicate application ids or service names (ignoring case),
+    appservice/fulltrust lines for an application without an app line, one application's full-trust lines naming
+    two executables, two default groups or a duplicate group id, or more than 100 applications, 256 app services or
+    256 full-trust lines.
+  - No protocol change.
+- WineExplorer `src/programs/wexappx/wexappx.c`:
+  - Reads the `windows.appService` extensions (Name, EntryPoint) and the `windows.fullTrustProcess` extensions
+    (Executable, ParameterGroup) of each application, and writes `appservice` and `fulltrust` lines (a line without a
+    group, then one per group).
+  - Refuses at install what the reader would refuse, plus an extension outside an application, an executable missing
+    from the archive, and application ids that differ only in case (Windows' registration refuses them,
+    0x80073CF6).
+- Tests: `tests/uwp/u1_0`:
+  - `context-negatives.c` checks a control record (0xc0000034) before the corrupt ones.
+  - `run-wine-packaged.sh` writes 25 bad records: path negatives, DOS device names and the cross-checks.
+  - `test-wexappx.sh` installs a package with app services and full-trust groups, checks the record lines and that
+    it launches like the plain package, and refuses 14 bad manifests (review F1: Parameters or Executable too long).
+- Lab (wexgpo3, WoW64 build):
+  - Context negatives: 44 checks, all pass, x64 and x86.
+  - test-wexappx: 75 checks, all pass, with the 64-bit and the 32-bit wexappx.exe.
+  - Control with the phase 0 reader: exactly the 13 new records (device names and cross-checks) are accepted
+    (0xc0000034), x64 and x86.

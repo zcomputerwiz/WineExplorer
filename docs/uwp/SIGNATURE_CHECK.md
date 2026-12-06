@@ -117,6 +117,13 @@ all-users install is the elevation prompt, and it has to describe the package.
 * The package goes to `C:\Program Files\WindowsApps\FullName`, its record to the machine catalog
   (`%ProgramData%\WineExplorer\appx-catalog`), where every user's server finds it. A package for all users can depend only on
   packages that are in the machine catalog too (the frameworks), else it is refused.
+* `wexappx` never makes those two folders: made through session 0 they would belong to session 0's account, which could
+  then change their permissions, and `wex-components` refuses such a folder ("Untrusted directory"). The machine root's
+  setup makes them, owned by root (`scripts/setup-machine-root.sh`, also on `--update`, which gives root back folders an
+  older `wexappx` made); when one is missing the install stops and names that step. Checked on a system-tier image
+  (review N1, batch 1178a): as an ordinary user, nothing in either folder can be made, written, renamed or removed, and
+  neither folder can be made ahead of the setup, whichever of the frameworks component and `wexappx --all-users` comes
+  first.
 * With elevation enforced (`HKLM\Software\Wine\Elevation\Helper` set) and a limited token, `wexappx` runs its own command
   line again through the elevation broker (`WexElevateRun`, as `msiexec` does for a per-machine install). Nothing is asked of
   the broker without a Helper (the command goes on as before); with one and no broker, or a standard user, nothing is

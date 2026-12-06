@@ -143,14 +143,26 @@ for arch in x64 x86; do
         printf '%s\n' $'appservice\tProbe\tWineExplorer.ProbeService' $'appservice\tProbe\tWithTask\tProbe.Task' \
             $'fulltrust\tProbe\tprobe.exe' $'fulltrust\tProbe\tprobe.exe\tSync=/sync now' $'x-later\tanything\tat all' |
             iconv -f ASCII -t UTF-16LE >> "$catalog/$full.wexappx"
-        # each of these lines makes a record corrupt: an unknown keyword, and the new kinds in a wrong form
-        bad_lines=($'service\tProbe\tName' $'appservice\t-Bad\tName' $'appservice\tProbe' $'appservice\tProbe\t'
-                   $'fulltrust\tProbe\t..\\escape.exe' $'fulltrust\tProbe\tx.exe\tnoequals' $'fulltrust\tProbe\tx.exe\t=x'
-                   $'x-\tProbe\tName' $'appservice\tProbe\tName\tEntry\tExtra')
+        # each of these (one or two lines) makes a record corrupt: an unknown keyword, the new kinds in a wrong form,
+        # paths outside the package or naming a DOS device, and declarations that disagree with each other
+        bad_lines=($'service\tApp\tName' $'appservice\t-Bad\tName' $'appservice\tApp' $'appservice\tApp\t'
+                   $'fulltrust\tApp\t..\\escape.exe' $'fulltrust\tApp\tx.exe\tnoequals' $'fulltrust\tApp\tx.exe\t=x'
+                   $'x-\tApp\tName' $'appservice\tApp\tName\tEntry\tExtra'
+                   $'fulltrust\tApp\tC:\\x.exe' $'fulltrust\tApp\t\\x.exe' $'fulltrust\tApp\tsub/x.exe'
+                   $'app\tDev\tCON' $'app\tDev\tsub\\nul.exe' $'fulltrust\tApp\taux .txt' $'class\tA.B\tLPT1.dll'
+                   $'fulltrust\tApp\tCOM9' $'fulltrust\tApp\tCONOUT$.exe'
+                   $'appservice\tOther\tName' $'fulltrust\tOther\tx.exe'
+                   $'appservice\tApp\tName\nappservice\tApp\tNAME'
+                   $'app\tX\tx.exe\napp\tx\ty.exe'
+                   $'fulltrust\tApp\ta.exe\nfulltrust\tApp\tb.exe\tG=1'
+                   $'fulltrust\tApp\ta.exe\nfulltrust\tApp\ta.exe'
+                   $'fulltrust\tApp\ta.exe\tG=1\nfulltrust\tApp\ta.exe\tg=2')
         bad_aumids=()
-        for n in "${!bad_lines[@]}"; do
+        for n in control "${!bad_lines[@]}"; do
             bad_full="WineExplorer.Bad$n""_1.0.0.0_${arch}__0000000000000"
-            printf 'WEXAPPX 1\nroot\tC:\\bad\\%s\napp\tApp\tapp.exe\n%s\n' "$bad_full" "${bad_lines[$n]}" |
+            line=""
+            [ "$n" = control ] || line="${bad_lines[$n]}"$'\n'
+            printf 'WEXAPPX 1\nroot\tC:\\bad\\%s\napp\tApp\tapp.exe\n%s' "$bad_full" "$line" |
                 iconv -f ASCII -t UTF-16LE > "$catalog/$bad_full.wexappx"
             bad_aumids+=("WineExplorer.Bad$n""_0000000000000!App")
         done
