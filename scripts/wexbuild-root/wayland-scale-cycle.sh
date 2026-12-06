@@ -25,6 +25,7 @@ WINDOWS="foot plain"; [ "$WITH_FOOT" = 0 ] && WINDOWS=plain
 SETTLE=${SETTLE:-10}
 TOL=${TOL:-10}
 mkdir -p "$OUT"
+SELF_DIR=$(cd "$(dirname "$0")" && pwd)   # the script changes directory later
 R=$(mktemp -d /tmp/wex-sc-XXXXXX); chmod 700 "$R"
 export XDG_RUNTIME_DIR=$R WLR_BACKENDS=headless WLR_RENDERER=pixman WLR_HEADLESS_OUTPUTS=$([ -n "$SECOND_OUTPUT" ] && echo 2 || echo 1) WEX_SHELL_SOCKET=wex-shell-0
 unset DISPLAY
@@ -58,8 +59,31 @@ sleep 15
 (WAYLAND_DISPLAY=wex-shell-0 timeout 900 ./wine "Z:$PROBE" >>"$L" 2>&1 &)
 sleep 3
 if [ "$WITH_FOOT" != 0 ]; then
-    (WAYLAND_DISPLAY=wayland-0 GDK_BACKEND=wayland foot --title="Wex real native client" --app-id=wex-real -w240x180 \
-        -o colors.background=338855 /usr/bin/sleep 1500 >"$OUT/foot.log" 2>&1 &)
+    # RESNAP=1 (BINT-2): the native client changes its own size, within the shell's snap tolerance, after the shell has
+    # placed its frame and before the first scale conversion (a terminal re-snapping to its cell grid: foot did so on
+    # its own in some runs, and the frame was then converted from the new size, not the one it was meant to have).
+    # Forced here, so the case does not depend on timing: scripts/wayland-resnap-client.c (a solid 338855 toplevel that
+    # obeys configures) changes its size by +30,-6 on its own once a flag file appears, after the start boxes are read.
+    # The expected sizes stay those of the start boxes, which the check holds to RESNAP_TOL px (foot does not do this on
+    # request: it ignores XTWINOPS 4 and has no font escape).
+    if [ -n "$RESNAP" ]; then
+        rm -f "$R/resnap.go"
+        SRC=$SELF_DIR/..
+        P=$R/proto; mkdir -p "$P"
+        XML=/usr/share/wayland-protocols/stable/xdg-shell/xdg-shell.xml
+        wayland-scanner client-header $XML "$P/xdg-shell-client.h"
+        wayland-scanner private-code $XML "$P/xdg-shell-code.c"
+        XML=/usr/share/wayland-protocols/unstable/xdg-decoration/xdg-decoration-unstable-v1.xml
+        wayland-scanner client-header $XML "$P/xdg-decoration-client.h"
+        wayland-scanner private-code $XML "$P/xdg-decoration-code.c"
+        gcc -I"$P" -o "$R/resnap-client" "$SRC/wayland-resnap-client.c" "$P/xdg-shell-code.c" "$P/xdg-decoration-code.c" -lwayland-client \
+            || { echo "FAIL the resnap client does not build"; exit 1; }
+        (env WAYLAND_DISPLAY=wayland-0 $RESNAP_ENV "$R/resnap-client" "$R/resnap.go" 240 180 30 -6 >"$OUT/foot.log" 2>&1 &)   # RESNAP_ENV=WAYLAND_DEBUG=client: the wire log
+    else
+        # FOOT_ENV=WAYLAND_DEBUG=client: foot's wire log in $OUT/foot.log (what it commits, and when, around a scale change)
+        (env WAYLAND_DISPLAY=wayland-0 GDK_BACKEND=wayland $FOOT_ENV foot --title="Wex real native client" --app-id=wex-real -w240x180 \
+            -o colors.background=338855 /usr/bin/sleep 1500 >"$OUT/foot.log" 2>&1 &)
+    fi
 fi
 sleep 8
 
@@ -87,6 +111,8 @@ check() {   # check LABEL NAME "x0 y0 x1 y1" PERCENT: top left kept; size at PER
     ew=$((OW[$name] * percent / 100)); eh=$((OH[$name] * percent / 100))
     tw=$((ew * 15 / 100)); [ $tw -lt 24 ] && tw=24
     th=$((eh * 15 / 100)); [ $th -lt 24 ] && th=24
+    # RESNAP: the frame must come from the size foot had when it was placed, not from the one it re-snapped to
+    if [ -n "$RESNAP" ] && [ "$name" = foot ]; then tw=${RESNAP_TOL:-14}; th=${RESNAP_TOL:-14}; fi
     local ok=1 why="" ex=${OX0[$name]} ey=${OY0[$name]}
     # WINE_EXPERIMENTAL=waylanddpi: the plain probe is DPI-unaware, so win32u draws it scaled around the output's top
     # left (0,0) and its virtual placement stays (docs/WINDOWS_MONITOR_DPI.md rule 5); the hosted frame is per-monitor
@@ -109,6 +135,10 @@ for name in $WINDOWS; do
     OX0[$name]=$x0; OY0[$name]=$y0; OW[$name]=$((x1 - x0 + 1)); OH[$name]=$((y1 - y0 + 1))
     echo "$name at 100%: bbox $first"
 done
+if [ -n "$RESNAP" ] && [ "$WITH_FOOT" != 0 ]; then
+    touch "$R/resnap.go"; sleep 4
+    echo "foot after its own re-snap (the expected sizes stay those above): $(bbox resnap-foot 338855)"
+fi
 # HANG=1 (KNOWN_BUGS B209 F1): a second probe (red, "hang") stops answering messages before the first change; the
 # taskbar must still answer within 1 s after each change, and the plain window is converted as before (the hung one
 # is converted once it answers again, at the end).
@@ -150,6 +180,7 @@ if [ -n "$HANG" ]; then
     echo "the hung window after it answers again: $box"
 fi
 touch "$WINEPREFIX/drive_c/scale.stop"
+[ -n "$RESNAP" ] && pkill -9 -f "$R/resnap-client" 2>/dev/null
 stop_mine
 kill $CPID 2>/dev/null; wait $CPID 2>/dev/null
 rm -rf "$R"
