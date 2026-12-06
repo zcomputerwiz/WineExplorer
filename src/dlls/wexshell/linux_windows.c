@@ -401,6 +401,16 @@ static void fit_dialog( const struct linux_window *lw, HWND owner, DWORD style, 
     rect->bottom = rect->top + height;
 }
 
+/* The client size a scale conversion starts from (scale_window_inner), in device-independent units. Seeded when the
+ * host is placed around the client it observed, and again when the user resizes: a native client that snaps its own
+ * size (a terminal) can re-snap before the first conversion, and that size is then not what the window was meant to
+ * have (BINT-1: foot 240x169 -> 267x165 converted to 409x282 instead of 368x288). */
+static void keep_dip_client( HWND hwnd, int cx, int cy )
+{
+    if (cx > 0 && cy > 0 && cx < 65536 && cy < 65536)
+        SetPropW( hwnd, L"__wex_dip_client", (HANDLE)(ULONG_PTR)MAKELONG( cx, cy ) );
+}
+
 /* The new host's first placement. An observed toplevel is already on the screen: the frame goes around its client
  * area (the event being handled, mapped again against the new host's margins), and that size is the client's intended
  * size. A parented X window gets a client surface instead. */
@@ -423,6 +433,7 @@ static void map_place( struct linux_window *lw, DWORD style, DWORD ex_style )
         {
             lw->intended.cx = MulDiv( mapped.rect.right - mapped.rect.left, USER_DEFAULT_SCREEN_DPI, lw->dpi );
             lw->intended.cy = MulDiv( mapped.rect.bottom - mapped.rect.top, USER_DEFAULT_SCREEN_DPI, lw->dpi );
+            keep_dip_client( lw->host, lw->intended.cx, lw->intended.cy );
         }
     }
     /* Wine paints the host's surface with IncludeInferiors, over the program's window.  A client surface
@@ -1340,7 +1351,15 @@ static LRESULT CALLBACK host_proc( HWND hwnd, UINT msg, WPARAM wp, LPARAM lp )
         if (lw && (wm_caps & WEX_WM_CAP_OBSERVE)) lw->interactive=TRUE;
         break;
     case WM_EXITSIZEMOVE:
-        if (lw && (wm_caps & WEX_WM_CAP_OBSERVE)) lw->interactive=FALSE;
+        if (lw && (wm_caps & WEX_WM_CAP_OBSERVE))
+        {
+            RECT area;
+            lw->interactive=FALSE;
+            /* the user's size is the size the next scale conversion keeps (scale_window_inner), however small the change */
+            if (lw->dpi && !IsZoomed( hwnd ) && GetClientRect( hwnd, &area ))
+                keep_dip_client( hwnd, MulDiv( area.right, USER_DEFAULT_SCREEN_DPI, lw->dpi ),
+                                 MulDiv( area.bottom, USER_DEFAULT_SCREEN_DPI, lw->dpi ) );
+        }
         break;
     case WM_SIZE:
         if (lw && lw->managed) send_states( lw, GetForegroundWindow() == hwnd );
