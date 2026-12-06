@@ -350,6 +350,18 @@ sender, `OriginalSource`) is not the pointer of its default interface, and C++/C
 (the probe's "sender is the check box: no" on both now). The probe's `TextChanged`, `Unchecked`, `Padding` and
 `CornerRadius` give the Windows results.
 
+**32-bit applications (2026-12-06, XamlShim 0.3.5):** the release has a second zip, `xamlshim-0.3.5-win-x86.zip`: the
+same component published for win-x86, with ICU 77.1 built from the official source release (`uno.icu-win` has no x86
+libraries; uno-uwp `wex/packaging/build-icu.ps1` builds it as uno.icu builds its x64 one: static CRT, `common` and
+`stubdata`, Uno supplies the data). 32-bit Wine reads `HKLM\Software` through `Wow6432Node`, so setup unpacks it into
+`Program Files\WineExplorer\Xaml\x86` and writes its `ComponentPath` and the same classes in the 32-bit view; no Wine
+change. The Win32 build of `tests/uwp/xaml/cx-probe` (C++/CX, `/O2`) runs every page on WoW64 Wine and differs from
+`expected-windows.txt` only where the x64 run does. What it took in the component: 32-bit `user32` has no
+`GetWindowLongPtrW`/`SetWindowLongPtrW` exports; and boxed values are handed out as `IReference<T>`, not as Wine's
+`IPropertyValue`: a WinRT caller of an `IReference<T>` result calls `get_Value` (slot 6) without a `QueryInterface`,
+and slot 6 of `IPropertyValue` is `get_Type`, a 4-byte enum, which overwrote the probe's 1-byte bool from
+`CheckBox.IsChecked` (on x86 a stack cookie failure; on x64 `IsChecked` read as true whatever its value).
+
 Open points that step 2b (Wine side) settles: whether CoreCLR starts cleanly inside the UWP process that Wine's
 launcher made (package identity, `ms-appx` paths); the cost of starting the runtime (time to first frame);
 and, for the Calculator, a .NET Native application, whether its runtime (`mrt100_app`) and CoreCLR live together in

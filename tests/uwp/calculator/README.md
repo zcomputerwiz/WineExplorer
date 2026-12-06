@@ -332,3 +332,10 @@ use `CalculatorIcons.ttf` at 16 with padding 0, as on Windows (11 BasedOn links 
 and keys still compute 7 + 5 = 12. The window title "Calculator" (not `CalculatorApp.exe`) comes from Wine `claude/appinfo-window-title`
 (AppInfo.Current). Lab note: a `claude/quick.tar` left in the U1 guest is swapped over the base's component by every quick run, so it
 must hold the shim under test or be absent.
+
+XamlShim 0.3.5 (`wex-xamlshim-v0.3.5`; `xamlshim-0.3.5-win-x64.zip` 59814863 bytes, SHA-256 3448ab995414..., and the new
+`xamlshim-0.3.5-win-x86.zip` 56024178 bytes, SHA-256 f4d80bef569c..., for 32-bit applications; terms SHA-256 dad26bfa5553...)
+hands boxed values out as `IReference<T>`. Before, `ToggleButton.IsChecked` returned Wine's `IPropertyValue`, whose slot 6 is
+`get_Type`: the caller's `get_Value` wrote 11 (`PropertyType_Boolean`) into its bool, so `IsChecked` read as true whatever
+its value. The Calculator on the release zip (s1174b): clicks and keys compute 7 + 5 = 12. `uwp-xaml` pins both zips;
+setup installs x86 into `Xaml\x86` and registers it in the 32-bit view (`docs/uwp/PLAN_XAML.md`, "32-bit applications").

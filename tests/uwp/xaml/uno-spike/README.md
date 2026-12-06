@@ -32,7 +32,9 @@ ready-to-run assemblies through the loader, and a disabled `mscoree` makes them 
 | x86 | fails: `icuuc77` not found | fails the same way |
 
 The x86 failure is Uno's: its ICU package (`Uno.icu-win` 77.4.1) has only win-x64 and win-arm64 libraries and the
-application is set to use an app-local ICU. Work for the Uno component (32-bit UWP applications need it).
+application is set to use an app-local ICU. Work for the Uno component (32-bit UWP applications need it). Done for the
+component since XamlShim 0.3.5 (2026-12-06): its win-x86 zip carries ICU 77.1 built from source, and the Win32 XAML
+probe runs through it on WoW64 Wine (`docs/uwp/PLAN_XAML.md`, "32-bit applications").
 
 What Wine needed (commit 1052fab3, `docs/STOCK_CHANGES.md`):
 

@@ -351,23 +351,28 @@ COMPONENTS_METADATA = {
                        'windows.ui.xaml.dll serves these classes from this component, built on the Uno Platform '
                        'and the .NET runtime. No winetricks and no installer program run: the archive is verified, '
                        'unpacked and registered.',
-        'size': '~57 MiB download, ~140 MiB installed (x64)',
+        'size': '~110 MiB download, ~270 MiB installed (x64 and x86)',
         'reboot': False,
         'disabled': False,
         'disabled_reason': '',
         # Apache-2.0 (XamlShim, Uno) followed by every bundled third-party licence (.NET, SkiaSharp, HarfBuzz, ICU)
-        'terms_url': 'https://github.com/zcomputerwiz/uno-uwp/releases/download/wex-xamlshim-v0.3.4/TERMS.txt',
-        'terms_sha256': 'be6168808c3df79e534f93f994f003efe90a068b58ff69de9baaa2d909aeabac',
-        'terms_text_sha256': 'be6168808c3df79e534f93f994f003efe90a068b58ff69de9baaa2d909aeabac',
-        'release': '0.3.4',
+        'terms_url': 'https://github.com/zcomputerwiz/uno-uwp/releases/download/wex-xamlshim-v0.3.5/TERMS.txt',
+        'terms_sha256': 'dad26bfa5553f1580f93ef4f06ea2311aeb4a81ae8bfaba4ccc11aa7b539879d',
+        'terms_text_sha256': 'dad26bfa5553f1580f93ef4f06ea2311aeb4a81ae8bfaba4ccc11aa7b539879d',
+        'release': '0.3.5',
         'execution_policy': 'uwp-xaml-extract-register-v1',
+        # x64 for 64-bit applications, x86 (its own directory and the 32-bit registry view) for 32-bit ones
         'payloads': [
-            {'name': 'xamlshim-0.3.4-win-x64.zip', 'architecture': 'x64', 'size': 59814061,
-             'sha256': '08054ced0ee8ef1ebab4ba4adab7e0288999faf8b19f46939674c9e98a7d2257',
-             'url': 'https://github.com/zcomputerwiz/uno-uwp/releases/download/wex-xamlshim-v0.3.4/xamlshim-0.3.4-win-x64.zip'},
+            {'name': 'xamlshim-0.3.5-win-x64.zip', 'architecture': 'x64', 'size': 59814863,
+             'sha256': '3448ab995414f02bf0fb60b8288f68e7c1a4b0aa14e299747f8de180e5a249d8',
+             'url': 'https://github.com/zcomputerwiz/uno-uwp/releases/download/wex-xamlshim-v0.3.5/xamlshim-0.3.5-win-x64.zip'},
+            {'name': 'xamlshim-0.3.5-win-x86.zip', 'architecture': 'x86', 'size': 56024178,
+             'sha256': 'f4d80bef569c2470ec0e356fee78c9b54eef75b0e96b8785578082fa1d3f580d',
+             'url': 'https://github.com/zcomputerwiz/uno-uwp/releases/download/wex-xamlshim-v0.3.5/xamlshim-0.3.5-win-x86.zip'},
         ],
         'recipe_files': [
-            ('xamlshim-0.3.4-win-x64.zip', '08054ced0ee8ef1ebab4ba4adab7e0288999faf8b19f46939674c9e98a7d2257'),
+            ('xamlshim-0.3.5-win-x64.zip', '3448ab995414f02bf0fb60b8288f68e7c1a4b0aa14e299747f8de180e5a249d8'),
+            ('xamlshim-0.3.5-win-x86.zip', 'f4d80bef569c2470ec0e356fee78c9b54eef75b0e96b8785578082fa1d3f580d'),
         ],
     },
     # Microsoft's framework packages that UWP applications declare as dependencies (the Windows Calculator 11.2607
