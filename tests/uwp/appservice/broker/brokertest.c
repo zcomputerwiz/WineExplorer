@@ -1,0 +1,667 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later
+ * Copyright 2026 WineExplorer contributors
+ *
+ * Raw-protocol test of the app-service broker (appservicebroker.exe, wine/appservice_broker.h), for Wine's x64 and
+ * x86 builds. One executable, three roles:
+ *
+ *   brokertest main FAMILY OUTDIR   the desktop runner: starts the broker, activates the package's applications,
+ *                                   prints PASS/FAIL lines
+ *   brokertest host OUTDIR          activated as FAMILY!Host: hosts the in-process services, answers every request
+ *   brokertest other OUTDIR         activated as FAMILY!Other: may not host; opens a service as a packaged caller
+ *
+ * The host's answers: "name?" gives "<service name as the caller wrote it>|<caller family>", "quit" ends the host,
+ * anything else comes back unchanged. MinGW build: build-brokertest.sh.
+ */
+
+#define COBJMACROS
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <windows.h>
+#include <sddl.h>
+#include <shobjidl.h>
+
+#include "wine/wex_pipe.h"
+#include "wine/appservice_broker.h"
+
+#ifndef ARRAY_SIZE
+#define ARRAY_SIZE(a) (sizeof(a) / sizeof((a)[0]))
+#endif
+#define HDR sizeof(struct appservice_header)
+#define CHUNK (APPSERVICE_PIPE_MESSAGE - HDR)
+#define STASH_MAX 64
+
+static int failures;
+static WCHAR outdir[MAX_PATH];
+
+static void check( BOOL ok, const char *what, ... )
+{
+    va_list args;
+
+    printf( ok ? "PASS " : "FAIL " );
+    va_start( args, what );
+    vprintf( what, args );
+    va_end( args );
+    printf( "\n" );
+    fflush( stdout );
+    if (!ok) failures++;
+}
+
+/* ---- the wire ---- */
+
+struct msg
+{
+    struct appservice_header hdr;
+    BYTE payload[CHUNK];
+    DWORD payload_len;
+};
+
+struct endpoint
+{
+    HANDLE pipe;
+    HANDLE event;
+    struct msg *stash;      /* messages read while waiting for something else (STASH_MAX, on the heap) */
+    unsigned int stashed;
+    UINT64 unacked[64];     /* per connection id (small ids in this test), bytes sent and not acknowledged */
+};
+
+static BOOL pipe_name( WCHAR *name, size_t size )
+{
+    char buffer[sizeof(TOKEN_USER) + SECURITY_MAX_SID_SIZE];
+    TOKEN_USER *user = (TOKEN_USER *)buffer;
+    DWORD len, session = 0;
+    WCHAR *sid;
+    HANDLE token;
+
+    if (!OpenProcessToken( GetCurrentProcess(), TOKEN_QUERY, &token )) return FALSE;
+    if (!GetTokenInformation( token, TokenUser, buffer, sizeof(buffer), &len )) return FALSE;
+    CloseHandle( token );
+    if (!ConvertSidToStringSidW( user->User.Sid, &sid )) return FALSE;
+    ProcessIdToSessionId( GetCurrentProcessId(), &session );
+    swprintf( name, size, L"%ls%ls-%lu", APPSERVICE_PIPE_PREFIX, sid, session );
+    LocalFree( sid );
+    return TRUE;
+}
+
+static BOOL ep_connect( struct endpoint *ep, DWORD timeout )
+{
+    WCHAR name[256];
+    DWORD start = GetTickCount();
+
+    memset( ep, 0, sizeof(*ep) );
+    if (!(ep->stash = malloc( STASH_MAX * sizeof(*ep->stash) ))) return FALSE;
+    if (!pipe_name( name, ARRAY_SIZE(name) )) return FALSE;
+    ep->event = CreateEventW( NULL, TRUE, FALSE, NULL );
+    for (;;)
+    {
+        ep->pipe = wex_pipe_connect( name, 1000 );
+        if (ep->pipe != INVALID_HANDLE_VALUE) return TRUE;
+        if (GetTickCount() - start > timeout) return FALSE;
+        Sleep( 100 );
+    }
+}
+
+static void ep_close( struct endpoint *ep )
+{
+    if (ep->pipe && ep->pipe != INVALID_HANDLE_VALUE) CloseHandle( ep->pipe );
+    if (ep->event) CloseHandle( ep->event );
+    free( ep->stash );
+    ep->stash = NULL;
+    ep->pipe = NULL;
+}
+
+static BOOL send_raw( struct endpoint *ep, UINT16 kind, UINT32 conn, UINT32 req, UINT32 status, UINT32 flags,
+                      UINT64 total, const void *payload, DWORD len )
+{
+    static BYTE buffer[APPSERVICE_PIPE_MESSAGE];
+    struct appservice_header *hdr = (struct appservice_header *)buffer;
+    DWORD done;
+
+    memset( hdr, 0, HDR );
+    hdr->magic = APPSERVICE_MAGIC;
+    hdr->version = APPSERVICE_VERSION;
+    hdr->kind = kind;
+    hdr->size = HDR + len;
+    hdr->connection = conn;
+    hdr->request_id = req;
+    hdr->status = status;
+    hdr->flags = flags;
+    hdr->total = total;
+    if (len) memcpy( buffer + HDR, payload, len );
+    return !wex_pipe_io( ep->pipe, TRUE, buffer, HDR + len, &done, ep->event, 10000 ) && done == HDR + len;
+}
+
+static BOOL read_raw( struct endpoint *ep, struct msg *m, DWORD timeout )
+{
+    static BYTE buffer[APPSERVICE_PIPE_MESSAGE];
+    DWORD size, err;
+
+    if ((err = wex_pipe_io( ep->pipe, FALSE, buffer, sizeof(buffer), &size, ep->event, timeout )))
+    {
+        SetLastError( err );
+        return FALSE;
+    }
+    if (size < HDR) return FALSE;
+    memcpy( &m->hdr, buffer, HDR );
+    m->payload_len = size - HDR;
+    memcpy( m->payload, buffer + HDR, m->payload_len );
+    return m->hdr.magic == APPSERVICE_MAGIC && m->hdr.size == size;
+}
+
+/* the next message that matches (kind, connection when conn is not ~0); others are stashed. ACKs are applied. */
+static BOOL wait_for( struct endpoint *ep, UINT16 kind, UINT32 conn, struct msg *out, DWORD timeout )
+{
+    DWORD start = GetTickCount();
+    unsigned int i;
+
+    for (;;)
+    {
+        for (i = 0; i < ep->stashed; i++)
+        {
+            if (ep->stash[i].hdr.kind != kind || (conn != ~0u && ep->stash[i].hdr.connection != conn)) continue;
+            *out = ep->stash[i];
+            memmove( &ep->stash[i], &ep->stash[i + 1], (ep->stashed - i - 1) * sizeof(ep->stash[0]) );
+            ep->stashed--;
+            return TRUE;
+        }
+        if (GetTickCount() - start > timeout) return FALSE;
+        if (!read_raw( ep, out, timeout - (GetTickCount() - start) + 1 )) return FALSE;
+        if (out->hdr.kind == APPSERVICE_ACK)
+        {
+            if (out->hdr.connection < 64) ep->unacked[out->hdr.connection] -= out->hdr.total;
+            if (kind == APPSERVICE_ACK && (conn == ~0u || out->hdr.connection == conn)) return TRUE;
+            continue;
+        }
+        if (out->hdr.kind == kind && (conn == ~0u || out->hdr.connection == conn)) return TRUE;
+        if (ep->stashed < STASH_MAX) ep->stash[ep->stashed++] = *out;
+    }
+}
+
+/* a whole message in chunks, inside the window */
+static BOOL send_message( struct endpoint *ep, UINT32 conn, UINT32 req, BOOL response, UINT32 status,
+                          const BYTE *data, UINT64 len )
+{
+    UINT64 sent = 0;
+    struct msg m;
+
+    do
+    {
+        DWORD n = len - sent > CHUNK ? CHUNK : (DWORD)(len - sent);
+        UINT32 flags = (response ? APPSERVICE_FLAG_RESPONSE : 0) | (!sent ? APPSERVICE_FLAG_FIRST : 0) |
+                       (sent + n == len ? APPSERVICE_FLAG_LAST : 0);
+
+        /* wait_for applies every ACK it reads */
+        while (ep->unacked[conn] + n > APPSERVICE_WINDOW)
+            if (!wait_for( ep, APPSERVICE_ACK, conn, &m, 10000 )) return FALSE;
+        if (!send_raw( ep, APPSERVICE_DATA, conn, req, status, flags, sent ? 0 : len, data + sent, n )) return FALSE;
+        ep->unacked[conn] += n;
+        sent += n;
+    } while (sent < len);
+    return TRUE;
+}
+
+/* a whole message of conn (any connection when conn is ~0u); free(*data) */
+static BOOL recv_message( struct endpoint *ep, UINT32 *conn, UINT32 *req, UINT32 *flags, UINT32 *status,
+                          BYTE **data, UINT64 *len, DWORD timeout )
+{
+    UINT64 got = 0, total;
+    struct msg m;
+
+    *data = NULL;
+    *len = 0;
+    if (!wait_for( ep, APPSERVICE_DATA, *conn, &m, timeout )) return FALSE;
+    if (!(m.hdr.flags & APPSERVICE_FLAG_FIRST)) return FALSE;
+    *conn = m.hdr.connection;
+    *req = m.hdr.request_id;
+    *flags = m.hdr.flags;
+    *status = m.hdr.status;
+    total = m.hdr.total;
+    if (total > APPSERVICE_MAX_MESSAGE || !(*data = malloc( total + 1 ))) return FALSE;
+    for (;;)
+    {
+        if (m.payload_len > total - got) return FALSE;
+        memcpy( *data + got, m.payload, m.payload_len );
+        got += m.payload_len;
+        if (m.payload_len) send_raw( ep, APPSERVICE_ACK, *conn, 0, 0, 0, m.payload_len, NULL, 0 );
+        if (m.hdr.flags & APPSERVICE_FLAG_LAST) break;
+        if (!wait_for( ep, APPSERVICE_DATA, *conn, &m, timeout )) return FALSE;
+    }
+    (*data)[got] = 0;
+    *len = got;
+    return got == total;
+}
+
+static UINT32 next_req = 1;
+
+static BOOL open_service( struct endpoint *ep, const WCHAR *family, const WCHAR *name, UINT32 *status, UINT32 *conn,
+                          DWORD timeout )
+{
+    BYTE payload[1024];
+    size_t flen = wcslen( family ) * sizeof(WCHAR), nlen = wcslen( name ) * sizeof(WCHAR);
+    UINT32 req = next_req++;
+    struct msg m;
+
+    *status = ~0u;
+    *conn = 0;
+    memcpy( payload, family, flen );
+    memcpy( payload + flen, name, nlen );
+    if (!send_raw( ep, APPSERVICE_OPEN, 0, req, 0, 0, flen, payload, flen + nlen )) return FALSE;
+    if (!wait_for( ep, APPSERVICE_OPENED, ~0u, &m, timeout ) || m.hdr.request_id != req) return FALSE;
+    *status = m.hdr.status;
+    *conn = m.hdr.connection;
+    return TRUE;
+}
+
+/* a request and its response on conn */
+static BOOL request( struct endpoint *ep, UINT32 conn, const BYTE *data, UINT64 len, UINT32 *status, BYTE **answer,
+                     UINT64 *answer_len )
+{
+    UINT32 req = next_req++, rconn = conn, rreq, flags;
+
+    *answer = NULL;
+    *answer_len = 0;
+    *status = ~0u;
+    if (!send_message( ep, conn, req, FALSE, 0, data, len )) return FALSE;
+    if (!recv_message( ep, &rconn, &rreq, &flags, status, answer, answer_len, 30000 )) return FALSE;
+    return rreq == req && (flags & APPSERVICE_FLAG_RESPONSE);
+}
+
+static void write_file( const WCHAR *name, const char *text )
+{
+    WCHAR path[MAX_PATH], tmp[MAX_PATH];
+    FILE *f;
+
+    swprintf( path, MAX_PATH, L"%ls\\%ls", outdir, name );
+    swprintf( tmp, MAX_PATH, L"%ls.tmp", path );
+    if (!(f = _wfopen( tmp, L"ab" ))) return;
+    fputs( text, f );
+    fclose( f );
+    MoveFileExW( tmp, path, MOVEFILE_REPLACE_EXISTING );
+}
+
+static void append_file( const WCHAR *name, const char *text )
+{
+    WCHAR path[MAX_PATH];
+    FILE *f;
+
+    swprintf( path, MAX_PATH, L"%ls\\%ls", outdir, name );
+    if (!(f = _wfopen( path, L"ab" ))) return;
+    fputs( text, f );
+    fclose( f );
+}
+
+static char *read_file( const WCHAR *name, DWORD timeout )
+{
+    WCHAR path[MAX_PATH];
+    DWORD start = GetTickCount();
+    char *text;
+    FILE *f;
+    long size;
+
+    swprintf( path, MAX_PATH, L"%ls\\%ls", outdir, name );
+    while (!(f = _wfopen( path, L"rb" )))
+    {
+        if (GetTickCount() - start > timeout) return NULL;
+        Sleep( 100 );
+    }
+    fseek( f, 0, SEEK_END );
+    size = ftell( f );
+    fseek( f, 0, SEEK_SET );
+    text = calloc( 1, size + 1 );
+    fread( text, 1, size, f );
+    fclose( f );
+    return text;
+}
+
+/* ---- the host ---- */
+
+/* the host keeps one message under way per connection, so that chunks of different connections may interleave */
+struct assembly
+{
+    BYTE   *data;
+    UINT64  total, got;
+    UINT32  req;
+};
+
+static int run_host(void)
+{
+    WCHAR names[64][APPSERVICE_NAME_MAX + 1] = {{0}}, families[64][128] = {{0}};
+    struct assembly *as, assemblies[64] = {{0}};
+    BOOL open[64] = {0}, had = FALSE, quit = FALSE;
+    struct endpoint ep;
+    struct msg m;
+    DWORD idle_since = 0;
+    char line[600];
+    int i, count;
+
+    if (!ep_connect( &ep, 10000 )) return 2;
+    send_raw( &ep, APPSERVICE_HOST, 0, 1, 0, 0, 0, NULL, 0 );
+    if (!wait_for( &ep, APPSERVICE_HOSTED, ~0u, &m, 10000 )) return 3;
+    sprintf( line, "hosted 0x%08x\n", (unsigned)m.hdr.status );
+    write_file( L"host-ready.txt", line );
+    if (m.hdr.status) return 4;
+    while (!quit)
+    {
+        for (i = count = 0; i < 64; i++) count += open[i];
+        if (had && !count)
+        {
+            if (!idle_since) idle_since = GetTickCount();
+            else if (GetTickCount() - idle_since > 3000) break;
+        }
+        else idle_since = 0;
+        if (ep.stashed)
+        {
+            m = ep.stash[0];
+            memmove( &ep.stash[0], &ep.stash[1], (ep.stashed - 1) * sizeof(ep.stash[0]) );
+            ep.stashed--;
+        }
+        else if (!read_raw( &ep, &m, 500 ))
+        {
+            if (GetLastError() == ERROR_BROKEN_PIPE) break;
+            continue;
+        }
+        if (m.hdr.connection >= 64) continue;
+        as = &assemblies[m.hdr.connection];
+        switch (m.hdr.kind)
+        {
+        case APPSERVICE_ACK:
+            ep.unacked[m.hdr.connection] -= m.hdr.total;
+            break;
+        case APPSERVICE_DATA:
+            if (m.hdr.flags & APPSERVICE_FLAG_FIRST)
+            {
+                free( as->data );
+                as->data = malloc( m.hdr.total + 1 );
+                as->total = m.hdr.total;
+                as->got = 0;
+                as->req = m.hdr.request_id;
+            }
+            if (!as->data || m.payload_len > as->total - as->got) break;
+            memcpy( as->data + as->got, m.payload, m.payload_len );
+            as->got += m.payload_len;
+            if (m.payload_len) send_raw( &ep, APPSERVICE_ACK, m.hdr.connection, 0, 0, 0, m.payload_len, NULL, 0 );
+            if (!(m.hdr.flags & APPSERVICE_FLAG_LAST)) break;
+            if (as->got == 5 && !memcmp( as->data, "name?", 5 ))
+            {
+                int n = sprintf( line, "%ls|%ls", names[m.hdr.connection], families[m.hdr.connection] );
+                send_message( &ep, m.hdr.connection, as->req, TRUE, APPSERVICE_RESPONSE_SUCCESS, (BYTE *)line, n );
+            }
+            else
+            {
+                quit = as->got == 4 && !memcmp( as->data, "quit", 4 );
+                send_message( &ep, m.hdr.connection, as->req, TRUE, APPSERVICE_RESPONSE_SUCCESS, as->data, as->got );
+            }
+            free( as->data );
+            as->data = NULL;
+            break;
+        }
+        if (m.hdr.kind == APPSERVICE_INCOMING)
+        {
+            size_t nlen = m.hdr.total / sizeof(WCHAR), flen = (m.payload_len - m.hdr.total) / sizeof(WCHAR);
+            memcpy( names[m.hdr.connection], m.payload, nlen * sizeof(WCHAR) );
+            names[m.hdr.connection][nlen] = 0;
+            memcpy( families[m.hdr.connection], m.payload + m.hdr.total, flen * sizeof(WCHAR) );
+            families[m.hdr.connection][flen] = 0;
+            open[m.hdr.connection] = had = TRUE;
+            sprintf( line, "incoming %u %ls|%ls\n", m.hdr.connection, names[m.hdr.connection], families[m.hdr.connection] );
+            append_file( L"host-log.txt", line );
+        }
+        else if (m.hdr.kind == APPSERVICE_CLOSED)
+        {
+            open[m.hdr.connection] = FALSE;
+            free( as->data );
+            as->data = NULL;
+            sprintf( line, "closed %u %u\n", m.hdr.connection, (unsigned)m.hdr.status );
+            append_file( L"host-log.txt", line );
+        }
+    }
+    if (quit) Sleep( 500 );
+    append_file( L"host-log.txt", "host ends\n" );
+    ep_close( &ep );
+    return 0;
+}
+
+/* ---- the other application of the package ---- */
+
+static int run_other( const WCHAR *family )
+{
+    struct endpoint ep;
+    struct msg m;
+    char line[600];
+    UINT32 status, conn = 0;
+    BYTE *answer;
+    UINT64 len;
+
+    if (!ep_connect( &ep, 10000 )) return 2;
+    send_raw( &ep, APPSERVICE_HOST, 0, 1, 0, 0, 0, NULL, 0 );
+    sprintf( line, "hosted 0x%08x\n", wait_for( &ep, APPSERVICE_HOSTED, ~0u, &m, 10000 ) ? (unsigned)m.hdr.status : 0xffffffffu );
+    append_file( L"other.txt", line );
+    if (!open_service( &ep, family, L"com.wineexplorer.probe", &status, &conn, 30000 ))
+        sprintf( line, "answer none (open failed, status %#x, error %lu)\n", (unsigned)status, GetLastError() );
+    else if (status)
+        sprintf( line, "answer none (opened with status %u)\n", (unsigned)status );
+    else if (!request( &ep, conn, (const BYTE *)"name?", 5, &status, &answer, &len ))
+        sprintf( line, "answer none (request on %u failed, status %#x)\n", (unsigned)conn, (unsigned)status );
+    else
+    {
+        sprintf( line, "answer %s\n", (char *)answer );
+        free( answer ); answer = NULL;
+    }
+    append_file( L"other.txt", line );
+    send_raw( &ep, APPSERVICE_CLOSE, conn, 0, 0, 0, 0, NULL, 0 );
+    Sleep( 300 );
+    write_file( L"other-done.txt", "done\n" );
+    ep_close( &ep );
+    return 0;
+}
+
+/* ---- the runner ---- */
+
+static HANDLE start_broker(void)
+{
+    WCHAR path[MAX_PATH];
+    STARTUPINFOW si = { sizeof(si) };
+    PROCESS_INFORMATION pi;
+
+    GetSystemDirectoryW( path, MAX_PATH );
+    wcscat( path, L"\\appservicebroker.exe" );
+    if (!CreateProcessW( path, NULL, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi )) return NULL;
+    CloseHandle( pi.hThread );
+    return pi.hProcess;
+}
+
+static BOOL activate( const WCHAR *family, const WCHAR *app, const WCHAR *args )
+{
+    IApplicationActivationManager *manager;
+    WCHAR aumid[256];
+    DWORD pid = 0;
+    HRESULT hr;
+
+    swprintf( aumid, ARRAY_SIZE(aumid), L"%ls!%ls", family, app );
+    if (FAILED(CoCreateInstance( &CLSID_ApplicationActivationManager, NULL, CLSCTX_LOCAL_SERVER | CLSCTX_INPROC_SERVER,
+                                 &IID_IApplicationActivationManager, (void **)&manager )))
+        return FALSE;
+    hr = IApplicationActivationManager_ActivateApplication( manager, aumid, args, AO_NOERRORUI, &pid );
+    IApplicationActivationManager_Release( manager );
+    printf( "activate %ls: 0x%08lx pid %lu\n", aumid, hr, pid );
+    return SUCCEEDED(hr);
+}
+
+static int run_main( const WCHAR *family )
+{
+    struct endpoint ep, bad;
+    UINT32 status = 0, conn = 0, conn2 = 0, conn3 = 0, rstatus = 0;
+    WCHAR args[MAX_PATH + 16];
+    BYTE *answer = NULL, *big;
+    UINT64 len, i;
+    HANDLE broker;
+    struct msg m;
+    char *text, expect[400];
+    DWORD start;
+
+    CoInitializeEx( NULL, COINIT_MULTITHREADED );
+    broker = start_broker();
+    check( broker != NULL, "the broker starts" );
+    check( ep_connect( &ep, 10000 ), "the pipe is there" );
+    check( wex_pipe_server_is( ep.pipe, APPSERVICE_BROKER_IMAGE ), "its server is appservicebroker.exe" );
+    check( send_raw( &ep, APPSERVICE_HELLO, 0, 7, 0, 0, 0, NULL, 0 ) &&
+           wait_for( &ep, APPSERVICE_HELLO, ~0u, &m, 5000 ) && m.hdr.request_id == 7 && !m.hdr.status, "HELLO" );
+
+    /* a desktop program may not host */
+    check( send_raw( &ep, APPSERVICE_HOST, 0, 8, 0, 0, 0, NULL, 0 ) &&
+           wait_for( &ep, APPSERVICE_HOSTED, ~0u, &m, 5000 ) && m.hdr.status == E_ACCESSDENIED,
+           "HOST from a desktop program: E_ACCESSDENIED (0x%08x)", (unsigned)m.hdr.status );
+
+    /* statuses */
+    check( open_service( &ep, L"WineExplorer.Missing_0000000000000", L"x", &status, &conn, 5000 ) &&
+           status == APPSERVICE_STATUS_APP_NOT_INSTALLED, "unknown family: AppNotInstalled (%u)", status );
+    check( open_service( &ep, family, L"com.wineexplorer.none", &status, &conn, 5000 ) &&
+           status == APPSERVICE_STATUS_APP_SERVICE_UNAVAILABLE, "unknown service: AppServiceUnavailable (%u)", status );
+    check( open_service( &ep, family, L"com.wineexplorer.task", &status, &conn, 5000 ) &&
+           status == APPSERVICE_STATUS_APP_SERVICE_UNAVAILABLE,
+           "background-task service (not served yet): AppServiceUnavailable (%u)", status );
+    check( open_service( &ep, L"bad family!", L"x", &status, &conn, 5000 ) && status == APPSERVICE_STATUS_UNKNOWN,
+           "malformed family: Unknown (%u)", status );
+
+    /* the host, then the other application */
+    swprintf( args, ARRAY_SIZE(args), L"host \"%ls\"", outdir );
+    check( activate( family, L"Host", args ), "Host activated" );
+    text = read_file( L"host-ready.txt", 20000 );
+    check( text && !strcmp( text, "hosted 0x00000000\n" ), "Host may host: %s", text ? text : "(nothing)" );
+    free( text );
+    swprintf( args, ARRAY_SIZE(args), L"other \"%ls\" %ls", outdir, family );
+    check( activate( family, L"Other", args ), "Other activated" );
+
+    /* the caller's casing passes through, the caller's family comes from its token (empty: a desktop program) */
+    check( open_service( &ep, family, L"COM.WineExplorer.PROBE", &status, &conn, 10000 ) && !status && conn,
+           "open of the probe service, other casing: Success (%u)", status );
+    check( request( &ep, conn, (const BYTE *)"name?", 5, &rstatus, &answer, &len ) && !rstatus &&
+           !strcmp( (char *)answer, "COM.WineExplorer.PROBE|" ), "the provider sees the name as written, no family: %s",
+           answer ? (char *)answer : "(none)" );
+    free( answer ); answer = NULL;
+
+    /* Other's in-process service is served by Host too */
+    check( open_service( &ep, family, L"com.wineexplorer.other", &status, &conn2, 10000 ) && !status,
+           "Other's in-process service opens (%u)", status );
+    check( request( &ep, conn2, (const BYTE *)"name?", 5, &rstatus, &answer, &len ) &&
+           !strcmp( (char *)answer, "com.wineexplorer.other|" ), "and Host serves it: %s",
+           answer ? (char *)answer : "(none)" );
+    free( answer ); answer = NULL;
+
+    /* 3 MB: chunks and the window both ways */
+    big = malloc( 3 * 1024 * 1024 );
+    for (i = 0; i < 3 * 1024 * 1024; i++) big[i] = (BYTE)(i * 7 + (i >> 16));
+    check( request( &ep, conn, big, 3 * 1024 * 1024, &rstatus, &answer, &len ) && !rstatus &&
+           len == 3 * 1024 * 1024 && !memcmp( answer, big, len ), "a 3 MB message comes back unchanged" );
+    free( answer ); answer = NULL;
+
+    /* rule b: a message under way on one connection does not hold back another */
+    {
+        UINT32 req = next_req++, rconn = conn, rreq, flags;
+
+        send_raw( &ep, APPSERVICE_DATA, conn2, req, 0, APPSERVICE_FLAG_FIRST, 2 * CHUNK, big, CHUNK );
+        ep.unacked[conn2] += CHUNK;
+        check( request( &ep, conn, (const BYTE *)"ping", 4, &rstatus, &answer, &len ) && len == 4,
+               "another connection answers while a message is half sent" );
+        free( answer ); answer = NULL;
+        send_raw( &ep, APPSERVICE_DATA, conn2, req, 0, APPSERVICE_FLAG_LAST, 0, big + CHUNK, CHUNK );
+        ep.unacked[conn2] += CHUNK;
+        rconn = conn2;
+        check( recv_message( &ep, &rconn, &rreq, &flags, &rstatus, &answer, &len, 30000 ) && rreq == req &&
+               len == 2 * CHUNK && !memcmp( answer, big, len ), "and the half-sent message completes" );
+        free( answer ); answer = NULL;
+    }
+
+    /* a message announced over the cap: MessageSizeTooLarge, before any byte goes on */
+    {
+        UINT32 req = next_req++, rconn = conn2, rreq, flags;
+
+        send_raw( &ep, APPSERVICE_DATA, conn2, req, 0, APPSERVICE_FLAG_FIRST, (UINT64)APPSERVICE_MAX_MESSAGE + 1, big, 16 );
+        ep.unacked[conn2] += 16;   /* the broker acknowledges what it drops */
+        check( recv_message( &ep, &rconn, &rreq, &flags, &rstatus, &answer, &len, 10000 ) && rreq == req &&
+               (flags & APPSERVICE_FLAG_RESPONSE) && rstatus == APPSERVICE_RESPONSE_MESSAGE_TOO_LARGE,
+               "over 128 MB: MessageSizeTooLarge (%u)", rstatus );
+        free( answer ); answer = NULL;
+    }
+    free( big );
+
+    /* a protocol break closes the connection for both ends */
+    check( open_service( &ep, family, L"com.wineexplorer.probe", &status, &conn3, 10000 ) && !status, "third open" );
+    send_raw( &ep, APPSERVICE_DATA, conn3, 99, 0, APPSERVICE_FLAG_LAST, 0, "x", 1 );
+    check( wait_for( &ep, APPSERVICE_CLOSED, conn3, &m, 5000 ) && m.hdr.status == APPSERVICE_CLOSED_UNKNOWN,
+           "a chunk without its first: CLOSED Unknown (%u)", (unsigned)m.hdr.status );
+
+    /* a packaged caller: Other could not host, and the provider sees its family */
+    text = read_file( L"other-done.txt", 30000 );
+    free( text );
+    text = read_file( L"other.txt", 1000 );
+    sprintf( expect, "hosted 0x%08x\nanswer com.wineexplorer.probe|%ls\n", (unsigned)E_ACCESSDENIED, family );
+    check( text && !strcmp( text, expect ), "Other may not host; the provider sees its family:\n%s", text ? text : "" );
+    free( text );
+
+    /* a closed connection: the provider gets CLOSED Completed */
+    send_raw( &ep, APPSERVICE_CLOSE, conn2, 0, 0, 0, 0, NULL, 0 );
+    Sleep( 500 );
+    text = read_file( L"host-log.txt", 1000 );
+    check( text && strstr( text, "closed" ) && strstr( text, " 0\n" ), "CLOSE reaches the provider as Completed" );
+    free( text );
+
+    /* a malformed message ends that client only */
+    check( ep_connect( &bad, 5000 ), "a second client" );
+    {
+        DWORD done;
+        BYTE junk[40] = "not a header";
+        wex_pipe_io( bad.pipe, TRUE, junk, sizeof(junk), &done, bad.event, 5000 );
+        check( !read_raw( &bad, &m, 3000 ), "a malformed message: the broker drops that client" );
+        ep_close( &bad );
+    }
+    check( request( &ep, conn, (const BYTE *)"ping", 4, &rstatus, &answer, &len ) && len == 4,
+           "the other clients go on" );
+    free( answer ); answer = NULL;
+
+    /* the host ends; an open then waits for a provider and gives AppUnavailable */
+    request( &ep, conn, (const BYTE *)"quit", 4, &rstatus, &answer, &len );
+    free( answer ); answer = NULL;
+    check( wait_for( &ep, APPSERVICE_CLOSED, conn, &m, 10000 ) && m.hdr.status == APPSERVICE_CLOSED_UNKNOWN,
+           "the provider's exit closes its connections (%u)", (unsigned)m.hdr.status );
+    start = GetTickCount();
+    check( open_service( &ep, family, L"com.wineexplorer.probe", &status, &conn, 40000 ) &&
+           status == APPSERVICE_STATUS_APP_UNAVAILABLE, "no provider: AppUnavailable (%u) after %lu ms", status,
+           GetTickCount() - start );
+
+    /* a second broker does not take the pipe */
+    {
+        HANDLE second = start_broker();
+        check( second && WaitForSingleObject( second, 10000 ) == WAIT_OBJECT_0, "a second broker exits at once" );
+        if (second) CloseHandle( second );
+    }
+    ep_close( &ep );
+    if (broker)
+    {
+        TerminateProcess( broker, 0 );
+        CloseHandle( broker );
+    }
+    printf( failures ? "FAILURES %d\n" : "ALL PASS\n", failures );
+    return failures ? 1 : 0;
+}
+
+int wmain( int argc, WCHAR *argv[] )
+{
+    if (argc >= 4 && !wcscmp( argv[1], L"main" ))
+    {
+        wcscpy( outdir, argv[3] );
+        return run_main( argv[2] );
+    }
+    if (argc >= 3 && !wcscmp( argv[1], L"host" ))
+    {
+        wcscpy( outdir, argv[2] );
+        return run_host();
+    }
+    if (argc >= 4 && !wcscmp( argv[1], L"other" ))
+    {
+        wcscpy( outdir, argv[2] );
+        return run_other( argv[3] );
+    }
+    fprintf( stderr, "usage: brokertest main FAMILY OUTDIR | host OUTDIR | other OUTDIR FAMILY\n" );
+    return 2;
+}

@@ -125,6 +125,8 @@ src/programs/wexelevate/*               normalsuite,lab
 src/programs/consent/*                  normalsuite,lab
 src/programs/tokenbroker/*              normalsuite
 src/programs/wexappx/*                  normalsuite
+src/programs/appservicebroker/*         normalsuite
+wine:include/wine/appservice_broker.h   normalsuite
 
 # the Safe Mode and greeter code, and its static test (which reads the VM harness too)
 scripts/test_safemode.py                py:scripts/test_safemode.py

@@ -1,0 +1,221 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later
+ * Copyright 2026 WineExplorer contributors
+ *
+ * The app-service broker: what the package catalogs say about a service (docs/uwp/APP_SERVICES.md §1, §2).
+ * The catalogs the caller can see: the user's own (the prefix's appx-catalog), then the machine's
+ * (%ProgramData%\WineExplorer\appx-catalog), the order the Wine server uses. A record is judged by the one shared
+ * grammar (wine/wex_appx_record.h): a record that fails is corrupt, and its package has no services.
+ */
+
+#include "broker.h"
+
+#include "wine/debug.h"
+
+WINE_DEFAULT_DEBUG_CHANNEL(appsvcbroker);
+
+static BOOL catalog_dir( BOOL machine, WCHAR *path, size_t size )
+{
+    if (machine)
+    {
+        DWORD len = GetEnvironmentVariableW( L"ProgramData", path, size );
+
+        if (!len || len + 40 > size || len < 3 || path[1] != ':' || path[2] != '\\') wcscpy( path, L"C:\\ProgramData" );
+        wcscat( path, L"\\WineExplorer\\appx-catalog\\" );
+        return TRUE;
+    }
+    else
+    {
+        const WCHAR *config = _wgetenv( L"WINECONFIGDIR" );
+
+        if (!config || wcsncmp( config, L"\\??\\", 4 ) || wcslen( config ) + 20 > size) return FALSE;
+        swprintf( path, size, L"\\\\?\\%s\\appx-catalog\\", config + 4 );
+        return TRUE;
+    }
+}
+
+/* Name_Version_Architecture_ResourceId_PublisherId: the name's length and the publisher id's offset */
+static BOOL split_full_name( const WCHAR *name, size_t len, size_t *name_len, size_t *publisher )
+{
+    size_t i, count = 0, first = 0, last = 0;
+
+    if (!len || len > WEX_RECORD_FULL_NAME_MAX) return FALSE;
+    for (i = 0; i < len; i++)
+    {
+        if (name[i] == '_')
+        {
+            if (!count++) first = i;
+            last = i;
+        }
+        else if (!wex_record_name_char( name[i] )) return FALSE;
+    }
+    if (count != 4 || !first || last + 1 == len || name[0] == '.') return FALSE;
+    *name_len = first;
+    *publisher = last + 1;
+    return TRUE;
+}
+
+/* the one package of the family in a catalog: TRUE and its full name; FALSE when there is none.
+ * *collision: two packages of the family (the main package is not known) */
+static BOOL find_package( const WCHAR *dir, const WCHAR *family, size_t family_len, WCHAR *full_name, BOOL *collision )
+{
+    static const WCHAR suffix[] = L".wexappx";
+    const size_t suffix_len = ARRAY_SIZE(suffix) - 1;
+    WCHAR pattern[MAX_PATH + 16];
+    WIN32_FIND_DATAW data;
+    BOOL found = FALSE;
+    HANDLE find;
+
+    *collision = FALSE;
+    if (swprintf( pattern, ARRAY_SIZE(pattern), L"%s*.wexappx", dir ) < 0) return FALSE;
+    if ((find = FindFirstFileW( pattern, &data )) == INVALID_HANDLE_VALUE) return FALSE;
+    do
+    {
+        size_t len = wcslen( data.cFileName ), name_len, publisher, i;
+
+        if (data.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) continue;
+        if (len <= suffix_len || wcsicmp( data.cFileName + len - suffix_len, suffix )) continue;
+        len -= suffix_len;
+        if (!split_full_name( data.cFileName, len, &name_len, &publisher )) continue;
+        if (family_len != name_len + 1 + len - publisher) continue;
+        for (i = 0; i < name_len; i++)
+            if (wex_record_lower( family[i] ) != wex_record_lower( data.cFileName[i] )) break;
+        if (i < name_len || family[name_len] != '_') continue;
+        for (i = 0; i < len - publisher; i++)
+            if (wex_record_lower( family[name_len + 1 + i] ) != wex_record_lower( data.cFileName[publisher + i] )) break;
+        if (i < len - publisher) continue;
+        if (found)
+        {
+            *collision = TRUE;
+            break;
+        }
+        memcpy( full_name, data.cFileName, len * sizeof(WCHAR) );
+        full_name[len] = 0;
+        found = TRUE;
+    } while (FindNextFileW( find, &data ));
+    FindClose( find );
+    return found && !*collision;
+}
+
+/* the record of full_name in dir, checked; free() it */
+static WCHAR *load_record( const WCHAR *dir, const WCHAR *full_name, size_t *ret_len )
+{
+    struct wex_record_field name_field = { full_name, wcslen( full_name ) }, root, root_rel;
+    WCHAR path[MAX_PATH + WEX_RECORD_FULL_NAME_MAX + 16];
+    LARGE_INTEGER size;
+    WCHAR *text = NULL;
+    DWORD done;
+    HANDLE file;
+
+    if (swprintf( path, ARRAY_SIZE(path), L"%s%s.wexappx", dir, full_name ) < 0) return NULL;
+    file = CreateFileW( path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING,
+                        FILE_FLAG_OPEN_REPARSE_POINT, NULL );
+    if (file == INVALID_HANDLE_VALUE) return NULL;
+    if (GetFileSizeEx( file, &size ) && size.QuadPart > 0 && size.QuadPart <= WEX_RECORD_MAX_BYTES &&
+        !(size.QuadPart & 1) && (text = malloc( size.QuadPart )) &&
+        (!ReadFile( file, text, size.QuadPart, &done, NULL ) || done != size.QuadPart))
+    {
+        free( text );
+        text = NULL;
+    }
+    CloseHandle( file );
+    if (!text) return NULL;
+    *ret_len = size.QuadPart / sizeof(WCHAR);
+    if (!wex_record_check( text, *ret_len, &name_field, &root, &root_rel ))
+    {
+        WARN( "the record of %s is corrupt\n", debugstr_w( full_name ) );
+        free( text );
+        return NULL;
+    }
+    return text;
+}
+
+/* ordinal, ignoring ASCII case (application ids are letters, digits and dots: measured, APP_SERVICES.md) */
+static int compare_field( const struct wex_record_field *a, const struct wex_record_field *b )
+{
+    size_t i;
+
+    for (i = 0; i < a->len && i < b->len; i++)
+    {
+        WCHAR ca = wex_record_lower( a->str[i] ), cb = wex_record_lower( b->str[i] );
+        if (ca != cb) return ca < cb ? -1 : 1;
+    }
+    return a->len < b->len ? -1 : a->len > b->len ? 1 : 0;
+}
+
+/* walk a checked record: the host application (the first in-process declarer by id) and, when name is given,
+ * whether that service exists (*declared) and is in-process (*in_process) */
+static void scan_record( const WCHAR *text, size_t len, const struct wex_record_field *name,
+                         struct wex_record_field *host, BOOL *declared, BOOL *in_process )
+{
+    const WCHAR *pos = text, *end = text + len;
+    struct wex_record_field fields[4];
+    int ret;
+
+    host->str = NULL;
+    host->len = 0;
+    *declared = *in_process = FALSE;
+    while ((ret = wex_record_next_line( &pos, end, fields )) > 0)
+    {
+        if (!wex_record_is_keyword( &fields[0], "appservice" ) || ret < 3) continue;
+        if (ret == 3 && (!host->str || compare_field( &fields[1], host ) < 0)) *host = fields[1];
+        if (name && wex_record_equal_field( &fields[2], name ))
+        {
+            *declared = TRUE;
+            *in_process = ret == 3;
+        }
+    }
+}
+
+UINT32 catalog_find_service( const WCHAR *family, size_t family_len, const WCHAR *name, size_t name_len,
+                             struct service_target *target )
+{
+    struct wex_record_field name_field = { name, name_len }, host;
+    WCHAR dir[MAX_PATH], *text;
+    BOOL collision, declared, in_process;
+    size_t len;
+    int machine;
+
+    for (machine = 0; machine < 2; machine++)
+    {
+        if (!catalog_dir( machine, dir, ARRAY_SIZE(dir) )) continue;
+        if (find_package( dir, family, family_len, target->full_name, &collision )) break;
+        if (collision) return APPSERVICE_STATUS_UNKNOWN;
+    }
+    if (machine == 2) return APPSERVICE_STATUS_APP_NOT_INSTALLED;
+    /* a corrupt record: the package is there, its services are not usable */
+    if (!(text = load_record( dir, target->full_name, &len ))) return APPSERVICE_STATUS_APP_SERVICE_UNAVAILABLE;
+    scan_record( text, len, &name_field, &host, &declared, &in_process );
+    if (host.str)
+    {
+        memcpy( target->host_app, host.str, host.len * sizeof(WCHAR) );
+        target->host_app[host.len] = 0;
+    }
+    free( text );
+    /* an out-of-process service (a background task EntryPoint) is not served yet (§2) */
+    if (!declared || !in_process || !host.str) return APPSERVICE_STATUS_APP_SERVICE_UNAVAILABLE;
+    return APPSERVICE_STATUS_SUCCESS;
+}
+
+BOOL catalog_host_app( const WCHAR *full_name, WCHAR host_app[WEX_RECORD_APP_ID_MAX + 1] )
+{
+    struct wex_record_field host;
+    WCHAR dir[MAX_PATH], *text;
+    BOOL declared, in_process;
+    size_t len;
+    int machine;
+
+    for (machine = 0; machine < 2; machine++)
+    {
+        if (!catalog_dir( machine, dir, ARRAY_SIZE(dir) )) continue;
+        if ((text = load_record( dir, full_name, &len ))) break;
+    }
+    if (machine == 2) return FALSE;
+    scan_record( text, len, NULL, &host, &declared, &in_process );
+    if (host.str)
+    {
+        memcpy( host_app, host.str, host.len * sizeof(WCHAR) );
+        host_app[host.len] = 0;
+    }
+    free( text );
+    return host.str != NULL;
+}
