@@ -10,11 +10,13 @@ release. Only observations are recorded here.
 
 ## How it runs (lab)
 
-`calc-run.sh` (lab helper, kept with the lab scripts): a fresh prefix; the `uwp-xaml` component (XamlShim 0.2.0) and
-the `uwp-frameworks` component through their own install code; the package zipped and installed with
+`calc-run.sh` (lab helper, kept with the lab scripts): a fresh prefix; the `uwp-xaml` component (XamlShim release zip,
+default 0.3.3) and the `uwp-frameworks` component through their own install code; the package zipped and installed with
 `wexappx install --development` (its five framework dependencies resolve in the machine catalog); activation through the
-U1.0 launcher with `XAMLSHIM_TRACE=1`; screenshots of the Xvfb screen. Wine `codex/uwp-runtime` plus the B14 loader fixes
-(uncommitted in the lab until Session 0 lands them).
+U1.0 launcher with `XAMLSHIM_TRACE=1`; screenshots of the Xvfb screen. `CAND=<candidate>` picks the lab build (default
+`u11-2`, the November one). The zip leaves out `microsoft.system.package.metadata\`: Windows adds that folder when it
+installs a package, so it is not in the package's block map, and wexappx (block-map check, B68) refuses a package that
+carries it.
 
 ## Status, 2026-11-14
 
@@ -323,3 +325,20 @@ XamlShim 0.3.3 (`wex-xamlshim-v0.3.3`, 59813000 bytes, SHA-256 972a8c415eec...) 
 only by the version line, 17 component tests pass). Fresh run (`calc-run.sh`, release zip): component and frameworks install, the package
 installs through wexappx, OnLaunched is reached, no shim exceptions. `calc-run.sh` now sets the run directory to 0755: the component's
 staging area refuses a parent that others can write to.
+
+### 2026-12-05, fresh run on the current build (Wine 1171 tree 02a65bd0 + B230, XamlShim 0.3.3)
+
+`CAND=s1171c calc-run.sh`: the `uwp-xaml` component unpacks 298 files and registers 115 classes, the five framework packages
+install, the Calculator installs through wexappx and starts: `Frame.Navigate` to `CalculatorApp.MainPage`, the display reads
+0, no shim exceptions. The screenshot shows Standard mode with every key drawn. Two differences from Windows: the window
+frame's title is `CalculatorApp.exe` (Windows: "Calculator"), and the two icon glyphs beside "Standard" (keep on top, history)
+draw wrong. Remaining error lines: the class `{45ba127d-10a8-46ea-8ab7-56ea9078943c}` not registered, and the expected
+delay-load failure of `mrt100.dll` (.NET Native without it, as on Windows).
+
+Two lab-helper fixes found on the way (no product change): the package copy carried `microsoft.system.package.metadata\`,
+which wexappx's block-map check now refuses (the zip step leaves it out), and `calc-prep.sh` made its base directory
+writable by the group, which the component's staging check refuses (0755 now, as `calc-run.sh` already did).
+
+Input on the same build (`CAND=s1171c`, base prefix from `calc-prep.sh` in 29 s, then `calc-quick.sh` with `INPUT=clicks`
+and `INPUT=keys`): both flows type 7 + 5 =, and the shim's display readbacks go 0, 7, 7, 5, 12, 12, 12, 12. Mouse clicks
+on the keys and keyboard input both reach the Calculator and compute the result.
