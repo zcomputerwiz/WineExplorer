@@ -8238,3 +8238,18 @@ Wine `claude/b238-wo3-prereq` on development 33562177 (not yet merged), each com
   get the same rule (`narrow_inherited_handles()` in `handle.c`, called by `new_process` once the new process's
   protection is set); the `protection.c` header comment says duplication and inheritance are judged for the
   destination.
+
+## B252, B253: named and anonymous pipes as on Windows (2026-12-06)
+
+Wine `claude/b252-first-pipe-instance` (on development e38d1f91), a behaviour change for every Wine program:
+
+- `dlls/kernelbase/sync.c` (`CreateNamedPipeW`): B252: `FILE_FLAG_FIRST_PIPE_INSTANCE` passes `FILE_CREATE`
+  instead of `FILE_OPEN_IF`, which the server already refused with `STATUS_ACCESS_DENIED` for a pipe that has an
+  instance: `ERROR_ACCESS_DENIED`, as on Windows. Before, the flag did nothing, and a second server joined a name it
+  did not make and took some of its callers (tokenbroker, wevtsvc, rpcrt4's first listening pipe, the app service
+  broker rely on it). Test: `dlls/kernel32/tests/pipe.c` (refused for an existing name, the caller's own instance
+  too; a new name made with it, then a plain instance joins).
+- `dlls/kernelbase/sync.c` (`CreatePipe`): B253: B165's default DACL for an anonymous pipe has its generic rights
+  mapped with the file mapping, as Windows does when it applies a default DACL (measured on Windows 11: `GA` becomes
+  `FILE_ALL_ACCESS`, `GR|GX` 0x1200a9). B165's check in `dlls/kernel32/tests/pipe.c` failed on Windows; it now
+  compares with the mapped default DACL and passes on Windows 11 x64 and x86.
