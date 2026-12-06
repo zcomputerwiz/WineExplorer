@@ -8278,3 +8278,13 @@ Changes:
 - Tests: `tests/uwp/appservice/broker` (`brokertest`): own token, primary duplicate with a package (set, pending,
   readable), impersonation duplicate without (`STATUS_NOT_FOUND`); the broker's pipe opened while impersonating it
   sees a desktop program (`HOST` refused, no family at the provider).
+## ntdll: a Wine path variable that cannot be converted is removed (2026-12-06)
+
+Found in the review of the app-service broker, which takes `WINECONFIGDIR` as the process's own prefix (its catalog).
+`add_path_var` (`dlls/ntdll/unix/env.c`) sets `WINEHOMEDIR`, `WINECONFIGDIR`, `WINELOADER` and `WINEDLLDIR*` at every
+process start. When `unix_to_nt_file_name` failed it returned at once, so a value inherited from the parent stayed in
+place (and the buffer returned with `STATUS_NO_SUCH_FILE` leaked).
+
+Changes:
+- `dlls/ntdll/unix/env.c` (`add_path_var`): on a failed conversion the buffer is freed and the variable removed, as
+  for a missing path. Practically unreachable for the configuration directory, which exists while Wine runs.
