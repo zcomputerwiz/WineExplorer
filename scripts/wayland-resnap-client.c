@@ -19,7 +19,7 @@
 
 /* A toplevel with a solid colour buffer (338855, the colour wayland-scale-cycle.sh looks for), which obeys the
  * compositor's configures and, when the flag file named on the command line appears, changes its own size once by
- * (+DW, +DH) without being asked, as a terminal does when it re-snaps to its cell grid (BINT-1: foot 240x169 ->
+ * (+DW, +DH) without being asked, as a terminal does when it re-snaps to its cell grid (BINT-2: foot 240x169 ->
  * 267x165 before the shell's first scale conversion). It makes that case happen on demand, not by chance timing.
  *
  *   wayland-resnap-client FLAGFILE [WIDTH HEIGHT [DW DH]]      defaults 240 180 +30 -6

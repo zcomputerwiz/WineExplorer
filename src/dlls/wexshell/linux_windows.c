@@ -404,7 +404,7 @@ static void fit_dialog( const struct linux_window *lw, HWND owner, DWORD style, 
 /* The client size a scale conversion starts from (scale_window_inner), in device-independent units. Seeded when the
  * host is placed around the client it observed, and again when the user resizes: a native client that snaps its own
  * size (a terminal) can re-snap before the first conversion, and that size is then not what the window was meant to
- * have (BINT-1: foot 240x169 -> 267x165 converted to 409x282 instead of 368x288). */
+ * have (BINT-2: foot 240x169 -> 267x165 converted to 409x282 instead of 368x288). */
 static void keep_dip_client( HWND hwnd, int cx, int cy )
 {
     if (cx > 0 && cy > 0 && cx < 65536 && cy < 65536)

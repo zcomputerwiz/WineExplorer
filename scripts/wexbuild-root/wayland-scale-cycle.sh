@@ -59,7 +59,7 @@ sleep 15
 (WAYLAND_DISPLAY=wex-shell-0 timeout 900 ./wine "Z:$PROBE" >>"$L" 2>&1 &)
 sleep 3
 if [ "$WITH_FOOT" != 0 ]; then
-    # RESNAP=1 (BINT-1): the native client changes its own size, within the shell's snap tolerance, after the shell has
+    # RESNAP=1 (BINT-2): the native client changes its own size, within the shell's snap tolerance, after the shell has
     # placed its frame and before the first scale conversion (a terminal re-snapping to its cell grid: foot did so on
     # its own in some runs, and the frame was then converted from the new size, not the one it was meant to have).
     # Forced here, so the case does not depend on timing: scripts/wayland-resnap-client.c (a solid 338855 toplevel that
@@ -80,7 +80,8 @@ if [ "$WITH_FOOT" != 0 ]; then
             || { echo "FAIL the resnap client does not build"; exit 1; }
         (env WAYLAND_DISPLAY=wayland-0 $RESNAP_ENV "$R/resnap-client" "$R/resnap.go" 240 180 30 -6 >"$OUT/foot.log" 2>&1 &)   # RESNAP_ENV=WAYLAND_DEBUG=client: the wire log
     else
-        (WAYLAND_DISPLAY=wayland-0 GDK_BACKEND=wayland foot --title="Wex real native client" --app-id=wex-real -w240x180 \
+        # FOOT_ENV=WAYLAND_DEBUG=client: foot's wire log in $OUT/foot.log (what it commits, and when, around a scale change)
+        (env WAYLAND_DISPLAY=wayland-0 GDK_BACKEND=wayland $FOOT_ENV foot --title="Wex real native client" --app-id=wex-real -w240x180 \
             -o colors.background=338855 /usr/bin/sleep 1500 >"$OUT/foot.log" 2>&1 &)
     fi
 fi
