@@ -456,6 +456,27 @@ class UwpXamlTests(unittest.TestCase):
         self.assertFalse((receipts / 'uwp-xaml.json').exists())
         self.assertFalse((receipts / 'uwp-xaml.sha256').exists())
 
+    def test_xaml_key_with_values_or_subkeys_stays(self):
+        for view in c.UWP_XAML_VIEWS.values():
+            key = 'HKEY_LOCAL_MACHINE\\' + view + '\\Wine\\Xaml'
+            outputs = {'empty': ('\r\n' + key + '\r\n\r\n', True),
+                       'value': ('\r\n' + key + '\r\n    Other    REG_SZ    x\r\n\r\n', False),
+                       'subkey': ('\r\n' + key + '\r\n\r\n' + key + '\\Sub\r\n', False),
+                       'short root': ('\r\n' + key + '\r\n\r\nHKLM\\' + view.upper() + '\\WINE\\XAML\\Sub\r\n', False),
+                       'sibling': ('\r\n' + key + '\r\n\r\n' + key + 'Other\r\n', True)}
+            for name, (output, empty) in outputs.items():
+                with self.subTest(view=view, case=name):
+                    self.assertEqual(c.uwp_xaml_key_is_empty(output, view), empty)
+            calls = []
+
+            class Wine:
+                def reg(self, *args):
+                    calls.append(args)
+                    stdout = outputs['subkey'][0] if args[0] == 'query' else ''
+                    return types.SimpleNamespace(returncode=0, stdout=stdout.encode())
+            c.uwp_xaml_unregister_view(Wine(), view, CLASSES[:1])
+            self.assertNotIn(('delete', 'HKLM\\' + view + '\\Wine\\Xaml', '/f'), calls)
+
     def test_no_winetricks_recipe(self):
         c.validate_recipe_files('uwp-xaml', self.root / 'no-winetricks')
         self.assertEqual(c.uwp_xaml_payload('uwp-xaml')['architecture'], 'x64')

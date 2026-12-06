@@ -3618,8 +3618,18 @@ def uwp_xaml_unregister_view(wine, view, classes):
     key = 'HKLM\\' + view + '\\Wine\\Xaml'
     wine.reg('delete', key, '/v', 'ComponentPath', '/f')
     query = wine.reg('query', key)
-    if query.returncode == 0 and 'REG_' not in query.stdout.decode('utf-8', 'replace'):
+    if query.returncode == 0 and uwp_xaml_key_is_empty(query.stdout.decode('utf-8', 'replace'), view):
         wine.reg('delete', key, '/f')
+
+
+def uwp_xaml_key_is_empty(output, view):
+    """Whether `reg query` (without /s) of the view's Wine\\Xaml key lists neither values nor subkeys: a delete /f
+    would take a whole tree, so only an empty key goes."""
+    if 'REG_' in output:
+        return False
+    tail = '\\' + view.lower() + '\\wine\\xaml\\'
+    prefixes = tuple(root + tail for root in ('hkey_local_machine', 'hklm'))
+    return not any(line.strip().lower().startswith(prefixes) for line in output.splitlines())
 
 
 def uwp_xaml_previous_classes(receipt_dir, verb):
