@@ -826,6 +826,57 @@ static NTSTATUS timesync_now( void *args )
     return STATUS_SUCCESS;
 }
 
+/* ------------------------------------------------------------------ the app-service broker's session starter */
+
+/* docs/uwp/APP_SERVICES.md: the session bus activates wex-appservice-start (installer/dbus/session), which starts
+ * system32's appservicebroker.exe with the session's own token and owns this name while the broker runs. Activation
+ * is the whole request: the caller passes nothing, and a second request while the name is owned starts nothing. */
+#define APPSVC_START_NAME "org.wineexplorer.AppServiceStart1"
+
+static NTSTATUS appsvc_start( void *args )
+{
+    struct appsvc_start_params *params = args;
+    const char *name = APPSVC_START_NAME;
+    dbus_uint32_t flags = 0;
+    DBusConnection *bus;
+    DBusMessage *msg, *reply;
+    DBusError err;
+
+    params->err = ERROR_NOT_SUPPORTED;
+    /* never libdbus' autolaunch (dbus-launch) for a process outside a session */
+    if (!getenv( "DBUS_SESSION_BUS_ADDRESS" ) || !load_dbus()) return STATUS_SUCCESS;
+    p_dbus_error_init( &err );
+    if (!(bus = p_dbus_bus_get_private( DBUS_BUS_SESSION, &err )))
+    {
+        WARN( "cannot connect to the session bus: %s\n", err.message );
+        p_dbus_error_free( &err );
+        return STATUS_SUCCESS;
+    }
+    p_dbus_connection_set_exit_on_disconnect( bus, FALSE );
+    if ((msg = p_dbus_message_new_method_call( DBUS_SERVICE_DBUS, DBUS_PATH_DBUS, DBUS_INTERFACE_DBUS,
+                                               "StartServiceByName" )))
+    {
+        p_dbus_message_append_args( msg, DBUS_TYPE_STRING, &name, DBUS_TYPE_UINT32, &flags, DBUS_TYPE_INVALID );
+        /* the reply comes once the starter owns the name (it has started the broker), or at once when it already
+         * does (DBUS_START_REPLY_ALREADY_RUNNING): both are success, the caller then waits for the broker's pipe */
+        if ((reply = p_dbus_connection_send_with_reply_and_block( bus, msg, 10000, &err )))
+        {
+            params->err = ERROR_SUCCESS;
+            p_dbus_message_unref( reply );
+        }
+        else
+        {
+            params->err = map_error( &err );
+            TRACE( "%s: %s\n", err.name, err.message );
+            p_dbus_error_free( &err );
+        }
+        p_dbus_message_unref( msg );
+    }
+    p_dbus_connection_close( bus );
+    p_dbus_connection_unref( bus );
+    return STATUS_SUCCESS;
+}
+
 /* ------------------------------------------------------------------ AccountsService: the logged-in user */
 
 static NTSTATUS user_get( void *args )
@@ -2058,6 +2109,7 @@ STUB( boot_set_options, struct boot_set_options_params )
 STUB( timesync_get, struct timesync_get_params )
 STUB( timesync_set, struct timesync_set_params )
 STUB( timesync_now, struct timesync_now_params )
+STUB( appsvc_start, struct appsvc_start_params )
 STUB( user_get, struct user_get_params )
 STUB( net_get_status, struct net_get_status_params )
 STUB( net_scan_wifi, struct net_scan_wifi_params )
@@ -3137,6 +3189,7 @@ const unixlib_entry_t __wine_unix_call_funcs[] =
     host_watch_close,
     tray_wake,
     console_session,
+    appsvc_start,
 };
 
 C_ASSERT( ARRAYSIZE(__wine_unix_call_funcs) == unix_funcs_count );
@@ -3237,6 +3290,7 @@ const unixlib_entry_t __wine_unix_call_wow64_funcs[] =
     host_watch_close,
     tray_wake,
     console_session,
+    appsvc_start,
 };
 C_ASSERT( ARRAYSIZE(__wine_unix_call_wow64_funcs) == unix_funcs_count );
 #endif

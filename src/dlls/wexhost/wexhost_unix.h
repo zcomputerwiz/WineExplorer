@@ -78,6 +78,7 @@ struct boot_set_options_params { char text[WEX_BOOT_OPTIONS_MAX]; DWORD generati
 struct timesync_get_params { char servers[WEX_TIMESYNC_SERVERS_MAX + 64]; DWORD err; };
 struct timesync_set_params { char servers[WEX_TIMESYNC_SERVERS_MAX + 64]; DWORD err; };
 struct timesync_now_params { DWORD err; };
+struct appsvc_start_params { DWORD err; };
 struct user_get_params { WEX_USER info; DWORD err; };
 
 struct net_get_status_params { WEX_NET_STATUS status; DWORD err; };
@@ -430,6 +431,7 @@ enum wexhost_funcs
     unix_host_watch_close,
     unix_tray_wake,
     unix_console_session,
+    unix_appsvc_start,
     unix_funcs_count
 };
 

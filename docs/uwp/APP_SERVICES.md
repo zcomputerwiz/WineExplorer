@@ -163,8 +163,8 @@ processes reach it.
   AppContainer, not restricted, medium integrity or above) and exits otherwise. A client never starts it with its own
   `CreateProcess`, which would give an AppContainer client's token to the broker. The starter is a D-Bus request
   through `wexhost` (the project's rule: D-Bus over spawning), which starts `appservicebroker.exe` in the caller's
-  session with the session's ordinary token; the client commit adds it. Until then only tests start the broker,
-  from a desktop program.
+  session with the session's ordinary token (§3, "The session starter"); an ordinary caller without a starter
+  starts it itself.
 * **Fixed paths.** The machine catalog is always `C:\ProgramData\WineExplorer\appx-catalog`, the path the Wine server
   reads (`server/uwp_context.c`), never `%ProgramData%` from an inherited environment. The user catalog is the
   prefix directory's `appx-catalog`, found through `WINECONFIGDIR`: ntdll sets that variable from the prefix it runs
@@ -328,6 +328,10 @@ After the client end's review (E1-E4, 2026-12-06):
   queued (thread pool exhausted) is cleaned up outside the link's lock; a provider's INCOMING then runs on the
   reader thread, so its held requests are not held forever. Fixture: the broker is killed and kept away 2.5 s six
   times; each time the same provider process answers again.
+* Follow-ups (with the session starter): the rehoster is a threadpool timer re-armed between tries, so no thread
+  waits; after its last try the next link the process opens registers the host again at once (lazy re-HOST,
+  KNOWN_BUGS BAPPS-2; a refusal is still final). The inline INCOMING's callback runs on the reader thread and would
+  deadlock the link if it waited for broker traffic: accepted, only when the thread pool is exhausted.
 
 **Who starts the broker (orchestrator's decision, 2026-12-06).** In phase 3 the client end starts it: when no broker
 pipe exists and the caller's token is ordinary (not AppContainer, Low, restricted or elevated), it runs
@@ -338,6 +342,40 @@ limitation). That is closed before phase 4, in its own reviewed commit, by a ses
 session service of wexhost (a `.service` file on the session bus, not explorer.exe) that starts only
 `system32\appservicebroker.exe` in the caller's session through Wine, rate-limited, one start in flight per session.
 Anything heavier is asked of the orchestrator first.
+
+**The session starter (closes BAPPS-1).** When no broker pipe exists, the client end first calls wexhost's
+`WexAppServiceStartBroker` (found by name in system32's `wexhost.dll`), for every caller, an AppContainer's
+included; only when that gives no starter does an ordinary caller start the broker itself, as above. It then waits
+up to 10 s for the pipe (a new Wine process) and checks the server's image as before.
+
+* `WexAppServiceStartBroker` takes no argument. Its Unix side asks the user's session bus
+  (`DBUS_SESSION_BUS_ADDRESS`; never libdbus' autolaunch) for `StartServiceByName("org.wineexplorer.AppServiceStart1")`,
+  10 s at most. Success means the starter owns the name, newly or already; no session bus or no service file gives
+  ERROR_NOT_SUPPORTED.
+* `installer/dbus/session/org.wineexplorer.AppServiceStart1.service` (installed in `/usr/share/dbus-1/services`)
+  activates `/usr/local/libexec/wineexplorer/wex-appservice-start` (`src/wex-appservice-start`) as the session's
+  user. Activation is the whole request: the name has no methods (a call gets UnknownMethod), and nothing of the
+  caller's is read. It refuses to run set-id (it runs as the bus's user), takes the name with DO_NOT_QUEUE (a second starter exits),
+  and runs `/usr/local/bin/wine C:\windows\system32\appservicebroker.exe` in its own Unix session, with no
+  descriptors of its own, the bus's activation environment (the session's prefix: `WINEPREFIX`, else `~/.wine`) and
+  that prefix's system32 as its directory.
+* The broker started this way has no Windows parent: the Wine server gives it the session's logon token, filtered as
+  the user's explorer has it (`session_logon_token`), so an ordinary, unelevated token whoever asked. In Safe Mode an
+  administrator's session token is the full one, so neither start passes the rule there and app services are
+  unavailable to that administrator (as the broker's rule already had it).
+* One start in flight per session: the starter keeps the name while the broker runs, so a request then starts
+  nothing; after the broker ends it keeps the name until 2 s after its start, so starts come at most every 2 s.
+  A broker that finds one already serving exits at once (one pipe instance).
+* Not covered: a session whose programs use a prefix other than the bus's activation environment's gets a broker in
+  that other prefix and keeps AppUnavailable for AppContainer callers (the client end cannot name its prefix to the
+  starter: that would be the caller's input).
+
+Fixture: `run-client.sh ... STARTER` adds a starter round per architecture: with no broker running, a child of the
+test at Low integrity (its token fails the broker's rule, as an AppContainer's does; the fixture's packaged app is
+not an AppContainer in the lab's compatibility mode) opens toward a missing family, first with no session bus
+(AppUnavailable, the client end may not start the broker) and then on a private session bus (`dbus-run-session`
+with the starter's service file), where it gets AppNotInstalled from the broker the starter started, which serves
+the pipe.
 
 **The provider end before phase 4.** `WexAppServiceHost( callback, context )` is a private export of
 `windows.applicationmodel` (`include/wine/appservice_host.h`), for `windows.applicationmodel` itself, phase 4's

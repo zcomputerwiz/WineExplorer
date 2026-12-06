@@ -1,0 +1,178 @@
+/*
+ * wex-appservice-start: the app-service broker's session starter (docs/uwp/APP_SERVICES.md)
+ *
+ * Copyright 2026 WineExplorer contributors
+ *
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 2 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program; if not, write to the Free Software
+ * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
+ *
+ * SPDX-License-Identifier: GPL-2.0-or-later
+ */
+
+/* The user's session bus starts this (installer/dbus/session/org.wineexplorer.AppServiceStart1.service) when a
+ * program asks for the name through wexhost's WexAppServiceStartBroker. Activation is the whole request: there are
+ * no methods and nothing of the caller's is read. It takes the name, starts system32's appservicebroker.exe through
+ * Wine in the session's prefix (a process with no Windows parent: the Wine server gives it the session's own logon
+ * token, filtered as the user's explorer has it), and keeps the name while that process runs, so a second request
+ * starts nothing. When the broker ends, it keeps the name until two seconds after the start, so starts come at most
+ * every two seconds, and exits. The broker checks its own token and that its pipe is the only one (APP_SERVICES.md);
+ * a broker that finds one already serving exits at once. */
+
+#include <dbus/dbus.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <limits.h>
+#include <signal.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <sys/syscall.h>
+#include <sys/wait.h>
+#include <time.h>
+#include <unistd.h>
+
+#define START_NAME      "org.wineexplorer.AppServiceStart1"
+#define BROKER_IMAGE    "C:\\windows\\system32\\appservicebroker.exe"
+#define MIN_INTERVAL_MS 2000
+
+#ifndef WEX_WINE_LOADER
+#define WEX_WINE_LOADER "/usr/local/bin/wine"
+#endif
+
+static long long now_ms( void )
+{
+    struct timespec ts;
+
+    clock_gettime( CLOCK_MONOTONIC, &ts );
+    return ts.tv_sec * 1000LL + ts.tv_nsec / 1000000;
+}
+
+/* the prefix's system32 as a Unix path, for the broker's current directory; empty when unknown */
+static void system_dir( char *dir, size_t size )
+{
+    const char *prefix = getenv( "WINEPREFIX" ), *home = getenv( "HOME" );
+    struct stat st;
+    int len;
+
+    dir[0] = 0;
+    if (prefix && prefix[0] == '/') len = snprintf( dir, size, "%s/drive_c/windows/system32", prefix );
+    else if (home && home[0] == '/') len = snprintf( dir, size, "%s/.wine/drive_c/windows/system32", home );
+    else return;
+    if (len < 0 || (size_t)len >= size || stat( dir, &st ) || !S_ISDIR( st.st_mode )) dir[0] = 0;
+}
+
+static pid_t start_broker( void )
+{
+    char dir[PATH_MAX];
+    pid_t pid;
+    int fd;
+
+    system_dir( dir, sizeof(dir) );
+    if ((pid = fork()) != 0) return pid;
+
+    /* the child: its own session, no descriptors of ours, the session's environment as the bus passed it */
+    setsid();
+    if ((fd = open( "/dev/null", O_RDWR )) >= 0)
+    {
+        dup2( fd, 0 );
+        dup2( fd, 1 );
+        dup2( fd, 2 );
+        if (fd > 2) close( fd );
+    }
+#ifdef SYS_close_range
+    if (syscall( SYS_close_range, 3U, ~0U, 0 ))
+#endif
+    {
+        long max = sysconf( _SC_OPEN_MAX );
+
+        for (fd = 3; fd < (max > 0 && max < 65536 ? max : 65536); fd++) close( fd );
+    }
+    if (dir[0] && chdir( dir )) dir[0] = 0;
+    if (!dir[0] && chdir( "/" )) _exit( 126 );
+    execl( WEX_WINE_LOADER, "wine", BROKER_IMAGE, (char *)NULL );
+    _exit( 127 );
+}
+
+/* nothing is served under the name: a method call gets UnknownMethod, anything else is dropped */
+static void drain( DBusConnection *bus )
+{
+    DBusMessage *msg, *reply;
+
+    while ((msg = dbus_connection_pop_message( bus )))
+    {
+        if (dbus_message_get_type( msg ) == DBUS_MESSAGE_TYPE_METHOD_CALL && !dbus_message_get_no_reply( msg ) &&
+            (reply = dbus_message_new_error( msg, DBUS_ERROR_UNKNOWN_METHOD, "nothing is served here" )))
+        {
+            dbus_connection_send( bus, reply, NULL );
+            dbus_message_unref( reply );
+        }
+        dbus_message_unref( msg );
+    }
+}
+
+int main( void )
+{
+    DBusConnection *bus;
+    DBusError err;
+    long long start;
+    pid_t pid, done = 0;
+    int ret, status;
+
+    /* the session bus's own user only, never set-id */
+    if (getuid() != geteuid() || getgid() != getegid()) return 1;
+    signal( SIGPIPE, SIG_IGN );
+
+    dbus_error_init( &err );
+    if (!(bus = dbus_bus_get_private( getenv( "DBUS_STARTER_ADDRESS" ) ? DBUS_BUS_STARTER : DBUS_BUS_SESSION, &err )))
+    {
+        fprintf( stderr, "wex-appservice-start: no session bus: %s\n", err.message );
+        dbus_error_free( &err );
+        return 1;
+    }
+    dbus_connection_set_exit_on_disconnect( bus, FALSE );
+    ret = dbus_bus_request_name( bus, START_NAME, DBUS_NAME_FLAG_DO_NOT_QUEUE, &err );
+    if (ret != DBUS_REQUEST_NAME_REPLY_PRIMARY_OWNER)
+    {
+        /* another starter has it: that one's broker serves */
+        if (dbus_error_is_set( &err )) dbus_error_free( &err );
+        dbus_connection_close( bus );
+        dbus_connection_unref( bus );
+        return 0;
+    }
+
+    start = now_ms();
+    if ((pid = start_broker()) < 0) fprintf( stderr, "wex-appservice-start: fork: %s\n", strerror( errno ) );
+    while (pid > 0)
+    {
+        if ((done = waitpid( pid, &status, WNOHANG )) == pid || (done < 0 && errno != EINTR)) break;
+        /* the session ends: the broker runs on with its Wine server, nothing more to hold */
+        if (!dbus_connection_read_write( bus, 1000 )) break;
+        drain( bus );
+    }
+    if (done == pid && WIFEXITED( status ) && WEXITSTATUS( status ) >= 126)
+        fprintf( stderr, "wex-appservice-start: cannot run %s (%d)\n", WEX_WINE_LOADER, WEXITSTATUS( status ) );
+
+    /* at most one start per interval, however fast the broker ended */
+    while (dbus_connection_get_is_connected( bus ) && now_ms() - start < MIN_INTERVAL_MS)
+    {
+        long long left = MIN_INTERVAL_MS - (now_ms() - start);
+
+        if (!dbus_connection_read_write( bus, (int)(left > 0 ? left : 1) )) break;
+        drain( bus );
+    }
+    dbus_connection_close( bus );
+    dbus_connection_unref( bus );
+    return 0;
+}

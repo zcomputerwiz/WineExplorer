@@ -89,3 +89,4 @@
 @ stdcall WexTimeSyncGet(ptr long)
 @ stdcall WexTimeSyncSetServers(long str)
 @ stdcall WexTimeSyncNow(long)
+@ stdcall WexAppServiceStartBroker()

@@ -463,6 +463,18 @@ DWORD WINAPI WexTimeSyncNow( HWND owner )
     return params.err;
 }
 
+/* Ask the session's starter for the app-service broker (windows.applicationmodel, when no broker pipe exists). No
+ * argument: the starter runs only system32's appservicebroker.exe, with the session's token, one at a time.
+ * ERROR_NOT_SUPPORTED when there is no session bus or no starter there. Blocks up to 10 s; not for a UI thread. */
+DWORD WINAPI WexAppServiceStartBroker( void )
+{
+    struct appsvc_start_params params = { 0 };
+
+    if (!unix_ready) return ERROR_NOT_SUPPORTED;
+    if (WINE_UNIX_CALL( unix_appsvc_start, &params )) return ERROR_GEN_FAILURE;
+    return params.err;
+}
+
 DWORD WINAPI WexBootSetOptions( HWND owner, const char *text, DWORD *generation, char *message, DWORD message_size )
 {
     struct boot_set_options_params *params;
