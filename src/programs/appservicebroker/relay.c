@@ -11,8 +11,8 @@
  *    process the bytes in flight are at most BROKER_CONNECTIONS_PER_PROCESS windows (relay rule a); one connection's
  *    large message never stops another's (rule b). Everything queued counts against BROKER_TOTAL_QUEUED.
  *  - Admission (rule d): a message's whole length is reserved against the receiving process's budget
- *    (BROKER_RECEIVER_BUDGET) before its first chunk goes on, and one sending process holds at most
- *    BROKER_SENDER_SHARE of it; one that does not fit waits in arrival order with its chunks held (at most a window).
+ *    (BROKER_RECEIVER_BUDGET) before its first chunk goes on, and one sender group (G2: a package family,
+ *    or a desktop program's process) holds at most BROKER_SENDER_SHARE of it; one that does not fit waits in arrival order with its chunks held (at most a window).
  *    Its reservation ends when the receiver has acknowledged its last byte. A message is never relayed with a hole or
  *    without its reservation: a held chunk that cannot go on, or a reservation that cannot be recorded, closes the
  *    connection with ResourceLimits (R1, R5), and so does a sender that leaves room for a chunk unused for
@@ -119,6 +119,7 @@ struct pending_open
 };
 
 static struct list processes = LIST_INIT( processes );
+static struct list sender_groups = LIST_INIT( sender_groups );     /* G2 */
 static struct list connections = LIST_INIT( connections );
 static struct list pending_opens = LIST_INIT( pending_opens );
 static struct list waiting_list = LIST_INIT( waiting_list );   /* directions waiting for admission, in arrival order */
@@ -325,12 +326,14 @@ static BOOL reserve( struct direction *dir, UINT64 total )
     return TRUE;
 }
 
-/* what the sending process of dir holds admitted toward the receiving process, over all their connections and pipes
- * (C2: processes, not pipes; a walk over the connections, which BROKER_MAX_CLIENTS and the per-process connection
- * limit keep short) */
+/* what the sender of dir holds admitted toward the receiving process, over all their connections and pipes. The
+ * sender is its group (G2: a packaged client's family, all its processes) or, for a desktop program, its process
+ * (C2: processes, not pipes); client->sender, a pointer compare. A walk over the connections, which
+ * BROKER_MAX_CLIENTS and the per-process connection limit keep short. */
 static UINT64 sender_reserved( const struct direction *dir )
 {
-    const struct process *sender = dir->conn->end[dir->side]->proc, *receiver = dir->conn->end[1 - dir->side]->proc;
+    const void *sender = dir->conn->end[dir->side]->sender;
+    const struct process *receiver = dir->conn->end[1 - dir->side]->proc;
     const struct connection *conn;
     const struct admitted *adm;
     UINT64 sum = 0;
@@ -338,7 +341,7 @@ static UINT64 sender_reserved( const struct direction *dir )
 
     LIST_FOR_EACH_ENTRY( conn, &connections, struct connection, entry )
         for (side = 0; side < 2; side++)
-            if (conn->end[side]->proc == sender && conn->end[1 - side]->proc == receiver)
+            if (conn->end[side]->sender == sender && conn->end[1 - side]->proc == receiver)
                 LIST_FOR_EACH_ENTRY( adm, &conn->dir[side].admitted, struct admitted, entry ) sum += adm->total;
     return sum;
 }
@@ -893,6 +896,53 @@ found:
     return TRUE;
 }
 
+static BOOL same_family( const WCHAR *a, const WCHAR *b )
+{
+    for (; *a && *b; a++, b++) if (wex_record_lower( *a ) != wex_record_lower( *b )) return FALSE;
+    return !*a && !*b;
+}
+
+/* G2: the client was identified (identify_caller, its first message): its sender key for the share, and for a
+ * packaged client its family's group, interned here (families compared case-insensitively, as Windows compares
+ * them). An identified pipe waits for its next message without a deadline, so a family whose processes (an app's
+ * children keep its identity) open pipes and say HELLO would otherwise hold every slot of the broker: a family has at
+ * most BROKER_PIPES_PER_GROUP identified pipes, and FALSE refuses one more (or no memory). Desktop programs stay per
+ * process (BROKER_PIPES_PER_PROCESS, at connect). */
+BOOL relay_client_identified( struct client *client )
+{
+    struct sender_group *group;
+
+    EnterCriticalSection( &broker_cs );
+    if (!client->packaged)
+    {
+        client->sender = client->proc;
+        LeaveCriticalSection( &broker_cs );
+        return TRUE;
+    }
+    LIST_FOR_EACH_ENTRY( group, &sender_groups, struct sender_group, entry )
+        if (same_family( group->family, client->family )) goto found;
+    if (!(group = calloc( 1, sizeof(*group) )))
+    {
+        LeaveCriticalSection( &broker_cs );
+        return FALSE;
+    }
+    wcscpy( group->family, client->family );
+    list_add_tail( &sender_groups, &group->entry );
+found:
+    if (group->clients >= BROKER_PIPES_PER_GROUP)
+    {
+        LeaveCriticalSection( &broker_cs );
+        WARN( "family %s has %u identified pipes already: one more refused\n", debugstr_w( client->family ),
+              BROKER_PIPES_PER_GROUP );
+        return FALSE;
+    }
+    group->clients++;
+    client->group = group;
+    client->sender = group;
+    LeaveCriticalSection( &broker_cs );
+    return TRUE;
+}
+
 void relay_client_message( struct client *client, const struct appservice_header *hdr, const BYTE *payload,
                            UINT32 payload_len )
 {
@@ -969,6 +1019,14 @@ void relay_client_gone( struct client *client )
         free( client->proc );
     }
     client->proc = NULL;
+    /* its connections are closed above, so nothing compares this group any more once its last client is gone */
+    if (client->group && !--client->group->clients)
+    {
+        list_remove( &client->group->entry );
+        free( client->group );
+    }
+    client->group = NULL;
+    client->sender = NULL;
     LeaveCriticalSection( &broker_cs );
     SetEvent( client->stop );
 }
