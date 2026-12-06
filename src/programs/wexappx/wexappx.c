@@ -915,7 +915,10 @@ static int get_full_name( const struct manifest *manifest, WCHAR full_name[PACKA
 }
 
 /* the catalog directory, with a trailing backslash: the prefix's (for this user), or with machine the machine's,
- * %ProgramData%\WineExplorer\appx-catalog, which every user's server reads (only an administrator writes there) */
+ * %ProgramData%\WineExplorer\appx-catalog, which every user's server reads (only an administrator writes there).
+ * The machine's is never made here: made by session 0 it would belong to session 0's account, which could then
+ * change its permissions, and the components back end refuses such a folder (review N1). The machine root's setup
+ * makes it, owned by root (scripts/setup-machine-root.sh); install() says so when it is missing. */
 static BOOL get_catalog_dir( WCHAR *path, unsigned int size, BOOL machine )
 {
     if (machine)
@@ -923,12 +926,8 @@ static BOOL get_catalog_dir( WCHAR *path, unsigned int size, BOOL machine )
         DWORD len = GetEnvironmentVariableW( L"ProgramData", path, size );
 
         if (!len || len + 40 > size || len < 3 || path[1] != ':' || path[2] != '\\') wcscpy( path, L"C:\\ProgramData" );
-        wcscat( path, L"\\WineExplorer" );
-        CreateDirectoryW( path, NULL );
-        wcscat( path, L"\\appx-catalog" );
-        CreateDirectoryW( path, NULL );
-        wcscat( path, L"\\" );
-        return GetFileAttributesW( path ) != INVALID_FILE_ATTRIBUTES;
+        wcscat( path, L"\\WineExplorer\\appx-catalog\\" );
+        return TRUE;
     }
     else
     {
@@ -941,22 +940,33 @@ static BOOL get_catalog_dir( WCHAR *path, unsigned int size, BOOL machine )
 }
 
 /* the package directory, with a trailing backslash; it has to be on drive C: (the user's own, or with machine
- * C:\Program Files\WindowsApps, where Windows keeps the packages of every user) */
+ * C:\Program Files\WindowsApps, where Windows keeps the packages of every user; like the machine catalog, that one is
+ * the machine root setup's to make, never made here) */
 static BOOL get_store_dir( WCHAR *path, unsigned int size, BOOL machine )
 {
     DWORD len = GetEnvironmentVariableW( machine ? L"ProgramFiles" : L"LOCALAPPDATA", path, size );
 
     if (!len || len + 32 > size) return FALSE;
     if ((path[0] != 'C' && path[0] != 'c') || path[1] != ':' || path[2] != '\\') return FALSE;
-    if (!machine)
+    if (machine)
     {
-        wcscat( path, L"\\WineExplorer" );
-        CreateDirectoryW( path, NULL );
+        wcscat( path, L"\\WindowsApps\\" );
+        return TRUE;
     }
+    wcscat( path, L"\\WineExplorer" );
+    CreateDirectoryW( path, NULL );
     wcscat( path, L"\\WindowsApps" );
     CreateDirectoryW( path, NULL );
     wcscat( path, L"\\" );
     return GetFileAttributesW( path ) != INVALID_FILE_ATTRIBUTES;
+}
+
+/* a machine folder that the machine root's setup makes: there, and a directory */
+static BOOL machine_dir_ready( const WCHAR *path )
+{
+    DWORD attr = GetFileAttributesW( path );
+
+    return attr != INVALID_FILE_ATTRIBUTES && (attr & FILE_ATTRIBUTE_DIRECTORY);
 }
 
 /*
@@ -1695,7 +1705,10 @@ static int install( const WCHAR *package, BOOL development, BOOL machine )
         return fail( machine ? L"no package directory on drive C: (Program Files\\WindowsApps)" : L"no per-user package directory on drive C:" );
     if (!get_catalog_dir( catalog, ARRAY_SIZE(catalog), machine ))
         return fail( machine ? L"the machine catalog is not known" : L"the prefix directory is not known" );
-    CreateDirectoryW( catalog, NULL );
+    if (machine && (!machine_dir_ready( store ) || !machine_dir_ready( catalog )))
+        return fail( L"%s or %s is missing: the machine root's setup makes them (wex-setup-machine.sh --update)", store,
+                     catalog );
+    if (!machine) CreateDirectoryW( catalog, NULL );
     /* a package for every user can use only what every user has: its dependencies are in the machine catalog too */
     for (i = 0; machine && i < manifest.dep_count; i++)
     {

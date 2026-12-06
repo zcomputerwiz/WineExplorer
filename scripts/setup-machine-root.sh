@@ -215,6 +215,11 @@ ensure_common_shell_dirs()
     mkdir -p "$MACHINE_ROOT/drive_c/ProgramData/Microsoft/Windows/Start Menu/Programs/StartUp"
     mkdir -p "$MACHINE_ROOT/drive_c/ProgramData/Microsoft/Windows/Start Menu/Programs/Administrative Tools"
     mkdir -p "$MACHINE_ROOT/drive_c/ProgramData/Microsoft/Windows/Templates"
+    # The machine's package folders (UWP): wexappx --all-users publishes there through session 0 but never makes them,
+    # because made by session 0 they would belong to session 0's account, which could then change their permissions,
+    # and wex-components refuses them ("Untrusted directory"). Made here, the permission pass below gives them to root.
+    mkdir -p "$MACHINE_ROOT/drive_c/ProgramData/WineExplorer/appx-catalog"
+    mkdir -p "$MACHINE_ROOT/drive_c/Program Files/WindowsApps"
     mkdir -p "$MACHINE_ROOT/drive_c/users/Public/Desktop"
     mkdir -p "$MACHINE_ROOT/drive_c/users/Public/Documents"
     mkdir -p "$MACHINE_ROOT/drive_c/users/Public/Favorites"
