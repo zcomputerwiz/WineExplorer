@@ -463,10 +463,11 @@ snap_sig()   # DIR [DEPTH]: names, types, modes, owners, link targets and conten
     # wex-accounts' temporaries (.accounts-<hex>, written and renamed or removed within microseconds) are no part of a state:
     # left in, a listing and its contents pass (two finds) or a copy could disagree about a file that was gone in between (B153);
     # the same for wineserver's registry save temporaries (reg<pid hex><count>.tmp in the prefix root only, renamed over *.reg
-    # when written, B182); the regex keeps any other *.tmp, and any deeper one, in the comparison
-    (cd "$1" && { [ -n "${2:-}" ] || stat -c '. %a %U %G' .; } && find . -mindepth 1 ${2:+-maxdepth $2} \( -name e1s6-lab.py -o -name e1r8.py -o -name evidence.py -o -name '.accounts-*' -o -regex '\./reg[0-9a-f]+\.tmp' \) -prune -o \
+    # when written, B182); the regex keeps any other *.tmp, and any deeper one, in the comparison; and session 0's save
+    # temporary of a user's hive (user.reg.wex-session0 in the prefix root, renamed over user.reg, B251)
+    (cd "$1" && { [ -n "${2:-}" ] || stat -c '. %a %U %G' .; } && find . -mindepth 1 ${2:+-maxdepth $2} \( -name e1s6-lab.py -o -name e1r8.py -o -name evidence.py -o -name '.accounts-*' -o -regex '\./reg[0-9a-f]+\.tmp' -o -path ./user.reg.wex-session0 \) -prune -o \
             ${2:+-type f} -printf '%p %y %m %U %G %l\n' | LC_ALL=C sort &&
-        find . -mindepth 1 ${2:+-maxdepth $2} \( -name e1s6-lab.py -o -name e1r8.py -o -name evidence.py -o -name '.accounts-*' -o -regex '\./reg[0-9a-f]+\.tmp' \) -prune -o -type f -print0 |
+        find . -mindepth 1 ${2:+-maxdepth $2} \( -name e1s6-lab.py -o -name e1r8.py -o -name evidence.py -o -name '.accounts-*' -o -regex '\./reg[0-9a-f]+\.tmp' -o -path ./user.reg.wex-session0 \) -prune -o -type f -print0 |
             LC_ALL=C sort -z | xargs -0r md5sum)
 }
 snap_one()   # FILE: type, mode, owners and the link target or the contents
@@ -509,8 +510,9 @@ snap_take()
         i=$((i + 1)); mkdir -p "$SNAP/files$i"
         stat -c '%a %U %G' "$d" > "$SNAP/files$i.dir" || return 1
         # wineserver's registry save temporaries are never named: find lists one, the server renames it over its .reg
-        # file, and cp cannot stat it; the snapshot, and with it the suite, died (B182, batch 1164a lab suite)
-        find "$d" -mindepth 1 -maxdepth 1 -type f ! -regex '.*/reg[0-9a-f]+\.tmp' ! -name '.accounts-*' -print0 | xargs -0r cp -a -t "$SNAP/files$i/" || return 1
+        # file, and cp cannot stat it; the snapshot, and with it the suite, died (B182, batch 1164a lab suite). The same for
+        # session 0's save temporary of a user's hive, renamed over user.reg (B251, batch 1177a lab suite)
+        find "$d" -mindepth 1 -maxdepth 1 -type f ! -regex '.*/reg[0-9a-f]+\.tmp' ! -name user.reg.wex-session0 ! -name '.accounts-*' -print0 | xargs -0r cp -a -t "$SNAP/files$i/" || return 1
     done < "$SNAP/filedirs"
     for sub in system32 syswow64; do
         d="$M/drive_c/windows/$sub"
@@ -581,8 +583,8 @@ snap_restore()
     i=0
     while read -r d; do
         i=$((i + 1))
-        # a registry save in progress keeps its temporary (B182): removing it would lose that save
-        for f in $(find "$d" -mindepth 1 -maxdepth 1 -type f ! -regex '.*/reg[0-9a-f]+\.tmp' -printf '%f\n'); do [ -e "$SNAP/files$i/$f" ] || rm -f "$d/$f"; done
+        # a registry save in progress keeps its temporary (B182, B251): removing it would lose that save
+        for f in $(find "$d" -mindepth 1 -maxdepth 1 -type f ! -regex '.*/reg[0-9a-f]+\.tmp' ! -name user.reg.wex-session0 -printf '%f\n'); do [ -e "$SNAP/files$i/$f" ] || rm -f "$d/$f"; done
         find "$SNAP/files$i" -mindepth 1 -maxdepth 1 -exec cp -a --remove-destination -t "$d/" {} +
     done < "$SNAP/filedirs"
     for sub in system32 syswow64; do
