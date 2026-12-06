@@ -5,13 +5,17 @@
 installer/tests/safe-mode.sh). Runs as root in the guest; reads only, prints one line.
 
   uwpxaml-check.py digest    the accepted digest of the prepared terms (what the setup front end passes to --install)
-  uwpxaml-check.py source    before the install: where the payload will come from, against the backend's pin:
-                             "source=cache file=NAME sha256=X pin=Y match=yes|no" for the pinned name in the
-                             component cache, "source=download pin=Y stale=NAME,..." when it is not there (stale lists
-                             other zips in the cache: a cache left behind by a pin change, which the backend ignores)
-  uwpxaml-check.py state     "installed=yes|no receipt=yes|no dir=yes|no path=yes|no classes=N/M files=N reason=..."
-                             (classes: registered to windows.ui.xaml.dll / listed by the receipt, or by the list saved
-                             at the last state with a receipt, so that an uninstall can be checked class by class)
+  uwpxaml-check.py source    before the install: where the payloads (one per architecture, x64 first) will come from,
+                             against the backend's pins: "source=cache file=NAME,... match=yes|no" when every pinned
+                             name is in the component cache (match: each one's size and SHA-256 are its pin's),
+                             "source=download pins=N stale=NAME,..." when none is (stale lists other zips in the cache:
+                             a cache left behind by a pin change, which the backend ignores), "source=mixed cached=NAME,..."
+                             when only some are
+  uwpxaml-check.py state     "installed=yes|no receipt=yes|no dir=yes|no|partial path=yes|no|partial classes=N/M files=N
+                             arches=x64,x86 reason=..." for the pinned architectures: dir, their directories; path, their
+                             views' ComponentPath; classes, the (class, view) pairs registered to windows.ui.xaml.dll / the
+                             classes listed by the receipt (or by the list saved at the last state with a receipt, so that
+                             an uninstall can be checked class by class) times the views; files, over all architectures
 """
 import importlib.machinery
 import importlib.util
@@ -52,27 +56,38 @@ def state(m):
     keys = m.read_machine_hive(machine)
     double = lambda s: s.replace('\\', '\\\\')
     dll = '"DllPath"="' + double(m.UWP_XAML_DLL) + '"'
-    registered = sum(dll in keys.get(double('Software\\Microsoft\\WindowsRuntime\\ActivatableClassId\\' + name), [])
-                     for name in classes)
-    path = any(line.startswith('"ComponentPath"=') for line in keys.get(double('Software\\Wine\\Xaml'), []))
-    directory = (machine / m.UWP_XAML_ROOT / 'x64').is_dir()
-    files = len(receipt.get('files', {})) if receipt else 0
+    arches = [p['architecture'] for p in m.uwp_xaml_payloads(VERB)]
+    views = [m.UWP_XAML_VIEWS[a] for a in arches]
+    registered = sum(dll in keys.get(double(view + '\\Microsoft\\WindowsRuntime\\ActivatableClassId\\' + name), [])
+                     for view in views for name in classes)
+    paths = [any(line.startswith('"ComponentPath"=') for line in keys.get(double(view + '\\Wine\\Xaml'), []))
+             for view in views]
+    directories = [(machine / m.UWP_XAML_ROOT / a).is_dir() for a in arches]
+    files = 0
+    if receipt:
+        try:
+            files = sum(len(f) for f in m.uwp_xaml_receipt_files(receipt).values())
+        except ValueError:
+            files = -1
     yn = lambda value: 'yes' if value else 'no'
-    print(f'installed={yn(installed)} receipt={yn(receipt)} dir={yn(directory)} path={yn(path)} '
-          f'classes={registered}/{len(classes)} files={files} reason={reason}')
+    some = lambda values: 'yes' if all(values) else 'partial' if any(values) else 'no'
+    print(f'installed={yn(installed)} receipt={yn(receipt)} dir={some(directories)} path={some(paths)} '
+          f'classes={registered}/{len(classes) * len(views)} files={files} arches={",".join(arches)} reason={reason}')
 
 
 def source(m):
-    payload = m.uwp_xaml_payload(VERB)
+    payloads = m.uwp_xaml_payloads(VERB)
     cache = m.CACHE / VERB
-    target = cache / payload['name']
-    if target.is_file():
-        digest = m.file_sha256(target)
-        match = digest == payload['sha256'] and target.stat().st_size == payload['size']
-        print(f'source=cache file={target.name} sha256={digest} pin={payload["sha256"]} match={"yes" if match else "no"}')
-        return
-    others = sorted(p.name for p in cache.glob('*.zip')) if cache.is_dir() else []
-    print(f'source=download pin={payload["sha256"]} stale={",".join(others) or "-"}')
+    cached = [p for p in payloads if (cache / p['name']).is_file()]
+    if cached and len(cached) == len(payloads):
+        match = all(m.file_sha256(cache / p['name']) == p['sha256'] and (cache / p['name']).stat().st_size == p['size']
+                    for p in payloads)
+        print(f'source=cache file={",".join(p["name"] for p in payloads)} match={"yes" if match else "no"}')
+    elif cached:
+        print(f'source=mixed cached={",".join(p["name"] for p in cached)} pins={len(payloads)}')
+    else:
+        others = sorted(p.name for p in cache.glob('*.zip')) if cache.is_dir() else []
+        print(f'source=download pins={len(payloads)} stale={",".join(others) or "-"}')
 
 
 def main():

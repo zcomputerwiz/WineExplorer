@@ -138,12 +138,14 @@
 #                --prepare-terms (the terms from the pinned release), --install with the accepted digest (the payload
 #                downloaded, checked, unpacked into the machine root and registered through session 0), then
 #                --uninstall. installer/tests/uwpxaml-check.py reads the result with the backend's own checks: before,
-#                nothing installed; after the install, the backend's verification passes, the directory, ComponentPath
-#                and every class of the receipt registered to windows.ui.xaml.dll; after the uninstall, none of them.
-#                The guest downloads from GitHub (QEMU's user network) unless WEX_TEST_XAML_ZIP names the zip, which is
-#                then put in the component cache before the start. The log says which source the install used and,
-#                for the cache, the zip's digest against the backend's pin; a cached zip that is not the pinned one
-#                (a pin change without a new cache) fails the phase instead of falling back to a download. The
+#                nothing installed; after the install, the backend's verification passes, the directory and
+#                ComponentPath of each pinned architecture (x64, and x86 for 32-bit applications in the 32-bit
+#                registry view) and every class of the receipt registered to windows.ui.xaml.dll in each view; after
+#                the uninstall, none of them. The guest downloads from GitHub (QEMU's user network) unless
+#                WEX_TEST_XAML_ZIP names the zips, which are then put in the component cache before the start. The log
+#                says which source the install used and, for the cache, the zips' digests against the backend's pins;
+#                a cached zip that is not a pinned one (a pin change without a new cache), or a cache with only some
+#                of them, fails the phase instead of falling back to a download. The
 #                prepared terms (under /etc) and the helper are removed on the stopped disk afterwards, outside the
 #                records. Only when named, or in the chain's default stages.
 # Provisioning also gives the Administrator account a random test password ($OUT/admin-password) and adds the
@@ -178,9 +180,10 @@
 #                                 services run, and that an unlisted service is refused. Needs a Wine with phase B.
 #                                 waylanddisplay needs display-probe32.exe and display-probe64.exe there too
 #                                 (installer/tests/display-probe.c).
-#   WEX_TEST_XAML_ZIP             uwpxaml: the component's pinned zip (xamlshim-0.3.3-win-x64.zip), put in the image's
-#                                 component cache before the start, so the guest does not download it (the terms are
-#                                 still fetched); checked against the pin by the backend as a download would be
+#   WEX_TEST_XAML_ZIP             uwpxaml: the component's pinned zips, space-separated paths (xamlshim-V-win-x64.zip
+#                                 and xamlshim-V-win-x86.zip), put in the image's component cache before the start, so
+#                                 the guest does not download them (the terms are still fetched); checked against the
+#                                 pins by the backend as a download would be
 #   WEX_TEST_SAFE_BOX=required    a Safe Mode logon must show the message box (work order C2); by default (optional)
 #                                 the box is answered when it appears, for images whose Explorer has none
 #   WEX_TEST_USER                 the account that logs on (default wineuser); it also logs on on the serial console
@@ -246,7 +249,7 @@ if [ -n "$PROBE_DIR" ]; then
     done
 fi
 XAML_ZIP=${WEX_TEST_XAML_ZIP:-}
-[ -z "$XAML_ZIP" ] || [ -f "$XAML_ZIP" ] || { echo "No $XAML_ZIP"; exit 2; }
+for zip in $XAML_ZIP; do [ -f "$zip" ] || { echo "No $zip"; exit 2; }; done
 case " ${PHASES[*]} " in
     *" accounts "*)
         [ "$FILES" != branch ] || [ -n "$WINE_TAR" ] \
@@ -1882,10 +1885,11 @@ phase_uwpxaml() {   # setup's component uwp-xaml: install and uninstall through 
     out=$(as_root "python3 $PROBES/uwpxaml-check.py source" 120 | tr -d '\r' | grep '^source=' | tail -n 1)
     echo "  payload: $out"
     case "$out" in
-        "source=cache "*" match=yes") echo "  payload source: cache (WEX_TEST_XAML_ZIP), digest checked against the pin" ;;
-        "source=cache "*) fail "the cached zip does not match the backend's pin (stale WEX_TEST_XAML_ZIP?): $out" ;;
+        "source=cache "*" match=yes") echo "  payload source: cache (WEX_TEST_XAML_ZIP), digests checked against the pins" ;;
+        "source=cache "*) fail "a cached zip does not match the backend's pin (stale WEX_TEST_XAML_ZIP?): $out" ;;
+        "source=mixed "*) fail "the cache holds only some of the pinned zips (WEX_TEST_XAML_ZIP lacks an architecture?): $out" ;;
         "source=download "*" stale=-")
-            [ -z "$XAML_ZIP" ] || fail "WEX_TEST_XAML_ZIP $(basename "$XAML_ZIP") is not the pinned payload's name: $out"
+            [ -z "$XAML_ZIP" ] || fail "WEX_TEST_XAML_ZIP ($XAML_ZIP) does not name the pinned payloads: $out"
             echo "  payload source: download (no cached zip)" ;;
         "source=download "*) fail "the cache holds a zip that is not the pinned one (stale after a pin change): $out" ;;
         *) fail "no answer about the payload's source: ${out:-none}" ;;
@@ -2950,7 +2954,9 @@ uwpxaml_files() {   # uwpxaml_files on|off: the check helper (and WEX_TEST_XAML_
         install -D -m 755 "$HERE/uwpxaml-check.py" "$MNT$PROBES/uwpxaml-check.py" &&
         if [ -n "$XAML_ZIP" ]; then
             install -d -m 700 -o 0 -g 0 "$cache" "$cache/uwp-xaml" &&
-                install -m 600 -o 0 -g 0 "$XAML_ZIP" "$cache/uwp-xaml/$(basename "$XAML_ZIP")"
+                for zip in $XAML_ZIP; do
+                    install -m 600 -o 0 -g 0 "$zip" "$cache/uwp-xaml/$(basename "$zip")" || break
+                done
         fi
     else
         rm -f "$MNT$PROBES/uwpxaml-check.py" "$MNT/var/tmp/wex-test-uwpxaml-classes.txt" \
