@@ -8307,4 +8307,19 @@ Changes:
   windows.applicationmodel, phase 4's twinapi.appcore and the phase 3 fixture only; HOST is still decided by the
   broker.
 - `dlls/windows.applicationmodel/Makefile.in`: `appservice_link.c`.
-- Tests: `tests/uwp/appservice/client` (`clienttest`, `run-client.sh`): 33 checks, x64 and x86, all pass.
+- Tests: `tests/uwp/appservice/client` (`clienttest`, `run-client.sh`): 37 checks, x64 and x86, all pass.
+
+Review round (E1-E4, 2026-12-06):
+- `include/wine/appservice_valueset.h`: a StringArray's count against the item cap before its table is allocated
+  (E1); a set's entries decoded first, sorted by key (a key twice: E_INVALIDARG) and inserted in ascending order (E2).
+  Tests in `tests/valueset.c` (`test_hostile_big`: a StringArray over the cap; 524288 descending keys, about 0.4 s).
+- `dlls/windows.applicationmodel/appservice_link.c`: the receiver budget (E3, `APPSERVICE_RECEIVER_BUDGET` in
+  `appservice_private.h`; owed acknowledgements, buffers that grow with the chunks); a provider's requests and close
+  held until its host callback returned (E4); the process token only for starting the broker, with the broker's
+  current directory the system directory; re-HOST after the pipe breaks (five times at most).
+- `dlls/windows.applicationmodel/appservice.c`: a request keeps its bytes counted until it is destroyed; a request
+  after its end closed is not raised; the open and send workers drop their references before completing.
+- `include/wine/wex_pipe.h`: `wex_token_is_ordinary_unelevated` (the broker's own check and the client's starting
+  rule); `wex_token_is_ordinary` unchanged.
+- `dlls/windows.applicationmodel/tests/model.c`: the AppServiceConnection test waits for OpenAsync, which now
+  completes on another thread.

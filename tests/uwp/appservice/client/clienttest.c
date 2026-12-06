@@ -11,7 +11,9 @@
  *
  * The host answers by the request's "op": echo (the message back), name (the provider's AppServiceName and the
  * caller's family), defer (a deferral, answered 300 ms later from another thread), silent (no answer), twice (two
- * SendResponseAsync calls, the second's result in OUTDIR\twice.txt), close (answers, then closes its end), quit.
+ * SendResponseAsync calls, the second's result in OUTDIR\twice.txt), close (answers, then closes its end), hold
+ * (answers after 1 s), mem (its working set now and the largest since the last mem, in MB), quit. A connection opened
+ * as "Com.WineExplorer.Probe" (that casing) makes the host's callback sleep 300 ms before it subscribes (E4).
  * Its ServiceClosed events go to OUTDIR\host-closed.txt. Build: build-clienttest.sh (winegcc, Wine's headers).
  */
 
@@ -28,6 +30,7 @@
 #include "objbase.h"
 #include "roapi.h"
 #include "shobjidl.h"
+#include "psapi.h"
 
 #define WIDL_using_Windows_Foundation
 #define WIDL_using_Windows_Foundation_Collections
@@ -36,6 +39,8 @@
 #include "windows.applicationmodel.appservice.h"
 
 #include "wine/appservice_host.h"
+#include "wine/wex_pipe.h"
+#include "wine/appservice_broker.h"
 
 #ifndef ARRAY_SIZE
 #define ARRAY_SIZE(a) (sizeof(a) / sizeof((a)[0]))
@@ -337,6 +342,28 @@ static struct handler *add_closed( IAppServiceConnection *connection, handler_pr
 /* ---- the host ---- */
 
 static HANDLE quit_event;
+static volatile LONG mem_max_mb;
+
+static LONG working_set_mb(void)
+{
+    PROCESS_MEMORY_COUNTERS counters = { sizeof(counters) };
+
+    if (!K32GetProcessMemoryInfo( GetCurrentProcess(), &counters, sizeof(counters) )) return -1;
+    return (LONG)(counters.WorkingSetSize >> 20);
+}
+
+static DWORD WINAPI sampler_proc( void *arg )
+{
+    LONG mb, max;
+
+    for (;;)
+    {
+        mb = working_set_mb();
+        while ((max = mem_max_mb) < mb && InterlockedCompareExchange( &mem_max_mb, mb, max ) != max);
+        Sleep( 10 );
+    }
+    return 0;
+}
 
 struct deferred
 {
@@ -418,6 +445,24 @@ static void host_request( struct handler *handler, IInspectable *sender, IInspec
     else if (!wcscmp( op, L"silent" ))
     {
     }
+    else if (!wcscmp( op, L"hold" ))
+    {
+        Sleep( 1000 );
+        reply = vs_new();
+        vs_put( reply, L"held", pv_int( 1 ) );
+        respond( request, reply, &hr );
+        IPropertySet_Release( reply );
+    }
+    else if (!wcscmp( op, L"mem" ))
+    {
+        LONG now = working_set_mb();
+
+        reply = vs_new();
+        vs_put( reply, L"cur", pv_int( now ) );
+        vs_put( reply, L"max", pv_int( InterlockedExchange( &mem_max_mb, now ) ) );
+        respond( request, reply, &hr );
+        IPropertySet_Release( reply );
+    }
     else if (!wcscmp( op, L"twice" ))
     {
         reply = vs_new();
@@ -468,6 +513,15 @@ static void CALLBACK host_incoming( void *context, IInspectable *inspectable, HS
     UINT32 len;
 
     if (FAILED(IInspectable_QueryInterface( inspectable, &IID_IAppServiceConnection, (void **)&connection ))) return;
+    /* E4: a callback that takes its time before it subscribes still gets every request */
+    {
+        HSTRING name = NULL;
+
+        IAppServiceConnection_get_AppServiceName( connection, &name );
+        raw = WindowsGetStringRawBuffer( name, &len );
+        if (len == 22 && !memcmp( raw, L"Com.WineExplorer.Probe", 22 * sizeof(WCHAR) )) Sleep( 300 );
+        WindowsDeleteString( name );
+    }
     raw = WindowsGetStringRawBuffer( caller_family, &len );
     family = calloc( len + 1, sizeof(WCHAR) );
     memcpy( family, raw, len * sizeof(WCHAR) );
@@ -486,6 +540,8 @@ static int run_host(void)
     HRESULT hr = E_FAIL;
 
     quit_event = CreateEventW( NULL, TRUE, FALSE, NULL );
+    mem_max_mb = working_set_mb();
+    CloseHandle( CreateThread( NULL, 0, sampler_proc, NULL, 0, NULL ) );
     if ((host = (PFN_WexAppServiceHost)GetProcAddress( LoadLibraryW( L"windows.applicationmodel.dll" ),
                                                        "WexAppServiceHost" )))
         hr = host( host_incoming, NULL );
@@ -682,6 +738,199 @@ static void too_large( IAppServiceConnection *connection )
     IPropertySet_Release( message );
 }
 
+/* ---- E3: a raw sender that pipelines large requests to the provider (needs no memory for them itself) ---- */
+
+#define RAW_CHUNK (APPSERVICE_PIPE_MESSAGE - sizeof(struct appservice_header))
+
+struct raw
+{
+    HANDLE pipe, read_event, write_event, room;
+    CRITICAL_SECTION write_cs, cs;
+    UINT32 conn, open_status;
+    BOOL opened, broken;
+    UINT64 unacked;
+    LONG answered, refused;
+};
+
+static BOOL raw_write( struct raw *raw, UINT16 kind, UINT32 conn, UINT32 req, UINT32 flags, UINT64 total,
+                       const void *payload, UINT32 len )
+{
+    static BYTE buffer[APPSERVICE_PIPE_MESSAGE];
+    struct appservice_header *hdr;
+    DWORD done = 0, err;
+    BYTE *buf;
+
+    EnterCriticalSection( &raw->write_cs );
+    buf = buffer;
+    hdr = (struct appservice_header *)buf;
+    memset( hdr, 0, sizeof(*hdr) );
+    hdr->magic = APPSERVICE_MAGIC;
+    hdr->version = APPSERVICE_VERSION;
+    hdr->kind = kind;
+    hdr->size = sizeof(*hdr) + len;
+    hdr->connection = conn;
+    hdr->request_id = req;
+    hdr->flags = flags;
+    hdr->total = total;
+    if (len) memcpy( buf + sizeof(*hdr), payload, len );
+    err = wex_pipe_io( raw->pipe, TRUE, buf, hdr->size, &done, raw->write_event, 30000 );
+    LeaveCriticalSection( &raw->write_cs );
+    return !err && done == sizeof(*hdr) + len;
+}
+
+static DWORD WINAPI raw_reader( void *arg )
+{
+    struct raw *raw = arg;
+    BYTE *buffer = malloc( APPSERVICE_PIPE_MESSAGE );
+    const struct appservice_header *hdr = (const struct appservice_header *)buffer;
+    DWORD size;
+
+    while (!wex_pipe_io( raw->pipe, FALSE, buffer, APPSERVICE_PIPE_MESSAGE, &size, raw->read_event, INFINITE ))
+    {
+        if (size < sizeof(*hdr)) break;
+        EnterCriticalSection( &raw->cs );
+        switch (hdr->kind)
+        {
+        case APPSERVICE_OPENED:
+            raw->conn = hdr->connection;
+            raw->open_status = hdr->status;
+            raw->opened = TRUE;
+            break;
+        case APPSERVICE_ACK:
+            raw->unacked = hdr->total > raw->unacked ? 0 : raw->unacked - hdr->total;
+            break;
+        case APPSERVICE_DATA:
+            if (hdr->flags & APPSERVICE_FLAG_LAST)
+            {
+                if (hdr->status) raw->refused++;
+                else raw->answered++;
+            }
+            break;
+        case APPSERVICE_CLOSED:
+            raw->broken = TRUE;
+            break;
+        }
+        LeaveCriticalSection( &raw->cs );
+        if (hdr->kind == APPSERVICE_DATA)
+            raw_write( raw, APPSERVICE_ACK, hdr->connection, 0, 0, size - sizeof(*hdr), NULL, 0 );
+        SetEvent( raw->room );
+    }
+    EnterCriticalSection( &raw->cs );
+    raw->broken = TRUE;
+    LeaveCriticalSection( &raw->cs );
+    SetEvent( raw->room );
+    free( buffer );
+    return 0;
+}
+
+static BOOL raw_pipe_name( WCHAR *name, size_t size )
+{
+    char buffer[sizeof(TOKEN_USER) + SECURITY_MAX_SID_SIZE];
+    TOKEN_USER *user = (TOKEN_USER *)buffer;
+    DWORD len, session = 0;
+    WCHAR *sid;
+    HANDLE token;
+    BOOL ok;
+
+    if (!OpenProcessToken( GetCurrentProcess(), TOKEN_QUERY, &token )) return FALSE;
+    ok = GetTokenInformation( token, TokenUser, buffer, sizeof(buffer), &len );
+    CloseHandle( token );
+    if (!ok || !ConvertSidToStringSidW( user->User.Sid, &sid )) return FALSE;
+    ProcessIdToSessionId( GetCurrentProcessId(), &session );
+    swprintf( name, size, L"%ls%ls-%lu", APPSERVICE_PIPE_PREFIX, sid, session );
+    LocalFree( sid );
+    return TRUE;
+}
+
+/* count requests of an "op":"hold" set with a UInt8Array of size bytes, one after another on one connection */
+static void raw_flood( const WCHAR *family, unsigned int count, UINT32 size, LONG *answered, DWORD *elapsed )
+{
+    static BYTE chunk[RAW_CHUNK];
+    struct raw raw = { 0 };
+    WCHAR name[256], open[APPSERVICE_FAMILY_MAX + APPSERVICE_NAME_MAX];
+    UINT32 family_len = wcslen( family ), service_len = wcslen( SERVICE ), prefix, n, flags;
+    UINT64 total, sent;
+    unsigned int i;
+    BOOL ok = TRUE;
+    BYTE *p;
+    DWORD start = GetTickCount();
+
+    *answered = 0;
+    *elapsed = 0;
+    if (!raw_pipe_name( name, ARRAY_SIZE(name) ) ||
+        (raw.pipe = wex_pipe_connect( name, 5000 )) == INVALID_HANDLE_VALUE)
+        return;
+    raw.read_event = CreateEventW( NULL, TRUE, FALSE, NULL );
+    raw.write_event = CreateEventW( NULL, TRUE, FALSE, NULL );
+    raw.room = CreateEventW( NULL, FALSE, FALSE, NULL );
+    InitializeCriticalSection( &raw.write_cs );
+    InitializeCriticalSection( &raw.cs );
+    CloseHandle( CreateThread( NULL, 0, raw_reader, &raw, 0, NULL ) );
+    memcpy( open, family, family_len * sizeof(WCHAR) );
+    memcpy( open + family_len, SERVICE, service_len * sizeof(WCHAR) );
+    raw_write( &raw, APPSERVICE_OPEN, 0, 1, 0, family_len * sizeof(WCHAR), open,
+               (family_len + service_len) * sizeof(WCHAR) );
+    while (!raw.opened && !raw.broken && GetTickCount() - start < 30000) WaitForSingleObject( raw.room, 1000 );
+    if (!raw.opened || raw.open_status) goto done;
+
+    /* the message: a set of two entries, "op" = "hold" and "b" = the bytes (zero) */
+    p = chunk;
+    *(UINT16 *)p = 0xffff; p += 2;   /* a set */
+    *(UINT32 *)p = 2; p += 4;
+    *(UINT32 *)p = 2; p += 4; memcpy( p, L"op", 4 ); p += 4;
+    *(UINT16 *)p = PropertyType_String; p += 2;
+    *(UINT32 *)p = 4; p += 4; memcpy( p, L"hold", 8 ); p += 8;
+    *(UINT32 *)p = 1; p += 4; memcpy( p, L"b", 2 ); p += 2;
+    *(UINT16 *)p = PropertyType_UInt8Array; p += 2;
+    *(UINT32 *)p = size; p += 4;
+    prefix = p - chunk;
+    memset( p, 0, sizeof(chunk) - prefix );
+    total = prefix + (UINT64)size;
+
+    for (i = 0; ok && i < count; i++)
+    {
+        for (sent = 0; ok && sent < total; sent += n)
+        {
+            n = total - sent > RAW_CHUNK ? RAW_CHUNK : total - sent;
+            flags = (!sent ? APPSERVICE_FLAG_FIRST : 0) | (sent + n == total ? APPSERVICE_FLAG_LAST : 0);
+            for (;;)
+            {
+                EnterCriticalSection( &raw.cs );
+                if (raw.broken) ok = FALSE;
+                else if (raw.unacked + n <= APPSERVICE_WINDOW) { raw.unacked += n; LeaveCriticalSection( &raw.cs ); break; }
+                LeaveCriticalSection( &raw.cs );
+                if (!ok || GetTickCount() - start > 400000) { ok = FALSE; break; }
+                WaitForSingleObject( raw.room, 1000 );
+            }
+            if (!ok) break;
+            /* the first chunk carries the prefix; any bytes do for the array's */
+            ok = raw_write( &raw, APPSERVICE_DATA, raw.conn, 100 + i, flags, sent ? 0 : total, chunk, n );
+        }
+    }
+    while (ok && raw.answered + raw.refused < (LONG)count && !raw.broken && GetTickCount() - start < 400000)
+        WaitForSingleObject( raw.room, 1000 );
+    *elapsed = GetTickCount() - start;
+    *answered = raw.answered;
+    raw_write( &raw, APPSERVICE_CLOSE, raw.conn, 0, 0, 0, NULL, 0 );
+done:
+    CancelIoEx( raw.pipe, NULL );
+    CloseHandle( raw.pipe );
+    Sleep( 200 );
+}
+
+static BOOL host_memory( IAppServiceConnection *connection, INT32 *cur, INT32 *max )
+{
+    AppServiceResponseStatus status;
+    IPropertySet *message = op_message( L"mem" ), *reply = NULL;
+    BOOL ok;
+
+    send_message( connection, message, &status, &reply );
+    ok = status == AppServiceResponseStatus_Success && vs_int( reply, L"cur", cur ) && vs_int( reply, L"max", max );
+    if (reply) IPropertySet_Release( reply );
+    IPropertySet_Release( message );
+    return ok;
+}
+
 static int run_main( const WCHAR *family )
 {
     AppServiceConnectionStatus open_status;
@@ -850,6 +1099,38 @@ static int run_main( const WCHAR *family )
     hr = send_message( c1, message, &status, NULL );
     check( hr == S_OK && status == AppServiceResponseStatus_Success, "the reopened connection answers (%d)", status );
     IPropertySet_Release( message );
+
+    /* E4: the provider's callback sleeps 300 ms before it subscribes; a request sent at once still gets its answer */
+    c2 = connection_new( family, L"Com.WineExplorer.Probe" );
+    open_connection( c2, &open_status );
+    message = op_message( L"echo" );
+    vs_put( message, L"x", pv_int( 7 ) );
+    hr = send_message( c2, message, &status, &reply );
+    check( hr == S_OK && status == AppServiceResponseStatus_Success && vs_int( reply, L"x", &n ) && n == 7 &&
+           vs_size( reply ) == 2, "a request before the provider's callback subscribed: the real answer (%d, %u values)",
+           status, vs_size( reply ) );
+    if (reply) IPropertySet_Release( reply );
+    IPropertySet_Release( message );
+    close_connection( c2 );
+    IAppServiceConnection_Release( c2 );
+
+    /* E3: 20 requests of 100 MB to a provider that holds each for 1 s: its memory stays near the receiver's budget
+     * (about 130 MB of messages; without it, every request would be in memory at once) */
+    {
+        INT32 base = 0, cur = 0, max = 0;
+        LONG answered;
+        BOOL ok;
+        DWORD ms;
+
+        ok = host_memory( c1, &base, &max );
+        check( ok && base > 0, "the provider's working set: %d MB", base );
+        raw_flood( family, 20, 100 * 1024 * 1024, &answered, &ms );
+        check( answered == 20, "20 requests of 100 MB answered (%ld, %lu ms)", answered, ms );
+        ok = host_memory( c1, &cur, &max );
+        /* the requests did land (a decoded one is 100 MB), but not all at once (2000 MB) */
+        check( ok && max - base >= 100 && max - base < 700,
+               "the provider's working set grew by %d MB at most (from %d MB; now %d MB)", max - base, base, cur );
+    }
 
     /* a connection released while open is closed: the provider sees it */
     c3 = connection_new( family, SERVICE );

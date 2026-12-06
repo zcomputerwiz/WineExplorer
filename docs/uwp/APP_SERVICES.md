@@ -300,6 +300,29 @@ nothing, no `ServiceClosed` on the closing end). A message over `APPSERVICE_MAX_
 MessageSizeTooLarge without going out. Not yet: `AppServiceTriggerDetails` (phase 4), `User`/`OpenRemoteAsync`
 (remote systems are out of scope).
 
+After the client end's review (E1-E4, 2026-12-06):
+* The decoder counts a StringArray's strings against the item cap before it allocates their table (E1), and builds
+  a set from its entries sorted by key, so every insert into the ValueSet is an append (E2: 524288 keys in
+  descending order decode in about 0.4 s; a map that keeps its keys sorted would otherwise shift its tail at every
+  insert). Wine's ValueSet itself stays quadratic for applications that insert in descending order: the
+  orchestrator's general-bug item.
+* **Receiver budget (E3).** A process counts the bytes of the messages it received, from their first chunk until
+  the buffer is gone (a request's: until the request object is destroyed, since its decoded message stands for the
+  bytes; a response's: when its waiter has decoded it). Over `APPSERVICE_RECEIVER_BUDGET` (the largest message plus
+  two windows) acknowledgements are owed, per end, and sent as memory is freed: the broker sees a slow receiver,
+  and the sender is not charged (D2). While the complete messages alone are under the budget, the oldest message in
+  progress is still acknowledged, so partly received messages cannot hold each other up. Buffers grow with the
+  chunks received, not with the total a peer announces. Measured: 20 requests of 100 MB to a provider that holds
+  each for 1 s raise its working set by about 305 MB at most (x64 and x86), not the 2 GB of all of them.
+* **Provider order (E4).** A provider's end holds its requests and its close until the host's callback for that
+  connection has returned, so a request sent right after OpenAsync reaches the handler the callback subscribed.
+* One rule for the broker's token, `wex_token_is_ordinary_unelevated` (`wine/wex_pipe.h`): the broker checks its
+  own process token with it, and the client end starts the broker only when its process token (never a thread's)
+  passes it. `wex_token_is_ordinary` keeps admitting elevated tokens for its other callers (dwm_channel).
+* A request that comes after its end closed is not raised (work items are not ordered).
+* After the broker's pipe breaks, a process that hosted registers again after 1 s (five times at most), starting a
+  new broker if it may.
+
 **Who starts the broker (orchestrator's decision, 2026-12-06).** In phase 3 the client end starts it: when no broker
 pipe exists and the caller's token is ordinary (not AppContainer, Low, restricted or elevated), it runs
 `system32\appservicebroker.exe` by its absolute path, with no arguments and no inherited handles, waits up to 5 s for
@@ -318,12 +341,13 @@ toward the package's in-process services then comes to the callback as the provi
 the caller's family (empty for a desktop program). Phase 4 moves the fixture to `BackgroundActivated`.
 
 **Fixture (`tests/uwp/appservice/client`, `run-client.sh`).** A desktop caller with no broker running and a packaged
-Host that provides `com.wineexplorer.probe` through the export, x64 and x86, 33 checks: the measured errors and
+Host that provides `com.wineexplorer.probe` through the export, x64 and x86, 37 checks (E3's and E4's included): the measured errors and
 statuses, the unpackaged caller's HOST through the export refused, the caller's casing of the name and an empty
 caller family at the provider, four concurrent requests, a deferral, a request answered with nothing, a second
 response, an object value (0x8007065E), an 8 MB message, one over 128 MB (MessageSizeTooLarge), `ServiceClosed`
 Completed at the other end (on another thread) and none at the closing end, a send after either close, a reopen.
-All pass at both widths (Wine 6d2e0b37 with the broker of `claude/uwp-appservice-client`).
+A raw sender (the broker protocol, no memory for its messages) pipelines 20 requests of 100 MB for E3; a provider
+callback that sleeps 300 ms before subscribing checks E4. All pass at both widths.
 
 ### 4. Background activation (`twinapi.appcore`)
 

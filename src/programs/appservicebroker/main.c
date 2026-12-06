@@ -319,10 +319,11 @@ int __cdecl wmain( int argc, WCHAR *argv[] )
     }
     if (!OpenProcessToken( GetCurrentProcess(), TOKEN_QUERY, &token )) return 1;
     /* started with an AppContainer, restricted or low token (by a sandboxed client's own CreateProcess, say), the
-     * broker would serve with that token: it does not run at all */
-    if (!wex_token_is_ordinary( token ))
+     * broker would serve with that token; elevated, it would serve the user's programs with an administrator's: it
+     * does not run at all. The same rule as the client end's before it starts the broker. */
+    if (!wex_token_is_ordinary_unelevated( token ))
     {
-        ERR( "the app-service broker runs with an ordinary token only\n" );
+        ERR( "the app-service broker runs with an ordinary, unelevated token only\n" );
         CloseHandle( token );
         return 1;
     }
