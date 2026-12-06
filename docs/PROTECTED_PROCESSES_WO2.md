@@ -17,10 +17,10 @@ every build, and with no protected process they change nothing.
 | The protection byte | `server/process.h`, `process.c` | `struct process` gets `protection` (the `PS_PROTECTION` byte, 0 = unprotected) and `pp_creator` (the creating process, retained) |
 | Rules | `server/protection.c` (new) | dominance (type and signer; App only with App), the measured allowed sets per signer, the creator's `TERMINATE`, `protection_permits()`, the creator's narrowed handles, admission |
 | Admission | `protection_for_new_process()` | no attribute: unprotected; the flag alone or a type-0 byte with the flag: 577; `PROTECTION_LEVEL_SAME` resolved from the creator in the server (unprotected creator: an ordinary process, measured); a byte with the CodeGen, WinTcb or WinSystem signer: 577 (levels 0, 5, 6, measured); other bytes: 87 if malformed; then 577 in shipped builds, the level in the lab build (a protected creator must dominate the level it asks for) |
-| Granting paths | `handle.c` | `alloc_handle()` (every open and every checked allocation), the growth path of `duplicate_handle()` (for the caller and the destination), `DUPLICATE_MAKE_GLOBAL` refused for protected targets |
+| Granting paths | `handle.c` | `alloc_handle()` (every open and every checked allocation), the growth path of `duplicate_handle()` (for the caller and the destination), `DUPLICATE_MAKE_GLOBAL` refused for protected targets; since D1 every duplication is judged for the destination (`protection_duplicate_access()` in `duplicate_handle()`: same access narrowed, an explicit mask judged whole, a dominating destination keeps the mask), and so are inherited handles (`narrow_inherited_handles()`, called by `new_process` once the protection is set) |
 | Creation | `process.c`, `thread.c` | the creator's process and first-thread handles narrowed to the allowed set plus `TERMINATE` unless it dominates (measured `0x103901`/`0x101c03` on the base row); only the creator may create a protected process's initial thread |
 | Debug | `debugger.c`, `process.c` | a debug object records its creator's protection; `debug_process` attaches only when the caller and the object both dominate; an explicit debug object at creation must dominate; an inherited debugger is not attached to a protected child it does not dominate; `get_process_debug_info` needs `PROCESS_QUERY_INFORMATION` |
-| Jobs | `process.c` | an explicit job list needs `SET_QUOTA \| TERMINATE` on the new process for the creator (else the creation fails); an inherited job is skipped |
+| Jobs | `process.c` | an explicit job list needs `SET_QUOTA \| TERMINATE` on the new process for the creator (else the creation fails); since D2 so does an inherited job that would keep the process (the creation fails with 5); where breakaway lets it leave, nothing is joined |
 | Resume | `thread.c` | `resume_thread` accepts `THREAD_RESUME` alone, as Windows does: it is the right the base row's creator gets instead of `THREAD_SUSPEND_RESUME` |
 | X3 | `session0_xproc.c` | `xproc_open` refuses a mask the predicate refuses (the proxy then never holds it) |
 | Drivers | `device.c` | `get_kernel_object_handle` gets no more than its process's own rights (drivers run in a user process here) |
@@ -252,3 +252,126 @@ Results, WE master 0c250807 + Wine c83913a2, WoW64, wexgpo3, headless (`env -u W
   messages, and all lie in `test_Console` (lines 1648-1742) and `test_StdHandleInheritance` (3715-3724), the
   headless console and standard-handle cases that need a terminal; the summary's other 5 do not match the line
   pattern in either build. 0 new failures, no "succeeded inside todo".
+
+## WO-3 prerequisites (2026-12-06, after batch 1175)
+
+Wine `claude/b238-wo3-prereq` on development 33562177, WE `claude/b238-wo3-prereq-probe` on master 888d953b. New
+probe modes in `scripts/b238-pp-probe.c`: `exited`, `pcreate`, `d1`, `d2`, `d3`. Rows: `docs/b238/wo3-host-probe.txt`
+(Windows 11 build 26300, unelevated, `C:\Excluded\b238`), `wo3-normal-64.txt`/`-32.txt` (normal build),
+`wo3-lab-64.txt`/`-32.txt` (lab server). The lab rows are identical at both widths.
+
+**Normal build = Windows:** the 108 host rows of each width (exited, d2, d1, pcreate, d3; most protected rows are
+577 on both) are identical in the normal build after the commits below. Two differed before them.
+
+Wine commits, each on its own:
+
+1. **B247 nit:** `create_thread` refuses an exited process (`end_time`) next to `is_terminating`.
+2. **B247's WoW64 row:** Windows answers `ProcessWow64Information` of an exited 32-bit process with 0 (live:
+   nonzero), from 64- and 32-bit callers alike. Wine's WoW64 `NtCreateThreadEx` refuses with 0xC0000022 when that
+   query says "not WoW64", which is what Windows returns to a 32-bit caller for the creator's handle to an exited
+   child. ntdll now answers 0 for an exited process; the `exited` rows match the host at both widths
+   (`api dead creator`: 0xC000010A at 64 bits, 0xC0000022 at 32). Test: `ntdll:info` (`test_query_process_wow64`).
+3. **Order:** in a job without breakaway, a protection level with `CREATE_BREAKAWAY_FROM_JOB` fails with 5 on
+   Windows, before the image's 577. `new_process` now decides the protection after the breakaway refusal.
+4. **`IsProcessInJob` access (every build, pre-existing):** a `PROCESS_QUERY_LIMITED_INFORMATION` handle is enough
+   (documented; measured). Wine asked for `PROCESS_QUERY_INFORMATION`. Test: `kernel32:process`
+   (`test_IsProcessInJob`). Found because the creator's handle to a protected child is limited.
+5. **D2 fix:** an inherited job that would keep a protected child the creator may not assign
+   (`SET_QUOTA | TERMINATE` not allowed: Antimalware, Lsa, Authenticode from an unprotected creator) fails the
+   creation with 5. Where breakaway lets the child leave (silent breakaway, or `CREATE_BREAKAWAY_FROM_JOB` with
+   `BREAKAWAY_OK`), nothing is joined, as before.
+
+Results (WoW64 build, wexgpo3, headless): `ntdll:info` 0 failures and `kernel32:process` (xvfb-run) 0 failures, 64-
+and 32-bit.
+
+### What could not be measured on Windows
+
+Every protection level gives 577 on the host for this unsigned probe and for Microsoft-signed system programs
+(`cmd.exe`, `whoami.exe` tried at levels 1, 2, 8), so D1, D2 and D3 with a protected process are lab rows only. The
+host gives the unprotected baselines (job membership and breakaway with `SAME`, duplication of an unprotected
+child's handles into an unrelated process) and the ordering row above.
+
+### Lab rows
+
+- **Protected creators (`pcreate OUTER INNER`):** creation follows dominance: 1→`same`, 1→2, 4→3 and 8→8 succeed
+  with a full creator handle (`0x1fffff`) and full duplication; 2→1, 8→2, 7→1 and 3→4 fail with 5. 4→3 (Lsa light
+  over Antimalware light) succeeds only because `protection_dominates()` orders signers by number; the assumption
+  noted in the review still stands.
+- **D3 (`d3 OUTER TARGET`):** with OUTER 1 and TARGET 2, only "both dominate" creates the child; "neither",
+  "creator dominates, debugger not" and "debugger dominates, creator not" each fail with 5. OUTER 2 / TARGET 1:
+  every row fails. OUTER 8 / TARGET 8: as 1/2.
+- **D2 (`d2 KIND LEVEL`, after the fix):**
+
+  | Job | Levels 1, 2, 8 (creator may assign) | Levels 3, 4, 7 (creator may not) |
+  |---|---|---|
+  | no breakaway, plain | in the job | 5 |
+  | no breakaway, `CREATE_BREAKAWAY_FROM_JOB` | 5 | 5 |
+  | `BREAKAWAY_OK`, plain | in the job | 5 |
+  | `BREAKAWAY_OK`, `CREATE_BREAKAWAY_FROM_JOB` | not in the job | not in the job |
+  | `SILENT_BREAKAWAY_OK` | not in the job | not in the job |
+
+  Before the fix, levels 3, 4, 7 were created outside a job that forbids breakaway.
+- **D1 (`d1 HOLDER TARGET`), fixed (commit 6 below):** before the fix, a dominating holder (1 over 2, 1 over 3,
+  8 over 8) duplicated its full handle (`0x1fffff`) into an unrelated unprotected process, which then held the full
+  mask; a mask within the source's (`VM_READ`, `GET_CONTEXT`) passed too, since only a grown mask was checked
+  against the destination.
+
+### D1: duplication is checked against the destination
+
+6. **D1 fix** (orchestrator's decision, 2026-12-06): a duplicate of a handle to a protected process or thread gets
+   what the destination may hold. A destination that dominates the target keeps the mask; otherwise
+   `DUPLICATE_SAME_ACCESS` is narrowed to the destination's allowed set, and an explicit mask is judged whole, as a
+   direct open by the destination would be (5 if anything is outside the set). Global duplicates of protected
+   targets stay refused. `server/protection.c` `protection_duplicate_access()`, called from `duplicate_handle()`.
+
+**Source, not a measurement:** Windows' process and thread open procedure also runs for a duplication and checks
+the destination process (documented behaviour). It cannot be measured on the host: no protected holder can be made
+there (577 at every level for this probe and for Microsoft-signed programs).
+
+Lab rows (`d1 HOLDER TARGET`; each duplicate is read back from the destination without closing it):
+
+| Holder → target | Destination | Same access | `PROCESS_ALL_ACCESS` | `QUERY_LIMITED` | `VM_READ` / `GET_CONTEXT` |
+|---|---|---|---|---|---|
+| unprotected → 1, 2 | unprotected | `0x103901` (process), `0x101c02` (thread: the creator-only `THREAD_TERMINATE` dropped) | 5 | `0x1000` | 5 |
+| unprotected → 3 | unprotected | `0x103800` / `0x101c00` (creator-only terminate dropped) | 5 | `0x1000` | 5 |
+| 1 → 2, 1 → 3, 8 → 8 | unprotected | narrowed to the allowed set: `0x103901` / `0x101c02` (2, 8), `0x103800` / `0x101c00` (3) | 5 | `0x1000` | 5 |
+| 1 → 2, 1 → 3, 8 → 8 | protected at the holder's level (dominates) | `0x1fffff` | `0x1fffff` | `0x1000` | `0x10` / `0x8` |
+
+The exact masks of every row are in `docs/b238/wo3-lab-64.txt` (`=== d1` sections); the normal build and the host
+give full access everywhere, as no target is protected.
+
+**Known limit (lab only, fails safe):** on Wine, `DuplicateHandle` from another process with
+`DUPLICATE_CLOSE_SOURCE` runs as an APC in the source process, and the server first duplicates the destination
+process handle into it. When the destination is protected and the source process does not dominate it, that
+handle is now narrowed and lacks `PROCESS_DUP_HANDLE`, so the call fails with 5 (rows `... close-source`). Windows
+does this in the caller's context and succeeds. Before D1 the same path handed the unprotected source process a
+full handle to the protected caller. Doing it without the APC is a WO-9 item.
+
+### Inheritance (Session 0 reviewer's gap, branch `claude/b238-wo3-inherit`)
+
+The D1 commit left inheritance out: `copy_handle_table()` and `inherit_handle()` copied the access unchanged. Windows'
+open procedure also runs when a handle is inherited, so the same rule now applies: once `new_process` has set the
+new process's protection, and before it runs, `narrow_inherited_handles()` narrows its inherited handles to
+protected targets it does not dominate to its allowed set (`protection_duplicate_access()` with same access). Not
+measured, for the same reason as D1.
+
+Lab rows (`inherit HOLDER TARGET`: the holder creates the target, then an unprotected child and a child at the
+holder's level inherit its process and thread handles):
+
+| Holder → target | Holder's handles | Unprotected child | Same-level child |
+|---|---|---|---|
+| unprotected → 1 | `0x103901` / `0x101c03` | `0x103901` / `0x101c02` | same |
+| unprotected → 3 (case a) | `0x103801` / `0x101c01` | `0x103800` / `0x101c00`: the creator-only terminate rights are gone | same |
+| unprotected → 7 | `0x103801` / `0x101c03` | `0x103801` / `0x101c02` (terminate is in level 7's set for processes) | same |
+| 1 → 2 (case b), 8 → 8 | `0x1fffff` / `0x1fffff` | `0x103901` / `0x101c02` | `0x1fffff` / `0x1fffff` |
+| 1 → 3 | `0x1fffff` / `0x1fffff` | `0x103800` / `0x101c00` | `0x1fffff` / `0x1fffff` |
+
+Normal build and host: `inherit - same` gives full access everywhere; every protected level is 577.
+
+### Open for WO-9
+
+- **Signer dominance (4 over 3):** `protection_dominates()` orders signers by number, so Lsa light creates and
+  dominates Antimalware light (`pcreate 4 3` succeeds, `3 4` fails with 5). That is an assumption, not a
+  measurement; public descriptions of Windows' table suggest such pairs are not ordered by number. No dominance
+  table is built until it can be measured; no Wine image pairs those signers today.
+- **`DUPLICATE_CLOSE_SOURCE` from another process into a protected destination:** the APC path above.

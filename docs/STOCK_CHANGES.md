@@ -8216,3 +8216,25 @@ VisualElements DisplayName, not the package's Properties DisplayName ("Windows C
 
 Lab (U1 guest, s1174b + this): windows.applicationmodel model 111 tests, 0 failures, x86_64 and i386; the Calculator's
 window is "Calculator" (`ms-resource:AppName` resolved).
+
+## B238 WO-3 prerequisites (2026-12-06)
+
+Wine `claude/b238-wo3-prereq` on development 33562177 (not yet merged), each commit on its own:
+
+- `server/thread.c`: `create_thread` also refuses an exited process (`end_time` set), next to `is_terminating`
+  (B247 follow-up, every build; `new_thread` already did).
+- `dlls/ntdll/unix/process.c`: `ProcessWow64Information` of another process is 0 once it has exited, as on Windows
+  (every build). Test: `dlls/ntdll/tests/info.c` (`test_query_process_wow64`). Closes B247's WoW64 row.
+- `server/process.c`: `new_process` decides the protection after the job breakaway refusal (only the order; a
+  protection level with `CREATE_BREAKAWAY_FROM_JOB` in a job without breakaway now fails with 5, not 577).
+- `server/process.c`: `process_in_job` needs `PROCESS_QUERY_LIMITED_INFORMATION`, not `PROCESS_QUERY_INFORMATION`
+  (every build). Test: `dlls/kernel32/tests/process.c` (`test_IsProcessInJob`).
+- `server/process.c`: B238 D2: an inherited job that would keep a protected process the creator may not assign fails
+  the creation with 5 instead of being skipped (lab-only effect before WO-9).
+- `server/handle.c`, `protection.c`, `process.h`: B238 D1: a duplicate of a handle to a protected process or thread
+  gets what the destination may hold (`protection_duplicate_access()` in `protection.c`, called from
+  `duplicate_handle()` in `handle.c` after the access is computed; lab-only effect before WO-9).
+- `server/handle.c`, `handle.h`, `process.c`, `protection.c` (branch `claude/b238-wo3-inherit`): inherited handles
+  get the same rule (`narrow_inherited_handles()` in `handle.c`, called by `new_process` once the new process's
+  protection is set); the `protection.c` header comment says duplication and inheritance are judged for the
+  destination.

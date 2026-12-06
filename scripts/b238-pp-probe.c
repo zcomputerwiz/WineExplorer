@@ -17,6 +17,18 @@
  *        b238pp.exe b245 [OTHER]        B245: normal, suspended and other-architecture children still start; a raw
  *                                       new_thread request through a QUERY_LIMITED|SYNCHRONIZE handle is refused
  *                                       (Wine only; OTHER is the probe built for the other architecture)
+ *        b238pp.exe exited [OTHER]      NtQueryInformationProcess (Wow64Information, basic) on a live and an exited
+ *                                       child through the creator's and opened handles (the WoW64 B247 row)
+ *        b238pp.exe pcreate OUTER INNER this probe protected at OUTER runs "create INNER" (a protected creator)
+ *        b238pp.exe d3 OUTER TARGET     D3: creating TARGET with an explicit debug object, the creator and the
+ *                                       debug object's maker each protected at OUTER or not
+ *        b238pp.exe d1 HOLDER|- TARGET [IMAGE]  D1: a holder (protected at HOLDER, or "-" for this probe) creates
+ *                                       TARGET and duplicates its handles into an unrelated unprotected process
+ *        b238pp.exe d2 KIND LEVEL [IMAGE]  D2: this probe in a job (nobreak, breakok, silent) creates LEVEL with and
+ *                                       without CREATE_BREAKAWAY_FROM_JOB
+ *        b238pp.exe inherit HOLDER|- TARGET  a holder creates TARGET; an unprotected and a same-level child inherit
+ *                                       its handles and print what they hold (D1 for inheritance)
+ *        IMAGE is a command line used as the target instead of this probe (a Windows-signed program on the host)
  * Own test program (MinGW, 64- and 32-bit). On Windows every level but "same" fails with 577 for this unsigned
  * image (the baseline); in a server built with -DWEX_B238_PP_LAB_TEST the level is simulated. */
 #include <windows.h>
@@ -400,6 +412,440 @@ static int b245_rows( const char *self, const char *other )
     return 0;
 }
 
+/* ---- WO-3 prerequisites (after batch 1175): the exited child under WoW64, protected creators, D1, D2, D3 ---- */
+
+typedef NTSTATUS (WINAPI *ncdo_fn)( HANDLE *, ACCESS_MASK, OBJECT_ATTRIBUTES *, ULONG );
+typedef void (WINAPI *dsetdo_fn)( HANDLE );
+typedef HANDLE (WINAPI *dgetdo_fn)( void );
+typedef BOOL (WINAPI *ipij_fn)( HANDLE, HANDLE, BOOL * );
+
+#define CLASS_WOW64 26             /* ProcessWow64Information */
+#define DEBUG_ALL 0x1f000f         /* DEBUG_ALL_ACCESS */
+
+/* level argument: a decimal PROTECTION_LEVEL_*, "same", or "none" (CREATE_PROTECTED_PROCESS alone); 0 for "none" */
+static BOOL parse_level( const char *arg, DWORD *level )
+{
+    if (!strcmp( arg, "same" )) { *level = PROTECTION_LEVEL_SAME; return TRUE; }
+    if (!strcmp( arg, "none" )) return FALSE;
+    *level = strtoul( arg, NULL, 0 );
+    return TRUE;
+}
+
+/* CreateProcess of cmd (application name app, may be NULL) with CREATE_PROTECTED_PROCESS and level, plus flags */
+static BOOL spawn( const char *app, const char *cmd, const char *level_arg, DWORD flags, BOOL inherit,
+                   PROCESS_INFORMATION *pi )
+{
+    STARTUPINFOEXA si;
+    char buf[2 * MAX_PATH + 64];
+    SIZE_T size = 0;
+    DWORD level;
+    BOOL ok, use_level = level_arg && parse_level( level_arg, &level );
+
+    memset( &si, 0, sizeof(si) );
+    si.StartupInfo.cb = sizeof(si);
+    if (level_arg) flags |= CREATE_PROTECTED_PROCESS;
+    if (use_level)
+    {
+        pInitializeProcThreadAttributeList( NULL, 1, 0, &size );
+        si.lpAttributeList = HeapAlloc( GetProcessHeap(), 0, size );
+        pInitializeProcThreadAttributeList( si.lpAttributeList, 1, 0, &size );
+        pUpdateProcThreadAttribute( si.lpAttributeList, 0, PROC_THREAD_ATTRIBUTE_PROTECTION_LEVEL,
+                                    &level, sizeof(level), NULL, NULL );
+        flags |= EXTENDED_STARTUPINFO_PRESENT;
+    }
+    snprintf( buf, sizeof(buf), "%s", cmd );
+    memset( pi, 0, sizeof(*pi) );
+    SetLastError( 0xdeadbeef );
+    fflush( stdout );
+    ok = CreateProcessA( app, buf, NULL, NULL, inherit, flags, NULL, NULL, &si.StartupInfo, pi );
+    if (si.lpAttributeList) HeapFree( GetProcessHeap(), 0, si.lpAttributeList );
+    return ok;
+}
+
+static void close_pi( PROCESS_INFORMATION *pi, BOOL kill )
+{
+    if (kill) TerminateProcess( pi->hProcess, 1 );
+    CloseHandle( pi->hProcess );
+    CloseHandle( pi->hThread );
+}
+
+/* exited: what NtQueryInformationProcess answers for a live and an exited child, through the creator's handle and
+ * opened handles. Wine's WoW64 NtCreateThreadEx asks ProcessWow64Information first and fails with 0xC0000022 if
+ * that query fails; the "b245 api exited creator" row differs from Windows only for a 32-bit caller. */
+static void wow_rows( const char *who, HANDLE h )
+{
+    ULONG_PTR info = 0xcccc;
+    PROCESS_BASIC_INFORMATION pbi;
+    NTSTATUS st;
+
+    st = pNtQueryInformationProcess( h, CLASS_WOW64, &info, sizeof(info), NULL );
+    printf( "ROW %s wow64info | status=%08lx value=%s\n", who, st,
+            st ? "-" : info == 0xcccc ? "untouched" : info ? "nonzero" : "0" );
+    memset( &pbi, 0xcc, sizeof(pbi) );
+    st = pNtQueryInformationProcess( h, ProcessBasicInformation, &pbi, sizeof(pbi), NULL );
+    printf( "ROW %s basic | status=%08lx exit=%#lx peb=%s\n", who, st, st ? 0ul : (unsigned long)pbi.ExitStatus,
+            st ? "-" : pbi.PebBaseAddress ? "nonzero" : "0" );
+}
+
+static void exited_child_rows( const char *tag, const char *exe )
+{
+    PROCESS_INFORMATION pi;
+    char cmd[2 * MAX_PATH], who[96];
+    HANDLE limited, ct, query;
+
+    snprintf( cmd, sizeof(cmd), "\"%s\" child", exe );
+    if (!spawn( exe, cmd, NULL, CREATE_SUSPENDED, FALSE, &pi ))
+    {
+        printf( "ROW exited %s | create error %lu\n", tag, GetLastError() );
+        return;
+    }
+    limited = OpenProcess( PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, FALSE, pi.dwProcessId );
+    ct = OpenProcess( PROCESS_CREATE_THREAD, FALSE, pi.dwProcessId );
+    query = OpenProcess( PROCESS_QUERY_INFORMATION, FALSE, pi.dwProcessId );
+    printf( "ROW exited %s handles | creator=%08lx limited=%08lx create-thread=%08lx query=%08lx\n", tag,
+            granted( pi.hProcess ), granted( limited ), granted( ct ), granted( query ) );
+    snprintf( who, sizeof(who), "exited %s live creator", tag );   wow_rows( who, pi.hProcess );
+    snprintf( who, sizeof(who), "exited %s live limited", tag );   wow_rows( who, limited );
+    snprintf( who, sizeof(who), "exited %s live query", tag );     wow_rows( who, query );
+    ResumeThread( pi.hThread );
+    WaitForSingleObject( pi.hProcess, 30000 );
+    snprintf( who, sizeof(who), "exited %s dead creator", tag );   wow_rows( who, pi.hProcess );
+    snprintf( who, sizeof(who), "exited %s dead limited", tag );   wow_rows( who, limited );
+    snprintf( who, sizeof(who), "exited %s dead query", tag );     wow_rows( who, query );
+    printf( "ROW exited %s api dead creator | %08lx\n", tag, api_thread( pi.hProcess ) );
+    printf( "ROW exited %s api dead query | %08lx\n", tag, api_thread( query ) );
+    CloseHandle( limited );
+    CloseHandle( ct );
+    CloseHandle( query );
+    close_pi( &pi, FALSE );
+}
+
+static int exited_rows( const char *self, const char *other )
+{
+    exited_child_rows( "same-arch", self );
+    if (other) exited_child_rows( "other-arch", other );
+    return 0;
+}
+
+/* pcreate OUTER INNER: this probe, protected at OUTER, runs "create INNER" (a protected creator; lab only) */
+static int pcreate_rows( const char *self, const char *outer, const char *inner )
+{
+    PROCESS_INFORMATION pi;
+    char cmd[MAX_PATH + 64];
+    DWORD wait, code = 0xffffffff;
+
+    snprintf( cmd, sizeof(cmd), "\"%s\" create %s", self, inner );
+    if (!spawn( self, cmd, outer, 0, FALSE, &pi ))
+    {
+        printf( "ROW pcreate %s %s | outer create error %lu\n", outer, inner, GetLastError() );
+        return 0;
+    }
+    wait = WaitForSingleObject( pi.hProcess, 60000 );
+    GetExitCodeProcess( pi.hProcess, &code );
+    printf( "ROW pcreate %s %s | outer wait=%lu code=%lu\n", outer, inner, wait, code );
+    close_pi( &pi, wait != 0 );
+    return 0;
+}
+
+/* create the probe as a suspended child at level with the thread's debug object set to debug (DEBUG_ONLY_THIS_
+ * PROCESS), then remove it again; the creation's error, or ok */
+static void debug_create_row( const char *what, const char *self, const char *level, HANDLE debug )
+{
+    dsetdo_fn set = (dsetdo_fn)(void *)GetProcAddress( GetModuleHandleA( "ntdll.dll" ), "DbgUiSetThreadDebugObject" );
+    PROCESS_INFORMATION pi;
+    char cmd[MAX_PATH + 16];
+    BOOL ok;
+
+    set( debug );
+    snprintf( cmd, sizeof(cmd), "\"%s\" child", self );
+    ok = spawn( self, cmd, level, CREATE_SUSPENDED | DEBUG_ONLY_THIS_PROCESS, FALSE, &pi );
+    printf( "ROW d3 %s | %s err=%lu\n", what, ok ? "ok" : "fail", ok ? 0 : GetLastError() );
+    set( NULL );
+    if (ok) close_pi( &pi, TRUE );
+}
+
+static HANDLE new_debug_object( BOOL inherit )
+{
+    ncdo_fn create = (ncdo_fn)(void *)GetProcAddress( GetModuleHandleA( "ntdll.dll" ), "NtCreateDebugObject" );
+    OBJECT_ATTRIBUTES attr;
+    HANDLE h = NULL;
+
+    memset( &attr, 0, sizeof(attr) );
+    attr.Length = sizeof(attr);
+    attr.Attributes = inherit ? 2 /* OBJ_INHERIT */ : 0;
+    if (create( &h, DEBUG_ALL, &attr, 0 )) return NULL;
+    return h;
+}
+
+/* d3 OUTER TARGET: the explicit debug object at creation of a protected process (D3). The creator and the process
+ * that made the debug object must both dominate TARGET. Four rows: an unprotected creator with its own debug object
+ * (neither), an unprotected creator with a debug object made by a process protected at OUTER (debugger dominates,
+ * creator does not), a creator protected at OUTER with the unprotected caller's debug object (creator dominates,
+ * debugger does not), and that creator with its own (both). Lab only: on Windows every level gives 577. */
+static int d3_rows( const char *self, const char *outer, const char *target )
+{
+    PROCESS_INFORMATION pi;
+    char cmd[MAX_PATH + 96];
+    HANDLE mine = new_debug_object( TRUE );
+    DWORD wait, code = 0;
+
+    if (!mine) { printf( "ROW d3 | NtCreateDebugObject failed\n" ); return 1; }
+    debug_create_row( "neither", self, target, mine );
+    snprintf( cmd, sizeof(cmd), "\"%s\" d3-mid %lu %s %lu", self, (DWORD)(ULONG_PTR)mine, target,
+              GetCurrentProcessId() );
+    if (!spawn( self, cmd, outer, 0, TRUE, &pi ))
+    {
+        printf( "ROW d3 mid | create error %lu\n", GetLastError() );
+        CloseHandle( mine );
+        return 0;
+    }
+    wait = WaitForSingleObject( pi.hProcess, 60000 );
+    GetExitCodeProcess( pi.hProcess, &code );
+    close_pi( &pi, wait != 0 );
+    /* the mid process duplicated its debug object into this one and exited with the handle value */
+    if (!wait && code && code != STILL_ACTIVE)
+    {
+        debug_create_row( "debugger-dominates creator-not", self, target, (HANDLE)(ULONG_PTR)code );
+        CloseHandle( (HANDLE)(ULONG_PTR)code );
+    }
+    else printf( "ROW d3 debugger-dominates creator-not | no debug object from the mid process (code=%lu)\n", code );
+    CloseHandle( mine );
+    return 0;
+}
+
+static int d3_mid( const char *self, const char *outer_debug, const char *target, const char *caller_pid )
+{
+    HANDLE theirs = (HANDLE)(ULONG_PTR)strtoul( outer_debug, NULL, 0 ), mine = new_debug_object( FALSE ), caller, dup;
+
+    debug_create_row( "creator-dominates debugger-not", self, target, theirs );
+    if (!mine) { printf( "ROW d3 both | NtCreateDebugObject failed\n" ); return 0; }
+    debug_create_row( "both", self, target, mine );
+    caller = OpenProcess( PROCESS_DUP_HANDLE, FALSE, strtoul( caller_pid, NULL, 0 ) );
+    if (!caller || !DuplicateHandle( GetCurrentProcess(), mine, caller, &dup, 0, FALSE, DUPLICATE_SAME_ACCESS ))
+    {
+        printf( "ROW d3 mid dup | fail err=%lu\n", GetLastError() );
+        return 0;
+    }
+    return (int)(ULONG_PTR)dup;
+}
+
+/* the target's command line: this probe's "child", or image (a command line; on the Windows host a Windows-signed
+ * program, since this unsigned probe gets 577 at every level) */
+static void target_cmd( char *cmd, size_t size, const char *self, const char *image )
+{
+    if (image) snprintf( cmd, size, "%s", image );
+    else snprintf( cmd, size, "\"%s\" child", self );
+}
+
+static void d1_dup_row( const char *what, HANDLE h, HANDLE helper, DWORD access, DWORD options )
+{
+    HANDLE remote = NULL, back = NULL;
+    BOOL ok;
+
+    SetLastError( 0xdeadbeef );
+    ok = DuplicateHandle( GetCurrentProcess(), h, helper, &remote, access, FALSE, options );
+    if (!ok) { printf( "ROW d1 %s | fail err=%lu\n", what, GetLastError() ); return; }
+    /* read what the helper holds: bring it back with the same access */
+    SetLastError( 0xdeadbeef );
+    ok = DuplicateHandle( helper, remote, GetCurrentProcess(), &back, 0, FALSE, DUPLICATE_SAME_ACCESS );
+    printf( "ROW d1 %s | ok back=%s err=%lu granted=%#lx\n", what, ok ? "ok" : "fail", ok ? 0 : GetLastError(),
+            ok ? granted( back ) : 0 );
+    if (ok) CloseHandle( back );
+    /* and again, closing the helper's copy (on Wine an APC in the helper, which needs a handle to this process) */
+    SetLastError( 0xdeadbeef );
+    ok = DuplicateHandle( helper, remote, GetCurrentProcess(), &back, 0, FALSE,
+                          DUPLICATE_SAME_ACCESS | DUPLICATE_CLOSE_SOURCE );
+    printf( "ROW d1 %s close-source | %s err=%lu\n", what, ok ? "ok" : "fail", ok ? 0 : GetLastError() );
+    if (ok) CloseHandle( back );
+}
+
+/* runs in the holder: creates the target at level, an unrelated unprotected helper, and duplicates the target's
+ * handles into the helper */
+static int d1_holder( const char *self, const char *level, const char *image )
+{
+    PROCESS_INFORMATION pi, wi;
+    char cmd[2 * MAX_PATH + 16];
+    unsigned int i;
+    BOOL ok;
+
+    target_cmd( cmd, sizeof(cmd), self, image );
+    ok = spawn( NULL, cmd, level, CREATE_SUSPENDED, FALSE, &pi );
+    printf( "ROW d1 create %s | %s err=%lu\n", level, ok ? "ok" : "fail", ok ? 0 : GetLastError() );
+    if (!ok) return 0;
+    printf( "ROW d1 holder handles | process=%#lx thread=%#lx\n", granted( pi.hProcess ), granted( pi.hThread ) );
+    /* two destinations: an unprotected helper, and one protected at the holder's own level (SAME: it dominates
+     * the target whenever the holder does; for an unprotected holder it is unprotected too) */
+    for (i = 0; i < 2; i++)
+    {
+        const char *dest = i ? "same-level" : "unprotected";
+        char what[64];
+
+        snprintf( cmd, sizeof(cmd), "\"%s\" wait", self );
+        if (!spawn( self, cmd, i ? "same" : NULL, 0, FALSE, &wi ))
+        {
+            printf( "ROW d1 %s helper | create error %lu\n", dest, GetLastError() );
+            continue;
+        }
+        snprintf( what, sizeof(what), "%s process same-access", dest );
+        d1_dup_row( what, pi.hProcess, wi.hProcess, 0, DUPLICATE_SAME_ACCESS );
+        snprintf( what, sizeof(what), "%s process ALL_ACCESS", dest );
+        d1_dup_row( what, pi.hProcess, wi.hProcess, PROCESS_ALL_ACCESS, 0 );
+        snprintf( what, sizeof(what), "%s process QUERY_LIMITED", dest );
+        d1_dup_row( what, pi.hProcess, wi.hProcess, PROCESS_QUERY_LIMITED_INFORMATION, 0 );
+        snprintf( what, sizeof(what), "%s process VM_READ", dest );
+        d1_dup_row( what, pi.hProcess, wi.hProcess, PROCESS_VM_READ, 0 );
+        snprintf( what, sizeof(what), "%s thread same-access", dest );
+        d1_dup_row( what, pi.hThread, wi.hProcess, 0, DUPLICATE_SAME_ACCESS );
+        snprintf( what, sizeof(what), "%s thread GET_CONTEXT", dest );
+        d1_dup_row( what, pi.hThread, wi.hProcess, THREAD_GET_CONTEXT, 0 );
+        close_pi( &wi, TRUE );
+    }
+    close_pi( &pi, TRUE );
+    return 0;
+}
+
+/* inherit HOLDER TARGET: a holder (protected at HOLDER, or "-" for this probe) creates TARGET and starts children
+ * that inherit its process and thread handles: one unprotected, one at the holder's own level ("same"); each child
+ * prints what it holds. Inheritance is judged for the child as a duplication is (D1). */
+static int inherit_holder( const char *self, const char *level )
+{
+    PROCESS_INFORMATION pi, ci;
+    char cmd[MAX_PATH + 64];
+    unsigned int i;
+    DWORD wait;
+    BOOL ok;
+
+    snprintf( cmd, sizeof(cmd), "\"%s\" child", self );
+    ok = spawn( self, cmd, level, CREATE_SUSPENDED, FALSE, &pi );
+    printf( "ROW inherit create %s | %s err=%lu\n", level, ok ? "ok" : "fail", ok ? 0 : GetLastError() );
+    if (!ok) return 0;
+    printf( "ROW inherit holder handles | process=%#lx thread=%#lx\n", granted( pi.hProcess ), granted( pi.hThread ) );
+    SetHandleInformation( pi.hProcess, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT );
+    SetHandleInformation( pi.hThread, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT );
+    for (i = 0; i < 2; i++)
+    {
+        const char *dest = i ? "same-level" : "unprotected";
+
+        snprintf( cmd, sizeof(cmd), "\"%s\" inh-read %s %lu %lu", self, dest, (DWORD)(ULONG_PTR)pi.hProcess,
+                  (DWORD)(ULONG_PTR)pi.hThread );
+        if (!spawn( self, cmd, i ? "same" : NULL, 0, TRUE, &ci ))
+        {
+            printf( "ROW inherit %s child | create error %lu\n", dest, GetLastError() );
+            continue;
+        }
+        wait = WaitForSingleObject( ci.hProcess, 30000 );
+        close_pi( &ci, wait != 0 );
+    }
+    close_pi( &pi, TRUE );
+    return 0;
+}
+
+static int inherit_read( const char *dest, const char *process, const char *thread )
+{
+    HANDLE p = (HANDLE)(ULONG_PTR)strtoul( process, NULL, 0 ), t = (HANDLE)(ULONG_PTR)strtoul( thread, NULL, 0 );
+
+    printf( "ROW inherit %s child | process=%#lx thread=%#lx\n", dest, granted( p ), granted( t ) );
+    return 0;
+}
+
+static int inherit_rows( const char *self, const char *holder, const char *target )
+{
+    PROCESS_INFORMATION pi;
+    char cmd[MAX_PATH + 64];
+    DWORD wait, code = 0;
+
+    if (!strcmp( holder, "-" )) return inherit_holder( self, target );
+    snprintf( cmd, sizeof(cmd), "\"%s\" inh-holder %s", self, target );
+    if (!spawn( self, cmd, holder, 0, FALSE, &pi ))
+    {
+        printf( "ROW inherit holder | create error %lu\n", GetLastError() );
+        return 0;
+    }
+    wait = WaitForSingleObject( pi.hProcess, 60000 );
+    GetExitCodeProcess( pi.hProcess, &code );
+    printf( "ROW inherit holder | wait=%lu code=%lu\n", wait, code );
+    close_pi( &pi, wait != 0 );
+    return 0;
+}
+
+/* d2 KIND LEVEL [IMAGE]: an inherited job and a protected child (D2). This probe joins a new job (KIND: nobreak, no
+ * breakaway; breakok, JOB_OBJECT_LIMIT_BREAKAWAY_OK; silent, JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK), then creates the
+ * target at LEVEL without and with CREATE_BREAKAWAY_FROM_JOB: the creation's result and whether the child is in the
+ * job. Run it as its own invocation (the probe stays in the job). */
+static int d2_rows( const char *self, const char *kind, const char *level, const char *image )
+{
+    ipij_fn in_job = (ipij_fn)(void *)GetProcAddress( GetModuleHandleA( "kernel32.dll" ), "IsProcessInJob" );
+    JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits;
+    PROCESS_INFORMATION pi;
+    char cmd[2 * MAX_PATH + 16];
+    HANDLE job = CreateJobObjectA( NULL, NULL );
+    unsigned int i;
+    BOOL ok, member;
+
+    memset( &limits, 0, sizeof(limits) );
+    if (!strcmp( kind, "breakok" )) limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_BREAKAWAY_OK;
+    else if (!strcmp( kind, "silent" )) limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK;
+    if (!SetInformationJobObject( job, JobObjectExtendedLimitInformation, &limits, sizeof(limits) ) ||
+        !AssignProcessToJobObject( job, GetCurrentProcess() ))
+    {
+        printf( "ROW d2 %s %s | job setup error %lu\n", kind, level, GetLastError() );
+        return 0;
+    }
+    for (i = 0; i < 2; i++)
+    {
+        const char *flag = i ? "breakaway" : "plain";
+        target_cmd( cmd, sizeof(cmd), self, image );
+        ok = spawn( NULL, cmd, level, CREATE_SUSPENDED | (i ? CREATE_BREAKAWAY_FROM_JOB : 0), FALSE, &pi );
+        if (!ok)
+        {
+            printf( "ROW d2 %s %s %s | fail err=%lu\n", kind, level, flag, GetLastError() );
+            continue;
+        }
+        member = 2;
+        SetLastError( 0xdeadbeef );
+        if (!in_job || !in_job( pi.hProcess, job, &member )) member = 3;
+        printf( "ROW d2 %s %s %s | ok in-job=%s err=%lu granted=%#lx\n", kind, level, flag,
+                member == 3 ? "query-failed" : member ? "yes" : "no", member == 3 ? GetLastError() : 0,
+                granted( pi.hProcess ) );
+        /* IsProcessInJob through a handle with PROCESS_QUERY_LIMITED_INFORMATION alone */
+        {
+            HANDLE limited = OpenProcess( PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pi.dwProcessId );
+            member = 2;
+            SetLastError( 0xdeadbeef );
+            if (!limited || !in_job || !in_job( limited, job, &member )) member = 3;
+            printf( "ROW d2 %s %s %s limited | in-job=%s err=%lu\n", kind, level, flag,
+                    member == 3 ? "query-failed" : member ? "yes" : "no", member == 3 ? GetLastError() : 0 );
+            if (limited) CloseHandle( limited );
+        }
+        close_pi( &pi, TRUE );
+    }
+    return 0;
+}
+
+/* d1 HOLDER TARGET: duplication of a handle to a protected process into a process that does not dominate it (D1).
+ * A holder protected at HOLDER (or "-": this unprotected probe) creates the target at TARGET; its process handle is
+ * duplicated with the same access, with an allowed mask and with a grown mask into this unprotected probe, and the
+ * granted masks are read here. Lab only for a protected holder. */
+static int d1_rows( const char *self, const char *holder, const char *target, const char *image )
+{
+    PROCESS_INFORMATION pi;
+    char cmd[MAX_PATH + 96];
+    DWORD wait, code = 0;
+
+    if (!strcmp( holder, "-" )) return d1_holder( self, target, image );
+    snprintf( cmd, sizeof(cmd), "\"%s\" d1-holder %s", self, target );
+    if (!spawn( self, cmd, holder, 0, FALSE, &pi ))
+    {
+        printf( "ROW d1 holder | create error %lu\n", GetLastError() );
+        return 0;
+    }
+    wait = WaitForSingleObject( pi.hProcess, 60000 );
+    GetExitCodeProcess( pi.hProcess, &code );
+    printf( "ROW d1 holder | wait=%lu code=%lu\n", wait, code );
+    close_pi( &pi, wait != 0 );
+    return 0;
+}
+
 int main( int argc, char **argv )
 {
     char self[MAX_PATH];
@@ -414,7 +860,19 @@ int main( int argc, char **argv )
         return open_rows( strtoul( argv[2], NULL, 0 ), strtoul( argv[3], NULL, 0 ) );
     if (argc >= 3 && !strcmp( argv[1], "create" )) return create_rows( argv[2], self );
     if (argc >= 2 && !strcmp( argv[1], "b245" )) return b245_rows( self, argc >= 3 ? argv[2] : NULL );
-    fprintf( stderr, "usage: %s query | create LEVEL|same|none | open PID TID | child | b245 [OTHER-ARCH-EXE]\n",
-             argv[0] );
+    if (argc >= 2 && !strcmp( argv[1], "exited" )) return exited_rows( self, argc >= 3 ? argv[2] : NULL );
+    if (argc >= 4 && !strcmp( argv[1], "pcreate" )) return pcreate_rows( self, argv[2], argv[3] );
+    if (argc >= 4 && !strcmp( argv[1], "d3" )) return d3_rows( self, argv[2], argv[3] );
+    if (argc >= 5 && !strcmp( argv[1], "d3-mid" )) return d3_mid( self, argv[2], argv[3], argv[4] );
+    if (argc >= 4 && !strcmp( argv[1], "d1" )) return d1_rows( self, argv[2], argv[3], argc >= 5 ? argv[4] : NULL );
+    if (argc >= 3 && !strcmp( argv[1], "d1-holder" )) return d1_holder( self, argv[2], NULL );
+    if (argc >= 4 && !strcmp( argv[1], "d2" )) return d2_rows( self, argv[2], argv[3], argc >= 5 ? argv[4] : NULL );
+    if (argc >= 4 && !strcmp( argv[1], "inherit" )) return inherit_rows( self, argv[2], argv[3] );
+    if (argc >= 3 && !strcmp( argv[1], "inh-holder" )) return inherit_holder( self, argv[2] );
+    if (argc >= 5 && !strcmp( argv[1], "inh-read" )) return inherit_read( argv[2], argv[3], argv[4] );
+    if (argc >= 2 && !strcmp( argv[1], "wait" )) { Sleep( 30000 ); return 0; }
+    fprintf( stderr, "usage: %s query | create LEVEL|same|none | open PID TID | child | b245 [OTHER-ARCH-EXE] | "
+             "exited [OTHER-ARCH-EXE] | pcreate OUTER INNER | d3 OUTER TARGET | d1 HOLDER|- TARGET [IMAGE] | "
+             "d2 nobreak|breakok|silent LEVEL [IMAGE] | inherit HOLDER|- TARGET\n", argv[0] );
     return 2;
 }
