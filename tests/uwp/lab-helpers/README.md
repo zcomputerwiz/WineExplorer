@@ -80,10 +80,11 @@ A Notepad prefix must have all of these; each one missing has cost a run:
   installs them under `/usr/local/share/fonts`. A font copied only into the prefix's `windows\Fonts` does not test
   what ships. The Seagull Fluent Icons font has a COLR table: without Wine `claude/dwrite-colorglyph-formats`, Notepad
   draws its icons blank (not as boxes).
-* **The reported build, set consistently.** For CoreMessagingXP's older path (what Notepad runs on today), use registry
-  `CurrentBuild`/`CurrentBuildNumber` 19045 plus the per-app override `HKCU\Software\Wine\AppDefaults\Notepad.exe`
-  `Version=win11_23h2` (22631). For its Windows 11 path (24H2 and later), remove the override and set the registry
-  build to 26100. A mix (registry 26100, override 22631) fail-fasts at startup.
+* **The reported build, set consistently.** Notepad runs at the real build: registry `CurrentBuild`/`CurrentBuildNumber`
+  26100 and no per-app override (needs B230's fix, Wine `claude/b230-coremessaging-1175`; without it CoreMessagingXP's
+  DispatcherQueueTimer never ticks and the page does not load). The former interim, kept only for comparison runs, was
+  registry 19045 plus `HKCU\Software\Wine\AppDefaults\Notepad.exe` `Version=win11_23h2` (22631), CoreMessagingXP's
+  older path. A mix (registry 26100, override 22631) fail-fasts at startup.
 
 Notepad's manifest needs Windows 11 (`TargetDeviceFamily MinVersion 10.0.22000.0`), so a Windows 10 machine cannot be a
 reference for it. CoreMessagingXP's older path runs on Windows 11 before 24H2 (22631), and its newer path from 26100 on.
