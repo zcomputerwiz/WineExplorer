@@ -1,0 +1,488 @@
+=== exited
+ROW exited same-arch handles | creator=001fffff limited=00101000 create-thread=00000002 query=00001400
+ROW exited same-arch live creator wow64info | status=00000000 value=0
+ROW exited same-arch live creator basic | status=00000000 exit=0x103 peb=nonzero
+ROW exited same-arch live limited wow64info | status=00000000 value=0
+ROW exited same-arch live limited basic | status=00000000 exit=0x103 peb=nonzero
+ROW exited same-arch live query wow64info | status=00000000 value=0
+ROW exited same-arch live query basic | status=00000000 exit=0x103 peb=nonzero
+ROW exited same-arch dead creator wow64info | status=00000000 value=0
+ROW exited same-arch dead creator basic | status=00000000 exit=0 peb=nonzero
+ROW exited same-arch dead limited wow64info | status=00000000 value=0
+ROW exited same-arch dead limited basic | status=00000000 exit=0 peb=nonzero
+ROW exited same-arch dead query wow64info | status=00000000 value=0
+ROW exited same-arch dead query basic | status=00000000 exit=0 peb=nonzero
+ROW exited same-arch api dead creator | c000010a
+ROW exited same-arch api dead query | c0000022
+ROW exited other-arch handles | creator=001fffff limited=00101000 create-thread=00000002 query=00001400
+ROW exited other-arch live creator wow64info | status=00000000 value=nonzero
+ROW exited other-arch live creator basic | status=00000000 exit=0x103 peb=nonzero
+ROW exited other-arch live limited wow64info | status=00000000 value=nonzero
+ROW exited other-arch live limited basic | status=00000000 exit=0x103 peb=nonzero
+ROW exited other-arch live query wow64info | status=00000000 value=nonzero
+ROW exited other-arch live query basic | status=00000000 exit=0x103 peb=nonzero
+ROW exited other-arch dead creator wow64info | status=00000000 value=0
+ROW exited other-arch dead creator basic | status=00000000 exit=0 peb=nonzero
+ROW exited other-arch dead limited wow64info | status=00000000 value=0
+ROW exited other-arch dead limited basic | status=00000000 exit=0 peb=nonzero
+ROW exited other-arch dead query wow64info | status=00000000 value=0
+ROW exited other-arch dead query basic | status=00000000 exit=0 peb=nonzero
+ROW exited other-arch api dead creator | c000010a
+ROW exited other-arch api dead query | c0000022
+=== d2 nobreak same
+ROW d2 nobreak same plain | ok in-job=yes err=0 granted=0x1fffff
+ROW d2 nobreak same plain limited | in-job=yes err=0
+ROW d2 nobreak same breakaway | fail err=5
+=== d2 nobreak 1
+ROW d2 nobreak 1 plain | ok in-job=yes err=0 granted=0x103901
+ROW d2 nobreak 1 plain limited | in-job=yes err=0
+ROW d2 nobreak 1 breakaway | fail err=5
+=== d2 nobreak 2
+ROW d2 nobreak 2 plain | ok in-job=yes err=0 granted=0x103901
+ROW d2 nobreak 2 plain limited | in-job=yes err=0
+ROW d2 nobreak 2 breakaway | fail err=5
+=== d2 nobreak 3
+ROW d2 nobreak 3 plain | fail err=5
+ROW d2 nobreak 3 breakaway | fail err=5
+=== d2 nobreak 4
+ROW d2 nobreak 4 plain | fail err=5
+ROW d2 nobreak 4 breakaway | fail err=5
+=== d2 nobreak 7
+ROW d2 nobreak 7 plain | fail err=5
+ROW d2 nobreak 7 breakaway | fail err=5
+=== d2 nobreak 8
+ROW d2 nobreak 8 plain | ok in-job=yes err=0 granted=0x103901
+ROW d2 nobreak 8 plain limited | in-job=yes err=0
+ROW d2 nobreak 8 breakaway | fail err=5
+=== d2 breakok same
+ROW d2 breakok same plain | ok in-job=yes err=0 granted=0x1fffff
+ROW d2 breakok same plain limited | in-job=yes err=0
+ROW d2 breakok same breakaway | ok in-job=no err=0 granted=0x1fffff
+ROW d2 breakok same breakaway limited | in-job=no err=0
+=== d2 breakok 1
+ROW d2 breakok 1 plain | ok in-job=yes err=0 granted=0x103901
+ROW d2 breakok 1 plain limited | in-job=yes err=0
+ROW d2 breakok 1 breakaway | ok in-job=no err=0 granted=0x103901
+ROW d2 breakok 1 breakaway limited | in-job=no err=0
+=== d2 breakok 2
+ROW d2 breakok 2 plain | ok in-job=yes err=0 granted=0x103901
+ROW d2 breakok 2 plain limited | in-job=yes err=0
+ROW d2 breakok 2 breakaway | ok in-job=no err=0 granted=0x103901
+ROW d2 breakok 2 breakaway limited | in-job=no err=0
+=== d2 breakok 3
+ROW d2 breakok 3 plain | fail err=5
+ROW d2 breakok 3 breakaway | ok in-job=no err=0 granted=0x103801
+ROW d2 breakok 3 breakaway limited | in-job=no err=0
+=== d2 breakok 4
+ROW d2 breakok 4 plain | fail err=5
+ROW d2 breakok 4 breakaway | ok in-job=no err=0 granted=0x103801
+ROW d2 breakok 4 breakaway limited | in-job=no err=0
+=== d2 breakok 7
+ROW d2 breakok 7 plain | fail err=5
+ROW d2 breakok 7 breakaway | ok in-job=no err=0 granted=0x103801
+ROW d2 breakok 7 breakaway limited | in-job=no err=0
+=== d2 breakok 8
+ROW d2 breakok 8 plain | ok in-job=yes err=0 granted=0x103901
+ROW d2 breakok 8 plain limited | in-job=yes err=0
+ROW d2 breakok 8 breakaway | ok in-job=no err=0 granted=0x103901
+ROW d2 breakok 8 breakaway limited | in-job=no err=0
+=== d2 silent same
+ROW d2 silent same plain | ok in-job=no err=0 granted=0x1fffff
+ROW d2 silent same plain limited | in-job=no err=0
+ROW d2 silent same breakaway | ok in-job=no err=0 granted=0x1fffff
+ROW d2 silent same breakaway limited | in-job=no err=0
+=== d2 silent 1
+ROW d2 silent 1 plain | ok in-job=no err=0 granted=0x103901
+ROW d2 silent 1 plain limited | in-job=no err=0
+ROW d2 silent 1 breakaway | ok in-job=no err=0 granted=0x103901
+ROW d2 silent 1 breakaway limited | in-job=no err=0
+=== d2 silent 2
+ROW d2 silent 2 plain | ok in-job=no err=0 granted=0x103901
+ROW d2 silent 2 plain limited | in-job=no err=0
+ROW d2 silent 2 breakaway | ok in-job=no err=0 granted=0x103901
+ROW d2 silent 2 breakaway limited | in-job=no err=0
+=== d2 silent 3
+ROW d2 silent 3 plain | ok in-job=no err=0 granted=0x103801
+ROW d2 silent 3 plain limited | in-job=no err=0
+ROW d2 silent 3 breakaway | ok in-job=no err=0 granted=0x103801
+ROW d2 silent 3 breakaway limited | in-job=no err=0
+=== d2 silent 4
+ROW d2 silent 4 plain | ok in-job=no err=0 granted=0x103801
+ROW d2 silent 4 plain limited | in-job=no err=0
+ROW d2 silent 4 breakaway | ok in-job=no err=0 granted=0x103801
+ROW d2 silent 4 breakaway limited | in-job=no err=0
+=== d2 silent 7
+ROW d2 silent 7 plain | ok in-job=no err=0 granted=0x103801
+ROW d2 silent 7 plain limited | in-job=no err=0
+ROW d2 silent 7 breakaway | ok in-job=no err=0 granted=0x103801
+ROW d2 silent 7 breakaway limited | in-job=no err=0
+=== d2 silent 8
+ROW d2 silent 8 plain | ok in-job=no err=0 granted=0x103901
+ROW d2 silent 8 plain limited | in-job=no err=0
+ROW d2 silent 8 breakaway | ok in-job=no err=0 granted=0x103901
+ROW d2 silent 8 breakaway limited | in-job=no err=0
+=== d1 - same
+ROW d1 create same | ok err=0
+ROW d1 holder handles | process=0x1fffff thread=0x1fffff
+ROW d1 process same-access | ok back=ok err=0 granted=0x1fffff
+ROW d1 process QUERY_LIMITED | ok back=ok err=0 granted=0x1000
+ROW d1 process VM_READ | ok back=ok err=0 granted=0x10
+ROW d1 thread same-access | ok back=ok err=0 granted=0x1fffff
+ROW d1 thread GET_CONTEXT | ok back=ok err=0 granted=0x8
+=== d1 - 1
+ROW d1 create 1 | ok err=0
+ROW d1 holder handles | process=0x103901 thread=0x101c03
+ROW d1 process same-access | ok back=ok err=0 granted=0x103901
+ROW d1 process QUERY_LIMITED | ok back=ok err=0 granted=0x1000
+ROW d1 process VM_READ | fail err=5
+ROW d1 thread same-access | ok back=ok err=0 granted=0x101c03
+ROW d1 thread GET_CONTEXT | fail err=5
+=== d1 - 2
+ROW d1 create 2 | ok err=0
+ROW d1 holder handles | process=0x103901 thread=0x101c03
+ROW d1 process same-access | ok back=ok err=0 granted=0x103901
+ROW d1 process QUERY_LIMITED | ok back=ok err=0 granted=0x1000
+ROW d1 process VM_READ | fail err=5
+ROW d1 thread same-access | ok back=ok err=0 granted=0x101c03
+ROW d1 thread GET_CONTEXT | fail err=5
+=== d1 - 3
+ROW d1 create 3 | ok err=0
+ROW d1 holder handles | process=0x103801 thread=0x101c01
+ROW d1 process same-access | ok back=ok err=0 granted=0x103801
+ROW d1 process QUERY_LIMITED | ok back=ok err=0 granted=0x1000
+ROW d1 process VM_READ | fail err=5
+ROW d1 thread same-access | ok back=ok err=0 granted=0x101c01
+ROW d1 thread GET_CONTEXT | fail err=5
+=== d1 1 2
+ROW d1 create 2 | ok err=0
+ROW d1 holder handles | process=0x1fffff thread=0x1fffff
+ROW d1 process same-access | ok back=ok err=0 granted=0x1fffff
+ROW d1 process QUERY_LIMITED | ok back=ok err=0 granted=0x1000
+ROW d1 process VM_READ | ok back=ok err=0 granted=0x10
+ROW d1 thread same-access | ok back=ok err=0 granted=0x1fffff
+ROW d1 thread GET_CONTEXT | ok back=ok err=0 granted=0x8
+ROW d1 holder | wait=0 code=0
+=== d1 1 3
+ROW d1 create 3 | ok err=0
+ROW d1 holder handles | process=0x1fffff thread=0x1fffff
+ROW d1 process same-access | ok back=ok err=0 granted=0x1fffff
+ROW d1 process QUERY_LIMITED | ok back=ok err=0 granted=0x1000
+ROW d1 process VM_READ | ok back=ok err=0 granted=0x10
+ROW d1 thread same-access | ok back=ok err=0 granted=0x1fffff
+ROW d1 thread GET_CONTEXT | ok back=ok err=0 granted=0x8
+ROW d1 holder | wait=0 code=0
+=== d1 8 8
+ROW d1 create 8 | ok err=0
+ROW d1 holder handles | process=0x1fffff thread=0x1fffff
+ROW d1 process same-access | ok back=ok err=0 granted=0x1fffff
+ROW d1 process QUERY_LIMITED | ok back=ok err=0 granted=0x1000
+ROW d1 process VM_READ | ok back=ok err=0 granted=0x10
+ROW d1 thread same-access | ok back=ok err=0 granted=0x1fffff
+ROW d1 thread GET_CONTEXT | ok back=ok err=0 granted=0x8
+ROW d1 holder | wait=0 code=0
+=== d1 8 2
+ROW d1 create 2 | fail err=5
+ROW d1 holder | wait=0 code=0
+=== pcreate 1 same
+ROW create same | ok err=0
+ROW creator process | granted=0x1fffff
+ROW creator thread | granted=0x1fffff
+ROW creator-of-child class61 | status=00000000 byte=52 len=1
+ROW creator-of-child class61-size4 | status=00000000 len=1
+ROW creator-of-child class61-size0 | status=c0000004 len=52428
+ROW creator-of-child extbasic | status=00000000 protected=1
+ROW creator-of-child levelinfo | ok=1 err=0 level=0x1
+ROW creator-of-child levelinfo-size8 | ok=0 err=24
+ROW dup process same-access | ok err=0 granted=0x1fffff
+ROW dup process VM_READ | ok err=0 granted=0x10
+ROW dup process QUERY_LIMITED | ok err=0 granted=0x1000
+ROW dup thread same-access | ok err=0 granted=0x1fffff
+ROW dup thread GET_CONTEXT | ok err=0 granted=0x8
+ROW job assign | ok err=0
+ROW open process TERMINATE | ok err=0 granted=0x1
+ROW open process CREATE_THREAD | fail err=5 granted=0
+ROW open process SET_SESSIONID | fail err=5 granted=0
+ROW open process VM_OPERATION | fail err=5 granted=0
+ROW open process VM_READ | fail err=5 granted=0
+ROW open process VM_WRITE | fail err=5 granted=0
+ROW open process DUP_HANDLE | fail err=5 granted=0
+ROW open process CREATE_PROCESS | fail err=5 granted=0
+ROW open process SET_QUOTA | ok err=0 granted=0x100
+ROW open process SET_INFORMATION | fail err=5 granted=0
+ROW open process QUERY_INFORMATION | fail err=5 granted=0
+ROW open process SUSPEND_RESUME | ok err=0 granted=0x800
+ROW open process QUERY_LIMITED | ok err=0 granted=0x1000
+ROW open process SET_LIMITED | ok err=0 granted=0x2000
+ROW open process DELETE | fail err=5 granted=0
+ROW open process READ_CONTROL | fail err=5 granted=0
+ROW open process WRITE_DAC | fail err=5 granted=0
+ROW open process WRITE_OWNER | fail err=5 granted=0
+ROW open process SYNCHRONIZE | ok err=0 granted=0x100000
+ROW open process MAXIMUM_ALLOWED | fail err=5 granted=0
+ROW open process GENERIC_READ | fail err=5 granted=0
+ROW open process GENERIC_WRITE | fail err=5 granted=0
+ROW open process GENERIC_EXECUTE | fail err=5 granted=0
+ROW open process GENERIC_ALL | fail err=5 granted=0
+ROW open process ALL_ACCESS | fail err=5 granted=0
+ROW open thread TERMINATE | fail err=5 granted=0
+ROW open thread SUSPEND_RESUME | ok err=0 granted=0x2
+ROW open thread ALERT | fail err=5 granted=0
+ROW open thread GET_CONTEXT | fail err=5 granted=0
+ROW open thread SET_CONTEXT | fail err=5 granted=0
+ROW open thread SET_INFORMATION | fail err=5 granted=0
+ROW open thread QUERY_INFORMATION | fail err=5 granted=0
+ROW open thread SET_THREAD_TOKEN | fail err=5 granted=0
+ROW open thread IMPERSONATE | fail err=5 granted=0
+ROW open thread DIRECT_IMPERSONATION | fail err=5 granted=0
+ROW open thread SET_LIMITED | ok err=0 granted=0x400
+ROW open thread QUERY_LIMITED | ok err=0 granted=0x800
+ROW open thread RESUME | ok err=0 granted=0x1000
+ROW open thread DELETE | fail err=5 granted=0
+ROW open thread READ_CONTROL | fail err=5 granted=0
+ROW open thread WRITE_DAC | fail err=5 granted=0
+ROW open thread WRITE_OWNER | fail err=5 granted=0
+ROW open thread SYNCHRONIZE | ok err=0 granted=0x100000
+ROW open thread MAXIMUM_ALLOWED | fail err=5 granted=0
+ROW open thread GENERIC_READ | fail err=5 granted=0
+ROW open thread GENERIC_WRITE | fail err=5 granted=0
+ROW open thread GENERIC_EXECUTE | fail err=5 granted=0
+ROW open thread GENERIC_ALL | fail err=5 granted=0
+ROW open thread ALL_ACCESS | fail err=5 granted=0
+ROW open debug | fail err=5
+ROW creator resume | ok err=0
+ROW child exit | wait=0 code=0
+ROW pcreate 1 same | outer wait=0 code=0
+=== pcreate 1 2
+ROW create 2 | ok err=0
+ROW creator process | granted=0x1fffff
+ROW creator thread | granted=0x1fffff
+ROW creator-of-child class61 | status=00000000 byte=51 len=1
+ROW creator-of-child class61-size4 | status=00000000 len=1
+ROW creator-of-child class61-size0 | status=c0000004 len=52428
+ROW creator-of-child extbasic | status=00000000 protected=1
+ROW creator-of-child levelinfo | ok=1 err=0 level=0x2
+ROW creator-of-child levelinfo-size8 | ok=0 err=24
+ROW dup process same-access | ok err=0 granted=0x1fffff
+ROW dup process VM_READ | ok err=0 granted=0x10
+ROW dup process QUERY_LIMITED | ok err=0 granted=0x1000
+ROW dup thread same-access | ok err=0 granted=0x1fffff
+ROW dup thread GET_CONTEXT | ok err=0 granted=0x8
+ROW job assign | ok err=0
+ROW open process TERMINATE | ok err=0 granted=0x1
+ROW open process CREATE_THREAD | fail err=5 granted=0
+ROW open process SET_SESSIONID | fail err=5 granted=0
+ROW open process VM_OPERATION | fail err=5 granted=0
+ROW open process VM_READ | fail err=5 granted=0
+ROW open process VM_WRITE | fail err=5 granted=0
+ROW open process DUP_HANDLE | fail err=5 granted=0
+ROW open process CREATE_PROCESS | fail err=5 granted=0
+ROW open process SET_QUOTA | ok err=0 granted=0x100
+ROW open process SET_INFORMATION | fail err=5 granted=0
+ROW open process QUERY_INFORMATION | fail err=5 granted=0
+ROW open process SUSPEND_RESUME | ok err=0 granted=0x800
+ROW open process QUERY_LIMITED | ok err=0 granted=0x1000
+ROW open process SET_LIMITED | ok err=0 granted=0x2000
+ROW open process DELETE | fail err=5 granted=0
+ROW open process READ_CONTROL | fail err=5 granted=0
+ROW open process WRITE_DAC | fail err=5 granted=0
+ROW open process WRITE_OWNER | fail err=5 granted=0
+ROW open process SYNCHRONIZE | ok err=0 granted=0x100000
+ROW open process MAXIMUM_ALLOWED | fail err=5 granted=0
+ROW open process GENERIC_READ | fail err=5 granted=0
+ROW open process GENERIC_WRITE | fail err=5 granted=0
+ROW open process GENERIC_EXECUTE | fail err=5 granted=0
+ROW open process GENERIC_ALL | fail err=5 granted=0
+ROW open process ALL_ACCESS | fail err=5 granted=0
+ROW open thread TERMINATE | fail err=5 granted=0
+ROW open thread SUSPEND_RESUME | ok err=0 granted=0x2
+ROW open thread ALERT | fail err=5 granted=0
+ROW open thread GET_CONTEXT | fail err=5 granted=0
+ROW open thread SET_CONTEXT | fail err=5 granted=0
+ROW open thread SET_INFORMATION | fail err=5 granted=0
+ROW open thread QUERY_INFORMATION | fail err=5 granted=0
+ROW open thread SET_THREAD_TOKEN | fail err=5 granted=0
+ROW open thread IMPERSONATE | fail err=5 granted=0
+ROW open thread DIRECT_IMPERSONATION | fail err=5 granted=0
+ROW open thread SET_LIMITED | ok err=0 granted=0x400
+ROW open thread QUERY_LIMITED | ok err=0 granted=0x800
+ROW open thread RESUME | ok err=0 granted=0x1000
+ROW open thread DELETE | fail err=5 granted=0
+ROW open thread READ_CONTROL | fail err=5 granted=0
+ROW open thread WRITE_DAC | fail err=5 granted=0
+ROW open thread WRITE_OWNER | fail err=5 granted=0
+ROW open thread SYNCHRONIZE | ok err=0 granted=0x100000
+ROW open thread MAXIMUM_ALLOWED | fail err=5 granted=0
+ROW open thread GENERIC_READ | fail err=5 granted=0
+ROW open thread GENERIC_WRITE | fail err=5 granted=0
+ROW open thread GENERIC_EXECUTE | fail err=5 granted=0
+ROW open thread GENERIC_ALL | fail err=5 granted=0
+ROW open thread ALL_ACCESS | fail err=5 granted=0
+ROW open debug | fail err=5
+ROW creator resume | ok err=0
+ROW child exit | wait=0 code=0
+ROW pcreate 1 2 | outer wait=0 code=0
+=== pcreate 2 1
+ROW create 1 | fail err=5
+ROW pcreate 2 1 | outer wait=0 code=0
+=== pcreate 8 8
+ROW create 8 | ok err=0
+ROW creator process | granted=0x1fffff
+ROW creator thread | granted=0x1fffff
+ROW creator-of-child class61 | status=00000000 byte=81 len=1
+ROW creator-of-child class61-size4 | status=00000000 len=1
+ROW creator-of-child class61-size0 | status=c0000004 len=52428
+ROW creator-of-child extbasic | status=00000000 protected=1
+ROW creator-of-child levelinfo | ok=1 err=0 level=0x8
+ROW creator-of-child levelinfo-size8 | ok=0 err=24
+ROW dup process same-access | ok err=0 granted=0x1fffff
+ROW dup process VM_READ | ok err=0 granted=0x10
+ROW dup process QUERY_LIMITED | ok err=0 granted=0x1000
+ROW dup thread same-access | ok err=0 granted=0x1fffff
+ROW dup thread GET_CONTEXT | ok err=0 granted=0x8
+ROW job assign | ok err=0
+ROW open process TERMINATE | ok err=0 granted=0x1
+ROW open process CREATE_THREAD | fail err=5 granted=0
+ROW open process SET_SESSIONID | fail err=5 granted=0
+ROW open process VM_OPERATION | fail err=5 granted=0
+ROW open process VM_READ | fail err=5 granted=0
+ROW open process VM_WRITE | fail err=5 granted=0
+ROW open process DUP_HANDLE | fail err=5 granted=0
+ROW open process CREATE_PROCESS | fail err=5 granted=0
+ROW open process SET_QUOTA | ok err=0 granted=0x100
+ROW open process SET_INFORMATION | fail err=5 granted=0
+ROW open process QUERY_INFORMATION | fail err=5 granted=0
+ROW open process SUSPEND_RESUME | ok err=0 granted=0x800
+ROW open process QUERY_LIMITED | ok err=0 granted=0x1000
+ROW open process SET_LIMITED | ok err=0 granted=0x2000
+ROW open process DELETE | fail err=5 granted=0
+ROW open process READ_CONTROL | fail err=5 granted=0
+ROW open process WRITE_DAC | fail err=5 granted=0
+ROW open process WRITE_OWNER | fail err=5 granted=0
+ROW open process SYNCHRONIZE | ok err=0 granted=0x100000
+ROW open process MAXIMUM_ALLOWED | fail err=5 granted=0
+ROW open process GENERIC_READ | fail err=5 granted=0
+ROW open process GENERIC_WRITE | fail err=5 granted=0
+ROW open process GENERIC_EXECUTE | fail err=5 granted=0
+ROW open process GENERIC_ALL | fail err=5 granted=0
+ROW open process ALL_ACCESS | fail err=5 granted=0
+ROW open thread TERMINATE | fail err=5 granted=0
+ROW open thread SUSPEND_RESUME | ok err=0 granted=0x2
+ROW open thread ALERT | fail err=5 granted=0
+ROW open thread GET_CONTEXT | fail err=5 granted=0
+ROW open thread SET_CONTEXT | fail err=5 granted=0
+ROW open thread SET_INFORMATION | fail err=5 granted=0
+ROW open thread QUERY_INFORMATION | fail err=5 granted=0
+ROW open thread SET_THREAD_TOKEN | fail err=5 granted=0
+ROW open thread IMPERSONATE | fail err=5 granted=0
+ROW open thread DIRECT_IMPERSONATION | fail err=5 granted=0
+ROW open thread SET_LIMITED | ok err=0 granted=0x400
+ROW open thread QUERY_LIMITED | ok err=0 granted=0x800
+ROW open thread RESUME | ok err=0 granted=0x1000
+ROW open thread DELETE | fail err=5 granted=0
+ROW open thread READ_CONTROL | fail err=5 granted=0
+ROW open thread WRITE_DAC | fail err=5 granted=0
+ROW open thread WRITE_OWNER | fail err=5 granted=0
+ROW open thread SYNCHRONIZE | ok err=0 granted=0x100000
+ROW open thread MAXIMUM_ALLOWED | fail err=5 granted=0
+ROW open thread GENERIC_READ | fail err=5 granted=0
+ROW open thread GENERIC_WRITE | fail err=5 granted=0
+ROW open thread GENERIC_EXECUTE | fail err=5 granted=0
+ROW open thread GENERIC_ALL | fail err=5 granted=0
+ROW open thread ALL_ACCESS | fail err=5 granted=0
+ROW open debug | fail err=5
+ROW creator resume | ok err=0
+ROW child exit | wait=0 code=0
+ROW pcreate 8 8 | outer wait=0 code=0
+=== pcreate 8 2
+ROW create 2 | fail err=5
+ROW pcreate 8 2 | outer wait=0 code=0
+=== pcreate 7 1
+ROW create 1 | fail err=5
+ROW pcreate 7 1 | outer wait=0 code=0
+=== pcreate 3 4
+ROW create 4 | fail err=5
+ROW pcreate 3 4 | outer wait=0 code=0
+=== pcreate 4 3
+ROW create 3 | ok err=0
+ROW creator process | granted=0x1fffff
+ROW creator thread | granted=0x1fffff
+ROW creator-of-child class61 | status=00000000 byte=31 len=1
+ROW creator-of-child class61-size4 | status=00000000 len=1
+ROW creator-of-child class61-size0 | status=c0000004 len=52428
+ROW creator-of-child extbasic | status=00000000 protected=1
+ROW creator-of-child levelinfo | ok=1 err=0 level=0x3
+ROW creator-of-child levelinfo-size8 | ok=0 err=24
+ROW dup process same-access | ok err=0 granted=0x1fffff
+ROW dup process VM_READ | ok err=0 granted=0x10
+ROW dup process QUERY_LIMITED | ok err=0 granted=0x1000
+ROW dup thread same-access | ok err=0 granted=0x1fffff
+ROW dup thread GET_CONTEXT | ok err=0 granted=0x8
+ROW job assign | ok err=0
+ROW open process TERMINATE | fail err=5 granted=0
+ROW open process CREATE_THREAD | fail err=5 granted=0
+ROW open process SET_SESSIONID | fail err=5 granted=0
+ROW open process VM_OPERATION | fail err=5 granted=0
+ROW open process VM_READ | fail err=5 granted=0
+ROW open process VM_WRITE | fail err=5 granted=0
+ROW open process DUP_HANDLE | fail err=5 granted=0
+ROW open process CREATE_PROCESS | fail err=5 granted=0
+ROW open process SET_QUOTA | fail err=5 granted=0
+ROW open process SET_INFORMATION | fail err=5 granted=0
+ROW open process QUERY_INFORMATION | fail err=5 granted=0
+ROW open process SUSPEND_RESUME | ok err=0 granted=0x800
+ROW open process QUERY_LIMITED | ok err=0 granted=0x1000
+ROW open process SET_LIMITED | ok err=0 granted=0x2000
+ROW open process DELETE | fail err=5 granted=0
+ROW open process READ_CONTROL | fail err=5 granted=0
+ROW open process WRITE_DAC | fail err=5 granted=0
+ROW open process WRITE_OWNER | fail err=5 granted=0
+ROW open process SYNCHRONIZE | ok err=0 granted=0x100000
+ROW open process MAXIMUM_ALLOWED | fail err=5 granted=0
+ROW open process GENERIC_READ | fail err=5 granted=0
+ROW open process GENERIC_WRITE | fail err=5 granted=0
+ROW open process GENERIC_EXECUTE | fail err=5 granted=0
+ROW open process GENERIC_ALL | fail err=5 granted=0
+ROW open process ALL_ACCESS | fail err=5 granted=0
+ROW open thread TERMINATE | fail err=5 granted=0
+ROW open thread SUSPEND_RESUME | fail err=5 granted=0
+ROW open thread ALERT | fail err=5 granted=0
+ROW open thread GET_CONTEXT | fail err=5 granted=0
+ROW open thread SET_CONTEXT | fail err=5 granted=0
+ROW open thread SET_INFORMATION | fail err=5 granted=0
+ROW open thread QUERY_INFORMATION | fail err=5 granted=0
+ROW open thread SET_THREAD_TOKEN | fail err=5 granted=0
+ROW open thread IMPERSONATE | fail err=5 granted=0
+ROW open thread DIRECT_IMPERSONATION | fail err=5 granted=0
+ROW open thread SET_LIMITED | ok err=0 granted=0x400
+ROW open thread QUERY_LIMITED | ok err=0 granted=0x800
+ROW open thread RESUME | ok err=0 granted=0x1000
+ROW open thread DELETE | fail err=5 granted=0
+ROW open thread READ_CONTROL | fail err=5 granted=0
+ROW open thread WRITE_DAC | fail err=5 granted=0
+ROW open thread WRITE_OWNER | fail err=5 granted=0
+ROW open thread SYNCHRONIZE | ok err=0 granted=0x100000
+ROW open thread MAXIMUM_ALLOWED | fail err=5 granted=0
+ROW open thread GENERIC_READ | fail err=5 granted=0
+ROW open thread GENERIC_WRITE | fail err=5 granted=0
+ROW open thread GENERIC_EXECUTE | fail err=5 granted=0
+ROW open thread GENERIC_ALL | fail err=5 granted=0
+ROW open thread ALL_ACCESS | fail err=5 granted=0
+ROW open debug | fail err=5
+ROW creator resume | ok err=0
+ROW child exit | wait=0 code=0
+ROW pcreate 4 3 | outer wait=0 code=0
+=== d3 1 2
+ROW d3 neither | fail err=5
+ROW d3 creator-dominates debugger-not | fail err=5
+ROW d3 both | ok err=0
+ROW d3 debugger-dominates creator-not | fail err=5
+=== d3 2 1
+ROW d3 neither | fail err=5
+ROW d3 creator-dominates debugger-not | fail err=5
+ROW d3 both | fail err=5
+ROW d3 debugger-dominates creator-not | fail err=5
+=== d3 8 8
+ROW d3 neither | fail err=5
+ROW d3 creator-dominates debugger-not | fail err=5
+ROW d3 both | ok err=0
+ROW d3 debugger-dominates creator-not | fail err=5

@@ -8196,3 +8196,18 @@ request with 577 (B206); only a server built with `-DWEX_B238_PP_LAB_TEST` grant
 debug, jobs, the creator's rights, `resume_thread` accepting `THREAD_RESUME`, the initial thread of a protected
 process created only by its creator) apply in every build and change nothing for unprotected processes. Details,
 the implementation audit and results: `docs/PROTECTED_PROCESSES_WO2.md`.
+
+## B238 WO-3 prerequisites (2026-12-06)
+
+Wine `claude/b238-wo3-prereq` on development 33562177 (not yet merged), each commit on its own:
+
+- `server/thread.c`: `create_thread` also refuses an exited process (`end_time` set), next to `is_terminating`
+  (B247 follow-up, every build; `new_thread` already did).
+- `dlls/ntdll/unix/process.c`: `ProcessWow64Information` of another process is 0 once it has exited, as on Windows
+  (every build). Test: `dlls/ntdll/tests/info.c` (`test_query_process_wow64`). Closes B247's WoW64 row.
+- `server/process.c`: `new_process` decides the protection after the job breakaway refusal (only the order; a
+  protection level with `CREATE_BREAKAWAY_FROM_JOB` in a job without breakaway now fails with 5, not 577).
+- `server/process.c`: `process_in_job` needs `PROCESS_QUERY_LIMITED_INFORMATION`, not `PROCESS_QUERY_INFORMATION`
+  (every build). Test: `dlls/kernel32/tests/process.c` (`test_IsProcessInJob`).
+- `server/process.c`: B238 D2: an inherited job that would keep a protected process the creator may not assign fails
+  the creation with 5 instead of being skipped (lab-only effect before WO-9).

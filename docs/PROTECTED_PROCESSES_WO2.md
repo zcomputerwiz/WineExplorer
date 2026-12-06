@@ -252,3 +252,68 @@ Results, WE master 0c250807 + Wine c83913a2, WoW64, wexgpo3, headless (`env -u W
   messages, and all lie in `test_Console` (lines 1648-1742) and `test_StdHandleInheritance` (3715-3724), the
   headless console and standard-handle cases that need a terminal; the summary's other 5 do not match the line
   pattern in either build. 0 new failures, no "succeeded inside todo".
+
+## WO-3 prerequisites (2026-12-06, after batch 1175)
+
+Wine `claude/b238-wo3-prereq` on development 33562177, WE `claude/b238-wo3-prereq-probe` on master 888d953b. New
+probe modes in `scripts/b238-pp-probe.c`: `exited`, `pcreate`, `d1`, `d2`, `d3`. Rows: `docs/b238/wo3-host-probe.txt`
+(Windows 11 build 26300, unelevated, `C:\Excluded\b238`), `wo3-normal-64.txt`/`-32.txt` (normal build),
+`wo3-lab-64.txt`/`-32.txt` (lab server). The lab rows are identical at both widths.
+
+**Normal build = Windows:** the 89 host rows of each width (exited, d2, d1, pcreate, d3; most protected rows are
+577 on both) are identical in the normal build after the commits below. Two differed before them.
+
+Wine commits, each on its own:
+
+1. **B247 nit:** `create_thread` refuses an exited process (`end_time`) next to `is_terminating`.
+2. **B247's WoW64 row:** Windows answers `ProcessWow64Information` of an exited 32-bit process with 0 (live:
+   nonzero), from 64- and 32-bit callers alike. Wine's WoW64 `NtCreateThreadEx` refuses with 0xC0000022 when that
+   query says "not WoW64", which is what Windows returns to a 32-bit caller for the creator's handle to an exited
+   child. ntdll now answers 0 for an exited process; the `exited` rows match the host at both widths
+   (`api dead creator`: 0xC000010A at 64 bits, 0xC0000022 at 32). Test: `ntdll:info` (`test_query_process_wow64`).
+3. **Order:** in a job without breakaway, a protection level with `CREATE_BREAKAWAY_FROM_JOB` fails with 5 on
+   Windows, before the image's 577. `new_process` now decides the protection after the breakaway refusal.
+4. **`IsProcessInJob` access (every build, pre-existing):** a `PROCESS_QUERY_LIMITED_INFORMATION` handle is enough
+   (documented; measured). Wine asked for `PROCESS_QUERY_INFORMATION`. Test: `kernel32:process`
+   (`test_IsProcessInJob`). Found because the creator's handle to a protected child is limited.
+5. **D2 fix:** an inherited job that would keep a protected child the creator may not assign
+   (`SET_QUOTA | TERMINATE` not allowed: Antimalware, Lsa, Authenticode from an unprotected creator) fails the
+   creation with 5. Where breakaway lets the child leave (silent breakaway, or `CREATE_BREAKAWAY_FROM_JOB` with
+   `BREAKAWAY_OK`), nothing is joined, as before.
+
+Results (WoW64 build, wexgpo3, headless): `ntdll:info` 0 failures and `kernel32:process` (xvfb-run) 0 failures, 64-
+and 32-bit.
+
+### What could not be measured on Windows
+
+Every protection level gives 577 on the host for this unsigned probe and for Microsoft-signed system programs
+(`cmd.exe`, `whoami.exe` tried at levels 1, 2, 8), so D1, D2 and D3 with a protected process are lab rows only. The
+host gives the unprotected baselines (job membership and breakaway with `SAME`, duplication of an unprotected
+child's handles into an unrelated process) and the ordering row above.
+
+### Lab rows
+
+- **Protected creators (`pcreate OUTER INNER`):** creation follows dominance: 1→`same`, 1→2, 4→3 and 8→8 succeed
+  with a full creator handle (`0x1fffff`) and full duplication; 2→1, 8→2, 7→1 and 3→4 fail with 5. 4→3 (Lsa light
+  over Antimalware light) succeeds only because `protection_dominates()` orders signers by number; the assumption
+  noted in the review still stands.
+- **D3 (`d3 OUTER TARGET`):** with OUTER 1 and TARGET 2, only "both dominate" creates the child; "neither",
+  "creator dominates, debugger not" and "debugger dominates, creator not" each fail with 5. OUTER 2 / TARGET 1:
+  every row fails. OUTER 8 / TARGET 8: as 1/2.
+- **D2 (`d2 KIND LEVEL`, after the fix):**
+
+  | Job | Levels 1, 2, 8 (creator may assign) | Levels 3, 4, 7 (creator may not) |
+  |---|---|---|
+  | no breakaway, plain | in the job | 5 |
+  | no breakaway, `CREATE_BREAKAWAY_FROM_JOB` | 5 | 5 |
+  | `BREAKAWAY_OK`, plain | in the job | 5 |
+  | `BREAKAWAY_OK`, `CREATE_BREAKAWAY_FROM_JOB` | not in the job | not in the job |
+  | `SILENT_BREAKAWAY_OK` | not in the job | not in the job |
+
+  Before the fix, levels 3, 4, 7 were created outside a job that forbids breakaway.
+- **D1 (`d1 HOLDER TARGET`), open:** a dominating holder (1 over 2, 1 over 3, 8 over 8) duplicates its full handle
+  (`0x1fffff`) into an unrelated unprotected process, which then holds the full mask; a grown mask (`VM_READ`,
+  `GET_CONTEXT`) passes too, since the check judges the caller only. An unprotected holder's handles stay within the
+  allowed set (same access passes, growth fails with 5). The reviewer's proposal (apply
+  `protection_permits(obj, access, destination)` to every duplication of a protected target) would close it; Windows
+  cannot be measured here, so this needs a decision before WO-9.
