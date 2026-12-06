@@ -8,10 +8,11 @@
  * This file: the process, the pipe and the protocol (wine/tokenbroker.h, step 1 of the plan). The providers, the
  * cache and the sign-in (steps 2 to 4) are in provider.c, cache.c, oauth.c, signin.c and webview.c.
  *
- *  - The pipe is TOKENBROKER_PIPE_PREFIX and the user's SID; its descriptor admits that user only, the first instance
- *    is created with FILE_FLAG_FIRST_PIPE_INSTANCE (a second broker of the user ends at once, saying so), and every
- *    client's token user must be the broker's own: its process's primary token, as Wine does not check the pipe's
- *    descriptor when a client opens it and impersonates the client only while elevation is enforced.
+ *  - The pipe is TOKENBROKER_PIPE_PREFIX and the user's SID; its descriptor admits that user only and withholds
+ *    FILE_CREATE_PIPE_INSTANCE (only the broker, as the creator, adds instances), the first instance is created with
+ *    FILE_FLAG_FIRST_PIPE_INSTANCE (a second broker of the user ends at once, saying so), and every client's token
+ *    user must be the broker's own: impersonation gives the token the client opened the pipe with (B147), and the
+ *    client's process is opened once at connect and held for the connection (B255).
  *  - Callers with a restricted token, below medium integrity or in an AppContainer are refused with an error.
  *  - Never in session 0: tokens are the user's, never the machine's.
  *  - Nothing secret is logged, also not at trace level.
