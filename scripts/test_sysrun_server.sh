@@ -456,18 +456,25 @@ watch_release() { local sec_u; for sec_u in $WATCH_UNITS; do systemctl start "$s
 snap_filedirs() { local sec_u; echo "$M"; for sec_u in "$STD" "$ADM" "$CAR"; do [ ! -d "/home/$sec_u/.wine" ] || echo "/home/$sec_u/.wine"; done; }
 snap_trees() { printf '%s\n' /etc/wineexplorer "$LIBEXEC" "$M/drive_c/windows/system32/GroupPolicy" "$M/drive_c/windows/system32/GroupPolicyUsers"; }
 SNAP_WATCH='winedevice.exe wexelevate.exe wexelevate_test.exe wexelevate_stub.exe consent.exe consent_test.exe leaseprobe.exe wexappx.exe'
+# The servers' save temporaries in a prefix root (POSIX extended regex alternatives, matched against the whole name):
+# written, then renamed over their file within microseconds, so they are no part of a state, and a listing that names
+# one can be stale before cp reaches it (the snapshot, and with it the suite, died: B182, B251). snap_sig, snap_take and
+# snap_restore all leave out exactly these, in the prefix roots only; a new temporary is one more alternative here.
+#   reg<pid hex><count>.tmp  wineserver's registry save (renamed over *.reg, B182)
+#   user.reg.wex-session0    session 0's save of a user's hive (server/session0.c write_user_hive, B251)
+#   session0.ids.tmp         session 0's reserved session ids (renamed over session0.ids)
+#   .e1s14-save              the profile storage's hive save (server/wex_profile_storage.c, renamed over user.reg)
+SNAP_TEMPS='reg[0-9a-f]+\.tmp|user\.reg\.wex-session0|session0\.ids\.tmp|\.e1s14-save'
 snap_sig()   # DIR [DEPTH]: names, types, modes, owners, link targets and contents (the S6 service's files left out)
 {
     [ -e "$1" ] || { echo absent; return 0; }
     # a whole tree: its folder's own owner and mode count too ("."); the files of one folder (DEPTH) are compared alone
     # wex-accounts' temporaries (.accounts-<hex>, written and renamed or removed within microseconds) are no part of a state:
     # left in, a listing and its contents pass (two finds) or a copy could disagree about a file that was gone in between (B153);
-    # the same for wineserver's registry save temporaries (reg<pid hex><count>.tmp in the prefix root only, renamed over *.reg
-    # when written, B182); the regex keeps any other *.tmp, and any deeper one, in the comparison; and session 0's save
-    # temporary of a user's hive (user.reg.wex-session0 in the prefix root, renamed over user.reg, B251)
-    (cd "$1" && { [ -n "${2:-}" ] || stat -c '. %a %U %G' .; } && find . -mindepth 1 ${2:+-maxdepth $2} \( -name e1s6-lab.py -o -name e1r8.py -o -name evidence.py -o -name '.accounts-*' -o -regex '\./reg[0-9a-f]+\.tmp' -o -path ./user.reg.wex-session0 \) -prune -o \
+    # the same for the servers' save temporaries in the root (SNAP_TEMPS); any deeper file of such a name stays compared
+    (cd "$1" && { [ -n "${2:-}" ] || stat -c '. %a %U %G' .; } && find . -regextype posix-extended -mindepth 1 ${2:+-maxdepth $2} \( -name e1s6-lab.py -o -name e1r8.py -o -name evidence.py -o -name '.accounts-*' -o -regex "\./($SNAP_TEMPS)" \) -prune -o \
             ${2:+-type f} -printf '%p %y %m %U %G %l\n' | LC_ALL=C sort &&
-        find . -mindepth 1 ${2:+-maxdepth $2} \( -name e1s6-lab.py -o -name e1r8.py -o -name evidence.py -o -name '.accounts-*' -o -regex '\./reg[0-9a-f]+\.tmp' -o -path ./user.reg.wex-session0 \) -prune -o -type f -print0 |
+        find . -regextype posix-extended -mindepth 1 ${2:+-maxdepth $2} \( -name e1s6-lab.py -o -name e1r8.py -o -name evidence.py -o -name '.accounts-*' -o -regex "\./($SNAP_TEMPS)" \) -prune -o -type f -print0 |
             LC_ALL=C sort -z | xargs -0r md5sum)
 }
 snap_one()   # FILE: type, mode, owners and the link target or the contents
@@ -509,10 +516,9 @@ snap_take()
     while read -r d; do
         i=$((i + 1)); mkdir -p "$SNAP/files$i"
         stat -c '%a %U %G' "$d" > "$SNAP/files$i.dir" || return 1
-        # wineserver's registry save temporaries are never named: find lists one, the server renames it over its .reg
-        # file, and cp cannot stat it; the snapshot, and with it the suite, died (B182, batch 1164a lab suite). The same for
-        # session 0's save temporary of a user's hive, renamed over user.reg (B251, batch 1177a lab suite)
-        find "$d" -mindepth 1 -maxdepth 1 -type f ! -regex '.*/reg[0-9a-f]+\.tmp' ! -name user.reg.wex-session0 ! -name '.accounts-*' -print0 | xargs -0r cp -a -t "$SNAP/files$i/" || return 1
+        # the servers' save temporaries are never named: find lists one, the server renames it over its file, and cp
+        # cannot stat it (SNAP_TEMPS: B182, batch 1164a lab suite; B251, batch 1177a lab suite)
+        find "$d" -regextype posix-extended -mindepth 1 -maxdepth 1 -type f ! -regex ".*/($SNAP_TEMPS)" ! -name '.accounts-*' -print0 | xargs -0r cp -a -t "$SNAP/files$i/" || return 1
     done < "$SNAP/filedirs"
     for sub in system32 syswow64; do
         d="$M/drive_c/windows/$sub"
@@ -583,8 +589,8 @@ snap_restore()
     i=0
     while read -r d; do
         i=$((i + 1))
-        # a registry save in progress keeps its temporary (B182, B251): removing it would lose that save
-        for f in $(find "$d" -mindepth 1 -maxdepth 1 -type f ! -regex '.*/reg[0-9a-f]+\.tmp' ! -name user.reg.wex-session0 -printf '%f\n'); do [ -e "$SNAP/files$i/$f" ] || rm -f "$d/$f"; done
+        # a save in progress keeps its temporary (SNAP_TEMPS, B182, B251): removing it would lose that save
+        for f in $(find "$d" -regextype posix-extended -mindepth 1 -maxdepth 1 -type f ! -regex ".*/($SNAP_TEMPS)" -printf '%f\n'); do [ -e "$SNAP/files$i/$f" ] || rm -f "$d/$f"; done
         find "$SNAP/files$i" -mindepth 1 -maxdepth 1 -exec cp -a --remove-destination -t "$d/" {} +
     done < "$SNAP/filedirs"
     for sub in system32 syswow64; do
@@ -5393,6 +5399,7 @@ as_wine "$STD" reg add 'HKCU\Software\WexAck' /v v /d acked /f >/dev/null || fai
 sleep 7
 ! grep -q '"v"="acked"' "$UREG" || fail "a failed save wrote user.reg"
 rmdir "/home/$STD/.wine/user.reg.wex-session0"
+[ ! -e "/home/$STD/.wine/user.reg.wex-session0" ] || fail "the save test's stand-in for the temporary file is still there (the snapshot does not see it: SNAP_TEMPS)"
 sleep 7
 grep -q '^"v"="acked"' "$UREG" || fail "session 0 did not send the hive again after a failed save"
 el_down "$STD"
