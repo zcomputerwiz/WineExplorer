@@ -278,6 +278,47 @@ ends' identities, limits, closing on exit), no handle crosses into an AppContain
 message) is small for the message sizes app services carry. A direct pipe pair can replace the relay later without
 changing the client side.
 
+#### 2a. Design note G2: a packaged sender's share by package family (proposed, not built)
+
+**Today.** A sender's share of a receiver's budget (§2 d) is keyed by the sending *process*: `sender_reserved` adds
+up what is admitted from `end[side]->proc` toward the receiving process. One package can run several processes
+that all send to the same receiver: an app and its full-trust process (§5: the same family), a multi-instance app,
+an app and its background task (phase 4). Each gets its own 128 MB, so two processes of one family can hold the
+whole 256 MB budget of a receiver, and every other sender's message waits behind them in arrival order (`OVER_BUDGET`
+stops the walk). The limit meant to bound one sender bounds one process instead.
+
+**Proposal.** The share is keyed by a *sender group*:
+
+* a packaged client: its package family (`client->family`, set at connect from the caller's own token through
+  `identify_caller`, the same value INCOMING carries; never anything the client sends);
+* an unpackaged client: its process, as today. Desktop programs of the user are not grouped: they run with the
+  user's ordinary token and can already do anything the user can, so a per-user group would only let one desktop
+  program slow the others.
+
+`struct process` stays the key for the receiver's budget (memory is per receiving process) and for the counts of
+pipes (8), connections (32) and waiting opens: those bound the broker's slots, and the 64-pipe ceiling (C2) already
+bounds a family's total. A group is interned at connect (`struct sender_group`, reference-counted by its clients,
+the family compared case-insensitively, as Windows compares family names), so `sender_reserved` compares a pointer
+per connection, as it compares `proc` now; the walk and its cost stay the same.
+
+**What changes for senders.** Two processes of one family toward one receiver share 128 MB: the second's message
+waits for the first one's (`OVER_SHARE`), and other senders' messages go past it. A message at the protocol's cap
+(128 MB) still always fits a share (the C_ASSERT stays true). A family sending to one of its own processes is
+counted like any other sender. Package updates: the old and the new version's processes have the same family and
+share, which is the point. The broker runs per user and session, so a group never spans users.
+
+**Open question for the review.** Whether the pipe count should also be per group (a family could hold 8 pipes per
+process, up to the broker's 64). Proposed: no for now; the first-message timeout (D1) and the 64-pipe ceiling make
+silent pipes cheap to shed, and a family-wide pipe cap would need a number that multi-instance apps do not hit.
+
+**Tests (fixture, when built).** A second test package with two applications of the same family, each a raw
+sender (the protocol directly, as E3's): both send a message just under the cap (128 MB) to the Host, which parks requests
+(6 s); then a desktop sender sends an 8 MB "echo". Per family, the second family message waits for its group's share
+(`OVER_SHARE`), 136 MB fit the budget and the echo is answered well before the park ends. Per process (today, the
+control run) the two family messages fill the 256 MB budget and the echo waits (`OVER_BUDGET`) until the first one
+is answered and acknowledged, after the park. Plus a row that a packaged sender alone still gets a 128 MB message
+through.
+
 ### 3. Client and provider ends (`windows.applicationmodel`)
 
 `appservice.c` grows the missing classes: `OpenAsync`, `SendMessageAsync` and `SendResponseAsync` as real
