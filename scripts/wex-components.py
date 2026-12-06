@@ -356,18 +356,18 @@ COMPONENTS_METADATA = {
         'disabled': False,
         'disabled_reason': '',
         # Apache-2.0 (XamlShim, Uno) followed by every bundled third-party licence (.NET, SkiaSharp, HarfBuzz, ICU)
-        'terms_url': 'https://github.com/zcomputerwiz/uno-uwp/releases/download/wex-xamlshim-v0.3.3/TERMS.txt',
-        'terms_sha256': 'b3f562f5335eae2d69ef70b1d2061b08b41fa59d8e1f5292486639fb4170880c',
-        'terms_text_sha256': 'b3f562f5335eae2d69ef70b1d2061b08b41fa59d8e1f5292486639fb4170880c',
-        'release': '0.3.3',
+        'terms_url': 'https://github.com/zcomputerwiz/uno-uwp/releases/download/wex-xamlshim-v0.3.4/TERMS.txt',
+        'terms_sha256': 'be6168808c3df79e534f93f994f003efe90a068b58ff69de9baaa2d909aeabac',
+        'terms_text_sha256': 'be6168808c3df79e534f93f994f003efe90a068b58ff69de9baaa2d909aeabac',
+        'release': '0.3.4',
         'execution_policy': 'uwp-xaml-extract-register-v1',
         'payloads': [
-            {'name': 'xamlshim-0.3.3-win-x64.zip', 'architecture': 'x64', 'size': 59813000,
-             'sha256': '972a8c415eec759aa7aa8f5a752a8b661a8bf8c24885e15f6b9df337fb38780f',
-             'url': 'https://github.com/zcomputerwiz/uno-uwp/releases/download/wex-xamlshim-v0.3.3/xamlshim-0.3.3-win-x64.zip'},
+            {'name': 'xamlshim-0.3.4-win-x64.zip', 'architecture': 'x64', 'size': 59814061,
+             'sha256': '08054ced0ee8ef1ebab4ba4adab7e0288999faf8b19f46939674c9e98a7d2257',
+             'url': 'https://github.com/zcomputerwiz/uno-uwp/releases/download/wex-xamlshim-v0.3.4/xamlshim-0.3.4-win-x64.zip'},
         ],
         'recipe_files': [
-            ('xamlshim-0.3.3-win-x64.zip', '972a8c415eec759aa7aa8f5a752a8b661a8bf8c24885e15f6b9df337fb38780f'),
+            ('xamlshim-0.3.4-win-x64.zip', '08054ced0ee8ef1ebab4ba4adab7e0288999faf8b19f46939674c9e98a7d2257'),
         ],
     },
     # Microsoft's framework packages that UWP applications declare as dependencies (the Windows Calculator 11.2607

@@ -323,3 +323,12 @@ XamlShim 0.3.3 (`wex-xamlshim-v0.3.3`, 59813000 bytes, SHA-256 972a8c415eec...) 
 only by the version line, 17 component tests pass). Fresh run (`calc-run.sh`, release zip): component and frameworks install, the package
 installs through wexappx, OnLaunched is reached, no shim exceptions. `calc-run.sh` now sets the run directory to 0755: the component's
 staging area refuses a parent that others can write to.
+
+XamlShim 0.3.4 (`wex-xamlshim-v0.3.4`, 59814061 bytes, SHA-256 08054ced0ee8...; the terms differ from 0.3.3 only by the version line)
+fixes `Style.BasedOn`: Uno's reader fills a BasedOn it cannot resolve yet with the target type's default style, and XamlShim kept it,
+so `SquareIconButtonStyle` sat on `DefaultButtonStyle` instead of `SubtleButtonStyle`. The keep-on-top (U+EE49) and history (U+E81C)
+buttons then drew their glyphs in Selawik at 14 with the default padding, through a fallback font, small and broken. With 0.3.4 they
+use `CalculatorIcons.ttf` at 16 with padding 0, as on Windows (11 BasedOn links corrected in the App resources, 4 in pages); clicks
+and keys still compute 7 + 5 = 12. The window title "Calculator" (not `CalculatorApp.exe`) comes from Wine `claude/appinfo-window-title`
+(AppInfo.Current). Lab note: a `claude/quick.tar` left in the U1 guest is swapped over the base's component by every quick run, so it
+must hold the shim under test or be absent.
