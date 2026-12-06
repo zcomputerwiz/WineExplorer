@@ -57,6 +57,19 @@ Decide before D6 starts: the tolerance rule for a client-made size change (accep
 regression case (`RESNAP=1`) is the test for it: it must pass on both paths for a tolerance rule, and passes only on the
 legacy path today.
 
-Not covered here: the 779,456 family (a frame placed with a physical position taken as logical, cycle 2 at 150%), seen
-3 times in 400 runs on an older build and not in about 480 cycles on master 023e5d92; reopen with the stale
-`zone_reported` probe if it recurs.
+## Open items for D6
+
+- **Never drop on a timeout (BINT-3).** wexcomp now keeps a group whose native did not answer a layout transaction in
+  time (a sway-like answer, clipped), but when the frame did not answer it adopts the group again (drop, configure the
+  native to the frame's client box, re-create on the answer). A kept group needs the frame's margins around the box, and
+  a frame that has not answered has another size or state: margins read from it made every later transaction time out
+  and, once, wexcomp assert (a negative frame configure). Strict "never drop" needs the frame bookkeeping in
+  `reconfigure_commit` redesigned first: the frame's extent should come from Wine's request (the frame metrics D6 sends
+  with the scale), not be inferred from the frame's last matching buffer and scaled by the ratio.
+- **A layout for the scale the output has left (BINT-4).** Wine can still send the client box for the old scale after the
+  output changed; the transaction waits out its bound and the final state comes about 4 s after the change. With one
+  owner of the scale, a layout carries the scale it is for and one for a scale the output has left is not sent.
+- The client-made size rule above (`RESNAP=1`).
+
+The 779,456 family (a native left at its 100% logical place read at 150%) was a group dropped near a scale change and
+never re-adopted: BINT-3, fixed in wexcomp with the re-adoption.
