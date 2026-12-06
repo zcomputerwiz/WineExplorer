@@ -1,0 +1,564 @@
+=== create same
+ROW arch | 32-bit
+ROW create same | ok err=0
+ROW creator process | granted=0x1fffff
+ROW creator thread | granted=0x1fffff
+ROW creator-of-child class61 | status=00000000 byte=00 len=1
+ROW creator-of-child class61-size4 | status=00000000 len=1
+ROW creator-of-child class61-size0 | status=c0000004 len=52428
+ROW creator-of-child extbasic | status=00000000 protected=0
+ROW creator-of-child levelinfo | ok=1 err=0 level=0xfffffffe
+ROW creator-of-child levelinfo-size8 | ok=0 err=24
+ROW dup process same-access | ok err=0 granted=0x1fffff
+ROW dup process VM_READ | ok err=0 granted=0x10
+ROW dup process QUERY_LIMITED | ok err=0 granted=0x1000
+ROW dup thread same-access | ok err=0 granted=0x1fffff
+ROW dup thread GET_CONTEXT | ok err=0 granted=0x8
+ROW job assign | ok err=0
+ROW arch | 32-bit
+ROW open process TERMINATE | ok err=0 granted=0x1
+ROW open process CREATE_THREAD | ok err=0 granted=0x2
+ROW open process SET_SESSIONID | ok err=0 granted=0x4
+ROW open process VM_OPERATION | ok err=0 granted=0x8
+ROW open process VM_READ | ok err=0 granted=0x10
+ROW open process VM_WRITE | ok err=0 granted=0x20
+ROW open process DUP_HANDLE | ok err=0 granted=0x40
+ROW open process CREATE_PROCESS | ok err=0 granted=0x80
+ROW open process SET_QUOTA | ok err=0 granted=0x100
+ROW open process SET_INFORMATION | ok err=0 granted=0x2200
+ROW open process QUERY_INFORMATION | ok err=0 granted=0x1400
+ROW open process SUSPEND_RESUME | ok err=0 granted=0x800
+ROW open process QUERY_LIMITED | ok err=0 granted=0x1000
+ROW open process SET_LIMITED | ok err=0 granted=0x2000
+ROW open process DELETE | ok err=0 granted=0x10000
+ROW open process READ_CONTROL | ok err=0 granted=0x20000
+ROW open process WRITE_DAC | ok err=0 granted=0x40000
+ROW open process WRITE_OWNER | ok err=0 granted=0x80000
+ROW open process SYNCHRONIZE | ok err=0 granted=0x100000
+ROW open process MAXIMUM_ALLOWED | ok err=0 granted=0x1fffff
+ROW open process GENERIC_READ | ok err=0 granted=0x21410
+ROW open process GENERIC_WRITE | ok err=0 granted=0x23bea
+ROW open process GENERIC_EXECUTE | ok err=0 granted=0x121001
+ROW open process GENERIC_ALL | ok err=0 granted=0x1fffff
+ROW open process ALL_ACCESS | ok err=0 granted=0x1fffff
+ROW open thread TERMINATE | ok err=0 granted=0x1
+ROW open thread SUSPEND_RESUME | ok err=0 granted=0x2
+ROW open thread ALERT | ok err=0 granted=0x4
+ROW open thread GET_CONTEXT | ok err=0 granted=0x8
+ROW open thread SET_CONTEXT | ok err=0 granted=0x10
+ROW open thread SET_INFORMATION | ok err=0 granted=0x420
+ROW open thread QUERY_INFORMATION | ok err=0 granted=0x840
+ROW open thread SET_THREAD_TOKEN | ok err=0 granted=0x80
+ROW open thread IMPERSONATE | ok err=0 granted=0x100
+ROW open thread DIRECT_IMPERSONATION | ok err=0 granted=0x200
+ROW open thread SET_LIMITED | ok err=0 granted=0x400
+ROW open thread QUERY_LIMITED | ok err=0 granted=0x800
+ROW open thread RESUME | ok err=0 granted=0x1000
+ROW open thread DELETE | ok err=0 granted=0x10000
+ROW open thread READ_CONTROL | ok err=0 granted=0x20000
+ROW open thread WRITE_DAC | ok err=0 granted=0x40000
+ROW open thread WRITE_OWNER | ok err=0 granted=0x80000
+ROW open thread SYNCHRONIZE | ok err=0 granted=0x100000
+ROW open thread MAXIMUM_ALLOWED | ok err=0 granted=0x1fffff
+ROW open thread GENERIC_READ | ok err=0 granted=0x20848
+ROW open thread GENERIC_WRITE | ok err=0 granted=0x20437
+ROW open thread GENERIC_EXECUTE | ok err=0 granted=0x121800
+ROW open thread GENERIC_ALL | ok err=0 granted=0x1fffff
+ROW open thread ALL_ACCESS | ok err=0 granted=0x1fffff
+ROW open debug | ok
+ROW creator resume | ok err=0
+ROW arch | 32-bit
+ROW child peb | protected=0 light=0
+ROW child class61 | status=00000000 byte=00 len=1
+ROW child class61-size4 | status=00000000 len=1
+ROW child class61-size0 | status=c0000004 len=52428
+ROW child extbasic | status=00000000 protected=0
+ROW child levelinfo | ok=1 err=0 level=0xfffffffe
+ROW child levelinfo-size8 | ok=0 err=24
+ROW child exit | wait=0 code=0
+=== create none
+ROW arch | 32-bit
+ROW create none | fail err=577
+=== create 0
+ROW arch | 32-bit
+ROW create 0 | fail err=577
+=== create 1
+ROW arch | 32-bit
+wex-b238-lab: 0020 creates a process protected 52
+ROW create 1 | ok err=0
+ROW creator process | granted=0x103901
+ROW creator thread | granted=0x101c03
+ROW creator-of-child class61 | status=00000000 byte=52 len=1
+ROW creator-of-child class61-size4 | status=00000000 len=1
+ROW creator-of-child class61-size0 | status=c0000004 len=52428
+ROW creator-of-child extbasic | status=00000000 protected=1
+ROW creator-of-child levelinfo | ok=1 err=0 level=0x1
+ROW creator-of-child levelinfo-size8 | ok=0 err=24
+ROW dup process same-access | ok err=0 granted=0x103901
+ROW dup process VM_READ | fail err=5 granted=0
+ROW dup process QUERY_LIMITED | ok err=0 granted=0x1000
+ROW dup thread same-access | ok err=0 granted=0x101c03
+ROW dup thread GET_CONTEXT | fail err=5 granted=0
+ROW job assign | ok err=0
+ROW arch | 32-bit
+ROW open process TERMINATE | ok err=0 granted=0x1
+ROW open process CREATE_THREAD | fail err=5 granted=0
+ROW open process SET_SESSIONID | fail err=5 granted=0
+ROW open process VM_OPERATION | fail err=5 granted=0
+ROW open process VM_READ | fail err=5 granted=0
+ROW open process VM_WRITE | fail err=5 granted=0
+ROW open process DUP_HANDLE | fail err=5 granted=0
+ROW open process CREATE_PROCESS | fail err=5 granted=0
+ROW open process SET_QUOTA | ok err=0 granted=0x100
+ROW open process SET_INFORMATION | fail err=5 granted=0
+ROW open process QUERY_INFORMATION | fail err=5 granted=0
+ROW open process SUSPEND_RESUME | ok err=0 granted=0x800
+ROW open process QUERY_LIMITED | ok err=0 granted=0x1000
+ROW open process SET_LIMITED | ok err=0 granted=0x2000
+ROW open process DELETE | fail err=5 granted=0
+ROW open process READ_CONTROL | fail err=5 granted=0
+ROW open process WRITE_DAC | fail err=5 granted=0
+ROW open process WRITE_OWNER | fail err=5 granted=0
+ROW open process SYNCHRONIZE | ok err=0 granted=0x100000
+ROW open process MAXIMUM_ALLOWED | fail err=5 granted=0
+ROW open process GENERIC_READ | fail err=5 granted=0
+ROW open process GENERIC_WRITE | fail err=5 granted=0
+ROW open process GENERIC_EXECUTE | fail err=5 granted=0
+ROW open process GENERIC_ALL | fail err=5 granted=0
+ROW open process ALL_ACCESS | fail err=5 granted=0
+ROW open thread TERMINATE | fail err=5 granted=0
+ROW open thread SUSPEND_RESUME | ok err=0 granted=0x2
+ROW open thread ALERT | fail err=5 granted=0
+ROW open thread GET_CONTEXT | fail err=5 granted=0
+ROW open thread SET_CONTEXT | fail err=5 granted=0
+ROW open thread SET_INFORMATION | fail err=5 granted=0
+ROW open thread QUERY_INFORMATION | fail err=5 granted=0
+ROW open thread SET_THREAD_TOKEN | fail err=5 granted=0
+ROW open thread IMPERSONATE | fail err=5 granted=0
+ROW open thread DIRECT_IMPERSONATION | fail err=5 granted=0
+ROW open thread SET_LIMITED | ok err=0 granted=0x400
+ROW open thread QUERY_LIMITED | ok err=0 granted=0x800
+ROW open thread RESUME | ok err=0 granted=0x1000
+ROW open thread DELETE | fail err=5 granted=0
+ROW open thread READ_CONTROL | fail err=5 granted=0
+ROW open thread WRITE_DAC | fail err=5 granted=0
+ROW open thread WRITE_OWNER | fail err=5 granted=0
+ROW open thread SYNCHRONIZE | ok err=0 granted=0x100000
+ROW open thread MAXIMUM_ALLOWED | fail err=5 granted=0
+ROW open thread GENERIC_READ | fail err=5 granted=0
+ROW open thread GENERIC_WRITE | fail err=5 granted=0
+ROW open thread GENERIC_EXECUTE | fail err=5 granted=0
+ROW open thread GENERIC_ALL | fail err=5 granted=0
+ROW open thread ALL_ACCESS | fail err=5 granted=0
+ROW open debug | fail err=5
+ROW creator resume | ok err=0
+ROW arch | 32-bit
+ROW child peb | protected=1 light=0
+ROW child class61 | status=00000000 byte=52 len=1
+ROW child class61-size4 | status=00000000 len=1
+ROW child class61-size0 | status=c0000004 len=52428
+ROW child extbasic | status=00000000 protected=1
+ROW child levelinfo | ok=1 err=0 level=0x1
+ROW child levelinfo-size8 | ok=0 err=24
+ROW child exit | wait=0 code=0
+=== create 2
+ROW arch | 32-bit
+wex-b238-lab: 0020 creates a process protected 51
+ROW create 2 | ok err=0
+ROW creator process | granted=0x103901
+ROW creator thread | granted=0x101c03
+ROW creator-of-child class61 | status=00000000 byte=51 len=1
+ROW creator-of-child class61-size4 | status=00000000 len=1
+ROW creator-of-child class61-size0 | status=c0000004 len=52428
+ROW creator-of-child extbasic | status=00000000 protected=1
+ROW creator-of-child levelinfo | ok=1 err=0 level=0x2
+ROW creator-of-child levelinfo-size8 | ok=0 err=24
+ROW dup process same-access | ok err=0 granted=0x103901
+ROW dup process VM_READ | fail err=5 granted=0
+ROW dup process QUERY_LIMITED | ok err=0 granted=0x1000
+ROW dup thread same-access | ok err=0 granted=0x101c03
+ROW dup thread GET_CONTEXT | fail err=5 granted=0
+ROW job assign | ok err=0
+ROW arch | 32-bit
+ROW open process TERMINATE | ok err=0 granted=0x1
+ROW open process CREATE_THREAD | fail err=5 granted=0
+ROW open process SET_SESSIONID | fail err=5 granted=0
+ROW open process VM_OPERATION | fail err=5 granted=0
+ROW open process VM_READ | fail err=5 granted=0
+ROW open process VM_WRITE | fail err=5 granted=0
+ROW open process DUP_HANDLE | fail err=5 granted=0
+ROW open process CREATE_PROCESS | fail err=5 granted=0
+ROW open process SET_QUOTA | ok err=0 granted=0x100
+ROW open process SET_INFORMATION | fail err=5 granted=0
+ROW open process QUERY_INFORMATION | fail err=5 granted=0
+ROW open process SUSPEND_RESUME | ok err=0 granted=0x800
+ROW open process QUERY_LIMITED | ok err=0 granted=0x1000
+ROW open process SET_LIMITED | ok err=0 granted=0x2000
+ROW open process DELETE | fail err=5 granted=0
+ROW open process READ_CONTROL | fail err=5 granted=0
+ROW open process WRITE_DAC | fail err=5 granted=0
+ROW open process WRITE_OWNER | fail err=5 granted=0
+ROW open process SYNCHRONIZE | ok err=0 granted=0x100000
+ROW open process MAXIMUM_ALLOWED | fail err=5 granted=0
+ROW open process GENERIC_READ | fail err=5 granted=0
+ROW open process GENERIC_WRITE | fail err=5 granted=0
+ROW open process GENERIC_EXECUTE | fail err=5 granted=0
+ROW open process GENERIC_ALL | fail err=5 granted=0
+ROW open process ALL_ACCESS | fail err=5 granted=0
+ROW open thread TERMINATE | fail err=5 granted=0
+ROW open thread SUSPEND_RESUME | ok err=0 granted=0x2
+ROW open thread ALERT | fail err=5 granted=0
+ROW open thread GET_CONTEXT | fail err=5 granted=0
+ROW open thread SET_CONTEXT | fail err=5 granted=0
+ROW open thread SET_INFORMATION | fail err=5 granted=0
+ROW open thread QUERY_INFORMATION | fail err=5 granted=0
+ROW open thread SET_THREAD_TOKEN | fail err=5 granted=0
+ROW open thread IMPERSONATE | fail err=5 granted=0
+ROW open thread DIRECT_IMPERSONATION | fail err=5 granted=0
+ROW open thread SET_LIMITED | ok err=0 granted=0x400
+ROW open thread QUERY_LIMITED | ok err=0 granted=0x800
+ROW open thread RESUME | ok err=0 granted=0x1000
+ROW open thread DELETE | fail err=5 granted=0
+ROW open thread READ_CONTROL | fail err=5 granted=0
+ROW open thread WRITE_DAC | fail err=5 granted=0
+ROW open thread WRITE_OWNER | fail err=5 granted=0
+ROW open thread SYNCHRONIZE | ok err=0 granted=0x100000
+ROW open thread MAXIMUM_ALLOWED | fail err=5 granted=0
+ROW open thread GENERIC_READ | fail err=5 granted=0
+ROW open thread GENERIC_WRITE | fail err=5 granted=0
+ROW open thread GENERIC_EXECUTE | fail err=5 granted=0
+ROW open thread GENERIC_ALL | fail err=5 granted=0
+ROW open thread ALL_ACCESS | fail err=5 granted=0
+ROW open debug | fail err=5
+ROW creator resume | ok err=0
+ROW arch | 32-bit
+ROW child peb | protected=1 light=1
+ROW child class61 | status=00000000 byte=51 len=1
+ROW child class61-size4 | status=00000000 len=1
+ROW child class61-size0 | status=c0000004 len=52428
+ROW child extbasic | status=00000000 protected=1
+ROW child levelinfo | ok=1 err=0 level=0x2
+ROW child levelinfo-size8 | ok=0 err=24
+ROW child exit | wait=0 code=0
+=== create 3
+ROW arch | 32-bit
+wex-b238-lab: 0020 creates a process protected 31
+ROW create 3 | ok err=0
+ROW creator process | granted=0x103801
+ROW creator thread | granted=0x101c01
+ROW creator-of-child class61 | status=00000000 byte=31 len=1
+ROW creator-of-child class61-size4 | status=00000000 len=1
+ROW creator-of-child class61-size0 | status=c0000004 len=52428
+ROW creator-of-child extbasic | status=00000000 protected=1
+ROW creator-of-child levelinfo | ok=1 err=0 level=0x3
+ROW creator-of-child levelinfo-size8 | ok=0 err=24
+ROW dup process same-access | ok err=0 granted=0x103801
+ROW dup process VM_READ | fail err=5 granted=0
+ROW dup process QUERY_LIMITED | ok err=0 granted=0x1000
+ROW dup thread same-access | ok err=0 granted=0x101c01
+ROW dup thread GET_CONTEXT | fail err=5 granted=0
+ROW job assign | fail err=5
+ROW arch | 32-bit
+ROW open process TERMINATE | fail err=5 granted=0
+ROW open process CREATE_THREAD | fail err=5 granted=0
+ROW open process SET_SESSIONID | fail err=5 granted=0
+ROW open process VM_OPERATION | fail err=5 granted=0
+ROW open process VM_READ | fail err=5 granted=0
+ROW open process VM_WRITE | fail err=5 granted=0
+ROW open process DUP_HANDLE | fail err=5 granted=0
+ROW open process CREATE_PROCESS | fail err=5 granted=0
+ROW open process SET_QUOTA | fail err=5 granted=0
+ROW open process SET_INFORMATION | fail err=5 granted=0
+ROW open process QUERY_INFORMATION | fail err=5 granted=0
+ROW open process SUSPEND_RESUME | ok err=0 granted=0x800
+ROW open process QUERY_LIMITED | ok err=0 granted=0x1000
+ROW open process SET_LIMITED | ok err=0 granted=0x2000
+ROW open process DELETE | fail err=5 granted=0
+ROW open process READ_CONTROL | fail err=5 granted=0
+ROW open process WRITE_DAC | fail err=5 granted=0
+ROW open process WRITE_OWNER | fail err=5 granted=0
+ROW open process SYNCHRONIZE | ok err=0 granted=0x100000
+ROW open process MAXIMUM_ALLOWED | fail err=5 granted=0
+ROW open process GENERIC_READ | fail err=5 granted=0
+ROW open process GENERIC_WRITE | fail err=5 granted=0
+ROW open process GENERIC_EXECUTE | fail err=5 granted=0
+ROW open process GENERIC_ALL | fail err=5 granted=0
+ROW open process ALL_ACCESS | fail err=5 granted=0
+ROW open thread TERMINATE | fail err=5 granted=0
+ROW open thread SUSPEND_RESUME | fail err=5 granted=0
+ROW open thread ALERT | fail err=5 granted=0
+ROW open thread GET_CONTEXT | fail err=5 granted=0
+ROW open thread SET_CONTEXT | fail err=5 granted=0
+ROW open thread SET_INFORMATION | fail err=5 granted=0
+ROW open thread QUERY_INFORMATION | fail err=5 granted=0
+ROW open thread SET_THREAD_TOKEN | fail err=5 granted=0
+ROW open thread IMPERSONATE | fail err=5 granted=0
+ROW open thread DIRECT_IMPERSONATION | fail err=5 granted=0
+ROW open thread SET_LIMITED | ok err=0 granted=0x400
+ROW open thread QUERY_LIMITED | ok err=0 granted=0x800
+ROW open thread RESUME | ok err=0 granted=0x1000
+ROW open thread DELETE | fail err=5 granted=0
+ROW open thread READ_CONTROL | fail err=5 granted=0
+ROW open thread WRITE_DAC | fail err=5 granted=0
+ROW open thread WRITE_OWNER | fail err=5 granted=0
+ROW open thread SYNCHRONIZE | ok err=0 granted=0x100000
+ROW open thread MAXIMUM_ALLOWED | fail err=5 granted=0
+ROW open thread GENERIC_READ | fail err=5 granted=0
+ROW open thread GENERIC_WRITE | fail err=5 granted=0
+ROW open thread GENERIC_EXECUTE | fail err=5 granted=0
+ROW open thread GENERIC_ALL | fail err=5 granted=0
+ROW open thread ALL_ACCESS | fail err=5 granted=0
+ROW open debug | fail err=5
+ROW creator resume | ok err=0
+ROW arch | 32-bit
+ROW child peb | protected=1 light=1
+ROW child class61 | status=00000000 byte=31 len=1
+ROW child class61-size4 | status=00000000 len=1
+ROW child class61-size0 | status=c0000004 len=52428
+ROW child extbasic | status=00000000 protected=1
+ROW child levelinfo | ok=1 err=0 level=0x3
+ROW child levelinfo-size8 | ok=0 err=24
+ROW child exit | wait=0 code=0
+=== create 4
+ROW arch | 32-bit
+wex-b238-lab: 0020 creates a process protected 41
+ROW create 4 | ok err=0
+ROW creator process | granted=0x103801
+ROW creator thread | granted=0x101c01
+ROW creator-of-child class61 | status=00000000 byte=41 len=1
+ROW creator-of-child class61-size4 | status=00000000 len=1
+ROW creator-of-child class61-size0 | status=c0000004 len=52428
+ROW creator-of-child extbasic | status=00000000 protected=1
+ROW creator-of-child levelinfo | ok=1 err=0 level=0x4
+ROW creator-of-child levelinfo-size8 | ok=0 err=24
+ROW dup process same-access | ok err=0 granted=0x103801
+ROW dup process VM_READ | fail err=5 granted=0
+ROW dup process QUERY_LIMITED | ok err=0 granted=0x1000
+ROW dup thread same-access | ok err=0 granted=0x101c01
+ROW dup thread GET_CONTEXT | fail err=5 granted=0
+ROW job assign | fail err=5
+ROW arch | 32-bit
+ROW open process TERMINATE | fail err=5 granted=0
+ROW open process CREATE_THREAD | fail err=5 granted=0
+ROW open process SET_SESSIONID | fail err=5 granted=0
+ROW open process VM_OPERATION | fail err=5 granted=0
+ROW open process VM_READ | fail err=5 granted=0
+ROW open process VM_WRITE | fail err=5 granted=0
+ROW open process DUP_HANDLE | fail err=5 granted=0
+ROW open process CREATE_PROCESS | fail err=5 granted=0
+ROW open process SET_QUOTA | fail err=5 granted=0
+ROW open process SET_INFORMATION | fail err=5 granted=0
+ROW open process QUERY_INFORMATION | fail err=5 granted=0
+ROW open process SUSPEND_RESUME | ok err=0 granted=0x800
+ROW open process QUERY_LIMITED | ok err=0 granted=0x1000
+ROW open process SET_LIMITED | ok err=0 granted=0x2000
+ROW open process DELETE | fail err=5 granted=0
+ROW open process READ_CONTROL | fail err=5 granted=0
+ROW open process WRITE_DAC | fail err=5 granted=0
+ROW open process WRITE_OWNER | fail err=5 granted=0
+ROW open process SYNCHRONIZE | ok err=0 granted=0x100000
+ROW open process MAXIMUM_ALLOWED | fail err=5 granted=0
+ROW open process GENERIC_READ | fail err=5 granted=0
+ROW open process GENERIC_WRITE | fail err=5 granted=0
+ROW open process GENERIC_EXECUTE | fail err=5 granted=0
+ROW open process GENERIC_ALL | fail err=5 granted=0
+ROW open process ALL_ACCESS | fail err=5 granted=0
+ROW open thread TERMINATE | fail err=5 granted=0
+ROW open thread SUSPEND_RESUME | fail err=5 granted=0
+ROW open thread ALERT | fail err=5 granted=0
+ROW open thread GET_CONTEXT | fail err=5 granted=0
+ROW open thread SET_CONTEXT | fail err=5 granted=0
+ROW open thread SET_INFORMATION | fail err=5 granted=0
+ROW open thread QUERY_INFORMATION | fail err=5 granted=0
+ROW open thread SET_THREAD_TOKEN | fail err=5 granted=0
+ROW open thread IMPERSONATE | fail err=5 granted=0
+ROW open thread DIRECT_IMPERSONATION | fail err=5 granted=0
+ROW open thread SET_LIMITED | ok err=0 granted=0x400
+ROW open thread QUERY_LIMITED | ok err=0 granted=0x800
+ROW open thread RESUME | ok err=0 granted=0x1000
+ROW open thread DELETE | fail err=5 granted=0
+ROW open thread READ_CONTROL | fail err=5 granted=0
+ROW open thread WRITE_DAC | fail err=5 granted=0
+ROW open thread WRITE_OWNER | fail err=5 granted=0
+ROW open thread SYNCHRONIZE | ok err=0 granted=0x100000
+ROW open thread MAXIMUM_ALLOWED | fail err=5 granted=0
+ROW open thread GENERIC_READ | fail err=5 granted=0
+ROW open thread GENERIC_WRITE | fail err=5 granted=0
+ROW open thread GENERIC_EXECUTE | fail err=5 granted=0
+ROW open thread GENERIC_ALL | fail err=5 granted=0
+ROW open thread ALL_ACCESS | fail err=5 granted=0
+ROW open debug | fail err=5
+ROW creator resume | ok err=0
+ROW arch | 32-bit
+ROW child peb | protected=1 light=1
+ROW child class61 | status=00000000 byte=41 len=1
+ROW child class61-size4 | status=00000000 len=1
+ROW child class61-size0 | status=c0000004 len=52428
+ROW child extbasic | status=00000000 protected=1
+ROW child levelinfo | ok=1 err=0 level=0x4
+ROW child levelinfo-size8 | ok=0 err=24
+ROW child exit | wait=0 code=0
+=== create 5
+ROW arch | 32-bit
+ROW create 5 | fail err=577
+=== create 6
+ROW arch | 32-bit
+ROW create 6 | fail err=577
+=== create 7
+ROW arch | 32-bit
+wex-b238-lab: 0020 creates a process protected 12
+ROW create 7 | ok err=0
+ROW creator process | granted=0x103801
+ROW creator thread | granted=0x101c03
+ROW creator-of-child class61 | status=00000000 byte=12 len=1
+ROW creator-of-child class61-size4 | status=00000000 len=1
+ROW creator-of-child class61-size0 | status=c0000004 len=52428
+ROW creator-of-child extbasic | status=00000000 protected=1
+ROW creator-of-child levelinfo | ok=1 err=0 level=0x7
+ROW creator-of-child levelinfo-size8 | ok=0 err=24
+ROW dup process same-access | ok err=0 granted=0x103801
+ROW dup process VM_READ | fail err=5 granted=0
+ROW dup process QUERY_LIMITED | ok err=0 granted=0x1000
+ROW dup thread same-access | ok err=0 granted=0x101c03
+ROW dup thread GET_CONTEXT | fail err=5 granted=0
+ROW job assign | fail err=5
+ROW arch | 32-bit
+ROW open process TERMINATE | ok err=0 granted=0x1
+ROW open process CREATE_THREAD | fail err=5 granted=0
+ROW open process SET_SESSIONID | fail err=5 granted=0
+ROW open process VM_OPERATION | fail err=5 granted=0
+ROW open process VM_READ | fail err=5 granted=0
+ROW open process VM_WRITE | fail err=5 granted=0
+ROW open process DUP_HANDLE | fail err=5 granted=0
+ROW open process CREATE_PROCESS | fail err=5 granted=0
+ROW open process SET_QUOTA | fail err=5 granted=0
+ROW open process SET_INFORMATION | fail err=5 granted=0
+ROW open process QUERY_INFORMATION | fail err=5 granted=0
+ROW open process SUSPEND_RESUME | ok err=0 granted=0x800
+ROW open process QUERY_LIMITED | ok err=0 granted=0x1000
+ROW open process SET_LIMITED | ok err=0 granted=0x2000
+ROW open process DELETE | fail err=5 granted=0
+ROW open process READ_CONTROL | fail err=5 granted=0
+ROW open process WRITE_DAC | fail err=5 granted=0
+ROW open process WRITE_OWNER | fail err=5 granted=0
+ROW open process SYNCHRONIZE | ok err=0 granted=0x100000
+ROW open process MAXIMUM_ALLOWED | fail err=5 granted=0
+ROW open process GENERIC_READ | fail err=5 granted=0
+ROW open process GENERIC_WRITE | fail err=5 granted=0
+ROW open process GENERIC_EXECUTE | fail err=5 granted=0
+ROW open process GENERIC_ALL | fail err=5 granted=0
+ROW open process ALL_ACCESS | fail err=5 granted=0
+ROW open thread TERMINATE | fail err=5 granted=0
+ROW open thread SUSPEND_RESUME | ok err=0 granted=0x2
+ROW open thread ALERT | fail err=5 granted=0
+ROW open thread GET_CONTEXT | fail err=5 granted=0
+ROW open thread SET_CONTEXT | fail err=5 granted=0
+ROW open thread SET_INFORMATION | fail err=5 granted=0
+ROW open thread QUERY_INFORMATION | fail err=5 granted=0
+ROW open thread SET_THREAD_TOKEN | fail err=5 granted=0
+ROW open thread IMPERSONATE | fail err=5 granted=0
+ROW open thread DIRECT_IMPERSONATION | fail err=5 granted=0
+ROW open thread SET_LIMITED | ok err=0 granted=0x400
+ROW open thread QUERY_LIMITED | ok err=0 granted=0x800
+ROW open thread RESUME | ok err=0 granted=0x1000
+ROW open thread DELETE | fail err=5 granted=0
+ROW open thread READ_CONTROL | fail err=5 granted=0
+ROW open thread WRITE_DAC | fail err=5 granted=0
+ROW open thread WRITE_OWNER | fail err=5 granted=0
+ROW open thread SYNCHRONIZE | ok err=0 granted=0x100000
+ROW open thread MAXIMUM_ALLOWED | fail err=5 granted=0
+ROW open thread GENERIC_READ | fail err=5 granted=0
+ROW open thread GENERIC_WRITE | fail err=5 granted=0
+ROW open thread GENERIC_EXECUTE | fail err=5 granted=0
+ROW open thread GENERIC_ALL | fail err=5 granted=0
+ROW open thread ALL_ACCESS | fail err=5 granted=0
+ROW open debug | fail err=5
+ROW creator resume | ok err=0
+ROW arch | 32-bit
+ROW child peb | protected=1 light=0
+ROW child class61 | status=00000000 byte=12 len=1
+ROW child class61-size4 | status=00000000 len=1
+ROW child class61-size0 | status=c0000004 len=52428
+ROW child extbasic | status=00000000 protected=1
+ROW child levelinfo | ok=1 err=0 level=0x7
+ROW child levelinfo-size8 | ok=0 err=24
+ROW child exit | wait=0 code=0
+=== create 8
+ROW arch | 32-bit
+wex-b238-lab: 0020 creates a process protected 81
+ROW create 8 | ok err=0
+ROW creator process | granted=0x103901
+ROW creator thread | granted=0x101c03
+ROW creator-of-child class61 | status=00000000 byte=81 len=1
+ROW creator-of-child class61-size4 | status=00000000 len=1
+ROW creator-of-child class61-size0 | status=c0000004 len=52428
+ROW creator-of-child extbasic | status=00000000 protected=1
+ROW creator-of-child levelinfo | ok=1 err=0 level=0x8
+ROW creator-of-child levelinfo-size8 | ok=0 err=24
+ROW dup process same-access | ok err=0 granted=0x103901
+ROW dup process VM_READ | fail err=5 granted=0
+ROW dup process QUERY_LIMITED | ok err=0 granted=0x1000
+ROW dup thread same-access | ok err=0 granted=0x101c03
+ROW dup thread GET_CONTEXT | fail err=5 granted=0
+ROW job assign | ok err=0
+ROW arch | 32-bit
+ROW open process TERMINATE | ok err=0 granted=0x1
+ROW open process CREATE_THREAD | fail err=5 granted=0
+ROW open process SET_SESSIONID | fail err=5 granted=0
+ROW open process VM_OPERATION | fail err=5 granted=0
+ROW open process VM_READ | fail err=5 granted=0
+ROW open process VM_WRITE | fail err=5 granted=0
+ROW open process DUP_HANDLE | fail err=5 granted=0
+ROW open process CREATE_PROCESS | fail err=5 granted=0
+ROW open process SET_QUOTA | ok err=0 granted=0x100
+ROW open process SET_INFORMATION | fail err=5 granted=0
+ROW open process QUERY_INFORMATION | fail err=5 granted=0
+ROW open process SUSPEND_RESUME | ok err=0 granted=0x800
+ROW open process QUERY_LIMITED | ok err=0 granted=0x1000
+ROW open process SET_LIMITED | ok err=0 granted=0x2000
+ROW open process DELETE | fail err=5 granted=0
+ROW open process READ_CONTROL | fail err=5 granted=0
+ROW open process WRITE_DAC | fail err=5 granted=0
+ROW open process WRITE_OWNER | fail err=5 granted=0
+ROW open process SYNCHRONIZE | ok err=0 granted=0x100000
+ROW open process MAXIMUM_ALLOWED | fail err=5 granted=0
+ROW open process GENERIC_READ | fail err=5 granted=0
+ROW open process GENERIC_WRITE | fail err=5 granted=0
+ROW open process GENERIC_EXECUTE | fail err=5 granted=0
+ROW open process GENERIC_ALL | fail err=5 granted=0
+ROW open process ALL_ACCESS | fail err=5 granted=0
+ROW open thread TERMINATE | fail err=5 granted=0
+ROW open thread SUSPEND_RESUME | ok err=0 granted=0x2
+ROW open thread ALERT | fail err=5 granted=0
+ROW open thread GET_CONTEXT | fail err=5 granted=0
+ROW open thread SET_CONTEXT | fail err=5 granted=0
+ROW open thread SET_INFORMATION | fail err=5 granted=0
+ROW open thread QUERY_INFORMATION | fail err=5 granted=0
+ROW open thread SET_THREAD_TOKEN | fail err=5 granted=0
+ROW open thread IMPERSONATE | fail err=5 granted=0
+ROW open thread DIRECT_IMPERSONATION | fail err=5 granted=0
+ROW open thread SET_LIMITED | ok err=0 granted=0x400
+ROW open thread QUERY_LIMITED | ok err=0 granted=0x800
+ROW open thread RESUME | ok err=0 granted=0x1000
+ROW open thread DELETE | fail err=5 granted=0
+ROW open thread READ_CONTROL | fail err=5 granted=0
+ROW open thread WRITE_DAC | fail err=5 granted=0
+ROW open thread WRITE_OWNER | fail err=5 granted=0
+ROW open thread SYNCHRONIZE | ok err=0 granted=0x100000
+ROW open thread MAXIMUM_ALLOWED | fail err=5 granted=0
+ROW open thread GENERIC_READ | fail err=5 granted=0
+ROW open thread GENERIC_WRITE | fail err=5 granted=0
+ROW open thread GENERIC_EXECUTE | fail err=5 granted=0
+ROW open thread GENERIC_ALL | fail err=5 granted=0
+ROW open thread ALL_ACCESS | fail err=5 granted=0
+ROW open debug | fail err=5
+ROW creator resume | ok err=0
+ROW arch | 32-bit
+ROW child peb | protected=1 light=1
+ROW child class61 | status=00000000 byte=81 len=1
+ROW child class61-size4 | status=00000000 len=1
+ROW child class61-size0 | status=c0000004 len=52428
+ROW child extbasic | status=00000000 protected=1
+ROW child levelinfo | ok=1 err=0 level=0x8
+ROW child levelinfo-size8 | ok=0 err=24
+ROW child exit | wait=0 code=0

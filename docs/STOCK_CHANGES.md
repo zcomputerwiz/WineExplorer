@@ -8124,3 +8124,22 @@ B216 launch (lab only: B244 merged onto X0's Wine `claude/b216-step2-1173` 1d75c
 WTSQueryUserToken and CreateProcessAsUser sees the page set and ticking at 64 and 32 bits, and neither server logged
 a refused or replaced sender (`WEX_SUITE_ONLY=s0_userlaunch`, 32 checks, ALL PASS). Those rows go into
 `s0_userlaunch` when B216 step 2 and B244 meet in a batch.
+
+## B238 WO-2: protected processes, server core with simulated protection (2026-12-05)
+
+Wine `claude/b238-wo2-server-core` on development 39b0b2b0 (not yet merged). First commit, on its own (B245, every
+build): `new_thread` into another process needs `PROCESS_CREATE_THREAD` on the handle unless the caller created the
+process (`server/process.h`: `initial_creator`, held until the initial thread exists; `process.c`, `thread.c`).
+Second commit, on its own (B247, every build): `new_thread` into a process whose last thread has exited fails with
+`STATUS_PROCESS_IS_TERMINATING` (`thread.c`); it crashed the wineserver. Then WO-2 itself. New `server/protection.c`;
+`server/process.c`, `process.h`, `thread.c`, `handle.c`, `debugger.c`, `device.c`, `session0_xproc.c`, `protocol.def`
+(`new_process` gains `protection`; `get_process_info` and `init_first_thread` gain a reply byte: protocol 1014;
+`protection` is an `unsigned short` in `new_process`'s padding, with `NEW_PROCESS_PROTECTION_*` for SAME, none and
+invalid); kernelbase `process.c` (level → `PS_PROTECTION` byte, `SAME` passed to the
+server, `GetProcessInformation(ProcessProtectionLevelInfo)`); ntdll `unix/process.c` (forwards the request,
+`ProcessProtectionInformation`, `IsProtectedProcess`), `unix/server.c` (PEB bits); wow64 `process.c` (class 61);
+`include/processthreadsapi.h` (`PROCESS_PROTECTION_LEVEL_INFORMATION`). Shipped builds still answer every protection
+request with 577 (B206); only a server built with `-DWEX_B238_PP_LAB_TEST` grants a level. The rules (handle checks,
+debug, jobs, the creator's rights, `resume_thread` accepting `THREAD_RESUME`, the initial thread of a protected
+process created only by its creator) apply in every build and change nothing for unprotected processes. Details,
+the implementation audit and results: `docs/PROTECTED_PROCESSES_WO2.md`.
