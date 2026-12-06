@@ -145,10 +145,41 @@ package identity or without the `runFullTrust` capability gets `E_ACCESSDENIED`.
 Each phase is a branch of its own, reviewed and batched on its own; phase 0 goes first because a record line written
 before the reader knows it breaks every application of that package.
 
-## Open questions for the reviewer
+## Review (2026-12-06): GO, with these decisions and conditions
 
-1. Broker as a separate `appservicebroker.exe` (proposed, like the token broker) or inside an existing per-user
-   process (the token broker, `explorer.exe`)?
-2. Relay through the broker (proposed) or a direct pipe pair handed to both ends?
-3. Is an environment marker acceptable for "started for the background", given that the activation data itself
-   comes from the broker?
+Decisions on the open questions:
+
+1. **A separate `appservicebroker.exe`**, on the token broker's pattern, so that a fault stays apart from the token
+   broker and `explorer.exe`; never in session 0.
+2. **Relay through the broker.** The client-side frame format stays independent of the transport, so that a direct
+   pipe pair remains possible later.
+3. **The environment marker is a hint without authority:**
+   (a) the broker decides that a process is a background launch by the process it started itself (the caller
+   binding's process), never by the variable;
+   (b) a process with the marker and no pending activation at the broker behaves as a plain launch, so a forged
+   marker gains nothing;
+   (c) `twinapi.appcore` removes the variable before the process can start a child, so no grandchild inherits it.
+
+Conditions for phases 1 to 5:
+
+* **Broker access:** besides the DACL, the broker refuses a caller whose token user SID or session ID differs from
+  its own.
+* **HOST:** a process registers as a provider only if its token's application is the one that declares the service
+  it registers for; being packaged is not enough. Negative test: another package's process tries HOST for it.
+* **Hostile frames:** a `ValueSet` is decoded in the receiving application, and the sender may be less trusted (an
+  AppContainer client sending to a full-trust companion). Every length is bounds-checked, nesting depth and element
+  count are capped, unknown type tags are refused; phase 3 has a garbage-input (fuzz) test. The broker enforces the
+  frame size cap before it forwards anything.
+* **Broker resources:** a total memory cap and a deadline for pending requests, besides the per-process caps, so
+  that a client that stops reading cannot grow the broker.
+* **Background-only providers** exit or are stopped when their task ends, with the Windows timing measured in
+  phase 2. Phase 4's check includes "no windowless provider left after the fixture", counted as the T1 leftover
+  check counts processes.
+* **Processes the broker starts** inherit no broker handles; the package token comes through the same server path
+  the activation manager uses, and the broker holds no new privilege.
+* **`FullTrustProcessLauncher`:** the executable must resolve inside the package root (canonical path, no `..`, no
+  link out of it); parameters come only from the manifest's parameter group, never from the caller; `runFullTrust`
+  is checked in the caller's token capabilities, not only in the catalog.
+* **Phase 0** changes no protocol (no shared numbering); the reader stays strict for every other keyword, and its
+  test shows that an unknown keyword is still refused.
+* Every phase's check includes a 32-bit run (the fixture's x86 build). The Store stays a lab-only black box.
