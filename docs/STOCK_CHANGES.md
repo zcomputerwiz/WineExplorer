@@ -8261,3 +8261,20 @@ Wine `claude/appsvc-catalog-checks` (350810ec on phase 0's 43106cd6), `docs/uwp/
   - test-wexappx: 75 checks, all pass, with the 64-bit and the 32-bit wexappx.exe.
   - Control with the phase 0 reader: exactly the 13 new records (device names and cross-checks) are accepted
     (0xc0000034), x64 and x86.
+
+## B254: a pending package context never follows a token into an impersonation duplicate (2026-12-06)
+
+Found in the review of the app-service broker. `set_token_package` gives an unused primary token a package context
+that is pending until the first executable image of the process it starts is checked against the application. The
+context followed every duplicate, so a desktop program could duplicate its own token as primary, give it any
+installed application's context, duplicate that as an impersonation token, impersonate it and open a pipe. The Wine
+server records that token as the pipe client's (B147), so a pipe server would read a package identity that no
+executable ever vouched for.
+
+Changes:
+- `server/token.c` (`token_duplicate`): a checked context follows every duplicate as before. A pending one follows
+  only primary duplicates (the activation manager and `CreateProcessAsUser` start the application with those, and
+  the image check settles them); an impersonation duplicate of a pending token gets no context.
+- Tests: `tests/uwp/appservice/broker` (`brokertest`): own token, primary duplicate with a package (set, pending,
+  readable), impersonation duplicate without (`STATUS_NOT_FOUND`); the broker's pipe opened while impersonating it
+  sees a desktop program (`HOST` refused, no family at the provider).
