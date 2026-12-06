@@ -11,7 +11,8 @@
 #   NAME      the installed test disks are NAME-bios and NAME-uefi (VMTEST_DIR, default /var/tmp/vmtest-gpt)
 #   --iso     install them first from FILE.iso (built with --unattended or not: the test's unattend.sif is put in),
 #             both firmwares at once, through Vintner Boot (install-unattended.sh, check-vintner.py)
-#   STAGE     defaults accounts classic rundialog popups shellrestart wayland startrec journal (all when none is named), or NAME=PHASE,PHASE
+#   STAGE     defaults accounts classic rundialog popups shellrestart wayland startrec journal (all when none is named),
+#             waylandrestart, uwpxaml (only when named), or NAME=PHASE,PHASE
 #             for other phases of safe-mode.sh. Each stage on each firmware is one job on its own overlay
 #             (NAME-STAGE-FW), so jobs do not share a disk. The overlays are forked from one provisioned baseline
 #             per firmware (NAME-base-FW: the test accounts and the provisioning boot, once; WEX_CHAIN_BASELINE=0
@@ -48,7 +49,7 @@ shift
 phases_of() {   # the safe-mode.sh phases of a stage; nothing for the defaults
     case "$1" in
         defaults) ;;
-        accounts|classic|rundialog|popups|startrec|shellrestart|journal) echo "$1" ;;
+        accounts|classic|rundialog|popups|startrec|shellrestart|journal|uwpxaml) echo "$1" ;;
         wayland) echo waylanddisplay waylandsafe waylandcmd ;;
         waylandrestart) echo waylandshellrestart ;;
         *=*) echo "${1#*=}" | tr ',' ' ' ;;
