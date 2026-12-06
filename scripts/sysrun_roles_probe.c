@@ -1117,9 +1117,17 @@ static void low_child(DWORD parent)
     if (OpenProcessToken(process, TOKEN_QUERY, &token))
     {
         check(token_integrity(token) == SECURITY_MANDATORY_MEDIUM_RID, "it reads the normal program's token: Medium integrity");
-        check(GetTokenInformation(token, TokenIsAppContainer, &value, sizeof(value), &len) && !value &&
-              GetTokenInformation(token, TokenIsRestricted, &value, sizeof(value), &len) && !value,
-              "it reads whether that token is an AppContainer or restricted one");
+        BOOL wow64 = FALSE, restricted_ok;
+
+        IsWow64Process(GetCurrentProcess(), &wow64);
+        /* Windows refuses TokenIsRestricted to a 32-bit process under WoW64 (BNPAD-2) */
+        if (wow64)
+            restricted_ok = !GetTokenInformation(token, TokenIsRestricted, &value, sizeof(value), &len) &&
+                            GetLastError() == ERROR_INVALID_PARAMETER;
+        else
+            restricted_ok = GetTokenInformation(token, TokenIsRestricted, &value, sizeof(value), &len) && !value;
+        check(GetTokenInformation(token, TokenIsAppContainer, &value, sizeof(value), &len) && !value && restricted_ok,
+              "it reads whether that token is an AppContainer or restricted one (WoW64: TokenIsRestricted refused)");
         CloseHandle(token);
     }
     else check(0, "OpenProcessToken(TOKEN_QUERY) of the normal program from Low integrity works");
