@@ -8238,3 +8238,13 @@ Wine `claude/b238-wo3-prereq` on development 33562177 (not yet merged), each com
   get the same rule (`narrow_inherited_handles()` in `handle.c`, called by `new_process` once the new process's
   protection is set); the `protection.c` header comment says duplication and inheritance are judged for the
   destination.
+
+## B257: a primary token is not a thread's token (2026-12-06)
+
+Wine `claude/b257-primary-thread-token` f60f62e0 (on development e38d1f91):
+
+- `server/token.c` (`security_set_thread_token`): a primary token given as a thread's impersonation token
+  (`SetThreadToken`, `NtSetInformationThread(ThreadImpersonationToken)`) is refused with `STATUS_BAD_TOKEN_TYPE`,
+  as measured on Windows 11 x64 and x86 (the process token too). `ImpersonateLoggedOnUser` still works: it duplicates a
+  primary token first. B99's identification-copy rule now sees impersonation tokens only. Test:
+  `dlls/advapi32/tests/security.c` (`test_primary_thread_token`, passes on Windows 11 at both widths).
