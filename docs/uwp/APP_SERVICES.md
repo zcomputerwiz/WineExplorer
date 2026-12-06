@@ -313,15 +313,21 @@ After the client end's review (E1-E4, 2026-12-06):
   and the sender is not charged (D2). While the complete messages alone are under the budget, the oldest message in
   progress is still acknowledged, so partly received messages cannot hold each other up. Buffers grow with the
   chunks received, not with the total a peer announces. Measured: 20 requests of 100 MB to a provider that holds
-  each for 1 s raise its working set by about 305 MB at most (x64 and x86), not the 2 GB of all of them.
+  each for 6 s raise its working set by about 400 MB at most (x64 and x86); the client end before E3 grew by
+  706-718 MB in the same row, which fails it (limit 550 MB). An application that keeps an `IAppServiceRequest`
+  alive keeps its bytes counted and so slows what that process receives: intended backpressure.
 * **Provider order (E4).** A provider's end holds its requests and its close until the host's callback for that
   connection has returned, so a request sent right after OpenAsync reaches the handler the callback subscribed.
 * One rule for the broker's token, `wex_token_is_ordinary_unelevated` (`wine/wex_pipe.h`): the broker checks its
   own process token with it, and the client end starts the broker only when its process token (never a thread's)
   passes it. `wex_token_is_ordinary` keeps admitting elevated tokens for its other callers (dwm_channel).
 * A request that comes after its end closed is not raised (work items are not ordered).
-* After the broker's pipe breaks, a process that hosted registers again after 1 s (five times at most), starting a
-  new broker if it may.
+* After the broker's pipe breaks, a process that hosted registers again (one rehoster per process): after 1, 2, 4 ...
+  s, at most 60 s apart, 20 tries per outage, starting a new broker if it may. A HOSTED ends the outage (the next
+  break starts from 1 s again); a refusal (E_ACCESSDENIED) or the last try gives up with an ERR. Work that cannot be
+  queued (thread pool exhausted) is cleaned up outside the link's lock; a provider's INCOMING then runs on the
+  reader thread, so its held requests are not held forever. Fixture: the broker is killed and kept away 2.5 s six
+  times; each time the same provider process answers again.
 
 **Who starts the broker (orchestrator's decision, 2026-12-06).** In phase 3 the client end starts it: when no broker
 pipe exists and the caller's token is ordinary (not AppContainer, Low, restricted or elevated), it runs
@@ -341,7 +347,7 @@ toward the package's in-process services then comes to the callback as the provi
 the caller's family (empty for a desktop program). Phase 4 moves the fixture to `BackgroundActivated`.
 
 **Fixture (`tests/uwp/appservice/client`, `run-client.sh`).** A desktop caller with no broker running and a packaged
-Host that provides `com.wineexplorer.probe` through the export, x64 and x86, 37 checks (E3's and E4's included): the measured errors and
+Host that provides `com.wineexplorer.probe` through the export, x64 and x86, 44 checks (E3's, E4's and six re-HOST cycles included): the measured errors and
 statuses, the unpackaged caller's HOST through the export refused, the caller's casing of the name and an empty
 caller family at the provider, four concurrent requests, a deferral, a request answered with nothing, a second
 response, an object value (0x8007065E), an 8 MB message, one over 128 MB (MessageSizeTooLarge), `ServiceClosed`

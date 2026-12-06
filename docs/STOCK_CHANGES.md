@@ -8323,3 +8323,6 @@ Review round (E1-E4, 2026-12-06):
   rule); `wex_token_is_ordinary` unchanged.
 - `dlls/windows.applicationmodel/tests/model.c`: the AppServiceConnection test waits for OpenAsync, which now
   completes on another thread.
+- Fixup (the review's condition): re-HOST retries with backoff (1, 2, 4 ... s, 60 s at most, 20 tries per outage,
+  ERR when it gives up), one rehoster per process, the count starting again with each HOSTED; work is queued only
+  after `as_cs` is left (N1), and a WORK_INCOMING that cannot be queued runs at once (N2).

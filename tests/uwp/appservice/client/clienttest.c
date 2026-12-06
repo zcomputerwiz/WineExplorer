@@ -12,7 +12,7 @@
  * The host answers by the request's "op": echo (the message back), name (the provider's AppServiceName and the
  * caller's family), defer (a deferral, answered 300 ms later from another thread), silent (no answer), twice (two
  * SendResponseAsync calls, the second's result in OUTDIR\twice.txt), close (answers, then closes its end), hold
- * (answers after 1 s), mem (its working set now and the largest since the last mem, in MB), quit. A connection opened
+ * (answers after 1 s), park (answers after 6 s; E3's raw sender), mem (its working set now and the largest since the last mem, in MB), quit. A connection opened
  * as "Com.WineExplorer.Probe" (that casing) makes the host's callback sleep 300 ms before it subscribes (E4).
  * Its ServiceClosed events go to OUTDIR\host-closed.txt. Build: build-clienttest.sh (winegcc, Wine's headers).
  */
@@ -434,6 +434,13 @@ static void host_request( struct handler *handler, IInspectable *sender, IInspec
         respond( request, reply, &hr );
         IPropertySet_Release( reply );
     }
+    else if (!wcscmp( op, L"pid" ))
+    {
+        reply = vs_new();
+        vs_put( reply, L"pid", pv_int( GetCurrentProcessId() ) );
+        respond( request, reply, &hr );
+        IPropertySet_Release( reply );
+    }
     else if (!wcscmp( op, L"defer" ))
     {
         struct deferred *work = calloc( 1, sizeof(*work) );
@@ -448,6 +455,15 @@ static void host_request( struct handler *handler, IInspectable *sender, IInspec
     else if (!wcscmp( op, L"hold" ))
     {
         Sleep( 1000 );
+        reply = vs_new();
+        vs_put( reply, L"held", pv_int( 1 ) );
+        respond( request, reply, &hr );
+        IPropertySet_Release( reply );
+    }
+    else if (!wcscmp( op, L"park" ))
+    {
+        /* E3's raw sender: longer than a 100 MB request takes to arrive, so requests pile up without backpressure */
+        Sleep( 6000 );
         reply = vs_new();
         vs_put( reply, L"held", pv_int( 1 ) );
         respond( request, reply, &hr );
@@ -842,7 +858,7 @@ static BOOL raw_pipe_name( WCHAR *name, size_t size )
     return TRUE;
 }
 
-/* count requests of an "op":"hold" set with a UInt8Array of size bytes, one after another on one connection */
+/* count requests of an "op":"park" set with a UInt8Array of size bytes, one after another on one connection */
 static void raw_flood( const WCHAR *family, unsigned int count, UINT32 size, LONG *answered, DWORD *elapsed )
 {
     static BYTE chunk[RAW_CHUNK];
@@ -873,13 +889,13 @@ static void raw_flood( const WCHAR *family, unsigned int count, UINT32 size, LON
     while (!raw.opened && !raw.broken && GetTickCount() - start < 30000) WaitForSingleObject( raw.room, 1000 );
     if (!raw.opened || raw.open_status) goto done;
 
-    /* the message: a set of two entries, "op" = "hold" and "b" = the bytes (zero) */
+    /* the message: a set of two entries, "op" = "park" and "b" = the bytes (zero) */
     p = chunk;
     *(UINT16 *)p = 0xffff; p += 2;   /* a set */
     *(UINT32 *)p = 2; p += 4;
     *(UINT32 *)p = 2; p += 4; memcpy( p, L"op", 4 ); p += 4;
     *(UINT16 *)p = PropertyType_String; p += 2;
-    *(UINT32 *)p = 4; p += 4; memcpy( p, L"hold", 8 ); p += 8;
+    *(UINT32 *)p = 4; p += 4; memcpy( p, L"park", 8 ); p += 8;
     *(UINT32 *)p = 1; p += 4; memcpy( p, L"b", 2 ); p += 2;
     *(UINT16 *)p = PropertyType_UInt8Array; p += 2;
     *(UINT32 *)p = size; p += 4;
@@ -929,6 +945,44 @@ static BOOL host_memory( IAppServiceConnection *connection, INT32 *cur, INT32 *m
     if (reply) IPropertySet_Release( reply );
     IPropertySet_Release( message );
     return ok;
+}
+
+static BOOL host_pid( IAppServiceConnection *connection, INT32 *pid )
+{
+    AppServiceResponseStatus status;
+    IPropertySet *message = op_message( L"pid" ), *reply = NULL;
+    BOOL ok;
+
+    send_message( connection, message, &status, &reply );
+    ok = status == AppServiceResponseStatus_Success && vs_int( reply, L"pid", pid );
+    if (reply) IPropertySet_Release( reply );
+    IPropertySet_Release( message );
+    return ok;
+}
+
+/* End the process that serves the broker's pipe and keep the pipe's name (*squat, a pipe of this process) until the
+ * caller closes it: nobody can start a broker meanwhile (a new one cannot create the first instance and exits; a
+ * client finds a server that is not the broker and refuses it). */
+static BOOL kill_broker( HANDLE *squat )
+{
+    WCHAR name[256];
+    ULONG pid = 0;
+    HANDLE pipe, process = NULL;
+    BOOL ok = FALSE;
+
+    *squat = INVALID_HANDLE_VALUE;
+    if (!raw_pipe_name( name, ARRAY_SIZE(name) )) return FALSE;
+    if ((pipe = wex_pipe_connect( name, 2000 )) == INVALID_HANDLE_VALUE) return FALSE;
+    if (wex_pipe_server_is( pipe, APPSERVICE_BROKER_IMAGE ) && GetNamedPipeServerProcessId( pipe, &pid ))
+        process = OpenProcess( PROCESS_TERMINATE | SYNCHRONIZE, FALSE, pid );
+    CloseHandle( pipe );
+    if (!process) return FALSE;
+    ok = TerminateProcess( process, 1 ) && !WaitForSingleObject( process, 10000 );
+    CloseHandle( process );
+    if (ok)
+        *squat = CreateNamedPipeW( name, PIPE_ACCESS_DUPLEX | FILE_FLAG_FIRST_PIPE_INSTANCE,
+                                   PIPE_TYPE_MESSAGE | PIPE_READMODE_MESSAGE, 1, 4096, 4096, 0, NULL );
+    return ok && *squat != INVALID_HANDLE_VALUE;
 }
 
 static int run_main( const WCHAR *family )
@@ -1114,8 +1168,10 @@ static int run_main( const WCHAR *family )
     close_connection( c2 );
     IAppServiceConnection_Release( c2 );
 
-    /* E3: 20 requests of 100 MB to a provider that holds each for 1 s: its memory stays near the receiver's budget
-     * (about 130 MB of messages; without it, every request would be in memory at once) */
+    /* E3: 20 requests of 100 MB to a provider that holds each for 6 s: its memory stays near the receiver's budget
+     * (about 130 MB of messages; measured about 400 MB of working set). Without it a request arrives every second or
+     * two and they pile up: the control run against the client end before E3 grew by 706-718 MB (with a 1 s hold it
+     * stayed at about 305 MB: the hold must outlast an arrival) */
     {
         INT32 base = 0, cur = 0, max = 0;
         LONG answered;
@@ -1127,9 +1183,44 @@ static int run_main( const WCHAR *family )
         raw_flood( family, 20, 100 * 1024 * 1024, &answered, &ms );
         check( answered == 20, "20 requests of 100 MB answered (%ld, %lu ms)", answered, ms );
         ok = host_memory( c1, &cur, &max );
-        /* the requests did land (a decoded one is 100 MB), but not all at once (2000 MB) */
-        check( ok && max - base >= 100 && max - base < 700,
+        /* the requests did land (a decoded one is 100 MB), but no more than the budget's worth at once */
+        check( ok && max - base >= 100 && max - base < 550,
                "the provider's working set grew by %d MB at most (from %d MB; now %d MB)", max - base, base, cur );
+    }
+
+    /* re-HOST: the broker ends and stays away for more than 2 s (this caller holds its pipe name: the provider's
+     * tries meanwhile fail and back off), six times (more than the old limit of five); each
+     * time this caller's open starts a new broker and waits there for the provider, which registers again on its own
+     * (the same process answers) */
+    {
+        INT32 pid = 0, again;
+        BOOL ok = host_pid( c1, &pid ), killed;
+        unsigned int cycle;
+        HANDLE squat;
+        DWORD start;
+
+        check( ok && pid, "the provider's process id: %d", pid );
+        close_connection( c1 );
+        IAppServiceConnection_Release( c1 );
+        for (cycle = 1; cycle <= 6; cycle++)
+        {
+            killed = kill_broker( &squat );
+            Sleep( 2500 );
+            if (squat != INVALID_HANDLE_VALUE) CloseHandle( squat );
+            start = GetTickCount();
+            c1 = connection_new( family, SERVICE );
+            hr = open_connection( c1, &open_status );
+            again = 0;
+            ok = hr == S_OK && open_status == AppServiceConnectionStatus_Success && host_pid( c1, &again );
+            check( killed && ok && again == pid, "broker down for 2.5 s (%u of 6): the provider is reachable again "
+                   "(open 0x%08lx, %d; pid %d; %lu ms)", cycle, (unsigned long)hr, open_status, again,
+                   GetTickCount() - start );
+            if (cycle < 6)
+            {
+                close_connection( c1 );
+                IAppServiceConnection_Release( c1 );
+            }
+        }
     }
 
     /* a connection released while open is closed: the provider sees it */
