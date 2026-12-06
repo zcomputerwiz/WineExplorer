@@ -322,18 +322,8 @@ class UwpXamlTests(unittest.TestCase):
                     with self.assertRaises(ValueError):
                         c.uwp_xaml_payloads('uwp-xaml')
 
-    def run_install(self, previous, verify_error=None, x86_classes=CLASSES):
-        """install_uwp_xaml over an earlier receipt listing PREVIOUS, with Wine, the downloads and the lock stubbed."""
-        receipts = self.machine.parent / 'component-receipts'
-        receipts.mkdir(exist_ok=True)
-        (receipts / 'uwp-xaml.json').write_text('{"classes": ' + str(previous).replace("'", '"') + '}')
-        (receipts / 'uwp-xaml.sha256').write_text('old\n')
-        calls = []
-
-        def verify(*args, **kwargs):
-            if verify_error:
-                raise verify_error
-
+    @staticmethod
+    def fake_wine(calls):
         class FakeWine:
             """MachineWine without Wine: reg.exe calls are recorded, the keys are missing."""
             def reg(self, *args, **kwargs):
@@ -348,7 +338,33 @@ class UwpXamlTests(unittest.TestCase):
 
             def wait_idle(self):
                 pass
+        return FakeWine
 
+    @staticmethod
+    def deleted_keys(calls):
+        """(view, class) of each class key deleted, and the views whose ComponentPath was deleted"""
+        def view(key):
+            return 'Wow6432Node' if '\\Wow6432Node\\' in key else 'Software'
+        classes = [(view(a[1]), a[1].rsplit('\\', 1)[1]) for a in calls
+                   if a[0] == 'delete' and 'ActivatableClassId' in a[1]]
+        paths = sorted(view(a[1]) for a in calls if a[0] == 'delete' and 'ComponentPath' in a)
+        return classes, paths
+
+    def run_install(self, previous, verify_error=None, x86_classes=CLASSES, arches=('x64', 'x86')):
+        """install_uwp_xaml over an earlier receipt listing PREVIOUS, with Wine, the downloads and the lock stubbed."""
+        receipts = self.machine.parent / 'component-receipts'
+        receipts.mkdir(exist_ok=True)
+        (receipts / 'uwp-xaml.json').write_text('{"classes": ' + str(previous).replace("'", '"') + '}')
+        (receipts / 'uwp-xaml.sha256').write_text('old\n')
+        calls = self.calls = []
+
+        def verify(*args, **kwargs):
+            if verify_error:
+                raise verify_error
+
+        FakeWine = self.fake_wine(calls)
+        pins = [p for p in ({'architecture': 'x64', 'sha256': 'p'}, {'architecture': 'x86', 'sha256': 'q'})
+                if p['architecture'] in arches]
         payloads = {'x64': archive(self.root / 'new64.zip'), 'x86': archive(self.root / 'new86.zip', classes=x86_classes)}
         self.imported = []
         real_import = FakeWine.import_file
@@ -361,8 +377,7 @@ class UwpXamlTests(unittest.TestCase):
                 patch.object(c, '_machine_maintenance', lambda: contextlib.nullcontext(FakeWine())), \
                 patch.object(c, 'license_text', lambda verb: ('terms', 'digest')), \
                 patch.object(c, 'is_installed', lambda *a, **k: False), \
-                patch.object(c, 'uwp_xaml_payloads', lambda verb: [{'architecture': 'x64', 'sha256': 'p'},
-                                                                   {'architecture': 'x86', 'sha256': 'q'}]), \
+                patch.object(c, 'uwp_xaml_payloads', lambda verb: pins), \
                 patch.object(c, 'cache_uwp_xaml_payload', lambda verb, cache, arch='x64': payloads[arch]), \
                 patch.object(c.subprocess, 'run', lambda *a, **k: None), \
                 patch.object(c, 'verify_uwp_xaml', verify):
@@ -371,10 +386,7 @@ class UwpXamlTests(unittest.TestCase):
                     c.install_uwp_xaml('uwp-xaml', 'digest')
             else:
                 c.install_uwp_xaml('uwp-xaml', 'digest')
-        # (view, class) of each class key deleted
-        deleted = [('Wow6432Node' if '\\Wow6432Node\\' in a[1] else 'Software', a[1].rsplit('\\', 1)[1]) for a in calls
-                   if a[0] == 'delete' and 'ActivatableClassId' in a[1]]
-        return receipts, deleted
+        return receipts, self.deleted_keys(calls)[0]
 
     @unittest.skipUnless(os.getuid() == 0, 'the cache and receipt checks want root-owned directories')
     def test_upgrade_unregisters_dropped_classes(self):
@@ -411,6 +423,38 @@ class UwpXamlTests(unittest.TestCase):
         self.assertFalse((self.machine / c.UWP_XAML_ROOT / 'x64').exists())
         self.assertFalse((self.machine / c.UWP_XAML_ROOT / 'x86').exists())
         self.assertEqual(self.imported, [])
+
+    @unittest.skipUnless(os.getuid() == 0, 'the cache and receipt checks want root-owned directories')
+    def test_dropped_architecture_loses_its_view(self):
+        old_x86 = self.machine / c.UWP_XAML_ROOT / 'x86'
+        old_x86.mkdir(parents=True)
+        (old_x86 / 'XamlShim.dll').write_bytes(b'old')
+        receipts, deleted = self.run_install(CLASSES, arches=('x64',))
+        self.assertEqual(sorted(deleted), [('Wow6432Node', n) for n in CLASSES])
+        self.assertEqual(self.deleted_keys(self.calls)[1], ['Wow6432Node'])
+        self.assertFalse(old_x86.exists())
+        self.assertTrue((self.machine / c.UWP_XAML_ROOT / 'x64' / 'XamlShim.dll').is_file())
+        self.assertNotIn('Wow6432Node', self.imported[0])
+        self.assertEqual(c.json.loads((receipts / 'uwp-xaml.json').read_text())['architectures'], ['x64'])
+
+    @unittest.skipUnless(os.getuid() == 0, 'the receipt must be root-owned')
+    def test_uninstall_with_an_old_format_receipt(self):
+        receipts = self.machine.parent / 'component-receipts'
+        receipts.mkdir()
+        files, classes = self.unpack(archive(self.root / 'old.zip'))
+        (receipts / 'uwp-xaml.json').write_text(c.json.dumps(
+            {'payload_architecture': 'x64', 'files': files, 'classes': classes}))
+        (receipts / 'uwp-xaml.sha256').write_text('old\n')
+        calls = []
+        with patch.object(c, 'MACHINE', self.machine), \
+                patch.object(c, '_machine_maintenance', lambda: contextlib.nullcontext(self.fake_wine(calls)())):
+            c.uninstall('uwp-xaml')
+        deleted, paths = self.deleted_keys(calls)
+        self.assertEqual(sorted(deleted), sorted((v, n) for v in ('Software', 'Wow6432Node') for n in CLASSES))
+        self.assertEqual(paths, ['Software', 'Wow6432Node'])
+        self.assertFalse((self.machine / c.UWP_XAML_ROOT / 'x64').exists())
+        self.assertFalse((receipts / 'uwp-xaml.json').exists())
+        self.assertFalse((receipts / 'uwp-xaml.sha256').exists())
 
     def test_no_winetricks_recipe(self):
         c.validate_recipe_files('uwp-xaml', self.root / 'no-winetricks')
