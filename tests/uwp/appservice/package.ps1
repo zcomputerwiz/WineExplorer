@@ -14,6 +14,7 @@ param(
     [switch]$ProviderFirst,   # variant: the Provider application first in the manifest
     [switch]$NoClientService, # variant: the Client application declares no service of its own
     [switch]$DuplicateService,# variant: the Provider declares the Client's service name too
+    [switch]$LargeSizes,      # variant: the Client also sends 32 and 64 MB messages
     [ValidatePattern('^[A-Za-z][A-Za-z0-9]{0,30}$')][string]$ProviderId = 'Provider'   # variant: another application id
 )
 $ErrorActionPreference = 'Stop'
@@ -29,6 +30,7 @@ $stage = Join-Path $work 'stage'
 New-Item -ItemType Directory -Path $stage | Out-Null
 Copy-Item -LiteralPath (Join-Path $build 'appsvc.exe'), (Join-Path $build 'companion.exe') -Destination $stage
 Copy-Item -LiteralPath (Join-Path $build 'appsvc.exe') -Destination (Join-Path $stage 'provider.exe')   # the Provider application's
+if ($LargeSizes) { Set-Content -LiteralPath (Join-Path $stage 'large-sizes') -Value 'appsvc.exe sends 32 and 64 MB messages' }
 Add-Type -AssemblyName System.Drawing
 foreach ($image in @(@('logo.png', 150), @('small.png', 44))) {
     $bitmap = New-Object System.Drawing.Bitmap ([int]$image[1]), ([int]$image[1])

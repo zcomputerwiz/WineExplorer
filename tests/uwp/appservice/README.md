@@ -30,7 +30,11 @@ For `package.ps1 -NoClientService`, compare with `expected-single-declarer.txt`.
 
 - `-ProviderFirst` (manifest order): the same results as the default.
 - `-ProviderId AProvider`: AProvider serves every service.
+- `-ProviderId aProvider`: aProvider serves every service, so the compare ignores case.
+- `-ProviderId client`: MakeAppx accepts the package, but registration refuses it (0x80073CF6).
 - `-DuplicateService`: MakeAppx refuses the package.
+- `-LargeSizes`: the Client also sends 16M- and 32M-character strings (32 and 64 MB). Both go through on x64 and
+  x86.
 
 `stable.txt` leaves out the per-connection lines. Two things vary between runs and architectures: the order in which
 connections arrive, and whether a refused open counts as a connection.
@@ -40,7 +44,7 @@ connections arrive, and whether a refused open counts as a connection.
 **Which process serves a service**
 
 - All in-process app services of a package are served by one application. It is the application whose Id comes first
-  in alphabetical order among the applications that declare an in-process service. The manifest order and which
+  in alphabetical order, ignoring case, among the applications that declare an in-process service. The manifest order and which
   application declared the service do not matter.
   - In the default package, Client serves `com.wineexplorer.probe` as well.
   - Without the Client's own service, Provider serves.
@@ -72,7 +76,8 @@ connections arrive, and whether a refused open counts as a connection.
 
 - Every primitive, array, DateTime, TimeSpan, Guid, Point, Size, Rect, nested ValueSet and null round-trips unchanged.
 - A Uri object fails with 0x8007065E.
-- A string of 4,194,304 characters (8 MB) goes through; no size limit was hit.
+- A string of 4,194,304 characters (8 MB) goes through, and so does one of 33,554,432 characters (64 MB, with
+  `-LargeSizes`). No size limit was hit.
 - A request the provider completes without SendResponseAsync gives status 0 and an empty message.
 - A second SendResponseAsync gives 0x8000000E.
 - A deferral works.

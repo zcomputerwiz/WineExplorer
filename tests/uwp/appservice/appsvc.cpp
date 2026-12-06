@@ -343,8 +343,21 @@ static void client_checks()
                               response.Message().HasKey(L"key with spaces ä")));
     }
 
-    /* message sizes: a string of N characters */
-    for (uint32_t chars : { 1024u, 16384u, 65536u, 262144u, 1048576u, 4194304u })
+    /* message sizes: a string of N characters; 16 and 32 M characters (32 and 64 MB) only in a package built with
+     * package.ps1 -LargeSizes, which puts the file large-sizes next to the executable */
+    std::vector<uint32_t> sizes { 1024u, 16384u, 65536u, 262144u, 1048576u, 4194304u };
+    {
+        wchar_t path[MAX_PATH];
+        DWORD len = GetModuleFileNameW(nullptr, path, MAX_PATH);
+        std::wstring marker(path, len);
+        marker = marker.substr(0, marker.find_last_of(L'\\') + 1) + L"large-sizes";
+        if (len && len < MAX_PATH && GetFileAttributesW(marker.c_str()) != INVALID_FILE_ATTRIBUTES)
+        {
+            sizes.push_back(16777216u);
+            sizes.push_back(33554432u);
+        }
+    }
+    for (uint32_t chars : sizes)
     {
         auto message = op_message(L"size");
         message.Insert(L"data", PropertyValue::CreateString(hstring(std::wstring(chars, L'x'))));
