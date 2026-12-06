@@ -3606,14 +3606,30 @@ def verify_uwp_xaml(machine, data, full=False):
 def uwp_xaml_unregister(wine, classes):
     """Delete the class keys and ComponentPath (and the Xaml key when nothing else is in it) in both registry views;
     missing keys are fine."""
-    uwp_xaml_unregister_classes(wine, classes)
     for view in UWP_XAML_VIEWS.values():
-        key = 'HKLM\\' + view + '\\Wine\\Xaml'
-        wine.reg('delete', key, '/v', 'ComponentPath', '/f')
-        query = wine.reg('query', key)
-        if query.returncode == 0 and 'REG_' not in query.stdout.decode('utf-8', 'replace'):
-            wine.reg('delete', key, '/f')
+        uwp_xaml_unregister_view(wine, view, classes)
     wine.wait_idle()
+
+
+def uwp_xaml_unregister_view(wine, view, classes):
+    """In one registry view: delete the class keys and ComponentPath (and the Xaml key when nothing else is in it)."""
+    for name in classes:
+        wine.reg('delete', 'HKLM\\' + view + '\\Microsoft\\WindowsRuntime\\ActivatableClassId\\' + name, '/f')
+    key = 'HKLM\\' + view + '\\Wine\\Xaml'
+    wine.reg('delete', key, '/v', 'ComponentPath', '/f')
+    query = wine.reg('query', key)
+    if query.returncode == 0 and uwp_xaml_key_is_empty(query.stdout.decode('utf-8', 'replace'), view):
+        wine.reg('delete', key, '/f')
+
+
+def uwp_xaml_key_is_empty(output, view):
+    """Whether `reg query` (without /s) of the view's Wine\\Xaml key lists neither values nor subkeys: a delete /f
+    would take a whole tree, so only an empty key goes."""
+    if 'REG_' in output:
+        return False
+    tail = '\\' + view.lower() + '\\wine\\xaml\\'
+    prefixes = tuple(root + tail for root in ('hkey_local_machine', 'hklm'))
+    return not any(line.strip().lower().startswith(prefixes) for line in output.splitlines())
 
 
 def uwp_xaml_previous_classes(receipt_dir, verb):
@@ -3747,6 +3763,7 @@ def install_uwp_xaml(verb, accepted_digest):
             # an architecture this version no longer has: its directory and its view's registration go
             for arch in UWP_XAML_VIEWS:
                 if arch not in arches:
+                    uwp_xaml_unregister_view(wine, UWP_XAML_VIEWS[arch], sorted(set(classes) | set(previous)))
                     uwp_xaml_remove_directory(MACHINE, arch)
             with tempfile.NamedTemporaryFile(mode='w', encoding='utf-8', newline='', dir=CACHE, prefix='.uwp-xaml-',
                                              suffix='.reg', delete=False) as out:

@@ -180,8 +180,9 @@
 #                                 services run, and that an unlisted service is refused. Needs a Wine with phase B.
 #                                 waylanddisplay needs display-probe32.exe and display-probe64.exe there too
 #                                 (installer/tests/display-probe.c).
-#   WEX_TEST_XAML_ZIP             uwpxaml: the component's pinned zips, space-separated paths (xamlshim-V-win-x64.zip
-#                                 and xamlshim-V-win-x86.zip), put in the image's component cache before the start, so
+#   WEX_TEST_XAML_ZIP             uwpxaml: the component's pinned zips, space-separated paths without spaces in them
+#                                 (xamlshim-V-win-x64.zip and xamlshim-V-win-x86.zip), put in the image's component
+#                                 cache before the start, so
 #                                 the guest does not download them (the terms are still fetched); checked against the
 #                                 pins by the backend as a download would be
 #   WEX_TEST_SAFE_BOX=required    a Safe Mode logon must show the message box (work order C2); by default (optional)
@@ -2953,10 +2954,11 @@ uwpxaml_files() {   # uwpxaml_files on|off: the check helper (and WEX_TEST_XAML_
     if [ "$1" = on ]; then
         install -D -m 755 "$HERE/uwpxaml-check.py" "$MNT$PROBES/uwpxaml-check.py" &&
         if [ -n "$XAML_ZIP" ]; then
-            install -d -m 700 -o 0 -g 0 "$cache" "$cache/uwp-xaml" &&
-                for zip in $XAML_ZIP; do
-                    install -m 600 -o 0 -g 0 "$zip" "$cache/uwp-xaml/$(basename "$zip")" || break
-                done
+            install -d -m 700 -o 0 -g 0 "$cache" "$cache/uwp-xaml" || { detach; return 1; }
+            for zip in $XAML_ZIP; do
+                install -m 600 -o 0 -g 0 "$zip" "$cache/uwp-xaml/$(basename "$zip")" ||
+                    { echo "cannot put $zip in the image's component cache"; detach; return 1; }
+            done
         fi
     else
         rm -f "$MNT$PROBES/uwpxaml-check.py" "$MNT/var/tmp/wex-test-uwpxaml-classes.txt" \

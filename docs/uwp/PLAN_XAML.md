@@ -361,6 +361,8 @@ change. The Win32 build of `tests/uwp/xaml/cx-probe` (C++/CX, `/O2`) runs every 
 `IPropertyValue`: a WinRT caller of an `IReference<T>` result calls `get_Value` (slot 6) without a `QueryInterface`,
 and slot 6 of `IPropertyValue` is `get_Type`, a 4-byte enum, which overwrote the probe's 1-byte bool from
 `CheckBox.IsChecked` (on x86 a stack cookie failure; on x64 `IsChecked` read as true whatever its value).
+The 0.3.5 terms differ from 0.3.4's, so users who accepted the earlier terms accept again before the upgrade. A later
+version that drops an architecture takes that view's classes and `ComponentPath` away with its directory.
 
 Open points that step 2b (Wine side) settles: whether CoreCLR starts cleanly inside the UWP process that Wine's
 launcher made (package identity, `ms-appx` paths); the cost of starting the runtime (time to first frame);

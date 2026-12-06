@@ -358,3 +358,6 @@ hands boxed values out as `IReference<T>`. Before, `ToggleButton.IsChecked` retu
 `get_Type`: the caller's `get_Value` wrote 11 (`PropertyType_Boolean`) into its bool, so `IsChecked` read as true whatever
 its value. The Calculator on the release zip (s1174b): clicks and keys compute 7 + 5 = 12. `uwp-xaml` pins both zips;
 setup installs x86 into `Xaml\x86` and registers it in the 32-bit view (`docs/uwp/PLAN_XAML.md`, "32-bit applications").
+The terms text of 0.3.5 differs from 0.3.4's, so its digest moved: a machine that accepted the earlier terms shows them
+again, and the upgrade waits until they are accepted. A version without x86 removes the 32-bit view's classes and
+`ComponentPath` along with `Xaml\x86`.
