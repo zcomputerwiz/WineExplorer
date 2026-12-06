@@ -133,6 +133,19 @@
 #   waylandshellrestart  shellrestart in the Wayland session (B120): Notepad is open (Run), the shell's explorer is killed
 #                (kill -9), the supervisor starts it again, and the desktop is back; Notepad is still running and still
 #                opens a dialog (Ctrl+O), as on XP, where the programs survive the shell. Only when named.
+#   uwpxaml      setup's optional component uwp-xaml (XAML for UWP applications) on the installed image, in a normal
+#                start with the test user logged on, through the setup backend as its front end calls it (as root):
+#                --prepare-terms (the terms from the pinned release), --install with the accepted digest (the payload
+#                downloaded, checked, unpacked into the machine root and registered through session 0), then
+#                --uninstall. installer/tests/uwpxaml-check.py reads the result with the backend's own checks: before,
+#                nothing installed; after the install, the backend's verification passes, the directory, ComponentPath
+#                and every class of the receipt registered to windows.ui.xaml.dll; after the uninstall, none of them.
+#                The guest downloads from GitHub (QEMU's user network) unless WEX_TEST_XAML_ZIP names the zip, which is
+#                then put in the component cache before the start. The log says which source the install used and,
+#                for the cache, the zip's digest against the backend's pin; a cached zip that is not the pinned one
+#                (a pin change without a new cache) fails the phase instead of falling back to a download. The
+#                prepared terms (under /etc) and the helper are removed on the stopped disk afterwards, outside the
+#                records. Only when named, or in the chain's default stages.
 # Provisioning also gives the Administrator account a random test password ($OUT/admin-password) and adds the
 # account wexhidden ("Hidden Test", no password) with a value of 0 under SpecialAccounts\UserList in the logon
 # prefix's registry.
@@ -165,6 +178,9 @@
 #                                 services run, and that an unlisted service is refused. Needs a Wine with phase B.
 #                                 waylanddisplay needs display-probe32.exe and display-probe64.exe there too
 #                                 (installer/tests/display-probe.c).
+#   WEX_TEST_XAML_ZIP             uwpxaml: the component's pinned zip (xamlshim-0.3.3-win-x64.zip), put in the image's
+#                                 component cache before the start, so the guest does not download it (the terms are
+#                                 still fetched); checked against the pin by the backend as a download would be
 #   WEX_TEST_SAFE_BOX=required    a Safe Mode logon must show the message box (work order C2); by default (optional)
 #                                 the box is answered when it appears, for images whose Explorer has none
 #   WEX_TEST_USER                 the account that logs on (default wineuser); it also logs on on the serial console
@@ -204,7 +220,7 @@ done
 [ "$SOURCE" != "$TEST" ] || { echo "TEST_VM must differ from SOURCE_VM"; exit 2; }
 for phase in "${PHASES[@]}"; do
     case "$phase" in
-        safe|safenet|safecmd|nowine|bootlog|vga|startnormal|oschoices|normal|lastgood|lastgoodgen|vfailed|vlasttry|accounts|waylandsafe|waylandcmd|waylandauto|waylanddisplay|shellkeys|waylandshellkeys|vgafailed|waylandlogon|waylandfallback|waylandxlock|startrec|classic|blanklock|rundialog|popups|shellrestart|waylandshellrestart|debugmode|perf|journal) ;;
+        safe|safenet|safecmd|nowine|bootlog|vga|startnormal|oschoices|normal|lastgood|lastgoodgen|vfailed|vlasttry|accounts|waylandsafe|waylandcmd|waylandauto|waylanddisplay|shellkeys|waylandshellkeys|vgafailed|waylandlogon|waylandfallback|waylandxlock|startrec|classic|blanklock|rundialog|popups|shellrestart|waylandshellrestart|debugmode|perf|journal|uwpxaml) ;;
         *) echo "Unknown phase: $phase"; exit 2 ;;
     esac
 done
@@ -229,6 +245,8 @@ if [ -n "$PROBE_DIR" ]; then
         [ -f "$PROBE_DIR/safeboot-probe$bits.exe" ] || { echo "No $PROBE_DIR/safeboot-probe$bits.exe"; exit 2; }
     done
 fi
+XAML_ZIP=${WEX_TEST_XAML_ZIP:-}
+[ -z "$XAML_ZIP" ] || [ -f "$XAML_ZIP" ] || { echo "No $XAML_ZIP"; exit 2; }
 case " ${PHASES[*]} " in
     *" accounts "*)
         [ "$FILES" != branch ] || [ -n "$WINE_TAR" ] \
@@ -1848,6 +1866,53 @@ phase_journal() {   # the journal bridge, in a normal start: see the header
     shutdown_vm
 }
 
+uwpxaml_state() {   # the uwp-xaml component's state line (installer/tests/uwpxaml-check.py state), as root
+    as_root "python3 $PROBES/uwpxaml-check.py state" 120 | tr -d '\r' | grep '^installed=' | tail -n 1
+}
+
+phase_uwpxaml() {   # setup's component uwp-xaml: install and uninstall through the backend; see the header
+    local out digest n t0
+    start_vm
+    desktop 600
+    out=$(uwpxaml_state)
+    echo "  before: $out"
+    case "$out" in "installed=no receipt=no dir=no path=no "*) ;; *) fail "uwp-xaml is not absent on the fresh image: ${out:-no answer}" ;; esac
+    # where the payload comes from, against the installed backend's pin: a cached zip that is not the pinned one is a
+    # failure, never a quiet download (the host's cache must change with the pin)
+    out=$(as_root "python3 $PROBES/uwpxaml-check.py source" 120 | tr -d '\r' | grep '^source=' | tail -n 1)
+    echo "  payload: $out"
+    case "$out" in
+        "source=cache "*" match=yes") echo "  payload source: cache (WEX_TEST_XAML_ZIP), digest checked against the pin" ;;
+        "source=cache "*) fail "the cached zip does not match the backend's pin (stale WEX_TEST_XAML_ZIP?): $out" ;;
+        "source=download "*" stale=-")
+            [ -z "$XAML_ZIP" ] || fail "WEX_TEST_XAML_ZIP $(basename "$XAML_ZIP") is not the pinned payload's name: $out"
+            echo "  payload source: download (no cached zip)" ;;
+        "source=download "*) fail "the cache holds a zip that is not the pinned one (stale after a pin change): $out" ;;
+        *) fail "no answer about the payload's source: ${out:-none}" ;;
+    esac
+    # the terms, as Review terms fetches them (a small text from the pinned release)
+    out=$(as_root "/usr/local/bin/wex-components --prepare-terms uwp-xaml 2>&1; echo prepare-rc=\$?" 300 | tr -d '\r')
+    grep -q '^prepare-rc=0$' <<< "$out" || { grep -v '^prepare-rc=' <<< "$out" | tail -n 5 | sed 's/^/  /'; fail "--prepare-terms failed"; }
+    digest=$(as_root "python3 $PROBES/uwpxaml-check.py digest" 120 | tr -d '\r' | sed -n 's/^digest=\([0-9a-f]\{64\}\)$/\1/p' | tail -n 1)
+    [ -n "$digest" ] || fail "no accepted digest from the prepared terms"
+    # the install, as the front end starts it after Accept (download, check, unpack, registration through session 0)
+    t0=$SECONDS
+    out=$(as_root "/usr/local/bin/wex-components --install uwp-xaml $digest 2>&1; echo install-rc=\$?" 1200 | tr -d '\r')
+    echo "  install: $((SECONDS - t0)) s"
+    grep -q '^install-rc=0$' <<< "$out" || { grep -v '^install-rc=' <<< "$out" | tail -n 8 | sed 's/^/  /'; fail "--install uwp-xaml failed"; }
+    out=$(uwpxaml_state)
+    echo "  installed: $out"
+    n=$(sed -n 's/.* classes=\([0-9]*\)\/\1 .*/\1/p' <<< "$out")
+    case "$out" in "installed=yes receipt=yes dir=yes path=yes "*) ;; *) fail "the installed component does not verify: ${out:-no answer}" ;; esac
+    [ "${n:-0}" -gt 0 ] || fail "not every class of the receipt is registered to windows.ui.xaml.dll: $out"
+    out=$(as_root "/usr/local/bin/wex-components --uninstall uwp-xaml 2>&1; echo uninstall-rc=\$?" 600 | tr -d '\r')
+    grep -q '^uninstall-rc=0$' <<< "$out" || { grep -v '^uninstall-rc=' <<< "$out" | tail -n 8 | sed 's/^/  /'; fail "--uninstall uwp-xaml failed"; }
+    out=$(uwpxaml_state)
+    echo "  uninstalled: $out"
+    case "$out" in "installed=no receipt=no dir=no path=no classes=0/$n "*) ;; *) fail "the uninstall left something behind: ${out:-no answer}" ;; esac
+    shutdown_vm
+}
+
 phase_oschoices() {   # work order D3: Return to OS Choices Menu
     open_menu
     select_row "$ROW_OSCHOICES"
@@ -2877,6 +2942,25 @@ hide_wine() {   # hide_wine on|off: /usr/local/bin/wine away for the nowine phas
     return $rc
 }
 
+uwpxaml_files() {   # uwpxaml_files on|off: the check helper (and WEX_TEST_XAML_ZIP in the component cache) for the
+                    # uwpxaml phase; then the helper, its class list and the prepared terms away (outside the records)
+    local cache=$MNT/var/cache/winetricks rc
+    attach rw || return 1
+    if [ "$1" = on ]; then
+        install -D -m 755 "$HERE/uwpxaml-check.py" "$MNT$PROBES/uwpxaml-check.py" &&
+        if [ -n "$XAML_ZIP" ]; then
+            install -d -m 700 -o 0 -g 0 "$cache" "$cache/uwp-xaml" &&
+                install -m 600 -o 0 -g 0 "$XAML_ZIP" "$cache/uwp-xaml/$(basename "$XAML_ZIP")"
+        fi
+    else
+        rm -f "$MNT$PROBES/uwpxaml-check.py" "$MNT/var/tmp/wex-test-uwpxaml-classes.txt" \
+            "$MNT/etc/wineexplorer/component-licenses/uwp-xaml.json"
+    fi
+    rc=$?
+    detach
+    return $rc
+}
+
 overall=0
 summary=()
 for PHASE in "${PHASES[@]}"; do
@@ -2884,6 +2968,7 @@ for PHASE in "${PHASES[@]}"; do
     if [ "$PHASE" = nowine ]; then hide_wine on || die "cannot hide /usr/local/bin/wine"; fi
     case "$PHASE" in vfailed|vlasttry|vgafailed) delay_logon on || die "cannot hold the logon screen back" ;; esac
     if [ "$PHASE" = waylandfallback ]; then break_compositor on || die "cannot replace wexcomp"; fi
+    if [ "$PHASE" = uwpxaml ]; then uwpxaml_files on || die "cannot install the uwp-xaml check"; fi
     echo "=== $PHASE ($(date +%T))"
     ( "phase_$PHASE" ) 2>&1 | tee "$OUT/$PHASE.log"
     rc=${PIPESTATUS[0]}
@@ -2894,6 +2979,7 @@ for PHASE in "${PHASES[@]}"; do
     if [ "$PHASE" = nowine ]; then hide_wine off || die "cannot put /usr/local/bin/wine back"; fi
     case "$PHASE" in vfailed|vlasttry|vgafailed) delay_logon off || die "cannot remove the logon delay" ;; esac
     if [ "$PHASE" = waylandfallback ]; then break_compositor off || die "cannot put wexcomp back"; fi
+    if [ "$PHASE" = uwpxaml ]; then uwpxaml_files off || die "cannot remove the uwp-xaml check"; fi
     # startrec failed between its changes and their restoration: what it changed is its own, not the boot's
     if [ "$PHASE" = startrec ] && [ -f "$OUT/startrec-restore" ]; then
         startrec_restore || die "cannot put startrec's changes back"
