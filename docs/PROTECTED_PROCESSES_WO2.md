@@ -260,7 +260,7 @@ probe modes in `scripts/b238-pp-probe.c`: `exited`, `pcreate`, `d1`, `d2`, `d3`.
 (Windows 11 build 26300, unelevated, `C:\Excluded\b238`), `wo3-normal-64.txt`/`-32.txt` (normal build),
 `wo3-lab-64.txt`/`-32.txt` (lab server). The lab rows are identical at both widths.
 
-**Normal build = Windows:** the 89 host rows of each width (exited, d2, d1, pcreate, d3; most protected rows are
+**Normal build = Windows:** the 108 host rows of each width (exited, d2, d1, pcreate, d3; most protected rows are
 577 on both) are identical in the normal build after the commits below. Two differed before them.
 
 Wine commits, each on its own:
@@ -311,9 +311,46 @@ child's handles into an unrelated process) and the ordering row above.
   | `SILENT_BREAKAWAY_OK` | not in the job | not in the job |
 
   Before the fix, levels 3, 4, 7 were created outside a job that forbids breakaway.
-- **D1 (`d1 HOLDER TARGET`), open:** a dominating holder (1 over 2, 1 over 3, 8 over 8) duplicates its full handle
-  (`0x1fffff`) into an unrelated unprotected process, which then holds the full mask; a grown mask (`VM_READ`,
-  `GET_CONTEXT`) passes too, since the check judges the caller only. An unprotected holder's handles stay within the
-  allowed set (same access passes, growth fails with 5). The reviewer's proposal (apply
-  `protection_permits(obj, access, destination)` to every duplication of a protected target) would close it; Windows
-  cannot be measured here, so this needs a decision before WO-9.
+- **D1 (`d1 HOLDER TARGET`), fixed (commit 6 below):** before the fix, a dominating holder (1 over 2, 1 over 3,
+  8 over 8) duplicated its full handle (`0x1fffff`) into an unrelated unprotected process, which then held the full
+  mask; a mask within the source's (`VM_READ`, `GET_CONTEXT`) passed too, since only a grown mask was checked
+  against the destination.
+
+### D1: duplication is checked against the destination
+
+6. **D1 fix** (orchestrator's decision, 2026-12-06): a duplicate of a handle to a protected process or thread gets
+   what the destination may hold. A destination that dominates the target keeps the mask; otherwise
+   `DUPLICATE_SAME_ACCESS` is narrowed to the destination's allowed set, and an explicit mask is judged whole, as a
+   direct open by the destination would be (5 if anything is outside the set). Global duplicates of protected
+   targets stay refused. `server/protection.c` `protection_duplicate_access()`, called from `duplicate_handle()`.
+
+**Source, not a measurement:** Windows' process and thread open procedure also runs for a duplication and checks
+the destination process (documented behaviour). It cannot be measured on the host: no protected holder can be made
+there (577 at every level for this probe and for Microsoft-signed programs).
+
+Lab rows (`d1 HOLDER TARGET`; each duplicate is read back from the destination without closing it):
+
+| Holder → target | Destination | Same access | `PROCESS_ALL_ACCESS` | `QUERY_LIMITED` | `VM_READ` / `GET_CONTEXT` |
+|---|---|---|---|---|---|
+| unprotected → 1, 2 | unprotected | `0x103901` (process), `0x101c02` (thread: the creator-only `THREAD_TERMINATE` dropped) | 5 | `0x1000` | 5 |
+| unprotected → 3 | unprotected | `0x103800` / `0x101c00` (creator-only terminate dropped) | 5 | `0x1000` | 5 |
+| 1 → 2, 1 → 3, 8 → 8 | unprotected | narrowed to the allowed set: `0x103901` / `0x101c02` (2, 8), `0x103800` / `0x101c00` (3) | 5 | `0x1000` | 5 |
+| 1 → 2, 1 → 3, 8 → 8 | protected at the holder's level (dominates) | `0x1fffff` | `0x1fffff` | `0x1000` | `0x10` / `0x8` |
+
+The exact masks of every row are in `docs/b238/wo3-lab-64.txt` (`=== d1` sections); the normal build and the host
+give full access everywhere, as no target is protected.
+
+**Known limit (lab only, fails safe):** on Wine, `DuplicateHandle` from another process with
+`DUPLICATE_CLOSE_SOURCE` runs as an APC in the source process, and the server first duplicates the destination
+process handle into it. When the destination is protected and the source process does not dominate it, that
+handle is now narrowed and lacks `PROCESS_DUP_HANDLE`, so the call fails with 5 (rows `... close-source`). Windows
+does this in the caller's context and succeeds. Before D1 the same path handed the unprotected source process a
+full handle to the protected caller. Doing it without the APC is a WO-9 item.
+
+### Open for WO-9
+
+- **Signer dominance (4 over 3):** `protection_dominates()` orders signers by number, so Lsa light creates and
+  dominates Antimalware light (`pcreate 4 3` succeeds, `3 4` fails with 5). That is an assumption, not a
+  measurement; public descriptions of Windows' table suggest such pairs are not ordered by number. No dominance
+  table is built until it can be measured; no Wine image pairs those signers today.
+- **`DUPLICATE_CLOSE_SOURCE` from another process into a protected destination:** the APC path above.

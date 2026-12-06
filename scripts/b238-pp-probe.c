@@ -645,10 +645,15 @@ static void d1_dup_row( const char *what, HANDLE h, HANDLE helper, DWORD access,
     if (!ok) { printf( "ROW d1 %s | fail err=%lu\n", what, GetLastError() ); return; }
     /* read what the helper holds: bring it back with the same access */
     SetLastError( 0xdeadbeef );
-    ok = DuplicateHandle( helper, remote, GetCurrentProcess(), &back, 0, FALSE,
-                          DUPLICATE_SAME_ACCESS | DUPLICATE_CLOSE_SOURCE );
+    ok = DuplicateHandle( helper, remote, GetCurrentProcess(), &back, 0, FALSE, DUPLICATE_SAME_ACCESS );
     printf( "ROW d1 %s | ok back=%s err=%lu granted=%#lx\n", what, ok ? "ok" : "fail", ok ? 0 : GetLastError(),
             ok ? granted( back ) : 0 );
+    if (ok) CloseHandle( back );
+    /* and again, closing the helper's copy (on Wine an APC in the helper, which needs a handle to this process) */
+    SetLastError( 0xdeadbeef );
+    ok = DuplicateHandle( helper, remote, GetCurrentProcess(), &back, 0, FALSE,
+                          DUPLICATE_SAME_ACCESS | DUPLICATE_CLOSE_SOURCE );
+    printf( "ROW d1 %s close-source | %s err=%lu\n", what, ok ? "ok" : "fail", ok ? 0 : GetLastError() );
     if (ok) CloseHandle( back );
 }
 
@@ -658,6 +663,7 @@ static int d1_holder( const char *self, const char *level, const char *image )
 {
     PROCESS_INFORMATION pi, wi;
     char cmd[2 * MAX_PATH + 16];
+    unsigned int i;
     BOOL ok;
 
     target_cmd( cmd, sizeof(cmd), self, image );
@@ -665,19 +671,33 @@ static int d1_holder( const char *self, const char *level, const char *image )
     printf( "ROW d1 create %s | %s err=%lu\n", level, ok ? "ok" : "fail", ok ? 0 : GetLastError() );
     if (!ok) return 0;
     printf( "ROW d1 holder handles | process=%#lx thread=%#lx\n", granted( pi.hProcess ), granted( pi.hThread ) );
-    snprintf( cmd, sizeof(cmd), "\"%s\" wait", self );
-    if (!spawn( self, cmd, NULL, 0, FALSE, &wi ))
+    /* two destinations: an unprotected helper, and one protected at the holder's own level (SAME: it dominates
+     * the target whenever the holder does; for an unprotected holder it is unprotected too) */
+    for (i = 0; i < 2; i++)
     {
-        printf( "ROW d1 helper | create error %lu\n", GetLastError() );
-        close_pi( &pi, TRUE );
-        return 0;
+        const char *dest = i ? "same-level" : "unprotected";
+        char what[64];
+
+        snprintf( cmd, sizeof(cmd), "\"%s\" wait", self );
+        if (!spawn( self, cmd, i ? "same" : NULL, 0, FALSE, &wi ))
+        {
+            printf( "ROW d1 %s helper | create error %lu\n", dest, GetLastError() );
+            continue;
+        }
+        snprintf( what, sizeof(what), "%s process same-access", dest );
+        d1_dup_row( what, pi.hProcess, wi.hProcess, 0, DUPLICATE_SAME_ACCESS );
+        snprintf( what, sizeof(what), "%s process ALL_ACCESS", dest );
+        d1_dup_row( what, pi.hProcess, wi.hProcess, PROCESS_ALL_ACCESS, 0 );
+        snprintf( what, sizeof(what), "%s process QUERY_LIMITED", dest );
+        d1_dup_row( what, pi.hProcess, wi.hProcess, PROCESS_QUERY_LIMITED_INFORMATION, 0 );
+        snprintf( what, sizeof(what), "%s process VM_READ", dest );
+        d1_dup_row( what, pi.hProcess, wi.hProcess, PROCESS_VM_READ, 0 );
+        snprintf( what, sizeof(what), "%s thread same-access", dest );
+        d1_dup_row( what, pi.hThread, wi.hProcess, 0, DUPLICATE_SAME_ACCESS );
+        snprintf( what, sizeof(what), "%s thread GET_CONTEXT", dest );
+        d1_dup_row( what, pi.hThread, wi.hProcess, THREAD_GET_CONTEXT, 0 );
+        close_pi( &wi, TRUE );
     }
-    d1_dup_row( "process same-access", pi.hProcess, wi.hProcess, 0, DUPLICATE_SAME_ACCESS );
-    d1_dup_row( "process QUERY_LIMITED", pi.hProcess, wi.hProcess, PROCESS_QUERY_LIMITED_INFORMATION, 0 );
-    d1_dup_row( "process VM_READ", pi.hProcess, wi.hProcess, PROCESS_VM_READ, 0 );
-    d1_dup_row( "thread same-access", pi.hThread, wi.hProcess, 0, DUPLICATE_SAME_ACCESS );
-    d1_dup_row( "thread GET_CONTEXT", pi.hThread, wi.hProcess, THREAD_GET_CONTEXT, 0 );
-    close_pi( &wi, TRUE );
     close_pi( &pi, TRUE );
     return 0;
 }

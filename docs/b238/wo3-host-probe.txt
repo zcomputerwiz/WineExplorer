@@ -103,11 +103,30 @@ ROW d2 silent 8 breakaway | fail err=577
 === 64-bit d1 - same
 ROW d1 create same | ok err=0
 ROW d1 holder handles | process=0x1fffff thread=0x1fffff
-ROW d1 process same-access | ok back=ok err=0 granted=0x1fffff
-ROW d1 process QUERY_LIMITED | ok back=ok err=0 granted=0x1000
-ROW d1 process VM_READ | ok back=ok err=0 granted=0x10
-ROW d1 thread same-access | ok back=ok err=0 granted=0x1fffff
-ROW d1 thread GET_CONTEXT | ok back=ok err=0 granted=0x8
+ROW d1 unprotected process same-access | ok back=ok err=0 granted=0x1fffff
+ROW d1 unprotected process same-access close-source | ok err=0
+ROW d1 unprotected process ALL_ACCESS | ok back=ok err=0 granted=0x1fffff
+ROW d1 unprotected process ALL_ACCESS close-source | ok err=0
+ROW d1 unprotected process QUERY_LIMITED | ok back=ok err=0 granted=0x1000
+ROW d1 unprotected process QUERY_LIMITED close-source | ok err=0
+ROW d1 unprotected process VM_READ | ok back=ok err=0 granted=0x10
+ROW d1 unprotected process VM_READ close-source | ok err=0
+ROW d1 unprotected thread same-access | ok back=ok err=0 granted=0x1fffff
+ROW d1 unprotected thread same-access close-source | ok err=0
+ROW d1 unprotected thread GET_CONTEXT | ok back=ok err=0 granted=0x8
+ROW d1 unprotected thread GET_CONTEXT close-source | ok err=0
+ROW d1 same-level process same-access | ok back=ok err=0 granted=0x1fffff
+ROW d1 same-level process same-access close-source | ok err=0
+ROW d1 same-level process ALL_ACCESS | ok back=ok err=0 granted=0x1fffff
+ROW d1 same-level process ALL_ACCESS close-source | ok err=0
+ROW d1 same-level process QUERY_LIMITED | ok back=ok err=0 granted=0x1000
+ROW d1 same-level process QUERY_LIMITED close-source | ok err=0
+ROW d1 same-level process VM_READ | ok back=ok err=0 granted=0x10
+ROW d1 same-level process VM_READ close-source | ok err=0
+ROW d1 same-level thread same-access | ok back=ok err=0 granted=0x1fffff
+ROW d1 same-level thread same-access close-source | ok err=0
+ROW d1 same-level thread GET_CONTEXT | ok back=ok err=0 granted=0x8
+ROW d1 same-level thread GET_CONTEXT close-source | ok err=0
 === 64-bit d1 - 1
 ROW d1 create 1 | fail err=577
 === 64-bit d1 - 2
@@ -222,11 +241,30 @@ ROW d2 silent 8 breakaway | fail err=577
 === 32-bit d1 - same
 ROW d1 create same | ok err=0
 ROW d1 holder handles | process=0x1fffff thread=0x1fffff
-ROW d1 process same-access | ok back=ok err=0 granted=0x1fffff
-ROW d1 process QUERY_LIMITED | ok back=ok err=0 granted=0x1000
-ROW d1 process VM_READ | ok back=ok err=0 granted=0x10
-ROW d1 thread same-access | ok back=ok err=0 granted=0x1fffff
-ROW d1 thread GET_CONTEXT | ok back=ok err=0 granted=0x8
+ROW d1 unprotected process same-access | ok back=ok err=0 granted=0x1fffff
+ROW d1 unprotected process same-access close-source | ok err=0
+ROW d1 unprotected process ALL_ACCESS | ok back=ok err=0 granted=0x1fffff
+ROW d1 unprotected process ALL_ACCESS close-source | ok err=0
+ROW d1 unprotected process QUERY_LIMITED | ok back=ok err=0 granted=0x1000
+ROW d1 unprotected process QUERY_LIMITED close-source | ok err=0
+ROW d1 unprotected process VM_READ | ok back=ok err=0 granted=0x10
+ROW d1 unprotected process VM_READ close-source | ok err=0
+ROW d1 unprotected thread same-access | ok back=ok err=0 granted=0x1fffff
+ROW d1 unprotected thread same-access close-source | ok err=0
+ROW d1 unprotected thread GET_CONTEXT | ok back=ok err=0 granted=0x8
+ROW d1 unprotected thread GET_CONTEXT close-source | ok err=0
+ROW d1 same-level process same-access | ok back=ok err=0 granted=0x1fffff
+ROW d1 same-level process same-access close-source | ok err=0
+ROW d1 same-level process ALL_ACCESS | ok back=ok err=0 granted=0x1fffff
+ROW d1 same-level process ALL_ACCESS close-source | ok err=0
+ROW d1 same-level process QUERY_LIMITED | ok back=ok err=0 granted=0x1000
+ROW d1 same-level process QUERY_LIMITED close-source | ok err=0
+ROW d1 same-level process VM_READ | ok back=ok err=0 granted=0x10
+ROW d1 same-level process VM_READ close-source | ok err=0
+ROW d1 same-level thread same-access | ok back=ok err=0 granted=0x1fffff
+ROW d1 same-level thread same-access close-source | ok err=0
+ROW d1 same-level thread GET_CONTEXT | ok back=ok err=0 granted=0x8
+ROW d1 same-level thread GET_CONTEXT close-source | ok err=0
 === 32-bit d1 - 1
 ROW d1 create 1 | fail err=577
 === 32-bit d1 - 2

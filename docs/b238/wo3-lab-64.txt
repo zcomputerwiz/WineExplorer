@@ -124,61 +124,167 @@ ROW d2 silent 8 breakaway limited | in-job=no err=0
 === d1 - same
 ROW d1 create same | ok err=0
 ROW d1 holder handles | process=0x1fffff thread=0x1fffff
-ROW d1 process same-access | ok back=ok err=0 granted=0x1fffff
-ROW d1 process QUERY_LIMITED | ok back=ok err=0 granted=0x1000
-ROW d1 process VM_READ | ok back=ok err=0 granted=0x10
-ROW d1 thread same-access | ok back=ok err=0 granted=0x1fffff
-ROW d1 thread GET_CONTEXT | ok back=ok err=0 granted=0x8
+ROW d1 unprotected process same-access | ok back=ok err=0 granted=0x1fffff
+ROW d1 unprotected process same-access close-source | ok err=0
+ROW d1 unprotected process ALL_ACCESS | ok back=ok err=0 granted=0x1fffff
+ROW d1 unprotected process ALL_ACCESS close-source | ok err=0
+ROW d1 unprotected process QUERY_LIMITED | ok back=ok err=0 granted=0x1000
+ROW d1 unprotected process QUERY_LIMITED close-source | ok err=0
+ROW d1 unprotected process VM_READ | ok back=ok err=0 granted=0x10
+ROW d1 unprotected process VM_READ close-source | ok err=0
+ROW d1 unprotected thread same-access | ok back=ok err=0 granted=0x1fffff
+ROW d1 unprotected thread same-access close-source | ok err=0
+ROW d1 unprotected thread GET_CONTEXT | ok back=ok err=0 granted=0x8
+ROW d1 unprotected thread GET_CONTEXT close-source | ok err=0
+ROW d1 same-level process same-access | ok back=ok err=0 granted=0x1fffff
+ROW d1 same-level process same-access close-source | ok err=0
+ROW d1 same-level process ALL_ACCESS | ok back=ok err=0 granted=0x1fffff
+ROW d1 same-level process ALL_ACCESS close-source | ok err=0
+ROW d1 same-level process QUERY_LIMITED | ok back=ok err=0 granted=0x1000
+ROW d1 same-level process QUERY_LIMITED close-source | ok err=0
+ROW d1 same-level process VM_READ | ok back=ok err=0 granted=0x10
+ROW d1 same-level process VM_READ close-source | ok err=0
+ROW d1 same-level thread same-access | ok back=ok err=0 granted=0x1fffff
+ROW d1 same-level thread same-access close-source | ok err=0
+ROW d1 same-level thread GET_CONTEXT | ok back=ok err=0 granted=0x8
+ROW d1 same-level thread GET_CONTEXT close-source | ok err=0
 === d1 - 1
 ROW d1 create 1 | ok err=0
 ROW d1 holder handles | process=0x103901 thread=0x101c03
-ROW d1 process same-access | ok back=ok err=0 granted=0x103901
-ROW d1 process QUERY_LIMITED | ok back=ok err=0 granted=0x1000
-ROW d1 process VM_READ | fail err=5
-ROW d1 thread same-access | ok back=ok err=0 granted=0x101c03
-ROW d1 thread GET_CONTEXT | fail err=5
+ROW d1 unprotected process same-access | ok back=ok err=0 granted=0x103901
+ROW d1 unprotected process same-access close-source | ok err=0
+ROW d1 unprotected process ALL_ACCESS | fail err=5
+ROW d1 unprotected process QUERY_LIMITED | ok back=ok err=0 granted=0x1000
+ROW d1 unprotected process QUERY_LIMITED close-source | ok err=0
+ROW d1 unprotected process VM_READ | fail err=5
+ROW d1 unprotected thread same-access | ok back=ok err=0 granted=0x101c02
+ROW d1 unprotected thread same-access close-source | ok err=0
+ROW d1 unprotected thread GET_CONTEXT | fail err=5
+ROW d1 same-level process same-access | ok back=ok err=0 granted=0x103901
+ROW d1 same-level process same-access close-source | ok err=0
+ROW d1 same-level process ALL_ACCESS | fail err=5
+ROW d1 same-level process QUERY_LIMITED | ok back=ok err=0 granted=0x1000
+ROW d1 same-level process QUERY_LIMITED close-source | ok err=0
+ROW d1 same-level process VM_READ | fail err=5
+ROW d1 same-level thread same-access | ok back=ok err=0 granted=0x101c02
+ROW d1 same-level thread same-access close-source | ok err=0
+ROW d1 same-level thread GET_CONTEXT | fail err=5
 === d1 - 2
 ROW d1 create 2 | ok err=0
 ROW d1 holder handles | process=0x103901 thread=0x101c03
-ROW d1 process same-access | ok back=ok err=0 granted=0x103901
-ROW d1 process QUERY_LIMITED | ok back=ok err=0 granted=0x1000
-ROW d1 process VM_READ | fail err=5
-ROW d1 thread same-access | ok back=ok err=0 granted=0x101c03
-ROW d1 thread GET_CONTEXT | fail err=5
+ROW d1 unprotected process same-access | ok back=ok err=0 granted=0x103901
+ROW d1 unprotected process same-access close-source | ok err=0
+ROW d1 unprotected process ALL_ACCESS | fail err=5
+ROW d1 unprotected process QUERY_LIMITED | ok back=ok err=0 granted=0x1000
+ROW d1 unprotected process QUERY_LIMITED close-source | ok err=0
+ROW d1 unprotected process VM_READ | fail err=5
+ROW d1 unprotected thread same-access | ok back=ok err=0 granted=0x101c02
+ROW d1 unprotected thread same-access close-source | ok err=0
+ROW d1 unprotected thread GET_CONTEXT | fail err=5
+ROW d1 same-level process same-access | ok back=ok err=0 granted=0x103901
+ROW d1 same-level process same-access close-source | ok err=0
+ROW d1 same-level process ALL_ACCESS | fail err=5
+ROW d1 same-level process QUERY_LIMITED | ok back=ok err=0 granted=0x1000
+ROW d1 same-level process QUERY_LIMITED close-source | ok err=0
+ROW d1 same-level process VM_READ | fail err=5
+ROW d1 same-level thread same-access | ok back=ok err=0 granted=0x101c02
+ROW d1 same-level thread same-access close-source | ok err=0
+ROW d1 same-level thread GET_CONTEXT | fail err=5
 === d1 - 3
 ROW d1 create 3 | ok err=0
 ROW d1 holder handles | process=0x103801 thread=0x101c01
-ROW d1 process same-access | ok back=ok err=0 granted=0x103801
-ROW d1 process QUERY_LIMITED | ok back=ok err=0 granted=0x1000
-ROW d1 process VM_READ | fail err=5
-ROW d1 thread same-access | ok back=ok err=0 granted=0x101c01
-ROW d1 thread GET_CONTEXT | fail err=5
+ROW d1 unprotected process same-access | ok back=ok err=0 granted=0x103800
+ROW d1 unprotected process same-access close-source | ok err=0
+ROW d1 unprotected process ALL_ACCESS | fail err=5
+ROW d1 unprotected process QUERY_LIMITED | ok back=ok err=0 granted=0x1000
+ROW d1 unprotected process QUERY_LIMITED close-source | ok err=0
+ROW d1 unprotected process VM_READ | fail err=5
+ROW d1 unprotected thread same-access | ok back=ok err=0 granted=0x101c00
+ROW d1 unprotected thread same-access close-source | ok err=0
+ROW d1 unprotected thread GET_CONTEXT | fail err=5
+ROW d1 same-level process same-access | ok back=ok err=0 granted=0x103800
+ROW d1 same-level process same-access close-source | ok err=0
+ROW d1 same-level process ALL_ACCESS | fail err=5
+ROW d1 same-level process QUERY_LIMITED | ok back=ok err=0 granted=0x1000
+ROW d1 same-level process QUERY_LIMITED close-source | ok err=0
+ROW d1 same-level process VM_READ | fail err=5
+ROW d1 same-level thread same-access | ok back=ok err=0 granted=0x101c00
+ROW d1 same-level thread same-access close-source | ok err=0
+ROW d1 same-level thread GET_CONTEXT | fail err=5
 === d1 1 2
 ROW d1 create 2 | ok err=0
 ROW d1 holder handles | process=0x1fffff thread=0x1fffff
-ROW d1 process same-access | ok back=ok err=0 granted=0x1fffff
-ROW d1 process QUERY_LIMITED | ok back=ok err=0 granted=0x1000
-ROW d1 process VM_READ | ok back=ok err=0 granted=0x10
-ROW d1 thread same-access | ok back=ok err=0 granted=0x1fffff
-ROW d1 thread GET_CONTEXT | ok back=ok err=0 granted=0x8
+ROW d1 unprotected process same-access | ok back=ok err=0 granted=0x103901
+ROW d1 unprotected process same-access close-source | fail err=5
+ROW d1 unprotected process ALL_ACCESS | fail err=5
+ROW d1 unprotected process QUERY_LIMITED | ok back=ok err=0 granted=0x1000
+ROW d1 unprotected process QUERY_LIMITED close-source | fail err=5
+ROW d1 unprotected process VM_READ | fail err=5
+ROW d1 unprotected thread same-access | ok back=ok err=0 granted=0x101c02
+ROW d1 unprotected thread same-access close-source | fail err=5
+ROW d1 unprotected thread GET_CONTEXT | fail err=5
+ROW d1 same-level process same-access | ok back=ok err=0 granted=0x1fffff
+ROW d1 same-level process same-access close-source | ok err=0
+ROW d1 same-level process ALL_ACCESS | ok back=ok err=0 granted=0x1fffff
+ROW d1 same-level process ALL_ACCESS close-source | ok err=0
+ROW d1 same-level process QUERY_LIMITED | ok back=ok err=0 granted=0x1000
+ROW d1 same-level process QUERY_LIMITED close-source | ok err=0
+ROW d1 same-level process VM_READ | ok back=ok err=0 granted=0x10
+ROW d1 same-level process VM_READ close-source | ok err=0
+ROW d1 same-level thread same-access | ok back=ok err=0 granted=0x1fffff
+ROW d1 same-level thread same-access close-source | ok err=0
+ROW d1 same-level thread GET_CONTEXT | ok back=ok err=0 granted=0x8
+ROW d1 same-level thread GET_CONTEXT close-source | ok err=0
 ROW d1 holder | wait=0 code=0
 === d1 1 3
 ROW d1 create 3 | ok err=0
 ROW d1 holder handles | process=0x1fffff thread=0x1fffff
-ROW d1 process same-access | ok back=ok err=0 granted=0x1fffff
-ROW d1 process QUERY_LIMITED | ok back=ok err=0 granted=0x1000
-ROW d1 process VM_READ | ok back=ok err=0 granted=0x10
-ROW d1 thread same-access | ok back=ok err=0 granted=0x1fffff
-ROW d1 thread GET_CONTEXT | ok back=ok err=0 granted=0x8
+ROW d1 unprotected process same-access | ok back=ok err=0 granted=0x103800
+ROW d1 unprotected process same-access close-source | fail err=5
+ROW d1 unprotected process ALL_ACCESS | fail err=5
+ROW d1 unprotected process QUERY_LIMITED | ok back=ok err=0 granted=0x1000
+ROW d1 unprotected process QUERY_LIMITED close-source | fail err=5
+ROW d1 unprotected process VM_READ | fail err=5
+ROW d1 unprotected thread same-access | ok back=ok err=0 granted=0x101c00
+ROW d1 unprotected thread same-access close-source | fail err=5
+ROW d1 unprotected thread GET_CONTEXT | fail err=5
+ROW d1 same-level process same-access | ok back=ok err=0 granted=0x1fffff
+ROW d1 same-level process same-access close-source | ok err=0
+ROW d1 same-level process ALL_ACCESS | ok back=ok err=0 granted=0x1fffff
+ROW d1 same-level process ALL_ACCESS close-source | ok err=0
+ROW d1 same-level process QUERY_LIMITED | ok back=ok err=0 granted=0x1000
+ROW d1 same-level process QUERY_LIMITED close-source | ok err=0
+ROW d1 same-level process VM_READ | ok back=ok err=0 granted=0x10
+ROW d1 same-level process VM_READ close-source | ok err=0
+ROW d1 same-level thread same-access | ok back=ok err=0 granted=0x1fffff
+ROW d1 same-level thread same-access close-source | ok err=0
+ROW d1 same-level thread GET_CONTEXT | ok back=ok err=0 granted=0x8
+ROW d1 same-level thread GET_CONTEXT close-source | ok err=0
 ROW d1 holder | wait=0 code=0
 === d1 8 8
 ROW d1 create 8 | ok err=0
 ROW d1 holder handles | process=0x1fffff thread=0x1fffff
-ROW d1 process same-access | ok back=ok err=0 granted=0x1fffff
-ROW d1 process QUERY_LIMITED | ok back=ok err=0 granted=0x1000
-ROW d1 process VM_READ | ok back=ok err=0 granted=0x10
-ROW d1 thread same-access | ok back=ok err=0 granted=0x1fffff
-ROW d1 thread GET_CONTEXT | ok back=ok err=0 granted=0x8
+ROW d1 unprotected process same-access | ok back=ok err=0 granted=0x103901
+ROW d1 unprotected process same-access close-source | fail err=5
+ROW d1 unprotected process ALL_ACCESS | fail err=5
+ROW d1 unprotected process QUERY_LIMITED | ok back=ok err=0 granted=0x1000
+ROW d1 unprotected process QUERY_LIMITED close-source | fail err=5
+ROW d1 unprotected process VM_READ | fail err=5
+ROW d1 unprotected thread same-access | ok back=ok err=0 granted=0x101c02
+ROW d1 unprotected thread same-access close-source | fail err=5
+ROW d1 unprotected thread GET_CONTEXT | fail err=5
+ROW d1 same-level process same-access | ok back=ok err=0 granted=0x1fffff
+ROW d1 same-level process same-access close-source | ok err=0
+ROW d1 same-level process ALL_ACCESS | ok back=ok err=0 granted=0x1fffff
+ROW d1 same-level process ALL_ACCESS close-source | ok err=0
+ROW d1 same-level process QUERY_LIMITED | ok back=ok err=0 granted=0x1000
+ROW d1 same-level process QUERY_LIMITED close-source | ok err=0
+ROW d1 same-level process VM_READ | ok back=ok err=0 granted=0x10
+ROW d1 same-level process VM_READ close-source | ok err=0
+ROW d1 same-level thread same-access | ok back=ok err=0 granted=0x1fffff
+ROW d1 same-level thread same-access close-source | ok err=0
+ROW d1 same-level thread GET_CONTEXT | ok back=ok err=0 granted=0x8
+ROW d1 same-level thread GET_CONTEXT close-source | ok err=0
 ROW d1 holder | wait=0 code=0
 === d1 8 2
 ROW d1 create 2 | fail err=5

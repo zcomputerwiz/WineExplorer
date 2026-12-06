@@ -8211,3 +8211,5 @@ Wine `claude/b238-wo3-prereq` on development 33562177 (not yet merged), each com
   (every build). Test: `dlls/kernel32/tests/process.c` (`test_IsProcessInJob`).
 - `server/process.c`: B238 D2: an inherited job that would keep a protected process the creator may not assign fails
   the creation with 5 instead of being skipped (lab-only effect before WO-9).
+- `server/handle.c`, `protection.c`, `process.h`: B238 D1: a duplicate of a handle to a protected process or thread
+  gets what the destination may hold (`protection_duplicate_access()`; lab-only effect before WO-9).
