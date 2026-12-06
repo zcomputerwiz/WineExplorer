@@ -76,7 +76,26 @@ image() {
             $cc -O2 -o "/var/tmp/wex-probes/display-probe$a.exe" "$REPO/installer/tests/display-probe.c" -luser32 -lgdi32 ||
             return 1
     done
+    # the uwpxaml stage's payloads (one zip per architecture) from the host's component cache (outside the
+    # repository), so the chain does not download them from GitHub: for each architecture the zip of REV's pin, else
+    # the newest zip there (a pin change without a new cache: the stage then fails and says so, instead of
+    # downloading); none, and the guest downloads
+    local xcache=/mnt/d/WSL/wex-iso/component-cache/uwp-xaml xname xnames= xzip= xarch xone
+    for xarch in x64 x86; do
+        xname=$(grep -o "xamlshim-[0-9][0-9.]*-win-$xarch\.zip" "$REPO/scripts/wex-components.py" | head -n 1)
+        [ -n "$xname" ] || continue
+        xnames="$xnames $xname"
+        if [ -f "$xcache/$xname" ]; then
+            xone=$xcache/$xname
+        else
+            xone=$(ls -t "$xcache"/xamlshim-*-win-$xarch.zip 2>/dev/null | head -n 1)
+        fi
+        [ -n "$xone" ] && xzip="${xzip:+$xzip }$xone"
+    done
+    if [ -n "$xzip" ]; then part "image: uwpxaml payloads from the cache:$(for z in $xzip; do printf ' %s' "$(basename "$z")"; done) (pins:${xnames:- ?})"
+    else part "image: uwpxaml payloads: no cached zip in $xcache, the guests download${xnames:- them}"; fi
     part "image: chain on ${WEX_BATCH_FWS:-bios uefi}, ${WEX_BATCH_LANES:-3} at once: ${*:-all stages}"
+    WEX_TEST_XAML_ZIP=$xzip \
     VMTEST_DIR=/var/tmp/vmtest-gpt WEX_TEST_PROBES=/var/tmp/wex-probes bash "$REPO/installer/tests/run-chain.sh" \
         -j "${WEX_BATCH_LANES:-3}" --fws "${WEX_BATCH_FWS:-bios uefi}" --iso "$ISO" "$NAME" "$@" \
         > "$LOGS/$NAME-chain.log" 2>&1

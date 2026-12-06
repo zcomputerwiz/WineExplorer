@@ -351,23 +351,28 @@ COMPONENTS_METADATA = {
                        'windows.ui.xaml.dll serves these classes from this component, built on the Uno Platform '
                        'and the .NET runtime. No winetricks and no installer program run: the archive is verified, '
                        'unpacked and registered.',
-        'size': '~57 MiB download, ~140 MiB installed (x64)',
+        'size': '~110 MiB download, ~270 MiB installed (x64 and x86)',
         'reboot': False,
         'disabled': False,
         'disabled_reason': '',
         # Apache-2.0 (XamlShim, Uno) followed by every bundled third-party licence (.NET, SkiaSharp, HarfBuzz, ICU)
-        'terms_url': 'https://github.com/zcomputerwiz/uno-uwp/releases/download/wex-xamlshim-v0.3.3/TERMS.txt',
-        'terms_sha256': 'b3f562f5335eae2d69ef70b1d2061b08b41fa59d8e1f5292486639fb4170880c',
-        'terms_text_sha256': 'b3f562f5335eae2d69ef70b1d2061b08b41fa59d8e1f5292486639fb4170880c',
-        'release': '0.3.3',
+        'terms_url': 'https://github.com/zcomputerwiz/uno-uwp/releases/download/wex-xamlshim-v0.3.5/TERMS.txt',
+        'terms_sha256': 'dad26bfa5553f1580f93ef4f06ea2311aeb4a81ae8bfaba4ccc11aa7b539879d',
+        'terms_text_sha256': 'dad26bfa5553f1580f93ef4f06ea2311aeb4a81ae8bfaba4ccc11aa7b539879d',
+        'release': '0.3.5',
         'execution_policy': 'uwp-xaml-extract-register-v1',
+        # x64 for 64-bit applications, x86 (its own directory and the 32-bit registry view) for 32-bit ones
         'payloads': [
-            {'name': 'xamlshim-0.3.3-win-x64.zip', 'architecture': 'x64', 'size': 59813000,
-             'sha256': '972a8c415eec759aa7aa8f5a752a8b661a8bf8c24885e15f6b9df337fb38780f',
-             'url': 'https://github.com/zcomputerwiz/uno-uwp/releases/download/wex-xamlshim-v0.3.3/xamlshim-0.3.3-win-x64.zip'},
+            {'name': 'xamlshim-0.3.5-win-x64.zip', 'architecture': 'x64', 'size': 59814863,
+             'sha256': '3448ab995414f02bf0fb60b8288f68e7c1a4b0aa14e299747f8de180e5a249d8',
+             'url': 'https://github.com/zcomputerwiz/uno-uwp/releases/download/wex-xamlshim-v0.3.5/xamlshim-0.3.5-win-x64.zip'},
+            {'name': 'xamlshim-0.3.5-win-x86.zip', 'architecture': 'x86', 'size': 56024178,
+             'sha256': 'f4d80bef569c2470ec0e356fee78c9b54eef75b0e96b8785578082fa1d3f580d',
+             'url': 'https://github.com/zcomputerwiz/uno-uwp/releases/download/wex-xamlshim-v0.3.5/xamlshim-0.3.5-win-x86.zip'},
         ],
         'recipe_files': [
-            ('xamlshim-0.3.3-win-x64.zip', '972a8c415eec759aa7aa8f5a752a8b661a8bf8c24885e15f6b9df337fb38780f'),
+            ('xamlshim-0.3.5-win-x64.zip', '3448ab995414f02bf0fb60b8288f68e7c1a4b0aa14e299747f8de180e5a249d8'),
+            ('xamlshim-0.3.5-win-x86.zip', 'f4d80bef569c2470ec0e356fee78c9b54eef75b0e96b8785578082fa1d3f580d'),
         ],
     },
     # Microsoft's framework packages that UWP applications declare as dependencies (the Windows Calculator 11.2607
@@ -2809,7 +2814,7 @@ def is_installed(verb, accepted_digest=None, machine=None):
             if COMPONENTS_METADATA[verb].get('execution_policy') == UWP_XAML_POLICY:
                 if (data.get('verb') != verb or data.get('execution_policy') != UWP_XAML_POLICY or
                         data.get('component_identity') != component_identity(verb) or
-                        data.get('payload_sha256') != uwp_xaml_payload(verb)['sha256'] or
+                        data.get('payload_sha256s') != {p['architecture']: p['sha256'] for p in uwp_xaml_payloads(verb)} or
                         (accepted_digest is not None and data.get('terms_sha256') != accepted_digest)):
                     return False
                 verify_uwp_xaml(machine, data)
@@ -3037,16 +3042,30 @@ UWP_XAML_MAX_CLASSES = 5000
 UWP_XAML_OWNER = 0   # owner of the directories it publishes into (tests run unprivileged)
 
 
-def uwp_xaml_payload(verb):
+# the registry view of each architecture's component: 32-bit Wine reads HKLM\Software through Wow6432Node, so the x86
+# component (32-bit applications) has its own ComponentPath and class keys there
+UWP_XAML_VIEWS = {'x64': 'Software', 'x86': 'Software\\Wow6432Node'}
+
+
+def uwp_xaml_payloads(verb):
+    """The pinned archives, x64 first: one for x64 (required) and at most one for x86."""
     payloads = COMPONENTS_METADATA[verb]['payloads']
-    if len(payloads) != 1 or payloads[0]['architecture'] != 'x64':
-        raise ValueError('UWP XAML: exactly one x64 payload is supported')
-    return payloads[0]
+    arches = [p.get('architecture') for p in payloads]
+    if 'x64' not in arches or len(set(arches)) != len(arches) or any(a not in UWP_XAML_VIEWS for a in arches):
+        raise ValueError('UWP XAML: one x64 payload and at most one x86 payload are supported')
+    return sorted(payloads, key=lambda p: list(UWP_XAML_VIEWS).index(p['architecture']))
 
 
-def cache_uwp_xaml_payload(verb, cache):
+def uwp_xaml_payload(verb, arch='x64'):
+    for payload in uwp_xaml_payloads(verb):
+        if payload['architecture'] == arch:
+            return payload
+    raise ValueError('UWP XAML: no payload for ' + arch)
+
+
+def cache_uwp_xaml_payload(verb, cache, arch='x64'):
     """The pinned archive in the root-owned cache; downloaded only after the terms were accepted."""
-    return cache_pinned_download(verb, uwp_xaml_payload(verb), cache, UWP_XAML_REDIRECTS, 'UWP XAML')
+    return cache_pinned_download(verb, uwp_xaml_payload(verb, arch), cache, UWP_XAML_REDIRECTS, 'UWP XAML')
 
 
 def cache_pinned_download(verb, payload, cache, redirects, label, deadline=600):
@@ -3491,15 +3510,18 @@ def uwp_xaml_unpack(archive, machine, arch):
         shutil.rmtree(stage, ignore_errors=True)
 
 
-def uwp_xaml_registry_text(arch, classes):
-    lines = ['Windows Registry Editor Version 5.00', '',
-             '[HKEY_LOCAL_MACHINE\\Software\\Wine\\Xaml]',
-             '"ComponentPath"="' + (UWP_XAML_WINDOWS_ROOT + '\\' + arch).replace('\\', '\\\\') + '"', '']
-    for name in classes:
-        lines += ['[HKEY_LOCAL_MACHINE\\Software\\Microsoft\\WindowsRuntime\\ActivatableClassId\\' + name + ']',
-                  '"DllPath"="' + UWP_XAML_DLL.replace('\\', '\\\\') + '"',
-                  '"ActivationType"=dword:00000000',
-                  '"Threading"=dword:00000000', '']
+def uwp_xaml_registry_text(arches, classes):
+    """ComponentPath and the class keys in the registry view of each architecture (UWP_XAML_VIEWS)."""
+    lines = ['Windows Registry Editor Version 5.00', '']
+    for arch in ([arches] if isinstance(arches, str) else arches):
+        view = 'HKEY_LOCAL_MACHINE\\' + UWP_XAML_VIEWS[arch]
+        lines += ['[' + view + '\\Wine\\Xaml]',
+                  '"ComponentPath"="' + (UWP_XAML_WINDOWS_ROOT + '\\' + arch).replace('\\', '\\\\') + '"', '']
+        for name in classes:
+            lines += ['[' + view + '\\Microsoft\\WindowsRuntime\\ActivatableClassId\\' + name + ']',
+                      '"DllPath"="' + UWP_XAML_DLL.replace('\\', '\\\\') + '"',
+                      '"ActivationType"=dword:00000000',
+                      '"Threading"=dword:00000000', '']
     return '\r\n'.join(lines) + '\r\n'
 
 
@@ -3524,52 +3546,73 @@ def read_machine_hive(machine):
 
 
 def uwp_xaml_hive_has(machine, arch, classes):
-    """The machine hive holds ComponentPath and every class registered to windows.ui.xaml.dll."""
+    """The machine hive holds ComponentPath and every class registered to windows.ui.xaml.dll, in the view of ARCH."""
     keys = read_machine_hive(machine)
     double = lambda s: s.replace('\\', '\\\\')
-    if '"ComponentPath"="' + double(UWP_XAML_WINDOWS_ROOT + '\\' + arch) + '"' not in keys.get(double('Software\\Wine\\Xaml'), []):
+    view = UWP_XAML_VIEWS[arch]
+    if '"ComponentPath"="' + double(UWP_XAML_WINDOWS_ROOT + '\\' + arch) + '"' not in keys.get(double(view + '\\Wine\\Xaml'), []):
         return False
     dll = '"DllPath"="' + double(UWP_XAML_DLL) + '"'
-    return all(dll in keys.get(double('Software\\Microsoft\\WindowsRuntime\\ActivatableClassId\\' + name), [])
+    return all(dll in keys.get(double(view + '\\Microsoft\\WindowsRuntime\\ActivatableClassId\\' + name), [])
                for name in classes)
 
 
-def verify_uwp_xaml(machine, data, full=False):
-    """Files of the receipt present with their sizes (digests too when full) and the hive entries present."""
-    arch = data.get('payload_architecture')
-    files, classes = data.get('files'), data.get('classes')
-    if arch != 'x64' or not isinstance(files, dict) or not isinstance(classes, list):
+def uwp_xaml_receipt_files(data):
+    """{arch: {member: [size, sha256]}} of a receipt: 'architectures' and 'files' by architecture, or the x64-only
+    receipt before them ('payload_architecture' x64, 'files' of the x64 directory), which uninstall still reads."""
+    files = data.get('files')
+    if 'architectures' not in data:
+        if data.get('payload_architecture') != 'x64' or not isinstance(files, dict):
+            raise ValueError('Malformed UWP XAML receipt')
+        return {'x64': files}
+    arches = data.get('architectures')
+    if (not isinstance(arches, list) or 'x64' not in arches or len(set(arches)) != len(arches) or
+            any(a not in UWP_XAML_VIEWS for a in arches) or not isinstance(files, dict) or
+            sorted(files) != sorted(arches) or any(not isinstance(files[a], dict) for a in arches)):
         raise ValueError('Malformed UWP XAML receipt')
-    try:
-        root = machine_open_for_reading(machine, tuple(UWP_XAML_ROOT.split('/')) + (arch,))
-    except ValueError:
-        raise ValueError('UWP XAML directory missing') from None
-    try:
-        for relative, (size, digest) in files.items():
-            try:
-                fd = machine_open_regular(root, relative.split('/'))
-            except ValueError:
-                raise ValueError('UWP XAML file missing or changed: ' + relative) from None
-            try:
-                if os.fstat(fd).st_size != size:
-                    raise ValueError('UWP XAML file missing or changed: ' + relative)
-                if (full or relative in ('XamlShim.dll', 'classes.txt')) and machine_fd_sha256(fd) != digest:
-                    raise ValueError('UWP XAML file changed: ' + relative)
-            finally:
-                os.close(fd)
-    finally:
-        os.close(root)
-    if not uwp_xaml_hive_has(machine, arch, classes):
-        raise ValueError('UWP XAML registration missing')
+    return {a: files[a] for a in arches}
+
+
+def verify_uwp_xaml(machine, data, full=False):
+    """Files of the receipt present with their sizes (digests too when full) and the hive entries present, for each
+    architecture."""
+    by_arch, classes = uwp_xaml_receipt_files(data), data.get('classes')
+    if not isinstance(classes, list):
+        raise ValueError('Malformed UWP XAML receipt')
+    for arch, files in by_arch.items():
+        try:
+            root = machine_open_for_reading(machine, tuple(UWP_XAML_ROOT.split('/')) + (arch,))
+        except ValueError:
+            raise ValueError('UWP XAML directory missing: ' + arch) from None
+        try:
+            for relative, (size, digest) in files.items():
+                try:
+                    fd = machine_open_regular(root, relative.split('/'))
+                except ValueError:
+                    raise ValueError('UWP XAML file missing or changed: ' + arch + '/' + relative) from None
+                try:
+                    if os.fstat(fd).st_size != size:
+                        raise ValueError('UWP XAML file missing or changed: ' + arch + '/' + relative)
+                    if (full or relative in ('XamlShim.dll', 'classes.txt')) and machine_fd_sha256(fd) != digest:
+                        raise ValueError('UWP XAML file changed: ' + arch + '/' + relative)
+                finally:
+                    os.close(fd)
+        finally:
+            os.close(root)
+        if not uwp_xaml_hive_has(machine, arch, classes):
+            raise ValueError('UWP XAML registration missing: ' + arch)
 
 
 def uwp_xaml_unregister(wine, classes):
-    """Delete the class keys and ComponentPath (and the Xaml key when nothing else is in it); missing keys are fine."""
+    """Delete the class keys and ComponentPath (and the Xaml key when nothing else is in it) in both registry views;
+    missing keys are fine."""
     uwp_xaml_unregister_classes(wine, classes)
-    wine.reg('delete', 'HKLM\\Software\\Wine\\Xaml', '/v', 'ComponentPath', '/f')
-    query = wine.reg('query', 'HKLM\\Software\\Wine\\Xaml')
-    if query.returncode == 0 and 'REG_' not in query.stdout.decode('utf-8', 'replace'):
-        wine.reg('delete', 'HKLM\\Software\\Wine\\Xaml', '/f')
+    for view in UWP_XAML_VIEWS.values():
+        key = 'HKLM\\' + view + '\\Wine\\Xaml'
+        wine.reg('delete', key, '/v', 'ComponentPath', '/f')
+        query = wine.reg('query', key)
+        if query.returncode == 0 and 'REG_' not in query.stdout.decode('utf-8', 'replace'):
+            wine.reg('delete', key, '/f')
     wine.wait_idle()
 
 
@@ -3588,9 +3631,10 @@ def uwp_xaml_previous_classes(receipt_dir, verb):
 
 
 def uwp_xaml_unregister_classes(wine, classes):
-    """Delete only these class keys (ComponentPath stays); missing keys are fine."""
-    for name in classes:
-        wine.reg('delete', 'HKLM\\Software\\Microsoft\\WindowsRuntime\\ActivatableClassId\\' + name, '/f')
+    """Delete only these class keys (ComponentPath stays), in both registry views; missing keys are fine."""
+    for view in UWP_XAML_VIEWS.values():
+        for name in classes:
+            wine.reg('delete', 'HKLM\\' + view + '\\Microsoft\\WindowsRuntime\\ActivatableClassId\\' + name, '/f')
 
 
 def uwp_xaml_drop_receipt(receipt_dir, verb):
@@ -3613,16 +3657,17 @@ def uwp_xaml_remove_directory(machine, arch):
         os.close(directory)
 
 
-def uwp_xaml_rollback(machine, arch, classes, wine):
-    """After a failed registration or verification: best effort, never masking the original error."""
+def uwp_xaml_rollback(machine, arches, classes, wine):
+    """After a failed unpack, registration or verification: best effort, never masking the original error."""
     try:
         uwp_xaml_unregister(wine, classes)
     except Exception as error:
         print(f'UWP XAML rollback: registry cleanup failed: {error}', file=sys.stderr)
-    try:
-        uwp_xaml_remove_directory(machine, arch)
-    except Exception as error:
-        print(f'UWP XAML rollback: directory removal failed: {error}', file=sys.stderr)
+    for arch in ([arches] if isinstance(arches, str) else arches):
+        try:
+            uwp_xaml_remove_directory(machine, arch)
+        except Exception as error:
+            print(f'UWP XAML rollback: directory removal failed ({arch}): {error}', file=sys.stderr)
 
 
 @contextmanager
@@ -3671,11 +3716,15 @@ def install_uwp_xaml(verb, accepted_digest):
         CACHE.mkdir(mode=0o700, exist_ok=True)
         if CACHE.stat().st_uid != 0 or CACHE.stat().st_mode & 0o022:
             raise ValueError('Component cache must be root-owned and not writable by others')
-        payload = uwp_xaml_payload(verb)
-        archive = cache_uwp_xaml_payload(verb, CACHE)
+        payloads = uwp_xaml_payloads(verb)
+        arches = [p['architecture'] for p in payloads]
+        # every archive is in the cache before anything changes on the machine
+        archives = [cache_uwp_xaml_payload(verb, CACHE, arch) for arch in arches]
         receipt_dir = MACHINE.parent / 'component-receipts'
         previous = uwp_xaml_previous_classes(receipt_dir, verb)
-        files, classes = uwp_xaml_unpack(archive, MACHINE, payload['architecture'])
+        # the x64 unpack replaces an earlier version only once it is complete; a failure there leaves that version
+        files, classes = uwp_xaml_unpack(archives[0], MACHINE, arches[0])
+        by_arch = {arches[0]: files}
         data = {
             'verb': verb,
             'title': meta.get('title', verb),
@@ -3683,17 +3732,26 @@ def install_uwp_xaml(verb, accepted_digest):
             'terms_sha256': current,
             'execution_policy': UWP_XAML_POLICY,
             'component_identity': component_identity(verb),
-            'payload_sha256': payload['sha256'],
-            'payload_architecture': payload['architecture'],
-            'files': files,
+            'payload_sha256': payloads[0]['sha256'],
+            'payload_sha256s': {p['architecture']: p['sha256'] for p in payloads},
+            'architectures': arches,
+            'files': by_arch,
             'classes': classes,
             'installed_at': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()),
         }
         try:
+            for arch, archive in zip(arches[1:], archives[1:]):
+                by_arch[arch], arch_classes = uwp_xaml_unpack(archive, MACHINE, arch)
+                if arch_classes != classes:
+                    raise ValueError(f'UWP XAML: the {arch} archive serves other classes than the x64 one')
+            # an architecture this version no longer has: its directory and its view's registration go
+            for arch in UWP_XAML_VIEWS:
+                if arch not in arches:
+                    uwp_xaml_remove_directory(MACHINE, arch)
             with tempfile.NamedTemporaryFile(mode='w', encoding='utf-8', newline='', dir=CACHE, prefix='.uwp-xaml-',
                                              suffix='.reg', delete=False) as out:
                 registry = Path(out.name)
-                out.write(uwp_xaml_registry_text(payload['architecture'], classes))
+                out.write(uwp_xaml_registry_text(arches, classes))
             try:
                 wine.import_file(registry)
             finally:
@@ -3703,7 +3761,7 @@ def install_uwp_xaml(verb, accepted_digest):
         except BaseException:
             # no receipt will name these files: take back what this attempt added before reporting the failure; the
             # unpack already replaced an earlier version, so its classes and receipt go too
-            uwp_xaml_rollback(MACHINE, payload['architecture'], sorted(set(classes) | set(previous)), wine)
+            uwp_xaml_rollback(MACHINE, list(UWP_XAML_VIEWS), sorted(set(classes) | set(previous)), wine)
             try:
                 uwp_xaml_drop_receipt(receipt_dir, verb)
             except OSError as error:
@@ -4464,11 +4522,12 @@ def uninstall(verb):
         if receipt.is_symlink() or not receipt.is_file() or receipt.stat().st_uid != 0:
             raise ValueError(f'{verb} is not installed')
         data = json.loads(receipt.read_text(encoding='utf-8'))
-        arch, classes = data.get('payload_architecture'), data.get('classes')
-        if arch != 'x64' or not isinstance(classes, list) or any(not UWP_XAML_CLASS.match(c) for c in classes):
+        arches, classes = list(uwp_xaml_receipt_files(data)), data.get('classes')
+        if not isinstance(classes, list) or any(not isinstance(c, str) or not UWP_XAML_CLASS.match(c) for c in classes):
             raise ValueError('Malformed UWP XAML receipt')
         uwp_xaml_unregister(wine, classes)
-        uwp_xaml_remove_directory(MACHINE, arch)
+        for arch in arches:
+            uwp_xaml_remove_directory(MACHINE, arch)
         receipt.unlink()
         (receipt.parent / (verb + '.sha256')).unlink(missing_ok=True)
 

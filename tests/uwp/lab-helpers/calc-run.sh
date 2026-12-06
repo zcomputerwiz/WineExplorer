@@ -5,10 +5,10 @@
 # uwp-frameworks components through their install code, the package through wexappx, launch, trace, screenshots.
 # usage: calc-run.sh [WINEDEBUG]
 root=/home/debian/uwp-u1-20261111
-build=$root/build/candidates/${CAND:-u11-2}/build
+build=$root/build/candidates/u11-2/build
 c=$root/claude
-run=$root/build/candidates/${CAND:-u11-2}/calc-run
-rm -rf "$root"/build/candidates/${CAND:-u11-2}/cx-* "$root"/build/candidates/${CAND:-u11-2}/calc-*
+run=$root/build/candidates/u11-2/calc-run
+rm -rf "$root"/build/candidates/u11-2/cx-* "$root"/build/candidates/u11-2/calc-*
 mkdir -p "$run"; chmod 0755 "$run"; cd "$run"   # the component insists on a parent that nobody else can write to
 export WINEPREFIX="$run/prefix" WINESERVER="$build/server/wineserver" WINEDEBUG=-all
 WINEDLLOVERRIDES=mscoree,mshtml= "$build/wine" wineboot -i > boot.log 2>&1; "$build/server/wineserver" -w
@@ -17,12 +17,12 @@ WINEDLLOVERRIDES=mscoree,mshtml= "$build/wine" wineboot -i > boot.log 2>&1; "$bu
 # RELAY_FROM=CalcViewModel.dll with WINEDEBUG +relay: only the calls that module makes
 [ -n "$RELAY_FROM" ] && "$build/wine" reg add 'HKCU\Software\Wine\Debug' /v RelayFromInclude /t REG_SZ /d "$RELAY_FROM" /f >> reg.log 2>&1
 "$build/server/wineserver" -w
-python3 $c/e2e-component.py $c/fw/wex-components.py $c/${XAMLSHIM_ZIP:-xamlshim-0.3.3-win-x64.zip} "$WINEPREFIX" "$build/wine" > summary 2>&1
+python3 $c/e2e-component.py $c/fw/wex-components.py $c/${XAMLSHIM_ZIP:-xamlshim-0.3.5-win-x64.zip} "$WINEPREFIX" "$build/wine" > summary 2>&1
 python3 $c/fw/lab-frameworks.py install $c/fw/wex-components.py "$WINEPREFIX" $c/fw-downloads >> summary 2>&1
 (cd $c/calc && python3 -c 'import sys,zipfile,os,urllib.parse
 src=sys.argv[1]; z=zipfile.ZipFile(sys.argv[2],"w",zipfile.ZIP_DEFLATED)
 for base,dirs,files in os.walk(src):
-    dirs.sort(); dirs[:] = [d for d in dirs if d.lower() != "microsoft.system.package.metadata"]  # added by Windows at install, not in the block map
+    dirs.sort()
     for f in sorted(files):
         full=os.path.join(base,f); rel=os.path.relpath(full,src).replace(os.sep,"/")
         z.write(full,"/".join(urllib.parse.quote(p) for p in rel.split("/")))
