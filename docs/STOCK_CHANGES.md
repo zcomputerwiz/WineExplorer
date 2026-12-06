@@ -8021,3 +8021,23 @@ Test: suite section `s0_launchcap` (a LocalService script's wine is LocalService
 wex-s0-run gives SYSTEM, passes the exit status, `--unix` covers every Wine program; non-root EPERM; the root request
 refused for others; a bare master socket connection refused and logged; a script started through
 CreateProcessAsUser refused; a terminated job admits nothing; the domain state refresh).
+
+## AppInfo.Current; a CoreWindow's caption is the application's display name (2026-12-05)
+
+Wine `claude/appinfo-window-title` (34e92e28 on development 39b0b2b0), from the XAML work: under Wine the Calculator's
+window was titled `CalculatorApp.exe`; Windows titles it "Calculator" (frame and CoreWindow alike), the application's
+VisualElements DisplayName, not the package's Properties DisplayName ("Windows Calculator").
+
+- `dlls/windows.applicationmodel/appinfo.c` (new), `main.c`, `classes.idl`, `private.h`, `Makefile.in`:
+  `Windows.ApplicationModel.AppInfo` (statics `Current`; `IAppInfo`, `IAppInfo2`, `AppDisplayInfo`). Id and package
+  family name come from the AppUserModelId, DisplayName and Description from
+  `Applications/Application[@Id]/VisualElements` in the manifest, with ms-resource names resolved through the
+  package's resources.pri. Without a package, as measured on Windows 11: E_POINTER for NULL, else 0x80073d57 with the
+  value untouched. `GetFromAppUserModelId` and `GetLogo` are stubs.
+- `dlls/windows.ui/window.c`, `private.h`: the native CoreWindow's caption is `AppInfo.Current`'s display name; the
+  executable's name only without a package.
+- Tests: `model.c` (unpackaged, the measured errors), `application.c` (packaged; the test manifest's VisualElements
+  now differ from its Properties).
+
+Lab (U1 guest, s1174b + this): windows.applicationmodel model 111 tests, 0 failures, x86_64 and i386; the Calculator's
+window is "Calculator" (`ms-resource:AppName` resolved).
