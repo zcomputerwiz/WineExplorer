@@ -26,6 +26,8 @@
  *                                       TARGET and duplicates its handles into an unrelated unprotected process
  *        b238pp.exe d2 KIND LEVEL [IMAGE]  D2: this probe in a job (nobreak, breakok, silent) creates LEVEL with and
  *                                       without CREATE_BREAKAWAY_FROM_JOB
+ *        b238pp.exe inherit HOLDER|- TARGET  a holder creates TARGET; an unprotected and a same-level child inherit
+ *                                       its handles and print what they hold (D1 for inheritance)
  *        IMAGE is a command line used as the target instead of this probe (a Windows-signed program on the host)
  * Own test program (MinGW, 64- and 32-bit). On Windows every level but "same" fails with 577 for this unsigned
  * image (the baseline); in a server built with -DWEX_B238_PP_LAB_TEST the level is simulated. */
@@ -702,6 +704,70 @@ static int d1_holder( const char *self, const char *level, const char *image )
     return 0;
 }
 
+/* inherit HOLDER TARGET: a holder (protected at HOLDER, or "-" for this probe) creates TARGET and starts children
+ * that inherit its process and thread handles: one unprotected, one at the holder's own level ("same"); each child
+ * prints what it holds. Inheritance is judged for the child as a duplication is (D1). */
+static int inherit_holder( const char *self, const char *level )
+{
+    PROCESS_INFORMATION pi, ci;
+    char cmd[MAX_PATH + 64];
+    unsigned int i;
+    DWORD wait;
+    BOOL ok;
+
+    snprintf( cmd, sizeof(cmd), "\"%s\" child", self );
+    ok = spawn( self, cmd, level, CREATE_SUSPENDED, FALSE, &pi );
+    printf( "ROW inherit create %s | %s err=%lu\n", level, ok ? "ok" : "fail", ok ? 0 : GetLastError() );
+    if (!ok) return 0;
+    printf( "ROW inherit holder handles | process=%#lx thread=%#lx\n", granted( pi.hProcess ), granted( pi.hThread ) );
+    SetHandleInformation( pi.hProcess, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT );
+    SetHandleInformation( pi.hThread, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT );
+    for (i = 0; i < 2; i++)
+    {
+        const char *dest = i ? "same-level" : "unprotected";
+
+        snprintf( cmd, sizeof(cmd), "\"%s\" inh-read %s %lu %lu", self, dest, (DWORD)(ULONG_PTR)pi.hProcess,
+                  (DWORD)(ULONG_PTR)pi.hThread );
+        if (!spawn( self, cmd, i ? "same" : NULL, 0, TRUE, &ci ))
+        {
+            printf( "ROW inherit %s child | create error %lu\n", dest, GetLastError() );
+            continue;
+        }
+        wait = WaitForSingleObject( ci.hProcess, 30000 );
+        close_pi( &ci, wait != 0 );
+    }
+    close_pi( &pi, TRUE );
+    return 0;
+}
+
+static int inherit_read( const char *dest, const char *process, const char *thread )
+{
+    HANDLE p = (HANDLE)(ULONG_PTR)strtoul( process, NULL, 0 ), t = (HANDLE)(ULONG_PTR)strtoul( thread, NULL, 0 );
+
+    printf( "ROW inherit %s child | process=%#lx thread=%#lx\n", dest, granted( p ), granted( t ) );
+    return 0;
+}
+
+static int inherit_rows( const char *self, const char *holder, const char *target )
+{
+    PROCESS_INFORMATION pi;
+    char cmd[MAX_PATH + 64];
+    DWORD wait, code = 0;
+
+    if (!strcmp( holder, "-" )) return inherit_holder( self, target );
+    snprintf( cmd, sizeof(cmd), "\"%s\" inh-holder %s", self, target );
+    if (!spawn( self, cmd, holder, 0, FALSE, &pi ))
+    {
+        printf( "ROW inherit holder | create error %lu\n", GetLastError() );
+        return 0;
+    }
+    wait = WaitForSingleObject( pi.hProcess, 60000 );
+    GetExitCodeProcess( pi.hProcess, &code );
+    printf( "ROW inherit holder | wait=%lu code=%lu\n", wait, code );
+    close_pi( &pi, wait != 0 );
+    return 0;
+}
+
 /* d2 KIND LEVEL [IMAGE]: an inherited job and a protected child (D2). This probe joins a new job (KIND: nobreak, no
  * breakaway; breakok, JOB_OBJECT_LIMIT_BREAKAWAY_OK; silent, JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK), then creates the
  * target at LEVEL without and with CREATE_BREAKAWAY_FROM_JOB: the creation's result and whether the child is in the
@@ -801,9 +867,12 @@ int main( int argc, char **argv )
     if (argc >= 4 && !strcmp( argv[1], "d1" )) return d1_rows( self, argv[2], argv[3], argc >= 5 ? argv[4] : NULL );
     if (argc >= 3 && !strcmp( argv[1], "d1-holder" )) return d1_holder( self, argv[2], NULL );
     if (argc >= 4 && !strcmp( argv[1], "d2" )) return d2_rows( self, argv[2], argv[3], argc >= 5 ? argv[4] : NULL );
+    if (argc >= 4 && !strcmp( argv[1], "inherit" )) return inherit_rows( self, argv[2], argv[3] );
+    if (argc >= 3 && !strcmp( argv[1], "inh-holder" )) return inherit_holder( self, argv[2] );
+    if (argc >= 5 && !strcmp( argv[1], "inh-read" )) return inherit_read( argv[2], argv[3], argv[4] );
     if (argc >= 2 && !strcmp( argv[1], "wait" )) { Sleep( 30000 ); return 0; }
     fprintf( stderr, "usage: %s query | create LEVEL|same|none | open PID TID | child | b245 [OTHER-ARCH-EXE] | "
              "exited [OTHER-ARCH-EXE] | pcreate OUTER INNER | d3 OUTER TARGET | d1 HOLDER|- TARGET [IMAGE] | "
-             "d2 nobreak|breakok|silent LEVEL [IMAGE]\n", argv[0] );
+             "d2 nobreak|breakok|silent LEVEL [IMAGE] | inherit HOLDER|- TARGET\n", argv[0] );
     return 2;
 }

@@ -592,3 +592,41 @@ ROW d3 neither | fail err=5
 ROW d3 creator-dominates debugger-not | fail err=5
 ROW d3 both | ok err=0
 ROW d3 debugger-dominates creator-not | fail err=5
+=== inherit - same
+ROW inherit create same | ok err=0
+ROW inherit holder handles | process=0x1fffff thread=0x1fffff
+ROW inherit unprotected child | process=0x1fffff thread=0x1fffff
+ROW inherit same-level child | process=0x1fffff thread=0x1fffff
+=== inherit - 1
+ROW inherit create 1 | ok err=0
+ROW inherit holder handles | process=0x103901 thread=0x101c03
+ROW inherit unprotected child | process=0x103901 thread=0x101c02
+ROW inherit same-level child | process=0x103901 thread=0x101c02
+=== inherit - 3
+ROW inherit create 3 | ok err=0
+ROW inherit holder handles | process=0x103801 thread=0x101c01
+ROW inherit unprotected child | process=0x103800 thread=0x101c00
+ROW inherit same-level child | process=0x103800 thread=0x101c00
+=== inherit - 7
+ROW inherit create 7 | ok err=0
+ROW inherit holder handles | process=0x103801 thread=0x101c03
+ROW inherit unprotected child | process=0x103801 thread=0x101c02
+ROW inherit same-level child | process=0x103801 thread=0x101c02
+=== inherit 1 2
+ROW inherit create 2 | ok err=0
+ROW inherit holder handles | process=0x1fffff thread=0x1fffff
+ROW inherit unprotected child | process=0x103901 thread=0x101c02
+ROW inherit same-level child | process=0x1fffff thread=0x1fffff
+ROW inherit holder | wait=0 code=0
+=== inherit 1 3
+ROW inherit create 3 | ok err=0
+ROW inherit holder handles | process=0x1fffff thread=0x1fffff
+ROW inherit unprotected child | process=0x103800 thread=0x101c00
+ROW inherit same-level child | process=0x1fffff thread=0x1fffff
+ROW inherit holder | wait=0 code=0
+=== inherit 8 8
+ROW inherit create 8 | ok err=0
+ROW inherit holder handles | process=0x1fffff thread=0x1fffff
+ROW inherit unprotected child | process=0x103901 thread=0x101c02
+ROW inherit same-level child | process=0x1fffff thread=0x1fffff
+ROW inherit holder | wait=0 code=0

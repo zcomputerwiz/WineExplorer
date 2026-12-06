@@ -17,10 +17,10 @@ every build, and with no protected process they change nothing.
 | The protection byte | `server/process.h`, `process.c` | `struct process` gets `protection` (the `PS_PROTECTION` byte, 0 = unprotected) and `pp_creator` (the creating process, retained) |
 | Rules | `server/protection.c` (new) | dominance (type and signer; App only with App), the measured allowed sets per signer, the creator's `TERMINATE`, `protection_permits()`, the creator's narrowed handles, admission |
 | Admission | `protection_for_new_process()` | no attribute: unprotected; the flag alone or a type-0 byte with the flag: 577; `PROTECTION_LEVEL_SAME` resolved from the creator in the server (unprotected creator: an ordinary process, measured); a byte with the CodeGen, WinTcb or WinSystem signer: 577 (levels 0, 5, 6, measured); other bytes: 87 if malformed; then 577 in shipped builds, the level in the lab build (a protected creator must dominate the level it asks for) |
-| Granting paths | `handle.c` | `alloc_handle()` (every open and every checked allocation), the growth path of `duplicate_handle()` (for the caller and the destination), `DUPLICATE_MAKE_GLOBAL` refused for protected targets |
+| Granting paths | `handle.c` | `alloc_handle()` (every open and every checked allocation), the growth path of `duplicate_handle()` (for the caller and the destination), `DUPLICATE_MAKE_GLOBAL` refused for protected targets; since D1 every duplication is judged for the destination (`protection_duplicate_access()` in `duplicate_handle()`: same access narrowed, an explicit mask judged whole, a dominating destination keeps the mask), and so are inherited handles (`narrow_inherited_handles()`, called by `new_process` once the protection is set) |
 | Creation | `process.c`, `thread.c` | the creator's process and first-thread handles narrowed to the allowed set plus `TERMINATE` unless it dominates (measured `0x103901`/`0x101c03` on the base row); only the creator may create a protected process's initial thread |
 | Debug | `debugger.c`, `process.c` | a debug object records its creator's protection; `debug_process` attaches only when the caller and the object both dominate; an explicit debug object at creation must dominate; an inherited debugger is not attached to a protected child it does not dominate; `get_process_debug_info` needs `PROCESS_QUERY_INFORMATION` |
-| Jobs | `process.c` | an explicit job list needs `SET_QUOTA \| TERMINATE` on the new process for the creator (else the creation fails); an inherited job is skipped |
+| Jobs | `process.c` | an explicit job list needs `SET_QUOTA \| TERMINATE` on the new process for the creator (else the creation fails); since D2 so does an inherited job that would keep the process (the creation fails with 5); where breakaway lets it leave, nothing is joined |
 | Resume | `thread.c` | `resume_thread` accepts `THREAD_RESUME` alone, as Windows does: it is the right the base row's creator gets instead of `THREAD_SUSPEND_RESUME` |
 | X3 | `session0_xproc.c` | `xproc_open` refuses a mask the predicate refuses (the proxy then never holds it) |
 | Drivers | `device.c` | `get_kernel_object_handle` gets no more than its process's own rights (drivers run in a user process here) |
@@ -346,6 +346,27 @@ process handle into it. When the destination is protected and the source process
 handle is now narrowed and lacks `PROCESS_DUP_HANDLE`, so the call fails with 5 (rows `... close-source`). Windows
 does this in the caller's context and succeeds. Before D1 the same path handed the unprotected source process a
 full handle to the protected caller. Doing it without the APC is a WO-9 item.
+
+### Inheritance (Session 0 reviewer's gap, branch `claude/b238-wo3-inherit`)
+
+The D1 commit left inheritance out: `copy_handle_table()` and `inherit_handle()` copied the access unchanged. Windows'
+open procedure also runs when a handle is inherited, so the same rule now applies: once `new_process` has set the
+new process's protection, and before it runs, `narrow_inherited_handles()` narrows its inherited handles to
+protected targets it does not dominate to its allowed set (`protection_duplicate_access()` with same access). Not
+measured, for the same reason as D1.
+
+Lab rows (`inherit HOLDER TARGET`: the holder creates the target, then an unprotected child and a child at the
+holder's level inherit its process and thread handles):
+
+| Holder → target | Holder's handles | Unprotected child | Same-level child |
+|---|---|---|---|
+| unprotected → 1 | `0x103901` / `0x101c03` | `0x103901` / `0x101c02` | same |
+| unprotected → 3 (case a) | `0x103801` / `0x101c01` | `0x103800` / `0x101c00`: the creator-only terminate rights are gone | same |
+| unprotected → 7 | `0x103801` / `0x101c03` | `0x103801` / `0x101c02` (terminate is in level 7's set for processes) | same |
+| 1 → 2 (case b), 8 → 8 | `0x1fffff` / `0x1fffff` | `0x103901` / `0x101c02` | `0x1fffff` / `0x1fffff` |
+| 1 → 3 | `0x1fffff` / `0x1fffff` | `0x103800` / `0x101c00` | `0x1fffff` / `0x1fffff` |
+
+Normal build and host: `inherit - same` gives full access everywhere; every protected level is 577.
 
 ### Open for WO-9
 

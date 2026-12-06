@@ -8212,4 +8212,9 @@ Wine `claude/b238-wo3-prereq` on development 33562177 (not yet merged), each com
 - `server/process.c`: B238 D2: an inherited job that would keep a protected process the creator may not assign fails
   the creation with 5 instead of being skipped (lab-only effect before WO-9).
 - `server/handle.c`, `protection.c`, `process.h`: B238 D1: a duplicate of a handle to a protected process or thread
-  gets what the destination may hold (`protection_duplicate_access()`; lab-only effect before WO-9).
+  gets what the destination may hold (`protection_duplicate_access()` in `protection.c`, called from
+  `duplicate_handle()` in `handle.c` after the access is computed; lab-only effect before WO-9).
+- `server/handle.c`, `handle.h`, `process.c`, `protection.c` (branch `claude/b238-wo3-inherit`): inherited handles
+  get the same rule (`narrow_inherited_handles()` in `handle.c`, called by `new_process` once the new process's
+  protection is set); the `protection.c` header comment says duplication and inheritance are judged for the
+  destination.

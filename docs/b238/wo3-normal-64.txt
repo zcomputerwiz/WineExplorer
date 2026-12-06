@@ -163,3 +163,20 @@ ROW d3 mid | create error 577
 === d3 8 8
 ROW d3 neither | fail err=577
 ROW d3 mid | create error 577
+=== inherit - same
+ROW inherit create same | ok err=0
+ROW inherit holder handles | process=0x1fffff thread=0x1fffff
+ROW inherit unprotected child | process=0x1fffff thread=0x1fffff
+ROW inherit same-level child | process=0x1fffff thread=0x1fffff
+=== inherit - 1
+ROW inherit create 1 | fail err=577
+=== inherit - 3
+ROW inherit create 3 | fail err=577
+=== inherit - 7
+ROW inherit create 7 | fail err=577
+=== inherit 1 2
+ROW inherit holder | create error 577
+=== inherit 1 3
+ROW inherit holder | create error 577
+=== inherit 8 8
+ROW inherit holder | create error 577

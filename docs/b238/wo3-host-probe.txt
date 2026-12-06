@@ -274,3 +274,17 @@ ROW pcreate 1 2 | outer create error 577
 === 32-bit d3 1 2
 ROW d3 neither | fail err=577
 ROW d3 mid | create error 577
+=== 64-bit inherit - same
+ROW inherit create same | ok err=0
+ROW inherit holder handles | process=0x1fffff thread=0x1fffff
+ROW inherit unprotected child | process=0x1fffff thread=0x1fffff
+ROW inherit same-level child | process=0x1fffff thread=0x1fffff
+=== 64-bit inherit - 1
+ROW inherit create 1 | fail err=577
+=== 32-bit inherit - same
+ROW inherit create same | ok err=0
+ROW inherit holder handles | process=0x1fffff thread=0x1fffff
+ROW inherit unprotected child | process=0x1fffff thread=0x1fffff
+ROW inherit same-level child | process=0x1fffff thread=0x1fffff
+=== 32-bit inherit - 1
+ROW inherit create 1 | fail err=577
