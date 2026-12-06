@@ -123,6 +123,15 @@ the broker treats the record as corrupt. The checks:
   unique per package, not per application);
 * one application's `fulltrust` lines naming different executables;
 * two `fulltrust` lines of one application without a group, or the same group twice.
+
+**One grammar.** The record's form rules and cross-checks live in one Wine header of static inline functions,
+`include/wine/wex_appx_record.h` (`wex_record_check` for a whole record, plus the field validators). The server's
+reader, `wexappx` and the broker all use it; `wexappx` runs `wex_record_check` on every record before it writes it.
+Only `kernelbase`'s package-information reader stays lenient (it reads, and never decides on, a record).
+
+The Store's manifest (lab copy) goes through this grammar with no change: its record gets four `appservice` lines
+and two `fulltrust` lines.
+
 **Order matters:** the server reader learns to accept (and for now ignore) both keywords first (a Wine commit that
 ships in a batch of its own); only then does `wexappx` write them. A record without them keeps working; a package
 installed before this needs a reinstall to get app services (`wexappx` prints it when a manifest declares one and the
@@ -167,6 +176,16 @@ processes reach it. Clients check the server with `wex_pipe_server_is`.
     grows past its total cap;
   * the receiving application's decoder still checks every length against the bytes it actually received.
 
+  Relay rules:
+  * (a) The receiver must hold a whole message to decode it. So the per-process pending cap also bounds the bytes in
+    flight toward one receiver: the broker forwards a chunk only while the receiver's unacknowledged bytes stay
+    under that cap, and otherwise holds back the sender's connection.
+  * (b) Every chunk carries its connection and request id, and flow control is per connection. A 128 MB frame
+    toward one connection never blocks the same process's other connections; chunks of different connections
+    interleave.
+  * (c) A sender that dies, or whose pipe breaks, in the middle of a frame gives the receiver `CLOSED` for that
+    connection. The receiver throws the partial message away and never decodes it.
+
 Why a relay and not handles handed to both ends: the broker stays the only place that knows who talks to whom (both
 ends' identities, limits, closing on exit), no handle crosses into an AppContainer, and the cost (one copy per
 message) is small for the message sizes app services carry. A direct pipe pair can replace the relay later without
@@ -195,12 +214,19 @@ ends include; a value outside the documented set (a `Uri` object, for one) fails
   connection closes, and does not end it. The system may end a suspended application at any time without notice, so
   ending it stays within the application model's contract. Until the UWP suspend/resume work lands, the broker
   handles an idle provider like this:
-  1. About 0.5 s after the provider's last connection closes, the broker asks the process to suspend.
+  1. About 0.5 s after the provider's last connection closes (the measured idle time), the broker asks the process
+     to suspend.
   2. `twinapi.appcore` raises `CoreApplication.Suspending` (the U1.1c path in `lifecycle.c`, with its deferral and
      the 5 s `SUSPEND_DEADLINE_MS`).
-  3. Once the deferral completes or the deadline passes, the process ends.
-  When real suspend exists, step 3 becomes a suspend: the trigger and the Suspending event stay the same. A provider
-  that the user launched, which shows a window, is not ended.
+  3. The process ends only after a 15 s grace period from Suspending (and not before its deferral completes or
+     its deadline passes).
+  4. An open that arrives during the grace period raises `CoreApplication.Resuming`, and the same process serves it.
+  5. An open that arrives once the process is ending waits for it to end and then starts a fresh instance. It never
+     goes to the ending process.
+  6. Whether the user launched the provider is judged when it goes idle, not when it started: a provider started
+     for the background that the user activated later (it shows a window) is never ended.
+  This is our stand-in, not measured Windows behaviour. When real suspend exists, step 3 becomes a suspend: the
+  trigger and the Suspending and Resuming events stay the same.
 * XAML applications: `Application.OnBackgroundActivated` must be called from `CoreApplication.BackgroundActivated`.
   The XAML component (XamlShim) does this routing; a check in phase 5 and a fix there if Uno's application does not.
 
@@ -305,6 +331,20 @@ The reviewer's items and the orchestrator's decisions on the measurements; the s
 * The message cap is 128 MB (raised from 64 MB because Windows passed a 64 MB string). Frames are relayed in chunks,
   and the per-process and total caps count what the broker holds (§2).
 * An idle background provider ends after Suspending, as a stand-in until real suspend exists (§4).
+
+**Before phase 3 (2026-12-06):**
+
+* One grammar header, `include/wine/wex_appx_record.h`, for the server, `wexappx` and the broker (§1); phase 3's
+  first commit.
+* The Store's manifest (lab copy) passes the phase 1 parser with no grammar change.
+* Relay rules (a)-(c) in §2: in-flight bytes bounded per receiver, chunks with connection and request id and flow
+  control per connection, `CLOSED` and the partial message dropped when a sender dies mid-frame.
+* Lifecycle stand-in in §4: Suspending at about 0.5 s idle, end after a 15 s grace period, Resuming on an open
+  during it, a fresh instance for an open while ending, "launched by the user" judged at idle.
+* The host pick's compare, measured (Windows 11 build 26300, x64 and x86): with the provider's Id `Cl.z` against
+  `Client`, `Cl.z` hosts; `Cl1z` hosts too. The compare does not ignore symbols, and '.' sorts before letters and
+  digits. Application Ids are letters, digits and dots, where an ordinal case-insensitive compare and a plain
+  linguistic one agree, so the broker compares ordinally ignoring case (`package.ps1 -ProviderId Cl.z`).
 
 **Before phase 5:**
 

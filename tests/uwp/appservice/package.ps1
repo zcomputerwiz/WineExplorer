@@ -15,7 +15,10 @@ param(
     [switch]$NoClientService, # variant: the Client application declares no service of its own
     [switch]$DuplicateService,# variant: the Provider declares the Client's service name too
     [switch]$LargeSizes,      # variant: the Client also sends 32 and 64 MB messages
-    [ValidatePattern('^[A-Za-z][A-Za-z0-9]{0,30}$')][string]$ProviderId = 'Provider'   # variant: another application id
+    # variant: another application id (letters, digits and dots, as the manifest schema allows), for the host pick's
+    # compare: with Cl.z, an ordinal or plain linguistic compare puts the Provider first ('.' sorts low), a compare
+    # that ignores symbols puts the Client first (Clz after Client)
+    [ValidatePattern('^[A-Za-z][A-Za-z0-9]*(\.[A-Za-z][A-Za-z0-9]*)*$')][ValidateLength(1, 64)][string]$ProviderId = 'Provider'
 )
 $ErrorActionPreference = 'Stop'
 $tools = 'C:\Program Files (x86)\Windows Kits\10\bin\10.0.26100.0\x64'

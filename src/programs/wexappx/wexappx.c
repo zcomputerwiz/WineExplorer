@@ -60,6 +60,8 @@
 #include <wchar.h>
 #include <zlib.h>
 
+#include "wine/wex_appx_record.h"   /* the record grammar, shared with the Wine server and the app-service broker */
+
 /*
  * The package family functions are looked up at run time and their flags are defined here: a Wine without them
  * (before the package information APIs, WineExplorer UWP U1.2) still builds and installs packages that have no
@@ -195,47 +197,20 @@ static BOOL uwp_compatibility_enabled(void)
     return type == REG_DWORD && size == sizeof(value) && value == 1;
 }
 
-/* a DOS device name (CON, PRN, AUX, NUL, COM1-9, LPT1-9, CONIN$, CONOUT$), with or without an extension */
-static BOOL is_dos_device( const WCHAR *name, size_t len )
+/* the record grammar (wine/wex_appx_record.h) on a NUL-terminated string */
+static struct wex_record_field record_field( const WCHAR *str )
 {
-    static const WCHAR * const devices[] = { L"con", L"prn", L"aux", L"nul", L"conin$", L"conout$" };
-    size_t i, base = 0;
-
-    while (base < len && name[base] != '.') base++;
-    while (base && name[base - 1] == ' ') base--;
-    for (i = 0; i < ARRAY_SIZE(devices); i++)
-        if (base == wcslen( devices[i] ) && !_wcsnicmp( name, devices[i], base )) return TRUE;
-    return base == 4 && name[3] >= '1' && name[3] <= '9' &&
-           (!_wcsnicmp( name, L"com", 3 ) || !_wcsnicmp( name, L"lpt", 3 ));
+    struct wex_record_field field = { str, wcslen( str ) };
+    return field;
 }
 
-/* A relative path as the catalog accepts it: printable ASCII components separated by single backslashes,
- * none of them "." or "..", none ending in a dot or a space, none a DOS device name, no drive, stream or wildcard
- * syntax. */
+/* A relative path as the catalog accepts it (the reader's own check): printable ASCII components separated by single
+ * backslashes, none of them "." or "..", none ending in a dot or a space, none a DOS device name, no drive, stream or
+ * wildcard syntax. */
 static BOOL valid_relative_path( const WCHAR *path )
 {
-    size_t i, start = 0, len = wcslen( path );
-
-    if (!len || len > MAX_REL_PATH) return FALSE;
-    for (i = 0; i <= len; i++)
-    {
-        WCHAR ch = i < len ? path[i] : '\\';
-
-        if (ch == '\\')
-        {
-            size_t n = i - start;
-
-            if (!n) return FALSE;
-            if (path[start] == '.' && (n == 1 || (n == 2 && path[start + 1] == '.'))) return FALSE;
-            if (path[i - 1] == '.' || path[i - 1] == ' ') return FALSE;
-            if (is_dos_device( path + start, n )) return FALSE;
-            start = i + 1;
-        }
-        else if (ch < 0x20 || ch > 0x7e || ch == '/' || ch == ':' || ch == '"' || ch == '<' || ch == '>' ||
-                 ch == '|' || ch == '?' || ch == '*')
-            return FALSE;
-    }
-    return TRUE;
+    struct wex_record_field field = record_field( path );
+    return wex_record_valid_relative_path( &field );
 }
 
 /* the EntryPoint of an application: a class name, or the full-trust marker */
@@ -253,19 +228,11 @@ static BOOL valid_entry_point( const WCHAR *entry )
     return TRUE;
 }
 
+/* an application id or an activatable class id, as the reader accepts them */
 static BOOL valid_id( const WCHAR *id, BOOL class_id )
 {
-    size_t i, len = wcslen( id );
-
-    if (!len || len > (class_id ? 255 : 64)) return FALSE;
-    for (i = 0; i < len; i++)
-    {
-        WCHAR ch = id[i];
-        if ((ch >= '0' && ch <= '9') || (ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z') || ch == '.') continue;
-        if (class_id && (ch == '_' || ch == '-')) continue;
-        return FALSE;
-    }
-    return TRUE;
+    struct wex_record_field field = record_field( id );
+    return class_id ? wex_record_valid_class_id( &field ) : wex_record_valid_app_id( &field );
 }
 
 /* an archive member name: UTF-8 restricted to ASCII, percent-encoded where the packaging rules require it */
@@ -1811,6 +1778,16 @@ static int install( const WCHAR *package, BOOL development, BOOL machine )
         if (record[i] != '\t' && record[i] != '\n' && (record[i] < 0x20 || record[i] > 0x7e))
         {
             fail( L"the package directory or a declared name is not plain ASCII; that is not supported yet" );
+            goto done;
+        }
+    }
+    /* the record as the readers will judge it, before anything is published */
+    {
+        struct wex_record_field name_field = record_field( full_name ), root, root_rel;
+
+        if (!wex_record_check( record, wcslen( record ), &name_field, &root, &root_rel ))
+        {
+            fail( L"internal error: the record for %s does not pass the catalog's checks", full_name );
             goto done;
         }
     }
