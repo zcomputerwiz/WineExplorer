@@ -10,8 +10,8 @@
 #
 # TEST_DIR holds AppxManifest.xml and x64/clienttest.exe, x86/clienttest.exe (build-clienttest.sh). RUN_DIR must not
 # exist. STARTER, when given, is a wex-appservice-start built for this Wine (make WINE_LOADER=WINE_BUILD_DIR/wine):
-# the starter round runs it on a private session bus (dbus-run-session). Prints PASS/FAIL lines; overall=0 when
-# everything passed.
+# the starter round runs it on a private session bus (dbus-run-session); the starter refuses root, so that round runs
+# as an ordinary user (STARTER_ONLY=1 runs it alone). Prints PASS/FAIL lines; overall=0 when everything passed.
 set -uo pipefail
 build=$(readlink -f "$1")
 tests=$(readlink -f "$2")
@@ -57,6 +57,33 @@ if [ -n "$starter" ]; then
 EOF
 fi
 
+# the session starter: a Low-integrity caller (the client end may not start the broker with its token, as with an
+# AppContainer's) and no broker running, first with no session bus (AppUnavailable), then on a private session bus
+# that activates the starter (AppNotInstalled from the broker it started)
+starter_round() {
+  local arch=$1 exe=$2 mode rc
+  for mode in absent started; do
+    if [ "$mode" = absent ]; then
+      (unset DBUS_SESSION_BUS_ADDRESS; w "$run/$arch-starter-$mode.log" "$exe" starter - - "$mode"); rc=$?
+    else
+      DBUS_SESSION_BUS_ADDRESS= timeout --kill-after=10s 300s dbus-run-session --config-file="$busconf" -- \
+          "$build/wine" "$exe" starter - - "$mode" > "$run/$arch-starter-$mode.log" 2>&1; rc=$?
+    fi
+    tr -d '\r' < "$run/$arch-starter-$mode.log" | sed "s/^/$arch starter $mode: /" | tee -a "$run/summary.txt" |
+        grep -E ': (FAIL|ALL PASS|FAILURES)'
+    [ "$rc" = 0 ] && grep -q "^$arch starter $mode: ALL PASS" "$run/summary.txt"; check $? "$arch starter ($mode)"
+    "$WINESERVER" -k 2>/dev/null; "$WINESERVER" -w 2>/dev/null
+  done
+}
+
+# STARTER_ONLY=1: the starter round alone (no package: its caller is the test executable itself)
+if [ -n "${STARTER_ONLY:-}" ] && [ -n "$starter" ]; then
+  for arch in x64 x86; do starter_round "$arch" "$tests/$arch/clienttest.exe"; done
+  "$WINESERVER" -k 2>/dev/null
+  note "overall=$overall"
+  exit $overall
+fi
+
 for arch in x64 x86; do
   stage="$run/pkg-$arch"
   mkdir -p "$stage"
@@ -83,27 +110,7 @@ z.close()' "$run/clienttest-$arch.appx")
   cp -r "$out" "$run/" 2>/dev/null
   # the broker stays up for the session, and Host may still be leaving: end both before the package's files go
   "$WINESERVER" -k 2>/dev/null; "$WINESERVER" -w 2>/dev/null
-  if [ -n "$starter" ]; then
-    # the session starter: a Low-integrity caller (the client end may not start the broker with its token, as with an
-    # AppContainer's) and no broker running, first with no session bus (AppUnavailable), then on a private session
-    # bus that activates the starter (AppNotInstalled from the broker it started)
-    for mode in absent started; do
-      sout="$WINEPREFIX/drive_c/starter-$arch-$mode"
-      mkdir -p "$sout"
-      if [ "$mode" = absent ]; then
-        (unset DBUS_SESSION_BUS_ADDRESS; w "$run/$arch-starter-$mode.log" "$stage/clienttest.exe" starter "$family" \
-            "C:\\starter-$arch-$mode" "$mode"); rc=$?
-      else
-        DBUS_SESSION_BUS_ADDRESS= timeout --kill-after=10s 300s dbus-run-session --config-file="$busconf" -- \
-            "$build/wine" "$stage/clienttest.exe" starter "$family" "C:\\starter-$arch-$mode" "$mode" \
-            > "$run/$arch-starter-$mode.log" 2>&1; rc=$?
-      fi
-      tr -d '\r' < "$run/$arch-starter-$mode.log" | sed "s/^/$arch starter $mode: /" | tee -a "$run/summary.txt" |
-          grep -E ': (FAIL|ALL PASS|FAILURES)'
-      [ "$rc" = 0 ] && grep -q "^$arch starter $mode: ALL PASS" "$run/summary.txt"; check $? "$arch starter ($mode)"
-      "$WINESERVER" -k 2>/dev/null; "$WINESERVER" -w 2>/dev/null
-    done
-  fi
+  [ -n "$starter" ] && starter_round "$arch" "$stage/clienttest.exe"
   w "$run/$arch-uninstall.log" wexappx uninstall "$full"; check $? "$arch uninstall"
 done
 "$WINESERVER" -k 2>/dev/null

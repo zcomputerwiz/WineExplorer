@@ -130,8 +130,18 @@ int main( void )
     pid_t pid, done = 0;
     int ret, status;
 
-    /* the session bus's own user only, never set-id */
-    if (getuid() != geteuid() || getgid() != getegid()) return 1;
+    /* a user's session only: never root (no user session runs as root, and AppContainer programs talk to the
+     * broker: nothing on the app-service path runs as root), never set-id */
+    if (!getuid() || !geteuid())
+    {
+        fprintf( stderr, "wex-appservice-start: refusing to run as root; the broker runs in a user's session\n" );
+        return 1;
+    }
+    if (getuid() != geteuid() || getgid() != getegid())
+    {
+        fprintf( stderr, "wex-appservice-start: refusing to run set-id\n" );
+        return 1;
+    }
     signal( SIGPIPE, SIG_IGN );
 
     dbus_error_init( &err );

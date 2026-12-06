@@ -355,7 +355,8 @@ up to 10 s for the pipe (a new Wine process) and checks the server's image as be
 * `installer/dbus/session/org.wineexplorer.AppServiceStart1.service` (installed in `/usr/share/dbus-1/services`)
   activates `/usr/local/libexec/wineexplorer/wex-appservice-start` (`src/wex-appservice-start`) as the session's
   user. Activation is the whole request: the name has no methods (a call gets UnknownMethod), and nothing of the
-  caller's is read. It refuses to run set-id (it runs as the bus's user), takes the name with DO_NOT_QUEUE (a second starter exits),
+  caller's is read. It refuses to run as root (no user session runs as root, and nothing on the app-service path may: the broker is
+  what AppContainer programs talk to) or set-id, takes the name with DO_NOT_QUEUE (a second starter exits),
   and runs `/usr/local/bin/wine C:\windows\system32\appservicebroker.exe` in its own Unix session, with no
   descriptors of its own, the bus's activation environment (the session's prefix: `WINEPREFIX`, else `~/.wine`) and
   that prefix's system32 as its directory.
