@@ -288,6 +288,43 @@ form of the applicationdata one (type tag, length, value; strings UTF-16; nested
 ends include; a value outside the documented set (a `Uri` object, for one) fails the send with 0x8007065E
 (`ERROR_UNSUPPORTED_TYPE`), as on Windows.
 
+**Built (phase 3, 2026-12-06; Wine `claude/appsvc-client`).** `include/wine/appservice_valueset.h` is the encoding
+(every documented type and its arrays, null values, nested sets; the decoder checks every length before it
+allocates, caps nesting at 32 and created items at 2^20, and refuses unknown tags, a Boolean other than 0 or 1, a key
+twice and trailing bytes). `appservice_link.c` is the process's one pipe to its session's broker: a reader thread
+takes the broker's messages, and requests, `ServiceClosed` and incoming connections run as threadpool work items;
+sends are chunked to the pipe message, one message at a time per end, and wait for room in the window. `appservice.c`
+has the classes with the behaviour measured in phase 2 (statuses, 0x8000000E before the open and for a second
+response, `RO_E_CLOSED` after a close, a reopen after a close, an empty Success response when the provider answers
+nothing, no `ServiceClosed` on the closing end). A message over `APPSERVICE_MAX_MESSAGE` completes
+MessageSizeTooLarge without going out. Not yet: `AppServiceTriggerDetails` (phase 4), `User`/`OpenRemoteAsync`
+(remote systems are out of scope).
+
+**Who starts the broker (orchestrator's decision, 2026-12-06).** In phase 3 the client end starts it: when no broker
+pipe exists and the caller's token is ordinary (not AppContainer, Low, restricted or elevated), it runs
+`system32\appservicebroker.exe` by its absolute path, with no arguments and no inherited handles, waits up to 5 s for
+the pipe, and still checks with `wex_pipe_server_is` that the server is that image before it sends anything. An
+AppContainer caller never starts it and gets AppUnavailable while no broker runs (KNOWN_BUGS BAPPS-1, a phase 3
+limitation). That is closed before phase 4, in its own reviewed commit, by a session starter: a D-Bus-activatable
+session service of wexhost (a `.service` file on the session bus, not explorer.exe) that starts only
+`system32\appservicebroker.exe` in the caller's session through Wine, rate-limited, one start in flight per session.
+Anything heavier is asked of the orchestrator first.
+
+**The provider end before phase 4.** `WexAppServiceHost( callback, context )` is a private export of
+`windows.applicationmodel` (`include/wine/appservice_host.h`), for `windows.applicationmodel` itself, phase 4's
+`twinapi.appcore` and the phase 3 fixture only. It sends HOST and so bypasses nothing: the broker decides from the
+caller's own token, and a desktop program or another package's process gets E_ACCESSDENIED. Each connection opened
+toward the package's in-process services then comes to the callback as the provider's `AppServiceConnection`, with
+the caller's family (empty for a desktop program). Phase 4 moves the fixture to `BackgroundActivated`.
+
+**Fixture (`tests/uwp/appservice/client`, `run-client.sh`).** A desktop caller with no broker running and a packaged
+Host that provides `com.wineexplorer.probe` through the export, x64 and x86, 33 checks: the measured errors and
+statuses, the unpackaged caller's HOST through the export refused, the caller's casing of the name and an empty
+caller family at the provider, four concurrent requests, a deferral, a request answered with nothing, a second
+response, an object value (0x8007065E), an 8 MB message, one over 128 MB (MessageSizeTooLarge), `ServiceClosed`
+Completed at the other end (on another thread) and none at the closing end, a send after either close, a reopen.
+All pass at both widths (Wine 6d2e0b37 with the broker of `claude/uwp-appservice-client`).
+
 ### 4. Background activation (`twinapi.appcore`)
 
 * `BackgroundActivatedEventArgs` with an `IBackgroundTaskInstance` (`TriggerDetails`, `GetDeferral`, `Canceled`,

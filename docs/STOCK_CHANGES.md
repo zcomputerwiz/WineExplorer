@@ -8288,3 +8288,23 @@ place (and the buffer returned with `STATUS_NO_SUCH_FILE` leaked).
 Changes:
 - `dlls/ntdll/unix/env.c` (`add_path_var`): on a failed conversion the buffer is freed and the variable removed, as
   for a missing path. Practically unreachable for the configuration directory, which exists while Wine runs.
+
+## windows.applicationmodel: the AppServiceConnection client end (app services phase 3, 2026-12-06)
+
+`docs/uwp/APP_SERVICES.md` §3. Wine branch `claude/appsvc-client` (on the broker's `claude/appsvc-broker-proto`).
+
+Changes:
+- `include/wine/appservice_valueset.h` (new, in `include/Makefile.in`): the message encoding of a ValueSet, shared by
+  both ends; test `dlls/windows.applicationmodel/tests/valueset.c` (round trips, unsupported types, hostile input,
+  20000 mutations).
+- `include/wine/appservice_host.h` (new, in `include/Makefile.in`): the private provider export's types.
+- `dlls/windows.applicationmodel/appservice_link.c` (new), `appservice_private.h` (new): the process's pipe to its
+  session's broker; starts `system32\appservicebroker.exe` for an ordinary caller when none runs (KNOWN_BUGS BAPPS-1
+  for AppContainer callers); checks the pipe's server image first.
+- `dlls/windows.applicationmodel/appservice.c`: rewritten: OpenAsync, SendMessageAsync, RequestReceived with
+  deferrals, SendResponseAsync, ServiceClosed and Close as measured on Windows 11.
+- `dlls/windows.applicationmodel/windows.applicationmodel.spec`: `WexAppServiceHost` (`-private`), for
+  windows.applicationmodel, phase 4's twinapi.appcore and the phase 3 fixture only; HOST is still decided by the
+  broker.
+- `dlls/windows.applicationmodel/Makefile.in`: `appservice_link.c`.
+- Tests: `tests/uwp/appservice/client` (`clienttest`, `run-client.sh`): 33 checks, x64 and x86, all pass.
