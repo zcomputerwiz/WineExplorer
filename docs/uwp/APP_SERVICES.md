@@ -234,7 +234,8 @@ processes reach it.
     status.
   * (d) **Admission.** The first chunk's header carries the message's whole length. Before the broker forwards that
     chunk, it reserves the whole length against the receiving process's byte budget
-    (`BROKER_RECEIVER_BUDGET`, our choice: 256 MB). One sending process holds at most half of it
+    (`BROKER_RECEIVER_BUDGET`, our choice: 256 MB). One sender holds at most half of it (a sender group, §2a: a
+    package family, all its processes together, or a desktop program's process)
     (`BROKER_SENDER_SHARE`, 128 MB, so a message at the cap always fits). A message that does not fit the budget
     waits, in arrival order, until earlier messages toward that process are acknowledged; one that fits the budget
     but not its sender's share waits for that sender's own messages, and the others go past it. Its chunks stay in
@@ -277,6 +278,72 @@ Why a relay and not handles handed to both ends: the broker stays the only place
 ends' identities, limits, closing on exit), no handle crosses into an AppContainer, and the cost (one copy per
 message) is small for the message sizes app services carry. A direct pipe pair can replace the relay later without
 changing the client side.
+
+#### 2a. Design note G2: a packaged sender's share by package family (built)
+
+**Before G2.** A sender's share of a receiver's budget (§2 d) was keyed by the sending *process*: `sender_reserved`
+added up what was admitted from `end[side]->proc` toward the receiving process. One package can run several processes
+that all send to the same receiver: an app and its full-trust process (§5: the same family), a multi-instance app,
+an app and its background task (phase 4). Each gets its own 128 MB, so two processes of one family can hold the
+whole 256 MB budget of a receiver, and every other sender's message waits behind them in arrival order (`OVER_BUDGET`
+stops the walk). The limit meant to bound one sender bounds one process instead.
+
+**The rule.** The share is keyed by a *sender group*:
+
+* a packaged client: its package family (`client->family`, from the caller's own token, the same value INCOMING
+  carries; never anything the client sends);
+* an unpackaged client: its process, as before. Desktop programs of the user are not grouped: they run with the
+  user's ordinary token and can already do anything the user can, so a per-user group would only let one desktop
+  program slow the others.
+
+The group is interned when the caller is identified (`identify_caller`, its first message; then
+`relay_client_identified`), not at connect: `relay_client_attach` has only the process id then. The group pointer
+lives on `struct client` (per pipe), never on `struct process`: that is keyed by a process id, and a reused id
+briefly shares the old process's counts, so a group stored there could carry family A onto family B's process. An
+unidentified client has no group, and needs none: it cannot own a connection before it is identified. The share's
+key is one `const void *` per client, `client->sender`, set once in identification: `client->group` for a packaged
+client, `client->proc` for a desktop program. `sender_reserved` compares that pointer per connection, as it compared
+`proc` before; the walk and its cost stay the same. `struct sender_group` is reference-counted by its identified
+clients, the family compared case-insensitively (as Windows compares family names), and freed with its last client
+(`relay_client_gone` closes that client's connections first, so nothing compares the group after).
+
+`struct process` stays the key for the receiver's budget (memory is per receiving process) and for the counts of
+pipes at connect (8), connections (32) and waiting opens.
+
+**Pipes per group.** D1's first-message deadline sheds only unidentified pipes; an identified pipe waits for its
+next message without one. So a family whose app starts 8 children (they keep its identity), each opening 8 pipes
+and saying HELLO, would hold all 64 slots for as long as it likes, and nobody else in the session (desktop programs
+too) would be served. A family has at most `BROKER_PIPES_PER_GROUP` (`BROKER_MAX_CLIENTS / 2`, 32) identified pipes,
+all its processes together: counted in `relay_client_identified`, and a pipe over it is refused (closed) there. The
+per-process 8 at connect stays; desktop programs stay per process. Multi-instance apps do not come near it: the
+client end uses one link per process (one pipe, briefly two while it reconnects).
+
+**Non-goals.** Any two installed packages, of one publisher or not, can together fill a receiver's 256 MB, and two
+colluding families can together hold the 64 pipe slots; a per-publisher bound would only catch a subset. What G2
+buys is that one family cannot hold more than half of either. Collusion between installed packages can delay other
+senders' messages until the receiver drains, never lose them. Families come only from packages the user installed:
+an app cannot make one up.
+
+**Connections (accepted, as before).** One sender process can take all 32 connection slots of a provider process
+(`handle_host` counts them on the host's process), and other callers' opens then time out with AppUnavailable. G2
+does not change that, and counting per group would not fix it. A later, optional G3: a sender group holds at most
+half of one provider process's connections.
+
+**What changes for senders.** Two processes of one family toward one receiver share 128 MB: the second's message
+waits for the first one's (`OVER_SHARE`), and other senders' messages go past it. A message at the protocol's cap
+(128 MB) still always fits a share (the C_ASSERT stays true). A family sending to one of its own processes is
+counted like any other sender. Package updates: the old and the new version's processes have the same family and
+share, which is the point. The broker runs per user and session, so a group never spans users.
+
+**Tests (brokertest).** The share: Other and a child of it (the same family, two processes) each announce a
+128 MB message to the Host and send its first chunk only, so the broker reserves the whole message once it admits
+it and keeps it reserved. Per family, one is admitted and the other waits for its group's share (`OVER_SHARE`; the
+Host logs which big messages started), and a desktop program's 8 MB echo fits the budget (128 + 8 MB) and is
+answered at once. Then a packaged sender alone sends a whole 128 MB message through. The pipes: Other starts 8
+children, each opening 8 pipes and saying HELLO on each; 31 are answered (the Host holds the family's 32nd), the rest
+refused, and a desktop program connects, says HELLO and opens a service meanwhile. The control run (the same test
+against the broker before G2) admits both 128 MB messages, the echo waits (`OVER_BUDGET`), the family holds 62 pipes
+and the desktop program is not served.
 
 ### 3. Client and provider ends (`windows.applicationmodel`)
 

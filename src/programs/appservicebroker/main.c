@@ -19,12 +19,14 @@
  *  - A caller is the client's token the Wine server recorded when the pipe was opened, read by impersonation, cross-
  *    checked against the client process's token (identify_caller): user and session must be the broker's, package
  *    and application the same in both. Its package and application never come from a message.
- *  - The relay's limits on connections, waiting opens and a sender's share are per process, added up over all of a
- *    process's pipes (struct process), and at most BROKER_MAX_CLIENTS pipes are served at once (a client over that
- *    waits for a pipe instance, ERROR_PIPE_BUSY): C2. So that one process cannot hold those slots with pipes that
- *    never speak, a pipe counts against its client process from connect on (BROKER_PIPES_PER_PROCESS, by the process
- *    id the server recorded, the one identify_caller reads too) and must send its first message within
- *    BROKER_FIRST_MESSAGE_MS: D1.
+ *  - The relay's limits on connections and waiting opens are per process, added up over all of a process's pipes
+ *    (struct process), and at most BROKER_MAX_CLIENTS pipes are served at once (a client over that waits for a pipe
+ *    instance, ERROR_PIPE_BUSY): C2. So that one process cannot hold those slots with pipes that never speak, a pipe
+ *    counts against its client process from connect on (BROKER_PIPES_PER_PROCESS, by the process id the server
+ *    recorded, the one identify_caller reads too) and must send its first message within
+ *    BROKER_FIRST_MESSAGE_MS: D1. A sender's share is per sender group (G2): a packaged client's package family,
+ *    a desktop program's process; a family has at most BROKER_PIPES_PER_GROUP identified pipes, all its processes
+ *    together (relay_client_identified).
  *  - Nothing a message carries is logged beyond names and sizes.
  */
 
@@ -258,6 +260,8 @@ static DWORD WINAPI client_thread( void *arg )
                 WARN( "a caller of another user or session was refused\n" );
                 break;
             }
+            /* G2: its sender group; a family over its identified pipes is refused here */
+            if (!relay_client_identified( client )) break;
             identified = TRUE;
             TRACE( "pid %lu: %s\n", client->pid, client->packaged ?
                    wine_dbg_sprintf( "%s!%s", debugstr_w( client->family ), debugstr_w( client->app_id ) ) :

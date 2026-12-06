@@ -24,6 +24,7 @@
 /* our limits (§2): what the broker holds, never message sizes */
 #define BROKER_MAX_CLIENTS              64      /* pipe clients at once; more wait to be accepted (C2) */
 #define BROKER_PIPES_PER_PROCESS        8       /* of them, one process's (by the pipe's client process id, D1) */
+#define BROKER_PIPES_PER_GROUP          (BROKER_MAX_CLIENTS / 2)    /* identified pipes of one package family (G2) */
 #define BROKER_FIRST_MESSAGE_MS         10000   /* a pipe that sends nothing this long after it connects is closed (D1) */
 #define BROKER_CONNECTIONS_PER_PROCESS  32      /* both ends counted, and the process's opens still waiting (R4) */
 #define BROKER_PENDING_PER_CONNECTION   64      /* requests waiting for their response, each direction */
@@ -36,7 +37,7 @@
 #define BROKER_OPEN_WATERMARK           (BROKER_CLIENT_CONTROL / 2)   /* opens toward a provider over it are refused */
 #define BROKER_QUEUE_OVERHEAD           64      /* counted per queued message besides its bytes */
 #define BROKER_RECEIVER_BUDGET          (256 * 1024 * 1024)   /* admitted message bytes toward one process (§2 d) */
-#define BROKER_SENDER_SHARE             (BROKER_RECEIVER_BUDGET / 2)  /* of it, what one sending process may hold */
+#define BROKER_SENDER_SHARE             (BROKER_RECEIVER_BUDGET / 2)  /* of it, what one sender group may hold (G2) */
 #define BROKER_PROGRESS_MS              30000   /* a message whose sender leaves room unused this long in all ends (R2) */
 #define BROKER_PROGRESS_BYTES_PER_MS    1024    /* ... plus a millisecond per this many of its bytes (G1: 128 MB, 161 s) */
 #define BROKER_OPEN_WAIT_MS             25000   /* an open waits this long for its provider */
@@ -70,7 +71,17 @@ struct process
     UINT64          reserved;       /* bytes of admitted messages toward this process, not yet all acknowledged */
 };
 
-/* one pipe client of a process (its identity fixed at connect) */
+/* G2: the packaged clients of one package family, interned when each is identified (identify_caller); its clients
+ * hold it, so it lives as long as an identified pipe of the family does. Never on struct process: that is keyed by
+ * a process id, which may be reused by another family's process while the old one's pipes are torn down. */
+struct sender_group
+{
+    struct list     entry;
+    unsigned int    clients;        /* identified pipes of the family (at most BROKER_PIPES_PER_GROUP) */
+    WCHAR           family[WEX_RECORD_FULL_NAME_MAX + 1];
+};
+
+/* one pipe client of a process (counted at connect, identified by its first message) */
 struct client
 {
     struct list     entry;          /* in the clients list (main.c owns the client's life) */
@@ -89,6 +100,9 @@ struct client
     WCHAR           full_name[WEX_RECORD_FULL_NAME_MAX + 1];
     WCHAR           family[WEX_RECORD_FULL_NAME_MAX + 1];
     WCHAR           app_id[WEX_RECORD_APP_ID_MAX + 1];
+    struct sender_group *group;     /* a packaged client's family, from identification on (relay_client_identified) */
+    const void     *sender;         /* the sender share's key, set once when identified: group, or proc for a desktop
+                                     * program; an unidentified client owns no connection, so it needs none */
     BOOL            hosting;        /* accepted HOST */
 };
 
@@ -99,6 +113,7 @@ extern struct list clients;
 
 /* relay.c */
 extern BOOL relay_client_attach( struct client *client );
+extern BOOL relay_client_identified( struct client *client );
 extern void relay_client_message( struct client *client, const struct appservice_header *hdr, const BYTE *payload,
                                   UINT32 payload_len );
 extern void relay_client_gone( struct client *client );
