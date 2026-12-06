@@ -1,0 +1,238 @@
+=== 64-bit exited
+ROW arch | 64-bit
+ROW exited same-arch handles | creator=001fffff limited=00101000 create-thread=00000002 query=00001400
+ROW exited same-arch live creator wow64info | status=00000000 value=0
+ROW exited same-arch live creator basic | status=00000000 exit=0x103 peb=nonzero
+ROW exited same-arch live limited wow64info | status=00000000 value=0
+ROW exited same-arch live limited basic | status=00000000 exit=0x103 peb=nonzero
+ROW exited same-arch live query wow64info | status=00000000 value=0
+ROW exited same-arch live query basic | status=00000000 exit=0x103 peb=nonzero
+ROW arch | 64-bit
+ROW exited same-arch dead creator wow64info | status=00000000 value=0
+ROW exited same-arch dead creator basic | status=00000000 exit=0 peb=nonzero
+ROW exited same-arch dead limited wow64info | status=00000000 value=0
+ROW exited same-arch dead limited basic | status=00000000 exit=0 peb=nonzero
+ROW exited same-arch dead query wow64info | status=00000000 value=0
+ROW exited same-arch dead query basic | status=00000000 exit=0 peb=nonzero
+ROW exited same-arch api dead creator | c000010a
+ROW exited same-arch api dead query | c0000022
+ROW exited other-arch handles | creator=001fffff limited=00101000 create-thread=00000002 query=00001400
+ROW exited other-arch live creator wow64info | status=00000000 value=nonzero
+ROW exited other-arch live creator basic | status=00000000 exit=0x103 peb=nonzero
+ROW exited other-arch live limited wow64info | status=00000000 value=nonzero
+ROW exited other-arch live limited basic | status=00000000 exit=0x103 peb=nonzero
+ROW exited other-arch live query wow64info | status=00000000 value=nonzero
+ROW exited other-arch live query basic | status=00000000 exit=0x103 peb=nonzero
+ROW arch | 32-bit
+ROW exited other-arch dead creator wow64info | status=00000000 value=0
+ROW exited other-arch dead creator basic | status=00000000 exit=0 peb=nonzero
+ROW exited other-arch dead limited wow64info | status=00000000 value=0
+ROW exited other-arch dead limited basic | status=00000000 exit=0 peb=nonzero
+ROW exited other-arch dead query wow64info | status=00000000 value=0
+ROW exited other-arch dead query basic | status=00000000 exit=0 peb=nonzero
+ROW exited other-arch api dead creator | c000010a
+ROW exited other-arch api dead query | c0000022
+=== 64-bit d2 nobreak same
+ROW d2 nobreak same plain | ok in-job=yes err=0 granted=0x1fffff
+ROW d2 nobreak same plain limited | in-job=yes err=0
+ROW d2 nobreak same breakaway | fail err=5
+=== 64-bit d2 nobreak 1
+ROW d2 nobreak 1 plain | fail err=577
+ROW d2 nobreak 1 breakaway | fail err=5
+=== 64-bit d2 nobreak 2
+ROW d2 nobreak 2 plain | fail err=577
+ROW d2 nobreak 2 breakaway | fail err=5
+=== 64-bit d2 nobreak 3
+ROW d2 nobreak 3 plain | fail err=577
+ROW d2 nobreak 3 breakaway | fail err=5
+=== 64-bit d2 nobreak 4
+ROW d2 nobreak 4 plain | fail err=577
+ROW d2 nobreak 4 breakaway | fail err=5
+=== 64-bit d2 nobreak 7
+ROW d2 nobreak 7 plain | fail err=577
+ROW d2 nobreak 7 breakaway | fail err=5
+=== 64-bit d2 nobreak 8
+ROW d2 nobreak 8 plain | fail err=577
+ROW d2 nobreak 8 breakaway | fail err=5
+=== 64-bit d2 breakok same
+ROW d2 breakok same plain | ok in-job=yes err=0 granted=0x1fffff
+ROW d2 breakok same plain limited | in-job=yes err=0
+ROW d2 breakok same breakaway | ok in-job=no err=0 granted=0x1fffff
+ROW d2 breakok same breakaway limited | in-job=no err=0
+=== 64-bit d2 breakok 1
+ROW d2 breakok 1 plain | fail err=577
+ROW d2 breakok 1 breakaway | fail err=577
+=== 64-bit d2 breakok 2
+ROW d2 breakok 2 plain | fail err=577
+ROW d2 breakok 2 breakaway | fail err=577
+=== 64-bit d2 breakok 3
+ROW d2 breakok 3 plain | fail err=577
+ROW d2 breakok 3 breakaway | fail err=577
+=== 64-bit d2 breakok 4
+ROW d2 breakok 4 plain | fail err=577
+ROW d2 breakok 4 breakaway | fail err=577
+=== 64-bit d2 breakok 7
+ROW d2 breakok 7 plain | fail err=577
+ROW d2 breakok 7 breakaway | fail err=577
+=== 64-bit d2 breakok 8
+ROW d2 breakok 8 plain | fail err=577
+ROW d2 breakok 8 breakaway | fail err=577
+=== 64-bit d2 silent same
+ROW d2 silent same plain | ok in-job=no err=0 granted=0x1fffff
+ROW d2 silent same plain limited | in-job=no err=0
+ROW d2 silent same breakaway | ok in-job=no err=0 granted=0x1fffff
+ROW d2 silent same breakaway limited | in-job=no err=0
+=== 64-bit d2 silent 1
+ROW d2 silent 1 plain | fail err=577
+ROW d2 silent 1 breakaway | fail err=577
+=== 64-bit d2 silent 2
+ROW d2 silent 2 plain | fail err=577
+ROW d2 silent 2 breakaway | fail err=577
+=== 64-bit d2 silent 3
+ROW d2 silent 3 plain | fail err=577
+ROW d2 silent 3 breakaway | fail err=577
+=== 64-bit d2 silent 4
+ROW d2 silent 4 plain | fail err=577
+ROW d2 silent 4 breakaway | fail err=577
+=== 64-bit d2 silent 7
+ROW d2 silent 7 plain | fail err=577
+ROW d2 silent 7 breakaway | fail err=577
+=== 64-bit d2 silent 8
+ROW d2 silent 8 plain | fail err=577
+ROW d2 silent 8 breakaway | fail err=577
+=== 64-bit d1 - same
+ROW d1 create same | ok err=0
+ROW d1 holder handles | process=0x1fffff thread=0x1fffff
+ROW d1 process same-access | ok back=ok err=0 granted=0x1fffff
+ROW d1 process QUERY_LIMITED | ok back=ok err=0 granted=0x1000
+ROW d1 process VM_READ | ok back=ok err=0 granted=0x10
+ROW d1 thread same-access | ok back=ok err=0 granted=0x1fffff
+ROW d1 thread GET_CONTEXT | ok back=ok err=0 granted=0x8
+=== 64-bit d1 - 1
+ROW d1 create 1 | fail err=577
+=== 64-bit d1 - 2
+ROW d1 create 2 | fail err=577
+=== 64-bit pcreate 1 2
+ROW pcreate 1 2 | outer create error 577
+=== 64-bit d3 1 2
+ROW d3 neither | fail err=577
+ROW d3 mid | create error 577
+=== 32-bit exited
+ROW arch | 32-bit
+ROW exited same-arch handles | creator=001fffff limited=00101000 create-thread=00000002 query=00001400
+ROW exited same-arch live creator wow64info | status=00000000 value=nonzero
+ROW exited same-arch live creator basic | status=00000000 exit=0x103 peb=nonzero
+ROW exited same-arch live limited wow64info | status=00000000 value=nonzero
+ROW exited same-arch live limited basic | status=00000000 exit=0x103 peb=nonzero
+ROW exited same-arch live query wow64info | status=00000000 value=nonzero
+ROW exited same-arch live query basic | status=00000000 exit=0x103 peb=nonzero
+ROW arch | 32-bit
+ROW exited same-arch dead creator wow64info | status=00000000 value=0
+ROW exited same-arch dead creator basic | status=00000000 exit=0 peb=0
+ROW exited same-arch dead limited wow64info | status=00000000 value=0
+ROW exited same-arch dead limited basic | status=00000000 exit=0 peb=0
+ROW exited same-arch dead query wow64info | status=00000000 value=0
+ROW exited same-arch dead query basic | status=00000000 exit=0 peb=0
+ROW exited same-arch api dead creator | c0000022
+ROW exited same-arch api dead query | c0000022
+ROW exited other-arch handles | creator=001fffff limited=00101000 create-thread=00000002 query=00001400
+ROW exited other-arch live creator wow64info | status=00000000 value=0
+ROW exited other-arch live creator basic | status=00000000 exit=0x103 peb=0
+ROW exited other-arch live limited wow64info | status=00000000 value=0
+ROW exited other-arch live limited basic | status=00000000 exit=0x103 peb=0
+ROW exited other-arch live query wow64info | status=00000000 value=0
+ROW exited other-arch live query basic | status=00000000 exit=0x103 peb=0
+ROW arch | 64-bit
+ROW exited other-arch dead creator wow64info | status=00000000 value=0
+ROW exited other-arch dead creator basic | status=00000000 exit=0 peb=0
+ROW exited other-arch dead limited wow64info | status=00000000 value=0
+ROW exited other-arch dead limited basic | status=00000000 exit=0 peb=0
+ROW exited other-arch dead query wow64info | status=00000000 value=0
+ROW exited other-arch dead query basic | status=00000000 exit=0 peb=0
+ROW exited other-arch api dead creator | c0000022
+ROW exited other-arch api dead query | c0000022
+=== 32-bit d2 nobreak same
+ROW d2 nobreak same plain | ok in-job=yes err=0 granted=0x1fffff
+ROW d2 nobreak same plain limited | in-job=yes err=0
+ROW d2 nobreak same breakaway | fail err=5
+=== 32-bit d2 nobreak 1
+ROW d2 nobreak 1 plain | fail err=577
+ROW d2 nobreak 1 breakaway | fail err=5
+=== 32-bit d2 nobreak 2
+ROW d2 nobreak 2 plain | fail err=577
+ROW d2 nobreak 2 breakaway | fail err=5
+=== 32-bit d2 nobreak 3
+ROW d2 nobreak 3 plain | fail err=577
+ROW d2 nobreak 3 breakaway | fail err=5
+=== 32-bit d2 nobreak 4
+ROW d2 nobreak 4 plain | fail err=577
+ROW d2 nobreak 4 breakaway | fail err=5
+=== 32-bit d2 nobreak 7
+ROW d2 nobreak 7 plain | fail err=577
+ROW d2 nobreak 7 breakaway | fail err=5
+=== 32-bit d2 nobreak 8
+ROW d2 nobreak 8 plain | fail err=577
+ROW d2 nobreak 8 breakaway | fail err=5
+=== 32-bit d2 breakok same
+ROW d2 breakok same plain | ok in-job=yes err=0 granted=0x1fffff
+ROW d2 breakok same plain limited | in-job=yes err=0
+ROW d2 breakok same breakaway | ok in-job=no err=0 granted=0x1fffff
+ROW d2 breakok same breakaway limited | in-job=no err=0
+=== 32-bit d2 breakok 1
+ROW d2 breakok 1 plain | fail err=577
+ROW d2 breakok 1 breakaway | fail err=577
+=== 32-bit d2 breakok 2
+ROW d2 breakok 2 plain | fail err=577
+ROW d2 breakok 2 breakaway | fail err=577
+=== 32-bit d2 breakok 3
+ROW d2 breakok 3 plain | fail err=577
+ROW d2 breakok 3 breakaway | fail err=577
+=== 32-bit d2 breakok 4
+ROW d2 breakok 4 plain | fail err=577
+ROW d2 breakok 4 breakaway | fail err=577
+=== 32-bit d2 breakok 7
+ROW d2 breakok 7 plain | fail err=577
+ROW d2 breakok 7 breakaway | fail err=577
+=== 32-bit d2 breakok 8
+ROW d2 breakok 8 plain | fail err=577
+ROW d2 breakok 8 breakaway | fail err=577
+=== 32-bit d2 silent same
+ROW d2 silent same plain | ok in-job=no err=0 granted=0x1fffff
+ROW d2 silent same plain limited | in-job=no err=0
+ROW d2 silent same breakaway | ok in-job=no err=0 granted=0x1fffff
+ROW d2 silent same breakaway limited | in-job=no err=0
+=== 32-bit d2 silent 1
+ROW d2 silent 1 plain | fail err=577
+ROW d2 silent 1 breakaway | fail err=577
+=== 32-bit d2 silent 2
+ROW d2 silent 2 plain | fail err=577
+ROW d2 silent 2 breakaway | fail err=577
+=== 32-bit d2 silent 3
+ROW d2 silent 3 plain | fail err=577
+ROW d2 silent 3 breakaway | fail err=577
+=== 32-bit d2 silent 4
+ROW d2 silent 4 plain | fail err=577
+ROW d2 silent 4 breakaway | fail err=577
+=== 32-bit d2 silent 7
+ROW d2 silent 7 plain | fail err=577
+ROW d2 silent 7 breakaway | fail err=577
+=== 32-bit d2 silent 8
+ROW d2 silent 8 plain | fail err=577
+ROW d2 silent 8 breakaway | fail err=577
+=== 32-bit d1 - same
+ROW d1 create same | ok err=0
+ROW d1 holder handles | process=0x1fffff thread=0x1fffff
+ROW d1 process same-access | ok back=ok err=0 granted=0x1fffff
+ROW d1 process QUERY_LIMITED | ok back=ok err=0 granted=0x1000
+ROW d1 process VM_READ | ok back=ok err=0 granted=0x10
+ROW d1 thread same-access | ok back=ok err=0 granted=0x1fffff
+ROW d1 thread GET_CONTEXT | ok back=ok err=0 granted=0x8
+=== 32-bit d1 - 1
+ROW d1 create 1 | fail err=577
+=== 32-bit d1 - 2
+ROW d1 create 2 | fail err=577
+=== 32-bit pcreate 1 2
+ROW pcreate 1 2 | outer create error 577
+=== 32-bit d3 1 2
+ROW d3 neither | fail err=577
+ROW d3 mid | create error 577
