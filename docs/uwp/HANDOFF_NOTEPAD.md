@@ -992,3 +992,13 @@ Colour (Integration, 2026-11-29, Windows 11 Notepad File flyout over flat walls;
 mid-gray, 252 over white; dark: 42, 47, 52. Over Notepad's own editor it reads 249-252 (light) and 43-45 (dark), which is why
 #F9F9F9 looks right there. A flat Wine colour should be the mid-gray values, 233 (light) and 47 (dark); the real material would
 need the compositor's blend (Integration's mechanism B), which is untested for such a popup.
+
+## 2026-12-05: Notepad at the real build (26100); the per-app override is no longer used
+
+- B230 fixed (Wine `claude/b230-coremessaging-1175`, batch 1175 after the Session 0 review): from 26100 CoreMessagingXP keeps a
+  completion list in the TEB (last slot of the 64-bit TEB's Win32ClientInfo) and expects zero-APC packets on it; Wine now pushes
+  them there, so its DispatcherQueueTimer ticks (`tests/uwp/alpc/cmxp-timer-probe.c`, 64 and 32 bit).
+- Lab U1 (Wine 1171 tree + the branch), registry 26100 and no `AppDefaults\Notepad.exe` Version: 6/6 launches load the page, take
+  typing and the File click (`tests/uwp/lab-helpers/notepad-fast.sh 0 26100 6`), in every run of the review round.
+- The override was a lab setting only (the AppDefaults line was taken out of wine.inf on 2026-11-27, STOCK_CHANGES); the lab
+  helper now defaults to 26100 and keeps "22631" for comparison. The `win11_23h2` version name stays, unused.

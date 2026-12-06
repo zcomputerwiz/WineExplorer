@@ -572,12 +572,11 @@ completion list, and the review changes for batch 1175, rebased on Wine developm
   already takes the packet mode that works under Wine. An AppDefaults line for Notepad.exe (98fccfd7) was taken out again (8a7764f9):
   as shipped, it only made Notepad.exe report another version.
 * What made Notepad's page load was the ALPC synchronous-reply fix (entry above), not the version.
-* Rule: if the shipped build is ever raised to 26100 or later before Wine handles CoreMessagingXP's packet mode from 26100 on
-  (keyed packets with APC context 0, whose completion it never notices under Wine, so its DispatcherQueueTimer never ticks), add one
-  `AppDefaults\<app>.exe\Version` = `win11_23h2` line per WinUI 3 app executable to `loader/wine.inf.in` (`[UserRegistry]` and
-  `[CurrentVersion]`, flag 2 so that a user's own value stays), and remove them all together once that mode works. The probe that
-  shows the gap is `tests/uwp/alpc/cmxp-timer-probe.c` (WineExplorer branch `claude/uwp-notepad-strips3`): with the prefix at 26100 it
-  gets 0 Ticks under Wine and 3 on Windows 11.
+* CoreMessagingXP's packet mode from 26100 on works since B230 (Wine `claude/b230-coremessaging-1175`, the completion list in the
+  TEB): with the prefix at 26100 the probe `tests/uwp/alpc/cmxp-timer-probe.c` ticks at 64 and 32 bit and Notepad's page loads
+  (6/6 launches, lab U1, 2026-12-05). So no `AppDefaults ... Version = win11_23h2` lines are needed if the shipped build is raised
+  to 26100 or later; the earlier rule to add them is withdrawn. The version name stays, unused (it is tested, and the lab helper
+  `tests/uwp/lab-helpers/notepad-fast.sh` uses it for comparison runs).
 * Limits of that mechanism: AppDefaults match the file name only, so any program with that name gets the version (Wine's classic
   notepad.exe included). Keying by package isn't possible, because the version is fixed in `version_init`, before anything knows the
   process's package identity.

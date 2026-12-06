@@ -4,7 +4,9 @@
 # lab: fast Notepad launch loop for B230 option 2 on LAB-ONLY s1171c. Install once (wasdk-run.sh), then per launch: restart the
 # wineserver, set the reported build, launch Notepad, drive it at once (np-drive waits for the window itself: types "hi", clicks
 # File), stop as soon as the click's outcome is in the log (or after 25 s). No screenshots, no reinstall.
-#   usage: fast-np.sh SETUP(1|0) "BUILDS" N      e.g. fast-np.sh 1 "26100 22631" 12   (22631 = the usual per-app override)
+#   usage: fast-np.sh SETUP(1|0) "BUILDS" N      e.g. fast-np.sh 1 26100 12
+#   26100 is the real build (works with B230's fix, Wine claude/b230-coremessaging-1175); "22631" sets the former interim
+#   per-app override (AppDefaults Notepad.exe Version=win11_23h2, registry 19045) for comparison runs only.
 g=/home/debian/uwp-u1-20261111
 c=$g/claude
 S=$g/build/candidates/${CAND:-s1171c}
