@@ -67,9 +67,11 @@ starter_round() {
       (unset DBUS_SESSION_BUS_ADDRESS; w "$run/$arch-starter-$mode.log" "$exe" starter - - "$mode"); rc=$?
     else
       # markers in the bus's (the activation) environment only, not in the caller's: none may reach the broker
+      # (a LANG or LC_* with a '/' is a path to locale data for glibc: it does not reach the broker either)
       DBUS_SESSION_BUS_ADDRESS= LD_PRELOAD=/wex-c1-marker.so WINEDLLOVERRIDES=wexc1marker=n \
+          LANG=/tmp/wex-c1-locale LC_MESSAGES=/tmp/wex-c1-locale LC_TIME=C.UTF-8 \
           timeout --kill-after=10s 300s dbus-run-session --config-file="$busconf" -- \
-          env -u LD_PRELOAD WINEDLLOVERRIDES="mscoree,mshtml=" \
+          env -u LD_PRELOAD -u LANG -u LC_MESSAGES WINEDLLOVERRIDES="mscoree,mshtml=" \
           "$build/wine" "$exe" starter - - "$mode" > "$run/$arch-starter-$mode.log" 2>&1; rc=$?
     fi
     tr -d '\r' < "$run/$arch-starter-$mode.log" | sed "s/^/$arch starter $mode: /" | tee -a "$run/summary.txt" |
@@ -84,12 +86,14 @@ starter_round() {
         envf="$run/$arch-broker-$pid.environ"
         tr '\0' '\n' < "/proc/$pid/environ" > "$envf" 2>/dev/null || { envok=0; continue; }
         grep -qE '^(LD_[A-Z_]*|WINEDLL[A-Z_]*|WINELOADER|WINESERVER|WINEDEBUG)=' "$envf" && envok=0
-        grep -q 'wex-c1-marker\|wexc1marker' "$envf" && envok=0
+        grep -q 'wex-c1-marker\|wexc1marker\|wex-c1-locale' "$envf" && envok=0
+        grep -qE '^(LANG|LC_[A-Z_]*)=.*/' "$envf" && envok=0
+        grep -qx 'LC_TIME=C.UTF-8' "$envf" || envok=0
         grep -qx 'PATH=/usr/local/bin:/usr/bin:/bin' "$envf" || envok=0
         grep -qx "WINEPREFIX=$WINEPREFIX" "$envf" || envok=0
         note "$arch broker $pid environment: $(cut -d= -f1 "$envf" | sort | tr '\n' ' ')"
       done
-      [ "$envok" = 1 ]; check $? "$arch starter: the broker's environment is whitelisted (C1)"
+      [ "$envok" = 1 ]; check $? "$arch starter: the broker's environment is whitelisted, no locale path (C1)"
     fi
     "$WINESERVER" -k 2>/dev/null; "$WINESERVER" -w 2>/dev/null
   done

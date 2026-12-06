@@ -364,7 +364,8 @@ up to 10 s for the pipe (a new Wine process) and checks the server's image as be
   descriptors of its own and that prefix's system32 as its directory. The broker's environment is a whitelist from
   the bus's activation environment, never all of it: every process of the user (Low and AppContainer ones too) could
   set that environment, and the broker is the identity boundary for AppContainer callers. It gets `HOME`, `USER`,
-  `LOGNAME`, `XDG_RUNTIME_DIR`, `DBUS_SESSION_BUS_ADDRESS`, `LANG` and `LC_*`; `WINEPREFIX` only when it is an
+  `LOGNAME`, `XDG_RUNTIME_DIR`, `DBUS_SESSION_BUS_ADDRESS`, `LANG` and `LC_*` (only locale names: no '/', at most
+  64 characters; glibc takes a value with a '/' as a path to locale data); `WINEPREFIX` only when it is an
   absolute path to a directory (not a symbolic link, `lstat`) owned by the user, else none (`~/.wine`); and a fixed
   `PATH`. No `LD_*`, `WINEDLL*`, `WINELOADER`, `WINESERVER` or `WINEDEBUG`.
 * The session bus is open to every process of the user's uid today, sandboxed ones included (they have no Unix
@@ -388,14 +389,18 @@ not an AppContainer in the lab's compatibility mode) opens toward a missing fami
 with the starter's service file), where it gets AppNotInstalled from the broker the starter started, which serves
 the pipe. The bus's environment there carries `LD_PRELOAD` and `WINEDLLOVERRIDES` markers the caller does not have;
 the round reads the broker's `/proc/<pid>/environ` and checks that neither marker nor any other excluded variable
-reached it, and that it has the fixed `PATH` and the run's `WINEPREFIX`.
+reached it, and that it has the fixed `PATH` and the run's `WINEPREFIX`. The bus's `LANG` and `LC_MESSAGES` there
+are paths (dropped) and its `LC_TIME` a locale name (kept).
 
 **The provider end before phase 4.** `WexAppServiceHost( callback, context )` is a private export of
 `windows.applicationmodel` (`include/wine/appservice_host.h`), for `windows.applicationmodel` itself, phase 4's
 `twinapi.appcore` and the phase 3 fixture only. It sends HOST and so bypasses nothing: the broker decides from the
 caller's own token, and a desktop program or another package's process gets E_ACCESSDENIED. Each connection opened
 toward the package's in-process services then comes to the callback as the provider's `AppServiceConnection`, with
-the caller's family (empty for a desktop program). Phase 4 moves the fixture to `BackgroundActivated`.
+the caller's family (empty for a desktop program). Phase 4 moves the fixture to `BackgroundActivated`. The
+contract (in the header): a call replaces any earlier registration and stops automatic re-registration; if it
+fails, the process is not hosted until the caller calls again, so the caller handles a failure itself (retry, or
+fail its activation).
 
 **Fixture (`tests/uwp/appservice/client`, `run-client.sh`).** A desktop caller with no broker running and a packaged
 Host that provides `com.wineexplorer.probe` through the export, x64 and x86, 44 checks (E3's, E4's and six re-HOST cycles included): the measured errors and

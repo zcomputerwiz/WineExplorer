@@ -90,11 +90,19 @@ static void system_dir( const char *prefix, char *dir, size_t size )
  * and the broker is the identity boundary for AppContainer callers: no LD_*, WINEDLL*, WINELOADER, WINESERVER or
  * WINEDEBUG. NULL when out of memory. */
 #define BROKER_PATH "PATH=/usr/local/bin:/usr/bin:/bin"
+#define LOCALE_MAX  64      /* a locale name ("sr_RS.UTF-8@latin") is short */
+
+/* LANG and LC_* only as locale names: for a program that is not set-id, glibc takes a value with a '/' as the path
+ * of locale data, so another process of the user could make the broker parse files of its choosing */
+static int locale_ok( const char *value )
+{
+    return !strchr( value, '/' ) && strlen( value ) <= LOCALE_MAX;
+}
 
 static char **broker_environment( const char *prefix )
 {
     static const char * const names[] =
-        { "HOME", "USER", "LOGNAME", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS", "LANG" };
+        { "HOME", "USER", "LOGNAME", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS" };
     extern char **environ;
     size_t count = 0, i, n;
     char **env, **e;
@@ -108,7 +116,10 @@ static char **broker_environment( const char *prefix )
         size_t len = eq ? (size_t)(eq - *e) : 0;
 
         if (!len) continue;
-        if (len > 3 && !strncmp( *e, "LC_", 3 )) env[n++] = *e;
+        if ((len > 3 && !strncmp( *e, "LC_", 3 )) || (len == 4 && !strncmp( *e, "LANG", 4 )))
+        {
+            if (locale_ok( eq + 1 )) env[n++] = *e;
+        }
         else if (len == 10 && !strncmp( *e, "WINEPREFIX", 10 )) { if (eq + 1 == prefix) env[n++] = *e; }
         else for (i = 0; i < sizeof(names) / sizeof(names[0]); i++)
             if (strlen( names[i] ) == len && !strncmp( *e, names[i], len )) { env[n++] = *e; break; }
