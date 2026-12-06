@@ -4,8 +4,8 @@ Copyright 2026 WineExplorer contributors
 -->
 # App services between processes (design note, 2026-12-06)
 
-Status: GO (2026-12-06). Phase 0 is in batch 1178, phase 2 is measured (`tests/uwp/appservice`), and phase 1
-comes next. Why: the Microsoft Store app (lab copy) waits forever at startup for its
+Status: GO (2026-12-06). Phase 0 is in batch 1178, phase 2 is measured (`tests/uwp/appservice`), and phase 1 is
+written (Wine `claude/appsvc-catalog-checks`, WineExplorer `claude/uwp-appservice-p1`), to ship after phase 0. Why: the Microsoft Store app (lab copy) waits forever at startup for its
 desktop extension to reach it through the app service `StoreDesktopExtension-AppService` (`STORE_APP.md`, "The real
 wait"). Users cannot get XAML applications such as the Calculator while the Store is blocked. App services are also a
 general UWP feature: any packaged application may host one, and packaged and desktop programs may call it.
@@ -231,7 +231,7 @@ its own review before phase 5.
 | # | What | Where | Check |
 |---|---|---|---|
 | 0 | the catalog reader accepts `appservice` and `fulltrust` lines | Wine `server/uwp_context.c` | server test with such a record; a package still launches |
-| 1 | `wexappx` writes them (manifest parsing, refusal of what does not fit) | WineExplorer | wexappx tests, record round trip |
+| 1 | `wexappx` writes them (manifest parsing, refusal of what does not fit); the reader's cross-checks | WineExplorer, Wine `server/uwp_context.c` (written) | wexappx tests, record round trip |
 | 2 | fixture package: a client app, a provider app (in-process service), a full-trust companion that opens the service; measured on Windows 11 x64 and x86, expected list | `tests/uwp/appservice` (done) | Windows runs |
 | 3 | broker plus client end: open, send, respond, close, statuses | WineExplorer `src/programs`, Wine `windows.applicationmodel` | fixture on Wine x64 and x86; caller identity negatives (forged family, desktop caller) |
 | 4 | background activation (running and started provider) | Wine `twinapi.appcore` | fixture; a provider started only for the background shows no window |

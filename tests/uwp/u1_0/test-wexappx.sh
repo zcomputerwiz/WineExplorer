@@ -118,18 +118,18 @@ z.close()' "$run/pkg/u11-$arch.appx")
   done
 fi
 
-# malformed archives: refused, nothing left behind
+# malformed archives: refused, nothing left behind (and one good archive with app services, in $run/pkg)
 bad="$run/bad"; mkdir "$bad"
-python3 - "$run/pkg/x64-positive" "$bad" <<'EOF'
+python3 - "$run/pkg/x64-positive" "$bad" "$run/pkg" <<'EOF'
 import os, sys, zipfile, struct
-stage, out = sys.argv[1], sys.argv[2]
+stage, out, good_dir = sys.argv[1], sys.argv[2], sys.argv[3]
 files = {}
 for base, dirs, names in os.walk(stage):
     for n in names:
         p = os.path.join(base, n)
         files[os.path.relpath(p, stage).replace(os.sep, '/')] = open(p, 'rb').read()
-def make(name, extra=(), drop=(), manifest=None, method=zipfile.ZIP_DEFLATED):
-    z = zipfile.ZipFile(os.path.join(out, name + '.appx'), 'w', method)
+def make(name, extra=(), drop=(), manifest=None, method=zipfile.ZIP_DEFLATED, dest=None):
+    z = zipfile.ZipFile(os.path.join(dest or out, name + '.appx'), 'w', method)
     for k, v in files.items():
         if k in drop: continue
         if k == 'AppxManifest.xml' and manifest is not None: v = manifest
@@ -156,6 +156,32 @@ make('exe-traversal', manifest=m.replace('Executable="probe.exe"', 'Executable="
 make('not-xml', manifest=b'<Package><Identity')
 make('dtd', manifest=m.replace('<Package', '<!DOCTYPE Package [<!ENTITY x "y">]><Package', 1).encode())
 make('bomb', extra=[('zeros.bin', b'\0' * (64 * 1024 * 1024))])
+# app services and full-trust processes (APP_SERVICES.md phase 1): a good declaration, then one broken rule each
+def svc(name, entry=''):
+    return ('<uap:Extension Category="windows.appService"%s><uap:AppService Name="%s" /></uap:Extension>'
+            % (' EntryPoint="%s"' % entry if entry else '', name))
+def ft(exe, groups=()):
+    attr = ' Executable="%s"' % exe if exe is not None else ''
+    if not groups: return '<desktop:Extension Category="windows.fullTrustProcess"%s />' % attr
+    return ('<desktop:Extension Category="windows.fullTrustProcess"%s><desktop:FullTrustProcess>%s'
+            '</desktop:FullTrustProcess></desktop:Extension>' % (attr, ''.join(
+                '<desktop:ParameterGroup GroupId="%s" Parameters="%s" />' % g for g in groups)))
+def with_ext(*ext):
+    return m.replace('</Application>', '<Extensions>' + ''.join(ext) + '</Extensions></Application>').encode()
+make('appsvc', dest=good_dir, manifest=with_ext(svc('com.wineexplorer.probe'), svc('com.wineexplorer.task', 'Probe.Task'),
+                                               ft('probe.exe', [('Sync', '/sync now'), ('Empty', '')])))
+make('svc-duplicate-case', manifest=with_ext(svc('com.wineexplorer.probe'), svc('COM.WINEEXPLORER.PROBE')))
+make('svc-tab-in-name', manifest=with_ext(svc('a&#9;b')))
+make('svc-bad-entry', manifest=with_ext(svc('name', 'Bad\\Entry')))
+make('svc-outside-app', manifest=m.replace('<Capabilities>', '<Extensions>' + svc('x') + '</Extensions><Capabilities>').encode())
+make('ft-two-executables', manifest=with_ext(ft('probe.exe'), ft('other.exe')))
+make('ft-group-twice-case', manifest=with_ext(ft('probe.exe', [('G', '1'), ('g', '2')])))
+make('ft-bad-group-id', manifest=with_ext(ft('probe.exe', [('a b', '1')])))
+make('ft-no-executable', manifest=with_ext(ft(None)))
+make('ft-missing-file', manifest=with_ext(ft('missing.exe')))
+make('ft-device-name', manifest=with_ext(ft('sub\\nul.exe')))
+make('app-id-twice-case', manifest=m.replace('</Applications>', '<Application Id="probe" Executable="probe.exe" '
+                                             'EntryPoint="Windows.FullTrustApplication" /></Applications>').encode())
 # a member whose data does not match its checksum
 good = open(os.path.join(out, 'no-executable.appx'), 'rb').read()
 make('crc')
@@ -172,6 +198,25 @@ for f in "$bad"/*.appx; do
   [ "$rc" != 0 ] && [ "$(leftovers)" = 0 ] && [ ! -e "$WINEPREFIX/drive_c/users/$USER/AppData/Local/WineExplorer/escape.txt" ]
   check $? "malformed archive refused: $name ($(tr -d '\r' < "$run/bad-$name.log" | head -1 | cut -c1-90))"
 done
+# the good app services archive: the record has the lines, and the application still starts as the plain one does
+w "$run/appsvc-install.log" wexappx install --development "Z:$run/pkg/appsvc.appx"; rc=$?
+full=$(tr -d '\r' < "$run/appsvc-install.log" | sed -n 's/^Installed //p')
+aumid=$(tr -d '\r' < "$run/appsvc-install.log" | sed -n 's/^Application: //p')
+if [ "$rc" != 0 ] || [ -z "$full" ] || [ -z "$aumid" ]; then note "FAIL appsvc install (exit $rc)"; overall=1
+else
+  iconv -f UTF-16LE -t UTF-8 "$catalog/$full.wexappx" > "$run/appsvc-record.txt"
+  printf '%s\n' $'appservice\tProbe\tcom.wineexplorer.probe' $'appservice\tProbe\tcom.wineexplorer.task\tProbe.Task' \
+      $'fulltrust\tProbe\tprobe.exe' $'fulltrust\tProbe\tprobe.exe\tSync=/sync now' $'fulltrust\tProbe\tprobe.exe\tEmpty=' \
+      > "$run/appsvc-expected-lines.txt"
+  grep -E '^(appservice|fulltrust)' "$run/appsvc-record.txt" | diff -u "$run/appsvc-expected-lines.txt" - > "$run/appsvc-record.diff"
+  check $? "appsvc record lines"
+  w "$run/appsvc-launch.log" "$fixture/x64/launcher.exe" "$aumid" positive 'C:\u1out\appsvc.txt' "$full"
+  tr -d '\r' < "$WINEPREFIX/drive_c/u1out/appsvc.txt" 2> /dev/null > "$run/appsvc.txt"
+  [ -s "$run/appsvc.txt" ] && diff -u "$run/x64-positive.txt" "$run/appsvc.txt" > "$run/appsvc-launch.diff"
+  check $? "appsvc package launches like the plain one"
+  w "$run/appsvc-uninstall.log" wexappx uninstall "$full"; [ $? = 0 ] && [ "$(leftovers)" = 0 ]; check $? "appsvc uninstall leaves nothing"
+fi
+
 # uninstall takes a full name only
 w "$run/uninstall-traversal.log" wexappx uninstall '..\..\..\Desktop'; [ $? != 0 ]; check $? "uninstall refuses a path"
 
