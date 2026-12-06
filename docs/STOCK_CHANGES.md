@@ -17,6 +17,59 @@ experimental entry below names its feature.
 * Tests in `dlls/user32/tests/msg.c` `test_InSendMessage` (other thread; same thread with data 1 and 0) pass on Windows 11;
   lab user32:msg x86_64 and i386 show no new failures.
 
+## win32u: CoreMessagingXP's completion list; Drain2 takes one argument (B230, Wine branch `claude/b230-coremessaging-1175`, 2026-12-05)
+
+The branch carries Init2/Drain2 (the entry "`set_queue_completion`" below, now replaced by `create_queue_completion`), the
+completion list, and the review changes for batch 1175, rebased on Wine development 39b0b2b0 with server protocol 1015:
+* `server/queue.c`, `server/handle.c`/`handle.h`, `server/protocol.def` (`create_queue_completion`): the server creates the
+  thread's unnamed completion port, links it to the message queue and returns a protected handle
+  (`alloc_owned_protected_handle`); Init2 no longer creates the port on the client side. The handle is closed and the
+  link dropped in `free_msg_queue` when the thread ends (`close_owned_protected_handle`), with `msg_queue_destroy` as the
+  fallback. Measured on Windows 11 (x64 and WoW64, termport-probe): the handle is invalid as soon as the thread is
+  signaled, after a normal exit and after TerminateThread.
+* `dlls/win32u/message.c` `deliver_core_completion`: without the completion list a zero-APC packet is sent as (0x60, 3, 0)
+  inside the wait and the wait goes on (measured; Wine posted (1, 0)).
+* `wait_message`: a loop with an absolute deadline; a completion that is not input does not end the wait, and the thunk
+  locks are released and restored per round. Measured: delivery ignores the wake mask, and SendMessage and
+  SendMessageTimeout (SMTO_BLOCK, SMTO_NORMAL) deliver during the call.
+
+* `dlls/win32u/message.c` (`core_completion_list`, `push_core_completion_key`, `drain_core_completions_to_list`,
+  `core_wake_retrieved`, `deliver_core_completion`, `NtUserDrainThreadCoreMessagingCompletions2`, the posted-0x60 retrieval
+  in `peek_message`), `ntuser_private.h` (`core_wake_posted`): while the last slot of the thread's 64-bit TEB
+  Win32ClientInfo (offset 0x9e8) holds a buffer address, a zero-APC completion is not sent as (0x60, 3, 0): its key is pushed
+  on the LIFO whose head is at offset 8 of the buffer (the key's record gets the old head in its first field; 32-bit under
+  WoW64). A message wait in that mode puts the keys on the list, posts one (0x60, 1, 0) to the first window until that
+  message is retrieved, and returns for it (also with a zero timeout); retrieving it moves the packets that arrived since.
+  Nothing is posted when no key went on the list (a PeekMessage filter naming 0x60 delivers too). APC packets keep (8, apc). Without the slot the
+  drain sends (3, 0) to the given window for each zero-APC packet (measured, drain5-probe).
+* `NtUserDrainThreadCoreMessagingCompletions2(HWND)`: one argument (`include/ntuser.h`, `win32u.spec`, `user32.spec` #2670,
+  `win32syscalls.h`, `dlls/win32u/main.c`, `dlls/wow64win/user.c`). Measured: 32-bit callers push one argument and the callee
+  pops 4 bytes; the 4-argument stdcall entry unbalanced their stack.
+* Why: the Windows App SDK's DispatcherQueueController (CoreMessagingXP, from build 26100) stores that buffer in the slot and
+  flushes the list right after its drain; under Wine nothing reached the list, so its DispatcherQueueTimer never ticked
+  (B230; cmxp-timer-probe: 0 ticks under Wine, 1 on Windows 11).
+* How it was found (black box, clean-room rules; no disassembly, symbols or code dumps), in a probe process of our own on
+  Windows 11 (`tests/uwp/alpc/cmxp-timer-probe.c` switches CMXP_STAGES, CMXP_TEBDIFF, CMXP_CLEAR9E8, CMXP_LAYOUT,
+  CMXP_WAITTEST, CMXP_IAT32): a stage bisect with the probe's own packets and drains (the (3, 0) stops after
+  CreateOnCurrentThread); a data-only TEB diff across that call (pointers labelled by module only); clearing and restoring
+  the slot toggles the (3, 0); data reads of the buffer around drains of the probe's packets; wintrace boundary traces of
+  exported calls; for 32-bit, CoreMessagingXP's GetProcAddress import entry redirected (data) to a logger of the
+  #2669/#2670 arguments, results and stack delta.
+* Test: `dlls/user32/tests/msg.c` `test_core_completion_list` (the drain, the wait and its wake, the slot cleared), the
+  narrow wake mask, SendMessage/SendMessageTimeout delivery, the strict zero-APC (3, 0) check and
+  `test_core_port_thread_exit` (normal exit and TerminateThread), all at 64 and 32 bit.
+* Lab (U1 guest, candidate s1174b: Wine 39b0b2b0 with this branch, assembled with WE master 0c250807, clean WoW64
+  build, Xvfb 1920x1080): user32:msg x86_64 and i386 32612 tests, 188 failures each, the same failure texts as before the
+  branch (B246); cmxp-timer-probe at 26100 ticks at 64 and 32 bit (0 before); Notepad at 26100 opens the File menu in 6
+  of 6 launches (fast-np.sh, no fail-fast).
+
+## wow64: TokenIsRestricted refused to 32-bit processes (BNPAD-2, Wine branch `claude/wow64-token-isrestricted` 54ef7036, 2026-12-05)
+
+* `dlls/wow64/security.c` `wow64_NtQueryInformationToken`: `TokenIsRestricted` returns STATUS_INVALID_INFO_CLASS.
+* Why: measured on Windows 11 with a probe over every class 1..63 on the process token, 64-bit against WoW64; class 40
+  is the only one Wine's wow64 layer answered where Windows refuses.
+* Test: `dlls/advapi32/tests/security.c` `get_token_is_restricted` checks the refusal under WoW64.
+
 ## wow64: ALPC messages for 32-bit processes as on Windows 11 WoW64 (BNPAD-1, Wine branch `claude/alpc-wow64-tests` 68512813, 2026-12-05)
 
 * `dlls/wow64/wow64_private.h` `alpc_port_message_64to32`: a received message's type gets 0x1000;
@@ -808,7 +861,8 @@ From the UWP track's Notepad work, on Wine 035c3f1e. Basis of every private inte
   ordinal 2582) queues a sent message 0x60 with wparam 0 and lparam 0 for the window (measured: QS_SENDMESSAGE until the next
   retrieval, InSendMessageEx 0; on Windows it arrives after the posted copy, here in queue order). Branch
   claude/win32u-coremessaging-iocp2 (05d70cdc, a205b304, merged with 25f4e297). A window leaves the list when destroyed; the thread's port is
-  unprotected and closed at thread detach. Not replicated: the packet with key 0 and APC context 0xffffffff80000001 that
+  unprotected and closed at thread detach. Superseded for batch 1175 by `claude/b230-coremessaging-1175` (the server creates
+  the port with `create_queue_completion` and closes it when the thread ends; see the B230 entry at the top). Not replicated: the packet with key 0 and APC context 0xffffffff80000001 that
   Windows leaves in the port after a drain (not understood; Drain2 writes nothing through its pointer arguments, measured).
   The 32-bit entries (and their wow64win thunks) have the same arguments but they are not measured on 32-bit Windows.
   Notepad's CoreMessagingXP takes this path from Windows build 26100 (a Windows 10 build takes its own thread and ALPC path).
