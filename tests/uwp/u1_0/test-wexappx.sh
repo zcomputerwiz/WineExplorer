@@ -178,6 +178,8 @@ make('ft-two-executables', manifest=with_ext(ft('probe.exe'), ft('other.exe')))
 make('ft-group-twice-case', manifest=with_ext(ft('probe.exe', [('G', '1'), ('g', '2')])))
 make('ft-bad-group-id', manifest=with_ext(ft('probe.exe', [('a b', '1')])))
 make('ft-no-executable', manifest=with_ext(ft(None)))
+make('ft-parameters-too-long', manifest=with_ext(ft('probe.exe', [('G', 'x' * 1025)])))
+make('ft-executable-too-long', manifest=with_ext(ft('a' * 600 + '.exe')))
 make('ft-missing-file', manifest=with_ext(ft('missing.exe')))
 make('ft-device-name', manifest=with_ext(ft('sub\\nul.exe')))
 make('app-id-twice-case', manifest=m.replace('</Applications>', '<Application Id="probe" Executable="probe.exe" '

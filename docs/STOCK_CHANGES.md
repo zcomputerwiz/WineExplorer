@@ -8255,9 +8255,9 @@ Wine `claude/appsvc-catalog-checks` (350810ec on phase 0's 43106cd6), `docs/uwp/
   - `context-negatives.c` checks a control record (0xc0000034) before the corrupt ones.
   - `run-wine-packaged.sh` writes 25 bad records: path negatives, DOS device names and the cross-checks.
   - `test-wexappx.sh` installs a package with app services and full-trust groups, checks the record lines and that
-    it launches like the plain package, and refuses 12 bad manifests.
+    it launches like the plain package, and refuses 14 bad manifests (review F1: Parameters or Executable too long).
 - Lab (wexgpo3, WoW64 build):
   - Context negatives: 44 checks, all pass, x64 and x86.
-  - test-wexappx: 73 checks, all pass, with the 64-bit and the 32-bit wexappx.exe.
+  - test-wexappx: 75 checks, all pass, with the 64-bit and the 32-bit wexappx.exe.
   - Control with the phase 0 reader: exactly the 13 new records (device names and cross-checks) are accepted
     (0xc0000034), x64 and x86.

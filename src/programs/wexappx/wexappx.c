@@ -733,12 +733,17 @@ static int parse_manifest( const BYTE *data, DWORD size, struct manifest *manife
                 if (!wcscmp( category, L"windows.fullTrustProcess" ))
                 {
                     /* the launch without a group, then one line per parameter group (children) */
-                    if (!get_attribute( reader, L"Executable", ext_exe, ARRAY_SIZE(ext_exe) ) ||
-                        add_fulltrust( manifest, current_app, ext_exe, L"", L"" ))
+                    if (!get_attribute( reader, L"Executable", ext_exe, ARRAY_SIZE(ext_exe) ))
                     {
-                        if (!ext_exe[0]) fail( L"a full-trust process without an executable in the manifest" );
+                        if (IXmlReader_MoveToAttributeByName( reader, L"Executable", NULL ) == S_OK)
+                        {
+                            IXmlReader_MoveToElement( reader );
+                            fail( L"the full-trust process executable in the manifest is too long" );
+                        }
+                        else fail( L"a full-trust process without an executable in the manifest" );
                         goto done;
                     }
+                    if (add_fulltrust( manifest, current_app, ext_exe, L"", L"" )) goto done;
                 }
                 if (empty) category[0] = 0;
             }
@@ -758,7 +763,14 @@ static int parse_manifest( const BYTE *data, DWORD size, struct manifest *manife
                     fail( L"a full-trust parameter group without a GroupId in the manifest" );
                     goto done;
                 }
-                get_attribute( reader, L"Parameters", parameters, ARRAY_SIZE(parameters) );
+                /* Parameters may be absent (or empty); one that does not fit is refused, never shortened to nothing */
+                if (!get_attribute( reader, L"Parameters", parameters, ARRAY_SIZE(parameters) ) &&
+                    IXmlReader_MoveToAttributeByName( reader, L"Parameters", NULL ) == S_OK)
+                {
+                    IXmlReader_MoveToElement( reader );
+                    fail( L"the parameters of the full-trust parameter group %s in the manifest are too long", group_id );
+                    goto done;
+                }
                 if (add_fulltrust( manifest, current_app, ext_exe, group_id, parameters )) goto done;
             }
             else if (!wcscmp( name, L"InProcessServer" ) && !wcscmp( category, L"windows.activatableClass.inProcessServer" ))
