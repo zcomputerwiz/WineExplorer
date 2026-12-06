@@ -15,13 +15,16 @@
  *    BROKER_SENDER_SHARE of it; one that does not fit waits in arrival order with its chunks held (at most a window).
  *    Its reservation ends when the receiver has acknowledged its last byte. A message is never relayed with a hole or
  *    without its reservation: a held chunk that cannot go on, or a reservation that cannot be recorded, closes the
- *    connection with ResourceLimits (R1, R5), and so does a sender that leaves its window's room unused in the middle
- *    of a message for BROKER_PROGRESS_MS (R2; measured in bytes, not chunks: C3).
+ *    connection with ResourceLimits (R1, R5), and so does a sender that leaves room for a chunk unused for
+ *    BROKER_PROGRESS_MS in all during one message (R2, C3, D2: update_idle).
  *  - DATA toward a client counts against its queue cap (BROKER_CLIENT_QUEUED) and the broker's (BROKER_TOTAL_QUEUED);
  *    other kinds only against the client's control cap (BROKER_CLIENT_CONTROL), and a client over that is not reading
  *    and is ended (R3, C1). Opens toward a provider whose control queue is over BROKER_OPEN_WATERMARK are refused
- *    (N2). Opens waiting for a provider count as connections (R4). One client per process, BROKER_MAX_CLIENTS at
- *    once (main.c, C2), so the per-client limits are per process.
+ *    (N2). Opens waiting for a provider count as connections (R4). The limits on connections, opens and shares are
+ *    per process over all its pipes (struct process, C2); at most BROKER_PIPES_PER_PROCESS pipes per process and
+ *    BROKER_MAX_CLIENTS in all (main.c, D1).
+ *  - An ACK toward a client is added onto an ACK of the same connection still queued last (N6): a slow writer's queue
+ *    grows by data, never by one ACK per chunk.
  *  - record checks (wex_record_check, about 20 KB of stack) run on the client threads, which have the default stack.
  *  - A sender that breaks the protocol or the window loses the connection; the other end gets CLOSED and drops the
  *    message it was receiving (rule c).
@@ -85,7 +88,9 @@ struct direction
     struct list held;       /* struct out_message: chunks of the waiting message, as received */
     UINT64  held_bytes;
     struct list wait_entry; /* in waiting_list while waiting */
-    DWORD   progress;       /* when the message under way last moved: a chunk from this end, or an ACK toward it */
+    BOOL    idle;           /* the sender has room for a chunk and does not send it (R2, D2) */
+    DWORD   idle_since;     /* ... since then */
+    DWORD   idle_ms;        /* idle time of the message under way before that, added up */
     struct connection *conn;
     int     side;
     struct pending_request pending[BROKER_PENDING_PER_CONNECTION];  /* this end's requests awaiting the response */
@@ -143,12 +148,25 @@ BOOL relay_send( struct client *client, UINT16 kind, UINT32 connection, UINT32 r
 {
     struct appservice_header *hdr;
     struct out_message *msg;
+    struct list *tail;
     UINT32 size = sizeof(*hdr) + payload_len;
     SIZE_T cost = size + BROKER_QUEUE_OVERHEAD;
     BOOL control = kind != APPSERVICE_DATA;
 
     if (client->ending || client->overflowed) return FALSE;
     if (payload_len > APPSERVICE_PIPE_MESSAGE - sizeof(*hdr)) return FALSE;
+    /* N6: an ACK goes onto an ACK of the same connection at the tail of the queue. The writer takes a message off
+     * the queue before it writes it, so the tail is never being written. */
+    if (kind == APPSERVICE_ACK && (tail = list_tail( &client->queue )))
+    {
+        msg = LIST_ENTRY( tail, struct out_message, entry );
+        hdr = (struct appservice_header *)msg->data;
+        if (hdr->kind == APPSERVICE_ACK && hdr->connection == connection)
+        {
+            hdr->total += total;
+            return TRUE;
+        }
+    }
     if (control ? client->queued_control + cost > BROKER_CLIENT_CONTROL
                 : client->queued + cost > BROKER_CLIENT_QUEUED || total_queued + cost > BROKER_TOTAL_QUEUED)
     {
@@ -241,6 +259,39 @@ static struct connection *find_connection( struct client *client, UINT32 id, int
     return NULL;
 }
 
+/* ---- progress (R2) ---- */
+
+/* R2 measures the time the sender leaves room unused, added up over the message (C3, D2): the sender of a message
+ * under way is idle while its window (what the broker holds for it and what the receiver has not acknowledged) has
+ * room for a whole chunk, or for the rest of the message when that is less, and it does not send. Every change of the
+ * window calls this: a chunk from the sender, an ACK toward it, held chunks going on. Its idle time adds up from the
+ * message's first chunk to its last; over BROKER_PROGRESS_MS the connection ends (relay_timer). A sender that trickles
+ * a byte now and then while room is left is idle all along; one that waits for a slow receiver's ACKs is idle only
+ * between an ACK and its next chunk, however slow the receiver, and one that never quite fills its window is still
+ * busy while there is no room for a chunk. */
+static void update_idle( struct connection *conn, int side )
+{
+    struct direction *dir = &conn->dir[side];
+    UINT64 used = dir->held_bytes + conn->dir[1 - side].unacked, need;
+    DWORD now = GetTickCount();
+    BOOL idle = FALSE;
+
+    if (dir->in_message && !dir->discard)
+    {
+        need = APPSERVICE_PIPE_MESSAGE - sizeof(struct appservice_header);
+        if (dir->remaining < need) need = dir->remaining;
+        idle = used + need <= APPSERVICE_WINDOW;
+    }
+    if (dir->idle && !idle) dir->idle_ms += now - dir->idle_since;
+    else if (!dir->idle && idle) dir->idle_since = now;
+    dir->idle = idle;
+}
+
+static DWORD idle_time( const struct direction *dir, DWORD now )
+{
+    return dir->idle_ms + (dir->idle ? now - dir->idle_since : 0);
+}
+
 /* ---- admission (§2 d) ---- */
 
 static void free_held( struct direction *dir )
@@ -313,7 +364,6 @@ static enum fit admit( struct direction *dir, UINT64 total )
     BOOL first = TRUE;
 
     if (!reserve( dir, total )) goto doomed;
-    dir->progress = GetTickCount();
     while ((head = list_head( &dir->held )))
     {
         const struct appservice_header *hdr;
@@ -326,6 +376,7 @@ static enum fit admit( struct direction *dir, UINT64 total )
             if ((fit = fits( dir, hdr->total )) != FITS)
             {
                 dir->total = hdr->total;
+                update_idle( conn, dir->side );
                 return fit;
             }
             if (!reserve( dir, hdr->total )) goto doomed;
@@ -341,6 +392,7 @@ static enum fit admit( struct direction *dir, UINT64 total )
     }
     dir->waiting = FALSE;
     list_remove( &dir->wait_entry );
+    update_idle( conn, dir->side );
     return FITS;
 
 doomed:
@@ -691,6 +743,8 @@ static void handle_data( struct client *client, const struct appservice_header *
         if (in->in_message) goto broken;
         in->in_message = TRUE;
         in->discard = FALSE;
+        in->idle = FALSE;
+        in->idle_ms = 0;
         in->remaining = hdr->total;
         in->request_id = hdr->request_id;
         in->flags = hdr->flags & APPSERVICE_FLAG_RESPONSE;
@@ -729,18 +783,12 @@ static void handle_data( struct client *client, const struct appservice_header *
     in->remaining -= len;
     if (!!(hdr->flags & APPSERVICE_FLAG_LAST) != !in->remaining) goto broken;
     if (!in->remaining) in->in_message = FALSE;
-    /* R2 measures bytes, not chunks (C3): the timer starts with a message and restarts only when the sender has used
-     * its window's room (this chunk fills it), finishes the message, or gets room it was waiting for (an ACK into a
-     * full window, handle_ack). A sender that trickles a byte now and then while room is left is ended after
-     * BROKER_PROGRESS_MS like a silent one. */
-    if ((hdr->flags & (APPSERVICE_FLAG_FIRST | APPSERVICE_FLAG_LAST)) ||
-        in->held_bytes + conn->dir[other].unacked + len >= APPSERVICE_WINDOW)
-        in->progress = GetTickCount();
 
     if (in->discard)
     {
         /* the sender's window counts these bytes too: the broker acknowledges what it dropped */
         if (len) relay_send( client, APPSERVICE_ACK, hdr->connection, 0, 0, 0, len, NULL, 0 );
+        update_idle( conn, side );
         return;
     }
     /* the sender's window covers what the broker holds for it and what the receiver has not acknowledged (N3) */
@@ -760,7 +808,8 @@ static void handle_data( struct client *client, const struct appservice_header *
             in->total = hdr->total;
             list_add_tail( &waiting_list, &in->wait_entry );
             if (!hold_chunk( in, in->request_id, in->status, hdr->flags, hdr->total, payload, len )) goto limits;
-            /* the ones ahead of it may wait only for their own senders' shares */
+            update_idle( conn, side );
+            /* the ones ahead of it may wait only for their own senders' shares (this may close conn) */
             admit_waiting( receiver );
             return;
         }
@@ -768,9 +817,11 @@ static void handle_data( struct client *client, const struct appservice_header *
     if (in->waiting)
     {
         if (!hold_chunk( in, in->request_id, in->status, hdr->flags, hdr->total, payload, len )) goto limits;
+        update_idle( conn, side );
         return;
     }
     if (!forward_chunk( conn, side, in->request_id, in->status, hdr->flags, hdr->total, payload, len )) goto limits;
+    update_idle( conn, side );
     return;
 
 broken:
@@ -794,21 +845,21 @@ static void handle_ack( struct client *client, const struct appservice_header *h
         close_connection( conn, -1, APPSERVICE_CLOSED_UNKNOWN );
         return;
     }
-    /* the other end's window is what the broker holds for it and what this end has not acknowledged: when it was full,
-     * the sender was waiting for this room, and R2 counts from here; when it had room already, an ACK does not count
-     * as the sender's progress (C3: a receiver that acknowledges every trickled byte keeps no sender alive) */
-    if (conn->dir[1 - side].held_bytes + conn->dir[side].unacked >= APPSERVICE_WINDOW)
-        conn->dir[1 - side].progress = GetTickCount();
     conn->dir[side].unacked -= hdr->total;
+    /* the other end's sender may have a chunk's room again: R2 counts its idle time from here (D2) */
+    update_idle( conn, 1 - side );
     relay_send( conn->end[1 - side], APPSERVICE_ACK, conn->id[1 - side], 0, 0, 0, hdr->total, NULL, 0 );
     /* acknowledged bytes are the receiver's now: a fully acknowledged message frees its reservation */
     release_acked( conn, side, hdr->total );
 }
 
-/* The caller is known (client->pid): it joins its process's accounting, shared by all the process's pipes (C2).
- * Every relay path runs after this. FALSE refuses the client (no memory). A process id that was reused while the
- * old process's pipe is still being torn down shares the old counts for that moment: the limits are only stricter. */
-BOOL relay_client_identified( struct client *client )
+/* A pipe connected (client->pid: its client process, as the server recorded it): it joins its process's accounting,
+ * shared by all the process's pipes (C2), before it may send anything. FALSE refuses the pipe: the process has
+ * BROKER_PIPES_PER_PROCESS already (D1: its silent pipes hold at most that many of the broker's slots), or no memory.
+ * The id is only a counting key; the caller's identity comes from identify_caller, which checks the same id. A
+ * process id that was reused while the old process's pipe is still being torn down shares the old counts for that
+ * moment: the limits are only stricter. */
+BOOL relay_client_attach( struct client *client )
 {
     struct process *proc;
 
@@ -823,7 +874,13 @@ BOOL relay_client_identified( struct client *client )
     proc->pid = client->pid;
     list_add_tail( &processes, &proc->entry );
 found:
-    proc->refs++;
+    if (proc->pipes >= BROKER_PIPES_PER_PROCESS)
+    {
+        LeaveCriticalSection( &broker_cs );
+        WARN( "pid %lu has %u pipes already: one more refused\n", client->pid, BROKER_PIPES_PER_PROCESS );
+        return FALSE;
+    }
+    proc->pipes++;
     client->proc = proc;
     LeaveCriticalSection( &broker_cs );
     return TRUE;
@@ -899,7 +956,7 @@ void relay_client_gone( struct client *client )
         unqueue( client, msg );
         free( msg );
     }
-    if (client->proc && !--client->proc->refs)
+    if (client->proc && !--client->proc->pipes)
     {
         list_remove( &client->proc->entry );
         free( client->proc );
@@ -934,10 +991,9 @@ void relay_timer(void)
         {
             struct direction *dir = &conn->dir[side];
 
-            /* R2: a sender that started a message and stopped sending while its window had room would hold the
-             * receiver's reservation (or its place in line) for ever */
-            if (dir->in_message && !dir->discard && now - dir->progress > BROKER_PROGRESS_MS &&
-                dir->held_bytes + conn->dir[1 - side].unacked < APPSERVICE_WINDOW)
+            /* R2: a sender that started a message and leaves its window's room unused would hold the receiver's
+             * reservation (or its place in line) for ever; its idle time is added up over the message (D2) */
+            if (dir->in_message && !dir->discard && idle_time( dir, now ) > BROKER_PROGRESS_MS)
             {
                 WARN( "connection %u: pid %lu stopped in the middle of a message\n", conn->id[side],
                       conn->end[side]->pid );

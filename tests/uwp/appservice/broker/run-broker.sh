@@ -24,7 +24,8 @@ unset WAYLAND_DISPLAY XDG_RUNTIME_DIR
 mkdir -- "$WINEPREFIX"
 overall=0
 note() { printf '%s\n' "$*" | tee -a "$run/summary.txt"; }
-w() { local log=$1; shift; timeout --kill-after=10s 180s "$build/wine" "$@" > "$log" 2>&1; }
+# the main test takes about 4 minutes (the R2/C3 deadlines, D1's 15 s, D2's 128 MB to a slow receiver)
+w() { local log=$1; shift; timeout --kill-after=10s 600s "$build/wine" "$@" > "$log" 2>&1; }
 check() { if [ "$1" = 0 ]; then note "PASS $2"; else note "FAIL $2"; overall=1; fi; }
 
 w "$run/wineboot.log" wineboot -i || { note "FAIL wineboot"; exit 1; }

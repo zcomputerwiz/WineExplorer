@@ -8,8 +8,10 @@
  *                                   prints PASS/FAIL lines
  *   brokertest host OUTDIR          activated as FAMILY!Host: hosts the in-process services, answers every request
  *   brokertest other OUTDIR         activated as FAMILY!Other: may not host; opens a service as a packaged caller
+ *   brokertest silent OUTDIR        started by main: opens 64 pipes and never writes (D1)
  *
  * The host's answers: "name?" gives "<service name as the caller wrote it>|<caller family>", "quit" ends the host,
+ * "slow" makes that connection's later messages over 16 bytes slow (an ACK per chunk 50 ms late, the answer "got N"),
  * anything else comes back unchanged. MinGW build: build-brokertest.sh.
  */
 
@@ -30,6 +32,7 @@
 #define HDR sizeof(struct appservice_header)
 #define CHUNK (APPSERVICE_PIPE_MESSAGE - HDR)
 #define STASH_MAX 64
+#define CONN_MAX 256    /* connection ids this test tracks (the broker counts them up from 1, two per open) */
 
 static int failures;
 static WCHAR outdir[MAX_PATH];
@@ -62,7 +65,7 @@ struct endpoint
     HANDLE event;
     struct msg *stash;      /* messages read while waiting for something else (STASH_MAX, on the heap) */
     unsigned int stashed;
-    UINT64 unacked[64];     /* per connection id (small ids in this test), bytes sent and not acknowledged */
+    UINT64 unacked[CONN_MAX];   /* per connection id, bytes sent and not acknowledged */
 };
 
 static BOOL pipe_name( WCHAR *name, size_t size )
@@ -168,7 +171,7 @@ static BOOL wait_for( struct endpoint *ep, UINT16 kind, UINT32 conn, struct msg 
         if (!read_raw( ep, out, timeout - (GetTickCount() - start) + 1 )) return FALSE;
         if (out->hdr.kind == APPSERVICE_ACK)
         {
-            if (out->hdr.connection < 64) ep->unacked[out->hdr.connection] -= out->hdr.total;
+            if (out->hdr.connection < CONN_MAX) ep->unacked[out->hdr.connection] -= out->hdr.total;
             if (kind == APPSERVICE_ACK && (conn == ~0u || out->hdr.connection == conn)) return TRUE;
             continue;
         }
@@ -325,9 +328,11 @@ struct assembly
 
 static int run_host(void)
 {
-    WCHAR names[64][APPSERVICE_NAME_MAX + 1] = {{0}}, families[64][128] = {{0}};
-    struct assembly *as, assemblies[64] = {{0}};
-    BOOL open[64] = {0}, had = FALSE, quit = FALSE;
+    static WCHAR names[CONN_MAX][APPSERVICE_NAME_MAX + 1], families[CONN_MAX][128];
+    static struct assembly assemblies[CONN_MAX];
+    static BOOL open[CONN_MAX], slow[CONN_MAX];
+    struct assembly *as;
+    BOOL had = FALSE, quit = FALSE;
     struct endpoint ep;
     struct msg m;
     DWORD idle_since = 0;
@@ -344,7 +349,7 @@ static int run_host(void)
     if (m.hdr.status) return 4;
     while (!quit)
     {
-        for (i = count = 0; i < 64; i++) count += open[i];
+        for (i = count = 0; i < CONN_MAX; i++) count += open[i];
         if (had && !count)
         {
             if (!idle_since) idle_since = GetTickCount();
@@ -362,7 +367,7 @@ static int run_host(void)
             if (GetLastError() == ERROR_BROKEN_PIPE) break;
             continue;
         }
-        if (m.hdr.connection >= 64) continue;
+        if (m.hdr.connection >= CONN_MAX) continue;
         as = &assemblies[m.hdr.connection];
         switch (m.hdr.kind)
         {
@@ -373,12 +378,26 @@ static int run_host(void)
             if (m.hdr.flags & APPSERVICE_FLAG_FIRST)
             {
                 free( as->data );
-                as->data = malloc( m.hdr.total + 1 );
+                /* a slow connection keeps only the length of a message over 16 bytes */
+                as->data = malloc( slow[m.hdr.connection] && m.hdr.total > 16 ? 17 : m.hdr.total + 1 );
                 as->total = m.hdr.total;
                 as->got = 0;
                 as->req = m.hdr.request_id;
             }
             if (!as->data || m.payload_len > as->total - as->got) break;
+            if (slow[m.hdr.connection] && as->total > 16)
+            {
+                /* D2: a receiver that acknowledges a chunk every 50 ms; the answer is the length it got */
+                as->got += m.payload_len;
+                Sleep( 50 );
+                if (m.payload_len) send_raw( &ep, APPSERVICE_ACK, m.hdr.connection, 0, 0, 0, m.payload_len, NULL, 0 );
+                if (!(m.hdr.flags & APPSERVICE_FLAG_LAST)) break;
+                count = sprintf( line, "got %llu", (unsigned long long)as->got );
+                send_message( &ep, m.hdr.connection, as->req, TRUE, APPSERVICE_RESPONSE_SUCCESS, (BYTE *)line, count );
+                free( as->data );
+                as->data = NULL;
+                break;
+            }
             memcpy( as->data + as->got, m.payload, m.payload_len );
             as->got += m.payload_len;
             if (m.payload_len) send_raw( &ep, APPSERVICE_ACK, m.hdr.connection, 0, 0, 0, m.payload_len, NULL, 0 );
@@ -391,6 +410,7 @@ static int run_host(void)
             else
             {
                 quit = as->got == 4 && !memcmp( as->data, "quit", 4 );
+                if (as->got == 4 && !memcmp( as->data, "slow", 4 )) slow[m.hdr.connection] = TRUE;
                 send_message( &ep, m.hdr.connection, as->req, TRUE, APPSERVICE_RESPONSE_SUCCESS, as->data, as->got );
             }
             free( as->data );
@@ -697,6 +717,124 @@ static void open_flood( const WCHAR *family )
     ep_close( &flood[1] );
 }
 
+/* D2: a receiver that acknowledges one chunk every 50 ms while the largest message goes to it: the sender is never
+ * idle long (room for a chunk comes 50 ms apart and is used at once), so the message completes, however long it
+ * takes. 128 MB is APPSERVICE_MAX_MESSAGE, 2049 chunks: about 105 s. */
+static void slow_receiver( const WCHAR *family )
+{
+    UINT32 status = ~0u, conn = 0, rstatus = ~0u;
+    UINT64 len, size = APPSERVICE_MAX_MESSAGE;
+    BYTE *answer = NULL, *big;
+    struct endpoint ep;
+    char expect[64];
+    DWORD start;
+    BOOL ok;
+
+    if (!ep_connect( &ep, 5000 ) || !(big = malloc( size )))
+    {
+        check( FALSE, "D2: a client for the slow receiver" );
+        return;
+    }
+    memset( big, 0x3c, size );
+    ok = open_service( &ep, family, L"com.wineexplorer.probe", &status, &conn, 10000 ) && !status &&
+         request( &ep, conn, (const BYTE *)"slow", 4, &rstatus, &answer, &len ) && len == 4;
+    free( answer ); answer = NULL;
+    check( ok, "D2: a connection whose provider acknowledges a chunk every 50 ms (%u)", status );
+    if (ok)
+    {
+        start = GetTickCount();
+        sprintf( expect, "got %llu", (unsigned long long)size );
+        ok = request( &ep, conn, big, size, &rstatus, &answer, &len ) && !rstatus && answer &&
+             !strcmp( (char *)answer, expect );
+        check( ok, "D2: 128 MB to a receiver that acknowledges a chunk every 50 ms completes (%s) in %lu ms",
+               answer ? (char *)answer : "(none)", GetTickCount() - start );
+        free( answer );
+    }
+    free( big );
+    ep_close( &ep );
+}
+
+/* D1: a process that opens 64 pipes and never writes holds at most BROKER_PIPES_PER_PROCESS (8) of the broker's 64
+ * slots, and those only for the first-message deadline (10 s). The silent process is a child (brokertest silent):
+ * the cap is per process. */
+static unsigned int count_alive( const HANDLE *pipes, unsigned int count )
+{
+    unsigned int i, alive = 0;
+    DWORD avail;
+
+    for (i = 0; i < count; i++)
+        if (pipes[i] != INVALID_HANDLE_VALUE && PeekNamedPipe( pipes[i], NULL, 0, NULL, &avail, NULL )) alive++;
+    return alive;
+}
+
+static int run_silent(void)
+{
+    HANDLE pipes[64];
+    unsigned int i, opened = 0;
+    WCHAR name[256];
+    char line[128];
+    DWORD start;
+
+    if (!pipe_name( name, ARRAY_SIZE(name) )) return 2;
+    for (i = 0; i < 64; i++)
+    {
+        start = GetTickCount();
+        while ((pipes[i] = wex_pipe_connect( name, 1000 )) == INVALID_HANDLE_VALUE && GetTickCount() - start < 3000)
+            Sleep( 50 );
+        if (pipes[i] != INVALID_HANDLE_VALUE) opened++;
+    }
+    Sleep( 1000 );
+    sprintf( line, "opened %u alive %u\n", opened, count_alive( pipes, 64 ) );
+    write_file( L"silent-ready.txt", line );
+    Sleep( 14000 );
+    sprintf( line, "after %u\n", count_alive( pipes, 64 ) );
+    write_file( L"silent-after.txt", line );
+    Sleep( 60000 );
+    return 0;
+}
+
+static void silent_pipes( const WCHAR *family )
+{
+    WCHAR image[MAX_PATH], cmd[2 * MAX_PATH + 32];
+    STARTUPINFOW si = { sizeof(si) };
+    PROCESS_INFORMATION pi;
+    UINT32 status = ~0u, conn = 0, rstatus = ~0u;
+    unsigned int opened = 0, alive = ~0u, after = ~0u;
+    struct endpoint ep;
+    struct msg m;
+    BYTE *answer = NULL;
+    UINT64 len;
+    char *text;
+    BOOL ok;
+
+    GetModuleFileNameW( NULL, image, MAX_PATH );
+    swprintf( cmd, ARRAY_SIZE(cmd), L"\"%ls\" silent \"%ls\"", image, outdir );
+    if (!CreateProcessW( image, cmd, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi ))
+    {
+        check( FALSE, "D1: the silent process starts (%lu)", GetLastError() );
+        return;
+    }
+    CloseHandle( pi.hThread );
+    text = read_file( L"silent-ready.txt", 300000 );
+    if (text) sscanf( text, "opened %u alive %u", &opened, &alive );
+    free( text );
+    check( alive == 8, "D1: a process that opens %u pipes and writes nothing keeps %u of them", opened, alive );
+    /* while it holds its pipes, another process connects and is served */
+    ok = ep_connect( &ep, 5000 ) && send_raw( &ep, APPSERVICE_HELLO, 0, 9, 0, 0, 0, NULL, 0 ) &&
+         wait_for( &ep, APPSERVICE_HELLO, ~0u, &m, 5000 ) &&
+         open_service( &ep, family, L"com.wineexplorer.probe", &status, &conn, 10000 ) && !status &&
+         request( &ep, conn, (const BYTE *)"ping", 4, &rstatus, &answer, &len ) && len == 4;
+    free( answer );
+    check( ok, "D1: meanwhile another process says HELLO and opens a service (%u)", status );
+    ep_close( &ep );
+    text = read_file( L"silent-after.txt", 30000 );
+    if (text) sscanf( text, "after %u", &after );
+    free( text );
+    check( !after, "D1: 15 s later the silent pipes are closed (first-message deadline): %u left", after );
+    TerminateProcess( pi.hProcess, 0 );
+    CloseHandle( pi.hProcess );
+}
+
 /* R3: a client that sends and never reads is ended once its replies pass its control cap (1 MB, C1) */
 static void deaf_client(void)
 {
@@ -900,6 +1038,8 @@ static int run_main( const WCHAR *family )
     check( request( &ep, conn, (const BYTE *)"ping", 4, &rstatus, &answer, &len ) && len == 4,
            "the other clients go on after the deaf one" );
     free( answer ); answer = NULL;
+    silent_pipes( family );
+    slow_receiver( family );
 
     /* the host ends; an open then waits for a provider and gives AppUnavailable */
     request( &ep, conn, (const BYTE *)"quit", 4, &rstatus, &answer, &len );
@@ -945,6 +1085,11 @@ int wmain( int argc, WCHAR *argv[] )
         wcscpy( outdir, argv[2] );
         return run_other( argv[3] );
     }
-    fprintf( stderr, "usage: brokertest main FAMILY OUTDIR | host OUTDIR | other OUTDIR FAMILY\n" );
+    if (argc >= 3 && !wcscmp( argv[1], L"silent" ))
+    {
+        wcscpy( outdir, argv[2] );
+        return run_silent();
+    }
+    fprintf( stderr, "usage: brokertest main FAMILY OUTDIR | host OUTDIR | other OUTDIR FAMILY | silent OUTDIR\n" );
     return 2;
 }

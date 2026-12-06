@@ -242,23 +242,31 @@ processes reach it.
     `ResourceLimitsExceeded`. The reservation is released when the receiver has acknowledged the message's last
     byte. A message never goes on with a hole or without its reservation: a held chunk that cannot be queued, or a
     reservation that cannot be recorded, closes the connection with `ResourceLimitsExceeded` (review R1, R5).
-  * (d') **Progress, in bytes.** A sender that started a message and leaves its window's room unused for 30 s
-    (`BROKER_PROGRESS_MS`) loses the connection (`ResourceLimitsExceeded`), and the message's reservation or place in
-    line goes with it (R2). The timer starts with the message and restarts only when a chunk fills the window, the
-    message ends, or an acknowledgement gives room to a sender whose window was full (second review C3): a byte now
-    and then does not keep a reservation alive, and time spent waiting for acknowledgements does not count. A chunk
-    over the window (held and unacknowledged bytes together) is a protocol break, `CLOSED Unknown` (N3).
+  * (d') **Progress, as idle time.** A sender is idle while its window (what the broker holds for it and what the
+    receiver has not acknowledged) has room for a whole chunk, or for the rest of the message when that is less, and
+    it does not send. Its idle time is added up from the message's first chunk to its last; over 30 s in all
+    (`BROKER_PROGRESS_MS`) the connection closes (`ResourceLimitsExceeded`), and the message's reservation or place
+    in line goes with it (R2). Each chunk, each acknowledgement toward the sender and each admission of held chunks
+    updates it (second review C3, third review D2). A byte now and then while room is left is idle all along; a
+    sender that waits for a slow receiver is idle only between an acknowledgement and its next chunk, however long
+    the message takes; a sender that never quite fills its window is busy while there is no room for a chunk. A
+    chunk over the window (held and unacknowledged bytes together) is a protocol break, `CLOSED Unknown` (N3).
   * (d'') **Queues.** Each message the broker queues toward a client costs its bytes plus 64. Data counts against
     the client's cap (48 MB) and the broker's (256 MB); over either it closes its connection
-    (`ResourceLimitsExceeded`). Control messages (acknowledgements, `OPENED`, `CLOSED`, `INCOMING`, ...) count only
-    against the client's control cap (1 MB, `BROKER_CLIENT_CONTROL`): one over it means the client does not read, and
-    the broker ends that client (R3). A full broker never ends a client that reads (C1); the control headroom is at
-    most 64 clients times 1 MB. An open toward a provider whose control queue is over half its cap gets
+    (`ResourceLimitsExceeded`). Control messages (acknowledgements, `OPENED`, `CLOSED`, `INCOMING`, ...) are counted
+    in the broker's total too, so they take data's room, but they are refused only by the client's control cap (1 MB,
+    `BROKER_CLIENT_CONTROL`): one over it means the client does not read, and the broker ends that client (R3). A
+    full broker never ends a client that reads (C1); the control headroom is at most 64 clients times 1 MB (N7). An
+    acknowledgement is added onto one of the same connection still queued last, so a slow reader's queue grows by
+    data, not by an acknowledgement per chunk (N6). An open toward a provider whose control queue is over half its cap gets
     `AppUnavailable` (AppServiceConnectionStatus has no resource-limits value), so other apps' opens and closes refuse
     the opener, never end the provider (N2).
   * (d''') **Per process.** Connections (32, both ends), opens waiting for a provider (counted with them, R4) and a
     sender's share are added up over all of a process's pipes; the broker serves at most 64 pipes at once, and a
-    client over that waits for a pipe instance (C2).
+    client over that waits for a pipe instance (C2). A pipe counts against its client process from connect on (the
+    process id the server recorded, the same one the caller check reads): one process has at most 8 pipes
+    (`BROKER_PIPES_PER_PROCESS`), and a pipe that sends nothing within 10 s (`BROKER_FIRST_MESSAGE_MS`) is closed, so
+    one app's silent pipes cannot take the slots (D1).
   * (e) **Acknowledgements come from the receiving end's pipe reader**, as soon as a chunk is copied into the
     message being assembled, never from the application's `RequestReceived` handler. A handler that calls back
     into the other end while a large frame is arriving cannot deadlock the connection.

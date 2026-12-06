@@ -21,7 +21,10 @@
  *    and application the same in both. Its package and application never come from a message.
  *  - The relay's limits on connections, waiting opens and a sender's share are per process, added up over all of a
  *    process's pipes (struct process), and at most BROKER_MAX_CLIENTS pipes are served at once (a client over that
- *    waits for a pipe instance, ERROR_PIPE_BUSY): C2.
+ *    waits for a pipe instance, ERROR_PIPE_BUSY): C2. So that one process cannot hold those slots with pipes that
+ *    never speak, a pipe counts against its client process from connect on (BROKER_PIPES_PER_PROCESS, by the process
+ *    id the server recorded, the one identify_caller reads too) and must send its first message within
+ *    BROKER_FIRST_MESSAGE_MS: D1.
  *  - Nothing a message carries is logged beyond names and sizes.
  */
 
@@ -188,7 +191,12 @@ static BOOL identify_caller( HANDLE pipe, struct client *client )
         WARN( "pid %#lx: the process's token does not match the connection's: refused\n", pid );
         return FALSE;
     }
-    client->pid = pid;
+    /* the process the client was counted against at connect (D1) */
+    if (pid != client->pid)
+    {
+        WARN( "pid %#lx: not the process that connected (%#lx): refused\n", pid, client->pid );
+        return FALSE;
+    }
     client->packaged = bound.packaged;
     if (bound.packaged)
     {
@@ -227,9 +235,17 @@ static DWORD WINAPI client_thread( void *arg )
     list_add_tail( &clients, &client->entry );
     LeaveCriticalSection( &broker_cs );
 
+    /* D1: the pipe counts against its client process (the id the server recorded at connect) before it may send
+     * anything, so one process's silent pipes hold at most BROKER_PIPES_PER_PROCESS of the BROKER_MAX_CLIENTS slots;
+     * a process over that gets its pipe closed at once */
+    if (!GetNamedPipeClientProcessId( pipe, &client->pid ) || !client->pid || !relay_client_attach( client ))
+        goto gone;
+
     /* a message larger than APPSERVICE_PIPE_MESSAGE (ERROR_MORE_DATA) ends the client; so does its stop event, set
-     * when the relay ends it (a queue over its cap, R3) */
-    while (!wex_pipe_io_until( pipe, FALSE, buffer, APPSERVICE_PIPE_MESSAGE, &size, event, INFINITE, client->stop ) &&
+     * when the relay ends it (a queue over its cap, R3), and a first message that does not come within
+     * BROKER_FIRST_MESSAGE_MS (ERROR_TIMEOUT, D1) */
+    while (!wex_pipe_io_until( pipe, FALSE, buffer, APPSERVICE_PIPE_MESSAGE, &size, event,
+                               identified ? INFINITE : BROKER_FIRST_MESSAGE_MS, client->stop ) &&
            !client->overflowed)
     {
         const struct appservice_header *hdr = (const struct appservice_header *)buffer;
@@ -242,7 +258,6 @@ static DWORD WINAPI client_thread( void *arg )
                 WARN( "a caller of another user or session was refused\n" );
                 break;
             }
-            if (!relay_client_identified( client )) break;
             identified = TRUE;
             TRACE( "pid %lu: %s\n", client->pid, client->packaged ?
                    wine_dbg_sprintf( "%s!%s", debugstr_w( client->family ), debugstr_w( client->app_id ) ) :
@@ -255,6 +270,7 @@ static DWORD WINAPI client_thread( void *arg )
         }
         relay_client_message( client, hdr, buffer + sizeof(*hdr), size - sizeof(*hdr) );
     }
+gone:
     EnterCriticalSection( &broker_cs );
     list_remove( &client->entry );
     LeaveCriticalSection( &broker_cs );

@@ -22,17 +22,22 @@
 #include "wine/wex_appx_record.h"
 
 /* our limits (§2): what the broker holds, never message sizes */
-#define BROKER_MAX_CLIENTS              64      /* pipe clients (processes) at once; more wait to be accepted (C2) */
+#define BROKER_MAX_CLIENTS              64      /* pipe clients at once; more wait to be accepted (C2) */
+#define BROKER_PIPES_PER_PROCESS        8       /* of them, one process's (by the pipe's client process id, D1) */
+#define BROKER_FIRST_MESSAGE_MS         10000   /* a pipe that sends nothing this long after it connects is closed (D1) */
 #define BROKER_CONNECTIONS_PER_PROCESS  32      /* both ends counted, and the process's opens still waiting (R4) */
 #define BROKER_PENDING_PER_CONNECTION   64      /* requests waiting for their response, each direction */
-#define BROKER_TOTAL_QUEUED             (256 * 1024 * 1024)   /* DATA queued and held, all clients (C1) */
+/* Everything queued toward clients and held, all clients. DATA over it is refused (the connection closes with
+ * ResourceLimits); control messages are counted in it too, so they take DATA's room, but are never refused by it:
+ * they have their own cap per client (BROKER_CLIENT_CONTROL, C1, N7) */
+#define BROKER_TOTAL_QUEUED             (256 * 1024 * 1024)
 #define BROKER_CLIENT_QUEUED            (48 * 1024 * 1024)    /* toward one client, every kind */
 #define BROKER_CLIENT_CONTROL           (1024 * 1024)         /* of it, messages other than DATA (R3, C1) */
 #define BROKER_OPEN_WATERMARK           (BROKER_CLIENT_CONTROL / 2)   /* opens toward a provider over it are refused */
 #define BROKER_QUEUE_OVERHEAD           64      /* counted per queued message besides its bytes */
 #define BROKER_RECEIVER_BUDGET          (256 * 1024 * 1024)   /* admitted message bytes toward one process (§2 d) */
 #define BROKER_SENDER_SHARE             (BROKER_RECEIVER_BUDGET / 2)  /* of it, what one sending process may hold */
-#define BROKER_PROGRESS_MS              30000   /* a message under way uses its window's room this often, or ends (R2) */
+#define BROKER_PROGRESS_MS              30000   /* a message whose sender leaves room unused this long in all ends (R2) */
 #define BROKER_OPEN_WAIT_MS             25000   /* an open waits this long for its provider */
 #define BROKER_REQUEST_DEADLINE_MS      (5 * 60 * 1000)
 #define BROKER_IDLE_MS                  (60 * 1000)
@@ -58,7 +63,7 @@ struct process
 {
     struct list     entry;
     ULONG           pid;
-    unsigned int    refs;           /* its identified clients */
+    unsigned int    pipes;          /* its clients, from connect on (at most BROKER_PIPES_PER_PROCESS, D1) */
     unsigned int    connections;
     unsigned int    pending_opens;  /* its opens waiting for a provider */
     UINT64          reserved;       /* bytes of admitted messages toward this process, not yet all acknowledged */
@@ -77,8 +82,8 @@ struct client
     SIZE_T          queued_control; /* of it, what is not DATA */
     BOOL            ending;
     BOOL            overflowed;     /* its control queue went over BROKER_CLIENT_CONTROL: the client is ended */
-    ULONG           pid;
-    struct process *proc;           /* set once the caller is identified (relay_client_identified) */
+    ULONG           pid;            /* the pipe's client process, as the server recorded it at connect */
+    struct process *proc;           /* set at connect (relay_client_attach) */
     BOOL            packaged;
     WCHAR           full_name[WEX_RECORD_FULL_NAME_MAX + 1];
     WCHAR           family[WEX_RECORD_FULL_NAME_MAX + 1];
@@ -92,7 +97,7 @@ extern SIZE_T total_queued;
 extern struct list clients;
 
 /* relay.c */
-extern BOOL relay_client_identified( struct client *client );
+extern BOOL relay_client_attach( struct client *client );
 extern void relay_client_message( struct client *client, const struct appservice_header *hdr, const BYTE *payload,
                                   UINT32 payload_len );
 extern void relay_client_gone( struct client *client );
