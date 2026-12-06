@@ -8238,3 +8238,18 @@ Wine `claude/b238-wo3-prereq` on development 33562177 (not yet merged), each com
   get the same rule (`narrow_inherited_handles()` in `handle.c`, called by `new_process` once the new process's
   protection is set); the `protection.c` header comment says duplication and inheritance are judged for the
   destination.
+
+## App services, phase 0: the catalog reader accepts app service and full-trust lines (2026-12-06)
+
+Wine `claude/appsvc-catalog-reader` (43106cd6 on development 1208a993), `docs/uwp/APP_SERVICES.md` phase 0:
+
+- `server/uwp_context.c`, `server/uwp_context.h`: a catalog record may hold `appservice` (application id, service
+  name, optional entry point) and `fulltrust` (application id, relative executable path, optional
+  `GroupId=Parameters`) lines; the reader checks their form and does not use them. A line whose keyword starts with
+  `x-` is reserved for later additions and ignored. Any other unknown keyword still makes the record corrupt. No
+  protocol change. It ships before `wexappx` writes such lines (a record the reader rejects stops every application of
+  that package).
+- Test: `tests/uwp/u1_0` (`context-negatives.c` takes further corrupt records; `run-wine-packaged.sh` adds the new
+  lines to the registered application's record and writes nine records with a bad line each). Lab (wexgpo3, a copy of
+  a WoW64 build with this server): context negatives 27 checks, all pass, x64 and x86; with the old reader the record
+  with the new lines is corrupt (control: `registered_application` 0xc0000102).

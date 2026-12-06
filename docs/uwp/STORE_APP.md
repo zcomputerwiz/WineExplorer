@@ -105,6 +105,9 @@ side is the open track for WebView2 in XAML and for WinUI 3 applications that us
 
 ## What a real answer needs
 
+The design for this (catalog lines, a per-session broker, background activation, `FullTrustProcessLauncher`, phases)
+is in [APP_SERVICES.md](APP_SERVICES.md) (proposal of 2026-12-06).
+
 * **Application services as the system does them.** `OpenAsync` finds the provider declared in a catalog record
   (`uap:AppService`), starts it (a background activation of the package's application, or the full-trust companion) and
   connects the two ends; the provider receives `AppServiceTriggerDetails` (name, caller family, its end of the connection)

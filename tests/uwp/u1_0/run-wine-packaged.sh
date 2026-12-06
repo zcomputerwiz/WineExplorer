@@ -138,11 +138,27 @@ for arch in x64 x86; do
         IFS=$'\t' read -r full family root <<< "$names"
         corrupt="$catalog/WineExplorer.Corrupt_1.0.0.0_${arch}__0000000000000.wexappx"
         printf 'WEXAPPX 1\nbogus line\n' | iconv -f ASCII -t UTF-16LE > "$corrupt"
+        # the app service and full-trust lines (and a reserved "x-" line) leave the application's record good: the
+        # positive checks below run on a record that has them
+        printf '%s\n' $'appservice\tProbe\tWineExplorer.ProbeService' $'appservice\tProbe\tWithTask\tProbe.Task' \
+            $'fulltrust\tProbe\tprobe.exe' $'fulltrust\tProbe\tprobe.exe\tSync=/sync now' $'x-later\tanything\tat all' |
+            iconv -f ASCII -t UTF-16LE >> "$catalog/$full.wexappx"
+        # each of these lines makes a record corrupt: an unknown keyword, and the new kinds in a wrong form
+        bad_lines=($'service\tProbe\tName' $'appservice\t-Bad\tName' $'appservice\tProbe' $'appservice\tProbe\t'
+                   $'fulltrust\tProbe\t..\\escape.exe' $'fulltrust\tProbe\tx.exe\tnoequals' $'fulltrust\tProbe\tx.exe\t=x'
+                   $'x-\tProbe\tName' $'appservice\tProbe\tName\tEntry\tExtra')
+        bad_aumids=()
+        for n in "${!bad_lines[@]}"; do
+            bad_full="WineExplorer.Bad$n""_1.0.0.0_${arch}__0000000000000"
+            printf 'WEXAPPX 1\nroot\tC:\\bad\\%s\napp\tApp\tapp.exe\n%s\n' "$bad_full" "${bad_lines[$n]}" |
+                iconv -f ASCII -t UTF-16LE > "$catalog/$bad_full.wexappx"
+            bad_aumids+=("WineExplorer.Bad$n""_0000000000000!App")
+        done
         status=0
         wine_run "$out/negatives.log" "$bin/context-negatives.exe" "$family!Probe" "$full" \
             "$root\\probe.exe" 'C:\windows\system32\cmd.exe' \
-            'WineExplorer.Corrupt_0000000000000!App' || status=$?
-        rm -f -- "$corrupt"
+            'WineExplorer.Corrupt_0000000000000!App' "${bad_aumids[@]}" || status=$?
+        rm -f -- "$corrupt" "$catalog"/WineExplorer.Bad*_1.0.0.0_"${arch}"__0000000000000.wexappx
         python3 "$register" unregister "$WINEPREFIX" "$full"
         tr -d '\r' < "$out/negatives.log" > "$out/negatives.txt"
         if [ "$status" = 0 ] && ! grep -q '^FAIL' "$out/negatives.txt" && grep -q '^PASS other_image_refused' "$out/negatives.txt"; then
