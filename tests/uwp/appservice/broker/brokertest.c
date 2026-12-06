@@ -12,6 +12,7 @@
  *
  * The host's answers: "name?" gives "<service name as the caller wrote it>|<caller family>", "quit" ends the host,
  * "slow" makes that connection's later messages over 16 bytes slow (an ACK per chunk 50 ms late, the answer "got N"),
+ * "sink" the same with ACKs at once,
  * anything else comes back unchanged. MinGW build: build-brokertest.sh.
  */
 
@@ -330,7 +331,8 @@ static int run_host(void)
 {
     static WCHAR names[CONN_MAX][APPSERVICE_NAME_MAX + 1], families[CONN_MAX][128];
     static struct assembly assemblies[CONN_MAX];
-    static BOOL open[CONN_MAX], slow[CONN_MAX];
+    static BOOL open[CONN_MAX];
+    static int slow[CONN_MAX];  /* 1: "slow", 2: "sink" */
     struct assembly *as;
     BOOL had = FALSE, quit = FALSE;
     struct endpoint ep;
@@ -387,9 +389,10 @@ static int run_host(void)
             if (!as->data || m.payload_len > as->total - as->got) break;
             if (slow[m.hdr.connection] && as->total > 16)
             {
-                /* D2: a receiver that acknowledges a chunk every 50 ms; the answer is the length it got */
+                /* D2: a receiver that acknowledges a chunk every 50 ms ("slow"), G1: at once ("sink"); the answer is
+                 * the length it got */
                 as->got += m.payload_len;
-                Sleep( 50 );
+                if (slow[m.hdr.connection] == 1) Sleep( 50 );
                 if (m.payload_len) send_raw( &ep, APPSERVICE_ACK, m.hdr.connection, 0, 0, 0, m.payload_len, NULL, 0 );
                 if (!(m.hdr.flags & APPSERVICE_FLAG_LAST)) break;
                 count = sprintf( line, "got %llu", (unsigned long long)as->got );
@@ -410,7 +413,8 @@ static int run_host(void)
             else
             {
                 quit = as->got == 4 && !memcmp( as->data, "quit", 4 );
-                if (as->got == 4 && !memcmp( as->data, "slow", 4 )) slow[m.hdr.connection] = TRUE;
+                if (as->got == 4 && !memcmp( as->data, "slow", 4 )) slow[m.hdr.connection] = 1;
+                if (as->got == 4 && !memcmp( as->data, "sink", 4 )) slow[m.hdr.connection] = 2;
                 send_message( &ep, m.hdr.connection, as->req, TRUE, APPSERVICE_RESPONSE_SUCCESS, as->data, as->got );
             }
             free( as->data );
@@ -754,6 +758,58 @@ static void slow_receiver( const WCHAR *family )
     ep_close( &ep );
 }
 
+/* G1: a sender throttled to about 2 MB/s toward a receiver that keeps up is idle between its chunks nearly all the
+ * time; 128 MB takes about 64 s, over BROKER_PROGRESS_MS but within the allowance that grows with the message */
+static void throttled_sender( const WCHAR *family )
+{
+    UINT32 status = ~0u, conn = 0, rstatus = ~0u, req, rconn, rreq, flags;
+    UINT64 len, sent = 0, size = APPSERVICE_MAX_MESSAGE;
+    BYTE *answer = NULL, *chunk;
+    struct endpoint ep;
+    struct msg m;
+    char expect[64];
+    DWORD start;
+    BOOL ok;
+
+    if (!ep_connect( &ep, 5000 ) || !(chunk = malloc( CHUNK )))
+    {
+        check( FALSE, "G1: a client for the throttled sender" );
+        return;
+    }
+    memset( chunk, 0x6b, CHUNK );
+    ok = open_service( &ep, family, L"com.wineexplorer.probe", &status, &conn, 10000 ) && !status &&
+         request( &ep, conn, (const BYTE *)"sink", 4, &rstatus, &answer, &len ) && len == 4;
+    free( answer ); answer = NULL;
+    check( ok, "G1: a connection whose provider acknowledges at once (%u)", status );
+    if (ok)
+    {
+        start = GetTickCount();
+        req = next_req++;
+        while (ok && sent < size)
+        {
+            DWORD n = size - sent > CHUNK ? CHUNK : (DWORD)(size - sent);
+            UINT32 f = (!sent ? APPSERVICE_FLAG_FIRST : 0) | (sent + n == size ? APPSERVICE_FLAG_LAST : 0);
+
+            while (ok && ep.unacked[conn] + n > APPSERVICE_WINDOW)
+                ok = wait_for( &ep, APPSERVICE_ACK, conn, &m, 10000 );
+            /* 32 chunks a second: about 2 MB/s */
+            Sleep( 31 );
+            ok = ok && send_raw( &ep, APPSERVICE_DATA, conn, req, 0, f, sent ? 0 : size, chunk, n );
+            ep.unacked[conn] += n;
+            sent += n;
+        }
+        rconn = conn;
+        sprintf( expect, "got %llu", (unsigned long long)size );
+        ok = ok && recv_message( &ep, &rconn, &rreq, &flags, &rstatus, &answer, &len, 30000 ) && rreq == req &&
+             !rstatus && !strcmp( (char *)answer, expect );
+        check( ok, "G1: 128 MB at about 2 MB/s to a receiver that keeps up completes (%s) in %lu ms",
+               answer ? (char *)answer : "(none)", GetTickCount() - start );
+        free( answer );
+    }
+    free( chunk );
+    ep_close( &ep );
+}
+
 /* D1: a process that opens 64 pipes and never writes holds at most BROKER_PIPES_PER_PROCESS (8) of the broker's 64
  * slots, and those only for the first-message deadline (10 s). The silent process is a child (brokertest silent):
  * the cap is per process. */
@@ -1040,6 +1096,7 @@ static int run_main( const WCHAR *family )
     free( answer ); answer = NULL;
     silent_pipes( family );
     slow_receiver( family );
+    throttled_sender( family );
 
     /* the host ends; an open then waits for a provider and gives AppUnavailable */
     request( &ep, conn, (const BYTE *)"quit", 4, &rstatus, &answer, &len );

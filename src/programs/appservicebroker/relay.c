@@ -16,7 +16,7 @@
  *    Its reservation ends when the receiver has acknowledged its last byte. A message is never relayed with a hole or
  *    without its reservation: a held chunk that cannot go on, or a reservation that cannot be recorded, closes the
  *    connection with ResourceLimits (R1, R5), and so does a sender that leaves room for a chunk unused for
- *    BROKER_PROGRESS_MS in all during one message (R2, C3, D2: update_idle).
+ *    BROKER_PROGRESS_MS in all during one message, plus a millisecond per KB of it (R2, C3, D2, G1: update_idle).
  *  - DATA toward a client counts against its queue cap (BROKER_CLIENT_QUEUED) and the broker's (BROKER_TOTAL_QUEUED);
  *    other kinds only against the client's control cap (BROKER_CLIENT_CONTROL), and a client over that is not reading
  *    and is ended (R3, C1). Opens toward a provider whose control queue is over BROKER_OPEN_WATERMARK are refused
@@ -91,6 +91,7 @@ struct direction
     BOOL    idle;           /* the sender has room for a chunk and does not send it (R2, D2) */
     DWORD   idle_since;     /* ... since then */
     DWORD   idle_ms;        /* idle time of the message under way before that, added up */
+    DWORD   allowance;      /* the idle time the message may take in all (BROKER_PROGRESS_MS and its size, G1) */
     struct connection *conn;
     int     side;
     struct pending_request pending[BROKER_PENDING_PER_CONNECTION];  /* this end's requests awaiting the response */
@@ -265,7 +266,9 @@ static struct connection *find_connection( struct client *client, UINT32 id, int
  * under way is idle while its window (what the broker holds for it and what the receiver has not acknowledged) has
  * room for a whole chunk, or for the rest of the message when that is less, and it does not send. Every change of the
  * window calls this: a chunk from the sender, an ACK toward it, held chunks going on. Its idle time adds up from the
- * message's first chunk to its last; over BROKER_PROGRESS_MS the connection ends (relay_timer). A sender that trickles
+ * message's first chunk to its last; over its allowance (BROKER_PROGRESS_MS, plus a millisecond per
+ * BROKER_PROGRESS_BYTES_PER_MS of the message, G1: a sender streaming to a receiver that keeps up is idle between its
+ * chunks) the connection ends (relay_timer). A sender that trickles
  * a byte now and then while room is left is idle all along; one that waits for a slow receiver's ACKs is idle only
  * between an ACK and its next chunk, however slow the receiver, and one that never quite fills its window is still
  * busy while there is no room for a chunk. */
@@ -745,6 +748,10 @@ static void handle_data( struct client *client, const struct appservice_header *
         in->discard = FALSE;
         in->idle = FALSE;
         in->idle_ms = 0;
+        /* G1: a sender that streams to a receiver keeping up is idle between its chunks; the allowance grows with
+         * the message, a floor of about BROKER_PROGRESS_BYTES_PER_MS (1 MB/s) for a large one */
+        in->allowance = BROKER_PROGRESS_MS + (DWORD)((hdr->total < APPSERVICE_MAX_MESSAGE ? hdr->total :
+                                                      APPSERVICE_MAX_MESSAGE) / BROKER_PROGRESS_BYTES_PER_MS);
         in->remaining = hdr->total;
         in->request_id = hdr->request_id;
         in->flags = hdr->flags & APPSERVICE_FLAG_RESPONSE;
@@ -993,7 +1000,7 @@ void relay_timer(void)
 
             /* R2: a sender that started a message and leaves its window's room unused would hold the receiver's
              * reservation (or its place in line) for ever; its idle time is added up over the message (D2) */
-            if (dir->in_message && !dir->discard && idle_time( dir, now ) > BROKER_PROGRESS_MS)
+            if (dir->in_message && !dir->discard && idle_time( dir, now ) > dir->allowance)
             {
                 WARN( "connection %u: pid %lu stopped in the middle of a message\n", conn->id[side],
                       conn->end[side]->pid );

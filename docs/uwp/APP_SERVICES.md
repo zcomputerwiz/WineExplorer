@@ -245,7 +245,9 @@ processes reach it.
   * (d') **Progress, as idle time.** A sender is idle while its window (what the broker holds for it and what the
     receiver has not acknowledged) has room for a whole chunk, or for the rest of the message when that is less, and
     it does not send. Its idle time is added up from the message's first chunk to its last; over 30 s in all
-    (`BROKER_PROGRESS_MS`) the connection closes (`ResourceLimitsExceeded`), and the message's reservation or place
+    (`BROKER_PROGRESS_MS`) plus a millisecond per KB of the message (`BROKER_PROGRESS_BYTES_PER_MS`: a sender
+    streaming to a receiver that keeps up is idle between its chunks, so the allowance is a floor of about 1 MB/s,
+    161 s for 128 MB; fourth review G1) the connection closes (`ResourceLimitsExceeded`), and the message's reservation or place
     in line goes with it (R2). Each chunk, each acknowledgement toward the sender and each admission of held chunks
     updates it (second review C3, third review D2). A byte now and then while room is left is idle all along; a
     sender that waits for a slow receiver is idle only between an acknowledgement and its next chunk, however long

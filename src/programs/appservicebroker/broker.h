@@ -38,6 +38,7 @@
 #define BROKER_RECEIVER_BUDGET          (256 * 1024 * 1024)   /* admitted message bytes toward one process (§2 d) */
 #define BROKER_SENDER_SHARE             (BROKER_RECEIVER_BUDGET / 2)  /* of it, what one sending process may hold */
 #define BROKER_PROGRESS_MS              30000   /* a message whose sender leaves room unused this long in all ends (R2) */
+#define BROKER_PROGRESS_BYTES_PER_MS    1024    /* ... plus a millisecond per this many of its bytes (G1: 128 MB, 161 s) */
 #define BROKER_OPEN_WAIT_MS             25000   /* an open waits this long for its provider */
 #define BROKER_REQUEST_DEADLINE_MS      (5 * 60 * 1000)
 #define BROKER_IDLE_MS                  (60 * 1000)
