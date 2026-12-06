@@ -212,7 +212,7 @@ Wine `claude/b238-wo2-server-core` on development 39b0b2b0, protocol 1014, in th
    the process's own creator (`initial_creator`, recorded by `new_process`, released once the initial thread
    exists). On Windows the creator's initial thread is made inside `NtCreateUserProcess` whatever access it asked
    for; anyone else needs the right (`CreateRemoteThread`).
-2. **The exited-process crash** (every build, found with B245's rows): `new_thread` into a process whose last thread
+2. **B247, the exited-process crash** (every build, found with B245's rows): `new_thread` into a process whose last thread
    has exited fails with `STATUS_PROCESS_IS_TERMINATING`. Before, the server created the thread in the dead process
    (its handle table, views and desktop already gone) and crashed: reproduced on plain 19b3dba3 with a
    `QUERY_LIMITED | SYNCHRONIZE` handle by pid to an exited child, server in the foreground: "wineserver crashed".

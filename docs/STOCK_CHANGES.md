@@ -8027,7 +8027,7 @@ CreateProcessAsUser refused; a terminated job admits nothing; the domain state r
 Wine `claude/b238-wo2-server-core` on development 39b0b2b0 (not yet merged). First commit, on its own (B245, every
 build): `new_thread` into another process needs `PROCESS_CREATE_THREAD` on the handle unless the caller created the
 process (`server/process.h`: `initial_creator`, held until the initial thread exists; `process.c`, `thread.c`).
-Second commit, on its own (every build): `new_thread` into a process whose last thread has exited fails with
+Second commit, on its own (B247, every build): `new_thread` into a process whose last thread has exited fails with
 `STATUS_PROCESS_IS_TERMINATING` (`thread.c`); it crashed the wineserver. Then WO-2 itself. New `server/protection.c`;
 `server/process.c`, `process.h`, `thread.c`, `handle.c`, `debugger.c`, `device.c`, `session0_xproc.c`, `protocol.def`
 (`new_process` gains `protection`; `get_process_info` and `init_first_thread` gain a reply byte: protocol 1014;
