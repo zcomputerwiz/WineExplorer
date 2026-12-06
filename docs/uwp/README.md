@@ -27,9 +27,9 @@ owned U1 guest. Wine code is on `codex/uwp-runtime`, merged to Wine `development
 | Server-side compatibility gate (`set_token_package` asks the registry itself) | done | 18 context negatives |
 | Microsoft Store app (lab copy) | installs and starts; stops waiting for its own app service: `STORE_APP.md` (no change since 2026-11-24) | |
 | Windows App SDK applications (lab copy of Notepad on runtime 2.7) | Notepad installs and runs with a per-app build override to 22631 (owner decision 2026-11-27); the page loads, typing, Ctrl+N, Save As, Find and Replace work (KNOWN_BUGS B227, B228 fixed in batch 1171), the tab, menu, toolbar and status-bar text draw, the keyboard menus open and the File flyout's surface paints. Open: at the real build number (26100) a XAML `DispatcherQueueTimer` never ticks so the page does not load; mouse input to flyouts (`InputSite`; B172, B225, B226 accepted limitations); an intermittent missing status-bar field; the flyout's black border and key-tip popups; B171. Details: `HANDOFF_NOTEPAD.md` | |
-| `Windows.UI.Xaml` (U2) | the Uno route (XamlShim 0.3.3, `tests/uwp/xaml/shim`) runs compiled C++/CX XAML probes and the Calculator flows (`tests/uwp/calculator/README.md` and `GAPS.md`); folding the native proxy into Wine's `windows.ui.xaml.dll`, x86 and a setup component are not done (`PLAN_XAML.md`) | |
+| `Windows.UI.Xaml` (U2) | the Uno route: Wine's `windows.ui.xaml.dll` serves the classes it does not implement from the installed XAML component (Wine 51c29e50, `HKLM\Software\Wine\Xaml` `ComponentPath`); setup's optional component `uwp-xaml` downloads, checks and registers XamlShim 0.3.3 (`scripts/wex-components.py`, 17 tests). It runs compiled C++/CX XAML probes and the Store Calculator (lab copy): fresh run on Wine 1171 + B230 on 2026-12-05 installs and draws Standard mode (`tests/uwp/calculator/README.md`, `GAPS.md`). Not done: x86 (Uno ships no 32-bit ICU), the ISO tests do not exercise `uwp-xaml`, and users cannot get the Calculator package while the Store app is blocked (row above) | |
 
-Status checked 2026-12-03.
+Status checked 2026-12-05.
 
 Not done inside the finished items: thumbnails, file queries, `KnownFolders`, pickers, `GetParentAsync`,
 `MapChanged` events of the settings, `GetPublisherCacheFolder`. Storage operations finish on the calling thread.

@@ -38,6 +38,9 @@ Two ways to run the Store Calculator (lab copy only) on the guest's Wine build w
   `iterate.sh --prep XAMLSHIM_ZIP` makes the base prefix (`calc-prep.sh`, about 5 minutes) from a release zip; make it
   again after a new release or a Wine change that registers classes, or pass `WINEBOOT_UPDATE=1` for a run.
   Wine modules rebuilt with `modbuild.sh` take effect in both, as the prefixes run on the build tree.
+* `CAND=<candidate>` (2026-12-05) runs `calc-run.sh`, `calc-prep.sh` and `calc-quick.sh` on another lab build than the
+  November `u11-2` (for example `CAND=s1171c`). The package zip leaves out `microsoft.system.package.metadata\` (Windows
+  adds it at install; wexappx's block-map check refuses it).
 
 Both launch the Calculator as the Start menu does, without arguments, through `applaunch.c` (built in the guest with
 `x86_64-w64-mingw32-gcc -municode -O2 -o applaunch.exe applaunch.c -lole32 -luuid`): the Calculator reads non-empty

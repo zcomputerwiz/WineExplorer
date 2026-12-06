@@ -7,10 +7,10 @@
 # REGISTER="module.dll ..." (regsvr32); wineboot -u hangs on a copied prefix, so it is not used.
 # usage: calc-quick.sh [WINEDEBUG]   env: QUIET=15 MIN=15 MAX=120 REGCLASSES= REGISTER=
 root=/home/debian/uwp-u1-20261111
-build=$root/build/candidates/u11-2/build
+build=$root/build/candidates/${CAND:-u11-2}/build
 c=$root/claude
-base=$root/build/candidates/u11-2/quick-base
-run=$root/build/candidates/u11-2/quick-run
+base=$root/build/candidates/${CAND:-u11-2}/quick-base
+run=$root/build/candidates/${CAND:-u11-2}/quick-run
 QUIET=${QUIET:-15} MIN=${MIN:-15} MAX=${MAX:-120}
 [ -f "$base/info" ] || { echo "no base prefix: run calc-prep.sh"; exit 1; }
 . "$base/info"
