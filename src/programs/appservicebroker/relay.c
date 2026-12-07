@@ -422,17 +422,18 @@ static void close_doomed(void)
     }
 }
 
-/* The messages waiting for this receiver, in arrival order, while they fit its budget: the first that does not
- * stops the walk. One that is over only its sender's share waits for that sender's own messages, and the walk goes
- * on past it, so one sender never holds up the others. */
-static void admit_waiting( struct client *receiver )
+/* The messages waiting for this receiving process (any of its pipes: the budget and the shares are counted per
+ * process, so bytes freed on one pipe may admit a message toward another, W1), in arrival order, while they fit its
+ * budget: the first that does not stops the walk. One that is over only its sender's share waits for that sender's
+ * own messages, and the walk goes on past it, so one sender never holds up the others. */
+static void admit_waiting( struct process *receiver )
 {
     struct direction *dir, *next;
     enum fit fit;
 
     LIST_FOR_EACH_ENTRY_SAFE( dir, next, &waiting_list, struct direction, wait_entry )
     {
-        if (dir->conn->end[1 - dir->side] != receiver || dir->conn->doomed) continue;
+        if (dir->conn->end[1 - dir->side]->proc != receiver || dir->conn->doomed) continue;
         if ((fit = fits( dir, dir->total )) == OVER_SHARE) continue;
         if (fit == OVER_BUDGET) break;
         /* admit removes only dir from the list */
@@ -482,12 +483,13 @@ static BOOL forward_chunk( struct connection *conn, int side, UINT32 request_id,
     return TRUE;
 }
 
-static BOOL receiver_has_waiters( struct client *receiver )
+/* does anything wait for this receiving process (any of its pipes, W1)? */
+static BOOL receiver_has_waiters( const struct process *receiver )
 {
     struct direction *dir;
 
     LIST_FOR_EACH_ENTRY( dir, &waiting_list, struct direction, wait_entry )
-        if (dir->conn->end[1 - dir->side] == receiver) return TRUE;
+        if (dir->conn->end[1 - dir->side]->proc == receiver) return TRUE;
     return FALSE;
 }
 
@@ -509,13 +511,14 @@ static void release_acked( struct connection *conn, int side, UINT64 n )
         free( adm );
         if (!n) break;
     }
-    admit_waiting( conn->end[side] );
+    admit_waiting( conn->end[side]->proc );
 }
 
 /* the connection ends: CLOSED to every end that did not ask for it (closing_side -1: the broker ends it).
  * Its reservations, held chunks and waits go with it. */
 static void close_connection( struct connection *conn, int closing_side, UINT32 status )
 {
+    struct process *procs[2] = { conn->end[0]->proc, conn->end[1]->proc };
     struct admitted *adm, *next;
     int i;
 
@@ -538,9 +541,10 @@ static void close_connection( struct connection *conn, int closing_side, UINT32 
     conn->end[0]->proc->connections--;
     conn->end[1]->proc->connections--;
     list_remove( &conn->entry );
-    admit_waiting( conn->end[0] );
-    if (conn->end[1] != conn->end[0]) admit_waiting( conn->end[1] );
     free( conn );
+    /* once per receiving process (both ends may be pipes of one process) */
+    admit_waiting( procs[0] );
+    if (procs[1] != procs[0]) admit_waiting( procs[1] );
 }
 
 static void open_connection( struct client *client, UINT32 request_id, struct client *provider,
@@ -802,9 +806,9 @@ static void handle_data( struct client *client, const struct appservice_header *
     if (in->held_bytes + conn->dir[other].unacked + len > APPSERVICE_WINDOW) goto broken;
     if ((hdr->flags & APPSERVICE_FLAG_FIRST) && !in->waiting)
     {
-        struct client *receiver = conn->end[other];
+        struct process *receiver = conn->end[other]->proc;
 
-        /* admitted at once when it fits and nothing waits ahead of it for that receiver */
+        /* admitted at once when it fits and nothing waits ahead of it for that receiving process */
         if (!receiver_has_waiters( receiver ) && fits( in, hdr->total ) == FITS)
         {
             if (!reserve( in, hdr->total )) goto limits;

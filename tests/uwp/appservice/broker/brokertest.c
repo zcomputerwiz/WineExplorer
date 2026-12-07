@@ -412,6 +412,19 @@ static int run_host(void)
             }
             else
             {
+                if (as->got == 8 && !memcmp( as->data, "announce", 8 ))
+                {
+                    /* W1: a response of the protocol's largest size, its first chunk only: the broker reserves it
+                     * toward the caller's process and keeps it reserved (never all acknowledged) */
+                    static BYTE zeros[CHUNK];
+
+                    send_raw( &ep, APPSERVICE_DATA, m.hdr.connection, as->req, APPSERVICE_RESPONSE_SUCCESS,
+                              APPSERVICE_FLAG_RESPONSE | APPSERVICE_FLAG_FIRST, APPSERVICE_MAX_MESSAGE, zeros, CHUNK );
+                    ep.unacked[m.hdr.connection] += CHUNK;
+                    free( as->data );
+                    as->data = NULL;
+                    break;
+                }
                 quit = as->got == 4 && !memcmp( as->data, "quit", 4 );
                 if (as->got == 4 && !memcmp( as->data, "slow", 4 )) slow[m.hdr.connection] = 1;
                 if (as->got == 4 && !memcmp( as->data, "sink", 4 )) slow[m.hdr.connection] = 2;
@@ -914,6 +927,53 @@ static void deaf_client(void)
     ep_close( &deaf );
 }
 
+/* W1: admission counts per receiving process, so a release on one of its pipes must wake a message waiting toward
+ * another. The Host announces 128 MB toward this process on pipe A (its first chunk only: the Host's whole share
+ * toward this process is reserved); its answer to a ping on pipe B then waits for that share. When A's connection
+ * closes, the reservation goes and the waiting answer on B must come, though nothing else happens on B. */
+static void two_pipe_receiver( const WCHAR *family )
+{
+    UINT32 sa = ~0u, sb = ~0u, ca = 0, cb = 0, req, rconn, rreq, flags, rstatus;
+    struct endpoint a, b;
+    BYTE *answer = NULL;
+    UINT64 len = 0;
+    struct msg m;
+    BOOL ok, early;
+
+    if (!ep_connect( &a, 5000 ) || !ep_connect( &b, 5000 ))
+    {
+        check( FALSE, "W1: two pipes of this process" );
+        return;
+    }
+    ok = open_service( &a, family, L"com.wineexplorer.probe", &sa, &ca, 10000 ) && !sa &&
+         open_service( &b, family, L"com.wineexplorer.probe", &sb, &cb, 10000 ) && !sb;
+    req = next_req++;
+    ok = ok && send_message( &a, ca, req, FALSE, 0, (const BYTE *)"announce", 8 ) &&
+         wait_for( &a, APPSERVICE_DATA, ca, &m, 10000 ) && (m.hdr.flags & APPSERVICE_FLAG_FIRST) &&
+         m.hdr.total == APPSERVICE_MAX_MESSAGE;
+    check( ok, "W1: the Host announces 128 MB toward this process on pipe A, first chunk only (%u %u)", sa, sb );
+    req = next_req++;
+    send_message( &b, cb, req, FALSE, 0, (const BYTE *)"ping", 4 );
+    rconn = cb;
+    early = recv_message( &b, &rconn, &rreq, &flags, &rstatus, &answer, &len, 3000 );
+    free( answer ); answer = NULL;
+    check( !early, "W1: the answer to a ping on pipe B waits for the Host's share toward this process" );
+    send_raw( &a, APPSERVICE_CLOSE, ca, 0, 0, 0, 0, NULL, 0 );
+    if (!early)
+    {
+        rconn = cb;
+        ok = recv_message( &b, &rconn, &rreq, &flags, &rstatus, &answer, &len, 10000 ) && rreq == req && len == 4 &&
+             !memcmp( answer, "ping", 4 );
+        free( answer ); answer = NULL;
+    }
+    check( ok && !early, "W1: pipe A's connection closes, and the answer waiting on pipe B comes (%llu bytes)",
+           (unsigned long long)len );
+    send_raw( &b, APPSERVICE_CLOSE, cb, 0, 0, 0, 0, NULL, 0 );
+    Sleep( 300 );
+    ep_close( &a );
+    ep_close( &b );
+}
+
 static HANDLE start_broker(void)
 {
     WCHAR path[MAX_PATH];
@@ -1093,6 +1153,10 @@ static int run_main( const WCHAR *family )
     deaf_client();
     check( request( &ep, conn, (const BYTE *)"ping", 4, &rstatus, &answer, &len ) && len == 4,
            "the other clients go on after the deaf one" );
+    free( answer ); answer = NULL;
+    two_pipe_receiver( family );
+    check( request( &ep, conn, (const BYTE *)"ping", 4, &rstatus, &answer, &len ) && len == 4,
+           "the first connection goes on after the two-pipe receiver" );
     free( answer ); answer = NULL;
     silent_pipes( family );
     slow_receiver( family );
