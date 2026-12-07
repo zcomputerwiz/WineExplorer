@@ -8462,6 +8462,28 @@ Wine `claude/dcomp-draw-confine` 07a2b461 (cd6e5c8a and the review nits; on deve
 - Test: `dlls/dcomp/tests/dcomp.c` (`test_surface_partial_clear`): 0 failures in the lab (64 and 32 bit), 6 without the dcomp
   change; on Windows 11 the texture checks pass at both widths.
 
+## B261: a texture shared with a legacy (KMT) handle opens on another device (2026-12-07)
+
+Wine `claude/b261-kmt-shared` 7bfb70ba (on development e5b64328):
+
+- `dlls/dxgi/resource.c`: one helper (`dxgi_resource_shared_desc`) builds a shared Texture2D's D3DKMT description
+  and its shared memory for both handle kinds; `GetSharedHandle` now stores them in the KMT resource, with the
+  keyed mutex's global handle (a texture shared without NTHANDLE gets a mutex with one). A resource's keyed mutex
+  is destroyed with it, so one held at the end is abandoned and another device's `AcquireSync` returns
+  WAIT_ABANDONED, as on Windows.
+- `dlls/d3d11/device.c`: a device creates a D3DKMT device on its adapter on first use (destroyed with it);
+  the legacy `OpenSharedResource` queries and opens the resource and its keyed mutex with it, as
+  D3DKMTQueryResourceInfo and D3DKMTOpenResource2 require, and builds the texture the way
+  `OpenSharedResource1` does (`d3d11_device_open_shared_texture2d`, shared by both).
+- `dlls/d3d11/tests/d3d11.c`: the shared-resource and keyed-mutex checks that pass are no longer todo.
+
+A texture shared through `GetSharedHandle` now moves to shared system memory at its first call, as the NT
+path already did. Known leaks, older than this change: the opened D3DKMT resource when building the texture
+fails (both paths), and `kmt_resource`, which dxgi never destroys. The D3DKMT device is destroyed after wined3d.
+
+Before: every legacy open failed with E_INVALIDARG and the d3d11 test crashed (4 tests counted). After: d3d11
+0 failures at both widths (562,796 tests), d3d10core 0, dxgi unchanged (67 display-mode cases under Xvfb).
+
 ## B260: an elevated process gets no environment from the requester (2026-12-06)
 
 Wine `claude/b260-elevate-env` e3d85a41 (on development 15bd6090):
