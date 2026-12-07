@@ -8320,3 +8320,7 @@ Wine `claude/appsvc-3f-nits` c31242a6 (on development 15bd6090):
 - `server/uwp_context.c` (`split_full_name`): a full name is checked by the header's `wex_record_valid_full_name`;
   the function only finds the name's end and the publisher id. Test: `tests/uwp/u1_3/run-wine-deps.sh` (x64 and x86,
   as root and as an ordinary user, the mode-000 record row included).
+- W2, same branch: `include/wine/wex_appx_record.h` `WEX_RECORD_MACHINE_STORE` (`C:\Program Files\WindowsApps`) and
+  `wex_record_machine_root`; `server/uwp_context.c` (`uwp_context_from_aumid`, `dependency_classes`) treats a machine
+  catalog record whose root is not that folder's `PackageFullName` as corrupt, and `dlls/kernelbase/version.c`
+  (`package_record_read`) does not count it as a package. Same test, two rows more.

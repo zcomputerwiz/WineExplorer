@@ -934,19 +934,17 @@ static BOOL get_catalog_dir( WCHAR *path, unsigned int size, BOOL machine )
 }
 
 /* the package directory, with a trailing backslash; it has to be on drive C: (the user's own, or with machine
- * C:\Program Files\WindowsApps, where Windows keeps the packages of every user; like the machine catalog, that one is
- * the machine root setup's to make, never made here) */
+ * C:\Program Files\WindowsApps, where Windows keeps the packages of every user: the fixed WEX_RECORD_MACHINE_STORE,
+ * never %ProgramFiles%, which the caller of an elevated install sets as it likes (W2); like the machine catalog, that
+ * one is the machine root setup's to make, never made here) */
 static BOOL get_store_dir( WCHAR *path, unsigned int size, BOOL machine )
 {
-    DWORD len = GetEnvironmentVariableW( machine ? L"ProgramFiles" : L"LOCALAPPDATA", path, size );
+    DWORD len;
 
+    if (machine) return swprintf( path, size, L"%s\\", WEX_RECORD_MACHINE_STORE ) > 0;
+    len = GetEnvironmentVariableW( L"LOCALAPPDATA", path, size );
     if (!len || len + 32 > size) return FALSE;
     if ((path[0] != 'C' && path[0] != 'c') || path[1] != ':' || path[2] != '\\') return FALSE;
-    if (machine)
-    {
-        wcscat( path, L"\\WindowsApps\\" );
-        return TRUE;
-    }
     wcscat( path, L"\\WineExplorer" );
     CreateDirectoryW( path, NULL );
     wcscat( path, L"\\WindowsApps" );
@@ -1016,8 +1014,8 @@ static BOOL token_is_elevated(void)
 /* ERROR_SUCCESS with *code the exit code of the elevated copy, or the reason it did not run */
 static DWORD run_elevated( DWORD *code )
 {
-    WCHAR image[MAX_PATH], cwd[MAX_PATH], *env, *p;
-    DWORD env_len = 0, err, pid;
+    WCHAR image[MAX_PATH], cwd[MAX_PATH];
+    DWORD err, pid;
     WexElevateRun_t run;
     HMODULE wexhost;
     HANDLE process = NULL;
@@ -1030,14 +1028,11 @@ static DWORD run_elevated( DWORD *code )
         if (wexhost) FreeLibrary( wexhost );
         return ERROR_NOT_SUPPORTED;
     }
-    if ((env = GetEnvironmentStringsW()))
-    {
-        for (p = env; *p; p += wcslen( p ) + 1) ;
-        env_len = p + 1 - env;
-    }
-    err = run( image, GetCommandLineW(), cwd, env, env_len, SW_HIDE, 1 /* WEXELEVATE_WANT_HANDLE */, &process, &pid );
+    /* no environment: the elevated copy gets its token's own block, as an elevated process does on Windows; the
+     * caller's block (%ProgramFiles%, %ProgramData%, ...) is the caller's to set and never steers a machine install
+     * (W2). The over-the-shoulder path refuses an inherited block, so this is also what lets it install. */
+    err = run( image, GetCommandLineW(), cwd, NULL, 0, SW_HIDE, 1 /* WEXELEVATE_WANT_HANDLE */, &process, &pid );
     FreeLibrary( wexhost );
-    if (env) FreeEnvironmentStringsW( env );
     if (err) return err;
     WaitForSingleObject( process, INFINITE );
     if (!GetExitCodeProcess( process, code )) err = GetLastError();
