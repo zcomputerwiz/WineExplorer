@@ -1008,7 +1008,7 @@ need the compositor's blend (Integration's mechanism B), which is untested for s
 `tests/uwp/lab-helpers/np-shot.sh` runs one launch on s1171c with an np-drive step list and takes an `import` screenshot
 of the root window after every step (type, hover, click File, Escape, F10, right-click, Escape).
 
-- **BNPAD-3, fixed (Wine `claude/dcomp-draw-confine` cd6e5c8a):** opening or closing the File menu left only File in the
+- **BNPAD-3, fixed (Wine `claude/dcomp-draw-confine` 07a2b461):** opening or closing the File menu left only File in the
   1428x33 menu strip; Edit, View and the formatting toolbar were gone, and fields of the status bar went the same way. The
   compositor redraws a button with `BeginDraw` of a small rectangle ((3,0)-(47,33) around File) on the strip's surface,
   then a Direct2D Clear on the whole target. Windows confines that drawing to the rectangle
