@@ -159,9 +159,10 @@ if [ -n "$FRAMELATE$FRAMESTUCK" ]; then
                 echo "FAIL $what at transaction $n ($mode): the hook did not fire (no such transaction, or an older wexcomp)"; RC=1
             elif [ "${kept:-0}" = 0 ] && grep 'wex: ' "$o/comp.log" \
                     | grep -A1 'test hook: layout transaction .* times out before its frame answers' \
-                    | grep -q 'layout transaction timed out'; then
-                # the hooked transaction timed out but nothing was kept (a transaction that completed within the hook's
-                # 5 ms has nothing to keep and passes below)
+                    | grep -q 'layout transaction timed out.*frame seen 0'; then
+                # the hooked transaction timed out before its frame answered but nothing was kept (one that completed
+                # within the hook's 5 ms, or whose frame had answered and only the native was late, has no frame to wait
+                # for and passes below)
                 echo "FAIL $what at transaction $n ($mode): the group was not kept at the announced extent (a driver without configure_foreign_frame?)"; RC=1
             elif [ "${adopted:-0}" != 0 ]; then
                 echo "FAIL $what at transaction $n ($mode): $adopted adoption or drop lines (never drop)"; RC=1
