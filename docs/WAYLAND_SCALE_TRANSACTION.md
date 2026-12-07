@@ -195,9 +195,12 @@ group's nor the frame's is run as today, so a disagreement about which output a 
 request without a scale (`configure_foreign`) is run as today.
 
 **Bound S2.** A refused layout is kept (box, extent, serial, scale), the newest replacing an older one. If no transaction
-begins within 2 s of the first refusal, the newest refused one is run then, logged (a Wine that never processes the new
-scale gets today's behaviour, not a frozen group). The 2 s run from the first refusal and are not restarted by later
-refusals, so a stream of them (a drag under a persistent mismatch) cannot hold the layout off. B1: any transaction, a
+begins within 4 s of the first refusal, the newest refused one is run then, logged (a Wine that never processes the new
+scale gets today's behaviour, not a frozen group). 4 s, not 2 (found in testing): Wine's scale comes from its monitor
+data, not from the preferred scale the frame is told, and its driver waits up to 2 s for the shell's conversion, so Wine
+can take over 3 s to send its first layout for the new scale (about 3.4 s after a maximized scale change in the lab);
+a 2 s bound fired before it and ran the stale layout. The bound is for a Wine that never catches up, not one on its way.
+The 4 s run from the first refusal and are not restarted by later refusals, so a stream of them (a drag under a persistent mismatch) cannot hold the layout off. B1: any transaction, a
 layout and an interactive resize alike, discards the refused layout (`resize_begin`, as follow-up 1's waits), and S2's
 timer returns while a transaction runs; a request for the box the group already has discards it too; a drop, an
 uncommit and the group's end free it with the scene (the timer is removed in `wex_scene_destroy`).
@@ -226,9 +229,12 @@ next to wexcomp's own call; a hook would have to patch both. Instead:
   scale in 120ths; a test serial Wine ignores, since its reply handler checks the serial) once, on the frame's first
   commit after an output scale change. S1 must refuse it (logged), start no transaction, and Wine's own next layout must
   discard it ("discarded by a new transaction", B1); the case must pass in both modes.
-- S2, forced. `WEX_TEST_STALE_LAYOUT=2` also holds Wine's next layout request for 3 s (queued, then processed, so
-  Wine's serial flow is intact): S2 must run the refused layout at 2 s, logged, with no second reply for its serial
-  (B2), and the case must still settle (Wine's held layout follows at 3 s).
+- S2, forced. `WEX_TEST_STALE_LAYOUT=2` also holds Wine's next layout request for 6 s once the replay was refused
+  (queued, then processed, so Wine's serial flow is intact; holding an unrelated request, a restore's, broke the case
+  in testing): S2 must run the refused layout at 4 s, logged, with no second reply for its serial (B2), and the case
+  must still settle (Wine's held layout follows at 6 s).
+- The replay is the last layout 1 px narrower: the last layout's own box is the group's, and a request for it runs
+  nothing (no refusal is needed), while a stale layout has another box.
 - Across two outputs (HEADLESS-1 at 100%, HEADLESS-2 at 150%): the dpimove and dragback baselines move a hosted frame
   across the boundary; no layout may be refused there while Wine's scale matches the frame's told scale.
 

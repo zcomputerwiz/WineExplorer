@@ -31,7 +31,8 @@
 #   STALE=1 (D6 follow-up 2, BINT-4) wexcomp's WEX_TEST_STALE_LAYOUT=1 replays the group's last layout (box, extent,
 #           scale) once per output scale change, as a Wine that had not processed the change would send it: it must be
 #           refused, Wine's own next layout must discard it, and the maximized case must pass. STALE=2 also holds Wine's
-#           next request 3 s: the refused layout must be run by its 2 s bound, with no second reply.
+#           next request 6 s: the refused layout must be run by its 4 s bound, with no second reply; the held request
+#           (it can be a restore's) breaks the scripted case's timed checks by itself, so the case is only reported.
 DROPS=${DROPS:-1 2 3 4 5 6 7 8 9 10}
 MODES=${MODES:-off waylanddpi}
 OUT=${OUT:-/root/gd-out}
@@ -93,6 +94,9 @@ if [ -n "$STALE" ]; then
             CASE=${CASE:-max} OUTPUTS=2 NAMES=foot bash "$SELF_DIR/wayland-placement-cases.sh" > "$o/result.txt" 2>&1
         c=$o/comp.log
         replays=$(grep -c 'test hook: replaying the last layout' "$c" 2>/dev/null)
+        # every replay must be refused (the hook replays only while the frame's scale differs from the group's); the
+        # replays have test serials from 0x7f000000 (2130706432)
+        refused_replays=$(grep -cE 'wex: layout 21307[0-9]{5} for scale .* refused' "$c" 2>/dev/null)
         refused_any=$(grep -c 'for scale .* refused: the frame was told' "$c" 2>/dev/null)
         discarded=$(grep -c 'discarded: a new transaction' "$c" 2>/dev/null)
         bound=$(grep -c 'no layout followed the refused layout' "$c" 2>/dev/null)
@@ -100,17 +104,22 @@ if [ -n "$STALE" ]; then
         adopted=$(grep -cE 'adopted again|dropping the group' "$c" 2>/dev/null)
         if grep -q 'Assertion' "$c"; then echo "FAIL stale layout $STALE ($mode): wexcomp asserted"; RC=1
         elif [ "${replays:-0}" = 0 ]; then echo "FAIL stale layout $STALE ($mode): the hook did not replay (no scale change, or an older wexcomp)"; RC=1
-        elif [ "${refused_any:-0}" -lt "${replays:-0}" ]; then
-            echo "FAIL stale layout $STALE ($mode): $replays replays, $refused_any refused"; RC=1
+        elif [ "${refused_replays:-0}" != "${replays:-0}" ]; then
+            echo "FAIL stale layout $STALE ($mode): $replays replays, $refused_replays of them refused"; RC=1
         elif [ "$STALE" = 1 ] && [ "${bound:-0}" != 0 ]; then
             echo "FAIL stale layout 1 ($mode): the bound ran a refused layout $bound time(s); Wine's layout should discard it"; RC=1
         elif [ "$STALE" = 1 ] && [ "${discarded:-0}" = 0 ]; then
             echo "FAIL stale layout 1 ($mode): no refused layout was discarded by a new transaction"; RC=1
-        elif [ "$STALE" = 2 ] && { [ "${bound:-0}" = 0 ] || [ "${noreply:-0}" = 0 ]; }; then
+        elif [ "$STALE" = 2 ] && { [ "${bound:-0}" = 0 ] || [ "${noreply:-0}" != "${bound:-0}" ]; }; then
             echo "FAIL stale layout 2 ($mode): the bound ran $bound, ended without a reply $noreply"; RC=1
         elif [ "${adopted:-0}" != 0 ]; then echo "FAIL stale layout $STALE ($mode): $adopted adoption or drop lines"; RC=1
+        elif [ "$STALE" = 2 ]; then
+            # holding Wine's request for 6 s (it can be a restore's) breaks the scripted case's timed checks by itself;
+            # STALE=2 checks S2's mechanics, and reports the case only
+            if grep -q '^PASS placement case' "$o/result.txt"; then cr="passes"; else cr="fails (expected with a held request)"; fi
+            echo "PASS stale layout 2 ($mode): $replays replayed and refused, the bound ran $bound with no second reply; the case $cr"
         elif grep -q '^PASS placement case' "$o/result.txt"; then
-            echo "PASS stale layout $STALE ($mode): $replays replayed, $refused_any refused, $discarded discarded, bound ran $bound, the case passes"
+            echo "PASS stale layout $STALE ($mode): $replays replayed and refused, $refused_any refusals in all (Wine's own included), $discarded discarded, bound ran $bound, the case passes"
         else
             echo "FAIL stale layout $STALE ($mode):"; grep '^FAIL' "$o/result.txt" | head -4 | sed 's/^/    /'; RC=1
         fi
