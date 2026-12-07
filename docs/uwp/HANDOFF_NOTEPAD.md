@@ -1038,7 +1038,7 @@ the input thread's `InputHapticsManager` activation. np-drive's step lines are b
   Direct3D device for the popup (DesktopAcrylicController, a window of its own), and every device made a new wined3d
   adapter: 300 to 970 ms per DXGI factory on llvmpipe, measured with a small probe (four factories and devices in one
   process, no speed-up on repeat).
-- Fix: Wine `claude/dxgi-shared-adapter` c164dc7b, the DXGI/DXCore wined3d objects share one adapter (STOCK_CHANGES). Probe:
+- Fix: Wine `claude/dxgi-shared-adapter` 0b684126, the DXGI/DXCore wined3d objects share one adapter (STOCK_CHANGES). Probe:
   0.1 ms per factory and 23 to 51 ms per device after the first, 64 and 32 bit. File menu, alternating runs: before 2.48,
   2.50, 2.92 s; after 1.54, 3.16, 1.28 s (the slow run spent its time before the device step).
 - Left: about 0.8 s on the UI thread with no Wine call logged (XAML layout and text) and 0.5 s from the device to the first

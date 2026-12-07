@@ -8404,20 +8404,28 @@ Wine `claude/appsvc-3f-nits` c31242a6 (on development 15bd6090):
 
 ## BNPAD-4: DXGI factories share one wined3d adapter (2026-12-07)
 
-Wine `claude/dxgi-shared-adapter` c164dc7b (on development ac795fec):
+Wine `claude/dxgi-shared-adapter` 0b684126 (c164dc7b and the review fix; on development ac795fec):
 
 - `dlls/wined3d/directx.c` (`wined3d_init`, `wined3d_decref`), `wined3d_main.c`, `wined3d_private.h`: the wined3d
   objects made with creation flags 0 (DXGI and DXCore; Direct3D 10 and 11 make a factory for each device) share one
   adapter, which the process keeps for the next factory. Before, every factory initialised a new adapter (GL contexts and
   format test draws): 300 to 970 ms per factory and 400 to 880 ms per D3D11CreateDevice in the UWP lab (llvmpipe). The
   Windows App SDK makes a device for each popup window, so Notepad's menus stayed an empty box that long.
-- A factory made after a display was added or removed gets a new adapter with the new outputs (a new factory on Windows
-  sees them); the old one lives until its last factory is released. Direct3D 9 and older keep one adapter per object.
+- A factory made after a display was added or removed, or after the primary adapter's LUID changed, gets a new adapter
+  with the new outputs (a new factory on Windows sees them); the old one lives until its last factory is released.
+  Direct3D 9 and older keep one adapter per object.
+- Output ownership (`IDXGIOutput::TakeOwnership`) stays per factory: the D3DKMT device that owns an output moved from
+  the output to the wined3d object (`output_kmt_devices`, made on the first TakeOwnership, destroyed with the object,
+  which drops what it owns). `wined3d_output_take_ownership` and `wined3d_output_release_ownership` take the wined3d
+  object; `dlls/dxgi/output.c` passes its factory's. New dxgi test `test_output_ownership_factories`.
 - Lab: after the first, a factory takes 0.1 ms and a device 23 to 51 ms (64 and 32 bit). Notepad's File menu was filled
   2.5 to 2.9 s after the click before, 1.3 to 1.5 s after in two of three runs (the third lost its time before the device).
-- Tests (lab s1171c, old and new wined3d in turn, 64 and 32 bit): dxgi 67 failures both ways (lab environment),
-  dxcore and d3d10core 0 failures both ways; d3d11 stops after 4 tests both ways (lab, not this change). Not built
-  on a clean development tree yet.
+- Tests (lab s1171c, wined3d and dxgi before and after 0b684126 in turn, 64 and 32 bit): dxgi 67 failures both ways
+  (lab environment; the new test passes), dxcore and d3d10core 0 failures, d3d11 562560 tests and 48 failures both ways,
+  the same failure lines. With c164dc7b alone the new test fails twice (second factory takes the output; its release
+  drops the first's). d3d11 needed a lab-only guard in `test_keyed_mutex`: the s1171c tree's OpenSharedResource of a
+  GetSharedHandle handle on a second device returns E_INVALIDARG and the test then crashes on the NULL texture, with
+  and without this change, ending the run after the shared-resource tests. The clean development build is batch 1182's.
 
 ## BNPAD-3: a partial DirectComposition draw keeps the rest of the surface (2026-12-07)
 
