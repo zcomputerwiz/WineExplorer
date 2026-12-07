@@ -1002,3 +1002,24 @@ need the compositor's blend (Integration's mechanism B), which is untested for s
   typing and the File click (`tests/uwp/lab-helpers/notepad-fast.sh 0 26100 6`), in every run of the review round.
 - The override was a lab setting only (the AppDefaults line was taken out of wine.inf on 2026-11-27, STOCK_CHANGES); the lab
   helper now defaults to 26100 and keeps "22631" for comparison. The `win11_23h2` version name stays, unused.
+
+## 2026-12-07: drawing defects seen in screenshots (BNPAD-3 fixed, BNPAD-4 open)
+
+`tests/uwp/lab-helpers/np-shot.sh` runs one launch on s1171c with an np-drive step list and takes an `import` screenshot
+of the root window after every step (type, hover, click File, Escape, F10, right-click, Escape).
+
+- **BNPAD-3, fixed (Wine `claude/dcomp-draw-confine` cd6e5c8a):** opening or closing the File menu left only File in the
+  1428x33 menu strip; Edit, View and the formatting toolbar were gone, and fields of the status bar went the same way. The
+  compositor redraws a button with `BeginDraw` of a small rectangle ((3,0)-(47,33) around File) on the strip's surface,
+  then a Direct2D Clear on the whole target. Windows confines that drawing to the rectangle
+  (`tests/uwp/alpc/dcomp-clear-probe.cpp`; Windows hands out a 1024x832 atlas, offset 21,83). Wine's dcomp handed out the
+  surface's own texture unconfined; now the rectangle is put on it for d2d1's scissor, as d3d11's private slot 6 does for
+  XAML's glyph atlas. After the fix the strip and toolbar stay in every lab run.
+- **BNPAD-4, open:** popups draw late. The right-click menu is a black box (its popup window before any frame) for 7.5 s
+  and more, and shows its items only after the next input; the File menu was an empty white box in two runs and absent in
+  two. In a `+dcomp` trace the flyout surface (252x443) is drawn, read back (`dcomp_surface_frame`) and composed into the
+  popup's target (hwnd ...200DE, 7 layers), then released about 1 s later. Next: per popup target, the order of
+  `CreateTargetForHwnd`, the first Commit with content and the window's first present; compare the first frame of a new
+  `PopupHost` window with the main window's. The black margins are the lab's lack of alpha, not this bug.
+- Also seen: right after start the editor text and the tab icon are missing for a few seconds (the first frames show the
+  caret only), and while a menu is open the rest of the strip is drawn dimmed. Not compared with Windows yet.

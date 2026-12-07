@@ -8308,3 +8308,17 @@ Wine `claude/b257-primary-thread-token` f60f62e0 (on development e38d1f91):
   as measured on Windows 11 x64 and x86 (the process token too). `ImpersonateLoggedOnUser` still works: it duplicates a
   primary token first. B99's identification-copy rule now sees impersonation tokens only. Test:
   `dlls/advapi32/tests/security.c` (`test_primary_thread_token`, passes on Windows 11 at both widths).
+
+## BNPAD-3: a partial DirectComposition draw keeps the rest of the surface (2026-12-07)
+
+Wine `claude/dcomp-draw-confine` cd6e5c8a (on development 15bd6090):
+
+- `dlls/dcomp/device.c`: between BeginDraw (or ResumeDraw) and EndDraw (or SuspendDraw) a surface's texture carries the
+  update rectangle as private data, which d2d1 adds to its scissor rectangle, so a Direct2D Clear of the whole target stays
+  inside the rectangle. Measured on Windows 11 (`tests/uwp/alpc/dcomp-clear-probe.cpp`): drawing on what a partial
+  BeginDraw hands out is confined, the rest of the surface keeps its pixels. Notepad's compositor redraws one button of its
+  menu strip this way; before, Edit, View and the formatting toolbar vanished when the File menu opened or closed.
+- `include/wine/d3d11_update_rect.h` (new, listed in `include/Makefile.in`): the private-data GUID, until now defined in
+  `dlls/d3d11/device.c` and `dlls/d2d1/device.c` each; both include the header now.
+- Test: `dlls/dcomp/tests/dcomp.c` (`test_surface_partial_clear`): 0 failures in the lab (64 and 32 bit), 6 without the dcomp
+  change; on Windows 11 the texture checks pass at both widths.
