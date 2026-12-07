@@ -1,0 +1,9 @@
+MODULE    = appservicebroker.exe
+IMPORTS   = advapi32 ntdll
+
+EXTRADLLFLAGS = -mwindows -municode
+
+SOURCES = \
+	catalog.c \
+	main.c \
+	relay.c

@@ -8308,3 +8308,68 @@ Wine `claude/b257-primary-thread-token` f60f62e0 (on development e38d1f91):
   as measured on Windows 11 x64 and x86 (the process token too). `ImpersonateLoggedOnUser` still works: it duplicates a
   primary token first. B99's identification-copy rule now sees impersonation tokens only. Test:
   `dlls/advapi32/tests/security.c` (`test_primary_thread_token`, passes on Windows 11 at both widths).
+
+## B254: a pending package context never follows a token into an impersonation duplicate (2026-12-06)
+
+Found in the review of the app-service broker. `set_token_package` gives an unused primary token a package context
+that is pending until the first executable image of the process it starts is checked against the application. The
+context followed every duplicate, so a desktop program could duplicate its own token as primary, give it any
+installed application's context, duplicate that as an impersonation token, impersonate it and open a pipe. The Wine
+server records that token as the pipe client's (B147), so a pipe server would read a package identity that no
+executable ever vouched for.
+
+Changes:
+- `server/token.c` (`token_duplicate`): a checked context follows every duplicate as before. A pending one follows
+  only primary duplicates (the activation manager and `CreateProcessAsUser` start the application with those, and
+  the image check settles them); an impersonation duplicate of a pending token gets no context.
+- Tests: `tests/uwp/appservice/broker` (`brokertest`): own token, primary duplicate with a package (set, pending,
+  readable), impersonation duplicate without (`STATUS_NOT_FOUND`); the broker's pipe opened while impersonating it
+  sees a desktop program (`HOST` refused, no family at the provider).
+## ntdll: a Wine path variable that cannot be converted is removed (2026-12-06)
+
+Found in the review of the app-service broker, which takes `WINECONFIGDIR` as the process's own prefix (its catalog).
+`add_path_var` (`dlls/ntdll/unix/env.c`) sets `WINEHOMEDIR`, `WINECONFIGDIR`, `WINELOADER` and `WINEDLLDIR*` at every
+process start. When `unix_to_nt_file_name` failed it returned at once, so a value inherited from the parent stayed in
+place (and the buffer returned with `STATUS_NO_SUCH_FILE` leaked).
+
+Changes:
+- `dlls/ntdll/unix/env.c` (`add_path_var`): on a failed conversion the buffer is freed and the variable removed, as
+  for a missing path. Practically unreachable for the configuration directory, which exists while Wine runs.
+
+## windows.applicationmodel: the AppServiceConnection client end (app services phase 3, 2026-12-06)
+
+`docs/uwp/APP_SERVICES.md` §3. Wine branch `claude/appsvc-client` (on the broker's `claude/appsvc-broker-proto`).
+
+Changes:
+- `include/wine/appservice_valueset.h` (new, in `include/Makefile.in`): the message encoding of a ValueSet, shared by
+  both ends; test `dlls/windows.applicationmodel/tests/valueset.c` (round trips, unsupported types, hostile input,
+  20000 mutations).
+- `include/wine/appservice_host.h` (new, in `include/Makefile.in`): the private provider export's types.
+- `dlls/windows.applicationmodel/appservice_link.c` (new), `appservice_private.h` (new): the process's pipe to its
+  session's broker; starts `system32\appservicebroker.exe` for an ordinary caller when none runs (KNOWN_BUGS BAPPS-1
+  for AppContainer callers); checks the pipe's server image first.
+- `dlls/windows.applicationmodel/appservice.c`: rewritten: OpenAsync, SendMessageAsync, RequestReceived with
+  deferrals, SendResponseAsync, ServiceClosed and Close as measured on Windows 11.
+- `dlls/windows.applicationmodel/windows.applicationmodel.spec`: `WexAppServiceHost` (`-private`), for
+  windows.applicationmodel, phase 4's twinapi.appcore and the phase 3 fixture only; HOST is still decided by the
+  broker.
+- `dlls/windows.applicationmodel/Makefile.in`: `appservice_link.c`.
+- Tests: `tests/uwp/appservice/client` (`clienttest`, `run-client.sh`): 37 checks, x64 and x86, all pass.
+
+Review round (E1-E4, 2026-12-06):
+- `include/wine/appservice_valueset.h`: a StringArray's count against the item cap before its table is allocated
+  (E1); a set's entries decoded first, sorted by key (a key twice: E_INVALIDARG) and inserted in ascending order (E2).
+  Tests in `tests/valueset.c` (`test_hostile_big`: a StringArray over the cap; 524288 descending keys, about 0.4 s).
+- `dlls/windows.applicationmodel/appservice_link.c`: the receiver budget (E3, `APPSERVICE_RECEIVER_BUDGET` in
+  `appservice_private.h`; owed acknowledgements, buffers that grow with the chunks); a provider's requests and close
+  held until its host callback returned (E4); the process token only for starting the broker, with the broker's
+  current directory the system directory; re-HOST after the pipe breaks (five times at most).
+- `dlls/windows.applicationmodel/appservice.c`: a request keeps its bytes counted until it is destroyed; a request
+  after its end closed is not raised; the open and send workers drop their references before completing.
+- `include/wine/wex_pipe.h`: `wex_token_is_ordinary_unelevated` (the broker's own check and the client's starting
+  rule); `wex_token_is_ordinary` unchanged.
+- `dlls/windows.applicationmodel/tests/model.c`: the AppServiceConnection test waits for OpenAsync, which now
+  completes on another thread.
+- Fixup (the review's condition): re-HOST retries with backoff (1, 2, 4 ... s, 60 s at most, 20 tries per outage,
+  ERR when it gives up), one rehoster per process, the count starting again with each HOSTED; work is queued only
+  after `as_cs` is left (N1), and a WORK_INCOMING that cannot be queued runs at once (N2).
