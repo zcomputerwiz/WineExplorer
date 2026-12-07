@@ -178,11 +178,14 @@ timeout and N3's 2 s bound. Either way the right 100% layout lands about 4 s aft
 **The frame's scale (review).** The scale compared is the one the frame was last told, not `view->output`'s: wlroots
 0.18's scene sends a surface the scale of its scene buffer's primary output (the largest overlap), and labwc chooses
 `view->output` its own way, so the two can differ for a window across two outputs; comparing with `view->output` would
-refuse every (correct) layout there and leave each to S2. wexcomp records the last scale it knows the frame was told
-(`frame->told_scale120`): on the frame's root scene buffer's `outputs_update` (its primary output's scale; wlroots
-sends nothing when the primary output becomes NULL, minimized or hidden, so the surface keeps its last scale and so does
-the record, B4) and where wexcomp notifies the scale itself (`view_adjust_for_layout_change`, the xdg map). Every
-comparison is in 120ths (`round(scale * 120)`), never between floats (B3). The margin ratio in `wex_scene_reconfigure`
+refuse every (correct) layout there and leave each to S2. wexcomp computes the frame's scale as wlroots picks a
+buffer's primary output, for the whole frame: the scale of the output the frame overlaps most (`frame_scale`), the last
+one kept while there is none (minimized, hidden: wlroots then sends nothing and the surface keeps its last scale, B4).
+Not a record of the scene's notifications (found in testing): while hosted, the frame's surface is shown by four ring
+buffers, each told the scale of its own primary output, and a maximized frame whose right piece reached a few pixels
+into the 150% output had a recorded scale flapping between 120 and 180; a group created at the wrong one ignored the
+native's answer as a scale change in progress. Note that Wine's own scale comes from its monitor data, not from any
+preferred scale, so the frame's scale here is the compositor's view of where the frame is. Every comparison is in 120ths (`round(scale * 120)`), never between floats (B3). The margin ratio in `wex_scene_reconfigure`
 uses the same frame scale (review nit). C5: `scene->scale` is one thing on every path, the scale of the layout the group
 is laid out for: the request's scale (`configure_foreign_frame`), or the frame's told scale for a request without one;
 `reconfigure_commit`, N2, the timeout, the kept paths and `wex_scene_create` all record it so.
