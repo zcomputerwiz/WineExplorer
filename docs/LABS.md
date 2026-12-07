@@ -21,8 +21,10 @@ Rules:
   base must go, flatten it: `qemu-img convert -O qcow2 LAB/disk.qcow2 LAB/flat.qcow2` and replace.
 - A base belongs to one Wine and WineExplorer build. A lab that needs a newer build either installs it inside its own
   overlay (which then grows) or is rebuilt on a newer base; overlays cannot be moved to another base.
-- Before deleting a disk, check that nothing is built on it (`vm-prune.sh` does this for the chain's runs; for lab
-  disks, `qemu-img info -U --backing-chain` on every overlay of the machine).
+- Before deleting a disk, check that nothing is built on it (`vm-prune.sh` does this for the chain's runs, including
+  disks outside the run folder; for lab disks, `qemu-img info -U --backing-chain` on every overlay of the machine). A
+  qemu that is still running keeps a deleted base readable, so a missing base only shows when the machine next starts
+  (2026-12-07: an SPP lab machine on b1152b-uefi was lost this way).
 
 ## Retention of the install chain's runs
 
@@ -32,7 +34,9 @@ stage, screenshots and journals) and one ISO per run in `D:\WSL\wex-iso` (3.3 GB
 
 `scripts/lab/vm-prune.sh` (root, in wexbuild) keeps the runs of the newest two batches (the last pushed and the one
 running), runs named on a line of `/var/tmp/vmtest-gpt/.keep` or with `--keep PREFIX` (a failure still being looked
-at), runs changed in the last two hours, runs a running qemu uses, and every disk a kept disk is built on. Of the
+at), runs changed in the last two hours, runs a running qemu uses, every disk a kept disk is built on, and every run
+that a disk anywhere else in the distribution is built on (a lab machine or another project's VM on a chain run's
+installed disk; it searches the root file system for `*.qcow2` and follows each one's backing chain). Of the
 other runs it deletes only the disk images and the ISO; screenshots, journals, serial transcripts and logs stay, and a
 file `PRUNED` in the run says when. Without `--apply` it only prints what it would delete.
 
