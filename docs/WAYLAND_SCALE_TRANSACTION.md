@@ -190,8 +190,19 @@ is run then, logged (a Wine that never processes the new scale gets today's beha
 request, a drop, an uncommit or the group's end discards it; its timer is removed in `wex_scene_destroy`. The same
 lifetime rules as follow-up 1's `await_timer`.
 
-**Test.** BINT-4 shows only in some orderings. A wexcomp test hook `WEX_TEST_SCALE_NOTIFY_DELAY=ms` delays the frame's
-fractional-scale notification after a layout change, so Wine's old-scale layout always arrives after the output changed.
-`wayland-placement-cases.sh CASE=max OUTPUTS=2` with the hook (both modes) asserts a "layout for scale ... refused" line,
-no layout transaction timeout within 3 s of a scale change, and the case passing; without the fix the same run shows the
-timeout. The follow-up 1 suite and the baselines must still pass.
+**Test.** BINT-4 shows only in some orderings. Delaying the frame's scale notification cannot force it: wexcomp links
+the system wlroots 0.18, whose scene sends a surface its preferred scale by itself when the surface's outputs update
+(`types/scene/surface.c`), next to wexcomp's own call in `view_adjust_for_layout_change`; a hook would have to patch
+both. Two checks instead:
+
+- The natural rate. In follow-up 1's runs the case appears in the maximized scale steps (a 150% maximized layout
+  853x496 arriving at 100%, the frame at 1288x778 for an announced 859x519, then a 2 s timeout). The baselines and
+  `FRAMELATE` runs count "layout transaction timed out" lines whose transaction began within 1 s after an output scale
+  change, before and after the fix; after it, each such layout must be refused instead ("layout for scale ... refused")
+  and none time out.
+- The rule itself, forced. A wexcomp test hook `WEX_TEST_STALE_LAYOUT=1` replays the group's previous layout request
+  (its box, extent and scale; a test serial Wine ignores, since its reply handler checks the serial) once, right after
+  an output scale change. S1 must refuse it (logged), start no transaction, and the case must pass in both modes; S2's
+  bound is checked with a second hook value that suppresses Wine's own next layout for 3 s.
+
+The follow-up 1 suite and the baselines must still pass.
