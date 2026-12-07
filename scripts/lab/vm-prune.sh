@@ -18,11 +18,14 @@
 #     echo b1130c-b >> DIR/.keep);
 #   - runs with a file changed in the last H hours (--recent-hours, default 2: a rerun that is going or was just looked at);
 #   - runs a running qemu uses, and every disk a kept disk has as its backing file;
+#   - every run a disk outside DIR is built on, anywhere in its backing chain (lab machines and other projects' VMs
+#     often sit on a chain run's installed disk; the search covers the file system of --scan-root, default /);
 #   - anything that is not a chain run (lab machines are listed in docs/LABS.md and never pruned by this script).
-# Defaults: DIR=${VMTEST_DIR:-/var/tmp/vmtest-gpt}, --iso-dir /mnt/d/WSL/wex-iso.
+# Defaults: DIR=${VMTEST_DIR:-/var/tmp/vmtest-gpt}, --iso-dir /mnt/d/WSL/wex-iso, --scan-root /.
 set -u
-APPLY=0 KEEPN=2 RECENT=2 DIR=${VMTEST_DIR:-/var/tmp/vmtest-gpt} ISODIR=/mnt/d/WSL/wex-iso
+APPLY=0 KEEPN=2 RECENT=2 DIR=${VMTEST_DIR:-/var/tmp/vmtest-gpt} ISODIR=/mnt/d/WSL/wex-iso SCANROOT=/
 KEEP=()
+USAGE="usage: vm-prune.sh [--apply] [--keep-batches N] [--keep PREFIX]... [--recent-hours H] [--dir DIR] [--iso-dir DIR] [--scan-root DIR]"
 while [ $# -gt 0 ]; do
     case "$1" in
         --apply) APPLY=1 ;;
@@ -31,7 +34,8 @@ while [ $# -gt 0 ]; do
         --recent-hours) RECENT=${2:?}; shift ;;
         --dir) DIR=${2:?}; shift ;;
         --iso-dir) ISODIR=${2:?}; shift ;;
-        *) echo "usage: vm-prune.sh [--apply] [--keep-batches N] [--keep PREFIX]... [--recent-hours H] [--dir DIR] [--iso-dir DIR]" >&2; exit 2 ;;
+        --scan-root) SCANROOT=${2:?}; shift ;;
+        *) echo "$USAGE" >&2; exit 2 ;;
     esac
     shift
 done
@@ -65,6 +69,20 @@ for d in "$DIR"/*/; do
     grep -qF "$DIR/$n/" <<< "$QEMU" && { WHY[$n]="a running qemu uses it"; continue; }
     WHY[$n]=PRUNE
 done
+
+# disks outside DIR built on a chain run: keep that run. qemu-img --backing-chain prints one "image:" block per
+# disk of the chain, each with its "backing file:", so a chain run anywhere down the chain is found.
+DIRR=$(realpath -m "$DIR")
+while IFS= read -r q; do
+    while IFS= read -r bf; do
+        bf=$(realpath -m "$bf")
+        case "$bf" in "$DIRR"/*) ;; *) continue ;; esac
+        bn=${bf#"$DIRR"/}; bn=${bn%%/*}
+        if [ "${WHY[$bn]:-}" = PRUNE ]; then WHY[$bn]="the base of $q"; fi
+    done < <(qemu-img info -U --backing-chain "$q" 2>/dev/null | awk '
+        /^image: / { img = substr($0, 8); d = img; sub(/\/[^\/]*$/, "", d) }
+        /^backing file: / { b = substr($0, 15); sub(/ \(actual path: .*/, "", b); if (b !~ /^\//) b = d "/" b; print b }')
+done < <(find "$SCANROOT" -xdev -name '*.qcow2' -not -path "$DIRR/*" 2>/dev/null)
 
 # a disk that a kept disk is built on is kept, with its run (repeat until nothing changes: chains are short)
 changed=1
