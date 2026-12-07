@@ -173,8 +173,8 @@ processes reach it.
   AppContainer, not restricted, medium integrity or above) and exits otherwise. A client never starts it with its own
   `CreateProcess`, which would give an AppContainer client's token to the broker. The starter is a D-Bus request
   through `wexhost` (the project's rule: D-Bus over spawning), which starts `appservicebroker.exe` in the caller's
-  session with the session's ordinary token; the client commit adds it. Until then only tests start the broker,
-  from a desktop program.
+  session with the session's ordinary token (§3, "The session starter"); an ordinary caller without a starter
+  starts it itself.
 * **Fixed paths.** The machine catalog is always `C:\ProgramData\WineExplorer\appx-catalog`, the path the Wine server
   reads (`server/uwp_context.c`), never `%ProgramData%` from an inherited environment. The user catalog is the
   prefix directory's `appx-catalog`, found through `WINECONFIGDIR`: ntdll sets that variable from the prefix it runs
@@ -244,7 +244,8 @@ processes reach it.
     status.
   * (d) **Admission.** The first chunk's header carries the message's whole length. Before the broker forwards that
     chunk, it reserves the whole length against the receiving process's byte budget
-    (`BROKER_RECEIVER_BUDGET`, our choice: 256 MB). One sending process holds at most half of it
+    (`BROKER_RECEIVER_BUDGET`, our choice: 256 MB). One sender holds at most half of it (a sender group, §2a: a
+    package family, all its processes together, or a desktop program's process)
     (`BROKER_SENDER_SHARE`, 128 MB, so a message at the cap always fits). A message that does not fit the budget
     waits, in arrival order, until earlier messages toward that process are acknowledged; one that fits the budget
     but not its sender's share waits for that sender's own messages, and the others go past it. Its chunks stay in
@@ -287,6 +288,72 @@ Why a relay and not handles handed to both ends: the broker stays the only place
 ends' identities, limits, closing on exit), no handle crosses into an AppContainer, and the cost (one copy per
 message) is small for the message sizes app services carry. A direct pipe pair can replace the relay later without
 changing the client side.
+
+#### 2a. Design note G2: a packaged sender's share by package family (built)
+
+**Before G2.** A sender's share of a receiver's budget (§2 d) was keyed by the sending *process*: `sender_reserved`
+added up what was admitted from `end[side]->proc` toward the receiving process. One package can run several processes
+that all send to the same receiver: an app and its full-trust process (§5: the same family), a multi-instance app,
+an app and its background task (phase 4). Each gets its own 128 MB, so two processes of one family can hold the
+whole 256 MB budget of a receiver, and every other sender's message waits behind them in arrival order (`OVER_BUDGET`
+stops the walk). The limit meant to bound one sender bounds one process instead.
+
+**The rule.** The share is keyed by a *sender group*:
+
+* a packaged client: its package family (`client->family`, from the caller's own token, the same value INCOMING
+  carries; never anything the client sends);
+* an unpackaged client: its process, as before. Desktop programs of the user are not grouped: they run with the
+  user's ordinary token and can already do anything the user can, so a per-user group would only let one desktop
+  program slow the others.
+
+The group is interned when the caller is identified (`identify_caller`, its first message; then
+`relay_client_identified`), not at connect: `relay_client_attach` has only the process id then. The group pointer
+lives on `struct client` (per pipe), never on `struct process`: that is keyed by a process id, and a reused id
+briefly shares the old process's counts, so a group stored there could carry family A onto family B's process. An
+unidentified client has no group, and needs none: it cannot own a connection before it is identified. The share's
+key is one `const void *` per client, `client->sender`, set once in identification: `client->group` for a packaged
+client, `client->proc` for a desktop program. `sender_reserved` compares that pointer per connection, as it compared
+`proc` before; the walk and its cost stay the same. `struct sender_group` is reference-counted by its identified
+clients, the family compared case-insensitively (as Windows compares family names), and freed with its last client
+(`relay_client_gone` closes that client's connections first, so nothing compares the group after).
+
+`struct process` stays the key for the receiver's budget (memory is per receiving process) and for the counts of
+pipes at connect (8), connections (32) and waiting opens.
+
+**Pipes per group.** D1's first-message deadline sheds only unidentified pipes; an identified pipe waits for its
+next message without one. So a family whose app starts 8 children (they keep its identity), each opening 8 pipes
+and saying HELLO, would hold all 64 slots for as long as it likes, and nobody else in the session (desktop programs
+too) would be served. A family has at most `BROKER_PIPES_PER_GROUP` (`BROKER_MAX_CLIENTS / 2`, 32) identified pipes,
+all its processes together: counted in `relay_client_identified`, and a pipe over it is refused (closed) there. The
+per-process 8 at connect stays; desktop programs stay per process. Multi-instance apps do not come near it: the
+client end uses one link per process (one pipe, briefly two while it reconnects).
+
+**Non-goals.** Any two installed packages, of one publisher or not, can together fill a receiver's 256 MB, and two
+colluding families can together hold the 64 pipe slots; a per-publisher bound would only catch a subset. What G2
+buys is that one family cannot hold more than half of either. Collusion between installed packages can delay other
+senders' messages until the receiver drains, never lose them. Families come only from packages the user installed:
+an app cannot make one up.
+
+**Connections (accepted, as before).** One sender process can take all 32 connection slots of a provider process
+(`handle_host` counts them on the host's process), and other callers' opens then time out with AppUnavailable. G2
+does not change that, and counting per group would not fix it. A later, optional G3: a sender group holds at most
+half of one provider process's connections.
+
+**What changes for senders.** Two processes of one family toward one receiver share 128 MB: the second's message
+waits for the first one's (`OVER_SHARE`), and other senders' messages go past it. A message at the protocol's cap
+(128 MB) still always fits a share (the C_ASSERT stays true). A family sending to one of its own processes is
+counted like any other sender. Package updates: the old and the new version's processes have the same family and
+share, which is the point. The broker runs per user and session, so a group never spans users.
+
+**Tests (brokertest).** The share: Other and a child of it (the same family, two processes) each announce a
+128 MB message to the Host and send its first chunk only, so the broker reserves the whole message once it admits
+it and keeps it reserved. Per family, one is admitted and the other waits for its group's share (`OVER_SHARE`; the
+Host logs which big messages started), and a desktop program's 8 MB echo fits the budget (128 + 8 MB) and is
+answered at once. Then a packaged sender alone sends a whole 128 MB message through. The pipes: Other starts 8
+children, each opening 8 pipes and saying HELLO on each; 31 are answered (the Host holds the family's 32nd), the rest
+refused, and a desktop program connects, says HELLO and opens a service meanwhile. The control run (the same test
+against the broker before G2) admits both 128 MB messages, the echo waits (`OVER_BUDGET`), the family holds 62 pipes
+and the desktop program is not served.
 
 ### 3. Client and provider ends (`windows.applicationmodel`)
 
@@ -338,6 +405,13 @@ After the client end's review (E1-E4, 2026-12-06):
   queued (thread pool exhausted) is cleaned up outside the link's lock; a provider's INCOMING then runs on the
   reader thread, so its held requests are not held forever. Fixture: the broker is killed and kept away 2.5 s six
   times; each time the same provider process answers again.
+* Follow-ups (with the session starter): the rehoster is a threadpool timer re-armed between tries, so no thread
+  waits; after its last try the next link the process opens registers the host again at once (lazy re-HOST,
+  KNOWN_BUGS BAPPS-2; a refusal is still final). The app's own `WexAppServiceHost` call wins over a rehoster: it
+  drops the lost callback, and a rehoster that was started before it (a generation count) neither registers its old
+  callback nor gives up into a lost one. The wait for the broker's pipe counts from after the starter's call
+  returns. The inline INCOMING's callback runs on the reader thread and would
+  deadlock the link if it waited for broker traffic: accepted, only when the thread pool is exhausted.
 
 **Who starts the broker (orchestrator's decision, 2026-12-06).** In phase 3 the client end starts it: when no broker
 pipe exists and the caller's token is ordinary (not AppContainer, Low, restricted or elevated), it runs
@@ -349,12 +423,61 @@ session service of wexhost (a `.service` file on the session bus, not explorer.e
 `system32\appservicebroker.exe` in the caller's session through Wine, rate-limited, one start in flight per session.
 Anything heavier is asked of the orchestrator first.
 
+**The session starter (closes BAPPS-1).** When no broker pipe exists, the client end first calls wexhost's
+`WexAppServiceStartBroker` (found by name in system32's `wexhost.dll`), for every caller, an AppContainer's
+included; only when that gives no starter does an ordinary caller start the broker itself, as above. It then waits
+up to 10 s for the pipe (a new Wine process) and checks the server's image as before.
+
+* `WexAppServiceStartBroker` takes no argument. Its Unix side asks the user's session bus
+  (`DBUS_SESSION_BUS_ADDRESS`; never libdbus' autolaunch) for `StartServiceByName("org.wineexplorer.AppServiceStart1")`,
+  10 s at most. Success means the starter owns the name, newly or already; no session bus or no service file gives
+  ERROR_NOT_SUPPORTED.
+* `installer/dbus/session/org.wineexplorer.AppServiceStart1.service` (installed in `/usr/share/dbus-1/services`)
+  activates `/usr/local/libexec/wineexplorer/wex-appservice-start` (`src/wex-appservice-start`) as the session's
+  user. Activation is the whole request: the name has no methods (a call gets UnknownMethod), and nothing of the
+  caller's is read. It refuses to run as root (no user session runs as root, and nothing on the app-service path may: the broker is
+  what AppContainer programs talk to) or set-id, takes the name with DO_NOT_QUEUE (a second starter exits),
+  and runs `/usr/local/bin/wine C:\windows\system32\appservicebroker.exe` in its own Unix session, with no
+  descriptors of its own and that prefix's system32 as its directory. The broker's environment is a whitelist from
+  the bus's activation environment, never all of it: every process of the user (Low and AppContainer ones too) could
+  set that environment, and the broker is the identity boundary for AppContainer callers. It gets `HOME`, `USER`,
+  `LOGNAME`, `XDG_RUNTIME_DIR`, `DBUS_SESSION_BUS_ADDRESS`, `LANG` and `LC_*` (only locale names: no '/', at most
+  64 characters; glibc takes a value with a '/' as a path to locale data); `WINEPREFIX` only when it is an
+  absolute path to a directory (not a symbolic link, `lstat`) owned by the user, else none (`~/.wine`); and a fixed
+  `PATH`. No `LD_*`, `WINEDLL*`, `WINELOADER`, `WINESERVER` or `WINEDEBUG`.
+* The session bus is open to every process of the user's uid today, sandboxed ones included (they have no Unix
+  containment yet). When they get it, the bus must be closed to them and an AppContainer caller's start needs another
+  route (KNOWN_BUGS BAPPS-3).
+* The broker started this way has no Windows parent: the Wine server gives it the session's logon token, filtered as
+  the user's explorer has it (`session_logon_token`), so an ordinary, unelevated token whoever asked. In Safe Mode an
+  administrator's session token is the full one, so neither start passes the rule there and app services are
+  unavailable to that administrator (as the broker's rule already had it).
+* One start in flight per session: the starter keeps the name while the broker runs, so a request then starts
+  nothing; after the broker ends it keeps the name until 2 s after its start, so starts come at most every 2 s.
+  A broker that finds one already serving exits at once (one pipe instance).
+* Not covered: a session whose programs use a prefix other than the bus's activation environment's gets a broker in
+  that other prefix and keeps AppUnavailable for AppContainer callers (the client end cannot name its prefix to the
+  starter: that would be the caller's input).
+
+Fixture: `run-client.sh ... STARTER` adds a starter round per architecture: with no broker running, a child of the
+test at Low integrity (its token fails the broker's rule, as an AppContainer's does; the fixture's packaged app is
+not an AppContainer in the lab's compatibility mode) opens toward a missing family, first with no session bus
+(AppUnavailable, the client end may not start the broker) and then on a private session bus (`dbus-run-session`
+with the starter's service file), where it gets AppNotInstalled from the broker the starter started, which serves
+the pipe. The bus's environment there carries `LD_PRELOAD` and `WINEDLLOVERRIDES` markers the caller does not have;
+the round reads the broker's `/proc/<pid>/environ` and checks that neither marker nor any other excluded variable
+reached it, and that it has the fixed `PATH` and the run's `WINEPREFIX`. The bus's `LANG` and `LC_MESSAGES` there
+are paths (dropped) and its `LC_TIME` a locale name (kept).
+
 **The provider end before phase 4.** `WexAppServiceHost( callback, context )` is a private export of
 `windows.applicationmodel` (`include/wine/appservice_host.h`), for `windows.applicationmodel` itself, phase 4's
 `twinapi.appcore` and the phase 3 fixture only. It sends HOST and so bypasses nothing: the broker decides from the
 caller's own token, and a desktop program or another package's process gets E_ACCESSDENIED. Each connection opened
 toward the package's in-process services then comes to the callback as the provider's `AppServiceConnection`, with
-the caller's family (empty for a desktop program). Phase 4 moves the fixture to `BackgroundActivated`.
+the caller's family (empty for a desktop program). Phase 4 moves the fixture to `BackgroundActivated`. The
+contract (in the header): a call replaces any earlier registration and stops automatic re-registration; if it
+fails, the process is not hosted until the caller calls again, so the caller handles a failure itself (retry, or
+fail its activation).
 
 **Fixture (`tests/uwp/appservice/client`, `run-client.sh`).** A desktop caller with no broker running and a packaged
 Host that provides `com.wineexplorer.probe` through the export, x64 and x86, 44 checks (E3's, E4's and six re-HOST cycles included): the measured errors and

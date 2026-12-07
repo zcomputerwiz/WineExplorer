@@ -9,6 +9,9 @@
  *   brokertest host OUTDIR          activated as FAMILY!Host: hosts the in-process services, answers every request
  *   brokertest other OUTDIR         activated as FAMILY!Other: may not host; opens a service as a packaged caller
  *   brokertest silent OUTDIR        started by main: opens 64 pipes and never writes (D1)
+ *   brokertest share OUTDIR FAMILY  activated as FAMILY!Other: one of two senders of the family (it starts the
+ *                                   other, "share OUTDIR FAMILY 1"), G2's share
+ *   brokertest pipes OUTDIR         activated as FAMILY!Other: starts 8 "pipechild OUTDIR N", each 8 pipes (G2)
  *
  * The host's answers: "name?" gives "<service name as the caller wrote it>|<caller family>", "quit" ends the host,
  * "slow" makes that connection's later messages over 16 bytes slow (an ACK per chunk 50 ms late, the answer "got N"),
@@ -379,6 +382,12 @@ static int run_host(void)
         case APPSERVICE_DATA:
             if (m.hdr.flags & APPSERVICE_FLAG_FIRST)
             {
+                /* G2: which connections had a message over 64 MB admitted (its first chunk came on) */
+                if (m.hdr.total > 64 * 1024 * 1024)
+                {
+                    sprintf( line, "big %u\n", m.hdr.connection );
+                    append_file( L"host-big.txt", line );
+                }
                 free( as->data );
                 /* a slow connection keeps only the length of a message over 16 bytes */
                 as->data = malloc( slow[m.hdr.connection] && m.hdr.total > 16 ? 17 : m.hdr.total + 1 );
@@ -492,6 +501,237 @@ static int run_other( const WCHAR *family )
     write_file( L"other-done.txt", "done\n" );
     ep_close( &ep );
     return 0;
+}
+
+/* ---- G2: a package family is one sender ---- */
+
+#define GROUP_PIPES 32      /* BROKER_PIPES_PER_GROUP: BROKER_MAX_CLIENTS / 2 */
+
+static BOOL activate( const WCHAR *family, const WCHAR *app, const WCHAR *args );
+
+static BOOL packaged(void)
+{
+    LONG (WINAPI *pGetCurrentPackageFullName)( UINT32 *, WCHAR * );
+    WCHAR name[256];
+    UINT32 len = ARRAY_SIZE(name);
+
+    pGetCurrentPackageFullName = (void *)GetProcAddress( GetModuleHandleW( L"kernel32.dll" ),
+                                                         "GetCurrentPackageFullName" );
+    return pGetCurrentPackageFullName && !pGetCurrentPackageFullName( &len, name );
+}
+
+static HANDLE spawn_self( const WCHAR *args )
+{
+    WCHAR image[MAX_PATH], cmd[2 * MAX_PATH + 64];
+    STARTUPINFOW si = { sizeof(si) };
+    PROCESS_INFORMATION pi;
+
+    GetModuleFileNameW( NULL, image, MAX_PATH );
+    swprintf( cmd, ARRAY_SIZE(cmd), L"\"%ls\" %ls", image, args );
+    if (!CreateProcessW( image, cmd, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi )) return NULL;
+    CloseHandle( pi.hThread );
+    return pi.hProcess;
+}
+
+/* a sender of the family: Other (idx 0) and its child (idx 1, the same identity). Each announces one message of
+ * APPSERVICE_MAX_MESSAGE to the Host and sends its first chunk only, so the broker reserves the whole message once
+ * it admits it and keeps it reserved (its bytes are never all acknowledged). After main's stop both close; then
+ * Other alone sends a whole 128 MB message (a packaged sender still gets the protocol's largest through). */
+static int run_share( const WCHAR *family, int idx )
+{
+    UINT32 status = ~0u, conn = 0, rstatus = ~0u, rconn, rreq, flags, req;
+    HANDLE child = NULL;
+    struct endpoint ep;
+    WCHAR args[MAX_PATH + 300], name[32];
+    BYTE *data, *answer = NULL;
+    char line[200], *text;
+    UINT64 len;
+    BOOL ok;
+
+    if (!idx)
+    {
+        swprintf( args, ARRAY_SIZE(args), L"share \"%ls\" %ls 1", outdir, family );
+        child = spawn_self( args );
+    }
+    if (!(data = calloc( 1, APPSERVICE_MAX_MESSAGE ))) return 2;
+    ok = ep_connect( &ep, 10000 ) && open_service( &ep, family, L"com.wineexplorer.probe", &status, &conn, 10000 ) &&
+         !status && send_raw( &ep, APPSERVICE_DATA, conn, 1, 0, APPSERVICE_FLAG_FIRST, APPSERVICE_MAX_MESSAGE, data,
+                              CHUNK );
+    sprintf( line, "sent %d package %d\n", ok, packaged() );
+    swprintf( name, ARRAY_SIZE(name), L"share-%d.txt", idx );
+    write_file( name, line );
+    text = read_file( L"share-stop.txt", 150000 );
+    free( text );
+    send_raw( &ep, APPSERVICE_CLOSE, conn, 0, 0, 0, 0, NULL, 0 );
+    Sleep( 300 );
+    if (!idx)
+    {
+        if (child)
+        {
+            WaitForSingleObject( child, 20000 );
+            CloseHandle( child );
+        }
+        ok = open_service( &ep, family, L"com.wineexplorer.probe", &status, &conn, 10000 ) && !status &&
+             request( &ep, conn, (const BYTE *)"sink", 4, &rstatus, &answer, &len ) && len == 4;
+        free( answer ); answer = NULL;
+        if (ok)
+        {
+            req = next_req++;
+            rconn = conn;
+            ok = send_message( &ep, conn, req, FALSE, 0, data, APPSERVICE_MAX_MESSAGE ) &&
+                 recv_message( &ep, &rconn, &rreq, &flags, &rstatus, &answer, &len, 30000 ) && rreq == req;
+        }
+        sprintf( line, "%s\n", ok && answer ? (char *)answer : "failed" );
+        free( answer );
+        write_file( L"share-alone.txt", line );
+        send_raw( &ep, APPSERVICE_CLOSE, conn, 0, 0, 0, 0, NULL, 0 );
+        Sleep( 300 );
+    }
+    free( data );
+    ep_close( &ep );
+    return 0;
+}
+
+static void share_by_family( const WCHAR *family )
+{
+    UINT32 status = ~0u, conn = 0, rstatus = ~0u;
+    unsigned int bigs = 0;
+    WCHAR args[MAX_PATH + 300];
+    struct endpoint ep;
+    BYTE *echo, *answer = NULL;
+    char *text, *p, *t0, *t1, expect[64];
+    UINT64 len, i, size = 8 * 1024 * 1024;
+    DWORD start, elapsed = 0;
+    BOOL ok;
+
+    swprintf( args, ARRAY_SIZE(args), L"share \"%ls\" %ls", outdir, family );
+    if (!activate( family, L"Other", args ))
+    {
+        check( FALSE, "G2: Other activated as a sender" );
+        return;
+    }
+    t0 = read_file( L"share-0.txt", 30000 );
+    t1 = read_file( L"share-1.txt", 30000 );
+    check( t0 && t1 && !strcmp( t0, "sent 1 package 1\n" ) && !strcmp( t1, "sent 1 package 1\n" ),
+           "G2: two processes of one family (Other and its child) each announce 128 MB to the Host: %s / %s",
+           t0 ? t0 : "(none)\n", t1 ? t1 : "(none)\n" );
+    free( t0 );
+    free( t1 );
+    Sleep( 1000 );
+    if ((text = read_file( L"host-big.txt", 1000 )))
+        for (p = text; (p = strstr( p, "big " )); p++) bigs++;
+    free( text );
+    check( bigs == 1, "G2: one of them is admitted, the other waits for its family's share (%u admitted)", bigs );
+
+    /* a desktop program's 8 MB still fits the Host's budget (128 + 8 MB) */
+    echo = malloc( size );
+    for (i = 0; i < size; i++) echo[i] = (BYTE)(i * 13 + (i >> 12));
+    start = GetTickCount();
+    ok = ep_connect( &ep, 5000 ) && open_service( &ep, family, L"com.wineexplorer.probe", &status, &conn, 10000 ) &&
+         !status && request( &ep, conn, echo, size, &rstatus, &answer, &len ) && !rstatus && len == size &&
+         !memcmp( answer, echo, size );
+    elapsed = GetTickCount() - start;
+    check( ok && elapsed < 10000, "G2: meanwhile a desktop program's 8 MB echo is answered (%lu ms)", elapsed );
+    free( answer ); answer = NULL;
+    free( echo );
+    if (conn) send_raw( &ep, APPSERVICE_CLOSE, conn, 0, 0, 0, 0, NULL, 0 );
+    ep_close( &ep );
+
+    write_file( L"share-stop.txt", "stop\n" );
+    text = read_file( L"share-alone.txt", 240000 );
+    sprintf( expect, "got %llu\n", (unsigned long long)APPSERVICE_MAX_MESSAGE );
+    check( text && !strcmp( text, expect ), "G2: a packaged sender alone sends 128 MB through: %s",
+           text ? text : "(none)\n" );
+    free( text );
+    /* Other closes its pipe and ends before the next case counts the family's pipes */
+    Sleep( 3000 );
+}
+
+/* the family's pipes: Other starts 8 children (the same identity), each opens 8 pipes and says HELLO on each */
+static int run_pipes(void)
+{
+    WCHAR args[MAX_PATH + 32];
+    HANDLE children[8];
+    unsigned int i, n = 0;
+
+    for (i = 0; i < 8; i++)
+    {
+        swprintf( args, ARRAY_SIZE(args), L"pipechild \"%ls\" %u", outdir, i );
+        if ((children[n] = spawn_self( args ))) n++;
+    }
+    WaitForMultipleObjects( n, children, TRUE, 180000 );
+    for (i = 0; i < n; i++) CloseHandle( children[i] );
+    return 0;
+}
+
+static int run_pipechild( int idx )
+{
+    struct endpoint ep[8];
+    unsigned int i, hello = 0;
+    WCHAR name[32];
+    char line[64], *text;
+    struct msg m;
+
+    for (i = 0; i < 8; i++)
+        if (ep_connect( &ep[i], 3000 ) && send_raw( &ep[i], APPSERVICE_HELLO, 0, 50 + i, 0, 0, 0, NULL, 0 ) &&
+            wait_for( &ep[i], APPSERVICE_HELLO, ~0u, &m, 5000 ))
+            hello++;
+    sprintf( line, "package %d hello %u\n", packaged(), hello );
+    swprintf( name, ARRAY_SIZE(name), L"pipes-%d.txt", idx );
+    write_file( name, line );
+    text = read_file( L"pipes-stop.txt", 150000 );
+    free( text );
+    for (i = 0; i < 8; i++) ep_close( &ep[i] );
+    return 0;
+}
+
+/* An identified pipe has no deadline (D1 sheds silent pipes only): without G2's cap, a family's processes that say
+ * HELLO on 8 pipes each hold the broker's 64 slots and nobody else is served. With it the family has
+ * BROKER_PIPES_PER_GROUP (32) identified pipes in all, the Host's one included, and a desktop program is served
+ * meanwhile. 8 children so that the control run (no cap) fills every slot. */
+static void pipes_per_group( const WCHAR *family )
+{
+    UINT32 status = ~0u, conn = 0, rstatus = ~0u;
+    unsigned int i, hello = 0, pk = 0, h;
+    WCHAR args[MAX_PATH + 32], name[32];
+    struct endpoint ep;
+    struct msg m;
+    BYTE *answer = NULL;
+    UINT64 len;
+    char *text;
+    int p;
+    BOOL ok;
+
+    swprintf( args, ARRAY_SIZE(args), L"pipes \"%ls\"", outdir );
+    if (!activate( family, L"Other", args ))
+    {
+        check( FALSE, "G2: Other activated for the pipes" );
+        return;
+    }
+    for (i = 0; i < 8; i++)
+    {
+        swprintf( name, ARRAY_SIZE(name), L"pipes-%u.txt", i );
+        if (!(text = read_file( name, 120000 ))) continue;
+        if (sscanf( text, "package %d hello %u", &p, &h ) == 2)
+        {
+            pk += p != 0;
+            hello += h;
+        }
+        free( text );
+    }
+    check( pk == 8, "G2: the 8 children of the packaged app keep its identity (%u)", pk );
+    check( hello == GROUP_PIPES - 1, "G2: the family's 8 processes x 8 pipes, HELLO on each: %u answered (with the "
+           "Host's pipe the family's %u), the rest refused", hello, GROUP_PIPES );
+    ok = ep_connect( &ep, 5000 ) && send_raw( &ep, APPSERVICE_HELLO, 0, 9, 0, 0, 0, NULL, 0 ) &&
+         wait_for( &ep, APPSERVICE_HELLO, ~0u, &m, 5000 ) &&
+         open_service( &ep, family, L"com.wineexplorer.probe", &status, &conn, 10000 ) && !status &&
+         request( &ep, conn, (const BYTE *)"ping", 4, &rstatus, &answer, &len ) && len == 4;
+    free( answer );
+    check( ok, "G2: meanwhile a desktop program connects, says HELLO and opens a service (%u)", status );
+    if (conn) send_raw( &ep, APPSERVICE_CLOSE, conn, 0, 0, 0, 0, NULL, 0 );
+    ep_close( &ep );
+    write_file( L"pipes-stop.txt", "stop\n" );
+    Sleep( 2000 );
 }
 
 /* ---- the runner ---- */
@@ -1159,6 +1399,11 @@ static int run_main( const WCHAR *family )
            "the first connection goes on after the two-pipe receiver" );
     free( answer ); answer = NULL;
     silent_pipes( family );
+    share_by_family( family );
+    pipes_per_group( family );
+    check( request( &ep, conn, (const BYTE *)"ping", 4, &rstatus, &answer, &len ) && len == 4,
+           "the first connection goes on after the family's senders and pipes" );
+    free( answer ); answer = NULL;
     slow_receiver( family );
     throttled_sender( family );
 
@@ -1211,6 +1456,22 @@ int wmain( int argc, WCHAR *argv[] )
         wcscpy( outdir, argv[2] );
         return run_silent();
     }
-    fprintf( stderr, "usage: brokertest main FAMILY OUTDIR | host OUTDIR | other OUTDIR FAMILY | silent OUTDIR\n" );
+    if (argc >= 4 && !wcscmp( argv[1], L"share" ))
+    {
+        wcscpy( outdir, argv[2] );
+        return run_share( argv[3], argc >= 5 ? _wtoi( argv[4] ) : 0 );
+    }
+    if (argc >= 3 && !wcscmp( argv[1], L"pipes" ))
+    {
+        wcscpy( outdir, argv[2] );
+        return run_pipes();
+    }
+    if (argc >= 4 && !wcscmp( argv[1], L"pipechild" ))
+    {
+        wcscpy( outdir, argv[2] );
+        return run_pipechild( _wtoi( argv[3] ) );
+    }
+    fprintf( stderr, "usage: brokertest main FAMILY OUTDIR | host OUTDIR | other OUTDIR FAMILY | silent OUTDIR | "
+             "share OUTDIR FAMILY [1] | pipes OUTDIR | pipechild OUTDIR N\n" );
     return 2;
 }

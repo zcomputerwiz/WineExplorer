@@ -414,6 +414,12 @@ install -D -m755 "$ROOT_DIR/src/wex-journal-bridge/wex-journal-bridge" \
 cp "$SCRIPT_DIR/systemd/wex-journal-bridge.socket" "$SCRIPT_DIR/systemd/wex-journal-bridge.service" \
     "$STAGE_SESSION/lib/systemd/system/"
 install -m644 "$SCRIPT_DIR/systemd/wex-journal-bridge.sysusers" "$STAGE_SESSION/usr/lib/sysusers.d/wex-journal-bridge.conf"
+# the app-service broker's session starter (docs/uwp/APP_SERVICES.md): activated on each user's session bus
+make -C "$ROOT_DIR/src/wex-appservice-start" >/dev/null
+install -D -m755 "$ROOT_DIR/src/wex-appservice-start/wex-appservice-start" \
+    "$STAGE_SESSION/usr/local/libexec/wineexplorer/wex-appservice-start"
+install -D -m644 "$SCRIPT_DIR/dbus/session/org.wineexplorer.AppServiceStart1.service" \
+    "$STAGE_SESSION/usr/share/dbus-1/services/org.wineexplorer.AppServiceStart1.service"
 # /etc overrides the generator's own /usr/lib/systemd/zram-generator.conf, which systemd-zram-generator owns
 install -d "$STAGE_SESSION/etc/systemd" "$STAGE_SESSION/usr/lib/sysctl.d"
 install -m644 "$SCRIPT_DIR/systemd/zram-generator.conf" "$STAGE_SESSION/etc/systemd/zram-generator.conf"

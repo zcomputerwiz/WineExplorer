@@ -136,6 +136,9 @@ DWORD WINAPI WexTimeSyncSetServers( HWND owner, const char *servers );
 /* Synchronise the clock now (restarts the time service). */
 DWORD WINAPI WexTimeSyncNow( HWND owner );
 
+/* the app-service broker's session starter (docs/uwp/APP_SERVICES.md); windows.applicationmodel finds it by name */
+DWORD WINAPI WexAppServiceStartBroker( void );
+
 /* network: NetworkManager */
 #define WEX_NET_ETHERNET 1
 #define WEX_NET_WIFI     2

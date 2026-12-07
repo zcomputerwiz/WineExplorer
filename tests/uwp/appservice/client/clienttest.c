@@ -31,6 +31,7 @@
 #include "roapi.h"
 #include "shobjidl.h"
 #include "psapi.h"
+#include "sddl.h"
 
 #define WIDL_using_Windows_Foundation
 #define WIDL_using_Windows_Foundation_Collections
@@ -1240,6 +1241,95 @@ static int run_main( const WCHAR *family )
     return failures ? 1 : 0;
 }
 
+/* ---- the session starter (run-client.sh's starter round: no broker runs, a caller that may not start it) ---- */
+
+/* caller: a process whose token the client end may not start the broker with (the starter round runs it at Low
+ * integrity, the same rule as an AppContainer's) opens toward a missing family. The broker answers AppNotInstalled;
+ * with no broker and no starter the open gives AppUnavailable (KNOWN_BUGS BAPPS-1). Exit code: 100 + the status
+ * (+ 50 when this token passed the broker's rule), 99 when the open failed. */
+static int run_caller(void)
+{
+    AppServiceConnectionStatus status = -1;
+    IAppServiceConnection *connection = connection_new( L"WineExplorer.Missing_0000000000000", SERVICE );
+    HANDLE token;
+    BOOL ordinary = TRUE;
+    HRESULT hr;
+
+    if (OpenProcessToken( GetCurrentProcess(), TOKEN_QUERY, &token ))
+    {
+        ordinary = wex_token_is_ordinary_unelevated( token );
+        CloseHandle( token );
+    }
+    hr = open_connection( connection, &status );
+    IAppServiceConnection_Release( connection );
+    return FAILED(hr) ? 99 : 100 + status + (ordinary ? 50 : 0);
+}
+
+/* the caller role in a child of this process at Low integrity; its exit code, or -1 */
+static int run_low_caller(void)
+{
+    TOKEN_MANDATORY_LABEL label = { { NULL, SE_GROUP_INTEGRITY } };
+    PROCESS_INFORMATION pi;
+    STARTUPINFOW si = { sizeof(si) };
+    WCHAR cmdline[MAX_PATH + 16], path[MAX_PATH];
+    HANDLE token, low = NULL;
+    DWORD code = (DWORD)-1;
+    PSID sid = NULL;
+    BOOL ok;
+
+    if (!OpenProcessToken( GetCurrentProcess(), TOKEN_DUPLICATE | TOKEN_QUERY | TOKEN_ASSIGN_PRIMARY |
+                           TOKEN_ADJUST_DEFAULT, &token )) return -1;
+    ok = DuplicateTokenEx( token, MAXIMUM_ALLOWED, NULL, SecurityImpersonation, TokenPrimary, &low ) &&
+         ConvertStringSidToSidW( L"S-1-16-4096", &sid );
+    CloseHandle( token );
+    if (ok)
+    {
+        label.Label.Sid = sid;
+        ok = SetTokenInformation( low, TokenIntegrityLevel, &label, sizeof(label) + GetLengthSid( sid ) );
+    }
+    GetModuleFileNameW( NULL, path, MAX_PATH );
+    swprintf( cmdline, ARRAY_SIZE(cmdline), L"\"%ls\" caller", path );
+    if (ok && CreateProcessAsUserW( low, path, cmdline, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi ))
+    {
+        if (WaitForSingleObject( pi.hProcess, 60000 ) || !GetExitCodeProcess( pi.hProcess, &code )) code = (DWORD)-1;
+        CloseHandle( pi.hThread );
+        CloseHandle( pi.hProcess );
+    }
+    else printf( "cannot start the Low caller: %lu\n", GetLastError() );
+    if (low) CloseHandle( low );
+    if (sid) LocalFree( sid );
+    return (int)code;
+}
+
+/* starter FAMILY OUTDIR started|absent: the desktop side, which opens nothing itself */
+static int run_starter( const WCHAR *family, const WCHAR *expect )
+{
+    BOOL started = !wcscmp( expect, L"started" );
+    int want = started ? AppServiceConnectionStatus_AppNotInstalled : AppServiceConnectionStatus_AppUnavailable;
+    int code = run_low_caller(), status = code >= 100 && code < 150 ? code - 100 : -1;
+    WCHAR name[256];
+    HANDLE pipe;
+
+    check( code >= 100 && code < 150, "the Low caller ran with a token the client end may not start the broker "
+           "with (exit %d)", code );
+    if (started)
+        check( status == want, "a Low caller, no broker running: AppNotInstalled, the session starter started the "
+               "broker (%d)", status );
+    else
+        check( status == want, "a Low caller, no broker running, no starter: AppUnavailable (%d)", status );
+    if (started)
+    {
+        /* the broker serves its pipe (it exits at once with any token but an ordinary, unelevated one) */
+        pipe = raw_pipe_name( name, ARRAY_SIZE(name) ) ? wex_pipe_connect( name, 5000 ) : INVALID_HANDLE_VALUE;
+        check( pipe != INVALID_HANDLE_VALUE && wex_pipe_server_is( pipe, APPSERVICE_BROKER_IMAGE ),
+               "the broker the starter started serves the pipe" );
+        if (pipe != INVALID_HANDLE_VALUE) CloseHandle( pipe );
+    }
+    if (failures) printf( "FAILURES %d\n", failures );
+    else printf( "ALL PASS\n" );
+    return failures ? 1 : 0;
+}
+
 int wmain( int argc, WCHAR *argv[] )
 {
     HSTRING name;
@@ -1259,6 +1349,13 @@ int wmain( int argc, WCHAR *argv[] )
     {
         wcscpy( outdir, argv[2] );
         ret = run_host();
+    }
+    else if (argc >= 2 && !wcscmp( argv[1], L"caller" ))
+        ret = run_caller();
+    else if (argc >= 5 && !wcscmp( argv[1], L"starter" ))
+    {
+        wcscpy( outdir, argv[3] );
+        ret = run_starter( argv[2], argv[4] );
     }
     fflush( stdout );
     ExitProcess( ret );

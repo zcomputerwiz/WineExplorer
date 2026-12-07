@@ -8373,3 +8373,15 @@ Review round (E1-E4, 2026-12-06):
 - Fixup (the review's condition): re-HOST retries with backoff (1, 2, 4 ... s, 60 s at most, 20 tries per outage,
   ERR when it gives up), one rehoster per process, the count starting again with each HOSTED; work is queued only
   after `as_cs` is left (N1), and a WORK_INCOMING that cannot be queued runs at once (N2).
+
+The session starter (closes BAPPS-1, 2026-12-06):
+- `dlls/windows.applicationmodel/appservice_link.c`: with no broker pipe, wexhost's `WexAppServiceStartBroker`
+  first (by name from system32's `wexhost.dll`, for every caller); an ordinary process without a starter starts the
+  broker itself as before. The pipe wait is 10 s. WineExplorer's side: wexhost's export and Unix call
+  (`appsvc_start`, `StartServiceByName` on the session bus), `src/wex-appservice-start`, the session-bus service
+  file (`installer/dbus/session`), `package-wine.sh`. APP_SERVICES.md §3, "The session starter".
+- `dlls/windows.applicationmodel/appservice_link.c`, the fixup's follow-ups: the rehoster on a re-armed threadpool
+  timer (no WORK_REHOST); a lazy re-HOST over the next link after the rehoster gave up (BAPPS-2).
+- Same file, review round (C2, N1): the app's own `WexAppServiceHost` bumps a host generation and drops the lost
+  callback, so no rehoster registers an old callback over it; the pipe wait counts from after the starter's call.
+  WineExplorer's side (C1): the starter gives the broker a whitelisted environment (KNOWN_BUGS BAPPS-3 for the bus).
