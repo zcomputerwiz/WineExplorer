@@ -8402,6 +8402,23 @@ Wine `claude/appsvc-3f-nits` c31242a6 (on development 15bd6090):
   catalog record whose root is not that folder's `PackageFullName` as corrupt, and `dlls/kernelbase/version.c`
   (`package_record_read`) does not count it as a package. Same test, two rows more.
 
+## BNPAD-4: DXGI factories share one wined3d adapter (2026-12-07)
+
+Wine `claude/dxgi-shared-adapter` c164dc7b (on development ac795fec):
+
+- `dlls/wined3d/directx.c` (`wined3d_init`, `wined3d_decref`), `wined3d_main.c`, `wined3d_private.h`: the wined3d
+  objects made with creation flags 0 (DXGI and DXCore; Direct3D 10 and 11 make a factory for each device) share one
+  adapter, which the process keeps for the next factory. Before, every factory initialised a new adapter (GL contexts and
+  format test draws): 300 to 970 ms per factory and 400 to 880 ms per D3D11CreateDevice in the UWP lab (llvmpipe). The
+  Windows App SDK makes a device for each popup window, so Notepad's menus stayed an empty box that long.
+- A factory made after a display was added or removed gets a new adapter with the new outputs (a new factory on Windows
+  sees them); the old one lives until its last factory is released. Direct3D 9 and older keep one adapter per object.
+- Lab: after the first, a factory takes 0.1 ms and a device 23 to 51 ms (64 and 32 bit). Notepad's File menu was filled
+  2.5 to 2.9 s after the click before, 1.3 to 1.5 s after in two of three runs (the third lost its time before the device).
+- Tests (lab s1171c, old and new wined3d in turn, 64 and 32 bit): dxgi 67 failures both ways (lab environment),
+  dxcore and d3d10core 0 failures both ways; d3d11 stops after 4 tests both ways (lab, not this change). Not built
+  on a clean development tree yet.
+
 ## BNPAD-3: a partial DirectComposition draw keeps the rest of the surface (2026-12-07)
 
 Wine `claude/dcomp-draw-confine` 07a2b461 (cd6e5c8a and the review nits; on development 15bd6090):

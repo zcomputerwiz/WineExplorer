@@ -1023,3 +1023,24 @@ of the root window after every step (type, hover, click File, Escape, F10, right
   `PopupHost` window with the main window's. The black margins are the lab's lack of alpha, not this bug.
 - Also seen: right after start the editor text and the tab icon are missing for a few seconds (the first frames show the
   caret only), and while a menu is open the rest of the strip is drawn dimmed. Not compared with Windows yet.
+
+## 2026-12-07 (later): BNPAD-4 timed; popups are slow, not stuck (wined3d adapter shared)
+
+Timed with burst screenshots (cropped `import` every ~0.2 s, named by uptime) against `+timestamp` logs; the click time is
+the input thread's `InputHapticsManager` activation. np-drive's step lines are buffered, so the per-step shots of
+`np-shot.sh` are not exact times.
+
+- The click reaches Notepad at once (`+msg`: the UI thread diverts it to the input thread's delegate within
+  milliseconds). The File menu's `PopupHost` window shows as an empty box 0.4 to 0.7 s after the click and fills 2.5 to
+  2.9 s after it.
+- The compositor thread waits on an event that the UI thread sets (through a helper thread) when it submits a frame, right
+  after d3d11 compositor slot 8; it is woken as soon as a frame comes. The delay is on the UI thread: it makes a new
+  Direct3D device for the popup (DesktopAcrylicController, a window of its own), and every device made a new wined3d
+  adapter: 300 to 970 ms per DXGI factory on llvmpipe, measured with a small probe (four factories and devices in one
+  process, no speed-up on repeat).
+- Fix: Wine `claude/dxgi-shared-adapter` c164dc7b, the DXGI/DXCore wined3d objects share one adapter (STOCK_CHANGES). Probe:
+  0.1 ms per factory and 23 to 51 ms per device after the first, 64 and 32 bit. File menu, alternating runs: before 2.48,
+  2.50, 2.92 s; after 1.54, 3.16, 1.28 s (the slow run spent its time before the device step).
+- Left: about 0.8 s on the UI thread with no Wine call logged (XAML layout and text) and 0.5 s from the device to the first
+  frame; both CPU-bound on llvmpipe in the lab. Next would be a sampling profile (no `perf` in the guest). The editor's
+  text shows through the top rows of the File menu in the lab; not compared with Windows.
