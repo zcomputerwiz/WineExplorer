@@ -8402,6 +8402,24 @@ Wine `claude/appsvc-3f-nits` c31242a6 (on development 15bd6090):
   catalog record whose root is not that folder's `PackageFullName` as corrupt, and `dlls/kernelbase/version.c`
   (`package_record_read`) does not count it as a package. Same test, two rows more.
 
+## DXGI output ownership as on current Windows (2026-12-07)
+
+Wine `claude/dxgi-ownership-windows` 871f39fe (on development b86dd104), owner's decision after the BNPAD-4 probes:
+
+- `dlls/dxgi/output.c` (`dxgi_output_TakeOwnership`): returns S_OK without taking VidPN ownership, for any argument
+  (NULL included), and DXGI_ERROR_INVALID_CALL for a Direct3D 12 device, as measured on Windows 10 19045 and Windows
+  11 26300 with a real WDDM driver (`tests/probes/dxgi_ownership_probe.c`, 64 and 32 bit). Before, Wine took exclusive
+  ownership through D3DKMT and refused a second factory, a shared take and a D3DKMT holder, as older Windows did; that
+  path stays, tested, behind `WINE_EXPERIMENTAL=dxgiownership`. Nothing in Wine reads the ownership; programs that
+  call TakeOwnership now get Windows' answers.
+- `dlls/dxgi/tests/dxgi.c`: `test_output_ownership` and `test_output_ownership_factories` expect current Windows and
+  accept older Windows as broken() (`ownership_ok`); on Wine they run a second time with the switch
+  (`test_output_ownership_experimental`). The fullscreen d3d10 check loses its todo_wine; a Direct3D 12 device case is
+  new.
+- Tests (wexgpo2, development b86dd104 stock and with the change, wined3d/d3d11/d3d10core/dxgi built from it on the
+  1181 runtime, Xvfb, 64 and 32 bit): dxgi 67 failures both ways with the same failure lines (the display-mode cases
+  of batch 1182), 59 tests more (the experimental pass), 2 todos fewer.
+
 ## BNPAD-4: DXGI factories share one wined3d adapter (2026-12-07)
 
 Wine `claude/dxgi-shared-adapter` b5377327 (c164dc7b and the review fixes; on development ac795fec):

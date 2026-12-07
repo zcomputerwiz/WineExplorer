@@ -6,7 +6,7 @@
  * Free Software Foundation; either version 2 of the License, or (at your
  * option) any later version.
  *
- * Build (MSVC): cl dxgi_ownership_probe.c d3d10_1.lib dxgi.lib dxguid.lib
+ * Build (MSVC): cl dxgi_ownership_probe.c d3d10_1.lib d3d11.lib d3d12.lib dxgi.lib dxguid.lib
  */
 /* Black-box probe of DXGI output ownership (IDXGIOutput::TakeOwnership/ReleaseOwnership) with several factories
  * and devices. Prints raw values only. Does not create swap chains or change display modes; every ownership is
@@ -19,6 +19,8 @@
 #include <winternl.h>
 #include <stdio.h>
 #include <d3d10_1.h>
+#include <d3d11.h>
+#include <d3d12.h>
 #include <dxgi1_6.h>
 #include <d3dkmthk.h>
 
@@ -255,6 +257,69 @@ static void case_kmt_control(D3DKMT_HANDLE kmt_adapter, D3DDDI_VIDEO_PRESENT_SOU
     pDestroyDevice(&destroy_desc);
 }
 
+/* E: argument handling: NULL, an object that is not a device, Direct3D 11 and 12 devices, release without take. */
+static void report_take(IDXGIOutput *o, IUnknown *device, BOOL exclusive, const char *what)
+{
+    REPORT_HR(what, IDXGIOutput_TakeOwnership(o, device, exclusive));
+    REPORT_STATUS("  status");
+    IDXGIOutput_ReleaseOwnership(o);
+}
+
+static void case_arguments(void)
+{
+    D3D12_COMMAND_QUEUE_DESC queue_desc = {D3D12_COMMAND_LIST_TYPE_DIRECT};
+    IDXGIFactory *f; IDXGIAdapter *a; IDXGIOutput *o; IDXGIDevice *d;
+    ID3D12CommandQueue *queue;
+    ID3D11Device *d3d11;
+    ID3D12Device *d3d12;
+    HRESULT hr;
+
+    printf("E: arguments\n");
+    if (!get_adapter_with_output(&f, &a, &o) || !(d = create_device(a)))
+    {
+        printf("  SKIP\n");
+        return;
+    }
+    IDXGIOutput_ReleaseOwnership(o);
+    REPORT_STATUS("E0 ReleaseOwnership without a take");
+    report_take(o, NULL, FALSE, "E1 Take(NULL, shared)");
+    report_take(o, NULL, TRUE, "E2 Take(NULL, exclusive)");
+    report_take(o, (IUnknown *)f, TRUE, "E3 Take(factory, exclusive)");
+    report_take(o, (IUnknown *)o, FALSE, "E4 Take(output, shared)");
+    report_take(o, (IUnknown *)d, FALSE, "E5 Take(d3d10 device, shared)");
+    hr = IDXGIOutput_TakeOwnership(o, (IUnknown *)d, TRUE);
+    REPORT_HR("E6 Take(d3d10 device, exclusive)", hr);
+    REPORT_HR("E7 same again while held", IDXGIOutput_TakeOwnership(o, (IUnknown *)d, TRUE));
+    IDXGIOutput_ReleaseOwnership(o);
+
+    hr = D3D11CreateDevice(a, D3D_DRIVER_TYPE_UNKNOWN, NULL, 0, NULL, 0, D3D11_SDK_VERSION, &d3d11, NULL, NULL);
+    if (SUCCEEDED(hr))
+    {
+        report_take(o, (IUnknown *)d3d11, TRUE, "E8 Take(d3d11 device, exclusive)");
+        report_take(o, (IUnknown *)d3d11, FALSE, "E9 Take(d3d11 device, shared)");
+        ID3D11Device_Release(d3d11);
+    }
+    else
+        printf("  D3D11CreateDevice hr %#lx\n", hr);
+
+    hr = D3D12CreateDevice((IUnknown *)a, D3D_FEATURE_LEVEL_11_0, &IID_ID3D12Device, (void **)&d3d12);
+    if (SUCCEEDED(hr))
+    {
+        report_take(o, (IUnknown *)d3d12, TRUE, "E10 Take(d3d12 device, exclusive)");
+        if (SUCCEEDED(ID3D12Device_CreateCommandQueue(d3d12, &queue_desc, &IID_ID3D12CommandQueue, (void **)&queue)))
+        {
+            report_take(o, (IUnknown *)queue, TRUE, "E11 Take(d3d12 queue, exclusive)");
+            report_take(o, (IUnknown *)queue, FALSE, "E12 Take(d3d12 queue, shared)");
+            ID3D12CommandQueue_Release(queue);
+        }
+        ID3D12Device_Release(d3d12);
+    }
+    else
+        printf("  D3D12CreateDevice hr %#lx\n", hr);
+
+    IDXGIOutput_Release(o); IDXGIAdapter_Release(a); IDXGIFactory_Release(f); IDXGIDevice_Release(d);
+}
+
 int main(void)
 {
     D3DKMT_OPENADAPTERFROMGDIDISPLAYNAME open_desc;
@@ -290,6 +355,7 @@ int main(void)
     case_one_factory_two_devices();
     case_shared();
     case_kmt_control(open_desc.hAdapter, open_desc.VidPnSourceId);
+    case_arguments();
 
     REPORT_STATUS("end");
     close_desc.hAdapter = open_desc.hAdapter;
