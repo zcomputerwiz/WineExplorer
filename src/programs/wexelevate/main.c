@@ -1584,8 +1584,11 @@ static DWORD launch( struct request *req, DWORD *pid, DWORD *tid, ULONGLONG *han
         }
     }
 
-    if (req->flags & WEXELEVATE_ENV_INHERIT) env = req->env;
-    else if (!CreateEnvironmentBlock( &default_env, linked, FALSE ))
+    /* B260: the elevated process gets the full token's default environment, as on Windows, where an elevated process
+     * never sees the requester's block. A block sent with WEXELEVATE_ENV_INHERIT is still parsed (older callers send
+     * one) but not used: medium-IL code sets the requester's environment, and values such as ProgramFiles, PATH or
+     * TEMP must not steer what the administrator's process reads, writes or loads. */
+    if (!CreateEnvironmentBlock( &default_env, linked, FALSE ))
     {
         err = GetLastError();
         CloseHandle( linked );

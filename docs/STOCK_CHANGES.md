@@ -8308,3 +8308,12 @@ Wine `claude/b257-primary-thread-token` f60f62e0 (on development e38d1f91):
   as measured on Windows 11 x64 and x86 (the process token too). `ImpersonateLoggedOnUser` still works: it duplicates a
   primary token first. B99's identification-copy rule now sees impersonation tokens only. Test:
   `dlls/advapi32/tests/security.c` (`test_primary_thread_token`, passes on Windows 11 at both widths).
+
+## B260: an elevated process gets no environment from the requester (2026-12-06)
+
+Wine `claude/b260-elevate-env` e3d85a41 (on development 15bd6090):
+
+- `dlls/shell32/shlexec.c` (`execute_with_broker`) and `dlls/msi/custom.c` (`msi_install_through_broker`) pass no
+  environment block to `WexElevateRun`. The broker (`wexelevate` `launch`) builds the elevated process's block from
+  the full token (`CreateEnvironmentBlock`) and ignores a block sent with `WEXELEVATE_ENV_INHERIT`, as on Windows,
+  where an elevated process never gets the requester's environment.

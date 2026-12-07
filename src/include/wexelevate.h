@@ -110,7 +110,8 @@ static inline DWORD wexelevate_connect( HANDLE *pipe )
 }
 
 /* Ask the broker to start image with the command line cmdline (the string the program will see) elevated.
- * env is a double-NUL-terminated block of env_len WCHARs, or NULL for the default environment of the target user.
+ * env is a double-NUL-terminated block of env_len WCHARs, or NULL. The broker gives an elevated process the default
+ * environment of the target user either way (B260, as on Windows); callers pass NULL.
  * With WEXELEVATE_WANT_HANDLE, *process gets a handle with SYNCHRONIZE and PROCESS_QUERY_LIMITED_INFORMATION. */
 static inline DWORD wexelevate_run( const WCHAR *image, const WCHAR *cmdline, const WCHAR *cwd, const WCHAR *env,
                                     DWORD env_len, DWORD show, DWORD flags, HANDLE *process, DWORD *pid )

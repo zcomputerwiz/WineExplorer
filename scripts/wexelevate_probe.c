@@ -447,7 +447,8 @@ static void report_child(const char *out, int expect_var)
     checkf(fact_is(text, "type", "1"), "the token is a primary token", fact(text, "type") ? fact(text, "type") : "none");
     checkf(fact_is(text, "program_files", "writable"), "the elevated process can create a folder in Program Files",
            fact(text, "program_files") ? fact(text, "program_files") : "none");
-    if (expect_var) checkf(fact_is(text, "var", "h\xc3\xa9llo \xe4\xb8\xad\xe6\x96\x87"), "the environment block of the request arrived",
+    /* B260: a block sent with the request is ignored; the elevated process gets the user's default environment */
+    if (expect_var) checkf(fact_is(text, "var", "absent"), "the environment block of the request is not used (B260)",
                            fact(text, "var") ? fact(text, "var") : "none");
     else checkf(fact_is(text, "var", "absent"), "the default environment of the user has no WEX_TEST_VAR", fact(text, "var") ? fact(text, "var") : "none");
     free(text);

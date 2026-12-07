@@ -1940,7 +1940,7 @@ for arch in 64 32; do
     bp "c4_admin_elevates_full_token_parent_is_caller_wait_and_exit_code_$arch" "$ADM" "$arch" run "$(winpath /home/$ADM/wexel/p$arch.exe)" 0 "$(winpath $EL/out.run)" -
 done
 el_clean; touch "$EL/approve.all"
-bp c4_environment_block_of_the_request_arrives "$ADM" 64 run "$IMG" 0 "$(winpath $EL/out.env)" e
+bp c4_environment_block_of_the_request_is_not_used_b260 "$ADM" 64 run "$IMG" 0 "$(winpath $EL/out.env)" e
 bp c4_default_environment_of_the_user_without_a_block "$ADM" 64 run "$IMG" 0 "$(winpath $EL/out.env2)" -
 bp c4_elevated_caller_is_not_served "$ADM" 64 run "$IMG" 0 "$(winpath $EL/out.again)" - again
 [ "$(el_fact "$EL/out.again" again)" = 50 ] || { cat "$EL/out.again" >&2; fail "an elevated caller was served (again=$(el_fact "$EL/out.again" again))"; }
