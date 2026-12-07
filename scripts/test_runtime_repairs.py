@@ -631,12 +631,7 @@ class OobeCoordinatorTests(unittest.TestCase):
                     time.sleep(0.05)
             if not connected:
                 sock.connect(str(self.sock_path))
-            # B258: a coordinator that refuses the client closes the connection right after reading its credentials,
-            # which can come before this send: the refusal then shows as EPIPE or a reset here, an empty response.
-            try:
-                sock.sendall((command_str.strip() + '\n').encode('utf-8'))
-            except (BrokenPipeError, ConnectionResetError):
-                return ''
+            sock.sendall((command_str.strip() + '\n').encode('utf-8'))
             response = b''
             while True:
                 try:
@@ -970,7 +965,12 @@ class OobeCoordinatorTests(unittest.TestCase):
         with patch.object(components.pwd, 'getpwnam', return_value=unittest.mock.Mock(pw_uid=1000)), \
              patch.object(components.struct, 'unpack', return_value=(1234, 1001, 1001)):
             self.start_coordinator()
-            resp = self.send_request('GET_COMPONENTS')
+            # B258: the coordinator closes a refused client right after reading its credentials, which can come
+            # before the request is sent; the send then fails with EPIPE or a reset, which is the same refusal.
+            try:
+                resp = self.send_request('GET_COMPONENTS')
+            except (BrokenPipeError, ConnectionResetError):
+                resp = ''
             self.assertEqual(resp, '')
 
 
