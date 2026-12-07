@@ -4,7 +4,8 @@ Copyright 2026 WineExplorer contributors
 -->
 # App services between processes (design note, 2026-12-06)
 
-Status: proposal, for review before any code. Why: the Microsoft Store app (lab copy) waits forever at startup for its
+Status: GO (2026-12-06). Phase 0 is in batch 1178, phase 2 is measured (`tests/uwp/appservice`), and phase 1 is
+written (Wine `claude/appsvc-catalog-checks`, WineExplorer `claude/uwp-appservice-p1`), to ship after phase 0. Why: the Microsoft Store app (lab copy) waits forever at startup for its
 desktop extension to reach it through the app service `StoreDesktopExtension-AppService` (`STORE_APP.md`, "The real
 wait"). Users cannot get XAML applications such as the Calculator while the Store is blocked. App services are also a
 general UWP feature: any packaged application may host one, and packaged and desktop programs may call it.
@@ -27,7 +28,7 @@ package on the Windows 11 host (phase 2). No Microsoft binaries are read; the St
 | `ValueSet` (`dlls/wintypes/propertyset.c`) | works in process; no serialization in wintypes. `windows.storage.applicationdata` has a text encoder for scalars and nested sets |
 | Transport | `include/wine/wex_pipe.h` (message-mode pipes, on-demand brokers, caller identity through `NtQueryWexPipeCallerBinding`), used by the DWM, token and elevation brokers |
 
-## Behaviour to match (to be measured, phase 2)
+## Behaviour to match (documented, then measured in phase 2)
 
 * `OpenAsync(PackageFamilyName, AppServiceName)` finds the application of that package whose manifest declares
   `<uap:Extension Category="windows.appService"><uap:AppService Name=.../>`. A declaration with an `EntryPoint`
@@ -51,10 +52,48 @@ package on the Windows 11 host (phase 2). No Microsoft binaries are read; the St
   the package identity. The Store starts `StoreDesktopExtension.exe` this way (two processes on Windows, the second
   two seconds after the first).
 
-Measured in phase 2 and written to the fixture's expected list: the exact statuses for missing packages, names and
-callers without identity; whether a provider's own `OpenAsync` to its own service is allowed; the message size limit
-and its status; the order of `ServiceClosed` and pending completions; how long a provider started only for the
-background stays alive with no connection.
+### Measured (phase 2, Windows 11 build 26300, x64 and x86 identical)
+
+The fixture `tests/uwp/appservice` (README there) holds the expected lists, `expected-default.txt` and
+`expected-single-declarer.txt`. The runs: the default package three times on x64 and twice on x86, the variant once
+on each, and the 32/64 MB runs once on each.
+
+* **Host:** all in-process services of a package are served by the application whose Id comes first, compared
+  case-insensitively, among the applications that declare an in-process service. The variants:
+  * Client and Provider: Client serves both services.
+  * Provider first in the manifest: still Client, so the manifest order does not matter.
+  * Only Provider declares: Provider serves.
+  * Provider renamed AProvider: AProvider serves both, even while Client runs.
+  * Provider renamed aProvider: aProvider serves. An ordinal compare would have picked Client.
+
+  Ids that differ only in case (`Client` and `client`) pass MakeAppx, but registration refuses them (0x80073CF6), so
+  the writer refuses them as well.
+* **Background start:** the serving application's executable runs with `-ServerName:<AppId>.AppX<id>.mca`.
+  CreateView and Initialize run, then BackgroundActivated. An open goes to the running process when there is one.
+  About 0.5 s after the last connection closes, the process is suspended, not ended (§4 has our stand-in).
+* **Names:** case-insensitive, and the provider sees the caller's casing. MakeAppx refuses a duplicate name in one
+  package.
+* **Statuses:**
+
+  | Case | Result |
+  |---|---|
+  | Unknown family | 1 |
+  | Unknown name | 3 |
+  | Empty family or name | throws 0x8000000E |
+  | Send before open | 0x8000000E |
+  | Send after close | 0x80000013 |
+  | Reopen after close | 0 |
+  | Second `SendResponseAsync` | 0x8000000E |
+  | A request completed without a response | status 0, empty message |
+* **Values:** every documented type, arrays, nested sets and null round-trip unchanged. A `Uri` object fails with
+  0x8007065E.
+* **Sizes:** strings of up to 33,554,432 characters (64 MB of UTF-16) went through on x64 and x86, so Windows hit no
+  limit.
+* **Concurrency:** a deferral works, a callback to the client during a request works, and four concurrent requests
+  are all answered. Close raises no `ServiceClosed` on the closing side.
+* **Callers:** a desktop program without identity can open the services. The provider sees no family.
+* **Full trust:** the process gets `/InvokerPRAID: <AppId>[ <group parameters>]` and runs as the invoking
+  application. An unknown group gives 0x80070057.
 
 ## Design
 
@@ -65,8 +104,44 @@ New record lines, printable ASCII and at most four fields as the format requires
     appservice<TAB><AppId><TAB><Name>[<TAB><EntryPoint>]
     fulltrust<TAB><AppId><TAB><Executable relative to root>[<TAB><ParameterGroup>=<Parameters>]
 
+    x-<anything><TAB>...        reserved: readers skip the line
+
 (one `fulltrust` line per parameter group; the group name and parameters are checked against the format's
-character set and length, a declaration that does not fit is refused at install with a clear message).
+character set and length, a declaration that does not fit is refused at install with a clear message). A keyword
+starting with `x-` is reserved for later record versions, and today's readers skip it. A reader that later gives an
+`x-` keyword a meaning validates it as strictly as a regular keyword. Any other unknown keyword makes the record
+corrupt (0xc0000102).
+
+Paths (app lines included) are relative, below the root, with no drive, no leading `\` or `/`, no `..`, and no DOS
+device name (CON, NUL, AUX, PRN, COM1-9, LPT1-9, CONIN$, CONOUT$, with or without an extension).
+
+Cross-checks are made by the reader. A check that a phase 1 reader leaves out is refused by the writer instead, and
+the broker treats the record as corrupt. The checks:
+
+* an `appservice` or `fulltrust` line whose AppId has no `app` line;
+* the same service name twice in a package, compared case-insensitively (Windows' MakeAppx refuses this; the name is
+  unique per package, not per application);
+* one application's `fulltrust` lines naming different executables;
+* two `fulltrust` lines of one application without a group, or the same group twice.
+
+**One grammar.** The record's form rules and cross-checks live in one Wine header of static inline functions,
+`include/wine/wex_appx_record.h` (`wex_record_check` for a whole record, plus the field validators). The server's
+reader, `wexappx` and the broker all use it; `wexappx` runs `wex_record_check` on every record before it writes it.
+Only `kernelbase`'s package-information reader stays lenient (it reads, and never decides on, a record).
+
+**Dependencies fail closed (phase 3f).** The server checks the record of every dependency of the package it makes a
+context for, as strictly as the package's own. A dependency's record that fails the check (framework or not), or that
+is there but cannot be read as a file (a link, a directory, no access), makes the context corrupt: a new start of
+the dependent application fails with `STATUS_FILE_CORRUPT_ERROR` (0xD0000102); running processes are not affected. A
+dependency that is not installed, a well-formed record that is not a framework's, and classes over the table limit
+are left out as before. A `dependency` line must name a valid package full name, or the record is corrupt.
+`wexappx` flushes a record before it publishes it, so a crash never leaves an empty record under a framework's
+name. This puts the machine catalog's folders under the same rule as the rest of the machine root: root or session 0
+owns them, and only the machine group may write besides the owner.
+
+The Store's manifest (lab copy) goes through this grammar with no change: its record gets four `appservice` lines
+and two `fulltrust` lines.
+
 **Order matters:** the server reader learns to accept (and for now ignore) both keywords first (a Wine commit that
 ships in a batch of its own); only then does `wexappx` write them. A record without them keeps working; a package
 installed before this needs a reinstall to get app services (`wexappx` prints it when a manifest declares one and the
@@ -83,19 +158,43 @@ processes reach it. Clients check the server with `wex_pipe_server_is`.
   `TokenWinePackage` the caller's package family and application (empty for a desktop program). Nothing the client
   says about itself is trusted.
 * **Open:** `OPEN {family, name}` → the broker reads the catalogs the caller can see (the user's prefix catalog and
-  the machine catalog, the same lookup `set_token_package` does) and finds the declaring application. Unknown
-  family: `AppNotInstalled`; no such name: `AppServiceUnavailable`.
+  the machine catalog, the same lookup `set_token_package` does), under the same strict grammar as the server's
+  reader (one shared parser, never a lenient third one). It finds the service by name, compared case-insensitively,
+  and passes the caller's casing through to the provider. Unknown family: `AppNotInstalled` (1); no such name:
+  `AppServiceUnavailable` (3); an empty family or name fails the call with `E_ILLEGAL_METHOD_CALL` (0x8000000E), as
+  on Windows.
+* **Host:** the in-process services of a package are all served by one application. It is the application whose Id
+  comes first (case-insensitive compare) among those that declare an in-process service (no `EntryPoint`), whichever application declared the
+  service that was opened (measured, see below). Out-of-process services (`EntryPoint`) are not in the first phases.
 * **Providers:** a packaged process that adds a `BackgroundActivated` handler registers with the broker
   (`HOST {}`; the broker takes its application from its token). An open for that application goes to a registered
   instance; with none, the broker starts one through the activation manager's path with a background marker (an
   environment variable that only says "ask the broker", read and removed by `twinapi.appcore` at startup; the
   activation itself is fetched from the broker, which knows the process it started). An open waits up to 25 s for
-  the provider (to be measured on Windows) and answers `AppUnavailable` after that.
+  the provider (our choice; a slow start on Windows was not measured) and answers `AppUnavailable` after that.
 * **Relay:** each end keeps its own pipe connection to the broker; the broker pairs the two and forwards frames
   (`{connection, request id, kind, length, payload}`, payload opaque to the broker) in both directions. It never
   decodes a `ValueSet`. A broken pipe or `CLOSE` closes the pair and sends `CLOSED {status}` to the survivor; all of a
-  process's connections close when it exits. Limits: a frame size cap (the measured limit, `MessageSizeTooLarge`), a
-  cap on connections and pending requests per process (`ResourceLimitsExceeded`).
+  process's connections close when it exits. Limits:
+  * a message size cap of 128 MB, beyond which the answer is `MessageSizeTooLarge`. This is our choice: it sits
+    above the 64 MB string Windows passed (see Measured), and Windows' own limit is unknown. The broker checks the
+    header's length against the cap before it forwards any byte. It relays a large frame in chunks as they arrive
+    and never buffers a whole message;
+  * caps on connections and pending requests per process, and on the broker's total memory
+    (`ResourceLimitsExceeded`). These caps count what the broker actually holds (queued chunks and pending-request
+    state), not message sizes. A reader that stops reading stalls only its own connection, and the broker never
+    grows past its total cap;
+  * the receiving application's decoder still checks every length against the bytes it actually received.
+
+  Relay rules:
+  * (a) The receiver must hold a whole message to decode it. So the per-process pending cap also bounds the bytes in
+    flight toward one receiver: the broker forwards a chunk only while the receiver's unacknowledged bytes stay
+    under that cap, and otherwise holds back the sender's connection.
+  * (b) Every chunk carries its connection and request id, and flow control is per connection. A 128 MB frame
+    toward one connection never blocks the same process's other connections; chunks of different connections
+    interleave.
+  * (c) A sender that dies, or whose pipe breaks, in the middle of a frame gives the receiver `CLOSED` for that
+    connection. The receiver throws the partial message away and never decodes it.
 
 Why a relay and not handles handed to both ends: the broker stays the only place that knows who talks to whom (both
 ends' identities, limits, closing on exit), no handle crosses into an AppContainer, and the cost (one copy per
@@ -109,7 +208,8 @@ asynchronous operations; `RequestReceived` and `ServiceClosed` raised on a worke
 not on the UI thread), `AppServiceRequest` with `Message`, `SendResponseAsync` and `GetDeferral`;
 `AppServiceTriggerDetails` (added to the IDL) wrapping the provider's end. The encoding of a `ValueSet` is a binary
 form of the applicationdata one (type tag, length, value; strings UTF-16; nested sets; arrays), in a header both
-ends include; types outside the documented set fail the send with `Failure`.
+ends include; a value outside the documented set (a `Uri` object, for one) fails the send with 0x8007065E
+(`ERROR_UNSUPPORTED_TYPE`), as on Windows.
 
 ### 4. Background activation (`twinapi.appcore`)
 
@@ -120,23 +220,55 @@ ends include; types outside the documented set fail the send with `Failure`.
   `Activated`, `BackgroundActivated` raised after the application's `Initialize`/`Load`. A later launch of the
   same application (a user click) reaches the running process only if the measured Windows behaviour says so;
   otherwise it starts a second process as today.
+* **The end of a background provider (a stand-in).** Windows suspends a provider about 0.5 s after its last
+  connection closes, and does not end it. The system may end a suspended application at any time without notice, so
+  ending it stays within the application model's contract. Until the UWP suspend/resume work lands, the broker
+  handles an idle provider like this:
+  1. About 0.5 s after the provider's last connection closes (the measured idle time), the broker asks the process
+     to suspend.
+  2. `twinapi.appcore` raises `CoreApplication.Suspending` (the U1.1c path in `lifecycle.c`, with its deferral and
+     the 5 s `SUSPEND_DEADLINE_MS`).
+  3. The process ends only after a 15 s grace period from Suspending (and not before its deferral completes or
+     its deadline passes).
+  4. An open that arrives during the grace period raises `CoreApplication.Resuming`, and the same process serves it.
+  5. An open that arrives once the process is ending waits for it to end and then starts a fresh instance. It never
+     goes to the ending process.
+  6. Whether the user launched the provider is judged when it goes idle, not when it started: a provider started
+     for the background that the user activated later (it shows a window) is never ended.
+  This is our stand-in, not measured Windows behaviour. When real suspend exists, step 3 becomes a suspend: the
+  trigger and the Suspending and Resuming events stay the same.
 * XAML applications: `Application.OnBackgroundActivated` must be called from `CoreApplication.BackgroundActivated`.
   The XAML component (XamlShim) does this routing; a check in phase 5 and a fix there if Uno's application does not.
 
 ### 5. `FullTrustProcessLauncher` (`windows.applicationmodel`)
 
-New class (IDL from the SDK metadata): reads the caller's package and application from its token, finds the
-`fulltrust` line (the default group or the named one), and starts the executable through the activation manager's
-process creation (package token, dependency PATH, the group's parameters as the command line). A caller without
-package identity or without the `runFullTrust` capability gets `E_ACCESSDENIED`.
+New class (IDL from the SDK metadata). The launch is brokered, and the class itself only sends
+`LAUNCH {group}` to `appservicebroker`. The broker then:
+
+1. takes the caller's package, application and capabilities from `NtQueryWexPipeCallerBinding`, never from the
+   message. A caller without package identity or without `runFullTrust` in its token gets `E_ACCESSDENIED`.
+2. reads the caller's application's `fulltrust` line for that group. An unknown group gives `E_INVALIDARG`
+   (0x80070057), as on Windows.
+3. resolves the executable beneath the package root without following any link: `openat2` with
+   `RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS`, or `O_NOFOLLOW` on each component. Today `open_prefix_file` refuses a
+   link only in the last component.
+4. creates the process with the command line `/InvokerPRAID: <AppId>` or `/InvokerPRAID: <AppId> <group parameters>`,
+   as measured.
+
+**Identity.** On Windows the full-trust process runs as the invoking application (its AUMID is `Family!Client`), not
+as the application that declares the executable. Its executable is not the invoking application's own `app` line.
+So the server needs a package context for (AUMID, full-trust group), bound to the executable's dev/ino through
+`open_prefix_file` and the check-image path, as `set_token_package` binds an application today. The change extends
+`set_token_package`, with no second resolver. It is a protocol change, so it gets its own numbered Wine commit and
+its own review before phase 5.
 
 ## Phases
 
 | # | What | Where | Check |
 |---|---|---|---|
 | 0 | the catalog reader accepts `appservice` and `fulltrust` lines | Wine `server/uwp_context.c` | server test with such a record; a package still launches |
-| 1 | `wexappx` writes them (manifest parsing, refusal of what does not fit) | WineExplorer | wexappx tests, record round trip |
-| 2 | fixture package: a client app, a provider app (in-process service), a full-trust companion that opens the service; measured on Windows 11 x64 and x86, expected list | `tests/uwp/u1_1` | Windows runs |
+| 1 | `wexappx` writes them (manifest parsing, refusal of what does not fit); the reader's cross-checks | WineExplorer, Wine `server/uwp_context.c` (written) | wexappx tests, record round trip |
+| 2 | fixture package: a client app, a provider app (in-process service), a full-trust companion that opens the service; measured on Windows 11 x64 and x86, expected list | `tests/uwp/appservice` (done) | Windows runs |
 | 3 | broker plus client end: open, send, respond, close, statuses | WineExplorer `src/programs`, Wine `windows.applicationmodel` | fixture on Wine x64 and x86; caller identity negatives (forged family, desktop caller) |
 | 4 | background activation (running and started provider) | Wine `twinapi.appcore` | fixture; a provider started only for the background shows no window |
 | 5 | `FullTrustProcessLauncher`; XamlShim's `OnBackgroundActivated` routing | Wine, uno-uwp | fixture's companion; a XAML provider probe |
@@ -183,3 +315,49 @@ Conditions for phases 1 to 5:
 * **Phase 0** changes no protocol (no shared numbering); the reader stays strict for every other keyword, and its
   test shows that an unknown keyword is still refused.
 * Every phase's check includes a 32-bit run (the fixture's x86 build). The Store stays a lab-only black box.
+
+## Decisions after phase 0 and phase 2 (2026-12-06)
+
+The reviewer's items and the orchestrator's decisions on the measurements; the sections above are already updated.
+
+**Phase 1 (Wine and WineExplorer branches):**
+
+* `valid_relative_path` refuses DOS device names (§1).
+* The reader's cross-checks (§1). Each check left out of the reader is refused by the writer.
+* The writer also refuses:
+  * a duplicate service name (case-insensitive);
+  * application Ids that differ only in case.
+* Tests:
+  * a control record (the same root and app line, no bad line) that expects 0xc0000034, not 0xc0000102;
+  * full-trust path negatives: a drive (`C:\x.exe`), a leading `\`, and `/`.
+* §1's grammar carries the `x-` rule.
+
+**The broker and the ends (phases 3-4):**
+
+* The host is the first in-process declarer by case-insensitive Id.
+* Names are compared case-insensitively, and the caller's casing passes through.
+* The status table above is the expected list.
+* A `Uri` value fails with 0x8007065E.
+* The message cap is 128 MB (raised from 64 MB because Windows passed a 64 MB string). Frames are relayed in chunks,
+  and the per-process and total caps count what the broker holds (§2).
+* An idle background provider ends after Suspending, as a stand-in until real suspend exists (§4).
+
+**Before phase 3 (2026-12-06):**
+
+* One grammar header, `include/wine/wex_appx_record.h`, for the server, `wexappx` and the broker (§1); phase 3's
+  first commit.
+* The Store's manifest (lab copy) passes the phase 1 parser with no grammar change.
+* Relay rules (a)-(c) in §2: in-flight bytes bounded per receiver, chunks with connection and request id and flow
+  control per connection, `CLOSED` and the partial message dropped when a sender dies mid-frame.
+* Lifecycle stand-in in §4: Suspending at about 0.5 s idle, end after a 15 s grace period, Resuming on an open
+  during it, a fresh instance for an open while ending, "launched by the user" judged at idle.
+* The host pick's compare, measured (Windows 11 build 26300, x64 and x86): with the provider's Id `Cl.z` against
+  `Client`, `Cl.z` hosts; `Cl1z` hosts too. The compare does not ignore symbols, and '.' sorts before letters and
+  digits. Application Ids are letters, digits and dots, where an ordinal case-insensitive compare and a plain
+  linguistic one agree, so the broker compares ordinally ignoring case (`package.ps1 -ProviderId Cl.z`).
+
+**Before phase 5:**
+
+* The launch is brokered (`LAUNCH {group}`).
+* The server context for (AUMID, full-trust group) is its own numbered Wine commit.
+* The full-trust executable is resolved beneath the package root without following links (§5).

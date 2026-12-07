@@ -631,7 +631,12 @@ class OobeCoordinatorTests(unittest.TestCase):
                     time.sleep(0.05)
             if not connected:
                 sock.connect(str(self.sock_path))
-            sock.sendall((command_str.strip() + '\n').encode('utf-8'))
+            # B258: a coordinator that refuses the client closes the connection right after reading its credentials,
+            # which can come before this send: the refusal then shows as EPIPE or a reset here, an empty response.
+            try:
+                sock.sendall((command_str.strip() + '\n').encode('utf-8'))
+            except (BrokenPipeError, ConnectionResetError):
+                return ''
             response = b''
             while True:
                 try:

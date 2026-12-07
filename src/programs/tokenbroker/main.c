@@ -8,10 +8,11 @@
  * This file: the process, the pipe and the protocol (wine/tokenbroker.h, step 1 of the plan). The providers, the
  * cache and the sign-in (steps 2 to 4) are in provider.c, cache.c, oauth.c, signin.c and webview.c.
  *
- *  - The pipe is TOKENBROKER_PIPE_PREFIX and the user's SID; its descriptor admits that user only, the first instance
- *    is created with FILE_FLAG_FIRST_PIPE_INSTANCE (a second broker of the user ends at once, saying so), and every
- *    client's token user must be the broker's own: its process's primary token, as Wine does not check the pipe's
- *    descriptor when a client opens it and impersonates the client only while elevation is enforced.
+ *  - The pipe is TOKENBROKER_PIPE_PREFIX and the user's SID; its descriptor admits that user only and withholds
+ *    FILE_CREATE_PIPE_INSTANCE (only the broker, as the creator, adds instances), the first instance is created with
+ *    FILE_FLAG_FIRST_PIPE_INSTANCE (a second broker of the user ends at once, saying so), and every client's token
+ *    user must be the broker's own: impersonation gives the token the client opened the pipe with (B147), and the
+ *    client's process is opened once at connect and held for the connection (B255).
  *  - Callers with a restricted token, below medium integrity or in an AppContainer are refused with an error.
  *  - Never in session 0: tokens are the user's, never the machine's.
  *  - Nothing secret is logged, also not at trace level.
@@ -68,25 +69,39 @@ static enum caller_check check_token( HANDLE token )
     return CALLER_OK;
 }
 
-/* The caller at the other end of the pipe. Its process's primary token is checked always: without elevation
- * enforcement Wine's ImpersonateNamedPipeClient gives the server its own token (server/named_pipe.c,
- * FSCTL_PIPE_IMPERSONATE), so the impersonation token alone proves nothing. Where impersonation does give the client's
- * token (the client's thread, possibly impersonating someone else), that one is checked as well. */
-static enum caller_check check_caller( HANDLE pipe, ULONG pid )
+/* The pipe's client process, opened once when the connection is taken and held for it (B255): a held handle keeps
+ * the process object, so its PID cannot be given to another process while the connection lasts, and a process created
+ * after the connection was seen (a PID reused between the client's exit and this open) is refused. Only a
+ * connection-bound query closes the rest of that window (B256). The query right, not only the limited one: with
+ * elevation enforced WineExplorer's server gives a process's token only to a handle with PROCESS_QUERY_INFORMATION
+ * (server/token.c, open_token). */
+static HANDLE open_client( HANDLE pipe, const FILETIME *connected )
+{
+    FILETIME created, exited, kernel, user;
+    ULONG pid = 0;
+    HANDLE process;
+
+    if (!GetNamedPipeClientProcessId( pipe, &pid ) || !pid ||
+        !(process = OpenProcess( PROCESS_QUERY_INFORMATION | SYNCHRONIZE, FALSE, pid )))
+        return NULL;
+    if (!GetProcessTimes( process, &created, &exited, &kernel, &user ) || CompareFileTime( &created, connected ) > 0)
+    {
+        WARN( "the pipe's client process %lu was created after the connection: refused\n", pid );
+        CloseHandle( process );
+        return NULL;
+    }
+    return process;
+}
+
+/* The caller at the other end of the pipe. Its process's primary token is checked, and the token impersonation gives:
+ * since B147 the client's own token, recorded when it opened the pipe (its thread's, possibly impersonating someone
+ * else), bound to the connection. Both must pass. */
+static enum caller_check check_caller( HANDLE pipe, HANDLE process )
 {
     enum caller_check ret;
-    HANDLE process, token;
+    HANDLE token;
 
-    /* the query right, not only the limited one: with elevation enforced WineExplorer's server gives a process's token
-     * only to a handle with PROCESS_QUERY_INFORMATION (server/token.c, open_token) */
-    if (!pid || !(process = OpenProcess( PROCESS_QUERY_INFORMATION, FALSE, pid )))
-        return CALLER_OTHER_USER;
-    if (!OpenProcessToken( process, TOKEN_QUERY, &token ))
-    {
-        CloseHandle( process );
-        return CALLER_OTHER_USER;
-    }
-    CloseHandle( process );
+    if (!process || !OpenProcessToken( process, TOKEN_QUERY, &token )) return CALLER_OTHER_USER;
     ret = check_token( token );
     CloseHandle( token );
     if (ret != CALLER_OK) return ret;
@@ -235,23 +250,26 @@ static void answer( const struct request *req, struct reply *reply )
     provider_answer( req, reply );
 }
 
-/* the executable of the pipe's client process (allocated), or NULL */
-static WCHAR *client_program( ULONG pid )
+/* the executable of the pipe's client process (allocated), or NULL; the process is the one held for the connection */
+static WCHAR *client_program( HANDLE process )
 {
     WCHAR path[MAX_PATH];
     DWORD len = ARRAY_SIZE(path);
-    HANDLE process;
-    BOOL ok;
 
-    if (!pid || !(process = OpenProcess( PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid ))) return NULL;
-    ok = QueryFullProcessImageNameW( process, 0, path, &len );
-    CloseHandle( process );
-    return ok ? strdupW( path ) : NULL;
+    if (!process || !QueryFullProcessImageNameW( process, 0, path, &len )) return NULL;
+    return strdupW( path );
 }
+
+struct client
+{
+    HANDLE   pipe;
+    FILETIME connected;  /* when the connection was seen, before the client thread started */
+};
 
 static DWORD WINAPI client_thread( void *arg )
 {
-    HANDLE pipe = arg;
+    struct client *client = arg;
+    HANDLE pipe = client->pipe, process;
     struct request req;
     struct reply reply;
     char *buffer, *out;
@@ -261,8 +279,10 @@ static DWORD WINAPI client_thread( void *arg )
     BOOL checked = FALSE, ok;
     ULONG pid = 0;
 
-    /* a pipe's client process is fixed for the connection */
-    if (!GetNamedPipeClientProcessId( pipe, &pid )) pid = 0;
+    /* a pipe's client process is fixed for the connection: opened now, before anything is read, and held (B255) */
+    process = open_client( pipe, &client->connected );
+    free( client );
+    pid = process ? GetProcessId( process ) : 0;
     buffer = malloc( TOKENBROKER_MAX_MESSAGE );
     out = malloc( TOKENBROKER_MAX_MESSAGE );
     event = CreateEventW( NULL, TRUE, FALSE, NULL );
@@ -274,7 +294,7 @@ static DWORD WINAPI client_thread( void *arg )
         if (!checked)
         {
             checked = TRUE;
-            if ((check = check_caller( pipe, pid )) == CALLER_OTHER_USER)
+            if ((check = check_caller( pipe, process )) == CALLER_OTHER_USER)
             {
                 WARN( "a client of another user was refused\n" );
                 break;
@@ -290,7 +310,7 @@ static DWORD WINAPI client_thread( void *arg )
         req.client_pid = pid;
         TRACE( "request %u kind %u, prompt type %u, window %#x\n", ((struct tokenbroker_request *)buffer)->hdr.request_id,
                req.kind, req.prompt, req.window );
-        if (req.kind == TOKENBROKER_REQUEST_TOKEN) req.program_path = client_program( pid );
+        if (req.kind == TOKENBROKER_REQUEST_TOKEN) req.program_path = client_program( process );
         memset( &reply, 0, sizeof(reply) );
         if (check != CALLER_OK && req.kind != TOKENBROKER_HELLO) refuse( &req, check, &reply );
         else answer( &req, &reply );
@@ -310,6 +330,7 @@ static DWORD WINAPI client_thread( void *arg )
         if (!ok) break;
     }
 done:
+    if (process) CloseHandle( process );
     if (event) CloseHandle( event );
     free( buffer );
     free( out );
@@ -324,6 +345,7 @@ int __cdecl wmain( int argc, WCHAR *argv[] )
     WCHAR name[256], sddl[256], *sid_string;
     OVERLAPPED ov = {0};
     HANDLE token, pipe, thread;
+    struct client *client;
     DWORD session = 0, wait;
     BOOL first = TRUE;
 
@@ -337,8 +359,10 @@ int __cdecl wmain( int argc, WCHAR *argv[] )
     CloseHandle( token );
     if (!own_sid || !ConvertSidToStringSidW( own_sid, &sid_string )) return 1;
     swprintf( name, ARRAY_SIZE(name), L"%s%s", TOKENBROKER_PIPE_PREFIX, sid_string );
-    /* the user only: full control for the user's SID, nothing for anyone else */
-    swprintf( sddl, ARRAY_SIZE(sddl), L"D:P(A;;GA;;;%s)", sid_string );
+    /* the user only, and without FILE_CREATE_PIPE_INSTANCE (B255): read, write and attributes, so another process of
+     * the user (a Low one included) cannot add instances and take the broker's callers; this process made the pipe and
+     * adds its own instances without the right (server/named_pipe.c, create_named_pipe) */
+    swprintf( sddl, ARRAY_SIZE(sddl), L"D:P(A;;0x12018b;;;%s)", sid_string );
     LocalFree( sid_string );
     if (!(ov.hEvent = CreateEventW( NULL, TRUE, FALSE, NULL ))) return 1;
     cache_load();
@@ -379,10 +403,19 @@ int __cdecl wmain( int argc, WCHAR *argv[] )
                 continue;
             }
         }
+        if (!(client = malloc( sizeof(*client) )))
+        {
+            DisconnectNamedPipe( pipe );
+            CloseHandle( pipe );
+            continue;
+        }
+        client->pipe = pipe;
+        GetSystemTimeAsFileTime( &client->connected );
         InterlockedIncrement( &active_clients );
-        if (!(thread = CreateThread( NULL, 0, client_thread, pipe, 0, NULL )))
+        if (!(thread = CreateThread( NULL, 0, client_thread, client, 0, NULL )))
         {
             InterlockedDecrement( &active_clients );
+            free( client );
             DisconnectNamedPipe( pipe );
             CloseHandle( pipe );
             continue;

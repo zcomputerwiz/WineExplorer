@@ -25,12 +25,13 @@
  * through (TokenWinePackage, wine/include/winternl.h), bypassing the activation manager and its
  * gate, to check what the server itself refuses:
  *
- *   context-negatives.exe AUMID FULL_NAME APP_EXE OTHER_EXE CORRUPT_AUMID [CORRUPT_AUMID...]
+ *   context-negatives.exe AUMID FULL_NAME APP_EXE OTHER_EXE CORRUPT_AUMID CONTROL_AUMID [CORRUPT_AUMID...]
  *
  * AUMID names a registered application, FULL_NAME its package, APP_EXE the executable of its
  * catalog record, OTHER_EXE any other program, CORRUPT_AUMID an application whose record is
- * malformed (each further one too: the runner writes records with a bad line of each kind). It is
- * meaningless on Windows and exits with 77 there.
+ * malformed, CONTROL_AUMID one whose record is good but whose executable does not exist (the
+ * further CORRUPT_AUMIDs: the runner writes records like the control's with a bad line of each
+ * kind). It is meaningless on Windows and exits with 77 there.
  */
 
 #include <windows.h>
@@ -115,7 +116,7 @@ int wmain( int argc, WCHAR **argv )
     ULONG size;
     int ran, i;
 
-    if (argc < 6) return 2;
+    if (argc < 7) return 2;
     if (!GetProcAddress( GetModuleHandleW( L"ntdll.dll" ), "wine_get_version" )) return 77;
 
     /* an unpackaged process has no context */
@@ -147,11 +148,14 @@ int wmain( int argc, WCHAR **argv )
     /* a malformed record is an error, not "no package" */
     status = set_package( token, argv[5] );
     check( status == (NTSTATUS)0xc0000102, "corrupt_record", "status %#lx", status );
-    for (i = 6; i < argc; i++)
+    /* the control: the bad records' root and app line alone are good, so only the executable is missing */
+    status = set_package( token, argv[6] );
+    check( status == (NTSTATUS)0xc0000034, "control_record", "%ls: status %#lx", argv[6], status );
+    for (i = 7; i < argc; i++)
     {
         char name[64];
 
-        snprintf( name, sizeof(name), "corrupt_record_%d", i - 5 );
+        snprintf( name, sizeof(name), "corrupt_record_%d", i - 6 );
         status = set_package( token, argv[i] );
         check( status == (NTSTATUS)0xc0000102, name, "%ls: status %#lx", argv[i], status );
     }

@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: GPL-2.0-or-later; Copyright 2026 WineExplorer contributors -->
+<Package xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
+         xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
+         xmlns:desktop="http://schemas.microsoft.com/appx/manifest/desktop/windows10"
+         xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
+         IgnorableNamespaces="uap desktop rescap">
+  <Identity Name="@NAME@" Publisher="@PUBLISHER@" Version="@VERSION@" ProcessorArchitecture="@ARCH@" />
+  <Properties><DisplayName>WineExplorer App Services</DisplayName><PublisherDisplayName>WineExplorer</PublisherDisplayName><Logo>logo.png</Logo></Properties>
+  <Dependencies><TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.17763.0" MaxVersionTested="10.0.26100.0" /></Dependencies>
+  <Resources><Resource Language="en-us" /></Resources>
+  <Applications>
+    <!-- runs the checks; hosts a service of its own (as the Store does) and starts the full-trust companion -->
+    <Application Id="Client" Executable="appsvc.exe" EntryPoint="appsvc.App">
+      <uap:VisualElements DisplayName="WineExplorer App Services (Client)" Description="App service client probe" BackgroundColor="transparent" Square150x150Logo="logo.png" Square44x44Logo="small.png" />
+      <Extensions>
+        <uap:Extension Category="windows.appService"><uap:AppService Name="com.wineexplorer.self" /></uap:Extension>
+        <desktop:Extension Category="windows.fullTrustProcess" Executable="companion.exe">
+          <desktop:FullTrustProcess><desktop:ParameterGroup GroupId="Second" Parameters="second run" /></desktop:FullTrustProcess>
+        </desktop:Extension>
+      </Extensions>
+    </Application>
+    <!-- hosts the probe service (BackgroundActivated, no background task entry point); an executable of its own
+         (appsvc.exe under another name): with the client's executable, Windows serves it in the running client -->
+    <Application Id="Provider" Executable="provider.exe" EntryPoint="appsvc.App">
+      <uap:VisualElements DisplayName="WineExplorer App Services (Provider)" Description="App service provider probe" BackgroundColor="transparent" Square150x150Logo="logo.png" Square44x44Logo="small.png" />
+      <Extensions>
+        <uap:Extension Category="windows.appService"><uap:AppService Name="com.wineexplorer.probe" /></uap:Extension>
+      </Extensions>
+    </Application>
+    <!-- the full-trust companion, as an application of its own (as the Store's desktop extension is) -->
+    <Application Id="Companion" Executable="companion.exe" EntryPoint="Windows.FullTrustApplication">
+      <uap:VisualElements DisplayName="WineExplorer App Services (Companion)" Description="Full-trust companion" BackgroundColor="transparent" Square150x150Logo="logo.png" Square44x44Logo="small.png" AppListEntry="none" />
+    </Application>
+  </Applications>
+  <Capabilities><rescap:Capability Name="runFullTrust" /></Capabilities>
+</Package>
