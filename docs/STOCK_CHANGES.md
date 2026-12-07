@@ -135,7 +135,7 @@ completion list, and the review changes for batch 1175, rebased on Wine developm
 * Why: the driver sent the native client the old physical client size at the new scale, before the shell's `WM_DPICHANGED`
   resize, so the client was asked for 1.5 or 2/3 of its size and the frame followed (B231).
 
-## winewayland.drv and wexcomp: a hosted layout carries its frame's extent and scale (D6 follow-up 1, never drop; WAYLAND_SCALE_TRANSACTION.md, branches `claude/d6-never-drop`: Wine 99c72bc8, wexcomp 25e097ac, 2026-12-07)
+## winewayland.drv and wexcomp: a hosted layout carries its frame's extent and scale (D6 follow-up 1, never drop; WAYLAND_SCALE_TRANSACTION.md, branches `claude/d6-never-drop`: Wine 99c72bc8, wexcomp 25e097ac, 20451333, 378931f5, d2d43491, 2026-12-07)
 
 * wexcomp, `protocols/wex-window-v1.xml`: manager version 19. `wex_window_v1.configure_foreign_frame(serial, x, y,
   width, height, frame_width, frame_height, scale)`: `configure_foreign` plus the frame's logical size for the layout and
