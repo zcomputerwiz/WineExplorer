@@ -23,6 +23,11 @@
 #           geometry, so it must end within its 2 s bound (adopted again, or the native stands alone), not wait for
 #           Wine's next request; the group must be adopted again after the restore (Wine sends nothing new for a restore
 #           to the same box); and the case must pass.
+#   FRAMELATE=1 (D6 follow-up 1, never drop) wexcomp's WEX_TEST_FRAME_LATE=N times the Nth layout transaction out a few
+#           milliseconds after its configure, before the frame answers. With the driver's configure_foreign_frame the group
+#           is kept at the box and the extent Wine announced (no "adopted again" line, no drop) and the frame is waited
+#           for; the case must pass. FRAMESTUCK=1 uses WEX_TEST_FRAME_STUCK=N instead: the wait also ignores the frame, so
+#           its 2 s bound must fire and clip, still without an adoption. Points from DROPS.
 DROPS=${DROPS:-1 2 3 4 5 6 7 8 9 10}
 MODES=${MODES:-off waylanddpi}
 OUT=${OUT:-/root/gd-out}
@@ -74,6 +79,38 @@ if [ -n "$MINDROP" ]; then
         else echo "PASS drop while minimized ($mode): $ended of $hooks adoptions ended within 2 s, the group back after each restore, the case passes"; fi
     done
     [ "$RC" = 0 ] && echo "PASS a drop while minimized ends in the bound" || echo "FAIL (logs in $OUT)"
+    exit $RC
+fi
+if [ -n "$FRAMELATE$FRAMESTUCK" ]; then
+    hookvar=WEX_TEST_FRAME_LATE; what="frame late"
+    [ -n "$FRAMESTUCK" ] && { hookvar=WEX_TEST_FRAME_STUCK; what="frame stuck"; }
+    for mode in $MODES; do
+        for n in $DROPS; do
+            o=$OUT/${hookvar#WEX_TEST_}-$mode-$n; mkdir -p "$o"
+            experimental=; [ "$mode" = off ] || experimental=$mode
+            env $hookvar=$n "${native_env[@]}" ${experimental:+WINE_EXPERIMENTAL=$experimental} OUT="$o" CASE=$CASE \
+                OUTPUTS=2 NAMES=foot bash "$SELF_DIR/wayland-placement-cases.sh" > "$o/result.txt" 2>&1
+            hook=$(grep -c 'test hook: layout transaction .* times out before its frame answers' "$o/comp.log" 2>/dev/null)
+            kept=$(grep -c 'layout kept before the frame answered' "$o/comp.log" 2>/dev/null)
+            adopted=$(grep -cE 'adopted again|dropping the group' "$o/comp.log" 2>/dev/null)
+            bound=$(grep -c 'did not reach the extent its layout announced' "$o/comp.log" 2>/dev/null)
+            if grep -q 'Assertion' "$o/comp.log"; then echo "FAIL $what at transaction $n ($mode): wexcomp asserted"; RC=1
+            elif [ "${hook:-0}" = 0 ]; then
+                echo "FAIL $what at transaction $n ($mode): the hook did not fire (no such transaction, or an older wexcomp)"; RC=1
+            elif [ "${kept:-0}" = 0 ]; then
+                echo "FAIL $what at transaction $n ($mode): the group was not kept at the announced extent (a driver without configure_foreign_frame?)"; RC=1
+            elif [ "${adopted:-0}" != 0 ]; then
+                echo "FAIL $what at transaction $n ($mode): $adopted adoption or drop lines (never drop)"; RC=1
+            elif [ -n "$FRAMESTUCK" ] && [ "${bound:-0}" = 0 ]; then
+                echo "FAIL $what at transaction $n ($mode): the wait's 2 s bound did not fire"; RC=1
+            elif grep -q '^PASS placement case' "$o/result.txt"; then
+                echo "PASS $what at transaction $n ($mode): kept $kept time(s), no adoption${FRAMESTUCK:+, the bound fired $bound time(s)}, the case passes"
+            else
+                echo "FAIL $what at transaction $n ($mode):"; grep '^FAIL' "$o/result.txt" | head -4 | sed 's/^/    /'; RC=1
+            fi
+        done
+    done
+    [ "$RC" = 0 ] && echo "PASS a layout that times out before its frame answers keeps the group" || echo "FAIL (logs in $OUT)"
     exit $RC
 fi
 # The unforced SNAP run is also the regression for KNOWN_BUGS BINT-5: under waylanddpi a native that answers its first

@@ -135,6 +135,26 @@ completion list, and the review changes for batch 1175, rebased on Wine developm
 * Why: the driver sent the native client the old physical client size at the new scale, before the shell's `WM_DPICHANGED`
   resize, so the client was asked for 1.5 or 2/3 of its size and the frame followed (B231).
 
+## winewayland.drv and wexcomp: a hosted layout carries its frame's extent and scale (D6 follow-up 1, never drop; WAYLAND_SCALE_TRANSACTION.md, branches `claude/d6-never-drop`: Wine 99c72bc8, wexcomp 25e097ac, 2026-12-07)
+
+* wexcomp, `protocols/wex-window-v1.xml`: manager version 19. `wex_window_v1.configure_foreign_frame(serial, x, y,
+  width, height, frame_width, frame_height, scale)`: `configure_foreign` plus the frame's logical size for the layout and
+  the scale it is for (1/120). `wex_window_manager_v1.set_frame_events(enabled)`: a manager bound at 19 or later receives
+  the `frame` event only after asking (bindings at 14-18 keep the broadcast). `wex_window_v1` and
+  `wex_foreign_window_v1` are declared at 19 (they take the manager's version).
+* wexcomp, `src/protocols/wex-scene.c`: with an extent, a layout transaction takes the frame's margins from it (no ratio,
+  no earlier frame; the scene records margins only from requests), a transaction whose frame did not answer in time
+  keeps the group at the requested box and extent instead of adopting it again, and the frame is waited for, bounded by
+  a 2 s timer that clips the group to the frame. The ring is clipped to the frame's buffer. Test hooks
+  `WEX_TEST_FRAME_LATE`, `WEX_TEST_FRAME_STUCK`. Without an extent (a driver older than this), unchanged.
+* Wine, `wayland.c`: the driver binds the manager at 19 when offered (else 11, never 14-18, which would wake it on every
+  frame) and has empty `frame` and `shell_key` handlers. `wayland_wex.c` `wayland_wex_update_hosting`: at 19 it sends
+  `configure_foreign_frame` with the size of the window rectangle mapped as the frame's viewport destination and
+  `window.scale`. `wex-window-v1.xml` follows wexcomp.
+* Why: the compositor inferred the frame around the client box from an earlier frame scaled by the scale ratio; a frame
+  that lagged gave impossible margins, so a layout that timed out before the frame answered dropped and adopted the
+  group again (KNOWN_BUGS BINT-3), and the inference is also where a layout for another scale went wrong (BINT-4).
+
 ## wexcomp: hosted geometry says which configure it answers, maximized Wine windows follow a layout change, surface effects, shadow and buffer edges (D6a, B232, G1b, B233, BGFX-1, 2026-12-04)
 
 * D6a, `protocols/wex-window-v1.xml` and `src/protocols/wex-window.c` (branch `claude/wexcomp-geometry-source` c6850a70):
