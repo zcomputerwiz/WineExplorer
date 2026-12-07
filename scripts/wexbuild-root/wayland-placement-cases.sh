@@ -10,6 +10,8 @@
 #             stays maximized and fills the output's width; restore at 150%: the restored window is at its 100% top
 #             left with 1.5 times its 100% size (its device-independent size kept); back to 100%: as at the start. Then
 #             the same the other way round: maximize at 150%, back to 100% while maximized, restore at 100%.
+#   CASE=min  (minimize and restore on HEADLESS-1): minimize, restore: as at the start; maximize, minimize, restore: still
+#             maximized; restore: as at the start.
 #   CASE=dpimove: scripts/dpimove.c under Wine (DM), four awareness variants: completes, and the window is where it was put on monitor 2.
 #   CASE=dragback (OUTPUTS=1): the plain window asks for (0,0), is dragged away with a virtual pointer (wex-vpointer, VP) and back to
 #             (0,0): both drags must reach Win32; a return to a place the driver once asked for is not an echo to swallow.
@@ -169,6 +171,23 @@ if [ "$CASE" = max ]; then
         check_max "still maximized at 100%" $name "$(bbox $name-max100b $c HEADLESS-1)" 1280
         ctl "$t" $RESTORECMD >/dev/null; sleep "$SETTLE"
         check "restored at 100%" $name "$(bbox $name-res100b $c HEADLESS-1)" 100
+        echo "  $name: $(ctl "$t" state)"
+    done
+elif [ "$CASE" = min ]; then
+    for name in $NAMES; do
+        c=$(colour $name); t=$(title $name)
+        ctl "$t" min >/dev/null; sleep 4
+        echo "  $name minimized: $(ctl "$t" state)"
+        ctl "$t" restore >/dev/null; sleep 4
+        check "restored from minimized" $name "$(bbox $name-minres $c HEADLESS-1)" 100
+        ctl "$t" $MAXCMD >/dev/null; sleep 3
+        check_max "maximized" $name "$(bbox $name-minmax $c HEADLESS-1)" 1280
+        ctl "$t" min >/dev/null; sleep 4
+        echo "  $name minimized from maximized: $(ctl "$t" state)"
+        ctl "$t" restore >/dev/null; sleep 4
+        check_max "restored from minimized, maximized again" $name "$(bbox $name-minmax2 $c HEADLESS-1)" 1280
+        ctl "$t" $RESTORECMD >/dev/null; sleep 4
+        check "restored" $name "$(bbox $name-minres2 $c HEADLESS-1)" 100
         echo "  $name: $(ctl "$t" state)"
     done
 elif [ "$CASE" = move ]; then
