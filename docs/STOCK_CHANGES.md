@@ -8404,7 +8404,7 @@ Wine `claude/appsvc-3f-nits` c31242a6 (on development 15bd6090):
 
 ## BNPAD-4: DXGI factories share one wined3d adapter (2026-12-07)
 
-Wine `claude/dxgi-shared-adapter` 0b684126 (c164dc7b and the review fix; on development ac795fec):
+Wine `claude/dxgi-shared-adapter` b5377327 (c164dc7b and the review fixes; on development ac795fec):
 
 - `dlls/wined3d/directx.c` (`wined3d_init`, `wined3d_decref`), `wined3d_main.c`, `wined3d_private.h`: the wined3d
   objects made with creation flags 0 (DXGI and DXCore; Direct3D 10 and 11 make a factory for each device) share one
