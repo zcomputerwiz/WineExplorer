@@ -98,6 +98,15 @@ frame_width, frame_height, scale)`: the layout of `configure_foreign` plus the f
 scale it is for in 120ths (the encoding of `geometry_source`). Same validation and the same `configured_foreign`
 reply. `configure_foreign` stays for older clients and keeps today's inference.
 
+Versioning: the driver binds its manager at 11 on purpose (`wayland_layer.c`: "so that processes without layers do not
+receive the per-frame events of version 14"), and the window object takes the manager's version, so the new request
+needs a higher bind without that cost. Version 19 therefore also makes the manager's `frame` event opt-in for a manager
+bound at 19 or later: one is sent only after a new manager request `set_frame_events(1)` (bindings at 14-18 keep the
+broadcast, so the shell and `wayland_layer.c`'s binding at 17 see no change). The driver binds 19 when the compositor offers 19 or more and 11 otherwise (never 14-18), and
+adds empty `frame` and `shell_key` handlers to its manager listener (`shell_key` goes only to the manager that called
+`set_shell_keys`, but a listener must not have holes). With a compositor older than 19 it stays at 11 and sends
+`configure_foreign` as today.
+
 **Wine (`wayland_wex.c`, D6c's file).** With version 19 bound, `wayland_wex_update_hosting` sends
 `configure_foreign_frame` with the mapped window size and `window.scale * 120` rounded. Nothing else changes: the same
 conditions send it, and `wex_configured` handles the reply as before.
