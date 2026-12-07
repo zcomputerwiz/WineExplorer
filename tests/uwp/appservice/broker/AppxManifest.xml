@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: GPL-2.0-or-later; Copyright 2026 WineExplorer contributors -->
+<!-- the app-service broker's raw-protocol test package (run-broker.sh): Host hosts the in-process services (its Id
+     sorts first), Other may not host; com.wineexplorer.task has a background-task EntryPoint (not served yet) -->
+<Package xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
+         xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
+         IgnorableNamespaces="uap">
+  <Identity Name="WineExplorer.BrokerTest" Publisher="CN=WineExplorer Broker Test" Version="1.0.0.0" ProcessorArchitecture="@ARCH@" />
+  <Properties><DisplayName>Broker test</DisplayName><PublisherDisplayName>WineExplorer</PublisherDisplayName><Logo>logo.png</Logo></Properties>
+  <Dependencies><TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.17763.0" MaxVersionTested="10.0.26100.0" /></Dependencies>
+  <Resources><Resource Language="en-us" /></Resources>
+  <Applications>
+    <Application Id="Other" Executable="brokertest.exe" EntryPoint="Windows.FullTrustApplication">
+      <uap:VisualElements DisplayName="Other" Description="Other" BackgroundColor="transparent" Square150x150Logo="logo.png" Square44x44Logo="logo.png" />
+      <Extensions>
+        <uap:Extension Category="windows.appService"><uap:AppService Name="com.wineexplorer.other" /></uap:Extension>
+        <uap:Extension Category="windows.appService" EntryPoint="Tasks.Task"><uap:AppService Name="com.wineexplorer.task" /></uap:Extension>
+      </Extensions>
+    </Application>
+    <Application Id="Host" Executable="brokertest.exe" EntryPoint="Windows.FullTrustApplication">
+      <uap:VisualElements DisplayName="Host" Description="Host" BackgroundColor="transparent" Square150x150Logo="logo.png" Square44x44Logo="logo.png" />
+      <Extensions>
+        <uap:Extension Category="windows.appService"><uap:AppService Name="com.wineexplorer.probe" /></uap:Extension>
+      </Extensions>
+    </Application>
+  </Applications>
+</Package>

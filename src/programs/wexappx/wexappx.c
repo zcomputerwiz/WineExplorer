@@ -100,43 +100,38 @@ static BOOL load_package_family_functions(void)
 #define MAX_TOTAL_SIZE     (512u * 1024 * 1024)
 #define MAX_RATIO          200
 #define MAX_MANIFEST_SIZE  (1024 * 1024)
-#define MAX_REL_PATH       512
 #define MAX_RECORD_CHARS   200000
 #define MAX_ITEMS          4096
 
 struct entry
 {
-    WCHAR  name[MAX_REL_PATH + 1];   /* relative path with backslashes */
+    WCHAR  name[WEX_RECORD_REL_PATH_MAX + 1];   /* relative path with backslashes */
     DWORD  method, crc, comp_size, size, offset;
 };
 
 struct item   /* an application or an activatable class of the manifest */
 {
     WCHAR id[256];
-    WCHAR path[MAX_REL_PATH + 1];
+    WCHAR path[WEX_RECORD_REL_PATH_MAX + 1];
     WCHAR entry[257];   /* the EntryPoint of an application, if it has one */
 };
 
 #define MAX_DEPENDENCIES 16
-/* the catalog reader's limits (wine/server/uwp_context.h) */
-#define MAX_APPS             100    /* the manifest schema's limit of applications in a package */
-#define MAX_APP_SERVICES     256
-#define MAX_FULLTRUST        256
-#define MAX_SERVICE_NAME     255
-#define MAX_PARAMETER_GROUP  1024   /* "GroupId=Parameters" */
+/* the catalog reader's limits are the shared grammar's: WEX_RECORD_REL_PATH_MAX, WEX_RECORD_APPS_MAX,
+ * WEX_RECORD_SERVICES_MAX, WEX_RECORD_FULLTRUST_MAX, WEX_RECORD_SERVICE_NAME_MAX, WEX_RECORD_PARAMETER_GROUP_MAX */
 
 struct app_service   /* a windows.appService extension of an application */
 {
     unsigned int app;               /* index in apps */
-    WCHAR name[MAX_SERVICE_NAME + 1];
+    WCHAR name[WEX_RECORD_SERVICE_NAME_MAX + 1];
     WCHAR entry[257];               /* the EntryPoint of a background task, if it has one */
 };
 
 struct fulltrust   /* a windows.fullTrustProcess extension of an application: one per parameter group */
 {
     unsigned int app;               /* index in apps */
-    WCHAR path[MAX_REL_PATH + 1];
-    WCHAR group[MAX_PARAMETER_GROUP + 1];   /* "GroupId=Parameters", empty for the launch without a group */
+    WCHAR path[WEX_RECORD_REL_PATH_MAX + 1];
+    WCHAR group[WEX_RECORD_PARAMETER_GROUP_MAX + 1];   /* "GroupId=Parameters", empty for the launch without a group */
 };
 
 struct dependency   /* a PackageDependency of the manifest */
@@ -159,9 +154,9 @@ struct manifest
     WCHAR        arch[32];
     struct item *apps, *classes;
     unsigned int app_count, class_count;
-    struct app_service *services;  /* MAX_APP_SERVICES, allocated when the manifest has any */
+    struct app_service *services;  /* WEX_RECORD_SERVICES_MAX, allocated when the manifest has any */
     unsigned int service_count;
-    struct fulltrust *fulltrust;   /* MAX_FULLTRUST, allocated when the manifest has any */
+    struct fulltrust *fulltrust;   /* WEX_RECORD_FULLTRUST_MAX, allocated when the manifest has any */
     unsigned int fulltrust_count;
 };
 
@@ -263,7 +258,7 @@ static BOOL convert_entry_name( const BYTE *raw, unsigned int len, WCHAR *name )
         }
         else if (ch == '/') ch = '\\';
         else if (ch == '\\') return FALSE;
-        if (pos >= MAX_REL_PATH) return FALSE;
+        if (pos >= WEX_RECORD_REL_PATH_MAX) return FALSE;
         name[pos++] = ch;
     }
     name[pos] = 0;
@@ -504,12 +499,7 @@ static BOOL valid_group_id( const WCHAR *id )
     size_t i, len = wcslen( id );
 
     if (!len) return FALSE;
-    for (i = 0; i < len; i++)
-    {
-        WCHAR ch = id[i];
-        if (!((ch >= '0' && ch <= '9') || (ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z') || ch == '.' || ch == '-'))
-            return FALSE;
-    }
+    for (i = 0; i < len; i++) if (!wex_record_name_char( id[i] )) return FALSE;
     return TRUE;
 }
 
@@ -521,15 +511,15 @@ static int add_app_service( struct manifest *manifest, int app, const WCHAR *nam
     unsigned int i;
 
     if (app < 0) return fail( L"an app service outside an application in the manifest" );
-    if (!valid_record_text( name, MAX_SERVICE_NAME ) || (entry[0] && !valid_entry_point( entry )))
+    if (!valid_record_text( name, WEX_RECORD_SERVICE_NAME_MAX ) || (entry[0] && !valid_entry_point( entry )))
         return fail( L"unsupported app service declaration in the manifest" );
     /* the name is unique in the package, ignoring case (MakeAppx refuses a duplicate) */
     for (i = 0; i < manifest->service_count; i++)
         if (!wcsicmp( manifest->services[i].name, name ))
             return fail( L"the manifest declares the app service %s twice", name );
-    if (!manifest->services && !(manifest->services = calloc( MAX_APP_SERVICES, sizeof(*manifest->services) )))
+    if (!manifest->services && !(manifest->services = calloc( WEX_RECORD_SERVICES_MAX, sizeof(*manifest->services) )))
         return fail( L"out of memory" );
-    if (manifest->service_count >= MAX_APP_SERVICES) return fail( L"the manifest declares too many app services" );
+    if (manifest->service_count >= WEX_RECORD_SERVICES_MAX) return fail( L"the manifest declares too many app services" );
     service = &manifest->services[manifest->service_count++];
     service->app = app;
     wcscpy( service->name, name );
@@ -546,8 +536,8 @@ static int add_fulltrust( struct manifest *manifest, int app, const WCHAR *path,
 
     if (app < 0) return fail( L"a full-trust process outside an application in the manifest" );
     if (!valid_relative_path( path )) return fail( L"unsupported full-trust process executable %s in the manifest", path );
-    if (group_id[0] && (!valid_group_id( group_id ) || (parameters[0] && !valid_record_text( parameters, MAX_PARAMETER_GROUP )) ||
-                        wcslen( group_id ) + 1 + wcslen( parameters ) > MAX_PARAMETER_GROUP))
+    if (group_id[0] && (!valid_group_id( group_id ) || (parameters[0] && !valid_record_text( parameters, WEX_RECORD_PARAMETER_GROUP_MAX )) ||
+                        wcslen( group_id ) + 1 + wcslen( parameters ) > WEX_RECORD_PARAMETER_GROUP_MAX))
         return fail( L"unsupported parameter group %s in the manifest", group_id );
     for (i = 0; i < manifest->fulltrust_count; i++)
     {
@@ -562,9 +552,9 @@ static int add_fulltrust( struct manifest *manifest, int app, const WCHAR *path,
             return fail( L"application %s declares the full-trust parameter group %s twice", manifest->apps[app].id,
                          group_id[0] ? group_id : L"(none)" );
     }
-    if (!manifest->fulltrust && !(manifest->fulltrust = calloc( MAX_FULLTRUST, sizeof(*manifest->fulltrust) )))
+    if (!manifest->fulltrust && !(manifest->fulltrust = calloc( WEX_RECORD_FULLTRUST_MAX, sizeof(*manifest->fulltrust) )))
         return fail( L"out of memory" );
-    if (manifest->fulltrust_count >= MAX_FULLTRUST) return fail( L"the manifest declares too many full-trust processes" );
+    if (manifest->fulltrust_count >= WEX_RECORD_FULLTRUST_MAX) return fail( L"the manifest declares too many full-trust processes" );
     line = &manifest->fulltrust[manifest->fulltrust_count++];
     line->app = app;
     wcscpy( line->path, path );
@@ -574,13 +564,13 @@ static int add_fulltrust( struct manifest *manifest, int app, const WCHAR *path,
 
 static int parse_manifest( const BYTE *data, DWORD size, struct manifest *manifest )
 {
-    WCHAR ext_entry[257] = L"", ext_exe[MAX_REL_PATH + 1] = L"", group_id[MAX_PARAMETER_GROUP + 1],
-          parameters[MAX_PARAMETER_GROUP + 1], service_name[MAX_SERVICE_NAME + 1];
+    WCHAR ext_entry[257] = L"", ext_exe[WEX_RECORD_REL_PATH_MAX + 1] = L"", group_id[WEX_RECORD_PARAMETER_GROUP_MAX + 1],
+          parameters[WEX_RECORD_PARAMETER_GROUP_MAX + 1], service_name[WEX_RECORD_SERVICE_NAME_MAX + 1];
     int current_app = -1;   /* the Application element being read */
     IXmlReader *reader = NULL;
     IStream *stream = NULL;
     XmlNodeType type;
-    WCHAR server_path[MAX_REL_PATH + 1] = L"", category[128], value[256];
+    WCHAR server_path[WEX_RECORD_REL_PATH_MAX + 1] = L"", category[128], value[256];
     BOOL in_server = FALSE, in_path = FALSE, have_identity = FALSE, in_framework = FALSE, in_display = FALSE;
     unsigned int first_class = 0, i;
     const WCHAR *name, *text;
@@ -676,9 +666,9 @@ static int parse_manifest( const BYTE *data, DWORD size, struct manifest *manife
                     fail( L"the manifest declares the application %s twice", app->id );
                     goto done;
                 }
-                if (manifest->app_count > MAX_APPS)
+                if (manifest->app_count > WEX_RECORD_APPS_MAX)
                 {
-                    fail( L"the manifest declares more than %u applications", MAX_APPS );
+                    fail( L"the manifest declares more than %u applications", WEX_RECORD_APPS_MAX );
                     goto done;
                 }
                 current_app = empty ? -1 : manifest->app_count - 1;
@@ -778,7 +768,7 @@ static int parse_manifest( const BYTE *data, DWORD size, struct manifest *manife
         {
             UINT len;
 
-            if (FAILED(IXmlReader_GetValue( reader, &text, &len )) || len > MAX_REL_PATH || server_path[0])
+            if (FAILED(IXmlReader_GetValue( reader, &text, &len )) || len > WEX_RECORD_REL_PATH_MAX || server_path[0])
             {
                 fail( L"unsupported in-process server path in the manifest" );
                 goto done;
@@ -1133,7 +1123,7 @@ static void remove_tree( const WCHAR *dir )
 
 struct block_file
 {
-    WCHAR name[MAX_REL_PATH + 1];
+    WCHAR name[WEX_RECORD_REL_PATH_MAX + 1];
     ULONGLONG size;
     BYTE (*hashes)[32];
     unsigned int blocks;
@@ -1187,7 +1177,7 @@ static BOOL block_name( const WCHAR *text, WCHAR *name )
             if (ch == '/' || ch == '\\' || !ch) return FALSE;
         }
         else if (ch == '/') return FALSE;
-        if (pos >= MAX_REL_PATH) return FALSE;
+        if (pos >= WEX_RECORD_REL_PATH_MAX) return FALSE;
         name[pos++] = ch;
     }
     name[pos] = 0;
@@ -1248,7 +1238,7 @@ static int load_blockmap(void)
     while (IXmlReader_Read( reader, &type ) == S_OK)
     {
         const WCHAR *name;
-        WCHAR text[MAX_REL_PATH * 3 + 1], decoded[MAX_REL_PATH + 1];
+        WCHAR text[WEX_RECORD_REL_PATH_MAX * 3 + 1], decoded[WEX_RECORD_REL_PATH_MAX + 1];
 
         if (type != XmlNodeType_Element || FAILED(IXmlReader_GetLocalName( reader, &name, NULL ))) continue;
         if (!wcscmp( name, L"File" ))

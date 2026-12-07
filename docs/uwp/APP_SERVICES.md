@@ -127,7 +127,12 @@ the broker treats the record as corrupt. The checks:
 **One grammar.** The record's form rules and cross-checks live in one Wine header of static inline functions,
 `include/wine/wex_appx_record.h` (`wex_record_check` for a whole record, plus the field validators). The server's
 reader, `wexappx` and the broker all use it; `wexappx` runs `wex_record_check` on every record before it writes it.
-Only `kernelbase`'s package-information reader stays lenient (it reads, and never decides on, a record).
+Two readers are still lenient: `kernelbase`'s package-information reader, and the server's walk over the records of
+a package's dependencies (`append_framework_classes`, `dependency_classes` in `server/uwp_context.c`). The second
+changes in a Wine commit of its own, with its own review because it changes behaviour: the server runs
+`wex_record_check` on each dependency's record, and a corrupt framework record makes the dependent application's
+context corrupt. That fails closed, as Windows refuses to launch an application whose framework is broken.
+`wex_record_check` needs about 20 KB of stack; its callers run it on ordinary thread stacks.
 
 **Dependencies fail closed (phase 3f).** The server checks the record of every dependency of the package it makes a
 context for, as strictly as the package's own. A dependency's record that fails the check (framework or not), or that
@@ -152,11 +157,50 @@ record is older).
 One broker per user and session, started on demand, never in session 0: the token broker's pattern
 (`src/programs/tokenbroker`), pipe name `\\.\pipe\WexAppService-<user SID>-<session>`, created with
 `wex_pipe_create_instances`, a DACL for the user and `wex_pipe_grant_appcontainers` so that AppContainer
-processes reach it. Clients check the server with `wex_pipe_server_is`.
+processes reach it.
 
-* **Caller identity** comes from `NtQueryWexPipeCallerBinding`: the process, its token, and through
-  `TokenWinePackage` the caller's package family and application (empty for a desktop program). Nothing the client
-  says about itself is trusted.
+* **Every client checks the server first** (a requirement of the client commit): `wex_pipe_server_is` (the image
+  `appservicebroker.exe` in the system directory, running with an ordinary token) once per connection, before it
+  sends anything.
+* **One instance.** The pipe's descriptor gives the user and AppContainers read and write but never
+  `FILE_CREATE_PIPE_INSTANCE` (`0x12018b` for both), and an OWNER RIGHTS ACE with the same mask takes the owner's
+  implicit `WRITE_DAC` away. The Wine server lets the creator of a pipe add instances and checks that right for every
+  other process (B162), so a second broker's create fails and it exits at once. `FILE_FLAG_FIRST_PIPE_INSTANCE`,
+  which the first create asks for, adds Windows' own refusal once Wine honours it (B252; Wine ignored it until then).
+  There is no named object besides the pipe: a mutex would be a second name that anything in the session's `Local\`
+  namespace could create first.
+* **Own token.** The broker runs with an ordinary token only (`wex_token_is_ordinary` on itself: not an
+  AppContainer, not restricted, medium integrity or above) and exits otherwise. A client never starts it with its own
+  `CreateProcess`, which would give an AppContainer client's token to the broker. The starter is a D-Bus request
+  through `wexhost` (the project's rule: D-Bus over spawning), which starts `appservicebroker.exe` in the caller's
+  session with the session's ordinary token; the client commit adds it. Until then only tests start the broker,
+  from a desktop program.
+* **Fixed paths.** The machine catalog is always `C:\ProgramData\WineExplorer\appx-catalog`, the path the Wine server
+  reads (`server/uwp_context.c`), never `%ProgramData%` from an inherited environment. The user catalog is the
+  prefix directory's `appx-catalog`, found through `WINECONFIGDIR`: ntdll sets that variable from the prefix it runs
+  in at every process start, over any value the parent passed (`dlls/ntdll/unix/env.c`, `add_dynamic_environment`,
+  on both the first process's and a child's start), so a parent cannot point the broker at another catalog.
+
+* **Caller identity** combines two sources and needs both to agree:
+  1. The identity is the client's token as the Wine server recorded it when the pipe was opened (B147: bound to the
+     connection, kept after the client exits), read by impersonation: `ImpersonateNamedPipeClient`,
+     `OpenThreadToken` (OpenAsSelf), `RevertToSelf`. A client that opened anonymously, or a failed impersonation, is
+     refused. A pending package context (`set_token_package`, no image checked yet) never follows a token into an
+     impersonation duplicate (B254), so a package on this token is one an executable vouched for.
+  2. The cross-check is the client process's own primary token, found by the process id the server recorded
+     (`GetNamedPipeClientProcessId`, `OpenProcess`, `OpenProcessToken`). User and session must be the broker's in
+     both, and the package full name and application id must be the same in both (or both absent). Otherwise the
+     caller is refused. A reused process id can therefore only cause a refusal, never another identity; this
+     matters most for `HOST`. What binds the identity are two server rules: a thread token is always an
+     impersonation token (B257, as on Windows) and a pending context never reaches an impersonation duplicate
+     (B254). The cross-check is defence in depth. Before B257 it was the only guard against a pending package on a
+     primary token used as the thread token to open the pipe and then settled by starting the package's image with
+     it (`CreateProcessAsUser`); `brokertest`'s token swap case covers that route (with B257: `ERROR_BAD_TOKEN_TYPE`
+     at `SetThreadToken`).
+
+  Through `TokenWinePackage` the identity gives the caller's package family and application (empty for a desktop
+  program). Nothing the client says about itself is trusted. (`NtQueryWexPipeCallerBinding` is answered for session
+  0's system role only; measured in the phase 3 lab, 0xc0000022.)
 * **Open:** `OPEN {family, name}` → the broker reads the catalogs the caller can see (the user's prefix catalog and
   the machine catalog, the same lookup `set_token_package` does), under the same strict grammar as the server's
   reader (one shared parser, never a lenient third one). It finds the service by name, compared case-insensitively,
@@ -195,6 +239,49 @@ processes reach it. Clients check the server with `wex_pipe_server_is`.
     interleave.
   * (c) A sender that dies, or whose pipe breaks, in the middle of a frame gives the receiver `CLOSED` for that
     connection. The receiver throws the partial message away and never decodes it.
+  * (c') The mirror: a receiver that dies in the middle of a frame gives the sender `CLOSED`, and the sender's
+    pending `SendMessageAsync` (and every other request of that connection) completes with the connection-closed
+    status.
+  * (d) **Admission.** The first chunk's header carries the message's whole length. Before the broker forwards that
+    chunk, it reserves the whole length against the receiving process's byte budget
+    (`BROKER_RECEIVER_BUDGET`, our choice: 256 MB). One sending process holds at most half of it
+    (`BROKER_SENDER_SHARE`, 128 MB, so a message at the cap always fits). A message that does not fit the budget
+    waits, in arrival order, until earlier messages toward that process are acknowledged; one that fits the budget
+    but not its sender's share waits for that sender's own messages, and the others go past it. Its chunks stay in
+    the broker, within the sender's window. A message larger than the share fails at once with
+    `ResourceLimitsExceeded`. The reservation is released when the receiver has acknowledged the message's last
+    byte. A message never goes on with a hole or without its reservation: a held chunk that cannot be queued, or a
+    reservation that cannot be recorded, closes the connection with `ResourceLimitsExceeded` (review R1, R5).
+  * (d') **Progress, as idle time.** A sender is idle while its window (what the broker holds for it and what the
+    receiver has not acknowledged) has room for a whole chunk, or for the rest of the message when that is less, and
+    it does not send. Its idle time is added up from the message's first chunk to its last; over 30 s in all
+    (`BROKER_PROGRESS_MS`) plus a millisecond per KB of the message (`BROKER_PROGRESS_BYTES_PER_MS`: a sender
+    streaming to a receiver that keeps up is idle between its chunks, so the allowance is a floor of about 1 MB/s,
+    161 s for 128 MB; fourth review G1) the connection closes (`ResourceLimitsExceeded`), and the message's reservation or place
+    in line goes with it (R2). Each chunk, each acknowledgement toward the sender and each admission of held chunks
+    updates it (second review C3, third review D2). A byte now and then while room is left is idle all along; a
+    sender that waits for a slow receiver is idle only between an acknowledgement and its next chunk, however long
+    the message takes; a sender that never quite fills its window is busy while there is no room for a chunk. A
+    chunk over the window (held and unacknowledged bytes together) is a protocol break, `CLOSED Unknown` (N3).
+  * (d'') **Queues.** Each message the broker queues toward a client costs its bytes plus 64. Data counts against
+    the client's cap (48 MB) and the broker's (256 MB); over either it closes its connection
+    (`ResourceLimitsExceeded`). Control messages (acknowledgements, `OPENED`, `CLOSED`, `INCOMING`, ...) are counted
+    in the broker's total too, so they take data's room, but they are refused only by the client's control cap (1 MB,
+    `BROKER_CLIENT_CONTROL`): one over it means the client does not read, and the broker ends that client (R3). A
+    full broker never ends a client that reads (C1); the control headroom is at most 64 clients times 1 MB (N7). An
+    acknowledgement is added onto one of the same connection still queued last, so a slow reader's queue grows by
+    data, not by an acknowledgement per chunk (N6). An open toward a provider whose control queue is over half its cap gets
+    `AppUnavailable` (AppServiceConnectionStatus has no resource-limits value), so other apps' opens and closes refuse
+    the opener, never end the provider (N2).
+  * (d''') **Per process.** Connections (32, both ends), opens waiting for a provider (counted with them, R4) and a
+    sender's share are added up over all of a process's pipes; the broker serves at most 64 pipes at once, and a
+    client over that waits for a pipe instance (C2). A pipe counts against its client process from connect on (the
+    process id the server recorded, the same one the caller check reads): one process has at most 8 pipes
+    (`BROKER_PIPES_PER_PROCESS`), and a pipe that sends nothing within 10 s (`BROKER_FIRST_MESSAGE_MS`) is closed, so
+    one app's silent pipes cannot take the slots (D1).
+  * (e) **Acknowledgements come from the receiving end's pipe reader**, as soon as a chunk is copied into the
+    message being assembled, never from the application's `RequestReceived` handler. A handler that calls back
+    into the other end while a large frame is arriving cannot deadlock the connection.
 
 Why a relay and not handles handed to both ends: the broker stays the only place that knows who talks to whom (both
 ends' identities, limits, closing on exit), no handle crosses into an AppContainer, and the cost (one copy per
@@ -210,6 +297,73 @@ not on the UI thread), `AppServiceRequest` with `Message`, `SendResponseAsync` a
 form of the applicationdata one (type tag, length, value; strings UTF-16; nested sets; arrays), in a header both
 ends include; a value outside the documented set (a `Uri` object, for one) fails the send with 0x8007065E
 (`ERROR_UNSUPPORTED_TYPE`), as on Windows.
+
+**Built (phase 3, 2026-12-06; Wine `claude/appsvc-client`).** `include/wine/appservice_valueset.h` is the encoding
+(every documented type and its arrays, null values, nested sets; the decoder checks every length before it
+allocates, caps nesting at 32 and created items at 2^20, and refuses unknown tags, a Boolean other than 0 or 1, a key
+twice and trailing bytes). `appservice_link.c` is the process's one pipe to its session's broker: a reader thread
+takes the broker's messages, and requests, `ServiceClosed` and incoming connections run as threadpool work items;
+sends are chunked to the pipe message, one message at a time per end, and wait for room in the window. `appservice.c`
+has the classes with the behaviour measured in phase 2 (statuses, 0x8000000E before the open and for a second
+response, `RO_E_CLOSED` after a close, a reopen after a close, an empty Success response when the provider answers
+nothing, no `ServiceClosed` on the closing end). A message over `APPSERVICE_MAX_MESSAGE` completes
+MessageSizeTooLarge without going out. Not yet: `AppServiceTriggerDetails` (phase 4), `User`/`OpenRemoteAsync`
+(remote systems are out of scope).
+
+After the client end's review (E1-E4, 2026-12-06):
+* The decoder counts a StringArray's strings against the item cap before it allocates their table (E1), and builds
+  a set from its entries sorted by key, so every insert into the ValueSet is an append (E2: 524288 keys in
+  descending order decode in about 0.4 s; a map that keeps its keys sorted would otherwise shift its tail at every
+  insert). Wine's ValueSet itself stays quadratic for applications that insert in descending order: the
+  orchestrator's general-bug item.
+* **Receiver budget (E3).** A process counts the bytes of the messages it received, from their first chunk until
+  the buffer is gone (a request's: until the request object is destroyed, since its decoded message stands for the
+  bytes; a response's: when its waiter has decoded it). Over `APPSERVICE_RECEIVER_BUDGET` (the largest message plus
+  two windows) acknowledgements are owed, per end, and sent as memory is freed: the broker sees a slow receiver,
+  and the sender is not charged (D2). While the complete messages alone are under the budget, the oldest message in
+  progress is still acknowledged, so partly received messages cannot hold each other up. Buffers grow with the
+  chunks received, not with the total a peer announces. Measured: 20 requests of 100 MB to a provider that holds
+  each for 6 s raise its working set by about 400 MB at most (x64 and x86); the client end before E3 grew by
+  706-718 MB in the same row, which fails it (limit 550 MB). An application that keeps an `IAppServiceRequest`
+  alive keeps its bytes counted and so slows what that process receives: intended backpressure.
+* **Provider order (E4).** A provider's end holds its requests and its close until the host's callback for that
+  connection has returned, so a request sent right after OpenAsync reaches the handler the callback subscribed.
+* One rule for the broker's token, `wex_token_is_ordinary_unelevated` (`wine/wex_pipe.h`): the broker checks its
+  own process token with it, and the client end starts the broker only when its process token (never a thread's)
+  passes it. `wex_token_is_ordinary` keeps admitting elevated tokens for its other callers (dwm_channel).
+* A request that comes after its end closed is not raised (work items are not ordered).
+* After the broker's pipe breaks, a process that hosted registers again (one rehoster per process): after 1, 2, 4 ...
+  s, at most 60 s apart, 20 tries per outage, starting a new broker if it may. A HOSTED ends the outage (the next
+  break starts from 1 s again); a refusal (E_ACCESSDENIED) or the last try gives up with an ERR. Work that cannot be
+  queued (thread pool exhausted) is cleaned up outside the link's lock; a provider's INCOMING then runs on the
+  reader thread, so its held requests are not held forever. Fixture: the broker is killed and kept away 2.5 s six
+  times; each time the same provider process answers again.
+
+**Who starts the broker (orchestrator's decision, 2026-12-06).** In phase 3 the client end starts it: when no broker
+pipe exists and the caller's token is ordinary (not AppContainer, Low, restricted or elevated), it runs
+`system32\appservicebroker.exe` by its absolute path, with no arguments and no inherited handles, waits up to 5 s for
+the pipe, and still checks with `wex_pipe_server_is` that the server is that image before it sends anything. An
+AppContainer caller never starts it and gets AppUnavailable while no broker runs (KNOWN_BUGS BAPPS-1, a phase 3
+limitation). That is closed before phase 4, in its own reviewed commit, by a session starter: a D-Bus-activatable
+session service of wexhost (a `.service` file on the session bus, not explorer.exe) that starts only
+`system32\appservicebroker.exe` in the caller's session through Wine, rate-limited, one start in flight per session.
+Anything heavier is asked of the orchestrator first.
+
+**The provider end before phase 4.** `WexAppServiceHost( callback, context )` is a private export of
+`windows.applicationmodel` (`include/wine/appservice_host.h`), for `windows.applicationmodel` itself, phase 4's
+`twinapi.appcore` and the phase 3 fixture only. It sends HOST and so bypasses nothing: the broker decides from the
+caller's own token, and a desktop program or another package's process gets E_ACCESSDENIED. Each connection opened
+toward the package's in-process services then comes to the callback as the provider's `AppServiceConnection`, with
+the caller's family (empty for a desktop program). Phase 4 moves the fixture to `BackgroundActivated`.
+
+**Fixture (`tests/uwp/appservice/client`, `run-client.sh`).** A desktop caller with no broker running and a packaged
+Host that provides `com.wineexplorer.probe` through the export, x64 and x86, 44 checks (E3's, E4's and six re-HOST cycles included): the measured errors and
+statuses, the unpackaged caller's HOST through the export refused, the caller's casing of the name and an empty
+caller family at the provider, four concurrent requests, a deferral, a request answered with nothing, a second
+response, an object value (0x8007065E), an 8 MB message, one over 128 MB (MessageSizeTooLarge), `ServiceClosed`
+Completed at the other end (on another thread) and none at the closing end, a send after either close, a reopen.
+A raw sender (the broker protocol, no memory for its messages) pipelines 20 requests of 100 MB for E3; a provider
+callback that sleeps 300 ms before subscribing checks E4. All pass at both widths.
 
 ### 4. Background activation (`twinapi.appcore`)
 
@@ -231,8 +385,11 @@ ends include; a value outside the documented set (a `Uri` object, for one) fails
   3. The process ends only after a 15 s grace period from Suspending (and not before its deferral completes or
      its deadline passes).
   4. An open that arrives during the grace period raises `CoreApplication.Resuming`, and the same process serves it.
+     Resuming is raised only after the Suspending handler and its deferral have finished: an open that arrives
+     during the deferral gets Resuming once the deferral completes.
   5. An open that arrives once the process is ending waits for it to end and then starts a fresh instance. It never
-     goes to the ending process.
+     goes to the ending process. The broker moves a provider from grace to ending as one state change under its
+     lock, the same lock an open takes to choose a provider, so no open lands in between.
   6. Whether the user launched the provider is judged when it goes idle, not when it started: a provider started
      for the background that the user activated later (it shows a window) is never ended.
   This is our stand-in, not measured Windows behaviour. When real suspend exists, step 3 becomes a suspend: the
@@ -245,8 +402,8 @@ ends include; a value outside the documented set (a `Uri` object, for one) fails
 New class (IDL from the SDK metadata). The launch is brokered, and the class itself only sends
 `LAUNCH {group}` to `appservicebroker`. The broker then:
 
-1. takes the caller's package, application and capabilities from `NtQueryWexPipeCallerBinding`, never from the
-   message. A caller without package identity or without `runFullTrust` in its token gets `E_ACCESSDENIED`.
+1. takes the caller's package, application and capabilities from the pipe client's token (§2, caller identity),
+   never from the message. A caller without package identity or without `runFullTrust` in its token gets `E_ACCESSDENIED`.
 2. reads the caller's application's `fulltrust` line for that group. An unknown group gives `E_INVALIDARG`
    (0x80070057), as on Windows.
 3. resolves the executable beneath the package root without following any link: `openat2` with
@@ -269,6 +426,8 @@ its own review before phase 5.
 | 0 | the catalog reader accepts `appservice` and `fulltrust` lines | Wine `server/uwp_context.c` | server test with such a record; a package still launches |
 | 1 | `wexappx` writes them (manifest parsing, refusal of what does not fit); the reader's cross-checks | WineExplorer, Wine `server/uwp_context.c` (written) | wexappx tests, record round trip |
 | 2 | fixture package: a client app, a provider app (in-process service), a full-trust companion that opens the service; measured on Windows 11 x64 and x86, expected list | `tests/uwp/appservice` (done) | Windows runs |
+| 3a | one record grammar (`include/wine/wex_appx_record.h`) for the server, `wexappx` and the broker | Wine, WineExplorer | done: batch 1179 |
+| 3f | the server checks every dependency's record with `wex_record_check`: a corrupt one (framework or not), or one that is there but cannot be read as a file, makes the dependent application's context corrupt; a dependency that is not installed, and a well-formed record that is not a framework's, are left out as before (behaviour change: its own commit and review) | Wine `server/uwp_context.c` (`claude/appsvc-strict-deps`) | a package with a corrupt framework record, or one replaced by a directory or a link, fails to start (0xD0000102); a good one still starts |
 | 3 | broker plus client end: open, send, respond, close, statuses | WineExplorer `src/programs`, Wine `windows.applicationmodel` | fixture on Wine x64 and x86; caller identity negatives (forged family, desktop caller) |
 | 4 | background activation (running and started provider) | Wine `twinapi.appcore` | fixture; a provider started only for the background shows no window |
 | 5 | `FullTrustProcessLauncher`; XamlShim's `OnBackgroundActivated` routing | Wine, uno-uwp | fixture's companion; a XAML provider probe |
@@ -351,6 +510,9 @@ The reviewer's items and the orchestrator's decisions on the measurements; the s
   control per connection, `CLOSED` and the partial message dropped when a sender dies mid-frame.
 * Lifecycle stand-in in §4: Suspending at about 0.5 s idle, end after a 15 s grace period, Resuming on an open
   during it, a fresh instance for an open while ending, "launched by the user" judged at idle.
+* After the grammar's review: the dependency walk in the server checks records too (phase 3f, its own commit);
+  relay rules (c'), (d) admission and (e) acknowledgements from the pipe reader (§2); Resuming only after the
+  Suspending deferral, and grace to ending as one state change under the broker's lock (§4).
 * The host pick's compare, measured (Windows 11 build 26300, x64 and x86): with the provider's Id `Cl.z` against
   `Client`, `Cl.z` hosts; `Cl1z` hosts too. The compare does not ignore symbols, and '.' sorts before letters and
   digits. Application Ids are letters, digits and dots, where an ordinal case-insensitive compare and a plain
