@@ -174,9 +174,17 @@ layout made at the old scale before it has processed that (the 150% maximized bo
 commit the 150% extent. Before follow-up 1 it ended in the 2 s timeout and an adoption; with follow-up 1 it ends in the
 timeout and N3's 2 s bound. Either way the right 100% layout lands about 4 s after the change instead of about 0.3 s.
 
+**The frame's scale (review).** The scale compared is the one the frame was told, not `view->output`'s: wlroots 0.18's
+scene sends a surface the scale of its scene buffer's primary output (the largest overlap), and labwc chooses
+`view->output` its own way, so the two can differ for a window across two outputs; comparing with `view->output` would
+refuse every (correct) layout there and leave each to S2. wexcomp reads the frame's root buffer's `primary_output`
+scale (`scene_frame_scale`, falling back to `view->output` while there is none). C5: `scene->scale` is the same thing
+on every path: the scale of the layout the group is laid out for, as the request said it (`configure_foreign_frame`'s
+scale), or the frame's scale for a request without one; `reconfigure_commit`, N2, the timeout and the kept paths all
+record it so.
+
 **Rule S1.** A `configure_foreign_frame` whose scale is the scale the group was laid out at (`scene->scale`) while the
-output the frame is on (`frame->view->output`, the scale wexcomp told the frame) is now at another scale is a layout for
-a scale the output has left. It is not run: no transaction, no `commit_foreign_internal`, and the reply is
+frame's scale (above) is now another is a layout for a scale the output has left. It is not run: no transaction, no `commit_foreign_internal`, and the reply is
 `configured_foreign(serial, ACTIVE)` (the group exists, at its previous layout; ACTIVE for the reason of follow-up 1's
 (a)). Wine's reply handler runs `wayland_wex_update_hosting` again, and its layout for the new scale follows as soon as
 it has processed the scale (the box changes, so the request is sent).
@@ -185,10 +193,17 @@ Only that pair is refused: a request whose scale is neither the group's nor the 
 persistently differs from its view's output, a window across two outputs) is run as today, so a disagreement about
 which output a frame is on cannot stall its layouts. A request without a scale (`configure_foreign`) is run as today.
 
-**Bound S2.** A refused layout is kept (box, extent, serial). If no newer layout arrives within 2 s of the refusal, it
-is run then, logged (a Wine that never processes the new scale gets today's behaviour, not a frozen group). A newer
-request, a drop, an uncommit or the group's end discards it; its timer is removed in `wex_scene_destroy`. The same
-lifetime rules as follow-up 1's `await_timer`.
+**Bound S2.** A refused layout is kept (box, extent, serial, scale), the newest one replacing an older one. If no layout
+is run within 2 s of the first refusal, the newest refused one is run then, logged (a Wine that never processes the new
+scale gets today's behaviour, not a frozen group). The 2 s run from the first refusal and are not restarted by later
+refused ones, so a stream of them (a drag under a persistent mismatch) cannot hold the layout off. A layout that is run
+(accepted, or a request without a scale), a drop, an uncommit or the group's end discards it; its timer is removed in
+`wex_scene_destroy`. The same lifetime rules as follow-up 1's `await_timer`.
+
+The ACTIVE reply makes the driver's reply handler run `wayland_wex_update_hosting` again, which sends nothing unless the
+mapped rectangle or the content size changed, and the refused rectangle is already the driver's `wex_host_rect`. A scale
+conversion that leaves the mapped rectangle unchanged therefore sends no new layout, and only S2 runs the refused one:
+bounded, 2 s.
 
 **Test.** BINT-4 shows only in some orderings. Delaying the frame's scale notification cannot force it: wexcomp links
 the system wlroots 0.18, whose scene sends a surface its preferred scale by itself when the surface's outputs update
@@ -201,8 +216,12 @@ both. Two checks instead:
   change, before and after the fix; after it, each such layout must be refused instead ("layout for scale ... refused")
   and none time out.
 - The rule itself, forced. A wexcomp test hook `WEX_TEST_STALE_LAYOUT=1` replays the group's previous layout request
-  (its box, extent and scale; a test serial Wine ignores, since its reply handler checks the serial) once, right after
-  an output scale change. S1 must refuse it (logged), start no transaction, and the case must pass in both modes; S2's
-  bound is checked with a second hook value that suppresses Wine's own next layout for 3 s.
+  (its box, its extent and its scale in 120ths, S1 keying on the scale; a test serial Wine ignores, since its reply
+  handler checks the serial) once, right after an output scale change. S1 must refuse it (logged), start no
+  transaction, and the case must pass in both modes; S2's bound is checked with a second hook value that withholds
+  Wine's own next layout for 3 s.
+- Across two outputs (the lab has two, HEADLESS-1 at 100% and HEADLESS-2 at 150%): a hosted frame placed across the
+  boundary, mostly on one output, then on the other, must have no layout refused while its Wine scale matches the
+  frame's primary output (the `primary_output` point above).
 
 The follow-up 1 suite and the baselines must still pass.
