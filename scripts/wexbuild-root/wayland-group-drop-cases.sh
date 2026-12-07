@@ -28,6 +28,10 @@
 #           is kept at the box and the extent Wine announced (no "adopted again" line, no drop) and the frame is waited
 #           for; the case must pass. FRAMESTUCK=1 uses WEX_TEST_FRAME_STUCK=N instead: the wait also ignores the frame, so
 #           its 2 s bound must fire and clip, still without an adoption. Points from DROPS.
+#   STALE=1 (D6 follow-up 2, BINT-4) wexcomp's WEX_TEST_STALE_LAYOUT=1 replays the group's last layout (box, extent,
+#           scale) once per output scale change, as a Wine that had not processed the change would send it: it must be
+#           refused, Wine's own next layout must discard it, and the maximized case must pass. STALE=2 also holds Wine's
+#           next request 3 s: the refused layout must be run by its 2 s bound, with no second reply.
 DROPS=${DROPS:-1 2 3 4 5 6 7 8 9 10}
 MODES=${MODES:-off waylanddpi}
 OUT=${OUT:-/root/gd-out}
@@ -79,6 +83,39 @@ if [ -n "$MINDROP" ]; then
         else echo "PASS drop while minimized ($mode): $ended of $hooks adoptions ended within 2 s, the group back after each restore, the case passes"; fi
     done
     [ "$RC" = 0 ] && echo "PASS a drop while minimized ends in the bound" || echo "FAIL (logs in $OUT)"
+    exit $RC
+fi
+if [ -n "$STALE" ]; then
+    for mode in $MODES; do
+        o=$OUT/stale$STALE-$mode; mkdir -p "$o"
+        experimental=; [ "$mode" = off ] || experimental=$mode
+        env WEX_TEST_STALE_LAYOUT=$STALE "${native_env[@]}" ${experimental:+WINE_EXPERIMENTAL=$experimental} OUT="$o" \
+            CASE=${CASE:-max} OUTPUTS=2 NAMES=foot bash "$SELF_DIR/wayland-placement-cases.sh" > "$o/result.txt" 2>&1
+        c=$o/comp.log
+        replays=$(grep -c 'test hook: replaying the last layout' "$c" 2>/dev/null)
+        refused_any=$(grep -c 'for scale .* refused: the frame was told' "$c" 2>/dev/null)
+        discarded=$(grep -c 'discarded: a new transaction' "$c" 2>/dev/null)
+        bound=$(grep -c 'no layout followed the refused layout' "$c" 2>/dev/null)
+        noreply=$(grep -c 'run by its bound ends (no second reply)' "$c" 2>/dev/null)
+        adopted=$(grep -cE 'adopted again|dropping the group' "$c" 2>/dev/null)
+        if grep -q 'Assertion' "$c"; then echo "FAIL stale layout $STALE ($mode): wexcomp asserted"; RC=1
+        elif [ "${replays:-0}" = 0 ]; then echo "FAIL stale layout $STALE ($mode): the hook did not replay (no scale change, or an older wexcomp)"; RC=1
+        elif [ "${refused_any:-0}" -lt "${replays:-0}" ]; then
+            echo "FAIL stale layout $STALE ($mode): $replays replays, $refused_any refused"; RC=1
+        elif [ "$STALE" = 1 ] && [ "${bound:-0}" != 0 ]; then
+            echo "FAIL stale layout 1 ($mode): the bound ran a refused layout $bound time(s); Wine's layout should discard it"; RC=1
+        elif [ "$STALE" = 1 ] && [ "${discarded:-0}" = 0 ]; then
+            echo "FAIL stale layout 1 ($mode): no refused layout was discarded by a new transaction"; RC=1
+        elif [ "$STALE" = 2 ] && { [ "${bound:-0}" = 0 ] || [ "${noreply:-0}" = 0 ]; }; then
+            echo "FAIL stale layout 2 ($mode): the bound ran $bound, ended without a reply $noreply"; RC=1
+        elif [ "${adopted:-0}" != 0 ]; then echo "FAIL stale layout $STALE ($mode): $adopted adoption or drop lines"; RC=1
+        elif grep -q '^PASS placement case' "$o/result.txt"; then
+            echo "PASS stale layout $STALE ($mode): $replays replayed, $refused_any refused, $discarded discarded, bound ran $bound, the case passes"
+        else
+            echo "FAIL stale layout $STALE ($mode):"; grep '^FAIL' "$o/result.txt" | head -4 | sed 's/^/    /'; RC=1
+        fi
+    done
+    [ "$RC" = 0 ] && echo "PASS a layout for a scale the frame has left is refused and bounded" || echo "FAIL (logs in $OUT)"
     exit $RC
 fi
 if [ -n "$FRAMELATE$FRAMESTUCK" ]; then
