@@ -73,3 +73,58 @@ legacy path today.
 
 The 779,456 family (a native left at its 100% logical place read at 150%) was a group dropped near a scale change and
 never re-adopted: BINT-3, fixed in wexcomp with the re-adoption.
+
+## D6 follow-up 1: never drop on a timeout (design, 2026-12-07, for review)
+
+Base: WineExplorer master 5bfdcc34, wexcomp 449fd6d4, Wine e5b64328. Branches `claude/d6-never-drop` (all three).
+
+**What is inferred today.** `configure_foreign` carries only the client box. wexcomp guesses the frame's extent around
+it: `wex_scene_reconfigure` takes the margins of the last frame size that matched a client box (`scene->frame_width`)
+and scales them by the ratio of the scene's scale to the output's. Two things follow:
+
+- A frame that lags (another scale's or state's buffer) gives margins that make the next transaction expect an
+  impossible frame (1716x1036 for a maximized 1288x778, once a negative size), so `resize_timeout` cannot keep a group
+  whose frame did not answer and adopts it again (`wex_window_drop_scene_recover`): the one drop left on a timeout.
+- The ratio is a guess about the scale the layout is for; BINT-4 is the case where Wine's layout is for the other one.
+
+Wine knows both exactly when it sends the layout. `wayland_wex_update_hosting` runs before the frame's buffer for the
+new rectangle is attached (`set_window_surface_contents`), so the frame it is about to commit is `window.rect`'s size,
+mapped to surface coordinates the same way as the client box (`map_rect_to_surface`; that is the viewport destination
+the commit sets), and the scale is `window.scale`.
+
+**Protocol (manager version 19; the request is `since="19"` on `wex_window_v1`, which takes its manager's version as
+the foreign window does since D6a).** A new request `configure_foreign_frame(serial, x, y, width, height,
+frame_width, frame_height, scale)`: the layout of `configure_foreign` plus the frame's logical size for it and the
+scale it is for in 120ths (the encoding of `geometry_source`). Same validation and the same `configured_foreign`
+reply. `configure_foreign` stays for older clients and keeps today's inference.
+
+**Wine (`wayland_wex.c`, D6c's file).** With version 19 bound, `wayland_wex_update_hosting` sends
+`configure_foreign_frame` with the mapped window size and `window.scale * 120` rounded. Nothing else changes: the same
+conditions send it, and `wex_configured` handles the reply as before.
+
+**wexcomp rules.**
+
+- N1. A transaction's frame extent is the request's: `frame_width`/`frame_height` from it, `frame_right`/`frame_bottom`
+  = extent minus the box (clamped at 0). No ratio. The scene records the request's extent with its box
+  (`scene->frame_width`), so later margins never come from a lagging frame. Without the frame request, as today.
+- N2. A transaction whose frame did not answer in time is not adopted again. With a Wine extent it ends like one whose
+  native did not answer: the requested box and extent are kept (`scene_take_native_size`, the layout's scale), the
+  reply is ACTIVE (the group exists, at the box Wine asked for), the ring is cut from whatever the frame has (an
+  empty piece is hidden, as now). Without a Wine extent, as today (adopt again).
+- N3. While a kept group's frame has not reached the requested extent, a frame commit smaller than the box neither
+  shrinks the box nor drops the group: the frame is on its way to a size Wine announced. Bounded: if the frame commits
+  something other than that extent for 2 s after the timeout, the kept group falls back to today's handling (clip to
+  the frame or adopt again), logged. This keeps a Wine that announced one size and paints another from leaving the
+  native outside its frame for good.
+- N4. What still ends a group: the native's buffer or decorations going away, an uncommit, a native that does not
+  answer an adoption (BINT-3), and N3's bound. Those are not timeouts of a layout.
+
+**Test.** A wexcomp test hook `WEX_TEST_FRAME_LATE=N` makes the Nth layout transaction ignore the frame's commits,
+so it times out with the frame unseen (what drops today). `wayland-group-drop-cases.sh FRAMELATE=1` runs the forced
+points 1-10 in both modes and asserts no "adopted again" line, no drop and the right end geometry; the existing suite
+(forced drops, SNAP=7, NOACK, MINDROP) and the baselines must still pass, and a run with the Wine change but the old
+wexcomp (version 18) passes the baselines (compatibility). A 32-bit hosted program is not involved (the native is a
+Wayland client), so the 32-bit regression check is the usual suite.
+
+**Not in this item.** BINT-4 uses the request's scale (follow-up 2: a layout for a scale the output has left is not
+run); the RESNAP rule is follow-up 3. Both come with their own designs after this one.
