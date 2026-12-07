@@ -93,7 +93,20 @@ if [ -n "$FRAMELATE$FRAMESTUCK" ]; then
             hook=$(grep -c 'test hook: layout transaction .* times out before its frame answers' "$o/comp.log" 2>/dev/null)
             kept=$(grep -c 'layout kept before the frame answered' "$o/comp.log" 2>/dev/null)
             adopted=$(grep -cE 'adopted again|dropping the group' "$o/comp.log" 2>/dev/null)
-            bound=$(grep -c 'did not reach the extent [0-9]*x[0-9]* its layout announced' "$o/comp.log" 2>/dev/null)
+            # FRAMESTUCK: how the hooked transaction's wait ended. "bound" its 2 s bound fired; "superseded" a newer layout
+            # ended it first (legitimate); "none" the frame had answered by the timeout, so there was nothing to wait
+            # for; anything else ("other") is a wait that ended though the hook made it ignore the frame.
+            stuck_end=$(grep -E 'test hook: layout transaction|layout kept before the frame answered|layout transaction timed out|the wait for the frame.s announced extent' \
+                "$o/comp.log" 2>/dev/null | awk '
+                    /test hook: layout transaction/ { hooked = 1; next }
+                    hooked == 1 && /layout transaction timed out/ { next }
+                    hooked == 1 && /layout kept before the frame answered/ { hooked = 2; next }
+                    hooked == 1 { print "none"; exit }
+                    hooked == 2 && /ends: its 2 s bound/ { print "bound"; exit }
+                    hooked == 2 && /ends: a new layout/ { print "superseded"; exit }
+                    hooked == 2 && /ends:/ { print "other"; exit }
+                    END { if (hooked == 1) print "none"; else if (hooked == 2) print "open" }')
+            bound=0; [ "$stuck_end" = bound ] || [ "$stuck_end" = superseded ] || [ "$stuck_end" = none ] && bound=1
             if grep -q 'Assertion' "$o/comp.log"; then echo "FAIL $what at transaction $n ($mode): wexcomp asserted"; RC=1
             elif [ "${hook:-0}" = 0 ]; then
                 echo "FAIL $what at transaction $n ($mode): the hook did not fire (no such transaction, or an older wexcomp)"; RC=1
@@ -101,10 +114,10 @@ if [ -n "$FRAMELATE$FRAMESTUCK" ]; then
                 echo "FAIL $what at transaction $n ($mode): the group was not kept at the announced extent (a driver without configure_foreign_frame?)"; RC=1
             elif [ "${adopted:-0}" != 0 ]; then
                 echo "FAIL $what at transaction $n ($mode): $adopted adoption or drop lines (never drop)"; RC=1
-            elif [ -n "$FRAMESTUCK" ] && [ "${bound:-0}" = 0 ]; then
-                echo "FAIL $what at transaction $n ($mode): the wait's 2 s bound did not fire"; RC=1
+            elif [ -n "$FRAMESTUCK" ] && [ "$bound" = 0 ]; then
+                echo "FAIL $what at transaction $n ($mode): the hooked wait ended '${stuck_end:-unknown}', not by its 2 s bound"; RC=1
             elif grep -q '^PASS placement case' "$o/result.txt"; then
-                echo "PASS $what at transaction $n ($mode): kept $kept time(s), no adoption${FRAMESTUCK:+, the bound fired $bound time(s)}, the case passes"
+                echo "PASS $what at transaction $n ($mode): kept $kept time(s), no adoption${FRAMESTUCK:+, the hooked wait ended: $stuck_end}, the case passes"
             else
                 echo "FAIL $what at transaction $n ($mode):"; grep '^FAIL' "$o/result.txt" | head -4 | sed 's/^/    /'; RC=1
             fi
