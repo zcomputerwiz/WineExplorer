@@ -63,13 +63,14 @@ int wmain( int argc, WCHAR **argv )
     }
     if (argc < 3)
     {
-        fprintf( stderr, "usage: wex-winctl monitors | TITLE state | TITLE max | TITLE restore | TITLE move X Y\n" );
+        fprintf( stderr, "usage: wex-winctl monitors | TITLE state | TITLE max | TITLE restore | TITLE min | TITLE move X Y\n" );
         return 2;
     }
     if (!(hwnd = FindWindowW( NULL, argv[1] ))) { printf( "none\n" ); return 1; }
 
     if (!wcscmp( argv[2], L"max" )) ShowWindow( hwnd, SW_MAXIMIZE );
     else if (!wcscmp( argv[2], L"restore" )) ShowWindow( hwnd, SW_RESTORE );
+    else if (!wcscmp( argv[2], L"min" )) ShowWindow( hwnd, SW_MINIMIZE );
     else if (!wcscmp( argv[2], L"smax" )) PostMessageW( hwnd, WM_SYSCOMMAND, SC_MAXIMIZE, 0 );
     else if (!wcscmp( argv[2], L"srestore" )) PostMessageW( hwnd, WM_SYSCOMMAND, SC_RESTORE, 0 );
     else if (!wcscmp( argv[2], L"move" ) && argc >= 5)

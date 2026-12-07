@@ -18,6 +18,10 @@
 #           are legitimate; the counts are printed against an unforced run for reference.
 #   NOACK=1 the native (the resnap client) stops answering once maximized and the group is dropped at the first
 #           transaction (the maximize): wexcomp must log within its 2 s bound that the native stands alone, and live.
+#   MINDROP=1 (KNOWN_BUGS BINT-6) wexcomp's WEX_TEST_DROP_MINIMIZED drops the group each time the frame is minimized
+#           (CASE=min: minimize and restore, normal and maximized). The adoption that follows withholds the native's
+#           geometry, so it must end within its 2 s bound (adopted again, or the native stands alone), not wait for
+#           Wine's next request; and the case must pass.
 DROPS=${DROPS:-1 2 3 4 5 6 7 8 9 10}
 MODES=${MODES:-off waylanddpi}
 OUT=${OUT:-/root/gd-out}
@@ -40,6 +44,29 @@ if [ -n "$NOACK" ]; then
         else echo "FAIL never-acknowledging native ($mode): no bounded end of the adoption"; RC=1; fi
     done
     [ "$RC" = 0 ] && echo "PASS a native that never answers ends in the bound" || echo "FAIL (logs in $OUT)"
+    exit $RC
+fi
+if [ -n "$MINDROP" ]; then
+    for mode in $MODES; do
+        o=$OUT/mindrop-$mode; mkdir -p "$o"
+        experimental=; [ "$mode" = off ] || experimental=$mode
+        env WEX_TEST_DROP_MINIMIZED=1 "${native_env[@]}" ${experimental:+WINE_EXPERIMENTAL=$experimental} OUT="$o" \
+            CASE=min OUTPUTS=2 NAMES=foot bash "$SELF_DIR/wayland-placement-cases.sh" > "$o/result.txt" 2>&1
+        # every hook line followed by the adoption's end within 2.5 s (the bound and a little)
+        ends=$(grep -E 'test hook: dropping the hosted group as the frame is minimized|adopted again|stands alone' \
+            "$o/comp.log" | awk '{ split($1, t, ":"); s = t[1] * 3600 + t[2] * 60 + t[3] }
+                /test hook/ { if (open) late++; open = 1; start = s; hooks++; next }
+                open { if (s - start <= 2.5) ended++; else late++; open = 0 }
+                END { if (open) late++; printf "%d %d %d", hooks, ended, late }')
+        read -r hooks ended late <<<"$ends"
+        if grep -q 'Assertion' "$o/comp.log"; then echo "FAIL drop while minimized ($mode): wexcomp asserted"; RC=1
+        elif [ "${hooks:-0}" = 0 ]; then echo "FAIL drop while minimized ($mode): the hook did not fire"; RC=1
+        elif [ "${late:-0}" != 0 ]; then echo "FAIL drop while minimized ($mode): $late of $hooks adoptions not ended within 2 s"; RC=1
+        elif ! grep -q '^PASS placement case' "$o/result.txt"; then
+            echo "FAIL drop while minimized ($mode):"; grep '^FAIL' "$o/result.txt" | head -4 | sed 's/^/    /'; RC=1
+        else echo "PASS drop while minimized ($mode): $ended of $hooks adoptions ended within 2 s, the case passes"; fi
+    done
+    [ "$RC" = 0 ] && echo "PASS a drop while minimized ends in the bound" || echo "FAIL (logs in $OUT)"
     exit $RC
 fi
 # The unforced SNAP run is also the regression for KNOWN_BUGS BINT-5: under waylanddpi a native that answers its first
