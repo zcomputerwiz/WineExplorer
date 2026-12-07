@@ -38,7 +38,7 @@
  * consent), and handles no bundle, encrypted package or licence.
  *
  * With --all-users the package goes to C:\Program Files\WindowsApps and the machine catalog
- * (%ProgramData%\WineExplorer\appx-catalog), and every user can start it. That needs the full token of an
+ * (C:\ProgramData\WineExplorer\appx-catalog), and every user can start it. That needs the full token of an
  * administrator, as provisioning a package does on Windows ("requires elevation", before the file is read): a limited
  * administrator's command is run again through the elevation broker, whose consent window describes the package, and
  * the elevated copy installs only the file the broker froze.
@@ -915,20 +915,14 @@ static int get_full_name( const struct manifest *manifest, WCHAR full_name[PACKA
 }
 
 /* the catalog directory, with a trailing backslash: the prefix's (for this user), or with machine the machine's,
- * %ProgramData%\WineExplorer\appx-catalog, which every user's server reads (only an administrator writes there).
+ * C:\ProgramData\WineExplorer\appx-catalog (WEX_RECORD_MACHINE_CATALOG, the one path the server, kernelbase and the
+ * broker read, never %ProgramData%), which every user's server reads (only an administrator writes there).
  * The machine's is never made here: made by session 0 it would belong to session 0's account, which could then
  * change its permissions, and the components back end refuses such a folder (review N1). The machine root's setup
  * makes it, owned by root (scripts/setup-machine-root.sh); install() says so when it is missing. */
 static BOOL get_catalog_dir( WCHAR *path, unsigned int size, BOOL machine )
 {
-    if (machine)
-    {
-        DWORD len = GetEnvironmentVariableW( L"ProgramData", path, size );
-
-        if (!len || len + 40 > size || len < 3 || path[1] != ':' || path[2] != '\\') wcscpy( path, L"C:\\ProgramData" );
-        wcscat( path, L"\\WineExplorer\\appx-catalog\\" );
-        return TRUE;
-    }
+    if (machine) return swprintf( path, size, L"%s\\", WEX_RECORD_MACHINE_CATALOG ) > 0;
     else
     {
         const WCHAR *config = _wgetenv( L"WINECONFIGDIR" );
@@ -1867,19 +1861,12 @@ done:
     return ret;
 }
 
+/* the one full-name grammar, the header's (the server and the broker use it too) */
 static BOOL valid_full_name( const WCHAR *name )
 {
-    unsigned int i, underscores = 0;
+    struct wex_record_field field = { name, wcslen( name ) };
 
-    if (!name[0] || name[0] == '.' || wcslen( name ) > PACKAGE_FULL_NAME_MAX_LENGTH) return FALSE;
-    for (i = 0; name[i]; i++)
-    {
-        WCHAR ch = name[i];
-        if (ch == '_') underscores++;
-        else if (!((ch >= '0' && ch <= '9') || (ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z') || ch == '.' || ch == '-'))
-            return FALSE;
-    }
-    return underscores == 4;
+    return wex_record_valid_full_name( &field );
 }
 
 static int uninstall( const WCHAR *full_name, BOOL machine )

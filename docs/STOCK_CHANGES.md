@@ -8308,3 +8308,15 @@ Wine `claude/b257-primary-thread-token` f60f62e0 (on development e38d1f91):
   as measured on Windows 11 x64 and x86 (the process token too). `ImpersonateLoggedOnUser` still works: it duplicates a
   primary token first. B99's identification-copy rule now sees impersonation tokens only. Test:
   `dlls/advapi32/tests/security.c` (`test_primary_thread_token`, passes on Windows 11 at both widths).
+
+## App services 3f review nits (2026-12-06)
+
+Wine `claude/appsvc-3f-nits` c31242a6 (on development 15bd6090):
+
+- `include/wine/wex_appx_record.h`: the machine catalog is named once, `WEX_RECORD_MACHINE_CATALOG`
+  (`C:\ProgramData\WineExplorer\appx-catalog`) and `WEX_RECORD_MACHINE_CATALOG_UNIX` (its path in the prefix).
+- `dlls/kernelbase/version.c` (`catalog_path`): the package APIs read the machine catalog at that fixed path, not
+  through `%ProgramData%`, which a process can change in its own environment.
+- `server/uwp_context.c` (`split_full_name`): a full name is checked by the header's `wex_record_valid_full_name`;
+  the function only finds the name's end and the publisher id. Test: `tests/uwp/u1_3/run-wine-deps.sh` (x64 and x86,
+  as root and as an ordinary user, the mode-000 record row included).
