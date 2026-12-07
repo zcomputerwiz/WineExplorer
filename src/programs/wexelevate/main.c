@@ -1587,7 +1587,10 @@ static DWORD launch( struct request *req, DWORD *pid, DWORD *tid, ULONGLONG *han
     /* B260: the elevated process gets the full token's default environment, as on Windows, where an elevated process
      * never sees the requester's block. A block sent with WEXELEVATE_ENV_INHERIT is still parsed (older callers send
      * one) but not used: medium-IL code sets the requester's environment, and values such as ProgramFiles, PATH or
-     * TEMP must not steer what the administrator's process reads, writes or loads. */
+     * TEMP must not steer what the administrator's process reads, writes or loads. Once every caller sends none
+     * (shell32 and msi since Wine e3d85a41), the block is refused with ERROR_INVALID_PARAMETER, as on the E1S path. */
+    if (req->flags & WEXELEVATE_ENV_INHERIT)
+        CONSENT_LOG( req, "the requester's environment block (%lu chars) is ignored (B260)\n", (DWORD)req->env_len );
     if (!CreateEnvironmentBlock( &default_env, linked, FALSE ))
     {
         err = GetLastError();
