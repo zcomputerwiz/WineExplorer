@@ -105,6 +105,16 @@ for arch in x64 x86; do
     # Installed for all users, the framework's record is read for its classes (the machine catalog): a corrupt
     # framework record fails the dependent package's start (STATUS_FILE_CORRUPT_ERROR), a good one does not.
     machine="$WINEPREFIX/drive_c/ProgramData/WineExplorer/appx-catalog"
+    machine_store="$WINEPREFIX/drive_c/Program Files/WindowsApps"
+    # without the machine's package folders an install for all users is refused and leaves nothing: wexappx never
+    # makes them (review N1)
+    status=0
+    wine_run "$out/fw-machine-nodirs.log" wexappx install --development --all-users "Z:$out/framework.appx" || status=$?
+    if [ "$status" != 0 ] && grep -q 'is missing: the machine' "$out/fw-machine-nodirs.log" && [ ! -e "$machine" ] &&
+       [ ! -e "$machine_store" ]; then note "$arch PASS an install for all users without the machine's folders is refused, nothing made"
+    else note "$arch FAIL an install for all users without the machine's folders (exit $status)"; overall=1; fi
+    # the machine's package folders, made as the machine root's setup makes them (scripts/setup-machine-root.sh)
+    mkdir -p "$machine" "$machine_store"
     if wine_run "$out/fw-machine.log" wexappx install --development --all-users "Z:$out/framework.appx" &&
        wine_run "$out/app-machine.log" wexappx install --development --all-users "Z:$out/app.appx"; then
         record="$machine/$fw_full.wexappx"
@@ -117,16 +127,42 @@ for arch in x64 x86; do
         if [ ! -f "$output" ] && grep -q 'D0000102' "$out/launch-corrupt.log"; then note "$arch PASS a corrupt framework record fails the dependent package's start"
         else note "$arch FAIL a corrupt framework record did not fail the start"; overall=1; fi
         # a record that is there but cannot be read as a file is corrupt too, never "not installed" (review N2)
-        for kind in directory symlink; do
+        # (and one the server may not open, mode 000: EACCES; root opens it anyway, so that row needs an ordinary user)
+        # and a record whose root is not C:\Program Files\WindowsApps\<full name> (here a copy of the framework's files
+        # in a folder any user writes) is corrupt: a machine package lives in WindowsApps only (W2)
+        foreign="$WINEPREFIX/drive_c/users/Public/U1Foreign"
+        for kind in directory symlink unreadable foreign-root; do
+            if [ "$kind" = unreadable ] && [ "$(id -u)" = 0 ]; then
+                note "$arch SKIP a framework record of mode 000 (root reads it; run as an ordinary user)"
+                continue
+            fi
             rm -f "$record"
-            if [ "$kind" = directory ]; then mkdir "$record"; else ln -s "$out/framework-record.bak" "$record"; fi
+            case $kind in
+                directory) mkdir "$record" ;;
+                symlink) ln -s "$out/framework-record.bak" "$record" ;;
+                unreadable) cp "$out/framework-record.bak" "$record"; chmod 000 "$record" ;;
+                foreign-root)
+                    mkdir -p "$foreign"; cp -r "$machine_store/$fw_full" "$foreign/"
+                    python3 -c 'import sys
+lines = open(sys.argv[1], "rb").read().decode("utf-16-le").split("\n")
+lines[1] = "root" + chr(9) + sys.argv[3]
+open(sys.argv[2], "wb").write("\n".join(lines).encode("utf-16-le"))' \
+                        "$out/framework-record.bak" "$record" "C:\\users\\Public\\U1Foreign\\$fw_full" ;;
+            esac
             rm -f "$output"
             wine_run "$out/launch-$kind.log" "$u10/$arch/launcher.exe" "$family!Dep" positive 'C:\u1out\dep.txt' "$full" || true
             sleep 2
-            if [ ! -f "$output" ] && grep -q 'D0000102' "$out/launch-$kind.log"; then note "$arch PASS a framework record replaced by a $kind fails the start"
-            else note "$arch FAIL a framework record replaced by a $kind did not fail the start"; overall=1; fi
+            case $kind in
+                unreadable) what="a framework record of mode 000" ;;
+                foreign-root) what="a machine framework record whose root is outside WindowsApps" ;;
+                *) what="a framework record replaced by a $kind" ;;
+            esac
+            if [ ! -f "$output" ] && grep -q 'D0000102' "$out/launch-$kind.log"; then note "$arch PASS $what fails the start"
+            else note "$arch FAIL $what did not fail the start"; overall=1; fi
+            chmod -f u+rw "$record"
             rm -rf "$record"
         done
+        rm -rf "$foreign"
         cp "$out/framework-record.bak" "$record"
         rm -f "$output"
         wine_run "$out/launch-machine.log" "$u10/$arch/launcher.exe" "$family!Dep" positive 'C:\u1out\dep.txt' "$full" || true

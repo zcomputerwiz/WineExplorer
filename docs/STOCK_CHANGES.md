@@ -8385,3 +8385,19 @@ The session starter (closes BAPPS-1, 2026-12-06):
 - Same file, review round (C2, N1): the app's own `WexAppServiceHost` bumps a host generation and drops the lost
   callback, so no rehoster registers an old callback over it; the pipe wait counts from after the starter's call.
   WineExplorer's side (C1): the starter gives the broker a whitelisted environment (KNOWN_BUGS BAPPS-3 for the bus).
+
+## App services 3f review nits (2026-12-06)
+
+Wine `claude/appsvc-3f-nits` c31242a6 (on development 15bd6090):
+
+- `include/wine/wex_appx_record.h`: the machine catalog is named once, `WEX_RECORD_MACHINE_CATALOG`
+  (`C:\ProgramData\WineExplorer\appx-catalog`) and `WEX_RECORD_MACHINE_CATALOG_UNIX` (its path in the prefix).
+- `dlls/kernelbase/version.c` (`catalog_path`): the package APIs read the machine catalog at that fixed path, not
+  through `%ProgramData%`, which a process can change in its own environment.
+- `server/uwp_context.c` (`split_full_name`): a full name is checked by the header's `wex_record_valid_full_name`;
+  the function only finds the name's end and the publisher id. Test: `tests/uwp/u1_3/run-wine-deps.sh` (x64 and x86,
+  as root and as an ordinary user, the mode-000 record row included).
+- W2, same branch: `include/wine/wex_appx_record.h` `WEX_RECORD_MACHINE_STORE` (`C:\Program Files\WindowsApps`) and
+  `wex_record_machine_root`; `server/uwp_context.c` (`uwp_context_from_aumid`, `dependency_classes`) treats a machine
+  catalog record whose root is not that folder's `PackageFullName` as corrupt, and `dlls/kernelbase/version.c`
+  (`package_record_read`) does not count it as a package. Same test, two rows more.

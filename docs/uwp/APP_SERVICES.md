@@ -141,8 +141,8 @@ the dependent application fails with `STATUS_FILE_CORRUPT_ERROR` (0xD0000102); r
 dependency that is not installed, a well-formed record that is not a framework's, and classes over the table limit
 are left out as before. A `dependency` line must name a valid package full name, or the record is corrupt.
 `wexappx` flushes a record before it publishes it, so a crash never leaves an empty record under a framework's
-name. This puts the machine catalog's folders under the same rule as the rest of the machine root: root or session 0
-owns them, and only the machine group may write besides the owner.
+name. This puts the machine catalog's folders under the same rule as the rest of the machine root: root owns them
+(`scripts/setup-machine-root.sh`, SIGNATURE_CHECK.md), and only the machine group may write besides the owner.
 
 The Store's manifest (lab copy) goes through this grammar with no change: its record gets four `appservice` lines
 and two `fulltrust` lines.
