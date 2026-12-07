@@ -8401,3 +8401,18 @@ Wine `claude/appsvc-3f-nits` c31242a6 (on development 15bd6090):
   `wex_record_machine_root`; `server/uwp_context.c` (`uwp_context_from_aumid`, `dependency_classes`) treats a machine
   catalog record whose root is not that folder's `PackageFullName` as corrupt, and `dlls/kernelbase/version.c`
   (`package_record_read`) does not count it as a package. Same test, two rows more.
+
+## BNPAD-3: a partial DirectComposition draw keeps the rest of the surface (2026-12-07)
+
+Wine `claude/dcomp-draw-confine` 07a2b461 (cd6e5c8a and the review nits; on development 15bd6090):
+
+- `dlls/dcomp/device.c`: between BeginDraw (or ResumeDraw) and EndDraw (or SuspendDraw) a surface's texture carries the
+  update rectangle as private data, which d2d1 adds to its scissor rectangle, so a Direct2D Clear of the whole target stays
+  inside the rectangle. Measured on Windows 11 (`tests/uwp/alpc/dcomp-clear-probe.cpp`): drawing on what a partial
+  BeginDraw hands out is confined, the rest of the surface keeps its pixels. Notepad's compositor redraws one button of its
+  menu strip this way; before, Edit, View and the formatting toolbar vanished when the File menu opened or closed.
+- `include/wine/d3d11_update_rect.h` (new, listed in `include/Makefile.in`): the private-data GUID, until now defined in
+  `dlls/d3d11/device.c` and `dlls/d2d1/device.c` each; both include the header now. One owner sets a texture's
+  rectangle (XAML's atlas through d3d11 slot 6, a surface's own texture through dcomp); a released surface takes it off.
+- Test: `dlls/dcomp/tests/dcomp.c` (`test_surface_partial_clear`): 0 failures in the lab (64 and 32 bit), 6 without the dcomp
+  change; on Windows 11 the texture checks pass at both widths.
