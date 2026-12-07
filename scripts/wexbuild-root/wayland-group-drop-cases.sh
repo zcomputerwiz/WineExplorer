@@ -100,13 +100,13 @@ if [ -n "$FRAMELATE$FRAMESTUCK" ]; then
                 "$o/comp.log" 2>/dev/null | awk '
                     function out(v) { print v; done = 1; exit }
                     /test hook: layout transaction/ { hooked = 1; next }
-                    hooked == 1 && /layout transaction timed out/ { next }
-                    hooked == 1 && /layout kept before the frame answered/ { hooked = 2; next }
-                    hooked == 1 { out("none") }
+                    hooked == 1 && /layout transaction timed out/ { hooked = 3; next }
+                    hooked == 3 && /layout kept before the frame answered/ { hooked = 2; next }
+                    hooked == 1 || hooked == 3 { out("none") }
                     hooked == 2 && /extent .* ends: its 2 s bound/ { out("bound") }
-                    hooked == 2 && /extent .* ends: a new layout/ { out("superseded") }
+                    hooked == 2 && /extent .* ends: a new (layout|transaction)/ { out("superseded") }
                     hooked == 2 && /extent .* ends:/ { out("other") }
-                    END { if (done) exit; if (hooked == 1) print "none"; else if (hooked == 2) print "open" }')
+                    END { if (done) exit; if (hooked == 1 || hooked == 3) print "none"; else if (hooked == 2) print "open" }')
             bound=0; [ "$stuck_end" = bound ] || [ "$stuck_end" = superseded ] || [ "$stuck_end" = none ] && bound=1
             if grep -q 'Assertion' "$o/comp.log"; then echo "FAIL $what at transaction $n ($mode): wexcomp asserted"; RC=1
             elif [ "${hook:-0}" = 0 ]; then
