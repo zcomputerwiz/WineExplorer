@@ -93,7 +93,7 @@ if [ -n "$FRAMELATE$FRAMESTUCK" ]; then
             hook=$(grep -c 'test hook: layout transaction .* times out before its frame answers' "$o/comp.log" 2>/dev/null)
             kept=$(grep -c 'layout kept before the frame answered' "$o/comp.log" 2>/dev/null)
             adopted=$(grep -cE 'adopted again|dropping the group' "$o/comp.log" 2>/dev/null)
-            bound=$(grep -c 'did not reach the extent its layout announced' "$o/comp.log" 2>/dev/null)
+            bound=$(grep -c 'did not reach the extent [0-9]*x[0-9]* its layout announced' "$o/comp.log" 2>/dev/null)
             if grep -q 'Assertion' "$o/comp.log"; then echo "FAIL $what at transaction $n ($mode): wexcomp asserted"; RC=1
             elif [ "${hook:-0}" = 0 ]; then
                 echo "FAIL $what at transaction $n ($mode): the hook did not fire (no such transaction, or an older wexcomp)"; RC=1
