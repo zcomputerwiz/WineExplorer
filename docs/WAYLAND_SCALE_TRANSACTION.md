@@ -155,3 +155,36 @@ regression check is the usual suite.
 
 **Not in this item.** BINT-4 uses the request's scale (follow-up 2: a layout for a scale the output has left is not
 run); the RESNAP rule is follow-up 3. Both come with their own designs after this one.
+
+## D6 follow-up 2: a layout for a scale the output has left (BINT-4) (design, 2026-12-07, for review)
+
+On follow-up 1 (`configure_foreign_frame` carries the scale the layout is for). No protocol or Wine change.
+
+**What happens.** The output's scale changes (150% to 100%) while a hosted frame is maximized. wexcomp tells the frame
+its new scale (`wlr_fractional_scale_v1_notify_scale`, `view_adjust_for_layout_change`), but Wine can send one more
+layout made at the old scale before it has processed that (the 150% maximized box 853x496 after the output is at
+100%). Today that runs a transaction whose frame never answers: the frame is at its 100% maximized size and will not
+commit the 150% extent. Before follow-up 1 it ended in the 2 s timeout and an adoption; with follow-up 1 it ends in the
+timeout and N3's 2 s bound. Either way the right 100% layout lands about 4 s after the change instead of about 0.3 s.
+
+**Rule S1.** A `configure_foreign_frame` whose scale is the scale the group was laid out at (`scene->scale`) while the
+output the frame is on (`frame->view->output`, the scale wexcomp told the frame) is now at another scale is a layout for
+a scale the output has left. It is not run: no transaction, no `commit_foreign_internal`, and the reply is
+`configured_foreign(serial, ACTIVE)` (the group exists, at its previous layout; ACTIVE for the reason of follow-up 1's
+(a)). Wine's reply handler runs `wayland_wex_update_hosting` again, and its layout for the new scale follows as soon as
+it has processed the scale (the box changes, so the request is sent).
+
+Only that pair is refused: a request whose scale is neither the group's nor the output's (a frame whose Wine scale
+persistently differs from its view's output, a window across two outputs) is run as today, so a disagreement about
+which output a frame is on cannot stall its layouts. A request without a scale (`configure_foreign`) is run as today.
+
+**Bound S2.** A refused layout is kept (box, extent, serial). If no newer layout arrives within 2 s of the refusal, it
+is run then, logged (a Wine that never processes the new scale gets today's behaviour, not a frozen group). A newer
+request, a drop, an uncommit or the group's end discards it; its timer is removed in `wex_scene_destroy`. The same
+lifetime rules as follow-up 1's `await_timer`.
+
+**Test.** BINT-4 shows only in some orderings. A wexcomp test hook `WEX_TEST_SCALE_NOTIFY_DELAY=ms` delays the frame's
+fractional-scale notification after a layout change, so Wine's old-scale layout always arrives after the output changed.
+`wayland-placement-cases.sh CASE=max OUTPUTS=2` with the hook (both modes) asserts a "layout for scale ... refused" line,
+no layout transaction timeout within 3 s of a scale change, and the case passing; without the fix the same run shows the
+timeout. The follow-up 1 suite and the baselines must still pass.
