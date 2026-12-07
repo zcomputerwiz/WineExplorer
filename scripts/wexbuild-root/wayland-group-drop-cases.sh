@@ -98,14 +98,15 @@ if [ -n "$FRAMELATE$FRAMESTUCK" ]; then
             # for; anything else ("other") is a wait that ended though the hook made it ignore the frame.
             stuck_end=$(grep -E 'test hook: layout transaction|layout kept before the frame answered|layout transaction timed out|the wait for the frame.s announced extent' \
                 "$o/comp.log" 2>/dev/null | awk '
+                    function out(v) { print v; done = 1; exit }
                     /test hook: layout transaction/ { hooked = 1; next }
                     hooked == 1 && /layout transaction timed out/ { next }
                     hooked == 1 && /layout kept before the frame answered/ { hooked = 2; next }
-                    hooked == 1 { print "none"; exit }
-                    hooked == 2 && /ends: its 2 s bound/ { print "bound"; exit }
-                    hooked == 2 && /ends: a new layout/ { print "superseded"; exit }
-                    hooked == 2 && /ends:/ { print "other"; exit }
-                    END { if (hooked == 1) print "none"; else if (hooked == 2) print "open" }')
+                    hooked == 1 { out("none") }
+                    hooked == 2 && /extent .* ends: its 2 s bound/ { out("bound") }
+                    hooked == 2 && /extent .* ends: a new layout/ { out("superseded") }
+                    hooked == 2 && /extent .* ends:/ { out("other") }
+                    END { if (done) exit; if (hooked == 1) print "none"; else if (hooked == 2) print "open" }')
             bound=0; [ "$stuck_end" = bound ] || [ "$stuck_end" = superseded ] || [ "$stuck_end" = none ] && bound=1
             if grep -q 'Assertion' "$o/comp.log"; then echo "FAIL $what at transaction $n ($mode): wexcomp asserted"; RC=1
             elif [ "${hook:-0}" = 0 ]; then
