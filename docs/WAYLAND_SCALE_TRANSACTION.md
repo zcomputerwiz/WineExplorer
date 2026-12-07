@@ -131,6 +131,13 @@ conditions send it, and `wex_configured` handles the reply as before.
   update only when the native's own size differs from the box (the shell follows the native, never a lagging frame).
   The reply is ACTIVE (review (a): `resize_finish` COMPLETE, as for a native that did not answer; no group event other
   than ACTIVE on this path, since NOT_READY reads as a drop to Wine). Without an extent, as today (adopt again).
+  Added in testing (FRAMELATE at transaction 2, the restore from maximized): only an answer counts as the native's own
+  size (a native the transaction did not see ready still has the previous layout's size, 1278x741 for a 240x169 box),
+  and until a native commit acknowledges the layout's configure its geometry is withheld from the shell as during an
+  adoption (BINT-6): the move to the kept box put the old size at the new place, untagged, and under `waylanddpi` the
+  shell followed it and the restored frame came back at the maximized size. The answer is reported tagged with the
+  layout's group serial; the wait's timer bounds it (reported untagged after 2 s) and a new layout ends it. The shell
+  is also told when the kept box differs from the one Wine asked for.
 - N3. Until the frame reaches the extent (within the tolerance), the group waits for it (`scene->await_extent`): a frame
   commit of any other size, smaller or larger (review F3), neither shrinks the box, nor records margins, nor drops the
   group. The ring is cut with every piece clipped to the frame surface's rectangle (review F2: a piece reaching past
