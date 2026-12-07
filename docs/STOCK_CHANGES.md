@@ -8416,3 +8416,12 @@ Wine `claude/dcomp-draw-confine` 07a2b461 (cd6e5c8a and the review nits; on deve
   rectangle (XAML's atlas through d3d11 slot 6, a surface's own texture through dcomp); a released surface takes it off.
 - Test: `dlls/dcomp/tests/dcomp.c` (`test_surface_partial_clear`): 0 failures in the lab (64 and 32 bit), 6 without the dcomp
   change; on Windows 11 the texture checks pass at both widths.
+
+## B260: an elevated process gets no environment from the requester (2026-12-06)
+
+Wine `claude/b260-elevate-env` e3d85a41 (on development 15bd6090):
+
+- `dlls/shell32/shlexec.c` (`execute_with_broker`) and `dlls/msi/custom.c` (`msi_install_through_broker`) pass no
+  environment block to `WexElevateRun`. The broker (`wexelevate` `launch`) builds the elevated process's block from
+  the full token (`CreateEnvironmentBlock`) and ignores a block sent with `WEXELEVATE_ENV_INHERIT`, as on Windows,
+  where an elevated process never gets the requester's environment.
