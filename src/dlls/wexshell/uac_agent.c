@@ -291,6 +291,11 @@ static INT_PTR CALLBACK uac_dlg_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM 
         SendDlgItemMessageW(hwnd, IDC_UAC_ACCOUNT, CB_SETCURSEL, 0, 0);
         SendDlgItemMessageW(hwnd, IDC_UAC_PASSWORD, EM_LIMITTEXT, 127, 0);
         update_prompt(hwnd);
+        /* the consent prompt is in front and takes the keyboard, as on Windows: it has no owner, and a window that
+         * closed just before it (an earlier prompt) can otherwise hand the activation back to the program behind it
+         * after the prompt is shown, so that typed text and Enter reach that program (B178) */
+        SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE);
+        SetForegroundWindow(hwnd);
         SetFocus(GetDlgItem(hwnd, IDC_UAC_PASSWORD));
         return FALSE;
     }
@@ -389,6 +394,7 @@ static LRESULT CALLBACK agent_wnd_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARA
             if (g_dialog)
             {
                 WexAgentRespond(ev->cookie, "", "", TRUE);   /* one prompt at a time */
+                SetForegroundWindow(g_dialog);               /* and the open one comes to the front (B178) */
             }
             else
             {
