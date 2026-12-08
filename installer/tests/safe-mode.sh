@@ -1182,16 +1182,23 @@ prompt_focus() {   # the password prompt is Explorer's window (wexhost's polkit 
     sleep 1
 }
 
-password_diag() {   # password_diag NAME: what B178 needs when the prompt stays up with an empty box and no message (the
-                    # keys reached neither the prompt nor polkit): the X keyboard focus, the busiest processes and their
-                    # wait channels, and the last minutes of the journal, into $OUT/$PHASE-NAME-diag.txt. Best effort.
+password_diag() {   # password_diag NAME [journal]: what B178 needs when the prompt stays up with an empty box and no
+                    # message (the keys reached neither the prompt nor polkit): the session (the compositor's process,
+                    # the logind sessions), the X keyboard focus next to the active window, and the busiest processes with
+                    # their wait channels; with "journal", the last 3 minutes of the journal too (the final failure
+                    # only: the serial console is slow, and the retype should not wait long). Trimmed in the guest.
+                    # Into $OUT/$PHASE-NAME-diag.txt, best effort.
     {
-        echo "== X focus"
-        as_root "env DISPLAY=:0 XAUTHORITY=/var/run/lightdm/root/:0 xdotool getwindowfocus getwindowname getwindowpid" 20
+        echo "== session"
+        as_root "sh -c 'pgrep -a -f wexcomp | head -3; loginctl list-sessions --no-legend | head -5'" 20
+        echo "== X focus (getwindowfocus -f), then the active window"
+        as_root "sh -c 'export DISPLAY=:0 XAUTHORITY=/var/run/lightdm/root/:0; xdotool getwindowfocus -f getwindowname; xdotool getwindowfocus -f getwindowpid; xdotool getactivewindow getwindowname'" 20
         echo "== processes"
-        as_root "ps -eo pid,stat,pcpu,wchan:24,etime,comm --sort=-pcpu" 20 | head -40
-        echo "== journal"
-        as_root "journalctl -b --since -3min --no-pager -o short-precise" 60 | tail -200
+        as_root "sh -c 'ps -eo pid,stat,pcpu,wchan:24,etime,comm --sort=-pcpu | head -30'" 20
+        if [ "${2:-}" = journal ]; then
+            echo "== journal"
+            as_root "sh -c 'journalctl -b --since -3min --no-pager -o short-precise | tail -200'" 60
+        fi
     } > "$OUT/$PHASE-$1-diag.txt" 2>&1 || true
 }
 
@@ -1309,7 +1316,7 @@ startrec_password() {   # OK with a change asks for an administrator's password 
         password_diag password-retyped
         prompt_focus
     done
-    [ "$out" = closed ] || { shot still-open; password_diag still-open; fail "Startup and Recovery stayed open after the password"; }
+    [ "$out" = closed ] || { shot still-open; password_diag still-open journal; fail "Startup and Recovery stayed open after the password"; }
     expect_settings MenuTimeout=30 AutoRestart=True
     echo "  the Administrator's password saved a 30-second menu"
 }
