@@ -205,11 +205,16 @@ with no transaction and no refused layout pending, a 4 s timer starts (`change_t
 if it fires (no transaction, no refused layout) the group keeps Wine's scale, takes the frame's current one, and the
 ring is applied again ("no layout followed the frame's scale change in 4 s"). A crossing costs at most 4 s of frozen
 ring. A stale same-box layout no longer discards a refused one (it says nothing new; S2 still runs the newer one).
+Known limit (accepted in review): a frame's scale can change with no frame commit (an output added, removed or moved
+under a static frame); then nothing arms the bound until the frame's next commit, and only that commit can be held, at
+most 4 s.
 
 **Never a maximized state change (found in testing).** S1 refuses only while the frame's maximized state is the one the
 group was laid out for: a refused restore held for S2 let the maximized-state cap (2 s) take the native's size with the
 wrong state first, and the restore came back at the maximized size. BINT-4's stale layouts come with the state
-unchanged.
+unchanged, so its case (a maximized box made at the old scale) is still refused. The trade: a change of state and scale
+together is not refused and takes follow-up 1's path (the transaction, then N2/N3 if its frame is late), bounded, as
+before BINT-4.
 
 **The same box (review R2).** B5 makes Wine send the group's own box with the new scale after a conversion that leaves
 the mapped rectangle unchanged; it ends the scale change in progress (`scene->scale` and `laid_told120` recorded) like
