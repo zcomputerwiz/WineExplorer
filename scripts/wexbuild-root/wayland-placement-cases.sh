@@ -15,6 +15,8 @@
 #   CASE=dpimove: scripts/dpimove.c under Wine (DM), four awareness variants: completes, and the window is where it was put on monitor 2.
 #   CASE=dragback (OUTPUTS=1): the plain window asks for (0,0), is dragged away with a virtual pointer (wex-vpointer, VP) and back to
 #             (0,0): both drags must reach Win32; a return to a place the driver once asked for is not an echo to swallow.
+#   CASE=grow (RESNAP, foot): a program grows the window by 15x12 px: it must not end at its old size; then by 80x60 px:
+#             that size must survive a scale cycle (150% and back).
 #   CASE=move (a move between outputs at different scales): move each window onto HEADLESS-2 (150%): it is on that
 #             output only and 1.5 times its HEADLESS-1 size; move it back: its HEADLESS-1 size again.
 # Sizes are checked within 15% or 24 px (foot's cells), positions within TOL px (default 10). COMP, W, OUT, PROBE,
@@ -188,6 +190,33 @@ elif [ "$CASE" = min ]; then
         check_max "restored from minimized, maximized again" $name "$(bbox $name-minmax2 $c HEADLESS-1)" 1280
         ctl "$t" $RESTORECMD >/dev/null; sleep 4
         check "restored" $name "$(bbox $name-minres2 $c HEADLESS-1)" 100
+        echo "  $name: $(ctl "$t" state)"
+    done
+elif [ "$CASE" = grow ]; then
+    # RESNAP (D6 follow-up 3): a program grows the hosted window a little (within one snap of its size): the frame must
+    # end at the request or the native's answer to it, never at the old size (R2's stale guard, untagged geometry);
+    # then a resize beyond one snap becomes the intent, and a scale cycle keeps it (R1).
+    for name in $NAMES; do
+        c=$(colour $name); t=$(title $name)
+        ctl "$t" grow 15 12 >/dev/null; sleep 4
+        box=$(bbox $name-grow $c HEADLESS-1); read -r x0 y0 x1 y1 <<<"$box"
+        w=$((x1 - x0 + 1)); h=$((y1 - y0 + 1))
+        read -r _ _ _ _ _ _ cl ct cr cb st <<<"$(ctl "$t" state)"
+        cw=$((cr - cl)); ch=$((cb - ct))
+        if [ "$box" = none ]; then RC=1; echo "FAIL small grow ($name): not on the output"
+        elif [ $w -le ${OW[$name]} ] && [ $h -le ${OH[$name]} ]; then
+            RC=1; echo "FAIL small grow ($name): bbox $box, $w x $h is the old size ${OW[$name]} x ${OH[$name]} (a stale answer taken)"
+        elif ! near $cw $w 2 || ! near $ch $h 2; then
+            RC=1; echo "FAIL small grow ($name): the frame's client $cw x $ch does not follow the native's $w x $h"
+        else echo "PASS small grow ($name): $w x $h (from ${OW[$name]} x ${OH[$name]}), the frame's client $cw x $ch"; fi
+        ctl "$t" grow 80 60 >/dev/null; sleep 4
+        box=$(bbox $name-grow2 $c HEADLESS-1); read -r x0 y0 x1 y1 <<<"$box"
+        OW[$name]=$((x1 - x0 + 1)); OH[$name]=$((y1 - y0 + 1)); OX0[$name]=$x0; OY0[$name]=$y0
+        echo "  $name after a resize beyond one snap: bbox $box"
+        randr --output HEADLESS-1 --scale 1.5; sleep "$SETTLE"
+        check "the resized size at 150%" $name "$(bbox $name-grow150 $c HEADLESS-1)" 150
+        randr --output HEADLESS-1 --scale 1; sleep "$SETTLE"
+        check "the resized size back at 100%" $name "$(bbox $name-grow100 $c HEADLESS-1)" 100
         echo "  $name: $(ctl "$t" state)"
     done
 elif [ "$CASE" = move ]; then

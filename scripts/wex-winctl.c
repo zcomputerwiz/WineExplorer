@@ -63,7 +63,8 @@ int wmain( int argc, WCHAR **argv )
     }
     if (argc < 3)
     {
-        fprintf( stderr, "usage: wex-winctl monitors | TITLE state | TITLE max | TITLE restore | TITLE min | TITLE move X Y\n" );
+        fprintf( stderr, "usage: wex-winctl monitors | TITLE state | TITLE max | TITLE restore | TITLE min | TITLE move X Y"
+                 " | TITLE grow DX DY\n" );
         return 2;
     }
     if (!(hwnd = FindWindowW( NULL, argv[1] ))) { printf( "none\n" ); return 1; }
@@ -76,6 +77,13 @@ int wmain( int argc, WCHAR **argv )
     else if (!wcscmp( argv[2], L"move" ) && argc >= 5)
         SetWindowPos( hwnd, NULL, _wtoi( argv[3] ), _wtoi( argv[4] ), 0, 0,
                       SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE );
+    else if (!wcscmp( argv[2], L"grow" ) && argc >= 5)
+    {
+        /* a program's own resize by DX, DY pixels at the same top left (RESNAP: the intent and the untagged answer) */
+        GetWindowRect( hwnd, &win );
+        SetWindowPos( hwnd, NULL, 0, 0, win.right - win.left + _wtoi( argv[3] ), win.bottom - win.top + _wtoi( argv[4] ),
+                      SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE );
+    }
     else if (wcscmp( argv[2], L"state" )) { fprintf( stderr, "unknown command\n" ); return 2; }
 
     GetWindowRect( hwnd, &win );
