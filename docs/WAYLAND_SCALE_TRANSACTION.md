@@ -283,9 +283,10 @@ next to wexcomp's own call; a hook would have to patch both. Instead:
 
 The follow-up 1 suite and the baselines must still pass.
 
-## D6 follow-up 3: a size the native client snaps to is followed, not adopted as the intent (the RESNAP rule) (design, 2026-12-08; review: GO for R1 and R2, R3 deferred)
+## D6 follow-up 3: a size the native client snaps to is followed, not adopted as the intent (the RESNAP rule) (2026-12-08; review: GO for R1 and R2; second review: G1, N1, N2, (b), (a'), the restore's drift)
 
-On follow-ups 1 and 2. Shell only (`src/dlls/wexshell/linux_windows.c`); no wexcomp or Wine change unless R3 is needed.
+On follow-ups 1 and 2. The shell (`src/dlls/wexshell/linux_windows.c`) and, from the second review, wexcomp
+(`wex-scene.c`: (b) and (a') below); no Wine change.
 
 **What happens.** A native client that snaps its size (a terminal fitting whole cells; `scripts/wayland-resnap-client.c`
 rounding to 7 px) answers a requested client box with a slightly smaller one, and can change its size by itself
@@ -329,11 +330,39 @@ one was (`snap_answer`). The frame then follows it at once. Untagged geometry ca
 previous size, queued before the request, can be within one snap of a small request, and taking it would snap the frame
 back (B231's shape on the off path); the guard refuses it. A geometry further away waits for the 2 s bound as before.
 
-**R3, deferred (review).** Once the shell follows the snapped answer, the frame's client rectangle becomes the answer
-and Wine's next layout is the group's own box (the same-box path), not the intended box again; the second timeout may
-be gone. Measured first; if it remains: generalize `scene->asked` with `kept_width`/`kept_height` (recorded at the end of
-every transaction) and treat a request for the asked box with the native still at its answer as the same-box case (reply
-ACTIVE, nothing sent to the native), rather than completing a transaction on an acknowledgement.
+**R3, deferred (review), replaced by (b) and (a') (second review, 2026-12-08).** Measured with R1/R2: the switch-off
+timeouts remained on a restore from maximized (max-off 6). Traced: the restore's layout (T1) starts while the frame's
+pending position is still the maximized one, and the shell's move arrives during it; `wex_scene_view_moved` only held
+the scene then, so the native's answered size was reported at the old place, R2's top-left test refused it (rightly),
+and the shell could follow only after T1's timeout; Wine's next layouts then asked for sizes the native already had and
+waited for commits that never came. Two compositor rules (wexcomp `wex-scene.c`):
+
+- **(b), a native already at the size.** A layout that asks the native for the size it already has, with no configure
+  outstanding (none sent and unacknowledged, none scheduled), is ready at once: no xdg configure is sent, and the
+  transaction waits for the frame only (and completes at once when the frame is at its size too). A native that still
+  owes an answer to an earlier configure is not at its answer.
+- **(a'), the native's place moves with the frame.** A frame that moves while an automatic transaction runs moves the
+  native's logical place (current, pending, the transaction's requested and actual) to the frame's pending position plus
+  the layout's client offset, assigned directly (as `wex_scene_destroy` does) so the held scene nodes stay. Its answer
+  is then reported where the frame puts it, and R2 follows it within the transaction. Interactive transactions keep
+  theirs; after the answer, the move sends one update. Computing another place only in the report was refused in review:
+  the native would have two positions.
+
+**Second review, shell.** G1: `snap_answer` also refuses the old size at a new place (a frame moved before the native
+answered reports the native moved with its old size), unless that size is the request's; a native that snaps back to
+its old size waits for the bound. N1: internal `SetWindowPos` calls save and restore `sizing_internal`. N2: one helper,
+`host_window`, for a host's `linux_window`. Finding 2, the restore drifted the intent by a cell per round (foot 169 ->
+165 -> 156): the restore rectangle holds the followed snap, or the driver's ratio conversion of it on a scale change while
+maximized (`wayland_scale_restore_rect`), and `configure_host` took the restore's size as a new intent. Now a restore
+from maximized asks for the intended client size when its rectangle is within one snap of it (`WM_WINDOWPOSCHANGING`,
+`restore_to_intent`), and the first size after leaving maximized within one snap is not a new intent (`lw->zoomed`).
+
+**Measured (lab, 2026-12-08, foot).** Every case passes in both modes. Layout timeouts with the switch off: max 6 -> 3
+(shell fixes) -> 2 ((b)) -> 0 ((a')); grow 0; resnap 0; move 2. The move pair is not RESNAP's: wexhost's `map_event` maps
+untagged native geometry by multiplying absolute logical coordinates by the scale, right only for an output at the
+origin; on a 150% output at x=1280 foot is reported 640 px to the right (1984 instead of 1344), R2 refuses it, and after
+the 10 s scale hold the frame follows it to the wrong place (the move case checks the second output "anywhere"). Its own
+item.
 
 **Tests.**
 
