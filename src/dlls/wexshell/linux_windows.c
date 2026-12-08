@@ -1340,22 +1340,27 @@ static void configure_host( struct linux_window *lw, const WINDOWPOS *pos )
 /* Review, finding 2: a restore from maximized goes to the intended client size when its restore rectangle is within one
  * snap of it. The restore rectangle holds the size the frame last followed (a snapped answer, R1) or the driver's ratio
  * conversion of it on a scale change while maximized; asking the native for that size again snapped it down one cell
- * per round (169 -> 165 -> 156). Wine asks the native for the intended size instead, as the first placement did. */
+ * per round (169 -> 165 -> 156). Wine asks the native for the intended size instead, as the first placement did.
+ * Known limit (review): lw->zoomed changes only in configure_host, so a program that un-maximizes by clearing WS_MAXIMIZE
+ * itself and then sets a size within one snap of the intent gets the intent, the same trade as R1. */
 static void restore_to_intent( struct linux_window *lw, WINDOWPOS *pos )
 {
-    DWORD style = GetWindowLongW( lw->host, GWL_STYLE ), ex_style = GetWindowLongW( lw->host, GWL_EXSTYLE );
-    RECT margins = {0, 0, 0, 0};
-    int cx, cy, intent_w, intent_h;
+    RECT window, area;
+    int cx, cy, intent_w, intent_h, margin_w, margin_h;
 
     if (!lw->zoomed || IsZoomed( lw->host ) || IsIconic( lw->host ) || (pos->flags & SWP_NOSIZE) ||
-        (lw->flags & WEX_WM_NO_BORDER) || !intended_pixels( lw, &intent_w, &intent_h )) return;
-    AdjustWindowRectEx( &margins, style, GetMenu( lw->host ) != NULL, ex_style );
-    cx = pos->cx - (margins.right - margins.left);
-    cy = pos->cy - (margins.bottom - margins.top);
+        (lw->flags & WEX_WM_NO_BORDER) || !intended_pixels( lw, &intent_w, &intent_h ) ||
+        !GetWindowRect( lw->host, &window ) || !GetClientRect( lw->host, &area )) return;
+    /* the host's own margins now (review M1), as WM_DPICHANGED takes them: Wine's frame margins are the same maximized
+     * or not (host_frame_rect); AdjustWindowRectEx's system-DPI guess was off with per-monitor DPI on */
+    margin_w = (window.right - window.left) - area.right;
+    margin_h = (window.bottom - window.top) - area.bottom;
+    cx = pos->cx - margin_w;
+    cy = pos->cy - margin_h;
     if ((cx == intent_w && cy == intent_h) || !wex_within_snap( intent_w, intent_h, cx, cy, 15 )) return;
     TRACE( "host %p restores to the intended client %dx%d, not %dx%d\n", lw->host, intent_w, intent_h, cx, cy );
-    pos->cx = intent_w + (margins.right - margins.left);
-    pos->cy = intent_h + (margins.bottom - margins.top);
+    pos->cx = intent_w + margin_w;
+    pos->cy = intent_h + margin_h;
 }
 
 static LRESULT CALLBACK host_proc( HWND hwnd, UINT msg, WPARAM wp, LPARAM lp )
