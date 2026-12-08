@@ -73,3 +73,155 @@ legacy path today.
 
 The 779,456 family (a native left at its 100% logical place read at 150%) was a group dropped near a scale change and
 never re-adopted: BINT-3, fixed in wexcomp with the re-adoption.
+
+## D6 follow-up 1: never drop on a timeout (design, 2026-12-07, for review)
+
+Base: WineExplorer master 5bfdcc34, wexcomp 449fd6d4, Wine e5b64328. Branches `claude/d6-never-drop` (all three).
+
+**What is inferred today.** `configure_foreign` carries only the client box. wexcomp guesses the frame's extent around
+it: `wex_scene_reconfigure` takes the margins of the last frame size that matched a client box (`scene->frame_width`)
+and scales them by the ratio of the scene's scale to the output's. Two things follow:
+
+- A frame that lags (another scale's or state's buffer) gives margins that make the next transaction expect an
+  impossible frame (1716x1036 for a maximized 1288x778, once a negative size), so `resize_timeout` cannot keep a group
+  whose frame did not answer and adopts it again (`wex_window_drop_scene_recover`): the one drop left on a timeout.
+- The ratio is a guess about the scale the layout is for; BINT-4 is the case where Wine's layout is for the other one.
+
+Wine knows both exactly when it sends the layout. `wayland_wex_update_hosting` runs before the frame's buffer for the
+new rectangle is attached (`set_window_surface_contents`), so the frame it is about to commit is `window.rect`'s size,
+mapped to surface coordinates the same way as the client box (`map_rect_to_surface`; that is the viewport destination
+the commit sets), and the scale is `window.scale`.
+
+**Protocol (manager version 19; the request is `since="19"` on `wex_window_v1`, which takes its manager's version as
+the foreign window does since D6a).** A new request `configure_foreign_frame(serial, x, y, width, height,
+frame_width, frame_height, scale)`: the layout of `configure_foreign` plus the frame's logical size for it and the
+scale it is for in 120ths (the encoding of `geometry_source`). Same validation and the same `configured_foreign`
+reply. `configure_foreign` stays for older clients and keeps today's inference.
+
+Versioning: the driver binds its manager at 11 on purpose (`wayland_layer.c`: "so that processes without layers do not
+receive the per-frame events of version 14"), and the window object takes the manager's version, so the new request
+needs a higher bind without that cost. Version 19 therefore also makes the manager's `frame` event opt-in for a manager
+bound at 19 or later: one is sent only after a new manager request `set_frame_events(1)` (bindings at 14-18 keep the
+broadcast, so the shell and `wayland_layer.c`'s binding at 17 see no change). The driver binds 19 when the compositor offers 19 or more and 11 otherwise (never 14-18), and
+adds empty `frame` and `shell_key` handlers to its manager listener (`shell_key` goes only to the manager that called
+`set_shell_keys`, but a listener must not have holes). With a compositor older than 19 it stays at 11 and sends
+`configure_foreign` as today. `wex_window_v1` goes to version 19 with the request, its description saying the version
+is the manager's; `set_frame_events` is idempotent and reversible (0 stops), and its description warns that a shell
+rebinding at 19 or later must opt in or loses the frame events (review, versioning).
+
+**Wine (`wayland_wex.c`, D6c's file).** With version 19 bound, `wayland_wex_update_hosting` sends
+`configure_foreign_frame` with the extent taken from the rectangle the frame's viewport destination uses (`window.rect`
+at 0,0 through `map_rect_to_surface`) and `window.scale * 120` rounded. Nothing else changes: the same
+conditions send it, and `wex_configured` handles the reply as before.
+
+**wexcomp rules.**
+
+- N0, validation (review F5). An extent that does not hold the box (`frame_width < x + width` or `frame_height < y +
+  height`) or a scale of 0 is treated as no extent (today's inference) and logged once per window: an extent Wine will
+  never paint would only end in the timeout. The fractional-scale tolerance (`extent_tolerance`) stays: the box and the
+  window are mapped separately, so a margin can be 1 px off.
+- N1. A transaction's frame extent is the request's: `frame_width`/`frame_height` from it, `frame_right`/`frame_bottom`
+  = extent minus the box. No ratio. With an extent known (`scene->extent_known`), `scene->frame_width`/`frame_height`
+  are written only from a request (a completed or kept transaction) and from the native-size adjustments that keep its
+  margins, never by `apply_ring` from the frame's current buffer (review F3: a lagging frame larger than the box
+  recorded itself, the 1716x1036 case). Without the frame request, as today.
+- N2. A transaction whose frame did not answer in time is not adopted again. With an extent it keeps the requested box
+  and extent through its own path (review F1), not `scene_take_native_size`: `client` = the requested box,
+  `frame_width`/`frame_height` = the extent, `scale` = the layout's, no clip to the frame's current size, and a foreign
+  update only when the native's own size differs from the box (the shell follows the native, never a lagging frame).
+  The reply is ACTIVE (review (a): `resize_finish` COMPLETE, as for a native that did not answer; no group event other
+  than ACTIVE on this path, since NOT_READY reads as a drop to Wine). Without an extent, as today (adopt again).
+  Added in testing (FRAMELATE at transaction 2, the restore from maximized): only an answer counts as the native's own
+  size (a native the transaction did not see ready still has the previous layout's size, 1278x741 for a 240x169 box),
+  and until a native commit acknowledges the layout's configure its geometry is withheld from the shell as during an
+  adoption (BINT-6): the move to the kept box put the old size at the new place, untagged, and under `waylanddpi` the
+  shell followed it and the restored frame came back at the maximized size. The answer is reported tagged with the
+  layout's group serial; the wait's timer bounds it (reported untagged after 2 s) and a new layout ends it. The shell
+  is also told when the kept box differs from the one Wine asked for.
+- N3. Until the frame reaches the extent (within the tolerance), the group waits for it (`scene->await_extent`): a frame
+  commit of any other size, smaller or larger (review F3), neither shrinks the box, nor records margins, nor drops the
+  group. The ring is cut with every piece clipped to the frame surface's rectangle (review F2: a piece reaching past
+  the frame's buffer would give wlroots a source box outside the texture), so a frame smaller than the box shows what
+  it has. The wait is bounded by its own timer (review (b), F4), 2 s from the timeout, that fires whether or not the
+  frame commits (a hung program commits nothing): it logs and falls back to the clip (`scene_take_native_size`), and
+  adopts again only when nothing fits. The state and the timer are cleared by the next transaction, a drop, an
+  adoption, an uncommit and the frame reaching the extent; the timer's source is removed in `wex_scene_destroy`; it is
+  separate from `keep_timer` (the maximized-state cap).
+- N4. What still ends a group: the native's buffer or decorations going away, an uncommit, a native that does not
+  answer an adoption (BINT-3), and N3's bound when nothing fits. Those are not timeouts of a layout.
+
+**Test (review F6).** Ignoring the frame's commits in the scene logic would not make a frame late (wlroots still
+applies them to `surface->current`), so the hooks move time instead. `WEX_TEST_FRAME_LATE=N` fires the Nth layout
+transaction's timeout a few milliseconds after its configure: the frame's real commit then arrives after the timeout
+and goes through N3 (the native usually times out with it). `WEX_TEST_FRAME_STUCK=N` also makes N3 ignore the frame
+after that timeout, so the 2 s bound fires, logs and clips. `wayland-group-drop-cases.sh FRAMELATE=1` (and
+`FRAMESTUCK=1`) run points 1-10 in both modes and assert no "adopted again" line and the right end geometry; the
+existing suite (forced drops, SNAP=7, NOACK, MINDROP) and the baselines must still pass, and a run with the Wine change
+but the old wexcomp (18) passes the baselines (compatibility). The native is a Wayland client, so the 32-bit
+regression check is the usual suite.
+
+**Not in this item.** BINT-4 uses the request's scale (follow-up 2: a layout for a scale the output has left is not
+run); the RESNAP rule is follow-up 3. Both come with their own designs after this one.
+
+## D6 follow-up 2: a layout for a scale the output has left (BINT-4) (design, 2026-12-07, for review)
+
+On follow-up 1 (`configure_foreign_frame` carries the scale the layout is for). No protocol or Wine change.
+
+**What happens.** The output's scale changes (150% to 100%) while a hosted frame is maximized. wexcomp tells the frame
+its new scale (`wlr_fractional_scale_v1_notify_scale`, `view_adjust_for_layout_change`), but Wine can send one more
+layout made at the old scale before it has processed that (the 150% maximized box 853x496 after the output is at
+100%). Today that runs a transaction whose frame never answers: the frame is at its 100% maximized size and will not
+commit the 150% extent. Before follow-up 1 it ended in the 2 s timeout and an adoption; with follow-up 1 it ends in the
+timeout and N3's 2 s bound. Either way the right 100% layout lands about 4 s after the change instead of about 0.3 s.
+
+**The frame's scale (review).** The scale compared is the one the frame was told, not `view->output`'s: wlroots 0.18's
+scene sends a surface the scale of its scene buffer's primary output (the largest overlap), and labwc chooses
+`view->output` its own way, so the two can differ for a window across two outputs; comparing with `view->output` would
+refuse every (correct) layout there and leave each to S2. wexcomp reads the frame's root buffer's `primary_output`
+scale (`scene_frame_scale`, falling back to `view->output` while there is none). C5: `scene->scale` is the same thing
+on every path: the scale of the layout the group is laid out for, as the request said it (`configure_foreign_frame`'s
+scale), or the frame's scale for a request without one; `reconfigure_commit`, N2, the timeout and the kept paths all
+record it so.
+
+**Rule S1.** A `configure_foreign_frame` whose scale is the scale the group was laid out at (`scene->scale`) while the
+frame's scale (above) is now another is a layout for a scale the output has left. It is not run: no transaction, no `commit_foreign_internal`, and the reply is
+`configured_foreign(serial, ACTIVE)` (the group exists, at its previous layout; ACTIVE for the reason of follow-up 1's
+(a)). Wine's reply handler runs `wayland_wex_update_hosting` again, and its layout for the new scale follows as soon as
+it has processed the scale (the box changes, so the request is sent).
+
+Only that pair is refused: a request whose scale is neither the group's nor the output's (a frame whose Wine scale
+persistently differs from its view's output, a window across two outputs) is run as today, so a disagreement about
+which output a frame is on cannot stall its layouts. A request without a scale (`configure_foreign`) is run as today.
+
+**Bound S2.** A refused layout is kept (box, extent, serial, scale), the newest one replacing an older one. If no layout
+is run within 2 s of the first refusal, the newest refused one is run then, logged (a Wine that never processes the new
+scale gets today's behaviour, not a frozen group). The 2 s run from the first refusal and are not restarted by later
+refused ones, so a stream of them (a drag under a persistent mismatch) cannot hold the layout off. A layout that is run
+(accepted, or a request without a scale), a drop, an uncommit or the group's end discards it; its timer is removed in
+`wex_scene_destroy`. The same lifetime rules as follow-up 1's `await_timer`.
+
+The ACTIVE reply makes the driver's reply handler run `wayland_wex_update_hosting` again, which sends nothing unless the
+mapped rectangle or the content size changed, and the refused rectangle is already the driver's `wex_host_rect`. A scale
+conversion that leaves the mapped rectangle unchanged therefore sends no new layout, and only S2 runs the refused one:
+bounded, 2 s.
+
+**Test.** BINT-4 shows only in some orderings. Delaying the frame's scale notification cannot force it: wexcomp links
+the system wlroots 0.18, whose scene sends a surface its preferred scale by itself when the surface's outputs update
+(`types/scene/surface.c`), next to wexcomp's own call in `view_adjust_for_layout_change`; a hook would have to patch
+both. Two checks instead:
+
+- The natural rate. In follow-up 1's runs the case appears in the maximized scale steps (a 150% maximized layout
+  853x496 arriving at 100%, the frame at 1288x778 for an announced 859x519, then a 2 s timeout). The baselines and
+  `FRAMELATE` runs count "layout transaction timed out" lines whose transaction began within 1 s after an output scale
+  change, before and after the fix; after it, each such layout must be refused instead ("layout for scale ... refused")
+  and none time out.
+- The rule itself, forced. A wexcomp test hook `WEX_TEST_STALE_LAYOUT=1` replays the group's previous layout request
+  (its box, its extent and its scale in 120ths, S1 keying on the scale; a test serial Wine ignores, since its reply
+  handler checks the serial) once, right after an output scale change. S1 must refuse it (logged), start no
+  transaction, and the case must pass in both modes; S2's bound is checked with a second hook value that withholds
+  Wine's own next layout for 3 s.
+- Across two outputs (the lab has two, HEADLESS-1 at 100% and HEADLESS-2 at 150%): a hosted frame placed across the
+  boundary, mostly on one output, then on the other, must have no layout refused while its Wine scale matches the
+  frame's primary output (the `primary_output` point above).
+
+The follow-up 1 suite and the baselines must still pass.
