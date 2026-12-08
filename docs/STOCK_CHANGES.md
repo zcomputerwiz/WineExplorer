@@ -8630,7 +8630,8 @@ Wine `claude/d2d-effects-render` 7927d796 (on development dc1db76d):
 
 ## BNPAD-9: a partial DirectComposition draw gets a texture of its own (2026-12-08)
 
-Wine `claude/bnpad9-menu-items` 4d1db460 (a6a2eb21 and the review fixes; on development 7926771b):
+Wine `claude/bnpad9-menu-items` 952b3b73 (a6a2eb21, the review fixes 4d1db460 and the review's nits 952b3b73; on
+development 7926771b):
 
 - `dlls/dcomp/device.c`: a BeginDraw with a rectangle smaller than the surface hands out a new texture of the surface's
   size, the rectangle seeded with the surface's pixels, at the same offset as before; EndDraw copies only the rectangle
@@ -8647,17 +8648,21 @@ Wine `claude/bnpad9-menu-items` 4d1db460 (a6a2eb21 and the review fixes; on deve
   bounding box, the rest of the surface after a nested BeginDraw(NULL). A Direct3D clear of the whole atlas changes only
   the rectangle. Wine hands out the same update texture, EndDraw takes the bounding box, and the part a nested
   BeginDraw adds (up to four strips around the earlier rectangle) is seeded from the surface under the device's lock.
-  (A version-1 device of DCompositionCreateDevice refused the nested BeginDraw with
-  DCOMPOSITION_ERROR_SURFACE_BEING_RENDERED in the first run of the probe; Wine's `test_surface_begin_end_Draw` expects
-  S_OK there through IDCompositionDevice2, as the desktop device gives. Not changed.)
+  One difference remains: Wine takes the bounding box, Windows the two rectangles, so what a caller draws in the box's
+  corners after a nested BeginDraw (a Direct3D clear of the whole texture) reaches the surface here and not on Windows,
+  which confines such a clear to the rectangle (case 4). Notepad does not draw there.
+  (A version-1 device of DCompositionCreateDevice refuses the nested BeginDraw with
+  DCOMPOSITION_ERROR_SURFACE_BEING_RENDERED, 3 runs of 3, probe case 6; Wine's `test_surface_begin_end_Draw` expects
+  S_OK there through IDCompositionDevice2, as the desktop device gives (case 5). Not changed: BNPAD-12.)
 - Review fixes (Session 0 reviewer): the nested seeding above (before, the added area came back as zeros); the update
   texture is created from the surface's description taken under the lock, and BeginDraw fails with
-  DCOMPOSITION_ERROR_SURFACE_BEING_RENDERED if the surface was resized meanwhile; the update rectangle comes off the
-  update texture before it is released.
+  DCOMPOSITION_ERROR_SURFACE_BEING_RENDERED if the surface was resized meanwhile, or if the rectangle, checked before
+  the lock, no longer fits it (a nested BeginDraw too); the update rectangle comes off the update texture before it is
+  released.
 - Tests in `test_surface_partial_clear`: a Direct3D clear of the whole texture of a partial BeginDraw (3 failures at each
   width before the change), and the three nested cases of the probe with its measured pixels (9 failures at each width
-  with the first version, a6a2eb21). Lab (U1, s1184): dcomp x86_64 2858 and i386 2850 tests, 0 failures; dxgi failures
-  identical with and without the change (the display's mode-switch and fullscreen cases).
+  with the first version, a6a2eb21). Lab (U1, s1184; again with 952b3b73): dcomp x86_64 2858 and i386 2850 tests,
+  0 failures; dxgi failures identical with and without the change (the display's mode-switch and fullscreen cases).
 - `tests/uwp/lab-helpers/np-menu-band.sh` also fails when the File menu loses its items after the pointer leaves it
   (dark pixels inside the card in shot 04: 188 with the bug, 3452 with the fix) and takes `--shots DIR` for an earlier
   run.

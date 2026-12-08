@@ -17,6 +17,7 @@
  * box. Fills use ID3D11DeviceContext1::ClearView with the rectangle at the offset BeginDraw returned. Before the fill the
  * handed-out texture is read just outside A (white: the surface's own texture or a copy of it; 0: a texture of its own).
  * Case 5 is the sequence of Wine's test_surface_begin_end_Draw on a 640x480 factory surface with IDXGISurface.
+ * Case 6 is a whole and then a partial and a nested BeginDraw on a surface of a version-1 device (DCompositionCreateDevice).
  * Usage: dcomp-nested-probe
  * Build (MSVC): cl /EHsc /O2 dcomp-nested-probe.cpp d3d11.lib dcomp.lib dxgi.lib dxguid.lib user32.lib gdi32.lib
  */
@@ -247,6 +248,39 @@ int main(void)
             big->Release();
         }
         else printf("  CreateSurface %#lx\n", hr);
+    }
+
+    /* case 6: the same partial and nested BeginDraw on a version-1 device (DCompositionCreateDevice) */
+    {
+        static const RECT r2 = {0, 0, 100, 100}, r3 = {50, 50, 150, 150};
+        IDCompositionDevice *v1;
+        IDCompositionSurface *v1_surface;
+        IDXGISurface *s1 = NULL, *s2 = NULL;
+        POINT offset = {};
+
+        printf("case 6: version-1 device, 640x480 surface\n");
+        if (FAILED(hr = DCompositionCreateDevice(dxgi, __uuidof(IDCompositionDevice), (void **)&v1)))
+            printf("  DCompositionCreateDevice %#lx\n", hr);
+        else
+        {
+            if (SUCCEEDED(hr = v1->CreateSurface(640, 480, DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_ALPHA_MODE_IGNORE, &v1_surface)))
+            {
+                hr = v1_surface->BeginDraw(NULL, __uuidof(IDXGISurface), (void **)&s1, &offset);
+                printf("  BeginDraw(NULL): hr %#lx\n", hr);
+                if (s1) { s1->Release(); s1 = NULL; }
+                printf("  EndDraw %#lx\n", v1_surface->EndDraw());
+                hr = v1_surface->BeginDraw(&r2, __uuidof(IDXGISurface), (void **)&s1, &offset);
+                printf("  BeginDraw((0,0)-(100,100)): hr %#lx, offset %ld,%ld\n", hr, offset.x, offset.y);
+                hr = v1_surface->BeginDraw(&r3, __uuidof(IDXGISurface), (void **)&s2, &offset);
+                printf("  nested BeginDraw((50,50)-(150,150)): hr %#lx, same %s, offset %ld,%ld\n", hr, s2 && s2 == s1 ? "yes" : "no", offset.x, offset.y);
+                if (s2) s2->Release();
+                if (s1) s1->Release();
+                printf("  EndDraw %#lx\n", v1_surface->EndDraw());
+                v1_surface->Release();
+            }
+            else printf("  CreateSurface %#lx\n", hr);
+            v1->Release();
+        }
     }
 
     factory->Release();
