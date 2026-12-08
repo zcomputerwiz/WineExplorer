@@ -1182,6 +1182,19 @@ prompt_focus() {   # the password prompt is Explorer's window (wexhost's polkit 
     sleep 1
 }
 
+password_diag() {   # password_diag NAME: what B178 needs when the prompt stays up with an empty box and no message (the
+                    # keys reached neither the prompt nor polkit): the X keyboard focus, the busiest processes and their
+                    # wait channels, and the last minutes of the journal, into $OUT/$PHASE-NAME-diag.txt. Best effort.
+    {
+        echo "== X focus"
+        as_root "env DISPLAY=:0 XAUTHORITY=/var/run/lightdm/root/:0 xdotool getwindowfocus getwindowname getwindowpid" 20
+        echo "== processes"
+        as_root "ps -eo pid,stat,pcpu,wchan:24,etime,comm --sort=-pcpu" 20 | head -40
+        echo "== journal"
+        as_root "journalctl -b --since -3min --no-pager -o short-precise" 60 | tail -200
+    } > "$OUT/$PHASE-$1-diag.txt" 2>&1 || true
+}
+
 phase_perf() {   # graphics performance, X11 session then the Wayland one (wexcomp): scripts/gfx-perf-probe.c (idle,
                  # animation and resize frame times) beside scripts/gfx-perf-sample.sh (CPU per process). Numbers only,
                  # nothing fails but a missing probe or a session that does not start; the results go to
@@ -1293,9 +1306,10 @@ startrec_password() {   # OK with a change asks for an administrator's password 
         case "$try$out" in 1*"password is incorrect"*|1*"type an administrator password"*) ;; *) break ;; esac
         echo "  (the prompt took the typed password as incorrect or stayed up; typing it once more)"
         shot password-retyped
+        password_diag password-retyped
         prompt_focus
     done
-    [ "$out" = closed ] || { shot still-open; fail "Startup and Recovery stayed open after the password"; }
+    [ "$out" = closed ] || { shot still-open; password_diag still-open; fail "Startup and Recovery stayed open after the password"; }
     expect_settings MenuTimeout=30 AutoRestart=True
     echo "  the Administrator's password saved a 30-second menu"
 }
