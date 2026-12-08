@@ -8596,3 +8596,14 @@ Wine `claude/d2d-effects-render` 7927d796 (on development dc1db76d):
   and `test_effect_dpi`'s pixel-mode draws are no longer todo. Lab (U1, s1184), both widths: d2d1 x86_64 25358 and
   i386 24922 tests, 0 failures (16 fewer todo); d3d10core 0 failures; dwrite analyzer and font 0 failures, layout 3
   (font fallback `MapCharacters` at layout.c:5401/5403/5439, the same with the original d2d1: the lab's fonts).
+- Review fixes for BNPAD-10 (Wine 782da8b8, orchestrator's review of 84e1cf23):
+  - ClearType glyph runs were three times as wide in pixel mode at every DPI: the 3x1 texture got its narrowing from a
+    tripled bitmap DPI, which pixel mode ignores. The glyph bitmap is now at the unit DPI and the brush transform
+    narrows it by 3 (the same matrix as before in DIPS mode). Measured: ClearType and grayscale text cover the same
+    box with the same number of dark pixels in both modes at 96 and 144 DPI; `test_unit_mode_text` checks that, and
+    fails without the fix (375 against 271 dark pixels in pixel mode).
+  - A layer keeps the unit mode of its push: PopLayer draws its content bounds, mask and full-target rectangle in
+    that mode, also when SetUnitMode changed in between (measured: push in DIPS, pop in pixels gives 15,15-30,30; the
+    other way 10,10-20,20).
+  - Tests for a full-target layer and a scaled, wrapping bitmap brush in pixel mode (measured).
+  - Lab: d2d1 x86_64 25580 and i386 25144 tests, 0 failures; Notepad's File menu unchanged (np-menu-band PASS).

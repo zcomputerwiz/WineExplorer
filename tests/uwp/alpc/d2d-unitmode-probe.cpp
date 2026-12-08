@@ -129,5 +129,104 @@ int main(void)
              D2D1_DRAW_TEXT_OPTIONS_NONE, DWRITE_MEASURING_MODE_GDI_CLASSIC));
 #undef CASE
     }
+
+    /* the review cases: a full-target layer and a transformed, wrapping bitmap brush in pixel mode, the unit mode
+     * changed between PushLayer and PopLayer */
+    {
+        D2D1_RECT_F all = {0, 0, 128, 128};
+        D2D1_MATRIX_3X2_F m = D2D1::Matrix3x2F::Scale(2.0f, 1.0f) * D2D1::Matrix3x2F::Translation(4.0f, 0.0f);
+        ID2D1BitmapBrush *wrap;
+        D2D1_MAPPED_RECT map;
+        D2D1_POINT_2U origin = {0, 0};
+        D2D1_RECT_U r = {0, 0, 128, 128};
+
+        printf("review cases (144 dpi)\n");
+        ctx->SetUnitMode(D2D1_UNIT_MODE_PIXELS);
+        ctx->BeginDraw(); ctx->Clear(D2D1::ColorF(0, 0, 0, 0));
+        ctx->PushLayer(D2D1::LayerParameters(), layer); ctx->FillRectangle(D2D1::RectF(10, 10, 20, 20), red);
+        ctx->PopLayer(); hr = ctx->EndDraw(); box("pixels: infinite layer, fill 10,10-20,20", hr);
+        ctx->CreateBitmapBrush(brushbmp, D2D1::BitmapBrushProperties(D2D1_EXTEND_MODE_WRAP, D2D1_EXTEND_MODE_WRAP,
+                               D2D1_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR), D2D1::BrushProperties(1.0f, m), &wrap);
+        ctx->BeginDraw(); ctx->Clear(D2D1::ColorF(0, 0, 0, 0)); ctx->FillRectangle(D2D1::RectF(0, 0, 64, 16), wrap);
+        hr = ctx->EndDraw();
+        readback->CopyFromBitmap(&origin, target, &r);
+        readback->Map(D2D1_MAP_OPTIONS_READ, &map);
+        printf("  pixels: wrap brush x2 +4, row 4 opaque runs:");
+        for (x = 0, y = -1; x <= 64; x++)
+        {
+            int on = x < 64 && ((UINT32 *)(map.bits + 4 * map.pitch))[x] >> 24 >= 0x80;
+            if (on && y < 0) y = x;
+            if (!on && y >= 0) { printf(" %d..%d", y, x - 1); y = -1; }
+        }
+        printf("\n");
+        readback->Unmap();
+        wrap->Release();
+        ctx->SetUnitMode(D2D1_UNIT_MODE_DIPS);
+        ctx->BeginDraw(); ctx->Clear(D2D1::ColorF(0, 0, 0, 0));
+        ctx->PushLayer(D2D1::LayerParameters(D2D1::RectF(10, 10, 20, 20)), layer);
+        ctx->SetUnitMode(D2D1_UNIT_MODE_PIXELS);
+        ctx->FillRectangle(all, red);
+        ctx->PopLayer(); hr = ctx->EndDraw(); box("push dips 10,10-20,20, fill+pop pixels", hr);
+        ctx->BeginDraw(); ctx->Clear(D2D1::ColorF(0, 0, 0, 0));
+        ctx->PushLayer(D2D1::LayerParameters(D2D1::RectF(10, 10, 20, 20)), layer);
+        ctx->SetUnitMode(D2D1_UNIT_MODE_DIPS);
+        ctx->FillRectangle(all, red);
+        ctx->PopLayer(); hr = ctx->EndDraw(); box("push pixels 10,10-20,20, fill+pop dips", hr);
+    }
+
+    /* text "H" (Arial 40, black on white, ignore-alpha target) by antialias mode, unit mode and DPI: the box of
+     * pixels with green below 0x80 */
+    {
+        static const D2D1_TEXT_ANTIALIAS_MODE aa[] = {D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE,
+                                                      D2D1_TEXT_ANTIALIAS_MODE_CLEARTYPE};
+        static const float dpis[] = {96.0f, 144.0f};
+        ID2D1Bitmap1 *opaque_target, *opaque_readback;
+        ID2D1SolidColorBrush *black;
+        D2D1_MAPPED_RECT map;
+        D2D1_POINT_2U origin = {0, 0};
+        D2D1_RECT_U r = {0, 0, 128, 128};
+        int d, a;
+
+        props.pixelFormat.alphaMode = D2D1_ALPHA_MODE_IGNORE;
+        props.bitmapOptions = D2D1_BITMAP_OPTIONS_TARGET;
+        ctx->CreateBitmap(D2D1::SizeU(128, 128), NULL, 0, &props, &opaque_target);
+        props.bitmapOptions = D2D1_BITMAP_OPTIONS_CPU_READ | D2D1_BITMAP_OPTIONS_CANNOT_DRAW;
+        ctx->CreateBitmap(D2D1::SizeU(128, 128), NULL, 0, &props, &opaque_readback);
+        ctx->CreateSolidColorBrush(D2D1::ColorF(0, 0, 0, 1), &black);
+        ctx->SetTarget(opaque_target);
+        printf("text H (green < 0x80)\n");
+        for (d = 0; d < 2; d++)
+            for (mode = 0; mode < 2; mode++)
+                for (a = 0; a < 2; a++)
+                {
+                    int minx = 999, miny = 999, maxx = -1, maxy = -1, count = 0;
+
+                    ctx->SetDpi(dpis[d], dpis[d]);
+                    ctx->SetUnitMode(mode ? D2D1_UNIT_MODE_PIXELS : D2D1_UNIT_MODE_DIPS);
+                    ctx->SetTextAntialiasMode(aa[a]);
+                    ctx->BeginDraw();
+                    ctx->Clear(D2D1::ColorF(1, 1, 1, 1));
+                    ctx->DrawText(L"H", 1, format, D2D1::RectF(0, 0, 128, 128), black);
+                    hr = ctx->EndDraw();
+                    opaque_readback->CopyFromBitmap(&origin, opaque_target, &r);
+                    opaque_readback->Map(D2D1_MAP_OPTIONS_READ, &map);
+                    for (y = 0; y < 128; y++)
+                        for (x = 0; x < 128; x++)
+                            if ((((UINT32 *)(map.bits + y * map.pitch))[x] >> 8 & 0xff) < 0x80)
+                            {
+                                count++;
+                                if (x < minx) minx = x;
+                                if (x > maxx) maxx = x;
+                                if (y < miny) miny = y;
+                                if (y > maxy) maxy = y;
+                            }
+                    opaque_readback->Unmap();
+                    printf("  dpi %g %-6s %-9s hr %#lx: px %d,%d-%d,%d, %d dark\n", dpis[d], mode ? "pixels" : "dips",
+                           a ? "cleartype" : "grayscale", hr, minx, miny, maxx + 1, maxy + 1, count);
+                }
+        black->Release();
+        opaque_readback->Release();
+        opaque_target->Release();
+    }
     return 0;
 }
