@@ -282,3 +282,65 @@ next to wexcomp's own call; a hook would have to patch both. Instead:
   Wine's layout for the new scale lands, a same-box one included.
 
 The follow-up 1 suite and the baselines must still pass.
+
+## D6 follow-up 3: a size the native client snaps to is followed, not adopted as the intent (the RESNAP rule) (design, 2026-12-08; review: GO for R1 and R2, R3 deferred)
+
+On follow-ups 1 and 2. Shell only (`src/dlls/wexshell/linux_windows.c`); no wexcomp or Wine change unless R3 is needed.
+
+**What happens.** A native client that snaps its size (a terminal fitting whole cells; `scripts/wayland-resnap-client.c`
+rounding to 7 px) answers a requested client box with a slightly smaller one, and can change its size by itself
+(`RESNAP=1`). Two symptoms, measured 2026-12-08 on wexcomp d087afee:
+
+1. With `waylanddpi`, the shell adopts the snap as the window's intent. A client-made change (geometry tagged serial 0)
+   is followed by `observe_wayland_window` with a plain `SetWindowPos`, so `configure_host` records the snapped size as
+   `lw->intended`, and the next `WM_DPICHANGED` converts from it: `RESNAP=1 wayland-scale-cycle.sh` with `waylanddpi`
+   ends 403 px wide at 150% (want 360) and 270 at 100% (want 240), 5 of 9 checks failing. With the switch off it
+   passes 9 of 9 (`scale_window_inner` keeps `__wex_dip_client` and takes a change within one snap as a snap, BINT-2).
+2. With the switch off, a snapped answer costs two 2 s layout timeouts (max-off 4, move-off 2 per run). Wine asks
+   240x169, foot answers 240x165; the frame has to follow, but its size is the shell's to set, and the shell's untagged
+   path ignores the native's geometry while its own request is pending (`geometry_pending`, 2 s), so the transaction
+   times out. Wine then sends its intended box again; foot acknowledges but commits nothing, and that transaction
+   times out as well.
+
+**One tolerance, one helper (review).** `wex_within_snap(want, got, percent)`: 15% or 24 px per axis, both axes at
+once (a terminal snaps both; a change beyond one snap on either axis is a resize, columns added, and becomes the whole
+intent). Used by `scale_window_inner` (15), `scale_answer` (20: the answer to a scale conversion carries the
+conversion's own rounding as well as the snap, B213), R1 and R2 (15).
+
+**One writer for the intent (review).** `lw->intended` (96-DPI units at the window's DPI, `WM_DPICHANGED` with the
+switch on) and the `__wex_dip_client` property (120ths of the window's scale, `scale_window_inner`) hold the same
+thing with different update rules. `set_intended()` writes both, converting with the window's scale
+(`window_scale120`: its DPI with the switch on; without it `GetDpiForWindow` stays 96 at every output scale, so the
+scale its placement was last converted to, or the shell's applied scale). Every write goes through it: the first
+placement (`map_place`), `configure_host` for a size that is not internal, the user's resize (`WM_EXITSIZEMOVE`; it
+converted with `lw->dpi`, 96 without the switch, so at 150% it stored pixels as device-independent units) and the
+first `WM_DPICHANGED`. A host's own scale conversion (`scale_window_inner`) is internal, or every conversion would round
+the intent again. Merging the two stores into one is a later cleanup, not this item.
+
+**R1, the intent.** In `observe_wayland_window`'s follow path (a client-made change, or an untagged observation the
+shell follows), a client size within one snap of the intent (both axes, `intended_pixels`) is followed with
+`sizing_internal` set: the frame takes the size, the intent stays. A larger change is a resize and becomes the intent.
+Only there: a program's `SetWindowPos` or a size change by `wex-winctl` of a few pixels stays a real intent.
+
+**R2, the untagged answer.** While the shell's own request is pending (switch off), an observation answers it when it
+is at the requested top left (2 px), within one snap of the requested size, not the observation from when the request
+was made (`observed_at_request`, recorded in `configure_host`), and, per axis, no farther from the request than that
+one was (`snap_answer`). The frame then follows it at once. Untagged geometry cannot say what it answers: the native's
+previous size, queued before the request, can be within one snap of a small request, and taking it would snap the frame
+back (B231's shape on the off path); the guard refuses it. A geometry further away waits for the 2 s bound as before.
+
+**R3, deferred (review).** Once the shell follows the snapped answer, the frame's client rectangle becomes the answer
+and Wine's next layout is the group's own box (the same-box path), not the intended box again; the second timeout may
+be gone. Measured first; if it remains: generalize `scene->asked` with `kept_width`/`kept_height` (recorded at the end of
+every transaction) and treat a request for the asked box with the native still at its answer as the same-box case (reply
+ACTIVE, nothing sent to the native), rather than completing a transaction on an acknowledgement.
+
+**Tests.**
+
+- `RESNAP=1 wayland-scale-cycle.sh` in both modes: 9 of 9 each.
+- The natural rate of layout timeouts in the max and move baselines: 0 with the switch off (today 4 and 2), 0 with it on.
+- R2's guard (negative): with the switch off, `wex-winctl` grows a hosted foot window by about 10-20 px; the frame ends
+  at the request or foot's answer to it, never at the old size.
+- R1 (positive intent): with the switch on, a `wex-winctl` resize beyond the tolerance becomes the intent; the next
+  scale conversion keeps it.
+- `SNAP=7` drop cases in both modes, and the full D6 suite.
