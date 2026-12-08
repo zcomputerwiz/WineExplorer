@@ -8573,3 +8573,12 @@ Wine `claude/d2d-effects-render` 7927d796 (on development dc1db76d):
     x86_64 24766 and i386 24330 tests, 0 failures.
   - WE: `tests/uwp/lab-helpers/np-menu-band.sh` checks Notepad's File menu for the band in the lab (fails on s1184
     without BNPAD-8, passes with it); the probe's case 8 moved to the effects probe as case 5.
+- Effect DPI (Wine `claude/d2d-effect-dpi` ee008daa, from the orchestrator's review of 463cc769): effect graphs are computed in
+  pixels with bitmap inputs at their pixel size whatever their DPI, while the affine matrix (its translation, and the
+  off-diagonal terms for unequal DPI), blur and shadow standard deviations, the image rectangle and the target offset
+  are in the unit mode's units: DIPs, or pixels in D2D1_UNIT_MODE_PIXELS. Measured on the Windows 11 host
+  (`tests/uwp/alpc/d2d-effects-probe.cpp` case 6, 144 DPI: a translation of 8 moves the image 12 px in DIPS mode and
+  8 px in pixel mode; sigma 4 spreads 15 px and 10 px). `effect_render.c` scales them to pixels for rendering and
+  bounds, and draws its result as a bitmap at the context's DPI, so one result pixel lands on one target pixel; before,
+  at 144 DPI the result was drawn 1.5 times too large and the translation was taken as pixels. Test `test_effect_dpi`;
+  its pixel-mode draws are todo for BNPAD-10 (Wine scales all drawing by the DPI in pixel mode).

@@ -9,7 +9,7 @@
  * blur effects (WARP device). A 32x32 input with an opaque white 16x16 square at (8,8); each case is drawn into a
  * cleared 128x128 target at an offset and one row and one column through the result are printed as premultiplied BGRA,
  * with the effect's local bounds. Case 5 is the d2d1 Wine test's case (shadow and blur of a red square on a 64x64
- * target, row 32). usage: d2d-effects-probe [case]
+ * target, row 32). Case 6 is DPI: a 144-DPI target with 96- and 144-DPI inputs. usage: d2d-effects-probe [case]
  */
 #include <windows.h>
 #include <d3d11.h>
@@ -227,6 +227,90 @@ int main(int argc, char **argv)
         readback64->Release();
         target64->Release();
         source->Release();
+    }
+    if (!which || which == 6)
+    {
+        /* DPI: a 144-DPI target in DIPS unit mode; the 32x32 input (square at 8..24) at 96 and at 144 DPI, through an
+         * affine with a translation of 8 (nearest), a shadow (sd 0) and directly; drawn at offset 10,10. Prints the
+         * local bounds (DIPs) and the box of drawn target pixels. */
+        static const float input_dpi[] = {96.0f, 144.0f};
+        D2D1_BITMAP_PROPERTIES1 p144 = props;
+        D2D1_MAPPED_RECT map;
+        D2D1_POINT_2U origin = {0, 0};
+        D2D1_RECT_U all = {0, 0, 128, 128};
+        D2D1_RECT_F bounds;
+        ID2D1Bitmap1 *target144, *source;
+        unsigned int i, k, mode;
+        float dx, dy;
+
+        p144.dpiX = p144.dpiY = 144.0f;
+        p144.bitmapOptions = D2D1_BITMAP_OPTIONS_TARGET;
+        ctx->CreateBitmap(D2D1::SizeU(128, 128), NULL, 0, &p144, &target144);
+        ctx->SetTarget(target144);
+        ctx->SetDpi(144.0f, 144.0f);
+        ctx->GetDpi(&dx, &dy);
+        printf("context dpi %g,%g\n", dx, dy);
+        for (mode = 0; mode < 2; mode++)
+        for (i = 0; i < 2; i++)
+        {
+            ctx->SetUnitMode(mode ? D2D1_UNIT_MODE_PIXELS : D2D1_UNIT_MODE_DIPS);
+            if (!i) printf("unit mode %s\n", mode ? "pixels" : "dips");
+            D2D1_BITMAP_PROPERTIES1 pin = props;
+
+            pin.dpiX = pin.dpiY = input_dpi[i];
+            pin.bitmapOptions = D2D1_BITMAP_OPTIONS_NONE;
+            ctx->CreateBitmap(D2D1::SizeU(32, 32), pixels, 32 * 4, &pin, &source);
+            for (k = 0; k < 4; k++)
+            {
+                const char *name = k == 0 ? "affine +8,0" : k == 1 ? "shadow sd 0" : k == 3 ? "shadow sd 4" : "bitmap";
+                ID2D1Image *image;
+                int minx = 999, miny = 999, maxx = -1, maxy = -1;
+
+                effect = NULL;
+                if (k == 0)
+                {
+                    ctx->CreateEffect(CLSID_D2D12DAffineTransform, &effect);
+                    effect->SetValue(D2D1_2DAFFINETRANSFORM_PROP_TRANSFORM_MATRIX,
+                                     D2D1::Matrix3x2F(1.0f, 0.0f, 0.0f, 1.0f, 8.0f, 0.0f));
+                    effect->SetValue(D2D1_2DAFFINETRANSFORM_PROP_INTERPOLATION_MODE,
+                                     D2D1_2DAFFINETRANSFORM_INTERPOLATION_MODE_NEAREST_NEIGHBOR);
+                }
+                else if (k == 1 || k == 3)
+                {
+                    ctx->CreateEffect(CLSID_D2D1Shadow, &effect);
+                    effect->SetValue(D2D1_SHADOW_PROP_BLUR_STANDARD_DEVIATION, k == 3 ? 4.0f : 0.0f);
+                }
+                if (effect)
+                {
+                    effect->SetInput(0, source);
+                    effect->GetOutput(&image);
+                }
+                else source->QueryInterface(__uuidof(ID2D1Image), (void **)&image);
+                hr = ctx->GetImageLocalBounds(image, &bounds);
+                ctx->BeginDraw();
+                ctx->Clear(D2D1::ColorF(0, 0, 0, 0));
+                ctx->DrawImage(image, D2D1::Point2F(10.0f, 10.0f), D2D1_INTERPOLATION_MODE_NEAREST_NEIGHBOR);
+                ctx->EndDraw();
+                readback->CopyFromBitmap(&origin, target144, &all);
+                readback->Map(D2D1_MAP_OPTIONS_READ, &map);
+                for (y = 0; y < 128; y++)
+                    for (x = 0; x < 128; x++)
+                        if (((UINT32 *)(map.bits + y * map.pitch))[x])
+                        {
+                            if (x < minx) minx = x;
+                            if (x > maxx) maxx = x;
+                            if (y < miny) miny = y;
+                            if (y > maxy) maxy = y;
+                        }
+                readback->Unmap();
+                printf("== input %g dpi %s: bounds hr %#lx %g,%g-%g,%g drawn px %d,%d-%d,%d\n", input_dpi[i], name,
+                       hr, bounds.left, bounds.top, bounds.right, bounds.bottom, minx, miny, maxx + 1, maxy + 1);
+                image->Release();
+                if (effect) effect->Release();
+            }
+            source->Release();
+        }
+        target144->Release();
     }
     return 0;
 }
