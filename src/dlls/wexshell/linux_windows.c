@@ -91,6 +91,8 @@ struct linux_window
     UINT   dpi;
     SIZE   intended;        /* client size in 96-DPI units, as placed by the program, the user or the shell */
     BOOL   sizing_internal; /* the frame follows a snapped answer or a DPI change: not a new intended size */
+    RECT   observed_at_request; /* the observation when the pending request was made (a stale answer, RESNAP R2) */
+    BOOL   zoomed;          /* maximized at the last configure_host: the next size is a restore's (RESNAP, review) */
     DWORD  answered;        /* the newest group serial the compositor has tagged an answer with (D6) */
 };
 
@@ -411,6 +413,85 @@ static void keep_dip_client( HWND hwnd, int cx, int cy )
         SetPropW( hwnd, L"__wex_dip_client", (HANDLE)(ULONG_PTR)MAKELONG( cx, cy ) );
 }
 
+static UINT applied_scale;   /* the scale the shell's placements are converted to (defined with the conversions) */
+
+/* The linux_window a window is the host of, NULL for any other window (its GWLP_USERDATA is someone else's) */
+static struct linux_window *host_window( HWND hwnd )
+{
+    WCHAR class[64];
+
+    if (!hwnd || !GetClassNameW( hwnd, class, ARRAY_SIZE(class) ) || wcscmp( class, host_class )) return NULL;
+    return (struct linux_window *)GetWindowLongPtrW( hwnd, GWLP_USERDATA );
+}
+
+/* A SetWindowPos of the shell's own that is not a new intended size (sizing_internal), nesting safely: the previous value
+ * is put back, so a nested internal call cannot clear an outer one (review N1) */
+static BOOL internal_begin( struct linux_window *lw, BOOL internal )
+{
+    BOOL previous;
+
+    if (!lw) return FALSE;
+    previous = lw->sizing_internal;
+    lw->sizing_internal = internal;
+    return previous;
+}
+
+static void internal_end( struct linux_window *lw, BOOL previous )
+{
+    if (lw) lw->sizing_internal = previous;
+}
+
+/* One snap (D6 follow-up 3, the RESNAP rule): a native client that snaps its size (a terminal fitting whole cells)
+ * answers a size with one this near it, on both axes at once (a terminal snaps both; a change beyond one snap on either
+ * axis is a resize, columns added). percent: 15, the tolerance of scale_window_inner (BINT-2) and of RESNAP; 20 for
+ * scale_answer, whose answer to a scale conversion carries the conversion's own rounding as well as the snap (B213). */
+static BOOL wex_within_snap( int want_w, int want_h, int got_w, int got_h, int percent )
+{
+    return abs( got_w - want_w ) <= max( 24, want_w * percent / 100 ) &&
+           abs( got_h - want_h ) <= max( 24, want_h * percent / 100 );
+}
+
+/* The scale a window's client size is converted with to device-independent units: its DPI with per-monitor DPI on;
+ * otherwise (GetDpiForWindow stays 96 then, at any output scale) the scale its placement was last converted to, as
+ * scale_window_inner reads it, or the shell's applied scale. */
+static UINT window_scale120( const struct linux_window *lw )
+{
+    UINT placed;
+
+    if (wex_dpi_switch() && lw->dpi) return MulDiv( lw->dpi, 120, USER_DEFAULT_SCREEN_DPI );
+    if ((placed = (ULONG_PTR)GetPropW( lw->host, WEX_WAYLAND_PLACEMENT_SCALE_PROP ))) return placed;
+    return applied_scale ? applied_scale : 120;
+}
+
+/* The window's intended client size, from its client size in pixels, into both stores: lw->intended (96-DPI units at
+ * the window's DPI, WM_DPICHANGED with per-monitor DPI on) and __wex_dip_client (120ths of the window's scale,
+ * scale_window_inner), so a size that becomes the intent becomes it in both modes. Merging the two stores is a later
+ * cleanup (WAYLAND_SCALE_TRANSACTION.md, follow-up 3). */
+static void set_intended( struct linux_window *lw, int cx, int cy )
+{
+    UINT scale = window_scale120( lw );
+
+    if (cx <= 0 || cy <= 0) return;
+    if (lw->dpi)
+    {
+        lw->intended.cx = MulDiv( cx, USER_DEFAULT_SCREEN_DPI, lw->dpi );
+        lw->intended.cy = MulDiv( cy, USER_DEFAULT_SCREEN_DPI, lw->dpi );
+    }
+    keep_dip_client( lw->host, MulDiv( cx, 120, scale ), MulDiv( cy, 120, scale ) );
+}
+
+/* The window's intended client size in pixels at its scale now (FALSE: none yet) */
+static BOOL intended_pixels( const struct linux_window *lw, int *cx, int *cy )
+{
+    ULONG_PTR kept = (ULONG_PTR)GetPropW( lw->host, L"__wex_dip_client" );
+    UINT scale = window_scale120( lw );
+
+    if (!kept) return FALSE;
+    *cx = MulDiv( LOWORD( kept ), scale, 120 );
+    *cy = MulDiv( HIWORD( kept ), scale, 120 );
+    return *cx > 0 && *cy > 0;
+}
+
 /* The new host's first placement. An observed toplevel is already on the screen: the frame goes around its client
  * area (the event being handled, mapped again against the new host's margins), and that size is the client's intended
  * size. A parented X window gets a client surface instead. */
@@ -429,12 +510,7 @@ static void map_place( struct linux_window *lw, DWORD style, DWORD ex_style )
         SetWindowPos(lw->host,NULL,rect.left,rect.top,rect.right-rect.left,rect.bottom-rect.top,
                      SWP_NOZORDER|SWP_NOACTIVATE|SWP_FRAMECHANGED);
         /* the size the client was created with is its intended size until it, the user or a program resizes it */
-        if (lw->dpi)
-        {
-            lw->intended.cx = MulDiv( mapped.rect.right - mapped.rect.left, USER_DEFAULT_SCREEN_DPI, lw->dpi );
-            lw->intended.cy = MulDiv( mapped.rect.bottom - mapped.rect.top, USER_DEFAULT_SCREEN_DPI, lw->dpi );
-            keep_dip_client( lw->host, lw->intended.cx, lw->intended.cy );
-        }
+        set_intended( lw, mapped.rect.right - mapped.rect.left, mapped.rect.bottom - mapped.rect.top );
     }
     /* Wine paints the host's surface with IncludeInferiors, over the program's window.  A client surface
      * (format -1, as for Vulkan) keeps the client area out of the host's surface, as for OpenGL windows.
@@ -576,7 +652,29 @@ static BOOL scale_answer( const RECT *requested, const RECT *observed )
     int want_w = requested->right - requested->left, want_h = requested->bottom - requested->top;
     int got_w = observed->right - observed->left, got_h = observed->bottom - observed->top;
     return abs( observed->left - requested->left ) <= 2 && abs( observed->top - requested->top ) <= 2 &&
-           abs( got_w - want_w ) <= max( 24, want_w / 5 ) && abs( got_h - want_h ) <= max( 24, want_h / 5 );
+           wex_within_snap( want_w, want_h, got_w, got_h, 20 );
+}
+
+/* RESNAP R2 (untagged geometry, per-monitor DPI off): whether an observation answers the shell's pending request with a
+ * size the native client snapped to: at the requested top left, within one snap of the requested size, and not the
+ * observation from before the request (observed_at_request: untagged geometry cannot say what it answers, and the
+ * native's previous size can be within one snap of a small request; taking it snapped the frame back, B231's shape).
+ * It must also be no farther from the request, per axis, than the window was when the request was made. */
+static BOOL snap_answer( const struct linux_window *lw, const RECT *observed )
+{
+    const RECT *want = &lw->requested_geometry, *before = &lw->observed_at_request;
+    int want_w = want->right - want->left, want_h = want->bottom - want->top;
+    int got_w = observed->right - observed->left, got_h = observed->bottom - observed->top;
+    int before_w = before->right - before->left, before_h = before->bottom - before->top;
+
+    if (EqualRect( observed, before )) return FALSE;
+    /* review G1: the old size at a new place is stale too (a frame moved before the native answered reports the native
+     * moved with its old size); it answers only a request for that same size. A native that snaps back to its old size
+     * waits for the bound, as before. */
+    if (got_w == before_w && got_h == before_h && (got_w != want_w || got_h != want_h)) return FALSE;
+    if (abs( observed->left - want->left ) > 2 || abs( observed->top - want->top ) > 2) return FALSE;
+    if (!wex_within_snap( want_w, want_h, got_w, got_h, 15 )) return FALSE;
+    return abs( got_w - want_w ) <= abs( before_w - want_w ) && abs( got_h - want_h ) <= abs( before_h - want_h );
 }
 
 /* event: in Wine pixels, mapped against the frame by wexhost, which also keeps it for WexWmGetEvent. Without per-monitor
@@ -660,17 +758,19 @@ static void observe_wayland_window(struct linux_window *lw, const WEX_WM_EVENT *
             dh = (event->rect.bottom - event->rect.top) - (screen.bottom - screen.top);
             if ((abs(dw) > 1 || abs(dh) > 1) && GetWindowRect(lw->host,&current))
             {
+                BOOL previous;
                 TRACE("host %p follows the answer: client %s answer %s\n",lw->host,wine_dbgstr_rect(&screen),
                       wine_dbgstr_rect(&event->rect));
-                lw->sizing_internal=TRUE;
+                previous = internal_begin(lw,TRUE);
                 SetWindowPos(lw->host,NULL,0,0,current.right-current.left+dw,current.bottom-current.top+dh,
                              SWP_NOMOVE|SWP_NOZORDER|SWP_NOACTIVATE);
-                lw->sizing_internal=FALSE;
+                internal_end(lw,previous);
             }
         }
     }
     else if (lw->geometry_pending && (EqualRect(&lw->requested_geometry,&event->rect) ||
         (lw->scale_hold && scale_answer(&lw->requested_geometry,&event->rect)) ||
+        (!lw->scale_hold && snap_answer(lw,&event->rect)) ||
         (!lw->interactive && (DWORD)(GetTickCount()-lw->geometry_requested_at)>=(lw->scale_hold ? 10000 : 2000))))
     {
         lw->geometry_pending=FALSE;
@@ -683,13 +783,26 @@ static void observe_wayland_window(struct linux_window *lw, const WEX_WM_EVENT *
         client_geometry(lw,&client,&screen);
         if (!EqualRect(&screen,&event->rect))
         {
+            int intent_w, intent_h;
+            /* RESNAP R1: the frame follows the native client's size, but a size within one snap of the window's intent
+             * (both axes) is the client fitting its cells, not a new intent: the next scale conversion starts from the
+             * intent, as scale_window_inner does without per-monitor DPI. A larger change is a resize and becomes the
+             * intent, as a program's SetWindowPos does. */
+            BOOL snap = intended_pixels( lw, &intent_w, &intent_h ) &&
+                        wex_within_snap( intent_w, intent_h, event->rect.right - event->rect.left,
+                                         event->rect.bottom - event->rect.top, 15 );
             style=GetWindowLongW(lw->host,GWL_STYLE); ex_style=GetWindowLongW(lw->host,GWL_EXSTYLE);
             host_frame_rect(lw->host,&frame,style,ex_style);
             GetWindowRect(lw->host,&current);
-            TRACE("host %p frame %s current %s\n",lw->host,wine_dbgstr_rect(&frame),wine_dbgstr_rect(&current));
+            TRACE("host %p frame %s current %s%s\n",lw->host,wine_dbgstr_rect(&frame),wine_dbgstr_rect(&current),
+                  snap ? " (a snap: the intent stays)" : "");
             if (!EqualRect(&frame,&current))
+            {
+                BOOL previous = internal_begin( lw, snap || lw->sizing_internal );
                 SetWindowPos(lw->host,NULL,frame.left,frame.top,frame.right-frame.left,frame.bottom-frame.top,
                              SWP_NOZORDER|SWP_NOACTIVATE|SWP_FRAMECHANGED);
+                internal_end( lw, previous );
+            }
         }
     }
     lw->reconciling = FALSE;
@@ -922,8 +1035,7 @@ static BOOL scale_window_inner( HWND hwnd, LPARAM lparam )
         GetClientRect( hwnd, &client );
         dip_w = MulDiv( client.right, 120, scales[0] );
         dip_h = MulDiv( client.bottom, 120, scales[0] );
-        if (kept && abs( dip_w - kept_w ) <= max( 24, kept_w * 15 / 100 ) &&
-            abs( dip_h - kept_h ) <= max( 24, kept_h * 15 / 100 ))
+        if (kept && wex_within_snap( kept_w, kept_h, dip_w, dip_h, 15 ))
         {
             dip_w = kept_w;
             dip_h = kept_h;
@@ -936,7 +1048,15 @@ static BOOL scale_window_inner( HWND hwnd, LPARAM lparam )
         height = frame.bottom - frame.top;
     }
     TRACE( "window %p %s scale %u -> %u: %dx%d at the same top left\n", hwnd, wine_dbgstr_rect( &rect ), scales[0], scales[1], width, height );
-    SetWindowPos( hwnd, NULL, rect.left, rect.top, width, height, SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER );
+    {
+        /* A host's conversion keeps its intent (the property above): not a new intended size for configure_host, which
+         * would round it again on every conversion (RESNAP, set_intended) */
+        struct linux_window *lw = host_window( hwnd );
+        BOOL previous = internal_begin( lw, TRUE );
+
+        SetWindowPos( hwnd, NULL, rect.left, rect.top, width, height, SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER );
+        internal_end( lw, previous );
+    }
     return TRUE;
 }
 
@@ -1194,16 +1314,22 @@ static void configure_host( struct linux_window *lw, const WINDOWPOS *pos )
     client_geometry( lw, &client, &screen );
     if (wm_caps & WEX_WM_CAP_OBSERVE)
     {
-        if (!lw->sizing_internal && lw->dpi && !IsZoomed( hwnd ) && !(pos->flags & SWP_NOSIZE))
-        {
-            lw->intended.cx = MulDiv( screen.right - screen.left, USER_DEFAULT_SCREEN_DPI, lw->dpi );
-            lw->intended.cy = MulDiv( screen.bottom - screen.top, USER_DEFAULT_SCREEN_DPI, lw->dpi );
-        }
+        BOOL zoomed = IsZoomed( hwnd );
+        int cx = screen.right - screen.left, cy = screen.bottom - screen.top, intent_w, intent_h;
+        /* review, finding 2: a restore's size is the restore rectangle (the size the frame last followed, or the driver's
+         * conversion of it while maximized), not a new intent, when it is within one snap of the intent */
+        BOOL restore_snap = lw->zoomed && !zoomed && intended_pixels( lw, &intent_w, &intent_h ) &&
+                            wex_within_snap( intent_w, intent_h, cx, cy, 15 );
+
+        if (!lw->sizing_internal && !restore_snap && lw->dpi && !zoomed && !(pos->flags & SWP_NOSIZE))
+            set_intended( lw, cx, cy );
+        lw->zoomed = zoomed;
         if (!lw->reconciling && (pos->flags & (SWP_NOMOVE|SWP_NOSIZE)) != (SWP_NOMOVE|SWP_NOSIZE))
         {
             lw->requested_geometry=screen;
             lw->geometry_requested_at=GetTickCount();
             lw->geometry_pending=!EqualRect(&screen,&lw->observed_geometry);
+            lw->observed_at_request=lw->observed_geometry;   /* RESNAP R2: an observation equal to it is stale */
         }
     }
     TRACE("host %p configure screen %s dpi %u scale %Iu\n",hwnd,wine_dbgstr_rect(&screen),
@@ -1211,9 +1337,35 @@ static void configure_host( struct linux_window *lw, const WINDOWPOS *pos )
     WexWmConfigure( lw->window, &client, &screen );
 }
 
+/* Review, finding 2: a restore from maximized goes to the intended client size when its restore rectangle is within one
+ * snap of it. The restore rectangle holds the size the frame last followed (a snapped answer, R1) or the driver's ratio
+ * conversion of it on a scale change while maximized; asking the native for that size again snapped it down one cell
+ * per round (169 -> 165 -> 156). Wine asks the native for the intended size instead, as the first placement did.
+ * Known limit (review): lw->zoomed changes only in configure_host, so a program that un-maximizes by clearing WS_MAXIMIZE
+ * itself and then sets a size within one snap of the intent gets the intent, the same trade as R1. */
+static void restore_to_intent( struct linux_window *lw, WINDOWPOS *pos )
+{
+    RECT window, area;
+    int cx, cy, intent_w, intent_h, margin_w, margin_h;
+
+    if (!lw->zoomed || IsZoomed( lw->host ) || IsIconic( lw->host ) || (pos->flags & SWP_NOSIZE) ||
+        (lw->flags & WEX_WM_NO_BORDER) || !intended_pixels( lw, &intent_w, &intent_h ) ||
+        !GetWindowRect( lw->host, &window ) || !GetClientRect( lw->host, &area )) return;
+    /* the host's own margins now (review M1), as WM_DPICHANGED takes them: Wine's frame margins are the same maximized
+     * or not (host_frame_rect); AdjustWindowRectEx's system-DPI guess was off with per-monitor DPI on */
+    margin_w = (window.right - window.left) - area.right;
+    margin_h = (window.bottom - window.top) - area.bottom;
+    cx = pos->cx - margin_w;
+    cy = pos->cy - margin_h;
+    if ((cx == intent_w && cy == intent_h) || !wex_within_snap( intent_w, intent_h, cx, cy, 15 )) return;
+    TRACE( "host %p restores to the intended client %dx%d, not %dx%d\n", lw->host, intent_w, intent_h, cx, cy );
+    pos->cx = intent_w + margin_w;
+    pos->cy = intent_h + margin_h;
+}
+
 static LRESULT CALLBACK host_proc( HWND hwnd, UINT msg, WPARAM wp, LPARAM lp )
 {
-    struct linux_window *lw = (struct linux_window *)GetWindowLongPtrW( hwnd, GWLP_USERDATA );
+    struct linux_window *lw = host_window( hwnd );   /* NULL before WM_NCCREATE */
     RECT client, screen;
     PAINTSTRUCT ps;
 
@@ -1263,10 +1415,7 @@ static LRESULT CALLBACK host_proc( HWND hwnd, UINT msg, WPARAM wp, LPARAM lp )
             RECT area;
             /* a host created at its size has had no sizing move yet: its intended size is its size now */
             if (!lw->intended.cx && lw->dpi && !IsZoomed( hwnd ) && GetClientRect( hwnd, &area ))
-            {
-                lw->intended.cx = MulDiv( area.right, USER_DEFAULT_SCREEN_DPI, lw->dpi );
-                lw->intended.cy = MulDiv( area.bottom, USER_DEFAULT_SCREEN_DPI, lw->dpi );
-            }
+                set_intended( lw, area.right, area.bottom );   /* at the old DPI, before lw->dpi changes */
             lw->dpi = dpi;
             if ((wm_caps & WEX_WM_CAP_OBSERVE) && lw->managed)
             {
@@ -1278,6 +1427,7 @@ static LRESULT CALLBACK host_proc( HWND hwnd, UINT msg, WPARAM wp, LPARAM lp )
         if (suggested)
         {
             RECT target = *suggested, window, area;
+            BOOL previous;
             /* A hosted client keeps its size in device-independent units across DPI changes, as a Windows window
              * does: scaling the client's snapped answer instead (a terminal rounds down to whole cells at each scale)
              * shrank the window a little on every change (B231). The frame's margins are the current ones. */
@@ -1292,10 +1442,10 @@ static LRESULT CALLBACK host_proc( HWND hwnd, UINT msg, WPARAM wp, LPARAM lp )
                 TRACE( "host %p intended %ldx%ld: %s\n", hwnd, lw->intended.cx, lw->intended.cy,
                        wine_dbgstr_rect( &target ) );
             }
-            if (lw) lw->sizing_internal = TRUE;
+            previous = internal_begin( lw, TRUE );
             SetWindowPos( hwnd, NULL, target.left, target.top, target.right - target.left, target.bottom - target.top,
                           SWP_NOZORDER | SWP_NOACTIVATE );
-            if (lw) lw->sizing_internal = FALSE;
+            internal_end( lw, previous );
         }
         /* A maximized window keeps its size, and Windows shrinks its restore rectangle by old/new DPI
          * (WINDOWS_MONITOR_DPI.md rule 7); a per-monitor-aware program sets its own. The frame restores to the
@@ -1305,6 +1455,7 @@ static LRESULT CALLBACK host_proc( HWND hwnd, UINT msg, WPARAM wp, LPARAM lp )
         {
             WINDOWPLACEMENT placement = { sizeof(placement) };
             RECT window, area;
+            BOOL previous;
 
             /* Wine's frame margins are the same maximized or not, at every DPI (host_frame_rect) */
             if (GetWindowPlacement( hwnd, &placement ) && GetWindowRect( hwnd, &window ) && GetClientRect( hwnd, &area ))
@@ -1315,12 +1466,12 @@ static LRESULT CALLBACK host_proc( HWND hwnd, UINT msg, WPARAM wp, LPARAM lp )
                     MulDiv( lw->intended.cy, dpi, USER_DEFAULT_SCREEN_DPI ) + (window.bottom - window.top) - area.bottom;
                 placement.showCmd = SW_SHOWNA;   /* stays maximized; SW_SHOWMAXIMIZED would activate it */
                 TRACE( "host %p restores to %s\n", hwnd, wine_dbgstr_rect( &placement.rcNormalPosition ) );
-                lw->sizing_internal = TRUE;
+                previous = internal_begin( lw, TRUE );
                 SetWindowPlacement( hwnd, &placement );
-                lw->sizing_internal = FALSE;
+                internal_end( lw, previous );
             }
         }
-        lw = (struct linux_window *)GetWindowLongPtrW( hwnd, GWLP_USERDATA );
+        lw = host_window( hwnd );
         if (lw)
         {
             if ((wm_caps & WEX_WM_CAP_OBSERVE) && lw->managed)
@@ -1344,6 +1495,9 @@ static LRESULT CALLBACK host_proc( HWND hwnd, UINT msg, WPARAM wp, LPARAM lp )
         RedrawWindow( hwnd, NULL, NULL, RDW_INVALIDATE | RDW_FRAME );
         return 0;
     }
+    case WM_WINDOWPOSCHANGING:
+        if (lw && lw->managed && (wm_caps & WEX_WM_CAP_OBSERVE)) restore_to_intent( lw, (WINDOWPOS *)lp );
+        break;
     case WM_WINDOWPOSCHANGED:
         if (lw && lw->managed && !IsIconic( hwnd )) configure_host( lw, (const WINDOWPOS *)lp );
         break;
@@ -1355,10 +1509,10 @@ static LRESULT CALLBACK host_proc( HWND hwnd, UINT msg, WPARAM wp, LPARAM lp )
         {
             RECT area;
             lw->interactive=FALSE;
-            /* the user's size is the size the next scale conversion keeps (scale_window_inner), however small the change */
+            /* the user's size is the size the next scale conversion keeps (scale_window_inner), however small the change
+             * (set_intended converts with the window's scale: lw->dpi stays 96 without per-monitor DPI) */
             if (lw->dpi && !IsZoomed( hwnd ) && GetClientRect( hwnd, &area ))
-                keep_dip_client( hwnd, MulDiv( area.right, USER_DEFAULT_SCREEN_DPI, lw->dpi ),
-                                 MulDiv( area.bottom, USER_DEFAULT_SCREEN_DPI, lw->dpi ) );
+                set_intended( lw, area.right, area.bottom );
         }
         break;
     case WM_SIZE:

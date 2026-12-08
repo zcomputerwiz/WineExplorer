@@ -15,6 +15,11 @@
 #   CASE=dpimove: scripts/dpimove.c under Wine (DM), four awareness variants: completes, and the window is where it was put on monitor 2.
 #   CASE=dragback (OUTPUTS=1): the plain window asks for (0,0), is dragged away with a virtual pointer (wex-vpointer, VP) and back to
 #             (0,0): both drags must reach Win32; a return to a place the driver once asked for is not an echo to swallow.
+#   CASE=grow (RESNAP, foot): a program grows the window by 15x12 px: it must not end at its old size; then moves it by
+#             30,20 and grows it by 15x12 in one call: not the old size at the new place (review G1); then by 80x60 px:
+#             that size must survive a scale cycle (150% and back).
+#   In CASE=max every restore and return to 100% must also come back to the size after the first snap (the first
+#   restore with no scale change), within 1 px: the intent does not drift by a cell per round (RESNAP review).
 #   CASE=move (a move between outputs at different scales): move each window onto HEADLESS-2 (150%): it is on that
 #             output only and 1.5 times its HEADLESS-1 size; move it back: its HEADLESS-1 size again.
 # Sizes are checked within 15% or 24 px (foot's cells), positions within TOL px (default 10). COMP, W, OUT, PROBE,
@@ -134,6 +139,14 @@ check_max() {   # check_max LABEL NAME "x0 y0 x1 y1" OUTPUT_WIDTH: maximized, an
     if [ "$state" = max ] && [ $((x1 - x0 + 1)) -ge $((ow * 95 / 100)) ]; then echo "PASS $label ($name): maximized, bbox $box"
     else RC=1; echo "FAIL $label ($name): state $state, bbox $box (want maximized, about $ow px wide)"; fi
 }
+same_size() {   # same_size LABEL NAME "x0 y0 x1 y1": the size after the first snap (R0W x R0H), within 1 px
+    local label=$1 name=$2 box=$3 x0 y0 x1 y1 w h
+    [ "$box" = none ] && return
+    read -r x0 y0 x1 y1 <<<"$box"
+    w=$((x1 - x0 + 1)); h=$((y1 - y0 + 1))
+    if near $w $R0W 1 && near $h $R0H 1; then echo "PASS $label ($name): the size after the first snap, $w x $h"
+    else RC=1; echo "FAIL $label ($name): $w x $h, not the size after the first snap $R0W x $R0H (the intent drifted)"; fi
+}
 title() { [ $1 = foot ] && echo "$FOOT_TITLE" || echo "$PLAIN_TITLE"; }
 colour() { [ $1 = foot ] && echo 338855 || echo 0000ff; }
 for name in $NAMES; do
@@ -152,6 +165,10 @@ if [ "$CASE" = max ]; then
         check_max "maximized (no scale change)" $name "$(bbox $name-max0 $c HEADLESS-1)" 1280
         ctl "$t" $RESTORECMD >/dev/null; sleep 3
         check "restored (no scale change)" $name "$(bbox $name-res0 $c HEADLESS-1)" 100
+        # RESNAP (review, finding 2): the size after the first snap is the size every later restore and conversion back
+        # to 100% must come back to, exactly (a restore asking for the snapped size again lost a cell per round)
+        read -r x0 y0 x1 y1 <<<"$(bbox $name-res0 $c HEADLESS-1)"
+        R0W=$((x1 - x0 + 1)); R0H=$((y1 - y0 + 1))
         echo "  $name: $(ctl "$t" state)"
         [ "$CONTROL_ONLY" = 1 ] && continue
         # maximized at 100%, scale to 150% while maximized, restore at 150%, back to 100%
@@ -163,6 +180,7 @@ if [ "$CASE" = max ]; then
         check "restored at 150%" $name "$(bbox $name-res150 $c HEADLESS-1)" 150
         randr --output HEADLESS-1 --scale 1; sleep "$SETTLE"
         check "back at 100%" $name "$(bbox $name-res100 $c HEADLESS-1)" 100
+        same_size "back at 100%" $name "$(bbox $name-res100 $c HEADLESS-1)"
         # the other way round: maximized at 150%, back to 100% while maximized, restore at 100%
         randr --output HEADLESS-1 --scale 1.5; sleep "$SETTLE"
         ctl "$t" $MAXCMD >/dev/null; sleep 3
@@ -171,6 +189,7 @@ if [ "$CASE" = max ]; then
         check_max "still maximized at 100%" $name "$(bbox $name-max100b $c HEADLESS-1)" 1280
         ctl "$t" $RESTORECMD >/dev/null; sleep "$SETTLE"
         check "restored at 100%" $name "$(bbox $name-res100b $c HEADLESS-1)" 100
+        same_size "restored at 100%" $name "$(bbox $name-res100b $c HEADLESS-1)"
         echo "  $name: $(ctl "$t" state)"
     done
 elif [ "$CASE" = min ]; then
@@ -188,6 +207,50 @@ elif [ "$CASE" = min ]; then
         check_max "restored from minimized, maximized again" $name "$(bbox $name-minmax2 $c HEADLESS-1)" 1280
         ctl "$t" $RESTORECMD >/dev/null; sleep 4
         check "restored" $name "$(bbox $name-minres2 $c HEADLESS-1)" 100
+        echo "  $name: $(ctl "$t" state)"
+    done
+elif [ "$CASE" = grow ]; then
+    # RESNAP (D6 follow-up 3): a program grows the hosted window a little (within one snap of its size): the frame must
+    # end at the request or the native's answer to it, never at the old size (R2's stale guard, untagged geometry);
+    # then a resize beyond one snap becomes the intent, and a scale cycle keeps it (R1).
+    for name in $NAMES; do
+        c=$(colour $name); t=$(title $name)
+        ctl "$t" grow 15 12 >/dev/null; sleep 4
+        box=$(bbox $name-grow $c HEADLESS-1); read -r x0 y0 x1 y1 <<<"$box"
+        w=$((x1 - x0 + 1)); h=$((y1 - y0 + 1))
+        read -r _ _ _ _ _ _ cl ct cr cb st <<<"$(ctl "$t" state)"
+        cw=$((cr - cl)); ch=$((cb - ct))
+        if [ "$box" = none ]; then RC=1; echo "FAIL small grow ($name): not on the output"
+        elif [ $w -le ${OW[$name]} ] && [ $h -le ${OH[$name]} ]; then
+            RC=1; echo "FAIL small grow ($name): bbox $box, $w x $h is the old size ${OW[$name]} x ${OH[$name]} (a stale answer taken)"
+        elif ! near $cw $w 2 || ! near $ch $h 2; then
+            RC=1; echo "FAIL small grow ($name): the frame's client $cw x $ch does not follow the native's $w x $h"
+        else echo "PASS small grow ($name): $w x $h (from ${OW[$name]} x ${OH[$name]}), the frame's client $cw x $ch"; fi
+        # review G1: a move and a small grow in one SetWindowPos; the native's old size reported at the new place is
+        # stale too, and must not snap the frame back
+        pw=$w; ph=$h
+        read -r _ wl wt _ <<<"$(ctl "$t" state)"
+        ctl "$t" place $((wl + 30)) $((wt + 20)) 15 12 >/dev/null; sleep 4
+        box=$(bbox $name-place $c HEADLESS-1); read -r x0 y0 x1 y1 <<<"$box"
+        w=$((x1 - x0 + 1)); h=$((y1 - y0 + 1))
+        read -r _ _ _ _ _ _ cl ct cr cb st <<<"$(ctl "$t" state)"
+        cw=$((cr - cl)); ch=$((cb - ct))
+        if [ "$box" = none ]; then RC=1; echo "FAIL move and grow ($name): not on the output"
+        elif [ $w -le $pw ] && [ $h -le $ph ]; then
+            RC=1; echo "FAIL move and grow ($name): bbox $box, $w x $h is the old size $pw x $ph (a stale answer at the new place)"
+        elif ! near $cw $w 2 || ! near $ch $h 2; then
+            RC=1; echo "FAIL move and grow ($name): the frame's client $cw x $ch does not follow the native's $w x $h"
+        elif ! near $x0 $((OX0[$name] + 30)) $TOL || ! near $y0 $((OY0[$name] + 20)) $TOL; then
+            RC=1; echo "FAIL move and grow ($name): bbox $box, not at the new place"
+        else echo "PASS move and grow ($name): $w x $h at $x0,$y0 (from $pw x $ph)"; fi
+        ctl "$t" grow 80 60 >/dev/null; sleep 4
+        box=$(bbox $name-grow2 $c HEADLESS-1); read -r x0 y0 x1 y1 <<<"$box"
+        OW[$name]=$((x1 - x0 + 1)); OH[$name]=$((y1 - y0 + 1)); OX0[$name]=$x0; OY0[$name]=$y0
+        echo "  $name after a resize beyond one snap: bbox $box"
+        randr --output HEADLESS-1 --scale 1.5; sleep "$SETTLE"
+        check "the resized size at 150%" $name "$(bbox $name-grow150 $c HEADLESS-1)" 150
+        randr --output HEADLESS-1 --scale 1; sleep "$SETTLE"
+        check "the resized size back at 100%" $name "$(bbox $name-grow100 $c HEADLESS-1)" 100
         echo "  $name: $(ctl "$t" state)"
     done
 elif [ "$CASE" = move ]; then

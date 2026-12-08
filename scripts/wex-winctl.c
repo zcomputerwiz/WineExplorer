@@ -24,6 +24,8 @@
  * wex-winctl TITLE max | restore      ShowWindow(SW_MAXIMIZE / SW_RESTORE)
  * wex-winctl TITLE smax | srestore    PostMessage(WM_SYSCOMMAND, SC_MAXIMIZE / SC_RESTORE): what the caption buttons send
  * wex-winctl TITLE move X Y           SetWindowPos to X,Y (window rectangle, size kept)
+ * wex-winctl TITLE grow DX DY         SetWindowPos larger by DX,DY at the same top left
+ * wex-winctl TITLE place X Y DX DY    SetWindowPos to X,Y and larger by DX,DY at once
  * Build: x86_64-w64-mingw32-gcc -municode -O2 -o wex-winctl.exe scripts/wex-winctl.c -luser32 */
 
 #define _WIN32_WINNT 0x0A00
@@ -63,7 +65,8 @@ int wmain( int argc, WCHAR **argv )
     }
     if (argc < 3)
     {
-        fprintf( stderr, "usage: wex-winctl monitors | TITLE state | TITLE max | TITLE restore | TITLE min | TITLE move X Y\n" );
+        fprintf( stderr, "usage: wex-winctl monitors | TITLE state | TITLE max | TITLE restore | TITLE min | TITLE move X Y"
+                 " | TITLE grow DX DY | TITLE place X Y DX DY\n" );
         return 2;
     }
     if (!(hwnd = FindWindowW( NULL, argv[1] ))) { printf( "none\n" ); return 1; }
@@ -76,6 +79,20 @@ int wmain( int argc, WCHAR **argv )
     else if (!wcscmp( argv[2], L"move" ) && argc >= 5)
         SetWindowPos( hwnd, NULL, _wtoi( argv[3] ), _wtoi( argv[4] ), 0, 0,
                       SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE );
+    else if (!wcscmp( argv[2], L"grow" ) && argc >= 5)
+    {
+        /* a program's own resize by DX, DY pixels at the same top left (RESNAP: the intent and the untagged answer) */
+        GetWindowRect( hwnd, &win );
+        SetWindowPos( hwnd, NULL, 0, 0, win.right - win.left + _wtoi( argv[3] ), win.bottom - win.top + _wtoi( argv[4] ),
+                      SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE );
+    }
+    else if (!wcscmp( argv[2], L"place" ) && argc >= 7)
+    {
+        /* a move to X,Y and a resize by DX, DY in one SetWindowPos (RESNAP review G1: a stale size at the new place) */
+        GetWindowRect( hwnd, &win );
+        SetWindowPos( hwnd, NULL, _wtoi( argv[3] ), _wtoi( argv[4] ), win.right - win.left + _wtoi( argv[5] ),
+                      win.bottom - win.top + _wtoi( argv[6] ), SWP_NOZORDER | SWP_NOACTIVATE );
+    }
     else if (wcscmp( argv[2], L"state" )) { fprintf( stderr, "unknown command\n" ); return 2; }
 
     GetWindowRect( hwnd, &win );
