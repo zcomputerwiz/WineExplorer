@@ -8541,7 +8541,8 @@ Wine `claude/d2d-effects-render` 7927d796 (on development dc1db76d):
   `tests/uwp/alpc/d2d-effects-probe.cpp` (effect bounds and values). Test `test_layers` in `dlls/d2d1/tests/d2d1.c`; lab
   (U1 guest, s1184): x86_64 24310 and i386 23874 tests, 0 failures (min marked todo).
 - Notepad 11 in the lab: the File menu shows its card with a light border and soft shadow, no black band.
-- Review fixes (Wine `claude/d2d-effects-render` 07f4a53a, after the orchestrator's review of 7927d796):
+- Review fixes (Wine `claude/d2d-effects-render` 07f4a53a and test fix ecc16e01, after the orchestrator's review of
+  7927d796; lab: d2d1 x86_64 24610 and i386 24174 tests, 0 failures, Notepad's File menu without the band):
   - The layer bitmap is always premultiplied (B8G8R8X8 becomes B8G8R8A8), so a layer on a target that ignores alpha
     (window, DC and many DXGI surface targets) no longer turns what it leaves transparent into black. It is GDI
     compatible when the target is, so GetDC works inside a layer.
