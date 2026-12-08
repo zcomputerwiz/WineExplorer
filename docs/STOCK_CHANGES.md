@@ -8627,3 +8627,22 @@ Wine `claude/d2d-effects-render` 7927d796 (on development dc1db76d):
     other way 10,10-20,20).
   - Tests for a full-target layer and a scaled, wrapping bitmap brush in pixel mode (measured).
   - Lab: d2d1 x86_64 25580 and i386 25144 tests, 0 failures; Notepad's File menu unchanged (np-menu-band PASS).
+
+## BNPAD-9: a partial DirectComposition draw gets a texture of its own (2026-12-08)
+
+Wine `claude/bnpad9-menu-items` a6a2eb21 (on development 7926771b):
+
+- `dlls/dcomp/device.c`: a BeginDraw with a rectangle smaller than the surface hands out a new texture of the surface's
+  size, the rectangle seeded with the surface's pixels, at the same offset as before; EndDraw copies only the rectangle
+  into the surface, which keeps showing its old content until then. On Windows the texture is an atlas at least the
+  surface's size (the BeginDraw texture-size tests) and nothing drawn outside the rectangle reaches the surface. BNPAD-3
+  confined only Direct2D drawing (a scissor rectangle from private data, which the update texture now carries); Notepad's
+  compositor redraws one item of the File menu (`BeginDraw((15,102)-(237,130))` on the 252x443 popup surface when the
+  pointer leaves), and every other item vanished. A BeginDraw during a draw of the same surface hands out the same
+  texture, as the tests require; a resize or a new BeginDraw drops a suspended one.
+- Test: `test_surface_partial_clear` also clears the whole texture of a partial BeginDraw with Direct3D; 3 failures at
+  each width without the change. Lab (U1, s1184): dcomp x86_64 2813 and i386 2805 tests, 0 failures; dxgi failures
+  identical with and without it (the display's mode-switch and fullscreen cases).
+- `tests/uwp/lab-helpers/np-menu-band.sh` also fails when the File menu loses its items after the pointer leaves it
+  (dark pixels inside the card in shot 04: 188 with the bug, 3452 with the fix) and takes `--shots DIR` for an earlier
+  run.
