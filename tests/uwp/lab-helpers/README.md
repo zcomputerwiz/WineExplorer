@@ -92,6 +92,11 @@ A Notepad prefix must have all of these; each one missing has cost a run:
 Notepad's manifest needs Windows 11 (`TargetDeviceFamily MinVersion 10.0.22000.0`), so a Windows 10 machine cannot be a
 reference for it. CoreMessagingXP's older path runs on Windows 11 before 24H2 (22631), and its newer path from 26100 on.
 
+**Menu band check (BNPAD-8).** `np-menu-band.sh` (guest side, in the workspace's `claude/` next to `np-shot.sh`) runs
+Notepad through `np-shot.sh` (`TAG`, `CAND` as there), clicks File and fails when the menu does not open or its area
+holds a thick dark band (near-black pixels filling a 5x5 square; text strokes and the focus rectangle are thinner).
+`--image FILE` counts the band of a screenshot already taken. On s1184: 3972 without the BNPAD-8 fix, 0 with it.
+
 **CoreMessaging in seconds.** `tests/uwp/alpc/cmxp-timer-probe.c` (on `claude/uwp-notepad-strips3`) loads
 CoreMessagingXP.dll from the Windows App Runtime, starts a zero-interval DispatcherQueueTimer from another thread, as
 Notepad's XAML does, and prints the ticks and every 0x60 message to its windows. It reproduces "the page never loads at

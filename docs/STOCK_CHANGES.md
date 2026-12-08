@@ -8539,3 +8539,66 @@ Wine `claude/bnpad5-visual3` bd3768c2 (on development b86dd104):
   s1184): x86_64 2804 and i386 2796 tests, 0 failures; the old device.c fails the kept-child and two-device checks.
 - Notepad 11 in the lab: the File and View menus show their items over the #f9f9f9 backdrop, with the opening slide. The
   thick black border around the menus is left (a separate row).
+
+## BNPAD-8: Direct2D layers, primitive blends and effect images (2026-12-07)
+
+Wine `claude/d2d-effects-render` 7927d796 (on development dc1db76d):
+
+- `dlls/d2d1/device.c`, `d2d1_private.h`: PushLayer and PopLayer (both overloads) on bitmap targets, where they were
+  stubs. A layer belongs to the target it was pushed on: drawing on that target (Clear and the queued Direct3D objects of
+  private slot 15 included) goes to a transparent bitmap (a copy with INITIALIZE_FROM_BACKGROUND or the old ClearType
+  option), also while other targets are set in between. PopLayer draws it on what was drawn on at the push through the
+  geometric mask (push transform after the mask transform), content bounds, opacity and opacity brush, with the current
+  primitive blend. A pop on another target or without a push fails with D2DERR_PUSH_POP_UNBALANCED and EndDraw draws the
+  layers left and fails the same way. IGNORE_ALPHA is a FIXME. The lifted compositor draws each menu's shadow in such a
+  layer on a 96x96 texture and sets two other targets inside it; without the layer the card's opaque shape stayed in the
+  shadow texture and became the thick black border around Notepad's menus.
+- `dlls/d2d1/device.c`: the primitive blend is applied per draw (it was stored only): copy, min, add and max get blend
+  states made on first use. FIXME: Windows' min is min(src + (1 - src.a), dst); plain min here.
+- `dlls/d2d1/effect_render.c` (new), `effect.c`, `device.c`: DrawImage draws effect images of the 2D affine transform,
+  Gaussian blur and shadow effects, computed on the CPU from read-back bitmap inputs (other effects: a FIXME, not drawn).
+- Measured on Windows 11 with WARP: `tests/uwp/alpc/d2d-layers-probe.cpp` (layers, blends) and
+  `tests/uwp/alpc/d2d-effects-probe.cpp` (effect bounds and values). Test `test_layers` in `dlls/d2d1/tests/d2d1.c`; lab
+  (U1 guest, s1184): x86_64 24310 and i386 23874 tests, 0 failures (min marked todo).
+- Notepad 11 in the lab: the File menu shows its card with a light border and soft shadow, no black band.
+- Review fixes (Wine `claude/d2d-effects-render` 07f4a53a and test fix ecc16e01, after the orchestrator's review of
+  7927d796; lab: d2d1 x86_64 24610 and i386 24174 tests, 0 failures, Notepad's File menu without the band):
+  - The layer bitmap is always premultiplied (B8G8R8X8 becomes B8G8R8A8), so a layer on a target that ignores alpha
+    (window, DC and many DXGI surface targets) no longer turns what it leaves transparent into black. It is GDI
+    compatible when the target is, so GetDC works inside a layer.
+  - Effect readback takes the device lock around the immediate context.
+  - Clips and layers nest: PopLayer with a clip still pushed inside the layer, and PopAxisAlignedClip of a clip pushed
+    before a layer that is still pushed, fail with D2DERR_POP_CALL_DID_NOT_MATCH_PUSH (measured). EndDraw drops the
+    clips pushed inside layers it pops. The content-bounds clip of PopLayer is popped only when it was pushed.
+  - BeginDraw drops layers that a previous frame left (EndDraw on a command list target does not reach them).
+  - A blur pass costing more than 2^28 kernel taps is not drawn (FIXME) instead of stalling.
+  - Tests: layers on an ignore-alpha target, clip and layer nesting, DrawImage of a shadow effect (exact at deviation 0,
+    within 6 of Windows at deviation 2); the probe got cases 6-8 for these.
+- Follow-ups (not done):
+  - Every PushLayer creates a texture of the whole target (about 32 MB at 4K) and ignores the ID2D1Layer passed for
+    reuse; sizing it to the content bounds needs offset drawing.
+  - Blur and shadow run on the CPU in O(pixels x kernel width); Windows blurs a downsampled copy on the GPU.
+  - INITIALIZE_FROM_BACKGROUND on a B8G8R8X8 target starts transparent (the formats cannot be copied); on an
+    ignore-alpha target the copy keeps the target's alpha channel, which drawing keeps at 1.
+  - D2D1_LAYER_OPTIONS1_IGNORE_ALPHA and Windows' min blend formula.
+- Test cleanup and effect bounds (Wine `claude/d2d-tests-cleanup` 463cc769, after the test review of 2026-12-08):
+  - `dlls/d2d1/effect_render.c`, `device.c`, `d2d1_private.h`: GetImageLocalBounds gives the bounds of effect images
+    the renderer draws (bitmap inputs through affine transforms, blur and shadow; DIPs in DIPS unit mode). Transform
+    corners are rounded outwards; blur and shadow grow by ceil(3 sigma), a hard-border blur not at all. Windows blurs a
+    downsampled copy and grows irregularly (sigma 2 on a 64 px input: -5..70), so the tests allow 1 px; Wine's
+    affine bounds tests stay todo where Windows is a pixel wider than the exact box.
+  - `dlls/d2d1/tests/d2d1.c`: `test_layers` is now `test_push_layer`; the blends got `test_primitive_blend`; the shadow
+    and blur drawing moved to tables in `test_effect_shadow` and `test_effect_gaussian_blur` (values from probe case 5)
+    with shared pixel-check helpers; `get_bitmap_pixel_at` reads back in the bitmap's own format. Lab (U1, s1184):
+    x86_64 24766 and i386 24330 tests, 0 failures.
+  - WE: `tests/uwp/lab-helpers/np-menu-band.sh` checks Notepad's File menu for the band in the lab (fails on s1184
+    without BNPAD-8, passes with it); the probe's case 8 moved to the effects probe as case 5.
+- Effect DPI (Wine `claude/d2d-effect-dpi` ee008daa, from the orchestrator's review of 463cc769): effect graphs are computed in
+  pixels with bitmap inputs at their pixel size whatever their DPI, while the affine matrix (its translation, and the
+  off-diagonal terms for unequal DPI), blur and shadow standard deviations, the image rectangle and the target offset
+  are in the unit mode's units: DIPs, or pixels in D2D1_UNIT_MODE_PIXELS. Measured on the Windows 11 host
+  (`tests/uwp/alpc/d2d-effects-probe.cpp` case 6, 144 DPI: a translation of 8 moves the image 12 px in DIPS mode and
+  8 px in pixel mode; sigma 4 spreads 15 px and 10 px). `effect_render.c` scales them to pixels for rendering and
+  bounds, and draws its result as a bitmap at the context's DPI, so one result pixel lands on one target pixel; before,
+  at 144 DPI the result was drawn 1.5 times too large and the translation was taken as pixels. Test `test_effect_dpi`;
+  its pixel-mode draws are todo for BNPAD-10 (Wine scales all drawing by the DPI in pixel mode).
