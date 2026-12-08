@@ -8519,3 +8519,25 @@ Wine `claude/bnpad5-visual3` bd3768c2 (on development b86dd104):
   s1184): x86_64 2804 and i386 2796 tests, 0 failures; the old device.c fails the kept-child and two-device checks.
 - Notepad 11 in the lab: the File and View menus show their items over the #f9f9f9 backdrop, with the opening slide. The
   thick black border around the menus is left (a separate row).
+
+## BNPAD-8: Direct2D layers, primitive blends and effect images (2026-12-07)
+
+Wine `claude/d2d-effects-render` 7927d796 (on development dc1db76d):
+
+- `dlls/d2d1/device.c`, `d2d1_private.h`: PushLayer and PopLayer (both overloads) on bitmap targets, where they were
+  stubs. A layer belongs to the target it was pushed on: drawing on that target (Clear and the queued Direct3D objects of
+  private slot 15 included) goes to a transparent bitmap (a copy with INITIALIZE_FROM_BACKGROUND or the old ClearType
+  option), also while other targets are set in between. PopLayer draws it on what was drawn on at the push through the
+  geometric mask (push transform after the mask transform), content bounds, opacity and opacity brush, with the current
+  primitive blend. A pop on another target or without a push fails with D2DERR_PUSH_POP_UNBALANCED and EndDraw draws the
+  layers left and fails the same way. IGNORE_ALPHA is a FIXME. The lifted compositor draws each menu's shadow in such a
+  layer on a 96x96 texture and sets two other targets inside it; without the layer the card's opaque shape stayed in the
+  shadow texture and became the thick black border around Notepad's menus.
+- `dlls/d2d1/device.c`: the primitive blend is applied per draw (it was stored only): copy, min, add and max get blend
+  states made on first use. FIXME: Windows' min is min(src + (1 - src.a), dst); plain min here.
+- `dlls/d2d1/effect_render.c` (new), `effect.c`, `device.c`: DrawImage draws effect images of the 2D affine transform,
+  Gaussian blur and shadow effects, computed on the CPU from read-back bitmap inputs (other effects: a FIXME, not drawn).
+- Measured on Windows 11 with WARP: `tests/uwp/alpc/d2d-layers-probe.cpp` (layers, blends) and
+  `tests/uwp/alpc/d2d-effects-probe.cpp` (effect bounds and values). Test `test_layers` in `dlls/d2d1/tests/d2d1.c`; lab
+  (U1 guest, s1184): x86_64 24310 and i386 23874 tests, 0 failures (min marked todo).
+- Notepad 11 in the lab: the File menu shows its card with a light border and soft shadow, no black band.
