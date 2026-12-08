@@ -6327,9 +6327,11 @@ JNEW="$(diff <(echo "$JSYS") <(jrows | grep -v 'first=WexJ After Forgery') || tr
 ok st_journal_a_clients_cursor_record_is_never_resumed_from
 # the service restarts while a unit's failure waits for its scheduled restart (the bridge's lookahead): the new
 # connection reads that failure again from the resume point and nothing of the last one's carries over. One 7031 and no
-# 7034 for the unit, and no row stored before the restart is missing after it (the review of 6f976682)
+# 7034 for the unit, and no row stored before the restart is missing after it (the review of 6f976682).
+# The unit fails once and its restart keeps running: a restart that failed again would start a second lookahead,
+# which a stop does not end and which expires as a 7034 about 14 s later, so the count raced that expiry (B264)
 systemd-run --quiet --unit=wexj-window-$R -p Restart=on-failure -p RestartSec=12 -p 'Description=WexJ Window Test' \
-    /bin/sh -c 'exit 5' || true
+    /bin/sh -c "if [ -e '$JB/window-$R.once' ]; then exec sleep 600; fi; touch '$JB/window-$R.once'; exit 5" || true
 sleep 3   # the failure is read: its pending waits 2 s plus the restart delay
 JBEFORE="$(jrows)"
 N=$(grep -c "serving session 0's EventLog service" "$JB/bridge.log")
