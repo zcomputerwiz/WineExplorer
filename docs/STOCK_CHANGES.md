@@ -8541,3 +8541,22 @@ Wine `claude/d2d-effects-render` 7927d796 (on development dc1db76d):
   `tests/uwp/alpc/d2d-effects-probe.cpp` (effect bounds and values). Test `test_layers` in `dlls/d2d1/tests/d2d1.c`; lab
   (U1 guest, s1184): x86_64 24310 and i386 23874 tests, 0 failures (min marked todo).
 - Notepad 11 in the lab: the File menu shows its card with a light border and soft shadow, no black band.
+- Review fixes (Wine `claude/d2d-effects-render` 07f4a53a, after the orchestrator's review of 7927d796):
+  - The layer bitmap is always premultiplied (B8G8R8X8 becomes B8G8R8A8), so a layer on a target that ignores alpha
+    (window, DC and many DXGI surface targets) no longer turns what it leaves transparent into black. It is GDI
+    compatible when the target is, so GetDC works inside a layer.
+  - Effect readback takes the device lock around the immediate context.
+  - Clips and layers nest: PopLayer with a clip still pushed inside the layer, and PopAxisAlignedClip of a clip pushed
+    before a layer that is still pushed, fail with D2DERR_POP_CALL_DID_NOT_MATCH_PUSH (measured). EndDraw drops the
+    clips pushed inside layers it pops. The content-bounds clip of PopLayer is popped only when it was pushed.
+  - BeginDraw drops layers that a previous frame left (EndDraw on a command list target does not reach them).
+  - A blur pass costing more than 2^28 kernel taps is not drawn (FIXME) instead of stalling.
+  - Tests: layers on an ignore-alpha target, clip and layer nesting, DrawImage of a shadow effect (exact at deviation 0,
+    within 6 of Windows at deviation 2); the probe got cases 6-8 for these.
+- Follow-ups (not done):
+  - Every PushLayer creates a texture of the whole target (about 32 MB at 4K) and ignores the ID2D1Layer passed for
+    reuse; sizing it to the content bounds needs offset drawing.
+  - Blur and shadow run on the CPU in O(pixels x kernel width); Windows blurs a downsampled copy on the GPU.
+  - INITIALIZE_FROM_BACKGROUND on a B8G8R8X8 target starts transparent (the formats cannot be copied); on an
+    ignore-alpha target the copy keeps the target's alpha channel, which drawing keeps at 1.
+  - D2D1_LAYER_OPTIONS1_IGNORE_ALPHA and Windows' min blend formula.

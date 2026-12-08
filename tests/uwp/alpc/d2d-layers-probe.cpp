@@ -7,7 +7,8 @@
  *
  * Black-box probe: what ID2D1DeviceContext draws for layers (PushLayer/PopLayer with a geometric mask, content bounds,
  * opacity, a target change while a layer is pushed, an unpopped layer at EndDraw) and for the primitive blend modes
- * (WARP device, 64x64 B8G8R8A8 premultiplied targets). Each case prints the runs of equal pixels on row 32.
+ * (WARP device, 64x64 B8G8R8A8 premultiplied targets); layers on a target that ignores alpha (6), clips and layers
+ * nested (7), DrawImage of a shadow effect (8). Each case prints the runs of equal pixels on a row.
  * usage: d2d-layers-probe [case]
  */
 #include <windows.h>
@@ -22,7 +23,7 @@
 
 static ID2D1Factory1 *factory;
 static ID2D1DeviceContext *ctx;
-static ID2D1Bitmap1 *target_a, *target_b, *readback;
+static ID2D1Bitmap1 *target_a, *target_b, *readback, *readback_ignore;
 static ID2D1SolidColorBrush *red, *green;
 
 static void row(const char *name, ID2D1Bitmap1 *bitmap, HRESULT hr, int y)
@@ -32,6 +33,7 @@ static void row(const char *name, ID2D1Bitmap1 *bitmap, HRESULT hr, int y)
     D2D1_RECT_U all = {0, 0, 64, 64};
     UINT32 prev = 0, p;
     int x, start = 0;
+    ID2D1Bitmap1 *readback = bitmap->GetPixelFormat().alphaMode == D2D1_ALPHA_MODE_IGNORE ? readback_ignore : ::readback;
 
     readback->CopyFromBitmap(&origin, bitmap, &all);
     readback->Map(D2D1_MAP_OPTIONS_READ, &map);
@@ -93,6 +95,9 @@ int main(int argc, char **argv)
     ctx->CreateBitmap(D2D1::SizeU(64, 64), NULL, 0, &props, &target_b);
     props.bitmapOptions = D2D1_BITMAP_OPTIONS_CPU_READ | D2D1_BITMAP_OPTIONS_CANNOT_DRAW;
     ctx->CreateBitmap(D2D1::SizeU(64, 64), NULL, 0, &props, &readback);
+    props.pixelFormat.alphaMode = D2D1_ALPHA_MODE_IGNORE;
+    ctx->CreateBitmap(D2D1::SizeU(64, 64), NULL, 0, &props, &readback_ignore);
+    props.pixelFormat.alphaMode = D2D1_ALPHA_MODE_PREMULTIPLIED;
     ctx->CreateSolidColorBrush(D2D1::ColorF(1, 0, 0, 1), &red);
     ctx->CreateSolidColorBrush(D2D1::ColorF(0, 1, 0, 1), &green);
 
@@ -219,6 +224,119 @@ int main(int argc, char **argv)
         hr = ctx->EndDraw();
         row("copy, mask layer, red 0.5 over blue", target_a, hr, 32);
         half->Release();
+    }
+    if (!which || which == 6)
+    {
+        /* a target that ignores alpha, as window targets do */
+        D2D1_BITMAP_PROPERTIES1 ignore = {{DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_IGNORE}, 96, 96};
+        ID2D1Bitmap1 *target_i;
+
+        ignore.bitmapOptions = D2D1_BITMAP_OPTIONS_TARGET;
+        hr = ctx->CreateBitmap(D2D1::SizeU(64, 64), NULL, 0, &ignore, &target_i);
+        printf("ignore-alpha target %#lx\n", hr);
+        begin(target_i, blue);
+        ctx->PushLayer(lp, NULL);
+        ctx->FillRectangle(D2D1::RectF(0, 0, 64, 64), red);
+        ctx->PopLayer();
+        hr = ctx->EndDraw();
+        row("ignore-alpha target, mask, red over blue", target_i, hr, 32);
+
+        lp.opacity = 0.5f;
+        begin(target_i, blue);
+        ctx->PushLayer(lp, NULL);
+        ctx->FillRectangle(D2D1::RectF(0, 0, 64, 64), red);
+        ctx->PopLayer();
+        hr = ctx->EndDraw();
+        row("ignore-alpha target, mask, opacity 0.5, red over blue", target_i, hr, 32);
+        lp.opacity = 1.0f;
+
+        begin(target_i, blue);
+        ctx->PushLayer(D2D1::LayerParameters1(D2D1::RectF(8, 8, 24, 24)), NULL);
+        ctx->FillRectangle(D2D1::RectF(0, 0, 64, 64), red);
+        ctx->PopLayer();
+        hr = ctx->EndDraw();
+        row("ignore-alpha target, content bounds 8-24", target_i, hr, 16);
+        target_i->Release();
+    }
+    if (!which || which == 7)
+    {
+        /* clips and layers */
+        begin(target_a, blue);
+        ctx->PushLayer(lp, NULL);
+        ctx->PushAxisAlignedClip(D2D1::RectF(0, 0, 32, 64), D2D1_ANTIALIAS_MODE_ALIASED);
+        ctx->FillRectangle(D2D1::RectF(0, 0, 64, 64), red);
+        ctx->PopLayer();
+        hr = ctx->EndDraw();
+        row("clip pushed in a layer, layer popped first", target_a, hr, 32);
+        begin(target_a, blue);
+        hr = ctx->EndDraw();
+        row("next frame", target_a, hr, 32);
+
+        begin(target_a, blue);
+        ctx->PushLayer(lp, NULL);
+        ctx->PushAxisAlignedClip(D2D1::RectF(0, 0, 32, 64), D2D1_ANTIALIAS_MODE_ALIASED);
+        ctx->FillRectangle(D2D1::RectF(0, 0, 64, 64), red);
+        ctx->PopAxisAlignedClip();
+        ctx->PopLayer();
+        hr = ctx->EndDraw();
+        row("clip pushed and popped in a layer", target_a, hr, 32);
+
+        begin(target_a, blue);
+        ctx->PushAxisAlignedClip(D2D1::RectF(0, 0, 32, 64), D2D1_ANTIALIAS_MODE_ALIASED);
+        ctx->PushLayer(lp, NULL);
+        ctx->FillRectangle(D2D1::RectF(0, 0, 64, 64), red);
+        ctx->PopLayer();
+        ctx->PopAxisAlignedClip();
+        hr = ctx->EndDraw();
+        row("layer in a clip 0-32", target_a, hr, 32);
+
+        begin(target_a, blue);
+        ctx->PushAxisAlignedClip(D2D1::RectF(0, 0, 32, 64), D2D1_ANTIALIAS_MODE_ALIASED);
+        ctx->PushLayer(lp, NULL);
+        ctx->PopAxisAlignedClip();
+        ctx->FillRectangle(D2D1::RectF(0, 0, 64, 64), red);
+        ctx->PopLayer();
+        hr = ctx->EndDraw();
+        row("clip popped inside the layer it encloses", target_a, hr, 32);
+    }
+    if (!which || which == 8)
+    {
+        /* DrawImage of a shadow effect: a 16x16 opaque red square at 24-40 */
+        D2D1_BITMAP_PROPERTIES1 src_props = {{DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED}, 96, 96};
+        static UINT32 pixels[64 * 64];
+        ID2D1Bitmap1 *source;
+        ID2D1Effect *shadow;
+        int x, y;
+
+        for (y = 24; y < 40; y++)
+            for (x = 24; x < 40; x++)
+                pixels[y * 64 + x] = 0xffff0000;
+        hr = ctx->CreateBitmap(D2D1::SizeU(64, 64), pixels, 64 * 4, &src_props, &source);
+        printf("source %#lx\n", hr);
+        hr = ctx->CreateEffect(CLSID_D2D1Shadow, &shadow);
+        printf("shadow %#lx\n", hr);
+        shadow->SetInput(0, source);
+
+        shadow->SetValue(D2D1_SHADOW_PROP_BLUR_STANDARD_DEVIATION, 0.0f);
+        begin(target_a, none);
+        ctx->DrawImage(shadow);
+        hr = ctx->EndDraw();
+        row("shadow, deviation 0, black", target_a, hr, 32);
+
+        shadow->SetValue(D2D1_SHADOW_PROP_COLOR, D2D1::Vector4F(0, 0, 1, 0.5f));
+        begin(target_a, none);
+        ctx->DrawImage(shadow, D2D1::Point2F(4, 0));
+        hr = ctx->EndDraw();
+        row("shadow, deviation 0, blue 0.5, offset 4", target_a, hr, 32);
+
+        shadow->SetValue(D2D1_SHADOW_PROP_COLOR, D2D1::Vector4F(0, 0, 0, 1));
+        shadow->SetValue(D2D1_SHADOW_PROP_BLUR_STANDARD_DEVIATION, 2.0f);
+        begin(target_a, none);
+        ctx->DrawImage(shadow);
+        hr = ctx->EndDraw();
+        row("shadow, deviation 2, black", target_a, hr, 32);
+        shadow->Release();
+        source->Release();
     }
     return 0;
 }
