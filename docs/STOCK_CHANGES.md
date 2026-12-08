@@ -8437,6 +8437,27 @@ Wine `claude/appsvc-3f-nits` c31242a6 (on development 15bd6090):
   catalog record whose root is not that folder's `PackageFullName` as corrupt, and `dlls/kernelbase/version.c`
   (`package_record_read`) does not count it as a package. Same test, two rows more.
 
+## DXGI output ownership as on current Windows (2026-12-07)
+
+Wine `claude/dxgi-ownership-windows` 1f0849a3 (871f39fe and the review's test fix; on development b86dd104), owner's
+decision after the BNPAD-4 probes:
+
+- `dlls/dxgi/output.c` (`dxgi_output_TakeOwnership`): returns S_OK without taking VidPN ownership, for any argument
+  (NULL included), and DXGI_ERROR_INVALID_CALL for a Direct3D 12 device, as measured on Windows 10 19045 and Windows
+  11 26300 with a real WDDM driver (`tests/probes/dxgi_ownership_probe.c`, 64 and 32 bit). Before, Wine took exclusive
+  ownership through D3DKMT and refused a second factory, a shared take and a D3DKMT holder, as older Windows did; that
+  path stays, tested, behind `WINE_EXPERIMENTAL=dxgiownership`. Nothing in Wine reads the ownership; programs that
+  call TakeOwnership now get Windows' answers.
+- `dlls/dxgi/tests/dxgi.c`: `test_output_ownership` and `test_output_ownership_factories` expect current Windows and
+  accept older Windows as broken() (`ownership_ok`); on Wine they set `WINE_EXPERIMENTAL` themselves (`none` for the
+  default pass, d3d12 included, then `dxgiownership` for a second pass, the caller's value restored), so a run with
+  the switch already in its environment still passes. The fullscreen d3d10 check loses its todo_wine; a Direct3D 12
+  device case is new.
+- Tests (wexgpo2, development b86dd104 stock and with the change, wined3d/d3d11/d3d10core/dxgi built from it on the
+  1181 runtime, Xvfb, 64 and 32 bit): dxgi 67 failures both ways with the same failure lines (the display-mode cases
+  of batch 1182), 59 tests more (the experimental pass), 2 todos fewer. 1f0849a3's tests, run with
+  `WINE_EXPERIMENTAL` unset and with `=dxgiownership`: the same failure lines both ways.
+
 ## BNPAD-4: DXGI factories share one wined3d adapter (2026-12-07)
 
 Wine `claude/dxgi-shared-adapter` b5377327 (c164dc7b and the review fixes; on development ac795fec):
@@ -8507,3 +8528,29 @@ Wine `claude/b260-elevate-env` e3d85a41 (on development 15bd6090):
   environment block to `WexElevateRun`. The broker (`wexelevate` `launch`) builds the elevated process's block from
   the full token (`CreateEnvironmentBlock`) and ignores a block sent with `WEXELEVATE_ENV_INHERIT`, as on Windows,
   where an elevated process never gets the requester's environment.
+
+## BNPAD-5: Notepad's menus show their backdrop (2026-12-07)
+
+Wine `claude/bnpad5-visual3` bd3768c2 (on development b86dd104):
+
+- `include/dcomp.idl`: IDCompositionVisualDebug and IDCompositionVisual3 (IIDs and order from the 10.0.26100 SDK). The
+  SDK's `SetTransform` overloads of Visual3 are `SetTransform3D` here, because C has no overloads across inherited
+  interfaces; widl gives the later overload of a pair the `_1` suffix and puts it first, which is the MSVC vtable order.
+- `dlls/dcomp/device.c`, the visual:
+  - Slots 22-33 are VisualDebug and Visual3: SetVisible and SetOpacity (value or animation) are drawn, SetDepthMode and
+    SetOffsetZ are stored, a 3D transform is stored and not drawn (one FIXME), heat maps and redraw regions are FIXMEs.
+    QueryInterface answers both IIDs from version 2. The Windows App Runtime takes the backdrop path only with them.
+  - x86_64 private slots 36 and 37 return S_OK (host traces: 36 is called from the runtime's FrameworkUdk and returns 0,
+    with NULL arguments in Wine; 37 about ten times per popup, no visible effect). Before, 37 aborted Notepad.
+  - A child visual stays in its parent after its last Release and goes when it is taken out (RemoveVisual,
+    RemoveAllVisuals) or its parent goes. Measured on Windows 11 (`tests/uwp/alpc/dcomp-addvisual-ref-probe.cpp`):
+    AddVisual leaves the child's count unchanged and the tree keeps it. The runtime releases the visual opened from a
+    popup's backdrop handle right after adding it; Wine freed it and the backdrop never reached the popup.
+  - A scene shown through a target's auxiliary producer keeps surfaces of every D3D device (dxgi reads each surface back on
+    its own device). The popup's content is drawn on the runtime's device and the backdrop on another component's; the
+    one on another device than the first surface was left out (a blank popup, or the items without a backdrop).
+- Tests in `dlls/dcomp/tests/dcomp.c`: `test_visual3` (interfaces, visibility and opacity drawn, a released child keeps
+  showing until RemoveAllVisuals) and the "two D3D devices" case of `test_shared_visual_portal_cases`. Lab (U1 guest,
+  s1184): x86_64 2804 and i386 2796 tests, 0 failures; the old device.c fails the kept-child and two-device checks.
+- Notepad 11 in the lab: the File and View menus show their items over the #f9f9f9 backdrop, with the opening slide. The
+  thick black border around the menus is left (a separate row).
