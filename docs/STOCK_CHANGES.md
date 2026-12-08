@@ -135,6 +135,21 @@ completion list, and the review changes for batch 1175, rebased on Wine developm
 * Why: the driver sent the native client the old physical client size at the new scale, before the shell's `WM_DPICHANGED`
   resize, so the client was asked for 1.5 or 2/3 of its size and the frame followed (B231).
 
+## winewayland.drv and wexcomp: a layout for the scale the frame has left is refused (D6 follow-up 2, BINT-4; WAYLAND_SCALE_TRANSACTION.md, branches `claude/d6-bint4`: Wine d5164d4e, wexcomp 3a364291, 729293d9, 8565dc92, e432b367, d087afee, 2026-12-07)
+
+* wexcomp, `src/protocols/wex-scene.c`: a `configure_foreign_frame` whose scale is the group's laid-out scale while the
+  frame's scale (the scale of the output it overlaps most) is now another is not run; it is answered ACTIVE and kept.
+  The newest refused layout runs 4 s after the first refusal unless a transaction begins first (any transaction
+  discards it), and then sends no second reply. `scene->scale` is the laid-out layout's scale on every path; scales
+  compare in 120ths. Test hook `WEX_TEST_STALE_LAYOUT` (1: replay an old-scale layout after a scale change; 2: also
+  hold Wine's next request 6 s, `src/protocols/wex-window.c`).
+* Wine, `wayland_wex.c` `wayland_wex_update_hosting`: a layout is also sent when the window's scale differs from the
+  scale of the last one sent, so a refusal is always followed by a layout for the new scale (a conversion that left the
+  mapped rectangle unchanged sent none).
+* Why: Wine could send the layout for the scale it was leaving after the output changed (its scale comes from its
+  monitor data and lags the compositor by up to about 3.4 s); that layout's frame never answered and the right layout
+  came about 4 s after the change, through two 2 s timeouts (KNOWN_BUGS BINT-4).
+
 ## winewayland.drv and wexcomp: a hosted layout carries its frame's extent and scale (D6 follow-up 1, never drop; WAYLAND_SCALE_TRANSACTION.md, branches `claude/d6-never-drop`: Wine 99c72bc8, wexcomp 25e097ac, 20451333, 378931f5, d2d43491, 7df99898, 2026-12-07)
 
 * wexcomp, `protocols/wex-window-v1.xml`: manager version 19. `wex_window_v1.configure_foreign_frame(serial, x, y,
