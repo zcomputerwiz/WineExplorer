@@ -8561,3 +8561,15 @@ Wine `claude/d2d-effects-render` 7927d796 (on development dc1db76d):
   - INITIALIZE_FROM_BACKGROUND on a B8G8R8X8 target starts transparent (the formats cannot be copied); on an
     ignore-alpha target the copy keeps the target's alpha channel, which drawing keeps at 1.
   - D2D1_LAYER_OPTIONS1_IGNORE_ALPHA and Windows' min blend formula.
+- Test cleanup and effect bounds (Wine `claude/d2d-tests-cleanup` 463cc769, after the test review of 2026-12-08):
+  - `dlls/d2d1/effect_render.c`, `device.c`, `d2d1_private.h`: GetImageLocalBounds gives the bounds of effect images
+    the renderer draws (bitmap inputs through affine transforms, blur and shadow; DIPs in DIPS unit mode). Transform
+    corners are rounded outwards; blur and shadow grow by ceil(3 sigma), a hard-border blur not at all. Windows blurs a
+    downsampled copy and grows irregularly (sigma 2 on a 64 px input: -5..70), so the tests allow 1 px; Wine's
+    affine bounds tests stay todo where Windows is a pixel wider than the exact box.
+  - `dlls/d2d1/tests/d2d1.c`: `test_layers` is now `test_push_layer`; the blends got `test_primitive_blend`; the shadow
+    and blur drawing moved to tables in `test_effect_shadow` and `test_effect_gaussian_blur` (values from probe case 5)
+    with shared pixel-check helpers; `get_bitmap_pixel_at` reads back in the bitmap's own format. Lab (U1, s1184):
+    x86_64 24766 and i386 24330 tests, 0 failures.
+  - WE: `tests/uwp/lab-helpers/np-menu-band.sh` checks Notepad's File menu for the band in the lab (fails on s1184
+    without BNPAD-8, passes with it); the probe's case 8 moved to the effects probe as case 5.

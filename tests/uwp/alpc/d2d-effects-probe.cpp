@@ -8,7 +8,8 @@
  * Black-box probe: what ID2D1DeviceContext::DrawImage draws for the built-in 2D affine transform, Shadow and Gaussian
  * blur effects (WARP device). A 32x32 input with an opaque white 16x16 square at (8,8); each case is drawn into a
  * cleared 128x128 target at an offset and one row and one column through the result are printed as premultiplied BGRA,
- * with the effect's local bounds. usage: d2d-effects-probe [case]
+ * with the effect's local bounds. Case 5 is the d2d1 Wine test's case (shadow and blur of a red square on a 64x64
+ * target, row 32). usage: d2d-effects-probe [case]
  */
 #include <windows.h>
 #include <d3d11.h>
@@ -150,6 +151,82 @@ int main(int argc, char **argv)
         out->Release();
         effect2->Release();
         effect->Release();
+    }
+    if (!which || which == 5)
+    {
+        /* the d2d1 Wine test's case: a 64x64 input with an opaque red 16x16 square at (24,24), drawn on a cleared
+         * 64x64 target; row 32 as runs of equal pixels */
+        static UINT32 square[64 * 64];
+        static const struct { BOOL shadow; float sd; D2D_VECTOR_4F colour; float dx; BOOL hard; const char *name; } cases[] =
+        {
+            {TRUE,  0.0f, {0, 0, 0, 1},    0, FALSE, "shadow sd 0 black"},
+            {TRUE,  0.0f, {0, 0, 1, 0.5f}, 4, FALSE, "shadow sd 0 blue 0.5 offset 4"},
+            {TRUE,  2.0f, {0, 0, 0, 1},    0, FALSE, "shadow sd 2 black"},
+            {FALSE, 0.0f, {0},             0, FALSE, "blur sd 0"},
+            {FALSE, 2.0f, {0},             0, FALSE, "blur sd 2 soft"},
+            {FALSE, 2.0f, {0},             0, TRUE,  "blur sd 2 hard"},
+        };
+        D2D1_MAPPED_RECT map;
+        D2D1_POINT_2U origin = {0, 0};
+        D2D1_RECT_U all = {0, 0, 64, 64};
+        D2D1_RECT_F bounds;
+        ID2D1Bitmap1 *source, *target64, *readback64;
+        unsigned int i;
+
+        for (y = 24; y < 40; y++) for (x = 24; x < 40; x++) square[y * 64 + x] = 0xffff0000;
+        props.bitmapOptions = D2D1_BITMAP_OPTIONS_NONE;
+        ctx->CreateBitmap(D2D1::SizeU(64, 64), square, 64 * 4, &props, &source);
+        props.bitmapOptions = D2D1_BITMAP_OPTIONS_TARGET;
+        ctx->CreateBitmap(D2D1::SizeU(64, 64), NULL, 0, &props, &target64);
+        props.bitmapOptions = D2D1_BITMAP_OPTIONS_CPU_READ | D2D1_BITMAP_OPTIONS_CANNOT_DRAW;
+        ctx->CreateBitmap(D2D1::SizeU(64, 64), NULL, 0, &props, &readback64);
+        for (i = 0; i < sizeof(cases) / sizeof(cases[0]); i++)
+        {
+            UINT32 prev = 0, p;
+            int start = 0;
+
+            if (cases[i].shadow)
+            {
+                ctx->CreateEffect(CLSID_D2D1Shadow, &effect);
+                effect->SetValue(D2D1_SHADOW_PROP_BLUR_STANDARD_DEVIATION, cases[i].sd);
+                effect->SetValue(D2D1_SHADOW_PROP_COLOR, cases[i].colour);
+            }
+            else
+            {
+                ctx->CreateEffect(CLSID_D2D1GaussianBlur, &effect);
+                effect->SetValue(D2D1_GAUSSIANBLUR_PROP_STANDARD_DEVIATION, cases[i].sd);
+                effect->SetValue(D2D1_GAUSSIANBLUR_PROP_BORDER_MODE, cases[i].hard ? D2D1_BORDER_MODE_HARD : D2D1_BORDER_MODE_SOFT);
+            }
+            effect->SetInput(0, source);
+            effect->GetOutput(&out);
+            ctx->GetImageLocalBounds(out, &bounds);
+            ctx->SetTarget(target64);
+            ctx->BeginDraw();
+            ctx->Clear(D2D1::ColorF(0, 0, 0, 0));
+            ctx->DrawImage(out, D2D1::Point2F(cases[i].dx, 0));
+            hr = ctx->EndDraw();
+            readback64->CopyFromBitmap(&origin, target64, &all);
+            readback64->Map(D2D1_MAP_OPTIONS_READ, &map);
+            printf("== %s hr %#lx bounds %g,%g-%g,%g row 32:", cases[i].name, hr, bounds.left, bounds.top,
+                   bounds.right, bounds.bottom);
+            for (x = 0; x <= 64; x++)
+            {
+                p = x < 64 ? ((UINT32 *)(map.bits + 32 * map.pitch))[x] : ~prev;
+                if (x && p != prev)
+                {
+                    printf(" %d..%d:%08x", start, x - 1, prev);
+                    start = x;
+                }
+                prev = p;
+            }
+            printf("\n");
+            readback64->Unmap();
+            out->Release();
+            effect->Release();
+        }
+        readback64->Release();
+        target64->Release();
+        source->Release();
     }
     return 0;
 }

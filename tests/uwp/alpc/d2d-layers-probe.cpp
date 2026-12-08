@@ -8,7 +8,7 @@
  * Black-box probe: what ID2D1DeviceContext draws for layers (PushLayer/PopLayer with a geometric mask, content bounds,
  * opacity, a target change while a layer is pushed, an unpopped layer at EndDraw) and for the primitive blend modes
  * (WARP device, 64x64 B8G8R8A8 premultiplied targets); layers on a target that ignores alpha (6), clips and layers
- * nested (7), DrawImage of a shadow effect (8). Each case prints the runs of equal pixels on a row.
+ * nested (7). Each case prints the runs of equal pixels on a row. Effect images: d2d-effects-probe.cpp.
  * usage: d2d-layers-probe [case]
  */
 #include <windows.h>
@@ -299,44 +299,6 @@ int main(int argc, char **argv)
         hr = ctx->EndDraw();
         row("clip popped inside the layer it encloses", target_a, hr, 32);
     }
-    if (!which || which == 8)
-    {
-        /* DrawImage of a shadow effect: a 16x16 opaque red square at 24-40 */
-        D2D1_BITMAP_PROPERTIES1 src_props = {{DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED}, 96, 96};
-        static UINT32 pixels[64 * 64];
-        ID2D1Bitmap1 *source;
-        ID2D1Effect *shadow;
-        int x, y;
-
-        for (y = 24; y < 40; y++)
-            for (x = 24; x < 40; x++)
-                pixels[y * 64 + x] = 0xffff0000;
-        hr = ctx->CreateBitmap(D2D1::SizeU(64, 64), pixels, 64 * 4, &src_props, &source);
-        printf("source %#lx\n", hr);
-        hr = ctx->CreateEffect(CLSID_D2D1Shadow, &shadow);
-        printf("shadow %#lx\n", hr);
-        shadow->SetInput(0, source);
-
-        shadow->SetValue(D2D1_SHADOW_PROP_BLUR_STANDARD_DEVIATION, 0.0f);
-        begin(target_a, none);
-        ctx->DrawImage(shadow);
-        hr = ctx->EndDraw();
-        row("shadow, deviation 0, black", target_a, hr, 32);
-
-        shadow->SetValue(D2D1_SHADOW_PROP_COLOR, D2D1::Vector4F(0, 0, 1, 0.5f));
-        begin(target_a, none);
-        ctx->DrawImage(shadow, D2D1::Point2F(4, 0));
-        hr = ctx->EndDraw();
-        row("shadow, deviation 0, blue 0.5, offset 4", target_a, hr, 32);
-
-        shadow->SetValue(D2D1_SHADOW_PROP_COLOR, D2D1::Vector4F(0, 0, 0, 1));
-        shadow->SetValue(D2D1_SHADOW_PROP_BLUR_STANDARD_DEVIATION, 2.0f);
-        begin(target_a, none);
-        ctx->DrawImage(shadow);
-        hr = ctx->EndDraw();
-        row("shadow, deviation 2, black", target_a, hr, 32);
-        shadow->Release();
-        source->Release();
-    }
+    /* DrawImage of effects: d2d-effects-probe.cpp */
     return 0;
 }
