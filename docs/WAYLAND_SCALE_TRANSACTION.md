@@ -198,6 +198,19 @@ the kept paths and the same-box path), and what counts is a change of the frame'
 (`frame_scale_changed`): S1 refuses a layout for `scene->scale` only after that change, and the commit branches hold
 only while it lasts. A persistent mismatch costs at most one S2 run per crossing; a real scale change behaves as before.
 
+**A change no layout follows (review S3).** A window dragged across outputs changes its frame's scale while Wine's
+scale and mapped box stay, so Wine sends nothing and nothing is refused: the change would hold the commit branches
+until something changed the box (as before BINT-4 with `view->output`). When a commit branch first finds the change
+with no transaction and no refused layout pending, a 4 s timer starts (`change_timer`), disarmed by `scene_lay_scale`;
+if it fires (no transaction, no refused layout) the group keeps Wine's scale, takes the frame's current one, and the
+ring is applied again ("no layout followed the frame's scale change in 4 s"). A crossing costs at most 4 s of frozen
+ring. A stale same-box layout no longer discards a refused one (it says nothing new; S2 still runs the newer one).
+
+**Never a maximized state change (found in testing).** S1 refuses only while the frame's maximized state is the one the
+group was laid out for: a refused restore held for S2 let the maximized-state cap (2 s) take the native's size with the
+wrong state first, and the restore came back at the maximized size. BINT-4's stale layouts come with the state
+unchanged.
+
 **The same box (review R2).** B5 makes Wine send the group's own box with the new scale after a conversion that leaves
 the mapped rectangle unchanged; it ends the scale change in progress (`scene->scale` and `laid_told120` recorded) like
 any layout. A same-box layout that is S1's pair records nothing (no old-scale extent into the margins).
@@ -256,6 +269,10 @@ next to wexcomp's own call; a hook would have to patch both. Instead:
 - A persistent mismatch (review R1): `WEX_TEST_FRAME_SCALE=<120ths>` makes every hosted frame's scale that value
   (`wayland-group-drop-cases.sh FRAMESCALE=180`, the maximized case on the 100% output, both modes): at most one layout
   run by S2, none refused after it, the case passes.
+- A change no layout follows (review S3): `WEX_TEST_FRAME_SCALE_LATE=<120ths>` switches the frame's scale after the
+  k-th completed layout (`WEX_TEST_FRAME_SCALE_LATE_AT`) and arms the change's bound as a dragged frame's commit would
+  (`FRAMESCALE_LATE=180 LATE_AT='1 2 3 4'`, both modes): each switch must end within about 5 s, by the bound or by a
+  layout that came first, with no drop and the case passing, and the bound itself must fire in at least one run.
 - The same box (review R2): with the compositor at debug level, "Hosted group kept across a scale change" stops once
   Wine's layout for the new scale lands, a same-box one included.
 

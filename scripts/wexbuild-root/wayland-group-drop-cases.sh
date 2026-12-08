@@ -36,6 +36,9 @@
 #   FRAMESCALE=N (D6 follow-up 2 review R1) wexcomp's WEX_TEST_FRAME_SCALE=N makes every hosted frame's scale N/120,
 #           so it persistently differs from Wine's (a window parked across two outputs): at most one layout may be run
 #           by the refusal's bound, the layouts after it must run (no refusal), and the maximized case must pass.
+#           FRAMESCALE_LATE=N uses WEX_TEST_FRAME_SCALE_LATE: the scale changes to N/120 after the first completed
+#           layout, with no layout from Wine (a window dragged across outputs; review S3): a bound (the scale change's,
+#           or S2's if Wine's next layout was refused) must end it within about 5 s, with no drop and the case passing.
 DROPS=${DROPS:-1 2 3 4 5 6 7 8 9 10}
 MODES=${MODES:-off waylanddpi}
 OUT=${OUT:-/root/gd-out}
@@ -87,6 +90,47 @@ if [ -n "$MINDROP" ]; then
         else echo "PASS drop while minimized ($mode): $ended of $hooks adoptions ended within 2 s, the group back after each restore, the case passes"; fi
     done
     [ "$RC" = 0 ] && echo "PASS a drop while minimized ends in the bound" || echo "FAIL (logs in $OUT)"
+    exit $RC
+fi
+if [ -n "$FRAMESCALE_LATE" ]; then
+    total_change=0
+    for mode in $MODES; do
+      for at in ${LATE_AT:-1 2 3 4}; do
+        o=$OUT/framescale-late$FRAMESCALE_LATE-$mode-at$at; mkdir -p "$o"
+        experimental=; [ "$mode" = off ] || experimental=$mode
+        env WEX_TEST_FRAME_SCALE_LATE=$FRAMESCALE_LATE WEX_TEST_FRAME_SCALE_LATE_AT=$at "${native_env[@]}" \
+            ${experimental:+WINE_EXPERIMENTAL=$experimental} \
+            OUT="$o" CASE=${CASE:-max} OUTPUTS=2 NAMES=foot bash "$SELF_DIR/wayland-placement-cases.sh" > "$o/result.txt" 2>&1
+        c=$o/comp.log
+        # seconds from the switch to the first bound that ends the change (the change's own, or S2's)
+        # (or a layout that ran first: "a layout followed the frame's scale change")
+        took=$(grep -E "test hook: the frame's scale is|no layout followed the frame's scale change|no layout followed the refused|a layout followed the frame's scale change" \
+            "$c" 2>/dev/null | awk '{ split($1, t, ":"); s = t[1] * 3600 + t[2] * 60 + t[3] }
+                /test hook/ { if (start == "") start = s; next }
+                start != "" { printf "%.1f", s - start; exit }')
+        change=$(grep -c "no layout followed the frame's scale change" "$c" 2>/dev/null)
+        followed=$(grep -c "a layout followed the frame's scale change" "$c" 2>/dev/null)
+        bound=$(grep -c 'no layout followed the refused' "$c" 2>/dev/null)
+        adopted=$(grep -cE 'adopted again|dropping the group' "$c" 2>/dev/null)
+        if grep -q 'Assertion' "$c"; then echo "FAIL frame scale late $FRAMESCALE_LATE ($mode): wexcomp asserted"; RC=1
+        elif ! grep -q "test hook: the frame's scale is" "$c"; then echo "FAIL frame scale late ($mode): the hook did not switch"; RC=1
+        elif [ -z "$took" ]; then echo "FAIL frame scale late $FRAMESCALE_LATE ($mode): no bound ended the scale change"; RC=1
+        elif awk -v t="$took" 'BEGIN { exit !(t > 5.5) }'; then
+            echo "FAIL frame scale late $FRAMESCALE_LATE ($mode): the first bound came $took s after the switch"; RC=1
+        elif [ "${adopted:-0}" != 0 ]; then echo "FAIL frame scale late $FRAMESCALE_LATE ($mode): $adopted adoption or drop lines"; RC=1
+        elif grep -q '^PASS placement case' "$o/result.txt"; then
+            echo "PASS frame scale late $FRAMESCALE_LATE ($mode, after layout $at): ended $took s after the switch (change bound $change, S2 $bound, a layout first $followed), the case passes"
+        else
+            echo "FAIL frame scale late $FRAMESCALE_LATE ($mode, after layout $at):"; grep '^FAIL' "$o/result.txt" | head -4 | sed 's/^/    /'; RC=1
+        fi
+        total_change=$((total_change + ${change:-0}))
+      done
+    done
+    # at least one switch point must have had no layout within 4 s, so the change's own bound is exercised
+    if [ "$RC" = 0 ] && [ "$total_change" = 0 ]; then
+        echo "FAIL frame scale late: the change's own bound never fired (a layout followed every switch; try other LATE_AT)"; RC=1
+    fi
+    [ "$RC" = 0 ] && echo "PASS a frame scale change no layout follows ends in its bound ($total_change bound runs)" || echo "FAIL (logs in $OUT)"
     exit $RC
 fi
 if [ -n "$FRAMESCALE" ]; then
