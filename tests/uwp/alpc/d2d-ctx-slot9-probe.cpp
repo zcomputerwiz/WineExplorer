@@ -5,6 +5,8 @@
  * lifted compositor (dcompi.dll) calls it on the UI thread in pairs per bitmap: (bitmap, rect, NULL), where the rect holds four
  * dwords such as {0,1,42,13} (cells of an atlas), then (bitmap, NULL, pointer to a dword). This prints what the slot returns and
  * writes, whether it changes the bitmap's pixels, and how it behaves inside and outside a draw. 64-bit only.
+ * XAML's two-argument form (bitmap, &rect) / (bitmap, NULL) is measured by d2d-m9-probe.cpp, which the d2d1 Wine test
+ * cites; findings of this probe: docs/uwp/HANDOFF_NOTEPAD.md (ruled out, 2026-11-25).
  * Build (mingw): x86_64-w64-mingw32-g++ -O2 -static -o d2d-ctx-slot9-probe.exe d2d-ctx-slot9-probe.cpp -ld2d1 -ld3d11 -ldxguid -luuid
  */
 #include <stdio.h>
