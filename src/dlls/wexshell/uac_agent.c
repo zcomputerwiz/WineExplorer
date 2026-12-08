@@ -39,6 +39,7 @@
 WINE_DEFAULT_DEBUG_CHANNEL(explorer);
 
 #define WM_WEX_AGENT (WM_APP + 300)
+#define WM_UAC_FRONT (WM_APP + 301)   /* the prompt, once shown: to the front, the keyboard in its password box */
 #define AGENT_WND_CLASS L"WexPolkitAgentWnd"
 
 /* Draws authentic 4-quadrant Windows Vista UAC shield with golden border */
@@ -292,8 +293,17 @@ static INT_PTR CALLBACK uac_dlg_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM 
         SendDlgItemMessageW(hwnd, IDC_UAC_PASSWORD, EM_LIMITTEXT, 127, 0);
         update_prompt(hwnd);
         SetFocus(GetDlgItem(hwnd, IDC_UAC_PASSWORD));
+        /* the consent prompt is topmost (its template) and takes the keyboard once it is shown, as on Windows: it has
+         * no owner, and an activation handed back after the show (an earlier prompt that closed just before) would
+         * otherwise leave the program behind it in front (B178). The dialog is still hidden here: once shown */
+        PostMessageW(hwnd, WM_UAC_FRONT, 0, 0);
         return FALSE;
     }
+
+    case WM_UAC_FRONT:
+        SetForegroundWindow(hwnd);
+        SetFocus(GetDlgItem(hwnd, IDC_UAC_PASSWORD));
+        return TRUE;
 
     case WM_CTLCOLORSTATIC:
         if ((HWND)lparam == GetDlgItem(hwnd, IDC_UAC_PW_LABEL))
@@ -389,6 +399,7 @@ static LRESULT CALLBACK agent_wnd_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARA
             if (g_dialog)
             {
                 WexAgentRespond(ev->cookie, "", "", TRUE);   /* one prompt at a time */
+                SetForegroundWindow(g_dialog);               /* and the open one comes to the front (B178) */
             }
             else
             {
