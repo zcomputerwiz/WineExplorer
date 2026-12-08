@@ -44,6 +44,7 @@ fi
 # (each step waits 2.5 s). Shot 03 may show the card with some items not drawn yet, so the open check takes the larger
 # change of the two and the band check looks at both; by shot 04 every item is drawn, unless the menu lost them.
 if [ "$1" = --shots ]; then
+    [ -n "$2" ] && [ -d "$2" ] || { echo "no shots directory '$2'"; exit 2; }
     o=$2
 else
     o=$c/shots/${TAG:-band}
