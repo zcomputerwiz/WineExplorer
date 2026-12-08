@@ -33,6 +33,9 @@
 #           refused, Wine's own next layout must discard it, and the maximized case must pass. STALE=2 also holds Wine's
 #           next request 6 s: the refused layout must be run by its 4 s bound, with no second reply; the held request
 #           (it can be a restore's) breaks the scripted case's timed checks by itself, so the case is only reported.
+#   FRAMESCALE=N (D6 follow-up 2 review R1) wexcomp's WEX_TEST_FRAME_SCALE=N makes every hosted frame's scale N/120,
+#           so it persistently differs from Wine's (a window parked across two outputs): at most one layout may be run
+#           by the refusal's bound, the layouts after it must run (no refusal), and the maximized case must pass.
 DROPS=${DROPS:-1 2 3 4 5 6 7 8 9 10}
 MODES=${MODES:-off waylanddpi}
 OUT=${OUT:-/root/gd-out}
@@ -84,6 +87,33 @@ if [ -n "$MINDROP" ]; then
         else echo "PASS drop while minimized ($mode): $ended of $hooks adoptions ended within 2 s, the group back after each restore, the case passes"; fi
     done
     [ "$RC" = 0 ] && echo "PASS a drop while minimized ends in the bound" || echo "FAIL (logs in $OUT)"
+    exit $RC
+fi
+if [ -n "$FRAMESCALE" ]; then
+    for mode in $MODES; do
+        o=$OUT/framescale$FRAMESCALE-$mode; mkdir -p "$o"
+        experimental=; [ "$mode" = off ] || experimental=$mode
+        env WEX_TEST_FRAME_SCALE=$FRAMESCALE "${native_env[@]}" ${experimental:+WINE_EXPERIMENTAL=$experimental} OUT="$o" \
+            CASE=${CASE:-max} OUTPUTS=2 NAMES=foot bash "$SELF_DIR/wayland-placement-cases.sh" > "$o/result.txt" 2>&1
+        c=$o/comp.log
+        refused=$(grep -c 'refused: the frame was told' "$c" 2>/dev/null)
+        bound=$(grep -c 'no layout followed the refused' "$c" 2>/dev/null)
+        adopted=$(grep -cE 'adopted again|dropping the group' "$c" 2>/dev/null)
+        # refusals after the first bound run (or after the first refusal if none ran): the scales are recorded together
+        # again then, so no later layout may be refused
+        late=$(grep -E 'refused: the frame was told|no layout followed the refused' "$c" 2>/dev/null \
+            | awk '/no layout followed/ { ran = 1; next } ran { n++ } END { print n + 0 }')
+        if grep -q 'Assertion' "$c"; then echo "FAIL frame scale $FRAMESCALE ($mode): wexcomp asserted"; RC=1
+        elif [ "${bound:-0}" -gt 1 ]; then echo "FAIL frame scale $FRAMESCALE ($mode): the bound ran $bound layouts (at most 1)"; RC=1
+        elif [ "${late:-0}" != 0 ]; then echo "FAIL frame scale $FRAMESCALE ($mode): $late layouts refused after the bound ran"; RC=1
+        elif [ "${adopted:-0}" != 0 ]; then echo "FAIL frame scale $FRAMESCALE ($mode): $adopted adoption or drop lines"; RC=1
+        elif grep -q '^PASS placement case' "$o/result.txt"; then
+            echo "PASS frame scale $FRAMESCALE ($mode): $refused refused, the bound ran $bound, none refused after it, the case passes"
+        else
+            echo "FAIL frame scale $FRAMESCALE ($mode):"; grep '^FAIL' "$o/result.txt" | head -4 | sed 's/^/    /'; RC=1
+        fi
+    done
+    [ "$RC" = 0 ] && echo "PASS a frame whose scale persistently differs from Wine's costs at most one bound run" || echo "FAIL (logs in $OUT)"
     exit $RC
 fi
 if [ -n "$STALE" ]; then

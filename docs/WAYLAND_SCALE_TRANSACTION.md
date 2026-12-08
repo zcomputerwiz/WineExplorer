@@ -190,8 +190,20 @@ uses the same frame scale (review nit). C5: `scene->scale` is one thing on every
 is laid out for: the request's scale (`configure_foreign_frame`), or the frame's told scale for a request without one;
 `reconfigure_commit`, N2, the timeout, the kept paths and `wex_scene_create` all record it so.
 
+**Change, not mismatch (review R1).** With `scene->scale` being Wine's scale (C5) and the frame's scale being the
+compositor's (largest overlap), the two can differ for as long as a window stays across two outputs. Comparing them
+refused every layout there and held the commit branches' "scale change in progress" forever. So the frame's scale is
+recorded with every `scene->scale` (`laid_told120`, `scene_lay_scale`: create, `reconfigure_commit`, N2, the timeout,
+the kept paths and the same-box path), and what counts is a change of the frame's scale since then
+(`frame_scale_changed`): S1 refuses a layout for `scene->scale` only after that change, and the commit branches hold
+only while it lasts. A persistent mismatch costs at most one S2 run per crossing; a real scale change behaves as before.
+
+**The same box (review R2).** B5 makes Wine send the group's own box with the new scale after a conversion that leaves
+the mapped rectangle unchanged; it ends the scale change in progress (`scene->scale` and `laid_told120` recorded) like
+any layout. A same-box layout that is S1's pair records nothing (no old-scale extent into the margins).
+
 **Rule S1.** A `configure_foreign_frame` whose scale is the scale the group was laid out at (`scene->scale`) while the
-frame's told scale is now another is a layout for a scale the output has left. It is not run: no transaction, no
+frame's scale has changed since is a layout for a scale the output has left. It is not run: no transaction, no
 `commit_foreign_internal`, and the reply is `configured_foreign(serial, ACTIVE)` (the group exists, at its previous
 layout; ACTIVE for the reason of follow-up 1's (a)). Only that pair is refused: a request whose scale is neither the
 group's nor the frame's is run as today, so a disagreement about which output a frame is on cannot stall its layouts. A
@@ -240,5 +252,11 @@ next to wexcomp's own call; a hook would have to patch both. Instead:
   nothing (no refusal is needed), while a stale layout has another box.
 - Across two outputs (HEADLESS-1 at 100%, HEADLESS-2 at 150%): the dpimove and dragback baselines move a hosted frame
   across the boundary; no layout may be refused there while Wine's scale matches the frame's told scale.
+
+- A persistent mismatch (review R1): `WEX_TEST_FRAME_SCALE=<120ths>` makes every hosted frame's scale that value
+  (`wayland-group-drop-cases.sh FRAMESCALE=180`, the maximized case on the 100% output, both modes): at most one layout
+  run by S2, none refused after it, the case passes.
+- The same box (review R2): with the compositor at debug level, "Hosted group kept across a scale change" stops once
+  Wine's layout for the new scale lands, a same-box one included.
 
 The follow-up 1 suite and the baselines must still pass.
