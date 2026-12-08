@@ -8642,3 +8642,42 @@ Wine `claude/d2d-effects-render` 7927d796 (on development dc1db76d):
     other way 10,10-20,20).
   - Tests for a full-target layer and a scaled, wrapping bitmap brush in pixel mode (measured).
   - Lab: d2d1 x86_64 25580 and i386 25144 tests, 0 failures; Notepad's File menu unchanged (np-menu-band PASS).
+
+## BNPAD-9: a partial DirectComposition draw gets a texture of its own (2026-12-08)
+
+Wine `claude/bnpad9-menu-items` 952b3b73 (a6a2eb21, the review fixes 4d1db460 and the review's nits 952b3b73; on
+development 7926771b):
+
+- `dlls/dcomp/device.c`: a BeginDraw with a rectangle smaller than the surface hands out a new texture of the surface's
+  size, the rectangle seeded with the surface's pixels, at the same offset as before; EndDraw copies only the rectangle
+  into the surface, which keeps showing its old content until then. On Windows the texture is an atlas at least the
+  surface's size (the BeginDraw texture-size tests) and nothing drawn outside the rectangle reaches the surface. BNPAD-3
+  confined only Direct2D drawing (a scissor rectangle from private data, which the update texture now carries); Notepad's
+  compositor redraws one item of the File menu (`BeginDraw((15,102)-(237,130))` on the 252x443 popup surface when the
+  pointer leaves), and every other item vanished. A resize or a new BeginDraw drops a suspended partial draw.
+- A BeginDraw nested in a partial one, measured on Windows 11 26300 (`tests/uwp/alpc/dcomp-nested-probe.cpp`, run from
+  C:\Excluded; surfaces of IDCompositionDesktopDevice::CreateSurface and of a surface factory behave alike): it succeeds
+  and hands out the same texture (a 1024x832 atlas for a 300x200 surface; offsets 323,21 for (20,20)-(100,100) and
+  363,61 for (60,60)-(160,160)); after EndDraw what was drawn in either rectangle shows, and every pixel drawn in
+  neither keeps the surface's content: the nested rectangle when it is not drawn, the corners of the two rectangles'
+  bounding box, the rest of the surface after a nested BeginDraw(NULL). A Direct3D clear of the whole atlas changes only
+  the rectangle. Wine hands out the same update texture, EndDraw takes the bounding box, and the part a nested
+  BeginDraw adds (up to four strips around the earlier rectangle) is seeded from the surface under the device's lock.
+  One difference remains: Wine takes the bounding box, Windows the two rectangles, so what a caller draws in the box's
+  corners after a nested BeginDraw (a Direct3D clear of the whole texture) reaches the surface here and not on Windows,
+  which confines such a clear to the rectangle (case 4). Notepad does not draw there.
+  (A version-1 device of DCompositionCreateDevice refuses the nested BeginDraw with
+  DCOMPOSITION_ERROR_SURFACE_BEING_RENDERED, 3 runs of 3, probe case 6; Wine's `test_surface_begin_end_Draw` expects
+  S_OK there through IDCompositionDevice2, as the desktop device gives (case 5). Not changed: BNPAD-12.)
+- Review fixes (Session 0 reviewer): the nested seeding above (before, the added area came back as zeros); the update
+  texture is created from the surface's description taken under the lock, and BeginDraw fails with
+  DCOMPOSITION_ERROR_SURFACE_BEING_RENDERED if the surface was resized meanwhile, or if the rectangle, checked before
+  the lock, no longer fits it (a nested BeginDraw too); the update rectangle comes off the update texture before it is
+  released.
+- Tests in `test_surface_partial_clear`: a Direct3D clear of the whole texture of a partial BeginDraw (3 failures at each
+  width before the change), and the three nested cases of the probe with its measured pixels (9 failures at each width
+  with the first version, a6a2eb21). Lab (U1, s1184; again with 952b3b73): dcomp x86_64 2858 and i386 2850 tests,
+  0 failures; dxgi failures identical with and without the change (the display's mode-switch and fullscreen cases).
+- `tests/uwp/lab-helpers/np-menu-band.sh` also fails when the File menu loses its items after the pointer leaves it
+  (dark pixels inside the card in shot 04: 188 with the bug, 3452 with the fix) and takes `--shots DIR` for an earlier
+  run.

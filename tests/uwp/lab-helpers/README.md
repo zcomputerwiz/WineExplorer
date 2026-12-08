@@ -92,10 +92,12 @@ A Notepad prefix must have all of these; each one missing has cost a run:
 Notepad's manifest needs Windows 11 (`TargetDeviceFamily MinVersion 10.0.22000.0`), so a Windows 10 machine cannot be a
 reference for it. CoreMessagingXP's older path runs on Windows 11 before 24H2 (22631), and its newer path from 26100 on.
 
-**Menu band check (BNPAD-8).** `np-menu-band.sh` (guest side, in the workspace's `claude/` next to `np-shot.sh`) runs
-Notepad through `np-shot.sh` (`TAG`, `CAND` as there), clicks File and fails when the menu does not open or its area
-holds a thick dark band (near-black pixels filling a 5x5 square; text strokes and the focus rectangle are thinner).
-`--image FILE` counts the band of a screenshot already taken. On s1184: 3972 without the BNPAD-8 fix, 0 with it.
+**Menu band check (BNPAD-8, BNPAD-9).** `np-menu-band.sh` (guest side, in the workspace's `claude/` next to
+`np-shot.sh`) runs Notepad through `np-shot.sh` (`TAG`, `CAND` as there), clicks File and fails when the menu does not
+open, loses its items after the pointer leaves it (fewer than 2000 dark pixels inside the card), or its area holds a thick
+dark band (near-black pixels filling a 5x5 square; text strokes and the focus rectangle are thinner). `--shots DIR` checks
+an earlier run's shots, `--image FILE` counts the band of a screenshot already taken. On s1184: band 3972 without the
+BNPAD-8 fix, 0 with it; card text 188 without the BNPAD-9 fix, 3452 with it.
 
 **CoreMessaging in seconds.** `tests/uwp/alpc/cmxp-timer-probe.c` (on `claude/uwp-notepad-strips3`) loads
 CoreMessagingXP.dll from the Windows App Runtime, starts a zero-interval DispatcherQueueTimer from another thread, as
