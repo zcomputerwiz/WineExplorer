@@ -8817,3 +8817,16 @@ Wine `claude/failfast-trace` b2f17d80 (34c3b2c5 and b2f17d80; on development 5fe
   fail-fast raised while another thread holds that lock waits for it before terminating (review note, accepted).
 - Lab (U1, s1184, both widths built): it named BNPAD-14 as CoreMessagingXP's own fail-fast (code 0xe0464645 at
   CoreMessagingXP.dll+0x6279, no parameters, last error 0).
+
+## winewayland.drv: the hosted client box and its frame share their rounding (2026-12-09)
+
+`dlls/winewayland.drv/wayland_wex.c` (D6, BINT-7; Wine `claude/d6-bint7`). A hosted frame's size is its window rectangle
+mapped to surface coordinates from absolute positions (`wayland_surface_reconfigure`); the client box inside it was mapped
+from window-relative ones, each edge rounded from another origin. With no margin on a side the box could be 1 px larger
+than the frame (853 against 852 at 150%, left 1000, width 1279; 640 against 639 at 200%, left 1001), and wexcomp's layout
+transaction waited for its 2 s timeout. A new static helper `map_client_rect_to_frame` maps the rectangle from absolute
+coordinates and takes the mapped frame's origin from it; the hosting request (`wayland_wex_update_hosting`), the resize
+request and commit and the host rectangle kept after a resize use it. The other way, `resize_rect_from_surface` (a native's reported box to the window's physical rectangle) mapped the offset from the hole on its own, another origin: it was a pixel off for 28% of a sweep before and 16% with only the rounding above. It now solves every edge exactly (`physical_client_edge`: the window's current edge when it maps to the native's, else the nearest physical value that does).
+No other file, no new header, no protocol change. Check: `scripts/wexbuild-root/wayland-frame-rounding.sh` compiles the
+driver's own mapping functions and sweeps 21168 window and margin combinations at scales 1.25 to 3 (0 outside, and 0 of 148176 native boxes that do not map back; the old
+mapping: 1486, the two cases above included).
