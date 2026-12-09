@@ -88,4 +88,12 @@ partial redraw does not know about it either.
 - B150 (a whole-output black screenshot) is a different fault: one run in about 46 on the same VM with `--paravirt-provider none`,
   also with the fix.
 - No real-GPU run (the VM's GPU only); the standalone repro was run in the VM and not on other drivers.
-- Not filed upstream yet.
+- Not filed upstream yet. The owner will decide when and how (2026-12-09). Status of what is known:
+  - SceneFX (github.com/wlrfx/scenefx, MIT) has no CONTRIBUTING file, no issue templates and no published policy on
+    AI-written reports or patches (checked 2026-12-09: README, repository root, `.github`). Bugs go to its GitHub issues; its
+    README also links a Discord. Wiki, Discord and existing issues were not read, so a rule could be there. Ask the
+    maintainers before filing an AI-drafted report, or file it as a human-reviewed one.
+  - A second driver was tried in the wexbuild lab (WSL, llvmpipe on the `vgem` kernel module, `WLR_RENDERER_ALLOW_SOFTWARE=1`)
+    and does not work: every swapchain buffer fails with `DRM_IOCTL_MODE_CREATE_DUMB failed: Permission denied` (on both the
+    render node and card0), so the repro never ran. Another driver needs a real GPU render node or a VM with a different
+    GPU; untried: llvmpipe on `vgem` inside the B136 VM.
