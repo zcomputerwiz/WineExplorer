@@ -8704,3 +8704,64 @@ Wine `claude/bnpad11-hover` 1baff8b3 (b177653d and the review fix; on developmen
   scenarios give 1 leave and no WM_SYSTIMER after it (b177653d: 0 leaves, 6 ticks in 600 ms); every other scenario and
   plain Win32 at 64 and 32 bit unchanged. Notepad: the item's highlight clears after the pointer leaves the menu for the
   editor (shots of the row's sequence and of a re-entry and second exit); hover inside the menu unchanged.
+
+## B196, B197, B190: hangs, leaks and minor defects from the UWP code review (2026-12-09)
+
+Wine `claude/uwp-review-defects` 06a974fc (5a883924 and the review fixes C1/C2; on development 5eaf6ab2). Hangs
+(B196):
+
+- `dlls/windows.ui/accountssettings.c`: showing the account settings pane no longer waits up to 10 s for the
+  AccountCommandsRequested deferrals on the UI thread. No pane is drawn and nothing reads the commands; the deferral
+  count only keeps the arguments alive.
+- `dlls/coremessaging/dispatcher.c`: the ShutdownCompleted handlers are called and released one by one without the
+  queue's lock. Before, a handler that waited for another thread using the queue deadlocked. A
+  remove_ShutdownCompleted meanwhile takes a handler not yet called off the list. For the one being called, it waits
+  until the queue let go of it, except on the raising thread.
+- `dlls/combase/roapi.c`: an agile reference's Resolve no longer holds its lock across the call into the object's
+  context (the delayed marshal) or across the unmarshal, which may call another apartment. Each Resolve reads the
+  marshal data through a stream clone of its own. The marshal takes the lock only inside the object's context, where
+  it calls no other apartment; the first Resolve marshals and a later one finds the stream. The object is still
+  AddRef'd and released only in its own context (the roapi tests check that).
+- `dlls/twinapi.appcore/core_application.c`: CoreApplication.Exit pumps messages while it waits for the Exiting
+  handlers on the thread that called Run, on a duplicate of Run's event handle. A WM_QUIT it takes is posted again
+  and ends the wait (review C1), so the thread's own loop still sees it. No test: the wait needs
+  CoreApplication.Run with a view.
+- `dlls/twinapi.appcore/clipboard.c`: no lock of ours is held while the clipboard is open (GetClipboardData and
+  EmptyClipboard send messages to the clipboard owner); OpenClipboard alone serialises the threads, with up to 50 tries.
+
+Leaks and minor defects (B197):
+
+- `dlls/windows.ui/window.c`: a CoreWindow released without being closed clears its native window's user data. It
+  destroys that window, or posts WM_CLOSE to it from another thread, so teardown messages no longer reach the freed
+  object.
+- `dlls/dxgi/factory.c`, `dlls/win32u/dce.c`, `include/wine/dcomp_underlay.h`: a repaint no longer retriggers
+  itself. The repaint flushes the target's window surface, and that flush asked the same sink for a repaint again.
+  While dxgi repaints, the sink window carries `__wine_dcomp_repainting` (the thread id), and the flush posts no
+  request from that thread; requests from other threads still arrive (review C2: dropping everything queued after
+  the repaint could lose a commit's request). (Destroying the composition
+  window from another thread was already fixed by B169's `dcomp_destroy_window`.)
+- `dlls/combase/apartment.c`: `ensure_mta` keeps one implicit MTA reference per thread. A thread without an
+  apartment of its own took another on every RoGetActivationFactory, and only the last was released.
+  `dlls/combase/usrmarshal.c`: HSTRING_UserFree frees the string in every context; LOCAL's unmarshaled copy leaked.
+- `dlls/coremessaging/dispatcher.c`: the WM_DQ_TIMER and WM_DQ_SHUTDOWN messages still queued at the shutdown
+  carry references. Their references are released before DestroyWindow, and nothing is posted once the window is
+  taken away under the lock.
+- Out-parameters set on failure: the COMPOSITOR_STUB methods, the windows.ui dispatcher's async getters after
+  Close, and the roapi stubs (GetRestrictedErrorInfo, RoRegisterActivationFactories' cookie,
+  RoGetServerActivatableClasses' list, DllGetActivationFactory). The coreui session and generic slots are not
+  changed: their signatures are unknown, so which arguments are out-parameters is unknown too.
+- `dlls/dataexchange/main.c`: DllGetActivationFactory answers only CoreDragDropManager.
+
+B190's open part: `dlls/wintypes/map.c` changes the map first and releases the values it took out afterwards,
+without the multi-threaded map's lock (Insert's replaced value, Remove, Clear). Before, a value's destructor that
+used the map found a cleared entry in the single-threaded map and deadlocked on the lock of the multi-threaded one.
+
+Tests: `coremessaging`'s `test_shutdown_completed_handler_waits` (a handler waits for a thread that adds and removes
+a ShutdownCompleted handler) and `wintypes`' `test_map_reentrant_release` (a value whose destructor looks itself up
+in a PropertySet, through Insert, Remove and Clear, on a thread with a time-out). Both fail with the old modules
+(a 3 s time-out, a deadlock) and pass on Windows 11 26300 (run from C:\Excluded) and on Wine, 64- and 32-bit; Windows
+refuses a dedicated queue thread without COM, so the test asks for an STA. Lab (U1, s1184), 0 failures at both widths:
+combase roapi 746 and string 598, ole32 compobj 1229, marshal 1249/1252 and usrmarshal 750, coremessaging 294,
+wintypes 1464, dataexchange 32, twinapi.appcore activities, datatransfer, twinapi and viewmode, windows.ui
+accountssettings, compositor, corewindow and uisettings. A first version of the Resolve change AddRef'd the object
+outside its context, and the roapi context tests caught it (15 failures).
