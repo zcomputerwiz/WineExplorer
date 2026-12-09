@@ -8684,7 +8684,8 @@ development 7926771b):
 
 ## B196, B197, B190: hangs, leaks and minor defects from the UWP code review (2026-12-09)
 
-Wine `claude/uwp-review-defects` 5a883924 (on development 5eaf6ab2). Hangs (B196):
+Wine `claude/uwp-review-defects` 06a974fc (5a883924 and the review fixes C1/C2; on development 5eaf6ab2). Hangs
+(B196):
 
 - `dlls/windows.ui/accountssettings.c`: showing the account settings pane no longer waits up to 10 s for the
   AccountCommandsRequested deferrals on the UI thread. No pane is drawn and nothing reads the commands; the deferral
@@ -8699,7 +8700,9 @@ Wine `claude/uwp-review-defects` 5a883924 (on development 5eaf6ab2). Hangs (B196
   it calls no other apartment; the first Resolve marshals and a later one finds the stream. The object is still
   AddRef'd and released only in its own context (the roapi tests check that).
 - `dlls/twinapi.appcore/core_application.c`: CoreApplication.Exit pumps messages while it waits for the Exiting
-  handlers on the thread that called Run, on a duplicate of Run's event handle.
+  handlers on the thread that called Run, on a duplicate of Run's event handle. A WM_QUIT it takes is posted again
+  and ends the wait (review C1), so the thread's own loop still sees it. No test: the wait needs
+  CoreApplication.Run with a view.
 - `dlls/twinapi.appcore/clipboard.c`: no lock of ours is held while the clipboard is open (GetClipboardData and
   EmptyClipboard send messages to the clipboard owner); OpenClipboard alone serialises the threads, with up to 50 tries.
 
@@ -8708,8 +8711,11 @@ Leaks and minor defects (B197):
 - `dlls/windows.ui/window.c`: a CoreWindow released without being closed clears its native window's user data. It
   destroys that window, or posts WM_CLOSE to it from another thread, so teardown messages no longer reach the freed
   object.
-- `dlls/dxgi/factory.c`: the repaint requests queued while a repaint ran are dropped after it. The repaint flushes
-  the target's window surface, and that flush asked the same sink for a repaint again. (Destroying the composition
+- `dlls/dxgi/factory.c`, `dlls/win32u/dce.c`, `include/wine/dcomp_underlay.h`: a repaint no longer retriggers
+  itself. The repaint flushes the target's window surface, and that flush asked the same sink for a repaint again.
+  While dxgi repaints, the sink window carries `__wine_dcomp_repainting` (the thread id), and the flush posts no
+  request from that thread; requests from other threads still arrive (review C2: dropping everything queued after
+  the repaint could lose a commit's request). (Destroying the composition
   window from another thread was already fixed by B169's `dcomp_destroy_window`.)
 - `dlls/combase/apartment.c`: `ensure_mta` keeps one implicit MTA reference per thread. A thread without an
   apartment of its own took another on every RoGetActivationFactory, and only the last was released.
