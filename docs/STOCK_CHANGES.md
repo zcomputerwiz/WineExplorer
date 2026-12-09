@@ -8779,7 +8779,10 @@ Wine `claude/bnpad4-unshaped` 903cefd5 (34310c65 and the review fix C1; on `clau
   replaces it, or removes it if the window is not shaped after all (DwmAlpha), and removes the mark. Only a window
   that is its own root with no descendant window of another process is marked: an empty region would leave such a
   child an empty visible region after later regions (review C1). wined3d honours the mark only while the region is
-  still empty: a region the application set in between stays.
+  still empty: a region the application set in between stays. Residual risk (review): a child window of another process
+  that arrives after the mark and before the first frame (a dcomp top-level window hosting a WebView2 child) is the
+  case the old shape comment warns about; when such an app is first in the lab, check that its WebView2 content shows
+  after the first frame, else drop the mark in `dcomp_update_shape` when the window has such a child then.
 - Side effects, accepted in review: before the first frame GetWindowRgn reports an empty region where Windows reports
   none (the shape after it was already a Wine region); a click in that time (about 1 s in the lab) goes to the window
   underneath (the editor, which may close the menu), where Windows hit-tests the window's rectangle (if it ever
