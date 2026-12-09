@@ -57,7 +57,7 @@ for i in $(seq 1 60); do [ -S "$R/wex-shell-0" ] && [ -S "$R/wayland-0" ] && bre
 [ -S "$R/wex-shell-0" ] || { echo "compositor socket missing"; head "$OUT/comp.log"; kill $CPID; exit 1; }
 randr() { WAYLAND_DISPLAY=wex-shell-0 wlr-randr "$@"; }
 randr --output HEADLESS-1 --custom-mode 1280x800 --pos 0,0 >/dev/null 2>&1
-[ "${OUTPUTS:-2}" = 1 ] || randr --output HEADLESS-2 --custom-mode 1280x800 --pos 1280,0 --scale 1.5 >/dev/null 2>&1
+[ "${OUTPUTS:-2}" = 1 ] || randr --output HEADLESS-2 --custom-mode 1280x800 --pos ${OUT2POS:-1280,0} --scale 1.5 >/dev/null 2>&1
 randr > "$OUT/outputs.txt" 2>&1
 export WINEPREFIX=${WINEPREFIX:-/root/pc-pfx} WINEDLLOVERRIDES="mscoree,mshtml=;winemenubuilder.exe=d" WINEDEBUG=${WINEDEBUG:--all}
 L=$OUT/wine.log; rm -f "$L"
@@ -254,30 +254,56 @@ elif [ "$CASE" = grow ]; then
         echo "  $name: $(ctl "$t" state)"
     done
 elif [ "$CASE" = move ]; then
-    read -r ml mt mr mb < <(awk '$1 > 0 || $2 > 0' "$OUT/monitors.txt" | head -1)
+    read -r ml mt mr mb < <(awk '$1 != 0 || $2 != 0' "$OUT/monitors.txt" | head -1)
     [ -n "$ml" ] || { echo "FAIL Win32 sees one monitor only"; RC=1; }
     for name in $NAMES; do
         [ -n "$ml" ] || break
         c=$(colour $name); t=$(title $name)
         read -r _ wl wt _ <<<"$(ctl "$t" state)"
-        ctl "$t" move $((ml + 60)) $((mt + 60)) >/dev/null; sleep "$SETTLE"
+        ctl "$t" move $((ml + ${MOVEOFF:-60})) $((mt + ${MOVEOFF:-60})) >/dev/null; sleep "$SETTLE"
         echo "  $name on HEADLESS-2: $(ctl "$t" state)"
         on1=$(bbox $name-moved-1 $c HEADLESS-1)
         [ "$on1" = none ] && echo "PASS moved ($name): no longer on HEADLESS-1" || { RC=1; echo "FAIL moved ($name): still on HEADLESS-1 at $on1"; }
-        check "on HEADLESS-2 (150%)" $name "$(bbox $name-moved-2 $c HEADLESS-2)" 150 anywhere
+        # B263: the place too, not "anywhere" (per-monitor DPI off): the window asked for (60,60) in the output, so its colour
+        # starts where it did in the window at the start (OX0 - wl, the frame's border, which is not scaled), within PTOL px
+        if [[ ",$WINE_EXPERIMENTAL," == *,waylanddpi,* ]]; then pos=anywhere; else
+            pos=place; sx=${OX0[$name]}; sy=${OY0[$name]}
+            OX0[$name]=$((${MOVEOFF:-60} + sx - wl)); OY0[$name]=$((${MOVEOFF:-60} + sy - wt))
+        fi
+        TOL=${PTOL:-3} check "on HEADLESS-2 (150%)" $name "$(bbox $name-moved-2 $c HEADLESS-2)" 150 $pos
+        [ $pos = place ] && { OX0[$name]=$sx; OY0[$name]=$sy; }
         ctl "$t" move $wl $wt >/dev/null; sleep "$SETTLE"
         echo "  $name back: $(ctl "$t" state)"
         check "back on HEADLESS-1 (100%)" $name "$(bbox $name-back $c HEADLESS-1)" 100
         on2=$(bbox $name-back-2 $c HEADLESS-2)
         [ "$on2" = none ] && echo "PASS back ($name): no longer on HEADLESS-2" || { RC=1; echo "FAIL back ($name): still on HEADLESS-2 at $on2"; }
     done
+    # B263: a native reported at its own place needs no layout transaction timeout (a place on the wrong output was refused,
+    # and the layout waited for its 2 s timeout, twice)
+    to=$(grep -c "layout transaction timed out" "$OUT/comp.log" 2>/dev/null)
+    if [ "${to:-0}" = 0 ]; then echo "PASS the moves took no layout timeout"; else RC=1; echo "FAIL the moves took $to layout timeouts"; fi
+    if [ -n "${STRADDLE:-}" ]; then
+        for name in $NAMES; do
+            c=$(colour $name); t=$(title $name)
+            # B263 (review D2): a frame across the two outputs. Its geometry is mapped from one output (the one its top left
+            # is on), so the frame must keep the place it was asked for and follow the native's size: left and top within
+            # PTOL px, and the client between its start size and 1.5 times it, never a mixture of two outputs' scales
+            sx=$((ml - ${STRADDLE})); sy=$((mt + 60))
+            ctl "$t" move $sx $sy >/dev/null; sleep "$SETTLE"
+            read -r _ wl2 wt2 _ _ _ cl ct cr cb _ <<<"$(ctl "$t" state)"
+            cw=$((cr - cl)); ch=$((cb - ct))
+            if near $wl2 $sx ${PTOL:-3} && near $wt2 $sy ${PTOL:-3} && [ $cw -ge $((OW[$name] - 2)) ] && [ $cw -le $((OW[$name] * 3 / 2 + 2)) ]
+            then echo "PASS straddle ($name): at $wl2,$wt2, client $cw x $ch"
+            else RC=1; echo "FAIL straddle ($name): asked for $sx,$sy, at $wl2,$wt2, client $cw x $ch (start width ${OW[$name]})"; fi
+        done
+    fi
 elif [ "$CASE" = dpimove ]; then
     # scripts/dpimove.c under Wine (DM names the built exe): a window moved across, straddling and maximized between the two
     # outputs, every step logged. Checked for each awareness variant: the run completes (a window that thrashes between two
     # scales never does: it was 14,000 position messages), and the window is where it was asked to be on the second monitor
     # (top left kept, the size is B209: Windows scales it, the driver does not report a per-monitor DPI, so no WM_DPICHANGED).
     DM=${DM:-/root/dpimove.exe}
-    read -r ml mt mr mb < <(awk '$1 > 0 || $2 > 0' "$OUT/monitors.txt" | head -1)
+    read -r ml mt mr mb < <(awk '$1 != 0 || $2 != 0' "$OUT/monitors.txt" | head -1)
     [ -n "$ml" ] || { echo "FAIL Win32 sees one monitor only"; RC=1; }
     for v in "pmv2 1" "pmv2 0" "system 0" "unaware 0"; do
         [ -n "$ml" ] || break

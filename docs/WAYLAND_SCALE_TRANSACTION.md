@@ -396,3 +396,23 @@ Options for giving `map_event` the output origins:
 Recommendation: (Q). One helper, one rule, no protocol change; the cost is the shared header and a cached table.
 Tests: CASE=move OUTPUTS=2 checks the position on HEADLESS-2 within 2 px of the request and counts zero layout
 timeouts; the single-output and per-monitor-DPI paths stay byte-identical (the table has one output at the origin).
+
+### As built (reviewer's variant of P, 2026-12-08)
+
+The Session 0 reviewer's design review changed the route: Q shared the code but not the state (a second connection and a
+different protocol would arrange the outputs differently on a fractional scale or during hotplug). Built instead:
+
+- `wex_wayland_output_origins` in winewayland.so (default visibility; the prototype's type and the symbol name are in
+  `wexwayland.h`, no new file): the output nearest a logical point, as its logical origin, its Win32 origin (relative to
+  the primary) and its scale. `wayland_output_layout_map` shares its output collection and nearest-output search.
+- wexhost's unix side finds the loaded `winewayland.so` with `dl_iterate_phdr` (its place differs between a build tree and
+  an install) and calls the symbol, one unix call (`wm_output_origins`). No driver (X11): `ERROR_NOT_SUPPORTED`, and
+  `map_event` takes the coordinates from the origin as before.
+- D2: the output is picked once per rectangle, from its top left. D1: the whole of `map_event`, the frame-local
+  reconciliation included, runs on output-local coordinates (event minus the output's logical origin); the output's Win32
+  origin is added at the end. A stored event re-run on a DPI change (A2) maps against the layout as it is then.
+- Tests (`wayland-placement-cases.sh CASE=move`): the position on HEADLESS-2 within `PTOL` (3) px of the request, no layout
+  timeout from the moves, `OUT2POS=-1280,0` (the second output left of the origin), `MOVEOFF=61`/`67` (odd logical
+  positions at 150%, where the reconciliation fires) and `STRADDLE=100` / `-100` (a frame across both outputs).
+  Before the fix `move-off` had the foot at output-x 705 (wanted 64) and two layout timeouts; `move-left` had foot right
+  by the left layout; a straddle takes two timeouts with or without the fix (the compositor's scale flip, not B263).

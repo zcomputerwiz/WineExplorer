@@ -8,7 +8,7 @@
 #endif
 #include "config.h"
 #include <dlfcn.h>
-#include <limits.h>
+#include <link.h>
 #include <pthread.h>
 #include <stdint.h>
 #include <string.h>
@@ -190,23 +190,26 @@ NTSTATUS wm_native_info(void *args)
 
 /* The Wayland driver's own output list (D6 B263): the shell maps a native window's logical geometry onto Win32 pixels
  * output by output, from the same outputs the Win32 monitors come from. winewayland.so is in this process when the
- * session is Wayland and the shell runs on it; found next to this library, never loaded here. */
+ * session is Wayland and the shell runs on it; found among the loaded objects, never loaded here. */
 static wex_wayland_output_origins_func origins_func;
 static pthread_once_t origins_once = PTHREAD_ONCE_INIT;
 
-static void find_output_origins(void)
+/* The loaded object named winewayland.so, wherever the build put it (next to this library when installed, in its own
+ * directory in a build tree). */
+static int find_driver_object(struct dl_phdr_info *info, size_t size, void *context)
 {
-    Dl_info info;
-    char path[PATH_MAX];
-    const char *slash;
+    const char *name = info->dlpi_name ? strrchr(info->dlpi_name, '/') : NULL;
     void *module;
 
-    if (!dladdr((void *)find_output_origins, &info) || !info.dli_fname || !(slash = strrchr(info.dli_fname, '/'))) return;
-    if ((size_t)(slash - info.dli_fname) + sizeof("/winewayland.so") > sizeof(path)) return;
-    memcpy(path, info.dli_fname, slash - info.dli_fname);
-    strcpy(path + (slash - info.dli_fname), "/winewayland.so");
-    if (!(module = dlopen(path, RTLD_NOW | RTLD_NOLOAD))) return;
-    origins_func = (wex_wayland_output_origins_func)dlsym(module, WEX_WAYLAND_OUTPUT_ORIGINS_SYMBOL);
+    if (!name || strcmp(name + 1, "winewayland.so")) return 0;
+    if ((module = dlopen(info->dlpi_name, RTLD_NOW | RTLD_NOLOAD)))
+        origins_func = (wex_wayland_output_origins_func)dlsym(module, WEX_WAYLAND_OUTPUT_ORIGINS_SYMBOL);
+    return 1;
+}
+
+static void find_output_origins(void)
+{
+    dl_iterate_phdr(find_driver_object, NULL);
 }
 
 NTSTATUS wm_output_origins(void *args)
