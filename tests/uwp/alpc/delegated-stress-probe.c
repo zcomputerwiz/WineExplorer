@@ -137,6 +137,8 @@ static DWORD WINAPI far_thread( void *arg )
     return 0;
 }
 
+static volatile LONG island_systimers;   /* WM_SYSTIMER (0x118) the UI thread retrieved for the island (Wine's leave timer) */
+
 static void pump( DWORD ms )
 {
     double end = now() + ms;
@@ -144,7 +146,11 @@ static void pump( DWORD ms )
 
     do
     {
-        while (PeekMessageW( &msg, 0, 0, 0, PM_REMOVE )) DispatchMessageW( &msg );
+        while (PeekMessageW( &msg, 0, 0, 0, PM_REMOVE ))
+        {
+            if (msg.message == 0x118 && msg.hwnd == island) InterlockedIncrement( &island_systimers );
+            DispatchMessageW( &msg );
+        }
         Sleep( 5 );
     } while (now() < end);
 }
@@ -344,6 +350,34 @@ static void scen_drag_out( const char *name, int x, int y, volatile LONG *other_
     print_after( "next click", mid );
 }
 
+/* press on the island, release over another thread's window and rest there: the delegate should get one leave (Windows sends
+ * it), and the UI thread no more WM_SYSTIMER for the island after it (a stale delegate must not keep Wine's leave timer) */
+static void scen_drag_out_rest( const char *name, int x, int y )
+{
+    INPUT in[3];
+    LONG from, ticks;
+
+    move_to( 250, 200 );
+    reset();
+    from = nev;
+    button( &in[0], MOUSEEVENTF_LEFTDOWN );
+    abs_move( &in[1], x, y );
+    button( &in[2], MOUSEEVENTF_LEFTUP );
+    SendInput( 1, &in[0], sizeof(INPUT) );
+    pump( 80 );
+    SendInput( 1, &in[1], sizeof(INPUT) );
+    pump( 80 );
+    SendInput( 1, &in[2], sizeof(INPUT) );
+    pump( 600 );
+    island_systimers = 0;
+    pump( 600 );
+    ticks = island_systimers;
+    printf( "SCEN %s: delegate downs %d ups %d leaves %d (want 1), island WM_SYSTIMER in the 600 ms after %ld (want 0)\n",
+            name, count( from, WM_POINTERDOWN ), count( from, WM_POINTERUP ), count( from, WM_POINTERLEAVE ), ticks );
+    print_after( "drag and rest", from );
+    move_to( 600, 50 );
+}
+
 static void scen_leave( const char *name, int x, int y )
 {
     LONG from, mid;
@@ -356,7 +390,7 @@ static void scen_leave( const char *name, int x, int y )
     mid = nev;
     move_to( x, y );
     pump( 200 );
-    printf( "SCEN %s: delegate updates over the island %d, after moving out: leaves %d updates %d\n", name,
+    printf( "SCEN %s: delegate updates over the island %d, after moving out: leaves %d (want 1) updates %d\n", name,
             count( from, WM_POINTERUPDATE ) - count( mid, WM_POINTERUPDATE ), count( mid, WM_POINTERLEAVE ),
             count( mid, WM_POINTERUPDATE ) );
     mid = nev;
@@ -483,6 +517,8 @@ int main( int argc, char **argv )
     scen_drag_out( "drag-out to a same-thread window", 550, 200, &near_buttons );
     scen_drag_out( "drag-out to another thread's window", 250, 480, &far_buttons );
     scen_drag_out( "drag-out to the bare desktop", 900, 700, &far_buttons );
+    scen_drag_out_rest( "drag-out to another thread's window, rest", 250, 480 );
+    scen_drag_out_rest( "drag-out to the bare desktop, rest", 900, 700 );
     scen_leave( "leave to a same-thread window", 550, 200 );
     scen_leave( "leave to another thread's window", 250, 480 );
     scen_leave( "leave to the bare desktop", 900, 700 );

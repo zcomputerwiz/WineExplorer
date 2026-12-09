@@ -8682,3 +8682,25 @@ development 7926771b):
 - `tests/uwp/lab-helpers/np-menu-band.sh` also fails when the File menu loses its items after the pointer leaves it
   (dark pixels inside the card in shot 04: 188 with the bug, 3452 with the fix) and takes `--shots DIR` for an earlier
   run.
+
+## BNPAD-11: a delegated island gets its pointer leave when the pointer leaves for another thread's window (2026-12-09)
+
+Wine `claude/bnpad11-hover` 1baff8b3 (b177653d and the review fix; on development 5eaf6ab2):
+
+- `dlls/win32u/message.c`, `ntuser_private.h`: with delegated input the island's thread posts the delegate's
+  WM_POINTERLEAVE when a move it retrieves is no longer over the island. A move onto a window of another thread, or onto
+  the desktop, is retrieved by that thread and never reached the check (B226), though Windows sends the leave (measured,
+  DESIGN_DELEGATED_INPUT point 16). Notepad's editor is a window of another thread: after a click on File and a move
+  straight to the editor, the last item crossed ("Open") stayed highlighted (lab trace: one delegated move at 215,178 in
+  the popup, none after). While an island has the hover a system timer of its thread (`SYSTEM_TIMER_POINTER_LEAVE`,
+  100 ms; TrackMouseEvent's leave tracking polls the same way) looks at the window under the cursor and posts the leave
+  once that window is not one of the thread's own; over a window of the thread the next move still posts it. While a
+  mouse button is down (async state) the timer waits; a press released elsewhere no longer blocks it: the stale delegate
+  B225 leaves is dropped and the leave posted (review fix, Session 0 reviewer: before, the timer kept waking the thread
+  every 100 ms while the pointer rested outside). The leave waits for the next move when a transparent window of the
+  thread lies over another thread's window, or when an island is hidden or moved away under a still pointer.
+- Lab (U1, s1184): `tests/uwp/alpc/delegated-stress-probe.c` "leave to another thread's window" and "leave to the bare
+  desktop" give 1 leave (0 without the change), "leave to a same-thread window" 1 as before; the new "drag-out ..., rest"
+  scenarios give 1 leave and no WM_SYSTIMER after it (b177653d: 0 leaves, 6 ticks in 600 ms); every other scenario and
+  plain Win32 at 64 and 32 bit unchanged. Notepad: the item's highlight clears after the pointer leaves the menu for the
+  editor (shots of the row's sequence and of a re-entry and second exit); hover inside the menu unchanged.
