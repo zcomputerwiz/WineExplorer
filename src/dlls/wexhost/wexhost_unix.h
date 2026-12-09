@@ -153,6 +153,8 @@ struct wm_start_ex_params { UINT64 desktop; DWORD backend; DWORD err; };
 struct wm_capabilities_params { DWORD backend; DWORD capabilities; DWORD err; };
 struct wm_native_info_params { UINT64 window; WEX_NATIVE_WINDOW info; DWORD err; };
 struct wm_binding_params { UINT64 window; char token[33], controller[33]; DWORD err; };
+/* The output a logical point is on, from the Wayland driver (WEX_WAYLAND_OUTPUT_ORIGINS_SYMBOL); err ERROR_NOT_SUPPORTED without it */
+struct wm_output_origins_params { INT x, y, logical_x, logical_y, physical_x, physical_y; UINT scale120; DWORD err; };
 /* DWM effects of a Wayland window by its shared handle (wex_window_manager_v1.set_effects, protocol v13) */
 struct wm_effects_params { char handle[33]; DWORD radius, backdrop, flags, tint; INT region[4]; DWORD blend, err; };
 /* New neutral effects call. Identity is resolved on the PE side, XID first as
@@ -237,6 +239,7 @@ extern void wex_clock_stop(struct dwm_clock_page *page);
 extern void wex_clock_wake(void);
 extern INT64 wex_clock_qpc(INT64 monotonic_ns);
 extern NTSTATUS wm_binding(void *args);
+extern NTSTATUS wm_output_origins(void *args);
 extern NTSTATUS wm_native_info(void *args);
 extern NTSTATUS wm_start_ex(void *args);
 extern NTSTATUS wm_capabilities(void *args);
@@ -432,6 +435,7 @@ enum wexhost_funcs
     unix_tray_wake,
     unix_console_session,
     unix_appsvc_start,
+    unix_wm_output_origins,
     unix_funcs_count
 };
 

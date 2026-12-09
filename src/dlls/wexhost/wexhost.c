@@ -802,13 +802,29 @@ DWORD WINAPI WexCompositionSetShadow( UINT64 window, BOOL shadow )
  * shell works in Wine pixels. X11 geometry is already in Wine pixels. host: the Win32 frame the event belongs to, NULL
  * while it has none (the taskbar's scale is used then). Run on the frame's thread, when the event is delivered, and
  * again for a stored event when the frame's DPI changes: the frame's margins and scale are read then (A2). */
-static void map_event( const WEX_WM_EVENT *event, HWND host, WEX_WM_EVENT *mapped )
+static void map_event( const WEX_WM_EVENT *original, HWND host, WEX_WM_EVENT *mapped )
 {
+    const WEX_WM_EVENT *event = original;
+    WEX_WM_EVENT local;
+    struct wm_output_origins_params origins = { original->rect.left, original->rect.top };
     HWND hwnd = host;
     UINT scale = 0;
+    int origin_x = 0, origin_y = 0;
 
-    *mapped = *event;
+    *mapped = *original;
     if (!wm_logical) return;
+    /* B263: from the origin of the output the window is on (the one its top-left is on, picked once for the whole
+     * rectangle), in the driver's own outputs. Everything below, the frame-local reconciliation included, then runs on
+     * output-local coordinates; the output's Win32 origin is added at the end. Without the driver's outputs the
+     * coordinates are taken from the origin, as before. */
+    if (WEXHOST_CALL( wm_output_origins, &origins ) == 0 && !origins.err)
+    {
+        local = *original;
+        OffsetRect( &local.rect, -origins.logical_x, -origins.logical_y );
+        event = &local;
+        origin_x = origins.physical_x;
+        origin_y = origins.physical_y;
+    }
     if (!hwnd) hwnd = FindWindowW( L"Shell_TrayWnd", NULL );
     /* A compositor of wex-window manager version 18 says which scale its logical coordinates are in (D6). */
     scale = event->scale ? event->scale : (ULONG_PTR)GetPropW( hwnd, L"__wine_wayland_scale_120" );
@@ -849,6 +865,7 @@ static void map_event( const WEX_WM_EVENT *event, HWND host, WEX_WM_EVENT *mappe
             if (event->max_size.cy) mapped->max_size.cy = MulDiv( hole.y + event->max_size.cy, scale, 120 ) - margin.y;
         }
     }
+    OffsetRect( &mapped->rect, origin_x, origin_y );
 }
 
 /* Hosted delivery (WexWmStartHosted): the events of each native window, mapped against the Win32 frame that hosts it,

@@ -8681,3 +8681,13 @@ development 7926771b):
 - `tests/uwp/lab-helpers/np-menu-band.sh` also fails when the File menu loses its items after the pointer leaves it
   (dark pixels inside the card in shot 04: 188 with the bug, 3452 with the fix) and takes `--shots DIR` for an earlier
   run.
+
+## winewayland.drv: the output list is readable by wexhost (2026-12-08)
+
+`dlls/winewayland.drv/display.c`, `include/wexwayland.h` (D6, B263; Wine `claude/d6-b263`). The shell maps a hosted
+native window's logical geometry onto Win32 pixels, which needs the origin of the output it is on in both spaces.
+`wex_wayland_output_origins` (default visibility; found by wexhost with dlsym) returns, for a logical point, the nearest
+output's logical origin, its Win32 origin (relative to the primary, as the display devices) and its scale. The output
+collection and the nearest-output search of `wayland_output_layout_map` moved into two static helpers it now shares with
+the new function; the mapping itself is unchanged. `wexwayland.h` gets the symbol name and the function type only (no
+new file, so no `include/Makefile.in` line). Driver outputs stay the one source of truth.

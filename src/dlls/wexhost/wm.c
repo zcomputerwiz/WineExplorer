@@ -7,6 +7,8 @@
 #pragma makedep unix
 #endif
 #include "config.h"
+#include <dlfcn.h>
+#include <limits.h>
 #include <pthread.h>
 #include <stdint.h>
 #include <string.h>
@@ -14,6 +16,7 @@
 #define WIN32_NO_STATUS
 #include <winerror.h>
 #include "wexhost_unix.h"
+#include "wexwayland.h"
 
 static pthread_mutex_t backend_mutex = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t backend_cond = PTHREAD_COND_INITIALIZER;
@@ -182,6 +185,39 @@ NTSTATUS wm_native_info(void *args)
     memset(&params->info, 0, sizeof(params->info));
     if (ops && ops->native_info) return ops->native_info(args);
     params->err = ops ? ERROR_NOT_SUPPORTED : ERROR_NOT_READY;
+    return STATUS_SUCCESS;
+}
+
+/* The Wayland driver's own output list (D6 B263): the shell maps a native window's logical geometry onto Win32 pixels
+ * output by output, from the same outputs the Win32 monitors come from. winewayland.so is in this process when the
+ * session is Wayland and the shell runs on it; found next to this library, never loaded here. */
+static wex_wayland_output_origins_func origins_func;
+static pthread_once_t origins_once = PTHREAD_ONCE_INIT;
+
+static void find_output_origins(void)
+{
+    Dl_info info;
+    char path[PATH_MAX];
+    const char *slash;
+    void *module;
+
+    if (!dladdr((void *)find_output_origins, &info) || !info.dli_fname || !(slash = strrchr(info.dli_fname, '/'))) return;
+    if ((size_t)(slash - info.dli_fname) + sizeof("/winewayland.so") > sizeof(path)) return;
+    memcpy(path, info.dli_fname, slash - info.dli_fname);
+    strcpy(path + (slash - info.dli_fname), "/winewayland.so");
+    if (!(module = dlopen(path, RTLD_NOW | RTLD_NOLOAD))) return;
+    origins_func = (wex_wayland_output_origins_func)dlsym(module, WEX_WAYLAND_OUTPUT_ORIGINS_SYMBOL);
+}
+
+NTSTATUS wm_output_origins(void *args)
+{
+    struct wm_output_origins_params *params = args;
+
+    pthread_once(&origins_once, find_output_origins);
+    params->err = ERROR_NOT_SUPPORTED;
+    if (origins_func && origins_func(params->x, params->y, &params->logical_x, &params->logical_y, &params->physical_x,
+                                     &params->physical_y, &params->scale120))
+        params->err = ERROR_SUCCESS;
     return STATUS_SUCCESS;
 }
 
