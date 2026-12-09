@@ -7,13 +7,17 @@
 #pragma makedep unix
 #endif
 #include "config.h"
+#include <dlfcn.h>
+#include <link.h>
 #include <pthread.h>
+#include <time.h>
 #include <stdint.h>
 #include <string.h>
 #include <ntstatus.h>
 #define WIN32_NO_STATUS
 #include <winerror.h>
 #include "wexhost_unix.h"
+#include "wexwayland.h"
 
 static pthread_mutex_t backend_mutex = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t backend_cond = PTHREAD_COND_INITIALIZER;
@@ -182,6 +186,54 @@ NTSTATUS wm_native_info(void *args)
     memset(&params->info, 0, sizeof(params->info));
     if (ops && ops->native_info) return ops->native_info(args);
     params->err = ops ? ERROR_NOT_SUPPORTED : ERROR_NOT_READY;
+    return STATUS_SUCCESS;
+}
+
+/* The Wayland driver's own output list (D6 B263): the shell maps a native window's logical geometry onto Win32 pixels
+ * output by output, from the same outputs the Win32 monitors come from. winewayland.so is in this process when the
+ * session is Wayland and the shell runs on it; found among the loaded objects, never loaded here. */
+static wex_wayland_output_origins_func origins_func;
+static time_t origins_miss_time;
+
+/* The loaded object named winewayland.so, wherever the build put it (next to this library when installed, in its own
+ * directory in a build tree). */
+static int find_driver_object(struct dl_phdr_info *info, size_t size, void *context)
+{
+    const char *name = info->dlpi_name ? strrchr(info->dlpi_name, '/') : NULL;
+    void *module;
+
+    if (!name || strcmp(name + 1, "winewayland.so")) return 0;
+    if ((module = dlopen(info->dlpi_name, RTLD_NOW | RTLD_NOLOAD)))
+        __atomic_store_n(&origins_func, (wex_wayland_output_origins_func)dlsym(module, WEX_WAYLAND_OUTPUT_ORIGINS_SYMBOL),
+                         __ATOMIC_RELEASE);
+    return 1;
+}
+
+/* Only a hit is cached. A miss (the driver not loaded yet, or an X11 driver) is looked up again at most once a second, so
+ * a driver that arrives late is still found and the object list is not walked on every event. A race between callers only
+ * repeats the lookup. */
+static wex_wayland_output_origins_func find_output_origins(void)
+{
+    wex_wayland_output_origins_func func = __atomic_load_n(&origins_func, __ATOMIC_ACQUIRE);
+    struct timespec now;
+
+    if (func) return func;
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    if (__atomic_load_n(&origins_miss_time, __ATOMIC_RELAXED) == now.tv_sec) return NULL;
+    __atomic_store_n(&origins_miss_time, now.tv_sec, __ATOMIC_RELAXED);
+    dl_iterate_phdr(find_driver_object, NULL);
+    return __atomic_load_n(&origins_func, __ATOMIC_ACQUIRE);
+}
+
+NTSTATUS wm_output_origins(void *args)
+{
+    struct wm_output_origins_params *params = args;
+    wex_wayland_output_origins_func func = find_output_origins();
+
+    params->err = ERROR_NOT_SUPPORTED;
+    if (func && func(params->x, params->y, &params->logical_x, &params->logical_y, &params->physical_x,
+                     &params->physical_y))
+        params->err = ERROR_SUCCESS;
     return STATUS_SUCCESS;
 }
 

@@ -3190,6 +3190,7 @@ const unixlib_entry_t __wine_unix_call_funcs[] =
     tray_wake,
     console_session,
     appsvc_start,
+    wm_output_origins,
 };
 
 C_ASSERT( ARRAYSIZE(__wine_unix_call_funcs) == unix_funcs_count );
@@ -3291,6 +3292,7 @@ const unixlib_entry_t __wine_unix_call_wow64_funcs[] =
     tray_wake,
     console_session,
     appsvc_start,
+    wm_output_origins,
 };
 C_ASSERT( ARRAYSIZE(__wine_unix_call_wow64_funcs) == unix_funcs_count );
 #endif

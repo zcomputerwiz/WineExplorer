@@ -8792,3 +8792,13 @@ Wine `claude/bnpad4-unshaped` 903cefd5 (34310c65 and the review fix C1; on `clau
   7 to 9 white-box shots per run before, 0 after; the menu appears 1.05 to 1.50 s after the click (0.97 to 1.74 s
   without the change in the same session). With C1: 0 white-box shots in 2 runs (0.68 and 0.60 s). dcomp tests 2804
   (64-bit) and 2796 (32-bit), 0 failures, before and after C1.
+
+## winewayland.drv: the output list is readable by wexhost (2026-12-08)
+
+`dlls/winewayland.drv/display.c`, `include/wexwayland.h` (D6, B263; Wine `claude/d6-b263`). The shell maps a hosted
+native window's logical geometry onto Win32 pixels, which needs the origin of the output it is on in both spaces.
+`wex_wayland_output_origins` (default visibility; found by wexhost with dlsym) returns, for a logical point, the nearest
+output's logical origin, its Win32 origin (relative to the primary, as the display devices) and its scale. The output
+collection and the nearest-output search of `wayland_output_layout_map` moved into two static helpers it now shares with
+the new function; the mapping itself is unchanged. `wexwayland.h` gets the symbol name and the function type only (no
+new file, so no `include/Makefile.in` line). Driver outputs stay the one source of truth.

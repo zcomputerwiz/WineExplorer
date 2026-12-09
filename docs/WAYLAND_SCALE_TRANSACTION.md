@@ -373,3 +373,46 @@ item.
 - R1 (positive intent): with the switch on, a `wex-winctl` resize beyond the tolerance becomes the intent; the next
   scale conversion keeps it.
 - `SNAP=7` drop cases in both modes, and the full D6 suite.
+
+## B263 design (draft, for review before code)
+
+`map_event` multiplies absolute logical coordinates by the scale. Right only for the output at the origin; on a second
+output the right mapping is `win32_origin(output) + (x - logical_origin(output)) * scale`, which is what the driver's
+`wayland_output_layout_map` does (`display.c`; arrangement by `output_info_array_arrange_physical_coords`, Wine's own
+overlap-resolving rule). The shell cannot call that: it is unix-side, in the driver, and its only caller today is
+`wayland_zones.c`.
+
+Options for giving `map_event` the output origins:
+
+- (P) The driver publishes the layout. It already owns the Win32 arrangement and publishes `__wine_wayland_scale_120`.
+  Needs a way to carry a small table to the PE side (properties carry one pointer-sized value; not a table).
+- (Q) wexhost's unix side already connects to the compositor (`wloutput.c`: heads with logical x/y, scale, mode). Move
+  the arrangement helper into a header both use (`wine/include/wexwayland.h`, a STOCK_CHANGES entry), cache the table
+  there, refresh on output-manager events, and add one unix call `layout_map(point, scale)` that `map_event` uses.
+  The output is the one nearest the rect's top-left, as the driver does. No protocol change.
+- (R) Compositor sends the output's logical origin (new wex-window event, since 19) and the PE side matches a Win32
+  monitor by physical size and scale. Ambiguous for identical outputs. Not recommended.
+
+Recommendation: (Q). One helper, one rule, no protocol change; the cost is the shared header and a cached table.
+Tests: CASE=move OUTPUTS=2 checks the position on HEADLESS-2 within 2 px of the request and counts zero layout
+timeouts; the single-output and per-monitor-DPI paths stay byte-identical (the table has one output at the origin).
+
+### As built (reviewer's variant of P, 2026-12-08)
+
+The Session 0 reviewer's design review changed the route: Q shared the code but not the state (a second connection and a
+different protocol would arrange the outputs differently on a fractional scale or during hotplug). Built instead:
+
+- `wex_wayland_output_origins` in winewayland.so (default visibility; the prototype's type and the symbol name are in
+  `wexwayland.h`, no new file): the output nearest a logical point, as its logical origin, its Win32 origin (relative to
+  the primary); the scale stays the event's. `wayland_output_layout_map` shares its output collection and nearest-output search.
+- wexhost's unix side finds the loaded `winewayland.so` with `dl_iterate_phdr` (its place differs between a build tree and
+  an install) and calls the symbol, one unix call (`wm_output_origins`); a miss is retried at most once a second, only a hit is cached. No driver (X11): `ERROR_NOT_SUPPORTED`, and
+  `map_event` takes the coordinates from the origin as before.
+- D2: the output is picked once per rectangle, from its top left. D1: the whole of `map_event`, the frame-local
+  reconciliation included, runs on output-local coordinates (event minus the output's logical origin); the output's Win32
+  origin is added at the end. A stored event re-run on a DPI change (A2) maps against the layout as it is then.
+- Tests (`wayland-placement-cases.sh CASE=move`): the position on HEADLESS-2 within `PTOL` (3) px of the request, no layout
+  timeout from the moves, `OUT2POS=-1280,0` (the second output left of the origin), `MOVEOFF=61`/`67` (odd logical
+  positions at 150%, where the reconciliation fires) and `STRADDLE=100` / `-100` (a frame across both outputs).
+  Before the fix `move-off` had the foot at output-x 705 (wanted 64) and two layout timeouts; `move-left` had foot right
+  by the left layout; a straddle takes two timeouts with or without the fix (the compositor's scale flip, not B263).
