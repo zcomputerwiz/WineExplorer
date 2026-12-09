@@ -8765,3 +8765,30 @@ combase roapi 746 and string 598, ole32 compobj 1229, marshal 1249/1252 and usrm
 wintypes 1464, dataexchange 32, twinapi.appcore activities, datatransfer, twinapi and viewmode, windows.ui
 accountssettings, compositor, corewindow and uisettings. A first version of the Resolve change AddRef'd the object
 outside its context, and the roapi context tests caught it (15 failures).
+
+## BNPAD-4: a WinUI popup shows nothing before its first frame (2026-12-09)
+
+Wine `claude/bnpad4-unshaped` 903cefd5 (34310c65 and the review fix C1; on `claude/uwp-review-defects` 06a974fc):
+
+- `dlls/dcomp/device.c`, `dlls/wined3d/swapchain.c`, `include/wine/dcomp_underlay.h`: a top-level window without a
+  redirection bitmap that dcomp makes a glass sheet (WinUI's `PopupWindowSiteBridge` for menus and flyouts) is shaped by
+  wined3d from its first composed frame where nothing blends its alpha (no DwmAlpha). Until that frame the whole window
+  showed its new window surface, which win32u fills white: Notepad's File menu was an empty white box for 0.3 to 0.6 s.
+  On Windows such a window shows nothing before DComp draws. dcomp gives such a sheet an empty window region at
+  CreateTargetForHwnd, marked `__wine_dcomp_unshaped` (a region the application set stays); wined3d's first shape
+  replaces it, or removes it if the window is not shaped after all (DwmAlpha), and removes the mark. Only a window
+  that is its own root with no descendant window of another process is marked: an empty region would leave such a
+  child an empty visible region after later regions (review C1). wined3d honours the mark only while the region is
+  still empty: a region the application set in between stays. Residual risk (review): a child window of another process
+  that arrives after the mark and before the first frame (a dcomp top-level window hosting a WebView2 child) is the
+  case the old shape comment warns about; when such an app is first in the lab, check that its WebView2 content shows
+  after the first frame, else drop the mark in `dcomp_update_shape` when the window has such a child then.
+- Side effects, accepted in review: before the first frame GetWindowRgn reports an empty region where Windows reports
+  none (the shape after it was already a Wine region); a click in that time (about 1 s in the lab) goes to the window
+  underneath (the editor, which may close the menu), where Windows hit-tests the window's rectangle (if it ever
+  matters, winex11 could keep the input shape apart from the bounding shape). With DwmAlpha nothing changes: the white
+  fill may still show until wined3d clears the surface at the first present (not measured).
+- Lab (U1, s1184, X11 under Xvfb; the composition/Wayland session not measured; Notepad's File menu, 3 runs each):
+  7 to 9 white-box shots per run before, 0 after; the menu appears 1.05 to 1.50 s after the click (0.97 to 1.74 s
+  without the change in the same session). With C1: 0 white-box shots in 2 runs (0.68 and 0.60 s). dcomp tests 2804
+  (64-bit) and 2796 (32-bit), 0 failures, before and after C1.
