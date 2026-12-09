@@ -8802,3 +8802,18 @@ output's logical origin, its Win32 origin (relative to the primary, as the displ
 collection and the nearest-output search of `wayland_output_layout_map` moved into two static helpers it now shares with
 the new function; the mapping itself is unchanged. `wexwayland.h` gets the symbol name and the function type only (no
 new file, so no `include/Makefile.in` line). Driver outputs stay the one source of truth.
+
+## Fail-fast record trace (diagnostic, warn+seh; 2026-12-09)
+
+Wine `claude/failfast-trace` b2f17d80 (34c3b2c5 and b2f17d80; on development 5fe369e2):
+
+- `dlls/kernelbase/debug.c`: with `WINEDEBUG=warn+seh`, `RaiseFailFastException` now logs what it was given: the
+  exception code, flags, the address as module+offset, the parameters, the thread's last error and last status and, for
+  `STATUS_STOWED_EXCEPTION` (WinRT and WIL), each stowed entry (signature, HRESULT, form, thread, and the origin address
+  as module+offset or the error text). Before, only the record pointer was logged, which said nothing about why a
+  program gave up. The stowed layout is the public STOWED_EXCEPTION_INFORMATION_V1/V2 one. All reads are guarded by
+  `__TRY`/`__EXCEPT_PAGE_FAULT`, parameters are capped at EXCEPTION_MAXIMUM_PARAMETERS and stowed entries at 8, and
+  nothing runs when warn+seh is off. The module lookup (`GetModuleHandleExW`) takes the loader lock, so with warn+seh a
+  fail-fast raised while another thread holds that lock waits for it before terminating (review note, accepted).
+- Lab (U1, s1184, both widths built): it named BNPAD-14 as CoreMessagingXP's own fail-fast (code 0xe0464645 at
+  CoreMessagingXP.dll+0x6279, no parameters, last error 0).
