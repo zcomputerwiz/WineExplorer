@@ -8765,3 +8765,16 @@ combase roapi 746 and string 598, ole32 compobj 1229, marshal 1249/1252 and usrm
 wintypes 1464, dataexchange 32, twinapi.appcore activities, datatransfer, twinapi and viewmode, windows.ui
 accountssettings, compositor, corewindow and uisettings. A first version of the Resolve change AddRef'd the object
 outside its context, and the roapi context tests caught it (15 failures).
+
+## winewayland.drv: the hosted client box and its frame share their rounding (2026-12-09)
+
+`dlls/winewayland.drv/wayland_wex.c` (D6, BINT-7; Wine `claude/d6-bint7`). A hosted frame's size is its window rectangle
+mapped to surface coordinates from absolute positions (`wayland_surface_reconfigure`); the client box inside it was mapped
+from window-relative ones, each edge rounded from another origin. With no margin on a side the box could be 1 px larger
+than the frame (853 against 852 at 150%, left 1000, width 1279; 640 against 639 at 200%, left 1001), and wexcomp's layout
+transaction waited for its 2 s timeout. A new static helper `map_client_rect_to_frame` maps the rectangle from absolute
+coordinates and takes the mapped frame's origin from it; the hosting request (`wayland_wex_update_hosting`), the resize
+request and commit, the host rectangle kept after a resize and the hole and extent of `resize_rect_from_surface` use it.
+No other file, no new header, no protocol change. Check: `scripts/wexbuild-root/wayland-frame-rounding.sh` compiles the
+driver's own mapping functions and sweeps 21168 window and margin combinations at scales 1.25 to 3 (0 outside; the old
+mapping: 1486, the two cases above included).
