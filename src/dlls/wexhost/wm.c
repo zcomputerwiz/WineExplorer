@@ -10,6 +10,7 @@
 #include <dlfcn.h>
 #include <link.h>
 #include <pthread.h>
+#include <time.h>
 #include <stdint.h>
 #include <string.h>
 #include <ntstatus.h>
@@ -192,7 +193,7 @@ NTSTATUS wm_native_info(void *args)
  * output by output, from the same outputs the Win32 monitors come from. winewayland.so is in this process when the
  * session is Wayland and the shell runs on it; found among the loaded objects, never loaded here. */
 static wex_wayland_output_origins_func origins_func;
-static pthread_once_t origins_once = PTHREAD_ONCE_INIT;
+static time_t origins_miss_time;
 
 /* The loaded object named winewayland.so, wherever the build put it (next to this library when installed, in its own
  * directory in a build tree). */
@@ -203,23 +204,35 @@ static int find_driver_object(struct dl_phdr_info *info, size_t size, void *cont
 
     if (!name || strcmp(name + 1, "winewayland.so")) return 0;
     if ((module = dlopen(info->dlpi_name, RTLD_NOW | RTLD_NOLOAD)))
-        origins_func = (wex_wayland_output_origins_func)dlsym(module, WEX_WAYLAND_OUTPUT_ORIGINS_SYMBOL);
+        __atomic_store_n(&origins_func, (wex_wayland_output_origins_func)dlsym(module, WEX_WAYLAND_OUTPUT_ORIGINS_SYMBOL),
+                         __ATOMIC_RELEASE);
     return 1;
 }
 
-static void find_output_origins(void)
+/* Only a hit is cached. A miss (the driver not loaded yet, or an X11 driver) is looked up again at most once a second, so
+ * a driver that arrives late is still found and the object list is not walked on every event. A race between callers only
+ * repeats the lookup. */
+static wex_wayland_output_origins_func find_output_origins(void)
 {
+    wex_wayland_output_origins_func func = __atomic_load_n(&origins_func, __ATOMIC_ACQUIRE);
+    struct timespec now;
+
+    if (func) return func;
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    if (__atomic_load_n(&origins_miss_time, __ATOMIC_RELAXED) == now.tv_sec) return NULL;
+    __atomic_store_n(&origins_miss_time, now.tv_sec, __ATOMIC_RELAXED);
     dl_iterate_phdr(find_driver_object, NULL);
+    return __atomic_load_n(&origins_func, __ATOMIC_ACQUIRE);
 }
 
 NTSTATUS wm_output_origins(void *args)
 {
     struct wm_output_origins_params *params = args;
+    wex_wayland_output_origins_func func = find_output_origins();
 
-    pthread_once(&origins_once, find_output_origins);
     params->err = ERROR_NOT_SUPPORTED;
-    if (origins_func && origins_func(params->x, params->y, &params->logical_x, &params->logical_y, &params->physical_x,
-                                     &params->physical_y, &params->scale120))
+    if (func && func(params->x, params->y, &params->logical_x, &params->logical_y, &params->physical_x,
+                     &params->physical_y))
         params->err = ERROR_SUCCESS;
     return STATUS_SUCCESS;
 }

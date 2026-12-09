@@ -154,7 +154,7 @@ struct wm_capabilities_params { DWORD backend; DWORD capabilities; DWORD err; };
 struct wm_native_info_params { UINT64 window; WEX_NATIVE_WINDOW info; DWORD err; };
 struct wm_binding_params { UINT64 window; char token[33], controller[33]; DWORD err; };
 /* The output a logical point is on, from the Wayland driver (WEX_WAYLAND_OUTPUT_ORIGINS_SYMBOL); err ERROR_NOT_SUPPORTED without it */
-struct wm_output_origins_params { INT x, y, logical_x, logical_y, physical_x, physical_y; UINT scale120; DWORD err; };
+struct wm_output_origins_params { INT x, y, logical_x, logical_y, physical_x, physical_y; DWORD err; };
 /* DWM effects of a Wayland window by its shared handle (wex_window_manager_v1.set_effects, protocol v13) */
 struct wm_effects_params { char handle[33]; DWORD radius, backdrop, flags, tint; INT region[4]; DWORD blend, err; };
 /* New neutral effects call. Identity is resolved on the PE side, XID first as

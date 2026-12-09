@@ -404,9 +404,9 @@ different protocol would arrange the outputs differently on a fractional scale o
 
 - `wex_wayland_output_origins` in winewayland.so (default visibility; the prototype's type and the symbol name are in
   `wexwayland.h`, no new file): the output nearest a logical point, as its logical origin, its Win32 origin (relative to
-  the primary) and its scale. `wayland_output_layout_map` shares its output collection and nearest-output search.
+  the primary); the scale stays the event's. `wayland_output_layout_map` shares its output collection and nearest-output search.
 - wexhost's unix side finds the loaded `winewayland.so` with `dl_iterate_phdr` (its place differs between a build tree and
-  an install) and calls the symbol, one unix call (`wm_output_origins`). No driver (X11): `ERROR_NOT_SUPPORTED`, and
+  an install) and calls the symbol, one unix call (`wm_output_origins`); a miss is retried at most once a second, only a hit is cached. No driver (X11): `ERROR_NOT_SUPPORTED`, and
   `map_event` takes the coordinates from the origin as before.
 - D2: the output is picked once per rectangle, from its top left. D1: the whole of `map_event`, the frame-local
   reconciliation included, runs on output-local coordinates (event minus the output's logical origin); the output's Win32
