@@ -8817,3 +8817,18 @@ Wine `claude/failfast-trace` b2f17d80 (34c3b2c5 and b2f17d80; on development 5fe
   fail-fast raised while another thread holds that lock waits for it before terminating (review note, accepted).
 - Lab (U1, s1184, both widths built): it named BNPAD-14 as CoreMessagingXP's own fail-fast (code 0xe0464645 at
   CoreMessagingXP.dll+0x6279, no parameters, last error 0).
+
+## win32u: moving window bits between surfaces no longer holds two surface locks (BINT-13, Wine branch `claude/d6-bint13`)
+
+`dlls/win32u/dce.c` `move_window_bits_surface` (called from `apply_window_pos` when the window's surface is replaced):
+it locked the old surface and then drew into the window's device context, which locks the window's current surface. Two
+threads that change the same window at once (the owner thread handling the SetWindowPos that SetWindowRgn sends, and
+another thread in UpdateLayeredWindow, both swapping the surface) hold each other's old surface and wait for the other's
+new one: an AB-BA deadlock of the two surface mutexes, found with a stress program (`scripts/b154-stress-probe.c`:
+a layered window with a backdrop, one thread UpdateLayeredWindow, one SetWindowRgn; 5 of 12 cold starts under the
+X11 shell hung, with unix stacks of the three threads showing `apply_window_pos` -> `move_window_bits_surface` ->
+`NtGdiSetDIBitsToDeviceInternal` -> `window_surface_lock`). The change copies the old surface's bits under its lock,
+unlocks, and draws from the copy (if the copy cannot be allocated it draws under the lock as before). Cost: one copy of
+the old surface's pixels when the surface is replaced and bits are kept. Test: `dlls/user32/tests/win.c`
+`test_layered_window_threads` runs the pattern in a thread of its own and fails (instead of hanging) when the threads do
+not end within 10 s. Not an upstream-reported bug; the code is Wine's own, so the change is a candidate for upstream.
