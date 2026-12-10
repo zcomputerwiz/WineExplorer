@@ -409,6 +409,23 @@ Tests: dcomp at 64 and 32 bits, route on and off, 0 failures (4267 and 4265 test
 in 3a: BNPAD-19 needs win32u's layered surface to give way to a DirectComposition target (its own batch), and
 BNPAD-20 is child window alpha, low priority.
 
+**BNPAD-19, after 3a** (Wine `claude/bnpad19-ulw-target` 396599d3, test a46ce6eb). Where the bitmap came from:
+UpdateLayeredWindow gives a layered child its own layered surface, and winex11 gives it an X window of its own; the
+composition of a child target is copied onto its top-level X window (`X11DRV_client_surface_present`), under that
+window. While such a child is a target (dcomp's top or bottom underlay property), win32u now gives it no surface of its
+own and UpdateLayeredWindow draws nothing; winex11 destroys its X window. A target arriving after the call triggers the
+same through `update_window_state`, which then does not copy the layered bits onto the parent's surface (it did at
+first: A over green). The test adds UpdateLayeredWindow after the first Commit, the probe's other case, which already
+showed the tree.
+
+| Case | Windows | Wine before | Wine after |
+| --- | --- | --- | --- |
+| ULW before the target | the tree | the green bitmap everywhere | the tree, as Windows |
+| ULW after the first Commit | the tree | the tree | the tree |
+
+Tests on U1 (s1184): dcomp at 64 and 32 bits, route on and off, 0 failures (4331 and 4383 tests with the route on),
+7 todo (BNPAD-20).
+
 ## Prior art
 
 - SceneFX 0.3 (wexcomp's base): rounded corners and per-layer opacity in fragment shaders. `corner_alpha.frag` uses a

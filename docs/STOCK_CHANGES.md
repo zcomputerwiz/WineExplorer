@@ -6,6 +6,25 @@ Convention for experimental items: work that is complete and tested but has no c
 process may set it before then. One helper parses it: `__wine_experimental_enabled(name)` in `include/wine/experimental.h`. Each
 experimental entry below names its feature.
 
+## win32u, winex11: a layered child without a redirection bitmap shows no UpdateLayeredWindow bitmap while it is a DirectComposition target (BNPAD-19; Wine branch `claude/bnpad19-ulw-target` 396599d3 + test a46ce6eb, on 3a 06351d91, 2026-12-10)
+
+* Why: Windows shows only the composition tree on such a target, whether UpdateLayeredWindow came before the target or
+  after the Commit (host probe, `DCOMP_GPU_SCENE.md`). In Wine, UpdateLayeredWindow gives a layered child a layered
+  surface and, in winex11, an X window of its own over its top-level window, where the composition is drawn: the
+  bitmap covered the tree.
+* `dlls/win32u/window.c`: while a `WS_CHILD` window with `WS_EX_NOREDIRECTIONBITMAP | WS_EX_LAYERED` has a target
+  (dcomp's `__wine_dcomp_underlay_top`/`_bottom` property), `get_window_surface` gives it no surface of its own, as
+  a plain child, and UpdateLayeredWindow returns TRUE without drawing. Setting or removing one of those properties
+  on such a window runs `update_window_state` (from SetProp/RemoveProp, beside the existing underlay hook), which
+  then keeps the old layered bits off the parent's surface. After the target goes, the next UpdateLayeredWindow
+  shows its bitmap again; the earlier one is not kept (Windows was not probed for that).
+* `dlls/winex11.drv/window.c`: `X11DRV_WindowPosChanged` destroys the X window of such a child once it has no
+  surface and is a target, and resets its visual and layered state, so a later UpdateLayeredWindow creates it anew.
+* Only those windows change; other layered windows and children take the same paths as before.
+* `dlls/dcomp/tests/dcomp.c`: `test_gpu_scene_layered` gains UpdateLayeredWindow after the first Commit (it already
+  showed the tree), and both UpdateLayeredWindow cases lose their todo_wine. Tested on U1 (s1184, shipped win32u
+  files with the change applied): dcomp tests at both widths, GPU route on and off, 0 failures, 7 todo (BNPAD-20).
+
 ## wined3d: the narrow GPU route reads the layered style once per Commit (Wine branch `claude/dcomp-narrow-layered` 38b88be5, on cb3ece0f, 2026-12-10)
 
 * `dlls/wined3d/swapchain.c`, `wined3d_private.h`: `dcomp_gpu_scene` takes the target's `WS_EX_LAYERED` flag that
