@@ -6,6 +6,21 @@ Convention for experimental items: work that is complete and tested but has no c
 process may set it before then. One helper parses it: `__wine_experimental_enabled(name)` in `include/wine/experimental.h`. Each
 experimental entry below names its feature.
 
+## wined3d: SetLayeredWindowAttributes alpha on a child DirectComposition target without a redirection bitmap applies to the whole tree (BNPAD-20; Wine branch `claude/bnpad20-child-alpha` ae57f7b7, on BNPAD-19's 1ed563dc, 2026-12-10)
+
+* Why: Windows multiplies the tree of such a child by its window alpha, over the parent (host probe,
+  `DCOMP_GPU_SCENE.md`); nothing on X composes a child window's alpha, and Wine drew the tree unchanged over black.
+* `dlls/wined3d/swapchain.c`: `dcomp_window_layered` no longer counts a `WS_CHILD` `NOREDIRECTIONBITMAP | LAYERED`
+  target with an alpha and no colour key as layered, so it takes its parent's pixels as underlay like a plain one.
+  `dcomp_scene_publish` reads the alpha once per Commit (`dcomp_child_window_alpha`) and wraps the scene in an
+  isolated (LAYER) root layer at that opacity (`dcomp_scene_apply_window_alpha`); a scene already at the 128-layer
+  limit puts it on its top-level layers instead, the same unless they overlap. Top-level layered targets and colour
+  keys are unchanged. As for 3a, an alpha change after the last Commit is seen at the next Commit.
+* Such a scene of several layers goes to the CPU compositor (GPU route reason 5, group), as other isolated groups do.
+* `dlls/dcomp/tests/dcomp.c`: the alpha-128 case of `test_gpu_scene_layered` loses its todo_wine (reason 5). Tested
+  on U1 (s1184, with BNPAD-19 applied): dcomp tests at both widths, GPU route on and off, 0 failures, 4 todo; the GPU
+  and CPU comparisons of `test_gpu_scene` still differ by 0 pixels.
+
 ## win32u, winex11: a layered child without a redirection bitmap shows no UpdateLayeredWindow bitmap while it is a DirectComposition target (BNPAD-19; Wine branch `claude/bnpad19-ulw-target` 1ed563dc (fix 396599d3, review nit 1ed563dc) + test a46ce6eb, on 3a 06351d91, 2026-12-10)
 
 * Why: Windows shows only the composition tree on such a target, whether UpdateLayeredWindow came before the target or
