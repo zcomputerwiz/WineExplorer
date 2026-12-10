@@ -130,6 +130,9 @@ wexcomp (`wexcomp`, labwc fork):
   callbacks (~110 lines).
 - **K3. Split `wex_window_update_effects`** (290 lines) into corners, backdrop and shadow (~120 lines); it also rebuilds
   the backdrop and shadow trees on every surface commit, which damages the window each frame.
+  Done 2026-12-09 (wexcomp `claude/d6-k3` 9f611c19, batch 1199): the three parts are `effects_corners`, `effects_backdrop` and `effects_shadow` over a shared
+  `effects_ctx`; the Wine/headless suites pass the same lists before and after. The rebuild on every commit was already skipped by the
+  `effects_key` cache (nothing to change there); what remains is BINT-10 (per-window property lookups), a different cost.
 - **K4. State kept twice:** `view->wex_layer/exclusive_edge/exclusive_size/corner_radius` duplicate the wex window's;
   the wex blocks in `layers.c`, `keyboard.c`, `desktop.c` and `view.c` can become one-line hook calls, which keeps
   upstream labwc merges small.
