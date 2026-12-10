@@ -372,6 +372,24 @@ the device creation and the first real draw, enough for the untraced 25 ms compi
 The 27 ms device creation (part 1) is a later item, once D1 is measured. It needs a trace of the device creation on
 its own.
 
+**D1, as built and parked (Wine `claude/d2d-warmup` 6ba07dca, on F, 2026-12-10; not for a batch).** A new device
+context queues one degenerate draw each for the triangle and curve shapes into a 1×1 target, without waiting
+(`WINE_D2D_NO_WARMUP=1` turns it off). Test `test_first_draw_get_dc`. The d2d1 tests pass at 64 and 32 bits with and
+without it. Two traced launches each (`+d3d_shader`, `+d3d_perf`):
+- The warm-up links the right programs: with it, nothing new links at the editor's draw.
+- It gains nothing. The editor calls `GetDC(discard 1)` about 2 ms after `DXGID3D10CreateDevice` returns, and that
+  `GetDC` drains the command stream, so it now waits for the warm-up links (18-26 ms instead of 3-4 ms). The 30 ms
+  window assumed above does not exist on this path: the GDI paint comes after that `GetDC`. The editor thread's
+  stalls: 55 and 65 ms with D1, 50 and 66 ms without.
+- Correction to part 2: with D1, `GetDC(discard 0)` still waits 17 ms with no link in it (23 ms without D1). Most
+  of that wait is D2D's draw and the readback on llvmpipe; the link is about 6 ms of it, not 25.
+
+**Later item: `GetDC(discard 1)` without a drain (wined3d, estimated 4-20 ms).** The first `GetDC` passes discard
+but wined3d ignores it and waits for the command stream before creating the DC. Creating the DC without loading the
+contents, or without waiting for the queued work, would take that wait off the editor thread. It is a stock wined3d
+change: it needs a STOCK_CHANGES entry and tests like the other wined3d items. It comes after the device creation
+item and the G note.
+
 ## F: a cheaper CPU compositor (2026-12-10)
 
 Wine `claude/dcomp-cpu-fast` 4ce52880, on E. In the C/E traces, the CPU compositor (`swapchain_composite_layers`) was
@@ -412,6 +430,19 @@ mostly when CPUs are scarce.
 blocks. In the frame-to-text window it took 47-95 ms of CPU, 9-17% of the pinned Wine threads' samples. Most of it is
 in the thread pool, Notepad's UI thread and the DWM compositor thread. A blocking wait (an event the command stream
 signals when idle) is the candidate fix; it is a separate item.
+
+**BNPAD-17, as built (Wine `claude/wined3d-cs-block` 0f6df4a2, on F, 2026-12-10).** After the unchanged spin, a
+waiting thread blocks on the queue's tail (`RtlWaitOnAddress`); the command stream wakes it after each tail change
+while anyone waits, and at teardown. Measured on one build, the old loop switched back on with
+`WINE_D3D_CS_CLIENT_YIELD=1`, 11 interleaved rounds:
+
+| Frame to text, median | Blocking | Yield loop |
+| --- | --- | --- |
+| 8 CPUs | 150 ms (11) | 150 ms (11) |
+| 2 CPUs | 150 ms (11) | 180 ms (9; 2 misses) |
+
+In the 2-CPU perf launches (two each), the yield-loop samples between frame and text fell from 112-121 to 5-10, and
+the Wine threads' samples in that window from about 730 to 460. Notepad's UI thread: 74-97 against 119-165.
 
 ## Sources
 

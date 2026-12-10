@@ -6,6 +6,43 @@ Convention for experimental items: work that is complete and tested but has no c
 process may set it before then. One helper parses it: `__wine_experimental_enabled(name)` in `include/wine/experimental.h`. Each
 experimental entry below names its feature.
 
+## wined3d: client threads block on the command stream instead of yielding in a loop (BNPAD-17, Wine branch `claude/wined3d-cs-block` 0f6df4a2, 2026-12-10)
+
+* `dlls/wined3d/cs.c`, `wined3d_private.h`: `wined3d_cs_mt_finish` and `wined3d_resource_wait_idle` keep their 200
+  spins, then call `wined3d_cs_wait_tail`: the thread registers in `cs->client_waiters` and blocks with
+  `RtlWaitOnAddress` on the queue's tail. The CS wakes registered clients (`RtlWakeAddressAll`) after every tail
+  change while any are registered (a barrier on both sides), and always when it stops (teardown). The wait has a
+  100 ms safety timeout and is repeated; a timeout with a moved tail would be a missed wake and is reported with ERR.
+  wined3d has no device-loss state that stops the CS, so the tail keeps moving and waiters keep being woken.
+* `WINE_D3D_CS_CLIENT_YIELD=1` (`wined3d_main.c`) restores the yield loop (`NtDelayExecution(0)` = `NtYieldExecution`).
+* Why: the yield loop never blocked; on 2 CPUs a waiting thread took CPU from the command stream. Notepad on 2 CPUs,
+  first frame to text, median of 11 interleaved launches: 150 ms against 180 ms (8 CPUs: 150 against 150). In the
+  perf launches the yield-loop samples between frame and text fell from 112-121 to 5-10.
+* Tests: d3d11 and d2d1 pass at 64 and 32 bits in both modes, with no missed wakes. The d3d11 run has one command
+  that holds the CS for about 0.6 s (after the atomics tests): the waiter re-waits on the timeout.
+
+## wined3d: a cheaper CPU DirectComposition compositor (F, `DCOMP_SURFACE_FRAMES.md`, Wine branch `claude/dcomp-cpu-fast` 4ce52880, 2026-12-10)
+
+* `dlls/wined3d/swapchain.c`: inline `fminf`/`fmaxf` helpers that give ucrtbase's results (NaN and signed zeros
+  included) replace the library calls in `dcomp_render_pixel`, `dcomp_pixel_needs_aa` and the output packing. A
+  per-row mask (`dcomp_aa_row_mask`) built from each soft layer's inverse transform limits the antialiasing test to
+  the x ranges near a frame or clip edge (padded by 2 px; any non-finite value marks the whole row). Pixels in the
+  mask get the unchanged test.
+* `WINE_DCOMP_CPU_FAST=0` restores the old path. `+dcomplayers` traces a hash of each composite.
+* Why: the compositor was the busiest command-stream work in Notepad's startup; most of it was the per-pixel test and
+  the calls into ucrtbase. Composition CPU per launch on 2 CPUs: about 72 ms against 315-345 ms.
+* Test `dlls/dcomp/tests/dcomp.c` `test_cpu_composition_fast`: a rotated, rounded-clip, soft-border visual composes to
+  the same screen hash in a child with `WINE_DCOMP_CPU_FAST=0`. dcomp tests pass at 64 and 32 bits with F on and off.
+
+## d2d1: shape shaders compiled once per process (E, `DCOMP_SURFACE_FRAMES.md`, Wine branch `claude/d2d-shader-cache` 3dde584d, 2026-12-09)
+
+* `dlls/d2d1/device.c` `d2d_device_init`: the five shape vertex shaders and the pixel shader are compiled into a
+  process-wide cache (one slot per shader, filled under an `INIT_ONCE`; the key is the whole compile input, checked
+  on every use; failures are not cached; blobs freed at DLL detach).
+* `WINE_D2D_NO_SHADER_CACHE=1` turns the cache off.
+* Why: every D2D device compiled the same HLSL with `D3DCompile` (Notepad creates three; about 24 ms each on U1).
+* Test: two devices on two threads draw identical pixels. d2d1 tests pass at 64 and 32 bits with the cache on and off.
+
 ## win32u: SendMessageCallback without a callback is a notification (B230 side finding, Wine branch `claude/smcb-notify-flags` c76b1441, 2026-12-05)
 
 * `dlls/win32u/message.c` `send_message_callback`: with a NULL callback the message is sent as `MSG_NOTIFY`, not
