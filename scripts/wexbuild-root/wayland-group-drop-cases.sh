@@ -18,6 +18,8 @@
 #           are legitimate; the counts are printed against an unforced run for reference.
 #   NOACK=1 the native (the resnap client) stops answering once maximized and the group is dropped at the first
 #           transaction (the maximize): wexcomp must log within its 2 s bound that the native stands alone, and live.
+#   ADOPTCAP=1 (BINT-6 note) the hard cap of 10 s on a pending adoption, with the 2 s bound re-armed at each expiry by
+#           wexcomp's WEX_TEST_ADOPT_REARM=1 (the native never answers, as NOACK): the adoption must end at the cap.
 #   MINDROP=1 (KNOWN_BUGS BINT-6) wexcomp's WEX_TEST_DROP_MINIMIZED drops the group each time the frame is minimized
 #           (CASE=min: minimize and restore, normal and maximized). The adoption that follows withholds the native's
 #           geometry, so it must end within its 2 s bound (adopted again, or the native stands alone), not wait for
@@ -61,6 +63,28 @@ if [ -n "$NOACK" ]; then
         else echo "FAIL never-acknowledging native ($mode): no bounded end of the adoption"; RC=1; fi
     done
     [ "$RC" = 0 ] && echo "PASS a native that never answers ends in the bound" || echo "FAIL (logs in $OUT)"
+    exit $RC
+fi
+if [ -n "$ADOPTCAP" ]; then
+    # BINT-6 note: every pending adoption ends within 10 s of its beginning however often its 2 s bound is re-armed. As NOACK
+    # (the native stops answering, the group is dropped at the maximize), with wexcomp's WEX_TEST_ADOPT_REARM=1 re-arming
+    # the bound at every expiry for 13 s, as a Wine that resent its box every 2 s would: only the cap ends the adoption,
+    # and it logs its age (10 000 to 10 600 ms), with no re-arm after it.
+    for mode in $MODES; do
+        o=$OUT/adoptcap-$mode; mkdir -p "$o"
+        experimental=; [ "$mode" = off ] || experimental=$mode
+        env WEX_TEST_DROP_GROUP=1 WEX_TEST_ADOPT_REARM=1 NATIVE=resnap RESNAP_NOACK=max ${experimental:+WINE_EXPERIMENTAL=$experimental} \
+            OUT="$o" CASE=$CASE OUTPUTS=2 NAMES=foot bash "$SELF_DIR/wayland-placement-cases.sh" > "$o/result.txt" 2>&1
+        age=$(sed -n 's/.*adoption pending for \([0-9]*\) ms, the hard cap.*/\1/p' "$o/comp.log" | head -1)
+        late=$(grep -c 'test hook: the adoption.s bound is re-armed at 1[0-9][0-9][0-9][0-9] ms' "$o/comp.log")
+        if grep -q 'Assertion' "$o/comp.log"; then echo "FAIL adoption cap ($mode): wexcomp asserted"; RC=1
+        elif ! grep -q 'test hook: dropping' "$o/comp.log"; then echo "FAIL adoption cap ($mode): the drop hook did not fire"; RC=1
+        elif [ -z "$age" ]; then echo "FAIL adoption cap ($mode): no end by the cap (re-armed past it: $late times)"; RC=1
+        elif [ "$age" -ge 10000 ] && [ "$age" -le 10600 ] && [ "$late" = 0 ]; then
+            echo "PASS adoption cap ($mode): ended at $age ms"
+        else echo "FAIL adoption cap ($mode): ended at $age ms, $late re-arms at 10 s or later"; RC=1; fi
+    done
+    [ "$RC" = 0 ] && echo "PASS a pending adoption ends at the hard cap" || echo "FAIL (logs in $OUT)"
     exit $RC
 fi
 if [ -n "$MINDROP" ]; then
