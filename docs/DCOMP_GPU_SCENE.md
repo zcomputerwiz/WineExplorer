@@ -278,6 +278,10 @@ the WGL layer route and the narrow opaque blit, and before the CPU compositor.
   frame's size;
 - the window is not layered, GLSL is 1.30 or later, and the program for that layer count is compiled.
 
+  The layered style is read once per Commit, on the application thread (`dcomp_scene_publish`), so the CS makes
+  no win32u call. A window that becomes `WS_EX_LAYERED` without a later Commit keeps the GPU route until the next
+  Commit. That limit is accepted.
+
 Anything else composes on the CPU: `gpu_scene_fallbacks` counts it and `gpu_scene_reason` keeps the last reason (in
 the private dxgi stats). `WINE_DCOMP_GPU=0` turns the route off (reason 1).
 
