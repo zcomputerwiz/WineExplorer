@@ -37,7 +37,7 @@ cat > "$R/cfg/rc.xml" <<'EOF'
   <placement><policy>center</policy></placement>
 </labwc_config>
 EOF
-"$COMP" -C "$R/cfg" > "$OUT/comp.log" 2>&1 &
+"$COMP" ${COMP_ARGS:-} -C "$R/cfg" >"$OUT/comp.log" 2>&1 &
 CPID=$!
 for i in $(seq 1 60); do [ -S "$R/wex-shell-0" ] && [ -S "$R/wayland-0" ] && break; sleep 0.2; done
 [ -S "$R/wex-shell-0" ] || { echo "compositor socket missing"; head "$OUT/comp.log"; kill $CPID; exit 1; }
