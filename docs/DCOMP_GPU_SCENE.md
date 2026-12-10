@@ -2,8 +2,8 @@
 <!-- Copyright 2026 WineExplorer contributors -->
 # D: a GPU route for the general DirectComposition scene (design note, 2026-12-10)
 
-Status: proposal for the compositor sign-off (reviewer plus Orchestrator while Integration is offline). Nothing here is
-built. This is option D of `DCOMP_SURFACE_FRAMES.md`: "replace the CPU reference compositor, where the renderer
+Status: signed off by the Orchestrator (2026-12-10) with four amendments, all included here: the exactness bound,
+the shader compile timing, the conflation test set, and why the edge bound is exact. Nothing here is built. This is option D of `DCOMP_SURFACE_FRAMES.md`: "replace the CPU reference compositor, where the renderer
 allows, with a GL pass". It comes after B+A (GPU snapshots of composition surfaces), C (publication without drains),
 E (the d2d1 shader cache) and F (the cheaper CPU compositor). The facts below are from Wine
 `claude/dcomp-cpu-fast` 4ce52880.
@@ -75,9 +75,11 @@ express (the qualification rule below). Everything else stays on the CPU composi
 remains the reference for tests.
 
 **Target.** The scene is composed into an offscreen colour texture the size of the client area: RGBA16F where the
-context has float render targets (GL 3.0, or ARB_texture_float plus ARB_framebuffer_object), otherwise RGBA8. The
-float target keeps the CPU compositor's single quantization at the end. With RGBA8 every blend rounds, so outputs may
-differ from the CPU by up to ±1 per overlapping layer. A final pass writes the drawable through the existing
+context can render to and blend into a float target, otherwise RGBA8. That needs GL 3.0, or ARB_texture_float plus
+ARB_color_buffer_float with ARB_framebuffer_object. The float target keeps one quantization at the end, as the CPU
+compositor does. It is not exact: half floats have an 11-bit significand and the CPU uses float32, so a value near a
+.5 rounding boundary can round the other way. The bound is ±1 per channel with RGBA16F. With RGBA8 every blend
+rounds, so the bound is ±1 per overlapping layer. A final pass writes the drawable through the existing
 blitter, so the drawable path stays the same as today.
 
 **Underlay.** The GDI capture stays as it is: it is GDI, so it is CPU work. Its bitmap is uploaded into a texture
@@ -96,6 +98,13 @@ space so edge coverage can be drawn. The fragment shader computes, in this order
    - A SOFT test is the fraction of the 64 sub-sample positions inside, as on the CPU. A pixel takes the 64-sample
      loop only where a signed-distance bound puts the clip or frame edge within 1.5 px of the pixel centre. Elsewhere
      coverage is exactly 0 or 1. This is the GPU form of F's row mask.
+   - Why the 1.5 px bound is exact: every sub-sample lies within 0.71 px (half the pixel diagonal) of the pixel
+     centre. If the edge is farther than that from the centre, all 64 sub-samples are on the same side as the
+     centre, so the 64-sample average equals the centre test: 0 or 1. The distance is measured in screen pixels. A
+     layer-space distance is divided by the inverse transform's largest stretch, and an elliptical corner uses a
+     lower bound of its distance. Both can only underestimate, which sends more pixels to the loop, never fewer.
+     So the GPU's choice of pixels never changes a result, even where it differs from the CPU's
+     `dcomp_pixel_needs_aa` (the CPU's sampled pixels with every sub-sample inside also average to the centre test).
 3. **Content.**
    - Nearest uses `texelFetch` at `(int)clamp(u)`, which is exact.
    - Bilinear uses four `texelFetch` taps, weighted in the shader with the CPU's formula and clamping. Not
@@ -135,9 +144,13 @@ DWM itself has.
 3-8), and the group pass. They are compiled once per GL context, the first time a scene needs them.
 
 - On llvmpipe a link costs about 25 ms (measured for D1).
-- To keep that out of the first frame, the programs are compiled when `wined3d_swapchain_set_target_scene` first sees
-  a scene the GL route could take: a queued operation, no wait.
-- The first frame may still go to the CPU if the programs are not ready. That is allowed; the switch is per frame.
+- A compile on the command stream delays every present queued behind it, including a CPU-route frame. So the
+  programs are compiled one per present, starting only after the first frame of the swap chain's scene has been
+  presented. Each present compiles at most the next missing program after it has presented its frame. Frames go to
+  the CPU until the programs the scene needs are ready; the switch is per frame.
+- D-GPU 1 measures this: the time to the first and the second frame, D on and off, on 8 and 2 CPUs. If the second
+  frame is later with D, compiling on a context of its own (a shared GL context on a worker thread) is the next
+  step.
 
 **Qualification (the CPU compositor keeps these).**
 
@@ -167,10 +180,11 @@ swap chain and is released with it.
   by GPU and by CPU (`WINE_DCOMP_GPU=0` in a child, as F's test does), and the screen pixels are compared.
   - The scenes: rotated (27°) and scaled layers; nearest and bilinear; rounded clips HARD and SOFT; a nested clip
     chain; LAYER groups at opacity 0.5 with overlapping children; MULTIPLY; `ignore_alpha`; an underlay.
-  - The bound: at most ±2 per channel everywhere. Pixels where two soft edges meet may differ by more, but must be
-    fewer than the number of edge pixels in the scene.
-  - With RGBA16F, everything else must match exactly. If a driver lacks RGBA16F, the bound becomes ±1 per
-    overlapping layer.
+  - The conflation set: the CPU side marks every pixel where two or more layers have fractional coverage (some but
+    not all of the 64 sub-samples inside). Only these pixels may show the conflation difference.
+  - Outside the set, every pixel stays within the bound: ±1 per channel with RGBA16F, ±1 per overlapping layer with
+    RGBA8.
+  - Inside the set, pixels are exempt but counted. The count, and the largest difference there, are traced.
 - **Counters.** `gpu_compositions` counts D's compositions, and `cpu_compositions` must stay 0 for qualifying scenes
   after warm-up. A new counter, `gpu_scene_fallbacks`, carries a reason code (traced under `+dcomplayers`), so the
   tests check that a scene does not fall back.
@@ -200,7 +214,8 @@ swap chain and is released with it.
    step needs groups. Small, trace only.
 2. **D1, the route without groups.**
    - Layers, clips at any depth up to 8, SOFT and HARD, MULTIPLY and single-leaf LAYER groups.
-   - The float target, the shaders compiled ahead, the qualification and fallback counter, the tests above.
+   - The float target, the shaders compiled one per present after the first frame, the qualification and fallback
+     counter, the tests above, and the first- and second-frame timing.
    - `WINE_DCOMP_GPU=0` off switch.
    - This item's name collides with the parked d2d warm-up "D1". It goes into KNOWN_BUGS/STOCK_CHANGES as
      "D-GPU 1" to tell them apart.
