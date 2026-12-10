@@ -8996,4 +8996,9 @@ Why: a package DLL that creates XAML objects in its static initializers (Snippin
 the component's .NET runtime inside DllMain, and the runtime's new threads waited for the loader lock (deadlock). Windows
 has no runtime to start. Cost: none measurable on the Calculator (first window 2951 ms mean of 4 with the change, 3194
 without, spread about 850 ms; the component start is the same work, 123-144 ms warm, moved earlier); a process that is
-not packaged pays one token query, a packaged one without WinUI 2 also one package-record read.
+not packaged pays one token query, a packaged one without WinUI 2 also one package-record read. Limits: DLLs the
+executable imports statically still attach inside `loader_init`, before the hook, so the change covers package DLLs
+loaded after startup (Snipping Tool's `SnippingToolUI.dll` comes through `RoGetActivationFactory`), not a statically
+imported DLL that creates XAML in its DllMain. A failed component start does not stop the process: `start_component`
+logs the error and returns TRUE to `InitOnceExecuteOnce` without a factory, nothing is raised, the entry point runs,
+and XAML classes then answer CLASS_E_CLASSNOTAVAILABLE as before.
