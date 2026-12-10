@@ -6,6 +6,21 @@ Convention for experimental items: work that is complete and tested but has no c
 process may set it before then. One helper parses it: `__wine_experimental_enabled(name)` in `include/wine/experimental.h`. Each
 experimental entry below names its feature.
 
+## wined3d: client threads block on the command stream instead of yielding in a loop (BNPAD-17, Wine branch `claude/wined3d-cs-block` 0f6df4a2, 2026-12-10)
+
+* `dlls/wined3d/cs.c`, `wined3d_private.h`: `wined3d_cs_mt_finish` and `wined3d_resource_wait_idle` keep their 200
+  spins, then call `wined3d_cs_wait_tail`: the thread registers in `cs->client_waiters` and blocks with
+  `RtlWaitOnAddress` on the queue's tail. The CS wakes registered clients (`RtlWakeAddressAll`) after every tail
+  change while any are registered (a barrier on both sides), and always when it stops (teardown). The wait has a
+  100 ms safety timeout and is repeated; a timeout with a moved tail would be a missed wake and is reported with ERR.
+  wined3d has no device-loss state that stops the CS, so the tail keeps moving and waiters keep being woken.
+* `WINE_D3D_CS_CLIENT_YIELD=1` (`wined3d_main.c`) restores the yield loop (`NtDelayExecution(0)` = `NtYieldExecution`).
+* Why: the yield loop never blocked; on 2 CPUs a waiting thread took CPU from the command stream. Notepad on 2 CPUs,
+  first frame to text, median of 11 interleaved launches: 150 ms against 180 ms (8 CPUs: 150 against 150). In the
+  perf launches the yield-loop samples between frame and text fell from 112-121 to 5-10.
+* Tests: d3d11 and d2d1 pass at 64 and 32 bits in both modes, with no missed wakes. The d3d11 run has one command
+  that holds the CS for about 0.6 s (after the atomics tests): the waiter re-waits on the timeout.
+
 ## wined3d: a cheaper CPU DirectComposition compositor (F, `DCOMP_SURFACE_FRAMES.md`, Wine branch `claude/dcomp-cpu-fast` 4ce52880, 2026-12-10)
 
 * Files: `dlls/wined3d/swapchain.c`, `dlls/dcomp/tests/dcomp.c`.
