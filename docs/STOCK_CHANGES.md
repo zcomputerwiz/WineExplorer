@@ -8967,3 +8967,19 @@ the old lock as before. Test: `dlls/user32/tests/win.c` `test_layered_window_thr
 window with a system backdrop, UpdateLayeredWindow and SetWindowRgn from two threads, the test's own thread as the
 owner: with another owner it does not reproduce) and a watchdog thread reports a hang and ends the process after 40 s.
 Not an upstream-reported bug; the code is Wine's own, so the change is a candidate for upstream.
+
+## twinapi.appcore: Windows.ApplicationModel.AppInstance (BNPAD-21, Wine branch `claude/appinstance`, 2026-12-10)
+
+`include/windows.applicationmodel.idl`: `IAppInstance`, `IAppInstanceStatics` and the `AppInstance` runtime class (and
+their collection types), with a forward declaration of `Activation.IActivatedEventArgs` (the activation IDL imports
+this one). `dlls/twinapi.appcore`: new `app_instance.c`; `classes.idl`, `main.c`, `Makefile.in` register it;
+`core_view.c` (`launch_args_create`) and `core_application.c` (`launch_arguments`, `get_application_id`) are no longer
+static, so the class makes the same launch arguments CoreApplication gives its view. On Windows the class lives in
+execmodelclient.dll; this module already holds the application model's classes. Instance keys: a table per package
+family in a named section of the session (`Local\WineAppInstance-<family>`, guarded by a named mutex), one key per
+process, a dead process' key (or a reused process id, by creation time) dropped when the table is next read.
+`RecommendedInstance` is always NULL (only the shell sets one). Without an application identity it answers as Windows
+11 does (host probe): `GetActivatedEventArgs` and `FindOrRegisterInstanceForKey` STATUS_NOT_FOUND as an HRESULT, the
+latter before checking the key; `GetInstances` and `Unregister` APPMODEL_ERROR_NO_APPLICATION. Not done: `GetInstances`
+for a packaged process and `RedirectActivationTo` (FIXME, E_NOTIMPL). Test: twinapi.appcore `test_AppInstance` (the
+unpackaged answers), 134 tests, 0 failures at 64 and 32 bits.
