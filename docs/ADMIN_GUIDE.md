@@ -391,8 +391,8 @@ The repository provides comprehensive test suites in `installer/tests/` and `scr
 - `test_component_review.py`: Audits staged optional components and their license metadata.
 - `test_component_runtime_artifacts.py`: Verifies generated runtime artifacts for installed Windows components.
 - `test_component_terms.py`: Validates license agreement display and acceptance during component installation.
-- `test_fluent_acceptance.py`: Acceptance test verifying Fluent UI icon pack rendering and theme consistency.
-- `test_fluent_t1_cpl.py`: Tests Fluent UI icon integration inside Control Panel applets.
+- `lab/fluent-acceptance-capture.py`, `lab/fluent-cpl-capture.py`: screenshot captures of the Fluent icon pack in the
+  shell and in Control Panel applets (lab only: they end Xvfb and remount /tmp/.X11-unix; formerly `test_fluent_*.py`).
 - `test_g4_capacity.py` / `test_g4_capacity_maintenance.py`: Tests resource allocation capacity and texture memory limits under G4.
 - `test_g4_chromium_cache.py`: Verifies Chromium disk and shader cache persistence across sessions.
 - `test_g4_chromium_headful.py`: Validates Chromium visual rendering and GUI interaction.

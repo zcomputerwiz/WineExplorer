@@ -120,7 +120,7 @@ scripts/check-material-defaults.py      normalsuite
 src/dlls/wexhost/wex-window-v1.xml      normalsuite
 wine:dlls/winewayland.drv/wex-window-v1.xml  normalsuite
 wexcomp                                  normalsuite
-src/dlls/wexhost/*                      normalsuite,lab
+src/dlls/wexhost/*                      normalsuite,lab,py:scripts/test_oobe_bridge.py,py:scripts/test_oobe_review.py
 src/programs/wexelevate/*               normalsuite,lab
 src/programs/consent/*                  normalsuite,lab
 src/programs/tokenbroker/*              normalsuite
@@ -132,14 +132,30 @@ wine:include/wine/appservice_broker.h   normalsuite
 scripts/test_safemode.py                py:scripts/test_safemode.py
 installer/tests/popup-check.py          py:installer/tests/test_popup_check.py
 installer/tests/test_popup_check.py     py:installer/tests/test_popup_check.py
-installer/tests/*                       py:scripts/test_safemode.py
+installer/tests/*                       py:scripts/test_safemode.py,py:installer/tests/test_copydirs.py,sh:installer/tests/test-setup-common.sh
 scripts/wex-greeter.sh                  py:scripts/test_safemode.py,chain
-scripts/lib/wex-common.sh               py:scripts/test_safemode.py,normalsuite,chain
+scripts/lib/wex-common.sh               py:scripts/test_safemode.py,sh:scripts/test_wex_common.sh,normalsuite,chain
+scripts/test_wex_common.sh              sh:scripts/test_wex_common.sh
 scripts/wine-explorer-session.sh        sh:scripts/test_session_supervisor.sh,sh:scripts/test_session_init.sh,chain
 scripts/wine-explorer-wayland-session.sh sh:scripts/test_session_supervisor.sh,chain
 scripts/wine-explorer-session-common.sh sh:scripts/test_session_supervisor.sh,sh:scripts/test_session_init.sh,chain
 scripts/test_session_supervisor.sh      sh:scripts/test_session_supervisor.sh
 scripts/vmtest.py                       py:scripts/test_safemode.py
+
+# static unit tests of the helper scripts (seconds each; before 2026-12-09 no rule ran them)
+scripts/wex-components.py               py:scripts/test_component_review.py,py:scripts/test_component_terms.py,py:scripts/test_component_recovery.py,py:scripts/test_component_powershell.py,py:scripts/test_component_runtime_artifacts.py,py:scripts/test_component_uwp_xaml.py,py:scripts/test_component_uwp_frameworks.py,py:scripts/test_runtime_repairs.py,normalsuite
+scripts/test_component_*.py             py:scripts/test_component_review.py,py:scripts/test_component_terms.py,py:scripts/test_component_recovery.py,py:scripts/test_component_powershell.py,py:scripts/test_component_runtime_artifacts.py,py:scripts/test_component_uwp_xaml.py,py:scripts/test_component_uwp_frameworks.py
+scripts/test_runtime_repairs.py         py:scripts/test_runtime_repairs.py
+scripts/wexcommon.py                    py:scripts/test_wexcommon.py,normalsuite
+scripts/test_wexcommon.py               py:scripts/test_wexcommon.py
+scripts/wex-timesync1.py                py:scripts/test_timesync1.py,normalsuite
+scripts/test_timesync1.py               py:scripts/test_timesync1.py
+scripts/wexrootsvc.py                   py:scripts/test_wexrootsvc.py,normalsuite
+scripts/test_wexrootsvc.py              py:scripts/test_wexrootsvc.py
+scripts/assemble.py                     py:scripts/test_assembly_registration.py,normalsuite
+scripts/test_assembly_registration.py   py:scripts/test_assembly_registration.py
+scripts/check-oobe-captures.py          py:scripts/test_oobe_capture_audit.py
+scripts/test_oobe_*.py                  py:scripts/test_oobe_bridge.py,py:scripts/test_oobe_review.py,py:scripts/test_oobe_review_layout.py,py:scripts/test_oobe_capture_audit.py
 
 # what the image installs and boots
 installer/systemd/*                     chain
