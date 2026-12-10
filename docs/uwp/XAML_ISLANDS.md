@@ -4,8 +4,38 @@ Copyright 2026 WineExplorer contributors
 -->
 # XAML Islands for the system XAML: scope note (BNPAD-26, 2026-12-10)
 
-Status: design note only, nothing built. `PLAN_XAML.md` lists XAML Islands as a non-goal; this note is the input for
-deciding whether to change that.
+Status: approved 2026-12-10 (Orchestrator) with the design below: XamlShim's own child-window rendering, the opaque
+backdrop documented as a limit. Step 1 done (uno-uwp `wex/islands` 9d68a95d34, with the generator fix 34390da8b7);
+steps 2 to 4 open. `PLAN_XAML.md` listed Islands as a non-goal before this.
+
+## What Windows does (black-box host, Windows 11 26100)
+
+`C:\Excluded\island-host` (local only): an unpackaged Win32 program with a `maxversiontested` manifest,
+`InitializeForCurrentThread`, one `DesktopWindowXamlSource` with a `Grid` and a `TextBlock`, its own
+`PeekMessage` loop with `PreTranslateMessage`.
+
+- `InitializeForCurrentThread`: S_OK; a second call on the thread is S_OK with a different object. `Window.Current` is
+  an object on an island thread.
+- `get_WindowHandle` before `AttachToWindow`: S_OK, NULL. `AttachToWindow(host)`: S_OK; the island window is then a
+  child of the host, class `Windows.UI.Composition.DesktopWindowContentBridge`, style `WS_CHILD` (not visible),
+  extended style `WS_EX_NOREDIRECTIONBITMAP`, 0x0 at the host's client origin. The host's `SetWindowPos` with
+  `SWP_SHOWWINDOW` shows and sizes it; `XamlRoot.Size` follows the island window (444x261 for a 444x261 window at 96
+  DPI).
+- `AttachToWindow` a second time: S_OK, and the process later fails fast in `Windows.UI.Xaml.dll` (stowed
+  RO_E_CLOSED); programs do not do this, the shim need not copy it.
+- `Close` on the source destroys the island window.
+
+## Step 1: WindowsXamlManager (done)
+
+`InitializeForCurrentThread` starts the Uno host on the calling thread without Uno's message loop. Uno's dispatcher
+posts to a message-only window created on the host's thread (`Win32EventLoop`), so the program's own loop serves it.
+`Win32Host`'s loop ends once it has no windows and an empty queue; the shim marks it windowless before `Run` (its
+internal `ForceAllWindowsClosed`, Uno.Sdk 7.0.22, by reflection), so `Run` serves the queued start and returns. No
+change to Uno itself: XamlShim builds against the released Uno.Sdk, and a source-built Uno would be a large change for
+this. The call pumps the thread until Uno has launched (1.6 s on U1), then the program's `Application` gets its
+resources; no `OnLaunched`, as on Windows. A manager per call; `Close` keeps XAML up on the thread. One islands thread
+per process for now. Under Wine the black-box host gives Windows' answers (S_OK, distinct managers, `Window.Current`
+an object), and its loop runs on.
 
 ## Why
 
@@ -74,7 +104,8 @@ shows the backdrop.
 ## Size and steps
 
 Estimate: 600 to 1,000 new lines in XamlShim plus 150 to 300 in our Uno fork, about the size of the CoreWindow host
-work. Steps, each testable on its own:
+work. Step 1 needed no Uno change (about 130 lines in XamlShim); the island focus of step 3 is the likely Uno part,
+which would mean building XamlShim against the fork's own Uno for that piece. Steps, each testable on its own:
 
 1. `WindowsXamlManager` on the calling thread without `Run` or a loop takeover; Uno's dispatcher pumped from the
    program's loop. Test: a small MSVC Islands host (`InitializeForCurrentThread`, one `DesktopWindowXamlSource` with a
