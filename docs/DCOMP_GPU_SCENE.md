@@ -225,6 +225,38 @@ swap chain and is released with it.
    That takes Chromium's popups off the CPU.
 5. **Vulkan**, the same design in a Vulkan pipeline, as a separate item.
 
+## D0: the census (2026-12-10)
+
+Wine `claude/dcomp-scene-census` ad63f2a0, on F: `+dcomplayers` prints, for each scene the command stream takes
+(`dcomp_scene_apply`), the layer features above. It reads plain scene data and makes no win32u call. Run on U1 (s1184):
+Notepad twice, once as it starts and once while typing into the editor, plus the dcomp tests at 64 bits. Calculator
+and Chromium are not installed in that prefix, so they are not counted yet.
+
+| Source | Scenes | Feature set |
+| --- | --- | --- |
+| Notepad, both runs | 36 | all identical: 7 layers, 1 with content (a GPU snapshot), 5 SOFT, 5 bilinear, no clip, no group, no fade, no transform, whole-pixel offsets, premultiplied (not `ignore_alpha`) |
+| dcomp tests | 2696 | 2693 with no clip, no SOFT, no fade, no transform; 2 with a rotated, rounded-clip SOFT layer (F's test); 1 with a fade |
+
+Notepad's three island scenes (287x32, 1268x33, 1268x32) go to the CPU only because they are premultiplied: the narrow
+route requires `ignore_alpha`. Their other features are exact without sub-samples or filtering:
+
+- **SOFT at whole-pixel translation, without a clip.** Every pixel footprint maps to a whole texel square, so it is
+  either inside the frame or outside it. `dcomp_pixel_needs_aa` never says yes, and SOFT equals HARD.
+- **Bilinear at whole-pixel translation.** Every pixel centre maps to a texel centre, so the weights are 1 and 0, and
+  bilinear equals nearest.
+
+**Consequence for the steps.** D-GPU 1 starts with the subset that the census shows in use. Its scenes have only
+whole-pixel translations, any number of layers, MULTIPLY opacity or single-leaf LAYER groups, and no clip. SOFT and
+bilinear are allowed there, by the two arguments above. One GLSL program does it: a texel fetch, times opacity, with
+premultiplied blending over the underlay. It needs no float target: one blend per pixel with opacity 1 is exact in
+RGBA8, and with fades the bound is ±1 per overlapping layer as written. This takes all of Notepad's scenes and nearly
+all of the dcomp tests' scenes off the CPU. Clips, transforms, sub-pixel offsets and isolated groups follow as
+D-GPU 1b, with the float target and the full shader set as designed above. The census is repeated on Calculator and
+a Chromium popup before D-GPU 1b, when a prefix has them.
+
+On llvmpipe the gain for Notepad is bounded by what F left: about 72 ms of composition CPU per launch on 2 CPUs, plus
+one snapshot download per composition. The measurement in D-GPU 1 decides whether the software-renderer rule applies.
+
 ## Prior art
 
 - SceneFX 0.3 (wexcomp's base): rounded corners and per-layer opacity in fragment shaders. `corner_alpha.frag` uses a
