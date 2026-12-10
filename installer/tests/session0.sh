@@ -41,6 +41,8 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 REPO=$(cd "$HERE/../.." && pwd)
 export VMTEST_DIR=${VMTEST_DIR:-/tmp/vmtest}
 V=(python3 "$REPO/scripts/vmtest.py")
+. "$HERE/test-diag.sh"
+DIAG_NAME=session0
 SRC_DISK=$VMTEST_DIR/$SOURCE/disk.qcow2
 STATE=$VMTEST_DIR/$TEST
 OUT=$STATE/session0
@@ -104,6 +106,7 @@ trap cleanup EXIT
 fail() {
     echo "FAIL: $*"
     "${V[@]}" shot "$TEST" "$OUT/fail.png" >/dev/null 2>&1 || true
+    diag_on_fail
     exit 1
 }
 
@@ -135,6 +138,7 @@ if [ ! -f "$MNT/usr/local/share/wineexplorer/session0.enable" ]; then
     fail "the source was not installed from a session 0 image (no /usr/local/share/wineexplorer/session0.enable)"
 fi
 printf 'root:%s\n' "$(cat "$PWFILE")" | chroot "$MNT" chpasswd || fail "cannot set the root password"
+diag_install || fail "cannot install the stuck-state dump"
 detach
 
 # ---- the boot ----

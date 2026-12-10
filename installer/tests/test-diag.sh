@@ -17,6 +17,7 @@ DIAG_GUEST_DIR=usr/local/libexec/wex-tests
 diag_install() {
     local unit=$MNT/usr/lib/systemd/system src dir
     install -D -m 755 "$HERE/wex-stuck-dump.py" "$MNT/$DIAG_GUEST_DIR/wex-stuck-dump.py" || return 1
+    printf '%s\n' '# installer/tests/test-diag.sh' 'kernel.sysrq = 1' > "$MNT/etc/sysctl.d/90-wex-test-sysrq.conf" || return 1
     cat > "$unit/wex-test-stuck-dump.service" <<'EOF'
 # installer/tests/test-diag.sh, test images only
 [Unit]
@@ -88,4 +89,16 @@ diag_collect() {   # the stopped overlay is mounted at $MNT
 
 diag_clean() {   # the overlay is mounted read-write: forget the dumps, so that the next phase's failure shows its own
     rm -rf "$MNT"/var/log/wex-test
+}
+
+# For scripts that fail on the spot (session0.sh, elevation.sh): the capture, the stop and the disk copy in one call.
+# Needs running, attach (ro) and detach, and STATE.
+diag_on_fail() {
+    running "$STATE/disk.qcow2" || return 0
+    PHASE=${DIAG_NAME:-fail}
+    mkdir -p "$OUT"
+    diag_capture
+    "${V[@]}" key "$TEST" alt-sysrq-s >/dev/null 2>&1; sleep 3
+    "${V[@]}" stop "$TEST" >/dev/null 2>&1; sleep 3
+    if attach ro >/dev/null 2>&1; then diag_collect; detach; fi
 }
