@@ -367,3 +367,9 @@ XamlShim 0.3.6 (`wex-xamlshim-v0.3.6`, uno-uwp 1108e06d0c; `xamlshim-0.3.6-win-x
 registers a dependency property whose owner already has one of that name as a new, distinct property, as Windows does
 (BNPAD-24: Snipping Tool registers one twice in its DllMain). Its terms digest moved too, so the upgrade shows the terms
 again.
+
+XamlShim 0.3.7 (`wex-xamlshim-v0.3.7`, uno-uwp 698b726324; `xamlshim-0.3.7-win-x64.zip` 59890050 bytes, SHA-256
+d1b2b87f9333..., `xamlshim-0.3.7-win-x86.zip` 56099320 bytes, SHA-256 e665f01fd6f5..., terms SHA-256 03fd70ea5292...)
+adds XAML Islands (`WindowsXamlManager`, `DesktopWindowXamlSource`; BNPAD-26) and the ink control stand-ins (BNPAD-29):
+Snipping Tool shows its window. Calculator still opens its Standard view with the release candidate (U1, s1174b). Its
+terms digest moved, so the upgrade shows the terms again.
