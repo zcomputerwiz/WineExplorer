@@ -262,6 +262,7 @@ REPO=$(cd "$HERE/../.." && pwd)
 export VMTEST_DIR=${VMTEST_DIR:-/tmp/vmtest}
 V=(python3 "$REPO/scripts/vmtest.py")
 . "$HERE/nbd-connect.sh"
+. "$HERE/test-diag.sh"
 SRC_DISK=$VMTEST_DIR/$SOURCE/disk.qcow2
 STATE=$VMTEST_DIR/$TEST
 OUT=$STATE/safe-mode
@@ -414,8 +415,10 @@ fail() {
     # The VM is then stopped, not shut down: Alt+SysRq+W first logs the tasks that are blocked and where (a menu that
     # never showed: plymouthd, 2026-11-11), and Alt+SysRq+S writes this boot's journal to the disk, where journalctl
     # --directory can read it afterwards (the overlay allows every SysRq function, 90-wex-test-sysrq.conf)
+    # B93: the same key makes the guest's wex-test-stuck-dump.service write the state of the units, the bus and the
+    # blocked tasks to the serial port and the disk (no login needed), collected here before the VM is stopped
     if running "$STATE/disk.qcow2"; then
-        "${V[@]}" key "$TEST" alt-sysrq-w >/dev/null 2>&1 && sleep 2
+        diag_capture
         "${V[@]}" key "$TEST" alt-sysrq-s >/dev/null 2>&1 && sleep 3
     fi
     # the failed boot's journal, saved with the other evidence (the VM is stopped, so the disk can be read): the
@@ -426,6 +429,7 @@ fail() {
             journalctl --directory="$MNT/var/log/journal" -b 0 --no-pager -o short-monotonic \
                 > "$OUT/$PHASE-journal.txt" 2>&1 || true
             echo "  the guest's journal of this boot: $OUT/$PHASE-journal.txt ($(wc -l < "$OUT/$PHASE-journal.txt") lines)"
+            diag_collect
             detach
         fi
     fi
@@ -2758,6 +2762,8 @@ mkdir -p "$MNT/etc/systemd/system/serial-getty@.service.d" &&
     printf '%s\n' '# installer/tests/safe-mode.sh (B161)' '[Service]' 'Type=simple' 'TTYReset=no' 'TTYVHangup=no' \
         > "$MNT/etc/systemd/system/serial-getty@.service.d/wex-test-simple.conf" \
     || die "cannot set the serial getty's type"
+
+diag_install || die "cannot install the stuck-state dump and the debug logging"
 if [ -n "$PROBE_DIR" ]; then
     install -m 755 "$PROBE_DIR/safeboot-probe32.exe" "$PROBE_DIR/safeboot-probe64.exe" "$MNT$PROBES/" \
         || die "cannot install the Safe Mode probes"
@@ -3005,6 +3011,7 @@ for PHASE in "${PHASES[@]}"; do
         "${V[@]}" stop "$TEST" >/dev/null 2>&1 || true
     fi
     wait_off 60 || die "$TEST did not stop after $PHASE"
+    if [ "$rc" -ne 0 ] && attach rw >/dev/null 2>&1; then diag_clean; detach; fi
     if [ "$PHASE" = nowine ]; then hide_wine off || die "cannot put /usr/local/bin/wine back"; fi
     case "$PHASE" in vfailed|vlasttry|vgafailed) delay_logon off || die "cannot remove the logon delay" ;; esac
     if [ "$PHASE" = waylandfallback ]; then break_compositor off || die "cannot put wexcomp back"; fi

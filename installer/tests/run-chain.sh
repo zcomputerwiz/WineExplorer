@@ -211,6 +211,10 @@ run_job() {   # run_job STAGE FW
             [ -f "$f" ] && cp "$f" "$OUT/$name-$fw-$(basename "$f")"
         done
     fi
+
+    for f in "$VMTEST_DIR/$test"/safe-mode/*-stuck-state*.txt; do   # B93: the guest's state when a phase failed
+        [ -f "$f" ] && cp "$f" "$OUT/$name-$fw-$(basename "$f")"
+    done
     echo "$rc $(( ($(date +%s) - t0) / 60 ))" > "$OUT/$name-$fw.rc"
     # WSL keeps the page cache (the job's disk reads) from Windows until it is dropped; clean pages only
     sync

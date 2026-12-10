@@ -215,6 +215,17 @@ See [WEXDEV.md](WEXDEV.md) for exact commands, overrides, dependencies and accep
   first free NBD device, so run one at a time. Needs QEMU/KVM, qemu-nbd, Tesseract and ImageMagick; the VM ends
   stopped; evidence in `$VMTEST_DIR/TEST_VM/safe-mode/`. All six phases took about 13 minutes per firmware
   (2026-11-08).
+* B93 diagnostics (`installer/tests/test-diag.sh`, `wex-stuck-dump.py`, `diag-check.sh`): the `safe-mode.sh` overlay gets
+  `wex-test-stuck-dump.service` (test images only), LightDM with `-d`, accounts-daemon with `--debug` and logind with
+  `SYSTEMD_LOG_LEVEL=debug`. When a phase fails, `fail()` presses Alt+SysRq+W before it stops the VM; the guest then
+  writes the state of its units, the bus (a ping of AccountsService, logind and polkit, whose timeout tells a wedged
+  service from a slow one), the sessions, the LightDM and Xorg logs and the blocked tasks to the serial port and to
+  `/var/log/wex-test/` (needs no login and no D-Bus). The evidence directory gets `PHASE-stuck-state-serial.txt`
+  (read live) and `PHASE-stuck-state.txt` (read from the disk), and the failure line names them.
+  `VMTEST_DIR=DIR bash installer/tests/diag-check.sh SOURCE_VM` is the one check: it SIGSTOPs accounts-daemon five
+  seconds into a boot and verifies both files hold the whole dump (passed 2026-12-10 on `int-ra-bios`: the
+  accounts-daemon ping reports "Connection timed out"). Other test scripts (`session0.sh`, `elevation.sh`) can
+  source `test-diag.sh` the same way.
 * `scripts/vmtest.py` provides `start`, `stop`, `shutdown`, `shot`, `key`, `type`, `click`, `doubleclick`, `drag`, `clicktext`, `wait` and `sh` subcommands. It controls real VMs and disks; inspect its current source for exact arguments, disk locations, shutdown semantics and dependencies before use. `scripts/open_assets.py`, setup scripts, remaining `test_*`, `check-*`, `sysrun_*`, `wayland-pointer-move.c`, `reg-acl-probe.c` and other tools have not yet been individually verified in this catalog.
 
 ### wexbuild `/root`: snapshot reference

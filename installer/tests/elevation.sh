@@ -49,7 +49,28 @@ detach() {
 }
 cleanup() { detach; "${V[@]}" stop "$TEST" >/dev/null 2>&1 || true; }
 trap cleanup EXIT
-fail() { echo "FAIL: $*"; "${V[@]}" shot "$TEST" "$OUT/fail.png" >/dev/null 2>&1 || true; exit 1; }
+attach() {   # attach ro: the overlay's root file system on $MNT, read only (for diag_on_fail)
+    local part rootdev="" entry n
+    modprobe nbd max_part=16 || return 1
+    for entry in /sys/block/nbd*; do
+        if [ ! -e "$entry/pid" ]; then NBD=/dev/${entry##*/}; break; fi
+    done
+    [ -n "$NBD" ] || return 1
+    qemu-nbd --read-only --connect "$NBD" "$STATE/disk.qcow2" || { NBD=; return 1; }
+    udevadm settle 2>/dev/null || true
+    for n in $(seq 1 30); do
+        for part in "$NBD"p*; do
+            if [ -b "$part" ] && [ "$(blkid -o value -s TYPE "$part" 2>/dev/null)" = ext4 ]; then rootdev=$part; fi
+        done
+        [ -z "$rootdev" ] || break
+        sleep 1
+    done
+    mkdir -p "$MNT"
+    [ -n "$rootdev" ] && mount -o ro,noload "$rootdev" "$MNT" || { detach; return 1; }
+}
+. "$HERE/test-diag.sh"
+DIAG_NAME=elevation
+fail() { echo "FAIL: $*"; "${V[@]}" shot "$TEST" "$OUT/fail.png" >/dev/null 2>&1 || true; diag_on_fail; exit 1; }
 guest() { "${V[@]}" sh "$TEST" root "$PWFILE" "$1" --timeout "${2:-120}" 2>/dev/null | tr -d '\r'; }
 
 [ -f "$SRC_DISK" ] || fail "no disk $SRC_DISK"
@@ -94,6 +115,7 @@ mount "$rootdev" "$MNT" || fail "cannot mount the overlay"
 printf 'root:%s\n' "$(cat "$PWFILE")" | chroot "$MNT" chpasswd || fail "cannot set the root password"
 install -m 0755 "$STATE/elprobe.exe" "$MNT/opt/elprobe.exe"
 install -m 0700 "$HERE/elevation-guest.sh" "$MNT/root/el-guest.sh"
+diag_install || fail "cannot install the stuck-state dump"
 detach
 
 "${V[@]}" start "$TEST" >/dev/null || fail "QEMU did not start"
