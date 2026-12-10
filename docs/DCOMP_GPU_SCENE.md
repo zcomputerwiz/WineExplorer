@@ -266,8 +266,9 @@ a Chromium popup before D-GPU 1b, when a prefix has them.
   - Every one is inside D-GPU 1a's features.
   - The main window falls back only when its content frame exists only on the CPU ("gpu 0 cpu 1" in the census;
     reason `frame`).
-  - The select list was composed (CPU, 500x226), but it shows black on Xvfb. The app menu draws correctly. That is a
-    separate bug, not a census result.
+  - The select list was composed (CPU, 500x226) and draws correctly. It looked black only in `xwd -root` grabs, the
+    lab capture artifact of B136: a plain whole-root XGetImage of the same screen shows the list, and the popup's X
+    window is on top, unshaped and not redirected.
 - **Notepad, typing.** The earlier Notepad "typing" run did not type: `xdotool` was missing on U1, and the script
   discarded its errors. Installed and run again: 60 scenes with the same single feature set.
 
