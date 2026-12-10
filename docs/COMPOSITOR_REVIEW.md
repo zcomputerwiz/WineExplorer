@@ -105,7 +105,7 @@ DWM broker chain (`wine/server/dwm.c`, `dlls/dwmapi`, `src/programs/dwm`, `src/d
 
 wexhost (`src/dlls/wexhost`):
 
-- **H1. One X-macro list for the Unix call table (~190 lines):** the enum and the native and WoW64 tables are the same
+- **H1. One X-macro list for the Unix call table (~190 lines; done on `claude/d6-h1`, -281 +12 lines):** the enum and the native and WoW64 tables are the same
   list three times.
 - **H2. One thumbnail/Peek record** holding an X window id or a Wayland handle (~60 lines) instead of 8 KiB of Wayland
   records plus a borrowed X11 pointer.

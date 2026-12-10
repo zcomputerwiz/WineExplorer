@@ -173,21 +173,23 @@ class BridgeAbiTests(unittest.TestCase):
     def test_native_and_wow64_tables_preserve_lease_and_oobe_calls(self):
         header = (ROOT / 'src/dlls/wexhost/wexhost_unix.h').read_text()
         source = (ROOT / 'src/dlls/wexhost/unixlib.c').read_text()
-        enum = re.search(r'enum wexhost_funcs\s*\{(.*?)\};', header, re.S)
-        self.assertIsNotNone(enum)
-        names = re.findall(r'\bunix_\w+\b', enum.group(1))
-        self.assertEqual(names.pop(), 'unix_funcs_count')
-        expected = [name.removeprefix('unix_') for name in names]
-        expected[0] = 'unix_init_impl'
+        funcs = (ROOT / 'src/dlls/wexhost/wexhost_unix_funcs.h').read_text()
+        # one X-macro list gives the enum and both tables, so they cannot differ; check the list and its three users
+        pairs = re.findall(r'WEXHOST_UNIX_FUNC\(\s*(\w+)\s*,\s*(\w+)\s*\)', funcs)
+        self.assertEqual(pairs[0], ('unix_init', 'unix_init_impl'))
+        for name, function in pairs[1:]:
+            self.assertEqual(name.removeprefix('unix_'), function)
+        expected = [function for _, function in pairs]
         self.assertIn('lease_take', expected)
         self.assertIn('lease_release', expected)
         self.assertIn('oobe_review_start', expected)
         self.assertIn('oobe_review_cancel', expected)
+        self.assertEqual(len(set(expected)), len(expected))
+        self.assertRegex(header, r'enum wexhost_funcs\s*\{\s*#include "wexhost_unix_funcs\.h"\s*unix_funcs_count\s*\};')
         for table in ('__wine_unix_call_funcs', '__wine_unix_call_wow64_funcs'):
             with self.subTest(table=table):
-                body = re.search(re.escape(table) + r'\[\]\s*=\s*\{(.*?)\};', source, re.S)
-                self.assertIsNotNone(body)
-                self.assertEqual(re.findall(r'\b\w+\b', body.group(1)), expected)
+                self.assertRegex(source, re.escape(table) + r'\[\]\s*=\s*\{\s*#define WEXHOST_UNIX_FUNC\( e, f \) f,\s*'
+                                 r'#include "wexhost_unix_funcs\.h"\s*#undef WEXHOST_UNIX_FUNC\s*\};')
 
 
 class BridgeTests(unittest.TestCase):
