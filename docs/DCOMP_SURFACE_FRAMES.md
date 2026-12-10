@@ -112,6 +112,16 @@ EndDraw, Scroll, Resize and virtual Resize/Trim, under the dcomp device lock tha
 another device keep the Map readback (logged once). New counters in the private stats: `surface_snapshots`,
 `surface_reuses`, `surface_map_readbacks`, `surface_downloads`.
 
+**B+A measured (2026-12-09, U1 guest, s1184 at Wine b4c2ce74, 10 launches each, WSL VM load under 1.5 at each
+start, grabs 11-16 ms apart).** Tab strip to text: before 320-550 ms (median 410, mean 416); with B+A 320-740 ms
+(median 415, mean 433; the five quietest 378). No measurable change. A traced launch shows why: the readback stalls
+are gone (no stall follows an Unmap any more), but the threads wait as long as before (frame to text: 149, 104 and
+23 ms against 156, 132 and 35 ms), in the same three stalls per Commit (about 6 + 22 + 20 ms). These are the
+command-stream drains that remain per Commit: `wined3d_swapchain_set_target_scene` at prepare and at publish, and
+the drain after the clear-only present. On software GL the command stream is the bottleneck (it runs at 100% around
+the frame), so every drain costs the full queue. B+A is a prerequisite: without it, removing the drains (C) would
+still leave the Map waits. C is where the gain is.
+
 **Rejected.** Mapping with `D3D11_MAP_FLAG_DO_NOT_WAIT` and a staging ring (a pipelined readback): still a CPU copy and
 a CPU compositor per Commit, with a frame of latency; B is simpler and faster. Sharing the physical texture without a
 snapshot: a `BeginDraw` after Commit would tear the shown frame. Making surfaces swapchains: changes the DComp object
