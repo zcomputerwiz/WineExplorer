@@ -89,3 +89,26 @@ QueryInterface/AddRef/Release and `GetDesktopDpi` in the same millisecond, and m
 (the UI thread, 85699.011) and was ready at 85699.109. `GetDesktopDpi` at creation is common to most D2D users, so it
 announces nothing. Default-on therefore rests only on how common windowed, target-less D2D processes are against the
 gain.
+
+**Survey (2026-12-10).** Black-box: d2d1's own traces (`+timestamp,+d2d`) and the process working set 15 s after
+launch, flag on and off, three launches each, in a copy of the U1 Notepad prefix (s1184, guard 8dbf3be6) with
+Snipping Tool and Paint installed beside Notepad (lab copies, never in a repository).
+
+| Program | Factories | Own D2D devices | DC / HWND targets | Spare | Working set, flag on / off (MB) |
+| --- | --- | --- | --- | --- | --- |
+| Notepad 11.2609 | 8 | 2 | 1 / 0 | armed, taken by the editor's DC target | 773, 771, 777 / 773, 770, 772 |
+| Paint 11.2609 | 2 | 2 | 0 / 0 | armed at the second factory (the first had no window yet), never taken | 371, 369, 369 / 350, 349, 351 |
+| Snipping Tool 11.2609 | - | - | - | - | does not start in the lab (no D2D call before it exits) |
+
+What it shows: the spare's cost depends on whether the process uses the GPU anyway, not only on whether it has a DC
+target. Paint draws through D2D devices of its own on Direct3D (XAML, Win2D), so GL is loaded already and the unused
+spare costs about 19 MB, the device alone, not the 170 MB of the GL stack. The 170 MB case is a windowed process
+whose only GPU use would be the spare: D2D for WIC or geometry with no Direct3D at all. None of the three programs
+is one. WinUI and XAML programs, the main D2D users here, all bring their own Direct3D devices.
+
+So for default-on: the measured cost is about 19 MB per windowed D2D process that never makes a DC or HWND target
+(the XAML programs), against the head start of those that make one (Notepad's first text 140 against 260 ms after
+its first frame on 2 CPUs, above), and 170 MB only for a
+GPU-less windowed D2D process, which the survey did not find. A cheap way to drop even the 19 MB would be to arm
+only once a factory sees no `CreateDevice` on it before its first DC target, but Notepad makes its own devices too,
+so that test cannot tell Notepad from Paint; not proposed.
