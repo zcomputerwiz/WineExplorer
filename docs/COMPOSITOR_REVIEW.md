@@ -107,7 +107,7 @@ wexhost (`src/dlls/wexhost`):
 
 - **H1. One X-macro list for the Unix call table (~190 lines):** the enum and the native and WoW64 tables are the same
   list three times.
-- **H2. One thumbnail/Peek record** holding an X window id or a Wayland handle (~60 lines) instead of 8 KiB of Wayland
+- **H2. One thumbnail/Peek record (deferred: ABI change, no tests; revisit with a thumbnail/Peek test)** holding an X window id or a Wayland handle (~60 lines) instead of 8 KiB of Wayland
   records plus a borrowed X11 pointer.
 - **H3. A real identity record** for thumbnails and Peek instead of the 112-byte effects parameters; with H2 the
   duplicated rounding helper (`wexhost.c:986` = `wm.c:170`) goes too.
@@ -146,3 +146,15 @@ wexcomp (`wexcomp`, labwc fork):
 
 Each step: WoW64 build, the module's tests on both architectures, and for wexhost/wexcomp the visual probes
 (`scripts/compose-probe.c`, `scripts/check-wayland-dwm.sh`, `tests/wex/run*.sh`).
+
+## Measured follow-up: property requests of a Start menu open (2026-12-09, BINT-9)
+
+After the DWM backdrop flag (`claude/d6-dwm-prop-flag`) about 340 of the 2400 server requests of one Start menu open
+(14%; one run, `wayland-shell-cpu.sh` with `WINESERVER_TRACE`, idle share subtracted) are still property requests, nearly
+all finding nothing: `__wine_wayland_role` get 66+15, `__wine_wayland_native_host` get 64+14, remove of
+`__wine_wayland_native_focus` 32 and `_native_group` 28, `__wine_dwm_alpha` get 24, five more per-surface driver
+properties (render_scale set, resize_command, resize_serial, native_token, native_controller) 13 each,
+`__wine_dcomp_repaint_sink` 11, `__wine_wayland_window_handle` 10. A per-window bit needs a server field (a protocol
+change) and would save at most that 14%, about 15 ms of the 120 ms CPU a round: not enough on its own. Cheaper first
+step: the driver sets most of these itself, so it can keep its own per-window flags and skip the lookups; the cross-process
+ones (host, group, focus, set by wexhost) need the server only if that is not enough.
