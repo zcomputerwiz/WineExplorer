@@ -81,6 +81,11 @@ device itself is about 20 MB (the double-device case above). Releasing it return
 kept.
 
 **Still open before default-on.** A windowed process that uses D2D only for WIC or geometry still pays the GL stack.
-Two things decide default-on, not this batch: one Notepad `+d2d` trace, to see whether a call in the 400 ms between
-its factory and its DC target reliably comes before a target (arming there would spare those processes), and how
-common such processes are against the gain.
+
+Arming later, at a call that announces a target ("option 3"), does not work for Notepad. In the traced launch
+(`+timestamp,+d2d`) the editor thread creates its multithreaded `ID2D1Factory` at 85699.158, calls only
+QueryInterface/AddRef/Release and `GetDesktopDpi` in the same millisecond, and makes no other D2D call until
+`CreateDCRenderTarget` 543 ms later, when it takes the spare. The spare had been armed at the process's first factory
+(the UI thread, 85699.011) and was ready at 85699.109. `GetDesktopDpi` at creation is common to most D2D users, so it
+announces nothing. Default-on therefore rests only on how common windowed, target-less D2D processes are against the
+gain.
