@@ -6,6 +6,23 @@ Convention for experimental items: work that is complete and tested but has no c
 process may set it before then. One helper parses it: `__wine_experimental_enabled(name)` in `include/wine/experimental.h`. Each
 experimental entry below names its feature.
 
+## d2d1: a spare device created in the background, experimental `d2ddcspare` (`D2D_DC_SPARE.md`, Wine branch `claude/d2d-dc-spare` 90631efd + 0c551bcf, 2026-12-10)
+
+* Files: `dlls/d2d1/factory.c`.
+* What changed: with `WINE_EXPERIMENTAL=d2ddcspare`, the process's first `D2D1CreateFactory` submits one thread-pool
+  callback that creates the D3D10.1 device a factory makes for its DC, HWND and WIC render targets. The first factory
+  that needs such a device takes the spare (`InterlockedExchangePointer`); if it is not ready, the factory creates its
+  own device as before and never waits. An unused spare is released when d2d1 is unloaded by FreeLibrary; at process
+  exit it is left to the teardown, like the shader cache.
+* Off switch: off by default; only the experimental flag turns it on.
+* Why: device creation on the application's thread delayed Notepad's editor text. Notepad, first frame to text,
+  median of 11 interleaved launches: 2 CPUs 110 against 170 ms, 8 CPUs 130 against 160 ms.
+* Cost: about 170 MB resident in a process that creates a factory but no factory-device target (the spare is never
+  used); about 20 MB more when a target is created before the spare is ready (two devices). Not for default-on
+  without a guard.
+* Tests: d2d1 tests 0 failures at 64 and 32 bits with the flag on and off; a probe for the memory cost and for the
+  no-wait fallback (`D2D_DC_SPARE.md`).
+
 ## win32u: SendMessageCallback without a callback is a notification (B230 side finding, Wine branch `claude/smcb-notify-flags` c76b1441, 2026-12-05)
 
 * `dlls/win32u/message.c` `send_message_callback`: with a NULL callback the message is sent as `MSG_NOTIFY`, not
