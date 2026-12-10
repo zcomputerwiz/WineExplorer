@@ -3,7 +3,8 @@
 # D: a GPU route for the general DirectComposition scene (design note, 2026-12-10)
 
 Status: signed off by the Orchestrator (2026-12-10) with four amendments, all included here: the exactness bound,
-the shader compile timing, the conflation test set, and why the edge bound is exact. Nothing here is built. This is option D of `DCOMP_SURFACE_FRAMES.md`: "replace the CPU reference compositor, where the renderer
+the shader compile timing, the conflation test set, and why the edge bound is exact. D-GPU 1a (whole-pixel scenes)
+is built; the rest is not (see the last sections). This is option D of `DCOMP_SURFACE_FRAMES.md`: "replace the CPU reference compositor, where the renderer
 allows, with a GL pass". It comes after B+A (GPU snapshots of composition surfaces), C (publication without drains),
 E (the d2d1 shader cache) and F (the cheaper CPU compositor). The facts below are from Wine
 `claude/dcomp-cpu-fast` 4ce52880.
@@ -256,6 +257,65 @@ a Chromium popup before D-GPU 1b, when a prefix has them.
 
 On llvmpipe the gain for Notepad is bounded by what F left: about 72 ms of composition CPU per launch on 2 CPUs, plus
 one snapshot download per composition. The measurement in D-GPU 1 decides whether the software-renderer rule applies.
+
+## D-GPU 1a: whole-pixel scenes (2026-12-10)
+
+Wine `claude/dcomp-gpu-scene` 94b1ed97, on F (4ce52880). `swapchain_gl_composite_scene` runs in the GL present after
+the WGL layer route and the narrow opaque blit, and before the CPU compositor.
+
+**Qualification** (`dcomp_gpu_scene_qualify`, on the scene itself; reason codes `WINED3D_DCOMP_GPU_*` in
+`include/wine/wined3d.h`). The route takes a scene only when all of these hold:
+
+- every layer is `m11 = m22 = 1`, `m12 = m21 = 0`, with finite whole-number `m31`/`m32` (`floorf(m) == m`, the
+  rounding the CPU's whole-pixel arguments rely on);
+- no layer has a clip;
+- every LAYER group (opacity mode 0) whose effective opacity is below 1 holds at most one content layer; MULTIPLY
+  passes its opacity down;
+- at most 8 content layers draw (layers at effective opacity 0, and their subtrees, are skipped as the CPU skips
+  them);
+- each frame is valid on the GPU, B8G8R8A8 or R8G8B8A8 UNORM without a colour fixup, and its texture is at least the
+  frame's size;
+- the window is not layered, GLSL is 1.30 or later, and the program for that layer count is compiled.
+
+Anything else composes on the CPU: `gpu_scene_fallbacks` counts it and `gpu_scene_reason` keeps the last reason (in
+the private dxgi stats). `WINE_DCOMP_GPU=0` turns the route off (reason 1).
+
+**The pass.** One fragment program per content-layer count (1 to 8), unrolled. It starts from the CPU's underlay:
+`dcomp_capture_background` into the composite texture when there is a background and no opaque cover, else
+transparent black. Then, per layer and in drawing order, `texelFetch` at the pixel minus the layer offset, alpha
+forced to 1 for `ignore_alpha`, and `c = s*o + c*(1 - s.a*o)` in float, as `dcomp_blend`. The result is written once,
+without GL blending, to the drawable. SOFT and bilinear need no special case at whole-pixel offsets (D0).
+
+**Compile timing.** A program is compiled on the CS after a CPU-composed present, at most one per present, so the
+first frame never waits for it. Programs live in `wined3d_device_gl` and are deleted with the blitter.
+
+**Tests** (`dlls/dcomp/tests/dcomp.c`, `test_gpu_scene`):
+
+- Two scenes are composed with the route and in a `WINE_DCOMP_GPU=0` child, then compared on screen at 200x200:
+  - plain: a premultiplied, half-transparent swap chain under an opaque SOFT, bilinear surface;
+  - fade: the same scene, with the root MULTIPLY at 0.75 and the surface a single-leaf LAYER at 0.6.
+- Both scenes differ by 0 pixels at 64 and 32 bits. The bound would allow ±1 per layer with fades.
+- Four scenes must fall back, each with its reason: a clip, a 60.5 offset, a 1.5 scale, and a LAYER group at 0.5 with
+  two layers.
+- dcomp tests at both widths, route on and off: 0 failures. With the route on, 4094 tests at 64 bits and 4086 at 32
+  bits.
+
+**Startup timing.** Notepad on U1 (s1184, llvmpipe), 11 interleaved launches each way. "Frame" is the first grab with
+the tab strip drawn, "text" is the first with the editor text drawn, and "gap" is the time between them. The figures
+are medians. On 2 CPUs, 8 of 22 launches showed no window within 12 s (3 with the route on, 5 off): this is the known
+lab quirk, and those launches are left out.
+
+| | Route on | Route off |
+| --- | --- | --- |
+| 8 CPUs: frame / text / gap (ms) | 2580 / 2730 / 150 | 2560 / 2730 / 140 |
+| 2 CPUs: frame / gap (ms), n | 2655 / 120, 8 | 2680 / 180, 6 |
+| `wined3d_cs` threads' CPU in the first 10 s (ms, 6 launches each) | median 455 (230-790) | median 380 (270-690) |
+
+Notepad's scenes take the route: a traced launch compiles one program (1 layer), and no fallback follows. Startup does
+not change measurably on 8 CPUs. On 2 CPUs the second frame comes about 60 ms sooner, but there are too few launches
+to claim it. The CS threads' CPU is dominated by the application's own rendering, and its spread is wider than the
+composition's share (F left about 72 ms per launch). So the per-launch saving is under what this measurement can
+resolve, and there is no regression.
 
 ## Prior art
 

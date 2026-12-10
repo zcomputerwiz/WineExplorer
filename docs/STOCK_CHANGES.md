@@ -6,6 +6,23 @@ Convention for experimental items: work that is complete and tested but has no c
 process may set it before then. One helper parses it: `__wine_experimental_enabled(name)` in `include/wine/experimental.h`. Each
 experimental entry below names its feature.
 
+## wined3d: whole-pixel DirectComposition scenes composed in one GLSL pass (D-GPU 1a, Wine branch `claude/dcomp-gpu-scene` 94b1ed97, 2026-12-10)
+
+* `dlls/wined3d/swapchain.c`:
+  * `swapchain_gl_composite_scene`, called in `swapchain_gl_present` before the CPU compositor, composes in one
+    fragment pass the scenes that `dcomp_gpu_scene_qualify` accepts: whole-pixel translations, no clip, isolated
+    groups below opacity 1 with at most one layer, and at most 8 content layers on the GPU in 8-bit RGBA/BGRA.
+  * The pass does the CPU compositor's blend in its order, in float, over the same underlay.
+  * Other scenes fall back, counted in `gpu_scene_fallbacks` with the reason in `gpu_scene_reason` (the new fields of
+    `struct wined3d_dcomp_stats`, `WINED3D_DCOMP_GPU_*` in `include/wine/wined3d.h`).
+  * Programs are compiled after a CPU-composed present, one per present; `WINE_DCOMP_GPU=0` turns the route off.
+* `dlls/wined3d/wined3d_gl.h`, `device.c`: the programs live in `wined3d_device_gl` and are deleted with the blitter.
+* `dlls/wined3d/context_gl.c`: `wined3d_context_gl_unload_numbered_arrays` is no longer static.
+* `dlls/dcomp/tests/dcomp.c`: `test_gpu_scene` compares the route's pixels with a `WINE_DCOMP_GPU=0` child and
+  checks that a clip, a sub-pixel offset, a scale and a multi-layer group below opacity 1 fall back.
+* Why: Notepad's composition islands are premultiplied, so they missed the narrow opaque route and were composed on
+  the CPU. Design and measurements are in `docs/DCOMP_GPU_SCENE.md`.
+
 ## win32u: SendMessageCallback without a callback is a notification (B230 side finding, Wine branch `claude/smcb-notify-flags` c76b1441, 2026-12-05)
 
 * `dlls/win32u/message.c` `send_message_callback`: with a NULL callback the message is sent as `MSG_NOTIFY`, not
