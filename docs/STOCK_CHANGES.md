@@ -6,6 +6,15 @@ Convention for experimental items: work that is complete and tested but has no c
 process may set it before then. One helper parses it: `__wine_experimental_enabled(name)` in `include/wine/experimental.h`. Each
 experimental entry below names its feature.
 
+## wined3d: the narrow GPU route reads the layered style once per Commit (Wine branch `claude/dcomp-narrow-layered` 38b88be5, on cb3ece0f, 2026-12-10)
+
+* `dlls/wined3d/swapchain.c`, `wined3d_private.h`: `dcomp_gpu_scene` takes the target's `WS_EX_LAYERED` flag that
+  `dcomp_scene_publish` reads once per Commit (`app_layered` on the application side, `dcomp_target_layered` on the
+  CS) instead of calling `GetWindowLongW` on every present and CS pass. A window that turns layered without a later
+  Commit keeps the route until the next Commit, the limit D-GPU 1a accepted. `+dcomplayers` names why the route
+  refuses a scene and whether a bound present keeps its frame on the GPU (the D-GPU 1c diagnosis, folded in).
+  Tested on U1 (s1184): dcomp tests at both widths, GPU route on and off, 0 failures; Chromium's refusals unchanged.
+
 ## dcomp: the visual's X/Y offsets use the shared float-property helpers (COMPOSITOR_REVIEW C1, Wine branch `claude/dcomp-animated-float` cb3ece0f, on C4, 2026-12-10)
 
 * `dlls/dcomp/device.c`: SetOffsetX/Y and their animation setters use `dcomp_visual_set_float(_animation)`, Commit

@@ -347,6 +347,19 @@ to claim it. The CS threads' CPU is dominated by the application's own rendering
 composition's share (F left about 72 ms per launch). So the per-launch saving is under what this measurement can
 resolve, and there is no regression.
 
+## D-GPU 1c: dropped after its diagnosis (2026-12-10)
+
+1c was to upload Chromium's CPU-only main-window frame. Its trace (folded into Wine `claude/dcomp-narrow-layered`
+38b88be5) showed that both of Chromium's bound producers keep their frames on the GPU on every present, and that no
+dxgi staging readback happens. Both routes turn the scenes down for another reason: the target windows are
+`WS_EX_LAYERED` (1a's reason `window`).
+
+That is Windows' behaviour too. On the host, Edge's DirectComposition target is the GPU process's child
+`Intermediate D3D Window` with ex-style 0x00280024 (`NOREDIRECTIONBITMAP | LAYERED | TRANSPARENT | NOPARENTNOTIFY`),
+which is what Chromium creates under Wine. The top-level browser window is not layered on either system. A layered
+window that has no redirection bitmap and never sets layered attributes shows its DirectComposition tree like a
+plain window. Taking such targets onto the GPU is a smaller first part of D-GPU 3 ("3a"), scoped separately.
+
 ## Prior art
 
 - SceneFX 0.3 (wexcomp's base): rounded corners and per-layer opacity in fragment shaders. `corner_alpha.frag` uses a
