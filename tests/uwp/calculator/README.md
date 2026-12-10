@@ -361,3 +361,9 @@ setup installs x86 into `Xaml\x86` and registers it in the 32-bit view (`docs/uw
 The terms text of 0.3.5 differs from 0.3.4's, so its digest moved: a machine that accepted the earlier terms shows them
 again, and the upgrade waits until they are accepted. A version without x86 removes the 32-bit view's classes and
 `ComponentPath` along with `Xaml\x86`.
+
+XamlShim 0.3.6 (`wex-xamlshim-v0.3.6`, uno-uwp 1108e06d0c; `xamlshim-0.3.6-win-x64.zip` 59814696 bytes, SHA-256
+4b8cf08fa06c..., `xamlshim-0.3.6-win-x86.zip` 56024020 bytes, SHA-256 3592f408397f..., terms SHA-256 b572fdcc4af8...)
+registers a dependency property whose owner already has one of that name as a new, distinct property, as Windows does
+(BNPAD-24: Snipping Tool registers one twice in its DllMain). Its terms digest moved too, so the upgrade shows the terms
+again.
