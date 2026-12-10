@@ -228,7 +228,6 @@ C_ASSERT( FIELD_OFFSET(struct wm_clock_wait_params, err) == 12 );
 C_ASSERT( sizeof(struct wm_clock_wait_params) == 16 );
 extern NTSTATUS wm_clock(void *args);
 extern NTSTATUS wm_clock_wait(void *args);
-extern NTSTATUS wm_wait_frame(void *args);
 /* the Wayland frame clock: the shared page is filled on every frame event of the compositor (DwmFlush) */
 extern DWORD wayland_wm_set_clock(void *page);
 extern BOOL wayland_wm_composition(void);
@@ -264,7 +263,7 @@ struct wm_backend_ops
     unixlib_entry_t binding, get_capabilities;
     unixlib_entry_t effects, thumbnails, peek;   /* NULL: not supported by the backend */
     unixlib_entry_t apply_effects;              /* neutral policy, distinct from legacy handle effects */
-    unixlib_entry_t clock, wait_frame;
+    unixlib_entry_t clock;
 };
 extern const struct wm_backend_ops x11_wm_backend;
 extern const struct wm_backend_ops wayland_wm_backend;

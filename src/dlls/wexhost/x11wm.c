@@ -1585,5 +1585,5 @@ const struct wm_backend_ops x11_wm_backend =
     x11_wm_set_state, x11_wm_close, x11_wm_release, x11_wm_get_title,
     x11_wm_get_icon, x11_wm_stop, x11_wm_focus, NULL,
     NULL, x11_wm_capabilities, NULL, x11_thumbnails, x11_peek, x11_apply_effects,
-    x11_clock, wm_wait_frame
+    x11_clock
 };
