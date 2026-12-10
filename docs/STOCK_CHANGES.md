@@ -8830,3 +8830,16 @@ request and commit and the host rectangle kept after a resize use it. The other 
 No other file, no new header, no protocol change. Check: `scripts/wexbuild-root/wayland-frame-rounding.sh` compiles the
 driver's own mapping functions and sweeps 21168 window and margin combinations at scales 1.25 to 3 (0 outside, and 0 of 148176 native boxes that do not map back; the old
 mapping: 1486, the two cases above included).
+
+## winebus.sys: the SDL bus idles when it serves no device (BINT-8, 2026-12-09)
+
+`dlls/winebus.sys/bus_sdl.c`, about 35 lines: `sdl_bus_wait` called `SDL_WaitEventTimeout(&event, 10)` for ever; SDL2 implements
+that as a loop of 1 ms sleeps, so the winedevice host of winebus spent about 9 ms of CPU a second (1000 wakeups) on an idle
+desktop, with or without a joystick. Now, while the bus's own `device_list` (the devices winebus serves, not SDL's joystick
+count) is empty, the loop calls `SDL_PollEvent` (where SDL's hotplug detection runs) and waits 100 ms on a condition variable
+that `sdl_bus_stop` signals; as soon as a device is in the list the 10 ms path is the old one. Also `event.type` is set to 0
+before the loop (the old loop read it after a timeout without a value). A pad SDL sees but winebus does not serve (a hidraw
+one) is not in the list and so on the slow path, which loses nothing: its SDL events are ignored by winebus.
+Lab (uinput virtual Xbox 360 pad, 32-bit and 64-bit XInput probes, 3 plugs each): connect seen 210-230 ms after the plug
+(unchanged code: 200 ms), disconnect within 50 ms; winedevice 1 tick (10 ms) per 10 s idle and again after the unplug.
+Idle desktop (`wayland-shell-cpu.sh`, 25 s): all processes 390-420 ms before, 240 ms after.
