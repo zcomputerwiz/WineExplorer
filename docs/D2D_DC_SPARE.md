@@ -44,12 +44,35 @@ Resident memory:
 | Probe: a DC target created right after the factory (the double-device case) | 197-201 MB | 217-220 MB |
 
 - **Unused spare.** A process that creates a factory but never a DC, HWND or WIC target keeps an unused llvmpipe
-  device: about 170 MB. This is why the flag stays off by default. Default-on needs a guard first, for example
-  arming the spare only in a process with a window, or creating it lazily at the first GDI-interop call. That is a
-  later item.
+  device: about 170 MB. This is why the flag stays off by default. The window guard below spares processes without
+  a window.
 - **Double device.** When a target comes before the spare is ready, the target creates its own device without
   waiting (3 runs, `+d2d`: "takes the spare" 0 times, the spare finished afterwards). The late spare stays unused
   and costs about 20 MB more; the GL libraries are loaded by then.
 - In the probe, a DC target that takes a ready spare is created in 34-39 ms, against 290-330 ms cold.
 
 Tests: the d2d1 tests, 0 failures at 64 bits (25670 tests) and 32 bits (25234 tests), flag on and off.
+
+## The window guard (2026-12-10)
+
+Wine `claude/d2d-dc-spare-guard` 8dbf3be6, on 0c551bcf. Still off by default; it goes in a batch of its own after 1202.
+
+- `d2d_spare_device_start` arms the spare only when the thread creating the factory owns a window, or the process
+  has a top-level window (`EnumThreadWindows`, then `EnumWindows` filtered by process id). Otherwise it traces "not
+  armed" and leaves the start flag clear, so a later factory checks again.
+- Measured on U1 (s1184), resident memory 3 s after the factory, flag on: a console probe with a factory and no
+  window, 26 MB (195-197 MB before the guard; 26 MB with the flag off). A windowed probe still arms (199 MB), and a DC
+  target 3 s later takes the spare: created in 52-152 ms against 427-437 ms with the flag off.
+- The d2d1 tests: 0 failures at 64 bits (25670) and 32 bits (25234) with the flag on.
+
+**Idle release: built, measured, dropped.** A thread-pool timer released a spare that no target took after 10 s
+(`WINE_D2D_SPARE_IDLE_MS`, 0 in a second test run; the d2d1 tests passed both ways). The release ran, as traced, but
+the windowed probe stayed at 199 MB at 3 s and 200 MB at 14 s. The 170 MB is the GL stack the first device loads
+(libgallium and libLLVM pages, llvmpipe's JIT, the mesa heap), which Wine never unloads and glibc does not trim; the
+device itself is about 20 MB (the double-device case above). Releasing it returns nothing measurable, so it is not
+kept.
+
+**Still open before default-on.** A windowed process that uses D2D only for WIC or geometry still pays the GL stack.
+Two things decide default-on, not this batch: one Notepad `+d2d` trace, to see whether a call in the 400 ms between
+its factory and its DC target reliably comes before a target (arming there would spare those processes), and how
+common such processes are against the gain.

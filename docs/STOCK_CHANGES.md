@@ -22,6 +22,10 @@ experimental entry below names its feature.
   without a guard.
 * Tests: d2d1 tests 0 failures at 64 and 32 bits with the flag on and off; a probe for the memory cost and for the
   no-wait fallback (`D2D_DC_SPARE.md`).
+* Window guard (Wine `claude/d2d-dc-spare-guard` 8dbf3be6, 2026-12-10): the spare is armed only when the creating
+  thread owns a window or the process has a top-level window; a later factory checks again. A console process with a
+  factory stays at 26 MB with the flag on (195 MB before). Windowed processes that never make a factory-device target
+  still pay the GL stack (about 170 MB), so default-on stays undecided.
 
 ## win32u: SendMessageCallback without a callback is a notification (B230 side finding, Wine branch `claude/smcb-notify-flags` c76b1441, 2026-12-05)
 
