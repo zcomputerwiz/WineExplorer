@@ -6,6 +6,63 @@ Convention for experimental items: work that is complete and tested but has no c
 process may set it before then. One helper parses it: `__wine_experimental_enabled(name)` in `include/wine/experimental.h`. Each
 experimental entry below names its feature.
 
+## d2d1: shape shaders compiled once per process (E, `DCOMP_SURFACE_FRAMES.md`, Wine branch `claude/d2d-shader-cache` 3dde584d, 2026-12-09)
+
+* Files: `dlls/d2d1/device.c` (`d2d_device_init`, the cache), `d2d1_private.h`, `factory.c` (freed at DLL detach),
+  `tests/d2d1.c`.
+* What changed: the five shape vertex shaders and the pixel shader are compiled into a process-wide cache, one slot
+  per shader, filled under an `INIT_ONCE` (a second device on another thread waits for the first one's result). The
+  key is the whole compile input (source pointer, size and FNV-1a hash, entry point, profile, flags), checked on every
+  use. A failed compile is not cached; the device compiles directly and reports the error.
+* Off switch: `WINE_D2D_NO_SHADER_CACHE=1`.
+* Why: every D2D device compiled the same HLSL with `D3DCompile`, about 24 ms each on U1; Notepad creates three, one
+  inside the editor's first paint.
+* Tests: two devices created at once on two threads draw identical pixels. d2d1 tests 0 failures at 64 and 32 bits
+  with the cache on and off. The d2d1 test file with hundreds of devices: 13.0-16.9 s with the cache, 25.2-47.7 s
+  without.
+
+## wined3d, dxgi: composition scenes published without draining the command stream (C, `DCOMP_SURFACE_FRAMES.md`, Wine branch `claude/dcomp-scene-publish` da8d5dc1, 2026-12-09)
+
+* Files: `dlls/wined3d/swapchain.c`, `wined3d_private.h`, `include/wine/wined3d.h`, `dlls/dxgi/swapchain.c`,
+  `dlls/dcomp/tests/dcomp.c`.
+* What changed: a Commit drained the command stream three times (prepare, publish, and after the clear-only present).
+  The scene is now published in queue order: a queued callback (`dcomp_scene_apply`) swaps the command stream's scene
+  and puts the old one on a retired list, which only a thread holding `wined3d_mutex` releases
+  (`dcomp_scene_collect`), so textures are destroyed in queue order. The application side keeps its own view
+  (`app_scene`, `app_surface`, `app_background`); its frame pointers are kept alive by the latest published scene.
+  At most two scenes per swap chain wait besides the one shown (`DCOMP_MAX_PENDING_SCENES`); beyond that, or when dxgi
+  would refill a frame a queued scene still holds, the committing thread waits for the command stream to take one
+  scene, not for the whole queue. A producer's frame is published with a release store and read with an acquire load.
+  A revoke publishes an empty scene first. Allocation and resize keep their drains. New private counters
+  `scene_drains`, `scene_waits`.
+* Off switch: `WINE_DCOMP_DRAIN=1` restores the three drains.
+* Why: on software GL each drain cost the whole queue; Notepad's UI and compositor threads waited about 250 ms between
+  the tab strip and the text. Tab strip to text, 10 launches each: median 370 → 180 ms.
+* Tests: dcomp, no drain per Commit after warm-up (`scene_drains`); a stress context of 200 Commits with draws on
+  another thread and a revoke halfway, at 64 and 32 bits, also under `warn+heap` (about 186 queue-bound waits in 200
+  Commits); releasing a swap chain with Commits still queued. In batch 1199 (Wine 29c83fa2).
+
+## dcomp, dxgi, wined3d: composition surfaces as GPU snapshots, copied only when drawn (B+A, `DCOMP_SURFACE_FRAMES.md`, Wine branch `claude/dcomp-surface-snapshots` a42b1584, 2026-12-09)
+
+* Files: `dlls/dcomp/device.c` (draw generation per surface, `IWineDCompSurface::get_generation`),
+  `dlls/dxgi/swapchain.c`, `resource.c`, `dxgi_private.h`, `include/wine/winedxgi.idl`, `dlls/wined3d/swapchain.c`
+  (`wined3d_dcomp_frame_create_from_texture`), `wined3d.spec`, `wined3d_private.h`, `include/wine/wined3d.h`,
+  `dlls/dcomp/tests/dcomp.c`.
+* What changed: every Commit read every composition surface back with a blocking `Map(READ)`. A surface on the
+  producer's device is now copied on the device's command stream, behind the draw it ended, and an unchanged surface
+  reuses its copy: dcomp counts each surface's draws (BeginDraw, EndDraw, Scroll, Resize, Trim) under the device lock
+  Commit holds, and dxgi keeps at most two frames per surface of the scene (memory bound: twice the scene's surface
+  sizes). Entries of surfaces that left the scene are dropped at the next prepare; all are dropped on revoke or
+  swap-chain release. Surfaces of another device keep the readback (logged once). New private counters
+  `surface_snapshots`, `surface_reuses`, `surface_map_readbacks`, `surface_downloads`.
+* Off switch: none. Surfaces of another device take the old readback path.
+* Why: the readbacks made the committing threads wait for the renderer at every Commit (Notepad: about 300 ms of such
+  waits between the tab strip and the text). On its own B+A moved the wait into the command-stream drains (median 410
+  against 415 ms); C removes those.
+* Tests: dcomp `test_surface_snapshots` (snapshots for drawn surfaces and reuses for unchanged ones, by the
+  counters, and the screen after each Commit) and its thread context. Batch 1198 (Wine development adf3de0e): dcomp, d3d11, d3d10core and d2d1
+  0 failures at 64 and 32 bits; dxgi at its baseline (67).
+
 ## win32u: SendMessageCallback without a callback is a notification (B230 side finding, Wine branch `claude/smcb-notify-flags` c76b1441, 2026-12-05)
 
 * `dlls/win32u/message.c` `send_message_callback`: with a NULL callback the message is sent as `MSG_NOTIFY`, not
