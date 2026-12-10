@@ -360,6 +360,55 @@ which is what Chromium creates under Wine. The top-level browser window is not l
 window that has no redirection bitmap and never sets layered attributes shows its DirectComposition tree like a
 plain window. Taking such targets onto the GPU is a smaller first part of D-GPU 3 ("3a"), scoped separately.
 
+## D-GPU 3a: layered targets without a redirection bitmap (2026-12-10)
+
+Wine `claude/dcomp-gpu-noredir-layered` d1988811 (the test 323a1a40, then the change), on 38b88be5.
+
+**Windows (host probe, Windows 11 26300).** A white `WS_POPUP` parent with a 200x150 child as the DirectComposition
+target, showing a red premultiplied surface; after the Commit and `DwmFlush`, the screen pixel and
+`PrintWindow(PW_RENDERFULLCONTENT)` at the child's centre agree in every case. The probe is our own C++ (MSVC; the
+SDK's `dcomp.h` is C++ only) with a manifest declaring Windows 8, which a layered child needs; it is kept off the
+repository and described here. Pixels are `COLORREF` values (0xBBGGRR): 0x0000ff is red.
+
+| Child ex-style | Layered call | GetLayeredWindowAttributes | Pixel at the child |
+| --- | --- | --- | --- |
+| `NOREDIRECTIONBITMAP` | none | fails (87) | 0x0000ff: the tree |
+| `NOREDIRECTIONBITMAP \| LAYERED` | none | fails (0) | 0x0000ff: the tree, as plain |
+| `NOREDIRECTIONBITMAP \| LAYERED` | SLWA, `LWA_ALPHA` 128 | succeeds | 0x7f7fff: red at 0.5 over the white parent |
+| `NOREDIRECTIONBITMAP \| LAYERED` | ULW (opaque green) before the target | fails (0) | 0x0000ff: the tree; the ULW bitmap is not shown |
+| `NOREDIRECTIONBITMAP \| LAYERED` | ULW after the Commit | fails (0) | 0x0000ff: the tree |
+| `NOREDIRECTIONBITMAP \| LAYERED`, no target | ULW | fails (0) | 0x00ff00: the ULW bitmap |
+| `LAYERED`, no target | ULW | fails (0) | 0x00ff00: the ULW bitmap |
+
+So, for a layered target without a redirection bitmap, no attributes and ULW behave like a plain window, and SLWA's
+constant alpha multiplies the tree. It is the target that hides the ULW bitmap: without one, the bitmap shows.
+
+**What changed.** One helper, `dcomp_window_layered`, read once per Commit on the application thread
+(`dcomp_scene_publish`, as 1a's style read), decides whether a target counts as layered: `WS_EX_LAYERED`, except a
+`WS_EX_NOREDIRECTIONBITMAP` window that has no colour key and no alpha below 255 from SetLayeredWindowAttributes. The
+server's layered info, which `GetLayeredWindowAttributes` reads, is set only by SetLayeredWindowAttributes;
+UpdateLayeredWindow never sets it (and fails once it is set), so ULW and none both read as "not layered". The same
+helper decides the GPU route (1a and the narrow route; reason `window` otherwise) and the CPU path's underlay
+(`dcomp_background_for_window`): such a target now takes its parent's pixels, as a plain `NOREDIRECTIONBITMAP` child
+does, instead of black (BNPAD-18). That changes CPU-path pixels too, with the route off.
+
+Limit, as for 1a: an SLWA call after the last Commit is seen at the next Commit.
+
+**Wine before and after** (dcomp test `test_gpu_scene_layered`: the test_gpu_scene pair, a translucent swap chain A
+and an opaque surface B, on a `NOREDIRECTIONBITMAP | LAYERED` child covering a white parent; 0xRRGGBB screen pixels,
+the same at 64 and 32 bits, route on and off):
+
+| Case | Windows | Wine before | Wine after | Reason after |
+| --- | --- | --- | --- | --- |
+| none | A 0xbf80ff, outside white | A 0x400080, outside black | as Windows | 0 (GPU) |
+| ULW before the target | the tree | the green bitmap everywhere | the green bitmap (BNPAD-19, todo_wine) | 0 (GPU) |
+| SLWA 128 | tree at 0.5 over white | no alpha, over black | unchanged (BNPAD-20, todo_wine) | 9 `window` |
+| SLWA 255 | as none | as none | as Windows | 0 (GPU) |
+
+Tests: dcomp at 64 and 32 bits, route on and off, 0 failures (4267 and 4265 tests with the route on), 10 todo. Not
+in 3a: BNPAD-19 needs win32u's layered surface to give way to a DirectComposition target (its own batch), and
+BNPAD-20 is child window alpha, low priority.
+
 ## Prior art
 
 - SceneFX 0.3 (wexcomp's base): rounded corners and per-layer opacity in fragment shaders. `corner_alpha.frag` uses a
