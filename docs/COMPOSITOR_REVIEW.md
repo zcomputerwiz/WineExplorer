@@ -114,7 +114,7 @@ wexhost (`src/dlls/wexhost`):
 - **H4. One clock wait** (the backend wait slot only forwards) and one "publish without the composed flag" helper.
 - **H5. One lock for X11 effects**, and helpers in `compose.c` for the window-id guard, the shadow/backdrop property
   writes and `paint_window`'s three clip-and-composite blocks.
-- **H6. The protocol XML.** `wex-window-v1.xml` exists three times: wexhost's and wexcomp's are identical (version 15),
+- **H6. The protocol XML (done on `claude/d6-h6`: `scripts/check-wex-protocol-xml.sh`; wexhost's copy had fallen to version 18, now the compositor's 19).** `wex-window-v1.xml` exists three times: wexhost's and wexcomp's are identical (version 15),
   Wine's is a version-11 subset. Make wexcomp's canonical, keep Wine's byte-identical (a stock change), and check it
   with a script.
 - Already clean: the `wm.c` start/stop state machine, `wayland_zones.c`, `wloutput.c`. Three "left open" items of
