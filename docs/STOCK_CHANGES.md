@@ -8817,3 +8817,19 @@ Wine `claude/failfast-trace` b2f17d80 (34c3b2c5 and b2f17d80; on development 5fe
   fail-fast raised while another thread holds that lock waits for it before terminating (review note, accepted).
 - Lab (U1, s1184, both widths built): it named BNPAD-14 as CoreMessagingXP's own fail-fast (code 0xe0464645 at
   CoreMessagingXP.dll+0x6279, no parameters, last error 0).
+
+## win32u: the DWM backdrop property is read only in a process that has set one (BINT-9, 2026-12-09)
+
+`dlls/win32u/dce.c` (`get_dwm_backdrop`), `window.c` (`NtUserSetProp`), `ntuser_private.h`, about 10 lines. `get_dwm_backdrop`
+looked up `__wine_dwm_backdrop` on every window surface flush, a `get_window_property` server request that nearly always
+finds nothing (a Start menu open: about 1600 of about 3000 property requests). Now `NtUserSetProp` records, in a process
+flag, that this process has set the property, and the flush skips the lookup until then. Cross-process: only dwmapi sets
+the property, and it refuses windows of other processes (`dwmapi_main.c`, `GetWindowThreadProcessId` checks), so a flag per
+process is exact; a program that SetProps the name itself on its own window sets the flag too. The Wayland role, host,
+group and focus properties are set by wexhost and wexshell across processes and are not covered (a per-window bit would
+be needed); `__wine_dwm_alpha` (read by winewayland.drv, uxtheme and wined3d) is not covered either.
+Lab (5 Start menu rounds, `wayland-shell-cpu.sh`, one run each, whole run traced): requests 64986 to 61492, property
+requests 6960 to 3600, backdrop lookups 1644 to 0; CPU of the step: wineserver 340 to 240 ms, explorer 230 to 200 ms, all
+processes 680 to 500 ms (noisy, load 0.5). Tests, both widths: win32u `win32u` 0 failures; user32 `win` the same two
+failures as before the change (SendInput and the transparent-window hit test, Xvfb); d3dkmt fails on missing GL extensions
+in the lab, as it does not touch this code.
