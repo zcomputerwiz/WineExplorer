@@ -6,6 +6,12 @@ Convention for experimental items: work that is complete and tested but has no c
 process may set it before then. One helper parses it: `__wine_experimental_enabled(name)` in `include/wine/experimental.h`. Each
 experimental entry below names its feature.
 
+## dcomp: one macro for the lock-and-call wrappers (COMPOSITOR_REVIEW C5, Wine branch `claude/dcomp-inline-locked` ec0f96c7, on C2, 2026-12-10)
+
+* `dlls/dcomp/device.c`: `DCOMP_LOCKED_METHOD` generates the twelve methods (eleven of `IDCompositionVisual2`,
+  `IDCompositionTarget::SetRoot`) that took the device lock around their `_locked` body; -91 lines, no behaviour change.
+  Tested on U1 (s1184): dcomp tests at both widths with the GPU route on and off, 0 failures.
+
 ## dcomp, dxgi, wined3d: the scene binding split into prepare, activate and revoke (COMPOSITOR_REVIEW C2, Wine branch `claude/dcomp-scene-iface` ffb48ca6, on D-GPU 1a, 2026-12-10)
 
 * `include/wine/winedxgi.idl`: `IWineDCompSwapChain` has `prepare_scene(scene)` (NULL drops a prepared scene),

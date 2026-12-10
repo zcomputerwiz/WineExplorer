@@ -78,11 +78,20 @@ DComp and DXGI (`wine/dlls/dcomp`, `dxgi`, `wined3d`):
 - **C2. Commit does the GPU readback once.** `dcomp_binding_target_scene` rebuilds every layer (a staging copy and Map
   per surface) and WineD3D then publishes the scene prepared earlier: a wasted readback per surface per Commit. Split
   the scene interface into prepare / activate / revoke and drop its redundant `HWND` argument.
+  Done: the readback once in fb2d3f6d; the split interface on Wine `claude/dcomp-scene-iface` ffb48ca6 (2026-12-10,
+  batch 1205).
 - **C3. One walk for validate and collect (~120 lines)**, with a `dcomp_matrix_multiply` helper and the content kind
   looked up once instead of four times.
 - **C4. One surface vtable (~110 lines)** instead of three plus two sets of forwarding methods.
 - **C5. Inline the nine single-caller `*_locked` functions (~100 lines).**
+  Done another way (Wine `claude/dcomp-inline-locked` ec0f96c7, 2026-12-10, batch 1205, -91 lines): the twelve single-caller
+  ones are bodies under identical lock-and-call wrappers; one `DCOMP_LOCKED_METHOD` macro generates the wrappers, so
+  no body with early returns had to learn to release the lock.
 - **C6. One layer geometry struct** shared by `dcomp_layer.h` and `wined3d.h` (they are field-for-field copies).
+  Dropped 2026-12-10 (Orchestrator agreed): sharing it renames about 140 field accesses (110 in wined3d's
+  `swapchain.c`) to remove about 25 lines of copying in dxgi, and the structs are not copies (offsets and
+  `has_transform` only on the dcomp side, swapchain and frame only on the wined3d side). Revisit with C1 if it touches
+  the same fields.
 
 DWM broker chain (`wine/server/dwm.c`, `dlls/dwmapi`, `src/programs/dwm`, `src/dlls/wexshell/dwm_bridge.c`):
 
