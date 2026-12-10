@@ -6,7 +6,7 @@ Convention for experimental items: work that is complete and tested but has no c
 process may set it before then. One helper parses it: `__wine_experimental_enabled(name)` in `include/wine/experimental.h`. Each
 experimental entry below names its feature.
 
-## d2d1: a spare device created in the background, experimental `d2ddcspare` (`D2D_DC_SPARE.md`, Wine branch `claude/d2d-dc-spare` 90631efd + 0c551bcf, 2026-12-10)
+## d2d1: a spare device created in the background, on by default (`D2D_DC_SPARE.md`, Wine branch `claude/d2d-dc-spare` 90631efd + 0c551bcf, 2026-12-10)
 
 * Files: `dlls/d2d1/factory.c`.
 * What changed: with `WINE_EXPERIMENTAL=d2ddcspare`, the process's first `D2D1CreateFactory` submits one thread-pool
@@ -26,6 +26,13 @@ experimental entry below names its feature.
   thread owns a window or the process has a top-level window; a later factory checks again. A console process with a
   factory stays at 26 MB with the flag on (195 MB before). Windowed processes that never make a factory-device target
   still pay the GL stack (about 170 MB), so default-on stays undecided.
+* Default-on (Wine `claude/d2ddcspare-default-on` aa47ac51 on 8dbf3be6, batch 1202; owner decision 2026-12-10): the
+  spare is on without any variable; `WINE_D2D_NO_DC_SPARE=1` (any value but empty or `0`) turns it off, as
+  `WINE_D3D_CS_CLIENT_YIELD=1` does for BNPAD-17; `WINE_EXPERIMENTAL=d2ddcspare` is no longer read, so the item is no
+  longer experimental and the bullets above that say "with the flag" now describe the default. Grounds (survey in
+  `D2D_DC_SPARE.md`): about 19 MB for a windowed program that never takes the spare (Paint: its own Direct3D already
+  loads GL), against Notepad's first text 140 instead of 260 ms on 2 CPUs; the 170 MB case (windowed, no Direct3D of
+  its own) was not found. d2d1 tests 0 failures at 64 and 32 bits.
 
 ## win32u: SendMessageCallback without a callback is a notification (B230 side finding, Wine branch `claude/smcb-notify-flags` c76b1441, 2026-12-05)
 

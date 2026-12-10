@@ -2,9 +2,19 @@
 <!-- Copyright 2026 WineExplorer contributors -->
 # d2ddcspare: D2D's device created in the background (2026-12-10)
 
-Status: built and measured. Wine `claude/d2d-dc-spare` 90631efd plus the comment fix 0c551bcf, on F 4ce52880.
-Approved for batch 1202, off by default (`WINE_EXPERIMENTAL=d2ddcspare`). Background: the "device creation" item of
-`DCOMP_SURFACE_FRAMES.md` (part 1 of "Next: the editor thread").
+Status: on by default from batch 1202 (owner decision, 2026-12-10, after the survey below). Wine
+`claude/d2d-dc-spare` 90631efd plus the comment fix 0c551bcf, on F 4ce52880; the window guard 8dbf3be6; default-on
+aa47ac51 (`claude/d2ddcspare-default-on`). Off switch: `WINE_D2D_NO_DC_SPARE=1` (any value but empty or `0`), read
+until the spare is armed, in the way of `WINE_D3D_CS_CLIENT_YIELD` (BNPAD-17); `WINE_EXPERIMENTAL=d2ddcspare` is no
+longer read. Background: the "device creation" item of `DCOMP_SURFACE_FRAMES.md` (part 1 of "Next: the editor thread").
+
+**The decision.** Notepad's first text comes 140 ms after its first frame with the spare against 260 ms without (2
+CPUs, median, "The window guard" below). The price is about 19 MB in a windowed program that makes D2D factories but
+never a DC or HWND target (Paint in the survey: its own Direct3D devices already load GL, so the spare adds only the
+device). The 170 MB case, a windowed D2D program with no Direct3D of its own, was not found among the programs
+surveyed; a process without a window arms no spare. Verified at aa47ac51 on U1: with no variable Notepad's editor
+takes the spare, with `WINE_D2D_NO_DC_SPARE=1` no spare is made; d2d1 tests 0 failures at 64 and 32 bits (no display:
+166 skipped at each width).
 
 ## Why
 
