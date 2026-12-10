@@ -187,6 +187,34 @@ the underlay), so the `layer_count` trick goes.
   the refill waits for the oldest retired scene of that swap chain. That is a per-scene fence, not a whole-queue
   drain, and it limits the lag the same way frame latency limits presents. Frames stay at two per surface.
 
+*Conditions of the Orchestrator's sign-off (2026-12-09), part of the design.*
+
+1. **Queue bound.** Commits without presents could queue `set_scene` operations, and retire scenes, faster than the
+   CS runs them. Each swap chain allows at most 3 scene objects that are queued, current on the CS, or retired and
+   not yet collected. A publish that would make a fourth first collects the retired list. If that is still not
+   enough, it waits on the fence of the oldest queued `set_scene` (signalled when the CS runs it), not on a drain.
+   The bound covers composite textures and backgrounds as well as frames.
+2. **Collection when idle.** Retired scenes are collected at every application entry: prepare, publish, present,
+   dxgi's frame refill, `get_dcomp_stats`, and swap chain and device destruction. An application that commits once
+   and never calls again keeps at most the scene it replaced, plus its textures and frames, until the swap chain
+   goes. Condition 1 bounds that, and it is the same hold as today's `prepared_scene`.
+3. **Producer frames, both sides.** The application side publishes a producer's `dcomp_frame` with a release store.
+   The CS side reads it with an acquire load (`ReadAcquire` on the pointer, once per present). If a producer is
+   destroyed while one of its presents is queued, its swap chain's final release already drains
+   (`wined3d_swapchain_decref`), so the queued present runs first. Its `dcomp_frame` stays alive through the
+   references of the scenes that name it, with `owner` cleared to NULL, as today. The last scene to drop it frees it
+   on the application side.
+4. **"Application thread" means any thread that holds `wined3d_mutex`.** dcomp's Commit and the surface draws run on
+   different threads, and both enter WineD3D only under `wined3d_mutex`. Scene and frame reference counts change
+   only under it. Lock order: `wined3d_mutex`, then the retired-list lock. Nothing else is ever taken while the
+   retired-list lock is held: no `wined3d_mutex`, no other lock, no allocation, no call out. The CS thread takes
+   only the retired-list lock, to append.
+5. **The tests fail, not print.** `scene_drains` greater than 0 per Commit after warm-up fails the dcomp test. The
+   200-Commit stress context runs at 64 and 32 bits.
+6. **Rollback switch for one batch.** `WINE_DCOMP_DRAIN=1` restores the three drains, with the new objects still in
+   place, so a field regression can be told apart from the rest of C. It is removed after C has run clean in one
+   batch.
+
 *Cross-device.* Two devices have two queues; neither the drains nor `set_scene` order them against each other. That
 is unchanged.
 
