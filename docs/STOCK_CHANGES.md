@@ -6,6 +6,18 @@ Convention for experimental items: work that is complete and tested but has no c
 process may set it before then. One helper parses it: `__wine_experimental_enabled(name)` in `include/wine/experimental.h`. Each
 experimental entry below names its feature.
 
+## dcomp, dxgi, wined3d: the scene binding split into prepare, activate and revoke (COMPOSITOR_REVIEW C2, Wine branch `claude/dcomp-scene-iface` ffb48ca6, on D-GPU 1a, 2026-12-10)
+
+* `include/wine/winedxgi.idl`: `IWineDCompSwapChain` has `prepare_scene(scene)` (NULL drops a prepared scene),
+  `activate_scene(target)` and `revoke_scene()` instead of `set_target_scene(target, scene)` and
+  `prepare_target_scene(target, scene)`: the window was already in the scene, and activation took a scene it never read.
+* `dlls/wined3d/swapchain.c`, `wined3d.spec`, `include/wine/wined3d.h`: `wined3d_swapchain_prepare_target_scene`,
+  `wined3d_swapchain_activate_target_scene` and `wined3d_swapchain_revoke_target_scene` replace
+  `wined3d_swapchain_set_target_scene(swapchain, scene, prepare)`; one static helper keeps the old body.
+* `dlls/dxgi/swapchain.c`, `dlls/dcomp/device.c`: the callers. No behaviour change; the readback-once half of C2 is
+  fb2d3f6d. Tested on U1 (s1184): dcomp tests at both widths with the GPU route on and off, 0 failures, scenes
+  pixel-identical; dxgi tests at both widths, the same 59 failures (Xvfb fullscreen and refresh rate) as without it.
+
 ## wined3d: whole-pixel DirectComposition scenes composed in one GLSL pass (D-GPU 1a, Wine branch `claude/dcomp-gpu-scene` a1c8b3b1, 2026-12-10)
 
 * `dlls/wined3d/swapchain.c`:
