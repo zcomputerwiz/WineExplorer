@@ -20,7 +20,7 @@
  * along with this program; if not, see <https://www.gnu.org/licenses/>.
  */
 
-/* ARGUMENT: the seconds to run (default 20). Prints "rounds N" every second and "done" at the end; a process that
+/* ARGUMENTS: the seconds to run (default 20), then "nobackdrop" to leave the system backdrop out. Prints "rounds N" every second and "done" at the end; a process that
  * ends earlier (the X error) never prints "done".
  * Build: x86_64-w64-mingw32-gcc -O2 -municode -mwindows -o b154-stress-probe.exe b154-stress-probe.c
  *        -luser32 -lgdi32 -ldwmapi */
@@ -76,6 +76,7 @@ int WINAPI wWinMain( HINSTANCE inst, HINSTANCE prev, LPWSTR cmdline, int show )
     DWORD backdrop = 3, deadline, last = 0;
     HANDLE threads[2];
     int seconds = cmdline && *cmdline ? _wtoi( cmdline ) : 20;
+    BOOL use_backdrop = !(cmdline && wcsstr( cmdline, L"nobackdrop" ));
 
     wc.lpfnWndProc   = DefWindowProcW;
     wc.hInstance     = inst;
@@ -84,7 +85,7 @@ int WINAPI wWinMain( HINSTANCE inst, HINSTANCE prev, LPWSTR cmdline, int show )
     RegisterClassW( &wc );
     hwnd = CreateWindowExW( WS_EX_LAYERED, wc.lpszClassName, L"b154", WS_OVERLAPPEDWINDOW | WS_VISIBLE,
                             100, 100, 200, 150, NULL, NULL, inst, NULL );
-    DwmSetWindowAttribute( hwnd, DWMWA_SYSTEMBACKDROP_TYPE, &backdrop, sizeof(backdrop) );
+    if (use_backdrop) DwmSetWindowAttribute( hwnd, DWMWA_SYSTEMBACKDROP_TYPE, &backdrop, sizeof(backdrop) );
     threads[0] = CreateThread( NULL, 0, layered_thread, NULL, 0, NULL );
     threads[1] = CreateThread( NULL, 0, region_thread, NULL, 0, NULL );
     deadline = GetTickCount() + seconds * 1000;
