@@ -9043,3 +9043,34 @@ islands start). On Windows 11 `WindowsXamlManager.InitializeForCurrentThread` gi
 `island` flag (size, native window, `Activate`). Snipping Tool's canvas takes `GetForCurrentThread` without a check.
 Test: windows.ui `corewindow` `test_island_window` (Wine only, skipped where the export is absent), 33 tests,
 0 failures at 64 and 32 bits.
+
+## windows.ui.input.inking: a minimal InkPresenter, InkStrokeContainer, CoreWetStrokeUpdateSource and InkPresenterRuler (BNPAD-29, Wine branch `claude/ink-presenter` 18e616ba on `claude/inking` 3fb84d62, 2026-12-10)
+
+Four commits: 814347c7 (presenter and stroke container), bac2011f (wet strokes), dd177864 (weak references),
+18e616ba (ruler). `include/windows.ui.input.inking.idl` gains `IInkPresenter` to `IInkPresenter3` and its parts
+(stroke and unprocessed input, input and processing configuration, synchronizer), `InkStrokeContainer` with its
+collections, `InkPoint`, `InkPresenterRuler` and the `Windows.UI.Input.Inking.Core` namespace
+(`CoreWetStrokeUpdateSource` and its event arguments); `include/windows.ui.core.idl` gains `CoreInputDeviceTypes`.
+Files: `container.c` (an activatable `InkStrokeContainer`; `AddStroke(NULL)`/`AddStrokes(NULL)` give `E_POINTER`
+and the factory has no `IAgileObject`, as on Windows 11), `presenter.c`, `collections.c`, `ruler.c`, `weakref.c`/
+`weakref.h` (geolocation's helper), `drawing.c` (`drawing_attributes_copy`). The presenter has no public class on
+Windows: the XAML host creates it through the private export `WineInkCreatePresenter` (spec); XamlShim's `InkCanvas`
+calls it on the first `InkPresenter` request. The presenter keeps its settings (input enabled, device types, default
+attributes, stroke container, processing modes) and answers `IWeakReferenceSource` (Snipping Tool keeps a weak
+reference and crashed without one); its parts are tear-offs sharing one count. `CoreWetStrokeUpdateSource.Create`
+gives one source per presenter (the same object again, as on Windows) and accepts Wine presenters only. A presenter
+has one ruler: a second `InkPresenterRuler` is `E_ILLEGAL_METHOD_CALL`; a new ruler is hidden, background ffe6e6e6,
+foreground black, 2001.5 by 120, turned by 45 degrees, ticks and compass shown, and refuses a length or width that is
+not positive (all from a Windows 11 host probe). Showing the ruler gives a FIXME: nothing draws ink or the ruler, no
+input reaches the presenter. Snipping Tool 11.2609 creates all of these while its page loads. Test: `inking`, 404
+tests (the 123 of `claude/inking` among them), 0 failures at 64 and 32 bits; on Windows 11 160 tests, 0 failures at
+both widths (the presenter part, Wine only, is skipped there).
+
+## shcore: GetFeatureVariant (BNPAD-26, Wine branch `claude/feature-variant` 59f558b2, 2026-12-10)
+
+`dlls/shcore/main.c`, `shcore.spec`, `include/featurestagingapi.h` (with `GetFeatureEnabledState`): no feature is
+configured, so `GetFeatureVariant` returns variant 0, payload 0 and no change notification, and leaves the last error
+alone, which is what Windows 11 gives for a feature it does not know (host probe, 64 and 32 bits). Snipping Tool
+11.2609 calls it (through `api-ms-win-core-featurestaging-l1-1-1`) in its page's Loading handler and aborted on the
+stub. Test: shcore `test_feature_variant`, shcore 258 tests, 0 failures at 64 and 32 bits; on Windows 11 the new
+checks pass (one existing `SHDeleteKey` check fails on the host, unrelated).

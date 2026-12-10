@@ -137,3 +137,25 @@ Not in scope: the transparent backdrop over the host (composition), WinUI 3 isla
 
 Still missing for Snipping Tool beyond Islands (seen so far): `Windows.Media.MediaProperties.MediaEncodingProfile`
 (screen recording), and possibly more once its window comes up.
+
+## Step 4: Snipping Tool's first window (2026-12-10, XamlShim 0.3.7)
+
+Snipping Tool 11.2609 shows its window in the lab (U1, s1184 build): title bar, mode toggle, the Rectangle and No delay
+dropdowns and the "Press Windows + Shift + S" hint; it stays up and makes no unimplemented call on its startup path.
+What it took after steps 1 and 2, in the order the program met it:
+
+* Islands: the islands thread's DispatcherQueue and a hidden CoreWindow (Wine `claude/island-corewindow` 2caf463b);
+  `DependencyObject.Dispatcher` in an island is that CoreWindow's dispatcher (the program uses it in a `Loaded`
+  handler and crashed on null). The island keeps `TakeFocusRequested`/`GotFocus` handlers without raising them
+  (step 3): failing the subscription made the program fail fast.
+* XamlShim: weak references (`IWeakReferenceSource`) for every shim object, resolved through the object or its outer
+  object (the program takes them of its elements); `MenuFlyout.Items`; `CommandBar.PrimaryCommands` and
+  `SecondaryCommands` (vectors of an interface type); `XamlBindingHelper.ConvertValue` (Uno's conversion; an image
+  URI becomes a `BitmapImage`); new classes (app bar buttons, `CommandBar`, `InfoBar`, `TeachingTip`, `GridView`,
+  `ThicknessHelper`, `XamlCompositionBrushBase`, `ImageSource`/`BitmapSource`/`BitmapImage`).
+* Ink (BNPAD-29): XamlShim stand-ins for `InkCanvas`, `InkToolbar` and its buttons; the `InkCanvas`'s presenter is Wine's
+  (`claude/ink-presenter`), with stroke container, wet-stroke source and ruler. Nothing draws ink.
+* shcore `GetFeatureVariant` (`claude/feature-variant`), called in the page's `Loading` handler.
+
+Left for the window: the New button and the Windows-key glyph do not draw (an icon font), step 3, and
+`MediaEncodingProfile` once recording is used.
