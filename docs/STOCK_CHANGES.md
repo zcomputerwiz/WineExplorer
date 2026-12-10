@@ -8995,3 +8995,67 @@ the old lock as before. Test: `dlls/user32/tests/win.c` `test_layered_window_thr
 window with a system backdrop, UpdateLayeredWindow and SetWindowRgn from two threads, the test's own thread as the
 owner: with another owner it does not reproduce) and a watchdog thread reports a hang and ends the process after 40 s.
 Not an upstream-reported bug; the code is Wine's own, so the change is a candidate for upstream.
+
+## twinapi.appcore: Windows.ApplicationModel.AppInstance (BNPAD-22, Wine branch `claude/appinstance`, 2026-12-10)
+
+`include/windows.applicationmodel.idl`: `IAppInstance`, `IAppInstanceStatics` and the `AppInstance` runtime class (and
+their collection types), with a forward declaration of `Activation.IActivatedEventArgs` (the activation IDL imports
+this one). `dlls/twinapi.appcore`: new `app_instance.c`; `classes.idl`, `main.c`, `Makefile.in` register it;
+`core_view.c` (`launch_args_create`) and `core_application.c` (`launch_arguments`, `get_application_id`) are no longer
+static, so the class makes the same launch arguments CoreApplication gives its view. On Windows the class lives in
+execmodelclient.dll; this module already holds the application model's classes. Instance keys: a table per package
+family in a named section of the session (`Local\WineAppInstance-<family>`, guarded by a named mutex), one key per
+process, a dead process' key (or a reused process id, by creation time) dropped when the table is next read.
+`RecommendedInstance` is always NULL (only the shell sets one). Without an application identity it answers as Windows
+11 does (host probe): `GetActivatedEventArgs` and `FindOrRegisterInstanceForKey` STATUS_NOT_FOUND as an HRESULT, the
+latter before checking the key; `GetInstances` and `Unregister` APPMODEL_ERROR_NO_APPLICATION. Not done: `GetInstances`
+for a packaged process and `RedirectActivationTo` (FIXME, E_NOTIMPL). Test: twinapi.appcore `test_AppInstance` (the
+unpackaged answers), 134 tests, 0 failures at 64 and 32 bits.
+
+## ntdll, kernelbase, windows.ui.xaml: a package on the system XAML starts the XAML component early (BNPAD-23, Wine branch `claude/bnpad23-xaml-early-start`, 2026-12-10)
+
+`dlls/ntdll/loader.c`: `loader_init` calls kernelbase's private `__wine_package_process_start` once, on the main
+thread, after the process's DLLs are attached and the loader lock is released, before the entry point. `dlls/kernelbase`
+(`version.c`, `kernelbase.spec`): `__wine_package_process_start` returns unless the process is packaged, a direct
+dependency of its package is a WinUI 2 framework (`Microsoft.UI.Xaml.2.*`, which runs on the system XAML) and a XAML
+component is installed (`HKLM\Software\Wine\Xaml` `ComponentPath`); then it calls `__wine_xaml_start_component`, a new
+private export of `dlls/windows.ui.xaml` (`component.c`, the spec), which runs the component's existing one-time start.
+Why: a package DLL that creates XAML objects in its static initializers (Snipping Tool's `SnippingToolUI.dll`) started
+the component's .NET runtime inside DllMain, and the runtime's new threads waited for the loader lock (deadlock). Windows
+has no runtime to start. Cost: none measurable on the Calculator (first window 2951 ms mean of 4 with the change, 3194
+without, spread about 850 ms; the component start is the same work, 123-144 ms warm, moved earlier); a process that is
+not packaged pays one token query, a packaged one without WinUI 2 also one package-record read. Limits: DLLs the
+executable imports statically still attach inside `loader_init`, before the hook, so the change covers package DLLs
+loaded after startup (Snipping Tool's `SnippingToolUI.dll` comes through `RoGetActivationFactory`), not a statically
+imported DLL that creates XAML in its DllMain. A failed component start does not stop the process: `start_component`
+logs the error and returns TRUE to `InitOnceExecuteOnce` without a factory, nothing is raised, the entry point runs,
+and XAML classes then answer CLASS_E_CLASSNOTAVAILABLE as before.
+
+## windows.ui: Windows.UI.Core.CoreCursor (BNPAD-25, Wine branch `claude/corecursor`, 2026-12-10)
+
+`dlls/windows.ui`: new `corecursor.c` (the class and `ICoreCursorFactory`); `classes.idl`, `main.c`, `private.h`,
+`Makefile.in` register it. `CreateCursor` keeps the type and id as given and makes a new object each time; a type past
+`Person` becomes `Person` with id 0, as Windows 11 answers (host probe). Snipping Tool's `SnippingToolUI.dll` creates
+cursors in its DllMain, so the missing class failed the DLL. Not done: the window's `PointerCursor` (stub). Test:
+windows.ui `corewindow` `test_CoreCursor`, 67 tests, 0 failures at 64 and 32 bits.
+
+## coremessaging: weak references to the dispatcher queue, its timers and controllers (BNPAD-27, Wine branch `claude/dq-timer-weakref`, 2026-12-10)
+
+`dlls/coremessaging`: `weakref.c` and `weakref.h`, copied unchanged from `windows.ui.core.textinput`, give the queue
+(`dispatcher.c`), its timers (`dispatcher.c`) and the controller (`main.c`) an `IWeakReferenceSource`; their reference
+counts are the helper's strong count. Windows answers the interface for all three (host probe). Snipping Tool takes a
+weak reference of a `DispatcherQueueTimer`. Test: coremessaging `test_weak_references` (resolves to the object, to
+nothing once it is released), 316 tests, 0 failures at 64 and 32 bits.
+
+## windows.ui.input.inking: InkDrawingAttributes (BNPAD-28, Wine branch `claude/inking`, 2026-12-10)
+
+New module `dlls/windows.ui.input.inking` and header `include/windows.ui.input.inking.idl` (the drawing-attribute types
+only, from the public metadata). `InkDrawingAttributes` with `IInkDrawingAttributes` to `IInkDrawingAttributes5`, its
+statics (`CreateForPencil`), `InkDrawingAttributesPencilProperties` and `InkModelerAttributes`. Snipping Tool 11.2609
+creates one after its Page and fails fast when activation fails. The values are kept and returned as Windows 11 does
+(black-box probe): defaults (opaque black, circle, 2 x 2, fit to curve, tilt ignored, identity transform, modeler
+15 ms and 26.4583), sizes, tips and opacities kept unchecked, a tip transform with a translation refused, a pencil
+refusing a tip shape, a highlighter or a transform, the prediction time kept in microseconds between 0 and 20 ms, a
+scaling factor or opacity below zero refused. Nothing draws ink yet; the other inking classes are not there.
+`configure` and `configure.ac` list the module. Test: `windows.ui.input.inking` `inking`, 123 tests, 0 failures at 64
+and 32 bits and on Windows 11.
