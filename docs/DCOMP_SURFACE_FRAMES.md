@@ -173,7 +173,17 @@ the underlay), so the `layer_count` trick goes.
    The CS writes only `presented` and the GPU contents; the application thread writes neither.
 6. **Shape updates.** `dcomp_update_shape` runs inside the present on the CS and hands the region to the shape
    worker, which keeps the latest request per window. It reads `cs_scene`, so a region always belongs to the scene of
-   the present that computed it; the queue order of presents gives the order of regions.
+   the present that computed it; the queue order of presents gives the order of regions. Revoke (Integration's
+   point): today the revoke's clear-only present runs with zero layers while the scene is still marked active, so
+   `dcomp_update_shape` recomputes, and replaces or removes, the region for the empty scene. Only after that is the
+   scene cleared. C keeps that order. The revoke publishes a real scene object with zero layers, and its clear-only
+   present takes the composed path and updates the shape. A second `set_scene(NULL)` behind it marks the swap chain
+   unbound, so no later present leaves the last region in place. A dcomp test context checks that a revoked sheet
+   has no region left.
+7. **No new calls into win32u from the CS.** `set_scene` only swaps a pointer and appends to the retired list. The
+   CS already calls user32/win32u inside presents (`GetClientRect`, `GetWindowRect`, `GetPropW`, `GetWindowRgn`,
+   `CreateRectRgn`, `SetDIBitsToDevice` for transparent targets). C neither adds nor moves any. `SetWindowRgn` stays
+   on the shape worker thread.
 
 *What still waits, and why.*
 - Allocation and resize keep their drains: a new composite size in `wined3d_swapchain_present`, and
