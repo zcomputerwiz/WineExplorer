@@ -12,6 +12,8 @@
 #   chain         the whole chain on both firmwares: wex-batch.sh REV NAME (printed, not run)
 #   py:FILE       a static test: python3 FILE from the worktree (seconds; needs no build)
 #   sh:FILE       a static test: bash FILE from the worktree (seconds; needs no build)
+#   x11fx         the X11 composer's corner, shadow and backdrop pixels, compared with a run on BASE (printed, not run):
+#                 scripts/wexbuild-root/x11-effects-compare.sh with SAVE=DIR on the old build, COMPARE=DIR on the new
 #   gpolab        the GPO lab's installed-machine guests on wexgpo: gpo-lab-run.sh machines (printed, not run)
 # A Wine module with a tests folder (dlls/X, programs/X, and WineExplorer's own under src/) always gets its own
 # Wine tests, both architectures, without a rule. A path no rule matches gets normalsuite and a note: add a rule.
@@ -120,6 +122,11 @@ scripts/check-material-defaults.py      normalsuite
 src/dlls/wexhost/wex-window-v1.xml      normalsuite
 wine:dlls/winewayland.drv/wex-window-v1.xml  normalsuite
 wexcomp                                  normalsuite
+# the X11 composer: its pixels before and after (scripts/wexbuild-root/x11-effects-compare.sh)
+src/dlls/wexhost/compose.c              normalsuite,lab,x11fx
+src/dlls/wexhost/x11wm.c                normalsuite,lab,x11fx
+scripts/dwm-effects-probe.c             x11fx
+scripts/wexbuild-root/x11-effects-compare.*  x11fx
 src/dlls/wexhost/*                      normalsuite,lab
 src/programs/wexelevate/*               normalsuite,lab
 src/programs/consent/*                  normalsuite,lab
