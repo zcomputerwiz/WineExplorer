@@ -372,6 +372,47 @@ the device creation and the first real draw, enough for the untraced 25 ms compi
 The 27 ms device creation (part 1) is a later item, once D1 is measured. It needs a trace of the device creation on
 its own.
 
+## F: a cheaper CPU compositor (2026-12-10)
+
+Wine `claude/dcomp-cpu-fast` 4ce52880, on E. In the C/E traces, the CPU compositor (`swapchain_composite_layers`) was
+the busiest command-stream work. Most of it was the antialiasing test for soft-border layers, which ran on every pixel,
+and the `fminf`/`fmaxf` calls. The PE build does not inline those: every call goes into ucrtbase.
+
+**As built.**
+- Inline `fminf`/`fmaxf` helpers with the same results as ucrtbase's, NaN and signed zeros included. Identical output
+  holds by construction.
+- A per-row mask for the antialiasing test. For each soft layer it finds, from the layer's inverse transform, the x
+  ranges where a pixel's footprint crosses the frame or clip edge (the inner rectangle leaves out the corner radii),
+  padded by 2 px. Pixels outside the mask cannot need antialiasing. Pixels inside it get the full, unchanged test.
+  Any non-finite value marks the whole row. The mask is conservative under any transform.
+- `WINE_DCOMP_CPU_FAST=0` restores the old path. A `+dcomplayers` trace prints a hash of each composite.
+- Test `test_cpu_composition_fast`: a rotated (27°), rounded-clip, soft-border visual. A child process composes the
+  same scene with `WINE_DCOMP_CPU_FAST=0`, and the screen hashes must be equal.
+- The dcomp tests pass at 64 and 32 bits with F on and off. The `+dcomplayers` hash sets of the whole dcomp test run
+  are the same with F on and off, apart from one frame whose timing varies between runs (it shows in both
+  configurations across repeated runs).
+
+**Measured (U1, under the lock, one build, F switched by the variable, the four configurations interleaved, 11 rounds).**
+Notepad, tab strip to text, median:
+
+| | F on | F off |
+| --- | --- | --- |
+| 8 CPUs | 150 ms (11 launches) | 160 ms (11) |
+| 2 CPUs (`taskset -c 0,1`) | 180 ms (10; 1 miss) | 255 ms (8; 3 misses) |
+
+A miss is a launch where the frame or text was not found in the grabs.
+
+Composition CPU per launch (perf, 2 CPUs, all `wined3d_cs` samples in the compositor's functions plus ucrtbase):
+about 72 ms with F, 315-345 ms without (two launches). With F the ucrtbase share falls from 356-381 samples to 11 and
+the antialiasing test from 122-141 to 7. On 8 CPUs the compositor runs beside the other work, so the gain shows
+mostly when CPUs are scarce.
+
+**The yield loop (BNPAD-17).** In the same perf launches, the threads waiting on the command stream spin in
+`wined3d_pause`, `NtDelayExecution(0)` = `NtYieldExecution` (`getrusage`, `sched_yield`, `getrusage`). The spin never
+blocks. In the frame-to-text window it took 47-95 ms of CPU, 9-17% of the pinned Wine threads' samples. Most of it is
+in the thread pool, Notepad's UI thread and the DWM compositor thread. A blocking wait (an event the command stream
+signals when idle) is the candidate fix; it is a separate item.
+
 ## Sources
 
 - `IDCompositionSurface::BeginDraw`, `EndDraw` (Microsoft Learn, dcomp.h).
