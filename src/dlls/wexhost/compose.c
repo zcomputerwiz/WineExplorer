@@ -1370,6 +1370,25 @@ static void paint_frame_shadow( const struct window *w, const XRectangle *frame,
     pXFixesDestroyRegion( dpy, hole );
 }
 
+/* the back buffer's clip for one paint: the damage inside area, inside the parent's clip, minus hole (when given) */
+static void set_paint_clip( XserverRegion area, XserverRegion parent_clip, XserverRegion hole )
+{
+    pXFixesIntersectRegion( dpy, clip, damage_region, area );
+    if (parent_clip) pXFixesIntersectRegion( dpy, clip, clip, parent_clip );
+    if (hole) pXFixesSubtractRegion( dpy, clip, clip, hole );
+    pXFixesSetPictureClipRegion( dpy, back_picture, 0, 0, clip );
+}
+
+/* the window's picture, border included, over or onto the back buffer at the window's place */
+static void composite_window( struct window *w, int op )
+{
+    int border = w->attr.border_width;
+
+    pXRenderComposite( dpy, op, w->picture, w->alpha, back_picture, 0, 0, 0, 0,
+                       w->x - border, w->y - border,
+                       w->attr.width + 2 * border, w->attr.height + 2 * border );
+}
+
 static void paint_window( struct window *w, XserverRegion parent_clip )
 {
     XserverRegion shape;
@@ -1450,35 +1469,21 @@ static void paint_window( struct window *w, XserverRegion parent_clip )
         pXFixesTranslateRegion( dpy, shape, w->x, w->y );
         pXFixesTranslateRegion( dpy, glass, w->x, w->y );
         /* the opaque part (shape minus glass) keeps its colors: the back buffer has no alpha */
-        pXFixesIntersectRegion( dpy, clip, damage_region, shape );
-        if (parent_clip) pXFixesIntersectRegion( dpy, clip, clip, parent_clip );
-        pXFixesSubtractRegion( dpy, clip, clip, glass );
-        pXFixesSetPictureClipRegion( dpy, back_picture, 0, 0, clip );
-        pXRenderComposite( dpy, PictOpSrc, w->picture, w->alpha, back_picture, 0, 0, 0, 0,
-                           w->x - border, w->y - border,
-                           w->attr.width + 2 * border, w->attr.height + 2 * border );
+        set_paint_clip( shape, parent_clip, glass );
+        composite_window( w, PictOpSrc );
         /* the glass part blends with what is below, so the desktop shows through */
-        pXFixesIntersectRegion( dpy, clip, damage_region, glass );
-        if (parent_clip) pXFixesIntersectRegion( dpy, clip, clip, parent_clip );
-        pXFixesSetPictureClipRegion( dpy, back_picture, 0, 0, clip );
+        set_paint_clip( glass, parent_clip, 0 );
         if (w->backdrop & WEX_BACKDROP_MICA) paint_mica( w );
         else if (w->backdrop & (WEX_BACKDROP_BLUR | WEX_BACKDROP_ACRYLIC | WEX_BACKDROP_GRADIENT)) paint_accent( w );
-        pXRenderComposite( dpy, PictOpOver, w->picture, w->alpha, back_picture, 0, 0, 0, 0,
-                           w->x - border, w->y - border,
-                           w->attr.width + 2 * border, w->attr.height + 2 * border );
+        composite_window( w, PictOpOver );
         pXFixesDestroyRegion( dpy, glass );
     }
     else
     {
         pXFixesTranslateRegion( dpy, shape, w->x, w->y );
-        pXFixesIntersectRegion( dpy, clip, damage_region, shape );
-        if (parent_clip) pXFixesIntersectRegion( dpy, clip, clip, parent_clip );
-        pXFixesSetPictureClipRegion( dpy, back_picture, 0, 0, clip );
+        set_paint_clip( shape, parent_clip, 0 );
         /* A uniform alpha mask also requires Over for an otherwise opaque visual. */
-        pXRenderComposite( dpy, w->attr.depth == 32 || w->alpha ? PictOpOver : PictOpSrc,
-                           w->picture, w->alpha, back_picture, 0, 0, 0, 0,
-                           w->x - border, w->y - border,
-                           w->attr.width + 2 * border, w->attr.height + 2 * border );
+        composite_window( w, w->attr.depth == 32 || w->alpha ? PictOpOver : PictOpSrc );
     }
     pXFixesDestroyRegion( dpy, shape );
     paint_thumbnails( w );
@@ -1528,17 +1533,30 @@ BOOL compose_enabled(void)
     return enabled;
 }
 
+/* a window the effects calls may change: not the root, the desktop or the composer's own windows */
+static BOOL effect_target( unsigned long id )
+{
+    return id && id != root && id != desktop && id != overlay && id != owner;
+}
+
+/* a 32-bit property of an effect (kept on the X window so that it survives unmapping); FALSE when the window is gone.
+ * The caller marks what to repaint and checks sync_ok(). */
+static BOOL set_cardinals( unsigned long id, Atom atom, const unsigned long *value, int count )
+{
+    XWindowAttributes attr;
+
+    *x_error = 0;
+    if (!pXGetWindowAttributes( dpy, id, &attr )) return FALSE;
+    pXChangeProperty( dpy, id, atom, XA_CARDINAL, 32, PropModeReplace, (unsigned char *)value, count );
+    return TRUE;
+}
+
 DWORD compose_shadow( unsigned long id, BOOL shadow )
 {
     unsigned long value = !!shadow;
-    XWindowAttributes attr;
     if (!enabled) return ERROR_NOT_SUPPORTED;
-    if (!id || id == root || id == desktop || id == overlay || id == owner)
-        return ERROR_INVALID_PARAMETER;
-    *x_error = 0;
-    if (!pXGetWindowAttributes( dpy, id, &attr )) return ERROR_INVALID_WINDOW_HANDLE;
-    pXChangeProperty( dpy, id, shadow_atom, XA_CARDINAL, 32, PropModeReplace,
-                      (unsigned char *)&value, 1 );
+    if (!effect_target( id )) return ERROR_INVALID_PARAMETER;
+    if (!set_cardinals( id, shadow_atom, &value, 1 )) return ERROR_INVALID_WINDOW_HANDLE;
     tree_dirty = full_repaint = dirty = TRUE;
     return sync_ok() ? ERROR_SUCCESS : ERROR_INVALID_WINDOW_HANDLE;
 }
@@ -1548,17 +1566,12 @@ DWORD compose_backdrop( unsigned long id, unsigned int backdrop, unsigned int ti
                         unsigned int blend )
 {
     unsigned long value[7] = { backdrop, tint, region[0], region[1], region[2], region[3], blend };
-    XWindowAttributes attr;
     if (!enabled) return ERROR_NOT_SUPPORTED;
     if (backdrop & ~(WEX_BACKDROP_MICA | WEX_BACKDROP_BLUR | WEX_BACKDROP_ACRYLIC | WEX_BACKDROP_GRADIENT |
                      WEX_BACKDROP_DARK | WEX_BACKDROP_TINT | WEX_BACKDROP_REGION | WEX_BACKDROP_BLEND))
         return ERROR_INVALID_PARAMETER;
-    if (!id || id == root || id == desktop || id == overlay || id == owner)
-        return ERROR_INVALID_PARAMETER;
-    *x_error = 0;
-    if (!pXGetWindowAttributes( dpy, id, &attr )) return ERROR_INVALID_WINDOW_HANDLE;
-    pXChangeProperty( dpy, id, backdrop_atom, XA_CARDINAL, 32, PropModeReplace,
-                      (unsigned char *)value, 7 );
+    if (!effect_target( id )) return ERROR_INVALID_PARAMETER;
+    if (!set_cardinals( id, backdrop_atom, value, 7 )) return ERROR_INVALID_WINDOW_HANDLE;
     full_repaint = dirty = TRUE;
     return sync_ok() ? ERROR_SUCCESS : ERROR_INVALID_WINDOW_HANDLE;
 }
@@ -1569,8 +1582,7 @@ DWORD compose_corner( unsigned long id, unsigned int radius )
 
     if (!enabled) return ERROR_NOT_SUPPORTED;
     if (radius > 16 && radius != WEX_CORNER_SQUARE) return ERROR_INVALID_PARAMETER;
-    if (!id || id == root || id == desktop || id == overlay || id == owner)
-        return ERROR_INVALID_PARAMETER;
+    if (!effect_target( id )) return ERROR_INVALID_PARAMETER;
     if (!(w = find_window( id )))
     {
         if (tree_dirty) scan_windows();
