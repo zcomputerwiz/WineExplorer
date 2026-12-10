@@ -288,6 +288,49 @@ Each step is a separate branch and batch item; each keeps the CPU path as fallba
 A real-GPU measurement of the gap (the lab has software rendering only) should come with step 1, so the improvement
 is known on hardware too.
 
+## The 180 ms broken down, and E (2026-12-09)
+
+Traces of the C build: `cposttr`, `cwait` (`+msg,+sync`) and `ccomp` (`+d3dcompiler`). Traced times run 10-40% long.
+
+**What the text waits for.** The text shows when the editor thread finishes its first RichEdit `WM_PAINT`. When that
+paint starts, the XAML UI thread sends the RichEdit `EM_GETTEXTLENGTHEX` (0x45F) from another thread, and it waits for
+the whole paint: 114 ms in `cwait`. The text shows 0-2 ms after the paint ends.
+
+| Part | Untraced | What it is |
+| --- | --- | --- |
+| Frame to paint start | 70-90 ms | XAML layout (with 18 + 13 ms gaps after DWrite calls, 16 ms of CS map stalls); the composition thread's swap-chain creation drain (24 ms) runs alongside. Not split further yet. |
+| a. D2D's D3D10.1 device | 27 ms | CS initialisation drain |
+| b. d2d1 shader compile | ~24 ms | `d2d_device_init` compiles the 5 shape vertex shaders and the pixel shader from HLSL source with `D3DCompile`, in every device |
+| c. GDI paint into the DC | 6 ms | |
+| d. First D2D draw | 25 ms | GLSL link on llvmpipe, seen as `GetDC(discard 0)` (D1) |
+| e. BitBlt, rest of the paint | ~12 ms | |
+
+Notepad creates three D2D devices in one process: two before the frame, one in the editor's paint. Each of them
+compiled the same shaders.
+
+**E, as built (Wine `claude/d2d-shader-cache` 3dde584d, on C).** d2d1 compiles the shape shaders once per process:
+- One cache slot per shader, filled under an `INIT_ONCE`. A second device on another thread waits for the first
+  device's result.
+- The key is the whole compile input (source pointer, size and FNV-1a hash, entry point, profile, flags), checked on
+  every use.
+- A failed compile is not cached.
+- The blobs are freed at DLL detach.
+- `WINE_D2D_NO_SHADER_CACHE=1` turns the cache off.
+- Test: two devices on two threads draw identical pixels. The d2d1 tests pass at 64 and 32 bits with the cache on and
+  off.
+
+**E, measured (U1, under the lock).**
+- *Notepad*, 10 launches each, tab strip to text: C 110-230 ms (median 185), E 90-280 ms (median 160). The sets
+  overlap; this is not a resolved gain.
+- *Traced Notepad*: E takes the compile out of the editor's paint (device to render target: 36-54 ms before, 28 ms
+  after). The paint total moved little (66 → 62 ms), because the draw's link and CPU work now overlap differently.
+- *Second D2D program* (the d2d1 test with `--single`, hundreds of devices), 3 runs each: cache on 13.0/15.4/16.9 s,
+  cache off 25.2/26.8/47.7 s. No regression in creation time, and a large gain where devices are created repeatedly.
+- What E certainly saves in Notepad: two of three compiles per launch (CPU), one of them before the first frame.
+
+All of these numbers are llvmpipe. On a real GPU the GLSL link (D1) costs a few ms. The HLSL compile (E) runs on the
+CPU and costs the same there.
+
 ## Next: the editor thread (D, proposed 2026-12-09)
 
 With C, the editor's GDI thread waited 52 ms between frame and text. The traced launches (`cposttr`, and `cshtr`,
