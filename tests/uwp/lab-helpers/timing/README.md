@@ -15,6 +15,9 @@ guest (packaged Notepad installed with `wasdk-run.sh`, `applaunch.exe` in `$LAB/
 Rules (Orchestrator, 2026-12-09): timed runs take `/mnt/wsl/wex-timing.lock` exclusive on the WSL side
 (`flock -o -x /mnt/wsl/wex-timing.lock ssh ... bash np-timing.sh TAG`), because every WSL distro shares the kernel and
 its CPUs; record the load average with each number and rerun when it is over 2; 10 launches per before/after figure.
+The load `np-timing.sh` prints is the guest's own: a QEMU guest does not see a wexbuild batch loading the WSL VM. Read
+the WSL VM's load on the WSL side (`cat /proc/loadavg` in any distro) and wait until it is low before each launch. On
+2026-12-09 a batch at load 5-6 doubled the grab interval (12-15 ms to 20-50 ms) and the gap with it.
 
 Reading the results:
 - Traced runs (`NPD=...`) are slower; use them to locate stages, untraced runs for numbers. Wine's `+timestamp` equals

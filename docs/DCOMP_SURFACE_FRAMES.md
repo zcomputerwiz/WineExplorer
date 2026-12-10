@@ -100,6 +100,18 @@ forward). wexcomp composes them; nothing is composed in the application at all, 
 are G4B's (SceneFX radii, no rotation, the qualification rule), so B and D remain the fallback. Larger: buffer
 rotation per surface, many subsurfaces per window (XAML can have dozens of surfaces), a rule for virtual surfaces.
 
+**B+A as built (Wine `claude/dcomp-surface-snapshots`).** dxgi keeps, per producer swapchain, an entry for each
+composition surface of the scene it last prepared: the surface's physical texture (a reference, so the pair stays
+unique), the draw generation of the last copy, and at most two frames, the one the published scene shows and the one
+being prepared. A Commit with an unchanged generation reuses the shown frame (no copy). Otherwise the other frame is
+refilled when no scene holds it, else a new one replaces it. Entries of surfaces that left the scene are dropped at
+the next successful prepare; all are dropped when the scene is revoked or the swapchain released. Memory bound: two
+surface-sized textures per surface per target, plus the CPU copy the reference compositor downloads on its route.
+That is at most 2 x (sum of the scene's surface sizes) of GPU memory. A surface's generation changes on BeginDraw,
+EndDraw, Scroll, Resize and virtual Resize/Trim, under the dcomp device lock that Commit also holds. Surfaces of
+another device keep the Map readback (logged once). New counters in the private stats: `surface_snapshots`,
+`surface_reuses`, `surface_map_readbacks`, `surface_downloads`.
+
 **Rejected.** Mapping with `D3D11_MAP_FLAG_DO_NOT_WAIT` and a staging ring (a pipelined readback): still a CPU copy and
 a CPU compositor per Commit, with a frame of latency; B is simpler and faster. Sharing the physical texture without a
 snapshot: a `BeginDraw` after Commit would tear the shown frame. Making surfaces swapchains: changes the DComp object
