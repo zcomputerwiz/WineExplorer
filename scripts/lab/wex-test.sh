@@ -177,6 +177,10 @@ print_vm()
     elif [ -n "${checks[image]:-}" ]; then
         echo "VM: the image smoke check (WEX_BATCH_FWS=uefi wex-batch.sh $rev NAME rundialog), or installer/tests/quick-run.sh"
     fi
+    if [ -n "${checks[x11fx]:-}" ]; then
+        echo "LAB: the X11 composer pixels: x11-effects-compare.sh from scripts/wexbuild-root in the wexbuild distribution, exclusive (it kills Xvfb and wineserver):" \
+             "SAVE=DIR on the build of BASE, then COMPARE=DIR on this one; see the script header"
+    fi
     if [ -n "${checks[gpolab]:-}" ]; then
         echo "VM: the GPO lab's installed-machine guests on wexgpo (docs/GPO_LAB.md): gpo-lab-run.sh machines SOURCE_VM [GUEST...]," \
              "with WEX_LAB_TREE_* for scripts tested without a new image"
