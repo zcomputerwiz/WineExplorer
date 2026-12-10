@@ -26,7 +26,7 @@ except that 3 comes after 2.
 
 ## Plan
 
-1. Verify the base first: diff the copy against the upstream 0.3 tag with our nine changes reversed; the result must be
+1. Verify the base first: diff the copy against the upstream 0.3 tag with our changes reversed; the result must be
    empty apart from the trim. The patch file the notes name (`0001-fx_renderer-surfaceless-egl.patch`) is in no
    repository, so item 1 is regenerated from the diff.
 2. Add `subprojects/scenefx.wrap` (`wrap-git`, pinned to the 0.3 revision) and `subprojects/packagefiles/scenefx/` with
@@ -40,7 +40,7 @@ except that 3 comes after 2.
 
 ## Risks
 
-- Local patches are the cost of the pin: each SceneFX update needs the series re-applied (nine patches, three of them
+- Local patches are the cost of the pin: each SceneFX update needs the series re-applied (seven patches, three of them
   shader-only). Sending 7, 8, 9 and 1 upstream would shrink the series to our own features (2, 3, 6); the SceneFX project
   allows contributions, but nothing is sent from here without the owner's decision.
 - Patch rot is silent in a vendored copy and loud in a wrap (a failed apply), which is the point.
