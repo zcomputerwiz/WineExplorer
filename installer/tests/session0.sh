@@ -174,6 +174,8 @@ done
 GUEST_OUT=$("${V[@]}" sh "$TEST" root "$PWFILE" "cat /root/s0.out" --timeout 60 2>/dev/null) || true
 printf '%s\n' "$GUEST_OUT"
 
+# a guest that never finished may be wedged: its state first (diag_on_fail stops the VM)
+[ "$done_seen" -eq 1 ] || diag_on_fail
 "${V[@]}" shutdown "$TEST" --timeout 120 >/dev/null 2>&1 || true
 
 # ---- the verdict ----

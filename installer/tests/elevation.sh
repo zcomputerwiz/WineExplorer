@@ -50,15 +50,15 @@ detach() {
 cleanup() { detach; "${V[@]}" stop "$TEST" >/dev/null 2>&1 || true; }
 trap cleanup EXIT
 attach() {   # attach ro: the overlay's root file system on $MNT, read only (for diag_on_fail)
-    local part rootdev='' _
+    local part rootdev="" entry n
     modprobe nbd max_part=16 || return 1
-    for _ in /sys/block/nbd*; do
-        if [ ! -e "$_/pid" ]; then NBD=/dev/${_##*/}; break; fi
+    for entry in /sys/block/nbd*; do
+        if [ ! -e "$entry/pid" ]; then NBD=/dev/${entry##*/}; break; fi
     done
     [ -n "$NBD" ] || return 1
     qemu-nbd --read-only --connect "$NBD" "$STATE/disk.qcow2" || { NBD=; return 1; }
     udevadm settle 2>/dev/null || true
-    for _ in $(seq 1 30); do
+    for n in $(seq 1 30); do
         for part in "$NBD"p*; do
             if [ -b "$part" ] && [ "$(blkid -o value -s TYPE "$part" 2>/dev/null)" = ext4 ]; then rootdev=$part; fi
         done
