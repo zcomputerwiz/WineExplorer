@@ -94,6 +94,34 @@ experimental entry below names its feature.
   counters, and the screen after each Commit) and its thread context. Batch 1198 (Wine development adf3de0e): dcomp, d3d11, d3d10core and d2d1
   0 failures at 64 and 32 bits; dxgi at its baseline (67).
 
+## d2d1: a spare device created in the background, on by default (`D2D_DC_SPARE.md`, Wine branch `claude/d2d-dc-spare` 90631efd + 0c551bcf, 2026-12-10)
+
+* Files: `dlls/d2d1/factory.c`.
+* What changed: with `WINE_EXPERIMENTAL=d2ddcspare`, the process's first `D2D1CreateFactory` submits one thread-pool
+  callback that creates the D3D10.1 device a factory makes for its DC, HWND and WIC render targets. The first factory
+  that needs such a device takes the spare (`InterlockedExchangePointer`); if it is not ready, the factory creates its
+  own device as before and never waits. An unused spare is released when d2d1 is unloaded by FreeLibrary; at process
+  exit it is left to the teardown, like the shader cache.
+* Off switch: off by default; only the experimental flag turns it on.
+* Why: device creation on the application's thread delayed Notepad's editor text. Notepad, first frame to text,
+  median of 11 interleaved launches: 2 CPUs 110 against 170 ms, 8 CPUs 130 against 160 ms.
+* Cost: about 170 MB resident in a process that creates a factory but no factory-device target (the spare is never
+  used); about 20 MB more when a target is created before the spare is ready (two devices). Not for default-on
+  without a guard.
+* Tests: d2d1 tests 0 failures at 64 and 32 bits with the flag on and off; a probe for the memory cost and for the
+  no-wait fallback (`D2D_DC_SPARE.md`).
+* Window guard (Wine `claude/d2d-dc-spare-guard` 8dbf3be6, 2026-12-10): the spare is armed only when the creating
+  thread owns a window or the process has a top-level window; a later factory checks again. A console process with a
+  factory stays at 26 MB with the flag on (195 MB before). Windowed processes that never make a factory-device target
+  still pay the GL stack (about 170 MB), so default-on stays undecided.
+* Default-on (Wine `claude/d2ddcspare-default-on` aa47ac51 on 8dbf3be6, batch 1202; owner decision 2026-12-10): the
+  spare is on without any variable; `WINE_D2D_NO_DC_SPARE=1` (any value but empty or `0`) turns it off, as
+  `WINE_D3D_CS_CLIENT_YIELD=1` does for BNPAD-17; `WINE_EXPERIMENTAL=d2ddcspare` is no longer read, so the item is no
+  longer experimental and the bullets above that say "with the flag" now describe the default. Grounds (survey in
+  `D2D_DC_SPARE.md`): about 19 MB for a windowed program that never takes the spare (Paint: its own Direct3D already
+  loads GL), against Notepad's first text 140 instead of 260 ms on 2 CPUs; the 170 MB case (windowed, no Direct3D of
+  its own) was not found. d2d1 tests 0 failures at 64 and 32 bits.
+
 ## win32u: SendMessageCallback without a callback is a notification (B230 side finding, Wine branch `claude/smcb-notify-flags` c76b1441, 2026-12-05)
 
 * `dlls/win32u/message.c` `send_message_callback`: with a NULL callback the message is sent as `MSG_NOTIFY`, not
