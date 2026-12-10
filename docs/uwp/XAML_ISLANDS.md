@@ -32,7 +32,11 @@ posts to a message-only window created on the host's thread (`Win32EventLoop`), 
 `Win32Host`'s loop ends once it has no windows and an empty queue; the shim marks it windowless before `Run` (its
 internal `ForceAllWindowsClosed`, Uno.Sdk 7.0.22, by reflection), so `Run` serves the queued start and returns. No
 change to Uno itself: XamlShim builds against the released Uno.Sdk, and a source-built Uno would be a large change for
-this. The call pumps the thread until Uno has launched (1.6 s on U1), then the program's `Application` gets its
+this. The internal member is checked against Uno.Sdk 7.0.22 (pinned in `XamlShim/global.json` and in `Islands.cs`):
+it is looked up once with its signature (static, no arguments, void), and if a later Uno.Sdk drops or changes it,
+`InitializeForCurrentThread` fails with an ERR naming both versions instead of an exception; re-check it at every
+Uno.Sdk bump. It runs only on the Islands path: `Application.Start` (CoreWindow programs) marks the process and the
+islands start is then refused (uno-uwp a0cecd3cdd). The call pumps the thread until Uno has launched (1.6 s on U1), then the program's `Application` gets its
 resources; no `OnLaunched`, as on Windows. A manager per call; `Close` keeps XAML up on the thread. One islands thread
 per process for now. Under Wine the black-box host gives Windows' answers (S_OK, distinct managers, `Window.Current`
 an object), and its loop runs on.
