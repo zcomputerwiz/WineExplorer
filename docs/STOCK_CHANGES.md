@@ -6,6 +6,22 @@ Convention for experimental items: work that is complete and tested but has no c
 process may set it before then. One helper parses it: `__wine_experimental_enabled(name)` in `include/wine/experimental.h`. Each
 experimental entry below names its feature.
 
+## wined3d: a cheaper CPU DirectComposition compositor (F, `DCOMP_SURFACE_FRAMES.md`, Wine branch `claude/dcomp-cpu-fast` 4ce52880, 2026-12-10)
+
+* Files: `dlls/wined3d/swapchain.c`, `dlls/dcomp/tests/dcomp.c`.
+* What changed: inline `fminf`/`fmaxf` helpers that give ucrtbase's results (NaN and signed zeros included) replace
+  the library calls in `dcomp_render_pixel`, `dcomp_pixel_needs_aa` and the output packing. A per-row mask
+  (`dcomp_aa_row_mask`) built from each soft layer's inverse transform limits the antialiasing test to the x ranges
+  near a frame or clip edge (padded by 2 px; any non-finite value marks the whole row). Pixels in the mask get the
+  unchanged test. `+dcomplayers` traces a hash of each composite.
+* Off switch: `WINE_DCOMP_CPU_FAST=0` restores the old path.
+* Why: the compositor was the busiest command-stream work in Notepad's startup; most of it was the per-pixel test and
+  the calls into ucrtbase. Composition CPU per launch on 2 CPUs: about 72 ms against 315-345 ms. Tab strip to text,
+  median of 11 interleaved launches: 2 CPUs 180 against 255 ms, 8 CPUs 150 against 160 ms.
+* Tests: `test_cpu_composition_fast`, a rotated, rounded-clip, soft-border visual, composes to the same screen hash in
+  a child with `WINE_DCOMP_CPU_FAST=0`. dcomp tests 0 failures at 64 and 32 bits with F on and off; the
+  `+dcomplayers` hash sets of the whole dcomp run are the same with F on and off.
+
 ## d2d1: shape shaders compiled once per process (E, `DCOMP_SURFACE_FRAMES.md`, Wine branch `claude/d2d-shader-cache` 3dde584d, 2026-12-09)
 
 * Files: `dlls/d2d1/device.c` (`d2d_device_init`, the cache), `d2d1_private.h`, `factory.c` (freed at DLL detach),
@@ -62,22 +78,6 @@ experimental entry below names its feature.
 * Tests: dcomp `test_surface_snapshots` (snapshots for drawn surfaces and reuses for unchanged ones, by the
   counters, and the screen after each Commit) and its thread context. Batch 1198 (Wine development adf3de0e): dcomp, d3d11, d3d10core and d2d1
   0 failures at 64 and 32 bits; dxgi at its baseline (67).
-
-## wined3d: a cheaper CPU DirectComposition compositor (F, `DCOMP_SURFACE_FRAMES.md`, Wine branch `claude/dcomp-cpu-fast` 4ce52880, 2026-12-10)
-
-* Files: `dlls/wined3d/swapchain.c`, `dlls/dcomp/tests/dcomp.c`.
-* What changed: inline `fminf`/`fmaxf` helpers that give ucrtbase's results (NaN and signed zeros included) replace
-  the library calls in `dcomp_render_pixel`, `dcomp_pixel_needs_aa` and the output packing. A per-row mask
-  (`dcomp_aa_row_mask`) built from each soft layer's inverse transform limits the antialiasing test to the x ranges
-  near a frame or clip edge (padded by 2 px; any non-finite value marks the whole row). Pixels in the mask get the
-  unchanged test. `+dcomplayers` traces a hash of each composite.
-* Off switch: `WINE_DCOMP_CPU_FAST=0` restores the old path.
-* Why: the compositor was the busiest command-stream work in Notepad's startup; most of it was the per-pixel test and
-  the calls into ucrtbase. Composition CPU per launch on 2 CPUs: about 72 ms against 315-345 ms. Tab strip to text,
-  median of 11 interleaved launches: 2 CPUs 180 against 255 ms, 8 CPUs 150 against 160 ms.
-* Tests: `test_cpu_composition_fast`, a rotated, rounded-clip, soft-border visual, composes to the same screen hash in
-  a child with `WINE_DCOMP_CPU_FAST=0`. dcomp tests 0 failures at 64 and 32 bits with F on and off; the
-  `+dcomplayers` hash sets of the whole dcomp run are the same with F on and off.
 
 ## win32u: SendMessageCallback without a callback is a notification (B230 side finding, Wine branch `claude/smcb-notify-flags` c76b1441, 2026-12-05)
 
