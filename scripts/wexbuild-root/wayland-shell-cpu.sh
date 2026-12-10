@@ -29,6 +29,8 @@ export XDG_RUNTIME_DIR=$R WLR_BACKENDS=headless WLR_RENDERER=pixman WLR_HEADLESS
 unset DISPLAY
 SELF_DIR=$(cd "$(dirname "$0")" && pwd)   # the script changes directory later
 . "$SELF_DIR/lib-stop-mine.sh"; stop_mine; sleep 1
+# WINESERVER_TRACE=FILE: the wineserver of the run is started here with request tracing (-d1) into FILE (the stop above would kill an earlier one)
+[ -n "${WINESERVER_TRACE:-}" ] && { (cd "$W" && WINEPREFIX=$WINEPREFIX ./server/wineserver -f -d1 -p 2>"$WINESERVER_TRACE" &); sleep 2; }
 mkdir -p "$R/cfg"
 cat > "$R/cfg/rc.xml" <<'EOF'
 <?xml version="1.0"?>
@@ -104,10 +106,11 @@ startmenu() {
 idle() { sleep 5; }
 t=$(ctl "scale probe" state); echo "  plain at the start: $t"
 echo "load before: $(cat /proc/loadavg)"
-step IDLE idle
-step DRAG drag
+want() { case " ${STEPLIST:-IDLE DRAG START} " in *" $1 "*) return 0;; esac; return 1; }
+want IDLE && step IDLE idle
+want DRAG && step DRAG drag
 WAYLAND_DISPLAY=wex-shell-0 grim -o HEADLESS-1 "$OUT/before-start.png"
-step START startmenu
+want START && step START startmenu
 WAYLAND_DISPLAY=wex-shell-0 grim -o HEADLESS-1 "$OUT/after-start.png"
 touch "$WINEPREFIX/drive_c/scale.stop"
 stop_mine
