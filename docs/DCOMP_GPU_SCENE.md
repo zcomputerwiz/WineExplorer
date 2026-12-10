@@ -260,7 +260,8 @@ one snapshot download per composition. The measurement in D-GPU 1 decides whethe
 
 ## D-GPU 1a: whole-pixel scenes (2026-12-10)
 
-Wine `claude/dcomp-gpu-scene` 94b1ed97, on F (4ce52880). `swapchain_gl_composite_scene` runs in the GL present after
+Wine `claude/dcomp-gpu-scene` a1c8b3b1 (94b1ed97, then the underlay test c5c204e7 and the style read a1c8b3b1), on F
+(4ce52880). `swapchain_gl_composite_scene` runs in the GL present after
 the WGL layer route and the narrow opaque blit, and before the CPU compositor.
 
 **Qualification** (`dcomp_gpu_scene_qualify`, on the scene itself; reason codes `WINED3D_DCOMP_GPU_*` in
@@ -293,8 +294,11 @@ first frame never waits for it. Programs live in `wined3d_device_gl` and are del
 
 - Two scenes are composed with the route and in a `WINE_DCOMP_GPU=0` child, then compared on screen at 200x200:
   - plain: a premultiplied, half-transparent swap chain under an opaque SOFT, bilinear surface;
-  - fade: the same scene, with the root MULTIPLY at 0.75 and the surface a single-leaf LAYER at 0.6.
-- Both scenes differ by 0 pixels at 64 and 32 bits. The bound would allow ±1 per layer with fades.
+  - fade: the same scene, with the root MULTIPLY at 0.75 and the surface a single-leaf LAYER at 0.6;
+  - underlay: the plain scene in a window with a painted GDI background and no opaque cover. The window is filled
+    with one colour first, then with two colours (top and bottom halves). Pixel checks confirm the current
+    background, not a stale capture, with its halves the right way up and A blended over it.
+- All three scenes differ by 0 pixels at 64 and 32 bits. The bound would allow ±1 per layer with fades.
 - Four scenes must fall back, each with its reason: a clip, a 60.5 offset, a 1.5 scale, and a LAYER group at 0.5 with
   two layers.
 - dcomp tests at both widths, route on and off: 0 failures. With the route on, 4094 tests at 64 bits and 4086 at 32
