@@ -82,7 +82,16 @@ DComp and DXGI (`wine/dlls/dcomp`, `dxgi`, `wined3d`):
   batch 1205).
 - **C3. One walk for validate and collect (~120 lines)**, with a `dcomp_matrix_multiply` helper and the content kind
   looked up once instead of four times.
+  C3a done (Wine `claude/dcomp-one-walk`, 2026-12-10): `dcomp_matrix_multiply` replaces three copies of the product
+  and `dcomp_content_surface` four surface lookups; no behaviour change. C3b, the one walk, is parked: it changes two
+  observable results, so it is built only if a Windows probe shows Windows behaves as the merged walk would:
+  (a) a tree with faults in two children: does Commit report the front child's error or the back one's (validate
+  walks front to back, collect back to front)? (b) an offset animation that samples to infinity: does Commit fail, and
+  with which code, or compose (today the finite check sees only the static offsets)?
 - **C4. One surface vtable (~110 lines)** instead of three plus two sets of forwarding methods.
+  Partly done (Wine `claude/dcomp-surface-vtbl` 6c083f9b, 2026-12-10, -49 lines): the private interface shares the
+  surface's pointer, so its vtable now holds the surface's methods. `IDCompositionVirtualSurface` is a separate
+  pointer inside the object and keeps its forwarders; `IWineDCompSurface` is a different interface.
 - **C5. Inline the nine single-caller `*_locked` functions (~100 lines).**
   Done another way (Wine `claude/dcomp-inline-locked` ec0f96c7, 2026-12-10, batch 1205, -91 lines): the twelve single-caller
   ones are bodies under identical lock-and-call wrappers; one `DCOMP_LOCKED_METHOD` macro generates the wrappers, so

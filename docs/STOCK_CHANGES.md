@@ -6,6 +6,17 @@ Convention for experimental items: work that is complete and tested but has no c
 process may set it before then. One helper parses it: `__wine_experimental_enabled(name)` in `include/wine/experimental.h`. Each
 experimental entry below names its feature.
 
+## dcomp: the private surface interface uses the surface's own methods (COMPOSITOR_REVIEW C4, Wine branch `claude/dcomp-surface-vtbl` 6c083f9b, on C3a, 2026-12-10)
+
+* `dlls/dcomp/device.c`: the private `IDCompositionSurfaceUnknown` vtable's first eight slots take `IDCompositionSurface`
+  (the surface hands out one pointer for both) and hold the `dcomp_surface_*` methods; the eight forwarders go, -49
+  lines, no behaviour change. Tested on U1 (s1184): dcomp tests at both widths, GPU route on and off, 0 failures.
+
+## dcomp: helpers for the world matrix product and the surface behind a content (COMPOSITOR_REVIEW C3a, Wine branch `claude/dcomp-one-walk` d8f35f3b, on C5, 2026-12-10)
+
+* `dlls/dcomp/device.c`: `dcomp_matrix_multiply` replaces three copies of the 3x2 product (same expressions, so
+  bit-identical) and `dcomp_content_surface` four surface lookups; no behaviour change. Tested as C4.
+
 ## dcomp: one macro for the lock-and-call wrappers (COMPOSITOR_REVIEW C5, Wine branch `claude/dcomp-inline-locked` ec0f96c7, on C2, 2026-12-10)
 
 * `dlls/dcomp/device.c`: `DCOMP_LOCKED_METHOD` generates the twelve methods (eleven of `IDCompositionVisual2`,
