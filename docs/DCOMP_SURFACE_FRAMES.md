@@ -285,9 +285,49 @@ Each step is a separate branch and batch item; each keeps the CPU path as fallba
 
 ## Not covered
 
-The D2D DC render target's first-device cost and the editor's GDI readback (`dxgi_surface_GetDC`): separate items
-after this one. A real-GPU measurement of the gap (the lab has software rendering only) should come with step 1, so
-the improvement is known on hardware too.
+A real-GPU measurement of the gap (the lab has software rendering only) should come with step 1, so the improvement
+is known on hardware too.
+
+## Next: the editor thread (D, proposed 2026-12-09)
+
+With C, the editor's GDI thread waited 52 ms between frame and text. The traced launches (`cposttr`, and `cshtr`,
+the same with `+d3d_shader`) split it into two parts, neither of which is a readback stall:
+
+1. **27 ms: D2D creates its own D3D device.** A D2D DC render target (`ID2D1DCRenderTarget`, d2d1
+   `dc_render_target.c`) creates a D3D10.1 device (`DXGID3D10CreateDevice`) for itself. This is the first device on
+   that thread, separate from the composition device.
+2. **25 ms: one `GetDC` waits for D2D's first draw.** There are only two `GetDC` calls in the whole launch:
+   - `GetDC(discard 1)` after D2D creates the GDI-compatible target. It returns at once.
+   - The GDI paint into that DC takes about 6 ms, then `ReleaseDC`.
+   - D2D's first draw is queued, and `GetDC(discard 0)` waits for it. During that wait the command stream compiles
+     and links the GLSL program for D2D's draw on llvmpipe (47 ms with the trace on, 25 ms without). The copy itself
+     is small.
+
+   Mesa's on-disk shader cache is in use (Mesa 25.0.7, `~/.cache/mesa_shader_cache_db`). Turning it off
+   (`MESA_SHADER_CACHE_DISABLE`) slowed the whole launch: first frame at 5.3 s against 3.5 s. So what is left is the
+   GLSL front end and the link, which run on every launch anyway.
+
+Both parts are on the critical path: in `cshtr` the `GetDC` ends about 35 ms before the text shows.
+
+**Proposal D1 (d2d1 only, small):** when a D2D device context is created, queue one warm-up draw for each shape type
+D2D uses first (a 1×1 target, the same state as a real fill), without waiting for it. The command stream compiles
+and links those programs while the editor thread does other work: in `cposttr`, about 30 ms pass between the end of
+the device creation and the first real draw, enough for the untraced 25 ms compile. The first real `GetDC` then finds the programs ready.
+- Cost: one small texture and a few queued draws per device context.
+- Nothing on the application thread waits.
+- `WINE_D2D_NO_WARMUP=1` turns it off for one batch.
+- Test: a d2d1 test that the first `GetDC` after a draw still returns the drawn pixels.
+- Measure: the editor thread's stall per launch and the tab-strip-to-text gap. 10 launches each, under the timing
+  lock.
+
+**Not proposed:**
+- *Honouring `GetDC`'s `discard`.* wined3d ignores it, but the call that passes 1 costs nothing here.
+- *Removing the drains in `GetDC`/`ReleaseDC`.* The DC needs the bits now (the copy mode).
+- *A GL program binary cache in wined3d.* It duplicates Mesa's, and the link would still run.
+- *Sharing the composition device with D2D's DC target.* The application chooses the device.
+
+The 27 ms device creation (part 1) is a later item, once D1 is measured. It needs a trace of the device creation on
+its own.
 
 ## Sources
 
