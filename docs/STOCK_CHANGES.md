@@ -9018,3 +9018,16 @@ windows.ui `corewindow` `test_CoreCursor`, 67 tests, 0 failures at 64 and 32 bit
 counts are the helper's strong count. Windows answers the interface for all three (host probe). Snipping Tool takes a
 weak reference of a `DispatcherQueueTimer`. Test: coremessaging `test_weak_references` (resolves to the object, to
 nothing once it is released), 316 tests, 0 failures at 64 and 32 bits.
+
+## windows.ui.input.inking: InkDrawingAttributes (BNPAD-28, Wine branch `claude/inking`, 2026-12-10)
+
+New module `dlls/windows.ui.input.inking` and header `include/windows.ui.input.inking.idl` (the drawing-attribute types
+only, from the public metadata). `InkDrawingAttributes` with `IInkDrawingAttributes` to `IInkDrawingAttributes5`, its
+statics (`CreateForPencil`), `InkDrawingAttributesPencilProperties` and `InkModelerAttributes`. Snipping Tool 11.2609
+creates one after its Page and fails fast when activation fails. The values are kept and returned as Windows 11 does
+(black-box probe): defaults (opaque black, circle, 2 x 2, fit to curve, tilt ignored, identity transform, modeler
+15 ms and 26.4583), sizes, tips and opacities kept unchecked, a tip transform with a translation refused, a pencil
+refusing a tip shape, a highlighter or a transform, the prediction time kept in microseconds between 0 and 20 ms, a
+scaling factor or opacity below zero refused. Nothing draws ink yet; the other inking classes are not there.
+`configure` and `configure.ac` list the module. Test: `windows.ui.input.inking` `inking`, 123 tests, 0 failures at 64
+and 32 bits and on Windows 11.
