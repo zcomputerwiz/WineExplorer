@@ -255,6 +255,27 @@ all of the dcomp tests' scenes off the CPU. Clips, transforms, sub-pixel offsets
 D-GPU 1b, with the float target and the full shader set as designed above. The census is repeated on Calculator and
 a Chromium popup before D-GPU 1b, when a prefix has them.
 
+**Calculator and Chromium (2026-12-10).** The same trace was run on U1, s1184 with ad63f2a0:
+
+- **Calculator** (11.2607 on XamlShim 0.3.5) makes no scene. It draws through Uno's Skia Win32 backend, which creates
+  no DirectComposition device: a traced launch has no `dcomp` or `dcomplayers` line.
+- **Chromium** (156, `--no-sandbox`) was run in app mode with a `<select>` opened by a click, and in a normal window
+  with the app menu open. Its 7 scenes all have one feature set: 6 layers, 1 with content, all bilinear, whole-pixel
+  offsets, no clip, no SOFT, no fade, no group, no transform. These are the main window (opaque, `ignore_alpha`,
+  792x596) and the popups (premultiplied; the select list is 500x226).
+  - Every one is inside D-GPU 1a's features.
+  - The main window falls back only when its content frame exists only on the CPU ("gpu 0 cpu 1" in the census;
+    reason `frame`).
+  - The select list was composed (CPU, 500x226), but it shows black on Xvfb. The app menu draws correctly. That is a
+    separate bug, not a census result.
+- **Notepad, typing.** The earlier Notepad "typing" run did not type: `xdotool` was missing on U1, and the script
+  discarded its errors. Installed and run again: 60 scenes with the same single feature set.
+
+**Consequence for D-GPU 1b.** None of the three applications uses a clip, a transform, a sub-pixel offset, SOFT at a
+fractional position, or an isolated group. 1b's features appear only in the dcomp tests: 2 rotated rounded-clip
+scenes. What keeps an application's scene off the GPU is a CPU-only content frame. Uploading that frame is the
+smaller next step.
+
 On llvmpipe the gain for Notepad is bounded by what F left: about 72 ms of composition CPU per launch on 2 CPUs, plus
 one snapshot download per composition. The measurement in D-GPU 1 decides whether the software-renderer rule applies.
 
