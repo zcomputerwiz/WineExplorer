@@ -1529,7 +1529,6 @@ static NTSTATUS x11_apply_effects(void *args)
     const WEX_WINDOW_EFFECT *effect = &params->effect;
     static const DWORD backdrops[] = { WEX_BACKDROP_NONE, WEX_BACKDROP_BLUR, WEX_BACKDROP_ACRYLIC,
                                        WEX_BACKDROP_MICA, WEX_BACKDROP_GRADIENT };
-    struct composition_corner_params corner = { params->window, effect->radius };
     struct composition_backdrop_params backdrop = { params->window, 0, effect->tint };
 
     if (params->backend != WEX_WM_BACKEND_X11 || effect->kind > WEX_EFFECT_GRADIENT)
@@ -1537,10 +1536,13 @@ static NTSTATUS x11_apply_effects(void *args)
         params->err = ERROR_NOT_SUPPORTED;
         return STATUS_SUCCESS;
     }
-    composition_corner( &corner );
-    params->err = corner.err;
+    /* one hold of the X lock for the whole set of effects (not one per entry point), so that nothing changes the
+     * window between the corner and the backdrop */
+    if (!begin_call( &params->err )) return STATUS_SUCCESS;
+    params->err = compose_corner( params->window, effect->radius );
     if (effect->materials)
     {
+        x_error = 0;   /* an X error of the corner is not the backdrop's */
         backdrop.backdrop = backdrops[effect->kind];
         if (effect->dark) backdrop.backdrop |= WEX_BACKDROP_DARK;
         if (effect->tinted) backdrop.backdrop |= WEX_BACKDROP_TINT;
@@ -1559,9 +1561,10 @@ static NTSTATUS x11_apply_effects(void *args)
             backdrop.region[2] = effect->region.right;
             backdrop.region[3] = effect->region.bottom;
         }
-        composition_backdrop( &backdrop );
+        backdrop.err = compose_backdrop( params->window, backdrop.backdrop, backdrop.tint, backdrop.region, backdrop.blend );
         if (!params->err) params->err = backdrop.err;
     }
+    end_call();
     return STATUS_SUCCESS;
 }
 
