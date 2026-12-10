@@ -11,8 +11,8 @@
 #   NAME      the installed test disks are NAME-bios and NAME-uefi (VMTEST_DIR, default /var/tmp/vmtest-gpt)
 #   --iso     install them first from FILE.iso (built with --unattended or not: the test's unattend.sif is put in),
 #             both firmwares at once, through Vintner Boot (install-unattended.sh, check-vintner.py)
-#   STAGE     defaults accounts classic rundialog popups shellrestart wayland startrec journal uwpxaml (all when none
-#             is named), waylandrestart (only when named), or NAME=PHASE,PHASE
+#   STAGE     defaults accounts classic rundialog popups shellrestart wayland startrec journal uwpxaml waylandrestart
+#             (all when none is named), or NAME=PHASE,PHASE
 #             for other phases of safe-mode.sh. Each stage on each firmware is one job on its own overlay
 #             (NAME-STAGE-FW), so jobs do not share a disk. The overlays are forked from one provisioned baseline
 #             per firmware (NAME-base-FW: the test accounts and the provisioning boot, once; WEX_CHAIN_BASELINE=0
@@ -60,8 +60,9 @@ phases_of() {   # the safe-mode.sh phases of a stage; nothing for the defaults
 stage_name() { echo "${1%%=*}"; }
 
 STAGES=("$@")
+NAMED=${#STAGES[@]}
 # the longest first, so the short ones fill the lanes around it
-[ ${#STAGES[@]} -gt 0 ] || STAGES=(defaults startrec wayland classic accounts rundialog popups shellrestart journal uwpxaml)
+[ ${#STAGES[@]} -gt 0 ] || STAGES=(defaults startrec wayland classic accounts rundialog popups shellrestart journal uwpxaml waylandrestart)
 for s in "${STAGES[@]}"; do
     phases_of "$s" >/dev/null || { echo "unknown stage $s"; exit 2; }
 done
@@ -80,7 +81,16 @@ if [ "${WEX_CHAIN_COPY:-}" != "$SRC" ]; then
     # Copy the checkout's tests, then run this script from the copy: bash reads a script as it runs, so an edit of
     # the checkout's run-chain.sh during a run broke it at its end (2026-11-14, the last jobs lost with it).
     mkdir -p "$OUT" "$VMTEST_DIR"
-    rm -f "$OUT"/*.log "$OUT"/*.png "$OUT"/*.rc "$OUT/summary.txt"
+    if [ "$NAMED" = 0 ] || [ -n "$ISO" ]; then
+        rm -f "$OUT"/*.log "$OUT"/*.png "$OUT"/*.rc "$OUT/summary.txt"
+    else
+        # a rerun of named stages under the chain's NAME keeps the other stages' logs (batch 1194 lost the whole
+        # chain's logs to a rerun of one stage); only the named stages' own files go, and summary.txt grows
+        for s in "${STAGES[@]}"; do
+            for fw in $FWS; do rm -f "$OUT/$(stage_name "$s")-$fw".{log,rc} "$OUT/$(stage_name "$s")-$fw"-*.png; done
+        done
+        rm -f "$OUT"/baseline-*.log "$OUT"/baseline-*.rc
+    fi
     rm -rf "$SRC" && mkdir -p "$SRC"
     tar -C "$CHECKOUT" --exclude='*.vdi' --exclude='*.iso' --exclude=installer/live-build/config/packages.chroot \
         --exclude=installer/test-evidence --exclude=__pycache__ -cf - scripts installer | tar -C "$SRC" -xf - || exit 1

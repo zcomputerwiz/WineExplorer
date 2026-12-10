@@ -234,7 +234,7 @@ gp_join          s0_base            2   gp
 gp_list          s0_base            2   gp
 gp_domain        s0_base            2   gp
 dom_logon        s0_base            2   gp
-s0_save          s0_token           2   s0
+s0_save          s0_token           n   s0
 r8e2e            c4_build           l   lab
 own_prefix       -                  2   own
 own_broker       c4_build           2   own
@@ -953,6 +953,9 @@ s0_bootstrap
 
 # ---- sections 1 to 6: the launcher and the machine root (group c2; WEX_C3_ONLY=1 leaves them out) --------------
 if section c2_launcher; then set +e; ( section_enter
+# session 0's services, started during the setup before the first section, make system32\GroupPolicy (Group Policy's
+# own folder): kept (B199); declared here because this section is the first to see it
+sec_leaves system32/GroupPolicy
 # ---- 1. the server starts through the launcher ----------------------------------------------------------------
 echo "--- launcher-started server"
 hold_start   # the first wine start of the user starts the server through the launcher
@@ -6974,9 +6977,11 @@ x5_elev x5_size_near_2_64_is_refused huge WexX5H
 x5_elev x5_creators_cap_holds cap WexX5Q 256
 bprobe "$ADM" 64 runcmd "$X5CMD" "/c $(winpath "$EL/x5probe.exe") create WexX5E 65536 D:(A;;GA;;;SY)(A;;GA;;;BA) adminpat 20" \
     0 >/dev/null 2>&1 &
+X5EP=$!
 sleep 8
 x5_s0 x5_session0_opens_the_admins_section open WexX5E read adminpat
-wait
+# only this probe: a bare wait also waited for el_up's WinSta0 holder, which sleeps 600 s until el_down ends it
+wait "$X5EP" || true
 el_clean
 el_down "$ADM"
 if [ -n "$X5IMGLINE" ]; then s0_wine reg add "$X5SVC" /v ImagePath /t "$X5IMGTYPE" /d "$X5IMG" /f >/dev/null
@@ -7146,6 +7151,8 @@ x1_bg "$ROOT/x1-o.out" std orphan WexX1O 45 WexX1O2
 s0_stop; s0_start
 x1_s0_hold event WexX1O2 manual 0 "$X1SD" 60
 x1_bg_done $X1BG "$ROOT/x1-o.out" x1_restart_under_infinite_wait_uses_no_cpu orphan
+# the holders' work is done: end them rather than wait out their hold times (WexX1O2 held 60 s)
+pkill -u "$S0U" -f 'x1probe64\.exe' 2>/dev/null || true
 wait
 kill_servers
 true; ); section_leave $?; fi
@@ -7748,6 +7755,8 @@ x0 "$(s0pid)" x1 delay 0 >/dev/null
 s0_wine "$X1P" wait WexX1MA 5000 128 | tr -d '\r' | grep -q '^wait=PASS' ||
     fail x1_given_back_abandoned_mutex_is_still_abandoned
 ok x1_given_back_abandoned_mutex_is_still_abandoned
+# the holders' work is done: end them rather than wait out their 120 s hold times
+pkill -u "$S0U" -f 'x1probe64\.exe' 2>/dev/null || true
 wait
 kill_servers
 true; ); section_leave $?; fi

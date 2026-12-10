@@ -172,6 +172,9 @@ rm -rf "$SNAP"; mkdir -p "$SNAP"
 # tests/ too: suite cases build fixtures from it (tests/uwp/signature)
 for d in scripts tools src installer tests; do cp -a "$D/$d" "$SNAP/$d"; done
 ln -s "$D/wine" "$SNAP/wine"
+# wexcomp too, as a link: c4_wex_protocol compares its protocol XML and sources with wexhost's and the driver's, and
+# skipped in every batch without it
+[ ! -d "$D/wexcomp/protocols" ] || ln -s "$D/wexcomp" "$SNAP/wexcomp"
 echo "snapshot of $TREE in $SNAP"
 
 T0=$SECONDS; LAST=$SECONDS; RC=0
@@ -233,6 +236,9 @@ if [ "$MODE" = build ]; then
     exit 0
 fi
 if [ "$MODE" = full ] || [ "$MODE" = labt1 ] || [ "$MODE" = t1suite ]; then
+    # a run cut off before its suite's cleanup (batch 1194: the host restarted) leaves /etc/wineexplorer/sysrun.conf,
+    # and T1's development-mode session 0 then refuses to start ("this is the machine's session 0")
+    clean_fixture
     ( cd "$SNAP" && BUILD=$MAIN bash scripts/lab/system-tier-t1.sh ) > $LOGS/t1.log 2>&1
     grep -q '^FAILS=0' $LOGS/t1.log && stage t1 ok || stage t1 FAILED
 fi
