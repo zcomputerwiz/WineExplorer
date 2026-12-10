@@ -178,8 +178,9 @@ the underlay), so the `layer_count` trick goes.
    `dcomp_update_shape` recomputes, and replaces or removes, the region for the empty scene. Only after that is the
    scene cleared. C keeps that order. The revoke publishes a real scene object with zero layers, and its clear-only
    present takes the composed path and updates the shape. A second `set_scene(NULL)` behind it marks the swap chain
-   unbound, so no later present leaves the last region in place. A dcomp test context checks that a revoked sheet
-   has no region left.
+   unbound, so no later present leaves the last region in place. As built, the stress context revokes the swap
+   chain's binding halfway through and checks the screen afterwards. A region check needs a glass sheet target
+   (DwmAlpha), which the dcomp tests do not set up; that is covered by the alpha probe runs.
 7. **No new calls into win32u from the CS.** `set_scene` only swaps a pointer and appends to the retired list. The
    CS already calls user32/win32u inside presents (`GetClientRect`, `GetWindowRect`, `GetPropW`, `GetWindowRgn`,
    `CreateRectRgn`, `SetDIBitsToDevice` for transparent targets). C neither adds nor moves any. `SetWindowRgn` stays
@@ -188,10 +189,10 @@ the underlay), so the `layer_count` trick goes.
 *What still waits, and why.*
 - Allocation and resize keep their drains: a new composite size in `wined3d_swapchain_present`, and
   `dcomp_prepare_gpu_frame`. That is once per size, not per Commit.
-- `WaitForCommitCompletion` gets a real wait: a fence that the Commit's `set_scene` signals, not a whole-queue
-  finish. Today it waits only for the device lock, and drain 3 did the work instead. Whether Notepad calls it per
-  Commit is to be checked in the first traced launch with C. If it does, the gain moves to the overlap between
-  Commits.
+- `WaitForCommitCompletion` keeps today's meaning, as built: it waits for the device lock, so the Commit's
+  publication is queued and the next present on the command stream shows it. A fence there would need dcomp to keep
+  the last Commit's bindings. That is a follow-up, if an application turns out to need the shown pixels at that
+  call; the dcomp tests poll the screen and pass without one.
 - Destroying a swap chain still drains, as WineD3D always does.
 - Memory, condition 1 of B+A: if neither of a surface's two frames is free (the CS is more than one Commit behind),
   the refill waits for the oldest retired scene of that swap chain. That is a per-scene fence, not a whole-queue
@@ -224,6 +225,27 @@ the underlay), so the `layer_count` trick goes.
 6. **Rollback switch for one batch.** `WINE_DCOMP_DRAIN=1` restores the three drains, with the new objects still in
    place, so a field regression can be told apart from the rest of C. It is removed after C has run clean in one
    batch.
+
+*C as built and measured (Wine `claude/dcomp-scene-publish` da8d5dc1, on B+A; 2026-12-09, U1, s1184, 10 launches
+each, WSL VM load under 1.5 at each start, grabs 11-12 ms apart).* Tab strip to text:
+
+| Build | Gap | Median | Mean |
+| --- | --- | --- | --- |
+| B+A | 330-450 ms, one launch 920 | 370 ms | 434 ms (374 without the 920) |
+| C | 60-270 ms | 180 ms | 164 ms |
+
+One launch of each set gave no reading (no frame or text found) and is left out. In the traced launches, from frame
+to text:
+
+| Thread | B+A | C |
+| --- | --- | --- |
+| UI thread | 147 ms in 35 stalls | 24 ms in 1 |
+| Compositor | 101 ms | 16 ms |
+| Editor GDI thread (`dxgi_surface_GetDC` readbacks) | 2 ms | 52 ms |
+
+The GDI thread now takes the command-stream wait the others no longer take. That readback is the next item ("Not
+covered"). The dcomp tests: no drain per Commit after warm-up. The stress context runs at 64 and 32 bits, also under
+`warn+heap`: about 186 waits for a queued scene in 200 Commits, which shows the queue bound at work.
 
 *Cross-device.* Two devices have two queues; neither the drains nor `set_scene` order them against each other. That
 is unchanged.
