@@ -9002,3 +9002,11 @@ loaded after startup (Snipping Tool's `SnippingToolUI.dll` comes through `RoGetA
 imported DLL that creates XAML in its DllMain. A failed component start does not stop the process: `start_component`
 logs the error and returns TRUE to `InitOnceExecuteOnce` without a factory, nothing is raised, the entry point runs,
 and XAML classes then answer CLASS_E_CLASSNOTAVAILABLE as before.
+
+## windows.ui: Windows.UI.Core.CoreCursor (BNPAD-25, Wine branch `claude/corecursor`, 2026-12-10)
+
+`dlls/windows.ui`: new `corecursor.c` (the class and `ICoreCursorFactory`); `classes.idl`, `main.c`, `private.h`,
+`Makefile.in` register it. `CreateCursor` keeps the type and id as given and makes a new object each time; a type past
+`Person` becomes `Person` with id 0, as Windows 11 answers (host probe). Snipping Tool's `SnippingToolUI.dll` creates
+cursors in its DllMain, so the missing class failed the DLL. Not done: the window's `PointerCursor` (stub). Test:
+windows.ui `corewindow` `test_CoreCursor`, 67 tests, 0 failures at 64 and 32 bits.
