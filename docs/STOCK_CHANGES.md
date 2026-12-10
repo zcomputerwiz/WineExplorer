@@ -9031,3 +9031,15 @@ refusing a tip shape, a highlighter or a transform, the prediction time kept in 
 scaling factor or opacity below zero refused. Nothing draws ink yet; the other inking classes are not there.
 `configure` and `configure.ac` list the module. Test: `windows.ui.input.inking` `inking`, 123 tests, 0 failures at 64
 and 32 bits and on Windows 11.
+
+## windows.ui: a hidden CoreWindow for a XAML Islands thread (BNPAD-26, Wine branch `claude/island-corewindow`, 2026-12-10)
+
+`dlls/windows.ui/window.c`: new private export `WineUICreateIslandCoreWindow` (spec), for the XAML host (XamlShim's
+islands start). On Windows 11 `WindowsXamlManager.InitializeForCurrentThread` gives the calling thread a CoreWindow
+(host probe): `GetForCurrentThread` is null before and a window after, the same object as `Window.Current`'s
+`CoreWindow`; `Bounds` 1x1, not `Visible`; its native window is a 1x1 child of the message-only window, class
+`Windows.UI.Core.CoreWindow`, titled `DesktopWindowXamlSource`, `WS_EX_TOOLWINDOW | WS_EX_NOREDIRECTIONBITMAP`;
+`Activate` only shows that native window (`Visible` stays false). The window is the view window's code with an
+`island` flag (size, native window, `Activate`). Snipping Tool's canvas takes `GetForCurrentThread` without a check.
+Test: windows.ui `corewindow` `test_island_window` (Wine only, skipped where the export is absent), 33 tests,
+0 failures at 64 and 32 bits.
