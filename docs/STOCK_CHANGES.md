@@ -9010,3 +9010,11 @@ and XAML classes then answer CLASS_E_CLASSNOTAVAILABLE as before.
 `Person` becomes `Person` with id 0, as Windows 11 answers (host probe). Snipping Tool's `SnippingToolUI.dll` creates
 cursors in its DllMain, so the missing class failed the DLL. Not done: the window's `PointerCursor` (stub). Test:
 windows.ui `corewindow` `test_CoreCursor`, 67 tests, 0 failures at 64 and 32 bits.
+
+## coremessaging: weak references to the dispatcher queue, its timers and controllers (BNPAD-27, Wine branch `claude/dq-timer-weakref`, 2026-12-10)
+
+`dlls/coremessaging`: `weakref.c` and `weakref.h`, copied unchanged from `windows.ui.core.textinput`, give the queue
+(`dispatcher.c`), its timers (`dispatcher.c`) and the controller (`main.c`) an `IWeakReferenceSource`; their reference
+counts are the helper's strong count. Windows answers the interface for all three (host probe). Snipping Tool takes a
+weak reference of a `DispatcherQueueTimer`. Test: coremessaging `test_weak_references` (resolves to the object, to
+nothing once it is released), 316 tests, 0 failures at 64 and 32 bits.
