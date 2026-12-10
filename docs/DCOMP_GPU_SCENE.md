@@ -409,7 +409,7 @@ Tests: dcomp at 64 and 32 bits, route on and off, 0 failures (4267 and 4265 test
 in 3a: BNPAD-19 needs win32u's layered surface to give way to a DirectComposition target (its own batch), and
 BNPAD-20 is child window alpha, low priority.
 
-**BNPAD-19, after 3a** (Wine `claude/bnpad19-ulw-target` 396599d3, test a46ce6eb). Where the bitmap came from:
+**BNPAD-19, after 3a** (Wine `claude/bnpad19-ulw-target` 1ed563dc: fix 396599d3, review nit, test a46ce6eb). Where the bitmap came from:
 UpdateLayeredWindow gives a layered child its own layered surface, and winex11 gives it an X window of its own; the
 composition of a child target is copied onto its top-level X window (`X11DRV_client_surface_present`), under that
 window. While such a child is a target (dcomp's top or bottom underlay property), win32u now gives it no surface of its

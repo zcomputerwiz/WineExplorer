@@ -6,7 +6,7 @@ Convention for experimental items: work that is complete and tested but has no c
 process may set it before then. One helper parses it: `__wine_experimental_enabled(name)` in `include/wine/experimental.h`. Each
 experimental entry below names its feature.
 
-## win32u, winex11: a layered child without a redirection bitmap shows no UpdateLayeredWindow bitmap while it is a DirectComposition target (BNPAD-19; Wine branch `claude/bnpad19-ulw-target` 396599d3 + test a46ce6eb, on 3a 06351d91, 2026-12-10)
+## win32u, winex11: a layered child without a redirection bitmap shows no UpdateLayeredWindow bitmap while it is a DirectComposition target (BNPAD-19; Wine branch `claude/bnpad19-ulw-target` 1ed563dc (fix 396599d3, review nit 1ed563dc) + test a46ce6eb, on 3a 06351d91, 2026-12-10)
 
 * Why: Windows shows only the composition tree on such a target, whether UpdateLayeredWindow came before the target or
   after the Commit (host probe, `DCOMP_GPU_SCENE.md`). In Wine, UpdateLayeredWindow gives a layered child a layered
@@ -18,7 +18,7 @@ experimental entry below names its feature.
   on such a window runs `update_window_state` (from SetProp/RemoveProp, beside the existing underlay hook), which
   then keeps the old layered bits off the parent's surface. After the target goes, the next UpdateLayeredWindow
   shows its bitmap again; the earlier one is not kept (Windows was not probed for that).
-* `dlls/winex11.drv/window.c`: `X11DRV_WindowPosChanged` destroys the X window of such a child once it has no
+* `dlls/winex11.drv/window.c`: `X11DRV_WindowPosChanged` destroys the X window of such a (layered, as in win32u) child once it has no
   surface and is a target, and resets its visual and layered state, so a later UpdateLayeredWindow creates it anew.
 * Only those windows change; other layered windows and children take the same paths as before.
 * `dlls/dcomp/tests/dcomp.c`: `test_gpu_scene_layered` gains UpdateLayeredWindow after the first Commit (it already
