@@ -6,6 +6,13 @@ Convention for experimental items: work that is complete and tested but has no c
 process may set it before then. One helper parses it: `__wine_experimental_enabled(name)` in `include/wine/experimental.h`. Each
 experimental entry below names its feature.
 
+## dcomp: the visual's X/Y offsets use the shared float-property helpers (COMPOSITOR_REVIEW C1, Wine branch `claude/dcomp-animated-float` cb3ece0f, on C4, 2026-12-10)
+
+* `dlls/dcomp/device.c`: SetOffsetX/Y and their animation setters use `dcomp_visual_set_float(_animation)`, Commit
+  samples the offsets with `dcomp_sample_animation` (same expression, bit-identical), and the clip's sampling wrapper
+  goes; -70 lines, no behaviour change. Tested on U1 (s1184): dcomp tests at both widths, GPU route on and off,
+  0 failures.
+
 ## dcomp: the private surface interface uses the surface's own methods (COMPOSITOR_REVIEW C4, Wine branch `claude/dcomp-surface-vtbl` 6c083f9b, on C3a, 2026-12-10)
 
 * `dlls/dcomp/device.c`: the private `IDCompositionSurfaceUnknown` vtable's first eight slots take `IDCompositionSurface`

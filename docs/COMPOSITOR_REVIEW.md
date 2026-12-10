@@ -75,6 +75,10 @@ DComp and DXGI (`wine/dlls/dcomp`, `dxgi`, `wined3d`):
 
 - **C1. One animatable-float type (~280 lines).** Rectangle clip, transforms, offsets and effect opacity each store
   "value plus optional animation" their own way; one `dcomp_animated_float` with a setter macro generates the 44 thunks.
+  Done narrower (Wine `claude/dcomp-animated-float` cb3ece0f, 2026-12-10, -70 lines): by now clip, transform, effect
+  group, offset Z and visual opacity already shared one sampler and setter helpers; only the X/Y offsets were hand
+  written, and they now use the same helpers. Converting every field to one struct type would be about 140 renames
+  for little more, the reason C6 was dropped.
 - **C2. Commit does the GPU readback once.** `dcomp_binding_target_scene` rebuilds every layer (a staging copy and Map
   per surface) and WineD3D then publishes the scene prepared earlier: a wasted readback per surface per Commit. Split
   the scene interface into prepare / activate / revoke and drop its redundant `HWND` argument.
