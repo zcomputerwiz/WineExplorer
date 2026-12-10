@@ -7,7 +7,10 @@
 #   TAG grabs N (M ms apart) frame F ms text T ms gap G ms (uptime start S frame F text T) load L
 # Times are from the launch; uptimes match Wine's +timestamp, so a traced run (NPD=...) can be cut at frame/text.
 #   usage: np-timing.sh TAG          env: LAB (lab root), CAND (candidate), NPD (WINEDEBUG, default -all),
-#                                         DISPLAY (default :99), WINE_D3D_CONFIG passes through
+#                                         DISPLAY (default :99), NP_CPUS (taskset CPU list for the launch, e.g. 0,1),
+#                                         WINE_D3D_CONFIG and WINE_DCOMP_CPU_FAST pass through
+# A launch whose frame or text is not found prints "miss" in place of the times. The raw grabs (about 4 GB) are
+# always deleted; last.png keeps the final screen.
 # Timed runs share CPUs with every WSL distro: take /mnt/wsl/wex-timing.lock exclusive on the WSL side around the
 # ssh that runs this (flock -o -x), and rerun when the load average printed is over 2.
 # The crops assume the Notepad window at the top-left of a 1024x768 or larger screen, light theme, a restored tab with
@@ -24,7 +27,8 @@ export WINEPREFIX=$run/prefix WINESERVER=$b/server/wineserver DISPLAY=${DISPLAY:
 $b/server/wineserver -k 2>/dev/null; $b/server/wineserver -w 2>/dev/null
 load=$(cut -d' ' -f1 /proc/loadavg)
 start=$(cut -d' ' -f1 /proc/uptime)
-WINEDEBUG=${NPD:--all} $b/wine $c/applaunch.exe "$family!App" > $o/np.log 2>&1 &
+pin=""; [ -n "$NP_CPUS" ] && pin="taskset -c $NP_CPUS"
+WINEDEBUG=${NPD:--all} $pin $b/wine $c/applaunch.exe "$family!App" > $o/np.log 2>&1 &
 end=$(awk -v s=$start 'BEGIN { print s + 12 }')
 while :; do
     u=$(cut -d' ' -f1 /proc/uptime)
@@ -46,7 +50,10 @@ for f in $(cd $o; ls x-*.xwd | sort -t- -k2 -n); do
         if [ "$t" -gt 1000 ] && [ "$t" -lt 36000 ]; then text=$u; break; fi
     fi
 done
-awk -v s=$start -v f=$frame -v t=$text -v n=$n -v tag=${1:-sf1} -v l=$load 'BEGIN { printf "%s grabs %d (%.0f ms apart) frame %.0f ms text %.0f ms gap %.0f ms (uptime start %s frame %s text %s) load %s\n", tag, n, 12000 / n, (f - s) * 1000, (t - s) * 1000, (t - f) * 1000, s, f, t, l }'
+if [ -z "$text" ]; then
+    echo "${1:-sf1} grabs $n miss (uptime start $start frame $frame text $text) load $load"
+else awk -v s=$start -v f=$frame -v t=$text -v n=$n -v tag=${1:-sf1} -v l=$load 'BEGIN { printf "%s grabs %d (%.0f ms apart) frame %.0f ms text %.0f ms gap %.0f ms (uptime start %s frame %s text %s) load %s\n", tag, n, 12000 / n, (f - s) * 1000, (t - s) * 1000, (t - f) * 1000, s, f, t, l }'
+fi
 last=$(cd $o; ls x-*.xwd | sort -t- -k2 -n | tail -1)
 convert xwd:$o/$last -crop 700x300+0+0 $o/last.png
-[ -n "$text" ] && rm -f $o/x-*.xwd
+find $o -maxdepth 1 -name 'x-*.xwd' -type f -delete
