@@ -118,10 +118,11 @@ wine:include/wine/tokenbroker.h         normalsuite
 wine:include/wine/wex_profile.h         normalsuite,lab
 tools/wex-accounts/*                    normalsuite
 scripts/check-wex-protocol.py              normalsuite
+scripts/check-wex-protocol-xml.sh       sh:scripts/check-wex-protocol-xml.sh
 scripts/check-material-defaults.py      normalsuite
-src/dlls/wexhost/wex-window-v1.xml      normalsuite
-wine:dlls/winewayland.drv/wex-window-v1.xml  normalsuite
-wexcomp                                  normalsuite
+src/dlls/wexhost/wex-window-v1.xml      normalsuite,sh:scripts/check-wex-protocol-xml.sh
+wine:dlls/winewayland.drv/wex-window-v1.xml  normalsuite,sh:scripts/check-wex-protocol-xml.sh
+wexcomp                                  normalsuite,sh:scripts/check-wex-protocol-xml.sh
 # the X11 composer: its pixels before and after (scripts/wexbuild-root/x11-effects-compare.sh)
 src/dlls/wexhost/compose.c              normalsuite,lab,x11fx
 src/dlls/wexhost/x11wm.c                normalsuite,lab,x11fx
