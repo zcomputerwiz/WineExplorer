@@ -770,5 +770,5 @@ const struct wm_backend_ops wayland_wm_backend = {
     wayland_close,wayland_release,wayland_title,wayland_icon,wayland_stop,wayland_focus,wayland_info,
     wayland_binding,wayland_capabilities,wayland_effects,wayland_thumbnails,wayland_peek,
     wayland_apply_effects,
-    wayland_clock,wm_wait_frame,
+    wayland_clock,
 };

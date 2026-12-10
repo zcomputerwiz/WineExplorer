@@ -120,14 +120,20 @@ NTSTATUS name(void *args) \
 OPTIONAL_DISPATCH(wm_thumbnails, struct wm_thumbnails_params, thumbnails)
 OPTIONAL_DISPATCH(wm_peek, struct wm_peek_params, peek)
 OPTIONAL_DISPATCH(wm_clock, struct wm_clock_params, clock)
-OPTIONAL_DISPATCH(wm_clock_wait, struct wm_clock_wait_params, wait_frame)
 
-/* Both producers wake the existing shared generation wait. Translate records
- * explicitly; the legacy wait has no err member. No backend lock is held. */
-NTSTATUS wm_wait_frame(void *args)
+/* Both producers wake the existing shared generation wait, so the wait is not a backend operation: it needs only that a
+ * backend is selected (NOT_READY otherwise). Translate records explicitly; the legacy wait has no err member. No backend
+ * lock is held. */
+NTSTATUS wm_clock_wait(void *args)
 {
     struct wm_clock_wait_params *params = args;
     struct composition_clock_wait_params request = { params->generation, params->timeout_ms };
+
+    if (!get_backend())
+    {
+        params->err = ERROR_NOT_READY;
+        return STATUS_SUCCESS;
+    }
     composition_clock_wait( &request );
     params->generation = request.generation;
     params->err = ERROR_SUCCESS;
