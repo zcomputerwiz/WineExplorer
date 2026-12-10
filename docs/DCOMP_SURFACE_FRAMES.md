@@ -122,6 +122,83 @@ the drain after the clear-only present. On software GL the command stream is the
 the frame), so every drain costs the full queue. B+A is a prerequisite: without it, removing the drains (C) would
 still leave the Map waits. C is where the gain is.
 
+**C: publication without drains (release-ordering argument, for sign-off before coding).**
+
+*Why the drains exist today.* The command-stream (CS) thread reads the published scene straight out of the swap chain
+when a present runs, not when it was queued: `swapchain->target_scene` (layers and their frames),
+`composite_texture`, `dcomp_background` (`swapchain_composite_layers`, `dcomp_render_pixel`, `dcomp_update_shape`,
+the GL and Vulkan present paths). The application thread replaces and frees those fields in
+`wined3d_swapchain_set_target_scene`. Each drain makes the CS idle while that happens:
+
+| # | Drain | What it protects today |
+| --- | --- | --- |
+| 1 | `wined3d_cs_finish` at the top of `wined3d_swapchain_set_target_scene` with `prepare` | the lazy creation of a producer's `dcomp_frame` (the CS reads that pointer in the producer's presents), and the frame and background reference counts (plain integers) |
+| 2 | the same `wined3d_cs_finish` on the publish call (`prepare` FALSE) | the swap of `target_scene`, `composite_texture`, `dcomp_background` and the release of the old ones (`dcomp_scene_cleanup`): no queued present may read a freed frame, its `pixels`, or a freed background |
+| 3 | `wined3d_cs_finish` after the `CLEAR_ONLY` present in `wined3d_swapchain_present` (dxgi's publish, and the revoke inside `set_target_scene`) | the revoke trick: `target_scene.layer_count` is set to 0 for the clear-only present and restored after, and the old scene is freed right after the present returns |
+
+*Design.* The published scene becomes an immutable object: `struct wined3d_dcomp_scene` holding the layers (with
+their frame references), the composite texture and the background, with a reference count that only the application
+thread changes, under `wined3d_mutex` (as the frame counts are today). The swap chain keeps two pointers:
+`app_scene`, which the application thread reads (`has_target_scene`, `dcomp_gpu_scene`, the resize check in
+`wined3d_swapchain_present`), and `cs_scene`, which only the CS thread reads and writes. Publishing creates the
+object, sets `app_scene`, and queues a CS operation `set_scene(swapchain, scene)` carrying one reference. That
+operation runs in queue order: it swaps `cs_scene` and puts the old object on the swap chain's retired list (a lock
+shared by the two threads, nothing else under it). The application thread empties the retired list at its next entry
+under `wined3d_mutex` (prepare, publish, present, the frame refill in dxgi, swap chain destruction) and drops those
+references there. Revoking publishes an empty scene the same way; the clear-only present composes `cs_scene` (just
+the underlay), so the `layer_count` trick goes.
+
+*Why ordering holds without the drains.*
+
+1. **Every present sees exactly the scene published before it was queued.** `set_scene` and presents are on the same
+   queue of the same device, so a present queued after a Commit runs after that Commit's `set_scene`, and one queued
+   before runs before it. That is the order the application issued them, which is what the drains guaranteed, minus
+   the wait.
+2. **Nothing the CS reads is freed before the CS is done with it.** The CS reads only `cs_scene` and what it
+   references. An object leaves `cs_scene` only on the CS thread, in `set_scene`; once it is on the retired list, no
+   CS operation can reach it (later ones see the new pointer). Its last reference is then dropped on the application
+   thread, which is the only thread that frees frames, backgrounds and scene objects.
+3. **GPU objects are released in queue order, as WineD3D does for every resource.** Dropping the last reference to a
+   frame's `gpu_texture` or the composite texture calls `wined3d_texture_decref` on the application thread, which
+   queues the texture's destruction (`wined3d_cs_destroy_object`) behind everything queued before it. No GL call is
+   made outside the CS (the rule in the frame comment stays).
+4. **B+A's frame refill stays safe.** `wined3d_dcomp_frame_is_free` (reference count 1: only dxgi's cache holds the
+   frame) now also means that no scene holds it, whether published, still queued, or retired and not yet collected.
+   So the CS will not read that frame's CPU fields (`pixels`, size, `gpu_valid`) again, and the application thread
+   may rewrite them. The refill's copy is queued, so it runs after every earlier present that sampled the old
+   contents.
+5. **Producer frames.** A producer's `dcomp_frame` is created the first time a scene names the producer. The pointer
+   is written with a release store after the frame is fully set up (`InterlockedExchangePointer`). A producer present
+   that is already queued either sees NULL (no capture, as today before the first Commit) or the finished frame.
+   The CS writes only `presented` and the GPU contents; the application thread writes neither.
+6. **Shape updates.** `dcomp_update_shape` runs inside the present on the CS and hands the region to the shape
+   worker, which keeps the latest request per window. It reads `cs_scene`, so a region always belongs to the scene of
+   the present that computed it; the queue order of presents gives the order of regions.
+
+*What still waits, and why.*
+- Allocation and resize keep their drains: a new composite size in `wined3d_swapchain_present`, and
+  `dcomp_prepare_gpu_frame`. That is once per size, not per Commit.
+- `WaitForCommitCompletion` gets a real wait: a fence that the Commit's `set_scene` signals, not a whole-queue
+  finish. Today it waits only for the device lock, and drain 3 did the work instead. Whether Notepad calls it per
+  Commit is to be checked in the first traced launch with C. If it does, the gain moves to the overlap between
+  Commits.
+- Destroying a swap chain still drains, as WineD3D always does.
+- Memory, condition 1 of B+A: if neither of a surface's two frames is free (the CS is more than one Commit behind),
+  the refill waits for the oldest retired scene of that swap chain. That is a per-scene fence, not a whole-queue
+  drain, and it limits the lag the same way frame latency limits presents. Frames stay at two per surface.
+
+*Cross-device.* Two devices have two queues; neither the drains nor `set_scene` order them against each other. That
+is unchanged.
+
+*Tests C adds.*
+- The dcomp tests at both widths, including the B+A snapshot and thread contexts.
+- A stress context: 200 Commits with draws on a second thread and a revoke in the middle. Wine's heap checking is
+  on (`WINEDEBUG=warn+heap`); the screen check runs after each tenth Commit.
+- Releasing a swap chain with Commits still queued.
+- A counter `scene_drains` in the private stats: 0 per Commit after warm-up.
+- The probes on X11 and Wayland, composition on and off.
+- The startup timing: the three stalls per Commit in the traced launch should be gone, and the gap should shrink.
+
 **Rejected.** Mapping with `D3D11_MAP_FLAG_DO_NOT_WAIT` and a staging ring (a pipelined readback): still a CPU copy and
 a CPU compositor per Commit, with a frame of latency; B is simpler and faster. Sharing the physical texture without a
 snapshot: a `BeginDraw` after Commit would tear the shown frame. Making surfaces swapchains: changes the DComp object
