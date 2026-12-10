@@ -70,13 +70,25 @@ cpu_ticks() { local t=0 pid f; for pid in $(pgrep -f "$COMP|wineserver|explorer.
     f=$(awk '{print $14 + $15}' /proc/$pid/stat 2>/dev/null) && t=$((t + ${f:-0})); done; echo $t; }
 comp_ticks() { awk '{print $14 + $15}' /proc/$CPID/stat 2>/dev/null; }
 HZ=$(getconf CLK_TCK)
+# BREAKDOWN=1: per process and thread, the CPU ticks each took during a step ("pid/tid process thread-name ticks"), so
+# that the load can be pinned on a thread; wine threads are named by the process (explorer.exe, services.exe, ...)
+thread_ticks() { local pid t; for pid in $(pgrep -f "$COMP|wineserver|explorer.exe|scale-window-probe|services.exe|winedevice|svchost|plugplay|rpcss" 2>/dev/null); do
+    for t in /proc/$pid/task/*; do
+        echo "$pid/${t##*/} $(tr '\0' ' ' < /proc/$pid/cmdline 2>/dev/null | awk '{n=split($1,a,"/"); print a[n]}') $(cat $t/comm 2>/dev/null | tr ' ' _) $(awk '{print $14 + $15}' $t/stat 2>/dev/null)"
+    done; done; }
 step() {   # step NAME COMMAND...: runs the command STEPS times; wall ms, compositor CPU ms and total CPU ms per round
     local name=$1; shift
     local c0 a0 t0 i
+    [ "${BREAKDOWN:-0}" = 1 ] && thread_ticks > "$OUT/threads0.txt"
     c0=$(comp_ticks); a0=$(cpu_ticks); t0=$(date +%s%N)
     for i in $(seq 1 $STEPS); do "$@"; done
     local c1 a1 t1
     c1=$(comp_ticks); a1=$(cpu_ticks); t1=$(date +%s%N)
+    if [ "${BREAKDOWN:-0}" = 1 ]; then
+        thread_ticks > "$OUT/threads1.txt"
+        awk -v hz=$HZ 'NR==FNR { b[$1] = $4; next } ($4 - b[$1]) > 0 { printf "  %-6s %-10s %-18s %5d ms\n", $1, $2, $3, ($4 - b[$1]) * 1000 / hz }' \
+            "$OUT/threads0.txt" "$OUT/threads1.txt" | sort -k4 -n -r | head -${TOPN:-12} | sed "s/^/BREAKDOWN $name/"
+    fi
     echo "STEP $name rounds=$STEPS wall_ms=$(( (t1 - t0) / 1000000 )) compositor_cpu_ms=$(( (c1 - c0) * 1000 / HZ )) all_cpu_ms=$(( (a1 - a0) * 1000 / HZ )) load1=$(cut -d' ' -f1 /proc/loadavg)"
 }
 drag() {   # the plain window across the screen and back
