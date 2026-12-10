@@ -8983,3 +8983,17 @@ process, a dead process' key (or a reused process id, by creation time) dropped 
 latter before checking the key; `GetInstances` and `Unregister` APPMODEL_ERROR_NO_APPLICATION. Not done: `GetInstances`
 for a packaged process and `RedirectActivationTo` (FIXME, E_NOTIMPL). Test: twinapi.appcore `test_AppInstance` (the
 unpackaged answers), 134 tests, 0 failures at 64 and 32 bits.
+
+## ntdll, kernelbase, windows.ui.xaml: a package on the system XAML starts the XAML component early (BNPAD-23, Wine branch `claude/bnpad23-xaml-early-start`, 2026-12-10)
+
+`dlls/ntdll/loader.c`: `loader_init` calls kernelbase's private `__wine_package_process_start` once, on the main
+thread, after the process's DLLs are attached and the loader lock is released, before the entry point. `dlls/kernelbase`
+(`version.c`, `kernelbase.spec`): `__wine_package_process_start` returns unless the process is packaged, a direct
+dependency of its package is a WinUI 2 framework (`Microsoft.UI.Xaml.2.*`, which runs on the system XAML) and a XAML
+component is installed (`HKLM\Software\Wine\Xaml` `ComponentPath`); then it calls `__wine_xaml_start_component`, a new
+private export of `dlls/windows.ui.xaml` (`component.c`, the spec), which runs the component's existing one-time start.
+Why: a package DLL that creates XAML objects in its static initializers (Snipping Tool's `SnippingToolUI.dll`) started
+the component's .NET runtime inside DllMain, and the runtime's new threads waited for the loader lock (deadlock). Windows
+has no runtime to start. Cost: none measurable on the Calculator (first window 2951 ms mean of 4 with the change, 3194
+without, spread about 850 ms; the component start is the same work, 123-144 ms warm, moved earlier); a process that is
+not packaged pays one token query, a packaged one without WinUI 2 also one package-record read.
