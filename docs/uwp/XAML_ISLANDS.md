@@ -1,0 +1,92 @@
+<!--
+SPDX-License-Identifier: GPL-2.0-or-later
+Copyright 2026 WineExplorer contributors
+-->
+# XAML Islands for the system XAML: scope note (BNPAD-26, 2026-12-10)
+
+Status: design note only, nothing built. `PLAN_XAML.md` lists XAML Islands as a non-goal; this note is the input for
+deciding whether to change that.
+
+## Why
+
+Snipping Tool 11.2609 is a desktop (full-trust) program that shows its WinUI 2 user interface through XAML Islands. With
+BNPAD-23 to BNPAD-25 fixed, its `SnippingToolUI.dll` initializes and XamlShim creates its `Application`; it then asks for
+`Windows.UI.Xaml.Hosting.WindowsXamlManager`, XamlShim has no factory, and the program fails fast (c0000602) before any
+window.
+
+## Who needs it
+
+Packages on the Windows 11 host with a WinUI 2 dependency (`Microsoft.UI.Xaml.2.*`) and a full-trust
+(`Windows.FullTrustApplication`) entry point, which on the system XAML means an Islands host (manifests only):
+
+| Package | Entry points | Islands |
+|---|---|---|
+| Snipping Tool (Microsoft.ScreenSketch) | full trust only | yes (lab: `WindowsXamlManager` at startup) |
+| Windows Terminal | full trust only | yes (its whole user interface) |
+| Xbox app (Microsoft.GamingApp) | full trust, two UWP entries | its main window |
+| Clock (Microsoft.WindowsAlarms), Microsoft Store, Store purchase | UWP main entry plus a full-trust entry | probably a helper only; the main window is a CoreWindow app |
+
+Calculator, Camera, Media Player, Solitaire, To Do, Game Bar, Windows Security and the other WinUI 2 packages are
+CoreWindow (UWP) apps, which XamlShim already serves. WinUI 3 programs (Windows App SDK: Notepad, PowerToys) use `Microsoft.UI.Xaml.Hosting`, a different stack (`WINAPPSDK.md`), and are not affected either way. So
+system-XAML Islands buys Snipping Tool, Terminal and the Xbox app.
+
+## What it needs over Uno
+
+The Windows interfaces:
+
+- `WindowsXamlManager.InitializeForCurrentThread` (and `Close`): XAML on the calling thread of a program that owns its
+  own message loop. Today XamlShim starts Uno through `UnoPlatformHostBuilder...UseWin32(...).Build().Run()` inside
+  `FrameworkView.Run` and then takes over the thread's loop (`CoreDispatcher.ProcessEvents`). For an island the host must
+  be initialized without `Run` and without a loop of its own; Uno's work (render pacing, dispatcher queue) has to be
+  driven from the program's loop through window messages and the thread's dispatcher. This is the main Uno-side change.
+- `DesktopWindowXamlSource`: `Content`, `HasFocus`, `NavigateFocus`, `TakeFocusRequested`, `GotFocus`, `Close`, and the
+  native interfaces `IDesktopWindowXamlSourceNative` (`AttachToWindow(HWND)`, `get_WindowHandle`) and
+  `IDesktopWindowXamlSourceNative2` (`PreTranslateMessage`, which programs call from their loop for keyboard input).
+- A dispatcher and `CoreWindow.GetForCurrentThread` answer for an island thread with no app CoreWindow.
+
+What Uno already has: its own `DesktopWindowXamlSource` and `XamlIslandRoot` (every Skia desktop window is built on
+them: `DesktopWindow.cs`), so layout and the visual tree of an island exist. Multiple windows are supported by Uno's
+Win32 host (`_hwndToWrapper`). Missing: attaching to a foreign HWND (Uno's `AttachToWindow` is internal and takes an Uno
+`Window`), `WindowsXamlManager` (generated stub that throws), and island focus (`HasFocus` always false, `NavigateFocus`
+false, events never raised).
+
+What XamlShim has to change: it assumes one window per process (static `CoreWindowHost` state, static `FrameworkView`
+fields, one `MainWindow`, `Window.Current` a singleton). Islands need that state per `DesktopWindowXamlSource`.
+
+## How the island reaches the host window
+
+Recommended: XamlShim's own rendering, the way CoreWindow apps work today, not our dcomp/composition path.
+
+On Windows, `DesktopWindowXamlSource.WindowHandle` is a child window of the host; the program positions and sizes it with
+`SetWindowPos`. XamlShim already does the same thing for CoreWindow apps: it creates Uno's top-level Win32 window, strips
+its frame, makes it `WS_CHILD` and `SetParent`s it into the CoreWindow's HWND, keeping it sized to the parent (`CoreStart.cs`
+`CoreWindowHost.Embed`, about 150 lines). For an island, each `DesktopWindowXamlSource` gets a hidden Uno `Window` whose
+content is the island's content; `AttachToWindow` reparents it under the program's HWND and `get_WindowHandle` returns
+it, and the program's own `SetWindowPos` calls size it (no fill-the-parent subclassing). Rendering stays Uno's (OpenGL,
+or software through a DIB and `BitBlt`), so an island gets exactly what Calculator gets today, and none of the dcomp work
+is on the critical path.
+
+Not covered by that: islands drawn transparently over the host's own backdrop (Terminal's Mica/acrylic and transparent
+tab row). A child GL or GDI window is opaque; transparency needs the island's content composed into the host's visual
+tree, which is our composition path and a later step. Expected effect: Terminal shows an opaque background where Windows
+shows the backdrop.
+
+## Size and steps
+
+Estimate: 600 to 1,000 new lines in XamlShim plus 150 to 300 in our Uno fork, about the size of the CoreWindow host
+work. Steps, each testable on its own:
+
+1. `WindowsXamlManager` on the calling thread without `Run` or a loop takeover; Uno's dispatcher pumped from the
+   program's loop. Test: a small MSVC Islands host (`InitializeForCurrentThread`, one `DesktopWindowXamlSource` with a
+   `TextBlock`), checked against Windows first and then run under Wine.
+2. `DesktopWindowXamlSource` with per-instance state: hidden Uno window, `AttachToWindow`, `get_WindowHandle`,
+   `Content`, `Close`; `Window.Current`/dispatcher answers on an island thread. Test: the probe host shows the text and
+   resizes.
+3. Keyboard and focus: `PreTranslateMessage`, `HasFocus`, `NavigateFocus`, `TakeFocusRequested`, `GotFocus`; Uno island
+   focus (the fork part). Test: Tab into and out of the island in the probe host.
+4. Snipping Tool to its first window, then Terminal (opaque background expected).
+
+Not in scope: the transparent backdrop over the host (composition), WinUI 3 islands (`Microsoft.UI.Xaml.Hosting`).
+
+Still missing for Snipping Tool beyond Islands (seen so far): `Windows.Media.MediaProperties.MediaEncodingProfile`
+(screen recording), and possibly more once its window comes up.
