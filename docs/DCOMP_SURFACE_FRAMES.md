@@ -365,6 +365,12 @@ the device creation and the first real draw, enough for the untraced 25 ms compi
 
 **Not proposed:**
 - *Honouring `GetDC`'s `discard`.* wined3d ignores it, but the call that passes 1 costs nothing here.
+- *A `GetDC` that waits only for its own texture (2026-12-10).* `wined3d_texture_get_dc` creates the DC on the command
+  stream and waits for the whole queue. That cost something only in the D1 warm-up experiment: the queued warm-up
+  links made `GetDC(discard 1)` wait 26 ms. Without D1 it returns at once. Waiting for the texture alone
+  (`wined3d_resource_wait_idle`, the DIB DC made on the application thread when `discard` is set) would change how
+  wined3d's GetDC works, only to make D1 shippable, and D1 could overlap at most the GDI paint, about 6 ms. Revisit
+  only if a real-GPU measurement shows GLSL links on this path matter.
 - *Removing the drains in `GetDC`/`ReleaseDC`.* The DC needs the bits now (the copy mode).
 - *A GL program binary cache in wined3d.* It duplicates Mesa's, and the link would still run.
 - *Sharing the composition device with D2D's DC target.* The application chooses the device.
