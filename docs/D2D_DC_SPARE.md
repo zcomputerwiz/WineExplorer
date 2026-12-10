@@ -64,6 +64,14 @@ Wine `claude/d2d-dc-spare-guard` 8dbf3be6, on 0c551bcf. Still off by default; it
   window, 26 MB (195-197 MB before the guard; 26 MB with the flag off). A windowed probe still arms (199 MB), and a DC
   target 3 s later takes the spare: created in 52-152 ms against 427-437 ms with the flag off.
 - The d2d1 tests: 0 failures at 64 bits (25670) and 32 bits (25234) with the flag on.
+- Notepad still arms it: one launch with `+d2d` (16 factories) shows "Spare device ready" and, 0.6 s later, the
+  editor's DC target taking it; no "not armed" line.
+- Notepad on 2 CPUs (`np-timing-2cpu.sh`, 11 interleaved launches each way, under the timing lock, load 0.7-2.0),
+  gap from the first frame to the text, launches without a window left out (the known lab quirk) and two runs lost
+  to interleaved grabber errors: median 140 ms with the flag (7 launches: 80-300) against 260 ms without (8: 120-670).
+  The gain of the unguarded spare (110 against 170 ms) holds; the spread is wider in this run. The harness grabs the
+  root window with `xwd`, kept for comparability with the earlier figures: it only finds when the tab strip and the
+  text appear, with Notepad alone on the screen.
 
 **Idle release: built, measured, dropped.** A thread-pool timer released a spare that no target took after 10 s
 (`WINE_D2D_SPARE_IDLE_MS`, 0 in a second test run; the d2d1 tests passed both ways). The release ran, as traced, but
