@@ -5,8 +5,8 @@ Copyright 2026 WineExplorer contributors
 # XAML Islands for the system XAML: scope note (BNPAD-26, 2026-12-10)
 
 Status: approved 2026-12-10 (Orchestrator) with the design below: XamlShim's own child-window rendering, the opaque
-backdrop documented as a limit. Step 1 done (uno-uwp `wex/islands` 9d68a95d34, with the generator fix 34390da8b7);
-steps 2 to 4 open. `PLAN_XAML.md` listed Islands as a non-goal before this.
+backdrop documented as a limit. Steps 1 and 2 done (uno-uwp `wex/islands` 9d68a95d34 with the generator fix 34390da8b7,
+and 5bde2bacf6); steps 3 and 4 open. `PLAN_XAML.md` listed Islands as a non-goal before this.
 
 ## What Windows does (black-box host, Windows 11 26100)
 
@@ -36,6 +36,18 @@ this. The call pumps the thread until Uno has launched (1.6 s on U1), then the p
 resources; no `OnLaunched`, as on Windows. A manager per call; `Close` keeps XAML up on the thread. One islands thread
 per process for now. Under Wine the black-box host gives Windows' answers (S_OK, distinct managers, `Window.Current`
 an object), and its loop runs on.
+
+## Step 2: DesktopWindowXamlSource (done, uno-uwp 5bde2bacf6)
+
+Each source has a Uno window of its own, created hidden on first use. `AttachToWindow` makes it a hidden 0x0
+`WS_CHILD` at the program's client origin; the program sizes and shows it and Uno renders into it. `get_WindowHandle`
+is NULL before the attach, `Content` is the window's content, `XamlRoot.Size` follows the island, `Close` destroys the
+window. `IDesktopWindowXamlSourceNative2.PreTranslateMessage` answers "not handled" until step 3. Uno sets its window
+to its own window rectangle at times (a frame or min/max size change, screen coordinates), which for a child moved it
+by the parent's client origin; the island window drops a move to where it already is on the screen. Differences from
+Windows a program could see: the island's class is Uno's (`UnoPlatformRegularWindow`, not
+`Windows.UI.Composition.DesktopWindowContentBridge`), it has `WS_CLIPSIBLINGS` and no `WS_EX_NOREDIRECTIONBITMAP`.
+Under Wine the black-box host gets Windows' answers and the content is drawn at the place the host gave.
 
 ## Why
 
