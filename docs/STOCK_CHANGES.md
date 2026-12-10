@@ -8968,7 +8968,7 @@ window with a system backdrop, UpdateLayeredWindow and SetWindowRgn from two thr
 owner: with another owner it does not reproduce) and a watchdog thread reports a hang and ends the process after 40 s.
 Not an upstream-reported bug; the code is Wine's own, so the change is a candidate for upstream.
 
-## twinapi.appcore: Windows.ApplicationModel.AppInstance (BNPAD-21, Wine branch `claude/appinstance`, 2026-12-10)
+## twinapi.appcore: Windows.ApplicationModel.AppInstance (BNPAD-22, Wine branch `claude/appinstance`, 2026-12-10)
 
 `include/windows.applicationmodel.idl`: `IAppInstance`, `IAppInstanceStatics` and the `AppInstance` runtime class (and
 their collection types), with a forward declaration of `Activation.IActivatedEventArgs` (the activation IDL imports
