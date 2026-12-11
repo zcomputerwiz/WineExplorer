@@ -426,6 +426,18 @@ showed the tree.
 Tests on U1 (s1184): dcomp at 64 and 32 bits, route on and off, 0 failures (4331 and 4383 tests with the route on),
 7 todo (BNPAD-20).
 
+**BNPAD-20, after BNPAD-19** (Wine `claude/bnpad20-child-alpha` ae57f7b7). A child target with
+SetLayeredWindowAttributes alpha and no colour key now counts as plain, so its underlay is the parent's pixels, and
+the scene gets an isolated root group at the window alpha, read once per Commit. With A and B overlapping that is a
+group of several layers, which the GPU route leaves to the CPU (reason 5).
+
+| Case | Windows | Wine before | Wine after | Reason after |
+| --- | --- | --- | --- | --- |
+| SLWA 128 | tree at 0.5 over white (A 0xdfc0ff, B 0x80c0ff) | no alpha, over black | as Windows | 5 (group) |
+
+Tests on U1 (s1184, with BNPAD-19): dcomp at 64 and 32 bits, route on and off, 0 failures (4280 and 4287 tests with
+the route on), 4 todo; plain, fade and underlay GPU/CPU comparisons 0 pixels apart.
+
 ## Prior art
 
 - SceneFX 0.3 (wexcomp's base): rounded corners and per-layer opacity in fragment shaders. `corner_alpha.frag` uses a
