@@ -9011,6 +9011,6 @@ upstream-reported bug; the code is Wine's own, so the change is a candidate for 
 
 Residual risk of B266's change: the old 10 s limit also kept one bogus far-future timestamp out (for example an
 extension event whose time base is not the core protocol's). Now a single such event moves the offset forward for the
-rest of the process, and later events then read as late. No such source was seen: the callers pass the `time` field of
-core key, button, motion and focus events (and the XInput2 events' core-compatible time), which share the server's
-clock.
+rest of the process, and later events then read as late. No such source was seen: the callers (`keyboard.c`,
+`mouse.c` including its XInput2 events, and `wintab.c`) pass the `time` field of key, button, motion, device and
+proximity events, all of which carry the X server's timestamp.
