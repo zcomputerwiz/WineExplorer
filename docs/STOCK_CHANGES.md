@@ -9377,3 +9377,23 @@ read.
 Tests: windows.graphics `imaging` 782 tests, 0 failures on Windows 11 at both widths; 684 tests, 0 failures, 7 todo in
 the U1 lab tree at both widths (the 16777216-colour gray check, the premultiply and unpremultiply grids over every value
 and alpha, locks, views, Copy/CopyTo/Close, the native factory's formats and memory sharing, DPI).
+- Batch 1211 (graphics change: 44bc744e changes WIC's converter output for every WIC user), with
+  `claude/software-bitmap-notes` 3af23614 on top: the comment above `gray_thresholds` says how the table was measured.
+  The full 16777216-colour gray check takes about 0.5 s per width in the lab (the whole `imaging` test), so it stays in
+  the default run.
+
+Regenerating the gray table (black box; no data dump is kept in the repository):
+1. On a Windows host, build a test program that fills a Bgra8 `SoftwareBitmap` (Ignore alpha, 4096x4096) so that
+   pixel i holds blue = i & 255, green = (i >> 8) & 255, red = i >> 16, alpha 255. Convert it to Gray8 with
+   `SoftwareBitmap.Convert` and save the 16777216 output bytes outside the repository. (The same program can check that
+   WIC's `IWICFormatConverter` from 32bppBGR, 32bppBGRA and 32bppPBGRA to 8bppGray gives the same bytes.)
+2. For each colour, compute the linear luminance in double precision exactly as `bgr_to_gray8` does: decode each
+   channel with the sRGB curve (v / 12.92 at v <= 0.04045, else ((v + 0.055) / 1.055) ^ 2.4, v = c / 255), then
+   0.2126 R + 0.7152 G + 0.0722 B.
+3. For k = 0..254, take the largest luminance whose output is k and the smallest whose output is k + 1 (ignoring the
+   few colours that break the order). The threshold is a value between them, written with the fewest significant
+   digits (6 to 17) that stay strictly between the nearest luminances on either side.
+4. Look up every colour in the table (binary search, `>=` moves up a step) and compare with the saved output. The
+   colours that differ are the ties: their luminance is within float rounding of a threshold and Windows puts them one
+   step lower. On 2026-12-11 (Windows 11 10.0.26300) there were 10, listed in `gray_ties`; with them, 0 of 16777216
+   differ.
