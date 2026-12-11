@@ -8995,3 +8995,16 @@ the old lock as before. Test: `dlls/user32/tests/win.c` `test_layered_window_thr
 window with a system backdrop, UpdateLayeredWindow and SetWindowRgn from two threads, the test's own thread as the
 owner: with another owner it does not reproduce) and a watchdog thread reports a hang and ends the process after 40 s.
 Not an upstream-reported bug; the code is Wine's own, so the change is a candidate for upstream.
+
+## winex11.drv: the X clock offset corrects forward by any amount up to half the 32-bit range (B266, Wine branch `claude/d6-b266`)
+
+`dlls/winex11.drv/event.c` (`EVENT_x11_time_to_win32_time`): the offset between the X server's time and
+`GetTickCount` is learned from a process's first X event with a time and was corrected only for events less than 10 s
+in the future (the old clock-wrap guard). A process whose first event was handled 10 s or more after it happened (the
+shell at boot) kept the skew for its life: its message times ran ahead of `GetTickCount` by the lateness, and its
+X timestamps (focus requests outside a virtual desktop, `_NET_ACTIVE_WINDOW`) ran behind. B178 was one result. The
+future test is now the signed difference, `(LONG)(ret - now) > 0`: a forward correction of any size up to half the
+range is accepted, and a real wrap of the X time (every 49.7 days) lands in the upper half and is left alone.
+Evidence: `scripts/b266-time-probe.c` / `.sh` (a window that does not pump for 20 s, a click meanwhile as the first
+event, then three clicks): message time minus tick was +16.25 s before and about 0 after, 64-bit and 32-bit. Not an
+upstream-reported bug; the code is Wine's own, so the change is a candidate for upstream.
