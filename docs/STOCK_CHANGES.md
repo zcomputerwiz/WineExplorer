@@ -9267,9 +9267,10 @@ width with no abort and the usual 2 failures. Not an upstream-reported bug; the 
 
 ## d3d11: CreateDirect3D11DeviceFromDXGIDevice and CreateDirect3D11SurfaceFromDXGISurface (BNPAD-30 step 1, Wine branch `claude/d3d11-winrt-interop` 6f74c902, 2026-12-11)
 
-New `dlls/d3d11/winrt.c`, two exports in `d3d11.spec`, `combase` added to the imports and `weakref.c` built from
-`../coremessaging` (`PARENTSRC`); `include/windows.graphics.directx.direct3d11.interop.idl` now declares both functions
-`__stdcall`, without which 32-bit callers did not link. The wrappers (`IDirect3DDevice`, `IDirect3DSurface`) behave
+New `dlls/d3d11/winrt.c`, two exports in `d3d11.spec`, `combase` as a delay import (so a Direct3D 11 process that
+does not call these exports never loads it; d3d11 has no attach code) and `weakref.c` built from `../coremessaging`
+(`PARENTSRC`). Stock header change: `include/windows.graphics.directx.direct3d11.interop.idl` now declares both
+functions `[local] __stdcall`; upstream's declaration has no calling convention, so 32-bit callers did not link. The wrappers (`IDirect3DDevice`, `IDirect3DSurface`) behave
 as Windows 11 does in host probes: one reference on the DXGI object, agile (free-threaded marshaler), a weak reference
 source, `IClosable` (closing drops the reference; afterwards `Trim`, `Description` and `GetInterface` return
 `RO_E_CLOSED` and leave the out pointer alone), `IDirect3DDxgiInterfaceAccess.GetInterface` as a QueryInterface on the
