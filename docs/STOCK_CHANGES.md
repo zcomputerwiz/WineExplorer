@@ -6,6 +6,15 @@ Convention for experimental items: work that is complete and tested but has no c
 process may set it before then. One helper parses it: `__wine_experimental_enabled(name)` in `include/wine/experimental.h`. Each
 experimental entry below names its feature.
 
+## ntdll: RtlGetDeviceFamilyInfoEnum reports the OS version (UWP, Wine branch `claude/device-family-version` bbcf6133, 2026-12-10)
+
+* `dlls/ntdll/rtl.c`: the version was 0; it is now major.minor.build.revision, 16 bits each, from the PEB and the
+  `UBR` value under `HKLM\Software\Microsoft\Windows NT\CurrentVersion`, as Windows packs it (host probe:
+  10.0.26300.10248, family 3 desktop, form 0 unknown, also with family and form NULL). The stub's FIXME is a TRACE.
+* Why: Snipping Tool compares the version against a minimum build and collapsed its text-actions button with 0.
+* Test: `dlls/ntdll/tests/rtl.c` checks the version against `RtlGetVersion` and a call with only the version; the rtl
+  test passes at 64 and 32 bits.
+
 ## wined3d: client threads block on the command stream instead of yielding in a loop (BNPAD-17, Wine branch `claude/wined3d-cs-block` 0f6df4a2, 2026-12-10)
 
 * `dlls/wined3d/cs.c`, `wined3d_private.h`: `wined3d_cs_mt_finish` and `wined3d_resource_wait_idle` keep their 200
