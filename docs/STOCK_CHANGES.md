@@ -9078,3 +9078,72 @@ refusing a tip shape, a highlighter or a transform, the prediction time kept in 
 scaling factor or opacity below zero refused. Nothing draws ink yet; the other inking classes are not there.
 `configure` and `configure.ac` list the module. Test: `windows.ui.input.inking` `inking`, 123 tests, 0 failures at 64
 and 32 bits and on Windows 11.
+
+## windows.ui: a hidden CoreWindow for a XAML Islands thread (BNPAD-26, Wine branch `claude/island-corewindow`, 2026-12-10)
+
+`dlls/windows.ui/window.c`: new private export `WineUICreateIslandCoreWindow` (spec), for the XAML host (XamlShim's
+islands start). On Windows 11 `WindowsXamlManager.InitializeForCurrentThread` gives the calling thread a CoreWindow
+(host probe): `GetForCurrentThread` is null before and a window after, the same object as `Window.Current`'s
+`CoreWindow`; `Bounds` 1x1, not `Visible`; its native window is a 1x1 child of the message-only window, class
+`Windows.UI.Core.CoreWindow`, titled `DesktopWindowXamlSource`, `WS_EX_TOOLWINDOW | WS_EX_NOREDIRECTIONBITMAP`;
+`Activate` only shows that native window (`Visible` stays false). The window is the view window's code with an
+`island` flag (size, native window, `Activate`). Snipping Tool's canvas takes `GetForCurrentThread` without a check.
+Test: windows.ui `corewindow` `test_island_window` (Wine only, skipped where the export is absent), 33 tests,
+0 failures at 64 and 32 bits.
+
+## windows.ui.input.inking: a minimal InkPresenter, InkStrokeContainer, CoreWetStrokeUpdateSource and InkPresenterRuler (BNPAD-29, Wine branch `claude/ink-presenter` 18e616ba on `claude/inking` 3fb84d62, 2026-12-10)
+
+Four commits: 814347c7 (presenter and stroke container), bac2011f (wet strokes), dd177864 (weak references),
+18e616ba (ruler). `include/windows.ui.input.inking.idl` gains `IInkPresenter` to `IInkPresenter3` and its parts
+(stroke and unprocessed input, input and processing configuration, synchronizer), `InkStrokeContainer` with its
+collections, `InkPoint`, `InkPresenterRuler` and the `Windows.UI.Input.Inking.Core` namespace
+(`CoreWetStrokeUpdateSource` and its event arguments); `include/windows.ui.core.idl` gains `CoreInputDeviceTypes`.
+Files: `container.c` (an activatable `InkStrokeContainer`; `AddStroke(NULL)`/`AddStrokes(NULL)` give `E_POINTER`
+and the factory has no `IAgileObject`, as on Windows 11), `presenter.c`, `collections.c`, `ruler.c`, `weakref.c`/
+`weakref.h` (geolocation's helper), `drawing.c` (`drawing_attributes_copy`). The presenter has no public class on
+Windows: the XAML host creates it through the private export `WineInkCreatePresenter` (spec); XamlShim's `InkCanvas`
+calls it on the first `InkPresenter` request. The presenter keeps its settings (input enabled, device types, default
+attributes, stroke container, processing modes) and answers `IWeakReferenceSource` (Snipping Tool keeps a weak
+reference and crashed without one); its parts are tear-offs sharing one count. `CoreWetStrokeUpdateSource.Create`
+gives one source per presenter (the same object again, as on Windows) and accepts Wine presenters only. A presenter
+has one ruler: a second `InkPresenterRuler` is `E_ILLEGAL_METHOD_CALL`; a new ruler is hidden, background ffe6e6e6,
+foreground black, 2001.5 by 120, turned by 45 degrees, ticks and compass shown, and refuses a length or width that is
+not positive (all from a Windows 11 host probe). Showing the ruler gives a FIXME: nothing draws ink or the ruler, no
+input reaches the presenter. Snipping Tool 11.2609 creates all of these while its page loads. Test: `inking`, 404
+tests (the 123 of `claude/inking` among them), 0 failures at 64 and 32 bits; on Windows 11 160 tests, 0 failures at
+both widths (the presenter part, Wine only, is skipped there).
+
+## shcore: GetFeatureVariant (BNPAD-26, Wine branch `claude/feature-variant` 59f558b2, 2026-12-10)
+
+`dlls/shcore/main.c`, `shcore.spec`, `include/featurestagingapi.h` (with `GetFeatureEnabledState`): no feature is
+configured, so `GetFeatureVariant` returns variant 0, payload 0 and no change notification, and leaves the last error
+alone, which is what Windows 11 gives for a feature it does not know (host probe, 64 and 32 bits). Snipping Tool
+11.2609 calls it (through `api-ms-win-core-featurestaging-l1-1-1`) in its page's Loading handler and aborted on the
+stub. Test: shcore `test_feature_variant`, shcore 258 tests, 0 failures at 64 and 32 bits; on Windows 11 the new
+checks pass (one existing `SHDeleteKey` check fails on the host, unrelated).
+
+## Note: private copies of weakref.c (candidate for one shared copy, 2026-12-10)
+
+Upstream Wine keeps a private `weakref.c`/`weakref.h` in each module that hands out weak references:
+`geolocation`, `windows.devices.enumeration`, `windows.ui.core.textinput` and `windows.ui`. Our `coremessaging`
+(BNPAD-27) and `windows.ui.input.inking` (BNPAD-29) add two more unchanged copies. One shared copy (a static
+library, or a header with the implementation, as `wine/list.h` does) would remove them; nothing is planned yet.
+
+## windows.media: MediaEncodingProfile and the encoding properties classes (BNPAD-26, Wine branch `claude/media-encoding-profile` 21794295, 2026-12-10)
+
+Two commits on development 0a664ea6: 3a380841 (`include/windows.media.mediaproperties.idl` gains
+`AudioEncodingQuality`, `VideoEncodingQuality`, the profile, audio and video statics and `IVideoEncodingProperties2`)
+and 21794295 (`dlls/windows.media/mediaprops.c`, registration in `classes.idl` and `main.c`). Activatable:
+`MediaEncodingProfile`, `AudioEncodingProperties`, `VideoEncodingProperties`, `ContainerEncodingProperties`,
+`MediaPropertySet`. As on Windows, each stream keeps its values in a `MediaPropertySet` keyed by Media Foundation
+attribute GUIDs: the typed properties read and write that set, `Subtype` maps names (case-insensitive, one table per
+kind; a "{GUID}" string is accepted) to subtype or container GUIDs, and `FrameRate`/`PixelAspectRatio` return a new
+`MediaRatio` view each time. A new profile holds empty audio, video and container streams; it keeps copies of the
+streams it is given and hands out the same copy. `CreateMp4`, `CreateHevc`, `CreateM4a` and `CreateMp3` use the
+Windows presets for each quality (sizes, bitrates, frame rates, aspect ratios, audio); `CreateAac`, `CreateAacAdts`,
+`CreateMp3`, `CreatePcm`, `CreateWma`, `CreateAlac`, `CreateFlac`, `CreateH264`, `CreateMpeg2`, `CreateHevc` and
+`CreateUncompressed` build the streams Windows builds, without the codec user data. Stubs: the WMA, WMV, WAV, AVI,
+ALAC and FLAC profiles, `CreateFromFileAsync`/`CreateFromStreamAsync`, `IMediaEncodingProfile2`/`3` and
+`MediaPropertySet.GetView`. Only the profile's factory is agile, as on Windows. All values come from Windows 11 host
+probes. Snipping Tool 11.2609 activates `MediaEncodingProfile` while it builds its first window. Test: windows.media
+`mediaprops`, 911 tests, 0 failures at 64 and 32 bits; on Windows 11 915 tests, 0 failures at both widths.
