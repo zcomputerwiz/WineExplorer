@@ -1,7 +1,7 @@
 #!/bin/bash
 # Fresh-clone ISO build (WSL wexbuild, root): clone, assemble, WoW64 build, package, ISO.
 set -euo pipefail
-apt-get install -y zstd msitools cabextract >/dev/null 2>&1 || true
+apt-get install -y zstd msitools cabextract python3-fonttools >/dev/null 2>&1 || true
 R=/root/WE-iso
 rm -rf "$R" /root/iso-work-fresh
 git clone -q --recurse-submodules https://github.com/zcomputerwiz/WineExplorer.git "$R"

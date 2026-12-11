@@ -17,6 +17,14 @@ import zipfile
 HERE = Path(__file__).resolve().parent
 
 
+def load_module(name, path):
+    import importlib.util
+    spec = importlib.util.spec_from_file_location(name, path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
 def digest(path):
     with path.open('rb') as stream:
         return hashlib.file_digest(stream, 'sha256').hexdigest()
@@ -116,12 +124,15 @@ def main():
         copy(assets['Gelasio-%s.ttf' % style], gelasio / ('Gelasio-%s.ttf' % style))
     copy(assets['LICENSE-gelasio'], gelasio / 'OFL.txt')
     # Seagull Fluent Icons (MIT): Microsoft's Fluent UI System Icons (MIT) at the Segoe MDL2 Assets / Segoe Fluent Icons code
-    # points; both licence texts beside it
+    # points, with the Windows-key notation ⊞ from Noto Sans Math (SIL OFL 1.1) added at U+F23F
+    # (scripts/seagull_key_notation.py; needs python3-fonttools). The derived font is OFL; all three licence texts beside it.
     seagull = share / 'fonts/seagull-icons'
     seagull.mkdir(parents=True, exist_ok=True)
-    copy(assets['SeagullFluentIcons.otf'], seagull / 'SeagullFluentIcons.otf')
+    key_notation = load_module('seagull_key_notation', HERE.parent / 'scripts/seagull_key_notation.py')
+    key_notation.build(assets['SeagullFluentIcons.otf'], assets['NotoSansMath-Regular.ttf'], seagull / 'SeagullFluentIcons.otf')
     copy(assets['LICENSE-seagull'], seagull / 'LICENSE.txt')
     copy(assets['LICENSE-fluentui-system-icons'], seagull / 'LICENSE-fluentui-system-icons.txt')
+    copy(assets['LICENSE-noto-sans-math'], seagull / 'OFL-noto-sans-math.txt')
     for name, path in assets.items():
         if name.endswith('.msi'):
             kind = 'mono' if name.startswith('wine-mono') else 'gecko'

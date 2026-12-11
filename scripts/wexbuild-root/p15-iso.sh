@@ -2,7 +2,7 @@
 # p15-iso.sh: P15 release build from a fresh clone of master (WoW64), package, ISO. Log: /root/p15-iso.log
 set -euo pipefail
 R=/root/WE-rel
-apt-get install -y zstd msitools cabextract >/dev/null 2>&1 || true
+apt-get install -y zstd msitools cabextract python3-fonttools >/dev/null 2>&1 || true
 rm -rf "$R"
 echo "=== clone $(date)"
 timeout 1200 git clone -q --recurse-submodules https://github.com/zcomputerwiz/WineExplorer.git "$R"
