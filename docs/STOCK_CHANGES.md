@@ -9220,3 +9220,14 @@ extension event whose time base is not the core protocol's). Now a single such e
 rest of the process, and later events then read as late. No such source was seen: the callers (`keyboard.c`,
 `mouse.c` including its XInput2 events, and `wintab.c`) pass the `time` field of key, button, motion, device and
 proximity events, all of which carry the X server's timestamp.
+
+## winex11.drv: a BadWindow from a GetProperty on a window destroyed meanwhile is ignored (B154, Wine branch `claude/b154-badwindow`)
+
+`dlls/winex11.drv/x11drv_main.c` (`ignore_error`): `X_GetProperty` joins `X_SetInputFocus`, `X_ChangeWindowAttributes`,
+`X_ConfigureWindow` and `X_SendEvent` in the list whose BadMatch/BadWindow errors are ignored. The PropertyNotify
+handlers in `event.c` (WM_STATE, _XEMBED_INFO, _NET_WM_STATE, _MOTIF_WM_HINTS) read the property of the event's window;
+another thread may have destroyed the X window by then, and the unhandled BadWindow ("X Error of failed request:
+BadWindow, Major opcode 20 (X_GetProperty)") ended the process. A failed read already meant "no property" at every
+caller. Seen in `scripts/b154-stress-probe.c` (about half the runs) and in `user32:win`'s MDI part (an abort after
+about 19 tests, i386 or x86_64, in some runs). After: 6 of 6 stress runs finish, and `user32:win` ran 5 times at each
+width with no abort and the usual 2 failures. Not an upstream-reported bug; the change is a candidate for upstream.
