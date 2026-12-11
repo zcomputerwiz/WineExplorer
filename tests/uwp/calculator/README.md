@@ -373,3 +373,10 @@ d1b2b87f9333..., `xamlshim-0.3.7-win-x86.zip` 56099320 bytes, SHA-256 e665f01fd6
 adds XAML Islands (`WindowsXamlManager`, `DesktopWindowXamlSource`; BNPAD-26) and the ink control stand-ins (BNPAD-29):
 Snipping Tool shows its window. Calculator still opens its Standard view with the release candidate (U1, s1174b). Its
 terms digest moved, so the upgrade shows the terms again.
+
+XamlShim 0.3.8 (`wex-xamlshim-v0.3.8`, uno-uwp 0a55fc38d5; `xamlshim-0.3.8-win-x64.zip` 59894116 bytes, SHA-256
+522428b34eaf..., `xamlshim-0.3.8-win-x86.zip` 56103366 bytes, SHA-256 6e2538315f55..., terms SHA-256 4a3a8bf10c1f...)
+fixes Snipping Tool's toolbar row (BNPAD-26): font family lists fall back per family to the app's own fonts, template
+clips bound to the templated parent follow it, element-form relative-source bindings keep their source, and the "..."
+button shows all three dots. Calculator still opens its Standard view with no first-chance exceptions (U1). Its terms
+digest moved, so the upgrade shows the terms again.
