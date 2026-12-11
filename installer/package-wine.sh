@@ -393,6 +393,8 @@ if [ "${WEX_DWM_COMPOSITION:-0}" = 1 ]; then
 fi
 # the session and everything it starts become candidates for kernel samepage merging (wexksmtuned decides when it runs)
 install -D -m644 "$SCRIPT_DIR/systemd/wex-ksm.conf" "$STAGE_SESSION/lib/systemd/system/lightdm.service.d/wex-ksm.conf"
+install -D -m644 "$SCRIPT_DIR/systemd/dropins/lightdm-wex-plymouth.conf" "$STAGE_SESSION/lib/systemd/system/lightdm.service.d/wex-plymouth.conf"
+install -D -m644 "$SCRIPT_DIR/systemd/dropins/getty-wex-plymouth.conf" "$STAGE_SESSION/lib/systemd/system/getty@.service.d/wex-plymouth.conf"
 
 # PE image cache and prefetch service (docs/PREFETCH_SERVICE.md): socket-activated, runs as the wexcache user
 make -C "$ROOT_DIR/src/wexprefetchd" >/dev/null

@@ -316,6 +316,8 @@ SAFE_MODE_FILES=(
     "644 installer/systemd/wex-failure-check.service lib/systemd/system/wex-failure-check.service"
     "644 installer/systemd/wex-failure-screen.service lib/systemd/system/wex-failure-screen.service"
     "644 installer/systemd/wex-plymouth-quit.service lib/systemd/system/wex-plymouth-quit.service"
+    "644 installer/systemd/dropins/lightdm-wex-plymouth.conf lib/systemd/system/lightdm.service.d/wex-plymouth.conf"
+    "644 installer/systemd/dropins/getty-wex-plymouth.conf lib/systemd/system/getty@.service.d/wex-plymouth.conf"
     "644 installer/systemd/wexprefetchd.tmpfiles usr/lib/tmpfiles.d/wexprefetchd.conf"
     "644 installer/systemd/wexprefetchd.service lib/systemd/system/wexprefetchd.service"
 )

@@ -8,11 +8,13 @@
 # harness presses Alt+SysRq+W (the key fail() in safe-mode.sh sends, which logs "Show Blocked State") it writes the
 # state of the units, the bus and the blocked tasks to /var/log/wex-test/stuck-state-N.txt (synced) and to the
 # first serial port between WEX-STUCK-STATE markers. Every command has its own time limit and all run at once, so a
-# wedged daemon costs one line, not the dump. Also: "wex-stuck-dump.py now" dumps at once.
+# wedged daemon costs one line, not the dump. Also: "wex-stuck-dump.py now" dumps at once, and a dump is made on
+# its own when Xorg has sat in vt_waitactive for 60 seconds (B268: it shows plymouthd and who holds the console).
 import glob
 import os
 import subprocess
 import sys
+import threading
 import time
 
 LOGDIR = "/var/log/wex-test"
@@ -31,7 +33,8 @@ COMMANDS = [
     ("uptime", ["sh", "-c", "date; cat /proc/uptime /proc/loadavg; systemctl is-system-running"]),
     ("systemctl list-jobs", ["systemctl", "list-jobs", "--no-pager"]),
     ("systemctl status", ["systemctl", "status", "--no-pager", "-l", "lightdm", "accounts-daemon", "systemd-logind",
-                          "plymouth-quit-wait", "plymouth-start", "dbus", "wex-accounts", "wex-session-choice",
+                          "plymouth-quit", "plymouth-quit-wait", "plymouth-start", "wex-plymouth-quit", "getty@tty1",
+                          "dbus", "wex-accounts", "wex-session-choice",
                           "wex-startup-check", "NetworkManager-wait-online"]),
     ("units not active", ["systemctl", "list-units", "--no-pager", "--state=activating,deactivating,failed"]),
     ("busctl list", ["busctl", "--system", "--timeout=" + BUS_TIMEOUT, "list", "--no-pager"]),
@@ -49,8 +52,20 @@ COMMANDS = [
     ("dmesg", ["sh", "-c", "dmesg | tail -n 200"]),
     ("journal lightdm, accounts, logind", ["journalctl", "-b", "--no-pager", "-o", "short-monotonic", "-n", "300",
                                            "-u", "lightdm", "-u", "accounts-daemon", "-u", "systemd-logind",
-                                           "-u", "plymouth-quit-wait", "-u", "plymouth-start"]),
+                                           "-u", "plymouth-quit", "-u", "plymouth-quit-wait", "-u", "plymouth-start",
+                                           "-u", "wex-plymouth-quit", "-u", "getty@tty1"]),
     ("journal tail", ["journalctl", "-b", "--no-pager", "-o", "short-monotonic", "-n", "150"]),
+    # B268: a plymouthd that is still alive when Xorg waits for its VT (vt_waitactive). Who has the console, what the
+    # splash daemon waits on, and what the kernel thinks the active VT is.
+    ("plymouthd", ["sh", "-c",
+                   "plymouth --ping; echo \"plymouth --ping exit $?\"; for p in $(pidof plymouthd); do "
+                   "echo \"--- plymouthd $p\"; grep -E 'State|Threads' /proc/$p/status; ls -l /proc/$p/fd; "
+                   "for t in /proc/$p/task/*; do echo \"task ${t##*/} $(cat $t/comm) wchan $(cat $t/wchan)\"; "
+                   "cat $t/stack; done; done"]),
+    ("console", ["sh", "-c",
+                 "echo \"fgconsole: $(fgconsole 2>&1)\"; echo \"active VT: $(cat /sys/class/tty/tty0/active)\"; "
+                 "for p in /proc/[0-9]*; do for f in $p/fd/*; do case $(readlink $f) in /dev/tty[0-9]*) "
+                 "echo \"${p#/proc/} $(cat $p/comm) $f -> $(readlink $f)\";; esac; done; done 2>/dev/null"]),
     ("stacks", ["sh", "-c",
                 "for n in lightdm accounts-daemon systemd-logind dbus-daemon plymouthd Xorg; do "
                 "for p in $(pidof $n); do echo \"--- $n $p\"; cat /proc/$p/wchan; echo; cat /proc/$p/stack; done; done"]),
@@ -76,7 +91,16 @@ def serial_write(text):
         os.close(fd)
 
 
+DUMP_LOCK = threading.Lock()
+VT_WAIT = 60      # seconds Xorg may sit in vt_waitactive before the dump (B268)
+
+
 def dump(reason):
+    with DUMP_LOCK:
+        dump_locked(reason)
+
+
+def dump_locked(reason):
     start = time.monotonic()
     procs = []
     for title, cmd in COMMANDS:
@@ -123,10 +147,35 @@ def dump(reason):
     serial_write(text)
 
 
+def watch_vt():
+    """B268: Xorg that sits in vt_waitactive for VT_WAIT seconds has not got its VT: dump once, at once, while the
+    state is still there (the harness' own dump comes minutes later, after its timeout)."""
+    since = None
+    while True:
+        time.sleep(5)
+        waiting = False
+        for entry in glob.glob("/proc/[0-9]*/comm"):
+            try:
+                if open(entry).read().strip() not in ("Xorg", "X"):
+                    continue
+                if open(entry.replace("comm", "wchan")).read().strip() == "vt_waitactive":
+                    waiting = True
+            except OSError:
+                continue
+        if not waiting:
+            since = None
+        elif since is None:
+            since = time.monotonic()
+        elif time.monotonic() - since >= VT_WAIT:
+            dump("xorg in vt_waitactive for %d s" % VT_WAIT)
+            return
+
+
 def main():
     if len(sys.argv) > 1 and sys.argv[1] == "now":
         dump("manual")
         return 0
+    threading.Thread(target=watch_vt, daemon=True).start()
     start_us = int(float(open("/proc/uptime").read().split()[0]) * 1e6)
     last = 0.0
     fd = os.open("/dev/kmsg", os.O_RDONLY)
