@@ -9214,6 +9214,7 @@ Upstream Wine keeps a private `weakref.c`/`weakref.h` in each module that hands 
 `geolocation`, `windows.devices.enumeration`, `windows.ui.core.textinput` and `windows.ui`. Our `coremessaging`
 (BNPAD-27) and `windows.ui.input.inking` (BNPAD-29) add two more unchanged copies. One shared copy (a static
 library, or a header with the implementation, as `wine/list.h` does) would remove them; nothing is planned yet.
+`d3d11` (BNPAD-30) builds `coremessaging`'s copy through `PARENTSRC` instead of adding another.
 
 ## windows.media: MediaEncodingProfile and the encoding properties classes (BNPAD-26, Wine branch `claude/media-encoding-profile` 21794295, 2026-12-10)
 
@@ -9263,3 +9264,15 @@ BadWindow, Major opcode 20 (X_GetProperty)") ended the process. A failed read al
 caller. Seen in `scripts/b154-stress-probe.c` (about half the runs) and in `user32:win`'s MDI part (an abort after
 about 19 tests, i386 or x86_64, in some runs). After: 6 of 6 stress runs finish, and `user32:win` ran 5 times at each
 width with no abort and the usual 2 failures. Not an upstream-reported bug; the change is a candidate for upstream.
+
+## d3d11: CreateDirect3D11DeviceFromDXGIDevice and CreateDirect3D11SurfaceFromDXGISurface (BNPAD-30 step 1, Wine branch `claude/d3d11-winrt-interop` 6f74c902, 2026-12-11)
+
+New `dlls/d3d11/winrt.c`, two exports in `d3d11.spec`, `combase` added to the imports and `weakref.c` built from
+`../coremessaging` (`PARENTSRC`); `include/windows.graphics.directx.direct3d11.interop.idl` now declares both functions
+`__stdcall`, without which 32-bit callers did not link. The wrappers (`IDirect3DDevice`, `IDirect3DSurface`) behave
+as Windows 11 does in host probes: one reference on the DXGI object, agile (free-threaded marshaler), a weak reference
+source, `IClosable` (closing drops the reference; afterwards `Trim`, `Description` and `GetInterface` return
+`RO_E_CLOSED` and leave the out pointer alone), `IDirect3DDxgiInterfaceAccess.GetInterface` as a QueryInterface on the
+DXGI object, three IIDs, BaseTrust. Any interface of the device or texture is accepted; a texture array is not one
+surface (E_INVALIDARG). `Windows.Graphics.Capture` (step 2) and Snipping Tool's recording use these exports. Test:
+d3d11 `winrt`, 88 tests, 0 failures at 64 and 32 bits; on Windows 11 88 tests, 0 failures at both widths.
