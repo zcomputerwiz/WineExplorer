@@ -140,6 +140,19 @@ experimental entry below names its feature.
   refuses a scene and whether a bound present keeps its frame on the GPU (the D-GPU 1c diagnosis, folded in).
   Tested on U1 (s1184): dcomp tests at both widths, GPU route on and off, 0 failures; Chromium's refusals unchanged.
 
+## wined3d: a layered DirectComposition target without a redirection bitmap counts as plain unless SetLayeredWindowAttributes applies (D-GPU 3a, BNPAD-18; Wine branch `claude/dcomp-gpu-noredir-layered` d1988811 + test 323a1a40, on 38b88be5, 2026-12-10)
+
+* `dlls/wined3d/swapchain.c`: `dcomp_window_layered`, read once per Commit in `dcomp_scene_publish`, treats a
+  `WS_EX_NOREDIRECTIONBITMAP | WS_EX_LAYERED` target as plain unless SetLayeredWindowAttributes set a colour key or an
+  alpha below 255 (the server's layered info, which UpdateLayeredWindow never sets). It decides both the GPU scene
+  routes (Chromium's DirectComposition child now qualifies) and the CPU path's underlay.
+* CPU-path pixels change too, also with the GPU route off: such a target now takes its parent's pixels as its
+  underlay, as a plain `NOREDIRECTIONBITMAP` child does, instead of black. Windows does the same (host probe,
+  `DCOMP_GPU_SCENE.md`). An SLWA call after the last Commit is seen at the next Commit.
+* `dlls/dcomp/tests/dcomp.c`: `test_gpu_scene_layered`, four cases (none, ULW, alpha 128, alpha 255) with pixel and
+  reason checks; the ULW (BNPAD-19) and alpha-128 (BNPAD-20) pixels are todo_wine. Tested on U1 (s1184): dcomp tests at
+  both widths, GPU route on and off, 0 failures.
+
 ## dcomp: the visual's X/Y offsets use the shared float-property helpers (COMPOSITOR_REVIEW C1, Wine branch `claude/dcomp-animated-float` cb3ece0f, on C4, 2026-12-10)
 
 * `dlls/dcomp/device.c`: SetOffsetX/Y and their animation setters use `dcomp_visual_set_float(_animation)`, Commit
