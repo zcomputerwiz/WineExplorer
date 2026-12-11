@@ -9397,3 +9397,30 @@ Regenerating the gray table (black box; no data dump is kept in the repository):
    colours that differ are the ties: their luminance is within float rounding of a threshold and Windows puts them one
    step lower. On 2026-12-11 (Windows 11 10.0.26300) there were 10, listed in `gray_ties`; with them, 0 of 16777216
    differ.
+
+## twinapi.appcore: AppVisibility (Snipping Tool's capture overlay, Wine branch `claude/app-visibility` 50bee34c, 2026-12-11)
+
+On `development` ba63d09f, one commit. `CLSID_AppVisibility` ({7E5FE3D9-985F-4908-91F9-EE19F9FD1514}, registered in
+`activation_manager.rgs`) with `IAppVisibility` (added to `include/shobjidl.idl`). Snipping Tool creates it when it
+opens its capture overlay and fails fast without it. Like Windows 10 and later, every valid monitor reports
+MAV_NO_APP_VISIBLE and the launcher is never visible; sinks are kept and never called. Invalid monitors, Advise without
+a sink and Unadvise of an unknown cookie fail with E_INVALIDARG (as on Windows 11). Tests: new
+`twinapi.appcore/tests/visibility.c`.
+
+## windows.ui.input.inking: CoreInkIndependentInputSource and InkD2DRenderer (Snipping Tool's capture overlay, Wine branch `claude/ink-independent-input` 007c060c, 2026-12-11)
+
+On `development` ba63d09f, one commit. `CoreInkIndependentInputSource` is a part of the ink presenter (the same object
+for the same presenter, like `CoreWetStrokeUpdateSource`); its pointer events are kept and never raised, and the
+cursor is kept as given. `InkD2DRenderer` is a COM class (new `include/inkrenderer.idl`, `renderer_classes.idl`);
+`Draw` checks its arguments like Windows 11 (E_POINTER for a missing one) and draws no strokes, since Wine cannot make
+one yet. Snipping Tool's annotation canvas needs both. `include/windows.ui.input.inking.idl` gains the interfaces.
+Tests: additions to `windows.ui.input.inking/tests/inking.c`.
+
+## kernelbase: the stack of a fail-fast (Wine branch `claude/failfast-backtrace` 73701906, 2026-12-11)
+
+On `development` ba63d09f, one commit, diagnostics only. With WINEDEBUG=warn+seh, `RaiseFailFastException` also lists
+up to 48 frames (module and offset), unwound through the registered function tables, so frames of generated code
+(CoreCLR's JIT) are followed (x86_64). A runtime that fails fast often gives no record of where the failure came
+from, and the process ends before a debugger could attach (an unhandled second-chance exception does not start the
+AeDebug debugger). It found XamlShim's intermittent fail-fast in Snipping Tool (CoreCLR's
+`ReversePInvokeBadTransition`, BNPAD-32 step 3). Nothing changes without the channel.
