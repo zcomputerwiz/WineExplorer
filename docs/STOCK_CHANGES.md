@@ -9344,6 +9344,7 @@ frame only when they changed. It looks every 33 ms (up to 30 frames a second) wh
   does raise `FrameArrived`, through that thread's messages (only while it pumps them); here a message-only window of
   that thread, one message pending at a time. The step 2 probe had waited without pumping.
 - No cursor and no border are drawn; the session's `IsCursorCaptureEnabled` is kept but not used yet.
+- `claude/graphicscapture-weakref` 35e485f1 (on 583ef2ca, the branch batched): frame pools, frames and sessions answer `IWeakReferenceSource`, as on Windows (host test); Snipping Tool takes a weak reference to its pool and crashed on the null result.
 Imports gain `gdi32`. Tests: `capture` 316/312 tests (x86_64 adds the interactive-only idle measurement), 0 failures,
 at both widths, with composition off and on, in the U1 lab tree and on the wexgpo2 runtime (2 todo with composition on,
 BNPAD-31); 312 tests, 0 failures on Windows 11 at both widths. New checks: frames in the three formats (pixel values,
