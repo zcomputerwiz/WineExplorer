@@ -9229,6 +9229,7 @@ Upstream Wine keeps a private `weakref.c`/`weakref.h` in each module that hands 
 `geolocation`, `windows.devices.enumeration`, `windows.ui.core.textinput` and `windows.ui`. Our `coremessaging`
 (BNPAD-27) and `windows.ui.input.inking` (BNPAD-29) add two more unchanged copies. One shared copy (a static
 library, or a header with the implementation, as `wine/list.h` does) would remove them; nothing is planned yet.
+`d3d11` (BNPAD-30) builds `coremessaging`'s copy through `PARENTSRC` instead of adding another.
 
 ## windows.media: MediaEncodingProfile and the encoding properties classes (BNPAD-26, Wine branch `claude/media-encoding-profile` 21794295, 2026-12-10)
 
@@ -9290,3 +9291,54 @@ a third device opened it without error and never saw a frame; it now returns the
 Test: `dlls/d3d11/tests/d3d11.c` `test_shared_handle_reshare` (same handle, third device sees the producer's frames;
 before: a different handle and colour 0 in every frame). d3d11 0 failures at both widths, d3d10core 0, dxgi unchanged
 (35 under Xvfb). The Windows expectation (the original handle) is from the B262 row, not checked on Windows.
+
+## d3d11: CreateDirect3D11DeviceFromDXGIDevice and CreateDirect3D11SurfaceFromDXGISurface (BNPAD-30 step 1, Wine branch `claude/d3d11-winrt-interop` 534f3dba, 2026-12-11)
+
+New `dlls/d3d11/winrt.c`, two exports in `d3d11.spec`, `combase` as a delay import (so a Direct3D 11 process that
+does not call these exports never loads it; d3d11 has no attach code) and `weakref.c` built from `../coremessaging`
+(`PARENTSRC`). Stock header change: `include/windows.graphics.directx.direct3d11.interop.idl` now declares both
+functions `[local] __stdcall`; upstream's declaration has no calling convention, so 32-bit callers did not link. The wrappers (`IDirect3DDevice`, `IDirect3DSurface`) behave
+as Windows 11 does in host probes: one reference on the DXGI object, agile (free-threaded marshaler), a weak reference
+source, `IClosable` (closing drops the reference; afterwards `Trim`, `Description` and `GetInterface` return
+`RO_E_CLOSED` and leave the out pointer alone), `IDirect3DDxgiInterfaceAccess.GetInterface` as a QueryInterface on the
+DXGI object, three IIDs, BaseTrust. Any interface of the device or texture is accepted; a texture array is not one
+surface (E_INVALIDARG). `Windows.Graphics.Capture` (step 2) and Snipping Tool's recording use these exports. Test:
+d3d11 `winrt`, 88 tests, 0 failures at 64 and 32 bits; on Windows 11 88 tests, 0 failures at both widths.
+
+## graphicscapture: GraphicsCaptureItem, Direct3D11CaptureFramePool, GraphicsCaptureSession, GraphicsCaptureAccess (BNPAD-30 step 2, Wine branch `claude/graphicscapture` 8d394185, 2026-12-11)
+
+Upstream `graphicscapture` had only `GraphicsCaptureSession.IsSupported`. New `item.c`, `pool.c`, `access.c`,
+`events.c`, `source.c`; `session.c` gains the session object; `main.c` and `classes.idl` register the four classes;
+`weakref.c` is built from `../coremessaging` (`PARENTSRC`); imports `combase user32 d3d11`, delay import `dwmapi`.
+Stock header change: `include/windows.graphics.capture.idl` imports `windows.security.authorization.appcapabilityaccess.idl`
+(upstream had it commented out) and adds `GraphicsCaptureAccessKind`, `IGraphicsCaptureAccessStatics` and the static
+class `GraphicsCaptureAccess` (shapes from the system's WinRT metadata). The upstream test file drops its `initguid.h`
+include; the new `capture.c` test defines the GUIDs for both.
+
+Behaviour, all from black-box probes on Windows 11 (`C:\Excluded\capprobe`, results kept there):
+- Items: `CreateForWindow` takes a visible top-level window (the desktop window, tool, owned and minimized windows too)
+  and rejects a child, a hidden window or a bad handle with E_INVALIDARG; `CreateForMonitor(NULL)` is the primary
+  monitor. A window item's size is its visible frame (DWM extended frame bounds, else the window rectangle) and its
+  name the current title, both read each time; a monitor's name is "Display n". Items are agile, give weak references
+  and have no `IClosable`. `Closed` is raised when the window is destroyed, with or without a session; Windows takes
+  about 10 ms, here one thread checks the watched windows every 100 ms, and only while some item has a Closed handler.
+- Frame pools: formats B8G8R8A8, R8G8B8A8 and R16G16B16A16Float only; a size of 0 or less, or 100 buffers, is
+  E_INVALIDARG (0 and negative counts are taken: one buffer). At most the pool's buffers are out (queued or held);
+  while they all are, frames are dropped. Each buffer is a texture of the pool's size and format on the caller's
+  device (Windows also marks it shared with an NT handle; not done here), reused once its frame is closed. `Create`
+  raises `FrameArrived` on the creating thread's dispatcher queue, and not at all when that thread has none;
+  `CreateFreeThreaded` raises it on the capture thread; `DispatcherQueue` reads NULL. One session per pool (then
+  E_UNEXPECTED). After `Close`, `TryGetNextFrame` and `CreateCaptureSession` return RO_E_CLOSED.
+- Frames: `Surface` is the same object each time and stays usable after the frame is closed; after `Close`,
+  `ContentSize` and `Surface` return RO_E_CLOSED.
+- Sessions: `IsCursorCaptureEnabled` and `IsBorderRequired` start TRUE and keep what the program sets; `StartCapture`
+  may be called again, and after `Close` returns RO_E_CLOSED.
+- Privacy and permission: `GraphicsCaptureAccess.RequestAccessAsync` answers Allowed for every caller and both kinds,
+  completed when the call returns, as Windows answers a desktop program; under Wine any process can already read the
+  screen with BitBlt, so this grants nothing new. No capture border is drawn: `IsBorderRequired` is kept and readable,
+  and FALSE is accepted, but nothing claims a border is shown. An unknown kind is E_INVALIDARG (Windows ends the
+  process).
+
+No pixel source yet (`source.c`): a started session delivers no frames and `IsSupported` stays FALSE until step 3.
+Test: graphicscapture `capture`, 117 tests, 0 failures at 64 and 32 bits; on Windows 11 117 tests, 0 failures at both
+widths; upstream's `graphicscapture` test unchanged (11 tests, its one todo).

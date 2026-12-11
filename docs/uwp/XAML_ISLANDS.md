@@ -177,3 +177,22 @@ Workaround to drop later: XamlShim removes the "..." `FontIcon`'s `Height` (`App
 `UnclampEllipsisIcons` in `XbfLoader.cs`). At that height Uno draws only two of the glyph's three pixel rows, where
 Windows draws all three. This works around an Uno rendering difference, not a template difference: remove it when Uno
 draws the three-row dots correctly at the template's height.
+
+## Step 3: keyboard and focus (2026-12-11)
+
+Measured before changing anything: Snipping Tool's keyboard already works in the lab. The island window has the
+thread's keyboard focus once it is shown, Uno's window procedure gets the keys, and Space on a focused button presses
+it. The order is Windows' (UI Automation on the host, focused element after each key; `xdotool` and screenshots in the
+lab): New has focus at start, Tab cycles New and the more button ("More app bar"), Shift+Tab cycles the more button and
+Text extractor, and the arrow keys do not move focus off the button. The program subscribes only to
+`TakeFocusRequested` and calls `FocusManager.FindLastFocusableElement`; it never calls `NavigateFocus`
+(`PreTranslateMessage` is not traced; it answers "not handled").
+
+So nothing moves focus between the island and Win32 controls of the host: Tab inside the island cycles through its
+elements as Uno does in a window, which is what a program whose window is only the island gets on Windows too.
+`HasFocus` reports whether the thread's focus is the island window or inside it (uno-uwp `wex/island-focus`
+13625bf36e). Left for a host with Win32 controls beside an island (none known): raising `TakeFocusRequested` when Tab
+leaves the last element, `NavigateFocus` (the generated ABI has no `XamlSourceFocusNavigationRequest`/`Result` yet) and
+`GotFocus`.
+
+Next for Snipping Tool is not Islands: New (and Ctrl+N) needs `Windows.Graphics.Capture` (KNOWN_BUGS BNPAD-30).
