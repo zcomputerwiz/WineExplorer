@@ -1,6 +1,6 @@
 #!/bin/bash
 set -euo pipefail
-apt-get install -y zstd msitools cabextract >/dev/null 2>&1 || true
+apt-get install -y zstd msitools cabextract python3-fonttools >/dev/null 2>&1 || true
 R=/root/WE-prefetch; git -C $R pull -q --ff-only
 cd "$R"
 echo "=== package $(date)"; BUILD_DIR="$R/build/wow64" bash installer/package-wine.sh

@@ -519,5 +519,12 @@
   "path": "wine/programs/taskmgr/windowsm.ico",
   "kind": "copy",
   "source": "reactos/base/applications/taskmgr/res/windowsm.ico"
+ },
+ {
+  "path": "/usr/local/share/fonts/seagull-icons/SeagullFluentIcons.otf (U+F23F)",
+  "kind": "font-glyph",
+  "source": "Noto Sans Math 3.000, glyph uni229E (notofonts/notofonts.github.io 55773c3e, fonts/NotoSansMath/unhinted/ttf/NotoSansMath-Regular.ttf)",
+  "license": "SIL OFL 1.1, Copyright 2022 The Noto Project Authors (https://github.com/notofonts/math); the derived font is OFL; notice installed as OFL-noto-sans-math.txt beside it",
+  "note": "the Windows-key notation \u229e (U+229E SQUARED PLUS) at U+F23F, scaled into Seagull's icon box by scripts/seagull_key_notation.py; not drawn or traced from any Windows art"
  }
 ]

@@ -190,7 +190,7 @@ if [ -d "$ROOT_DIR/src/resources/startskins" ]; then
 fi
 
 # Offline payloads and their full upstream notices. Build dependencies are
-# explicit: python3, tar, zstd, unzip and msitools; never apt-install mid-build.
+# explicit: python3, python3-fonttools, tar, zstd, unzip and msitools; never apt-install mid-build.
 python3 "$SCRIPT_DIR/stage-runtime-assets.py" --stage "$STAGE_WINE" \
     --cache "${WEX_DOWNLOAD_CACHE:-/var/cache/wineexplorer/downloads}"
 

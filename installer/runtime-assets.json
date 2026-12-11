@@ -15,6 +15,8 @@
     ["Gelasio-BoldItalic.ttf", "https://raw.githubusercontent.com/SorkinType/Gelasio/7ab20e7e5c42791e603b9ee3201a0b49849cfdb2/fonts/ttf/Gelasio-BoldItalic.ttf", "aa87e21b46aef3dcb50a68dc6e1946f0c0a9819d067e4be6a98a6daa8f5b3c16"],
     ["SeagullFluentIcons.otf", "https://raw.githubusercontent.com/davidxuang/FluentIcons/314a8a5f0237fd02ba79e66af327b6e99b21da85/seagull-icons/assets/SeagullFluentIcons.otf", "1a943ae59f40558136f675ed9862a890d868a3f0a58f1d011d0ee2e7f38297fb"],
     ["LICENSE-seagull", "https://raw.githubusercontent.com/davidxuang/FluentIcons/314a8a5f0237fd02ba79e66af327b6e99b21da85/LICENSE", "13bd2e76b0e0abe71b9ba32013b0619e437333a2e62fadf7774ff29d1a6df82a"],
+    ["NotoSansMath-Regular.ttf", "https://raw.githubusercontent.com/notofonts/notofonts.github.io/55773c3eb233b5a0eaa07de6226da189b136b4f0/fonts/NotoSansMath/unhinted/ttf/NotoSansMath-Regular.ttf", "b127e84699212b6b2ef50aff58e0ebebeec04ffe6db1b9eb9e209c8c3d97b4aa"],
+    ["LICENSE-noto-sans-math", "https://raw.githubusercontent.com/notofonts/math/9a787713b618795e51cb4c7ef6af357022cfc6ec/OFL.txt", "403a95275b469061b7d4371c328e0ada3bc7d63328abe2e88aad5cd243b2fe21"],
     ["LICENSE-fluentui-system-icons", "https://raw.githubusercontent.com/microsoft/fluentui-system-icons/6c2c9075cf8952ef48369b2475233b6e9761efed/LICENSE", "69bc45dc42b9acb96a69823adbc6ae538374e3c0bde169b855b32c48eaaef52f"],
     ["LICENSE-gelasio","https://raw.githubusercontent.com/SorkinType/Gelasio/7ab20e7e5c42791e603b9ee3201a0b49849cfdb2/OFL.txt", "b393cb01867c919b44381512120dc3e4c954c7b47e2035c405f3a324799a4d29"],
     ["LICENSE-dxvk", "https://raw.githubusercontent.com/doitsujin/dxvk/v2.4.1/LICENSE", "a5cb1a6ded7d2d7e92d550ba28edd21be2d1d4044662b399887351023e30ce64"],

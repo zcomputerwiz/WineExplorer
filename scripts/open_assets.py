@@ -142,6 +142,20 @@ TABLE = {
 }
 
 
+
+# Open art added to runtime assets when the image is built (installer/stage-runtime-assets.py), not written here;
+# listed so assets/open_assets.json records every piece of third-party art and its notice.
+RUNTIME = [
+    {"path": "/usr/local/share/fonts/seagull-icons/SeagullFluentIcons.otf (U+F23F)", "kind": "font-glyph",
+     "source": "Noto Sans Math 3.000, glyph uni229E (notofonts/notofonts.github.io 55773c3e, "
+               "fonts/NotoSansMath/unhinted/ttf/NotoSansMath-Regular.ttf)",
+     "license": "SIL OFL 1.1, Copyright 2022 The Noto Project Authors (https://github.com/notofonts/math); the derived "
+                "font is OFL; notice installed as OFL-noto-sans-math.txt beside it",
+     "note": "the Windows-key notation ⊞ (U+229E SQUARED PLUS) at U+F23F, scaled into Seagull's icon box by "
+             "scripts/seagull_key_notation.py; not drawn or traced from any Windows art"},
+]
+
+
 def source_path(src):
     return os.path.join(WINE, src[5:]) if src.startswith("wine:") else os.path.join(ROS, src)
 
@@ -325,6 +339,7 @@ def build():
                 entry["source"] = "placeholder"
             entry["wanted"] = desc
         manifest.append(entry)
+    manifest.extend(RUNTIME)
     with open(os.path.join(ROOT, "assets", "open_assets.json"), "w") as f:
         json.dump(manifest, f, indent=1)
         f.write("\n")
