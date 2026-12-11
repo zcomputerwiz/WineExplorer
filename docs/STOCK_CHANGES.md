@@ -9351,3 +9351,29 @@ BNPAD-31); 312 tests, 0 failures on Windows 11 at both widths. New checks: frame
 content size, texture shape and device, surface identity, closed frames), timestamps, the FrameArrived thread for both
 pool kinds, a monitor frame, and a window whose only content is a DirectComposition visual, captured as a window and
 as a monitor. Upstream's `graphicscapture` test loses its one todo (`IsSupported`).
+
+## windows.graphics: SoftwareBitmap and SoftwareBitmapNativeFactory; windowscodecs: alpha and gray as Windows (BNPAD-32 step 1, Wine branch `claude/software-bitmap` a4f1e263, 2026-12-11)
+
+On `development` ba63d09f, two commits. Clean room: public metadata and black-box host probes; Windows' DLLs were not
+read.
+- 44bc744e, windowscodecs (stock change): Windows' `SoftwareBitmap.Convert` gives what its WIC format converter gives,
+  byte for byte, so `SoftwareBitmap` converts through WIC and Wine's converter now matches Windows (checked over every
+  input on the host). Unpremultiply is a 16.16 reciprocal of the alpha, truncated and capped at 255, alpha 0 keeping
+  the value; PBGRA to 32bppBGR undoes premultiplied alpha and keeps the alpha byte; 8bppGray from BGR/BGRA/PBGRA is the
+  Rec. 709 luminance of the sRGB-decoded colour, encoded with 255 measured thresholds and 10 measured ties (Windows'
+  encoder is not the exact sRGB curve), which matches all 16777216 colours; a premultiplied source is unpremultiplied
+  first. `regsvr.c` registers 64bppRGB, so `CreateBitmap` accepts it. Wine's converter, bitmap and info tests pass
+  unchanged.
+- a4f1e263, windows.graphics: `Windows.Graphics.Imaging.SoftwareBitmap` (factory and statics) and
+  `CLSID_SoftwareBitmapNativeFactory` (new `native.idl`, `DllGetClassObject`, `DllRegisterServer`). A SoftwareBitmap
+  is a WIC bitmap, as on Windows: `GetData` gives it, `CreateFromWICBitmap` wraps the caller's bitmap without copying,
+  `LockBuffer` is a WIC lock (shared reads, everything else exclusive, refused with E_ACCESSDENIED) that lasts until the
+  BitmapBuffer and its references are closed or released. Copy, CopyTo, read-only views, Close, DPI and weak
+  references follow the host. New headers `include/memorybuffer.idl` (IMemoryBufferByteAccess) and
+  `include/windows.graphics.imaging.interop.idl` (ISoftwareBitmapNative, ISoftwareBitmapNativeFactory and the CLSID).
+- Not done (E_NOTIMPL, todo_wine): NV12, YUY2 and P010 bitmaps, which the host makes and converts to; Convert to
+  Gray16 (no WIC converter); `CreateFromMF2DBuffer2` and the surface copies. Neither Snipping Tool nor the OCR path
+  uses them.
+Tests: windows.graphics `imaging` 782 tests, 0 failures on Windows 11 at both widths; 684 tests, 0 failures, 7 todo in
+the U1 lab tree at both widths (the 16777216-colour gray check, the premultiply and unpremultiply grids over every value
+and alpha, locks, views, Copy/CopyTo/Close, the native factory's formats and memory sharing, DPI).
