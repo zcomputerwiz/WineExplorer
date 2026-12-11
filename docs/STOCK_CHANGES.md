@@ -9342,3 +9342,39 @@ Behaviour, all from black-box probes on Windows 11 (`C:\Excluded\capprobe`, resu
 No pixel source yet (`source.c`): a started session delivers no frames and `IsSupported` stays FALSE until step 3.
 Test: graphicscapture `capture`, 117 tests, 0 failures at 64 and 32 bits; on Windows 11 117 tests, 0 failures at both
 widths; upstream's `graphicscapture` test unchanged (11 tests, its one todo).
+
+## graphicscapture: GDI pixel source, IsSupported TRUE (BNPAD-30 step 3, Wine branch `claude/graphicscapture-source` 583ef2ca, 2026-12-11)
+
+On top of step 2 (8d394185), two commits (a7a6415b, 583ef2ca). `source.c` is now a pixel source: one thread per
+started session copies the item's pixels with BitBlt, compares them with its last copy (one `memcmp`), and makes a
+frame only when they changed. It looks every 33 ms (up to 30 frames a second) while the picture changes and every
+200 ms once it has been still for a second.
+- A monitor's frame is the screen DC. Checked on a full WineExplorer runtime (wexgpo2, WE-prefetch build with these
+  DLLs as native, Xvfb with Composite) with the shell and Notepad running, desktop composition off and on (dwm.exe
+  composing): the frame, `GetPixel` on the screen DC and the X root agree at the taskbar, the desktop and Notepad, and
+  the whole 1280x800 frame differs from the X root in 0 pixels in both modes.
+- A window's frame is its window DC, with the part of the window that is visible on the screen taken from the screen
+  DC (`GetRandomRgn(SYSRGN)` as the clip): OpenGL, Vulkan and DirectComposition content is only there without
+  composition, and with it the screen holds the window as composed.
+- With composition on, a DirectComposition window's content is not on the screen at all (BNPAD-31), so frames do not
+  have it either; the test's two pixel checks for it are todo_wine while the screen does not show it.
+- Idle cost, measured under the exclusive timing lock on wexgpo2: an idle 1280x800 monitor session took 240 ms of CPU
+  in 10 s without composition and 150 ms with it (1.5-2.4% of one core); the few frames came from the caret and the
+  tray clock.
+- The proper source, for X11 with composition and for Wayland, is the compositor's own output (the DWM's composed
+  frame, or screencopy from winewayland/wexcomp); the GDI source is what is there now (`KNOWN_BUGS` BNPAD-30).
+- Each frame is a new texture made with its pixels as initial data, so the capture thread never uses the program's
+  immediate context; Windows reuses its textures, which no program can rely on. R16G16B16A16Float frames are linear
+  (sRGB decoded), as on Windows. The time is the performance counter in 100 ns units (Windows' runs up to ~14 ms
+  ahead of it).
+- Correction to step 2, from this step's test on Windows: a pool from `Create` on a thread without a dispatcher queue
+  does raise `FrameArrived`, through that thread's messages (only while it pumps them); here a message-only window of
+  that thread, one message pending at a time. The step 2 probe had waited without pumping.
+- No cursor and no border are drawn; the session's `IsCursorCaptureEnabled` is kept but not used yet.
+- `claude/graphicscapture-weakref` 35e485f1 (on 583ef2ca, the branch batched): frame pools, frames and sessions answer `IWeakReferenceSource`, as on Windows (host test); Snipping Tool takes a weak reference to its pool and crashed on the null result.
+Imports gain `gdi32`. Tests: `capture` 316/312 tests (x86_64 adds the interactive-only idle measurement), 0 failures,
+at both widths, with composition off and on, in the U1 lab tree and on the wexgpo2 runtime (2 todo with composition on,
+BNPAD-31); 312 tests, 0 failures on Windows 11 at both widths. New checks: frames in the three formats (pixel values,
+content size, texture shape and device, surface identity, closed frames), timestamps, the FrameArrived thread for both
+pool kinds, a monitor frame, and a window whose only content is a DirectComposition visual, captured as a window and
+as a monitor. Upstream's `graphicscapture` test loses its one todo (`IsSupported`).
