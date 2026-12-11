@@ -9201,3 +9201,22 @@ ALAC and FLAC profiles, `CreateFromFileAsync`/`CreateFromStreamAsync`, `IMediaEn
 `MediaPropertySet.GetView`. Only the profile's factory is agile, as on Windows. All values come from Windows 11 host
 probes. Snipping Tool 11.2609 activates `MediaEncodingProfile` while it builds its first window. Test: windows.media
 `mediaprops`, 911 tests, 0 failures at 64 and 32 bits; on Windows 11 915 tests, 0 failures at both widths.
+
+## winex11.drv: the X clock offset corrects forward by any amount up to half the 32-bit range (B266, Wine branch `claude/d6-b266`)
+
+`dlls/winex11.drv/event.c` (`EVENT_x11_time_to_win32_time`): the offset between the X server's time and
+`GetTickCount` is learned from a process's first X event with a time and was corrected only for events less than 10 s
+in the future (the old clock-wrap guard). A process whose first event was handled 10 s or more after it happened (the
+shell at boot) kept the skew for its life: its message times ran ahead of `GetTickCount` by the lateness, and its
+X timestamps (focus requests outside a virtual desktop, `_NET_ACTIVE_WINDOW`) ran behind. B178 was one result. The
+future test is now the signed difference, `(LONG)(ret - now) > 0`: a forward correction of any size up to half the
+range is accepted, and a real wrap of the X time (every 49.7 days) lands in the upper half and is left alone.
+Evidence: `scripts/b266-time-probe.c` / `.sh` (a window that does not pump for 20 s, a click meanwhile as the first
+event, then three clicks): message time minus tick was +16.25 s before and about 0 after, 64-bit and 32-bit. Not an
+upstream-reported bug; the code is Wine's own, so the change is a candidate for upstream.
+
+Residual risk of B266's change: the old 10 s limit also kept one bogus far-future timestamp out (for example an
+extension event whose time base is not the core protocol's). Now a single such event moves the offset forward for the
+rest of the process, and later events then read as late. No such source was seen: the callers (`keyboard.c`,
+`mouse.c` including its XInput2 events, and `wintab.c`) pass the `time` field of key, button, motion, device and
+proximity events, all of which carry the X server's timestamp.
