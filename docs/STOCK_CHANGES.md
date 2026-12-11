@@ -9265,7 +9265,7 @@ caller. Seen in `scripts/b154-stress-probe.c` (about half the runs) and in `user
 about 19 tests, i386 or x86_64, in some runs). After: 6 of 6 stress runs finish, and `user32:win` ran 5 times at each
 width with no abort and the usual 2 failures. Not an upstream-reported bug; the change is a candidate for upstream.
 
-## d3d11: CreateDirect3D11DeviceFromDXGIDevice and CreateDirect3D11SurfaceFromDXGISurface (BNPAD-30 step 1, Wine branch `claude/d3d11-winrt-interop` 6f74c902, 2026-12-11)
+## d3d11: CreateDirect3D11DeviceFromDXGIDevice and CreateDirect3D11SurfaceFromDXGISurface (BNPAD-30 step 1, Wine branch `claude/d3d11-winrt-interop` 534f3dba, 2026-12-11)
 
 New `dlls/d3d11/winrt.c`, two exports in `d3d11.spec`, `combase` as a delay import (so a Direct3D 11 process that
 does not call these exports never loads it; d3d11 has no attach code) and `weakref.c` built from `../coremessaging`
