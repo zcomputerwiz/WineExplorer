@@ -8995,3 +8995,15 @@ the old lock as before. Test: `dlls/user32/tests/win.c` `test_layered_window_thr
 window with a system backdrop, UpdateLayeredWindow and SetWindowRgn from two threads, the test's own thread as the
 owner: with another owner it does not reproduce) and a watchdog thread reports a hang and ends the process after 40 s.
 Not an upstream-reported bug; the code is Wine's own, so the change is a candidate for upstream.
+
+## dxgi, d3d11: a texture opened from a legacy handle shares it again under the original handle (B262, Wine branch `claude/d6-b262`)
+
+`include/wine/d3dkmt_desc.h` (`struct wine_dxgi_shared_data` gains `kmt_global` and `kmt_keyed_mutex_global`),
+`dlls/d3d11/device.c` (the legacy `OpenSharedResource` passes the handle it was given and the keyed mutex's global
+handle from the description to `d3d11_device_open_shared_texture2d`; the NT path passes none) and
+`dlls/dxgi/resource.c` (the private-data setter and getter carry both). `GetSharedHandle` on an opened texture used to
+find no global handle and create a new allocation naming its own, non-existent `WineSharedTex_<pid>_<seq>` mapping, so
+a third device opened it without error and never saw a frame; it now returns the handle the texture was opened with.
+Test: `dlls/d3d11/tests/d3d11.c` `test_shared_handle_reshare` (same handle, third device sees the producer's frames;
+before: a different handle and colour 0 in every frame). d3d11 0 failures at both widths, d3d10core 0, dxgi unchanged
+(35 under Xvfb). The Windows expectation (the original handle) is from the B262 row, not checked on Windows.
