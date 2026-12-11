@@ -54,6 +54,13 @@ EOF
         printf '%s\n' '# installer/tests/test-diag.sh, test images only' '[Service]' 'ExecStart=' "ExecStart=$line" \
             > "$dir/wex-test-debug.conf" || return 1
     done
+    # B268: is plymouthd still alive when LightDM starts? One line in /var/log/wex-test/plymouth-at-lightdm.txt (and in
+    # the journal): the pid, or "none", and the VT the kernel says is active.
+    dir=$unit/lightdm.service.d
+    mkdir -p "$dir" || return 1
+    printf '%s\n' '# installer/tests/test-diag.sh, test images only' '[Service]' \
+        "ExecStartPre=-/bin/sh -c 'mkdir -p /var/log/wex-test; echo \"uptime \$(cut -d. -f1 /proc/uptime) plymouthd: \$(pidof plymouthd || echo none), active VT \$(cat /sys/class/tty/tty0/active)\" | tee -a /var/log/wex-test/plymouth-at-lightdm.txt'" \
+        > "$dir/wex-test-plymouth.conf" || return 1
     mkdir -p "$unit/systemd-logind.service.d" || return 1
     printf '%s\n' '# installer/tests/test-diag.sh, test images only' '[Service]' 'Environment=SYSTEMD_LOG_LEVEL=debug' \
         > "$unit/systemd-logind.service.d/wex-test-debug.conf" || return 1
