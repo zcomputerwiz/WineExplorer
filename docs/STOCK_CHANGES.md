@@ -9008,3 +9008,9 @@ range is accepted, and a real wrap of the X time (every 49.7 days) lands in the 
 Evidence: `scripts/b266-time-probe.c` / `.sh` (a window that does not pump for 20 s, a click meanwhile as the first
 event, then three clicks): message time minus tick was +16.25 s before and about 0 after, 64-bit and 32-bit. Not an
 upstream-reported bug; the code is Wine's own, so the change is a candidate for upstream.
+
+Residual risk of B266's change: the old 10 s limit also kept one bogus far-future timestamp out (for example an
+extension event whose time base is not the core protocol's). Now a single such event moves the offset forward for the
+rest of the process, and later events then read as late. No such source was seen: the callers pass the `time` field of
+core key, button, motion and focus events (and the XInput2 events' core-compatible time), which share the server's
+clock.
