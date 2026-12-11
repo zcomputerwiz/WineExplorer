@@ -711,3 +711,11 @@ installs, on both firmwares:
   2026-11-11: the `locales` package and `wex-locale-gen` (`docs/INSTALLER.md`). Checked in the VM with the fix
   installed as the package does it: `en_US.UTF-8` present and no warning in xterm; a locale set as localed does
   (`en_GB.UTF-8`) generated at the next start.
+
+**B268: plymouthd still alive when LightDM starts (2026-12-11).** Once in about ten defaults chains (the `vfailed`
+phase, either firmware) Xorg sat in `vt_waitactive` for the whole 600 s: plymouthd from the initramfs still owned the
+console, and nothing had asked it to quit, because `wex-plymouth-quit.service` is Wanted only by the menu and the failure
+screen and `plymouth-quit-wait.service` (which `getty@` would wait for) is masked. Drop-ins now make `getty@.service`
+and `lightdm.service` Want and come After `wex-plymouth-quit.service` (`installer/systemd/dropins/`), and the unit has
+`RemainAfterExit=yes`, so every caller shares one run. A test image logs plymouthd's state at each LightDM start to
+`/var/log/wex-test/plymouth-at-lightdm.txt`, and `wex-stuck-dump.py` dumps on its own when Xorg has waited 60 s.
