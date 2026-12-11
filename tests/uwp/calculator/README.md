@@ -380,3 +380,10 @@ fixes Snipping Tool's toolbar row (BNPAD-26): font family lists fall back per fa
 clips bound to the templated parent follow it, element-form relative-source bindings keep their source, and the "..."
 button shows all three dots. Calculator still opens its Standard view with no first-chance exceptions (U1). Its terms
 digest moved, so the upgrade shows the terms again.
+
+XamlShim 0.3.9 (`wex-xamlshim-v0.3.9`, uno-uwp 9c281a20aa; `xamlshim-0.3.9-win-x64.zip` 59928153 bytes, SHA-256
+e9c32b01e8a8..., `xamlshim-0.3.9-win-x86.zip` 56137484 bytes, SHA-256 a9cc6edc1212..., terms SHA-256 1271f00dcd31...)
+shows Snipping Tool's capture overlay (BNPAD-32 step 3): `SoftwareBitmapSource`, `x:Load`, `SurfaceImageSource`,
+object results typed as their declared interface (ends an intermittent fail-fast), no window region on the island
+window, and `DesktopWindowXamlSource.HasFocus`. Calculator still opens its Standard view with no first-chance
+exceptions (U1 build u13, 2026-12-11). Its terms digest moved, so the upgrade shows the terms again.
