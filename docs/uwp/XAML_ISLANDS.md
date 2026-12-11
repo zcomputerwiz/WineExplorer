@@ -159,3 +159,21 @@ What it took after steps 1 and 2, in the order the program met it:
 
 Left for the window: the New button and the Windows-key glyph do not draw (an icon font), step 3, and
 `MediaEncodingProfile` once recording is used.
+
+## Step 5: the toolbar row (2026-12-10, XamlShim 0.3.8)
+
+The row matches the host: New, the mode toggle, shape and delay, text actions and "...". What it took:
+
+* Font family lists fall back per family to the program's own fonts (uno-uwp abafe7841a): the New button's glyph.
+* Wine `claude/device-family-version` (bbcf6133): `RtlGetDeviceFamilyInfoEnum` reports the version (with the UBR), as
+  Windows packs it; at version 0 the program collapsed the text-actions button.
+* The "..." button is the `CommandBar` template's `MoreButton`. Its `LayoutRoot` clip binds to
+  `TemplateSettings.ClipRect` through the templated parent, which Uno's XamlReader drops on a geometry; XamlShim moves
+  such clips onto the element (`ClipBinding.cs`) and rewrites element-form relative-source bindings into attribute form
+  (uno-uwp 0a55fc38d5).
+* The Windows-key glyph is the Windows-key notation ⊞ at U+F23F of Seagull (WE `claude/key-notation-font`).
+
+Workaround to drop later: XamlShim removes the "..." `FontIcon`'s `Height` (`AppBarExpandButtonCircleDiameter`,
+`UnclampEllipsisIcons` in `XbfLoader.cs`). At that height Uno draws only two of the glyph's three pixel rows, where
+Windows draws all three. This works around an Uno rendering difference, not a template difference: remove it when Uno
+draws the three-row dots correctly at the template's height.
