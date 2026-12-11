@@ -122,6 +122,51 @@ experimental entry below names its feature.
   loads GL), against Notepad's first text 140 instead of 260 ms on 2 CPUs; the 170 MB case (windowed, no Direct3D of
   its own) was not found. d2d1 tests 0 failures at 64 and 32 bits.
 
+## wined3d: the narrow GPU route reads the layered style once per Commit (Wine branch `claude/dcomp-narrow-layered` 38b88be5, on cb3ece0f, 2026-12-10)
+
+* `dlls/wined3d/swapchain.c`, `wined3d_private.h`: `dcomp_gpu_scene` takes the target's `WS_EX_LAYERED` flag that
+  `dcomp_scene_publish` reads once per Commit (`app_layered` on the application side, `dcomp_target_layered` on the
+  CS) instead of calling `GetWindowLongW` on every present and CS pass. A window that turns layered without a later
+  Commit keeps the route until the next Commit, the limit D-GPU 1a accepted. `+dcomplayers` names why the route
+  refuses a scene and whether a bound present keeps its frame on the GPU (the D-GPU 1c diagnosis, folded in).
+  Tested on U1 (s1184): dcomp tests at both widths, GPU route on and off, 0 failures; Chromium's refusals unchanged.
+
+## dcomp: the visual's X/Y offsets use the shared float-property helpers (COMPOSITOR_REVIEW C1, Wine branch `claude/dcomp-animated-float` cb3ece0f, on C4, 2026-12-10)
+
+* `dlls/dcomp/device.c`: SetOffsetX/Y and their animation setters use `dcomp_visual_set_float(_animation)`, Commit
+  samples the offsets with `dcomp_sample_animation` (same expression, bit-identical), and the clip's sampling wrapper
+  goes; -70 lines, no behaviour change. Tested on U1 (s1184): dcomp tests at both widths, GPU route on and off,
+  0 failures.
+
+## dcomp: the private surface interface uses the surface's own methods (COMPOSITOR_REVIEW C4, Wine branch `claude/dcomp-surface-vtbl` 6c083f9b, on C3a, 2026-12-10)
+
+* `dlls/dcomp/device.c`: the private `IDCompositionSurfaceUnknown` vtable's first eight slots take `IDCompositionSurface`
+  (the surface hands out one pointer for both) and hold the `dcomp_surface_*` methods; the eight forwarders go, -49
+  lines, no behaviour change. Tested on U1 (s1184): dcomp tests at both widths, GPU route on and off, 0 failures.
+
+## dcomp: helpers for the world matrix product and the surface behind a content (COMPOSITOR_REVIEW C3a, Wine branch `claude/dcomp-one-walk` d8f35f3b, on C5, 2026-12-10)
+
+* `dlls/dcomp/device.c`: `dcomp_matrix_multiply` replaces three copies of the 3x2 product (same expressions, so
+  bit-identical) and `dcomp_content_surface` four surface lookups; no behaviour change. Tested as C4.
+
+## dcomp: one macro for the lock-and-call wrappers (COMPOSITOR_REVIEW C5, Wine branch `claude/dcomp-inline-locked` ec0f96c7, on C2, 2026-12-10)
+
+* `dlls/dcomp/device.c`: `DCOMP_LOCKED_METHOD` generates the twelve methods (eleven of `IDCompositionVisual2`,
+  `IDCompositionTarget::SetRoot`) that took the device lock around their `_locked` body; -91 lines, no behaviour change.
+  Tested on U1 (s1184): dcomp tests at both widths with the GPU route on and off, 0 failures.
+
+## dcomp, dxgi, wined3d: the scene binding split into prepare, activate and revoke (COMPOSITOR_REVIEW C2, Wine branch `claude/dcomp-scene-iface` ffb48ca6, on D-GPU 1a, 2026-12-10)
+
+* `include/wine/winedxgi.idl`: `IWineDCompSwapChain` has `prepare_scene(scene)` (NULL drops a prepared scene),
+  `activate_scene(target)` and `revoke_scene()` instead of `set_target_scene(target, scene)` and
+  `prepare_target_scene(target, scene)`: the window was already in the scene, and activation took a scene it never read.
+* `dlls/wined3d/swapchain.c`, `wined3d.spec`, `include/wine/wined3d.h`: `wined3d_swapchain_prepare_target_scene`,
+  `wined3d_swapchain_activate_target_scene` and `wined3d_swapchain_revoke_target_scene` replace
+  `wined3d_swapchain_set_target_scene(swapchain, scene, prepare)`; one static helper keeps the old body.
+* `dlls/dxgi/swapchain.c`, `dlls/dcomp/device.c`: the callers. No behaviour change; the readback-once half of C2 is
+  fb2d3f6d. Tested on U1 (s1184): dcomp tests at both widths with the GPU route on and off, 0 failures, scenes
+  pixel-identical; dxgi tests at both widths, the same 59 failures (Xvfb fullscreen and refresh rate) as without it.
+
 ## wined3d: whole-pixel DirectComposition scenes composed in one GLSL pass (D-GPU 1a, Wine branch `claude/dcomp-gpu-scene` a1c8b3b1, 2026-12-10)
 
 * `dlls/wined3d/swapchain.c`:

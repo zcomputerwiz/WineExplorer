@@ -75,14 +75,36 @@ DComp and DXGI (`wine/dlls/dcomp`, `dxgi`, `wined3d`):
 
 - **C1. One animatable-float type (~280 lines).** Rectangle clip, transforms, offsets and effect opacity each store
   "value plus optional animation" their own way; one `dcomp_animated_float` with a setter macro generates the 44 thunks.
+  Done narrower (Wine `claude/dcomp-animated-float` cb3ece0f, 2026-12-10, -70 lines): by now clip, transform, effect
+  group, offset Z and visual opacity already shared one sampler and setter helpers; only the X/Y offsets were hand
+  written, and they now use the same helpers. Converting every field to one struct type would be about 140 renames
+  for little more, the reason C6 was dropped.
 - **C2. Commit does the GPU readback once.** `dcomp_binding_target_scene` rebuilds every layer (a staging copy and Map
   per surface) and WineD3D then publishes the scene prepared earlier: a wasted readback per surface per Commit. Split
   the scene interface into prepare / activate / revoke and drop its redundant `HWND` argument.
+  Done: the readback once in fb2d3f6d; the split interface on Wine `claude/dcomp-scene-iface` ffb48ca6 (2026-12-10,
+  batch 1205).
 - **C3. One walk for validate and collect (~120 lines)**, with a `dcomp_matrix_multiply` helper and the content kind
   looked up once instead of four times.
+  C3a done (Wine `claude/dcomp-one-walk`, 2026-12-10): `dcomp_matrix_multiply` replaces three copies of the product
+  and `dcomp_content_surface` four surface lookups; no behaviour change. C3b, the one walk, is parked: it changes two
+  observable results, so it is built only if a Windows probe shows Windows behaves as the merged walk would:
+  (a) a tree with faults in two children: does Commit report the front child's error or the back one's (validate
+  walks front to back, collect back to front)? (b) an offset animation that samples to infinity: does Commit fail, and
+  with which code, or compose (today the finite check sees only the static offsets)?
 - **C4. One surface vtable (~110 lines)** instead of three plus two sets of forwarding methods.
+  Partly done (Wine `claude/dcomp-surface-vtbl` 6c083f9b, 2026-12-10, -49 lines): the private interface shares the
+  surface's pointer, so its vtable now holds the surface's methods. `IDCompositionVirtualSurface` is a separate
+  pointer inside the object and keeps its forwarders; `IWineDCompSurface` is a different interface.
 - **C5. Inline the nine single-caller `*_locked` functions (~100 lines).**
+  Done another way (Wine `claude/dcomp-inline-locked` ec0f96c7, 2026-12-10, batch 1205, -91 lines): the twelve single-caller
+  ones are bodies under identical lock-and-call wrappers; one `DCOMP_LOCKED_METHOD` macro generates the wrappers, so
+  no body with early returns had to learn to release the lock.
 - **C6. One layer geometry struct** shared by `dcomp_layer.h` and `wined3d.h` (they are field-for-field copies).
+  Dropped 2026-12-10 (Orchestrator agreed): sharing it renames about 140 field accesses (110 in wined3d's
+  `swapchain.c`) to remove about 25 lines of copying in dxgi, and the structs are not copies (offsets and
+  `has_transform` only on the dcomp side, swapchain and frame only on the wined3d side). Revisit with C1 if it touches
+  the same fields.
 
 DWM broker chain (`wine/server/dwm.c`, `dlls/dwmapi`, `src/programs/dwm`, `src/dlls/wexshell/dwm_bridge.c`):
 
