@@ -6,7 +6,7 @@ Convention for experimental items: work that is complete and tested but has no c
 process may set it before then. One helper parses it: `__wine_experimental_enabled(name)` in `include/wine/experimental.h`. Each
 experimental entry below names its feature.
 
-## rpcrt4: RpcServerInqCallAttributesW/A and RpcServerInqBindingHandle (WO-A, Wine branch `claude/rpc-call-attributes` 08c53f94, 2026-12-12)
+## rpcrt4: RpcServerInqCallAttributesW/A and RpcServerInqBindingHandle (WO-A, Wine branch `claude/rpc-call-attributes` 08c53f94 and dde6169d, 2026-12-12)
 
 * `dlls/rpcrt4/rpc_binding.c`, `rpcrt4.spec`, `include/rpcasync.h`, `include/rpcdce.h`: the two exports were stubs
   and `RpcServerInqBindingHandle` (Windows 8) was missing. The header gains the `RPC_CALL_ATTRIBUTES_V1/V2/V3` W and A
@@ -30,8 +30,9 @@ experimental entry below names its feature.
 * Why: WO-A (`docs/WO_RPC_CALL_ATTRIBUTES_AND_CREATION_DESCRIPTORS.md`).
 * Test: `dlls/rpcrt4/tests/server.c` `test_RpcServerInqCallAttributes` (an ncalrpc call in each ncalrpc client case):
   versions, every flag, the W and A name lengths and too-small buffers, the local address, untouched fields, OpNum,
-  `RpcServerInqBindingHandle`, and the statuses outside a call and for a client binding. Lab 2544 tests (20 todo, all
-  older), 0 failures at 64 and 32 bits. On the Windows host the file skips its server part when unelevated (firewall),
+  `RpcServerInqBindingHandle` (outside a call 1725 also for a NULL pointer; NULL in a call faults on Windows, so
+  that case is not run), and the statuses outside a call and for a client binding. Lab 2553 tests (20 todo, all older),
+  no failures of these checks at 64 and 32 bits. On the Windows host the file skips its server part when unelevated (firewall),
   so the Windows side is the probe: its executables give the host's rows under Wine at both widths (README). Other
   protocol sequences are not measured, so the test checks ncalrpc only.
 

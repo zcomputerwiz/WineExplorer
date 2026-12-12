@@ -89,6 +89,18 @@ static void query_a( const char *tag, ULONG version, ULONG flags, ULONG clen )
                 (unsigned char)cbuf[0] == 0xcc ? 0 : (unsigned)strnlen( cbuf, 256 ) );
 }
 
+/* RpcServerInqBindingHandle with a NULL output pointer: its status, or the exception it raises */
+static void inq_binding_null( const char *where )
+{
+    RPC_STATUS st = 0;
+    DWORD code = 0;
+
+    __try { st = RpcServerInqBindingHandle( NULL ); }
+    __except (EXCEPTION_EXECUTE_HANDLER) { code = GetExceptionCode(); }
+    if (code) printf( "ROW RpcServerInqBindingHandle(NULL) %s: exception 0x%08lx\n", where, code );
+    else printf( "ROW RpcServerInqBindingHandle(NULL) %s: %ld\n", where, (long)st );
+}
+
 static void inside( long mode, const char *which )
 {
     RPC_CALL_ATTRIBUTES_V2_W v2;
@@ -129,6 +141,7 @@ static void inside( long mode, const char *which )
     memset( &v2, 0, sizeof(v2) ); v2.Version = 2;
     st = RpcServerInqCallAttributesW( h, &v2 );
     printf( "ROW explicit binding: status %ld protseq %lu opnum %u\n", (long)st, v2.ProtocolSequence, v2.OpNum );
+    inq_binding_null( "in a call" );
 }
 
 void sv_Ping( long mode ) { inside( mode, "Ping" ); }
@@ -187,6 +200,11 @@ int wmain( int argc, WCHAR **argv )
     memset( &a, 0, sizeof(a) ); a.Version = 2;
     printf( "ROW client binding outside a call: %ld\n", (long)RpcServerInqCallAttributesW( client, &a ) );
     RpcBindingFree( &client );
+    client = (RPC_BINDING_HANDLE)(ULONG_PTR)0xdeadbeef;
+    printf( "ROW RpcServerInqBindingHandle outside a call: %ld handle %s\n", (long)RpcServerInqBindingHandle( &client ),
+            client == (RPC_BINDING_HANDLE)(ULONG_PTR)0xdeadbeef ? "untouched" : (client ? "other" : "NULL") );
+    client = NULL;
+    inq_binding_null( "outside a call" );
 
     for (mode = 0; mode < 2; mode++)
     {

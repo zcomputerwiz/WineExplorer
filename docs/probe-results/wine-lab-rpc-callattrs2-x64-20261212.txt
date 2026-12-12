@@ -34,6 +34,8 @@ ROW outside a call, version 0: 87
 ROW outside a call, version 1: 1725
 ROW outside a call, version 2 (A): 1725
 ROW client binding outside a call: 1702
+ROW RpcServerInqBindingHandle outside a call: 1725 handle untouched
+ROW RpcServerInqBindingHandle(NULL) outside a call: 1725
 ROW --- Ping mode 0
 ROW W v2 none: version 2 status 0 flags 0x0 level 6 svc 10 null 0 srvlen 256 clilen 256 kernel 0 protseq 3 local -858993460 pid 14757395258967641292 callstatus 0 calltype 1 opnum 0
 ROW W v1 client name: version 1 status 0 flags 0x4 level 6 svc 10 null 0 srvlen 256 clilen 40
@@ -79,6 +81,7 @@ ROW A v2 client name len 17: client name [(untouched)] strlen 0
 ROW A invalid version 4: version 4 status 87 level 0 svc 0 srvlen 256 clilen 256 protseq 0 opnum 0 local 0
 ROW RpcServerInqBindingHandle 0
 ROW explicit binding: status 0 protseq 3 opnum 0
+ROW RpcServerInqBindingHandle(NULL) in a call: exception 0xc0000005
 ROW --- Ping2 mode 0 v2: status 0 opnum 1 calltype 1 callstatus 0 protseq 3 kernel 0 iface 5d6e4f3a-7c1b idlen 3435973836 localaddr CCCCCCCCCCCCCCCC
 ROW --- Ping2 mode 0 v3: status 0 opnum 1 calltype 1 callstatus 0 protseq 3 kernel 0 iface 5d6e4f3a-7c1b idlen 3435973836 localaddr CCCCCCCCCCCCCCCC
 ROW client SetAuthInfo 0
@@ -127,5 +130,6 @@ ROW A v2 client name len 17: client name [(untouched)] strlen 0
 ROW A invalid version 4: version 4 status 87 level 0 svc 0 srvlen 256 clilen 256 protseq 0 opnum 0 local 0
 ROW RpcServerInqBindingHandle 0
 ROW explicit binding: status 0 protseq 3 opnum 0
+ROW RpcServerInqBindingHandle(NULL) in a call: exception 0xc0000005
 ROW --- Ping2 mode 1 v2: status 0 opnum 1 calltype 1 callstatus 0 protseq 3 kernel 0 iface 5d6e4f3a-7c1b idlen 3435973836 localaddr CCCCCCCCCCCCCCCC
 ROW --- Ping2 mode 1 v3: status 0 opnum 1 calltype 1 callstatus 0 protseq 3 kernel 0 iface 5d6e4f3a-7c1b idlen 3435973836 localaddr CCCCCCCCCCCCCCCC

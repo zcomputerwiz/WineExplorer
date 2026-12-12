@@ -87,7 +87,9 @@ bits. Both widths give the same rows (the host account name is replaced by `HOST
 - Unknown flags (0x1, 0x100), `RPC_QUERY_NO_AUTH_REQUIRED` and `RPC_QUERY_CLIENT_ID`: 0, nothing more filled.
   `RPC_QUERY_CALL_LOCAL_ADDRESS` with a NULL `CallLocalAddress`: 1764 and **nothing filled** (all fields stay 0xcc).
 - `OpNum` is the call's operation (1 in `Ping2`); `CallType` 1, `CallStatus` 0, `InterfaceUuid` the interface's.
-- `RpcServerInqBindingHandle` returns 0 in a call, and that binding gives the same rows as NULL.
+- `RpcServerInqBindingHandle` returns 0 in a call, and that binding gives the same rows as NULL. Outside a call it
+  returns 1725 and leaves the handle alone, also for a NULL pointer (the call is checked first); a NULL pointer in a call
+  raises an access violation (0xc0000005): the pointer is not checked.
 
 Wine (branch `claude/rpc-call-attributes`, the same executables in the lab, `wine-lab-*`): every row equals the
 host's except those that depend on the account name. The lab's `WEX-G4-VIRGL\debian` is 19 characters, so its lengths
