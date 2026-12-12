@@ -6,6 +6,42 @@ Convention for experimental items: work that is complete and tested but has no c
 process may set it before then. One helper parses it: `__wine_experimental_enabled(name)` in `include/wine/experimental.h`. Each
 experimental entry below names its feature.
 
+## d2d1: the crop effect is drawn (Snipping Tool, Wine branch `claude/snip-save` c47c44da, 8348ddd8 and 96082763, 2026-12-12)
+
+* `dlls/d2d1/effect_render.c`: the CPU effect renderer draws `CLSID_D2D1Crop` and gives its bounds. Each edge of the
+  rectangle (context units, scaled to pixels) is rounded to the nearest pixel edge, halves up; a soft border also
+  weights the pixels the rectangle cuts by the part inside it, a hard one keeps them whole. Host probe (WARP): whole,
+  half and quarter pixel rectangles, both border modes, bounds and pixels.
+* Why: Snipping Tool crops its screen capture to the selection with it; the saved snip was transparent.
+* Test: `dlls/d2d1/tests/d2d1.c` `test_effect_crop`: the existing bounds checks are no longer todo, and four
+  fractional rectangles check bounds and pixels with the probe's values. d2d1 at 64 bits 25808 tests, at 32 bits 25372,
+  0 failures (lab, s1184). The whole d2d1 test file is not run on the host (display modes): the probe is the oracle,
+  and its source is in the test's comment (96082763).
+
+## windowscodecs: IWICImagingFactory2::CreateImageEncoder (Snipping Tool, Wine branch `claude/snip-save` 7c0db2b0 and e1c41af3, 2026-12-12)
+
+* `dlls/windowscodecs/imageencoder.c` (new), `imgfactory.c`, `wincodecs_private.h`, `Makefile.in`: the image
+  encoder draws the Direct2D image on the caller's device into a 32bpp premultiplied BGRA target (the
+  `WICImageParameters` area, else the bitmap's pixels, else the image's local bounds), reads it back and writes it to
+  the frame with `WriteSource` (`WriteFrameThumbnail`/`WriteThumbnail` with `SetThumbnail`). It was a stub
+  (E_NOTIMPL).
+* Why: Snipping Tool encodes its snips this way; the screenshot file stayed empty.
+* Test: `dlls/windowscodecs/tests/imageencoder.c` (new): a Direct2D bitmap encoded to PNG whole and through
+  parameters, decoded and compared pixel by pixel, and the argument checks; 59 tests, 0 failures, on Windows 11 and in
+  the lab at 64 and 32 bits.
+
+## shcore: CreateStreamOverRandomAccessStream (Snipping Tool, Wine branch `claude/snip-save` 34693213 and 84b9372c, 2026-12-12)
+
+* `dlls/shcore/rastream.c` (new), `main.c`, `shcore.spec`, `Makefile.in`, `include/shcore.h`: an `IStream` over a
+  `Windows.Storage.Streams.IRandomAccessStream`. Each call waits for the stream's asynchronous call; reads and writes
+  go through a buffer over the caller's memory. As on Windows the `IStream` has its own position, starting at 0, and
+  leaves the stream's position where it was; `Clone` gives another `IStream` over the same stream.
+* Why: Snipping Tool hands WIC an `IStream` over the file it saves to; the export was missing and the process aborted.
+* Test: `dlls/shcore/tests/shcore.c` `test_CreateStreamOverRandomAccessStream` (over an `InMemoryRandomAccessStream`):
+  reads, writes, seeks, the stream's position, `Stat`, `SetSize`, `Commit`, `Clone`. shcore 298 tests at 64 and 32
+  bits: Windows 11 0 new failures (line 382 fails there before this change too), lab 0 failures with `Commit` todo_wine
+  (Wine's `InMemoryRandomAccessStream` has no `FlushAsync`, BNPAD-36). A NULL stream crashes on Windows: not tested.
+
 ## combase: RoTransformError and RoTransformErrorW (Snipping Tool, Wine branch `claude/storage-access-cache` 427ef8d3 and 4bc818ce, 2026-12-12)
 
 * `dlls/combase/roapi.c`, `combase.spec`, `include/roerrorapi.h`: the exports were missing, so the process aborted.
