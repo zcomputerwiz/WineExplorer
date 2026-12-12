@@ -6,7 +6,7 @@ Convention for experimental items: work that is complete and tested but has no c
 process may set it before then. One helper parses it: `__wine_experimental_enabled(name)` in `include/wine/experimental.h`. Each
 experimental entry below names its feature.
 
-## twinapi.appcore: the clipboard renders data providers when a program asks (Snipping Tool, Wine branch `claude/clipboard-delayed-render` f1361fdf and 686ab5d8, 2026-12-12)
+## twinapi.appcore: the clipboard renders data providers when a program asks (Snipping Tool, Wine branch `claude/clipboard-delayed-render` f1361fdf, 686ab5d8 and cb5b4cb0, 2026-12-12)
 
 * `dlls/twinapi.appcore/clipboard_render.c`, `datapackage.c`, `private.h`: on a single-threaded apartment,
   `Clipboard.SetContent` places an OLE data object (`OleSetClipboard`) offering Text, HTML, Bitmap (CF_BITMAP, and through
@@ -20,9 +20,9 @@ experimental entry below names its feature.
   second time.
 * Why: BNPAD-39. Snipping Tool gives its snip only through data providers, so nothing reached the clipboard.
 * Test: `dlls/twinapi.appcore/tests/datatransfer.c` `test_delayed_render`: the offer, each format read from another
-  thread, CF_DIB read from a child process, the OLE reader's media, a reference that gives nothing, a late deferral,
+  thread, a child process reading CF_DIB and, through `OleGetClipboard`, CF_BITMAP and PNG, the OLE reader's media, a reference that gives nothing, a late deferral,
   `EmptyClipboard`, exit without `Flush`, `Flush`, and (interactive only, over 30 s) a deferral that never completes. Lab
-  260 tests and the child's 7, 0 failures at 64 and 32 bits, interactive included. Windows 11 x64 and x86: every new
+  261 tests and the child's 14, 0 failures at 64 and 32 bits, interactive included. Windows 11 x64 and x86: every new
   check passes (the 30 s case in 32 s); the file's seven older failures are unchanged (see the ClipboardContentOptions
   entry). In the lab a Snipping Tool snip (400x280) is read by another program as CF_DIB and as PNG.
 
