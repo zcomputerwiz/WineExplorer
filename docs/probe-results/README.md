@@ -8,6 +8,7 @@ is run with the same executables on a Wine guest and compared row by row. Files 
 |---|---|---|---|
 | Directory created with an explicit descriptor | `scripts/probe-dir-sd.c` | `host-win11-dir-sd-20261212.txt` | `docs/WO_RPC_CALL_ATTRIBUTES_AND_CREATION_DESCRIPTORS.md` WO-B |
 | `RpcServerInqCallAttributesW` inside a server call | `scripts/probe-rpc-callattrs.{idl,c,cmd}` | `host-win11-rpc-callattrs-20261212.txt` | WO-A |
+| Activation-state registry keys: names, value types, SDDL (no value data) | `scripts/probe-spp-registry.c` | `host-win11-spp-registry-summary-{64,32}.txt` (families of keys; the full listing is 3145/3168 lines and stays out of the repository), `wine-b1214b-spp-registry-{64,32}.txt` (fresh image, session 0; the user's rows are identical) | WO-C, `docs/ACTIVATION_REGISTRY_TABLE.md` |
 
 ## What the rows say
 
