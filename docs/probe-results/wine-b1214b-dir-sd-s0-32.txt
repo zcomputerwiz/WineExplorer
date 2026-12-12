@@ -1,0 +1,85 @@
+ROW service SID for WexProbeSvc: S-1-5-80-2933608487-3837995996-2820294437-2493773559-3926950758
+ROW ci: CreateDirectoryW -> 1, error 0
+ROW ci: owner S-1-5-18
+ROW ci: control 0x8004 (protected 0, auto_inherited 0, dacl_present 1)
+ROW ci: ace 0 type 0 flags 0x03 mask 0x001f01ff sid S-1-5-18
+ROW ci: ace 1 type 0 flags 0x03 mask 0x001f01ff sid S-1-5-18
+ROW ci: effective rights of the service SID from the DACL: err 0 mask 0x001fffff
+ROW ci: child CreateDirectoryW (no descriptor) -> 1, error 0
+ROW child-of-case: owner S-1-5-18
+ROW child-of-case: control 0x8004 (protected 0, auto_inherited 0, dacl_present 1)
+ROW child-of-case: ace 0 type 0 flags 0x03 mask 0x001f01ff sid S-1-5-18
+ROW child-of-case: ace 1 type 0 flags 0x03 mask 0x001f01ff sid S-1-5-18
+ROW child-of-case: ace 2 type 0 flags 0x03 mask 0x001200a9 sid S-1-1-0
+ROW child-of-case: effective rights of the service SID from the DACL: err 0 mask 0x001fffff
+ROW ci: file create in dir, error 0
+ROW file-of-case: owner S-1-5-18
+ROW file-of-case: control 0x8004 (protected 0, auto_inherited 0, dacl_present 1)
+ROW file-of-case: ace 0 type 0 flags 0x00 mask 0x001f01ff sid S-1-5-18
+ROW file-of-case: ace 1 type 0 flags 0x00 mask 0x001f01ff sid S-1-5-18
+ROW file-of-case: ace 2 type 0 flags 0x00 mask 0x001200a9 sid S-1-1-0
+ROW file-of-case: effective rights of the service SID from the DACL: err 0 mask 0x001fffff
+ROW ci: second CreateDirectoryW on existing dir -> 0, error 183
+ROW oici: CreateDirectoryW -> 1, error 0
+ROW oici: owner S-1-5-18
+ROW oici: control 0x8004 (protected 0, auto_inherited 0, dacl_present 1)
+ROW oici: ace 0 type 0 flags 0x03 mask 0x001f01ff sid S-1-5-18
+ROW oici: ace 1 type 0 flags 0x03 mask 0x001f01ff sid S-1-5-18
+ROW oici: effective rights of the service SID from the DACL: err 0 mask 0x001fffff
+ROW oici: child CreateDirectoryW (no descriptor) -> 1, error 0
+ROW child-of-case: owner S-1-5-18
+ROW child-of-case: control 0x8004 (protected 0, auto_inherited 0, dacl_present 1)
+ROW child-of-case: ace 0 type 0 flags 0x03 mask 0x001f01ff sid S-1-5-18
+ROW child-of-case: ace 1 type 0 flags 0x03 mask 0x001f01ff sid S-1-5-18
+ROW child-of-case: ace 2 type 0 flags 0x03 mask 0x001200a9 sid S-1-1-0
+ROW child-of-case: effective rights of the service SID from the DACL: err 0 mask 0x001fffff
+ROW oici: file create in dir, error 0
+ROW file-of-case: owner S-1-5-18
+ROW file-of-case: control 0x8004 (protected 0, auto_inherited 0, dacl_present 1)
+ROW file-of-case: ace 0 type 0 flags 0x00 mask 0x001f01ff sid S-1-5-18
+ROW file-of-case: ace 1 type 0 flags 0x00 mask 0x001f01ff sid S-1-5-18
+ROW file-of-case: ace 2 type 0 flags 0x00 mask 0x001200a9 sid S-1-1-0
+ROW file-of-case: effective rights of the service SID from the DACL: err 0 mask 0x001fffff
+ROW oici: second CreateDirectoryW on existing dir -> 0, error 183
+ROW prot: CreateDirectoryW -> 1, error 0
+ROW prot: owner S-1-5-18
+ROW prot: control 0x8004 (protected 0, auto_inherited 0, dacl_present 1)
+ROW prot: ace 0 type 0 flags 0x03 mask 0x001f01ff sid S-1-5-18
+ROW prot: ace 1 type 0 flags 0x03 mask 0x001f01ff sid S-1-5-18
+ROW prot: effective rights of the service SID from the DACL: err 0 mask 0x001fffff
+ROW prot: child CreateDirectoryW (no descriptor) -> 1, error 0
+ROW child-of-case: owner S-1-5-18
+ROW child-of-case: control 0x8004 (protected 0, auto_inherited 0, dacl_present 1)
+ROW child-of-case: ace 0 type 0 flags 0x03 mask 0x001f01ff sid S-1-5-18
+ROW child-of-case: ace 1 type 0 flags 0x03 mask 0x001f01ff sid S-1-5-18
+ROW child-of-case: ace 2 type 0 flags 0x03 mask 0x001200a9 sid S-1-1-0
+ROW child-of-case: effective rights of the service SID from the DACL: err 0 mask 0x001fffff
+ROW prot: file create in dir, error 0
+ROW file-of-case: owner S-1-5-18
+ROW file-of-case: control 0x8004 (protected 0, auto_inherited 0, dacl_present 1)
+ROW file-of-case: ace 0 type 0 flags 0x00 mask 0x001f01ff sid S-1-5-18
+ROW file-of-case: ace 1 type 0 flags 0x00 mask 0x001f01ff sid S-1-5-18
+ROW file-of-case: ace 2 type 0 flags 0x00 mask 0x001200a9 sid S-1-1-0
+ROW file-of-case: effective rights of the service SID from the DACL: err 0 mask 0x001fffff
+ROW prot: second CreateDirectoryW on existing dir -> 0, error 183
+ROW self: CreateDirectoryW -> 1, error 0
+ROW self: owner S-1-5-18
+ROW self: control 0x8004 (protected 0, auto_inherited 0, dacl_present 1)
+ROW self: ace 0 type 0 flags 0x03 mask 0x001f01ff sid S-1-5-18
+ROW self: ace 1 type 0 flags 0x03 mask 0x001f01ff sid S-1-5-18
+ROW self: effective rights of the service SID from the DACL: err 0 mask 0x001fffff
+ROW self: child CreateDirectoryW (no descriptor) -> 1, error 0
+ROW child-of-case: owner S-1-5-18
+ROW child-of-case: control 0x8004 (protected 0, auto_inherited 0, dacl_present 1)
+ROW child-of-case: ace 0 type 0 flags 0x03 mask 0x001f01ff sid S-1-5-18
+ROW child-of-case: ace 1 type 0 flags 0x03 mask 0x001f01ff sid S-1-5-18
+ROW child-of-case: ace 2 type 0 flags 0x03 mask 0x001200a9 sid S-1-1-0
+ROW child-of-case: effective rights of the service SID from the DACL: err 0 mask 0x001fffff
+ROW self: file create in dir, error 0
+ROW file-of-case: owner S-1-5-18
+ROW file-of-case: control 0x8004 (protected 0, auto_inherited 0, dacl_present 1)
+ROW file-of-case: ace 0 type 0 flags 0x00 mask 0x001f01ff sid S-1-5-18
+ROW file-of-case: ace 1 type 0 flags 0x00 mask 0x001f01ff sid S-1-5-18
+ROW file-of-case: ace 2 type 0 flags 0x00 mask 0x001200a9 sid S-1-1-0
+ROW file-of-case: effective rights of the service SID from the DACL: err 0 mask 0x001fffff
+ROW self: second CreateDirectoryW on existing dir -> 0, error 183

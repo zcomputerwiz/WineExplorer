@@ -6,7 +6,8 @@ is run with the same executables on a Wine guest and compared row by row. Files 
 
 | Probe | Source | Rows | Work order |
 |---|---|---|---|
-| Directory created with an explicit descriptor | `scripts/probe-dir-sd.c` | `host-win11-dir-sd-20261212.txt` | `docs/WO_RPC_CALL_ATTRIBUTES_AND_CREATION_DESCRIPTORS.md` WO-B |
+| Directory created with an explicit descriptor | `scripts/probe-dir-sd.c` | `host-win11-dir-sd-20261212.txt`, `wine-b1214b-dir-sd-{s0,user}-{64,32}.txt` (fresh image b1214b, Wine 3d083d95; identical at both widths) | `docs/WO_RPC_CALL_ATTRIBUTES_AND_CREATION_DESCRIPTORS.md` WO-B, `docs/STORED_FILE_DESCRIPTORS.md` |
+| `GetEffectiveRightsFromAclW` for SID and name trustees | `scripts/probe-effective-rights.c` | `host-win11-effective-rights-{64,32}.txt` (identical at both widths) | WO-B, BWO-3 |
 | `RpcServerInqCallAttributesW` inside a server call | `scripts/probe-rpc-callattrs.{idl,c,cmd}` | `host-win11-rpc-callattrs-20261212.txt` | WO-A |
 | Activation-state registry keys: names, value types, SDDL (no value data) | `scripts/probe-spp-registry.c` | `host-win11-spp-registry-summary-{64,32}.txt` (families of keys; the full listing is 3145/3168 lines and stays out of the repository), `wine-b1214b-spp-registry-{64,32}.txt` (fresh image, session 0; the user's rows are identical) | WO-C, `docs/ACTIVATION_REGISTRY_TABLE.md` |
 
@@ -30,6 +31,21 @@ Parent `C:\ProgramData`; the descriptor holds SYSTEM and Administrators full con
 - With the caller added to the descriptor: the child directory gets all five ACEs as inherited (flags `0x13` =
   `OBJECT_INHERIT | CONTAINER_INHERIT | INHERITED_ACE`), control 0x8004 (not protected); a file in it gets the same
   ACEs with flags `0x10` (`INHERITED_ACE`).
+
+On Wine (b1214b), in session 0 as SYSTEM: the directory is created and owned by SYSTEM, but the DACL read back is
+SYSTEM twice (owner and group bits, flags 0x03), control 0x8004, none of the supplied ACEs; children and files are
+created (the owner bits let the caller in) with SY, SY, WD; the effective rights were the stub's 0x1fffff (BWO-1, BWO-3).
+As a standard user, `CreateDirectoryW` in `C:\ProgramData` gives 5, where Windows succeeds (BWO-2).
+
+### `GetEffectiveRightsFromAclW` (WO-B)
+
+- Only the trustee's own SID, Everyone, and the trustee's direct local groups count: an ACE for Authenticated Users,
+  Users or CREATOR OWNER gives a service SID nothing; the current user (an administrator) gets its own, Administrators'
+  and Everyone's ACEs but not Users', Authenticated Users' or Interactive's.
+- Deny ACEs remove only rights not already allowed by an earlier ACE; an explicit deny after an explicit allow gives
+  1336 (`ERROR_INVALID_ACL`). Inherit-only ACEs are skipped; inherited and container-inherit ACEs count.
+- Generic rights in an ACE are not mapped (GA, GR give 0). An object ACE gives 1608 (`ERROR_UNKNOWN_PROPERTY`). A NULL
+  ACL gives 0x3ffffff; an unknown name gives 1332.
 
 ### `RpcServerInqCallAttributesW` (WO-A)
 

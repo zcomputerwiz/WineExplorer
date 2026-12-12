@@ -1,0 +1,25 @@
+ROW service SID for WexProbeSvc: S-1-5-80-2933608487-3837995996-2820294437-2493773559-3926950758
+ROW ci: CreateDirectoryW -> 0, error 5
+ROW ci: GetNamedSecurityInfo error 2
+ROW ci: child CreateDirectoryW (no descriptor) -> 0, error 3
+ROW child-of-case: GetNamedSecurityInfo error 3
+ROW ci: file create in dir, error 3
+ROW ci: second CreateDirectoryW on existing dir -> 0, error 5
+ROW oici: CreateDirectoryW -> 0, error 5
+ROW oici: GetNamedSecurityInfo error 2
+ROW oici: child CreateDirectoryW (no descriptor) -> 0, error 3
+ROW child-of-case: GetNamedSecurityInfo error 3
+ROW oici: file create in dir, error 3
+ROW oici: second CreateDirectoryW on existing dir -> 0, error 5
+ROW prot: CreateDirectoryW -> 0, error 5
+ROW prot: GetNamedSecurityInfo error 2
+ROW prot: child CreateDirectoryW (no descriptor) -> 0, error 3
+ROW child-of-case: GetNamedSecurityInfo error 3
+ROW prot: file create in dir, error 3
+ROW prot: second CreateDirectoryW on existing dir -> 0, error 5
+ROW self: CreateDirectoryW -> 0, error 5
+ROW self: GetNamedSecurityInfo error 2
+ROW self: child CreateDirectoryW (no descriptor) -> 0, error 3
+ROW child-of-case: GetNamedSecurityInfo error 3
+ROW self: file create in dir, error 3
+ROW self: second CreateDirectoryW on existing dir -> 0, error 5
