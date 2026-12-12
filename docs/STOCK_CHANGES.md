@@ -9611,3 +9611,23 @@ B238 WO-2 (the server core above).
 Test: ntdll `thread` (`test_NtCreateUserProcess_protection`: nine refused bytes give `STATUS_INVALID_PARAMETER`, three
 valid ones `STATUS_INVALID_IMAGE_HASH`). Wine (wexgpo2, WE 57a73510 + 3d083d95), 64- and 32-bit: 0 failures; Windows 11
 26300, 64/32: 71 tests, 0 failures. Lab matrix in session 0 at both widths: `docs/PROTECTED_PROCESSES_WO2.md`, "WO-D".
+
+## server: stored file descriptors for read-back in session 0 (BWO-1 steps 1 and 2, Wine branch `claude/wo-stored-sd` 148e0319, 2026-12-12)
+
+New `server/stored_sd.c`; hooks in `server/file.c` (`create_file`, `file_get_sd`, `file_set_sd`) and `server/change.c`
+(`dir_get_sd`, `dir_set_sd`); `server/fd.c`'s `xattr_fget`/`xattr_fset`/`xattr_fremove` exported, plus a by-path
+`xattr_get`. Session 0's server keeps a file's or directory's descriptor as set by a create with a descriptor, by
+`SetSecurity`, or as inherited from a parent with a stored one, in `user.WINESD`, and returns it to queries. Design
+after Samba's `vfs_acl_xattr` / `vfs_acl_common` (a versioned blob bound to the underlying permissions, falling back to
+the descriptor made from them); no Samba code is used (Samba is GPL-3.0). The value is bound to the device, inode,
+owner, group and permission bits and carries an HMAC-SHA256 under a machine key (`wexsd.key`, 0600, in session 0's
+prefix, created at first use). Anything that does not verify, a file the server's user does not own, and every server
+other than session 0's fall back to the descriptor made from the mode, as before.
+
+Enforcement is unchanged (owner, 2026-12-12): `obj->sd` stays the descriptor made from the mode, and
+`check_object_access` and the open path never read the attribute. A create without a descriptor costs one `getxattr`
+on the parent in session 0, nothing for users. No result cache; per-user keys are step 3.
+
+Test: `scripts/probe-stored-sd.c` in the lab VM, session 0 and as a user, 64- and 32-bit, against Windows 11 rows:
+`docs/STORED_FILE_DESCRIPTORS.md` ("Results, steps 1 and 2"). Wine `advapi32:security`, `ntdll:file`, `kernel32:file`
+at both widths: the same failures with the base server and the new one.

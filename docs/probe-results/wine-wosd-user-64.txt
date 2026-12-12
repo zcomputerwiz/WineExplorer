@@ -1,0 +1,8 @@
+ROW mkdir | 1 error 0
+ROW mkdir: owner S-1-5-21-103223795-2118235699-3453851104-1031
+ROW mkdir: control 0x8004 (protected 0)
+ROW mkdir: ace 0 type 0 flags 0x03 mask 0x001f01ff sid S-1-5-18
+ROW mkdir: ace 1 type 0 flags 0x03 mask 0x001f01ff sid S-1-5-21-103223795-2118235699-3453851104-1031
+ROW mkdir: ace 2 type 0 flags 0x03 mask 0x001200a9 sid S-1-1-0
+ROW burst | files 2000 of 2000, 740.8 us per create, total 1481.6 ms
+ROW rm | 1 error 0

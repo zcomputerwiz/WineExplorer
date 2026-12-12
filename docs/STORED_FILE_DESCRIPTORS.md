@@ -38,19 +38,24 @@ the self-relative descriptor:
 
 - version (1), hash type (1 = HMAC-SHA256), flags; an unknown version or hash type is ignored (fallback), as Samba
   discards a blob with an unknown version or hash type;
-- the binding: `st_dev`, `st_ino`, `st_uid`, `st_gid`, and the permission bits (`st_mode & 07777`) the server set or
-  checked when it wrote the attribute, plus a SHA-256 of the self-relative descriptor `mode_to_sd` gives for them (the
-  "underlying" descriptor, Samba's v3 hash);
+- the binding: `st_dev`, `st_ino`, `st_uid`, `st_gid`, and the permission bits (`st_mode & 07777`) of the file right
+  after the server wrote the mode, read back with `fstat`. These fields are Samba's "hash of the underlying
+  permissions": they are compared field by field, so no separate hash is kept. (A SHA-256 of `mode_to_sd`, as first
+  proposed, would not work: `mode_to_sd` takes the group from the caller's token, so the same file would hash
+  differently for different callers.)
 - a MAC over the header and the descriptor (below);
 - the self-relative descriptor (owner, group, DACL, control; no SACL in the first step).
 
-Only the server writes it: at creation (`create_file` with a supplied or inherited descriptor) and in
-`set_file_security` / `set_fd_security`. ntdll never writes it, and no Windows API exposes it, like the existing
+As built (Wine `server/stored_sd.c`): a 72-byte header (`WXSD`, version 1, hash type 1, flags, the binding, descriptor
+length, HMAC-SHA256) followed by the descriptor, at most 64 KiB.
+
+Only the server writes it: at creation (`create_file` with a supplied descriptor, or one inherited from a parent with
+a stored descriptor) and on every `SetSecurity` (`file_set_sd` / `dir_set_sd`) of a file session 0 owns. ntdll never writes it, and no Windows API exposes it, like the existing
 internal attributes `user.DOSATTRIB` (ntdll) and `user.WINEREPARSE` (ntdll and server). If extended attributes are ever
 exposed as NT EAs, `user.WINESD` must be excluded from that listing.
 
-The server writes it only when the descriptor differs from what `mode_to_sd` would give: a file created with no
-descriptor in a directory with no stored descriptor gets no attribute, so the common path is unchanged. When the server
+A file created with no descriptor in a directory with no stored descriptor gets no attribute, so the common path is
+unchanged (see Cost for the measurement). When the server
 itself changes the mode or owner by another path than `SetSecurity` (none today besides creation), it removes the
 attribute, as Samba removes `security.NTACL` when a POSIX ACL is set outside an NT-ACL set.
 
@@ -66,7 +71,7 @@ and copying its code into `server/` would make the wineserver GPL-3.0; no Samba 
 | | Samba (`security.NTACL`) | WineExplorer (`user.WINESD`) |
 |---|---|---|
 | Versioned blob | v1-v4, NDR; unknown version or hash type discarded | version 1, own fixed layout; unknown version or hash type ignored |
-| Staleness check | v3: SHA-256 of the SD mapped from the underlying file; v4 adds a hash of the POSIX ACL blob; on mismatch the underlying SD is returned and the blob is not rewritten | the same idea: the binding (inode, owner, group, mode) and the SHA-256 of `mode_to_sd`; on mismatch `mode_to_sd` is returned, the attribute is left alone, the event is counted |
+| Staleness check | v3: SHA-256 of the SD mapped from the underlying file; v4 adds a hash of the POSIX ACL blob; on mismatch the underlying SD is returned and the blob is not rewritten | the same idea: the binding (device, inode, owner, group, permission bits) compared field by field; on mismatch `mode_to_sd` is returned, the attribute is left alone, the event is logged |
 | Missing attribute, read error, no xattr support | falls back to the underlying SD | the same |
 | Unparseable blob | the read fails | falls back (an attribute anyone with write access can set must never make a query fail) |
 | Namespace and writer | `security.`, written as root (`become_root`) | `user.` (the server is not root), so a MAC is needed (below) |
@@ -74,8 +79,9 @@ and copying its code into `server/` would make the wineserver GPL-3.0; no Samba 
 | Use | enforcement and read-back (smbd checks access against the stored ACL) | read-back only; enforcement stays by mode (owner, 2026-12-12) |
 | Setting an ACL | maps to POSIX first, then re-reads and stores with new hashes | the same order: `sd_to_mode`, `fchmod`, then the attribute bound to the new mode |
 | Rename | nothing; the xattr moves with the inode | the same |
-| Size | reads grow to 64 KiB; no write check | stored only if it fits; otherwise not stored, logged once |
+| Size | reads grow to 64 KiB; no write check | at most 64 KiB; a larger one is not stored and is logged |
 | Inheritance at create | smbd computes the child's SD from the parent's stored one and stores it | the same, from a valid stored parent only (step 2) |
+| Reading the parent at create | smbd reads the parent's ACL for every create | one `getxattr` probe on the parent; the full trusted read only when the attribute exists |
 
 ### Meeting "no generic xattr trust" (E1_S18_REVIEW, hive/profile files row)
 
@@ -88,8 +94,13 @@ and copying its code into `server/` would make the wineserver GPL-3.0; no Samba 
    therefore trusts an attribute only when all of these hold, and otherwise ignores it:
    - the binding matches the inode now (`st_dev`, `st_ino`, `st_uid`, `st_gid`, permission bits): a copy (`cp -a`
      keeps xattrs on a new inode), `chown`, `chmod` or a restore from backup invalidates it;
-   - `sd_to_mode` of the stored DACL gives the current permission bits for that owner and group: the stored descriptor
-     can never claim access the mode does not give, nor deny access the mode gives;
+   - the server wrote it: the descriptor is stored only by the server, right after it made the mode from that
+     descriptor (`sd_to_mode` at creation or in `SetSecurity`), and the binding records the mode the file then had.
+     The first proposal also required `sd_to_mode` of the stored DACL to equal the current mode. That rule is dropped,
+     because it contradicts the purpose: the read-back must show the DACL as set even where the mode cannot express
+     it (a service SID with 0x1301bf, `Everyone` full control clipped by the umask or by the B41 system-group
+     handling). Enforcement stays by mode, so such a difference only ever shows in the read-back; it never grants or
+     denies an open.
    - the MAC verifies. For files owned by the machine account (wexsys, session 0) the key is a machine key kept in
      `/var/lib/wineexplorer/machine/` (wexsys, 0600), created at first boot. A user's server cannot produce it, so a
      user cannot plant a descriptor on a machine-owned file it can write (ProgramData's group-writable directories).
@@ -108,10 +119,11 @@ and copying its code into `server/` would make the wineserver GPL-3.0; no Samba 
      per-user key, so the server ignores the attribute and falls back. (Session 0 can verify both: it holds the machine
      key and reads user keys through the profile broker only if the owner later asks for it; not in the first step.)
 3. **Missing, invalid or disagreeing.** Fall back to `mode_to_sd`, exactly today's behaviour. No error is returned to the
-   caller. The server counts fallbacks for an invalid attribute (not for a missing one) and logs the first per inode at
-   `WARN` (server debug channel `security`), so stale attributes can be found. The warnings are also rate-limited
-   across inodes (a fixed number per minute, then one summary line with the count), so restoring many files cannot
-   flood the log.
+   caller. The server logs a fallback for an invalid attribute (not for a missing one) on its standard error, which
+   for session 0 goes to the journal (`journalctl -u wex-session0`): "stored descriptor of inode N ignored: the file
+   changed since it was written" or "... not a valid stored descriptor". The server has no debug channel that is on
+   by default, so a `WARN` on a channel would not be seen. The lines are rate-limited across inodes (10 a minute, then
+   one line with the count dropped), so restoring many files cannot flood the log.
 
 ### Enforcement stays by mode
 
@@ -129,8 +141,27 @@ security-relevant, and the trust rules above would then have to be strict for us
 
 When a directory has a valid stored descriptor, a child created without a descriptor gets the parent's inheritable ACEs
 (container-inherit for directories, object-inherit for files; `INHERITED_ACE` set; inherit-only handled as Windows does)
-through the existing `RtlNewSecurityObject`-style code the server uses for other objects, and that result is stored on
-the child if it differs from `mode_to_sd`. The child's mode is `sd_to_mode` of the result, as for a supplied descriptor.
+and that result is stored on the child. The child's mode is `sd_to_mode` of the result, as for a supplied descriptor.
+The server has no `RtlNewSecurityObject` equivalent for other objects, so `stored_sd.c` carries its own ACE rules,
+measured against Windows 11 (rows below):
+
+- a file gets the object-inherit ACEs, flags `INHERITED_ACE` (0x10);
+- a directory gets the container-inherit ACEs with their inherit flags kept (0x13 for `OICI`), and object-inherit-only
+  ACEs as inherit-only (0x19);
+- `CREATOR OWNER` / `CREATOR GROUP` become an ACE for the new owner or group (0x10) plus, on a directory, an
+  inherit-only `CREATOR OWNER` copy (0x1b);
+- `NO_PROPAGATE_INHERIT` ACEs reach the child without inherit flags (0x10) and go no further;
+- generic rights are mapped to file rights.
+
+When the parent's stored DACL has nothing inheritable for the new entry, nothing is stored and the entry reads back as
+made from the mode (Windows takes the token's default DACL there).
+
+A supplied descriptor is stored with `SE_DACL_PROTECTED`, as Windows reports it (0x9004) for `CreateDirectory` with a
+descriptor.
+
+Not modelled: Windows' `SetNamedSecurityInfo` adds the parent's inherited ACEs back after the new explicit ones and sets
+`SE_DACL_AUTO_INHERITED` (0x8404). On the lab rows the inherited ACEs are already kept, because they are in the
+before-image the server merges with, but the 0x400 bit is not set. That merge belongs to advapi32, not the server.
 
 ### What goes stale, and how it is detected
 
@@ -140,24 +171,31 @@ the child if it differs from `mode_to_sd`. The child's mode is `sd_to_mode` of t
 | `cp -a`, `rsync -X`, `tar --xattrs` restore | attribute on a new inode | `st_ino`/`st_dev` mismatch, fallback, counted |
 | rename or move within the file system | same inode, attribute kept; inherited ACEs from the old parent stay | none needed: Windows keeps the descriptor on a same-volume move too |
 | move across file systems | copy + delete: as `cp` | as `cp` |
-| `chmod`, `chown`, `chgrp` (Unix side) | binding no longer matches | fallback, counted |
+| `chmod`, `chown`, `chgrp` (Unix side) | binding no longer matches | fallback, logged; a chmod back to the same bits makes it valid again (as Samba's hash would) |
+| the readonly attribute (`attrib +r`: ntdll removes the write bits) | binding no longer matches | fallback, logged; `attrib -r` makes it valid again |
 | an editor that saves by writing a new file and renaming it | new inode, no attribute | fallback (missing) |
-| `setfattr` by the same user | MAC fails (or, with the user's key, a forgery limited by the mode check) | fallback, counted |
+| `setfattr` by the same user | MAC fails | fallback, logged |
 | hard link | same inode, same attribute | correct |
 | file system without `user.` xattrs (some tmpfs, vfat, NFS without xattr) | `fsetxattr` fails with `ENOTSUP` | not stored; today's behaviour |
-| descriptor larger than the file system allows (ext4: one block) | `E2BIG`/`ENOSPC` | not stored, logged once |
+| descriptor larger than the file system allows (ext4: one block) | `E2BIG`/`ENOSPC` | not stored (any older one removed), logged |
 
 ### Cost
 
-- Open: none. The open path does not read the attribute.
-- Create without a descriptor: one `fgetxattr` on the parent (usually `ENODATA`, a few hundred ns); nothing written.
-- Create with a descriptor, or under a parent with a stored one: the parent read, one `fsetxattr`, one MAC (HMAC-SHA256
-  over a few hundred bytes, about 1 µs).
-- Query: one `fstat` (already done) and one `fgetxattr` + MAC check per `NtQuerySecurityObject` on a file. Results are
-  not cached in the first step.
-- `SetSecurity`: one `fsetxattr` + MAC, after the `fchmod` the server already does.
+- Open of an existing file: none. `FILE_OPEN` / `FILE_OVERWRITE` return before any check; the other dispositions on
+  an existing entry stop at the parent probe or at one `fstatat`. `check_object_access` uses `obj->sd`, which stays
+  the descriptor made from the mode; the attribute is read only by `get_security_object` (the query), by `SetSecurity`
+  (the before-image) and at creation (the parent).
+- Outside session 0 (users' servers): a flag test; nothing else.
+- Create without a descriptor in session 0: one `getxattr` on the parent (`ENODATA`); nothing written.
+- Create with a descriptor, or under a parent with a stored one: `fstatat` of the new name, the parent's trusted read,
+  one `fsetxattr`, one HMAC-SHA256 over a few hundred bytes.
+- Query: one `fgetxattr` for the size (usually `ENODATA`) and, when present, one read + MAC check. Not cached (owner,
+  2026-12-12).
+- `SetSecurity`: the before-image read, then one `fsetxattr` + MAC after the `fchmod` the server already does.
 
-### Steps if approved
+Measured in the lab VM (batch 1214 overlay, session 0): see "Results, steps 1 and 2" below.
+
+### Steps (1 and 2 built 2026-12-12: Wine `claude/wo-stored-sd`)
 
 1. Server: write and read `user.WINESD` for directories and files with the trust checks above; machine key in session 0
    only (user files fall back) — this covers SPP's and installers' machine-owned stores.
@@ -171,3 +209,76 @@ the child if it differs from `mode_to_sd`. The child's mode is `sd_to_mode` of t
 - Enforcement from the stored DACL (the child-create 5 above): no. Enforcement stays by mode.
 - Per-user keys: later, as step 3. Until then user-owned files fall back to `mode_to_sd`.
 - Caching verified results: not in step 1; one `fgetxattr` and MAC check per query.
+
+## Results, steps 1 and 2 (2026-12-12)
+
+Wine branch `claude/wo-stored-sd` 148e0319 (off development 3d083d95): `server/stored_sd.c` (new), hooks in
+`server/file.c` (`create_file`, `file_get_sd`, `file_set_sd`) and `server/change.c` (`dir_get_sd`, `dir_set_sd`), the
+xattr helpers in `server/fd.c` exported plus a by-path `xattr_get`. Run in the lab VM (batch 1214 overlay, the
+wineserver swapped in, never an image; the shipped server put back afterwards), with `scripts/probe-stored-sd.c`
+(`sdprobe64.exe`/`sdprobe32.exe`) and the existing `probe-dir-sd`. Rows in `docs/probe-results/`:
+
+| File | What |
+|---|---|
+| `host-win11-stored-sd-{64,32}-20261212.txt` | Windows 11 26300: the same scenarios (the oracle) |
+| `wine-wosd-s0-{64,32}.txt` | session 0: WO-B rows, inheritance, CREATOR OWNER, set, cp -a, forged attribute |
+| `wine-wosd-user-{64,32}.txt` | as `wineuser`: no key, falls back |
+| `wine-wosd-fallback-timing.txt` | Unix chmod and the readonly attribute fall back; burst timings |
+| `wine-wosd-inherit-timing.txt` | inheritance with the final build; burst timings |
+| `wine-wosd-syscalls.txt` | system calls of session 0's server during 1000 creates, shipped and new |
+
+64- and 32-bit rows are identical apart from timings.
+
+**WO-B rows (session 0).** `CreateDirectoryW` with SYSTEM, Administrators, the service SID (0x1301bf), Backup Operators
+(`SD` = 0x10000) and Everyone, `OICI`: reads back exactly that DACL with control 0x9004, as Windows. A child directory
+gets the five ACEs with flags 0x13, a file 0x10; a grandchild the same: equal to the host rows. With the shipped server
+the same calls read back SYSTEM twice and Everyone 0x1200a9, control 0x8004 (`sd-shipped-*` in round 3, unchanged).
+
+**CREATOR OWNER, object-inherit only, no-propagate.** Parent `(A;OICI;FA;;;SY)(A;OICIIO;FA;;;CO)(A;OI;FR;;;WD)
+(A;CINP;FR;;;BU)`: child directory SY 0x13, owner 0x10, CO 0x1b, WD 0x19, BU 0x10; file SY 0x10, owner 0x10, WD 0x10.
+Equal to Windows (the host's extra Everyone ACE in its variant aside), with Administrators as the owner in session 0
+where the host has the signed-in user.
+
+**SetSecurity.** A DACL set on a child is stored and reads back with the inherited ACEs kept after it, as on Windows;
+the control is 0x8004 where Windows gives 0x8404 (auto-inherited, set by advapi32's `SetNamedSecurityInfo`; not
+modelled, see Inheritance).
+
+**Fallbacks.** Each reads back the descriptor made from the mode, as the shipped server does, and logs one line to the
+journal:
+
+- Unix `chmod o-x` on the directory and `chmod g-w` on the file: fallback; `chmod` back: the stored descriptor again;
+- `attrib +r` (ntdll removes the write bits): fallback; `attrib -r`: the stored descriptor again;
+- `cp -a` of a directory with a stored descriptor: the copy (new inode) falls back, the original is unchanged;
+- one byte of the stored value changed (a forged attribute): fallback ("not a valid stored descriptor");
+- as `wineuser` (the user's server has no key): `CreateDirectoryW` with a descriptor reads back as made from the mode,
+  and no attribute is written.
+
+**Enforcement unchanged.** `check_object_access` uses `obj->sd`, which `file_get_sd`/`dir_get_sd` keep as the
+descriptor made from the mode; the stored one is only returned to `get_security_object`. The other callers of the
+attribute are `SetSecurity` (the before-image) and `create_file` (the parent, at creation of a new name only). Wine's
+own tests with the base server and the new one, same tree and root prefix (stored descriptors off there, since it is
+not session 0): `advapi32:security` 4 failures, `ntdll:file` 8, `kernel32:file` 7, at both widths, the same failing
+lines with either server.
+
+**Cost of creating files without a descriptor.** System calls of session 0's server during a burst of 1000
+`CreateFileW(CREATE_NEW)` + `CloseHandle` + `DeleteFileW` (strace -c), in a directory without a stored descriptor:
+
+| | 64-bit | 32-bit |
+|---|---|---|
+| shipped | 45985 (openat 2019, newfstatat 3025, fstat 2037, close 2032) | 50835 (2064, 3068, 2116, 2092) |
+| new | 46967: the same, plus `getxattr` 1000 | 51849: the same, plus `getxattr` 1000 |
+
+So a create without a descriptor costs one `getxattr` on the parent (answered `ENODATA`) in session 0, and nothing in a
+user's server; nothing is written. Under a parent with a stored descriptor the same burst adds per create the
+`fstatat` of the new name, the parent's trusted read (`openat`, `fstat`, two `fgetxattr`, `close`) and one `fsetxattr`.
+
+Timings (µs per create, median of 5 runs of 3000 creates, session 0; shipped before, new, shipped after):
+
+| Round | 64-bit | 32-bit |
+|---|---|---|
+| 4 (first build) | 917 / 782 / 768 | 863 / 704 / 748 |
+| 5 (final build) | 857 / 782 / 698 | 752 / 732 / 707 |
+
+The run-to-run spread (600-1000 µs within one series) is larger than any difference; the new server lies between the
+two shipped series. Under a stored parent, 1000 creates took 320 µs (64-bit) and 396 µs (32-bit) per create against
+293-331 µs for the same burst without one.

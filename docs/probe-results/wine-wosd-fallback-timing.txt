@@ -1,0 +1,171 @@
+== round 3 leftovers
+/var/lib/wineexplorer/machine/drive_c/ProgramData/wosd64:
+total 8
+drwxrwsr--+ 3 996 985 4096 Dec 12 23:38 c-copy
+
+/var/lib/wineexplorer/machine/drive_c/ProgramData/wosd64/c-copy:
+total 12
+-rwxrwxr--+ 1 996 985    0 Dec 12 23:38 f.txt
+drwxrws---+ 3 996 985 4096 Dec 12 23:38 sub
+
+/var/lib/wineexplorer/machine/drive_c/ProgramData/wosd64/c-copy/sub:
+total 8
+drwxrws---+ 2 996 985 4096 Dec 12 23:38 deep
+
+/var/lib/wineexplorer/machine/drive_c/ProgramData/wosd64/c-copy/sub/deep:
+total 0
+/var/lib/wineexplorer/machine/drive_c/ProgramData/wosd32:
+total 8
+drwxrwsr--+ 3 996 985 4096 Dec 12 23:38 c-copy
+
+/var/lib/wineexplorer/machine/drive_c/ProgramData/wosd32/c-copy:
+total 12
+-rwxrwxr--+ 1 996 985    0 Dec 12 23:38 f.txt
+drwxrws---+ 3 996 985 4096 Dec 12 23:38 sub
+
+/var/lib/wineexplorer/machine/drive_c/ProgramData/wosd32/c-copy/sub:
+total 8
+drwxrws---+ 2 996 985 4096 Dec 12 23:38 deep
+
+/var/lib/wineexplorer/machine/drive_c/ProgramData/wosd32/c-copy/sub/deep:
+total 0
+installed /opt/wobcd/wineserver.shipped
+shipped-a 64 run 1 ROW burst | files 3000 of 3000, 917.1 us per create, total 2751.4 ms
+shipped-a 64 run 2 ROW burst | files 3000 of 3000, 920.6 us per create, total 2761.9 ms
+shipped-a 64 run 3 ROW burst | files 3000 of 3000, 795.1 us per create, total 2385.4 ms
+shipped-a 64 run 4 ROW burst | files 3000 of 3000, 983.0 us per create, total 2949.0 ms
+shipped-a 64 run 5 ROW burst | files 3000 of 3000, 916.3 us per create, total 2748.8 ms
+shipped-a 32 run 1 ROW burst | files 3000 of 3000, 862.8 us per create, total 2588.4 ms
+shipped-a 32 run 2 ROW burst | files 3000 of 3000, 876.9 us per create, total 2630.6 ms
+shipped-a 32 run 3 ROW burst | files 3000 of 3000, 1422.6 us per create, total 4267.7 ms
+shipped-a 32 run 4 ROW burst | files 3000 of 3000, 636.7 us per create, total 1910.2 ms
+shipped-a 32 run 5 ROW burst | files 3000 of 3000, 619.9 us per create, total 1859.7 ms
+installed /opt/wobcd/wineserver.sd
+new 64 run 1 ROW burst | files 3000 of 3000, 943.7 us per create, total 2831.0 ms
+new 64 run 2 ROW burst | files 3000 of 3000, 1061.3 us per create, total 3183.8 ms
+new 64 run 3 ROW burst | files 3000 of 3000, 782.2 us per create, total 2346.6 ms
+new 64 run 4 ROW burst | files 3000 of 3000, 688.9 us per create, total 2066.8 ms
+new 64 run 5 ROW burst | files 3000 of 3000, 634.9 us per create, total 1904.8 ms
+new 32 run 1 ROW burst | files 3000 of 3000, 643.7 us per create, total 1931.2 ms
+new 32 run 2 ROW burst | files 3000 of 3000, 678.3 us per create, total 2034.8 ms
+new 32 run 3 ROW burst | files 3000 of 3000, 761.8 us per create, total 2285.3 ms
+new 32 run 4 ROW burst | files 3000 of 3000, 745.9 us per create, total 2237.7 ms
+new 32 run 5 ROW burst | files 3000 of 3000, 704.2 us per create, total 2112.5 ms
+== 64: leftover cleanup with the new server
+ROW rm | 1 error 0
+ROW rm | 1 error 0
+ROW rm | 1 error 0
+ROW rm | 1 error 0
+ROW rm | 1 error 0
+ls: cannot access '/var/lib/wineexplorer/machine/drive_c/ProgramData/wosd64': No such file or directory
+== 64: chmod by Unix falls back
+ROW mkdir | 1 error 0
+ROW mkdir: owner S-1-5-32-544
+ROW mkdir: control 0x9004 (protected 1)
+ROW mkdir: ace 0 type 0 flags 0x03 mask 0x001f01ff sid S-1-5-18
+ROW mkdir: ace 1 type 0 flags 0x03 mask 0x001f01ff sid S-1-5-32-544
+ROW mkdir: ace 2 type 0 flags 0x03 mask 0x001301bf sid S-1-5-80-2933608487-3837995996-2820294437-2493773559-3926950758
+ROW mkdir: ace 3 type 0 flags 0x03 mask 0x001f01ff sid S-1-1-0
+ROW mkfile | 1 error 0
+ROW mkfile: owner S-1-5-32-544
+ROW mkfile: control 0x8004 (protected 0)
+ROW mkfile: ace 0 type 0 flags 0x10 mask 0x001f01ff sid S-1-5-18
+ROW mkfile: ace 1 type 0 flags 0x10 mask 0x001f01ff sid S-1-5-32-544
+ROW mkfile: ace 2 type 0 flags 0x10 mask 0x001301bf sid S-1-5-80-2933608487-3837995996-2820294437-2493773559-3926950758
+ROW mkfile: ace 3 type 0 flags 0x10 mask 0x001f01ff sid S-1-1-0
+xattr bytes 236
+xattr bytes 236
+drwxrwsr-x 996:985
+-rwxrwxr-x 996:985
+ROW show: owner S-1-5-18
+ROW show: control 0x8004 (protected 0)
+ROW show: ace 0 type 0 flags 0x03 mask 0x001f01ff sid S-1-5-18
+ROW show: ace 1 type 0 flags 0x03 mask 0x001f01ff sid S-1-5-18
+ROW show: ace 2 type 0 flags 0x03 mask 0x001200a9 sid S-1-1-0
+ROW show: owner S-1-5-18
+ROW show: control 0x8004 (protected 0)
+ROW show: ace 0 type 0 flags 0000 mask 0x001f01ff sid S-1-5-18
+ROW show: ace 1 type 0 flags 0000 mask 0x001f01ff sid S-1-5-18
+ROW show: ace 2 type 0 flags 0000 mask 0x001200a9 sid S-1-1-0
+-- mode restored: the binding matches again
+ROW show: owner S-1-5-32-544
+ROW show: control 0x8004 (protected 0)
+ROW show: ace 0 type 0 flags 0x10 mask 0x001f01ff sid S-1-5-18
+ROW show: ace 1 type 0 flags 0x10 mask 0x001f01ff sid S-1-5-32-544
+ROW show: ace 2 type 0 flags 0x10 mask 0x001301bf sid S-1-5-80-2933608487-3837995996-2820294437-2493773559-3926950758
+ROW show: ace 3 type 0 flags 0x10 mask 0x001f01ff sid S-1-1-0
+== 64: readonly attribute (ntdll chmod)
+ROW show: owner S-1-5-18
+ROW show: control 0x8004 (protected 0)
+ROW show: ace 0 type 0 flags 0000 mask 0x001f01ff sid S-1-5-18
+ROW show: ace 1 type 0 flags 0000 mask 0x001f00a9 sid S-1-5-18
+ROW show: ace 2 type 0 flags 0000 mask 0x001200a9 sid S-1-1-0
+== 64: cleanup
+ROW rm | 1 error 0
+ROW rm | 1 error 0
+ls: cannot access '/var/lib/wineexplorer/machine/drive_c/ProgramData/wosd64': No such file or directory
+== 32: leftover cleanup with the new server
+ROW rm | 1 error 0
+ROW rm | 1 error 0
+ROW rm | 1 error 0
+ROW rm | 1 error 0
+ROW rm | 1 error 0
+ls: cannot access '/var/lib/wineexplorer/machine/drive_c/ProgramData/wosd32': No such file or directory
+== 32: chmod by Unix falls back
+ROW mkdir | 1 error 0
+ROW mkdir: owner S-1-5-32-544
+ROW mkdir: control 0x9004 (protected 1)
+ROW mkdir: ace 0 type 0 flags 0x03 mask 0x001f01ff sid S-1-5-18
+ROW mkdir: ace 1 type 0 flags 0x03 mask 0x001f01ff sid S-1-5-32-544
+ROW mkdir: ace 2 type 0 flags 0x03 mask 0x001301bf sid S-1-5-80-2933608487-3837995996-2820294437-2493773559-3926950758
+ROW mkdir: ace 3 type 0 flags 0x03 mask 0x001f01ff sid S-1-1-0
+ROW mkfile | 1 error 0
+ROW mkfile: owner S-1-5-32-544
+ROW mkfile: control 0x8004 (protected 0)
+ROW mkfile: ace 0 type 0 flags 0x10 mask 0x001f01ff sid S-1-5-18
+ROW mkfile: ace 1 type 0 flags 0x10 mask 0x001f01ff sid S-1-5-32-544
+ROW mkfile: ace 2 type 0 flags 0x10 mask 0x001301bf sid S-1-5-80-2933608487-3837995996-2820294437-2493773559-3926950758
+ROW mkfile: ace 3 type 0 flags 0x10 mask 0x001f01ff sid S-1-1-0
+xattr bytes 236
+xattr bytes 236
+drwxrwsr-x 996:985
+-rwxrwxr-x 996:985
+ROW show: owner S-1-5-18
+ROW show: control 0x8004 (protected 0)
+ROW show: ace 0 type 0 flags 0x03 mask 0x001f01ff sid S-1-5-18
+ROW show: ace 1 type 0 flags 0x03 mask 0x001f01ff sid S-1-5-18
+ROW show: ace 2 type 0 flags 0x03 mask 0x001200a9 sid S-1-1-0
+ROW show: owner S-1-5-18
+ROW show: control 0x8004 (protected 0)
+ROW show: ace 0 type 0 flags 0000 mask 0x001f01ff sid S-1-5-18
+ROW show: ace 1 type 0 flags 0000 mask 0x001f01ff sid S-1-5-18
+ROW show: ace 2 type 0 flags 0000 mask 0x001200a9 sid S-1-1-0
+-- mode restored: the binding matches again
+ROW show: owner S-1-5-32-544
+ROW show: control 0x8004 (protected 0)
+ROW show: ace 0 type 0 flags 0x10 mask 0x001f01ff sid S-1-5-18
+ROW show: ace 1 type 0 flags 0x10 mask 0x001f01ff sid S-1-5-32-544
+ROW show: ace 2 type 0 flags 0x10 mask 0x001301bf sid S-1-5-80-2933608487-3837995996-2820294437-2493773559-3926950758
+ROW show: ace 3 type 0 flags 0x10 mask 0x001f01ff sid S-1-1-0
+== 32: readonly attribute (ntdll chmod)
+ROW show: owner S-1-5-18
+ROW show: control 0x8004 (protected 0)
+ROW show: ace 0 type 0 flags 0000 mask 0x001f01ff sid S-1-5-18
+ROW show: ace 1 type 0 flags 0000 mask 0x001f00a9 sid S-1-5-18
+ROW show: ace 2 type 0 flags 0000 mask 0x001200a9 sid S-1-1-0
+== 32: cleanup
+ROW rm | 1 error 0
+ROW rm | 1 error 0
+ls: cannot access '/var/lib/wineexplorer/machine/drive_c/ProgramData/wosd32': No such file or directory
+installed /opt/wobcd/wineserver.shipped
+shipped-b 64 run 1 ROW burst | files 3000 of 3000, 688.8 us per create, total 2066.3 ms
+shipped-b 64 run 2 ROW burst | files 3000 of 3000, 758.1 us per create, total 2274.3 ms
+shipped-b 64 run 3 ROW burst | files 3000 of 3000, 767.9 us per create, total 2303.6 ms
+shipped-b 64 run 4 ROW burst | files 3000 of 3000, 891.2 us per create, total 2673.6 ms
+shipped-b 64 run 5 ROW burst | files 3000 of 3000, 771.8 us per create, total 2315.4 ms
+shipped-b 32 run 1 ROW burst | files 3000 of 3000, 831.5 us per create, total 2494.5 ms
+shipped-b 32 run 2 ROW burst | files 3000 of 3000, 747.7 us per create, total 2243.2 ms
+shipped-b 32 run 3 ROW burst | files 3000 of 3000, 698.5 us per create, total 2095.4 ms
+shipped-b 32 run 4 ROW burst | files 3000 of 3000, 711.8 us per create, total 2135.3 ms
+shipped-b 32 run 5 ROW burst | files 3000 of 3000, 753.6 us per create, total 2260.8 ms
+shipped server restored
