@@ -9620,7 +9620,8 @@ and are BINT-16, not this change.
 
 ## dxgi, win32u: the window's own surface is flushed while a GDI repaint holds the repainting mark (2026-12-12)
 
-Wine branch `claude/bint16-gdi-repaint-flush` (batch 1218), on development 3d083d95. Fixes BINT-16, a loop that BNPAD-31
+Wine branch `claude/bint16-gdi-repaint-flush` (batch 1218), on the BINT-15 change 0192e6690f8 (the two touch the same lines of
+`dcomp_swapchain_repaint`). Fixes BINT-16, a loop that BNPAD-31
 (33769bdf) introduced in the repaint sink and that B197's repainting mark was meant to prevent.
 
 Cause: a repaint that draws through GDI (`wined3d_swapchain_repaint_gdi`) leaves the window surface dirty.
@@ -9630,7 +9631,7 @@ just been idle between two repaints. The dirty surface was then flushed by the n
 removed, and `window_surface_flush` asked the sink for another repaint: about one repaint per millisecond for as long as the
 window lived (CPU use only; nothing was drawn wrongly).
 
-win32u (`dlls/win32u/window.c`, `include/ntuser.h`): `NtUserCallHwnd_FlushWindowSurfaces`, a new `NtUserCallHwnd` code private to
+win32u (`dlls/win32u/window.c`, `include/ntuser.h`): `NtUserCallHwnd_FlushWindowSurface`, a new `NtUserCallHwnd` code private to
 win32u and dxgi (added last, like `NtUserCallHwnd_PresentClientSurfaces`, so that the existing values stay): flushes the
 surface of the top-level window of the hwnd, now, and no other surface, and does not touch the idle timer.
 
@@ -9644,3 +9645,8 @@ width, repaints per run counted from the `+dxgi` trace, every run printed its th
 Wine ad162aaf sources (29 to 30, 6). 0 failures in all 80 runs (`test_dwm_alpha_toplevel`'s late repaint at 100 ms and the
 settle repaint still end green). graphicscapture `capture` (composition off and on): 316 tests at x86_64, 318 (off) and 316 (on)
 at i386, 0 failures. x11fx and user32 come from the batch.
+
+Combined tree (BINT-15 0192e6690f8 plus this change, rebased 2026-12-12): `dcomp:dcomp` 5 runs per width, every run printed its
+three summary lines, 0 failures, 3 todo, 0 flaky (the second-popup check of BINT-15 is plain there); repaints per run 37 to 42,
+6 for one target at most, no 'requested again' (the try-wait of BINT-15 never timed out). graphicscapture `capture`, composition
+off and on, both widths: 316 tests, 0 failures, a summary line each.
