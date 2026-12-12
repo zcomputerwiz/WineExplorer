@@ -22,6 +22,8 @@ experimental entry below names its feature.
   had is put back). `ncalrpc` has no server name (length 0). Unknown flags and `RPC_QUERY_CLIENT_ID` change nothing;
   `RPC_QUERY_CALL_LOCAL_ADDRESS` is `RPC_S_CANNOT_SUPPORT` with nothing filled (Windows gives the same on `ncalrpc`; the
   TCP address is not implemented, FIXME).
+* **Only `ncalrpc` is measured.** For other protocol sequences the code fills the same fields by the same rules, and
+  `IsClientLocal` is `rcclClientUnknownLocality` (3) for any of them; none of that is checked against Windows yet.
 * `dlls/rpcrt4/rpcrt4_main.c`, `rpc_server.c`, `rpc_binding.h`: the server keeps the call's operation number in the
   thread data beside the call handle (`RPCRT4_SetThreadCurrentCallOpNum`), set where the call is dispatched.
 * **ClientPID across the session 0 bridge is 0**: it is what `I_RpcBindingInqLocalClientPID` gives, and a client on the
