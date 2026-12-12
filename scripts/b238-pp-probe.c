@@ -14,6 +14,8 @@
  *        b238pp.exe open PID TID        the open rows: every process and thread right alone, MAXIMUM_ALLOWED and
  *                                       the generic rights, from an unprotected non-creator
  *        b238pp.exe child               the created child: prints its own query rows, exits 0
+ *        b238pp.exe ntcreate BYTE       WO-D: as "create", with a raw PS_PROTECTION byte (0x11, 0x32, ...) through
+ *                                       NtCreateUserProcess, for type/signer pairs with no PROTECTION_LEVEL_*
  *        b238pp.exe b245 [OTHER]        B245: normal, suspended and other-architecture children still start; a raw
  *                                       new_thread request through a QUERY_LIMITED|SYNCHRONIZE handle is refused
  *                                       (Wine only; OTHER is the probe built for the other architecture)
@@ -34,6 +36,7 @@
 #include <windows.h>
 #include <winternl.h>
 #include <stddef.h>
+#include <wchar.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -197,14 +200,15 @@ static void dup_row( const char *what, HANDLE h, DWORD access, DWORD options )
     if (ok) CloseHandle( dup );
 }
 
+static int created_rows( PROCESS_INFORMATION *ppi, const char *self );
+
 static int create_rows( const char *level_arg, const char *self )
 {
     STARTUPINFOEXA si;
     PROCESS_INFORMATION pi;
     char cmd[MAX_PATH + 64];
     SIZE_T size = 0;
-    DWORD level, flags = CREATE_SUSPENDED | EXTENDED_STARTUPINFO_PRESENT, wait, code;
-    HANDLE job;
+    DWORD level = 0, flags = CREATE_SUSPENDED | EXTENDED_STARTUPINFO_PRESENT;
     BOOL ok, use_level = TRUE;
 
     if (!strcmp( level_arg, "same" )) level = PROTECTION_LEVEL_SAME;
@@ -228,6 +232,19 @@ static int create_rows( const char *level_arg, const char *self )
     ok = CreateProcessA( NULL, cmd, NULL, NULL, FALSE, flags, NULL, NULL, &si.StartupInfo, &pi );
     printf( "ROW create %s | %s err=%lu\n", level_arg, ok ? "ok" : "fail", ok ? 0 : GetLastError() );
     if (!ok) return 0;
+    return created_rows( &pi, self );
+}
+
+/* the rows of a suspended child just created: the creator's handles, duplication, a job, a non-creator's opens,
+ * then resume it and wait for it */
+static int created_rows( PROCESS_INFORMATION *ppi, const char *self )
+{
+    PROCESS_INFORMATION pi = *ppi;
+    char cmd[MAX_PATH + 64];
+    DWORD wait, code;
+    HANDLE job;
+    BOOL ok;
+
     fflush( stdout );
 
     printf( "ROW creator process | granted=%#lx\n", granted( pi.hProcess ) );
@@ -274,6 +291,152 @@ static int create_rows( const char *level_arg, const char *self )
     if (wait) TerminateProcess( pi.hProcess, 1 );
     CloseHandle( pi.hProcess );
     CloseHandle( pi.hThread );
+    return 0;
+}
+
+/* ---- WO-D: a raw PS_PROTECTION byte through NtCreateUserProcess (types and signers with no PROTECTION_LEVEL_*) ---- */
+
+struct probe_ps_attribute
+{
+    ULONG_PTR Attribute;
+    SIZE_T Size;
+    ULONG_PTR Value;
+    SIZE_T *ReturnLength;
+};
+
+struct probe_ps_attribute_list
+{
+    SIZE_T TotalLength;
+    struct probe_ps_attribute Attributes[3];
+};
+
+struct probe_ps_create_info    /* PS_CREATE_INFO as the public headers lay it out */
+{
+    SIZE_T Size;
+    int State;
+    union
+    {
+        struct { ULONG InitFlags; ACCESS_MASK AdditionalFileAccess; } InitState;
+        struct { HANDLE FileHandle; } FailSection;
+        struct { USHORT DllCharacteristics; } ExeFormat;
+        struct { HANDLE IFEOKey; } ExeName;
+        struct
+        {
+            ULONG OutputFlags;
+            HANDLE FileHandle;
+            HANDLE SectionHandle;
+            ULONGLONG UserProcessParametersNative;
+            ULONG UserProcessParametersWow64;
+            ULONG CurrentParameterFlags;
+            ULONGLONG PebAddressNative;
+            ULONG PebAddressWow64;
+            ULONGLONG ManifestAddress;
+            ULONG ManifestSize;
+        } SuccessState;
+    } u;
+};
+
+#define PROBE_PS_ATTRIBUTE_CLIENT_ID        0x10003
+#define PROBE_PS_ATTRIBUTE_IMAGE_NAME       0x20005
+#define PROBE_PS_ATTRIBUTE_PROTECTION_LEVEL 0x60011
+#define PROBE_PROCESS_CREATE_FLAGS_PROTECTED 0x40
+#define PROBE_THREAD_CREATE_FLAGS_SUSPENDED 0x1
+#define PROBE_PARAMS_NORMALIZED 0x1
+
+typedef NTSTATUS (WINAPI *ncup_fn)( HANDLE *, HANDLE *, ACCESS_MASK, ACCESS_MASK, void *, void *, ULONG, ULONG,
+                                     void *, void *, void * );
+typedef NTSTATUS (WINAPI *rcppe_fn)( void **, UNICODE_STRING *, UNICODE_STRING *, UNICODE_STRING *,
+                                     UNICODE_STRING *, void *, UNICODE_STRING *, UNICODE_STRING *, UNICODE_STRING *,
+                                     UNICODE_STRING *, ULONG );
+typedef NTSTATUS (WINAPI *rdpp_fn)( void * );
+typedef BOOLEAN (WINAPI *rdpn_fn)( const WCHAR *, UNICODE_STRING *, WCHAR **, void * );
+typedef ULONG (WINAPI *rnsde_fn)( NTSTATUS );
+
+/* ntcreate BYTE: create this probe with the PS_PROTECTION byte BYTE (type in bits 0-2, signer in bits 4-7) through
+ * NtCreateUserProcess, then the rows "create" prints for a level; the child writes its own rows to a file (its
+ * standard handles are not set up by this path), which is printed after it exits */
+static int ntcreate_rows( const char *byte_arg, const char *self )
+{
+    HMODULE ntdll = GetModuleHandleA( "ntdll.dll" );
+    ncup_fn pNtCreateUserProcess = (ncup_fn)(void *)GetProcAddress( ntdll, "NtCreateUserProcess" );
+    rcppe_fn pRtlCreateProcessParametersEx = (rcppe_fn)(void *)GetProcAddress( ntdll, "RtlCreateProcessParametersEx" );
+    rdpp_fn pRtlDestroyProcessParameters = (rdpp_fn)(void *)GetProcAddress( ntdll, "RtlDestroyProcessParameters" );
+    rdpn_fn pRtlDosPathNameToNtPathName_U = (rdpn_fn)(void *)GetProcAddress( ntdll, "RtlDosPathNameToNtPathName_U" );
+    rnsde_fn pRtlNtStatusToDosError = (rnsde_fn)(void *)GetProcAddress( ntdll, "RtlNtStatusToDosError" );
+    ULONG_PTR byte = strtoul( byte_arg, NULL, 0 );
+    WCHAR selfW[MAX_PATH], cmdW[2 * MAX_PATH + 64], outW[MAX_PATH], tmpW[MAX_PATH];
+    UNICODE_STRING image, cmdline, ntimage;
+    struct probe_ps_attribute_list attr;
+    struct probe_ps_create_info info;
+    CLIENT_ID cid = { 0 };
+    PROCESS_INFORMATION pi;
+    void *params = NULL;
+    HANDLE process = 0, thread = 0;
+    NTSTATUS st;
+    char line[512];
+    FILE *f;
+
+    if (!pNtCreateUserProcess || !pRtlCreateProcessParametersEx || !pRtlDosPathNameToNtPathName_U)
+    {
+        printf( "ROW ntcreate %s | no NtCreateUserProcess\n", byte_arg );
+        return 0;
+    }
+    MultiByteToWideChar( CP_ACP, 0, self, -1, selfW, MAX_PATH );
+    GetTempPathW( MAX_PATH, tmpW );
+    swprintf( outW, MAX_PATH, L"%lsb238pp-child-%lu.txt", tmpW, GetCurrentProcessId() );
+    DeleteFileW( outW );
+    swprintf( cmdW, ARRAYSIZE(cmdW), L"\"%ls\" child-out \"%ls\"", selfW, outW );
+    RtlInitUnicodeString( &image, selfW );
+    RtlInitUnicodeString( &cmdline, cmdW );
+    if (!pRtlDosPathNameToNtPathName_U( selfW, &ntimage, NULL, NULL ))
+    {
+        printf( "ROW ntcreate %s | no NT path\n", byte_arg );
+        return 0;
+    }
+    st = pRtlCreateProcessParametersEx( &params, &image, NULL, NULL, &cmdline, NULL, NULL, NULL, NULL, NULL,
+                                        PROBE_PARAMS_NORMALIZED );
+    if (st)
+    {
+        printf( "ROW ntcreate %s | parameters status=%08lx\n", byte_arg, st );
+        return 0;
+    }
+
+    memset( &attr, 0, sizeof(attr) );
+    attr.TotalLength = sizeof(attr);
+    attr.Attributes[0].Attribute = PROBE_PS_ATTRIBUTE_IMAGE_NAME;
+    attr.Attributes[0].Size = ntimage.Length;
+    attr.Attributes[0].Value = (ULONG_PTR)ntimage.Buffer;
+    attr.Attributes[1].Attribute = PROBE_PS_ATTRIBUTE_CLIENT_ID;
+    attr.Attributes[1].Size = sizeof(cid);
+    attr.Attributes[1].Value = (ULONG_PTR)&cid;
+    attr.Attributes[2].Attribute = PROBE_PS_ATTRIBUTE_PROTECTION_LEVEL;
+    attr.Attributes[2].Size = 1;
+    attr.Attributes[2].Value = byte;
+    memset( &info, 0, sizeof(info) );
+    info.Size = sizeof(info);
+
+    st = pNtCreateUserProcess( &process, &thread, PROCESS_ALL_ACCESS, THREAD_ALL_ACCESS, NULL, NULL,
+                               PROBE_PROCESS_CREATE_FLAGS_PROTECTED, PROBE_THREAD_CREATE_FLAGS_SUSPENDED,
+                               params, &info, &attr );
+    printf( "ROW ntcreate %#lx | %s status=%08lx err=%lu\n", (unsigned long)byte, st ? "fail" : "ok", st,
+            pRtlNtStatusToDosError ? pRtlNtStatusToDosError( st ) : 0 );
+    if (pRtlDestroyProcessParameters) pRtlDestroyProcessParameters( params );
+    if (st) return 0;
+    if (info.u.SuccessState.FileHandle) CloseHandle( info.u.SuccessState.FileHandle );
+    if (info.u.SuccessState.SectionHandle) CloseHandle( info.u.SuccessState.SectionHandle );
+
+    pi.hProcess = process;
+    pi.hThread = thread;
+    pi.dwProcessId = (DWORD)(ULONG_PTR)cid.UniqueProcess;
+    pi.dwThreadId = (DWORD)(ULONG_PTR)cid.UniqueThread;
+    created_rows( &pi, self );
+    if ((f = _wfopen( outW, L"r" )))
+    {
+        while (fgets( line, sizeof(line), f )) fputs( line, stdout );
+        fclose( f );
+    }
+    else printf( "ROW child rows | none\n" );
+    DeleteFileW( outW );
     return 0;
 }
 
@@ -856,6 +1019,15 @@ int main( int argc, char **argv )
     printf( "ROW arch | %d-bit\n", (int)(sizeof(void *) * 8) );
     if (argc >= 2 && !strcmp( argv[1], "query" )) { self_rows( "self" ); return 0; }
     if (argc >= 2 && !strcmp( argv[1], "child" )) { self_rows( "child" ); return 0; }
+    if (argc >= 3 && !strcmp( argv[1], "child-out" ))
+    {
+        if (!freopen( argv[2], "w", stdout )) return 3;
+        printf( "ROW arch | %d-bit (child)\n", (int)(sizeof(void *) * 8) );
+        self_rows( "child" );
+        fclose( stdout );
+        return 0;
+    }
+    if (argc >= 3 && !strcmp( argv[1], "ntcreate" )) return ntcreate_rows( argv[2], self );
     if (argc >= 4 && !strcmp( argv[1], "open" ))
         return open_rows( strtoul( argv[2], NULL, 0 ), strtoul( argv[3], NULL, 0 ) );
     if (argc >= 3 && !strcmp( argv[1], "create" )) return create_rows( argv[2], self );
