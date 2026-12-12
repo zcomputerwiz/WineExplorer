@@ -9574,3 +9574,46 @@ that paints nothing, `DwmAlpha` alone and all three values (before: black or whi
 (`x11-effects-compare.sh`, saved on the baseline): 0 pixels differ. user32:win 2 failures and user32:msg 188 failures, dxgi
 67 failures, identical to the baseline at both widths. Flash (375 forced repaints at 8 ms, then three resizes, the centre
 sampled every ~40 us): not green in 3.2 % of the samples, longest run 5.5 ms (surface) and 2.9 ms (swap chain).
+
+## dxgi, wined3d: the repaint of a composition target presents on dxgi's thread too (2026-12-12)
+
+Wine branch `claude/bint15-helper-repaint` (batch 1216), on development 3d083d95. Fixes BINT-15 and the `todo_wine` of BNPAD-16.
+
+Cause: the first present of a composition target's GL client window can land before that window is exposed, and its content is
+lost; the Expose asks the target's repaint sink for a repaint, but the sink lives on dxgi's helper thread and
+`dcomp_swapchain_repaint` skipped the clear-only present there (`!dcomp_window_on_helper_thread`, added in 7c95637d: the device's
+immediate context must not be used from another thread). When the application never presents a second time (a static popup, a
+snapshot), nothing drew the scene again and the window stayed black. A race: green only when the first present landed after the
+Expose.
+
+dxgi (`dlls/dxgi/swapchain.c`, `factory.c`, `dxgi_private.h`): `dcomp_swapchain_repaint` presents on any thread and
+`dcomp_window_on_helper_thread` is removed with its last caller. This relaxes the guard of 7c95637d; the reason it gave does not
+apply to this call: a clear-only `wined3d_swapchain_present` takes the wined3d mutex and hands the composition to the command
+stream; it touches nothing of the device's immediate context nor of Present's state (`present_lock`, the present history), and
+Commit already makes the same call (`dcomp_binding_activate_scene`). Lock order is that of Present and Commit:
+`dcomp_binding_lock`, then the wined3d mutex; the repaint never takes `present_lock`. The repaint holds a reference on the
+swapchain and re-checks the target and sink property under the binding lock, as before. When the present reports
+`WINED3DOK_PRESENT_BUSY` the repaint posts `WM_WINE_DCOMP_REPAINT` to the sink again.
+
+wined3d (`dlls/wined3d/swapchain.c`, `include/wine/wined3d.h`): a private present flag `WINED3D_PRESENT_TRY_WAIT`, set only by
+that repaint. `wined3d_swapchain_present` waits for a slot of the frame latency at most `WINED3D_PRESENT_TRY_WAIT_MS` (100 ms; a
+wait for a slot of the command stream, not a delay before painting) and then returns `WINED3DOK_PRESENT_BUSY` having submitted
+and taken nothing; every other caller still waits without a bound. The bound is because the repaint runs on a thread shared by
+every composition window: an unbounded wait for the command stream there would hold up every other window's repaint, and would
+deadlock if a present the command stream is waiting on needed that thread's windows. A timed-out request is posted again, so it
+is never dropped, and the burst is coalesced as for any other request.
+
+Tests: `dcomp` `test_plain_toplevel`: the second popup on a reused device is a plain check (it was a flaky check, black in 15 of
+16 runs before); `test_surface_snapshots`: the `todo_wine` on the first repaint after the first composition is removed.
+
+Verification (wexbuild, Xvfb :95, fresh prefix, `WINEDEBUG=-all`; the lab clone had the BNPAD-31 files of fedce57a, the dcomp
+test only): dcomp 20 runs per width (i386 and x86_64), every run printed its three summary lines; second popup green in 40 of 40
+(baseline without the change: the plain check failed in 10 of 10); the only failure in those runs was the old `todo_wine`
+passing, removed afterwards: with the final test, 5 runs per width, every run printed its three summary lines (the dcomp process
+4413 to 4534 tests, 3 todo, 0 flaky, 0 failures). All four popup checks of `test_plain_toplevel` (the 2939 'fresh device' check
+included, which failed once black in batch 1214) passed in all of them; that check did not fail in the 10 baseline runs either,
+so its fix is by the mechanism, not shown by a before and after. The try-wait of the repaint, timed over 10 runs per width (about 30
+waits per run): 0 timeouts, longest wait 10.5 ms. Forced timeout (lab only: the first three waits of a process report a timeout,
+three runs): the repaint was posted again at each (6 traces, 3 in each of two processes) and the popup was green. Repaint counts
+per run 39 to 257, the same as without the change (31 to 213): the long bursts belong to the GDI-presented DwmAlpha windows
+and are BINT-16, not this change.
