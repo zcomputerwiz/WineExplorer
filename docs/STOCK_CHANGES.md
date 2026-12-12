@@ -9574,3 +9574,40 @@ that paints nothing, `DwmAlpha` alone and all three values (before: black or whi
 (`x11-effects-compare.sh`, saved on the baseline): 0 pixels differ. user32:win 2 failures and user32:msg 188 failures, dxgi
 67 failures, identical to the baseline at both widths. Flash (375 forced repaints at 8 ms, then three resizes, the centre
 sampled every ~40 us): not green in 3.2 % of the samples, longest run 5.5 ms (surface) and 2.9 ms (swap chain).
+
+## advapi32: GetEffectiveRightsFromAcl computed from the ACL (BWO-3, Wine branch `claude/wo-effective-rights` 14a57bd3, 2026-12-12)
+
+`dlls/advapi32/security.c`: `GetEffectiveRightsFromAclA/W` were stubs that answered `STANDARD_RIGHTS_ALL |
+SPECIFIC_RIGHTS_ALL` (0x1fffff) for any ACL and trustee. They now compute the rights from the ACL, by the rules
+measured on Windows 11 26300 at both widths (`scripts/probe-effective-rights.c`,
+`docs/probe-results/host-win11-effective-rights-{64,32}.txt`):
+
+- the ACEs that count are the trustee's own, Everyone's, and those of the local groups the account is a direct member of
+  (`NetUserGetLocalGroups`, netapi32 loaded on demand); not Authenticated Users, Interactive, Users through them, or
+  CREATOR OWNER;
+- deny ACEs remove only what no earlier ACE allowed; an explicit deny after an explicit allow, or an explicit ACE after
+  an inherited one, is `ERROR_INVALID_ACL`; inherit-only ACEs and generic bits do not count;
+- an object ACE is `ERROR_UNKNOWN_PROPERTY`; a NULL ACL gives 0x3ffffff; a name trustee is looked up
+  (`CURRENT_USER` is the token's user; an unknown name gives 1332).
+
+Not modelled: Windows' A variant also answers 1332 for a SID trustee with no account name and no ACE of its own (the W
+variant answers 0); here A converts the trustee and calls W.
+
+Test: advapi32 `security` (`test_GetEffectiveRightsFromAcl`, 20 SID rows, name rows, an object ACE built by hand because
+`RtlAddAccessAllowedObjectAce` is a stub, the NULL ACL). Wine (wexgpo2, WE 57a73510 + development 3d083d95, as root):
+64- and 32-bit, no failure in the new test; the 4 other failures (`security.c:4133-4185`, a file opened through an
+empty DACL) come from running as root and are in code that does not call the function (as a normal user those lines
+pass and other environment-dependent file-security lines fail instead). Windows 11 26300, 64/32: the new test passes.
+
+## server: PS_PROTECTION bytes validated before admission (B238 follow-up, BWO-4, Wine branch `claude/wo-bd-fixes` 4bb6ed1d, 2026-12-12)
+
+`server/protection.c` `protection_for_new_process()`: a requested protection byte is checked against the ten
+`PROTECTION_LEVEL_*` bytes (0x12, 0x21, 0x31, 0x41, 0x51, 0x52, 0x61, 0x62, 0x72, 0x81) before anything else; any other
+byte is `STATUS_INVALID_PARAMETER` (87), as on Windows. Before, any byte with type PPL/PP and a signer in range was
+taken, so 0x11, 0x22, 0x32, 0x42, 0x71 and 0x82 got 577 where Windows gives 87. Shipped and lab
+(`-DWEX_B238_PP_LAB_TEST`) builds validate the same way; valid levels still get 577 in a shipped build. A follow-up of
+B238 WO-2 (the server core above).
+
+Test: ntdll `thread` (`test_NtCreateUserProcess_protection`: nine refused bytes give `STATUS_INVALID_PARAMETER`, three
+valid ones `STATUS_INVALID_IMAGE_HASH`). Wine (wexgpo2, WE 57a73510 + 3d083d95), 64- and 32-bit: 0 failures; Windows 11
+26300, 64/32: 71 tests, 0 failures. Lab matrix in session 0 at both widths: `docs/PROTECTED_PROCESSES_WO2.md`, "WO-D".
