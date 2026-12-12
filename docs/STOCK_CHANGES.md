@@ -6,6 +6,47 @@ Convention for experimental items: work that is complete and tested but has no c
 process may set it before then. One helper parses it: `__wine_experimental_enabled(name)` in `include/wine/experimental.h`. Each
 experimental entry below names its feature.
 
+## twinapi.appcore: the clipboard renders data providers when a program asks (Snipping Tool, Wine branch `claude/clipboard-delayed-render` f1361fdf, 686ab5d8 and cb5b4cb0, 2026-12-12)
+
+* `dlls/twinapi.appcore/clipboard_render.c`, `datapackage.c`, `private.h`: on a single-threaded apartment,
+  `Clipboard.SetContent` places an OLE data object (`OleSetClipboard`) offering Text, HTML, Bitmap (CF_BITMAP, and through
+  it CF_DIB and CF_DIBV5) and PNG (a stream), as Windows does. Nothing is rendered up front: a format a data provider
+  gives is asked of the provider only when a program reads it. The provider runs on another thread while the owner
+  pumps; a deferral is waited for, for at most 30 seconds. `Clipboard.Flush` calls the remaining providers on the owner
+  thread and keeps the data. Bitmap is decoded with WIC into a 32-bit bitmap from `CreateBitmap` (user32 carries no DIB
+  section to another process); PNG is the bytes of a stream, while a stream reference gives nothing, as on Windows.
+* Windows behaviour the test pins: an owner that exits without `Flush` loses every format, the text given up front too;
+  another program's `EmptyClipboard` releases a provider that was never called; a provider asked again is not called a
+  second time.
+* Why: BNPAD-39. Snipping Tool gives its snip only through data providers, so nothing reached the clipboard.
+* Test: `dlls/twinapi.appcore/tests/datatransfer.c` `test_delayed_render`: the offer, each format read from another
+  thread, a child process reading CF_DIB and, through `OleGetClipboard`, CF_BITMAP and PNG, the OLE reader's media, a reference that gives nothing, a late deferral,
+  `EmptyClipboard`, exit without `Flush`, `Flush`, and (interactive only, over 30 s) a deferral that never completes. Lab
+  261 tests and the child's 14, 0 failures at 64 and 32 bits, interactive included. Windows 11 x64 and x86: every new
+  check passes (the 30 s case in 32 s); the file's seven older failures are unchanged (see the ClipboardContentOptions
+  entry). In the lab a Snipping Tool snip (400x280) is read by another program as CF_DIB and as PNG.
+
+## win32u: GetClipboardData waits 30 seconds for the owner to render (Wine branch `claude/clipboard-delayed-render` 28ee1000 and 69446b95, 2026-12-12)
+
+* `dlls/win32u/clipboard.c`: `WM_RENDERFORMAT` went out without a timeout, so a reader hung for as long as a
+  delayed-render owner did not answer. It now waits 30 seconds, then returns NULL with ERROR_TIMEOUT; what the owner sets
+  later stays for later readers. When the owner goes away while asked, the reader gets NULL with error 0. The timeout is
+  read from the last error, because `send_message_timeout` returns the owner's LRESULT.
+* Why: BNPAD-39; a provider that never completes its deferral must not hang the program pasting.
+* Test: `dlls/user32/tests/clipboard.c`: the owner in a child process, four cases; the two over 30 seconds only under
+  `WINETEST_INTERACTIVE`. Windows 11 64- and 32-bit; lab 55007 tests, 0 failures at both widths, interactive.
+
+## windows.storage: RandomAccessStreamReference.CreateFromStream and InMemoryRandomAccessStream.FlushAsync (Snipping Tool, Wine branch `claude/clipboard-delayed-render` 7dae2664 and 10c58c9e, 2026-12-12)
+
+* `dlls/windows.storage/streams.c`: `CreateFromStream` was a stub; the reference now opens the stream (seeked to 0) as
+  an `IRandomAccessStreamWithContentType`, whose content type is the stream's own or empty, as on Windows.
+  `InMemoryRandomAccessStream`'s `FlushAsync` returned E_NOTIMPL; it completes at once with TRUE. Snipping Tool flushes
+  the stream it encodes its snip into, inside its provider, and gave up on the failure.
+* Why: BNPAD-39.
+* Test: `dlls/windows.storage/tests/storage.c` `test_RandomAccessStreamReference_stream` (size, position, content type,
+  flush); `dlls/shcore/tests/shcore.c`: `IStream_Commit` over such a stream now succeeds (todo_wine removed). Lab storage
+  893 tests and shcore 298, 0 failures at both widths; Windows 11 storage 608 tests, 0 failures, x64 and x86.
+
 ## twinapi.appcore: ClipboardContentOptions, and weak references for it and DataPackage (Snipping Tool, Wine branch `claude/clipboard-content-options` 475a2dc1, 2026-12-12)
 
 * `dlls/twinapi.appcore/clipboard_options.c` (new), `classes.idl`, `main.c`, `private.h`, `Makefile.in`:
@@ -21,6 +62,42 @@ experimental entry below names its feature.
   117 tests, 0 failures at 64 and 32 bits. On Windows 11 (x64 and x86) the new checks pass; seven older checks in the
   file fail there before and after the change (StandardDataFormats WebLink, HtmlFormatHelper, DataPackage `GetIids`
   count, the Clipboard factory refused to the multithreaded test with 0x8000001d).
+
+## d2d1: the crop effect is drawn (Snipping Tool, Wine branch `claude/snip-save` c47c44da, 8348ddd8 and 96082763, 2026-12-12)
+
+* `dlls/d2d1/effect_render.c`: the CPU effect renderer draws `CLSID_D2D1Crop` and gives its bounds. Each edge of the
+  rectangle (context units, scaled to pixels) is rounded to the nearest pixel edge, halves up; a soft border also
+  weights the pixels the rectangle cuts by the part inside it, a hard one keeps them whole. Host probe (WARP): whole,
+  half and quarter pixel rectangles, both border modes, bounds and pixels.
+* Why: Snipping Tool crops its screen capture to the selection with it; the saved snip was transparent.
+* Test: `dlls/d2d1/tests/d2d1.c` `test_effect_crop`: the existing bounds checks are no longer todo, and four
+  fractional rectangles check bounds and pixels with the probe's values. d2d1 at 64 bits 25808 tests, at 32 bits 25372,
+  0 failures (lab, s1184). The whole d2d1 test file is not run on the host (display modes): the probe is the oracle,
+  and its source is in the test's comment (96082763).
+
+## windowscodecs: IWICImagingFactory2::CreateImageEncoder (Snipping Tool, Wine branch `claude/snip-save` 7c0db2b0 and e1c41af3, 2026-12-12)
+
+* `dlls/windowscodecs/imageencoder.c` (new), `imgfactory.c`, `wincodecs_private.h`, `Makefile.in`: the image
+  encoder draws the Direct2D image on the caller's device into a 32bpp premultiplied BGRA target (the
+  `WICImageParameters` area, else the bitmap's pixels, else the image's local bounds), reads it back and writes it to
+  the frame with `WriteSource` (`WriteFrameThumbnail`/`WriteThumbnail` with `SetThumbnail`). It was a stub
+  (E_NOTIMPL).
+* Why: Snipping Tool encodes its snips this way; the screenshot file stayed empty.
+* Test: `dlls/windowscodecs/tests/imageencoder.c` (new): a Direct2D bitmap encoded to PNG whole and through
+  parameters, decoded and compared pixel by pixel, and the argument checks; 59 tests, 0 failures, on Windows 11 and in
+  the lab at 64 and 32 bits.
+
+## shcore: CreateStreamOverRandomAccessStream (Snipping Tool, Wine branch `claude/snip-save` 34693213 and 84b9372c, 2026-12-12)
+
+* `dlls/shcore/rastream.c` (new), `main.c`, `shcore.spec`, `Makefile.in`, `include/shcore.h`: an `IStream` over a
+  `Windows.Storage.Streams.IRandomAccessStream`. Each call waits for the stream's asynchronous call; reads and writes
+  go through a buffer over the caller's memory. As on Windows the `IStream` has its own position, starting at 0, and
+  leaves the stream's position where it was; `Clone` gives another `IStream` over the same stream.
+* Why: Snipping Tool hands WIC an `IStream` over the file it saves to; the export was missing and the process aborted.
+* Test: `dlls/shcore/tests/shcore.c` `test_CreateStreamOverRandomAccessStream` (over an `InMemoryRandomAccessStream`):
+  reads, writes, seeks, the stream's position, `Stat`, `SetSize`, `Commit`, `Clone`. shcore 298 tests at 64 and 32
+  bits: Windows 11 0 new failures (line 382 fails there before this change too), lab 0 failures with `Commit` todo_wine
+  (Wine's `InMemoryRandomAccessStream` has no `FlushAsync`, BNPAD-36). A NULL stream crashes on Windows: not tested.
 
 ## combase: RoTransformError and RoTransformErrorW (Snipping Tool, Wine branch `claude/storage-access-cache` 427ef8d3 and 4bc818ce, 2026-12-12)
 
