@@ -18,6 +18,7 @@ used elsewhere (B198 clashed). Two kinds of id:
 | NPAD | UWP agent (Claude, Notepad/WinUI session), from 2026-12-05 | Notepad and the Windows App SDK: WinUI, CoreMessaging, dwrite/fonts for WinUI programs |
 
 | INT | Integration session (Claude, worktree `kb-b141`), graphics lane (placement, scale, hosted frames, wexcomp transactions), from 2026-12-05 | Rows it finds in the hosted-frame and scale work; ids `BINT-<n>` |
+| WO | SPP-reviewer work orders B, C and D (Claude, worktree `WE-wo-bcd`), from 2026-12-12 | Descriptors applied at file and directory creation, the activation-state registry table, protected-process admission (B238 follow-ups); ids `BWO-<n>` |
 | APPS | UWP agent, app-services work (Claude, worktree `WE-xaml86`), from 2026-12-06 | App services: `appservicebroker`, the AppService classes of `windows.applicationmodel`, background activation; ids `BAPPS-<n>` |
 
 | # | Bug | Reported | State |
