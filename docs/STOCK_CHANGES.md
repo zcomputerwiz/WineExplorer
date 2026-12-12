@@ -6,6 +6,45 @@ Convention for experimental items: work that is complete and tested but has no c
 process may set it before then. One helper parses it: `__wine_experimental_enabled(name)` in `include/wine/experimental.h`. Each
 experimental entry below names its feature.
 
+## combase: RoTransformError and RoTransformErrorW (Snipping Tool, Wine branch `claude/storage-access-cache` 427ef8d3 and 4bc818ce, 2026-12-12)
+
+* `dlls/combase/roapi.c`, `combase.spec`, `include/roerrorapi.h`: the exports were missing, so the process aborted.
+  They return TRUE when the error changes and FALSE when it does not, as on Windows; Windows also sets the error
+  information, which Wine does not keep (FIXME).
+* Test: `dlls/combase/tests/roapi.c` `test_RoTransformError`: return values, and the error information as todo_wine.
+  roapi on Windows 11 1509 tests, in the lab 754 tests (20 todo), 0 failures at 64 and 32 bits.
+
+## windows.storage: Windows.Storage.AccessCache (Snipping Tool, Wine branch `claude/storage-access-cache` d87d9ba9, 10e199a5 and a26344a4, 2026-12-12)
+
+* `dlls/windows.storage/accesscache.c` (new), `classes.idl`, `main.c`, `private.h`, `folder.c`, `Makefile.in`;
+  `include/windows.storage.accesscache.idl` (new), `include/Makefile.in`: `StorageApplicationPermissions` with the
+  `FutureAccessList` (1000 items) and the `MostRecentlyUsedList` (25 items, newest first, one entry per item), kept in
+  `HKCU\Software\Wine\AccessCache\<package family>\<list>\<token>` (values Path, Metadata, Time). A token that is not
+  in the list is E_INVALIDARG for `Remove` and the `Get*Async` calls, as on Windows. `wineboot -u` registers the class.
+* Why: Snipping Tool fail-fasted when the class was missing after a snip.
+* Deviation: without package identity Windows refuses to change or read the lists (E_INVALIDARG); Wine keeps them
+  under the family `unpackaged` (todo_wine, BNPAD-36).
+* Test: `dlls/windows.storage/tests/storage.c` `test_AccessCache`: add, get by token (item and folder), entries,
+  remove, an unknown token, the most recently used list's order and limits. Run on Windows 11 with package identity
+  (a full-trust test package signed with the oracle certificate) and without, at 64 and 32 bits.
+
+## windows.storage: KnownFolders and FileRandomAccessStream's statics (Snipping Tool, Wine branch `claude/storage-access-cache` 2e0e5222, 10e199a5 and a26344a4, 2026-12-12)
+
+* `dlls/windows.storage/knownfolders.c` (new), `folder.c`, `async.c`, `classes.idl`, `main.c`; `include/windows.storage.idl`
+  (`StorageOpenOptions`, `FileOpenDisposition`, `IFileRandomAccessStreamStatics`, `FileRandomAccessStream`):
+  `KnownFolders` (statics 1 to 4, CameraRoll, Playlists, SavedPictures) gives the shell's known folders, made when
+  missing; Saved Pictures and Camera Roll are made under Pictures when shell32 does not know them (Wine's shell32 has
+  neither, BNPAD-37). `RequestAccessAsync` answers Allowed. `FileRandomAccessStream`'s statics open files as random
+  access streams or transactions; `OpenAsync` opens existing files only, for writing too, as on Windows.
+  `wineboot -u` registers both classes.
+* Deviation: the pictures library (the property and `GetFolderAsync`) is a library folder without a path on Windows;
+  Wine gives the Pictures folder (todo_wine, BNPAD-36).
+* Why: Snipping Tool saves to `KnownFolders` Pictures\Screenshots through `FileRandomAccessStream`.
+* Test: `test_KnownFolders` (PicturesLibrary, SavedPictures, RequestAccessAsync, GetFolderAsync) and
+  `test_FileRandomAccessStream` (missing files, the dispositions, read-only and read/write streams, sizes). storage at
+  64 and 32 bits: lab 830 tests (3 todo), 0 failures; Windows 11 without identity 545 tests, 0 failures; with identity
+  607 tests, 2 failures in the older `test_StorageFolder` (lines 865 and 1103, BNPAD-36), none in the new tests.
+
 ## ntdll: RtlGetDeviceFamilyInfoEnum reports the OS version (UWP, Wine branch `claude/device-family-version` bbcf6133, 2026-12-10)
 
 * `dlls/ntdll/rtl.c`: the version was 0; it is now major.minor.build.revision, 16 bits each, from the PEB and the
