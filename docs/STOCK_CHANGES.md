@@ -9430,3 +9430,52 @@ Regenerating the gray table (black box; no data dump is kept in the repository):
    colours that differ are the ties: their luminance is within float rounding of a threshold and Windows puts them one
    step lower. On 2026-12-11 (Windows 11 10.0.26300) there were 10, listed in `gray_ties`; with them, 0 of 16777216
    differ.
+
+## wined3d, win32u, dxgi: a DwmAlpha top-level target on the screen (2026-12-12)
+
+Wine `claude/bnpad31-dwmalpha-toplevel` (33769bdf, comment 2 commits on top; BNPAD-31, BINT-14). `dlls/wined3d/swapchain.c`,
+`wined3d_private.h`, `wined3d.spec`, `include/wine/wined3d.h`, `include/wine/dcomp_underlay.h`, `dlls/win32u/window.c`,
+`dlls/dxgi/swapchain.c`, `dlls/dxgi/factory.c`, `dlls/dxgi/dxgi_private.h`, tests in `dlls/dcomp/tests/dcomp.c` and
+`dlls/graphicscapture/tests/capture.c`.
+
+A top-level `WS_EX_NOREDIRECTIONBITMAP` DirectComposition target with `__wine_dwm_alpha` (the P7b glass sheet, `DwmAlpha`)
+was not on the screen on Xvfb: black or white at its centre, with or without the composing shell (`DwmAlpha` alone is
+enough). Three causes added up:
+
+- (a) winex11 keeps such a window's GL client window offscreen, and win32u's `present_client_surfaces` blitted that
+  never-rendered surface over the window (black, alpha 0) after every present and every flush.
+- (b) The window's own GDI painting (a class's background, `WM_PAINT`) landed on the same window surface as the
+  composition's GDI present, and the later write won; nothing drew the composition again.
+- (c) The swapchain's pixel format on the top-level makes the server's surface region (`get_surface_region`) leave out the
+  client area, so everything GDI wrote into the window, the composition's own present included, was clipped away before
+  `XPutImage` (the surface held `ff00ff00`, the X window stayed white).
+
+What changed:
+
+- wined3d: the present path sets `__wine_dcomp_gdi_present` (`WINE_DCOMP_GDI_PRESENT_PROP`) on a window it presents through
+  GDI, before the first draw, and removes it when another path presents or the swapchain goes. The last composition is kept
+  (`dcomp_gdi_bits`, under `dcomp_gdi_cs`, freed in cleanup). New export `wined3d_swapchain_repaint_gdi`: any thread, no
+  device or context, draws the kept copy at 0,0 with its own size and pitch (never stretched, never read past the copy),
+  FALSE when the window is not GDI-presented.
+- win32u: `present_client_surfaces` skips a marked window (its offscreen surface was never rendered to) and
+  `update_surface_region` clips a marked window by its shape only, so the window surface reaches the screen. A window that
+  renders GL into its own drawable is never marked and keeps its blit (dcomp `test_dwm_alpha_gl`).
+- dxgi: the repaint sink asks `PresentClientSurfaces` first (which fixes the region of a marked window), then
+  `wined3d_swapchain_repaint_gdi`, else the old paths. After a repaint the sink peeks the message queue once so the
+  surface is flushed while its mark is still set (otherwise the idle flush came after it and asked for a repaint for ever),
+  and a GDI repaint arms one settle repaint 25 ms later. That is only for the flush the repaint itself swallowed: the sink's
+  flush can carry the application's own paint, and a flush cannot tell the two apart. Later paints are flushed by their own
+  thread and request their own repaint (the dcomp test paints again at 100 ms and ends green). The number is a delay, not a
+  bound on when the application paints: do not raise it to catch later paints.
+
+Tests: graphicscapture `test_dcomp_window` (composition on and off): the screen pixel is checked and polled up to 3 s, the
+two `todo_wine_if` pixel checks are plain checks. dcomp `test_dwm_alpha_toplevel` (surface and swap chain, `__wine_dwm_alpha`
+set, a late repaint) and `test_dwm_alpha_gl`.
+
+Verification (wexbuild, Xvfb :95/:97, a fresh prefix per module, `WINEDEBUG=-all`; probe and graphicscapture/dcomp at b98db030,
+the rest at 9408cba8 and rerun by the batch): centre pixel green for surface and swap chain, class `static` and a class
+that paints nothing, `DwmAlpha` alone and all three values (before: black or white). graphicscapture capture composition off
+318 (i386) and 316 (x86_64) tests, composition on 316 and 316, 0 failures. dcomp 0 failures at both widths. x11fx
+(`x11-effects-compare.sh`, saved on the baseline): 0 pixels differ. user32:win 2 failures and user32:msg 188 failures, dxgi
+67 failures, identical to the baseline at both widths. Flash (375 forced repaints at 8 ms, then three resizes, the centre
+sampled every ~40 us): not green in 3.2 % of the samples, longest run 5.5 ms (surface) and 2.9 ms (swap chain).
