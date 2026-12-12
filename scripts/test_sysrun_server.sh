@@ -1372,12 +1372,22 @@ grep -q '^elevation_enforced=0$' <<<"$OUT" || { echo "$OUT" >&2; fail "a new log
 ok c2_elev_switch_after_restart
 
 # the same value after a restart: the session relinks and keeps running
-probe "$STD" 64 hold >/dev/null 2>&1 &
+# B270 (failed once in batch 1213, passed alone): the holding probe's output is kept, and a failure says whether the
+# server never started, the probe had already exited (its server then ends on its own), or the server ended under it
+probe "$STD" 64 hold >"$ROOT/elev-hold.log" 2>&1 &
 HOLD=$!
 for i in $(seq 1 100); do pgrep -u "$STD" -x wineserver >/dev/null && break; sleep 0.1; done
+elev_hold_evidence() {
+    if kill -0 "$HOLD" 2>/dev/null; then echo "holding probe: still running" >&2; else echo "holding probe: exited" >&2; fi
+    echo "--- holding probe's output" >&2; cat "$ROOT/elev-hold.log" >&2
+    echo "--- processes of $STD" >&2; ps -o pid,ppid,stat,etime,args -u "$STD" >&2
+    echo "--- session 0's log (last 20 lines)" >&2; tail -20 "$ROOT/session0.log" >&2
+}
+pgrep -u "$STD" -x wineserver >/dev/null || { elev_hold_evidence; fail "the user's server did not start before the same-policy restart"; }
 s0_stop; s0_start
 sleep 3
-pgrep -u "$STD" -x wineserver >/dev/null || fail "the user's server ended although session 0 came back with the same policy"
+pgrep -u "$STD" -x wineserver >/dev/null ||
+    { elev_hold_evidence; fail "the user's server ended although session 0 came back with the same policy"; }
 kill "$HOLD" 2>/dev/null || true; wait "$HOLD" 2>/dev/null || true   # gone already when its session ended
 ok c2_elev_switch_relink_with_same_policy_keeps_session
 
