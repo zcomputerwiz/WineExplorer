@@ -133,6 +133,15 @@ creation (below). It never grants or denies an open. A descriptor that cannot be
 with 0x1301bf) is stored for read-back and approximated by `sd_to_mode` for enforcement, as now; the approximation is
 documented per case (the service runs as wexsys and so gets the owner bits).
 
+**The read-back is not the access check.** Enforcement is by mode only. A stored descriptor that reads back can show
+rights the mode does not give (an ACE for Everyone with full control where the umask or the system-group handling left
+the other bits read-only; a service SID with 0x1301bf, which the mode cannot name), and the reverse: rights the mode
+gives that the read-back does not show (the owner's bits when the DACL has no ACE for the owner, as in the
+child-create 5 below). Opens are granted and refused by the mode in every such case; the stored descriptor only answers
+queries. (The first proposal required the stored DACL to map to the current mode; that rule was dropped when steps 1
+and 2 were built, because it would refuse exactly the descriptors the read-back exists for. The Orchestrator accepted
+the change on 2026-12-12 and told the owner.)
+
 This means the Windows result "the caller with no ACE gets 5 for a child" is still not reproduced: Wine lets the owner in.
 Closing that needs enforcement from the stored DACL, which is a separate decision (it would make an unprotected xattr
 security-relevant, and the trust rules above would then have to be strict for user files too).
