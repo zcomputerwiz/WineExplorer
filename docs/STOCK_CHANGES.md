@@ -4857,6 +4857,12 @@ returns TRUE for a window with `__wine_dwm_alpha`, so an opaque GL client window
 `swapchain_gl_present` sends a target scene of such a window (with no GDI underlay) through the CPU composition and
 `SetDIBitsToDevice` to the window's ARGB surface, premultiplied, instead of the GL drawable. Gate off: unchanged.
 
+Correction (2026-12-11): this was verified on the WineExplorer-FX VM only (Mesa svga, a real X server, the wexcomp
+compositor, `scripts/dwm-dcomp-alpha-visual-probe.cpp`). It does not show on Xvfb with llvmpipe, nor with the composing
+shell on the build machine: the top-level window was black (BNPAD-31, fixed in the entry "wined3d, win32u, dxgi:
+a DwmAlpha top-level target on the screen"). Why it showed on the FX VM is a guess, not a finding: a GPU-backed
+redirected client window that is not black at start, so the stale offscreen blit was invisible there.
+
 ## dwmapi: iconic thumbnails (P9) (2026-11-03)
 
 `dlls/dwmapi/dwmapi_main.c`, `dlls/dwmapi/dwm_client.c`, `dlls/dwmapi/dwmapi.spec`, `include/wine/dwm_protocol.h`.
