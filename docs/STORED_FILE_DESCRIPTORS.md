@@ -1,6 +1,6 @@
 # Stored file descriptors: design note (WO-B, BWO-1)
 
-Status: design only, no code. For the Orchestrator's review, then the owner's. Work order:
+Status: approved by the owner as proposed (2026-12-12); steps 1 and 2 to be implemented. Work order:
 `docs/WO_RPC_CALL_ATTRIBUTES_AND_CREATION_DESCRIPTORS.md` WO-B. Rows: `docs/probe-results/host-win11-dir-sd-20261212.txt`
 (host) and `docs/probe-results/wine-b1214b-dir-sd-{s0,user}-{64,32}.txt` (fresh image b1214b, Wine 3d083d95).
 
@@ -139,9 +139,8 @@ the child if it differs from `mode_to_sd`. The child's mode is `sd_to_mode` of t
 4. Tests: the WO-B rows (exact DACL, 0x9004, children 0x13/0x10), a `chmod` from Unix (fallback), a forged attribute
    (fallback), at both widths, in session 0 and as a user.
 
-### Open questions for the owner
+### Owner's answers (2026-12-12)
 
-- Should Wine ever enforce from the stored DACL (the child-create 5 above)? This note assumes no.
-- Is the per-user key worth it, given that it cannot stop the user's own native code?
-- Should verified results be cached (per inode, invalidated on any change in the binding), or is one `fgetxattr` and
-  MAC check per query acceptable?
+- Enforcement from the stored DACL (the child-create 5 above): no. Enforcement stays by mode.
+- Per-user keys: later, as step 3. Until then user-owned files fall back to `mode_to_sd`.
+- Caching verified results: not in step 1; one `fgetxattr` and MAC check per query.
