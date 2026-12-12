@@ -10,6 +10,7 @@ is run with the same executables on a Wine guest and compared row by row. Files 
 | `GetEffectiveRightsFromAclW` for SID and name trustees | `scripts/probe-effective-rights.c` | `host-win11-effective-rights-{64,32}.txt` (identical at both widths) | WO-B, BWO-3 |
 | `RpcServerInqCallAttributesW` inside a server call | `scripts/probe-rpc-callattrs.{idl,c,cmd}` | `host-win11-rpc-callattrs-20261212.txt` | WO-A |
 | Activation-state registry keys: names, value types, SDDL (no value data) | `scripts/probe-spp-registry.c` | `host-win11-spp-registry-summary-{64,32}.txt` (families of keys; the full listing is 3145/3168 lines and stays out of the repository), `wine-b1214b-spp-registry-{64,32}.txt` (fresh image, session 0; the user's rows are identical) | WO-C, `docs/ACTIVATION_REGISTRY_TABLE.md` |
+| `RpcServerInqCallAttributesW/A`, second pass (64 and 32 bits) | `scripts/probe-rpc-callattrs2.{idl,c,cmd}` | `host-win11-rpc-callattrs2-{x64,x86}-20261212.txt`; Wine: `wine-lab-rpc-callattrs2-{x64,x86}-20261212.txt` | WO-A |
 
 ## What the rows say
 
@@ -65,3 +66,29 @@ In-process server and client over `ncalrpc`, server registered `RPC_IF_ALLOW_LOC
   result with and without client authentication; with a 2-character buffer it returns **234** (`ERROR_MORE_DATA`) and the
   length 36. `RPC_QUERY_SERVER_PRINCIPAL_NAME`: 0 and the server length 0 (no server principal registered).
 - `RPC_QUERY_NO_AUTH_REQUIRED` returns 0.
+
+### `RpcServerInqCallAttributesW/A`, second pass (WO-A)
+
+The same setup, with the structure filled with 0xcc before each call so that untouched fields show, built at 64 and 32
+bits. Both widths give the same rows (the host account name is replaced by `HOSTNAME\username`, same length).
+
+- Sizes, 64-bit: V1 56, V2 112, V3 120 bytes (W and A the same), `RPC_CALL_LOCAL_ADDRESS_V1` 24; 32-bit: 36, 84, 92, 16.
+  The offset rows give the field order the Wine header uses.
+- Order of checks: the version first (0 and 4 give 87 even outside a call), then the call (1725 with a NULL binding
+  outside one, for W and A; **1702** `RPC_S_INVALID_BINDING` for a client binding handle).
+- **The principal name length is in bytes, with the terminating null, for both forms**: W 36 for the 17-character name,
+  A 18. A buffer below that (W: 0, 2, 18, 34 and 35; A: 2 and 17) gives 234 with the length set and the buffer left alone;
+  the other fields are still filled.
+- The server principal name over `ncalrpc` is length 0 with the buffer left alone, even after
+  `RpcServerRegisterAuthInfoW("wexprobe-spn", WINNT)`.
+- Fields left alone: `IsClientLocal` and `ClientPID` without their flags (they stay 0xcc), `CallLocalAddress`,
+  `ClientIdentifierBufferLength` (also with `RPC_QUERY_CLIENT_ID`, version 2 or 3), `Flags` (never changed). Version 1
+  with the pid or locality flag returns 0.
+- Unknown flags (0x1, 0x100), `RPC_QUERY_NO_AUTH_REQUIRED` and `RPC_QUERY_CLIENT_ID`: 0, nothing more filled.
+  `RPC_QUERY_CALL_LOCAL_ADDRESS` with a NULL `CallLocalAddress`: 1764 and **nothing filled** (all fields stay 0xcc).
+- `OpNum` is the call's operation (1 in `Ping2`); `CallType` 1, `CallStatus` 0, `InterfaceUuid` the interface's.
+- `RpcServerInqBindingHandle` returns 0 in a call, and that binding gives the same rows as NULL.
+
+Wine (branch `claude/rpc-call-attributes`, the same executables in the lab, `wine-lab-*`): every row equals the
+host's except those that depend on the account name. The lab's `WEX-G4-VIRGL\debian` is 19 characters, so its lengths
+are 40 and 20, and the probe's fixed 36- and 18-byte buffers there give 234 as they should.

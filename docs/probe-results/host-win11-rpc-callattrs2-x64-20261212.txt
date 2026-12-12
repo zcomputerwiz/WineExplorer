@@ -1,0 +1,131 @@
+ROW pointer size 8
+ROW sizeof RPC_CALL_ATTRIBUTES_V1_W 56
+ROW sizeof RPC_CALL_ATTRIBUTES_V2_W 112
+ROW sizeof RPC_CALL_ATTRIBUTES_V3_W 120
+ROW sizeof RPC_CALL_ATTRIBUTES_V1_A 56
+ROW sizeof RPC_CALL_ATTRIBUTES_V2_A 112
+ROW sizeof RPC_CALL_ATTRIBUTES_V3_A 120
+ROW sizeof RPC_CALL_LOCAL_ADDRESS_V1 24
+ROW offset RPC_CALL_ATTRIBUTES_V3_W.Flags 4
+ROW offset RPC_CALL_ATTRIBUTES_V3_W.ServerPrincipalNameBufferLength 8
+ROW offset RPC_CALL_ATTRIBUTES_V3_W.ServerPrincipalName 16
+ROW offset RPC_CALL_ATTRIBUTES_V3_W.ClientPrincipalNameBufferLength 24
+ROW offset RPC_CALL_ATTRIBUTES_V3_W.ClientPrincipalName 32
+ROW offset RPC_CALL_ATTRIBUTES_V3_W.AuthenticationLevel 40
+ROW offset RPC_CALL_ATTRIBUTES_V3_W.NullSession 48
+ROW offset RPC_CALL_ATTRIBUTES_V3_W.KernelModeCaller 52
+ROW offset RPC_CALL_ATTRIBUTES_V3_W.ProtocolSequence 56
+ROW offset RPC_CALL_ATTRIBUTES_V3_W.IsClientLocal 60
+ROW offset RPC_CALL_ATTRIBUTES_V3_W.ClientPID 64
+ROW offset RPC_CALL_ATTRIBUTES_V3_W.CallStatus 72
+ROW offset RPC_CALL_ATTRIBUTES_V3_W.CallType 76
+ROW offset RPC_CALL_ATTRIBUTES_V3_W.CallLocalAddress 80
+ROW offset RPC_CALL_ATTRIBUTES_V3_W.OpNum 88
+ROW offset RPC_CALL_ATTRIBUTES_V3_W.InterfaceUuid 92
+ROW offset RPC_CALL_ATTRIBUTES_V3_W.ClientIdentifierBufferLength 108
+ROW offset RPC_CALL_ATTRIBUTES_V3_W.ClientIdentifier 112
+ROW offset RPC_CALL_ATTRIBUTES_V3_A.InterfaceUuid 92
+ROW offset RPC_CALL_ATTRIBUTES_V3_A.ClientIdentifier 112
+ROW UseProtseqEp 0
+ROW RegisterIf2 0
+ROW Listen 0
+ROW outside a call, version 4: 87
+ROW outside a call, version 0: 87
+ROW outside a call, version 1: 1725
+ROW outside a call, version 2 (A): 1725
+ROW client binding outside a call: 1702
+ROW --- Ping mode 0
+ROW W v2 none: version 2 status 0 flags 0x0 level 6 svc 10 null 0 srvlen 256 clilen 256 kernel 0 protseq 3 local -858993460 pid 14757395258967641292 callstatus 0 calltype 1 opnum 0
+ROW W v1 client name: version 1 status 0 flags 0x4 level 6 svc 10 null 0 srvlen 256 clilen 36
+ROW W v1 client name: client name [HOSTNAME\username] wcslen 17 first 0x0048
+ROW W v2 client name: version 2 status 0 flags 0x4 level 6 svc 10 null 0 srvlen 256 clilen 36 kernel 0 protseq 3 local -858993460 pid 14757395258967641292 callstatus 0 calltype 1 opnum 0
+ROW W v2 client name: client name [HOSTNAME\username] wcslen 17 first 0x0048
+ROW W v2 client name len 0: version 2 status 234 flags 0x4 level 6 svc 10 null 0 srvlen 256 clilen 36 kernel 0 protseq 3 local -858993460 pid 14757395258967641292 callstatus 0 calltype 1 opnum 0
+ROW W v2 client name len 0: client name [(untouched)] wcslen 0 first 0xcccc
+ROW W v2 client name len 2: version 2 status 234 flags 0x4 level 6 svc 10 null 0 srvlen 256 clilen 36 kernel 0 protseq 3 local -858993460 pid 14757395258967641292 callstatus 0 calltype 1 opnum 0
+ROW W v2 client name len 2: client name [(untouched)] wcslen 0 first 0xcccc
+ROW W v2 client name len 34: version 2 status 234 flags 0x4 level 6 svc 10 null 0 srvlen 256 clilen 36 kernel 0 protseq 3 local -858993460 pid 14757395258967641292 callstatus 0 calltype 1 opnum 0
+ROW W v2 client name len 34: client name [(untouched)] wcslen 0 first 0xcccc
+ROW W v2 client name len 35: version 2 status 234 flags 0x4 level 6 svc 10 null 0 srvlen 256 clilen 36 kernel 0 protseq 3 local -858993460 pid 14757395258967641292 callstatus 0 calltype 1 opnum 0
+ROW W v2 client name len 35: client name [(untouched)] wcslen 0 first 0xcccc
+ROW W v2 client name len 36: version 2 status 0 flags 0x4 level 6 svc 10 null 0 srvlen 256 clilen 36 kernel 0 protseq 3 local -858993460 pid 14757395258967641292 callstatus 0 calltype 1 opnum 0
+ROW W v2 client name len 36: client name [HOSTNAME\username] wcslen 17 first 0x0048
+ROW W v2 client name len 18: version 2 status 234 flags 0x4 level 6 svc 10 null 0 srvlen 256 clilen 36 kernel 0 protseq 3 local -858993460 pid 14757395258967641292 callstatus 0 calltype 1 opnum 0
+ROW W v2 client name len 18: client name [(untouched)] wcslen 0 first 0xcccc
+ROW W v2 server name: version 2 status 0 flags 0x2 level 6 svc 10 null 0 srvlen 0 clilen 256 kernel 0 protseq 3 local -858993460 pid 14757395258967641292 callstatus 0 calltype 1 opnum 0
+ROW W v2 server name: server name first 0xcccc [(untouched)]
+ROW W v2 server name len 2: version 2 status 0 flags 0x2 level 6 svc 10 null 0 srvlen 0 clilen 256 kernel 0 protseq 3 local -858993460 pid 14757395258967641292 callstatus 0 calltype 1 opnum 0
+ROW W v2 server name len 2: server name first 0xcccc [(untouched)]
+ROW W v2 both names: version 2 status 0 flags 0x6 level 6 svc 10 null 0 srvlen 0 clilen 36 kernel 0 protseq 3 local -858993460 pid 14757395258967641292 callstatus 0 calltype 1 opnum 0
+ROW W v2 both names: client name [HOSTNAME\username] wcslen 17 first 0x0048
+ROW W v2 both names: server name first 0xcccc [(untouched)]
+ROW W v2 pid+local: version 2 status 0 flags 0x30 level 6 svc 10 null 0 srvlen 256 clilen 256 kernel 0 protseq 3 local 1 pid 38716 callstatus 0 calltype 1 opnum 0
+ROW W v1 pid flag: version 1 status 0 flags 0x10 level 6 svc 10 null 0 srvlen 256 clilen 256
+ROW W v1 local flag: version 1 status 0 flags 0x20 level 6 svc 10 null 0 srvlen 256 clilen 256
+ROW W v3 client id: version 3 status 0 flags 0x80 level 6 svc 10 null 0 srvlen 256 clilen 256 kernel 0 protseq 3 local -858993460 pid 14757395258967641292 callstatus 0 calltype 1 opnum 0 idlen 64
+ROW W v2 client id flag: version 2 status 0 flags 0x80 level 6 svc 10 null 0 srvlen 256 clilen 256 kernel 0 protseq 3 local -858993460 pid 14757395258967641292 callstatus 0 calltype 1 opnum 0
+ROW W v2 unknown flag 0x100: version 2 status 0 flags 0x100 level 6 svc 10 null 0 srvlen 256 clilen 256 kernel 0 protseq 3 local -858993460 pid 14757395258967641292 callstatus 0 calltype 1 opnum 0
+ROW W v2 unknown flag 0x1: version 2 status 0 flags 0x1 level 6 svc 10 null 0 srvlen 256 clilen 256 kernel 0 protseq 3 local -858993460 pid 14757395258967641292 callstatus 0 calltype 1 opnum 0
+ROW W v2 local address no buffer: version 2 status 1764 flags 0x8 level 3435973836 svc 3435973836 null -858993460 srvlen 256 clilen 256 kernel -858993460 protseq 3435973836 local -858993460 pid 14757395258967641292 callstatus 3435973836 calltype -858993460 opnum 52428
+ROW A v2 none: version 2 status 0 level 6 svc 10 srvlen 256 clilen 256 protseq 3 opnum 0 local 0
+ROW A v2 client name: version 2 status 0 level 6 svc 10 srvlen 256 clilen 18 protseq 3 opnum 0 local 0
+ROW A v2 client name: client name [HOSTNAME\username] strlen 17
+ROW A v2 client name len 2: version 2 status 234 level 6 svc 10 srvlen 256 clilen 18 protseq 3 opnum 0 local 0
+ROW A v2 client name len 2: client name [(untouched)] strlen 0
+ROW A v2 client name len 18: version 2 status 0 level 6 svc 10 srvlen 256 clilen 18 protseq 3 opnum 0 local 0
+ROW A v2 client name len 18: client name [HOSTNAME\username] strlen 17
+ROW A v2 client name len 17: version 2 status 234 level 6 svc 10 srvlen 256 clilen 18 protseq 3 opnum 0 local 0
+ROW A v2 client name len 17: client name [(untouched)] strlen 0
+ROW A invalid version 4: version 4 status 87 level 0 svc 0 srvlen 256 clilen 256 protseq 0 opnum 0 local 0
+ROW RpcServerInqBindingHandle 0
+ROW explicit binding: status 0 protseq 3 opnum 0
+ROW --- Ping2 mode 0 v2: status 0 opnum 1 calltype 1 callstatus 0 protseq 3 kernel 0 iface 5d6e4f3a-7c1b idlen 3435973836 localaddr CCCCCCCCCCCCCCCC
+ROW --- Ping2 mode 0 v3: status 0 opnum 1 calltype 1 callstatus 0 protseq 3 kernel 0 iface 5d6e4f3a-7c1b idlen 3435973836 localaddr CCCCCCCCCCCCCCCC
+ROW client SetAuthInfo 0
+ROW --- Ping mode 1
+ROW W v2 none: version 2 status 0 flags 0x0 level 6 svc 10 null 0 srvlen 256 clilen 256 kernel 0 protseq 3 local -858993460 pid 14757395258967641292 callstatus 0 calltype 1 opnum 0
+ROW W v1 client name: version 1 status 0 flags 0x4 level 6 svc 10 null 0 srvlen 256 clilen 36
+ROW W v1 client name: client name [HOSTNAME\username] wcslen 17 first 0x0048
+ROW W v2 client name: version 2 status 0 flags 0x4 level 6 svc 10 null 0 srvlen 256 clilen 36 kernel 0 protseq 3 local -858993460 pid 14757395258967641292 callstatus 0 calltype 1 opnum 0
+ROW W v2 client name: client name [HOSTNAME\username] wcslen 17 first 0x0048
+ROW W v2 client name len 0: version 2 status 234 flags 0x4 level 6 svc 10 null 0 srvlen 256 clilen 36 kernel 0 protseq 3 local -858993460 pid 14757395258967641292 callstatus 0 calltype 1 opnum 0
+ROW W v2 client name len 0: client name [(untouched)] wcslen 0 first 0xcccc
+ROW W v2 client name len 2: version 2 status 234 flags 0x4 level 6 svc 10 null 0 srvlen 256 clilen 36 kernel 0 protseq 3 local -858993460 pid 14757395258967641292 callstatus 0 calltype 1 opnum 0
+ROW W v2 client name len 2: client name [(untouched)] wcslen 0 first 0xcccc
+ROW W v2 client name len 34: version 2 status 234 flags 0x4 level 6 svc 10 null 0 srvlen 256 clilen 36 kernel 0 protseq 3 local -858993460 pid 14757395258967641292 callstatus 0 calltype 1 opnum 0
+ROW W v2 client name len 34: client name [(untouched)] wcslen 0 first 0xcccc
+ROW W v2 client name len 35: version 2 status 234 flags 0x4 level 6 svc 10 null 0 srvlen 256 clilen 36 kernel 0 protseq 3 local -858993460 pid 14757395258967641292 callstatus 0 calltype 1 opnum 0
+ROW W v2 client name len 35: client name [(untouched)] wcslen 0 first 0xcccc
+ROW W v2 client name len 36: version 2 status 0 flags 0x4 level 6 svc 10 null 0 srvlen 256 clilen 36 kernel 0 protseq 3 local -858993460 pid 14757395258967641292 callstatus 0 calltype 1 opnum 0
+ROW W v2 client name len 36: client name [HOSTNAME\username] wcslen 17 first 0x0048
+ROW W v2 client name len 18: version 2 status 234 flags 0x4 level 6 svc 10 null 0 srvlen 256 clilen 36 kernel 0 protseq 3 local -858993460 pid 14757395258967641292 callstatus 0 calltype 1 opnum 0
+ROW W v2 client name len 18: client name [(untouched)] wcslen 0 first 0xcccc
+ROW W v2 server name: version 2 status 0 flags 0x2 level 6 svc 10 null 0 srvlen 0 clilen 256 kernel 0 protseq 3 local -858993460 pid 14757395258967641292 callstatus 0 calltype 1 opnum 0
+ROW W v2 server name: server name first 0xcccc [(untouched)]
+ROW W v2 server name len 2: version 2 status 0 flags 0x2 level 6 svc 10 null 0 srvlen 0 clilen 256 kernel 0 protseq 3 local -858993460 pid 14757395258967641292 callstatus 0 calltype 1 opnum 0
+ROW W v2 server name len 2: server name first 0xcccc [(untouched)]
+ROW W v2 both names: version 2 status 0 flags 0x6 level 6 svc 10 null 0 srvlen 0 clilen 36 kernel 0 protseq 3 local -858993460 pid 14757395258967641292 callstatus 0 calltype 1 opnum 0
+ROW W v2 both names: client name [HOSTNAME\username] wcslen 17 first 0x0048
+ROW W v2 both names: server name first 0xcccc [(untouched)]
+ROW W v2 pid+local: version 2 status 0 flags 0x30 level 6 svc 10 null 0 srvlen 256 clilen 256 kernel 0 protseq 3 local 1 pid 38716 callstatus 0 calltype 1 opnum 0
+ROW W v1 pid flag: version 1 status 0 flags 0x10 level 6 svc 10 null 0 srvlen 256 clilen 256
+ROW W v1 local flag: version 1 status 0 flags 0x20 level 6 svc 10 null 0 srvlen 256 clilen 256
+ROW W v3 client id: version 3 status 0 flags 0x80 level 6 svc 10 null 0 srvlen 256 clilen 256 kernel 0 protseq 3 local -858993460 pid 14757395258967641292 callstatus 0 calltype 1 opnum 0 idlen 64
+ROW W v2 client id flag: version 2 status 0 flags 0x80 level 6 svc 10 null 0 srvlen 256 clilen 256 kernel 0 protseq 3 local -858993460 pid 14757395258967641292 callstatus 0 calltype 1 opnum 0
+ROW W v2 unknown flag 0x100: version 2 status 0 flags 0x100 level 6 svc 10 null 0 srvlen 256 clilen 256 kernel 0 protseq 3 local -858993460 pid 14757395258967641292 callstatus 0 calltype 1 opnum 0
+ROW W v2 unknown flag 0x1: version 2 status 0 flags 0x1 level 6 svc 10 null 0 srvlen 256 clilen 256 kernel 0 protseq 3 local -858993460 pid 14757395258967641292 callstatus 0 calltype 1 opnum 0
+ROW W v2 local address no buffer: version 2 status 1764 flags 0x8 level 3435973836 svc 3435973836 null -858993460 srvlen 256 clilen 256 kernel -858993460 protseq 3435973836 local -858993460 pid 14757395258967641292 callstatus 3435973836 calltype -858993460 opnum 52428
+ROW A v2 none: version 2 status 0 level 6 svc 10 srvlen 256 clilen 256 protseq 3 opnum 0 local 0
+ROW A v2 client name: version 2 status 0 level 6 svc 10 srvlen 256 clilen 18 protseq 3 opnum 0 local 0
+ROW A v2 client name: client name [HOSTNAME\username] strlen 17
+ROW A v2 client name len 2: version 2 status 234 level 6 svc 10 srvlen 256 clilen 18 protseq 3 opnum 0 local 0
+ROW A v2 client name len 2: client name [(untouched)] strlen 0
+ROW A v2 client name len 18: version 2 status 0 level 6 svc 10 srvlen 256 clilen 18 protseq 3 opnum 0 local 0
+ROW A v2 client name len 18: client name [HOSTNAME\username] strlen 17
+ROW A v2 client name len 17: version 2 status 234 level 6 svc 10 srvlen 256 clilen 18 protseq 3 opnum 0 local 0
+ROW A v2 client name len 17: client name [(untouched)] strlen 0
+ROW A invalid version 4: version 4 status 87 level 0 svc 0 srvlen 256 clilen 256 protseq 0 opnum 0 local 0
+ROW RpcServerInqBindingHandle 0
+ROW explicit binding: status 0 protseq 3 opnum 0
+ROW --- Ping2 mode 1 v2: status 0 opnum 1 calltype 1 callstatus 0 protseq 3 kernel 0 iface 5d6e4f3a-7c1b idlen 3435973836 localaddr CCCCCCCCCCCCCCCC
+ROW --- Ping2 mode 1 v3: status 0 opnum 1 calltype 1 callstatus 0 protseq 3 kernel 0 iface 5d6e4f3a-7c1b idlen 3435973836 localaddr CCCCCCCCCCCCCCCC
