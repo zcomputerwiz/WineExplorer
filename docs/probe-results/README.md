@@ -27,8 +27,8 @@ Parent `C:\ProgramData`; the descriptor holds SYSTEM and Administrators full con
   the DACL (implicit WRITE_DAC), which cleanup used.
 - A second `CreateDirectoryW` on the existing directory returns error 183 and does not change the DACL.
 - With the caller added to the descriptor: the child directory gets all five ACEs as inherited (flags `0x13` =
-  `CI|OI|INHERITED`... as `0x10` inherited plus the propagation flags), control 0x8004 (not protected); a file in it gets
-  the same ACEs with flags `0x10`.
+  `OBJECT_INHERIT | CONTAINER_INHERIT | INHERITED_ACE`), control 0x8004 (not protected); a file in it gets the same
+  ACEs with flags `0x10` (`INHERITED_ACE`).
 
 ### `RpcServerInqCallAttributesW` (WO-A)
 
@@ -44,7 +44,7 @@ In-process server and client over `ncalrpc`, server registered `RPC_IF_ALLOW_LOC
   fills `IsClientLocal` = 1 (0 when not set).
 - `RPC_QUERY_CALL_LOCAL_ADDRESS` returns **1764** (`RPC_S_CANNOT_SUPPORT`) on `ncalrpc`, alone or combined with other
   flags (the "all" row also returns 1764).
-- `RPC_QUERY_CLIENT_PRINCIPAL_NAME`: 0, the client length field becomes 36 (bytes, for the caller's name) with the same
+- `RPC_QUERY_CLIENT_PRINCIPAL_NAME`: 0, the client length field becomes 36 (the unit is not established by this probe) with the same
   result with and without client authentication; with a 2-character buffer it returns **234** (`ERROR_MORE_DATA`) and the
   length 36. `RPC_QUERY_SERVER_PRINCIPAL_NAME`: 0 and the server length 0 (no server principal registered).
 - `RPC_QUERY_NO_AUTH_REQUIRED` returns 0.
