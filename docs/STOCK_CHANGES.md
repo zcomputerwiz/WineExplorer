@@ -9512,7 +9512,7 @@ with it, 64- and 32-bit, 55 tests, 0 failures; Windows 11 26300 (64/32): 15 test
 
 ## wined3d, win32u, dxgi: a DwmAlpha top-level target on the screen (2026-12-12)
 
-Wine `claude/bnpad31-dwmalpha-toplevel` (33769bdf, comment 2 commits on top; BNPAD-31, BINT-14). `dlls/wined3d/swapchain.c`,
+Wine `claude/bnpad31-dwmalpha-toplevel` (33769bdf, and 5428b66c with the comment on the settle delay; BNPAD-31, BINT-14). `dlls/wined3d/swapchain.c`,
 `wined3d_private.h`, `wined3d.spec`, `include/wine/wined3d.h`, `include/wine/dcomp_underlay.h`, `dlls/win32u/window.c`,
 `dlls/dxgi/swapchain.c`, `dlls/dxgi/factory.c`, `dlls/dxgi/dxgi_private.h`, tests in `dlls/dcomp/tests/dcomp.c` and
 `dlls/graphicscapture/tests/capture.c`.
