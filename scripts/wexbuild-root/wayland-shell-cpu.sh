@@ -11,7 +11,11 @@
 # A DComp-free scenario: wined3d's dcomp counters are zero here (see the streamlining notes).
 #             stays maximized and fills the output's width; restore at 150%: the restored window is at its 100% top
 COMP=${COMP:-/root/wexcomp-dev/build/labwc}
-W=${W:-/root/WE-chrome/build/wow64}
+# W is the Wine build to measure: the current build clone by default (an old tree gives old numbers, as the BINT-8 and
+# BINT-10 mix-up showed); it is printed, with its Wine commit, so that the log says what was measured
+W=${W:-/root/WineExplorer/build/wow64}
+[ -x "$W/wine" ] || { echo "no Wine build at W=$W (set W to the build directory that has ./wine)"; exit 1; }
+echo "measuring Wine build $W ($(git -c safe.directory='*' -C "$W/../../wine" log --oneline -1 2>/dev/null | cut -c1-70))"
 WINEPREFIX=${WINEPREFIX:-/root/pc-pfx}
 OUT=${OUT:-/root/pc-out}
 PROBE=${PROBE:-/root/scale-window-probe.exe}
@@ -28,7 +32,9 @@ R=$(mktemp -d /tmp/wex-pc-XXXXXX); chmod 700 "$R"
 export XDG_RUNTIME_DIR=$R WLR_BACKENDS=headless WLR_RENDERER=pixman WLR_HEADLESS_OUTPUTS=${OUTPUTS:-2} WEX_SHELL_SOCKET=wex-shell-0
 unset DISPLAY
 SELF_DIR=$(cd "$(dirname "$0")" && pwd)   # the script changes directory later
+[ -f "$SELF_DIR/lib-stop-mine.sh" ] || { echo "lib-stop-mine.sh is not beside this script ($SELF_DIR): run the script from scripts/wexbuild-root, or copy both files together"; exit 1; }
 . "$SELF_DIR/lib-stop-mine.sh"; stop_mine; sleep 1
+mkdir -p "$WINEPREFIX"   # the traced wineserver below changes into it before the prefix is created
 # WINESERVER_TRACE=FILE: the wineserver of the run is started here with request tracing (-d1) into FILE (the stop above would kill an earlier one)
 [ -n "${WINESERVER_TRACE:-}" ] && { (cd "$W" && WINEPREFIX=$WINEPREFIX ./server/wineserver -f -d1 -p 2>"$WINESERVER_TRACE" &); sleep 2; }
 mkdir -p "$R/cfg"
