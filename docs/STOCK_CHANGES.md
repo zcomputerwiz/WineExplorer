@@ -9424,3 +9424,30 @@ Regenerating the gray table (black box; no data dump is kept in the repository):
    colours that differ are the ties: their luminance is within float rounding of a threshold and Windows puts them one
    step lower. On 2026-12-11 (Windows 11 10.0.26300) there were 10, listed in `gray_ties`; with them, 0 of 16777216
    differ.
+
+## win32u: a window that loses its caption loses the theme's frame region (BNPAD-33, Wine branch `claude/bnpad33-theme-region` e58da621, 2026-12-11)
+
+WineExplorer's uxtheme gives a captioned top-level a window region of its own for the themed frame's shape
+(`nc_update_region`/`nc_update_modern_region` in `dlls/uxtheme/window.c`, marked by the window property
+`__wine_theme_frame_region`), and renews it only while it draws that frame: win32u's `nc_paint` asks it to draw only
+for windows with `WS_CAPTION`. A window that lost its caption kept the old frame's region, so it stayed clipped to the
+size it had then (found by the UWP agent: Uno's 1024x640 top-level, made into Snipping Tool's 1280x800 capture
+overlay, stayed clipped to 1024x640; GetWindowRgn gave 0,0-1024,640). The same would hit a program that removes its
+caption and goes full screen.
+
+`dlls/win32u/window.c` `drop_theme_frame_region`, called from `set_window_long_internal` after a GWL_STYLE change that
+takes `WS_CAPTION` away: if the window carries the theme's ownership property (and the theme is not in the middle of
+setting a region itself), the property goes, and the region goes from the server (`set_window_region`) and the driver
+(`pSetWindowRgn`). It does this without the SetWindowPos that NtUserSetWindowRgn makes, because Windows sends no
+message here: a first version through NtUserSetWindowRgn gave user32's `win` test ten extra
+WM_WINDOWPOSCHANGED/WM_NCCALCSIZE rounds. The application's own SetWindowPos after the style change (SWP_FRAMECHANGED,
+a move or a resize) brings the visible region and the frame up to date. A region the application set itself
+(`__wine_app_frame_region`, or any region uxtheme does not own) is never touched.
+
+Test: uxtheme `ncframe` `test_caption_removed_drops_theme_region` (a captioned window gets the theme's region; it is
+gone after the caption is removed and the window resized; it is back with the caption; an application's region
+survives losing the caption; on Windows the frame has no window region and the test skips). Measured on the batch 1210
+build, both widths: the test fails without the call (`ncframe.c:332`, region type 2) and passes with it, with
+DwmFrameEffects 0 and 1; user32 `win` and `msg` the same counts and failures as before, line by line (with
+WINETEST_REPORT_SUCCESS); uxtheme `system` 0 failures. XamlShim 0.3.9 works around the bug for its island host
+(`SetWindowRgn(NULL)` in Attach); the workaround stays and is harmless.
