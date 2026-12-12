@@ -9617,3 +9617,30 @@ waits per run): 0 timeouts, longest wait 10.5 ms. Forced timeout (lab only: the 
 three runs): the repaint was posted again at each (6 traces, 3 in each of two processes) and the popup was green. Repaint counts
 per run 39 to 257, the same as without the change (31 to 213): the long bursts belong to the GDI-presented DwmAlpha windows
 and are BINT-16, not this change.
+
+## dxgi, win32u: the window's own surface is flushed while a GDI repaint holds the repainting mark (2026-12-12)
+
+Wine branch `claude/bint16-gdi-repaint-flush` (batch 1218), on development 3d083d95. Fixes BINT-16, a loop that BNPAD-31
+(33769bdf) introduced in the repaint sink and that B197's repainting mark was meant to prevent.
+
+Cause: a repaint that draws through GDI (`wined3d_swapchain_repaint_gdi`) leaves the window surface dirty.
+`dcomp_handle_repaint` flushed it with a message peek while the repainting mark was set, but the peek is a non-idle flush
+(`flush_window_surfaces(FALSE)`), which does nothing until 50 ms after the thread's last idle, and dxgi's repaint thread has
+just been idle between two repaints. The dirty surface was then flushed by the next idle flush, after the mark had been
+removed, and `window_surface_flush` asked the sink for another repaint: about one repaint per millisecond for as long as the
+window lived (CPU use only; nothing was drawn wrongly).
+
+win32u (`dlls/win32u/window.c`, `include/ntuser.h`): `NtUserCallHwnd_FlushWindowSurfaces`, a new `NtUserCallHwnd` code private to
+win32u and dxgi (added last, like `NtUserCallHwnd_PresentClientSurfaces`, so that the existing values stay): flushes the
+surface of the top-level window of the hwnd, now, and no other surface, and does not touch the idle timer.
+
+dxgi (`dlls/dxgi/swapchain.c`, `factory.c`, `dxgi_private.h`): `dcomp_swapchain_repaint` reports the window a GDI repaint drew
+into, and `dcomp_handle_repaint` flushes that window's surface with the new call while the mark is set; the message peek stays
+for the repaints that did not draw through GDI. The settle repaint is unchanged.
+
+Verification (wexbuild, Xvfb :95, fresh prefix, `WINEDEBUG=-all` and `+dxgi`; dcomp test of 3d083d95): `dcomp:dcomp` 20 runs per
+width, repaints per run counted from the `+dxgi` trace, every run printed its three summary lines: before the change 31 to 254
+(median 90 on x86_64, 33 on i386), 188 for one target at most; after 31 to 35 (median 33), 6 for one target at most, as with the
+Wine ad162aaf sources (29 to 30, 6). 0 failures in all 80 runs (`test_dwm_alpha_toplevel`'s late repaint at 100 ms and the
+settle repaint still end green). graphicscapture `capture` (composition off and on): 316 tests at x86_64, 318 (off) and 316 (on)
+at i386, 0 failures. x11fx and user32 come from the batch.
