@@ -397,3 +397,11 @@ after sealing, as on Windows; other sealed setters, and `Property`/`Target` of e
 `XamlShim.exe --selftest FILE` checks these rules: 14/14 from both release zips (x64, x86) on Windows 11. Calculator
 still opens its Standard view with no first-chance exceptions (U1 build u13, 2026-12-12). Its terms digest moved, so
 the upgrade shows the terms again.
+
+XamlShim 0.3.11 (`wex-xamlshim-v0.3.11`, uno-uwp adfb1ea671; `xamlshim-0.3.11-win-x64.zip` 59985814 bytes, SHA-256
+afe38363c03b..., `xamlshim-0.3.11-win-x86.zip` 56195091 bytes, SHA-256 a34c05d14d1f..., terms SHA-256 43efc92e0d3e...)
+gives Snipping Tool's editor its canvas: a `SurfaceImageSource` is backed in its top-left 4096x4096 pixels (BNPAD-38).
+`BeginDraw` wholly outside the backing fails with E_NOTIMPL, across its edge shows the inside part, past the source is
+E_INVALIDARG as on Windows; an `ImageBrush` over such a source keeps the backing in place. `XamlShim.exe --selftest
+FILE`: 23/23 from both release zips (x64, x86) on Windows 11. Its terms digest moved, so the upgrade shows the terms
+again.
