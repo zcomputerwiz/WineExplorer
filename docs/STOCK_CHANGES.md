@@ -6,6 +6,47 @@ Convention for experimental items: work that is complete and tested but has no c
 process may set it before then. One helper parses it: `__wine_experimental_enabled(name)` in `include/wine/experimental.h`. Each
 experimental entry below names its feature.
 
+## twinapi.appcore: the clipboard renders data providers when a program asks (Snipping Tool, Wine branch `claude/clipboard-delayed-render` f1361fdf and 686ab5d8, 2026-12-12)
+
+* `dlls/twinapi.appcore/clipboard_render.c`, `datapackage.c`, `private.h`: on a single-threaded apartment,
+  `Clipboard.SetContent` places an OLE data object (`OleSetClipboard`) offering Text, HTML, Bitmap (CF_BITMAP, and through
+  it CF_DIB and CF_DIBV5) and PNG (a stream), as Windows does. Nothing is rendered up front: a format a data provider
+  gives is asked of the provider only when a program reads it. The provider runs on another thread while the owner
+  pumps; a deferral is waited for, for at most 30 seconds. `Clipboard.Flush` calls the remaining providers on the owner
+  thread and keeps the data. Bitmap is decoded with WIC into a 32-bit bitmap from `CreateBitmap` (user32 carries no DIB
+  section to another process); PNG is the bytes of a stream, while a stream reference gives nothing, as on Windows.
+* Windows behaviour the test pins: an owner that exits without `Flush` loses every format, the text given up front too;
+  another program's `EmptyClipboard` releases a provider that was never called; a provider asked again is not called a
+  second time.
+* Why: BNPAD-39. Snipping Tool gives its snip only through data providers, so nothing reached the clipboard.
+* Test: `dlls/twinapi.appcore/tests/datatransfer.c` `test_delayed_render`: the offer, each format read from another
+  thread, CF_DIB read from a child process, the OLE reader's media, a reference that gives nothing, a late deferral,
+  `EmptyClipboard`, exit without `Flush`, `Flush`, and (interactive only, over 30 s) a deferral that never completes. Lab
+  260 tests and the child's 7, 0 failures at 64 and 32 bits, interactive included. Windows 11 x64 and x86: every new
+  check passes (the 30 s case in 32 s); the file's seven older failures are unchanged (see the ClipboardContentOptions
+  entry). In the lab a Snipping Tool snip (400x280) is read by another program as CF_DIB and as PNG.
+
+## win32u: GetClipboardData waits 30 seconds for the owner to render (Wine branch `claude/clipboard-delayed-render` 28ee1000 and 69446b95, 2026-12-12)
+
+* `dlls/win32u/clipboard.c`: `WM_RENDERFORMAT` went out without a timeout, so a reader hung for as long as a
+  delayed-render owner did not answer. It now waits 30 seconds, then returns NULL with ERROR_TIMEOUT; what the owner sets
+  later stays for later readers. When the owner goes away while asked, the reader gets NULL with error 0. The timeout is
+  read from the last error, because `send_message_timeout` returns the owner's LRESULT.
+* Why: BNPAD-39; a provider that never completes its deferral must not hang the program pasting.
+* Test: `dlls/user32/tests/clipboard.c`: the owner in a child process, four cases; the two over 30 seconds only under
+  `WINETEST_INTERACTIVE`. Windows 11 64- and 32-bit; lab 55007 tests, 0 failures at both widths, interactive.
+
+## windows.storage: RandomAccessStreamReference.CreateFromStream and InMemoryRandomAccessStream.FlushAsync (Snipping Tool, Wine branch `claude/clipboard-delayed-render` 7dae2664 and 10c58c9e, 2026-12-12)
+
+* `dlls/windows.storage/streams.c`: `CreateFromStream` was a stub; the reference now opens the stream (seeked to 0) as
+  an `IRandomAccessStreamWithContentType`, whose content type is the stream's own or empty, as on Windows.
+  `InMemoryRandomAccessStream`'s `FlushAsync` returned E_NOTIMPL; it completes at once with TRUE. Snipping Tool flushes
+  the stream it encodes its snip into, inside its provider, and gave up on the failure.
+* Why: BNPAD-39.
+* Test: `dlls/windows.storage/tests/storage.c` `test_RandomAccessStreamReference_stream` (size, position, content type,
+  flush); `dlls/shcore/tests/shcore.c`: `IStream_Commit` over such a stream now succeeds (todo_wine removed). Lab storage
+  893 tests and shcore 298, 0 failures at both widths; Windows 11 storage 608 tests, 0 failures, x64 and x86.
+
 ## twinapi.appcore: ClipboardContentOptions, and weak references for it and DataPackage (Snipping Tool, Wine branch `claude/clipboard-content-options` 475a2dc1, 2026-12-12)
 
 * `dlls/twinapi.appcore/clipboard_options.c` (new), `classes.idl`, `main.c`, `private.h`, `Makefile.in`:
