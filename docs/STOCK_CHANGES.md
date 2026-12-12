@@ -9451,3 +9451,16 @@ build, both widths: the test fails without the call (`ncframe.c:332`, region typ
 DwmFrameEffects 0 and 1; user32 `win` and `msg` the same counts and failures as before, line by line (with
 WINETEST_REPORT_SUCCESS); uxtheme `system` 0 failures. XamlShim 0.3.9 works around the bug for its island host
 (`SetWindowRgn(NULL)` in Attach); the workaround stays and is harmless.
+
+## windows.ui: the Compositor's factory refuses interfaces it does not have (Wine branch `claude/compositor-factory-qi` 274647b3, 2026-12-12)
+
+`dlls/windows.ui/compositor_stub.c` `factory_QueryInterface`: the factory of `Windows.UI.Composition.Compositor` still
+came from the Windows App SDK experiment's logging stub, which answered any interface beyond IUnknown, IInspectable,
+IAgileObject and IActivationFactory with S_OK and a stub object whose own QueryInterface answers every interface with
+itself. The instances have been real objects since the minimal system compositor (`composition.c`), and the factory
+has no statics, so it now returns E_NOINTERFACE (with a FIXME) like any other factory. Found by the UWP agent: XamlShim
+checks objects it is handed for its own private interface and got the stub back. `WindowsUdk.Foundation.Metadata.ApiInformation`'s
+stub, which only the Windows App Runtime's `dcompi.dll` asks for, is unchanged.
+
+Test: windows.ui `compositor` (the factory refuses ICompositionTarget and ICompositor). Without the change 3 failures;
+with it, 64- and 32-bit, 55 tests, 0 failures; Windows 11 26300 (64/32): 15 tests, 0 failures.
