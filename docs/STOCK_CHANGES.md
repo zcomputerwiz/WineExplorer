@@ -9750,3 +9750,41 @@ B238 WO-2 (the server core above).
 Test: ntdll `thread` (`test_NtCreateUserProcess_protection`: nine refused bytes give `STATUS_INVALID_PARAMETER`, three
 valid ones `STATUS_INVALID_IMAGE_HASH`). Wine (wexgpo2, WE 57a73510 + 3d083d95), 64- and 32-bit: 0 failures; Windows 11
 26300, 64/32: 71 tests, 0 failures. Lab matrix in session 0 at both widths: `docs/PROTECTED_PROCESSES_WO2.md`, "WO-D".
+
+## windows.ui.input.inking and windows.ui: Snipping Tool's pen inks (BNPAD-35, Wine branch `claude/ink-stroke-builder` b4a9843a on batch 1214's Wine 3d083d95, 2026-12-12)
+
+Four commits.
+
+- bc2fdbfa (`windows.ui.input.inking`): `CoreInkIndependentInputSource`, a part of the presenter (the same object again
+  for the same presenter), and `InkD2DRenderer`, a COM class (new header `include/inkrenderer.idl`, listed in
+  `include/Makefile.in`: a tree needs one clean configure). `Draw` refuses a missing argument with `E_POINTER`, as
+  Windows 11 does.
+- 1e8b2c28 (`windows.ui.input.inking`): `InkStrokeBuilder` and `InkPoint`. Strokes are made from points
+  (`CreateStroke`, `CreateStrokeFromInkPoints` with a transform and times) and from pointer points (`BeginStroke`,
+  `AppendToStroke`, `EndStroke`). A stroke keeps a copy of its drawing attributes, its points and its transform. Its
+  rendering segments, bounds and ids follow Windows 11 (black-box probe): the cubic Beziers of the points' B-spline when
+  fitted to a curve, else the points; the bounds grow by half the pen, scaled by pressure. `InkD2DRenderer` draws them on
+  a Direct2D target in the stroke's colour and width, round or square by tip, half opacity for a highlighter.
+- c7f893b3 (`windows.ui`, stock): `CoreWindow.PointerCursor` is an arrow cursor until the program sets one and keeps what
+  it is set to, NULL included (the stub returned NULL with S_OK; Snipping Tool's crop handles read the cursor back and
+  crashed). `Windows.UI.Input.PointerPoint` gets its statics (`classes.idl`, `main.c`, `pointer.c`): `GetCurrentPoint`
+  and `GetCurrentPointTransformed` read the pointer with `GetPointerInfo`; a pointer without information is
+  `E_INVALIDARG` and leaves the out pointer as it was (Windows 11 probe). The intermediate points are FIXME stubs.
+  Pointer events' `PointerDevice` tells a pen or touch from a mouse.
+- b4a9843a (`windows.ui.input.inking`): the presenter inks. The XAML host gives an InkCanvas's pointer input to its
+  presenter through a new private export, `WineInkPresenterInput` (spec; press, move, release, cancel). With input
+  enabled, the device type allowed and the mode inking, the presenter raises the wet stroke source's events as the
+  stroke grows (a handler may change the new points, complete or cancel the stroke), then makes the stroke with a copy of
+  the attributes, its start time and duration, keeps it for the synchronizer under custom drying or adds it to the
+  container, and raises `StrokesCollected`. `BeginDry` gives out the strokes collected since the last one, `EndDry`
+  lets them go. New: a mutable vector (`collections.c`), the wet stroke update and strokes collected arguments.
+
+XamlShim 0.3.12 (uno-uwp `wex/snip-editor-canvas` 3cf2811ddc) is the other half: its InkCanvas takes a press over the
+canvas before XAML hit testing, as Windows' independent input does, so the layers above (Snipping Tool's crop layer)
+do not take the pen, and draws the wet stroke.
+
+Tests: `windows.ui.input.inking` `inking` 727 tests, 0 failures at 64 and 32 bits; on Windows 11 405 tests, 0
+failures at both widths (the presenter and its input, Wine only, are skipped). windows.ui `corewindow` 42 tests, 0
+failures at both widths; on Windows 11 16 tests, 0 failures (the island part is skipped). Lab (U1 guest, s1184 tree
+with this branch): Snipping Tool 11.2609, pen tool, a mouse stroke across the snip in the editor is drawn, kept after
+release (`StrokesCollected`, `BeginDry`, `InkD2DRenderer.Draw`, `EndDry`), no crash.
