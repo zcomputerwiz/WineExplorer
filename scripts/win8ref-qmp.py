@@ -41,7 +41,8 @@ class Qmp:
             return r.get('return')
 
     def keys(self, names):
-        self.cmd('send-key', keys=[{'type': 'qcode', 'data': n} for n in names], **{'hold-time': 60})
+        self.cmd('send-key', keys=[{'type': 'qcode', 'data': n} for n in names], **{'hold-time': 100})
+        time.sleep(0.15)
 
     def type_text(self, text):
         for ch in text:
@@ -53,7 +54,6 @@ class Qmp:
                 self.keys([PLAIN[ch]])
             else:
                 self.keys([ch])
-            time.sleep(0.03)
 
     def click(self, x, y, w, h, double=False):
         ax, ay = int(x * 32767 / w), int(y * 32767 / h)
@@ -67,7 +67,7 @@ class Qmp:
     def attach(self, path, ident, readonly, fmt):
         self.cmd('blockdev-add', **{'node-name': ident + '-f', 'driver': 'file', 'filename': path, 'read-only': readonly})
         self.cmd('blockdev-add', **{'node-name': ident, 'driver': fmt, 'file': ident + '-f', 'read-only': readonly})
-        self.cmd('device_add', driver='usb-storage', id=ident + '-dev', drive=ident)
+        self.cmd('device_add', driver='usb-storage', id=ident + '-dev', drive=ident, removable=True)
 
     def detach(self, ident):
         self.cmd('device_del', id=ident + '-dev')

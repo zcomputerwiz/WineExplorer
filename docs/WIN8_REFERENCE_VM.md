@@ -2,10 +2,31 @@
 
 A native Windows 8 guest on the `wexbuild` WSL distribution, for black-box observation of real Windows behaviour. It has
 **no network adapter** and it is **not ours to break**: the disk is the reference. Read this whole page before you start.
-Verified on 2026-12-12: steps 1 and 2 (start on an overlay, screenshot), the space key at the lock screen, and attaching
-and detaching a read-only ISO and a writable disk through the helper (the host accepted them). **Not yet verified inside
-the guest** (it needs a logon): that the drives show up, running programs, the serial-port output, and reading the USB
-disk back. Say so if one fails.
+Verified on 2026-12-12 inside the guest: start on an overlay, screenshots, keys and typing, attaching a USB disk (the
+drive appears, a script on it runs), output back through the serial port and as a file on the disk. The sections below
+the quick start are the manual steps; the quick start is the way in.
+
+## Quick start: the agent VM and `win8-lab.sh`
+
+There is a permanent **agent overlay** of the reference disk, `/root/vmtest-spp/win8-agent/agent.qcow2`, with autologon
+set for `ReferenceAdmin` (set up 2026-12-12 by the person at the machine's request). It logs on by itself, and the
+password is never typed or shown. The script `scripts/win8-lab.sh` (copy it and `win8ref-qmp.py` to `/root/wexlab/`) does
+the rest:
+
+```bash
+L=/root/wexlab/win8-lab.sh
+$L start                      # about a minute to the desktop; VNC 127.0.0.1:5945
+$L shot /tmp/s.png            # screenshot
+$L run job.ps1                # run a PowerShell script in the guest, print everything it outputs
+$L qmp key meta_l+r           # any helper command (key, type, click, ...)
+$L stop                       # ACPI power off, by pidfile only
+```
+
+Notes: `run` is not elevated (UAC applies; a job that needs it can `Start-Process -Verb RunAs` and the consent prompt can
+be clicked on the secure desktop: `$L qmp click 600 403`), and it takes about 45 seconds. It uses the Win+R box, so
+nothing may hold the keyboard focus. State persists on the overlay between runs; `reset` makes a fresh overlay from the
+reference disk, and then autologon is gone (log in by hand once, and set the `Winlogon` registry values again). The
+reference disk is never written to.
 
 ## Rules
 
@@ -15,7 +36,8 @@ disk back. Say so if one fails.
    Orchestrator's machine.
 3. **Never kill QEMU by name** (`pkill qemu...` matches every VM on the machine). Kill only the pid in your own pidfile.
 4. The login is in the root-only file `/root/vmtest-spp/win8-native-reference/ACCESS.txt`. Do not copy it into a note, a
-   commit or a message. If you may not type a password yourself, ask the person at the machine.
+   commit or a message, and do not type it yourself: the agent overlay logs on by itself (quick start). For a fresh
+   overlay, ask the person at the machine to log in once.
 5. Nothing you copy into the guest may contain a key, a password or Microsoft files from elsewhere; no copying out of the
    guest except files you wrote or listed results.
 
