@@ -2,8 +2,10 @@
 
 A native Windows 8 guest on the `wexbuild` WSL distribution, for black-box observation of real Windows behaviour. It has
 **no network adapter** and it is **not ours to break**: the disk is the reference. Read this whole page before you start.
-(The commands below that start the VM or drive the guest were not run for this page, because a batch run was using the
-machine: the helper `scripts/win8ref-qmp.py` was tested against a tiny empty guest only. Say so if one fails.)
+Verified on 2026-12-12: steps 1 and 2 (start on an overlay, screenshot), the space key at the lock screen, and attaching
+and detaching a read-only ISO and a writable disk through the helper (the host accepted them). **Not yet verified inside
+the guest** (it needs a logon): that the drives show up, running programs, the serial-port output, and reading the USB
+disk back. Say so if one fails.
 
 ## Rules
 
@@ -56,6 +58,10 @@ tesseract $W/screen.png - 2>/dev/null | head -20                    # the text o
 The screen is 1024 x 768 unless the guest changes it; `identify $W/screen.png` tells you. VNC on `127.0.0.1:5944`
 (display 44) works from inside the distribution, and a person can look at it from the Windows side through a VNC client
 if the port is forwarded; you normally do not need it.
+
+After boot the guest shows the **lock screen** (clock over a mountain picture). Send `$Q key spc` and the logon screen
+appears: user `ReferenceAdmin`, password box focused. **The password is in `ACCESS.txt`; an agent does not type it.** Ask
+the person at the machine to log in (VNC `127.0.0.1:5944`, or tell them to read the password and type it), then continue.
 
 ## 3. Control it (keyboard and mouse)
 
