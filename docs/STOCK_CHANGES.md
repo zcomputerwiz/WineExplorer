@@ -6,6 +6,22 @@ Convention for experimental items: work that is complete and tested but has no c
 process may set it before then. One helper parses it: `__wine_experimental_enabled(name)` in `include/wine/experimental.h`. Each
 experimental entry below names its feature.
 
+## twinapi.appcore: ClipboardContentOptions, and weak references for it and DataPackage (Snipping Tool, Wine branch `claude/clipboard-content-options` 475a2dc1, 2026-12-12)
+
+* `dlls/twinapi.appcore/clipboard_options.c` (new), `classes.idl`, `main.c`, `private.h`, `Makefile.in`:
+  `Windows.ApplicationModel.DataTransfer.ClipboardContentOptions`, which Snipping Tool passes to
+  `Clipboard.SetContentWithOptions` when it copies a snip. Its two flags start TRUE (any nonzero value reads TRUE) and
+  its two format lists are one vector each, the same object on every get. Wine has no clipboard history or roaming, so
+  they are only kept and read back. The factory is not agile, as on Windows.
+* `dlls/twinapi.appcore/weakref.c`, `weakref.h` (new, copied from windows.graphics), `datapackage.c`: DataPackage and
+  ClipboardContentOptions answer `IWeakReferenceSource`. Snipping Tool asks the package for one and crashed on NULL.
+* Why: BNPAD-34. Without the class, Snipping Tool's copy failed (the snip was still saved).
+* Test: `dlls/twinapi.appcore/tests/datatransfer.c` `test_ClipboardContentOptions`: defaults, put/get, the vectors,
+  class name, trust, agility, `SetContentWithOptions`, and the weak references of both objects, as on Windows 11. Lab
+  117 tests, 0 failures at 64 and 32 bits. On Windows 11 (x64 and x86) the new checks pass; seven older checks in the
+  file fail there before and after the change (StandardDataFormats WebLink, HtmlFormatHelper, DataPackage `GetIids`
+  count, the Clipboard factory refused to the multithreaded test with 0x8000001d).
+
 ## combase: RoTransformError and RoTransformErrorW (Snipping Tool, Wine branch `claude/storage-access-cache` 427ef8d3 and 4bc818ce, 2026-12-12)
 
 * `dlls/combase/roapi.c`, `combase.spec`, `include/roerrorapi.h`: the exports were missing, so the process aborted.
