@@ -6,6 +6,25 @@ Convention for experimental items: work that is complete and tested but has no c
 process may set it before then. One helper parses it: `__wine_experimental_enabled(name)` in `include/wine/experimental.h`. Each
 experimental entry below names its feature.
 
+## server: THREAD_SUSPEND_RESUME implies THREAD_RESUME (B271, Wine branch `claude/thread-resume-access` d715437f, 2026-12-12)
+
+* `server/thread.c` (`thread_map_access`): a thread handle granted `THREAD_SUSPEND_RESUME` is also granted
+  `THREAD_RESUME` (0x1000), as `THREAD_QUERY_INFORMATION` and `THREAD_SET_INFORMATION` already brought their limited
+  rights. Measured on the Windows 11 host, 64 and 32 bits alike, for an unprotected thread: `OpenThread(0x2)` gives
+  0x1002, 0x3 gives 0x1003, `GENERIC_WRITE` 0x21437 (Wine had 0x2, 0x3 and 0x20437); `GENERIC_READ` 0x20848,
+  `GENERIC_EXECUTE` 0x121800, `GENERIC_ALL` and `THREAD_ALL_ACCESS` 0x1fffff, every other single right only itself.
+  The Thread type's generic mapping stays as it was (`GENERIC_WRITE` 0x20437 there): the right is added after mapping.
+  Handles duplicated with the same access or with the right asked again keep it. `THREAD_RESUME` alone resumes but
+  does not suspend (`SuspendThread` error 5), which Wine already did (B238).
+* The protected-process rules (`server/protection.c`) need no change: they judge the final mapped mask, and every
+  target that allows `THREAD_SUSPEND_RESUME` allows `THREAD_RESUME` too (`PP_THREAD_BASE`); the WinSystem row allows
+  neither.
+* Why: the WO-D measurements showed the difference (B271).
+* Test: `dlls/ntdll/tests/om.c` `test_thread_resume_access`. Lab 0 failures at 64 and 32 bits (12 failures at both
+  widths without the server change); Windows 11 host: the new checks pass at both widths (two NtCreateKey failures in
+  the 32-bit run, older and unrelated). Neighbouring tests: kernel32:thread 0 failures; advapi32:security has the
+  same two GetNamedSecurityInfo failures as the unpatched tree.
+
 ## twinapi.appcore: the clipboard renders data providers when a program asks (Snipping Tool, Wine branch `claude/clipboard-delayed-render` f1361fdf, 686ab5d8 and cb5b4cb0, 2026-12-12)
 
 * `dlls/twinapi.appcore/clipboard_render.c`, `datapackage.c`, `private.h`: on a single-threaded apartment,
