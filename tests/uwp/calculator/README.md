@@ -405,3 +405,10 @@ gives Snipping Tool's editor its canvas: a `SurfaceImageSource` is backed in its
 E_INVALIDARG as on Windows; an `ImageBrush` over such a source keeps the backing in place. `XamlShim.exe --selftest
 FILE`: 23/23 from both release zips (x64, x86) on Windows 11. Its terms digest moved, so the upgrade shows the terms
 again.
+
+XamlShim 0.3.12 (`wex-xamlshim-v0.3.12`, uno-uwp 3cf2811ddc; `xamlshim-0.3.12-win-x64.zip` 59995472 bytes, SHA-256
+86d767458419..., `xamlshim-0.3.12-win-x86.zip` 56204700 bytes, SHA-256 b86d9ac93d99..., terms SHA-256 88a5e39c78ca...)
+gives Snipping Tool its pen (BNPAD-35, with Wine `claude/ink-stroke-builder`): `InkCanvas` takes a press over the canvas
+ahead of the XAML tree and feeds Wine's InkPresenter; the manipulation events' arguments have their own classes.
+`XamlShim.exe --selftest FILE`: 23/23 from both release zips (x64, x86) on Windows 11. Its terms digest moved, so the
+upgrade shows the terms again.
