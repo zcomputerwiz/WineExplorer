@@ -387,3 +387,13 @@ shows Snipping Tool's capture overlay (BNPAD-32 step 3): `SoftwareBitmapSource`,
 object results typed as their declared interface (ends an intermittent fail-fast), no window region on the island
 window, and `DesktopWindowXamlSource.HasFocus`. Calculator still opens its Standard view with no first-chance
 exceptions (U1 build u13, 2026-12-11). Its terms digest moved, so the upgrade shows the terms again.
+
+XamlShim 0.3.10 (`wex-xamlshim-v0.3.10`, uno-uwp e6504cafad; `xamlshim-0.3.10-win-x64.zip` 59983981 bytes, SHA-256
+2264928c173a..., `xamlshim-0.3.10-win-x86.zip` 56193227 bytes, SHA-256 ebbb295056c3..., terms SHA-256 ef31910b9be8...)
+loads Snipping Tool's selection overlay and takes a drag to the end (`RectHelper`, `PathSegmentCollection`,
+`UIElement.ActualSize`/`ActualOffset`). Setters the application connects (`x:ConnectionId`) keep a writable `Value`
+after sealing, as on Windows; other sealed setters, and `Property`/`Target` of every sealed setter, fail with
+`E_ACCESSDENIED`. `Windows.UI.Composition` is reached only through `ElementCompositionPreview`.
+`XamlShim.exe --selftest FILE` checks these rules: 14/14 from both release zips (x64, x86) on Windows 11. Calculator
+still opens its Standard view with no first-chance exceptions (U1 build u13, 2026-12-12). Its terms digest moved, so
+the upgrade shows the terms again.
