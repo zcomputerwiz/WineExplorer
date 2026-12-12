@@ -66,6 +66,13 @@ descriptor in a directory with no stored descriptor gets no attribute, so the co
    - the MAC verifies. For files owned by the machine account (wexsys, session 0) the key is a machine key kept in
      `/var/lib/wineexplorer/machine/` (wexsys, 0600), created at first boot. A user's server cannot produce it, so a
      user cannot plant a descriptor on a machine-owned file it can write (ProgramData's group-writable directories).
+     It does not stop session 0's own services: they run as wexsys, the Unix user that owns that directory, so any of
+     them can read the key (through the Unix file system, Wine's `Z:` drive or native code) or call `setxattr` itself.
+     The MAC therefore stops users' servers, not a compromised session-0 service; this is the same limit as the
+     per-user key below, at machine scope. Since enforcement stays by mode, a forged descriptor still changes nothing
+     the mode does not already allow. To resist services too, the key would have to be readable only by a helper
+     outside wexsys (for example the native helper that trusts only session 0's wineserver); that is an option, not
+     step 1.
      For files owned by a user the key is a per-user key in the user's prefix (0600). It stops other Unix users and
      guards against accidental damage; it does not stop that user's own native code, which can read the key. That is
      the accepted native-storage limit of `E1_S18_REVIEW.md` ("Native Bob access"), and it changes nothing that mode
@@ -75,7 +82,9 @@ descriptor in a directory with no stored descriptor gets no attribute, so the co
      key and reads user keys through the profile broker only if the owner later asks for it; not in the first step.)
 3. **Missing, invalid or disagreeing.** Fall back to `mode_to_sd`, exactly today's behaviour. No error is returned to the
    caller. The server counts fallbacks for an invalid attribute (not for a missing one) and logs the first per inode at
-   `WARN` (server debug channel `security`), so stale attributes can be found.
+   `WARN` (server debug channel `security`), so stale attributes can be found. The warnings are also rate-limited
+   across inodes (a fixed number per minute, then one summary line with the count), so restoring many files cannot
+   flood the log.
 
 ### Enforcement stays by mode
 
@@ -134,3 +143,5 @@ the child if it differs from `mode_to_sd`. The child's mode is `sd_to_mode` of t
 
 - Should Wine ever enforce from the stored DACL (the child-create 5 above)? This note assumes no.
 - Is the per-user key worth it, given that it cannot stop the user's own native code?
+- Should verified results be cached (per inode, invalidated on any change in the binding), or is one `fgetxattr` and
+  MAC check per query acceptable?
