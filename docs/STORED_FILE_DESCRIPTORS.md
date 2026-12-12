@@ -36,9 +36,11 @@ One extended attribute per file or directory, `user.WINESD` (the `user.` namespa
 `CAP_SYS_ADMIN`, which neither the session-0 server (wexsys) nor a user's server has). The value is a small header and
 the self-relative descriptor:
 
-- version (1), flags;
+- version (1), hash type (1 = HMAC-SHA256), flags; an unknown version or hash type is ignored (fallback), as Samba
+  discards a blob with an unknown version or hash type;
 - the binding: `st_dev`, `st_ino`, `st_uid`, `st_gid`, and the permission bits (`st_mode & 07777`) the server set or
-  checked when it wrote the attribute;
+  checked when it wrote the attribute, plus a SHA-256 of the self-relative descriptor `mode_to_sd` gives for them (the
+  "underlying" descriptor, Samba's v3 hash);
 - a MAC over the header and the descriptor (below);
 - the self-relative descriptor (owner, group, DACL, control; no SACL in the first step).
 
@@ -48,7 +50,32 @@ internal attributes `user.DOSATTRIB` (ntdll) and `user.WINEREPARSE` (ntdll and s
 exposed as NT EAs, `user.WINESD` must be excluded from that listing.
 
 The server writes it only when the descriptor differs from what `mode_to_sd` would give: a file created with no
-descriptor in a directory with no stored descriptor gets no attribute, so the common path is unchanged.
+descriptor in a directory with no stored descriptor gets no attribute, so the common path is unchanged. When the server
+itself changes the mode or owner by another path than `SetSecurity` (none today besides creation), it removes the
+attribute, as Samba removes `security.NTACL` when a POSIX ACL is set outside an NT-ACL set.
+
+The xattr helpers and their error handling come from Wine's own `user.DOSATTRIB` / `user.WINEREPARSE` code
+(`xattr_fget`/`xattr_fset`/`xattr_fremove` in `server/fd.c`, the same in `dlls/ntdll/unix/file.c`): `ENOTSUP`,
+`ENODATA` and `ERANGE` are not errors for the caller; they mean "no stored descriptor".
+
+### Prior art
+
+The design follows Samba's `vfs_acl_xattr` / `vfs_acl_common` (design and behaviour only: Samba is GPL-3.0-or-later,
+and copying its code into `server/` would make the wineserver GPL-3.0; no Samba code is used).
+
+| | Samba (`security.NTACL`) | WineExplorer (`user.WINESD`) |
+|---|---|---|
+| Versioned blob | v1-v4, NDR; unknown version or hash type discarded | version 1, own fixed layout; unknown version or hash type ignored |
+| Staleness check | v3: SHA-256 of the SD mapped from the underlying file; v4 adds a hash of the POSIX ACL blob; on mismatch the underlying SD is returned and the blob is not rewritten | the same idea: the binding (inode, owner, group, mode) and the SHA-256 of `mode_to_sd`; on mismatch `mode_to_sd` is returned, the attribute is left alone, the event is counted |
+| Missing attribute, read error, no xattr support | falls back to the underlying SD | the same |
+| Unparseable blob | the read fails | falls back (an attribute anyone with write access can set must never make a query fail) |
+| Namespace and writer | `security.`, written as root (`become_root`) | `user.` (the server is not root), so a MAC is needed (below) |
+| Integrity | none beyond the hashes; the namespace is the protection | HMAC with a machine key (session 0) |
+| Use | enforcement and read-back (smbd checks access against the stored ACL) | read-back only; enforcement stays by mode (owner, 2026-12-12) |
+| Setting an ACL | maps to POSIX first, then re-reads and stores with new hashes | the same order: `sd_to_mode`, `fchmod`, then the attribute bound to the new mode |
+| Rename | nothing; the xattr moves with the inode | the same |
+| Size | reads grow to 64 KiB; no write check | stored only if it fits; otherwise not stored, logged once |
+| Inheritance at create | smbd computes the child's SD from the parent's stored one and stores it | the same, from a valid stored parent only (step 2) |
 
 ### Meeting "no generic xattr trust" (E1_S18_REVIEW, hive/profile files row)
 
