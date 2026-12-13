@@ -431,3 +431,28 @@ The same eight bytes through `ntcreate` give the same child rows and the same pa
 `NtQueryInformationProcess(ProcessProtectionInformation)` (one byte; size 0 gives `STATUS_INFO_LENGTH_MISMATCH`);
 `GetProcessInformation(ProcessProtectionLevelInfo)` with a size of 8 gives 24 (`ERROR_BAD_LENGTH`) everywhere. The full
 rows (every process and thread right, duplicates, job assignment, debug) are in the files.
+
+### The Windows 8 gate (2026-12-13)
+
+The reviewer's answer narrows WO-D. Windows 8 (build 9200) has one yes/no protected-process flag and no type or signer,
+and the gate reads only the PEB's `IsProtectedProcess` bit (byte 3, bit 0x02). Image admission needs a catalog signature
+only, no embedded one (WO-8). So one lab admission is enough: `PROTECTION_LEVEL_WINDOWS` (PP Windows, byte 0x52). It is
+the protected-process level that leaves the light bit (0x40), a Windows 8.1 concept, clear. The type/signer levels
+above stay in the lab build, but this gate does not test them.
+
+Run: session 0 (`wex-s0-run`, LocalSystem), 64- and 32-bit, through `CreateProcess` (`create 1`) and
+`NtCreateUserProcess` (`ntcreate 0x52`). Lab overlay of b1214b on wexgpo3 (never an image), with the server from Wine
+`claude/wo-stored-sd` 148e0319 (the batch 1219 server) built with `-DWEX_B238_PP_LAB_TEST`. The image's own server
+was used for the shipped rows and put back afterwards. Rows: `docs/b238/wod-win8gate-s0-20261213.txt`.
+
+| Check | Shipped server | Lab server, 64-bit | Lab server, 32-bit |
+|---|---|---|---|
+| Creation | 577 (`STATUS_INVALID_IMAGE_HASH` from `ntcreate`) | ok | ok |
+| Child PEB byte 3: 0x02 protected / 0x40 light | | 1 / 0 | 1 / 0 |
+| Class 61, from the child and from its creator | | 0x52, length 1 | 0x52, length 1 |
+| Parent's `OpenProcess`: VM_READ / QUERY_LIMITED / TERMINATE | | 5 / 0x1000 / 0x1 | 5 / 0x1000 / 0x1 |
+
+Both creation paths give the same rows. The rights that open alone are TERMINATE, SET_QUOTA, SUSPEND_RESUME,
+QUERY_LIMITED, SET_LIMITED and SYNCHRONIZE, and `MAXIMUM_ALLOWED` and the generic rights fail with 5; that is level 1's
+set in the matrix above. The 32-bit child reads its own 32-bit PEB. Nothing else changed: no default, no image, no
+code. This proves the signalling only, not kernel protection.
