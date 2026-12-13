@@ -9766,7 +9766,8 @@ win32u (`dlls/win32u/dce.c`, `update_visible_region`): a DC of a window whose to
 top-level's window surface, gets the dummy surface and an empty visible region instead. A window without a surface, which GL
 paints directly, is left as it is: giving it an empty visible region broke OpenGL presentation (dcomp `test_dwm_alpha_gl`,
 graphicscapture), so with composition off a GDI fill over a GL swap chain is still visible there. `NtUserGetDCEx`: the new flag
-`DCX_WINE_COMPOSITION` is part of the DC cache match, and an owned DC that changes it updates its visible region.
+`DCX_WINE_COMPOSITION` is part of the DC cache match and always makes a cache DC (`DCX_CACHE` is added), so the composition never
+gets a window's own or class DC (`CS_OWNDC`, `CS_CLASSDC`): that would give the application's long-held DC the surface.
 
 `DCX_WINE_COMPOSITION` (`include/wine/dcomp_underlay.h`, 0x08000000, not defined by Windows' headers or by `winuser.h`): the DC
 keeps the window's surface. Passed by the composition's own users: wined3d's swap chain DC (`GetDCEx` at creation), the GDI
@@ -9778,10 +9779,12 @@ Not covered: `BitBlt` from a dropped DC leaves the destination as it was (Window
 returns the sentinel too.
 
 Tests: `user32:win` `test_no_redirection_bitmap_dc` (a plain window and a child with the style under it keep their painting; a
-no-redirection top-level and its child give `CLR_INVALID`; the cache gives a plain window a normal DC after one without); `dcomp`
-`test_plain_toplevel`: a GDI fill into a composition popup does not show. Without the change `user32:win` has 4 failures, with it 2: `win.c:10785` and `:10786` (transparent window hit testing),
-which are not this change's and are in the run either way; the dcomp check also
-passes without it, because BNPAD-31's repaint draws the kept composition over the application's flush, so it guards the
+no-redirection top-level and its child give `CLR_INVALID`; the cache gives a plain window a normal DC after one without; a held own DC (`CS_OWNDC`) stays dropped across the
+composition's `GetDCEx` with the flag, which is not the own DC); `dcomp`
+`test_plain_toplevel`: a GDI fill into a composition popup does not show. In `user32:win` the main process has 2 failures with the change, `win.c:10785` and `:10786` (transparent window hit
+testing), which are not this change's and are in every run; without the change the test adds 2 (the no-redirection top-level
+and its child), and on the first version of the change, before the own-DC rule, its own-DC case added 2 (measured: 4 in all). The
+dcomp check also passes without it, because BNPAD-31's repaint draws the kept composition over the application's flush, so it guards the
 behaviour and does not separate before from after.
 
 Verification (wexbuild, Xvfb :95, fresh prefix, x86_64 and i386, `WINEDEBUG=-all`): a small probe program (the one run on the
