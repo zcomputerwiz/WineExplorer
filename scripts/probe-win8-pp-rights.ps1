@@ -45,13 +45,45 @@ foreach ($n in 'audiodg', 'smss', 'csrss', 'explorer') {
     $p = Get-Process -Name $n -ErrorAction SilentlyContinue | Select-Object -First 1
     if ($p) { $targets += @{ name = $n; pid = $p.Id } } else { "no process named $n" }
 }
+foreach ($n in 'lsass', 'services', 'wininit', 'MsMpEng') {
+    $p = Get-Process -Name $n -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($p) { $targets += @{ name = $n; pid = $p.Id } }
+}
 $targets += @{ name = 'self'; pid = $PID }
 
-foreach ($t in $targets) {
-    "=== $($t.name) pid $($t.pid)"
-    foreach ($r in $rights.GetEnumerator()) {
-        $h = [WexOp]::OpenProcess([uint32]$r.Value, $false, [uint32]$t.pid)
-        if ($h -ne [IntPtr]::Zero) { "ROW $($t.name) $($r.Key) | ok"; [void][WexOp]::CloseHandle($h) }
-        else { "ROW $($t.name) $($r.Key) | fail err=$([Runtime.InteropServices.Marshal]::GetLastWin32Error())" }
+function Show-Matrix($label) {
+    foreach ($t in $targets) {
+        "=== $label $($t.name) pid $($t.pid)"
+        foreach ($r in $rights.GetEnumerator()) {
+            $h = [WexOp]::OpenProcess([uint32]$r.Value, $false, [uint32]$t.pid)
+            if ($h -ne [IntPtr]::Zero) { "ROW $label $($t.name) $($r.Key) | ok"; [void][WexOp]::CloseHandle($h) }
+            else { "ROW $label $($t.name) $($r.Key) | fail err=$([Runtime.InteropServices.Marshal]::GetLastWin32Error())" }
+        }
     }
 }
+
+Show-Matrix 'plain'
+
+# SeDebugPrivilege bypasses a process's security descriptor but not process protection: opens that now succeed were
+# blocked by the descriptor, opens that still fail are blocked by something else (protection).
+Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class WexPriv {
+    [StructLayout(LayoutKind.Sequential, Pack=1)] public struct TP { public int Count; public long Luid; public int Attr; }
+    [DllImport("advapi32.dll", SetLastError=true)] public static extern bool OpenProcessToken(IntPtr p, uint a, out IntPtr t);
+    [DllImport("advapi32.dll", CharSet=CharSet.Unicode, SetLastError=true)] public static extern bool LookupPrivilegeValue(string s, string n, out long l);
+    [DllImport("advapi32.dll", SetLastError=true)] public static extern bool AdjustTokenPrivileges(IntPtr t, bool d, ref TP n, int l, IntPtr p, IntPtr r);
+    [DllImport("kernel32.dll")] public static extern IntPtr GetCurrentProcess();
+    public static int Enable(string name) {
+        IntPtr t; long luid;
+        if (!OpenProcessToken(GetCurrentProcess(), 0x28, out t)) return Marshal.GetLastWin32Error();
+        if (!LookupPrivilegeValue(null, name, out luid)) return Marshal.GetLastWin32Error();
+        TP tp = new TP(); tp.Count = 1; tp.Luid = luid; tp.Attr = 2;
+        AdjustTokenPrivileges(t, false, ref tp, 0, IntPtr.Zero, IntPtr.Zero);
+        return Marshal.GetLastWin32Error();   // 0 = enabled, 1300 = not held
+    }
+}
+'@
+"SeDebugPrivilege enable result (0 = enabled, 1300 = not held): " + [WexPriv]::Enable('SeDebugPrivilege')
+Show-Matrix 'debug'
