@@ -9750,3 +9750,44 @@ B238 WO-2 (the server core above).
 Test: ntdll `thread` (`test_NtCreateUserProcess_protection`: nine refused bytes give `STATUS_INVALID_PARAMETER`, three
 valid ones `STATUS_INVALID_IMAGE_HASH`). Wine (wexgpo2, WE 57a73510 + 3d083d95), 64- and 32-bit: 0 failures; Windows 11
 26300, 64/32: 71 tests, 0 failures. Lab matrix in session 0 at both widths: `docs/PROTECTED_PROCESSES_WO2.md`, "WO-D".
+
+## win32u, wined3d, graphicscapture: GDI output to a window without a redirection bitmap is dropped (2026-12-12)
+
+Wine branch `claude/bint14-noredirection-dc`, on the BINT-16 change 464b4e3c75b (one graphics change per batch; it touches the
+same win32u surfaces). Fixes BINT-14.
+
+Behaviour on Windows (Windows 11 26300 host probe, 64 and 32 bit, composition on; a popup with `WS_EX_NOREDIRECTIONBITMAP`, a
+child of it, and a variant with the style on the child only): painting into the DCs of the top-level or of its child
+(`GetDC`, `BeginPaint`) is dropped: `GetPixel` of the DC is `CLR_INVALID`, `BitBlt` from the DC copies black, the screen shows
+nothing of it; a DXGI flip-model swap chain on the HWND shows, also over a later GDI fill; a child with the style under an
+ordinary top-level is not affected, so the top-level's style decides.
+
+win32u (`dlls/win32u/dce.c`, `update_visible_region`): a DC of a window whose top-level has the style, and that would get the
+top-level's window surface, gets the dummy surface and an empty visible region instead. A window without a surface, which GL
+paints directly, is left as it is: giving it an empty visible region broke OpenGL presentation (dcomp `test_dwm_alpha_gl`,
+graphicscapture), so with composition off a GDI fill over a GL swap chain is still visible there. `NtUserGetDCEx`: the new flag
+`DCX_WINE_COMPOSITION` is part of the DC cache match, and an owned DC that changes it updates its visible region.
+
+`DCX_WINE_COMPOSITION` (`include/wine/dcomp_underlay.h`, 0x08000000, not defined by Windows' headers or by `winuser.h`): the DC
+keeps the window's surface. Passed by the composition's own users: wined3d's swap chain DC (`GetDCEx` at creation), the GDI
+presentation and repaint of a swap chain and of a composition target, and its readbacks of the window's pixels; and
+graphicscapture's `grab_window`, which reads a window's own picture. An application that passes the bit gets what it got
+before. No mask in `NtUserGetDCEx`: the bit is harmless there.
+
+Not covered: `BitBlt` from a dropped DC leaves the destination as it was (Windows writes black); `PrintWindow` of such a window
+returns the sentinel too.
+
+Tests: `user32:win` `test_no_redirection_bitmap_dc` (a plain window and a child with the style under it keep their painting; a
+no-redirection top-level and its child give `CLR_INVALID`; the cache gives a plain window a normal DC after one without); `dcomp`
+`test_plain_toplevel`: a GDI fill into a composition popup does not show. Without the change the user32 test has 2 failures (4
+with the two earlier failures of the lab's Xvfb run, `win.c:10785` and `:10786`, which are not this change's); the dcomp check also
+passes without it, because BNPAD-31's repaint draws the kept composition over the application's flush, so it guards the
+behaviour and does not separate before from after.
+
+Verification (wexbuild, Xvfb :95, fresh prefix, x86_64 and i386, `WINEDEBUG=-all`): a probe exe from `scripts` of the lab, the
+Windows host's numbers above against Wine with the change: top and child `GetPixel` `CLR_INVALID`, a swap chain stays
+magenta over a GDI fill with composition on (the host: magenta). `user32:win` 2 failures (the two named above, as before),
+`dcomp` composition off: 0 failures, composition on: one failure, `dcomp.c:3122` (`test_dwm_alpha_gl`, screen pixel 95ff25),
+which is there without the change too (4 runs, 2 per width); graphicscapture `capture`, composition off and on: 316 to 317
+tests, 0 failures. x11fx (`x11-effects-compare.sh`): 0 pixels differ from the reference. Notepad/WinAppSDK: see the Orchestrator's
+batch notes.
