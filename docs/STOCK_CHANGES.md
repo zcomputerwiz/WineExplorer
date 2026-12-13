@@ -38,6 +38,23 @@ experimental entry below names its feature.
   so the Windows side is the probe: its executables give the host's rows under Wine at both widths (README). Other
   protocol sequences are not measured, so the test checks ncalrpc only.
 
+## shell32: the SavedPictures and Camera Roll known folders (BNPAD-37, Wine branch `claude/bnpad37-known-folders` fd6db712 and 04282ce1 on batch 1215's Wine 39c99f30, 2026-12-12)
+
+* `dlls/shell32/shellpath.c`: two more per-user known folders under Pictures (stock: shell32 did not know them, so
+  `SHGetKnownFolderPath` failed). Their definitions are what Windows 11 reports at both widths (black-box probe):
+  `FOLDERID_SavedPictures` named `SavedPictures`, relative path `Saved Pictures`; `FOLDERID_CameraRoll` named
+  `Camera Roll`, relative path `Camera Roll`; parent `FOLDERID_Pictures`, no attributes, no definition flags (so not
+  made in advance). Their libraries (`SavedPicturesLibrary`, `CameraRollLibrary`) are not added, like Wine's other
+  libraries.
+* `dlls/windows.storage/knownfolders.c`: the fallback that built these two paths under Pictures (snip-save entry
+  below) is gone; `KnownFolders.SavedPictures` and `CameraRoll` come from shell32.
+* Test: `dlls/shell32/tests/shellpath.c`, the known-folder table has both entries (checked against Windows'
+  definitions), and `test_pictures_subfolders` checks the paths. `IKnownFolderManager::FolderIdToCsidl` gives
+  `E_INVALIDARG` for them on Windows; Wine gives its internal index, as for its other folders without a CSIDL
+  (todo_wine). Lab shell32:shellpath 0 failures at both widths (30 more tests, the 2 new todos);
+  windows.storage:storage 830 tests, 0 failures, as before. Windows 11: the new checks pass at both widths (6 older
+  failures on this Windows build: parsing names of Documents, Downloads, Music, Pictures, Videos, and line 2973).
+
 ## server: THREAD_SUSPEND_RESUME implies THREAD_RESUME (B271, Wine branch `claude/thread-resume-access` d715437f, 2026-12-12)
 
 * `server/thread.c` (`thread_map_access`): a thread handle granted `THREAD_SUSPEND_RESUME` is also granted
