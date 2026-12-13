@@ -6,6 +6,38 @@ Convention for experimental items: work that is complete and tested but has no c
 process may set it before then. One helper parses it: `__wine_experimental_enabled(name)` in `include/wine/experimental.h`. Each
 experimental entry below names its feature.
 
+## rpcrt4: RpcServerInqCallAttributesW/A and RpcServerInqBindingHandle (WO-A, Wine branch `claude/rpc-call-attributes` 08c53f94 and dde6169d, 2026-12-12)
+
+* `dlls/rpcrt4/rpc_binding.c`, `rpcrt4.spec`, `include/rpcasync.h`, `include/rpcdce.h`: the two exports were stubs
+  and `RpcServerInqBindingHandle` (Windows 8) was missing. The header gains the `RPC_CALL_ATTRIBUTES_V1/V2/V3` W and A
+  structures, `RPC_QUERY_*`, `RPC_CALL_STATUS_*`, `RpcCallType`, `RpcCallClientLocality` and
+  `RPC_CALL_LOCAL_ADDRESS_V1`, laid out as measured (64-bit V1 56, V2 112, V3 120 bytes; 32-bit 36, 84, 92).
+* Behaviour, from the host probe (`docs/probe-results/README.md`, second pass; ncalrpc, 64 and 32 bits): the version is
+  checked first (1 to 3, else `RPC_S_INVALID_ARG`), then the call (`RPC_S_NO_CALL_ACTIVE` outside one,
+  `RPC_S_INVALID_BINDING` for a client binding). The version's fields are always filled: authentication level and service
+  (`ncalrpc`: 6 and 10), NullSession, and from version 2 KernelModeCaller 0, ProtocolSequence, CallStatus 0, CallType
+  `rctNormal`, OpNum and InterfaceUuid. The names, ClientPID and IsClientLocal are filled only for their flags. Name
+  lengths are bytes with the terminating null for both forms; too small is `ERROR_MORE_DATA` with the length and the
+  buffer left alone. The client name is `DOMAIN\user` from its token (impersonation; a thread token the server already
+  had is put back). `ncalrpc` has no server name (length 0). Unknown flags and `RPC_QUERY_CLIENT_ID` change nothing;
+  `RPC_QUERY_CALL_LOCAL_ADDRESS` is `RPC_S_CANNOT_SUPPORT` with nothing filled (Windows gives the same on `ncalrpc`; the
+  TCP address is not implemented, FIXME).
+* **Only `ncalrpc` is measured.** For other protocol sequences the code fills the same fields by the same rules, and
+  `IsClientLocal` is `rcclClientUnknownLocality` (3) for any of them; none of that is checked against Windows yet.
+* `dlls/rpcrt4/rpcrt4_main.c`, `rpc_server.c`, `rpc_binding.h`: the server keeps the call's operation number in the
+  thread data beside the call handle (`RPCRT4_SetThreadCurrentCallOpNum`), set where the call is dispatched.
+* **ClientPID across the session 0 bridge is 0**: it is what `I_RpcBindingInqLocalClientPID` gives, and a client on the
+  other side of the bridge has no process id in session 0's wineserver, so the server sees 0, never another process's
+  id. A session 0 service that needs the caller's identity must use the token (impersonation), not the pid.
+* Why: WO-A (`docs/WO_RPC_CALL_ATTRIBUTES_AND_CREATION_DESCRIPTORS.md`).
+* Test: `dlls/rpcrt4/tests/server.c` `test_RpcServerInqCallAttributes` (an ncalrpc call in each ncalrpc client case):
+  versions, every flag, the W and A name lengths and too-small buffers, the local address, untouched fields, OpNum,
+  `RpcServerInqBindingHandle` (outside a call 1725 also for a NULL pointer; NULL in a call faults on Windows, so
+  that case is not run), and the statuses outside a call and for a client binding. Lab 2553 tests (20 todo, all older),
+  no failures of these checks at 64 and 32 bits. On the Windows host the file skips its server part when unelevated (firewall),
+  so the Windows side is the probe: its executables give the host's rows under Wine at both widths (README). Other
+  protocol sequences are not measured, so the test checks ncalrpc only.
+
 ## server: THREAD_SUSPEND_RESUME implies THREAD_RESUME (B271, Wine branch `claude/thread-resume-access` d715437f, 2026-12-12)
 
 * `server/thread.c` (`thread_map_access`): a thread handle granted `THREAD_SUSPEND_RESUME` is also granted
