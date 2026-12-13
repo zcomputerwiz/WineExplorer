@@ -445,12 +445,27 @@ Run: session 0 (`wex-s0-run`, LocalSystem), 64- and 32-bit, through `CreateProce
 `claude/wo-stored-sd` 148e0319 (the batch 1219 server) built with `-DWEX_B238_PP_LAB_TEST`. The image's own server
 was used for the shipped rows and put back afterwards. Rows: `docs/b238/wod-win8gate-s0-20261213.txt`.
 
+The gate (accepted by the reviewer, 2026-12-13):
+
 | Check | Shipped server | Lab server, 64-bit | Lab server, 32-bit |
 |---|---|---|---|
 | Creation | 577 (`STATUS_INVALID_IMAGE_HASH` from `ntcreate`) | ok | ok |
 | Child PEB byte 3: 0x02 protected / 0x40 light | | 1 / 0 | 1 / 0 |
-| Class 61, from the child and from its creator | | 0x52, length 1 | 0x52, length 1 |
-| Parent's `OpenProcess`: VM_READ / QUERY_LIMITED / TERMINATE | | 5 / 0x1000 / 0x1 | 5 / 0x1000 / 0x1 |
+
+Lab-only data, not part of the Windows 8 gate (build 9200 has no class 61, no `ProcessProtectionLevelInfo` and no
+protected flag in the extended basic information):
+
+| Query | Lab server, 64-bit | Lab server, 32-bit |
+|---|---|---|
+| Class 61, from the child and from its creator | 0x52, length 1 | 0x52, length 1 |
+| `GetProcessInformation(ProcessProtectionLevelInfo)` | 1 | 1 |
+| Extended basic information `IsProtectedProcess` | 1 | 1 |
+
+Lab rights, not yet compared with Windows (the reviewer measures the Windows rows after batch 1217):
+
+| Parent's `OpenProcess` | Lab server, 64-bit | Lab server, 32-bit |
+|---|---|---|
+| VM_READ / QUERY_LIMITED / TERMINATE | 5 / 0x1000 / 0x1 | 5 / 0x1000 / 0x1 |
 
 Both creation paths give the same rows. The rights that open alone are TERMINATE, SET_QUOTA, SUSPEND_RESUME,
 QUERY_LIMITED, SET_LIMITED and SYNCHRONIZE, and `MAXIMUM_ALLOWED` and the generic rights fail with 5; that is level 1's
