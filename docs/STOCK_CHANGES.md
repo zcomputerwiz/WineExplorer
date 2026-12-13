@@ -10014,3 +10014,20 @@ THREAD_RESUME on the thread (`0x101c00`). Thread opens by other processes are un
 
 Test: `scripts/b238-pp-probe.c` `create 0`..`8` and `ntcreate 0x52`, session 0, 64- and 32-bit, lab servers before and
 after (`docs/b238/wod-rights-r15-s0-20261213.txt`, `wod-rights-r16-s0-20261213.txt`; `docs/PROTECTED_PROCESSES_WO2.md`).
+
+## twinapi.appcore: AppVisibility (Snipping Tool's snip, Wine branch `claude/app-visibility` 8a813570, 2026-12-13)
+
+On `development` ba63d09f, one commit; merges cleanly onto 825c7274. `CLSID_AppVisibility`
+({7E5FE3D9-985F-4908-91F9-EE19F9FD1514}, registered in `activation_manager.rgs`) with `IAppVisibility` and
+`IAppVisibilityEvents` (added to `include/shobjidl.idl` as `local`: both take an HMONITOR, which Wine cannot marshal,
+so actxprxy generates no proxy for them). Snipping Tool creates it after its capture frame and fails fast without it.
+Like Windows 10 and later, every valid monitor reports MAV_NO_APP_VISIBLE and the launcher is never visible; sinks are
+kept and never called. Invalid monitors, Advise without a sink and Unadvise of an unknown cookie fail with
+E_INVALIDARG (as on Windows 11). The object is thread-safe and aggregates the free-threaded marshaler, so an apartment
+it is handed to calls it directly (there is no proxy to fall back on). Tests: new `twinapi.appcore/tests/visibility.c`
+(27 checks, including a hand-over from an STA to an MTA thread, which fails without the marshaler); the whole module
+passes at both widths with 0 failures.
+
+Checked in the lab (U1 candidate with Wine development d23375ac and WineExplorer df50a318 modules, XamlShim 0.3.12):
+wineboot registers the class in both registry views, and Snipping Tool 11.2609's New, a dragged 400x280 snip and its
+editor work end to end; the clipboard holds the snip as PNG and CF_DIB (400x280).
