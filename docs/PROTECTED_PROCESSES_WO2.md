@@ -18,7 +18,7 @@ every build, and with no protected process they change nothing.
 | Rules | `server/protection.c` (new) | dominance (type and signer; App only with App), the measured allowed sets per signer, the creator's `TERMINATE`, `protection_permits()`, the creator's narrowed handles, admission |
 | Admission | `protection_for_new_process()` | no attribute: unprotected; the flag alone or a type-0 byte with the flag: 577; `PROTECTION_LEVEL_SAME` resolved from the creator in the server (unprotected creator: an ordinary process, measured); a byte with the CodeGen, WinTcb or WinSystem signer: 577 (levels 0, 5, 6, measured); other bytes: 87 if malformed; then 577 in shipped builds, the level in the lab build (a protected creator must dominate the level it asks for) |
 | Granting paths | `handle.c` | `alloc_handle()` (every open and every checked allocation), the growth path of `duplicate_handle()` (for the caller and the destination), `DUPLICATE_MAKE_GLOBAL` refused for protected targets; since D1 every duplication is judged for the destination (`protection_duplicate_access()` in `duplicate_handle()`: same access narrowed, an explicit mask judged whole, a dominating destination keeps the mask), and so are inherited handles (`narrow_inherited_handles()`, called by `new_process` once the protection is set) |
-| Creation | `process.c`, `thread.c` | the creator's process and first-thread handles narrowed to the allowed set plus `TERMINATE` unless it dominates (measured `0x103901`/`0x101c03` on the base row); only the creator may create a protected process's initial thread |
+| Creation | `process.c`, `thread.c` | the creator's process and first-thread handles narrowed to the allowed set plus `TERMINATE` unless it dominates (`0x103901`/`0x101c03` on the base row; since 2026-12-13 clamped to Windows 8's creation mask, `0x101801`/`0x100c02`: "Protected-process rights as measured"); only the creator may create a protected process's initial thread |
 | Debug | `debugger.c`, `process.c` | a debug object records its creator's protection; `debug_process` attaches only when the caller and the object both dominate; an explicit debug object at creation must dominate; an inherited debugger is not attached to a protected child it does not dominate; `get_process_debug_info` needs `PROCESS_QUERY_INFORMATION` |
 | Jobs | `process.c` | an explicit job list needs `SET_QUOTA \| TERMINATE` on the new process for the creator (else the creation fails); since D2 so does an inherited job that would keep the process (the creation fails with 5); where breakaway lets it leave, nothing is joined |
 | Resume | `thread.c` | `resume_thread` accepts `THREAD_RESUME` alone, as Windows does: it is the right the base row's creator gets instead of `THREAD_SUSPEND_RESUME` |
@@ -461,13 +461,51 @@ protected flag in the extended basic information):
 | `GetProcessInformation(ProcessProtectionLevelInfo)` | 1 | 1 |
 | Extended basic information `IsProtectedProcess` | 1 | 1 |
 
-Lab rights, not yet compared with Windows (the reviewer measures the Windows rows after batch 1217):
+Rights at the time of the gate (batch 1219 server; superseded by the next section):
 
 | Parent's `OpenProcess` | Lab server, 64-bit | Lab server, 32-bit |
 |---|---|---|
 | VM_READ / QUERY_LIMITED / TERMINATE | 5 / 0x1000 / 0x1 | 5 / 0x1000 / 0x1 |
 
-Both creation paths give the same rows. The rights that open alone are TERMINATE, SET_QUOTA, SUSPEND_RESUME,
-QUERY_LIMITED, SET_LIMITED and SYNCHRONIZE, and `MAXIMUM_ALLOWED` and the generic rights fail with 5; that is level 1's
-set in the matrix above. The 32-bit child reads its own 32-bit PEB. Nothing else changed: no default, no image, no
+Both creation paths give the same rows. The rights that opened alone were TERMINATE, SET_QUOTA, SUSPEND_RESUME,
+QUERY_LIMITED, SET_LIMITED and SYNCHRONIZE, and `MAXIMUM_ALLOWED` and the generic rights failed with 5; that was level
+1's set in the matrix above. The 32-bit child reads its own 32-bit PEB. Nothing else changed: no default, no image, no
 code. This proves the signalling only, not kernel protection.
+
+### Protected-process rights as measured (2026-12-13)
+
+The SPP reviewer compared the lab's rights with Windows. In short: open-path rights from another process match the
+Windows 10+ measured set; Windows 8 has none (descriptor only); creator handle clamp matches Windows 8
+(0x101801 / 0x100c02).
+
+- **Opens by another process.** On the elevated Windows 11 host every protected process (smss, csrss, services,
+  wininit, MsMpEng) opens with SUSPEND_RESUME, QUERY_LIMITED, SET_LIMITED and SYNCHRONIZE only, with and without
+  SeDebugPrivilege; System (PP WinSystem) with QUERY_LIMITED and SYNCHRONIZE (rows:
+  `docs/probe-results/host-win11-pp-rights-elevated-20261213.txt` on `claude/wo-rpc-attrs-descriptors`). The lab
+  allowed TERMINATE and SET_QUOTA as well at the Windows, App and Authenticode signers; they are dropped. Windows 8
+  has no protection-based open mask: the target's descriptor alone decides. The default is the Windows 10+ set; there
+  is no compatibility-mode switch.
+- **The creator's handles.** A creator below the new process's level gets at most TERMINATE, SUSPEND_RESUME,
+  QUERY_LIMITED and SYNCHRONIZE on the process (0x101801) and SUSPEND_RESUME, SET_LIMITED, QUERY_LIMITED and
+  SYNCHRONIZE on the first thread (0x100c02): Windows 8's mask for MAXIMUM_ALLOWED. Wine's `CreateProcess` asks for
+  `*_ALL_ACCESS` where Windows asks for MAXIMUM_ALLOWED, so the clamp applies to every request. The light levels whose
+  thread set lacks THREAD_SUSPEND_RESUME (Antimalware, Lsa; no Windows 8 counterpart) keep THREAD_RESUME
+  (0x101c00), the only right their creator can resume the thread with. The creator's later opens keep TERMINATE.
+- **Threads opened by another process**: unchanged (not measured again).
+
+Wine `claude/wo-d-creatormask` ee19a649 (`server/protection.c`). Rows, session 0, both widths, `create 0`..`8` and
+`ntcreate 0x52` on the lab overlay: `docs/b238/wod-rights-r15-s0-20261213.txt` (before; and the clamp alone),
+`docs/b238/wod-rights-r16-s0-20261213.txt` (final). Every other row is unchanged:
+
+| Row (levels 1, 2, 7, 8, ntcreate 0x52 / levels 3, 4) | Before | Final |
+|---|---|---|
+| Creator's process handle (and its same-access duplicate) | `0x103901` (1, 2, 8, 0x52), `0x103801` (3, 4, 7) | `0x101801` |
+| Creator's thread handle (and its same-access duplicate) | `0x101c03` / `0x101c01` | `0x100c02` / `0x101c00` |
+| `AssignProcessToJobObject` with the creator's handle | ok (1, 2, 8, 0x52), 5 (3, 4, 7) | 5 |
+| Another process's `OpenProcess(TERMINATE)` | `0x1` (1, 2, 7, 8, 0x52), 5 (3, 4) | 5 |
+| Another process's `OpenProcess(SET_QUOTA)` | `0x100` (1, 2, 8, 0x52), 5 (3, 4, 7) | 5 |
+| The creator resumes the child; the child's PEB bits | ok; as before | ok; as before |
+
+A job given at creation now fails with 5 at every level (it needs SET_QUOTA, as before at levels 3, 4 and 7). Nothing
+in the suites, cleanup or teardown opens a protected process: only a `-DWEX_B238_PP_LAB_TEST` server creates one, and
+only the probe uses it; the probe ends its children through the creator's handle.

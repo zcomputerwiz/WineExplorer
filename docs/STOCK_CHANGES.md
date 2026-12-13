@@ -9933,3 +9933,18 @@ Test: host rows `docs/probe-results/host-win11-setnamed-inherit-20261212.txt` an
 stored-descriptor server `wine-woai-s0-20261212.txt` and `wine-woai-flags-s0-20261212.txt` (equal to the host apart from the owner and the parent's own ACEs), the user's
 prefix `wine-woai-user-20261212.txt` (read-back and modes unchanged); advapi32 `security` (a `todo_wine` row for
 0x400, read back from the mode outside a stored descriptor): the same failures at both widths.
+
+## server: protected-process rights as measured (BWO-7, Wine branch `claude/wo-d-creatormask` ee19a649, 2026-12-13)
+
+`server/protection.c` (`allowed_access`, `protection_creator_access`), comments in `process.c` and `thread.c`.
+Another process opens a protected process with SUSPEND_RESUME, QUERY_LIMITED, SET_LIMITED and SYNCHRONIZE only, at
+every signer but WinSystem (QUERY_LIMITED and SYNCHRONIZE, unchanged): TERMINATE and SET_QUOTA are dropped for the
+Windows, App and Authenticode signers, matching the Windows 10+ measured set (elevated Windows 11 host, with and
+without SeDebugPrivilege). The creator's handles to a protected child it does not dominate are clamped to Windows 8's
+creation mask, `0x101801` on the process and `0x100c02` on the first thread, for every requested access (Wine's
+`CreateProcess` asks for `*_ALL_ACCESS` where Windows asks for MAXIMUM_ALLOWED); light Antimalware and Lsa keep
+THREAD_RESUME on the thread (`0x101c00`). Thread opens by other processes are unchanged. Only a server built with
+`-DWEX_B238_PP_LAB_TEST` creates a protected process, so shipped behaviour does not change.
+
+Test: `scripts/b238-pp-probe.c` `create 0`..`8` and `ntcreate 0x52`, session 0, 64- and 32-bit, lab servers before and
+after (`docs/b238/wod-rights-r15-s0-20261213.txt`, `wod-rights-r16-s0-20261213.txt`; `docs/PROTECTED_PROCESSES_WO2.md`).
