@@ -1379,9 +1379,10 @@ HOLD=$!
 for i in $(seq 1 100); do pgrep -u "$STD" -x wineserver >/dev/null && break; sleep 0.1; done
 elev_hold_evidence() {
     if kill -0 "$HOLD" 2>/dev/null; then echo "holding probe: still running" >&2; else echo "holding probe: exited" >&2; fi
-    echo "--- holding probe's output" >&2; cat "$ROOT/elev-hold.log" >&2
-    echo "--- processes of $STD" >&2; ps -o pid,ppid,stat,etime,args -u "$STD" >&2
-    echo "--- session 0's log (last 20 lines)" >&2; tail -20 "$ROOT/session0.log" >&2
+    # every command may fail (ps exits 1 when the user has no process left, b1218b): the evidence is printed in full
+    echo "--- holding probe's output" >&2; cat "$ROOT/elev-hold.log" >&2 || true
+    echo "--- processes of $STD" >&2; ps -o pid,ppid,stat,etime,args -u "$STD" >&2 || echo "(none)" >&2
+    echo "--- session 0's log (last 40 lines)" >&2; tail -40 "$ROOT/session0.log" >&2 || true
 }
 pgrep -u "$STD" -x wineserver >/dev/null || { elev_hold_evidence; fail "the user's server did not start before the same-policy restart"; }
 s0_stop; s0_start
