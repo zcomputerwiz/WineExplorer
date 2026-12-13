@@ -9779,13 +9779,13 @@ returns the sentinel too.
 
 Tests: `user32:win` `test_no_redirection_bitmap_dc` (a plain window and a child with the style under it keep their painting; a
 no-redirection top-level and its child give `CLR_INVALID`; the cache gives a plain window a normal DC after one without); `dcomp`
-`test_plain_toplevel`: a GDI fill into a composition popup does not show. Without the change the user32 test has 2 failures (4
-with the two earlier failures of the lab's Xvfb run, `win.c:10785` and `:10786`, which are not this change's); the dcomp check also
+`test_plain_toplevel`: a GDI fill into a composition popup does not show. Without the change `user32:win` has 4 failures, with it 2: `win.c:10785` and `:10786` (transparent window hit testing),
+which are not this change's and are in the run either way; the dcomp check also
 passes without it, because BNPAD-31's repaint draws the kept composition over the application's flush, so it guards the
 behaviour and does not separate before from after.
 
-Verification (wexbuild, Xvfb :95, fresh prefix, x86_64 and i386, `WINEDEBUG=-all`): a probe exe from `scripts` of the lab, the
-Windows host's numbers above against Wine with the change: top and child `GetPixel` `CLR_INVALID`, a swap chain stays
+Verification (wexbuild, Xvfb :95, fresh prefix, x86_64 and i386, `WINEDEBUG=-all`): a small probe program (the one run on the
+Windows host, lab-only, not in the repository), the host's numbers above against Wine with the change: top and child `GetPixel` `CLR_INVALID`, a swap chain stays
 magenta over a GDI fill with composition on (the host: magenta). `user32:win` 2 failures (the two named above, as before),
 `dcomp` composition off: 0 failures, composition on: one failure, `dcomp.c:3122` (`test_dwm_alpha_gl`, screen pixel 95ff25),
 which is there without the change too (4 runs, 2 per width); graphicscapture `capture`, composition off and on: 316 to 317
