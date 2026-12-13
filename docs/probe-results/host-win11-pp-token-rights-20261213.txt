@@ -1,0 +1,153 @@
+os: 10.0.26300.0  user: deepthought\owner
+SeDebugPrivilege enable result (0 = enabled): 0
+ROW System pid 4 proc=0x1000 | process open ok, protection byte 0x72
+ROW System pid 4 proc=0x1000 token ASSIGN_PRIMARY | fail err=5
+ROW System pid 4 proc=0x1000 token DUPLICATE | fail err=5
+ROW System pid 4 proc=0x1000 token IMPERSONATE | fail err=5
+ROW System pid 4 proc=0x1000 token QUERY | fail err=5
+ROW System pid 4 proc=0x1000 token QUERY_SOURCE | fail err=5
+ROW System pid 4 proc=0x1000 token ADJUST_PRIVILEGES | fail err=5
+ROW System pid 4 proc=0x1000 token ADJUST_GROUPS | fail err=5
+ROW System pid 4 proc=0x1000 token ADJUST_DEFAULT | fail err=5
+ROW System pid 4 proc=0x1000 token ADJUST_SESSIONID | fail err=5
+ROW System pid 4 proc=0x1000 token READ_CONTROL | ok
+ROW System pid 4 proc=0x1000 token MAXIMUM_ALLOWED | ok
+ROW System pid 4 proc=0x1400 | process open fail err=5
+ROW smss pid 924 proc=0x1000 | process open ok, protection byte 0x61
+ROW smss pid 924 proc=0x1000 token ASSIGN_PRIMARY | fail err=5
+ROW smss pid 924 proc=0x1000 token DUPLICATE | ok
+ROW smss pid 924 proc=0x1000 token IMPERSONATE | ok
+ROW smss pid 924 proc=0x1000 token QUERY | ok
+ROW smss pid 924 proc=0x1000 token QUERY_SOURCE | ok
+ROW smss pid 924 proc=0x1000 token ADJUST_PRIVILEGES | fail err=5
+ROW smss pid 924 proc=0x1000 token ADJUST_GROUPS | fail err=5
+ROW smss pid 924 proc=0x1000 token ADJUST_DEFAULT | fail err=5
+ROW smss pid 924 proc=0x1000 token ADJUST_SESSIONID | fail err=5
+ROW smss pid 924 proc=0x1000 token READ_CONTROL | ok
+ROW smss pid 924 proc=0x1000 token MAXIMUM_ALLOWED | ok
+ROW smss pid 924 proc=0x1400 | process open fail err=5
+ROW csrss pid 1344 proc=0x1000 | process open ok, protection byte 0x61
+ROW csrss pid 1344 proc=0x1000 token ASSIGN_PRIMARY | fail err=5
+ROW csrss pid 1344 proc=0x1000 token DUPLICATE | ok
+ROW csrss pid 1344 proc=0x1000 token IMPERSONATE | ok
+ROW csrss pid 1344 proc=0x1000 token QUERY | ok
+ROW csrss pid 1344 proc=0x1000 token QUERY_SOURCE | ok
+ROW csrss pid 1344 proc=0x1000 token ADJUST_PRIVILEGES | fail err=5
+ROW csrss pid 1344 proc=0x1000 token ADJUST_GROUPS | fail err=5
+ROW csrss pid 1344 proc=0x1000 token ADJUST_DEFAULT | fail err=5
+ROW csrss pid 1344 proc=0x1000 token ADJUST_SESSIONID | fail err=5
+ROW csrss pid 1344 proc=0x1000 token READ_CONTROL | ok
+ROW csrss pid 1344 proc=0x1000 token MAXIMUM_ALLOWED | ok
+ROW csrss pid 1344 proc=0x1400 | process open fail err=5
+ROW wininit pid 1468 proc=0x1000 | process open ok, protection byte 0x61
+ROW wininit pid 1468 proc=0x1000 token ASSIGN_PRIMARY | fail err=5
+ROW wininit pid 1468 proc=0x1000 token DUPLICATE | ok
+ROW wininit pid 1468 proc=0x1000 token IMPERSONATE | ok
+ROW wininit pid 1468 proc=0x1000 token QUERY | ok
+ROW wininit pid 1468 proc=0x1000 token QUERY_SOURCE | ok
+ROW wininit pid 1468 proc=0x1000 token ADJUST_PRIVILEGES | fail err=5
+ROW wininit pid 1468 proc=0x1000 token ADJUST_GROUPS | fail err=5
+ROW wininit pid 1468 proc=0x1000 token ADJUST_DEFAULT | fail err=5
+ROW wininit pid 1468 proc=0x1000 token ADJUST_SESSIONID | fail err=5
+ROW wininit pid 1468 proc=0x1000 token READ_CONTROL | ok
+ROW wininit pid 1468 proc=0x1000 token MAXIMUM_ALLOWED | ok
+ROW wininit pid 1468 proc=0x1400 | process open fail err=5
+ROW services pid 1592 proc=0x1000 | process open ok, protection byte 0x61
+ROW services pid 1592 proc=0x1000 token ASSIGN_PRIMARY | fail err=5
+ROW services pid 1592 proc=0x1000 token DUPLICATE | ok
+ROW services pid 1592 proc=0x1000 token IMPERSONATE | ok
+ROW services pid 1592 proc=0x1000 token QUERY | ok
+ROW services pid 1592 proc=0x1000 token QUERY_SOURCE | ok
+ROW services pid 1592 proc=0x1000 token ADJUST_PRIVILEGES | fail err=5
+ROW services pid 1592 proc=0x1000 token ADJUST_GROUPS | fail err=5
+ROW services pid 1592 proc=0x1000 token ADJUST_DEFAULT | fail err=5
+ROW services pid 1592 proc=0x1000 token ADJUST_SESSIONID | fail err=5
+ROW services pid 1592 proc=0x1000 token READ_CONTROL | ok
+ROW services pid 1592 proc=0x1000 token MAXIMUM_ALLOWED | ok
+ROW services pid 1592 proc=0x1400 | process open fail err=5
+ROW MsMpEng pid 4360 proc=0x1000 | process open ok, protection byte 0x31
+ROW MsMpEng pid 4360 proc=0x1000 token ASSIGN_PRIMARY | fail err=5
+ROW MsMpEng pid 4360 proc=0x1000 token DUPLICATE | fail err=5
+ROW MsMpEng pid 4360 proc=0x1000 token IMPERSONATE | fail err=5
+ROW MsMpEng pid 4360 proc=0x1000 token QUERY | ok
+ROW MsMpEng pid 4360 proc=0x1000 token QUERY_SOURCE | fail err=5
+ROW MsMpEng pid 4360 proc=0x1000 token ADJUST_PRIVILEGES | fail err=5
+ROW MsMpEng pid 4360 proc=0x1000 token ADJUST_GROUPS | fail err=5
+ROW MsMpEng pid 4360 proc=0x1000 token ADJUST_DEFAULT | fail err=5
+ROW MsMpEng pid 4360 proc=0x1000 token ADJUST_SESSIONID | fail err=5
+ROW MsMpEng pid 4360 proc=0x1000 token READ_CONTROL | fail err=5
+ROW MsMpEng pid 4360 proc=0x1000 token MAXIMUM_ALLOWED | ok
+ROW MsMpEng pid 4360 proc=0x1400 | process open fail err=5
+ROW lsass pid 1644 proc=0x1000 | process open ok, protection byte 0x8
+ROW lsass pid 1644 proc=0x1000 token ASSIGN_PRIMARY | ok
+ROW lsass pid 1644 proc=0x1000 token DUPLICATE | ok
+ROW lsass pid 1644 proc=0x1000 token IMPERSONATE | ok
+ROW lsass pid 1644 proc=0x1000 token QUERY | ok
+ROW lsass pid 1644 proc=0x1000 token QUERY_SOURCE | ok
+ROW lsass pid 1644 proc=0x1000 token ADJUST_PRIVILEGES | fail err=5
+ROW lsass pid 1644 proc=0x1000 token ADJUST_GROUPS | fail err=5
+ROW lsass pid 1644 proc=0x1000 token ADJUST_DEFAULT | fail err=5
+ROW lsass pid 1644 proc=0x1000 token ADJUST_SESSIONID | fail err=5
+ROW lsass pid 1644 proc=0x1000 token READ_CONTROL | ok
+ROW lsass pid 1644 proc=0x1000 token MAXIMUM_ALLOWED | ok
+ROW lsass pid 1644 proc=0x1400 | process open ok, protection byte 0x8
+ROW lsass pid 1644 proc=0x1400 token ASSIGN_PRIMARY | ok
+ROW lsass pid 1644 proc=0x1400 token DUPLICATE | ok
+ROW lsass pid 1644 proc=0x1400 token IMPERSONATE | ok
+ROW lsass pid 1644 proc=0x1400 token QUERY | ok
+ROW lsass pid 1644 proc=0x1400 token QUERY_SOURCE | ok
+ROW lsass pid 1644 proc=0x1400 token ADJUST_PRIVILEGES | fail err=5
+ROW lsass pid 1644 proc=0x1400 token ADJUST_GROUPS | fail err=5
+ROW lsass pid 1644 proc=0x1400 token ADJUST_DEFAULT | fail err=5
+ROW lsass pid 1644 proc=0x1400 token ADJUST_SESSIONID | fail err=5
+ROW lsass pid 1644 proc=0x1400 token READ_CONTROL | ok
+ROW lsass pid 1644 proc=0x1400 token MAXIMUM_ALLOWED | ok
+ROW explorer pid 13968 proc=0x1000 | process open ok, protection byte 0x0
+ROW explorer pid 13968 proc=0x1000 token ASSIGN_PRIMARY | ok
+ROW explorer pid 13968 proc=0x1000 token DUPLICATE | ok
+ROW explorer pid 13968 proc=0x1000 token IMPERSONATE | ok
+ROW explorer pid 13968 proc=0x1000 token QUERY | ok
+ROW explorer pid 13968 proc=0x1000 token QUERY_SOURCE | ok
+ROW explorer pid 13968 proc=0x1000 token ADJUST_PRIVILEGES | ok
+ROW explorer pid 13968 proc=0x1000 token ADJUST_GROUPS | ok
+ROW explorer pid 13968 proc=0x1000 token ADJUST_DEFAULT | ok
+ROW explorer pid 13968 proc=0x1000 token ADJUST_SESSIONID | ok
+ROW explorer pid 13968 proc=0x1000 token READ_CONTROL | ok
+ROW explorer pid 13968 proc=0x1000 token MAXIMUM_ALLOWED | ok
+ROW explorer pid 13968 proc=0x1400 | process open ok, protection byte 0x0
+ROW explorer pid 13968 proc=0x1400 token ASSIGN_PRIMARY | ok
+ROW explorer pid 13968 proc=0x1400 token DUPLICATE | ok
+ROW explorer pid 13968 proc=0x1400 token IMPERSONATE | ok
+ROW explorer pid 13968 proc=0x1400 token QUERY | ok
+ROW explorer pid 13968 proc=0x1400 token QUERY_SOURCE | ok
+ROW explorer pid 13968 proc=0x1400 token ADJUST_PRIVILEGES | ok
+ROW explorer pid 13968 proc=0x1400 token ADJUST_GROUPS | ok
+ROW explorer pid 13968 proc=0x1400 token ADJUST_DEFAULT | ok
+ROW explorer pid 13968 proc=0x1400 token ADJUST_SESSIONID | ok
+ROW explorer pid 13968 proc=0x1400 token READ_CONTROL | ok
+ROW explorer pid 13968 proc=0x1400 token MAXIMUM_ALLOWED | ok
+ROW self pid 37068 proc=0x1000 | process open ok, protection byte 0x0
+ROW self pid 37068 proc=0x1000 token ASSIGN_PRIMARY | ok
+ROW self pid 37068 proc=0x1000 token DUPLICATE | ok
+ROW self pid 37068 proc=0x1000 token IMPERSONATE | ok
+ROW self pid 37068 proc=0x1000 token QUERY | ok
+ROW self pid 37068 proc=0x1000 token QUERY_SOURCE | ok
+ROW self pid 37068 proc=0x1000 token ADJUST_PRIVILEGES | ok
+ROW self pid 37068 proc=0x1000 token ADJUST_GROUPS | ok
+ROW self pid 37068 proc=0x1000 token ADJUST_DEFAULT | ok
+ROW self pid 37068 proc=0x1000 token ADJUST_SESSIONID | ok
+ROW self pid 37068 proc=0x1000 token READ_CONTROL | ok
+ROW self pid 37068 proc=0x1000 token MAXIMUM_ALLOWED | ok
+ROW self pid 37068 proc=0x1400 | process open ok, protection byte 0x0
+ROW self pid 37068 proc=0x1400 token ASSIGN_PRIMARY | ok
+ROW self pid 37068 proc=0x1400 token DUPLICATE | ok
+ROW self pid 37068 proc=0x1400 token IMPERSONATE | ok
+ROW self pid 37068 proc=0x1400 token QUERY | ok
+ROW self pid 37068 proc=0x1400 token QUERY_SOURCE | ok
+ROW self pid 37068 proc=0x1400 token ADJUST_PRIVILEGES | ok
+ROW self pid 37068 proc=0x1400 token ADJUST_GROUPS | ok
+ROW self pid 37068 proc=0x1400 token ADJUST_DEFAULT | ok
+ROW self pid 37068 proc=0x1400 token ADJUST_SESSIONID | ok
+ROW self pid 37068 proc=0x1400 token READ_CONTROL | ok
+ROW self pid 37068 proc=0x1400 token MAXIMUM_ALLOWED | ok
+DONE
