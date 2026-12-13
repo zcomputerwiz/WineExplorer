@@ -1,4 +1,4 @@
-# Windows 11 26300 host, sdprobe (scripts/probe-stored-sd.c) as the signed-in user (not elevated), 2026-12-13; the scenarios are listed in docs/STORED_FILE_DESCRIPTORS.md ("Store directories")
+# Windows 11 26300 host, sdprobe (scripts/probe-stored-sd.c) as the signed-in user (not elevated), 2026-12-13; the scenarios are listed in docs/STORED_FILE_DESCRIPTORS.md ("Directories created component by component")
 === parent 1 P(A;OICI;GR;;;BO)(A;OICI;FA;;;WD)
 ROW mkdir: control 0x9004 (protected 1)
 ROW mkdir: ace 0 type 0 flags 0x03 mask 0x00120089 sid S-1-5-32-551

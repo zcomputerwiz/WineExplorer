@@ -1,4 +1,4 @@
-# Windows 11 26300 host, sdprobe (scripts/probe-stored-sd.c) as the signed-in user (not elevated), 2026-12-13; the scenarios are listed in docs/STORED_FILE_DESCRIPTORS.md ("Store directories")
+# Windows 11 26300 host, sdprobe (scripts/probe-stored-sd.c) as the signed-in user (not elevated), 2026-12-13; the scenarios are listed in docs/STORED_FILE_DESCRIPTORS.md ("Directories created component by component")
 === 64 A: parent created with a protected DACL (P), then a file and a subdir in it
 ROW mkdir | 1 error 0
 ROW mkdir: owner <host-user>

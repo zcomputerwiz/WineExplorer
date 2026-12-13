@@ -1,4 +1,4 @@
-# Windows 11 26300 host, sdprobe (scripts/probe-stored-sd.c) as the signed-in user (not elevated), 2026-12-13; the scenarios are listed in docs/STORED_FILE_DESCRIPTORS.md ("Store directories")
+# Windows 11 26300 host, sdprobe (scripts/probe-stored-sd.c) as the signed-in user (not elevated), 2026-12-13; the scenarios are listed in docs/STORED_FILE_DESCRIPTORS.md ("Directories created component by component")
 === 64 create with generic rights: GR on OICI, GA on an inherit-only CI, GW on a plain ACE
 ROW mkdir | 1 error 0
 ROW mkdir: owner <host-user>

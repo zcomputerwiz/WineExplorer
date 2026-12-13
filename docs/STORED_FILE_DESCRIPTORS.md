@@ -299,13 +299,12 @@ The run-to-run spread (600-1000 µs within one series) is larger than any differ
 two shipped series. Under a stored parent, 1000 creates took 320 µs (64-bit) and 396 µs (32-bit) per create against
 293-331 µs for the same burst without one.
 
-## Store directories (2026-12-13)
+## Directories created component by component (2026-12-13)
 
-The SPP reviewer's description of how the licensing service creates its store: each path component in turn, the
-intermediate parents with NULL security and only the last component with the store descriptor (protected, every ACE
-OI/CI: SYSTEM and Administrators full, the service SID modify-style 0x1301bf, Backup Operators `GENERIC_READ`); an
-existing directory is skipped and its ACL is not repaired. The reviewer asked WO-B to check that only the leaf gets the
-descriptor and that an existing directory is left alone. LocalService (`LS`) stands in for the service SID.
+A directory path created one component at a time, the intermediate parents with NULL security and only the last
+component with a protected descriptor whose ACEs are all OI/CI (SYSTEM and Administrators full, a service-style SID
+0x1301bf, Backup Operators `GENERIC_READ`), then created again over existing directories (SPP reviewer's WO-B check: only
+the leaf gets the descriptor, an existing directory is left alone). LocalService (`LS`) stands in for the service SID.
 
 Scenarios (`sdprobe` `mkdir`/`mkfile`/`setdacl`/`show`), on the host as the signed-in user and in session 0 in the lab:
 
@@ -330,13 +329,12 @@ Scenarios (`sdprobe` `mkdir`/`mkfile`/`setdacl`/`show`), on the host as the sign
 | Children of a protected parent | 0x8004, inherited ACEs 0x10 / 0x13 | same | same |
 
 The intermediate parents are the one row that still differs, and it is step 1's design: a directory created without a
-descriptor under a parent without a stored one (here `C:\ProgramData`) reads back from its mode. The reviewer's order of
-events does not read them back.
+descriptor under a parent without a stored one (here `C:\ProgramData`) reads back from its mode.
 
 One host row is not explained and not reproduced: when the parent's inheritable ACEs grant the (non-elevated) creating
 user nothing, the new file came back protected (0x9004) with the inherited ACEs as explicit ones (flags 0), in two of
-the five mixed parents (`host-win11-store-inh2-20261213.txt`). The service creates its store as SYSTEM, whom the store
-DACL grants full access, so the store does not meet this case.
+the five mixed parents (`host-win11-store-inh2-20261213.txt`). In session 0 the creator is SYSTEM, whom these DACLs grant full
+access, so the lab rows do not meet this case.
 
 Fix (Wine `claude/wo-store-generic` 5f74215a, off development d23375ac): `server/stored_sd.c` maps generic rights in a
 supplied DACL's ACEs that are not inherit-only; `dlls/advapi32/security.c` (`add_explicit_aces`, `explicit_dacl`) splits
