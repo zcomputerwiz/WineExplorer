@@ -9769,6 +9769,13 @@ graphicscapture), so with composition off a GDI fill over a GL swap chain is sti
 `DCX_WINE_COMPOSITION` is part of the DC cache match and always makes a cache DC (`DCX_CACHE` is added), so the composition never
 gets a window's own or class DC (`CS_OWNDC`, `CS_CLASSDC`): that would give the application's long-held DC the surface.
 
+The drop applies only with composition on (`dwm_composition_enabled` in dce.c, dwmapi's `DwmIsCompositionEnabled` rule: the
+`Composition` and `DwmService` values of `Software\WineExplorer\Shell` when both exist, else Windows 8.1 or later), read once
+per process like dwmapi does. With composition off nothing hides such a window, and Notepad's WinUI popups were never painted
+(UWP agent, 5 of 5 runs). The value does not change in a running process, so an existing window's DCs behave the same
+before and after a registry change; it applies to processes started later. Test: `user32:win` reads the same values and
+expects the fill to stay visible with composition off (lab: both widths, composition default, on and `Composition=0`).
+
 `DCX_WINE_COMPOSITION` (`include/wine/dcomp_underlay.h`, 0x08000000, not defined by Windows' headers or by `winuser.h`): the DC
 keeps the window's surface. Passed by the composition's own users: wined3d's swap chain DC (`GetDCEx` at creation), the GDI
 presentation and repaint of a swap chain and of a composition target, and its readbacks of the window's pixels; and
