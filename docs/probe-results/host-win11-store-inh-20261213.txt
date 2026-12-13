@@ -1,0 +1,129 @@
+# Windows 11 26300 host, sdprobe (scripts/probe-stored-sd.c) as the signed-in user (not elevated), 2026-12-13; the scenarios are listed in docs/STORED_FILE_DESCRIPTORS.md ("Store directories")
+=== 64 A: parent created with a protected DACL (P), then a file and a subdir in it
+ROW mkdir | 1 error 0
+ROW mkdir: owner <host-user>
+ROW mkdir: control 0x9004 (protected 1)
+ROW mkdir: ace 0 type 0 flags 0x03 mask 0x001f01ff sid S-1-5-18
+ROW mkdir: ace 1 type 0 flags 0x03 mask 0x001f01ff sid S-1-5-32-544
+ROW mkdir: ace 2 type 0 flags 0x03 mask 0x001f01ff sid S-1-1-0
+ROW mkfile | 1 error 0
+ROW mkfile: owner <host-user>
+ROW mkfile: control 0x8004 (protected 0)
+ROW mkfile: ace 0 type 0 flags 0x10 mask 0x001f01ff sid S-1-5-18
+ROW mkfile: ace 1 type 0 flags 0x10 mask 0x001f01ff sid S-1-5-32-544
+ROW mkfile: ace 2 type 0 flags 0x10 mask 0x001f01ff sid S-1-1-0
+ROW mkdir | 1 error 0
+ROW mkdir: owner <host-user>
+ROW mkdir: control 0x8004 (protected 0)
+ROW mkdir: ace 0 type 0 flags 0x13 mask 0x001f01ff sid S-1-5-18
+ROW mkdir: ace 1 type 0 flags 0x13 mask 0x001f01ff sid S-1-5-32-544
+ROW mkdir: ace 2 type 0 flags 0x13 mask 0x001f01ff sid S-1-1-0
+=== 64 B: parent created with PAI
+ROW mkdir | 1 error 0
+ROW mkdir: owner <host-user>
+ROW mkdir: control 0x9004 (protected 1)
+ROW mkdir: ace 0 type 0 flags 0x03 mask 0x001f01ff sid S-1-5-18
+ROW mkdir: ace 1 type 0 flags 0x03 mask 0x001f01ff sid S-1-5-32-544
+ROW mkdir: ace 2 type 0 flags 0x03 mask 0x001f01ff sid S-1-1-0
+ROW mkfile | 1 error 0
+ROW mkfile: owner <host-user>
+ROW mkfile: control 0x8004 (protected 0)
+ROW mkfile: ace 0 type 0 flags 0x10 mask 0x001f01ff sid S-1-5-18
+ROW mkfile: ace 1 type 0 flags 0x10 mask 0x001f01ff sid S-1-5-32-544
+ROW mkfile: ace 2 type 0 flags 0x10 mask 0x001f01ff sid S-1-1-0
+=== 64 C: parent created with an unprotected DACL
+ROW mkdir | 1 error 0
+ROW mkdir: owner <host-user>
+ROW mkdir: control 0x9004 (protected 1)
+ROW mkdir: ace 0 type 0 flags 0x03 mask 0x001f01ff sid S-1-5-18
+ROW mkdir: ace 1 type 0 flags 0x03 mask 0x001f01ff sid S-1-5-32-544
+ROW mkdir: ace 2 type 0 flags 0x03 mask 0x001f01ff sid S-1-1-0
+ROW mkfile | 1 error 0
+ROW mkfile: owner <host-user>
+ROW mkfile: control 0x8004 (protected 0)
+ROW mkfile: ace 0 type 0 flags 0x10 mask 0x001f01ff sid S-1-5-18
+ROW mkfile: ace 1 type 0 flags 0x10 mask 0x001f01ff sid S-1-5-32-544
+ROW mkfile: ace 2 type 0 flags 0x10 mask 0x001f01ff sid S-1-1-0
+ROW mkdir | 1 error 0
+ROW mkdir: owner <host-user>
+ROW mkdir: control 0x8004 (protected 0)
+ROW mkdir: ace 0 type 0 flags 0x13 mask 0x001f01ff sid S-1-5-18
+ROW mkdir: ace 1 type 0 flags 0x13 mask 0x001f01ff sid S-1-5-32-544
+ROW mkdir: ace 2 type 0 flags 0x13 mask 0x001f01ff sid S-1-1-0
+=== 64 D: parent created with AI only
+ROW mkdir | 1 error 0
+ROW mkdir: owner <host-user>
+ROW mkdir: control 0x9004 (protected 1)
+ROW mkdir: ace 0 type 0 flags 0x03 mask 0x001f01ff sid S-1-5-18
+ROW mkdir: ace 1 type 0 flags 0x03 mask 0x001f01ff sid S-1-5-32-544
+ROW mkdir: ace 2 type 0 flags 0x03 mask 0x001f01ff sid S-1-1-0
+ROW mkfile | 1 error 0
+ROW mkfile: owner <host-user>
+ROW mkfile: control 0x8004 (protected 0)
+ROW mkfile: ace 0 type 0 flags 0x10 mask 0x001f01ff sid S-1-5-18
+ROW mkfile: ace 1 type 0 flags 0x10 mask 0x001f01ff sid S-1-5-32-544
+ROW mkfile: ace 2 type 0 flags 0x10 mask 0x001f01ff sid S-1-1-0
+=== 32 A: parent created with a protected DACL (P), then a file and a subdir in it
+ROW mkdir | 1 error 0
+ROW mkdir: owner <host-user>
+ROW mkdir: control 0x9004 (protected 1)
+ROW mkdir: ace 0 type 0 flags 0x03 mask 0x001f01ff sid S-1-5-18
+ROW mkdir: ace 1 type 0 flags 0x03 mask 0x001f01ff sid S-1-5-32-544
+ROW mkdir: ace 2 type 0 flags 0x03 mask 0x001f01ff sid S-1-1-0
+ROW mkfile | 1 error 0
+ROW mkfile: owner <host-user>
+ROW mkfile: control 0x8004 (protected 0)
+ROW mkfile: ace 0 type 0 flags 0x10 mask 0x001f01ff sid S-1-5-18
+ROW mkfile: ace 1 type 0 flags 0x10 mask 0x001f01ff sid S-1-5-32-544
+ROW mkfile: ace 2 type 0 flags 0x10 mask 0x001f01ff sid S-1-1-0
+ROW mkdir | 1 error 0
+ROW mkdir: owner <host-user>
+ROW mkdir: control 0x8004 (protected 0)
+ROW mkdir: ace 0 type 0 flags 0x13 mask 0x001f01ff sid S-1-5-18
+ROW mkdir: ace 1 type 0 flags 0x13 mask 0x001f01ff sid S-1-5-32-544
+ROW mkdir: ace 2 type 0 flags 0x13 mask 0x001f01ff sid S-1-1-0
+=== 32 B: parent created with PAI
+ROW mkdir | 1 error 0
+ROW mkdir: owner <host-user>
+ROW mkdir: control 0x9004 (protected 1)
+ROW mkdir: ace 0 type 0 flags 0x03 mask 0x001f01ff sid S-1-5-18
+ROW mkdir: ace 1 type 0 flags 0x03 mask 0x001f01ff sid S-1-5-32-544
+ROW mkdir: ace 2 type 0 flags 0x03 mask 0x001f01ff sid S-1-1-0
+ROW mkfile | 1 error 0
+ROW mkfile: owner <host-user>
+ROW mkfile: control 0x8004 (protected 0)
+ROW mkfile: ace 0 type 0 flags 0x10 mask 0x001f01ff sid S-1-5-18
+ROW mkfile: ace 1 type 0 flags 0x10 mask 0x001f01ff sid S-1-5-32-544
+ROW mkfile: ace 2 type 0 flags 0x10 mask 0x001f01ff sid S-1-1-0
+=== 32 C: parent created with an unprotected DACL
+ROW mkdir | 1 error 0
+ROW mkdir: owner <host-user>
+ROW mkdir: control 0x9004 (protected 1)
+ROW mkdir: ace 0 type 0 flags 0x03 mask 0x001f01ff sid S-1-5-18
+ROW mkdir: ace 1 type 0 flags 0x03 mask 0x001f01ff sid S-1-5-32-544
+ROW mkdir: ace 2 type 0 flags 0x03 mask 0x001f01ff sid S-1-1-0
+ROW mkfile | 1 error 0
+ROW mkfile: owner <host-user>
+ROW mkfile: control 0x8004 (protected 0)
+ROW mkfile: ace 0 type 0 flags 0x10 mask 0x001f01ff sid S-1-5-18
+ROW mkfile: ace 1 type 0 flags 0x10 mask 0x001f01ff sid S-1-5-32-544
+ROW mkfile: ace 2 type 0 flags 0x10 mask 0x001f01ff sid S-1-1-0
+ROW mkdir | 1 error 0
+ROW mkdir: owner <host-user>
+ROW mkdir: control 0x8004 (protected 0)
+ROW mkdir: ace 0 type 0 flags 0x13 mask 0x001f01ff sid S-1-5-18
+ROW mkdir: ace 1 type 0 flags 0x13 mask 0x001f01ff sid S-1-5-32-544
+ROW mkdir: ace 2 type 0 flags 0x13 mask 0x001f01ff sid S-1-1-0
+=== 32 D: parent created with AI only
+ROW mkdir | 1 error 0
+ROW mkdir: owner <host-user>
+ROW mkdir: control 0x9004 (protected 1)
+ROW mkdir: ace 0 type 0 flags 0x03 mask 0x001f01ff sid S-1-5-18
+ROW mkdir: ace 1 type 0 flags 0x03 mask 0x001f01ff sid S-1-5-32-544
+ROW mkdir: ace 2 type 0 flags 0x03 mask 0x001f01ff sid S-1-1-0
+ROW mkfile | 1 error 0
+ROW mkfile: owner <host-user>
+ROW mkfile: control 0x8004 (protected 0)
+ROW mkfile: ace 0 type 0 flags 0x10 mask 0x001f01ff sid S-1-5-18
+ROW mkfile: ace 1 type 0 flags 0x10 mask 0x001f01ff sid S-1-5-32-544
+ROW mkfile: ace 2 type 0 flags 0x10 mask 0x001f01ff sid S-1-1-0

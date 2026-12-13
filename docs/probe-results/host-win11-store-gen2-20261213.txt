@@ -1,0 +1,41 @@
+# Windows 11 26300 host, sdprobe (scripts/probe-stored-sd.c) as the signed-in user (not elevated), 2026-12-13; the scenarios are listed in docs/STORED_FILE_DESCRIPTORS.md ("Store directories")
+=== 64 SetNamedSecurityInfo, no flag, generic rights, under a parent with an OICI ACE
+ROW setdacl | error 0
+ROW setdacl: owner <host-user>
+ROW setdacl: control 0x8404 (protected 0)
+ROW setdacl: ace 0 type 0 flags 0000 mask 0x00120089 sid S-1-5-32-551
+ROW setdacl: ace 1 type 0 flags 0x0b mask 0x80000000 sid S-1-5-32-551
+ROW setdacl: ace 2 type 0 flags 0x0a mask 0x10000000 sid S-1-5-32-545
+ROW setdacl: ace 3 type 0 flags 0000 mask 0x00120116 sid S-1-5-11
+ROW setdacl: ace 4 type 0 flags 0000 mask 0x001200a0 sid S-1-5-4
+ROW setdacl: ace 5 type 0 flags 0x0d mask 0x20000000 sid S-1-5-4
+ROW setdacl: ace 6 type 0 flags 0x03 mask 0x001f01ff sid S-1-5-18
+ROW setdacl: ace 7 type 0 flags 0x13 mask 0x001f01ff sid S-1-1-0
+=== 64 the same on a file
+ROW setdacl | error 0
+ROW setdacl: owner <host-user>
+ROW setdacl: control 0x8404 (protected 0)
+ROW setdacl: ace 0 type 0 flags 0000 mask 0x00120089 sid S-1-5-32-551
+ROW setdacl: ace 1 type 0 flags 0000 mask 0x00120116 sid S-1-5-11
+ROW setdacl: ace 2 type 0 flags 0000 mask 0x001f01ff sid S-1-5-18
+ROW setdacl: ace 3 type 0 flags 0x10 mask 0x001f01ff sid S-1-1-0
+=== 32 SetNamedSecurityInfo, no flag, generic rights, under a parent with an OICI ACE
+ROW setdacl | error 0
+ROW setdacl: owner <host-user>
+ROW setdacl: control 0x8404 (protected 0)
+ROW setdacl: ace 0 type 0 flags 0000 mask 0x00120089 sid S-1-5-32-551
+ROW setdacl: ace 1 type 0 flags 0x0b mask 0x80000000 sid S-1-5-32-551
+ROW setdacl: ace 2 type 0 flags 0x0a mask 0x10000000 sid S-1-5-32-545
+ROW setdacl: ace 3 type 0 flags 0000 mask 0x00120116 sid S-1-5-11
+ROW setdacl: ace 4 type 0 flags 0000 mask 0x001200a0 sid S-1-5-4
+ROW setdacl: ace 5 type 0 flags 0x0d mask 0x20000000 sid S-1-5-4
+ROW setdacl: ace 6 type 0 flags 0x03 mask 0x001f01ff sid S-1-5-18
+ROW setdacl: ace 7 type 0 flags 0x13 mask 0x001f01ff sid S-1-1-0
+=== 32 the same on a file
+ROW setdacl | error 0
+ROW setdacl: owner <host-user>
+ROW setdacl: control 0x8404 (protected 0)
+ROW setdacl: ace 0 type 0 flags 0000 mask 0x00120089 sid S-1-5-32-551
+ROW setdacl: ace 1 type 0 flags 0000 mask 0x00120116 sid S-1-5-11
+ROW setdacl: ace 2 type 0 flags 0000 mask 0x001f01ff sid S-1-5-18
+ROW setdacl: ace 3 type 0 flags 0x10 mask 0x001f01ff sid S-1-1-0

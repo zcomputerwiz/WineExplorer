@@ -1,0 +1,45 @@
+# Windows 11 26300 host, sdprobe (scripts/probe-stored-sd.c) as the signed-in user (not elevated), 2026-12-13; the scenarios are listed in docs/STORED_FILE_DESCRIPTORS.md ("Store directories")
+=== parent 1 P(A;OICI;GR;;;BO)(A;OICI;FA;;;WD)
+ROW mkdir: control 0x9004 (protected 1)
+ROW mkdir: ace 0 type 0 flags 0x03 mask 0x00120089 sid S-1-5-32-551
+ROW mkdir: ace 1 type 0 flags 0x03 mask 0x001f01ff sid S-1-1-0
+ROW mkfile | 1 error 0
+ROW mkfile: owner <host-user>
+ROW mkfile: control 0x8004 (protected 0)
+ROW mkfile: ace 0 type 0 flags 0x10 mask 0x00120089 sid S-1-5-32-551
+ROW mkfile: ace 1 type 0 flags 0x10 mask 0x001f01ff sid S-1-1-0
+=== parent 2 P(A;OICI;FA;;;WD)(A;CIIO;GA;;;BU)
+ROW mkdir: control 0x9004 (protected 1)
+ROW mkdir: ace 0 type 0 flags 0x03 mask 0x001f01ff sid S-1-1-0
+ROW mkdir: ace 1 type 0 flags 0x0a mask 0x10000000 sid S-1-5-32-545
+ROW mkfile | 1 error 0
+ROW mkfile: owner <host-user>
+ROW mkfile: control 0x8004 (protected 0)
+ROW mkfile: ace 0 type 0 flags 0x10 mask 0x001f01ff sid S-1-1-0
+=== parent 3 P(A;OICI;FA;;;WD)(A;;GW;;;AU)
+ROW mkdir: control 0x9004 (protected 1)
+ROW mkdir: ace 0 type 0 flags 0x03 mask 0x001f01ff sid S-1-1-0
+ROW mkdir: ace 1 type 0 flags 0000 mask 0x00120116 sid S-1-5-11
+ROW mkfile | 1 error 0
+ROW mkfile: owner <host-user>
+ROW mkfile: control 0x8004 (protected 0)
+ROW mkfile: ace 0 type 0 flags 0x10 mask 0x001f01ff sid S-1-1-0
+=== parent 4 P(A;OICI;GR;;;BO)(A;CIIO;GA;;;BU)(A;;GW;;;AU)(A;OICI;FA;;;SY)
+ROW mkdir: control 0x9004 (protected 1)
+ROW mkdir: ace 0 type 0 flags 0x03 mask 0x00120089 sid S-1-5-32-551
+ROW mkdir: ace 1 type 0 flags 0x0a mask 0x10000000 sid S-1-5-32-545
+ROW mkdir: ace 2 type 0 flags 0000 mask 0x00120116 sid S-1-5-11
+ROW mkdir: ace 3 type 0 flags 0x03 mask 0x001f01ff sid S-1-5-18
+ROW mkfile | 1 error 0
+ROW mkfile: owner <host-user>
+ROW mkfile: control 0x9004 (protected 1)
+ROW mkfile: ace 0 type 0 flags 0000 mask 0x00120089 sid S-1-5-32-551
+ROW mkfile: ace 1 type 0 flags 0000 mask 0x001f01ff sid S-1-5-18
+=== parent 5 P(A;OICI;GR;;;BO)(A;;GW;;;AU)
+ROW mkdir: control 0x9004 (protected 1)
+ROW mkdir: ace 0 type 0 flags 0x03 mask 0x00120089 sid S-1-5-32-551
+ROW mkdir: ace 1 type 0 flags 0000 mask 0x00120116 sid S-1-5-11
+ROW mkfile | 1 error 0
+ROW mkfile: owner <host-user>
+ROW mkfile: control 0x9004 (protected 1)
+ROW mkfile: ace 0 type 0 flags 0000 mask 0x00120089 sid S-1-5-32-551
