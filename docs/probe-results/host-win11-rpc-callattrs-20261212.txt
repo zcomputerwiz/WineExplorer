@@ -1,0 +1,37 @@
+﻿ROW UseProtseqEp 0
+ROW RegisterIf2 0
+ROW Listen 0
+ROW outside a call, NULL binding: status 1725
+ROW --- inside call, mode 0
+ROW v1 no flags: version 1 status 0 flags 0x0 authlevel 6 authsvc 10 nullsession 0 srvlen 256 clilen 256
+ROW v2 no flags: version 2 status 0 flags 0x0 authlevel 6 authsvc 10 nullsession 0 srvlen 256 clilen 256 kernel 0 protseq 3 local 0 pid 0 callstatus 0 calltype 1 opnum 0 iface 5d6e4f3a
+ROW v3 no flags: version 3 status 0 flags 0x0 authlevel 6 authsvc 10 nullsession 0 srvlen 256 clilen 256 kernel 0 protseq 3 local 0 pid 0 callstatus 0 calltype 1 opnum 0 iface 5d6e4f3a
+ROW v2 client pid: version 2 status 0 flags 0x10 authlevel 6 authsvc 10 nullsession 0 srvlen 256 clilen 256 kernel 0 protseq 3 local 0 pid 37988 callstatus 0 calltype 1 opnum 0 iface 5d6e4f3a
+ROW v2 is client local: version 2 status 0 flags 0x20 authlevel 6 authsvc 10 nullsession 0 srvlen 256 clilen 256 kernel 0 protseq 3 local 1 pid 0 callstatus 0 calltype 1 opnum 0 iface 5d6e4f3a
+ROW v2 call local address: version 2 status 1764
+ROW v2 no auth required: version 2 status 0 flags 0x40 authlevel 6 authsvc 10 nullsession 0 srvlen 256 clilen 256 kernel 0 protseq 3 local 0 pid 0 callstatus 0 calltype 1 opnum 0 iface 5d6e4f3a
+ROW v2 client principal: version 2 status 0 flags 0x4 authlevel 6 authsvc 10 nullsession 0 srvlen 256 clilen 36 kernel 0 protseq 3 local 0 pid 0 callstatus 0 calltype 1 opnum 0 iface 5d6e4f3a
+ROW v2 server principal: version 2 status 0 flags 0x2 authlevel 6 authsvc 10 nullsession 0 srvlen 0 clilen 256 kernel 0 protseq 3 local 0 pid 0 callstatus 0 calltype 1 opnum 0 iface 5d6e4f3a
+ROW v2 client principal tiny buffer: version 2 status 234 flags 0x4 authlevel 6 authsvc 10 nullsession 0 srvlen 256 clilen 36 kernel 0 protseq 3 local 0 pid 0 callstatus 0 calltype 1 opnum 0 iface 5d6e4f3a
+ROW v2 all: version 2 status 1764
+ROW invalid version 0: version 0 status 87
+ROW invalid version 4: version 4 status 87
+ROW invalid version 9: version 9 status 87
+ROW current pid 37988
+ROW client SetAuthInfo 0
+ROW --- inside call, mode 1
+ROW v1 no flags: version 1 status 0 flags 0x0 authlevel 6 authsvc 10 nullsession 0 srvlen 256 clilen 256
+ROW v2 no flags: version 2 status 0 flags 0x0 authlevel 6 authsvc 10 nullsession 0 srvlen 256 clilen 256 kernel 0 protseq 3 local 0 pid 0 callstatus 0 calltype 1 opnum 0 iface 5d6e4f3a
+ROW v3 no flags: version 3 status 0 flags 0x0 authlevel 6 authsvc 10 nullsession 0 srvlen 256 clilen 256 kernel 0 protseq 3 local 0 pid 0 callstatus 0 calltype 1 opnum 0 iface 5d6e4f3a
+ROW v2 client pid: version 2 status 0 flags 0x10 authlevel 6 authsvc 10 nullsession 0 srvlen 256 clilen 256 kernel 0 protseq 3 local 0 pid 37988 callstatus 0 calltype 1 opnum 0 iface 5d6e4f3a
+ROW v2 is client local: version 2 status 0 flags 0x20 authlevel 6 authsvc 10 nullsession 0 srvlen 256 clilen 256 kernel 0 protseq 3 local 1 pid 0 callstatus 0 calltype 1 opnum 0 iface 5d6e4f3a
+ROW v2 call local address: version 2 status 1764
+ROW v2 no auth required: version 2 status 0 flags 0x40 authlevel 6 authsvc 10 nullsession 0 srvlen 256 clilen 256 kernel 0 protseq 3 local 0 pid 0 callstatus 0 calltype 1 opnum 0 iface 5d6e4f3a
+ROW v2 client principal: version 2 status 0 flags 0x4 authlevel 6 authsvc 10 nullsession 0 srvlen 256 clilen 36 kernel 0 protseq 3 local 0 pid 0 callstatus 0 calltype 1 opnum 0 iface 5d6e4f3a
+ROW v2 server principal: version 2 status 0 flags 0x2 authlevel 6 authsvc 10 nullsession 0 srvlen 0 clilen 256 kernel 0 protseq 3 local 0 pid 0 callstatus 0 calltype 1 opnum 0 iface 5d6e4f3a
+ROW v2 client principal tiny buffer: version 2 status 234 flags 0x4 authlevel 6 authsvc 10 nullsession 0 srvlen 256 clilen 36 kernel 0 protseq 3 local 0 pid 0 callstatus 0 calltype 1 opnum 0 iface 5d6e4f3a
+ROW v2 all: version 2 status 1764
+ROW invalid version 0: version 0 status 87
+ROW invalid version 4: version 4 status 87
+ROW invalid version 9: version 9 status 87
+ROW current pid 37988

@@ -375,3 +375,59 @@ Normal build and host: `inherit - same` gives full access everywhere; every prot
   measurement; public descriptions of Windows' table suggest such pairs are not ordered by number. No dominance
   table is built until it can be measured; no Wine image pairs those signers today.
 - **`DUPLICATE_CLOSE_SOURCE` from another process into a protected destination:** the APC path above.
+
+## WO-D: the lab smoke matrix and PS_PROTECTION validation (2026-12-12, BWO-4)
+
+SPP reviewer's WO-D (`docs/WO_RPC_CALL_ATTRIBUTES_AND_CREATION_DESCRIPTORS.md`), with the Orchestrator's scope: every
+type and signer the lab server admits, PP and PPL, in session 0 (`wex-s0-run`, LocalSystem), 64- and 32-bit.
+Probe: `scripts/b238-pp-probe.c` (`create LEVEL` through `CreateProcess` with `PROC_THREAD_ATTRIBUTE_PROTECTION_LEVEL`;
+`ntcreate BYTE` through `NtCreateUserProcess` with a raw `PS_ATTRIBUTE_PROTECTION_LEVEL` byte). Machine: the fresh
+image b1214b (Wine 3d083d95) in a throwaway overlay on wexgpo3; the server was swapped for each run and the shipped
+one put back (never an image). Servers: WE 57a73510 + Wine `claude/wo-bd-fixes` 4bb6ed1d, normal and with
+`server/protection.o` built with `-DWEX_B238_PP_LAB_TEST`.
+
+Rows: `docs/b238/wod-host-{64,32}.txt` (Windows 11 26300), `wod-shipped-b1214b-s0-*` (the image's own server),
+`wod-fixed-s0-*` (normal server with the fix), `wod-lab-s0-*` (lab server). 64- and 32-bit rows are identical in every
+set apart from the `arch` line.
+
+### The validation fix
+
+Windows refuses a `PS_PROTECTION` byte that is not one of the ten `PROTECTION_LEVEL_*` bytes with 87
+(`STATUS_INVALID_PARAMETER`) before any image check; the shipped server answered 577 for the six type/signer pairs in
+range that are not levels (0x11, 0x22, 0x32, 0x42, 0x71, 0x82). `protection_for_new_process()` now checks the byte
+against the ten values first, in shipped and lab builds alike.
+
+| Byte | Windows | Shipped b1214b | Fixed, normal | Fixed, lab |
+|---|---|---|---|---|
+| 0x12, 0x31, 0x41, 0x51, 0x52, 0x81 | 577 | 577 | 577 | granted |
+| 0x21, 0x61, 0x62, 0x72 (CodeGen, WinTcb, WinSystem) | 577 | 577 | 577 | 577 |
+| 0x11, 0x22, 0x32, 0x42, 0x71, 0x82 | **87** | 577 | **87** | **87** |
+| 0x01, 0x13, 0x93 | 87 | 87 | 87 | 87 |
+
+`CreateProcess` with `PROTECTION_LEVEL_*` 0-8: 577 for all on Windows, shipped and fixed; `PROTECTION_LEVEL_SAME` from
+an unprotected caller succeeds unprotected everywhere. The fixed normal server's rows equal the host's except two
+thread rows of the unprotected child (`OpenThread(THREAD_SUSPEND_RESUME)` 0x2 where Windows grants 0x1002, and
+`GENERIC_WRITE` 0x20437 against 0x21437: Windows adds `THREAD_RESUME`); the shipped server has the same two, so they are
+older than this work and not about protection.
+
+### The lab matrix
+
+Child rows are the child's own view; open rows are the unprotected session-0 parent's `OpenProcess` on the child.
+
+| Level | Byte | PEB protected / light | Class 61 | `ProcessProtectionLevelInfo` | VM_READ | QUERY_LIMITED | TERMINATE |
+|---|---|---|---|---|---|---|---|
+| 0 (PPL WinTcb) | 0x61 | 577 | | | | | |
+| 1 (PP Windows) | 0x52 | 1 / 0 | 0x52 | 1 | 5 | 0x1000 | 0x1 |
+| 2 (PPL Windows) | 0x51 | 1 / 1 | 0x51 | 2 | 5 | 0x1000 | 0x1 |
+| 3 (PPL Antimalware) | 0x31 | 1 / 1 | 0x31 | 3 | 5 | 0x1000 | 5 |
+| 4 (PPL Lsa) | 0x41 | 1 / 1 | 0x41 | 4 | 5 | 0x1000 | 5 |
+| 5 (PP WinTcb) | 0x62 | 577 | | | | | |
+| 6 (PPL CodeGen) | 0x21 | 577 | | | | | |
+| 7 (PP Authenticode) | 0x12 | 1 / 0 | 0x12 | 7 | 5 | 0x1000 | 0x1 |
+| 8 (PPL App) | 0x81 | 1 / 1 | 0x81 | 8 | 5 | 0x1000 | 0x1 |
+| SAME (unprotected caller) | | 0 / 0 | 0x00 | 0xfffffffe | 0x10 | 0x1000 | 0x1 |
+
+The same eight bytes through `ntcreate` give the same child rows and the same parent rights. Class 61 is
+`NtQueryInformationProcess(ProcessProtectionInformation)` (one byte; size 0 gives `STATUS_INFO_LENGTH_MISMATCH`);
+`GetProcessInformation(ProcessProtectionLevelInfo)` with a size of 8 gives 24 (`ERROR_BAD_LENGTH`) everywhere. The full
+rows (every process and thread right, duplicates, job assignment, debug) are in the files.

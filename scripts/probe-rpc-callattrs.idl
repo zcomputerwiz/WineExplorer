@@ -1,0 +1,5 @@
+[ uuid(5d6e4f3a-7c1b-4d2e-9a8f-3b2c1d0e9f87), version(1.0), implicit_handle(handle_t wexattr_binding) ]
+interface wexattr
+{
+    void Ping( [in] long mode );
+}

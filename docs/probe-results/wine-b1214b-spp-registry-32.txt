@@ -1,0 +1,6 @@
+# probe-spp-registry 32-bit (WoW64), version 6.2.9200
+PARENT HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion SDDL O:BAG:BAD:(A;CIIO;KA;;;CO)(A;;KR;;;BU)(A;CI;KA;;;SY)(A;CI;KA;;;BA)(A;CIIO;GR;;;BU)
+PARENT HKLM\SYSTEM SDDL O:BAG:BAD:(A;CIIO;KA;;;CO)(A;;KR;;;BU)(A;CI;KA;;;SY)(A;CI;KA;;;BA)(A;CIIO;GR;;;BU)
+KEY HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\SoftwareProtectionPlatform : ABSENT
+KEY HKLM(32)\SOFTWARE\Microsoft\Windows NT\CurrentVersion\SoftwareProtectionPlatform : ABSENT
+KEY HKLM\SYSTEM\WPA : ABSENT
