@@ -74,6 +74,20 @@ experimental entry below names its feature.
   the 32-bit run, older and unrelated). Neighbouring tests: kernel32:thread 0 failures; advapi32:security has the
   same two GetNamedSecurityInfo failures as the unpatched tree.
 
+## server, ntdll: RegFlushKey on a user's hive held by session 0 waits for the write (B273, Wine branch `claude/b273-flush-waits-hive-write` d5e9dab2, 2026-12-12)
+
+* `server/registry.c`, `server/protocol.def` (`flush_key` gains `wait` and the reply `pending`), `dlls/ntdll/unix/registry.c`:
+  session 0 holds a user's hive (T4a) and sends it to the user's own server, which writes user.reg. `flush_key` only
+  sent it, so RegFlushKey returned before the hive was on disk. Session 0 now counts the saves it sends to the user's
+  server and the answers; `flush_key` replies with the save it waits for (also an earlier periodic one that was not
+  answered yet), and `NtFlushKey` asks again every 10 ms, for up to 5 s, until it was answered. Done also when the hive
+  is no longer held (its server ended). Hives session 0 does not hold for a user are unchanged.
+* Why: B273. The classic logon dialog saves the last user and flushes; systemd kills the greeter's whole session, its
+  server included, 3 ms after the session starts, so the name was lost whenever the kill came first.
+* Test: `scripts/test_sysrun_server.sh` section `s0_hive`, `st_regflushkey_waits_for_the_user_hive_write_64`/`_32`: the
+  probe (`system-tier-probe.c hkcuflush`) flushes an HKCU value while the user's server is stopped; user.reg must have
+  the value when RegFlushKey returns. Fails on 39c99f30 (the flush returned at once), passes with the change (wexgpo2).
+
 ## twinapi.appcore: the clipboard renders data providers when a program asks (Snipping Tool, Wine branch `claude/clipboard-delayed-render` f1361fdf, 686ab5d8 and cb5b4cb0, 2026-12-12)
 
 * `dlls/twinapi.appcore/clipboard_render.c`, `datapackage.c`, `private.h`: on a single-threaded apartment,

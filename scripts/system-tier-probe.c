@@ -34,6 +34,9 @@
  *   probe setdacl KEY SDDL        sets the key's DACL from an SDDL string; prints setdacl=<error code>
  *   probe getdacl KEY             prints dacl=<the key's DACL as SDDL>
  *   probe whoami                  prints user=<the token user's SID> and session=<the process's session id>
+ *   probe hkcuflush MS VALUE      prints ready, waits MS ms, sets HKCU\Software\WexT4Flush "v" to VALUE and calls
+ *                                 RegFlushKey; prints flush=<its result> and flush_ms=<how long it took>, then waits
+ *                                 another MS ms before it ends (B273: RegFlushKey returns when the hive is on disk)
  *   probe join                    prints join=<NetGetJoinInformation's type> name=<name> and role=<the machine role
  *                                 of DsRoleGetPrimaryDomainInformation> flat=<name> dns=<name>
  *   probe gpnotify machine|user MS  registers for the policy notification (RegisterGPNotification), prints
@@ -142,6 +145,29 @@ int __cdecl wmain( int argc, WCHAR **argv )
         printf( "user=%ls\n", str );
         LocalFree( str );
         if (ProcessIdToSessionId( GetCurrentProcessId(), &size )) printf( "session=%lu\n", size );
+        return 0;
+    }
+    if (argc == 4 && !lstrcmpW( argv[1], L"hkcuflush" ))
+    {
+        DWORD ms = wcstoul( argv[2], NULL, 10 ), start;
+
+        /* the key is open before "ready": from then on only session 0 is asked (the test stops the user's server) */
+        if ((ret = RegCreateKeyExW( HKEY_CURRENT_USER, L"Software\\WexT4Flush", 0, NULL, 0, KEY_SET_VALUE, NULL,
+                                    &key, NULL )))
+        {
+            printf( "flush=create%ld\n", ret );
+            return 1;
+        }
+        printf( "ready\n" );
+        fflush( stdout );
+        Sleep( ms );
+        RegSetValueExW( key, L"v", 0, REG_SZ, (const BYTE *)argv[3], (lstrlenW( argv[3] ) + 1) * sizeof(WCHAR) );
+        start = GetTickCount();
+        ret = RegFlushKey( key );
+        printf( "flush=%ld flush_ms=%lu\n", ret, GetTickCount() - start );
+        fflush( stdout );
+        RegCloseKey( key );
+        Sleep( ms );
         return 0;
     }
     if (argc == 2 && !lstrcmpW( argv[1], L"join" ))

@@ -5277,6 +5277,30 @@ el_down "$STD"   # the server exits while session 0 does not answer for 5 s
 wait "$CONT" || true
 grep -q '^"v"="busy"' "/home/$STD/.wine/user.reg" || fail "B113: the server ended before session 0's last save of the user's hive"
 ok st_server_exit_waits_for_a_busy_session0
+# B273: RegFlushKey returns when the hive is on disk. Session 0 holds the user's hive and sends it to the user's
+# server, which writes user.reg; the flush returned once it was sent, and the classic logon dialog lost its last
+# user when systemd killed the greeter's whole session (its server too) right after. Here the user's server is
+# stopped while the probe flushes: the flush must wait for it, and user.reg has the value when the flush returns.
+for arch in 64 32; do
+    F="$ROOT/b273-$arch.out"; rm -f "$F"
+    wine_as "$STD" "$ROOT/probes/tierprobe$arch.exe" hkcuflush 2000 "flushed$arch" > "$F" 2>/dev/null &
+    P=$!
+    for i in $(seq 150); do grep -q '^ready' "$F" 2>/dev/null && break; sleep 0.1; done
+    USRV="$(pgrep -u "$STD" -x wineserver | head -1)"
+    { grep -q '^ready' "$F" && [ -n "$USRV" ]; } || { cat "$F" >&2; kill "$P" 2>/dev/null; fail "B273 $arch-bit: the probe did not start"; }
+    kill -STOP "$USRV"
+    ( sleep 3.5; kill -CONT "$USRV" 2>/dev/null ) &
+    CONT=$!
+    for i in $(seq 150); do grep -q '^flush=' "$F" && break; sleep 0.1; done
+    ONDISK=no; grep -q "^\"v\"=\"flushed$arch\"" "/home/$STD/.wine/user.reg" && ONDISK=yes
+    kill -CONT "$USRV" 2>/dev/null; wait "$CONT" 2>/dev/null; wait "$P" 2>/dev/null
+    RES="$(grep '^flush=' "$F" | tr -d '\r')"
+    MS="$(sed -n 's/.*flush_ms=\([0-9]*\).*/\1/p' <<<"$RES")"
+    [ "${RES%% *}" = flush=0 ] && [ "$ONDISK" = yes ] && [ "${MS:-0}" -ge 1000 ] ||
+        fail "B273 $arch-bit: RegFlushKey returned before the user's server wrote the hive ($RES, on disk: $ONDISK)"
+    ok "st_regflushkey_waits_for_the_user_hive_write_$arch"
+done
+el_down "$STD"
 # The user's hive is in use while the server serves it, as a loaded NTUSER.DAT is on Windows (measured on Windows 11
 # with the same probe, 2026-12-01: attributes=OPENED, read/write/delete=error 32, replace=error 5, folder_rename=error
 # 32): a program of the session cannot change it behind session 0
