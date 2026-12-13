@@ -9999,3 +9999,18 @@ place. Before, both kept generic rights as given, so `GENERIC_READ` read back as
 Test: host rows `docs/probe-results/host-win11-store-{leaf,gen,gen2,inh,inh2}-20261213.txt`; session 0 rows
 `wine-store-round{12,13,14}-s0-20261213.txt` (equal to the host's but for the intermediate parents, which read back
 from the mode by design); advapi32 `security` (root prefix): the same 4 failures at both widths.
+
+## server: protected-process rights as measured (BWO-7, Wine branch `claude/wo-d-creatormask` ee19a649, 2026-12-13)
+
+`server/protection.c` (`allowed_access`, `protection_creator_access`), comments in `process.c` and `thread.c`.
+Another process opens a protected process with SUSPEND_RESUME, QUERY_LIMITED, SET_LIMITED and SYNCHRONIZE only, at
+every signer but WinSystem (QUERY_LIMITED and SYNCHRONIZE, unchanged): TERMINATE and SET_QUOTA are dropped for the
+Windows, App and Authenticode signers, matching the Windows 10+ measured set (elevated Windows 11 host, with and
+without SeDebugPrivilege). The creator's handles to a protected child it does not dominate are clamped to Windows 8's
+creation mask, `0x101801` on the process and `0x100c02` on the first thread, for every requested access (Wine's
+`CreateProcess` asks for `*_ALL_ACCESS` where Windows asks for MAXIMUM_ALLOWED); light Antimalware and Lsa keep
+THREAD_RESUME on the thread (`0x101c00`). Thread opens by other processes are unchanged. Only a server built with
+`-DWEX_B238_PP_LAB_TEST` creates a protected process, so shipped behaviour does not change.
+
+Test: `scripts/b238-pp-probe.c` `create 0`..`8` and `ntcreate 0x52`, session 0, 64- and 32-bit, lab servers before and
+after (`docs/b238/wod-rights-r15-s0-20261213.txt`, `wod-rights-r16-s0-20261213.txt`; `docs/PROTECTED_PROCESSES_WO2.md`).
