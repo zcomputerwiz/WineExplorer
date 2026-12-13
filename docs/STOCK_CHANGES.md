@@ -9889,3 +9889,47 @@ Combined tree (BINT-15 0192e6690f8 plus this change, rebased 2026-12-12): `dcomp
 three summary lines, 0 failures, 3 todo, 0 flaky (the second-popup check of BINT-15 is plain there); repaints per run 37 to 42,
 6 for one target at most, no 'requested again' (the try-wait of BINT-15 never timed out). graphicscapture `capture`, composition
 off and on, both widths: 316 tests, 0 failures, a summary line each.
+
+## server: stored file descriptors for read-back in session 0 (BWO-1 steps 1 and 2, Wine branch `claude/wo-stored-sd` 148e0319, 2026-12-12)
+
+New `server/stored_sd.c`; hooks in `server/file.c` (`create_file`, `file_get_sd`, `file_set_sd`) and `server/change.c`
+(`dir_get_sd`, `dir_set_sd`); `server/fd.c`'s `xattr_fget`/`xattr_fset`/`xattr_fremove` exported, plus a by-path
+`xattr_get`. Session 0's server keeps a file's or directory's descriptor as set by a create with a descriptor, by
+`SetSecurity`, or as inherited from a parent with a stored one, in `user.WINESD`, and returns it to queries. Design
+after Samba's `vfs_acl_xattr` / `vfs_acl_common` (a versioned blob bound to the underlying permissions, falling back to
+the descriptor made from them); no Samba code is used (Samba is GPL-3.0). The value is bound to the device, inode,
+owner, group and permission bits and carries an HMAC-SHA256 under a machine key (`wexsd.key`, 0600, in session 0's
+prefix, created at first use). Anything that does not verify, a file the server's user does not own, and every server
+other than session 0's fall back to the descriptor made from the mode, as before.
+
+Enforcement is unchanged (owner, 2026-12-12): `obj->sd` stays the descriptor made from the mode, and
+`check_object_access` and the open path never read the attribute. A create without a descriptor costs one `getxattr`
+on the parent in session 0, nothing for users. No result cache; per-user keys are step 3.
+
+Test: `scripts/probe-stored-sd.c` in the lab VM, session 0 and as a user, 64- and 32-bit, against Windows 11 rows:
+`docs/STORED_FILE_DESCRIPTORS.md` ("Results, steps 1 and 2"). Wine `advapi32:security`, `ntdll:file`, `kernel32:file`
+at both widths: the same failures with the base server and the new one.
+
+## advapi32: SetSecurityInfo inherits a file's DACL as Windows does (BWO-1, Wine branch `claude/wo-autoinherit` d1ef15ca, 2026-12-12)
+
+`dlls/advapi32/security.c` (`SetSecurityInfo`, `combine_dacls`): setting a file's or directory's DACL without
+`PROTECTED_DACL_SECURITY_INFORMATION` (or with `UNPROTECTED_DACL_SECURITY_INFORMATION`, which Windows 11 treats the
+same) marks it `SE_DACL_AUTO_INHERITED` (0x400) and adds the parent's inheritable ACEs also when the object was
+protected (Windows 11 unprotects it); with `PROTECTED_DACL_SECURITY_INFORMATION` only the given ACEs are kept, marked
+protected and auto-inherited (0x9404, as measured on the host). The inherited ACEs follow the rules the stored descriptors use for a new file or directory (object-inherit
+for a file; container-inherit for a directory, object-inherit-only kept inherit-only; no-propagate drops the
+inheritance flags; CREATOR OWNER/GROUP become the owner/group, a directory keeping an inherit-only copy; generic rights
+mapped), and the combined ACL has no unused space. Before, object-inherit-only and container-inherit-only ACEs were
+dropped with a FIXME and CREATOR OWNER was kept as such.
+
+Real-access change (accepted as Windows parity, Orchestrator 2026-12-12): the Unix mode follows the combined DACL as
+before, so a DACL set without `PROTECTED_DACL_SECURITY_INFORMATION` on a directory that was protected now also gets
+the mode bits its newly inherited ACEs grant (in session 0, `drwxrws---` became `drwxrwsr-x` under `C:\ProgramData`).
+Windows grants those rights too. A program that wants a private directory passes
+`PROTECTED_DACL_SECURITY_INFORMATION`, which keeps only its own ACEs and their mode (lab: `drwxrws---`).
+
+Test: host rows `docs/probe-results/host-win11-setnamed-inherit-20261212.txt` and
+`host-win11-setnamed-flags-20261212.txt` (`PROTECTED_`, `UNPROTECTED_`, no-propagate ACEs); session 0 with the
+stored-descriptor server `wine-woai-s0-20261212.txt` and `wine-woai-flags-s0-20261212.txt` (equal to the host apart from the owner and the parent's own ACEs), the user's
+prefix `wine-woai-user-20261212.txt` (read-back and modes unchanged); advapi32 `security` (a `todo_wine` row for
+0x400, read back from the mode outside a stored descriptor): the same failures at both widths.

@@ -1,0 +1,12 @@
+shipped 64 run 1 ROW burst | files 2000 of 2000, 685.2 us per create, total 1370.4 ms
+shipped 64 run 2 ROW burst | files 2000 of 2000, 789.4 us per create, total 1578.8 ms
+shipped 64 run 3 ROW burst | files 2000 of 2000, 637.2 us per create, total 1274.4 ms
+shipped 32 run 1 ROW burst | files 2000 of 2000, 685.7 us per create, total 1371.4 ms
+shipped 32 run 2 ROW burst | files 2000 of 2000, 686.1 us per create, total 1372.3 ms
+shipped 32 run 3 ROW burst | files 2000 of 2000, 755.6 us per create, total 1511.3 ms
+new 64 run 1 ROW burst | files 2000 of 2000, 922.6 us per create, total 1845.2 ms
+new 64 run 2 ROW burst | files 2000 of 2000, 666.5 us per create, total 1333.0 ms
+new 64 run 3 ROW burst | files 2000 of 2000, 681.8 us per create, total 1363.6 ms
+new 32 run 1 ROW burst | files 2000 of 2000, 500.8 us per create, total 1001.7 ms
+new 32 run 2 ROW burst | files 2000 of 2000, 470.8 us per create, total 941.7 ms
+new 32 run 3 ROW burst | files 2000 of 2000, 654.6 us per create, total 1309.3 ms

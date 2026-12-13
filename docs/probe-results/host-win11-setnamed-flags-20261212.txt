@@ -1,0 +1,176 @@
+# Windows 11 host, probe-stored-sd setdacl with PROTECTED_/UNPROTECTED_DACL_SECURITY_INFORMATION and no-propagate ACEs,
+# 64- and 32-bit probe, 2026-12-12; host user SID replaced
+=== 64 case 1: PROTECTED_ on an unprotected dir
+ROW mkdir | 1 error 0
+ROW mkdir: owner <host-user>
+ROW mkdir: control 0x8404 (protected 0)
+ROW mkdir: ace 0 type 0 flags 0x13 mask 0x001f01ff sid S-1-5-18
+ROW mkdir: ace 1 type 0 flags 0x13 mask 0x001f01ff sid S-1-5-32-544
+ROW mkdir: ace 2 type 0 flags 0x10 mask 0x001f01ff sid <host-user>
+ROW mkdir: ace 3 type 0 flags 0x1b mask 0x10000000 sid S-1-3-0
+ROW mkdir: ace 4 type 0 flags 0x13 mask 0x001200a9 sid S-1-5-32-545
+ROW mkdir: ace 5 type 0 flags 0x12 mask 0x00000116 sid S-1-5-32-545
+ROW setdacl | error 0
+ROW setdacl: owner <host-user>
+ROW setdacl: control 0x9404 (protected 1)
+ROW setdacl: ace 0 type 0 flags 0x03 mask 0x001f01ff sid S-1-5-18
+ROW setdacl: ace 1 type 0 flags 0000 mask 0x00120089 sid S-1-5-32-545
+=== 64 case 2: UNPROTECTED_ on a protected dir
+ROW mkdir | 1 error 0
+ROW mkdir: owner <host-user>
+ROW mkdir: control 0x9004 (protected 1)
+ROW mkdir: ace 0 type 0 flags 0x03 mask 0x001f01ff sid S-1-5-18
+ROW mkdir: ace 1 type 0 flags 0x03 mask 0x001f01ff sid S-1-1-0
+ROW setdacl | error 0
+ROW setdacl: owner <host-user>
+ROW setdacl: control 0x8404 (protected 0)
+ROW setdacl: ace 0 type 0 flags 0x03 mask 0x001f01ff sid S-1-5-18
+ROW setdacl: ace 1 type 0 flags 0000 mask 0x00120089 sid S-1-5-32-545
+ROW setdacl: ace 2 type 0 flags 0x13 mask 0x001f01ff sid S-1-5-18
+ROW setdacl: ace 3 type 0 flags 0x13 mask 0x001f01ff sid S-1-5-32-544
+ROW setdacl: ace 4 type 0 flags 0x10 mask 0x001f01ff sid <host-user>
+ROW setdacl: ace 5 type 0 flags 0x1b mask 0x10000000 sid S-1-3-0
+ROW setdacl: ace 6 type 0 flags 0x13 mask 0x001200a9 sid S-1-5-32-545
+ROW setdacl: ace 7 type 0 flags 0x12 mask 0x00000116 sid S-1-5-32-545
+=== 64 case 2b: no flag on the same kind of dir, for comparison
+ROW mkdir | 1 error 0
+ROW mkdir: owner <host-user>
+ROW mkdir: control 0x9004 (protected 1)
+ROW mkdir: ace 0 type 0 flags 0x03 mask 0x001f01ff sid S-1-5-18
+ROW mkdir: ace 1 type 0 flags 0x03 mask 0x001f01ff sid S-1-1-0
+ROW setdacl | error 0
+ROW setdacl: owner <host-user>
+ROW setdacl: control 0x8404 (protected 0)
+ROW setdacl: ace 0 type 0 flags 0x03 mask 0x001f01ff sid S-1-5-18
+ROW setdacl: ace 1 type 0 flags 0000 mask 0x00120089 sid S-1-5-32-545
+ROW setdacl: ace 2 type 0 flags 0x13 mask 0x001f01ff sid S-1-5-18
+ROW setdacl: ace 3 type 0 flags 0x13 mask 0x001f01ff sid S-1-5-32-544
+ROW setdacl: ace 4 type 0 flags 0x10 mask 0x001f01ff sid <host-user>
+ROW setdacl: ace 5 type 0 flags 0x1b mask 0x10000000 sid S-1-3-0
+ROW setdacl: ace 6 type 0 flags 0x13 mask 0x001200a9 sid S-1-5-32-545
+ROW setdacl: ace 7 type 0 flags 0x12 mask 0x00000116 sid S-1-5-32-545
+=== 64 case 3: a dir with OI|NP, CI|NP, OICI|NP ACEs; a file and a subdir created in it, then set
+ROW mkdir | 1 error 0
+ROW mkdir: owner <host-user>
+ROW mkdir: control 0x9004 (protected 1)
+ROW mkdir: ace 0 type 0 flags 0x03 mask 0x001f01ff sid S-1-5-18
+ROW mkdir: ace 1 type 0 flags 0x05 mask 0x00120089 sid S-1-5-32-545
+ROW mkdir: ace 2 type 0 flags 0x06 mask 0x001200a9 sid S-1-1-0
+ROW mkdir: ace 3 type 0 flags 0x07 mask 0x001f01ff sid S-1-5-11
+ROW mkfile | 1 error 0
+ROW mkfile: owner <host-user>
+ROW mkfile: control 0x8004 (protected 0)
+ROW mkfile: ace 0 type 0 flags 0x10 mask 0x001f01ff sid S-1-5-18
+ROW mkfile: ace 1 type 0 flags 0x10 mask 0x00120089 sid S-1-5-32-545
+ROW mkfile: ace 2 type 0 flags 0x10 mask 0x001f01ff sid S-1-5-11
+ROW mkdir | 1 error 0
+ROW mkdir: owner <host-user>
+ROW mkdir: control 0x8004 (protected 0)
+ROW mkdir: ace 0 type 0 flags 0x13 mask 0x001f01ff sid S-1-5-18
+ROW mkdir: ace 1 type 0 flags 0x10 mask 0x001200a9 sid S-1-1-0
+ROW mkdir: ace 2 type 0 flags 0x10 mask 0x001f01ff sid S-1-5-11
+ROW mkfile | 1 error 0
+ROW mkfile: owner <host-user>
+ROW mkfile: control 0x8004 (protected 0)
+ROW mkfile: ace 0 type 0 flags 0x10 mask 0x001f01ff sid S-1-5-18
+ROW setdacl | error 0
+ROW setdacl: owner <host-user>
+ROW setdacl: control 0x8404 (protected 0)
+ROW setdacl: ace 0 type 0 flags 0000 mask 0x001f01ff sid S-1-5-32-544
+ROW setdacl: ace 1 type 0 flags 0x10 mask 0x001f01ff sid S-1-5-18
+ROW setdacl: ace 2 type 0 flags 0x10 mask 0x00120089 sid S-1-5-32-545
+ROW setdacl: ace 3 type 0 flags 0x10 mask 0x001f01ff sid S-1-5-11
+ROW setdacl | error 0
+ROW setdacl: owner <host-user>
+ROW setdacl: control 0x8404 (protected 0)
+ROW setdacl: ace 0 type 0 flags 0000 mask 0x001f01ff sid S-1-5-32-544
+ROW setdacl: ace 1 type 0 flags 0x13 mask 0x001f01ff sid S-1-5-18
+ROW setdacl: ace 2 type 0 flags 0x10 mask 0x001200a9 sid S-1-1-0
+ROW setdacl: ace 3 type 0 flags 0x10 mask 0x001f01ff sid S-1-5-11
+=== 32 case 1: PROTECTED_ on an unprotected dir
+ROW mkdir | 1 error 0
+ROW mkdir: owner <host-user>
+ROW mkdir: control 0x8404 (protected 0)
+ROW mkdir: ace 0 type 0 flags 0x13 mask 0x001f01ff sid S-1-5-18
+ROW mkdir: ace 1 type 0 flags 0x13 mask 0x001f01ff sid S-1-5-32-544
+ROW mkdir: ace 2 type 0 flags 0x10 mask 0x001f01ff sid <host-user>
+ROW mkdir: ace 3 type 0 flags 0x1b mask 0x10000000 sid S-1-3-0
+ROW mkdir: ace 4 type 0 flags 0x13 mask 0x001200a9 sid S-1-5-32-545
+ROW mkdir: ace 5 type 0 flags 0x12 mask 0x00000116 sid S-1-5-32-545
+ROW setdacl | error 0
+ROW setdacl: owner <host-user>
+ROW setdacl: control 0x9404 (protected 1)
+ROW setdacl: ace 0 type 0 flags 0x03 mask 0x001f01ff sid S-1-5-18
+ROW setdacl: ace 1 type 0 flags 0000 mask 0x00120089 sid S-1-5-32-545
+=== 32 case 2: UNPROTECTED_ on a protected dir
+ROW mkdir | 1 error 0
+ROW mkdir: owner <host-user>
+ROW mkdir: control 0x9004 (protected 1)
+ROW mkdir: ace 0 type 0 flags 0x03 mask 0x001f01ff sid S-1-5-18
+ROW mkdir: ace 1 type 0 flags 0x03 mask 0x001f01ff sid S-1-1-0
+ROW setdacl | error 0
+ROW setdacl: owner <host-user>
+ROW setdacl: control 0x8404 (protected 0)
+ROW setdacl: ace 0 type 0 flags 0x03 mask 0x001f01ff sid S-1-5-18
+ROW setdacl: ace 1 type 0 flags 0000 mask 0x00120089 sid S-1-5-32-545
+ROW setdacl: ace 2 type 0 flags 0x13 mask 0x001f01ff sid S-1-5-18
+ROW setdacl: ace 3 type 0 flags 0x13 mask 0x001f01ff sid S-1-5-32-544
+ROW setdacl: ace 4 type 0 flags 0x10 mask 0x001f01ff sid <host-user>
+ROW setdacl: ace 5 type 0 flags 0x1b mask 0x10000000 sid S-1-3-0
+ROW setdacl: ace 6 type 0 flags 0x13 mask 0x001200a9 sid S-1-5-32-545
+ROW setdacl: ace 7 type 0 flags 0x12 mask 0x00000116 sid S-1-5-32-545
+=== 32 case 2b: no flag on the same kind of dir, for comparison
+ROW mkdir | 1 error 0
+ROW mkdir: owner <host-user>
+ROW mkdir: control 0x9004 (protected 1)
+ROW mkdir: ace 0 type 0 flags 0x03 mask 0x001f01ff sid S-1-5-18
+ROW mkdir: ace 1 type 0 flags 0x03 mask 0x001f01ff sid S-1-1-0
+ROW setdacl | error 0
+ROW setdacl: owner <host-user>
+ROW setdacl: control 0x8404 (protected 0)
+ROW setdacl: ace 0 type 0 flags 0x03 mask 0x001f01ff sid S-1-5-18
+ROW setdacl: ace 1 type 0 flags 0000 mask 0x00120089 sid S-1-5-32-545
+ROW setdacl: ace 2 type 0 flags 0x13 mask 0x001f01ff sid S-1-5-18
+ROW setdacl: ace 3 type 0 flags 0x13 mask 0x001f01ff sid S-1-5-32-544
+ROW setdacl: ace 4 type 0 flags 0x10 mask 0x001f01ff sid <host-user>
+ROW setdacl: ace 5 type 0 flags 0x1b mask 0x10000000 sid S-1-3-0
+ROW setdacl: ace 6 type 0 flags 0x13 mask 0x001200a9 sid S-1-5-32-545
+ROW setdacl: ace 7 type 0 flags 0x12 mask 0x00000116 sid S-1-5-32-545
+=== 32 case 3: a dir with OI|NP, CI|NP, OICI|NP ACEs; a file and a subdir created in it, then set
+ROW mkdir | 1 error 0
+ROW mkdir: owner <host-user>
+ROW mkdir: control 0x9004 (protected 1)
+ROW mkdir: ace 0 type 0 flags 0x03 mask 0x001f01ff sid S-1-5-18
+ROW mkdir: ace 1 type 0 flags 0x05 mask 0x00120089 sid S-1-5-32-545
+ROW mkdir: ace 2 type 0 flags 0x06 mask 0x001200a9 sid S-1-1-0
+ROW mkdir: ace 3 type 0 flags 0x07 mask 0x001f01ff sid S-1-5-11
+ROW mkfile | 1 error 0
+ROW mkfile: owner <host-user>
+ROW mkfile: control 0x8004 (protected 0)
+ROW mkfile: ace 0 type 0 flags 0x10 mask 0x001f01ff sid S-1-5-18
+ROW mkfile: ace 1 type 0 flags 0x10 mask 0x00120089 sid S-1-5-32-545
+ROW mkfile: ace 2 type 0 flags 0x10 mask 0x001f01ff sid S-1-5-11
+ROW mkdir | 1 error 0
+ROW mkdir: owner <host-user>
+ROW mkdir: control 0x8004 (protected 0)
+ROW mkdir: ace 0 type 0 flags 0x13 mask 0x001f01ff sid S-1-5-18
+ROW mkdir: ace 1 type 0 flags 0x10 mask 0x001200a9 sid S-1-1-0
+ROW mkdir: ace 2 type 0 flags 0x10 mask 0x001f01ff sid S-1-5-11
+ROW mkfile | 1 error 0
+ROW mkfile: owner <host-user>
+ROW mkfile: control 0x8004 (protected 0)
+ROW mkfile: ace 0 type 0 flags 0x10 mask 0x001f01ff sid S-1-5-18
+ROW setdacl | error 0
+ROW setdacl: owner <host-user>
+ROW setdacl: control 0x8404 (protected 0)
+ROW setdacl: ace 0 type 0 flags 0000 mask 0x001f01ff sid S-1-5-32-544
+ROW setdacl: ace 1 type 0 flags 0x10 mask 0x001f01ff sid S-1-5-18
+ROW setdacl: ace 2 type 0 flags 0x10 mask 0x00120089 sid S-1-5-32-545
+ROW setdacl: ace 3 type 0 flags 0x10 mask 0x001f01ff sid S-1-5-11
+ROW setdacl | error 0
+ROW setdacl: owner <host-user>
+ROW setdacl: control 0x8404 (protected 0)
+ROW setdacl: ace 0 type 0 flags 0000 mask 0x001f01ff sid S-1-5-32-544
+ROW setdacl: ace 1 type 0 flags 0x13 mask 0x001f01ff sid S-1-5-18
+ROW setdacl: ace 2 type 0 flags 0x10 mask 0x001200a9 sid S-1-1-0
+ROW setdacl: ace 3 type 0 flags 0x10 mask 0x001f01ff sid S-1-5-11
