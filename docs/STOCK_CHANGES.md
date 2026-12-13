@@ -9948,3 +9948,20 @@ THREAD_RESUME on the thread (`0x101c00`). Thread opens by other processes are un
 
 Test: `scripts/b238-pp-probe.c` `create 0`..`8` and `ntcreate 0x52`, session 0, 64- and 32-bit, lab servers before and
 after (`docs/b238/wod-rights-r15-s0-20261213.txt`, `wod-rights-r16-s0-20261213.txt`; `docs/PROTECTED_PROCESSES_WO2.md`).
+
+## server: token opens of a protected process masked (BWO-9, Wine branch `claude/bwo9-token-mask` 9e1506c9, 2026-12-13)
+
+`server/protection.c` (`protection_token_mask`), `server/process.h`, `server/token.c` (`open_token_handle`, used
+by both branches of `open_token`). A caller that does not dominate a protected process opens that process's token,
+or a token of one of its threads, with at most TOKEN_QUERY, TOKEN_QUERY_SOURCE, TOKEN_DUPLICATE, TOKEN_IMPERSONATE
+and READ_CONTROL when the target is light (PPL), and READ_CONTROL only when it is full (PP). Asking for a right
+outside the mask is refused; MAXIMUM_ALLOWED resolves inside it; the token's descriptor decides within it, as
+before. A dominating caller is not masked. Only a server built with `-DWEX_B238_PP_LAB_TEST` creates a protected
+process, so shipped behaviour does not change. Gap: the light mask is the set measured on trusted system light
+processes; some other light processes (antimalware-type) give less on Windows, query only, so for those the lab
+rule is wider and relies on the token's descriptor.
+
+Test: `scripts/b238-pp-probe.c` token rows (`create 1`, `2`, `3`, `pcreate 1 2`), session 0, 64- and 32-bit, lab
+servers before and after (`docs/b238/bwo9-token-r18-s0-20261213.txt`). Module tests with the change (normal server,
+both widths): kernel32:process, ntdll:info and ntdll:om pass; advapi32:security has the same 4 failures with and
+without it (file DACL opens at lines 4140-4192: the tests run as root on the build machine).
