@@ -1,0 +1,258 @@
+# lab overlay of b1214b (never an image), session 0 (wex-s0-run, LocalSystem), round 14, 2026-12-13
+installed /opt/wobcd/wineserver.gen
+advapi32 gen installed
+=== 64 store path: each component in turn, NULL for the parents, the descriptor on the leaf only
+ROW mkdir | 1 error 0
+ROW mkdir: owner S-1-5-18
+ROW mkdir: control 0x8004 (protected 0)
+ROW mkdir: ace 0 type 0 flags 0x03 mask 0x001f01ff sid S-1-5-18
+ROW mkdir: ace 1 type 0 flags 0x03 mask 0x001f01ff sid S-1-5-18
+ROW mkdir: ace 2 type 0 flags 0x03 mask 0x001200a9 sid S-1-1-0
+ROW mkdir | 1 error 0
+ROW mkdir: owner S-1-5-18
+ROW mkdir: control 0x8004 (protected 0)
+ROW mkdir: ace 0 type 0 flags 0x03 mask 0x001f01ff sid S-1-5-18
+ROW mkdir: ace 1 type 0 flags 0x03 mask 0x001f01ff sid S-1-5-18
+ROW mkdir: ace 2 type 0 flags 0x03 mask 0x001200a9 sid S-1-1-0
+ROW mkdir | 1 error 0
+ROW mkdir: owner S-1-5-18
+ROW mkdir: control 0x8004 (protected 0)
+ROW mkdir: ace 0 type 0 flags 0x03 mask 0x001f01ff sid S-1-5-18
+ROW mkdir: ace 1 type 0 flags 0x03 mask 0x001f01ff sid S-1-5-18
+ROW mkdir: ace 2 type 0 flags 0x03 mask 0x001200a9 sid S-1-1-0
+ROW mkdir | 1 error 0
+ROW mkdir: owner S-1-5-32-544
+ROW mkdir: control 0x9004 (protected 1)
+ROW mkdir: ace 0 type 0 flags 0x03 mask 0x001f01ff sid S-1-5-18
+ROW mkdir: ace 1 type 0 flags 0x03 mask 0x001f01ff sid S-1-5-32-544
+ROW mkdir: ace 2 type 0 flags 0x03 mask 0x001301bf sid S-1-5-19
+ROW mkdir: ace 3 type 0 flags 0x03 mask 0x00120089 sid S-1-5-32-551
+=== 64 parents read back after the leaf
+ROW show: owner S-1-5-18
+ROW show: control 0x8004 (protected 0)
+ROW show: ace 0 type 0 flags 0x03 mask 0x001f01ff sid S-1-5-18
+ROW show: ace 1 type 0 flags 0x03 mask 0x001f01ff sid S-1-5-18
+ROW show: ace 2 type 0 flags 0x03 mask 0x001200a9 sid S-1-1-0
+ROW show: owner S-1-5-18
+ROW show: control 0x8004 (protected 0)
+ROW show: ace 0 type 0 flags 0x03 mask 0x001f01ff sid S-1-5-18
+ROW show: ace 1 type 0 flags 0x03 mask 0x001f01ff sid S-1-5-18
+ROW show: ace 2 type 0 flags 0x03 mask 0x001200a9 sid S-1-1-0
+=== 64 existing leaf: create again with another descriptor (expect 183, descriptor unchanged)
+ROW mkdir | 0 error 183
+ROW show: owner S-1-5-32-544
+ROW show: control 0x9004 (protected 1)
+ROW show: ace 0 type 0 flags 0x03 mask 0x001f01ff sid S-1-5-18
+ROW show: ace 1 type 0 flags 0x03 mask 0x001f01ff sid S-1-5-32-544
+ROW show: ace 2 type 0 flags 0x03 mask 0x001301bf sid S-1-5-19
+ROW show: ace 3 type 0 flags 0x03 mask 0x00120089 sid S-1-5-32-551
+=== 64 existing parent: create again with the store descriptor (expect 183, descriptor unchanged)
+ROW mkdir | 0 error 183
+ROW show: owner S-1-5-18
+ROW show: control 0x8004 (protected 0)
+ROW show: ace 0 type 0 flags 0x03 mask 0x001f01ff sid S-1-5-18
+ROW show: ace 1 type 0 flags 0x03 mask 0x001f01ff sid S-1-5-18
+ROW show: ace 2 type 0 flags 0x03 mask 0x001200a9 sid S-1-1-0
+=== 64 a file and a directory in the leaf
+ROW mkfile | 1 error 0
+ROW mkfile: owner S-1-5-32-544
+ROW mkfile: control 0x8004 (protected 0)
+ROW mkfile: ace 0 type 0 flags 0x10 mask 0x001f01ff sid S-1-5-18
+ROW mkfile: ace 1 type 0 flags 0x10 mask 0x001f01ff sid S-1-5-32-544
+ROW mkfile: ace 2 type 0 flags 0x10 mask 0x001301bf sid S-1-5-19
+ROW mkfile: ace 3 type 0 flags 0x10 mask 0x00120089 sid S-1-5-32-551
+ROW mkdir | 1 error 0
+ROW mkdir: owner S-1-5-32-544
+ROW mkdir: control 0x8004 (protected 0)
+ROW mkdir: ace 0 type 0 flags 0x13 mask 0x001f01ff sid S-1-5-18
+ROW mkdir: ace 1 type 0 flags 0x13 mask 0x001f01ff sid S-1-5-32-544
+ROW mkdir: ace 2 type 0 flags 0x13 mask 0x001301bf sid S-1-5-19
+ROW mkdir: ace 3 type 0 flags 0x13 mask 0x00120089 sid S-1-5-32-551
+   mode drwxrwsr-x ProgramData/wosd-lf64
+   mode drwxrwsr-x ProgramData/wosd-lf64/a
+   mode drwxrwsr-x ProgramData/wosd-lf64/a/b
+   mode drwxrws--- ProgramData/wosd-lf64/a/b/leaf
+   mode drwxrws--- ProgramData/wosd-lf64/a/b/leaf/d
+   mode -rwxrwx--- ProgramData/wosd-lf64/a/b/leaf/f
+=== 64 create with generic rights: GR on OICI, GA on an inherit-only CI, GW on a plain ACE
+ROW mkdir | 1 error 0
+ROW mkdir: owner S-1-5-32-544
+ROW mkdir: control 0x9004 (protected 1)
+ROW mkdir: ace 0 type 0 flags 0x03 mask 0x00120089 sid S-1-5-32-551
+ROW mkdir: ace 1 type 0 flags 0x0a mask 0x10000000 sid S-1-5-32-545
+ROW mkdir: ace 2 type 0 flags 0000 mask 0x00120116 sid S-1-5-11
+ROW mkdir: ace 3 type 0 flags 0x03 mask 0x001f01ff sid S-1-5-18
+=== 64 SetNamedSecurityInfo with the same generic rights
+ROW setdacl | error 0
+ROW setdacl: owner S-1-5-32-544
+ROW setdacl: control 0x9404 (protected 1)
+ROW setdacl: ace 0 type 0 flags 0000 mask 0x00120089 sid S-1-5-32-551
+ROW setdacl: ace 1 type 0 flags 0x0b mask 0x80000000 sid S-1-5-32-551
+ROW setdacl: ace 2 type 0 flags 0x0a mask 0x10000000 sid S-1-5-32-545
+ROW setdacl: ace 3 type 0 flags 0000 mask 0x00120116 sid S-1-5-11
+ROW setdacl: ace 4 type 0 flags 0x03 mask 0x001f01ff sid S-1-5-18
+=== 64 children of a protected parent
+ROW mkdir | 1 error 0
+ROW mkdir: owner S-1-5-32-544
+ROW mkdir: control 0x9004 (protected 1)
+ROW mkdir: ace 0 type 0 flags 0x03 mask 0x00120089 sid S-1-5-32-551
+ROW mkdir: ace 1 type 0 flags 0x03 mask 0x001f01ff sid S-1-1-0
+ROW mkfile | 1 error 0
+ROW mkfile: owner S-1-5-32-544
+ROW mkfile: control 0x8004 (protected 0)
+ROW mkfile: ace 0 type 0 flags 0x10 mask 0x00120089 sid S-1-5-32-551
+ROW mkfile: ace 1 type 0 flags 0x10 mask 0x001f01ff sid S-1-1-0
+ROW mkdir | 1 error 0
+ROW mkdir: owner S-1-5-32-544
+ROW mkdir: control 0x8004 (protected 0)
+ROW mkdir: ace 0 type 0 flags 0x13 mask 0x00120089 sid S-1-5-32-551
+ROW mkdir: ace 1 type 0 flags 0x13 mask 0x001f01ff sid S-1-1-0
+=== 64 SetNamedSecurityInfo, no flag, generic rights, under a parent with an OICI ACE
+ROW setdacl | error 0
+ROW setdacl: owner S-1-5-32-544
+ROW setdacl: control 0x8404 (protected 0)
+ROW setdacl: ace 0 type 0 flags 0000 mask 0x00120089 sid S-1-5-32-551
+ROW setdacl: ace 1 type 0 flags 0x0b mask 0x80000000 sid S-1-5-32-551
+ROW setdacl: ace 2 type 0 flags 0x0a mask 0x10000000 sid S-1-5-32-545
+ROW setdacl: ace 3 type 0 flags 0000 mask 0x00120116 sid S-1-5-11
+ROW setdacl: ace 4 type 0 flags 0000 mask 0x001200a0 sid S-1-5-4
+ROW setdacl: ace 5 type 0 flags 0x0d mask 0x20000000 sid S-1-5-4
+ROW setdacl: ace 6 type 0 flags 0x03 mask 0x001f01ff sid S-1-5-18
+ROW setdacl: ace 7 type 0 flags 0x13 mask 0x001f01ff sid S-1-1-0
+=== 64 the same on a file
+ROW setdacl | error 0
+ROW setdacl: owner S-1-5-32-544
+ROW setdacl: control 0x8404 (protected 0)
+ROW setdacl: ace 0 type 0 flags 0000 mask 0x00120089 sid S-1-5-32-551
+ROW setdacl: ace 1 type 0 flags 0000 mask 0x00120116 sid S-1-5-11
+ROW setdacl: ace 2 type 0 flags 0000 mask 0x001f01ff sid S-1-5-18
+ROW setdacl: ace 3 type 0 flags 0x10 mask 0x001f01ff sid S-1-1-0
+=== 32 store path: each component in turn, NULL for the parents, the descriptor on the leaf only
+ROW mkdir | 1 error 0
+ROW mkdir: owner S-1-5-18
+ROW mkdir: control 0x8004 (protected 0)
+ROW mkdir: ace 0 type 0 flags 0x03 mask 0x001f01ff sid S-1-5-18
+ROW mkdir: ace 1 type 0 flags 0x03 mask 0x001f01ff sid S-1-5-18
+ROW mkdir: ace 2 type 0 flags 0x03 mask 0x001200a9 sid S-1-1-0
+ROW mkdir | 1 error 0
+ROW mkdir: owner S-1-5-18
+ROW mkdir: control 0x8004 (protected 0)
+ROW mkdir: ace 0 type 0 flags 0x03 mask 0x001f01ff sid S-1-5-18
+ROW mkdir: ace 1 type 0 flags 0x03 mask 0x001f01ff sid S-1-5-18
+ROW mkdir: ace 2 type 0 flags 0x03 mask 0x001200a9 sid S-1-1-0
+ROW mkdir | 1 error 0
+ROW mkdir: owner S-1-5-18
+ROW mkdir: control 0x8004 (protected 0)
+ROW mkdir: ace 0 type 0 flags 0x03 mask 0x001f01ff sid S-1-5-18
+ROW mkdir: ace 1 type 0 flags 0x03 mask 0x001f01ff sid S-1-5-18
+ROW mkdir: ace 2 type 0 flags 0x03 mask 0x001200a9 sid S-1-1-0
+ROW mkdir | 1 error 0
+ROW mkdir: owner S-1-5-32-544
+ROW mkdir: control 0x9004 (protected 1)
+ROW mkdir: ace 0 type 0 flags 0x03 mask 0x001f01ff sid S-1-5-18
+ROW mkdir: ace 1 type 0 flags 0x03 mask 0x001f01ff sid S-1-5-32-544
+ROW mkdir: ace 2 type 0 flags 0x03 mask 0x001301bf sid S-1-5-19
+ROW mkdir: ace 3 type 0 flags 0x03 mask 0x00120089 sid S-1-5-32-551
+=== 32 parents read back after the leaf
+ROW show: owner S-1-5-18
+ROW show: control 0x8004 (protected 0)
+ROW show: ace 0 type 0 flags 0x03 mask 0x001f01ff sid S-1-5-18
+ROW show: ace 1 type 0 flags 0x03 mask 0x001f01ff sid S-1-5-18
+ROW show: ace 2 type 0 flags 0x03 mask 0x001200a9 sid S-1-1-0
+ROW show: owner S-1-5-18
+ROW show: control 0x8004 (protected 0)
+ROW show: ace 0 type 0 flags 0x03 mask 0x001f01ff sid S-1-5-18
+ROW show: ace 1 type 0 flags 0x03 mask 0x001f01ff sid S-1-5-18
+ROW show: ace 2 type 0 flags 0x03 mask 0x001200a9 sid S-1-1-0
+=== 32 existing leaf: create again with another descriptor (expect 183, descriptor unchanged)
+ROW mkdir | 0 error 183
+ROW show: owner S-1-5-32-544
+ROW show: control 0x9004 (protected 1)
+ROW show: ace 0 type 0 flags 0x03 mask 0x001f01ff sid S-1-5-18
+ROW show: ace 1 type 0 flags 0x03 mask 0x001f01ff sid S-1-5-32-544
+ROW show: ace 2 type 0 flags 0x03 mask 0x001301bf sid S-1-5-19
+ROW show: ace 3 type 0 flags 0x03 mask 0x00120089 sid S-1-5-32-551
+=== 32 existing parent: create again with the store descriptor (expect 183, descriptor unchanged)
+ROW mkdir | 0 error 183
+ROW show: owner S-1-5-18
+ROW show: control 0x8004 (protected 0)
+ROW show: ace 0 type 0 flags 0x03 mask 0x001f01ff sid S-1-5-18
+ROW show: ace 1 type 0 flags 0x03 mask 0x001f01ff sid S-1-5-18
+ROW show: ace 2 type 0 flags 0x03 mask 0x001200a9 sid S-1-1-0
+=== 32 a file and a directory in the leaf
+ROW mkfile | 1 error 0
+ROW mkfile: owner S-1-5-32-544
+ROW mkfile: control 0x8004 (protected 0)
+ROW mkfile: ace 0 type 0 flags 0x10 mask 0x001f01ff sid S-1-5-18
+ROW mkfile: ace 1 type 0 flags 0x10 mask 0x001f01ff sid S-1-5-32-544
+ROW mkfile: ace 2 type 0 flags 0x10 mask 0x001301bf sid S-1-5-19
+ROW mkfile: ace 3 type 0 flags 0x10 mask 0x00120089 sid S-1-5-32-551
+ROW mkdir | 1 error 0
+ROW mkdir: owner S-1-5-32-544
+ROW mkdir: control 0x8004 (protected 0)
+ROW mkdir: ace 0 type 0 flags 0x13 mask 0x001f01ff sid S-1-5-18
+ROW mkdir: ace 1 type 0 flags 0x13 mask 0x001f01ff sid S-1-5-32-544
+ROW mkdir: ace 2 type 0 flags 0x13 mask 0x001301bf sid S-1-5-19
+ROW mkdir: ace 3 type 0 flags 0x13 mask 0x00120089 sid S-1-5-32-551
+   mode drwxrwsr-x ProgramData/wosd-lf32
+   mode drwxrwsr-x ProgramData/wosd-lf32/a
+   mode drwxrwsr-x ProgramData/wosd-lf32/a/b
+   mode drwxrws--- ProgramData/wosd-lf32/a/b/leaf
+   mode drwxrws--- ProgramData/wosd-lf32/a/b/leaf/d
+   mode -rwxrwx--- ProgramData/wosd-lf32/a/b/leaf/f
+=== 32 create with generic rights: GR on OICI, GA on an inherit-only CI, GW on a plain ACE
+ROW mkdir | 1 error 0
+ROW mkdir: owner S-1-5-32-544
+ROW mkdir: control 0x9004 (protected 1)
+ROW mkdir: ace 0 type 0 flags 0x03 mask 0x00120089 sid S-1-5-32-551
+ROW mkdir: ace 1 type 0 flags 0x0a mask 0x10000000 sid S-1-5-32-545
+ROW mkdir: ace 2 type 0 flags 0000 mask 0x00120116 sid S-1-5-11
+ROW mkdir: ace 3 type 0 flags 0x03 mask 0x001f01ff sid S-1-5-18
+=== 32 SetNamedSecurityInfo with the same generic rights
+ROW setdacl | error 0
+ROW setdacl: owner S-1-5-32-544
+ROW setdacl: control 0x9404 (protected 1)
+ROW setdacl: ace 0 type 0 flags 0000 mask 0x00120089 sid S-1-5-32-551
+ROW setdacl: ace 1 type 0 flags 0x0b mask 0x80000000 sid S-1-5-32-551
+ROW setdacl: ace 2 type 0 flags 0x0a mask 0x10000000 sid S-1-5-32-545
+ROW setdacl: ace 3 type 0 flags 0000 mask 0x00120116 sid S-1-5-11
+ROW setdacl: ace 4 type 0 flags 0x03 mask 0x001f01ff sid S-1-5-18
+=== 32 children of a protected parent
+ROW mkdir | 1 error 0
+ROW mkdir: owner S-1-5-32-544
+ROW mkdir: control 0x9004 (protected 1)
+ROW mkdir: ace 0 type 0 flags 0x03 mask 0x00120089 sid S-1-5-32-551
+ROW mkdir: ace 1 type 0 flags 0x03 mask 0x001f01ff sid S-1-1-0
+ROW mkfile | 1 error 0
+ROW mkfile: owner S-1-5-32-544
+ROW mkfile: control 0x8004 (protected 0)
+ROW mkfile: ace 0 type 0 flags 0x10 mask 0x00120089 sid S-1-5-32-551
+ROW mkfile: ace 1 type 0 flags 0x10 mask 0x001f01ff sid S-1-1-0
+ROW mkdir | 1 error 0
+ROW mkdir: owner S-1-5-32-544
+ROW mkdir: control 0x8004 (protected 0)
+ROW mkdir: ace 0 type 0 flags 0x13 mask 0x00120089 sid S-1-5-32-551
+ROW mkdir: ace 1 type 0 flags 0x13 mask 0x001f01ff sid S-1-1-0
+=== 32 SetNamedSecurityInfo, no flag, generic rights, under a parent with an OICI ACE
+ROW setdacl | error 0
+ROW setdacl: owner S-1-5-32-544
+ROW setdacl: control 0x8404 (protected 0)
+ROW setdacl: ace 0 type 0 flags 0000 mask 0x00120089 sid S-1-5-32-551
+ROW setdacl: ace 1 type 0 flags 0x0b mask 0x80000000 sid S-1-5-32-551
+ROW setdacl: ace 2 type 0 flags 0x0a mask 0x10000000 sid S-1-5-32-545
+ROW setdacl: ace 3 type 0 flags 0000 mask 0x00120116 sid S-1-5-11
+ROW setdacl: ace 4 type 0 flags 0000 mask 0x001200a0 sid S-1-5-4
+ROW setdacl: ace 5 type 0 flags 0x0d mask 0x20000000 sid S-1-5-4
+ROW setdacl: ace 6 type 0 flags 0x03 mask 0x001f01ff sid S-1-5-18
+ROW setdacl: ace 7 type 0 flags 0x13 mask 0x001f01ff sid S-1-1-0
+=== 32 the same on a file
+ROW setdacl | error 0
+ROW setdacl: owner S-1-5-32-544
+ROW setdacl: control 0x8404 (protected 0)
+ROW setdacl: ace 0 type 0 flags 0000 mask 0x00120089 sid S-1-5-32-551
+ROW setdacl: ace 1 type 0 flags 0000 mask 0x00120116 sid S-1-5-11
+ROW setdacl: ace 2 type 0 flags 0000 mask 0x001f01ff sid S-1-5-18
+ROW setdacl: ace 3 type 0 flags 0x10 mask 0x001f01ff sid S-1-1-0
+advapi32 shipped installed
+installed /opt/wobcd/wineserver.shipped
+shipped server restored

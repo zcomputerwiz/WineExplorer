@@ -1,0 +1,47 @@
+# Windows 11 26300 host, sdprobe (scripts/probe-stored-sd.c) as the signed-in user (not elevated), 2026-12-13; the scenarios are listed in docs/STORED_FILE_DESCRIPTORS.md ("Directories created component by component")
+=== 64 create with generic rights: GR on OICI, GA on an inherit-only CI, GW on a plain ACE
+ROW mkdir | 1 error 0
+ROW mkdir: owner <host-user>
+ROW mkdir: control 0x9004 (protected 1)
+ROW mkdir: ace 0 type 0 flags 0x03 mask 0x00120089 sid S-1-5-32-551
+ROW mkdir: ace 1 type 0 flags 0x0a mask 0x10000000 sid S-1-5-32-545
+ROW mkdir: ace 2 type 0 flags 0000 mask 0x00120116 sid S-1-5-11
+ROW mkdir: ace 3 type 0 flags 0x03 mask 0x001f01ff sid S-1-5-18
+=== 64 SetNamedSecurityInfo with the same generic rights
+ROW setdacl | error 0
+ROW setdacl: owner <host-user>
+ROW setdacl: control 0x9404 (protected 1)
+ROW setdacl: ace 0 type 0 flags 0000 mask 0x00120089 sid S-1-5-32-551
+ROW setdacl: ace 1 type 0 flags 0x0b mask 0x80000000 sid S-1-5-32-551
+ROW setdacl: ace 2 type 0 flags 0x0a mask 0x10000000 sid S-1-5-32-545
+ROW setdacl: ace 3 type 0 flags 0000 mask 0x00120116 sid S-1-5-11
+ROW setdacl: ace 4 type 0 flags 0x03 mask 0x001f01ff sid S-1-5-18
+=== 64 a file created in c (inherits the GR ACE)
+ROW mkfile | 1 error 0
+ROW mkfile: owner <host-user>
+ROW mkfile: control 0x9004 (protected 1)
+ROW mkfile: ace 0 type 0 flags 0000 mask 0x00120089 sid S-1-5-32-551
+ROW mkfile: ace 1 type 0 flags 0000 mask 0x001f01ff sid S-1-5-18
+=== 32 create with generic rights: GR on OICI, GA on an inherit-only CI, GW on a plain ACE
+ROW mkdir | 1 error 0
+ROW mkdir: owner <host-user>
+ROW mkdir: control 0x9004 (protected 1)
+ROW mkdir: ace 0 type 0 flags 0x03 mask 0x00120089 sid S-1-5-32-551
+ROW mkdir: ace 1 type 0 flags 0x0a mask 0x10000000 sid S-1-5-32-545
+ROW mkdir: ace 2 type 0 flags 0000 mask 0x00120116 sid S-1-5-11
+ROW mkdir: ace 3 type 0 flags 0x03 mask 0x001f01ff sid S-1-5-18
+=== 32 SetNamedSecurityInfo with the same generic rights
+ROW setdacl | error 0
+ROW setdacl: owner <host-user>
+ROW setdacl: control 0x9404 (protected 1)
+ROW setdacl: ace 0 type 0 flags 0000 mask 0x00120089 sid S-1-5-32-551
+ROW setdacl: ace 1 type 0 flags 0x0b mask 0x80000000 sid S-1-5-32-551
+ROW setdacl: ace 2 type 0 flags 0x0a mask 0x10000000 sid S-1-5-32-545
+ROW setdacl: ace 3 type 0 flags 0000 mask 0x00120116 sid S-1-5-11
+ROW setdacl: ace 4 type 0 flags 0x03 mask 0x001f01ff sid S-1-5-18
+=== 32 a file created in c (inherits the GR ACE)
+ROW mkfile | 1 error 0
+ROW mkfile: owner <host-user>
+ROW mkfile: control 0x9004 (protected 1)
+ROW mkfile: ace 0 type 0 flags 0000 mask 0x00120089 sid S-1-5-32-551
+ROW mkfile: ace 1 type 0 flags 0000 mask 0x001f01ff sid S-1-5-18
