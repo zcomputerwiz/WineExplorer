@@ -23,7 +23,9 @@
  *   mkdir PATH -              CreateDirectoryW without a descriptor, then show
  *   mkfile PATH               a file without a descriptor, then show
  *   show PATH                 owner, control and ACEs read back (GetNamedSecurityInfoW)
- *   setdacl PATH DACL-SDDL    SetNamedSecurityInfoW(DACL), then show
+ *   setdacl PATH DACL-SDDL [protected|unprotected]
+ *                             SetNamedSecurityInfoW(DACL, with PROTECTED_/UNPROTECTED_DACL_SECURITY_INFORMATION if
+ *                             given), then show
  *   rm PATH                   RemoveDirectoryW, else DeleteFileW
  *   burst DIR N               create N new files without a descriptor in DIR, time them, delete them
  * Build: x86_64-w64-mingw32-gcc / i686-w64-mingw32-gcc -O2 -municode probe-stored-sd.c -ladvapi32
@@ -144,11 +146,15 @@ int wmain( int argc, WCHAR **argv )
         PSECURITY_DESCRIPTOR sd = sd_from_dacl( argv[3] );
         BOOL present, defaulted;
         PACL dacl = NULL;
+        SECURITY_INFORMATION info;
         DWORD err;
 
         if (!sd) return 1;
         GetSecurityDescriptorDacl( sd, &present, &dacl, &defaulted );
-        err = SetNamedSecurityInfoW( argv[2], SE_FILE_OBJECT, DACL_SECURITY_INFORMATION, NULL, NULL, dacl, NULL );
+        info = DACL_SECURITY_INFORMATION;
+        if (argc >= 5 && !wcscmp( argv[4], L"protected" )) info |= PROTECTED_DACL_SECURITY_INFORMATION;
+        if (argc >= 5 && !wcscmp( argv[4], L"unprotected" )) info |= UNPROTECTED_DACL_SECURITY_INFORMATION;
+        err = SetNamedSecurityInfoW( argv[2], SE_FILE_OBJECT, info, NULL, NULL, dacl, NULL );
         wprintf( L"ROW setdacl | error %lu\n", err );
         LocalFree( sd );
         show( L"setdacl", argv[2] );

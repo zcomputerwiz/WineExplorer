@@ -9632,19 +9632,26 @@ Test: `scripts/probe-stored-sd.c` in the lab VM, session 0 and as a user, 64- an
 `docs/STORED_FILE_DESCRIPTORS.md` ("Results, steps 1 and 2"). Wine `advapi32:security`, `ntdll:file`, `kernel32:file`
 at both widths: the same failures with the base server and the new one.
 
-## advapi32: SetSecurityInfo inherits a file's DACL as Windows does (BWO-1, Wine branch `claude/wo-autoinherit` e50ff63a, 2026-12-12)
+## advapi32: SetSecurityInfo inherits a file's DACL as Windows does (BWO-1, Wine branch `claude/wo-autoinherit` d1ef15ca, 2026-12-12)
 
 `dlls/advapi32/security.c` (`SetSecurityInfo`, `combine_dacls`): setting a file's or directory's DACL without
-`PROTECTED_DACL_SECURITY_INFORMATION` marks it `SE_DACL_AUTO_INHERITED` (0x400) and adds the parent's inheritable
-ACEs also when the object was protected (Windows 11 unprotects it); with the flag the DACL is set protected and nothing
-is inherited. The inherited ACEs follow the rules the stored descriptors use for a new file or directory (object-inherit
+`PROTECTED_DACL_SECURITY_INFORMATION` (or with `UNPROTECTED_DACL_SECURITY_INFORMATION`, which Windows 11 treats the
+same) marks it `SE_DACL_AUTO_INHERITED` (0x400) and adds the parent's inheritable ACEs also when the object was
+protected (Windows 11 unprotects it); with `PROTECTED_DACL_SECURITY_INFORMATION` only the given ACEs are kept, marked
+protected and auto-inherited (0x9404, as measured on the host). The inherited ACEs follow the rules the stored descriptors use for a new file or directory (object-inherit
 for a file; container-inherit for a directory, object-inherit-only kept inherit-only; no-propagate drops the
 inheritance flags; CREATOR OWNER/GROUP become the owner/group, a directory keeping an inherit-only copy; generic rights
 mapped), and the combined ACL has no unused space. Before, object-inherit-only and container-inherit-only ACEs were
-dropped with a FIXME and CREATOR OWNER was kept as such. The mode follows the combined DACL as before, so a DACL set on
-a formerly protected directory can now give the bits its inherited ACEs grant (Windows grants those rights too).
+dropped with a FIXME and CREATOR OWNER was kept as such.
 
-Test: host rows `docs/probe-results/host-win11-setnamed-inherit-20261212.txt`; session 0 with the stored-descriptor
-server `wine-woai-s0-20261212.txt` (equal to the host apart from the owner and the parent's own ACEs), the user's
+Real-access change (accepted as Windows parity, Orchestrator 2026-12-12): the Unix mode follows the combined DACL as
+before, so a DACL set without `PROTECTED_DACL_SECURITY_INFORMATION` on a directory that was protected now also gets
+the mode bits its newly inherited ACEs grant (in session 0, `drwxrws---` became `drwxrwsr-x` under `C:\ProgramData`).
+Windows grants those rights too. A program that wants a private directory passes
+`PROTECTED_DACL_SECURITY_INFORMATION`, which keeps only its own ACEs and their mode (lab: `drwxrws---`).
+
+Test: host rows `docs/probe-results/host-win11-setnamed-inherit-20261212.txt` and
+`host-win11-setnamed-flags-20261212.txt` (`PROTECTED_`, `UNPROTECTED_`, no-propagate ACEs); session 0 with the
+stored-descriptor server `wine-woai-s0-20261212.txt` and `wine-woai-flags-s0-20261212.txt` (equal to the host apart from the owner and the parent's own ACEs), the user's
 prefix `wine-woai-user-20261212.txt` (read-back and modes unchanged); advapi32 `security` (a `todo_wine` row for
 0x400, read back from the mode outside a stored descriptor): the same failures at both widths.

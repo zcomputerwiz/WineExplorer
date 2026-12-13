@@ -170,8 +170,9 @@ descriptor.
 
 Windows' `SetNamedSecurityInfo` adds the parent's inherited ACEs back after the new explicit ones and sets
 `SE_DACL_AUTO_INHERITED` (0x8404), also on an object that was protected, unless the caller passes
-`PROTECTED_DACL_SECURITY_INFORMATION`. That merge belongs to advapi32, not the server: Wine `claude/wo-autoinherit`
-e50ff63a does it with the rules above (BWO-1).
+`PROTECTED_DACL_SECURITY_INFORMATION` (then 0x9404: only the given ACEs, protected and auto-inherited);
+`UNPROTECTED_DACL_SECURITY_INFORMATION` acts as no flag. That merge belongs to advapi32, not the server: Wine
+`claude/wo-autoinherit` d1ef15ca does it with the rules above (BWO-1).
 
 ### What goes stale, and how it is detected
 
@@ -251,7 +252,7 @@ where the host has the signed-in user.
 
 **SetSecurity.** A DACL set on a child is stored and reads back with the inherited ACEs kept after it, as on Windows;
 the control is 0x8004 where Windows gives 0x8404 (auto-inherited, set by advapi32's `SetNamedSecurityInfo`). With
-advapi32 e50ff63a (`claude/wo-autoinherit`) the rows equal the host's at both widths, for a protected directory, an
+advapi32 d1ef15ca (`claude/wo-autoinherit`) the rows equal the host's at both widths, for a protected directory, an
 inheriting one and a file below it: 0x8404, explicit ACEs first, then the parent's (`host-win11-setnamed-inherit-20261212.txt`,
 `wine-woai-s0-20261212.txt`). An earlier build of that branch kept the combined ACL's unused space; three levels deep the
 file fell back to the mode, most likely because its value (about 6 KB by the sizes) outgrew ext4's one-block attribute
