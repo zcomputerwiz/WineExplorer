@@ -509,3 +509,7 @@ Wine `claude/wo-d-creatormask` ee19a649 (`server/protection.c`). Rows, session 0
 A job given at creation now fails with 5 at every level (it needs SET_QUOTA, as before at levels 3, 4 and 7). Nothing
 in the suites, cleanup or teardown opens a protected process: only a `-DWEX_B238_PP_LAB_TEST` server creates one, and
 only the probe uses it; the probe ends its children through the creator's handle.
+
+Normal build of ee19a649 on WE master 13316516 (wexgpo2, `wex-run.sh normal`, `WEX_SUITE_ONLY=s0_xproc`, partial):
+`s0_xproc` passes (64- and 32-bit, X4, the system role). `kernel32:process`, `ntdll:info`, `ntdll:thread` and
+`ntdll:om`: 0 failures at both widths (64-bit 3430 / 2945 / 71 / 8026 tests, 32-bit 3413 / 2880 / 71 / 5336).
