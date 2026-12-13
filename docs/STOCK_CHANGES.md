@@ -9948,3 +9948,30 @@ THREAD_RESUME on the thread (`0x101c00`). Thread opens by other processes are un
 
 Test: `scripts/b238-pp-probe.c` `create 0`..`8` and `ntcreate 0x52`, session 0, 64- and 32-bit, lab servers before and
 after (`docs/b238/wod-rights-r15-s0-20261213.txt`, `wod-rights-r16-s0-20261213.txt`; `docs/PROTECTED_PROCESSES_WO2.md`).
+
+## services: launch-protected services (BWO-10, Wine branch `claude/bwo10-launch-protected` 618b4139, 2026-12-13)
+
+`include/winsvc.h`, `include/wine/svcctl.idl`: `SERVICE_CONFIG_LAUNCH_PROTECTED` (12),
+`SERVICE_LAUNCH_PROTECTED_INFO` and the `SERVICE_LAUNCH_PROTECTED_*` values, as the public headers document them.
+`dlls/sechost/service.c`: the level passes through `ChangeServiceConfig2A/W` and `QueryServiceConfig2A/W`.
+`programs/services`: the setting is stored as the service's `LaunchProtected` value. It is set by SYSTEM or an
+enabled administrator only (`ERROR_ACCESS_DENIED` otherwise, even when the service's descriptor grants
+`SERVICE_CHANGE_CONFIG`); values above 3 give `ERROR_INVALID_PARAMETER`. Session 0's service manager starts such a
+service through `PROC_THREAD_ATTRIBUTE_PROTECTION_LEVEL` and `CREATE_PROTECTED_PROCESS` (1 Windows, 2 Windows light,
+3 Antimalware light), with the account token as before. Any other service manager (a plain prefix) fails the start
+with `ERROR_INVALID_IMAGE_HASH`, which is also what a shipped server answers for every protection level, so nothing
+shipped starts protected. The creator's handle to a protected process has no SET_QUOTA (BWO-7), so the process does not
+join the job that reports service exits; a threadpool wait on its handle posts the same exit message.
+
+Test: `dlls/advapi32/tests/service.c` (`test_queryconfig2`: default 0, an invalid value, set and read back; the
+protected value on Windows not measured, marked `broken`), 0 failures at 64 and 32 bits; `programs/services/tests`
+0 failures (64-bit). Lab: `scripts/bwo10-service-probe.c`, round 17 (`docs/b238/bwo10-service-r17-20261213.txt`):
+a NetworkService service with an unrestricted service SID starts at 0x51, 0x52 and 0x31, both widths; its token
+is S-1-5-20 with its S-1-5-80 SID; another process opens it with QUERY_LIMITED and SYNCHRONIZE only; an abrupt exit
+is reported as 1067; a standard user's change is refused; the shipped server refuses the start (577).
+
+A change of the value while the service runs applies at its next start. The protected process cannot join the job that
+reports exits (its creator has no SET_QUOTA on it), so a thread-pool wait on a SYNCHRONIZE handle posts the same exit
+message; if that wait cannot be set up, the start fails with its error and the process is ended (the creator keeps
+TERMINATE). A standard user's change is refused with ERROR_ACCESS_DENIED (lab round 20,
+`docs/b238/bwo10-service-r20-20261213.txt`).

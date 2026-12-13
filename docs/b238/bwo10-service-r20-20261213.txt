@@ -1,0 +1,43 @@
+# BWO-10 lab round 20 (lab overlay VM, root): a standard user (wineuser, not an administrator, granted
+# SERVICE_CHANGE_CONFIG on the service) sets SERVICE_CONFIG_LAUNCH_PROTECTED through its own session's
+# services.exe (forwarded to session 0, F1). Lab server with BWO-7; services and sechost from Wine
+# claude/bwo10-launch-protected. The user session was ended after the files were installed (in round 18 it had
+# restarted with the old services.exe first, and its stub refused the new level with 1733). Shipped files put
+# back after the round.
+== 2026-12-13T21:55:52+00:00
+services copies:
+9e7efc655d925ac4df1a795af873ed05  /usr/local/lib/wine/x86_64-windows/services.exe
+7a278d3f48915afd0e1a5f9aeb5bbbbd  /usr/lib/x86_64-linux-gnu/wine/x86_64-windows/services.exe
+9e7efc655d925ac4df1a795af873ed05  /var/lib/wineexplorer/machine/drive_c/windows/system32/services.exe
+sechost copies:
+1374b9270fb25cfeec3d93fa8dbe9d3b  /usr/local/lib/wine/x86_64-windows/sechost.dll
+d8cfbf73220068d73092d453e158e283  /usr/local/lib/wine/i386-windows/sechost.dll
+e4138d6411c30a666bf82fad8210a5ed  /usr/lib/x86_64-linux-gnu/wine/x86_64-windows/sechost.dll
+d8cfbf73220068d73092d453e158e283  /var/lib/wineexplorer/machine/drive_c/windows/syswow64/sechost.dll
+1374b9270fb25cfeec3d93fa8dbe9d3b  /var/lib/wineexplorer/machine/drive_c/windows/system32/sechost.dll
+root wine: /usr/local/bin/wine -> /usr/local/bin/wine
+user wine: /usr/local/bin/wine /usr/local/bin/wine WINEDLLPATH= 
+pushed: f45edd339fc4b19fbb4ec1cefb35c7a0 af9a9593c87e036ed8d462a91fc38193 a8fcd5f0ba7cdd08935b54ec146eac60 
+server /opt/wobcd/wineserver.lab
+ROW create NT AUTHORITY\NetworkService | ok 0
+ROW sid-type unrestricted | ok 0
+ROW launch-protected 0 | ok 0
+ROW launch-protected query | 0 (needed 4)
+ROW grant | ok 0
+--- user wineuser 64 set 2, errors
+ROW caller-administrators | not a member
+ROW open change-config | ok
+ROW set launch-protected 2 | error 5
+ROW set delayed-autostart 0 | ok 0
+--- user processes and their services/sechost/rpcrt4
+1577: C:\windows\system32\services.exe                                                                                     
+/usr/local/lib/wine/x86_64-windows/rpcrt4.dll
+/usr/local/lib/wine/x86_64-windows/sechost.dll
+/usr/local/lib/wine/x86_64-windows/services.exe
+--- session 0 services modules
+1487 (wexsys): /usr/local/lib/wine/x86_64-windows/services.exe 
+1720 (): 
+ROW delete | ok 0
+=== restore
+server /opt/wobcd/wineserver.shipped
+shipped files restored

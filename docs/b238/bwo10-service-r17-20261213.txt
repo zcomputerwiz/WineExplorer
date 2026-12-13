@@ -1,0 +1,218 @@
+# BWO-10 lab round 17, 2026-12-13: woclab overlay (fresh install of batch 1214), session 0 through wex-s0-run.
+# Lab wineserver with the BWO-7 rules (Wine ee19a649, -DWEX_B238_PP_LAB_TEST); services.exe and sechost.dll with
+# Wine ff196d32's diff (built in the 1214 tree, whose services/sechost files equal development's). Probe:
+# scripts/bwo10-service-probe.c. The standard user's rows say "error 0": the probe read GetLastError in the same
+# printf as the call (unspecified order), fixed after this round; the refusal itself is shown (the call failed).
+
+== 2026-12-13T21:36:45+00:00 services /usr/local/lib/wine/x86_64-windows/services.exe
+-rw-r--r-- 1 root root  558885 Dec 12 19:44 /usr/local/lib/wine/i386-windows/sechost.dll
+-rw-r--r-- 1 root root  711744 Dec 12 19:44 /usr/local/lib/wine/x86_64-windows/sechost.dll
+-rw-r--r-- 1 root root 1152650 Dec 12 19:44 /usr/local/lib/wine/x86_64-windows/services.exe
+server /opt/wobcd/wineserver.lab
+=== 64 protected (LaunchProtected 2: Windows light)
+--- /opt/wobcd/bwo10svc64.exe install wexbwo10p64 2
+ROW create NT AUTHORITY\NetworkService | ok 0
+ROW sid-type unrestricted | ok 0
+ROW launch-protected 2 | ok 0
+ROW launch-protected query | 2 (needed 4)
+--- /opt/wobcd/bwo10svc64.exe start wexbwo10p64
+ROW start | ok
+ROW running | pid 0230
+ROW protection | status 0x00000000 byte 0x51
+ROW token user | S-1-5-20
+ROW token service sid | S-1-5-80-4013889815-3686122805-3200316538-66551239-3746282861 attrs 0xe
+ROW open 0x1 | error 5
+ROW open 0x10 | error 5
+ROW open 0x100 | error 5
+ROW open 0x400 | error 5
+ROW open 0x1000 | ok 0
+ROW open 0x100000 | ok 0
+--- /opt/wobcd/bwo10svc64.exe crash wexbwo10p64
+ROW crash control | error 109
+ROW stopped after exit | exit code 1067
+--- /opt/wobcd/bwo10svc64.exe start wexbwo10p64
+ROW start | ok
+ROW running | pid 0264
+ROW protection | status 0x00000000 byte 0x51
+ROW token user | S-1-5-20
+ROW token service sid | S-1-5-80-4013889815-3686122805-3200316538-66551239-3746282861 attrs 0xe
+ROW open 0x1 | error 5
+ROW open 0x10 | error 5
+ROW open 0x100 | error 5
+ROW open 0x400 | error 5
+ROW open 0x1000 | ok 0
+ROW open 0x100000 | ok 0
+--- /opt/wobcd/bwo10svc64.exe stop wexbwo10p64
+ROW stopped | yes
+--- /opt/wobcd/bwo10svc64.exe delete wexbwo10p64
+ROW delete | ok 0
+=== 64 unprotected baseline (LaunchProtected 0)
+--- /opt/wobcd/bwo10svc64.exe install wexbwo10n64 0
+ROW create NT AUTHORITY\NetworkService | ok 0
+ROW sid-type unrestricted | ok 0
+ROW launch-protected 0 | ok 0
+ROW launch-protected query | 0 (needed 4)
+--- /opt/wobcd/bwo10svc64.exe start wexbwo10n64
+ROW start | ok
+ROW running | pid 02ac
+ROW protection | status 0x00000000 byte 0x00
+ROW token user | S-1-5-20
+ROW token service sid | S-1-5-80-2467403329-2013128962-711527203-310445888-1568977626 attrs 0xe
+ROW open 0x1 | ok 0
+ROW open 0x10 | ok 0
+ROW open 0x100 | ok 0
+ROW open 0x400 | ok 0
+ROW open 0x1000 | ok 0
+ROW open 0x100000 | ok 0
+--- /opt/wobcd/bwo10svc64.exe stop wexbwo10n64
+ROW stopped | yes
+--- /opt/wobcd/bwo10svc64.exe delete wexbwo10n64
+ROW delete | ok 0
+=== 32 protected (LaunchProtected 2: Windows light)
+--- /opt/wobcd/bwo10svc32.exe install wexbwo10p32 2
+ROW create NT AUTHORITY\NetworkService | ok 0
+ROW sid-type unrestricted | ok 0
+ROW launch-protected 2 | ok 0
+ROW launch-protected query | 2 (needed 4)
+--- /opt/wobcd/bwo10svc32.exe start wexbwo10p32
+ROW start | ok
+ROW running | pid 0300
+ROW protection | status 0x00000000 byte 0x51
+ROW token user | S-1-5-20
+ROW token service sid | S-1-5-80-4225210005-1278603628-489410087-7317417-2766981654 attrs 0xe
+ROW open 0x1 | error 5
+ROW open 0x10 | error 5
+ROW open 0x100 | error 5
+ROW open 0x400 | error 5
+ROW open 0x1000 | ok 0
+ROW open 0x100000 | ok 0
+--- /opt/wobcd/bwo10svc32.exe crash wexbwo10p32
+ROW crash control | error 109
+ROW stopped after exit | exit code 1067
+--- /opt/wobcd/bwo10svc32.exe start wexbwo10p32
+ROW start | ok
+ROW running | pid 033c
+ROW protection | status 0x00000000 byte 0x51
+ROW token user | S-1-5-20
+ROW token service sid | S-1-5-80-4225210005-1278603628-489410087-7317417-2766981654 attrs 0xe
+ROW open 0x1 | error 5
+ROW open 0x10 | error 5
+ROW open 0x100 | error 5
+ROW open 0x400 | error 5
+ROW open 0x1000 | ok 0
+ROW open 0x100000 | ok 0
+--- /opt/wobcd/bwo10svc32.exe stop wexbwo10p32
+ROW stopped | yes
+--- /opt/wobcd/bwo10svc32.exe delete wexbwo10p32
+ROW delete | ok 0
+=== 32 unprotected baseline (LaunchProtected 0)
+--- /opt/wobcd/bwo10svc32.exe install wexbwo10n32 0
+ROW create NT AUTHORITY\NetworkService | ok 0
+ROW sid-type unrestricted | ok 0
+ROW launch-protected 0 | ok 0
+ROW launch-protected query | 0 (needed 4)
+--- /opt/wobcd/bwo10svc32.exe start wexbwo10n32
+ROW start | ok
+ROW running | pid 03a0
+ROW protection | status 0x00000000 byte 0x00
+ROW token user | S-1-5-20
+ROW token service sid | S-1-5-80-2306142834-3392843849-1384682004-3625825610-1541974717 attrs 0xe
+ROW open 0x1 | ok 0
+ROW open 0x10 | ok 0
+ROW open 0x100 | ok 0
+ROW open 0x400 | ok 0
+ROW open 0x1000 | ok 0
+ROW open 0x100000 | ok 0
+--- /opt/wobcd/bwo10svc32.exe stop wexbwo10n32
+ROW stopped | yes
+--- /opt/wobcd/bwo10svc32.exe delete wexbwo10n32
+ROW delete | ok 0
+=== levels 1 and 3, 64-bit
+--- /opt/wobcd/bwo10svc64.exe install wexbwo10l1 1
+ROW create NT AUTHORITY\NetworkService | ok 0
+ROW sid-type unrestricted | ok 0
+ROW launch-protected 1 | ok 0
+ROW launch-protected query | 1 (needed 4)
+--- /opt/wobcd/bwo10svc64.exe start wexbwo10l1
+ROW start | ok
+ROW running | pid 03f4
+ROW protection | status 0x00000000 byte 0x52
+ROW token user | S-1-5-20
+ROW token service sid | S-1-5-80-1146959994-3787596879-653592525-3902498855-2416622062 attrs 0xe
+ROW open 0x1 | error 5
+ROW open 0x10 | error 5
+ROW open 0x100 | error 5
+ROW open 0x400 | error 5
+ROW open 0x1000 | ok 0
+ROW open 0x100000 | ok 0
+--- /opt/wobcd/bwo10svc64.exe stop wexbwo10l1
+ROW stopped | yes
+--- /opt/wobcd/bwo10svc64.exe delete wexbwo10l1
+ROW delete | ok 0
+--- /opt/wobcd/bwo10svc64.exe install wexbwo10l3 3
+ROW create NT AUTHORITY\NetworkService | ok 0
+ROW sid-type unrestricted | ok 0
+ROW launch-protected 3 | ok 0
+ROW launch-protected query | 3 (needed 4)
+--- /opt/wobcd/bwo10svc64.exe start wexbwo10l3
+ROW start | ok
+ROW running | pid 0438
+ROW protection | status 0x00000000 byte 0x31
+ROW token user | S-1-5-20
+ROW token service sid | S-1-5-80-2466552934-339671808-775849545-866476965-691393677 attrs 0xe
+ROW open 0x1 | error 5
+ROW open 0x10 | error 5
+ROW open 0x100 | error 5
+ROW open 0x400 | error 5
+ROW open 0x1000 | ok 0
+ROW open 0x100000 | ok 0
+--- /opt/wobcd/bwo10svc64.exe stop wexbwo10l3
+ROW stopped | yes
+--- /opt/wobcd/bwo10svc64.exe delete wexbwo10l3
+ROW delete | ok 0
+=== standard user: change refused, control change allowed
+--- /opt/wobcd/bwo10svc64.exe install wexbwo10u 0
+ROW create NT AUTHORITY\NetworkService | ok 0
+ROW sid-type unrestricted | ok 0
+ROW launch-protected 0 | ok 0
+ROW launch-protected query | 0 (needed 4)
+--- /opt/wobcd/bwo10svc64.exe grant wexbwo10u
+ROW grant | ok 0
+--- user wineuser 64 set 2
+ROW caller-administrators | not a member
+ROW open change-config | ok
+ROW set launch-protected 2 | error 0
+ROW set delayed-autostart 0 | ok 0
+--- user wineuser 32 set 2
+ROW caller-administrators | not a member
+ROW open change-config | ok
+ROW set launch-protected 2 | error 0
+ROW set delayed-autostart 0 | ok 0
+--- session 0 (SYSTEM) set 2, then 0
+--- /opt/wobcd/bwo10svc64.exe set wexbwo10u 2
+ROW caller-administrators | member
+ROW open change-config | ok
+ROW set launch-protected 2 | ok 0
+ROW set delayed-autostart 0 | ok 0
+--- /opt/wobcd/bwo10svc64.exe set wexbwo10u 0
+ROW caller-administrators | member
+ROW open change-config | ok
+ROW set launch-protected 0 | ok 0
+ROW set delayed-autostart 0 | ok 0
+--- /opt/wobcd/bwo10svc64.exe delete wexbwo10u
+ROW delete | ok 0
+=== shipped server: the protected start is refused
+server /opt/wobcd/wineserver.shipped
+--- /opt/wobcd/bwo10svc64.exe install wexbwo10s 2
+ROW create NT AUTHORITY\NetworkService | ok 0
+ROW sid-type unrestricted | ok 0
+ROW launch-protected 2 | ok 0
+ROW launch-protected query | 2 (needed 4)
+--- /opt/wobcd/bwo10svc64.exe start wexbwo10s
+ROW start | error 577
+ROW running | no (state 1 exit 1077)
+--- /opt/wobcd/bwo10svc64.exe delete wexbwo10s
+ROW delete | ok 0
+=== restore
+server /opt/wobcd/wineserver.shipped
+shipped files restored
