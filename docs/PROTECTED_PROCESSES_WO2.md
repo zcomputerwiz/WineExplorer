@@ -475,16 +475,16 @@ code. This proves the signalling only, not kernel protection.
 ### Protected-process rights as measured (2026-12-13)
 
 The SPP reviewer compared the lab's rights with Windows. In short: open-path rights from another process match the
-Windows 10+ measured set; Windows 8 has none (descriptor only); creator handle clamp matches Windows 8
-(0x101801 / 0x100c02).
+Windows 10+ measured set; creator handle clamp matches Windows 8
+(0x101801 / 0x100c02). Corrected below: the open masks are per signer, and Windows 8 does mask ("Per signer, and
+Windows 8").
 
 - **Opens by another process.** On the elevated Windows 11 host every protected process (smss, csrss, services,
   wininit, MsMpEng) opens with SUSPEND_RESUME, QUERY_LIMITED, SET_LIMITED and SYNCHRONIZE only, with and without
   SeDebugPrivilege; System (PP WinSystem) with QUERY_LIMITED and SYNCHRONIZE (rows:
   `docs/probe-results/host-win11-pp-rights-elevated-20261213.txt` on `claude/wo-rpc-attrs-descriptors`). The lab
-  allowed TERMINATE and SET_QUOTA as well at the Windows, App and Authenticode signers; they are dropped. Windows 8
-  has no protection-based open mask: the target's descriptor alone decides. The default is the Windows 10+ set; there
-  is no compatibility-mode switch.
+  allowed TERMINATE and SET_QUOTA as well at the Windows, App and Authenticode signers; they are dropped (corrected per signer below: the Windows signer keeps them). Windows 8 masks its
+  protected processes too (below). The default is the Windows 10+ set; there is no compatibility-mode switch.
 - **The creator's handles.** A creator below the new process's level gets at most TERMINATE, SUSPEND_RESUME,
   QUERY_LIMITED and SYNCHRONIZE on the process (0x101801) and SUSPEND_RESUME, SET_LIMITED, QUERY_LIMITED and
   SYNCHRONIZE on the first thread (0x100c02): Windows 8's mask for MAXIMUM_ALLOWED. Wine's `CreateProcess` asks for
@@ -497,7 +497,7 @@ Wine `claude/wo-d-creatormask` ee19a649 (`server/protection.c`). Rows, session 0
 `ntcreate 0x52` on the lab overlay: `docs/b238/wod-rights-r15-s0-20261213.txt` (before; and the clamp alone),
 `docs/b238/wod-rights-r16-s0-20261213.txt` (final). Every other row is unchanged:
 
-| Row (levels 1, 2, 7, 8, ntcreate 0x52 / levels 3, 4) | Before | Final |
+| Row (levels 1, 2, 7, 8, ntcreate 0x52 / levels 3, 4; as of BWO-7, see "Per signer" below) | Before | Final |
 |---|---|---|
 | Creator's process handle (and its same-access duplicate) | `0x103901` (1, 2, 8, 0x52), `0x103801` (3, 4, 7) | `0x101801` |
 | Creator's thread handle (and its same-access duplicate) | `0x101c03` / `0x101c01` | `0x100c02` / `0x101c00` |
@@ -513,3 +513,31 @@ only the probe uses it; the probe ends its children through the creator's handle
 Normal build of ee19a649 on WE master 13316516 (wexgpo2, `wex-run.sh normal`, `WEX_SUITE_ONLY=s0_xproc`, partial):
 `s0_xproc` passes (64- and 32-bit, X4, the system role). `kernel32:process`, `ntdll:info`, `ntdll:thread` and
 `ntdll:om`: 0 failures at both widths (64-bit 3430 / 2945 / 71 / 8026 tests, 32-bit 3413 / 2880 / 71 / 5336).
+
+### Per signer, and Windows 8 (2026-12-13, BWO-9's branch `claude/bwo9-signer-masks`)
+
+A later host survey per signer (an elevated caller with SeDebugPrivilege, Windows 11) showed that the open masks
+depend on the target's signer, and that the single set above was too strict for the Windows signer, the one the
+lab's licensing service runs at (0x52). The lab now follows it; the masks follow the Windows 11 host measurements per signer; the mechanism is not confirmed (provisional); unmeasured signers are not modelled.
+
+| Signer (lab levels) | Process | Thread | Token |
+|---|---|---|---|
+| Windows, PP and PPL (1, 2; 0x52, 0x51) | 0x103901 | 0x100c02 | QUERY |
+| WinTcb (0, 5; 0x61) | 0x103800 | 0x100c00 | QUERY, QUERY_SOURCE, DUPLICATE, IMPERSONATE, READ_CONTROL |
+| Antimalware (3; 0x31) | 0x103800 | 0x100c00 | QUERY |
+| WinSystem (0x72) | 0x101000 | 0x100800 | READ_CONTROL |
+| App, Authenticode, Lsa, CodeGen: not measured | earlier set | earlier set | READ_CONTROL (fail closed) |
+
+The creator clamp stays 0x101801 / 0x100c02 (0x101c00 on the thread where the level's thread set lacks
+THREAD_SUSPEND_RESUME, so the creator can resume it). Lab round 26, session 0, both widths, BWO-7's server before
+and the signer masks after: PP/PPL Windows open 0x103901 / 0x100c02 / token 0x8, PPL Antimalware 0x103800 /
+0x100c00 / 0x8, PPL Lsa and PPL App their earlier sets with token READ_CONTROL; creator rows unchanged and every
+level resumes. The lab creates no WinTcb or WinSystem process (577), so their rows are code only
+(`docs/b238/bwo9-signer-r26-s0-20261213.txt`).
+
+**Windows 8 (9200), measured on the reviewer's VM.** Windows 8 masks exactly its protected processes (the licensing
+service and System) with one set, the same constant as the creator clamp: 0x101801 on the process and 0x100c02 on
+the thread; the token opens with QUERY (the service) or READ_CONTROL (System). Every other process opens fully.
+Not modelled: the Windows 10+ per-signer values are the default. A Windows 8 mode is added only when a service or
+program set to Windows 8 compatibility breaks under the Windows 10+ values (the owner's rule); these are the values
+it would use.
