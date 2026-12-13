@@ -1,0 +1,309 @@
+/*
+ * WineExplorer Desktop Environment - BWO-11 client process id across the session 0 bridge
+ *
+ * Copyright 2026 WineExplorer Desktop Environment Project
+ *
+ * SPDX-License-Identifier: GPL-2.0-or-later
+ */
+/* BWO-11: what a session 0 pipe server learns of a client in a user's session, through the same calls ncalrpc's
+ * server side makes (an lrpc\ pipe name, GetNamedPipeClientProcessId, ImpersonateNamedPipeClient). Prints one
+ * "ROW <case> | <result>" line per check.
+ * Usage: bwo11pipe.exe server NAME   session 0: one instance of \\.\pipe\lrpc\NAME; for one client: the id it reports
+ *                                    and the id the pipe gives, then the opens of that process while impersonating
+ *                                    the client and again as itself; then a launch into the client's session with
+ *                                    WTSQueryUserToken's token while impersonating the client (refused) and not
+ *                                    (the control)
+ *        bwo11pipe.exe client NAME [low|restricted]
+ *                                    a user's session: with low or restricted, the thread first impersonates its own
+ *                                    token at Low integrity, or restricted to ALL APPLICATION PACKAGES and Everyone (as
+ *                                    an AppContainer client's checks are); it opens its own process with that token
+ *                                    (the local rows), connects, sends its own id and prints the server's answer
+ *        bwo11pipe.exe noop          exits 0 (the launched program)
+ * Each open row prints the access the handle got (NtQueryObject), so the server's rows compare with the client's.
+ * Own test program (MinGW, 64- and 32-bit), lab only. */
+#include <windows.h>
+#include <winternl.h>
+#include <sddl.h>
+#include <wtsapi32.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+typedef NTSTATUS (WINAPI *qip_fn)( HANDLE, ULONG, void *, ULONG, ULONG * );
+typedef NTSTATUS (WINAPI *qo_fn)( HANDLE, ULONG, void *, ULONG, ULONG * );
+
+struct basic_object_info
+{
+    ULONG Attributes;
+    ACCESS_MASK GrantedAccess;
+    ULONG rest[20];
+};
+
+static void row_result( const char *label, BOOL ok )
+{
+    DWORD err = GetLastError();
+
+    printf( "%s | %s %lu\n", label, ok ? "ok" : "error", ok ? 0 : err );
+}
+
+static ACCESS_MASK granted( HANDLE h )
+{
+    qo_fn qo = (qo_fn)GetProcAddress( GetModuleHandleA( "ntdll.dll" ), "NtQueryObject" );
+    struct basic_object_info info;
+
+    memset( &info, 0, sizeof(info) );
+    if (qo( h, 0 /* ObjectBasicInformation */, &info, sizeof(info), NULL )) return 0xffffffff;
+    return info.GrantedAccess;
+}
+
+static void open_rows( const char *who, DWORD pid )
+{
+    static const DWORD rights[] = { PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_QUERY_INFORMATION, PROCESS_VM_READ,
+                                    PROCESS_TERMINATE, SYNCHRONIZE, MAXIMUM_ALLOWED };
+    unsigned int i;
+    HANDLE h;
+
+    for (i = 0; i < ARRAYSIZE(rights); i++)
+    {
+        SetLastError( 0xdeadbeef );
+        h = OpenProcess( rights[i], FALSE, pid );
+        if (h)
+        {
+            printf( "ROW %s open 0x%lx | ok granted 0x%lx\n", who, rights[i], granted( h ) );
+            CloseHandle( h );
+        }
+        else printf( "ROW %s open 0x%lx | error %lu\n", who, rights[i], GetLastError() );
+    }
+}
+
+static void process_rows( const char *who, DWORD pid )
+{
+    qip_fn qip = (qip_fn)GetProcAddress( GetModuleHandleA( "ntdll.dll" ), "NtQueryInformationProcess" );
+    PROCESS_BASIC_INFORMATION basic;
+    char label[128], path[MAX_PATH];
+    FILETIME t[4];
+    DWORD size, session;
+    HANDLE h, token;
+    BYTE prot = 0xcc;
+    NTSTATUS st;
+    BOOL ok;
+
+    open_rows( who, pid );
+    if (!(h = OpenProcess( PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, FALSE, pid ))) return;
+    size = sizeof(path);
+    ok = QueryFullProcessImageNameA( h, 0, path, &size );
+    snprintf( label, sizeof(label), "ROW %s image", who );
+    if (ok) printf( "%s | %s\n", label, path ); else row_result( label, FALSE );
+    st = qip( h, ProcessBasicInformation, &basic, sizeof(basic), NULL );
+    printf( "ROW %s basic | status 0x%08lx pid %lu\n", who, st, st ? 0 : (DWORD)basic.UniqueProcessId );
+    ok = ProcessIdToSessionId( pid, &session );
+    printf( "ROW %s session | %s %lu\n", who, ok ? "ok" : "error", ok ? session : GetLastError() );
+    snprintf( label, sizeof(label), "ROW %s times", who );
+    row_result( label, GetProcessTimes( h, &t[0], &t[1], &t[2], &t[3] ) );
+    st = qip( h, 61 /* ProcessProtectionInformation */, &prot, sizeof(prot), NULL );
+    printf( "ROW %s protection | status 0x%08lx byte 0x%02x\n", who, st, prot );
+    printf( "ROW %s wait | %lu\n", who, WaitForSingleObject( h, 0 ) );
+    snprintf( label, sizeof(label), "ROW %s token query", who );
+    ok = OpenProcessToken( h, TOKEN_QUERY, &token );
+    row_result( label, ok );
+    if (ok) CloseHandle( token );
+    CloseHandle( h );
+}
+
+/* case (b): a launch into the client's session while impersonating the client is refused (its description is of the
+ * session's token; only process opens take that); the same launch as itself is the control */
+static void launch_row( const char *who, DWORD session, HANDLE impersonate_pipe )
+{
+    /* a program every session sees (this probe's own path may not be readable there) */
+    WCHAR cmd[] = L"C:\\windows\\system32\\cmd.exe /c exit 3";
+    PROCESS_INFORMATION pi;
+    STARTUPINFOW si;
+    HANDLE token;
+    DWORD code = 0xdeadbeef;
+    BOOL ok;
+
+    if (!WTSQueryUserToken( session, &token ))
+    {
+        printf( "ROW launch %s query-user-token | error %lu\n", who, GetLastError() );
+        return;
+    }
+    memset( &si, 0, sizeof(si) );
+    si.cb = sizeof(si);
+    if (impersonate_pipe && !ImpersonateNamedPipeClient( impersonate_pipe ))
+    {
+        row_result( "ROW launch impersonate", FALSE );
+        CloseHandle( token );
+        return;
+    }
+    SetLastError( 0xdeadbeef );
+    ok = CreateProcessAsUserW( token, NULL, cmd, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi );
+    if (!ok) printf( "ROW launch %s | error %lu\n", who, GetLastError() );
+    if (impersonate_pipe) RevertToSelf();
+    if (ok)
+    {
+        WaitForSingleObject( pi.hProcess, 30000 );
+        GetExitCodeProcess( pi.hProcess, &code );
+        printf( "ROW launch %s | ok exit %lu\n", who, code );
+        CloseHandle( pi.hProcess );
+        CloseHandle( pi.hThread );
+    }
+    CloseHandle( token );
+}
+
+static int do_server( const char *name )
+{
+    char path[MAX_PATH], buf[64];
+    SECURITY_ATTRIBUTES sa;
+    DWORD got, pid = 0, sent, session = 0;
+    HANDLE pipe;
+
+    snprintf( path, sizeof(path), "\\\\.\\pipe\\lrpc\\%s", name );
+    /* as an RPC server's endpoint: everyone may connect (the default descriptor gives a session's user read only) */
+    sa.nLength = sizeof(sa);
+    sa.bInheritHandle = FALSE;
+    if (!ConvertStringSecurityDescriptorToSecurityDescriptorA( "D:(A;;GA;;;WD)(A;;GA;;;AN)(A;;GA;;;AC)S:(ML;;NW;;;LW)",
+                                                               SDDL_REVISION_1, &sa.lpSecurityDescriptor, NULL ))
+    {
+        row_result( "ROW descriptor", FALSE );
+        return 1;
+    }
+    pipe = CreateNamedPipeA( path, PIPE_ACCESS_DUPLEX, PIPE_TYPE_MESSAGE | PIPE_READMODE_MESSAGE | PIPE_WAIT, 1,
+                             4096, 4096, 0, &sa );
+    if (pipe == INVALID_HANDLE_VALUE)
+    {
+        row_result( "ROW create pipe", FALSE );
+        return 1;
+    }
+    printf( "ROW listening | %s\n", path );
+    if (!ConnectNamedPipe( pipe, NULL ) && GetLastError() != ERROR_PIPE_CONNECTED)
+    {
+        row_result( "ROW connect", FALSE );
+        return 1;
+    }
+    memset( buf, 0, sizeof(buf) );
+    if (ReadFile( pipe, buf, sizeof(buf) - 1, &got, NULL )) printf( "ROW client says | pid %s\n", buf );
+    else row_result( "ROW read", FALSE );
+    if (GetNamedPipeClientProcessId( pipe, &pid )) printf( "ROW pipe client id | %lu\n", pid );
+    else row_result( "ROW pipe client id", FALSE );
+    printf( "ROW ids agree | %s\n", (DWORD)strtoul( buf, NULL, 10 ) == pid ? "yes" : "no" );
+    if (ImpersonateNamedPipeClient( pipe ))
+    {
+        process_rows( "impersonating", pid );
+        RevertToSelf();
+    }
+    else row_result( "ROW impersonate", FALSE );
+    process_rows( "self", pid );
+    if (ProcessIdToSessionId( pid, &session ) && session)
+    {
+        launch_row( "impersonating", session, pipe );
+        launch_row( "self", session, NULL );
+    }
+    WriteFile( pipe, "done", 4, &sent, NULL );
+    FlushFileBuffers( pipe );
+    DisconnectNamedPipe( pipe );
+    CloseHandle( pipe );
+    return 0;
+}
+
+/* the client's own token as an impersonation token, at Low integrity or restricted; NULL for the process token */
+static HANDLE client_token( const char *variant )
+{
+    TOKEN_MANDATORY_LABEL label;
+    SID_AND_ATTRIBUTES restricting[2];
+    HANDLE process_token, base, token = NULL;
+    PSID sid = NULL, world = NULL;
+
+    if (!variant) return NULL;
+    if (!OpenProcessToken( GetCurrentProcess(), TOKEN_DUPLICATE | TOKEN_QUERY | TOKEN_ADJUST_DEFAULT |
+                           TOKEN_ASSIGN_PRIMARY, &process_token ))
+    {
+        row_result( "ROW client token", FALSE );
+        exit( 1 );
+    }
+    if (!strcmp( variant, "low" ))
+    {
+        if (!DuplicateTokenEx( process_token, TOKEN_ALL_ACCESS, NULL, SecurityImpersonation, TokenImpersonation,
+                               &token ) || !ConvertStringSidToSidA( "S-1-16-4096", &sid ))
+        {
+            row_result( "ROW client low token", FALSE );
+            exit( 1 );
+        }
+        label.Label.Sid = sid;
+        label.Label.Attributes = SE_GROUP_INTEGRITY;
+        row_result( "ROW client set low", SetTokenInformation( token, TokenIntegrityLevel, &label,
+                                                               sizeof(label) + GetLengthSid( sid ) ) );
+    }
+    else
+    {
+        /* restricted to ALL APPLICATION PACKAGES and Everyone: the pipe (granted to both) opens, the client's
+         * process (granted to the user and SYSTEM) does not pass the restricted check */
+        if (!ConvertStringSidToSidA( "S-1-15-2-1", &sid ) || !ConvertStringSidToSidA( "S-1-1-0", &world ))
+        {
+            row_result( "ROW client sid", FALSE );
+            exit( 1 );
+        }
+        restricting[0].Sid = sid;
+        restricting[0].Attributes = 0;
+        restricting[1].Sid = world;
+        restricting[1].Attributes = 0;
+        row_result( "ROW client restrict", CreateRestrictedToken( process_token, 0, 0, NULL, 0, NULL, 2, restricting,
+                                                                  &base ) );
+        LocalFree( world );
+        if (!DuplicateTokenEx( base, TOKEN_ALL_ACCESS, NULL, SecurityImpersonation, TokenImpersonation, &token ))
+        {
+            row_result( "ROW client restricted dup", FALSE );
+            exit( 1 );
+        }
+        CloseHandle( base );
+    }
+    LocalFree( sid );
+    CloseHandle( process_token );
+    return token;
+}
+
+static int do_client( const char *name, const char *variant )
+{
+    char path[MAX_PATH], buf[64];
+    DWORD mode = PIPE_READMODE_MESSAGE, sent, got;
+    HANDLE pipe = INVALID_HANDLE_VALUE, token;
+    int i;
+
+    token = client_token( variant );
+    if (token) row_result( "ROW client impersonate own token", SetThreadToken( NULL, token ) );
+    open_rows( "client-local", GetCurrentProcessId() );
+    snprintf( path, sizeof(path), "\\\\.\\pipe\\lrpc\\%s", name );
+    for (i = 0; i < 20 && pipe == INVALID_HANDLE_VALUE; i++)
+    {
+        pipe = CreateFileA( path, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING, 0, NULL );
+        if (pipe == INVALID_HANDLE_VALUE)
+        {
+            printf( "ROW client open try %d | error %lu\n", i, GetLastError() );
+            Sleep( 1000 );
+        }
+    }
+    if (pipe == INVALID_HANDLE_VALUE) return 1;
+    SetNamedPipeHandleState( pipe, &mode, NULL, NULL );
+    snprintf( buf, sizeof(buf), "%lu", GetCurrentProcessId() );
+    printf( "ROW client own id | %s\n", buf );
+    WriteFile( pipe, buf, strlen( buf ), &sent, NULL );
+    memset( buf, 0, sizeof(buf) );
+    if (ReadFile( pipe, buf, sizeof(buf) - 1, &got, NULL )) printf( "ROW client reply | %s\n", buf );
+    else row_result( "ROW client reply", FALSE );
+    CloseHandle( pipe );
+    if (token)
+    {
+        SetThreadToken( NULL, NULL );
+        CloseHandle( token );
+    }
+    return 0;
+}
+
+int main( int argc, char **argv )
+{
+    setvbuf( stdout, NULL, _IONBF, 0 );
+    if (argc >= 2 && !strcmp( argv[1], "noop" )) return 0;
+    if (argc >= 3 && !strcmp( argv[1], "server" )) return do_server( argv[2] );
+    if (argc >= 3 && !strcmp( argv[1], "client" )) return do_client( argv[2], argc >= 4 ? argv[3] : NULL );
+    fprintf( stderr, "usage: see the source\n" );
+    return 1;
+}

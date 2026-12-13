@@ -26,9 +26,9 @@ experimental entry below names its feature.
   `IsClientLocal` is `rcclClientUnknownLocality` (3) for any of them; none of that is checked against Windows yet.
 * `dlls/rpcrt4/rpcrt4_main.c`, `rpc_server.c`, `rpc_binding.h`: the server keeps the call's operation number in the
   thread data beside the call handle (`RPCRT4_SetThreadCurrentCallOpNum`), set where the call is dispatched.
-* **ClientPID across the session 0 bridge is 0**: it is what `I_RpcBindingInqLocalClientPID` gives, and a client on the
-  other side of the bridge has no process id in session 0's wineserver, so the server sees 0, never another process's
-  id. A session 0 service that needs the caller's identity must use the token (impersonation), not the pid.
+* **ClientPID across the session 0 bridge** is the client's real id: it is what `I_RpcBindingInqLocalClientPID`
+  gives (the pipe's client process id), and the bridge carries the opener's id, kept only while its block is still
+  its server's (R6 step 2), else 0, never another process's id. (This note said 0 until BWO-11, 2026-12-13.)
 * Why: WO-A (`docs/WO_RPC_CALL_ATTRIBUTES_AND_CREATION_DESCRIPTORS.md`).
 * Test: `dlls/rpcrt4/tests/server.c` `test_RpcServerInqCallAttributes` (an ncalrpc call in each ncalrpc client case):
   versions, every flag, the W and A name lengths and too-small buffers, the local address, untouched fields, OpNum,
@@ -9948,3 +9948,23 @@ THREAD_RESUME on the thread (`0x101c00`). Thread opens by other processes are un
 
 Test: `scripts/b238-pp-probe.c` `create 0`..`8` and `ntcreate 0x52`, session 0, 64- and 32-bit, lab servers before and
 after (`docs/b238/wod-rights-r15-s0-20261213.txt`, `wod-rights-r16-s0-20261213.txt`; `docs/PROTECTED_PROCESSES_WO2.md`).
+
+## server: a session 0 program impersonating a client of a user's session opens that client's process (BWO-11, Wine
+branch `claude/bwo11-bridge-client-pid` 1c3557f3, 2026-12-13)
+
+`server/session0.c` (`link_token_session_ok`, `link_bound_token_own`), `server/session0.h`, `server/session0_x.c`
+(the X OPEN of a process and the X4 token call); the ClientPID comment in `dlls/rpcrt4/rpc_binding.c`. Session 0
+describes its thread's effective token when it opens a process of a user's server (M3); a program impersonating a
+pipe client of that session describes the client's token, of that session, and the user's server took only
+tokens of session 0, so the open failed with access denied before the process descriptor was checked. A user's
+server now also takes a token of its own session for those two requests only; a launch (X launch) and every other
+request keep session 0's tokens only. Session 0 binds what a user's server describes to that server's own user
+and session, so a token of the owner's session came from that session: no relay between user servers (condition
+4). The process descriptor and the mandatory label decide as for a local open.
+
+Test: `scripts/bwo11-pipe-probe.c` (a session 0 server on an `lrpc\` pipe, a wineuser client: plain, Low
+integrity, or restricted to ALL APPLICATION PACKAGES and Everyone), lab rounds 22-24, shipped server before and the
+fix after, both widths (`docs/b238/bwo11-client-r22-24-20261213.txt`): the impersonated opens equal the client's
+own local opens with the same token (MAXIMUM_ALLOWED less WRITE_DAC and WRITE_OWNER, which a remote process object
+never grants); a launch into the session while impersonating stays refused, as SYSTEM it runs; SYSTEM's opens are
+unchanged. The lab tree predates WO-A, so the rpcrt4 comment was not built there.
