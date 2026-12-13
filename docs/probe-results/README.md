@@ -48,3 +48,12 @@ In-process server and client over `ncalrpc`, server registered `RPC_IF_ALLOW_LOC
   result with and without client authentication; with a 2-character buffer it returns **234** (`ERROR_MORE_DATA`) and the
   length 36. `RPC_QUERY_SERVER_PRINCIPAL_NAME`: 0 and the server length 0 (no server principal registered).
 - `RPC_QUERY_NO_AUTH_REQUIRED` returns 0.
+
+## Windows 8 (build 9200), OpenProcess rights on protected and ordinary processes (2026-12-13)
+
+`win8-ref-pp-rights-user-20261213.txt` (admin, not elevated) and `win8-ref-pp-rights-elevated-20261213.txt` (elevated),
+from `scripts/probe-win8-pp-rights.ps1` run in the Windows 8 reference VM's agent overlay (`scripts/win8-lab.sh run`).
+Elevated, the System process (the only protected process in the VM) opens TERMINATE, SUSPEND_RESUME, QUERY_LIMITED and
+SYNCHRONIZE and refuses everything else, including SET_QUOTA, SET_LIMITED and MAXIMUM_ALLOWED. Ordinary processes open
+every right. Not elevated, System, smss and csrss open nothing. The System process also has its own restrictive
+descriptor, so the rows do not separate the protected-process mask from it; they are the first Windows data, not the mask.

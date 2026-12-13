@@ -1,0 +1,109 @@
+os: 6.2.9200.0  user: win8-reference\referenceadmin
+integrity/elevated: False
+no process named audiodg
+=== System pid 4
+ROW System TERMINATE | fail err=5
+ROW System CREATE_THREAD | fail err=5
+ROW System VM_OPERATION | fail err=5
+ROW System VM_READ | fail err=5
+ROW System VM_WRITE | fail err=5
+ROW System DUP_HANDLE | fail err=5
+ROW System CREATE_PROCESS | fail err=5
+ROW System SET_QUOTA | fail err=5
+ROW System SET_INFORMATION | fail err=5
+ROW System QUERY_INFORMATION | fail err=5
+ROW System SUSPEND_RESUME | fail err=5
+ROW System QUERY_LIMITED | fail err=5
+ROW System SET_LIMITED | fail err=5
+ROW System DELETE | fail err=5
+ROW System READ_CONTROL | fail err=5
+ROW System WRITE_DAC | fail err=5
+ROW System WRITE_OWNER | fail err=5
+ROW System SYNCHRONIZE | fail err=5
+ROW System MAXIMUM_ALLOWED | fail err=5
+ROW System ALL_ACCESS | fail err=5
+=== smss pid 284
+ROW smss TERMINATE | fail err=5
+ROW smss CREATE_THREAD | fail err=5
+ROW smss VM_OPERATION | fail err=5
+ROW smss VM_READ | fail err=5
+ROW smss VM_WRITE | fail err=5
+ROW smss DUP_HANDLE | fail err=5
+ROW smss CREATE_PROCESS | fail err=5
+ROW smss SET_QUOTA | fail err=5
+ROW smss SET_INFORMATION | fail err=5
+ROW smss QUERY_INFORMATION | fail err=5
+ROW smss SUSPEND_RESUME | fail err=5
+ROW smss QUERY_LIMITED | fail err=5
+ROW smss SET_LIMITED | fail err=5
+ROW smss DELETE | fail err=5
+ROW smss READ_CONTROL | fail err=5
+ROW smss WRITE_DAC | fail err=5
+ROW smss WRITE_OWNER | fail err=5
+ROW smss SYNCHRONIZE | fail err=5
+ROW smss MAXIMUM_ALLOWED | fail err=5
+ROW smss ALL_ACCESS | fail err=5
+=== csrss pid 384
+ROW csrss TERMINATE | fail err=5
+ROW csrss CREATE_THREAD | fail err=5
+ROW csrss VM_OPERATION | fail err=5
+ROW csrss VM_READ | fail err=5
+ROW csrss VM_WRITE | fail err=5
+ROW csrss DUP_HANDLE | fail err=5
+ROW csrss CREATE_PROCESS | fail err=5
+ROW csrss SET_QUOTA | fail err=5
+ROW csrss SET_INFORMATION | fail err=5
+ROW csrss QUERY_INFORMATION | fail err=5
+ROW csrss SUSPEND_RESUME | fail err=5
+ROW csrss QUERY_LIMITED | fail err=5
+ROW csrss SET_LIMITED | fail err=5
+ROW csrss DELETE | fail err=5
+ROW csrss READ_CONTROL | fail err=5
+ROW csrss WRITE_DAC | fail err=5
+ROW csrss WRITE_OWNER | fail err=5
+ROW csrss SYNCHRONIZE | fail err=5
+ROW csrss MAXIMUM_ALLOWED | fail err=5
+ROW csrss ALL_ACCESS | fail err=5
+=== explorer pid 1472
+ROW explorer TERMINATE | ok
+ROW explorer CREATE_THREAD | ok
+ROW explorer VM_OPERATION | ok
+ROW explorer VM_READ | ok
+ROW explorer VM_WRITE | ok
+ROW explorer DUP_HANDLE | ok
+ROW explorer CREATE_PROCESS | ok
+ROW explorer SET_QUOTA | ok
+ROW explorer SET_INFORMATION | ok
+ROW explorer QUERY_INFORMATION | ok
+ROW explorer SUSPEND_RESUME | ok
+ROW explorer QUERY_LIMITED | ok
+ROW explorer SET_LIMITED | ok
+ROW explorer DELETE | ok
+ROW explorer READ_CONTROL | ok
+ROW explorer WRITE_DAC | ok
+ROW explorer WRITE_OWNER | ok
+ROW explorer SYNCHRONIZE | ok
+ROW explorer MAXIMUM_ALLOWED | ok
+ROW explorer ALL_ACCESS | ok
+=== self pid 3024
+ROW self TERMINATE | ok
+ROW self CREATE_THREAD | ok
+ROW self VM_OPERATION | ok
+ROW self VM_READ | ok
+ROW self VM_WRITE | ok
+ROW self DUP_HANDLE | ok
+ROW self CREATE_PROCESS | ok
+ROW self SET_QUOTA | ok
+ROW self SET_INFORMATION | ok
+ROW self QUERY_INFORMATION | ok
+ROW self SUSPEND_RESUME | ok
+ROW self QUERY_LIMITED | ok
+ROW self SET_LIMITED | ok
+ROW self DELETE | ok
+ROW self READ_CONTROL | ok
+ROW self WRITE_DAC | ok
+ROW self WRITE_OWNER | ok
+ROW self SYNCHRONIZE | ok
+ROW self MAXIMUM_ALLOWED | ok
+ROW self ALL_ACCESS | ok
+

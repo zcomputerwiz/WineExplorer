@@ -1,0 +1,109 @@
+os: 6.2.9200.0  user: win8-reference\referenceadmin
+integrity/elevated: True
+no process named audiodg
+=== System pid 4
+ROW System TERMINATE | ok
+ROW System CREATE_THREAD | fail err=5
+ROW System VM_OPERATION | fail err=5
+ROW System VM_READ | fail err=5
+ROW System VM_WRITE | fail err=5
+ROW System DUP_HANDLE | fail err=5
+ROW System CREATE_PROCESS | fail err=5
+ROW System SET_QUOTA | fail err=5
+ROW System SET_INFORMATION | fail err=5
+ROW System QUERY_INFORMATION | fail err=5
+ROW System SUSPEND_RESUME | ok
+ROW System QUERY_LIMITED | ok
+ROW System SET_LIMITED | fail err=5
+ROW System DELETE | fail err=5
+ROW System READ_CONTROL | fail err=5
+ROW System WRITE_DAC | fail err=5
+ROW System WRITE_OWNER | fail err=5
+ROW System SYNCHRONIZE | ok
+ROW System MAXIMUM_ALLOWED | fail err=5
+ROW System ALL_ACCESS | fail err=5
+=== smss pid 284
+ROW smss TERMINATE | ok
+ROW smss CREATE_THREAD | ok
+ROW smss VM_OPERATION | ok
+ROW smss VM_READ | ok
+ROW smss VM_WRITE | ok
+ROW smss DUP_HANDLE | ok
+ROW smss CREATE_PROCESS | ok
+ROW smss SET_QUOTA | ok
+ROW smss SET_INFORMATION | ok
+ROW smss QUERY_INFORMATION | ok
+ROW smss SUSPEND_RESUME | ok
+ROW smss QUERY_LIMITED | ok
+ROW smss SET_LIMITED | ok
+ROW smss DELETE | ok
+ROW smss READ_CONTROL | ok
+ROW smss WRITE_DAC | ok
+ROW smss WRITE_OWNER | ok
+ROW smss SYNCHRONIZE | ok
+ROW smss MAXIMUM_ALLOWED | ok
+ROW smss ALL_ACCESS | ok
+=== csrss pid 384
+ROW csrss TERMINATE | ok
+ROW csrss CREATE_THREAD | ok
+ROW csrss VM_OPERATION | ok
+ROW csrss VM_READ | ok
+ROW csrss VM_WRITE | ok
+ROW csrss DUP_HANDLE | ok
+ROW csrss CREATE_PROCESS | ok
+ROW csrss SET_QUOTA | ok
+ROW csrss SET_INFORMATION | ok
+ROW csrss QUERY_INFORMATION | ok
+ROW csrss SUSPEND_RESUME | ok
+ROW csrss QUERY_LIMITED | ok
+ROW csrss SET_LIMITED | ok
+ROW csrss DELETE | ok
+ROW csrss READ_CONTROL | ok
+ROW csrss WRITE_DAC | ok
+ROW csrss WRITE_OWNER | ok
+ROW csrss SYNCHRONIZE | ok
+ROW csrss MAXIMUM_ALLOWED | ok
+ROW csrss ALL_ACCESS | ok
+=== explorer pid 1472
+ROW explorer TERMINATE | ok
+ROW explorer CREATE_THREAD | ok
+ROW explorer VM_OPERATION | ok
+ROW explorer VM_READ | ok
+ROW explorer VM_WRITE | ok
+ROW explorer DUP_HANDLE | ok
+ROW explorer CREATE_PROCESS | ok
+ROW explorer SET_QUOTA | ok
+ROW explorer SET_INFORMATION | ok
+ROW explorer QUERY_INFORMATION | ok
+ROW explorer SUSPEND_RESUME | ok
+ROW explorer QUERY_LIMITED | ok
+ROW explorer SET_LIMITED | ok
+ROW explorer DELETE | ok
+ROW explorer READ_CONTROL | ok
+ROW explorer WRITE_DAC | ok
+ROW explorer WRITE_OWNER | ok
+ROW explorer SYNCHRONIZE | ok
+ROW explorer MAXIMUM_ALLOWED | ok
+ROW explorer ALL_ACCESS | ok
+=== self pid 2084
+ROW self TERMINATE | ok
+ROW self CREATE_THREAD | ok
+ROW self VM_OPERATION | ok
+ROW self VM_READ | ok
+ROW self VM_WRITE | ok
+ROW self DUP_HANDLE | ok
+ROW self CREATE_PROCESS | ok
+ROW self SET_QUOTA | ok
+ROW self SET_INFORMATION | ok
+ROW self QUERY_INFORMATION | ok
+ROW self SUSPEND_RESUME | ok
+ROW self QUERY_LIMITED | ok
+ROW self SET_LIMITED | ok
+ROW self DELETE | ok
+ROW self READ_CONTROL | ok
+ROW self WRITE_DAC | ok
+ROW self WRITE_OWNER | ok
+ROW self SYNCHRONIZE | ok
+ROW self MAXIMUM_ALLOWED | ok
+ROW self ALL_ACCESS | ok
+
