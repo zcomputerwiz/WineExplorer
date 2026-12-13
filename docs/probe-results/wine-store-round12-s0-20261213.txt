@@ -1,0 +1,124 @@
+# lab overlay of b1214b (never an image), session 0 (wex-s0-run, LocalSystem), round 12, 2026-12-13
+installed /opt/wobcd/wineserver.sd
+=== 64 store path: each component in turn, NULL for the parents, the descriptor on the leaf only
+ROW mkdir | 1 error 0
+ROW mkdir: owner S-1-5-18
+ROW mkdir: control 0x8004 (protected 0)
+ROW mkdir: ace 0 type 0 flags 0x03 mask 0x001f01ff sid S-1-5-18
+ROW mkdir: ace 1 type 0 flags 0x03 mask 0x001f01ff sid S-1-5-18
+ROW mkdir: ace 2 type 0 flags 0x03 mask 0x001200a9 sid S-1-1-0
+ROW mkdir | 1 error 0
+ROW mkdir: owner S-1-5-18
+ROW mkdir: control 0x8004 (protected 0)
+ROW mkdir: ace 0 type 0 flags 0x03 mask 0x001f01ff sid S-1-5-18
+ROW mkdir: ace 1 type 0 flags 0x03 mask 0x001f01ff sid S-1-5-18
+ROW mkdir: ace 2 type 0 flags 0x03 mask 0x001200a9 sid S-1-1-0
+ROW mkdir | 1 error 0
+ROW mkdir: owner S-1-5-18
+ROW mkdir: control 0x8004 (protected 0)
+ROW mkdir: ace 0 type 0 flags 0x03 mask 0x001f01ff sid S-1-5-18
+ROW mkdir: ace 1 type 0 flags 0x03 mask 0x001f01ff sid S-1-5-18
+ROW mkdir: ace 2 type 0 flags 0x03 mask 0x001200a9 sid S-1-1-0
+ROW mkdir | 1 error 0
+ROW mkdir: owner S-1-5-32-544
+ROW mkdir: control 0x9004 (protected 1)
+ROW mkdir: ace 0 type 0 flags 0x03 mask 0x001f01ff sid S-1-5-18
+ROW mkdir: ace 1 type 0 flags 0x03 mask 0x001f01ff sid S-1-5-32-544
+ROW mkdir: ace 2 type 0 flags 0x03 mask 0x001301bf sid S-1-5-19
+ROW mkdir: ace 3 type 0 flags 0x03 mask 0x80000000 sid S-1-5-32-551
+=== 64 parents read back after the leaf
+ROW show: owner S-1-5-18
+ROW show: control 0x8004 (protected 0)
+ROW show: ace 0 type 0 flags 0x03 mask 0x001f01ff sid S-1-5-18
+ROW show: ace 1 type 0 flags 0x03 mask 0x001f01ff sid S-1-5-18
+ROW show: ace 2 type 0 flags 0x03 mask 0x001200a9 sid S-1-1-0
+ROW show: owner S-1-5-18
+ROW show: control 0x8004 (protected 0)
+ROW show: ace 0 type 0 flags 0x03 mask 0x001f01ff sid S-1-5-18
+ROW show: ace 1 type 0 flags 0x03 mask 0x001f01ff sid S-1-5-18
+ROW show: ace 2 type 0 flags 0x03 mask 0x001200a9 sid S-1-1-0
+=== 64 existing leaf: create again with another descriptor (expect 183, descriptor unchanged)
+ROW mkdir | 0 error 183
+ROW show: owner S-1-5-32-544
+ROW show: control 0x9004 (protected 1)
+ROW show: ace 0 type 0 flags 0x03 mask 0x001f01ff sid S-1-5-18
+ROW show: ace 1 type 0 flags 0x03 mask 0x001f01ff sid S-1-5-32-544
+ROW show: ace 2 type 0 flags 0x03 mask 0x001301bf sid S-1-5-19
+ROW show: ace 3 type 0 flags 0x03 mask 0x80000000 sid S-1-5-32-551
+=== 64 existing parent: create again with the store descriptor (expect 183, descriptor unchanged)
+ROW mkdir | 0 error 183
+ROW show: owner S-1-5-18
+ROW show: control 0x8004 (protected 0)
+ROW show: ace 0 type 0 flags 0x03 mask 0x001f01ff sid S-1-5-18
+ROW show: ace 1 type 0 flags 0x03 mask 0x001f01ff sid S-1-5-18
+ROW show: ace 2 type 0 flags 0x03 mask 0x001200a9 sid S-1-1-0
+   mode drwxrwsr-x ProgramData/wosd-lf64
+   mode drwxrwsr-x ProgramData/wosd-lf64/a
+   mode drwxrwsr-x ProgramData/wosd-lf64/a/b
+   mode drwxrws--- ProgramData/wosd-lf64/a/b/leaf
+   xattr ProgramData/wosd-lf64 0
+   xattr ProgramData/wosd-lf64/a 0
+   xattr ProgramData/wosd-lf64/a/b 0
+   xattr ProgramData/wosd-lf64/a/b/leaf 0
+=== 32 store path: each component in turn, NULL for the parents, the descriptor on the leaf only
+ROW mkdir | 1 error 0
+ROW mkdir: owner S-1-5-18
+ROW mkdir: control 0x8004 (protected 0)
+ROW mkdir: ace 0 type 0 flags 0x03 mask 0x001f01ff sid S-1-5-18
+ROW mkdir: ace 1 type 0 flags 0x03 mask 0x001f01ff sid S-1-5-18
+ROW mkdir: ace 2 type 0 flags 0x03 mask 0x001200a9 sid S-1-1-0
+ROW mkdir | 1 error 0
+ROW mkdir: owner S-1-5-18
+ROW mkdir: control 0x8004 (protected 0)
+ROW mkdir: ace 0 type 0 flags 0x03 mask 0x001f01ff sid S-1-5-18
+ROW mkdir: ace 1 type 0 flags 0x03 mask 0x001f01ff sid S-1-5-18
+ROW mkdir: ace 2 type 0 flags 0x03 mask 0x001200a9 sid S-1-1-0
+ROW mkdir | 1 error 0
+ROW mkdir: owner S-1-5-18
+ROW mkdir: control 0x8004 (protected 0)
+ROW mkdir: ace 0 type 0 flags 0x03 mask 0x001f01ff sid S-1-5-18
+ROW mkdir: ace 1 type 0 flags 0x03 mask 0x001f01ff sid S-1-5-18
+ROW mkdir: ace 2 type 0 flags 0x03 mask 0x001200a9 sid S-1-1-0
+ROW mkdir | 1 error 0
+ROW mkdir: owner S-1-5-32-544
+ROW mkdir: control 0x9004 (protected 1)
+ROW mkdir: ace 0 type 0 flags 0x03 mask 0x001f01ff sid S-1-5-18
+ROW mkdir: ace 1 type 0 flags 0x03 mask 0x001f01ff sid S-1-5-32-544
+ROW mkdir: ace 2 type 0 flags 0x03 mask 0x001301bf sid S-1-5-19
+ROW mkdir: ace 3 type 0 flags 0x03 mask 0x80000000 sid S-1-5-32-551
+=== 32 parents read back after the leaf
+ROW show: owner S-1-5-18
+ROW show: control 0x8004 (protected 0)
+ROW show: ace 0 type 0 flags 0x03 mask 0x001f01ff sid S-1-5-18
+ROW show: ace 1 type 0 flags 0x03 mask 0x001f01ff sid S-1-5-18
+ROW show: ace 2 type 0 flags 0x03 mask 0x001200a9 sid S-1-1-0
+ROW show: owner S-1-5-18
+ROW show: control 0x8004 (protected 0)
+ROW show: ace 0 type 0 flags 0x03 mask 0x001f01ff sid S-1-5-18
+ROW show: ace 1 type 0 flags 0x03 mask 0x001f01ff sid S-1-5-18
+ROW show: ace 2 type 0 flags 0x03 mask 0x001200a9 sid S-1-1-0
+=== 32 existing leaf: create again with another descriptor (expect 183, descriptor unchanged)
+ROW mkdir | 0 error 183
+ROW show: owner S-1-5-32-544
+ROW show: control 0x9004 (protected 1)
+ROW show: ace 0 type 0 flags 0x03 mask 0x001f01ff sid S-1-5-18
+ROW show: ace 1 type 0 flags 0x03 mask 0x001f01ff sid S-1-5-32-544
+ROW show: ace 2 type 0 flags 0x03 mask 0x001301bf sid S-1-5-19
+ROW show: ace 3 type 0 flags 0x03 mask 0x80000000 sid S-1-5-32-551
+=== 32 existing parent: create again with the store descriptor (expect 183, descriptor unchanged)
+ROW mkdir | 0 error 183
+ROW show: owner S-1-5-18
+ROW show: control 0x8004 (protected 0)
+ROW show: ace 0 type 0 flags 0x03 mask 0x001f01ff sid S-1-5-18
+ROW show: ace 1 type 0 flags 0x03 mask 0x001f01ff sid S-1-5-18
+ROW show: ace 2 type 0 flags 0x03 mask 0x001200a9 sid S-1-1-0
+   mode drwxrwsr-x ProgramData/wosd-lf32
+   mode drwxrwsr-x ProgramData/wosd-lf32/a
+   mode drwxrwsr-x ProgramData/wosd-lf32/a/b
+   mode drwxrws--- ProgramData/wosd-lf32/a/b/leaf
+   xattr ProgramData/wosd-lf32 0
+   xattr ProgramData/wosd-lf32/a 0
+   xattr ProgramData/wosd-lf32/a/b 0
+   xattr ProgramData/wosd-lf32/a/b/leaf 0
+installed /opt/wobcd/wineserver.shipped
+shipped server restored

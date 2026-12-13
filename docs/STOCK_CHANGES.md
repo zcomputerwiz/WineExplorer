@@ -9984,3 +9984,18 @@ magenta over a GDI fill with composition on (the host: magenta). `user32:win` 2 
 which is there without the change too (4 runs, 2 per width); graphicscapture `capture`, composition off and on: 316 to 317
 tests, 0 failures. x11fx (`x11-effects-compare.sh`): 0 pixels differ from the reference. Notepad/WinAppSDK: see the Orchestrator's
 batch notes.
+
+## server, advapi32: generic rights in a file's new DACL mapped as Windows 11 stores them (BWO-5, Wine branch `claude/wo-store-generic` 5f74215a, 2026-12-13)
+
+`server/stored_sd.c` (`stored_sd_for_create`): a descriptor supplied when session 0 creates a file or directory is
+stored with generic rights mapped (file mapping) in every allowed or denied ACE that is not inherit-only; inherit-only
+ACEs keep them, as on Windows. `dlls/advapi32/security.c` (`add_explicit_aces`, `explicit_dacl`, used by
+`combine_dacls` and the `PROTECTED_DACL_SECURITY_INFORMATION` path of `SetSecurityInfo` for files): an ACE with generic
+rights that is also inheritable is split into the mapped ACE without inheritance flags and, on a directory, an
+inherit-only copy keeping the generic rights (and its no-propagate flag); other ACEs with generic rights are mapped in
+place. Before, both kept generic rights as given, so `GENERIC_READ` read back as 0x80000000 where Windows gives
+0x120089. Read-back only: enforcement stays by the Unix mode, and the mode follows the same rights either way.
+
+Test: host rows `docs/probe-results/host-win11-store-{leaf,gen,gen2,inh,inh2}-20261213.txt`; session 0 rows
+`wine-store-round{12,13,14}-s0-20261213.txt` (equal to the host's but for the intermediate parents, which read back
+from the mode by design); advapi32 `security` (root prefix): the same 4 failures at both widths.

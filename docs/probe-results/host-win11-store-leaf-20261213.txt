@@ -1,0 +1,141 @@
+# Windows 11 26300 host, sdprobe (scripts/probe-stored-sd.c) as the signed-in user (not elevated), 2026-12-13; the scenarios are listed in docs/STORED_FILE_DESCRIPTORS.md ("Directories created component by component")
+=== 64 store path: each component in turn, NULL for the parents, the descriptor on the leaf only
+ROW mkdir | 1 error 0
+ROW mkdir: owner <host-user>
+ROW mkdir: control 0x8404 (protected 0)
+ROW mkdir: ace 0 type 0 flags 0x13 mask 0x001f01ff sid S-1-5-18
+ROW mkdir: ace 1 type 0 flags 0x13 mask 0x001f01ff sid S-1-5-32-544
+ROW mkdir: ace 2 type 0 flags 0x10 mask 0x001f01ff sid <host-user>
+ROW mkdir: ace 3 type 0 flags 0x1b mask 0x10000000 sid S-1-3-0
+ROW mkdir: ace 4 type 0 flags 0x13 mask 0x001200a9 sid S-1-5-32-545
+ROW mkdir: ace 5 type 0 flags 0x12 mask 0x00000116 sid S-1-5-32-545
+ROW mkdir | 1 error 0
+ROW mkdir: owner <host-user>
+ROW mkdir: control 0x8404 (protected 0)
+ROW mkdir: ace 0 type 0 flags 0x13 mask 0x001f01ff sid S-1-5-18
+ROW mkdir: ace 1 type 0 flags 0x13 mask 0x001f01ff sid S-1-5-32-544
+ROW mkdir: ace 2 type 0 flags 0x10 mask 0x001f01ff sid <host-user>
+ROW mkdir: ace 3 type 0 flags 0x1b mask 0x10000000 sid S-1-3-0
+ROW mkdir: ace 4 type 0 flags 0x13 mask 0x001200a9 sid S-1-5-32-545
+ROW mkdir: ace 5 type 0 flags 0x12 mask 0x00000116 sid S-1-5-32-545
+ROW mkdir | 1 error 0
+ROW mkdir: owner <host-user>
+ROW mkdir: control 0x8404 (protected 0)
+ROW mkdir: ace 0 type 0 flags 0x13 mask 0x001f01ff sid S-1-5-18
+ROW mkdir: ace 1 type 0 flags 0x13 mask 0x001f01ff sid S-1-5-32-544
+ROW mkdir: ace 2 type 0 flags 0x10 mask 0x001f01ff sid <host-user>
+ROW mkdir: ace 3 type 0 flags 0x1b mask 0x10000000 sid S-1-3-0
+ROW mkdir: ace 4 type 0 flags 0x13 mask 0x001200a9 sid S-1-5-32-545
+ROW mkdir: ace 5 type 0 flags 0x12 mask 0x00000116 sid S-1-5-32-545
+ROW mkdir | 1 error 0
+ROW mkdir: owner <host-user>
+ROW mkdir: control 0x9004 (protected 1)
+ROW mkdir: ace 0 type 0 flags 0x03 mask 0x001f01ff sid S-1-5-18
+ROW mkdir: ace 1 type 0 flags 0x03 mask 0x001f01ff sid S-1-5-32-544
+ROW mkdir: ace 2 type 0 flags 0x03 mask 0x001301bf sid S-1-5-19
+ROW mkdir: ace 3 type 0 flags 0x03 mask 0x00120089 sid S-1-5-32-551
+=== 64 parents read back after the leaf
+ROW show: owner <host-user>
+ROW show: control 0x8404 (protected 0)
+ROW show: ace 0 type 0 flags 0x13 mask 0x001f01ff sid S-1-5-18
+ROW show: ace 1 type 0 flags 0x13 mask 0x001f01ff sid S-1-5-32-544
+ROW show: ace 2 type 0 flags 0x10 mask 0x001f01ff sid <host-user>
+ROW show: ace 3 type 0 flags 0x1b mask 0x10000000 sid S-1-3-0
+ROW show: ace 4 type 0 flags 0x13 mask 0x001200a9 sid S-1-5-32-545
+ROW show: ace 5 type 0 flags 0x12 mask 0x00000116 sid S-1-5-32-545
+ROW show: owner <host-user>
+ROW show: control 0x8404 (protected 0)
+ROW show: ace 0 type 0 flags 0x13 mask 0x001f01ff sid S-1-5-18
+ROW show: ace 1 type 0 flags 0x13 mask 0x001f01ff sid S-1-5-32-544
+ROW show: ace 2 type 0 flags 0x10 mask 0x001f01ff sid <host-user>
+ROW show: ace 3 type 0 flags 0x1b mask 0x10000000 sid S-1-3-0
+ROW show: ace 4 type 0 flags 0x13 mask 0x001200a9 sid S-1-5-32-545
+ROW show: ace 5 type 0 flags 0x12 mask 0x00000116 sid S-1-5-32-545
+=== 64 existing leaf: create again with another descriptor (expect 183, descriptor unchanged)
+ROW mkdir | 0 error 183
+ROW show: owner <host-user>
+ROW show: control 0x9004 (protected 1)
+ROW show: ace 0 type 0 flags 0x03 mask 0x001f01ff sid S-1-5-18
+ROW show: ace 1 type 0 flags 0x03 mask 0x001f01ff sid S-1-5-32-544
+ROW show: ace 2 type 0 flags 0x03 mask 0x001301bf sid S-1-5-19
+ROW show: ace 3 type 0 flags 0x03 mask 0x00120089 sid S-1-5-32-551
+=== 64 existing parent: create again with the store descriptor (expect 183, descriptor unchanged)
+ROW mkdir | 0 error 183
+ROW show: owner <host-user>
+ROW show: control 0x8404 (protected 0)
+ROW show: ace 0 type 0 flags 0x13 mask 0x001f01ff sid S-1-5-18
+ROW show: ace 1 type 0 flags 0x13 mask 0x001f01ff sid S-1-5-32-544
+ROW show: ace 2 type 0 flags 0x10 mask 0x001f01ff sid <host-user>
+ROW show: ace 3 type 0 flags 0x1b mask 0x10000000 sid S-1-3-0
+ROW show: ace 4 type 0 flags 0x13 mask 0x001200a9 sid S-1-5-32-545
+ROW show: ace 5 type 0 flags 0x12 mask 0x00000116 sid S-1-5-32-545
+=== 32 store path: each component in turn, NULL for the parents, the descriptor on the leaf only
+ROW mkdir | 1 error 0
+ROW mkdir: owner <host-user>
+ROW mkdir: control 0x8404 (protected 0)
+ROW mkdir: ace 0 type 0 flags 0x13 mask 0x001f01ff sid S-1-5-18
+ROW mkdir: ace 1 type 0 flags 0x13 mask 0x001f01ff sid S-1-5-32-544
+ROW mkdir: ace 2 type 0 flags 0x10 mask 0x001f01ff sid <host-user>
+ROW mkdir: ace 3 type 0 flags 0x1b mask 0x10000000 sid S-1-3-0
+ROW mkdir: ace 4 type 0 flags 0x13 mask 0x001200a9 sid S-1-5-32-545
+ROW mkdir: ace 5 type 0 flags 0x12 mask 0x00000116 sid S-1-5-32-545
+ROW mkdir | 1 error 0
+ROW mkdir: owner <host-user>
+ROW mkdir: control 0x8404 (protected 0)
+ROW mkdir: ace 0 type 0 flags 0x13 mask 0x001f01ff sid S-1-5-18
+ROW mkdir: ace 1 type 0 flags 0x13 mask 0x001f01ff sid S-1-5-32-544
+ROW mkdir: ace 2 type 0 flags 0x10 mask 0x001f01ff sid <host-user>
+ROW mkdir: ace 3 type 0 flags 0x1b mask 0x10000000 sid S-1-3-0
+ROW mkdir: ace 4 type 0 flags 0x13 mask 0x001200a9 sid S-1-5-32-545
+ROW mkdir: ace 5 type 0 flags 0x12 mask 0x00000116 sid S-1-5-32-545
+ROW mkdir | 1 error 0
+ROW mkdir: owner <host-user>
+ROW mkdir: control 0x8404 (protected 0)
+ROW mkdir: ace 0 type 0 flags 0x13 mask 0x001f01ff sid S-1-5-18
+ROW mkdir: ace 1 type 0 flags 0x13 mask 0x001f01ff sid S-1-5-32-544
+ROW mkdir: ace 2 type 0 flags 0x10 mask 0x001f01ff sid <host-user>
+ROW mkdir: ace 3 type 0 flags 0x1b mask 0x10000000 sid S-1-3-0
+ROW mkdir: ace 4 type 0 flags 0x13 mask 0x001200a9 sid S-1-5-32-545
+ROW mkdir: ace 5 type 0 flags 0x12 mask 0x00000116 sid S-1-5-32-545
+ROW mkdir | 1 error 0
+ROW mkdir: owner <host-user>
+ROW mkdir: control 0x9004 (protected 1)
+ROW mkdir: ace 0 type 0 flags 0x03 mask 0x001f01ff sid S-1-5-18
+ROW mkdir: ace 1 type 0 flags 0x03 mask 0x001f01ff sid S-1-5-32-544
+ROW mkdir: ace 2 type 0 flags 0x03 mask 0x001301bf sid S-1-5-19
+ROW mkdir: ace 3 type 0 flags 0x03 mask 0x00120089 sid S-1-5-32-551
+=== 32 parents read back after the leaf
+ROW show: owner <host-user>
+ROW show: control 0x8404 (protected 0)
+ROW show: ace 0 type 0 flags 0x13 mask 0x001f01ff sid S-1-5-18
+ROW show: ace 1 type 0 flags 0x13 mask 0x001f01ff sid S-1-5-32-544
+ROW show: ace 2 type 0 flags 0x10 mask 0x001f01ff sid <host-user>
+ROW show: ace 3 type 0 flags 0x1b mask 0x10000000 sid S-1-3-0
+ROW show: ace 4 type 0 flags 0x13 mask 0x001200a9 sid S-1-5-32-545
+ROW show: ace 5 type 0 flags 0x12 mask 0x00000116 sid S-1-5-32-545
+ROW show: owner <host-user>
+ROW show: control 0x8404 (protected 0)
+ROW show: ace 0 type 0 flags 0x13 mask 0x001f01ff sid S-1-5-18
+ROW show: ace 1 type 0 flags 0x13 mask 0x001f01ff sid S-1-5-32-544
+ROW show: ace 2 type 0 flags 0x10 mask 0x001f01ff sid <host-user>
+ROW show: ace 3 type 0 flags 0x1b mask 0x10000000 sid S-1-3-0
+ROW show: ace 4 type 0 flags 0x13 mask 0x001200a9 sid S-1-5-32-545
+ROW show: ace 5 type 0 flags 0x12 mask 0x00000116 sid S-1-5-32-545
+=== 32 existing leaf: create again with another descriptor (expect 183, descriptor unchanged)
+ROW mkdir | 0 error 183
+ROW show: owner <host-user>
+ROW show: control 0x9004 (protected 1)
+ROW show: ace 0 type 0 flags 0x03 mask 0x001f01ff sid S-1-5-18
+ROW show: ace 1 type 0 flags 0x03 mask 0x001f01ff sid S-1-5-32-544
+ROW show: ace 2 type 0 flags 0x03 mask 0x001301bf sid S-1-5-19
+ROW show: ace 3 type 0 flags 0x03 mask 0x00120089 sid S-1-5-32-551
+=== 32 existing parent: create again with the store descriptor (expect 183, descriptor unchanged)
+ROW mkdir | 0 error 183
+ROW show: owner <host-user>
+ROW show: control 0x8404 (protected 0)
+ROW show: ace 0 type 0 flags 0x13 mask 0x001f01ff sid S-1-5-18
+ROW show: ace 1 type 0 flags 0x13 mask 0x001f01ff sid S-1-5-32-544
+ROW show: ace 2 type 0 flags 0x10 mask 0x001f01ff sid <host-user>
+ROW show: ace 3 type 0 flags 0x1b mask 0x10000000 sid S-1-3-0
+ROW show: ace 4 type 0 flags 0x13 mask 0x001200a9 sid S-1-5-32-545
+ROW show: ace 5 type 0 flags 0x12 mask 0x00000116 sid S-1-5-32-545
