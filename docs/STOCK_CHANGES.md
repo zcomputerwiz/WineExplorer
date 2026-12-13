@@ -9751,9 +9751,9 @@ Test: ntdll `thread` (`test_NtCreateUserProcess_protection`: nine refused bytes 
 valid ones `STATUS_INVALID_IMAGE_HASH`). Wine (wexgpo2, WE 57a73510 + 3d083d95), 64- and 32-bit: 0 failures; Windows 11
 26300, 64/32: 71 tests, 0 failures. Lab matrix in session 0 at both widths: `docs/PROTECTED_PROCESSES_WO2.md`, "WO-D".
 
-## windows.ui.input.inking and windows.ui: Snipping Tool's pen inks (BNPAD-35, Wine branch `claude/ink-stroke-builder` 0663348f on batch 1214's Wine 3d083d95, 2026-12-12)
+## windows.ui.input.inking and windows.ui: Snipping Tool's pen inks (BNPAD-35, Wine branch `claude/ink-stroke-builder` 36578b59 on batch 1214's Wine 3d083d95, 2026-12-12)
 
-Five commits.
+Seven commits.
 
 - bc2fdbfa (`windows.ui.input.inking`): `CoreInkIndependentInputSource`, a part of the presenter (the same object again
   for the same presenter), and `InkD2DRenderer`, a COM class (new header `include/inkrenderer.idl`, listed in
@@ -9782,6 +9782,7 @@ Five commits.
   same pointer (its release lost) cancels the old stroke (`WetStrokeCanceled`) and starts a new one. The presenter is
   held while its handlers run; the stroke's times are set outside its lock; a failed `WetStrokeCompleted` ends the
   stroke; `BeginDry` while drying gives NULL; the renderer passes failures other than a foreign stroke up.
+- 4cdde9bb and 36578b59: `presenter.c` and `pointer.c` end with a newline.
 
 XamlShim 0.3.12 (uno-uwp `wex/snip-editor-canvas` 3cf2811ddc) is the other half: its InkCanvas takes a press over the
 canvas before XAML hit testing, as Windows' independent input does, so the layers above (Snipping Tool's crop layer)
