@@ -9631,3 +9631,20 @@ on the parent in session 0, nothing for users. No result cache; per-user keys ar
 Test: `scripts/probe-stored-sd.c` in the lab VM, session 0 and as a user, 64- and 32-bit, against Windows 11 rows:
 `docs/STORED_FILE_DESCRIPTORS.md` ("Results, steps 1 and 2"). Wine `advapi32:security`, `ntdll:file`, `kernel32:file`
 at both widths: the same failures with the base server and the new one.
+
+## advapi32: SetSecurityInfo inherits a file's DACL as Windows does (BWO-1, Wine branch `claude/wo-autoinherit` e50ff63a, 2026-12-12)
+
+`dlls/advapi32/security.c` (`SetSecurityInfo`, `combine_dacls`): setting a file's or directory's DACL without
+`PROTECTED_DACL_SECURITY_INFORMATION` marks it `SE_DACL_AUTO_INHERITED` (0x400) and adds the parent's inheritable
+ACEs also when the object was protected (Windows 11 unprotects it); with the flag the DACL is set protected and nothing
+is inherited. The inherited ACEs follow the rules the stored descriptors use for a new file or directory (object-inherit
+for a file; container-inherit for a directory, object-inherit-only kept inherit-only; no-propagate drops the
+inheritance flags; CREATOR OWNER/GROUP become the owner/group, a directory keeping an inherit-only copy; generic rights
+mapped), and the combined ACL has no unused space. Before, object-inherit-only and container-inherit-only ACEs were
+dropped with a FIXME and CREATOR OWNER was kept as such. The mode follows the combined DACL as before, so a DACL set on
+a formerly protected directory can now give the bits its inherited ACEs grant (Windows grants those rights too).
+
+Test: host rows `docs/probe-results/host-win11-setnamed-inherit-20261212.txt`; session 0 with the stored-descriptor
+server `wine-woai-s0-20261212.txt` (equal to the host apart from the owner and the parent's own ACEs), the user's
+prefix `wine-woai-user-20261212.txt` (read-back and modes unchanged); advapi32 `security` (a `todo_wine` row for
+0x400, read back from the mode outside a stored descriptor): the same failures at both widths.

@@ -1,0 +1,161 @@
+# lab VM, wineuser's own prefix (no stored descriptors), shipped advapi32 then the first build of claude/wo-autoinherit (the merge rules of e50ff63a, before the ACL trim), 2026-12-12; read-back and modes identical
+=== user shipped 64
+ROW mkdir | 1 error 0
+ROW mkdir: owner <wineuser>
+ROW mkdir: control 0x8004 (protected 0)
+ROW mkdir: ace 0 type 0 flags 0x03 mask 0x001f01ff sid S-1-5-18
+ROW mkdir: ace 1 type 0 flags 0x03 mask 0x001f01ff sid <wineuser>
+ROW mkdir: ace 2 type 0 flags 0x03 mask 0x001200a9 sid S-1-1-0
+ROW setdacl | error 0
+ROW setdacl: owner <wineuser>
+ROW setdacl: control 0x8004 (protected 0)
+ROW setdacl: ace 0 type 0 flags 0x03 mask 0x001f01ff sid S-1-5-18
+ROW setdacl: ace 1 type 0 flags 0x03 mask 0x001f01ff sid <wineuser>
+ROW setdacl: ace 2 type 0 flags 0x03 mask 0x001200a9 sid S-1-1-0
+ROW mkdir | 1 error 0
+ROW mkdir: owner <wineuser>
+ROW mkdir: control 0x8004 (protected 0)
+ROW mkdir: ace 0 type 0 flags 0x03 mask 0x001f01ff sid S-1-5-18
+ROW mkdir: ace 1 type 0 flags 0x03 mask 0x001f01ff sid <wineuser>
+ROW mkdir: ace 2 type 0 flags 0x03 mask 0x001200a9 sid S-1-1-0
+ROW setdacl | error 0
+ROW setdacl: owner <wineuser>
+ROW setdacl: control 0x8004 (protected 0)
+ROW setdacl: ace 0 type 0 flags 0x03 mask 0x001f01ff sid S-1-5-18
+ROW setdacl: ace 1 type 0 flags 0x03 mask 0x001f01ff sid <wineuser>
+ROW setdacl: ace 2 type 0 flags 0x03 mask 0x001200a9 sid S-1-1-0
+ROW mkfile | 1 error 0
+ROW mkfile: owner <wineuser>
+ROW mkfile: control 0x8004 (protected 0)
+ROW mkfile: ace 0 type 0 flags 0000 mask 0x001f01ff sid S-1-5-18
+ROW mkfile: ace 1 type 0 flags 0000 mask 0x001f01ff sid <wineuser>
+ROW mkfile: ace 2 type 0 flags 0000 mask 0x001200a9 sid S-1-1-0
+ROW setdacl | error 0
+ROW setdacl: owner <wineuser>
+ROW setdacl: control 0x8004 (protected 0)
+ROW setdacl: ace 0 type 0 flags 0000 mask 0x001f01ff sid S-1-5-18
+ROW setdacl: ace 1 type 0 flags 0000 mask 0x001f01ff sid <wineuser>
+ROW setdacl: ace 2 type 0 flags 0000 mask 0x001301ff sid S-1-1-0
+   mode drwxrwxr-x /home/wineuser/.wine/drive_c/users/wineuser/wosd-ai64
+   mode drwxrwxr-x /home/wineuser/.wine/drive_c/users/wineuser/wosd-ai64/c
+   mode -rwxrwxrwx /home/wineuser/.wine/drive_c/users/wineuser/wosd-ai64/c/f
+=== user shipped 32
+ROW mkdir | 1 error 0
+ROW mkdir: owner <wineuser>
+ROW mkdir: control 0x8004 (protected 0)
+ROW mkdir: ace 0 type 0 flags 0x03 mask 0x001f01ff sid S-1-5-18
+ROW mkdir: ace 1 type 0 flags 0x03 mask 0x001f01ff sid <wineuser>
+ROW mkdir: ace 2 type 0 flags 0x03 mask 0x001200a9 sid S-1-1-0
+ROW setdacl | error 0
+ROW setdacl: owner <wineuser>
+ROW setdacl: control 0x8004 (protected 0)
+ROW setdacl: ace 0 type 0 flags 0x03 mask 0x001f01ff sid S-1-5-18
+ROW setdacl: ace 1 type 0 flags 0x03 mask 0x001f01ff sid <wineuser>
+ROW setdacl: ace 2 type 0 flags 0x03 mask 0x001200a9 sid S-1-1-0
+ROW mkdir | 1 error 0
+ROW mkdir: owner <wineuser>
+ROW mkdir: control 0x8004 (protected 0)
+ROW mkdir: ace 0 type 0 flags 0x03 mask 0x001f01ff sid S-1-5-18
+ROW mkdir: ace 1 type 0 flags 0x03 mask 0x001f01ff sid <wineuser>
+ROW mkdir: ace 2 type 0 flags 0x03 mask 0x001200a9 sid S-1-1-0
+ROW setdacl | error 0
+ROW setdacl: owner <wineuser>
+ROW setdacl: control 0x8004 (protected 0)
+ROW setdacl: ace 0 type 0 flags 0x03 mask 0x001f01ff sid S-1-5-18
+ROW setdacl: ace 1 type 0 flags 0x03 mask 0x001f01ff sid <wineuser>
+ROW setdacl: ace 2 type 0 flags 0x03 mask 0x001200a9 sid S-1-1-0
+ROW mkfile | 1 error 0
+ROW mkfile: owner <wineuser>
+ROW mkfile: control 0x8004 (protected 0)
+ROW mkfile: ace 0 type 0 flags 0000 mask 0x001f01ff sid S-1-5-18
+ROW mkfile: ace 1 type 0 flags 0000 mask 0x001f01ff sid <wineuser>
+ROW mkfile: ace 2 type 0 flags 0000 mask 0x001200a9 sid S-1-1-0
+ROW setdacl | error 0
+ROW setdacl: owner <wineuser>
+ROW setdacl: control 0x8004 (protected 0)
+ROW setdacl: ace 0 type 0 flags 0000 mask 0x001f01ff sid S-1-5-18
+ROW setdacl: ace 1 type 0 flags 0000 mask 0x001f01ff sid <wineuser>
+ROW setdacl: ace 2 type 0 flags 0000 mask 0x001301ff sid S-1-1-0
+   mode drwxrwxr-x /home/wineuser/.wine/drive_c/users/wineuser/wosd-ai32
+   mode drwxrwxr-x /home/wineuser/.wine/drive_c/users/wineuser/wosd-ai32/c
+   mode -rwxrwxrwx /home/wineuser/.wine/drive_c/users/wineuser/wosd-ai32/c/f
+=== user new 64
+ROW mkdir | 1 error 0
+ROW mkdir: owner <wineuser>
+ROW mkdir: control 0x8004 (protected 0)
+ROW mkdir: ace 0 type 0 flags 0x03 mask 0x001f01ff sid S-1-5-18
+ROW mkdir: ace 1 type 0 flags 0x03 mask 0x001f01ff sid <wineuser>
+ROW mkdir: ace 2 type 0 flags 0x03 mask 0x001200a9 sid S-1-1-0
+ROW setdacl | error 0
+ROW setdacl: owner <wineuser>
+ROW setdacl: control 0x8004 (protected 0)
+ROW setdacl: ace 0 type 0 flags 0x03 mask 0x001f01ff sid S-1-5-18
+ROW setdacl: ace 1 type 0 flags 0x03 mask 0x001f01ff sid <wineuser>
+ROW setdacl: ace 2 type 0 flags 0x03 mask 0x001200a9 sid S-1-1-0
+ROW mkdir | 1 error 0
+ROW mkdir: owner <wineuser>
+ROW mkdir: control 0x8004 (protected 0)
+ROW mkdir: ace 0 type 0 flags 0x03 mask 0x001f01ff sid S-1-5-18
+ROW mkdir: ace 1 type 0 flags 0x03 mask 0x001f01ff sid <wineuser>
+ROW mkdir: ace 2 type 0 flags 0x03 mask 0x001200a9 sid S-1-1-0
+ROW setdacl | error 0
+ROW setdacl: owner <wineuser>
+ROW setdacl: control 0x8004 (protected 0)
+ROW setdacl: ace 0 type 0 flags 0x03 mask 0x001f01ff sid S-1-5-18
+ROW setdacl: ace 1 type 0 flags 0x03 mask 0x001f01ff sid <wineuser>
+ROW setdacl: ace 2 type 0 flags 0x03 mask 0x001200a9 sid S-1-1-0
+ROW mkfile | 1 error 0
+ROW mkfile: owner <wineuser>
+ROW mkfile: control 0x8004 (protected 0)
+ROW mkfile: ace 0 type 0 flags 0000 mask 0x001f01ff sid S-1-5-18
+ROW mkfile: ace 1 type 0 flags 0000 mask 0x001f01ff sid <wineuser>
+ROW mkfile: ace 2 type 0 flags 0000 mask 0x001200a9 sid S-1-1-0
+ROW setdacl | error 0
+ROW setdacl: owner <wineuser>
+ROW setdacl: control 0x8004 (protected 0)
+ROW setdacl: ace 0 type 0 flags 0000 mask 0x001f01ff sid S-1-5-18
+ROW setdacl: ace 1 type 0 flags 0000 mask 0x001f01ff sid <wineuser>
+ROW setdacl: ace 2 type 0 flags 0000 mask 0x001301ff sid S-1-1-0
+   mode drwxrwxr-x /home/wineuser/.wine/drive_c/users/wineuser/wosd-ai64
+   mode drwxrwxr-x /home/wineuser/.wine/drive_c/users/wineuser/wosd-ai64/c
+   mode -rwxrwxrwx /home/wineuser/.wine/drive_c/users/wineuser/wosd-ai64/c/f
+=== user new 32
+ROW mkdir | 1 error 0
+ROW mkdir: owner <wineuser>
+ROW mkdir: control 0x8004 (protected 0)
+ROW mkdir: ace 0 type 0 flags 0x03 mask 0x001f01ff sid S-1-5-18
+ROW mkdir: ace 1 type 0 flags 0x03 mask 0x001f01ff sid <wineuser>
+ROW mkdir: ace 2 type 0 flags 0x03 mask 0x001200a9 sid S-1-1-0
+ROW setdacl | error 0
+ROW setdacl: owner <wineuser>
+ROW setdacl: control 0x8004 (protected 0)
+ROW setdacl: ace 0 type 0 flags 0x03 mask 0x001f01ff sid S-1-5-18
+ROW setdacl: ace 1 type 0 flags 0x03 mask 0x001f01ff sid <wineuser>
+ROW setdacl: ace 2 type 0 flags 0x03 mask 0x001200a9 sid S-1-1-0
+ROW mkdir | 1 error 0
+ROW mkdir: owner <wineuser>
+ROW mkdir: control 0x8004 (protected 0)
+ROW mkdir: ace 0 type 0 flags 0x03 mask 0x001f01ff sid S-1-5-18
+ROW mkdir: ace 1 type 0 flags 0x03 mask 0x001f01ff sid <wineuser>
+ROW mkdir: ace 2 type 0 flags 0x03 mask 0x001200a9 sid S-1-1-0
+ROW setdacl | error 0
+ROW setdacl: owner <wineuser>
+ROW setdacl: control 0x8004 (protected 0)
+ROW setdacl: ace 0 type 0 flags 0x03 mask 0x001f01ff sid S-1-5-18
+ROW setdacl: ace 1 type 0 flags 0x03 mask 0x001f01ff sid <wineuser>
+ROW setdacl: ace 2 type 0 flags 0x03 mask 0x001200a9 sid S-1-1-0
+ROW mkfile | 1 error 0
+ROW mkfile: owner <wineuser>
+ROW mkfile: control 0x8004 (protected 0)
+ROW mkfile: ace 0 type 0 flags 0000 mask 0x001f01ff sid S-1-5-18
+ROW mkfile: ace 1 type 0 flags 0000 mask 0x001f01ff sid <wineuser>
+ROW mkfile: ace 2 type 0 flags 0000 mask 0x001200a9 sid S-1-1-0
+ROW setdacl | error 0
+ROW setdacl: owner <wineuser>
+ROW setdacl: control 0x8004 (protected 0)
+ROW setdacl: ace 0 type 0 flags 0000 mask 0x001f01ff sid S-1-5-18
+ROW setdacl: ace 1 type 0 flags 0000 mask 0x001f01ff sid <wineuser>
+ROW setdacl: ace 2 type 0 flags 0000 mask 0x001301ff sid S-1-1-0
+   mode drwxrwxr-x /home/wineuser/.wine/drive_c/users/wineuser/wosd-ai32
+   mode drwxrwxr-x /home/wineuser/.wine/drive_c/users/wineuser/wosd-ai32/c
+   mode -rwxrwxrwx /home/wineuser/.wine/drive_c/users/wineuser/wosd-ai32/c/f

@@ -1,0 +1,141 @@
+# lab VM (woclab, fresh install of b1214), session 0, stored-descriptor server 148e0319 + advapi32 e50ff63a, 2026-12-12
+installed /opt/wobcd/wineserver.sd
+advapi32 new installed
+=== s0 new 64
+ROW mkdir | 1 error 0
+ROW mkdir: owner S-1-5-32-544
+ROW mkdir: control 0x9004 (protected 1)
+ROW mkdir: ace 0 type 0 flags 0x03 mask 0x001f01ff sid S-1-5-18
+ROW mkdir: ace 1 type 0 flags 0x03 mask 0x001f01ff sid S-1-1-0
+   xattr wosd-ai64 172
+   stat /var/lib/wineexplorer/machine/drive_c/ProgramData/wosd-ai64 mode 2775 uid 996 gid 985
+ROW setdacl | error 0
+ROW setdacl: owner S-1-5-32-544
+ROW setdacl: control 0x8404 (protected 0)
+ROW setdacl: ace 0 type 0 flags 0x03 mask 0x001f01ff sid S-1-5-18
+ROW setdacl: ace 1 type 0 flags 0000 mask 0x00120089 sid S-1-5-32-545
+ROW setdacl: ace 2 type 0 flags 0x13 mask 0x001f01ff sid S-1-5-18
+ROW setdacl: ace 3 type 0 flags 0x13 mask 0x001f01ff sid S-1-5-7
+ROW setdacl: ace 4 type 0 flags 0x13 mask 0x001200a9 sid S-1-1-0
+   xattr wosd-ai64 236
+   stat /var/lib/wineexplorer/machine/drive_c/ProgramData/wosd-ai64 mode 2775 uid 996 gid 985
+ROW mkdir | 1 error 0
+ROW mkdir: owner S-1-5-32-544
+ROW mkdir: control 0x8004 (protected 0)
+ROW mkdir: ace 0 type 0 flags 0x13 mask 0x001f01ff sid S-1-5-18
+ROW mkdir: ace 1 type 0 flags 0x13 mask 0x001f01ff sid S-1-5-18
+ROW mkdir: ace 2 type 0 flags 0x13 mask 0x001f01ff sid S-1-5-7
+ROW mkdir: ace 3 type 0 flags 0x13 mask 0x001200a9 sid S-1-1-0
+   xattr c 212
+   stat /var/lib/wineexplorer/machine/drive_c/ProgramData/wosd-ai64/c mode 2775 uid 996 gid 985
+ROW setdacl | error 0
+ROW setdacl: owner S-1-5-32-544
+ROW setdacl: control 0x8404 (protected 0)
+ROW setdacl: ace 0 type 0 flags 0000 mask 0x001f01ff sid S-1-5-18
+ROW setdacl: ace 1 type 0 flags 0x13 mask 0x001f01ff sid S-1-5-18
+ROW setdacl: ace 2 type 0 flags 0x13 mask 0x001f01ff sid S-1-5-18
+ROW setdacl: ace 3 type 0 flags 0x13 mask 0x001f01ff sid S-1-5-7
+ROW setdacl: ace 4 type 0 flags 0x13 mask 0x001200a9 sid S-1-1-0
+   xattr c 232
+   stat /var/lib/wineexplorer/machine/drive_c/ProgramData/wosd-ai64/c mode 2775 uid 996 gid 985
+ROW mkfile | 1 error 0
+ROW mkfile: owner S-1-5-32-544
+ROW mkfile: control 0x8004 (protected 0)
+ROW mkfile: ace 0 type 0 flags 0x10 mask 0x001f01ff sid S-1-5-18
+ROW mkfile: ace 1 type 0 flags 0x10 mask 0x001f01ff sid S-1-5-18
+ROW mkfile: ace 2 type 0 flags 0x10 mask 0x001f01ff sid S-1-5-7
+ROW mkfile: ace 3 type 0 flags 0x10 mask 0x001200a9 sid S-1-1-0
+   xattr f 212
+   stat /var/lib/wineexplorer/machine/drive_c/ProgramData/wosd-ai64/c/f mode 775 uid 996 gid 985
+ROW setdacl | error 0
+ROW setdacl: owner S-1-5-32-544
+ROW setdacl: control 0x8404 (protected 0)
+ROW setdacl: ace 0 type 0 flags 0000 mask 0x001f01ff sid S-1-5-18
+ROW setdacl: ace 1 type 0 flags 0000 mask 0x001f01ff sid S-1-1-0
+ROW setdacl: ace 2 type 0 flags 0x10 mask 0x001f01ff sid S-1-5-18
+ROW setdacl: ace 3 type 0 flags 0x10 mask 0x001f01ff sid S-1-5-18
+ROW setdacl: ace 4 type 0 flags 0x10 mask 0x001f01ff sid S-1-5-7
+ROW setdacl: ace 5 type 0 flags 0x10 mask 0x001200a9 sid S-1-1-0
+   xattr f 252
+   stat /var/lib/wineexplorer/machine/drive_c/ProgramData/wosd-ai64/c/f mode 777 uid 996 gid 985
+ROW show: owner S-1-5-32-544
+ROW show: control 0x8404 (protected 0)
+ROW show: ace 0 type 0 flags 0000 mask 0x001f01ff sid S-1-5-18
+ROW show: ace 1 type 0 flags 0000 mask 0x001f01ff sid S-1-1-0
+ROW show: ace 2 type 0 flags 0x10 mask 0x001f01ff sid S-1-5-18
+ROW show: ace 3 type 0 flags 0x10 mask 0x001f01ff sid S-1-5-18
+ROW show: ace 4 type 0 flags 0x10 mask 0x001f01ff sid S-1-5-7
+ROW show: ace 5 type 0 flags 0x10 mask 0x001200a9 sid S-1-1-0
+   xattr f 252
+   stat /var/lib/wineexplorer/machine/drive_c/ProgramData/wosd-ai64/c/f mode 777 uid 996 gid 985
+=== s0 new 32
+ROW mkdir | 1 error 0
+ROW mkdir: owner S-1-5-32-544
+ROW mkdir: control 0x9004 (protected 1)
+ROW mkdir: ace 0 type 0 flags 0x03 mask 0x001f01ff sid S-1-5-18
+ROW mkdir: ace 1 type 0 flags 0x03 mask 0x001f01ff sid S-1-1-0
+   xattr wosd-ai32 172
+   stat /var/lib/wineexplorer/machine/drive_c/ProgramData/wosd-ai32 mode 2775 uid 996 gid 985
+ROW setdacl | error 0
+ROW setdacl: owner S-1-5-32-544
+ROW setdacl: control 0x8404 (protected 0)
+ROW setdacl: ace 0 type 0 flags 0x03 mask 0x001f01ff sid S-1-5-18
+ROW setdacl: ace 1 type 0 flags 0000 mask 0x00120089 sid S-1-5-32-545
+ROW setdacl: ace 2 type 0 flags 0x13 mask 0x001f01ff sid S-1-5-18
+ROW setdacl: ace 3 type 0 flags 0x13 mask 0x001f01ff sid S-1-5-7
+ROW setdacl: ace 4 type 0 flags 0x13 mask 0x001200a9 sid S-1-1-0
+   xattr wosd-ai32 236
+   stat /var/lib/wineexplorer/machine/drive_c/ProgramData/wosd-ai32 mode 2775 uid 996 gid 985
+ROW mkdir | 1 error 0
+ROW mkdir: owner S-1-5-32-544
+ROW mkdir: control 0x8004 (protected 0)
+ROW mkdir: ace 0 type 0 flags 0x13 mask 0x001f01ff sid S-1-5-18
+ROW mkdir: ace 1 type 0 flags 0x13 mask 0x001f01ff sid S-1-5-18
+ROW mkdir: ace 2 type 0 flags 0x13 mask 0x001f01ff sid S-1-5-7
+ROW mkdir: ace 3 type 0 flags 0x13 mask 0x001200a9 sid S-1-1-0
+   xattr c 212
+   stat /var/lib/wineexplorer/machine/drive_c/ProgramData/wosd-ai32/c mode 2775 uid 996 gid 985
+ROW setdacl | error 0
+ROW setdacl: owner S-1-5-32-544
+ROW setdacl: control 0x8404 (protected 0)
+ROW setdacl: ace 0 type 0 flags 0000 mask 0x001f01ff sid S-1-5-18
+ROW setdacl: ace 1 type 0 flags 0x13 mask 0x001f01ff sid S-1-5-18
+ROW setdacl: ace 2 type 0 flags 0x13 mask 0x001f01ff sid S-1-5-18
+ROW setdacl: ace 3 type 0 flags 0x13 mask 0x001f01ff sid S-1-5-7
+ROW setdacl: ace 4 type 0 flags 0x13 mask 0x001200a9 sid S-1-1-0
+   xattr c 232
+   stat /var/lib/wineexplorer/machine/drive_c/ProgramData/wosd-ai32/c mode 2775 uid 996 gid 985
+ROW mkfile | 1 error 0
+ROW mkfile: owner S-1-5-32-544
+ROW mkfile: control 0x8004 (protected 0)
+ROW mkfile: ace 0 type 0 flags 0x10 mask 0x001f01ff sid S-1-5-18
+ROW mkfile: ace 1 type 0 flags 0x10 mask 0x001f01ff sid S-1-5-18
+ROW mkfile: ace 2 type 0 flags 0x10 mask 0x001f01ff sid S-1-5-7
+ROW mkfile: ace 3 type 0 flags 0x10 mask 0x001200a9 sid S-1-1-0
+   xattr f 212
+   stat /var/lib/wineexplorer/machine/drive_c/ProgramData/wosd-ai32/c/f mode 775 uid 996 gid 985
+ROW setdacl | error 0
+ROW setdacl: owner S-1-5-32-544
+ROW setdacl: control 0x8404 (protected 0)
+ROW setdacl: ace 0 type 0 flags 0000 mask 0x001f01ff sid S-1-5-18
+ROW setdacl: ace 1 type 0 flags 0000 mask 0x001f01ff sid S-1-1-0
+ROW setdacl: ace 2 type 0 flags 0x10 mask 0x001f01ff sid S-1-5-18
+ROW setdacl: ace 3 type 0 flags 0x10 mask 0x001f01ff sid S-1-5-18
+ROW setdacl: ace 4 type 0 flags 0x10 mask 0x001f01ff sid S-1-5-7
+ROW setdacl: ace 5 type 0 flags 0x10 mask 0x001200a9 sid S-1-1-0
+   xattr f 252
+   stat /var/lib/wineexplorer/machine/drive_c/ProgramData/wosd-ai32/c/f mode 777 uid 996 gid 985
+ROW show: owner S-1-5-32-544
+ROW show: control 0x8404 (protected 0)
+ROW show: ace 0 type 0 flags 0000 mask 0x001f01ff sid S-1-5-18
+ROW show: ace 1 type 0 flags 0000 mask 0x001f01ff sid S-1-1-0
+ROW show: ace 2 type 0 flags 0x10 mask 0x001f01ff sid S-1-5-18
+ROW show: ace 3 type 0 flags 0x10 mask 0x001f01ff sid S-1-5-18
+ROW show: ace 4 type 0 flags 0x10 mask 0x001f01ff sid S-1-5-7
+ROW show: ace 5 type 0 flags 0x10 mask 0x001200a9 sid S-1-1-0
+   xattr f 252
+   stat /var/lib/wineexplorer/machine/drive_c/ProgramData/wosd-ai32/c/f mode 777 uid 996 gid 985
+=== journal
+advapi32 shipped installed
+installed /opt/wobcd/wineserver.shipped
+shipped server restored
