@@ -26,6 +26,9 @@
  * the event (manual reset, not signaled) it then waits, sets, resets and pulses through the duplicate while the
  * client sets, resets and reports its own handle's state on the server's commands over the pipe ("set", "reset",
  * "state"; anything else ends the client).
+ * BWO-13: the client also sends a QUERY-only handle of an event (its state reported on "qreset"/"qstate") and a
+ * QUERY-only handle of an event whose DACL gives Everyone SYNCHRONIZE | QUERY_STATE only; the server asks for more
+ * than the source handles hold (the request is checked against the object, not limited to the source).
  * Each open row prints the access the handle got (NtQueryObject), so the server's rows compare with the client's.
  * Own test program (MinGW, 64- and 32-bit), lab only. */
 #include <windows.h>
@@ -36,6 +39,10 @@
 #include <wchar.h>
 #include <stdlib.h>
 #include <string.h>
+
+#ifndef EVENT_QUERY_STATE
+#define EVENT_QUERY_STATE 0x0001
+#endif
 
 typedef NTSTATUS (WINAPI *qip_fn)( HANDLE, ULONG, void *, ULONG, ULONG * );
 typedef NTSTATUS (WINAPI *qo_fn)( HANDLE, ULONG, void *, ULONG, ULONG * );
@@ -249,6 +256,51 @@ static void event_rows( const char *who, DWORD pid, ULONG_PTR value )
     CloseHandle( h );
 }
 
+/* BWO-13: an explicit access is checked against the object, not limited to the source handle's: the client's
+ * QUERY-only handle of an event (no descriptor) duplicated with QUERY_STATE | MODIFY_STATE gives both and sets the
+ * client's event; on an event whose DACL gives Everyone SYNCHRONIZE | QUERY_STATE only, the same request fails with 5
+ * while QUERY_STATE (no more than the source) and SYNCHRONIZE | QUERY_STATE (more, but allowed) succeed */
+static void access_rows( const char *who, DWORD pid, ULONG_PTR qevent, ULONG_PTR denyevent )
+{
+    static const DWORD asks[] = { EVENT_QUERY_STATE, EVENT_QUERY_STATE | EVENT_MODIFY_STATE,
+                                  SYNCHRONIZE | EVENT_QUERY_STATE };
+    char label[128];
+    HANDLE h, dup;
+    unsigned int i;
+    BOOL ok;
+
+    if (!(h = OpenProcess( PROCESS_DUP_HANDLE | SYNCHRONIZE, FALSE, pid ))) return;
+    if (qevent)
+    {
+        snprintf( label, sizeof(label), "ROW %s query-only event", who );
+        printf( "%s client reset | %s\n", label, client_cmd( "qreset" ) );
+        if (DuplicateHandle( h, (HANDLE)qevent, GetCurrentProcess(), &dup, EVENT_QUERY_STATE | EVENT_MODIFY_STATE,
+                             FALSE, 0 ))
+        {
+            printf( "%s dup ask 0x3 | ok access 0x%08lx\n", label, granted( dup ) );
+            ok = SetEvent( dup );
+            printf( "%s set here | %s %lu\n", label, ok ? "ok" : "error", ok ? 0 : GetLastError() );
+            printf( "%s client state after set here | %s\n", label, client_cmd( "qstate" ) );
+            CloseHandle( dup );
+        }
+        else printf( "%s dup ask 0x3 | error %lu\n", label, GetLastError() );
+    }
+    if (denyevent)
+    {
+        for (i = 0; i < ARRAYSIZE(asks); i++)
+        {
+            snprintf( label, sizeof(label), "ROW %s dacl event dup ask 0x%lx", who, asks[i] );
+            if (DuplicateHandle( h, (HANDLE)denyevent, GetCurrentProcess(), &dup, asks[i], FALSE, 0 ))
+            {
+                printf( "%s | ok access 0x%08lx\n", label, granted( dup ) );
+                CloseHandle( dup );
+            }
+            else printf( "%s | error %lu\n", label, GetLastError() );
+        }
+    }
+    CloseHandle( h );
+}
+
 static void dup_rows( const char *who, DWORD pid, const char *what, ULONG_PTR value )
 {
     char label[128];
@@ -265,7 +317,7 @@ static void dup_rows( const char *who, DWORD pid, const char *what, ULONG_PTR va
     dup_one( label, h, value, 0 );
     if (strcmp( what, "event" ))
     {
-        /* asking for more than the source handle has: the duplicate gets the intersection */
+        /* asking for more than the source handle has: checked against the file (BWO-13; before it, the intersection) */
         snprintf( label, sizeof(label), "ROW %s dup %s ask-rw", who, what );
         dup_one( label, h, value, FILE_GENERIC_READ | FILE_GENERIC_WRITE );
         snprintf( label, sizeof(label), "ROW %s dup %s ask-read", who, what );
@@ -319,7 +371,7 @@ static int do_server( const char *name )
     char path[MAX_PATH], buf[128];
     SECURITY_ATTRIBUTES sa;
     DWORD got, pid = 0, sent, session = 0;
-    ULONG_PTR event, file, rwfile;
+    ULONG_PTR event, file, rwfile, qevent, denyevent;
     HANDLE pipe;
     char *end;
 
@@ -356,6 +408,8 @@ static int do_server( const char *name )
     event = strtoull( end, &end, 16 );
     file = strtoull( end, &end, 16 );
     rwfile = strtoull( end, &end, 16 );
+    qevent = strtoull( end, &end, 16 );
+    denyevent = strtoull( end, &end, 16 );
     if (ImpersonateNamedPipeClient( pipe ))
     {
         process_rows( "impersonating", pid );
@@ -363,6 +417,7 @@ static int do_server( const char *name )
         if (event) event_rows( "impersonating", pid, event );
         if (file) dup_rows( "impersonating", pid, "file", file );
         if (rwfile) dup_rows( "impersonating", pid, "rwfile", rwfile );
+        access_rows( "impersonating", pid, qevent, denyevent );
         RevertToSelf();
     }
     else row_result( "ROW impersonate", FALSE );
@@ -371,6 +426,7 @@ static int do_server( const char *name )
     if (event) event_rows( "self", pid, event );
     if (file) dup_rows( "self", pid, "file", file );
     if (rwfile) dup_rows( "self", pid, "rwfile", rwfile );
+    access_rows( "self", pid, qevent, denyevent );
     if (ProcessIdToSessionId( pid, &session ) && session)
     {
         launch_row( "impersonating", session, pipe );
@@ -443,7 +499,8 @@ static int do_client( const char *name, const char *variant )
 {
     char path[MAX_PATH], buf[128];
     DWORD mode = PIPE_READMODE_MESSAGE, sent, got;
-    HANDLE pipe = INVALID_HANDLE_VALUE, token, event, file, rwfile;
+    HANDLE pipe = INVALID_HANDLE_VALUE, token, event, file, rwfile, qfull, qevent = NULL, denyevent;
+    SECURITY_ATTRIBUTES deny_sa;
     char tmp[MAX_PATH];
     int i;
 
@@ -475,8 +532,23 @@ static int do_client( const char *name, const char *variant )
     else WriteFile( rwfile, "abc", 3, &sent, NULL );
     printf( "ROW client handles | event %p (0x%08lx) file %p (0x%08lx) rwfile %p (0x%08lx)\n", event,
             granted( event ), file, file ? granted( file ) : 0, rwfile, rwfile ? granted( rwfile ) : 0 );
-    snprintf( buf, sizeof(buf), "%lu %llx %llx %llx", GetCurrentProcessId(), (unsigned long long)(ULONG_PTR)event,
-              (unsigned long long)(ULONG_PTR)file, (unsigned long long)(ULONG_PTR)rwfile );
+    /* BWO-13: a QUERY-only handle of an event without a descriptor (qfull, all access, reports its state), and an
+     * event whose DACL gives Everyone SYNCHRONIZE | EVENT_QUERY_STATE only, held QUERY-only */
+    qfull = CreateEventA( NULL, TRUE, FALSE, NULL );
+    if (qfull && !DuplicateHandle( GetCurrentProcess(), qfull, GetCurrentProcess(), &qevent, EVENT_QUERY_STATE, FALSE,
+                                   0 )) qevent = NULL;
+    deny_sa.nLength = sizeof(deny_sa);
+    deny_sa.bInheritHandle = FALSE;
+    denyevent = NULL;
+    if (ConvertStringSecurityDescriptorToSecurityDescriptorA( "D:(A;;0x100001;;;WD)", SDDL_REVISION_1,
+                                                              &deny_sa.lpSecurityDescriptor, NULL ))
+        denyevent = CreateEventExA( &deny_sa, NULL, CREATE_EVENT_MANUAL_RESET, EVENT_QUERY_STATE );
+    printf( "ROW client access handles | qevent %p (0x%08lx) denyevent %p (0x%08lx)\n", qevent,
+            qevent ? granted( qevent ) : 0, denyevent, denyevent ? granted( denyevent ) : 0 );
+    snprintf( buf, sizeof(buf), "%lu %llx %llx %llx %llx %llx", GetCurrentProcessId(),
+              (unsigned long long)(ULONG_PTR)event, (unsigned long long)(ULONG_PTR)file,
+              (unsigned long long)(ULONG_PTR)rwfile, (unsigned long long)(ULONG_PTR)qevent,
+              (unsigned long long)(ULONG_PTR)denyevent );
     printf( "ROW client own id | %s\n", buf );
     WriteFile( pipe, buf, strlen( buf ), &sent, NULL );
     for (;;)
@@ -494,6 +566,10 @@ static int do_client( const char *name, const char *variant )
         else if (!strcmp( buf, "reset" ))
             snprintf( answer, sizeof(answer), "reset %s", ResetEvent( event ) ? "ok" : "error" );
         else if (!strcmp( buf, "state" )) snprintf( answer, sizeof(answer), "wait %lu", WaitForSingleObject( event, 0 ) );
+        else if (!strcmp( buf, "qreset" ))
+            snprintf( answer, sizeof(answer), "reset %s", qfull && ResetEvent( qfull ) ? "ok" : "error" );
+        else if (!strcmp( buf, "qstate" ))
+            snprintf( answer, sizeof(answer), "wait %lu", qfull ? WaitForSingleObject( qfull, 0 ) : ~0ul );
         else
         {
             printf( "ROW client reply | %s\n", buf );
@@ -505,6 +581,9 @@ static int do_client( const char *name, const char *variant )
     if (event) CloseHandle( event );
     if (file) CloseHandle( file );
     if (rwfile) CloseHandle( rwfile );
+    if (qevent) CloseHandle( qevent );
+    if (qfull) CloseHandle( qfull );
+    if (denyevent) CloseHandle( denyevent );
     if (token)
     {
         SetThreadToken( NULL, NULL );
