@@ -1,0 +1,384 @@
+os: 6.2.9200.0  user: nt authority\system
+integrity/elevated: True
+no process named audiodg
+=== plain System pid 4
+ROW plain System TERMINATE | ok
+ROW plain System CREATE_THREAD | fail err=5
+ROW plain System VM_OPERATION | fail err=5
+ROW plain System VM_READ | fail err=5
+ROW plain System VM_WRITE | fail err=5
+ROW plain System DUP_HANDLE | fail err=5
+ROW plain System CREATE_PROCESS | fail err=5
+ROW plain System SET_QUOTA | fail err=5
+ROW plain System SET_INFORMATION | fail err=5
+ROW plain System QUERY_INFORMATION | fail err=5
+ROW plain System SUSPEND_RESUME | ok
+ROW plain System QUERY_LIMITED | ok
+ROW plain System SET_LIMITED | fail err=5
+ROW plain System DELETE | fail err=5
+ROW plain System READ_CONTROL | fail err=5
+ROW plain System WRITE_DAC | fail err=5
+ROW plain System WRITE_OWNER | fail err=5
+ROW plain System SYNCHRONIZE | ok
+ROW plain System MAXIMUM_ALLOWED | fail err=5
+ROW plain System ALL_ACCESS | fail err=5
+=== plain smss pid 284
+ROW plain smss TERMINATE | ok
+ROW plain smss CREATE_THREAD | ok
+ROW plain smss VM_OPERATION | ok
+ROW plain smss VM_READ | ok
+ROW plain smss VM_WRITE | ok
+ROW plain smss DUP_HANDLE | ok
+ROW plain smss CREATE_PROCESS | ok
+ROW plain smss SET_QUOTA | ok
+ROW plain smss SET_INFORMATION | ok
+ROW plain smss QUERY_INFORMATION | ok
+ROW plain smss SUSPEND_RESUME | ok
+ROW plain smss QUERY_LIMITED | ok
+ROW plain smss SET_LIMITED | ok
+ROW plain smss DELETE | ok
+ROW plain smss READ_CONTROL | ok
+ROW plain smss WRITE_DAC | ok
+ROW plain smss WRITE_OWNER | ok
+ROW plain smss SYNCHRONIZE | ok
+ROW plain smss MAXIMUM_ALLOWED | ok
+ROW plain smss ALL_ACCESS | ok
+=== plain csrss pid 384
+ROW plain csrss TERMINATE | ok
+ROW plain csrss CREATE_THREAD | ok
+ROW plain csrss VM_OPERATION | ok
+ROW plain csrss VM_READ | ok
+ROW plain csrss VM_WRITE | ok
+ROW plain csrss DUP_HANDLE | ok
+ROW plain csrss CREATE_PROCESS | ok
+ROW plain csrss SET_QUOTA | ok
+ROW plain csrss SET_INFORMATION | ok
+ROW plain csrss QUERY_INFORMATION | ok
+ROW plain csrss SUSPEND_RESUME | ok
+ROW plain csrss QUERY_LIMITED | ok
+ROW plain csrss SET_LIMITED | ok
+ROW plain csrss DELETE | ok
+ROW plain csrss READ_CONTROL | ok
+ROW plain csrss WRITE_DAC | ok
+ROW plain csrss WRITE_OWNER | ok
+ROW plain csrss SYNCHRONIZE | ok
+ROW plain csrss MAXIMUM_ALLOWED | ok
+ROW plain csrss ALL_ACCESS | ok
+=== plain explorer pid 2696
+ROW plain explorer TERMINATE | ok
+ROW plain explorer CREATE_THREAD | ok
+ROW plain explorer VM_OPERATION | ok
+ROW plain explorer VM_READ | ok
+ROW plain explorer VM_WRITE | ok
+ROW plain explorer DUP_HANDLE | ok
+ROW plain explorer CREATE_PROCESS | ok
+ROW plain explorer SET_QUOTA | ok
+ROW plain explorer SET_INFORMATION | ok
+ROW plain explorer QUERY_INFORMATION | ok
+ROW plain explorer SUSPEND_RESUME | ok
+ROW plain explorer QUERY_LIMITED | ok
+ROW plain explorer SET_LIMITED | ok
+ROW plain explorer DELETE | ok
+ROW plain explorer READ_CONTROL | ok
+ROW plain explorer WRITE_DAC | ok
+ROW plain explorer WRITE_OWNER | ok
+ROW plain explorer SYNCHRONIZE | ok
+ROW plain explorer MAXIMUM_ALLOWED | ok
+ROW plain explorer ALL_ACCESS | ok
+=== plain lsass pid 552
+ROW plain lsass TERMINATE | ok
+ROW plain lsass CREATE_THREAD | ok
+ROW plain lsass VM_OPERATION | ok
+ROW plain lsass VM_READ | ok
+ROW plain lsass VM_WRITE | ok
+ROW plain lsass DUP_HANDLE | ok
+ROW plain lsass CREATE_PROCESS | ok
+ROW plain lsass SET_QUOTA | ok
+ROW plain lsass SET_INFORMATION | ok
+ROW plain lsass QUERY_INFORMATION | ok
+ROW plain lsass SUSPEND_RESUME | ok
+ROW plain lsass QUERY_LIMITED | ok
+ROW plain lsass SET_LIMITED | ok
+ROW plain lsass DELETE | ok
+ROW plain lsass READ_CONTROL | ok
+ROW plain lsass WRITE_DAC | ok
+ROW plain lsass WRITE_OWNER | ok
+ROW plain lsass SYNCHRONIZE | ok
+ROW plain lsass MAXIMUM_ALLOWED | ok
+ROW plain lsass ALL_ACCESS | ok
+=== plain services pid 544
+ROW plain services TERMINATE | ok
+ROW plain services CREATE_THREAD | ok
+ROW plain services VM_OPERATION | ok
+ROW plain services VM_READ | ok
+ROW plain services VM_WRITE | ok
+ROW plain services DUP_HANDLE | ok
+ROW plain services CREATE_PROCESS | ok
+ROW plain services SET_QUOTA | ok
+ROW plain services SET_INFORMATION | ok
+ROW plain services QUERY_INFORMATION | ok
+ROW plain services SUSPEND_RESUME | ok
+ROW plain services QUERY_LIMITED | ok
+ROW plain services SET_LIMITED | ok
+ROW plain services DELETE | ok
+ROW plain services READ_CONTROL | ok
+ROW plain services WRITE_DAC | ok
+ROW plain services WRITE_OWNER | ok
+ROW plain services SYNCHRONIZE | ok
+ROW plain services MAXIMUM_ALLOWED | ok
+ROW plain services ALL_ACCESS | ok
+=== plain wininit pid 448
+ROW plain wininit TERMINATE | ok
+ROW plain wininit CREATE_THREAD | ok
+ROW plain wininit VM_OPERATION | ok
+ROW plain wininit VM_READ | ok
+ROW plain wininit VM_WRITE | ok
+ROW plain wininit DUP_HANDLE | ok
+ROW plain wininit CREATE_PROCESS | ok
+ROW plain wininit SET_QUOTA | ok
+ROW plain wininit SET_INFORMATION | ok
+ROW plain wininit QUERY_INFORMATION | ok
+ROW plain wininit SUSPEND_RESUME | ok
+ROW plain wininit QUERY_LIMITED | ok
+ROW plain wininit SET_LIMITED | ok
+ROW plain wininit DELETE | ok
+ROW plain wininit READ_CONTROL | ok
+ROW plain wininit WRITE_DAC | ok
+ROW plain wininit WRITE_OWNER | ok
+ROW plain wininit SYNCHRONIZE | ok
+ROW plain wininit MAXIMUM_ALLOWED | ok
+ROW plain wininit ALL_ACCESS | ok
+=== plain MsMpEng pid 1440
+ROW plain MsMpEng TERMINATE | ok
+ROW plain MsMpEng CREATE_THREAD | ok
+ROW plain MsMpEng VM_OPERATION | ok
+ROW plain MsMpEng VM_READ | ok
+ROW plain MsMpEng VM_WRITE | ok
+ROW plain MsMpEng DUP_HANDLE | ok
+ROW plain MsMpEng CREATE_PROCESS | ok
+ROW plain MsMpEng SET_QUOTA | ok
+ROW plain MsMpEng SET_INFORMATION | ok
+ROW plain MsMpEng QUERY_INFORMATION | ok
+ROW plain MsMpEng SUSPEND_RESUME | ok
+ROW plain MsMpEng QUERY_LIMITED | ok
+ROW plain MsMpEng SET_LIMITED | ok
+ROW plain MsMpEng DELETE | ok
+ROW plain MsMpEng READ_CONTROL | ok
+ROW plain MsMpEng WRITE_DAC | ok
+ROW plain MsMpEng WRITE_OWNER | ok
+ROW plain MsMpEng SYNCHRONIZE | ok
+ROW plain MsMpEng MAXIMUM_ALLOWED | ok
+ROW plain MsMpEng ALL_ACCESS | ok
+=== plain self pid 2644
+ROW plain self TERMINATE | ok
+ROW plain self CREATE_THREAD | ok
+ROW plain self VM_OPERATION | ok
+ROW plain self VM_READ | ok
+ROW plain self VM_WRITE | ok
+ROW plain self DUP_HANDLE | ok
+ROW plain self CREATE_PROCESS | ok
+ROW plain self SET_QUOTA | ok
+ROW plain self SET_INFORMATION | ok
+ROW plain self QUERY_INFORMATION | ok
+ROW plain self SUSPEND_RESUME | ok
+ROW plain self QUERY_LIMITED | ok
+ROW plain self SET_LIMITED | ok
+ROW plain self DELETE | ok
+ROW plain self READ_CONTROL | ok
+ROW plain self WRITE_DAC | ok
+ROW plain self WRITE_OWNER | ok
+ROW plain self SYNCHRONIZE | ok
+ROW plain self MAXIMUM_ALLOWED | ok
+ROW plain self ALL_ACCESS | ok
+SeDebugPrivilege enable result (0 = enabled, 1300 = not held): 0
+=== debug System pid 4
+ROW debug System TERMINATE | ok
+ROW debug System CREATE_THREAD | fail err=5
+ROW debug System VM_OPERATION | fail err=5
+ROW debug System VM_READ | fail err=5
+ROW debug System VM_WRITE | fail err=5
+ROW debug System DUP_HANDLE | fail err=5
+ROW debug System CREATE_PROCESS | fail err=5
+ROW debug System SET_QUOTA | fail err=5
+ROW debug System SET_INFORMATION | fail err=5
+ROW debug System QUERY_INFORMATION | fail err=5
+ROW debug System SUSPEND_RESUME | ok
+ROW debug System QUERY_LIMITED | ok
+ROW debug System SET_LIMITED | fail err=5
+ROW debug System DELETE | fail err=5
+ROW debug System READ_CONTROL | fail err=5
+ROW debug System WRITE_DAC | fail err=5
+ROW debug System WRITE_OWNER | fail err=5
+ROW debug System SYNCHRONIZE | ok
+ROW debug System MAXIMUM_ALLOWED | fail err=5
+ROW debug System ALL_ACCESS | fail err=5
+=== debug smss pid 284
+ROW debug smss TERMINATE | ok
+ROW debug smss CREATE_THREAD | ok
+ROW debug smss VM_OPERATION | ok
+ROW debug smss VM_READ | ok
+ROW debug smss VM_WRITE | ok
+ROW debug smss DUP_HANDLE | ok
+ROW debug smss CREATE_PROCESS | ok
+ROW debug smss SET_QUOTA | ok
+ROW debug smss SET_INFORMATION | ok
+ROW debug smss QUERY_INFORMATION | ok
+ROW debug smss SUSPEND_RESUME | ok
+ROW debug smss QUERY_LIMITED | ok
+ROW debug smss SET_LIMITED | ok
+ROW debug smss DELETE | ok
+ROW debug smss READ_CONTROL | ok
+ROW debug smss WRITE_DAC | ok
+ROW debug smss WRITE_OWNER | ok
+ROW debug smss SYNCHRONIZE | ok
+ROW debug smss MAXIMUM_ALLOWED | ok
+ROW debug smss ALL_ACCESS | ok
+=== debug csrss pid 384
+ROW debug csrss TERMINATE | ok
+ROW debug csrss CREATE_THREAD | ok
+ROW debug csrss VM_OPERATION | ok
+ROW debug csrss VM_READ | ok
+ROW debug csrss VM_WRITE | ok
+ROW debug csrss DUP_HANDLE | ok
+ROW debug csrss CREATE_PROCESS | ok
+ROW debug csrss SET_QUOTA | ok
+ROW debug csrss SET_INFORMATION | ok
+ROW debug csrss QUERY_INFORMATION | ok
+ROW debug csrss SUSPEND_RESUME | ok
+ROW debug csrss QUERY_LIMITED | ok
+ROW debug csrss SET_LIMITED | ok
+ROW debug csrss DELETE | ok
+ROW debug csrss READ_CONTROL | ok
+ROW debug csrss WRITE_DAC | ok
+ROW debug csrss WRITE_OWNER | ok
+ROW debug csrss SYNCHRONIZE | ok
+ROW debug csrss MAXIMUM_ALLOWED | ok
+ROW debug csrss ALL_ACCESS | ok
+=== debug explorer pid 2696
+ROW debug explorer TERMINATE | ok
+ROW debug explorer CREATE_THREAD | ok
+ROW debug explorer VM_OPERATION | ok
+ROW debug explorer VM_READ | ok
+ROW debug explorer VM_WRITE | ok
+ROW debug explorer DUP_HANDLE | ok
+ROW debug explorer CREATE_PROCESS | ok
+ROW debug explorer SET_QUOTA | ok
+ROW debug explorer SET_INFORMATION | ok
+ROW debug explorer QUERY_INFORMATION | ok
+ROW debug explorer SUSPEND_RESUME | ok
+ROW debug explorer QUERY_LIMITED | ok
+ROW debug explorer SET_LIMITED | ok
+ROW debug explorer DELETE | ok
+ROW debug explorer READ_CONTROL | ok
+ROW debug explorer WRITE_DAC | ok
+ROW debug explorer WRITE_OWNER | ok
+ROW debug explorer SYNCHRONIZE | ok
+ROW debug explorer MAXIMUM_ALLOWED | ok
+ROW debug explorer ALL_ACCESS | ok
+=== debug lsass pid 552
+ROW debug lsass TERMINATE | ok
+ROW debug lsass CREATE_THREAD | ok
+ROW debug lsass VM_OPERATION | ok
+ROW debug lsass VM_READ | ok
+ROW debug lsass VM_WRITE | ok
+ROW debug lsass DUP_HANDLE | ok
+ROW debug lsass CREATE_PROCESS | ok
+ROW debug lsass SET_QUOTA | ok
+ROW debug lsass SET_INFORMATION | ok
+ROW debug lsass QUERY_INFORMATION | ok
+ROW debug lsass SUSPEND_RESUME | ok
+ROW debug lsass QUERY_LIMITED | ok
+ROW debug lsass SET_LIMITED | ok
+ROW debug lsass DELETE | ok
+ROW debug lsass READ_CONTROL | ok
+ROW debug lsass WRITE_DAC | ok
+ROW debug lsass WRITE_OWNER | ok
+ROW debug lsass SYNCHRONIZE | ok
+ROW debug lsass MAXIMUM_ALLOWED | ok
+ROW debug lsass ALL_ACCESS | ok
+=== debug services pid 544
+ROW debug services TERMINATE | ok
+ROW debug services CREATE_THREAD | ok
+ROW debug services VM_OPERATION | ok
+ROW debug services VM_READ | ok
+ROW debug services VM_WRITE | ok
+ROW debug services DUP_HANDLE | ok
+ROW debug services CREATE_PROCESS | ok
+ROW debug services SET_QUOTA | ok
+ROW debug services SET_INFORMATION | ok
+ROW debug services QUERY_INFORMATION | ok
+ROW debug services SUSPEND_RESUME | ok
+ROW debug services QUERY_LIMITED | ok
+ROW debug services SET_LIMITED | ok
+ROW debug services DELETE | ok
+ROW debug services READ_CONTROL | ok
+ROW debug services WRITE_DAC | ok
+ROW debug services WRITE_OWNER | ok
+ROW debug services SYNCHRONIZE | ok
+ROW debug services MAXIMUM_ALLOWED | ok
+ROW debug services ALL_ACCESS | ok
+=== debug wininit pid 448
+ROW debug wininit TERMINATE | ok
+ROW debug wininit CREATE_THREAD | ok
+ROW debug wininit VM_OPERATION | ok
+ROW debug wininit VM_READ | ok
+ROW debug wininit VM_WRITE | ok
+ROW debug wininit DUP_HANDLE | ok
+ROW debug wininit CREATE_PROCESS | ok
+ROW debug wininit SET_QUOTA | ok
+ROW debug wininit SET_INFORMATION | ok
+ROW debug wininit QUERY_INFORMATION | ok
+ROW debug wininit SUSPEND_RESUME | ok
+ROW debug wininit QUERY_LIMITED | ok
+ROW debug wininit SET_LIMITED | ok
+ROW debug wininit DELETE | ok
+ROW debug wininit READ_CONTROL | ok
+ROW debug wininit WRITE_DAC | ok
+ROW debug wininit WRITE_OWNER | ok
+ROW debug wininit SYNCHRONIZE | ok
+ROW debug wininit MAXIMUM_ALLOWED | ok
+ROW debug wininit ALL_ACCESS | ok
+=== debug MsMpEng pid 1440
+ROW debug MsMpEng TERMINATE | ok
+ROW debug MsMpEng CREATE_THREAD | ok
+ROW debug MsMpEng VM_OPERATION | ok
+ROW debug MsMpEng VM_READ | ok
+ROW debug MsMpEng VM_WRITE | ok
+ROW debug MsMpEng DUP_HANDLE | ok
+ROW debug MsMpEng CREATE_PROCESS | ok
+ROW debug MsMpEng SET_QUOTA | ok
+ROW debug MsMpEng SET_INFORMATION | ok
+ROW debug MsMpEng QUERY_INFORMATION | ok
+ROW debug MsMpEng SUSPEND_RESUME | ok
+ROW debug MsMpEng QUERY_LIMITED | ok
+ROW debug MsMpEng SET_LIMITED | ok
+ROW debug MsMpEng DELETE | ok
+ROW debug MsMpEng READ_CONTROL | ok
+ROW debug MsMpEng WRITE_DAC | ok
+ROW debug MsMpEng WRITE_OWNER | ok
+ROW debug MsMpEng SYNCHRONIZE | ok
+ROW debug MsMpEng MAXIMUM_ALLOWED | ok
+ROW debug MsMpEng ALL_ACCESS | ok
+=== debug self pid 2644
+ROW debug self TERMINATE | ok
+ROW debug self CREATE_THREAD | ok
+ROW debug self VM_OPERATION | ok
+ROW debug self VM_READ | ok
+ROW debug self VM_WRITE | ok
+ROW debug self DUP_HANDLE | ok
+ROW debug self CREATE_PROCESS | ok
+ROW debug self SET_QUOTA | ok
+ROW debug self SET_INFORMATION | ok
+ROW debug self QUERY_INFORMATION | ok
+ROW debug self SUSPEND_RESUME | ok
+ROW debug self QUERY_LIMITED | ok
+ROW debug self SET_LIMITED | ok
+ROW debug self DELETE | ok
+ROW debug self READ_CONTROL | ok
+ROW debug self WRITE_DAC | ok
+ROW debug self WRITE_OWNER | ok
+ROW debug self SYNCHRONIZE | ok
+ROW debug self MAXIMUM_ALLOWED | ok
+ROW debug self ALL_ACCESS | ok
+DONE
+
