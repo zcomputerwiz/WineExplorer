@@ -10324,3 +10324,30 @@ Result so far: 16 runs of `user32:win` (x86_64 and i386, baseline and batch 1227
 default). A stack capture of one such hang (gdb batch at 34 s of silence on the log, futex words read from memory) shows
 two pthread mutexes taken in opposite order by the test's main thread and a window thread: an AB-BA deadlock, not
 yet named by function (see the capture rerun with `ERR` enabled).
+
+## winewayland.drv: a window surface flush waits at most one second for win_data_mutex (B282, BNPAD-44, Wine branch `claude/bnpad44-lock-order` 2ceda660b5b, 2026-12-14)
+
+`dlls/winewayland.drv/window.c`, `window_surface.c`, `waylanddrv.h`. A lock inversion hung `user32:win`
+(`test_layered_window_threads`, 6 of 8 runs on 3d560a20 on the B136 VM, 2 of 8 on batch 1227) and is the BNPAD-44
+pattern. win32u flushes a window surface under the user lock: `update_surface_region` holds the window (`get_win_ptr`)
+while `window_surface_set_shape` ends in `window_surface_flush`. The driver's flush then takes `win_data_mutex`
+(`get_window_surface_contents`, `set_window_surface_contents`; both are upstream helpers, Wine commits 5a36121e6a6 and
+fdb98473e54). On the window's own thread `WAYLAND_WindowPosChanged` holds `win_data_mutex` and calls into win32u
+(`NtUserGetWindowLongW`, `NtUserGetProp`, ...), which takes the user lock. One thread holds the user lock and waits for
+`win_data_mutex`, the other the reverse. Stack capture (gdb, futex words read from memory, frames resolved against
+/proc/pid/maps) and the BNPAD-44 diagnostic's ERR line name both edges (see the diagnostic's entry).
+
+The two flush helpers now take `win_data_mutex` with a one-second timed lock (`win_data_lock_wait`, `FLUSH_WAIT_MS`) and
+on a timeout return FALSE with a `WARN` ("win_data_mutex busy for 1000 ms, not flushing window ..."); `get_window_surface_contents`
+returns BOOL and fills the buffer. A failed flush leaves the surface's bounds (they are only reset when the flush
+succeeded), so the next flush draws them. The bound is a deadlock breaker, not a contention policy; it does not remove the
+inversion: a stall still costs one second with the user lock held, so every thread of the process that needs the user
+lock waits that second. `pthread_mutex_timedlock` is only reached after `pthread_mutex_trylock` failed, and `trylock`
+of a recursive mutex succeeds at once for the owner, so a flush that already holds `win_data_mutex` re-enters without
+waiting. Not done: the real fix, an hwnd to reference-counted `wayland_surface` registry so the flush needs no
+`win_data_mutex` (the commit path uses the surface's lifetime, which `win_data_mutex` protects).
+
+Test, B136 VM, batch 1227 plus the diagnostic plus this change, `user32:win`, `WINEDEBUG=err+all,warn+waylanddrv`:
+x86_64 4 runs and i386 4 runs, 0 hangs in 8 (baseline 6 of 8 hung); skip WARNs in 3 of the 8 runs (2, 1 and 3
+lines), no BNPAD-44 line. A WARN in a run that did not hang is a cycle that the bound broke, which these runs cannot
+tell apart from ordinary contention that reached one second. Not run: Notepad (the UWP agent), the other Wine tests.
