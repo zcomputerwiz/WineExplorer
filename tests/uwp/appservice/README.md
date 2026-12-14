@@ -44,6 +44,9 @@ the broker's grace. Variants that are not compared:
 - `-DuplicateService`: MakeAppx refuses the package.
 - `-LargeSizes`: the Client also sends 16M- and 32M-character strings (32 and 64 MB). Both go through on x64 and
   x86.
+- `-ExtraFullTrust`: the Client also launches a group id in another case and `LaunchFullTrustProcessForAppAsync`
+  for each application (results in `docs/uwp/APP_SERVICES.md`, phase 5 design detail).
+- `-NoRunFullTrust`: the full-trust extension without the `runFullTrust` capability: MakeAppx refuses the package.
 
 `stable.txt` leaves out the per-connection lines. Two things vary between runs and architectures: the order in which
 connections arrive, and whether a refused open counts as a connection.

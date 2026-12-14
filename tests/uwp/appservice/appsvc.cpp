@@ -436,6 +436,31 @@ static void client_checks()
     try { FullTrustProcessLauncher::LaunchFullTrustProcessForCurrentAppAsync(L"NoSuchGroup").get(); result("fulltrust_launch_unknown_group", "ok"); }
     catch (hresult_error const &e) { result("fulltrust_launch_unknown_group", hex(e.code())); }
 
+    /* phase 5's open questions, only in a package built with package.ps1 -ExtraFullTrust (the file extra-fulltrust
+     * next to the executable): a group id in another case, and the launches for an application of the package. The
+     * companions these start write companion-<run>.txt again; their command lines are in those files. */
+    {
+        wchar_t path[MAX_PATH];
+        DWORD len = GetModuleFileNameW(nullptr, path, MAX_PATH);
+        std::wstring marker(path, len);
+        marker = marker.substr(0, marker.find_last_of(L'\\') + 1) + L"extra-fulltrust";
+        if (len && len < MAX_PATH && GetFileAttributesW(marker.c_str()) != INVALID_FILE_ATTRIBUTES)
+        {
+            auto attempt = [](const char *name, auto launch) {
+                try { launch(); result(name, "ok"); }
+                catch (hresult_error const &e) { result(name, hex(e.code())); }
+                Sleep(3000);
+            };
+            attempt("extra_group_other_case", [] { FullTrustProcessLauncher::LaunchFullTrustProcessForCurrentAppAsync(L"second").get(); });
+            attempt("extra_for_app_client", [] { FullTrustProcessLauncher::LaunchFullTrustProcessForAppAsync(L"Client").get(); });
+            attempt("extra_for_app_client_group", [] { FullTrustProcessLauncher::LaunchFullTrustProcessForAppAsync(L"Client", L"Second").get(); });
+            attempt("extra_for_app_companion", [] { FullTrustProcessLauncher::LaunchFullTrustProcessForAppAsync(L"Companion").get(); });
+            attempt("extra_for_app_provider", [] { FullTrustProcessLauncher::LaunchFullTrustProcessForAppAsync(L"Provider").get(); });
+            attempt("extra_for_app_unknown", [] { FullTrustProcessLauncher::LaunchFullTrustProcessForAppAsync(L"NoSuchApp").get(); });
+            attempt("extra_for_app_client_case", [] { FullTrustProcessLauncher::LaunchFullTrustProcessForAppAsync(L"client").get(); });
+        }
+    }
+
     self.Close();
     first.Close();
     Sleep(1500);

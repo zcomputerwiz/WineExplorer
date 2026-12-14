@@ -608,8 +608,8 @@ its own review before phase 5.
 *Twinapi: `WexActivateFullTrust( aumid, group, arguments, HANDLE *process )` (private), the activation manager's
 path with the flag; the command line is `"<exe>" /InvokerPRAID: <AppId>[ <parameters>]` as measured.*
 
-*Broker: one new message kind, `LAUNCH` (payload: the group id, empty for the default), answered `LAUNCHED`
-(status: an HRESULT).*
+*Broker: one new message kind, `LAUNCH` (payload: the target application id, empty for the caller's own, then the
+group id, empty for the default), answered `LAUNCHED` (status: an HRESULT).*
 - The caller's package and application come from its token (`identify_caller`), never the message; a desktop
   program gets `E_ACCESSDENIED`.
 - Its record: the caller's application's `fulltrust` line for the group (unknown: `E_INVALIDARG`, as measured). The
@@ -621,12 +621,23 @@ path with the flag; the command line is `"<exe>" /InvokerPRAID: <AppId>[ <parame
   a full-trust process is the application's own and lives as long as it wants.
 
 *`windows.applicationmodel`: `FullTrustProcessLauncher` statics.* `LaunchFullTrustProcessForCurrentAppAsync()` and
-`...WithParameterGroupIdAsync(group)` send `LAUNCH`; `ForAppAsync`/`ForAppWithParameterGroupIdAsync` (another
-application of the package) after a measurement, FIXME until then. The class's activation factory is registered.
+`...WithParameterGroupIdAsync(group)` send `LAUNCH`; `ForAppAsync`/`ForAppWithParameterGroupIdAsync` send it with an
+application id (measured below). The class's activation factory is registered.
 
-*Measurements before the code (host, our fixture):* a package with the extension and without `runFullTrust`
-(install, launch); a group id in another case; `ForAppAsync` to the other application; a launch from an
-application without the extension.
+*Measured 2026-12-14 (host, build 26300, x64, `package.ps1 -ExtraFullTrust` and `-NoRunFullTrust`):*
+
+| Case | Result |
+|---|---|
+| The extension without `runFullTrust` | MakeAppx refuses the package (so `wexappx` refuses it too, and a `fulltrust` line stands for the capability) |
+| Group id in another case (`second` for `Second`) | 0x80070057, as an unknown group: group ids are compared exactly |
+| `ForAppAsync("Client")`, with and without group `Second` | ok; command line `/InvokerPRAID: Client[ second run]` |
+| `ForAppAsync("client")` (application id in another case) | ok; the companion's application id is then `client`, the caller's casing |
+| `ForAppAsync("Companion")`, `ForAppAsync("Provider")` (applications without the extension) | 0x80080204 |
+| `ForAppAsync("NoSuchApp")` | 0x80070490 |
+
+So `ForAppAsync` goes into phase 5 too: the broker takes the target application id from the message, but only
+within the caller's own package, and checks that application's `fulltrust` line (none: 0x80080204; no such
+application: 0x80070490). Application ids match ignoring case; group ids match exactly.
 
 ## Phases
 
