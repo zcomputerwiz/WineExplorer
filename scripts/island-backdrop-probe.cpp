@@ -220,7 +220,13 @@ int WINAPI wWinMain( HINSTANCE instance, HINSTANCE prev, WCHAR *cmdline, int sho
             GetClientRect( hwnd, &client );
             make_island( hwnd, 0, 42, client.right, 33 );
             make_island( hwnd, 0, client.bottom - BOTTOM, client.right, BOTTOM );
-            if (getenv( "ISLAND_POPUP" )) make_popup( hwnd );
+            if (getenv( "ISLAND_POPUP" ))
+            {
+                /* ISLAND_POPUP=2: XAML's light-dismiss layer, a full-client island created when the menu opens (Notepad
+                 * gets a new subsurface at (0,0) of its window then), before the popup */
+                if (atoi( getenv( "ISLAND_POPUP" ) ) == 2) make_island( hwnd, 0, 0, client.right, client.bottom );
+                make_popup( hwnd );
+            }
         }
     }
     SetTimer( hwnd, 1, (seconds ? atoi( seconds ) : 60) * 1000, NULL );
