@@ -52,6 +52,7 @@ struct consent_data
     BOOL broker;               /* /broker: started by the elevation broker, which waits for the exit code */
     BOOL secure;               /* /secure: on the secure desktop, which the driver already covers and dims */
     DWORD parent_pid;          /* /ppid: the broker; this process ends when the broker does */
+    DWORD answer;              /* /answer: the exit code that means Continue, chosen by the broker per request (B278) */
 #if defined(WEXCONSENT_TEST_HOOK) || defined(WEX_CRED_DIALOG_TEST_HOOK)
     WCHAR testid[32];          /* /testid: the test hook */
 #endif
@@ -385,6 +386,12 @@ static void parse_command_line(const WCHAR *cmd, struct consent_data *data)
             p += 5;
             while (*p == ' ' || *p == '\t') p++;
             data->parent_pid = wcstoul(p, (WCHAR **)&p, 10);
+        }
+        else if (!wcsnicmp(p, L"/answer", 7))
+        {
+            p += 7;
+            while (*p == ' ' || *p == '\t') p++;
+            data->answer = wcstoul(p, (WCHAR **)&p, 16);
         }
         else if (!wcsnicmp(p, L"/request", 8))
         {
@@ -1588,6 +1595,10 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, WCHAR *cmdline, int show)
         return (data.confirmed && res == IDYES) ? ERROR_SUCCESS : ERROR_CANCELLED;
     }
 
+    /* B278: the broker approves only on the exit code it chose for this request. A process that dies without exiting
+     * (killed, or ended below Win32) reports 0 under Wine, so 0 can never mean Continue for the broker. */
+    if (data.broker && (!data.answer || data.answer == ERROR_CANCELLED)) return ERROR_NOT_SUPPORTED;
+
     if (data.broker && data.parent_pid)
     {
         HANDLE parent = OpenProcess(SYNCHRONIZE, FALSE, data.parent_pid), thread;
@@ -1615,5 +1626,6 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, WCHAR *cmdline, int show)
 
     TRACE("Consent dialog finished with result %Id\n", res);
     if (res == -1) return dialog_error;
-    return (res == IDYES) ? ERROR_SUCCESS : ERROR_CANCELLED;
+    if (res != IDYES) return ERROR_CANCELLED;
+    return data.broker ? data.answer : ERROR_SUCCESS;
 }
