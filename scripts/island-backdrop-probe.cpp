@@ -37,6 +37,8 @@
 #include <dxgi1_2.h>
 #include <dcomp.h>
 #include <stdlib.h>
+#include <stdio.h>
+#include <commctrl.h>
 
 #define WIDTH 1016
 #define HEIGHT 600
@@ -46,6 +48,38 @@
 static ID3D11Device *device;
 static ID3D11DeviceContext *context;
 static IDCompositionDevice *dcomp;
+
+/* ISLAND_FOCUS=1 (BINT-18): the owner has an edit control with the focus; popups that were not activated (a stock popup
+ * shown with SW_SHOWNA, a WS_EX_NOACTIVATE tooltip, an open combo drop list) must leave the owner foreground and active
+ * and the keyboard focus on the edit control. Timer 2 (8 s) and timer 3 (18 s, after the script typed "k" with wtype at
+ * about 12 s) append the state to ISLAND_FOCUS_LOG (default Z:\tmp\ibfocus.log). */
+static HWND focus_edit;
+static int keys_seen, keys_to_edit;
+
+/* counts the key presses the thread receives and where they go: wtype's virtual keyboard sends evdev codes of its own
+ * keymap (Wine maps them by evdev code, so "k" arrives as another key), so the edit's text cannot be compared */
+static LRESULT CALLBACK key_hook( int code, WPARAM wp, LPARAM lp )
+{
+    MSG *msg = (MSG *)lp;
+    if (code >= 0 && wp == PM_REMOVE && msg->message == WM_KEYDOWN)
+    {
+        keys_seen++;
+        if (msg->hwnd == focus_edit) keys_to_edit++;
+    }
+    return CallNextHookEx( NULL, code, wp, lp );
+}
+
+static void focus_log( HWND hwnd, const char *when )
+{
+    const char *path = getenv( "ISLAND_FOCUS_LOG" );
+    FILE *f = fopen( path ? path : "Z:\\tmp\\ibfocus.log", "a" );
+    WCHAR text[32] = {};
+    if (!f) return;
+    if (focus_edit) GetWindowTextW( focus_edit, text, 32 );
+    fprintf( f, "%s: foreground_is_owner=%d active_is_owner=%d focus_is_edit=%d keys_seen=%d keys_to_edit=%d\n", when,
+             GetForegroundWindow() == hwnd, GetActiveWindow() == hwnd, GetFocus() == focus_edit, keys_seen, keys_to_edit );
+    fclose( f );
+}
 
 static LRESULT CALLBACK main_proc( HWND hwnd, UINT msg, WPARAM wp, LPARAM lp )
 {
@@ -72,6 +106,8 @@ static LRESULT CALLBACK main_proc( HWND hwnd, UINT msg, WPARAM wp, LPARAM lp )
         return 0;
     }
     case WM_TIMER:
+        if (wp == 4) { KillTimer( hwnd, 4 ); SetFocus( focus_edit ); return 0; }   /* once the window is up and active */
+        if (wp == 2 || wp == 3) { focus_log( hwnd, wp == 2 ? "after popups" : "after key" ); return 0; }
         PostQuitMessage( 0 );
         return 0;
     }
@@ -220,6 +256,32 @@ int WINAPI wWinMain( HINSTANCE instance, HINSTANCE prev, WCHAR *cmdline, int sho
             GetClientRect( hwnd, &client );
             make_island( hwnd, 0, 42, client.right, 33 );
             make_island( hwnd, 0, client.bottom - BOTTOM, client.right, BOTTOM );
+            if (getenv( "ISLAND_FOCUS" ))
+            {
+                INITCOMMONCONTROLSEX icc = { sizeof(icc), ICC_WIN95_CLASSES };
+                HWND tip;
+                TOOLINFOW ti = {};
+                RECT wr;
+                InitCommonControlsEx( &icc );
+                SetWindowsHookExW( WH_GETMESSAGE, key_hook, NULL, GetCurrentThreadId() );
+                GetWindowRect( hwnd, &wr );
+                focus_edit = CreateWindowExW( 0, L"Edit", NULL, WS_CHILD | WS_VISIBLE | WS_BORDER, 100, 200, 300, 24, hwnd,
+                                              NULL, NULL, NULL );
+                SetFocus( focus_edit );
+                tip = CreateWindowExW( WS_EX_TOPMOST | WS_EX_NOACTIVATE, L"tooltips_class32", NULL, WS_POPUP | TTS_NOPREFIX,
+                                       0, 0, 0, 0, hwnd, NULL, NULL, NULL );
+                ti.cbSize = sizeof(ti);
+                ti.uFlags = TTF_TRACK | TTF_ABSOLUTE;
+                ti.hwnd = hwnd;
+                ti.uId = 1;
+                ti.lpszText = (WCHAR *)L"a tooltip";
+                SendMessageW( tip, TTM_ADDTOOLW, 0, (LPARAM)&ti );
+                SendMessageW( tip, TTM_TRACKPOSITION, 0, MAKELONG( wr.left + 420, wr.bottom - 120 ) );
+                SendMessageW( tip, TTM_TRACKACTIVATE, TRUE, (LPARAM)&ti );
+                SetTimer( hwnd, 4, 3000, NULL );
+                SetTimer( hwnd, 2, 8000, NULL );
+                SetTimer( hwnd, 3, 18000, NULL );
+            }
             if (getenv( "ISLAND_STOCK" ))
             {
                 /* ISLAND_STOCK=1 (BINT-18): stock owned popups that extend past the owner's bottom edge: a gray
@@ -235,7 +297,9 @@ int WINAPI wWinMain( HINSTANCE instance, HINSTANCE prev, WCHAR *cmdline, int sho
                                          600, client.bottom - 80, 160, 200, hwnd, NULL, NULL, NULL );
                 for (int i = 0; i < 8; i++) SendMessageW( combo, CB_ADDSTRING, 0, (LPARAM)L"item" );
                 SendMessageW( combo, CB_SETCURSEL, 0, 0 );
-                SendMessageW( combo, CB_SHOWDROPDOWN, TRUE, 0 );
+                /* ISLAND_FOCUS=1 leaves the drop list closed (it takes the focus legitimately); ISLAND_FOCUS=2 opens it */
+                if (!getenv( "ISLAND_FOCUS" ) || atoi( getenv( "ISLAND_FOCUS" ) ) == 2)
+                    SendMessageW( combo, CB_SHOWDROPDOWN, TRUE, 0 );
                 /* ISLAND_STOCK=2: the popup is raised again (WinUI does it on each update); a subsurface of the owner is
                  * then re-placed directly above the owner, below the islands that are already above it */
                 if (atoi( getenv( "ISLAND_STOCK" ) ) == 2)

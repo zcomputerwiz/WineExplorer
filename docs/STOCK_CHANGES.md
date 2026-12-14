@@ -10239,5 +10239,10 @@ WineExplorer-B136 VM, wexcomp, both widths: before, a stock owned popup raised a
 drawn under the status-bar island; after, it is above (and, as before, not clipped to its owner). The Notepad-like
 popup (class PopupWindowSiteBridge, 0x94000000, exstyle 0x08200000) hidden and shown with SW_SHOWNA is a toplevel, fully
 above the islands. A combo drop list still draws. Without the shell (plain wexcomp) the popups are unchanged.
+Focus (ISLAND_FOCUS=1 and 2, a stock popup shown with SW_SHOWNA, a WS_EX_NOACTIVATE tooltip, a combo list closed or open,
+3 keys typed with wtype after the popups appear, both widths): the owner stays foreground and active, the edit control
+keeps the focus and all 3 key presses reach it, as without any popup. Under the shell WM_WAYLAND_SET_FOREGROUND is
+already ignored (`window.c`, the shell focuses only on Wine's own activation requests), so a managed popup cannot take
+foreground through wl_keyboard.enter.
 Not run: Notepad itself, the winewayland and user32 Wine tests, other owned popups under the shell (menus, tooltips:
 tooltips and menus are topmost and were managed already).
