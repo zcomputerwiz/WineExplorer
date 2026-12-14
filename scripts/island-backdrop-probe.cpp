@@ -306,7 +306,9 @@ int WINAPI wWinMain( HINSTANCE instance, HINSTANCE prev, WCHAR *cmdline, int sho
     cls.lpszClassName = L"IslandBackdropProbe";
     RegisterClassW( &cls );
     hwnd = CreateWindowExW( 0, L"IslandBackdropProbe", L"Island backdrop probe", WS_OVERLAPPEDWINDOW,
-                            40, 40, WIDTH, HEIGHT, NULL, NULL, instance, NULL );
+                            getenv( "ISLAND_POS" ) ? atoi( getenv( "ISLAND_POS" ) ) : 40,
+                            getenv( "ISLAND_POS" ) && strchr( getenv( "ISLAND_POS" ), ',' ) ? atoi( strchr( getenv( "ISLAND_POS" ), ',' ) + 1 ) : 40,
+                            WIDTH, HEIGHT, NULL, NULL, instance, NULL );
     DwmSetWindowAttribute( hwnd, 20, &dark, sizeof(dark) );       /* DWMWA_USE_IMMERSIVE_DARK_MODE */
     DwmSetWindowAttribute( hwnd, 38, &backdrop, sizeof(backdrop) ); /* DWMWA_SYSTEMBACKDROP_TYPE */
     DwmExtendFrameIntoClientArea( hwnd, &margins );
