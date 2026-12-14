@@ -180,6 +180,7 @@ c5_build         c4_build           nl  c5
 c5_click         c5_build           nl  c5
 c5_appx          c5_build           n   c5
 c5_concurrent    c5_build           n   c5
+c5_killed        c5_build           n   c5
 c5_writer        c5_build           n   c5
 c5_missing       c5_build           n   c5
 c5_std           c5_build           n   c5
@@ -4455,6 +4456,19 @@ input_now() { sdp 64 query; }   # the input desktop's name; "(OpenInputDesktop r
 input_secure() { [[ "$(input_now)" == *"err 5"* ]]; }
 wait_input_default() { local i; for i in $(seq 1 30); do [ "$(input_now)" = Default ] && return 0; sleep 1; done; return 1; }
 consent_alive() { local p; for p in $(pgrep -f "$1"); do grep -q '^State:.*Z' "/proc/$p/status" 2>/dev/null || return 0; done; return 1; }   # a live (not zombie) process
+# B278: capture on failure. The test broker appends its consent decisions (request id, image, consent pid, exit code)
+# to $EL/broker.log; the service's own stderr is not kept.
+el_consent_ps() { local p; for p in $(pgrep -f 'system32.consent[_]test'); do echo "consent_test unix pid $p: $(grep '^State:' "/proc/$p/status" 2>/dev/null) $(tr '\0' ' ' < "/proc/$p/cmdline" 2>/dev/null | grep -o '/testid [0-9a-f]*')"; done; }
+el_evidence()
+{
+    {
+        echo "--- B278 evidence: hook files"; ls -l "$EL" 2>&1
+        echo "--- B278 evidence: the broker's consent log"; cat "$EL/broker.log" 2>&1
+        echo "--- B278 evidence: consent processes now"; el_consent_ps
+        echo "--- B278 evidence: kernel messages"; dmesg 2>/dev/null | tail -n 20 | grep -i -E 'segfault|killed|oom|trap' || true
+    } >&2
+}
+consent_unix_pid_test() { local p; for p in $(pgrep -f 'system32.consent[_]test'); do grep -q '^State:.*Z' "/proc/$p/status" 2>/dev/null || { echo "$p"; return; }; done; }
 wait_shown()   # prints the path of the first consent.<id>.shown file
 {
     local i f
@@ -4569,14 +4583,36 @@ run_as "$ADM" cp "$ROOT/probes/wexelevate_probe64.exe" "/home/$ADM/wexel/a.exe"
 bprobe "$ADM" 64 concurrent "$(winpath /home/$ADM/wexel/a.exe)" "$(winpath /home/$ADM/wexel/b.exe)" "$(winpath $EL/out.a)" "$(winpath $EL/out.b)" \
     > "$ROOT/conc.log" 2>&1 & CSP=$!
 for _ in $(seq 1 90); do [ "$(ls "$EL"/consent.*.shown 2>/dev/null | wc -l)" = 2 ] && break; sleep 1; done
-[ "$(ls "$EL"/consent.*.shown 2>/dev/null | wc -l)" = 2 ] || { cat "$ROOT/conc.log" >&2; fail "two consent windows expected"; }
+[ "$(ls "$EL"/consent.*.shown 2>/dev/null | wc -l)" = 2 ] || { cat "$ROOT/conc.log" >&2; el_evidence; fail "two consent windows expected"; }
 sleep 0.5
+# B278: which window got which answer, and the consent processes then (the broker's log names each request's pid)
 for f in "$EL"/consent.*.shown; do
-    if grep -qF 'wexel\a.exe' "$f"; then touch "${f%.shown}.approve"; else touch "${f%.shown}.cancel"; fi
+    if grep -qF 'wexel\a.exe' "$f"; then touch "${f%.shown}.approve"; echo "c5_concurrent: approved ${f##*/}"
+    else touch "${f%.shown}.cancel"; echo "c5_concurrent: cancelled ${f##*/}"; fi
 done
-wait "$CSP" || { cat "$ROOT/conc.log" >&2; fail "concurrent consent"; }
-grep -q '^concurrent=PASS' "$ROOT/conc.log" || { cat "$ROOT/conc.log" >&2; fail "concurrent consent: no PASS"; }
+el_consent_ps > "$ROOT/conc.ps"
+wait "$CSP" || { cat "$ROOT/conc.log" >&2; cat "$ROOT/conc.ps" >&2; el_evidence; fail "concurrent consent"; }
+grep -q '^concurrent=PASS' "$ROOT/conc.log" || { cat "$ROOT/conc.log" >&2; cat "$ROOT/conc.ps" >&2; el_evidence; fail "concurrent consent: no PASS"; }
 ok c5_approving_one_request_does_not_approve_the_other
+true; ); section_leave $?; fi
+
+if section c5_killed; then set +e; ( section_enter
+# B278: a consent window that dies without an answer approves nothing. Under Wine a process killed below Win32 has
+# exit code 0, which the broker took for Continue (c5_concurrent, batch 1225). The window is shown, then its Unix
+# process is killed (no Win32 exit, no answer file): the request fails with 1062 and nothing runs.
+el_clean
+run_as "$ADM" cp "$ROOT/probes/wexelevate_probe64.exe" "/home/$ADM/wexel/k.exe"
+bprobe "$ADM" 64 run "$(winpath /home/$ADM/wexel/k.exe)" 1062 "$(winpath $EL/out.k)" - > "$ROOT/ck.log" 2>&1 & CSP=$!
+shown="$(wait_shown)" || { cat "$ROOT/ck.log" >&2; el_evidence; fail "no consent window"; }
+CK="$(consent_unix_pid_test)"
+[ -n "$CK" ] || { el_evidence; fail "no consent_test process to kill"; }
+kill -KILL "$CK"
+wait "$CSP" || { cat "$ROOT/ck.log" >&2; el_evidence; fail "a killed consent window"; }
+grep -q '^run=PASS' "$ROOT/ck.log" || { cat "$ROOT/ck.log" >&2; el_evidence; fail "a killed consent window: no PASS"; }
+[ ! -e "$EL/out.k" ] || { el_evidence; fail "the request whose consent window was killed ran"; }
+grep -q 'exited with 0 (0), not an answer' "$EL/broker.log" || { el_evidence; fail "the broker did not log the killed window's exit code 0"; }
+wait_input_default || fail "the input did not return to Default"
+ok c5_killed_consent_window_approves_nothing
 true; ); section_leave $?; fi
 
 if section c5_writer; then set +e; ( section_enter
