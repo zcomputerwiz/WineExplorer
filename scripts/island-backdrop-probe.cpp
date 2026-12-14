@@ -125,6 +125,52 @@ static void make_island( HWND parent, int x, int y, int cx, int cy )
     dcomp->Commit();
 }
 
+/* ISLAND_POPUP=1 (BINT-18, Notepad's context menu): an owned top-level popup, WS_EX_NOREDIRECTIONBITMAP |
+ * WS_EX_NOACTIVATE, with an opaque magenta DirectComposition swapchain, over the main window's lower edge and so over
+ * the status bar island. What Windows shows: the popup entirely over the window and its islands. */
+static void make_popup( HWND owner )
+{
+    RECT rect;
+    HWND popup;
+    DXGI_SWAP_CHAIN_DESC1 desc = {};
+    IDXGIDevice *dxgi;
+    IDXGIAdapter *adapter;
+    IDXGIFactory2 *factory;
+    IDXGISwapChain1 *swapchain;
+    ID3D11Texture2D *buffer;
+    ID3D11RenderTargetView *view;
+    IDCompositionTarget *target;
+    IDCompositionVisual *visual;
+    const float magenta[4] = { 1, 0, 1, 1 };
+    int cx = 340, cy = 300;
+
+    GetWindowRect( owner, &rect );
+    popup = CreateWindowExW( WS_EX_NOREDIRECTIONBITMAP | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW, L"Static", NULL,
+                             WS_POPUP | WS_VISIBLE, rect.left + 300, rect.bottom - 200, cx, cy, owner, NULL, NULL, NULL );
+    device->QueryInterface( __uuidof(IDXGIDevice), (void **)&dxgi );
+    dxgi->GetAdapter( &adapter );
+    adapter->GetParent( __uuidof(IDXGIFactory2), (void **)&factory );
+    desc.Width = cx;
+    desc.Height = cy;
+    desc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+    desc.SampleDesc.Count = 1;
+    desc.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
+    desc.BufferCount = 2;
+    desc.SwapEffect = DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL;
+    desc.AlphaMode = DXGI_ALPHA_MODE_PREMULTIPLIED;
+    if (FAILED(factory->CreateSwapChainForComposition( device, &desc, NULL, &swapchain ))) return;
+    swapchain->GetBuffer( 0, __uuidof(ID3D11Texture2D), (void **)&buffer );
+    device->CreateRenderTargetView( buffer, NULL, &view );
+    context->ClearRenderTargetView( view, magenta );
+    swapchain->Present( 0, 0 );
+    dcomp->CreateTargetForHwnd( popup, TRUE, &target );
+    dcomp->CreateVisual( &visual );
+    visual->SetContent( swapchain );
+    target->SetRoot( visual );
+    dcomp->Commit();
+    SetWindowPos( popup, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE );
+}
+
 int WINAPI wWinMain( HINSTANCE instance, HINSTANCE prev, WCHAR *cmdline, int show )
 {
     WNDCLASSW cls = {};
@@ -168,6 +214,7 @@ int WINAPI wWinMain( HINSTANCE instance, HINSTANCE prev, WCHAR *cmdline, int sho
             GetClientRect( hwnd, &client );
             make_island( hwnd, 0, 42, client.right, 33 );
             make_island( hwnd, 0, client.bottom - BOTTOM, client.right, BOTTOM );
+            if (getenv( "ISLAND_POPUP" )) make_popup( hwnd );
         }
     }
     SetTimer( hwnd, 1, (seconds ? atoi( seconds ) : 60) * 1000, NULL );
