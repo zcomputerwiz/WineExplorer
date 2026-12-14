@@ -293,6 +293,43 @@ int wmain( int argc, WCHAR **argv )
         CloseHandle( ft );
     }
 
+    /* a symbolic link in a middle component of a package path (the runner sets the names: LINK_CONTROL a package in
+     * a real directory, LINK_APP the same layout reached through a linked directory, LINK_FT an application whose
+     * full-trust executable is "sub\ft.exe" with sub a link; its application App2 has the same file through
+     * "real\ft.exe") */
+    {
+        WCHAR control[256], via_link[256], ft_aumid[256], ft_control[260];
+        HANDLE t;
+
+        if (GetEnvironmentVariableW( L"LINK_CONTROL", control, ARRAYSIZE(control) ) &&
+            GetEnvironmentVariableW( L"LINK_APP", via_link, ARRAYSIZE(via_link) ) &&
+            GetEnvironmentVariableW( L"LINK_FT", ft_aumid, ARRAYSIZE(ft_aumid) ))
+        {
+            t = duplicate_token( TokenPrimary );
+            status = set_package( t, control );
+            check( !status, "link_control_real_directories", "%ls: status %#lx", control, status );
+            CloseHandle( t );
+            t = duplicate_token( TokenPrimary );
+            status = set_package( t, via_link );
+            check( status == (NTSTATUS)0xc0000034, "link_middle_component_app_refused", "%ls: status %#lx", via_link, status );
+            CloseHandle( t );
+            t = duplicate_token( TokenPrimary );
+            status = set_package( t, ft_aumid );
+            check( !status, "link_fulltrust_application_itself", "%ls: status %#lx", ft_aumid, status );
+            CloseHandle( t );
+            t = duplicate_token( TokenPrimary );
+            status = set_fulltrust( t, ft_aumid, L"" );
+            check( status == (NTSTATUS)0xc0000034, "link_middle_component_fulltrust_refused", "status %#lx", status );
+            CloseHandle( t );
+            swprintf( ft_control, ARRAYSIZE(ft_control), L"%ls2", ft_aumid );
+            t = duplicate_token( TokenPrimary );
+            status = set_fulltrust( t, ft_control, L"" );
+            check( !status, "link_fulltrust_control_real_directory", "status %#lx", status );
+            CloseHandle( t );
+        }
+        else check( 0, "link_tests", "LINK_CONTROL, LINK_APP or LINK_FT not set" );
+    }
+
     /* the real application: the context comes from the catalog and cannot be replaced */
     status = set_package( token, argv[1] );
     check( !status, "registered_application", "status %#lx", status );
