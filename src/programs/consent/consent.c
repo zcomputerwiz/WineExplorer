@@ -1046,12 +1046,11 @@ static void send_click_answer(struct consent_data *data, uint32_t kind)
 
     if (data->answered || data->reply_pipe == INVALID_HANDLE_VALUE) return;
     data->answered = TRUE;
+    /* no FlushFileBuffers: on a pipe it waits for the reader, and the broker reads only after this process ends;
+     * the record fits the pipe's buffer, so the write completes at once */
     if (wex_build_answer_record(data->request_id, 1, 0, 0, kind, zero, zero, zero, zero,
                                 buf, sizeof(buf), &len) == WEX_STATUS_OK)
-    {
         WriteFile(data->reply_pipe, buf, (DWORD)len, &written, NULL);
-        FlushFileBuffers(data->reply_pipe);
-    }
     CloseHandle(data->reply_pipe);
     data->reply_pipe = INVALID_HANDLE_VALUE;
 }

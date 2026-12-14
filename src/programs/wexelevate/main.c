@@ -1353,7 +1353,7 @@ static DWORD approve_consent( struct request *req, BOOL secure )
                sizeof(WCHAR);
     if (cmd_size > 32000 * sizeof(WCHAR)) return ERROR_FILENAME_EXCED_RANGE;
     /* B278: the answer channel; its write end goes to the consent process alone (an explicit handle list) */
-    if (!CreatePipe( &reply_read, &reply_write, NULL, 0 )) return ERROR_SERVICE_NOT_ACTIVE;
+    if (!CreatePipe( &reply_read, &reply_write, NULL, 4096 )) return ERROR_SERVICE_NOT_ACTIVE;   /* holds the record */
     if (!(cmd = malloc( cmd_size )))
     {
         CloseHandle( reply_read );
