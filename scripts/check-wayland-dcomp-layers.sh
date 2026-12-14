@@ -17,6 +17,7 @@
 #              WEX_CHECK_ARCH    x86_64 (default) or i386: the test executable of that width
 #              WEX_CHECK_PREFIX  an isolated Wine prefix (created when absent)
 #              WEX_CHECK_OUT     where the frames and logs go (default a new directory under /tmp)
+#              WEX_CHECK_KEEP   keep the frames of a passing run (about 2 GB)
 # Command:     WEX_CHECK_BUILD=/path/build/wow64 WEX_CHECK_PREFIX=/tmp/dl-pfx scripts/check-wayland-dcomp-layers.sh
 set -euo pipefail
 scripts=$(dirname "$(readlink -f "$0")")
@@ -74,4 +75,6 @@ fi
 grep -aq 'The scene is not shown as compositor layers here' "$out/dcomp.log" && { echo "DCOMP_LAYERS_FAILED the scene was not shown as layers"; exit 1; }
 python3 "$scripts/check-wayland-dcomp-layers.py" "$out/frames" | tee "$out/result.log"
 grep -q DCOMP_LAYERS_PASSED "$out/result.log"
+# 600 frames of 3 MB: kept (WEX_CHECK_KEEP=1) or after a failure only
+[ -n "${WEX_CHECK_KEEP:-}" ] || rm -rf "$out/frames"
 echo "output in $out"
