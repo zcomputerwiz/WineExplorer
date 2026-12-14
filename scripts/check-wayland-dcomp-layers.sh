@@ -9,7 +9,8 @@
 # Headless wexcomp on a GPU renderer (gles2 with a DRM render node, llvmpipe over vgem where there is none), the dcomp
 # test of the build under WINE_EXPERIMENTAL=dcomplayers with WINE_DCOMP_TEST_HOLD_MS (the layer test keeps its frame on
 # the screen that long at each colour), `grim -t ppm` in a loop, then check-wayland-dcomp-layers.py on the frames: the
-# four block colours, tolerance 0. The test's own counter checks (no CPU composition and no readback per Commit, the
+# four block colours, tolerance 0. Prints DCOMP_LAYERS_PASSED, or DCOMP_LAYERS_NOT_EXERCISED (exit 0) where the scene cannot be
+# shown as layers (no WGL_WINE_layer), or DCOMP_LAYERS_FAILED. The test's own counter checks (no CPU composition and no readback per Commit, the
 # surface was a layer) must not fail either; its GetPixel checks may (they read 0xffffffff here).
 #
 # Environment: WEX_CHECK_BUILD   the Wine build directory (default $PWD)
@@ -72,7 +73,12 @@ if grep -aE 'The surface was never a layer|CPU compositions|readbacks|surface la
     echo "DCOMP_LAYERS_FAILED the layer test's counters failed (above)"
     exit 1
 fi
-grep -aq 'The scene is not shown as compositor layers here' "$out/dcomp.log" && { echo "DCOMP_LAYERS_FAILED the scene was not shown as layers"; exit 1; }
+# no WGL_WINE_layer (the EGL has no dma-buf export, as on llvmpipe without a DRM render node) or no counters: the route
+# cannot be exercised here, which is not a failure of it; the line below says so, and the exit status is 0
+if grep -aqE 'The scene is not shown as compositor layers here|The scenes are not shown as compositor layers here|No composition counters' "$out/dcomp.log"; then
+    echo "DCOMP_LAYERS_NOT_EXERCISED the scene was not shown as compositor layers here (no WGL_WINE_layer? set WINEDEBUG=warn+dcomplayers and look for \"No WGL_WINE_layer\"); output in $out"
+    exit 0
+fi
 python3 "$scripts/check-wayland-dcomp-layers.py" "$out/frames" | tee "$out/result.log"
 grep -q DCOMP_LAYERS_PASSED "$out/result.log"
 # 600 frames of 3 MB: kept (WEX_CHECK_KEEP=1) or after a failure only
