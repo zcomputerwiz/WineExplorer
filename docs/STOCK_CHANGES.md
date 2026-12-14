@@ -10220,3 +10220,25 @@ unchanged (684, 0 failures). Snipping Tool's snip does not use these classes (it
 
 Test: both probes give the same output on the Windows 11 host and under Wine (wexgpo3, Wayland). Notepad 11.2609 in the
 lab (Wayland under wexcomp) now runs its teardown after WM_CLOSE without the fail-fast and without the page fault.
+
+## dwmapi, win32u: a DwmAlpha window's system backdrop is a flat opaque fill when no material draws it (BINT-19, 2026-12-14)
+
+`dlls/dwmapi/dwmapi_main.c` (`update_backdrop`), `dlls/win32u/dce.c` (`apply_dwm_backdrop`),
+`include/wine/dcomp_underlay.h` (Wine `claude/bint19-flat-backdrop` 36639e1b7dc, two commits on development 846850ff).
+
+The flat backdrop of the extended frame (`__wine_dwm_backdrop`, F3F3F3 light and 202020 dark, the colour Windows shows
+for Mica with transparency effects off) was published only for windows without DwmAlpha, on the assumption that a
+DwmAlpha window gets its material from the compositor. With DwmMaterials off (the default) the shell's bridge asks the
+compositor for no backdrop, so a DwmAlpha window that asked for a system backdrop and extended its frame (Windows
+Notepad: attribute 38, DwmExtendFrameIntoClientArea top 75) kept a transparent caption and tab strip over the desktop.
+Now dwmapi publishes the colour for DwmAlpha windows too while materials are off, with the flag 0x02000000 (a COLORREF
+has no bits above 23, so the flags cannot collide with a colour), and the window surface flush fills the transparent
+pixels of the margins with it at full alpha (without the flag it keeps the pixel's alpha, as before). With materials on
+nothing changes: the compositor draws the material, no colour is published.
+
+Test: `scripts/check-wayland-island-backdrop.sh` (`scripts/island-backdrop-probe.cpp`, Notepad's DWM calls) under headless
+wexcomp on the WineExplorer-B136 VM, DwmAlpha=1, both widths: DwmMaterials off, before the change the strip is 000000
+(transparent over the compositor's black), after it F3F3F3 light and 202020 dark (ISLAND_BACKDROP_PASSED). DwmMaterials
+on: the strip reads 000000 before and after (this compositor has no material path; the sample is the same, nothing was
+published). Not run: Notepad itself, the Xvfb `island-backdrop.sh` (no DwmAlpha there, the code path is not reached), the
+dwmapi/win32u Wine tests.
