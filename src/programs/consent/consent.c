@@ -52,6 +52,8 @@ struct consent_data
     BOOL broker;               /* /broker: started by the elevation broker, which waits for the exit code */
     BOOL secure;               /* /secure: on the secure desktop, which the driver already covers and dims */
     DWORD parent_pid;          /* /ppid: the broker; this process ends when the broker does */
+    HANDLE reply_pipe;         /* /reply: the broker's answer channel for click consent: one S1 Confirm or Cancel (B278) */
+    BOOL answered;             /* the record went out (once) */
 #if defined(WEXCONSENT_TEST_HOOK) || defined(WEX_CRED_DIALOG_TEST_HOOK)
     WCHAR testid[32];          /* /testid: the test hook */
 #endif
@@ -348,6 +350,7 @@ static void parse_command_line(const WCHAR *cmd, struct consent_data *data)
 
     memset(data, 0, sizeof(*data));
     data->channel_pipe = INVALID_HANDLE_VALUE;
+    data->reply_pipe = INVALID_HANDLE_VALUE;
 #ifdef WEXELEVATE_E1S18
     data->in_pipe = INVALID_HANDLE_VALUE;
     data->out_pipe = INVALID_HANDLE_VALUE;
@@ -385,6 +388,12 @@ static void parse_command_line(const WCHAR *cmd, struct consent_data *data)
             p += 5;
             while (*p == ' ' || *p == '\t') p++;
             data->parent_pid = wcstoul(p, (WCHAR **)&p, 10);
+        }
+        else if (!wcsnicmp(p, L"/reply", 6))
+        {
+            p += 6;
+            while (*p == ' ' || *p == '\t') p++;
+            data->reply_pipe = (HANDLE)(ULONG_PTR)wcstoul(p, (WCHAR **)&p, 10);
         }
         else if (!wcsnicmp(p, L"/request", 8))
         {
@@ -1025,6 +1034,27 @@ static void test_cred_hook_action(struct consent_data *data, HWND hwnd)
 }
 #endif
 
+/* B278: click consent answers the broker the way the credentials dialog does, with one S1 record (Confirm or Cancel)
+ * on the channel the broker gave it, bound to the request id; the broker approves on that record only, never on an
+ * exit code. The channel is a pipe end only this process inherited, so the record carries no secret. */
+static void send_click_answer(struct consent_data *data, uint32_t kind)
+{
+    static const BYTE zero[32];
+    BYTE buf[WEX_S1_ANSWER_LENGTH];
+    size_t len = 0;
+    DWORD written = 0;
+
+    if (data->answered || data->reply_pipe == INVALID_HANDLE_VALUE) return;
+    data->answered = TRUE;
+    /* no FlushFileBuffers: on a pipe it waits for the reader, and the broker reads only after this process ends;
+     * the record fits the pipe's buffer, so the write completes at once */
+    if (wex_build_answer_record(data->request_id, 1, 0, 0, kind, zero, zero, zero, zero,
+                                buf, sizeof(buf), &len) == WEX_STATUS_OK)
+        WriteFile(data->reply_pipe, buf, (DWORD)len, &written, NULL);
+    CloseHandle(data->reply_pipe);
+    data->reply_pipe = INVALID_HANDLE_VALUE;
+}
+
 /* Click consent dialog proc */
 static INT_PTR CALLBACK consent_dlg_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
 {
@@ -1100,17 +1130,20 @@ static INT_PTR CALLBACK consent_dlg_proc(HWND hwnd, UINT msg, WPARAM wparam, LPA
             return TRUE;
 
         case IDYES:
+            send_click_answer(data, WEX_ANSWER_KIND_CONFIRM);
             EndDialog(hwnd, IDYES);
             return TRUE;
 
         case IDNO:
         case IDCANCEL:
+            send_click_answer(data, WEX_ANSWER_KIND_CANCEL);
             EndDialog(hwnd, IDNO);
             return TRUE;
         }
         break;
 
     case WM_CLOSE:
+        send_click_answer(data, WEX_ANSWER_KIND_CANCEL);
         EndDialog(hwnd, IDNO);
         return TRUE;
     }
@@ -1586,6 +1619,14 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, WCHAR *cmdline, int show)
         /* Helper exit never approves: only explicit Confirm on channel does */
         if (res == -1) return dialog_error;
         return (data.confirmed && res == IDYES) ? ERROR_SUCCESS : ERROR_CANCELLED;
+    }
+
+    /* B278: for the broker the answer is a record on its channel, never the exit code (a process that dies without
+     * exiting has exit code 0 under Wine). No channel: no window. */
+    if (data.broker)
+    {
+        if (data.reply_pipe == INVALID_HANDLE_VALUE || !data.request_id) return ERROR_NOT_SUPPORTED;
+        SetHandleInformation(data.reply_pipe, HANDLE_FLAG_INHERIT, 0);
     }
 
     if (data.broker && data.parent_pid)

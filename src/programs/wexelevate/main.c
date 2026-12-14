@@ -95,13 +95,47 @@
 #endif
 
 #include "wexelevate_request.h"
+#include "cred_record.h"   /* B278: the S1 answer record, for click consent too */
 #include "wine/wex_pipe.h"
 #include <stdio.h>
 
-/* B155: plain stderr, so the file still builds standalone with mingw (no wine/debug.h) */
-#define CONSENT_LOG(req, ...) do { \
-    fprintf( stderr, "wexelevate: request %08lx%08lx: ", (DWORD)((req)->id >> 32), (DWORD)(req)->id ); \
-    fprintf( stderr, __VA_ARGS__ ); } while (0)
+/* B155: plain stderr, so the file still builds standalone with mingw (no wine/debug.h). B278: the test build also
+ * appends each line to the harness's hook directory, which the harness keeps when a section fails (the service's
+ * stderr is not kept). */
+#include <stdarg.h>
+#ifdef WEXELEVATE_TEST_APPROVAL
+#define CONSENT_LOG_FILE L"Z:\\tmp\\wexelev\\broker.log"
+#endif
+
+static void __attribute__((format(printf, 2, 3))) consent_log( ULONGLONG id, const char *format, ... )
+{
+    char line[1024];
+    va_list args;
+    int n, m;
+
+    n = snprintf( line, sizeof(line), "wexelevate: request %08lx%08lx: ", (DWORD)(id >> 32), (DWORD)id );
+    if (n < 0 || n >= (int)sizeof(line)) return;
+    va_start( args, format );
+    m = vsnprintf( line + n, sizeof(line) - n, format, args );
+    va_end( args );
+    if (m < 0) return;
+    if (m >= (int)sizeof(line) - n) m = sizeof(line) - n - 1;
+    fputs( line, stderr );
+#ifdef CONSENT_LOG_FILE
+    {
+        HANDLE file = CreateFileW( CONSENT_LOG_FILE, FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL,
+                                   OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL );
+        DWORD done;
+
+        if (file != INVALID_HANDLE_VALUE)
+        {
+            WriteFile( file, line, n + m, &done, NULL );
+            CloseHandle( file );
+        }
+    }
+#endif
+}
+#define CONSENT_LOG(req, ...) consent_log( (req)->id, __VA_ARGS__ )
 
 #ifdef WEXELEVATE_E1S18
 const WCHAR wexelevate_consent_exe[] = CONSENT_EXE;
@@ -1280,24 +1314,52 @@ BROKER_SHARED DWORD consent_timeout(void)
  * what it was asked to run: the frozen image path and the command line of the frozen request, never anything the
  * consent program could take from the caller. It exits with 0 only when the user chose Continue, with ERROR_CANCELLED when the user cancelled or closed it. Whatever else
  * happens (it cannot start, crashes, exits with another code) is no approval. */
+/* B278: the consent window's answer, as on the credentials path: one S1 record (Confirm or Cancel) bound to the
+ * request id, on a pipe whose write end only the consent process inherits. Read after the process has ended (every
+ * write end is closed then, so the read cannot block). Returns the answer kind, 0 for no valid record; *got the bytes
+ * read, for the log. */
+static uint32_t read_consent_reply( HANDLE pipe, ULONGLONG id, DWORD *got )
+{
+    static const BYTE zero[32];
+    BYTE buf[WEX_S1_ANSWER_LENGTH + 1];
+    DWORD n;
+
+    *got = 0;
+    while (*got < sizeof(buf) && ReadFile( pipe, buf + *got, sizeof(buf) - *got, &n, NULL ) && n) *got += n;
+    if (wex_verify_answer_record( buf, *got, id, 1, 0, 0, WEX_ANSWER_KIND_CONFIRM, zero, zero, zero, zero ))
+        return WEX_ANSWER_KIND_CONFIRM;
+    if (wex_verify_answer_record( buf, *got, id, 1, 0, 0, WEX_ANSWER_KIND_CANCEL, zero, zero, zero, zero ))
+        return WEX_ANSWER_KIND_CANCEL;
+    return 0;
+}
+
 static DWORD approve_consent( struct request *req, BOOL secure )
 {
-    STARTUPINFOW si = { sizeof(si) };
+    STARTUPINFOEXW si = { { sizeof(si) } };
     PROCESS_INFORMATION pi;
     WCHAR dir[MAX_PATH], *cmd;
-    HANDLE handles[4];
-    DWORD ret, code, len;
-    BOOL got_code;
+    HANDLE handles[4], reply_read, reply_write;
+    DWORD ret, code, len, got;
+    BOOL got_code, created;
+    SIZE_T attr_size = 0;
+    uint32_t answer;
     size_t cmd_size;
 
     if (wcschr( req->image, '"' )) return ERROR_INVALID_PARAMETER;
     if (lstrlenW( req->image ) >= MAX_PATH) return ERROR_FILENAME_EXCED_RANGE;
     if (req->doc && (wcschr( req->doc, '"' ) || lstrlenW( req->doc ) >= MAX_PATH)) return ERROR_INVALID_PARAMETER;
     if (!(len = GetSystemDirectoryW( dir, MAX_PATH )) || len >= MAX_PATH - 32) return ERROR_SERVICE_NOT_ACTIVE;
-    cmd_size = (len + lstrlenW( req->image ) + (req->doc ? lstrlenW( req->doc ) : 0) + lstrlenW( req->cmdline ) + 170) *
+    cmd_size = (len + lstrlenW( req->image ) + (req->doc ? lstrlenW( req->doc ) : 0) + lstrlenW( req->cmdline ) + 230) *
                sizeof(WCHAR);
     if (cmd_size > 32000 * sizeof(WCHAR)) return ERROR_FILENAME_EXCED_RANGE;
-    if (!(cmd = malloc( cmd_size ))) return ERROR_NOT_ENOUGH_MEMORY;
+    /* B278: the answer channel; its write end goes to the consent process alone (an explicit handle list) */
+    if (!CreatePipe( &reply_read, &reply_write, NULL, 4096 )) return ERROR_SERVICE_NOT_ACTIVE;   /* holds the record */
+    if (!(cmd = malloc( cmd_size )))
+    {
+        CloseHandle( reply_read );
+        CloseHandle( reply_write );
+        return ERROR_NOT_ENOUGH_MEMORY;
+    }
     lstrcpyW( cmd, L"\"" );
     lstrcatW( cmd, dir );
     lstrcatW( cmd, L"\\" CONSENT_EXE L"\" /broker " );
@@ -1306,6 +1368,8 @@ static DWORD approve_consent( struct request *req, BOOL secure )
 #endif
     if (secure) lstrcatW( cmd, L"/secure " );
     wsprintfW( cmd + lstrlenW( cmd ), L"/ppid %lu ", GetCurrentProcessId() );
+    wsprintfW( cmd + lstrlenW( cmd ), L"/request %08lx%08lx /reply %lu ", (DWORD)(req->id >> 32), (DWORD)req->id,
+               (DWORD)(ULONG_PTR)reply_write );
     lstrcatW( cmd, L"/image \"" );
     lstrcatW( cmd, req->image );
     lstrcatW( cmd, L"\" " );
@@ -1323,20 +1387,40 @@ static DWORD approve_consent( struct request *req, BOOL secure )
     if (secure && secure_enter())
     {
         free( cmd );
+        CloseHandle( reply_read );
+        CloseHandle( reply_write );
         return ERROR_NOT_READY;
     }
-    si.lpDesktop = (WCHAR *)(secure ? L"WinSta0\\Winlogon" : L"WinSta0\\Default");
-    if (!CreateProcessW( NULL, cmd, NULL, NULL, FALSE, 0, NULL, dir, &si, &pi ))
+    si.StartupInfo.lpDesktop = (WCHAR *)(secure ? L"WinSta0\\Winlogon" : L"WinSta0\\Default");
+    created = FALSE;
+    InitializeProcThreadAttributeList( NULL, 1, 0, &attr_size );
+    if (attr_size && (si.lpAttributeList = malloc( attr_size )) &&
+        InitializeProcThreadAttributeList( si.lpAttributeList, 1, 0, &attr_size ))
+    {
+        if (UpdateProcThreadAttribute( si.lpAttributeList, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, &reply_write,
+                                       sizeof(reply_write), NULL, NULL ) &&
+            SetHandleInformation( reply_write, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT ))
+            created = CreateProcessW( NULL, cmd, NULL, NULL, TRUE, EXTENDED_STARTUPINFO_PRESENT, NULL, dir,
+                                      &si.StartupInfo, &pi );
+        code = GetLastError();
+        DeleteProcThreadAttributeList( si.lpAttributeList );
+    }
+    else code = GetLastError();
+    free( si.lpAttributeList );
+    CloseHandle( reply_write );   /* the consent process holds the only write end now */
+    if (!created)
     {
         /* B155: say why a request fails with ERROR_SERVICE_NOT_ACTIVE */
-        CONSENT_LOG( req, "the consent program did not start (error %lu): ERROR_SERVICE_NOT_ACTIVE\n",
-                     GetLastError() );
+        CONSENT_LOG( req, "the consent program did not start (error %lu): ERROR_SERVICE_NOT_ACTIVE\n", code );
         free( cmd );
+        CloseHandle( reply_read );
         if (secure) secure_leave();
         return ERROR_SERVICE_NOT_ACTIVE;
     }
     free( cmd );
     CloseHandle( pi.hThread );
+    CONSENT_LOG( req, "consent pid %04lx started for %ls%s\n", pi.dwProcessId, req->image,
+                 secure ? " on the secure desktop" : "" );
     handles[0] = pi.hProcess;
     handles[1] = req->caller;       /* the request is destroyed when the caller exits */
     handles[2] = stop_event;
@@ -1347,22 +1431,38 @@ static DWORD approve_consent( struct request *req, BOOL secure )
         TerminateProcess( pi.hProcess, 1 );
         WaitForSingleObject( pi.hProcess, 5000 );
         CloseHandle( pi.hProcess );
+        CloseHandle( reply_read );
         if (secure) secure_leave();
+        CONSENT_LOG( req, "consent pid %04lx ended by the broker (wait %lu): refused\n", pi.dwProcessId, ret );
         return ret == WAIT_TIMEOUT ? ERROR_TIMEOUT : ret == WAIT_OBJECT_0 + 3 ? ERROR_FILE_CORRUPT : ERROR_CANCELLED;
     }
     code = ERROR_GEN_FAILURE;
     got_code = GetExitCodeProcess( pi.hProcess, &code );
     CloseHandle( pi.hProcess );
     if (secure) secure_leave();
-    if (got_code && code == ERROR_SUCCESS) return ERROR_SUCCESS;
-    if (got_code && code == ERROR_CANCELLED) return ERROR_CANCELLED;
-    /* B155: the consent program started but ended without an answer (a crash, its window not shown) */
+    /* B278: approval is the Confirm record and nothing else: never an exit code (under Wine a process that dies
+     * without exiting has exit code 0) */
+    answer = read_consent_reply( reply_read, req->id, &got );
+    CloseHandle( reply_read );
+    if (answer == WEX_ANSWER_KIND_CONFIRM)
+    {
+        CONSENT_LOG( req, "consent pid %04lx answered Confirm (exit code %lu): approved\n", pi.dwProcessId, code );
+        return ERROR_SUCCESS;
+    }
+    if (answer == WEX_ANSWER_KIND_CANCEL || (got_code && code == ERROR_CANCELLED && !got))
+    {
+        CONSENT_LOG( req, "consent pid %04lx answered %s (exit code %lu): refused\n", pi.dwProcessId,
+                     answer ? "Cancel" : "nothing, exited with ERROR_CANCELLED", code );
+        return ERROR_CANCELLED;
+    }
+    /* B155: the consent program started but ended without an answer (a crash, its window not shown; under Wine, exit
+     * code 0 is a process that died without exiting) */
     if (got_code)
-        CONSENT_LOG( req, "the consent program started and exited with %lu (%#lx): ERROR_SERVICE_NOT_ACTIVE\n",
-                     code, code );
+        CONSENT_LOG( req, "consent pid %04lx gave no answer (%lu bytes) and exited with %lu (%#lx): "
+                     "ERROR_SERVICE_NOT_ACTIVE\n", pi.dwProcessId, got, code, code );
     else
-        CONSENT_LOG( req, "the consent program ended, exit code unavailable (error %lu): ERROR_SERVICE_NOT_ACTIVE\n",
-                     GetLastError() );
+        CONSENT_LOG( req, "consent pid %04lx gave no answer (%lu bytes), exit code unavailable: "
+                     "ERROR_SERVICE_NOT_ACTIVE\n", pi.dwProcessId, got );
     return ERROR_SERVICE_NOT_ACTIVE;
 }
 
