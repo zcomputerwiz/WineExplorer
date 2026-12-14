@@ -1,0 +1,25 @@
+﻿INFO SLOpen hr=0x00000000
+INFO host 10.0.26300.0 elevated=True
+SHAPE event=null app=True | register hr=0xc004f019
+SHAPE event=null app=False | register hr=0x80070057
+SHAPE event=msft:rm/event/licensingstatechanged app=True | register hr=0x00000000
+SHAPE event=msft:rm/event/licensingstatechanged app=False | register hr=0x80070057
+SHAPE event=msft:rm/event/policychanged app=True | register hr=0x00000000
+SHAPE event=msft:rm/event/policychanged app=False | register hr=0x80070057
+ROW control-invalid-handle | register hr=0x80070006
+ROW subset QUERY mask=0x1 | register hr=0x00000000 unregister hr=0x00000000 handlecount before=2 registered=3 unregistered=2 other-holders(pid:access)=29304:0x3
+ROW subset MODIFY mask=0x2 | register hr=0x00000000 unregister hr=0x00000000 handlecount before=2 registered=3 unregistered=2 other-holders(pid:access)=29304:0x3
+ROW subset QUERY+MODIFY mask=0x3 | register hr=0x00000000 unregister hr=0x00000000 handlecount before=2 registered=3 unregistered=2 other-holders(pid:access)=29304:0x3
+ROW subset SYNC mask=0x100000 | register hr=0x00000000 unregister hr=0x00000000 handlecount before=2 registered=3 unregistered=2 other-holders(pid:access)=29304:0x3
+ROW subset QUERY+SYNC mask=0x100001 | register hr=0x00000000 unregister hr=0x00000000 handlecount before=2 registered=3 unregistered=2 other-holders(pid:access)=29304:0x3
+ROW subset MODIFY+SYNC mask=0x100002 | register hr=0x00000000 unregister hr=0x00000000 handlecount before=2 registered=3 unregistered=2 other-holders(pid:access)=29304:0x3
+ROW subset QUERY+MODIFY+SYNC mask=0x100003 | register hr=0x00000000 unregister hr=0x00000000 handlecount before=2 registered=3 unregistered=2 other-holders(pid:access)=29304:0x3
+ROW subset READCTL mask=0x20000 | register hr=0x00000000 unregister hr=0x00000000 handlecount before=2 registered=3 unregistered=2 other-holders(pid:access)=29304:0x3
+ROW subset QUERY+READCTL mask=0x20001 | register hr=0x00000000 unregister hr=0x00000000 handlecount before=2 registered=3 unregistered=2 other-holders(pid:access)=29304:0x3
+ROW subset MODIFY+READCTL mask=0x20002 | register hr=0x00000000 unregister hr=0x00000000 handlecount before=2 registered=3 unregistered=2 other-holders(pid:access)=29304:0x3
+ROW subset QUERY+MODIFY+READCTL mask=0x20003 | register hr=0x00000000 unregister hr=0x00000000 handlecount before=2 registered=3 unregistered=2 other-holders(pid:access)=29304:0x3
+ROW subset SYNC+READCTL mask=0x120000 | register hr=0x00000000 unregister hr=0x00000000 handlecount before=2 registered=3 unregistered=2 other-holders(pid:access)=29304:0x3
+ROW subset QUERY+SYNC+READCTL mask=0x120001 | register hr=0x00000000 unregister hr=0x00000000 handlecount before=2 registered=3 unregistered=2 other-holders(pid:access)=29304:0x3
+ROW subset MODIFY+SYNC+READCTL mask=0x120002 | register hr=0x00000000 unregister hr=0x00000000 handlecount before=2 registered=3 unregistered=2 other-holders(pid:access)=29304:0x3
+ROW subset QUERY+MODIFY+SYNC+READCTL mask=0x120003 | register hr=0x00000000 unregister hr=0x00000000 handlecount before=2 registered=3 unregistered=2 other-holders(pid:access)=29304:0x3
+ROW full-event-all-access mask=0x1f0003 | register hr=0x00000000 unregister hr=0x00000000 handlecount before=2 registered=3 unregistered=2 other-holders(pid:access)=29304:0x3
