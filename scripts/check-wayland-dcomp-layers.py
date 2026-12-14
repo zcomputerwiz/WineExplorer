@@ -11,6 +11,7 @@ of empty layers around them): a 100x100 yellow block exactly 150 px below the ma
 yellow block under a magenta one, in the same frame. Usage: check-wayland-dcomp-layers.py FRAME_DIR   (binary PPM frames from grim -t ppm)
 """
 import glob
+import os
 import sys
 
 MAGENTA = (255, 0, 255)
@@ -102,7 +103,10 @@ def main():
         if len(seen) == len(SURFACE) + 2:
             break
     print('frames', len(frames), 'seen', seen)
-    missing = [n for n in list(SURFACE) + ['two', 'twowin'] if n not in seen]
+    # WEX_CHECK_STAGES=slice1: a Wine head with G4B/E slice 1 only (one composition surface per scene, no second
+    # surface, no surface in two windows) has no 'two' and 'twowin' stages
+    stages = [] if os.environ.get('WEX_CHECK_STAGES') == 'slice1' else ['two', 'twowin']
+    missing = [n for n in list(SURFACE) + stages if n not in seen]
     if missing:
         print('DCOMP_LAYERS_FAILED missing', ' '.join(missing))
         return 1
