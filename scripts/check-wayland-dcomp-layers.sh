@@ -9,8 +9,8 @@
 # Headless wexcomp on a GPU renderer (gles2 with a DRM render node, llvmpipe over vgem where there is none), the dcomp
 # test of the build under WINE_EXPERIMENTAL=dcomplayers with WINE_DCOMP_TEST_HOLD_MS (the layer test keeps its frame on
 # the screen that long at each colour), `grim -t ppm` in a loop, then check-wayland-dcomp-layers.py on the frames: the
-# four block colours, tolerance 0. Prints DCOMP_LAYERS_PASSED, or DCOMP_LAYERS_NOT_EXERCISED (exit 0) where the scene cannot be
-# shown as layers (no WGL_WINE_layer), or DCOMP_LAYERS_FAILED. The test's own counter checks (no CPU composition and no readback per Commit, the
+# four block colours, tolerance 0. Prints DCOMP_LAYERS_PASSED, DCOMP_LAYERS_FAILED, or DCOMP_LAYERS_NOT_EXERCISED (exit 0) only where WGL_WINE_layer
+# is not advertised (the route cannot be exercised: not a pass). The test's own counter checks (no CPU composition and no readback per Commit, the
 # surface was a layer) must not fail either; its GetPixel checks may (they read 0xffffffff here).
 #
 # Environment: WEX_CHECK_BUILD   the Wine build directory (default $PWD)
@@ -36,7 +36,7 @@ mkdir "$state/config"
 printf '<labwc_config><core><decoration>server</decoration></core></labwc_config>\n' > "$state/config/rc.xml"
 export XDG_RUNTIME_DIR=$state WAYLAND_DISPLAY=wayland-0 WLR_BACKENDS=headless WLR_HEADLESS_OUTPUTS=1
 export WLR_RENDERER=${WLR_RENDERER:-gles2} WLR_RENDERER_ALLOW_SOFTWARE=1 WEX_SHELL_SOCKET=wex-shell-0
-export WINEDEBUG=-all WINEDLLOVERRIDES='mscoree,mshtml=;winemenubuilder.exe=d'
+export WINEDEBUG=-all,warn+dcomplayers WINEDLLOVERRIDES='mscoree,mshtml=;winemenubuilder.exe=d'
 unset DISPLAY
 modprobe vgem 2>/dev/null || true
 wine=$b/wine
@@ -73,11 +73,16 @@ if grep -aE 'The surface was never a layer|CPU compositions|readbacks|surface la
     echo "DCOMP_LAYERS_FAILED the layer test's counters failed (above)"
     exit 1
 fi
-# no WGL_WINE_layer (the EGL has no dma-buf export, as on llvmpipe without a DRM render node) or no counters: the route
-# cannot be exercised here, which is not a failure of it; the line below says so, and the exit status is 0
-if grep -aqE 'The scene is not shown as compositor layers here|The scenes are not shown as compositor layers here|No composition counters' "$out/dcomp.log"; then
-    echo "DCOMP_LAYERS_NOT_EXERCISED the scene was not shown as compositor layers here (no WGL_WINE_layer? set WINEDEBUG=warn+dcomplayers and look for \"No WGL_WINE_layer\"); output in $out"
+# Skipped only on the capability: the driver does not advertise WGL_WINE_layer (the EGL has no dma-buf export, as on
+# llvmpipe without a DRM render node), which wined3d logs once. With the extension, a scene that is not shown as layers
+# or has no counters is a failure.
+if grep -aq 'No WGL_WINE_layer' "$out/dcomp.log"; then
+    echo "DCOMP_LAYERS_NOT_EXERCISED WGL_WINE_layer is not advertised here; the layer route cannot be exercised (not a pass); output in $out"
     exit 0
+fi
+if grep -aqE 'The scenes? (is|are) not shown as compositor layers here|No composition counters' "$out/dcomp.log"; then
+    echo "DCOMP_LAYERS_FAILED WGL_WINE_layer is advertised but the scene was not shown as compositor layers (or no counters)"
+    exit 1
 fi
 python3 "$scripts/check-wayland-dcomp-layers.py" "$out/frames" | tee "$out/result.log"
 grep -q DCOMP_LAYERS_PASSED "$out/result.log"
