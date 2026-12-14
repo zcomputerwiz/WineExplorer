@@ -10220,3 +10220,26 @@ unchanged (684, 0 failures). Snipping Tool's snip does not use these classes (it
 
 Test: both probes give the same output on the Windows 11 host and under Wine (wexgpo3, Wayland). Notepad 11.2609 in the
 lab (Wayland under wexcomp) now runs its teardown after WM_CLOSE without the fail-fast and without the page fault.
+
+## server: an explicit access in session 0's duplicate is checked against the object (BWO-13, Wine branch
+`claude/bwo13-dup-access` f783134f on BWO-12's 19031787, 2026-12-14)
+
+`include/wine/wex_session0.h` (`struct wex_x_dup_req` gains `caller_size`; the request carries descriptions),
+`server/session0_x.h` (the `dup` op takes the caller's and the destination's tokens), `server/session0_x.c`
+(`WEX_X_DUP` frames count their descriptions; the dispatcher turns them into tokens through `link_bound_token_own`),
+`server/session0_xproc.c` (`xproc_dup`'s access rule; `x_process_call` describes session 0's caller and, when its
+thread impersonates, its process; `pcall_dup_done` takes a MAXIMUM_ALLOWED grant). BWO-12 gave a duplicate the
+source handle's access intersected with the request. Windows checks the request against the object instead (measured
+on Windows 11 for an event: a QUERY-only client handle duplicated with QUERY_STATE | MODIFY_STATE gives both), as
+Wine's own `duplicate_handle` does within one server: the request decides, and a request for more than the source
+holds must pass the object's descriptor for the caller and for the destination. The owner's server does that check
+with session 0's described tokens; DUPLICATE_SAME_ACCESS still gives the source's access. Files follow the event case
+(inferred: unmeasured on Windows); their re-open under the owner's credentials still bounds what the descriptor can do.
+
+Test: `scripts/bwo11-pipe-probe.c` (a QUERY-only client event, and one with a DACL giving Everyone 0x100001 only),
+lab round 29, BWO-12 before and this after, server/client 64/64, 32/32 and 64/32, impersonating and as itself
+(`docs/b238/bwo13-dup-access-r29-20261214.txt`): before, the QUERY-only event asked for 0x3 gives 0x1; after, 0x3 and
+session 0's set reaches the client; the DACL event refuses 0x3 (5) and grants 0x1 and 0x100001; round 28's rows
+unchanged except that read-write asked of a read-only file is now refused (5) instead of narrowed. Module tests with
+BWO-11 to BWO-13 built in, 64 and 32 bits: kernel32:process, ntdll:om and ntdll:sync 0 failures; kernel32:sync 1
+(sync.c:340, a todo that succeeds as root), the same in the unpatched tree.
