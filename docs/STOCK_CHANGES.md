@@ -10058,3 +10058,31 @@ reports exits (its creator has no SET_QUOTA on it), so a thread-pool wait on a S
 message; if that wait cannot be set up, the start fails with its error and the process is ended (the creator keeps
 TERMINATE). A standard user's change is refused with ERROR_ACCESS_DENIED (lab round 20,
 `docs/b238/bwo10-service-r20-20261213.txt`).
+
+Correction (2026-12-13, BWO-9's branch below): the open masks are now per signer; the Windows signer gets
+0x103901 / 0x100c02, which this section's single set was too strict for.
+
+## server: protected-process masks by signer, token opens masked (BWO-9 and a BWO-7 correction, Wine branch `claude/bwo9-signer-masks` fb35fe2e, 2026-12-13)
+
+`server/protection.c` (`allowed_access`, `protection_token_mask`, `protection_creator_access`), `server/process.h`,
+`server/token.c` (`open_token_handle`, used by both branches of `open_token`). Provisional: the masks follow the Windows 11 host measurements per signer; the mechanism is not confirmed (provisional); unmeasured signers are not modelled.
+
+- Opens of a protected process and its threads by a caller that does not dominate it, by the target's signer:
+  Windows (PP and PPL) 0x103901 / 0x100c02 (TERMINATE and SET_QUOTA back, THREAD_RESUME gone: BWO-7 shipped
+  0x103800 / 0x101c02 for it); WinTcb and Antimalware 0x103800 / 0x100c00; WinSystem 0x101000 / 0x100800 as before.
+  App, Authenticode, Lsa and CodeGen keep the earlier sets.
+- Token opens of such a process (or of one of its threads): TOKEN_QUERY for Windows and Antimalware; TOKEN_QUERY,
+  QUERY_SOURCE, DUPLICATE, IMPERSONATE and READ_CONTROL for WinTcb; READ_CONTROL for WinSystem and every unmeasured
+  signer. A right outside the mask is refused; MAXIMUM_ALLOWED resolves inside it; the token's descriptor decides
+  within it, as before. A dominating caller is not masked.
+- The creator clamp (0x101801 / 0x100c02) is unchanged; a creator keeps THREAD_RESUME on its thread handle at the
+  levels whose thread set lacks THREAD_SUSPEND_RESUME (0x101c00), now independent of the open-path set.
+- Windows 8 masks its protected processes with one set, 0x101801 on the process and 0x100c02 on the thread (token: query only); that is not modelled: the Windows 10+ per-signer values are the default.
+
+Only a server built with `-DWEX_B238_PP_LAB_TEST` creates a protected process, so shipped behaviour does not change.
+
+Test: `scripts/b238-pp-probe.c` `create 1`, `2`, `3`, `0`, `4`, `8` and `ntcreate 0x72` (process, thread, token and
+creator rows), session 0, 64- and 32-bit, lab servers before (BWO-7) and after (`docs/b238/bwo9-signer-r26-s0-20261213.txt`;
+the lab creates no WinTcb or WinSystem process, 577). Module tests with the change (normal server, both
+widths): kernel32:process, ntdll:info and ntdll:om pass; advapi32:security has its 4 known failures (B274), as
+without it.

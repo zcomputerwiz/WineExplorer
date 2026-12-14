@@ -156,6 +156,34 @@ static const struct { DWORD access; const char *name; } thread_rights[] =
     { GENERIC_ALL, "GENERIC_ALL" }, { THREAD_ALL_ACCESS, "ALL_ACCESS" },
 };
 
+static const struct { DWORD access; const char *name; } token_rights[] =
+{
+    { TOKEN_QUERY, "QUERY" }, { TOKEN_QUERY_SOURCE, "QUERY_SOURCE" }, { TOKEN_DUPLICATE, "DUPLICATE" },
+    { TOKEN_IMPERSONATE, "IMPERSONATE" }, { TOKEN_ASSIGN_PRIMARY, "ASSIGN_PRIMARY" },
+    { TOKEN_ADJUST_DEFAULT, "ADJUST_DEFAULT" }, { TOKEN_ADJUST_PRIVILEGES, "ADJUST_PRIVILEGES" },
+    { TOKEN_ADJUST_GROUPS, "ADJUST_GROUPS" }, { TOKEN_ADJUST_SESSIONID, "ADJUST_SESSIONID" },
+    { READ_CONTROL, "READ_CONTROL" }, { WRITE_DAC, "WRITE_DAC" }, { MAXIMUM_ALLOWED, "MAXIMUM_ALLOWED" },
+    { GENERIC_READ, "GENERIC_READ" }, { TOKEN_QUERY | TOKEN_DUPLICATE, "QUERY|DUPLICATE" },
+};
+
+/* BWO-9: opening the token of process h (a handle with at least QUERY_LIMITED) with each right alone */
+static void token_rows( const char *who, HANDLE h )
+{
+    unsigned int i;
+    HANDLE token;
+    BOOL ok;
+
+    for (i = 0; i < sizeof(token_rights) / sizeof(token_rights[0]); i++)
+    {
+        token = NULL;
+        SetLastError( 0xdeadbeef );
+        ok = OpenProcessToken( h, token_rights[i].access, &token );
+        printf( "ROW %s token %s | %s err=%lu granted=%#lx\n", who, token_rights[i].name, ok ? "ok" : "fail",
+                ok ? 0 : GetLastError(), ok ? granted( token ) : 0 );
+        if (ok) CloseHandle( token );
+    }
+}
+
 static int open_rows( DWORD pid, DWORD tid )
 {
     unsigned int i;
@@ -185,6 +213,12 @@ static int open_rows( DWORD pid, DWORD tid )
         DebugActiveProcessStop( pid );
     }
     else printf( "ROW open debug | fail err=%lu\n", GetLastError() );
+    if ((h = OpenProcess( PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid )))
+    {
+        token_rows( "open", h );
+        CloseHandle( h );
+    }
+    else printf( "ROW open token-process | fail err=%lu\n", GetLastError() );
     return 0;
 }
 
@@ -264,6 +298,9 @@ static int created_rows( PROCESS_INFORMATION *ppi, const char *self )
     ok = AssignProcessToJobObject( job, pi.hProcess );
     printf( "ROW job assign | %s err=%lu\n", ok ? "ok" : "fail", ok ? 0 : GetLastError() );
     CloseHandle( job );
+
+    /* BWO-9: the creator's token opens (masked unless it dominates the child, e.g. under pcreate) */
+    token_rows( "creator", pi.hProcess );
 
     /* the rows a non-creator gets */
     snprintf( cmd, sizeof(cmd), "\"%s\" open %lu %lu", self, pi.dwProcessId, pi.dwThreadId );
