@@ -30,6 +30,9 @@
  *                                       without CREATE_BREAKAWAY_FROM_JOB
  *        b238pp.exe inherit HOLDER|- TARGET  a holder creates TARGET; an unprotected and a same-level child inherit
  *                                       its handles and print what they hold (D1 for inheritance)
+ *        b238pp.exe jl LEVEL|-         BWO-8: the target at LEVEL ("-": unprotected) created with a job list
+ *                                       (PROC_THREAD_ATTRIBUTE_JOB_LIST); the result and the job membership
+ *        b238pp.exe as OUTER ARGS...    this probe protected at OUTER runs with ARGS (a protected creator; lab only)
  *        IMAGE is a command line used as the target instead of this probe (a Windows-signed program on the host)
  * Own test program (MinGW, 64- and 32-bit). On Windows every level but "same" fails with 577 for this unsigned
  * image (the baseline); in a server built with -DWEX_B238_PP_LAB_TEST the level is simulated. */
@@ -1022,6 +1025,83 @@ static int d2_rows( const char *self, const char *kind, const char *level, const
     return 0;
 }
 
+#ifndef PROC_THREAD_ATTRIBUTE_JOB_LIST
+#define PROC_THREAD_ATTRIBUTE_JOB_LIST 0x2000d
+#endif
+
+/* jl LEVEL: BWO-8, a job given at creation (PROC_THREAD_ATTRIBUTE_JOB_LIST) to the target at LEVEL ("-": not
+ * protected): the creation's result and whether the child is in the job */
+static int jl_rows( const char *self, const char *level )
+{
+    ipij_fn in_job = (ipij_fn)(void *)GetProcAddress( GetModuleHandleA( "kernel32.dll" ), "IsProcessInJob" );
+    STARTUPINFOEXA si;
+    PROCESS_INFORMATION pi;
+    char cmd[MAX_PATH + 16];
+    HANDLE job = CreateJobObjectA( NULL, NULL );
+    SIZE_T size = 0;
+    DWORD value, flags = CREATE_SUSPENDED | EXTENDED_STARTUPINFO_PRESENT;
+    BOOL ok, member, protect = strcmp( level, "-" ) != 0;
+    BOOL use_level = protect && parse_level( level, &value );
+
+    memset( &si, 0, sizeof(si) );
+    si.StartupInfo.cb = sizeof(si);
+    pInitializeProcThreadAttributeList( NULL, 2, 0, &size );
+    si.lpAttributeList = HeapAlloc( GetProcessHeap(), 0, size );
+    pInitializeProcThreadAttributeList( si.lpAttributeList, 2, 0, &size );
+    pUpdateProcThreadAttribute( si.lpAttributeList, 0, PROC_THREAD_ATTRIBUTE_JOB_LIST, &job, sizeof(job),
+                                NULL, NULL );
+    if (use_level)
+        pUpdateProcThreadAttribute( si.lpAttributeList, 0, PROC_THREAD_ATTRIBUTE_PROTECTION_LEVEL,
+                                    &value, sizeof(value), NULL, NULL );
+    if (protect) flags |= CREATE_PROTECTED_PROCESS;
+    snprintf( cmd, sizeof(cmd), "\"%s\" child", self );
+    memset( &pi, 0, sizeof(pi) );
+    SetLastError( 0xdeadbeef );
+    fflush( stdout );
+    ok = CreateProcessA( self, cmd, NULL, NULL, FALSE, flags, NULL, NULL, &si.StartupInfo, &pi );
+    HeapFree( GetProcessHeap(), 0, si.lpAttributeList );
+    if (!ok)
+    {
+        printf( "ROW jl %s | fail err=%lu\n", level, GetLastError() );
+        CloseHandle( job );
+        return 0;
+    }
+    member = 2;
+    SetLastError( 0xdeadbeef );
+    if (!in_job || !in_job( pi.hProcess, job, &member )) member = 3;
+    printf( "ROW jl %s | ok in-job=%s err=%lu granted=%#lx\n", level,
+            member == 3 ? "query-failed" : member ? "yes" : "no", member == 3 ? GetLastError() : 0,
+            granted( pi.hProcess ) );
+    close_pi( &pi, TRUE );
+    CloseHandle( job );
+    return 0;
+}
+
+/* as OUTER ARGS...: this probe, protected at OUTER, runs with ARGS (a protected creator for jl, d2 and the rest;
+ * lab only) */
+static int as_rows( const char *self, const char *outer, int argc, char **argv )
+{
+    PROCESS_INFORMATION pi;
+    char cmd[2 * MAX_PATH + 256];
+    size_t len;
+    DWORD wait, code = 0xffffffff;
+    int i;
+
+    len = snprintf( cmd, sizeof(cmd), "\"%s\"", self );
+    for (i = 0; i < argc && len < sizeof(cmd); i++)
+        len += snprintf( cmd + len, sizeof(cmd) - len, " %s", argv[i] );
+    if (!spawn( self, cmd, outer, 0, FALSE, &pi ))
+    {
+        printf( "ROW as %s | outer create error %lu\n", outer, GetLastError() );
+        return 0;
+    }
+    wait = WaitForSingleObject( pi.hProcess, 60000 );
+    GetExitCodeProcess( pi.hProcess, &code );
+    printf( "ROW as %s | outer wait=%lu code=%lu\n", outer, wait, code );
+    close_pi( &pi, wait != 0 );
+    return 0;
+}
+
 /* d1 HOLDER TARGET: duplication of a handle to a protected process into a process that does not dominate it (D1).
  * A holder protected at HOLDER (or "-": this unprotected probe) creates the target at TARGET; its process handle is
  * duplicated with the same access, with an allowed mask and with a grown mask into this unprotected probe, and the
@@ -1076,12 +1156,15 @@ int main( int argc, char **argv )
     if (argc >= 4 && !strcmp( argv[1], "d1" )) return d1_rows( self, argv[2], argv[3], argc >= 5 ? argv[4] : NULL );
     if (argc >= 3 && !strcmp( argv[1], "d1-holder" )) return d1_holder( self, argv[2], NULL );
     if (argc >= 4 && !strcmp( argv[1], "d2" )) return d2_rows( self, argv[2], argv[3], argc >= 5 ? argv[4] : NULL );
+    if (argc >= 3 && !strcmp( argv[1], "jl" )) return jl_rows( self, argv[2] );
+    if (argc >= 4 && !strcmp( argv[1], "as" )) return as_rows( self, argv[2], argc - 3, argv + 3 );
     if (argc >= 4 && !strcmp( argv[1], "inherit" )) return inherit_rows( self, argv[2], argv[3] );
     if (argc >= 3 && !strcmp( argv[1], "inh-holder" )) return inherit_holder( self, argv[2] );
     if (argc >= 5 && !strcmp( argv[1], "inh-read" )) return inherit_read( argv[2], argv[3], argv[4] );
     if (argc >= 2 && !strcmp( argv[1], "wait" )) { Sleep( 30000 ); return 0; }
     fprintf( stderr, "usage: %s query | create LEVEL|same|none | open PID TID | child | b245 [OTHER-ARCH-EXE] | "
              "exited [OTHER-ARCH-EXE] | pcreate OUTER INNER | d3 OUTER TARGET | d1 HOLDER|- TARGET [IMAGE] | "
-             "d2 nobreak|breakok|silent LEVEL [IMAGE] | inherit HOLDER|- TARGET\n", argv[0] );
+             "d2 nobreak|breakok|silent LEVEL [IMAGE] | inherit HOLDER|- TARGET | jl LEVEL|- | as OUTER ARGS...\n",
+             argv[0] );
     return 2;
 }

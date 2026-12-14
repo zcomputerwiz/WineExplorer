@@ -1,0 +1,200 @@
+BWO-8 lab round 25 (lab overlay of the fresh install; never an image), session 0. Servers: BWO-7 lab (before) and BWO-7 plus Wine claude/bwo8-job-creation (after). Probe: scripts/b238-pp-probe.c (jl, d2, as). Levels: 1 PP Windows, 2 PPL Windows, - unprotected.
+
+== 2026-12-14T00:48:55+00:00
+server /opt/wobcd/wineserver.bwo7
+=== before 64
+--- /opt/wobcd/b238pp64.exe jl -
+ROW arch | 64-bit
+ROW jl - | ok in-job=yes err=0 granted=0x1fffff
+--- /opt/wobcd/b238pp64.exe jl 2
+ROW arch | 64-bit
+ROW jl 2 | fail err=5
+--- /opt/wobcd/b238pp64.exe jl 1
+ROW arch | 64-bit
+ROW jl 1 | fail err=5
+--- /opt/wobcd/b238pp64.exe d2 nobreak 2
+ROW arch | 64-bit
+ROW d2 nobreak 2 plain | fail err=5
+ROW d2 nobreak 2 breakaway | fail err=5
+--- /opt/wobcd/b238pp64.exe d2 breakok 2
+ROW arch | 64-bit
+ROW d2 breakok 2 plain | fail err=5
+ROW d2 breakok 2 breakaway | ok in-job=no err=0 granted=0x101801
+ROW d2 breakok 2 breakaway limited | in-job=no err=0
+--- /opt/wobcd/b238pp64.exe as 1 jl 2
+ROW arch | 64-bit
+ROW arch | 64-bit
+ROW jl 2 | ok in-job=yes err=0 granted=0x1fffff
+ROW as 1 | outer wait=0 code=0
+--- /opt/wobcd/b238pp64.exe as 1 d2 nobreak 2
+ROW arch | 64-bit
+ROW arch | 64-bit
+ROW d2 nobreak 2 plain | ok in-job=yes err=0 granted=0x1fffff
+ROW d2 nobreak 2 plain limited | in-job=yes err=0
+ROW d2 nobreak 2 breakaway | fail err=5
+ROW as 1 | outer wait=0 code=0
+--- /opt/wobcd/b238pp64.exe as 2 jl 1
+ROW arch | 64-bit
+ROW arch | 64-bit
+ROW jl 1 | fail err=5
+ROW as 2 | outer wait=0 code=0
+--- /opt/wobcd/b238pp64.exe as 2 d2 nobreak 1
+ROW arch | 64-bit
+ROW arch | 64-bit
+ROW d2 nobreak 1 plain | fail err=5
+ROW d2 nobreak 1 breakaway | fail err=5
+ROW as 2 | outer wait=0 code=0
+--- /opt/wobcd/b238pp64.exe as 2 jl -
+ROW arch | 64-bit
+ROW arch | 64-bit
+ROW jl - | ok in-job=yes err=0 granted=0x1fffff
+ROW as 2 | outer wait=0 code=0
+=== before 32
+--- /opt/wobcd/b238pp32.exe jl -
+ROW arch | 32-bit
+ROW jl - | ok in-job=yes err=0 granted=0x1fffff
+--- /opt/wobcd/b238pp32.exe jl 2
+ROW arch | 32-bit
+ROW jl 2 | fail err=5
+--- /opt/wobcd/b238pp32.exe jl 1
+ROW arch | 32-bit
+ROW jl 1 | fail err=5
+--- /opt/wobcd/b238pp32.exe d2 nobreak 2
+ROW arch | 32-bit
+ROW d2 nobreak 2 plain | fail err=5
+ROW d2 nobreak 2 breakaway | fail err=5
+--- /opt/wobcd/b238pp32.exe d2 breakok 2
+ROW arch | 32-bit
+ROW d2 breakok 2 plain | fail err=5
+ROW d2 breakok 2 breakaway | ok in-job=no err=0 granted=0x101801
+ROW d2 breakok 2 breakaway limited | in-job=no err=0
+--- /opt/wobcd/b238pp32.exe as 1 jl 2
+ROW arch | 32-bit
+ROW arch | 32-bit
+ROW jl 2 | ok in-job=yes err=0 granted=0x1fffff
+ROW as 1 | outer wait=0 code=0
+--- /opt/wobcd/b238pp32.exe as 1 d2 nobreak 2
+ROW arch | 32-bit
+ROW arch | 32-bit
+ROW d2 nobreak 2 plain | ok in-job=yes err=0 granted=0x1fffff
+ROW d2 nobreak 2 plain limited | in-job=yes err=0
+ROW d2 nobreak 2 breakaway | fail err=5
+ROW as 1 | outer wait=0 code=0
+--- /opt/wobcd/b238pp32.exe as 2 jl 1
+ROW arch | 32-bit
+ROW arch | 32-bit
+ROW jl 1 | fail err=5
+ROW as 2 | outer wait=0 code=0
+--- /opt/wobcd/b238pp32.exe as 2 d2 nobreak 1
+ROW arch | 32-bit
+ROW arch | 32-bit
+ROW d2 nobreak 1 plain | fail err=5
+ROW d2 nobreak 1 breakaway | fail err=5
+ROW as 2 | outer wait=0 code=0
+--- /opt/wobcd/b238pp32.exe as 2 jl -
+ROW arch | 32-bit
+ROW arch | 32-bit
+ROW jl - | ok in-job=yes err=0 granted=0x1fffff
+ROW as 2 | outer wait=0 code=0
+server /opt/wobcd/wineserver.lab
+=== after 64
+--- /opt/wobcd/b238pp64.exe jl -
+ROW arch | 64-bit
+ROW jl - | ok in-job=yes err=0 granted=0x1fffff
+--- /opt/wobcd/b238pp64.exe jl 2
+ROW arch | 64-bit
+ROW jl 2 | ok in-job=yes err=0 granted=0x101801
+--- /opt/wobcd/b238pp64.exe jl 1
+ROW arch | 64-bit
+ROW jl 1 | ok in-job=yes err=0 granted=0x101801
+--- /opt/wobcd/b238pp64.exe d2 nobreak 2
+ROW arch | 64-bit
+ROW d2 nobreak 2 plain | ok in-job=yes err=0 granted=0x101801
+ROW d2 nobreak 2 plain limited | in-job=yes err=0
+ROW d2 nobreak 2 breakaway | fail err=5
+--- /opt/wobcd/b238pp64.exe d2 breakok 2
+ROW arch | 64-bit
+ROW d2 breakok 2 plain | ok in-job=yes err=0 granted=0x101801
+ROW d2 breakok 2 plain limited | in-job=yes err=0
+ROW d2 breakok 2 breakaway | ok in-job=no err=0 granted=0x101801
+ROW d2 breakok 2 breakaway limited | in-job=no err=0
+--- /opt/wobcd/b238pp64.exe as 1 jl 2
+ROW arch | 64-bit
+ROW arch | 64-bit
+ROW jl 2 | ok in-job=yes err=0 granted=0x1fffff
+ROW as 1 | outer wait=0 code=0
+--- /opt/wobcd/b238pp64.exe as 1 d2 nobreak 2
+ROW arch | 64-bit
+ROW arch | 64-bit
+ROW d2 nobreak 2 plain | ok in-job=yes err=0 granted=0x1fffff
+ROW d2 nobreak 2 plain limited | in-job=yes err=0
+ROW d2 nobreak 2 breakaway | fail err=5
+ROW as 1 | outer wait=0 code=0
+--- /opt/wobcd/b238pp64.exe as 2 jl 1
+ROW arch | 64-bit
+ROW arch | 64-bit
+ROW jl 1 | fail err=5
+ROW as 2 | outer wait=0 code=0
+--- /opt/wobcd/b238pp64.exe as 2 d2 nobreak 1
+ROW arch | 64-bit
+ROW arch | 64-bit
+ROW d2 nobreak 1 plain | fail err=5
+ROW d2 nobreak 1 breakaway | fail err=5
+ROW as 2 | outer wait=0 code=0
+--- /opt/wobcd/b238pp64.exe as 2 jl -
+ROW arch | 64-bit
+ROW arch | 64-bit
+ROW jl - | ok in-job=yes err=0 granted=0x1fffff
+ROW as 2 | outer wait=0 code=0
+=== after 32
+--- /opt/wobcd/b238pp32.exe jl -
+ROW arch | 32-bit
+ROW jl - | ok in-job=yes err=0 granted=0x1fffff
+--- /opt/wobcd/b238pp32.exe jl 2
+ROW arch | 32-bit
+ROW jl 2 | ok in-job=yes err=0 granted=0x101801
+--- /opt/wobcd/b238pp32.exe jl 1
+ROW arch | 32-bit
+ROW jl 1 | ok in-job=yes err=0 granted=0x101801
+--- /opt/wobcd/b238pp32.exe d2 nobreak 2
+ROW arch | 32-bit
+ROW d2 nobreak 2 plain | ok in-job=yes err=0 granted=0x101801
+ROW d2 nobreak 2 plain limited | in-job=yes err=0
+ROW d2 nobreak 2 breakaway | fail err=5
+--- /opt/wobcd/b238pp32.exe d2 breakok 2
+ROW arch | 32-bit
+ROW d2 breakok 2 plain | ok in-job=yes err=0 granted=0x101801
+ROW d2 breakok 2 plain limited | in-job=yes err=0
+ROW d2 breakok 2 breakaway | ok in-job=no err=0 granted=0x101801
+ROW d2 breakok 2 breakaway limited | in-job=no err=0
+--- /opt/wobcd/b238pp32.exe as 1 jl 2
+ROW arch | 32-bit
+ROW arch | 32-bit
+ROW jl 2 | ok in-job=yes err=0 granted=0x1fffff
+ROW as 1 | outer wait=0 code=0
+--- /opt/wobcd/b238pp32.exe as 1 d2 nobreak 2
+ROW arch | 32-bit
+ROW arch | 32-bit
+ROW d2 nobreak 2 plain | ok in-job=yes err=0 granted=0x1fffff
+ROW d2 nobreak 2 plain limited | in-job=yes err=0
+ROW d2 nobreak 2 breakaway | fail err=5
+ROW as 1 | outer wait=0 code=0
+--- /opt/wobcd/b238pp32.exe as 2 jl 1
+ROW arch | 32-bit
+ROW arch | 32-bit
+ROW jl 1 | fail err=5
+ROW as 2 | outer wait=0 code=0
+--- /opt/wobcd/b238pp32.exe as 2 d2 nobreak 1
+ROW arch | 32-bit
+ROW arch | 32-bit
+ROW d2 nobreak 1 plain | fail err=5
+ROW d2 nobreak 1 breakaway | fail err=5
+ROW as 2 | outer wait=0 code=0
+--- /opt/wobcd/b238pp32.exe as 2 jl -
+ROW arch | 32-bit
+ROW arch | 32-bit
+ROW jl - | ok in-job=yes err=0 granted=0x1fffff
+ROW as 2 | outer wait=0 code=0
+=== restore
+server /opt/wobcd/wineserver.shipped
+shipped files restored
