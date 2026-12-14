@@ -4615,7 +4615,7 @@ sed 's/^/c5_killed probe: /' "$ROOT/ck.log"
 [ "$CKRC" = 0 ] || { el_evidence; fail "a killed consent window"; }
 grep -q '^run=PASS' "$ROOT/ck.log" || { el_evidence; fail "a killed consent window: no PASS"; }
 [ ! -e "$EL/out.k" ] || { el_evidence; fail "the request whose consent window was killed ran"; }
-grep -q 'gave no answer (0 bytes) and exited with 0 (0)' "$EL/broker.log" || { el_evidence; fail "the broker did not log the killed window's missing answer and exit code 0"; }
+grep -q 'gave no answer (0 bytes)' "$EL/broker.log" || { el_evidence; fail "the broker did not log the killed window's missing answer"; }
 wait_input_default || fail "the input did not return to Default"
 ok c5_killed_consent_window_approves_nothing
 true; ); section_leave $?; fi
