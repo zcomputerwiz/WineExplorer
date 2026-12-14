@@ -54,6 +54,7 @@ static IDCompositionDevice *dcomp;
  * and the keyboard focus on the edit control. Timer 2 (8 s) and timer 3 (18 s, after the script typed "k" with wtype at
  * about 12 s) append the state to ISLAND_FOCUS_LOG (default Z:\tmp\ibfocus.log). */
 static HWND focus_edit;
+static void z_step( int step );
 static int keys_seen, keys_to_edit;
 
 /* counts the key presses the thread receives and where they go: wtype's virtual keyboard sends evdev codes of its own
@@ -106,6 +107,7 @@ static LRESULT CALLBACK main_proc( HWND hwnd, UINT msg, WPARAM wp, LPARAM lp )
         return 0;
     }
     case WM_TIMER:
+        if (wp >= 5 && wp <= 8) { KillTimer( hwnd, wp ); z_step( (int)wp - 5 ); return 0; }
         if (wp == 4) { KillTimer( hwnd, 4 ); SetFocus( focus_edit ); return 0; }   /* once the window is up and active */
         if (wp == 2 || wp == 3) { focus_log( hwnd, wp == 2 ? "after popups" : "after key" ); return 0; }
         PostQuitMessage( 0 );
@@ -164,6 +166,70 @@ static void make_island( HWND parent, int x, int y, int cx, int cy )
 /* ISLAND_POPUP=1 (BINT-18, Notepad's context menu): an owned top-level popup, WS_EX_NOREDIRECTIONBITMAP |
  * WS_EX_NOACTIVATE, with an opaque magenta DirectComposition swapchain, over the main window's lower edge and so over
  * the status bar island. What Windows shows: the popup entirely over the window and its islands. */
+/* ISLAND_ZORDER=1 (BINT-20): three islands of the same rectangle, opaque red (a), green (b) and blue (c) in this stacking
+ * order (c on top), then SetWindowPos z-order changes: at 3 s a to the top, at 6 s b to the top, at 9 s b to the bottom.
+ * Each step appends "step N" to ISLAND_FOCUS_LOG once it is done; what is on top after step 0 to 3 is blue, red, green,
+ * red (Win32 z-order). */
+static HWND z_island[3];
+
+static HWND make_color_island( HWND parent, int x, int y, int cx, int cy, const float color[4] )
+{
+    HWND island = CreateWindowExW( WS_EX_NOREDIRECTIONBITMAP, L"Static", NULL, WS_CHILD | WS_VISIBLE,
+                                   x, y, cx, cy, parent, NULL, NULL, NULL );
+    DXGI_SWAP_CHAIN_DESC1 desc = {};
+    IDXGIDevice *dxgi;
+    IDXGIAdapter *adapter;
+    IDXGIFactory2 *factory;
+    IDXGISwapChain1 *swapchain;
+    ID3D11Texture2D *buffer;
+    ID3D11RenderTargetView *view;
+    IDCompositionTarget *target;
+    IDCompositionVisual *visual;
+
+    device->QueryInterface( __uuidof(IDXGIDevice), (void **)&dxgi );
+    dxgi->GetAdapter( &adapter );
+    adapter->GetParent( __uuidof(IDXGIFactory2), (void **)&factory );
+    desc.Width = cx;
+    desc.Height = cy;
+    desc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+    desc.SampleDesc.Count = 1;
+    desc.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
+    desc.BufferCount = 2;
+    desc.SwapEffect = DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL;
+    desc.AlphaMode = DXGI_ALPHA_MODE_PREMULTIPLIED;
+    if (FAILED(factory->CreateSwapChainForComposition( device, &desc, NULL, &swapchain ))) return island;
+    swapchain->GetBuffer( 0, __uuidof(ID3D11Texture2D), (void **)&buffer );
+    device->CreateRenderTargetView( buffer, NULL, &view );
+    context->ClearRenderTargetView( view, color );
+    swapchain->Present( 0, 0 );
+    dcomp->CreateTargetForHwnd( island, TRUE, &target );
+    dcomp->CreateVisual( &visual );
+    visual->SetContent( swapchain );
+    target->SetRoot( visual );
+    dcomp->Commit();
+    return island;
+}
+
+static void z_step( int step )
+{
+    const char *path = getenv( "ISLAND_FOCUS_LOG" );
+    FILE *f;
+    if (step == 1) SetWindowPos( z_island[0], HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE );
+    if (step == 2) SetWindowPos( z_island[1], HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE );
+    if (step == 3) SetWindowPos( z_island[1], HWND_BOTTOM, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE );
+    if ((f = fopen( path ? path : "Z:\\tmp\\ibfocus.log", "a" )))
+    {
+        HWND child;
+        fprintf( f, "step %d\n", step );
+        /* the Win32 order, topmost first: a, b, c are the three islands, other is one of the others */
+        fprintf( f, "z-order:" );
+        for (child = GetWindow( GetParent( z_island[0] ), GW_CHILD ); child; child = GetWindow( child, GW_HWNDNEXT ))
+            fprintf( f, " %s(%p)", child == z_island[0] ? "a" : child == z_island[1] ? "b" : child == z_island[2] ? "c" : "other", child );
+        fprintf( f, "\n" );
+        fclose( f );
+    }
+}
+
 static void make_popup( HWND owner )
 {
     RECT rect;
@@ -281,6 +347,17 @@ int WINAPI wWinMain( HINSTANCE instance, HINSTANCE prev, WCHAR *cmdline, int sho
                 SetTimer( hwnd, 4, 3000, NULL );
                 SetTimer( hwnd, 2, 8000, NULL );
                 SetTimer( hwnd, 3, 18000, NULL );
+            }
+            if (getenv( "ISLAND_ZORDER" ))
+            {
+                static const float red[4] = { 1, 0, 0, 1 }, green[4] = { 0, 1, 0, 1 }, blue[4] = { 0, 0, 1, 1 };
+                z_island[0] = make_color_island( hwnd, 100, 200, 300, 200, red );
+                z_island[1] = make_color_island( hwnd, 100, 200, 300, 200, green );
+                z_island[2] = make_color_island( hwnd, 100, 200, 300, 200, blue );
+                SetTimer( hwnd, 5, 2000, NULL );
+                SetTimer( hwnd, 6, 5000, NULL );
+                SetTimer( hwnd, 7, 8000, NULL );
+                SetTimer( hwnd, 8, 11000, NULL );
             }
             if (getenv( "ISLAND_STOCK" ))
             {
