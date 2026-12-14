@@ -5,13 +5,15 @@
 The scene is a 300x300 window with a 64x64 magenta swap chain at (150, 0) and a 100x100 composition surface at (0, 150).
 The surface is green, red, then blue, each held for a while. In some captured frame each colour must be a block of
 exactly its size (tolerance 0, every pixel and no pixel of the colour next to it) with the magenta block exactly 150 px
-to the right and 150 px above it. Usage: check-wayland-dcomp-layers.py FRAME_DIR   (binary PPM frames from grim -t ppm)
+to the right and 150 px above it. At the end a second surface, yellow, is held beside the blue one (with a XAML-like tree
+of empty layers around them): a 100x100 yellow block exactly 150 px below the magenta one, with the blue one. Usage: check-wayland-dcomp-layers.py FRAME_DIR   (binary PPM frames from grim -t ppm)
 """
 import glob
 import sys
 
 MAGENTA = (255, 0, 255)
 SURFACE = {'green': (0, 255, 0), 'red': (255, 0, 0), 'blue': (0, 0, 255)}
+YELLOW = (255, 255, 0)
 
 
 def read_ppm(path):
@@ -79,10 +81,15 @@ def main():
             block = find_block(width, height, pix, colour, 100, 100)
             if block == (magenta[0] - 150, magenta[1] + 150):
                 seen[name] = (path.rsplit('/', 1)[-1], block)
-        if len(seen) == len(SURFACE):
+        if 'two' not in seen and 'blue' in seen:
+            blue = find_block(width, height, pix, SURFACE['blue'], 100, 100)
+            yellow = find_block(width, height, pix, YELLOW, 100, 100)
+            if blue == (magenta[0] - 150, magenta[1] + 150) and yellow == (magenta[0], magenta[1] + 150):
+                seen['two'] = (path.rsplit('/', 1)[-1], yellow)
+        if len(seen) == len(SURFACE) + 1:
             break
     print('frames', len(frames), 'seen', seen)
-    missing = [n for n in SURFACE if n not in seen]
+    missing = [n for n in list(SURFACE) + ['two'] if n not in seen]
     if missing:
         print('DCOMP_LAYERS_FAILED missing', ' '.join(missing))
         return 1
