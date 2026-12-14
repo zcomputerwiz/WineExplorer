@@ -332,7 +332,13 @@ int WINAPI wWinMain( HINSTANCE instance, HINSTANCE prev, WCHAR *cmdline, int sho
                             WIDTH, HEIGHT, NULL, NULL, instance, NULL );
     DwmSetWindowAttribute( hwnd, 20, &dark, sizeof(dark) );       /* DWMWA_USE_IMMERSIVE_DARK_MODE */
     DwmSetWindowAttribute( hwnd, 38, &backdrop, sizeof(backdrop) ); /* DWMWA_SYSTEMBACKDROP_TYPE */
+    if (getenv( "ISLAND_SHEET" )) margins.cxLeftWidth = margins.cxRightWidth = margins.cyTopHeight = margins.cyBottomHeight = -1;
     DwmExtendFrameIntoClientArea( hwnd, &margins );
+    if (getenv( "ISLAND_LAYERED" ))   /* a layered window: its alpha is its own (BINT-21) */
+    {
+        SetWindowLongW( hwnd, GWL_EXSTYLE, GetWindowLongW( hwnd, GWL_EXSTYLE ) | WS_EX_LAYERED );
+        SetLayeredWindowAttributes( hwnd, 0, 255, LWA_ALPHA );
+    }
     ShowWindow( hwnd, SW_SHOW );
     UpdateWindow( hwnd );
 
