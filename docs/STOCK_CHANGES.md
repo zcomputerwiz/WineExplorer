@@ -10326,3 +10326,46 @@ already ignored (`window.c`, the shell focuses only on Wine's own activation req
 foreground through wl_keyboard.enter.
 Not run: Notepad itself, the winewayland and user32 Wine tests, other owned popups under the shell (menus, tooltips:
 tooltips and menus are topmost and were managed already).
+
+## Notepad's "Custom rewrite" (BNPAD-43, Wine branch `claude/bnpad43-winrt-proxy` 235034c7, 2026-12-14)
+
+Four commits on `development` 2199ca9c (the fourth, 235034c7, adds tests). Notepad 11.2609 fail-fasted when "Custom
+rewrite" was chosen.
+
+- `dlls/ntdll/rtl.c`, `ntdll.spec`, `dlls/ntoskrnl.exe/ntoskrnl.exe.spec`, `include/winnt.h`, `include/winternl.h`
+  (f5544f64): `RtlInitializeCorrelationVector`, `RtlIncrementCorrelationVector`, `RtlExtendCorrelationVector` and
+  `RtlValidateCorrelationVector` with `CORRELATION_VECTOR`, exported from ntdll and ntoskrnl (Notepad looks the
+  initializer up in ntoskrnl.exe and throws `std::runtime_error` without it). Behaviour from the host's ntdll as a black
+  box (`tests/uwp/alpc/cv-probe.c`): base64 of the GUID's first 12 or 16 bytes, extensions of at most 10 digits up to
+  INT_MAX (an increment past it is written as INT_MIN), Increment and Extend stay below 64/128 characters, Validate
+  allows them, Increment validates first and Extend does not. Test: ntdll `rtl` `test_correlation_vector`.
+- `tools/widl/proxy.c`, `widl.c`, `register.c`, `parser.y`, `dlls/wintypes` (57455f0b): widl names interfaces by their C
+  name in proxies, stubs and IID files (unchanged for COM interfaces; the full tree's 72 proxies regenerate and build),
+  allows a `PSFactoryBuffer` coclass in a Windows Runtime file and then registers its interfaces and factory. New
+  `wintypes_proxy.idl` registers marshalers for `VectorChangedEventHandler<Object>`, `IObservableVector<Object>`,
+  `IVectorChangedEventArgs` and `IInspectable`, as Windows does with its own: C++/WinRT puts a non-agile handler in an
+  agile reference, which marshals it at once (`tests/uwp/alpc/agref-probe.cpp`: on the host the handler marshals and
+  is called from the MTA through the STA). The `IVector` family stays out until the IDL carries `GetMany`'s array sizes.
+- `dlls/twinapi.appcore/http_filter.c` (new), `classes.idl`, `main.c`, `private.h`, `Makefile.in`,
+  `include/windows.web.http.idl` (72a01903): `Windows.Web.Http.Filters.HttpBaseProtocolFilter` with
+  `IHttpBaseProtocolFilter` 1-5, `IHttpFilter`, `IClosable` and an `HttpCacheControl`; settings are kept with Windows'
+  defaults (`tests/uwp/alpc/filter-probe.cpp` reads them on the host), requests, the cookie manager and the ignorable
+  certificate errors are E_NOTIMPL like HttpClient's requests. IIDs and layouts from the MIT-licensed windows-rs
+  bindings, checked against the host's GetIids.
+
+Tests, each tree in its own prefix at both widths (clean 2199ca9c and the branch, both with WE 57b36d1e):
+- widl: every generated proxy, IID, client, server, dlldata, typelib, resource and header file of the two trees
+  compared (1241): the only differences are `include/windows.web.http.h` and twinapi.appcore's `classes_r.res` (both
+  from the changed IDL); ole32, oleaut32, rpcrt4/tests and windowscodecs byte-identical; the tree had no Windows Runtime
+  proxy before; the wintypes proxy files are new.
+- ntdll `rtl`: `test_correlation_vector` passes. rtl.c:2419-2420 (`LdrLockLoaderLock` in non-blocking mode gets the
+  lock) fails in the clean tree too (5 of 5 runs at 32 bits, 4 of 5 at 64), so it is a timing baseline, not this change.
+- wintypes (with the new `marshal`, 12 checks; it fails 3 checks in the clean tree), twinapi.appcore (with
+  `test_HttpBaseProtocolFilter` in `capabilities`, one todo_wine for the cookie manager), rpcrt4 `ndr_marshall`,
+  `cstub`, `generated` and `server`, combase `roapi` and `string`: 0 failures at both widths on both trees.
+
+Notepad 11.2609 in the lab (Wayland under wexcomp, batch 1224 plus these commits), fresh prefix each run: the drive
+chooses "Custom rewrite" in 8 of 10 runs, and Notepad stays up, saves through Save as and closes in all 8 (ff 0, pf 0);
+4 of 4 plain runs (type, save, close) pass. The other 2 runs hung at start, before the menu, in a Wine deadlock of two
+threads in SetWindowPos (BNPAD-44), with no code of this change on either stack. Before, 5 of 5 menu runs ended in the
+fail-fast.
