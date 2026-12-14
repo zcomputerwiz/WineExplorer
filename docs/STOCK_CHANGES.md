@@ -8323,6 +8323,24 @@ Test: `scripts/dwm-dcomp-alpha-visual-probe.cpp` on the WineExplorer-FX VM (Mesa
 64- and 32-bit: with the switch every Present is a layer commit and the screen is pixel-identical to the switch-off
 route, also with `--ignore` (an IGNORE swap chain, an opaque layer since BGFX-9).
 
+## wined3d, dxgi: a composition surface as a compositor layer (G4B/E slice 1, 2026-12-13, experimental)
+
+`dlls/wined3d/swapchain.c`, `wined3d_private.h`, `wined3d.spec`, `include/wine/wined3d.h`, `dlls/dxgi/swapchain.c`
+(Wine `claude/g4b-slice1` 2e36edad, from `claude/g4b-surface-layer`; design `DCOMP_SURFACE_FRAMES.md`, E).
+
+Behind `WINE_EXPERIMENTAL=dcomplayers` (off by default; with it off nothing changes): the two snapshot frames of a
+composition surface become a pair (`wined3d_dcomp_frame_pair`, called by dxgi), and the pair is one compositor layer
+whose two buffers are the frame textures. A scene with one such surface (and swap chains) is shown as layers; any
+other scene keeps the CPU route, `+dcomplayers` names why ("more than one composition surface", "a retained frame that
+is not one of a pair"). Before a frame is refilled, wined3d asks the compositor whether its buffer was released
+(`WGL_LAYER_RELEASED_BUFFERS_WINE`); if not, the frame is not reused, the pair breaks and the scene composes on the
+CPU until a new pair exists: nothing waits in Commit. Releasing either frame unpairs both; the layer is destroyed on
+the command stream after the presents that show it. Three counters were appended to the dcomp stats
+(`layer_scenes`, `layers_shown`, `surface_layers_shown`); the first 96 bytes are unchanged for old callers.
+
+Test: dcomp `test_surface_layer`, and `scripts/check-wayland-dcomp-layers.sh` (the colours of the compositor's own
+output, tolerance 0, WineExplorer-B136 VM, both widths pending).
+
 ## winewayland.drv, win32u: a swap interval never blocks SwapBuffers; 8-bit pixel formats first (2026-12-04)
 
 `dlls/winewayland.drv/opengl.c`, `dlls/win32u/opengl.c` (Wine `claude/bgfx3-wl-swap` 254b93bd, 6ab6d9a7, merged in
