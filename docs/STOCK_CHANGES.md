@@ -10319,5 +10319,8 @@ Cost, B136 VM, x86_64, `user32:msg` wall time with the diagnostic against the sa
 difference beyond that noise). Not measured: Notepad's startup time (Notepad is not run on the VM).
 
 Result so far: 16 runs of `user32:win` (x86_64 and i386, baseline and batch 1227) hung 8 times in
-`test_layered_window_threads` (the BINT-13 watchdog) and the diagnostic logged nothing, so that hang is not a surface
-lock or `win_data_mutex` wait of 10 s or more.
+`test_layered_window_threads` (the BINT-13 watchdog) and the diagnostic printed nothing, but those runs set
+`WINEDEBUG=-all`, which also switches off `ERR`, so they say nothing about the locks (use `WINEDEBUG=err+all` or the
+default). A stack capture of one such hang (gdb batch at 34 s of silence on the log, futex words read from memory) shows
+two pthread mutexes taken in opposite order by the test's main thread and a window thread: an AB-BA deadlock, not
+yet named by function (see the capture rerun with `ERR` enabled).
