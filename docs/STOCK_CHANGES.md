@@ -10014,3 +10014,19 @@ THREAD_RESUME on the thread (`0x101c00`). Thread opens by other processes are un
 
 Test: `scripts/b238-pp-probe.c` `create 0`..`8` and `ntcreate 0x52`, session 0, 64- and 32-bit, lab servers before and
 after (`docs/b238/wod-rights-r15-s0-20261213.txt`, `wod-rights-r16-s0-20261213.txt`; `docs/PROTECTED_PROCESSES_WO2.md`).
+
+## windows.graphics: BitmapDecoder, BitmapEncoder and BitmapTransform on WIC (BNPAD-32 step 2, Wine branch `claude/bitmap-codec` a945067a, 2026-12-14)
+
+`include/windows.graphics.imaging.idl` gains the codec interfaces, enums and runtime classes from the published contract
+(written by hand). `dlls/windows.graphics/codec.c` (new) puts them on WIC: the decoder reads what WIC reads (CreateAsync,
+CreateWithIdAsync over shcore's `CreateStreamOverRandomAccessStream`), and gives frames, packed pixel data and
+SoftwareBitmaps in any SoftwareBitmap format. The encoder writes one frame from `SetPixelData` or `SetSoftwareBitmap`, in
+the format its codec takes (Bgra8 JPEG becomes 24bppBGR). `BitmapTransform` scales (WIC scaler), then flips and rotates,
+then crops to Bounds. Codec ids are the WIC CLSIDs, PNG decoding being `CLSID_WICPngDecoder2` as on Windows; failures
+arrive through the operation with Windows' codes. Properties, thumbnails, previews, multi-frame encoding, transcoding,
+EXIF orientation, colour management and the codec enumerators are FIXME stubs. `async.c` and `async_private.idl` are
+stock copies from windows.devices.enumeration; `imaging.c` shares its WIC helpers; `private.h` gains
+`DEFINE_IINSPECTABLE_OUTER`. The module imports shcore.
+
+Test: `windows.graphics` `codec` (398 checks) passes on the Windows 11 host and in the lab at both widths; `imaging`
+unchanged (684, 0 failures). Snipping Tool's snip does not use these classes (it calls WIC directly).
