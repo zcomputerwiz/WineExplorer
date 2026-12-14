@@ -596,18 +596,80 @@ static void open_connection( struct client *client, UINT32 request_id, struct cl
     TRACE( "connection %u/%u: pid %lu to pid %lu\n", conn->id[0], conn->id[1], client->pid, provider->pid );
 }
 
+static BOOL hosts_target( const struct client *client, const struct service_target *target )
+{
+    if (!client->hosting || client->ending || client->retired) return FALSE;
+    return !wcsicmp( client->full_name, target->full_name ) && !wcsicmp( client->app_id, target->host_app );
+}
+
 static struct client *find_provider( const struct service_target *target )
 {
     struct client *provider;
 
     LIST_FOR_EACH_ENTRY( provider, &clients, struct client, entry )
     {
-        if (!provider->hosting || provider->ending) continue;
+        if (!hosts_target( provider, target )) continue;
         if (provider->proc->connections >= BROKER_CONNECTIONS_PER_PROCESS) continue;
-        if (wcsicmp( provider->full_name, target->full_name ) || wcsicmp( provider->app_id, target->host_app )) continue;
         return provider;
     }
     return NULL;
+}
+
+/* a process hosts target, whether or not it has room for one more connection */
+BOOL relay_has_host( const struct service_target *target )
+{
+    struct client *client;
+
+    LIST_FOR_EACH_ENTRY( client, &clients, struct client, entry )
+        if (hosts_target( client, target )) return TRUE;
+    return FALSE;
+}
+
+static BOOL same_target( const struct service_target *a, const struct service_target *b )
+{
+    return !wcsicmp( a->full_name, b->full_name ) && !wcsicmp( a->host_app, b->host_app );
+}
+
+BOOL relay_opens_waiting( const struct service_target *target )
+{
+    struct pending_open *open;
+
+    LIST_FOR_EACH_ENTRY( open, &pending_opens, struct pending_open, entry )
+        if (same_target( &open->target, target )) return TRUE;
+    return FALSE;
+}
+
+/* the start of target's host failed: its waiting opens get status now */
+void relay_answer_opens( const struct service_target *target, UINT32 status )
+{
+    struct pending_open *open, *next;
+
+    LIST_FOR_EACH_ENTRY_SAFE( open, next, &pending_opens, struct pending_open, entry )
+    {
+        if (!same_target( &open->target, target )) continue;
+        list_remove( &open->entry );
+        open->client->proc->pending_opens--;
+        relay_send( open->client, APPSERVICE_OPENED, 0, open->request_id, status, 0, 0, NULL, 0 );
+        free( open );
+    }
+}
+
+unsigned int relay_connections_of( ULONG pid )
+{
+    struct process *proc;
+
+    LIST_FOR_EACH_ENTRY( proc, &processes, struct process, entry )
+        if (proc->pid == pid) return proc->connections;
+    return 0;
+}
+
+/* a started process is ended at idle: none of its pipes is a provider from here on */
+void relay_retire( ULONG pid )
+{
+    struct client *client;
+
+    LIST_FOR_EACH_ENTRY( client, &clients, struct client, entry )
+        if (client->pid == pid) client->retired = TRUE;
 }
 
 static BOOL valid_family( const WCHAR *str, size_t len )
@@ -668,7 +730,13 @@ static void handle_open( struct client *client, const struct appservice_header *
         open_connection( client, hdr->request_id, provider, name, name_len );
         return;
     }
-    /* no provider yet: wait for one (phase 4 starts it) */
+    /* no provider with room: wait for one; with no hosting process at all, the host application is started for it
+     * (background.c, §4) */
+    if (!relay_has_host( &target ) && !background_request( &target ))
+    {
+        relay_send( client, APPSERVICE_OPENED, 0, hdr->request_id, APPSERVICE_STATUS_APP_UNAVAILABLE, 0, 0, NULL, 0 );
+        return;
+    }
     if (!(open = calloc( 1, sizeof(*open) )))
     {
         relay_send( client, APPSERVICE_OPENED, 0, hdr->request_id, APPSERVICE_STATUS_UNKNOWN, 0, 0, NULL, 0 );
@@ -697,7 +765,8 @@ static void handle_host( struct client *client, const struct appservice_header *
         return;
     }
     client->hosting = TRUE;
-    relay_send( client, APPSERVICE_HOSTED, 0, hdr->request_id, 0, 0, 0, NULL, 0 );
+    /* the flag tells a process the broker started that it was started for an open (§4) */
+    relay_send( client, APPSERVICE_HOSTED, 0, hdr->request_id, 0, background_hosted_flags( client->pid ), 0, NULL, 0 );
     LIST_FOR_EACH_ENTRY_SAFE( open, next, &pending_opens, struct pending_open, entry )
     {
         if (client->proc->connections >= BROKER_CONNECTIONS_PER_PROCESS) break;
@@ -1054,6 +1123,7 @@ void relay_timer(void)
                     0, 0, NULL, 0 );
         free( open );
     }
+    background_timer( now );
     LIST_FOR_EACH_ENTRY( conn, &connections, struct connection, entry )
     {
         for (side = 0; side < 2; side++)
