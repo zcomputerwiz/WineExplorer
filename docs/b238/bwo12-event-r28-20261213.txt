@@ -1,0 +1,742 @@
+BWO-12 event case, lab round 28 (lab overlay of the fresh install; never an image). Before: the file case (Wine claude/bwo12-dup-handle 88893cb4, server and ntdll.so); after: the event case (Wine claude/bwo12-event 19031787 on 88893cb4). The round 27 setup (a session 0 pipe server, a wineuser client; event, read-only file, read-write temporary file), and for the event (manual reset, not signaled) the server waits, resets, sets and pulses through the duplicate while the client sets, resets and reports its own handle's state on the server's commands over the pipe; a second duplicate asked with SYNCHRONIZE only. Probe: scripts/bwo11-pipe-probe.c (as on this branch). Widths: server 64 client 64, 32/32, 64/32, impersonating and as itself.
+
+Reading: before, the event duplicate fails with 50 (file rows as in round 27). After, the duplicate is an Event with the source's access (0x1f0003); not signaled at first (258); the client's set is seen here (0), session 0's reset by the client (258), a wait blocked here ends on the client's set (0, after the 1 s it was blocked), session 0's set is seen by the client (0) and its pulse leaves the client's manual event not signaled (258); the SYNCHRONIZE-only duplicate (0x100000) cannot set (5). The file rows are unchanged from round 27. No references are left when the sessions end ("0 references dropped").
+
+A first try of this round stalled on the before pairing 32/32 after the server's last row (the server ended normally; the client's output went through a pipe that a process of the session kept open, so the guest waited until the lab's 30 min limit and the client's output was lost). The guest now writes the client's output to a file, bounds both ends with timeout -k, records the session's processes if the client does not end cleanly, and ends the session's server after each pairing; in the run below every pairing ended with rc 0, so the stall did not come back and its cause is unknown.
+
+server /opt/wobcd/wineserver.bwo12 ntdll /opt/wobcd/ntdll.so.bwo12
+=== before dup server 64 client 64
+ROW client-local open 0x1000 | ok granted 0x1000
+ROW client-local open 0x400 | ok granted 0x1400
+ROW client-local open 0x10 | ok granted 0x10
+ROW client-local open 0x1 | ok granted 0x1
+ROW client-local open 0x100000 | ok granted 0x100000
+ROW client-local open 0x2000000 | ok granted 0x1fffff
+ROW client handles | event 000000000000001c (0x001f0003) file 0000000000000020 (0x00120089) rwfile 0000000000000024 (0x0013019f)
+ROW client own id | 16712 1c 20 24
+ROW client reply | done
+rc 0
+server rc 0
+ROW listening | \\.\pipe\lrpc\wexbwo12ebefores64c64
+ROW client says | pid 16712 1c 20 24
+ROW pipe client id | 16712
+ROW ids agree | yes
+ROW impersonating open 0x1000 | ok granted 0x1000
+ROW impersonating open 0x400 | ok granted 0x1400
+ROW impersonating open 0x10 | ok granted 0x10
+ROW impersonating open 0x1 | ok granted 0x1
+ROW impersonating open 0x100000 | ok granted 0x100000
+ROW impersonating open 0x2000000 | ok granted 0x13ffff
+ROW impersonating image | Z:\opt\wobcd\bwo11pipe64.exe
+ROW impersonating basic | status 0x00000000 pid 16712
+ROW impersonating session | ok 6722
+ROW impersonating times | ok 0
+ROW impersonating protection | status 0x00000000 byte 0x00
+ROW impersonating wait | 258
+ROW impersonating token query | ok 0
+ROW impersonating dup-open | ok granted 0x00100040 wait 258
+ROW impersonating dup event | error 50
+ROW impersonating event dup | error 50
+ROW impersonating dup-open | ok granted 0x00100040 wait 258
+ROW impersonating dup file | ok type File access 0x00120089 (status 0x00000000)
+ROW impersonating dup file read | ok 0 (1 byte)
+ROW impersonating dup file write | error 5 (0 byte)
+ROW impersonating dup file ask-rw | ok type File access 0x00120089 (status 0x00000000)
+ROW impersonating dup file ask-rw read | ok 0 (1 byte)
+ROW impersonating dup file ask-rw write | error 5 (0 byte)
+ROW impersonating dup file ask-read | ok type File access 0x00120089 (status 0x00000000)
+ROW impersonating dup file ask-read read | ok 0 (1 byte)
+ROW impersonating dup file ask-read write | error 5 (0 byte)
+ROW impersonating dup-open | ok granted 0x00100040 wait 258
+ROW impersonating dup rwfile | ok type File access 0x0013019f (status 0x00000000)
+ROW impersonating dup rwfile read | ok 0 (1 byte)
+ROW impersonating dup rwfile write | ok 0 (1 byte)
+ROW impersonating dup rwfile ask-rw | ok type File access 0x0012019f (status 0x00000000)
+ROW impersonating dup rwfile ask-rw read | ok 0 (1 byte)
+ROW impersonating dup rwfile ask-rw write | ok 0 (1 byte)
+ROW impersonating dup rwfile ask-read | ok type File access 0x00120089 (status 0x00000000)
+ROW impersonating dup rwfile ask-read read | ok 0 (1 byte)
+ROW impersonating dup rwfile ask-read write | error 5 (0 byte)
+ROW self open 0x1000 | ok granted 0x1000
+ROW self open 0x400 | ok granted 0x1400
+ROW self open 0x10 | ok granted 0x10
+ROW self open 0x1 | ok granted 0x1
+ROW self open 0x100000 | ok granted 0x100000
+ROW self open 0x2000000 | ok granted 0x13ffff
+ROW self image | Z:\opt\wobcd\bwo11pipe64.exe
+ROW self basic | status 0x00000000 pid 16712
+ROW self session | ok 6722
+ROW self times | ok 0
+ROW self protection | status 0x00000000 byte 0x00
+ROW self wait | 258
+ROW self token query | ok 0
+ROW self dup-open | ok granted 0x00100040 wait 258
+ROW self dup event | error 50
+ROW self event dup | error 50
+ROW self dup-open | ok granted 0x00100040 wait 258
+ROW self dup file | ok type File access 0x00120089 (status 0x00000000)
+ROW self dup file read | ok 0 (1 byte)
+ROW self dup file write | error 5 (0 byte)
+ROW self dup file ask-rw | ok type File access 0x00120089 (status 0x00000000)
+ROW self dup file ask-rw read | ok 0 (1 byte)
+ROW self dup file ask-rw write | error 5 (0 byte)
+ROW self dup file ask-read | ok type File access 0x00120089 (status 0x00000000)
+ROW self dup file ask-read read | ok 0 (1 byte)
+ROW self dup file ask-read write | error 5 (0 byte)
+ROW self dup-open | ok granted 0x00100040 wait 258
+ROW self dup rwfile | ok type File access 0x0013019f (status 0x00000000)
+ROW self dup rwfile read | ok 0 (1 byte)
+ROW self dup rwfile write | ok 0 (1 byte)
+ROW self dup rwfile ask-rw | ok type File access 0x0012019f (status 0x00000000)
+ROW self dup rwfile ask-rw read | ok 0 (1 byte)
+ROW self dup rwfile ask-rw write | ok 0 (1 byte)
+ROW self dup rwfile ask-read | ok type File access 0x00120089 (status 0x00000000)
+ROW self dup rwfile ask-read read | ok 0 (1 byte)
+ROW self dup rwfile ask-read write | error 5 (0 byte)
+ROW launch impersonating | error 5
+ROW launch self | ok exit 3
+=== before dup server 32 client 32
+ROW client-local open 0x1000 | ok granted 0x1000
+ROW client-local open 0x400 | ok granted 0x1400
+ROW client-local open 0x10 | ok granted 0x10
+ROW client-local open 0x1 | ok granted 0x1
+ROW client-local open 0x100000 | ok granted 0x100000
+ROW client-local open 0x2000000 | ok granted 0x1fffff
+ROW client handles | event 00000028 (0x001f0003) file 0000002c (0x00120089) rwfile 00000030 (0x0013019f)
+ROW client own id | 16728 28 2c 30
+ROW client reply | done
+rc 0
+server rc 0
+ROW listening | \\.\pipe\lrpc\wexbwo12ebefores32c32
+ROW client says | pid 16728 28 2c 30
+ROW pipe client id | 16728
+ROW ids agree | yes
+ROW impersonating open 0x1000 | ok granted 0x1000
+ROW impersonating open 0x400 | ok granted 0x1400
+ROW impersonating open 0x10 | ok granted 0x10
+ROW impersonating open 0x1 | ok granted 0x1
+ROW impersonating open 0x100000 | ok granted 0x100000
+ROW impersonating open 0x2000000 | ok granted 0x13ffff
+ROW impersonating image | Z:\opt\wobcd\bwo11pipe32.exe
+ROW impersonating basic | status 0x00000000 pid 16728
+ROW impersonating session | ok 6723
+ROW impersonating times | ok 0
+ROW impersonating protection | status 0x00000000 byte 0x00
+ROW impersonating wait | 258
+ROW impersonating token query | ok 0
+ROW impersonating dup-open | ok granted 0x00100040 wait 258
+ROW impersonating dup event | error 50
+ROW impersonating event dup | error 50
+ROW impersonating dup-open | ok granted 0x00100040 wait 258
+ROW impersonating dup file | ok type File access 0x00120089 (status 0x00000000)
+ROW impersonating dup file read | ok 0 (1 byte)
+ROW impersonating dup file write | error 5 (0 byte)
+ROW impersonating dup file ask-rw | ok type File access 0x00120089 (status 0x00000000)
+ROW impersonating dup file ask-rw read | ok 0 (1 byte)
+ROW impersonating dup file ask-rw write | error 5 (0 byte)
+ROW impersonating dup file ask-read | ok type File access 0x00120089 (status 0x00000000)
+ROW impersonating dup file ask-read read | ok 0 (1 byte)
+ROW impersonating dup file ask-read write | error 5 (0 byte)
+ROW impersonating dup-open | ok granted 0x00100040 wait 258
+ROW impersonating dup rwfile | ok type File access 0x0013019f (status 0x00000000)
+ROW impersonating dup rwfile read | ok 0 (1 byte)
+ROW impersonating dup rwfile write | ok 0 (1 byte)
+ROW impersonating dup rwfile ask-rw | ok type File access 0x0012019f (status 0x00000000)
+ROW impersonating dup rwfile ask-rw read | ok 0 (1 byte)
+ROW impersonating dup rwfile ask-rw write | ok 0 (1 byte)
+ROW impersonating dup rwfile ask-read | ok type File access 0x00120089 (status 0x00000000)
+ROW impersonating dup rwfile ask-read read | ok 0 (1 byte)
+ROW impersonating dup rwfile ask-read write | error 5 (0 byte)
+ROW self open 0x1000 | ok granted 0x1000
+ROW self open 0x400 | ok granted 0x1400
+ROW self open 0x10 | ok granted 0x10
+ROW self open 0x1 | ok granted 0x1
+ROW self open 0x100000 | ok granted 0x100000
+ROW self open 0x2000000 | ok granted 0x13ffff
+ROW self image | Z:\opt\wobcd\bwo11pipe32.exe
+ROW self basic | status 0x00000000 pid 16728
+ROW self session | ok 6723
+ROW self times | ok 0
+ROW self protection | status 0x00000000 byte 0x00
+ROW self wait | 258
+ROW self token query | ok 0
+ROW self dup-open | ok granted 0x00100040 wait 258
+ROW self dup event | error 50
+ROW self event dup | error 50
+ROW self dup-open | ok granted 0x00100040 wait 258
+ROW self dup file | ok type File access 0x00120089 (status 0x00000000)
+ROW self dup file read | ok 0 (1 byte)
+ROW self dup file write | error 5 (0 byte)
+ROW self dup file ask-rw | ok type File access 0x00120089 (status 0x00000000)
+ROW self dup file ask-rw read | ok 0 (1 byte)
+ROW self dup file ask-rw write | error 5 (0 byte)
+ROW self dup file ask-read | ok type File access 0x00120089 (status 0x00000000)
+ROW self dup file ask-read read | ok 0 (1 byte)
+ROW self dup file ask-read write | error 5 (0 byte)
+ROW self dup-open | ok granted 0x00100040 wait 258
+ROW self dup rwfile | ok type File access 0x0013019f (status 0x00000000)
+ROW self dup rwfile read | ok 0 (1 byte)
+ROW self dup rwfile write | ok 0 (1 byte)
+ROW self dup rwfile ask-rw | ok type File access 0x0012019f (status 0x00000000)
+ROW self dup rwfile ask-rw read | ok 0 (1 byte)
+ROW self dup rwfile ask-rw write | ok 0 (1 byte)
+ROW self dup rwfile ask-read | ok type File access 0x00120089 (status 0x00000000)
+ROW self dup rwfile ask-read read | ok 0 (1 byte)
+ROW self dup rwfile ask-read write | error 5 (0 byte)
+ROW launch impersonating | error 5
+ROW launch self | ok exit 3
+=== before dup server 64 client 32
+wineserver: process 8008 has no right to set the user shared data's version
+session0: process 8018 collects session 0's launches
+8034:err:service:load_one_service Error 2 reading registry key for service L"Winedevice1" - skipping
+8034:err:service:load_one_service Error 2 reading registry key for service L"Winedevice1" - skipping
+8034:err:service:load_one_service Error 2 reading registry key for service L"Winedevice2" - skipping
+8034:err:service:load_one_service Error 2 reading registry key for service L"Winedevice2" - skipping
+ROW client-local open 0x1000 | ok granted 0x1000
+ROW client-local open 0x400 | ok granted 0x1400
+ROW client-local open 0x10 | ok granted 0x10
+ROW client-local open 0x1 | ok granted 0x1
+ROW client-local open 0x100000 | ok granted 0x100000
+ROW client-local open 0x2000000 | ok granted 0x1fffff
+ROW client handles | event 00000028 (0x001f0003) file 0000002c (0x00120089) rwfile 00000030 (0x0013019f)
+ROW client own id | 32984 28 2c 30
+x0: FIXME: a duplicate for session 0 of a Event handle is not supported
+session0: launch 1 from session 0's process 03d8 queued
+session0: launch 1 started suspended: pid 80e0 tid 80e4
+session0: launch 1 (pid 80e0) runs
+error: XDG_RUNTIME_DIR is invalid or not set in the environment.
+80f4:err:winediag:nodrv_CreateWindow Application tried to create a window, but no driver could be loaded.
+80f4:err:winediag:nodrv_CreateWindow L"The explorer process failed to start."
+80f4:err:systray:initialize_systray Could not create tray window
+80ec:err:winediag:nodrv_CreateWindow Application tried to create a window, but no driver could be loaded.
+80ec:err:winediag:nodrv_CreateWindow L"Make sure that your display server is running and that its variables are set."
+ROW client reply | done
+rc 0
+server rc 0
+ROW listening | \\.\pipe\lrpc\wexbwo12ebefores64c32
+ROW client says | pid 32984 28 2c 30
+ROW pipe client id | 32984
+ROW ids agree | yes
+ROW impersonating open 0x1000 | ok granted 0x1000
+ROW impersonating open 0x400 | ok granted 0x1400
+ROW impersonating open 0x10 | ok granted 0x10
+ROW impersonating open 0x1 | ok granted 0x1
+ROW impersonating open 0x100000 | ok granted 0x100000
+ROW impersonating open 0x2000000 | ok granted 0x13ffff
+ROW impersonating image | Z:\opt\wobcd\bwo11pipe32.exe
+ROW impersonating basic | status 0x00000000 pid 32984
+ROW impersonating session | ok 6725
+ROW impersonating times | ok 0
+ROW impersonating protection | status 0x00000000 byte 0x00
+ROW impersonating wait | 258
+ROW impersonating token query | ok 0
+ROW impersonating dup-open | ok granted 0x00100040 wait 258
+ROW impersonating dup event | error 50
+ROW impersonating event dup | error 50
+ROW impersonating dup-open | ok granted 0x00100040 wait 258
+ROW impersonating dup file | ok type File access 0x00120089 (status 0x00000000)
+ROW impersonating dup file read | ok 0 (1 byte)
+ROW impersonating dup file write | error 5 (0 byte)
+ROW impersonating dup file ask-rw | ok type File access 0x00120089 (status 0x00000000)
+ROW impersonating dup file ask-rw read | ok 0 (1 byte)
+ROW impersonating dup file ask-rw write | error 5 (0 byte)
+ROW impersonating dup file ask-read | ok type File access 0x00120089 (status 0x00000000)
+ROW impersonating dup file ask-read read | ok 0 (1 byte)
+ROW impersonating dup file ask-read write | error 5 (0 byte)
+ROW impersonating dup-open | ok granted 0x00100040 wait 258
+ROW impersonating dup rwfile | ok type File access 0x0013019f (status 0x00000000)
+ROW impersonating dup rwfile read | ok 0 (1 byte)
+ROW impersonating dup rwfile write | ok 0 (1 byte)
+ROW impersonating dup rwfile ask-rw | ok type File access 0x0012019f (status 0x00000000)
+ROW impersonating dup rwfile ask-rw read | ok 0 (1 byte)
+ROW impersonating dup rwfile ask-rw write | ok 0 (1 byte)
+ROW impersonating dup rwfile ask-read | ok type File access 0x00120089 (status 0x00000000)
+ROW impersonating dup rwfile ask-read read | ok 0 (1 byte)
+ROW impersonating dup rwfile ask-read write | error 5 (0 byte)
+ROW self open 0x1000 | ok granted 0x1000
+ROW self open 0x400 | ok granted 0x1400
+ROW self open 0x10 | ok granted 0x10
+ROW self open 0x1 | ok granted 0x1
+ROW self open 0x100000 | ok granted 0x100000
+ROW self open 0x2000000 | ok granted 0x13ffff
+ROW self image | Z:\opt\wobcd\bwo11pipe32.exe
+ROW self basic | status 0x00000000 pid 32984
+ROW self session | ok 6725
+ROW self times | ok 0
+ROW self protection | status 0x00000000 byte 0x00
+ROW self wait | 258
+ROW self token query | ok 0
+ROW self dup-open | ok granted 0x00100040 wait 258
+ROW self dup event | error 50
+ROW self event dup | error 50
+ROW self dup-open | ok granted 0x00100040 wait 258
+ROW self dup file | ok type File access 0x00120089 (status 0x00000000)
+ROW self dup file read | ok 0 (1 byte)
+ROW self dup file write | error 5 (0 byte)
+ROW self dup file ask-rw | ok type File access 0x00120089 (status 0x00000000)
+ROW self dup file ask-rw read | ok 0 (1 byte)
+ROW self dup file ask-rw write | error 5 (0 byte)
+ROW self dup file ask-read | ok type File access 0x00120089 (status 0x00000000)
+ROW self dup file ask-read read | ok 0 (1 byte)
+ROW self dup file ask-read write | error 5 (0 byte)
+ROW self dup-open | ok granted 0x00100040 wait 258
+ROW self dup rwfile | ok type File access 0x0013019f (status 0x00000000)
+ROW self dup rwfile read | ok 0 (1 byte)
+ROW self dup rwfile write | ok 0 (1 byte)
+ROW self dup rwfile ask-rw | ok type File access 0x0012019f (status 0x00000000)
+ROW self dup rwfile ask-rw read | ok 0 (1 byte)
+ROW self dup rwfile ask-rw write | ok 0 (1 byte)
+ROW self dup rwfile ask-read | ok type File access 0x00120089 (status 0x00000000)
+ROW self dup rwfile ask-read read | ok 0 (1 byte)
+ROW self dup rwfile ask-read write | error 5 (0 byte)
+ROW launch impersonating | error 5
+ROW launch self | ok exit 3
+--- before: owner and session 0 log lines
+      1 x0: link to peer pid 1918 (uid 1001, session 6722) lost: 0 references wait for it
+      1 x0: link to peer pid 2112 (uid 1001, session 6723) lost: 0 references wait for it
+      1 x0: link to peer pid 2455 (uid 1001, session 6725) lost: 0 references wait for it
+      1 x0: peer pid 1918 (uid 1001, session 6722) ended (its server is gone): 0 references dropped, 0 held ones dead
+      1 x0: peer pid 2112 (uid 1001, session 6723) ended (its server is gone): 0 references dropped, 0 held ones dead
+      1 x0: peer pid 2455 (uid 1001, session 6725) ended (its server is gone): 0 references dropped, 0 held ones dead
+      1 x3: FIXME: request 34 on a session's process is not supported in session 0
+server /opt/wobcd/wineserver.bwo12e ntdll /opt/wobcd/ntdll.so.bwo12e
+=== after dup server 64 client 64
+wineserver: process 8008 has no right to set the user shared data's version
+session0: process 8018 collects session 0's launches
+8034:err:service:load_one_service Error 2 reading registry key for service L"Winedevice1" - skipping
+8034:err:service:load_one_service Error 2 reading registry key for service L"Winedevice1" - skipping
+8034:err:service:load_one_service Error 2 reading registry key for service L"Winedevice2" - skipping
+8034:err:service:load_one_service Error 2 reading registry key for service L"Winedevice2" - skipping
+ROW client-local open 0x1000 | ok granted 0x1000
+ROW client-local open 0x400 | ok granted 0x1400
+ROW client-local open 0x10 | ok granted 0x10
+ROW client-local open 0x1 | ok granted 0x1
+ROW client-local open 0x100000 | ok granted 0x100000
+ROW client-local open 0x2000000 | ok granted 0x1fffff
+ROW client handles | event 000000000000001c (0x001f0003) file 0000000000000020 (0x00120089) rwfile 0000000000000024 (0x0013019f)
+ROW client own id | 32768 1c 20 24
+session0: launch 1 from session 0's process 02f0 queued
+session0: launch 1 started suspended: pid 80d8 tid 80dc
+session0: launch 1 (pid 80d8) runs
+error: XDG_RUNTIME_DIR is invalid or not set in the environment.
+80ec:err:winediag:nodrv_CreateWindow Application tried to create a window, but no driver could be loaded.
+80ec:err:winediag:nodrv_CreateWindow L"The explorer process failed to start."
+80ec:err:systray:initialize_systray Could not create tray window
+80e4:err:winediag:nodrv_CreateWindow Application tried to create a window, but no driver could be loaded.
+80e4:err:winediag:nodrv_CreateWindow L"Make sure that your display server is running and that its variables are set."
+ROW client reply | done
+rc 0
+server rc 0
+ROW listening | \\.\pipe\lrpc\wexbwo12eafters64c64
+ROW client says | pid 32768 1c 20 24
+ROW pipe client id | 32768
+ROW ids agree | yes
+ROW impersonating open 0x1000 | ok granted 0x1000
+ROW impersonating open 0x400 | ok granted 0x1400
+ROW impersonating open 0x10 | ok granted 0x10
+ROW impersonating open 0x1 | ok granted 0x1
+ROW impersonating open 0x100000 | ok granted 0x100000
+ROW impersonating open 0x2000000 | ok granted 0x13ffff
+ROW impersonating image | Z:\opt\wobcd\bwo11pipe64.exe
+ROW impersonating basic | status 0x00000000 pid 32768
+ROW impersonating session | ok 6787
+ROW impersonating times | ok 0
+ROW impersonating protection | status 0x00000000 byte 0x00
+ROW impersonating wait | 258
+ROW impersonating token query | ok 0
+ROW impersonating dup-open | ok granted 0x00100040 wait 258
+ROW impersonating dup event | ok type Event access 0x001f0003 (status 0x00000000)
+ROW impersonating event dup | ok access 0x001f0003
+ROW impersonating event wait before | 258
+ROW impersonating event client set | set ok
+ROW impersonating event wait after client set | 0
+ROW impersonating event reset here | ok 0
+ROW impersonating event client state after reset here | wait 258
+ROW impersonating event wait after reset here | 258
+ROW impersonating event client set while waiting | set ok
+ROW impersonating event blocked wait | 0 after >=1 s
+ROW impersonating event client reset | reset ok
+ROW impersonating event wait after client reset | 258
+ROW impersonating event set here | ok 0
+ROW impersonating event wait after set here | 0
+ROW impersonating event client state after set here | wait 0
+ROW impersonating event client reset again | reset ok
+ROW impersonating event pulse here | ok 0
+ROW impersonating event client state after pulse | wait 258
+ROW impersonating event dup ask-sync | ok access 0x00100000
+ROW impersonating event ask-sync set | error 5
+ROW impersonating event ask-sync wait | 258
+ROW impersonating dup-open | ok granted 0x00100040 wait 258
+ROW impersonating dup file | ok type File access 0x00120089 (status 0x00000000)
+ROW impersonating dup file read | ok 0 (1 byte)
+ROW impersonating dup file write | error 5 (0 byte)
+ROW impersonating dup file ask-rw | ok type File access 0x00120089 (status 0x00000000)
+ROW impersonating dup file ask-rw read | ok 0 (1 byte)
+ROW impersonating dup file ask-rw write | error 5 (0 byte)
+ROW impersonating dup file ask-read | ok type File access 0x00120089 (status 0x00000000)
+ROW impersonating dup file ask-read read | ok 0 (1 byte)
+ROW impersonating dup file ask-read write | error 5 (0 byte)
+ROW impersonating dup-open | ok granted 0x00100040 wait 258
+ROW impersonating dup rwfile | ok type File access 0x0013019f (status 0x00000000)
+ROW impersonating dup rwfile read | ok 0 (1 byte)
+ROW impersonating dup rwfile write | ok 0 (1 byte)
+ROW impersonating dup rwfile ask-rw | ok type File access 0x0012019f (status 0x00000000)
+ROW impersonating dup rwfile ask-rw read | ok 0 (1 byte)
+ROW impersonating dup rwfile ask-rw write | ok 0 (1 byte)
+ROW impersonating dup rwfile ask-read | ok type File access 0x00120089 (status 0x00000000)
+ROW impersonating dup rwfile ask-read read | ok 0 (1 byte)
+ROW impersonating dup rwfile ask-read write | error 5 (0 byte)
+ROW self open 0x1000 | ok granted 0x1000
+ROW self open 0x400 | ok granted 0x1400
+ROW self open 0x10 | ok granted 0x10
+ROW self open 0x1 | ok granted 0x1
+ROW self open 0x100000 | ok granted 0x100000
+ROW self open 0x2000000 | ok granted 0x13ffff
+ROW self image | Z:\opt\wobcd\bwo11pipe64.exe
+ROW self basic | status 0x00000000 pid 32768
+ROW self session | ok 6787
+ROW self times | ok 0
+ROW self protection | status 0x00000000 byte 0x00
+ROW self wait | 258
+ROW self token query | ok 0
+ROW self dup-open | ok granted 0x00100040 wait 258
+ROW self dup event | ok type Event access 0x001f0003 (status 0x00000000)
+ROW self event dup | ok access 0x001f0003
+ROW self event wait before | 258
+ROW self event client set | set ok
+ROW self event wait after client set | 0
+ROW self event reset here | ok 0
+ROW self event client state after reset here | wait 258
+ROW self event wait after reset here | 258
+ROW self event client set while waiting | set ok
+ROW self event blocked wait | 0 after >=1 s
+ROW self event client reset | reset ok
+ROW self event wait after client reset | 258
+ROW self event set here | ok 0
+ROW self event wait after set here | 0
+ROW self event client state after set here | wait 0
+ROW self event client reset again | reset ok
+ROW self event pulse here | ok 0
+ROW self event client state after pulse | wait 258
+ROW self event dup ask-sync | ok access 0x00100000
+ROW self event ask-sync set | error 5
+ROW self event ask-sync wait | 258
+ROW self dup-open | ok granted 0x00100040 wait 258
+ROW self dup file | ok type File access 0x00120089 (status 0x00000000)
+ROW self dup file read | ok 0 (1 byte)
+ROW self dup file write | error 5 (0 byte)
+ROW self dup file ask-rw | ok type File access 0x00120089 (status 0x00000000)
+ROW self dup file ask-rw read | ok 0 (1 byte)
+ROW self dup file ask-rw write | error 5 (0 byte)
+ROW self dup file ask-read | ok type File access 0x00120089 (status 0x00000000)
+ROW self dup file ask-read read | ok 0 (1 byte)
+ROW self dup file ask-read write | error 5 (0 byte)
+ROW self dup-open | ok granted 0x00100040 wait 258
+ROW self dup rwfile | ok type File access 0x0013019f (status 0x00000000)
+ROW self dup rwfile read | ok 0 (1 byte)
+ROW self dup rwfile write | ok 0 (1 byte)
+ROW self dup rwfile ask-rw | ok type File access 0x0012019f (status 0x00000000)
+ROW self dup rwfile ask-rw read | ok 0 (1 byte)
+ROW self dup rwfile ask-rw write | ok 0 (1 byte)
+ROW self dup rwfile ask-read | ok type File access 0x00120089 (status 0x00000000)
+ROW self dup rwfile ask-read read | ok 0 (1 byte)
+ROW self dup rwfile ask-read write | error 5 (0 byte)
+ROW launch impersonating | error 5
+ROW launch self | ok exit 3
+=== after dup server 32 client 32
+wineserver: process 8008 has no right to set the user shared data's version
+session0: process 8018 collects session 0's launches
+8034:err:service:load_one_service Error 2 reading registry key for service L"Winedevice1" - skipping
+8034:err:service:load_one_service Error 2 reading registry key for service L"Winedevice1" - skipping
+8034:err:service:load_one_service Error 2 reading registry key for service L"Winedevice2" - skipping
+8034:err:service:load_one_service Error 2 reading registry key for service L"Winedevice2" - skipping
+ROW client-local open 0x1000 | ok granted 0x1000
+ROW client-local open 0x400 | ok granted 0x1400
+ROW client-local open 0x10 | ok granted 0x10
+ROW client-local open 0x1 | ok granted 0x1
+ROW client-local open 0x100000 | ok granted 0x100000
+ROW client-local open 0x2000000 | ok granted 0x1fffff
+ROW client handles | event 00000028 (0x001f0003) file 0000002c (0x00120089) rwfile 00000030 (0x0013019f)
+ROW client own id | 32984 28 2c 30
+session0: launch 1 from session 0's process 03cc queued
+session0: launch 1 started suspended: pid 80e0 tid 80e4
+session0: launch 1 (pid 80e0) runs
+error: XDG_RUNTIME_DIR is invalid or not set in the environment.
+80f4:err:winediag:nodrv_CreateWindow Application tried to create a window, but no driver could be loaded.
+80f4:err:winediag:nodrv_CreateWindow L"The explorer process failed to start."
+80f4:err:systray:initialize_systray Could not create tray window
+80ec:err:winediag:nodrv_CreateWindow Application tried to create a window, but no driver could be loaded.
+80ec:err:winediag:nodrv_CreateWindow L"Make sure that your display server is running and that its variables are set."
+ROW client reply | done
+rc 0
+server rc 0
+ROW listening | \\.\pipe\lrpc\wexbwo12eafters32c32
+ROW client says | pid 32984 28 2c 30
+ROW pipe client id | 32984
+ROW ids agree | yes
+ROW impersonating open 0x1000 | ok granted 0x1000
+ROW impersonating open 0x400 | ok granted 0x1400
+ROW impersonating open 0x10 | ok granted 0x10
+ROW impersonating open 0x1 | ok granted 0x1
+ROW impersonating open 0x100000 | ok granted 0x100000
+ROW impersonating open 0x2000000 | ok granted 0x13ffff
+ROW impersonating image | Z:\opt\wobcd\bwo11pipe32.exe
+ROW impersonating basic | status 0x00000000 pid 32984
+ROW impersonating session | ok 6788
+ROW impersonating times | ok 0
+ROW impersonating protection | status 0x00000000 byte 0x00
+ROW impersonating wait | 258
+ROW impersonating token query | ok 0
+ROW impersonating dup-open | ok granted 0x00100040 wait 258
+ROW impersonating dup event | ok type Event access 0x001f0003 (status 0x00000000)
+ROW impersonating event dup | ok access 0x001f0003
+ROW impersonating event wait before | 258
+ROW impersonating event client set | set ok
+ROW impersonating event wait after client set | 0
+ROW impersonating event reset here | ok 0
+ROW impersonating event client state after reset here | wait 258
+ROW impersonating event wait after reset here | 258
+ROW impersonating event client set while waiting | set ok
+ROW impersonating event blocked wait | 0 after >=1 s
+ROW impersonating event client reset | reset ok
+ROW impersonating event wait after client reset | 258
+ROW impersonating event set here | ok 0
+ROW impersonating event wait after set here | 0
+ROW impersonating event client state after set here | wait 0
+ROW impersonating event client reset again | reset ok
+ROW impersonating event pulse here | ok 0
+ROW impersonating event client state after pulse | wait 258
+ROW impersonating event dup ask-sync | ok access 0x00100000
+ROW impersonating event ask-sync set | error 5
+ROW impersonating event ask-sync wait | 258
+ROW impersonating dup-open | ok granted 0x00100040 wait 258
+ROW impersonating dup file | ok type File access 0x00120089 (status 0x00000000)
+ROW impersonating dup file read | ok 0 (1 byte)
+ROW impersonating dup file write | error 5 (0 byte)
+ROW impersonating dup file ask-rw | ok type File access 0x00120089 (status 0x00000000)
+ROW impersonating dup file ask-rw read | ok 0 (1 byte)
+ROW impersonating dup file ask-rw write | error 5 (0 byte)
+ROW impersonating dup file ask-read | ok type File access 0x00120089 (status 0x00000000)
+ROW impersonating dup file ask-read read | ok 0 (1 byte)
+ROW impersonating dup file ask-read write | error 5 (0 byte)
+ROW impersonating dup-open | ok granted 0x00100040 wait 258
+ROW impersonating dup rwfile | ok type File access 0x0013019f (status 0x00000000)
+ROW impersonating dup rwfile read | ok 0 (1 byte)
+ROW impersonating dup rwfile write | ok 0 (1 byte)
+ROW impersonating dup rwfile ask-rw | ok type File access 0x0012019f (status 0x00000000)
+ROW impersonating dup rwfile ask-rw read | ok 0 (1 byte)
+ROW impersonating dup rwfile ask-rw write | ok 0 (1 byte)
+ROW impersonating dup rwfile ask-read | ok type File access 0x00120089 (status 0x00000000)
+ROW impersonating dup rwfile ask-read read | ok 0 (1 byte)
+ROW impersonating dup rwfile ask-read write | error 5 (0 byte)
+ROW self open 0x1000 | ok granted 0x1000
+ROW self open 0x400 | ok granted 0x1400
+ROW self open 0x10 | ok granted 0x10
+ROW self open 0x1 | ok granted 0x1
+ROW self open 0x100000 | ok granted 0x100000
+ROW self open 0x2000000 | ok granted 0x13ffff
+ROW self image | Z:\opt\wobcd\bwo11pipe32.exe
+ROW self basic | status 0x00000000 pid 32984
+ROW self session | ok 6788
+ROW self times | ok 0
+ROW self protection | status 0x00000000 byte 0x00
+ROW self wait | 258
+ROW self token query | ok 0
+ROW self dup-open | ok granted 0x00100040 wait 258
+ROW self dup event | ok type Event access 0x001f0003 (status 0x00000000)
+ROW self event dup | ok access 0x001f0003
+ROW self event wait before | 258
+ROW self event client set | set ok
+ROW self event wait after client set | 0
+ROW self event reset here | ok 0
+ROW self event client state after reset here | wait 258
+ROW self event wait after reset here | 258
+ROW self event client set while waiting | set ok
+ROW self event blocked wait | 0 after >=1 s
+ROW self event client reset | reset ok
+ROW self event wait after client reset | 258
+ROW self event set here | ok 0
+ROW self event wait after set here | 0
+ROW self event client state after set here | wait 0
+ROW self event client reset again | reset ok
+ROW self event pulse here | ok 0
+ROW self event client state after pulse | wait 258
+ROW self event dup ask-sync | ok access 0x00100000
+ROW self event ask-sync set | error 5
+ROW self event ask-sync wait | 258
+ROW self dup-open | ok granted 0x00100040 wait 258
+ROW self dup file | ok type File access 0x00120089 (status 0x00000000)
+ROW self dup file read | ok 0 (1 byte)
+ROW self dup file write | error 5 (0 byte)
+ROW self dup file ask-rw | ok type File access 0x00120089 (status 0x00000000)
+ROW self dup file ask-rw read | ok 0 (1 byte)
+ROW self dup file ask-rw write | error 5 (0 byte)
+ROW self dup file ask-read | ok type File access 0x00120089 (status 0x00000000)
+ROW self dup file ask-read read | ok 0 (1 byte)
+ROW self dup file ask-read write | error 5 (0 byte)
+ROW self dup-open | ok granted 0x00100040 wait 258
+ROW self dup rwfile | ok type File access 0x0013019f (status 0x00000000)
+ROW self dup rwfile read | ok 0 (1 byte)
+ROW self dup rwfile write | ok 0 (1 byte)
+ROW self dup rwfile ask-rw | ok type File access 0x0012019f (status 0x00000000)
+ROW self dup rwfile ask-rw read | ok 0 (1 byte)
+ROW self dup rwfile ask-rw write | ok 0 (1 byte)
+ROW self dup rwfile ask-read | ok type File access 0x00120089 (status 0x00000000)
+ROW self dup rwfile ask-read read | ok 0 (1 byte)
+ROW self dup rwfile ask-read write | error 5 (0 byte)
+ROW launch impersonating | error 5
+ROW launch self | ok exit 3
+=== after dup server 64 client 32
+wineserver: process 8008 has no right to set the user shared data's version
+session0: process 8018 collects session 0's launches
+8034:err:service:load_one_service Error 2 reading registry key for service L"Winedevice1" - skipping
+8034:err:service:load_one_service Error 2 reading registry key for service L"Winedevice1" - skipping
+8034:err:service:load_one_service Error 2 reading registry key for service L"Winedevice2" - skipping
+8034:err:service:load_one_service Error 2 reading registry key for service L"Winedevice2" - skipping
+ROW client-local open 0x1000 | ok granted 0x1000
+ROW client-local open 0x400 | ok granted 0x1400
+ROW client-local open 0x10 | ok granted 0x10
+ROW client-local open 0x1 | ok granted 0x1
+ROW client-local open 0x100000 | ok granted 0x100000
+ROW client-local open 0x2000000 | ok granted 0x1fffff
+ROW client handles | event 00000028 (0x001f0003) file 0000002c (0x00120089) rwfile 00000030 (0x0013019f)
+ROW client own id | 32984 28 2c 30
+session0: launch 1 from session 0's process 04a8 queued
+session0: launch 1 started suspended: pid 80e0 tid 80e4
+session0: launch 1 (pid 80e0) runs
+error: XDG_RUNTIME_DIR is invalid or not set in the environment.
+80f4:err:winediag:nodrv_CreateWindow Application tried to create a window, but no driver could be loaded.
+80f4:err:winediag:nodrv_CreateWindow L"The explorer process failed to start."
+80f4:err:systray:initialize_systray Could not create tray window
+80ec:err:winediag:nodrv_CreateWindow Application tried to create a window, but no driver could be loaded.
+80ec:err:winediag:nodrv_CreateWindow L"Make sure that your display server is running and that its variables are set."
+ROW client reply | done
+rc 0
+server rc 0
+ROW listening | \\.\pipe\lrpc\wexbwo12eafters64c32
+ROW client says | pid 32984 28 2c 30
+ROW pipe client id | 32984
+ROW ids agree | yes
+ROW impersonating open 0x1000 | ok granted 0x1000
+ROW impersonating open 0x400 | ok granted 0x1400
+ROW impersonating open 0x10 | ok granted 0x10
+ROW impersonating open 0x1 | ok granted 0x1
+ROW impersonating open 0x100000 | ok granted 0x100000
+ROW impersonating open 0x2000000 | ok granted 0x13ffff
+ROW impersonating image | Z:\opt\wobcd\bwo11pipe32.exe
+ROW impersonating basic | status 0x00000000 pid 32984
+ROW impersonating session | ok 6789
+ROW impersonating times | ok 0
+ROW impersonating protection | status 0x00000000 byte 0x00
+ROW impersonating wait | 258
+ROW impersonating token query | ok 0
+ROW impersonating dup-open | ok granted 0x00100040 wait 258
+ROW impersonating dup event | ok type Event access 0x001f0003 (status 0x00000000)
+ROW impersonating event dup | ok access 0x001f0003
+ROW impersonating event wait before | 258
+ROW impersonating event client set | set ok
+ROW impersonating event wait after client set | 0
+ROW impersonating event reset here | ok 0
+ROW impersonating event client state after reset here | wait 258
+ROW impersonating event wait after reset here | 258
+ROW impersonating event client set while waiting | set ok
+ROW impersonating event blocked wait | 0 after >=1 s
+ROW impersonating event client reset | reset ok
+ROW impersonating event wait after client reset | 258
+ROW impersonating event set here | ok 0
+ROW impersonating event wait after set here | 0
+ROW impersonating event client state after set here | wait 0
+ROW impersonating event client reset again | reset ok
+ROW impersonating event pulse here | ok 0
+ROW impersonating event client state after pulse | wait 258
+ROW impersonating event dup ask-sync | ok access 0x00100000
+ROW impersonating event ask-sync set | error 5
+ROW impersonating event ask-sync wait | 258
+ROW impersonating dup-open | ok granted 0x00100040 wait 258
+ROW impersonating dup file | ok type File access 0x00120089 (status 0x00000000)
+ROW impersonating dup file read | ok 0 (1 byte)
+ROW impersonating dup file write | error 5 (0 byte)
+ROW impersonating dup file ask-rw | ok type File access 0x00120089 (status 0x00000000)
+ROW impersonating dup file ask-rw read | ok 0 (1 byte)
+ROW impersonating dup file ask-rw write | error 5 (0 byte)
+ROW impersonating dup file ask-read | ok type File access 0x00120089 (status 0x00000000)
+ROW impersonating dup file ask-read read | ok 0 (1 byte)
+ROW impersonating dup file ask-read write | error 5 (0 byte)
+ROW impersonating dup-open | ok granted 0x00100040 wait 258
+ROW impersonating dup rwfile | ok type File access 0x0013019f (status 0x00000000)
+ROW impersonating dup rwfile read | ok 0 (1 byte)
+ROW impersonating dup rwfile write | ok 0 (1 byte)
+ROW impersonating dup rwfile ask-rw | ok type File access 0x0012019f (status 0x00000000)
+ROW impersonating dup rwfile ask-rw read | ok 0 (1 byte)
+ROW impersonating dup rwfile ask-rw write | ok 0 (1 byte)
+ROW impersonating dup rwfile ask-read | ok type File access 0x00120089 (status 0x00000000)
+ROW impersonating dup rwfile ask-read read | ok 0 (1 byte)
+ROW impersonating dup rwfile ask-read write | error 5 (0 byte)
+ROW self open 0x1000 | ok granted 0x1000
+ROW self open 0x400 | ok granted 0x1400
+ROW self open 0x10 | ok granted 0x10
+ROW self open 0x1 | ok granted 0x1
+ROW self open 0x100000 | ok granted 0x100000
+ROW self open 0x2000000 | ok granted 0x13ffff
+ROW self image | Z:\opt\wobcd\bwo11pipe32.exe
+ROW self basic | status 0x00000000 pid 32984
+ROW self session | ok 6789
+ROW self times | ok 0
+ROW self protection | status 0x00000000 byte 0x00
+ROW self wait | 258
+ROW self token query | ok 0
+ROW self dup-open | ok granted 0x00100040 wait 258
+ROW self dup event | ok type Event access 0x001f0003 (status 0x00000000)
+ROW self event dup | ok access 0x001f0003
+ROW self event wait before | 258
+ROW self event client set | set ok
+ROW self event wait after client set | 0
+ROW self event reset here | ok 0
+ROW self event client state after reset here | wait 258
+ROW self event wait after reset here | 258
+ROW self event client set while waiting | set ok
+ROW self event blocked wait | 0 after >=1 s
+ROW self event client reset | reset ok
+ROW self event wait after client reset | 258
+ROW self event set here | ok 0
+ROW self event wait after set here | 0
+ROW self event client state after set here | wait 0
+ROW self event client reset again | reset ok
+ROW self event pulse here | ok 0
+ROW self event client state after pulse | wait 258
+ROW self event dup ask-sync | ok access 0x00100000
+ROW self event ask-sync set | error 5
+ROW self event ask-sync wait | 258
+ROW self dup-open | ok granted 0x00100040 wait 258
+ROW self dup file | ok type File access 0x00120089 (status 0x00000000)
+ROW self dup file read | ok 0 (1 byte)
+ROW self dup file write | error 5 (0 byte)
+ROW self dup file ask-rw | ok type File access 0x00120089 (status 0x00000000)
+ROW self dup file ask-rw read | ok 0 (1 byte)
+ROW self dup file ask-rw write | error 5 (0 byte)
+ROW self dup file ask-read | ok type File access 0x00120089 (status 0x00000000)
+ROW self dup file ask-read read | ok 0 (1 byte)
+ROW self dup file ask-read write | error 5 (0 byte)
+ROW self dup-open | ok granted 0x00100040 wait 258
+ROW self dup rwfile | ok type File access 0x0013019f (status 0x00000000)
+ROW self dup rwfile read | ok 0 (1 byte)
+ROW self dup rwfile write | ok 0 (1 byte)
+ROW self dup rwfile ask-rw | ok type File access 0x0012019f (status 0x00000000)
+ROW self dup rwfile ask-rw read | ok 0 (1 byte)
+ROW self dup rwfile ask-rw write | ok 0 (1 byte)
+ROW self dup rwfile ask-read | ok type File access 0x00120089 (status 0x00000000)
+ROW self dup rwfile ask-read read | ok 0 (1 byte)
+ROW self dup rwfile ask-read write | error 5 (0 byte)
+ROW launch impersonating | error 5
+ROW launch self | ok exit 3
+--- after: owner and session 0 log lines
+      1 x0: link to peer pid 2957 (uid 1001, session 6787) lost: 0 references wait for it
+      1 x0: link to peer pid 3088 (uid 1001, session 6788) lost: 0 references wait for it
+      1 x0: link to peer pid 3219 (uid 1001, session 6789) lost: 0 references wait for it
+      1 x0: peer pid 2957 (uid 1001, session 6787) ended (its server is gone): 0 references dropped, 0 held ones dead
+      1 x0: peer pid 3088 (uid 1001, session 6788) ended (its server is gone): 0 references dropped, 0 held ones dead
+      1 x0: peer pid 3219 (uid 1001, session 6789) ended (its server is gone): 0 references dropped, 0 held ones dead
+      1 x3: FIXME: request 34 on a session's process is not supported in session 0
+=== restore
+server /opt/wobcd/wineserver.shipped ntdll /opt/wobcd/ntdll.so.shipped
+shipped files restored

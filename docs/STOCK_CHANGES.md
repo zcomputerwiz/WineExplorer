@@ -9996,3 +9996,27 @@ whatever is asked and the write fails with 5; a read-write source gives 0x13019f
 write asked, DELETE not) and writes, or 0x120089 (read asked) and the write fails with 5; the event stays 50. Module
 tests with BWO-11 and BWO-12 built in, 64 and 32 bits: kernel32:process, kernel32:pipe and ntdll:om 0 failures;
 ntdll:file 8 failures, the same 8 in the unpatched tree (run as root: read-only and access-denied cases).
+
+## server: session 0 duplicates an event out of a user session's process (BWO-12 event case, Wine branch
+`claude/bwo12-event` 19031787 on the file case's 88893cb4, 2026-12-13)
+
+`include/wine/wex_session0.h` (`WEX_X_DUP_EVENT`), `server/session0_x.h` (the `dup` op returns an object),
+`server/session0_x.c` (`x_ref_add`; `WEX_X_DUP` names the new reference; `x_peer_owns_id` in a session's server),
+`server/session0_xproc.c` (`xproc_dup`'s event branch, `pcall_dup_done`'s), `server/session0_xsync.c`
+(`x_rsync_from_dup`, a stand-in without a name; a wait on two owners refused), `server/thread.c` (session 0 routes
+waits on stand-ins and ends a thread's remote waits). The event stays in its session's server, where its state is:
+the owner makes a reference for session 0 with the source handle's access intersected with the request, and
+session 0 holds X1's stand-in over it, so Set, Reset, Pulse and queries are `WEX_X_SYNC` calls and waits `WEX_X_WAIT`
+calls served by the owner, as session 0 serves X1's in the other direction. A session's server takes any thread id
+outside its own blocks from session 0 (it does not know session 0's blocks). Not duplicated: a stand-in for one of
+session 0's own Global objects (opened by name), directories (File type on Windows: a known gap), other types. The
+file case's re-open got a comment: the owner server's credentials open the inode again, the Windows rights limit it,
+and a file unlinked since works, as intended.
+
+Test: `scripts/bwo11-pipe-probe.c` (the client sets, resets and reports its event on the server's commands), lab
+round 28, the file case before and this after, server/client 64/64, 32/32 and 64/32, impersonating and as itself
+(`docs/b238/bwo12-event-r28-20261213.txt`): before 50; after, the duplicate has the source's access, sees the client's
+set (a wait already blocked ends on it), and its reset, set and pulse are what the client sees; a SYNCHRONIZE-only
+duplicate cannot set (5); file rows unchanged. Module tests with BWO-11 and BWO-12 built in, 64 and 32 bits:
+kernel32:process, ntdll:om and ntdll:sync 0 failures; kernel32:sync 1 (sync.c:340, a todo that succeeds as root),
+the same in the unpatched tree.

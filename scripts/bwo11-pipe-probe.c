@@ -22,7 +22,10 @@
  * BWO-12: the client also sends the values of an event, a file opened for reading and a temporary file opened for
  * reading and writing; the server duplicates each out of the client's process (opened for PROCESS_DUP_HANDLE |
  * SYNCHRONIZE), impersonating and as itself, with the same access and (files) asking for read and write and for
- * read only, and prints the duplicate's type and access and, for a file, a one-byte read and write through it.
+ * read only, and prints the duplicate's type and access and, for a file, a one-byte read and write through it. For
+ * the event (manual reset, not signaled) it then waits, sets, resets and pulses through the duplicate while the
+ * client sets, resets and reports its own handle's state on the server's commands over the pipe ("set", "reset",
+ * "state"; anything else ends the client).
  * Each open row prints the access the handle got (NtQueryObject), so the server's rows compare with the client's.
  * Own test program (MinGW, 64- and 32-bit), lab only. */
 #include <windows.h>
@@ -156,6 +159,96 @@ static void dup_one( const char *label, HANDLE h, ULONG_PTR value, DWORD access 
     CloseHandle( dup );
 }
 
+static HANDLE server_pipe;  /* the server's end, for its commands to the client (event rows) */
+
+/* the client does cmd ("set", "reset" or "state") on its own event and answers; the answer, or "?" */
+static const char *client_cmd( const char *cmd )
+{
+    static char answer[64];
+    DWORD n = 0;
+
+    memset( answer, 0, sizeof(answer) );
+    if (!WriteFile( server_pipe, cmd, strlen( cmd ), &n, NULL ) ||
+        !ReadFile( server_pipe, answer, sizeof(answer) - 1, &n, NULL ))
+        strcpy( answer, "?" );
+    return answer;
+}
+
+struct waiter
+{
+    HANDLE event;
+    DWORD  result, ms;
+};
+
+static DWORD WINAPI waiter_thread( void *arg )
+{
+    struct waiter *w = arg;
+    DWORD start = GetTickCount();
+
+    w->result = WaitForSingleObject( w->event, 10000 );
+    w->ms = GetTickCount() - start;
+    return 0;
+}
+
+/* BWO-12 event case: the client's manual-reset event, not signaled, duplicated into this process; its state is the
+ * client's (a set or reset on either side is seen by the other, waits here end on the client's set) */
+static void event_rows( const char *who, DWORD pid, ULONG_PTR value )
+{
+    char label[128];
+    struct waiter w;
+    HANDLE h, dup = NULL, narrow = NULL, thread;
+    BOOL ok;
+
+    if (!(h = OpenProcess( PROCESS_DUP_HANDLE | SYNCHRONIZE, FALSE, pid ))) return;
+    snprintf( label, sizeof(label), "ROW %s event", who );
+    if (!DuplicateHandle( h, (HANDLE)value, GetCurrentProcess(), &dup, 0, FALSE, DUPLICATE_SAME_ACCESS ))
+    {
+        printf( "%s dup | error %lu\n", label, GetLastError() );
+        CloseHandle( h );
+        return;
+    }
+    printf( "%s dup | ok access 0x%08lx\n", label, granted( dup ) );
+    printf( "%s wait before | %lu\n", label, WaitForSingleObject( dup, 0 ) );
+    printf( "%s client set | %s\n", label, client_cmd( "set" ) );
+    printf( "%s wait after client set | %lu\n", label, WaitForSingleObject( dup, 5000 ) );
+    ok = ResetEvent( dup );
+    printf( "%s reset here | %s %lu\n", label, ok ? "ok" : "error", ok ? 0 : GetLastError() );
+    printf( "%s client state after reset here | %s\n", label, client_cmd( "state" ) );
+    printf( "%s wait after reset here | %lu\n", label, WaitForSingleObject( dup, 0 ) );
+    /* a wait that blocks here and ends on the client's set */
+    w.event = dup;
+    w.result = ~0u;
+    w.ms = 0;
+    thread = CreateThread( NULL, 0, waiter_thread, &w, 0, NULL );
+    Sleep( 1000 );
+    printf( "%s client set while waiting | %s\n", label, client_cmd( "set" ) );
+    WaitForSingleObject( thread, 15000 );
+    CloseHandle( thread );
+    printf( "%s blocked wait | %lu after %s1 s\n", label, w.result, w.ms >= 1000 ? ">=" : "<" );
+    printf( "%s client reset | %s\n", label, client_cmd( "reset" ) );
+    printf( "%s wait after client reset | %lu\n", label, WaitForSingleObject( dup, 0 ) );
+    ok = SetEvent( dup );
+    printf( "%s set here | %s %lu\n", label, ok ? "ok" : "error", ok ? 0 : GetLastError() );
+    printf( "%s wait after set here | %lu\n", label, WaitForSingleObject( dup, 0 ) );
+    printf( "%s client state after set here | %s\n", label, client_cmd( "state" ) );
+    printf( "%s client reset again | %s\n", label, client_cmd( "reset" ) );
+    ok = PulseEvent( dup );
+    printf( "%s pulse here | %s %lu\n", label, ok ? "ok" : "error", ok ? 0 : GetLastError() );
+    printf( "%s client state after pulse | %s\n", label, client_cmd( "state" ) );
+    /* the rights: SYNCHRONIZE only asked, so no set */
+    if (DuplicateHandle( h, (HANDLE)value, GetCurrentProcess(), &narrow, SYNCHRONIZE, FALSE, 0 ))
+    {
+        printf( "%s dup ask-sync | ok access 0x%08lx\n", label, granted( narrow ) );
+        ok = SetEvent( narrow );
+        printf( "%s ask-sync set | %s %lu\n", label, ok ? "ok" : "error", ok ? 0 : GetLastError() );
+        printf( "%s ask-sync wait | %lu\n", label, WaitForSingleObject( narrow, 0 ) );
+        CloseHandle( narrow );
+    }
+    else printf( "%s dup ask-sync | error %lu\n", label, GetLastError() );
+    CloseHandle( dup );
+    CloseHandle( h );
+}
+
 static void dup_rows( const char *who, DWORD pid, const char *what, ULONG_PTR value )
 {
     char label[128];
@@ -248,6 +341,7 @@ static int do_server( const char *name )
         return 1;
     }
     printf( "ROW listening | %s\n", path );
+    server_pipe = pipe;
     if (!ConnectNamedPipe( pipe, NULL ) && GetLastError() != ERROR_PIPE_CONNECTED)
     {
         row_result( "ROW connect", FALSE );
@@ -266,6 +360,7 @@ static int do_server( const char *name )
     {
         process_rows( "impersonating", pid );
         if (event) dup_rows( "impersonating", pid, "event", event );
+        if (event) event_rows( "impersonating", pid, event );
         if (file) dup_rows( "impersonating", pid, "file", file );
         if (rwfile) dup_rows( "impersonating", pid, "rwfile", rwfile );
         RevertToSelf();
@@ -273,6 +368,7 @@ static int do_server( const char *name )
     else row_result( "ROW impersonate", FALSE );
     process_rows( "self", pid );
     if (event) dup_rows( "self", pid, "event", event );
+    if (event) event_rows( "self", pid, event );
     if (file) dup_rows( "self", pid, "file", file );
     if (rwfile) dup_rows( "self", pid, "rwfile", rwfile );
     if (ProcessIdToSessionId( pid, &session ) && session)
@@ -383,9 +479,28 @@ static int do_client( const char *name, const char *variant )
               (unsigned long long)(ULONG_PTR)file, (unsigned long long)(ULONG_PTR)rwfile );
     printf( "ROW client own id | %s\n", buf );
     WriteFile( pipe, buf, strlen( buf ), &sent, NULL );
-    memset( buf, 0, sizeof(buf) );
-    if (ReadFile( pipe, buf, sizeof(buf) - 1, &got, NULL )) printf( "ROW client reply | %s\n", buf );
-    else row_result( "ROW client reply", FALSE );
+    for (;;)
+    {
+        char answer[64];
+
+        memset( buf, 0, sizeof(buf) );
+        if (!ReadFile( pipe, buf, sizeof(buf) - 1, &got, NULL ))
+        {
+            row_result( "ROW client reply", FALSE );
+            break;
+        }
+        /* BWO-12: the server's commands on this process's event */
+        if (!strcmp( buf, "set" )) snprintf( answer, sizeof(answer), "set %s", SetEvent( event ) ? "ok" : "error" );
+        else if (!strcmp( buf, "reset" ))
+            snprintf( answer, sizeof(answer), "reset %s", ResetEvent( event ) ? "ok" : "error" );
+        else if (!strcmp( buf, "state" )) snprintf( answer, sizeof(answer), "wait %lu", WaitForSingleObject( event, 0 ) );
+        else
+        {
+            printf( "ROW client reply | %s\n", buf );
+            break;
+        }
+        WriteFile( pipe, answer, strlen( answer ), &sent, NULL );
+    }
     CloseHandle( pipe );
     if (event) CloseHandle( event );
     if (file) CloseHandle( file );
