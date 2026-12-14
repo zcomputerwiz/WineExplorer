@@ -10188,3 +10188,35 @@ A later `AssignProcessToJobObject` through the creator's clamped handle is uncha
 
 Test: `scripts/b238-pp-probe.c` `jl`, `d2` and `as` (a protected creator), session 0, 64- and 32-bit, lab servers
 before and after (`docs/b238/bwo8-jobs-r25-s0-20261213.txt`).
+
+## windows.graphics: BitmapDecoder, BitmapEncoder and BitmapTransform on WIC (BNPAD-32 step 2, Wine branch `claude/bitmap-codec` a945067a, 2026-12-14)
+
+`include/windows.graphics.imaging.idl` gains the codec interfaces, enums and runtime classes from the published contract
+(written by hand). `dlls/windows.graphics/codec.c` (new) puts them on WIC: the decoder reads what WIC reads (CreateAsync,
+CreateWithIdAsync over shcore's `CreateStreamOverRandomAccessStream`), and gives frames, packed pixel data and
+SoftwareBitmaps in any SoftwareBitmap format. The encoder writes one frame from `SetPixelData` or `SetSoftwareBitmap`, in
+the format its codec takes (Bgra8 JPEG becomes 24bppBGR). `BitmapTransform` scales (WIC scaler), then flips and rotates,
+then crops to Bounds. Codec ids are the WIC CLSIDs, PNG decoding being `CLSID_WICPngDecoder2` as on Windows; failures
+arrive through the operation with Windows' codes. Properties, thumbnails, previews, multi-frame encoding, transcoding,
+EXIF orientation, colour management and the codec enumerators are FIXME stubs. `async.c` and `async_private.idl` are
+stock copies from windows.devices.enumeration; `imaging.c` shares its WIC helpers; `private.h` gains
+`DEFINE_IINSPECTABLE_OUTER`. The module imports shcore.
+
+Test: `windows.graphics` `codec` (398 checks) passes on the Windows 11 host and in the lab at both widths; `imaging`
+unchanged (684, 0 failures). Snipping Tool's snip does not use these classes (it calls WIC directly).
+
+## d3d11 private slot 4 and msctf's handwriting routing callback: Notepad's teardown (BNPAD-41, Wine branch `claude/bnpad41-teardown` 6a62b6c4, 2026-12-14)
+
+- `dlls/d3d11/device.c` (c39f4627): slot 4 of the private compositor interface `{26c5dc23-...}` is a no-op returning
+  S_OK, like slot 3, instead of the stub exception. Slot 3 registers an object of the caller and slot 4 unregisters it
+  (traced in Notepad 11.2609 on Windows 11: dcomp and the Windows App SDK framework register at start and unregister the
+  same objects at close). On Windows neither slot calls the object or writes through its arguments, both return 0, and
+  slot 4 takes an object that is not registered and NULL (`tests/uwp/alpc/d3d11-slot34-probe.c`).
+- `dlls/msctf/msctf.c`, `msctf.spec` (6a62b6c4): `RegisterHandwritingInputRoutingCallback` (64-bit) takes four
+  arguments and holds one callback: a call adds a reference to the new callback and releases the one it replaces, a NULL
+  callback releases it, nothing is written through the other arguments, S_OK. It wrote a cookie through the second
+  argument before, which in Notepad holds an object pointer, and Notepad's close call `(NULL, 4, ...)` faulted on address
+  4 (`tests/uwp/alpc/msctf-hwroute-probe.c`).
+
+Test: both probes give the same output on the Windows 11 host and under Wine (wexgpo3, Wayland). Notepad 11.2609 in the
+lab (Wayland under wexcomp) now runs its teardown after WM_CLOSE without the fail-fast and without the page fault.
