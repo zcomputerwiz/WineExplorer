@@ -524,9 +524,14 @@ lab's licensing service runs at (0x52). The lab now follows it; the masks follow
 |---|---|---|---|
 | Windows, PP and PPL (1, 2; 0x52, 0x51) | 0x103901 | 0x100c02 | QUERY |
 | WinTcb (0, 5; 0x61) | 0x103800 | 0x100c00 | QUERY, QUERY_SOURCE, DUPLICATE, IMPERSONATE, READ_CONTROL |
-| Antimalware (3; 0x31) | 0x103800 | 0x100c00 | QUERY |
-| WinSystem (0x72) | 0x101000 | 0x100800 | READ_CONTROL |
+| Antimalware (3; 0x31) | 0x103800 | 0x100c00 | QUERY (majority) |
+| WinSystem (0x72) | 0x101000 | 0x100800 | READ_CONTROL (System) |
 | App, Authenticode, Lsa, CodeGen: not measured | earlier set | earlier set | READ_CONTROL (fail closed) |
+
+The signer alone does not decide the token mask (host survey, 26100, reviewer's correction 2026-12-14): of six
+Antimalware processes, four open their token with QUERY (0x8) and two with 0x2001e; at WinSystem, System's token
+opens with READ_CONTROL (0x20000) and the Registry and Secure System processes' with 0x2001e. The lab uses the
+majority value per signer; what selects the other value is unknown.
 
 The creator clamp stays 0x101801 / 0x100c02 (0x101c00 on the thread where the level's thread set lacks
 THREAD_SUSPEND_RESUME, so the creator can resume it). Lab round 26, session 0, both widths, BWO-7's server before
@@ -538,6 +543,9 @@ level resumes. The lab creates no WinTcb or WinSystem process (577), so their ro
 **Windows 8 (9200), measured on the reviewer's VM.** Windows 8 masks exactly its protected processes (the licensing
 service and System) with one set, the same constant as the creator clamp: 0x101801 on the process and 0x100c02 on
 the thread; the token opens with QUERY (the service) or READ_CONTROL (System). Every other process opens fully.
+The cap is a mask applied in the open path, not System's security descriptor: SeDebugPrivilege opens an ordinary
+child with an empty DACL at 0x1fffff, yet System still refuses ALL_ACCESS, MAXIMUM_ALLOWED and DUP_HANDLE with 5, and
+a request outside 0x101801 is refused, not trimmed (reviewer's rows, 2026-12-14).
 Not modelled: the Windows 10+ per-signer values are the default. A Windows 8 mode is added only when a service or
 program set to Windows 8 compatibility breaks under the Windows 10+ values (the owner's rule); these are the values
 it would use.
