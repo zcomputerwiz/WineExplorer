@@ -444,6 +444,66 @@ while anyone waits, and at teardown. Measured on one build, the old loop switche
 In the 2-CPU perf launches (two each), the yield-loop samples between frame and text fell from 112-121 to 5-10, and
 the Wine threads' samples in that window from about 730 to 460. Notepad's UI thread: 74-97 against 119-165.
 
+## E, slice 2: several composition surfaces per target (design note, 2026-12-13)
+
+Slice 1 (`claude/g4b-slice1`) shows a scene as compositor layers when it holds exactly one composition surface (a pair
+of snapshot frames, one layer) beside swap chains; any other scene keeps the CPU route. This note sizes the next step
+against what Notepad 11.2609 x64 does under Wine (UWP lab, startup, typing, menus, Ctrl+S; composition on and off
+nearly identical).
+
+### What the numbers ask for
+
+- Surfaces per scene: typical 0 or 1, maximum 2, all portal surfaces; no swap chain or other content layers.
+- About 455 redraws and 30 committed scenes per run: 208 with 7 layers / 1 surface, 182 with 7 / 0, 33 with 13 / 0,
+  2 with 13 / 1, 21 with 14 / 2 (bursts while typing and in menus), 9 with 2 / 0. Peak about 90 redraws a second.
+- Up to 9 targets per device, 3 of them in nearly every scene; the 13- and 14-layer scenes are popups and menus.
+
+Slice 1 serves the 1-surface scenes only if the other 6 of their 7 layers are something the layer route can express.
+**Open question, to answer first (a census, no code):** what are the other layers? `dcomp_layers_plan` accepts
+swap chain frames and (slice 1) one surface pair; every other visual with content (a solid colour, a bitmap or
+retained frame that is not a surface, an effect) sends the whole scene to the CPU route with the reason traced. If the
+6 are solid or empty visuals, slice 2 is the surface count; if they are other content, slice 2 first needs those
+content kinds as layers (a solid colour is a 1x1 buffer stretched, or a wexcomp rectangle; a clip or transform that
+only moves and clips is already expressible). `+dcomplayers` reasons on a Notepad run answer it: count them per
+reason before writing any slice 2 code.
+
+### Mechanism
+
+1. **N pairs per scene.** The restriction in `dcomp_layers_plan` ("more than one composition surface") goes. Each
+   surface already owns its own frame ring in dxgi (`struct dcomp_surface_frames`), so each gets its own pair and layer;
+   the scene's order gives the z order, as for swap chains. The ceiling is `WINED3D_DCOMP_MAX_LAYERS` (128), far above
+   the 14 measured. Layers a scene no longer holds are hidden (the shown-id list of slice 1 already does this).
+2. **A pair belongs to a target, not to a swap chain.** Slice 1 requires the two frames' home swap chain to be the
+   one that shows them. With up to 9 targets on one device a surface visual can sit in any of them (and, rarely, in
+   two). The layer lives on the target window's DC, so the pair record moves from the swap chain's list to a
+   per-(surface, target) entry made at plan time, owned by the target's presenting swap chain and found from the
+   frame (the pair pointer already is the lookup). A surface shown by two targets gets two layers over the same two
+   dmabufs: export the textures once, import them per layer, and track release per layer, since a buffer is free only
+   when every layer that imports it has released it. Rare enough to get the correct slow answer first (fall back to
+   the CPU route when a surface is shown by more than one target).
+3. **Buffer reuse stays as in slice 1:** before a frame is refilled, its buffer must have been released by every layer
+   that holds it; otherwise a fresh frame (CPU route for that Commit). With N surfaces the chance that at least one
+   buffer is still held at a Commit is N times higher; the counter that measures it is `cpu_compositions` per Commit
+   with a reason (`buffer not released`, to add), and a third buffer per pair is the remedy if it shows.
+4. **Per-Commit cost.** Each surface layer costs one `glFlush` and one `show` only when its shown buffer changed
+   (slice 1 already skips an unchanged one). Scenes of 7 to 14 layers with 1 to 2 changed surfaces should cost
+   2 compositor commits, not 14; measure with `layers_shown` against `layer_scenes`.
+
+### Order of work
+
+1. Census of the non-surface layers on Notepad (`+dcomplayers` reasons per scene); report the split.
+2. Per-(surface, target) pairs and N pairs per scene behind the same flag; test: two surfaces in one scene (both
+   shown, both snapshot rule, one released while shown), and the compositor-output check of
+   `scripts/check-wayland-dcomp-layers.sh` extended to two surfaces.
+3. A surface in two targets: the CPU route, then per-layer release if the census shows it matters.
+4. Only then default on; until then each step stays behind `WINE_EXPERIMENTAL=dcomplayers` and the default route stays
+   byte-identical (x11fx MAXDIFF 0, dcomp 0 failures).
+
+### Not covered
+
+Surfaces with a transform other than offset and positive scale, soft clips, or effects (same limits as swap chain
+layers); virtual surfaces (their tiles are the CPU route's); anything X11 (the fallback keeps working untouched).
+
 ## Sources
 
 - `IDCompositionSurface::BeginDraw`, `EndDraw` (Microsoft Learn, dcomp.h).
