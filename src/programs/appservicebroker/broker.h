@@ -133,6 +133,7 @@ extern void relay_retire( ULONG pid );
 /* background.c: providers started for an open (§4), broker_cs held */
 extern BOOL background_request( const struct service_target *target );
 extern UINT32 background_hosted_flags( ULONG pid );
+extern BOOL background_pid_ending( ULONG pid );
 extern void background_timer( DWORD now );
 
 #endif /* APPSERVICEBROKER_BROKER_H */

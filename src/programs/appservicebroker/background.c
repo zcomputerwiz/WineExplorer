@@ -82,11 +82,11 @@ static BOOL make_aumid( const struct service_target *target, WCHAR *aumid, size_
 static void make_arguments( const WCHAR *app_id, WCHAR *args, size_t size )
 {
     static const char chars[] = "abcdefghijklmnopqrstuvwxyz0123456789";
-    static ULONG seed;
+    /* per call: starter threads run at once; the value only has to differ between starts, it guards nothing */
+    ULONG seed = GetTickCount() ^ GetCurrentThreadId() ^ (ULONG)(ULONG_PTR)args;
     WCHAR id[33];
     int i;
 
-    if (!seed) seed = GetTickCount() ^ GetCurrentProcessId();
     for (i = 0; i < 32; i++) id[i] = chars[RtlRandomEx( &seed ) % (ARRAY_SIZE(chars) - 1)];
     id[32] = 0;
     swprintf( args, size, L"-ServerName:%s.AppX%s.mca", app_id, id );
@@ -168,6 +168,18 @@ BOOL background_request( const struct service_target *target )
         return FALSE;
     }
     return TRUE;
+}
+
+/* broker_cs held: the broker is ending the process pid (idle, or no HOST in time). Termination is asynchronous: a
+ * pipe it connects after TerminateProcess returned must not become a provider (relay_retire marked only the pipes
+ * that existed then), so its HOST is refused. */
+BOOL background_pid_ending( ULONG pid )
+{
+    struct started *start;
+
+    LIST_FOR_EACH_ENTRY( start, &started_list, struct started, entry )
+        if (start->state == START_ENDING && start->pid == pid) return TRUE;
+    return FALSE;
 }
 
 /* broker_cs held: the HOSTED flags for a hosting process (APPSERVICE_HOSTED_BACKGROUND: the broker started it) */

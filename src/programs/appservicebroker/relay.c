@@ -764,6 +764,14 @@ static void handle_host( struct client *client, const struct appservice_header *
         relay_send( client, APPSERVICE_HOSTED, 0, hdr->request_id, E_ACCESSDENIED, 0, 0, NULL, 0 );
         return;
     }
+    /* a process the broker is ending (background.c): a pipe it opened after its retirement hosts nothing */
+    if (background_pid_ending( client->pid ))
+    {
+        WARN( "pid %lu is being ended: its HOST refused\n", client->pid );
+        client->retired = TRUE;
+        relay_send( client, APPSERVICE_HOSTED, 0, hdr->request_id, E_ACCESSDENIED, 0, 0, NULL, 0 );
+        return;
+    }
     client->hosting = TRUE;
     /* the flag tells a process the broker started that it was started for an open (§4) */
     relay_send( client, APPSERVICE_HOSTED, 0, hdr->request_id, 0, background_hosted_flags( client->pid ), 0, NULL, 0 );
