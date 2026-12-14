@@ -10260,3 +10260,43 @@ session 0's set reaches the client; the DACL event refuses 0x3 (5) and grants 0x
 unchanged except that read-write asked of a read-only file is now refused (5) instead of narrowed. Module tests with
 BWO-11 to BWO-13 built in, 64 and 32 bits: kernel32:process, ntdll:om and ntdll:sync 0 failures; kernel32:sync 1
 (sync.c:340, a todo that succeeds as root), the same in the unpatched tree.
+
+## dwmapi, win32u: a DwmAlpha window's system backdrop is a flat opaque fill when no material draws it (BINT-19, 2026-12-14)
+
+`dlls/dwmapi/dwmapi_main.c` (`update_backdrop`), `dlls/win32u/dce.c` (`apply_dwm_backdrop`),
+`include/wine/dcomp_underlay.h` (Wine `claude/bint19-flat-backdrop` 36639e1b7dc, two commits on development 846850ff).
+
+The flat backdrop of the extended frame (`__wine_dwm_backdrop`, F3F3F3 light and 202020 dark, the colour Windows shows
+for Mica with transparency effects off) was published only for windows without DwmAlpha, on the assumption that a
+DwmAlpha window gets its material from the compositor. With DwmMaterials off (the default) the shell's bridge asks the
+compositor for no backdrop, so a DwmAlpha window that asked for a system backdrop and extended its frame (Windows
+Notepad: attribute 38, DwmExtendFrameIntoClientArea top 75) kept a transparent caption and tab strip over the desktop.
+Now dwmapi publishes the colour for DwmAlpha windows too while materials are off, with the flag 0x02000000 (a COLORREF
+has no bits above 23, so the flags cannot collide with a colour), and the window surface flush fills the transparent
+pixels of the margins with it at full alpha (without the flag it keeps the pixel's alpha, as before). With materials on
+nothing changes: the compositor draws the material, no colour is published.
+
+Test: `scripts/check-wayland-island-backdrop.sh` (`scripts/island-backdrop-probe.cpp`, Notepad's DWM calls) under headless
+wexcomp on the WineExplorer-B136 VM, DwmAlpha=1, both widths: DwmMaterials off, before the change the strip is 000000
+(transparent over the compositor's black), after it F3F3F3 light and 202020 dark (ISLAND_BACKDROP_PASSED). DwmMaterials
+on: the strip reads 000000 before and after (this compositor has no material path; the sample is the same, nothing was
+published). Not run: Notepad itself, the Xvfb `island-backdrop.sh` (no DwmAlpha there, the code path is not reached), the
+dwmapi/win32u Wine tests.
+
+## winewayland.drv: the client of a DwmAlpha window is opaque also with a shape (BINT-21, 2026-12-14)
+
+`dlls/winewayland.drv/window_surface.c`. The surface of a DwmAlpha window is ARGB and GDI leaves the alpha of the client
+pixels at 0, while the compositor blends premultiplied (out = src + dst x (1 - a)), so what lies behind the window was
+added to its client: white over a bright desktop, F9 over black, the desktop's icon labels ghosting through. The driver
+already forced alpha 0xff outside the glass margins (`wayland_window_get_dwm_opaque_region`) but only when the surface
+had no shape, and most flushes of such a window carry one. The alpha is now forced with or without a shape (the shape
+zeroes the pixels outside it afterwards); only the opaque claim to the compositor stays off for a shaped surface.
+Windows with a sheet of glass (all margins -1) and layered windows keep their own alpha (that code path is unchanged).
+
+Test (`scripts/island-backdrop-probe.cpp` with `ISLAND_POS`, `ISLAND_BRUSH`, `ISLAND_SHEET`, `ISLAND_LAYERED`; desktop
+colour set in the prefix; B136 VM, shell session, x86_64 and i686): client reads the same over desktops (0,0,0),
+(20,20,20) and the default blue, and over the desktop icon labels; a sheet-of-glass window still reads 255 over
+(20,20,20) (additive, alpha kept) and 249 over black; a layered window is opaque over both; the BINT-19 caption strip
+still reads F3F3F3/202020 with DwmMaterials off (both widths) and 000000 with materials on, as before.
+
+Not run: Notepad itself, winewayland/user32 Wine tests.

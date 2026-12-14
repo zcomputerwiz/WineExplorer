@@ -141,12 +141,21 @@ int WINAPI wWinMain( HINSTANCE instance, HINSTANCE prev, WCHAR *cmdline, int sho
     cls.hInstance = instance;
     cls.hCursor = LoadCursorW( NULL, (const WCHAR *)IDC_ARROW );
     cls.lpszClassName = L"IslandBackdropProbe";
+    if (getenv( "ISLAND_BRUSH" )) cls.hbrBackground = (HBRUSH)GetStockObject( WHITE_BRUSH );
     RegisterClassW( &cls );
     hwnd = CreateWindowExW( 0, L"IslandBackdropProbe", L"Island backdrop probe", WS_OVERLAPPEDWINDOW,
-                            40, 40, WIDTH, HEIGHT, NULL, NULL, instance, NULL );
+                            getenv( "ISLAND_POS" ) ? atoi( getenv( "ISLAND_POS" ) ) : 40,
+                            getenv( "ISLAND_POS" ) && strchr( getenv( "ISLAND_POS" ), ',' ) ? atoi( strchr( getenv( "ISLAND_POS" ), ',' ) + 1 ) : 40,
+                            WIDTH, HEIGHT, NULL, NULL, instance, NULL );
     DwmSetWindowAttribute( hwnd, 20, &dark, sizeof(dark) );       /* DWMWA_USE_IMMERSIVE_DARK_MODE */
     DwmSetWindowAttribute( hwnd, 38, &backdrop, sizeof(backdrop) ); /* DWMWA_SYSTEMBACKDROP_TYPE */
+    if (getenv( "ISLAND_SHEET" )) margins.cxLeftWidth = margins.cxRightWidth = margins.cyTopHeight = margins.cyBottomHeight = -1;
     DwmExtendFrameIntoClientArea( hwnd, &margins );
+    if (getenv( "ISLAND_LAYERED" ))   /* a layered window: its alpha is its own (BINT-21) */
+    {
+        SetWindowLongW( hwnd, GWL_EXSTYLE, GetWindowLongW( hwnd, GWL_EXSTYLE ) | WS_EX_LAYERED );
+        SetLayeredWindowAttributes( hwnd, 0, 255, LWA_ALPHA );
+    }
     ShowWindow( hwnd, SW_SHOW );
     UpdateWindow( hwnd );
 
