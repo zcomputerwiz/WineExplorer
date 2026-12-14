@@ -19,6 +19,9 @@
  *                                    an AppContainer client's checks are); it opens its own process with that token
  *                                    (the local rows), connects, sends its own id and prints the server's answer
  *        bwo11pipe.exe noop          exits 0 (the launched program)
+ * BWO-12: the client also sends the values of an event and a file handle of its own; the server duplicates each out
+ * of the client's process (opened for PROCESS_DUP_HANDLE | SYNCHRONIZE), impersonating and as itself, and prints
+ * the duplicate's type and access.
  * Each open row prints the access the handle got (NtQueryObject), so the server's rows compare with the client's.
  * Own test program (MinGW, 64- and 32-bit), lab only. */
 #include <windows.h>
@@ -110,6 +113,41 @@ static void process_rows( const char *who, DWORD pid )
     CloseHandle( h );
 }
 
+/* BWO-12: what a service does with the client's id (item 12 of the SPP review): open the client's process for
+ * SYNCHRONIZE and PROCESS_DUP_HANDLE, wait on it, and duplicate a handle the client named (an event, a file) out of
+ * it into this process, checking the duplicate's type and access */
+static void dup_rows( const char *who, DWORD pid, const char *what, ULONG_PTR value )
+{
+    qo_fn qo = (qo_fn)GetProcAddress( GetModuleHandleA( "ntdll.dll" ), "NtQueryObject" );
+    union { char buf[512]; UNICODE_STRING name; } type;
+    char label[128];
+    HANDLE h, dup = NULL;
+    NTSTATUS st;
+    BOOL ok;
+
+    snprintf( label, sizeof(label), "ROW %s dup-open", who );
+    if (!(h = OpenProcess( PROCESS_DUP_HANDLE | SYNCHRONIZE, FALSE, pid )))
+    {
+        row_result( label, FALSE );
+        return;
+    }
+    printf( "%s | ok granted 0x%08lx wait %lu\n", label, granted( h ), WaitForSingleObject( h, 0 ) );
+    snprintf( label, sizeof(label), "ROW %s dup %s", who, what );
+    ok = DuplicateHandle( h, (HANDLE)value, GetCurrentProcess(), &dup, 0, FALSE, DUPLICATE_SAME_ACCESS );
+    if (!ok)
+    {
+        row_result( label, FALSE );
+        CloseHandle( h );
+        return;
+    }
+    memset( &type, 0, sizeof(type) );
+    st = qo( dup, 2 /* ObjectTypeInformation */, &type, sizeof(type), NULL );
+    printf( "%s | ok type %ls access 0x%08lx (status 0x%08lx)\n", label,
+            st ? L"?" : type.name.Buffer, granted( dup ), st );
+    CloseHandle( dup );
+    CloseHandle( h );
+}
+
 /* case (b): a launch into the client's session while impersonating the client is refused (its description is of the
  * session's token; only process opens take that); the same launch as itself is the control */
 static void launch_row( const char *who, DWORD session, HANDLE impersonate_pipe )
@@ -155,7 +193,9 @@ static int do_server( const char *name )
     char path[MAX_PATH], buf[64];
     SECURITY_ATTRIBUTES sa;
     DWORD got, pid = 0, sent, session = 0;
+    ULONG_PTR event, file;
     HANDLE pipe;
+    char *end;
 
     snprintf( path, sizeof(path), "\\\\.\\pipe\\lrpc\\%s", name );
     /* as an RPC server's endpoint: everyone may connect (the default descriptor gives a session's user read only) */
@@ -185,14 +225,20 @@ static int do_server( const char *name )
     else row_result( "ROW read", FALSE );
     if (GetNamedPipeClientProcessId( pipe, &pid )) printf( "ROW pipe client id | %lu\n", pid );
     else row_result( "ROW pipe client id", FALSE );
-    printf( "ROW ids agree | %s\n", (DWORD)strtoul( buf, NULL, 10 ) == pid ? "yes" : "no" );
+    printf( "ROW ids agree | %s\n", (DWORD)strtoul( buf, &end, 10 ) == pid ? "yes" : "no" );
+    event = strtoull( end, &end, 16 );
+    file = strtoull( end, &end, 16 );
     if (ImpersonateNamedPipeClient( pipe ))
     {
         process_rows( "impersonating", pid );
+        if (event) dup_rows( "impersonating", pid, "event", event );
+        if (file) dup_rows( "impersonating", pid, "file", file );
         RevertToSelf();
     }
     else row_result( "ROW impersonate", FALSE );
     process_rows( "self", pid );
+    if (event) dup_rows( "self", pid, "event", event );
+    if (file) dup_rows( "self", pid, "file", file );
     if (ProcessIdToSessionId( pid, &session ) && session)
     {
         launch_row( "impersonating", session, pipe );
@@ -265,7 +311,7 @@ static int do_client( const char *name, const char *variant )
 {
     char path[MAX_PATH], buf[64];
     DWORD mode = PIPE_READMODE_MESSAGE, sent, got;
-    HANDLE pipe = INVALID_HANDLE_VALUE, token;
+    HANDLE pipe = INVALID_HANDLE_VALUE, token, event, file;
     int i;
 
     token = client_token( variant );
@@ -283,13 +329,23 @@ static int do_client( const char *name, const char *variant )
     }
     if (pipe == INVALID_HANDLE_VALUE) return 1;
     SetNamedPipeHandleState( pipe, &mode, NULL, NULL );
-    snprintf( buf, sizeof(buf), "%lu", GetCurrentProcessId() );
+    /* BWO-12: an event and a file for the server to duplicate out of this process */
+    event = CreateEventA( NULL, TRUE, FALSE, NULL );
+    file = CreateFileA( "C:\\windows\\win.ini", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL,
+                        OPEN_EXISTING, 0, NULL );
+    if (file == INVALID_HANDLE_VALUE) file = NULL;
+    printf( "ROW client handles | event %p (0x%08lx) file %p (0x%08lx)\n", event, granted( event ), file,
+            file ? granted( file ) : 0 );
+    snprintf( buf, sizeof(buf), "%lu %llx %llx", GetCurrentProcessId(), (unsigned long long)(ULONG_PTR)event,
+              (unsigned long long)(ULONG_PTR)file );
     printf( "ROW client own id | %s\n", buf );
     WriteFile( pipe, buf, strlen( buf ), &sent, NULL );
     memset( buf, 0, sizeof(buf) );
     if (ReadFile( pipe, buf, sizeof(buf) - 1, &got, NULL )) printf( "ROW client reply | %s\n", buf );
     else row_result( "ROW client reply", FALSE );
     CloseHandle( pipe );
+    if (event) CloseHandle( event );
+    if (file) CloseHandle( file );
     if (token)
     {
         SetThreadToken( NULL, NULL );
