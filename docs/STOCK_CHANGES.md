@@ -10030,3 +10030,19 @@ stock copies from windows.devices.enumeration; `imaging.c` shares its WIC helper
 
 Test: `windows.graphics` `codec` (398 checks) passes on the Windows 11 host and in the lab at both widths; `imaging`
 unchanged (684, 0 failures). Snipping Tool's snip does not use these classes (it calls WIC directly).
+
+## d3d11 private slot 4 and msctf's handwriting routing callback: Notepad's teardown (BNPAD-41, Wine branch `claude/bnpad41-teardown` 6a62b6c4, 2026-12-14)
+
+- `dlls/d3d11/device.c` (c39f4627): slot 4 of the private compositor interface `{26c5dc23-...}` is a no-op returning
+  S_OK, like slot 3, instead of the stub exception. Slot 3 registers an object of the caller and slot 4 unregisters it
+  (traced in Notepad 11.2609 on Windows 11: dcomp and the Windows App SDK framework register at start and unregister the
+  same objects at close). On Windows neither slot calls the object or writes through its arguments, both return 0, and
+  slot 4 takes an object that is not registered and NULL (`tests/uwp/alpc/d3d11-slot34-probe.c`).
+- `dlls/msctf/msctf.c`, `msctf.spec` (6a62b6c4): `RegisterHandwritingInputRoutingCallback` (64-bit) takes four
+  arguments and holds one callback: a call adds a reference to the new callback and releases the one it replaces, a NULL
+  callback releases it, nothing is written through the other arguments, S_OK. It wrote a cookie through the second
+  argument before, which in Notepad holds an object pointer, and Notepad's close call `(NULL, 4, ...)` faulted on address
+  4 (`tests/uwp/alpc/msctf-hwroute-probe.c`).
+
+Test: both probes give the same output on the Windows 11 host and under Wine (wexgpo3, Wayland). Notepad 11.2609 in the
+lab (Wayland under wexcomp) now runs its teardown after WM_CLOSE without the fail-fast and without the page fault.
