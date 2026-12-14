@@ -142,11 +142,17 @@ static void make_popup( HWND owner )
     IDCompositionTarget *target;
     IDCompositionVisual *visual;
     const float magenta[4] = { 1, 0, 1, 1 };
-    int cx = 340, cy = 300;
+    int cx = 362, cy = 457;
+    WNDCLASSW wc = {};
+
+    /* Notepad's PopupHost: class PopupWindowSiteBridge, WS_POPUP | WS_VISIBLE | WS_CLIPSIBLINGS, exstyle 0x08200000 */
+    wc.lpfnWndProc = DefWindowProcW;
+    wc.lpszClassName = L"PopupWindowSiteBridge";
+    RegisterClassW( &wc );
 
     GetWindowRect( owner, &rect );
-    popup = CreateWindowExW( WS_EX_NOREDIRECTIONBITMAP | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW, L"Static", NULL,
-                             WS_POPUP | WS_VISIBLE, rect.left + 300, rect.bottom - 200, cx, cy, owner, NULL, NULL, NULL );
+    popup = CreateWindowExW( WS_EX_NOREDIRECTIONBITMAP | WS_EX_NOACTIVATE, L"PopupWindowSiteBridge", NULL,
+                             WS_POPUP | WS_VISIBLE | WS_CLIPSIBLINGS, 390, 298, cx, cy, owner, NULL, NULL, NULL );
     device->QueryInterface( __uuidof(IDXGIDevice), (void **)&dxgi );
     dxgi->GetAdapter( &adapter );
     adapter->GetParent( __uuidof(IDXGIFactory2), (void **)&factory );
