@@ -583,6 +583,51 @@ So the server needs a package context for (AUMID, full-trust group), bound to th
 `set_token_package`, with no second resolver. It is a protocol change, so it gets its own numbered Wine commit and
 its own review before phase 5.
 
+**Phase 5 design detail (for review, 2026-12-14).** Branches: Wine `claude/appsvc-fulltrust`, WineExplorer
+`claude/uwp-appservice-p5`, both on phase 4.
+
+*Server: the full-trust package context (its own Wine commit, reviewed first).*
+- `set_token_package` gets a `flags` field (`TOKEN_PACKAGE_FULLTRUST`) and an `aumid_len`; with the flag, the data
+  is the AUMID followed by the group id (empty: the default group). Without the flag nothing changes. The rules on
+  the token stay: a fresh primary token with no package that no process runs with.
+- `uwp_context_from_aumid` with a group: the same record checks; the AUMID's `app` line must exist (the invoking
+  application); its `fulltrust` line for that group must exist, else `STATUS_INVALID_PARAMETER` (the launcher's
+  0x80070057). The context is the invoking application's (its full name, family, application id, root,
+  classes), but its executable, the one the image check binds by dev/ino, is the full-trust executable, and its
+  entry point is `Windows.FullTrustApplication`. So the process runs as `Family!Client`, as measured, and only when
+  its image is that executable. The group's parameters are not in the context: the broker writes the command line.
+- `open_prefix_file` refuses a link in every component below `drive_c` (and the catalog directory), not only the
+  last: `openat2` with `RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS | RESOLVE_NO_MAGICLINKS` where the kernel has it, else
+  a walk with `O_NOFOLLOW | O_DIRECTORY` per component. This changes the `app` lines too: a package whose path
+  holds a link no longer starts (as with a link in the last component today). Tests: a link as a middle component,
+  for an app and for a full-trust executable.
+- No new privilege: whoever may set a package context today (anyone, for a fresh token) gets an identity only
+  through the image check, and a full-trust context binds only the record's own full-trust executable. Who may
+  *launch* (the caller's own package, `runFullTrust`) is the broker's check.
+
+*Twinapi: `WexActivateFullTrust( aumid, group, arguments, HANDLE *process )` (private), the activation manager's
+path with the flag; the command line is `"<exe>" /InvokerPRAID: <AppId>[ <parameters>]` as measured.*
+
+*Broker: one new message kind, `LAUNCH` (payload: the group id, empty for the default), answered `LAUNCHED`
+(status: an HRESULT).*
+- The caller's package and application come from its token (`identify_caller`), never the message; a desktop
+  program gets `E_ACCESSDENIED`.
+- Its record: the caller's application's `fulltrust` line for the group (unknown: `E_INVALIDARG`, as measured). The
+  parameters from that line.
+- `runFullTrust`: `wexappx` writes `fulltrust` lines only for a manifest that declares the `runFullTrust`
+  capability and refuses the package otherwise, so a `fulltrust` line is the capability (to be measured: what
+  Windows does with a package that declares the extension without the capability).
+- The start on a threadpool thread outside the lock (as phase 4's), one launch per request; no idle handling:
+  a full-trust process is the application's own and lives as long as it wants.
+
+*`windows.applicationmodel`: `FullTrustProcessLauncher` statics.* `LaunchFullTrustProcessForCurrentAppAsync()` and
+`...WithParameterGroupIdAsync(group)` send `LAUNCH`; `ForAppAsync`/`ForAppWithParameterGroupIdAsync` (another
+application of the package) after a measurement, FIXME until then. The class's activation factory is registered.
+
+*Measurements before the code (host, our fixture):* a package with the extension and without `runFullTrust`
+(install, launch); a group id in another case; `ForAppAsync` to the other application; a launch from an
+application without the extension.
+
 ## Phases
 
 | # | What | Where | Check |
