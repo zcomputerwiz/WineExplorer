@@ -8341,6 +8341,23 @@ the command stream after the presents that show it. Three counters were appended
 Test: dcomp `test_surface_layer`, and `scripts/check-wayland-dcomp-layers.sh` (the colours of the compositor's own
 output, tolerance 0, WineExplorer-B136 VM, both widths pending).
 
+## wined3d, dxgi: a held layer buffer is never refilled (BINT-17, 2026-12-14, experimental)
+
+`dlls/wined3d/swapchain.c`, `wined3d_private.h`, `include/wine/wined3d.h`, `dlls/dcomp/tests/dcomp.c`
+(Wine `claude/bint17-held-buffer` 3dd2fb44902, on `claude/g4b-slice2-squashed`).
+
+Behind `WINE_EXPERIMENTAL=dcomplayers`; with it off nothing changes (the new code is reached only from the layer route
+and from a composed frame of a swap chain that has a layer). The swap chain layer route no longer waits up to 100 ms
+and then draws into a buffer the compositor still holds: after the wait (now at most 20 ms) another released buffer of
+the ring takes the application's next place; if none is free the application gets a spare texture that is not shown,
+that frame is composed, and the held buffer goes back into the ring when released. The layer export keeps its buffer
+set while the spare's names are in the ring. Three counters (`layer_buffer_swaps`, `layer_buffers_held`,
+`layer_buffers_forced`) were appended after the existing ones; the first 96 bytes are unchanged. Test-only variables
+`WINED3D_DCOMP_TEST_HOLD=all|next` and `WINED3D_DCOMP_TEST_HOLD_MS` simulate a compositor that holds buffers (read only
+on the layer route, with the flag on; never set outside the dcomp test).
+
+Test: dcomp `test_swapchain_layer_held_buffers`; `scripts/check-wayland-dcomp-layers.sh` on the B136 VM, both widths.
+
 ## winewayland.drv, win32u: a swap interval never blocks SwapBuffers; 8-bit pixel formats first (2026-12-04)
 
 `dlls/winewayland.drv/opengl.c`, `dlls/win32u/opengl.c` (Wine `claude/bgfx3-wl-swap` 254b93bd, 6ab6d9a7, merged in
