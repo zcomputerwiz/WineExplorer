@@ -175,6 +175,15 @@ static void make_popup( HWND owner )
     target->SetRoot( visual );
     dcomp->Commit();
     SetWindowPos( popup, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE );
+    if (getenv( "ISLAND_SHOWNA" ))
+    {
+        /* WinUI hides its PopupHost and shows it again without activating it (BINT-18): the driver then no longer
+         * manages the window (SWP_NOACTIVATE) and makes it a subsurface of its owner */
+        Sleep( 2000 );
+        ShowWindow( popup, SW_HIDE );
+        Sleep( 1000 );
+        ShowWindow( popup, SW_SHOWNA );
+    }
 }
 
 int WINAPI wWinMain( HINSTANCE instance, HINSTANCE prev, WCHAR *cmdline, int show )
@@ -220,6 +229,27 @@ int WINAPI wWinMain( HINSTANCE instance, HINSTANCE prev, WCHAR *cmdline, int sho
             GetClientRect( hwnd, &client );
             make_island( hwnd, 0, 42, client.right, 33 );
             make_island( hwnd, 0, client.bottom - BOTTOM, client.right, BOTTOM );
+            if (getenv( "ISLAND_STOCK" ))
+            {
+                /* ISLAND_STOCK=1 (BINT-18): stock owned popups that extend past the owner's bottom edge: a gray
+                 * static popup shown with SW_SHOWNA (x 100..300, 150 high, 60 px past the owner), and a combo box
+                 * whose drop list (x 600) opens past it. Win32 never clips a popup to its owner. */
+                RECT wr;
+                HWND combo, stock;
+                GetWindowRect( hwnd, &wr );
+                stock = CreateWindowExW( 0, L"Static", NULL, WS_POPUP | 5 /* SS_GRAYRECT */, wr.left + 100, wr.bottom - 90,
+                                         200, 150, hwnd, NULL, NULL, NULL );
+                ShowWindow( stock, SW_SHOWNA );
+                combo = CreateWindowExW( 0, L"ComboBox", NULL, WS_CHILD | WS_VISIBLE | CBS_DROPDOWNLIST | WS_VSCROLL,
+                                         600, client.bottom - 80, 160, 200, hwnd, NULL, NULL, NULL );
+                for (int i = 0; i < 8; i++) SendMessageW( combo, CB_ADDSTRING, 0, (LPARAM)L"item" );
+                SendMessageW( combo, CB_SETCURSEL, 0, 0 );
+                SendMessageW( combo, CB_SHOWDROPDOWN, TRUE, 0 );
+                /* ISLAND_STOCK=2: the popup is raised again (WinUI does it on each update); a subsurface of the owner is
+                 * then re-placed directly above the owner, below the islands that are already above it */
+                if (atoi( getenv( "ISLAND_STOCK" ) ) == 2)
+                    SetWindowPos( stock, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE );
+            }
             if (getenv( "ISLAND_POPUP" ))
             {
                 /* ISLAND_POPUP=2: XAML's light-dismiss layer, a full-client island created when the menu opens (Notepad

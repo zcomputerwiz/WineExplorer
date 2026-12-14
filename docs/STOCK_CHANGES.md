@@ -10300,3 +10300,24 @@ colour set in the prefix; B136 VM, shell session, x86_64 and i686): client reads
 still reads F3F3F3/202020 with DwmMaterials off (both widths) and 000000 with materials on, as before.
 
 Not run: Notepad itself, winewayland/user32 Wine tests.
+
+## winewayland.drv: with the shell compositor an owned popup stays a toplevel (BINT-18, 2026-12-14)
+
+`dlls/winewayland.drv/window.c` (`is_window_managed`; Wine `claude/bint18-popup-managed`, one commit on development
+846850ff).
+
+A WS_POPUP window shown or hidden with SWP_NOACTIVATE is "not managed" in the driver, and an owned unmanaged window
+became a subsurface of its owner. Its stacking was then shared with the owner's other subsurfaces (WinUI islands and
+client surfaces), which are all placed directly above the owner (`place_above(owner)`) on every update, so a popup
+placed after an island lands below it: Windows Notepad's menu (PopupHost, shown activating, hidden, shown again with
+SW_SHOWNA) was drawn under its status bar. With the wex manager present (the shell's compositor) an owned WS_POPUP is
+now managed (managed here means: not a subsurface; no decoration or activation change) and stays an xdg_toplevel
+that the compositor places above its owner. Without the wex manager nothing changes (stock Wine's subsurface path).
+
+Test: `scripts/island-backdrop-probe.cpp` (ISLAND_POPUP=1, ISLAND_SHOWNA=1, ISLAND_STOCK=2) in the shell session on the
+WineExplorer-B136 VM, wexcomp, both widths: before, a stock owned popup raised again with SetWindowPos(HWND_TOP) was
+drawn under the status-bar island; after, it is above (and, as before, not clipped to its owner). The Notepad-like
+popup (class PopupWindowSiteBridge, 0x94000000, exstyle 0x08200000) hidden and shown with SW_SHOWNA is a toplevel, fully
+above the islands. A combo drop list still draws. Without the shell (plain wexcomp) the popups are unchanged.
+Not run: Notepad itself, the winewayland and user32 Wine tests, other owned popups under the shell (menus, tooltips:
+tooltips and menus are topmost and were managed already).
