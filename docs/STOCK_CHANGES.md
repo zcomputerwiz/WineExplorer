@@ -10300,3 +10300,24 @@ colour set in the prefix; B136 VM, shell session, x86_64 and i686): client reads
 still reads F3F3F3/202020 with DwmMaterials off (both widths) and 000000 with materials on, as before.
 
 Not run: Notepad itself, winewayland/user32 Wine tests.
+
+## win32u, winewayland.drv: BNPAD-44 lock diagnostic (Wine branch `claude/bnpad44-lock-diag-1226`, 2026-12-14)
+
+A diagnostic, not a behaviour change, always compiled in and always on (no environment switch). Notepad's startup hang
+(BNPAD-44) leaves two threads in `NtUserSetWindowPos`; whether one waits on a window surface lock or on the driver's
+`win_data_mutex` that the other holds was not known. `window_surface_lock` (`dlls/win32u/dce.c`) now tries the lock
+first, then waits with a 10 s timed lock, and on a timeout logs one `ERR` line for that waiter: the waiter's thread id
+and function, the owner's thread id and function, the window, the surface locks each of the two threads holds, and the
+count of records dropped for lack of room. It then takes the lock as before, so the wait is unchanged. The owner is
+recorded in a table of 64 slots (thread, window, function) under one mutex; `window_surface_lock` is a macro that passes
+`__func__`, and the new `window_surface_diag_held` (`include/wine/gdi_driver.h`) lets the driver add the same list to
+its own report. `win_data_mutex` in `dlls/winewayland.drv/window.c` gets the same treatment (`win_data_lock`,
+`win_data_unlock`, `wayland_win_data_get` records the calling function). Nothing is logged unless a wait reaches 10 s.
+
+Cost, B136 VM, x86_64, `user32:msg` wall time with the diagnostic against the same tree without it: 92 and 97 s with,
+95 and 138 s without (the second without-run was slowed by the VM, which stalls under host load; two pairs, no
+difference beyond that noise). Not measured: Notepad's startup time (Notepad is not run on the VM).
+
+Result so far: 16 runs of `user32:win` (x86_64 and i386, baseline and batch 1227) hung 8 times in
+`test_layered_window_threads` (the BINT-13 watchdog) and the diagnostic logged nothing, so that hang is not a surface
+lock or `win_data_mutex` wait of 10 s or more.
