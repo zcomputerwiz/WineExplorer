@@ -70,6 +70,25 @@ static LRESULT CALLBACK key_hook( int code, WPARAM wp, LPARAM lp )
     return CallNextHookEx( NULL, code, wp, lp );
 }
 
+/* ISLAND_PIXELS=1: pixels of the window DC and of the screen DC at screen points, logged at 6 s (BINT-21) */
+static void pixel_log( HWND hwnd )
+{
+    static const POINT pts[] = { {70,129}, {71,129}, {66,129}, {300,300} };
+    const char *path = getenv( "ISLAND_FOCUS_LOG" );
+    FILE *f = fopen( path ? path : "Z:\\tmp\\ibfocus.log", "a" );
+    HDC wdc = GetWindowDC( hwnd ), sdc = GetDC( NULL );
+    RECT r;
+    UINT i;
+    if (!f) return;
+    GetWindowRect( hwnd, &r );
+    for (i = 0; i < ARRAYSIZE(pts); i++)
+        fprintf( f, "pixel screen(%ld,%ld): window dc %06lx screen dc %06lx\n", pts[i].x, pts[i].y,
+                 (unsigned long)GetPixel( wdc, pts[i].x - r.left, pts[i].y - r.top ),
+                 (unsigned long)GetPixel( sdc, pts[i].x, pts[i].y ) );
+    ReleaseDC( hwnd, wdc ); ReleaseDC( NULL, sdc );
+    fclose( f );
+}
+
 static void focus_log( HWND hwnd, const char *when )
 {
     const char *path = getenv( "ISLAND_FOCUS_LOG" );
@@ -107,6 +126,7 @@ static LRESULT CALLBACK main_proc( HWND hwnd, UINT msg, WPARAM wp, LPARAM lp )
         return 0;
     }
     case WM_TIMER:
+        if (wp == 9) { KillTimer( hwnd, 9 ); pixel_log( hwnd ); return 0; }
         if (wp >= 5 && wp <= 8) { KillTimer( hwnd, wp ); z_step( (int)wp - 5 ); return 0; }
         if (wp == 4) { KillTimer( hwnd, 4 ); SetFocus( focus_edit ); return 0; }   /* once the window is up and active */
         if (wp == 2 || wp == 3) { focus_log( hwnd, wp == 2 ? "after popups" : "after key" ); return 0; }
@@ -394,6 +414,7 @@ int WINAPI wWinMain( HINSTANCE instance, HINSTANCE prev, WCHAR *cmdline, int sho
             }
         }
     }
+    if (getenv( "ISLAND_PIXELS" )) SetTimer( hwnd, 9, 6000, NULL );
     SetTimer( hwnd, 1, (seconds ? atoi( seconds ) : 60) * 1000, NULL );
     while (GetMessageW( &msg, NULL, 0, 0 ))
     {
