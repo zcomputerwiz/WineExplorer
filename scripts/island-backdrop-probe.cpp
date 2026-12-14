@@ -304,6 +304,7 @@ int WINAPI wWinMain( HINSTANCE instance, HINSTANCE prev, WCHAR *cmdline, int sho
     cls.hInstance = instance;
     cls.hCursor = LoadCursorW( NULL, (const WCHAR *)IDC_ARROW );
     cls.lpszClassName = L"IslandBackdropProbe";
+    if (getenv( "ISLAND_BRUSH" )) cls.hbrBackground = (HBRUSH)GetStockObject( WHITE_BRUSH );
     RegisterClassW( &cls );
     hwnd = CreateWindowExW( 0, L"IslandBackdropProbe", L"Island backdrop probe", WS_OVERLAPPEDWINDOW,
                             getenv( "ISLAND_POS" ) ? atoi( getenv( "ISLAND_POS" ) ) : 40,
