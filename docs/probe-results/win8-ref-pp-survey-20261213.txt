@@ -1,0 +1,56 @@
+--- result
+os: 6.2.9200.0  user: win8-reference\referenceadmin
+sppsvc started
+service sppsvc : account NT AUTHORITY\NetworkService LaunchProtected 
+service AppXSvc : account  LaunchProtected 
+service DoSvc : account  LaunchProtected 
+service wscsvc : account NT AUTHORITY\LocalService LaunchProtected 
+service SecurityHealthService : account  LaunchProtected 
+service WinDefend : account LocalSystem LaunchProtected 
+SeDebugPrivilege enable result (0 = enabled): 0
+columns: name pid | protection byte | process-rights mask | token-rights mask (ffffffff = no QUERY_LIMITED handle) | thread-rights mask
+ROW Idle 0 | prot 0xffffffff | proc 0x0 | tok 0xffffffff | thr 0x0
+ROW System 4 | prot 0xffffffffffffffff | proc 0x101801 | tok 0x20000 | thr 0x100c02
+ROW smss 284 | prot 0xffffffffffffffff | proc 0x1f3ffb | tok 0x2001f | thr 0x130ffb
+ROW csrss 384 | prot 0xffffffffffffffff | proc 0x1f3ffb | tok 0x2001f | thr 0x130ffb
+ROW svchost 444 | prot 0xffffffffffffffff | proc 0x1f3ffb | tok 0x8 | thr 0x130ffb
+ROW wininit 448 | prot 0xffffffffffffffff | proc 0x1f3ffb | tok 0x2001f | thr 0x130ffb
+ROW csrss 456 | prot 0xffffffffffffffff | proc 0x1f3ffb | tok 0x2001f | thr 0x130ffb
+ROW winlogon 500 | prot 0xffffffffffffffff | proc 0x1f3ffb | tok 0x2001f | thr 0x130ffb
+ROW services 544 | prot 0xffffffffffffffff | proc 0x1f3ffb | tok 0x2001f | thr 0x130ffb
+ROW lsass 552 | prot 0xffffffffffffffff | proc 0x1f3ffb | tok 0x2001f | thr 0x130ffb
+ROW svchost 656 | prot 0xffffffffffffffff | proc 0x1f3ffb | tok 0x8 | thr 0x130ffb
+ROW svchost 704 | prot 0xffffffffffffffff | proc 0x1f3ffb | tok 0x8 | thr 0x130ffb
+ROW svchost 764 | prot 0xffffffffffffffff | proc 0x1f3ffb | tok 0x8 | thr 0x130ffb
+ROW dwm 808 | prot 0xffffffffffffffff | proc 0x1f3ffb | tok 0x8 | thr 0x130ffb
+ROW svchost 828 | prot 0xffffffffffffffff | proc 0x1f3ffb | tok 0x2001f | thr 0x130ffb
+ROW conhost 876 | prot 0xffffffffffffffff | proc 0x1f3ffb | tok 0x201ff | thr 0x130ffb
+ROW svchost 880 | prot 0xffffffffffffffff | proc 0x1f3ffb | tok 0x8 | thr 0x130ffb
+ROW powershell 904 | prot 0xffffffffffffffff | proc 0x1f3ffb | tok 0x201ff | thr 0x130ffb
+ROW svchost 964 | prot 0xffffffffffffffff | proc 0x1f3ffb | tok 0x2001f | thr 0x130ffb
+ROW spoolsv 1048 | prot 0xffffffffffffffff | proc 0x1f3ffb | tok 0x8 | thr 0x130ffb
+ROW svchost 1104 | prot 0xffffffffffffffff | proc 0x1f3ffb | tok 0x8 | thr 0x130ffb
+ROW WmiPrvSE 1424 | prot 0xffffffffffffffff | proc 0x1f3ffb | tok 0x2001f | thr 0x130ffb
+ROW MsMpEng 1440 | prot 0xffffffffffffffff | proc 0x1f3ffb | tok 0x8 | thr 0x130ffb
+ROW explorer 1464 | prot 0xffffffffffffffff | proc 0x1f3ffb | tok 0x201ff | thr 0x130ffb
+ROW wlms 1496 | prot 0xffffffffffffffff | proc 0x1f3ffb | tok 0x2001f | thr 0x130ffb
+ROW taskhostex 1588 | prot 0xffffffffffffffff | proc 0x1f3ffb | tok 0x201ff | thr 0x130ffb
+ROW sppsvc 1824 | prot 0xffffffffffffffff | proc 0x101801 | tok 0x8 | thr 0x100c02
+ROW svchost 2016 | prot 0xffffffffffffffff | proc 0x1f3ffb | tok 0x8 | thr 0x130ffb
+ROW dllhost 2196 | prot 0xffffffffffffffff | proc 0x1f3ffb | tok 0x2001f | thr 0x130ffb
+ROW SppExtComObj 2220 | prot 0xffffffffffffffff | proc 0x1f3ffb | tok 0x8 | thr 0x130ffb
+ROW SearchIndexer 2332 | prot 0xffffffffffffffff | proc 0x1f3ffb | tok 0x8 | thr 0x130ffb
+ROW WUDFHost 2664 | prot 0xffffffffffffffff | proc 0x1f3ffb | tok 0x8 | thr 0x130ffb
+ROW cmd 2852 | prot 0xffffffffffffffff | proc 0x1f3ffb | tok 0x201ff | thr 0x130ffb
+ROW conhost 2860 | prot 0xffffffffffffffff | proc 0x1f3ffb | tok 0x201ff | thr 0x130ffb
+ROW powershell 2876 | prot 0xffffffffffffffff | proc 0x1f3ffb | tok 0x201ff | thr 0x130ffb
+ROW dllhost 3044 | prot 0xffffffffffffffff | proc 0x1f3ffb | tok 0x2001f | thr 0x130ffb
+=== groups by protection byte and masks
+GROUP count 1 | prot/proc/tok/thr = -1, 0, 4294967295, 0
+GROUP count 1 | prot/proc/tok/thr = -1, 1054721, 131072, 1051650
+GROUP count 1 | prot/proc/tok/thr = -1, 1054721, 8, 1051650
+GROUP count 13 | prot/proc/tok/thr = -1, 2047995, 131103, 1249275
+GROUP count 7 | prot/proc/tok/thr = -1, 2047995, 131583, 1249275
+GROUP count 13 | prot/proc/tok/thr = -1, 2047995, 8, 1249275
+DONE
+
