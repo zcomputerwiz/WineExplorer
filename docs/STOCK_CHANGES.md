@@ -9968,3 +9968,31 @@ fix after, both widths (`docs/b238/bwo11-client-r22-24-20261213.txt`): the imper
 own local opens with the same token (MAXIMUM_ALLOWED less WRITE_DAC and WRITE_OWNER, which a remote process object
 never grants); a launch into the session while impersonating stays refused, as SYSTEM it runs; SYSTEM's opens are
 unchanged. The lab tree predates WO-A, so the rpcrt4 comment was not built there.
+
+## server, ntdll: session 0 duplicates a disk file handle out of a user session's process (BWO-12, Wine branch
+`claude/bwo12-dup-handle` 88893cb4 on BWO-11's 1c3557f3, 2026-12-13)
+
+`include/wine/wex_session0.h` (`WEX_X_DUP`, `WEX_PCALL_DUP`, the request and reply), `server/session0_x.h` (a `dup`
+kind op), `server/session0_x.c` (the `WEX_X_DUP` frame), `server/session0_xproc.c` (`xproc_dup` in the owner,
+`pcall_dup_done` in session 0), `server/session0.c` (the session link's descriptor), `dlls/ntdll/unix/server.c`
+(`NtDuplicateObject`), `dlls/ntdll/unix/process.c` and `unix_private.h` (`remote_process_dup`).
+`DuplicateHandle` in session 0 with a user session's process as the source (a reference M3 opened, which needs
+PROCESS_DUP_HANDLE) and the caller as the destination failed with `STATUS_NOT_SUPPORTED`. ntdll falls back to a
+duplicate call through the process reference: the process's server looks the handle up by value and, for a disk
+file only, re-opens its descriptor with the access the source handle has intersected with the request (Windows'
+rule for `DuplicateHandle`; `DUPLICATE_SAME_ACCESS` takes the source's) and sends it. Session 0 checks the
+descriptor again (a regular file, opened for no more than the rights) and makes a file object over it. Every other
+type stays `STATUS_NOT_SUPPORTED`, with a FIXME once per type (events come next, as their own change);
+`DUPLICATE_CLOSE_SOURCE`, pseudo-handles and destinations other than the caller are not served. Session 0's session
+link used to close every descriptor (C4); it now passes an X frame's descriptor to `x_conn_frame`, which keeps it
+only on the reply to a call of session 0 that asked for one. The access asked for on the duplicate is not measured
+on Windows; the intersection is Windows' documented behaviour.
+
+Test: `scripts/bwo11-pipe-probe.c` (the client also hands over a read-write temporary file; the server duplicates
+with the same access, asking for read and write, and for read, and reads and writes a byte through each), lab round
+27, BWO-11 before and BWO-12 after, server/client 64/64, 32/32 and 64/32, impersonating and as itself
+(`docs/b238/bwo12-dup-r27-20261213.txt`): before, every duplicate 50; after, a read-only source gives 0x120089
+whatever is asked and the write fails with 5; a read-write source gives 0x13019f (same access) or 0x12019f (read and
+write asked, DELETE not) and writes, or 0x120089 (read asked) and the write fails with 5; the event stays 50. Module
+tests with BWO-11 and BWO-12 built in, 64 and 32 bits: kernel32:process, kernel32:pipe and ntdll:om 0 failures;
+ntdll:file 8 failures, the same 8 in the unpatched tree (run as root: read-only and access-denied cases).

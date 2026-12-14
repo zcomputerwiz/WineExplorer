@@ -1,0 +1,459 @@
+BWO-12 file case, lab round 27 (lab overlay of the fresh install; never an image). Before: shipped plus BWO-11 (Wine claude/bwo11-bridge-client-pid 1c3557f3) server, shipped ntdll. After: the BWO-12 server and ntdll.so (Wine claude/bwo12-dup-handle 88893cb4, on 1c3557f3). A session 0 pipe server (lrpc\ name) and a wineuser client; the client sends its id and the values of an event, a file opened GENERIC_READ (C:\windows\win.ini) and a temporary file opened GENERIC_READ | GENERIC_WRITE (delete on close). The server opens the client's process for PROCESS_DUP_HANDLE | SYNCHRONIZE, impersonating and as itself, and duplicates each handle into itself with DUPLICATE_SAME_ACCESS ("dup <what>"), and the files also asking for FILE_GENERIC_READ | FILE_GENERIC_WRITE ("ask-rw") and FILE_GENERIC_READ ("ask-read"); through each file duplicate it reads one byte at the start and writes one at the end. Probe: scripts/bwo11-pipe-probe.c (as on this branch). Widths: server 64 client 64, 32/32, 64/32.
+
+Reading: before, every duplicate fails with 50. After, the event still fails with 50 (its own commit later), and a file duplicate has the source handle's access intersected with the request: the read-only source gives 0x120089 whatever is asked, it reads and a write fails with 5; the read-write source gives 0x13019f with the same access (reads and writes), 0x12019f when read and write are asked (DELETE was not asked), 0x120089 when read is asked (the write fails with 5).
+
+Two earlier tries of this round, with defects fixed before this run: (1) the x_pcall's new duplicate field was left uninitialised by the open and launch constructors, and session 0's server crashed at the first open; (2) session 0's session link closed every descriptor (C4), so the owner's reply was dropped as malformed and each duplicate timed out at 5 s (121). Session 0 now passes an X frame's descriptor to x_conn_frame, which keeps it only on the reply to a call that asked for one.
+
+server /opt/wobcd/wineserver.bwo11 ntdll unchanged
+=== before dup server 64 client 64
+ROW client-local open 0x1000 | ok granted 0x1000
+ROW client-local open 0x400 | ok granted 0x1400
+ROW client-local open 0x10 | ok granted 0x10
+ROW client-local open 0x1 | ok granted 0x1
+ROW client-local open 0x100000 | ok granted 0x100000
+ROW client-local open 0x2000000 | ok granted 0x1fffff
+ROW client handles | event 000000000000001c (0x001f0003) file 0000000000000020 (0x00120089) rwfile 0000000000000024 (0x0013019f)
+ROW client own id | 16716 1c 20 24
+ROW client reply | done
+ROW listening | \\.\pipe\lrpc\wexbwo12befores64c64
+ROW client says | pid 16716 1c 20 24
+ROW pipe client id | 16716
+ROW ids agree | yes
+ROW impersonating open 0x1000 | ok granted 0x1000
+ROW impersonating open 0x400 | ok granted 0x1400
+ROW impersonating open 0x10 | ok granted 0x10
+ROW impersonating open 0x1 | ok granted 0x1
+ROW impersonating open 0x100000 | ok granted 0x100000
+ROW impersonating open 0x2000000 | ok granted 0x13ffff
+ROW impersonating image | Z:\opt\wobcd\bwo11pipe64.exe
+ROW impersonating basic | status 0x00000000 pid 16716
+ROW impersonating session | ok 6338
+ROW impersonating times | ok 0
+ROW impersonating protection | status 0x00000000 byte 0x00
+ROW impersonating wait | 258
+ROW impersonating token query | ok 0
+ROW impersonating dup-open | ok granted 0x00100040 wait 258
+ROW impersonating dup event | error 50
+ROW impersonating dup-open | ok granted 0x00100040 wait 258
+ROW impersonating dup file | error 50
+ROW impersonating dup file ask-rw | error 50
+ROW impersonating dup file ask-read | error 50
+ROW impersonating dup-open | ok granted 0x00100040 wait 258
+ROW impersonating dup rwfile | error 50
+ROW impersonating dup rwfile ask-rw | error 50
+ROW impersonating dup rwfile ask-read | error 50
+ROW self open 0x1000 | ok granted 0x1000
+ROW self open 0x400 | ok granted 0x1400
+ROW self open 0x10 | ok granted 0x10
+ROW self open 0x1 | ok granted 0x1
+ROW self open 0x100000 | ok granted 0x100000
+ROW self open 0x2000000 | ok granted 0x13ffff
+ROW self image | Z:\opt\wobcd\bwo11pipe64.exe
+ROW self basic | status 0x00000000 pid 16716
+ROW self session | ok 6338
+ROW self times | ok 0
+ROW self protection | status 0x00000000 byte 0x00
+ROW self wait | 258
+ROW self token query | ok 0
+ROW self dup-open | ok granted 0x00100040 wait 258
+ROW self dup event | error 50
+ROW self dup-open | ok granted 0x00100040 wait 258
+ROW self dup file | error 50
+ROW self dup file ask-rw | error 50
+ROW self dup file ask-read | error 50
+ROW self dup-open | ok granted 0x00100040 wait 258
+ROW self dup rwfile | error 50
+ROW self dup rwfile ask-rw | error 50
+ROW self dup rwfile ask-read | error 50
+ROW launch impersonating | error 5
+ROW launch self | ok exit 3
+=== before dup server 32 client 32
+ROW client-local open 0x1000 | ok granted 0x1000
+ROW client-local open 0x400 | ok granted 0x1400
+ROW client-local open 0x10 | ok granted 0x10
+ROW client-local open 0x1 | ok granted 0x1
+ROW client-local open 0x100000 | ok granted 0x100000
+ROW client-local open 0x2000000 | ok granted 0x1fffff
+ROW client handles | event 00000028 (0x001f0003) file 0000002c (0x00120089) rwfile 00000030 (0x0013019f)
+ROW client own id | 16748 28 2c 30
+ROW client reply | done
+ROW listening | \\.\pipe\lrpc\wexbwo12befores32c32
+ROW client says | pid 16748 28 2c 30
+ROW pipe client id | 16748
+ROW ids agree | yes
+ROW impersonating open 0x1000 | ok granted 0x1000
+ROW impersonating open 0x400 | ok granted 0x1400
+ROW impersonating open 0x10 | ok granted 0x10
+ROW impersonating open 0x1 | ok granted 0x1
+ROW impersonating open 0x100000 | ok granted 0x100000
+ROW impersonating open 0x2000000 | ok granted 0x13ffff
+ROW impersonating image | Z:\opt\wobcd\bwo11pipe32.exe
+ROW impersonating basic | status 0x00000000 pid 16748
+ROW impersonating session | ok 6338
+ROW impersonating times | ok 0
+ROW impersonating protection | status 0x00000000 byte 0x00
+ROW impersonating wait | 258
+ROW impersonating token query | ok 0
+ROW impersonating dup-open | ok granted 0x00100040 wait 258
+ROW impersonating dup event | error 50
+ROW impersonating dup-open | ok granted 0x00100040 wait 258
+ROW impersonating dup file | error 50
+ROW impersonating dup file ask-rw | error 50
+ROW impersonating dup file ask-read | error 50
+ROW impersonating dup-open | ok granted 0x00100040 wait 258
+ROW impersonating dup rwfile | error 50
+ROW impersonating dup rwfile ask-rw | error 50
+ROW impersonating dup rwfile ask-read | error 50
+ROW self open 0x1000 | ok granted 0x1000
+ROW self open 0x400 | ok granted 0x1400
+ROW self open 0x10 | ok granted 0x10
+ROW self open 0x1 | ok granted 0x1
+ROW self open 0x100000 | ok granted 0x100000
+ROW self open 0x2000000 | ok granted 0x13ffff
+ROW self image | Z:\opt\wobcd\bwo11pipe32.exe
+ROW self basic | status 0x00000000 pid 16748
+ROW self session | ok 6338
+ROW self times | ok 0
+ROW self protection | status 0x00000000 byte 0x00
+ROW self wait | 258
+ROW self token query | ok 0
+ROW self dup-open | ok granted 0x00100040 wait 258
+ROW self dup event | error 50
+ROW self dup-open | ok granted 0x00100040 wait 258
+ROW self dup file | error 50
+ROW self dup file ask-rw | error 50
+ROW self dup file ask-read | error 50
+ROW self dup-open | ok granted 0x00100040 wait 258
+ROW self dup rwfile | error 50
+ROW self dup rwfile ask-rw | error 50
+ROW self dup rwfile ask-read | error 50
+ROW launch impersonating | error 5
+ROW launch self | ok exit 3
+=== before dup server 64 client 32
+ROW client-local open 0x1000 | ok granted 0x1000
+ROW client-local open 0x400 | ok granted 0x1400
+ROW client-local open 0x10 | ok granted 0x10
+ROW client-local open 0x1 | ok granted 0x1
+ROW client-local open 0x100000 | ok granted 0x100000
+ROW client-local open 0x2000000 | ok granted 0x1fffff
+ROW client handles | event 00000028 (0x001f0003) file 0000002c (0x00120089) rwfile 00000030 (0x0013019f)
+ROW client own id | 16780 28 2c 30
+ROW client reply | done
+ROW listening | \\.\pipe\lrpc\wexbwo12befores64c32
+ROW client says | pid 16780 28 2c 30
+ROW pipe client id | 16780
+ROW ids agree | yes
+ROW impersonating open 0x1000 | ok granted 0x1000
+ROW impersonating open 0x400 | ok granted 0x1400
+ROW impersonating open 0x10 | ok granted 0x10
+ROW impersonating open 0x1 | ok granted 0x1
+ROW impersonating open 0x100000 | ok granted 0x100000
+ROW impersonating open 0x2000000 | ok granted 0x13ffff
+ROW impersonating image | Z:\opt\wobcd\bwo11pipe32.exe
+ROW impersonating basic | status 0x00000000 pid 16780
+ROW impersonating session | ok 6338
+ROW impersonating times | ok 0
+ROW impersonating protection | status 0x00000000 byte 0x00
+ROW impersonating wait | 258
+ROW impersonating token query | ok 0
+ROW impersonating dup-open | ok granted 0x00100040 wait 258
+ROW impersonating dup event | error 50
+ROW impersonating dup-open | ok granted 0x00100040 wait 258
+ROW impersonating dup file | error 50
+ROW impersonating dup file ask-rw | error 50
+ROW impersonating dup file ask-read | error 50
+ROW impersonating dup-open | ok granted 0x00100040 wait 258
+ROW impersonating dup rwfile | error 50
+ROW impersonating dup rwfile ask-rw | error 50
+ROW impersonating dup rwfile ask-read | error 50
+ROW self open 0x1000 | ok granted 0x1000
+ROW self open 0x400 | ok granted 0x1400
+ROW self open 0x10 | ok granted 0x10
+ROW self open 0x1 | ok granted 0x1
+ROW self open 0x100000 | ok granted 0x100000
+ROW self open 0x2000000 | ok granted 0x13ffff
+ROW self image | Z:\opt\wobcd\bwo11pipe32.exe
+ROW self basic | status 0x00000000 pid 16780
+ROW self session | ok 6338
+ROW self times | ok 0
+ROW self protection | status 0x00000000 byte 0x00
+ROW self wait | 258
+ROW self token query | ok 0
+ROW self dup-open | ok granted 0x00100040 wait 258
+ROW self dup event | error 50
+ROW self dup-open | ok granted 0x00100040 wait 258
+ROW self dup file | error 50
+ROW self dup file ask-rw | error 50
+ROW self dup file ask-read | error 50
+ROW self dup-open | ok granted 0x00100040 wait 258
+ROW self dup rwfile | error 50
+ROW self dup rwfile ask-rw | error 50
+ROW self dup rwfile ask-read | error 50
+ROW launch impersonating | error 5
+ROW launch self | ok exit 3
+--- before: owner and session 0 log lines
+      1 x3: FIXME: request 34 on a session's process is not supported in session 0
+server /opt/wobcd/wineserver.bwo12 ntdll /opt/wobcd/ntdll.so.bwo12
+=== after dup server 64 client 64
+ROW client-local open 0x1000 | ok granted 0x1000
+ROW client-local open 0x400 | ok granted 0x1400
+ROW client-local open 0x10 | ok granted 0x10
+ROW client-local open 0x1 | ok granted 0x1
+ROW client-local open 0x100000 | ok granted 0x100000
+ROW client-local open 0x2000000 | ok granted 0x1fffff
+ROW client handles | event 000000000000001c (0x001f0003) file 0000000000000020 (0x00120089) rwfile 0000000000000024 (0x0013019f)
+ROW client own id | 16712 1c 20 24
+ROW client reply | done
+ROW listening | \\.\pipe\lrpc\wexbwo12afters64c64
+ROW client says | pid 16712 1c 20 24
+ROW pipe client id | 16712
+ROW ids agree | yes
+ROW impersonating open 0x1000 | ok granted 0x1000
+ROW impersonating open 0x400 | ok granted 0x1400
+ROW impersonating open 0x10 | ok granted 0x10
+ROW impersonating open 0x1 | ok granted 0x1
+ROW impersonating open 0x100000 | ok granted 0x100000
+ROW impersonating open 0x2000000 | ok granted 0x13ffff
+ROW impersonating image | Z:\opt\wobcd\bwo11pipe64.exe
+ROW impersonating basic | status 0x00000000 pid 16712
+ROW impersonating session | ok 6401
+ROW impersonating times | ok 0
+ROW impersonating protection | status 0x00000000 byte 0x00
+ROW impersonating wait | 258
+ROW impersonating token query | ok 0
+ROW impersonating dup-open | ok granted 0x00100040 wait 258
+ROW impersonating dup event | error 50
+ROW impersonating dup-open | ok granted 0x00100040 wait 258
+ROW impersonating dup file | ok type File access 0x00120089 (status 0x00000000)
+ROW impersonating dup file read | ok 0 (1 byte)
+ROW impersonating dup file write | error 5 (0 byte)
+ROW impersonating dup file ask-rw | ok type File access 0x00120089 (status 0x00000000)
+ROW impersonating dup file ask-rw read | ok 0 (1 byte)
+ROW impersonating dup file ask-rw write | error 5 (0 byte)
+ROW impersonating dup file ask-read | ok type File access 0x00120089 (status 0x00000000)
+ROW impersonating dup file ask-read read | ok 0 (1 byte)
+ROW impersonating dup file ask-read write | error 5 (0 byte)
+ROW impersonating dup-open | ok granted 0x00100040 wait 258
+ROW impersonating dup rwfile | ok type File access 0x0013019f (status 0x00000000)
+ROW impersonating dup rwfile read | ok 0 (1 byte)
+ROW impersonating dup rwfile write | ok 0 (1 byte)
+ROW impersonating dup rwfile ask-rw | ok type File access 0x0012019f (status 0x00000000)
+ROW impersonating dup rwfile ask-rw read | ok 0 (1 byte)
+ROW impersonating dup rwfile ask-rw write | ok 0 (1 byte)
+ROW impersonating dup rwfile ask-read | ok type File access 0x00120089 (status 0x00000000)
+ROW impersonating dup rwfile ask-read read | ok 0 (1 byte)
+ROW impersonating dup rwfile ask-read write | error 5 (0 byte)
+ROW self open 0x1000 | ok granted 0x1000
+ROW self open 0x400 | ok granted 0x1400
+ROW self open 0x10 | ok granted 0x10
+ROW self open 0x1 | ok granted 0x1
+ROW self open 0x100000 | ok granted 0x100000
+ROW self open 0x2000000 | ok granted 0x13ffff
+ROW self image | Z:\opt\wobcd\bwo11pipe64.exe
+ROW self basic | status 0x00000000 pid 16712
+ROW self session | ok 6401
+ROW self times | ok 0
+ROW self protection | status 0x00000000 byte 0x00
+ROW self wait | 258
+ROW self token query | ok 0
+ROW self dup-open | ok granted 0x00100040 wait 258
+ROW self dup event | error 50
+ROW self dup-open | ok granted 0x00100040 wait 258
+ROW self dup file | ok type File access 0x00120089 (status 0x00000000)
+ROW self dup file read | ok 0 (1 byte)
+ROW self dup file write | error 5 (0 byte)
+ROW self dup file ask-rw | ok type File access 0x00120089 (status 0x00000000)
+ROW self dup file ask-rw read | ok 0 (1 byte)
+ROW self dup file ask-rw write | error 5 (0 byte)
+ROW self dup file ask-read | ok type File access 0x00120089 (status 0x00000000)
+ROW self dup file ask-read read | ok 0 (1 byte)
+ROW self dup file ask-read write | error 5 (0 byte)
+ROW self dup-open | ok granted 0x00100040 wait 258
+ROW self dup rwfile | ok type File access 0x0013019f (status 0x00000000)
+ROW self dup rwfile read | ok 0 (1 byte)
+ROW self dup rwfile write | ok 0 (1 byte)
+ROW self dup rwfile ask-rw | ok type File access 0x0012019f (status 0x00000000)
+ROW self dup rwfile ask-rw read | ok 0 (1 byte)
+ROW self dup rwfile ask-rw write | ok 0 (1 byte)
+ROW self dup rwfile ask-read | ok type File access 0x00120089 (status 0x00000000)
+ROW self dup rwfile ask-read read | ok 0 (1 byte)
+ROW self dup rwfile ask-read write | error 5 (0 byte)
+ROW launch impersonating | error 5
+ROW launch self | ok exit 3
+=== after dup server 32 client 32
+ROW client-local open 0x1000 | ok granted 0x1000
+ROW client-local open 0x400 | ok granted 0x1400
+ROW client-local open 0x10 | ok granted 0x10
+ROW client-local open 0x1 | ok granted 0x1
+ROW client-local open 0x100000 | ok granted 0x100000
+ROW client-local open 0x2000000 | ok granted 0x1fffff
+ROW client handles | event 00000028 (0x001f0003) file 0000002c (0x00120089) rwfile 00000030 (0x0013019f)
+ROW client own id | 16748 28 2c 30
+ROW client reply | done
+ROW listening | \\.\pipe\lrpc\wexbwo12afters32c32
+ROW client says | pid 16748 28 2c 30
+ROW pipe client id | 16748
+ROW ids agree | yes
+ROW impersonating open 0x1000 | ok granted 0x1000
+ROW impersonating open 0x400 | ok granted 0x1400
+ROW impersonating open 0x10 | ok granted 0x10
+ROW impersonating open 0x1 | ok granted 0x1
+ROW impersonating open 0x100000 | ok granted 0x100000
+ROW impersonating open 0x2000000 | ok granted 0x13ffff
+ROW impersonating image | Z:\opt\wobcd\bwo11pipe32.exe
+ROW impersonating basic | status 0x00000000 pid 16748
+ROW impersonating session | ok 6401
+ROW impersonating times | ok 0
+ROW impersonating protection | status 0x00000000 byte 0x00
+ROW impersonating wait | 258
+ROW impersonating token query | ok 0
+ROW impersonating dup-open | ok granted 0x00100040 wait 258
+ROW impersonating dup event | error 50
+ROW impersonating dup-open | ok granted 0x00100040 wait 258
+ROW impersonating dup file | ok type File access 0x00120089 (status 0x00000000)
+ROW impersonating dup file read | ok 0 (1 byte)
+ROW impersonating dup file write | error 5 (0 byte)
+ROW impersonating dup file ask-rw | ok type File access 0x00120089 (status 0x00000000)
+ROW impersonating dup file ask-rw read | ok 0 (1 byte)
+ROW impersonating dup file ask-rw write | error 5 (0 byte)
+ROW impersonating dup file ask-read | ok type File access 0x00120089 (status 0x00000000)
+ROW impersonating dup file ask-read read | ok 0 (1 byte)
+ROW impersonating dup file ask-read write | error 5 (0 byte)
+ROW impersonating dup-open | ok granted 0x00100040 wait 258
+ROW impersonating dup rwfile | ok type File access 0x0013019f (status 0x00000000)
+ROW impersonating dup rwfile read | ok 0 (1 byte)
+ROW impersonating dup rwfile write | ok 0 (1 byte)
+ROW impersonating dup rwfile ask-rw | ok type File access 0x0012019f (status 0x00000000)
+ROW impersonating dup rwfile ask-rw read | ok 0 (1 byte)
+ROW impersonating dup rwfile ask-rw write | ok 0 (1 byte)
+ROW impersonating dup rwfile ask-read | ok type File access 0x00120089 (status 0x00000000)
+ROW impersonating dup rwfile ask-read read | ok 0 (1 byte)
+ROW impersonating dup rwfile ask-read write | error 5 (0 byte)
+ROW self open 0x1000 | ok granted 0x1000
+ROW self open 0x400 | ok granted 0x1400
+ROW self open 0x10 | ok granted 0x10
+ROW self open 0x1 | ok granted 0x1
+ROW self open 0x100000 | ok granted 0x100000
+ROW self open 0x2000000 | ok granted 0x13ffff
+ROW self image | Z:\opt\wobcd\bwo11pipe32.exe
+ROW self basic | status 0x00000000 pid 16748
+ROW self session | ok 6401
+ROW self times | ok 0
+ROW self protection | status 0x00000000 byte 0x00
+ROW self wait | 258
+ROW self token query | ok 0
+ROW self dup-open | ok granted 0x00100040 wait 258
+ROW self dup event | error 50
+ROW self dup-open | ok granted 0x00100040 wait 258
+ROW self dup file | ok type File access 0x00120089 (status 0x00000000)
+ROW self dup file read | ok 0 (1 byte)
+ROW self dup file write | error 5 (0 byte)
+ROW self dup file ask-rw | ok type File access 0x00120089 (status 0x00000000)
+ROW self dup file ask-rw read | ok 0 (1 byte)
+ROW self dup file ask-rw write | error 5 (0 byte)
+ROW self dup file ask-read | ok type File access 0x00120089 (status 0x00000000)
+ROW self dup file ask-read read | ok 0 (1 byte)
+ROW self dup file ask-read write | error 5 (0 byte)
+ROW self dup-open | ok granted 0x00100040 wait 258
+ROW self dup rwfile | ok type File access 0x0013019f (status 0x00000000)
+ROW self dup rwfile read | ok 0 (1 byte)
+ROW self dup rwfile write | ok 0 (1 byte)
+ROW self dup rwfile ask-rw | ok type File access 0x0012019f (status 0x00000000)
+ROW self dup rwfile ask-rw read | ok 0 (1 byte)
+ROW self dup rwfile ask-rw write | ok 0 (1 byte)
+ROW self dup rwfile ask-read | ok type File access 0x00120089 (status 0x00000000)
+ROW self dup rwfile ask-read read | ok 0 (1 byte)
+ROW self dup rwfile ask-read write | error 5 (0 byte)
+ROW launch impersonating | error 5
+ROW launch self | ok exit 3
+=== after dup server 64 client 32
+ROW client-local open 0x1000 | ok granted 0x1000
+ROW client-local open 0x400 | ok granted 0x1400
+ROW client-local open 0x10 | ok granted 0x10
+ROW client-local open 0x1 | ok granted 0x1
+ROW client-local open 0x100000 | ok granted 0x100000
+ROW client-local open 0x2000000 | ok granted 0x1fffff
+ROW client handles | event 00000028 (0x001f0003) file 0000002c (0x00120089) rwfile 00000030 (0x0013019f)
+ROW client own id | 16780 28 2c 30
+ROW client reply | done
+ROW listening | \\.\pipe\lrpc\wexbwo12afters64c32
+ROW client says | pid 16780 28 2c 30
+ROW pipe client id | 16780
+ROW ids agree | yes
+ROW impersonating open 0x1000 | ok granted 0x1000
+ROW impersonating open 0x400 | ok granted 0x1400
+ROW impersonating open 0x10 | ok granted 0x10
+ROW impersonating open 0x1 | ok granted 0x1
+ROW impersonating open 0x100000 | ok granted 0x100000
+ROW impersonating open 0x2000000 | ok granted 0x13ffff
+ROW impersonating image | Z:\opt\wobcd\bwo11pipe32.exe
+ROW impersonating basic | status 0x00000000 pid 16780
+ROW impersonating session | ok 6401
+ROW impersonating times | ok 0
+ROW impersonating protection | status 0x00000000 byte 0x00
+ROW impersonating wait | 258
+ROW impersonating token query | ok 0
+ROW impersonating dup-open | ok granted 0x00100040 wait 258
+ROW impersonating dup event | error 50
+ROW impersonating dup-open | ok granted 0x00100040 wait 258
+ROW impersonating dup file | ok type File access 0x00120089 (status 0x00000000)
+ROW impersonating dup file read | ok 0 (1 byte)
+ROW impersonating dup file write | error 5 (0 byte)
+ROW impersonating dup file ask-rw | ok type File access 0x00120089 (status 0x00000000)
+ROW impersonating dup file ask-rw read | ok 0 (1 byte)
+ROW impersonating dup file ask-rw write | error 5 (0 byte)
+ROW impersonating dup file ask-read | ok type File access 0x00120089 (status 0x00000000)
+ROW impersonating dup file ask-read read | ok 0 (1 byte)
+ROW impersonating dup file ask-read write | error 5 (0 byte)
+ROW impersonating dup-open | ok granted 0x00100040 wait 258
+ROW impersonating dup rwfile | ok type File access 0x0013019f (status 0x00000000)
+ROW impersonating dup rwfile read | ok 0 (1 byte)
+ROW impersonating dup rwfile write | ok 0 (1 byte)
+ROW impersonating dup rwfile ask-rw | ok type File access 0x0012019f (status 0x00000000)
+ROW impersonating dup rwfile ask-rw read | ok 0 (1 byte)
+ROW impersonating dup rwfile ask-rw write | ok 0 (1 byte)
+ROW impersonating dup rwfile ask-read | ok type File access 0x00120089 (status 0x00000000)
+ROW impersonating dup rwfile ask-read read | ok 0 (1 byte)
+ROW impersonating dup rwfile ask-read write | error 5 (0 byte)
+ROW self open 0x1000 | ok granted 0x1000
+ROW self open 0x400 | ok granted 0x1400
+ROW self open 0x10 | ok granted 0x10
+ROW self open 0x1 | ok granted 0x1
+ROW self open 0x100000 | ok granted 0x100000
+ROW self open 0x2000000 | ok granted 0x13ffff
+ROW self image | Z:\opt\wobcd\bwo11pipe32.exe
+ROW self basic | status 0x00000000 pid 16780
+ROW self session | ok 6401
+ROW self times | ok 0
+ROW self protection | status 0x00000000 byte 0x00
+ROW self wait | 258
+ROW self token query | ok 0
+ROW self dup-open | ok granted 0x00100040 wait 258
+ROW self dup event | error 50
+ROW self dup-open | ok granted 0x00100040 wait 258
+ROW self dup file | ok type File access 0x00120089 (status 0x00000000)
+ROW self dup file read | ok 0 (1 byte)
+ROW self dup file write | error 5 (0 byte)
+ROW self dup file ask-rw | ok type File access 0x00120089 (status 0x00000000)
+ROW self dup file ask-rw read | ok 0 (1 byte)
+ROW self dup file ask-rw write | error 5 (0 byte)
+ROW self dup file ask-read | ok type File access 0x00120089 (status 0x00000000)
+ROW self dup file ask-read read | ok 0 (1 byte)
+ROW self dup file ask-read write | error 5 (0 byte)
+ROW self dup-open | ok granted 0x00100040 wait 258
+ROW self dup rwfile | ok type File access 0x0013019f (status 0x00000000)
+ROW self dup rwfile read | ok 0 (1 byte)
+ROW self dup rwfile write | ok 0 (1 byte)
+ROW self dup rwfile ask-rw | ok type File access 0x0012019f (status 0x00000000)
+ROW self dup rwfile ask-rw read | ok 0 (1 byte)
+ROW self dup rwfile ask-rw write | ok 0 (1 byte)
+ROW self dup rwfile ask-read | ok type File access 0x00120089 (status 0x00000000)
+ROW self dup rwfile ask-read read | ok 0 (1 byte)
+ROW self dup rwfile ask-read write | error 5 (0 byte)
+ROW launch impersonating | error 5
+ROW launch self | ok exit 3
+--- after: owner and session 0 log lines
+      1 x3: FIXME: request 34 on a session's process is not supported in session 0
+=== restore
+server /opt/wobcd/wineserver.shipped ntdll /opt/wobcd/ntdll.so.shipped
+shipped files restored
