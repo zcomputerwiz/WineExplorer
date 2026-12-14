@@ -10220,3 +10220,32 @@ unchanged (684, 0 failures). Snipping Tool's snip does not use these classes (it
 
 Test: both probes give the same output on the Windows 11 host and under Wine (wexgpo3, Wayland). Notepad 11.2609 in the
 lab (Wayland under wexcomp) now runs its teardown after WM_CLOSE without the fail-fast and without the page fault.
+
+## Notepad's "Custom rewrite" (BNPAD-43, Wine branch `claude/bnpad43-winrt-proxy` 72a01903, 2026-12-14)
+
+Three commits on `development` 2199ca9c. Notepad 11.2609 fail-fasted when "Custom rewrite" was chosen.
+
+- `dlls/ntdll/rtl.c`, `ntdll.spec`, `dlls/ntoskrnl.exe/ntoskrnl.exe.spec`, `include/winnt.h`, `include/winternl.h`
+  (f5544f64): `RtlInitializeCorrelationVector`, `RtlIncrementCorrelationVector`, `RtlExtendCorrelationVector` and
+  `RtlValidateCorrelationVector` with `CORRELATION_VECTOR`, exported from ntdll and ntoskrnl (Notepad looks the
+  initializer up in ntoskrnl.exe and throws `std::runtime_error` without it). Behaviour from the host's ntdll as a black
+  box (`tests/uwp/alpc/cv-probe.c`): base64 of the GUID's first 12 or 16 bytes, extensions of at most 10 digits up to
+  INT_MAX (an increment past it is written as INT_MIN), Increment and Extend stay below 64/128 characters, Validate
+  allows them, Increment validates first and Extend does not. Test: ntdll `rtl` `test_correlation_vector`.
+- `tools/widl/proxy.c`, `widl.c`, `register.c`, `parser.y`, `dlls/wintypes` (57455f0b): widl names interfaces by their C
+  name in proxies, stubs and IID files (unchanged for COM interfaces; the full tree's 72 proxies regenerate and build),
+  allows a `PSFactoryBuffer` coclass in a Windows Runtime file and then registers its interfaces and factory. New
+  `wintypes_proxy.idl` registers marshalers for `VectorChangedEventHandler<Object>`, `IObservableVector<Object>`,
+  `IVectorChangedEventArgs` and `IInspectable`, as Windows does with its own: C++/WinRT puts a non-agile handler in an
+  agile reference, which marshals it at once (`tests/uwp/alpc/agref-probe.cpp`: on the host the handler marshals and
+  is called from the MTA through the STA). The `IVector` family stays out until the IDL carries `GetMany`'s array sizes.
+- `dlls/twinapi.appcore/http_filter.c` (new), `classes.idl`, `main.c`, `private.h`, `Makefile.in`,
+  `include/windows.web.http.idl` (72a01903): `Windows.Web.Http.Filters.HttpBaseProtocolFilter` with
+  `IHttpBaseProtocolFilter` 1-5, `IHttpFilter`, `IClosable` and an `HttpCacheControl`; settings are kept with Windows'
+  defaults (`tests/uwp/alpc/filter-probe.cpp` reads them on the host), requests, the cookie manager and the ignorable
+  certificate errors are E_NOTIMPL like HttpClient's requests. IIDs and layouts from the MIT-licensed windows-rs
+  bindings, checked against the host's GetIids.
+
+Test: the ntdll `rtl` tests pass at both widths (the 32-bit run has two failures at rtl.c:2419-2420, in another test that this change does not touch).
+Notepad 11.2609 in the lab (Wayland under wexcomp, batch 1224 plus these commits): the drive chooses "Custom rewrite",
+Notepad stays up, saves through Save as and closes; before, 5 of 5 such runs ended in the fail-fast.
