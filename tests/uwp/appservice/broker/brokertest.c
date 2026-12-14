@@ -1407,7 +1407,9 @@ static int run_main( const WCHAR *family )
     slow_receiver( family );
     throttled_sender( family );
 
-    /* the host ends; an open then waits for a provider and gives AppUnavailable */
+    /* the host ends; an open then makes the broker start the Host application (phase 4), which gets
+     * "-ServerName:Host.AppX<id>.mca", knows no such role and ends without HOST: AppUnavailable at once, not after the
+     * open's wait (BROKER_OPEN_WAIT_MS), and no second start */
     request( &ep, conn, (const BYTE *)"quit", 4, &rstatus, &answer, &len );
     free( answer ); answer = NULL;
     check( wait_for( &ep, APPSERVICE_CLOSED, conn, &m, 10000 ) && m.hdr.status == APPSERVICE_CLOSED_UNKNOWN,
@@ -1415,6 +1417,8 @@ static int run_main( const WCHAR *family )
     start = GetTickCount();
     check( open_service( &ep, family, L"com.wineexplorer.probe", &status, &conn, 40000 ) &&
            status == APPSERVICE_STATUS_APP_UNAVAILABLE, "no provider: AppUnavailable (%u) after %lu ms", status,
+           GetTickCount() - start );
+    check( GetTickCount() - start < 15000, "a started host that ends without hosting fails the open at once (%lu ms)",
            GetTickCount() - start );
     open_flood( family );
 

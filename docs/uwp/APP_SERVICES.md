@@ -68,9 +68,19 @@ on each, and the 32/64 MB runs once on each.
 
   Ids that differ only in case (`Client` and `client`) pass MakeAppx, but registration refuses them (0x80073CF6), so
   the writer refuses them as well.
-* **Background start:** the serving application's executable runs with `-ServerName:<AppId>.AppX<id>.mca`.
-  CreateView and Initialize run, then BackgroundActivated. An open goes to the running process when there is one.
-  About 0.5 s after the last connection closes, the process is suspended, not ended (§4 has our stand-in).
+* **Background start:** the serving application's executable runs with `-ServerName:<AppId>.AppX<id>.mca` (the id:
+  32 lowercase letters and digits). CreateView and Initialize run, then BackgroundActivated. An open goes to the
+  running process when there is one. When the last connection closes, the process is suspended, not ended (§4 has
+  our stand-in).
+* **Background start in detail** (re-measured 2026-12-14, build 26300, `package.ps1 -NoClientService`): CreateView
+  and Initialize on the view's thread, then Suspending and Resuming on that thread, then BackgroundActivated on
+  another thread (neither the view's nor the main one). No SetWindow, Load, Run, view activation, EnteredBackground or
+  LeavingBackground. Requests arrive on threadpool threads. When the caller closes, the task gets Canceled with
+  reason 7 (SystemPolicy) and the provider's `ServiceClosed` is not raised, though the fixture subscribes to it.
+  Suspending follows in the same millisecond as the last task's Canceled (the earlier "about 0.5 s" was the runner's
+  polling). The next open raises Resuming on the view's thread, then BackgroundActivated. `InstanceId` is a fresh
+  GUID per task. A user launch of the Client for comparison: CreateView, Initialize, SetWindow, Load, view
+  activation (Launch), Run, LeavingBackground.
 * **Names:** case-insensitive, and the provider sees the caller's casing. MakeAppx refuses a duplicate name in one
   package.
 * **Statuses:**
@@ -517,6 +527,37 @@ callback that sleeps 300 ms before subscribing checks E4. All pass at both width
      for the background that the user activated later (it shows a window) is never ended.
   This is our stand-in, not measured Windows behaviour. When real suspend exists, step 3 becomes a suspend: the
   trigger and the Suspending and Resuming events stay the same.
+
+**As built (phase 4, 2026-12-14).** No new message kind: HOSTED carries `APPSERVICE_HOSTED_BACKGROUND` when the
+broker started the process (by its process id; the broker holds the process handle).
+
+* *The broker* (`background.c`): an open whose service has no hosting process queues a start of the host
+  application, one per target, on a threadpool thread outside the lock, through twinapi.appcore's private
+  `WexActivateForAppService` (the activation manager's own path: the package token from the server, no broker
+  handles inherited, no new privilege for the broker). The arguments are `-ServerName:<AppId>.AppX<32>.mca`, the 32
+  characters our own random ones. Its timer (500 ms) moves an idle started process to the grace (15 s), back to
+  running on a connection, and at the grace's end takes it out of the providers and terminates it in one step under
+  the lock; the exit then starts a fresh process for opens that waited. A start that fails, or a process that ends
+  without HOST, answers the waiting opens AppUnavailable at once (no restart loop); one that does not HOST within
+  25 s is ended. A visible top-level window at idle (or at the HOST deadline) means the user's: it is left alone.
+* *The process* (`twinapi.appcore`): the marker (`WINE_APPSERVICE_BACKGROUND`) is read and removed at load. With
+  it, the view's thread hosts after Initialize; only HOSTED's flag makes it a background start, which raises
+  Suspending at once and dispatches without SetWindow, Load or Run. A forged marker gives a plain launch. Each
+  connection is a task: Resuming first if suspended (after the Suspending deferrals or their 5 s deadline), then
+  BackgroundActivated on the threadpool thread. The broker's close cancels the task (SystemPolicy, no
+  `ServiceClosed`); a task whose handlers returned without a deferral, or whose deferrals completed, closes its
+  connection (documented, not measured). After the last task, Suspending. The broker's grace starts from its own
+  idle check (within 500 ms of the close), so the end comes after Suspending and its 5 s deadline.
+* *A user launch:* adding a `BackgroundActivated` handler makes the process host its package's in-process services
+  if its catalog record makes it the host (the lowest app id, ignoring case); the registration is asynchronous and
+  the process's own opens wait for it. Nothing is started for an application that hosts nothing.
+* *Not yet:* `IBackgroundTaskInstance.Task` is NULL (FIXME); `SuspendedCount` 0; the stand-in ends rather than
+  suspends. KNOWN_BUGS BAPPS-4: without the session starter, a broker started by a packaged program cannot start
+  providers.
+
+**Check (`tests/uwp/appservice/run-wine.sh`).** The MSVC-built fixture on Wine, x64 and x86, both packages: every
+stable line as on Windows except phase 5's full-trust ones (69 and 79); every process started for an open runs the
+measured order with no window; each task gets Canceled (7); no started process is left 15-16 s after the last close.
 * XAML applications: `Application.OnBackgroundActivated` must be called from `CoreApplication.BackgroundActivated`.
   The XAML component (XamlShim) does this routing; a check in phase 5 and a fix there if Uno's application does not.
 
@@ -552,7 +593,7 @@ its own review before phase 5.
 | 3a | one record grammar (`include/wine/wex_appx_record.h`) for the server, `wexappx` and the broker | Wine, WineExplorer | done: batch 1179 |
 | 3f | the server checks every dependency's record with `wex_record_check`: a corrupt one (framework or not), or one that is there but cannot be read as a file, makes the dependent application's context corrupt; a dependency that is not installed, and a well-formed record that is not a framework's, are left out as before (behaviour change: its own commit and review) | Wine `server/uwp_context.c` (`claude/appsvc-strict-deps`) | a package with a corrupt framework record, or one replaced by a directory or a link, fails to start (0xD0000102); a good one still starts |
 | 3 | broker plus client end: open, send, respond, close, statuses | WineExplorer `src/programs`, Wine `windows.applicationmodel` | fixture on Wine x64 and x86; caller identity negatives (forged family, desktop caller) |
-| 4 | background activation (running and started provider) | Wine `twinapi.appcore` | fixture; a provider started only for the background shows no window |
+| 4 | background activation (running and started provider) | Wine `twinapi.appcore`, `windows.applicationmodel`; WineExplorer broker (`claude/appsvc-bg-activation`, `claude/uwp-appservice-p4`, 2026-12-14) | fixture; a provider started only for the background shows no window (`run-wine.sh`: passes, x64 and x86) |
 | 5 | `FullTrustProcessLauncher`; XamlShim's `OnBackgroundActivated` routing | Wine, uno-uwp | fixture's companion; a XAML provider probe |
 | 6 | the Store (lab copy) | lab | Store gets past startup; the next stop recorded in `STORE_APP.md` |
 

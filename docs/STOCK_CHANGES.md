@@ -10387,3 +10387,46 @@ i686: PASS in all four. The previous code fails at step 2 (red shown where green
 combined, the Notepad-like popup case is unchanged (magenta bbox (390,298)-(751,689) at both widths).
 
 Not run: Notepad itself, winewayland/user32 Wine tests, a flag-on dcomp gate.
+
+## App services, phase 4: background activation (2026-12-14)
+
+`docs/uwp/APP_SERVICES.md` §4. Wine branch `claude/appsvc-bg-activation`, WineExplorer `claude/uwp-appservice-p4`.
+
+Changes (Wine):
+- `include/windows.applicationmodel.appservice.idl`: `IAppServiceTriggerDetails`, `IAppServiceTriggerDetails2`,
+  runtimeclass `AppServiceTriggerDetails` (IIDs from the SDK metadata).
+- `include/wine/appservice_broker.h`: HOSTED's flag `APPSERVICE_HOSTED_BACKGROUND` (the broker started the process
+  for an open) and the start marker's name `WINE_APPSERVICE_BACKGROUND`. No new message kind.
+- `include/wine/appservice_host.h`: `WexAppServiceHostEx` (a closed callback, `WEX_APPSERVICE_HOST_IF_DECLARED`,
+  `WEX_APPSERVICE_HOST_ASYNC`, the HOSTED flags) and twinapi.appcore's `WexActivateForAppService`.
+- `dlls/windows.applicationmodel/appservice_link.c`, `appservice_private.h`, `.spec`: `WexAppServiceHostEx`
+  (`-private`): the HOSTED flags; a closed hook per hosted connection (the task is canceled, no `ServiceClosed`, as
+  measured); the own catalog record decides IF_DECLARED (the lowest in-process app id, ignoring case); an
+  asynchronous registration that the process's own opens wait for.
+- `dlls/twinapi.appcore/appservice_task.c` (new): `BackgroundActivatedEventArgs`, the task instance
+  (`IBackgroundTaskInstance`: InstanceId, TriggerDetails, Canceled, GetDeferral, Progress; `Task` is NULL with a
+  FIXME), `AppServiceTriggerDetails`, the task deferral; the start marker read and removed at load.
+- `dlls/twinapi.appcore/lifecycle.c`: a background process's Suspending and Resuming on the view's thread; Resuming
+  waits for the Suspending handlers and their deferrals (or the 5 s deadline); `BackgroundActivated` raised.
+- `dlls/twinapi.appcore/core_application.c`: a process the broker started stops after Initialize (no SetWindow,
+  Load, Run, no window) and dispatches; `add_BackgroundActivated` makes a user-launched host serve its services.
+- `dlls/twinapi.appcore/activation_manager.c`, `.spec`: `WexActivateForAppService` (`-private`): the activation
+  manager's own path with the marker in the environment; the marker is always removed from the caller's environment.
+- `dlls/twinapi.appcore/main.c` (DllMain), `private.h`, `Makefile.in`.
+
+Changes (WineExplorer):
+- `src/programs/appservicebroker/background.c` (new): the start of the host application for an open with no hosting
+  process (one start per target, outside the lock), HOSTED's flag for the processes it started, the idle stand-in
+  (15 s grace, then out of the providers and ended under one lock; an open meanwhile waits for the exit and a fresh
+  start), a visible window keeps the process, a start that fails or a process that ends without HOST fails the
+  waiting opens at once. `relay.c`, `broker.h`: the hooks; `Makefile.in`: `user32`.
+- Tests: `tests/uwp/appservice/run-wine.sh` (new): the Windows-built fixture on Wine; `broker/brokertest.c`: the
+  open after the host quit now starts the host and fails at once.
+
+Test: wexgpo3, WoW64 build, the fixture built with MSVC (x64 and x86): single-declarer package 69 of 69 stable lines
+as on Windows, default package 79 of 79 (phase 5's full-trust lines aside); the processes started for opens run
+CreateView, Initialize, Suspending, Resuming before each BackgroundActivated (another thread), never SetWindow, Load,
+Run or a window; every task gets Canceled (reason 7); none is left 15-16 s after the last close. Phase 3's tests
+still pass at both widths: brokertest (ALL PASS; a started host that ends without HOST fails the open in 0.2-0.6 s)
+and clienttest (ALL PASS). KNOWN_BUGS BAPPS-4:
+with no session starter, a broker a packaged program started cannot start providers.
