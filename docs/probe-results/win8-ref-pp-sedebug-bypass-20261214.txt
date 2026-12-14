@@ -1,0 +1,22 @@
+os: 6.2.9200.0  user: nt authority\system
+child pid 872 WRITE_DAC open: True
+empty DACL set on the child: True
+=== sedebug-OFF: privilege change result 0 (0 = done, 1300 = not held)
+ROW sedebug-OFF child-emptyDACL access=0x1fffff | fail err=5
+ROW sedebug-OFF child-emptyDACL access=0x2000000 | ok granted=0x60000
+ROW sedebug-OFF child-emptyDACL access=0x1000 | fail err=5
+ROW sedebug-OFF child-emptyDACL access=0x40 | fail err=5
+ROW sedebug-OFF System access=0x1fffff | fail err=5
+ROW sedebug-OFF System access=0x2000000 | fail err=5
+ROW sedebug-OFF System access=0x1000 | ok granted=0x1000
+ROW sedebug-OFF System access=0x40 | fail err=5
+=== sedebug-ON: privilege change result 0 (0 = done, 1300 = not held)
+ROW sedebug-ON child-emptyDACL access=0x1fffff | ok granted=0x1fffff
+ROW sedebug-ON child-emptyDACL access=0x2000000 | ok granted=0x1fffff
+ROW sedebug-ON child-emptyDACL access=0x1000 | ok granted=0x1000
+ROW sedebug-ON child-emptyDACL access=0x40 | ok granted=0x40
+ROW sedebug-ON System access=0x1fffff | fail err=5
+ROW sedebug-ON System access=0x2000000 | fail err=5
+ROW sedebug-ON System access=0x1000 | ok granted=0x1000
+ROW sedebug-ON System access=0x40 | fail err=5
+DONE
