@@ -1,0 +1,1143 @@
+# BWO-11 lab rounds 22-24 (lab overlay VM, root; session 0 programs as SYSTEM through wex-s0-run, the client as
+# wineuser in its desktop session). "before": the shipped wineserver; "after": the BWO-11 server (Wine 1c3557f3's
+# server diff on the lab tree), run by session 0 and the user's server alike. client-local rows: the client opens
+# its own process with the token it connects with; impersonating rows: the session 0 server opens the client's
+# id while impersonating it; self rows: as SYSTEM. 0x2000000 is MAXIMUM_ALLOWED; granted from NtQueryObject.
+# Process ids and session numbers are the lab VM's. Shipped server put back after each round.
+
+#### round 22
+== 2026-12-13T22:01:07+00:00
+=== before server 64 client 64
+ROW client own id | 16612
+ROW client reply | done
+ROW listening | \\.\pipe\lrpc\wexbwo11befores64c64
+ROW client says | pid 16612
+ROW pipe client id | 16612
+ROW ids agree | yes
+ROW impersonating open 0x1000 | error 5
+ROW impersonating open 0x400 | error 5
+ROW impersonating open 0x10 | error 5
+ROW impersonating open 0x1 | error 5
+ROW self open 0x1000 | ok 0
+ROW self open 0x400 | ok 0
+ROW self open 0x10 | ok 0
+ROW self open 0x1 | ok 0
+ROW self image | Z:\opt\wobcd\bwo11pipe64.exe
+ROW self basic | status 0x00000000 pid 16612
+ROW self session | ok 4547
+ROW self times | ok 0
+ROW self protection | status 0x00000000 byte 0x00
+ROW self wait | 258
+ROW self token query | ok 0
+=== before server 64 client 32
+ROW client own id | 16736
+ROW client reply | done
+ROW listening | \\.\pipe\lrpc\wexbwo11befores64c32
+ROW client says | pid 16736
+ROW pipe client id | 16736
+ROW ids agree | yes
+ROW impersonating open 0x1000 | error 5
+ROW impersonating open 0x400 | error 5
+ROW impersonating open 0x10 | error 5
+ROW impersonating open 0x1 | error 5
+ROW self open 0x1000 | ok 0
+ROW self open 0x400 | ok 0
+ROW self open 0x10 | ok 0
+ROW self open 0x1 | ok 0
+ROW self image | Z:\opt\wobcd\bwo11pipe32.exe
+ROW self basic | status 0x00000000 pid 16736
+ROW self session | ok 4547
+ROW self times | ok 0
+ROW self protection | status 0x00000000 byte 0x00
+ROW self wait | 258
+ROW self token query | ok 0
+=== before server 32 client 64
+ROW client own id | 16744
+ROW client reply | done
+ROW listening | \\.\pipe\lrpc\wexbwo11befores32c64
+ROW client says | pid 16744
+ROW pipe client id | 16744
+ROW ids agree | yes
+ROW impersonating open 0x1000 | error 5
+ROW impersonating open 0x400 | error 5
+ROW impersonating open 0x10 | error 5
+ROW impersonating open 0x1 | error 5
+ROW self open 0x1000 | ok 0
+ROW self open 0x400 | ok 0
+ROW self open 0x10 | ok 0
+ROW self open 0x1 | ok 0
+ROW self image | Z:\opt\wobcd\bwo11pipe64.exe
+ROW self basic | status 0x00000000 pid 16744
+ROW self session | ok 4547
+ROW self times | ok 0
+ROW self protection | status 0x00000000 byte 0x00
+ROW self wait | 258
+ROW self token query | ok 0
+=== before server 32 client 32
+ROW client own id | 16760
+ROW client reply | done
+ROW listening | \\.\pipe\lrpc\wexbwo11befores32c32
+ROW client says | pid 16760
+ROW pipe client id | 16760
+ROW ids agree | yes
+ROW impersonating open 0x1000 | error 5
+ROW impersonating open 0x400 | error 5
+ROW impersonating open 0x10 | error 5
+ROW impersonating open 0x1 | error 5
+ROW self open 0x1000 | ok 0
+ROW self open 0x400 | ok 0
+ROW self open 0x10 | ok 0
+ROW self open 0x1 | ok 0
+ROW self image | Z:\opt\wobcd\bwo11pipe32.exe
+ROW self basic | status 0x00000000 pid 16760
+ROW self session | ok 4547
+ROW self times | ok 0
+ROW self protection | status 0x00000000 byte 0x00
+ROW self wait | 258
+ROW self token query | ok 0
+--- refusals logged (before)
+server /opt/wobcd/wineserver.bwo11
+=== after server 64 client 64
+ROW client own id | 16716
+ROW client reply | done
+ROW listening | \\.\pipe\lrpc\wexbwo11afters64c64
+ROW client says | pid 16716
+ROW pipe client id | 16716
+ROW ids agree | yes
+ROW impersonating open 0x1000 | ok 0
+ROW impersonating open 0x400 | ok 0
+ROW impersonating open 0x10 | ok 0
+ROW impersonating open 0x1 | ok 0
+ROW impersonating image | Z:\opt\wobcd\bwo11pipe64.exe
+ROW impersonating basic | status 0x00000000 pid 16716
+ROW impersonating session | ok 4609
+ROW impersonating times | ok 0
+ROW impersonating protection | status 0x00000000 byte 0x00
+ROW impersonating wait | 258
+ROW impersonating token query | ok 0
+ROW self open 0x1000 | ok 0
+ROW self open 0x400 | ok 0
+ROW self open 0x10 | ok 0
+ROW self open 0x1 | ok 0
+ROW self image | Z:\opt\wobcd\bwo11pipe64.exe
+ROW self basic | status 0x00000000 pid 16716
+ROW self session | ok 4609
+ROW self times | ok 0
+ROW self protection | status 0x00000000 byte 0x00
+ROW self wait | 258
+ROW self token query | ok 0
+=== after server 64 client 32
+ROW client own id | 16732
+ROW client reply | done
+ROW listening | \\.\pipe\lrpc\wexbwo11afters64c32
+ROW client says | pid 16732
+ROW pipe client id | 16732
+ROW ids agree | yes
+ROW impersonating open 0x1000 | ok 0
+ROW impersonating open 0x400 | ok 0
+ROW impersonating open 0x10 | ok 0
+ROW impersonating open 0x1 | ok 0
+ROW impersonating image | Z:\opt\wobcd\bwo11pipe32.exe
+ROW impersonating basic | status 0x00000000 pid 16732
+ROW impersonating session | ok 4609
+ROW impersonating times | ok 0
+ROW impersonating protection | status 0x00000000 byte 0x00
+ROW impersonating wait | 258
+ROW impersonating token query | ok 0
+ROW self open 0x1000 | ok 0
+ROW self open 0x400 | ok 0
+ROW self open 0x10 | ok 0
+ROW self open 0x1 | ok 0
+ROW self image | Z:\opt\wobcd\bwo11pipe32.exe
+ROW self basic | status 0x00000000 pid 16732
+ROW self session | ok 4609
+ROW self times | ok 0
+ROW self protection | status 0x00000000 byte 0x00
+ROW self wait | 258
+ROW self token query | ok 0
+=== after server 32 client 64
+ROW client own id | 16740
+ROW client reply | done
+ROW listening | \\.\pipe\lrpc\wexbwo11afters32c64
+ROW client says | pid 16740
+ROW pipe client id | 16740
+ROW ids agree | yes
+ROW impersonating open 0x1000 | ok 0
+ROW impersonating open 0x400 | ok 0
+ROW impersonating open 0x10 | ok 0
+ROW impersonating open 0x1 | ok 0
+ROW impersonating image | Z:\opt\wobcd\bwo11pipe64.exe
+ROW impersonating basic | status 0x00000000 pid 16740
+ROW impersonating session | ok 4609
+ROW impersonating times | ok 0
+ROW impersonating protection | status 0x00000000 byte 0x00
+ROW impersonating wait | 258
+ROW impersonating token query | ok 0
+ROW self open 0x1000 | ok 0
+ROW self open 0x400 | ok 0
+ROW self open 0x10 | ok 0
+ROW self open 0x1 | ok 0
+ROW self image | Z:\opt\wobcd\bwo11pipe64.exe
+ROW self basic | status 0x00000000 pid 16740
+ROW self session | ok 4609
+ROW self times | ok 0
+ROW self protection | status 0x00000000 byte 0x00
+ROW self wait | 258
+ROW self token query | ok 0
+=== after server 32 client 32
+ROW client own id | 16756
+ROW client reply | done
+ROW listening | \\.\pipe\lrpc\wexbwo11afters32c32
+ROW client says | pid 16756
+ROW pipe client id | 16756
+ROW ids agree | yes
+ROW impersonating open 0x1000 | ok 0
+ROW impersonating open 0x400 | ok 0
+ROW impersonating open 0x10 | ok 0
+ROW impersonating open 0x1 | ok 0
+ROW impersonating image | Z:\opt\wobcd\bwo11pipe32.exe
+ROW impersonating basic | status 0x00000000 pid 16756
+ROW impersonating session | ok 4609
+ROW impersonating times | ok 0
+ROW impersonating protection | status 0x00000000 byte 0x00
+ROW impersonating wait | 258
+ROW impersonating token query | ok 0
+ROW self open 0x1000 | ok 0
+ROW self open 0x400 | ok 0
+ROW self open 0x10 | ok 0
+ROW self open 0x1 | ok 0
+ROW self image | Z:\opt\wobcd\bwo11pipe32.exe
+ROW self basic | status 0x00000000 pid 16756
+ROW self session | ok 4609
+ROW self times | ok 0
+ROW self protection | status 0x00000000 byte 0x00
+ROW self wait | 258
+ROW self token query | ok 0
+--- refusals logged (after)
+=== local control (after): server and client both in session 0 (64)
+ROW client own id | 656
+ROW client reply | done
+ROW listening | \\.\pipe\lrpc\wexbwo11local
+ROW client says | pid 656
+ROW pipe client id | 656
+ROW ids agree | yes
+ROW impersonating open 0x1000 | ok 0
+ROW impersonating open 0x400 | ok 0
+ROW impersonating open 0x10 | ok 0
+ROW impersonating open 0x1 | ok 0
+ROW impersonating image | Z:\opt\wobcd\bwo11pipe64.exe
+ROW impersonating basic | status 0x00000000 pid 656
+ROW impersonating session | ok 0
+ROW impersonating times | ok 0
+ROW impersonating protection | status 0x00000000 byte 0x00
+ROW impersonating wait | 258
+ROW impersonating token query | ok 0
+ROW self open 0x1000 | ok 0
+ROW self open 0x400 | ok 0
+ROW self open 0x10 | ok 0
+ROW self open 0x1 | ok 0
+ROW self image | Z:\opt\wobcd\bwo11pipe64.exe
+ROW self basic | status 0x00000000 pid 656
+ROW self session | ok 0
+ROW self times | ok 0
+ROW self protection | status 0x00000000 byte 0x00
+ROW self wait | 258
+ROW self token query | ok 0
+=== restore
+server /opt/wobcd/wineserver.shipped
+shipped files restored
+
+
+#### round 23
+== 2026-12-13T22:03:39+00:00
+=== before plain server 64 client 64
+ROW client-local open 0x1000 | ok granted 0x1000
+ROW client-local open 0x400 | ok granted 0x1400
+ROW client-local open 0x10 | ok granted 0x10
+ROW client-local open 0x1 | ok granted 0x1
+ROW client-local open 0x100000 | ok granted 0x100000
+ROW client-local open 0x2000000 | ok granted 0x1fffff
+ROW client own id | 16712
+ROW client reply | done
+ROW listening | \\.\pipe\lrpc\wexbwo11beforeplains64c64
+ROW client says | pid 16712
+ROW pipe client id | 16712
+ROW ids agree | yes
+ROW impersonating open 0x1000 | error 5
+ROW impersonating open 0x400 | error 5
+ROW impersonating open 0x10 | error 5
+ROW impersonating open 0x1 | error 5
+ROW impersonating open 0x100000 | error 5
+ROW impersonating open 0x2000000 | error 5
+ROW self open 0x1000 | ok granted 0x1000
+ROW self open 0x400 | ok granted 0x1400
+ROW self open 0x10 | ok granted 0x10
+ROW self open 0x1 | ok granted 0x1
+ROW self open 0x100000 | ok granted 0x100000
+ROW self open 0x2000000 | ok granted 0x13ffff
+ROW self image | Z:\opt\wobcd\bwo11pipe64.exe
+ROW self basic | status 0x00000000 pid 16712
+ROW self session | ok 4739
+ROW self times | ok 0
+ROW self protection | status 0x00000000 byte 0x00
+ROW self wait | 258
+ROW self token query | ok 0
+ROW launch impersonating | error 5
+ROW launch self | error 2
+=== before plain server 32 client 32
+ROW client-local open 0x1000 | ok granted 0x1000
+ROW client-local open 0x400 | ok granted 0x1400
+ROW client-local open 0x10 | ok granted 0x10
+ROW client-local open 0x1 | ok granted 0x1
+ROW client-local open 0x100000 | ok granted 0x100000
+ROW client-local open 0x2000000 | ok granted 0x1fffff
+ROW client own id | 16732
+ROW client reply | done
+ROW listening | \\.\pipe\lrpc\wexbwo11beforeplains32c32
+ROW client says | pid 16732
+ROW pipe client id | 16732
+ROW ids agree | yes
+ROW impersonating open 0x1000 | error 5
+ROW impersonating open 0x400 | error 5
+ROW impersonating open 0x10 | error 5
+ROW impersonating open 0x1 | error 5
+ROW impersonating open 0x100000 | error 5
+ROW impersonating open 0x2000000 | error 5
+ROW self open 0x1000 | ok granted 0x1000
+ROW self open 0x400 | ok granted 0x1400
+ROW self open 0x10 | ok granted 0x10
+ROW self open 0x1 | ok granted 0x1
+ROW self open 0x100000 | ok granted 0x100000
+ROW self open 0x2000000 | ok granted 0x13ffff
+ROW self image | Z:\opt\wobcd\bwo11pipe32.exe
+ROW self basic | status 0x00000000 pid 16732
+ROW self session | ok 4739
+ROW self times | ok 0
+ROW self protection | status 0x00000000 byte 0x00
+ROW self wait | 258
+ROW self token query | ok 0
+ROW launch impersonating | error 5
+ROW launch self | error 2
+=== before low server 64 client 64
+ROW client set low | ok 0
+ROW client impersonate own token | ok 0
+ROW client-local open 0x1000 | ok granted 0x1000
+ROW client-local open 0x400 | error 5
+ROW client-local open 0x10 | error 5
+ROW client-local open 0x1 | ok granted 0x1
+ROW client-local open 0x100000 | ok granted 0x100000
+ROW client-local open 0x2000000 | ok granted 0x10f005
+ROW client own id | 16740
+ROW client reply | done
+ROW listening | \\.\pipe\lrpc\wexbwo11beforelows64c64
+ROW client says | pid 16740
+ROW pipe client id | 16740
+ROW ids agree | yes
+ROW impersonating open 0x1000 | error 5
+ROW impersonating open 0x400 | error 5
+ROW impersonating open 0x10 | error 5
+ROW impersonating open 0x1 | error 5
+ROW impersonating open 0x100000 | error 5
+ROW impersonating open 0x2000000 | error 5
+ROW self open 0x1000 | ok granted 0x1000
+ROW self open 0x400 | ok granted 0x1400
+ROW self open 0x10 | ok granted 0x10
+ROW self open 0x1 | ok granted 0x1
+ROW self open 0x100000 | ok granted 0x100000
+ROW self open 0x2000000 | ok granted 0x13ffff
+ROW self image | Z:\opt\wobcd\bwo11pipe64.exe
+ROW self basic | status 0x00000000 pid 16740
+ROW self session | ok 4739
+ROW self times | ok 0
+ROW self protection | status 0x00000000 byte 0x00
+ROW self wait | 258
+ROW self token query | ok 0
+ROW launch impersonating | error 5
+ROW launch self | error 2
+=== before low server 32 client 32
+ROW client set low | ok 0
+ROW client impersonate own token | ok 0
+ROW client-local open 0x1000 | ok granted 0x1000
+ROW client-local open 0x400 | error 5
+ROW client-local open 0x10 | error 5
+ROW client-local open 0x1 | ok granted 0x1
+ROW client-local open 0x100000 | ok granted 0x100000
+ROW client-local open 0x2000000 | ok granted 0x10f005
+ROW client own id | 16756
+ROW client reply | done
+ROW listening | \\.\pipe\lrpc\wexbwo11beforelows32c32
+ROW client says | pid 16756
+ROW pipe client id | 16756
+ROW ids agree | yes
+ROW impersonating open 0x1000 | error 5
+ROW impersonating open 0x400 | error 5
+ROW impersonating open 0x10 | error 5
+ROW impersonating open 0x1 | error 5
+ROW impersonating open 0x100000 | error 5
+ROW impersonating open 0x2000000 | error 5
+ROW self open 0x1000 | ok granted 0x1000
+ROW self open 0x400 | ok granted 0x1400
+ROW self open 0x10 | ok granted 0x10
+ROW self open 0x1 | ok granted 0x1
+ROW self open 0x100000 | ok granted 0x100000
+ROW self open 0x2000000 | ok granted 0x13ffff
+ROW self image | Z:\opt\wobcd\bwo11pipe32.exe
+ROW self basic | status 0x00000000 pid 16756
+ROW self session | ok 4739
+ROW self times | ok 0
+ROW self protection | status 0x00000000 byte 0x00
+ROW self wait | 258
+ROW self token query | ok 0
+ROW launch impersonating | error 5
+ROW launch self | error 2
+=== before restricted server 64 client 64
+ROW client restrict | ok 0
+ROW client impersonate own token | ok 0
+ROW client-local open 0x1000 | error 5
+ROW client-local open 0x400 | error 5
+ROW client-local open 0x10 | error 5
+ROW client-local open 0x1 | error 5
+ROW client-local open 0x100000 | error 5
+ROW client-local open 0x2000000 | error 5
+ROW client open try 0 | error 5
+ROW listening | \\.\pipe\lrpc\wexbwo11beforerestricteds64c64
+ROW read | error 109
+ROW pipe client id | 0
+ROW ids agree | yes
+ROW impersonating open 0x1000 | error 87
+ROW impersonating open 0x400 | error 87
+ROW impersonating open 0x10 | error 87
+ROW impersonating open 0x1 | error 87
+ROW impersonating open 0x100000 | error 87
+ROW impersonating open 0x2000000 | error 87
+ROW self open 0x1000 | error 87
+ROW self open 0x400 | error 87
+ROW self open 0x10 | error 87
+ROW self open 0x1 | error 87
+ROW self open 0x100000 | error 87
+ROW self open 0x2000000 | error 87
+=== before restricted server 32 client 32
+ROW client restrict | ok 0
+ROW client impersonate own token | ok 0
+ROW client-local open 0x1000 | error 5
+ROW client-local open 0x400 | error 5
+ROW client-local open 0x10 | error 5
+ROW client-local open 0x1 | error 5
+ROW client-local open 0x100000 | error 5
+ROW client-local open 0x2000000 | error 5
+ROW client open try 0 | error 5
+ROW listening | \\.\pipe\lrpc\wexbwo11beforerestricteds32c32
+ROW read | error 109
+ROW pipe client id | 0
+ROW ids agree | yes
+ROW impersonating open 0x1000 | error 87
+ROW impersonating open 0x400 | error 87
+ROW impersonating open 0x10 | error 87
+ROW impersonating open 0x1 | error 87
+ROW impersonating open 0x100000 | error 87
+ROW impersonating open 0x2000000 | error 87
+ROW self open 0x1000 | error 87
+ROW self open 0x400 | error 87
+ROW self open 0x10 | error 87
+ROW self open 0x1 | error 87
+ROW self open 0x100000 | error 87
+ROW self open 0x2000000 | error 87
+=== before plain server 64 client 32
+ROW client-local open 0x1000 | ok granted 0x1000
+ROW client-local open 0x400 | ok granted 0x1400
+ROW client-local open 0x10 | ok granted 0x10
+ROW client-local open 0x1 | ok granted 0x1
+ROW client-local open 0x100000 | ok granted 0x100000
+ROW client-local open 0x2000000 | ok granted 0x1fffff
+ROW client own id | 16796
+ROW client reply | done
+ROW listening | \\.\pipe\lrpc\wexbwo11beforeplains64c32
+ROW client says | pid 16796
+ROW pipe client id | 16796
+ROW ids agree | yes
+ROW impersonating open 0x1000 | error 5
+ROW impersonating open 0x400 | error 5
+ROW impersonating open 0x10 | error 5
+ROW impersonating open 0x1 | error 5
+ROW impersonating open 0x100000 | error 5
+ROW impersonating open 0x2000000 | error 5
+ROW self open 0x1000 | ok granted 0x1000
+ROW self open 0x400 | ok granted 0x1400
+ROW self open 0x10 | ok granted 0x10
+ROW self open 0x1 | ok granted 0x1
+ROW self open 0x100000 | ok granted 0x100000
+ROW self open 0x2000000 | ok granted 0x13ffff
+ROW self image | Z:\opt\wobcd\bwo11pipe32.exe
+ROW self basic | status 0x00000000 pid 16796
+ROW self session | ok 4739
+ROW self times | ok 0
+ROW self protection | status 0x00000000 byte 0x00
+ROW self wait | 258
+ROW self token query | ok 0
+ROW launch impersonating | error 5
+ROW launch self | error 2
+=== before plain server 32 client 64
+ROW client-local open 0x1000 | ok granted 0x1000
+ROW client-local open 0x400 | ok granted 0x1400
+ROW client-local open 0x10 | ok granted 0x10
+ROW client-local open 0x1 | ok granted 0x1
+ROW client-local open 0x100000 | ok granted 0x100000
+ROW client-local open 0x2000000 | ok granted 0x1fffff
+ROW client own id | 16804
+ROW client reply | done
+ROW listening | \\.\pipe\lrpc\wexbwo11beforeplains32c64
+ROW client says | pid 16804
+ROW pipe client id | 16804
+ROW ids agree | yes
+ROW impersonating open 0x1000 | error 5
+ROW impersonating open 0x400 | error 5
+ROW impersonating open 0x10 | error 5
+ROW impersonating open 0x1 | error 5
+ROW impersonating open 0x100000 | error 5
+ROW impersonating open 0x2000000 | error 5
+ROW self open 0x1000 | ok granted 0x1000
+ROW self open 0x400 | ok granted 0x1400
+ROW self open 0x10 | ok granted 0x10
+ROW self open 0x1 | ok granted 0x1
+ROW self open 0x100000 | ok granted 0x100000
+ROW self open 0x2000000 | ok granted 0x13ffff
+ROW self image | Z:\opt\wobcd\bwo11pipe64.exe
+ROW self basic | status 0x00000000 pid 16804
+ROW self session | ok 4739
+ROW self times | ok 0
+ROW self protection | status 0x00000000 byte 0x00
+ROW self wait | 258
+ROW self token query | ok 0
+ROW launch impersonating | error 5
+ROW launch self | error 2
+server /opt/wobcd/wineserver.bwo11
+=== after plain server 64 client 64
+ROW client-local open 0x1000 | ok granted 0x1000
+ROW client-local open 0x400 | ok granted 0x1400
+ROW client-local open 0x10 | ok granted 0x10
+ROW client-local open 0x1 | ok granted 0x1
+ROW client-local open 0x100000 | ok granted 0x100000
+ROW client-local open 0x2000000 | ok granted 0x1fffff
+ROW client own id | 16712
+ROW client reply | done
+ROW listening | \\.\pipe\lrpc\wexbwo11afterplains64c64
+ROW client says | pid 16712
+ROW pipe client id | 16712
+ROW ids agree | yes
+ROW impersonating open 0x1000 | ok granted 0x1000
+ROW impersonating open 0x400 | ok granted 0x1400
+ROW impersonating open 0x10 | ok granted 0x10
+ROW impersonating open 0x1 | ok granted 0x1
+ROW impersonating open 0x100000 | ok granted 0x100000
+ROW impersonating open 0x2000000 | ok granted 0x13ffff
+ROW impersonating image | Z:\opt\wobcd\bwo11pipe64.exe
+ROW impersonating basic | status 0x00000000 pid 16712
+ROW impersonating session | ok 4801
+ROW impersonating times | ok 0
+ROW impersonating protection | status 0x00000000 byte 0x00
+ROW impersonating wait | 258
+ROW impersonating token query | ok 0
+ROW self open 0x1000 | ok granted 0x1000
+ROW self open 0x400 | ok granted 0x1400
+ROW self open 0x10 | ok granted 0x10
+ROW self open 0x1 | ok granted 0x1
+ROW self open 0x100000 | ok granted 0x100000
+ROW self open 0x2000000 | ok granted 0x13ffff
+ROW self image | Z:\opt\wobcd\bwo11pipe64.exe
+ROW self basic | status 0x00000000 pid 16712
+ROW self session | ok 4801
+ROW self times | ok 0
+ROW self protection | status 0x00000000 byte 0x00
+ROW self wait | 258
+ROW self token query | ok 0
+ROW launch impersonating | error 5
+ROW launch self | error 2
+=== after plain server 32 client 32
+ROW client-local open 0x1000 | ok granted 0x1000
+ROW client-local open 0x400 | ok granted 0x1400
+ROW client-local open 0x10 | ok granted 0x10
+ROW client-local open 0x1 | ok granted 0x1
+ROW client-local open 0x100000 | ok granted 0x100000
+ROW client-local open 0x2000000 | ok granted 0x1fffff
+ROW client own id | 16732
+ROW client reply | done
+ROW listening | \\.\pipe\lrpc\wexbwo11afterplains32c32
+ROW client says | pid 16732
+ROW pipe client id | 16732
+ROW ids agree | yes
+ROW impersonating open 0x1000 | ok granted 0x1000
+ROW impersonating open 0x400 | ok granted 0x1400
+ROW impersonating open 0x10 | ok granted 0x10
+ROW impersonating open 0x1 | ok granted 0x1
+ROW impersonating open 0x100000 | ok granted 0x100000
+ROW impersonating open 0x2000000 | ok granted 0x13ffff
+ROW impersonating image | Z:\opt\wobcd\bwo11pipe32.exe
+ROW impersonating basic | status 0x00000000 pid 16732
+ROW impersonating session | ok 4801
+ROW impersonating times | ok 0
+ROW impersonating protection | status 0x00000000 byte 0x00
+ROW impersonating wait | 258
+ROW impersonating token query | ok 0
+ROW self open 0x1000 | ok granted 0x1000
+ROW self open 0x400 | ok granted 0x1400
+ROW self open 0x10 | ok granted 0x10
+ROW self open 0x1 | ok granted 0x1
+ROW self open 0x100000 | ok granted 0x100000
+ROW self open 0x2000000 | ok granted 0x13ffff
+ROW self image | Z:\opt\wobcd\bwo11pipe32.exe
+ROW self basic | status 0x00000000 pid 16732
+ROW self session | ok 4801
+ROW self times | ok 0
+ROW self protection | status 0x00000000 byte 0x00
+ROW self wait | 258
+ROW self token query | ok 0
+ROW launch impersonating | error 5
+ROW launch self | error 2
+=== after low server 64 client 64
+ROW client set low | ok 0
+ROW client impersonate own token | ok 0
+ROW client-local open 0x1000 | ok granted 0x1000
+ROW client-local open 0x400 | error 5
+ROW client-local open 0x10 | error 5
+ROW client-local open 0x1 | ok granted 0x1
+ROW client-local open 0x100000 | ok granted 0x100000
+ROW client-local open 0x2000000 | ok granted 0x10f005
+ROW client own id | 16740
+ROW client reply | done
+ROW listening | \\.\pipe\lrpc\wexbwo11afterlows64c64
+ROW client says | pid 16740
+ROW pipe client id | 16740
+ROW ids agree | yes
+ROW impersonating open 0x1000 | ok granted 0x1000
+ROW impersonating open 0x400 | error 5
+ROW impersonating open 0x10 | error 5
+ROW impersonating open 0x1 | ok granted 0x1
+ROW impersonating open 0x100000 | ok granted 0x100000
+ROW impersonating open 0x2000000 | ok granted 0x10f005
+ROW impersonating image | Z:\opt\wobcd\bwo11pipe64.exe
+ROW impersonating basic | status 0x00000000 pid 16740
+ROW impersonating session | ok 4801
+ROW impersonating times | ok 0
+ROW impersonating protection | status 0x00000000 byte 0x00
+ROW impersonating wait | 258
+ROW impersonating token query | ok 0
+ROW self open 0x1000 | ok granted 0x1000
+ROW self open 0x400 | ok granted 0x1400
+ROW self open 0x10 | ok granted 0x10
+ROW self open 0x1 | ok granted 0x1
+ROW self open 0x100000 | ok granted 0x100000
+ROW self open 0x2000000 | ok granted 0x13ffff
+ROW self image | Z:\opt\wobcd\bwo11pipe64.exe
+ROW self basic | status 0x00000000 pid 16740
+ROW self session | ok 4801
+ROW self times | ok 0
+ROW self protection | status 0x00000000 byte 0x00
+ROW self wait | 258
+ROW self token query | ok 0
+ROW launch impersonating | error 5
+ROW launch self | error 2
+=== after low server 32 client 32
+ROW client set low | ok 0
+ROW client impersonate own token | ok 0
+ROW client-local open 0x1000 | ok granted 0x1000
+ROW client-local open 0x400 | error 5
+ROW client-local open 0x10 | error 5
+ROW client-local open 0x1 | ok granted 0x1
+ROW client-local open 0x100000 | ok granted 0x100000
+ROW client-local open 0x2000000 | ok granted 0x10f005
+ROW client own id | 16756
+ROW client reply | done
+ROW listening | \\.\pipe\lrpc\wexbwo11afterlows32c32
+ROW client says | pid 16756
+ROW pipe client id | 16756
+ROW ids agree | yes
+ROW impersonating open 0x1000 | ok granted 0x1000
+ROW impersonating open 0x400 | error 5
+ROW impersonating open 0x10 | error 5
+ROW impersonating open 0x1 | ok granted 0x1
+ROW impersonating open 0x100000 | ok granted 0x100000
+ROW impersonating open 0x2000000 | ok granted 0x10f005
+ROW impersonating image | Z:\opt\wobcd\bwo11pipe32.exe
+ROW impersonating basic | status 0x00000000 pid 16756
+ROW impersonating session | ok 4801
+ROW impersonating times | ok 0
+ROW impersonating protection | status 0x00000000 byte 0x00
+ROW impersonating wait | 258
+ROW impersonating token query | ok 0
+ROW self open 0x1000 | ok granted 0x1000
+ROW self open 0x400 | ok granted 0x1400
+ROW self open 0x10 | ok granted 0x10
+ROW self open 0x1 | ok granted 0x1
+ROW self open 0x100000 | ok granted 0x100000
+ROW self open 0x2000000 | ok granted 0x13ffff
+ROW self image | Z:\opt\wobcd\bwo11pipe32.exe
+ROW self basic | status 0x00000000 pid 16756
+ROW self session | ok 4801
+ROW self times | ok 0
+ROW self protection | status 0x00000000 byte 0x00
+ROW self wait | 258
+ROW self token query | ok 0
+ROW launch impersonating | error 5
+ROW launch self | error 2
+=== after restricted server 64 client 64
+ROW client restrict | ok 0
+ROW client impersonate own token | ok 0
+ROW client-local open 0x1000 | error 5
+ROW client-local open 0x400 | error 5
+ROW client-local open 0x10 | error 5
+ROW client-local open 0x1 | error 5
+ROW client-local open 0x100000 | error 5
+ROW client-local open 0x2000000 | error 5
+ROW client open try 0 | error 5
+ROW listening | \\.\pipe\lrpc\wexbwo11afterrestricteds64c64
+ROW read | error 109
+ROW pipe client id | 0
+ROW ids agree | yes
+ROW impersonating open 0x1000 | error 87
+ROW impersonating open 0x400 | error 87
+ROW impersonating open 0x10 | error 87
+ROW impersonating open 0x1 | error 87
+ROW impersonating open 0x100000 | error 87
+ROW impersonating open 0x2000000 | error 87
+ROW self open 0x1000 | error 87
+ROW self open 0x400 | error 87
+ROW self open 0x10 | error 87
+ROW self open 0x1 | error 87
+ROW self open 0x100000 | error 87
+ROW self open 0x2000000 | error 87
+=== after restricted server 32 client 32
+ROW client restrict | ok 0
+ROW client impersonate own token | ok 0
+ROW client-local open 0x1000 | error 5
+ROW client-local open 0x400 | error 5
+ROW client-local open 0x10 | error 5
+ROW client-local open 0x1 | error 5
+ROW client-local open 0x100000 | error 5
+ROW client-local open 0x2000000 | error 5
+ROW client open try 0 | error 5
+ROW listening | \\.\pipe\lrpc\wexbwo11afterrestricteds32c32
+ROW read | error 109
+ROW pipe client id | 0
+ROW ids agree | yes
+ROW impersonating open 0x1000 | error 87
+ROW impersonating open 0x400 | error 87
+ROW impersonating open 0x10 | error 87
+ROW impersonating open 0x1 | error 87
+ROW impersonating open 0x100000 | error 87
+ROW impersonating open 0x2000000 | error 87
+ROW self open 0x1000 | error 87
+ROW self open 0x400 | error 87
+ROW self open 0x10 | error 87
+ROW self open 0x1 | error 87
+ROW self open 0x100000 | error 87
+ROW self open 0x2000000 | error 87
+=== after plain server 64 client 32
+ROW client-local open 0x1000 | ok granted 0x1000
+ROW client-local open 0x400 | ok granted 0x1400
+ROW client-local open 0x10 | ok granted 0x10
+ROW client-local open 0x1 | ok granted 0x1
+ROW client-local open 0x100000 | ok granted 0x100000
+ROW client-local open 0x2000000 | ok granted 0x1fffff
+ROW client own id | 16796
+ROW client reply | done
+ROW listening | \\.\pipe\lrpc\wexbwo11afterplains64c32
+ROW client says | pid 16796
+ROW pipe client id | 16796
+ROW ids agree | yes
+ROW impersonating open 0x1000 | ok granted 0x1000
+ROW impersonating open 0x400 | ok granted 0x1400
+ROW impersonating open 0x10 | ok granted 0x10
+ROW impersonating open 0x1 | ok granted 0x1
+ROW impersonating open 0x100000 | ok granted 0x100000
+ROW impersonating open 0x2000000 | ok granted 0x13ffff
+ROW impersonating image | Z:\opt\wobcd\bwo11pipe32.exe
+ROW impersonating basic | status 0x00000000 pid 16796
+ROW impersonating session | ok 4801
+ROW impersonating times | ok 0
+ROW impersonating protection | status 0x00000000 byte 0x00
+ROW impersonating wait | 258
+ROW impersonating token query | ok 0
+ROW self open 0x1000 | ok granted 0x1000
+ROW self open 0x400 | ok granted 0x1400
+ROW self open 0x10 | ok granted 0x10
+ROW self open 0x1 | ok granted 0x1
+ROW self open 0x100000 | ok granted 0x100000
+ROW self open 0x2000000 | ok granted 0x13ffff
+ROW self image | Z:\opt\wobcd\bwo11pipe32.exe
+ROW self basic | status 0x00000000 pid 16796
+ROW self session | ok 4801
+ROW self times | ok 0
+ROW self protection | status 0x00000000 byte 0x00
+ROW self wait | 258
+ROW self token query | ok 0
+ROW launch impersonating | error 5
+ROW launch self | error 2
+=== after plain server 32 client 64
+ROW client-local open 0x1000 | ok granted 0x1000
+ROW client-local open 0x400 | ok granted 0x1400
+ROW client-local open 0x10 | ok granted 0x10
+ROW client-local open 0x1 | ok granted 0x1
+ROW client-local open 0x100000 | ok granted 0x100000
+ROW client-local open 0x2000000 | ok granted 0x1fffff
+ROW client own id | 16804
+ROW client reply | done
+ROW listening | \\.\pipe\lrpc\wexbwo11afterplains32c64
+ROW client says | pid 16804
+ROW pipe client id | 16804
+ROW ids agree | yes
+ROW impersonating open 0x1000 | ok granted 0x1000
+ROW impersonating open 0x400 | ok granted 0x1400
+ROW impersonating open 0x10 | ok granted 0x10
+ROW impersonating open 0x1 | ok granted 0x1
+ROW impersonating open 0x100000 | ok granted 0x100000
+ROW impersonating open 0x2000000 | ok granted 0x13ffff
+ROW impersonating image | Z:\opt\wobcd\bwo11pipe64.exe
+ROW impersonating basic | status 0x00000000 pid 16804
+ROW impersonating session | ok 4801
+ROW impersonating times | ok 0
+ROW impersonating protection | status 0x00000000 byte 0x00
+ROW impersonating wait | 258
+ROW impersonating token query | ok 0
+ROW self open 0x1000 | ok granted 0x1000
+ROW self open 0x400 | ok granted 0x1400
+ROW self open 0x10 | ok granted 0x10
+ROW self open 0x1 | ok granted 0x1
+ROW self open 0x100000 | ok granted 0x100000
+ROW self open 0x2000000 | ok granted 0x13ffff
+ROW self image | Z:\opt\wobcd\bwo11pipe64.exe
+ROW self basic | status 0x00000000 pid 16804
+ROW self session | ok 4801
+ROW self times | ok 0
+ROW self protection | status 0x00000000 byte 0x00
+ROW self wait | 258
+ROW self token query | ok 0
+ROW launch impersonating | error 5
+ROW launch self | error 2
+=== restore
+server /opt/wobcd/wineserver.shipped
+shipped files restored
+
+
+#### round 24
+== 2026-12-13T22:10:05+00:00
+=== before restricted server 64 client 64
+ROW client restrict | ok 0
+ROW client impersonate own token | ok 0
+ROW client-local open 0x1000 | error 5
+ROW client-local open 0x400 | error 5
+ROW client-local open 0x10 | error 5
+ROW client-local open 0x1 | error 5
+ROW client-local open 0x100000 | error 5
+ROW client-local open 0x2000000 | error 5
+ROW client own id | 16716
+ROW client reply | done
+ROW listening | \\.\pipe\lrpc\wexbwo11beforerestricteds64c64
+ROW client says | pid 16716
+ROW pipe client id | 16716
+ROW ids agree | yes
+ROW impersonating open 0x1000 | error 5
+ROW impersonating open 0x400 | error 5
+ROW impersonating open 0x10 | error 5
+ROW impersonating open 0x1 | error 5
+ROW impersonating open 0x100000 | error 5
+ROW impersonating open 0x2000000 | error 5
+ROW self open 0x1000 | ok granted 0x1000
+ROW self open 0x400 | ok granted 0x1400
+ROW self open 0x10 | ok granted 0x10
+ROW self open 0x1 | ok granted 0x1
+ROW self open 0x100000 | ok granted 0x100000
+ROW self open 0x2000000 | ok granted 0x13ffff
+ROW self image | Z:\opt\wobcd\bwo11pipe64.exe
+ROW self basic | status 0x00000000 pid 16716
+ROW self session | ok 4931
+ROW self times | ok 0
+ROW self protection | status 0x00000000 byte 0x00
+ROW self wait | 258
+ROW self token query | ok 0
+ROW launch impersonating | error 5
+ROW launch self | ok exit 3
+=== before restricted server 32 client 32
+ROW client restrict | ok 0
+ROW client impersonate own token | ok 0
+ROW client-local open 0x1000 | error 5
+ROW client-local open 0x400 | error 5
+ROW client-local open 0x10 | error 5
+ROW client-local open 0x1 | error 5
+ROW client-local open 0x100000 | error 5
+ROW client-local open 0x2000000 | error 5
+ROW client own id | 16748
+ROW client reply | done
+ROW listening | \\.\pipe\lrpc\wexbwo11beforerestricteds32c32
+ROW client says | pid 16748
+ROW pipe client id | 16748
+ROW ids agree | yes
+ROW impersonating open 0x1000 | error 5
+ROW impersonating open 0x400 | error 5
+ROW impersonating open 0x10 | error 5
+ROW impersonating open 0x1 | error 5
+ROW impersonating open 0x100000 | error 5
+ROW impersonating open 0x2000000 | error 5
+ROW self open 0x1000 | ok granted 0x1000
+ROW self open 0x400 | ok granted 0x1400
+ROW self open 0x10 | ok granted 0x10
+ROW self open 0x1 | ok granted 0x1
+ROW self open 0x100000 | ok granted 0x100000
+ROW self open 0x2000000 | ok granted 0x13ffff
+ROW self image | Z:\opt\wobcd\bwo11pipe32.exe
+ROW self basic | status 0x00000000 pid 16748
+ROW self session | ok 4931
+ROW self times | ok 0
+ROW self protection | status 0x00000000 byte 0x00
+ROW self wait | 258
+ROW self token query | ok 0
+ROW launch impersonating | error 5
+ROW launch self | ok exit 3
+=== before plain server 64 client 64
+ROW client-local open 0x1000 | ok granted 0x1000
+ROW client-local open 0x400 | ok granted 0x1400
+ROW client-local open 0x10 | ok granted 0x10
+ROW client-local open 0x1 | ok granted 0x1
+ROW client-local open 0x100000 | ok granted 0x100000
+ROW client-local open 0x2000000 | ok granted 0x1fffff
+ROW client own id | 16772
+ROW client reply | done
+ROW listening | \\.\pipe\lrpc\wexbwo11beforeplains64c64
+ROW client says | pid 16772
+ROW pipe client id | 16772
+ROW ids agree | yes
+ROW impersonating open 0x1000 | error 5
+ROW impersonating open 0x400 | error 5
+ROW impersonating open 0x10 | error 5
+ROW impersonating open 0x1 | error 5
+ROW impersonating open 0x100000 | error 5
+ROW impersonating open 0x2000000 | error 5
+ROW self open 0x1000 | ok granted 0x1000
+ROW self open 0x400 | ok granted 0x1400
+ROW self open 0x10 | ok granted 0x10
+ROW self open 0x1 | ok granted 0x1
+ROW self open 0x100000 | ok granted 0x100000
+ROW self open 0x2000000 | ok granted 0x13ffff
+ROW self image | Z:\opt\wobcd\bwo11pipe64.exe
+ROW self basic | status 0x00000000 pid 16772
+ROW self session | ok 4931
+ROW self times | ok 0
+ROW self protection | status 0x00000000 byte 0x00
+ROW self wait | 258
+ROW self token query | ok 0
+ROW launch impersonating | error 5
+ROW launch self | ok exit 3
+=== before plain server 32 client 32
+ROW client-local open 0x1000 | ok granted 0x1000
+ROW client-local open 0x400 | ok granted 0x1400
+ROW client-local open 0x10 | ok granted 0x10
+ROW client-local open 0x1 | ok granted 0x1
+ROW client-local open 0x100000 | ok granted 0x100000
+ROW client-local open 0x2000000 | ok granted 0x1fffff
+ROW client own id | 16804
+ROW client reply | done
+ROW listening | \\.\pipe\lrpc\wexbwo11beforeplains32c32
+ROW client says | pid 16804
+ROW pipe client id | 16804
+ROW ids agree | yes
+ROW impersonating open 0x1000 | error 5
+ROW impersonating open 0x400 | error 5
+ROW impersonating open 0x10 | error 5
+ROW impersonating open 0x1 | error 5
+ROW impersonating open 0x100000 | error 5
+ROW impersonating open 0x2000000 | error 5
+ROW self open 0x1000 | ok granted 0x1000
+ROW self open 0x400 | ok granted 0x1400
+ROW self open 0x10 | ok granted 0x10
+ROW self open 0x1 | ok granted 0x1
+ROW self open 0x100000 | ok granted 0x100000
+ROW self open 0x2000000 | ok granted 0x13ffff
+ROW self image | Z:\opt\wobcd\bwo11pipe32.exe
+ROW self basic | status 0x00000000 pid 16804
+ROW self session | ok 4931
+ROW self times | ok 0
+ROW self protection | status 0x00000000 byte 0x00
+ROW self wait | 258
+ROW self token query | ok 0
+ROW launch impersonating | error 5
+ROW launch self | ok exit 3
+--- before: server-side refusals and launches logged
+      2 session0: launch by process 02d0 into session 4931: \??\C:\windows\system32\cmd.exe [C:\windows\system32\cmd.exe /c exit 3] (suspended)
+      2 session0: launch by process 03ac into session 4931: \??\C:\windows\syswow64\cmd.exe [C:\windows\system32\cmd.exe /c exit 3] (suspended)
+      2 session0: launch by process 03d4 into session 4931: \??\C:\windows\system32\cmd.exe [C:\windows\system32\cmd.exe /c exit 3] (suspended)
+      2 session0: launch by process 03fc into session 4931: \??\C:\windows\syswow64\cmd.exe [C:\windows\system32\cmd.exe /c exit 3] (suspended)
+      4 session0: launch into session 4931 failed (c0000022)
+      1 session0: launch into session 4931 started: pid 4154 tid 4158
+      1 session0: launch into session 4931 started: pid 4174 tid 4178
+      1 session0: launch into session 4931 started: pid 418c tid 4190
+      1 session0: launch into session 4931 started: pid 41ac tid 41b0
+      1 x0: link to peer pid 1311 (uid 1001, session 4930) lost: 0 references wait for it
+      1 x0: peer pid 1311 (uid 1001, session 4930) ended (its server is gone): 0 references dropped, 0 held ones dead
+server /opt/wobcd/wineserver.bwo11
+=== after restricted server 64 client 64
+ROW client restrict | ok 0
+ROW client impersonate own token | ok 0
+ROW client-local open 0x1000 | error 5
+ROW client-local open 0x400 | error 5
+ROW client-local open 0x10 | error 5
+ROW client-local open 0x1 | error 5
+ROW client-local open 0x100000 | error 5
+ROW client-local open 0x2000000 | error 5
+ROW client own id | 16688
+ROW client reply | done
+ROW listening | \\.\pipe\lrpc\wexbwo11afterrestricteds64c64
+ROW client says | pid 16688
+ROW pipe client id | 16688
+ROW ids agree | yes
+ROW impersonating open 0x1000 | error 5
+ROW impersonating open 0x400 | error 5
+ROW impersonating open 0x10 | error 5
+ROW impersonating open 0x1 | error 5
+ROW impersonating open 0x100000 | error 5
+ROW impersonating open 0x2000000 | error 5
+ROW self open 0x1000 | ok granted 0x1000
+ROW self open 0x400 | ok granted 0x1400
+ROW self open 0x10 | ok granted 0x10
+ROW self open 0x1 | ok granted 0x1
+ROW self open 0x100000 | ok granted 0x100000
+ROW self open 0x2000000 | ok granted 0x13ffff
+ROW self image | Z:\opt\wobcd\bwo11pipe64.exe
+ROW self basic | status 0x00000000 pid 16688
+ROW self session | ok 4993
+ROW self times | ok 0
+ROW self protection | status 0x00000000 byte 0x00
+ROW self wait | 258
+ROW self token query | ok 0
+ROW launch impersonating | error 5
+ROW launch self | ok exit 3
+=== after restricted server 32 client 32
+ROW client restrict | ok 0
+ROW client impersonate own token | ok 0
+ROW client-local open 0x1000 | error 5
+ROW client-local open 0x400 | error 5
+ROW client-local open 0x10 | error 5
+ROW client-local open 0x1 | error 5
+ROW client-local open 0x100000 | error 5
+ROW client-local open 0x2000000 | error 5
+ROW client own id | 16748
+ROW client reply | done
+ROW listening | \\.\pipe\lrpc\wexbwo11afterrestricteds32c32
+ROW client says | pid 16748
+ROW pipe client id | 16748
+ROW ids agree | yes
+ROW impersonating open 0x1000 | error 5
+ROW impersonating open 0x400 | error 5
+ROW impersonating open 0x10 | error 5
+ROW impersonating open 0x1 | error 5
+ROW impersonating open 0x100000 | error 5
+ROW impersonating open 0x2000000 | error 5
+ROW self open 0x1000 | ok granted 0x1000
+ROW self open 0x400 | ok granted 0x1400
+ROW self open 0x10 | ok granted 0x10
+ROW self open 0x1 | ok granted 0x1
+ROW self open 0x100000 | ok granted 0x100000
+ROW self open 0x2000000 | ok granted 0x13ffff
+ROW self image | Z:\opt\wobcd\bwo11pipe32.exe
+ROW self basic | status 0x00000000 pid 16748
+ROW self session | ok 4993
+ROW self times | ok 0
+ROW self protection | status 0x00000000 byte 0x00
+ROW self wait | 258
+ROW self token query | ok 0
+ROW launch impersonating | error 5
+ROW launch self | ok exit 3
+=== after plain server 64 client 64
+ROW client-local open 0x1000 | ok granted 0x1000
+ROW client-local open 0x400 | ok granted 0x1400
+ROW client-local open 0x10 | ok granted 0x10
+ROW client-local open 0x1 | ok granted 0x1
+ROW client-local open 0x100000 | ok granted 0x100000
+ROW client-local open 0x2000000 | ok granted 0x1fffff
+ROW client own id | 16772
+ROW client reply | done
+ROW listening | \\.\pipe\lrpc\wexbwo11afterplains64c64
+ROW client says | pid 16772
+ROW pipe client id | 16772
+ROW ids agree | yes
+ROW impersonating open 0x1000 | ok granted 0x1000
+ROW impersonating open 0x400 | ok granted 0x1400
+ROW impersonating open 0x10 | ok granted 0x10
+ROW impersonating open 0x1 | ok granted 0x1
+ROW impersonating open 0x100000 | ok granted 0x100000
+ROW impersonating open 0x2000000 | ok granted 0x13ffff
+ROW impersonating image | Z:\opt\wobcd\bwo11pipe64.exe
+ROW impersonating basic | status 0x00000000 pid 16772
+ROW impersonating session | ok 4993
+ROW impersonating times | ok 0
+ROW impersonating protection | status 0x00000000 byte 0x00
+ROW impersonating wait | 258
+ROW impersonating token query | ok 0
+ROW self open 0x1000 | ok granted 0x1000
+ROW self open 0x400 | ok granted 0x1400
+ROW self open 0x10 | ok granted 0x10
+ROW self open 0x1 | ok granted 0x1
+ROW self open 0x100000 | ok granted 0x100000
+ROW self open 0x2000000 | ok granted 0x13ffff
+ROW self image | Z:\opt\wobcd\bwo11pipe64.exe
+ROW self basic | status 0x00000000 pid 16772
+ROW self session | ok 4993
+ROW self times | ok 0
+ROW self protection | status 0x00000000 byte 0x00
+ROW self wait | 258
+ROW self token query | ok 0
+ROW launch impersonating | error 5
+ROW launch self | ok exit 3
+=== after plain server 32 client 32
+ROW client-local open 0x1000 | ok granted 0x1000
+ROW client-local open 0x400 | ok granted 0x1400
+ROW client-local open 0x10 | ok granted 0x10
+ROW client-local open 0x1 | ok granted 0x1
+ROW client-local open 0x100000 | ok granted 0x100000
+ROW client-local open 0x2000000 | ok granted 0x1fffff
+ROW client own id | 16804
+ROW client reply | done
+ROW listening | \\.\pipe\lrpc\wexbwo11afterplains32c32
+ROW client says | pid 16804
+ROW pipe client id | 16804
+ROW ids agree | yes
+ROW impersonating open 0x1000 | ok granted 0x1000
+ROW impersonating open 0x400 | ok granted 0x1400
+ROW impersonating open 0x10 | ok granted 0x10
+ROW impersonating open 0x1 | ok granted 0x1
+ROW impersonating open 0x100000 | ok granted 0x100000
+ROW impersonating open 0x2000000 | ok granted 0x13ffff
+ROW impersonating image | Z:\opt\wobcd\bwo11pipe32.exe
+ROW impersonating basic | status 0x00000000 pid 16804
+ROW impersonating session | ok 4993
+ROW impersonating times | ok 0
+ROW impersonating protection | status 0x00000000 byte 0x00
+ROW impersonating wait | 258
+ROW impersonating token query | ok 0
+ROW self open 0x1000 | ok granted 0x1000
+ROW self open 0x400 | ok granted 0x1400
+ROW self open 0x10 | ok granted 0x10
+ROW self open 0x1 | ok granted 0x1
+ROW self open 0x100000 | ok granted 0x100000
+ROW self open 0x2000000 | ok granted 0x13ffff
+ROW self image | Z:\opt\wobcd\bwo11pipe32.exe
+ROW self basic | status 0x00000000 pid 16804
+ROW self session | ok 4993
+ROW self times | ok 0
+ROW self protection | status 0x00000000 byte 0x00
+ROW self wait | 258
+ROW self token query | ok 0
+ROW launch impersonating | error 5
+ROW launch self | ok exit 3
+--- after: server-side refusals and launches logged
+      2 session0: launch by process 0174 into session 4993: \??\C:\windows\system32\cmd.exe [C:\windows\system32\cmd.exe /c exit 3] (suspended)
+      2 session0: launch by process 0250 into session 4993: \??\C:\windows\syswow64\cmd.exe [C:\windows\system32\cmd.exe /c exit 3] (suspended)
+      2 session0: launch by process 0278 into session 4993: \??\C:\windows\system32\cmd.exe [C:\windows\system32\cmd.exe /c exit 3] (suspended)
+      2 session0: launch by process 02a0 into session 4993: \??\C:\windows\syswow64\cmd.exe [C:\windows\system32\cmd.exe /c exit 3] (suspended)
+      4 session0: launch into session 4993 failed (c0000022)
+      1 session0: launch into session 4993 started: pid 4154 tid 4158
+      1 session0: launch into session 4993 started: pid 4174 tid 4178
+      1 session0: launch into session 4993 started: pid 418c tid 4190
+      1 session0: launch into session 4993 started: pid 41ac tid 41b0
+=== restore
+server /opt/wobcd/wineserver.shipped
+shipped files restored
+

@@ -26,9 +26,9 @@ experimental entry below names its feature.
   `IsClientLocal` is `rcclClientUnknownLocality` (3) for any of them; none of that is checked against Windows yet.
 * `dlls/rpcrt4/rpcrt4_main.c`, `rpc_server.c`, `rpc_binding.h`: the server keeps the call's operation number in the
   thread data beside the call handle (`RPCRT4_SetThreadCurrentCallOpNum`), set where the call is dispatched.
-* **ClientPID across the session 0 bridge is 0**: it is what `I_RpcBindingInqLocalClientPID` gives, and a client on the
-  other side of the bridge has no process id in session 0's wineserver, so the server sees 0, never another process's
-  id. A session 0 service that needs the caller's identity must use the token (impersonation), not the pid.
+* **ClientPID across the session 0 bridge** is the client's real id: it is what `I_RpcBindingInqLocalClientPID`
+  gives (the pipe's client process id), and the bridge carries the opener's id, kept only while its block is still
+  its server's (R6 step 2), else 0, never another process's id. (This note said 0 until BWO-11, 2026-12-13.)
 * Why: WO-A (`docs/WO_RPC_CALL_ATTRIBUTES_AND_CREATION_DESCRIPTORS.md`).
 * Test: `dlls/rpcrt4/tests/server.c` `test_RpcServerInqCallAttributes` (an ncalrpc call in each ncalrpc client case):
   versions, every flag, the W and A name lengths and too-small buffers, the local address, untouched fields, OpNum,
@@ -10104,3 +10104,75 @@ creator rows), session 0, 64- and 32-bit, lab servers before (BWO-7) and after (
 the lab creates no WinTcb or WinSystem process, 577). Module tests with the change (normal server, both
 widths): kernel32:process, ntdll:info and ntdll:om pass; advapi32:security has its 4 known failures (B274), as
 without it.
+
+## server: a session 0 program impersonating a client of a user's session opens that client's process (BWO-11, Wine
+branch `claude/bwo11-bridge-client-pid` 1c3557f3, 2026-12-13)
+
+`server/session0.c` (`link_token_session_ok`, `link_bound_token_own`), `server/session0.h`, `server/session0_x.c`
+(the X OPEN of a process and the X4 token call); the ClientPID comment in `dlls/rpcrt4/rpc_binding.c`. Session 0
+describes its thread's effective token when it opens a process of a user's server (M3); a program impersonating a
+pipe client of that session describes the client's token, of that session, and the user's server took only
+tokens of session 0, so the open failed with access denied before the process descriptor was checked. A user's
+server now also takes a token of its own session for those two requests only; a launch (X launch) and every other
+request keep session 0's tokens only. Session 0 binds what a user's server describes to that server's own user
+and session, so a token of the owner's session came from that session: no relay between user servers (condition
+4). The process descriptor and the mandatory label decide as for a local open.
+
+Test: `scripts/bwo11-pipe-probe.c` (a session 0 server on an `lrpc\` pipe, a wineuser client: plain, Low
+integrity, or restricted to ALL APPLICATION PACKAGES and Everyone), lab rounds 22-24, shipped server before and the
+fix after, both widths (`docs/b238/bwo11-client-r22-24-20261213.txt`): the impersonated opens equal the client's
+own local opens with the same token (MAXIMUM_ALLOWED less WRITE_DAC and WRITE_OWNER, which a remote process object
+never grants); a launch into the session while impersonating stays refused, as SYSTEM it runs; SYSTEM's opens are
+unchanged. The lab tree predates WO-A, so the rpcrt4 comment was not built there.
+
+## server, ntdll: session 0 duplicates a disk file handle out of a user session's process (BWO-12, Wine branch
+`claude/bwo12-dup-handle` 88893cb4 on BWO-11's 1c3557f3, 2026-12-13)
+
+`include/wine/wex_session0.h` (`WEX_X_DUP`, `WEX_PCALL_DUP`, the request and reply), `server/session0_x.h` (a `dup`
+kind op), `server/session0_x.c` (the `WEX_X_DUP` frame), `server/session0_xproc.c` (`xproc_dup` in the owner,
+`pcall_dup_done` in session 0), `server/session0.c` (the session link's descriptor), `dlls/ntdll/unix/server.c`
+(`NtDuplicateObject`), `dlls/ntdll/unix/process.c` and `unix_private.h` (`remote_process_dup`).
+`DuplicateHandle` in session 0 with a user session's process as the source (a reference M3 opened, which needs
+PROCESS_DUP_HANDLE) and the caller as the destination failed with `STATUS_NOT_SUPPORTED`. ntdll falls back to a
+duplicate call through the process reference: the process's server looks the handle up by value and, for a disk
+file only, re-opens its descriptor with the access the source handle has intersected with the request (Windows'
+rule for `DuplicateHandle`; `DUPLICATE_SAME_ACCESS` takes the source's) and sends it. Session 0 checks the
+descriptor again (a regular file, opened for no more than the rights) and makes a file object over it. Every other
+type stays `STATUS_NOT_SUPPORTED`, with a FIXME once per type (events come next, as their own change);
+`DUPLICATE_CLOSE_SOURCE`, pseudo-handles and destinations other than the caller are not served. Session 0's session
+link used to close every descriptor (C4); it now passes an X frame's descriptor to `x_conn_frame`, which keeps it
+only on the reply to a call of session 0 that asked for one. The access asked for on the duplicate is not measured
+on Windows; the intersection is Windows' documented behaviour.
+
+Test: `scripts/bwo11-pipe-probe.c` (the client also hands over a read-write temporary file; the server duplicates
+with the same access, asking for read and write, and for read, and reads and writes a byte through each), lab round
+27, BWO-11 before and BWO-12 after, server/client 64/64, 32/32 and 64/32, impersonating and as itself
+(`docs/b238/bwo12-dup-r27-20261213.txt`): before, every duplicate 50; after, a read-only source gives 0x120089
+whatever is asked and the write fails with 5; a read-write source gives 0x13019f (same access) or 0x12019f (read and
+write asked, DELETE not) and writes, or 0x120089 (read asked) and the write fails with 5; the event stays 50. Module
+tests with BWO-11 and BWO-12 built in, 64 and 32 bits: kernel32:process, kernel32:pipe and ntdll:om 0 failures;
+ntdll:file 8 failures, the same 8 in the unpatched tree (run as root: read-only and access-denied cases).
+
+## server: session 0 duplicates an event out of a user session's process (BWO-12 event case, Wine branch
+`claude/bwo12-event` 19031787 on the file case's 88893cb4, 2026-12-13)
+
+`include/wine/wex_session0.h` (`WEX_X_DUP_EVENT`), `server/session0_x.h` (the `dup` op returns an object),
+`server/session0_x.c` (`x_ref_add`; `WEX_X_DUP` names the new reference; `x_peer_owns_id` in a session's server),
+`server/session0_xproc.c` (`xproc_dup`'s event branch, `pcall_dup_done`'s), `server/session0_xsync.c`
+(`x_rsync_from_dup`, a stand-in without a name; a wait on two owners refused), `server/thread.c` (session 0 routes
+waits on stand-ins and ends a thread's remote waits). The event stays in its session's server, where its state is:
+the owner makes a reference for session 0 with the source handle's access intersected with the request, and
+session 0 holds X1's stand-in over it, so Set, Reset, Pulse and queries are `WEX_X_SYNC` calls and waits `WEX_X_WAIT`
+calls served by the owner, as session 0 serves X1's in the other direction. A session's server takes any thread id
+outside its own blocks from session 0 (it does not know session 0's blocks). Not duplicated: a stand-in for one of
+session 0's own Global objects (opened by name), directories (File type on Windows: a known gap), other types. The
+file case's re-open got a comment: the owner server's credentials open the inode again, the Windows rights limit it,
+and a file unlinked since works, as intended.
+
+Test: `scripts/bwo11-pipe-probe.c` (the client sets, resets and reports its event on the server's commands), lab
+round 28, the file case before and this after, server/client 64/64, 32/32 and 64/32, impersonating and as itself
+(`docs/b238/bwo12-event-r28-20261213.txt`): before 50; after, the duplicate has the source's access, sees the client's
+set (a wait already blocked ends on it), and its reset, set and pulse are what the client sees; a SYNCHRONIZE-only
+duplicate cannot set (5); file rows unchanged. Module tests with BWO-11 and BWO-12 built in, 64 and 32 bits:
+kernel32:process, ntdll:om and ntdll:sync 0 failures; kernel32:sync 1 (sync.c:340, a todo that succeeds as root),
+the same in the unpatched tree.
