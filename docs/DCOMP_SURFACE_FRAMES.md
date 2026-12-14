@@ -473,14 +473,10 @@ reason before writing any slice 2 code.
    surface already owns its own frame ring in dxgi (`struct dcomp_surface_frames`), so each gets its own pair and layer;
    the scene's order gives the z order, as for swap chains. The ceiling is `WINED3D_DCOMP_MAX_LAYERS` (128), far above
    the 14 measured. Layers a scene no longer holds are hidden (the shown-id list of slice 1 already does this).
-2. **A pair belongs to a target, not to a swap chain.** Slice 1 requires the two frames' home swap chain to be the
-   one that shows them. With up to 9 targets on one device a surface visual can sit in any of them (and, rarely, in
-   two). The layer lives on the target window's DC, so the pair record moves from the swap chain's list to a
-   per-(surface, target) entry made at plan time, owned by the target's presenting swap chain and found from the
-   frame (the pair pointer already is the lookup). A surface shown by two targets gets two layers over the same two
-   dmabufs: export the textures once, import them per layer, and track release per layer, since a buffer is free only
-   when every layer that imports it has released it. Rare enough to get the correct slow answer first (fall back to
-   the CPU route when a surface is shown by more than one target).
+2. **A pair belongs to a target.** dxgi keeps a surface's two snapshot frames per presenting swap chain (the target's),
+   and a frame's home is that swap chain, so a surface shown in two targets already has a pair, and a layer, in each
+   (twice the snapshots, which is the cost of showing it twice). Written first as a CPU-route fallback; the code
+   needed none. Shown twice in one scene it is still refused (one frame, two layers).
 3. **Buffer reuse stays as in slice 1:** before a frame is refilled, its buffer must have been released by every layer
    that holds it; otherwise a fresh frame (CPU route for that Commit). With N surfaces the chance that at least one
    buffer is still held at a Commit is N times higher; the counter that measures it is `cpu_compositions` per Commit
@@ -495,7 +491,7 @@ reason before writing any slice 2 code.
 2. Per-(surface, target) pairs and N pairs per scene behind the same flag; test: two surfaces in one scene (both
    shown, both snapshot rule, one released while shown), and the compositor-output check of
    `scripts/check-wayland-dcomp-layers.sh` extended to two surfaces.
-3. A surface in two targets: the CPU route, then per-layer release if the census shows it matters.
+3. A surface in two targets: untested so far (a test with two windows on one device).
 4. Only then default on; until then each step stays behind `WINE_EXPERIMENTAL=dcomplayers` and the default route stays
    byte-identical (x11fx MAXDIFF 0, dcomp 0 failures).
 
