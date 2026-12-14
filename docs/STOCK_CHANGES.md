@@ -9948,3 +9948,15 @@ THREAD_RESUME on the thread (`0x101c00`). Thread opens by other processes are un
 
 Test: `scripts/b238-pp-probe.c` `create 0`..`8` and `ntcreate 0x52`, session 0, 64- and 32-bit, lab servers before and
 after (`docs/b238/wod-rights-r15-s0-20261213.txt`, `wod-rights-r16-s0-20261213.txt`; `docs/PROTECTED_PROCESSES_WO2.md`).
+
+## server: jobs given at creation to a protected process (BWO-8, Wine branch `claude/bwo8-job-creation` 97fdea8c, 2026-12-13)
+
+`server/process.c` (`new_process`). A creation-time job list and an inherited job that would keep the process are
+joined whatever the creator may hold on a protected child; before, both were judged as an open by the creator for
+`PROCESS_SET_QUOTA | PROCESS_TERMINATE` and, with BWO-7's creation clamp, always failed with 5. One refusal is
+kept, inferred: a protected creator that does not dominate the new protected process may not place it in a job (5).
+A later `AssignProcessToJobObject` through the creator's clamped handle is unchanged (5). Only a server built with
+`-DWEX_B238_PP_LAB_TEST` creates a protected process, so shipped behaviour does not change.
+
+Test: `scripts/b238-pp-probe.c` `jl`, `d2` and `as` (a protected creator), session 0, 64- and 32-bit, lab servers
+before and after (`docs/b238/bwo8-jobs-r25-s0-20261213.txt`).
