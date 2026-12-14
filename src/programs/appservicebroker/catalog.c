@@ -200,6 +200,73 @@ UINT32 catalog_find_service( const WCHAR *family, size_t family_len, const WCHAR
     return APPSERVICE_STATUS_SUCCESS;
 }
 
+/* the full-trust process of the application app (ignoring case) of the package full_name, parameter group group
+ * (exact; empty for the default). S_OK with *parameters (malloc'ed, maybe empty: the record's text as it is) and
+ * the application id as the record has it; else the HRESULT FullTrustProcessLauncher gives (measured, §5) */
+HRESULT catalog_find_fulltrust( const WCHAR *full_name, const WCHAR *app, size_t app_len, const WCHAR *group,
+                                size_t group_len, WCHAR record_app[WEX_RECORD_APP_ID_MAX + 1], WCHAR **parameters )
+{
+    struct wex_record_field app_field = { app, app_len }, fields[4], found_params = { NULL, 0 };
+    const WCHAR *pos, *end;
+    WCHAR dir[MAX_PATH], *text;
+    BOOL app_found = FALSE, any_fulltrust = FALSE, group_found = FALSE;
+    size_t len, i;
+    int machine, ret;
+
+    *parameters = NULL;
+    for (machine = 0; machine < 2; machine++)
+    {
+        if (!catalog_dir( machine, dir, ARRAY_SIZE(dir) )) continue;
+        if ((text = load_record( dir, full_name, &len ))) break;
+    }
+    if (machine == 2) return E_FAIL;   /* the caller's own package has no readable record */
+
+    pos = text;
+    end = text + len;
+    while ((ret = wex_record_next_line( &pos, end, fields )) > 0)
+    {
+        if (wex_record_is_keyword( &fields[0], "app" ) && wex_record_equal_field( &fields[1], &app_field ))
+        {
+            app_found = TRUE;
+            memcpy( record_app, fields[1].str, fields[1].len * sizeof(WCHAR) );
+            record_app[fields[1].len] = 0;
+        }
+        /* A "fulltrust" line stands for the runFullTrust capability: wexappx writes it only for a package that
+         * declares it (as MakeAppx refuses the extension without it), into a catalog only it writes. */
+        else if (wex_record_is_keyword( &fields[0], "fulltrust" ) && wex_record_equal_field( &fields[1], &app_field ))
+        {
+            struct wex_record_field line_group = { ret == 4 ? fields[3].str : NULL, 0 };
+
+            any_fulltrust = TRUE;
+            if (ret == 4) while (line_group.len < fields[3].len && fields[3].str[line_group.len] != '=') line_group.len++;
+            if (line_group.len != group_len) continue;
+            for (i = 0; i < group_len; i++) if (line_group.str[i] != group[i]) break;
+            if (i < group_len) continue;
+            group_found = TRUE;
+            if (ret == 4)
+            {
+                found_params.str = fields[3].str + line_group.len + 1;
+                found_params.len = fields[3].len - line_group.len - 1;
+            }
+        }
+    }
+    if (group_found && !(*parameters = malloc( (found_params.len + 1) * sizeof(WCHAR) )))
+    {
+        free( text );
+        return E_OUTOFMEMORY;
+    }
+    if (group_found)
+    {
+        if (found_params.len) memcpy( *parameters, found_params.str, found_params.len * sizeof(WCHAR) );
+        (*parameters)[found_params.len] = 0;
+    }
+    free( text );
+    if (!app_found) return HRESULT_FROM_WIN32( ERROR_NOT_FOUND );       /* 0x80070490 */
+    if (!any_fulltrust) return 0x80080204;                               /* the application has no full-trust process */
+    if (!group_found) return E_INVALIDARG;                               /* 0x80070057 */
+    return S_OK;
+}
+
 BOOL catalog_host_app( const WCHAR *full_name, WCHAR host_app[WEX_RECORD_APP_ID_MAX + 1] )
 {
     struct wex_record_field host;

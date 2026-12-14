@@ -236,6 +236,16 @@ int wmain( int argc, WCHAR **argv )
         ft = duplicate_token( TokenPrimary );
         status = NtSetInformationToken( ft, TOKEN_WINE_PACKAGE_FULLTRUST, argv[1], wcslen( argv[1] ) * sizeof(WCHAR) );
         check( status == (NTSTATUS)0xc000000d, "fulltrust_without_group_separator", "status %#lx", status );
+        /* an odd length: ntdll refuses it; the server refuses an odd AUMID length on its own (not reachable from here,
+         * ntdll always splits at a WCHAR) */
+        {
+            WCHAR odd[512] = { 0 };
+
+            wcsncpy( odd, argv[1], 500 );
+            odd[wcslen( odd ) + 1] = 'x';   /* AUMID, NUL, group "x", cut one byte short */
+            status = NtSetInformationToken( ft, TOKEN_WINE_PACKAGE_FULLTRUST, odd, (wcslen( odd ) + 2) * sizeof(WCHAR) - 1 );
+        }
+        check( status == (NTSTATUS)0xc000000d, "fulltrust_odd_length", "status %#lx", status );
         status = set_fulltrust( ft, argv[1], L"sync" );
         check( status == (NTSTATUS)0xc000000d, "fulltrust_group_other_case", "status %#lx", status );
         status = set_fulltrust( ft, argv[1], L"NoSuchGroup" );

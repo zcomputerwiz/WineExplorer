@@ -1052,6 +1052,9 @@ void relay_client_message( struct client *client, const struct appservice_header
         if ((conn = find_connection( client, hdr->connection, &side )))
             close_connection( conn, side, APPSERVICE_CLOSED_COMPLETED );
         break;
+    case APPSERVICE_LAUNCH:
+        launch_request( client, hdr, payload, payload_len );
+        break;
     default:
         WARN( "pid %lu sent the unknown kind %u\n", client->pid, hdr->kind );
         break;
@@ -1067,6 +1070,7 @@ void relay_client_gone( struct client *client )
     int i, side;
 
     EnterCriticalSection( &broker_cs );
+    launch_client_gone( client );
     /* a close may admit and close others (close_doomed), so the walk starts over after each one */
     for (;;)
     {

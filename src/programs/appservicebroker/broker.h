@@ -58,6 +58,11 @@ struct service_target
 /* AppServiceConnectionStatus for the open of name in family; on success *target is filled */
 extern UINT32 catalog_find_service( const WCHAR *family, size_t family_len, const WCHAR *name, size_t name_len,
                                     struct service_target *target );
+/* the full-trust process of application app of the package full_name for a parameter group: S_OK with the group's
+ * parameters (free() them) and the application id as the record has it, else the launcher's HRESULT */
+extern HRESULT catalog_find_fulltrust( const WCHAR *full_name, const WCHAR *app, size_t app_len, const WCHAR *group,
+                                       size_t group_len, WCHAR record_app[WEX_RECORD_APP_ID_MAX + 1],
+                                       WCHAR **parameters );
 /* the application that hosts the in-process services of the package full_name, or FALSE */
 extern BOOL catalog_host_app( const WCHAR *full_name, WCHAR host_app[WEX_RECORD_APP_ID_MAX + 1] );
 
@@ -135,5 +140,10 @@ extern BOOL background_request( const struct service_target *target );
 extern UINT32 background_hosted_flags( ULONG pid );
 extern BOOL background_pid_ending( ULONG pid );
 extern void background_timer( DWORD now );
+
+/* launch.c: full-trust processes (§5), broker_cs held */
+extern void launch_request( struct client *client, const struct appservice_header *hdr, const BYTE *payload,
+                            UINT32 len );
+extern void launch_client_gone( struct client *client );
 
 #endif /* APPSERVICEBROKER_BROKER_H */

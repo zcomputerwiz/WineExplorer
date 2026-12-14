@@ -435,6 +435,14 @@ static void client_checks()
     result("companion_second_done", wait_for_line(second_out, "DONE", 30000));
     try { FullTrustProcessLauncher::LaunchFullTrustProcessForCurrentAppAsync(L"NoSuchGroup").get(); result("fulltrust_launch_unknown_group", "ok"); }
     catch (hresult_error const &e) { result("fulltrust_launch_unknown_group", hex(e.code())); }
+    /* group ids are exact, application ids are not: "second" is unknown, "client" starts a companion (companion-case.txt) */
+    try { FullTrustProcessLauncher::LaunchFullTrustProcessForCurrentAppAsync(L"second").get(); result("fulltrust_launch_group_other_case", "ok"); }
+    catch (hresult_error const &e) { result("fulltrust_launch_group_other_case", hex(e.code())); }
+    auto case_out = local_state(L"companion-case.txt");
+    DeleteFileW(case_out.c_str());
+    try { FullTrustProcessLauncher::LaunchFullTrustProcessForAppAsync(L"client").get(); result("fulltrust_launch_for_app_other_case", "ok"); }
+    catch (hresult_error const &e) { result("fulltrust_launch_for_app_other_case", hex(e.code())); }
+    result("companion_case_done", wait_for_line(case_out, "DONE", 30000));
 
     /* phase 5's open questions, only in a package built with package.ps1 -ExtraFullTrust (the file extra-fulltrust
      * next to the executable): a group id in another case, and the launches for an application of the package. The
