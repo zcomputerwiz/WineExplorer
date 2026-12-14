@@ -10242,3 +10242,21 @@ wexcomp on the WineExplorer-B136 VM, DwmAlpha=1, both widths: DwmMaterials off, 
 on: the strip reads 000000 before and after (this compositor has no material path; the sample is the same, nothing was
 published). Not run: Notepad itself, the Xvfb `island-backdrop.sh` (no DwmAlpha there, the code path is not reached), the
 dwmapi/win32u Wine tests.
+
+## winewayland.drv: the client of a DwmAlpha window is opaque also with a shape (BINT-21, 2026-12-14)
+
+`dlls/winewayland.drv/window_surface.c`. The surface of a DwmAlpha window is ARGB and GDI leaves the alpha of the client
+pixels at 0, while the compositor blends premultiplied (out = src + dst x (1 - a)), so what lies behind the window was
+added to its client: white over a bright desktop, F9 over black, the desktop's icon labels ghosting through. The driver
+already forced alpha 0xff outside the glass margins (`wayland_window_get_dwm_opaque_region`) but only when the surface
+had no shape, and most flushes of such a window carry one. The alpha is now forced with or without a shape (the shape
+zeroes the pixels outside it afterwards); only the opaque claim to the compositor stays off for a shaped surface.
+Windows with a sheet of glass (all margins -1) and layered windows keep their own alpha (that code path is unchanged).
+
+Test (`scripts/island-backdrop-probe.cpp` with `ISLAND_POS`, `ISLAND_BRUSH`, `ISLAND_SHEET`, `ISLAND_LAYERED`; desktop
+colour set in the prefix; B136 VM, shell session, x86_64 and i686): client reads the same over desktops (0,0,0),
+(20,20,20) and the default blue, and over the desktop icon labels; a sheet-of-glass window still reads 255 over
+(20,20,20) (additive, alpha kept) and 249 over black; a layered window is opaque over both; the BINT-19 caption strip
+still reads F3F3F3/202020 with DwmMaterials off (both widths) and 000000 with materials on, as before.
+
+Not run: Notepad itself, winewayland/user32 Wine tests.
