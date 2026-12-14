@@ -10316,7 +10316,9 @@ its own report. `win_data_mutex` in `dlls/winewayland.drv/window.c` gets the sam
 
 Cost, B136 VM, x86_64, `user32:msg` wall time with the diagnostic against the same tree without it: 92 and 97 s with,
 95 and 138 s without (the second without-run was slowed by the VM, which stalls under host load; two pairs, no
-difference beyond that noise). Not measured: Notepad's startup time (Notepad is not run on the VM).
+difference beyond that noise). Notepad (UWP agent, wexgpo3, Wayland driver with labwc, 5 alternating launches per build, 3d560a20 against
+3404b81c5db): launch to first text median 2996 ms against 2991 ms (spreads 110 and 49 ms), tab strip to text 527 ms against
+530 ms, no BNPAD-44 lines and the same 16 err lines on both builds.
 
 Result so far: 16 runs of `user32:win` (x86_64 and i386, baseline and batch 1227) hung 8 times in
 `test_layered_window_threads` (the BINT-13 watchdog) and the diagnostic printed nothing, but those runs set
