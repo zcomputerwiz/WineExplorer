@@ -4610,7 +4610,7 @@ kill -KILL "$CK"
 wait "$CSP" || { cat "$ROOT/ck.log" >&2; el_evidence; fail "a killed consent window"; }
 grep -q '^run=PASS' "$ROOT/ck.log" || { cat "$ROOT/ck.log" >&2; el_evidence; fail "a killed consent window: no PASS"; }
 [ ! -e "$EL/out.k" ] || { el_evidence; fail "the request whose consent window was killed ran"; }
-grep -q 'exited with 0 (0), not an answer' "$EL/broker.log" || { el_evidence; fail "the broker did not log the killed window's exit code 0"; }
+grep -q 'gave no answer (0 bytes) and exited with 0 (0)' "$EL/broker.log" || { el_evidence; fail "the broker did not log the killed window's missing answer and exit code 0"; }
 wait_input_default || fail "the input did not return to Default"
 ok c5_killed_consent_window_approves_nothing
 true; ); section_leave $?; fi
