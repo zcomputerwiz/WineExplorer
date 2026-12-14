@@ -10369,3 +10369,21 @@ chooses "Custom rewrite" in 8 of 10 runs, and Notepad stays up, saves through Sa
 4 of 4 plain runs (type, save, close) pass. The other 2 runs hung at start, before the menu, in a Wine deadlock of two
 threads in SetWindowPos (BNPAD-44), with no code of this change on either stack. Before, 5 of 5 menu runs ended in the
 fail-fast.
+
+## winewayland.drv: subsurfaces follow the Win32 z-order (BINT-20, 2026-12-14)
+
+`dlls/winewayland.drv/wayland_surface.c`, `waylanddrv.h`. Every client surface (WinUI island) and every owned popup
+that is a subsurface was placed directly above its owner with `wl_subsurface.place_above(owner)` on every
+reconfigure, so their order was that of the last update, not the Win32 z-order. The owner now builds the order it
+wants (bottom first: its own client surface, then its children's client surfaces in Win32 paint order, a window
+before its own children, then owned popups that are subsurfaces), compares it with the order it last sent
+(`sub_stack`), and only when the order or the set differs places each subsurface above the previous one. The
+requests are flushed after the owner's commit.
+
+Test (`scripts/island-backdrop-probe.cpp`, `ISLAND_ZORDER=1`): three identical-rectangle islands (red, green, blue),
+`SetWindowPos` z-order changes at 2/5/8/11 s, the island centre sampled by grim after each step and compared with
+the Win32 order the probe logs. Headless wexcomp in the B136 VM, shell session and plain compositor, x86_64 and
+i686: PASS in all four. The previous code fails at step 2 (red shown where green is on top). With BINT-18
+combined, the Notepad-like popup case is unchanged (magenta bbox (390,298)-(751,689) at both widths).
+
+Not run: Notepad itself, winewayland/user32 Wine tests, a flag-on dcomp gate.
