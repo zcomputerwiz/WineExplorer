@@ -4462,11 +4462,12 @@ el_consent_ps() { local p; for p in $(pgrep -f 'system32.consent[_]test'); do ec
 el_evidence()
 {
     {
-        echo "--- B278 evidence: hook files"; ls -l "$EL" 2>&1
-        echo "--- B278 evidence: the broker's consent log"; cat "$EL/broker.log" 2>&1
-        echo "--- B278 evidence: consent processes now"; el_consent_ps
+        echo "--- B278 evidence: hook files"; ls -l "$EL" 2>&1 || true
+        echo "--- B278 evidence: the broker's consent log"; cat "$EL/broker.log" 2>&1 || true
+        echo "--- B278 evidence: consent processes now"; el_consent_ps || true
         echo "--- B278 evidence: kernel messages"; dmesg 2>/dev/null | tail -n 20 | grep -i -E 'segfault|killed|oom|trap' || true
     } >&2
+    return 0
 }
 consent_unix_pid_test() { local p; for p in $(pgrep -f 'system32.consent[_]test'); do grep -q '^State:.*Z' "/proc/$p/status" 2>/dev/null || { echo "$p"; return; }; done; }
 wait_shown()   # prints the path of the first consent.<id>.shown file
@@ -4606,9 +4607,13 @@ bprobe "$ADM" 64 run "$(winpath /home/$ADM/wexel/k.exe)" 1062 "$(winpath $EL/out
 shown="$(wait_shown)" || { cat "$ROOT/ck.log" >&2; el_evidence; fail "no consent window"; }
 CK="$(consent_unix_pid_test)"
 [ -n "$CK" ] || { el_evidence; fail "no consent_test process to kill"; }
+echo "c5_killed: killing unix pid $CK: $(tr '\0' ' ' < "/proc/$CK/cmdline" 2>/dev/null | cut -c1-160)"
 kill -KILL "$CK"
-wait "$CSP" || { cat "$ROOT/ck.log" >&2; el_evidence; fail "a killed consent window"; }
-grep -q '^run=PASS' "$ROOT/ck.log" || { cat "$ROOT/ck.log" >&2; el_evidence; fail "a killed consent window: no PASS"; }
+CKRC=0; wait "$CSP" || CKRC=$?
+sed 's/^/c5_killed probe: /' "$ROOT/ck.log"
+[ -f "$EL/broker.log" ] && sed 's/^/c5_killed broker: /' "$EL/broker.log"
+[ "$CKRC" = 0 ] || { el_evidence; fail "a killed consent window"; }
+grep -q '^run=PASS' "$ROOT/ck.log" || { el_evidence; fail "a killed consent window: no PASS"; }
 [ ! -e "$EL/out.k" ] || { el_evidence; fail "the request whose consent window was killed ran"; }
 grep -q 'gave no answer (0 bytes) and exited with 0 (0)' "$EL/broker.log" || { el_evidence; fail "the broker did not log the killed window's missing answer and exit code 0"; }
 wait_input_default || fail "the input did not return to Default"
