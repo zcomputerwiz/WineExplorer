@@ -49,11 +49,55 @@ In-process server and client over `ncalrpc`, server registered `RPC_IF_ALLOW_LOC
   length 36. `RPC_QUERY_SERVER_PRINCIPAL_NAME`: 0 and the server length 0 (no server principal registered).
 - `RPC_QUERY_NO_AUTH_REQUIRED` returns 0.
 
-## Windows 8 (build 9200), OpenProcess rights on protected and ordinary processes (2026-12-13)
+## Windows 8 (build 9200), OpenProcess rights on protected and ordinary processes (2026-12-13, corrected 2026-12-14)
 
-`win8-ref-pp-rights-user-20261213.txt` (admin, not elevated) and `win8-ref-pp-rights-elevated-20261213.txt` (elevated),
-from `scripts/probe-win8-pp-rights.ps1` run in the Windows 8 reference VM's agent overlay (`scripts/win8-lab.sh run`).
-Elevated, the System process (the only protected process in the VM) opens TERMINATE, SUSPEND_RESUME, QUERY_LIMITED and
-SYNCHRONIZE and refuses everything else, including SET_QUOTA, SET_LIMITED and MAXIMUM_ALLOWED. Ordinary processes open
-every right. Not elevated, System, smss and csrss open nothing. The System process also has its own restrictive
-descriptor, so the rows do not separate the protected-process mask from it; they are the first Windows data, not the mask.
+`win8-ref-pp-rights-user-20261213.txt` (admin, not elevated), `win8-ref-pp-rights-elevated-20261213.txt` (elevated),
+`win8-ref-pp-rights-sedebug-20261213.txt` (elevated, SeDebugPrivilege on) and
+`win8-ref-pp-rights-system-token-20261214.txt` (a SYSTEM token), from `scripts/probe-win8-pp-rights.ps1` run in the
+Windows 8 reference VM's agent overlay (`scripts/win8-lab.sh run`). The VM's protected processes are System and the
+licensing service (survey below). Elevated, or as SYSTEM, with or without SeDebugPrivilege, System opens TERMINATE,
+SUSPEND_RESUME, QUERY_LIMITED and SYNCHRONIZE (0x101801) and refuses everything else with 5, including SET_QUOTA,
+SET_LIMITED, DUP_HANDLE, QUERY_INFORMATION, READ_CONTROL and MAXIMUM_ALLOWED. Ordinary processes open every right.
+Not elevated, System, smss and csrss open nothing (an admin token without elevation).
+
+**The cap is a mask in the open path, not System's descriptor.** An earlier version of this section said the rows did
+not separate the two; `win8-ref-pp-sedebug-bypass-20261214.txt` (`scripts/probe-pp-sedebug-bypass.ps1`, SYSTEM token)
+does. An ordinary child given an empty DACL refuses 0x1fffff without SeDebugPrivilege (error 5; only the owner rights
+0x60000 come back for MAXIMUM_ALLOWED), and opens at 0x1fffff with it: the privilege bypasses a descriptor on 9200.
+System, with the privilege on, still refuses 0x1fffff, MAXIMUM_ALLOWED and 0x40 with 5 and opens 0x1000. A request
+outside 0x101801 is refused, not trimmed to the mask.
+
+## Windows 8 (build 9200), survey by protection byte (2026-12-13)
+
+`win8-ref-pp-survey-20261213.txt`, from `scripts/probe-pp-survey.ps1` (same script as the Windows 11 survey below).
+The protection byte cannot be read on 9200 (class 61 fails, so every row shows all ones); the protected processes are the two rows with the capped masks. Only the licensing service and System are capped; both open at process 0x101801 and thread 0x100c02 (36 processes). The token opens
+with QUERY (the licensing service) or READ_CONTROL (System). Every other process, smss, csrss, services, lsass and
+MsMpEng included, opens fully.
+
+## Windows 11 host (26100), survey by protection byte (2026-12-13)
+
+`host-win11-pp-survey-20261213.txt`, elevated with SeDebugPrivilege, one open of each right class per process (477
+processes). `PROCESS_QUERY_INFORMATION` is refused on every protected target. Open masks by protection byte:
+
+| Byte | Process | Thread | Token |
+|---|---|---|---|
+| 0x52 (Windows, full; sppsvc), 0x51 (Windows, light) | 0x103901 | 0x100c02 | 0x8 in every row |
+| 0x61 (WinTcb) | 0x103800 | 0x100c00 | 0x2001e (QUERY, QUERY_SOURCE, DUPLICATE, IMPERSONATE, READ_CONTROL) |
+| 0x31 (Antimalware) | 0x103800 | 0x100c00 | 0x8 in 4 of 6 rows; 0x2001e in the two third-party and helper processes (MBAMService, DefenderSessionHelper) |
+| 0x72 (WinSystem) | 0x101000 | 0x100800 | 0x20000 (System), 0x2001e (Registry, Secure System) |
+
+The token masks for 0x31 and 0x72 are not one value per signer, so the signer alone does not decide them (mechanism
+unknown). Process and thread masks are the same in every row of a byte.
+`host-win11-pp-rights-elevated-20261213.txt` has the per-right rows for System and the others;
+`host-win11-pp-token-rights-20261213.txt` has the token rows for System (every token right fails with 5 on a
+`0x1000` process handle).
+
+## Licensing service: access held on a client's event handle (Windows 11, 2026-12-14)
+
+`host-win11-sl-event-handle-20261214.txt`, from `scripts/probe-sl-event-handle-rights.ps1` (elevated, so the handle
+table shows object addresses). A client event is duplicated with each of the 15 non-empty subsets of QUERY_STATE,
+MODIFY_STATE, SYNCHRONIZE and READ_CONTROL, plus 0x1f0003, and registered with `SLRegisterEvent`
+(`msft:rm/event/licensingstatechanged`). Every mask registers. The service's duplicate has granted access 0x3
+(QUERY_STATE | MODIFY_STATE) for every client mask, QUERY-only included; the handle count goes 2, 3 on register and
+back to 2 on unregister. A null event name gives 0xC004F019, a null application id 0x80070057, an invalid handle
+0x80070006. File handles are not measured (no client call that passes one is known).
