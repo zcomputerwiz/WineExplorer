@@ -54,6 +54,51 @@ static void check( BOOL ok, const char *what, ... )
     if (!ok) failures++;
 }
 
+/* ---- deadlines on a loaded runner (B281) ----
+ * A wait for something the broker is expected to do (an answer, an acknowledgement, room in the pipe) is a liveness
+ * deadline, not a measurement: on a runner whose load is several times its processor count it is stretched by
+ * 1 + load / processors (at most 6), read from /proc/loadavg at most once a second; WEX_TEST_TIME_FACTOR (1-20)
+ * overrides it. Checks that measure an elapsed time keep their own wall-clock limits. */
+
+static DWORD time_factor(void)
+{
+    static DWORD factor = 1, last;
+    static BOOL fixed;
+    char buffer[64];
+    SYSTEM_INFO info;
+    double load;
+    FILE *f;
+
+    if (fixed) return factor;
+    if (GetEnvironmentVariableA( "WEX_TEST_TIME_FACTOR", buffer, sizeof(buffer) ) && atoi( buffer ) >= 1)
+    {
+        factor = min( atoi( buffer ), 20 );
+        fixed = TRUE;
+        return factor;
+    }
+    if (last && GetTickCount() - last < 1000) return factor;
+    last = GetTickCount() | 1;
+    GetSystemInfo( &info );
+    if ((f = fopen( "Z:\\proc\\loadavg", "r" )))
+    {
+        if (fscanf( f, "%lf", &load ) == 1 && info.dwNumberOfProcessors)
+        {
+            DWORD next = 1 + (DWORD)(load / info.dwNumberOfProcessors);
+            next = min( next, 6 );
+            if (next != factor) printf( "INFO deadlines x%lu (load %.1f, %lu processors)\n", next, load,
+                                        info.dwNumberOfProcessors );
+            factor = next;
+        }
+        fclose( f );
+    }
+    return factor;
+}
+
+static DWORD deadline( DWORD ms )
+{
+    return ms * time_factor();
+}
+
 /* ---- the wire ---- */
 
 struct msg
@@ -95,6 +140,7 @@ static BOOL ep_connect( struct endpoint *ep, DWORD timeout )
     WCHAR name[256];
     DWORD start = GetTickCount();
 
+    timeout = deadline( timeout );
     memset( ep, 0, sizeof(*ep) );
     if (!(ep->stash = malloc( STASH_MAX * sizeof(*ep->stash) ))) return FALSE;
     if (!pipe_name( name, ARRAY_SIZE(name) )) return FALSE;
@@ -135,7 +181,7 @@ static BOOL send_raw( struct endpoint *ep, UINT16 kind, UINT32 conn, UINT32 req,
     hdr->flags = flags;
     hdr->total = total;
     if (len) memcpy( buffer + HDR, payload, len );
-    return !wex_pipe_io( ep->pipe, TRUE, buffer, HDR + len, &done, ep->event, 10000 ) && done == HDR + len;
+    return !wex_pipe_io( ep->pipe, TRUE, buffer, HDR + len, &done, ep->event, deadline( 10000 ) ) && done == HDR + len;
 }
 
 static BOOL read_raw( struct endpoint *ep, struct msg *m, DWORD timeout )
@@ -161,6 +207,7 @@ static BOOL wait_for( struct endpoint *ep, UINT16 kind, UINT32 conn, struct msg 
     DWORD start = GetTickCount();
     unsigned int i;
 
+    timeout = deadline( timeout );   /* every caller expects the message: a liveness deadline */
     for (;;)
     {
         for (i = 0; i < ep->stashed; i++)
