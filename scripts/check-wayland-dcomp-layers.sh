@@ -13,6 +13,10 @@
 # is not advertised (the route cannot be exercised: not a pass). The test's own counter checks (no CPU composition and no readback per Commit, the
 # surface was a layer) must not fail either; its GetPixel checks may (they read 0xffffffff here).
 #
+# Stages: the checker needs G4B/E slice 2 (a second surface, a surface in two windows). On a Wine head with slice 1
+# only (batch 1223) run it with WEX_CHECK_STAGES=slice1, or it prints DCOMP_LAYERS_FAILED missing two twowin: that is
+# not a regression. From batch 1224 on use the default.
+#
 # Environment: WEX_CHECK_BUILD   the Wine build directory (default $PWD)
 #              WEX_CHECK_COMP    the compositor binary (default /usr/local/bin/wexcomp)
 #              WEX_CHECK_ARCH    x86_64 (default) or i386: the test executable of that width
