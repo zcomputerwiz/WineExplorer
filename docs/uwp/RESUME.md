@@ -56,8 +56,8 @@ session), which is under the stream commit on `development`. Different DLLs, but
 2. **Done 2026-11-14:** suspend and resume (U1.1c), 25 checks on Windows and Wine (`ViewSuspend`, `plm.exe`).
 3. **Done:** installer signature check (so that Store-signed packages install), server-side compatibility gate,
    app services (2026-12-14). Next: the Store (lab copy) on them.
-4. Smaller gaps: thumbnails, file queries, `KnownFolders`, pickers, `GetParentAsync`, `MapChanged` events of the
-   settings, `GetPublisherCacheFolder`.
+4. Smaller gaps: thumbnails, file queries, pickers, `GetParentAsync`, `GetPublisherCacheFolder`. Done:
+   `KnownFolders`; `MapChanged` events of the settings (2026-12-15, Wine `claude/appdata-mapchanged`).
 5. `Windows.UI.Xaml`: `PLAN_XAML.md`. **Not started on purpose**, see the decisions below.
 6. After UWP: the Copilot MSI (`E:\CopilotStableEnterpriseX64.msi`), then the Office installers from `E:` (2013, 2016,
    2021, 2024; success is: installer completes, Word opens and saves a document; media and keys stay out of the

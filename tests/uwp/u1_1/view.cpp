@@ -385,6 +385,33 @@ static bool exists_path(std::wstring const &path)
     return GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES;
 }
 
+/* MapChanged events seen by run_appdata, from whichever thread raises them */
+static std::mutex map_log_mutex;
+static std::vector<std::string> map_log_events;
+static DWORD map_log_thread;
+
+static void map_log_event(char const *what, Windows::Foundation::Collections::IMapChangedEventArgs<hstring> const &args)
+{
+    char line[200];
+    int change = -1;
+    hstring key;
+
+    if (!args)
+    {
+        std::snprintf(line, sizeof(line), "mapchanged %s args null %s", what,
+                      GetCurrentThreadId() == map_log_thread ? "same-thread" : "other-thread");
+        std::lock_guard<std::mutex> lock(map_log_mutex);
+        map_log_events.push_back(line);
+        return;
+    }
+    try { change = (int)args.CollectionChange(); } catch (hresult_error const &) {}
+    try { key = args.Key(); } catch (hresult_error const &) { key = L"(no key)"; }
+    std::snprintf(line, sizeof(line), "mapchanged %s change %d key '%ls' %s", what, change, key.c_str(),
+                  GetCurrentThreadId() == map_log_thread ? "same-thread" : "other-thread");
+    std::lock_guard<std::mutex> lock(map_log_mutex);
+    map_log_events.push_back(line);
+}
+
 static void run_appdata()
 {
     using namespace Windows::Storage;
@@ -463,6 +490,109 @@ static void run_appdata()
     check("roaming_settings_are_separate", !data.RoamingSettings().Values().HasKey(L"int"));
     check("local_cache_folder_is_separate", exists_path(cache_path) && !exists_path(cache_path + L"\\hello.txt"));
     check("data_changed_can_be_signalled", [&] { try { data.SignalDataChanged(); return true; } catch (hresult_error const &) { return false; } }());
+
+    /* MapChanged of the settings, a container's settings and a composite value (measured on Windows 11, README) */
+    {
+        using map_type = Windows::Foundation::Collections::IObservableMap<hstring, Windows::Foundation::IInspectable>;
+        using args_type = Windows::Foundation::Collections::IMapChangedEventArgs<hstring>;
+        map_log_thread = GetCurrentThreadId();
+        auto add = [&](char const *what, map_type const &target, event_token &token)
+        {
+            try
+            {
+                token = target.MapChanged([what](map_type const &, args_type const &args) { map_log_event(what, args); });
+                info("mapchanged %s add ok", what);
+                return true;
+            }
+            catch (hresult_error const &e) { info("mapchanged %s add hr %08x", what, (unsigned)e.code()); return false; }
+        };
+        /* the events since the last call: how many, and whether every one had null arguments on this thread (Windows 11
+         * raises each at once, on the caller's thread, with null IMapChangedEventArgs) */
+        auto flush = [&](char const *step, unsigned expected)
+        {
+            Sleep(300);
+            std::vector<std::string> events;
+            {
+                std::lock_guard<std::mutex> lock(map_log_mutex);
+                events.swap(map_log_events);
+            }
+            info("mapchanged after %s: %u events", step, (unsigned)events.size());
+            bool shape = true;
+            for (auto const &e : events)
+            {
+                info("%s", e.c_str());
+                if (e.find("args null same-thread") == std::string::npos) shape = false;
+            }
+            return events.size() == expected && shape;
+        };
+        info("mapchanged identity: Values twice from one container %s, LocalSettings twice %s, Values of two LocalSettings %s",
+             settings.Values() == settings.Values() ? "same" : "different",
+             data.LocalSettings() == data.LocalSettings() ? "same" : "different",
+             data.LocalSettings().Values() == data.LocalSettings().Values() ? "same" : "different");
+        event_token t_values{}, t_container{}, t_composite{};
+        bool on_values = add("values", values, t_values);
+        check("settings_mapchanged_can_be_added", on_values);
+        if (on_values)
+        {
+            values.Insert(L"evt", Windows::Foundation::PropertyValue::CreateInt32(1));
+            check("settings_mapchanged_insert_raises_one_event", flush("insert", 1));
+            values.Insert(L"evt", Windows::Foundation::PropertyValue::CreateInt32(2));
+            check("settings_mapchanged_replace_raises_one_event", flush("replace", 1));
+            values.Remove(L"evt");
+            check("settings_mapchanged_remove_raises_one_event", flush("remove", 1));
+            data.LocalSettings().Values().Insert(L"evt2", Windows::Foundation::PropertyValue::CreateInt32(3));
+            data.LocalSettings().Values().Remove(L"evt2");
+            check("settings_mapchanged_not_raised_for_another_values_object", flush("another Values object", 0));
+            values.MapChanged(t_values);
+            values.Insert(L"evt3", Windows::Foundation::PropertyValue::CreateInt32(4));
+            check("settings_mapchanged_not_raised_after_removal", flush("after removal", 0));
+            values.Remove(L"evt3");
+        }
+        auto container = settings.CreateContainer(L"Events", ApplicationDataCreateDisposition::Always);
+        auto container_values = container.Values();
+        if (add("container", container_values, t_container))
+        {
+            container_values.Clear();
+            unsigned clear0 = (unsigned)(Sleep(300), map_log_events.size());
+            flush("container clear of 0 items", clear0);
+            container_values.Insert(L"c", Windows::Foundation::PropertyValue::CreateInt32(1));
+            check("container_mapchanged_insert_raises_one_event", flush("container insert", 1));
+            container_values.Clear();
+            unsigned clear1 = (unsigned)(Sleep(300), map_log_events.size());
+            flush("container clear of 1 item", clear1);
+            container_values.Insert(L"c", Windows::Foundation::PropertyValue::CreateInt32(1));
+            container_values.Insert(L"d", Windows::Foundation::PropertyValue::CreateInt32(2));
+            flush("container insert of 2", 2);
+            container_values.Clear();
+            unsigned clear2 = (unsigned)(Sleep(300), map_log_events.size());
+            flush("container clear of 2 items", clear2);
+            info("mapchanged clear events: 0 items %u, 1 item %u, 2 items %u", clear0, clear1, clear2);
+            check("container_mapchanged_clear_raises_one_event_per_item_and_one_more", clear0 == 1 && clear1 == 2 && clear2 == 3);
+            container_values.MapChanged(t_container);
+        }
+        settings.DeleteContainer(L"Events");
+        Windows::Storage::ApplicationDataCompositeValue composite2;
+        bool on_composite = add("composite", composite2, t_composite);
+        check("composite_mapchanged_can_be_added", on_composite);
+        if (on_composite)
+        {
+            composite2.Insert(L"x", Windows::Foundation::PropertyValue::CreateInt32(1));
+            check("composite_mapchanged_insert_raises_one_event", flush("composite insert", 1));
+            composite2.Insert(L"x", Windows::Foundation::PropertyValue::CreateInt32(2));
+            check("composite_mapchanged_replace_raises_one_event", flush("composite replace", 1));
+            composite2.Remove(L"x");
+            check("composite_mapchanged_remove_raises_one_event", flush("composite remove", 1));
+            composite2.Insert(L"x", Windows::Foundation::PropertyValue::CreateInt32(1));
+            composite2.Insert(L"y", Windows::Foundation::PropertyValue::CreateInt32(2));
+            flush("composite insert of 2", 2);
+            composite2.Clear();
+            unsigned cclear = (unsigned)(Sleep(300), map_log_events.size());
+            flush("composite clear of 2 items", cclear);
+            info("mapchanged composite clear events: 2 items %u", cclear);
+            check("composite_mapchanged_clear_raises_one_event_per_item_and_one_more", cclear == 3);
+            composite2.MapChanged(t_composite);
+        }
+    }
 
     /* ClearAsync(Local) removes the local files and settings of the package */
     if (runs >= 1)

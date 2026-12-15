@@ -97,6 +97,21 @@ mesa llvmpipe (Wine built with OpenGL, EGL and Vulkan headers), fresh prefix per
 clear) pass on x64 and x86 with the unchanged `view.exe` bits. Without a 3D device the swap chain and pixel checks
 are skipped (28 checks). `run-wine-lifecycle.sh` runs it with `PRESENT=1` under `xvfb-run`.
 
+## MapChanged of the settings (measured on Windows, passes on Wine)
+
+2026-12-15, application `ViewAppdata` (`run-mode.ps1 -Mode appdata -Runs 2`): 13 more checks (37 and 39 in all) pass
+on Windows 11 build 26300, x64 and x86. What Windows does:
+
+* `MapChanged` of `LocalSettings.Values`, of a container's `Values` and of an `ApplicationDataCompositeValue` is
+  raised at once, on the caller's thread, with **null** `IMapChangedEventArgs` (C++/WinRT code that reads the
+  arguments crashes; the probe checks for null): once per `Insert`, replace and `Remove`, and once per entry and once
+  more for `Clear` (an empty `Clear` raises one).
+* Every `Values` call returns a new object (also `LocalSettings` twice); a change made through one `Values` object
+  does not raise the handlers of another over the same settings. After `remove_MapChanged` nothing is raised.
+
+Wine (`windows.storage.applicationdata`, 2026-12-15): the same, all checks on x64 and x86 with
+`run-wine-lifecycle.sh`. One difference no check covers: Wine gives the same `LocalSettings` object twice.
+
 ## StorageFolder, StorageFile and FileIO (U1.5, measured on Windows, passes on Wine)
 
 2026-11-13, application `ViewStorage` (run with `run-mode.ps1 -Mode storage`): 59 checks pass on Windows 11 (list in
