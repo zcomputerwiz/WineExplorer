@@ -10567,3 +10567,25 @@ Test: wexgpo3, WoW64 build, x64 and x86: kernel32:version 558 tests, 0 failures;
 (brokertest, clienttest, the fixture's single-declarer and default packages, the XAML probe with the released XamlShim
 0.3.14) all pass. The Store now runs `Application.Start`, is activated and stays up; it stops in its `App` constructor
 (XamlShim). The Calculator was not run on this build.
+
+## winewayland.drv: the layers of a window follow its client surface in the subsurface stack (BINT-22, 2026-12-14)
+
+`dlls/winewayland.drv/wayland_layer.c`, `wayland_surface.c`, `waylanddrv.h`; Wine branch `claude/bint22-layer-order`
+(4760c8dc76f, on `claude/bint20-subsurface-order`). With `WINE_EXPERIMENTAL=dcomplayers` the DirectComposition layers of a
+window are subsurfaces that `wayland_layer_commit` placed above the target's client surface once per DComp Commit.
+BINT-20's `wayland_surface_restack_subsurfaces` orders only client surfaces, child windows and owned popups, so after a
+Win32 z-order change a raised window's client surface moved above the other window's but its layer stayed below the other
+window's layer. Each layer now records its place in the last commit (`order`); the restack asks `wayland_layers_stack` for
+the layers of each window (the ones that are subsurfaces of the toplevel's surface, in that order) and adds them right
+after the window's client surface. Nothing changes when the flag is off (no layers).
+
+Test (`scripts/island-backdrop-probe.cpp`, `ISLAND_ZORDER=1`, B136 VM, shell session): the 1228 head fails with the flag
+on at both widths (top [red, red, red, red], Win32 says green at step 2); with this change flag off PASS and flag on PASS
+at x86_64 (2 clean runs, plus a first run that crashed with no log and was not repeated in 3 tries) and i686. Popup cases
+(`ISLAND_POPUP=1/2`, flag off, both widths): PASS, as on the 1228 head. Wine tests against the 1228 head, same VM,
+`WINEDEBUG=err+all,warn+waylanddrv`: `user32:msg` 190 failures at both widths and `win32u` 4 failures, identical on both
+builds; `user32:win` 21 / 16 failures on this change against a watchdog hang (19 tests) on the 1228 head x86_64 and 13
+failures i386, the known BNPAD-44 noise (neither build has B282's flush bound); no BNPAD-44 line, no skip WARN. The i386
+runs are the 32-bit regression.
+
+Not run: Notepad, a flag-on popup case, a DComp application with more than three layers or layers on child windows.
