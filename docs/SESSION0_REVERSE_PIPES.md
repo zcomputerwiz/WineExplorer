@@ -1,12 +1,12 @@
-# Session 0 reaches a user's RPC endpoint (B284): design note, draft 2
+# Session 0 reaches a user's RPC endpoint (B284): design note, draft 3
 
-Status: draft 2, 2026-12-15, x0-link-protocol, with the orchestrator's review of draft 1 (at the end). **No code
+Status: draft 3, 2026-12-15, x0-link-protocol: draft 2 plus the Windows measurements W1–W4 (one case is still open,
+see W1). The orchestrator's review of draft 1 is at the end. **No code
 yet**:
 - The Session 0 reviewer's verdict is still to come; its session was offline for draft 1.
 - The owner decides on the trust edge: a user's server now answers SYSTEM services' calls, which is normal on Windows.
 
-Wine work follows on `claude/b284-*` off Wine development after both. The Windows measurements W1–W4 are next
-(black-box only).
+Wine work follows on `claude/b284-*` off Wine development after both.
 
 ## The case
 
@@ -33,7 +33,58 @@ direction only. When a user's server does not have `lrpc\NAME` (`named_pipe_devi
 `pipe_bridge_lookup`), it asks session 0 for the same name over the session link: B17, the `WEX_SESSION0_PIPE` and
 `WEX_SESSION0_PIPE_WAIT` requests. Session 0's server has no route to a user's server. This note adds one.
 
-## What Windows does (to measure before code)
+## What Windows does: measured (draft 3)
+
+### The run
+
+Windows 10 lab VM (Copilot-Win10-B), 2026-12-15. The probe was our own program (lab only, not in the repository):
+an `ncalrpc` endpoint with `RpcMgmtIsServerListening` and an authorization callback that impersonates the caller,
+and a byte-mode named pipe with `ImpersonateNamedPipeClient`. The processes:
+
+| Who | Account | Session | Integrity | SeImpersonatePrivilege |
+|---|---|---|---|---|
+| SYSTEM (`schtasks /ru SYSTEM`) | `S-1-5-18` | 0 | System | enabled |
+| the limited user (`/ru lab /it /rl limited`) | lab | 1 | Medium | absent |
+| the elevated user (`/rl highest`) | lab | 1 | High | enabled |
+
+### Results
+
+| | Case | Result |
+|---|---|---|
+| **W1** | SYSTEM (session 0) calls the limited user's `ncalrpc:[b284U]` (session 1), default descriptor | **reached** (`RpcMgmtIsServerListening` 0), authentication level 6 |
+| W1 | the user's descriptor `D:(A;;GA;;;OW)(A;;GA;;;BA)` | reached, because SYSTEM's token has Administrators |
+| W1 | a descriptor that denies SYSTEM | not measured: the VM hung before the rerun was read |
+| W1 | an endpoint nobody serves | 1715, at once |
+| **W2** | SYSTEM: `WaitNamedPipe` and open of the user's `\\.\pipe\b284U` | both succeed |
+| W2 | what the two ends see | `GetNamedPipeServerSessionId` 1 at the client; `GetNamedPipeClientSessionId` 0 and the real client pid at the server |
+| W2 | wait for a pipe that does not exist yet | error 2 at once (not a 1 s wait) |
+| W2 | the same name after the user starts serving | found |
+| **W3** | the limited user's server impersonates the SYSTEM client | **identification** (level 1), RPC and pipe alike |
+| W3 | the elevated user's server impersonates the SYSTEM client | **impersonation** (level 2) |
+| W3 | SYSTEM's server impersonates the limited user | impersonation (level 2) |
+| **W4** | SYSTEM registers the limited user's `ncalrpc` name | 1740 (`RPC_S_DUPLICATE_ENDPOINT`) |
+| W4 | the limited user registers SYSTEM's `ncalrpc` name | 1740 |
+| W4 | `FILE_FLAG_FIRST_PIPE_INSTANCE` on an existing pipe, either account | error 5 |
+| W4 | SYSTEM adds a plain instance to the user's pipe | **created** |
+| W4 | the limited user adds an instance to SYSTEM's pipe | error 5 |
+| W4 | the limited user opens SYSTEM's pipe read/write | error 5 (the default pipe descriptor gives Everyone read only) |
+| W4 | the limited user calls SYSTEM's endpoint | reached |
+
+**W4's pipe rule:** whether another account may add a pipe instance is decided by the pipe's descriptor
+(`FILE_CREATE_PIPE_INSTANCE`). It is not decided by the first holder.
+
+### What this changes in the design
+
+- **R3 matches Windows for standard users.** A standard user's server gets identification. The cap stays for
+  elevated servers, which get impersonation on Windows (open point 3: only when a measured program needs it).
+- **R5 matches Windows.** A wait for a name that nobody holds fails at once (`STATUS_OBJECT_NAME_NOT_FOUND`); there
+  is no wait for a name to appear. Click-to-Run polls for exactly this reason.
+- **R1's lone-holder exposure (R2 step 2) is Windows' too.** In `ncalrpc` one name has one holder across accounts
+  (1740 both ways).
+- **R6 keeps pipes out**, and W4 shows why: pipes have their own rule (more instances by descriptor), which a later
+  pipe bridge would have to follow.
+
+### Documented expectations (draft 1), kept for the record
 
 Documented, and to be confirmed on the host (black-box only: our own probe programs, a pipe and an `ncalrpc`
 endpoint of our own, a SYSTEM task through `schtasks /ru SYSTEM` on the Windows lab VM or the host):
