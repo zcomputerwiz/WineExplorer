@@ -10430,3 +10430,35 @@ Run or a window; every task gets Canceled (reason 7); none is left 15-16 s after
 still pass at both widths: brokertest (ALL PASS; a started host that ends without HOST fails the open in 0.2-0.6 s)
 and clienttest (ALL PASS). KNOWN_BUGS BAPPS-4:
 with no session starter, a broker a packaged program started cannot start providers.
+
+## App services, phase 5: FullTrustProcessLauncher (2026-12-14)
+
+`docs/uwp/APP_SERVICES.md` §5. Wine branch `claude/appsvc-fulltrust` (four commits), WineExplorer `claude/uwp-appservice-p5`.
+
+- d8380b49, `include/winternl.h`: Wine-private `TokenWinePackageFullTrust` (1001); `dlls/ntdll/unix/security.c`,
+  `dlls/wow64/security.c`: it splits AUMID and group at the first NUL; `server/protocol.def` (`set_token_package`:
+  `flags`, `TOKEN_PACKAGE_FULLTRUST`, `aumid_len`), `server/token.c` (unknown flags, a lowbox token refused),
+  `server/uwp_context.c`, `uwp_context.h` (the context of an application's full-trust executable: the invoking
+  application's, the record's own executable, entry point `Windows.FullTrustApplication`).
+- f56c3cd6, `server/uwp_context.c` (`open_prefix_file`): a package path is walked with `openat` per component
+  (`O_DIRECTORY | O_NOFOLLOW`, the file `O_NOFOLLOW`): a link in any component is refused, not only the last. No
+  install root lies under a folder Wine links out of the prefix; a user who redirects AppData into a linked folder
+  gets per-user packages refused (accepted in review).
+- e6dccddf, `server/token.c`: an odd AUMID length is refused.
+- d9e6eeb1, `include/windows.applicationmodel.idl` (FullTrustProcessLauncher), `dlls/windows.applicationmodel`
+  (`fulltrust.c` new, `main.c`, `classes.idl`, `private.h`, `Makefile.in`, `appservice_link.c`,
+  `appservice_private.h`), `include/wine/appservice_broker.h` (LAUNCH, LAUNCHED, at most 4 launches in flight per
+  caller process), `dlls/twinapi.appcore/activation_manager.c`, `.spec`, `include/wine/appservice_host.h`
+  (`WexActivateFullTrust`, `-private`).
+- WineExplorer: `src/programs/appservicebroker/launch.c` (new), `catalog.c` (`catalog_find_fulltrust`), `relay.c`,
+  `broker.h`, `Makefile.in`; `src/programs/wexappx` refuses a full-trust process without `runFullTrust` (as MakeAppx).
+- Tests: `tests/uwp/appservice` (the companion reports its token; `ForAppAsync("client")` and the group `second`;
+  `run-wine.sh` compares every line), `broker/brokertest.c` (LAUNCH: desktop refused, statuses, malformed lengths,
+  the cap, parameters verbatim), `tests/uwp/u1_0/context-negatives.c` and `run-wine-packaged.sh` (full-trust
+  contexts, links in a middle component, an odd length), `src/programs/wexappx/test-wexappx.sh`.
+
+Test: wexgpo3, WoW64 build, x64 and x86: the fixture's single-declarer package 71 of 71 stable lines and the default
+package 123 of 123 as on Windows (build 26300), the full-trust companions' lines included; brokertest and clienttest
+ALL PASS; context negatives 94 checks; test-wexappx passes. Notepad (wexappx, framework in Program Files\WindowsApps)
+starts and saves on the strict build; the Store Calculator (lab copy, U1 guest, candidate b14's server with the
+walk) installs through wexappx and starts drawn.

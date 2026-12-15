@@ -182,6 +182,13 @@ make('ft-parameters-too-long', manifest=with_ext(ft('probe.exe', [('G', 'x' * 10
 make('ft-executable-too-long', manifest=with_ext(ft('a' * 600 + '.exe')))
 make('ft-missing-file', manifest=with_ext(ft('missing.exe')))
 make('ft-device-name', manifest=with_ext(ft('sub\\nul.exe')))
+# a full-trust process without the runFullTrust capability (MakeAppx refuses it too), and with the capability in
+# the plain foundation namespace instead of the restricted one
+no_cap = '<Capabilities><rescap:Capability Name="runFullTrust" /></Capabilities>'
+assert no_cap in m
+make('ft-without-runfulltrust', manifest=with_ext(ft('probe.exe')).replace(no_cap.encode(), b''))
+make('ft-runfulltrust-wrong-namespace', manifest=with_ext(ft('probe.exe')).replace(
+    no_cap.encode(), b'<Capabilities><Capability Name="runFullTrust" /></Capabilities>'))
 make('app-id-twice-case', manifest=m.replace('</Applications>', '<Application Id="probe" Executable="probe.exe" '
                                              'EntryPoint="Windows.FullTrustApplication" /></Applications>').encode())
 # a member whose data does not match its checksum

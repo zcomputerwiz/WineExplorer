@@ -166,10 +166,31 @@ for arch in x64 x86; do
                 iconv -f ASCII -t UTF-16LE > "$catalog/$bad_full.wexappx"
             bad_aumids+=("WineExplorer.Bad$n""_0000000000000!App")
         done
+        # a symbolic link in a middle component of a package path is refused (the files are there either way)
+        link_rec() {  # link_rec NAME ROOT_DIR [EXTRA_LINE...]: the record of WineExplorer.NAME with root C:\ROOT_DIR\<full>
+            local name=$1 dir=$2 lfull="WineExplorer.$1_1.0.0.0_${arch}__0000000000000"; shift 2
+            { printf 'WEXAPPX 1\nroot\tC:\\%s\\%s\napp\tApp\tapp.exe\n' "$dir" "$lfull"; [ $# = 0 ] || printf '%s\n' "$@"; } |
+                iconv -f ASCII -t UTF-16LE > "$catalog/$lfull.wexappx"
+        }
+        dc="$WINEPREFIX/drive_c"
+        for n in LinkCtl LinkApp LinkFt; do
+            mkdir -p "$dc/linkreal/WineExplorer.$n""_1.0.0.0_${arch}__0000000000000/real"
+            : > "$dc/linkreal/WineExplorer.$n""_1.0.0.0_${arch}__0000000000000/app.exe"
+        done
+        : > "$dc/linkreal/WineExplorer.LinkFt_1.0.0.0_${arch}__0000000000000/real/ft.exe"
+        ln -s real "$dc/linkreal/WineExplorer.LinkFt_1.0.0.0_${arch}__0000000000000/sub"
+        ln -s linkreal "$dc/linkvia"
+        link_rec LinkCtl linkreal
+        link_rec LinkApp linkvia
+        link_rec LinkFt linkreal $'fulltrust\tApp\tsub\\ft.exe' $'app\tApp2\tapp.exe' $'fulltrust\tApp2\treal\\ft.exe'
+        export LINK_CONTROL="WineExplorer.LinkCtl_0000000000000!App" LINK_APP="WineExplorer.LinkApp_0000000000000!App" \
+               LINK_FT="WineExplorer.LinkFt_0000000000000!App"
         status=0
         wine_run "$out/negatives.log" "$bin/context-negatives.exe" "$family!Probe" "$full" \
             "$root\\probe.exe" 'C:\windows\system32\cmd.exe' \
             'WineExplorer.Corrupt_0000000000000!App' "${bad_aumids[@]}" || status=$?
+        unset LINK_CONTROL LINK_APP LINK_FT
+        rm -rf -- "$dc/linkvia" "$dc/linkreal" "$catalog"/WineExplorer.Link*_1.0.0.0_"${arch}"__0000000000000.wexappx
         rm -f -- "$corrupt" "$catalog"/WineExplorer.Bad*_1.0.0.0_"${arch}"__0000000000000.wexappx
         python3 "$register" unregister "$WINEPREFIX" "$full"
         tr -d '\r' < "$out/negatives.log" > "$out/negatives.txt"
