@@ -36,4 +36,9 @@
       <uap:VisualElements DisplayName="WineExplorer U1.1 View (Resources)" Description="Package resource probe" BackgroundColor="transparent" Square150x150Logo="logo.png" Square44x44Logo="small.png" />
     </Application>
   </Applications>
+  <Extensions>
+    <Extension Category="windows.publisherCacheFolders">
+      <PublisherCacheFolders><Folder Name="pcache" /></PublisherCacheFolders>
+    </Extension>
+  </Extensions>
 </Package>

@@ -145,7 +145,7 @@ x86 (`run-wine-lifecycle.sh` runs application `ViewStorage` after the applicatio
   `windows.media.speech` (copied to `dlls/windows.storage/vector.c`). Upstream Wine (checked 2026-11-13) has no
   `StorageFile`, `FileIO` or `DataReader`.
 
-Not done: thumbnails, `Properties`, `GetParentAsync`, queries
+Not done: thumbnails, `Properties`, queries
 (`CreateFileQuery`), streamed files, `KnownFolders`, pickers. The operations finish on the calling thread (the
 returned asynchronous object is already completed); the recycle bin is not used by `DeleteAsync`.
 
@@ -170,9 +170,82 @@ methods of `DataWriter` and `DataReader.LoadAsync` in `dlls/wintypes`). What Win
 * `OpenTransactedWriteAsync`: the stream starts with the content of the file at position 0; the file changes at
   `CommitAsync` (writing `new` over `12xy` gives `newy`).
 
+### Parents, equality and publisher cache folders (measured on Windows, pass on Wine)
+
+20 more checks (107 in `expected-storage.txt`), measured on Windows 11 build 26300 at x64 and x86 on 2026-12-15 and
+passing on Wine at both widths (Wine branch `claude/storage-item2`). The manifest declares one publisher cache folder,
+`pcache` (`windows.publisherCacheFolders`). What Windows does:
+
+* `IStorageItem2.GetParentAsync` of a file or folder inside `LocalState` gives its folder. For `LocalState`,
+  `TemporaryFolder`, `LocalCacheFolder`, `InstalledLocation` and a publisher cache folder it gives null with success:
+  the application sees no folder above its own.
+* `IsEqual` compares the kind and the path, ignoring case; a folder is never equal to a file; a null item gives
+  `0x80070057`.
+* `GetPublisherCacheFolder(name)` is `<AppData\Local>\Publishers\<publisher id>\<name>`, where the publisher id is the
+  part of the family name after the last `_`. The declared folder exists after the install, can be written, and its
+  name ignores case. An undeclared name gives a folder object whose folder does not exist; an empty name gives
+  `0x80070057`.
+* `ClearPublisherCacheFolderAsync` empties the folder and keeps it; for a folder that does not exist it gives
+  `0x80070003`.
+* Inside the AppContainer `%LOCALAPPDATA%` is the package's own folder, so the probe takes `AppData\Local` from the path
+  of `LocalState`.
+
+On Wine the declared folder is made at its first use rather than at the install, and `Package.InstalledLocation` is now
+a `Windows.Storage` folder (it lacked `IStorageItem2`).
+
 The check `application_ids_are_all_applications_of_the_package` of `ViewPkgapi` counts the applications of the
 manifest: it was 7 and is 8 since `ViewStorage` was added (a probe correction, measured again on Windows: 39 and 59
 checks pass).
+
+### File queries (measured on Windows, pass on Wine)
+
+40 more checks (147 in `expected-storage.txt`), measured on Windows 11 build 26300 at x64 and x86 on 2026-12-15
+(Wine branch `claude/storage-queries`). The probe makes a folder of its own, `q`, which the indexer does not cover:
+`b.txt` (empty), `a.txt` (12 bytes), `C.log` (2 bytes), `sub\d.txt`, `sub\e.log`, `sub\inner\` and `empty\`, written in
+the order b, a, C. What Windows does:
+
+* `IsCommonFileQuerySupported` is true for `DefaultQuery`, `OrderByName` and `OrderBySearchRank`, false for the title,
+  music and date orders; of the folder queries only `DefaultQuery` is supported. `GetIndexedStateAsync` is
+  `NotIndexed`.
+* `QueryOptions()` is shallow, `DoNotUseIndexer`, sorted by `System.ItemNameDisplay`. Each common query sets its
+  depth, indexer option and sort order (the table is in `view.cpp`); the folder groupings are deep, `OnlyUseIndexer`,
+  with a group property and, for the dates, a date stack. A file type without a dot gives `0x80070057`; `*` and a null
+  list are accepted. The vectors' class names are `SortEntryVector` and `Pickers.FileExtensionVector`.
+* An unsupported query is made without an error and fails with `0x80070057` when it is read; the folder's own
+  `GetFilesAsync` and `GetFoldersAsync` fail at once.
+* Files are sorted by name ignoring case (a, b, C). An item query lists the folders first, and a deep one lists all
+  folders (by name across levels) before all files. The file type filter applies to files only and ignores case.
+* A sort of one entry by `System.Size`, `System.DateModified` or the name (also descending) works; other properties
+  fail when read; entries appended after the default name entry change nothing; an empty sort is by name.
+* The user search filter `a` keeps `a.txt`; the application search filter `System.FileName:~<"b"` keeps `b.txt`.
+* `FindStartIndexAsync(value)` gives the first item whose name without its extension is not before the value in a
+  case-sensitive linguistic comparison (`b` < `B` < `C`), or `0xFFFFFFFF`; a number is compared as text.
+* `GetCurrentQueryOptions` gives a new copy each time. `ApplyNewQueryOptions` raises `OptionsChanged` once.
+* `ContentsChanged` is raised once, from another thread, after a file is added.
+
+On Wine a query lists the folder each time it is read (there is no indexer); `ContentsChanged` comes from a thread of
+the result that waits on a change notification and makes one event of changes within 100 ms. A result released while
+the event has handlers raises it no more and releases the handlers, as on Windows 11 (Wine module test).
+
+### Thumbnails (measured on Windows, pass on Wine)
+
+9 more checks (156 in `expected-storage.txt`), measured on Windows 11 build 26300 at x64 and x86 on 2026-12-15 (Wine
+branch `claude/storage-thumbnails`), on a text file, a folder, a 300x200 bitmap and an empty `.bmp`. What Windows does:
+
+* A thumbnail is a `StorageItemThumbnail` at position 0 that can read but not write (`0x80030005`); `CloneStream`
+  gives another one. Its content type is `image/bmp`: a bottom-up 32-bit BMP with a `BITMAPV5HEADER` (`BI_BITFIELDS`,
+  `LCS_WINDOWS_COLOR_SPACE`) followed by the blue, green and red masks, so the pixels start at byte 150.
+* An item without a picture of its own gives its icon, square: 40 for the list, documents and music views, 190 for the
+  pictures and videos views, 256 for a single item, or the size asked; sizes over 1600 give 1600.
+* A picture gives a picture (type `Image`), scaled into the size (64 with `ResizeThumbnail` gives 64x43) and not
+  enlarged without that option (1000 gives 300x200).
+* A folder has no thumbnail (null) in the pictures and videos views; an unreadable picture has none in the list view
+  and gives the icon as a single item.
+* A mode over `SingleItem`, an unknown option or `ResizeThumbnail` with a size over 1600 is `0x80070057`, from the
+  operation in this packaged probe (an unpackaged process gets it from the call: Wine module test).
+
+The thumbnails Windows keeps in its cache can differ (another size, PNG data); the probe asserts only what it makes
+itself. On Wine the icon comes from the shell's image lists and a picture is read with WIC.
 
 ## Package resources (U1.6, measured on Windows, passes on Wine)
 
