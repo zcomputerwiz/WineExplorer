@@ -1,12 +1,20 @@
-# Session 0 reaches a user's RPC endpoint (B284): design note, draft 3
+# Session 0 reaches a user's RPC endpoint (B284): design note, draft 4
 
-Status: draft 3, 2026-12-15, x0-link-protocol: draft 2 plus the Windows measurements W1–W4, all cases measured
-(W1's deny-SYSTEM case read after the VM's reset). The orchestrator's review of draft 1 is at the end. **No code
-yet**:
-- The Session 0 reviewer's verdict is still to come; its session was offline for draft 1.
-- The owner decides on the trust edge: a user's server now answers SYSTEM services' calls, which is normal on Windows.
+Status: draft 4, 2026-12-15, x0-link-protocol. **No code yet.**
 
-Wine work follows on `claude/b284-*` off Wine development after both.
+- **The owner approved the trust edge** (a user's server answers SYSTEM services' calls, as on Windows), in their
+  words: "we don't want to be more restrictive than Windows if possible - yes, please do run it past the reviewer
+  agent".
+- **Draft 4 follows that:**
+  - R3 follows W3: an elevated administrator's server gets impersonation, a standard user's server gets
+    identification.
+  - R1 is written as Windows' first-holder rule carried across separate namespaces. A name leaves the set when its
+    creating image is uninstalled.
+  - R5's absent answer fails at once, as W2 measured.
+  - Every rule still stricter than Windows is listed with its reason in "Where this is still stricter than Windows".
+- **Draft 3:** the W1–W4 measurements. **Draft 2:** the orchestrator's review of draft 1 (at the end).
+- **Still to come:** the Session 0 reviewer's verdict. Wine work on `claude/b284-*` off Wine development starts once
+  the reviewer accepts.
 
 ## The case
 
@@ -76,16 +84,16 @@ and a byte-mode named pipe with `ImpersonateNamedPipeClient`. The processes:
 
 ### What this changes in the design
 
-- **R3 matches Windows for standard users.** A standard user's server gets identification. The cap stays for
-  elevated servers, which get impersonation on Windows (open point 3: only when a measured program needs it).
+- **R3 follows W3 in both cases** (draft 4). A standard user's server gets identification. An elevated
+  administrator's server gets impersonation.
 - **R5 matches Windows.** A wait for a name that nobody holds fails at once (`STATUS_OBJECT_NAME_NOT_FOUND`); there
   is no wait for a name to appear. Click-to-Run polls for exactly this reason. The wait checks no access: it
   succeeds for a pipe whose descriptor denies the caller (W1), and only the open is refused. `WEX_X_PIPE_WAIT`
   therefore runs no `pipe_client_check`; `WEX_X_PIPE_OPEN` does.
 - **The descriptor decides, as T6 expects.** A user's endpoint that denies SYSTEM refuses session 0 with access
   denied (5), for `ncalrpc` and for the pipe's open alike.
-- **R1's lone-holder exposure (R2 step 2) is Windows' too.** In `ncalrpc` one name has one holder across accounts
-  (1740 both ways).
+- **The first holder keeps a name (W4).** In `ncalrpc` one name has one holder across accounts (1740 both ways). R1
+  reproduces that for session 0's services, and R2 step 2's lone-holder exposure is Windows' too.
 - **R6 keeps pipes out**, and W4 shows why: pipes have their own rule (more instances by descriptor), which a later
   pipe bridge would have to follow.
 
@@ -114,20 +122,27 @@ endpoint of our own, a SYSTEM task through `schtasks /ru SYSTEM` on the Windows 
 
 ## The design
 
-### R1. Session 0's own names first (no squatting, as B173)
+### R1. Session 0's names keep their first holder (Windows' rule across separate namespaces)
+
+On Windows `\RPC Control` is one namespace, and the first holder of a name keeps it: a second registration fails
+with 1740, whoever makes it (W4). A service's endpoint already exists in that namespace when users log on, so a
+user's program cannot take it. Here session 0 and each user have separate namespaces, so nothing stops a user's
+server from creating a service's name. Without R1, session 0 would then bridge the service's clients to it, most of
+all right after session 0's server restarts, before the service is back: a window Windows does not have, because
+its namespace does not restart apart from its users. R1 reproduces the first-holder rule. A name that session 0's
+services hold, or held first, stays theirs.
 
 A session 0 process that opens or waits for `lrpc\NAME` gets session 0's own pipe whenever session 0 has it. That is
 the existing `find_object` in `named_pipe_device_lookup_name`, before any bridge. The reverse lookup happens only for
-a name that session 0 does not have *and* that no session 0 process may own. A user's program that registers a
-session 0 service's endpoint name while that service is stopped or restarting must not catch the service's clients.
-Session 0 refuses to bridge outward:
+a name that session 0 does not have *and* that is not session 0's by the rule above. Session 0 refuses to bridge
+outward:
 
 - **names on the forward list** (`pipe_bridge_allowed`: `svcctl`, `eventlog`, `accounts`, the R9 broker);
 - **every `lrpc\` name a session 0 process has ever created** (the remembered set). It persists across session 0's
   restarts, because the window that matters is right after one: a user's program could create a service's name
   before the service comes back, and session 0 would bridge the service's clients to it.
   - **Storage:** a small file in session 0's state, beside the machine prefix:
-    `/var/lib/wineexplorer/session0-lrpc-names`, one name per line, UTF-8. Session 0's server runs as `wexsys`
+    `/var/lib/wineexplorer/session0-lrpc-names`, one name and its creating image per line, tab-separated, UTF-8. Session 0's server runs as `wexsys`
     (`wex-session0.service`), not root, so the file is `wexsys`-owned, mode 0600, in a directory no user can
     write. That keeps it out of every user's reach, which is what a root-owned file was for (the orchestrator's
     review). If it must be root's, a root helper would have to write it for the server. Draft 2 does not propose
@@ -139,9 +154,16 @@ Session 0 refuses to bridge outward:
     new one.
   - **Bound:** 4096 names. Past that, new names are not added and outward bridging is refused for every name not
     in the set, with one log line: a fail-closed limit, not a silent one.
-  - **Removing a name:** no automatic removal. A service that is uninstalled leaves its name in the set: a user's
-    endpoint of that name is then never reached from session 0, which errs toward session 0. An administrator can
-    clear the file (documented in the admin notes).
+  - **Removing a name (draft 4):** on Windows a name is free once its owner is gone, so it should be free here too.
+    Each line also records the image that created the name: the creating process's main executable, as the server
+    knows it, by its Unix path. When a lookup reaches a name whose image no longer exists on disk (an uninstall
+    removed it), the server drops the name with the same atomic rewrite and goes on with the reverse lookup. Some
+    images cannot be dropped this way: a shared host (Wine's `svchost.exe`, `services.exe`) or an image that stays
+    installed. Their names stay, and an administrator can clear the file (documented in the admin notes).
+    - *Why the image and not the service:* Wine's tokens carry no per-service SID (`S-1-5-80-…`), so the server
+      cannot tell which service a process runs. Learning of `DeleteService` from the SCM would need a new server
+      request, and with it a protocol bump. The image check needs neither. It is the reviewer's call if the SCM
+      route is wanted instead (open point 5).
   - **Rejected alternative:** refusing all outward bridging until the SCM's autostart pass ends. It closes the
     restart window but not a service that stops and starts later (demand start, a crash and restart). The set
     covers both.
@@ -150,8 +172,14 @@ Session 0 refuses to bridge outward:
 - **names of services that session 0's SCM knows**: the endpoints a service's registry entry or `RpcEpRegister`
   named. Optional: if the remembered set covers the cases measured in the lab, this rule is left out.
 
-This is stricter than Windows (W4: there, the first holder wins either way). It errs toward session 0: a user's
-endpoint that shares a name with a session 0 one is never reached from session 0, and that is logged once per name.
+A user's endpoint refused under this rule is logged once per name.
+
+**Where R1 still differs from Windows:** a name that a session 0 service created, and whose service still exists but
+does not serve it now (stopped, demand-start not yet started, or a service that dropped the endpoint). On Windows a
+user's program could register that name while it is free. Here it stays session 0's while the image that created
+it is installed. The difference is kept, and kept to this case: telling "stopped for now" from "gone for good" is
+what the window after session 0's restart needs, and an installed image is the owner that can come back for it. See
+"Where this is still stricter than Windows".
 
 ### R2. Which session's server answers
 
@@ -186,26 +214,41 @@ Rejected alternatives:
 - **A session that the service names**: no Windows API carries a session for `ncalrpc` or a pipe name.
   `Global\`-style prefixes do not exist for `\RPC Control`.
 
-### R3. No impersonation of a SYSTEM client by a user's server
+### R3. Impersonating a SYSTEM client: the level Windows gives (W3)
 
-On Windows a standard user's server gets identification only (W3). Ours must not do better, and a user's server must
-never hold something it could use as SYSTEM. In a user's server, a token is data that the server's own access checks
-read. Two things limit what a SYSTEM description there can do:
+Draft 4 follows W3 in both cases, at the owner's word ("we don't want to be more restrictive than Windows if
+possible"):
 
-- **Session 0 sends the client's description at identification level at most.** The SQOS sent is
-  `min(asked, SecurityIdentification)`, or anonymous when asked. The user's server builds the client token from it as
-  it builds every token from session 0: `link_bound_token` in the user's server takes session 0's description for any
-  account, session 0 only (X0 condition 1). It then applies the local rules of B147 and B104
-  (`token_impersonation_level`: a higher-integrity client gives identification). So `RpcImpersonateClient` in the user
-  pool gives an identification token: enough for `GetTokenInformation` (who is calling), useless for access.
-  - This is below Windows for an elevated administrator's server (W3: impersonation there). Click-to-Run's elevated
-    pool does not need it: it is the server and does its work with its own token. If a measured program needs it,
-    the cap can follow W3 later, for a server process that holds SeImpersonatePrivilege only.
-- **Nothing a user's server holds turns into SYSTEM in session 0.** If a user's thread impersonated the client token
-  and opened a session 0 object (a bridged pipe, an X reference), its server would describe that token to session 0.
-  Session 0's `link_bound_token` binds every description from a user's server to that server's own account and
-  session (L1, E6), so it arrives as the user, or is refused. This is the guarantee; the cap above is
-  defence in depth. A negative test checks it (T4).
+| The user's server | Windows (W3) | Here |
+|---|---|---|
+| standard user, no SeImpersonatePrivilege | identification | identification |
+| elevated administrator, SeImpersonatePrivilege enabled | impersonation | impersonation |
+
+- **Session 0 sends the client's SQOS as asked**, with delegation lowered to impersonation as every local Wine pipe
+  does (`token_impersonation_level`), or anonymous when asked. Drafts 1–3 capped it at identification; draft 4 drops
+  the cap.
+- **The user's server builds the client token** from session 0's description as it builds every token from session
+  0: `link_bound_token` in the user's server takes session 0's description for any account, session 0 only (X0
+  condition 1). It then applies its local rule, `token_impersonation_level` (`server/token.c`, B147 and B104). That
+  rule is already Windows': a server whose primary token holds SeImpersonatePrivilege keeps the client's level. A
+  server without it gets identification for another account or a more trusted client. No new level logic is needed
+  in either server; the rule that already decides local pipes decides bridged ones.
+- **The result:** `RpcImpersonateClient` in Click-to-Run's user pool (limited token) gives an identification token:
+  enough for `GetTokenInformation` (who is calling), useless for access. In the elevated pool it gives an
+  impersonation token for SYSTEM, as on Windows.
+
+**Nothing a user's server holds turns into SYSTEM in session 0.** If a user's thread impersonates the client token and
+opens a session 0 object (a bridged pipe, an X reference), its server describes that token to session 0. Session 0's
+`link_bound_token` binds every description from a user's server to that server's own account and session (L1, E6), so
+it arrives as the user, or is refused. That is the guarantee, at either level, and T4 checks it.
+
+**Why this is no weaker than Windows.** An elevated administrator can already become SYSTEM on Windows: install or
+reconfigure a service, schedule a task as SYSTEM (as W1–W4 did), or take a SYSTEM process's token with
+SeDebugPrivilege. Impersonating a SYSTEM client that chose to call its endpoint adds nothing to that. Here the
+impersonation token is less than on Windows. It is SYSTEM inside the administrator's own server only: in that
+server's access checks, for that session's objects. Its files and processes are still the user's Unix account's, and
+session 0 sees the user. The administrator's way to SYSTEM in session 0 stays the SCM (an installed service) through
+the consent prompt, as before. A standard user gets identification, so it gains nothing it could use.
 
 The same holds for the client's process id (`GetNamedPipeClientProcessId`). The id comes from session 0's id blocks
 (R6), which no user's server has, so it names no process in the user's session. It is reported as is, so the user
@@ -218,7 +261,7 @@ user's server asks. Here session 0 asks, so it becomes an X call on the same lin
 directions):
 
 - `x_call_fd( peer, WEX_X_PIPE_OPEN, ... )` with the name, the caller's description (`x_describe_caller`), the
-  access asked (B164), the capped SQOS (R3) and session 0's end of a socket pair;
+  access asked (B164), the SQOS as asked (R3) and session 0's end of a socket pair;
 - `WEX_X_PIPE_WAIT` with the name only (a wait checks no access, as in the forward direction and on Windows: W1's deny-SYSTEM pipe).
 
 The user's server accepts the call as session 0's `pipe_bridge_accept` does today, with the roles swapped:
@@ -274,8 +317,11 @@ the `done` function finishes the open or the wait):
 - **R2 picks the session**, and session 0 sends `WEX_X_PIPE_WAIT` to that server. Without a launch record, it asks
   every linked session; the answer is "present" only if exactly one has the name.
 - **Answer present**: the wait returns success at once.
-- **Answer absent**: the wait times out as a local wait does. Session 0 asks again on each poll; Click-to-Run polls
-  with a 1 ms timeout.
+- **Answer absent**: the wait fails at once with `STATUS_OBJECT_NAME_NOT_FOUND`, as W2 measured on Windows (error 2,
+  not a wait for the timeout). Drafts 1–3 let it run to its timeout; draft 4 follows W2. Session 0 asks again on
+  each poll; Click-to-Run polls with a 1 ms timeout.
+- **Answer present but busy** (the name exists, no instance listens): the wait runs to its timeout, as a local wait
+  for a busy pipe does. The user's server reports the change only when asked again (next item).
 - **A wait with a longer timeout** is answered when it ends, not when the name appears in the user's server. No
   subscription to a remote server's pipe creation. This is the same limit as the forward direction (B17's "waiting
   for an endpoint that is not listening yet").
@@ -293,6 +339,30 @@ the `done` function finishes the open or the wait):
   description.
 - No forward-and-back chains: a user's server never bridges a reverse-bridged end back to session 0 or on to a third
   session. The bridge end is a `pipe_bridge`, and `pipe_bridge_lookup` is not consulted for opens that come in over X.
+
+## Where this is still stricter than Windows (draft 4)
+
+The owner's rule: not more restrictive than Windows where possible. Draft 4 removed three restrictions:
+- R3's identification cap: elevated servers now get impersonation.
+- R5's absent wait running to its timeout: it now fails at once.
+- R1's names that never leave the set: a deleted service's names now leave it.
+
+What remains, each with its reason:
+
+| # | Rule | Windows | Here | Reason |
+|---|---|---|---|---|
+| S1 | R1: a name that session 0 created and does not serve now | a user may register it while it is free | stays session 0's while its creating image is installed; for a shared host (`svchost.exe`), until an administrator clears it | Separate namespaces need it: after session 0's server restarts, every service is "not serving now", and the set is what stands in for Windows' one namespace. Kept small: an uninstalled image's names leave the set (T8). |
+| S2 | R1: the set file unreadable or corrupt, or full (4096 names) | no such state | no outward bridging (unreadable), or none for names outside the set (full); logged | Without the set, session 0 cannot tell its names from a user's, and failing open would let a user catch a service's clients. Both cases are faults, not normal running. |
+| S3 | R2 step 1: the launcher's session lacks the name, another session has it | one namespace: the launched pool's registration fails with 1740 and the service reaches the other holder | not found; the service polls on | On Windows that race breaks the service too (its own pool cannot start). Here the launched pool can still serve, so waiting for it is the better result. Reaching another user's pool would cross users. |
+| S4 | R2 step 3: two sessions hold the name, no launch record | cannot happen (one holder) | not found, logged | Windows has no answer to copy. Picking one would be a guess across users. |
+| S5 | R6: plain pipes (`ncacn_np`, a program's own pipes) in a user's session | SYSTEM opens them (W2) | not bridged; only `lrpc\` names | No measured program needs it yet. Pipes have their own instance rule (W4, more instances by descriptor), which a pipe bridge must follow. Lifted when a program needs it, under the same R1–R5. |
+| S6 | R4: `GetNamedPipeServerProcessId` in session 0 | the server's real pid | 0 | The id is in the user's server's id space and would name a wrong process in session 0. It refuses no access; it only hides a number. |
+| S7 | R4/R5: 256 calls in flight per link, 5 s reply timeout | none (local ALPC) | over the cap: not available / absent; after 5 s: not found / absent | A user's server is a separate process that can hang. The caps keep session 0's threads and link safe, and they apply only under load or to a hung server. |
+| S8 | R5: a wait on a busy name (exists, no listening instance) | wakes when an instance listens | runs to its timeout; asked again on the next poll | No subscription to a remote server's pipe creation (as B17's forward direction). Callers that poll, Click-to-Run among them, see no difference. |
+
+Not stricter, kept for the record: B17's per-server names (per-session rpcss endpoints, pid/OXID names,
+`lsasspirpc`) are not bridged outward. On Windows each is one machine-wide object, held by session 0's own service,
+so the first-holder rule (R1) gives the same answer.
 
 ## Tests (X0 style, tests/session0)
 
@@ -313,12 +383,22 @@ the `done` function finishes the open or the wait):
   - **Lone holder, as on Windows:** a program without a record reaches a lone squatter, exactly as Windows' first
     holder would be reached.
   - **Two holders, no record:** not found, with the log line.
-- **T4** (R3): the user's server impersonates the bridged SYSTEM client.
-  - The level is identification.
-  - A user thread that sets that token and opens a session 0 pipe arrives in session 0 as the user, or is refused.
+- **T4** (R3): the user's server impersonates the bridged SYSTEM client, in both W3 cases.
+  - **A standard user's server** (limited token, no SeImpersonatePrivilege): the level is identification
+    (`GetTokenInformation(TokenImpersonationLevel)` 1), for `RpcImpersonateClient` and `ImpersonateNamedPipeClient`.
+  - **An elevated administrator's server** (SeImpersonatePrivilege enabled): the level is impersonation (2), and the
+    token's user is `S-1-5-18`.
+  - **In both cases** a user thread that sets that token and opens a session 0 pipe, or uses an X reference, arrives
+    in session 0 as the server's own user and session, or is refused. It never arrives as SYSTEM. In the elevated
+    case this is the test that matters.
+  - A client that asks for identification or anonymous gets that level in both servers.
   - `GetNamedPipeClientProcessId` is 0 or a session 0 id.
-- **T5** (R5): `WaitNamedPipe` from session 0 succeeds once the user's endpoint listens, and times out before. The
-  1 ms poll loop costs less than a set per-poll budget, measured under the timing lock.
+- **T8** (R1, draft 4): a session 0 test service (its own image) creates `lrpc\X`, which enters the set with that
+  image. After the service is stopped, X still refuses a user's endpoint `X`. After the service is deleted and its
+  image removed, the next lookup drops X from the set (logged), and the user's endpoint is reached from session 0
+  (R2). The rewritten file no longer has X after a session 0 restart.
+- **T5** (R5): `WaitNamedPipe` from session 0 succeeds once the user's endpoint listens. Before the name exists it
+  fails at once with error 2 (W2), even with a long timeout. The 1 ms poll loop costs less than a set per-poll budget, measured under the timing lock.
 - **T6** (descriptor): a user's endpoint whose descriptor excludes SYSTEM refuses session 0's open with access denied
   (W1's deny-SYSTEM case: `ncalrpc` 5; for the pipe, the wait succeeds and the open fails with 5).
 - **T7** (R4): a user's server (a lab build hook) that never answers PIPE_OPEN or PIPE_WAIT.
@@ -334,10 +414,24 @@ the `done` function finishes the open or the wait):
 None left from draft 1; the orchestrator's review settled them:
 1. **The remembered set** persists (R1); the SCM list stays optional.
 2. **Launch records** are keyed by the process only, with no fall-through (R2).
-3. **The identification cap** stays; W3 for elevated servers only when a measured program needs it.
+3. **The identification cap:** dropped in draft 4. R3 follows W3 at the owner's word.
 4. **The wire:** X frames.
+5. **New in draft 4, for the reviewer:** R1 removes a name when its creating image is gone from disk, with no new
+   server request. The other way is for the SCM to tell the server on `DeleteService`, which is exact for services
+   in shared hosts but needs a request and a server protocol bump. Draft 4 proposes the image check.
 
-To come: the Session 0 reviewer's verdict and the owner's decision on the trust edge. W1–W4 are measured.
+Settled since: the owner approved the trust edge (2026-12-15), and W1–W4 are measured. To come: the Session 0
+reviewer's verdict; Wine code starts once the reviewer accepts.
+
+## The orchestrator's points for draft 4 (2026-12-15, after the owner's answer)
+
+1. **R3 follows W3.** A user's server that holds SeImpersonatePrivilege (an elevated administrator) gets
+   impersonation; a standard user's server gets identification. `link_bound_token` stays the guarantee in session 0.
+   Say why that is no weaker than Windows, and make T4 cover both cases. Done: R3, T4.
+2. **R1 is written as Windows' first-holder rule**, and where it still differs (a name session 0 once held but no
+   longer serves), say so and keep the difference small. Done: R1 (an uninstalled image's names leave the set), T8, S1, open point 5.
+3. **Anything else stricter than Windows:** list it with a reason, or remove it. Done: "Where this is still stricter
+   than Windows" (S1–S8). R5's absent answer was changed rather than listed.
 
 ## Review of draft 1 (the orchestrator, 2026-12-15, standing in while the reviewer's session was offline)
 
