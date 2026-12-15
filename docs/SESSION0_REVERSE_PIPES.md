@@ -1,7 +1,7 @@
 # Session 0 reaches a user's RPC endpoint (B284): design note, draft 3
 
-Status: draft 3, 2026-12-15, x0-link-protocol: draft 2 plus the Windows measurements W1–W4 (one case is still open,
-see W1). The orchestrator's review of draft 1 is at the end. **No code
+Status: draft 3, 2026-12-15, x0-link-protocol: draft 2 plus the Windows measurements W1–W4, all cases measured
+(W1's deny-SYSTEM case read after the VM's reset). The orchestrator's review of draft 1 is at the end. **No code
 yet**:
 - The Session 0 reviewer's verdict is still to come; its session was offline for draft 1.
 - The owner decides on the trust edge: a user's server now answers SYSTEM services' calls, which is normal on Windows.
@@ -53,7 +53,8 @@ and a byte-mode named pipe with `ImpersonateNamedPipeClient`. The processes:
 |---|---|---|
 | **W1** | SYSTEM (session 0) calls the limited user's `ncalrpc:[b284U]` (session 1), default descriptor | **reached** (`RpcMgmtIsServerListening` 0), authentication level 6 |
 | W1 | the user's descriptor `D:(A;;GA;;;OW)(A;;GA;;;BA)` | reached, because SYSTEM's token has Administrators |
-| W1 | a descriptor that denies SYSTEM | not measured: the VM hung before the rerun was read |
+| W1 | the user's descriptor `D:(D;;GA;;;SY)(A;;GA;;;OW)(A;;GA;;;BA)` (denies SYSTEM), `ncalrpc` | **refused**: `RpcMgmtIsServerListening` 5 (access denied) |
+| W1 | the same descriptor on the user's pipe | `WaitNamedPipe` **succeeds**; the open fails with error 5 |
 | W1 | an endpoint nobody serves | 1715, at once |
 | **W2** | SYSTEM: `WaitNamedPipe` and open of the user's `\\.\pipe\b284U` | both succeed |
 | W2 | what the two ends see | `GetNamedPipeServerSessionId` 1 at the client; `GetNamedPipeClientSessionId` 0 and the real client pid at the server |
@@ -78,7 +79,11 @@ and a byte-mode named pipe with `ImpersonateNamedPipeClient`. The processes:
 - **R3 matches Windows for standard users.** A standard user's server gets identification. The cap stays for
   elevated servers, which get impersonation on Windows (open point 3: only when a measured program needs it).
 - **R5 matches Windows.** A wait for a name that nobody holds fails at once (`STATUS_OBJECT_NAME_NOT_FOUND`); there
-  is no wait for a name to appear. Click-to-Run polls for exactly this reason.
+  is no wait for a name to appear. Click-to-Run polls for exactly this reason. The wait checks no access: it
+  succeeds for a pipe whose descriptor denies the caller (W1), and only the open is refused. `WEX_X_PIPE_WAIT`
+  therefore runs no `pipe_client_check`; `WEX_X_PIPE_OPEN` does.
+- **The descriptor decides, as T6 expects.** A user's endpoint that denies SYSTEM refuses session 0 with access
+  denied (5), for `ncalrpc` and for the pipe's open alike.
 - **R1's lone-holder exposure (R2 step 2) is Windows' too.** In `ncalrpc` one name has one holder across accounts
   (1740 both ways).
 - **R6 keeps pipes out**, and W4 shows why: pipes have their own rule (more instances by descriptor), which a later
@@ -214,7 +219,7 @@ directions):
 
 - `x_call_fd( peer, WEX_X_PIPE_OPEN, ... )` with the name, the caller's description (`x_describe_caller`), the
   access asked (B164), the capped SQOS (R3) and session 0's end of a socket pair;
-- `WEX_X_PIPE_WAIT` with the name only (a wait checks no access, as in the forward direction).
+- `WEX_X_PIPE_WAIT` with the name only (a wait checks no access, as in the forward direction and on Windows: W1's deny-SYSTEM pipe).
 
 The user's server accepts the call as session 0's `pipe_bridge_accept` does today, with the roles swapped:
 
@@ -315,7 +320,7 @@ the `done` function finishes the open or the wait):
 - **T5** (R5): `WaitNamedPipe` from session 0 succeeds once the user's endpoint listens, and times out before. The
   1 ms poll loop costs less than a set per-poll budget, measured under the timing lock.
 - **T6** (descriptor): a user's endpoint whose descriptor excludes SYSTEM refuses session 0's open with access denied
-  (W1's second case).
+  (W1's deny-SYSTEM case: `ncalrpc` 5; for the pipe, the wait succeeds and the open fails with 5).
 - **T7** (R4): a user's server (a lab build hook) that never answers PIPE_OPEN or PIPE_WAIT.
   - Session 0's open fails and its wait answers absent after 5 s.
   - No session 0 thread is blocked meanwhile: another session 0 program's local pipe and X calls on the same link
@@ -332,7 +337,7 @@ None left from draft 1; the orchestrator's review settled them:
 3. **The identification cap** stays; W3 for elevated servers only when a measured program needs it.
 4. **The wire:** X frames.
 
-To come: the Session 0 reviewer's verdict, the owner's decision on the trust edge, and W1–W4.
+To come: the Session 0 reviewer's verdict and the owner's decision on the trust edge. W1–W4 are measured.
 
 ## Review of draft 1 (the orchestrator, 2026-12-15, standing in while the reviewer's session was offline)
 
