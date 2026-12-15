@@ -125,11 +125,26 @@ starts suspended through `IPackageDebugSettings`, and the trace begins at the fi
 no `AppInfo` and no `OneSettingsManager`. The shell DLL's `DllGetActivationFactory` is called three times, later and on
 another thread, for other classes (`ApiInformation` and two start-screen classes). On Wine the view thread asks for
 `CoreApplication`, `AppInfo`, `DispatcherQueue`, `Application`, then `OneSettingsManager` twice, then `PropertyMetadata`.
-Saved settings are not the reason either: on the Windows 10 lab VM, with the Store's local, cache, temporary and roaming
-data moved aside (the `Settings` folder must stay, or the activation fails with 0x80040904), the Store (22611.1401.10.0)
-did not ask for it either. So the Store takes a branch on Wine that it does not take on Windows, before the `App`
-constructor; the `AppInfo` lookup, which Windows does not make, is the first sign of it. The next step is to find what the
-Store checks there (what it reads from `CoreApplication` and the activation), not to provide the class.
+On the Windows 10 lab VM (Store 22611.1401.10.0), with the Store's local, cache, temporary and roaming data moved aside
+(the `Settings` folder must stay, or the activation fails with 0x80040904), a trace did not show the class either, but it
+attached late (before `WINTRACE_EARLY`), so whether Windows 10 asks for it at start is open.
+
+The `AppInfo` lookup on Wine is not the Store's: Wine's `windows.ui` asks `AppInfo.Current.DisplayInfo` for the CoreWindow
+title. On the view thread the Store goes from `Application.CreateInstance` (and `add_Suspending`) to `OneSettingsManager`
+(twice) to `PropertyMetadata`, and the exception names `pUnk`, the parameter that `Marshal.AddRef`, `QueryInterface` and
+`Release` reject when it is null: most likely the null factory itself. Ruled out on Wine (lab runs s16 to s19, 2026-12-15):
+
+* the command line: `-ServerName:App.AppX....mca` on the process command line, as on Windows, changes nothing;
+* a failed WinRT call: the view thread logs no `GetRestrictedErrorInfo` and no error before the first lookup (only
+  `E_NOINTERFACE` for `IReferenceTracker`, as everywhere);
+* the package query: another thread's `FindPackagesByUserSecurityIdPackageFamilyName` for the WebP extension (a stub, an
+  empty list) starts after the first lookup;
+* the Windows version: the prefix set to Windows 11 (`winecfg -v win11`) fails the same way.
+
+**Parked (2026-12-15).** Next, when the Windows 10 lab VM is back in service: an early trace there (`st4.cmd`, one start
+from the Run box). If Windows 10 asks for `OneSettingsManager`, trace the factory's interface slots with
+`winrt!Class@{IID}[N]` targets (interface ids, slots and argument shapes only) and write a Wine class that reports no
+settings, which goes through review. If it does not, the deciding check stays unknown and the Store waits for a new lead.
 
 ## Where missing pieces come from
 
