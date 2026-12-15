@@ -127,7 +127,10 @@ another thread, for other classes (`ApiInformation` and two start-screen classes
 `CoreApplication`, `AppInfo`, `DispatcherQueue`, `Application`, then `OneSettingsManager` twice, then `PropertyMetadata`.
 On the Windows 10 lab VM (Store 22611.1401.10.0), with the Store's local, cache, temporary and roaming data moved aside
 (the `Settings` folder must stay, or the activation fails with 0x80040904), a trace did not show the class either, but it
-attached late (before `WINTRACE_EARLY`), so whether Windows 10 asks for it at start is open.
+attached late. The early trace there (2026-12-15, `WINTRACE_EARLY`, started from the Run box with the files on a shared
+folder, no guest control) shows the same as Windows 11: the view thread goes `DispatcherQueue`, `Application`,
+`PropertyMetadata`, `DependencyProperty`, with no `OneSettingsManager`; the only OneSettings class asked for is
+`Windows.Internal.Flighting.OneSettings.OneSettingsPayload`, on another thread at about 440 ms.
 
 The `AppInfo` lookup on Wine is not the Store's: Wine's `windows.ui` asks `AppInfo.Current.DisplayInfo` for the CoreWindow
 title. On the view thread the Store goes from `Application.CreateInstance` (and `add_Suspending`) to `OneSettingsManager`
@@ -141,10 +144,10 @@ title. On the view thread the Store goes from `Application.CreateInstance` (and 
   empty list) starts after the first lookup;
 * the Windows version: the prefix set to Windows 11 (`winecfg -v win11`) fails the same way.
 
-**Parked (2026-12-15).** Next, when the Windows 10 lab VM is back in service: an early trace there (`st4.cmd`, one start
-from the Run box). If Windows 10 asks for `OneSettingsManager`, trace the factory's interface slots with
-`winrt!Class@{IID}[N]` targets (interface ids, slots and argument shapes only) and write a Wine class that reports no
-settings, which goes through review. If it does not, the deciding check stays unknown and the Store waits for a new lead.
+**Parked (2026-12-15).** Neither Windows 10 nor Windows 11 asks for `OneSettingsManager`, so there is no Windows behaviour
+to trace for a Wine class, and the check that sends the Store there on Wine is unknown. The Store waits for a new lead
+(for example a difference in what Wine's `Application`, `DispatcherQueue` or the activation hand the Store before the
+`App` constructor). On the lab VM, use the shared folder and the Run box, not guest control.
 
 ## Where missing pieces come from
 
