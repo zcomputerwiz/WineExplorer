@@ -72,6 +72,83 @@ So the missing piece is exactly app services between two processes of one packag
 (a background activation of the application, delivered as `BackgroundActivated` with `AppServiceTriggerDetails`) and a transport
 for `ValueSet`. Nothing smaller moves the Store.
 
+(2026-12-15: only half right. App services were needed and are done, but the Store took this path only because Wine
+told it that it was a desktop program; see "Phase 6" below.)
+
+## Phase 6: the wait was the wrong windowing model (2026-12-15)
+
+With app services in place (phases 1 to 5 and the accept step, batches 1227 to 1230), the Store (lab copy 22611.1401.8.0
+x64, `store6.sh` on wexgpo3) still opened `StoreDesktopExtension-AppService` before `Application.Start`, the broker
+started a second Store for the service, that one did the same and left, and the open failed after 60 s. The section
+above read this as the system pairing the Store with its extension. It is not what Windows does:
+
+* **Windows** (the Store launched from the shell, black box; `wintrace` on `combase!RoGetActivationFactory` and
+  `RoActivateInstance` and on exported app-model functions): the Store never creates an `AppServiceConnection` while it
+  starts. One `WinStore.App.exe -ServerName:...` runs and starts `StoreDesktopExtension.exe /InvokerPRAID: App` (~0.8 s
+  after its first class), and asks `AppPolicyGetWindowingModel` (answer 1, Universal) and
+  `AppPolicyGetThreadInitializationType` (answer 1, InitializeWinRT).
+* **Wine**: right before it created the connection, the Store's main thread asked `AppPolicyGetWindowingModel`, and
+  Wine's stub answered ClassicDesktop for every process. A Store that is told it is a desktop program acts as its
+  own desktop extension, which is the code path seen above. `-ServerName` on the command line made no difference.
+
+What changed (Wine branch `claude/appmodel-policy`, `docs/STOCK_CHANGES.md`):
+
+1. `kernelbase`: `AppPolicyGetWindowingModel` and `AppPolicyGetThreadInitializationType` answer by the package context:
+   Universal and InitializeWinRT for an application of a package with an entry point of its own, ClassicDesktop and
+   None for a full-trust process, a partial-trust Win32 application and an unpackaged program. The Store then runs
+   `Application.Start`, gets its view, is activated (`kind 0`, Launch) and enters `Run`.
+2. `windows.ui`: the thread of a view's CoreWindow gets a `DispatcherQueue` (on Windows `GetForCurrentThread` is not null
+   there). Without it the Store's launch code looked up the thread's queue and ended the process with `ExitProcess(0)`
+   (relay trace: the call came from `WinStore.App.dll` on the view thread right after the `DispatcherQueue` factory).
+   With it the Store keeps running (50 threads after 80 s).
+
+**Where it stops now.** The Store's `App` constructor fails in XamlShim: the initialization callback returns
+`0x80131534` (a type initializer threw) right after the Store creates a `Windows.UI.Xaml.PropertyMetadata`, and XamlShim
+drops the `Application`; the view's message loop keeps running with no content. On Windows the Store's next class after
+`PropertyMetadata` is `DependencyProperty`, which the Wine run never asks for. Also seen: two lookups of
+`WindowsUdk.Services.OneSettings.OneSettingsManager` (an OS-internal class) fail on the view thread; the Windows trace
+of the first 800 lookups does not show it, so whether it matters is open.
+
+**The type initializer (2026-12-15, lab exception text).** With a lab-only change that logged the text of the
+exception .NET Native hands to `RoOriginateLanguageException` (its `IStringable`; the change was reverted), the failure
+reads `TypeInitializationException ---> ArgumentNullException` for the parameter `pUnk`, raised in the Store's own code.
+It comes right after both `OneSettingsManager` factory lookups fail on the view thread (IID
+`1ea95298-8257-597f-ac75-a3052e439cab`), so the working reading is that a static constructor wraps that factory and gets
+null. XamlShim's missing `IReferenceTracker` (asked of the `PropertyMetadata` just before) is probably not the cause.
+
+On Windows the class is registered (`ActivatableClassId` in `HKLM\...\WindowsRuntime`, in an OS-internal shell DLL; on
+Windows 10 19045 as well as on the Windows 11 host), but the Store does not ask for it while it starts. The first traces
+attached only after the activation had returned and missed the start, so `wintrace` got `WINTRACE_EARLY` (the package
+starts suspended through `IPackageDebugSettings`, and the trace begins at the first instruction). With it (host, Store
+22611.1401.8.0, 25 s), the view thread asks for `CoreDispatcher`, `FrameworkView`, `CoreApplication`, `PropertyValue`,
+`Uri`, `UISettings`, `DispatcherQueue`, `Application`, `CoreApplication`, then `PropertyMetadata` and `DependencyProperty`:
+no `AppInfo` and no `OneSettingsManager`. The shell DLL's `DllGetActivationFactory` is called three times, later and on
+another thread, for other classes (`ApiInformation` and two start-screen classes). On Wine the view thread asks for
+`CoreApplication`, `AppInfo`, `DispatcherQueue`, `Application`, then `OneSettingsManager` twice, then `PropertyMetadata`.
+On the Windows 10 lab VM (Store 22611.1401.10.0), with the Store's local, cache, temporary and roaming data moved aside
+(the `Settings` folder must stay, or the activation fails with 0x80040904), a trace did not show the class either, but it
+attached late. The early trace there (2026-12-15, `WINTRACE_EARLY`, started from the Run box with the files on a shared
+folder, no guest control) shows the same as Windows 11: the view thread goes `DispatcherQueue`, `Application`,
+`PropertyMetadata`, `DependencyProperty`, with no `OneSettingsManager`; the only OneSettings class asked for is
+`Windows.Internal.Flighting.OneSettings.OneSettingsPayload`, on another thread at about 440 ms.
+
+The `AppInfo` lookup on Wine is not the Store's: Wine's `windows.ui` asks `AppInfo.Current.DisplayInfo` for the CoreWindow
+title. On the view thread the Store goes from `Application.CreateInstance` (and `add_Suspending`) to `OneSettingsManager`
+(twice) to `PropertyMetadata`, and the exception names `pUnk`, the parameter that `Marshal.AddRef`, `QueryInterface` and
+`Release` reject when it is null: most likely the null factory itself. Ruled out on Wine (lab runs s16 to s19, 2026-12-15):
+
+* the command line: `-ServerName:App.AppX....mca` on the process command line, as on Windows, changes nothing;
+* a failed WinRT call: the view thread logs no `GetRestrictedErrorInfo` and no error before the first lookup (only
+  `E_NOINTERFACE` for `IReferenceTracker`, as everywhere);
+* the package query: another thread's `FindPackagesByUserSecurityIdPackageFamilyName` for the WebP extension (a stub, an
+  empty list) starts after the first lookup;
+* the Windows version: the prefix set to Windows 11 (`winecfg -v win11`) fails the same way.
+
+**Parked (2026-12-15).** Neither Windows 10 nor Windows 11 asks for `OneSettingsManager`, so there is no Windows behaviour
+to trace for a Wine class, and the check that sends the Store there on Wine is unknown. The Store waits for a new lead
+(for example a difference in what Wine's `Application`, `DispatcherQueue` or the activation hand the Store before the
+`App` constructor). On the lab VM, use the shared folder and the Run box, not guest control.
+
 ## Where missing pieces come from
 
 (An inventory of what the Store takes from the system was removed: it was counted from strings of the package's binaries, which the owner's

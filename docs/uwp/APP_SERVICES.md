@@ -4,8 +4,10 @@ Copyright 2026 WineExplorer contributors
 -->
 # App services between processes (design note, 2026-12-06)
 
-Status: GO (2026-12-06). Phase 0 is in batch 1178, phase 2 is measured (`tests/uwp/appservice`), and phase 1 is
-written (Wine `claude/appsvc-catalog-checks`, WineExplorer `claude/uwp-appservice-p1`), to ship after phase 0. Why: the Microsoft Store app (lab copy) waits forever at startup for its
+Status (2026-12-14): phases 0 to 5 are done. Phases 0 to 3 shipped (batches 1178 to 1181), phase 4 (background
+activation) in batch 1228; phase 5 (`FullTrustProcessLauncher`, XamlShim 0.3.13's `OnBackgroundActivated`) is approved
+for batch 1229; the accept step (an open is answered once the provider accepts it, XamlShim 0.3.14) for batch 1230. Next is
+phase 6, the Store (lab copy). The design below is the GO of 2026-12-06. Why: the Microsoft Store app (lab copy) waits forever at startup for its
 desktop extension to reach it through the app service `StoreDesktopExtension-AppService` (`STORE_APP.md`, "The real
 wait"). Users cannot get XAML applications such as the Calculator while the Store is blocked. App services are also a
 general UWP feature: any packaged application may host one, and packaged and desktop programs may call it.
@@ -225,7 +227,17 @@ processes reach it.
   instance; with none, the broker starts one through the activation manager's path with a background marker (an
   environment variable that only says "ask the broker", read and removed by `twinapi.appcore` at startup; the
   activation itself is fetched from the broker, which knows the process it started). An open waits up to 25 s for
-  the provider (our choice; a slow start on Windows was not measured) and answers `AppUnavailable` after that.
+  the provider to host (our choice) and answers `AppUnavailable` after that.
+* **Accept (batch 1230):** the broker sends the provider `INCOMING` and answers the caller's `OPENED Success` only when
+  the provider sends `ACCEPT` for it (or talks on the connection first), as Windows does once the activation reaches
+  the application. A provider that closes the connection or goes before it accepts gives the caller `AppUnavailable`,
+  and so does one that has not accepted within 60 s of the `OPEN`. Measured on Windows (`xaml/run.ps1 -Mode timing`,
+  `xaml/expected-windows-timing.txt`): the open completes 31-282 ms after it starts, before `OnBackgroundActivated`
+  returns, however long the handler blocks (5 to 120 s, every message still answered); a provider whose `App`
+  constructor takes 90 s gets `AppUnavailable` after 60 s. `twinapi.appcore` accepts right before it raises
+  `BackgroundActivated`; XamlShim defers that (`WexBackgroundActivationDeferAccept`) and accepts once `App` exists,
+  right before `OnBackgroundActivated` (`WexBackgroundActivationAccept`). Any other `WexAppServiceHost` callback is
+  accepted when it returns, unless it accepted itself (`WexAppServiceAccept`).
 * **Relay:** each end keeps its own pipe connection to the broker; the broker pairs the two and forwards frames
   (`{connection, request id, kind, length, payload}`, payload opaque to the broker) in both directions. It never
   decodes a `ValueSet`. A broken pipe or `CLOSE` closes the pair and sends `CLOSED {status}` to the survivor; all of a
@@ -556,10 +568,22 @@ broker started the process (by its process id; the broker holds the process hand
   providers.
 
 **Check (`tests/uwp/appservice/run-wine.sh`).** The MSVC-built fixture on Wine, x64 and x86, both packages: every
-stable line as on Windows except phase 5's full-trust ones (69 and 79); every process started for an open runs the
+stable line as on Windows (phase 5 added the full-trust companions' lines); every process started for an open runs the
 measured order with no window; each task gets Canceled (7); no started process is left 15-16 s after the last close.
 * XAML applications: `Application.OnBackgroundActivated` must be called from `CoreApplication.BackgroundActivated`.
   The XAML component (XamlShim) does this routing; a check in phase 5 and a fix there if Uno's application does not.
+  Phase 5 as built: XamlShim 0.3.12 did not route it (a XAML provider never answered). The fix (uno-uwp
+  `wex/appsvc-bgactivated`, `BackgroundActivation.cs`) follows what `tests/uwp/appservice/xaml` measured on Windows:
+  the view's `Initialize` adds a `BackgroundActivated` handler that moves the call to the view's thread
+  (`CoreDispatcher.RunAsync`) and waits until `OnBackgroundActivated` has returned; in a process started for an app
+  service (no `Run`) the first one starts the Uno host on the view's thread, constructs `App` without `OnLaunched`, and
+  the dispatcher loop runs on the view's dispatcher. Every exit of the launch settles waiting activations (delivered,
+  or failed when no `App` was made; a process started for an app service without an `App` ends, as on Windows).
+  Released as XamlShim 0.3.13. The probe (three opens, plus a provider whose `App` constructor throws) matches Windows
+  on Wine, x64 and x86 (`xaml/run-wine.sh`). With 0.3.13 one broker difference remained: the broker answered an open
+  once the started process hosted the service, so a provider whose application failed gave a successful open and a
+  failed message. Batch 1230's accept step (above, XamlShim 0.3.14) fails that open with AppUnavailable as on Windows,
+  and `xaml/known-wine.txt` is empty.
 
 ### 5. `FullTrustProcessLauncher` (`windows.applicationmodel`)
 
@@ -583,6 +607,100 @@ So the server needs a package context for (AUMID, full-trust group), bound to th
 `set_token_package`, with no second resolver. It is a protocol change, so it gets its own numbered Wine commit and
 its own review before phase 5.
 
+**Phase 5 design detail (for review, 2026-12-14).** Branches: Wine `claude/appsvc-fulltrust`, WineExplorer
+`claude/uwp-appservice-p5`, both on phase 4.
+
+*Server: the full-trust package context (its own Wine commit, reviewed first).*
+- `set_token_package` gets a `flags` field (`TOKEN_PACKAGE_FULLTRUST`) and an `aumid_len`; with the flag, the data
+  is the AUMID followed by the group id (empty: the default group). Without the flag nothing changes. The rules on
+  the token stay: a fresh primary token with no package that no process runs with.
+- `uwp_context_from_aumid` with a group: the same record checks; the AUMID's `app` line must exist (the invoking
+  application); its `fulltrust` line for that group must exist, else `STATUS_INVALID_PARAMETER` (the launcher's
+  0x80070057). The context is the invoking application's (its full name, family, application id, root,
+  classes), but its executable, the one the image check binds by dev/ino, is the full-trust executable, and its
+  entry point is `Windows.FullTrustApplication`. So the process runs as `Family!Client`, as measured, and only when
+  its image is that executable. The group's parameters are not in the context: the broker writes the command line.
+- `open_prefix_file` refuses a link in every component below `drive_c` (and the catalog directory), not only the
+  last: `openat2` with `RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS | RESOLVE_NO_MAGICLINKS` where the kernel has it, else
+  a walk with `O_NOFOLLOW | O_DIRECTORY` per component. This changes the `app` lines too: a package whose path
+  holds a link no longer starts (as with a link in the last component today). Tests: a link as a middle component,
+  for an app and for a full-trust executable.
+- No new privilege: whoever may set a package context today (anyone, for a fresh token) gets an identity only
+  through the image check, and a full-trust context binds only the record's own full-trust executable. Who may
+  *launch* (the caller's own package, `runFullTrust`) is the broker's check.
+
+*Twinapi: `WexActivateFullTrust( aumid, group, arguments, HANDLE *process )` (private), the activation manager's
+path with the flag; the command line is `"<exe>" /InvokerPRAID: <AppId>[ <parameters>]` as measured.*
+
+*Broker: one new message kind, `LAUNCH` (payload: the target application id, empty for the caller's own, then the
+group id, empty for the default), answered `LAUNCHED` (status: an HRESULT).*
+- The caller's package and application come from its token (`identify_caller`), never the message; a desktop
+  program gets `E_ACCESSDENIED`.
+- Its record: the caller's application's `fulltrust` line for the group (unknown: `E_INVALIDARG`, as measured). The
+  parameters from that line.
+- `runFullTrust`: `wexappx` writes `fulltrust` lines only for a manifest that declares the `runFullTrust`
+  capability and refuses the package otherwise, so a `fulltrust` line is the capability (to be measured: what
+  Windows does with a package that declares the extension without the capability).
+- The start on a threadpool thread outside the lock (as phase 4's), one launch per request; no idle handling:
+  a full-trust process is the application's own and lives as long as it wants.
+
+*`windows.applicationmodel`: `FullTrustProcessLauncher` statics.* `LaunchFullTrustProcessForCurrentAppAsync()` and
+`...WithParameterGroupIdAsync(group)` send `LAUNCH`; `ForAppAsync`/`ForAppWithParameterGroupIdAsync` send it with an
+application id (measured below). The class's activation factory is registered.
+
+*Measured 2026-12-14 (host, build 26300, x64, `package.ps1 -ExtraFullTrust` and `-NoRunFullTrust`):*
+
+| Case | Result |
+|---|---|
+| The extension without `runFullTrust` | MakeAppx refuses the package (so `wexappx` refuses it too, and a `fulltrust` line stands for the capability) |
+| Group id in another case (`second` for `Second`) | 0x80070057, as an unknown group: group ids are compared exactly |
+| `ForAppAsync("Client")`, with and without group `Second` | ok; command line `/InvokerPRAID: Client[ second run]` |
+| `ForAppAsync("client")` (application id in another case) | ok; the companion's application id is then `client`, the caller's casing |
+| `ForAppAsync("Companion")`, `ForAppAsync("Provider")` (applications without the extension) | 0x80080204 |
+| `ForAppAsync("NoSuchApp")` | 0x80070490 |
+
+So `ForAppAsync` goes into phase 5 too: the broker takes the target application id from the message, but only
+within the caller's own package, and checks that application's `fulltrust` line (none: 0x80080204; no such
+application: 0x80070490). Application ids match ignoring case; group ids match exactly.
+
+**As built (phase 5, 2026-12-14).** Three Wine commits on `claude/appsvc-fulltrust`, in review order:
+1. d8380b49, the server: `TokenWinePackageFullTrust` (1001) sets a full-trust context (AUMID, NUL, group) through
+   `set_token_package`'s `TOKEN_PACKAGE_FULLTRUST`; a lowbox token is refused. The context is the invoking
+   application's, with the application id as the caller wrote it, the record's own full-trust executable (bound by
+   the image check) and the entry point `Windows.FullTrustApplication`; no `fulltrust` line for the group gives
+   `STATUS_INVALID_PARAMETER`.
+2. f56c3cd6, the strict path: `open_prefix_file` walks each component with `openat` on the previous directory's
+   descriptor (`O_DIRECTORY | O_NOFOLLOW`, the file `O_NOFOLLOW`), never by a path string; a link in any component
+   is refused, for `app` lines too. No install root is under a folder Wine links out of the prefix (the roots are
+   `AppData\Local\WineExplorer\WindowsApps` and `Program Files\WindowsApps`; shell32 links Desktop, Documents,
+   Downloads, Music, Pictures, Videos and Templates). A user who redirects AppData into a linked folder (User Shell
+   Folders) gets per-user packages refused; accepted in review. e6dccddf (review nit on 1): an odd AUMID length is
+   refused.
+3. d9e6eeb1, the client and twinapi: `WexActivateFullTrust` (twinapi.appcore, private) and the `FullTrustProcessLauncher`
+   statics (`windows.applicationmodel/fulltrust.c`), whose four methods send `LAUNCH` and complete an
+   `IAsyncAction` with the broker's answer.
+
+The broker (`launch.c`): `LAUNCH` from a desktop program is `E_ACCESSDENIED`; the target application is always in the
+caller's own package (from its token), matched ignoring case against the record, while the executable comes from the
+record's own line; group ids are exact. Parameters go into the command line as the record has them, after
+`/InvokerPRAID: <the caller's application id>` (from the token). One caller process has at most
+`APPSERVICE_LAUNCHES_MAX` (4) launches in flight; more are `E_ACCESSDENIED`. Which Windows behaviour `runFullTrust`
+matches: MakeAppx refuses a package that declares the extension without the capability, and so does `wexappx`
+(the capability must be in the restricted-capabilities namespace); so a `fulltrust` line stands for the capability,
+and the reader's comment says so. The full-trust process has the package identity without an AppContainer, at the
+user's integrity level, as measured.
+
+Checks: the fixture (`run-wine.sh`, both packages, x64 and x86) now compares every line, the companions' included:
+the default launch, the group `Second`, `ForAppAsync("client")` (the companion's application id `client`, invoker
+`Client`), the group `second` (0x80070057), and each companion's token (no AppContainer). `brokertest`: a desktop
+`LAUNCH` refused; Other's own launches, its group with the parameters verbatim (two spaces, quotes), the application
+in another case, Host without the extension (0x80080204), an unknown application (0x80070490), malformed lengths
+(0x80070057), and eight launches at once (at least 4 started, the rest refused). `context-negatives.c`: a full-trust
+context only for its own executable, lowbox refused, a link in a middle component refused (app and full-trust), an
+odd length refused, and controls in real directories accepted. On the strict walk, Notepad (installed through
+`wexappx`, its framework in `Program Files\WindowsApps`) starts and saves, and the Store Calculator (lab copy, U1
+guest) starts drawn.
+
 ## Phases
 
 | # | What | Where | Check |
@@ -593,9 +711,10 @@ its own review before phase 5.
 | 3a | one record grammar (`include/wine/wex_appx_record.h`) for the server, `wexappx` and the broker | Wine, WineExplorer | done: batch 1179 |
 | 3f | the server checks every dependency's record with `wex_record_check`: a corrupt one (framework or not), or one that is there but cannot be read as a file, makes the dependent application's context corrupt; a dependency that is not installed, and a well-formed record that is not a framework's, are left out as before (behaviour change: its own commit and review) | Wine `server/uwp_context.c` (`claude/appsvc-strict-deps`) | a package with a corrupt framework record, or one replaced by a directory or a link, fails to start (0xD0000102); a good one still starts |
 | 3 | broker plus client end: open, send, respond, close, statuses | WineExplorer `src/programs`, Wine `windows.applicationmodel` | fixture on Wine x64 and x86; caller identity negatives (forged family, desktop caller) |
-| 4 | background activation (running and started provider) | Wine `twinapi.appcore`, `windows.applicationmodel`; WineExplorer broker (`claude/appsvc-bg-activation`, `claude/uwp-appservice-p4`, 2026-12-14) | fixture; a provider started only for the background shows no window (`run-wine.sh`: passes, x64 and x86) |
-| 5 | `FullTrustProcessLauncher`; XamlShim's `OnBackgroundActivated` routing | Wine, uno-uwp | fixture's companion; a XAML provider probe |
-| 6 | the Store (lab copy) | lab | Store gets past startup; the next stop recorded in `STORE_APP.md` |
+| 4 | background activation (running and started provider) | Wine `twinapi.appcore`, `windows.applicationmodel`; WineExplorer broker (`claude/appsvc-bg-activation`, `claude/uwp-appservice-p4`; batch 1228) | fixture; a provider started only for the background shows no window (`run-wine.sh`: passes, x64 and x86) |
+| 5 | `FullTrustProcessLauncher`; XamlShim's `OnBackgroundActivated` routing | Wine, uno-uwp (approved for batch 1229) | fixture's companion; a XAML provider probe (`tests/uwp/appservice/xaml`) |
+| 5a | the broker answers an open once the provider accepts it (`APPSERVICE_ACCEPT`), 60 s limit from the open as on Windows | Wine `claude/appsvc-accept`, WineExplorer `claude/uwp-appsvc-accept`, XamlShim 0.3.14 (approved for batch 1230) | brokertest (late accept, refusal); XAML timing mode measured on Windows; xaml run 38/38 |
+| 6 | the Store (lab copy) | lab (next) | Store gets past startup; the next stop recorded in `STORE_APP.md` |
 
 Each phase is a branch of its own, reviewed and batched on its own; phase 0 goes first because a record line written
 before the reader knows it breaks every application of that package.

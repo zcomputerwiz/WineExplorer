@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: GPL-2.0-or-later; Copyright 2026 WineExplorer contributors -->
+<!-- The Broken provider, a package of its own: Windows served the Provider's opens in it when both were applications
+     of one package. @NAME@ is the main package's name with "Broken" appended (the Client derives the family). -->
+<Package xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
+         xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
+         IgnorableNamespaces="uap">
+  <Identity Name="@NAME@" Publisher="@PUBLISHER@" Version="@VERSION@" ProcessorArchitecture="@ARCH@" />
+  <Properties><DisplayName>WineExplorer App Services XAML (Broken)</DisplayName><PublisherDisplayName>WineExplorer</PublisherDisplayName><Logo>logo.png</Logo></Properties>
+  <Dependencies><TargetDeviceFamily Name="Windows.Universal" MinVersion="10.0.17763.0" MaxVersionTested="10.0.26100.0" /></Dependencies>
+  <Resources><Resource Language="en-us" /></Resources>
+  <Applications>
+    <!-- the Provider with an App constructor that throws (E_FAIL) -->
+    <Application Id="Broken" Executable="broken.exe" EntryPoint="xamlsvc.App">
+      <uap:VisualElements DisplayName="WineExplorer App Services XAML (Broken)" Description="XAML app service provider whose App fails" BackgroundColor="transparent" Square150x150Logo="logo.png" Square44x44Logo="small.png" />
+      <Extensions>
+        <uap:Extension Category="windows.appService"><uap:AppService Name="com.wineexplorer.xaml.broken" /></uap:Extension>
+      </Extensions>
+    </Application>
+  </Applications>
+</Package>

@@ -58,8 +58,10 @@ client value_uri_object 0x8007065E
 client value_value_set 0 same
 provider provider_respond_twice_first 0
 provider provider_respond_twice_second 0x8000000E
+unpackaged unpackaged_appcontainer no
 unpackaged unpackaged_application none
 unpackaged unpackaged_identity none
+unpackaged unpackaged_integrity_at_least_medium yes
 unpackaged unpackaged_open_client_self_service 3
 unpackaged unpackaged_open_probe 0
 unpackaged unpackaged_open_unknown_family 1

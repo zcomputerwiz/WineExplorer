@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: GPL-2.0-or-later; Copyright 2026 WineExplorer contributors -->
+<Package xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
+         xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
+         IgnorableNamespaces="uap">
+  <Identity Name="@NAME@" Publisher="@PUBLISHER@" Version="@VERSION@" ProcessorArchitecture="@ARCH@" />
+  <Properties><DisplayName>WineExplorer App Services XAML</DisplayName><PublisherDisplayName>WineExplorer</PublisherDisplayName><Logo>logo.png</Logo></Properties>
+  <Dependencies><TargetDeviceFamily Name="Windows.Universal" MinVersion="10.0.17763.0" MaxVersionTested="10.0.26100.0" /></Dependencies>
+  <Resources><Resource Language="en-us" /></Resources>
+  <Applications>
+    <!-- opens the Provider's service three times, then the Broken provider's once (AppxManifest-broken.xml) -->
+    <Application Id="Client" Executable="xamlsvc.exe" EntryPoint="xamlsvc.App">
+      <uap:VisualElements DisplayName="WineExplorer App Services XAML (Client)" Description="XAML app service client probe" BackgroundColor="transparent" Square150x150Logo="logo.png" Square44x44Logo="small.png" />
+    </Application>
+    <!-- hosts the service in the application (OnBackgroundActivated); an executable of its own, so Windows does not
+         serve it in the running client -->
+    <Application Id="Provider" Executable="provider.exe" EntryPoint="xamlsvc.App">
+      <uap:VisualElements DisplayName="WineExplorer App Services XAML (Provider)" Description="XAML app service provider probe" BackgroundColor="transparent" Square150x150Logo="logo.png" Square44x44Logo="small.png" />
+      <Extensions>
+        <uap:Extension Category="windows.appService"><uap:AppService Name="com.wineexplorer.xaml" /></uap:Extension>
+      </Extensions>
+    </Application>
+  </Applications>
+</Package>

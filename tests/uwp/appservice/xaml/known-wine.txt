@@ -1,0 +1,5 @@
+# Differences from expected-windows.txt that run-wine.sh accepts on Wine, each reported as KNOWN (a line here that
+# no longer differs is reported as KNOWN-GONE: remove it). One "missing LINE" or "unexpected LINE" per line.
+#
+# None since batch 1230: the broker answers an open once the provider accepts it, so the Broken provider's open fails
+# with AppUnavailable (2) as on Windows.

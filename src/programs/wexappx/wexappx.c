@@ -158,6 +158,7 @@ struct manifest
     unsigned int service_count;
     struct fulltrust *fulltrust;   /* WEX_RECORD_FULLTRUST_MAX, allocated when the manifest has any */
     unsigned int fulltrust_count;
+    BOOL         run_full_trust;   /* the restricted capability runFullTrust is declared */
 };
 
 static const BYTE *archive;
@@ -736,6 +737,16 @@ static int parse_manifest( const BYTE *data, DWORD size, struct manifest *manife
                 server_path[0] = 0;
                 first_class = manifest->class_count;
             }
+            else if (!wcscmp( name, L"Capability" ))
+            {
+                static const WCHAR rescap[] =
+                    L"http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities";
+                const WCHAR *ns = NULL;
+
+                if (SUCCEEDED(IXmlReader_GetNamespaceUri( reader, &ns, NULL )) && ns && !wcscmp( ns, rescap ) &&
+                    get_attribute( reader, L"Name", value, ARRAY_SIZE(value) ) && !wcscmp( value, L"runFullTrust" ))
+                    manifest->run_full_trust = TRUE;
+            }
             else if (in_server && !wcscmp( name, L"Path" )) in_path = !empty;
             else if (in_server && !wcscmp( name, L"ActivatableClass" ))
             {
@@ -799,6 +810,11 @@ static int parse_manifest( const BYTE *data, DWORD size, struct manifest *manife
     else if (!have_identity) fail( L"the manifest has no package identity" );
     else if (!manifest->app_count && !manifest->framework) fail( L"the manifest declares no application" );
     else if (manifest->framework && manifest->dep_count) fail( L"a framework package with dependencies is not supported" );
+    /* MakeAppx refuses a full-trust process without the capability, and so does this: the server's records then
+     * have "fulltrust" lines only for packages that declare it, and such a line stands for the capability (the
+     * app-service broker's launch check relies on that) */
+    else if (manifest->fulltrust_count && !manifest->run_full_trust)
+        fail( L"the manifest declares a full-trust process without the runFullTrust capability" );
     else ret = 0;
 
 done:

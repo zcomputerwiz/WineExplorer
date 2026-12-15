@@ -6,5 +6,6 @@ EXTRADLLFLAGS = -mwindows -municode
 SOURCES = \
 	background.c \
 	catalog.c \
+	launch.c \
 	main.c \
 	relay.c
