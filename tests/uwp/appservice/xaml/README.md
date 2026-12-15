@@ -48,5 +48,5 @@ comparison accepts the differences listed in `known-wine.txt` (reported as `KNOW
 and its message fails, because WineExplorer's broker answers an open once the started process hosts the service, not
 once its application has taken the activation. The Broken process must end.
 
-XamlShim 0.3.12 does not route `OnBackgroundActivated` (the Provider never answers). With uno-uwp
-`wex/appsvc-bgactivated` every line matches, x64 and x86, apart from the known Broken difference.
+XamlShim 0.3.12 does not route `OnBackgroundActivated` (the Provider never answers). From XamlShim 0.3.13 (uno-uwp
+`wex/appsvc-bgactivated`) every line matches, x64 and x86, apart from the known Broken difference.

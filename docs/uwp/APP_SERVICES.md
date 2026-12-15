@@ -565,8 +565,12 @@ measured order with no window; each task gets Canceled (7); no started process i
   the view's `Initialize` adds a `BackgroundActivated` handler that moves the call to the view's thread
   (`CoreDispatcher.RunAsync`) and waits until `OnBackgroundActivated` has returned; in a process started for an app
   service (no `Run`) the first one starts the Uno host on the view's thread, constructs `App` without `OnLaunched`, and
-  the dispatcher loop runs on the view's dispatcher. The probe's 25 lines match Windows on Wine, x64 and x86
-  (`xaml/run-wine.sh`).
+  the dispatcher loop runs on the view's dispatcher. Every exit of the launch settles waiting activations (delivered,
+  or failed when no `App` was made; a process started for an app service without an `App` ends, as on Windows).
+  Released as XamlShim 0.3.13. The probe (three opens, plus a provider whose `App` constructor throws) matches Windows
+  on Wine, x64 and x86 (`xaml/run-wine.sh`), apart from one broker difference in `xaml/known-wine.txt`: the broker
+  answers an open once the started process hosts the service, so a provider whose application fails gets a successful
+  open and a failed message where Windows fails the open (AppUnavailable).
 
 ### 5. `FullTrustProcessLauncher` (`windows.applicationmodel`)
 
