@@ -40,7 +40,7 @@ one() { label=$1; hosted=$2; scale=$3; nodwm=$4; size=$5
   cp $R/z0.ppm ~/b288c-$label.ppm
   # the process list at the time of the frame, then keep the logs of an all-black hosted start (B290)
   ps -eo pid,ppid,stat,etime,args --forest > $R/ps.txt 2>&1
-  if [ $hosted = 1 ] && [ $CAPTURE = 1 ] && [ "$(grep -c '^owned 5' /tmp/ibz.log 2>/dev/null)" = 0 ]; then
+  if [ $hosted = 1 ] && [ $CAPTURE = 1 ] && ! grep -q '^owned 5' /tmp/ibz.log 2>/dev/null; then
     d=~/b290-captures/$label-$(date +%s); mkdir -p $d
     cp $R/ps.txt $R/t-start /tmp/ibz.log $d/ 2>/dev/null; date +%s.%N > $d/t-frame
     gzip -c $R/explorer.log > $d/explorer.log.gz; gzip -c $R/wine.log > $d/probe.log.gz; gzip -c $R/comp.log > $d/comp.log.gz
