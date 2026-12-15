@@ -261,8 +261,9 @@ static void mode_impserve(const char *name, const char *sddl, DWORD seconds)
 static void mode_implevel(const char *name, const char *qos, const char *expect)
 {
     static const char *names[] = { "anonymous", "identification", "impersonation", "delegation" };
-    DWORD flags = 0, n, answer = 0xdeadbeef, i, privs, enabled;
-    char path[MAX_PATH], what[200], byte = 1;
+    DWORD flags = 0, n, answer = 0xdeadbeef, i, privs, enabled, io_error = 0;
+    const char *io_call = NULL;
+    char path[MAX_PATH], what[240], byte = 1;
     HANDLE h;
 
     for (i = 0; i < 4; i++)
@@ -282,13 +283,17 @@ static void mode_implevel(const char *name, const char *qos, const char *expect)
         check(0, what);
         return;
     }
-    if (!WriteFile(h, &byte, 1, &n, NULL) || !ReadFile(h, &answer, sizeof(answer), &n, NULL) || n != sizeof(answer))
-        answer = 0xdeadbeef;
+    /* the client's own failure, kept for the report (an intermittent 0xdeadbeef: which call, which error) */
+    if (!WriteFile(h, &byte, 1, &n, NULL)) { io_error = GetLastError(); io_call = "write"; answer = 0xdeadbeef; }
+    else if (!ReadFile(h, &answer, sizeof(answer), &n, NULL)) { io_error = GetLastError(); io_call = "read"; answer = 0xdeadbeef; }
+    else if (n != sizeof(answer)) { io_error = n; io_call = "short read, bytes"; answer = 0xdeadbeef; }
     CloseHandle(h);
     privs = (answer >> 8) & 0xff;
     enabled = (answer >> 16) & 0xff;
     snprintf(what, sizeof(what), "a client asking %s: session 0's server saw %#lx (level %lu, %lu privileges, %lu "
-             "enabled), expected %s", qos, answer, answer & 0xff, privs, enabled, expect);
+             "enabled), expected %s%s%s%s", qos, answer, answer & 0xff, privs, enabled, expect,
+             io_call ? " (client " : "", io_call ? io_call : "", io_call ? ")" : "");
+    if (io_call) printf("client_io=%s %lu\n", io_call, io_error);
     /* EXPECT: a level, then optionally "e" (only enabled privileges: none disabled) or "d" (some disabled kept) */
     if (expect[0] == 'x') check((answer & 0x80000000) && answer != 0xdeadbeef, what);
     else check(!(answer & 0x80000000) && (answer & 0xff) == strtoul(expect, NULL, 10) &&

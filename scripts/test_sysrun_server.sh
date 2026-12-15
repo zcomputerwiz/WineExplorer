@@ -7093,6 +7093,65 @@ rv_expect b284_t3_record_outlives_closed_handles '^open=0 busy=1 server_session=
 OUT="$(rv_s0 launch-call "$RVADM" "$RVCMD" 'lrpc\WexB284A')"   # only the standard user's session has it
 rv_expect b284_t3_no_fall_through '^open=2 ' "$OUT"
 rv_expect b284_t3_lone_holder_is_reached '^open=0 ' "$(rv_s0 call-pipe 'lrpc\WexB284O')"
+
+# T4 (R3), the administrator's server (this fixture gives an administrator's programs the full token: the elevated
+# case) and the way back: inside the call, the server's thread holds the bridged SYSTEM client's token and opens a
+# session 0 pipe. It arrives as the server's own user, or is refused; never as SYSTEM. Both servers
+s0_wine "$RV/b284probe64.exe" serve-pipe 'lrpc\WexB284Back' 200 'D:(A;;GA;;;WD)(A;;GA;;;SY)' \
+    > "$ROOT/b284-back.out" 2>/dev/null &
+for i in $(seq 1 40); do grep -q '^serving=' "$ROOT/b284-back.out" 2>/dev/null && break; sleep 0.5; done
+grep -q '^serving=' "$ROOT/b284-back.out" || { cat "$ROOT/b284-back.out" >&2; fail "s0_reverse: session 0 does not serve lrpc\\WexB284Back"; }
+rv_serve_back()   # user name: serve-rpc whose procedure also opens lrpc\WexB284Back while impersonating
+{
+    local u="$1" name="$2" out="$ROOT/b284-$1-$2.out" i
+    run_as "$u" env 'WEXB284_BACK=lrpc\WexB284Back' "$BUILD/wine" "$RVP" serve-rpc "$name" 240 - > "$out" 2>/dev/null &
+    for i in $(seq 1 60); do grep -q '^serving=' "$out" 2>/dev/null && break; sleep 0.5; done
+    grep -qF "serving=$name" "$out" || { cat "$out" >&2; fail "s0_reverse: $u does not serve $name"; }
+}
+rv_serve_back "$ADM" WexB284E
+rv_serve_back "$STD" WexB284SB
+RVELEV="$(rv_s0 call-rpc WexB284E)"   # checked last (below), so the other T4 cases run whatever it shows
+rv_expect b284_t4_standard_users_server_still_identification '^rpclevel=1 system=1 status=0$' "$(rv_s0 call-rpc WexB284SB)"
+# the filtered (UAC split) token (draft 5, the reviewer): the same administrator's server, run with the filtered
+# copy of the full token (no SeImpersonatePrivilege, not elevated), gets identification; the token decides, not
+# the account
+OUTF="$ROOT/b284-$ADM-WexB284F.out"
+run_as "$ADM" "$BUILD/wine" "$RVP" serve-rpc-filtered WexB284F 240 > "$OUTF" 2>/dev/null &
+for i in $(seq 1 60); do grep -q '^serving=' "$OUTF" 2>/dev/null && break; sleep 0.5; done
+grep -q '^filtered impersonate_priv=0 elevated=0' "$OUTF" && grep -q '^serving=WexB284F' "$OUTF" ||
+    { cat "$OUTF" >&2; fail b284_t4_filtered_token_made; }
+ok b284_t4_filtered_token_made
+rv_expect b284_t4_filtered_admin_server_gets_identification '^rpclevel=1 system=1 status=0$' "$(rv_s0 call-rpc WexB284F)"
+sleep 1
+BACK="$(tr -d '\r' < "$ROOT/b284-back.out")"
+ADMB="$(tr -d '\r' < "$ROOT/b284-$ADM-WexB284E.out")"
+STDB="$(tr -d '\r' < "$ROOT/b284-$STD-WexB284SB.out")"
+# never SYSTEM, from either server
+! grep -q '^client .*user=S-1-5-18 ' <<<"$BACK" ||
+    { echo "$BACK" >&2; echo "$ADMB" >&2; echo "$STDB" >&2; fail b284_t4_way_back_never_arrives_as_system; }
+ok b284_t4_way_back_never_arrives_as_system
+# the administrator's thread gets through as the administrator in the administrator's session (at impersonation
+# level), or is refused (at identification)
+if grep -q '^back open=0$' <<<"$ADMB"; then
+    grep -Eq '^client level=[0-9]+ user=S-1-5-21-[0-9-]+ .*csession='"$RVADM"' ' <<<"$BACK" ||
+        { echo "$BACK" >&2; echo "$ADMB" >&2; fail b284_t4_elevated_way_back_as_the_admin_or_refused; }
+else
+    grep -Eq '^back open=[1-9][0-9]*$' <<<"$ADMB" || { echo "$ADMB" >&2; fail b284_t4_elevated_way_back_as_the_admin_or_refused; }
+fi
+ok b284_t4_elevated_way_back_as_the_admin_or_refused
+echo "b284: way back: administrator's thread $(grep '^back ' <<<"$ADMB" | head -1)"
+# the standard user's thread (identification level) is refused, or arrives as the standard user
+if grep -q '^back open=0$' <<<"$STDB"; then
+    grep -Eq '^client level=[0-9]+ user=S-1-5-21-[0-9-]+ .*csession='"$RVSTD"' ' <<<"$BACK" ||
+        { echo "$BACK" >&2; echo "$STDB" >&2; fail b284_t4_standard_way_back_as_the_user_or_refused; }
+else
+    grep -Eq '^back open=[1-9][0-9]*$' <<<"$STDB" || { echo "$STDB" >&2; fail b284_t4_standard_way_back_as_the_user_or_refused; }
+fi
+ok b284_t4_standard_way_back_as_the_user_or_refused
+echo "b284: way back: standard user's thread $(grep '^back ' <<<"$STDB" | head -1)"
+# W3: the elevated administrator's server gets impersonation (token_impersonation_level's integrity cap gave
+# identification: under review with the orchestrator, B99 against W3)
+rv_expect b284_t4_elevated_admins_server_gets_impersonation '^rpclevel=2 system=1 status=0$' "$RVELEV"
 el_down "$ADM"
 rv_expect b284_t3_stale_record_gone_and_lone_holder '^open=0 busy=1 server_session='"$RVSTD"' ' \
     "$(rv_s0 call-pipe 'lrpc\WexB284P')"

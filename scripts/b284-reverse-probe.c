@@ -18,6 +18,8 @@
 /* Output is key=value lines on stdout (flushed), for scripts/test_sysrun_server.sh, section s0_reverse.
  *
  *   serve-rpc EP SECS [SDDL]       ncalrpc endpoint EP; "serving=EP", then per call "call level=L user=SID session=S"
+ *   serve-rpc-filtered EP SECS     serve-rpc under a filtered (UAC split) copy of the own token:
+ *                                  "filtered impersonate_priv=0|1 elevated=0|1", then serve-rpc's lines
  *   serve-pipe NAME SECS [SDDL]    \\.\pipe\NAME, accepting; per client "client level=L user=SID session=S pid=P"
  *   call-rpc EP [LEVEL]            RpcMgmtIsServerListening over ncalrpc:[EP] at LEVEL (1 identify, 2 impersonate,
  *                                  0 anonymous): "rpc=STATUS"
@@ -134,6 +136,8 @@ static int __stdcall auth_fn( RPC_BINDING_HANDLE client, unsigned long op, RPC_S
 #define B284_IF_UUID { 0x6f2a5c1e, 0x8d4b, 0x4e7a, { 0x9b, 0x31, 0x52, 0x84, 0x0c, 0x7d, 0x1e, 0x2f } }
 #define NDR_SYNTAX { { 0x8a885d04, 0x1ceb, 0x11c9, { 0x9f, 0xe8, 0x08, 0x00, 0x2b, 0x10, 0x48, 0x60 } }, { 2, 0 } }
 
+static void pipe_path( char *path, size_t n, const char *name );
+
 static void __RPC_STUB level_proc( PRPC_MESSAGE msg )
 {
     char user[256];
@@ -144,7 +148,28 @@ static void __RPC_STUB level_proc( PRPC_MESSAGE msg )
     if ((st = RpcImpersonateClient( NULL ))) out[0] = -1000 - (int)st;
     else
     {
+        const char *back = getenv( "WEXB284_BACK" );
+
         thread_facts( &out[0], user, sizeof(user), &session );
+        /* T4 (R3): this thread, now holding the bridged SYSTEM client's token, opens a session 0 pipe; session 0's
+         * serving probe prints who arrived, which must be this server's own user, or the open is refused */
+        if (back)
+        {
+            char path[MAX_PATH];
+            DWORD n;
+            HANDLE h;
+
+            pipe_path( path, sizeof(path), back );
+            h = CreateFileA( path, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING,
+                             SECURITY_SQOS_PRESENT | SECURITY_IMPERSONATION, NULL );
+            if (h == INVALID_HANDLE_VALUE) say( "back open=%lu", GetLastError() );
+            else
+            {
+                WriteFile( h, "b", 1, &n, NULL );
+                CloseHandle( h );
+                say( "back open=0" );
+            }
+        }
         RpcRevertToSelf();
         out[1] = !strcmp( user, "S-1-5-18" );
         say( "call level=%d user=%s session=%ld", out[0], user, (long)session );
@@ -525,6 +550,61 @@ static int launch_call( DWORD session, const char *cmdline, const char *name, in
     return 0;
 }
 
+/* T4 (draft 5, the reviewer's filtered-token case): an administrator's ordinary programs run with the filtered (UAC
+ * split) token. This probe filters its own token as Windows does (CreateRestrictedToken, DISABLE_MAX_PRIVILEGE and
+ * LUA_TOKEN: no SeImpersonatePrivilege, not elevated), says what the copy holds, and runs serve-rpc under it
+ * (CreateProcessAsUser of a restricted copy of the caller's own token needs no privilege) */
+static int serve_rpc_filtered( const char *name, const char *secs )
+{
+    STARTUPINFOA si;
+    PROCESS_INFORMATION pi;
+    HANDLE own, filtered;
+    TOKEN_ELEVATION elev = { 0 };
+    PRIVILEGE_SET ps;
+    BOOL has = TRUE;
+    DWORD n;
+    char exe[MAX_PATH], cmd[1024];
+
+    if (!OpenProcessToken( GetCurrentProcess(), TOKEN_DUPLICATE | TOKEN_QUERY | TOKEN_ASSIGN_PRIMARY, &own ) ||
+        !CreateRestrictedToken( own, DISABLE_MAX_PRIVILEGE | LUA_TOKEN, 0, NULL, 0, NULL, 0, NULL, &filtered ))
+    {
+        say( "serving=error filter %lu", GetLastError() );
+        return 1;
+    }
+    ps.PrivilegeCount = 1;
+    ps.Control = PRIVILEGE_SET_ALL_NECESSARY;
+    ps.Privilege[0].Attributes = 0;
+    LookupPrivilegeValueA( NULL, "SeImpersonatePrivilege", &ps.Privilege[0].Luid );
+    {
+        HANDLE imp;
+
+        /* PrivilegeCheck wants an impersonation token */
+        if (DuplicateToken( filtered, SecurityIdentification, &imp ))
+        {
+            if (!PrivilegeCheck( imp, &ps, &has )) has = -1;
+            CloseHandle( imp );
+        }
+    }
+    GetTokenInformation( filtered, TokenElevation, &elev, sizeof(elev), &n );
+    say( "filtered impersonate_priv=%d elevated=%lu", (int)has, elev.TokenIsElevated );
+    fflush( stdout );
+    GetModuleFileNameA( NULL, exe, sizeof(exe) );
+    snprintf( cmd, sizeof(cmd), "\"%s\" serve-rpc %s %s -", exe, name, secs );
+    memset( &si, 0, sizeof(si) );
+    si.cb = sizeof(si);
+    si.dwFlags = STARTF_USESTDHANDLES;
+    si.hStdInput = GetStdHandle( STD_INPUT_HANDLE );
+    si.hStdOutput = GetStdHandle( STD_OUTPUT_HANDLE );
+    si.hStdError = GetStdHandle( STD_ERROR_HANDLE );
+    if (!CreateProcessAsUserA( filtered, NULL, cmd, NULL, NULL, TRUE, 0, NULL, NULL, &si, &pi ))
+    {
+        say( "serving=error launch %lu", GetLastError() );
+        return 1;
+    }
+    WaitForSingleObject( pi.hProcess, INFINITE );
+    return 0;
+}
+
 int main( int argc, char **argv )
 {
     const char *cmd = argc > 1 ? argv[1] : "";
@@ -536,6 +616,7 @@ int main( int argc, char **argv )
     if (!strcmp( cmd, "launch-call" ) && argc > 4)
         return launch_call( strtoul( argv[2], NULL, 0 ), argv[3], argv[4], argc > 5 && !strcmp( argv[5], "close" ) );
     if (!strcmp( cmd, "serve-rpc" ) && argc > 3) return serve_rpc( argv[2], atoi( argv[3] ), argc > 4 ? argv[4] : NULL );
+    if (!strcmp( cmd, "serve-rpc-filtered" ) && argc > 3) return serve_rpc_filtered( argv[2], argv[3] );
     if (!strcmp( cmd, "serve-pipe" ) && argc > 3)
         return serve_pipe( argv[2], atoi( argv[3] ), argc > 4 ? argv[4] : NULL );
     if (!strcmp( cmd, "call-rpc" ) && argc > 2) return call_rpc( argv[2], argc > 3 ? atoi( argv[3] ) : 2 );
