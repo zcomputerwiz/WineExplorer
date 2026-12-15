@@ -22,11 +22,13 @@
 
 /*
  * One executable, two applications of one package, both Windows.UI.Xaml applications (C++/WinRT, no markup):
- *   Client    launched by the runner: opens the Provider's service twice (a few seconds apart), sends one message
- *             each time, records the answers, then exits.
+ *   Client    launched by the runner: opens the Provider's service three times (a few seconds apart), sends one
+ *             message each time, records the answers; then opens the Broken provider's service once; then exits.
  *   Provider  started by the system for the service: records when its App is constructed and on which thread,
  *             whether OnLaunched runs, and, in OnBackgroundActivated, the thread, Window.Current and its CoreWindow;
  *             answers each message with what it saw so far.
+ *   Broken    the Provider with an App constructor that throws (E_FAIL), in a package of its own
+ *             (AppxManifest-broken.xml): an open of its service must fail, not hang.
  * Output: LocalState\xaml-<role>-<pid>.txt, the format of ../common.h (RESULT lines are compared across runs).
  */
 
@@ -59,33 +61,60 @@ static std::string thread_label()
     return "other";
 }
 
+/* one open of SERVICE with one message; an open or a message that does not end in 30 s is recorded as a timeout (the
+ * provider hangs) and left behind */
+static void client_open(std::string const &n, std::wstring const &family, wchar_t const *service, int i)
+{
+    try
+    {
+        AppServiceConnection connection;
+        connection.AppServiceName(service);
+        connection.PackageFamilyName(family);
+        auto open = connection.OpenAsync();
+        if (open.wait_for(std::chrono::seconds(30)) != Windows::Foundation::AsyncStatus::Completed)
+        {
+            result(n + "_status", "timeout");
+            return;
+        }
+        auto status = open.GetResults();
+        result(n + "_status", (int)status);
+        if (status == AppServiceConnectionStatus::Success)
+        {
+            ValueSet message;
+            message.Insert(L"open", PropertyValue::CreateInt32(i));
+            auto send = connection.SendMessageAsync(message);
+            if (send.wait_for(std::chrono::seconds(30)) != Windows::Foundation::AsyncStatus::Completed)
+            {
+                result(n + "_response_status", "timeout");
+                return;
+            }
+            auto response = send.GetResults();
+            result(n + "_response_status", response_status(response));
+            if (response.Status() == AppServiceResponseStatus::Success) result(n + "_response", describe(response.Message()));
+        }
+        connection.Close();
+    }
+    catch (hresult_error const &e) { result(n + "_threw", hex(e.code())); }
+}
+
 static void client_checks()
 {
     init_apartment(apartment_type::multi_threaded);
-    for (int i = 1; i <= 2; i++)
+    /* three opens of the Provider: the first starts it, the second and third find it running (the steady state) */
+    for (int i = 1; i <= 3; i++)
     {
         auto n = "client_open" + std::to_string(i);
-        try
-        {
-            AppServiceConnection connection;
-            connection.AppServiceName(L"com.wineexplorer.xaml");
-            connection.PackageFamilyName(own_family);
-            auto status = connection.OpenAsync().get();
-            result(n + "_status", (int)status);
-            if (status == AppServiceConnectionStatus::Success)
-            {
-                ValueSet message;
-                message.Insert(L"open", PropertyValue::CreateInt32(i));
-                auto response = connection.SendMessageAsync(message).get();
-                result(n + "_response_status", response_status(response));
-                if (response.Status() == AppServiceResponseStatus::Success) result(n + "_response", describe(response.Message()));
-            }
-            connection.Close();
-        }
-        catch (hresult_error const &e) { result(n + "_threw", hex(e.code())); }
+        client_open(n, own_family, L"com.wineexplorer.xaml", i);
         trace(n + " done");
-        Sleep(4000);   /* the provider's task ends; its process stays (suspended on Windows) for the second open */
+        Sleep(4000);   /* the provider's task ends; its process stays (suspended on Windows) for the next open */
     }
+    /* the Broken provider's App constructor throws: the open must end (a failure), not hang. Its package is ours
+     * with "Broken" appended to the name (same publisher, so the same family suffix). */
+    std::wstring family = own_family;
+    auto sep = family.rfind(L'_');
+    family = sep == std::wstring::npos ? family : family.substr(0, sep) + L"Broken" + family.substr(sep);
+    client_open("client_broken", family, L"com.wineexplorer.xaml.broken", 1);
+    trace("client_broken done");
     put("CLIENT-DONE");
 }
 
@@ -97,6 +126,11 @@ struct App : ApplicationT<App>
         ctor_count++;
         trace("App constructed");
         result(role + "_ctor_thread", GetCurrentThreadId() == main_tid ? "main" : "other");
+        if (role == "broken")
+        {
+            trace("App constructor throws");
+            throw hresult_error(E_FAIL);
+        }
         Suspending([](IInspectable const &, SuspendingEventArgs const &) { trace("Application.Suspending"); });
         Resuming([](IInspectable const &, IInspectable const &) { trace("Application.Resuming"); });
     }
@@ -166,7 +200,7 @@ int __stdcall wWinMain(HINSTANCE, HINSTANCE, PWSTR, int)
     main_tid = GetCurrentThreadId();
     auto app_id = query_app_id();
     own_family = query_family();
-    role = app_id == L"Client" ? "client" : app_id == L"Provider" ? "provider" : "";
+    role = app_id == L"Client" ? "client" : app_id == L"Provider" ? "provider" : app_id == L"Broken" ? "broken" : "";
     if (role.empty()) return 2;
     /* as appsvc.exe: the main thread in the MTA (Application.Start runs the views on threads of their own) */
     init_apartment(apartment_type::multi_threaded);

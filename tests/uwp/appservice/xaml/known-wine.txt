@@ -1,0 +1,10 @@
+# Differences from expected-windows.txt that run-wine.sh accepts on Wine, each reported as KNOWN (a line here that
+# no longer differs is reported as KNOWN-GONE: remove it). One "missing LINE" or "unexpected LINE" per line.
+#
+# The Broken provider (its App constructor throws): Windows fails the open itself (AppUnavailable, 2). WineExplorer's
+# broker answers an open Success once the started process hosts the service, before its application has taken the
+# activation; XamlShim then fails the activation and ends the process, so the open succeeds and the message fails
+# (Failure, 1). No hang either way. A broker change (answer the open after the provider accepts it) is a follow-up.
+missing client RESULT client_broken_status 2
+unexpected client RESULT client_broken_status 0
+unexpected client RESULT client_broken_response_status 1

@@ -4,9 +4,10 @@
 #
 # The XAML provider probe (build.cmd's MSVC builds) on a WoW64 Wine build, x64 and x86: a fresh prefix with the uwp-xaml
 # component (the XamlShim release zips, unpacked and registered the way scripts/wex-components.py does it, optionally
-# with the files of a newer build on top), the package installed by wexappx (unsigned, --development), the broker
-# started as WineExplorer's session starter starts it, the Client launched through the U1.0 launcher. Its RESULT
-# lines are compared with expected-windows.txt.
+# with the files of a newer build on top), the two packages (main: Client and Provider; Broken, whose App constructor
+# throws) installed by wexappx (unsigned, --development), the broker started as WineExplorer's session starter starts
+# it, the Client launched through the U1.0 launcher. The RESULT lines are compared with expected-windows.txt, the
+# differences listed in known-wine.txt aside; the Broken provider's process must end.
 #
 #   run-wine.sh WINE_BUILD_DIR FIXTURE_DIR XAMLSHIM_ZIP_DIR RUN_DIR [OVERLAY_DIR]
 #
@@ -40,6 +41,13 @@ provider_pids() {
   local f
   for f in /proc/[0-9]*/cmdline; do
     grep -qa 'WineExplorer\.AppSvcXaml' "$f" 2>/dev/null && grep -qa -- '-ServerName:Provider' "$f" 2>/dev/null &&
+        basename "$(dirname "$f")"
+  done
+}
+broken_pids() {
+  local f
+  for f in /proc/[0-9]*/cmdline; do
+    grep -qa 'WineExplorer\.AppSvcXamlBroken' "$f" 2>/dev/null && grep -qa 'broken\.exe' "$f" 2>/dev/null &&
         basename "$(dirname "$f")"
   done
 }
@@ -85,25 +93,36 @@ EOF
   fi
 done
 
-for arch in x64 x86; do
-  stage="$run/pkg-$arch"
-  mkdir -p "$stage" "$run/$arch"
-  cp "$fixture/$arch/xamlsvc.exe" "$stage/"
-  cp "$fixture/$arch/xamlsvc.exe" "$stage/provider.exe"
+# one package of the probe: TAG NAME MANIFEST EXECUTABLE...; installs it, sets pkg_full and pkg_family
+make_package() {
+  local tag=$1 name=$2 manifest=$3; shift 3
+  local stage="$run/pkg-$tag" e
+  mkdir -p "$stage"
+  for e in "$@"; do cp "$fixture/$arch/xamlsvc.exe" "$stage/$e"; done
   printf 'logo' > "$stage/logo.png"
   printf 'logo' > "$stage/small.png"
-  sed -e 's/@NAME@/WineExplorer.AppSvcXaml/' -e 's/@PUBLISHER@/CN=WineExplorer U1 Oracle/' -e 's/@VERSION@/1.0.0.0/' \
-      -e "s/@ARCH@/$arch/" "$here/AppxManifest.xml" | tr -d '\r' > "$stage/AppxManifest.xml"
+  sed -e "s/@NAME@/$name/" -e 's/@PUBLISHER@/CN=WineExplorer U1 Oracle/' -e 's/@VERSION@/1.0.0.0/' \
+      -e "s/@ARCH@/$arch/" "$here/$manifest" | tr -d '\r' > "$stage/AppxManifest.xml"
   printf '<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"/>' > "$stage/[Content_Types].xml"
   (cd "$stage" && python3 -c 'import sys,zipfile,os
 z=zipfile.ZipFile(sys.argv[1],"w",zipfile.ZIP_DEFLATED)
 for f in sorted(os.listdir(".")):
     z.write(f,f.replace("[","%5B").replace("]","%5D"))
-z.close()' "$run/xamlsvc-$arch.appx")
-  w "$run/$arch/install.log" wexappx install --development "Z:$run/xamlsvc-$arch.appx"; rc=$?
-  full=$(tr -d '\r' < "$run/$arch/install.log" | sed -n 's/^Installed //p')
-  family=$(tr -d '\r' < "$run/$arch/install.log" | sed -n 's/^Application: \(.*\)!.*$/\1/p' | head -1)
-  if [ "$rc" != 0 ] || [ -z "$full" ] || [ -z "$family" ]; then note "FAIL $arch install (exit $rc)"; overall=1; continue; fi
+z.close()' "$run/xamlsvc-$tag.appx")
+  w "$run/$arch/install-$tag.log" wexappx install --development "Z:$run/xamlsvc-$tag.appx"; local rc=$?
+  pkg_full=$(tr -d '\r' < "$run/$arch/install-$tag.log" | sed -n 's/^Installed //p')
+  pkg_family=$(tr -d '\r' < "$run/$arch/install-$tag.log" | sed -n 's/^Application: \(.*\)!.*$/\1/p' | head -1)
+  [ "$rc" = 0 ] && [ -n "$pkg_full" ] && [ -n "$pkg_family" ] || { note "FAIL $tag install (exit $rc)"; return 1; }
+}
+
+for arch in x64 x86; do
+  mkdir -p "$run/$arch"
+  # the Broken provider (its App constructor throws) is a package of its own: Windows serves all of a package's
+  # services in one application
+  make_package "broken-$arch" WineExplorer.AppSvcXamlBroken AppxManifest-broken.xml broken.exe || { overall=1; continue; }
+  broken_full=$pkg_full broken_family=$pkg_family
+  make_package "main-$arch" WineExplorer.AppSvcXaml AppxManifest.xml xamlsvc.exe provider.exe || { overall=1; continue; }
+  full=$pkg_full family=$pkg_family
   "$WINESERVER" -k 2>/dev/null; "$WINESERVER" -w 2>/dev/null
 
   # the broker, as WineExplorer's session starter starts it (see ../run-wine.sh)
@@ -115,18 +134,24 @@ z.close()' "$run/xamlsvc-$arch.appx")
   note "$arch launcher exit $rc after $((SECONDS - start)) s"
   local_state=
   done_ok=1
-  while [ $((SECONDS - start)) -lt 120 ]; do
+  while [ $((SECONDS - start)) -lt 180 ]; do
     [ -n "$local_state" ] || local_state=$(find "$WINEPREFIX/drive_c/users" -maxdepth 6 -type d -path "*/Packages/$family/LocalState" | head -1)
     if [ -n "$local_state" ] && grep -qs '^CLIENT-DONE' "$local_state"/xaml-client-*.txt; then done_ok=0; break; fi
     sleep 1
   done
   check $done_ok "$arch client done ($((SECONDS - start)) s)"
   note "$arch provider processes: $(provider_pids | wc -l)"
-  # what the provider shows: no window of its own (a process started for an app service has none on Windows)
+  # the Broken provider's process ends once its App has failed (on Windows it is gone at once)
+  gone=1
+  for i in $(seq 1 15); do [ -z "$(broken_pids)" ] && { gone=0; break; }; sleep 1; done
+  check $gone "$arch no Broken provider process left"
+  broken_state=$(find "$WINEPREFIX/drive_c/users" -maxdepth 6 -type d -path "*/Packages/$broken_family/LocalState" | head -1)
   [ -n "$local_state" ] && cp "$local_state"/xaml-*.txt "$run/$arch/" 2>/dev/null
-  python3 - "$run/$arch" "$here/expected-windows.txt" > "$run/$arch/compare.txt" <<'EOF'
+  [ -n "$broken_state" ] && cp "$broken_state"/xaml-*.txt "$run/$arch/" 2>/dev/null
+  python3 - "$run/$arch" "$here/expected-windows.txt" "$here/known-wine.txt" > "$run/$arch/compare.txt" <<'EOF'
 import glob, os, re, sys
-d, expected = sys.argv[1], sys.argv[2]
+d, expected, known_file = sys.argv[1], sys.argv[2], sys.argv[3]
+known = {l.rstrip('\r\n') for l in open(known_file, encoding='utf-8') if l.strip() and not l.startswith('#')}
 lines = []
 for path in glob.glob(os.path.join(d, 'xaml-*.txt')):
     role = os.path.basename(path).split('-')[1]
@@ -137,16 +162,17 @@ for path in glob.glob(os.path.join(d, 'xaml-*.txt')):
 lines.sort()
 open(os.path.join(d, 'results.txt'), 'w').write('\n'.join(lines) + '\n')
 want = [l.rstrip('\r\n') for l in open(expected, encoding='utf-8') if l.strip()]
-missing = [l for l in want if l not in lines]
-extra = [l for l in lines if l not in want]
-for l in missing: print('missing ' + l)
-for l in extra: print('unexpected ' + l)
-print('COMPARE-' + ('MATCHES' if not missing and not extra else 'DIFFERS') + ' %d results' % len(lines))
+diffs = ['missing ' + l for l in want if l not in lines] + ['unexpected ' + l for l in lines if l not in want]
+for l in diffs: print(('KNOWN ' if l in known else '') + l)
+for l in sorted(known - set(diffs)): print('KNOWN-GONE ' + l)
+bad = [l for l in diffs if l not in known]
+print('COMPARE-' + ('MATCHES' if not bad else 'DIFFERS') + ' %d results, %d known differences' % (len(lines), len(diffs) - len(bad)))
 EOF
   sed "s/^/$arch: /" "$run/$arch/compare.txt" | tee -a "$run/summary.txt"
-  grep -q '^COMPARE-MATCHES' "$run/$arch/compare.txt"; check $? "$arch results match expected-windows.txt"
+  grep -q '^COMPARE-MATCHES' "$run/$arch/compare.txt"; check $? "$arch results match expected-windows.txt (known-wine.txt aside)"
   "$WINESERVER" -k 2>/dev/null; "$WINESERVER" -w 2>/dev/null
   w "$run/$arch/uninstall.log" wexappx uninstall "$full"; check $? "$arch uninstall"
+  w "$run/$arch/uninstall-broken.log" wexappx uninstall "$broken_full"; check $? "$arch uninstall (Broken)"
 done
 "$WINESERVER" -k 2>/dev/null
 note "overall=$overall"

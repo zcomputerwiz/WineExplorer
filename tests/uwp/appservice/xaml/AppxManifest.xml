@@ -8,7 +8,7 @@
   <Dependencies><TargetDeviceFamily Name="Windows.Universal" MinVersion="10.0.17763.0" MaxVersionTested="10.0.26100.0" /></Dependencies>
   <Resources><Resource Language="en-us" /></Resources>
   <Applications>
-    <!-- opens the Provider's service twice -->
+    <!-- opens the Provider's service three times, then the Broken provider's once (AppxManifest-broken.xml) -->
     <Application Id="Client" Executable="xamlsvc.exe" EntryPoint="xamlsvc.App">
       <uap:VisualElements DisplayName="WineExplorer App Services XAML (Client)" Description="XAML app service client probe" BackgroundColor="transparent" Square150x150Logo="logo.png" Square44x44Logo="small.png" />
     </Application>
