@@ -10662,15 +10662,19 @@ Not run: Notepad, a build on development 0b010a30 itself, other drivers (x11, ma
 
 ## winewayland: a window wider or taller than its screen-cropped buffer is not missing its content (B288, 2026-12-15)
 
-`dlls/winewayland.drv/wayland_surface.c`, `waylanddrv.h`; Wine branch `claude/b288-surface-width` (on batch 1232's f9ce7c1f).
+`dlls/winewayland.drv/wayland_surface.c`, `waylanddrv.h`, `window.c`, `window_surface.c`; Wine branch
+`claude/b288-surface-width-2` (a12f12f2fb6, on batch 1232's f9ce7c1f).
 win32u crops a window surface that is larger than the virtual screen (`get_surface_rect`), so the buffer the Wayland
 driver attaches is smaller than the window rect (a 1292 wide window has a 1280 wide buffer), and
 `wayland_surface_attach_shm` keeps `content_width/height` at the buffer's size. `wayland_surface_ensure_contents` compared
 them with the unclamped window rect: never equal, so every DComp Commit (`wayland_layer.c`) and every client-surface attach
 (swapchain children, `wayland_surface.c`) committed a transparent dummy buffer of the window's size over the real
 contents, and the two buffers alternated on one wl_surface: the opaque client area was gone, the glass strips and the
-islands (subsurfaces) stayed. The driver now remembers the size of the last attached buffer (`content_buffer_width/height`)
-and compares with what that buffer can hold. A height clamp alone never failed (the rect's height fits the rounded
+islands (subsurfaces) stayed. The driver now records the size of the surface win32u made for the window (the rect
+`WAYLAND_CreateWindowSurface` is given: cropped and rounded up to 128; `wayland_win_data.surface_width/height`, copied
+into `wayland_window_config`) and compares with the smaller of the window rect and that surface; a window that only grew
+has a larger surface and still gets its dummy. The size is the driver's own record, not a user call (a user-lock call
+under `win_data_mutex` is the BNPAD-44 order). A height clamp alone never failed (the rect's height fits the rounded
 buffer's); the trigger is a width past the output at a fractional scale with a swapchain child, as the shell's
 120 to 180 conversion makes a 880x520 window (`scripts/lab/hosted-paint-150.sh`, cases h150w, h150w2). Not changed: the
 viewport source is the buffer's 1280 while the destination is the window's full width (a stretch of 1%, Windows has no
