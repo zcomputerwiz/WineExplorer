@@ -45,6 +45,10 @@ one() { label=$1; hosted=$2; scale=$3; nodwm=$4; size=$5
     cp $R/ps.txt $R/t-start /tmp/ibz.log $d/ 2>/dev/null; date +%s.%N > $d/t-frame
     gzip -c $R/explorer.log > $d/explorer.log.gz; gzip -c $R/wine.log > $d/probe.log.gz; gzip -c $R/comp.log > $d/comp.log.gz
     gzip -c $R/z0.ppm > $d/z0.ppm.gz; WAYLAND_DISPLAY=wex-shell-0 wlr-randr > $d/randr.txt 2>&1
+    # the native stacks of every thread of the probe (and of the shell), for a lock cycle (BNPAD-44)
+    for p in $(pgrep -f 'ibp2-|explorer.exe /shell'); do
+      gdb -p $p -batch -ex "thread apply all bt 25" > $d/stacks-$p.txt 2>&1
+    done
     echo "   captured an all-black start in $d"
   fi
   $B/server/wineserver -k; kill $C; wait $C 2>/dev/null
