@@ -10335,3 +10335,23 @@ package 123 of 123 as on Windows (build 26300), the full-trust companions' lines
 ALL PASS; context negatives 94 checks; test-wexappx passes. Notepad (wexappx, framework in Program Files\WindowsApps)
 starts and saves on the strict build; the Store Calculator (lab copy, U1 guest, candidate b14's server with the
 walk) installs through wexappx and starts drawn.
+
+## App services: an open is answered once the provider accepts it (batch 1230, 2026-12-14)
+
+`docs/uwp/APP_SERVICES.md` §2 (Accept). Wine branch `claude/appsvc-accept` (on `claude/appsvc-fulltrust` d9e6eeb1),
+WineExplorer `claude/uwp-appsvc-accept` (on `claude/uwp-xaml-bgactivated`, which is on phase 5), uno-uwp
+`wex/appsvc-accept` (XamlShim 0.3.14).
+
+- `include/wine/appservice_broker.h`: message kind `ACCEPT` (provider to broker, once per connection).
+- `include/wine/appservice_host.h`: `WexAppServiceAccept` (windows.applicationmodel), `WexBackgroundActivationDeferAccept`
+  and `WexBackgroundActivationAccept` (twinapi.appcore), all `-private`.
+- `dlls/windows.applicationmodel/appservice_link.c`, `appservice.c`, `appservice_private.h`, `.spec`: a provider's end
+  sends `ACCEPT` once, when its host accepts it or when the host callback returns; the link's control wait is 75 s (an
+  open may now wait 60 s at the broker).
+- `dlls/twinapi.appcore/appservice_task.c`, `.spec`: the accept right before `BackgroundActivated` is raised, unless the
+  XAML component deferred it and accepts once `App` exists.
+- WineExplorer `src/programs/appservicebroker/relay.c`, `broker.h`: `OPENED` waits for `ACCEPT` (or the provider's first
+  message on the connection); the provider closing or going first, or 60 s from the `OPEN` without it, answers
+  `AppUnavailable` (Windows: 60 s for a provider whose `App` constructor does not return).
+- Tests: `broker/brokertest.c` (an open waits for a late accept; a provider that closes before it accepts gives
+  AppUnavailable), `xaml/` (timing mode, `expected-windows-timing.txt`; `known-wine.txt` empty).

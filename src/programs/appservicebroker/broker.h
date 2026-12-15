@@ -41,6 +41,9 @@
 #define BROKER_PROGRESS_MS              30000   /* a message whose sender leaves room unused this long in all ends (R2) */
 #define BROKER_PROGRESS_BYTES_PER_MS    1024    /* ... plus a millisecond per this many of its bytes (G1: 128 MB, 161 s) */
 #define BROKER_OPEN_WAIT_MS             25000   /* an open waits this long for its provider */
+/* an open is answered once the provider accepts (ACCEPT), and AppUnavailable if it has not within this long of the
+ * OPEN: Windows answers a provider whose App is not constructed AppUnavailable after 60 s (measured) */
+#define BROKER_ACCEPT_WAIT_MS           60000
 #define BROKER_GRACE_MS                 15000   /* a provider the broker started, idle this long, is ended (§4) */
 #define BROKER_REQUEST_DEADLINE_MS      (5 * 60 * 1000)
 #define BROKER_IDLE_MS                  (60 * 1000)

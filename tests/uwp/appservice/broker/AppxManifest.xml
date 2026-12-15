@@ -27,6 +27,8 @@
       <uap:VisualElements DisplayName="Host" Description="Host" BackgroundColor="transparent" Square150x150Logo="logo.png" Square44x44Logo="logo.png" />
       <Extensions>
         <uap:Extension Category="windows.appService"><uap:AppService Name="com.wineexplorer.probe" /></uap:Extension>
+        <uap:Extension Category="windows.appService"><uap:AppService Name="com.wineexplorer.lateaccept" /></uap:Extension>
+        <uap:Extension Category="windows.appService"><uap:AppService Name="com.wineexplorer.refuse" /></uap:Extension>
       </Extensions>
     </Application>
   </Applications>
