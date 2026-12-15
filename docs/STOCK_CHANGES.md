@@ -10659,3 +10659,19 @@ hung `user32:win` in 8 of 16 runs: `surfaces_lock` left locked by a fault in `re
 diagnostic that logged "old surface is not registered"). The 32-bit runs are the i386 ones.
 
 Not run: Notepad, a build on development 0b010a30 itself, other drivers (x11, macdrv: the change is in generic win32u code).
+
+## winewayland: a window wider or taller than its screen-cropped buffer is not missing its content (B288, 2026-12-15)
+
+`dlls/winewayland.drv/wayland_surface.c`, `waylanddrv.h`; Wine branch `claude/b288-surface-width` (on batch 1232's f9ce7c1f).
+win32u crops a window surface that is larger than the virtual screen (`get_surface_rect`), so the buffer the Wayland
+driver attaches is smaller than the window rect (a 1292 wide window has a 1280 wide buffer), and
+`wayland_surface_attach_shm` keeps `content_width/height` at the buffer's size. `wayland_surface_ensure_contents` compared
+them with the unclamped window rect: never equal, so every DComp Commit (`wayland_layer.c`) and every client-surface attach
+(swapchain children, `wayland_surface.c`) committed a transparent dummy buffer of the window's size over the real
+contents, and the two buffers alternated on one wl_surface: the opaque client area was gone, the glass strips and the
+islands (subsurfaces) stayed. The driver now remembers the size of the last attached buffer (`content_buffer_width/height`)
+and compares with what that buffer can hold. A height clamp alone never failed (the rect's height fits the rounded
+buffer's); the trigger is a width past the output at a fractional scale with a swapchain child, as the shell's
+120 to 180 conversion makes a 880x520 window (`scripts/lab/hosted-paint-150.sh`, cases h150w, h150w2). Not changed: the
+viewport source is the buffer's 1280 while the destination is the window's full width (a stretch of 1%, Windows has no
+crop at all); the crop itself is stock Wine's.
