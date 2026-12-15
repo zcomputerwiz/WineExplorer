@@ -1,7 +1,28 @@
-# Session 0 reaches a user's RPC endpoint (B284): design note, draft 5
+# Session 0 reaches a user's RPC endpoint (B284): design note, draft 6
 
-Status: draft 5, 2026-12-15, x0-link-protocol. **Accepted** by the Session 0 reviewer after three changes (C1–C3),
-which draft 5 makes; Wine code on `claude/b284-*` off Wine development can start. Draft 5 changes:
+Status: draft 6, 2026-12-15, x0-link-protocol. **Accepted** at draft 5 by the Session 0 reviewer after three changes
+(C1–C3). Draft 6 is the design as built (Wine `claude/b284-reverse-pipes` off development 0b010a30). It adds two
+amendments the code needed, sent to the orchestrator before the code:
+
+- **A1, the open in two steps.** Wine has no asynchronous `NtCreateFile`: the server must answer an open at once, so
+  "the caller's open is an async" (draft 5, R4) cannot be built. Session 0's first open of a stand-in starts the X
+  call and fails with `STATUS_PIPE_NOT_AVAILABLE` (`ERROR_PIPE_BUSY`). rpcrt4 (`rpcrt4_conn_open_pipe`) then calls
+  `WaitNamedPipe( NMPWAIT_USE_DEFAULT_WAIT )` and opens again, as any pipe client does on a busy pipe. The wait
+  pends on the call in flight and ends with it; the outcome (the connected end, or the error) is held for that
+  process and name for 5 s, and the next open takes it. A stand-in's default wait is 6 s, past the 5 s reply
+  timeout.
+- **A2, presence answers serve one second.** Click-to-Run polls `WaitNamedPipe` every millisecond; a fan-out per
+  poll would be 1000 X round trips a second per session. A presence answer (one holder, none, or two) serves the
+  polls and opens of the next second; an absent answer still fails each poll at once with error 2 (W2).
+- **Version 17 means all servers ship together.** The link refuses any version but its own (`session0.c`), so there
+  is no "older peer" to send nothing to: session 0's server and every user's server are updated together, as for
+  every link version before.
+- **As built, also:** the set's registry helpers are in `server/registry.c`, and it is saved within a second of a
+  change (a burst of names shares one save); a timed-out open is logged once per open, a timed-out wait is not
+  logged (draft 5's "16 in a row" counter is not built); T7's hung server is the user's wineserver stopped with
+  SIGSTOP instead of a lab hook (a real server that answers nothing, no lab-only code).
+
+Draft 5 changes:
 
 - **C1:** dynamic `LRPC<pid>.<counter>` names stay out of the remembered set, and a full set evicts uninstalled
   images' names first (R1, T2).
@@ -325,20 +346,21 @@ makes it in `pipe_bridge_open_remote`, parameterized by direction. Only the X ca
 **Asynchronous and capped.** Both calls are asynchronous X calls (`x_call` / `x_call_fd` return `STATUS_PENDING`;
 the `done` function finishes the open or the wait):
 
-- The caller's open or `FSCTL_PIPE_WAIT` is an async on session 0's side. No session 0 thread blocks.
+- The caller's `FSCTL_PIPE_WAIT` is an async on session 0's side; its open answers busy at once and is taken by the
+  next open (draft 6, A1). No session 0 thread blocks.
 - The calls count against X0's per-peer in-flight cap (`WEX_X_MAX_INFLIGHT`, 256 per link) and the queued-bytes cap.
   A peer at its cap gets no new call: the open fails with `STATUS_PIPE_NOT_AVAILABLE`, the wait answers "absent".
 - **Each call has a reply timeout of 5 s** (a timer per call). When it fires, session 0 completes the caller's async
-  as not found (open) or absent (wait), and closes its end of the socket pair. It marks the call abandoned, so a
-  late reply is dropped and its descriptor closed.
+  as not found (open) or absent (wait). The call is abandoned, so a late reply is dropped and the descriptor it
+  carries (session 0's end of the user's socket pair) closed.
 - A user's server that never answers therefore costs session 0 one capped call slot for 5 s: never a thread, never
-  the link. It is not cut off for being slow. A peer that times out 16 calls in a row is logged once.
+  the link. It is not cut off for being slow. A timed-out open is logged (draft 6).
 
 **Version and stock changes.**
 
 - The session link version goes from 16 to 17 (`WEX_SESSION0_VERSION`, "17: B284, PIPE_OPEN and PIPE_WAIT X calls
-  from session 0"). Session 0 sends the new calls only to peers that announced 17 or later. For an older peer the
-  answer is not found, as today.
+  from session 0"). The link accepts only its own version, so session 0's server and the users' servers ship
+  together (draft 6).
 - The server protocol (`SERVER_PROTOCOL_VERSION`, 1017 on development) does not change: no client request is added.
   The lookup happens inside session 0's server, under the existing open and `FSCTL_PIPE_WAIT` requests. If the
   implementation needs a request after all (none is planned), the bump goes with it.
@@ -367,8 +389,8 @@ the `done` function finishes the open or the wait):
 - **A wait with a longer timeout** is answered when it ends, not when the name appears in the user's server. No
   subscription to a remote server's pipe creation. This is the same limit as the forward direction (B17's "waiting
   for an endpoint that is not listening yet").
-- **Cost**: one X round trip per poll; 246 polls in 30 s is well within the link's capacity. Session 0 keeps no state
-  between polls.
+- **Cost**: at most one fan-out a second per name: an answer serves the polls of the next second (draft 6, A2).
+  T5 measures the poll loop's cost per poll.
 - **Ending early**: a wait's X call is asynchronous with R4's 5 s reply timeout. A local wait that ends first (its
   own timeout, 1 ms for Click-to-Run) completes as absent. The late answer is dropped.
 

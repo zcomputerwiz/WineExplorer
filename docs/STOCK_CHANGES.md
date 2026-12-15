@@ -10589,3 +10589,29 @@ failures i386, the known BNPAD-44 noise (neither build has B282's flush bound); 
 runs are the 32-bit regression.
 
 Not run: Notepad, a flag-on popup case, a DComp application with more than three layers or layers on child windows.
+
+## B284: session 0 reaches ncalrpc endpoints in users' sessions (2026-12-15)
+
+Design: docs/SESSION0_REVERSE_PIPES.md (draft 6). Wine branch `claude/b284-reverse-pipes` off development 0b010a30.
+**Session link version 17** (`WEX_SESSION0_VERSION`; the link refuses any other version, so session 0's server and
+every user's server ship together; the X frames `WEX_X_PIPE_WAIT` 19 and `WEX_X_PIPE_OPEN` 20 are new). Server
+protocol unchanged. Stock files touched:
+
+- `server/named_pipe.c`: in session 0, the lookup of an `lrpc\` name it lacks makes a stand-in (`pipe_reverse_lookup`)
+  unless the name is session 0's (R1) or no session is linked; the stand-in's open goes to `x_pipe_open` and its
+  FSCTL_PIPE_WAIT to `x_pipe_wait`. A static ncalrpc name a session 0 process creates is remembered
+  (`x_pipe_remember`). The forward bridge's client end is split into `pipe_bridge_request_ok` (B164's refusal) and
+  `pipe_bridge_client` (shared by both directions); `pipe_bridge_find` and `pipe_bridge_accept` take the direction
+  (C2: one accept path), and a stand-in is never bridged on to a third server.
+- `server/mapping.c`, `server/file.h`: `get_process_image_fd`, the main exe's file (R1 records the image's Unix path).
+- `server/registry.c`: the remembered set's key `HKLM\System\WineExplorer\Session0LrpcNames` (SYSTEM and
+  Administrators only), its find/add/remove helpers, a save within a second of a change.
+- `server/session0_xpipe.c` (new), `server/Makefile.in`: session 0's side (the set, the queries with their 1 s cache,
+  the opens held 5 s for the opener's next open, the 5 s reply timeout) and a user's server's side (`x_pipe_serve`:
+  `link_bound_token`, a socket pair, `pipe_bridge_accept` reversed, the reply with one descriptor).
+- `server/session0_x.c`, `session0_x.h`: dispatch of the two calls, `x_peer_reply_fd`, `x_peers_list`.
+- `server/session0_xproc.c`: B216's `struct x_launch` is R2's table (`x_launch_session_of`; the record lives until
+  the launcher ends, launches again, or the session's link goes).
+- `server/session0.c`, `session0.h`, `include/wine/wex_session0.h`: the declarations, version 17, the two frames.
+
+Test: suite section `s0_reverse` (T1-T8), probe `scripts/b284-reverse-probe.c`.
