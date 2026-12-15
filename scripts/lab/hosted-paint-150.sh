@@ -26,10 +26,10 @@ one() { label=$1; hosted=$2; scale=$3; nodwm=$4; size=$5
   [ -n "$scale" ] && { WAYLAND_DISPLAY=wex-shell-0 wlr-randr --output HEADLESS-1 --scale $scale; sleep 4; }
   rm -f /tmp/ibz.log
   (env ISLAND_OWNED=1 ${nodwm:+ISLAND_NODWM=1} ${size:+ISLAND_SIZE=$size} ISLAND_FOCUS_LOG=/tmp/ibz.log ISLAND_SECONDS=30 timeout 60 ./wine Z:/home/wexb136/ibp2-x86_64.exe >>$R/wine.log 2>&1 &)
-  for i in $(seq 1 200); do grep -q "^owned 5" /tmp/ibz.log 2>/dev/null && break; sleep .2; done
+  for i in $(seq 1 600); do grep -q "^owned 5" /tmp/ibz.log 2>/dev/null && break; sleep .2; done
   sleep 6
   grim -t ppm $R/z0.ppm
-  echo "== $label hosted=$hosted scale=${scale:-1} nodwm=${nodwm:-0}: $(python3 "$(dirname "$0")/hosted-paint-150.py" $R/z0.ppm)"
+  echo "== $label hosted=$hosted scale=${scale:-1} nodwm=${nodwm:-0} owned5=$(grep -c "^owned 5" /tmp/ibz.log 2>/dev/null): $(python3 "$(dirname "$0")/hosted-paint-150.py" $R/z0.ppm)"
   cp $R/z0.ppm ~/b288c-$label.ppm
   $B/server/wineserver -k; kill $C; wait $C 2>/dev/null
   cd ~
