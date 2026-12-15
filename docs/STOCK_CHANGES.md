@@ -1260,6 +1260,40 @@ Changes:
 - Tests: `scripts/test_sysrun_server.sh` c3, with the roles probe's new modes `token-rights` and `admin-token-rights`.
   The service token checked is PlugPlay's, a service of the session; the WexSvc* test services run in session 0.
 
+## server: an enabled SeImpersonatePrivilege wins over the integrity cap; lowering a token disables it (B99 correction, B284, 2026-12-15)
+
+Wine branch `claude/impersonation-privilege-order` (off development 0b010a30). Measured on Windows 10
+(`Copilot-Win10-B`, two elevated runs with our own probe, a SYSTEM client from one `schtasks /ru SYSTEM`):
+
+| Row | Server | Path | Level |
+| --- | --- | --- | --- |
+| A | elevated administrator (High, SeImpersonatePrivilege enabled) | `SetThreadToken`, SYSTEM's impersonation token | 2 (impersonation) |
+| B | the same | `ImpersonateNamedPipeClient`, SYSTEM client | 2 |
+| C | a Low copy of the same token (B99's shape) | `SetThreadToken`, its High parent's token | 1 (identification) |
+| D | the same copy, before and after `SetTokenInformation(TokenIntegrityLevel)` to Medium or Low | — | SeImpersonatePrivilege and SeDebugPrivilege enabled before, disabled after; SeChangeNotifyPrivilege stays enabled |
+
+So the two paths behave the same, and with the privilege enabled the integrity cap does not apply. B99's Low copy got
+identification because the lowering had disabled the privilege. The earlier entries said "privilege enabled" for that
+copy; that was wrong, and so was the order they put in.
+
+- `server/token.c` (`token_impersonation_level`, so pipe servers, ALPC and RPC; and `security_set_thread_token`,
+  so `SetThreadToken` and `ImpersonateLoggedOnUser`): the server's enabled SeImpersonatePrivilege is checked first and
+  gives the client's level. Without it, a client of higher integrity, or an elevated client of a server that is not
+  elevated, gives identification, as before.
+- `server/token.c` (`set_token_integrity_level`): lowering a token below High disables SeImpersonatePrivilege and
+  SeDebugPrivilege. Not measured, so unchanged: the other privileges a token may hold (SeBackup, SeRestore,
+  SeTakeOwnership, SeLoadDriver, SeTcb and the rest), and whether raising the level re-enables anything (here it
+  does not).
+- Route 4's case (a Low server holding SeImpersonatePrivilege impersonating a Medium client) stays closed by the
+  lowering: a Low process made by lowering a token has the privilege disabled. A Low token made any other way with
+  the privilege enabled would now impersonate. That follows row A's rule, but a Low server holding an enabled
+  privilege was not measured.
+- Tests: `dlls/advapi32/tests/security.c`. `test_impersonation_cap` (SetThreadToken and ImpersonateLoggedOnUser from
+  a Low copy) still gives identification. The new `test_impersonation_cap_pipe` covers the pipe path: a server run
+  with a copy lowered below the test's own level gets identification of the test's client, and the privilege states
+  after the lowering are checked. Suite `s0_reverse` T4: the elevated administrator's server gets level 2 from session
+  0's SYSTEM client, while the filtered and standard users' servers get 1.
+
 ## server: no way up from a copy of a token of higher integrity (B99 part 2: route 3 and pipe servers, 2026-11-24)
 
 Measured on Windows 11 with our own program: a Low process's `CreateProcessAsUser` with a primary copy of its Medium
@@ -1274,7 +1308,8 @@ of part 1, both older than it.
 - `server/token.c` (`token_impersonation_level`, pipe servers and ALPC, and so RPC): a client of higher integrity than
   the server gives identification, also when the server holds `SeImpersonatePrivilege`. Before, the privilege was
   checked first, so a Low server holding it could impersonate a Medium client. Part 1's entry below said pipe servers
-  already had the integrity check; they had it only without the privilege.
+  already had the integrity check; they had it only without the privilege. (Corrected 2026-12-15, entry above: the
+  enabled privilege wins, as before this change; the lowering disables it.)
 - Tests: `scripts/sysrun_roles_probe.c` `low-child` (suite c3, under enforcement): a `TOKEN_QUERY` handle of the Medium
   parent's token, upgraded with `DuplicateHandle`, impersonates at identification level only, and is refused as a new
   process's or this process's primary token. `dlls/advapi32/tests/security.c` `test_impersonation_cap` now upgrades a
@@ -1292,7 +1327,8 @@ process cannot open the Medium process at all.
 - `server/token.c` (`security_set_thread_token`): a token of higher integrity than the thread's process goes to the
   thread as an identification-level copy, also when the process holds `SeImpersonatePrivilege`. So does an elevated
   token while the process is not elevated, when the process lacks that privilege. On Windows 10 a Low copy of an
-  elevated administrator's token (privilege enabled) also got only identification from its High parent. This is the integrity part of `SeTokenCanImpersonate`, as pipe servers already get it
+  elevated administrator's token also got only identification from its High parent (that copy's privilege was
+  disabled by the lowering, not enabled as written first; corrected 2026-12-15, entry above). This is the integrity part of `SeTokenCanImpersonate`, as pipe servers already get it
   (`token_impersonation_level`). Before, a Low integrity process (a sandbox) could impersonate its user's Medium
   token. The other-user part is left to the pipe servers, since Windows lets a process impersonate a token it got
   from `LogonUser`.
@@ -10679,3 +10715,41 @@ buffer's); the trigger is a width past the output at a fractional scale with a s
 120 to 180 conversion makes a 880x520 window (`scripts/lab/hosted-paint-150.sh`, cases h150w, h150w2). Not changed: the
 viewport source is the buffer's 1280 while the destination is the window's full width (a stretch of 1%, Windows has no
 crop at all); the crop itself is stock Wine's.
+
+## B284: session 0 reaches ncalrpc endpoints in users' sessions (2026-12-15)
+
+Design: docs/SESSION0_REVERSE_PIPES.md (draft 6). Wine branch `claude/b284-reverse-pipes` off development 0b010a30.
+**Session link version 17** (`WEX_SESSION0_VERSION`; the link refuses any other version, so session 0's server and
+every user's server ship together; the X frames `WEX_X_PIPE_WAIT` 19 and `WEX_X_PIPE_OPEN` 20 are new). Server
+protocol unchanged. The version is also compiled into WineExplorer's `src/wex-s0-run`. A server of 17 refuses a
+`wex-s0-run` of 16 with `c000000d`, so session 0's services never start. A batch rebuilds both from the pinned
+header; a lab that swaps only the wineserver must swap `wex-s0-run` too (found in the C2R rerun). Stock files touched:
+
+- `server/named_pipe.c`: in session 0, the lookup of an `lrpc\` name it lacks makes a stand-in (`pipe_reverse_lookup`)
+  unless the name is session 0's (R1) or no session is linked; the stand-in's open goes to `x_pipe_open` and its
+  FSCTL_PIPE_WAIT to `x_pipe_wait`. A static ncalrpc name a session 0 process creates is remembered
+  (`x_pipe_remember`). The forward bridge's client end is split into `pipe_bridge_request_ok` (B164's refusal) and
+  `pipe_bridge_client` (shared by both directions); `pipe_bridge_find` and `pipe_bridge_accept` take the direction
+  (C2: one accept path), and a stand-in is never bridged on to a third server.
+- `server/mapping.c`, `server/file.h`: `get_process_image_fd`, the main exe's file (R1 records the image's Unix path).
+- `server/registry.c`: the remembered set's key `HKLM\System\WineExplorer\Session0LrpcNames` (SYSTEM and
+  Administrators only), its find/add/remove helpers, a save within a second of a change.
+- `server/session0_xpipe.c` (new), `server/Makefile.in`: session 0's side (the set, the queries with their 1 s cache,
+  the opens held 5 s for the opener's next open, the 5 s reply timeout) and a user's server's side (`x_pipe_serve`:
+  `link_bound_token`, a socket pair, `pipe_bridge_accept` reversed, the reply with one descriptor).
+- `server/session0_x.c`, `session0_x.h`: dispatch of the two calls, `x_peer_reply_fd`, `x_peers_list`. `x_build`
+  now reads which request types carry a caller's description from a table indexed by type (`x_type_desc`), and a
+  compile-time check ties its size to `WEX_X_LAST_TYPE` (new in `wex_session0.h`), so a new X type that is not added
+  fails to build. A request of an unknown type, or one with a description its type does not carry, is refused with an
+  `x0: err:` line instead of going out. Before, a fixed list left `WEX_X_PIPE_OPEN` out and its description went with a
+  `desc_size` of 0, so every reverse open was refused as malformed.
+- Session 0 opens on a user's endpoint while no instance is free there (none listening yet, or all connected) as a
+  local wait does: the opener's FSCTL_PIPE_WAIT stays pending and a server timer sends the OPEN again every 100 ms,
+  all inside the open's one 5 s window, each OPEN an X call under the peer's in-flight cap. The opener's wait ends
+  by the outcome (design A3): success for a connected end or a denial (the next open gets it), error 2 for a name
+  not found, a timeout when no instance came free.
+- `server/session0_xproc.c`: B216's `struct x_launch` is R2's table (`x_launch_session_of`; the record lives until
+  the launcher ends, launches again, or the session's link goes).
+- `server/session0.c`, `session0.h`, `include/wine/wex_session0.h`: the declarations, version 17, the two frames.
+
+Test: suite section `s0_reverse` (T1-T9, T4b), probe `scripts/b284-reverse-probe.c`.
