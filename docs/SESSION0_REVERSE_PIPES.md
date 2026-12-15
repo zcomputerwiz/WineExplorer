@@ -1,6 +1,18 @@
-# Session 0 reaches a user's RPC endpoint (B284): design note, draft 4
+# Session 0 reaches a user's RPC endpoint (B284): design note, draft 5
 
-Status: draft 4, 2026-12-15, x0-link-protocol. **No code yet.**
+Status: draft 5, 2026-12-15, x0-link-protocol. **Accepted** by the Session 0 reviewer after three changes (C1–C3),
+which draft 5 makes; Wine code on `claude/b284-*` off Wine development can start. Draft 5 changes:
+
+- **C1:** dynamic `LRPC<pid>.<counter>` names stay out of the remembered set, and a full set evicts uninstalled
+  images' names first (R1, T2).
+- **C2:** one code path per job. The X open's accept is `pipe_bridge_accept` parameterized by direction (R4). R2's
+  records are B216's `struct x_launch`, with lifetime rules added (R2, T3).
+- **C3:** without a launch record, the open is a presence fan-out and then one OPEN to the holder. A holder count
+  that changes between the steps gives not found (R2, T3).
+- **The reviewer's recommendation, taken:** the set lives in session 0's machine registry instead of a new file (R1).
+- **Also from the review:** S1's line on images at user-writable paths, and T4's filtered-token case.
+
+Draft 4 (below) is unchanged in everything else.
 
 - **The owner approved the trust edge** (a user's server answers SYSTEM services' calls, as on Windows), in their
   words: "we don't want to be more restrictive than Windows if possible - yes, please do run it past the reviewer
@@ -13,8 +25,7 @@ Status: draft 4, 2026-12-15, x0-link-protocol. **No code yet.**
   - R5's absent answer fails at once, as W2 measured.
   - Every rule still stricter than Windows is listed with its reason in "Where this is still stricter than Windows".
 - **Draft 3:** the W1–W4 measurements. **Draft 2:** the orchestrator's review of draft 1 (at the end).
-- **Still to come:** the Session 0 reviewer's verdict. Wine work on `claude/b284-*` off Wine development starts once
-  the reviewer accepts.
+- The reviewer's verdict on draft 4 is at the end.
 
 ## The case
 
@@ -138,32 +149,42 @@ a name that session 0 does not have *and* that is not session 0's by the rule ab
 outward:
 
 - **names on the forward list** (`pipe_bridge_allowed`: `svcctl`, `eventlog`, `accounts`, the R9 broker);
-- **every `lrpc\` name a session 0 process has ever created** (the remembered set). It persists across session 0's
+- **every static `lrpc\` name a session 0 process has created** (the remembered set). It persists across session 0's
   restarts, because the window that matters is right after one: a user's program could create a service's name
   before the service comes back, and session 0 would bridge the service's clients to it.
-  - **Storage:** a small file in session 0's state, beside the machine prefix:
-    `/var/lib/wineexplorer/session0-lrpc-names`, one name and its creating image per line, tab-separated, UTF-8. Session 0's server runs as `wexsys`
-    (`wex-session0.service`), not root, so the file is `wexsys`-owned, mode 0600, in a directory no user can
-    write. That keeps it out of every user's reach, which is what a root-owned file was for (the orchestrator's
-    review). If it must be root's, a root helper would have to write it for the server. Draft 2 does not propose
-    that.
-  - **Reading it:** session 0's server reads it at start, before any session link accepts an X call. A missing file
-    is an empty set (the first boot); a file it cannot read or parse refuses all outward bridging, with a log line.
-  - **Adding a name:** the server appends a name the first time a session 0 process creates it. It writes the new
-    set to a temporary file and renames it over the old one (`fsync` first), so a crash leaves the old set or the
-    new one.
-  - **Bound:** 4096 names. Past that, new names are not added and outward bridging is refused for every name not
-    in the set, with one log line: a fail-closed limit, not a silent one.
+  - **Static names only (draft 5, the reviewer's C1).** rpcrt4 names every dynamic `ncalrpc` endpoint
+    `LRPC%08lx.%08lx` (process id, counter: `dlls/rpcrt4/rpc_transport.c:216`). Every service start, restart and COM
+    apartment makes new ones, never reused. They need no remembering: while their process lives, session 0 holds
+    them and `find_object` answers first, and once it ends the endpoint mapper no longer hands them out. A name of
+    that exact form (`LRPC`, 8 hex digits, `.`, 8 hex digits) is never added. B17's per-server names are not added
+    either (they are refused outright, below). Without this, restarts alone would fill the set on a long-running
+    machine and turn B284 off for every other name.
+  - **Storage (draft 5, the reviewer's recommendation):** a key in session 0's machine registry,
+    `HKLM\System\WineExplorer\Session0LrpcNames`. Each value is named after an endpoint name, and its data
+    (`REG_SZ`) is the creating image. The key's descriptor gives SYSTEM and Administrators full control and nobody
+    else any access. Session 0's server already persists the machine registry with an atomic save in a format it
+    already parses, and machine-registry writes go through session 0 anyway. So the set needs no new path, parser
+    or `fsync` code in `server/`, which keeps the stock change smaller. An administrator who clears it with regedit
+    does an ordinary admin action. Draft 4's file (`/var/lib/wineexplorer/session0-lrpc-names`) is dropped.
+  - **Reading it:** session 0's server loads the machine registry at start, before any session link accepts an X
+    call, so the set is there before the first reverse lookup. A missing key is an empty set (the first boot).
+  - **Adding a name:** the server adds a value the first time a session 0 process creates a static name, then saves
+    the machine branch at once (the existing save, not the periodic flush). With static names only this is rare,
+    about once per service endpoint per install. A crash leaves the old save or the new one.
+  - **Bound:** 4096 names. When the set is full, the server first evicts names whose image is gone (below). Only if
+    none can be evicted are new names not added, and outward bridging is refused for every name not in the set,
+    with one log line: a fail-closed limit, not a silent one.
   - **Removing a name (draft 4):** on Windows a name is free once its owner is gone, so it should be free here too.
-    Each line also records the image that created the name: the creating process's main executable, as the server
+    The value's data is the image that created the name: the creating process's main executable, as the server
     knows it, by its Unix path. When a lookup reaches a name whose image no longer exists on disk (an uninstall
-    removed it), the server drops the name with the same atomic rewrite and goes on with the reverse lookup. Some
-    images cannot be dropped this way: a shared host (Wine's `svchost.exe`, `services.exe`) or an image that stays
-    installed. Their names stay, and an administrator can clear the file (documented in the admin notes).
+    removed it), the server deletes the value, saves, and goes on with the reverse lookup. Some images cannot be
+    dropped this way: a shared host (Wine's `svchost.exe`, `services.exe`) or an image that stays installed. Their
+    names stay, and an administrator can delete the values.
     - *Why the image and not the service:* Wine's tokens carry no per-service SID (`S-1-5-80-…`), so the server
       cannot tell which service a process runs. Learning of `DeleteService` from the SCM would need a new server
-      request, and with it a protocol bump. The image check needs neither. It is the reviewer's call if the SCM
-      route is wanted instead (open point 5).
+      request, and with it a protocol bump. The image check needs neither. The reviewer accepted it (open point 5).
+      The SCM route becomes worth its request when a shared-host (svchost) service creates a static `lrpc` name that
+      should become free.
   - **Rejected alternative:** refusing all outward bridging until the SCM's autostart pass ends. It closes the
     restart window but not a service that stops and starts later (demand start, a crash and restart). The set
     covers both.
@@ -188,6 +209,12 @@ logged-on user's Click-to-Run pool is `C2RClientAPI_Server_User16`. Session 0 pi
 
 1. **The session the caller launched into.** Session 0 already records each B216 step 2 launch ("launch by process
    02a8 into session 65").
+   - **One table (draft 5, the reviewer's C2):** that record is the lookup table, not a second one in `session0.c`.
+     B216's `struct x_launch` (`server/session0_xproc.c`) already holds the target session and the launched pid. It
+     gains the launching process's id and a list entry. Today it is freed when its process and thread stand-ins are
+     closed (`launch_release`), which Click-to-Run may do right after the launch. So the R2 role gets its own
+     reference: the record stays on the list until one of the lifetime rules below drops it, and only then is it
+     freed.
    - The records are keyed by the launching process only, with no parent chain until a program needs one.
      Click-to-Run's service launches directly.
    - The newest launch of that process wins.
@@ -199,6 +226,15 @@ logged-on user's Click-to-Run pool is `C2RClientAPI_Server_User16`. Session 0 pi
    This is Click-to-Run's case: the service waits for the pool it started.
 2. **A caller without a record: the only linked session that has the name.** Session 0 asks each linked session's
    server (R4). If exactly one answers "present", that one is used.
+   - **An open takes two steps (draft 5, the reviewer's C3).** First a presence fan-out, `WEX_X_PIPE_WAIT`-style, to
+     every linked session (R5's question, which takes nothing). Then one `WEX_X_PIPE_OPEN` to the one holder. Sending
+     OPEN to every session would take a listening instance in each, and every holder but one would have to give its
+     instance back.
+   - **If the count changes between the steps:** the OPEN fails because the holder no longer has the name, or a
+     second session created it meanwhile (the OPEN's reply does not show that). The first case answers not found.
+     In the second, session 0 connects to the session it asked, which held the name when it was the only holder;
+     the next lookup sees two holders and answers not found. Session 0 does not retry inside one open: the next
+     poll decides. T3 covers both.
    - **This step can connect a SYSTEM service to an endpoint that someone else squatted.** It is the same exposure as
      Windows' first-holder rule (W4): there, too, a user's program that holds a name first is the one a service
      reaches. R1 keeps session 0's own services out of it, and the endpoint's server is still checked by the
@@ -264,7 +300,10 @@ directions):
   access asked (B164), the SQOS as asked (R3) and session 0's end of a socket pair;
 - `WEX_X_PIPE_WAIT` with the name only (a wait checks no access, as in the forward direction and on Windows: W1's deny-SYSTEM pipe).
 
-The user's server accepts the call as session 0's `pipe_bridge_accept` does today, with the roles swapped:
+The user's server accepts the call with **the same function** as session 0's `pipe_bridge_accept`, parameterized by
+direction (draft 5, the reviewer's C2), not with a copy whose roles are swapped. B164's narrowed grant, B183's proxy
+descriptor, `pipe_client_check` and the sharing check then cannot drift between the two directions. The function
+does:
 
 - `pipe_client_check` against the pipe's descriptor (W1: the user pool's descriptor decides whether SYSTEM may
   connect);
@@ -279,8 +318,9 @@ Session 0 gets a client end whose peer is a bridge, as a user's server does in `
 - the server's process id from the reply. It is an id of the user's server, so it is not given out in session 0:
   reported as 0, as the forward direction did before R6.
 
-Code shared with the forward direction: `create_pipe_bridge`, the framing, the drain, B164's check and B183's proxy
-descriptor. Only the request and the lookup are new.
+Code shared with the forward direction: the accept function, `create_pipe_bridge`, the framing, the drain, B164's
+check and B183's proxy descriptor. On the opening side, too, session 0's client end is made by the function that
+makes it in `pipe_bridge_open_remote`, parameterized by direction. Only the X call types and the lookup are new.
 
 **Asynchronous and capped.** Both calls are asynchronous X calls (`x_call` / `x_call_fd` return `STATUS_PENDING`;
 the `done` function finishes the open or the wait):
@@ -303,10 +343,12 @@ the `done` function finishes the open or the wait):
   The lookup happens inside session 0's server, under the existing open and `FSCTL_PIPE_WAIT` requests. If the
   implementation needs a request after all (none is planned), the bump goes with it.
 - `docs/STOCK_CHANGES.md` gets one entry:
-  - `server/named_pipe.c`: the reverse lookup in `named_pipe_device_lookup_name` for session 0, the R1 set and its
-    file, and the accept of an X pipe call in a user's server;
+  - `server/named_pipe.c`: the reverse lookup in `named_pipe_device_lookup_name` for session 0, the R1 set (a
+    machine-registry key, through the registry's existing functions), and `pipe_bridge_accept` and the client-end
+    maker parameterized by direction;
   - `server/session0_x.c`: the two X types, the caps and the timeout;
-  - `server/session0.c`: R2's launch records, keyed by process.
+  - `server/session0_xproc.c`: B216's `struct x_launch` gains the launcher's id, a list entry and R2's lifetime
+    rules.
 
   Each stock-file hunk is listed with its reason, as the T5.2 entries are.
 
@@ -351,8 +393,8 @@ What remains, each with its reason:
 
 | # | Rule | Windows | Here | Reason |
 |---|---|---|---|---|
-| S1 | R1: a name that session 0 created and does not serve now | a user may register it while it is free | stays session 0's while its creating image is installed; for a shared host (`svchost.exe`), until an administrator clears it | Separate namespaces need it: after session 0's server restarts, every service is "not serving now", and the set is what stands in for Windows' one namespace. Kept small: an uninstalled image's names leave the set (T8). |
-| S2 | R1: the set file unreadable or corrupt, or full (4096 names) | no such state | no outward bridging (unreadable), or none for names outside the set (full); logged | Without the set, session 0 cannot tell its names from a user's, and failing open would let a user catch a service's clients. Both cases are faults, not normal running. |
+| S1 | R1: a name that session 0 created and does not serve now | a user may register it while it is free | stays session 0's while its creating image is installed; for a shared host (`svchost.exe`), until an administrator clears it | Separate namespaces need it: after session 0's server restarts, every service is "not serving now", and the set is what stands in for Windows' one namespace. Kept small: an uninstalled image's names leave the set (T8). An image installed on a path users can write lets them free its names by deleting it: the same class as Windows' writable-service-binary hole, not a new one. |
+| S2 | R1: the set full (4096 static names, none evictable) | no such state | no outward bridging for names outside the set; logged | Session 0 could no longer tell its new names from a user's, and failing open would let a user catch a service's clients. With static names only and eviction of uninstalled images' names first, it is a fault, not normal running. (Draft 4's unreadable-file state is gone with the file: the set is in the machine registry.) |
 | S3 | R2 step 1: the launcher's session lacks the name, another session has it | one namespace: the launched pool's registration fails with 1740 and the service reaches the other holder | not found; the service polls on | On Windows that race breaks the service too (its own pool cannot start). Here the launched pool can still serve, so waiting for it is the better result. Reaching another user's pool would cross users. |
 | S4 | R2 step 3: two sessions hold the name, no launch record | cannot happen (one holder) | not found, logged | Windows has no answer to copy. Picking one would be a guess across users. |
 | S5 | R6: plain pipes (`ncacn_np`, a program's own pipes) in a user's session | SYSTEM opens them (W2) | not bridged; only `lrpc\` names | No measured program needs it yet. Pipes have their own instance rule (W4, more instances by descriptor), which a pipe bridge must follow. Lifted when a program needs it, under the same R1–R5. |
@@ -372,8 +414,12 @@ so the first-holder rule (R1) gives the same answer.
   service's client in session 0 does not reach it. Also a name on the forward list, and a remembered name.
   - The persisted set: restart session 0's server with the service not yet started, while the user's squatting
     program already holds the name. The service's client is not bridged.
-  - A corrupt set file refuses all outward bridging.
-  - A full set refuses names outside it.
+  - **Dynamic names (C1):** session 0 programs create and end 5000 dynamic endpoints (`LRPC<pid>.<counter>`); the
+    set is unchanged.
+  - **Full set:** filled with 4096 static names, a few of them from an image then removed. A new static name evicts
+    those first. With none evictable, the set refuses names outside it, with one log line.
+  - **Registry:** the set survives a session 0 restart through the machine registry. A standard user cannot read
+    the key. An administrator deleting a value frees that name.
 - **T3** (R2):
   - **Launch record:** two linked sessions hold the same name. A session 0 program that launched into session B
     reaches B's.
@@ -383,11 +429,21 @@ so the first-holder rule (R1) gives the same answer.
   - **Lone holder, as on Windows:** a program without a record reaches a lone squatter, exactly as Windows' first
     holder would be reached.
   - **Two holders, no record:** not found, with the log line.
+  - **A record that outlives its handles (C2):** the launcher closes the launch's process and thread handles at once.
+    Its record still answers R2, and it is dropped when the launcher ends.
+  - **The count changes between the steps (C3):** with no record, the lone holder ends its endpoint between the
+    fan-out and the OPEN: not found, and the next poll answers not found too. A second session creates the name
+    between the two steps: the OPEN reaches the one asked, and the next lookup answers not found (two holders). No
+    session but the holder loses a listening instance.
 - **T4** (R3): the user's server impersonates the bridged SYSTEM client, in both W3 cases.
   - **A standard user's server** (limited token, no SeImpersonatePrivilege): the level is identification
     (`GetTokenInformation(TokenImpersonationLevel)` 1), for `RpcImpersonateClient` and `ImpersonateNamedPipeClient`.
   - **An elevated administrator's server** (SeImpersonatePrivilege enabled): the level is impersonation (2), and the
     token's user is `S-1-5-18`.
+  - **A filtered (UAC split) token (draft 5, the reviewer):** a medium-integrity process of the same administrator,
+    served by the same user's server, gets identification. The serving process's token decides, not the account.
+    (W3's limited case on the lab VM was this kind of token: the `lab` account is an administrator run with
+    `/rl limited`.)
   - **In both cases** a user thread that sets that token and opens a session 0 pipe, or uses an X reference, arrives
     in session 0 as the server's own user and session, or is refused. It never arrives as SYSTEM. In the elevated
     case this is the test that matters.
@@ -396,7 +452,7 @@ so the first-holder rule (R1) gives the same answer.
 - **T8** (R1, draft 4): a session 0 test service (its own image) creates `lrpc\X`, which enters the set with that
   image. After the service is stopped, X still refuses a user's endpoint `X`. After the service is deleted and its
   image removed, the next lookup drops X from the set (logged), and the user's endpoint is reached from session 0
-  (R2). The rewritten file no longer has X after a session 0 restart.
+  (R2). The machine registry no longer has X after a session 0 restart.
 - **T5** (R5): `WaitNamedPipe` from session 0 succeeds once the user's endpoint listens. Before the name exists it
   fails at once with error 2 (W2), even with a long timeout. The 1 ms poll loop costs less than a set per-poll budget, measured under the timing lock.
 - **T6** (descriptor): a user's endpoint whose descriptor excludes SYSTEM refuses session 0's open with access denied
@@ -418,10 +474,37 @@ None left from draft 1; the orchestrator's review settled them:
 4. **The wire:** X frames.
 5. **New in draft 4, for the reviewer:** R1 removes a name when its creating image is gone from disk, with no new
    server request. The other way is for the SCM to tell the server on `DeleteService`, which is exact for services
-   in shared hosts but needs a request and a server protocol bump. Draft 4 proposes the image check.
+   in shared hosts but needs a request and a server protocol bump. Draft 4 proposes the image check. **The reviewer
+   accepted the image check**; the SCM route waits for a shared-host service with a static name that should become
+   free.
 
-Settled since: the owner approved the trust edge (2026-12-15), and W1–W4 are measured. To come: the Session 0
-reviewer's verdict; Wine code starts once the reviewer accepts.
+Settled since: the owner approved the trust edge (2026-12-15), and W1–W4 are measured. The reviewer accepted
+draft 4 after C1–C3, which draft 5 makes. No open points remain.
+
+## The Session 0 reviewer's verdict on draft 4 (2026-12-15)
+
+**Accept, after three changes to the note; then Wine code can start.**
+- **Agreed as written:** R3, R4's asynchronous capped X calls, R5 following W2, R6's scope and S1–S8.
+- **R3's reasoning holds:** `link_bound_token` is the real guarantee at either level. An elevated administrator
+  gains nothing they could not already get through the SCM.
+
+1. **C1 (needed):** keep dynamic endpoint names (`LRPC%08lx.%08lx`) out of the remembered set, or restarts fill it
+   to 4096 and S2 turns B284 off. Evict names whose image is gone before refusing. Test 5000 dynamic endpoints.
+   Draft 5: R1, T2.
+2. **C2 (needed):** one code path per job.
+   - The X open's accept is `pipe_bridge_accept` parameterized by direction, not a copy.
+   - R2 reuses B216 step 2's launch record with lifetime rules, not a second table.
+
+   Draft 5: R2, R4, T3.
+3. **C3 (needed):** R2 step 2's open is a presence fan-out, then OPEN to the one holder. A holder count that changes
+   between the two steps gives not found, and the next poll decides. Draft 5: R2, T3.
+
+Also from the review:
+- **Recommended:** keep the set in session 0's machine registry instead of a new file (atomic save, existing parser,
+  registry through session 0, an ordinary admin action to clear it). Taken in draft 5.
+- **Open point 5:** the image check is accepted. S1 gains a line: an image at a user-writable path lets users free
+  its names, the same class as Windows' writable-service-binary hole.
+- **T4:** add a filtered (UAC split) token; the serving process's token decides, not the account. Done.
 
 ## The orchestrator's points for draft 4 (2026-12-15, after the owner's answer)
 
