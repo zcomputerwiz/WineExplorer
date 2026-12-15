@@ -103,3 +103,36 @@ holder. (a) is the heaviest and still needs (b)'s audit; (b) alone is a standing
 - `flush_window_surfaces` / `surfaces_lock` ordering (above).
 - Whether other drivers (x11, null, android, macdrv) see a behaviour change from flushing slightly later: the flush stays in the
   same thread, same function, after the unlock.
+
+## Audit before the code (Wine `a9008533` / `70ffa528dca`)
+
+Callers of `window_surface_set_shape`, `window_surface_set_clip`, `window_surface_flush`, `window_surface_set_layered`, and
+which hold the user lock (a WND pointer, `get_win_ptr`, takes `user_lock`, which is recursive per process):
+
+| site | user lock held? |
+| `update_surface_region` (window.c) set_shape, set_clip x3 | yes: its own pointer, **and** `apply_window_pos`'s (see below) |
+| `present_client_surfaces` -> `update_surface_region` (window.c:~481) | no pointer of its own; the caller may hold one (not traced: GDI-present windows only) |
+| helper at window.c:455-466, `expose_window_surface` | no: reference, `release_win_ptr`, then flush |
+| `NtUserUpdateLayeredWindow` (window.c:~3010) | no: `apply_window_pos` has returned, no pointer held; only the surface reference |
+| dpi surface flush path, dce.c:168/210-217 (set_clip, set_shape, set_layered, flush on the target surface) | inside a flush of the dpi surface, so as its caller |
+| `flush_window_surfaces` (dce.c:950, from `NtUserEndPaint` and the message loop) | no WND pointer; holds dce.c's `surfaces_lock` |
+| `window_surface_set_layered` (window.c:2440, 3007) | no flush in it |
+
+Correction to the proposal above: calling `release_win_ptr` inside `update_surface_region` is not enough. It is called from
+`apply_window_pos` (window.c:2562) while `apply_window_pos` holds its own pointer on the same window since line 2504, and the
+lock is recursive, so the inner release leaves the user lock held. The fix is to read the regions under the pointer
+(`get_surface_region`) and apply them (shape, clip, the flush inside them) after `apply_window_pos`'s `release_win_ptr`
+(`apply_surface_region`). Inside `apply_window_pos`'s locked region (2504-2593) no other surface flush and no driver callback runs
+(`WindowPosChanged`, `MoveWindowBits` are called after the release).
+
+`flush_window_surfaces` and `surfaces_lock` (the one in dce.c; window.c has a second, separate static `surfaces_lock`):
+the driver's flush runs with dce.c's `surfaces_lock` held and may wait up to 1 s for `win_data_mutex`. For a deadlock it would
+need a thread that holds `win_data_mutex` and waits for `surfaces_lock`, or that holds the user lock and waits for it. The takers
+of dce.c's `surfaces_lock` are `register_window_surface` and `flush_window_surfaces`. `register_window_surface` is called at
+window.c:2598 and 5951 after `release_win_ptr`, and at 6134 from the destroy list with no pointer; and the driver's
+`NtUserSetWindowPos` calls (`wayland_wex.c:777`, `wayland_zones.c:271`) run with `win_data_mutex` released. So no such thread was
+found: the contention case is a stall of window creation/destruction for up to 1 s, not a cycle. `flush_window_surfaces` is not
+changed.
+
+Remaining exposure: a win32u path that calls a driver entry point that takes `win_data_mutex` with the user lock held
+(none found in `apply_window_pos`; not audited elsewhere). The skip counter (the B282 WARN lines) measures it.
