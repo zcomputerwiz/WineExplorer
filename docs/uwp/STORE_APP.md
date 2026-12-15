@@ -109,6 +109,22 @@ drops the `Application`; the view's message loop keeps running with no content. 
 `WindowsUdk.Services.OneSettings.OneSettingsManager` (an OS-internal class) fail on the view thread; the Windows trace
 of the first 800 lookups does not show it, so whether it matters is open.
 
+**The type initializer (2026-12-15, lab exception text).** With a lab-only change that logged the text of the
+exception .NET Native hands to `RoOriginateLanguageException` (its `IStringable`; the change was reverted), the failure
+reads `TypeInitializationException ---> ArgumentNullException` for the parameter `pUnk`, raised in the Store's own code.
+It comes right after both `OneSettingsManager` factory lookups fail on the view thread (IID
+`1ea95298-8257-597f-ac75-a3052e439cab`), so the working reading is that a static constructor wraps that factory and gets
+null. XamlShim's missing `IReferenceTracker` (asked of the `PropertyMetadata` just before) is probably not the cause.
+
+On Windows the class is registered (`ActivatableClassId` in `HKLM\...\WindowsRuntime`, in an OS-internal shell DLL that
+is loaded into the Store at start), but a 25 s trace of all 4431 lookups never asks for it, and that DLL's
+`DllGetActivationFactory` is never called. The view thread's first lookups differ too (thread pool, timers and
+`UIElement` before `CoreWindow`, against `CoreApplication`, `AppInfo`, `DispatcherQueue`, `Application` and then
+OneSettings on Wine). The likely reason is that the host's Store has settings saved from earlier starts and a fresh Wine
+prefix has none. Not verified. The class has no public metadata, so the next step is tracing a first start on Windows
+(after resetting the Store's local data, which needs the owner's OK) to see how the Store uses it, and then a small Wine
+class that reports no settings.
+
 ## Where missing pieces come from
 
 (An inventory of what the Store takes from the system was removed: it was counted from strings of the package's binaries, which the owner's
