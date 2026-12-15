@@ -170,7 +170,8 @@ static void make_island( HWND parent, int x, int y, int cx, int cy )
  * order (c on top), then SetWindowPos z-order changes: at 3 s a to the top, at 6 s b to the top, at 9 s b to the bottom.
  * Each step appends "step N" to ISLAND_FOCUS_LOG once it is done; what is on top after step 0 to 3 is blue, red, green,
  * red (Win32 z-order). */
-static HWND z_island[3];
+static HWND z_island[5];
+static const char z_names[] = "abcde";
 
 static HWND make_color_island( HWND parent, int x, int y, int cx, int cy, const float color[4] )
 {
@@ -224,7 +225,11 @@ static void z_step( int step )
         /* the Win32 order, topmost first: a, b, c are the three islands, other is one of the others */
         fprintf( f, "z-order:" );
         for (child = GetWindow( GetParent( z_island[0] ), GW_CHILD ); child; child = GetWindow( child, GW_HWNDNEXT ))
-            fprintf( f, " %s(%p)", child == z_island[0] ? "a" : child == z_island[1] ? "b" : child == z_island[2] ? "c" : "other", child );
+        {
+            int i;
+            for (i = 0; i < 5 && z_island[i] != child; i++) {}
+            fprintf( f, " %c(%p)", i < 5 ? z_names[i] : 'o', child );   /* o: another window */
+        }
         fprintf( f, "\n" );
         fclose( f );
     }
@@ -288,6 +293,62 @@ static void make_popup( HWND owner )
     }
 }
 
+/* ISLAND_OWNED (see its block): also callable without Direct3D (ISLAND_NOD3D=1, a compositor that cannot import dmabufs) */
+static void make_owned_popups( HWND hwnd )
+{
+            if (getenv( "ISLAND_OWNED" ))
+            {
+                /* ISLAND_OWNED=1: six small owned popups (magenta, 24x18, SW_SHOWNA, so subsurfaces of the owner) at
+                 * offsets from the owner's top left of (100+k, 100+30k+k%3) for k = 0..5, which covers every fractional
+                 * part of the offset at 150%. Each offset is appended to ISLAND_FOCUS_LOG ("owned k dx dy", in the
+                 * window's own pixels); the checker compares them with the compositor's output (the popup's place
+                 * against the owner's, at a fractional scale, by a rounding that is not the frame's own). */
+                WNDCLASSW oc = {};
+                RECT wr, pr;
+                int k;
+                const char *path = getenv( "ISLAND_FOCUS_LOG" );
+                oc.lpfnWndProc = DefWindowProcW;
+                oc.hbrBackground = CreateSolidBrush( RGB(255, 0, 255) );
+                oc.lpszClassName = L"IslandOwnedPopup";
+                RegisterClassW( &oc );
+                GetWindowRect( hwnd, &wr );
+                for (k = 0; k < 6; k++)
+                {
+                    HWND owned = CreateWindowExW( 0, L"IslandOwnedPopup", NULL, WS_POPUP, wr.left + 100 + k,
+                                                  wr.top + 100 + 30 * k + k % 3, 24, 18, hwnd, NULL, NULL, NULL );
+                    FILE *f;
+                    ShowWindow( owned, SW_SHOWNA );
+                    GetWindowRect( owned, &pr );
+                    if ((f = fopen( path ? path : "Z:\\tmp\\ibfocus.log", "a" )))
+                    {
+                        fprintf( f, "owned %d %d %d\n", k, (int)(pr.left - wr.left), (int)(pr.top - wr.top) );
+                        fclose( f );
+                    }
+                }
+                if (atoi( getenv( "ISLAND_OWNED" ) ) == 2)
+                {
+                    /* ISLAND_OWNED=2: a popup flush with the owner's right edge (left = owner right) and one flush with
+                     * its bottom edge (top = owner bottom); "flush right|bottom dx dy w h" gives each offset from the
+                     * owner's top left and the owner's size. Win32: no gap, no overlap. ISLAND_SIZE=w,h changes the
+                     * owner's size, so the fractional part of its width at 150% */
+                    for (k = 0; k < 2; k++)
+                    {
+                        HWND owned = CreateWindowExW( 0, L"IslandOwnedPopup", NULL, WS_POPUP, k ? wr.left + 100 : wr.right,
+                                                      k ? wr.bottom : wr.top + 100, 24, 18, hwnd, NULL, NULL, NULL );
+                        FILE *f;
+                        ShowWindow( owned, SW_SHOWNA );
+                        GetWindowRect( owned, &pr );
+                        if ((f = fopen( path ? path : "Z:\\tmp\\ibfocus.log", "a" )))
+                        {
+                            fprintf( f, "flush %s %d %d %d %d\n", k ? "bottom" : "right", (int)(pr.left - wr.left),
+                                     (int)(pr.top - wr.top), (int)(wr.right - wr.left), (int)(wr.bottom - wr.top) );
+                            fclose( f );
+                        }
+                    }
+                }
+            }
+}
+
 int WINAPI wWinMain( HINSTANCE instance, HINSTANCE prev, WCHAR *cmdline, int show )
 {
     WNDCLASSW cls = {};
@@ -309,11 +370,18 @@ int WINAPI wWinMain( HINSTANCE instance, HINSTANCE prev, WCHAR *cmdline, int sho
     hwnd = CreateWindowExW( 0, L"IslandBackdropProbe", L"Island backdrop probe", WS_OVERLAPPEDWINDOW,
                             getenv( "ISLAND_POS" ) ? atoi( getenv( "ISLAND_POS" ) ) : 40,
                             getenv( "ISLAND_POS" ) && strchr( getenv( "ISLAND_POS" ), ',' ) ? atoi( strchr( getenv( "ISLAND_POS" ), ',' ) + 1 ) : 40,
-                            WIDTH, HEIGHT, NULL, NULL, instance, NULL );
-    DwmSetWindowAttribute( hwnd, 20, &dark, sizeof(dark) );       /* DWMWA_USE_IMMERSIVE_DARK_MODE */
-    DwmSetWindowAttribute( hwnd, 38, &backdrop, sizeof(backdrop) ); /* DWMWA_SYSTEMBACKDROP_TYPE */
+                            getenv( "ISLAND_SIZE" ) ? atoi( getenv( "ISLAND_SIZE" ) ) : WIDTH,
+                            getenv( "ISLAND_SIZE" ) && strchr( getenv( "ISLAND_SIZE" ), ',' ) ?
+                                atoi( strchr( getenv( "ISLAND_SIZE" ), ',' ) + 1 ) : HEIGHT,
+                            NULL, NULL, instance, NULL );
+    /* ISLAND_NODWM=1: none of the DWM calls (no backdrop, no extended frame), to tell the window's own painting from them */
+    if (!getenv( "ISLAND_NODWM" ))
+    {
+        DwmSetWindowAttribute( hwnd, 20, &dark, sizeof(dark) );       /* DWMWA_USE_IMMERSIVE_DARK_MODE */
+        DwmSetWindowAttribute( hwnd, 38, &backdrop, sizeof(backdrop) ); /* DWMWA_SYSTEMBACKDROP_TYPE */
+    }
     if (getenv( "ISLAND_SHEET" )) margins.cxLeftWidth = margins.cxRightWidth = margins.cyTopHeight = margins.cyBottomHeight = -1;
-    DwmExtendFrameIntoClientArea( hwnd, &margins );
+    if (!getenv( "ISLAND_NODWM" )) DwmExtendFrameIntoClientArea( hwnd, &margins );
     if (getenv( "ISLAND_LAYERED" ))   /* a layered window: its alpha is its own (BINT-21) */
     {
         SetWindowLongW( hwnd, GWL_EXSTYLE, GetWindowLongW( hwnd, GWL_EXSTYLE ) | WS_EX_LAYERED );
@@ -322,7 +390,13 @@ int WINAPI wWinMain( HINSTANCE instance, HINSTANCE prev, WCHAR *cmdline, int sho
     ShowWindow( hwnd, SW_SHOW );
     UpdateWindow( hwnd );
 
-    if (SUCCEEDED(D3D11CreateDevice( NULL, D3D_DRIVER_TYPE_HARDWARE, NULL, D3D11_CREATE_DEVICE_BGRA_SUPPORT, NULL, 0,
+    if (getenv( "ISLAND_NOD3D" ))
+    {
+        /* ISLAND_NOD3D=1: no Direct3D, no islands (a compositor without dmabuf import ends the Wayland connection at
+         * the first swapchain); the window's own painting and the owned popups only */
+        if (getenv( "ISLAND_OWNED" )) make_owned_popups( hwnd );
+    }
+    else if (SUCCEEDED(D3D11CreateDevice( NULL, D3D_DRIVER_TYPE_HARDWARE, NULL, D3D11_CREATE_DEVICE_BGRA_SUPPORT, NULL, 0,
                                      D3D11_SDK_VERSION, &device, NULL, &context )))
     {
         device->QueryInterface( __uuidof(IDXGIDevice), (void **)&dxgi );
@@ -359,10 +433,21 @@ int WINAPI wWinMain( HINSTANCE instance, HINSTANCE prev, WCHAR *cmdline, int sho
             }
             if (getenv( "ISLAND_ZORDER" ))
             {
-                static const float red[4] = { 1, 0, 0, 1 }, green[4] = { 0, 1, 0, 1 }, blue[4] = { 0, 0, 1, 1 };
-                z_island[0] = make_color_island( hwnd, 100, 200, 300, 200, red );
-                z_island[1] = make_color_island( hwnd, 100, 200, 300, 200, green );
-                z_island[2] = make_color_island( hwnd, 100, 200, 300, 200, blue );
+                /* ISLAND_LAYERS=n (3 to 5): n islands, red, green, blue, yellow, cyan, the last on top (BINT-22 probe
+                 * cases); ISLAND_ZCHILD=1: they are children of a child window of the main window, not of the main one */
+                static const float colors[5][4] = { { 1, 0, 0, 1 }, { 0, 1, 0, 1 }, { 0, 0, 1, 1 }, { 1, 1, 0, 1 }, { 0, 1, 1, 1 } };
+                const char *layers = getenv( "ISLAND_LAYERS" );
+                int i, n = layers ? atoi( layers ) : 3, ox = 100, oy = 200;
+                HWND parent = hwnd;
+                if (n < 3) n = 3;
+                if (n > 5) n = 5;
+                if (getenv( "ISLAND_ZCHILD" ))
+                {
+                    parent = CreateWindowExW( 0, L"Static", NULL, WS_CHILD | WS_VISIBLE, 60, 150, 480, 330, hwnd, NULL, NULL, NULL );
+                    ox = 40;
+                    oy = 50;
+                }
+                for (i = 0; i < n; i++) z_island[i] = make_color_island( parent, ox, oy, 300, 200, colors[i] );
                 SetTimer( hwnd, 5, 2000, NULL );
                 SetTimer( hwnd, 6, 5000, NULL );
                 SetTimer( hwnd, 7, 8000, NULL );
@@ -391,6 +476,7 @@ int WINAPI wWinMain( HINSTANCE instance, HINSTANCE prev, WCHAR *cmdline, int sho
                 if (atoi( getenv( "ISLAND_STOCK" ) ) == 2)
                     SetWindowPos( stock, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE );
             }
+            if (getenv( "ISLAND_OWNED" )) make_owned_popups( hwnd );
             if (getenv( "ISLAND_POPUP" ))
             {
                 /* ISLAND_POPUP=2: XAML's light-dismiss layer, a full-client island created when the menu opens (Notepad
