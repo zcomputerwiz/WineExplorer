@@ -32,7 +32,7 @@ owned U1 guest. Wine code is on `codex/uwp-runtime`, merged to Wine `development
 
 Status checked 2026-12-15.
 
-Not done inside the finished items: thumbnails, file queries, pickers, `GetParentAsync`, `GetPublisherCacheFolder`.
+Not done inside the finished items: thumbnails, file queries, pickers.
 Storage operations finish on the calling thread. Done since: `KnownFolders` (Wine `windows.storage`), `MapChanged`
 events of the settings (2026-12-15, `tests/uwp/u1_1/README.md`).
 

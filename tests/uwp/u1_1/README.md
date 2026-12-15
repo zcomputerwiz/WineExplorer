@@ -145,7 +145,7 @@ x86 (`run-wine-lifecycle.sh` runs application `ViewStorage` after the applicatio
   `windows.media.speech` (copied to `dlls/windows.storage/vector.c`). Upstream Wine (checked 2026-11-13) has no
   `StorageFile`, `FileIO` or `DataReader`.
 
-Not done: thumbnails, `Properties`, `GetParentAsync`, queries
+Not done: thumbnails, `Properties`, queries
 (`CreateFileQuery`), streamed files, `KnownFolders`, pickers. The operations finish on the calling thread (the
 returned asynchronous object is already completed); the recycle bin is not used by `DeleteAsync`.
 
@@ -169,6 +169,29 @@ methods of `DataWriter` and `DataReader.LoadAsync` in `dlls/wintypes`). What Win
   `OpenSequentialReadAsync` gives an input stream.
 * `OpenTransactedWriteAsync`: the stream starts with the content of the file at position 0; the file changes at
   `CommitAsync` (writing `new` over `12xy` gives `newy`).
+
+### Parents, equality and publisher cache folders (measured on Windows, pass on Wine)
+
+20 more checks (107 in `expected-storage.txt`), measured on Windows 11 build 26300 at x64 and x86 on 2026-12-15 and
+passing on Wine at both widths (Wine branch `claude/storage-item2`). The manifest declares one publisher cache folder,
+`pcache` (`windows.publisherCacheFolders`). What Windows does:
+
+* `IStorageItem2.GetParentAsync` of a file or folder inside `LocalState` gives its folder. For `LocalState`,
+  `TemporaryFolder`, `LocalCacheFolder`, `InstalledLocation` and a publisher cache folder it gives null with success:
+  the application sees no folder above its own.
+* `IsEqual` compares the kind and the path, ignoring case; a folder is never equal to a file; a null item gives
+  `0x80070057`.
+* `GetPublisherCacheFolder(name)` is `<AppData\Local>\Publishers\<publisher id>\<name>`, where the publisher id is the
+  part of the family name after the last `_`. The declared folder exists after the install, can be written, and its
+  name ignores case. An undeclared name gives a folder object whose folder does not exist; an empty name gives
+  `0x80070057`.
+* `ClearPublisherCacheFolderAsync` empties the folder and keeps it; for a folder that does not exist it gives
+  `0x80070003`.
+* Inside the AppContainer `%LOCALAPPDATA%` is the package's own folder, so the probe takes `AppData\Local` from the path
+  of `LocalState`.
+
+On Wine the declared folder is made at its first use rather than at the install, and `Package.InstalledLocation` is now
+a `Windows.Storage` folder (it lacked `IStorageItem2`).
 
 The check `application_ids_are_all_applications_of_the_package` of `ViewPkgapi` counts the applications of the
 manifest: it was 7 and is 8 since `ViewStorage` was added (a probe correction, measured again on Windows: 39 and 59

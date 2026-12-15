@@ -203,6 +203,22 @@ experimental entry below names its feature.
   remove, an unknown token, the most recently used list's order and limits. Run on Windows 11 with package identity
   (a full-trust test package signed with the oracle certificate) and without, at 64 and 32 bits.
 
+## windows.storage: IStorageItem2 and publisher cache folders (UWP, Wine branch `claude/storage-item2` f231866e, 2026-12-15)
+
+* `include/windows.storage.idl`: `IStorageItem2`, listed on `StorageFile` and `StorageFolder`.
+  `dlls/windows.storage/folder.c`: `GetParentAsync` (null above the package's own folders and publisher cache folders
+  for a packaged program, as on Windows 11) and `IsEqual`.
+* `dlls/windows.storage.applicationdata/applicationdata.c`, `Makefile.in` (delay-imports `shlwapi` and `xmllite`):
+  `GetPublisherCacheFolder` and `ClearPublisherCacheFolderAsync`; the manifest's declared folders are made at their
+  first use (deviation: Windows makes them at the install).
+* `dlls/windows.applicationmodel/package.c`: `Package.InstalledLocation` is a `Windows.Storage` folder, with the old
+  minimal folder as the fallback.
+* Fix: the completed `IAsyncAction` of `windows.storage.applicationdata` declared `GetResults` with an extra argument
+  (since U1.4), which corrupted the 32-bit stack; the vtable casts that hid it are removed.
+* Test: `dlls/windows.storage/tests/storage.c` `test_StorageItem2` (unpackaged); windows.storage 985,
+  windows.storage.applicationdata 63, 0 failures at 64 and 32 bits. `tests/uwp/u1_1` mode storage: 107 checks, the
+  same on Windows 11 and Wine at both widths.
+
 ## windows.storage: KnownFolders and FileRandomAccessStream's statics (Snipping Tool, Wine branch `claude/storage-access-cache` 2e0e5222, 10e199a5 and a26344a4, 2026-12-12)
 
 * `dlls/windows.storage/knownfolders.c` (new), `folder.c`, `async.c`, `classes.idl`, `main.c`; `include/windows.storage.idl`

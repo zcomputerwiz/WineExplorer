@@ -930,6 +930,80 @@ static void run_storage()
         })) == (int32_t)0x80070002);
     }
     catch (hresult_error const &e) { info("streams: exception 0x%08X", (unsigned)e.code()); check("streams_no_exception", false); }
+
+    /* IStorageItem2 (GetParentAsync, IsEqual) and the publisher cache folders, as Windows 11 did (README) */
+    {
+        root.CreateFileAsync(L"f.txt", CreationCollisionOption::ReplaceExisting).get();
+        root.CreateFileAsync(L"f2.txt", CreationCollisionOption::ReplaceExisting).get();
+        root.CreateFolderAsync(L"psub", CreationCollisionOption::OpenIfExists).get().CreateFileAsync(L"g.txt", CreationCollisionOption::ReplaceExisting).get();
+        auto pf = [&] { return root.GetFileAsync(L"f.txt").get(); };
+        auto exists = [](std::wstring const &path) { return GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES; };
+        /* the parent, or null; *hr is the error of GetParentAsync */
+        auto parent_of = [&](char const *what, IStorageItem const &item, int32_t *hr)
+        {
+            StorageFolder parent{ nullptr };
+            *hr = hresult_of([&] { parent = item.as<IStorageItem2>().GetParentAsync().get(); });
+            info("parent of %s: hr 0x%08X %s '%s'", what, (unsigned)*hr, parent ? "folder" : "null",
+                 parent ? to_string(parent.Path()).c_str() : "");
+            return parent;
+        };
+        auto equal = [&](IStorageItem const &a, IStorageItem const &b, int32_t *hr)
+        {
+            bool same = false;
+            *hr = hresult_of([&] { same = a.as<IStorageItem2>().IsEqual(b); });
+            return same;
+        };
+        int32_t hr = 0, hr2 = 0;
+        check("storage_items_have_istorageitem2", (bool)pf().try_as<IStorageItem2>() && (bool)root.try_as<IStorageItem2>());
+        auto pa = parent_of("f.txt in LocalState", pf(), &hr);
+        check("parent_of_a_file_is_its_folder", !hr && pa && std::wstring(pa.Path()) == root_path);
+        auto pi = parent_of("g.txt in psub", root.GetFolderAsync(L"psub").get().GetFileAsync(L"g.txt").get(), &hr);
+        check("parent_of_a_file_in_a_subfolder", !hr && pi && std::wstring(pi.Path()) == root_path + L"\\psub");
+        auto ps = parent_of("psub in LocalState", root.GetFolderAsync(L"psub").get(), &hr);
+        check("parent_of_a_subfolder", !hr && ps && std::wstring(ps.Path()) == root_path);
+        bool none = !parent_of("LocalState", root, &hr) && !hr;
+        none = !parent_of("TemporaryFolder", data.TemporaryFolder(), &hr) && !hr && none;
+        none = !parent_of("LocalCacheFolder", data.LocalCacheFolder(), &hr) && !hr && none;
+        none = !parent_of("InstalledLocation", Windows::ApplicationModel::Package::Current().InstalledLocation(), &hr) && !hr && none;
+        check("parent_of_the_package_folders_is_null", none);
+        /* an AppContainer cannot open C:\ (E_ACCESSDENIED on Windows); Wine has no such check: info only */
+        info("GetFolderFromPathAsync(C:\\) hr 0x%08X", (unsigned)hresult_of([&] { StorageFolder::GetFolderFromPathAsync(L"C:\\").get(); }));
+
+        auto a1 = pf();
+        check("is_equal_same_file", equal(a1, pf(), &hr) && !hr);
+        check("is_equal_other_file_is_false", !equal(a1, root.GetFileAsync(L"f2.txt").get(), &hr) && !hr);
+        check("is_equal_same_folder", equal(root, data.LocalFolder(), &hr) && !hr && pa && equal(root, pa, &hr2) && !hr2);
+        check("is_equal_ignores_case", equal(a1, StorageFile::GetFileFromPathAsync(root_path + L"\\F.TXT").get(), &hr) && !hr);
+        check("is_equal_folder_and_file_is_false", !equal(root.GetFolderAsync(L"psub").get(), a1, &hr) && !hr);
+        check("is_equal_null_is_invalid_arg", hresult_of([&] { a1.as<IStorageItem2>().IsEqual(nullptr); }) == (int32_t)0x80070057);
+
+        /* the package declares one publisher cache folder, pcache (AppxManifest.xml): installing creates it */
+        std::wstring family(Windows::ApplicationModel::Package::Current().Id().FamilyName());
+        /* AppData\Local of the user, from LocalState's path (LOCALAPPDATA differs inside an AppContainer) */
+        std::wstring local = root_path.substr(0, root_path.find(L"\\Packages\\"));
+        std::wstring publishers = local + L"\\Publishers\\" + family.substr(family.rfind(L'_') + 1);
+        StorageFolder cache{ nullptr };
+        hr = hresult_of([&] { cache = data.GetPublisherCacheFolder(L"pcache"); });
+        info("GetPublisherCacheFolder(pcache): hr 0x%08X '%s'", (unsigned)hr, cache ? to_string(cache.Path()).c_str() : "");
+        check("publisher_cache_folder_path", !hr && cache && std::wstring(cache.Path()) == publishers + L"\\pcache");
+        check("declared_publisher_cache_folder_exists", cache && exists(std::wstring(cache.Path())));
+        if (cache)
+        {
+            check("publisher_cache_folder_is_writable", !hresult_of([&] { cache.CreateFileAsync(L"p.txt", CreationCollisionOption::ReplaceExisting).get(); }));
+            check("parent_of_a_publisher_cache_folder_is_null", !parent_of("pcache", cache, &hr) && !hr);
+            check("publisher_cache_folder_name_ignores_case", [&] { auto c = data.GetPublisherCacheFolder(L"PCACHE"); return c && c.as<IStorageItem2>().IsEqual(cache); }());
+            check("clear_publisher_cache_folder", !hresult_of([&] { data.ClearPublisherCacheFolderAsync(L"pcache").get(); }) &&
+                  exists(std::wstring(cache.Path())) && !exists(std::wstring(cache.Path()) + L"\\p.txt"));
+        }
+        StorageFolder other{ nullptr };
+        hr = hresult_of([&] { other = data.GetPublisherCacheFolder(L"x"); });
+        check("undeclared_publisher_cache_folder_is_given_but_does_not_exist",
+              !hr && other && std::wstring(other.Path()) == publishers + L"\\x" && !exists(publishers + L"\\x"));
+        check("publisher_cache_folder_empty_name_is_invalid_arg", hresult_of([&] { data.GetPublisherCacheFolder(L""); }) == (int32_t)0x80070057);
+        hr = hresult_of([&] { data.ClearPublisherCacheFolderAsync(L"x").get(); });
+        info("ClearPublisherCacheFolderAsync(x): hr 0x%08X, folder %s", (unsigned)hr, exists(publishers + L"\\x") ? "exists" : "missing");
+        check("clear_undeclared_publisher_cache_folder_is_path_not_found", hr == (int32_t)0x80070003);
+    }
     data.ClearAsync(ApplicationDataLocality::Local).get();
     put("READY");
     put("Uninitialize");
