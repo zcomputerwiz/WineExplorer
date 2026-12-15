@@ -33,7 +33,16 @@ one() { label=$1; hosted=$2; scale=$3; nodwm=$4; size=$5
   rm -f /tmp/ibz.log
   PRB="env"; [ $hosted = 1 ] && [ $CAPTURE = 1 ] && PRB="env WINEDEBUG=err+all,+win,+waylanddrv,+timestamp"
   ($PRB ISLAND_OWNED=1 ${nodwm:+ISLAND_NODWM=1} ${size:+ISLAND_SIZE=$size} ISLAND_FOCUS_LOG=/tmp/ibz.log ISLAND_SECONDS=30 timeout 60 ./wine Z:/home/wexb136/ibp2-x86_64.exe 2>&1 | head -c 60000000 >>$R/wine.log &)
-  for i in $(seq 1 600); do grep -q "^owned 5" /tmp/ibz.log 2>/dev/null && break; sleep .2; done
+  STK=$R/stacks; rm -rf $STK; mkdir -p $STK
+  for i in $(seq 1 600); do
+    grep -q "^owned 5" /tmp/ibz.log 2>/dev/null && break
+    # the probe reported a lock wait (BNPAD-44 after 10 s): dump its threads while it is still hung (it exits after 60 s)
+    if [ $CAPTURE = 1 ] && [ ! -e $STK/done ] && grep -aq "BNPAD-44" $R/wine.log 2>/dev/null; then
+      for p in $(pgrep -f 'ibp2-'); do gdb -p $p -batch -ex "thread apply all bt 25" > $STK/stacks-$p.txt 2>&1; done
+      touch $STK/done
+    fi
+    sleep .2
+  done
   sleep 6
   grim -t ppm $R/z0.ppm
   echo "== $label hosted=$hosted scale=${scale:-1} nodwm=${nodwm:-0} owned5=$(grep -c "^owned 5" /tmp/ibz.log 2>/dev/null): $(python3 "$(dirname "$0")/hosted-paint-150.py" $R/z0.ppm)"
@@ -42,13 +51,9 @@ one() { label=$1; hosted=$2; scale=$3; nodwm=$4; size=$5
   ps -eo pid,ppid,stat,etime,args --forest > $R/ps.txt 2>&1
   if [ $hosted = 1 ] && [ $CAPTURE = 1 ] && ! grep -q '^owned 5' /tmp/ibz.log 2>/dev/null; then
     d=~/b290-captures/$label-$(date +%s); mkdir -p $d
-    cp $R/ps.txt $R/t-start /tmp/ibz.log $d/ 2>/dev/null; date +%s.%N > $d/t-frame
+    cp -r $R/stacks $R/ps.txt $R/t-start /tmp/ibz.log $d/ 2>/dev/null; date +%s.%N > $d/t-frame
     gzip -c $R/explorer.log > $d/explorer.log.gz; gzip -c $R/wine.log > $d/probe.log.gz; gzip -c $R/comp.log > $d/comp.log.gz
     gzip -c $R/z0.ppm > $d/z0.ppm.gz; WAYLAND_DISPLAY=wex-shell-0 wlr-randr > $d/randr.txt 2>&1
-    # the native stacks of every thread of the probe (and of the shell), for a lock cycle (BNPAD-44)
-    for p in $(pgrep -f 'ibp2-|explorer.exe /shell'); do
-      gdb -p $p -batch -ex "thread apply all bt 25" > $d/stacks-$p.txt 2>&1
-    done
     echo "   captured an all-black start in $d"
   fi
   $B/server/wineserver -k; kill $C; wait $C 2>/dev/null
