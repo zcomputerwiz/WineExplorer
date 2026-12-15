@@ -10349,7 +10349,10 @@ of a recursive mutex succeeds at once for the owner, so a flush that already hol
 waiting. Not done: the real fix, an hwnd to reference-counted `wayland_surface` registry so the flush needs no
 `win_data_mutex` (the commit path uses the surface's lifetime, which `win_data_mutex` protects).
 
-Test, B136 VM, batch 1227 plus the diagnostic plus this change, `user32:win`, `WINEDEBUG=err+all,warn+waylanddrv`:
-x86_64 4 runs and i386 4 runs, 0 hangs in 8 (baseline 6 of 8 hung); skip WARNs in 3 of the 8 runs (2, 1 and 3
-lines), no BNPAD-44 line. A WARN in a run that did not hang is a cycle that the bound broke, which these runs cannot
-tell apart from ordinary contention that reached one second. Not run: Notepad (the UWP agent), the other Wine tests.
+Test, B136 VM, batch 1227 plus the diagnostic plus this change (the skip WARN names the waiter's thread and function and
+the holder's thread, function and window), `user32:win`, `WINEDEBUG=err+all,warn+waylanddrv`: x86_64 4 runs and i386 4 runs,
+0 hangs in 8 (baseline 6 of 8 hung), no BNPAD-44 line. 9 skip WARNs in 5 of the 8 runs, and every one names a holder in
+`WAYLAND_WindowPosChanged` on another thread (the test's layered-window thread, or the main thread when a window thread
+flushes) for the same window: the cycle, broken after one second, and no skip from a long hold without a win32u call.
+Not run: Notepad on this exact head with the WARN change (the UWP agent ran it on 2ceda660b5b: 0 busy WARNs, no hang),
+the other Wine tests.
