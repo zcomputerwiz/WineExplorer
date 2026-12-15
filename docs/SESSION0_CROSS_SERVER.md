@@ -354,9 +354,11 @@ session 0 keep stock behaviour.
 5. **X4: M3 memory reads and the process token towards session 0.**
 6. **X5: M4 sections** (design below, "X5 design").
 
-Status (2026-11-29): X0 shipped (batch 11.34), X3 and X4 shipped (batch 1157). **X1 and X2 were never built.** X5 is
-next and builds M1's namespace routing for sections only (the orchestrator's decision (a), below); X1 later adds
-events to that routing, X2 mutexes and semaphores.
+Status (2026-12-14): every step has shipped. X0 in batch 11.34, X3 and X4 in batch 1157, X5 (M1's namespace routing
+for sections, the orchestrator's decision (a), below) in batch 1165, and X1 in batch 1169, which also covers X2's
+mutexes and semaphores (the "X1 design" section below). What stays open is by design or deferred: B204 (a mixed
+local and global wait-all is refused), B210 (`s0_xsync_ntsync` is a visible skip on kernels without ntsync), B176
+(a `SEC_RESERVE` global section is committed whole) and "Deferred, with the reason" below.
 
 ## X5 design: M4 sections (draft 2, 2026-11-29; signed off for code by the reviewer)
 

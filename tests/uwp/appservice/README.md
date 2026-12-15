@@ -26,7 +26,16 @@ tests\uwp\appservice\package.ps1 -Architecture x64 -BuildDirectory C:\Excluded\a
 tests\uwp\appservice\run.ps1 -WorkDirectory C:\Excluded\appsvc\pkg -ResultsDirectory C:\Excluded\appsvc\res -Launcher <U1.0 launcher.exe> -Expected tests\uwp\appservice\expected-default.txt
 ```
 
-For `package.ps1 -NoClientService`, compare with `expected-single-declarer.txt`. Variants that are not compared:
+For `package.ps1 -NoClientService`, compare with `expected-single-declarer.txt`.
+
+## Running (Wine)
+
+`run-wine.sh WINE_BUILD_DIR FIXTURE_DIR RUN_DIR [single|default]` on a WoW64 build: FIXTURE_DIR holds the U1.0
+`launcher.exe` and `x64/`, `x86/` with the MSVC builds of appsvc.exe and companion.exe. The script packs the
+package unsigned (`wexappx install --development`), starts the broker from an unpackaged process (as the session
+starter does), and compares with the same lists; phase 5's full-trust lines are listed, not compared. It also
+checks the processes started for opens (event order, no window, every task canceled) and that none is left after
+the broker's grace. Variants that are not compared:
 
 - `-ProviderFirst` (manifest order): the same results as the default.
 - `-ProviderId AProvider`: AProvider serves every service.
@@ -52,7 +61,9 @@ connections arrive, and whether a refused open counts as a connection.
 - A background start runs the serving application's executable with `-ServerName:<AppId>.AppX<id>.mca`. The usual
   CoreApplication start-up happens: CreateView and Initialize run, and the activation arrives as BackgroundActivated.
   When the serving application is already running, the connection goes to that running process.
-- About 0.5 s after its last connection closes, the process is suspended, not ended.
+- When its last connection closes, the process is suspended at once (Suspending in the same millisecond as the last
+  task's Canceled), not ended. A process started for the background gets Suspending and Resuming on the view's
+  thread before its first BackgroundActivated, and never SetWindow, Load or Run.
 
 **Opening a service**
 

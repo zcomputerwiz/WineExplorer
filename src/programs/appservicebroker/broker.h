@@ -41,6 +41,7 @@
 #define BROKER_PROGRESS_MS              30000   /* a message whose sender leaves room unused this long in all ends (R2) */
 #define BROKER_PROGRESS_BYTES_PER_MS    1024    /* ... plus a millisecond per this many of its bytes (G1: 128 MB, 161 s) */
 #define BROKER_OPEN_WAIT_MS             25000   /* an open waits this long for its provider */
+#define BROKER_GRACE_MS                 15000   /* a provider the broker started, idle this long, is ended (§4) */
 #define BROKER_REQUEST_DEADLINE_MS      (5 * 60 * 1000)
 #define BROKER_IDLE_MS                  (60 * 1000)
 
@@ -104,6 +105,7 @@ struct client
     const void     *sender;         /* the sender share's key, set once when identified: group, or proc for a desktop
                                      * program; an unidentified client owns no connection, so it needs none */
     BOOL            hosting;        /* accepted HOST */
+    BOOL            retired;        /* a started process being ended at idle: no open reaches it (background.c) */
 };
 
 /* the broker's lock: clients, connections, queues */
@@ -121,5 +123,17 @@ extern void relay_timer(void);
 extern BOOL relay_send( struct client *client, UINT16 kind, UINT32 connection, UINT32 request_id, UINT32 status,
                         UINT32 flags, UINT64 total, const void *payload, UINT32 payload_len );
 extern DWORD WINAPI writer_thread( void *arg );
+/* for background.c, broker_cs held */
+extern void relay_answer_opens( const struct service_target *target, UINT32 status );
+extern BOOL relay_opens_waiting( const struct service_target *target );
+extern BOOL relay_has_host( const struct service_target *target );
+extern unsigned int relay_connections_of( ULONG pid );
+extern void relay_retire( ULONG pid );
+
+/* background.c: providers started for an open (§4), broker_cs held */
+extern BOOL background_request( const struct service_target *target );
+extern UINT32 background_hosted_flags( ULONG pid );
+extern BOOL background_pid_ending( ULONG pid );
+extern void background_timer( DWORD now );
 
 #endif /* APPSERVICEBROKER_BROKER_H */
