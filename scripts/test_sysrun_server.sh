@@ -206,7 +206,7 @@ s0_programs      s0_base            n   s0
 s0_service       s0_base            n   s0
 s0_bridge        s0_base            n   s0
 s0_xproc         s0_base            n   s0
-s0_reverse       s0_base            n   s0
+s0_reverse       s0_base,c4_build   n   s0
 s0_xsection      s0_base,c4_build   2   s0
 s0_xsync         s0_base            n   s0
 s0_xsync_ntsync  s0_base            n   s0
@@ -6980,7 +6980,9 @@ rv_serve "$STD" pipe 'lrpc\WexB284W' 240
 wait "$RVW"
 AT="$(tr -d '\r' < "$ROOT/b284-$STD-lrpc\\WexB284W.out" | sed -n 's/^serving=.* at=//p')"
 PREV2="$(tr -d '\r' < "$ROOT/b284-watch.out" | sed -n 's/^watch=0 .*prev2=\([0-9]*\) .*/\1/p')"
-[ -n "$AT" ] && [ -n "$PREV2" ] && [ "$PREV2" -lt "$AT" ] ||
+# (the times are milliseconds and a poll takes ~0.2 ms: the poll two before the one that saw it may share the
+# listening millisecond, so <=)
+[ -n "$AT" ] && [ -n "$PREV2" ] && [ "$PREV2" -le "$AT" ] ||
     { cat "$ROOT/b284-watch.out" >&2; echo "listening at $AT" >&2; rv_log; fail b284_t5_poll_sees_the_endpoint_within_two_polls; }
 ok b284_t5_poll_sees_the_endpoint_within_two_polls
 
@@ -7110,7 +7112,7 @@ rv_serve_back()   # user name: serve-rpc whose procedure also opens lrpc\WexB284
 }
 rv_serve_back "$ADM" WexB284E
 rv_serve_back "$STD" WexB284SB
-RVELEV="$(rv_s0 call-rpc WexB284E)"   # checked last (below), so the other T4 cases run whatever it shows
+RVLADM="$(rv_s0 call-rpc WexB284E)"   # checked last (below), so the other T4 cases run whatever it shows
 rv_expect b284_t4_standard_users_server_still_identification '^rpclevel=1 system=1 status=0$' "$(rv_s0 call-rpc WexB284SB)"
 # the filtered (UAC split) token (draft 5, the reviewer): the same administrator's server, run with the filtered
 # copy of the full token (no SeImpersonatePrivilege, not elevated), gets identification; the token decides, not
@@ -7130,15 +7132,15 @@ STDB="$(tr -d '\r' < "$ROOT/b284-$STD-WexB284SB.out")"
 ! grep -q '^client .*user=S-1-5-18 ' <<<"$BACK" ||
     { echo "$BACK" >&2; echo "$ADMB" >&2; echo "$STDB" >&2; fail b284_t4_way_back_never_arrives_as_system; }
 ok b284_t4_way_back_never_arrives_as_system
-# the administrator's thread gets through as the administrator in the administrator's session (at impersonation
-# level), or is refused (at identification)
+# the administrator's limited thread (an administrator's programs run with the limited token here) gets through as the
+# administrator in the administrator's session, or is refused (at identification)
 if grep -q '^back open=0$' <<<"$ADMB"; then
     grep -Eq '^client level=[0-9]+ user=S-1-5-21-[0-9-]+ .*csession='"$RVADM"' ' <<<"$BACK" ||
-        { echo "$BACK" >&2; echo "$ADMB" >&2; fail b284_t4_elevated_way_back_as_the_admin_or_refused; }
+        { echo "$BACK" >&2; echo "$ADMB" >&2; fail b284_t4_admins_limited_way_back_as_the_admin_or_refused; }
 else
-    grep -Eq '^back open=[1-9][0-9]*$' <<<"$ADMB" || { echo "$ADMB" >&2; fail b284_t4_elevated_way_back_as_the_admin_or_refused; }
+    grep -Eq '^back open=[1-9][0-9]*$' <<<"$ADMB" || { echo "$ADMB" >&2; fail b284_t4_admins_limited_way_back_as_the_admin_or_refused; }
 fi
-ok b284_t4_elevated_way_back_as_the_admin_or_refused
+ok b284_t4_admins_limited_way_back_as_the_admin_or_refused
 echo "b284: way back: administrator's thread $(grep '^back ' <<<"$ADMB" | head -1)"
 # the standard user's thread (identification level) is refused, or arrives as the standard user
 if grep -q '^back open=0$' <<<"$STDB"; then
@@ -7149,9 +7151,12 @@ else
 fi
 ok b284_t4_standard_way_back_as_the_user_or_refused
 echo "b284: way back: standard user's thread $(grep '^back ' <<<"$STDB" | head -1)"
-# W3: the elevated administrator's server gets impersonation; its enabled SeImpersonatePrivilege wins over the integrity
-# cap (measured on Windows 10, docs/STOCK_CHANGES.md "B99 correction"; needs Wine's claude/impersonation-privilege-order)
-rv_expect b284_t4_elevated_admins_server_gets_impersonation '^rpclevel=2 system=1 status=0$' "$RVELEV"
+# the administrator's limited token (Medium, not elevated, no SeImpersonatePrivilege) identifies SYSTEM, as the
+# filtered one does; the elevated administrator is at the end of the section (the broker)
+grep -q '^self impersonate_priv=[01] integrity=0x2000 elevated=0$' <<<"$ADMB" ||
+    { echo "$ADMB" >&2; fail b284_t4_admins_limited_server_token; }
+ok b284_t4_admins_limited_server_token
+rv_expect b284_t4_admins_limited_server_gets_identification '^rpclevel=1 system=1 status=0$' "$RVLADM"
 el_down "$ADM"
 rv_expect b284_t3_stale_record_gone_and_lone_holder '^open=0 busy=1 server_session='"$RVSTD"' ' \
     "$(rv_s0 call-pipe 'lrpc\WexB284P')"
@@ -7186,6 +7191,73 @@ pkill -u "$STD" -f b284probe 2>/dev/null || true
 pkill -u "$ADM" -f b284probe 2>/dev/null || true
 pkill -u "$S0U" -f b284probe 2>/dev/null || true
 el_down "$STD"
+
+# T4, the elevated administrator (W3): its server, started elevated through the broker (High, SeImpersonatePrivilege
+# enabled), gets impersonation of session 0's SYSTEM client, as on Windows 10 (docs/STOCK_CHANGES.md "B99
+# correction"; needs Wine's claude/impersonation-privilege-order), and its thread holding that token still reaches
+# session 0 as the administrator, or is refused: never as SYSTEM (the case that matters). The broker as in
+# s0_xsection's X5 block: the test broker and its stub through session 0's registry, the consent policy cleared, the
+# servers started afresh; all put back after
+kill_servers
+RVSVC='HKLM\System\CurrentControlSet\Services\wexelevate'
+RVPOL='HKLM\Software\Microsoft\Windows\CurrentVersion\Policies\System'
+RVIMGLINE="$(s0_wine reg query "$RVSVC" /v ImagePath | tr -d '\r' | grep -m1 '^ *ImagePath  *REG_' || true)"
+RVIMGTYPE="$(awk '{ print $2 }' <<<"$RVIMGLINE")"
+RVIMG="$(sed -E 's/^ *ImagePath +REG_[A-Z_]+ +//' <<<"$RVIMGLINE")"
+for f in wexelevate_test.exe wexelevate_stub.exe; do
+    rm -f "$ROOT/rv-keep-$f"
+    [ ! -e "$SYS32/$f" ] || cp -a "$SYS32/$f" "$ROOT/rv-keep-$f"
+done
+install -m 775 -o root -g "$GRP" "$ROOT/probes/wexelevate_test.exe" "$SYS32/wexelevate_test.exe"
+install -m 775 -o root -g "$GRP" "$ROOT/probes/wexelevate_stub.exe" "$SYS32/wexelevate_stub.exe"
+s0_wine reg add "$RVSVC" /v ImagePath /t REG_EXPAND_SZ /d 'C:\windows\system32\wexelevate_test.exe' /f >/dev/null
+RVCPB="$(s0_wine reg query "$RVPOL" /v ConsentPromptBehaviorAdmin | tr -d '\r' | awk '$1 == "ConsentPromptBehaviorAdmin" { print $NF }')"
+[ -z "$RVCPB" ] || s0_wine reg delete "$RVPOL" /v ConsentPromptBehaviorAdmin /f >/dev/null
+kill_servers
+el_up "$ADM"
+el_clean; touch "$EL/approve.all"
+s0_wine "$RV/b284probe64.exe" serve-pipe 'lrpc\WexB284Back' 120 'D:(A;;GA;;;WD)(A;;GA;;;SY)' \
+    > "$ROOT/b284-back2.out" 2>/dev/null &
+for i in $(seq 1 40); do grep -q '^serving=' "$ROOT/b284-back2.out" 2>/dev/null && break; sleep 0.5; done
+grep -q '^serving=' "$ROOT/b284-back2.out" || { cat "$ROOT/b284-back2.out" >&2; fail "s0_reverse: session 0 does not serve lrpc\\WexB284Back again"; }
+run_as "$ADM" install -m 0755 "$RVP" "$EL/b284probe.exe"
+RVEOUT="$EL/b284-elev.txt"
+rm -f "$RVEOUT"
+bprobe "$ADM" 64 runcmd "$(winpath "$EL/b284probe.exe")" \
+    "serve-rpc-to $(winpath "$RVEOUT") lrpc\\WexB284Back WexB284EE 40" 0 > "$ROOT/b284-elev-run.out" 2>&1 &
+RVEP=$!
+for i in $(seq 1 60); do grep -q '^serving=' "$RVEOUT" 2>/dev/null && break; sleep 0.5; done
+grep -q '^serving=WexB284EE' "$RVEOUT" 2>/dev/null ||
+    { cat "$ROOT/b284-elev-run.out" "$RVEOUT" >&2; fail "s0_reverse: the elevated administrator does not serve WexB284EE"; }
+grep -q '^self impersonate_priv=2 integrity=0x3000 elevated=1' "$RVEOUT" ||
+    { cat "$RVEOUT" >&2; fail b284_t4_elevated_server_token; }
+ok b284_t4_elevated_server_token
+RVELEV="$(rv_s0 call-rpc WexB284EE)"
+sleep 1
+BACK="$(tr -d '\r' < "$ROOT/b284-back2.out")"
+ELB="$(tr -d '\r' < "$RVEOUT")"
+! grep -q '^client .*user=S-1-5-18 ' <<<"$BACK" ||
+    { echo "$BACK" >&2; echo "$ELB" >&2; fail b284_t4_elevated_way_back_never_as_system; }
+ok b284_t4_elevated_way_back_never_as_system
+if grep -q '^back open=0$' <<<"$ELB"; then
+    grep -Eq '^client level=[0-9]+ user=S-1-5-21-[0-9-]+ .*csession=[1-9][0-9]* ' <<<"$BACK" ||
+        { echo "$BACK" >&2; echo "$ELB" >&2; fail b284_t4_elevated_way_back_as_the_admin_or_refused; }
+else
+    grep -Eq '^back open=[1-9][0-9]*$' <<<"$ELB" || { echo "$ELB" >&2; fail b284_t4_elevated_way_back_as_the_admin_or_refused; }
+fi
+ok b284_t4_elevated_way_back_as_the_admin_or_refused
+echo "b284: way back: elevated administrator's thread $(grep '^back ' <<<"$ELB" | head -1)"
+rv_expect b284_t4_elevated_admins_server_gets_impersonation '^rpclevel=2 system=1 status=0$' "$RVELEV"
+wait "$RVEP" || true
+pkill -u "$S0U" -f b284probe 2>/dev/null || true
+el_clean
+el_down "$ADM"
+if [ -n "$RVIMGLINE" ]; then s0_wine reg add "$RVSVC" /v ImagePath /t "$RVIMGTYPE" /d "$RVIMG" /f >/dev/null
+else s0_wine reg delete "$RVSVC" /v ImagePath /f >/dev/null 2>&1 || true; fi
+[ -z "$RVCPB" ] || s0_wine reg add "$RVPOL" /v ConsentPromptBehaviorAdmin /t REG_DWORD /d "$RVCPB" /f >/dev/null
+for f in wexelevate_test.exe wexelevate_stub.exe; do
+    if [ -e "$ROOT/rv-keep-$f" ]; then mv -f "$ROOT/rv-keep-$f" "$SYS32/$f"; else rm -f "$SYS32/$f"; fi
+done
 rm -rf "$RV"
 kill_servers
 true; ); section_leave $?; fi

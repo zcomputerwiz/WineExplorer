@@ -18,6 +18,8 @@
 /* Output is key=value lines on stdout (flushed), for scripts/test_sysrun_server.sh, section s0_reverse.
  *
  *   serve-rpc EP SECS [SDDL]       ncalrpc endpoint EP; "serving=EP", then per call "call level=L user=SID session=S"
+ *   serve-rpc-to FILE BACK EP SECS serve-rpc with its lines in FILE and WEXB284_BACK=BACK ("-": none), for a
+ *                                  process the broker starts elevated
  *   serve-rpc-filtered EP SECS     serve-rpc under a filtered (UAC split) copy of the own token:
  *                                  "filtered impersonate_priv=0|1 elevated=0|1", then serve-rpc's lines
  *   serve-pipe NAME SECS [SDDL]    \\.\pipe\NAME, accepting; per client "client level=L user=SID session=S pid=P"
@@ -185,11 +187,42 @@ static RPC_SERVER_INTERFACE level_server_if = { sizeof(RPC_SERVER_INTERFACE), { 
 static RPC_CLIENT_INTERFACE level_client_if = { sizeof(RPC_CLIENT_INTERFACE), { B284_IF_UUID, { 1, 0 } },
                                                 NDR_SYNTAX, NULL, 0, NULL, 0, NULL, 0 };
 
+/* the serving process's own token: "self impersonate_priv=0|1|2 (absent, disabled, enabled) integrity=RID elevated=0|1" */
+static void self_report( void )
+{
+    TOKEN_ELEVATION elev = { 0 };
+    TOKEN_PRIVILEGES *privs;
+    DWORD n = 0, i, rid = 0;
+    char label[64];
+    HANDLE token;
+    LUID luid;
+    int state = 0;
+
+    if (!OpenProcessToken( GetCurrentProcess(), TOKEN_QUERY, &token )) return;
+    LookupPrivilegeValueA( NULL, "SeImpersonatePrivilege", &luid );
+    GetTokenInformation( token, TokenPrivileges, NULL, 0, &n );
+    if ((privs = malloc( n )) && GetTokenInformation( token, TokenPrivileges, privs, n, &n ))
+        for (i = 0; i < privs->PrivilegeCount; i++)
+            if (!memcmp( &privs->Privileges[i].Luid, &luid, sizeof(luid) ))
+                state = (privs->Privileges[i].Attributes & SE_PRIVILEGE_ENABLED) ? 2 : 1;
+    free( privs );
+    if (GetTokenInformation( token, TokenIntegrityLevel, label, sizeof(label), &n ))
+    {
+        PSID sid = ((TOKEN_MANDATORY_LABEL *)label)->Label.Sid;
+        rid = *GetSidSubAuthority( sid, *GetSidSubAuthorityCount( sid ) - 1 );
+    }
+    GetTokenInformation( token, TokenElevation, &elev, sizeof(elev), &n );
+    CloseHandle( token );
+    say( "self impersonate_priv=%d integrity=%#lx elevated=%lu", state, rid, elev.TokenIsElevated );
+}
+
 static int serve_rpc( const char *ep, int secs, const char *sddl )
 {
     SECURITY_ATTRIBUTES sa;
     SECURITY_ATTRIBUTES *psa = sa_from( sddl, &sa );
     RPC_STATUS st;
+
+    self_report();
 
     if ((st = RpcServerUseProtseqEpA( (RPC_CSTR)"ncalrpc", RPC_C_PROTSEQ_MAX_REQS_DEFAULT, (RPC_CSTR)ep,
                                       psa ? psa->lpSecurityDescriptor : NULL )))
@@ -616,6 +649,14 @@ int main( int argc, char **argv )
     if (!strcmp( cmd, "launch-call" ) && argc > 4)
         return launch_call( strtoul( argv[2], NULL, 0 ), argv[3], argv[4], argc > 5 && !strcmp( argv[5], "close" ) );
     if (!strcmp( cmd, "serve-rpc" ) && argc > 3) return serve_rpc( argv[2], atoi( argv[3] ), argc > 4 ? argv[4] : NULL );
+    /* for a process the broker starts elevated (no console, no environment of ours): the output file and the way
+     * back's pipe name as arguments */
+    if (!strcmp( cmd, "serve-rpc-to" ) && argc > 5)
+    {
+        if (!freopen( argv[2], "w", stdout )) return 1;
+        if (strcmp( argv[3], "-" )) SetEnvironmentVariableA( "WEXB284_BACK", argv[3] ), _putenv_s( "WEXB284_BACK", argv[3] );
+        return serve_rpc( argv[4], atoi( argv[5] ), NULL );
+    }
     if (!strcmp( cmd, "serve-rpc-filtered" ) && argc > 3) return serve_rpc_filtered( argv[2], argv[3] );
     if (!strcmp( cmd, "serve-pipe" ) && argc > 3)
         return serve_pipe( argv[2], atoi( argv[3] ), argc > 4 ? argv[4] : NULL );
