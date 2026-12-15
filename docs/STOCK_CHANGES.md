@@ -10631,7 +10631,9 @@ Not run: Notepad, a flag-on popup case, a DComp application with more than three
 Design: docs/SESSION0_REVERSE_PIPES.md (draft 6). Wine branch `claude/b284-reverse-pipes` off development 0b010a30.
 **Session link version 17** (`WEX_SESSION0_VERSION`; the link refuses any other version, so session 0's server and
 every user's server ship together; the X frames `WEX_X_PIPE_WAIT` 19 and `WEX_X_PIPE_OPEN` 20 are new). Server
-protocol unchanged. Stock files touched:
+protocol unchanged. The version is also compiled into WineExplorer's `src/wex-s0-run`. A server of 17 refuses a
+`wex-s0-run` of 16 with `c000000d`, so session 0's services never start. A batch rebuilds both from the pinned
+header; a lab that swaps only the wineserver must swap `wex-s0-run` too (found in the C2R rerun). Stock files touched:
 
 - `server/named_pipe.c`: in session 0, the lookup of an `lrpc\` name it lacks makes a stand-in (`pipe_reverse_lookup`)
   unless the name is session 0's (R1) or no session is linked; the stand-in's open goes to `x_pipe_open` and its
