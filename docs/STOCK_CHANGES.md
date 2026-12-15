@@ -219,7 +219,7 @@ experimental entry below names its feature.
   windows.storage.applicationdata 63, 0 failures at 64 and 32 bits. `tests/uwp/u1_1` mode storage: 107 checks, the
   same on Windows 11 and Wine at both widths.
 
-## windows.storage: file, folder and item queries (UWP, Wine branch `claude/storage-queries` f45eb0da, 2026-12-15)
+## windows.storage: file, folder and item queries (UWP, Wine branch `claude/storage-queries` f45eb0da and 39ceecaa, 2026-12-15)
 
 * `include/windows.storage.idl`: the `Windows.Storage.Search` namespace (`QueryOptions` and its factory,
   `IQueryOptionsWithProviderFilter`, `IStorageFolderQueryOperations`, the three query results, their enums and
@@ -230,8 +230,10 @@ experimental entry below names its feature.
   query operations, `QueryOptions` and the results. There is no indexer: a query lists the folder each time it is read;
   what needs the indexer or sorts by other properties than name, size, date modified and search rank fails with
   `0x80070057` when read, as on Windows 11 for a folder that is not indexed. `ContentsChanged` uses a change
-  notification on a thread of the result. `SaveToString`/`LoadFromString` are stubs; the prefetch settings do nothing.
-* Test: `dlls/windows.storage/tests/storage.c` `test_StorageQueries` (unpackaged); windows.storage 1109 on Wine, 824 on
+  notification on a thread of the result, which does not keep the result alive (a released result raises it no more
+  and releases its handlers, as on Windows 11). `SaveToString`/`LoadFromString` are stubs; the prefetch settings do
+  nothing.
+* Test: `dlls/windows.storage/tests/storage.c` `test_StorageQueries` (unpackaged); windows.storage 1115 on Wine, 830 on
   Windows 11, 0 failures at 64 and 32 bits. `tests/uwp/u1_1` mode storage: 147 checks, the same on Windows 11 and
   Wine at both widths.
 

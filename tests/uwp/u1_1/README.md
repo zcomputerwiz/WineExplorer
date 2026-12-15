@@ -224,7 +224,8 @@ the order b, a, C. What Windows does:
 * `ContentsChanged` is raised once, from another thread, after a file is added.
 
 On Wine a query lists the folder each time it is read (there is no indexer); `ContentsChanged` comes from a thread of
-the result that waits on a change notification and makes one event of changes within 100 ms.
+the result that waits on a change notification and makes one event of changes within 100 ms. A result released while
+the event has handlers raises it no more and releases the handlers, as on Windows 11 (Wine module test).
 
 ## Package resources (U1.6, measured on Windows, passes on Wine)
 
