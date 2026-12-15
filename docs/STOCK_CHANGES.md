@@ -10462,3 +10462,59 @@ package 123 of 123 as on Windows (build 26300), the full-trust companions' lines
 ALL PASS; context negatives 94 checks; test-wexappx passes. Notepad (wexappx, framework in Program Files\WindowsApps)
 starts and saves on the strict build; the Store Calculator (lab copy, U1 guest, candidate b14's server with the
 walk) installs through wexappx and starts drawn.
+
+## win32u, winewayland.drv: BNPAD-44 lock diagnostic (Wine branch `claude/bnpad44-lock-diag-1226`, 2026-12-14)
+
+A diagnostic, not a behaviour change, always compiled in and always on (no environment switch). Notepad's startup hang
+(BNPAD-44) leaves two threads in `NtUserSetWindowPos`; whether one waits on a window surface lock or on the driver's
+`win_data_mutex` that the other holds was not known. `window_surface_lock` (`dlls/win32u/dce.c`) now tries the lock
+first, then waits with a 10 s timed lock, and on a timeout logs one `ERR` line for that waiter: the waiter's thread id
+and function, the owner's thread id and function, the window, the surface locks each of the two threads holds, and the
+count of records dropped for lack of room. It then takes the lock as before, so the wait is unchanged. The owner is
+recorded in a table of 64 slots (thread, window, function) under one mutex; `window_surface_lock` is a macro that passes
+`__func__`, and the new `window_surface_diag_held` (`include/wine/gdi_driver.h`) lets the driver add the same list to
+its own report. `win_data_mutex` in `dlls/winewayland.drv/window.c` gets the same treatment (`win_data_lock`,
+`win_data_unlock`, `wayland_win_data_get` records the calling function). Nothing is logged unless a wait reaches 10 s.
+
+Cost, B136 VM, x86_64, `user32:msg` wall time with the diagnostic against the same tree without it: 92 and 97 s with,
+95 and 138 s without (the second without-run was slowed by the VM, which stalls under host load; two pairs, no
+difference beyond that noise). Notepad (UWP agent, wexgpo3, Wayland driver with labwc, 5 alternating launches per build, 3d560a20 against
+3404b81c5db): launch to first text median 2996 ms against 2991 ms (spreads 110 and 49 ms), tab strip to text 527 ms against
+530 ms, no BNPAD-44 lines and the same 16 err lines on both builds.
+
+Result so far: 16 runs of `user32:win` (x86_64 and i386, baseline and batch 1227) hung 8 times in
+`test_layered_window_threads` (the BINT-13 watchdog) and the diagnostic printed nothing, but those runs set
+`WINEDEBUG=-all`, which also switches off `ERR`, so they say nothing about the locks (use `WINEDEBUG=err+all` or the
+default). A stack capture of one such hang (gdb batch at 34 s of silence on the log, futex words read from memory) shows
+two pthread mutexes taken in opposite order by the test's main thread and a window thread: an AB-BA deadlock, not
+yet named by function (see the capture rerun with `ERR` enabled).
+
+## winewayland.drv: a window surface flush waits at most one second for win_data_mutex (B282, BNPAD-44, Wine branch `claude/bnpad44-lock-order` 2ceda660b5b, 2026-12-14)
+
+`dlls/winewayland.drv/window.c`, `window_surface.c`, `waylanddrv.h`. A lock inversion hung `user32:win`
+(`test_layered_window_threads`, 6 of 8 runs on 3d560a20 on the B136 VM, 2 of 8 on batch 1227) and is the BNPAD-44
+pattern. win32u flushes a window surface under the user lock: `update_surface_region` holds the window (`get_win_ptr`)
+while `window_surface_set_shape` ends in `window_surface_flush`. The driver's flush then takes `win_data_mutex`
+(`get_window_surface_contents`, `set_window_surface_contents`; both are upstream helpers, Wine commits 5a36121e6a6 and
+fdb98473e54). On the window's own thread `WAYLAND_WindowPosChanged` holds `win_data_mutex` and calls into win32u
+(`NtUserGetWindowLongW`, `NtUserGetProp`, ...), which takes the user lock. One thread holds the user lock and waits for
+`win_data_mutex`, the other the reverse. Stack capture (gdb, futex words read from memory, frames resolved against
+/proc/pid/maps) and the BNPAD-44 diagnostic's ERR line name both edges (see the diagnostic's entry).
+
+The two flush helpers now take `win_data_mutex` with a one-second timed lock (`win_data_lock_wait`, `FLUSH_WAIT_MS`) and
+on a timeout return FALSE with a `WARN` ("win_data_mutex busy for 1000 ms, not flushing window ..."); `get_window_surface_contents`
+returns BOOL and fills the buffer. A failed flush leaves the surface's bounds (they are only reset when the flush
+succeeded), so the next flush draws them. The bound is a deadlock breaker, not a contention policy; it does not remove the
+inversion: a stall still costs one second with the user lock held, so every thread of the process that needs the user
+lock waits that second. `pthread_mutex_timedlock` is only reached after `pthread_mutex_trylock` failed, and `trylock`
+of a recursive mutex succeeds at once for the owner, so a flush that already holds `win_data_mutex` re-enters without
+waiting. Not done: the real fix, an hwnd to reference-counted `wayland_surface` registry so the flush needs no
+`win_data_mutex` (the commit path uses the surface's lifetime, which `win_data_mutex` protects).
+
+Test, B136 VM, batch 1227 plus the diagnostic plus this change (the skip WARN names the waiter's thread and function and
+the holder's thread, function and window), `user32:win`, `WINEDEBUG=err+all,warn+waylanddrv`: x86_64 4 runs and i386 4 runs,
+0 hangs in 8 (baseline 6 of 8 hung), no BNPAD-44 line. 9 skip WARNs in 5 of the 8 runs, and every one names a holder in
+`WAYLAND_WindowPosChanged` on another thread (the test's layered-window thread, or the main thread when a window thread
+flushes) for the same window: the cycle, broken after one second, and no skip from a long hold without a win32u call.
+Not run: Notepad on this exact head with the WARN change (the UWP agent ran it on 2ceda660b5b: 0 busy WARNs, no hang),
+the other Wine tests.
