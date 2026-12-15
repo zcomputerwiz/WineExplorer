@@ -206,6 +206,7 @@ s0_programs      s0_base            n   s0
 s0_service       s0_base            n   s0
 s0_bridge        s0_base            n   s0
 s0_xproc         s0_base            n   s0
+s0_reverse       s0_base            n   s0
 s0_xsection      s0_base,c4_build   2   s0
 s0_xsync         s0_base            n   s0
 s0_xsync_ntsync  s0_base            n   s0
@@ -6876,6 +6877,204 @@ b164 bridge_client_gets_the_server_process_id_and_disconnect endclient WexR6End 
 b164 bridge_server_close_stays_a_close endclient WexR6End close
 B164B=32 b164 bridge_32bit_client_gets_the_disconnect endclient WexR6End disconnect
 pkill -u "$S0U" -f b164probe64.exe 2>/dev/null || true
+kill_servers
+true; ); section_leave $?; fi
+if section s0_reverse; then set +e; ( section_enter
+# B284 (docs/SESSION0_REVERSE_PIPES.md): session 0 reaches the ncalrpc endpoint of a program in a user's session, as on
+# Windows, whose \RPC Control is one directory: T1-T8. The user's server impersonates the SYSTEM client at the level
+# Windows gives (W3: identification for a server without SeImpersonatePrivilege). Session 0's names keep their first
+# holder (R1, the remembered set in HKLM\System\WineExplorer\Session0LrpcNames); the session is the one the opener
+# launched into, else the only one that has the name (R2). T7's hung server is the user's wineserver stopped by
+# SIGSTOP (a real server that answers nothing; no lab hook).
+for b in 64 32; do
+    if [ $b = 64 ]; then CC=x86_64-w64-mingw32-gcc; else CC=i686-w64-mingw32-gcc; fi
+    $CC -O2 -Wall -o "$ROOT/probes/b284probe$b.exe" "$SRC/scripts/b284-reverse-probe.c" -lrpcrt4 -lwtsapi32 \
+        -ladvapi32 || fail "s0_reverse: cannot build the probe ($b)"
+    $CC -O2 -Wall -o "$ROOT/probes/wtsprobe$b.exe" "$SRC/scripts/wts-probe.c" -lwtsapi32 -ladvapi32 ||
+        fail "s0_reverse: cannot build the WTS probe ($b)"
+done
+RV="$M/drive_c/ProgramData/wexb284"
+mkdir -p "$RV" && cp "$ROOT/probes/b284probe64.exe" "$ROOT/probes/b284probe32.exe" "$RV/" && chmod 755 "$RV" "$RV"/*.exe ||
+    fail "s0_reverse: cannot place the probe in ProgramData"
+RVP="$RV/b284probe64.exe"
+RVKEY='HKLM\System\WineExplorer\Session0LrpcNames'
+rv_s0() { s0_wine "$RV/b284probe${RVB:-64}.exe" "$@" | tr -d '\r'; }   # a program of session 0 (LocalSystem)
+rv_user() { local u="$1"; shift; wine_as "$u" "$RVP" "$@" 2>/dev/null | tr -d '\r'; }
+rv_serve()   # user kind name secs [sddl]: the user's endpoint in the background, until it reports serving
+{
+    local u="$1" kind="$2" name="$3" out="$ROOT/b284-$1-$3.out" i
+    wine_as "$u" "$RVP" "serve-$kind" "$name" "$4" "${5:--}" > "$out" 2>/dev/null &
+    for i in $(seq 1 60); do grep -q '^serving=' "$out" 2>/dev/null && break; sleep 0.5; done
+    grep -q "^serving=$name" "$out" || { cat "$out" >&2; fail "s0_reverse: $u does not serve $name"; }
+}
+rv_log() { grep -a 'lrpc name\|x0:\|session0: pipe' "$ROOT/session0.log" | tail -${1:-8} >&2 || true; }
+rv_expect()   # check-name want-regex output
+{
+    grep -Eq "$2" <<<"$3" || { echo "$3" >&2; rv_log; fail "$1"; }
+    ok "$1"
+}
+rv_names() { s0_wine reg query "$RVKEY" 2>/dev/null | tr -d '\r' | grep -c 'REG_SZ' || true; }
+rv_has() { s0_wine reg query "$RVKEY" 2>/dev/null | tr -d '\r' | grep -qi "lrpc\\\\$1 "; }
+kill_servers
+el_up "$STD"
+RVSTD="$(wine_as "$STD" "$ROOT/probes/wtsprobe64.exe" own 2>/dev/null | tr -d '\r' | sed -n 's/^own session //p')"
+[ -n "$RVSTD" ] || fail "s0_reverse: no session for the standard user"
+
+# T1: a session 0 SYSTEM program calls the user's ncalrpc endpoint, default descriptor and the user's own; 64 and
+# 32 bit clients. T4 (the standard user's server): the bridged SYSTEM client is seen at identification
+rv_serve "$STD" rpc WexB284A 240
+rv_serve "$STD" rpc WexB284O 240 'D:(A;;GA;;;OW)(A;;GA;;;SY)'
+rv_expect b284_t1_session0_calls_the_users_endpoint '^rpc=0$' "$(rv_s0 call-rpc WexB284A)"
+rv_expect b284_t1_32bit_session0_client '^rpc=0$' "$(RVB=32 rv_s0 call-rpc WexB284A)"
+rv_expect b284_t1_the_users_own_descriptor '^rpc=0$' "$(rv_s0 call-rpc WexB284O)"
+rv_expect b284_t4_standard_users_server_identifies_system '^call level=1 user=S-1-5-18 ' "$(cat "$ROOT/b284-$STD-WexB284A.out")"
+rv_expect b284_t4_identification_asked_stays_identification '^rpc=0$' "$(rv_s0 call-rpc WexB284A 1)"
+rv_serve "$STD" pipe 'lrpc\WexB284P' 240
+OUT="$(rv_s0 call-pipe 'lrpc\WexB284P' 2)"
+rv_expect b284_t1_pipe_open_takes_the_held_connection '^open=0 busy=1 server_session='"$RVSTD"' reply=y$' "$OUT"
+sleep 1
+rv_expect b284_t4_pipe_client_is_system_at_identification '^client level=1 user=S-1-5-18 .*pid=[0-9]+$' \
+    "$(cat "$ROOT/b284-$STD-lrpc\\WexB284P.out")"
+rv_expect b284_t1_32bit_pipe_client '^open=0 ' "$(RVB=32 rv_s0 call-pipe 'lrpc\WexB284P')"
+# not lrpc\: never looked for in a session
+rv_serve "$STD" pipe WexB284Plain 240
+rv_expect b284_r6_names_outside_lrpc_are_not_bridged '^open=2 ' "$(rv_s0 call-pipe WexB284Plain)"
+
+# T5 (R5): WaitNamedPipe answers absent at once (W2), present once the endpoint listens; the 1 ms poll loop's cost
+OUT="$(rv_s0 wait 'lrpc\WexB284None' 10000)"
+grep -Eq '^wait=2 ms=[0-9]+$' <<<"$OUT" && [ "$(sed -n 's/^wait=2 ms=//p' <<<"$OUT")" -lt 2000 ] ||
+    { echo "$OUT" >&2; rv_log; fail b284_t5_absent_name_fails_at_once; }
+ok b284_t5_absent_name_fails_at_once
+rv_expect b284_t5_present_name_waits_successfully '^wait=0 ' "$(rv_s0 wait 'lrpc\WexB284P' 5000)"
+OUT="$(rv_s0 poll 'lrpc\WexB284P' 2000)"
+US="$(sed -n 's/^poll=[0-9]* us_per_poll=//p' <<<"$OUT")"
+[ -n "$US" ] && [ "$US" -lt "${WEX_B284_POLL_BUDGET_US:-3000}" ] || { echo "$OUT" >&2; fail b284_t5_poll_loop_within_budget; }
+ok b284_t5_poll_loop_within_budget
+echo "b284: ${US} us per 1 ms WaitNamedPipe poll from session 0"
+
+# T6: an endpoint whose descriptor denies SYSTEM refuses session 0 (W1: ncalrpc 5; the pipe's wait succeeds and its
+# open fails with 5)
+rv_serve "$STD" rpc WexB284N 240 'D:(D;;GA;;;SY)(A;;GA;;;OW)(A;;GA;;;BA)'
+rv_expect b284_t6_rpc_deny_system_is_access_denied '^rpc=5$' "$(rv_s0 call-rpc WexB284N)"
+rv_serve "$STD" pipe 'lrpc\WexB284ND' 240 'D:(D;;GA;;;SY)(A;;GA;;;OW)'
+rv_expect b284_t6_pipe_wait_succeeds '^wait=0 ' "$(rv_s0 wait 'lrpc\WexB284ND' 5000)"
+rv_expect b284_t6_pipe_open_is_access_denied '^open=5 ' "$(rv_s0 call-pipe 'lrpc\WexB284ND')"
+
+# T2 (R1): a name a session 0 program made stays session 0's after it ends, also across a restart of session 0; the
+# set is in the machine registry, which a standard user cannot read
+rv_s0 create 'lrpc\WexB284S' 1 >/dev/null
+sleep 2
+rv_has WexB284S || { s0_wine reg query "$RVKEY" >&2; rv_log; fail b284_t2_session0_name_is_remembered; }
+ok b284_t2_session0_name_is_remembered
+! wine_as "$STD" reg query "$RVKEY" >/dev/null 2>&1 || fail b284_t2_standard_user_cannot_read_the_set
+ok b284_t2_standard_user_cannot_read_the_set
+rv_serve "$STD" pipe 'lrpc\WexB284S' 240
+rv_expect b284_t2_users_squatter_is_not_reached '^open=2 ' "$(rv_s0 call-pipe 'lrpc\WexB284S')"
+s0_stop; s0_start
+for i in $(seq 1 60); do rv_s0 wait 'lrpc\WexB284P' 1000 | grep -q '^wait=0' && break; sleep 0.5; done
+rv_expect b284_t2_the_set_survives_a_restart '^open=2 ' "$(rv_s0 call-pipe 'lrpc\WexB284S')"
+# C1: dynamic endpoints never enter the set
+N0="$(rv_names)"
+rv_expect b284_t2_dynamic_endpoints_made '^endpoints=5000 status=0' "$(rv_s0 endpoints 5000)"
+sleep 2
+[ "$(rv_names)" = "$N0" ] || { s0_wine reg query "$RVKEY" | head >&2; fail b284_t2_dynamic_endpoints_stay_out_of_the_set; }
+ok b284_t2_dynamic_endpoints_stay_out_of_the_set
+# an administrator deleting the value frees the name
+s0_wine reg delete "$RVKEY" /v 'lrpc\WexB284S' /f >/dev/null || fail "s0_reverse: cannot delete the value"
+rv_expect b284_t2_deleted_value_frees_the_name '^open=0 ' "$(rv_s0 call-pipe 'lrpc\WexB284S')"
+
+# T8 (R1): a name whose image is gone leaves the set at the next lookup (logged), and the user's endpoint is reached
+cp "$RVP" "$RV/b284gone.exe"
+s0_wine "$RV/b284gone.exe" create 'lrpc\WexB284G' 1 >/dev/null
+sleep 2
+rv_has WexB284G || fail b284_t8_image_name_remembered
+rv_serve "$STD" pipe 'lrpc\WexB284G' 240
+rv_expect b284_t8_while_the_image_exists_not_reached '^open=2 ' "$(rv_s0 call-pipe 'lrpc\WexB284G')"
+rm -f "$RV/b284gone.exe"
+rv_expect b284_t8_image_gone_name_is_reached '^open=0 ' "$(rv_s0 call-pipe 'lrpc\WexB284G')"
+grep -aq 'WexB284G: its image is gone' "$ROOT/session0.log" || { rv_log; fail b284_t8_eviction_logged; }
+ok b284_t8_eviction_logged
+s0_stop; s0_start
+! rv_has WexB284G || fail b284_t8_gone_after_restart
+ok b284_t8_gone_after_restart
+
+# T2, the full set: gone images go first; with none left to evict, a name outside the set is refused, logged once
+s0_wine reg delete "$RVKEY" /f >/dev/null 2>&1 || true
+rv_fill()
+{
+    local i
+    { echo; echo '[System\\WineExplorer\\Session0LrpcNames] 0'
+      for i in $(seq 1 4093); do echo "\"lrpc\\\\WexFill$i\"=\"/bin/sh\""; done
+      for i in 1 2 3; do echo "\"lrpc\\\\WexGone$i\"=\"/nonexistent/b284/gone$i.exe\""; done; } >> "$M/system.reg"
+}
+hive_edit rv_fill
+[ "$(rv_names)" = 4096 ] || fail "s0_reverse: the set was not filled ($(rv_names))"
+rv_s0 create 'lrpc\WexB284F1' 1 >/dev/null
+sleep 2
+rv_has WexB284F1 && ! rv_has WexGone1 && [ "$(rv_names)" = 4094 ] || { echo "names: $(rv_names)" >&2; rv_log; fail b284_t2_full_set_evicts_gone_images_first; }
+ok b284_t2_full_set_evicts_gone_images_first
+rv_s0 create 'lrpc\WexB284F2' 1 >/dev/null; rv_s0 create 'lrpc\WexB284F3' 1 >/dev/null
+rv_s0 create 'lrpc\WexB284F4' 1 >/dev/null; rv_s0 create 'lrpc\WexB284F5' 1 >/dev/null
+sleep 2
+! rv_has WexB284F4 && [ "$(rv_names)" = 4096 ] || { echo "names: $(rv_names)" >&2; fail b284_t2_full_set_refuses_new_names; }
+[ "$(grep -ac 'remembered set of lrpc names is full' "$ROOT/session0.log")" = 1 ] || { rv_log; fail b284_t2_full_set_logged_once; }
+ok b284_t2_full_set_refuses_new_names
+s0_wine reg delete "$RVKEY" /f >/dev/null 2>&1 || true
+
+# T3 (R2): two sessions hold the name; the launcher reaches the session it launched into; no fall-through; two
+# holders without a record are not found; a lone holder is reached
+el_up "$ADM"
+RVADM="$(wine_as "$ADM" "$ROOT/probes/wtsprobe64.exe" own 2>/dev/null | tr -d '\r' | sed -n 's/^own session //p')"
+[ -n "$RVADM" ] && [ "$RVADM" != "$RVSTD" ] || fail "s0_reverse: no second session ($RVADM)"
+install -d -o "$STD" "$(getent passwd "$STD" | cut -d: -f6)/.wine/drive_c/users/$STD" 2>/dev/null || true
+install -d -o "$ADM" "$(getent passwd "$ADM" | cut -d: -f6)/.wine/drive_c/users/$ADM" 2>/dev/null || true
+rv_serve "$ADM" pipe 'lrpc\WexB284P' 240   # now both sessions hold lrpc\WexB284P
+rv_expect b284_t3_two_holders_no_record_not_found '^open=2 ' "$(rv_s0 call-pipe 'lrpc\WexB284P')"
+grep -aq 'held by more than one session' "$ROOT/session0.log" || { rv_log; fail b284_t3_two_holders_logged; }
+ok b284_t3_two_holders_logged
+RVCMD='C:\ProgramData\wexb284\b284probe64.exe create lrpc\WexB284Dummy 4'
+OUT="$(rv_s0 launch-call "$RVADM" "$RVCMD" 'lrpc\WexB284P')"
+rv_expect b284_t3_launcher_reaches_its_session '^open=0 busy=1 server_session='"$RVADM"' ' "$OUT"
+OUT="$(rv_s0 launch-call "$RVADM" "$RVCMD" 'lrpc\WexB284P' close)"
+rv_expect b284_t3_record_outlives_closed_handles '^open=0 busy=1 server_session='"$RVADM"' ' "$OUT"
+OUT="$(rv_s0 launch-call "$RVADM" "$RVCMD" 'lrpc\WexB284A')"   # only the standard user's session has it
+rv_expect b284_t3_no_fall_through '^open=2 ' "$OUT"
+rv_expect b284_t3_lone_holder_is_reached '^open=0 ' "$(rv_s0 call-pipe 'lrpc\WexB284O')"
+el_down "$ADM"
+rv_expect b284_t3_stale_record_gone_and_lone_holder '^open=0 busy=1 server_session='"$RVSTD"' ' \
+    "$(rv_s0 call-pipe 'lrpc\WexB284P')"
+
+# T7: the user's server answers nothing (stopped): session 0's open and wait end after 5 s, nothing in session 0
+# waits meanwhile, 257 calls hit the in-flight cap, and the link stays up
+SRVP="$(server_pid "$STD")"
+[ -n "$SRVP" ] || fail "s0_reverse: no server of the standard user"
+kill -STOP "$SRVP"
+rv_s0 create 'lrpc\WexB284Local' 30 > "$ROOT/b284-local.out" &
+T0=$(date +%s)
+OUT="$(rv_s0 call-pipe 'lrpc\WexB284P')"
+T1=$(( $(date +%s) - T0 ))
+grep -q '^open=2 ' <<<"$OUT" && [ $T1 -ge 4 ] && [ $T1 -le 15 ] || { kill -CONT "$SRVP"; echo "$OUT ($T1 s)" >&2; rv_log; fail b284_t7_hung_server_open_fails_after_the_timeout; }
+ok b284_t7_hung_server_open_fails_after_the_timeout
+OUT="$(rv_s0 wait 'lrpc\WexB284Q' 20000)"
+grep -Eq '^wait=2 ms=([4-9][0-9]{3}|1[0-4][0-9]{3})$' <<<"$OUT" || { kill -CONT "$SRVP"; echo "$OUT" >&2; fail b284_t7_hung_server_wait_answers_absent; }
+ok b284_t7_hung_server_wait_answers_absent
+rv_expect b284_t7_session0_local_pipe_still_served '^open=0 |^open=231 ' "$(rv_s0 call-pipe 'lrpc\WexB284Local')"
+OUT="$(rv_s0 flood 'lrpc\WexB284H' 300)"
+grep -Eq '^flood busy=25[0-6] notfound=(4[4-9]|50) other=0 worst_ms=[0-9]{1,3}$' <<<"$OUT" ||
+    { kill -CONT "$SRVP"; echo "$OUT" >&2; rv_log; fail b284_t7_in_flight_cap_fails_at_once; }
+ok b284_t7_in_flight_cap_fails_at_once
+sleep 6
+kill -CONT "$SRVP"
+sleep 2
+rv_expect b284_t7_link_up_after_late_replies '^open=0 ' "$(rv_s0 call-pipe 'lrpc\WexB284A')"
+pgrep -u "$S0U" -x wineserver >/dev/null || fail b284_t7_session0_survives
+ok b284_t7_session0_survives
+
+pkill -u "$STD" -f b284probe 2>/dev/null || true
+pkill -u "$ADM" -f b284probe 2>/dev/null || true
+pkill -u "$S0U" -f b284probe 2>/dev/null || true
+el_down "$STD"
+rm -rf "$RV"
 kill_servers
 true; ); section_leave $?; fi
 if section s0_xsection; then set +e; ( section_enter

@@ -1,0 +1,417 @@
+/*
+ * B284 probe: session 0 reaches a user's ncalrpc endpoint (docs/SESSION0_REVERSE_PIPES.md, tests T1-T8)
+ *
+ * Copyright 2026 WineExplorer contributors
+ *
+ * This program is free software; you can redistribute it and/or modify it under the terms of the GNU General Public
+ * License as published by the Free Software Foundation; either version 2 of the License, or (at your option) any
+ * later version.
+ *
+ * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied
+ * warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for more
+ * details.
+ *
+ * You should have received a copy of the GNU General Public License along with this program; if not, write to the
+ * Free Software Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301, USA.
+ */
+
+/* Output is key=value lines on stdout (flushed), for scripts/test_sysrun_server.sh, section s0_reverse.
+ *
+ *   serve-rpc EP SECS [SDDL]       ncalrpc endpoint EP; "serving=EP", then per call "call level=L user=SID session=S"
+ *   serve-pipe NAME SECS [SDDL]    \\.\pipe\NAME, accepting; per client "client level=L user=SID session=S pid=P"
+ *   call-rpc EP [LEVEL]            RpcMgmtIsServerListening over ncalrpc:[EP] at LEVEL (1 identify, 2 impersonate,
+ *                                  0 anonymous): "rpc=STATUS"
+ *   call-pipe NAME [LEVEL]         as rpcrt4 opens: open, on ERROR_PIPE_BUSY wait (default wait) and open again:
+ *                                  "open=ERROR busy=N server_session=S"
+ *   wait NAME MS                   WaitNamedPipe: "wait=ERROR ms=ELAPSED"
+ *   poll NAME COUNT                COUNT WaitNamedPipe(1 ms) calls: "poll=ERROR-of-last us_per_poll=N"
+ *   create NAME SECS               one instance of \\.\pipe\NAME, held: "created=ERROR"
+ *   endpoints COUNT                COUNT dynamic ncalrpc endpoints (RpcServerUseProtseq, no name): "endpoints=N"
+ *   launch-call SESSION CMD NAME [close]   launch CMD into SESSION, then call-pipe NAME: "launch=ERROR", "open=..."
+ *   flood PREFIX COUNT             one open each of PREFIX0..: "flood busy=N notfound=N other=N worst_ms=N"
+ */
+
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#include <rpc.h>
+#include <sddl.h>
+#include <wtsapi32.h>
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+static void say( const char *fmt, ... )
+{
+    va_list ap;
+
+    va_start( ap, fmt );
+    vprintf( fmt, ap );
+    va_end( ap );
+    putchar( '\n' );
+    fflush( stdout );
+}
+
+static void token_facts( HANDLE token, int *level, char *user, size_t size, DWORD *session )
+{
+    BYTE buf[512];
+    DWORD len;
+    TOKEN_TYPE type = TokenPrimary;
+    SECURITY_IMPERSONATION_LEVEL lvl = SecurityAnonymous;
+    char *sid = NULL;
+
+    *level = -1;
+    *session = (DWORD)-1;
+    strcpy( user, "?" );
+    if (GetTokenInformation( token, TokenType, &type, sizeof(type), &len ) && type == TokenImpersonation &&
+        GetTokenInformation( token, TokenImpersonationLevel, &lvl, sizeof(lvl), &len ))
+        *level = lvl;
+    if (GetTokenInformation( token, TokenUser, buf, sizeof(buf), &len ) &&
+        ConvertSidToStringSidA( ((TOKEN_USER *)buf)->User.Sid, &sid ))
+    {
+        snprintf( user, size, "%s", sid );
+        LocalFree( sid );
+    }
+    GetTokenInformation( token, TokenSessionId, session, sizeof(*session), &len );
+}
+
+static void thread_facts( int *level, char *user, size_t size, DWORD *session )
+{
+    HANDLE token;
+
+    if (!OpenThreadToken( GetCurrentThread(), TOKEN_QUERY, TRUE, &token ))
+    {
+        *level = -(int)GetLastError();
+        strcpy( user, "-" );
+        *session = (DWORD)-1;
+        return;
+    }
+    token_facts( token, level, user, size, session );
+    CloseHandle( token );
+}
+
+static SECURITY_ATTRIBUTES *sa_from( const char *sddl, SECURITY_ATTRIBUTES *sa )
+{
+    PSECURITY_DESCRIPTOR sd = NULL;
+
+    if (!sddl || !*sddl || !strcmp( sddl, "-" )) return NULL;
+    if (!ConvertStringSecurityDescriptorToSecurityDescriptorA( sddl, SDDL_REVISION_1, &sd, NULL ))
+    {
+        say( "sddl=%lu", GetLastError() );
+        exit( 1 );
+    }
+    sa->nLength = sizeof(*sa);
+    sa->lpSecurityDescriptor = sd;
+    sa->bInheritHandle = FALSE;
+    return sa;
+}
+
+static int __stdcall auth_fn( RPC_BINDING_HANDLE client, unsigned long op, RPC_STATUS *status )
+{
+    char user[256];
+    int level;
+    DWORD session;
+    RPC_STATUS st;
+
+    if ((st = RpcImpersonateClient( client ))) say( "call impersonate=%ld", st );
+    else
+    {
+        thread_facts( &level, user, sizeof(user), &session );
+        RpcRevertToSelf();
+        say( "call level=%d user=%s session=%ld", level, user, (long)session );
+    }
+    *status = RPC_S_OK;
+    return TRUE;
+}
+
+static int serve_rpc( const char *ep, int secs, const char *sddl )
+{
+    SECURITY_ATTRIBUTES sa;
+    SECURITY_ATTRIBUTES *psa = sa_from( sddl, &sa );
+    RPC_STATUS st;
+
+    if ((st = RpcServerUseProtseqEpA( (RPC_CSTR)"ncalrpc", RPC_C_PROTSEQ_MAX_REQS_DEFAULT, (RPC_CSTR)ep,
+                                      psa ? psa->lpSecurityDescriptor : NULL )))
+    {
+        say( "serving=error %ld", st );
+        return 1;
+    }
+    RpcServerRegisterAuthInfoA( NULL, RPC_C_AUTHN_WINNT, NULL, NULL );
+    RpcMgmtSetAuthorizationFn( auth_fn );
+    if ((st = RpcServerListen( 1, RPC_C_LISTEN_MAX_CALLS_DEFAULT, TRUE )))
+    {
+        say( "serving=error %ld", st );
+        return 1;
+    }
+    say( "serving=%s", ep );
+    Sleep( secs * 1000 );
+    RpcMgmtStopServerListening( NULL );
+    return 0;
+}
+
+static int call_rpc( const char *ep, int level )
+{
+    RPC_CSTR str = NULL;
+    RPC_BINDING_HANDLE b = NULL;
+    RPC_SECURITY_QOS qos = { RPC_C_SECURITY_QOS_VERSION, RPC_C_QOS_CAPABILITIES_DEFAULT, RPC_C_QOS_IDENTITY_STATIC,
+                             RPC_C_IMP_LEVEL_IMPERSONATE };
+    RPC_STATUS st;
+
+    qos.ImpersonationType = level == 0 ? RPC_C_IMP_LEVEL_ANONYMOUS : level == 1 ? RPC_C_IMP_LEVEL_IDENTIFY
+                                                                                : RPC_C_IMP_LEVEL_IMPERSONATE;
+    RpcStringBindingComposeA( NULL, (RPC_CSTR)"ncalrpc", NULL, (RPC_CSTR)ep, NULL, &str );
+    if ((st = RpcBindingFromStringBindingA( str, &b )))
+    {
+        say( "rpc=%ld", st );
+        return 1;
+    }
+    RpcBindingSetAuthInfoExA( b, NULL, RPC_C_AUTHN_LEVEL_PKT_PRIVACY, RPC_C_AUTHN_WINNT, NULL, 0, &qos );
+    st = RpcMgmtIsServerListening( b );
+    say( "rpc=%ld", st );
+    RpcBindingFree( &b );
+    RpcStringFreeA( &str );
+    return 0;
+}
+
+static void pipe_path( char *path, size_t n, const char *name )
+{
+    snprintf( path, n, "\\\\.\\pipe\\%s", name );
+}
+
+static int serve_pipe( const char *name, int secs, const char *sddl )
+{
+    char path[MAX_PATH], user[256];
+    SECURITY_ATTRIBUTES sa;
+    SECURITY_ATTRIBUTES *psa = sa_from( sddl, &sa );
+    DWORD start = GetTickCount(), got, session;
+    OVERLAPPED ov;
+    HANDLE h;
+    char c;
+    int level, first = 1;
+
+    pipe_path( path, sizeof(path), name );
+    while (GetTickCount() - start < (DWORD)secs * 1000)
+    {
+        h = CreateNamedPipeA( path, PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED, PIPE_TYPE_BYTE,
+                              PIPE_UNLIMITED_INSTANCES, 512, 512, 0, psa );
+        if (h == INVALID_HANDLE_VALUE)
+        {
+            say( "serving=error %lu", GetLastError() );
+            return 1;
+        }
+        if (first) say( "serving=%s", name );
+        first = 0;
+        memset( &ov, 0, sizeof(ov) );
+        ov.hEvent = CreateEventA( NULL, TRUE, FALSE, NULL );
+        if (!ConnectNamedPipe( h, &ov ) && GetLastError() == ERROR_IO_PENDING &&
+            WaitForSingleObject( ov.hEvent, secs * 1000 - (GetTickCount() - start) ) != WAIT_OBJECT_0)
+        {
+            CancelIo( h );
+            CloseHandle( h );
+            CloseHandle( ov.hEvent );
+            break;
+        }
+        ResetEvent( ov.hEvent );
+        if (ReadFile( h, &c, 1, NULL, &ov ) || GetLastError() == ERROR_IO_PENDING)
+            GetOverlappedResult( h, &ov, &got, TRUE );
+        {
+            ULONG csid = 0, cpid = 0;
+
+            GetNamedPipeClientSessionId( h, &csid );
+            GetNamedPipeClientProcessId( h, &cpid );
+            if (!ImpersonateNamedPipeClient( h ))
+                say( "client impersonate=%lu csession=%lu pid=%lu", GetLastError(), csid, cpid );
+            else
+            {
+                thread_facts( &level, user, sizeof(user), &session );
+                RevertToSelf();
+                say( "client level=%d user=%s session=%ld csession=%lu pid=%lu", level, user, (long)session, csid,
+                     cpid );
+            }
+        }
+        WriteFile( h, "y", 1, &got, NULL );
+        FlushFileBuffers( h );
+        DisconnectNamedPipe( h );
+        CloseHandle( h );
+        CloseHandle( ov.hEvent );
+    }
+    return 0;
+}
+
+static DWORD sqos_of( int level )
+{
+    return SECURITY_SQOS_PRESENT | (level == 0 ? SECURITY_ANONYMOUS : level == 1 ? SECURITY_IDENTIFICATION
+                                                                                  : SECURITY_IMPERSONATION);
+}
+
+static int call_pipe( const char *name, int level )
+{
+    char path[MAX_PATH], c = 0;
+    ULONG sid = (ULONG)-1;
+    DWORD err = 0, n;
+    HANDLE h;
+    int busy = 0;
+
+    pipe_path( path, sizeof(path), name );
+    for (;;)
+    {
+        h = CreateFileA( path, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING,
+                         level < 0 ? 0 : sqos_of( level ), NULL );
+        if (h != INVALID_HANDLE_VALUE) break;
+        err = GetLastError();
+        if (err != ERROR_PIPE_BUSY || busy++ >= 4) break;
+        if (!WaitNamedPipeA( path, NMPWAIT_USE_DEFAULT_WAIT ))
+        {
+            err = GetLastError();
+            break;
+        }
+    }
+    if (h == INVALID_HANDLE_VALUE)
+    {
+        say( "open=%lu busy=%d", err, busy );
+        return 0;
+    }
+    GetNamedPipeServerSessionId( h, &sid );
+    WriteFile( h, "x", 1, &n, NULL );
+    ReadFile( h, &c, 1, &n, NULL );
+    say( "open=0 busy=%d server_session=%lu reply=%c", busy, sid, c ? c : '-' );
+    CloseHandle( h );
+    return 0;
+}
+
+static int wait_pipe( const char *name, DWORD ms )
+{
+    char path[MAX_PATH];
+    DWORD start = GetTickCount();
+    BOOL ok;
+
+    pipe_path( path, sizeof(path), name );
+    ok = WaitNamedPipeA( path, ms );
+    say( "wait=%lu ms=%lu", ok ? 0 : GetLastError(), GetTickCount() - start );
+    return 0;
+}
+
+static int poll_pipe( const char *name, int count )
+{
+    char path[MAX_PATH];
+    LARGE_INTEGER f, a, b;
+    DWORD err = 0;
+    int i;
+
+    pipe_path( path, sizeof(path), name );
+    QueryPerformanceFrequency( &f );
+    QueryPerformanceCounter( &a );
+    for (i = 0; i < count; i++) err = WaitNamedPipeA( path, 1 ) ? 0 : GetLastError();
+    QueryPerformanceCounter( &b );
+    say( "poll=%lu us_per_poll=%lld", err, (b.QuadPart - a.QuadPart) * 1000000 / f.QuadPart / (count ? count : 1) );
+    return 0;
+}
+
+static int create_pipe( const char *name, int secs )
+{
+    char path[MAX_PATH];
+    HANDLE h;
+
+    pipe_path( path, sizeof(path), name );
+    h = CreateNamedPipeA( path, PIPE_ACCESS_DUPLEX, PIPE_TYPE_BYTE, PIPE_UNLIMITED_INSTANCES, 512, 512, 0, NULL );
+    say( "created=%lu", h == INVALID_HANDLE_VALUE ? GetLastError() : 0 );
+    if (h != INVALID_HANDLE_VALUE) Sleep( secs * 1000 );
+    return 0;
+}
+
+static int endpoints( int count )
+{
+    RPC_BINDING_VECTOR *v = NULL;
+    RPC_STATUS st = 0;
+    int i;
+
+    for (i = 0; i < count && !st; i++) st = RpcServerUseProtseqA( (RPC_CSTR)"ncalrpc", 1, NULL );
+    if (!RpcServerInqBindings( &v )) RpcBindingVectorFree( &v );
+    say( "endpoints=%d status=%ld", i, st );
+    return 0;
+}
+
+/* T7: COUNT opens of PREFIX0..PREFIX<COUNT-1>, one each, never waited for: how many came back busy (a call
+ * started), how many not found, how many other, and the slowest open */
+static int flood( const char *prefix, int count )
+{
+    char path[MAX_PATH];
+    DWORD start, worst = 0, err;
+    int i, busy = 0, notfound = 0, other = 0;
+    HANDLE h;
+
+    for (i = 0; i < count; i++)
+    {
+        snprintf( path, sizeof(path), "\\\\.\\pipe\\%s%d", prefix, i );
+        start = GetTickCount();
+        h = CreateFileA( path, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING, 0, NULL );
+        err = h == INVALID_HANDLE_VALUE ? GetLastError() : 0;
+        if (GetTickCount() - start > worst) worst = GetTickCount() - start;
+        if (h != INVALID_HANDLE_VALUE) CloseHandle( h );
+        if (err == ERROR_PIPE_BUSY) busy++;
+        else if (err == ERROR_FILE_NOT_FOUND) notfound++;
+        else other++;
+    }
+    say( "flood busy=%d notfound=%d other=%d worst_ms=%lu", busy, notfound, other, worst );
+    return 0;
+}
+
+/* T3 (R2): a session 0 program launches CMDLINE into SESSION (B216: WTSQueryUserToken, CreateProcessAsUser), closes
+ * the launch's handles at once when asked (C2), then opens NAME as call-pipe does */
+static int launch_call( DWORD session, const char *cmdline, const char *name, int close_first )
+{
+    STARTUPINFOA si;
+    PROCESS_INFORMATION pi;
+    HANDLE token;
+    char cmd[1024];
+
+    if (!WTSQueryUserToken( session, &token ))
+    {
+        say( "launch=%lu", GetLastError() );
+        return 0;
+    }
+    memset( &si, 0, sizeof(si) );
+    si.cb = sizeof(si);
+    snprintf( cmd, sizeof(cmd), "%s", cmdline );
+    if (!CreateProcessAsUserA( token, NULL, cmd, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi ))
+    {
+        say( "launch=%lu", GetLastError() );
+        CloseHandle( token );
+        return 0;
+    }
+    CloseHandle( token );
+    if (close_first)
+    {
+        CloseHandle( pi.hThread );
+        CloseHandle( pi.hProcess );
+    }
+    say( "launch=0 pid=%lu", pi.dwProcessId );
+    Sleep( 2000 );
+    call_pipe( name, -1 );
+    if (!close_first)
+    {
+        CloseHandle( pi.hThread );
+        CloseHandle( pi.hProcess );
+    }
+    return 0;
+}
+
+int main( int argc, char **argv )
+{
+    const char *cmd = argc > 1 ? argv[1] : "";
+
+    if (!strcmp( cmd, "flood" ) && argc > 3) return flood( argv[2], atoi( argv[3] ) );
+    if (!strcmp( cmd, "launch-call" ) && argc > 4)
+        return launch_call( strtoul( argv[2], NULL, 0 ), argv[3], argv[4], argc > 5 && !strcmp( argv[5], "close" ) );
+    if (!strcmp( cmd, "serve-rpc" ) && argc > 3) return serve_rpc( argv[2], atoi( argv[3] ), argc > 4 ? argv[4] : NULL );
+    if (!strcmp( cmd, "serve-pipe" ) && argc > 3)
+        return serve_pipe( argv[2], atoi( argv[3] ), argc > 4 ? argv[4] : NULL );
+    if (!strcmp( cmd, "call-rpc" ) && argc > 2) return call_rpc( argv[2], argc > 3 ? atoi( argv[3] ) : 2 );
+    if (!strcmp( cmd, "call-pipe" ) && argc > 2) return call_pipe( argv[2], argc > 3 ? atoi( argv[3] ) : -1 );
+    if (!strcmp( cmd, "wait" ) && argc > 3) return wait_pipe( argv[2], strtoul( argv[3], NULL, 0 ) );
+    if (!strcmp( cmd, "poll" ) && argc > 3) return poll_pipe( argv[2], atoi( argv[3] ) );
+    if (!strcmp( cmd, "create" ) && argc > 3) return create_pipe( argv[2], atoi( argv[3] ) );
+    if (!strcmp( cmd, "endpoints" ) && argc > 2) return endpoints( atoi( argv[2] ) );
+    fprintf( stderr, "usage: see the source\n" );
+    return 2;
+}
