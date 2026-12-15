@@ -116,14 +116,20 @@ It comes right after both `OneSettingsManager` factory lookups fail on the view 
 `1ea95298-8257-597f-ac75-a3052e439cab`), so the working reading is that a static constructor wraps that factory and gets
 null. XamlShim's missing `IReferenceTracker` (asked of the `PropertyMetadata` just before) is probably not the cause.
 
-On Windows the class is registered (`ActivatableClassId` in `HKLM\...\WindowsRuntime`, in an OS-internal shell DLL that
-is loaded into the Store at start), but a 25 s trace of all 4431 lookups never asks for it, and that DLL's
-`DllGetActivationFactory` is never called. The view thread's first lookups differ too (thread pool, timers and
-`UIElement` before `CoreWindow`, against `CoreApplication`, `AppInfo`, `DispatcherQueue`, `Application` and then
-OneSettings on Wine). The likely reason is that the host's Store has settings saved from earlier starts and a fresh Wine
-prefix has none. Not verified. The class has no public metadata, so the next step is tracing a first start on Windows
-(after resetting the Store's local data, which needs the owner's OK) to see how the Store uses it, and then a small Wine
-class that reports no settings.
+On Windows the class is registered (`ActivatableClassId` in `HKLM\...\WindowsRuntime`, in an OS-internal shell DLL; on
+Windows 10 19045 as well as on the Windows 11 host), but the Store does not ask for it while it starts. The first traces
+attached only after the activation had returned and missed the start, so `wintrace` got `WINTRACE_EARLY` (the package
+starts suspended through `IPackageDebugSettings`, and the trace begins at the first instruction). With it (host, Store
+22611.1401.8.0, 25 s), the view thread asks for `CoreDispatcher`, `FrameworkView`, `CoreApplication`, `PropertyValue`,
+`Uri`, `UISettings`, `DispatcherQueue`, `Application`, `CoreApplication`, then `PropertyMetadata` and `DependencyProperty`:
+no `AppInfo` and no `OneSettingsManager`. The shell DLL's `DllGetActivationFactory` is called three times, later and on
+another thread, for other classes (`ApiInformation` and two start-screen classes). On Wine the view thread asks for
+`CoreApplication`, `AppInfo`, `DispatcherQueue`, `Application`, then `OneSettingsManager` twice, then `PropertyMetadata`.
+Saved settings are not the reason either: on the Windows 10 lab VM, with the Store's local, cache, temporary and roaming
+data moved aside (the `Settings` folder must stay, or the activation fails with 0x80040904), the Store (22611.1401.10.0)
+did not ask for it either. So the Store takes a branch on Wine that it does not take on Windows, before the `App`
+constructor; the `AppInfo` lookup, which Windows does not make, is the first sign of it. The next step is to find what the
+Store checks there (what it reads from `CoreApplication` and the activation), not to provide the class.
 
 ## Where missing pieces come from
 
