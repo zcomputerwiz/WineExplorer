@@ -36,6 +36,9 @@
  *   watch NAME SECS                WaitNamedPipe(1 ms) until it succeeds: "watch=0 polls=N prev2=MS prev1=MS last=MS"
  *   plain NAME                     CreateFile, WaitNamedPipe, CreateFile: "plain first=E wait=E second=E"
  *   abandon NAME                   CreateFile, WaitNamedPipe, then no open for 8 s: "plain first=E wait=E abandoned"
+ *   steal NAME                     CreateFile, WaitNamedPipe, then a second thread on a privilege-less copy of the
+ *                                  token opens, then the first opens again (rpcrt4's loop, 5 tries):
+ *                                  "steal first=E wait=E other=E own=E"
  * serve-pipe reports "serving=NAME at=MS" (wall-clock milliseconds, as watch's).
  */
 
@@ -363,6 +366,73 @@ static int plain_open( const char *name, int abandon )
     return 0;
 }
 
+/* T9 with R1 (the reviewer's): the end held for thread A's open must not go to thread B of the same process on
+ * another token (a copy without privileges, so its description differs); B's open is a fresh one (busy), and A
+ * still connects by opening again as rpcrt4 does */
+struct steal_ctx
+{
+    const char *path;
+    DWORD err;
+};
+
+static DWORD WINAPI steal_thread( void *arg )
+{
+    struct steal_ctx *ctx = arg;
+    HANDLE own, restricted, imp, h;
+
+    ctx->err = 0xdead;
+    if (!OpenProcessToken( GetCurrentProcess(), TOKEN_ALL_ACCESS, &own )) return 0;
+    if (CreateRestrictedToken( own, DISABLE_MAX_PRIVILEGE, 0, NULL, 0, NULL, 0, NULL, &restricted ) &&
+        DuplicateTokenEx( restricted, TOKEN_ALL_ACCESS, NULL, SecurityImpersonation, TokenImpersonation, &imp ))
+    {
+        if (SetThreadToken( NULL, imp ))
+        {
+            h = CreateFileA( ctx->path, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING, 0, NULL );
+            ctx->err = h == INVALID_HANDLE_VALUE ? GetLastError() : 0;
+            if (h != INVALID_HANDLE_VALUE) CloseHandle( h );
+            RevertToSelf();
+        }
+        CloseHandle( imp );
+        CloseHandle( restricted );
+    }
+    CloseHandle( own );
+    return 0;
+}
+
+static int steal_open( const char *name )
+{
+    char path[MAX_PATH];
+    struct steal_ctx ctx;
+    DWORD first, waited, own = 0, tries = 0, n;
+    HANDLE h, thread;
+
+    pipe_path( path, sizeof(path), name );
+    h = CreateFileA( path, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING, 0, NULL );
+    first = h == INVALID_HANDLE_VALUE ? GetLastError() : 0;
+    if (h != INVALID_HANDLE_VALUE) CloseHandle( h );
+    waited = WaitNamedPipeA( path, NMPWAIT_USE_DEFAULT_WAIT ) ? 0 : GetLastError();
+    ctx.path = path;
+    thread = CreateThread( NULL, 0, steal_thread, &ctx, 0, NULL );
+    WaitForSingleObject( thread, 20000 );
+    CloseHandle( thread );
+    for (;;)
+    {
+        tries++;
+        h = CreateFileA( path, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING, 0, NULL );
+        if (h != INVALID_HANDLE_VALUE) { own = 0; break; }
+        own = GetLastError();
+        if (own != ERROR_PIPE_BUSY || tries >= 5) break;
+        WaitNamedPipeA( path, NMPWAIT_USE_DEFAULT_WAIT );
+    }
+    if (h != INVALID_HANDLE_VALUE)
+    {
+        WriteFile( h, "x", 1, &n, NULL );
+        CloseHandle( h );
+    }
+    say( "steal first=%lu wait=%lu other=%lu own=%lu", first, waited, ctx.err, own );
+    return 0;
+}
+
 static int serve_pipe( const char *name, int secs, const char *sddl )
 {
     char path[MAX_PATH], user[256];
@@ -646,6 +716,7 @@ int main( int argc, char **argv )
     if (!strcmp( cmd, "watch" ) && argc > 3) return watch_pipe( argv[2], atoi( argv[3] ) );
     if (!strcmp( cmd, "plain" ) && argc > 2) return plain_open( argv[2], 0 );
     if (!strcmp( cmd, "abandon" ) && argc > 2) return plain_open( argv[2], 1 );
+    if (!strcmp( cmd, "steal" ) && argc > 2) return steal_open( argv[2] );
     if (!strcmp( cmd, "launch-call" ) && argc > 4)
         return launch_call( strtoul( argv[2], NULL, 0 ), argv[3], argv[4], argc > 5 && !strcmp( argv[5], "close" ) );
     if (!strcmp( cmd, "serve-rpc" ) && argc > 3) return serve_rpc( argv[2], atoi( argv[3] ), argc > 4 ? argv[4] : NULL );

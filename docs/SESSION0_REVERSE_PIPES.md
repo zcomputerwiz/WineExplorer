@@ -14,6 +14,12 @@ amendments the code needed, sent to the orchestrator before the code:
   The orchestrator approved A1 with two conditions: the held end goes only to a retry from the same process, for
   the same name, with no more access and the same SQOS (anything else gets a fresh open); one nobody claims within
   5 s, or whose process ends first, is closed, freeing the user's instance, and logged once per name. S9, T9.
+  **R1 (the reviewer's review of the final code, 2026-12-15):** the X open describes the opening thread's token
+  (impersonated or not), so the end held for it is bound to that identity. The open keeps its description
+  (`op->desc`), and a retry takes the held end only if `x_describe_caller` of the retrying thread matches it byte
+  for byte. Otherwise the retry is a fresh open. Without this, thread B of the same process, impersonating a user,
+  could take the end that was opened for SYSTEM thread A. T9 has the case: a second thread on another token gets
+  busy (a fresh open), and the first thread still connects.
 - **A2, found answers serve one second.** Click-to-Run polls `WaitNamedPipe` every millisecond; a fan-out per
   poll would be 1000 X round trips a second per session. A found answer (one holder, or two) serves the polls and
   opens of the next second. An absent answer fails the poll at once with error 2 (W2) and is not reused, so a poll
@@ -197,9 +203,11 @@ outward:
   - **Static names only (draft 5, the reviewer's C1).** rpcrt4 names every dynamic `ncalrpc` endpoint
     `LRPC%08lx.%08lx` (process id, counter: `dlls/rpcrt4/rpc_transport.c:216`). Every service start, restart and COM
     apartment makes new ones, never reused. They need no remembering: while their process lives, session 0 holds
-    them and `find_object` answers first, and once it ends the endpoint mapper no longer hands them out. A name of
-    that exact form (`LRPC`, 8 hex digits, `.`, 8 hex digits) is never added. B17's per-server names are not added
-    either (they are refused outright, below). Without this, restarts alone would fill the set on a long-running
+    them and `find_object` answers first, and once it ends the endpoint mapper no longer hands them out. As built
+    (N1, the reviewer's correction): `is_lrpc_pipe_name` drops every name that begins with `LRPC` or `OLE_`, not
+    only the exact dynamic form, along with `epmapper`, `irpcss`, `irot` and `lsasspirpc`. Such names are never
+    added, and they are not bridged in either direction, forward or reverse. B17's per-server names are refused the
+    same way (below), and so are COM's per-apartment `OLE_` endpoints (S11). Without this, restarts alone would fill the set on a long-running
     machine and turn B284 off for every other name.
   - **Storage (draft 5, the reviewer's recommendation):** a key in session 0's machine registry,
     `HKLM\System\WineExplorer\Session0LrpcNames`. Each value is named after an endpoint name, and its data
@@ -457,6 +465,8 @@ What remains, each with its reason:
 | S9 | A1 (draft 6): the first open of a reverse `lrpc\` name | opens at once | `ERROR_PIPE_BUSY` once; the open after `WaitNamedPipe` takes the connected end held for it | Wine's server answers an open at once and cannot wait for another server. Busy is a documented answer every pipe client handles (rpcrt4 waits and opens again). The held end goes only to the same process, same name, no more access and the same SQOS; unclaimed, it is closed after 5 s or when the process ends, logged once per name (the orchestrator's conditions 1 and 2, T9). |
 | S10 | A2 (draft 6): presence after the name appeared or went | always current | a found answer (one holder or two) serves for up to 1 s; an open of a stale "present" gives not found and the next poll decides. An absent answer is never reused | One fan-out per poll at 1 ms would be 1000 round trips a second per session. Only found answers are reused, so a poll loop sees a new endpoint within two polls (T5). |
 
+| S11 | R6 as built (N1): names beginning with `LRPC` or `OLE_` | a service reaches a user's dynamic endpoints and COM apartments (callbacks to a user's objects) | never bridged, in either direction: no service-to-user COM callbacks, no dynamic endpoints across sessions | The rule is a prefix test (`is_lrpc_pipe_name`), kept narrow on purpose: dynamic names would fill R1's set and are owned by whoever runs first. It is lifted when a measured program needs a callback or a dynamic endpoint across sessions. |
+
 Not stricter, kept for the record: B17's per-server names (per-session rpcss endpoints, pid/OXID names,
 `lsasspirpc`) are not bridged outward. On Windows each is one machine-wide object, held by session 0's own service,
 so the first-holder rule (R1) gives the same answer.
@@ -517,7 +527,9 @@ so the first-holder rule (R1) gives the same answer.
   endpoint listening.
 - **T9** (A1, draft 6): a plain `CreateFile` of a reverse `lrpc\` name, no wait loop: one `ERROR_PIPE_BUSY`, then
   success after `WaitNamedPipe` (64 and 32 bit). An open that is never made again: the held end is closed after 5 s,
-  logged once, and the user's one listening instance serves the next client.
+  logged once, and the user's one listening instance serves the next client. R1: after the first thread's wait,
+  a second thread of the same process on another token (a copy without privileges) opens: busy, a fresh open, not
+  the first thread's end; the first thread then connects (`b284_t9_held_end_not_for_another_token`).
 - **T4b** (A3, the orchestrator's): two RPC connections to one endpoint back to back, and two at once (64 and 32
   bit): both served, both at identification.
 - **T6** (descriptor): a user's endpoint whose descriptor excludes SYSTEM refuses session 0's open with access denied

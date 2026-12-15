@@ -1224,6 +1224,8 @@ Wine branch `claude/impersonation-privilege-order` (off development 0b010a30). M
 | B | the same | `ImpersonateNamedPipeClient`, SYSTEM client | 2 |
 | C | a Low copy of the same token (B99's shape) | `SetThreadToken`, its High parent's token | 1 (identification) |
 | D | the same copy, before and after `SetTokenInformation(TokenIntegrityLevel)` to Medium or Low | — | SeImpersonatePrivilege and SeDebugPrivilege enabled before, disabled after; SeChangeNotifyPrivilege stays enabled |
+| E | a Low copy (its own token, a duplicate, and the High parent adjusting the copy) and a Medium copy: `AdjustTokenPrivileges` enabling a privilege | — | SeImpersonatePrivilege, SeDebugPrivilege and SeBackupPrivilege: success with `ERROR_NOT_ALL_ASSIGNED` (1300), and they stay disabled. SeShutdownPrivilege: enabled. Raising the copy back to High fails |
+| F | the Low copy after E | `SetThreadToken` and `ImpersonateNamedPipeClient` of its High parent | 1 |
 
 So the two paths behave the same, and with the privilege enabled the integrity cap does not apply. B99's Low copy got
 identification because the lowering had disabled the privilege. The earlier entries said "privilege enabled" for that
@@ -1237,6 +1239,14 @@ copy; that was wrong, and so was the order they put in.
   SeDebugPrivilege. Not measured, so unchanged: the other privileges a token may hold (SeBackup, SeRestore,
   SeTakeOwnership, SeLoadDriver, SeTcb and the rest), and whether raising the level re-enables anything (here it
   does not).
+- `server/token.c` (`token_adjust_privileges`, the reviewer's blocking finding on b6b361a0, rows E and F): a
+  token below High cannot enable SeImpersonatePrivilege, SeDebugPrivilege or SeBackupPrivilege. The call succeeds
+  with `STATUS_NOT_ALL_ASSIGNED` and the privilege stays disabled; disabling it is still allowed. Without this, a Low
+  copy could enable SeImpersonatePrivilege again on its own token or on a duplicate and, now that the privilege
+  comes first, get impersonation of its High parent: a Low-to-High escape that B99's old order did not have. Not
+  measured, so left adjustable below High: the other privileges (SeTcb, SeRestore, SeTakeOwnership, SeLoadDriver,
+  SeSecurity, SeCreateToken, SeAssignPrimaryToken, SeRelabel and the rest). Wine `claude/impersonation-privilege-order`
+  67f0a6da.
 - Route 4's case (a Low server holding SeImpersonatePrivilege impersonating a Medium client) stays closed by the
   lowering: a Low process made by lowering a token has the privilege disabled. A Low token made any other way with
   the privilege enabled would now impersonate. That follows row A's rule, but a Low server holding an enabled
@@ -1244,7 +1254,10 @@ copy; that was wrong, and so was the order they put in.
 - Tests: `dlls/advapi32/tests/security.c`. `test_impersonation_cap` (SetThreadToken and ImpersonateLoggedOnUser from
   a Low copy) still gives identification. The new `test_impersonation_cap_pipe` covers the pipe path: a server run
   with a copy lowered below the test's own level gets identification of the test's client, and the privilege states
-  after the lowering are checked. Suite `s0_reverse` T4: the elevated administrator's server gets level 2 from session
+  after the lowering are checked. It also covers rows E and F: the lowered child tries to enable the privilege on its
+  own token and on a duplicate, and the parent tries it on the lowered copy. Each expects `ERROR_NOT_ALL_ASSIGNED`
+  with the privilege still disabled, then identification by `SetThreadToken` of the parent's token and through the
+  pipe. With the refusal switched off, those checks fail (enabled, level 2 by both paths). Suite `s0_reverse` T4: the elevated administrator's server gets level 2 from session
   0's SYSTEM client, while the filtered and standard users' servers get 1.
 
 ## server: no way up from a copy of a token of higher integrity (B99 part 2: route 3 and pipe servers, 2026-11-24)
@@ -10645,7 +10658,8 @@ header; a lab that swaps only the wineserver must swap `wex-s0-run` too (found i
 - `server/registry.c`: the remembered set's key `HKLM\System\WineExplorer\Session0LrpcNames` (SYSTEM and
   Administrators only), its find/add/remove helpers, a save within a second of a change.
 - `server/session0_xpipe.c` (new), `server/Makefile.in`: session 0's side (the set, the queries with their 1 s cache,
-  the opens held 5 s for the opener's next open, the 5 s reply timeout) and a user's server's side (`x_pipe_serve`:
+  the opens held 5 s for the opener's next open, which takes the held end only with the same access, quality of
+  service and token description, byte for byte, as the reviewer's R1 asks; the 5 s reply timeout) and a user's server's side (`x_pipe_serve`:
   `link_bound_token`, a socket pair, `pipe_bridge_accept` reversed, the reply with one descriptor).
 - `server/session0_x.c`, `session0_x.h`: dispatch of the two calls, `x_peer_reply_fd`, `x_peers_list`. `x_build`
   now reads which request types carry a caller's description from a table indexed by type (`x_type_desc`), and a

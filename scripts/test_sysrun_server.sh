@@ -6996,6 +6996,10 @@ grep -aq 'WexB284T9: a connected end nobody claimed within 5 s was closed' "$ROO
     { rv_log; fail b284_t9_unclaimed_end_closed_and_logged; }
 ok b284_t9_unclaimed_end_closed_and_logged
 rv_expect b284_t9_instance_freed_after_the_expiry '^plain first=231 wait=0 second=0$' "$(rv_s0 plain 'lrpc\WexB284T9')"
+# R1 (the reviewer's): the end held for thread A's open goes only to an open by the same identity; thread B of the
+# same process on another token (a copy without privileges) gets a fresh open (busy), and A still connects
+rv_expect b284_t9_held_end_not_for_another_token '^steal first=231 wait=0 other=231 own=0$' \
+    "$(rv_s0 steal 'lrpc\WexB284T9')"
 
 # T6: an endpoint whose descriptor denies SYSTEM refuses session 0 (W1: ncalrpc 5; the pipe's wait succeeds and its
 # open fails with 5)
