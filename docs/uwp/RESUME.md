@@ -4,10 +4,12 @@ Copyright 2026 WineExplorer contributors
 -->
 # UWP track: where to resume (written 2026-11-13, updated 2026-11-14)
 
-**State on 2026-12-03:** the status table in README.md is current; the Windows App SDK (Notepad) work is in
-HANDOFF_NOTEPAD.md. The sections below are the state of 2026-11-14 and are kept for their commands and traps. Not
-started: app-service hosting for the Store (STORE_APP.md), the storage gaps listed under Next steps, the Copilot MSI
-and Office.
+**State on 2026-12-14:** the status table in README.md is current; the Windows App SDK (Notepad) work is in
+HANDOFF_NOTEPAD.md. The sections below are the state of 2026-11-14 and are kept for their commands and traps. App
+services are done (APP_SERVICES.md, phases 0 to 5 and the accept step; phase 4 shipped in batch 1228, phase 5 and the accept step go in batches 1229 and 1230); the
+consent window for packages and the server-side compatibility gate are done. Next: the Store (lab copy) on the finished
+app services (APP_SERVICES.md phase 6, STORE_APP.md). Not started: the storage gaps listed under Next steps, the
+Copilot MSI and Office.
 
 Read this first when the UWP work is picked up again. The status table is in `README.md` of this folder; the measured
 behaviour is in `tests/uwp/u1_1/README.md` and `tests/uwp/u1_3/README.md`.
@@ -52,7 +54,8 @@ session), which is under the stream commit on `development`. Different DLLs, but
 
 1. **Done 2026-11-14:** package resources (U1.6), 43 checks on Windows and Wine (`ViewResources`).
 2. **Done 2026-11-14:** suspend and resume (U1.1c), 25 checks on Windows and Wine (`ViewSuspend`, `plm.exe`).
-3. Installer signature check (so that Store-signed packages install), server-side compatibility gate.
+3. **Done:** installer signature check (so that Store-signed packages install), server-side compatibility gate,
+   app services (2026-12-14). Next: the Store (lab copy) on them.
 4. Smaller gaps: thumbnails, file queries, `KnownFolders`, pickers, `GetParentAsync`, `MapChanged` events of the
    settings, `GetPublisherCacheFolder`.
 5. `Windows.UI.Xaml`: `PLAN_XAML.md`. **Not started on purpose**, see the decisions below.
@@ -62,7 +65,7 @@ session), which is under the stream commit on `development`. Different DLLs, but
 
 ## Open decisions for the owner
 
-* Next piece (2026-11-21): MRT/PRI (U1.6), suspend/resume (U1.1c) and the installer signature check (`SIGNATURE_CHECK.md`: `appxsip`, `wexappx`; two Wine branches wait for a merge) are done. Left: the consent window for packages and the server-side compatibility gate, then the smaller storage gaps (thumbnails, file queries, `KnownFolders`, pickers, `GetParentAsync`). The XAML track runs on XamlShim 0.3.3 (Calculator flows pass); `tests/uwp/calculator/README.md` and `GAPS.md` are current.
+* Next piece (2026-11-21): MRT/PRI (U1.6), suspend/resume (U1.1c) and the installer signature check (`SIGNATURE_CHECK.md`: `appxsip`, `wexappx`; two Wine branches wait for a merge) are done. Left then: the consent window for packages and the server-side compatibility gate (both done since), then the smaller storage gaps (thumbnails, file queries, `KnownFolders`, pickers, `GetParentAsync`). The XAML track runs on XamlShim 0.3.3 (Calculator flows pass); `tests/uwp/calculator/README.md` and `GAPS.md` are current.
 * XAML (`PLAN_XAML.md`): is the Calculator the first target and may the installed Store package be used as a test
   oracle; is a .NET dependency acceptable if the native route stalls; XAML before or after Copilot and Office.
 
