@@ -10355,3 +10355,8 @@ WineExplorer `claude/uwp-appsvc-accept` (on `claude/uwp-xaml-bgactivated`, which
   `AppUnavailable` (Windows: 60 s for a provider whose `App` constructor does not return).
 - Tests: `broker/brokertest.c` (an open waits for a late accept; a provider that closes before it accepts gives
   AppUnavailable), `xaml/` (timing mode, `expected-windows-timing.txt`; `known-wine.txt` empty).
+
+Test: wexgpo3, WoW64 build, x64 and x86: brokertest ALL PASS (the late accept answered after 2.0 s, the refused open
+AppUnavailable), clienttest ALL PASS, the fixture's single-declarer package 71 of 71 stable lines and the default
+package 123 of 123 as on Windows, the XAML probe with the released XamlShim 0.3.14 38 of 38 with no known
+differences (Broken's open AppUnavailable, its process gone).
