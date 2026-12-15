@@ -8,6 +8,13 @@
  *   wintrace.exe AUMID SECONDS OUTFILE TARGET:LABEL[:MAXHITS[:R]] ...
  *   wintrace.exe exe:PATH SECONDS OUTFILE TARGET:LABEL[:MAXHITS[:R]] ...   (an unpackaged program, started suspended and attached)
  *
+ * With WINTRACE_EARLY set, an AUMID's package is set to start suspended (IPackageDebugSettings::EnableDebugging, with this program
+ * as the debugger, which only hands the process and thread ids on), so the trace begins at the first instruction instead of after
+ * the activation has returned. The setting is taken out as soon as the ids have arrived (or the wait for them has ended), and a
+ * helper that finds no tracer waiting lets the program run and takes the setting out itself.
+ * Recovery, if a package is ever left starting suspended (its program never shows): wintrace.exe --pdbg-off AUMID
+ * (or the debugging tools' plmdebug /disableDebug PACKAGE_FULL_NAME).
+ *
  * A target is an entry point that this program finds at run time, in its own process, from the same module the application loads. A raw
  * address or RVA is not accepted, and no code bytes are logged or stored (the one byte that the breakpoint replaces is only kept in memory
  * to be put back):
@@ -42,6 +49,7 @@
 #define COBJMACROS
 #include <windows.h>
 #include <shobjidl.h>
+#include <appmodel.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
@@ -930,6 +938,108 @@ static int resolve_target(const char *target, char *mod, size_t modsize, DWORD *
     }
 }
 
+/* WINTRACE_EARLY: the package is set to start suspended with this program as its debugger (IPackageDebugSettings), so the
+ * trace sees the process from its first instruction; the setting is taken out again at the end */
+static IPackageDebugSettings *early_pds;
+static WCHAR early_pkg[512];
+static HANDLE early_mutex;   /* held while a tracer waits; a helper that finds it missing resumes the process itself */
+
+static void early_cleanup(void)
+{
+    if (!early_pds) return;
+    IPackageDebugSettings_DisableDebugging(early_pds, early_pkg);
+    IPackageDebugSettings_Release(early_pds);
+    early_pds = NULL;
+}
+
+/* a suspended process that will not be traced: let its first thread run, or end the process when the thread is unknown */
+static void early_release(DWORD pid, DWORD tid)
+{
+    HANDLE h = tid ? OpenThread(THREAD_SUSPEND_RESUME, FALSE, tid) : NULL;
+
+    if (h && ResumeThread(h) != (DWORD)-1) { CloseHandle(h); return; }
+    if (h) CloseHandle(h);
+    if ((h = OpenProcess(PROCESS_TERMINATE, FALSE, pid))) { TerminateProcess(h, 1); CloseHandle(h); }
+}
+
+/* --pdbg-off AUMID: take the setting out of an AUMID's package (recovery after a tracer that died before it could) */
+static int early_off(const char *aumid_a)
+{
+    WCHAR aumid[256], family[256], buf[2048], *names[8];
+    UINT32 count = 8, buflen = 2048, n;
+    const WCHAR *bang;
+    HRESULT hr;
+
+    MultiByteToWideChar(CP_UTF8, 0, aumid_a, -1, aumid, 256);
+    if (!(bang = wcschr(aumid, '!'))) bang = aumid + lstrlenW(aumid);
+    if (bang - aumid >= 256) return 2;
+    memcpy(family, aumid, (bang - aumid) * sizeof(WCHAR));
+    family[bang - aumid] = 0;
+    if (GetPackagesByPackageFamily(family, &count, names, &buflen, buf) || !count) { fprintf(stderr, "no package for %s\n", aumid_a); return 1; }
+    CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
+    hr = CoCreateInstance(&CLSID_PackageDebugSettings, NULL, CLSCTX_INPROC_SERVER, &IID_IPackageDebugSettings, (void **)&early_pds);
+    if (FAILED(hr)) { fprintf(stderr, "PackageDebugSettings: hr %08lx\n", (unsigned long)hr); return 1; }
+    for (n = 0; n < count; n++)
+    {
+        hr = IPackageDebugSettings_DisableDebugging(early_pds, names[n]);
+        printf("DisableDebugging %ls: hr %08lx\n", names[n], (unsigned long)hr);
+    }
+    IPackageDebugSettings_Release(early_pds);
+    return 0;
+}
+
+static DWORD WINAPI early_activate_thread(void *arg)
+{
+    IApplicationActivationManager *mgr = NULL;
+    DWORD p = 0;
+
+    /* returns once the application has started, which is after the tracer has let its first thread run */
+    CoInitializeEx(NULL, COINIT_MULTITHREADED);
+    if (SUCCEEDED(CoCreateInstance(&CLSID_ApplicationActivationManager, NULL, CLSCTX_LOCAL_SERVER, &IID_IApplicationActivationManager, (void **)&mgr)))
+        IApplicationActivationManager_ActivateApplication(mgr, (const WCHAR *)arg, NULL, AO_NOERRORUI, &p);
+    return 0;
+}
+
+static HRESULT early_activate(const WCHAR *aumid, DWORD *pid, DWORD *tid)
+{
+    const WCHAR *bang = wcschr(aumid, '!');
+    WCHAR family[256], self[MAX_PATH], idfile[MAX_PATH], cmd[2 * MAX_PATH + 32], buf[2048], *names[8];
+    UINT32 count = 8, buflen = 2048;
+    char idfile_a[MAX_PATH];
+    FILE *f = NULL;
+    HRESULT hr;
+    DWORD i;
+
+    if (!bang || bang - aumid >= 256) return E_INVALIDARG;
+    memcpy(family, aumid, (bang - aumid) * sizeof(WCHAR));
+    family[bang - aumid] = 0;
+    if (GetPackagesByPackageFamily(family, &count, names, &buflen, buf) || !count) return HRESULT_FROM_WIN32(ERROR_NOT_FOUND);
+    lstrcpynW(early_pkg, names[0], 512);
+    hr = CoCreateInstance(&CLSID_PackageDebugSettings, NULL, CLSCTX_INPROC_SERVER, &IID_IPackageDebugSettings, (void **)&early_pds);
+    if (FAILED(hr)) return hr;
+    GetModuleFileNameW(NULL, self, MAX_PATH);
+    GetTempPathW(MAX_PATH, idfile);
+    lstrcatW(idfile, L"wintrace-early.txt");
+    WideCharToMultiByte(CP_ACP, 0, idfile, -1, idfile_a, MAX_PATH, NULL, NULL);
+    DeleteFileW(idfile);
+    swprintf(cmd, ARRAYSIZE(cmd), L"\"%ls\" --pdbg-helper \"%ls\"", self, idfile);
+    early_mutex = CreateMutexW(NULL, TRUE, L"Local\\wintrace-early");
+    hr = IPackageDebugSettings_EnableDebugging(early_pds, early_pkg, cmd, NULL);
+    if (FAILED(hr)) { early_cleanup(); return hr; }
+    if (getenv("WINTRACE_EARLY_ABANDON")) ExitProcess(3);   /* test of the recovery: a tracer that dies with the setting in place */
+    CloseHandle(CreateThread(NULL, 0, early_activate_thread, (void *)aumid, 0, NULL));
+    for (i = 0; i < 600 && !(f = fopen(idfile_a, "r")); i++) Sleep(50);
+    /* this start no longer needs the setting: take it out at once, so that a tracer that dies later leaves nothing behind */
+    early_cleanup();
+    if (early_mutex) { ReleaseMutex(early_mutex); CloseHandle(early_mutex); early_mutex = NULL; }
+    if (!f) return HRESULT_FROM_WIN32(ERROR_TIMEOUT);
+    if (fscanf(f, "%lu %lu", pid, tid) != 2) *pid = *tid = 0;
+    fclose(f);
+    DeleteFileW(idfile);
+    if (*pid && !*tid) { early_release(*pid, 0); *pid = 0; }
+    return *pid ? S_OK : E_FAIL;
+}
+
 int main(int argc, char **argv)
 {
     const char *watch = getenv("WINTRACE_WATCH");   /* image name of processes to attach to as they appear, e.g. Notepad.exe */
@@ -939,6 +1049,43 @@ int main(int argc, char **argv)
     HRESULT hr;
     DEBUG_EVENT ev;
 
+    if (argc >= 7 && !strcmp(argv[1], "--pdbg-helper"))
+    {
+        /* started by the system as the debugger of a package set to start suspended ("--pdbg-helper FILE -p PID -tid TID"):
+         * hands the ids to the tracing instance and leaves the thread suspended */
+        char tmp[MAX_PATH + 8];
+        HANDLE m = OpenMutexW(SYNCHRONIZE, FALSE, L"Local\\wintrace-early");
+        FILE *f;
+
+        if (!m)
+        {
+            /* no tracer is waiting: a setting left behind; let the program run and take the setting out */
+            DWORD pid = strtoul(argv[4], NULL, 10);
+            HANDLE p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+            WCHAR full[512];
+            UINT32 len = 512;
+
+            early_release(pid, strtoul(argv[6], NULL, 10));
+            if (p && !GetPackageFullName(p, &len, full))
+            {
+                CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
+                if (SUCCEEDED(CoCreateInstance(&CLSID_PackageDebugSettings, NULL, CLSCTX_INPROC_SERVER, &IID_IPackageDebugSettings, (void **)&early_pds)))
+                {
+                    lstrcpynW(early_pkg, full, 512);
+                    early_cleanup();
+                }
+            }
+            if (p) CloseHandle(p);
+            return 0;
+        }
+        CloseHandle(m);
+        snprintf(tmp, sizeof(tmp), "%s.tmp", argv[2]);
+        if (!(f = fopen(tmp, "w"))) return 1;
+        fprintf(f, "%s %s\n", argv[4], argv[6]);
+        fclose(f);
+        return MoveFileExA(tmp, argv[2], MOVEFILE_REPLACE_EXISTING) ? 0 : 1;
+    }
+    if (argc == 3 && !strcmp(argv[1], "--pdbg-off")) return early_off(argv[2]);
     if (argc < 5) { fprintf(stderr, "usage: wintrace AUMID SECONDS OUTFILE TARGET:LABEL[:MAX[:R]]... (targets: see the header of wintrace.c)\n"); return 2; }
     out = fopen(argv[3], "w");
     if (!out) return 2;
@@ -989,6 +1136,28 @@ int main(int argc, char **argv)
     {
         MultiByteToWideChar(CP_UTF8, 0, argv[1], -1, aumid, 256);
         CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
+        if (getenv("WINTRACE_EARLY"))
+        {
+            /* the package starts suspended; attach, then let its first thread run */
+            DWORD tid = 0;
+            HANDLE th;
+
+            hr = early_activate(aumid, &pid, &tid);
+            t0 = GetTickCount();
+            fprintf(out, "activate %s (suspended start): hr %08lx pid %lu tid %lu\n", argv[1], (unsigned long)hr, (unsigned long)pid, (unsigned long)tid);
+            if (FAILED(hr) || !pid) return 1;
+            DebugSetProcessKillOnExit(FALSE);
+            if (!DebugActiveProcess(pid))
+            {
+                fprintf(out, "DebugActiveProcess: error %lu\n", GetLastError());
+                early_release(pid, tid);
+                return 1;
+            }
+            th = OpenThread(THREAD_SUSPEND_RESUME, FALSE, tid);
+            if (!th || ResumeThread(th) == (DWORD)-1) fprintf(out, "ResumeThread %lu: error %lu\n", (unsigned long)tid, GetLastError());
+            if (th) CloseHandle(th);
+            goto attached;
+        }
         hr = CoCreateInstance(&CLSID_ApplicationActivationManager, NULL, CLSCTX_LOCAL_SERVER, &IID_IApplicationActivationManager, (void **)&mgr);
         if (SUCCEEDED(hr)) hr = IApplicationActivationManager_ActivateApplication(mgr, aumid, NULL, AO_NOERRORUI, &pid);
         t0 = GetTickCount();
@@ -997,6 +1166,7 @@ int main(int argc, char **argv)
         DebugSetProcessKillOnExit(FALSE);
         if (!DebugActiveProcess(pid)) { fprintf(out, "DebugActiveProcess: error %lu\n", GetLastError()); return 1; }
     }
+attached:
     for (i = 0; i < 65536; i++) pending[i] = 0;
     while (GetTickCount() - t0 < limit)
     {
