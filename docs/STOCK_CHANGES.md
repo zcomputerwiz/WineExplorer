@@ -10543,3 +10543,27 @@ Test: wexgpo3, WoW64 build, x64 and x86: brokertest ALL PASS (the late accept an
 AppUnavailable), clienttest ALL PASS, the fixture's single-declarer package 71 of 71 stable lines and the default
 package 123 of 123 as on Windows, the XAML probe with the released XamlShim 0.3.14 38 of 38 with no known
 differences (Broken's open AppUnavailable, its process gone).
+
+
+## App-model policy by package, and a DispatcherQueue on a view's thread (the Store, 2026-12-15)
+
+`docs/uwp/STORE_APP.md` ("Phase 6"). Wine branch `claude/appmodel-policy` (on `claude/appsvc-accept` 73a752da).
+
+- `dlls/kernelbase/main.c` (148a4bc7): `AppPolicyGetWindowingModel` and `AppPolicyGetThreadInitializationType` answer by
+  the token's package context (`TokenWinePackage`): Universal and InitializeWinRT for an application of a package whose
+  entry point is its own, ClassicDesktop and None for a full-trust process (`Windows.FullTrustApplication`), a
+  partial-trust Win32 application and an unpackaged program. The pseudo handles of the current tokens stand for the
+  process, whose answer is remembered. Stock Wine answered ClassicDesktop and None for every process (FIXME stubs).
+- Measured on Windows 11 (the Store, black box, `wintrace` on the exports): Universal (1) and InitializeWinRT (1).
+- Why: told it was a desktop program, the Store acted as its own desktop extension and opened
+  `StoreDesktopExtension-AppService` before `Application.Start` (a 60 s wait, then the open failed).
+- `dlls/windows.ui/window.c` (4b06de0d): the thread of a view's CoreWindow gets a `DispatcherQueue`
+  (`CreateDispatcherQueueController`, current thread, no COM) unless it has one; the window keeps the controller. Not for
+  the hidden window of a XAML Islands thread. Why: on Windows `DispatcherQueue.GetForCurrentThread` is not null on a
+  CoreWindow thread; the Store ended itself (`ExitProcess(0)`) without one.
+- Tests: `dlls/kernel32/tests/version.c` (28a17a59, `test_app_policy_unpackaged`).
+
+Test: wexgpo3, WoW64 build, x64 and x86: kernel32:version 558 tests, 0 failures; the app-service suite on the same build
+(brokertest, clienttest, the fixture's single-declarer and default packages, the XAML probe with the released XamlShim
+0.3.14) all pass. The Store now runs `Application.Start`, is activated and stays up; it stops in its `App` constructor
+(XamlShim). The Calculator was not run on this build.

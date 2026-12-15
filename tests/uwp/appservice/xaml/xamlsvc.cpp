@@ -32,6 +32,9 @@
  *   Timer     (AppxManifest-slow.xml, run.ps1 -Mode timing): opens the Slow provider's services, whose
  *   Slow      OnBackgroundActivated blocks for N seconds first: when an open completes; then the Lazy provider's
  *   Lazy      (AppxManifest-lazy.xml), whose App constructor takes 90 s: the open timeout.
+ *   Self      (AppxManifest-self.xml, run.ps1 -Mode self): opens its own package's service from wWinMain before
+ *             Application.Start, as a program that sets up its services first: the open's status and when it
+ *             completes, a message sent on it, and whether the activation comes to this process once App exists.
  * Output: LocalState\xaml-<role>-<pid>.txt, the format of ../common.h (RESULT lines are compared across runs).
  */
 
@@ -171,9 +174,74 @@ static void timer_checks()
     put("CLIENT-DONE");
 }
 
+/* Self: the connection opened before Application.Start, kept for the process's life */
+static AppServiceConnection self_connection{ nullptr };
+static ULONGLONG self_start;
+
+/* Self, on the main thread before Application.Start (SelfUi: in OnLaunched, on the UI thread; SelfBg: in OnLaunched,
+ * on a thread of its own): open the package's own service and wait for the open as a program's synchronous start-up
+ * would (70 s limit, past the open timeout) */
+static void self_open_premain()
+{
+    try
+    {
+        self_connection = AppServiceConnection();
+        self_connection.AppServiceName(role == "selfui" ? L"com.wineexplorer.selfui" :
+                                       role == "selfbg" ? L"com.wineexplorer.selfbg" : L"com.wineexplorer.self");
+        self_connection.PackageFamilyName(own_family);
+        self_connection.RequestReceived([](AppServiceConnection const &, AppServiceRequestReceivedEventArgs const &e) {
+            trace("client end RequestReceived");
+            result("self_client_end_request", describe(e.Request().Message()));
+        });
+        self_start = GetTickCount64();
+        auto open = self_connection.OpenAsync();
+        if (open.wait_for(std::chrono::seconds(70)) != Windows::Foundation::AsyncStatus::Completed)
+        {
+            result("self_premain_open_status", "timeout");
+            return;
+        }
+        ULONGLONG waited = GetTickCount64() - self_start;
+        trace("self premain open after " + std::to_string(waited) + " ms");
+        result("self_premain_open_status", (int)open.GetResults());
+        result("self_premain_open_completed", waited < 5000 ? "at_once" : waited < 55000 ? "late" : "at_timeout");
+    }
+    catch (hresult_error const &e) { result("self_premain_threw", hex(e.code())); }
+}
+
+/* Self, after OnLaunched: one message on the connection opened before Application.Start */
+static void self_checks()
+{
+    init_apartment(apartment_type::multi_threaded);
+    if (self_connection)
+    {
+        try
+        {
+            ValueSet message;
+            message.Insert(L"open", PropertyValue::CreateInt32(1));
+            ULONGLONG start = GetTickCount64();
+            auto send = self_connection.SendMessageAsync(message);
+            if (send.wait_for(std::chrono::seconds(30)) != Windows::Foundation::AsyncStatus::Completed)
+                result("self_send_status", "timeout");
+            else
+            {
+                auto response = send.GetResults();
+                trace("self send after " + std::to_string(GetTickCount64() - start) + " ms");
+                result("self_send_status", response_status(response));
+                if (response.Status() == AppServiceResponseStatus::Success) result("self_send_response", describe(response.Message()));
+            }
+        }
+        catch (hresult_error const &e) { result("self_send_threw", hex(e.code())); }
+    }
+    Sleep(5000);
+    result("self_background_count", background_count);
+    put("CLIENT-DONE");
+}
+
 static void client_checks()
 {
     if (role == "timer") { timer_checks(); return; }
+    if (role == "selfbg") self_open_premain();
+    if (role == "self" || role == "selfui" || role == "selfbg") { self_checks(); return; }
     init_apartment(apartment_type::multi_threaded);
     /* three opens of the Provider: the first starts it, the second and third find it running (the steady state) */
     for (int i = 1; i <= 3; i++)
@@ -222,7 +290,8 @@ struct App : ApplicationT<App>
         trace("OnLaunched");
         result(role + "_onlaunched_thread", thread_label());
         Window::Current().Activate();
-        if (role == "client" || role == "timer")
+        if (role == "selfui") self_open_premain();
+        if (role == "client" || role == "timer" || role == "self" || role == "selfui" || role == "selfbg")
             std::thread([] {
                 client_checks();
                 /* Exit on the UI thread */
@@ -290,7 +359,8 @@ int __stdcall wWinMain(HINSTANCE, HINSTANCE, PWSTR, int)
     auto app_id = query_app_id();
     own_family = query_family();
     role = app_id == L"Client" ? "client" : app_id == L"Provider" ? "provider" : app_id == L"Broken" ? "broken" :
-           app_id == L"Slow" ? "slow" : app_id == L"Timer" ? "timer" : app_id == L"Lazy" ? "lazy" : "";
+           app_id == L"Slow" ? "slow" : app_id == L"Timer" ? "timer" : app_id == L"Lazy" ? "lazy" :
+           app_id == L"Self" ? "self" : app_id == L"SelfUi" ? "selfui" : app_id == L"SelfBg" ? "selfbg" : "";
     if (role.empty()) return 2;
     /* as appsvc.exe: the main thread in the MTA (Application.Start runs the views on threads of their own) */
     init_apartment(apartment_type::multi_threaded);
@@ -299,6 +369,8 @@ int __stdcall wWinMain(HINSTANCE, HINSTANCE, PWSTR, int)
     catch (hresult_error const &) { return 4; }
     trace("start " + role);
     info("pid %lu application %s command line %s", GetCurrentProcessId(), narrow(app_id).c_str(), narrow(GetCommandLineW()).c_str());
+    /* each process writes a file of its own: a second process of the Self applications shows as a second file */
+    if (role == "self") self_open_premain();
     try { Application::Start([](auto &&) { make<App>(); }); }
     catch (hresult_error const &e) { result(role + "_start_threw", hex(e.code())); }
     trace("Application.Start returned");
