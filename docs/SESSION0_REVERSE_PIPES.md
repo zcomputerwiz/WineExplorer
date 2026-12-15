@@ -314,6 +314,16 @@ possible"):
 - **The result:** `RpcImpersonateClient` in Click-to-Run's user pool (limited token) gives an identification token:
   enough for `GetTokenInformation` (who is calling), useless for access. In the elevated pool it gives an
   impersonation token for SYSTEM, as on Windows.
+- **Correction found by T4 (2026-12-15).** The local rule was not quite Windows': since B99 (Wine 15703732) it
+  capped a client of higher integrity at identification even with SeImpersonatePrivilege enabled, so the elevated
+  server got level 1. A three-row probe on the Windows 10 lab VM settled it:
+  - an elevated administrator gets level 2 of a SYSTEM client, by `SetThreadToken` and by `ImpersonateNamedPipeClient`
+    alike;
+  - B99's Low copy of that token gets 1 because lowering the integrity disables SeImpersonatePrivilege (and
+    SeDebugPrivilege).
+
+  The fix is Wine `claude/impersonation-privilege-order`: the enabled privilege first, in both paths, and the lowering
+  disables the two measured privileges. It is its own commit and gate, and ships before or with B284.
 
 **Nothing a user's server holds turns into SYSTEM in session 0.** If a user's thread impersonates the client token and
 opens a session 0 object (a bridged pipe, an X reference), its server describes that token to session 0. Session 0's
@@ -494,6 +504,9 @@ so the first-holder rule (R1) gives the same answer.
     case this is the test that matters.
   - A client that asks for identification or anonymous gets that level in both servers.
   - `GetNamedPipeClientProcessId` is 0 or a session 0 id.
+  - The negative case for the corrected order (`dlls/advapi32/tests/security.c` `test_impersonation_cap_pipe`): a
+    pipe server whose SeImpersonatePrivilege the integrity lowering disabled gets identification of a client of
+    higher integrity, as `SetThreadToken` does (`test_impersonation_cap`).
 - **T8** (R1, draft 4): a session 0 test service (its own image) creates `lrpc\X`, which enters the set with that
   image. After the service is stopped, X still refuses a user's endpoint `X`. After the service is deleted and its
   image removed, the next lookup drops X from the set (logged), and the user's endpoint is reached from session 0

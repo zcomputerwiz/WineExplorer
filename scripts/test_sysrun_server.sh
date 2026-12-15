@@ -7149,8 +7149,8 @@ else
 fi
 ok b284_t4_standard_way_back_as_the_user_or_refused
 echo "b284: way back: standard user's thread $(grep '^back ' <<<"$STDB" | head -1)"
-# W3: the elevated administrator's server gets impersonation (token_impersonation_level's integrity cap gave
-# identification: under review with the orchestrator, B99 against W3)
+# W3: the elevated administrator's server gets impersonation; its enabled SeImpersonatePrivilege wins over the integrity
+# cap (measured on Windows 10, docs/STOCK_CHANGES.md "B99 correction"; needs Wine's claude/impersonation-privilege-order)
 rv_expect b284_t4_elevated_admins_server_gets_impersonation '^rpclevel=2 system=1 status=0$' "$RVELEV"
 el_down "$ADM"
 rv_expect b284_t3_stale_record_gone_and_lone_holder '^open=0 busy=1 server_session='"$RVSTD"' ' \
