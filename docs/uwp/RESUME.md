@@ -6,7 +6,7 @@ Copyright 2026 WineExplorer contributors
 
 **State on 2026-12-14:** the status table in README.md is current; the Windows App SDK (Notepad) work is in
 HANDOFF_NOTEPAD.md. The sections below are the state of 2026-11-14 and are kept for their commands and traps. App
-services are done (APP_SERVICES.md, phases 0 to 5 and the accept step; the last two in batches 1229 and 1230); the
+services are done (APP_SERVICES.md, phases 0 to 5 and the accept step; phase 4 shipped in batch 1228, phase 5 and the accept step go in batches 1229 and 1230); the
 consent window for packages and the server-side compatibility gate are done. Next: the Store (lab copy) on the finished
 app services (APP_SERVICES.md phase 6, STORE_APP.md). Not started: the storage gaps listed under Next steps, the
 Copilot MSI and Office.

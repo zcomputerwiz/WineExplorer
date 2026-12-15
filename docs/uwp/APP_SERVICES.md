@@ -4,9 +4,9 @@ Copyright 2026 WineExplorer contributors
 -->
 # App services between processes (design note, 2026-12-06)
 
-Status (2026-12-14): phases 0 to 5 are done. Phases 0 to 3 shipped (batches 1178 to 1181); phases 4 and 5
-(background activation, `FullTrustProcessLauncher`, XamlShim 0.3.13's `OnBackgroundActivated`) are approved for batch
-1229; the accept step (an open is answered once the provider accepts it, XamlShim 0.3.14) for batch 1230. Next is
+Status (2026-12-14): phases 0 to 5 are done. Phases 0 to 3 shipped (batches 1178 to 1181), phase 4 (background
+activation) in batch 1228; phase 5 (`FullTrustProcessLauncher`, XamlShim 0.3.13's `OnBackgroundActivated`) is approved
+for batch 1229; the accept step (an open is answered once the provider accepts it, XamlShim 0.3.14) for batch 1230. Next is
 phase 6, the Store (lab copy). The design below is the GO of 2026-12-06. Why: the Microsoft Store app (lab copy) waits forever at startup for its
 desktop extension to reach it through the app service `StoreDesktopExtension-AppService` (`STORE_APP.md`, "The real
 wait"). Users cannot get XAML applications such as the Calculator while the Store is blocked. App services are also a
@@ -711,7 +711,7 @@ guest) starts drawn.
 | 3a | one record grammar (`include/wine/wex_appx_record.h`) for the server, `wexappx` and the broker | Wine, WineExplorer | done: batch 1179 |
 | 3f | the server checks every dependency's record with `wex_record_check`: a corrupt one (framework or not), or one that is there but cannot be read as a file, makes the dependent application's context corrupt; a dependency that is not installed, and a well-formed record that is not a framework's, are left out as before (behaviour change: its own commit and review) | Wine `server/uwp_context.c` (`claude/appsvc-strict-deps`) | a package with a corrupt framework record, or one replaced by a directory or a link, fails to start (0xD0000102); a good one still starts |
 | 3 | broker plus client end: open, send, respond, close, statuses | WineExplorer `src/programs`, Wine `windows.applicationmodel` | fixture on Wine x64 and x86; caller identity negatives (forged family, desktop caller) |
-| 4 | background activation (running and started provider) | Wine `twinapi.appcore`, `windows.applicationmodel`; WineExplorer broker (`claude/appsvc-bg-activation`, `claude/uwp-appservice-p4`, 2026-12-14) | fixture; a provider started only for the background shows no window (`run-wine.sh`: passes, x64 and x86) |
+| 4 | background activation (running and started provider) | Wine `twinapi.appcore`, `windows.applicationmodel`; WineExplorer broker (`claude/appsvc-bg-activation`, `claude/uwp-appservice-p4`; batch 1228) | fixture; a provider started only for the background shows no window (`run-wine.sh`: passes, x64 and x86) |
 | 5 | `FullTrustProcessLauncher`; XamlShim's `OnBackgroundActivated` routing | Wine, uno-uwp (approved for batch 1229) | fixture's companion; a XAML provider probe (`tests/uwp/appservice/xaml`) |
 | 5a | the broker answers an open once the provider accepts it (`APPSERVICE_ACCEPT`), 60 s limit from the open as on Windows | Wine `claude/appsvc-accept`, WineExplorer `claude/uwp-appsvc-accept`, XamlShim 0.3.14 (approved for batch 1230) | brokertest (late accept, refusal); XAML timing mode measured on Windows; xaml run 38/38 |
 | 6 | the Store (lab copy) | lab (next) | Store gets past startup; the next stop recorded in `STORE_APP.md` |
