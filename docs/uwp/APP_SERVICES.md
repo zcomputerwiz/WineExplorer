@@ -560,6 +560,13 @@ stable line as on Windows (phase 5 added the full-trust companions' lines); ever
 measured order with no window; each task gets Canceled (7); no started process is left 15-16 s after the last close.
 * XAML applications: `Application.OnBackgroundActivated` must be called from `CoreApplication.BackgroundActivated`.
   The XAML component (XamlShim) does this routing; a check in phase 5 and a fix there if Uno's application does not.
+  Phase 5 as built: XamlShim 0.3.12 did not route it (a XAML provider never answered). The fix (uno-uwp
+  `wex/appsvc-bgactivated`, `BackgroundActivation.cs`) follows what `tests/uwp/appservice/xaml` measured on Windows:
+  the view's `Initialize` adds a `BackgroundActivated` handler that moves the call to the view's thread
+  (`CoreDispatcher.RunAsync`) and waits until `OnBackgroundActivated` has returned; in a process started for an app
+  service (no `Run`) the first one starts the Uno host on the view's thread, constructs `App` without `OnLaunched`, and
+  the dispatcher loop runs on the view's dispatcher. The probe's 25 lines match Windows on Wine, x64 and x86
+  (`xaml/run-wine.sh`).
 
 ### 5. `FullTrustProcessLauncher` (`windows.applicationmodel`)
 
