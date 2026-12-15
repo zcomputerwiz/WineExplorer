@@ -1,0 +1,201 @@
+# Session 0 reaches a user's RPC endpoint (B284): design note, draft 1
+
+Status: draft 1, 2026-12-15, x0-link-protocol. **No code yet**: for the orchestrator and the Session 0 reviewer.
+Wine work follows on `claude/b284-*` off Wine development once this is accepted.
+
+## The case
+
+Office Click-to-Run's service (`OfficeClickToRun.exe /service`, SYSTEM, session 0) works through process pools,
+each serving an `ncalrpc` endpoint:
+
+- **the user pool** (`C2RClientAPI_Server_User16`). Since B216 step 2 the service starts it in the logged-on user's
+  session with the user's limited token. On batch 1227 it serves its endpoint 0.1 s after the launch.
+- **the elevated pool** (`C2RClientAPI_Server_Elevated16`), which setup's consented worker serves in the user's
+  session.
+
+The service looks for both with `WaitNamedPipeW("\\.\pipe\lrpc\<name>", 1)` polls (246 in 30 s for the user pool)
+and finds neither. It then gives up on the user pool: "Process started, but RPC endpoint failed to respond", then
+B215's stop (it reads the home source itself, error 5). For the elevated pool it starts its own, which is B218, then
+B285.
+
+On Windows `\RPC Control` is one object directory for the machine. An ALPC port that a process in session 65 creates
+is visible to a service in session 0 under the same name. Whether the service may connect is decided by the port's
+security descriptor (the RPC runtime's default for `ncalrpc`, or the one the server gave
+`RpcServerUseProtseqEp`). The user pool's server then checks its callers itself.
+
+In WineExplorer every server has its own pipe namespace. The T5.2 bridge (`server/named_pipe.c`) carries opens in one
+direction only. When a user's server does not have `lrpc\NAME` (`named_pipe_device_lookup_name`, `session0_client`,
+`pipe_bridge_lookup`), it asks session 0 for the same name over the session link: B17, the `WEX_SESSION0_PIPE` and
+`WEX_SESSION0_PIPE_WAIT` requests. Session 0's server has no route to a user's server. This note adds one.
+
+## What Windows does (to measure before code)
+
+Documented, and to be confirmed on the host (black-box only: our own probe programs, a pipe and an `ncalrpc`
+endpoint of our own, a SYSTEM task through `schtasks /ru SYSTEM` on the Windows lab VM or the host):
+
+- **W1.** A SYSTEM process in session 0 opens a user's `ncalrpc` endpoint by name, through `\RPC Control`. The port's
+  descriptor decides: the runtime's default for `ncalrpc` admits the creator, SYSTEM and Administrators. The probe
+  connects from SYSTEM to a user's endpoint with the default descriptor and with a descriptor that excludes SYSTEM.
+- **W2.** Named pipes are different: `\Device\NamedPipe` is one namespace too, so `\\.\pipe\X` made in session 65 is
+  the same `\\.\pipe\X` for session 0. The probe repeats W1 for a plain pipe and for `WaitNamedPipe` (both directions,
+  with and without a listening instance).
+- **W3.** Impersonation. A SYSTEM client with the default SQOS (impersonation) is impersonated by:
+  - a standard user's server: identification, because the server lacks SeImpersonatePrivilege and the client is
+    another account (Microsoft's documented rule, which `server/token.c` already applies at
+    `token_impersonation_level`);
+  - an elevated administrator's server: impersonation, because it holds SeImpersonatePrivilege.
+
+  The probe measures both, with `GetTokenInformation(TokenImpersonationLevel)` on the thread token after
+  `RpcImpersonateClient` or `ImpersonateNamedPipeClient`.
+- **W4.** Name collision. A name that session 0 holds cannot be created again in a user's session (one namespace): the
+  probe measures the error (`RPC_S_DUPLICATE_ENDPOINT` for `ncalrpc`; for pipes, `FILE_FLAG_FIRST_PIPE_INSTANCE`
+  versus a different creator).
+
+## The design
+
+### R1. Session 0's own names first (no squatting, as B173)
+
+A session 0 process that opens or waits for `lrpc\NAME` gets session 0's own pipe whenever session 0 has it. That is
+the existing `find_object` in `named_pipe_device_lookup_name`, before any bridge. The reverse lookup happens only for
+a name that session 0 does not have *and* that no session 0 process may own. A user's program that registers a
+session 0 service's endpoint name while that service is stopped or restarting must not catch the service's clients.
+Session 0 refuses to bridge outward:
+
+- **names on the forward list** (`pipe_bridge_allowed`: `svcctl`, `eventlog`, `accounts`, the R9 broker);
+- **every `lrpc\` name a session 0 process has created since session 0's server started** (a remembered set, kept
+  while the server runs; it only grows, bounded like `PIPE_BRIDGE_MAX_PER_USER`, with a log line when it is full);
+- **the names B17 keeps per server**: the per-session rpcss endpoints, pid/OXID names, `lsasspirpc`. They serve their
+  own server's processes only, as in the forward direction;
+- **names of services that session 0's SCM knows**: the endpoints a service's registry entry or `RpcEpRegister`
+  named. Optional: if the remembered set covers the cases measured in the lab, this rule is left out.
+
+This is stricter than Windows (W4: there, the first holder wins either way). It errs toward session 0: a user's
+endpoint that shares a name with a session 0 one is never reached from session 0, and that is logged once per name.
+
+### R2. Which session's server answers
+
+With one namespace on Windows, a name exists at most once (W4). Here each user's server may hold the same name: every
+logged-on user's Click-to-Run pool is `C2RClientAPI_Server_User16`. Session 0 picks one:
+
+1. **The session the caller launched into.** Session 0 already records each B216 step 2 launch ("launch by process
+   02a8 into session 65"). A caller whose process, or its parent chain inside session 0, launched into session N
+   looks in session N first. This is Click-to-Run's case: the service waits for the pool it started.
+2. **Otherwise the only linked session that has the name.** Session 0 asks each linked session's server (R4). If
+   exactly one answers "present", that one is used.
+3. **Otherwise** (none, or more than one with no launch record): not found, with a log line naming the sessions that
+   had it. No guess by "active console": a second user's pool would serve the first user's service call.
+
+Rejected alternatives:
+
+- **The client's own session**: session 0, so never a user's server.
+- **The active console session always**: wrong with fast user switching.
+- **A session that the service names**: no Windows API carries a session for `ncalrpc` or a pipe name.
+  `Global\`-style prefixes do not exist for `\RPC Control`.
+
+### R3. No impersonation of a SYSTEM client by a user's server
+
+On Windows a standard user's server gets identification only (W3). Ours must not do better, and a user's server must
+never hold something it could use as SYSTEM. In a user's server, a token is data that the server's own access checks
+read. Two things limit what a SYSTEM description there can do:
+
+- **Session 0 sends the client's description at identification level at most.** The SQOS sent is
+  `min(asked, SecurityIdentification)`, or anonymous when asked. The user's server builds the client token from it as
+  it builds every token from session 0: `link_bound_token` in the user's server takes session 0's description for any
+  account, session 0 only (X0 condition 1). It then applies the local rules of B147 and B104
+  (`token_impersonation_level`: a higher-integrity client gives identification). So `RpcImpersonateClient` in the user
+  pool gives an identification token: enough for `GetTokenInformation` (who is calling), useless for access.
+  - This is below Windows for an elevated administrator's server (W3: impersonation there). Click-to-Run's elevated
+    pool does not need it: it is the server and does its work with its own token. If a measured program needs it,
+    the cap can follow W3 later, for a server process that holds SeImpersonatePrivilege only.
+- **Nothing a user's server holds turns into SYSTEM in session 0.** If a user's thread impersonated the client token
+  and opened a session 0 object (a bridged pipe, an X reference), its server would describe that token to session 0.
+  Session 0's `link_bound_token` binds every description from a user's server to that server's own account and
+  session (L1, E6), so it arrives as the user, or is refused. This is the guarantee; the cap above is
+  defence in depth. A negative test checks it (T4).
+
+The same holds for the client's process id (`GetNamedPipeClientProcessId`). The id comes from session 0's id blocks
+(R6), which no user's server has, so it names no process in the user's session. It is reported as is, so the user
+pool can log its caller, and as 0 when session 0 has no id to give.
+
+### R4. The wire: an X call from session 0
+
+The forward direction uses requests of the session link (`WEX_SESSION0_PIPE`, `WEX_SESSION0_PIPE_WAIT`) because the
+user's server asks. Here session 0 asks, so it becomes an X call on the same link (X0's frames carry both
+directions):
+
+- `x_call_fd( peer, WEX_X_PIPE_OPEN, ... )` with the name, the caller's description (`x_describe_caller`), the
+  access asked (B164), the capped SQOS (R3) and session 0's end of a socket pair;
+- `WEX_X_PIPE_WAIT` with the name only (a wait checks no access, as in the forward direction).
+
+The user's server accepts the call as session 0's `pipe_bridge_accept` does today, with the roles swapped:
+
+- `pipe_client_check` against the pipe's descriptor (W1: the user pool's descriptor decides whether SYSTEM may
+  connect);
+- the sharing check;
+- a listening instance, then a `pipe_bridge` joined to the socket.
+
+Session 0 gets a client end whose peer is a bridge, as a user's server does in `pipe_bridge_open_remote`:
+
+- B183's proxy descriptor;
+- B164's narrowed grant;
+- `server_session` = the user's session (GetNamedPipeServerSessionId);
+- the server's process id from the reply. It is an id of the user's server, so it is not given out in session 0:
+  reported as 0, as the forward direction did before R6.
+
+Code shared with the forward direction: `create_pipe_bridge`, the framing, the drain, B164's check and B183's proxy
+descriptor. Only the request and the lookup are new.
+
+### R5. WaitNamedPipe
+
+`FSCTL_PIPE_WAIT` in session 0 for an `lrpc\` name that session 0 does not have and that R1 does not refuse:
+
+- **R2 picks the session**, and session 0 sends `WEX_X_PIPE_WAIT` to that server. Without a launch record, it asks
+  every linked session; the answer is "present" only if exactly one has the name.
+- **Answer present**: the wait returns success at once.
+- **Answer absent**: the wait times out as a local wait does. Session 0 asks again on each poll; Click-to-Run polls
+  with a 1 ms timeout.
+- **A wait with a longer timeout** is answered when it ends, not when the name appears in the user's server. No
+  subscription to a remote server's pipe creation. This is the same limit as the forward direction (B17's "waiting
+  for an endpoint that is not listening yet").
+- **Cost**: one X round trip per poll; 246 polls in 30 s is well within the link's capacity. Session 0 keeps no state
+  between polls.
+
+### R6. Scope
+
+- `lrpc\` names only, as the forward rule (`is_lrpc_pipe_name`). Plain pipes (`ncacn_np`, a service's own pipes in a
+  user's session) stay out until a program needs them. Then they need a name list, as B17's left part says.
+- Callers: any session 0 process. The user's endpoint's descriptor decides (W1), as it does for SYSTEM on Windows.
+  Services that are not SYSTEM (LocalService, NetworkService, `wexsys`'s other roles) arrive with their own
+  description.
+- No forward-and-back chains: a user's server never bridges a reverse-bridged end back to session 0 or on to a third
+  session. The bridge end is a `pipe_bridge`, and `pipe_bridge_lookup` is not consulted for opens that come in over X.
+
+## Tests (X0 style, tests/session0)
+
+- **T1** (positive): a session 0 SYSTEM program opens and calls a user's `ncalrpc` endpoint, with the default
+  descriptor and with the user's own descriptor.
+- **T2** (R1): a user's program creates `lrpc\<a session 0 service's name>` while that service is stopped; the
+  service's client in session 0 does not reach it. Also a name on the forward list, and a remembered name.
+- **T3** (R2): two linked sessions hold the same name. A session 0 program that launched into session B reaches B's.
+  A program without a launch record gets not found, with the log line.
+- **T4** (R3): the user's server impersonates the bridged SYSTEM client.
+  - The level is identification.
+  - A user thread that sets that token and opens a session 0 pipe arrives in session 0 as the user, or is refused.
+  - `GetNamedPipeClientProcessId` is 0 or a session 0 id.
+- **T5** (R5): `WaitNamedPipe` from session 0 succeeds once the user's endpoint listens, and times out before. The
+  1 ms poll loop costs less than a set per-poll budget, measured under the timing lock.
+- **T6** (descriptor): a user's endpoint whose descriptor excludes SYSTEM refuses session 0's open with access denied
+  (W1's second case).
+- **Click-to-Run**: the lab rerun (B215, B218), source in the home and in `/srv/ODT`.
+
+## Open points for the review
+
+1. **R1's remembered set** versus a list from the SCM: the set is simple, but forgets across a session 0 server
+   restart. Restarting session 0 restarts its services, so they recreate their names before the users' servers
+   relink.
+2. **R2 step 1** needs the launch record to carry the launching process and its parents. B216 step 2's audit has the
+   process; whether a parent chain is needed depends on Click-to-Run (the service process launches directly, so step 1
+   may need the process only).
+3. **R3's cap** versus W3 for elevated servers (see R3).
+4. **R4**: a new X request type, versus a session-link request in the other direction. The X frames already carry
+   session 0's calls (X1–X5), so the note uses them.
