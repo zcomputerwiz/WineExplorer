@@ -15,10 +15,11 @@ stack captures of the BNPAD-44 hangs (batch 1227 + diagnostic, `user32:win`).
   `set_window_surface_contents`, which take `win_data_mutex`.
 - Order of the two: user lock -> win_data_mutex (flush) against win_data_mutex -> user lock (driver callbacks).
 
-Which side is the outlier. Every other flush call site in win32u releases the user lock first: `NtUserFlushWindowSurface`-style
-helper (window.c:455-466), `NtUserExposeWindowSurface` (window.c:~2726) and `NtUserUpdateLayeredWindow` (window.c:~3010) take a
-reference (`window_surface_add_ref`), `release_win_ptr`, then flush. `update_surface_region` is the only one found that flushes
-with the WND pointer held (`flush_window_surfaces` holds `surfaces_lock`, a different lock, see the open points). Of the driver
+Which side is the outlier. Two other flush call sites in win32u were read and both take a reference
+(`window_surface_add_ref`), `release_win_ptr`, then flush: the helper at window.c:455-466 and `expose_window_surface`
+(window.c:~2690). `update_surface_region` is the only one found that flushes with the WND pointer held. Not read: the flush
+in `NtUserUpdateLayeredWindow` (window.c:~3010) and `flush_window_surfaces`, which holds `surfaces_lock`, a different lock
+(see the open points). Of the driver
 side, the NtUser calls under `win_data_mutex` are partly upstream (`NtUserGetWindowLongW` in `wayland_win_data_get_config`
 2023, `NtUserGetForegroundWindow` 2024) and partly ours (`NtUserGetProp` for the native/host props, 76 NtUser calls in
 `wayland_wex.c`, 26 in `wayland_surface.c`, BINT-20's restack with `NtUserBuildHwndList` / `NtUserGetWindowRelative`).
@@ -74,7 +75,7 @@ The upstream pattern: take a reference to the surface, release the WND pointer, 
   window's is what `NtUserExposeWindowSurface` already does); a shape computed for a window that changed again is overwritten by
   the next `update_surface_region`, as today between two calls.
 - Stock change: about 10 lines in one win32u function; no driver change. Stock Wine's other flush sites already do it.
-- Not fixed by this: a flush with the user lock held from a path I have not found (to be audited: `window_surface_set_layered`
+- Not fixed by this: a flush with the user lock held from a path not yet read (to be audited: `window_surface_set_layered`
   and the dpi surface's shape change at dce.c:210-217 run under the same call chain), and `flush_window_surfaces` taking
   `surfaces_lock` around the flushes (the driver would take `win_data_mutex` under `surfaces_lock`; the window thread takes
   `surfaces_lock` in `register_window_surface` from `apply_window_pos`, not under win_data_mutex as far as read, to verify).
