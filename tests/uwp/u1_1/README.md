@@ -227,6 +227,26 @@ On Wine a query lists the folder each time it is read (there is no indexer); `Co
 the result that waits on a change notification and makes one event of changes within 100 ms. A result released while
 the event has handlers raises it no more and releases the handlers, as on Windows 11 (Wine module test).
 
+### Thumbnails (measured on Windows, pass on Wine)
+
+9 more checks (156 in `expected-storage.txt`), measured on Windows 11 build 26300 at x64 and x86 on 2026-12-15 (Wine
+branch `claude/storage-thumbnails`), on a text file, a folder, a 300x200 bitmap and an empty `.bmp`. What Windows does:
+
+* A thumbnail is a `StorageItemThumbnail` at position 0 that can read but not write (`0x80030005`); `CloneStream`
+  gives another one. Its content type is `image/bmp`: a bottom-up 32-bit BMP with a `BITMAPV5HEADER` (`BI_BITFIELDS`,
+  `LCS_WINDOWS_COLOR_SPACE`) followed by the blue, green and red masks, so the pixels start at byte 150.
+* An item without a picture of its own gives its icon, square: 40 for the list, documents and music views, 190 for the
+  pictures and videos views, 256 for a single item, or the size asked; sizes over 1600 give 1600.
+* A picture gives a picture (type `Image`), scaled into the size (64 with `ResizeThumbnail` gives 64x43) and not
+  enlarged without that option (1000 gives 300x200).
+* A folder has no thumbnail (null) in the pictures and videos views; an unreadable picture has none in the list view
+  and gives the icon as a single item.
+* A mode over `SingleItem`, an unknown option or `ResizeThumbnail` with a size over 1600 is `0x80070057`, from the
+  operation in this packaged probe (an unpackaged process gets it from the call: Wine module test).
+
+The thumbnails Windows keeps in its cache can differ (another size, PNG data); the probe asserts only what it makes
+itself. On Wine the icon comes from the shell's image lists and a picture is read with WIC.
+
 ## Package resources (U1.6, measured on Windows, passes on Wine)
 
 2026-11-14, application `ViewResources` (run with `run-mode.ps1 -Mode resources`): 43 checks pass on Windows 11, x64

@@ -1234,6 +1234,84 @@ static void run_storage()
         info("queries: exception 0x%08X '%s'", (unsigned)e.code(), to_string(e.message()).c_str());
         check("queries_throw_no_exception", false);
     }
+
+    /* thumbnails: icons for a text file and a folder, a 300x200 bitmap, an empty (unreadable) bitmap */
+    try
+    {
+        using namespace Windows::Storage::FileProperties;
+        auto th = root.CreateFolderAsync(L"th", CreationCollisionOption::ReplaceExisting).get();
+        auto text = th.CreateFileAsync(L"t.txt").get();
+        FileIO::WriteTextAsync(text, L"hello").get();
+        auto folder = th.CreateFolderAsync(L"sub").get();
+        auto empty = th.CreateFileAsync(L"e.bmp").get();
+        auto picture = th.CreateFileAsync(L"p.bmp").get();
+        {
+            std::vector<uint8_t> bmp(54 + 900 * 200);
+            BITMAPFILEHEADER file = { 0x4d42, (DWORD)bmp.size(), 0, 0, 54 };
+            BITMAPINFOHEADER bih = { sizeof(bih), 300, 200, 1, 24 };
+            memcpy(bmp.data(), &file, sizeof(file));
+            memcpy(bmp.data() + sizeof(file), &bih, sizeof(bih));
+            for (size_t i = 54; i < bmp.size(); i += 3) bmp[i + 2] = 0xff;
+            FileIO::WriteBytesAsync(picture, bmp).get();
+        }
+        auto describe = [](StorageItemThumbnail const &t)
+        {
+            char s[160];
+            if (!t) return std::string("null");
+            snprintf(s, sizeof(s), "%s %ux%u %s %llu", t.Type() == ThumbnailType::Icon ? "icon" : "image", t.OriginalWidth(),
+                     t.OriginalHeight(), to_string(t.ContentType()).c_str(), (unsigned long long)t.Size());
+            return std::string(s);
+        };
+        auto icon = [](UINT32 n) { return "icon " + std::to_string(n) + "x" + std::to_string(n) + " image/bmp " + std::to_string(150 + n * n * 4); };
+
+        auto t = text.GetThumbnailAsync(ThumbnailMode::ListView).get();
+        info("thumbnail(text, list): %s", describe(t).c_str());
+        check("thumbnail_class_and_list_view_icon", get_class_name(t) == L"Windows.Storage.FileProperties.StorageItemThumbnail" &&
+              describe(t) == icon(40) && t.Position() == 0 && t.CanRead() && !t.CanWrite() && !t.ReturnedSmallerCachedSize());
+        check("thumbnail_default_sizes_of_the_modes", describe(text.GetThumbnailAsync(ThumbnailMode::DocumentsView).get()) == icon(40) &&
+              describe(text.GetThumbnailAsync(ThumbnailMode::PicturesView).get()) == icon(190) &&
+              describe(text.GetThumbnailAsync(ThumbnailMode::SingleItem).get()) == icon(256));
+        check("thumbnail_sizes_asked_and_limit", describe(text.GetThumbnailAsync(ThumbnailMode::ListView, 16).get()) == icon(16) &&
+              describe(text.GetThumbnailAsync(ThumbnailMode::SingleItem, 100, ThumbnailOptions::ResizeThumbnail).get()) == icon(100) &&
+              describe(text.GetThumbnailAsync(ThumbnailMode::ListView, 2000).get()) == icon(1600));
+        {
+            Buffer buffer(150);
+            t.ReadAsync(buffer, 150, InputStreamOptions::None).get();
+            auto p = buffer.data();
+            auto file = (BITMAPFILEHEADER const *)p;
+            auto v5 = (BITMAPV5HEADER const *)(p + sizeof(BITMAPFILEHEADER));
+            auto masks = (DWORD const *)(v5 + 1);
+            check("thumbnail_bitmap_layout", buffer.Length() == 150 && file->bfType == 0x4d42 && file->bfOffBits == 150 &&
+                  file->bfSize == 6550 && v5->bV5Size == 124 && v5->bV5Width == 40 && v5->bV5Height == 40 && v5->bV5BitCount == 32 &&
+                  v5->bV5Compression == BI_BITFIELDS && v5->bV5RedMask == 0xff0000 && v5->bV5AlphaMask == 0xff000000 &&
+                  v5->bV5CSType == LCS_WINDOWS_COLOR_SPACE && masks[0] == 0xff && masks[1] == 0xff00 && masks[2] == 0xff0000 &&
+                  t.Position() == 150);
+        }
+        check("thumbnail_is_read_only_and_clones_as_a_thumbnail",
+              hresult_of([&] { t.WriteAsync(Buffer(4)).get(); }) == (int32_t)0x80030005 &&
+              get_class_name(t.CloneStream()) == L"Windows.Storage.FileProperties.StorageItemThumbnail" && t.CloneStream().Size() == 6550);
+        /* a packaged process gets the error from the operation (an unpackaged one from the call) */
+        auto invalid = (int32_t)0x80070057;
+        check("thumbnail_bad_mode_size_or_option_fails_when_read",
+              hresult_of([&] { text.GetThumbnailAsync((ThumbnailMode)6, 100, ThumbnailOptions::None); }) == 0 &&
+              hresult_of([&] { text.GetThumbnailAsync((ThumbnailMode)6, 100, ThumbnailOptions::None).get(); }) == invalid &&
+              hresult_of([&] { text.GetThumbnailAsync(ThumbnailMode::SingleItem, 100, (ThumbnailOptions)8).get(); }) == invalid &&
+              hresult_of([&] { text.GetThumbnailAsync(ThumbnailMode::ListView, 2000, ThumbnailOptions::ResizeThumbnail).get(); }) == invalid);
+        check("thumbnail_of_a_folder", describe(folder.GetThumbnailAsync(ThumbnailMode::ListView).get()) == icon(40) &&
+              !folder.GetThumbnailAsync(ThumbnailMode::PicturesView).get() && !folder.GetThumbnailAsync(ThumbnailMode::VideosView).get());
+        auto p64 = picture.GetThumbnailAsync(ThumbnailMode::SingleItem, 64, ThumbnailOptions::ResizeThumbnail).get();
+        info("thumbnail(picture, 64 resize): %s", describe(p64).c_str());
+        check("thumbnail_of_a_picture_is_scaled", p64 && p64.Type() == ThumbnailType::Image && p64.OriginalWidth() == 64 &&
+              p64.OriginalHeight() == 43 && [&] { auto x = picture.GetThumbnailAsync(ThumbnailMode::SingleItem, 1000).get();
+              return x && x.Type() == ThumbnailType::Image && x.OriginalWidth() == 300 && x.OriginalHeight() == 200; }());
+        check("thumbnail_of_an_unreadable_picture", !empty.GetThumbnailAsync(ThumbnailMode::ListView).get() &&
+              describe(empty.GetThumbnailAsync(ThumbnailMode::SingleItem).get()) == icon(256));
+    }
+    catch (hresult_error const &e)
+    {
+        info("thumbnails: exception 0x%08X '%s'", (unsigned)e.code(), to_string(e.message()).c_str());
+        check("thumbnails_throw_no_exception", false);
+    }
     data.ClearAsync(ApplicationDataLocality::Local).get();
     put("READY");
     put("Uninitialize");

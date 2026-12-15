@@ -237,6 +237,19 @@ experimental entry below names its feature.
   Windows 11, 0 failures at 64 and 32 bits. `tests/uwp/u1_1` mode storage: 147 checks, the same on Windows 11 and
   Wine at both widths.
 
+## windows.storage: thumbnails (UWP, Wine branch `claude/storage-thumbnails` 97e05bff and be0bd8bb, 2026-12-15)
+
+* `include/windows.storage.fileproperties.idl`: `ThumbnailType`, `IThumbnailProperties`, `StorageItemThumbnail`.
+* `dlls/windows.storage/thumbnail.c` (new), `folder.c`, `async.c`, `private.h`, `Makefile.in` (imports user32 and
+  gdi32): `GetThumbnailAsync` of files and folders. The thumbnail is a read-only stream of a 32-bit BMP laid out as
+  on Windows 11: the item's icon from the shell's image lists, or for a picture a copy scaled with WIC. Default sizes
+  per mode, the 1600 limit, null for folders in the pictures and videos views and for unreadable pictures, and the
+  `0x80070057` cases follow Windows 11; a packaged process gets those from the operation, an unpackaged one from the
+  call. There is no thumbnail cache.
+* Test: `dlls/windows.storage/tests/storage.c` `test_StorageItemThumbnail`; windows.storage 1497 on Wine, 1212 on
+  Windows 11, 0 failures at 64 and 32 bits. `tests/uwp/u1_1` mode storage: 156 checks, the same on Windows 11 and
+  Wine at both widths.
+
 ## windows.storage: KnownFolders and FileRandomAccessStream's statics (Snipping Tool, Wine branch `claude/storage-access-cache` 2e0e5222, 10e199a5 and a26344a4, 2026-12-12)
 
 * `dlls/windows.storage/knownfolders.c` (new), `folder.c`, `async.c`, `classes.idl`, `main.c`; `include/windows.storage.idl`

@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Copyright 2026 WineExplorer contributors
-# The checks of view.exe application ViewStorage (Windows 11 build 26300, 2026-11-13). IStorageItem2 and publisher cache checks: Windows 11 build 26300, x64 and x86, 2026-12-15. Query checks: Windows 11 build 26300, x64 and x86, 2026-12-15.
+# The checks of view.exe application ViewStorage (Windows 11 build 26300, 2026-11-13). IStorageItem2 and publisher cache checks: Windows 11 build 26300, x64 and x86, 2026-12-15. Query checks: Windows 11 build 26300, x64 and x86, 2026-12-15. Thumbnail checks: Windows 11 build 26300, x64 and x86, 2026-12-15.
 PASS append_lines
 PASS append_text
 PASS apply_new_query_options
@@ -138,6 +138,15 @@ PASS stream_of_a_deleted_file_is_file_not_found
 PASS stream_of_a_new_file_is_empty
 PASS stream_set_size_truncates_and_keeps_the_position
 PASS stream_size_and_position_after_write
+PASS thumbnail_bad_mode_size_or_option_fails_when_read
+PASS thumbnail_bitmap_layout
+PASS thumbnail_class_and_list_view_icon
+PASS thumbnail_default_sizes_of_the_modes
+PASS thumbnail_is_read_only_and_clones_as_a_thumbnail
+PASS thumbnail_of_a_folder
+PASS thumbnail_of_a_picture_is_scaled
+PASS thumbnail_of_an_unreadable_picture
+PASS thumbnail_sizes_asked_and_limit
 PASS transacted_write_starts_from_the_content_and_commits
 PASS try_get_item_missing_is_null
 PASS two_read_streams
