@@ -161,5 +161,6 @@ and applies the regions of its own surface in its own `apply_window_pos`); the f
 the driver, which the Wayland driver commits to the window's current Wayland surface until the new surface's own flush
 follows. That brief stale frame is what `expose_window_surface` and the helper at window.c:455-466 already allow, they too
 flush a referenced surface after `release_win_ptr`. Not tested separately: a window whose surface is replaced by another
-thread during the flush (the 16 clean `user32:win` runs show the window threads of that test do it, and the guard did not
-fire).
+thread during the flush on purpose. The 16 `user32:win` runs of the final build (the test's layered-window threads do replace
+surfaces) had 0 hangs and the guard's WARN did not fire; the same 16 runs on the build with the reorder and a diagnostic of
+the same check also logged nothing.
