@@ -1226,6 +1226,24 @@ Wine branch `claude/impersonation-privilege-order` (off development 0b010a30). M
 | D | the same copy, before and after `SetTokenInformation(TokenIntegrityLevel)` to Medium or Low | — | SeImpersonatePrivilege and SeDebugPrivilege enabled before, disabled after; SeChangeNotifyPrivilege stays enabled |
 | E | a Low copy (its own token, a duplicate, and the High parent adjusting the copy) and a Medium copy: `AdjustTokenPrivileges` enabling a privilege | — | SeImpersonatePrivilege, SeDebugPrivilege and SeBackupPrivilege: success with `ERROR_NOT_ALL_ASSIGNED` (1300), and they stay disabled. SeShutdownPrivilege: enabled. Raising the copy back to High fails |
 | F | the Low copy after E | `SetThreadToken` and `ImpersonateNamedPipeClient` of its High parent | 1 |
+| G | every privilege of the elevated administrator's token and of SYSTEM's token (SYSTEM from a one-shot `schtasks /ru SYSTEM`, removed after), on a fresh System, High, Medium and Low copy each: `AdjustTokenPrivileges` enabling it | — | table G below |
+
+Table G (Windows 10, `Copilot-Win10-B`). "yes" means the privilege is enabled with error 0. "no" means the call
+succeeds with `ERROR_NOT_ALL_ASSIGNED` (1300) and the privilege stays disabled. Every privilege enables at High and at
+System; SYSTEM's token lowered to High gives the same result as its own System level.
+
+| Privilege | Medium | Low |
+| --- | --- | --- |
+| SeTcb, SeTakeOwnership, SeLoadDriver, SeBackup, SeRestore, SeDebug, SeImpersonate, SeDelegateSessionUserImpersonate | no | no |
+| SeAssignPrimaryToken, SeLockMemory, SeIncreaseQuota, SeSecurity, SeSystemProfile, SeSystemtime, SeProfileSingleProcess, SeIncreaseBasePriority, SeCreatePagefile, SeCreatePermanent, SeShutdown, SeAudit, SeSystemEnvironment, SeRemoteShutdown, SeManageVolume, SeCreateGlobal, SeTimeZone, SeCreateSymbolicLink | yes | no |
+| SeChangeNotify, SeUndock, SeIncreaseWorkingSet | yes | yes |
+
+The lowering itself follows the same table. Enabled in the administrator's token before lowering: SeChangeNotify,
+SeImpersonate and SeCreateGlobal. After lowering to Medium, SeImpersonate is disabled and SeCreateGlobal stays
+enabled. After lowering to Low, both are disabled. SeChangeNotify stays enabled at both. SYSTEM's enabled privileges
+behave the same way: SeTcb, SeDebug and SeImpersonate are disabled at Medium, while SeLockMemory and SeAudit stay
+enabled there. Neither token holds SeCreateToken, SeRelabel, SeMachineAccount, SeSyncAgent, SeEnableDelegation or
+SeTrustedCredManAccess, so those could not be measured.
 
 So the two paths behave the same, and with the privilege enabled the integrity cap does not apply. B99's Low copy got
 identification because the lowering had disabled the privilege. The earlier entries said "privilege enabled" for that
@@ -1235,18 +1253,16 @@ copy; that was wrong, and so was the order they put in.
   so `SetThreadToken` and `ImpersonateLoggedOnUser`): the server's enabled SeImpersonatePrivilege is checked first and
   gives the client's level. Without it, a client of higher integrity, or an elevated client of a server that is not
   elevated, gives identification, as before.
-- `server/token.c` (`set_token_integrity_level`): lowering a token below High disables SeImpersonatePrivilege and
-  SeDebugPrivilege. Not measured, so unchanged: the other privileges a token may hold (SeBackup, SeRestore,
-  SeTakeOwnership, SeLoadDriver, SeTcb and the rest), and whether raising the level re-enables anything (here it
-  does not).
-- `server/token.c` (`token_adjust_privileges`, the reviewer's blocking finding on b6b361a0, rows E and F): a
-  token below High cannot enable SeImpersonatePrivilege, SeDebugPrivilege or SeBackupPrivilege. The call succeeds
-  with `STATUS_NOT_ALL_ASSIGNED` and the privilege stays disabled; disabling it is still allowed. Without this, a Low
-  copy could enable SeImpersonatePrivilege again on its own token or on a duplicate and, now that the privilege
-  comes first, get impersonation of its High parent: a Low-to-High escape that B99's old order did not have. Not
-  measured, so left adjustable below High: the other privileges (SeTcb, SeRestore, SeTakeOwnership, SeLoadDriver,
-  SeSecurity, SeCreateToken, SeAssignPrimaryToken, SeRelabel and the rest). Wine `claude/impersonation-privilege-order`
-  67f0a6da.
+- `server/token.c` (`privilege_allowed_at`, table G): which privileges a token of a given integrity level may
+  enable. `token_adjust_privileges` uses it (the reviewer's blocking finding on b6b361a0, rows E to G): a privilege
+  the level does not allow is not enabled. The call succeeds with `STATUS_NOT_ALL_ASSIGNED`, and disabling is
+  always allowed. `set_token_integrity_level` uses it too: lowering disables the enabled privileges the new level
+  does not allow. Without this, a Low copy could enable SeImpersonatePrivilege again on its own token or on a
+  duplicate and, now that the privilege comes first, get impersonation of its High parent: a Low-to-High escape
+  that B99's old order did not have. Six privileges could not be measured, because neither measured token holds
+  them: SeCreateToken, SeRelabel, SeMachineAccount, SeSyncAgent, SeEnableDelegation and SeTrustedCredManAccess. They
+  are refused below High. That is a choice (fail closed), not a measurement. Raising the level re-enables nothing. Wine
+  `claude/impersonation-privilege-order`.
 - Route 4's case (a Low server holding SeImpersonatePrivilege impersonating a Medium client) stays closed by the
   lowering: a Low process made by lowering a token has the privilege disabled. A Low token made any other way with
   the privilege enabled would now impersonate. That follows row A's rule, but a Low server holding an enabled
@@ -1257,7 +1273,8 @@ copy; that was wrong, and so was the order they put in.
   after the lowering are checked. It also covers rows E and F: the lowered child tries to enable the privilege on its
   own token and on a duplicate, and the parent tries it on the lowered copy. Each expects `ERROR_NOT_ALL_ASSIGNED`
   with the privilege still disabled, then identification by `SetThreadToken` of the parent's token and through the
-  pipe. With the refusal switched off, those checks fail (enabled, level 2 by both paths). Suite `s0_reverse` T4: the elevated administrator's server gets level 2 from session
+  pipe. With the refusal switched off, those checks fail (enabled, level 2 by both paths). `test_privilege_levels`
+  checks table G on Medium and Low copies for 17 of the privileges (each class). Suite `s0_reverse` T4: the elevated administrator's server gets level 2 from session
   0's SYSTEM client, while the filtered and standard users' servers get 1.
 
 ## server: no way up from a copy of a token of higher integrity (B99 part 2: route 3 and pipe servers, 2026-11-24)
