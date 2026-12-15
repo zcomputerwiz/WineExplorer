@@ -10636,3 +10636,26 @@ failures i386, the known BNPAD-44 noise (neither build has B282's flush bound); 
 runs are the 32-bit regression.
 
 Not run: Notepad, a flag-on popup case, a DComp application with more than three layers or layers on child windows.
+
+## win32u: apply_window_pos sets the surface shape and clip with the user lock released (B283, 2026-12-15)
+
+`dlls/win32u/window.c`, `dce.c`; Wine branch `claude/b283-surface-region-2` (aea9015bd1d, on development 0b010a30).
+`apply_window_pos` held the WND pointer (the user lock, recursive) while `update_surface_region` set the window surface's
+shape and clip, and both flush the surface into the driver; the Wayland driver's flush takes `win_data_mutex`, which its
+window thread holds across calls that take the user lock (BNPAD-44, B282). `update_surface_region` is split:
+`get_surface_region` reads the regions under the pointer and takes a surface reference, `apply_surface_region` sets shape
+and clip on the referenced surface and drops the reference. `apply_window_pos` applies after its `release_win_ptr` and after
+`register_window_surface` (the regions are applied before the registration in the first attempt, which hung, see
+`docs/B283_WIN_DATA_LOCK_DESIGN.md`); other callers use `update_surface_region`, which does both. The surface's own lock
+covers shape and clip. `register_window_surface` checks under `surfaces_lock` that the surface to remove is in the list and
+the one to add is not, and skips the operation with a WARN (once) otherwise, so that a list operation cannot fault with
+`surfaces_lock` held. B282's 1 s bound and its WARN stay as the fallback.
+
+Test, B136 VM, lab build of a9008533 + BINT-22 + this commit (development 0b010a30 is that plus the 1230 batch's app-service
+part, no win32u change), `WINEDEBUG=err+all,warn+waylanddrv`: `user32:win` 8 runs per width, 0 hangs, 0 `not flushing window`
+WARNs (a9008533 + BINT-22: 7 in 4 x86_64 runs), 0 guard WARNs, failures 13 to 20; `win32u` 4 failures and `user32:msg` 190 at
+both widths (as before); island probe flag off and on and popups 1 and 2 (flag off) pass at both widths. The first attempt
+hung `user32:win` in 8 of 16 runs: `surfaces_lock` left locked by a fault in `register_window_surface` (stack captures and a
+diagnostic that logged "old surface is not registered"). The 32-bit runs are the i386 ones.
+
+Not run: Notepad, a build on development 0b010a30 itself, other drivers (x11, macdrv: the change is in generic win32u code).
