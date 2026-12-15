@@ -29,9 +29,14 @@
  *   endpoints COUNT                COUNT dynamic ncalrpc endpoints (RpcServerUseProtseq, no name): "endpoints=N"
  *   launch-call SESSION CMD NAME [close]   launch CMD into SESSION, then call-pipe NAME: "launch=ERROR", "open=..."
  *   flood PREFIX COUNT             one open each of PREFIX0..: "flood busy=N notfound=N other=N worst_ms=N"
+ *   watch NAME SECS                WaitNamedPipe(1 ms) until it succeeds: "watch=0 polls=N prev2=MS prev1=MS last=MS"
+ *   plain NAME                     CreateFile, WaitNamedPipe, CreateFile: "plain first=E wait=E second=E"
+ *   abandon NAME                   CreateFile, WaitNamedPipe, then no open for 8 s: "plain first=E wait=E abandoned"
+ * serve-pipe reports "serving=NAME at=MS" (wall-clock milliseconds, as watch's).
  */
 
 #define WIN32_LEAN_AND_MEAN
+#define _WIN32_WINNT 0x0602
 #include <windows.h>
 #include <rpc.h>
 #include <sddl.h>
@@ -178,6 +183,73 @@ static void pipe_path( char *path, size_t n, const char *name )
     snprintf( path, n, "\\\\.\\pipe\\%s", name );
 }
 
+/* wall-clock milliseconds, comparable between processes of the machine */
+static long long now_ms(void)
+{
+    FILETIME ft;
+    ULARGE_INTEGER u;
+
+    GetSystemTimePreciseAsFileTime( &ft );
+    u.LowPart = ft.dwLowDateTime;
+    u.HighPart = ft.dwHighDateTime;
+    return (long long)(u.QuadPart / 10000);
+}
+
+/* T5 (the orchestrator's condition 4): WaitNamedPipe(1 ms) in a loop until it succeeds; the start times of the last
+ * three polls, for the suite to count the polls after the endpoint listened */
+static int watch_pipe( const char *name, int secs )
+{
+    char path[MAX_PATH];
+    long long starts[3] = { 0, 0, 0 }, end = now_ms() + secs * 1000LL;
+    unsigned long polls = 0;
+
+    pipe_path( path, sizeof(path), name );
+    while (now_ms() < end)
+    {
+        starts[0] = starts[1];
+        starts[1] = starts[2];
+        starts[2] = now_ms();
+        polls++;
+        if (WaitNamedPipeA( path, 1 ))
+        {
+            say( "watch=0 polls=%lu prev2=%lld prev1=%lld last=%lld", polls, starts[0], starts[1], starts[2] );
+            return 0;
+        }
+    }
+    say( "watch=%lu polls=%lu", GetLastError(), polls );
+    return 0;
+}
+
+/* T9: a plain CreateFile, no wait loop: busy once; after WaitNamedPipe the open succeeds, or (abandon) is never
+ * made, and the held end must be closed by session 0 */
+static int plain_open( const char *name, int abandon )
+{
+    char path[MAX_PATH];
+    DWORD first, waited, second = 0, n;
+    HANDLE h;
+
+    pipe_path( path, sizeof(path), name );
+    h = CreateFileA( path, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING, 0, NULL );
+    first = h == INVALID_HANDLE_VALUE ? GetLastError() : 0;
+    if (h != INVALID_HANDLE_VALUE) CloseHandle( h );
+    waited = WaitNamedPipeA( path, NMPWAIT_USE_DEFAULT_WAIT ) ? 0 : GetLastError();
+    if (abandon)
+    {
+        say( "plain first=%lu wait=%lu abandoned", first, waited );
+        Sleep( 8000 );  /* alive past the 5 s hold: the expiry, not the process's end, closes it */
+        return 0;
+    }
+    h = CreateFileA( path, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING, 0, NULL );
+    if (h == INVALID_HANDLE_VALUE) second = GetLastError();
+    else
+    {
+        WriteFile( h, "x", 1, &n, NULL );
+        CloseHandle( h );
+    }
+    say( "plain first=%lu wait=%lu second=%lu", first, waited, second );
+    return 0;
+}
+
 static int serve_pipe( const char *name, int secs, const char *sddl )
 {
     char path[MAX_PATH], user[256];
@@ -199,7 +271,7 @@ static int serve_pipe( const char *name, int secs, const char *sddl )
             say( "serving=error %lu", GetLastError() );
             return 1;
         }
-        if (first) say( "serving=%s", name );
+        if (first) say( "serving=%s at=%lld", name, now_ms() );
         first = 0;
         memset( &ov, 0, sizeof(ov) );
         ov.hEvent = CreateEventA( NULL, TRUE, FALSE, NULL );
@@ -401,6 +473,9 @@ int main( int argc, char **argv )
     const char *cmd = argc > 1 ? argv[1] : "";
 
     if (!strcmp( cmd, "flood" ) && argc > 3) return flood( argv[2], atoi( argv[3] ) );
+    if (!strcmp( cmd, "watch" ) && argc > 3) return watch_pipe( argv[2], atoi( argv[3] ) );
+    if (!strcmp( cmd, "plain" ) && argc > 2) return plain_open( argv[2], 0 );
+    if (!strcmp( cmd, "abandon" ) && argc > 2) return plain_open( argv[2], 1 );
     if (!strcmp( cmd, "launch-call" ) && argc > 4)
         return launch_call( strtoul( argv[2], NULL, 0 ), argv[3], argv[4], argc > 5 && !strcmp( argv[5], "close" ) );
     if (!strcmp( cmd, "serve-rpc" ) && argc > 3) return serve_rpc( argv[2], atoi( argv[3] ), argc > 4 ? argv[4] : NULL );

@@ -11,9 +11,13 @@ amendments the code needed, sent to the orchestrator before the code:
   pends on the call in flight and ends with it; the outcome (the connected end, or the error) is held for that
   process and name for 5 s, and the next open takes it. A stand-in's default wait is 6 s, past the 5 s reply
   timeout.
-- **A2, presence answers serve one second.** Click-to-Run polls `WaitNamedPipe` every millisecond; a fan-out per
-  poll would be 1000 X round trips a second per session. A presence answer (one holder, none, or two) serves the
-  polls and opens of the next second; an absent answer still fails each poll at once with error 2 (W2).
+  The orchestrator approved A1 with two conditions: the held end goes only to a retry from the same process, for
+  the same name, with no more access and the same SQOS (anything else gets a fresh open); one nobody claims within
+  5 s, or whose process ends first, is closed, freeing the user's instance, and logged once per name. S9, T9.
+- **A2, found answers serve one second.** Click-to-Run polls `WaitNamedPipe` every millisecond; a fan-out per
+  poll would be 1000 X round trips a second per session. A found answer (one holder, or two) serves the polls and
+  opens of the next second. An absent answer fails the poll at once with error 2 (W2) and is not reused, so a poll
+  loop sees a new endpoint within two polls (the orchestrator's condition, T5). S10.
 - **Version 17 means all servers ship together.** The link refuses any version but its own (`session0.c`), so there
   is no "older peer" to send nothing to: session 0's server and every user's server are updated together, as for
   every link version before.
@@ -423,6 +427,8 @@ What remains, each with its reason:
 | S6 | R4: `GetNamedPipeServerProcessId` in session 0 | the server's real pid | 0 | The id is in the user's server's id space and would name a wrong process in session 0. It refuses no access; it only hides a number. |
 | S7 | R4/R5: 256 calls in flight per link, 5 s reply timeout | none (local ALPC) | over the cap: not available / absent; after 5 s: not found / absent | A user's server is a separate process that can hang. The caps keep session 0's threads and link safe, and they apply only under load or to a hung server. |
 | S8 | R5: a wait on a busy name (exists, no listening instance) | wakes when an instance listens | runs to its timeout; asked again on the next poll | No subscription to a remote server's pipe creation (as B17's forward direction). Callers that poll, Click-to-Run among them, see no difference. |
+| S9 | A1 (draft 6): the first open of a reverse `lrpc\` name | opens at once | `ERROR_PIPE_BUSY` once; the open after `WaitNamedPipe` takes the connected end held for it | Wine's server answers an open at once and cannot wait for another server. Busy is a documented answer every pipe client handles (rpcrt4 waits and opens again). The held end goes only to the same process, same name, no more access and the same SQOS; unclaimed, it is closed after 5 s or when the process ends, logged once per name (the orchestrator's conditions 1 and 2, T9). |
+| S10 | A2 (draft 6): presence after the name appeared or went | always current | a found answer (one holder or two) serves for up to 1 s; an open of a stale "present" gives not found and the next poll decides. An absent answer is never reused | One fan-out per poll at 1 ms would be 1000 round trips a second per session. Only found answers are reused, so a poll loop sees a new endpoint within two polls (T5). |
 
 Not stricter, kept for the record: B17's per-server names (per-session rpcss endpoints, pid/OXID names,
 `lsasspirpc`) are not bridged outward. On Windows each is one machine-wide object, held by session 0's own service,
@@ -477,6 +483,11 @@ so the first-holder rule (R1) gives the same answer.
   (R2). The machine registry no longer has X after a session 0 restart.
 - **T5** (R5): `WaitNamedPipe` from session 0 succeeds once the user's endpoint listens. Before the name exists it
   fails at once with error 2 (W2), even with a long timeout. The 1 ms poll loop costs less than a set per-poll budget, measured under the timing lock.
+  Draft 6 (the orchestrator's condition 4): a 1 ms `WaitNamedPipe` loop sees "present" within two polls of the
+  endpoint listening.
+- **T9** (A1, draft 6): a plain `CreateFile` of a reverse `lrpc\` name, no wait loop: one `ERROR_PIPE_BUSY`, then
+  success after `WaitNamedPipe` (64 and 32 bit). An open that is never made again: the held end is closed after 5 s,
+  logged once, and the user's one listening instance serves the next client.
 - **T6** (descriptor): a user's endpoint whose descriptor excludes SYSTEM refuses session 0's open with access denied
   (W1's deny-SYSTEM case: `ncalrpc` 5; for the pipe, the wait succeeds and the open fails with 5).
 - **T7** (R4): a user's server (a lab build hook) that never answers PIPE_OPEN or PIPE_WAIT.

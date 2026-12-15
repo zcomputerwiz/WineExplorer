@@ -6951,6 +6951,28 @@ US="$(sed -n 's/^poll=[0-9]* us_per_poll=//p' <<<"$OUT")"
 [ -n "$US" ] && [ "$US" -lt "${WEX_B284_POLL_BUDGET_US:-3000}" ] || { echo "$OUT" >&2; fail b284_t5_poll_loop_within_budget; }
 ok b284_t5_poll_loop_within_budget
 echo "b284: ${US} us per 1 ms WaitNamedPipe poll from session 0"
+# a 1 ms poll loop sees the endpoint within two polls of its listening (an absent answer is never reused)
+rv_s0 watch 'lrpc\WexB284W' 30 > "$ROOT/b284-watch.out" &
+RVW=$!
+sleep 3
+rv_serve "$STD" pipe 'lrpc\WexB284W' 240
+wait "$RVW"
+AT="$(sed -n 's/^serving=.* at=//p' "$ROOT/b284-$STD-lrpc\\WexB284W.out")"
+PREV2="$(sed -n 's/^watch=0 .*prev2=\([0-9]*\) .*/\1/p' "$ROOT/b284-watch.out")"
+[ -n "$AT" ] && [ -n "$PREV2" ] && [ "$PREV2" -lt "$AT" ] ||
+    { cat "$ROOT/b284-watch.out" >&2; echo "listening at $AT" >&2; rv_log; fail b284_t5_poll_sees_the_endpoint_within_two_polls; }
+ok b284_t5_poll_sees_the_endpoint_within_two_polls
+
+# T9 (A1, the orchestrator's conditions 1 and 2): a plain CreateFile gets ERROR_PIPE_BUSY once, then succeeds after
+# WaitNamedPipe; an end nobody claims is closed after 5 s (logged once), which frees the user's one instance
+rv_serve "$STD" pipe 'lrpc\WexB284T9' 240
+rv_expect b284_t9_plain_open_busy_once_then_success '^plain first=231 wait=0 second=0$' "$(rv_s0 plain 'lrpc\WexB284T9')"
+rv_expect b284_t9_32bit_plain_open '^plain first=231 wait=0 second=0$' "$(RVB=32 rv_s0 plain 'lrpc\WexB284T9')"
+rv_expect b284_t9_abandoned_open '^plain first=231 wait=0 abandoned$' "$(rv_s0 abandon 'lrpc\WexB284T9')"
+grep -aq 'WexB284T9: a connected end nobody claimed within 5 s was closed' "$ROOT/session0.log" ||
+    { rv_log; fail b284_t9_unclaimed_end_closed_and_logged; }
+ok b284_t9_unclaimed_end_closed_and_logged
+rv_expect b284_t9_instance_freed_after_the_expiry '^plain first=231 wait=0 second=0$' "$(rv_s0 plain 'lrpc\WexB284T9')"
 
 # T6: an endpoint whose descriptor denies SYSTEM refuses session 0 (W1: ncalrpc 5; the pipe's wait succeeds and its
 # open fails with 5)
