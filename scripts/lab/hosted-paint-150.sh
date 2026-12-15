@@ -46,7 +46,7 @@ one() { label=$1; hosted=$2; scale=$3; nodwm=$4; size=$5
   done
   sleep 6
   grim -t ppm $R/z0.ppm
-  echo "== $label hosted=$hosted scale=${scale:-1} nodwm=${nodwm:-0} owned5=$(grep -c "^owned 5" /tmp/ibz.log 2>/dev/null): $(python3 "$(dirname "$0")/hosted-paint-150.py" $R/z0.ppm)"
+  echo "== $label hosted=$hosted scale=${scale:-1} nodwm=${nodwm:-0} owned5=$(grep -c "^owned 5" /tmp/ibz.log 2>/dev/null) bnpad=$(cat $R/wine.log $R/explorer.log 2>/dev/null | grep -ac BNPAD-44): $(python3 "$(dirname "$0")/hosted-paint-150.py" $R/z0.ppm)"
   cp $R/z0.ppm ~/b288c-$label.ppm
   # the process list at the time of the frame, then keep the logs of an all-black hosted start (B290)
   ps -eo pid,ppid,stat,etime,args --forest > $R/ps.txt 2>&1
