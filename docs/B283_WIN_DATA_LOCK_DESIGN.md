@@ -136,3 +136,30 @@ changed.
 
 Remaining exposure: a win32u path that calls a driver entry point that takes `win_data_mutex` with the user lock held
 (none found in `apply_window_pos`; not audited elsewhere). The skip counter (the B282 WARN lines) measures it.
+
+## What the first implementation got wrong, and what stays open (2026-12-15)
+
+The first commit applied the regions after `release_win_ptr` and before `register_window_surface`. `user32:win` hung in 8 of
+16 runs (the watchdog "the window's thread is stuck" after 19 tests). Cause, from stack captures and two throwaway
+diagnostics: dce.c's `surfaces_lock` (a plain, non-recursive mutex) stayed locked. In the gap another thread's
+`apply_window_pos` on the same window (a layered window's thread, `NtUserUpdateLayeredWindow`) replaced the window's
+surface and registered it, so `register_window_surface( old, new )` of the first thread removed a surface that was no
+longer in the list; `list_remove` faulted with the lock held and nothing released it; every later `flush_window_surfaces` and
+`register_window_surface` then waited for good. Before the change the flush ran under the user lock, which kept the two
+threads apart.
+
+Changes after that: (1) the regions are applied after `register_window_surface`, so the new surface is in the list before the
+flush lets another thread in; (2) `register_window_surface` checks the list for both surfaces under the lock and skips the
+removal or the addition with a WARN (once) when the surface is not in the state expected, so that no list operation on a
+stale surface can fault with the lock held.
+
+The gap between `release_win_ptr` and the flush stays: another thread can replace the surface after the first thread has
+registered its own. Flushing the shape and clip onto a surface that has just been replaced is harmless, with these limits:
+the reference keeps the object alive; `window_surface_set_shape` and `window_surface_set_clip` only change that surface's own
+shape, clip and bounds under its own lock, so nothing is written onto the new surface (the thread that replaced it computes
+and applies the regions of its own surface in its own `apply_window_pos`); the flush then hands the old surface's pixels to
+the driver, which the Wayland driver commits to the window's current Wayland surface until the new surface's own flush
+follows. That brief stale frame is what `expose_window_surface` and the helper at window.c:455-466 already allow, they too
+flush a referenced surface after `release_win_ptr`. Not tested separately: a window whose surface is replaced by another
+thread during the flush (the 16 clean `user32:win` runs show the window threads of that test do it, and the guard did not
+fire).
