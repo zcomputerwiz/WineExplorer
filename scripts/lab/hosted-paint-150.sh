@@ -1,0 +1,42 @@
+#!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright 2026 WineExplorer contributors
+#
+# hosted-paint-150.sh: B288, the island probe's owner window at 150% under the wexcomp shell session. Runs the probe
+# (ISLAND_OWNED=1, Direct3D islands on, DWM calls on or off by ISLAND_NODWM) four ways on a headless wexcomp (~/labwc with
+# the shell socket; wlr-randr must be installed) and prints how many light-grey (the editor area) pixels the compositor's
+# frame has: 100% unhosted, 150% unhosted (native windows, no explorer /shell), 150% unhosted without the DWM calls, 150%
+# hosted (explorer /shell with WEX_WAYLAND_NATIVE_WINDOWS=1). Needs the probe as ~/ibp2-x86_64.exe and ~/cnt.py. 2026-12-15
+{
+cd ~
+B=$HOME/t1229/wow64
+one() { label=$1; hosted=$2; scale=$3; nodwm=$4
+  R=/tmp/b288; rm -rf $R; mkdir -p $R/cfg; chmod 700 $R
+  printf '<?xml version="1.0"?>\n<labwc_config><core><decoration>none</decoration></core></labwc_config>\n' > $R/cfg/rc.xml
+  export XDG_RUNTIME_DIR=$R WLR_BACKENDS=headless WLR_RENDERER=gles2 WLR_RENDERER_ALLOW_SOFTWARE=1 WLR_HEADLESS_OUTPUTS=1
+  unset DISPLAY WAYLAND_DISPLAY
+  LABWC_WEX_SHELL_SOCKET=wex-shell-0 $HOME/labwc -C $R/cfg > $R/comp.log 2>&1 &
+  C=$!
+  for i in $(seq 1 60); do [ -S $R/wayland-0 ] && [ -S $R/wex-shell-0 ] && break; sleep .2; done
+  WAYLAND_DISPLAY=wex-shell-0 wlr-randr --output HEADLESS-1 --custom-mode 1280x800 >/dev/null 2>&1
+  export WINEPREFIX=$HOME/shpfx WINEDLLOVERRIDES="mscoree,mshtml=;winemenubuilder.exe=d" WINEDEBUG=-all
+  cd $B
+  if [ $hosted = 1 ]; then export WAYLAND_DISPLAY=wex-shell-0 WEX_WAYLAND_NATIVE_WINDOWS=1; (timeout 120 ./wine explorer.exe /shell >$R/wine.log 2>&1 &); sleep 15
+  else export WAYLAND_DISPLAY=wayland-0; unset WEX_WAYLAND_NATIVE_WINDOWS; fi
+  [ -n "$scale" ] && { WAYLAND_DISPLAY=wex-shell-0 wlr-randr --output HEADLESS-1 --scale $scale; sleep 4; }
+  rm -f /tmp/ibz.log
+  (env ISLAND_OWNED=1 ${nodwm:+ISLAND_NODWM=1} ISLAND_FOCUS_LOG=/tmp/ibz.log ISLAND_SECONDS=30 timeout 60 ./wine Z:/home/wexb136/ibp2-x86_64.exe >>$R/wine.log 2>&1 &)
+  for i in $(seq 1 200); do grep -q "^owned 5" /tmp/ibz.log 2>/dev/null && break; sleep .2; done
+  sleep 6
+  grim -t ppm $R/z0.ppm
+  echo "== $label hosted=$hosted scale=${scale:-1} nodwm=${nodwm:-0}: $(python3 "$(dirname "$0")/hosted-paint-150.py" $R/z0.ppm)"
+  cp $R/z0.ppm ~/b288c-$label.ppm
+  $B/server/wineserver -k; kill $C; wait $C 2>/dev/null
+  cd ~
+}
+one ns100 0 "" ""
+one ns150 0 1.5 ""
+one ns150n 0 1.5 1
+one h150 1 1.5 ""
+echo G288CDONE
+} > ~/hosted-paint-150.out 2>&1
