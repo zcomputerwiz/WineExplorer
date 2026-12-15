@@ -29,6 +29,9 @@
  *             answers each message with what it saw so far.
  *   Broken    the Provider with an App constructor that throws (E_FAIL), in a package of its own
  *             (AppxManifest-broken.xml): an open of its service must fail, not hang.
+ *   Timer     (AppxManifest-slow.xml, run.ps1 -Mode timing): opens the Slow provider's services, whose
+ *   Slow      OnBackgroundActivated blocks for N seconds first: when an open completes; then the Lazy provider's
+ *   Lazy      (AppxManifest-lazy.xml), whose App constructor takes 90 s: the open timeout.
  * Output: LocalState\xaml-<role>-<pid>.txt, the format of ../common.h (RESULT lines are compared across runs).
  */
 
@@ -97,8 +100,80 @@ static void client_open(std::string const &n, std::wstring const &family, wchar_
     catch (hresult_error const &e) { result(n + "_threw", hex(e.code())); }
 }
 
+/* Timer: the Slow provider's services com.wineexplorer.slow<N> block OnBackgroundActivated for N seconds. For each:
+ * the open's status, and whether it completed only after the provider's handler had returned (the open waits for the
+ * provider to take the activation) or before; then one message. Limits of 200 s, past any open timeout. */
+static void timer_checks()
+{
+    init_apartment(apartment_type::multi_threaded);
+    std::wstring family = own_family;
+    for (int seconds : { 5, 25, 60, 120 })
+    {
+        auto n = "timer_slow" + std::to_string(seconds);
+        try
+        {
+            AppServiceConnection connection;
+            connection.AppServiceName(L"com.wineexplorer.slow" + std::to_wstring(seconds));
+            connection.PackageFamilyName(family);
+            ULONGLONG start = GetTickCount64();
+            auto open = connection.OpenAsync();
+            if (open.wait_for(std::chrono::seconds(200)) != Windows::Foundation::AsyncStatus::Completed)
+            {
+                result(n + "_status", "timeout");
+                continue;
+            }
+            ULONGLONG waited = GetTickCount64() - start;
+            auto status = open.GetResults();
+            trace(n + " open after " + std::to_string(waited) + " ms");
+            result(n + "_status", (int)status);
+            result(n + "_open_completed", waited + 500 >= (ULONGLONG)seconds * 1000 ? "after_handler" : "before_handler");
+            if (status == AppServiceConnectionStatus::Success)
+            {
+                ValueSet message;
+                message.Insert(L"open", PropertyValue::CreateInt32(seconds));
+                auto send = connection.SendMessageAsync(message);
+                if (send.wait_for(std::chrono::seconds(200)) != Windows::Foundation::AsyncStatus::Completed)
+                    result(n + "_response_status", "timeout");
+                else
+                    result(n + "_response_status", response_status(send.GetResults()));
+            }
+            connection.Close();
+        }
+        catch (hresult_error const &e) { result(n + "_threw", hex(e.code())); }
+        Sleep(3000);
+    }
+    /* the Lazy provider (a package of its own, name + "Lazy"): its App constructor takes 90 s, so the activation
+     * reaches it late: does the open wait for it, and how long at most (the open timeout) */
+    /* ours is the main name + "Slow": the Lazy package is the main name + "Lazy", same publisher (same suffix) */
+    std::wstring lazy = own_family;
+    auto sep = lazy.rfind(L'_');
+    if (sep != std::wstring::npos && sep >= 4 && lazy.compare(sep - 4, 4, L"Slow") == 0)
+        lazy = lazy.substr(0, sep - 4) + L"Lazy" + lazy.substr(sep);
+    try
+    {
+        AppServiceConnection connection;
+        connection.AppServiceName(L"com.wineexplorer.lazy");
+        connection.PackageFamilyName(lazy);
+        ULONGLONG start = GetTickCount64();
+        auto open = connection.OpenAsync();
+        if (open.wait_for(std::chrono::seconds(200)) != Windows::Foundation::AsyncStatus::Completed)
+            result("timer_lazy_status", "timeout");
+        else
+        {
+            ULONGLONG waited = GetTickCount64() - start;
+            trace("timer_lazy open after " + std::to_string(waited) + " ms");
+            result("timer_lazy_status", (int)open.GetResults());
+            result("timer_lazy_open_completed", waited >= 89000 ? "after_ctor" : "before_ctor");
+        }
+        connection.Close();
+    }
+    catch (hresult_error const &e) { result("timer_lazy_threw", hex(e.code())); }
+    put("CLIENT-DONE");
+}
+
 static void client_checks()
 {
+    if (role == "timer") { timer_checks(); return; }
     init_apartment(apartment_type::multi_threaded);
     /* three opens of the Provider: the first starts it, the second and third find it running (the steady state) */
     for (int i = 1; i <= 3; i++)
@@ -126,6 +201,12 @@ struct App : ApplicationT<App>
         ctor_count++;
         trace("App constructed");
         result(role + "_ctor_thread", GetCurrentThreadId() == main_tid ? "main" : "other");
+        if (role == "lazy")
+        {
+            trace("App constructor sleeps 90 s");
+            Sleep(90000);
+            trace("App constructor slept");
+        }
         if (role == "broken")
         {
             trace("App constructor throws");
@@ -141,7 +222,7 @@ struct App : ApplicationT<App>
         trace("OnLaunched");
         result(role + "_onlaunched_thread", thread_label());
         Window::Current().Activate();
-        if (role == "client")
+        if (role == "client" || role == "timer")
             std::thread([] {
                 client_checks();
                 /* Exit on the UI thread */
@@ -175,6 +256,14 @@ struct App : ApplicationT<App>
         auto details = args.TaskInstance().TriggerDetails().try_as<AppServiceTriggerDetails>();
         result(k + "_trigger", details ? narrow(details.Name()) : "none");
         if (!details) return;
+        if (role == "slow")
+        {
+            /* com.wineexplorer.slow<N>: return from the handler (and take the deferral) only after N seconds */
+            int seconds = _wtoi(details.Name().c_str() + wcslen(L"com.wineexplorer.slow"));
+            trace(k + " sleeps " + std::to_string(seconds) + " s");
+            Sleep(seconds * 1000);
+            trace(k + " slept");
+        }
         auto deferral = args.TaskInstance().GetDeferral();
         auto connection = details.AppServiceConnection();
         connection.RequestReceived([n](AppServiceConnection const &, AppServiceRequestReceivedEventArgs const &e) {
@@ -200,7 +289,8 @@ int __stdcall wWinMain(HINSTANCE, HINSTANCE, PWSTR, int)
     main_tid = GetCurrentThreadId();
     auto app_id = query_app_id();
     own_family = query_family();
-    role = app_id == L"Client" ? "client" : app_id == L"Provider" ? "provider" : app_id == L"Broken" ? "broken" : "";
+    role = app_id == L"Client" ? "client" : app_id == L"Provider" ? "provider" : app_id == L"Broken" ? "broken" :
+           app_id == L"Slow" ? "slow" : app_id == L"Timer" ? "timer" : app_id == L"Lazy" ? "lazy" : "";
     if (role.empty()) return 2;
     /* as appsvc.exe: the main thread in the MTA (Application.Start runs the views on threads of their own) */
     init_apartment(apartment_type::multi_threaded);

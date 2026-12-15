@@ -13,14 +13,17 @@ param(
     [Parameter(Mandatory)][string]$BuildDirectory,
     [Parameter(Mandatory)][string]$WorkDirectory,
     [Parameter(Mandatory)][string]$Launcher,
-    [Parameter(Mandatory)][ValidatePattern('^[0-9A-F]{40}$')][string]$CertificateThumbprint
+    [Parameter(Mandatory)][ValidatePattern('^[0-9A-F]{40}$')][string]$CertificateThumbprint,
+    # probe: the main and Broken packages (expected-windows.txt); timing: the Slow package, its Timer launched
+    # (expected-windows-timing.txt)
+    [ValidateSet('probe','timing')][string]$Mode = 'probe'
 )
 $ErrorActionPreference = 'Stop'
 $tools = 'C:\Program Files (x86)\Windows Kits\10\bin\10.0.26100.0\x64'
 $build = [IO.Path]::GetFullPath($BuildDirectory)
 $work = [IO.Path]::GetFullPath($WorkDirectory)
 if (Test-Path -LiteralPath $work) { throw 'WorkDirectory must not already exist.' }
-$names = @($Name, "${Name}Broken")
+$names = @(if ($Mode -eq 'timing') { "${Name}Slow"; "${Name}Lazy" } else { $Name; "${Name}Broken" })
 foreach ($n in $names) { if (Get-AppxPackage -Name $n) { throw "A package named $n is already installed for this user." } }
 $cert = Get-Item -LiteralPath "Cert:\CurrentUser\My\$CertificateThumbprint"
 if ($cert.Subject -ne $Publisher -or $cert.NotAfter -lt (Get-Date)) { throw 'The certificate does not match the publisher or has expired.' }
@@ -48,9 +51,17 @@ function New-ProbePackage([string]$template, [string]$packageName, [string[]]$ex
     return $package
 }
 New-Item -ItemType Directory -Path $work | Out-Null
-$packages = @(
-    (New-ProbePackage 'AppxManifest.xml' $names[0] @('xamlsvc.exe', 'provider.exe') 'main'),
-    (New-ProbePackage 'AppxManifest-broken.xml' $names[1] @('broken.exe') 'broken'))
+if ($Mode -eq 'timing') {
+    $packages = @(
+        (New-ProbePackage 'AppxManifest-slow.xml' $names[0] @('timer.exe', 'slow.exe') 'slow'),
+        (New-ProbePackage 'AppxManifest-lazy.xml' $names[1] @('lazy.exe') 'lazy'))
+    $clientApp = 'Timer'; $clientRole = 'timer'; $limit = 600
+} else {
+    $packages = @(
+        (New-ProbePackage 'AppxManifest.xml' $names[0] @('xamlsvc.exe', 'provider.exe') 'main'),
+        (New-ProbePackage 'AppxManifest-broken.xml' $names[1] @('broken.exe') 'broken'))
+    $clientApp = 'Client'; $clientRole = 'client'; $limit = 120
+}
 
 $results = Join-Path $work 'results'
 New-Item -ItemType Directory -Path $results | Out-Null
@@ -59,7 +70,7 @@ function Note([string]$text) { Add-Content -LiteralPath $log -Value $text; Write
 $installed = @()
 function Get-Alive { @(Get-Process | Where-Object { $p = $_; $p.Path -and ($installed | Where-Object { $p.Path.StartsWith($_.InstallLocation.TrimEnd('\') + '\', [StringComparison]::OrdinalIgnoreCase) }) }) }
 try {
-    foreach ($i in 0, 1) {
+    foreach ($i in 0..($names.Count - 1)) {
         Add-AppxPackage -Path $packages[$i] -ErrorAction Stop
         $installed += @(Get-AppxPackage -Name $names[$i])[0]
     }
@@ -69,13 +80,13 @@ try {
         $l
     }
     $start = Get-Date
-    try { & $Launcher ($installed[0].PackageFamilyName + '!Client') 'run' 'unused' $installed[0].PackageFullName 2>&1 | ForEach-Object { Note "launcher: $_" } }
+    try { & $Launcher ($installed[0].PackageFamilyName + '!' + $clientApp) 'run' 'unused' $installed[0].PackageFullName 2>&1 | ForEach-Object { Note "launcher: $_" } }
     catch { Note "launcher failed: $_" }
-    # the client's three opens take about 15 s, the Broken one up to 60 s (two 30 s limits); then the packages'
-    # processes for up to 30 s more
+    # probe: the client's three opens take about 15 s, the Broken one up to 60 s (two 30 s limits); timing: the four
+    # slow opens up to about 4 min, more if Windows waits; then the packages' processes for up to 30 s more
     $done = $false
-    while (((Get-Date) - $start).TotalSeconds -lt 120) {
-        $client = Get-ChildItem -LiteralPath $locals[0] -Filter 'xaml-client-*.txt' -ErrorAction SilentlyContinue
+    while (((Get-Date) - $start).TotalSeconds -lt $limit) {
+        $client = Get-ChildItem -LiteralPath $locals[0] -Filter "xaml-$clientRole-*.txt" -ErrorAction SilentlyContinue
         if ($client -and (Select-String -LiteralPath $client.FullName -Pattern 'CLIENT-DONE' -Quiet)) { $done = $true; break }
         Start-Sleep -Milliseconds 500
     }
