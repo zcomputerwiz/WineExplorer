@@ -156,6 +156,15 @@ int main(int argc, char **argv)
     setvbuf(stdout, NULL, _IONBF, 0);
     for (i = 0; i < wait * 2 && !found; i++) { EnumWindows(enum_proc, 0); if (!found) Sleep(500); }
     if (!found) { printf("no Notepad window\n"); return 1; }
+    /* NP_PRESEQ: steps run before the click, e.g. "k esc" to close a flyout an earlier run left open, which is found
+     * first as Notepad's window and would get the click and the typed keys; then the window is looked up again */
+    if (getenv("NP_PRESEQ"))
+    {
+        run_sequence(getenv("NP_PRESEQ"));
+        found = NULL;
+        for (i = 0; i < wait * 2 && !found; i++) { EnumWindows(enum_proc, 0); if (!found) Sleep(500); }
+        if (!found) { printf("no Notepad window after NP_PRESEQ\n"); return 1; }
+    }
     Sleep(2000);
     SetForegroundWindow(found);
     Sleep(500);

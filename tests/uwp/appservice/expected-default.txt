@@ -1,6 +1,7 @@
 client callback 0 Int32:0 Int32:42
 client client_respond_twice_first 0
 client client_respond_twice_second 0x8000000E
+client companion_case_done 1
 client companion_first_done 1
 client companion_second_done 1
 client concurrent_requests_answered 4
@@ -8,7 +9,9 @@ client defer 0 Boolean:true
 client echo_status 0
 client first_connection_closed_event_after_own_close -1
 client fulltrust_launch ok
+client fulltrust_launch_for_app_other_case ok
 client fulltrust_launch_group ok
+client fulltrust_launch_group_other_case 0x80070057
 client fulltrust_launch_unknown_group 0x80070057
 client key_with_spaces 0 1
 client noresponse 0 keys=0
@@ -66,9 +69,24 @@ client value_uint8 0 same
 client value_uint8_array 0 same
 client value_uri_object 0x8007065E
 client value_value_set 0 same
+companion-case case_appcontainer no
+companion-case case_application client
+companion-case case_arguments "/InvokerPRAID: Client"
+companion-case case_identity packaged
+companion-case case_integrity_at_least_medium yes
+companion-case case_open_client_self_service 0
+companion-case case_open_probe 0
+companion-case case_probe_hello 0
+companion-case case_probe_sees_caller String:"<own>"
+companion-case case_probe_served_by String:"Client"
+companion-case case_self_hello 0
+companion-case case_self_sees_caller String:"<own>"
+companion-case case_self_served_by String:"Client"
+companion-first first_appcontainer no
 companion-first first_application Client
 companion-first first_arguments "/InvokerPRAID: Client"
 companion-first first_identity packaged
+companion-first first_integrity_at_least_medium yes
 companion-first first_open_client_self_service 0
 companion-first first_open_probe 0
 companion-first first_probe_hello 0
@@ -77,9 +95,11 @@ companion-first first_probe_served_by String:"Client"
 companion-first first_self_hello 0
 companion-first first_self_sees_caller String:"<own>"
 companion-first first_self_served_by String:"Client"
+companion-second second_appcontainer no
 companion-second second_application Client
 companion-second second_arguments "/InvokerPRAID: Client second run"
 companion-second second_identity packaged
+companion-second second_integrity_at_least_medium yes
 companion-second second_open_client_self_service 0
 companion-second second_open_probe 0
 companion-second second_probe_hello 0
@@ -88,8 +108,10 @@ companion-second second_probe_served_by String:"Client"
 companion-second second_self_hello 0
 companion-second second_self_sees_caller String:"<own>"
 companion-second second_self_served_by String:"Client"
+unpackaged unpackaged_appcontainer no
 unpackaged unpackaged_application none
 unpackaged unpackaged_identity none
+unpackaged unpackaged_integrity_at_least_medium yes
 unpackaged unpackaged_open_client_self_service 0
 unpackaged unpackaged_open_probe 0
 unpackaged unpackaged_open_unknown_family 1

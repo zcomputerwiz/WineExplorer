@@ -16,7 +16,8 @@
  * The host's answers: "name?" gives "<service name as the caller wrote it>|<caller family>", "quit" ends the host,
  * "slow" makes that connection's later messages over 16 bytes slow (an ACK per chunk 50 ms late, the answer "got N"),
  * "sink" the same with ACKs at once,
- * anything else comes back unchanged. MinGW build: build-brokertest.sh.
+ * anything else comes back unchanged. The host ACCEPTs every connection at once, except com.wineexplorer.lateaccept
+ * (after 2 s) and com.wineexplorer.refuse (closed without an accept). MinGW build: build-brokertest.sh.
  */
 
 #define COBJMACROS
@@ -52,6 +53,51 @@ static void check( BOOL ok, const char *what, ... )
     printf( "\n" );
     fflush( stdout );
     if (!ok) failures++;
+}
+
+/* ---- deadlines on a loaded runner (B281) ----
+ * A wait for something the broker is expected to do (an answer, an acknowledgement, room in the pipe) is a liveness
+ * deadline, not a measurement: on a runner whose load is several times its processor count it is stretched by
+ * 1 + load / processors (at most 6), read from /proc/loadavg at most once a second; WEX_TEST_TIME_FACTOR (1-20)
+ * overrides it. Checks that measure an elapsed time keep their own wall-clock limits. */
+
+static DWORD time_factor(void)
+{
+    static DWORD factor = 1, last;
+    static BOOL fixed;
+    char buffer[64];
+    SYSTEM_INFO info;
+    double load;
+    FILE *f;
+
+    if (fixed) return factor;
+    if (GetEnvironmentVariableA( "WEX_TEST_TIME_FACTOR", buffer, sizeof(buffer) ) && atoi( buffer ) >= 1)
+    {
+        factor = min( atoi( buffer ), 20 );
+        fixed = TRUE;
+        return factor;
+    }
+    if (last && GetTickCount() - last < 1000) return factor;
+    last = GetTickCount() | 1;
+    GetSystemInfo( &info );
+    if ((f = fopen( "Z:\\proc\\loadavg", "r" )))
+    {
+        if (fscanf( f, "%lf", &load ) == 1 && info.dwNumberOfProcessors)
+        {
+            DWORD next = 1 + (DWORD)(load / info.dwNumberOfProcessors);
+            next = min( next, 6 );
+            if (next != factor) printf( "INFO deadlines x%lu (load %.1f, %lu processors)\n", next, load,
+                                        info.dwNumberOfProcessors );
+            factor = next;
+        }
+        fclose( f );
+    }
+    return factor;
+}
+
+static DWORD deadline( DWORD ms )
+{
+    return ms * time_factor();
 }
 
 /* ---- the wire ---- */
@@ -95,6 +141,7 @@ static BOOL ep_connect( struct endpoint *ep, DWORD timeout )
     WCHAR name[256];
     DWORD start = GetTickCount();
 
+    timeout = deadline( timeout );
     memset( ep, 0, sizeof(*ep) );
     if (!(ep->stash = malloc( STASH_MAX * sizeof(*ep->stash) ))) return FALSE;
     if (!pipe_name( name, ARRAY_SIZE(name) )) return FALSE;
@@ -135,7 +182,7 @@ static BOOL send_raw( struct endpoint *ep, UINT16 kind, UINT32 conn, UINT32 req,
     hdr->flags = flags;
     hdr->total = total;
     if (len) memcpy( buffer + HDR, payload, len );
-    return !wex_pipe_io( ep->pipe, TRUE, buffer, HDR + len, &done, ep->event, 10000 ) && done == HDR + len;
+    return !wex_pipe_io( ep->pipe, TRUE, buffer, HDR + len, &done, ep->event, deadline( 10000 ) ) && done == HDR + len;
 }
 
 static BOOL read_raw( struct endpoint *ep, struct msg *m, DWORD timeout )
@@ -161,6 +208,7 @@ static BOOL wait_for( struct endpoint *ep, UINT16 kind, UINT32 conn, struct msg 
     DWORD start = GetTickCount();
     unsigned int i;
 
+    timeout = deadline( timeout );   /* every caller expects the message: a liveness deadline */
     for (;;)
     {
         for (i = 0; i < ep->stashed; i++)
@@ -453,6 +501,18 @@ static int run_host(void)
             open[m.hdr.connection] = had = TRUE;
             sprintf( line, "incoming %u %ls|%ls\n", m.hdr.connection, names[m.hdr.connection], families[m.hdr.connection] );
             append_file( L"host-log.txt", line );
+            /* the open is answered once the provider accepts: "refuse" closes first (the opener gets AppUnavailable),
+             * "lateaccept" accepts after 2 s, every other connection at once */
+            if (!wcsicmp( names[m.hdr.connection], L"com.wineexplorer.refuse" ))
+            {
+                send_raw( &ep, APPSERVICE_CLOSE, m.hdr.connection, 0, 0, 0, 0, NULL, 0 );
+                open[m.hdr.connection] = FALSE;
+            }
+            else
+            {
+                if (!wcsicmp( names[m.hdr.connection], L"com.wineexplorer.lateaccept" )) Sleep( 2000 );
+                send_raw( &ep, APPSERVICE_ACCEPT, m.hdr.connection, 0, 0, 0, 0, NULL, 0 );
+            }
         }
         else if (m.hdr.kind == APPSERVICE_CLOSED)
         {
@@ -467,6 +527,166 @@ static int run_host(void)
     append_file( L"host-log.txt", "host ends\n" );
     ep_close( &ep );
     return 0;
+}
+
+/* ---- full-trust launches (phase 5) ---- */
+
+static BOOL packaged(void);
+
+/* the full-trust processes write here: they get no output directory (their command line is the record's) */
+static void fulltrust_log_path( WCHAR *path, DWORD size )
+{
+    DWORD len = GetTempPathW( size, path );
+    swprintf( path + len, size - len, L"wex-brokertest-fulltrust.txt" );
+}
+
+/* a full-trust process of Other: one line with its arguments and whether it has the package identity */
+static int run_fulltrust(void)
+{
+    const WCHAR *cmd = GetCommandLineW();
+    WCHAR path[MAX_PATH];
+    char line[600];
+    HANDLE file;
+    DWORD done;
+    int len;
+
+    if (*cmd == '"') cmd = wcschr( cmd + 1, '"' ) ? wcschr( cmd + 1, '"' ) + 1 : cmd + wcslen( cmd );
+    else while (*cmd && *cmd != ' ') cmd++;
+    if (*cmd == ' ') cmd++;
+    len = snprintf( line, sizeof(line), "%ls|package %d\n", cmd, packaged() );
+    fulltrust_log_path( path, ARRAY_SIZE(path) );
+    file = CreateFileW( path, FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_ALWAYS, 0, NULL );
+    if (file == INVALID_HANDLE_VALUE) return 3;
+    WriteFile( file, line, len, &done, NULL );
+    CloseHandle( file );
+    return 0;
+}
+
+/* LAUNCH: app and group as the message carries them (total: the application's bytes, or ~0u for the real length) */
+static BOOL send_launch( struct endpoint *ep, UINT32 req, const WCHAR *app, const WCHAR *group, UINT32 total )
+{
+    WCHAR payload[600];
+    size_t alen = wcslen( app ), glen = wcslen( group );
+
+    memcpy( payload, app, alen * sizeof(WCHAR) );
+    memcpy( payload + alen, group, glen * sizeof(WCHAR) );
+    return send_raw( ep, APPSERVICE_LAUNCH, 0, req, 0, 0, total == ~0u ? alen * sizeof(WCHAR) : total, payload,
+                     (alen + glen) * sizeof(WCHAR) );
+}
+
+static UINT32 launch_status( struct endpoint *ep, UINT32 req, const WCHAR *app, const WCHAR *group, UINT32 total )
+{
+    struct msg m;
+
+    if (!send_launch( ep, req, app, group, total )) return 0xfffffffe;
+    if (!wait_for( ep, APPSERVICE_LAUNCHED, ~0u, &m, 20000 ) || m.hdr.request_id != req) return 0xffffffff;
+    return m.hdr.status;
+}
+
+/* Other's launches; results in other-launch.txt */
+static void other_launches( struct endpoint *ep )
+{
+    unsigned int ok = 0, denied = 0, other = 0, i;
+    char line[2000];
+    struct msg m;
+    int n;
+
+    n = sprintf( line, "own 0x%08x\n", launch_status( ep, 200, L"", L"", ~0u ) );
+    n += sprintf( line + n, "own_group 0x%08x\n", launch_status( ep, 201, L"", L"Second", ~0u ) );
+    n += sprintf( line + n, "app_other_case 0x%08x\n", launch_status( ep, 202, L"other", L"", ~0u ) );
+    n += sprintf( line + n, "group_other_case 0x%08x\n", launch_status( ep, 203, L"", L"second", ~0u ) );
+    n += sprintf( line + n, "app_without 0x%08x\n", launch_status( ep, 204, L"Host", L"", ~0u ) );
+    n += sprintf( line + n, "app_unknown 0x%08x\n", launch_status( ep, 205, L"NoSuchApp", L"", ~0u ) );
+    n += sprintf( line + n, "odd_total 0x%08x\n", launch_status( ep, 206, L"Other", L"", 3 ) );
+    n += sprintf( line + n, "total_past_payload 0x%08x\n", launch_status( ep, 207, L"Other", L"", 64 ) );
+    Sleep( 2000 );   /* the started processes are out of the count */
+
+    /* eight at once: at most APPSERVICE_LAUNCHES_MAX in flight for one process, the rest refused */
+    for (i = 0; i < 8; i++) send_launch( ep, 300 + i, L"", L"", ~0u );
+    for (i = 0; i < 8; i++)
+    {
+        if (!wait_for( ep, APPSERVICE_LAUNCHED, ~0u, &m, 20000 )) break;
+        if (!m.hdr.status) ok++;
+        else if (m.hdr.status == (UINT32)E_ACCESSDENIED) denied++;
+        else other++;
+    }
+    sprintf( line + n, "burst answers %u ok %u denied %u other %u\n", i, ok, denied, other );
+    append_file( L"other-launch.txt", line );
+}
+
+/* the main side: a desktop caller is refused, then Other's results and what its full-trust processes wrote */
+static void desktop_launch( struct endpoint *ep )
+{
+    WCHAR path[MAX_PATH];
+    UINT32 status;
+
+    fulltrust_log_path( path, ARRAY_SIZE(path) );
+    DeleteFileW( path );
+    status = launch_status( ep, 199, L"", L"", ~0u );
+    check( status == (UINT32)E_ACCESSDENIED, "a desktop program's LAUNCH: E_ACCESSDENIED (%#x)", status );
+}
+
+static void fulltrust_checks(void)
+{
+    static const char want[] =
+        "own 0x00000000\n"
+        "own_group 0x00000000\n"
+        "app_other_case 0x00000000\n"
+        "group_other_case 0x80070057\n"
+        "app_without 0x80080204\n"
+        "app_unknown 0x80070490\n"
+        "odd_total 0x80070057\n"
+        "total_past_payload 0x80070057\n";
+    static const char plain[] = "/InvokerPRAID: Other|package 1", group[] = "/InvokerPRAID: Other ft  \"two words\"|package 1";
+    unsigned int ok = 0, denied = 0, other = 0, answers = 0, lines = 0, plains = 0, groups = 0, wanted;
+    char *text, *p, *end, *burst;
+    WCHAR path[MAX_PATH];
+    DWORD start;
+    HANDLE file;
+
+    text = read_file( L"other-launch.txt", 5000 );
+    burst = text ? strstr( text, "burst " ) : NULL;
+    check( text && burst && burst - text == strlen( want ) && !strncmp( text, want, strlen( want ) ),
+           "Other's launches and refusals:\n%s", text ? text : "(nothing)" );
+    if (burst) sscanf( burst, "burst answers %u ok %u denied %u other %u", &answers, &ok, &denied, &other );
+    check( answers == 8 && ok >= APPSERVICE_LAUNCHES_MAX && denied >= 1 && !other && ok + denied == 8,
+           "eight launches at once: %u answered, %u started, %u refused (at most %u in flight), %u other", answers, ok,
+           denied, APPSERVICE_LAUNCHES_MAX, other );
+    free( text );
+
+    /* every started process wrote its line: the record's parameters as they are, after the caller's application */
+    wanted = 3 + ok;
+    fulltrust_log_path( path, ARRAY_SIZE(path) );
+    start = GetTickCount();
+    do
+    {
+        char buffer[4096];
+        DWORD size = 0;
+
+        lines = plains = groups = 0;
+        file = CreateFileW( path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL );
+        if (file != INVALID_HANDLE_VALUE)
+        {
+            ReadFile( file, buffer, sizeof(buffer) - 1, &size, NULL );
+            CloseHandle( file );
+        }
+        buffer[size] = 0;
+        for (p = buffer; *p; p = end + 1)
+        {
+            if (!(end = strchr( p, '\n' ))) break;
+            *end = 0;
+            lines++;
+            if (!strcmp( p, plain )) plains++;
+            else if (!strcmp( p, group )) groups++;
+            else printf( "unexpected full-trust line: %s\n", p );
+        }
+        if (lines >= wanted) break;
+        Sleep( 200 );
+    } while (GetTickCount() - start < 15000);
+    check( lines == wanted && groups == 1 && plains == wanted - 1,
+           "the full-trust processes ran with the package: %u lines (%u wanted), %u plain, %u with the group's "
+           "parameters", lines, wanted, plains, groups );
+    DeleteFileW( path );
 }
 
 /* ---- the other application of the package ---- */
@@ -498,6 +718,7 @@ static int run_other( const WCHAR *family )
     append_file( L"other.txt", line );
     send_raw( &ep, APPSERVICE_CLOSE, conn, 0, 0, 0, 0, NULL, 0 );
     Sleep( 300 );
+    other_launches( &ep );
     write_file( L"other-done.txt", "done\n" );
     ep_close( &ep );
     return 0;
@@ -1286,6 +1507,7 @@ static int run_main( const WCHAR *family )
     text = read_file( L"host-ready.txt", 20000 );
     check( text && !strcmp( text, "hosted 0x00000000\n" ), "Host may host: %s", text ? text : "(nothing)" );
     free( text );
+    desktop_launch( &ep );
     swprintf( args, ARRAY_SIZE(args), L"other \"%ls\" %ls", outdir, family );
     check( activate( family, L"Other", args ), "Other activated" );
 
@@ -1348,6 +1570,28 @@ static int run_main( const WCHAR *family )
     check( wait_for( &ep, APPSERVICE_CLOSED, conn3, &m, 5000 ) && m.hdr.status == APPSERVICE_CLOSED_UNKNOWN,
            "a chunk without its first: CLOSED Unknown (%u)", (unsigned)m.hdr.status );
 
+    /* ACCEPT: the open is answered once the provider accepts; a provider that closes first gives AppUnavailable */
+    {
+        BOOL opened;
+        DWORD took;
+
+        start = GetTickCount();
+        opened = open_service( &ep, family, L"com.wineexplorer.lateaccept", &status, &conn3, 10000 );
+        took = GetTickCount() - start;
+        check( opened && !status && conn3 && took >= 1800, "an open waits for the provider's ACCEPT (%u, %lu ms)",
+               status, took );
+    }
+    check( request( &ep, conn3, (const BYTE *)"ping", 4, &rstatus, &answer, &len ) && !rstatus && len == 4,
+           "and the accepted connection answers" );
+    free( answer ); answer = NULL;
+    send_raw( &ep, APPSERVICE_CLOSE, conn3, 0, 0, 0, 0, NULL, 0 );
+    {
+        BOOL opened = open_service( &ep, family, L"com.wineexplorer.refuse", &status, &conn3, 10000 );
+
+        check( opened && status == APPSERVICE_STATUS_APP_UNAVAILABLE && !conn3,
+               "a provider that closes the connection before it accepts: AppUnavailable (%u)", status );
+    }
+
     /* a packaged caller: Other could not host, and the provider sees its family */
     text = read_file( L"other-done.txt", 30000 );
     free( text );
@@ -1355,6 +1599,7 @@ static int run_main( const WCHAR *family )
     sprintf( expect, "hosted 0x%08x\nanswer com.wineexplorer.probe|%ls\n", (unsigned)E_ACCESSDENIED, family );
     check( text && !strcmp( text, expect ), "Other may not host; the provider sees its family:\n%s", text ? text : "" );
     free( text );
+    fulltrust_checks();
 
     /* a closed connection: the provider gets CLOSED Completed */
     send_raw( &ep, APPSERVICE_CLOSE, conn2, 0, 0, 0, 0, NULL, 0 );
@@ -1440,6 +1685,7 @@ static int run_main( const WCHAR *family )
 
 int wmain( int argc, WCHAR *argv[] )
 {
+    if (argc >= 2 && !wcscmp( argv[1], L"/InvokerPRAID:" )) return run_fulltrust();
     if (argc >= 4 && !wcscmp( argv[1], L"main" ))
     {
         wcscpy( outdir, argv[3] );

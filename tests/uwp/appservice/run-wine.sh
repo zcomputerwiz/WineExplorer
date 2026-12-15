@@ -17,8 +17,8 @@
 #
 # FIXTURE_DIR holds launcher.exe (tests/uwp/u1_0) and x64/, x86/ with appsvc.exe and companion.exe. RUN_DIR must not
 # exist. single (the default): package.ps1 -NoClientService, compared with expected-single-declarer.txt; default:
-# expected-default.txt. Lines of FullTrustProcessLauncher (phase 5) are listed apart, not compared. Prints PASS/FAIL
-# lines; overall=0 when everything passed.
+# expected-default.txt, every line (the full-trust companion's of phase 5 included). Prints PASS/FAIL lines; overall=0
+# when everything passed.
 set -uo pipefail
 build=$(readlink -f "$1")
 fixture=$(readlink -f "$2")
@@ -139,18 +139,14 @@ stable = [l for l in lines if not re.search(r'_conn\d+_|^client (provider|second
 with open(os.path.join(d, 'results.txt'), 'w') as f: f.write('\n'.join(lines) + '\n')
 with open(os.path.join(d, 'stable.txt'), 'w') as f: f.write('\n'.join(stable) + '\n')
 want = [l.rstrip('\r\n') for l in open(expected, encoding='utf-8') if l.strip()]
-# phase 5 (FullTrustProcessLauncher, the companion's processes) is not there yet: listed, not compared
-phase5 = re.compile(r'fulltrust|companion')
-missing = [l for l in want if l not in stable and not phase5.search(l)]
-extra = [l for l in stable if l not in want and not phase5.search(l)]
-for l in want:
-    if phase5.search(l) and l not in stable: print('phase5-missing ' + l)
+missing = [l for l in want if l not in stable]
+extra = [l for l in stable if l not in want]
 for l in missing: print('missing ' + l)
 for l in extra: print('unexpected ' + l)
 print('COMPARE-' + ('MATCHES' if not missing and not extra else 'DIFFERS') + ' %d results, %d stable' % (len(lines), len(stable)))
 EOF
-  sed "s/^/$arch: /" "$run/$arch/compare.txt" | tee -a "$run/summary.txt" | grep -vE '^[a-z0-9]+: phase5-' || true
-  grep -q '^COMPARE-MATCHES' "$run/$arch/compare.txt"; check $? "$arch results match $(basename "$expected") (phase 5 lines aside)"
+  sed "s/^/$arch: /" "$run/$arch/compare.txt" | tee -a "$run/summary.txt"
+  grep -q '^COMPARE-MATCHES' "$run/$arch/compare.txt"; check $? "$arch results match $(basename "$expected")"
 
   # the provider processes' order of events (measured on Windows, docs/uwp/APP_SERVICES.md §4)
   python3 - "$run/$arch" > "$run/$arch/lifecycle.txt" <<'EOF'

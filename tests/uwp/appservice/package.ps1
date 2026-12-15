@@ -15,6 +15,8 @@ param(
     [switch]$NoClientService, # variant: the Client application declares no service of its own
     [switch]$DuplicateService,# variant: the Provider declares the Client's service name too
     [switch]$LargeSizes,      # variant: the Client also sends 32 and 64 MB messages
+    [switch]$ExtraFullTrust,  # variant: the Client also measures phase 5's open full-trust cases
+    [switch]$NoRunFullTrust,  # variant: the manifest declares the full-trust extension without runFullTrust
     # variant: another application id (letters, digits and dots, as the manifest schema allows), for the host pick's
     # compare: with Cl.z, an ordinal or plain linguistic compare puts the Provider first ('.' sorts low), a compare
     # that ignores symbols puts the Client first (Clz after Client)
@@ -34,6 +36,7 @@ New-Item -ItemType Directory -Path $stage | Out-Null
 Copy-Item -LiteralPath (Join-Path $build 'appsvc.exe'), (Join-Path $build 'companion.exe') -Destination $stage
 Copy-Item -LiteralPath (Join-Path $build 'appsvc.exe') -Destination (Join-Path $stage 'provider.exe')   # the Provider application's
 if ($LargeSizes) { Set-Content -LiteralPath (Join-Path $stage 'large-sizes') -Value 'appsvc.exe sends 32 and 64 MB messages' }
+if ($ExtraFullTrust) { Set-Content -LiteralPath (Join-Path $stage 'extra-fulltrust') -Value 'appsvc.exe runs the extra full-trust launches' }
 Add-Type -AssemblyName System.Drawing
 foreach ($image in @(@('logo.png', 150), @('small.png', 44))) {
     $bitmap = New-Object System.Drawing.Bitmap ([int]$image[1]), ([int]$image[1])
@@ -47,6 +50,10 @@ if ($NoClientService) {
     $manifest = $manifest.Replace('        <uap:Extension Category="windows.appService"><uap:AppService Name="com.wineexplorer.self" /></uap:Extension>' + "`n", '')
     $manifest = $manifest.Replace('        <uap:Extension Category="windows.appService"><uap:AppService Name="com.wineexplorer.self" /></uap:Extension>' + "`r`n", '')
     if ($manifest.Contains('com.wineexplorer.self')) { throw 'the client service declaration was not removed' }
+}
+if ($NoRunFullTrust) {
+    $manifest = $manifest.Replace('<Capabilities><rescap:Capability Name="runFullTrust" /></Capabilities>', '')
+    if ($manifest.Contains('runFullTrust')) { throw 'the runFullTrust capability was not removed' }
 }
 if ($DuplicateService) {
     $manifest = $manifest.Replace('<uap:AppService Name="com.wineexplorer.probe" /></uap:Extension>',

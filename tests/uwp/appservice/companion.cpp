@@ -78,6 +78,8 @@ int wmain(int argc, wchar_t **argv)
         /* FullTrustProcessLauncher puts "/InvokerPRAID: <application id>" before the group's parameters */
         run = "first";
         for (int i = 1; i < argc; i++) if (!wcscmp(argv[i], L"second")) run = "second";
+        /* LaunchFullTrustProcessForAppAsync(L"client"): the companion gets the application id as the caller wrote it */
+        if (run == "first" && query_app_id() == L"client") run = "case";
         target = own_family;
         if (!open_output(local_state(L"companion-" + std::wstring(run.begin(), run.end()) + L".txt"))) return 3;
     }
@@ -88,6 +90,25 @@ int wmain(int argc, wchar_t **argv)
     result(run + "_identity", own_family.empty() ? "none" : "packaged");
     result(run + "_application", own_family.empty() ? "none" : narrow(query_app_id()));
     if (run != "unpackaged") result(run + "_arguments", "\"" + args + "\"");
+    {
+        /* a full-trust process has the package identity without an AppContainer, at the user's integrity level */
+        HANDLE token = nullptr;
+        DWORD is_container = 2, size = 0, level = 0;
+        if (OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token))
+        {
+            if (!GetTokenInformation(token, TokenIsAppContainer, &is_container, sizeof(is_container), &size))
+                is_container = 2;
+            BYTE buffer[64];
+            if (GetTokenInformation(token, TokenIntegrityLevel, buffer, sizeof(buffer), &size))
+            {
+                auto label = reinterpret_cast<TOKEN_MANDATORY_LABEL *>(buffer);
+                level = *GetSidSubAuthority(label->Label.Sid, *GetSidSubAuthorityCount(label->Label.Sid) - 1);
+            }
+            CloseHandle(token);
+        }
+        result(run + "_appcontainer", is_container == 2 ? "unknown" : is_container ? "yes" : "no");
+        result(run + "_integrity_at_least_medium", level >= SECURITY_MANDATORY_MEDIUM_RID ? "yes" : "no");
+    }
 
     try
     {

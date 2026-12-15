@@ -10430,3 +10430,162 @@ Run or a window; every task gets Canceled (reason 7); none is left 15-16 s after
 still pass at both widths: brokertest (ALL PASS; a started host that ends without HOST fails the open in 0.2-0.6 s)
 and clienttest (ALL PASS). KNOWN_BUGS BAPPS-4:
 with no session starter, a broker a packaged program started cannot start providers.
+
+## App services, phase 5: FullTrustProcessLauncher (2026-12-14)
+
+`docs/uwp/APP_SERVICES.md` §5. Wine branch `claude/appsvc-fulltrust` (four commits), WineExplorer `claude/uwp-appservice-p5`.
+
+- d8380b49, `include/winternl.h`: Wine-private `TokenWinePackageFullTrust` (1001); `dlls/ntdll/unix/security.c`,
+  `dlls/wow64/security.c`: it splits AUMID and group at the first NUL; `server/protocol.def` (`set_token_package`:
+  `flags`, `TOKEN_PACKAGE_FULLTRUST`, `aumid_len`), `server/token.c` (unknown flags, a lowbox token refused),
+  `server/uwp_context.c`, `uwp_context.h` (the context of an application's full-trust executable: the invoking
+  application's, the record's own executable, entry point `Windows.FullTrustApplication`).
+- f56c3cd6, `server/uwp_context.c` (`open_prefix_file`): a package path is walked with `openat` per component
+  (`O_DIRECTORY | O_NOFOLLOW`, the file `O_NOFOLLOW`): a link in any component is refused, not only the last. No
+  install root lies under a folder Wine links out of the prefix; a user who redirects AppData into a linked folder
+  gets per-user packages refused (accepted in review).
+- e6dccddf, `server/token.c`: an odd AUMID length is refused.
+- d9e6eeb1, `include/windows.applicationmodel.idl` (FullTrustProcessLauncher), `dlls/windows.applicationmodel`
+  (`fulltrust.c` new, `main.c`, `classes.idl`, `private.h`, `Makefile.in`, `appservice_link.c`,
+  `appservice_private.h`), `include/wine/appservice_broker.h` (LAUNCH, LAUNCHED, at most 4 launches in flight per
+  caller process), `dlls/twinapi.appcore/activation_manager.c`, `.spec`, `include/wine/appservice_host.h`
+  (`WexActivateFullTrust`, `-private`).
+- WineExplorer: `src/programs/appservicebroker/launch.c` (new), `catalog.c` (`catalog_find_fulltrust`), `relay.c`,
+  `broker.h`, `Makefile.in`; `src/programs/wexappx` refuses a full-trust process without `runFullTrust` (as MakeAppx).
+- Tests: `tests/uwp/appservice` (the companion reports its token; `ForAppAsync("client")` and the group `second`;
+  `run-wine.sh` compares every line), `broker/brokertest.c` (LAUNCH: desktop refused, statuses, malformed lengths,
+  the cap, parameters verbatim), `tests/uwp/u1_0/context-negatives.c` and `run-wine-packaged.sh` (full-trust
+  contexts, links in a middle component, an odd length), `src/programs/wexappx/test-wexappx.sh`.
+
+Test: wexgpo3, WoW64 build, x64 and x86: the fixture's single-declarer package 71 of 71 stable lines and the default
+package 123 of 123 as on Windows (build 26300), the full-trust companions' lines included; brokertest and clienttest
+ALL PASS; context negatives 94 checks; test-wexappx passes. Notepad (wexappx, framework in Program Files\WindowsApps)
+starts and saves on the strict build; the Store Calculator (lab copy, U1 guest, candidate b14's server with the
+walk) installs through wexappx and starts drawn.
+
+## win32u, winewayland.drv: BNPAD-44 lock diagnostic (Wine branch `claude/bnpad44-lock-diag-1226`, 2026-12-14)
+
+A diagnostic, not a behaviour change, always compiled in and always on (no environment switch). Notepad's startup hang
+(BNPAD-44) leaves two threads in `NtUserSetWindowPos`; whether one waits on a window surface lock or on the driver's
+`win_data_mutex` that the other holds was not known. `window_surface_lock` (`dlls/win32u/dce.c`) now tries the lock
+first, then waits with a 10 s timed lock, and on a timeout logs one `ERR` line for that waiter: the waiter's thread id
+and function, the owner's thread id and function, the window, the surface locks each of the two threads holds, and the
+count of records dropped for lack of room. It then takes the lock as before, so the wait is unchanged. The owner is
+recorded in a table of 64 slots (thread, window, function) under one mutex; `window_surface_lock` is a macro that passes
+`__func__`, and the new `window_surface_diag_held` (`include/wine/gdi_driver.h`) lets the driver add the same list to
+its own report. `win_data_mutex` in `dlls/winewayland.drv/window.c` gets the same treatment (`win_data_lock`,
+`win_data_unlock`, `wayland_win_data_get` records the calling function). Nothing is logged unless a wait reaches 10 s.
+
+Cost, B136 VM, x86_64, `user32:msg` wall time with the diagnostic against the same tree without it: 92 and 97 s with,
+95 and 138 s without (the second without-run was slowed by the VM, which stalls under host load; two pairs, no
+difference beyond that noise). Notepad (UWP agent, wexgpo3, Wayland driver with labwc, 5 alternating launches per build, 3d560a20 against
+3404b81c5db): launch to first text median 2996 ms against 2991 ms (spreads 110 and 49 ms), tab strip to text 527 ms against
+530 ms, no BNPAD-44 lines and the same 16 err lines on both builds.
+
+Result so far: 16 runs of `user32:win` (x86_64 and i386, baseline and batch 1227) hung 8 times in
+`test_layered_window_threads` (the BINT-13 watchdog) and the diagnostic printed nothing, but those runs set
+`WINEDEBUG=-all`, which also switches off `ERR`, so they say nothing about the locks (use `WINEDEBUG=err+all` or the
+default). A stack capture of one such hang (gdb batch at 34 s of silence on the log, futex words read from memory) shows
+two pthread mutexes taken in opposite order by the test's main thread and a window thread: an AB-BA deadlock, not
+yet named by function (see the capture rerun with `ERR` enabled).
+
+## winewayland.drv: a window surface flush waits at most one second for win_data_mutex (B282, BNPAD-44, Wine branch `claude/bnpad44-lock-order` 2ceda660b5b, 2026-12-14)
+
+`dlls/winewayland.drv/window.c`, `window_surface.c`, `waylanddrv.h`. A lock inversion hung `user32:win`
+(`test_layered_window_threads`, 6 of 8 runs on 3d560a20 on the B136 VM, 2 of 8 on batch 1227) and is the BNPAD-44
+pattern. win32u flushes a window surface under the user lock: `update_surface_region` holds the window (`get_win_ptr`)
+while `window_surface_set_shape` ends in `window_surface_flush`. The driver's flush then takes `win_data_mutex`
+(`get_window_surface_contents`, `set_window_surface_contents`; both are upstream helpers, Wine commits 5a36121e6a6 and
+fdb98473e54). On the window's own thread `WAYLAND_WindowPosChanged` holds `win_data_mutex` and calls into win32u
+(`NtUserGetWindowLongW`, `NtUserGetProp`, ...), which takes the user lock. One thread holds the user lock and waits for
+`win_data_mutex`, the other the reverse. Stack capture (gdb, futex words read from memory, frames resolved against
+/proc/pid/maps) and the BNPAD-44 diagnostic's ERR line name both edges (see the diagnostic's entry).
+
+The two flush helpers now take `win_data_mutex` with a one-second timed lock (`win_data_lock_wait`, `FLUSH_WAIT_MS`) and
+on a timeout return FALSE with a `WARN` ("win_data_mutex busy for 1000 ms, not flushing window ..."); `get_window_surface_contents`
+returns BOOL and fills the buffer. A failed flush leaves the surface's bounds (they are only reset when the flush
+succeeded), so the next flush draws them. The bound is a deadlock breaker, not a contention policy; it does not remove the
+inversion: a stall still costs one second with the user lock held, so every thread of the process that needs the user
+lock waits that second. `pthread_mutex_timedlock` is only reached after `pthread_mutex_trylock` failed, and `trylock`
+of a recursive mutex succeeds at once for the owner, so a flush that already holds `win_data_mutex` re-enters without
+waiting. Not done: the real fix, an hwnd to reference-counted `wayland_surface` registry so the flush needs no
+`win_data_mutex` (the commit path uses the surface's lifetime, which `win_data_mutex` protects).
+
+Test, B136 VM, batch 1227 plus the diagnostic plus this change (the skip WARN names the waiter's thread and function and
+the holder's thread, function and window), `user32:win`, `WINEDEBUG=err+all,warn+waylanddrv`: x86_64 4 runs and i386 4 runs,
+0 hangs in 8 (baseline 6 of 8 hung), no BNPAD-44 line. 9 skip WARNs in 5 of the 8 runs, and every one names a holder in
+`WAYLAND_WindowPosChanged` on another thread (the test's layered-window thread, or the main thread when a window thread
+flushes) for the same window: the cycle, broken after one second, and no skip from a long hold without a win32u call.
+Not run: Notepad on this exact head with the WARN change (the UWP agent ran it on 2ceda660b5b: 0 busy WARNs, no hang),
+the other Wine tests.
+
+## App services: an open is answered once the provider accepts it (batch 1230, 2026-12-14)
+
+`docs/uwp/APP_SERVICES.md` §2 (Accept). Wine branch `claude/appsvc-accept` (on `claude/appsvc-fulltrust` d9e6eeb1),
+WineExplorer `claude/uwp-appsvc-accept` (on `claude/uwp-xaml-bgactivated`, which is on phase 5), uno-uwp
+`wex/appsvc-accept` (XamlShim 0.3.14).
+
+- `include/wine/appservice_broker.h`: message kind `ACCEPT` (provider to broker, once per connection).
+- `include/wine/appservice_host.h`: `WexAppServiceAccept` (windows.applicationmodel), `WexBackgroundActivationDeferAccept`
+  and `WexBackgroundActivationAccept` (twinapi.appcore), all `-private`.
+- `dlls/windows.applicationmodel/appservice_link.c`, `appservice.c`, `appservice_private.h`, `.spec`: a provider's end
+  sends `ACCEPT` once, when its host accepts it or when the host callback returns; the link's control wait is 75 s (an
+  open may now wait 60 s at the broker).
+- `dlls/twinapi.appcore/appservice_task.c`, `.spec`: the accept right before `BackgroundActivated` is raised, unless the
+  XAML component deferred it and accepts once `App` exists.
+- WineExplorer `src/programs/appservicebroker/relay.c`, `broker.h`: `OPENED` waits for `ACCEPT` (or the provider's first
+  message on the connection); the provider closing or going first, or 60 s from the `OPEN` without it, answers
+  `AppUnavailable` (Windows: 60 s for a provider whose `App` constructor does not return).
+- Tests: `broker/brokertest.c` (an open waits for a late accept; a provider that closes before it accepts gives
+  AppUnavailable), `xaml/` (timing mode, `expected-windows-timing.txt`; `known-wine.txt` empty).
+
+Test: wexgpo3, WoW64 build, x64 and x86: brokertest ALL PASS (the late accept answered after 2.0 s, the refused open
+AppUnavailable), clienttest ALL PASS, the fixture's single-declarer package 71 of 71 stable lines and the default
+package 123 of 123 as on Windows, the XAML probe with the released XamlShim 0.3.14 38 of 38 with no known
+differences (Broken's open AppUnavailable, its process gone).
+
+
+## App-model policy by package, and a DispatcherQueue on a view's thread (the Store, 2026-12-15)
+
+`docs/uwp/STORE_APP.md` ("Phase 6"). Wine branch `claude/appmodel-policy` (on `claude/appsvc-accept` 73a752da).
+
+- `dlls/kernelbase/main.c` (148a4bc7): `AppPolicyGetWindowingModel` and `AppPolicyGetThreadInitializationType` answer by
+  the token's package context (`TokenWinePackage`): Universal and InitializeWinRT for an application of a package whose
+  entry point is its own, ClassicDesktop and None for a full-trust process (`Windows.FullTrustApplication`), a
+  partial-trust Win32 application and an unpackaged program. The pseudo handles of the current tokens stand for the
+  process, whose answer is remembered. Stock Wine answered ClassicDesktop and None for every process (FIXME stubs).
+- Measured on Windows 11 (the Store, black box, `wintrace` on the exports): Universal (1) and InitializeWinRT (1).
+- Why: told it was a desktop program, the Store acted as its own desktop extension and opened
+  `StoreDesktopExtension-AppService` before `Application.Start` (a 60 s wait, then the open failed).
+- `dlls/windows.ui/window.c` (4b06de0d): the thread of a view's CoreWindow gets a `DispatcherQueue`
+  (`CreateDispatcherQueueController`, current thread, no COM) unless it has one; the window keeps the controller. Not for
+  the hidden window of a XAML Islands thread. Why: on Windows `DispatcherQueue.GetForCurrentThread` is not null on a
+  CoreWindow thread; the Store ended itself (`ExitProcess(0)`) without one.
+- Tests: `dlls/kernel32/tests/version.c` (28a17a59, `test_app_policy_unpackaged`).
+
+Test: wexgpo3, WoW64 build, x64 and x86: kernel32:version 558 tests, 0 failures; the app-service suite on the same build
+(brokertest, clienttest, the fixture's single-declarer and default packages, the XAML probe with the released XamlShim
+0.3.14) all pass. The Store now runs `Application.Start`, is activated and stays up; it stops in its `App` constructor
+(XamlShim). The Calculator was not run on this build.
+
+## winewayland.drv: the layers of a window follow its client surface in the subsurface stack (BINT-22, 2026-12-14)
+
+`dlls/winewayland.drv/wayland_layer.c`, `wayland_surface.c`, `waylanddrv.h`; Wine branch `claude/bint22-layer-order`
+(4760c8dc76f, on `claude/bint20-subsurface-order`). With `WINE_EXPERIMENTAL=dcomplayers` the DirectComposition layers of a
+window are subsurfaces that `wayland_layer_commit` placed above the target's client surface once per DComp Commit.
+BINT-20's `wayland_surface_restack_subsurfaces` orders only client surfaces, child windows and owned popups, so after a
+Win32 z-order change a raised window's client surface moved above the other window's but its layer stayed below the other
+window's layer. Each layer now records its place in the last commit (`order`); the restack asks `wayland_layers_stack` for
+the layers of each window (the ones that are subsurfaces of the toplevel's surface, in that order) and adds them right
+after the window's client surface. Nothing changes when the flag is off (no layers).
+
+Test (`scripts/island-backdrop-probe.cpp`, `ISLAND_ZORDER=1`, B136 VM, shell session): the 1228 head fails with the flag
+on at both widths (top [red, red, red, red], Win32 says green at step 2); with this change flag off PASS and flag on PASS
+at x86_64 (2 clean runs, plus a first run that crashed with no log and was not repeated in 3 tries) and i686. Popup cases
+(`ISLAND_POPUP=1/2`, flag off, both widths): PASS, as on the 1228 head. Wine tests against the 1228 head, same VM,
+`WINEDEBUG=err+all,warn+waylanddrv`: `user32:msg` 190 failures at both widths and `win32u` 4 failures, identical on both
+builds; `user32:win` 21 / 16 failures on this change against a watchdog hang (19 tests) on the 1228 head x86_64 and 13
+failures i386, the known BNPAD-44 noise (neither build has B282's flush bound); no BNPAD-44 line, no skip WARN. The i386
+runs are the 32-bit regression.
+
+Not run: Notepad, a flag-on popup case, a DComp application with more than three layers or layers on child windows.

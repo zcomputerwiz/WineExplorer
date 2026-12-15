@@ -72,6 +72,43 @@ So the missing piece is exactly app services between two processes of one packag
 (a background activation of the application, delivered as `BackgroundActivated` with `AppServiceTriggerDetails`) and a transport
 for `ValueSet`. Nothing smaller moves the Store.
 
+(2026-12-15: only half right. App services were needed and are done, but the Store took this path only because Wine
+told it that it was a desktop program; see "Phase 6" below.)
+
+## Phase 6: the wait was the wrong windowing model (2026-12-15)
+
+With app services in place (phases 1 to 5 and the accept step, batches 1227 to 1230), the Store (lab copy 22611.1401.8.0
+x64, `store6.sh` on wexgpo3) still opened `StoreDesktopExtension-AppService` before `Application.Start`, the broker
+started a second Store for the service, that one did the same and left, and the open failed after 60 s. The section
+above read this as the system pairing the Store with its extension. It is not what Windows does:
+
+* **Windows** (the Store launched from the shell, black box; `wintrace` on `combase!RoGetActivationFactory` and
+  `RoActivateInstance` and on exported app-model functions): the Store never creates an `AppServiceConnection` while it
+  starts. One `WinStore.App.exe -ServerName:...` runs and starts `StoreDesktopExtension.exe /InvokerPRAID: App` (~0.8 s
+  after its first class), and asks `AppPolicyGetWindowingModel` (answer 1, Universal) and
+  `AppPolicyGetThreadInitializationType` (answer 1, InitializeWinRT).
+* **Wine**: right before it created the connection, the Store's main thread asked `AppPolicyGetWindowingModel`, and
+  Wine's stub answered ClassicDesktop for every process. A Store that is told it is a desktop program acts as its
+  own desktop extension, which is the code path seen above. `-ServerName` on the command line made no difference.
+
+What changed (Wine branch `claude/appmodel-policy`, `docs/STOCK_CHANGES.md`):
+
+1. `kernelbase`: `AppPolicyGetWindowingModel` and `AppPolicyGetThreadInitializationType` answer by the package context:
+   Universal and InitializeWinRT for an application of a package with an entry point of its own, ClassicDesktop and
+   None for a full-trust process, a partial-trust Win32 application and an unpackaged program. The Store then runs
+   `Application.Start`, gets its view, is activated (`kind 0`, Launch) and enters `Run`.
+2. `windows.ui`: the thread of a view's CoreWindow gets a `DispatcherQueue` (on Windows `GetForCurrentThread` is not null
+   there). Without it the Store's launch code looked up the thread's queue and ended the process with `ExitProcess(0)`
+   (relay trace: the call came from `WinStore.App.dll` on the view thread right after the `DispatcherQueue` factory).
+   With it the Store keeps running (50 threads after 80 s).
+
+**Where it stops now.** The Store's `App` constructor fails in XamlShim: the initialization callback returns
+`0x80131534` (a type initializer threw) right after the Store creates a `Windows.UI.Xaml.PropertyMetadata`, and XamlShim
+drops the `Application`; the view's message loop keeps running with no content. On Windows the Store's next class after
+`PropertyMetadata` is `DependencyProperty`, which the Wine run never asks for. Also seen: two lookups of
+`WindowsUdk.Services.OneSettings.OneSettingsManager` (an OS-internal class) fail on the view thread; the Windows trace
+of the first 800 lookups does not show it, so whether it matters is open.
+
 ## Where missing pieces come from
 
 (An inventory of what the Store takes from the system was removed: it was counted from strings of the package's binaries, which the owner's

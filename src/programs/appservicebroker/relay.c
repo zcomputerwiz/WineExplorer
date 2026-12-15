@@ -105,6 +105,10 @@ struct connection
     struct client   *end[2];        /* 0: the end that opened, 1: the provider */
     struct direction dir[2];
     BOOL             doomed;        /* to be closed with ResourceLimits once the admission walk is over (R1, R5) */
+    /* the opener's OPENED waits until the provider accepts (ACCEPT: its activation reached the application) */
+    BOOL             accepted;
+    UINT32           open_request;  /* the OPEN's request id */
+    DWORD            accept_deadline;
 };
 
 struct pending_open
@@ -112,6 +116,7 @@ struct pending_open
     struct list     entry;
     struct client  *client;
     UINT32          request_id;
+    DWORD           start;          /* when the OPEN came */
     DWORD           deadline;
     struct service_target target;
     WCHAR           name[APPSERVICE_NAME_MAX + 1];
@@ -526,8 +531,16 @@ static void close_connection( struct connection *conn, int closing_side, UINT32 
     int i;
 
     for (i = 0; i < 2; i++)
-        if (i != closing_side)
+    {
+        if (i == closing_side) continue;
+        /* an opener whose provider never accepted gets its open's answer: the application was not there for it (as
+         * on Windows when the provider's App cannot be made) */
+        if (!i && !conn->accepted)
+            relay_send( conn->end[0], APPSERVICE_OPENED, 0, conn->open_request, APPSERVICE_STATUS_APP_UNAVAILABLE,
+                        0, 0, NULL, 0 );
+        else
             relay_send( conn->end[i], APPSERVICE_CLOSED, conn->id[i], 0, status, 0, 0, NULL, 0 );
+    }
     for (i = 0; i < 2; i++)
     {
         struct direction *dir = &conn->dir[i];
@@ -550,7 +563,7 @@ static void close_connection( struct connection *conn, int closing_side, UINT32 
     if (procs[1] != procs[0]) admit_waiting( procs[1] );
 }
 
-static void open_connection( struct client *client, UINT32 request_id, struct client *provider,
+static void open_connection( struct client *client, UINT32 request_id, DWORD start, struct client *provider,
                              const WCHAR *name, size_t name_len )
 {
     BYTE payload[(APPSERVICE_NAME_MAX + WEX_RECORD_FULL_NAME_MAX) * sizeof(WCHAR)];
@@ -592,8 +605,21 @@ static void open_connection( struct client *client, UINT32 request_id, struct cl
     if (family_len) memcpy( payload + name_len * sizeof(WCHAR), client->family, family_len * sizeof(WCHAR) );
     relay_send( provider, APPSERVICE_INCOMING, conn->id[1], 0, 0, 0, name_len * sizeof(WCHAR),
                 payload, (name_len + family_len) * sizeof(WCHAR) );
-    relay_send( client, APPSERVICE_OPENED, conn->id[0], request_id, APPSERVICE_STATUS_SUCCESS, 0, 0, NULL, 0 );
-    TRACE( "connection %u/%u: pid %lu to pid %lu\n", conn->id[0], conn->id[1], client->pid, provider->pid );
+    /* OPENED once the provider accepts (accept_connection), AppUnavailable if it goes or does not in time */
+    conn->open_request = request_id;
+    conn->accept_deadline = start + BROKER_ACCEPT_WAIT_MS;
+    TRACE( "connection %u/%u: pid %lu to pid %lu, waiting for the accept\n", conn->id[0], conn->id[1], client->pid,
+           provider->pid );
+}
+
+/* the provider took the connection (ACCEPT, or anything it sends on it first): the opener's OPENED */
+static void accept_connection( struct connection *conn )
+{
+    if (conn->accepted) return;
+    conn->accepted = TRUE;
+    relay_send( conn->end[0], APPSERVICE_OPENED, conn->id[0], conn->open_request, APPSERVICE_STATUS_SUCCESS,
+                0, 0, NULL, 0 );
+    TRACE( "connection %u/%u accepted\n", conn->id[0], conn->id[1] );
 }
 
 static BOOL hosts_target( const struct client *client, const struct service_target *target )
@@ -727,7 +753,7 @@ static void handle_open( struct client *client, const struct appservice_header *
     }
     if ((provider = find_provider( &target )))
     {
-        open_connection( client, hdr->request_id, provider, name, name_len );
+        open_connection( client, hdr->request_id, GetTickCount(), provider, name, name_len );
         return;
     }
     /* no provider with room: wait for one; with no hosting process at all, the host application is started for it
@@ -744,7 +770,8 @@ static void handle_open( struct client *client, const struct appservice_header *
     }
     open->client = client;
     open->request_id = hdr->request_id;
-    open->deadline = GetTickCount() + BROKER_OPEN_WAIT_MS;
+    open->start = GetTickCount();
+    open->deadline = open->start + BROKER_OPEN_WAIT_MS;
     open->target = target;
     memcpy( open->name, name, name_len * sizeof(WCHAR) );
     open->name_len = name_len;
@@ -782,7 +809,7 @@ static void handle_host( struct client *client, const struct appservice_header *
             continue;
         list_remove( &open->entry );
         open->client->proc->pending_opens--;
-        open_connection( open->client, open->request_id, client, open->name, open->name_len );
+        open_connection( open->client, open->request_id, open->start, client, open->name, open->name_len );
         free( open );
     }
 }
@@ -823,6 +850,8 @@ static void handle_data( struct client *client, const struct appservice_header *
     int side, other;
 
     if (!(conn = find_connection( client, hdr->connection, &side ))) return;  /* closed meanwhile */
+    /* a provider that talks on the connection has taken it (its message must not reach an opener that has no id) */
+    if (side == 1) accept_connection( conn );
     other = 1 - side;
     in = &conn->dir[side];
     if (hdr->flags & APPSERVICE_FLAG_FIRST)
@@ -1052,6 +1081,13 @@ void relay_client_message( struct client *client, const struct appservice_header
         if ((conn = find_connection( client, hdr->connection, &side )))
             close_connection( conn, side, APPSERVICE_CLOSED_COMPLETED );
         break;
+    case APPSERVICE_LAUNCH:
+        launch_request( client, hdr, payload, payload_len );
+        break;
+    case APPSERVICE_ACCEPT:
+        /* only the provider's end accepts */
+        if ((conn = find_connection( client, hdr->connection, &side )) && side == 1) accept_connection( conn );
+        break;
     default:
         WARN( "pid %lu sent the unknown kind %u\n", client->pid, hdr->kind );
         break;
@@ -1067,6 +1103,7 @@ void relay_client_gone( struct client *client )
     int i, side;
 
     EnterCriticalSection( &broker_cs );
+    launch_client_gone( client );
     /* a close may admit and close others (close_doomed), so the walk starts over after each one */
     for (;;)
     {
@@ -1134,6 +1171,13 @@ void relay_timer(void)
     background_timer( now );
     LIST_FOR_EACH_ENTRY( conn, &connections, struct connection, entry )
     {
+        /* a provider that did not accept in time: the opener gets AppUnavailable, the provider CLOSED */
+        if (!conn->accepted && (LONG)(now - conn->accept_deadline) >= 0)
+        {
+            WARN( "connection %u: pid %lu did not accept it in time\n", conn->id[1], conn->end[1]->pid );
+            conn->doomed = TRUE;
+            continue;
+        }
         for (side = 0; side < 2; side++)
         {
             struct direction *dir = &conn->dir[side];

@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: GPL-2.0-or-later; Copyright 2026 WineExplorer contributors -->
+<!-- The own-service check (run.ps1 -Mode self): one package per variant (Windows serves all of a package's in-process
+     services in one application process), each with one application @APP@ that opens its own service
+     com.wineexplorer.@SERVICE@: Self from wWinMain before Application.Start, SelfUi in OnLaunched on the UI thread,
+     SelfBg in OnLaunched on another thread. @NAME@ is the main package's name with @APP@ appended. -->
+<Package xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
+         xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
+         IgnorableNamespaces="uap">
+  <Identity Name="@NAME@" Publisher="@PUBLISHER@" Version="@VERSION@" ProcessorArchitecture="@ARCH@" />
+  <Properties><DisplayName>WineExplorer App Services XAML (@APP@)</DisplayName><PublisherDisplayName>WineExplorer</PublisherDisplayName><Logo>logo.png</Logo></Properties>
+  <Dependencies><TargetDeviceFamily Name="Windows.Universal" MinVersion="10.0.17763.0" MaxVersionTested="10.0.26100.0" /></Dependencies>
+  <Resources><Resource Language="en-us" /></Resources>
+  <Applications>
+    <Application Id="@APP@" Executable="@SERVICE@.exe" EntryPoint="xamlsvc.App">
+      <uap:VisualElements DisplayName="WineExplorer App Services XAML (@APP@)" Description="XAML application that opens its own app service" BackgroundColor="transparent" Square150x150Logo="logo.png" Square44x44Logo="small.png" />
+      <Extensions>
+        <uap:Extension Category="windows.appService"><uap:AppService Name="com.wineexplorer.@SERVICE@" /></uap:Extension>
+      </Extensions>
+    </Application>
+  </Applications>
+</Package>
