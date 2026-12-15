@@ -49,6 +49,23 @@ with `Slow` and `Lazy` appended): **Timer** opens the **Slow** provider's servic
 So Windows answers an open once the activation reaches the application (`App` constructed), and gives that 60 s from
 the open. WineExplorer's broker does the same since batch 1230 (`ACCEPT`, `docs/uwp/APP_SERVICES.md` §2).
 
+An application's own service (`run.ps1 -Mode self`, `AppxManifest-self.xml` once per variant, the package name with
+the application's name appended): each application opens the service of its own package and waits for the open, as
+an application that sets up its services at start-up does. **Self** opens from `wWinMain` before `Application.Start`,
+**SelfUi** in `OnLaunched` on the view's thread (blocking it), **SelfBg** in `OnLaunched` from another thread; then one
+message on that connection. `results.txt` is compared with `expected-windows-self.txt` (x64 and x86 identical, 28
+lines):
+
+- Self: the open never completes, no second process is started, and the launch fails after 60 s
+  (`0x8027025A`, the activation timed out); the process is gone and records no result.
+- SelfUi and SelfBg: the open succeeds within 125-160 ms, even while the view's thread is blocked waiting for it. The
+  launched process is the provider: no second process, and its `OnBackgroundActivated` runs on the view's thread once
+  that thread is free (after `OnLaunched` for SelfUi), with `OnLaunched` counted before it, a CoreWindow and the view's
+  dispatcher. The message is answered by the same process.
+
+So a launched application whose `App` exists serves its own package's in-process services, and its open is answered
+without waiting for the view's thread; before `App` exists nothing answers it.
+
 On Wine (a WoW64 build with phase 5's broker and `windows.applicationmodel`):
 
 ```
