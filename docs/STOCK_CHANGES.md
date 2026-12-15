@@ -1226,6 +1226,7 @@ Wine branch `claude/impersonation-privilege-order` (off development 0b010a30). M
 | D | the same copy, before and after `SetTokenInformation(TokenIntegrityLevel)` to Medium or Low | — | SeImpersonatePrivilege and SeDebugPrivilege enabled before, disabled after; SeChangeNotifyPrivilege stays enabled |
 | E | a Low copy (its own token, a duplicate, and the High parent adjusting the copy) and a Medium copy: `AdjustTokenPrivileges` enabling a privilege | — | SeImpersonatePrivilege, SeDebugPrivilege and SeBackupPrivilege: success with `ERROR_NOT_ALL_ASSIGNED` (1300), and they stay disabled. SeShutdownPrivilege: enabled. Raising the copy back to High fails |
 | F | the Low copy after E | `SetThreadToken` and `ImpersonateNamedPipeClient` of its High parent | 1 |
+| H | an AppContainer token from the elevated administrator's (`NtCreateLowBoxToken`) | — | Low, 2 of 24 privileges kept: SeChangeNotify enabled, SeIncreaseWorkingSet disabled and enablable; the rest absent |
 | G | every privilege of the elevated administrator's token and of SYSTEM's token (SYSTEM from a one-shot `schtasks /ru SYSTEM`, removed after), on a fresh System, High, Medium and Low copy each: `AdjustTokenPrivileges` enabling it | — | table G below |
 
 Table G (Windows 10, `Copilot-Win10-B`). "yes" means the privilege is enabled with error 0. "no" means the call
@@ -1261,7 +1262,17 @@ copy; that was wrong, and so was the order they put in.
   duplicate and, now that the privilege comes first, get impersonation of its High parent: a Low-to-High escape
   that B99's old order did not have. Six privileges could not be measured, because neither measured token holds
   them: SeCreateToken, SeRelabel, SeMachineAccount, SeSyncAgent, SeEnableDelegation and SeTrustedCredManAccess. They
-  are refused below High. That is a choice (fail closed), not a measurement. Raising the level re-enables nothing. Wine
+  are refused below High. The reviewer accepted that choice (fail closed); it is not a measurement.
+- `server/token.c` (`token_assign_label`, the reviewer's last finding): every lowering goes through it. That covers
+  `set_token_integrity_level`, the AppContainer token of `create_lowbox_token`, and filtered and session tokens.
+  So the privileges the new level does not allow are disabled on every path; before this, an AppContainer token
+  made from an elevated token kept SeImpersonatePrivilege enabled at Low.
+- `server/token.c` (`create_lowbox_token`, row H): an AppContainer token keeps only SeChangeNotifyPrivilege and
+  SeIncreaseWorkingSetPrivilege; every other privilege is removed. Measured on Windows 10: `NtCreateLowBoxToken`
+  from an elevated administrator's token with 24 privileges gives a Low token with 2, SeChangeNotify enabled and
+  SeIncreaseWorkingSet disabled (enabling it works). Wine's administrator token does not hold
+  SeIncreaseWorkingSetPrivilege (an older difference, not changed here), so its AppContainer tokens have only
+  SeChangeNotify. Raising the level re-enables nothing. Wine
   `claude/impersonation-privilege-order`.
 - Route 4's case (a Low server holding SeImpersonatePrivilege impersonating a Medium client) stays closed by the
   lowering: a Low process made by lowering a token has the privilege disabled. A Low token made any other way with
@@ -1274,7 +1285,10 @@ copy; that was wrong, and so was the order they put in.
   own token and on a duplicate, and the parent tries it on the lowered copy. Each expects `ERROR_NOT_ALL_ASSIGNED`
   with the privilege still disabled, then identification by `SetThreadToken` of the parent's token and through the
   pipe. With the refusal switched off, those checks fail (enabled, level 2 by both paths). `test_privilege_levels`
-  checks table G on Medium and Low copies for 17 of the privileges (each class). Suite `s0_reverse` T4: the elevated administrator's server gets level 2 from session
+  checks table G on Medium and Low copies for 17 of the privileges (each class). `test_lowbox_privileges` (elevated
+  runs only) covers an AppContainer token made from the test's own token. It checks the kept and removed privileges,
+  that SeImpersonatePrivilege cannot be enabled, and identification by `SetThreadToken` of the parent's token from a
+  child running with the AppContainer token. Suite `s0_reverse` T4: the elevated administrator's server gets level 2 from session
   0's SYSTEM client, while the filtered and standard users' servers get 1.
 
 ## server: no way up from a copy of a token of higher integrity (B99 part 2: route 3 and pipe servers, 2026-11-24)
