@@ -18,6 +18,23 @@ amendments the code needed, sent to the orchestrator before the code:
   poll would be 1000 X round trips a second per session. A found answer (one holder, or two) serves the polls and
   opens of the next second. An absent answer fails the poll at once with error 2 (W2) and is not reused, so a poll
   loop sees a new endpoint within two polls (the orchestrator's condition, T5). S10.
+- **A3, how the wait ends and a session with no free instance (found in the suite, the orchestrator's go).** The
+  opener's wait ends by the open's outcome, as Windows' waits do (W1, W2): a connected end or a denial (the pipe
+  exists, its descriptor refuses) ends it successfully and the next open gets the outcome, so rpcrt4 reports access
+  denied (5), not `RPC_S_SERVER_TOO_BUSY` (1723); not found (the name is gone in the session asked, or nobody holds
+  it) fails it with error 2, as R5 answers an absent name; no free instance until the window closes is the wait's
+  timeout. A session whose pipe has no free instance (none listening yet, because the server makes the next after an
+  accept, or all connected) answers `STATUS_PIPE_NOT_AVAILABLE`; session 0 asks again every 100 ms by a server
+  timer, inside the open's one 5 s window, each OPEN an X call under the peer's in-flight cap. No session 0 thread
+  waits. rpcrt4 opens a new connection per binding, so without this a second connection to one endpoint failed.
+  T4b, T6, T6b.
+- **The X frame builder takes description sizes from a table by type** (`x_type_desc`, sized by `WEX_X_LAST_TYPE` at
+  compile time); an unknown request type, or a description on a type that has none, is refused with an `x0: err:`
+  line. A fixed list had left `WEX_X_PIPE_OPEN` out, and every reverse open went with a description size of 0.
+- **Test limitations under Wine.** `RpcMgmtSetAuthorizationFn` is a stub, so T4 reads the level inside the server's
+  own procedure (`RpcImpersonateClient`, `OpenThreadToken`, `GetTokenInformation(TokenImpersonationLevel)`,
+  `RpcRevertToSelf`), which works; the authorization callback is not tested. `RpcMgmtIsServerListening` with a
+  binding only checks that the endpoint exists and makes no connection, so T1 checks a real procedure call.
 - **Version 17 means all servers ship together.** The link refuses any version but its own (`session0.c`), so there
   is no "older peer" to send nothing to: session 0's server and every user's server are updated together, as for
   every link version before.
@@ -488,8 +505,13 @@ so the first-holder rule (R1) gives the same answer.
 - **T9** (A1, draft 6): a plain `CreateFile` of a reverse `lrpc\` name, no wait loop: one `ERROR_PIPE_BUSY`, then
   success after `WaitNamedPipe` (64 and 32 bit). An open that is never made again: the held end is closed after 5 s,
   logged once, and the user's one listening instance serves the next client.
+- **T4b** (A3, the orchestrator's): two RPC connections to one endpoint back to back, and two at once (64 and 32
+  bit): both served, both at identification.
 - **T6** (descriptor): a user's endpoint whose descriptor excludes SYSTEM refuses session 0's open with access denied
   (W1's deny-SYSTEM case: `ncalrpc` 5; for the pipe, the wait succeeds and the open fails with 5).
+- **T6b** (A3, the orchestrator's): a name gone when the OPEN reaches its session fails the wait with error 2, not a
+  successful wait followed by not found. Staged without a race: a launcher's open goes straight to the session it
+  launched into (R2), which does not hold the name. Also a name nobody holds, asked without a launch.
 - **T7** (R4): a user's server (a lab build hook) that never answers PIPE_OPEN or PIPE_WAIT.
   - Session 0's open fails and its wait answers absent after 5 s.
   - No session 0 thread is blocked meanwhile: another session 0 program's local pipe and X calls on the same link

@@ -6905,16 +6905,23 @@ rv_serve()   # user kind name secs [sddl]: the user's endpoint in the background
     local u="$1" kind="$2" name="$3" out="$ROOT/b284-$1-$3.out" i
     wine_as "$u" "$RVP" "serve-$kind" "$name" "$4" "${5:--}" > "$out" 2>/dev/null &
     for i in $(seq 1 60); do grep -q '^serving=' "$out" 2>/dev/null && break; sleep 0.5; done
-    grep -q "^serving=$name" "$out" || { cat "$out" >&2; fail "s0_reverse: $u does not serve $name"; }
+    grep -qF "serving=$name" "$out" || { cat "$out" >&2; fail "s0_reverse: $u does not serve $name"; }
 }
-rv_log() { grep -a 'lrpc name\|x0:\|session0: pipe' "$ROOT/session0.log" | tail -${1:-8} >&2 || true; }
+rv_log()
+{
+    grep -a 'lrpc name\|x0:\|session0: pipe' "$ROOT/session0.log" | tail -${1:-8} >&2 || true
+    grep -a 'session0: pipe\|x0:' "$ROOT/b284-el.log" 2>/dev/null | tail -${1:-8} | sed 's/^/user server: /' >&2 || true
+}
+WEX_EL_LOG="$ROOT/b284-el.log"   # the users' servers' stderr (el_up), for their side of a refusal
 rv_expect()   # check-name want-regex output
 {
     grep -Eq "$2" <<<"$3" || { echo "$3" >&2; rv_log; fail "$1"; }
     ok "$1"
 }
 rv_names() { s0_wine reg query "$RVKEY" 2>/dev/null | tr -d '\r' | grep -c 'REG_SZ' || true; }
-rv_has() { s0_wine reg query "$RVKEY" 2>/dev/null | tr -d '\r' | grep -qi "lrpc\\\\$1 "; }
+# (the whole listing first: grep -q stops reading at its match, and with the full set's 4096 values the writer's
+# SIGPIPE failed the pipeline under pipefail)
+rv_has() { local l; l="$(s0_wine reg query "$RVKEY" 2>/dev/null | tr -d '\r')"; grep -qi "lrpc\\\\$1 " <<<"$l"; }
 kill_servers
 el_up "$STD"
 RVSTD="$(wine_as "$STD" "$ROOT/probes/wtsprobe64.exe" own 2>/dev/null | tr -d '\r' | sed -n 's/^own session //p')"
@@ -6924,17 +6931,31 @@ RVSTD="$(wine_as "$STD" "$ROOT/probes/wtsprobe64.exe" own 2>/dev/null | tr -d '\
 # 32 bit clients. T4 (the standard user's server): the bridged SYSTEM client is seen at identification
 rv_serve "$STD" rpc WexB284A 240
 rv_serve "$STD" rpc WexB284O 240 'D:(A;;GA;;;OW)(A;;GA;;;SY)'
-rv_expect b284_t1_session0_calls_the_users_endpoint '^rpc=0$' "$(rv_s0 call-rpc WexB284A)"
-rv_expect b284_t1_32bit_session0_client '^rpc=0$' "$(RVB=32 rv_s0 call-rpc WexB284A)"
-rv_expect b284_t1_the_users_own_descriptor '^rpc=0$' "$(rv_s0 call-rpc WexB284O)"
-rv_expect b284_t4_standard_users_server_identifies_system '^call level=1 user=S-1-5-18 ' "$(cat "$ROOT/b284-$STD-WexB284A.out")"
-rv_expect b284_t4_identification_asked_stays_identification '^rpc=0$' "$(rv_s0 call-rpc WexB284A 1)"
+# (rpc= is RpcMgmtIsServerListening, in Wine a presence check without a connection; rpclevel= is a real call)
+rv_expect b284_t1_session0_calls_the_users_endpoint '^rpclevel=[0-9]+ system=1 status=0$' "$(rv_s0 call-rpc WexB284A)"
+rv_expect b284_t1_32bit_session0_client '^rpclevel=[0-9]+ system=1 status=0$' "$(RVB=32 rv_s0 call-rpc WexB284A)"
+rv_expect b284_t1_the_users_own_descriptor '^rpclevel=[0-9]+ system=1 status=0$' "$(rv_s0 call-rpc WexB284O)"
+# T4b (the orchestrator's): two connections back to back to one endpoint (the second may find no free instance for
+# a moment, while the server makes its next one), and two at once
+OUT="$(rv_s0 call-rpc WexB284A; rv_s0 call-rpc WexB284A)"
+[ "$(grep -c '^rpclevel=1 system=1 status=0$' <<<"$OUT")" = 2 ] || { echo "$OUT" >&2; rv_log; fail b284_t4b_back_to_back_connections; }
+ok b284_t4b_back_to_back_connections
+rv_s0 call-rpc WexB284A > "$ROOT/b284-t4b-1.out" & RVJ=$!
+OUT="$(RVB=32 rv_s0 call-rpc WexB284A)"; wait "$RVJ"
+[ "$(cat "$ROOT/b284-t4b-1.out"; echo "$OUT")" ] && [ "$( { cat "$ROOT/b284-t4b-1.out"; echo "$OUT"; } | grep -c '^rpclevel=1 system=1 status=0$')" = 2 ] ||
+    { cat "$ROOT/b284-t4b-1.out" >&2; echo "$OUT" >&2; rv_log; fail b284_t4b_two_connections_at_once; }
+ok b284_t4b_two_connections_at_once
+# the level is read inside the server's procedure (RpcImpersonateClient there; Wine's RpcMgmtSetAuthorizationFn
+# is a stub, so the authorization callback cannot be used)
+rv_expect b284_t4_standard_users_rpc_server_identifies_system '^rpclevel=1 system=1 status=0$' "$(rv_s0 call-rpc WexB284A)"
+rv_expect b284_t4_identification_asked_stays_identification '^rpclevel=1 system=1 status=0$' "$(rv_s0 call-rpc WexB284A 1)"
 rv_serve "$STD" pipe 'lrpc\WexB284P' 240
 OUT="$(rv_s0 call-pipe 'lrpc\WexB284P' 2)"
 rv_expect b284_t1_pipe_open_takes_the_held_connection '^open=0 busy=1 server_session='"$RVSTD"' reply=y$' "$OUT"
 sleep 1
-rv_expect b284_t4_pipe_client_is_system_at_identification '^client level=1 user=S-1-5-18 .*pid=[0-9]+$' \
-    "$(cat "$ROOT/b284-$STD-lrpc\\WexB284P.out")"
+# (the serving probe's file is written by a Windows program: CRLF)
+rv_expect b284_t4_pipe_client_is_system_at_identification '^client level=1 user=S-1-5-18 .*csession=0 pid=[0-9]+$' \
+    "$(tr -d '\r' < "$ROOT/b284-$STD-lrpc\\WexB284P.out")"
 rv_expect b284_t1_32bit_pipe_client '^open=0 ' "$(RVB=32 rv_s0 call-pipe 'lrpc\WexB284P')"
 # not lrpc\: never looked for in a session
 rv_serve "$STD" pipe WexB284Plain 240
@@ -6957,8 +6978,8 @@ RVW=$!
 sleep 3
 rv_serve "$STD" pipe 'lrpc\WexB284W' 240
 wait "$RVW"
-AT="$(sed -n 's/^serving=.* at=//p' "$ROOT/b284-$STD-lrpc\\WexB284W.out")"
-PREV2="$(sed -n 's/^watch=0 .*prev2=\([0-9]*\) .*/\1/p' "$ROOT/b284-watch.out")"
+AT="$(tr -d '\r' < "$ROOT/b284-$STD-lrpc\\WexB284W.out" | sed -n 's/^serving=.* at=//p')"
+PREV2="$(tr -d '\r' < "$ROOT/b284-watch.out" | sed -n 's/^watch=0 .*prev2=\([0-9]*\) .*/\1/p')"
 [ -n "$AT" ] && [ -n "$PREV2" ] && [ "$PREV2" -lt "$AT" ] ||
     { cat "$ROOT/b284-watch.out" >&2; echo "listening at $AT" >&2; rv_log; fail b284_t5_poll_sees_the_endpoint_within_two_polls; }
 ok b284_t5_poll_sees_the_endpoint_within_two_polls
@@ -6977,10 +6998,20 @@ rv_expect b284_t9_instance_freed_after_the_expiry '^plain first=231 wait=0 secon
 # T6: an endpoint whose descriptor denies SYSTEM refuses session 0 (W1: ncalrpc 5; the pipe's wait succeeds and its
 # open fails with 5)
 rv_serve "$STD" rpc WexB284N 240 'D:(D;;GA;;;SY)(A;;GA;;;OW)(A;;GA;;;BA)'
-rv_expect b284_t6_rpc_deny_system_is_access_denied '^rpc=5$' "$(rv_s0 call-rpc WexB284N)"
+rv_expect b284_t6_rpc_deny_system_is_access_denied '^rpclevel=-2 system=0 status=5$' "$(rv_s0 call-rpc WexB284N)"
 rv_serve "$STD" pipe 'lrpc\WexB284ND' 240 'D:(D;;GA;;;SY)(A;;GA;;;OW)'
 rv_expect b284_t6_pipe_wait_succeeds '^wait=0 ' "$(rv_s0 wait 'lrpc\WexB284ND' 5000)"
-rv_expect b284_t6_pipe_open_is_access_denied '^open=5 ' "$(rv_s0 call-pipe 'lrpc\WexB284ND')"
+# the wait succeeds and the open that follows is denied (W1), as on Windows; rpcrt4 then reports access denied
+rv_expect b284_t6_pipe_open_is_access_denied '^open=5 busy=1 failed_at=open$' "$(rv_s0 call-pipe 'lrpc\WexB284ND')"
+# T6b (the orchestrator's): a name gone when the open reaches its session fails the wait with error 2 (W2), not a
+# successful wait then not found. Staged without a race: a launcher's opens go straight to the session it launched
+# into (R2), with no presence answer first, and that session does not hold the name
+install -d -o "$STD" "$(getent passwd "$STD" | cut -d: -f6)/.wine/drive_c/users/$STD" 2>/dev/null || true
+RVCMD6='C:\ProgramData\wexb284\b284probe64.exe create lrpc\WexB284Dummy6 4'
+rv_expect b284_t6b_name_gone_in_the_session_fails_the_wait '^open=2 busy=1 failed_at=wait$' \
+    "$(rv_s0 launch-call "$RVSTD" "$RVCMD6" 'lrpc\WexB284Gone' | grep '^open=')"
+# and a name no session holds, asked without a launch: the same
+rv_expect b284_t6b_absent_name_fails_the_wait '^open=2 busy=1 failed_at=wait$' "$(rv_s0 call-pipe 'lrpc\WexB284Gone2')"
 
 # T2 (R1): a name a session 0 program made stays session 0's after it ends, also across a restart of session 0; the
 # set is in the machine registry, which a standard user cannot read

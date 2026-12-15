@@ -129,6 +129,37 @@ static int __stdcall auth_fn( RPC_BINDING_HANDLE client, unsigned long op, RPC_S
     return TRUE;
 }
 
+/* T4 on the RPC side (the orchestrator's request): one procedure of a raw interface (no MIDL stubs) impersonates the
+ * caller inside the call and answers the level it got and whether the caller is LocalSystem */
+#define B284_IF_UUID { 0x6f2a5c1e, 0x8d4b, 0x4e7a, { 0x9b, 0x31, 0x52, 0x84, 0x0c, 0x7d, 0x1e, 0x2f } }
+#define NDR_SYNTAX { { 0x8a885d04, 0x1ceb, 0x11c9, { 0x9f, 0xe8, 0x08, 0x00, 0x2b, 0x10, 0x48, 0x60 } }, { 2, 0 } }
+
+static void __RPC_STUB level_proc( PRPC_MESSAGE msg )
+{
+    char user[256];
+    int out[2] = { -1, 0 };
+    DWORD session;
+    RPC_STATUS st;
+
+    if ((st = RpcImpersonateClient( NULL ))) out[0] = -1000 - (int)st;
+    else
+    {
+        thread_facts( &out[0], user, sizeof(user), &session );
+        RpcRevertToSelf();
+        out[1] = !strcmp( user, "S-1-5-18" );
+        say( "call level=%d user=%s session=%ld", out[0], user, (long)session );
+    }
+    msg->BufferLength = sizeof(out);
+    if (!I_RpcGetBuffer( msg )) memcpy( msg->Buffer, out, sizeof(out) );
+}
+
+static RPC_DISPATCH_FUNCTION level_table[] = { level_proc };
+static RPC_DISPATCH_TABLE level_dispatch = { 1, level_table, 0 };
+static RPC_SERVER_INTERFACE level_server_if = { sizeof(RPC_SERVER_INTERFACE), { B284_IF_UUID, { 1, 0 } },
+                                                NDR_SYNTAX, &level_dispatch, 0, NULL, NULL, NULL, 0 };
+static RPC_CLIENT_INTERFACE level_client_if = { sizeof(RPC_CLIENT_INTERFACE), { B284_IF_UUID, { 1, 0 } },
+                                                NDR_SYNTAX, NULL, 0, NULL, 0, NULL, 0 };
+
 static int serve_rpc( const char *ep, int secs, const char *sddl )
 {
     SECURITY_ATTRIBUTES sa;
@@ -143,6 +174,11 @@ static int serve_rpc( const char *ep, int secs, const char *sddl )
     }
     RpcServerRegisterAuthInfoA( NULL, RPC_C_AUTHN_WINNT, NULL, NULL );
     RpcMgmtSetAuthorizationFn( auth_fn );
+    if ((st = RpcServerRegisterIf( &level_server_if, NULL, NULL )))
+    {
+        say( "serving=error register %ld", st );
+        return 1;
+    }
     if ((st = RpcServerListen( 1, RPC_C_LISTEN_MAX_CALLS_DEFAULT, TRUE )))
     {
         say( "serving=error %ld", st );
@@ -172,7 +208,26 @@ static int call_rpc( const char *ep, int level )
     }
     RpcBindingSetAuthInfoExA( b, NULL, RPC_C_AUTHN_LEVEL_PKT_PRIVACY, RPC_C_AUTHN_WINNT, NULL, 0, &qos );
     st = RpcMgmtIsServerListening( b );
-    say( "rpc=%ld", st );
+    say( "rpc=%ld", st );  /* Wine: a presence check only (RPCRT4_IsServerListening), no connection */
+    /* the procedure, a real connection and call: what the server's impersonation got */
+    {
+        RPC_MESSAGE msg;
+        int in = 0, out[2] = { -2, 0 };
+
+        memset( &msg, 0, sizeof(msg) );
+        msg.Handle = b;
+        msg.RpcInterfaceInformation = &level_client_if;
+        msg.ProcNum = 0;
+        msg.BufferLength = sizeof(in);
+        if (!(st = I_RpcGetBuffer( &msg )))
+        {
+            memcpy( msg.Buffer, &in, sizeof(in) );
+            if (!(st = I_RpcSendReceive( &msg )) && msg.BufferLength >= sizeof(out))
+                memcpy( out, msg.Buffer, sizeof(out) );
+            I_RpcFreeBuffer( &msg );
+        }
+        say( "rpclevel=%d system=%d status=%ld", out[0], out[1], st );
+    }
     RpcBindingFree( &b );
     RpcStringFreeA( &str );
     return 0;
@@ -322,7 +377,7 @@ static int call_pipe( const char *name, int level )
     ULONG sid = (ULONG)-1;
     DWORD err = 0, n;
     HANDLE h;
-    int busy = 0;
+    int busy = 0, wait_failed = 0;
 
     pipe_path( path, sizeof(path), name );
     for (;;)
@@ -335,12 +390,14 @@ static int call_pipe( const char *name, int level )
         if (!WaitNamedPipeA( path, NMPWAIT_USE_DEFAULT_WAIT ))
         {
             err = GetLastError();
+            wait_failed = 1;
             break;
         }
     }
     if (h == INVALID_HANDLE_VALUE)
     {
-        say( "open=%lu busy=%d", err, busy );
+        /* failed_at: which call gave the error, the wait or the open (T6b tells them apart) */
+        say( "open=%lu busy=%d failed_at=%s", err, busy, wait_failed ? "wait" : "open" );
         return 0;
     }
     GetNamedPipeServerSessionId( h, &sid );

@@ -10609,9 +10609,19 @@ protocol unchanged. Stock files touched:
 - `server/session0_xpipe.c` (new), `server/Makefile.in`: session 0's side (the set, the queries with their 1 s cache,
   the opens held 5 s for the opener's next open, the 5 s reply timeout) and a user's server's side (`x_pipe_serve`:
   `link_bound_token`, a socket pair, `pipe_bridge_accept` reversed, the reply with one descriptor).
-- `server/session0_x.c`, `session0_x.h`: dispatch of the two calls, `x_peer_reply_fd`, `x_peers_list`.
+- `server/session0_x.c`, `session0_x.h`: dispatch of the two calls, `x_peer_reply_fd`, `x_peers_list`. `x_build`
+  now reads which request types carry a caller's description from a table indexed by type (`x_type_desc`), and a
+  compile-time check ties its size to `WEX_X_LAST_TYPE` (new in `wex_session0.h`), so a new X type that is not added
+  fails to build. A request of an unknown type, or one with a description its type does not carry, is refused with an
+  `x0: err:` line instead of going out. Before, a fixed list left `WEX_X_PIPE_OPEN` out and its description went with a
+  `desc_size` of 0, so every reverse open was refused as malformed.
+- Session 0 opens on a user's endpoint while no instance is free there (none listening yet, or all connected) as a
+  local wait does: the opener's FSCTL_PIPE_WAIT stays pending and a server timer sends the OPEN again every 100 ms,
+  all inside the open's one 5 s window, each OPEN an X call under the peer's in-flight cap. The opener's wait ends
+  by the outcome (design A3): success for a connected end or a denial (the next open gets it), error 2 for a name
+  not found, a timeout when no instance came free.
 - `server/session0_xproc.c`: B216's `struct x_launch` is R2's table (`x_launch_session_of`; the record lives until
   the launcher ends, launches again, or the session's link goes).
 - `server/session0.c`, `session0.h`, `include/wine/wex_session0.h`: the declarations, version 17, the two frames.
 
-Test: suite section `s0_reverse` (T1-T8), probe `scripts/b284-reverse-probe.c`.
+Test: suite section `s0_reverse` (T1-T9, T4b), probe `scripts/b284-reverse-probe.c`.
