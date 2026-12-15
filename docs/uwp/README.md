@@ -32,9 +32,10 @@ owned U1 guest. Wine code is on `codex/uwp-runtime`, merged to Wine `development
 
 Status checked 2026-12-15.
 
-Not done inside the finished items: thumbnails, file queries, pickers.
+Not done inside the finished items: thumbnails, pickers.
 Storage operations finish on the calling thread. Done since: `KnownFolders` (Wine `windows.storage`), `MapChanged`
-events of the settings (2026-12-15, `tests/uwp/u1_1/README.md`).
+events of the settings (2026-12-15, `tests/uwp/u1_1/README.md`), file, folder and item queries without an indexer
+(2026-12-15, same README).
 
 The sections below are the decisions of 2026-11-05 and the plan as it was written then; where they say something is
 unimplemented, the table above is newer. See `EXECUTION_PLAN.md` for the earlier evidence and sequencing. Documents:

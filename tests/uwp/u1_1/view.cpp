@@ -39,6 +39,7 @@
 #include <windows.h>
 #include <appmodel.h>
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cstdarg>
 #include <cstdlib>
@@ -56,6 +57,7 @@
 #include <winrt/Windows.Storage.h>
 #include <winrt/Windows.Storage.Streams.h>
 #include <winrt/Windows.Storage.FileProperties.h>
+#include <winrt/Windows.Storage.Search.h>
 #include <winrt/Windows.ApplicationModel.Resources.h>
 #include <winrt/Windows.ApplicationModel.Resources.Core.h>
 #include <winrt/Windows.Foundation.Collections.h>
@@ -1003,6 +1005,234 @@ static void run_storage()
         hr = hresult_of([&] { data.ClearPublisherCacheFolderAsync(L"x").get(); });
         info("ClearPublisherCacheFolderAsync(x): hr 0x%08X, folder %s", (unsigned)hr, exists(publishers + L"\\x") ? "exists" : "missing");
         check("clear_undeclared_publisher_cache_folder_is_path_not_found", hr == (int32_t)0x80070003);
+    }
+
+    /* file queries (Windows.Storage.Search) on a folder of its own, which is not indexed:
+     * q\{b.txt (0 bytes), a.txt (12), C.log (2), sub\{d.txt, e.log, inner\}, empty\}, modified in the order b, a, C */
+    try
+    {
+        using namespace Windows::Storage::Search;
+        auto q = root.CreateFolderAsync(L"q", CreationCollisionOption::ReplaceExisting).get();
+        for (auto n : { L"b.txt", L"a.txt", L"C.log" }) q.CreateFileAsync(n).get();
+        auto qs = q.CreateFolderAsync(L"sub").get();
+        qs.CreateFileAsync(L"d.txt").get();
+        qs.CreateFileAsync(L"e.log").get();
+        qs.CreateFolderAsync(L"inner").get();
+        q.CreateFolderAsync(L"empty").get();
+        /* apart by more than the time granularity of a file system */
+        Sleep(50);
+        FileIO::WriteTextAsync(q.GetFileAsync(L"a.txt").get(), L"aaaaaaaaaaaa").get();
+        Sleep(50);
+        FileIO::WriteTextAsync(q.GetFileAsync(L"C.log").get(), L"cc").get();
+
+        auto names_of = [](auto const &items)
+        {
+            std::string s;
+            for (auto const &i : items) { if (!s.empty()) s += ","; s += to_string(i.Name()); }
+            return s;
+        };
+        auto paths_of = [&](auto const &items)
+        {
+            std::string s;
+            for (auto const &i : items)
+            {
+                if (!s.empty()) s += ",";
+                std::wstring p(i.Path());
+                s += to_string(p.substr(p.find(L"\\q\\") + 3));
+            }
+            return s;
+        };
+        auto sort_of = [](QueryOptions const &o)
+        {
+            std::string s;
+            for (auto const &e : o.SortOrder()) s += to_string(e.PropertyName) + (e.AscendingOrder ? "+ " : "- ");
+            return s;
+        };
+        auto types = [](std::initializer_list<hstring> list) { return single_threaded_vector<hstring>(std::vector<hstring>(list)); };
+        int32_t const invalid = (int32_t)0x80070057;
+
+        check("query_supported_common_file_queries", q.IsCommonFileQuerySupported(CommonFileQuery::DefaultQuery) &&
+              q.IsCommonFileQuerySupported(CommonFileQuery::OrderByName) && q.IsCommonFileQuerySupported(CommonFileQuery::OrderBySearchRank) &&
+              !q.IsCommonFileQuerySupported(CommonFileQuery::OrderByTitle) && !q.IsCommonFileQuerySupported(CommonFileQuery::OrderByMusicProperties) &&
+              !q.IsCommonFileQuerySupported(CommonFileQuery::OrderByDate));
+        check("query_supported_common_folder_queries", q.IsCommonFolderQuerySupported(CommonFolderQuery::DefaultQuery) &&
+              !q.IsCommonFolderQuerySupported(CommonFolderQuery::GroupByYear) && !q.IsCommonFolderQuerySupported(CommonFolderQuery::GroupByType));
+        check("query_indexed_state_is_not_indexed", q.GetIndexedStateAsync().get() == IndexedState::NotIndexed);
+
+        /* QueryOptions */
+        QueryOptions def;
+        check("query_options_defaults", def.FolderDepth() == FolderDepth::Shallow && def.IndexerOption() == IndexerOption::DoNotUseIndexer &&
+              def.DateStackOption() == DateStackOption::None && def.FileTypeFilter().Size() == 0 && sort_of(def) == "System.ItemNameDisplay+ " &&
+              def.UserSearchFilter().empty() && def.ApplicationSearchFilter().empty() && def.GroupPropertyName().empty() && q.AreQueryOptionsSupported(def));
+        check("query_options_vector_class_names", get_class_name(def.SortOrder()) == L"Windows.Storage.Search.SortEntryVector" &&
+              get_class_name(def.FileTypeFilter()) == L"Windows.Storage.Pickers.FileExtensionVector");
+        static const struct { CommonFileQuery query; FolderDepth depth; IndexerOption indexer; const char *sort; } file_options[] =
+        {
+            { CommonFileQuery::DefaultQuery, FolderDepth::Shallow, IndexerOption::DoNotUseIndexer, "System.ItemNameDisplay+ " },
+            { CommonFileQuery::OrderByName, FolderDepth::Deep, IndexerOption::UseIndexerWhenAvailable, "System.ItemNameDisplay+ " },
+            { CommonFileQuery::OrderByTitle, FolderDepth::Deep, IndexerOption::OnlyUseIndexer, "System.Title+ " },
+            { CommonFileQuery::OrderByMusicProperties, FolderDepth::Deep, IndexerOption::OnlyUseIndexer,
+              "System.Music.DisplayArtist+ System.Music.AlbumTitle+ System.Music.TrackNumber+ System.Title+ " },
+            { CommonFileQuery::OrderBySearchRank, FolderDepth::Deep, IndexerOption::UseIndexerWhenAvailable,
+              "System.Search.Rank- System.DateModified- System.ItemNameDisplay+ " },
+            { CommonFileQuery::OrderByDate, FolderDepth::Deep, IndexerOption::OnlyUseIndexer, "System.ItemDate- " },
+        };
+        bool same = true;
+        for (auto const &f : file_options)
+        {
+            QueryOptions o(f.query, types({ L".txt" }));
+            if (o.FolderDepth() != f.depth || o.IndexerOption() != f.indexer || o.FileTypeFilter().Size() != 1 || sort_of(o) != f.sort)
+            {
+                info("QueryOptions(%d): depth %d indexer %d sort '%s'", (int)f.query, (int)o.FolderDepth(), (int)o.IndexerOption(), sort_of(o).c_str());
+                same = false;
+            }
+        }
+        check("query_options_of_common_file_queries", same);
+        static const struct { int query; const wchar_t *group; DateStackOption stack; const char *sort; } folder_options[] =
+        {
+            { 100, L"System.ItemDate", DateStackOption::Year, "System.ItemDate- " },
+            { 101, L"System.ItemDate", DateStackOption::Month, "System.ItemDate- " },
+            { 102, L"System.Music.DisplayArtist", DateStackOption::None, "System.Music.DisplayArtist+ " },
+            { 103, L"System.Music.AlbumTitle", DateStackOption::None, "System.Music.AlbumTitle+ System.Music.DisplayArtist+ " },
+            { 104, L"System.Music.AlbumArtist", DateStackOption::None, "System.Music.AlbumArtist+ " },
+            { 105, L"System.Music.Composer", DateStackOption::None, "System.Music.Composer+ " },
+            { 106, L"System.Music.Genre", DateStackOption::None, "System.Music.Genre+ " },
+            { 107, L"System.Media.Year", DateStackOption::None, "System.Media.Year- " },
+            { 108, L"System.Rating", DateStackOption::None, "System.Rating- " },
+            { 109, L"System.Keywords", DateStackOption::None, "System.Keywords+ " },
+            { 110, L"System.Author", DateStackOption::None, "System.Author+ " },
+            { 111, L"System.ItemTypeText", DateStackOption::None, "System.ItemTypeText+ " },
+        };
+        same = true;
+        for (auto const &f : folder_options)
+        {
+            QueryOptions o((CommonFolderQuery)f.query);
+            if (o.FolderDepth() != FolderDepth::Deep || o.IndexerOption() != IndexerOption::OnlyUseIndexer || o.GroupPropertyName() != f.group ||
+                o.DateStackOption() != f.stack || sort_of(o) != f.sort)
+            {
+                info("QueryOptions(folder %d): depth %d indexer %d group '%s' datestack %d sort '%s'", f.query, (int)o.FolderDepth(),
+                     (int)o.IndexerOption(), to_string(o.GroupPropertyName()).c_str(), (int)o.DateStackOption(), sort_of(o).c_str());
+                same = false;
+            }
+        }
+        check("query_options_of_folder_groupings", same);
+        check("query_options_of_the_default_folder_query", [&] { QueryOptions o(CommonFolderQuery::DefaultQuery);
+              return o.FolderDepth() == FolderDepth::Shallow && o.GroupPropertyName().empty() && o.SortOrder().Size() == 1; }());
+        check("query_file_type_without_a_dot_is_invalid_arg",
+              hresult_of([&] { QueryOptions(CommonFileQuery::DefaultQuery, types({ L"txt" })); }) == invalid &&
+              hresult_of([&] { QueryOptions o; o.FileTypeFilter().Append(L"txt"); }) == invalid);
+        check("query_file_type_star_and_null_are_accepted", !hresult_of([&] { QueryOptions(CommonFileQuery::DefaultQuery, types({ L"*" })); }) &&
+              !hresult_of([&] { QueryOptions(CommonFileQuery::DefaultQuery, nullptr); }));
+
+        /* the folder's own queries */
+        check("query_get_files", names_of(q.GetFilesAsync().get()) == "a.txt,b.txt,C.log" &&
+              names_of(q.GetFilesAsync(CommonFileQuery::DefaultQuery).get()) == "a.txt,b.txt,C.log");
+        check("query_get_files_order_by_name_is_deep", paths_of(q.GetFilesAsync(CommonFileQuery::OrderByName).get()) ==
+              "a.txt,b.txt,C.log,sub\\d.txt,sub\\e.log");
+        check("query_get_files_unsupported_is_invalid_arg", hresult_of([&] { q.GetFilesAsync(CommonFileQuery::OrderByDate); }) == invalid);
+        check("query_get_files_pages", names_of(q.GetFilesAsync(CommonFileQuery::DefaultQuery, 1, 2).get()) == "b.txt,C.log" &&
+              q.GetFilesAsync(CommonFileQuery::DefaultQuery, 5, 2).get().Size() == 0);
+        check("query_get_folders", names_of(q.GetFoldersAsync(CommonFolderQuery::DefaultQuery).get()) == "empty,sub" &&
+              hresult_of([&] { q.GetFoldersAsync(CommonFolderQuery::GroupByType); }) == invalid);
+        check("query_get_items_lists_folders_first", names_of(q.GetItemsAsync().get()) == "empty,sub,a.txt,b.txt,C.log" &&
+              names_of(q.GetItemsAsync(1, 2).get()) == "sub,a.txt");
+
+        /* StorageFileQueryResult */
+        auto r = q.CreateFileQuery();
+        check("file_query_result", get_class_name(r) == L"Windows.Storage.Search.StorageFileQueryResult" && r.Folder().as<IStorageItem2>().IsEqual(q) &&
+              r.GetItemCountAsync().get() == 3 && names_of(r.GetFilesAsync().get()) == "a.txt,b.txt,C.log");
+        check("file_query_result_pages", names_of(r.GetFilesAsync(1, 1).get()) == "b.txt" && r.GetFilesAsync(0, 0).get().Size() == 0 &&
+              r.GetFilesAsync(9, 1).get().Size() == 0);
+        check("file_query_current_options_are_copies", [&] { auto o = r.GetCurrentQueryOptions();
+              return o != r.GetCurrentQueryOptions() && o.FolderDepth() == FolderDepth::Shallow && o.SortOrder().Size() == 1; }());
+        /* the first item whose shown name (without the extension) is not before the value; "b" < "B" < "C" */
+        check("find_start_index_compares_shown_names", r.FindStartIndexAsync(box_value(L"b")).get() == 1 &&
+              r.FindStartIndexAsync(box_value(L"bb")).get() == 2 && r.FindStartIndexAsync(box_value(L"B")).get() == 2 &&
+              r.FindStartIndexAsync(box_value(L"zz")).get() == UINT32_MAX && r.FindStartIndexAsync(box_value(L"c.log")).get() == UINT32_MAX &&
+              r.FindStartIndexAsync(box_value(1)).get() == 0);
+        check("unsupported_query_is_made_and_fails_when_read", [&] { auto x = q.CreateFileQuery(CommonFileQuery::OrderByDate);
+              return hresult_of([&] { x.GetFilesAsync().get(); }) == invalid && hresult_of([&] { x.GetItemCountAsync().get(); }) == invalid; }());
+
+        /* sorting and filters */
+        auto sorted = [&](const wchar_t *prop, bool ascending)
+        {
+            QueryOptions o;
+            o.SortOrder().Clear();
+            o.SortOrder().Append(SortEntry{ prop, ascending });
+            return names_of(q.CreateFileQueryWithOptions(o).GetFilesAsync().get());
+        };
+        check("query_sort_by_size", sorted(L"System.Size", false) == "a.txt,C.log,b.txt" && sorted(L"System.Size", true) == "b.txt,C.log,a.txt");
+        check("query_sort_by_name_descending", sorted(L"System.ItemNameDisplay", false) == "C.log,b.txt,a.txt");
+        check("query_sort_by_date_modified", sorted(L"System.DateModified", false) == "C.log,a.txt,b.txt");
+        check("query_sort_by_other_properties_fails_when_read", hresult_of([&] { sorted(L"System.FileName", false); }) == invalid &&
+              hresult_of([&] { sorted(L"System.ItemTypeText", true); }) == invalid);
+        check("query_without_a_sort_is_by_name", [&] { QueryOptions o; o.SortOrder().Clear();
+              return names_of(q.CreateFileQueryWithOptions(o).GetFilesAsync().get()) == "a.txt,b.txt,C.log"; }());
+        check("query_sort_entries_after_the_name_change_nothing", [&] {
+              QueryOptions size, name;
+              size.SortOrder().Append(SortEntry{ L"System.Size", true });
+              name.SortOrder().Append(SortEntry{ L"System.ItemNameDisplay", false });
+              return names_of(q.CreateFileQueryWithOptions(size).GetFilesAsync().get()) == "a.txt,b.txt,C.log" &&
+                     names_of(q.CreateFileQueryWithOptions(name).GetFilesAsync().get()) == "a.txt,b.txt,C.log"; }());
+        QueryOptions deep_txt(CommonFileQuery::DefaultQuery, types({ L".txt" }));
+        deep_txt.FolderDepth(FolderDepth::Deep);
+        check("query_deep_file_types", [&] { auto x = q.CreateFileQueryWithOptions(deep_txt);
+              return paths_of(x.GetFilesAsync().get()) == "a.txt,b.txt,sub\\d.txt" && x.GetItemCountAsync().get() == 3; }());
+        check("query_file_types_ignore_case",
+              names_of(q.CreateFileQueryWithOptions(QueryOptions(CommonFileQuery::DefaultQuery, types({ L".LOG" }))).GetFilesAsync().get()) == "C.log");
+        check("query_user_search_filter", [&] { QueryOptions o; o.UserSearchFilter(L"a");
+              return names_of(q.CreateFileQueryWithOptions(o).GetFilesAsync().get()) == "a.txt"; }());
+        check("query_application_search_filter", [&] { QueryOptions o; o.ApplicationSearchFilter(L"System.FileName:~<\"b\"");
+              return names_of(q.CreateFileQueryWithOptions(o).GetFilesAsync().get()) == "b.txt"; }());
+        check("query_null_options_is_pointer_error", hresult_of([&] { q.CreateFileQueryWithOptions(nullptr); }) == (int32_t)0x80004003);
+        {
+            auto x = q.CreateFileQuery();
+            x.GetFilesAsync().get();
+            std::atomic<int> changed{ 0 };
+            auto token = x.OptionsChanged([&](auto &&, auto &&) { changed++; });
+            x.ApplyNewQueryOptions(deep_txt);
+            auto files = paths_of(x.GetFilesAsync().get());
+            Sleep(200);
+            check("apply_new_query_options", files == "a.txt,b.txt,sub\\d.txt" && changed == 1);
+            x.OptionsChanged(token);
+        }
+
+        /* folders and items */
+        auto fr = q.CreateFolderQuery();
+        check("folder_query_result", get_class_name(fr) == L"Windows.Storage.Search.StorageFolderQueryResult" && fr.GetItemCountAsync().get() == 2 &&
+              names_of(fr.GetFoldersAsync().get()) == "empty,sub");
+        check("folder_query_deep_sorts_across_levels", [&] { QueryOptions o(CommonFolderQuery::DefaultQuery); o.FolderDepth(FolderDepth::Deep);
+              return names_of(q.CreateFolderQueryWithOptions(o).GetFoldersAsync().get()) == "empty,inner,sub"; }());
+        check("folder_query_grouping_fails_when_read",
+              hresult_of([&] { q.CreateFolderQuery(CommonFolderQuery::GroupByMonth).GetFoldersAsync().get(); }) == invalid);
+        auto ir = q.CreateItemQuery();
+        check("item_query_result", get_class_name(ir) == L"Windows.Storage.Search.StorageItemQueryResult" && ir.GetItemCountAsync().get() == 5 &&
+              names_of(ir.GetItemsAsync().get()) == "empty,sub,a.txt,b.txt,C.log");
+        check("item_query_deep_lists_all_folders_first", [&] { QueryOptions o; o.FolderDepth(FolderDepth::Deep);
+              return paths_of(q.CreateItemQueryWithOptions(o).GetItemsAsync().get()) == "empty,sub\\inner,sub,a.txt,b.txt,C.log,sub\\d.txt,sub\\e.log"; }());
+        check("item_query_file_types_apply_to_files_only",
+              paths_of(q.CreateItemQueryWithOptions(QueryOptions(CommonFileQuery::DefaultQuery, types({ L".txt" }))).GetItemsAsync().get()) ==
+              "empty,sub,a.txt,b.txt");
+
+        /* ContentsChanged: once, from another thread, after a file is added */
+        {
+            auto x = q.CreateFileQuery();
+            std::atomic<int> fired{ 0 };
+            std::atomic<DWORD> thread{ 0 };
+            auto token = x.ContentsChanged([&](auto &&, auto &&) { fired++; thread = GetCurrentThreadId(); });
+            x.GetFilesAsync().get();
+            q.CreateFileAsync(L"new.txt").get();
+            for (int i = 0; i < 100 && !fired; i++) Sleep(20);
+            Sleep(500);
+            info("ContentsChanged: %d events", (int)fired);
+            check("contents_changed_once_after_adding_a_file", fired == 1 && thread != GetCurrentThreadId());
+            x.ContentsChanged(token);
+        }
+    }
+    catch (hresult_error const &e)
+    {
+        info("queries: exception 0x%08X '%s'", (unsigned)e.code(), to_string(e.message()).c_str());
+        check("queries_throw_no_exception", false);
     }
     data.ClearAsync(ApplicationDataLocality::Local).get();
     put("READY");

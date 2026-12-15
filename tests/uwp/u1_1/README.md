@@ -197,6 +197,35 @@ The check `application_ids_are_all_applications_of_the_package` of `ViewPkgapi` 
 manifest: it was 7 and is 8 since `ViewStorage` was added (a probe correction, measured again on Windows: 39 and 59
 checks pass).
 
+### File queries (measured on Windows, pass on Wine)
+
+40 more checks (147 in `expected-storage.txt`), measured on Windows 11 build 26300 at x64 and x86 on 2026-12-15
+(Wine branch `claude/storage-queries`). The probe makes a folder of its own, `q`, which the indexer does not cover:
+`b.txt` (empty), `a.txt` (12 bytes), `C.log` (2 bytes), `sub\d.txt`, `sub\e.log`, `sub\inner\` and `empty\`, written in
+the order b, a, C. What Windows does:
+
+* `IsCommonFileQuerySupported` is true for `DefaultQuery`, `OrderByName` and `OrderBySearchRank`, false for the title,
+  music and date orders; of the folder queries only `DefaultQuery` is supported. `GetIndexedStateAsync` is
+  `NotIndexed`.
+* `QueryOptions()` is shallow, `DoNotUseIndexer`, sorted by `System.ItemNameDisplay`. Each common query sets its
+  depth, indexer option and sort order (the table is in `view.cpp`); the folder groupings are deep, `OnlyUseIndexer`,
+  with a group property and, for the dates, a date stack. A file type without a dot gives `0x80070057`; `*` and a null
+  list are accepted. The vectors' class names are `SortEntryVector` and `Pickers.FileExtensionVector`.
+* An unsupported query is made without an error and fails with `0x80070057` when it is read; the folder's own
+  `GetFilesAsync` and `GetFoldersAsync` fail at once.
+* Files are sorted by name ignoring case (a, b, C). An item query lists the folders first, and a deep one lists all
+  folders (by name across levels) before all files. The file type filter applies to files only and ignores case.
+* A sort of one entry by `System.Size`, `System.DateModified` or the name (also descending) works; other properties
+  fail when read; entries appended after the default name entry change nothing; an empty sort is by name.
+* The user search filter `a` keeps `a.txt`; the application search filter `System.FileName:~<"b"` keeps `b.txt`.
+* `FindStartIndexAsync(value)` gives the first item whose name without its extension is not before the value in a
+  case-sensitive linguistic comparison (`b` < `B` < `C`), or `0xFFFFFFFF`; a number is compared as text.
+* `GetCurrentQueryOptions` gives a new copy each time. `ApplyNewQueryOptions` raises `OptionsChanged` once.
+* `ContentsChanged` is raised once, from another thread, after a file is added.
+
+On Wine a query lists the folder each time it is read (there is no indexer); `ContentsChanged` comes from a thread of
+the result that waits on a change notification and makes one event of changes within 100 ms.
+
 ## Package resources (U1.6, measured on Windows, passes on Wine)
 
 2026-11-14, application `ViewResources` (run with `run-mode.ps1 -Mode resources`): 43 checks pass on Windows 11, x64

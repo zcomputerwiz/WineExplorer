@@ -219,6 +219,22 @@ experimental entry below names its feature.
   windows.storage.applicationdata 63, 0 failures at 64 and 32 bits. `tests/uwp/u1_1` mode storage: 107 checks, the
   same on Windows 11 and Wine at both widths.
 
+## windows.storage: file, folder and item queries (UWP, Wine branch `claude/storage-queries` f45eb0da, 2026-12-15)
+
+* `include/windows.storage.idl`: the `Windows.Storage.Search` namespace (`QueryOptions` and its factory,
+  `IQueryOptionsWithProviderFilter`, `IStorageFolderQueryOperations`, the three query results, their enums and
+  `SortEntry`), listed on `StorageFolder`. `SortEntryVector` stays out as a runtime class: widl's winmd writer crashes
+  on a runtime class whose default interface is a generic of a struct. `include/windows.storage.fileproperties.idl`:
+  `PropertyPrefetchOptions`, `ThumbnailMode`, `ThumbnailOptions`.
+* `dlls/windows.storage/query.c` (new), `folder.c`, `async.c`, `classes.idl`, `main.c`, `Makefile.in`: the folder's
+  query operations, `QueryOptions` and the results. There is no indexer: a query lists the folder each time it is read;
+  what needs the indexer or sorts by other properties than name, size, date modified and search rank fails with
+  `0x80070057` when read, as on Windows 11 for a folder that is not indexed. `ContentsChanged` uses a change
+  notification on a thread of the result. `SaveToString`/`LoadFromString` are stubs; the prefetch settings do nothing.
+* Test: `dlls/windows.storage/tests/storage.c` `test_StorageQueries` (unpackaged); windows.storage 1109 on Wine, 824 on
+  Windows 11, 0 failures at 64 and 32 bits. `tests/uwp/u1_1` mode storage: 147 checks, the same on Windows 11 and
+  Wine at both widths.
+
 ## windows.storage: KnownFolders and FileRandomAccessStream's statics (Snipping Tool, Wine branch `claude/storage-access-cache` 2e0e5222, 10e199a5 and a26344a4, 2026-12-12)
 
 * `dlls/windows.storage/knownfolders.c` (new), `folder.c`, `async.c`, `classes.idl`, `main.c`; `include/windows.storage.idl`
