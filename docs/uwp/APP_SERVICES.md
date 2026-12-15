@@ -225,7 +225,17 @@ processes reach it.
   instance; with none, the broker starts one through the activation manager's path with a background marker (an
   environment variable that only says "ask the broker", read and removed by `twinapi.appcore` at startup; the
   activation itself is fetched from the broker, which knows the process it started). An open waits up to 25 s for
-  the provider (our choice; a slow start on Windows was not measured) and answers `AppUnavailable` after that.
+  the provider to host (our choice) and answers `AppUnavailable` after that.
+* **Accept (batch 1230):** the broker sends the provider `INCOMING` and answers the caller's `OPENED Success` only when
+  the provider sends `ACCEPT` for it (or talks on the connection first), as Windows does once the activation reaches
+  the application. A provider that closes the connection or goes before it accepts gives the caller `AppUnavailable`,
+  and so does one that has not accepted within 60 s of the `OPEN`. Measured on Windows (`xaml/run.ps1 -Mode timing`,
+  `xaml/expected-windows-timing.txt`): the open completes 31-282 ms after it starts, before `OnBackgroundActivated`
+  returns, however long the handler blocks (5 to 120 s, every message still answered); a provider whose `App`
+  constructor takes 90 s gets `AppUnavailable` after 60 s. `twinapi.appcore` accepts right before it raises
+  `BackgroundActivated`; XamlShim defers that (`WexBackgroundActivationDeferAccept`) and accepts once `App` exists,
+  right before `OnBackgroundActivated` (`WexBackgroundActivationAccept`). Any other `WexAppServiceHost` callback is
+  accepted when it returns, unless it accepted itself (`WexAppServiceAccept`).
 * **Relay:** each end keeps its own pipe connection to the broker; the broker pairs the two and forwards frames
   (`{connection, request id, kind, length, payload}`, payload opaque to the broker) in both directions. It never
   decodes a `ValueSet`. A broken pipe or `CLOSE` closes the pair and sends `CLOSED {status}` to the survivor; all of a
@@ -568,9 +578,10 @@ measured order with no window; each task gets Canceled (7); no started process i
   the dispatcher loop runs on the view's dispatcher. Every exit of the launch settles waiting activations (delivered,
   or failed when no `App` was made; a process started for an app service without an `App` ends, as on Windows).
   Released as XamlShim 0.3.13. The probe (three opens, plus a provider whose `App` constructor throws) matches Windows
-  on Wine, x64 and x86 (`xaml/run-wine.sh`), apart from one broker difference in `xaml/known-wine.txt`: the broker
-  answers an open once the started process hosts the service, so a provider whose application fails gets a successful
-  open and a failed message where Windows fails the open (AppUnavailable).
+  on Wine, x64 and x86 (`xaml/run-wine.sh`). With 0.3.13 one broker difference remained: the broker answered an open
+  once the started process hosted the service, so a provider whose application failed gave a successful open and a
+  failed message. Batch 1230's accept step (above, XamlShim 0.3.14) fails that open with AppUnavailable as on Windows,
+  and `xaml/known-wine.txt` is empty.
 
 ### 5. `FullTrustProcessLauncher` (`windows.applicationmodel`)
 

@@ -16,7 +16,8 @@
  * The host's answers: "name?" gives "<service name as the caller wrote it>|<caller family>", "quit" ends the host,
  * "slow" makes that connection's later messages over 16 bytes slow (an ACK per chunk 50 ms late, the answer "got N"),
  * "sink" the same with ACKs at once,
- * anything else comes back unchanged. MinGW build: build-brokertest.sh.
+ * anything else comes back unchanged. The host ACCEPTs every connection at once, except com.wineexplorer.lateaccept
+ * (after 2 s) and com.wineexplorer.refuse (closed without an accept). MinGW build: build-brokertest.sh.
  */
 
 #define COBJMACROS
@@ -500,6 +501,18 @@ static int run_host(void)
             open[m.hdr.connection] = had = TRUE;
             sprintf( line, "incoming %u %ls|%ls\n", m.hdr.connection, names[m.hdr.connection], families[m.hdr.connection] );
             append_file( L"host-log.txt", line );
+            /* the open is answered once the provider accepts: "refuse" closes first (the opener gets AppUnavailable),
+             * "lateaccept" accepts after 2 s, every other connection at once */
+            if (!wcsicmp( names[m.hdr.connection], L"com.wineexplorer.refuse" ))
+            {
+                send_raw( &ep, APPSERVICE_CLOSE, m.hdr.connection, 0, 0, 0, 0, NULL, 0 );
+                open[m.hdr.connection] = FALSE;
+            }
+            else
+            {
+                if (!wcsicmp( names[m.hdr.connection], L"com.wineexplorer.lateaccept" )) Sleep( 2000 );
+                send_raw( &ep, APPSERVICE_ACCEPT, m.hdr.connection, 0, 0, 0, 0, NULL, 0 );
+            }
         }
         else if (m.hdr.kind == APPSERVICE_CLOSED)
         {
@@ -1556,6 +1569,28 @@ static int run_main( const WCHAR *family )
     send_raw( &ep, APPSERVICE_DATA, conn3, 99, 0, APPSERVICE_FLAG_LAST, 0, "x", 1 );
     check( wait_for( &ep, APPSERVICE_CLOSED, conn3, &m, 5000 ) && m.hdr.status == APPSERVICE_CLOSED_UNKNOWN,
            "a chunk without its first: CLOSED Unknown (%u)", (unsigned)m.hdr.status );
+
+    /* ACCEPT: the open is answered once the provider accepts; a provider that closes first gives AppUnavailable */
+    {
+        BOOL opened;
+        DWORD took;
+
+        start = GetTickCount();
+        opened = open_service( &ep, family, L"com.wineexplorer.lateaccept", &status, &conn3, 10000 );
+        took = GetTickCount() - start;
+        check( opened && !status && conn3 && took >= 1800, "an open waits for the provider's ACCEPT (%u, %lu ms)",
+               status, took );
+    }
+    check( request( &ep, conn3, (const BYTE *)"ping", 4, &rstatus, &answer, &len ) && !rstatus && len == 4,
+           "and the accepted connection answers" );
+    free( answer ); answer = NULL;
+    send_raw( &ep, APPSERVICE_CLOSE, conn3, 0, 0, 0, 0, NULL, 0 );
+    {
+        BOOL opened = open_service( &ep, family, L"com.wineexplorer.refuse", &status, &conn3, 10000 );
+
+        check( opened && status == APPSERVICE_STATUS_APP_UNAVAILABLE && !conn3,
+               "a provider that closes the connection before it accepts: AppUnavailable (%u)", status );
+    }
 
     /* a packaged caller: Other could not host, and the provider sees its family */
     text = read_file( L"other-done.txt", 30000 );

@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: GPL-2.0-or-later; Copyright 2026 WineExplorer contributors -->
+<!-- The open timing check (run.ps1 -Mode timing): the Lazy provider, whose App constructor takes 90 s. A package of
+     its own (one application serves a package's services); @NAME@ is the main package's name with "Lazy" appended. -->
+<Package xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
+         xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
+         IgnorableNamespaces="uap">
+  <Identity Name="@NAME@" Publisher="@PUBLISHER@" Version="@VERSION@" ProcessorArchitecture="@ARCH@" />
+  <Properties><DisplayName>WineExplorer App Services XAML (Lazy)</DisplayName><PublisherDisplayName>WineExplorer</PublisherDisplayName><Logo>logo.png</Logo></Properties>
+  <Dependencies><TargetDeviceFamily Name="Windows.Universal" MinVersion="10.0.17763.0" MaxVersionTested="10.0.26100.0" /></Dependencies>
+  <Resources><Resource Language="en-us" /></Resources>
+  <Applications>
+    <Application Id="Lazy" Executable="lazy.exe" EntryPoint="xamlsvc.App">
+      <uap:VisualElements DisplayName="WineExplorer App Services XAML (Lazy)" Description="XAML app service provider whose App takes 90 s" BackgroundColor="transparent" Square150x150Logo="logo.png" Square44x44Logo="small.png" />
+      <Extensions>
+        <uap:Extension Category="windows.appService"><uap:AppService Name="com.wineexplorer.lazy" /></uap:Extension>
+      </Extensions>
+    </Application>
+  </Applications>
+</Package>

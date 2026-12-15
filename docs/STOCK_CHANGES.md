@@ -10518,3 +10518,28 @@ the holder's thread, function and window), `user32:win`, `WINEDEBUG=err+all,warn
 flushes) for the same window: the cycle, broken after one second, and no skip from a long hold without a win32u call.
 Not run: Notepad on this exact head with the WARN change (the UWP agent ran it on 2ceda660b5b: 0 busy WARNs, no hang),
 the other Wine tests.
+
+## App services: an open is answered once the provider accepts it (batch 1230, 2026-12-14)
+
+`docs/uwp/APP_SERVICES.md` §2 (Accept). Wine branch `claude/appsvc-accept` (on `claude/appsvc-fulltrust` d9e6eeb1),
+WineExplorer `claude/uwp-appsvc-accept` (on `claude/uwp-xaml-bgactivated`, which is on phase 5), uno-uwp
+`wex/appsvc-accept` (XamlShim 0.3.14).
+
+- `include/wine/appservice_broker.h`: message kind `ACCEPT` (provider to broker, once per connection).
+- `include/wine/appservice_host.h`: `WexAppServiceAccept` (windows.applicationmodel), `WexBackgroundActivationDeferAccept`
+  and `WexBackgroundActivationAccept` (twinapi.appcore), all `-private`.
+- `dlls/windows.applicationmodel/appservice_link.c`, `appservice.c`, `appservice_private.h`, `.spec`: a provider's end
+  sends `ACCEPT` once, when its host accepts it or when the host callback returns; the link's control wait is 75 s (an
+  open may now wait 60 s at the broker).
+- `dlls/twinapi.appcore/appservice_task.c`, `.spec`: the accept right before `BackgroundActivated` is raised, unless the
+  XAML component deferred it and accepts once `App` exists.
+- WineExplorer `src/programs/appservicebroker/relay.c`, `broker.h`: `OPENED` waits for `ACCEPT` (or the provider's first
+  message on the connection); the provider closing or going first, or 60 s from the `OPEN` without it, answers
+  `AppUnavailable` (Windows: 60 s for a provider whose `App` constructor does not return).
+- Tests: `broker/brokertest.c` (an open waits for a late accept; a provider that closes before it accepts gives
+  AppUnavailable), `xaml/` (timing mode, `expected-windows-timing.txt`; `known-wine.txt` empty).
+
+Test: wexgpo3, WoW64 build, x64 and x86: brokertest ALL PASS (the late accept answered after 2.0 s, the refused open
+AppUnavailable), clienttest ALL PASS, the fixture's single-declarer package 71 of 71 stable lines and the default
+package 123 of 123 as on Windows, the XAML probe with the released XamlShim 0.3.14 38 of 38 with no known
+differences (Broken's open AppUnavailable, its process gone).
