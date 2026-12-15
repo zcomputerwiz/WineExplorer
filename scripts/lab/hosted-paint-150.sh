@@ -22,23 +22,24 @@ one() { label=$1; hosted=$2; scale=$3; nodwm=$4; size=$5
   export WINEPREFIX=$HOME/shpfx WINEDLLOVERRIDES="mscoree,mshtml=;winemenubuilder.exe=d" WINEDEBUG=-all
   cd $B
   # B290 capture-on-failure (CAPTURE=1, the default for hosted runs): the shell and the probe log to files in $R from the
-  # start (+explorer,+win,+waylanddrv, and WAYLAND_DEBUG for the shell, each capped at 60 MB); they are kept in
+  # start (+explorer,+win,+waylanddrv, and WAYLAND_DEBUG for the shell, each uncapped); they are kept in
   # ~/b290-captures/ only when the frame is all black (the probe never logged its popups, owned5=0), else dropped
   CAPTURE=${CAPTURE:-1}
   date +%s.%N > $R/t-start
-  if [ $hosted = 1 ] && [ $CAPTURE = 1 ]; then export WAYLAND_DISPLAY=wex-shell-0 WEX_WAYLAND_NATIVE_WINDOWS=1; (env WINEDEBUG=err+all,+explorer,+win,+waylanddrv,+timestamp WAYLAND_DEBUG=1 timeout 120 ./wine explorer.exe /shell 2>&1 | head -c 60000000 >$R/explorer.log &); sleep 15
+  if [ $hosted = 1 ] && [ $CAPTURE = 1 ]; then export WAYLAND_DISPLAY=wex-shell-0 WEX_WAYLAND_NATIVE_WINDOWS=1; (env WINEDEBUG=err+all,+explorer,+win,+waylanddrv,+timestamp WAYLAND_DEBUG=1 timeout 120 ./wine explorer.exe /shell >$R/explorer.log 2>&1 &); sleep 15
   elif [ $hosted = 1 ]; then export WAYLAND_DISPLAY=wex-shell-0 WEX_WAYLAND_NATIVE_WINDOWS=1; (timeout 120 ./wine explorer.exe /shell >$R/wine.log 2>&1 &); sleep 15
   else export WAYLAND_DISPLAY=wayland-0; unset WEX_WAYLAND_NATIVE_WINDOWS; fi
   [ -n "$scale" ] && { WAYLAND_DISPLAY=wex-shell-0 wlr-randr --output HEADLESS-1 --scale $scale; sleep 4; }
   rm -f /tmp/ibz.log
   PRB="env"; [ $hosted = 1 ] && [ $CAPTURE = 1 ] && PRB="env WINEDEBUG=err+all,+win,+waylanddrv,+timestamp"
-  ($PRB ISLAND_OWNED=1 ${nodwm:+ISLAND_NODWM=1} ${size:+ISLAND_SIZE=$size} ISLAND_FOCUS_LOG=/tmp/ibz.log ISLAND_SECONDS=30 timeout 60 ./wine Z:/home/wexb136/ibp2-x86_64.exe 2>&1 | head -c 60000000 >>$R/wine.log &)
+  ($PRB ISLAND_OWNED=1 ${nodwm:+ISLAND_NODWM=1} ${size:+ISLAND_SIZE=$size} ISLAND_FOCUS_LOG=/tmp/ibz.log ISLAND_SECONDS=30 timeout 60 ./wine Z:/home/wexb136/ibp2-x86_64.exe >>$R/wine.log 2>&1 &)
   STK=$R/stacks; rm -rf $STK; mkdir -p $STK
   for i in $(seq 1 600); do
     grep -q "^owned 5" /tmp/ibz.log 2>/dev/null && break
     # the probe reported a lock wait (BNPAD-44 after 10 s): dump its threads while it is still hung (it exits after 60 s)
     if [ $CAPTURE = 1 ] && [ ! -e $STK/done ] && grep -aq "BNPAD-44" $R/wine.log 2>/dev/null; then
-      for p in $(pgrep -f 'ibp2-'); do gdb -p $p -batch -ex "thread apply all bt 25" > $STK/stacks-$p.txt 2>&1; done
+      pgrep -af ibp2 > $STK/pgrep.txt 2>&1; which gdb >> $STK/pgrep.txt 2>&1
+      for p in $(pgrep -f ibp2 | head -5); do gdb -p $p -batch -ex "thread apply all bt 25" > $STK/stacks-$p.txt 2>&1; done
       touch $STK/done
     fi
     sleep .2
