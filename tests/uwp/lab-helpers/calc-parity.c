@@ -22,7 +22,7 @@
  */
 
 /*
- * usage: calc-parity.exe OUTDIR [step-ms] [width height]
+ * usage: calc-parity.exe OUTDIR [step-ms] [width height [graph]]
  *
  * Waits for the Calculator's window (Windows: the top-level "ApplicationFrameWindow" titled Calculator; Wine: the
  * top-level CoreWindow), sizes it to width x height logical pixels (default 400 x 640), then runs the steps below with
@@ -30,6 +30,9 @@
  * each step it waits step-ms (default 2500) and writes OUTDIR\NN-name.bmp (the window's visible bounds, from the
  * screen) and a line in OUTDIR\steps.txt. At the end it goes back to Standard and restores the window's old size,
  * then posts WM_CLOSE. Nothing else on the system is changed.
+ *
+ * "graph" runs the graphing steps instead: the equation page, y = x^2, and its curve. They click, because the two
+ * systems do not start with the same focus; positions are in logical pixels of the default 400 x 640 window.
  */
 
 #include <windows.h>
@@ -58,6 +61,8 @@ static BOOL CALLBACK find_frame( HWND hwnd, LPARAM lparam )
     }
     return TRUE;
 }
+
+static void step( const char *name, const char *what, WORD mod, WORD vk, const char *keys );
 
 static void bounds( RECT *rc )
 {
@@ -170,6 +175,36 @@ static void front(void)
     Sleep( 300 );
 }
 
+/* a click at logical pixels from the window's right (x < 0) or left edge, and below the application's own title bar; the
+ * window on Wine has the system's title bar above that (29 pixels) */
+static void click( int x, int y, int dpi )
+{
+    INPUT in[2];
+    RECT rc;
+
+    bounds( &rc );
+    if (!on_windows) y += 29;
+    x = x < 0 ? rc.right + MulDiv( x, dpi, 96 ) : rc.left + MulDiv( x, dpi, 96 );
+    SetCursorPos( x, rc.top + MulDiv( y, dpi, 96 ) );
+    Sleep( 200 );
+    memset( in, 0, sizeof(in) );
+    in[0].type = in[1].type = INPUT_MOUSE;
+    in[0].mi.dwFlags = MOUSEEVENTF_LEFTDOWN;
+    in[1].mi.dwFlags = MOUSEEVENTF_LEFTUP;
+    SendInput( 2, in, sizeof(INPUT) );
+    Sleep( 500 );
+}
+
+static void graph_steps( int dpi )
+{
+    step( "graphing", "Alt+3", VK_MENU, '3', NULL );
+    front(); click( -27, 57, dpi ); Sleep( step_ms ); capture( "equations", "click the equation switch" );
+    front(); click( 180, 110, dpi ); Sleep( step_ms ); capture( "equation-box", "click the first equation" );
+    step( "equation-typed", "x^2", 0, 0, "x^2" );
+    step( "equation-entered", "Enter", 0, 0, "=" );
+    front(); click( -60, 57, dpi ); Sleep( step_ms ); capture( "curve", "click the graph switch" );
+}
+
 static void step( const char *name, const char *what, WORD mod, WORD vk, const char *keys )
 {
     front();
@@ -232,6 +267,12 @@ int main( int argc, char **argv )
     bounds( &rc );
     fprintf( steps, "sized to %ldx%ld\n", rc.right - rc.left, rc.bottom - rc.top );
 
+    if (argc > 5 && !strcmp( argv[5], "graph" ))
+    {
+        graph_steps( dpi );
+        goto done;
+    }
+
     step( "standard", "Alt+1, Escape", VK_MENU, '1', "!" );
     step( "add", "7 + 5 =", 0, 0, "7+5=" );
     step( "divide", "Escape, 1 / 3 =", 0, 0, "!1/3=" );
@@ -251,6 +292,7 @@ int main( int argc, char **argv )
     step( "graphing", "Alt+3", VK_MENU, '3', NULL );
     step( "back", "Alt+1, Escape", VK_MENU, '1', "!" );
 
+done:
     SetWindowPos( root, NULL, old.left, old.top, old.right - old.left, old.bottom - old.top, SWP_NOZORDER );
     fprintf( steps, "done\n" );
     fclose( steps );

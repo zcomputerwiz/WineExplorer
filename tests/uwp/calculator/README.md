@@ -412,3 +412,26 @@ gives Snipping Tool its pen (BNPAD-35, with Wine `claude/ink-stroke-builder`): `
 ahead of the XAML tree and feeds Wine's InkPresenter; the manipulation events' arguments have their own classes.
 `XamlShim.exe --selftest FILE`: 23/23 from both release zips (x64, x86) on Windows 11. Its terms digest moved, so the
 upgrade shows the terms again.
+
+### 2026-12-16, side by side with Windows: Graphing draws (uno-uwp 7972831e42, no release yet)
+
+18 steps of Calculator 11.2607.0.0 (x64) on Windows 11 and on Wine, dark theme, compared as screenshots (U1 build b14
+with the Wine branches below; only Graphing needs them).
+
+Fixed in XamlShim (`wex/calc-parity`):
+- the keypad stays enabled after another mode was shown; sine 30 gives 0.5; the page has its background without Mica;
+- Graphing has its small-window layout, and its axes and grid are drawn: `SwapChainPanel` shows the swap chain the
+  application presents to. Entering an equation and drawing its curve has not been tried.
+
+Wine branches Graphing needs: `claude/api-information`, `claude/data-transfer-manager`, `claude/swapchain-matrix`,
+`claude/display-information`, `claude/d3d11-3-texture`.
+
+Open differences:
+- the accent colour, a lighter font weight, and the window has Wine's title bar above the application's own;
+- opening Graphing focuses the navigation button; Windows focuses the graph/equation switch;
+- the subscript in "sin₀" is missing;
+- the `DataContextChanged` handlers of three text blocks return E_NOINTERFACE (nothing seen on screen yet);
+- one of 17 runs ended at start inside the .NET runtime (80131506); cause unknown.
+
+32-bit: there is no x86 Calculator package in the lab. `XamlShim.exe --selftest FILE`, which now presents two frames to
+a `SwapChainPanel`, passes 32/32 for x64 and x86, on Windows 11 and on Wine (b14).
