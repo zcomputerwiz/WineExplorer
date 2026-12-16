@@ -288,5 +288,5 @@ only, no enforcement" (2026-12-12).
 
 1. **The stored descriptor in the check:** yes, for this route only, and only when its MAC and binding are valid. The header comment of
    `stored_sd.c` and `docs/STORED_FILE_DESCRIPTORS.md` name it as the one exception to "the open path never reads it".
-2. **OWNER RIGHTS on a user's own files:** accepted until users' files have stored descriptors, together with R4.
+2. **OWNER RIGHTS on a user's own files:** accepted until users' files have stored descriptors, together with R4. The owner accepted this, question 1 and R4 on 2026-12-16.
 3. **`MAXIMUM_ALLOWED`:** included, on condition of R1. It gives the two rights, where Windows gives 0x70080.
