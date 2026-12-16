@@ -44,6 +44,8 @@ su -s /bin/bash wexsetup -c '
     /usr/local/bin/wineserver -w
 ' || echo "Template prefix generation failed"
 rm -rf /etc/skel/.wine/drive_c/users/wexsetup /var/lib/wexsetup/.wine
+# the hives still name the runner's profile (TEMP, TMP, shell folders): leave expand strings and let Wine build the rest
+/usr/local/bin/wex-personalize-prefix --strip /etc/skel/.wine wexsetup || echo "Template prefix cleanup failed"
 find /etc/skel/.wine -name "*.tmp" -delete 2>/dev/null || true
 
 # Split prefix into shared machine root (/var/lib/wineexplorer/machine) and per-user symlinks

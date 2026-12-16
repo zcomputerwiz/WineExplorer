@@ -10836,3 +10836,14 @@ the B282/B283 class that the 1 s bound on the flush covers): `wayland_keyboard_g
 `wayland_surfaces_choose_scale` (post), `wayland_win_data_release` (style read), `wayland_win_data_create_wayland_surface`
 (`NtUserGetForegroundWindow`; its `update_client_surfaces` call, the same ABBA as this one when a surface changes role, is fixed in the same change: the old surface is retired by `WAYLAND_WindowPosChanging` after the lock), `WAYLAND_WindowPosChanging` (property read, post), `WAYLAND_WindowMessage` (style read), and, besides
 those, `wayland_surface_update_scale`'s own property, FindWindowEx and post calls, which stay under the mutex.
+
+## ntdll: the volatile per-user variables are set before the user's Environment key is expanded (B221, 2026-12-16)
+
+`dlls/ntdll/unix/env.c` `add_registry_environment` read HKCU\Environment and then HKCU\Volatile Environment, where wineboot
+keeps USERPROFILE, APPDATA and LOCALAPPDATA. A REG_EXPAND_SZ value of the user's Environment key that refers to them was
+therefore expanded against an environment without them and stayed literal (`%USERPROFILE%\AppData\Local\Temp`). Windows'
+Default profile holds TEMP and TMP exactly so, and CreateEnvironmentBlock sets the per-user variables first; the template
+prefix of a new account can then name no profile (B221). The volatile key is now read first, then the user's Environment
+key, then the volatile key again: the expand strings see the per-user variables, and a name in both keys still ends with
+the volatile value, as on Windows (a user's own APPDATA does not override the profile's).
+
