@@ -10836,3 +10836,20 @@ the B282/B283 class that the 1 s bound on the flush covers): `wayland_keyboard_g
 `wayland_surfaces_choose_scale` (post), `wayland_win_data_release` (style read), `wayland_win_data_create_wayland_surface`
 (`NtUserGetForegroundWindow`; its `update_client_surfaces` call, the same ABBA as this one when a surface changes role, is fixed in the same change: the old surface is retired by `WAYLAND_WindowPosChanging` after the lock), `WAYLAND_WindowPosChanging` (property read, post), `WAYLAND_WindowMessage` (style read), and, besides
 those, `wayland_surface_update_scale`'s own property, FindWindowEx and post calls, which stay under the mutex.
+
+## ieframe: a shortcut's properties can be open several times, and while it is saved (B299, 2026-12-16)
+
+`dlls/ieframe/intshcut.c`; Wine branch `claude/b299-shortcut-storage` 3ee88b5c. A general Wine gap, not tied to this shell.
+
+- The InternetShortcut object keeps its FMTID_Intshcut property storage open for its whole life. `Load` and `Save` use it;
+  before, each opened it again exclusively and failed with STG_E_ACCESSDENIED while a caller held it.
+- `IPropertySetStorage::Open` for FMTID_Intshcut returns a small view of that storage (`struct property_storage`): it
+  succeeds any number of times in any mode, refuses writes when it was opened with STGM_READ, and stays usable after the
+  shortcut is released.
+- As measured on Windows 11: `Create` and the storage's `DeleteMultiple` and `Revert` return E_NOTIMPL, `Delete` returns
+  STG_E_ACCESSDENIED. Other property sets are passed to ole32 as before (Windows handles them like this one).
+- `Save` writes an icon file or index only when it is set; with only an index it passed a missing string on.
+- Why: WiX's internet shortcut action holds the storage while it saves, so the Node.js installer was rolled back.
+- Test: `test_open_properties` in `dlls/ieframe/tests/intshcut.c`. `intshcut` has 316 checks, 0 failures, on x86_64 and
+  i386 and on Windows 11 x64 and x86. The `ie` and `webbrowser` tests need Gecko, which the lab prefix does not have; they
+  fail there in the same way with and without the change.
