@@ -10847,3 +10847,8 @@ Baseline of `advapi32:security` for later runs: `docs/probe-results/advapi32-sec
 
 Suite: `s0_token` (`st_primary_groups_and_the_system_token_are_as_on_windows`) and `dom_logon`, probe mode
 `system-tier-probe.c token`.
+
+## sechost: access rights given as 0 in a security descriptor string (BXSRV-2, 2026-12-16)
+
+`dlls/sechost/security.c` (`parse_ace_rights`): fails only when nothing could be read as a right, not when a number is 0, as on
+Windows 11. Wine branch `claude/bxsrv2-sddl-zero-rights`. Test: `test_ConvertStringSecurityDescriptor` in `advapi32:security`.
