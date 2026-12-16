@@ -1,0 +1,309 @@
+BXSRV-3: scripts/probe-inherit-unreadable.c, 2026-12-16 (docs/INHERIT_UNREADABLE_PARENT.md). 64 and 32 bit are the same in every part.
+ME is the user. LOGON is the logon session.
+
+==== Windows 11, standard user, ordinary names
+full control (control case):
+  list: 0
+  file by name: 0 control 0x8004 D:(A;;FA;;;ME)(A;;FA;;;BA)
+  folder by name: 0 control 0x8004 D:(A;OICI;FA;;;ME)(A;OICI;FA;;;BA)
+  traverse handle: 0
+  file by handle: 0 control 0x8004 D:(A;;FA;;;ME)(A;;FA;;;BA)
+  folder by handle: 0 control 0x8004 D:(A;OICI;FA;;;ME)(A;OICI;FA;;;BA)
+no list:
+  list: 0xc0000022
+  file by name: 0 control 0x8004 D:(A;;FA;;;ME)(A;;FA;;;BA)
+  folder by name: 0 control 0x8004 D:(A;OICI;FA;;;ME)(A;OICI;FA;;;BA)
+  traverse handle: 0
+  file by handle: 0 control 0x8004 D:(A;;FA;;;ME)(A;;FA;;;BA)
+  folder by handle: 0 control 0x8004 D:(A;OICI;FA;;;ME)(A;OICI;FA;;;BA)
+no list, Everyone gets read:
+  list: 0xc0000022
+  file by name: 0 control 0x8004 D:(A;;FA;;;ME)(A;;FR;;;WD)
+  folder by name: 0 control 0x8004 D:(A;OICI;FA;;;ME)(A;OICI;FR;;;WD)
+  traverse handle: 0
+  file by handle: 0 control 0x8004 D:(A;;FA;;;ME)(A;;FR;;;WD)
+  folder by handle: 0 control 0x8004 D:(A;OICI;FA;;;ME)(A;OICI;FR;;;WD)
+no list, nothing for Everyone else:
+  list: 0xc0000022
+  file by name: 0 control 0x8004 D:(A;;FA;;;ME)
+  folder by name: 0 control 0x8004 D:(A;OICI;FA;;;ME)
+  traverse handle: 0
+  file by handle: 0 control 0x8004 D:(A;;FA;;;ME)
+  folder by handle: 0 control 0x8004 D:(A;OICI;FA;;;ME)
+no list, files only:
+  list: 0xc0000022
+  file by name: 0 control 0x8004 D:(A;;FA;;;ME)
+  folder by name: 0 control 0x8004 D:(A;OIIO;FA;;;ME)
+  traverse handle: 0
+  file by handle: 0 control 0x8004 D:(A;;FA;;;ME)
+  folder by handle: 0 control 0x8004 D:(A;OIIO;FA;;;ME)
+no list, nothing to inherit:
+  list: 0xc0000022
+  file by name: 0 control 0x8004 D:(A;;FA;;;ME)(A;;FA;;;SY)(A;;0x1200a9;;;LOGON)
+  folder by name: 0 control 0x8004 D:(A;;FA;;;ME)(A;;FA;;;SY)(A;;0x1200a9;;;LOGON)
+  traverse handle: 0
+  file by handle: 0 control 0x8004 D:(A;;FA;;;ME)(A;;FA;;;SY)(A;;0x1200a9;;;LOGON)
+  folder by handle: 0 control 0x8004 D:(A;;FA;;;ME)(A;;FA;;;SY)(A;;0x1200a9;;;LOGON)
+list denied:
+  list: 0xc0000022
+  file by name: 0 control 0x8004 D:(A;;FA;;;ME)
+  folder by name: 0 control 0x8004 D:(A;OICI;FA;;;ME)
+  traverse handle: 0
+  file by handle: 0 control 0x8004 D:(A;;FA;;;ME)
+  folder by handle: 0 control 0x8004 D:(A;OICI;FA;;;ME)
+no list, no READ_CONTROL:
+  list: 0xc0000022
+  file by name: 0 control 0x8004 D:(A;;FA;;;ME)
+  folder by name: 0 control 0x8004 D:(A;OICI;FA;;;ME)
+  traverse handle: 0
+  file by handle: 0 control 0x8004 D:(A;;FA;;;ME)
+  folder by handle: 0 control 0x8004 D:(A;OICI;FA;;;ME)
+no list, no traverse:
+  list: 0xc0000022
+  file by name: 0 control 0x8004 D:(A;;FA;;;ME)
+  folder by name: 0 control 0x8004 D:(A;OICI;FA;;;ME)
+  traverse handle: 0xc0000022
+  READ_CONTROL handle: 0
+  file by handle: 0 control 0x8004 D:(A;;FA;;;ME)
+  folder by handle: 0 control 0x8004 D:(A;OICI;FA;;;ME)
+full control, files only (control):
+  list: 0
+  file by name: 0 control 0x8004 D:(A;;FA;;;ME)
+  folder by name: 0 control 0x8004 D:(A;OIIO;FA;;;ME)
+  traverse handle: 0
+  file by handle: 0 control 0x8004 D:(A;;FA;;;ME)
+  folder by handle: 0 control 0x8004 D:(A;OIIO;FA;;;ME)
+
+==== Wine session 0, B300 build (4d8726fb with ee123767), ordinary names; the same with the server change
+full control (control case):
+  list: 0
+  file by name: 0 control 0x8004 D:(A;ID;FA;;;ME)(A;ID;FA;;;BA)
+  folder by name: 0 control 0x8004 D:(A;OICIID;FA;;;ME)(A;OICIID;FA;;;BA)
+  traverse handle: 0
+  file by handle: 0 control 0x8004 D:(A;ID;FA;;;ME)(A;ID;FA;;;BA)
+  folder by handle: 0 control 0x8004 D:(A;OICIID;FA;;;ME)(A;OICIID;FA;;;BA)
+no list:
+  list: 0xc0000022
+  file by name: 0xc0000022
+  folder by name: 0xc0000022
+  traverse handle: 0xc0000022
+  READ_CONTROL handle: 0
+  file by handle: 0xc0000022
+  folder by handle: 0xc0000022
+no list, Everyone gets read:
+  list: 0xc0000022
+  file by name: 0xc0000022
+  folder by name: 0xc0000022
+  traverse handle: 0xc0000022
+  READ_CONTROL handle: 0
+  file by handle: 0xc0000022
+  folder by handle: 0xc0000022
+no list, nothing for Everyone else:
+  list: 0xc0000022
+  file by name: 0xc0000022
+  folder by name: 0xc0000022
+  traverse handle: 0xc0000022
+  READ_CONTROL handle: 0
+  file by handle: 0xc0000022
+  folder by handle: 0xc0000022
+no list, files only:
+  list: 0xc0000022
+  file by name: 0xc0000022
+  folder by name: 0xc0000022
+  traverse handle: 0xc0000022
+  READ_CONTROL handle: 0
+  file by handle: 0xc0000022
+  folder by handle: 0xc0000022
+no list, nothing to inherit:
+  list: 0xc0000022
+  file by name: 0xc0000022
+  folder by name: 0xc0000022
+  traverse handle: 0xc0000022
+  READ_CONTROL handle: 0
+  file by handle: 0xc0000022
+  folder by handle: 0xc0000022
+list denied:
+  list: 0xc0000022
+  file by name: 0xc0000022
+  folder by name: 0xc0000022
+  traverse handle: 0xc0000022
+  READ_CONTROL handle: 0
+  file by handle: 0xc0000022
+  folder by handle: 0xc0000022
+no list, no READ_CONTROL:
+  list: 0xc0000022
+  file by name: 0xc0000022
+  folder by name: 0xc0000022
+  traverse handle: 0xc0000022
+  READ_CONTROL handle: 0xc0000022
+no list, no traverse:
+  list: 0xc0000022
+  file by name: 0xc0000022
+  folder by name: 0xc0000022
+  traverse handle: 0xc0000022
+  READ_CONTROL handle: 0
+  file by handle: 0xc0000022
+  folder by handle: 0xc0000022
+full control, files only (control):
+  list: 0
+  file by name: 0 control 0x8004 D:(A;ID;FA;;;ME)
+  folder by name: 0xc0000022
+  traverse handle: 0
+  file by handle: 0 control 0x8004 D:(A;ID;FA;;;ME)
+  folder by handle: 0xc0000022
+
+==== Wine session 0, B300 build, Unix names
+full control (control case):
+  list: 0
+  file by Unix name: 0 control 0x8004 D:(A;ID;FA;;;ME)(A;ID;FA;;;BA)
+  folder by Unix name: 0 control 0x8004 D:(A;OICIID;FA;;;ME)(A;OICIID;FA;;;BA)
+  traverse handle: 0
+  file by handle: 0 control 0x8004 D:(A;ID;FA;;;ME)(A;ID;FA;;;BA)
+  folder by handle: 0 control 0x8004 D:(A;OICIID;FA;;;ME)(A;OICIID;FA;;;BA)
+no list:
+  list: 0xc0000022
+  file by Unix name: 0 control 0x8004 D:(A;;FA;;;ME)(A;;FA;;;ME)(A;;0x1200a9;;;WD)
+  folder by Unix name: 0 control 0x8004 D:(A;OICI;FA;;;ME)(A;OICI;FA;;;ME)(A;OICI;0x1200a9;;;WD)
+  traverse handle: 0xc0000022
+  READ_CONTROL handle: 0
+  file by handle: 0xc0000022
+  folder by handle: 0xc0000022
+no list, Everyone gets read:
+  list: 0xc0000022
+  file by Unix name: 0 control 0x8004 D:(A;;FA;;;ME)(A;;FA;;;ME)(A;;0x1200a9;;;WD)
+  folder by Unix name: 0 control 0x8004 D:(A;OICI;FA;;;ME)(A;OICI;FA;;;ME)(A;OICI;0x1200a9;;;WD)
+  traverse handle: 0xc0000022
+  READ_CONTROL handle: 0
+  file by handle: 0xc0000022
+  folder by handle: 0xc0000022
+no list, nothing for Everyone else:
+  list: 0xc0000022
+  file by Unix name: 0 control 0x8004 D:(A;;FA;;;ME)(A;;FA;;;ME)(A;;0x1200a9;;;WD)
+  folder by Unix name: 0 control 0x8004 D:(A;OICI;FA;;;ME)(A;OICI;FA;;;ME)(A;OICI;0x1200a9;;;WD)
+  traverse handle: 0xc0000022
+  READ_CONTROL handle: 0
+  file by handle: 0xc0000022
+  folder by handle: 0xc0000022
+no list, files only:
+  list: 0xc0000022
+  file by Unix name: 0 control 0x8004 D:(A;;FA;;;ME)(A;;FA;;;ME)(A;;0x1200a9;;;WD)
+  folder by Unix name: 0 control 0x8004 D:(A;OICI;FA;;;ME)(A;OICI;FA;;;ME)(A;OICI;0x1200a9;;;WD)
+  traverse handle: 0xc0000022
+  READ_CONTROL handle: 0
+  file by handle: 0xc0000022
+  folder by handle: 0xc0000022
+no list, nothing to inherit:
+  list: 0xc0000022
+  file by Unix name: 0 control 0x8004 D:(A;;FA;;;ME)(A;;FA;;;ME)(A;;0x1200a9;;;WD)
+  folder by Unix name: 0 control 0x8004 D:(A;OICI;FA;;;ME)(A;OICI;FA;;;ME)(A;OICI;0x1200a9;;;WD)
+  traverse handle: 0xc0000022
+  READ_CONTROL handle: 0
+  file by handle: 0xc0000022
+  folder by handle: 0xc0000022
+list denied:
+  list: 0xc0000022
+  file by Unix name: 0 control 0x8004 D:(A;;FA;;;ME)(A;;FA;;;ME)(A;;0x1200a9;;;WD)
+  folder by Unix name: 0 control 0x8004 D:(A;OICI;FA;;;ME)(A;OICI;FA;;;ME)(A;OICI;0x1200a9;;;WD)
+  traverse handle: 0xc0000022
+  READ_CONTROL handle: 0
+  file by handle: 0xc0000022
+  folder by handle: 0xc0000022
+no list, no READ_CONTROL:
+  list: 0xc0000022
+  file by Unix name: 0 control 0x8004 D:(A;;FA;;;ME)(A;;FA;;;ME)(A;;0x1200a9;;;WD)
+  folder by Unix name: 0 control 0x8004 D:(A;OICI;FA;;;ME)(A;OICI;FA;;;ME)(A;OICI;0x1200a9;;;WD)
+  traverse handle: 0xc0000022
+  READ_CONTROL handle: 0xc0000022
+no list, no traverse:
+  list: 0xc0000022
+  file by Unix name: 0xc0000022
+  folder by Unix name: 0xc0000022
+  traverse handle: 0xc0000022
+  READ_CONTROL handle: 0
+  file by handle: 0xc0000022
+  folder by handle: 0xc0000022
+full control, files only (control):
+  list: 0
+  file by Unix name: 0 control 0x8004 D:(A;ID;FA;;;ME)
+  folder by Unix name: 0xc0000022
+  traverse handle: 0
+  file by handle: 0 control 0x8004 D:(A;ID;FA;;;ME)
+  folder by handle: 0xc0000022
+
+==== Wine session 0, with the server change, Unix names
+full control (control case):
+  list: 0
+  file by Unix name: 0 control 0x8004 D:(A;ID;FA;;;ME)(A;ID;FA;;;BA)
+  folder by Unix name: 0 control 0x8004 D:(A;OICIID;FA;;;ME)(A;OICIID;FA;;;BA)
+  traverse handle: 0
+  file by handle: 0 control 0x8004 D:(A;ID;FA;;;ME)(A;ID;FA;;;BA)
+  folder by handle: 0 control 0x8004 D:(A;OICIID;FA;;;ME)(A;OICIID;FA;;;BA)
+no list:
+  list: 0xc0000022
+  file by Unix name: 0 control 0x8004 D:(A;ID;FA;;;ME)(A;ID;FA;;;BA)
+  folder by Unix name: 0 control 0x8004 D:(A;OICIID;FA;;;ME)(A;OICIID;FA;;;BA)
+  traverse handle: 0xc0000022
+  READ_CONTROL handle: 0
+  file by handle: 0xc0000022
+  folder by handle: 0xc0000022
+no list, Everyone gets read:
+  list: 0xc0000022
+  file by Unix name: 0 control 0x8004 D:(A;ID;FA;;;ME)(A;ID;FR;;;WD)
+  folder by Unix name: 0 control 0x8004 D:(A;OICIID;FA;;;ME)(A;OICIID;FR;;;WD)
+  traverse handle: 0xc0000022
+  READ_CONTROL handle: 0
+  file by handle: 0xc0000022
+  folder by handle: 0xc0000022
+no list, nothing for Everyone else:
+  list: 0xc0000022
+  file by Unix name: 0 control 0x8004 D:(A;ID;FA;;;ME)
+  folder by Unix name: 0 control 0x8004 D:(A;OICIID;FA;;;ME)
+  traverse handle: 0xc0000022
+  READ_CONTROL handle: 0
+  file by handle: 0xc0000022
+  folder by handle: 0xc0000022
+no list, files only:
+  list: 0xc0000022
+  file by Unix name: 0 control 0x8004 D:(A;ID;FA;;;ME)
+  folder by Unix name: 0xc0000022
+  traverse handle: 0xc0000022
+  READ_CONTROL handle: 0
+  file by handle: 0xc0000022
+  folder by handle: 0xc0000022
+no list, nothing to inherit:
+  list: 0xc0000022
+  file by Unix name: 0 control 0x8004 D:(A;;FA;;;ME)(A;;FA;;;ME)(A;;0x1200a9;;;WD)
+  folder by Unix name: 0 control 0x8004 D:(A;OICI;FA;;;ME)(A;OICI;FA;;;ME)(A;OICI;0x1200a9;;;WD)
+  traverse handle: 0xc0000022
+  READ_CONTROL handle: 0
+  file by handle: 0xc0000022
+  folder by handle: 0xc0000022
+list denied:
+  list: 0xc0000022
+  file by Unix name: 0 control 0x8004 D:(A;ID;FA;;;ME)
+  folder by Unix name: 0 control 0x8004 D:(A;OICIID;FA;;;ME)
+  traverse handle: 0xc0000022
+  READ_CONTROL handle: 0
+  file by handle: 0xc0000022
+  folder by handle: 0xc0000022
+no list, no READ_CONTROL:
+  list: 0xc0000022
+  file by Unix name: 0 control 0x8004 D:(A;ID;FA;;;ME)
+  folder by Unix name: 0 control 0x8004 D:(A;OICIID;FA;;;ME)
+  traverse handle: 0xc0000022
+  READ_CONTROL handle: 0xc0000022
+no list, no traverse:
+  list: 0xc0000022
+  file by Unix name: 0xc0000022
+  folder by Unix name: 0xc0000022
+  traverse handle: 0xc0000022
+  READ_CONTROL handle: 0
+  file by handle: 0xc0000022
+  folder by handle: 0xc0000022
+full control, files only (control):
+  list: 0
+  file by Unix name: 0 control 0x8004 D:(A;ID;FA;;;ME)
+  folder by Unix name: 0xc0000022
+  traverse handle: 0
+  file by handle: 0 control 0x8004 D:(A;ID;FA;;;ME)
+  folder by handle: 0xc0000022
