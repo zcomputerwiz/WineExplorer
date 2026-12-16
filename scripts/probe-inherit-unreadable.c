@@ -17,6 +17,7 @@
  * along with this program; if not, see <https://www.gnu.org/licenses/>.
  *
  * Usage: probe-inherit-unreadable DIRECTORY [keep | unix UNIXDIRECTORY [keep]]
+ *        probe-inherit-unreadable children UNIXDIRECTORY   (Wine only: a file and a folder in an existing folder)
  * Makes folders in DIRECTORY with the descriptors below (ME is the user), creates a file and a folder in each by name and
  * relative to a handle of the folder, and prints the status and the DACL of each. Output is the same on Windows and Wine
  * where they agree. "keep" leaves the folders behind, for a look at the modes.
@@ -136,6 +137,14 @@ int wmain( int argc, WCHAR **argv )
     GetTokenInformation( token, TokenUser, user, sizeof(buffer), &size );
     ConvertSidToStringSidW( user->User.Sid, &str );
     lstrcpyW( me, str );
+    if (!wcscmp( argv[1], L"children" ) && argc > 2)
+    {
+        wsprintfW( path, L"unix%s\\file", argv[2] );
+        create_child( "by Unix name", 0, path, 0 );
+        wsprintfW( path, L"unix%s\\folder", argv[2] );
+        create_child( "by Unix name", 0, path, 1 );
+        return 0;
+    }
     CreateDirectoryW( argv[1], NULL );
 
     for (i = 0; i < ARRAYSIZE(parents); i++)

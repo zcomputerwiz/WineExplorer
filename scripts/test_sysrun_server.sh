@@ -6842,9 +6842,46 @@ for b in 64 32; do
         rm -rf "$d"/locked-*.tmp
     done
 done
+# BXSRV-3 (docs/INHERIT_UNREADABLE_PARENT.md): a folder its owner may add to but not list passes on its entries too, as on
+# Windows. By Unix name: ntdll refuses any other name there before the server is asked. Left out: the cases that differ under
+# any parent (nothing to inherit, no traverse, a folder under entries for files only)
+ih_rows()   # the by-name rows of the probe's output on stdin, up to the second part of a results file
+{
+    tr -d '\r' | awk '/^==== / { if (n++) exit; next } /^[^ ].*:$/ { c = $0; next } c ~ /nothing to inherit|no traverse/ { next }
+        /^  (file|folder) by (Unix )?name: / { if (c ~ /files only/ && $1 == "folder") next; sub( /Unix name/, "name" ); gsub( /ID;/, ";" ); print c $0 }'
+}
+IHW="$(ih_rows < "$SRC/docs/probe-results/inherit-unreadable-20261216.txt")"
+[ "$(wc -l <<<"$IHW")" = 14 ] || fail "BXSRV-3: Windows' rows"
+for b in 64 32; do
+    CC=x86_64-w64-mingw32-gcc; [ $b = 64 ] || CC=i686-w64-mingw32-gcc
+    $CC -O2 -Wall -Wno-format -municode -D_WIN32_WINNT=0x0601 -o "$ROOT/probes/inherit$b.exe" "$SRC/scripts/probe-inherit-unreadable.c" -ladvapi32 -lntdll ||
+        fail "BXSRV-3: cannot build the probe ($b)"
+    chmod 755 "$ROOT/probes/inherit$b.exe"
+    for d in "$SDX" "$SDP"; do
+        W="C:${d#$M/drive_c}"; W="${W//\//\\}"; U="${d//\//\\}"; G=; [ "$d" = "$SDP" ] || G=2
+        OUT="$(s0_wine "$ROOT/probes/inherit$b.exe" "$W\\inherit" unix "$U\\inherit" keep)" || true
+        [ "$(ih_rows <<<"$OUT")" = "$IHW" ] || { diff <(echo "$IHW") <(ih_rows <<<"$OUT") >&2 || true; fail "BXSRV-3: not what Windows inherits ($b-bit, $W)"; }
+        for p in 1 2 3 4 5 6 7; do
+            [ "$(stat -c '%a' "$d/inherit/p$p")" = "${G}330" ] || { ls -la "$d/inherit" >&2; fail "BXSRV-3: the parent's mode changed ($b-bit, $W, p$p)"; }
+        done
+        # no stored descriptor in the parent: the default mode, as in a folder that can be listed, and nothing logged
+        WARN="$(grep -c 'stored descriptor' "$ROOT/session0.log")" || true
+        for m in 300 700; do
+            mkdir "$d/none$m"; chown "$S0U:" "$d/none$m"; chmod g-s "$d/none$m"; chmod $m "$d/none$m"
+            s0_wine "$ROOT/probes/inherit$b.exe" children "$U\\none$m" >/dev/null || true
+        done
+        IHM="$(stat -c '%a' "$d"/none300/{file,folder})" || true
+        [ "${WEX_B292_SHOW:-0}" != 1 ] || echo "bxsrv3 $b $W: no descriptor:" $IHM
+        [ -n "$IHM" ] && [ "$IHM" = "$(stat -c '%a' "$d"/none700/{file,folder})" ] && [ "$(stat -c '%a' "$d/none300")" = 300 ] ||
+            { ls -laR "$d"/none* >&2; fail "BXSRV-3: a parent without a stored descriptor ($b-bit, $W)"; }
+        [ "$(grep -c 'stored descriptor' "$ROOT/session0.log")" = "$WARN" ] || { tail -5 "$ROOT/session0.log" >&2; fail "BXSRV-3: a warning for no stored descriptor ($b-bit, $W)"; }
+        rm -rf "$d/inherit" "$d/none300" "$d/none700"
+    done
+done
 rm -rf "$SDX" "$SDP"
 ok b292_restrictive_descriptors_are_kept_and_the_files_stay_locked
 ok b292_interrupted_changes_are_finished_by_the_next_read_back
+ok bxsrv3_a_folder_its_owner_cannot_list_passes_on_its_entries
 true; ); section_leave $?; fi
 if section s0_owner_rights; then set +e; ( section_enter
 # B300 (docs/OWNER_RIGHTS_FILES.md): the owner of a file may always read and set its descriptor, whatever the DACL says,

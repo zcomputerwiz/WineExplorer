@@ -10847,6 +10847,14 @@ Other servers and other files are unchanged. Details and limits: `docs/STORED_FI
 
 Test: suite section `s0_stored_sd`.
 
+## server: a new file inherits from a folder its owner cannot list (BXSRV-3, Wine branch `claude/bxsrv3-inherit-unreadable` 640acc7f, on B300, 2026-12-16)
+
+- `server/stored_sd.c`: session 0 reads the parent's stored descriptor through an `O_PATH` descriptor when the parent has no read bit
+  for its owner; it took the refusal for "no stored descriptor", and the new file got the default mode. No read is tried, and no warning
+  logged, when the read bit and the attribute are both missing.
+- `server/fd.c`, `server/file.h`: `path_fd_is_safe`, the file system list and the `/proc` comparison taken out of B300's `open_for_owner`.
+- `docs/INHERIT_UNREADABLE_PARENT.md`; suite section `s0_stored_sd`.
+
 ## server, kernelbase, advapi32: a file's owner may always read and set its descriptor (B300, Wine branch `claude/b300-owner-rights` 4d8726fb, on B292's a0f94e3b, 2026-12-16)
 
 - `server/fd.c`: after an open for `READ_CONTROL`, `WRITE_DAC` or `MAXIMUM_ALLOWED` alone failed with `EACCES`, `open_for_owner` tries an

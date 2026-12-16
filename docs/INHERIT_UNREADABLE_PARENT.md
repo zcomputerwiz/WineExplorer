@@ -1,7 +1,7 @@
 # Inheriting from a folder its owner cannot read (BXSRV-3)
 
-Design, 2026-12-16, for the Session 0 review. The server part exists as a prototype (Wine `claude/bxsrv3-inherit-unreadable`, on
-B300); the client part is not proposed for now.
+Design, 2026-12-16, accepted by the Session 0 review the same day. The server part is on Wine `claude/bxsrv3-inherit-unreadable`,
+on top of B300; the client stays as it is.
 
 ## What happens
 
@@ -41,13 +41,16 @@ parent has the mode and setgid bit it had before, and nothing about stored descr
 
 ## The server change
 
-`server/stored_sd.c` only:
+`server/stored_sd.c`, and one helper in `server/fd.c`:
 
 - `parent_may_have_sd`: a refusal to read the attribute (`EACCES`), or a root handle that is an `O_PATH` descriptor (`EBADF`), means
   "maybe" instead of "no". The trusted read decides.
 - `parent_stored_sd`: when `O_RDONLY` gives `EACCES`, the parent is opened with `O_PATH`. `stored_sd_get` then does what B292 does
   for a file: only if the owner is session 0's account and the attribute is listed, it lends the owner's read bit, reads, checks the
   binding and the MAC, and sets the mode back. `path_fd_name` (B300) makes these calls work on the `O_PATH` descriptor.
+- `path_fd_is_safe` (`fd.c`, taken out of B300's `open_for_owner`) guards both routes: the file system must be one of the listed
+  local ones, and `/proc/self/fd/N` must give the same device and inode. If not, the parent counts as having no descriptor.
+- `stored_sd_get` no longer tries to read, and to warn about, an attribute that is not there when the read bit is missing.
 
 An ordinary create costs nothing more. A create in such a folder costs two opens, the listing of attribute names and two `chmod`.
 
@@ -71,13 +74,8 @@ where Windows reports a collision or opens the existing one. Refusing is the saf
 **Order matters.** If the client is ever changed, the server change must be in first. Today the refusal in ntdll keeps every
 ordinary program away from the wider mode.
 
-## Test to add after the review
+## Test
 
-In suite section `s0_stored_sd`: the probe with Unix names at both widths, checking that the parents that cannot be listed pass on
-their entries and nothing for Everyone, and that the parents' modes are unchanged.
-
-## Questions for the review
-
-1. Is the server change right as it is, on top of B300?
-2. Is leaving the client alone right?
-3. BXSRV-4 (a refused create leaves an entry nobody can open) also happens with ordinary names. Fix it next, before BXSRV-1?
+Suite section `s0_stored_sd`, check `bxsrv3_a_folder_its_owner_cannot_list_passes_on_its_entries`: the probe with Unix names at both
+widths, compared with Windows' rows, in the machine root and in a plain folder. The parents' modes must not change. A parent with
+mode 0300 and no stored descriptor gives its children the default mode, and nothing is logged. It fails on the B300 build.
