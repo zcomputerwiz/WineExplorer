@@ -1360,11 +1360,26 @@ wine_as "$STD" reg add 'HKLM\Software\WexElevSwitch' /v std /d 1 /f >/dev/null 2
     fail "a standard user wrote HKLM after the switch was removed at run time"
 ok c2_elev_switch_limited_write_still_denied
 
+# A session to restart session 0 under. B270: the holding program must run before session 0 stops. A wineserver process
+# alone is not enough: it may be the last probe's, about to exit, or a new one still registering, which then finds
+# session 0 gone, gets no block of ids and ends (by design: a launcher-started server needs session 0)
+elev_hold_evidence() {
+    if kill -0 "$HOLD" 2>/dev/null; then echo "holding probe: still running" >&2; else echo "holding probe: exited" >&2; fi
+    # every command may fail (ps exits 1 when the user has no process left, b1218b): the evidence is printed in full
+    echo "--- holding probe's output" >&2; cat "$ROOT/elev-hold.log" >&2 || true
+    echo "--- processes of $STD" >&2; ps -o pid,ppid,stat,etime,args -u "$STD" >&2 || echo "(none)" >&2
+    echo "--- session 0's log (last 40 lines)" >&2; tail -40 "$ROOT/session0.log" >&2 || true
+}
+elev_hold() {
+    local i
+    probe "$STD" 64 hold >"$ROOT/elev-hold.log" 2>&1 &
+    HOLD=$!
+    for i in $(seq 1 300); do grep -q '^hold=ready' "$ROOT/elev-hold.log" && return 0; kill -0 "$HOLD" 2>/dev/null || break; sleep 0.1; done
+    elev_hold_evidence; fail "the holding program did not start before session 0's restart ($1)"
+}
+
 # session 0 restarts with the value gone: a running session ends; a new logon gets the new value
-probe "$STD" 64 hold >/dev/null 2>&1 &
-HOLD=$!
-for i in $(seq 1 100); do pgrep -u "$STD" -x wineserver >/dev/null && break; sleep 0.1; done
-pgrep -u "$STD" -x wineserver >/dev/null || fail "the user's server did not start"
+elev_hold "another policy"
 s0_stop; s0_start
 user_server_gone "$STD" || { ps -o pid,etime,args -u "$STD" >&2; fail "the user's server kept running after session 0 came back with another elevation policy"; }
 kill "$HOLD" 2>/dev/null || true; wait "$HOLD" 2>/dev/null || true   # gone already when its session ended
@@ -1374,19 +1389,7 @@ grep -q '^elevation_enforced=0$' <<<"$OUT" || { echo "$OUT" >&2; fail "a new log
 ok c2_elev_switch_after_restart
 
 # the same value after a restart: the session relinks and keeps running
-# B270 (failed once in batch 1213, passed alone): the holding probe's output is kept, and a failure says whether the
-# server never started, the probe had already exited (its server then ends on its own), or the server ended under it
-probe "$STD" 64 hold >"$ROOT/elev-hold.log" 2>&1 &
-HOLD=$!
-for i in $(seq 1 100); do pgrep -u "$STD" -x wineserver >/dev/null && break; sleep 0.1; done
-elev_hold_evidence() {
-    if kill -0 "$HOLD" 2>/dev/null; then echo "holding probe: still running" >&2; else echo "holding probe: exited" >&2; fi
-    # every command may fail (ps exits 1 when the user has no process left, b1218b): the evidence is printed in full
-    echo "--- holding probe's output" >&2; cat "$ROOT/elev-hold.log" >&2 || true
-    echo "--- processes of $STD" >&2; ps -o pid,ppid,stat,etime,args -u "$STD" >&2 || echo "(none)" >&2
-    echo "--- session 0's log (last 40 lines)" >&2; tail -40 "$ROOT/session0.log" >&2 || true
-}
-pgrep -u "$STD" -x wineserver >/dev/null || { elev_hold_evidence; fail "the user's server did not start before the same-policy restart"; }
+elev_hold "the same policy"
 s0_stop; s0_start
 sleep 3
 pgrep -u "$STD" -x wineserver >/dev/null ||
@@ -8412,13 +8415,27 @@ s0_wine sc start wuauserv >/dev/null || true
 for i in $(seq 1 20); do pgrep -u "$S0U" -f wuauserv >/dev/null && break; sleep 0.5; done
 pgrep -u "$S0U" -f wuauserv >/dev/null || fail "reconnect: wuauserv does not run in the new session 0"
 b157_poll "A (live user session, session 0 restarted)"
+# B291: a program that starts while session 0 is down waits for it (its server tries for 30 s) and runs once it is back
+b291_start_down()   # arch seconds: starts the holding program with session 0 down; it must still wait after SECONDS
+{
+    probe "$STD" "$1" hold >"$ROOT/b291-hold.log" 2>&1 & HOLD=$!
+    sleep "$2"
+    kill -0 "$HOLD" 2>/dev/null && ! grep -q '^hold=ready' "$ROOT/b291-hold.log" ||
+        { cat "$ROOT/b291-hold.log" >&2; fail "B291: the $1-bit program did not wait for session 0"; }
+}
+b291_ready()   # arch: session 0 is back: the program runs within 10 s
+{
+    local i
+    for i in $(seq 1 100); do grep -q '^hold=ready' "$ROOT/b291-hold.log" && return 0; sleep 0.1; done
+    cat "$ROOT/b291-hold.log" >&2; fail "B291: the $1-bit program did not run after session 0 came back"
+}
 # B: the user's session starts while session 0 is down
 s0_wine sc stop wuauserv >/dev/null || true
 el_down "$STD"; kill_servers
 s0_stop
-probe "$STD" 64 hold >/dev/null 2>&1 & HOLD=$!
-sleep 4
+b291_start_down 64 4
 s0_start
+b291_ready 64
 s0_wine sc start wuauserv >/dev/null || true
 for i in $(seq 1 20); do pgrep -u "$S0U" -f wuauserv >/dev/null && break; sleep 0.5; done
 pgrep -u "$S0U" -f wuauserv >/dev/null || fail "reconnect: wuauserv does not run in the new session 0 (B)"
@@ -8427,6 +8444,26 @@ s0_wine sc stop wuauserv >/dev/null || true
 kill "$HOLD" 2>/dev/null || true
 kill_servers
 ok st_user_session_reconnects_to_a_restarted_session0
+s0_stop
+b291_start_down 32 4
+s0_start
+b291_ready 32
+kill "$HOLD" 2>/dev/null || true
+kill_servers
+ok st_program_started_while_session0_is_down_waits_for_it
+# session 0 stays down: the program fails after the window, not before and not much later, and leaves no server
+s0_stop
+T0=$SECONDS
+RC=0; OUT="$(probe "$STD" 64 elevation-policy)" || RC=$?
+T1=$((SECONDS - T0))
+[ "$RC" != 0 ] && grep -q 'did not register this session' <<<"$OUT" && [ "$T1" -ge 28 ] && [ "$T1" -le 40 ] ||
+    { echo "$OUT" >&2; fail "B291: with session 0 down the program ended with $RC after $T1 s (not 0, after about 30 s, is right)"; }
+for i in $(seq 1 20); do [ -z "$(server_pid "$STD")" ] && break; sleep 0.1; done
+[ -z "$(server_pid "$STD")" ] || { ps -o pid,etime,args -u "$STD" >&2; fail "B291: a server of $STD stays although session 0 never answered"; }
+s0_start
+OUT="$(probe "$STD" 64 elevation-policy)" || { echo "$OUT" >&2; fail "B291: no program runs after the failed wait"; }
+kill_servers
+ok st_program_fails_after_the_wait_when_session0_stays_down
 true; ); section_leave $?; fi
 if section s0_scmloop; then set +e; ( section_enter
 # B109: the calls that a session forwards to session 0 (T5.4) failed with 1722 after hours of uptime with many elevated

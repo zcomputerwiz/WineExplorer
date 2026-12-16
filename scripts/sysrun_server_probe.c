@@ -547,7 +547,13 @@ int main(int argc, char **argv)
     else if (!strcmp(mode, "registry")) registry();
     else if (!strcmp(mode, "hklm-read")) hklm_read();
     else if (!strcmp(mode, "hklm-write")) hklm_write();
-    else if (!strcmp(mode, "hold")) Sleep(120000);
+    else if (!strcmp(mode, "hold"))
+    {
+        /* a running program means its server is registered with session 0 (elev_hold in test_sysrun_server.sh) */
+        printf("hold=ready\n");
+        fflush(stdout);
+        Sleep(120000);
+    }
     else if (!strcmp(mode, "elevation-policy")) elevation_policy();
     else { printf("usage: probe <mode> [machine-root]\n"); return 2; }
     printf("%s=%s\n", mode, failures ? "FAIL" : "PASS");
