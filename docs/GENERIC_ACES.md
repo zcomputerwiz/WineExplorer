@@ -124,8 +124,16 @@ Part 1, on ee123767 with it (64 and 32 bit each):
   build before: no new failures.
 - Not run: the protected process rules (lab builds only), `DUPLICATE_MAKE_GLOBAL`, the full suite.
 
-Part 2: rules 1 to 4 in `advapi32:security` on an event, a mutex, a process and a token; `probe-generic-aces` in `s0_token`; a key's
-descriptor loaded and saved.
+Part 2, Wine `claude/bxsrv1-stored-form` 142d293c (64 and 32 bit each):
+
+- `advapi32:security`, `test_stored_dacl_masks`: rules 1 to 4 on an event, a mutex, a process and a token. It passes on Windows 11 too.
+- Suite `s0_token`: 40 rows of `probe-generic-aces`, for a standard user and in session 0, equal Windows 11's. The whole probe differs
+  from Windows only for a file, a mailslot and a new key (two entries, B46), and in a token's control flags.
+- `probe-implied-rights`: 204 of 210 rows, as with part 1.
+- A key with an old `#sd=` line: the same access, mapped when loaded, saved mapped, unchanged by a second load and save.
+- Suite `s0_xproc`, `s0_hardening`, `s0_hive`, `c3_std`, `c3_adm`, `c4_std`, `c4_control` pass.
+- The module tests of part 1 against part 1's build: no new failures. `ntdll:reg`: none at all.
+- The full probe and the key's load and save ran on an earlier build of part 2, the rest on 142d293c. Not run: the full suite.
 
 ## The review's answers
 
