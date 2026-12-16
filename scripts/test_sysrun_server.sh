@@ -342,6 +342,10 @@ section()   # NAME: 0 when the section runs now (its body follows in a subshell)
     fi
     echo "--- section $sec_n"
     mkdir -p "$SEC_DIR"; rm -f "$SEC_DIR/fatal" "$SEC_DIR/skip" "$SEC_DIR/state.vars" "$SEC_DIR/state.funcs" "$SEC_DIR/leaves"
+    # system32\GroupPolicy is made by gpsvc, on purpose, the first time it finds a user's hive in session 0: it looks for
+    # the policy saved for that user (wexpolicy's archive_file). Windows has the folder too. That is in whichever section
+    # first starts session 0's services (its first program there does): no leftover (B199). One already there has to stay
+    [ -e "$M/drive_c/windows/system32/GroupPolicy" ] || sec_leaves system32/GroupPolicy
     snap_take || fatal "the snapshot before section $sec_n failed"
     compgen -v > "$SEC_DIR/vars.before"
     declare -f > "$SEC_DIR/funcs.before"
@@ -551,8 +555,8 @@ sec_leftovers()   # B199: the cheap part of snap_diffs, after a passing section:
         [ -s "$SNAP/$sub.names" ] || continue
         now="$(ls -A "$d" | LC_ALL=C sort)"
         if [ "$now" != "$(cat "$SNAP/$sub.names")" ]; then
-            gone="$(comm -13 <(printf '%s\n' "$now") "$SNAP/$sub.names" | sed "s|^|$sub/|" | grep -vxF -e "${leaves:-//none//}" | sed "s|^$sub/||" | head -5 | tr '\n' ' ')"
-            added="$(comm -23 <(printf '%s\n' "$now") "$SNAP/$sub.names" | sed "s|^|$sub/|" | grep -vxF -e "${leaves:-//none//}" | sed "s|^$sub/||" | head -5 | tr '\n' ' ')"
+            gone="$(LC_ALL=C comm -13 <(printf '%s\n' "$now") "$SNAP/$sub.names" | sed "s|^|$sub/|" | grep -vxF -e "${leaves:-//none//}" | sed "s|^$sub/||" | head -5 | tr '\n' ' ')"
+            added="$(LC_ALL=C comm -23 <(printf '%s\n' "$now") "$SNAP/$sub.names" | sed "s|^|$sub/|" | grep -vxF -e "${leaves:-//none//}" | sed "s|^$sub/||" | head -5 | tr '\n' ' ')"
             [ -z "$gone$added" ] || echo "$sub: ${gone:+gone ${gone% }}${gone:+${added:+, }}${added:+new ${added% }}"
         fi
         for f in $SNAP_WATCH; do
@@ -598,7 +602,8 @@ snap_restore()
     done < "$SNAP/filedirs"
     for sub in system32 syswow64; do
         d="$M/drive_c/windows/$sub"
-        for f in $(ls -A "$d" | LC_ALL=C sort | comm -23 - "$SNAP/$sub.names"); do
+        # (comm in sort's locale: in another it can take a name that was there before for a new one, removed here)
+        for f in $(ls -A "$d" | LC_ALL=C sort | LC_ALL=C comm -23 - "$SNAP/$sub.names"); do
             case "$f" in GroupPolicy|GroupPolicyUsers) ;; *) rm -rf "${d:?}/$f" ;; esac
         done
         for f in $SNAP_WATCH; do
@@ -965,9 +970,6 @@ s0_bootstrap
 
 # ---- sections 1 to 6: the launcher and the machine root (group c2; WEX_C3_ONLY=1 leaves them out) --------------
 if section c2_launcher; then set +e; ( section_enter
-# session 0's services, started during the setup before the first section, make system32\GroupPolicy (Group Policy's
-# own folder): kept (B199); declared here because this section is the first to see it
-sec_leaves system32/GroupPolicy
 # ---- 1. the server starts through the launcher ----------------------------------------------------------------
 echo "--- launcher-started server"
 hold_start   # the first wine start of the user starts the server through the launcher
@@ -1413,8 +1415,6 @@ s0_stop; s0_start
 for u in "$STD" "$ADM"; do prefix_server_env "$u" -k || true; prefix_server_env "$u" -w; done
 OUT="$(pol "$STD" 64)"
 grep -q '^elevation_enforced=1$' <<<"$OUT" || { echo "$OUT" >&2; fail "elevation is not enforced again after the restore"; }
-# session 0's restarts start its services, which make system32\GroupPolicy (Group Policy's own folder): kept (B199)
-sec_leaves system32/GroupPolicy
 true; ); section_leave $?; fi
 
 # ---- 8. the system role (C3), elevation enforced --------------------------------------------------------------
@@ -1514,8 +1514,6 @@ C3_USERS="${WEX_C3_USERS:-$STD $ADM}"; [ "$C3_USERS" != - ] || C3_USERS=""   # W
 for u in $C3_USERS; do
     case "$u" in "$STD") C3_SEC=c3_std ;; *) C3_SEC=c3_adm ;; esac
     if section "$C3_SEC"; then set +e; ( section_enter
-    # session 0's services, started here first, make system32\GroupPolicy (Group Policy's own folder): kept (B199)
-    sec_leaves system32/GroupPolicy
     s0_services_up   # the user's calls on session 0's services (WexSvcBad) go there (F1)
     rm -rf "$SVCDIR"; install -d -m 1777 "$SVCDIR"
     echo "--- system role: $u"
@@ -7343,9 +7341,6 @@ if section s0_xsection; then set +e; ( section_enter
 # name gives 6; the holder's name is session 0's; SEC_RESERVE is committed whole on both sides; the backing a holder
 # maps is session 0's sealed memfd (checked by root); Local\ stays per session; the creator's cap holds; a
 # user's view outlives a restart of session 0.
-# In the normal suite's second run this is the first section to start session 0's services, which make
-# system32\GroupPolicy (Group Policy's own folder; c3_std declares it in the first run): kept (B199)
-sec_leaves system32/GroupPolicy
 for b in 64 32; do
     if [ $b = 64 ]; then CC=x86_64-w64-mingw32-gcc; else CC=i686-w64-mingw32-gcc; fi
     $CC -O2 -Wall -o "$ROOT/probes/x5probe$b.exe" "$SRC/scripts/x5-section-probe.c" -ladvapi32 ||
