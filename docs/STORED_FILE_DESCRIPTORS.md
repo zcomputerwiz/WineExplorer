@@ -77,7 +77,7 @@ and copying its code into `server/` would make the wineserver GPL-3.0; no Samba 
 | Namespace and writer | `security.`, written as root (`become_root`) | `user.` (the server is not root), so a MAC is needed (below) |
 | Integrity | none beyond the hashes; the namespace is the protection | HMAC with a machine key (session 0) |
 | Use | enforcement and read-back (smbd checks access against the stored ACL) | read-back only; enforcement stays by mode (owner, 2026-12-12) |
-| Setting an ACL | maps to POSIX first, then re-reads and stores with new hashes | the same order: `sd_to_mode`, `fchmod`, then the attribute bound to the new mode |
+| Setting an ACL | maps to POSIX first, then re-reads and stores with new hashes | the same order, except that the owner's write bit goes last (B292, below) |
 | Rename | nothing; the xattr moves with the inode | the same |
 | Size | reads grow to 64 KiB; no write check | at most 64 KiB; a larger one is not stored and is logged |
 | Inheritance at create | smbd computes the child's SD from the parent's stored one and stores it | the same, from a valid stored parent only (step 2) |
@@ -344,3 +344,46 @@ intermediate parents equals the host's. `advapi32:security` (root prefix, both w
 Rows: `docs/probe-results/host-win11-store-{leaf,gen,gen2,inh,inh2}-20261213.txt`;
 `wine-store-round12-s0-20261213.txt` (the 1219 server), `wine-store-round13-s0-20261213.txt` (the server fix, 1219
 advapi32), `wine-store-round14-s0-20261213.txt` (both fixes).
+
+## Modes without the owner's read or write bit (B292, 2026-12-16)
+
+Linux checks the inode's mode for `user.*` attributes, also for the owner and through an open descriptor: without the
+owner's write bit `fsetxattr` and `fremovexattr` give `EACCES`, without the read bit `fgetxattr` does. So the descriptor of
+a file with an empty or deny-all DACL was never stored (6 of 16 writes in the `advapi32:security` trace), could not have
+been read, and an older one for the same mode could not be removed.
+
+- **Set:** the first `fchmod` keeps the owner's write bit, the descriptor is written bound to the final mode, and the last
+  `fchmod` sets that mode. A file without the bit already, and a new file, get it for the write only.
+- **Read:** a file without the owner's read bit whose attribute list has `user.WINESD` gets the bit for the read only.
+- **A failed write** is logged and the mode's descriptor is read back. If an older descriptor can then not be removed and
+  would still be taken for the file's, `SetSecurity` fails (access denied).
+
+What is lent: the owner's read or write bit, never a group or other bit, on files and directories session 0's account owns.
+
+Who can see or use the window:
+
+- Session 0's programs: their opens go through the one server, which handles a request at a time. Native code of that
+  account that opens the path itself can get in, and could as well `chmod` the file.
+- Users' servers on the shared machine root run under other accounts. They can see the owner's bit in `stat` for a moment
+  and gain no access from it.
+- A directory watch sees two attribute events for each query of a locked file, reported as ATTRIBUTES and SECURITY changes.
+  A session 0 program that watches for those and queries the file in response would loop; none is known.
+
+**A server killed in the window** leaves that one bit behind. The next read-back finishes the change when everything else
+of the binding and the MAC are right and the file has more than the descriptor was written for either exactly the owner's
+read bit, or exactly the owner's write bit on a mode without the read bit. Clearing the read-only attribute adds both bits,
+or the write bit to a file that has the read bit, so it is never taken for a leftover. A native `chmod u+r` is, and is undone.
+
+Accepted limits (Session 0 review, 2026-12-16):
+
+- Recovery is on read-back, not on open: until then session 0's programs can open the file by its mode. Checking at open
+  would cost every open of session 0 an attribute probe, and the file is already open in Linux when the server can check.
+- A file left with the write bit only (0200, killed during a write) cannot be opened for READ_CONTROL by name, so a read-back
+  by name does not reach it (measured: error 5). To be tried again if owners get READ_CONTROL and WRITE_DAC on their files.
+- The write bit left on a file whose final mode has the owner's read bit (0444 left at 0644), or both bits left by two kills:
+  not recognized, the descriptor is ignored and the mode's one read back.
+- A server killed during a create before the attribute is written: there is no descriptor to recover from.
+
+Test: suite section `s0_stored_sd` (`scripts/probe-stored-sd.c` mode `locked`; its rows are the same on Windows 11 at both
+widths). The kill was run in the lab with strace's `inject=fchmod:signal=SIGKILL`, at a create's and at a read-back's last
+`fchmod`.

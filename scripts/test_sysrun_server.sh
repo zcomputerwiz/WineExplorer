@@ -204,6 +204,7 @@ s0_link          s0_base            n   s0
 s0_link2         s0_base            n   s0
 s0_programs      s0_base            n   s0
 s0_service       s0_base            n   s0
+s0_stored_sd     s0_base            n   s0
 s0_bridge        s0_base            n   s0
 s0_xproc         s0_base            n   s0
 s0_reverse       s0_base,c4_build   n   s0
@@ -6811,6 +6812,56 @@ done
 ok b244_user_session_user_shared_data_is_set_and_ticking
 s0_wine sc stop wuauserv >/dev/null || true
 kill_servers
+true; ); section_leave $?; fi
+if section s0_stored_sd; then set +e; ( section_enter
+# B292: the descriptor session 0 keeps for its own file (user.WINESD) when its DACL leaves the owner without read or write:
+# Linux then refuses the attribute too, so it was lost and a made one read back. Given at the create and set later, on
+# files and a directory, in the machine root (a setgid folder) and in a plain one; the modes stay as locked.
+SDX="$M/drive_c/windows/temp/b292"; SDP="$M/drive_c/b292"
+mkdir -p "$SDX" "$SDP"; chown "$S0U:" "$SDX" "$SDP"; chmod g-s "$SDP"; chmod 755 "$SDP"
+for b in 64 32; do
+    CC=x86_64-w64-mingw32-gcc; [ $b = 64 ] || CC=i686-w64-mingw32-gcc
+    $CC -O2 -Wall -municode -o "$ROOT/probes/storedsd$b.exe" "$SRC/scripts/probe-stored-sd.c" -ladvapi32 || fail "B292: cannot build the probe ($b)"
+    chmod 755 "$ROOT/probes/storedsd$b.exe"
+    for d in "$SDX" "$SDP"; do
+        W="C:${d#$M/drive_c}"; W="${W//\//\\}"
+        OUT="$(s0_wine "$ROOT/probes/storedsd$b.exe" locked "$W" | tr -d '\r')" || true
+        [ "${WEX_B292_SHOW:-0}" != 1 ] || { echo "b292 $b $W"; echo "$OUT"; stat -c '%a %n' "$d"/*; }
+        grep -q '^locked=PASS' <<<"$OUT" || { echo "$OUT" >&2; tail -5 "$ROOT/session0.log" >&2; fail "B292: a restrictive descriptor is not read back ($b-bit, $W)"; }
+        for f in create-empty create-deny set-file set-dir; do
+            case "$(stat -c '%a' "$d/locked-$f.tmp")" in ?|??|?0??) ;; *) ls -la "$d" >&2; fail "B292: $f is left open to its owner ($b-bit, $W)" ;; esac
+        done
+        # a server killed while it had lent the owner a bit leaves it behind, and the next read-back takes it away and gives
+        # the descriptor again. Both bits (what clearing the read-only attribute adds) and bits it never lends (the group's)
+        # are no leftover: the mode stays and the descriptor is ignored.
+        for f in set-file set-dir; do
+            L="$d/locked-$f.tmp"; BEFORE="$(stat -c '%a' "$L")"
+            for bits in u+r; do
+                chmod "$bits" "$L"
+                OUT="$(s0_wine "$ROOT/probes/storedsd$b.exe" show "$W\\locked-$f.tmp" | tr -d '\r')" || true
+                [ "${WEX_B292_SHOW:-0}" != 1 ] || { echo "b292 $b left $bits on $f: $(stat -c '%a' "$L") (was $BEFORE)"; echo "$OUT"; }
+                [ "$(grep -c '^ROW show: ace' <<<"$OUT")" = 1 ] && grep -q '^ROW show: ace 0 type 1 ' <<<"$OUT" &&
+                    [ "$(stat -c '%a' "$L")" = "$BEFORE" ] ||
+                    { echo "$OUT" >&2; stat "$L" >&2; fail "B292: an interrupted change is not finished ($b-bit, $f, $bits, $W)"; }
+            done
+            for bits in u+rw u+r,g+r; do
+                chmod "$BEFORE" "$L"; chmod "$bits" "$L"; LEFT="$(stat -c '%a' "$L")"
+                OUT="$(s0_wine "$ROOT/probes/storedsd$b.exe" show "$W\\locked-$f.tmp" | tr -d '\r')" || true
+                [ "$(stat -c '%a' "$L")" = "$LEFT" ] && grep -q '^ROW show: ace 0 type 0 ' <<<"$OUT" ||
+                    { echo "$OUT" >&2; stat "$L" >&2; fail "B292: a chmod $bits was taken for an interrupted change ($b-bit, $f, $W)"; }
+            done
+        done
+        # the read-only attribute of a file whose DACL denies writing: cleared, it stays clear through a query
+        OUT="$(s0_wine "$ROOT/probes/storedsd$b.exe" clearro "$W\\locked-create-nowrite.tmp" | tr -d '\r')" || true
+        [ "${WEX_B292_SHOW:-0}" != 1 ] || echo "$OUT"
+        grep -q '^clearro=PASS' <<<"$OUT" && [ ! -e "$d/locked-create-nowrite.tmp" ] ||
+            { echo "$OUT" >&2; fail "B292: a query sets the cleared read-only attribute again ($b-bit, $W)"; }
+        rm -rf "$d"/locked-*.tmp
+    done
+done
+rm -rf "$SDX" "$SDP"
+ok b292_restrictive_descriptors_are_kept_and_the_files_stay_locked
+ok b292_interrupted_changes_are_finished_by_the_next_read_back
 true; ); section_leave $?; fi
 if section s0_bridge; then set +e; ( section_enter
 # B167's review (R2): session 0's bridge forwards a static ncalrpc name a session's server lacks (B17: Windows' \RPC
