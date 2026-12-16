@@ -15,8 +15,9 @@ Measured on Windows 11 as a standard user, the same at 64 and 32 bit (`docs/prob
    not a generic right, is stored as exactly that mapping for every type, also where the type's valid rights are more: a section's
    becomes 0xf001f, without `SYNCHRONIZE`, and so do a token's, a key's, a keyed event's and a completion packet's (C2).
 3. An inherit-only entry stays as given. Other flags do not matter: an inheritable entry is mapped in place, and stays one entry.
-4. Giving the descriptor at creation and setting it later store the same. A window station is the exception: at creation its entries are
-   split and reordered, set later they follow rules 1 to 3.
+4. Giving the descriptor at creation and setting it later store the same. A window station was measured only with the descriptor set
+   later: a standard user cannot make a named one, and without a name the call opens the one the logon already has. The probe leaves it
+   out for that reason.
 
 **Checking** (`scripts/probe-implied-rights.c`, processes and threads; 18 descriptors, ten requests each):
 

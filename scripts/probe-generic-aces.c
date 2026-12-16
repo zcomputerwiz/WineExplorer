@@ -117,7 +117,6 @@ int main( void )
     DWORD size;
     HKEY key = 0;
     HDESK desk;
-    HWINSTA winsta;
     HMODULE ntdll = GetModuleHandleW( L"ntdll.dll" );
     UNICODE_STRING target;
 
@@ -169,8 +168,7 @@ int main( void )
     desk = CreateDesktopW( L"bxsrv1-probe", NULL, NULL, 0, READ_CONTROL | WRITE_DAC | DESKTOP_CREATEWINDOW, &sa );
     test( "desktop", desk, GetLastError() );
 
-    winsta = CreateWindowStationW( NULL, 0, READ_CONTROL | WRITE_DAC, &sa );
-    test( "window station", winsta, GetLastError() );
+    /* no window station: without a name CreateWindowStationW opens the logon's own one, whose descriptor this would replace */
     handle = CreateMailslotW( L"\\\\.\\mailslot\\bxsrv1-probe", 0, 0, &sa );
     test( "mailslot", handle, GetLastError() );
 
