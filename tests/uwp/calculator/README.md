@@ -431,7 +431,7 @@ Open differences:
 - opening Graphing focuses the navigation button; Windows focuses the graph/equation switch;
 - the subscript in "sin₀" is missing;
 - the `DataContextChanged` handlers of three text blocks return E_NOINTERFACE (nothing seen on screen yet);
-- one of 15 runs ended at start inside the .NET runtime (80131506); cause unknown.
+- one of 17 runs ended at start inside the .NET runtime (80131506); cause unknown.
 
 32-bit: there is no x86 Calculator package in the lab. `XamlShim.exe --selftest FILE`, which now presents two frames to
 a `SwapChainPanel`, passes 32/32 for x64 and x86, on Windows 11 and on Wine (b14).
