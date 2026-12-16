@@ -10894,3 +10894,24 @@ set-up failed half way and the Calculator crashed when Graphing opened.
   `CreateTexture3D1`, `CreateShaderResourceView1` and `CreateUnorderedAccessView1` are still stubs.
 - Test: `test_create_texture2d1` in `dlls/d3d11/tests/d3d11.c`, 21 checks pass on x86_64, i386 and Windows 11. The whole
   module has 0 failures on x86_64 and i386, as without the change (wexgpo3, Xvfb).
+
+## msxml6: Windows.Data.Xml.Dom; msxml3: the parser's end of document (UWP, Wine branch `claude/xml-dom` 00015e46, 2026-12-16)
+
+The Calculator's graphing engine reads an equation's MathML with `Windows.Data.Xml.Dom.XmlDocument`, which did not
+exist: every equation was marked as wrong. With it, x^2 is drawn.
+
+- `dlls/msxml6/xmldom.c`, `classes.idl` (new), `msxml6.spec`, `Makefile.in`: `XmlDocument` and `XmlLoadSettings`, a
+  WinRT layer over the module's own documents. A node is the same object each time it is asked for; one lock covers all
+  use, as the implementation below is not thread safe. Error codes as measured on Windows 11.
+- `dlls/msxml3/domdoc.c`, `node.c`, `element.c`, `msxml_private.h`: `importNode` and `normalize` are implemented; a
+  version 6 document reports a prohibited DTD as 0xc00ce584 and, when it preserves white space, writes no line breaks
+  around its top level nodes; a shallow copy of an element with children is written `<a/>`; `substringData` past the end
+  fails.
+- `dlls/msxml3/saxreader.c`: anything but comments and processing instructions after the root element is an error (it was
+  ignored). The text buffer is terminated after it is compacted and after an entity's value is inserted; the parser could
+  read old text behind the end of the document.
+- Effect outside UWP: every MSXML user now gets an error for a document with trailing garbage, as on Windows.
+- Known gaps: an unclosed element gives another error code than Windows; an attribute that replaces another keeps its
+  place (Windows puts it last); `SaveToFileAsync`, `LoadFromUriAsync`, `LoadFromFileAsync` and setting `Prefix` are stubs.
+- Tests: `dlls/msxml6/tests/xmldom.c`, 915 checks, 0 failures on x86_64 and i386 (2 todo) and on Windows 11 (x64 and
+  x86). The other msxml3 and msxml6 tests (domdoc, xmldoc, schema, saxreader) have 0 failures, as before; one todo is gone.
