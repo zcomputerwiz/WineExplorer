@@ -7,13 +7,16 @@ written: Wine `claude/bxsrv1-generic-aces`. Part 2 (the stored form) is not. On 
 
 Measured on Windows 11 as a standard user, the same at 64 and 32 bit (`docs/probe-results/generic-aces-20261216.txt`).
 
-**Storing** (`scripts/probe-generic-aces.c`, 15 object types; one DACL of 11 entries, given at creation and set later):
+**Storing** (`scripts/probe-generic-aces.c`, 24 object types; one DACL of 13 entries, given at creation and set later):
 
 1. Generic rights in an allow or deny entry are replaced by the type's plain mapping. No implied rights are added: `GENERIC_READ` on a
    process is stored as 0x20410.
-2. The mask is cut to the rights the type has. On a mutex 0x2 is stored as 0.
+2. The mask is cut to the type's `GENERIC_ALL` mapping. On a mutex 0x2 is stored as 0. An entry with 0x1fffff, or with every bit that is
+   not a generic right, is stored as exactly that mapping for every type, also where the type's valid rights are more: a section's
+   becomes 0xf001f, without `SYNCHRONIZE`, and so do a token's, a key's, a keyed event's and a completion packet's (C2).
 3. An inherit-only entry stays as given. Other flags do not matter: an inheritable entry is mapped in place, and stays one entry.
-4. Giving the descriptor at creation and setting it later store the same.
+4. Giving the descriptor at creation and setting it later store the same. A window station is the exception: at creation its entries are
+   split and reordered, set later they follow rules 1 to 3.
 
 **Checking** (`scripts/probe-implied-rights.c`, processes and threads; 18 descriptors, ten requests each):
 
@@ -74,13 +77,13 @@ C1 of B297's review. Once the check follows rules 5 and 6, the plain mask is rig
 
 - `set_sd_defaults_from_token` maps every DACL it is given or takes from the token by rules 1 to 3. `map_default_dacl` becomes that one
   function. An existing DACL that is only carried over is not touched.
-- The cut uses `valid_access | mapping.all` of the type. `named_pipe_type`'s `valid_access` alone lacks the file rights.
+- The cut uses the type's `mapping.all` (rule 2), not `valid_access`: five types have `SYNCHRONIZE` in the second only.
 - `x_default_creation_sd` (`server/session0_xsection.c`) goes. Both callers use an empty static descriptor, as `alpc.c` does.
 
-- Before that, the cut is measured (C2): an entry with every specific and standard right (0x1fffff) shows each type's valid mask. A
-  type that cannot be measured gets its generic rights mapped and no cut.
+- Types that are not measured (devices, the type objects, the shared graphics objects, our stand-ins) get their generic rights mapped and
+  no cut.
 
-All 15 measured types already have Windows' mapping in the server, so no mapping changes.
+All 24 measured types already have Windows' mapping in the server, so no mapping changes.
 
 ### Not touched
 
@@ -100,6 +103,8 @@ All 15 measured types already have Windows' mapping in the server, so no mapping
   one has to be read; where one allows 0x400 and means 0x1000 too, it must say so.
 - **Descriptors already in the registry** are mapped when a key's `#sd=` line is loaded, and saved mapped later (C3). The check mapped
   them before, so access does not change. One load and save is to be tested.
+- **`SYNCHRONIZE` on those five types.** An entry that gives it by hand loses it. Whether Windows then refuses an open that asks for it is
+  to be measured before part 2.
 - **Session 0 and a user's server of different versions** do not occur: they come from one build.
 
 ## Tests

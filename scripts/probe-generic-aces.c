@@ -19,6 +19,8 @@
  * Usage: probe-generic-aces
  * Creates one object of each type with the descriptor below and prints its entries, then sets the same descriptor again and
  * prints the entries if they differ from the first ones. Nothing is left behind.
+ * The entries for BO and PU ask for every specific and standard right, and for every bit that is not a generic right: what is
+ * stored shows which rights the type has.
  */
 
 #include <windows.h>
@@ -31,7 +33,14 @@ NTSTATUS NTAPI NtCreateKeyedEvent( HANDLE *, ACCESS_MASK, const OBJECT_ATTRIBUTE
 
 /* @ is the user, who needs an entry of their own so that every object can be opened again */
 static const WCHAR sddl[] = L"D:P(D;;GR;;;BG)(D;;0x1;;;BG)(D;;0x2;;;BG)(A;;GA;;;@)(A;;GR;;;WD)(A;;GW;;;AU)(A;;GX;;;BU)"
-                            L"(A;;0x1;;;BA)(A;;0x80000002;;;IU)(A;OICIIO;GA;;;SY)(A;CI;GR;;;SY)";
+                            L"(A;;0x1;;;BA)(A;;0x80000002;;;IU)(A;OICIIO;GA;;;SY)(A;CI;GR;;;SY)"
+                            L"(A;;0x1fffff;;;BO)(A;;0xfffffff;;;PU)";
+
+typedef NTSTATUS (NTAPI *create3)( HANDLE *, ACCESS_MASK, OBJECT_ATTRIBUTES * );
+typedef NTSTATUS (NTAPI *create4)( HANDLE *, ACCESS_MASK, OBJECT_ATTRIBUTES *, ULONG );
+typedef NTSTATUS (NTAPI *create_link)( HANDLE *, ACCESS_MASK, OBJECT_ATTRIBUTES *, UNICODE_STRING * );
+typedef NTSTATUS (NTAPI *create_reserve)( HANDLE *, OBJECT_ATTRIBUTES *, ULONG );
+typedef NTSTATUS (NTAPI *create_port)( HANDLE *, OBJECT_ATTRIBUTES *, void * );
 
 static WCHAR me[200];
 static PSECURITY_DESCRIPTOR sd;
@@ -108,6 +117,9 @@ int main( void )
     DWORD size;
     HKEY key = 0;
     HDESK desk;
+    HWINSTA winsta;
+    HMODULE ntdll = GetModuleHandleW( L"ntdll.dll" );
+    UNICODE_STRING target;
 
     OpenProcessToken( GetCurrentProcess(), TOKEN_QUERY | TOKEN_DUPLICATE, &token );
     GetTokenInformation( token, TokenUser, user, sizeof(buffer), &size );
@@ -156,5 +168,23 @@ int main( void )
 
     desk = CreateDesktopW( L"bxsrv1-probe", NULL, NULL, 0, READ_CONTROL | WRITE_DAC | DESKTOP_CREATEWINDOW, &sa );
     test( "desktop", desk, GetLastError() );
+
+    winsta = CreateWindowStationW( NULL, 0, READ_CONTROL | WRITE_DAC, &sa );
+    test( "window station", winsta, GetLastError() );
+    handle = CreateMailslotW( L"\\\\.\\mailslot\\bxsrv1-probe", 0, 0, &sa );
+    test( "mailslot", handle, GetLastError() );
+
+#define ACCESS (READ_CONTROL | WRITE_DAC)
+#define CREATE( name, type, func, ... ) do { type p = (type)GetProcAddress( ntdll, func ); handle = 0; \
+        status = p ? p( &handle, __VA_ARGS__ ) : (NTSTATUS)0xc0000002; test( name, status ? 0 : handle, status ); } while (0)
+    CREATE( "completion port", create4, "NtCreateIoCompletion", ACCESS, &attr, 0 );
+    CREATE( "completion packet", create3, "NtCreateWaitCompletionPacket", ACCESS, &attr );
+    CREATE( "debug object", create4, "NtCreateDebugObject", ACCESS, &attr, 0 );
+    RtlInitUnicodeString( &target, L"\\BaseNamedObjects\\bxsrv1-probe" );
+    CREATE( "symbolic link", create_link, "NtCreateSymbolicLinkObject", ACCESS, &attr, &target );
+    CREATE( "apc reserve", create_reserve, "NtAllocateReserveObject", &attr, 0 );
+    CREATE( "completion reserve", create_reserve, "NtAllocateReserveObject", &attr, 1 );
+    CREATE( "alpc port", create_port, "NtAlpcCreatePort", &attr, NULL );
+#undef CREATE
     return 0;
 }
