@@ -31,6 +31,8 @@
  *   locked DIR                B292: descriptors that leave the owner without read or write, given at the create and set
  *                             later, read back through the open handle; "locked=PASS" when all are as given. Leaves
  *                             locked-*.tmp in DIR, locked as last set
+ *   clearro PATH              B292: set and clear the file's read-only attribute, query its security, check that the
+ *                             attribute is still clear, and delete it; "clearro=PASS"
  * Build: x86_64-w64-mingw32-gcc / i686-w64-mingw32-gcc -O2 -municode probe-stored-sd.c -ladvapi32
  */
 
@@ -237,6 +239,23 @@ static int locked( const WCHAR *dir )
     return !!locked_failures;
 }
 
+static int clearro( const WCHAR *path )
+{
+    DWORD attr;
+    BOOL ok;
+
+    if (!SetFileAttributesW( path, FILE_ATTRIBUTE_READONLY ) || !SetFileAttributesW( path, FILE_ATTRIBUTE_NORMAL ))
+        wprintf( L"ROW clearro | SetFileAttributes error %lu\n", GetLastError() );
+    show( L"clearro", path );
+    attr = GetFileAttributesW( path );
+    wprintf( L"ROW clearro | attributes after the query %#lx\n", attr );
+    ok = DeleteFileW( path );
+    wprintf( L"ROW clearro | delete %d error %lu\n", ok, ok ? 0 : GetLastError() );
+    ok = ok && attr != INVALID_FILE_ATTRIBUTES && !(attr & FILE_ATTRIBUTE_READONLY);
+    wprintf( L"clearro=%ls\n", ok ? L"PASS" : L"FAIL" );
+    return !ok;
+}
+
 int wmain( int argc, WCHAR **argv )
 {
     setvbuf( stdout, NULL, _IONBF, 0 );
@@ -296,6 +315,7 @@ int wmain( int argc, WCHAR **argv )
         return !ok;
     }
     if (!wcscmp( argv[1], L"locked" )) return locked( argv[2] );
+    if (!wcscmp( argv[1], L"clearro" )) return clearro( argv[2] );
     if (!wcscmp( argv[1], L"burst" ) && argc >= 4) return burst( argv[2], wcstoul( argv[3], NULL, 10 ) );
     wprintf( L"usage: see the source\n" );
     return 2;

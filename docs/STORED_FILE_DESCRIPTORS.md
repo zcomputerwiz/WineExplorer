@@ -366,19 +366,23 @@ Who can see or use the window:
   account that opens the path itself can get in, and could as well `chmod` the file.
 - Users' servers on the shared machine root run under other accounts. They can see the owner's bit in `stat` for a moment
   and gain no access from it.
-- A directory watch may report more attribute changes than before.
+- A directory watch sees two attribute events for each query of a locked file, reported as ATTRIBUTES and SECURITY changes.
+  A session 0 program that watches for those and queries the file in response would loop; none is known.
 
-**A server killed in the window** leaves the bit behind. The next read-back finishes the change when the file has exactly
-owner read and/or write more than the descriptor was written for, everything else of the binding and the MAC are right, and
-the stored DACL does not give the owner those bits. Two limits, open for the review:
+**A server killed in the window** leaves that one bit behind. The next read-back finishes the change when everything else
+of the binding and the MAC are right and the file has more than the descriptor was written for either exactly the owner's
+read bit, or exactly the owner's write bit on a mode without the read bit. Clearing the read-only attribute adds both bits,
+or the write bit to a file that has the read bit, so it is never taken for a leftover. A native `chmod u+r` is, and is undone.
+
+Accepted limits (Session 0 review, 2026-12-16):
 
 - Recovery is on read-back, not on open: until then session 0's programs can open the file by its mode. Checking at open
   would cost every open of session 0 an attribute probe, and the file is already open in Linux when the server can check.
 - A file left with the write bit only (0200, killed during a write) cannot be opened for READ_CONTROL by name, so a read-back
-  by name does not reach it (measured: error 5).
-
-A deliberate `chmod u+w` on such a file, or clearing its read-only attribute, looks the same and is undone by the next
-read-back. On Windows neither attribute nor mode would give the owner the access its DACL denies.
+  by name does not reach it (measured: error 5). To be tried again if owners get READ_CONTROL and WRITE_DAC on their files.
+- The write bit left on a file whose final mode has the owner's read bit (0444 left at 0644), or both bits left by two kills:
+  not recognized, the descriptor is ignored and the mode's one read back.
+- A server killed during a create before the attribute is written: there is no descriptor to recover from.
 
 Test: suite section `s0_stored_sd` (`scripts/probe-stored-sd.c` mode `locked`; its rows are the same on Windows 11 at both
 widths). The kill was run in the lab with strace's `inject=fchmod:signal=SIGKILL`, at a create's and at a read-back's last

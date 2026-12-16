@@ -6813,11 +6813,12 @@ for b in 64 32; do
         for f in create-empty create-deny set-file set-dir; do
             case "$(stat -c '%a' "$d/locked-$f.tmp")" in ?|??|?0??) ;; *) ls -la "$d" >&2; fail "B292: $f is left open to its owner ($b-bit, $W)" ;; esac
         done
-        # a server killed while it had lent the owner bits: they are left behind, and the next read-back takes them away
-        # and gives the descriptor again. Bits it never lends (the group's) leave the descriptor ignored, as before.
+        # a server killed while it had lent the owner a bit leaves it behind, and the next read-back takes it away and gives
+        # the descriptor again. Both bits (what clearing the read-only attribute adds) and bits it never lends (the group's)
+        # are no leftover: the mode stays and the descriptor is ignored.
         for f in set-file set-dir; do
             L="$d/locked-$f.tmp"; BEFORE="$(stat -c '%a' "$L")"
-            for bits in u+r u+rw; do
+            for bits in u+r; do
                 chmod "$bits" "$L"
                 OUT="$(s0_wine "$ROOT/probes/storedsd$b.exe" show "$W\\locked-$f.tmp" | tr -d '\r')" || true
                 [ "${WEX_B292_SHOW:-0}" != 1 ] || { echo "b292 $b left $bits on $f: $(stat -c '%a' "$L") (was $BEFORE)"; echo "$OUT"; }
@@ -6825,11 +6826,18 @@ for b in 64 32; do
                     [ "$(stat -c '%a' "$L")" = "$BEFORE" ] ||
                     { echo "$OUT" >&2; stat "$L" >&2; fail "B292: an interrupted change is not finished ($b-bit, $f, $bits, $W)"; }
             done
-            chmod u+r,g+r "$L"; LEFT="$(stat -c '%a' "$L")"
-            OUT="$(s0_wine "$ROOT/probes/storedsd$b.exe" show "$W\\locked-$f.tmp" | tr -d '\r')" || true
-            [ "$(stat -c '%a' "$L")" = "$LEFT" ] && ! grep -q '^ROW show: ace 0 type 1 ' <<<"$OUT" ||
-                { echo "$OUT" >&2; stat "$L" >&2; fail "B292: a chmod of the group's bits was taken for an interrupted change ($b-bit, $f, $W)"; }
+            for bits in u+rw u+r,g+r; do
+                chmod "$BEFORE" "$L"; chmod "$bits" "$L"; LEFT="$(stat -c '%a' "$L")"
+                OUT="$(s0_wine "$ROOT/probes/storedsd$b.exe" show "$W\\locked-$f.tmp" | tr -d '\r')" || true
+                [ "$(stat -c '%a' "$L")" = "$LEFT" ] && grep -q '^ROW show: ace 0 type 0 ' <<<"$OUT" ||
+                    { echo "$OUT" >&2; stat "$L" >&2; fail "B292: a chmod $bits was taken for an interrupted change ($b-bit, $f, $W)"; }
+            done
         done
+        # the read-only attribute of a file whose DACL denies writing: cleared, it stays clear through a query
+        OUT="$(s0_wine "$ROOT/probes/storedsd$b.exe" clearro "$W\\locked-create-nowrite.tmp" | tr -d '\r')" || true
+        [ "${WEX_B292_SHOW:-0}" != 1 ] || echo "$OUT"
+        grep -q '^clearro=PASS' <<<"$OUT" && [ ! -e "$d/locked-create-nowrite.tmp" ] ||
+            { echo "$OUT" >&2; fail "B292: a query sets the cleared read-only attribute again ($b-bit, $W)"; }
         rm -rf "$d"/locked-*.tmp
     done
 done
