@@ -935,7 +935,11 @@ PERSONALIZE="$(dirname -- "$(readlink -f -- "$0")")/personalize-prefix.sh"
 [ -x "$PERSONALIZE" ] || PERSONALIZE=/usr/local/bin/wex-personalize-prefix
 if [ -x "$PERSONALIZE" ]; then
     [ -L "$SKEL_PFX/user.reg" ] || "$PERSONALIZE" --strip "$SKEL_PFX" wexsetup root
-    "$PERSONALIZE" --strip "$MACHINE_ROOT" wexsetup
+    # the machine root's user.reg is session 0's own HKCU, not a template: its TEMP must name a directory that exists
+    # for every account of the system group (the profile of the setup runner was that directory, B54)
+    mkdir -p "$MACHINE_ROOT/drive_c/windows/temp"
+    chmod 1777 "$MACHINE_ROOT/drive_c/windows/temp"
+    "$PERSONALIZE" --strip "$MACHINE_ROOT" --temp 'C:\windows\temp' wexsetup
 else
     echo "Warning: no personalize-prefix helper, the template and machine root may still name wexsetup (B221)" >&2
 fi

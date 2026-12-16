@@ -46,3 +46,10 @@ grep -qF '"TEMP"=str(2):"%USERPROFILE%' "$S/user.reg" || { echo "FAIL: TEMP is n
 grep -q '"KEEP"="x"' "$S/user.reg" && grep -q '"Fonts"=' "$S/user.reg" && grep -q alice "$S/system.reg" ||
     { echo "FAIL: strip removed more than the template"; exit 1; }
 echo "PASS: personalize-prefix.sh --strip"
+
+# --strip --temp: session 0's own hive (the machine root) gets a literal TEMP and TMP
+M=$(mktemp -d); trap 'rm -rf "$T" "$S" "$M"' EXIT
+printf '[Environment] 1\n"TEMP"="C:\\\\users\\\\wexsetup\\\\AppData\\\\Local\\\\Temp"\n"TMP"="C:\\\\users\\\\wexsetup\\\\AppData\\\\Local\\\\Temp"\n' > "$M/user.reg"
+bash "$helper" --strip "$M" --temp 'C:\windows\temp' wexsetup
+[ "$(grep -c '^"T[A-Z]*"=str(2):"C:\\\\windows\\\\temp"$' "$M/user.reg")" = 2 ] || { echo "FAIL: --temp"; cat "$M/user.reg"; exit 1; }
+echo "PASS: personalize-prefix.sh --strip --temp"
