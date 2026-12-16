@@ -250,6 +250,27 @@ experimental entry below names its feature.
   Windows 11, 0 failures at 64 and 32 bits. `tests/uwp/u1_1` mode storage: 156 checks, the same on Windows 11 and
   Wine at both widths.
 
+## windows.storage: file and folder pickers (UWP, Wine branch `claude/storage-pickers` 3317174e and the follow-up below, 2026-12-15)
+
+* `include/windows.storage.pickers.idl` (new), `include/Makefile.in`: `PickerLocationId`, `PickerViewMode`,
+  `IFileOpenPicker`, `IFileSavePicker`, `IFolderPicker` and their runtime classes. `include/shobjidl.idl`:
+  `IInitializeWithWindow`, which desktop programs use to give a picker its owner window.
+* `dlls/windows.storage/pickers.c` (new), `folder.c` (`storage_file_from_path`), `main.c`, `classes.idl`,
+  `private.h`, `Makefile.in`: `FileOpenPicker` (single and multiple), `FileSavePicker` and `FolderPicker` show the
+  shell's file dialog (comdlg32's `IFileOpenDialog`/`IFileSaveDialog`) on a thread of their own, started from the
+  thread pool after the pick call has returned (the call never waits for the dialog), owned by the
+  `IInitializeWithWindow` window or else the calling thread's `CoreWindow`. With no owner the operation fails with
+  `0x80070578`, as on Windows. A save pick creates the chosen file and adds the chosen type's first extension. The
+  file type filter (`FileExtensionVector`) and the save choices (`FilePickerFileTypesOrderedMap`: appends on every
+  insert, not iterable, `GetView` E_NOTIMPL, not agile) check values as Windows 11 26300 does. Not done: the
+  settings identifier (remembered folder per identifier), `ViewMode` (no thumbnail view in the dialog), the
+  `ContinuationData`/`FileOpenPickerUI` broker classes.
+* Test: `dlls/windows.storage/tests/storage.c` `test_Pickers` drives the dialogs from a thread (cancel, open, a
+  typed path past the filter, multiple, save with and without an extension, folder). A pick that does not end
+  within 10 s fails, is cancelled and its dialog closed, and the other picks are skipped: with dialogs that are never
+  answered the test ends in about 15 s. windows.storage 1715 on Wine, 1430 on Windows 11, 0 failures at 64 and 32 bits (on Windows 11 a typed folder path only navigates, accepted as
+  `broken`). `tests/uwp/u1_1` mode storage: 172 checks, the same on Windows 11 and Wine at both widths.
+
 ## windows.storage: KnownFolders and FileRandomAccessStream's statics (Snipping Tool, Wine branch `claude/storage-access-cache` 2e0e5222, 10e199a5 and a26344a4, 2026-12-12)
 
 * `dlls/windows.storage/knownfolders.c` (new), `folder.c`, `async.c`, `classes.idl`, `main.c`; `include/windows.storage.idl`
