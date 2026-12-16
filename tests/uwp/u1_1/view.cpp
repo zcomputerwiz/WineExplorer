@@ -233,6 +233,21 @@ static void present_checks()
     check("no_window_key_events_for_system_keys",
           find_event("KeyDown vk=49 ") < 0 && find_event("KeyUp vk=49 ") < 0 && find_event("CharacterReceived code=49") < 0 &&
           find_event("KeyDown vk=18 ") < 0 && find_event("KeyUp vk=18 ") < 0);
+    /* handled accelerator events (the handler handles these three): a key-down holds back KeyDown and the character, but
+     * not KeyUp; a character and a key-up hold back only their own event */
+    check("handled_keydown_has_no_keydown_and_no_character",
+          find_event("Accelerator type=0 vk=88 ") >= 0 && find_event("KeyDown vk=88 ") < 0 &&
+          find_event("Accelerator type=2 vk=120 ") < 0 && find_event("CharacterReceived code=120") < 0 &&
+          find_event("KeyUp vk=88 ") >= 0);
+    check("handled_character_is_not_received",
+          find_event("KeyDown vk=89 ") >= 0 && find_event("Accelerator type=2 vk=121 ") >= 0 &&
+          find_event("CharacterReceived code=121") < 0 && find_event("KeyUp vk=89 ") >= 0);
+    check("handled_keyup_has_no_keyup",
+          find_event("KeyDown vk=90 ") >= 0 && find_event("CharacterReceived code=122") >= 0 &&
+          find_event("Accelerator type=1 vk=90 ") >= 0 && find_event("KeyUp vk=90 ") < 0);
+    /* X again and W in one burst: W, pressed before X is processed, keeps its character */
+    check("key_after_a_handled_keydown_has_its_character",
+          find_event("KeyDown vk=87 ") >= 0 && find_event("CharacterReceived code=119") >= 0);
 }
 
 template <typename F> static std::wstring query(F call)
@@ -2195,6 +2210,16 @@ struct App : implements<App, IFrameworkViewSource, IFrameworkView>
                               (int)args.EventType(), (int)args.VirtualKey(), status.ScanCode, (int)status.IsExtendedKey,
                               status.RepeatCount, (int)status.IsMenuKeyDown, (int)status.WasKeyDown, (int)status.IsKeyReleased);
                 record(text);
+                /* what a handled accelerator event holds back: the key-down of X, the character y, the key-up of Z */
+                auto type = args.EventType();
+                int vk = (int)args.VirtualKey();
+                if ((type == CoreAcceleratorKeyEventType::KeyDown && vk == 'X') ||
+                    (type == CoreAcceleratorKeyEventType::Character && vk == 'y') ||
+                    (type == CoreAcceleratorKeyEventType::KeyUp && vk == 'Z'))
+                {
+                    args.Handled(true);
+                    record("Handled");
+                }
             });
             window.InputEnabled([](CoreWindow const &, InputEnabledEventArgs const &args) {
                 record(args.InputEnabled() ? "InputEnabled=1" : "InputEnabled=0");

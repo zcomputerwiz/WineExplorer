@@ -122,6 +122,15 @@ int main( int argc, char **argv )
     tap( '1', FALSE );
     send_key( VK_MENU, TRUE, FALSE );
     Sleep( 300 );
+    /* the probe handles one accelerator event of each */
+    tap( 'X', FALSE );
+    tap( 'Y', FALSE );
+    tap( 'Z', FALSE );
+    send_key( 'X', FALSE, FALSE );
+    send_key( 'W', FALSE, FALSE );
+    send_key( 'X', TRUE, FALSE );
+    send_key( 'W', TRUE, FALSE );
+    Sleep( 300 );
     printf( "keys done\n" );
     return 0;
 }
