@@ -10859,3 +10859,18 @@ the volatile value, as on Windows (a user's own APPDATA does not override the pr
 - No check changed: the peer's account and group, the answer's validation and the elevation policy are as before.
 
 Test: suite section `s0_reconnect`.
+
+## windows.ui: CoreDispatcher.AcceleratorKeyActivated (UWP, Wine branch `claude/core-accelerator-keys` 50122b66, 2026-12-16)
+
+`dlls/windows.ui/dispatcher.c`, `window.c`, `private.h`. Handlers were accepted and never called, so the Calculator's
+Alt+1 to Alt+5 did nothing. A CoreWindow now raises the event for every key and character message before its own
+KeyDown, KeyUp or CharacterReceived; a handled event goes no further. With Alt held only the accelerator event is
+raised (SystemKeyDown, SystemCharacter, SystemKeyUp), and the plain key-up of a key pressed as a system key raises no
+window KeyUp either (Windows 10 19045, `tests/uwp/u1_1`, present mode). A handled
+key-down raises neither KeyDown nor a character, only KeyUp (also measured; Wine branch `claude/accelerator-handled`
+9e857b33 takes the character TranslateMessage posted out of the queue, and no other key's).
+
+Of the system characters only Alt+Space goes on to DefWindowProc: our choice for a window without a menu bar, not measured. For any other it tracked the menu, after which
+winex11 synchronized the keyboard state and released injected keys early (5 of 6 x86 probe runs).
+
+Test: the present mode of `tests/uwp/u1_1` (39 checks), x64 and x86, 0 failures.

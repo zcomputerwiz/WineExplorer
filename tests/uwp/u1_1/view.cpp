@@ -214,6 +214,40 @@ static void present_checks()
     check_key("key_enter", 13, 28, 0, 13);
     check_key("key_left_is_extended_without_character", 37, 75, 1, 0);
     check_key("key_f5_without_character", 116, 63, 0, 0);
+    /* the dispatcher's AcceleratorKeyActivated (Windows 10 19045, lab VM): raised first for every key and character
+     * message, a character with its code as the virtual key; Alt+1 raises SystemKeyDown (4), SystemCharacter (6) and
+     * SystemKeyUp (5) with the menu key down, and no window key event at all, not even KeyUp for the Alt key */
+    int acc_down = find_event("Accelerator type=0 vk=65 scan=30 extended=0 repeat=1 menu=0 down=0 released=0");
+    check("accelerator_keydown_before_window_keydown", acc_down >= 0 && find_event("KeyDown vk=65 ", acc_down) > acc_down);
+    int acc_char = find_event("Accelerator type=2 vk=97 scan=30 ", acc_down);
+    check("accelerator_character_before_character_received",
+          acc_char >= 0 && find_event("CharacterReceived code=97", acc_char) > acc_char);
+    int acc_up = find_event("Accelerator type=1 vk=65 scan=30 extended=0 repeat=1 menu=0 down=1 released=1", acc_down);
+    check("accelerator_keyup_before_window_keyup", acc_up >= 0 && find_event("KeyUp vk=65 ", acc_up) > acc_up);
+    int sys_down = find_event("Accelerator type=4 vk=49 scan=2 extended=0 repeat=1 menu=1 down=0 released=0");
+    int sys_char = find_event("Accelerator type=6 vk=49 scan=2 ", sys_down);
+    int sys_up = find_event("Accelerator type=5 vk=49 scan=2 extended=0 repeat=1 menu=1 down=1 released=1", sys_down);
+    check("alt_1_is_system_keydown_character_keyup", sys_down >= 0 && sys_char > sys_down && sys_up > sys_char);
+    check("alt_is_a_system_key_released_as_a_key", find_event("Accelerator type=4 vk=18 scan=56 ") >= 0 &&
+          find_event("Accelerator type=1 vk=18 scan=56 extended=0 repeat=1 menu=0 down=1 released=1", sys_up) > sys_up);
+    check("no_window_key_events_for_system_keys",
+          find_event("KeyDown vk=49 ") < 0 && find_event("KeyUp vk=49 ") < 0 && find_event("CharacterReceived code=49") < 0 &&
+          find_event("KeyDown vk=18 ") < 0 && find_event("KeyUp vk=18 ") < 0);
+    /* handled accelerator events (the handler handles these three): a key-down holds back KeyDown and the character, but
+     * not KeyUp; a character and a key-up hold back only their own event */
+    check("handled_keydown_has_no_keydown_and_no_character",
+          find_event("Accelerator type=0 vk=88 ") >= 0 && find_event("KeyDown vk=88 ") < 0 &&
+          find_event("Accelerator type=2 vk=120 ") < 0 && find_event("CharacterReceived code=120") < 0 &&
+          find_event("KeyUp vk=88 ") >= 0);
+    check("handled_character_is_not_received",
+          find_event("KeyDown vk=89 ") >= 0 && find_event("Accelerator type=2 vk=121 ") >= 0 &&
+          find_event("CharacterReceived code=121") < 0 && find_event("KeyUp vk=89 ") >= 0);
+    check("handled_keyup_has_no_keyup",
+          find_event("KeyDown vk=90 ") >= 0 && find_event("CharacterReceived code=122") >= 0 &&
+          find_event("Accelerator type=1 vk=90 ") >= 0 && find_event("KeyUp vk=90 ") < 0);
+    /* X again and W in one burst: W, pressed before X is processed, keeps its character */
+    check("key_after_a_handled_keydown_has_its_character",
+          find_event("KeyDown vk=87 ") >= 0 && find_event("CharacterReceived code=119") >= 0);
 }
 
 template <typename F> static std::wstring query(F call)
@@ -2168,6 +2202,24 @@ struct App : implements<App, IFrameworkViewSource, IFrameworkView>
                 char text[64];
                 std::snprintf(text, sizeof(text), "CharacterReceived code=%u", args.KeyCode());
                 record(text);
+            });
+            window.Dispatcher().AcceleratorKeyActivated([](CoreDispatcher const &, AcceleratorKeyEventArgs const &args) {
+                auto status = args.KeyStatus();
+                char text[160];
+                std::snprintf(text, sizeof(text), "Accelerator type=%d vk=%d scan=%u extended=%d repeat=%u menu=%d down=%d released=%d",
+                              (int)args.EventType(), (int)args.VirtualKey(), status.ScanCode, (int)status.IsExtendedKey,
+                              status.RepeatCount, (int)status.IsMenuKeyDown, (int)status.WasKeyDown, (int)status.IsKeyReleased);
+                record(text);
+                /* what a handled accelerator event holds back: the key-down of X, the character y, the key-up of Z */
+                auto type = args.EventType();
+                int vk = (int)args.VirtualKey();
+                if ((type == CoreAcceleratorKeyEventType::KeyDown && vk == 'X') ||
+                    (type == CoreAcceleratorKeyEventType::Character && vk == 'y') ||
+                    (type == CoreAcceleratorKeyEventType::KeyUp && vk == 'Z'))
+                {
+                    args.Handled(true);
+                    record("Handled");
+                }
             });
             window.InputEnabled([](CoreWindow const &, InputEnabledEventArgs const &args) {
                 record(args.InputEnabled() ? "InputEnabled=1" : "InputEnabled=0");
