@@ -1,7 +1,9 @@
 # Generic rights in descriptors, and rights that imply others (BXSRV-1, BXSRV-6)
 
 Design, 2026-12-16, accepted by the Session 0 review with three changes (C1 to C3, worked in below). Part 1 (the check) is
-written: Wine `claude/bxsrv1-generic-aces`. Part 2 (the stored form) is not. On top of B297 (Wine `claude/b293-system-token-2` ee123767).
+Wine `claude/bxsrv1-generic-aces` fdc78e1d, accepted. Part 2 (the stored form) is Wine `claude/bxsrv1-stored-form`, on part 1 and on
+the checks of an ACL's sizes (BXSRV-7), since it copies every DACL by the size the ACL gives. Both on top of B297 (Wine
+`claude/b293-system-token-2` ee123767).
 
 ## What Windows does
 
@@ -103,9 +105,10 @@ All 24 measured types already have Windows' mapping in the server, so no mapping
 - **Our own descriptors.** Those the server or our programs give processes and threads may have been written for the old order. Each
   one has to be read; where one allows 0x400 and means 0x1000 too, it must say so.
 - **Descriptors already in the registry** are mapped when a key's `#sd=` line is loaded, and saved mapped later (C3). The check mapped
-  them before, so access does not change. One load and save is to be tested.
-- **`SYNCHRONIZE` on those five types.** An entry that gives it by hand loses it. Whether Windows then refuses an open that asks for it is
-  to be measured before part 2.
+  them before, so access does not change (tested, see below).
+- **`SYNCHRONIZE` on those five types.** An entry that gives it by hand loses it. Measured on Windows 11 with an entry of 0x1fffff: an
+  open or duplicate that asks for it is refused (error 5) for a section, a token and a key. Assumed, not measured, for a keyed event
+  and a completion packet; their stored masks are measured like the others.
 - **Session 0 and a user's server of different versions** do not occur: they come from one build.
 
 ## Tests
