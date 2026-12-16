@@ -10860,6 +10860,10 @@ window KeyUp either (Windows 10 19045, `tests/uwp/u1_1`, present mode). A handle
 key-down raises neither KeyDown nor a character, only KeyUp (also measured; Wine branch `claude/accelerator-handled`
 9e857b33 takes the character TranslateMessage posted out of the queue, and no other key's).
 
+Known difference (from review, not seen in a test): characters are matched to the handled key by lParam. If the same key
+is pressed twice and both characters are queued before the first key-down is dispatched, a handled first press also takes
+the second press's character, even when the second key-down is not handled.
+
 Of the system characters only Alt+Space goes on to DefWindowProc: our choice for a window without a menu bar, not measured. For any other it tracked the menu, after which
 winex11 synchronized the keyboard state and released injected keys early (5 of 6 x86 probe runs).
 
@@ -10874,3 +10878,92 @@ read-back. `SetSecurity` now fails when an older descriptor can neither be repla
 Other servers and other files are unchanged. Details and limits: `docs/STORED_FILE_DESCRIPTORS.md`.
 
 Test: suite section `s0_stored_sd`.
+
+## twinapi.appcore: DataTransferManager of a view (UWP, Wine branch `claude/data-transfer-manager` e66931cf, 2026-12-16)
+
+The Calculator's graphing page calls `DataTransferManager.GetForCurrentView`, which was a stub (E_NOTIMPL).
+
+- `dlls/twinapi.appcore/data_transfer.c`: one manager per view, whose handlers are kept (`ERROR_NOT_FOUND` on a thread
+  without a view); `IDataTransferManagerStatics2.IsSupported` is FALSE, so an application that asks hides its share
+  button; `ShowShareUI` fails with RPC_E_SERVERCALL_RETRYLATER. There is no share pane.
+- Tests: `tests/twinapi.c`, 147 checks, 0 failures on x86_64 and i386. On Windows 11 (x64) the new checks pass; two older
+  `AppInstance` checks fail there (lines 587 and 592, 0xd0000225).
+
+## wintypes: ApiInformation answers instead of failing (UWP, Wine branch `claude/api-information` 9e04ca55, 2026-12-16)
+
+`IsTypePresent`, the member checks (except `IsMethodPresent`) and `IsApiContractPresent` with a minor version returned
+E_NOTIMPL, which an application sees as an exception.
+
+- `dlls/wintypes/main.c`: a type is present when it is a registered runtime class or a known contract. Interfaces,
+  structures, enumerations and all members are reported as not present (no complete metadata to look them up in; Windows
+  has it): an application takes its fall-back path. A name outside `Windows.` fails with APPMODEL_ERROR_NO_PACKAGE in a
+  process without a package, as measured. `FoundationContract` 4 is added.
+- Tests: `tests/wintypes.c`, 1485 checks, 0 failures on x86_64 and i386 (12 still todo), 0 failures on Windows 11 (x64).
+
+## dxgi: the matrix of a composition swapchain (UWP, Wine branch `claude/swapchain-matrix` 22d2afec, 2026-12-16)
+
+The Calculator's graph control calls `IDXGISwapChain2::SetMatrixTransform` after it creates its swapchain and stops at
+a failure; it was a stub (E_NOTIMPL).
+
+- `dlls/dxgi/swapchain.c`, `dxgi_private.h`: `SetMatrixTransform` and `GetMatrixTransform` of a D3D11 composition
+  swapchain keep a matrix that scales and translates (any values, kept over `ResizeBuffers`; identity at first). Skew,
+  and a swapchain of a window, give DXGI_ERROR_INVALID_CALL. Measured on Windows 11.
+- Known gap: DirectComposition visuals do not apply the matrix (a FIXME says so when it is not the identity).
+  XamlShim's SwapChainPanel reads and applies it. D3D12 swapchains still have the stub.
+- Test: `test_swapchain_matrix` in `dlls/dxgi/tests/dxgi.c`, 29 checks pass on x86_64 and i386 (wexgpo3, Xvfb). The
+  module's other 67 failures there are the same without the change.
+
+## windows.graphics: DisplayInformation of a view (UWP, Wine branch `claude/display-information` 56ee9743, 2026-12-16)
+
+The Calculator's graph control reads the display's scale and DPI; `DisplayInformation.GetForCurrentView` was a stub.
+
+- `dlls/windows.graphics/display.c` (new), `main.c`, `private.h`, `Makefile.in`: one object per view.
+  `GetForCurrentView` on a thread without a view fails with ERROR_NOT_FOUND and `AutoRotationPreferences` is 0, as
+  measured on Windows 11. The values inside a view were not compared with Windows.
+- Known gaps: the events accept handlers and never raise them; `IDisplayInformation5` is missing.
+- Test: `tests/graphics.c`, 14 checks, 0 failures on x86_64, i386 and Windows 11.
+
+## d3d11: ID3D11Texture2D1 and ID3D11RenderTargetView1 (Wine branch `claude/d3d11-3-texture` c7ddaa8f, 2026-12-16)
+
+The Calculator's graph asks its swapchain for an `ID3D11Texture2D1` and creates both kinds of object. Without them its
+set-up failed half way and the Calculator crashed when Graphing opened.
+
+- `dlls/d3d11/texture.c`, `view.c`, `device.c`: all textures and render target views answer the newer interface;
+  `CreateTexture2D1` and `CreateRenderTargetView1` are implemented.
+- Known gaps: texture layouts other than UNDEFINED and plane slices other than 0 are refused (E_INVALIDARG).
+  `CreateTexture3D1`, `CreateShaderResourceView1` and `CreateUnorderedAccessView1` are still stubs.
+- Test: `test_create_texture2d1` in `dlls/d3d11/tests/d3d11.c`, 21 checks pass on x86_64, i386 and Windows 11. The whole
+  module has 0 failures on x86_64 and i386, as without the change (wexgpo3, Xvfb).
+
+## msxml6: Windows.Data.Xml.Dom; msxml3: the parser's end of document (UWP, Wine branch `claude/xml-dom` 00015e46, 2026-12-16)
+
+The Calculator's graphing engine reads an equation's MathML with `Windows.Data.Xml.Dom.XmlDocument`, which did not
+exist: every equation was marked as wrong. With it, x^2 is drawn.
+
+- `dlls/msxml6/xmldom.c`, `classes.idl` (new), `msxml6.spec`, `Makefile.in`: `XmlDocument` and `XmlLoadSettings`, a
+  WinRT layer over the module's own documents. A node is the same object each time it is asked for; one lock covers all
+  use, as the implementation below is not thread safe. Error codes as measured on Windows 11.
+- `dlls/msxml3/domdoc.c`, `node.c`, `element.c`, `msxml_private.h`: `importNode` and `normalize` are implemented; a
+  version 6 document reports a prohibited DTD as 0xc00ce584 and, when it preserves white space, writes no line breaks
+  around its top level nodes; a shallow copy of an element with children is written `<a/>`; `substringData` past the end
+  fails.
+- `dlls/msxml3/saxreader.c`: anything but comments and processing instructions after the root element is an error (it was
+  ignored). The text buffer is terminated after it is compacted and after an entity's value is inserted; the parser could
+  read old text behind the end of the document.
+- Effect outside UWP: every MSXML user now gets an error for a document with trailing garbage, as on Windows. One parser
+  serves all entry points, so `loadXML`, `load` (file, stream, byte array), `IPersistStreamInit::Load` and the SAX
+  reader's `parse` all refuse it, in msxml3 and msxml6. Measured on Windows 11 for msxml3 itself (DOMDocument30,
+  SAXXMLReader30) and msxml6, x64 and x86, with the same documents: white space, comments and processing instructions
+  after the root element are accepted; text, CDATA and character references give 0xc00ce556, a second element
+  0xc00ce555, an end tag 0xc00ce552.
+- `dlls/msxml3/domdoc.c` (branch `claude/xml-epilog-test` 29c568d1, on top): a document that fails to load from a stream
+  or a byte array reports the parser's error, and `load` from a stream returns S_FALSE; both were E_FAIL, which a caller
+  that checks only for failed HRESULTs took for a broken stream. 11 old todos in the msxml3 and msxml6 tests are gone.
+- Differences left: SAXXMLReader60 gives its own codes on Windows (0xc00cee2d for text, 0xc00cee3a for the rest; Wine
+  gives those of version 3); a NUL character after the root element in a file is refused on Windows (0xc00ce508), not here.
+- Known gaps: an unclosed element gives another error code than Windows; an attribute that replaces another keeps its
+  place (Windows puts it last); `SaveToFileAsync`, `LoadFromUriAsync`, `LoadFromFileAsync` and setting `Prefix` are stubs.
+- Tests: `dlls/msxml6/tests/xmldom.c`, 915 checks, 0 failures on x86_64 and i386 (2 todo) and on Windows 11 (x64 and
+  x86). The other msxml3 and msxml6 tests (domdoc, xmldoc, schema, saxreader) have 0 failures, as before; one todo is gone.
+  `test_content_after_root` in `dlls/msxml3/tests/saxreader.c` covers the entry points above (the file case was
+  measured by script only).
