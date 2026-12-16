@@ -145,8 +145,8 @@ x86 (`run-wine-lifecycle.sh` runs application `ViewStorage` after the applicatio
   `windows.media.speech` (copied to `dlls/windows.storage/vector.c`). Upstream Wine (checked 2026-11-13) has no
   `StorageFile`, `FileIO` or `DataReader`.
 
-Not done: thumbnails, `Properties`, queries
-(`CreateFileQuery`), streamed files, `KnownFolders`, pickers. The operations finish on the calling thread (the
+Not done: `Properties`, streamed files. Thumbnails, queries, `KnownFolders` and pickers came later (sections below).
+The operations finish on the calling thread (the
 returned asynchronous object is already completed); the recycle bin is not used by `DeleteAsync`.
 
 ### File streams (measured on Windows, pass on Wine)
@@ -246,6 +246,28 @@ branch `claude/storage-thumbnails`), on a text file, a folder, a 300x200 bitmap 
 
 The thumbnails Windows keeps in its cache can differ (another size, PNG data); the probe asserts only what it makes
 itself. On Wine the icon comes from the shell's image lists and a picture is read with WIC.
+
+### Pickers (measured on Windows, pass on Wine)
+
+16 more checks (172 in `expected-storage.txt`), measured on Windows 11 build 26300 at x64 and x86 on 2026-12-15 (Wine
+branch `claude/storage-pickers`). This mode has no window, so the probe checks the properties and that a pick fails
+without one; the dialogs themselves are driven in the Wine module test (`test_Pickers`, an unpackaged program that
+gives its window with `IInitializeWithWindow`). What Windows does:
+
+* Defaults: list view, the documents library, empty commit text, settings identifier and file types. The filter is
+  a `Pickers.FileExtensionVector` and the save choices a `Pickers.FilePickerFileTypesOrderedMap`.
+* A file type is `*` or an extension with one dot (`.txt`, `.`, `.t xt`); `txt`, `*.txt`, an empty string and
+  `.tar.gz` are `0x80070057` from `Append`, `InsertAt` and `SetAt`; `ReplaceAll` checks nothing. The save choices
+  refuse `*`, and an empty list is `0x80004005`.
+* The save choices append on every insert: a name given again is a second entry, `Lookup` and `Remove` find the
+  first one. They are not iterable (`First` is `0x80004002`) and `GetView` is `0x80004001`.
+* A view mode over `Thumbnail` and a start location outside the ten (`Unspecified` included) are `0x80070057`;
+  commit text, settings identifier and the suggested name take any string; `DefaultFileExtension` is checked and kept.
+* An open picker with no file types and a save picker with no choices fail in the call (`0x80004005`); a folder
+  picker needs none. With file types but no window the call returns and the operation fails with `0x80070578`.
+
+An earlier measuring pass read some values before the call that set them (MSVC evaluates arguments right to left);
+the checks set and read in separate statements.
 
 ## Package resources (U1.6, measured on Windows, passes on Wine)
 
