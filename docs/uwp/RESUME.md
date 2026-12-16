@@ -60,7 +60,7 @@ session), which is under the stream commit on `development`. Different DLLs, but
    (2026-12-15, Wine `claude/appdata-mapchanged`); `IStorageItem2` (`GetParentAsync`, `IsEqual`) and the publisher
    cache folders (2026-12-15, Wine `claude/storage-item2`); file, folder and item queries without an indexer
    (2026-12-15, Wine `claude/storage-queries`); thumbnails (2026-12-15, Wine `claude/storage-thumbnails`).
-5. `Windows.UI.Xaml`: `PLAN_XAML.md`. **Not started on purpose**, see the decisions below.
+5. `Windows.UI.Xaml`: `PLAN_XAML.md`. Runs on XamlShim; parity work on the Calculator since 2026-12-15 (`tests/uwp/lab-helpers/calc-parity.c` captures the same steps on Windows and Wine).
 6. After UWP: the Copilot MSI (`E:\CopilotStableEnterpriseX64.msi`), then the Office installers from `E:` (2013, 2016,
    2021, 2024; success is: installer completes, Word opens and saves a document; media and keys stay out of the
    repository).
@@ -68,7 +68,7 @@ session), which is under the stream commit on `development`. Different DLLs, but
 ## Open decisions for the owner
 
 * Next piece (2026-11-21): MRT/PRI (U1.6), suspend/resume (U1.1c) and the installer signature check (`SIGNATURE_CHECK.md`: `appxsip`, `wexappx`; two Wine branches wait for a merge) are done. Left then: the consent window for packages and the server-side compatibility gate (both done since), then the smaller storage gaps (thumbnails, file queries, `KnownFolders`, pickers, `GetParentAsync`). The XAML track runs on XamlShim 0.3.3 (Calculator flows pass); `tests/uwp/calculator/README.md` and `GAPS.md` are current.
-* XAML (`PLAN_XAML.md`): is the Calculator the first target and may the installed Store package be used as a test
+* XAML (`PLAN_XAML.md`), decided by the owner 2026-12-15: the Calculator is the first target, the installed Store package may be the test oracle, a .NET dependency is acceptable if the native route stalls. The questions were: is the Calculator the first target and may the installed Store package be used as a test
   oracle; is a .NET dependency acceptable if the native route stalls; XAML before or after Copilot and Office.
 
 ## Things that expire or need care
