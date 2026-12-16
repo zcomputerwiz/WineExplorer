@@ -10859,3 +10859,16 @@ E_NOTIMPL, which an application sees as an exception.
   has it): an application takes its fall-back path. A name outside `Windows.` fails with APPMODEL_ERROR_NO_PACKAGE in a
   process without a package, as measured. `FoundationContract` 4 is added.
 - Tests: `tests/wintypes.c`, 1485 checks, 0 failures on x86_64 and i386 (12 still todo), 0 failures on Windows 11 (x64).
+
+## dxgi: the matrix of a composition swapchain (UWP, Wine branch `claude/swapchain-matrix` 22d2afec, 2026-12-16)
+
+The Calculator's graph control calls `IDXGISwapChain2::SetMatrixTransform` after it creates its swapchain and stops at
+a failure; it was a stub (E_NOTIMPL).
+
+- `dlls/dxgi/swapchain.c`, `dxgi_private.h`: `SetMatrixTransform` and `GetMatrixTransform` of a D3D11 composition
+  swapchain keep a matrix that scales and translates (any values, kept over `ResizeBuffers`; identity at first). Skew,
+  and a swapchain of a window, give DXGI_ERROR_INVALID_CALL. Measured on Windows 11.
+- Known gap: DirectComposition visuals do not apply the matrix (a FIXME says so when it is not the identity).
+  XamlShim's SwapChainPanel reads and applies it. D3D12 swapchains still have the stub.
+- Test: `test_swapchain_matrix` in `dlls/dxgi/tests/dxgi.c`, 29 checks pass on x86_64 and i386 (wexgpo3, Xvfb). The
+  module's other 67 failures there are the same without the change.
