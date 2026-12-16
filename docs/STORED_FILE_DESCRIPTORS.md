@@ -77,7 +77,7 @@ and copying its code into `server/` would make the wineserver GPL-3.0; no Samba 
 | Namespace and writer | `security.`, written as root (`become_root`) | `user.` (the server is not root), so a MAC is needed (below) |
 | Integrity | none beyond the hashes; the namespace is the protection | HMAC with a machine key (session 0) |
 | Use | enforcement and read-back (smbd checks access against the stored ACL) | read-back only; enforcement stays by mode (owner, 2026-12-12) |
-| Setting an ACL | maps to POSIX first, then re-reads and stores with new hashes | the same order: `sd_to_mode`, `fchmod`, then the attribute bound to the new mode |
+| Setting an ACL | maps to POSIX first, then re-reads and stores with new hashes | the same order, except that the owner's write bit goes last (B292, below) |
 | Rename | nothing; the xattr moves with the inode | the same |
 | Size | reads grow to 64 KiB; no write check | at most 64 KiB; a larger one is not stored and is logged |
 | Inheritance at create | smbd computes the child's SD from the parent's stored one and stores it | the same, from a valid stored parent only (step 2) |
@@ -344,3 +344,42 @@ intermediate parents equals the host's. `advapi32:security` (root prefix, both w
 Rows: `docs/probe-results/host-win11-store-{leaf,gen,gen2,inh,inh2}-20261213.txt`;
 `wine-store-round12-s0-20261213.txt` (the 1219 server), `wine-store-round13-s0-20261213.txt` (the server fix, 1219
 advapi32), `wine-store-round14-s0-20261213.txt` (both fixes).
+
+## Modes without the owner's read or write bit (B292, 2026-12-16)
+
+Linux checks the inode's mode for `user.*` attributes, also for the owner and through an open descriptor: without the
+owner's write bit `fsetxattr` and `fremovexattr` give `EACCES`, without the read bit `fgetxattr` does. So the descriptor of
+a file with an empty or deny-all DACL was never stored (6 of 16 writes in the `advapi32:security` trace), could not have
+been read, and an older one for the same mode could not be removed.
+
+- **Set:** the first `fchmod` keeps the owner's write bit, the descriptor is written bound to the final mode, and the last
+  `fchmod` sets that mode. A file without the bit already, and a new file, get it for the write only.
+- **Read:** a file without the owner's read bit whose attribute list has `user.WINESD` gets the bit for the read only.
+- **A failed write** is logged and the mode's descriptor is read back. If an older descriptor can then not be removed and
+  would still be taken for the file's, `SetSecurity` fails (access denied).
+
+What is lent: the owner's read or write bit, never a group or other bit, on files and directories session 0's account owns.
+
+Who can see or use the window:
+
+- Session 0's programs: their opens go through the one server, which handles a request at a time. Native code of that
+  account that opens the path itself can get in, and could as well `chmod` the file.
+- Users' servers on the shared machine root run under other accounts. They can see the owner's bit in `stat` for a moment
+  and gain no access from it.
+- A directory watch may report more attribute changes than before.
+
+**A server killed in the window** leaves the bit behind. The next read-back finishes the change when the file has exactly
+owner read and/or write more than the descriptor was written for, everything else of the binding and the MAC are right, and
+the stored DACL does not give the owner those bits. Two limits, open for the review:
+
+- Recovery is on read-back, not on open: until then session 0's programs can open the file by its mode. Checking at open
+  would cost every open of session 0 an attribute probe, and the file is already open in Linux when the server can check.
+- A file left with the write bit only (0200, killed during a write) cannot be opened for READ_CONTROL by name, so a read-back
+  by name does not reach it (measured: error 5).
+
+A deliberate `chmod u+w` on such a file, or clearing its read-only attribute, looks the same and is undone by the next
+read-back. On Windows neither attribute nor mode would give the owner the access its DACL denies.
+
+Test: suite section `s0_stored_sd` (`scripts/probe-stored-sd.c` mode `locked`; its rows are the same on Windows 11 at both
+widths). The kill was run in the lab with strace's `inject=fchmod:signal=SIGKILL`, at a create's and at a read-back's last
+`fchmod`.
