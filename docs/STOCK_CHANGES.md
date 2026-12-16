@@ -10839,7 +10839,7 @@ those, `wayland_surface_update_scale`'s own property, FindWindowEx and post call
 
 ## ieframe: a shortcut's properties can be open several times, and while it is saved (B299, 2026-12-16)
 
-`dlls/ieframe/intshcut.c`; Wine branch `claude/b299-shortcut-storage` 3ee88b5c. A general Wine gap, not tied to this shell.
+`dlls/ieframe/intshcut.c`; Wine branch `claude/b299-shortcut-storage` 7e126315. A general Wine gap, not tied to this shell.
 
 - The InternetShortcut object keeps its FMTID_Intshcut property storage open for its whole life. `Load` and `Save` use it;
   before, each opened it again exclusively and failed with STG_E_ACCESSDENIED while a caller held it.
@@ -10847,8 +10847,13 @@ those, `wayland_surface_update_scale`'s own property, FindWindowEx and post call
   succeeds any number of times in any mode, refuses writes when it was opened with STGM_READ, and stays usable after the
   shortcut is released.
 - As measured on Windows 11: `Create` and the storage's `DeleteMultiple` and `Revert` return E_NOTIMPL, `Delete` returns
-  STG_E_ACCESSDENIED. Other property sets are passed to ole32 as before (Windows handles them like this one).
-- `Save` writes an icon file or index only when it is set; with only an index it passed a missing string on.
+  STG_E_ACCESSDENIED.
+- Known gap: only FMTID_Intshcut is covered. Windows treats the other property sets the same way (measured with
+  FMTID_InternetSite and an unknown FMTID: they open on a new shortcut, also twice at once, with the same answers from
+  `Create` and `Delete`); here they still go to ole32, so a set that was never created does not open, and an open one
+  cannot be opened again. `Enum` is still a stub (Windows lists FMTID_Intshcut and FMTID_InternetSite).
+- `Save` writes an icon file or index only when it is set; with only an index it passed a missing string on. An index
+  above 32767 is no longer truncated.
 - Why: WiX's internet shortcut action holds the storage while it saves, so the Node.js installer was rolled back.
 - Test: `test_open_properties` in `dlls/ieframe/tests/intshcut.c`. `intshcut` has 316 checks, 0 failures, on x86_64 and
   i386 and on Windows 11 x64 and x86. The `ie` and `webbrowser` tests need Gecko, which the lab prefix does not have; they
