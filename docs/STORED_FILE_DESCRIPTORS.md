@@ -127,7 +127,8 @@ and copying its code into `server/` would make the wineserver GPL-3.0; no Samba 
 
 ### Enforcement stays by mode
 
-`check_access` and the open path keep using the mode and the Unix owner and group, as now. The stored descriptor is used
+`check_access` and the open path keep using the mode and the Unix owner and group, as now (one exception, B300: an open for
+`READ_CONTROL` or `WRITE_DAC` alone that the mode has already refused, `docs/OWNER_RIGHTS_FILES.md`). The stored descriptor is used
 for `get_file_security` / `NtQuerySecurityObject`, `GetEffectiveRightsFromAcl` on what is read back, and inheritance at
 creation (below). It never grants or denies an open. A descriptor that cannot be expressed in mode bits (a service SID
 with 0x1301bf) is stored for read-back and approximated by `sd_to_mode` for enforcement, as now; the approximation is

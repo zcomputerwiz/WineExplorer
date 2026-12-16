@@ -10928,6 +10928,40 @@ Other servers and other files are unchanged. Details and limits: `docs/STORED_FI
 
 Test: suite section `s0_stored_sd`.
 
+## server: a folder is created and opened whatever its descriptor gives the creator (BXSRV-4, Wine branch `claude/bxsrv4-locked-folder-2` ac1c216c, on B292's a0f94e3b, 2026-12-16)
+
+- `server/fd.c` (`open_fd`, `open_new_locked_dir`): a directory whose mode lacks the owner's read bit is made with it, opened, and the bit
+  taken away. If that fails the new directory is removed. An existing directory is never changed. On a file system that does not keep
+  Unix modes (FAT, a Windows drive under WSL) nothing is taken away, as before.
+  Limit: a file system that shows 0700 for every directory and refuses `chmod` (expected of ntfs-3g with `umask=077`, not checked)
+  is not recognized when the wanted mode is 0300; the create then fails there and the new directory is removed.
+- `server/sysrun.c`, `server/sysrun.h`: `sysrun_rmdir`, like its siblings.
+- `scripts/probe-create-locked.c`; suite section `s0_owner_rights`.
+
+## server: a new file inherits from a folder its owner cannot list (BXSRV-3, Wine branch `claude/bxsrv3-inherit-unreadable` 640acc7f, on B300, 2026-12-16)
+
+- `server/stored_sd.c`: session 0 reads the parent's stored descriptor through an `O_PATH` descriptor when the parent has no read bit
+  for its owner; it took the refusal for "no stored descriptor", and the new file got the default mode. No read is tried, and no warning
+  logged, when the read bit and the attribute are both missing.
+- `server/fd.c`, `server/file.h`: `path_fd_is_safe`, the file system list and the `/proc` comparison taken out of B300's `open_for_owner`.
+- `docs/INHERIT_UNREADABLE_PARENT.md`; suite section `s0_stored_sd`.
+
+## server, kernelbase, advapi32: a file's owner may always read and set its descriptor (B300, Wine branch `claude/b300-owner-rights` 4d8726fb, on B292's a0f94e3b, 2026-12-16)
+
+- `server/fd.c`: after an open for `READ_CONTROL`, `WRITE_DAC` or `MAXIMUM_ALLOWED` alone failed with `EACCES`, `open_for_owner` tries an
+  `O_PATH` descriptor for a file of the server's own account. `struct fd` keeps the rights as a limit (`owner_limit`).
+- `server/token.c`: `check_object_access` applies that limit before the object's descriptor.
+- `server/fd.c`, `file.c`, `change.c`, `mapping.c`, `session0_xproc.c`: requests that check no right on the handle are refused on
+  such a file (rename, link, ioctls, setting information, flush, locks, change notifications, mappings, duplicates for another
+  server).
+- `server/file.c`, `stored_sd.c`: `chmod` and the `user.WINESD` calls go through `/proc/self/fd/N` for an `O_PATH` descriptor.
+- `dlls/kernelbase/security.c`, `dlls/advapi32/security.c`: `Get`/`SetFileSecurity` and `Get`/`SetNamedSecurityInfo` no longer ask for
+  `SYNCHRONIZE`. With no information asked for, all but `GetNamedSecurityInfo` now fail with error 5, as on Windows.
+
+Design, Windows measurements and the accepted differences: `docs/OWNER_RIGHTS_FILES.md`.
+
+Test: `advapi32:security` (`test_file_owner_rights`), suite section `s0_owner_rights`.
+
 ## twinapi.appcore: DataTransferManager of a view (UWP, Wine branch `claude/data-transfer-manager` e66931cf, 2026-12-16)
 
 The Calculator's graphing page calls `DataTransferManager.GetForCurrentView`, which was a stub (E_NOTIMPL).

@@ -205,6 +205,7 @@ s0_link2         s0_base            n   s0
 s0_programs      s0_base            n   s0
 s0_service       s0_base            n   s0
 s0_stored_sd     s0_base            n   s0
+s0_owner_rights  s0_base,c5_build   n   s0
 s0_bridge        s0_base            n   s0
 s0_xproc         s0_base            n   s0
 s0_reverse       s0_base,c4_build   n   s0
@@ -5123,7 +5124,7 @@ el_cmd()   # name user arguments-of-cmd.exe: run "cmd.exe /c <arguments>" elevat
     local name="$1" u="$2" args="$3" shown
     el_clean
     bprobe_f "$ROOT/ec.log" "$u" 64 shexec runas 'C:\windows\system32\cmd.exe' 0 "$(winpath $EL/out.ec)" - "raw:/c $args" & ECP=$!
-    shown="$(wait_shown)" || { cat "$ROOT/ec.log" >&2; fail "$name: no consent window"; }
+    shown="$(wait_shown)" || { cat "$ROOT/ec.log.raw" >&2; fail "$name: no consent window"; }   # ec.log is written when it ends
     touch "${shown%.shown}.approve"
     wait "$ECP" || { cat "$ROOT/ec.log.raw" >&2; fail "$name"; }
     grep -q '^shexec=PASS' "$ROOT/ec.log" || { cat "$ROOT/ec.log" >&2; fail "$name: no PASS"; }
@@ -6853,7 +6854,7 @@ for b in 64 32; do
         # are no leftover: the mode stays and the descriptor is ignored.
         for f in set-file set-dir; do
             L="$d/locked-$f.tmp"; BEFORE="$(stat -c '%a' "$L")"
-            for bits in u+r; do
+            for bits in u+r u+w; do  # u+w: reached by name since B300
                 chmod "$bits" "$L"
                 OUT="$(s0_wine "$ROOT/probes/storedsd$b.exe" show "$W\\locked-$f.tmp" | tr -d '\r')" || true
                 [ "${WEX_B292_SHOW:-0}" != 1 ] || { echo "b292 $b left $bits on $f: $(stat -c '%a' "$L") (was $BEFORE)"; echo "$OUT"; }
@@ -6876,9 +6877,124 @@ for b in 64 32; do
         rm -rf "$d"/locked-*.tmp
     done
 done
+# BXSRV-3 (docs/INHERIT_UNREADABLE_PARENT.md): a folder its owner may add to but not list passes on its entries too, as on
+# Windows. By Unix name: ntdll refuses any other name there before the server is asked. Left out: the cases that differ under
+# any parent (nothing to inherit, no traverse)
+ih_rows()   # the by-name rows of the probe's output on stdin, up to the second part of a results file
+{
+    tr -d '\r' | awk '/^==== / { if (n++) exit; next } /^[^ ].*:$/ { c = $0; next } c ~ /nothing to inherit|no traverse/ { next }
+        /^  (file|folder) by (Unix )?name: / { sub( /Unix name/, "name" ); gsub( /ID;/, ";" ); print c $0 }'
+}
+IHW="$(ih_rows < "$SRC/docs/probe-results/inherit-unreadable-20261216.txt")"
+[ "$(wc -l <<<"$IHW")" = 16 ] || fail "BXSRV-3: Windows' rows"
+for b in 64 32; do
+    CC=x86_64-w64-mingw32-gcc; [ $b = 64 ] || CC=i686-w64-mingw32-gcc
+    $CC -O2 -Wall -Wno-format -municode -D_WIN32_WINNT=0x0601 -o "$ROOT/probes/inherit$b.exe" "$SRC/scripts/probe-inherit-unreadable.c" -ladvapi32 -lntdll ||
+        fail "BXSRV-3: cannot build the probe ($b)"
+    chmod 755 "$ROOT/probes/inherit$b.exe"
+    for d in "$SDX" "$SDP"; do
+        W="C:${d#$M/drive_c}"; W="${W//\//\\}"; U="${d//\//\\}"; G=; [ "$d" = "$SDP" ] || G=2
+        OUT="$(s0_wine "$ROOT/probes/inherit$b.exe" "$W\\inherit" unix "$U\\inherit" keep)" || true
+        [ "$(ih_rows <<<"$OUT")" = "$IHW" ] || { diff <(echo "$IHW") <(ih_rows <<<"$OUT") >&2 || true; fail "BXSRV-3: not what Windows inherits ($b-bit, $W)"; }
+        for p in 1 2 3 4 5 6 7; do
+            [ "$(stat -c '%a' "$d/inherit/p$p")" = "${G}330" ] || { ls -la "$d/inherit" >&2; fail "BXSRV-3: the parent's mode changed ($b-bit, $W, p$p)"; }
+        done
+        # no stored descriptor in the parent: the default mode, as in a folder that can be listed, and nothing logged
+        WARN="$(grep -c 'stored descriptor' "$ROOT/session0.log")" || true
+        for m in 300 700; do
+            mkdir "$d/none$m"; chown "$S0U:" "$d/none$m"; chmod g-s "$d/none$m"; chmod $m "$d/none$m"
+            s0_wine "$ROOT/probes/inherit$b.exe" children "$U\\none$m" >/dev/null || true
+        done
+        IHM="$(stat -c '%a' "$d"/none300/{file,folder})" || true
+        [ "${WEX_B292_SHOW:-0}" != 1 ] || echo "bxsrv3 $b $W: no descriptor:" $IHM
+        [ -n "$IHM" ] && [ "$IHM" = "$(stat -c '%a' "$d"/none700/{file,folder})" ] && [ "$(stat -c '%a' "$d/none300")" = 300 ] ||
+            { ls -laR "$d"/none* >&2; fail "BXSRV-3: a parent without a stored descriptor ($b-bit, $W)"; }
+        [ "$(grep -c 'stored descriptor' "$ROOT/session0.log")" = "$WARN" ] || { tail -5 "$ROOT/session0.log" >&2; fail "BXSRV-3: a warning for no stored descriptor ($b-bit, $W)"; }
+        rm -rf "$d/inherit" "$d/none300" "$d/none700"
+    done
+done
 rm -rf "$SDX" "$SDP"
 ok b292_restrictive_descriptors_are_kept_and_the_files_stay_locked
 ok b292_interrupted_changes_are_finished_by_the_next_read_back
+ok bxsrv3_a_folder_its_owner_cannot_list_passes_on_its_entries
+true; ); section_leave $?; fi
+if section s0_owner_rights; then set +e; ( section_enter
+# B300 (docs/OWNER_RIGHTS_FILES.md): the owner of a file may always read and set its descriptor, whatever the DACL says,
+# and gets nothing else by it. The probe's rows are compared with those of Windows 11, for READ_CONTROL, WRITE_DAC and both
+# together, by the owner, by a token that has the owner for deny only, and at low integrity.
+ORD="$M/drive_c/b300"; ORU="/home/$STD/b300"; ORA="/home/$ADM/b300"
+ORW="$SRC/docs/probe-results/host-win11-owner-rights-20261216.txt"
+for b in 64 32; do
+    CC=x86_64-w64-mingw32-gcc; [ $b = 64 ] || CC=i686-w64-mingw32-gcc
+    $CC -O2 -Wall -Wno-format -municode -D_WIN32_WINNT=0x0601 -o "$ROOT/probes/ownerrights$b.exe" "$SRC/scripts/probe-owner-rights.c" -ladvapi32 ||
+        fail "B300: cannot build the probe ($b)"
+    chmod 755 "$ROOT/probes/ownerrights$b.exe"
+done
+or_rows()   # FILTER: one line "case | who | RC WDAC RC|WDAC" for each row of the probe's output on stdin whose case matches
+{
+    tr -d '\r' | awk -v want="$1" '/^[^ ].*:$/ { c = $0; sub( /:$/, "", c ); next }
+        /^  as / && c ~ want { w = $0; sub( /^  as /, "", w ); sub( /:.*/, "", w ); r = ""
+            for (i = 1; i <= NF; i++) if ($i ~ /^(RC|WDAC|RC\|WDAC)=/) { v = $i; sub( /\(.*/, "", v ); r = r " " v }
+            print c " | " w " |" r }'
+}
+or_compare()   # NAME FILTER FILE: the rows must be Windows' ones
+{
+    local want got
+    want="$(or_rows "$2" < "$ORW")"; got="$(or_rows "$2" < "$3")"
+    [ "${WEX_B300_SHOW:-0}" != 1 ] || { echo "b300 $1"; cat "$3"; }
+    [ -n "$want" ] && [ "$want" = "$got" ] || { diff <(echo "$want") <(echo "$got") >&2 || true; fail "B300: $1: not Windows' rights"; }
+    ! grep -q 'as .*: .*RC|SYNC=ok\|as .*WRITE_OWNER=ok' <(tr -d '\r' < "$3" | awk -v want="$2" '/^[^ ].*:$/ { c = $0; sub( /:$/, "", c ) } c ~ want') ||
+        { cat "$3" >&2; fail "B300: $1: more than the two rights"; }
+}
+mkdir -p "$ORD"; chown "$S0U:" "$ORD"; run_as "$STD" mkdir -p "$ORU"; run_as "$ADM" mkdir -p "$ORA"
+# in session 0 the stored descriptor is looked at, so OWNER RIGHTS ACEs count; a user's own file keeps its mode only. Left out:
+# the cases that also give the owner full access, which the mode opens without any look at the DACL (as before B300)
+OR_LOCKED='^(directory, )?(empty DACL|deny all to the owner|deny all to Everyone|full to SYSTEM only)$'
+OR_STORED='^(directory, )?(empty DACL|deny all to the owner|deny all to Everyone|OWNER RIGHTS (allow|deny) (RC|WDAC|RC and WDAC|read data|read data only|nothing)|OWNER RIGHTS inherit-only allow nothing)$'
+for b in 64 32; do
+    s0_wine "$ROOT/probes/ownerrights$b.exe" 'C:\b300' > "$ROOT/or_s0.txt" 2>/dev/null || true
+    or_compare "session 0, $b-bit" "$OR_STORED" "$ROOT/or_s0.txt"
+    as_wine "$STD" "$ROOT/probes/ownerrights$b.exe" "$(winpath "$ORU")" > "$ROOT/or_std.txt" || true
+    or_compare "a standard user, $b-bit" "$OR_LOCKED" "$ROOT/or_std.txt"
+done
+ok b300_owner_reads_and_sets_the_descriptor_as_on_windows
+# BXSRV-4: a folder created with a descriptor that does not let its creator read it (an empty DACL) is created and opened, as on
+# Windows; it was refused, and left behind. The modes stay those of the descriptor, without the bit lent for the open
+LKW="$(cat "$SRC/docs/probe-results/host-win11-create-locked-20261216.txt")"
+for b in 64 32; do
+    CC=x86_64-w64-mingw32-gcc; [ $b = 64 ] || CC=i686-w64-mingw32-gcc
+    $CC -O2 -Wall -Wno-format -municode -D_WIN32_WINNT=0x0601 -o "$ROOT/probes/createlocked$b.exe" "$SRC/scripts/probe-create-locked.c" -ladvapi32 -lntdll ||
+        fail "BXSRV-4: cannot build the probe ($b)"
+    chmod 755 "$ROOT/probes/createlocked$b.exe"
+    for w in s0 std; do
+        for k in "" keep; do
+            if [ $w = s0 ]; then d="$ORD"; OUT="$(s0_wine "$ROOT/probes/createlocked$b.exe" 'C:\b300' $k | tr -d '\r')" || true
+            else d="$ORU"; OUT="$(as_wine "$STD" "$ROOT/probes/createlocked$b.exe" "$(winpath "$ORU")" $k | tr -d '\r')" || true; fi
+            [ "$OUT" = "$LKW" ] || { diff <(echo "$LKW") <(echo "$OUT") >&2 || true; fail "BXSRV-4: not created as on Windows ($b-bit, $w)"; }
+        done
+        # cases 2, 3, 4 and 6 give the creator nothing, case 5 lets it add only
+        LKM="$(stat -c '%a' "$d"/c[2346]-[01d] | sort -u | sed 's/^2//')"; LKA="$(stat -c '%a' "$d"/c5-[01d] | sort -u)"
+        [[ "$LKM" = 0 || "$LKM" = 000 ]] && [[ "$LKA" =~ ^2?3[0-7]0$ ]] || { ls -la "$d" >&2; fail "BXSRV-4: a new folder's mode ($b-bit, $w)"; }
+        [[ "$(stat -c '%a' "$d/existing")" =~ ^2?0+$ ]] || { ls -la "$d" >&2; fail "BXSRV-4: a folder that existed was changed ($b-bit, $w)"; }
+        rm -rf "$d"/c[0-6]-* "$d/existing"
+    done
+done
+ok bxsrv4_a_folder_created_without_rights_for_its_creator_is_opened_as_on_windows
+# accepted difference (R4 of the note): a file that the administrator's elevated program locked. On Windows it belongs to
+# Administrators and the same user's limited program gets nothing; here its Unix owner is the user
+el_up "$ADM"
+el_cmd b300_elevated_lock "$ADM" "$(winpath "$ROOT/probes/ownerrights64.exe") lock $(winpath "$ORA/elevated.tmp")"
+# SYSTEM's rights are those of the machine's group, which the elevated program has and the user's limited ones do not
+[ "$(stat -c '%U %G %a' "$ORA/elevated.tmp")" = "$ADM $GRP 70" ] && ! id -nG "$ADM" | grep -qw "$GRP" || { ls -la "$ORA" >&2; fail "B300: the elevated program did not lock the file"; }
+OUT="$(as_wine "$ADM" "$ROOT/probes/ownerrights64.exe" open "$(winpath "$ORA/elevated.tmp")")" || true
+[ "${WEX_B300_SHOW:-0}" != 1 ] || echo "b300 elevated: $OUT"
+grep -q ' RC=ok(20000) WDAC=ok(40000) RC|WDAC=ok(60000) RC|SYNC=c0000022 ' <<<"$OUT" && grep -q ' READ_DATA=c0000022 WRITE_DATA=c0000022 ' <<<"$OUT" ||
+    { echo "$OUT" >&2; fail "B300: the limited program's rights on a file the elevated one locked"; }
+OUT="$(as_wine "$STD" "$ROOT/probes/ownerrights64.exe" open "$(winpath "$ORA/elevated.tmp")")" || true
+! grep -q '=ok' <<<"$OUT" || { echo "$OUT" >&2; fail "B300: another user opens the file"; }
+el_down "$ADM"
+ok b300_a_file_locked_by_the_elevated_program_gives_its_user_the_two_rights_only
+rm -rf "$ORD" "$ORU" "$ORA"
 true; ); section_leave $?; fi
 if section s0_bridge; then set +e; ( section_enter
 # B167's review (R2): session 0's bridge forwards a static ncalrpc name a session's server lacks (B17: Windows' \RPC
