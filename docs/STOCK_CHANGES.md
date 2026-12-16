@@ -10874,3 +10874,13 @@ Of the system characters only Alt+Space goes on to DefWindowProc: our choice for
 winex11 synchronized the keyboard state and released injected keys early (5 of 6 x86 probe runs).
 
 Test: the present mode of `tests/uwp/u1_1` (39 checks), x64 and x86, 0 failures.
+
+## server: stored descriptors of files without the owner's read or write bit (B292, Wine branch `claude/b292-store-restrictive-sd` a0f94e3b, 2026-12-16)
+
+`server/stored_sd.c`, with its callers in `server/file.c` (`file_set_sd`, `create_file`) and `server/change.c` (`dir_set_sd`),
+session 0's own server and files only. Four commits: the descriptor is written before the mode loses the owner's write
+bit; it is read with the owner's read bit lent for the read; a bit a killed server left behind is taken away by the next
+read-back. `SetSecurity` now fails when an older descriptor can neither be replaced nor removed and would still be read back.
+Other servers and other files are unchanged. Details and limits: `docs/STORED_FILE_DESCRIPTORS.md`.
+
+Test: suite section `s0_stored_sd`.
