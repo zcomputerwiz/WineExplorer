@@ -929,19 +929,17 @@ if [ "$DWM_COMPOSITION" = 1 ] && [ "$ACTION" = apply ]; then
     fi
 fi
 
-# Neither the template nor the machine root may name the setup runner's profile (B221): a new account's prefix would
-# take TEMP, TMP and the shell folders of "wexsetup" until its first graphical logon. Wine builds them for each user.
+# The template must not name the setup runner's profile (B221): a new account's prefix would take TEMP, TMP and the
+# shell folders of "wexsetup" until its first graphical logon. Wine builds them for each user.
+# The machine root is left alone: its user.reg is session 0's own HKCU, not a template (the template is a copy of it,
+# above), and session 0 reads its TEMP, shell folders and ProfileList entry. Stripping them (and then TEMP alone)
+# made an elevated per-machine MSI return 1627 (suite section c7_msi, batch 1237 redo and dae53e05).
 PERSONALIZE="$(dirname -- "$(readlink -f -- "$0")")/personalize-prefix.sh"
 [ -x "$PERSONALIZE" ] || PERSONALIZE=/usr/local/bin/wex-personalize-prefix
 if [ -x "$PERSONALIZE" ]; then
     [ -L "$SKEL_PFX/user.reg" ] || "$PERSONALIZE" --strip "$SKEL_PFX" wexsetup root
-    # the machine root's user.reg is session 0's own HKCU, not a template: its TEMP must name a directory that exists
-    # for every account of the system group (the profile of the setup runner was that directory, B54)
-    mkdir -p "$MACHINE_ROOT/drive_c/windows/temp"
-    chmod 1777 "$MACHINE_ROOT/drive_c/windows/temp"
-    "$PERSONALIZE" --strip "$MACHINE_ROOT" --temp 'C:\windows\temp' wexsetup
 else
-    echo "Warning: no personalize-prefix helper, the template and machine root may still name wexsetup (B221)" >&2
+    echo "Warning: no personalize-prefix helper, the template may still name wexsetup (B221)" >&2
 fi
 
 # Clean up any leftover profile folders
