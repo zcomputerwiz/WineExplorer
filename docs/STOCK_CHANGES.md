@@ -10847,6 +10847,14 @@ Other servers and other files are unchanged. Details and limits: `docs/STORED_FI
 
 Test: suite section `s0_stored_sd`.
 
+## server: a folder is created and opened whatever its descriptor gives the creator (BXSRV-4, Wine branch `claude/bxsrv4-locked-folder` 5c70f707, on B292's a0f94e3b, 2026-12-16)
+
+- `server/fd.c` (`open_fd`, `open_new_locked_dir`): a directory whose mode lacks the owner's read bit is made with it, opened, and the bit
+  taken away. If that fails the new directory is removed. An existing directory is never changed. On a file system that does not keep
+  Unix modes (FAT, a Windows drive under WSL) nothing is taken away, as before.
+- `server/sysrun.c`, `server/sysrun.h`: `sysrun_rmdir`, like its siblings.
+- `scripts/probe-create-locked.c`; suite section `s0_owner_rights`.
+
 ## server: a new file inherits from a folder its owner cannot list (BXSRV-3, Wine branch `claude/bxsrv3-inherit-unreadable` 640acc7f, on B300, 2026-12-16)
 
 - `server/stored_sd.c`: session 0 reads the parent's stored descriptor through an `O_PATH` descriptor when the parent has no read bit

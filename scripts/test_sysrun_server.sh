@@ -6844,14 +6844,14 @@ for b in 64 32; do
 done
 # BXSRV-3 (docs/INHERIT_UNREADABLE_PARENT.md): a folder its owner may add to but not list passes on its entries too, as on
 # Windows. By Unix name: ntdll refuses any other name there before the server is asked. Left out: the cases that differ under
-# any parent (nothing to inherit, no traverse, a folder under entries for files only)
+# any parent (nothing to inherit, no traverse)
 ih_rows()   # the by-name rows of the probe's output on stdin, up to the second part of a results file
 {
     tr -d '\r' | awk '/^==== / { if (n++) exit; next } /^[^ ].*:$/ { c = $0; next } c ~ /nothing to inherit|no traverse/ { next }
-        /^  (file|folder) by (Unix )?name: / { if (c ~ /files only/ && $1 == "folder") next; sub( /Unix name/, "name" ); gsub( /ID;/, ";" ); print c $0 }'
+        /^  (file|folder) by (Unix )?name: / { sub( /Unix name/, "name" ); gsub( /ID;/, ";" ); print c $0 }'
 }
 IHW="$(ih_rows < "$SRC/docs/probe-results/inherit-unreadable-20261216.txt")"
-[ "$(wc -l <<<"$IHW")" = 14 ] || fail "BXSRV-3: Windows' rows"
+[ "$(wc -l <<<"$IHW")" = 16 ] || fail "BXSRV-3: Windows' rows"
 for b in 64 32; do
     CC=x86_64-w64-mingw32-gcc; [ $b = 64 ] || CC=i686-w64-mingw32-gcc
     $CC -O2 -Wall -Wno-format -municode -D_WIN32_WINNT=0x0601 -o "$ROOT/probes/inherit$b.exe" "$SRC/scripts/probe-inherit-unreadable.c" -ladvapi32 -lntdll ||
@@ -6923,6 +6923,28 @@ for b in 64 32; do
     or_compare "a standard user, $b-bit" "$OR_LOCKED" "$ROOT/or_std.txt"
 done
 ok b300_owner_reads_and_sets_the_descriptor_as_on_windows
+# BXSRV-4: a folder created with a descriptor that does not let its creator read it (an empty DACL) is created and opened, as on
+# Windows; it was refused, and left behind. The modes stay those of the descriptor, without the bit lent for the open
+LKW="$(cat "$SRC/docs/probe-results/host-win11-create-locked-20261216.txt")"
+for b in 64 32; do
+    CC=x86_64-w64-mingw32-gcc; [ $b = 64 ] || CC=i686-w64-mingw32-gcc
+    $CC -O2 -Wall -Wno-format -municode -D_WIN32_WINNT=0x0601 -o "$ROOT/probes/createlocked$b.exe" "$SRC/scripts/probe-create-locked.c" -ladvapi32 -lntdll ||
+        fail "BXSRV-4: cannot build the probe ($b)"
+    chmod 755 "$ROOT/probes/createlocked$b.exe"
+    for w in s0 std; do
+        for k in "" keep; do
+            if [ $w = s0 ]; then d="$ORD"; OUT="$(s0_wine "$ROOT/probes/createlocked$b.exe" 'C:\b300' $k | tr -d '\r')" || true
+            else d="$ORU"; OUT="$(as_wine "$STD" "$ROOT/probes/createlocked$b.exe" "$(winpath "$ORU")" $k | tr -d '\r')" || true; fi
+            [ "$OUT" = "$LKW" ] || { diff <(echo "$LKW") <(echo "$OUT") >&2 || true; fail "BXSRV-4: not created as on Windows ($b-bit, $w)"; }
+        done
+        # cases 2, 3, 4 and 6 give the creator nothing, case 5 lets it add only
+        LKM="$(stat -c '%a' "$d"/c[2346]-[01d] | sort -u | sed 's/^2//')"; LKA="$(stat -c '%a' "$d"/c5-[01d] | sort -u)"
+        [[ "$LKM" = 0 || "$LKM" = 000 ]] && [[ "$LKA" =~ ^2?3[0-7]0$ ]] || { ls -la "$d" >&2; fail "BXSRV-4: a new folder's mode ($b-bit, $w)"; }
+        [[ "$(stat -c '%a' "$d/existing")" =~ ^2?0+$ ]] || { ls -la "$d" >&2; fail "BXSRV-4: a folder that existed was changed ($b-bit, $w)"; }
+        rm -rf "$d"/c[0-6]-* "$d/existing"
+    done
+done
+ok bxsrv4_a_folder_created_without_rights_for_its_creator_is_opened_as_on_windows
 # accepted difference (R4 of the note): a file that the administrator's elevated program locked. On Windows it belongs to
 # Administrators and the same user's limited program gets nothing; here its Unix owner is the user
 el_up "$ADM"

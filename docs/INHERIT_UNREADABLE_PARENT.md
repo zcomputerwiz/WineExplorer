@@ -31,7 +31,7 @@ has no `READ_CONTROL`. The six rows that still differ:
 |---|---|---|---|
 | nothing to inherit (2 rows) | the token's default DACL | made from the mode | the stored descriptors' design, also under a readable parent |
 | no traverse (2 rows) | created (bypass traverse checking) | refused | Linux needs the search bit to create; stricter, not wider |
-| entries for files only: the new folder (2 rows) | created, nobody has access by its DACL | refused, **and the folder stays behind** | BXSRV-4, also under a readable parent |
+| entries for files only: the new folder (2 rows) | created, nobody has access by its DACL | refused, **and the folder stays behind** | BXSRV-4, also under a readable parent; equal to Windows once that is fixed |
 
 With the change, the first of the files-only rows goes from "created with the default mode" to "refused", the same as under a
 readable parent.

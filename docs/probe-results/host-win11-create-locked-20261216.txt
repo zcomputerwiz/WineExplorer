@@ -1,0 +1,39 @@
+no descriptor:
+  folder, FILE_CREATE: 0 info 2, exists
+  folder, FILE_OPEN_IF: 0 info 2, exists
+  file, FILE_CREATE: 0 info 2, exists
+  CreateDirectoryW: ok, exists
+full to the owner:
+  folder, FILE_CREATE: 0 info 2, exists
+  folder, FILE_OPEN_IF: 0 info 2, exists
+  file, FILE_CREATE: 0 info 2, exists
+  CreateDirectoryW: ok, exists
+empty DACL:
+  folder, FILE_CREATE: 0 info 2, exists
+  folder, FILE_OPEN_IF: 0 info 2, exists
+  file, FILE_CREATE: 0 info 2, exists
+  CreateDirectoryW: ok, exists
+deny all to Everyone:
+  folder, FILE_CREATE: 0 info 2, exists
+  folder, FILE_OPEN_IF: 0 info 2, exists
+  file, FILE_CREATE: 0 info 2, exists
+  CreateDirectoryW: ok, exists
+Guests only:
+  folder, FILE_CREATE: 0 info 2, exists
+  folder, FILE_OPEN_IF: 0 info 2, exists
+  file, FILE_CREATE: 0 info 2, exists
+  CreateDirectoryW: ok, exists
+owner may add only:
+  folder, FILE_CREATE: 0 info 2, exists
+  folder, FILE_OPEN_IF: 0 info 2, exists
+  file, FILE_CREATE: 0 info 2, exists
+  CreateDirectoryW: ok, exists
+for files below only:
+  folder, FILE_CREATE: 0 info 2, exists
+  folder, FILE_OPEN_IF: 0 info 2, exists
+  file, FILE_CREATE: 0 info 2, exists
+  CreateDirectoryW: ok, exists
+a folder that exists with an empty DACL:
+  FILE_CREATE: 0xc0000035
+  FILE_OPEN_IF: 0xc0000022
+  afterwards, exists
