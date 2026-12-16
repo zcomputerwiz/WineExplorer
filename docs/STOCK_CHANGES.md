@@ -10847,11 +10847,13 @@ Other servers and other files are unchanged. Details and limits: `docs/STORED_FI
 
 Test: suite section `s0_stored_sd`.
 
-## server: a folder is created and opened whatever its descriptor gives the creator (BXSRV-4, Wine branch `claude/bxsrv4-locked-folder` 5c70f707, on B292's a0f94e3b, 2026-12-16)
+## server: a folder is created and opened whatever its descriptor gives the creator (BXSRV-4, Wine branch `claude/bxsrv4-locked-folder-2` ac1c216c, on B292's a0f94e3b, 2026-12-16)
 
 - `server/fd.c` (`open_fd`, `open_new_locked_dir`): a directory whose mode lacks the owner's read bit is made with it, opened, and the bit
   taken away. If that fails the new directory is removed. An existing directory is never changed. On a file system that does not keep
   Unix modes (FAT, a Windows drive under WSL) nothing is taken away, as before.
+  Limit: a file system that shows 0700 for every directory and refuses `chmod` (expected of ntfs-3g with `umask=077`, not checked)
+  is not recognized when the wanted mode is 0300; the create then fails there and the new directory is removed.
 - `server/sysrun.c`, `server/sysrun.h`: `sysrun_rmdir`, like its siblings.
 - `scripts/probe-create-locked.c`; suite section `s0_owner_rights`.
 
