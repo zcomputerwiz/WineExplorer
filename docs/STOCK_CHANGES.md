@@ -10830,14 +10830,20 @@ crash) and, on top of it, `claude/b293-system-token`. Server protocol unchanged.
   fixed `S-1-5-21-0-0-0-513` for local accounts too (it is still the one without the accounts map); LocalSystem's primary
   group is SYSTEM (B295); its linked token query fails with `STATUS_NO_SUCH_LOGON_SESSION` (B296).
 - `server/process.c`: the default process descriptor's group and first ACE use the same group.
-- `server/object.c` (`set_sd_defaults_from_token`): the generic rights of a default DACL are mapped to the object's type
-  (not inherit-only entries), and a token without a default DACL gives a NULL DACL; it crashed the server (B297).
-- `dlls/ntdll/unix/security.c`: `TokenLogonSid` gives `STATUS_NOT_FOUND` when the token has none (B298); `dlls/wow64/security.c` returns its size, 0.
+  Nothing is migrated: no default DACL names the old group, so only a program that wrote an ACE for its own primary group
+  is affected (such an entry, in a stored file descriptor or in the registry, no longer matches).
+- `server/object.c` (`set_sd_defaults_from_token`): the generic rights of a default DACL are mapped with the object's
+  own mapping, the rights a process or thread implies included (not inherit-only entries), and a token without a
+  default DACL gives a NULL DACL; it crashed the server (B297).
+- `dlls/ntdll/unix/security.c`: `TokenLogonSid` gives `STATUS_NOT_FOUND` when the token has none (B298);
+  `dlls/wow64/security.c` returns its size, 0.
 - `dlls/ntdll/loader.c` (`elevate_token`): nothing to do when there is no linked token.
 - `dlls/advapi32/security.c` (`LookupAccountSidW`): RID 513 of the caller's own machine SID is the computer's "None".
 - `dlls/kernelbase/security.c` (`GetWindowsAccountDomainSid`): only `S-1-5-21-a-b-c[-...]` has an account domain;
   `ERROR_NON_ACCOUNT_SID` for the others, the size untouched (B294).
 - `dlls/advapi32/tests/security.c`: tests for these; `test_token_label` no longer uses a linked token that is not there.
+
+Baseline of `advapi32:security` for later runs: `docs/probe-results/advapi32-security-baseline-20261216.txt`.
 
 Suite: `s0_token` (`st_primary_groups_and_the_system_token_are_as_on_windows`) and `dom_logon`, probe mode
 `system-tier-probe.c token`.
