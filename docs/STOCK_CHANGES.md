@@ -10679,3 +10679,14 @@ buffer's); the trigger is a width past the output at a fractional scale with a s
 120 to 180 conversion makes a 880x520 window (`scripts/lab/hosted-paint-150.sh`, cases h150w, h150w2). Not changed: the
 viewport source is the buffer's 1280 while the destination is the window's full width (a stretch of 1%, Windows has no
 crop at all); the crop itself is stock Wine's.
+
+## ntdll: the volatile per-user variables are set before the user's Environment key is expanded (B221, 2026-12-16)
+
+`dlls/ntdll/unix/env.c` `add_registry_environment` read HKCU\Environment and then HKCU\Volatile Environment, where wineboot
+keeps USERPROFILE, APPDATA and LOCALAPPDATA. A REG_EXPAND_SZ value of the user's Environment key that refers to them was
+therefore expanded against an environment without them and stayed literal (`%USERPROFILE%\AppData\Local\Temp`). Windows'
+Default profile holds TEMP and TMP exactly so, and CreateEnvironmentBlock sets the per-user variables first; the template
+prefix of a new account can then name no profile (B221). The two keys are read in the other order. A value that the two
+keys both define now takes the Environment key's value (before: the volatile key's); they share no name in a prefix that
+wineboot made.
+

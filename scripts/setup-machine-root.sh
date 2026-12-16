@@ -929,6 +929,17 @@ if [ "$DWM_COMPOSITION" = 1 ] && [ "$ACTION" = apply ]; then
     fi
 fi
 
+# Neither the template nor the machine root may name the setup runner's profile (B221): a new account's prefix would
+# take TEMP, TMP and the shell folders of "wexsetup" until its first graphical logon. Wine builds them for each user.
+PERSONALIZE="$(dirname -- "$(readlink -f -- "$0")")/personalize-prefix.sh"
+[ -x "$PERSONALIZE" ] || PERSONALIZE=/usr/local/bin/wex-personalize-prefix
+if [ -x "$PERSONALIZE" ]; then
+    [ -L "$SKEL_PFX/user.reg" ] || "$PERSONALIZE" --strip "$SKEL_PFX" wexsetup root
+    "$PERSONALIZE" --strip "$MACHINE_ROOT" wexsetup
+else
+    echo "Warning: no personalize-prefix helper, the template and machine root may still name wexsetup (B221)" >&2
+fi
+
 # Clean up any leftover profile folders
 rm -rf "$SKEL_PFX/drive_c/users/root" "$SKEL_PFX/drive_c/users/wexsetup"
 chown -R root:root "$SKEL_PFX"
