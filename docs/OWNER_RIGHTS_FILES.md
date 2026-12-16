@@ -1,0 +1,233 @@
+# Owner rights on files: design note (B300)
+
+Status: draft for the Session 0 review. No code yet. Owner's decision, 2026-12-16: "yes, a file's owner should always be
+able to read and reset its permissions, as on Windows".
+
+Related: B274 (`advapi32:security` 3805 and 3883 as a non-root user), B292 and `docs/STORED_FILE_DESCRIPTORS.md` (stored
+descriptors). Line numbers are those of Wine a0f94e3b.
+
+## Summary
+
+- On Windows the owner of a file gets `READ_CONTROL` and `WRITE_DAC` whatever the DACL says, unless the DACL has an
+  OWNER RIGHTS ACE.
+- The server's access check already has that rule (`token_access_check`). Files never reach it, because Linux refuses the
+  `open` first.
+- Proposal: when that `open` fails and only those two rights are asked for, open the file with `O_PATH`, which needs no
+  permission on the file itself, and let the access check decide.
+- No mode bit is lent for the open, so a killed server leaves nothing behind, and the descriptor cannot read or write data.
+
+## What Windows does
+
+`scripts/probe-owner-rights.c`, not elevated, NTFS. Rows: `docs/probe-results/host-win11-owner-rights-20261216.txt`
+(Windows 11
+host) and `docs/probe-results/vm-win10-owner-rights-20261216.txt` (Windows 10 22H2, the lab VM). All rows are the same on both
+systems, 64- and 32-bit.
+
+| DACL | Owner's `READ_CONTROL` | Owner's `WRITE_DAC` |
+|---|---|---|
+| empty; deny all to the owner or Everyone; full to SYSTEM only | yes | yes |
+| OWNER RIGHTS allow `READ_CONTROL` | yes | no |
+| OWNER RIGHTS allow `WRITE_DAC` | no | yes |
+| OWNER RIGHTS allow both | yes | yes |
+| OWNER RIGHTS allow `FILE_READ_DATA`, or an empty mask | no | no |
+| OWNER RIGHTS deny `WRITE_DAC`, both, or only `FILE_READ_DATA` | no | no |
+| OWNER RIGHTS deny both, then full to the owner | no | no |
+| full to the owner, then OWNER RIGHTS deny both | yes | yes |
+| OWNER RIGHTS, inherit-only | yes | yes |
+
+Any OWNER RIGHTS ACE that is not inherit-only removes the implicit grant, even one about another right. After that it is
+an ordinary ACE for the owner, in DACL order. Directories give the same rows.
+
+Other results the design depends on:
+
+- **An opener that is not the owner** (the same user with its own SID for deny only) gets neither right.
+- **A low integrity owner** gets `READ_CONTROL` but not `WRITE_DAC`.
+- **`SYNCHRONIZE` is not included.** `READ_CONTROL|SYNCHRONIZE` is refused, and so is `CreateFile(READ_CONTROL)`, which adds it.
+- **`GetNamedSecurityInfo`, `SetNamedSecurityInfo`, `GetFileSecurity` and `SetFileSecurity` work** on a locked file, so they
+  do not ask for `SYNCHRONIZE`. Wine's do.
+- **`MAXIMUM_ALLOWED`** gives both rights, plus `FILE_READ_ATTRIBUTES` and `DELETE`, which come from the parent directory.
+
+## What Wine does now
+
+1. `open_fd` (`server/fd.c`) opens the file with `O_RDONLY` when no data right is asked for. A mode without the owner's read
+   bit fails with `EACCES`.
+2. A file object has no descriptor when its handle is made (`create_file_obj`), and `check_object_access` grants everything to
+   an object without one. **So the Unix `open` is the only check a file open gets.** Any route around it must check for
+   itself, and must not pass `MAXIMUM_ALLOWED` on: the handle would get every right.
+3. `token_access_check` already gives the implicit owner rights, honours OWNER RIGHTS ACEs as in the table, and gives
+   nothing implicit to a restricted token.
+
+## Proposal
+
+### The open
+
+In `open_fd`, after the open has failed with `EACCES`, a second route is tried only when all of these hold:
+
+- the disposition is `FILE_OPEN` or `FILE_OPEN_IF`;
+- the mapped access asks for nothing beyond `READ_CONTROL`, `WRITE_DAC` and `MAXIMUM_ALLOWED`;
+- `open( name, O_PATH )` succeeds. Linux still checks the search right on every parent directory;
+- `fstat` on that descriptor shows a regular file or directory that belongs to the server's own account;
+- the file is not on a 9p mount (below);
+- `stat` on `/proc/self/fd/N` gives the same device and inode as that `fstat`, so the path the later calls use works (below).
+
+Then the access check runs on that descriptor:
+
+- **Which descriptor is checked:** in session 0 the stored one, if there is a valid one, so that its owner and its OWNER RIGHTS
+  ACEs count. Otherwise the one made from the mode.
+- **Result:** what the check grants, limited to `READ_CONTROL|WRITE_DAC`. Every right asked for by name must be in it, or the open
+  fails with access denied as today.
+- **Low integrity:** `WRITE_DAC` is refused below Medium. Wine's file descriptors carry no label, so the check alone would allow it.
+- **AppContainer tokens:** refused, as today. Windows was not measured for them.
+- **The handle** gets exactly the granted rights, also for `MAXIMUM_ALLOWED`.
+
+The rest of `open_fd` (directory options, sharing, the name) runs unchanged.
+
+### Reading and changing the descriptor through that handle
+
+`fstat` works on an `O_PATH` descriptor. `fchmod`, `fgetxattr`, `fsetxattr`, `fremovexattr` and `flistxattr` give `EBADF`, so the
+server repeats them by the path `/proc/self/fd/N`, which leads to the opened inode, not to the name.
+
+| Right | What it needs | Through `O_PATH` |
+|---|---|---|
+| `READ_CONTROL`, a user's server | the mode and owner | `fstat` |
+| `READ_CONTROL`, session 0 | also the stored descriptor | `listxattr` and `getxattr` on `/proc/self/fd/N`, with B292's read bit lent by `chmod` on the same path |
+| `WRITE_DAC`, a user's server | the new mode | `chmod` on `/proc/self/fd/N` |
+| `WRITE_DAC`, session 0 | the mode, then the stored descriptor, then the final mode (B292's order) | `chmod` and `setxattr` or `removexattr` on `/proc/self/fd/N` |
+
+- **Where:** in `sysrun_fchmod` and the server's xattr helpers (`xattr_fget`, `xattr_fset`, `xattr_fremove`, and the list call in
+  `stored_sd.c`), as a retry after `EBADF`. Their callers and all other descriptors are unaffected.
+- **Permissions are the same as through a normal descriptor:** Linux checks the owner for `chmod`, and the owner's read or write
+  bit for `user.*` attributes.
+- **If `/proc` is not mounted in the server's namespace,** the open fails closed: the `stat` in the list above fails, the
+  descriptor is closed and the caller gets access denied, the same result as today. No handle is made that could not read or
+  change the descriptor later. If `/proc` goes away after the open, the query or change fails. Nothing ever falls back to the
+  file's name.
+
+**Why not the `*at` calls with `AT_EMPTY_PATH`:** `fchmodat2` needs Linux 6.6 and `setxattrat`/`getxattrat` need 6.13, while Debian 13
+ships 6.12. They would be a second path to test, with `/proc` still needed on the kernel we ship.
+
+**Kernel minimum: Linux 3.6** (`O_PATH` is from 2.6.39, `fstat` on it from 3.6), from the kernel's documentation. Measured on 6.18
+only; the suite's VMs cover the shipped 6.12. The server already uses `O_PATH` (`session0_xproc.c`) and `/proc/self/fd`. Where
+`O_PATH` is not defined, opens fail as today.
+
+### DrvFs and other 9p mounts
+
+Measured on `/mnt/c` (WSL 2, 9p, mounted without the `metadata` option) as a plain user:
+
+- A mode never stops an open there: the file reads as 0777, or 0555 when read-only, and `O_RDONLY` succeeds. **The new route is
+  therefore never reached,** and `READ_CONTROL` works as today.
+- `chmod` gives `EPERM` through any kind of descriptor, because the files belong to the mount's uid. Setting a DACL fails as
+  today. This is what gave B274's wrong counts, so every test below runs in a Linux folder.
+- **`/proc/self/fd/N` does not stay on the opened file.** After a rename and a new file under the old name, `getxattr` no longer
+  found the opened file's attribute. On ext4 it did. A `chmod` could then change the wrong file.
+
+Because of the last point the route is refused on 9p (`fstatfs` gives `V9FS_MAGIC`), so a mount with `metadata`, where a mode can stop an
+open, keeps today's behaviour.
+
+### The client libraries: no `SYNCHRONIZE`
+
+This changes every program's calls, not only those on locked files. Four functions open the file by name, through two helpers:
+
+| Function | Helper that adds `SYNCHRONIZE` today |
+|---|---|
+| `GetFileSecurityW`, `SetFileSecurityW` | `open_file`, `dlls/kernelbase/security.c:152` |
+| `GetNamedSecurityInfoW`, `SetNamedSecurityInfoW` | `get_security_file`, `dlls/advapi32/security.c:181` |
+
+**The Windows measurement.** On a file with an empty DACL, as its owner:
+
+- `NtOpenFile` with `READ_CONTROL` succeeds, and with `READ_CONTROL|SYNCHRONIZE` gives `c0000022` (rows `RC` and `RC|SYNC`);
+- `GetNamedSecurityInfo` and `SetNamedSecurityInfo` succeed on the same file (same rows file);
+- `GetFileSecurityW` and `SetFileSecurityW` succeed too (Windows 11 host, 64-bit, one run).
+
+A call that asked for `SYNCHRONIZE` would have been refused, so Windows does not ask for it.
+
+**Effect on other files:** none expected. The helpers open without a synchronous I/O option, and the handle is only used for the
+security query or change and then closed, so nothing waits on it. An open that succeeds with `SYNCHRONIZE` also succeeds without.
+If the helpers kept it, the server would have to grant a right that Windows refuses.
+
+`SetSecurityInfo` opens the parent directory with `READ_CONTROL|SYNCHRONIZE` (`dlls/advapi32/security.c:3502`). Windows' request there was
+not measured, so it stays as it is.
+
+### Why not lend a mode bit, as B292 does
+
+| | Lend the read bit for the open | `O_PATH` (proposed) |
+|---|---|---|
+| Other programs during the open | can open the file for reading | see no change |
+| Server killed in between | leaves the bit. A user's own files have no stored descriptor, so nothing could tell it from a real mode | leaves nothing |
+| What the descriptor can do | read the file's data; only the handle's mask stops it | neither read nor write data |
+| Cost | two `fchmod` and their change notifications per open | one more `open` after a failed one |
+
+Setting a handle up without any Unix descriptor was also considered. It would need the path again for each query, and the
+path may lead to another file by then.
+
+## Crashes and B292
+
+- **The open changes no mode**, so it adds no state that a killed server can leave behind.
+- **A user's server** lends nothing at all: a query needs only `fstat`, a change one `chmod`.
+- **In session 0**, reading the stored descriptor for the check lends the read bit for the read, exactly as a query does today.
+  B292's recovery rule stays as it is: only a single lent bit is taken back.
+- **B292's open case closes** (Q2, a file left with mode 0200 by a kill during a write). The file can be opened by name for
+  `READ_CONTROL`, and reading its descriptor takes the bit back. If the request comes through this route, that happens
+  during the open.
+- A file left with the read bit (0400) opens the normal way, so it is still recovered on read-back and not on open.
+
+## Where it could be less restrictive than Windows
+
+| Risk | Answer |
+|---|---|
+| Data access through the handle | the kernel refuses it on an `O_PATH` descriptor, also after `DuplicateHandle` with more rights |
+| `MAXIMUM_ALLOWED` gives everything (no descriptor on the object) | the granted mask is passed on, not the request |
+| A service in session 0 that is not the owner (all share one Unix account) | the check uses the stored owner, or SYSTEM when there is none |
+| Another account's file | `st_uid` must be the server's own; Linux refuses the `chmod` as well |
+| The client receives the `O_PATH` descriptor | it runs under the same account, which could `chmod` the file itself; another account gains nothing from it |
+
+### Less restrictive than Windows: OWNER RIGHTS on a user's own files
+
+A user's own files have no stored descriptor, so an OWNER RIGHTS ACE set on one is lost when it is set, as it is today. If its DACL
+was meant to keep the owner from reading or changing it, **the owner gets `READ_CONTROL` and `WRITE_DAC` where Windows refuses
+them.** Today that open fails, but only because the mode does not allow it, not because of the ACE.
+
+Closing it takes stored descriptors for users' files. That is the later item of the owner's decision of 2026-12-12 (read-back only,
+no enforcement, per-user keys later). With them, the check above would find the ACE as it does in session 0, with no further change to
+the open. Until then nothing in the mode can tell such a file from one with an empty DACL.
+
+What limits it: the account that gets these rights owns the file in Linux, and can already `chmod` it from any native program. Files
+of session 0 are not affected.
+
+## Still more restrictive than Windows
+
+Not part of this change, and the same as today:
+
+- `FILE_READ_ATTRIBUTES` and `DELETE` on a locked file, which Windows derives from the parent directory;
+- `READ_CONTROL` combined with a data right that the mode does allow, on a file without the read bit (for example
+  `READ_CONTROL|FILE_WRITE_DATA` works on 0200, `READ_CONTROL|FILE_READ_ATTRIBUTES` does not).
+
+An OWNER RIGHTS ACE is also not enforced when the mode lets the file be opened the normal way. That follows from "read-back
+only, no enforcement" (2026-12-12).
+
+## Tests
+
+1. `advapi32:security` as a linked user and in session 0, 64- and 32-bit: 3805 and 3883 pass, no new failures.
+2. `kernel32:file`, `ntdll:file` and `ntdll:directory` as a non-root user, before and after, 64- and 32-bit.
+3. The probe as a user and in session 0, compared with the Windows rows. Expected differences: the parent's two rights, and
+   OWNER RIGHTS on a user's files.
+4. Suite section `s0_owner_rights` (both widths, a user and session 0): an empty DACL can be read and reset by name; data,
+   `SYNCHRONIZE` and `WRITE_OWNER` are refused; `MAXIMUM_ALLOWED` gives exactly 0x60000; the mode is the same before and
+   after; an OWNER RIGHTS deny holds in session 0; an opener that is not the owner is refused.
+5. `SYNCHRONIZE`: new tests in `advapi32:security`, which also run on Windows. On a file with an empty DACL, `NtOpenFile` for
+   `READ_CONTROL` succeeds and for `READ_CONTROL|SYNCHRONIZE` is refused, and all four functions succeed. On an ordinary file all four
+   still work, also for a directory.
+6. B292's write-only retest: kill the server during the write (strace injection, as in B292's lab run), then query by name.
+   The descriptor is right and the mode is back.
+7. The server killed right after the `O_PATH` open: the mode is unchanged.
+8. A server in a mount namespace without `/proc`: the open gives access denied as today, and the mode is unchanged.
+
+## Questions for the review
+
+1. **Stored descriptor in the check.** This would be the first decision that uses it. It is read only for opens that all fail
+   today, and it can refuse as well as allow. I propose yes: without it session 0 could not honour OWNER RIGHTS, nor tell
+   its services apart.
+2. **Less restrictive than Windows:** OWNER RIGHTS on a user's own files, as described above. I propose to accept it until users' files
+   have stored descriptors.
+3. **`MAXIMUM_ALLOWED`** gives the two rights, where Windows gives 0x70080. The alternative is to leave it refused. I propose
+   to include it.
