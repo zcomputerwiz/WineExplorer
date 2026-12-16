@@ -10694,6 +10694,5 @@ into win32u with win_data_mutex held (a heuristic sweep, `NtUser*` calls between
 the B282/B283 class that the 1 s bound on the flush covers): `wayland_keyboard_get_focused_hwnd` (post), `wex_group`,
 `wex_configured`, `wex_focus`, `wex_handle`, `wex_association` (window properties), `WAYLAND_ActivateWindow` (property),
 `wayland_surfaces_choose_scale` (post), `wayland_win_data_release` (style read), `wayland_win_data_create_wayland_surface`
-(`NtUserGetForegroundWindow`; its `update_client_surfaces` call, the same ABBA as this one when a surface changes role, is fixed in the same change: the old surface is retired by `WAYLAND_WindowPosChanging` after the lock,
-), `WAYLAND_WindowPosChanging` (property read, post), `WAYLAND_WindowMessage` (style read), and, besides
+(`NtUserGetForegroundWindow`; its `update_client_surfaces` call, the same ABBA as this one when a surface changes role, is fixed in the same change: the old surface is retired by `WAYLAND_WindowPosChanging` after the lock), `WAYLAND_WindowPosChanging` (property read, post), `WAYLAND_WindowMessage` (style read), and, besides
 those, `wayland_surface_update_scale`'s own property, FindWindowEx and post calls, which stay under the mutex.
