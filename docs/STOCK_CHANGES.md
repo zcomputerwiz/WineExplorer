@@ -10830,6 +10830,10 @@ window KeyUp either (Windows 10 19045, `tests/uwp/u1_1`, present mode). A handle
 key-down raises neither KeyDown nor a character, only KeyUp (also measured; Wine branch `claude/accelerator-handled`
 9e857b33 takes the character TranslateMessage posted out of the queue, and no other key's).
 
+Known difference (from review, not seen in a test): characters are matched to the handled key by lParam. If the same key
+is pressed twice and both characters are queued before the first key-down is dispatched, a handled first press also takes
+the second press's character, even when the second key-down is not handled.
+
 Of the system characters only Alt+Space goes on to DefWindowProc: our choice for a window without a menu bar, not measured. For any other it tracked the menu, after which
 winex11 synchronized the keyboard state and released injected keys early (5 of 6 x86 probe runs).
 
