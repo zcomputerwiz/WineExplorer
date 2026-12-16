@@ -10910,8 +10910,20 @@ exist: every equation was marked as wrong. With it, x^2 is drawn.
 - `dlls/msxml3/saxreader.c`: anything but comments and processing instructions after the root element is an error (it was
   ignored). The text buffer is terminated after it is compacted and after an entity's value is inserted; the parser could
   read old text behind the end of the document.
-- Effect outside UWP: every MSXML user now gets an error for a document with trailing garbage, as on Windows.
+- Effect outside UWP: every MSXML user now gets an error for a document with trailing garbage, as on Windows. One parser
+  serves all entry points, so `loadXML`, `load` (file, stream, byte array), `IPersistStreamInit::Load` and the SAX
+  reader's `parse` all refuse it, in msxml3 and msxml6. Measured on Windows 11 for msxml3 itself (DOMDocument30,
+  SAXXMLReader30) and msxml6, x64 and x86, with the same documents: white space, comments and processing instructions
+  after the root element are accepted; text, CDATA and character references give 0xc00ce556, a second element
+  0xc00ce555, an end tag 0xc00ce552.
+- `dlls/msxml3/domdoc.c` (branch `claude/xml-epilog-test` 29c568d1, on top): a document that fails to load from a stream
+  or a byte array reports the parser's error, and `load` from a stream returns S_FALSE; both were E_FAIL, which a caller
+  that checks only for failed HRESULTs took for a broken stream. 11 old todos in the msxml3 and msxml6 tests are gone.
+- Differences left: SAXXMLReader60 gives its own codes on Windows (0xc00cee2d for text, 0xc00cee3a for the rest; Wine
+  gives those of version 3); a NUL character after the root element in a file is refused on Windows (0xc00ce508), not here.
 - Known gaps: an unclosed element gives another error code than Windows; an attribute that replaces another keeps its
   place (Windows puts it last); `SaveToFileAsync`, `LoadFromUriAsync`, `LoadFromFileAsync` and setting `Prefix` are stubs.
 - Tests: `dlls/msxml6/tests/xmldom.c`, 915 checks, 0 failures on x86_64 and i386 (2 todo) and on Windows 11 (x64 and
   x86). The other msxml3 and msxml6 tests (domdoc, xmldoc, schema, saxreader) have 0 failures, as before; one todo is gone.
+  `test_content_after_root` in `dlls/msxml3/tests/saxreader.c` covers the entry points above (the file case was
+  measured by script only).
