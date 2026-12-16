@@ -10846,3 +10846,41 @@ the B282/B283 class that the 1 s bound on the flush covers): `wayland_keyboard_g
 `wayland_surfaces_choose_scale` (post), `wayland_win_data_release` (style read), `wayland_win_data_create_wayland_surface`
 (`NtUserGetForegroundWindow`; its `update_client_surfaces` call, the same ABBA as this one when a surface changes role, is fixed in the same change: the old surface is retired by `WAYLAND_WindowPosChanging` after the lock), `WAYLAND_WindowPosChanging` (property read, post), `WAYLAND_WindowMessage` (style read), and, besides
 those, `wayland_surface_update_scale`'s own property, FindWindowEx and post calls, which stay under the mutex.
+
+## B291: a new server waits for a session 0 that is stopped or starting (2026-12-16)
+
+- `server/session0.c` (our file), `session0_init`: a launcher-started server that finds no session 0 tries to register
+  for 30 s (`SESSION0_STARTUP_WAIT`, the time it already waited for a busy one), with pauses of 50 ms growing to 500 ms,
+  and says once that it waits. "No session 0" is a missing socket, one that nobody serves, one just bound and not yet
+  opened to users (`session0_absent`), or a link that ended before an answer. An answer, also a refusal, and a socket of
+  another account are final at once. A development server does not wait.
+- The tries for the block of ids go on for 30 s while session 0 gives no answer, and stop at a refusal or when session 0
+  has ended: the next session 0 does not know this server, so it would refuse it.
+- No check changed: the peer's account and group, the answer's validation and the elevation policy are as before.
+
+Test: suite section `s0_reconnect`.
+
+## windows.ui: CoreDispatcher.AcceleratorKeyActivated (UWP, Wine branch `claude/core-accelerator-keys` 50122b66, 2026-12-16)
+
+`dlls/windows.ui/dispatcher.c`, `window.c`, `private.h`. Handlers were accepted and never called, so the Calculator's
+Alt+1 to Alt+5 did nothing. A CoreWindow now raises the event for every key and character message before its own
+KeyDown, KeyUp or CharacterReceived; a handled event goes no further. With Alt held only the accelerator event is
+raised (SystemKeyDown, SystemCharacter, SystemKeyUp), and the plain key-up of a key pressed as a system key raises no
+window KeyUp either (Windows 10 19045, `tests/uwp/u1_1`, present mode). A handled
+key-down raises neither KeyDown nor a character, only KeyUp (also measured; Wine branch `claude/accelerator-handled`
+9e857b33 takes the character TranslateMessage posted out of the queue, and no other key's).
+
+Of the system characters only Alt+Space goes on to DefWindowProc: our choice for a window without a menu bar, not measured. For any other it tracked the menu, after which
+winex11 synchronized the keyboard state and released injected keys early (5 of 6 x86 probe runs).
+
+Test: the present mode of `tests/uwp/u1_1` (39 checks), x64 and x86, 0 failures.
+
+## server: stored descriptors of files without the owner's read or write bit (B292, Wine branch `claude/b292-store-restrictive-sd` a0f94e3b, 2026-12-16)
+
+`server/stored_sd.c`, with its callers in `server/file.c` (`file_set_sd`, `create_file`) and `server/change.c` (`dir_set_sd`),
+session 0's own server and files only. Four commits: the descriptor is written before the mode loses the owner's write
+bit; it is read with the owner's read bit lent for the read; a bit a killed server left behind is taken away by the next
+read-back. `SetSecurity` now fails when an older descriptor can neither be replaced nor removed and would still be read back.
+Other servers and other files are unchanged. Details and limits: `docs/STORED_FILE_DESCRIPTORS.md`.
+
+Test: suite section `s0_stored_sd`.

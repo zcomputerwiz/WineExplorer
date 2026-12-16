@@ -204,6 +204,7 @@ s0_link          s0_base            n   s0
 s0_link2         s0_base            n   s0
 s0_programs      s0_base            n   s0
 s0_service       s0_base            n   s0
+s0_stored_sd     s0_base            n   s0
 s0_bridge        s0_base            n   s0
 s0_xproc         s0_base            n   s0
 s0_reverse       s0_base,c4_build   n   s0
@@ -662,12 +663,21 @@ sec_fix_links()   # the users' prefixes link their machine hives into the machin
         done
     done
 }
+# Who approves depends on the state that was put back: with no consent policy (c4_*) the test broker asks its stub, which
+# reads approve.all; with one (c5_* and later) it shows the consent window, which waits for its own consent.<id>.approve
+# and ends the request with 1460 without it (B279: every failed c5_* section was FATAL). Both are answered here.
 sec_broker_roundtrip()   # an approved request of the administrator through the test broker; 1 if three tries fail
 {
-    local i out
+    local i out f pid
     for i in 1 2 3; do
         el_clean; touch "$EL/approve.all"
-        out="$(bprobe "$ADM" 64 run "$(winpath "/home/$ADM/wexel/p64.exe")" 0 "$(winpath "$EL/out.restore")" - 2>&1)"
+        bprobe "$ADM" 64 run "$(winpath "/home/$ADM/wexel/p64.exe")" 0 "$(winpath "$EL/out.restore")" - >"$ROOT/restore.log" 2>&1 & pid=$!
+        while kill -0 "$pid" 2>/dev/null; do
+            for f in "$EL"/consent.*.shown; do [ ! -e "$f" ] || [ -e "${f%.shown}.approve" ] || touch "${f%.shown}.approve"; done
+            sleep 0.2
+        done
+        wait "$pid"
+        out="$(cat "$ROOT/restore.log")"
         if grep -q '^run=PASS' <<<"$out"; then el_clean; echo "--- restore: the broker served a request (try $i)"; return 0; fi
         echo "--- restore: broker request $i failed:" >&2; tail -5 <<<"$out" >&2
         sleep 5
@@ -1360,11 +1370,26 @@ wine_as "$STD" reg add 'HKLM\Software\WexElevSwitch' /v std /d 1 /f >/dev/null 2
     fail "a standard user wrote HKLM after the switch was removed at run time"
 ok c2_elev_switch_limited_write_still_denied
 
+# A session to restart session 0 under. B270: the holding program must run before session 0 stops. A wineserver process
+# alone is not enough: it may be the last probe's, about to exit, or a new one still registering, which then finds
+# session 0 gone, gets no block of ids and ends (by design: a launcher-started server needs session 0)
+elev_hold_evidence() {
+    if kill -0 "$HOLD" 2>/dev/null; then echo "holding probe: still running" >&2; else echo "holding probe: exited" >&2; fi
+    # every command may fail (ps exits 1 when the user has no process left, b1218b): the evidence is printed in full
+    echo "--- holding probe's output" >&2; cat "$ROOT/elev-hold.log" >&2 || true
+    echo "--- processes of $STD" >&2; ps -o pid,ppid,stat,etime,args -u "$STD" >&2 || echo "(none)" >&2
+    echo "--- session 0's log (last 40 lines)" >&2; tail -40 "$ROOT/session0.log" >&2 || true
+}
+elev_hold() {
+    local i
+    probe "$STD" 64 hold >"$ROOT/elev-hold.log" 2>&1 &
+    HOLD=$!
+    for i in $(seq 1 300); do grep -q '^hold=ready' "$ROOT/elev-hold.log" && return 0; kill -0 "$HOLD" 2>/dev/null || break; sleep 0.1; done
+    elev_hold_evidence; fail "the holding program did not start before session 0's restart ($1)"
+}
+
 # session 0 restarts with the value gone: a running session ends; a new logon gets the new value
-probe "$STD" 64 hold >/dev/null 2>&1 &
-HOLD=$!
-for i in $(seq 1 100); do pgrep -u "$STD" -x wineserver >/dev/null && break; sleep 0.1; done
-pgrep -u "$STD" -x wineserver >/dev/null || fail "the user's server did not start"
+elev_hold "another policy"
 s0_stop; s0_start
 user_server_gone "$STD" || { ps -o pid,etime,args -u "$STD" >&2; fail "the user's server kept running after session 0 came back with another elevation policy"; }
 kill "$HOLD" 2>/dev/null || true; wait "$HOLD" 2>/dev/null || true   # gone already when its session ended
@@ -1374,19 +1399,7 @@ grep -q '^elevation_enforced=0$' <<<"$OUT" || { echo "$OUT" >&2; fail "a new log
 ok c2_elev_switch_after_restart
 
 # the same value after a restart: the session relinks and keeps running
-# B270 (failed once in batch 1213, passed alone): the holding probe's output is kept, and a failure says whether the
-# server never started, the probe had already exited (its server then ends on its own), or the server ended under it
-probe "$STD" 64 hold >"$ROOT/elev-hold.log" 2>&1 &
-HOLD=$!
-for i in $(seq 1 100); do pgrep -u "$STD" -x wineserver >/dev/null && break; sleep 0.1; done
-elev_hold_evidence() {
-    if kill -0 "$HOLD" 2>/dev/null; then echo "holding probe: still running" >&2; else echo "holding probe: exited" >&2; fi
-    # every command may fail (ps exits 1 when the user has no process left, b1218b): the evidence is printed in full
-    echo "--- holding probe's output" >&2; cat "$ROOT/elev-hold.log" >&2 || true
-    echo "--- processes of $STD" >&2; ps -o pid,ppid,stat,etime,args -u "$STD" >&2 || echo "(none)" >&2
-    echo "--- session 0's log (last 40 lines)" >&2; tail -40 "$ROOT/session0.log" >&2 || true
-}
-pgrep -u "$STD" -x wineserver >/dev/null || { elev_hold_evidence; fail "the user's server did not start before the same-policy restart"; }
+elev_hold "the same policy"
 s0_stop; s0_start
 sleep 3
 pgrep -u "$STD" -x wineserver >/dev/null ||
@@ -6390,7 +6403,13 @@ NGAP=$(jevs read System | grep -c 'id=6 type=2 source=Linux Kernel' || true)   #
 # docs/EVENTLOG_JOURNAL.md); a forged oldest cursor would replay the section's earlier rows, which stay compared
 jrows() { jevs read System | grep -E 'source=(Service Control Manager|Disk|Linux Kernel) ' |
           grep -v "id=7034 .*first=\(wexj-restart-$R.service\|WexJ Restart Test\)" | sed 's/^rec=[0-9]* //' | sort; }
-JSYS="$(jrows)" NLIN=$(jevs read Linux | grep -c '^rec=' || true)
+# Only this section's rows count as a replay: every WSL distribution shares one kernel, so another machine's disk error
+# or a failed unit of this one is a true new row between the two reads (B289: 8 errors of a disconnected nbd1)
+jours() { grep -i 'wexj' || true; }
+jlin() { jevs read Linux | jours | sed 's/^rec=[0-9]* //' | sort; }
+JSYS="$(jrows | jours)" JLIN="$(jlin)"
+grep -q 'first=WexJ Start Test' <<<"$JSYS" && [ -n "$JLIN" ] ||
+    { echo "$JSYS" >&2; jfail "journal: the section's own rows are missing before the forged cursor"; }
 OUT="$(as_wine "$STD" "$ROOT/probes/evp64.exe" forgecursor System 'Linux Kernel' 4)"
 grep -q '^forgecursor=0' <<<"$OUT" || { echo "$OUT" >&2; jfail "journal: the standard user's forged cursor record was not written"; }
 N=$(grep -c "serving session 0's EventLog service" "$JB/bridge.log")
@@ -6399,9 +6418,9 @@ jserving $((N + 1)) || jfail "journal: the restarted service did not connect aga
 systemd-run --quiet --unit=wexj-forged-$R -p Type=oneshot -p 'Description=WexJ After Forgery' /bin/false 2>/dev/null || true
 want System 'id=7000 .*first=WexJ After Forgery' || jfail "journal: no event after the restart (forged cursor)"
 sleep 2   # anything replayed comes in the same burst
-JNEW="$(diff <(echo "$JSYS") <(jrows | grep -v 'first=WexJ After Forgery') || true)"
-[ -z "$JNEW" ] && [ "$(jevs read Linux | grep -c '^rec=' || true)" = "$NLIN" ] ||
-    { echo "$JNEW" >&2; jfail "journal: a client's forged cursor replayed the journal (Linux $NLIN rows before, $(jevs read Linux | grep -c '^rec=' || true) now)"; }
+JNEW="$(diff <(echo "$JSYS") <(jrows | jours | grep -v 'first=WexJ After Forgery') || true; diff <(echo "$JLIN") <(jlin) || true)"
+[ -z "$JNEW" ] ||
+    { echo "$JNEW" >&2; jfail "journal: a client's forged cursor replayed the journal (the rows above, System then Linux)"; }
 [ "$(jevs read System | grep -c 'id=6 type=2 source=Linux Kernel')" = "$NGAP" ] ||
     jfail "journal: a client's forged cursor gave a gap Warning"
 ok st_journal_a_clients_cursor_record_is_never_resumed_from
@@ -6793,6 +6812,56 @@ done
 ok b244_user_session_user_shared_data_is_set_and_ticking
 s0_wine sc stop wuauserv >/dev/null || true
 kill_servers
+true; ); section_leave $?; fi
+if section s0_stored_sd; then set +e; ( section_enter
+# B292: the descriptor session 0 keeps for its own file (user.WINESD) when its DACL leaves the owner without read or write:
+# Linux then refuses the attribute too, so it was lost and a made one read back. Given at the create and set later, on
+# files and a directory, in the machine root (a setgid folder) and in a plain one; the modes stay as locked.
+SDX="$M/drive_c/windows/temp/b292"; SDP="$M/drive_c/b292"
+mkdir -p "$SDX" "$SDP"; chown "$S0U:" "$SDX" "$SDP"; chmod g-s "$SDP"; chmod 755 "$SDP"
+for b in 64 32; do
+    CC=x86_64-w64-mingw32-gcc; [ $b = 64 ] || CC=i686-w64-mingw32-gcc
+    $CC -O2 -Wall -municode -o "$ROOT/probes/storedsd$b.exe" "$SRC/scripts/probe-stored-sd.c" -ladvapi32 || fail "B292: cannot build the probe ($b)"
+    chmod 755 "$ROOT/probes/storedsd$b.exe"
+    for d in "$SDX" "$SDP"; do
+        W="C:${d#$M/drive_c}"; W="${W//\//\\}"
+        OUT="$(s0_wine "$ROOT/probes/storedsd$b.exe" locked "$W" | tr -d '\r')" || true
+        [ "${WEX_B292_SHOW:-0}" != 1 ] || { echo "b292 $b $W"; echo "$OUT"; stat -c '%a %n' "$d"/*; }
+        grep -q '^locked=PASS' <<<"$OUT" || { echo "$OUT" >&2; tail -5 "$ROOT/session0.log" >&2; fail "B292: a restrictive descriptor is not read back ($b-bit, $W)"; }
+        for f in create-empty create-deny set-file set-dir; do
+            case "$(stat -c '%a' "$d/locked-$f.tmp")" in ?|??|?0??) ;; *) ls -la "$d" >&2; fail "B292: $f is left open to its owner ($b-bit, $W)" ;; esac
+        done
+        # a server killed while it had lent the owner a bit leaves it behind, and the next read-back takes it away and gives
+        # the descriptor again. Both bits (what clearing the read-only attribute adds) and bits it never lends (the group's)
+        # are no leftover: the mode stays and the descriptor is ignored.
+        for f in set-file set-dir; do
+            L="$d/locked-$f.tmp"; BEFORE="$(stat -c '%a' "$L")"
+            for bits in u+r; do
+                chmod "$bits" "$L"
+                OUT="$(s0_wine "$ROOT/probes/storedsd$b.exe" show "$W\\locked-$f.tmp" | tr -d '\r')" || true
+                [ "${WEX_B292_SHOW:-0}" != 1 ] || { echo "b292 $b left $bits on $f: $(stat -c '%a' "$L") (was $BEFORE)"; echo "$OUT"; }
+                [ "$(grep -c '^ROW show: ace' <<<"$OUT")" = 1 ] && grep -q '^ROW show: ace 0 type 1 ' <<<"$OUT" &&
+                    [ "$(stat -c '%a' "$L")" = "$BEFORE" ] ||
+                    { echo "$OUT" >&2; stat "$L" >&2; fail "B292: an interrupted change is not finished ($b-bit, $f, $bits, $W)"; }
+            done
+            for bits in u+rw u+r,g+r; do
+                chmod "$BEFORE" "$L"; chmod "$bits" "$L"; LEFT="$(stat -c '%a' "$L")"
+                OUT="$(s0_wine "$ROOT/probes/storedsd$b.exe" show "$W\\locked-$f.tmp" | tr -d '\r')" || true
+                [ "$(stat -c '%a' "$L")" = "$LEFT" ] && grep -q '^ROW show: ace 0 type 0 ' <<<"$OUT" ||
+                    { echo "$OUT" >&2; stat "$L" >&2; fail "B292: a chmod $bits was taken for an interrupted change ($b-bit, $f, $W)"; }
+            done
+        done
+        # the read-only attribute of a file whose DACL denies writing: cleared, it stays clear through a query
+        OUT="$(s0_wine "$ROOT/probes/storedsd$b.exe" clearro "$W\\locked-create-nowrite.tmp" | tr -d '\r')" || true
+        [ "${WEX_B292_SHOW:-0}" != 1 ] || echo "$OUT"
+        grep -q '^clearro=PASS' <<<"$OUT" && [ ! -e "$d/locked-create-nowrite.tmp" ] ||
+            { echo "$OUT" >&2; fail "B292: a query sets the cleared read-only attribute again ($b-bit, $W)"; }
+        rm -rf "$d"/locked-*.tmp
+    done
+done
+rm -rf "$SDX" "$SDP"
+ok b292_restrictive_descriptors_are_kept_and_the_files_stay_locked
+ok b292_interrupted_changes_are_finished_by_the_next_read_back
 true; ); section_leave $?; fi
 if section s0_bridge; then set +e; ( section_enter
 # B167's review (R2): session 0's bridge forwards a static ncalrpc name a session's server lacks (B17: Windows' \RPC
@@ -8406,13 +8475,27 @@ s0_wine sc start wuauserv >/dev/null || true
 for i in $(seq 1 20); do pgrep -u "$S0U" -f wuauserv >/dev/null && break; sleep 0.5; done
 pgrep -u "$S0U" -f wuauserv >/dev/null || fail "reconnect: wuauserv does not run in the new session 0"
 b157_poll "A (live user session, session 0 restarted)"
+# B291: a program that starts while session 0 is down waits for it (its server tries for 30 s) and runs once it is back
+b291_start_down()   # arch seconds: starts the holding program with session 0 down; it must still wait after SECONDS
+{
+    probe "$STD" "$1" hold >"$ROOT/b291-hold.log" 2>&1 & HOLD=$!
+    sleep "$2"
+    kill -0 "$HOLD" 2>/dev/null && ! grep -q '^hold=ready' "$ROOT/b291-hold.log" ||
+        { cat "$ROOT/b291-hold.log" >&2; fail "B291: the $1-bit program did not wait for session 0"; }
+}
+b291_ready()   # arch: session 0 is back: the program runs within 10 s
+{
+    local i
+    for i in $(seq 1 100); do grep -q '^hold=ready' "$ROOT/b291-hold.log" && return 0; sleep 0.1; done
+    cat "$ROOT/b291-hold.log" >&2; fail "B291: the $1-bit program did not run after session 0 came back"
+}
 # B: the user's session starts while session 0 is down
 s0_wine sc stop wuauserv >/dev/null || true
 el_down "$STD"; kill_servers
 s0_stop
-probe "$STD" 64 hold >/dev/null 2>&1 & HOLD=$!
-sleep 4
+b291_start_down 64 4
 s0_start
+b291_ready 64
 s0_wine sc start wuauserv >/dev/null || true
 for i in $(seq 1 20); do pgrep -u "$S0U" -f wuauserv >/dev/null && break; sleep 0.5; done
 pgrep -u "$S0U" -f wuauserv >/dev/null || fail "reconnect: wuauserv does not run in the new session 0 (B)"
@@ -8421,6 +8504,26 @@ s0_wine sc stop wuauserv >/dev/null || true
 kill "$HOLD" 2>/dev/null || true
 kill_servers
 ok st_user_session_reconnects_to_a_restarted_session0
+s0_stop
+b291_start_down 32 4
+s0_start
+b291_ready 32
+kill "$HOLD" 2>/dev/null || true
+kill_servers
+ok st_program_started_while_session0_is_down_waits_for_it
+# session 0 stays down: the program fails after the window, not before and not much later, and leaves no server
+s0_stop
+T0=$SECONDS
+RC=0; OUT="$(probe "$STD" 64 elevation-policy)" || RC=$?
+T1=$((SECONDS - T0))
+[ "$RC" != 0 ] && grep -q 'did not register this session' <<<"$OUT" && [ "$T1" -ge 28 ] && [ "$T1" -le 40 ] ||
+    { echo "$OUT" >&2; fail "B291: with session 0 down the program ended with $RC after $T1 s (not 0, after about 30 s, is right)"; }
+for i in $(seq 1 20); do [ -z "$(server_pid "$STD")" ] && break; sleep 0.1; done
+[ -z "$(server_pid "$STD")" ] || { ps -o pid,etime,args -u "$STD" >&2; fail "B291: a server of $STD stays although session 0 never answered"; }
+s0_start
+OUT="$(probe "$STD" 64 elevation-policy)" || { echo "$OUT" >&2; fail "B291: no program runs after the failed wait"; }
+kill_servers
+ok st_program_fails_after_the_wait_when_session0_stays_down
 true; ); section_leave $?; fi
 if section s0_scmloop; then set +e; ( section_enter
 # B109: the calls that a session forwards to session 0 (T5.4) failed with 1722 after hours of uptime with many elevated

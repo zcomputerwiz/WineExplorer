@@ -92,10 +92,10 @@ end at any point), whether `ProcessOneAndAllPending` waits with nothing queued, 
 
 2026-11-13, candidate `u11-2` of `codex/uwp-runtime` (70b6c0e3 plus merges of Wine `development`), owned U1 guest, Xvfb,
 mesa llvmpipe (Wine built with OpenGL, EGL and Vulkan headers), fresh prefix per architecture: the lifecycle modes
-(32, 30, 3 checks), the unpackaged control and `ViewPresent` (29 checks: window events, key and pointer events with
+(32, 30, 3 checks), the unpackaged control and `ViewPresent` (39 checks since 2026-12-16, with the ten for `AcceleratorKeyActivated` measured on Windows 10 19045; 29 before: window events, key and pointer events with
 `inject.exe`, `CreateSwapChainForCoreWindow`, five presented frames, pixel read back B=153 G=76 R=102 after the last
 clear) pass on x64 and x86 with the unchanged `view.exe` bits. Without a 3D device the swap chain and pixel checks
-are skipped (28 checks). `run-wine-lifecycle.sh` runs it with `PRESENT=1` under `xvfb-run`.
+are skipped (one check fewer). `run-wine-lifecycle.sh` runs it with `PRESENT=1` under `xvfb-run`.
 
 ## MapChanged of the settings (measured on Windows, passes on Wine)
 
