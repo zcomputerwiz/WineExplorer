@@ -662,12 +662,21 @@ sec_fix_links()   # the users' prefixes link their machine hives into the machin
         done
     done
 }
+# Who approves depends on the state that was put back: with no consent policy (c4_*) the test broker asks its stub, which
+# reads approve.all; with one (c5_* and later) it shows the consent window, which waits for its own consent.<id>.approve
+# and ends the request with 1460 without it (B279: every failed c5_* section was FATAL). Both are answered here.
 sec_broker_roundtrip()   # an approved request of the administrator through the test broker; 1 if three tries fail
 {
-    local i out
+    local i out f pid
     for i in 1 2 3; do
         el_clean; touch "$EL/approve.all"
-        out="$(bprobe "$ADM" 64 run "$(winpath "/home/$ADM/wexel/p64.exe")" 0 "$(winpath "$EL/out.restore")" - 2>&1)"
+        bprobe "$ADM" 64 run "$(winpath "/home/$ADM/wexel/p64.exe")" 0 "$(winpath "$EL/out.restore")" - >"$ROOT/restore.log" 2>&1 & pid=$!
+        while kill -0 "$pid" 2>/dev/null; do
+            for f in "$EL"/consent.*.shown; do [ ! -e "$f" ] || [ -e "${f%.shown}.approve" ] || touch "${f%.shown}.approve"; done
+            sleep 0.2
+        done
+        wait "$pid"
+        out="$(cat "$ROOT/restore.log")"
         if grep -q '^run=PASS' <<<"$out"; then el_clean; echo "--- restore: the broker served a request (try $i)"; return 0; fi
         echo "--- restore: broker request $i failed:" >&2; tail -5 <<<"$out" >&2
         sleep 5
