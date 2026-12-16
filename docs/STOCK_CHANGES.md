@@ -10686,7 +10686,7 @@ crop at all); the crop itself is stock Wine's.
 keeps USERPROFILE, APPDATA and LOCALAPPDATA. A REG_EXPAND_SZ value of the user's Environment key that refers to them was
 therefore expanded against an environment without them and stayed literal (`%USERPROFILE%\AppData\Local\Temp`). Windows'
 Default profile holds TEMP and TMP exactly so, and CreateEnvironmentBlock sets the per-user variables first; the template
-prefix of a new account can then name no profile (B221). The two keys are read in the other order. A value that the two
-keys both define now takes the Environment key's value (before: the volatile key's); they share no name in a prefix that
-wineboot made.
+prefix of a new account can then name no profile (B221). The volatile key is now read first, then the user's Environment
+key, then the volatile key again: the expand strings see the per-user variables, and a name in both keys still ends with
+the volatile value, as on Windows (a user's own APPDATA does not override the profile's).
 
