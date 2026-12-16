@@ -6,13 +6,13 @@
 #       Replace the template profile name in the registry hives that the prefix owns. For a prefix that was copied from
 #       an older template; shared by the session first-logon code (wine-explorer-session-common.sh), the installer
 #       acceptance test and the lab scripts.
-#   personalize-prefix.sh --strip PREFIX [--temp PATH] [NAME...]     (NAME defaults to wexsetup)
-#       --temp PATH sets TEMP and TMP to that literal Windows path instead of the expand string: the machine root's
-#       user.reg is session 0's own HKCU, not a template, and its processes need a directory that exists (C:\windows\temp).
-#       Make a template prefix or the machine root name no profile at all (B221): HKCU\Environment TEMP and TMP become
+#   personalize-prefix.sh --strip PREFIX [NAME...]     (NAME defaults to wexsetup)
+#       Make a template prefix (/etc/skel/.wine) name no profile at all (B221): HKCU\Environment TEMP and TMP become
 #       the expand strings %USERPROFILE%\AppData\Local\Temp, and the derived values that Wine writes from the profile
 #       path (the Shell Folders and User Shell Folders keys, HKLM Common Favorites) and the ProfileList entry of the
 #       setup runner are removed. Wine builds them again for each user (shell32 and wineboot's update_user_profile).
+#       Not for the machine root: that user.reg is session 0's own HKCU and keeps naming the wexsetup profile, whose
+#       Temp directory exists there. Only hives that are regular files are changed; symlinked ones are skipped.
 # The registry text has two backslashes per separator (users\\wexsetup\\), so the grep pattern below has four
 # backslashes after shell quoting and the sed patterns two; do not "simplify" the escapes.
 set -Eeuo pipefail
@@ -33,11 +33,8 @@ strip_profile_names() {
         path=$prefix/$hive
         [[ -f $path && ! -L $path ]] || continue
         tmp=$path.strip.$$
-        # the value goes through the environment (awk -v would take its backslashes as escapes), doubled as the hive has them
-        temp_reg=${temp_value-}
-        temp_reg=${temp_reg//\\/\\\\}
-        WEX_STRIP_TEMP=$temp_reg awk -v names="$names" '
-            BEGIN { n = split(names, nm, " "); tempval = ENVIRON["WEX_STRIP_TEMP"] }
+        awk -v names="$names" '
+            BEGIN { n = split(names, nm, " ") }
             function names_profile(s,    i) {
                 for (i = 1; i <= n; i++)
                     if (index(s, "users\\\\" nm[i] "\\\\") || index(s, "users\\\\" nm[i] "\"")) return 1
@@ -53,8 +50,7 @@ strip_profile_names() {
                         if (index(hdr, "[Environment]") == 1) {
                             key = line; sub(/=.*/, "", key)
                             if (key == "\"TEMP\"" || key == "\"TMP\"") {
-                                if (tempval != "") print key "=str(2):\"" tempval "\""
-                                else print key "=str(2):\"%USERPROFILE%\\\\AppData\\\\Local\\\\Temp\""
+                                print key "=str(2):\"%USERPROFILE%\\\\AppData\\\\Local\\\\Temp\""
                                 continue
                             }
                         }
@@ -78,11 +74,6 @@ if [[ ${1-} == --strip ]]; then
     shift
     prefix=$1
     shift
-    if [[ ${1-} == --temp ]]; then
-        (( $# >= 2 )) || usage
-        temp_value=$2
-        shift 2
-    fi
     strip_profile_names "$prefix" "$@"
     exit 0
 fi
