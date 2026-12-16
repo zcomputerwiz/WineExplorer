@@ -48,6 +48,12 @@ experimental entry below names its feature.
 * Test: `dlls/advapi32/tests/security.c` `test_malformed_aces`. Windows 11 refuses both sizes tried (0 and 4) with
   `STATUS_INVALID_ACL`; the server's statuses for an invalid descriptor are unchanged and marked todo.
 
+## server: a new key whose DACL does not fit into an ACL is refused (BXSRV-8, Wine branch `claude/key-inherit-size` e2d978c7, on BXSRV-7, 2026-12-16)
+
+- `server/registry.c`: `key_inherit_sd` checks the size of the DACL it makes and returns whether the key has it; `create_key` removes a
+  key that could not get its DACL and fails, with `STATUS_BAD_INHERITANCE_ACL` when it is too large.
+- `advapi32:security` (`test_large_key_dacl`).
+
 ## shell32: the SavedPictures and Camera Roll known folders (BNPAD-37, Wine branch `claude/bnpad37-known-folders` fd6db712 and 04282ce1 on batch 1215's Wine 39c99f30, 2026-12-12)
 
 * `dlls/shell32/shellpath.c`: two more per-user known folders under Pictures (stock: shell32 did not know them, so
