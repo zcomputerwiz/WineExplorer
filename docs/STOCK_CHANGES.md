@@ -10838,3 +10838,24 @@ Of the system characters only Alt+Space goes on to DefWindowProc: our choice for
 winex11 synchronized the keyboard state and released injected keys early (5 of 6 x86 probe runs).
 
 Test: the present mode of `tests/uwp/u1_1` (39 checks), x64 and x86, 0 failures.
+
+## twinapi.appcore: DataTransferManager of a view (UWP, Wine branch `claude/data-transfer-manager` e66931cf, 2026-12-16)
+
+The Calculator's graphing page calls `DataTransferManager.GetForCurrentView`, which was a stub (E_NOTIMPL).
+
+- `dlls/twinapi.appcore/data_transfer.c`: one manager per view, whose handlers are kept (`ERROR_NOT_FOUND` on a thread
+  without a view); `IDataTransferManagerStatics2.IsSupported` is FALSE, so an application that asks hides its share
+  button; `ShowShareUI` fails with RPC_E_SERVERCALL_RETRYLATER. There is no share pane.
+- Tests: `tests/twinapi.c`, 147 checks, 0 failures on x86_64 and i386. On Windows 11 (x64) the new checks pass; two older
+  `AppInstance` checks fail there (lines 587 and 592, 0xd0000225).
+
+## wintypes: ApiInformation answers instead of failing (UWP, Wine branch `claude/api-information` 9e04ca55, 2026-12-16)
+
+`IsTypePresent`, the member checks (except `IsMethodPresent`) and `IsApiContractPresent` with a minor version returned
+E_NOTIMPL, which an application sees as an exception.
+
+- `dlls/wintypes/main.c`: a type is present when it is a registered runtime class or a known contract. Interfaces,
+  structures, enumerations and all members are reported as not present (no complete metadata to look them up in; Windows
+  has it): an application takes its fall-back path. A name outside `Windows.` fails with APPMODEL_ERROR_NO_PACKAGE in a
+  process without a package, as measured. `FoundationContract` 4 is added.
+- Tests: `tests/wintypes.c`, 1485 checks, 0 failures on x86_64 and i386 (12 still todo), 0 failures on Windows 11 (x64).
