@@ -1,0 +1,20 @@
+advapi32:security, failing lines, as a baseline for the next run (2026-12-16)
+
+Wine claude/b293-system-token-2, ee123767, on wexgpo2. The lines are those of dlls/advapi32/tests/security.c in that commit.
+plain: a prefix of its own, not linked to session 0. user: a standard user's session linked to session 0. s0: LocalSystem in session 0. 64 and 32: the test's width.
+"failed": checks that fail. "succeeded": todo_wine checks that succeed, which the summary also counts as failures.
+xN: the line fails N times. Earlier builds crashed at about line 7347, so nothing after it has an older baseline.
+3807 and 3885 are B300.
+
+plain64 failed 2 3807 3885
+plain64 succeeded 0
+plain32 failed 2 3807 3885
+plain32 succeeded 0
+user64 failed 15 3807 3885 5086 5099 8868 8908 9215 9404 9407 9408 9412 9413 9422 9425 9426
+user64 succeeded 0
+user32 failed 15 3807 3885 5086 5099 8868 8908 9215 9404 9407 9408 9412 9413 9422 9425 9426
+user32 succeeded 0
+s0-64 failed 26 2010 2718 3071 3075 3807 3885 5062 5086 6573 6666 7689x5 8868 8908 9404 9407 9408 9412 9413 9422 9425 9426 9468
+s0-64 succeeded 27 1027 1028 1068 1069 1077 1078 1086 1087 3352 3753x2 3769x5 3841x5 4052 4062 4074 4103 4121 5013
+s0-32 failed 26 2010 2718 3071 3075 3807 3885 5062 5086 6573 6666 7689x5 8868 8908 9404 9407 9408 9412 9413 9422 9425 9426 9468
+s0-32 succeeded 27 1027 1028 1068 1069 1077 1078 1086 1087 3352 3753x2 3769x5 3841x5 4052 4062 4074 4103 4121 5013

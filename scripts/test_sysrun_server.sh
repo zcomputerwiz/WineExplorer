@@ -5277,6 +5277,25 @@ for u in "$STD" "$ADM"; do
     [ "$OUT" = "name=$u profile=C:\\users\\$u" ] || fail "T4-0: $u's name and profile with session 0: [$OUT]"
 done
 ok st_users_keep_their_name_and_profile_path_with_session0
+# B293, B295 to B298: the primary group of a local account is RID 513 of its own machine SID, named None; LocalSystem's
+# token as a Windows 10 service has it. No generic right is left in a process' DACL (inherit-only entries aside).
+procaces_mapped() { grep -q '^procace=S-' <<<"$1" && ! grep -qE '^procace=.* flags=0[0-7] mask=[^0]' <<<"$1"; }
+for arch in 64 32; do
+    for u in "$STD" "$ADM"; do
+        want="S-1-5-21-$(awk -v n="$u" '$1 == n && $4 == "active" { print $6 "-" $7 "-" $8 }' /etc/wineexplorer/accounts.map)-513"
+        OUT="$(wine_as "$u" "$ROOT/probes/tierprobe$arch.exe" token 2>/dev/null | tr -d '\r')"
+        grep -qx "primary=$want" <<<"$OUT" && grep -qx 'primaryname=None use=2' <<<"$OUT" && grep -q "^group=$want " <<<"$OUT" &&
+            ! grep -q '^group=S-1-5-21-0-0-0-513 ' <<<"$OUT" ||
+            { echo "$OUT" >&2; fail "B293: $u's primary group is not None of its own machine SID, $arch-bit"; }
+        procaces_mapped "$OUT" && grep -qx 'logonsid=0' <<<"$OUT" ||
+            { echo "$OUT" >&2; fail "B297: $u's process DACL or logon SID, $arch-bit"; }
+    done
+    OUT="$(s0_wine "$ROOT/probes/tierprobe$arch.exe" token | tr -d '\r')"
+    grep -qx 'user=S-1-5-18' <<<"$OUT" && grep -qx 'primary=S-1-5-18' <<<"$OUT" && grep -qx 'linked=1312' <<<"$OUT" &&
+        grep -qx 'logonsid=1168' <<<"$OUT" && procaces_mapped "$OUT" ||
+        { echo "$OUT" >&2; fail "B295 to B298: LocalSystem's token, $arch-bit"; }
+done
+ok st_primary_groups_and_the_system_token_are_as_on_windows
 # the hive file now differs from session 0's copy: a value read from session 0 is 1, from a snapshot 2 (the file is
 # changed behind the running session 0 on purpose)
 set_val_file 'Software\\WexTier' FromSession0 2
@@ -9781,7 +9800,9 @@ for b in 64 32; do
         { echo "$OUT" >&2; fail "domain: the elevated token of a member of Domain Admins lacks an enabled group, $b-bit"; }
 done
 OUT="$(as_wine "$STD" "$ROOT/probes/tierprobe64.exe" token)"
-grep -qx 'primary=S-1-5-21-0-0-0-513' <<<"$OUT" || { echo "$OUT" >&2; fail "domain: a local account's token changed"; }
+want="S-1-5-21-$(awk -v n="$STD" '$1 == n && $4 == "active" { print $6 "-" $7 "-" $8 }' "$ROOT/accounts.map.pre-domain")-513"
+grep -qx "primary=$want" <<<"$OUT" && grep -qx 'primaryname=None use=2' <<<"$OUT" ||
+    { echo "$OUT" >&2; fail "domain: a local account's primary group is not its machine's None"; }
 OUT="$(dom_probe "$STD" 64 names)"
 grep -q '^lsa=[^\\]*\\wexstd use=1$' <<<"$OUT" && grep -q '^samcompat=[^\\]*\\wexstd$' <<<"$OUT" && ! grep -q 'WEXLAB' <<<"$OUT" || { echo "$OUT" >&2; fail "domain: a local account was named in the domain"; }
 kill_servers

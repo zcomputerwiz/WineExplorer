@@ -4492,7 +4492,7 @@ Wine commits (branch `ccr-work`): `edf575a2260`, `9ab7dee645e`, `bd22d5ee0d9`.
 
 - `server/token.c`, `server/security.h` (`token_create_service`, `token_service_account`): primary tokens of
   LocalSystem (S-1-5-18: groups Everyone, Users, SERVICE, CONSOLE LOGON S-1-2-1, Authenticated Users, This
-  Organization S-1-5-15, LOCAL S-1-2-0, Administrators (enabled, owner and primary group, not mandatory)),
+  Organization S-1-5-15, LOCAL S-1-2-0, Administrators (enabled, owner, not mandatory); primary group SYSTEM, B295),
   LocalService (S-1-5-19) and NetworkService (S-1-5-20: the same without Administrators; the account owns what it
   creates), System integrity (S-1-16-16384), `TokenElevationTypeDefault`, no
   linked token. Default DACL: SYSTEM and Administrators for LocalSystem, SYSTEM and the account for the others. The
@@ -10835,6 +10835,39 @@ header; a lab that swaps only the wineserver must swap `wex-s0-run` too (found i
 - `server/session0.c`, `session0.h`, `include/wine/wex_session0.h`: the declarations, version 17, the two frames.
 
 Test: suite section `s0_reverse` (T1-T9, T4b), probe `scripts/b284-reverse-probe.c`.
+
+## B293 to B298: primary groups and LocalSystem's token as on Windows (2026-12-16)
+
+Found while classifying `advapi32:security` in session 0. Measured on Windows 11 (accounts) and on Windows 10 in a
+LocalSystem service, 64- and 32-bit with the same result. Wine branches `claude/b294-domain-sid` (B294 and the test
+crash) and, on top of it, `claude/b293-system-token`. Server protocol unchanged. Stock files touched:
+
+- `server/token.c`, `server/security.h`: `server_users_sid`, RID 513 of the domain of the server's user, in place of the
+  fixed `S-1-5-21-0-0-0-513` for local accounts too (it is still the one without the accounts map); LocalSystem's primary
+  group is SYSTEM (B295); its linked token query fails with `STATUS_NO_SUCH_LOGON_SESSION` (B296).
+- `server/process.c`: the default process descriptor's group and first ACE use the same group.
+  Nothing is migrated: no default DACL names the old group, so only a program that wrote an ACE for its own primary group
+  is affected (such an entry, in a stored file descriptor or in the registry, no longer matches).
+- `server/object.c` (`set_sd_defaults_from_token`): the generic rights of a default DACL are mapped with the object's
+  own mapping, the rights a process or thread implies included (not inherit-only entries), and a token without a
+  default DACL gives a NULL DACL; it crashed the server (B297).
+- `dlls/ntdll/unix/security.c`: `TokenLogonSid` gives `STATUS_NOT_FOUND` when the token has none (B298);
+  `dlls/wow64/security.c` returns its size, 0.
+- `dlls/ntdll/loader.c` (`elevate_token`): nothing to do when there is no linked token.
+- `dlls/advapi32/security.c` (`LookupAccountSidW`): RID 513 of the caller's own machine SID is the computer's "None".
+- `dlls/kernelbase/security.c` (`GetWindowsAccountDomainSid`): only `S-1-5-21-a-b-c[-...]` has an account domain;
+  `ERROR_NON_ACCOUNT_SID` for the others, the size untouched (B294).
+- `dlls/advapi32/tests/security.c`: tests for these; `test_token_label` no longer uses a linked token that is not there.
+
+Baseline of `advapi32:security` for later runs: `docs/probe-results/advapi32-security-baseline-20261216.txt`.
+
+Suite: `s0_token` (`st_primary_groups_and_the_system_token_are_as_on_windows`) and `dom_logon`, probe mode
+`system-tier-probe.c token`.
+
+## sechost: access rights given as 0 in a security descriptor string (BXSRV-2, 2026-12-16)
+
+`dlls/sechost/security.c` (`parse_ace_rights`): fails only when nothing could be read as a right, not when a number is 0, as on
+Windows 11. Wine branch `claude/bxsrv2-sddl-zero-rights`. Test: `test_ConvertStringSecurityDescriptor` in `advapi32:security`.
 
 ## winewayland: the client surfaces are reattached after win_data_mutex is released (B290, 2026-12-15)
 

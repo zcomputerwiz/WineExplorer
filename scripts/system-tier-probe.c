@@ -41,8 +41,10 @@
  *                                 of DsRoleGetPrimaryDomainInformation> flat=<name> dns=<name>
  *   probe gpnotify machine|user MS  registers for the policy notification (RegisterGPNotification), prints
  *                                 gp=ready, waits up to MS ms and prints gp=signalled or gp=timeout
- *   probe token                   the process token: user=, primary=, elevation=, one group= line per group (attrs=); for a
- *                                 split token also linkedelevation= and linkedgroup= lines of the linked token
+ *   probe token                   the process token: user=, primary=, primaryname=, elevation=, one group= line per group
+ *                                 (attrs=); linked= and logonsid= (0 or the error of the query), one procace= line per ACE
+ *                                 of the process' DACL (flags and mask); for a split token also linkedelevation= and
+ *                                 linkedgroup= lines of the linked token
  *   probe env NAME                prints env=<the variable's value> or env=error<n>
  *   probe names                   lsa=DOMAIN\name (LookupAccountSidW of the caller) and samcompat= (GetUserNameExW)
  *   probe gpolist machine|user {EXT}  the applied objects for the extension (GetAppliedGPOListW; user: the
@@ -233,7 +235,18 @@ int __cdecl wmain( int argc, WCHAR **argv )
         if (GetTokenInformation( token, TokenUser, buffer, sizeof(buffer), &size ) &&
             ConvertSidToStringSidW( ((TOKEN_USER *)buffer)->User.Sid, &str )) { printf( "user=%ls\n", str ); LocalFree( str ); }
         if (GetTokenInformation( token, TokenPrimaryGroup, buffer, sizeof(buffer), &size ) &&
-            ConvertSidToStringSidW( ((TOKEN_PRIMARY_GROUP *)buffer)->PrimaryGroup, &str )) { printf( "primary=%ls\n", str ); LocalFree( str ); }
+            ConvertSidToStringSidW( ((TOKEN_PRIMARY_GROUP *)buffer)->PrimaryGroup, &str ))
+        {
+            WCHAR name[256], domain[256];
+            DWORD name_len = 256, domain_len = 256;
+            SID_NAME_USE use;
+
+            printf( "primary=%ls\n", str );
+            LocalFree( str );
+            if (LookupAccountSidW( NULL, ((TOKEN_PRIMARY_GROUP *)buffer)->PrimaryGroup, name, &name_len, domain, &domain_len, &use ))
+                printf( "primaryname=%ls use=%d\n", name, use );
+            else printf( "primaryname=error%lu\n", GetLastError() );
+        }
         if (GetTokenInformation( token, TokenElevationType, &type, sizeof(type), &size )) printf( "elevation=%lu\n", type );
         if (GetTokenInformation( token, TokenGroups, buffer, sizeof(buffer), &size ))
             for (i = 0; i < groups->GroupCount; i++)
@@ -242,9 +255,28 @@ int __cdecl wmain( int argc, WCHAR **argv )
                     printf( "group=%ls attrs=%lx\n", str, groups->Groups[i].Attributes );
                     LocalFree( str );
                 }
-        /* a split token's other half (the full token of a limited one): linkedelevation= and linkedgroup= lines */
-        if (GetTokenInformation( token, TokenLinkedToken, buffer, sizeof(buffer), &size ))
+        printf( "logonsid=%lu\n", GetTokenInformation( token, TokenLogonSid, buffer, sizeof(buffer), &size ) ? 0 : GetLastError() );
+        if (GetKernelObjectSecurity( GetCurrentProcess(), DACL_SECURITY_INFORMATION, buffer, sizeof(buffer), &size ))
         {
+            ACCESS_ALLOWED_ACE *ace;
+            BOOL present, defaulted;
+            ACL *dacl = NULL;
+
+            GetSecurityDescriptorDacl( buffer, &present, &dacl, &defaulted );
+            for (i = 0; present && dacl && i < dacl->AceCount; i++)
+                if (GetAce( dacl, i, (void **)&ace ) && ConvertSidToStringSidW( &ace->SidStart, &str ))
+                {
+                    printf( "procace=%ls flags=%02x mask=%08lx\n", str, ace->Header.AceFlags, ace->Mask );
+                    LocalFree( str );
+                }
+        }
+        else printf( "procace=error%lu\n", GetLastError() );
+        /* a split token's other half (the full token of a limited one): linkedelevation= and linkedgroup= lines */
+        if (!GetTokenInformation( token, TokenLinkedToken, buffer, sizeof(TOKEN_LINKED_TOKEN), &size ))
+            printf( "linked=%lu\n", GetLastError() );
+        else
+        {
+            printf( "linked=%s\n", ((TOKEN_LINKED_TOKEN *)buffer)->LinkedToken ? "0" : "null" );
             HANDLE linked = ((TOKEN_LINKED_TOKEN *)buffer)->LinkedToken;
 
             if (GetTokenInformation( linked, TokenElevationType, &type, sizeof(type), &size )) printf( "linkedelevation=%lu\n", type );
