@@ -10872,3 +10872,25 @@ a failure; it was a stub (E_NOTIMPL).
   XamlShim's SwapChainPanel reads and applies it. D3D12 swapchains still have the stub.
 - Test: `test_swapchain_matrix` in `dlls/dxgi/tests/dxgi.c`, 29 checks pass on x86_64 and i386 (wexgpo3, Xvfb). The
   module's other 67 failures there are the same without the change.
+
+## windows.graphics: DisplayInformation of a view (UWP, Wine branch `claude/display-information` 56ee9743, 2026-12-16)
+
+The Calculator's graph control reads the display's scale and DPI; `DisplayInformation.GetForCurrentView` was a stub.
+
+- `dlls/windows.graphics/display.c` (new), `main.c`, `private.h`, `Makefile.in`: one object per view.
+  `GetForCurrentView` on a thread without a view fails with ERROR_NOT_FOUND and `AutoRotationPreferences` is 0, as
+  measured on Windows 11. The values inside a view were not compared with Windows.
+- Known gaps: the events accept handlers and never raise them; `IDisplayInformation5` is missing.
+- Test: `tests/graphics.c`, 14 checks, 0 failures on x86_64, i386 and Windows 11.
+
+## d3d11: ID3D11Texture2D1 and ID3D11RenderTargetView1 (Wine branch `claude/d3d11-3-texture` c7ddaa8f, 2026-12-16)
+
+The Calculator's graph asks its swapchain for an `ID3D11Texture2D1` and creates both kinds of object. Without them its
+set-up failed half way and the Calculator crashed when Graphing opened.
+
+- `dlls/d3d11/texture.c`, `view.c`, `device.c`: all textures and render target views answer the newer interface;
+  `CreateTexture2D1` and `CreateRenderTargetView1` are implemented.
+- Known gaps: texture layouts other than UNDEFINED and plane slices other than 0 are refused (E_INVALIDARG).
+  `CreateTexture3D1`, `CreateShaderResourceView1` and `CreateUnorderedAccessView1` are still stubs.
+- Test: `test_create_texture2d1` in `dlls/d3d11/tests/d3d11.c`, 21 checks pass on x86_64, i386 and Windows 11. The whole
+  module has 0 failures on x86_64 and i386, as without the change (wexgpo3, Xvfb).
