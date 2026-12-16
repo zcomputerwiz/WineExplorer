@@ -9,6 +9,8 @@
  * of the License, or (at your option) any later version.
  *
  * Usage: probe-owner-rights.exe <existing writable directory>
+ *        probe-owner-rights.exe lock <new file>       makes a file with full access for SYSTEM only
+ *        probe-owner-rights.exe open <existing file>  the single opens, as the caller
  * Each case makes a file, sets its DACL through a handle opened before, opens it by name with single rights, and
  * removes it. Nothing outside the given directory is changed.
  */
@@ -121,6 +123,7 @@ static void test( const WCHAR *dir, const char *what, const WCHAR *sddl, const W
     static int count;
     WCHAR path[MAX_PATH], text[1024], *pos;
     PSECURITY_DESCRIPTOR sd;
+    int empty_mask = !!wcsstr( sddl, L";0x0;" );
     HANDLE h;
 
     swprintf( path, MAX_PATH, L"%ls\\owner-%lu-%d", dir, GetCurrentProcessId(), ++count );
@@ -134,11 +137,23 @@ static void test( const WCHAR *dir, const char *what, const WCHAR *sddl, const W
         if (*sddl == '@') { wcscpy( pos, user ); pos += wcslen( user ); }
         else *pos++ = *sddl;
     *pos = 0;
+    /* an empty mask is put in by hand: Wine's SDDL parser refuses it */
+    if (empty_mask) wcsstr( text, L";0x0;" )[3] = '1';
     printf( "%s%s:\n", is_dir ? "directory, " : "", what );
     if (!ConvertStringSecurityDescriptorToSecurityDescriptorW( text, SDDL_REVISION_1, &sd, NULL ))
         printf( "  bad SDDL, error %lu\n", GetLastError() );
     else
     {
+        if (empty_mask)
+        {
+            BOOL present, defaulted;
+            ACCESS_ALLOWED_ACE *ace;
+            ACL *dacl;
+
+            if (GetSecurityDescriptorDacl( sd, &present, &dacl, &defaulted ) && present && GetAce( dacl, 0, (void **)&ace ) &&
+                ace->Mask == 1) ace->Mask = 0;
+            else printf( "  no empty mask\n" );
+        }
         if (!SetKernelObjectSecurity( h, DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION, sd ))
             printf( "  cannot set, error %lu\n", GetLastError() );
         LocalFree( sd );
@@ -153,6 +168,20 @@ static void test( const WCHAR *dir, const char *what, const WCHAR *sddl, const W
             printf( "  not removed, error %lu\n", GetLastError() );
     }
     CloseHandle( h );
+}
+
+static int lock( const WCHAR *path )
+{
+    HANDLE h = CreateFileW( path, GENERIC_WRITE | WRITE_DAC, 0, NULL, CREATE_NEW, 0, NULL );
+    PSECURITY_DESCRIPTOR sd;
+    BOOL ok;
+
+    if (h == INVALID_HANDLE_VALUE) { printf( "lock=FAIL create error %lu\n", GetLastError() ); return 1; }
+    ConvertStringSecurityDescriptorToSecurityDescriptorW( L"D:P(A;;FA;;;SY)", SDDL_REVISION_1, &sd, NULL );
+    ok = SetKernelObjectSecurity( h, DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION, sd );
+    printf( "lock=%s error %lu\n", ok ? "PASS" : "FAIL", ok ? 0 : GetLastError() );
+    CloseHandle( h );
+    return !ok;
 }
 
 int wmain( int argc, WCHAR **argv )
@@ -179,8 +208,11 @@ int wmain( int argc, WCHAR **argv )
         { "Everyone allow RC only", L"D:P(A;;RC;;;WD)" },
         { "owner write data only", L"D:P(A;;0x2;;;@)" },
     };
-    char buffer[256];
+    char buffer[256], owner_buffer[256];
     TOKEN_USER *user = (TOKEN_USER *)buffer;
+    TOKEN_OWNER *owner = (TOKEN_OWNER *)owner_buffer;
+    SID_AND_ATTRIBUTES deny[2] = { { NULL } };
+    BOOL other_owner;
     HANDLE token, not_owner = NULL, low = NULL;
     WCHAR *sid;
     DWORD size;
@@ -191,13 +223,21 @@ int wmain( int argc, WCHAR **argv )
     pNtOpenFile = (open_fn)GetProcAddress( GetModuleHandleA( "ntdll" ), "NtOpenFile" );
     pNtQueryObject = (query_fn)GetProcAddress( GetModuleHandleA( "ntdll" ), "NtQueryObject" );
     pRtlDosPathNameToNtPathName_U = (path_fn)GetProcAddress( GetModuleHandleA( "ntdll" ), "RtlDosPathNameToNtPathName_U" );
+    if (argc >= 3 && !wcscmp( argv[1], L"lock" )) return lock( argv[2] );
+    if (argc >= 3 && !wcscmp( argv[1], L"open" )) { opens( "caller", argv[2], NULL ); return 0; }
     OpenProcessToken( GetCurrentProcess(), TOKEN_ALL_ACCESS, &token );
     GetTokenInformation( token, TokenUser, user, sizeof(buffer), &size );
     ConvertSidToStringSidW( user->User.Sid, &sid );
     printf( "%d-bit probe\n", (int)sizeof(void *) * 8 );
 
-    /* the same user with its own SID for deny only: the file's owner is somebody the opener is not */
-    if (!CreateRestrictedToken( token, 0, 1, &user->User, 0, NULL, 0, NULL, &not_owner ))
+    /* the same user with the owner of its files for deny only: the file's owner is somebody the opener is not. That owner
+     * is not the user itself for LocalSystem or an elevated administrator */
+    GetTokenInformation( token, TokenOwner, owner, sizeof(owner_buffer), &size );
+    other_owner = !EqualSid( owner->Owner, user->User.Sid );
+    if (other_owner) printf( "the token's owner is not the user\n" );
+    deny[0].Sid = user->User.Sid;
+    deny[1].Sid = owner->Owner;
+    if (!CreateRestrictedToken( token, 0, 1 + other_owner, deny, 0, NULL, 0, NULL, &not_owner ))
         printf( "no deny-only token, error %lu\n", GetLastError() );
     if (DuplicateTokenEx( token, TOKEN_ALL_ACCESS, NULL, SecurityImpersonation, TokenImpersonation, &low ))
     {

@@ -80,13 +80,19 @@ uses the thread's effective token and refuses an identification-level one (R3).
 - **Result:** what the check grants, limited to `READ_CONTROL|WRITE_DAC`. Every right asked for by name must be in it, or the open
   fails with access denied as today.
 - **Low integrity:** `WRITE_DAC` is refused below Medium. Wine's file descriptors carry no label, so the check alone would allow it.
-- **AppContainer tokens:** refused, as today. Windows was not measured for them. Both rules look at the same effective token.
+- **AppContainer tokens:** refused, as today. Windows was not measured for them.
+- **Identification-level tokens:** refused whether or not elevation is enforced. `check_object_access` alone refuses them only when it is.
+- These rules look at the same effective token.
 
 The rest of `open_fd` (directory options, sharing, the name) runs unchanged.
 
 ### The limit stays with the object (R1)
 
-The granted mask is kept with the opened file, and `check_object_access` applies it before it looks at the object's descriptor:
+The object is limited to the rights asked for, or to what the check granted for `MAXIMUM_ALLOWED`. Not to everything the owner could
+get: on Windows 11 (both widths, `test_file_owner_rights`) a duplicate of the owner's `READ_CONTROL` handle asking for `WRITE_DAC` gives
+error 5, before and after a query, while opening the file again for it succeeds.
+
+The mask is kept with the opened file, and `check_object_access` applies it before it looks at the object's descriptor:
 `MAXIMUM_ALLOWED` becomes the mask, and anything outside it is denied. That covers every way to a handle at once: `NtCreateFile`, reopening
 a handle with an empty name, and `DuplicateHandle` with more rights, before and after a query has given the object a descriptor.
 
@@ -211,7 +217,7 @@ path may lead to another file by then.
 | Data access through the handle | the kernel refuses it on an `O_PATH` descriptor |
 | More rights through `DuplicateHandle` or a reopened handle | the limit on the object (R1) |
 | Changes by requests that need no right | refused on a limited object (R2) |
-| `MAXIMUM_ALLOWED` gives everything (no descriptor on the object) | it becomes the granted mask (R1) |
+| `MAXIMUM_ALLOWED` gives everything (no descriptor on the object) | it becomes the limit (R1) |
 | A service in session 0 that is not the owner (all share one Unix account) | the check uses the stored owner, or SYSTEM when there is none |
 | Another account's file | `st_uid` must be the server's own; Linux refuses the `chmod` as well |
 | The client receives the `O_PATH` descriptor | it runs under the same account, which could `chmod` the file itself; another account gains nothing from it |
@@ -240,6 +246,9 @@ Accepted by the review for the same reason as above: that account can already `c
 
 ## Still more restrictive than Windows
 
+- **Opening a locked directory again through its own handle** (an empty name with the handle as the root) is refused, because Linux
+  looks nothing up in a directory without the search permission. By its name the directory opens. For a file both work.
+
 Not part of this change, and the same as today:
 
 - `FILE_READ_ATTRIBUTES` and `DELETE` on a locked file, which Windows derives from the parent directory;
@@ -264,7 +273,7 @@ only, no enforcement" (2026-12-12).
 6. B292's write-only retest: kill the server during the write (strace injection, as in B292's lab run), then query by name.
    The descriptor is right and the mode is back.
 7. The server killed right after the `O_PATH` open: the mode is unchanged.
-8. The limit (R1): `DuplicateHandle` from `READ_CONTROL` to `WRITE_DAC` and to `FILE_READ_DATA`, before and after a query, with and without an
+8. The limit (R1): `DuplicateHandle` from `READ_CONTROL` to `WRITE_DAC` and to `FILE_READ_DATA`, all refused as on Windows, before and after a query, with and without an
    OWNER RIGHTS ACE; reopening the handle by an empty name with `MAXIMUM_ALLOWED`.
 9. Requests without a right (R2): rename, hard link and setting a reparse point through a `READ_CONTROL` handle, all refused.
 10. Impersonation (R3): a thread at identification level is refused, one at impersonation level is judged by its own token.

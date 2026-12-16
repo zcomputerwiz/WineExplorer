@@ -10846,3 +10846,19 @@ read-back. `SetSecurity` now fails when an older descriptor can neither be repla
 Other servers and other files are unchanged. Details and limits: `docs/STORED_FILE_DESCRIPTORS.md`.
 
 Test: suite section `s0_stored_sd`.
+
+## server, kernelbase, advapi32: a file's owner may always read and set its descriptor (B300, Wine branch `claude/b300-owner-rights` 00ec7f4a, on B292's a0f94e3b, 2026-12-16)
+
+- `server/fd.c`: after an open for `READ_CONTROL`, `WRITE_DAC` or `MAXIMUM_ALLOWED` alone failed with `EACCES`, `open_for_owner` tries an
+  `O_PATH` descriptor for a file of the server's own account. `struct fd` keeps the rights as a limit (`owner_limit`).
+- `server/token.c`: `check_object_access` applies that limit before the object's descriptor.
+- `server/fd.c`, `file.c`, `change.c`, `mapping.c`, `session0_xproc.c`: requests that check no right on the handle are refused on
+  such a file (rename, link, ioctls, setting information, flush, locks, change notifications, mappings, duplicates for another
+  server).
+- `server/file.c`, `stored_sd.c`: `chmod` and the `user.WINESD` calls go through `/proc/self/fd/N` for an `O_PATH` descriptor.
+- `dlls/kernelbase/security.c`, `dlls/advapi32/security.c`: `Get`/`SetFileSecurity` and `Get`/`SetNamedSecurityInfo` no longer ask for
+  `SYNCHRONIZE`. With no information asked for, all but `GetNamedSecurityInfo` now fail with error 5, as on Windows.
+
+Design, Windows measurements and the accepted differences: `docs/OWNER_RIGHTS_FILES.md`.
+
+Test: `advapi32:security` (`test_file_owner_rights`), suite section `s0_owner_rights`.
