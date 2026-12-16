@@ -6916,7 +6916,25 @@ for b in 64 32; do
         rm -rf "$d/inherit" "$d/none300" "$d/none700"
     done
 done
+# BXSRV-1 (docs/GENERIC_ACES.md): the masks of a file's and a folder's entries, given at the create, set later and inherited,
+# are those of Windows. Left out: the inherited flag, which Windows sets only below a folder whose descriptor says so. SYSTEM
+# is the user here, and Administrators the owner of what it makes (CREATOR OWNER's entry, the only one with 0x1201ff)
+fm_rows() { tr -d '\r' | sed -E 's/ S-1-5-18$/ the user/; s/ 001201ff .*/ 001201ff the owner/; s/^(  (allow|deny ) )1/\10/'; }
+FMW="$(fm_rows < "$SRC/docs/probe-results/file-masks-20261216.txt" | sed '/^#/d')"
+[ "$(grep -c '^  ' <<<"$FMW")" = 65 ] || fail "BXSRV-1: Windows' rows of files"
+for b in 64 32; do
+    CC=x86_64-w64-mingw32-gcc; [ $b = 64 ] || CC=i686-w64-mingw32-gcc
+    $CC -O2 -Wall -Wno-format -municode -D_WIN32_WINNT=0x0601 -o "$ROOT/probes/filemasks$b.exe" "$SRC/scripts/probe-file-masks.c" -ladvapi32 ||
+        fail "BXSRV-1: cannot build the probe of files ($b)"
+    chmod 755 "$ROOT/probes/filemasks$b.exe"
+    for d in "$SDX" "$SDP"; do
+        W="C:${d#$M/drive_c}"; W="${W//\//\\}"
+        OUT="$(s0_wine "$ROOT/probes/filemasks$b.exe" "$W" | fm_rows)" || true
+        [ "$OUT" = "$FMW" ] || { diff <(echo "$FMW") <(echo "$OUT") >&2 || true; fail "BXSRV-1: a file's masks are not Windows' ($b-bit, $W)"; }
+    done
+done
 rm -rf "$SDX" "$SDP"
+ok bxsrv1_masks_of_files_are_stored_and_inherited_as_on_windows
 ok b292_restrictive_descriptors_are_kept_and_the_files_stay_locked
 ok b292_interrupted_changes_are_finished_by_the_next_read_back
 ok bxsrv3_a_folder_its_owner_cannot_list_passes_on_its_entries
