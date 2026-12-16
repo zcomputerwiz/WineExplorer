@@ -150,6 +150,8 @@ Part 2 with the files (8888eb97), on the merge with B300, BXSRV-3 and BXSRV-6 (`
 - Suite `s0_stored_sd`: the 65 entries of `probe-file-masks` equal Windows 11's, for files and folders, given, set later and inherited.
 - Suite `s0_owner_rights`, `s0_token`, `s0_xproc`, `s0_hive`, `c3_std`, `c3_adm`, `c4_std`, `c4_control` pass.
 - `advapi32:security` and `ntdll:reg`: no failures. `ntdll:om`: the same two as before.
+- With BXSRV-8 (86b1051b), without which a new key's DACL over 64 KiB would be written past its end:
+  `s0_token`, `s0_hive`, `s0_hardening`, `s0_stored_sd` pass; `advapi32:security`, `advapi32:registry`, `ntdll:reg`: no failures.
 - Not tested: the inherited ACL that does not fit. The lab's file system is not expected to hold a descriptor that large.
 
 ## The review's answers
