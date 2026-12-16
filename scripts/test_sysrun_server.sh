@@ -6390,7 +6390,13 @@ NGAP=$(jevs read System | grep -c 'id=6 type=2 source=Linux Kernel' || true)   #
 # docs/EVENTLOG_JOURNAL.md); a forged oldest cursor would replay the section's earlier rows, which stay compared
 jrows() { jevs read System | grep -E 'source=(Service Control Manager|Disk|Linux Kernel) ' |
           grep -v "id=7034 .*first=\(wexj-restart-$R.service\|WexJ Restart Test\)" | sed 's/^rec=[0-9]* //' | sort; }
-JSYS="$(jrows)" NLIN=$(jevs read Linux | grep -c '^rec=' || true)
+# Only this section's rows count as a replay: every WSL distribution shares one kernel, so another machine's disk error
+# or a failed unit of this one is a true new row between the two reads (B289: 8 errors of a disconnected nbd1)
+jours() { grep -i 'wexj' || true; }
+jlin() { jevs read Linux | jours | sed 's/^rec=[0-9]* //' | sort; }
+JSYS="$(jrows | jours)" JLIN="$(jlin)"
+grep -q 'first=WexJ Start Test' <<<"$JSYS" && [ -n "$JLIN" ] ||
+    { echo "$JSYS" >&2; jfail "journal: the section's own rows are missing before the forged cursor"; }
 OUT="$(as_wine "$STD" "$ROOT/probes/evp64.exe" forgecursor System 'Linux Kernel' 4)"
 grep -q '^forgecursor=0' <<<"$OUT" || { echo "$OUT" >&2; jfail "journal: the standard user's forged cursor record was not written"; }
 N=$(grep -c "serving session 0's EventLog service" "$JB/bridge.log")
@@ -6399,9 +6405,9 @@ jserving $((N + 1)) || jfail "journal: the restarted service did not connect aga
 systemd-run --quiet --unit=wexj-forged-$R -p Type=oneshot -p 'Description=WexJ After Forgery' /bin/false 2>/dev/null || true
 want System 'id=7000 .*first=WexJ After Forgery' || jfail "journal: no event after the restart (forged cursor)"
 sleep 2   # anything replayed comes in the same burst
-JNEW="$(diff <(echo "$JSYS") <(jrows | grep -v 'first=WexJ After Forgery') || true)"
-[ -z "$JNEW" ] && [ "$(jevs read Linux | grep -c '^rec=' || true)" = "$NLIN" ] ||
-    { echo "$JNEW" >&2; jfail "journal: a client's forged cursor replayed the journal (Linux $NLIN rows before, $(jevs read Linux | grep -c '^rec=' || true) now)"; }
+JNEW="$(diff <(echo "$JSYS") <(jrows | jours | grep -v 'first=WexJ After Forgery') || true; diff <(echo "$JLIN") <(jlin) || true)"
+[ -z "$JNEW" ] ||
+    { echo "$JNEW" >&2; jfail "journal: a client's forged cursor replayed the journal (the rows above, System then Linux)"; }
 [ "$(jevs read System | grep -c 'id=6 type=2 source=Linux Kernel')" = "$NGAP" ] ||
     jfail "journal: a client's forged cursor gave a gap Warning"
 ok st_journal_a_clients_cursor_record_is_never_resumed_from
