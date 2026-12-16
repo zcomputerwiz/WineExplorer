@@ -16,14 +16,16 @@
  * You should have received a copy of the GNU General Public License
  * along with this program; if not, see <https://www.gnu.org/licenses/>.
  *
- * Usage: probe-implied-rights
+ * Usage: probe-implied-rights [list]
  * Starts itself suspended, gives the process and its thread each descriptor below in turn, opens them for each access and prints
- * the status and the rights the handle got. Run it without the debug privilege. Nothing is left behind.
+ * the status and the rights the handle got. It turns its debug privilege off first. Nothing is left behind.
+ * With "list": opens every process of the snapshot for 0x1000, 0x400 and 0x401, and asks for its image's name.
  */
 
 #include <windows.h>
 #include <winternl.h>
 #include <sddl.h>
+#include <tlhelp32.h>
 #include <stdio.h>
 
 static WCHAR me[200];
@@ -55,7 +57,29 @@ static void show( HANDLE handle, DWORD asked )
     CloseHandle( handle );
 }
 
-int main( void )
+static void list_processes(void)
+{
+    static const DWORD asked[] = { 0x1000, 0x400, 0x401 };
+    HANDLE process, snapshot = CreateToolhelp32Snapshot( TH32CS_SNAPPROCESS, 0 );
+    PROCESSENTRY32W entry = { sizeof(entry) };
+    WCHAR image[MAX_PATH];
+    DWORD size;
+    unsigned int i;
+    BOOL ret;
+
+    for (ret = Process32FirstW( snapshot, &entry ); ret; ret = Process32NextW( snapshot, &entry ))
+    {
+        printf( "%ls:", entry.szExeFile );
+        for (i = 0; i < ARRAYSIZE(asked); i++) show( OpenProcess( asked[i], FALSE, entry.th32ProcessID ), asked[i] );
+        size = ARRAYSIZE(image);
+        process = OpenProcess( 0x1000, FALSE, entry.th32ProcessID );
+        printf( " image=%s\n", process && QueryFullProcessImageNameW( process, 0, image, &size ) ? "ok" : "no" );
+        if (process) CloseHandle( process );
+    }
+    CloseHandle( snapshot );
+}
+
+int main( int argc, char **argv )
 {
     static const WCHAR *process_sd[] =
     {
@@ -69,17 +93,29 @@ int main( void )
         L"D:P(D;;0x800;;;@)(A;;GA;;;@)", L"D:P(D;;0x40;;;@)(A;;GA;;;@)", L"D:P(D;;GR;;;@)(A;;GA;;;@)",
     };
     static const DWORD thread_access[] = { 0x40, 0x800, 0x840, 0x20, 0x400, 0x2, 0x1000, GENERIC_READ, GENERIC_WRITE, MAXIMUM_ALLOWED };
+    static const struct { BOOL thread; DWORD source; const WCHAR *sd; DWORD asked[5]; } dup[] =
+    {
+        { FALSE, 0x1000, L"D:P(A;;0x400;;;@)", { 0x400, 0x1000, 0x1400, GENERIC_READ, MAXIMUM_ALLOWED } },
+        { FALSE, 0x1000, L"D:P(A;;0x200;;;@)", { 0x200, 0x2000, 0x400, 0x1200, MAXIMUM_ALLOWED } },
+        { FALSE, 0x400, L"D:P(A;;GR;;;@)", { 0x400, 0x1000, 0x1400, GENERIC_READ, MAXIMUM_ALLOWED } },
+        { FALSE, 0x8, L"D:P(A;;0x28;;;@)", { 0x28, 0x20, 0x1000, 0x1028, MAXIMUM_ALLOWED } },
+        { TRUE, 0x800, L"D:P(A;;0x40;;;@)", { 0x40, 0x800, 0x840, GENERIC_READ, MAXIMUM_ALLOWED } },
+        { TRUE, 0x1000, L"D:P(A;;0x2;;;@)", { 0x2, 0x1000, 0x1002, 0x40, MAXIMUM_ALLOWED } },
+    };
     BYTE buffer[256];
     TOKEN_USER *user = (TOKEN_USER *)buffer;
     WCHAR *str, path[MAX_PATH];
     HANDLE token;
+    TOKEN_PRIVILEGES privs = { 1, { { { 20 /* SeDebugPrivilege */, 0 }, 0 } } };
     STARTUPINFOW si = { sizeof(si) };
     PROCESS_INFORMATION pi;
     PSECURITY_DESCRIPTOR sd;
     DWORD size;
     unsigned int i, j;
 
-    OpenProcessToken( GetCurrentProcess(), TOKEN_QUERY, &token );
+    OpenProcessToken( GetCurrentProcess(), TOKEN_QUERY | TOKEN_ADJUST_PRIVILEGES, &token );
+    AdjustTokenPrivileges( token, FALSE, &privs, 0, NULL, NULL );
+    if (argc > 1) { list_processes(); return 0; }
     GetTokenInformation( token, TokenUser, user, sizeof(buffer), &size );
     ConvertSidToStringSidW( user->User.Sid, &str );
     lstrcpyW( me, str );
@@ -103,6 +139,29 @@ int main( void )
         for (j = 0; j < ARRAYSIZE(thread_access); j++) show( OpenThread( thread_access[j], FALSE, pi.dwThreadId ), thread_access[j] );
         printf( "\n" );
         LocalFree( sd );
+    }
+    /* duplicates that ask for more than the source handle has are checked again */
+    for (i = 0; i < ARRAYSIZE(dup); i++)
+    {
+        HANDLE source, copy = NULL, object = dup[i].thread ? pi.hThread : pi.hProcess;
+
+        sd = make_sd( L"D:P(A;;GA;;;@)" );
+        SetKernelObjectSecurity( object, DACL_SECURITY_INFORMATION, sd );
+        LocalFree( sd );
+        if (dup[i].thread) source = OpenThread( dup[i].source, FALSE, pi.dwThreadId );
+        else source = OpenProcess( dup[i].source, FALSE, pi.dwProcessId );
+        sd = make_sd( dup[i].sd );
+        SetKernelObjectSecurity( object, DACL_SECURITY_INFORMATION, sd );
+        LocalFree( sd );
+        printf( "duplicate %s %lx %ls:", dup[i].thread ? "thread" : "process", dup[i].source, dup[i].sd + 3 );
+        for (j = 0; j < ARRAYSIZE(dup[i].asked); j++)
+        {
+            copy = NULL;
+            if (!DuplicateHandle( GetCurrentProcess(), source, GetCurrentProcess(), &copy, dup[i].asked[j], FALSE, 0 )) copy = NULL;
+            show( copy, dup[i].asked[j] );
+        }
+        printf( "\n" );
+        CloseHandle( source );
     }
     TerminateProcess( pi.hProcess, 0 );
     return 0;

@@ -86,6 +86,12 @@ thread (A;;GW;;;@): 40=error5 800=error5 840=error5 20=420 400=400 2=1002 1000=e
 thread (D;;0x800;;;@)(A;;GA;;;@): 40=840 800=error5 840=error5 20=420 400=400 2=1002 1000=1000 80000000=20848 40000000=21437 2000000=1fffff
 thread (D;;0x40;;;@)(A;;GA;;;@): 40=error5 800=800 840=error5 20=420 400=400 2=1002 1000=1000 80000000=error5 40000000=21437 2000000=1fffbf
 thread (D;;GR;;;@)(A;;GA;;;@): 40=error5 800=800 840=error5 20=420 400=400 2=1002 1000=1000 80000000=error5 40000000=21437 2000000=1fffb7
+duplicate process 1000 (A;;0x400;;;@): 400=1400 1000=1000 1400=error5 80000000=error5 2000000=0
+duplicate process 1000 (A;;0x200;;;@): 200=2200 2000=error5 400=error5 1200=error5 2000000=0
+duplicate process 400 (A;;GR;;;@): 400=1400 1000=1000 1400=1400 80000000=21410 2000000=0
+duplicate process 8 (A;;0x28;;;@): 28=1028 20=20 1000=error5 1028=error5 2000000=0
+duplicate thread 800 (A;;0x40;;;@): 40=840 800=800 840=error5 80000000=error5 2000000=0
+duplicate thread 1000 (A;;0x2;;;@): 2=1002 1000=1000 1002=error5 40=error5 2000000=0
 
 ==== Wine: probe-implied-rights
 process (A;;0x400;;;@): 400=error5 1000=error5 1400=error5 200=error5 2000=error5 28=error5 8=error5 80000000=error5 40000000=error5 2000000=60400
@@ -106,3 +112,9 @@ thread (A;;GW;;;@): 40=error5 800=error5 840=error5 20=420 400=400 2=1002 1000=1
 thread (D;;0x800;;;@)(A;;GA;;;@): 40=error5 800=error5 840=error5 20=420 400=400 2=1002 1000=1000 80000000=error5 40000000=21437 2000000=1ff7ff
 thread (D;;0x40;;;@)(A;;GA;;;@): 40=error5 800=800 840=error5 20=420 400=400 2=1002 1000=1000 80000000=error5 40000000=21437 2000000=1fffbf
 thread (D;;GR;;;@)(A;;GA;;;@): 40=error5 800=error5 840=error5 20=420 400=400 2=1002 1000=1000 80000000=error5 40000000=21437 2000000=1ff7b7
+duplicate process 1000 (A;;0x400;;;@): 400=error5 1000=1000 1400=error5 80000000=error5 2000000=61400
+duplicate process 1000 (A;;0x200;;;@): 200=error5 2000=error5 400=error5 1200=error5 2000000=62200
+duplicate process 400 (A;;GR;;;@): 400=1400 1000=1000 1400=1400 80000000=21410 2000000=61410
+duplicate process 8 (A;;0x28;;;@): 28=error5 20=20 1000=error5 1028=error5 2000000=61028
+duplicate thread 800 (A;;0x40;;;@): 40=error5 800=800 840=error5 80000000=error5 2000000=60840
+duplicate thread 1000 (A;;0x2;;;@): 2=error5 1000=1000 1002=error5 40=error5 2000000=61002

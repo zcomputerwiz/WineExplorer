@@ -10857,6 +10857,15 @@ Test: suite section `s0_stored_sd`.
 - `server/sysrun.c`, `server/sysrun.h`: `sysrun_rmdir`, like its siblings.
 - `scripts/probe-create-locked.c`; suite section `s0_owner_rights`.
 
+## server: a process's and a thread's implied rights are added after the access check (BXSRV-6, Wine branch `claude/bxsrv1-generic-aces` fdc78e1d, on B293's ee123767, 2026-12-16)
+
+- `server/token.c`: `map_request_access` maps the generic rights of a request and leaves a process's and a thread's implied rights out;
+  `check_object_access` maps the entries of their descriptors in the same way.
+- `server/handle.c`, `session0_xproc.c`: opens, duplicates and session 0's opens check that request and then add the implied rights
+  with `map_obj_access`. Stock Wine adds them to the request.
+- `server/process.c`, `session0_xproc.c`: a process stand-in uses `process_map_access`.
+- `docs/GENERIC_ACES.md`; `advapi32:security` (`test_implied_rights`), suite section `s0_token`.
+
 ## server: a new file inherits from a folder its owner cannot list (BXSRV-3, Wine branch `claude/bxsrv3-inherit-unreadable` 640acc7f, on B300, 2026-12-16)
 
 - `server/stored_sd.c`: session 0 reads the parent's stored descriptor through an `O_PATH` descriptor when the parent has no read bit
