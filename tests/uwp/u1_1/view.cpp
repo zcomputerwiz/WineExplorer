@@ -58,6 +58,7 @@
 #include <winrt/Windows.Storage.Streams.h>
 #include <winrt/Windows.Storage.FileProperties.h>
 #include <winrt/Windows.Storage.Search.h>
+#include <winrt/Windows.Storage.Pickers.h>
 #include <winrt/Windows.ApplicationModel.Resources.h>
 #include <winrt/Windows.ApplicationModel.Resources.Core.h>
 #include <winrt/Windows.Foundation.Collections.h>
@@ -213,6 +214,40 @@ static void present_checks()
     check_key("key_enter", 13, 28, 0, 13);
     check_key("key_left_is_extended_without_character", 37, 75, 1, 0);
     check_key("key_f5_without_character", 116, 63, 0, 0);
+    /* the dispatcher's AcceleratorKeyActivated (Windows 10 19045, lab VM): raised first for every key and character
+     * message, a character with its code as the virtual key; Alt+1 raises SystemKeyDown (4), SystemCharacter (6) and
+     * SystemKeyUp (5) with the menu key down, and no window key event at all, not even KeyUp for the Alt key */
+    int acc_down = find_event("Accelerator type=0 vk=65 scan=30 extended=0 repeat=1 menu=0 down=0 released=0");
+    check("accelerator_keydown_before_window_keydown", acc_down >= 0 && find_event("KeyDown vk=65 ", acc_down) > acc_down);
+    int acc_char = find_event("Accelerator type=2 vk=97 scan=30 ", acc_down);
+    check("accelerator_character_before_character_received",
+          acc_char >= 0 && find_event("CharacterReceived code=97", acc_char) > acc_char);
+    int acc_up = find_event("Accelerator type=1 vk=65 scan=30 extended=0 repeat=1 menu=0 down=1 released=1", acc_down);
+    check("accelerator_keyup_before_window_keyup", acc_up >= 0 && find_event("KeyUp vk=65 ", acc_up) > acc_up);
+    int sys_down = find_event("Accelerator type=4 vk=49 scan=2 extended=0 repeat=1 menu=1 down=0 released=0");
+    int sys_char = find_event("Accelerator type=6 vk=49 scan=2 ", sys_down);
+    int sys_up = find_event("Accelerator type=5 vk=49 scan=2 extended=0 repeat=1 menu=1 down=1 released=1", sys_down);
+    check("alt_1_is_system_keydown_character_keyup", sys_down >= 0 && sys_char > sys_down && sys_up > sys_char);
+    check("alt_is_a_system_key_released_as_a_key", find_event("Accelerator type=4 vk=18 scan=56 ") >= 0 &&
+          find_event("Accelerator type=1 vk=18 scan=56 extended=0 repeat=1 menu=0 down=1 released=1", sys_up) > sys_up);
+    check("no_window_key_events_for_system_keys",
+          find_event("KeyDown vk=49 ") < 0 && find_event("KeyUp vk=49 ") < 0 && find_event("CharacterReceived code=49") < 0 &&
+          find_event("KeyDown vk=18 ") < 0 && find_event("KeyUp vk=18 ") < 0);
+    /* handled accelerator events (the handler handles these three): a key-down holds back KeyDown and the character, but
+     * not KeyUp; a character and a key-up hold back only their own event */
+    check("handled_keydown_has_no_keydown_and_no_character",
+          find_event("Accelerator type=0 vk=88 ") >= 0 && find_event("KeyDown vk=88 ") < 0 &&
+          find_event("Accelerator type=2 vk=120 ") < 0 && find_event("CharacterReceived code=120") < 0 &&
+          find_event("KeyUp vk=88 ") >= 0);
+    check("handled_character_is_not_received",
+          find_event("KeyDown vk=89 ") >= 0 && find_event("Accelerator type=2 vk=121 ") >= 0 &&
+          find_event("CharacterReceived code=121") < 0 && find_event("KeyUp vk=89 ") >= 0);
+    check("handled_keyup_has_no_keyup",
+          find_event("KeyDown vk=90 ") >= 0 && find_event("CharacterReceived code=122") >= 0 &&
+          find_event("Accelerator type=1 vk=90 ") >= 0 && find_event("KeyUp vk=90 ") < 0);
+    /* X again and W in one burst: W, pressed before X is processed, keeps its character */
+    check("key_after_a_handled_keydown_has_its_character",
+          find_event("KeyDown vk=87 ") >= 0 && find_event("CharacterReceived code=119") >= 0);
 }
 
 template <typename F> static std::wstring query(F call)
@@ -1312,6 +1347,126 @@ static void run_storage()
         info("thumbnails: exception 0x%08X '%s'", (unsigned)e.code(), to_string(e.message()).c_str());
         check("thumbnails_throw_no_exception", false);
     }
+
+    /* pickers: defaults, the values they refuse, and a pick from this thread, which has no window to own the dialog */
+    try
+    {
+        using namespace Windows::Storage::Pickers;
+        using Windows::Foundation::Collections::IIterable;
+        using Windows::Foundation::Collections::IKeyValuePair;
+        using Windows::Foundation::Collections::IVector;
+        auto try_hr = [](auto call) -> int32_t { try { call(); return 0; } catch (hresult_error const &e) { return e.code(); } };
+        auto invalid = (int32_t)0x80070057, fail = (int32_t)0x80004005;
+        auto no_window = (int32_t)0x80070578;
+        /* the call's error, or else the operation's: the call returns and the operation fails without a window */
+        auto pick = [&](auto start) -> std::pair<int32_t, int32_t> {
+            try
+            {
+                auto op = start();
+                auto status = op.wait_for(std::chrono::seconds(5));
+                if (status == AsyncStatus::Started) { op.Cancel(); return { 0, 1 }; }
+                return { 0, status == AsyncStatus::Error ? (int32_t)op.ErrorCode() : 0 };
+            }
+            catch (hresult_error const &e) { return { e.code(), 0 }; }
+        };
+        auto list = [](std::initializer_list<hstring> v) { auto c = single_threaded_vector<hstring>(); for (auto &s : v) c.Append(s); return c; };
+
+        FileOpenPicker open;
+        check("picker_open_defaults", open.ViewMode() == PickerViewMode::List &&
+              open.SuggestedStartLocation() == PickerLocationId::DocumentsLibrary && open.CommitButtonText().empty() &&
+              open.FileTypeFilter().Size() == 0 && open.SettingsIdentifier().empty() &&
+              get_class_name(open) == L"Windows.Storage.Pickers.FileOpenPicker" &&
+              get_class_name(open.FileTypeFilter()) == L"Windows.Storage.Pickers.FileExtensionVector");
+        check("picker_open_needs_a_file_type", pick([&] { return open.PickSingleFileAsync(); }).first == fail &&
+              pick([&] { return open.PickMultipleFilesAsync(); }).first == fail);
+        bool extensions = true;
+        for (auto [f, hr] : std::initializer_list<std::pair<wchar_t const *, int32_t>>{ { L"txt", invalid }, { L".txt", 0 }, { L"*", 0 },
+             { L"*.txt", invalid }, { L"", invalid }, { L".", 0 }, { L".t xt", 0 }, { L".TXT", 0 }, { L".tar.gz", invalid } })
+        {
+            int32_t got = try_hr([&] { open.FileTypeFilter().Append(f); });
+            if (got != hr) { info("filter append '%s' = 0x%08X", to_string(hstring(f)).c_str(), (unsigned)got); extensions = false; }
+        }
+        check("picker_file_types_are_star_or_one_dot_extensions", extensions && open.FileTypeFilter().Size() == 5 &&
+              try_hr([&] { open.FileTypeFilter().InsertAt(0, L"txt"); }) == invalid &&
+              try_hr([&] { open.FileTypeFilter().SetAt(0, L"txt"); }) == invalid &&
+              try_hr([&] { open.FileTypeFilter().ReplaceAll({ L"txt" }); }) == 0);
+        auto view_hr = try_hr([&] { open.ViewMode((PickerViewMode)7); });
+        auto start_99 = try_hr([&] { open.SuggestedStartLocation((PickerLocationId)99); });
+        auto start_minus = try_hr([&] { open.SuggestedStartLocation((PickerLocationId)-1); });
+        auto start_unspecified = try_hr([&] { open.SuggestedStartLocation(PickerLocationId::Unspecified); });
+        check("picker_view_and_start_location_are_checked", view_hr == invalid && start_99 == invalid &&
+              start_minus == invalid && start_unspecified == invalid &&
+              open.SuggestedStartLocation() == PickerLocationId::DocumentsLibrary);
+        auto commit_hr = try_hr([&] { open.CommitButtonText(L"Go"); });
+        auto settings_hr = try_hr([&] { open.SettingsIdentifier(L"a b"); }) | try_hr([&] { open.SettingsIdentifier(L"a\\b"); }) |
+                           try_hr([&] { open.SettingsIdentifier(hstring(std::wstring(100, L'a'))); });
+        check("picker_commit_text_and_settings_take_any_string", commit_hr == 0 && settings_hr == 0 &&
+              open.CommitButtonText() == L"Go" && open.SettingsIdentifier() == hstring(std::wstring(100, L'a')));
+        FileOpenPicker open2;
+        open2.FileTypeFilter().Append(L".txt");
+        auto single = pick([&] { return open2.PickSingleFileAsync(); });
+        auto multiple = pick([&] { return open2.PickMultipleFilesAsync(); });
+        check("picker_open_without_a_window_fails_in_the_operation", single.first == 0 && single.second == no_window &&
+              multiple.first == 0 && multiple.second == no_window);
+
+        FileSavePicker save;
+        auto choices = save.FileTypeChoices();
+        check("picker_save_defaults", save.SuggestedStartLocation() == PickerLocationId::DocumentsLibrary &&
+              save.CommitButtonText().empty() && choices.Size() == 0 && save.DefaultFileExtension().empty() &&
+              save.SuggestedFileName().empty() && !save.SuggestedSaveFile() && save.SettingsIdentifier().empty() &&
+              get_class_name(save) == L"Windows.Storage.Pickers.FileSavePicker" &&
+              get_class_name(choices) == L"Windows.Storage.Pickers.FilePickerFileTypesOrderedMap");
+        check("picker_save_needs_a_choice", pick([&] { return save.PickSaveFileAsync(); }).first == fail);
+        auto text_hr = try_hr([&] { choices.Insert(L"Text", list({ L"txt" })); });
+        auto empty_hr = try_hr([&] { choices.Insert(L"Empty", list({})); });
+        auto unnamed_hr = try_hr([&] { choices.Insert(L"", list({ L".a" })); });
+        auto star_hr = try_hr([&] { choices.Insert(L"Star", list({ L"*" })); });
+        auto text2_hr = try_hr([&] { choices.Insert(L"Text2", list({ L".txt" })); });
+        check("picker_save_choices_are_checked", text_hr == invalid && empty_hr == fail && unnamed_hr == 0 && star_hr == invalid &&
+              text2_hr == 0 && choices.Size() == 2 && !choices.HasKey(L"Text") && choices.HasKey(L"") &&
+              choices.Lookup(L"Text2").Size() == 1 &&
+              get_class_name(choices.Lookup(L"Text2")) == L"Windows.Storage.Pickers.FileExtensionVector" &&
+              try_hr([&] { choices.Lookup(L"Text2").Append(L"x"); }) == invalid);
+        check("picker_save_choices_are_not_iterable", try_hr([&] { choices.First(); }) == (int32_t)0x80004002 &&
+              !choices.try_as<IIterable<IKeyValuePair<hstring, IVector<hstring>>>>() &&
+              try_hr([&] { choices.GetView(); }) == (int32_t)0x80004001);
+        auto again_hr = try_hr([&] { choices.Insert(L"Text2", list({ L".md" })); });
+        auto size_after_again = choices.Size();
+        auto first_after_again = choices.Lookup(L"Text2").GetAt(0);
+        auto remove_hr = try_hr([&] { choices.Remove(L"Text2"); });
+        auto size_after_remove = choices.Size();
+        auto first_after_remove = choices.Lookup(L"Text2").GetAt(0);
+        check("picker_save_choices_append_a_name_given_again", again_hr == 0 && size_after_again == 3 &&
+              first_after_again == L".txt" && remove_hr == 0 && size_after_remove == 2 && first_after_remove == L".md" &&
+              try_hr([&] { choices.Remove(L""); }) == 0 && try_hr([&] { choices.Remove(L"none"); }) == fail);
+        auto ext_bad = try_hr([&] { save.DefaultFileExtension(L"txt"); });
+        auto ext_good = try_hr([&] { save.DefaultFileExtension(L".txt"); });
+        auto ext_now = save.DefaultFileExtension();
+        check("picker_save_default_extension_is_checked_and_kept", ext_bad == invalid && ext_good == 0 && ext_now == L".txt");
+        auto names = try_hr([&] { save.SuggestedFileName(L"a\\b"); }) | try_hr([&] { save.SuggestedFileName(L"a?.txt"); }) |
+                     try_hr([&] { save.SuggestedFileName(L"note"); }) | try_hr([&] { save.SuggestedSaveFile(nullptr); }) |
+                     try_hr([&] { save.SuggestedSaveFile(a); });
+        check("picker_save_suggestions_take_anything", names == 0 && save.SuggestedFileName() == L"note" &&
+              try_hr([&] { save.SuggestedStartLocation((PickerLocationId)99); }) == invalid);
+        FileSavePicker save2;
+        save2.FileTypeChoices().Insert(L"Text", list({ L".txt" }));
+        auto saved = pick([&] { return save2.PickSaveFileAsync(); });
+        check("picker_save_without_a_window_fails_in_the_operation", saved.first == 0 && saved.second == no_window);
+
+        FolderPicker folder;
+        check("picker_folder_defaults", folder.ViewMode() == PickerViewMode::List &&
+              folder.SuggestedStartLocation() == PickerLocationId::DocumentsLibrary && folder.CommitButtonText().empty() &&
+              folder.FileTypeFilter().Size() == 0 && folder.SettingsIdentifier().empty() &&
+              get_class_name(folder) == L"Windows.Storage.Pickers.FolderPicker");
+        auto folder_pick = pick([&] { return folder.PickSingleFolderAsync(); });
+        check("picker_folder_needs_no_file_type", folder_pick.first == 0 && folder_pick.second == no_window &&
+              try_hr([&] { folder.FileTypeFilter().Append(L"txt"); }) == invalid);
+    }
+    catch (hresult_error const &e)
+    {
+        info("pickers: exception 0x%08X '%s'", (unsigned)e.code(), to_string(e.message()).c_str());
+        check("pickers_throw_no_exception", false);
+    }
     data.ClearAsync(ApplicationDataLocality::Local).get();
     put("READY");
     put("Uninitialize");
@@ -2047,6 +2202,24 @@ struct App : implements<App, IFrameworkViewSource, IFrameworkView>
                 char text[64];
                 std::snprintf(text, sizeof(text), "CharacterReceived code=%u", args.KeyCode());
                 record(text);
+            });
+            window.Dispatcher().AcceleratorKeyActivated([](CoreDispatcher const &, AcceleratorKeyEventArgs const &args) {
+                auto status = args.KeyStatus();
+                char text[160];
+                std::snprintf(text, sizeof(text), "Accelerator type=%d vk=%d scan=%u extended=%d repeat=%u menu=%d down=%d released=%d",
+                              (int)args.EventType(), (int)args.VirtualKey(), status.ScanCode, (int)status.IsExtendedKey,
+                              status.RepeatCount, (int)status.IsMenuKeyDown, (int)status.WasKeyDown, (int)status.IsKeyReleased);
+                record(text);
+                /* what a handled accelerator event holds back: the key-down of X, the character y, the key-up of Z */
+                auto type = args.EventType();
+                int vk = (int)args.VirtualKey();
+                if ((type == CoreAcceleratorKeyEventType::KeyDown && vk == 'X') ||
+                    (type == CoreAcceleratorKeyEventType::Character && vk == 'y') ||
+                    (type == CoreAcceleratorKeyEventType::KeyUp && vk == 'Z'))
+                {
+                    args.Handled(true);
+                    record("Handled");
+                }
             });
             window.InputEnabled([](CoreWindow const &, InputEnabledEventArgs const &args) {
                 record(args.InputEnabled() ? "InputEnabled=1" : "InputEnabled=0");

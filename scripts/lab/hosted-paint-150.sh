@@ -21,16 +21,42 @@ one() { label=$1; hosted=$2; scale=$3; nodwm=$4; size=$5
   WAYLAND_DISPLAY=wex-shell-0 wlr-randr --output HEADLESS-1 --custom-mode 1280x800 >/dev/null 2>&1
   export WINEPREFIX=$HOME/shpfx WINEDLLOVERRIDES="mscoree,mshtml=;winemenubuilder.exe=d" WINEDEBUG=-all
   cd $B
-  if [ $hosted = 1 ]; then export WAYLAND_DISPLAY=wex-shell-0 WEX_WAYLAND_NATIVE_WINDOWS=1; (timeout 120 ./wine explorer.exe /shell >$R/wine.log 2>&1 &); sleep 15
+  # B290 capture-on-failure (CAPTURE=1, the default for hosted runs): the shell and the probe log to files in $R from the
+  # start (+explorer,+win,+waylanddrv, and WAYLAND_DEBUG for the shell, each uncapped); they are kept in
+  # ~/b290-captures/ only when the frame is all black (the probe never logged its popups, owned5=0), else dropped
+  CAPTURE=${CAPTURE:-1}
+  date +%s.%N > $R/t-start
+  if [ $hosted = 1 ] && [ $CAPTURE = 1 ]; then export WAYLAND_DISPLAY=wex-shell-0 WEX_WAYLAND_NATIVE_WINDOWS=1; (env WINEDEBUG=err+all,+explorer,+win,+waylanddrv,+timestamp WAYLAND_DEBUG=1 timeout 120 ./wine explorer.exe /shell >$R/explorer.log 2>&1 &); sleep 15
+  elif [ $hosted = 1 ]; then export WAYLAND_DISPLAY=wex-shell-0 WEX_WAYLAND_NATIVE_WINDOWS=1; (timeout 120 ./wine explorer.exe /shell >$R/wine.log 2>&1 &); sleep 15
   else export WAYLAND_DISPLAY=wayland-0; unset WEX_WAYLAND_NATIVE_WINDOWS; fi
   [ -n "$scale" ] && { WAYLAND_DISPLAY=wex-shell-0 wlr-randr --output HEADLESS-1 --scale $scale; sleep 4; }
   rm -f /tmp/ibz.log
-  (env ISLAND_OWNED=1 ${nodwm:+ISLAND_NODWM=1} ${size:+ISLAND_SIZE=$size} ISLAND_FOCUS_LOG=/tmp/ibz.log ISLAND_SECONDS=30 timeout 60 ./wine Z:/home/wexb136/ibp2-x86_64.exe >>$R/wine.log 2>&1 &)
-  for i in $(seq 1 600); do grep -q "^owned 5" /tmp/ibz.log 2>/dev/null && break; sleep .2; done
+  PRB="env"; [ $hosted = 1 ] && [ $CAPTURE = 1 ] && PRB="env WINEDEBUG=err+all,+win,+waylanddrv,+timestamp"
+  ($PRB ISLAND_OWNED=1 ${nodwm:+ISLAND_NODWM=1} ${size:+ISLAND_SIZE=$size} ISLAND_FOCUS_LOG=/tmp/ibz.log ISLAND_SECONDS=30 timeout 60 ./wine Z:/home/wexb136/ibp2-x86_64.exe >>$R/wine.log 2>&1 &)
+  STK=$R/stacks; rm -rf $STK; mkdir -p $STK
+  for i in $(seq 1 600); do
+    grep -q "^owned 5" /tmp/ibz.log 2>/dev/null && break
+    # the probe reported a lock wait (BNPAD-44 after 10 s): dump its threads while it is still hung (it exits after 60 s)
+    if [ $CAPTURE = 1 ] && [ ! -e $STK/done ] && grep -aq "BNPAD-44" $R/wine.log 2>/dev/null; then
+      pgrep -af ibp2 > $STK/pgrep.txt 2>&1; which gdb >> $STK/pgrep.txt 2>&1
+      for p in $(pgrep -f ibp2 | head -5); do gdb -p $p -batch -ex "thread apply all bt 25" > $STK/stacks-$p.txt 2>&1; done
+      touch $STK/done
+    fi
+    sleep .2
+  done
   sleep 6
   grim -t ppm $R/z0.ppm
-  echo "== $label hosted=$hosted scale=${scale:-1} nodwm=${nodwm:-0} owned5=$(grep -c "^owned 5" /tmp/ibz.log 2>/dev/null): $(python3 "$(dirname "$0")/hosted-paint-150.py" $R/z0.ppm)"
+  echo "== $label hosted=$hosted scale=${scale:-1} nodwm=${nodwm:-0} owned5=$(grep -c "^owned 5" /tmp/ibz.log 2>/dev/null) bnpad=$(cat $R/wine.log $R/explorer.log 2>/dev/null | grep -ac BNPAD-44): $(python3 "$(dirname "$0")/hosted-paint-150.py" $R/z0.ppm)"
   cp $R/z0.ppm ~/b288c-$label.ppm
+  # the process list at the time of the frame, then keep the logs of an all-black hosted start (B290)
+  ps -eo pid,ppid,stat,etime,args --forest > $R/ps.txt 2>&1
+  if [ $hosted = 1 ] && [ $CAPTURE = 1 ] && ! grep -q '^owned 5' /tmp/ibz.log 2>/dev/null; then
+    d=~/b290-captures/$label-$(date +%s); mkdir -p $d
+    cp -r $R/stacks $R/ps.txt $R/t-start /tmp/ibz.log $d/ 2>/dev/null; date +%s.%N > $d/t-frame
+    gzip -c $R/explorer.log > $d/explorer.log.gz; gzip -c $R/wine.log > $d/probe.log.gz; gzip -c $R/comp.log > $d/comp.log.gz
+    gzip -c $R/z0.ppm > $d/z0.ppm.gz; WAYLAND_DISPLAY=wex-shell-0 wlr-randr > $d/randr.txt 2>&1
+    echo "   captured an all-black start in $d"
+  fi
   $B/server/wineserver -k; kill $C; wait $C 2>/dev/null
   cd ~
 }

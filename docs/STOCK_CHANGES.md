@@ -250,6 +250,27 @@ experimental entry below names its feature.
   Windows 11, 0 failures at 64 and 32 bits. `tests/uwp/u1_1` mode storage: 156 checks, the same on Windows 11 and
   Wine at both widths.
 
+## windows.storage: file and folder pickers (UWP, Wine branch `claude/storage-pickers` 3317174e and the follow-up below, 2026-12-15)
+
+* `include/windows.storage.pickers.idl` (new), `include/Makefile.in`: `PickerLocationId`, `PickerViewMode`,
+  `IFileOpenPicker`, `IFileSavePicker`, `IFolderPicker` and their runtime classes. `include/shobjidl.idl`:
+  `IInitializeWithWindow`, which desktop programs use to give a picker its owner window.
+* `dlls/windows.storage/pickers.c` (new), `folder.c` (`storage_file_from_path`), `main.c`, `classes.idl`,
+  `private.h`, `Makefile.in`: `FileOpenPicker` (single and multiple), `FileSavePicker` and `FolderPicker` show the
+  shell's file dialog (comdlg32's `IFileOpenDialog`/`IFileSaveDialog`) on a thread of their own, started from the
+  thread pool after the pick call has returned (the call never waits for the dialog), owned by the
+  `IInitializeWithWindow` window or else the calling thread's `CoreWindow`. With no owner the operation fails with
+  `0x80070578`, as on Windows. A save pick creates the chosen file and adds the chosen type's first extension. The
+  file type filter (`FileExtensionVector`) and the save choices (`FilePickerFileTypesOrderedMap`: appends on every
+  insert, not iterable, `GetView` E_NOTIMPL, not agile) check values as Windows 11 26300 does. Not done: the
+  settings identifier (remembered folder per identifier), `ViewMode` (no thumbnail view in the dialog), the
+  `ContinuationData`/`FileOpenPickerUI` broker classes.
+* Test: `dlls/windows.storage/tests/storage.c` `test_Pickers` drives the dialogs from a thread (cancel, open, a
+  typed path past the filter, multiple, save with and without an extension, folder). A pick that does not end
+  within 10 s fails, is cancelled and its dialog closed, and the other picks are skipped: with dialogs that are never
+  answered the test ends in about 15 s. windows.storage 1715 on Wine, 1430 on Windows 11, 0 failures at 64 and 32 bits (on Windows 11 a typed folder path only navigates, accepted as
+  `broken`). `tests/uwp/u1_1` mode storage: 172 checks, the same on Windows 11 and Wine at both widths.
+
 ## windows.storage: KnownFolders and FileRandomAccessStream's statics (Snipping Tool, Wine branch `claude/storage-access-cache` 2e0e5222, 10e199a5 and a26344a4, 2026-12-12)
 
 * `dlls/windows.storage/knownfolders.c` (new), `folder.c`, `async.c`, `classes.idl`, `main.c`; `include/windows.storage.idl`
@@ -1260,6 +1281,84 @@ Changes:
 - Tests: `scripts/test_sysrun_server.sh` c3, with the roles probe's new modes `token-rights` and `admin-token-rights`.
   The service token checked is PlugPlay's, a service of the session; the WexSvc* test services run in session 0.
 
+## server: an enabled SeImpersonatePrivilege wins over the integrity cap; lowering a token disables it (B99 correction, B284, 2026-12-15)
+
+Wine branch `claude/impersonation-privilege-order` (off development 0b010a30). Measured on Windows 10
+(`Copilot-Win10-B`, two elevated runs with our own probe, a SYSTEM client from one `schtasks /ru SYSTEM`):
+
+| Row | Server | Path | Level |
+| --- | --- | --- | --- |
+| A | elevated administrator (High, SeImpersonatePrivilege enabled) | `SetThreadToken`, SYSTEM's impersonation token | 2 (impersonation) |
+| B | the same | `ImpersonateNamedPipeClient`, SYSTEM client | 2 |
+| C | a Low copy of the same token (B99's shape) | `SetThreadToken`, its High parent's token | 1 (identification) |
+| D | the same copy, before and after `SetTokenInformation(TokenIntegrityLevel)` to Medium or Low | — | SeImpersonatePrivilege and SeDebugPrivilege enabled before, disabled after; SeChangeNotifyPrivilege stays enabled |
+| E | a Low copy (its own token, a duplicate, and the High parent adjusting the copy) and a Medium copy: `AdjustTokenPrivileges` enabling a privilege | — | SeImpersonatePrivilege, SeDebugPrivilege and SeBackupPrivilege: success with `ERROR_NOT_ALL_ASSIGNED` (1300), and they stay disabled. SeShutdownPrivilege: enabled. Raising the copy back to High fails |
+| F | the Low copy after E | `SetThreadToken` and `ImpersonateNamedPipeClient` of its High parent | 1 |
+| H | an AppContainer token from the elevated administrator's (`NtCreateLowBoxToken`) | — | Low, 2 of 24 privileges kept: SeChangeNotify enabled, SeIncreaseWorkingSet disabled and enablable; the rest absent |
+| G | every privilege of the elevated administrator's token and of SYSTEM's token (SYSTEM from a one-shot `schtasks /ru SYSTEM`, removed after), on a fresh System, High, Medium and Low copy each: `AdjustTokenPrivileges` enabling it | — | table G below |
+
+Table G (Windows 10, `Copilot-Win10-B`). "yes" means the privilege is enabled with error 0. "no" means the call
+succeeds with `ERROR_NOT_ALL_ASSIGNED` (1300) and the privilege stays disabled. Every privilege enables at High and at
+System; SYSTEM's token lowered to High gives the same result as its own System level.
+
+| Privilege | Medium | Low |
+| --- | --- | --- |
+| SeTcb, SeTakeOwnership, SeLoadDriver, SeBackup, SeRestore, SeDebug, SeImpersonate, SeDelegateSessionUserImpersonate | no | no |
+| SeAssignPrimaryToken, SeLockMemory, SeIncreaseQuota, SeSecurity, SeSystemProfile, SeSystemtime, SeProfileSingleProcess, SeIncreaseBasePriority, SeCreatePagefile, SeCreatePermanent, SeShutdown, SeAudit, SeSystemEnvironment, SeRemoteShutdown, SeManageVolume, SeCreateGlobal, SeTimeZone, SeCreateSymbolicLink | yes | no |
+| SeChangeNotify, SeUndock, SeIncreaseWorkingSet | yes | yes |
+
+The lowering itself follows the same table. Enabled in the administrator's token before lowering: SeChangeNotify,
+SeImpersonate and SeCreateGlobal. After lowering to Medium, SeImpersonate is disabled and SeCreateGlobal stays
+enabled. After lowering to Low, both are disabled. SeChangeNotify stays enabled at both. SYSTEM's enabled privileges
+behave the same way: SeTcb, SeDebug and SeImpersonate are disabled at Medium, while SeLockMemory and SeAudit stay
+enabled there. Neither token holds SeCreateToken, SeRelabel, SeMachineAccount, SeSyncAgent, SeEnableDelegation or
+SeTrustedCredManAccess, so those could not be measured.
+
+So the two paths behave the same, and with the privilege enabled the integrity cap does not apply. B99's Low copy got
+identification because the lowering had disabled the privilege. The earlier entries said "privilege enabled" for that
+copy; that was wrong, and so was the order they put in.
+
+- `server/token.c` (`token_impersonation_level`, so pipe servers, ALPC and RPC; and `security_set_thread_token`,
+  so `SetThreadToken` and `ImpersonateLoggedOnUser`): the server's enabled SeImpersonatePrivilege is checked first and
+  gives the client's level. Without it, a client of higher integrity, or an elevated client of a server that is not
+  elevated, gives identification, as before.
+- `server/token.c` (`privilege_allowed_at`, table G): which privileges a token of a given integrity level may
+  enable. `token_adjust_privileges` uses it (the reviewer's blocking finding on b6b361a0, rows E to G): a privilege
+  the level does not allow is not enabled. The call succeeds with `STATUS_NOT_ALL_ASSIGNED`, and disabling is
+  always allowed. `set_token_integrity_level` uses it too: lowering disables the enabled privileges the new level
+  does not allow. Without this, a Low copy could enable SeImpersonatePrivilege again on its own token or on a
+  duplicate and, now that the privilege comes first, get impersonation of its High parent: a Low-to-High escape
+  that B99's old order did not have. Six privileges could not be measured, because neither measured token holds
+  them: SeCreateToken, SeRelabel, SeMachineAccount, SeSyncAgent, SeEnableDelegation and SeTrustedCredManAccess. They
+  are refused below High. The reviewer accepted that choice (fail closed); it is not a measurement.
+- `server/token.c` (`token_assign_label`, the reviewer's last finding): every lowering goes through it. That covers
+  `set_token_integrity_level`, the AppContainer token of `create_lowbox_token`, and filtered and session tokens.
+  So the privileges the new level does not allow are disabled on every path; before this, an AppContainer token
+  made from an elevated token kept SeImpersonatePrivilege enabled at Low.
+- `server/token.c` (`create_lowbox_token`, row H): an AppContainer token keeps only SeChangeNotifyPrivilege and
+  SeIncreaseWorkingSetPrivilege; every other privilege is removed. Measured on Windows 10: `NtCreateLowBoxToken`
+  from an elevated administrator's token with 24 privileges gives a Low token with 2, SeChangeNotify enabled and
+  SeIncreaseWorkingSet disabled (enabling it works). Wine's administrator token does not hold
+  SeIncreaseWorkingSetPrivilege (an older difference, not changed here), so its AppContainer tokens have only
+  SeChangeNotify. Raising the level re-enables nothing. Wine
+  `claude/impersonation-privilege-order`.
+- Route 4's case (a Low server holding SeImpersonatePrivilege impersonating a Medium client) stays closed by the
+  lowering: a Low process made by lowering a token has the privilege disabled. A Low token made any other way with
+  the privilege enabled would now impersonate. That follows row A's rule, but a Low server holding an enabled
+  privilege was not measured.
+- Tests: `dlls/advapi32/tests/security.c`. `test_impersonation_cap` (SetThreadToken and ImpersonateLoggedOnUser from
+  a Low copy) still gives identification. The new `test_impersonation_cap_pipe` covers the pipe path: a server run
+  with a copy lowered below the test's own level gets identification of the test's client, and the privilege states
+  after the lowering are checked. It also covers rows E and F: the lowered child tries to enable the privilege on its
+  own token and on a duplicate, and the parent tries it on the lowered copy. Each expects `ERROR_NOT_ALL_ASSIGNED`
+  with the privilege still disabled, then identification by `SetThreadToken` of the parent's token and through the
+  pipe. With the refusal switched off, those checks fail (enabled, level 2 by both paths). `test_privilege_levels`
+  checks table G on Medium and Low copies for 17 of the privileges (each class). `test_lowbox_privileges` (elevated
+  runs only) covers an AppContainer token made from the test's own token. It checks the kept and removed privileges,
+  that SeImpersonatePrivilege cannot be enabled, and identification by `SetThreadToken` of the parent's token from a
+  child running with the AppContainer token. Suite `s0_reverse` T4: the elevated administrator's server gets level 2 from session
+  0's SYSTEM client, while the filtered and standard users' servers get 1.
+
 ## server: no way up from a copy of a token of higher integrity (B99 part 2: route 3 and pipe servers, 2026-11-24)
 
 Measured on Windows 11 with our own program: a Low process's `CreateProcessAsUser` with a primary copy of its Medium
@@ -1274,7 +1373,8 @@ of part 1, both older than it.
 - `server/token.c` (`token_impersonation_level`, pipe servers and ALPC, and so RPC): a client of higher integrity than
   the server gives identification, also when the server holds `SeImpersonatePrivilege`. Before, the privilege was
   checked first, so a Low server holding it could impersonate a Medium client. Part 1's entry below said pipe servers
-  already had the integrity check; they had it only without the privilege.
+  already had the integrity check; they had it only without the privilege. (Corrected 2026-12-15, entry above: the
+  enabled privilege wins, as before this change; the lowering disables it.)
 - Tests: `scripts/sysrun_roles_probe.c` `low-child` (suite c3, under enforcement): a `TOKEN_QUERY` handle of the Medium
   parent's token, upgraded with `DuplicateHandle`, impersonates at identification level only, and is refused as a new
   process's or this process's primary token. `dlls/advapi32/tests/security.c` `test_impersonation_cap` now upgrades a
@@ -1292,7 +1392,8 @@ process cannot open the Medium process at all.
 - `server/token.c` (`security_set_thread_token`): a token of higher integrity than the thread's process goes to the
   thread as an identification-level copy, also when the process holds `SeImpersonatePrivilege`. So does an elevated
   token while the process is not elevated, when the process lacks that privilege. On Windows 10 a Low copy of an
-  elevated administrator's token (privilege enabled) also got only identification from its High parent. This is the integrity part of `SeTokenCanImpersonate`, as pipe servers already get it
+  elevated administrator's token also got only identification from its High parent (that copy's privilege was
+  disabled by the lowering, not enabled as written first; corrected 2026-12-15, entry above). This is the integrity part of `SeTokenCanImpersonate`, as pipe servers already get it
   (`token_impersonation_level`). Before, a Low integrity process (a sandbox) could impersonate its user's Medium
   token. The other-user part is left to the pipe servers, since Windows lets a process impersonate a token it got
   from `LogonUser`.
@@ -10690,3 +10791,96 @@ prefix of a new account can then name no profile (B221). The volatile key is now
 key, then the volatile key again: the expand strings see the per-user variables, and a name in both keys still ends with
 the volatile value, as on Windows (a user's own APPDATA does not override the profile's).
 
+## B284: session 0 reaches ncalrpc endpoints in users' sessions (2026-12-15)
+
+Design: docs/SESSION0_REVERSE_PIPES.md (draft 6). Wine branch `claude/b284-reverse-pipes` off development 0b010a30.
+**Session link version 17** (`WEX_SESSION0_VERSION`; the link refuses any other version, so session 0's server and
+every user's server ship together; the X frames `WEX_X_PIPE_WAIT` 19 and `WEX_X_PIPE_OPEN` 20 are new). Server
+protocol unchanged. The version is also compiled into WineExplorer's `src/wex-s0-run`. A server of 17 refuses a
+`wex-s0-run` of 16 with `c000000d`, so session 0's services never start. A batch rebuilds both from the pinned
+header; a lab that swaps only the wineserver must swap `wex-s0-run` too (found in the C2R rerun). Stock files touched:
+
+- `server/named_pipe.c`: in session 0, the lookup of an `lrpc\` name it lacks makes a stand-in (`pipe_reverse_lookup`)
+  unless the name is session 0's (R1) or no session is linked; the stand-in's open goes to `x_pipe_open` and its
+  FSCTL_PIPE_WAIT to `x_pipe_wait`. A static ncalrpc name a session 0 process creates is remembered
+  (`x_pipe_remember`). The forward bridge's client end is split into `pipe_bridge_request_ok` (B164's refusal) and
+  `pipe_bridge_client` (shared by both directions); `pipe_bridge_find` and `pipe_bridge_accept` take the direction
+  (C2: one accept path), and a stand-in is never bridged on to a third server.
+- `server/mapping.c`, `server/file.h`: `get_process_image_fd`, the main exe's file (R1 records the image's Unix path).
+- `server/registry.c`: the remembered set's key `HKLM\System\WineExplorer\Session0LrpcNames` (SYSTEM and
+  Administrators only), its find/add/remove helpers, a save within a second of a change.
+- `server/session0_xpipe.c` (new), `server/Makefile.in`: session 0's side (the set, the queries with their 1 s cache,
+  the opens held 5 s for the opener's next open, which takes the held end only with the same access, quality of
+  service and token description, byte for byte, as the reviewer's R1 asks; the 5 s reply timeout) and a user's server's side (`x_pipe_serve`:
+  `link_bound_token`, a socket pair, `pipe_bridge_accept` reversed, the reply with one descriptor).
+- `server/session0_x.c`, `session0_x.h`: dispatch of the two calls, `x_peer_reply_fd`, `x_peers_list`. `x_build`
+  now reads which request types carry a caller's description from a table indexed by type (`x_type_desc`), and a
+  compile-time check ties its size to `WEX_X_LAST_TYPE` (new in `wex_session0.h`), so a new X type that is not added
+  fails to build. A request of an unknown type, or one with a description its type does not carry, is refused with an
+  `x0: err:` line instead of going out. Before, a fixed list left `WEX_X_PIPE_OPEN` out and its description went with a
+  `desc_size` of 0, so every reverse open was refused as malformed.
+- Session 0 opens on a user's endpoint while no instance is free there (none listening yet, or all connected) as a
+  local wait does: the opener's FSCTL_PIPE_WAIT stays pending and a server timer sends the OPEN again every 100 ms,
+  all inside the open's one 5 s window, each OPEN an X call under the peer's in-flight cap. The opener's wait ends
+  by the outcome (design A3): success for a connected end or a denial (the next open gets it), error 2 for a name
+  not found, a timeout when no instance came free.
+- `server/session0_xproc.c`: B216's `struct x_launch` is R2's table (`x_launch_session_of`; the record lives until
+  the launcher ends, launches again, or the session's link goes).
+- `server/session0.c`, `session0.h`, `include/wine/wex_session0.h`: the declarations, version 17, the two frames.
+
+Test: suite section `s0_reverse` (T1-T9, T4b), probe `scripts/b284-reverse-probe.c`.
+
+## winewayland: the client surfaces are reattached after win_data_mutex is released (B290, 2026-12-15)
+
+`dlls/winewayland.drv/wayland_surface.c`; Wine branch `claude/b290-update-scale-2` (2c783154659, on batch 1234 b8f50e76).
+`wayland_surface_update_scale` called win32u's `update_client_surfaces` with win_data_mutex held. That function takes
+`surfaces_lock`, while a thread that holds `surfaces_lock` (`client_surface_update_locked`, an application's Direct3D or
+DirectComposition thread) calls the driver's client surface update, `wayland_client_surface_attach`, which takes
+win_data_mutex: two locks in opposite orders, a deadlock when a fractional scale event arrives for a window while the
+application creates another one (BNPAD-44, the owned-popup creation of the island probe under the shell at 150%). The call
+now follows `wayland_win_data_release`, before the surface is exposed. Design note, the driver's other places that call
+into win32u with win_data_mutex held (a heuristic sweep, `NtUser*` calls between `wayland_win_data_get` and
+`wayland_win_data_release`; none takes `surfaces_lock`, the ones below take the user lock or only post messages and are
+the B282/B283 class that the 1 s bound on the flush covers): `wayland_keyboard_get_focused_hwnd` (post), `wex_group`,
+`wex_configured`, `wex_focus`, `wex_handle`, `wex_association` (window properties), `WAYLAND_ActivateWindow` (property),
+`wayland_surfaces_choose_scale` (post), `wayland_win_data_release` (style read), `wayland_win_data_create_wayland_surface`
+(`NtUserGetForegroundWindow`; its `update_client_surfaces` call, the same ABBA as this one when a surface changes role, is fixed in the same change: the old surface is retired by `WAYLAND_WindowPosChanging` after the lock), `WAYLAND_WindowPosChanging` (property read, post), `WAYLAND_WindowMessage` (style read), and, besides
+those, `wayland_surface_update_scale`'s own property, FindWindowEx and post calls, which stay under the mutex.
+
+## B291: a new server waits for a session 0 that is stopped or starting (2026-12-16)
+
+- `server/session0.c` (our file), `session0_init`: a launcher-started server that finds no session 0 tries to register
+  for 30 s (`SESSION0_STARTUP_WAIT`, the time it already waited for a busy one), with pauses of 50 ms growing to 500 ms,
+  and says once that it waits. "No session 0" is a missing socket, one that nobody serves, one just bound and not yet
+  opened to users (`session0_absent`), or a link that ended before an answer. An answer, also a refusal, and a socket of
+  another account are final at once. A development server does not wait.
+- The tries for the block of ids go on for 30 s while session 0 gives no answer, and stop at a refusal or when session 0
+  has ended: the next session 0 does not know this server, so it would refuse it.
+- No check changed: the peer's account and group, the answer's validation and the elevation policy are as before.
+
+Test: suite section `s0_reconnect`.
+
+## windows.ui: CoreDispatcher.AcceleratorKeyActivated (UWP, Wine branch `claude/core-accelerator-keys` 50122b66, 2026-12-16)
+
+`dlls/windows.ui/dispatcher.c`, `window.c`, `private.h`. Handlers were accepted and never called, so the Calculator's
+Alt+1 to Alt+5 did nothing. A CoreWindow now raises the event for every key and character message before its own
+KeyDown, KeyUp or CharacterReceived; a handled event goes no further. With Alt held only the accelerator event is
+raised (SystemKeyDown, SystemCharacter, SystemKeyUp), and the plain key-up of a key pressed as a system key raises no
+window KeyUp either (Windows 10 19045, `tests/uwp/u1_1`, present mode). A handled
+key-down raises neither KeyDown nor a character, only KeyUp (also measured; Wine branch `claude/accelerator-handled`
+9e857b33 takes the character TranslateMessage posted out of the queue, and no other key's).
+
+Of the system characters only Alt+Space goes on to DefWindowProc: our choice for a window without a menu bar, not measured. For any other it tracked the menu, after which
+winex11 synchronized the keyboard state and released injected keys early (5 of 6 x86 probe runs).
+
+Test: the present mode of `tests/uwp/u1_1` (39 checks), x64 and x86, 0 failures.
+
+## server: stored descriptors of files without the owner's read or write bit (B292, Wine branch `claude/b292-store-restrictive-sd` a0f94e3b, 2026-12-16)
+
+`server/stored_sd.c`, with its callers in `server/file.c` (`file_set_sd`, `create_file`) and `server/change.c` (`dir_set_sd`),
+session 0's own server and files only. Four commits: the descriptor is written before the mode loses the owner's write
+bit; it is read with the owner's read bit lent for the read; a bit a killed server left behind is taken away by the next
+read-back. `SetSecurity` now fails when an older descriptor can neither be replaced nor removed and would still be read back.
+Other servers and other files are unchanged. Details and limits: `docs/STORED_FILE_DESCRIPTORS.md`.
+
+Test: suite section `s0_stored_sd`.

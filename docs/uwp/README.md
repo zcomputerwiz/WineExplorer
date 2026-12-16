@@ -32,7 +32,7 @@ owned U1 guest. Wine code is on `codex/uwp-runtime`, merged to Wine `development
 
 Status checked 2026-12-15.
 
-Not done inside the finished items: pickers. Thumbnails: Wine `claude/storage-thumbnails` (2026-12-15).
+Pickers: Wine `claude/storage-pickers` (2026-12-15). Thumbnails: Wine `claude/storage-thumbnails` (2026-12-15).
 Storage operations finish on the calling thread. Done since: `KnownFolders` (Wine `windows.storage`), `MapChanged`
 events of the settings (2026-12-15, `tests/uwp/u1_1/README.md`), file, folder and item queries without an indexer
 (2026-12-15, same README).
