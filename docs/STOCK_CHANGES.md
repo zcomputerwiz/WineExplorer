@@ -10679,3 +10679,21 @@ buffer's); the trigger is a width past the output at a fractional scale with a s
 120 to 180 conversion makes a 880x520 window (`scripts/lab/hosted-paint-150.sh`, cases h150w, h150w2). Not changed: the
 viewport source is the buffer's 1280 while the destination is the window's full width (a stretch of 1%, Windows has no
 crop at all); the crop itself is stock Wine's.
+
+## winewayland: the client surfaces are reattached after win_data_mutex is released (B290, 2026-12-15)
+
+`dlls/winewayland.drv/wayland_surface.c`; Wine branch `claude/b290-update-scale-2` (14e7227e1b6, on batch 1234 b8f50e76).
+`wayland_surface_update_scale` called win32u's `update_client_surfaces` with win_data_mutex held. That function takes
+`surfaces_lock`, while a thread that holds `surfaces_lock` (`client_surface_update_locked`, an application's Direct3D or
+DirectComposition thread) calls the driver's client surface update, `wayland_client_surface_attach`, which takes
+win_data_mutex: two locks in opposite orders, a deadlock when a fractional scale event arrives for a window while the
+application creates another one (BNPAD-44, the owned-popup creation of the island probe under the shell at 150%). The call
+now follows `wayland_win_data_release`, before the surface is exposed. Design note, the driver's other places that call
+into win32u with win_data_mutex held (a heuristic sweep, `NtUser*` calls between `wayland_win_data_get` and
+`wayland_win_data_release`; none takes `surfaces_lock`, the ones below take the user lock or only post messages and are
+the B282/B283 class that the 1 s bound on the flush covers): `wayland_keyboard_get_focused_hwnd` (post), `wex_group`,
+`wex_configured`, `wex_focus`, `wex_handle`, `wex_association` (window properties), `WAYLAND_ActivateWindow` (property),
+`wayland_surfaces_choose_scale` (post), `wayland_win_data_release` (style read), `wayland_win_data_create_wayland_surface`
+(`NtUserGetForegroundWindow`, and `update_client_surfaces` itself: the same ABBA as this one when a surface changes role,
+not fixed here), `WAYLAND_WindowPosChanging` (property read, post), `WAYLAND_WindowMessage` (style read), and, besides
+those, `wayland_surface_update_scale`'s own property, FindWindowEx and post calls, which stay under the mutex.
