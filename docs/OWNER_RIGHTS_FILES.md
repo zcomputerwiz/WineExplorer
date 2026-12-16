@@ -121,6 +121,10 @@ Requests that name a right (`read`, `write`, `register_async`, the disposition, 
 `fstat` works on an `O_PATH` descriptor. `fchmod`, `fgetxattr`, `fsetxattr`, `fremovexattr` and `flistxattr` give `EBADF`, so the
 server repeats them by the path `/proc/self/fd/N`, which leads to the opened inode, not to the name.
 
+This is so for every `O_PATH` descriptor, also the ones `session0_xproc.c` sends to session 0 for a handle without data rights. Setting
+the DACL through such a duplicate failed with `EBADF` and now works when the file belongs to session 0's account. A duplicate with read
+access could already do it, so this is no new class of access.
+
 | Right | What it needs | Through `O_PATH` |
 |---|---|---|
 | `READ_CONTROL`, a user's server | the mode and owner | `fstat` |

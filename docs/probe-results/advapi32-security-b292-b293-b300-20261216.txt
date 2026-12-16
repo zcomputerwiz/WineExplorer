@@ -1,0 +1,20 @@
+advapi32:security, failing lines, B292, B293 to B298 and B300 merged (2026-12-16)
+
+Wine 4d8726fb (claude/b300-owner-rights) merged with ee123767 (claude/b293-system-token-2), on wexgpo2. The lines are those of the
+merged dlls/advapi32/tests/security.c. Accounts and words as in advapi32-security-baseline-20261216.txt (claude/b293-system-token-2).
+
+Against that baseline, by message: the two GetNamedSecurityInfo failures (B300) are gone for every account and width, and in session 0
+four todo_wine checks more succeed (3805, 3818, 3883, 3896: an empty DACL reads back empty, as on Windows, B292). Nothing else changed.
+
+plain64 failed 0
+plain64 succeeded 0
+plain32 failed 0
+plain32 succeeded 0
+user64 failed 13 5380 5393 9162 9202 9509 9698 9701 9702 9706 9707 9716 9719 9720
+user64 succeeded 0
+user32 failed 13 5380 5393 9162 9202 9509 9698 9701 9702 9706 9707 9716 9719 9720
+user32 succeeded 0
+s0-64 failed 24 2015 2723 3076 3080 5356 5380 6867 6960 7983x5 9162 9202 9698 9701 9702 9706 9707 9716 9719 9720 9762
+s0-64 succeeded 31 1032 1033 1073 1074 1082 1083 1091 1092 3357 3758x2 3774x5 3805 3818 3846x5 3883 3896 4346 4356 4368 4397 4415 5307
+s0-32 failed 24 2015 2723 3076 3080 5356 5380 6867 6960 7983x5 9162 9202 9698 9701 9702 9706 9707 9716 9719 9720 9762
+s0-32 succeeded 31 1032 1033 1073 1074 1082 1083 1091 1092 3357 3758x2 3774x5 3805 3818 3846x5 3883 3896 4346 4356 4368 4397 4415 5307

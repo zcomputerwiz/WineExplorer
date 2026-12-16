@@ -10847,7 +10847,7 @@ Other servers and other files are unchanged. Details and limits: `docs/STORED_FI
 
 Test: suite section `s0_stored_sd`.
 
-## server, kernelbase, advapi32: a file's owner may always read and set its descriptor (B300, Wine branch `claude/b300-owner-rights` 00ec7f4a, on B292's a0f94e3b, 2026-12-16)
+## server, kernelbase, advapi32: a file's owner may always read and set its descriptor (B300, Wine branch `claude/b300-owner-rights` 4d8726fb, on B292's a0f94e3b, 2026-12-16)
 
 - `server/fd.c`: after an open for `READ_CONTROL`, `WRITE_DAC` or `MAXIMUM_ALLOWED` alone failed with `EACCES`, `open_for_owner` tries an
   `O_PATH` descriptor for a file of the server's own account. `struct fd` keeps the rights as a limit (`owner_limit`).
