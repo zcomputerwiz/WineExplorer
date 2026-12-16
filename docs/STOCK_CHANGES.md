@@ -10819,3 +10819,16 @@ header; a lab that swaps only the wineserver must swap `wex-s0-run` too (found i
 - `server/session0.c`, `session0.h`, `include/wine/wex_session0.h`: the declarations, version 17, the two frames.
 
 Test: suite section `s0_reverse` (T1-T9, T4b), probe `scripts/b284-reverse-probe.c`.
+
+## windows.ui: CoreDispatcher.AcceleratorKeyActivated (UWP, Wine branch `claude/core-accelerator-keys` 50122b66, 2026-12-16)
+
+`dlls/windows.ui/dispatcher.c`, `window.c`, `private.h`. Handlers were accepted and never called, so the Calculator's
+Alt+1 to Alt+5 did nothing. A CoreWindow now raises the event for every key and character message before its own
+KeyDown, KeyUp or CharacterReceived; a handled event goes no further. With Alt held only the accelerator event is
+raised (SystemKeyDown, SystemCharacter, SystemKeyUp), and the plain key-up of a key pressed as a system key raises no
+window KeyUp either (Windows 10 19045, `tests/uwp/u1_1`, present mode). Not measured on Windows: the effect of Handled.
+
+Of the system characters only Alt+Space goes on to DefWindowProc. For any other it tracked the menu, after which
+winex11 synchronized the keyboard state and released injected keys early (5 of 6 x86 probe runs).
+
+Test: the present mode of `tests/uwp/u1_1` (35 checks), six runs each on x64 and x86, 0 failures.

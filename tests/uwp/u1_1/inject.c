@@ -116,6 +116,12 @@ int main( int argc, char **argv )
     tap( VK_RETURN, FALSE );
     tap( VK_LEFT, TRUE );
     tap( VK_F5, FALSE );
+    /* Alt+1: a system key, seen by the dispatcher's AcceleratorKeyActivated (the Calculator switches modes on it) */
+    send_key( VK_MENU, FALSE, FALSE );
+    Sleep( 80 );
+    tap( '1', FALSE );
+    send_key( VK_MENU, TRUE, FALSE );
+    Sleep( 300 );
     printf( "keys done\n" );
     return 0;
 }

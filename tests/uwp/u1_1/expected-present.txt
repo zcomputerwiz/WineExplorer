@@ -2,8 +2,13 @@
 # Copyright 2026 WineExplorer contributors
 # The checks of view.exe application ViewPresent (mode present): the lifecycle checks as Windows 11 produced them, and
 # the presentation and input checks, which hold for the run that was typed by hand on Windows 11 (2026-11-12) and for
-# a Wine run with inject.exe.
+# a Wine run with inject.exe; the accelerator checks as Windows 10 19045 produced them (lab VM, 2026-12-15).
+PASS accelerator_character_before_character_received
+PASS accelerator_keydown_before_window_keydown
+PASS accelerator_keyup_before_window_keyup
 PASS activate_raises_visible_activated_inputenabled_in_order
+PASS alt_1_is_system_keydown_character_keyup
+PASS alt_is_a_system_key_released_as_a_key
 PASS back_buffer_holds_the_cleared_colour
 PASS callbacks_not_on_the_calling_thread
 PASS exiting_raised_before_the_window_closes
@@ -23,6 +28,7 @@ PASS lifecycle_each_callback_once
 PASS lifecycle_order
 PASS load_gets_the_manifest_entry_point
 PASS no_size_changed_without_resizing
+PASS no_window_key_events_for_system_keys
 PASS package_identity
 PASS pointer_entered_before_first_move
 PASS pointer_is_a_mouse_with_id_1

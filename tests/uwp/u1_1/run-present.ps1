@@ -167,7 +167,8 @@ try {
         Tap 0x0D                                                                                                                 # Enter
         Tap 0x25 -extended                                                                                                       # Left
         Tap 0x74                                                                                                                 # F5
-        "mouse: move, left click, right click, wheel up; keys: a, Shift+b, Enter, Left, F5" | Add-Content -LiteralPath (Join-Path $results 'injected.txt')
+        [U1Input]::Key(0x12, $false, $false); Start-Sleep -Milliseconds 80; Tap 0x31; [U1Input]::Key(0x12, $true, $false); Start-Sleep -Milliseconds 300   # Alt+1
+        "mouse: move, left click, right click, wheel up; keys: a, Shift+b, Enter, Left, F5, Alt+1" | Add-Content -LiteralPath (Join-Path $results 'injected.txt')
     }
     # suspend mode without -Manual: the process lifetime manager suspends and resumes the package (plm.exe, built by
     # build.ps1 next to view.exe); with -Manual the owner minimizes the window, waits, and restores it
