@@ -1,7 +1,7 @@
 # Owner rights on files: design note (B300)
 
-Status: draft for the Session 0 review. No code yet. Owner's decision, 2026-12-16: "yes, a file's owner should always be
-able to read and reset its permissions, as on Windows".
+Status: accepted by the Session 0 review (2026-12-16) with four required changes, R1 to R4, which are in this version. Owner's decision,
+2026-12-16: "yes, a file's owner should always be able to read and reset its permissions, as on Windows".
 
 Related: B274 (`advapi32:security` 3805 and 3883 as a non-root user), B292 and `docs/STORED_FILE_DESCRIPTORS.md` (stored
 descriptors). Line numbers are those of Wine a0f94e3b.
@@ -65,22 +65,50 @@ In `open_fd`, after the open has failed with `EACCES`, a second route is tried o
 
 - the disposition is `FILE_OPEN` or `FILE_OPEN_IF`;
 - the mapped access asks for nothing beyond `READ_CONTROL`, `WRITE_DAC` and `MAXIMUM_ALLOWED`;
-- `open( name, O_PATH )` succeeds. Linux still checks the search right on every parent directory;
+- opening the name with `O_PATH` succeeds. It goes through `sysrun_open`, like the first open, and Linux still checks the search right
+  on every parent directory. If it fails, the caller gets the first open's `EACCES`;
 - `fstat` on that descriptor shows a regular file or directory that belongs to the server's own account;
-- the file is not on a 9p mount (below);
+- the file is on ext4, btrfs, XFS, F2FS, tmpfs, overlayfs, ZFS or bcachefs (below);
 - `stat` on `/proc/self/fd/N` gives the same device and inode as that `fstat`, so the path the later calls use works (below).
 
-Then the access check runs on that descriptor:
+Then the access check runs. It goes through `check_object_access` on a temporary object, the pattern of `e1s_profile_check_fd`, so it
+uses the thread's effective token and refuses an identification-level one (R3).
 
-- **Which descriptor is checked:** in session 0 the stored one, if there is a valid one, so that its owner and its OWNER RIGHTS
-  ACEs count. Otherwise the one made from the mode.
+- **Which descriptor is checked:** in session 0 the stored one, if its MAC and binding are valid, so that its owner and its OWNER
+  RIGHTS ACEs count. Otherwise the one made from the mode. This is the only place where a stored descriptor takes part in a
+  decision.
 - **Result:** what the check grants, limited to `READ_CONTROL|WRITE_DAC`. Every right asked for by name must be in it, or the open
   fails with access denied as today.
 - **Low integrity:** `WRITE_DAC` is refused below Medium. Wine's file descriptors carry no label, so the check alone would allow it.
-- **AppContainer tokens:** refused, as today. Windows was not measured for them.
-- **The handle** gets exactly the granted rights, also for `MAXIMUM_ALLOWED`.
+- **AppContainer tokens:** refused, as today. Windows was not measured for them. Both rules look at the same effective token.
 
 The rest of `open_fd` (directory options, sharing, the name) runs unchanged.
+
+### The limit stays with the object (R1)
+
+The granted mask is kept with the opened file, and `check_object_access` applies it before it looks at the object's descriptor:
+`MAXIMUM_ALLOWED` becomes the mask, and anything outside it is denied. That covers every way to a handle at once: `NtCreateFile`, reopening
+a handle with an empty name, and `DuplicateHandle` with more rights, before and after a query has given the object a descriptor.
+
+### Requests that need no right on the handle (R2)
+
+Some server requests accept a handle with any access, so neither the mask nor the kernel stops them. On a limited object:
+
+| Request | |
+|---|---|
+| rename and hard link (`set_fd_name_info`) | refused: they work by name. Windows asks for `DELETE` to rename |
+| every ioctl, so also setting and deleting a reparse point | refused: `is_dir_empty` would take a directory it cannot read for an empty one |
+| `set_file_info`, `flush` | refused |
+| `lock_file`, `unlock_file` | refused: a lock kept by the server would block other programs |
+| `read_directory_changes`, `read_change`, `get_directory_cache_entry` | refused: Windows asks for `FILE_LIST_DIRECTORY` |
+| `create_mapping` with no file access asked for | refused: it can reuse another open descriptor of the same file |
+| a duplicate for another server (`session0_xproc.c`) | refused: the file object made there would not carry the limit |
+| `get_handle_fd` | allowed: the descriptor can neither read nor write |
+| `get_file_info`, `get_volume_info`, `get_handle_unix_name` | allowed: they only report |
+| `set_completion_info`, `add_fd_completion` | allowed: they touch the handle's own completion port only |
+| as the root directory of another open, create or rename | allowed: Linux checks that directory's search and write rights |
+
+Requests that name a right (`read`, `write`, `register_async`, the disposition, registry and console files) are stopped by the mask.
 
 ### Reading and changing the descriptor through that handle
 
@@ -94,8 +122,8 @@ server repeats them by the path `/proc/self/fd/N`, which leads to the opened ino
 | `WRITE_DAC`, a user's server | the new mode | `chmod` on `/proc/self/fd/N` |
 | `WRITE_DAC`, session 0 | the mode, then the stored descriptor, then the final mode (B292's order) | `chmod` and `setxattr` or `removexattr` on `/proc/self/fd/N` |
 
-- **Where:** in `sysrun_fchmod` and the server's xattr helpers (`xattr_fget`, `xattr_fset`, `xattr_fremove`, and the list call in
-  `stored_sd.c`), as a retry after `EBADF`. Their callers and all other descriptors are unaffected.
+- **Where:** in `sysrun_fchmod` and in helpers that only `stored_sd.c` uses, and only for an `O_PATH` descriptor. The shared `xattr_f*`
+  functions are unchanged, because the reparse point code uses them too.
 - **Permissions are the same as through a normal descriptor:** Linux checks the owner for `chmod`, and the owner's read or write
   bit for `user.*` attributes.
 - **If `/proc` is not mounted in the server's namespace,** the open fails closed: the `stat` in the list above fails, the
@@ -106,11 +134,11 @@ server repeats them by the path `/proc/self/fd/N`, which leads to the opened ino
 **Why not the `*at` calls with `AT_EMPTY_PATH`:** `fchmodat2` needs Linux 6.6 and `setxattrat`/`getxattrat` need 6.13, while Debian 13
 ships 6.12. They would be a second path to test, with `/proc` still needed on the kernel we ship.
 
-**Kernel minimum: Linux 3.6** (`O_PATH` is from 2.6.39, `fstat` on it from 3.6), from the kernel's documentation. Measured on 6.18
+**Kernel minimum: Linux 3.12** (`O_PATH` is from 2.6.39, `fstat` on it from 3.6, `fstatfs` from 3.12), from the manual pages. Measured on 6.18
 only; the suite's VMs cover the shipped 6.12. The server already uses `O_PATH` (`session0_xproc.c`) and `/proc/self/fd`. Where
 `O_PATH` is not defined, opens fail as today.
 
-### DrvFs and other 9p mounts
+### File systems
 
 Measured on `/mnt/c` (WSL 2, 9p, mounted without the `metadata` option) as a plain user:
 
@@ -121,8 +149,9 @@ Measured on `/mnt/c` (WSL 2, 9p, mounted without the `metadata` option) as a pla
 - **`/proc/self/fd/N` does not stay on the opened file.** After a rename and a new file under the old name, `getxattr` no longer
   found the opened file's attribute. On ext4 it did. A `chmod` could then change the wrong file.
 
-Because of the last point the route is refused on 9p (`fstatfs` gives `V9FS_MAGIC`), so a mount with `metadata`, where a mode can stop an
-open, keeps today's behaviour.
+Because of the last point the route is taken only on a short list of local file systems, named above. Everything else (9p, FUSE, CIFS,
+vboxsf, NFS) keeps today's behaviour: those can work by name too, and being wrong would mean a `chmod` on another file. Only ext4 was
+measured; the others on the list keep the inode by the kernel's design.
 
 ### The client libraries: no `SYNCHRONIZE`
 
@@ -144,6 +173,10 @@ A call that asked for `SYNCHRONIZE` would have been refused, so Windows does not
 **Effect on other files:** none expected. The helpers open without a synchronous I/O option, and the handle is only used for the
 security query or change and then closed, so nothing waits on it. An open that succeeds with `SYNCHRONIZE` also succeeds without.
 If the helpers kept it, the server would have to grant a right that Windows refuses.
+
+**With no information bits at all** (Windows 11 host, 64-bit, ordinary and locked file): `GetFileSecurityW`, `SetFileSecurityW` and
+`SetNamedSecurityInfoW` give error 5, and `GetNamedSecurityInfoW` succeeds. Wine's first three give the same once `SYNCHRONIZE` is gone,
+because an open for access 0 is refused. `GetNamedSecurityInfoW` then asks for `READ_CONTROL`, so that it still succeeds.
 
 `SetSecurityInfo` opens the parent directory with `READ_CONTROL|SYNCHRONIZE` (`dlls/advapi32/security.c:3502`). Windows' request there was
 not measured, so it stays as it is.
@@ -175,8 +208,10 @@ path may lead to another file by then.
 
 | Risk | Answer |
 |---|---|
-| Data access through the handle | the kernel refuses it on an `O_PATH` descriptor, also after `DuplicateHandle` with more rights |
-| `MAXIMUM_ALLOWED` gives everything (no descriptor on the object) | the granted mask is passed on, not the request |
+| Data access through the handle | the kernel refuses it on an `O_PATH` descriptor |
+| More rights through `DuplicateHandle` or a reopened handle | the limit on the object (R1) |
+| Changes by requests that need no right | refused on a limited object (R2) |
+| `MAXIMUM_ALLOWED` gives everything (no descriptor on the object) | it becomes the granted mask (R1) |
 | A service in session 0 that is not the owner (all share one Unix account) | the check uses the stored owner, or SYSTEM when there is none |
 | Another account's file | `st_uid` must be the server's own; Linux refuses the `chmod` as well |
 | The client receives the `O_PATH` descriptor | it runs under the same account, which could `chmod` the file itself; another account gains nothing from it |
@@ -193,6 +228,15 @@ the open. Until then nothing in the mode can tell such a file from one with an e
 
 What limits it: the account that gets these rights owns the file in Linux, and can already `chmod` it from any native program. Files
 of session 0 are not affected.
+
+### Less restrictive than Windows: files made by an elevated program (R4)
+
+On Windows such a file belongs to Administrators (B134), so the same user's limited program is not its owner. Here the Unix owner is the
+user, and the descriptor made from the mode says so. If an elevated program locked the file (full to SYSTEM only, or a deny for the user),
+**the user's limited program gets `READ_CONTROL` and `WRITE_DAC` where Windows refuses them.**
+
+Accepted by the review for the same reason as above: that account can already `chmod` the file. A suite row shows the result. In session
+0 the stored owner is used, so it does not apply there.
 
 ## Still more restrictive than Windows
 
@@ -220,14 +264,16 @@ only, no enforcement" (2026-12-12).
 6. B292's write-only retest: kill the server during the write (strace injection, as in B292's lab run), then query by name.
    The descriptor is right and the mode is back.
 7. The server killed right after the `O_PATH` open: the mode is unchanged.
-8. A server in a mount namespace without `/proc`: the open gives access denied as today, and the mode is unchanged.
+8. The limit (R1): `DuplicateHandle` from `READ_CONTROL` to `WRITE_DAC` and to `FILE_READ_DATA`, before and after a query, with and without an
+   OWNER RIGHTS ACE; reopening the handle by an empty name with `MAXIMUM_ALLOWED`.
+9. Requests without a right (R2): rename, hard link and setting a reparse point through a `READ_CONTROL` handle, all refused.
+10. Impersonation (R3): a thread at identification level is refused, one at impersonation level is judged by its own token.
+11. A file that an elevated program locked, opened by the limited program (R4).
+12. A server in a mount namespace without `/proc`: the open gives access denied as today, and the mode is unchanged.
 
-## Questions for the review
+## The review's answers (2026-12-16)
 
-1. **Stored descriptor in the check.** This would be the first decision that uses it. It is read only for opens that all fail
-   today, and it can refuse as well as allow. I propose yes: without it session 0 could not honour OWNER RIGHTS, nor tell
-   its services apart.
-2. **Less restrictive than Windows:** OWNER RIGHTS on a user's own files, as described above. I propose to accept it until users' files
-   have stored descriptors.
-3. **`MAXIMUM_ALLOWED`** gives the two rights, where Windows gives 0x70080. The alternative is to leave it refused. I propose
-   to include it.
+1. **The stored descriptor in the check:** yes, for this route only, and only when its MAC and binding are valid. The header comment of
+   `stored_sd.c` and `docs/STORED_FILE_DESCRIPTORS.md` name it as the one exception to "the open path never reads it".
+2. **OWNER RIGHTS on a user's own files:** accepted until users' files have stored descriptors, together with R4.
+3. **`MAXIMUM_ALLOWED`:** included, on condition of R1. It gives the two rights, where Windows gives 0x70080.
