@@ -8409,13 +8409,27 @@ s0_wine sc start wuauserv >/dev/null || true
 for i in $(seq 1 20); do pgrep -u "$S0U" -f wuauserv >/dev/null && break; sleep 0.5; done
 pgrep -u "$S0U" -f wuauserv >/dev/null || fail "reconnect: wuauserv does not run in the new session 0"
 b157_poll "A (live user session, session 0 restarted)"
+# B291: a program that starts while session 0 is down waits for it (its server tries for 30 s) and runs once it is back
+b291_start_down()   # arch seconds: starts the holding program with session 0 down; it must still wait after SECONDS
+{
+    probe "$STD" "$1" hold >"$ROOT/b291-hold.log" 2>&1 & HOLD=$!
+    sleep "$2"
+    kill -0 "$HOLD" 2>/dev/null && ! grep -q '^hold=ready' "$ROOT/b291-hold.log" ||
+        { cat "$ROOT/b291-hold.log" >&2; fail "B291: the $1-bit program did not wait for session 0"; }
+}
+b291_ready()   # arch: session 0 is back: the program runs within 10 s
+{
+    local i
+    for i in $(seq 1 100); do grep -q '^hold=ready' "$ROOT/b291-hold.log" && return 0; sleep 0.1; done
+    cat "$ROOT/b291-hold.log" >&2; fail "B291: the $1-bit program did not run after session 0 came back"
+}
 # B: the user's session starts while session 0 is down
 s0_wine sc stop wuauserv >/dev/null || true
 el_down "$STD"; kill_servers
 s0_stop
-probe "$STD" 64 hold >/dev/null 2>&1 & HOLD=$!
-sleep 4
+b291_start_down 64 4
 s0_start
+b291_ready 64
 s0_wine sc start wuauserv >/dev/null || true
 for i in $(seq 1 20); do pgrep -u "$S0U" -f wuauserv >/dev/null && break; sleep 0.5; done
 pgrep -u "$S0U" -f wuauserv >/dev/null || fail "reconnect: wuauserv does not run in the new session 0 (B)"
@@ -8424,6 +8438,26 @@ s0_wine sc stop wuauserv >/dev/null || true
 kill "$HOLD" 2>/dev/null || true
 kill_servers
 ok st_user_session_reconnects_to_a_restarted_session0
+s0_stop
+b291_start_down 32 4
+s0_start
+b291_ready 32
+kill "$HOLD" 2>/dev/null || true
+kill_servers
+ok st_program_started_while_session0_is_down_waits_for_it
+# session 0 stays down: the program fails after the window, not before and not much later, and leaves no server
+s0_stop
+T0=$SECONDS
+RC=0; OUT="$(probe "$STD" 64 elevation-policy)" || RC=$?
+T1=$((SECONDS - T0))
+[ "$RC" != 0 ] && grep -q 'did not register this session' <<<"$OUT" && [ "$T1" -ge 28 ] && [ "$T1" -le 40 ] ||
+    { echo "$OUT" >&2; fail "B291: with session 0 down the program ended with $RC after $T1 s (not 0, after about 30 s, is right)"; }
+for i in $(seq 1 20); do [ -z "$(server_pid "$STD")" ] && break; sleep 0.1; done
+[ -z "$(server_pid "$STD")" ] || { ps -o pid,etime,args -u "$STD" >&2; fail "B291: a server of $STD stays although session 0 never answered"; }
+s0_start
+OUT="$(probe "$STD" 64 elevation-policy)" || { echo "$OUT" >&2; fail "B291: no program runs after the failed wait"; }
+kill_servers
+ok st_program_fails_after_the_wait_when_session0_stays_down
 true; ); section_leave $?; fi
 if section s0_scmloop; then set +e; ( section_enter
 # B109: the calls that a session forwards to session 0 (T5.4) failed with 1722 after hours of uptime with many elevated

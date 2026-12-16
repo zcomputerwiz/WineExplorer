@@ -10819,3 +10819,16 @@ header; a lab that swaps only the wineserver must swap `wex-s0-run` too (found i
 - `server/session0.c`, `session0.h`, `include/wine/wex_session0.h`: the declarations, version 17, the two frames.
 
 Test: suite section `s0_reverse` (T1-T9, T4b), probe `scripts/b284-reverse-probe.c`.
+
+## B291: a new server waits for a session 0 that is stopped or starting (2026-12-16)
+
+- `server/session0.c` (our file), `session0_init`: a launcher-started server that finds no session 0 tries to register
+  for 30 s (`SESSION0_STARTUP_WAIT`, the time it already waited for a busy one), with pauses of 50 ms growing to 500 ms,
+  and says once that it waits. "No session 0" is a missing socket, one that nobody serves, one just bound and not yet
+  opened to users (`session0_absent`), or a link that ended before an answer. An answer, also a refusal, and a socket of
+  another account are final at once. A development server does not wait.
+- The tries for the block of ids go on for 30 s while session 0 gives no answer, and stop at a refusal or when session 0
+  has ended: the next session 0 does not know this server, so it would refuse it.
+- No check changed: the peer's account and group, the answer's validation and the elevation policy are as before.
+
+Test: suite section `s0_reconnect`.
