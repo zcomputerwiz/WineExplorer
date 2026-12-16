@@ -10791,6 +10791,15 @@ prefix of a new account can then name no profile (B221). The volatile key is now
 key, then the volatile key again: the expand strings see the per-user variables, and a name in both keys still ends with
 the volatile value, as on Windows (a user's own APPDATA does not override the profile's).
 
+## wineboot: the folder TEMP and TMP name is created with the volatile environment (B221, 2026-12-16)
+
+`programs/wineboot/wineboot.c` `create_volatile_environment_registry_key` (it runs at every wineserver start and already
+creates the profile, APPDATA and LOCALAPPDATA) also creates `LOCALAPPDATA\Temp` (`SHGetFolderPathAndSubDirW` with
+`CSIDL_FLAG_CREATE`, one call). shell32's `create_extra_folders` creates that folder only when it writes TEMP itself, which
+it skips when HKCU\Environment already holds the expand strings, as a template prefix that names no profile does (B221):
+an account that never logs on then had TEMP naming a folder nobody made (suite section c7_msi, a per-machine MSI by
+`wexadm`). Windows has the folder before the first program, from the default profile. Wine branch `claude/b221-tempdir`.
+
 ## B284: session 0 reaches ncalrpc endpoints in users' sessions (2026-12-15)
 
 Design: docs/SESSION0_REVERSE_PIPES.md (draft 6). Wine branch `claude/b284-reverse-pipes` off development 0b010a30.
