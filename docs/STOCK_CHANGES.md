@@ -10836,3 +10836,13 @@ the B282/B283 class that the 1 s bound on the flush covers): `wayland_keyboard_g
 `wayland_surfaces_choose_scale` (post), `wayland_win_data_release` (style read), `wayland_win_data_create_wayland_surface`
 (`NtUserGetForegroundWindow`; its `update_client_surfaces` call, the same ABBA as this one when a surface changes role, is fixed in the same change: the old surface is retired by `WAYLAND_WindowPosChanging` after the lock), `WAYLAND_WindowPosChanging` (property read, post), `WAYLAND_WindowMessage` (style read), and, besides
 those, `wayland_surface_update_scale`'s own property, FindWindowEx and post calls, which stay under the mutex.
+
+## server: stored descriptors of files without the owner's read or write bit (B292, Wine branch `claude/b292-store-restrictive-sd` a0f94e3b, 2026-12-16)
+
+`server/stored_sd.c`, with its callers in `server/file.c` (`file_set_sd`, `create_file`) and `server/change.c` (`dir_set_sd`),
+session 0's own server and files only. Four commits: the descriptor is written before the mode loses the owner's write
+bit; it is read with the owner's read bit lent for the read; a bit a killed server left behind is taken away by the next
+read-back. `SetSecurity` now fails when an older descriptor can neither be replaced nor removed and would still be read back.
+Other servers and other files are unchanged. Details and limits: `docs/STORED_FILE_DESCRIPTORS.md`.
+
+Test: suite section `s0_stored_sd`.
