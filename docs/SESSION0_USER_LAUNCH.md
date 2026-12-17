@@ -199,8 +199,11 @@ Where the code differs from what draft 2 assumed; the design's intent is unchang
   block is always used (Windows would hand a caller that passes none its own environment, so this is stricter).
   Nothing of the service's environment passes on this path, so there is nothing to sanitise, and `launch_prep`
   stays as it is: no shared `launch_env.c`, no change to its lab gating. The working directory and image rules are
-  in `programs/services/launch.c`. The block lacks the profile variables the user's Volatile Environment gives its
-  own programs; `env_add_profile` adds each one the block lacks (USERNAME, USERPROFILE, APPDATA, LOCALAPPDATA, and
+  in `programs/services/launch.c`. The block normally has the profile variables from the user's Volatile
+  Environment: with HKEY_USERS routing (step 3) `HKU\<SID>` is read where the user's hive is, in session 0 (checked
+  on B221 and step 3 merged: the block had all six). Without step 3 the user's services.exe does not see that key, and
+  of the six the block has USERPROFILE (from ProfileList) and USERNAME (when LookupAccountSid names the account) at
+  most. `env_add_profile` is the fallback: it adds each one the block lacks (USERNAME, USERPROFILE, APPDATA, LOCALAPPDATA, and
   HOMEDRIVE with HOMEPATH as a pair, only when both are missing), from the block's own USERPROFILE when it has one (a profile registered in ProfileList,
   B221), else from the profiles directory and the session user's name.
 - **The thread stand-in carries exactly one resume.** Wine's kernelbase creates every process suspended and calls
