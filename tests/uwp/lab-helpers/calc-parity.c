@@ -325,6 +325,15 @@ static void maximize_steps(void)
         fprintf( steps, "client %ld,%ld %ldx%ld\n", client.left, client.top, client.right - client.left,
                  client.bottom - client.top );
         capture( "maximized-borders", "SetWindowPos" );
+
+        /* a pixel smaller, as a fractional scale may round it */
+        SetWindowPos( root, NULL, rect.left, rect.top, rect.right - rect.left - 1, rect.bottom - rect.top - 1,
+                      SWP_NOZORDER | SWP_NOSENDCHANGING | SWP_FRAMECHANGED );
+        Sleep( 2500 ); state( "a pixel smaller" );
+        GetClientRect( root, &client ); MapWindowPoints( root, NULL, (POINT *)&client, 2 );
+        fprintf( steps, "client %ld,%ld %ldx%ld\n", client.left, client.top, client.right - client.left,
+                 client.bottom - client.top );
+        capture( "maximized-borders-1", "SetWindowPos" );
     }
 }
 
