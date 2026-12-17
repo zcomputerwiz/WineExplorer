@@ -2,8 +2,8 @@
 
 # Names below HKEY_USERS go where the hive is (routing note)
 
-Status: draft 1, 2026-12-17. For the Session 0 reviewer; no code before the review. Continues T4a
-([SYSTEM_TIER_WORK_ORDERS.md](SYSTEM_TIER_WORK_ORDERS.md)) and answers BSID-2. Line numbers are Wine `d330d87b`
+Status: draft 2, 2026-12-17 (the image results, BSID-3, and their tests). For the Session 0 reviewer; no code before the review. Continues T4a
+([SYSTEM_TIER_WORK_ORDERS.md](SYSTEM_TIER_WORK_ORDERS.md)) and answers BSID-2 and BSID-3. Line numbers are Wine `d330d87b`
 (batch 1240).
 
 ## Summary
@@ -47,7 +47,24 @@ clears `hive_link`; it then saves every branch. `save_branch` (:3409) skips the 
 copy is dirty. Any write through `HKU\<SID>` makes it dirty. From the code, the same happens in the middle of a session
 when session 0 goes away (`hive_link_event` clears `hive_link`, and the next periodic save runs); not tested.
 
-So the writes of finding (a) are not just lost: they are saved, together with the old copy, over everything else.
+So after a clean exit the writes of finding (a) are not just lost: they are saved, together with the old copy, over
+everything else.
+
+### Confirmed on an image (BSID-3, Integration)
+
+ISO of WE `b58e8e57`, user `wineuser`:
+
+| | Done | Seen |
+|---|---|---|
+| a | `reg add HKU\<own SID>\Software\WexT` | succeeds and reads back through `HKU\<SID>`; not in `HKCU` or session 0; gone after a new logon. A value written through `HKCU\Environment` survives the logon |
+| b | elevated `reg add HKU\.DEFAULT\Software\WexD` | succeeds and reads back in the elevated program; not in session 0; gone after a new logon |
+| c | `WEXV` set through `HKCU\Environment` | in session 0 and in the elevated `reg query HKCU\Environment`; the elevated `set WEXV` says it is not defined |
+
+**Case (a) ends differently from the lab run:** on the image the `HKU` value is gone and the `HKCU` value survives; in
+the lab it is the other way round. The lab's server ended by itself and ran `flush_registry`. A likely reason is that
+the image's server was killed at the logoff (systemd ends the session's processes, as in B273) and never made that last
+save, so session 0's earlier save stayed. Not checked. Until it is, take it that the overwriting depends on how the
+server ends, not that an image is safe from it.
 
 ## Design
 
@@ -201,15 +218,20 @@ In this order, each its own commit:
 2. Broker: the machine's values after the user's. Suite, `c4_elevated`: the user sets each listed name in
    `HKCU\Environment`, and the elevated `set` shows the machine's; `TEMP` and a new name show the user's.
 3. Protocol, server and `ntdll`: the SID, the three states, the later question, the routing. Suite, at both widths:
-   - `HKU\<own SID>` and `HKCU` read each other's writes, and both are in `user.reg` after the exit;
-   - an elevated write to `HKU\.DEFAULT` is in session 0's hive, and a limited one is refused;
+   - BSID-3 a: `HKU\<own SID>` and `HKCU` read each other's writes, session 0 has both, and both are in `user.reg`
+     after the exit and in the next session;
+   - BSID-3 b: an elevated write to `HKU\.DEFAULT` is in session 0's hive and in the next session, and a limited one is
+     refused;
+   - BSID-3 c: a variable set through `HKCU\Environment` is in the next elevated `set`, without a new logon;
+   - the machine-variable test of commit 2 again, now that the user's values are live;
    - the elevated block has the `Volatile Environment` values;
    - a broker that connects before the user's first program sees them afterwards;
    - `RegLoadKey` below `HKEY_USERS`, under a plain name and under another SID: load, write, read, unload;
    - a second server of the same user stays local for its whole life, and its changes are saved as now.
    Module tests: `ntdll:reg`, `advapi32:registry`, `userenv`. Cost: `reg query HKU\...` and a program start, before and
    after.
-4. Image: an elevated `set`, and intl.cpl's "apply to the default user".
+4. Image: BSID-3's three cases as Integration ran them, each also after a new logon; case (a) after a logoff and after a
+   clean end of the server; an elevated `set` with a user's `ProgramFiles` and `ComSpec`; and intl.cpl's "apply to the default user".
 
 ## Questions for the reviewer
 
