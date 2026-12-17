@@ -31,7 +31,7 @@
  *                  child of a Low designated parent, nor after this process lowered its own token to Low
  *   self-lower     the same client: a suspended child given a Low token (ProcessAccessToken) runs without the
  *                  group, and this process loses the group and the raised access when it lowers its own token
- *   registry       HKU\S-1-5-18 and HKU\.DEFAULT are not writable, HKCU is
+ *   registry       HKU\S-1-5-18 and HKU\.DEFAULT are not writable, the first is not readable either, HKCU is writable
  *   hklm-read      HKLM\Software\WexProbe\FromMachine is "machine" (the value comes from the machine root)
  *   hklm-write     writes HKLM\Software\WexProbe\Written
  *   hold           sleeps 120 seconds, to keep the server alive
@@ -194,7 +194,7 @@ static void registry(void)
         check(ret == ERROR_ACCESS_DENIED || ret == ERROR_FILE_NOT_FOUND, what);
     }
     ret = RegOpenKeyExW(HKEY_USERS, L"S-1-5-18", 0, KEY_READ, &key);
-    check(!ret, "HKU\\S-1-5-18 can be read");
+    check(ret == ERROR_ACCESS_DENIED, "HKU\\S-1-5-18 cannot be read");
     if (!ret) RegCloseKey(key);
     ret = RegCreateKeyExW(HKEY_CURRENT_USER, L"Software\\WexProbe", 0, NULL, 0, KEY_ALL_ACCESS, NULL, &key, &disp);
     check(!ret, "HKCU can be written");
