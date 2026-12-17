@@ -11093,9 +11093,10 @@ exist: every equation was marked as wrong. With it, x^2 is drawn.
 
 ## advapi32, ntdll, server: session 0 names every account of the accounts map (BSID-1, Wine branch `claude/sidname` f9374f9c, 2026-12-16)
 
-Design: [SID_TO_NAME.md](SID_TO_NAME.md). `LookupAccountSidW` named only the SID of the caller's own token; a SYSTEM process
-in session 0 (the elevation broker, services) got 1332 for any other account, so `CreateEnvironmentBlock` had no
-`USERNAME` and permission dialogs showed raw SIDs.
+Design: [SID_TO_NAME.md](SID_TO_NAME.md). `LookupAccountSidW` named only the SID of the caller's own token; a process on
+session 0's server (services, SYSTEM programs) got 1332 for any other account. The elevation broker and elevated
+programs run in the requester's own server, which still does not answer (so the broker's block has no `USERNAME` and
+permission dialogs show raw SIDs there): that is the next change, this one fixes session 0's server only.
 
 * **`server/protocol.def`, `server/token.c`, `server/accounts.c`:** new request `lookup_account_sid` (SID in, name and a
   domain flag out). The handler is guarded by `session0_server` (not by access to the map, which a user's server can read too); it reads `accounts.map` (new `accounts_name_of_sid`, the twin of `accounts_own_sid`)

@@ -5361,7 +5361,8 @@ ok st_limited_tokens_cannot_write_hklm_in_session0
 el_down "$STD"; el_down "$ADM"
 el_up "$ADM"
 el_cmd st_elevated_administrator_writes_hklm_in_session0 "$ADM" 'reg add "HKLM\Software\WexTier" /v fromadm /d elevated /f'
-# docs/SID_TO_NAME.md (review W1): an elevated program's token user is the requester, so GetUserName names him. The
+# docs/SID_TO_NAME.md: a guard against a regression, not the proof of W1 (that is the session 0 case above): an elevated
+# program's token user is the requester, so GetUserName names him. The
 # elevated program runs in the requester's own session (its own server, not session 0): the own-token answer. USERNAME
 # in the block the SYSTEM broker builds from the linked token is NOT asserted: the broker's lookup of another account is
 # asked of the user's server, which does not answer yet (the limited-program part of SID_TO_NAME.md, a later change)

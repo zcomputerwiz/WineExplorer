@@ -9,10 +9,12 @@ reviewer before the code.
 
 `LookupAccountSidW` (dlls/advapi32/security.c) resolves the SID of **the calling process's own token** only (it compares
 the SID with the token's user and answers `WINEUSERNAME`); every other `S-1-5-21-<machine>-<RID>` gives
-`ERROR_NONE_MAPPED` (1332). A SYSTEM process in session 0 (the elevation broker, services, an elevated ACL editor) can
-therefore not name the user it acts for: `userenv`'s `CreateEnvironmentBlock` sets no `USERNAME` in the block of the
-requester's token (B221 found it; `USERPROFILE` is now taken from `ProfileList` by SID), and permission dialogs show raw
-SIDs. `LookupAccountNameW` is the same the other way round (the caller's own name, the computer, well-known names).
+`ERROR_NONE_MAPPED` (1332). A process on session 0's server (services, SYSTEM programs there) can therefore not name the user it acts for. The
+same holds for the elevation broker and the elevated program, **which run in the requester's own server**
+(`SYSTEM_TIER_T6_BROKER.md`), not on session 0's: `userenv`'s `CreateEnvironmentBlock` sets no `USERNAME` in the block of
+the requester's token (B221 found it; `USERPROFILE` is now taken from `ProfileList` by SID), and permission dialogs
+show raw SIDs. This change fixes the first case (session 0's server); the second needs the user's own server to answer
+too ("Likely route", below). `LookupAccountNameW` is the same the other way round (the caller's own name, the computer, well-known names).
 
 ## Prior art (checked)
 
@@ -48,8 +50,9 @@ A new server request, `lookup_account_sid`, answered from the map by **session 0
 
 ## Limits (stated)
 
-- Only session 0's clients (SYSTEM services, the broker, elevated programs, which run on session 0's server) are
-  answered. A limited-token program in a user's session asking for another user's SID still gets 1332 as today: that
+- Only clients of session 0's server (services and SYSTEM programs there) are answered; the broker and elevated
+  programs run in the user's own server and are not (suite finding 2026-12-17: an elevated program has session 145, a
+  user's session). A limited-token program in a user's session asking for another user's SID still gets 1332 as today: that
   needs the question forwarded over the session link (a new frame and a `WEX_SESSION0_VERSION` step, which every user
   server and `wex-s0-run` must follow together). Left for a second step if the orchestrator wants it; this one touches no
   link.
@@ -58,8 +61,8 @@ A new server request, `lookup_account_sid`, answered from the map by **session 0
 ## Order inside LookupAccountSidW (review W1)
 
 In session 0 `WINEUSERNAME` is the Unix user of the server (wexsys), so two older answers never reached the map: the
-RID-1000 shortcut of the fixed machine SID, and the token's own SID (an elevated program has the requester's SID as its
-token user, so `LookupAccountSid` on itself and `GetUserNameW`, which uses it, said wexsys). After the well-known SIDs,
+RID-1000 shortcut of the fixed machine SID, and the token's own SID (a program on session 0's server whose token user is
+another account, so `LookupAccountSid` on itself and `GetUserNameW`, which uses it, said wexsys). After the well-known SIDs,
 a five-part `S-1-5-21` SID is asked of the server once and the status kept: SUCCESS uses the name; NOT_SUPPORTED (a
 user's own server) is today's code unchanged; NONE_MAPPED skips the RID-1000 shortcut (a tombstoned or absent legacy
 record gives 1332) but keeps the own-token answer, so a machine without a map still names its user. The fixed names of
@@ -88,4 +91,4 @@ gives 1332), so the deferred part is needed for parity.
 - Suite case in `s0_token` (`scripts/test_sysrun_server.sh`): a SYSTEM process names the standard and the administrator
   account by SID with the right type and domain, a tombstoned account and a made-up RID give 1332, a user's own server
   gives the answer it gave before.
-- userenv: the elevated environment block has `USERNAME` (check 4 of B221's image run, `set` in the elevated `cmd`).
+- userenv: not covered here: the broker's block gets `USERNAME` only when the user's server answers too (next change).
