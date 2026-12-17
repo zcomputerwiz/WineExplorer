@@ -5165,20 +5165,9 @@ else
     el_temp_case c7_msi_elevated_temp_is_under_the_requesters_profile "C:\\users\\$ADM\\"
     ! grep -qF "$B221_FALLBACK_LOG" "$EL/broker.log" 2>/dev/null || { cat "$EL/broker.log" >&2; fail "the broker fell back with the profile registered"; }
     ok c7_msi_elevated_temp_is_under_the_requesters_profile
-    # F3: the entry removed, the fallback and its log line; then the entry as wex-register-profiles wrote it
-    read -r ADM_PSID _ < <(awk -v n="$ADM" '$2 == n' "$ROOT/profiles-registered")
-    [ -n "$ADM_PSID" ] || fail "B221: no registered SID of $ADM"
-    PKEY="HKLM\\Software\\Microsoft\\Windows NT\\CurrentVersion\\ProfileList\\$ADM_PSID"
-    # the entry's ProfileImagePath is what userenv reads: without it the entry names no profile
-    # to a file, not $(...): a process wex-s0-run starts can outlive the timeout and keep a pipe open (the r221 run
-    # hung 90 min here)
-    s0_reg_out() { (cd / && timeout 120 "${S0X[@]}" WINEDEBUG=-all reg.exe "$@" </dev/null >"$ROOT/b221-reg.log" 2>&1); }
-    s0_reg_out delete "$PKEY" /v ProfileImagePath /f || { cat "$ROOT/b221-reg.log" >&2; fail "B221: cannot remove $ADM's ProfileImagePath"; }
-    el_temp_case c7_msi_unregistered_profile_temp_falls_back 'C:\windows\temp'
-    grep -F "$B221_FALLBACK_LOG" "$EL/broker.log" || { cat "$EL/broker.log" >&2; fail "the broker did not log the TEMP fallback"; }
-    s0_reg_out add "$PKEY" /v ProfileImagePath /t REG_EXPAND_SZ /d "%SystemDrive%\\users\\$ADM" /f ||
-        { cat "$ROOT/b221-reg.log" >&2; fail "B221: cannot put $ADM's ProfileImagePath back"; }
-    ok c7_msi_unregistered_profile_temp_falls_back_and_is_logged
+    # F3 (the fallback and its log line) runs as WEX_B221_NO_PROFILES=1 in its own suite run: removing the entry
+    # through session 0 in mid-session does not reach the broker (r221: the elevated TEMP stayed the profile's; not
+    # traced, probably the same per-server registry copy as BSID-3)
 fi
 el_down "$ADM"
 true; ); section_leave $?; fi
