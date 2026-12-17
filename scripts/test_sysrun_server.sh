@@ -1940,6 +1940,31 @@ el_up "$ADM"
 for arch in 64 32; do
     bp "c4_shipping_broker_no_prompt_policy_elevates_admin_$arch" "$ADM" "$arch" run "$(winpath /home/$ADM/wexel/p$arch.exe)" 0 "$(winpath $EL/out.ship)" -
 done
+# the machine's own variables come from the machine, whatever the user has put in HKCU\Environment; the user's other
+# variables apply, as on Windows. (The block is built from the hive of the server's start: hence the new session.)
+ev_set() { for a in system32 syswow64; do   # label: the elevated cmd's variables, both widths
+    OUT="$(bprobe "$ADM" 64 runcmd "C:\\windows\\$a\\cmd.exe" "/c set > $(winpath "$EL/env.$1.$a")" 0)" || true
+    grep -q '^runcmd=PASS' <<<"$OUT" || { echo "$OUT" >&2; fail "the elevated set ($1, $a) did not run"; }
+    tr -d '\r' < "$EL/env.$1.$a" | sort > "$ROOT/env.$1.$a"; done; }
+EVN=(SystemRoot SystemDrive windir ComSpec ProgramFiles 'ProgramFiles(x86)' ProgramW6432 CommonProgramFiles
+     'CommonProgramFiles(x86)' CommonProgramW6432 ProgramData ALLUSERSPROFILE)
+ev_set before
+for v in "${EVN[@]}" PATHEXT WexOwn; do
+    wine_as "$ADM" reg add 'HKCU\Environment' /v "$v" /d 'C:\wexplanted' /f >/dev/null 2>&1 || fail "HKCU\\Environment $v"
+done
+el_down "$ADM"; el_up "$ADM"
+ev_set after
+for a in system32 syswow64; do
+    for v in "${EVN[@]}"; do
+        B="$(grep -iF "$v=" "$ROOT/env.before.$a" | awk -v n="$v=" 'index(tolower($0), tolower(n)) == 1')"
+        A="$(grep -iF "$v=" "$ROOT/env.after.$a" | awk -v n="$v=" 'index(tolower($0), tolower(n)) == 1')"
+        [ -n "$B" ] && [ "$A" = "$B" ] || fail "$a: the elevated process has [$A], not the machine's [$B]"
+    done
+    grep -qix 'WexOwn=C:\\wexplanted' "$ROOT/env.after.$a" && grep -qix 'PATHEXT=C:\\wexplanted' "$ROOT/env.after.$a" ||
+        { cat "$ROOT/env.after.$a" >&2; fail "$a: the user's other variables are not in the elevated process"; }
+done
+for v in "${EVN[@]}" PATHEXT WexOwn; do wine_as "$ADM" reg delete 'HKCU\Environment' /v "$v" /f >/dev/null 2>&1 || fail "HKCU\\Environment $v: delete"; done
+ok c4_users_environment_key_does_not_move_the_machines_variables
 el_down "$ADM"
 rm -f "$EL/out.ship"
 el_up "$STD"
