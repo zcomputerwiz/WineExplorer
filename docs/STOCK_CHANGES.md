@@ -11110,3 +11110,12 @@ permission dialogs show raw SIDs there): that is the next change, this one fixes
   see the design note).
 * Test: `test_LookupAccountSid_unmapped` in `dlls/advapi32/tests/security.c` (no failures of its own, x86_64 and i386);
   the positive case is the suite's `s0_token` case `st_session0_names_every_account_of_the_map_by_sid`.
+### Follow-up: a user's server answers too (Wine branch `claude/sidname-user` 2b0d7f98, 2026-12-17)
+
+The `lookup_account_sid` guard (`session0_server`) is lifted: any server that can read the map answers, so the elevation broker and
+elevated programs (which run in the user's own server) and limited programs name accounts as Windows does. `accounts_name_of_sid`
+returns found / not in the map / cannot read the map (STATUS_NOT_SUPPORTED, the client keeps its old answers); the records are cached
+by file identity (device, inode, size, mtime and ctime with nanoseconds), reloaded with all protection checks, and a failed reload
+drops the old map. `accounts_own_sid` and every access decision still read the file. `SERVER_PROTOCOL_VERSION` 1020. Design:
+[SID_TO_NAME_USER_SERVER.md](SID_TO_NAME_USER_SERVER.md).
+

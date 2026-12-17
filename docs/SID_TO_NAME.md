@@ -50,9 +50,10 @@ A new server request, `lookup_account_sid`, answered from the map by **session 0
 
 ## Limits (stated)
 
-- Only clients of session 0's server (services and SYSTEM programs there) are answered; the broker and elevated
-  programs run in the user's own server and are not (suite finding 2026-12-17: an elevated program has session 145, a
-  user's session). A limited-token program in a user's session asking for another user's SID still gets 1332 as today: that
+- BSID-1 answered in session 0's server only. The broker and elevated programs run in the user's own server (suite
+  finding 2026-12-17: an elevated program has session 145, a user's session), so a user's server answers from the
+  map too ([SID_TO_NAME_USER_SERVER.md](SID_TO_NAME_USER_SERVER.md)); the text below on a limited program is the earlier
+  state. A limited-token program in a user's session asking for another user's SID still gets 1332 as today: that
   needs the question forwarded over the session link (a new frame and a `WEX_SESSION0_VERSION` step, which every user
   server and `wex-s0-run` must follow together). Left for a second step if the orchestrator wants it; this one touches no
   link.

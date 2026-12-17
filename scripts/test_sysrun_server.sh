@@ -5309,9 +5309,9 @@ for arch in 64 32; do
         { echo "$OUT" >&2; fail "B295 to B298: LocalSystem's token, $arch-bit"; }
 done
 ok st_primary_groups_and_the_system_token_are_as_on_windows
-# docs/SID_TO_NAME.md: session 0's server names every account of the map by SID for a SYSTEM process (the broker, services,
-# elevated programs), as SidTypeUser in the computer's domain; an unmapped RID gives 1332; a user's own server answers
-# what it always did (1332 for another user's SID)
+# docs/SID_TO_NAME.md, SID_TO_NAME_USER_SERVER.md: every server that reads the map names every account of it by SID, in
+# session 0 for a SYSTEM program and in a user's own server for a limited one (the broker and the elevated program run
+# there), as SidTypeUser in the computer's domain; an unmapped RID and a foreign machine's SID give 1332
 CN="$(s0_wine cmd.exe /c 'echo %COMPUTERNAME%' 2>/dev/null | tr -d '\r' | tail -n 1)"
 for arch in 64 32; do
     for u in "$STD" "$ADM"; do
@@ -5323,8 +5323,18 @@ for arch in 64 32; do
     OUT="$(s0_wine "$ROOT/probes/tierprobe$arch.exe" lookupsid "${sid%-*}-4999" | tr -d '\r' || true)"
     grep -qx 'lookup=error1332' <<<"$OUT" || { echo "$OUT" >&2; fail "SID_TO_NAME: an unmapped RID is not 1332, $arch-bit"; }
 done
-OUT="$(wine_as "$STD" "$ROOT/probes/tierprobe64.exe" lookupsid "$sid" 2>/dev/null | tr -d '\r' || true)"
-grep -qx 'lookup=error1332' <<<"$OUT" || { echo "$OUT" >&2; fail "SID_TO_NAME: a user's own server named another user's SID"; }
+# a limited program in a user's own server names another account (and its own), as Windows does, at both widths;
+# an unmapped RID and a SID of another machine give 1332 there too
+adm_sid="S-1-5-21-$(awk -v n="$ADM" '$1 == n && $4 == "active" { print $6 "-" $7 "-" $8 "-" $9 }' /etc/wineexplorer/accounts.map)"
+for arch in 64 32; do
+    OUT="$(wine_as "$STD" "$ROOT/probes/tierprobe$arch.exe" lookupsid "$adm_sid" 2>/dev/null | tr -d '\r' || true)"
+    grep -qx "name=$ADM" <<<"$OUT" && grep -qx "domain=$CN" <<<"$OUT" && grep -qx 'use=1' <<<"$OUT" ||
+        { echo "$OUT" >&2; fail "SID_TO_NAME: a limited program of $STD did not name $ADM in its own server, $arch-bit"; }
+    OUT="$(wine_as "$STD" "$ROOT/probes/tierprobe$arch.exe" lookupsid "${adm_sid%-*}-4999" 2>/dev/null | tr -d '\r' || true)"
+    grep -qx 'lookup=error1332' <<<"$OUT" || { echo "$OUT" >&2; fail "SID_TO_NAME: an unmapped RID is not 1332 in a user's server, $arch-bit"; }
+done
+OUT="$(wine_as "$STD" "$ROOT/probes/tierprobe64.exe" lookupsid S-1-5-21-111-222-333-1000 2>/dev/null | tr -d '\r' || true)"
+grep -qx 'lookup=error1332' <<<"$OUT" || { echo "$OUT" >&2; fail "SID_TO_NAME: a foreign machine's SID was named in a user's server"; }
 ok st_session0_names_every_account_of_the_map_by_sid
 # a deleted account (a tombstone row in the map) is not named: 1332, as on Windows. The map is put back afterwards.
 SNT=wexsnret
@@ -5339,9 +5349,11 @@ snt_sid="S-1-5-21-$(awk -v n="$SNT" '$1 == n && $4 == "active" { print $6 "-" $7
 "$LIBEXEC/wex-accounts" --directory /etc/wineexplorer retire "$SNT" >/dev/null || fail "SID_TO_NAME: retire $SNT"
 grep -q "^$SNT .* tombstone " /etc/wineexplorer/accounts.map || fail "SID_TO_NAME: no tombstone kept for $SNT"
 OUT="$(s0_wine "$ROOT/probes/tierprobe64.exe" lookupsid "$snt_sid" | tr -d '\r' || true)"
+OUTU="$(wine_as "$STD" "$ROOT/probes/tierprobe64.exe" lookupsid "$snt_sid" 2>/dev/null | tr -d '\r' || true)"
 userdel -r "$SNT" 2>/dev/null || true
 cp -p "$ROOT/accounts.map.sidname" /etc/wineexplorer/accounts.map; watch_release
 [ "$OUT" = lookup=error1332 ] || fail "SID_TO_NAME: a tombstoned account's SID is still named: [$OUT]"
+[ "$OUTU" = lookup=error1332 ] || fail "SID_TO_NAME: a tombstoned account's SID is still named in a user's server (stale cache?): [$OUTU]"
 ok st_session0_does_not_name_a_deleted_account
 # the hive file now differs from session 0's copy: a value read from session 0 is 1, from a snapshot 2 (the file is
 # changed behind the running session 0 on purpose)
@@ -5361,16 +5373,15 @@ ok st_limited_tokens_cannot_write_hklm_in_session0
 el_down "$STD"; el_down "$ADM"
 el_up "$ADM"
 el_cmd st_elevated_administrator_writes_hklm_in_session0 "$ADM" 'reg add "HKLM\Software\WexTier" /v fromadm /d elevated /f'
-# docs/SID_TO_NAME.md: a guard against a regression, not the proof of W1 (that is the session 0 case above): an elevated
-# program's token user is the requester, so GetUserName names him. The
-# elevated program runs in the requester's own session (its own server, not session 0): the own-token answer. USERNAME
-# in the block the SYSTEM broker builds from the linked token is NOT asserted: the broker's lookup of another account is
-# asked of the user's server, which does not answer yet (the limited-program part of SID_TO_NAME.md, a later change)
+# docs/SID_TO_NAME_USER_SERVER.md: the elevated program's token user is the requester, so GetUserName names him, and
+# the block the broker builds from the linked token (in the user's own server, which now answers from the map) has
+# USERNAME. Other Volatile Environment values are BSID-2/BSID-3 (ntdll registry routing), not asserted here.
 run_as "$ADM" install -d -m 0755 "/home/$ADM/wexel"; run_as "$ADM" cp "$ROOT/probes/tierprobe64.exe" "/home/$ADM/wexel/tp.exe"
 rm -f /tmp/wexsn.txt
-el_cmd st_elevated_program_names_its_requester "$ADM" "$(winpath /home/$ADM/wexel/tp.exe) username > $(winpath /tmp/wexsn.txt)"
+el_cmd st_elevated_program_names_its_requester "$ADM" "$(winpath /home/$ADM/wexel/tp.exe) username > $(winpath /tmp/wexsn.txt) & >> $(winpath /tmp/wexsn.txt) echo USERNAME=%USERNAME%"
 OUT="$(tr -d '\r' < /tmp/wexsn.txt 2>/dev/null)"
-grep -qx "user=$ADM" <<<"$OUT" || { echo "$OUT" >&2; fail "SID_TO_NAME W1: an elevated program does not name its requester [$ADM]"; }
+grep -qx "user=$ADM" <<<"$OUT" && grep -qx "USERNAME=$ADM" <<<"$OUT" ||
+    { echo "$OUT" >&2; fail "SID_TO_NAME: an elevated program or its environment block does not name its requester [$ADM]"; }
 el_down "$ADM"
 [ "$(s0q "$STD" fromadm)" = elevated ] || fail "a standard user does not see the elevated write at once: [$(s0q "$STD" fromadm)]"
 [ -z "$(s0q "$STD" std)" ] && [ -z "$(s0q "$STD" admlimited)" ] || fail "a refused write is in session 0"
