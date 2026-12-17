@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Copyright 2026 WineExplorer contributors
 // With LocalState\clicks.txt: how long a click takes in a ListView of 5000 strings with Extended selection. The clicks are
-// made from outside (xdotool, a person); the probe ends after five, or after 60 seconds. Times count from the press. Compare
+// made from outside (xdotool, a person), beside the rows' text as well as on it; the probe ends after five, or after 60 seconds. Times count from the press. Compare
 // builds on one machine, not machines.
 #include "pch.h"
 
@@ -29,6 +29,27 @@ static void End()
     timer->Stop();
     Log(L"clicks exit");
     Application::Current->Exit();
+}
+
+/* the text of a row: the first TextBlock with it */
+static TextBlock^ TextOf(DependencyObject^ o, String^ text)
+{
+    auto block = dynamic_cast<TextBlock^>(o);
+    if (block && block->Text == text) return block;
+    for (int i = 0; i < Media::VisualTreeHelper::GetChildrenCount(o); i++)
+        if (auto found = TextOf(Media::VisualTreeHelper::GetChild(o, i), text)) return found;
+    return nullptr;
+}
+
+static void LogRow(int index)
+{
+    auto row = dynamic_cast<ListViewItem^>(view->ContainerFromIndex(index));
+    if (!row) { Log(L"clicks row " + index.ToString() + L": none"); return; }
+    auto at = row->TransformToVisual(view)->TransformPoint(Point(0, 0));
+    auto text = TextOf(row, L"row " + index.ToString());
+    auto in = text ? text->TransformToVisual(row)->TransformPoint(Point(0, 0)) : Point(-1, -1);
+    Log(L"clicks row " + index.ToString() + L" at " + ((int)at.X).ToString() + L"," + ((int)at.Y).ToString() + L" size " + ((int)row->ActualWidth).ToString() + L"x" +
+        ((int)row->ActualHeight).ToString() + L", its text starts " + ((int)in.X).ToString() + L" in");
 }
 
 bool XamlProbe::RunClickSession()
@@ -78,6 +99,11 @@ bool XamlProbe::RunClickSession()
     timer->Interval = span;
     timer->Tick += ref new EventHandler<Object^>([](Object^, Object^) { End(); });
     timer->Start();
-    Log(L"clicks ready");
+    view->Dispatcher->RunAsync(Windows::UI::Core::CoreDispatcherPriority::Low, ref new Windows::UI::Core::DispatchedHandler([]
+    {
+        view->UpdateLayout();
+        for (int i = 0; i < 3; i++) LogRow(i);
+        Log(L"clicks ready");
+    }));
     return true;
 }
