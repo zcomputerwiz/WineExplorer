@@ -1,0 +1,83 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Copyright 2026 WineExplorer contributors
+// With LocalState\clicks.txt: how long a click takes in a ListView of 5000 strings with Extended selection. The clicks are
+// made from outside (xdotool, a person); the probe ends after five, or after 60 seconds. Times count from the press. Compare
+// builds on one machine, not machines.
+#include "pch.h"
+
+using namespace XamlProbe;
+using namespace Platform;
+using namespace Windows::Foundation;
+using namespace Windows::UI::Xaml;
+using namespace Windows::UI::Xaml::Controls;
+using namespace Windows::UI::Xaml::Input;
+
+static ListView^ view;
+static DispatcherTimer^ timer;
+static int clicks, changes;
+static LARGE_INTEGER pressed, changed;
+
+static String^ Since(const LARGE_INTEGER &to)
+{
+    LARGE_INTEGER f;
+    QueryPerformanceFrequency(&f);
+    return ((int)((to.QuadPart - pressed.QuadPart) * 1000 / f.QuadPart)).ToString() + L" ms";
+}
+
+static void End()
+{
+    timer->Stop();
+    Log(L"clicks exit");
+    Application::Current->Exit();
+}
+
+bool XamlProbe::RunClickSession()
+{
+    auto path = Windows::Storage::ApplicationData::Current->LocalFolder->Path + L"\\clicks.txt";
+    if (GetFileAttributesW(path->Data()) == INVALID_FILE_ATTRIBUTES) return false;
+
+    auto items = ref new Platform::Collections::Vector<Object^>();
+    for (int i = 0; i < 5000; i++) items->Append(L"row " + i.ToString());
+    view = ref new ListView();
+    view->Width = 300;
+    view->Height = 500;
+    view->HorizontalAlignment = HorizontalAlignment::Left;
+    view->VerticalAlignment = VerticalAlignment::Top;
+    view->SelectionMode = ListViewSelectionMode::Extended;
+    view->ItemsSource = items;
+    view->SelectionChanged += ref new SelectionChangedEventHandler([](Object^, SelectionChangedEventArgs^)
+    {
+        changes++;
+        QueryPerformanceCounter(&changed);
+    });
+    view->AddHandler(UIElement::PointerPressedEvent, ref new PointerEventHandler([](Object^, PointerRoutedEventArgs^)
+    {
+        changes = 0;
+        QueryPerformanceCounter(&pressed);
+    }), true);
+    view->AddHandler(UIElement::PointerReleasedEvent, ref new PointerEventHandler([](Object^, PointerRoutedEventArgs^)
+    {
+        /* after everything the click queued */
+        view->Dispatcher->RunAsync(Windows::UI::Core::CoreDispatcherPriority::Low, ref new Windows::UI::Core::DispatchedHandler([]
+        {
+            LARGE_INTEGER now;
+            QueryPerformanceCounter(&now);
+            Log(L"clicks " + (++clicks).ToString() + L": " + changes.ToString() + L" changes, " + view->SelectedItems->Size.ToString() +
+                L" selected from row " + view->SelectedIndex.ToString() + L", last change after " + (changes ? Since(changed) : L"none") + L", idle after " + Since(now));
+            if (clicks == 5) End();
+        }));
+    }), true);
+    auto root = ref new Grid();
+    root->Children->Append(view);
+    Window::Current->Content = root;
+    Window::Current->Activate();
+
+    timer = ref new DispatcherTimer();
+    TimeSpan span;
+    span.Duration = 600000000;
+    timer->Interval = span;
+    timer->Tick += ref new EventHandler<Object^>([](Object^, Object^) { End(); });
+    timer->Start();
+    Log(L"clicks ready");
+    return true;
+}
