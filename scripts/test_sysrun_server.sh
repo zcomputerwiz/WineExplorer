@@ -5156,7 +5156,7 @@ el_temp_case()   # name expected-TEMP-prefix
     [ -n "$t" ] && [ "${lt#"$lw"}" != "$lt" ] || { cat "$EL/out.tc" >&2; fail "$name: TEMP is \"$t\", not under $want"; }
     [ "$(el_fact "$EL/out.tc" tmp)" = "$t" ] || { cat "$EL/out.tc" >&2; fail "$name: TMP differs from TEMP"; }
 }
-B221_FALLBACK_LOG='is not a full path (is the profile in ProfileList?)'
+B221_FALLBACK_LOG='is not an existing folder (is the profile in ProfileList?)'
 if [ "${WEX_B221_NO_PROFILES:-0}" = 1 ]; then
     el_temp_case c7_msi_unregistered_profile_temp_falls_back 'C:\windows\temp'
     grep -qF "$B221_FALLBACK_LOG" "$EL/broker.log" || { cat "$EL/broker.log" >&2; fail "the broker did not log the TEMP fallback"; }

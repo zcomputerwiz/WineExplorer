@@ -2981,6 +2981,9 @@ static DWORD default_prep_launch( struct request *req, HANDLE token,
          * of the request's; none when the request names none), and create_process_suspended uses exactly that */
         if (req->cwd && wex_utf16le_to_utf8( (const uint16_t *)req->cwd, cwd_buf, sizeof(cwd_buf) ) != 0)
             return ERROR_ACCESS_DENIED;
+        /* B221/B303, owed before this lab path ships: the administrator path's TEMP rule (the block's TEMP and TMP only
+         * if both are existing folders, else the Windows directory's temp; no folder of the block is created). This
+         * path creates no folder, so only the fallback is missing. */
         if (!CreateEnvironmentBlock( &block, token, FALSE )) return GetLastError() ? GetLastError() : ERROR_ACCESS_DENIED;
         if (req->doc_file || req->msiexec)
         {
