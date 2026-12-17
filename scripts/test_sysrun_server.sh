@@ -5320,6 +5320,30 @@ el_down "$ADM"
 [ -z "$(s0q "$STD" std)" ] && [ -z "$(s0q "$STD" admlimited)" ] || fail "a refused write is in session 0"
 ok st_standard_user_sees_the_elevated_write_without_a_restart
 el_down "$STD"
+# BXSRV-6 (docs/GENERIC_ACES.md): the access check of a process and a thread compares what was asked for, and adds the rights
+# that others imply to what it granted. The probe's rows are those of Windows 11; a duplicate asked for with MAXIMUM_ALLOWED
+# (2000000) is left out, Windows gives a handle without rights there
+ir_rows() { tr -d '\r' | sed '/^duplicate /s/ 2000000=[0-9a-f]*$//'; }
+IRW="$(sed -n '/^==== Windows 11, standard user: probe-implied-rights/,/^$/p' "$SRC/docs/probe-results/generic-aces-20261216.txt" | sed '1d;/^$/d' | ir_rows)"
+[ "$(grep -c . <<< "$IRW")" = 24 ] || fail "BXSRV-6: Windows' rows are not there"
+for b in 64 32; do
+    CC=x86_64-w64-mingw32-gcc; [ $b = 64 ] || CC=i686-w64-mingw32-gcc
+    $CC -O2 -Wall -Wno-format -D_WIN32_WINNT=0x0601 -o "$ROOT/probes/implied$b.exe" "$SRC/scripts/probe-implied-rights.c" -ladvapi32 -lntdll ||
+        fail "BXSRV-6: cannot build the probe ($b)"
+    chmod 755 "$ROOT/probes/implied$b.exe"
+    for w in user session0; do
+        if [ $w = user ]; then GOT="$(as_wine "$STD" "$ROOT/probes/implied$b.exe" | ir_rows)"
+        else GOT="$(s0_wine "$ROOT/probes/implied$b.exe" | ir_rows)"; fi
+        [ "$GOT" = "$IRW" ] || { diff <(echo "$IRW") <(echo "$GOT") >&2 || true; fail "BXSRV-6: $w, $b-bit: not Windows' rights"; }
+    done
+    # a limited program still lists the processes, opens each of its own user's and reads its image's name
+    GOT="$(as_wine "$STD" "$ROOT/probes/implied$b.exe" list)"
+    [ "${WEX_BXSRV6_SHOW:-0}" != 1 ] || { echo "bxsrv6 list $b"; echo "$GOT"; }
+    grep -q '^services.exe: ' <<< "$GOT" && grep -q "^implied$b.exe: 1000=1000 400=1400 401=1401 image=ok\$" <<< "$GOT" ||
+        { echo "$GOT" >&2; fail "BXSRV-6: a standard user's list of processes ($b-bit)"; }
+done
+el_down "$STD"
+ok st_implied_rights_are_added_after_the_access_check_as_on_windows
 true; ); section_leave $?; fi
 if section s0_hive; then set +e; ( section_enter
 # T4a: session 0 holds the user's own hive and sends it back to the user's server, which writes user.reg
