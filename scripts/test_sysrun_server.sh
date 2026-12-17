@@ -980,6 +980,29 @@ s0_bootstrap()   # session 0's account, its two configuration lines, and session
     fi
 }
 s0_bootstrap
+# B221: an installed system registers each account's profile with session 0 (wex-register-profiles.service at account
+# sync, the logon step of PAM), so that the broker's CreateEnvironmentBlock finds it by SID and the user's own TEMP
+# (%USERPROFILE%\AppData\Local\Temp) expands; without it every elevated installer failed with 1627 (batch 1241). The
+# suite runs the real script for its two users, before the first section's snapshot. Its state file is under $ROOT: the
+# default in /run outlives this machine root, and a second run in the same boot would skip a fresh root.
+# WEX_B221_NO_PROFILES=1 leaves the registration out (diagnostics: the broker's fallback then shows in c7_msi).
+register_profiles()
+{
+    local u
+    "$LIBEXEC/wex-accounts" --directory /etc/wineexplorer sync >/dev/null || fail "B221: accounts sync"
+    for u in "$ADM" "$STD"; do
+        awk -v n="$u" '$1 == n && $4 == "active" { f = 1 } END { exit !f }' /etc/wineexplorer/accounts.map ||
+            fail "B221: $u is not in the accounts map"
+    done
+    rm -f "$ROOT/profiles-registered"
+    WEX_MACHINE_ROOT="$M" WEX_S0_RUN="$S0RUNBIN" WINE="$BUILD/wine" WEX_REGISTERED_STATE="$ROOT/profiles-registered" \
+        bash "$SRC/scripts/wex-register-profiles.sh" "$ADM" "$STD" || fail "B221: wex-register-profiles $ADM $STD"
+    [ "$(grep -c . "$ROOT/profiles-registered" 2>/dev/null)" = 2 ] ||
+        { cat "$ROOT/profiles-registered" >&2 2>/dev/null || true; fail "B221: the two profiles were not registered"; }
+    echo "B221: registered the profiles of $ADM and $STD"
+}
+if [ "${WEX_B221_NO_PROFILES:-0}" = 1 ]; then echo "B221: profile registration left out (WEX_B221_NO_PROFILES=1)"
+else register_profiles; fi
 
 # ---- sections 1 to 6: the launcher and the machine root (group c2; WEX_C3_ONLY=1 leaves them out) --------------
 if section c2_launcher; then set +e; ( section_enter
@@ -5111,6 +5134,45 @@ rm -rf "$M/drive_c/windows/Installer"
 msi_case c7_msi_per_user_install_does_not_elevate peruser none 1627
 [ -z "$(ls "$EL"/consent.*.shown 2>/dev/null)" ] || fail "the per-user MSI asked for consent"
 ok c7_msi_per_user_install_does_not_elevate_and_asks_nothing
+# B221: the elevated process's TEMP and TMP. With the requester's profile registered (at the start), TEMP is under its
+# own profile; with its ProfileList entry gone, the broker gives the Windows directory's temp and logs why (before,
+# TEMP stayed the unexpanded %USERPROFILE%\AppData\Local\Temp and every elevated installer failed with 1627)
+el_temp_case()   # name expected-TEMP-prefix
+{
+    local name="$1" want="$2" shown t lt lw
+    el_clean
+    run_as "$ADM" cp "$ROOT/probes/wexelevate_probe64.exe" "/home/$ADM/wexel/tc.exe"
+    bprobe_f "$ROOT/tc.log" "$ADM" 64 run "$(winpath /home/$ADM/wexel/tc.exe)" 0 "$(winpath $EL/out.tc)" - & CPP=$!
+    shown="$(wait_shown)" || { tr -d '\r' < "$ROOT/tc.log.raw" >&2 || true; fail "$name: no consent window"; }
+    touch "${shown%.shown}.approve"
+    wait "$CPP" || { tr -d '\r' < "$ROOT/tc.log.raw" >&2 || true; fail "$name"; }
+    t="$(el_fact "$EL/out.tc" temp)"
+    echo "$name: elevated temp=$t tmp=$(el_fact "$EL/out.tc" tmp) userprofile=$(el_fact "$EL/out.tc" userprofile)"
+    lt="${t,,}"; lw="${want,,}"
+    [ -n "$t" ] && [ "${lt#"$lw"}" != "$lt" ] || { cat "$EL/out.tc" >&2; fail "$name: TEMP is \"$t\", not under $want"; }
+    [ "$(el_fact "$EL/out.tc" tmp)" = "$t" ] || { cat "$EL/out.tc" >&2; fail "$name: TMP differs from TEMP"; }
+}
+B221_FALLBACK_LOG='is not a full path (is the profile in ProfileList?)'
+if [ "${WEX_B221_NO_PROFILES:-0}" = 1 ]; then
+    el_temp_case c7_msi_unregistered_profile_temp_falls_back 'C:\windows\temp'
+    grep -qF "$B221_FALLBACK_LOG" "$EL/broker.log" || { cat "$EL/broker.log" >&2; fail "the broker did not log the TEMP fallback"; }
+    ok c7_msi_unregistered_profile_temp_falls_back
+else
+    el_temp_case c7_msi_elevated_temp_is_under_the_requesters_profile "C:\\users\\$ADM\\"
+    ! grep -qF "$B221_FALLBACK_LOG" "$EL/broker.log" 2>/dev/null || { cat "$EL/broker.log" >&2; fail "the broker fell back with the profile registered"; }
+    ok c7_msi_elevated_temp_is_under_the_requesters_profile
+    # F3: the entry removed, the fallback and its log line; then the entry as wex-register-profiles wrote it
+    read -r ADM_PSID _ < <(awk -v n="$ADM" '$2 == n' "$ROOT/profiles-registered")
+    [ -n "$ADM_PSID" ] || fail "B221: no registered SID of $ADM"
+    PKEY="HKLM\\Software\\Microsoft\\Windows NT\\CurrentVersion\\ProfileList\\$ADM_PSID"
+    s0_wine reg.exe delete "$PKEY" /f >/dev/null || fail "B221: cannot remove $ADM's ProfileList entry"
+    el_temp_case c7_msi_unregistered_profile_temp_falls_back 'C:\windows\temp'
+    grep -qF "$B221_FALLBACK_LOG" "$EL/broker.log" || { cat "$EL/broker.log" >&2; fail "the broker did not log the TEMP fallback"; }
+    { s0_wine reg.exe add "$PKEY" /v ProfileImagePath /t REG_EXPAND_SZ /d "%SystemDrive%\\users\\$ADM" /f &&
+      s0_wine reg.exe add "$PKEY" /v Flags /t REG_DWORD /d 0 /f &&
+      s0_wine reg.exe add "$PKEY" /v State /t REG_DWORD /d 0 /f; } >/dev/null || fail "B221: cannot put $ADM's ProfileList entry back"
+    ok c7_msi_unregistered_profile_temp_falls_back_and_is_logged
+fi
 el_down "$ADM"
 true; ); section_leave $?; fi
 

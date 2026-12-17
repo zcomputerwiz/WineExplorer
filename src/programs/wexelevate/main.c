@@ -1613,6 +1613,33 @@ static BOOL temp_path_ok( const WCHAR *path )
     return TRUE;
 }
 
+/* B221: a copy of the environment block with TEMP and TMP set to temp (any TEMP or TMP of the block is dropped). The
+ * broker uses it when the token's own block has no usable temporary folder: the account's profile is not registered in
+ * ProfileList, so %USERPROFILE%\AppData\Local\Temp stayed unexpanded, and every elevated installer would fail with a
+ * bare 1627. temp is the Windows directory's, never anything of the requester's (B260). NULL when out of memory. */
+BROKER_SHARED WCHAR *env_with_temp( const WCHAR *env, const WCHAR *temp )
+{
+    WCHAR *out, *p;
+    const WCHAR *q;
+    SIZE_T size = 2 * (lstrlenW( temp ) + 6) + 2;
+
+    for (q = env; *q; q += lstrlenW( q ) + 1) size += lstrlenW( q ) + 1;
+    if (!(out = malloc( size * sizeof(WCHAR) ))) return NULL;
+    p = out;
+    for (q = env; *q; q += lstrlenW( q ) + 1)
+    {
+        if (!_wcsnicmp( q, L"TEMP=", 5 ) || !_wcsnicmp( q, L"TMP=", 4 )) continue;
+        lstrcpyW( p, q );
+        p += lstrlenW( p ) + 1;
+    }
+    swprintf( p, size - (p - out), L"TEMP=%ls", temp );
+    p += lstrlenW( p ) + 1;
+    swprintf( p, size - (p - out), L"TMP=%ls", temp );
+    p += lstrlenW( p ) + 1;
+    *p = 0;
+    return out;
+}
+
 /* Create each missing component of an absolute path from the root down. ERROR_ALREADY_EXISTS is success and any
  * other error is ignored, because the launch must not fail because of this. */
 static void ensure_dir_chain( const WCHAR *path )
@@ -1712,19 +1739,35 @@ static DWORD launch( struct request *req, DWORD *pid, DWORD *tid, ULONGLONG *han
 
     /* The elevated process runs in the machine root prefix, where the requesting user has no profile directory, so
      * TEMP and TMP point at a directory that does not exist and installers such as msiexec fail (GetTempFileNameW,
-     * exit 1627). Create the chain; the launch must not fail because of this. */
+     * exit 1627). Create the chain; the launch must not fail because of this. Only the block the broker derives from
+     * the token is trusted: a caller-supplied block (WEXELEVATE_ENV_INHERIT) must not choose which directories the
+     * privileged broker creates. When that block has no usable TEMP or TMP (B221: the profile is not in ProfileList, so
+     * the user's %USERPROFILE%\AppData\Local\Temp stayed unexpanded), both become the Windows directory's temp in the
+     * block the elevated process gets, and the log says so. */
     {
-        /* Only the block the broker derives from the token is trusted: a caller-supplied block (WEXELEVATE_ENV_INHERIT)
-         * must not choose which directories the privileged broker creates. */
-        void *token_env = default_env;
-        const WCHAR *var;
+        const WCHAR *temp = env_lookup( default_env, L"TEMP" ), *tmp = env_lookup( default_env, L"TMP" );
+        WCHAR windir[MAX_PATH], *fixed;
+        UINT n;
 
-        if (!token_env && !CreateEnvironmentBlock( &token_env, linked, FALSE )) token_env = NULL;
-        if (token_env)
+        if (temp && temp_path_ok( temp ) && tmp && temp_path_ok( tmp ))
         {
-            if ((var = env_lookup( token_env, L"TEMP" )) && temp_path_ok( var )) ensure_dir_chain( var );
-            if ((var = env_lookup( token_env, L"TMP" )) && temp_path_ok( var )) ensure_dir_chain( var );
-            if (token_env != default_env) DestroyEnvironmentBlock( token_env );
+            ensure_dir_chain( temp );
+            ensure_dir_chain( tmp );
+        }
+        else if ((n = GetWindowsDirectoryW( windir, MAX_PATH - 6 )) && n < MAX_PATH - 6)
+        {
+            lstrcatW( windir, L"\\temp" );
+            CONSENT_LOG( req, "the token's TEMP (%ls) or TMP (%ls) is not a full path (is the profile in ProfileList?): "
+                         "%ls instead\n", temp ? temp : L"none", tmp ? tmp : L"none", windir );
+            if (!(fixed = env_with_temp( env, windir )))
+            {
+                err = ERROR_NOT_ENOUGH_MEMORY;
+                goto done;
+            }
+            free( doc_env );
+            doc_env = fixed;
+            env = fixed;
+            ensure_dir_chain( windir );
         }
     }
 
