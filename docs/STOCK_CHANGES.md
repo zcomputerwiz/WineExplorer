@@ -11106,3 +11106,12 @@ Measured on Windows 10 19045 (`tests/uwp/xaml/cx-probe`, full screen session, `e
 - If the user turns full screen off through the window manager, the window covers the monitor again.
 - Not checked: more than one monitor, and a display change in full screen.
 - Not done: `PreferredLaunchWindowingMode` full screen, and Windows' title bar that slides in at the top edge.
+
+## winewayland: a minimized window is restored only when it becomes active (BXAML-7, Wine branch `claude/wayland-minimize-activated`, 2026-12-17)
+
+- `dlls/winewayland.drv/wayland_surface.c`, `waylanddrv.h`: the configure event's "activated" state is kept.
+- `dlls/winewayland.drv/window.c`: `wayland_configure_window` sends SC_RESTORE to a minimized window only with that state. Minimizing
+  the active window brings a configure too, which says that it is no longer active, and restored it at once.
+- Windows with the wex protocol never came here. A compositor that shows a minimized window again without activating it does not
+  restore it.
+- Test: `tests/uwp/lab-helpers/fullscreen-control.c` under labwc, and activation through the foreign toplevel protocol.
