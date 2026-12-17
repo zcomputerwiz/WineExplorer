@@ -11091,7 +11091,7 @@ exist: every equation was marked as wrong. With it, x^2 is drawn.
 - Test: `server` passes with no `B272` line on x86_64 and i386 (2553 checks, 0 failures, 54 in the server child); with
   the wait cut to 20 ms in a lab copy, both widths print the dump.
 
-## advapi32, ntdll, server: session 0 names every account of the accounts map (BSID-1, Wine branch `claude/sidname` 2bd1abe7, 2026-12-16)
+## advapi32, ntdll, server: session 0 names every account of the accounts map (BSID-1, Wine branch `claude/sidname` f9374f9c, 2026-12-16)
 
 Design: [SID_TO_NAME.md](SID_TO_NAME.md). `LookupAccountSidW` named only the SID of the caller's own token; a SYSTEM process
 in session 0 (the elevation broker, services) got 1332 for any other account, so `CreateEnvironmentBlock` had no
@@ -11103,7 +11103,7 @@ in session 0 (the elevation broker, services) got 1332 for any other account, so
   0 answers `STATUS_NOT_SUPPORTED`. `SERVER_PROTOCOL_VERSION` goes up.
 * **`dlls/ntdll`:** private export `NtLookupWexAccountSid` (`-private`, PE `wine_server_call` as the other WineExplorer
   exports, so WoW64 carries bytes only).
-* **`dlls/advapi32/security.c`:** after the well-known SIDs and the token's own SID, `LookupAccountSidW` asks the server:
+* **`dlls/advapi32/security.c`:** after the well-known SIDs and before the RID-1000 and own-token answers (which say WINEUSERNAME, the server's Unix user in session 0), `LookupAccountSidW` asks the server:
   `SidTypeUser`, domain the computer's name (the joined domain's flat name for a domain SID).
 * **Not done:** a limited program in a user's session asking for another user's SID still gets 1332 (a user's own server can read the map too, so lifting the guard there is the likely route, a separate change;
   see the design note).

@@ -76,7 +76,7 @@ it was created with. Domain accounts keep the domain path of today.
 
 A limited program in a user's session asking for another user's SID: the user's own server can read the map itself
 (see above), so it can answer from it without the session link or a `WEX_SESSION0_VERSION` step. That is a separate
-change with its own review; this one only lifts the `session0_server` guard there if the reviewer agrees. Windows lets
+change with its own review; this change leaves the `session0_server` guard alone. Windows lets
 a non-elevated user name other local accounts (black box on a Windows 11 lab VM, 2026-12-17: Administrator, Guest and
 the own account from a medium-integrity token give the name, the computer's name as domain and use 1; an unused RID
 gives 1332), so the deferred part is needed for parity.

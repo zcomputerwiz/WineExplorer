@@ -5365,7 +5365,7 @@ el_cmd st_elevated_administrator_writes_hklm_in_session0 "$ADM" 'reg add "HKLM\S
 # session 0's server (wexsys), so GetUserName and USERNAME (built from LookupAccountSid) must not say that
 run_as "$ADM" install -d -m 0755 "/home/$ADM/wexel"; run_as "$ADM" cp "$ROOT/probes/tierprobe64.exe" "/home/$ADM/wexel/tp.exe"
 rm -f /tmp/wexsn.txt
-el_cmd st_elevated_program_names_its_requester "$ADM" "$(winpath /home/$ADM/wexel/tp.exe) username > $(winpath /tmp/wexsn.txt) & echo USERNAME=%USERNAME% >> $(winpath /tmp/wexsn.txt)"
+el_cmd st_elevated_program_names_its_requester "$ADM" "$(winpath /home/$ADM/wexel/tp.exe) username > $(winpath /tmp/wexsn.txt) & >> $(winpath /tmp/wexsn.txt) echo USERNAME=%USERNAME%"
 OUT="$(tr -d '\r' < /tmp/wexsn.txt 2>/dev/null)"
 grep -qx "user=$ADM" <<<"$OUT" && grep -qx "USERNAME=$ADM" <<<"$OUT" ||
     { echo "$OUT" >&2; fail "SID_TO_NAME W1: an elevated program does not name its requester [$ADM]"; }
