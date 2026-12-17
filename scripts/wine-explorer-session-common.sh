@@ -105,12 +105,26 @@ wex_prepare_prefix()
             echo "warning: wex-personalize-prefix failed (exit $?): the profile may still name $TEMPLATE_USER" >&2
         # Per-user setup only (shell32 DllInstall "U", as Windows' Active Setup); the machine part was done by wineboot.
         # The marker goes only when that worked, so a failed or interrupted first logon is tried again at the next one.
-        if "$WINE" regsvr32.exe /s /n /i:U shell32.dll; then
+        FIRST_LOGON_WINESERVER=no
+        pgrep -u "$(id -u)" -x wineserver >/dev/null 2>&1 && FIRST_LOGON_WINESERVER=yes
+        FIRST_LOGON_OUT=$("$WINE" regsvr32.exe /s /n /i:U shell32.dll 2>&1)
+        FIRST_LOGON_RC=$?
+        if [ "$FIRST_LOGON_RC" -eq 0 ]; then
             rm -f "$NEW_PROFILE_MARKER"
         else
-            echo "warning: regsvr32 /n /i:U shell32.dll failed (exit $?): the profile folders may be missing" >&2
+            echo "warning: regsvr32 /n /i:U shell32.dll failed (exit $FIRST_LOGON_RC): the profile folders may be missing" >&2
         fi
         wex_stop_wine || true
+        # Capture on failure (B221: one first logon once left the folders missing and the marker in place, with no trace):
+        # when the marker is still there, say why, so the next occurrence explains itself.
+        if [ -e "$NEW_PROFILE_MARKER" ]; then
+            FIRST_LOGON_MSG="first logon of $PROFILE_USER: the new-profile marker is still in $WINEPREFIX after the per-user setup:"
+            FIRST_LOGON_MSG="$FIRST_LOGON_MSG regsvr32 exit $FIRST_LOGON_RC, wineserver already running before it: $FIRST_LOGON_WINESERVER,"
+            FIRST_LOGON_MSG="$FIRST_LOGON_MSG regsvr32 output: $(printf '%s' "$FIRST_LOGON_OUT" | tail -n 5 | tr '\n' '|')"
+            echo "warning: $FIRST_LOGON_MSG" >&2
+            logger -t wex-first-logon "$FIRST_LOGON_MSG" 2>/dev/null || true
+            { date '+%F %T'; echo "$FIRST_LOGON_MSG"; } >> /var/log/wex-first-logon.log 2>/dev/null || true
+        fi
     fi
 
     # --- Prefix update after a Wine (re)install or machine root update.
