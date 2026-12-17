@@ -4,7 +4,10 @@
  * no borders, and reserves PANEL pixels at the bottom of the screen, as a taskbar would.
  *
  * Build: gcc -O1 -Wall -o lab-wm lab-wm.c -lX11
- * Use:   DISPLAY=:99 ./lab-wm [PANEL] &
+ * Use:   DISPLAY=:99 ./lab-wm [PANEL [MODE]] &
+ *        MODE "repeat": writes each _NET_WM_STATE again 50 and 100 ms later, before it looks at the next request;
+ *        MODE "refuse": does not maximize a window that was shown before, and writes its unchanged state instead;
+ *        MODE "refuse-after": the same, only for a window that has been in full screen.
  *
  * Copyright 2026 WineExplorer contributors
  *
@@ -25,6 +28,8 @@
 
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
 #include <X11/Xlib.h>
 #include <X11/Xatom.h>
 #include <X11/Xutil.h>
@@ -35,12 +40,12 @@ struct client
 {
     Window window;
     XRectangle normal;   /* where it goes when it is restored */
-    int maximized, fullscreen;
+    int maximized, fullscreen, was_fullscreen;
 };
 
 static Display *display;
 static Window root;
-static int width, height, panel;
+static int width, height, panel, repeat, refuse, refuse_after;
 static struct client clients[MAX_CLIENTS];
 static Atom wm_state, wm_change_state, net_state, max_vert, max_horz, fullscreen, active_window;
 
@@ -66,7 +71,7 @@ static struct client *find_client( Window window, int add )
     }
     if (!add || !unused) return NULL;
     unused->window = window;
-    unused->maximized = unused->fullscreen = 0;
+    unused->maximized = unused->fullscreen = unused->was_fullscreen = 0;
     return unused;
 }
 
@@ -110,7 +115,7 @@ static void apply( struct client *client )
 {
     XRectangle rect = client->normal;
     Atom states[3];
-    int count = 0;
+    int count = 0, i;
 
     if (client->maximized)
     {
@@ -128,6 +133,12 @@ static void apply( struct client *client )
     printf( "window %lx: maximized %d, full screen %d, %d,%d %dx%d\n", client->window, client->maximized,
             client->fullscreen, rect.x, rect.y, rect.width, rect.height );
     XMoveResizeWindow( display, client->window, rect.x, rect.y, rect.width, rect.height );
+    for (i = 0; i < 2 && repeat; i++)
+    {
+        XSync( display, False );
+        usleep( 50000 );
+        XChangeProperty( display, client->window, net_state, XA_ATOM, 32, PropModeReplace, (unsigned char *)states, count );
+    }
 }
 
 static void focus( Window window )
@@ -195,9 +206,13 @@ static void client_message( const XClientMessageEvent *event )
     {
         remember( client );
         if (event->data.l[1] == max_vert || event->data.l[2] == max_vert)
-            client->maximized = new_value( event->data.l[0], client->maximized );
+            client->maximized = new_value( event->data.l[0], client->maximized ) && !refuse &&
+                                !(refuse_after && client->was_fullscreen);
         if (event->data.l[1] == fullscreen || event->data.l[2] == fullscreen)
+        {
             client->fullscreen = new_value( event->data.l[0], client->fullscreen );
+            client->was_fullscreen = 1;
+        }
         apply( client );
     }
     else if (event->message_type == wm_change_state && event->data.l[0] == IconicState)
@@ -221,6 +236,9 @@ int main( int argc, char **argv )
     width = DisplayWidth( display, DefaultScreen( display ) );
     height = DisplayHeight( display, DefaultScreen( display ) );
     panel = argc > 1 ? atoi( argv[1] ) : 0;
+    repeat = argc > 2 && !strcmp( argv[2], "repeat" );
+    refuse = argc > 2 && !strcmp( argv[2], "refuse" );
+    refuse_after = argc > 2 && !strcmp( argv[2], "refuse-after" );
     setlinebuf( stdout );
     XSetErrorHandler( ignore_error );
 
@@ -259,6 +277,16 @@ int main( int argc, char **argv )
         case MapRequest: map_request( event.xmaprequest.window ); break;
         case ConfigureRequest: configure_request( &event.xconfigurerequest ); break;
         case ClientMessage: client_message( &event.xclient ); break;
+        case UnmapNotify:
+        {
+            /* ICCCM 4.1.4: withdrawn by its client, which sends this itself; the states end with that */
+            struct client *client = event.xunmap.send_event ? find_client( event.xunmap.window, 0 ) : NULL;
+            if (!client) break;
+            client->window = None;
+            XDeleteProperty( display, event.xunmap.window, net_state );
+            set_wm_state( event.xunmap.window, WithdrawnState );
+            break;
+        }
         case DestroyNotify:
         {
             struct client *client = find_client( event.xdestroywindow.window, 0 );
