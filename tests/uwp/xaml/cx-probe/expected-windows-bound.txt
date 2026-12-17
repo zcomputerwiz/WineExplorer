@@ -183,11 +183,18 @@ bound groups now: view at 4; 6 items, selected 4 e2 of 1, marked, offset 0, show
 bound items now: 3 items, selected -1 null of 0, marked, offset 0, shows shown 1 shown 2 shown 3
 bound groups then: view at 4; 6 items, selected 4 e2 of 1, marked e2, offset 0, shows d1 d2 d3 e1 e2 e3
 bound items then: 3 items, selected -1 null of 0, marked, offset 0, shows shown 1 shown 2 shown 3
-bound == two selected, a plain list
+bound == the same, the application selects the first
 bound groups selection changed, added nothing, removed e2, 6 items
-bound groups selection changed, added e2, removed nothing, 6 items
-bound groups selection changed, added d2, removed nothing, 6 items
-bound groups selection changed, added nothing, removed e2, 7 items
+bound groups selection changed, added g2, removed nothing, 6 items
+bound groups now: view at 4; 6 items, selected 4 g2 of 1, marked, offset 0, shows
+bound items now: 3 items, selected -1 null of 0, marked, offset 0, shows shown 1 shown 2 shown 3
+bound groups then: view at 4; 6 items, selected 4 g2 of 1, marked g2, offset 0, shows f1 f2 f3 g1 g2 g3
+bound items then: 3 items, selected -1 null of 0, marked, offset 0, shows shown 1 shown 2 shown 3
+bound == two selected, a plain list
+bound groups selection changed, added nothing, removed g2, 6 items
+bound groups selection changed, added g2, removed nothing, 6 items
+bound groups selection changed, added f2, removed nothing, 6 items
+bound groups selection changed, added nothing, removed g2, 7 items
 bound groups now: 7 items, selected -1 null of 0, marked, offset 0, shows
 bound items now: 3 items, selected -1 null of 0, marked, offset 0, shows shown 1 shown 2 shown 3
 bound groups then: 7 items, selected -1 null of 0, marked, offset 0, shows plain 1 plain 2 plain 3 plain 4 plain 5 plain 6 plain 7

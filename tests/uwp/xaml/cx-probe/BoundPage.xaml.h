@@ -35,6 +35,7 @@ namespace XamlProbe
         Windows::UI::Xaml::DependencyObject^ row;       /* of the selected item, before the step */
         int step;
         bool second;
+        bool first;             /* it selects index 0 then */
         bool again;             /* the application selects index 4 when the selection is cleared */
     };
 }

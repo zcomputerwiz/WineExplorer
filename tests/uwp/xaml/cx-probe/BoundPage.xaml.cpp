@@ -56,7 +56,7 @@ static String^ Of(ListView^ list)
     return s;
 }
 
-BoundPage::BoundPage() : step(0), second(false), again(false)
+BoundPage::BoundPage() : step(0), second(false), first(false), again(false)
 {
     InitializeComponent();
     lists = ref new BoundLists();
@@ -68,6 +68,7 @@ BoundPage::BoundPage() : step(0), second(false), again(false)
                 L", removed " + (e->RemovedItems->Size ? Text(e->RemovedItems->GetAt(0)) : L"nothing") +
                 L", " + safe_cast<ListView^>(sender)->Items->Size.ToString() + L" items");
             if (again && safe_cast<FrameworkElement^>(sender)->Name == L"Groups" && !e->AddedItems->Size) { again = false; Groups->SelectedIndex = 4; }
+            if (first && safe_cast<FrameworkElement^>(sender)->Name == L"Groups" && !e->AddedItems->Size) { first = false; Groups->SelectedIndex = 0; }
         });
     Loaded += ref new RoutedEventHandler([this](Object^, RoutedEventArgs^)
     {
@@ -144,25 +145,28 @@ void BoundPage::Do()
     case 29: lists->View = Anew(3, 3, 0); Groups->SelectedIndex = 4; again = true; lists->View = Some(L"plain ", 7); break;
     case 30: again = false; lists->View = Anew(3, 3, 0); Groups->SelectedIndex = 4; break;
     case 31:
+    case 32:
     {
+        first = step == 32;
         auto source = ref new Data::CollectionViewSource();
         auto all = ref new Vector<Object^>();
-        all->Append(Some(L"d", 3));
-        all->Append(Some(L"e", 3));
+        all->Append(Some(first ? L"f" : L"d", 3));
+        all->Append(Some(first ? L"g" : L"e", 3));
         source->IsSourceGrouped = true;
         source->Source = all;
         source->View->MoveCurrentToPosition(4);
         lists->View = source->View;
         break;
     }
-    case 32:
+    case 33:
+        first = false;
         Groups->SelectionMode = ListViewSelectionMode::Multiple;
         Groups->SelectedItems->Clear();
         for (int i : { 4, 1 }) Groups->SelectedItems->Append(Groups->Items->GetAt(i));
         lists->View = Some(L"plain ", 7);
         break;
-    case 33: Groups->SelectionMode = ListViewSelectionMode::Single; lists->Items = Anew(3, 3, 3); lists->View = lists->Items; Groups->SelectedIndex = 4; break;
-    case 34: groups->RemoveAt(0); break;       /* the application ends here on Windows 10 */
+    case 34: Groups->SelectionMode = ListViewSelectionMode::Single; lists->Items = Anew(3, 3, 3); lists->View = lists->Items; Groups->SelectedIndex = 4; break;
+    case 35: groups->RemoveAt(0); break;       /* the application ends here on Windows 10 */
     }
 }
 
@@ -175,6 +179,7 @@ void BoundPage::Step(Object^, Object^)
         L"a new view, remove b1", L"a plain list", L"insert in the plain list", L"one view in both lists", L"select b2 in the other", L"remove b1 for both",
         L"a list set in code", L"the property changes", L"a binding set in code", L"the property changes again",
         L"b2 selected, the application selects again, a plain list", L"b2 selected in a view", L"another view with its current item there",
+        L"the same, the application selects the first",
         L"two selected, a plain list", L"one view in both lists again", L"remove the first group for both" };
     if (second)
     {
