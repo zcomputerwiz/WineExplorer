@@ -1613,6 +1613,17 @@ static BOOL temp_path_ok( const WCHAR *path )
     return TRUE;
 }
 
+/* B303: a usable temporary folder of the token's block: a full path (temp_path_ok) of a folder that exists. The
+ * broker never creates it (the user writes TEMP and TMP through HKCU\Environment). */
+static BOOL temp_dir_ok( const WCHAR *path )
+{
+    DWORD attr;
+
+    if (!path || !temp_path_ok( path )) return FALSE;
+    attr = GetFileAttributesW( path );
+    return attr != INVALID_FILE_ATTRIBUTES && (attr & FILE_ATTRIBUTE_DIRECTORY);
+}
+
 /* B221: a copy of the environment block with TEMP and TMP set to temp (any TEMP or TMP of the block is dropped). The
  * broker uses it when the token's own block has no usable temporary folder: the account's profile is not registered in
  * ProfileList, so %USERPROFILE%\AppData\Local\Temp stayed unexpanded, and every elevated installer would fail with a
@@ -1737,28 +1748,26 @@ static DWORD launch( struct request *req, DWORD *pid, DWORD *tid, ULONGLONG *han
         env = doc_env;
     }
 
-    /* The elevated process runs in the machine root prefix, where the requesting user has no profile directory, so
-     * TEMP and TMP point at a directory that does not exist and installers such as msiexec fail (GetTempFileNameW,
-     * exit 1627). Create the chain; the launch must not fail because of this. Only the block the broker derives from
-     * the token is trusted: a caller-supplied block (WEXELEVATE_ENV_INHERIT) must not choose which directories the
-     * privileged broker creates. When that block has no usable TEMP or TMP (B221: the profile is not in ProfileList, so
-     * the user's %USERPROFILE%\AppData\Local\Temp stayed unexpanded), both become the Windows directory's temp in the
-     * block the elevated process gets, and the log says so. */
+    /* TEMP and TMP of the elevated process. The token's block is partly the user's: HKCU\Environment can set both, so
+     * the broker creates no folder a path of that block names (B303: the server makes a folder with the user's uid, so
+     * a missing C:\windows\system32\x would become a folder the user owns inside a protected tree; a link in the
+     * profile can point anywhere). The block's TEMP and TMP are used only if both are full paths of existing folders.
+     * Otherwise (B221: the profile is not in ProfileList, so %USERPROFILE%\AppData\Local\Temp stayed unexpanded; or
+     * the folder does not exist) both become the Windows directory's temp in the block the elevated process gets, the
+     * only folder the broker creates, and the log says so. Installers then still find a temporary folder (msiexec fails
+     * with 1627 without one). */
     {
         const WCHAR *temp = env_lookup( default_env, L"TEMP" ), *tmp = env_lookup( default_env, L"TMP" );
         WCHAR windir[MAX_PATH], *fixed;
         UINT n;
 
-        if (temp && temp_path_ok( temp ) && tmp && temp_path_ok( tmp ))
-        {
-            ensure_dir_chain( temp );
-            ensure_dir_chain( tmp );
-        }
+        if (temp_dir_ok( temp ) && temp_dir_ok( tmp ))
+            ;
         else if ((n = GetWindowsDirectoryW( windir, MAX_PATH - 6 )) && n < MAX_PATH - 6)
         {
             lstrcatW( windir, L"\\temp" );
-            CONSENT_LOG( req, "the token's TEMP (%ls) or TMP (%ls) is not a full path (is the profile in ProfileList?): "
-                         "%ls instead\n", temp ? temp : L"none", tmp ? tmp : L"none", windir );
+            CONSENT_LOG( req, "the token's TEMP (%ls) or TMP (%ls) is not an existing folder (is the profile in "
+                         "ProfileList?): %ls instead\n", temp ? temp : L"none", tmp ? tmp : L"none", windir );
             if (!(fixed = env_with_temp( env, windir )))
             {
                 err = ERROR_NOT_ENOUGH_MEMORY;
