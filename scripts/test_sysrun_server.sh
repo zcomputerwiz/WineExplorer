@@ -1656,11 +1656,11 @@ for u in $C3_USERS; do
         grep -q '^user=S-1-5-18$' <<<"$OUT" && grep -q '^integrity=16384$' <<<"$OUT" || { echo "$OUT" >&2; fail "the verified system program has no SYSTEM token"; }
         ok c3_verified_system_image_gets_system_token
 
-        # -- SYSTEM's HKCU in this session (HKU\S-1-5-18 of the user's own server): its programs use it, the user cannot
-        # read it, because saved credentials and private keys would be there
+        # -- SYSTEM's HKCU in this session (HKU\S-1-5-18 of the user's own server, BXSRV-10): its programs use it; the user
+        # can read it as on Windows, but not where Wine keeps saved credentials and private keys
         for arch in 64 32; do
             expect_spass "c3_system_program_uses_its_own_hkcu_$arch" "$u" "$arch" hkcu-secret
-            expect_rpass "c3_user_cannot_read_the_service_accounts_hkcu_$arch" "$u" "$arch" hku-private
+            expect_rpass "c3_user_cannot_read_secrets_in_the_service_accounts_hkcu_$arch" "$u" "$arch" hku-private
         done
 
         # -- the three tokens of the request, and the request is only for the system role
@@ -5742,8 +5742,9 @@ for dir in system32 syswow64; do
 done
 ok st_hku_own_sid_and_hkcu_are_one_hive
 # SYSTEM's HKCU in a user's session (BXSRV-10). A program that the launcher starts uses HKU\S-1-5-18 of the user's own
-# server, also once session 0 has the user's hive; the user cannot read it, in an account's first session and in a later
-# one. A child of such a program is SYSTEM from its start and uses session 0's, which lets it (B133): it works too
+# server, also once session 0 has the user's hive; the user cannot read the credentials and private keys in it, in an
+# account's first session and in a later one. A child of such a program is SYSTEM from its start and uses session 0's,
+# which lets it (B133, BXSRV-13): it works too
 cp -p "$HKREG" "$ROOT/hksys.reg"; rm "$HKREG"
 standin_on
 for run in first later; do
@@ -5756,12 +5757,14 @@ for run in first later; do
         OUT="$(wine_as "$STD" "$ROOT/probes/rolesprobe$arch.exe" hku-private 2>&1 | tr -d '\r')" || { echo "$OUT" >&2; fail "S-1-5-18 $run $arch: a user can open it"; }
         grep -q '^hku-private=PASS' <<<"$OUT" || { echo "$OUT" >&2; fail "S-1-5-18 $run $arch: no result"; }
     done
-    s0_wine reg delete 'HKU\S-1-5-18\Software\WexSysSecret' /f >/dev/null || true
+    for k in WexSysPlain 'Wine\Credential Manager\WexSysSecret' 'Wine\Crypto\RSA\WexSysSecret' 'Wine\Crypto\DSS\WexSysSecret'; do
+        s0_wine reg delete "HKU\\S-1-5-18\\Software\\$k" /f >/dev/null || true
+    done
     el_down "$STD"
 done
 standin_off
 cp -p "$ROOT/hksys.reg" "$HKREG"
-ok st_a_sessions_system_hkcu_is_private_and_usable
+ok st_secrets_in_a_sessions_system_hkcu_are_private_and_it_is_usable
 # b: HKU\.DEFAULT is the machine's: an elevated write reaches session 0, a limited one is refused. The test broker as in
 # s0_reverse's T4: it and its stub through session 0's registry, the consent policy cleared, put back at the end
 kill_servers
@@ -5790,6 +5793,11 @@ prefix_server_env "$STD" -k 2>/dev/null || true; prefix_server_env "$STD" -w   #
 # own HKCU, where saved credentials and private keys are, or a tree of another name
 s0_wine reg add 'HKU\S-1-5-18\Software\WexHkSys' /f >/dev/null || fail "BSID-3 b: session 0 cannot write SYSTEM's HKCU"
 s0_wine reg add 'HKU\WexHkOther\Sub' /f >/dev/null || fail "BSID-3 b: session 0 cannot write below HKEY_USERS"
+s0_wine reg add 'HKU\.DEFAULT\Software\Wine\Credential Manager\WexHk' /f >/dev/null || fail "BSID-3 b: session 0 cannot write .DEFAULT's credentials"
+s0_wine "${HK}64.exe" dacl '.DEFAULT\Software\Wine\Credential Manager' '.DEFAULT\Software\Wine\Credential Manager\WexHk' | tr -d '\r' > "$ROOT/hksecret.txt"
+s0_wine reg delete 'HKU\.DEFAULT\Software\Wine\Credential Manager' /f >/dev/null || true
+[ "$(grep -c '^dacl .*=D:.*;;;SY)' "$ROOT/hksecret.txt")" = 2 ] && ! grep -q ';;;\(BU\|WD\|AU\|IU\))' "$ROOT/hksecret.txt" ||
+    { cat "$ROOT/hksecret.txt" >&2; fail "BXSRV-10: users can read credentials in HKU\\.DEFAULT"; }
 s0_wine "${HK}64.exe" dacl .DEFAULT '.DEFAULT\Software\WexHkDef' S-1-5-18 'S-1-5-18\Software' 'S-1-5-18\Software\WexHkSys' \
     WexHkOther 'WexHkOther\Sub' |
     tr -d '\r' > "$ROOT/hkdacl.txt"
