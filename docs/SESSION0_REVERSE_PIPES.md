@@ -400,7 +400,7 @@ the `done` function finishes the open or the wait):
 - The session link version goes from 16 to 17 (`WEX_SESSION0_VERSION`, "17: B284, PIPE_OPEN and PIPE_WAIT X calls
   from session 0"). The link accepts only its own version, so session 0's server and the users' servers ship
   together (draft 6).
-- The server protocol (`SERVER_PROTOCOL_VERSION`, 1018 on development) does not change: no client request is added.
+- The server protocol (`SERVER_PROTOCOL_VERSION`, 1019 on development) does not change: no client request is added.
   The lookup happens inside session 0's server, under the existing open and `FSCTL_PIPE_WAIT` requests. If the
   implementation needs a request after all (none is planned), the bump goes with it.
 - `docs/STOCK_CHANGES.md` gets one entry:

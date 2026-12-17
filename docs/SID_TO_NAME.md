@@ -63,7 +63,7 @@ token user, so `LookupAccountSid` on itself and `GetUserNameW`, which uses it, s
 a five-part `S-1-5-21` SID is asked of the server once and the status kept: SUCCESS uses the name; NOT_SUPPORTED (a
 user's own server) is today's code unchanged; NONE_MAPPED skips the RID-1000 shortcut (a tombstoned or absent legacy
 record gives 1332) but keeps the own-token answer, so a machine without a map still names its user. The fixed names of
-the table (Administrator, Guest, None, ...) stay for the fixed machine SID. For a domain account whose domain name is
+the table (Administrator, Guest, None, ...) stay for the fixed machine SID unless the map names the account (a map with RID 500 or 501 under the fixed SID gives its spelling, "administrator", not "Administrator"). For a domain account whose domain name is
 not known the domain is empty, never the computer's name.
 
 ## Windows behaviour to match (black box, to be confirmed on the Windows lab VM before the tests are frozen)
