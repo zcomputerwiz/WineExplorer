@@ -79,7 +79,8 @@ static void Step(Object^, Object^)
         L"fill with 200", L"scroll to 1000", L"insert above the view", L"remove above the view", L"append below the view",
         L"groups", L"select in the second group", L"insert in the first group", L"remove in the first group",
         L"select three", L"insert before the three", L"remove before the three", L"replace the first of the three",
-        L"select the second of two equal items", L"look up the selected item", L"scroll to it", L"scroll away", L"scroll back" };
+        L"select the second of two equal items", L"look up the selected item", L"scroll to it", L"scroll away", L"scroll back",
+        L"a new long list", L"a new shorter list", L"no list", L"a long list again" };
     if (second)
     {
         second = false;
@@ -155,6 +156,12 @@ static void Step(Object^, Object^)
         case 24: Scroller(view)->ChangeView(nullptr, 1500.0, nullptr, true); break;
         case 25: Scroller(view)->ChangeView(nullptr, 0.0, nullptr, true); break;
         case 26: Scroller(view)->ChangeView(nullptr, 1500.0, nullptr, true); break;
+        case 27: case 28: case 30:
+            items = ref new List();
+            for (int i = 0; i < (step == 28 ? 30 : 100); i++) items->Append((step == 28 ? L"short " : L"long ") + i.ToString());
+            view->ItemsSource = items;
+            break;
+        case 29: view->ItemsSource = nullptr; break;
         }
     }
     catch (Exception^ e) { Log(L"lists failed " + e->HResult.ToString()); }

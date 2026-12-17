@@ -96,4 +96,17 @@ lists then: 60 items, selected 40 same of 1, no container, offset 0, top row 0 a
 lists == scroll back
 lists now: 60 items, selected 40 same of 1, no container, offset 0, top row 0 at 0
 lists then: 60 items, selected 40 same of 1, marked, offset 1500, top row 37 at -20
+lists == a new long list
+lists selection changed, added nothing, removed same
+lists now: 100 items, selected -1 null of 0, no container, offset 1500, top none
+lists then: 100 items, selected -1 null of 0, no container, offset 0, top long 0 at 0
+lists == a new shorter list
+lists now: 30 items, selected -1 null of 0, no container, offset 0, top none
+lists then: 30 items, selected -1 null of 0, no container, offset 0, top short 0 at 0
+lists == no list
+lists now: 0 items, selected -1 null of 0, no container, offset 0, top none
+lists then: 0 items, selected -1 null of 0, no container, offset 0, top none
+lists == a long list again
+lists now: 100 items, selected -1 null of 0, no container, offset 0, top none
+lists then: 100 items, selected -1 null of 0, no container, offset 0, top long 0 at 0
 lists exit
