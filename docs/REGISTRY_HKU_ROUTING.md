@@ -4,8 +4,8 @@
 
 Status: draft 3, 2026-12-17. Reviewed: steps 1 and 2 may be built (BXSRV-9 and B260's remainder, branch
 `claude/hive-old-copy` here and in Wine); step 3 was changed for the review's R1 and R2 and waits for a second look; no
-code for it before that. Continues T4a ([SYSTEM_TIER_WORK_ORDERS.md](SYSTEM_TIER_WORK_ORDERS.md)) and answers BSID-2 and
-BSID-3. Line numbers are Wine `d330d87b` (batch 1240).
+code for it before that. Continues T4a ([SYSTEM_TIER_WORK_ORDERS.md](SYSTEM_TIER_WORK_ORDERS.md)) and answers BSID-2,
+BSID-3 and B302. Line numbers are Wine `d330d87b` (batch 1240).
 
 The steps, as the review numbers them: **step 1**, the old copy is never saved; **step 2**, the broker's variables;
 **step 3**, the routing with its protocol change.
@@ -190,6 +190,37 @@ it. They use the old copy until it is closed. Point 1 is there to make such hand
   works, because that key is then session 0's.
 - **Other accounts' hives** that session 0 holds are still not visible in a session (T4a's open point).
 
+## ProfileList (B302)
+
+`ProfileList` is one of the keys that stay in each session's own server (`WEX_SESSION_MACHINE_KEYS`,
+`wex_session0.h:497`). That server has the copy of its start, so a profile registered later is not seen. Nothing is
+overwritten: those copies are `HIVE_MACHINE_COPY`, which `save_branch` never writes. Step 1 stays with the user's branch.
+
+**Proposed: take `ProfileList` off the list**, so that the whole key is session 0's. This is its own commit, after step 3.
+
+- **Only ntdll's routing uses the list now** (`wex_regkey.c:136`). The server's use went with the merge of a shared
+  hive file (R4).
+- **Nothing in it is per session.** `ProfilesDirectory`, `ProgramData`, `Default` and `Public` are the machine's, and
+  the entry of each SID is the same in every session of that account.
+- **Routing only `ProfileList\S-1-...` is the weaker choice.** An enumeration of `ProfileList` would still show the old
+  entries, and a name relative to a local `ProfileList` handle (`wineboot.c:1793`) would need step 3c's query.
+
+What changes for those who write it:
+
+| Writer | After the change |
+|---|---|
+| `wex-register-profiles.sh` (B221), through session 0 | seen at once in every session |
+| wineboot, `ProfileList\<own SID>` (`wineboot.c:1790`) | a limited user is refused, and wineboot ignores it. An administrator's limited half as well |
+| shell32 (`shellpath.c:2571`) | creates with write access and falls back to `KEY_READ`, as it already must for a limited token |
+
+**The condition:** the entry must be registered before the user's first elevated program, because the session no longer
+makes its own. B221 does that at the account sync and at the logon, so this must not ship before B221's WE part. A
+machine without it would lose the `USERPROFILE` that wineboot's local entry gives today.
+
+Tests: B221's F3 case in mid-session (remove `ProfileImagePath` through session 0; the next elevated program's `TEMP` is
+`C:\windows\temp`), and the reverse, an entry added in mid-session. On an image: create an account, log on at once, and
+look at `USERPROFILE` and `TEMP` in an elevated `set`.
+
 ## Security: the user's variables in the elevated block
 
 `CreateEnvironmentBlock` adds `HKU\<SID>\Environment` and `\Volatile Environment` after the machine's values and protects
@@ -274,7 +305,8 @@ In this order, each its own commit:
    - a second server of the same user stays local for its whole life, and its changes are saved as now.
    Module tests: `ntdll:reg`, `advapi32:registry`, `userenv`. Cost: `reg query HKU\...` and a program start, before and
    after.
-4. Image: BSID-3's three cases as Integration ran them, each also after a new logon; case (a) after a logoff and after a
+4. `ProfileList` off the per-session list (B302), with its tests above.
+5. Image: BSID-3's three cases as Integration ran them, each also after a new logon; case (a) after a logoff and after a
    clean end of the server; an elevated `set` with a user's `ProgramFiles` and `ComSpec`; and
    intl.cpl's "apply to the default user".
 
