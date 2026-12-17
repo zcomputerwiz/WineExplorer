@@ -27,5 +27,12 @@ With a file `LocalState\titlebar.txt` the probe runs `TitleBarProbe.cpp` instead
 the title bar before it is shown, restored, extended again, resized and made full screen. Windows 10 19045 at 96 dpi:
 `expected-windows-titlebar.txt` (the `titlebar` lines of `xamlprobe.txt`; its full screen size is the lab VM's
 1024x768). Differences on Wine (x64 and x86 alike): the default window is larger, the client area grows by the standard
-frame's 8x34 and not only by the strip's height, `TryResizeView` gives 700x500 and not 700x499, the content's layout
-comes after the events, and `TryEnterFullScreenMode` returns no.
+frame's 8x34 and not only by the strip's height, `TryResizeView` gives 700x500 and not 700x499, and the content's
+layout comes after the events.
+
+With `LocalState\fullscreen.txt` it runs the full screen session instead: full screen mode entered before the window is
+shown, twice, resized, with and without the standard title bar; then a tooltip and a popup of the application's over the
+caption buttons, for a picture. Windows 10 19045 at 96 dpi: `expected-windows-fullscreen.txt`. On Windows the tooltip is
+a window of its own above the caption buttons and may leave the view; a popup is drawn below them. Differences on Wine
+besides those above: one change of size where Windows reports the steps of its animation, and the tooltip opens at the
+pointer instead of at its element (KNOWN_BUGS BXAML-5).

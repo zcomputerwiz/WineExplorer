@@ -11088,3 +11088,17 @@ caption buttons (XamlShim, registered message `WineCoreTitleBar` to the CoreWind
   bar; `ApplicationView.VisibleBounds` has the origin of `CoreWindow.Bounds` (was 0,0).
 - `dlls/combase/roapi.c`, `combase.spec`: `RoUnregisterForApartmentShutdown` is a stub that succeeds (was missing, which
   ended a C++/CX application with an error when it exited).
+
+## twinapi.appcore: full screen mode of a view (UWP, Wine branch `claude/view-fullscreen`, 2026-12-16)
+
+Measured on Windows 10 19045 (`tests/uwp/xaml/cx-probe`, full screen session, `expected-windows-fullscreen.txt`).
+
+- `dlls/twinapi.appcore/application_view.c`: `ApplicationView.TryEnterFullScreenMode` (was a stub that returned false) and
+  `ExitFullScreenMode`. The CoreWindow loses its frame and covers its monitor, and gets its old size and state back.
+  `IsFullScreenMode` changes at once, the window and `IsFullScreen` from the message queue; entering twice and
+  `TryResizeView` in full screen fail. The window keeps covering the monitor when the display changes or it comes back
+  from the taskbar.
+- `dlls/twinapi.appcore/title_bar.c`, `private.h`: in full screen the title bar is not visible and keeps its metrics; the
+  host hides the caption buttons (message 5, `TITLE_BAR_SHOW`; XamlShim 0.3.17 ignores it and keeps them).
+- `dlls/twinapi.appcore/tests/titlebar.c`: `test_full_screen`, from a standard, an extended and a maximized window.
+- Not done: `PreferredLaunchWindowingMode` full screen, and Windows' title bar that slides in at the top edge.

@@ -3,7 +3,11 @@
 /* The extended title bar, as a session of its own: run instead of the pages when LocalState\titlebar.txt exists (the
  * pages' expected lines depend on the standard title bar). The view is extended before it is shown, as the Calculator
  * does, then restored, extended again, resized and made full screen; every LayoutMetricsChanged and IsVisibleChanged is
- * logged where it comes, and the metrics, the window's bounds and the content's size after each step. */
+ * logged where it comes, and the metrics, the window's bounds and the content's size after each step.
+ *
+ * With LocalState\fullscreen.txt instead, the same for full screen mode: entered before the window is shown, twice, with
+ * and without the standard title bar, resized while full; then what is drawn over the caption buttons (a tooltip and a
+ * popup of the application's, for a picture). */
 #include "pch.h"
 
 using namespace XamlProbe;
@@ -54,10 +58,85 @@ static void Step(Object^, Object^)
     }
 }
 
+static Controls::Border^ target;
+static Controls::ToolTip^ tip;
+static Controls::Primitives::Popup^ popup;
+
+static String^ FullState()
+{
+    auto view = ApplicationView::GetForCurrentView();
+#pragma warning(suppress: 4973 4996)
+    return L"mode " + YesNo(view->IsFullScreenMode) + L", full " + YesNo(view->IsFullScreen) + L", " + State();
+}
+
+static void FullStep(Object^, Object^)
+{
+    auto view = ApplicationView::GetForCurrentView();
+
+    Log(L"titlebar full step " + step.ToString() + L": " + FullState());
+    switch (step++)
+    {
+    case 0: case 7: Log(L"titlebar full leave"); view->ExitFullScreenMode(); Log(L"titlebar full now " + FullState()); break;
+    case 1: case 2: Log(L"titlebar full enter " + YesNo(view->TryEnterFullScreenMode())); Log(L"titlebar full now " + FullState()); break;
+    case 3: Log(L"titlebar full pointer"); break;   /* time for the pointer at the top edge */
+    case 4: Log(L"titlebar full resize 600x400 " + YesNo(view->TryResizeView(Size(600, 400)))); Log(L"titlebar full now " + FullState()); break;
+    case 5: case 9: Log(L"titlebar full restore"); bar->ExtendViewIntoTitleBar = false; break;
+    case 6: case 12: Log(L"titlebar full extend"); bar->ExtendViewIntoTitleBar = true; break;
+    case 8: Log(L"titlebar full leave again"); view->ExitFullScreenMode(); Log(L"titlebar full now " + FullState()); break;
+    case 10: Log(L"titlebar full enter " + YesNo(view->TryEnterFullScreenMode())); break;
+    case 11: Log(L"titlebar full leave"); view->ExitFullScreenMode(); break;
+    case 13: Log(L"titlebar full tooltip"); tip->IsOpen = true; break;
+    case 14: Log(L"titlebar full popup"); tip->IsOpen = false; popup->IsOpen = true; break;
+    case 15:
+        timer->Stop();
+        Log(L"titlebar exit");
+        CoreApplication::Exit();
+        break;
+    }
+}
+
+/* a tooltip above an element below the caption buttons, and a popup over half of them */
+static void AddOverlays()
+{
+    auto buttons = ApplicationView::GetForCurrentView()->TitleBar;
+    buttons->ButtonBackgroundColor = Windows::UI::Colors::Transparent;
+    buttons->ButtonInactiveBackgroundColor = Windows::UI::Colors::Transparent;
+
+    target = ref new Controls::Border();
+    target->Width = 120;
+    target->Height = 30;
+    target->Margin = Thickness(0, 34, 4, 0);
+    target->HorizontalAlignment = HorizontalAlignment::Right;
+    target->VerticalAlignment = VerticalAlignment::Top;
+    target->Background = ref new Media::SolidColorBrush(Windows::UI::Colors::DarkOrange);
+    root->Children->Append(target);
+    tip = ref new Controls::ToolTip();
+    tip->Content = L"A tooltip over the buttons";
+    tip->Placement = Controls::Primitives::PlacementMode::Top;
+    Controls::ToolTipService::SetToolTip(target, tip);
+
+    auto fill = ref new Controls::Border();
+    fill->Width = 100;
+    fill->Height = 60;
+    fill->Background = ref new Media::SolidColorBrush(Windows::UI::Colors::Gold);
+    popup = ref new Controls::Primitives::Popup();
+    popup->Child = fill;
+    popup->HorizontalAlignment = HorizontalAlignment::Right;
+    popup->VerticalAlignment = VerticalAlignment::Top;
+    popup->HorizontalOffset = -100;
+    root->Children->Append(popup);
+}
+
+static bool HasFile(String^ name)
+{
+    auto path = Windows::Storage::ApplicationData::Current->LocalFolder->Path + L"\\" + name;
+    return GetFileAttributesW(path->Data()) != INVALID_FILE_ATTRIBUTES;
+}
+
 bool XamlProbe::RunTitleBarSession()
 {
-    auto path = Windows::Storage::ApplicationData::Current->LocalFolder->Path + L"\\titlebar.txt";
-    if (GetFileAttributesW(path->Data()) == INVALID_FILE_ATTRIBUTES) return false;
+    bool full = HasFile(L"fullscreen.txt");
+    if (!full && !HasFile(L"titlebar.txt")) return false;
 
     bar = CoreApplication::GetCurrentView()->TitleBar;
     bar->LayoutMetricsChanged += ref new TypedEventHandler<CoreApplicationViewTitleBar^, Object^>(
@@ -80,7 +159,9 @@ bool XamlProbe::RunTitleBarSession()
     bar->ExtendViewIntoTitleBar = true;
     Window::Current->SetTitleBar(strip);
     Window::Current->Content = root;
+    if (full) AddOverlays();
     Log(L"titlebar before activate: " + State());
+    if (full) { Log(L"titlebar full enter " + YesNo(ApplicationView::GetForCurrentView()->TryEnterFullScreenMode())); Log(L"titlebar full now " + FullState()); }
     Window::Current->Activate();
     Log(L"titlebar after activate: " + State());
 
@@ -88,7 +169,7 @@ bool XamlProbe::RunTitleBarSession()
     TimeSpan span;
     span.Duration = 25000000;
     timer->Interval = span;
-    timer->Tick += ref new EventHandler<Object^>(&Step);
+    timer->Tick += full ? ref new EventHandler<Object^>(&FullStep) : ref new EventHandler<Object^>(&Step);
     timer->Start();
     return true;
 }
