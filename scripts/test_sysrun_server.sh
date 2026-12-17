@@ -9993,6 +9993,7 @@ dom_env_fail()   # dom_env_fail WHAT
 }
 OUT="$(dom_probe "$DOM" 64 env USERDOMAIN)"; grep -qx 'env=WEXLAB' <<<"$OUT" || dom_env_fail "USERDOMAIN of a domain account"
 OUT="$(dom_probe "$DOM" 64 env USERNAME)"; grep -qx 'env=wexdom' <<<"$OUT" || dom_env_fail "USERNAME of a domain account"
+OUT="$(dom_probe "$DOM" 64 username)"; grep -qx 'user=wexdom' <<<"$OUT" || dom_env_fail "GetUserName of a domain account (from the map)"
 OUT="$(dom_probe "$DOM" 64 env USERPROFILE)"; grep -qix 'env=C:\\users\\wexdom' <<<"$OUT" || dom_env_fail "the profile folder of a domain account"
 OUT="$(dom_probe "$STD" 64 env USERDOMAIN)"; grep -q '^env=.' <<<"$OUT" && ! grep -q '^env=error' <<<"$OUT" && ! grep -q 'WEXLAB' <<<"$OUT" || { echo "$OUT" >&2; fail "domain: USERDOMAIN of a local account"; }
 # SYSTEM (session 0) keeps the computer name, never the well-known SIDs' "NT AUTHORITY"
