@@ -220,9 +220,62 @@ groups selection changed, added nothing, removed b2
 groups selection changed, added a1, removed nothing
 groups now: view 3 items, current 0 a1, groups 3; list 3 items, selected 0 a1, shows [a] a1 a2 a3 [b]; 1 chosen, marked a1
 groups then: view 3 items, current 0 a1, groups 3; list 3 items, selected 0 a1, shows [a] a1 a2 a3; 1 chosen, marked a1
+groups == b2 selected, its group anew with the same items and one more
+groups selection changed, added b2, removed a1
+groups now: view 7 items, current 4 b2, groups 3 4; list 7 items, selected 4 b2, shows; 1 chosen, marked
+groups then: view 7 items, current 4 b2, groups 3 4; list 7 items, selected 4 b2, shows [a] a1 a2 a3 [b] b1 b2 b3 b4; 1 chosen, marked b2
+groups == b2 selected, its group anew with equal items
+groups selection changed, added a1, removed b2
+groups now: view 6 items, current 0 a1, groups 3 3; list 6 items, selected 0 a1, shows [a] a1 a2 a3 [b]; 1 chosen, marked a1
+groups then: view 6 items, current 0 a1, groups 3 3; list 6 items, selected 0 a1, shows [a] a1 a2 a3 [b] b1 b2 b3; 1 chosen, marked a1
+groups == b2 selected, its group anew with another in its place
+groups selection changed, added b2, removed a1
+groups selection changed, added nothing, removed b2
+groups now: view 6 items, current -1 null, groups 3 3; list 6 items, selected -1 null, shows [a] a1 a2 a3 [b]; 0 chosen, marked
+groups then: view 6 items, current -1 null, groups 3 3; list 6 items, selected -1 null, shows [a] a1 a2 a3 [b] b1 x2 b3; 0 chosen, marked
+groups == x2 selected, the group before anew with as many
+groups selection changed, added x2, removed nothing
+groups now: view 6 items, current 4 x2, groups 3 3; list 6 items, selected 4 x2, shows [a] [b] b1 x2 b3; 1 chosen, marked x2
+groups then: view 6 items, current 4 x2, groups 3 3; list 6 items, selected 4 x2, shows [a] y1 y2 y3 [b] b1 x2 b3; 1 chosen, marked x2
+groups == the group before anew with fewer
+groups selection changed, added nothing, removed x2
+groups now: view 5 items, current -1 null, groups 2 3; list 5 items, selected -1 null, shows [a] [b] b1 x2 b3; 0 chosen, marked
+groups then: view 5 items, current -1 null, groups 2 3; list 5 items, selected -1 null, shows [a] a1 a2 [b] b1 x2 b3; 0 chosen, marked
+groups == b2 selected, all groups anew with equal items
+groups selection changed, added a1, removed nothing
+groups selection changed, added b2, removed a1
+groups selection changed, added a1, removed b2
+groups now: view 6 items, current 0 a1, groups 3 3; list 6 items, selected 0 a1, shows; 1 chosen, marked
+groups then: view 6 items, current 0 a1, groups 3 3; list 6 items, selected 0 a1, shows [a] a1 a2 a3 [b] b1 b2 b3; 1 chosen, marked a1
+groups == b2 selected, the same groups in another order
+groups selection changed, added b2, removed a1
+groups selection changed, added nothing, removed b2
+groups now: view 6 items, current -1 null, groups 3 3; list 6 items, selected -1 null, shows [a] a1 a2 a3 [b] b1 b2 b3; 0 chosen, marked
+groups then: view 6 items, current -1 null, groups 3 3; list 6 items, selected -1 null, shows [b] b1 b2 b3 [a] a1 a2 a3; 0 chosen, marked
+groups == all groups anew, the application selects the first
+groups selection changed, added a1, removed nothing
+groups selection changed, added nothing, removed a1
+groups selection changed, added c1, removed nothing
+groups now: view 5 items, current 0 c1, groups 2 3; list 5 items, selected 0 c1, shows [b] b1 b2 b3 [a] a1 a2 a3; 1 chosen, marked
+groups then: view 5 items, current 0 c1, groups 2 3; list 5 items, selected 0 c1, shows [c] c1 c2 [d] d1 d2 d3; 1 chosen, marked c1
+groups == its group anew, the application selects the first
+groups selection changed, added d2, removed c1
+groups selection changed, added nothing, removed d2
+groups selection changed, added c1, removed nothing
+groups now: view 3 items, current 0 c1, groups 2 1; list 3 items, selected 0 c1, shows [c] c1 c2 [d]; 1 chosen, marked c1
+groups then: view 3 items, current 0 c1, groups 2 1; list 3 items, selected 0 c1, shows [c] c1 c2 [d] e1; 1 chosen, marked c1
+groups == b2 selected, its group anew with an equal item before it
+groups selection changed, added nothing, removed c1
+groups selection changed, added a1, removed nothing
+groups selection changed, added b2, removed a1
+groups now: view 6 items, current 5 b2, groups 3 3; list 6 items, selected 4 b2, shows; 1 chosen, marked
+groups then: view 6 items, current 5 b2, groups 3 3; list 6 items, selected 4 b2, shows [a] a1 a2 a3 [b] b1 b2 b2; 1 chosen, marked b2
+groups == insert a group before that
+groups now: view 8 items, current 7 b2, groups 2 3 3; list 8 items, selected 6 b2, shows [a] a1 a2 a3 [b] b1 b2 b2; 1 chosen, marked b2
+groups then: view 8 items, current 7 b2, groups 2 3 3; list 8 items, selected 6 b2, shows [c] c1 c2 [a] a1 a2 a3 [b] b1 b2 b2; 1 chosen, marked b2
 groups == the end
 groups bound: 6, its list 6
-groups selection changed, added nothing, removed a1
+groups selection changed, added nothing, removed b2
 groups now: no view; list 0 items, selected -1 null, shows; 0 chosen, marked
 groups then: no view; list 0 items, selected -1 null, shows; 0 chosen, marked
 groups == a CollectionViewSource made in code
@@ -448,8 +501,61 @@ groups selection changed, added nothing, removed b2
 groups selection changed, added a1, removed nothing
 groups now: view 3 items, current 0 a1, groups 3; list 3 items, selected 0 a1, shows a1 a2 a3; 1 chosen, marked a1
 groups then: view 3 items, current 0 a1, groups 3; list 3 items, selected 0 a1, shows a1 a2 a3; 1 chosen, marked a1
+groups == b2 selected, its group anew with the same items and one more
+groups selection changed, added b2, removed a1
+groups now: view 7 items, current 4 b2, groups 3 4; list 7 items, selected 4 b2, shows; 1 chosen, marked
+groups then: view 7 items, current 4 b2, groups 3 4; list 7 items, selected 4 b2, shows a1 a2 a3 b1 b2 b3 b4; 1 chosen, marked b2
+groups == b2 selected, its group anew with equal items
+groups selection changed, added a1, removed b2
+groups now: view 6 items, current 0 a1, groups 3 3; list 6 items, selected 0 a1, shows a1 a2 a3; 1 chosen, marked a1
+groups then: view 6 items, current 0 a1, groups 3 3; list 6 items, selected 0 a1, shows a1 a2 a3 b1 b2 b3; 1 chosen, marked a1
+groups == b2 selected, its group anew with another in its place
+groups selection changed, added b2, removed a1
+groups selection changed, added nothing, removed b2
+groups now: view 6 items, current -1 null, groups 3 3; list 6 items, selected -1 null, shows a1 a2 a3; 0 chosen, marked
+groups then: view 6 items, current -1 null, groups 3 3; list 6 items, selected -1 null, shows a1 a2 a3 b1 x2 b3; 0 chosen, marked
+groups == x2 selected, the group before anew with as many
+groups selection changed, added x2, removed nothing
+groups now: view 6 items, current 4 x2, groups 3 3; list 6 items, selected 4 x2, shows b1 x2 b3; 1 chosen, marked x2
+groups then: view 6 items, current 4 x2, groups 3 3; list 6 items, selected 4 x2, shows y1 y2 y3 b1 x2 b3; 1 chosen, marked x2
+groups == the group before anew with fewer
+groups selection changed, added nothing, removed x2
+groups now: view 5 items, current -1 null, groups 2 3; list 5 items, selected -1 null, shows b1 x2 b3; 0 chosen, marked
+groups then: view 5 items, current -1 null, groups 2 3; list 5 items, selected -1 null, shows a1 a2 b1 x2 b3; 0 chosen, marked
+groups == b2 selected, all groups anew with equal items
+groups selection changed, added a1, removed nothing
+groups selection changed, added b2, removed a1
+groups selection changed, added a1, removed b2
+groups now: view 6 items, current 0 a1, groups 3 3; list 6 items, selected 0 a1, shows; 1 chosen, marked
+groups then: view 6 items, current 0 a1, groups 3 3; list 6 items, selected 0 a1, shows a1 a2 a3 b1 b2 b3; 1 chosen, marked a1
+groups == b2 selected, the same groups in another order
+groups selection changed, added b2, removed a1
+groups selection changed, added nothing, removed b2
+groups now: view 6 items, current -1 null, groups 3 3; list 6 items, selected -1 null, shows a1 a2 a3 b1 b2 b3; 0 chosen, marked
+groups then: view 6 items, current -1 null, groups 3 3; list 6 items, selected -1 null, shows b1 b2 b3 a1 a2 a3; 0 chosen, marked
+groups == all groups anew, the application selects the first
+groups selection changed, added a1, removed nothing
+groups selection changed, added nothing, removed a1
+groups selection changed, added c1, removed nothing
+groups now: view 5 items, current 0 c1, groups 2 3; list 5 items, selected 0 c1, shows b1 b2 b3 a1 a2 a3; 1 chosen, marked
+groups then: view 5 items, current 0 c1, groups 2 3; list 5 items, selected 0 c1, shows c1 c2 d1 d2 d3; 1 chosen, marked c1
+groups == its group anew, the application selects the first
+groups selection changed, added d2, removed c1
+groups selection changed, added nothing, removed d2
+groups selection changed, added c1, removed nothing
+groups now: view 3 items, current 0 c1, groups 2 1; list 3 items, selected 0 c1, shows c1 c2; 1 chosen, marked c1
+groups then: view 3 items, current 0 c1, groups 2 1; list 3 items, selected 0 c1, shows c1 c2 e1; 1 chosen, marked c1
+groups == b2 selected, its group anew with an equal item before it
+groups selection changed, added nothing, removed c1
+groups selection changed, added a1, removed nothing
+groups selection changed, added b2, removed a1
+groups now: view 6 items, current 5 b2, groups 3 3; list 6 items, selected 4 b2, shows; 1 chosen, marked
+groups then: view 6 items, current 5 b2, groups 3 3; list 6 items, selected 4 b2, shows a1 a2 a3 b1 b2 b2; 1 chosen, marked b2
+groups == insert a group before that
+groups now: view 8 items, current 7 b2, groups 2 3 3; list 8 items, selected 6 b2, shows a1 a2 a3 b1 b2 b2; 1 chosen, marked b2
+groups then: view 8 items, current 7 b2, groups 2 3 3; list 8 items, selected 6 b2, shows c1 c2 a1 a2 a3 b1 b2 b2; 1 chosen, marked b2
 groups == the end
 groups bound: 6, its list 6
-groups now: no view; list 3 items, selected 0 a1, shows a1 a2 a3; 1 chosen, marked a1
-groups then: no view; list 3 items, selected 0 a1, shows a1 a2 a3; 1 chosen, marked a1
+groups now: no view; list 8 items, selected 6 b2, shows c1 c2 a1 a2 a3 b1 b2 b2; 1 chosen, marked b2
+groups then: no view; list 8 items, selected 6 b2, shows c1 c2 a1 a2 a3 b1 b2 b2; 1 chosen, marked b2
 groups exit

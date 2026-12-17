@@ -60,7 +60,7 @@ nothing. After "scroll to 1000" Windows stops at 1000 in one run and at 960 in a
 With `LocalState\groups.txt` it runs `GroupsPage`: a grouped `ListView`, first with a `CollectionViewSource` declared in the
 page's XAML, then with one made in code. Groups and items are added, removed, replaced and cleared, also before the selected
 item, after a reset, in an empty source and in a group that has left; then the view's own methods, the selection modes, a
-view without a list, a source bound to the data context, an empty first group, and an application that selects in its handler. Each step logs the view, its current item, the sizes of its
+view without a list, a source bound to the data context, an empty first group, an application that selects in its handler, and groups replaced as a whole. Each step logs the view, its current item, the sizes of its
 groups, the list's selection and the texts it shows, and from "three groups" on the rows marked as selected, at once ("now")
 and after the next layout ("then"). Windows 10 19045: `expected-windows-groups.txt` (the `groups` lines). The headers are in
 brackets; only the list of the first part has them. Compare the "then" lines: right after a change the list may show nothing

@@ -125,6 +125,15 @@ static void Where(String^ what, Data::ICollectionView^ view, bool moved)
         (view->IsCurrentBeforeFirst ? L", before the first" : L"") + (view->IsCurrentAfterLast ? L", after the last" : L""));
 }
 
+/* the items of a group replaced as a whole, which the list is told as one reset */
+static void Replace(Object^ items, std::initializer_list<Object^> by)
+{
+    auto all = ref new Array<Object^>((unsigned)by.size());
+    unsigned i = 0;
+    for (auto item : by) all[i++] = item;
+    safe_cast<Vector<Object^>^>(items)->ReplaceAll(all);
+}
+
 void GroupsPage::MoreSteps()
 {
     auto view = source->View;
@@ -228,6 +237,31 @@ void GroupsPage::MoreSteps()
     case 54: Anew(3, 3, 0, 4); break;
     case 55: choose = true; groups->RemoveAt(1); break;
     case 56:
+    {
+        choose = false;
+        Anew(3, 3, 0, 4);
+        auto b = ItemsOf(1);
+        Replace(b, { b->GetAt(0), b->GetAt(1), b->GetAt(2), L"b4" });
+        break;
+    }
+    case 57: List->SelectedIndex = 4; Replace(ItemsOf(1), { L"b1", L"b2", L"b3" }); break;
+    case 58: List->SelectedIndex = 4; Replace(ItemsOf(1), { L"b1", L"x2", L"b3" }); break;
+    case 59: List->SelectedIndex = 4; Replace(ItemsOf(0), { L"y1", L"y2", L"y3" }); break;
+    case 60: Replace(ItemsOf(0), { L"a1", L"a2" }); break;
+    case 61: Anew(3, 3, 0, 4); Replace(groups, { Group(L"a", 3), Group(L"b", 3) }); break;
+    case 62: List->SelectedIndex = 4; Replace(groups, { groups->GetAt(1), groups->GetAt(0) }); break;
+    case 63: List->SelectedIndex = 3; choose = true; Replace(groups, { Group(L"c", 2), Group(L"d", 3) }); break;
+    case 64: choose = false; List->SelectedIndex = 3; choose = true; Replace(ItemsOf(1), { L"e1" }); break;
+    case 65:
+    {
+        choose = false;
+        Anew(3, 3, 0, 4);
+        auto b = ItemsOf(1);
+        Replace(b, { b->GetAt(0), L"b2", b->GetAt(1) });
+        break;
+    }
+    case 66: groups->InsertAt(0, Group(L"c", 2)); break;
+    case 67:
         Log(L"groups bound: " + (Bound->View ? Bound->View->Size.ToString() : L"no view") + L", its list " + Other->Items->Size.ToString());
         choose = false;
         source->Source = nullptr;
@@ -249,7 +283,12 @@ void GroupsPage::Step(Object^, Object^)
         L"multiple, a new source", L"insert before", L"extended, a new source", L"no selection, a new source", L"insert before, no selection",
         L"not synchronized, a new source", L"select, not synchronized", L"current to 2, not synchronized", L"a view without a list", L"a bound source",
         L"an empty group first, b3 selected", L"remove an item after the empty group", L"empty the group after", L"its group anew with one more",
-        L"all groups anew with one more", L"two groups, b2 selected again", L"remove its group, the application selects the first", L"the end" };
+        L"all groups anew with one more", L"two groups, b2 selected again", L"remove its group, the application selects the first",
+        L"b2 selected, its group anew with the same items and one more", L"b2 selected, its group anew with equal items",
+        L"b2 selected, its group anew with another in its place", L"x2 selected, the group before anew with as many", L"the group before anew with fewer",
+        L"b2 selected, all groups anew with equal items", L"b2 selected, the same groups in another order",
+        L"all groups anew, the application selects the first", L"its group anew, the application selects the first",
+        L"b2 selected, its group anew with an equal item before it", L"insert a group before that", L"the end" };
     if (second)
     {
         second = false;
