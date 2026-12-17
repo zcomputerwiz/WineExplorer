@@ -57,13 +57,14 @@ position (BXAML-16). After "scroll to 1000" Windows stops at 1000 in one run and
 ## Groups session
 
 With `LocalState\groups.txt` it runs `GroupsPage`: a grouped `ListView`, first with a `CollectionViewSource` declared in the
-page's XAML, then with one made in code. Groups and items are added, removed, replaced and cleared, and changed again after
-a reset; each step logs the view, its current item, the sizes of its groups, the list's selection and the texts it shows, at
-once ("now") and after the next layout ("then"). Windows 10 19045: `expected-windows-groups.txt` (the `groups` lines). The
-headers are in brackets; only the list of the first part has them. Differences on Wine (x64 and x86 alike): no headers
-(KNOWN_BUGS BXAML-19), so the last rows of a longer list are shown too; `SelectionChanged` also when the selected item only
-moves, and twice when the group before it leaves (BXAML-14); right after a change the list may show nothing until the next
-layout.
+page's XAML, then with one made in code. Groups and items are added, removed, replaced and cleared, also before the selected
+item, after a reset, in an empty source and in a group that has left; then the view's own methods, the selection modes, a
+view without a list and a source bound to the data context. Each step logs the view, its current item, the sizes of its
+groups, the list's selection and the texts it shows, and from "three groups" on the rows marked as selected, at once ("now")
+and after the next layout ("then"). Windows 10 19045: `expected-windows-groups.txt` (the `groups` lines). The headers are in
+brackets; only the list of the first part has them. Compare the "then" lines: right after a change the list may show nothing
+on Wine. Differences there (x64 and x86 alike): no headers (KNOWN_BUGS BXAML-19), so the last rows of a longer list are
+shown too, and those listed at BXAML-13.
 
 ## Clicks session
 

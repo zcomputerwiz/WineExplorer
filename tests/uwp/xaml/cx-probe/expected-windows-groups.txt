@@ -64,6 +64,136 @@ groups then: view 2 items, current -1 null, groups 2; list 2 items, selected -1 
 groups == no source
 groups now: no view; list 0 items, selected -1 null, shows
 groups then: no view; list 0 items, selected -1 null, shows
+groups == three groups, b2 selected
+groups selection changed, added a1, removed nothing
+groups selection changed, added b2, removed a1
+groups now: view 9 items, current 4 b2, groups 3 3 3; list 9 items, selected 4 b2, shows; 1 chosen, marked
+groups then: view 9 items, current 4 b2, groups 3 3 3; list 9 items, selected 4 b2, shows [a] a1 a2 a3 [b] b1 b2 b3 [c] c1 c2 c3; 1 chosen, marked b2
+groups == replace the group before with a smaller one
+groups now: view 8 items, current 3 b2, groups 2 3 3; list 8 items, selected 3 b2, shows [a] [b] b1 b2 b3 [c] c1 c2 c3; 1 chosen, marked b2
+groups then: view 8 items, current 3 b2, groups 2 3 3; list 8 items, selected 3 b2, shows [d] d1 d2 [b] b1 b2 b3 [c] c1 c2 c3; 1 chosen, marked b2
+groups == insert an empty group before b
+groups now: view 8 items, current 3 b2, groups 2 0 3 3; list 8 items, selected 3 b2, shows [d] d1 d2 [b] b1 b2 b3 [c] c1 c2 c3; 1 chosen, marked b2
+groups then: view 8 items, current 3 b2, groups 2 0 3 3; list 8 items, selected 3 b2, shows [d] d1 d2 [e] [b] b1 b2 b3 [c] c1 c2 c3; 1 chosen, marked b2
+groups == insert a filled group before b
+groups now: view 10 items, current 5 b2, groups 2 0 2 3 3; list 10 items, selected 5 b2, shows [d] d1 d2 [e] [b] b1 b2 b3 [c] c1 c2 c3; 1 chosen, marked b2
+groups then: view 10 items, current 5 b2, groups 2 0 2 3 3; list 10 items, selected 5 b2, shows [d] d1 d2 [e] [f] f1 f2 [b] b1 b2 b3 [c] c1; 1 chosen, marked b2
+groups == remove a group, then clear its list
+groups now: view 8 items, current 3 b2, groups 0 2 3 3; list 8 items, selected 3 b2, shows [d] [e] [f] f1 f2 [b] b1 b2 b3 [c] c1; 1 chosen, marked b2
+groups then: view 8 items, current 3 b2, groups 0 2 3 3; list 8 items, selected 3 b2, shows [e] [f] f1 f2 [b] b1 b2 b3 [c] c1 c2 c3; 1 chosen, marked b2
+groups == remove the selected item
+groups selection changed, added nothing, removed b2
+groups now: view 7 items, current -1 null, groups 0 2 2 3; list 7 items, selected -1 null, shows [e] [f] f1 f2 [b] b1 b3 [c] c1 c2 c3; 0 chosen, marked
+groups then: view 7 items, current -1 null, groups 0 2 2 3; list 7 items, selected -1 null, shows [e] [f] f1 f2 [b] b1 b3 [c] c1 c2 c3; 0 chosen, marked
+groups == select the last
+groups selection changed, added c3, removed nothing
+groups now: view 7 items, current 6 c3, groups 0 2 2 3; list 7 items, selected 6 c3, shows [e] [f] f1 f2 [b] b1 b3 [c] c1 c2 c3; 1 chosen, marked c3
+groups then: view 7 items, current 6 c3, groups 0 2 2 3; list 7 items, selected 6 c3, shows [e] [f] f1 f2 [b] b1 b3 [c] c1 c2 c3; 1 chosen, marked c3
+groups == remove its group
+groups selection changed, added nothing, removed c3
+groups now: view 4 items, current -1 null, groups 0 2 2; list 4 items, selected -1 null, shows [e] [f] f1 f2 [b] b1 b3 [c]; 0 chosen, marked
+groups then: view 4 items, current -1 null, groups 0 2 2; list 4 items, selected -1 null, shows [e] [f] f1 f2 [b] b1 b3; 0 chosen, marked
+groups == select the last again
+groups selection changed, added b3, removed nothing
+groups now: view 4 items, current 3 b3, groups 0 2 2; list 4 items, selected 3 b3, shows [e] [f] f1 f2 [b] b1 b3; 1 chosen, marked b3
+groups then: view 4 items, current 3 b3, groups 0 2 2; list 4 items, selected 3 b3, shows [e] [f] f1 f2 [b] b1 b3; 1 chosen, marked b3
+groups == empty its group
+groups selection changed, added nothing, removed b3
+groups now: view 2 items, current -1 null, groups 0 2 0; list 2 items, selected -1 null, shows [e] [f] f1 f2 [b]; 0 chosen, marked
+groups then: view 2 items, current -1 null, groups 0 2 0; list 2 items, selected -1 null, shows [e] [f] f1 f2 [b]; 0 chosen, marked
+groups == select the first
+groups selection changed, added f1, removed nothing
+groups now: view 2 items, current 0 f1, groups 0 2 0; list 2 items, selected 0 f1, shows [e] [f] f1 f2 [b]; 1 chosen, marked f1
+groups then: view 2 items, current 0 f1, groups 0 2 0; list 2 items, selected 0 f1, shows [e] [f] f1 f2 [b]; 1 chosen, marked f1
+groups == replace its group
+groups selection changed, added nothing, removed f1
+groups now: view 3 items, current -1 null, groups 0 3 0; list 3 items, selected -1 null, shows [e] [f] [b]; 0 chosen, marked
+groups then: view 3 items, current -1 null, groups 0 3 0; list 3 items, selected -1 null, shows [e] [g] g1 g2 g3 [b]; 0 chosen, marked
+groups == an empty source
+groups now: view 0 items, current 0 null, groups; list 0 items, selected -1 null, shows; 0 chosen, marked
+groups then: view 0 items, current 0 null, groups; list 0 items, selected -1 null, shows; 0 chosen, marked
+groups == append a filled group
+groups now: view 2 items, current 1 null, groups 2; list 2 items, selected -1 null, shows; 0 chosen, marked
+groups then: view 2 items, current 1 null, groups 2; list 2 items, selected -1 null, shows [a] a1 a2; 0 chosen, marked
+groups == append an item
+groups now: view 3 items, current 1 null, groups 3; list 3 items, selected -1 null, shows [a] a1 a2; 0 chosen, marked
+groups then: view 3 items, current 1 null, groups 3; list 3 items, selected -1 null, shows [a] a1 a2 more; 0 chosen, marked
+groups == current to an item that is not there
+groups selection changed, added a2, removed nothing
+groups selection changed, added nothing, removed a2
+groups move to an unknown item: false, current -1, before the first
+groups now: view 3 items, current -1 null, groups 3; list 3 items, selected -1 null, shows [a] a1 a2 more; 0 chosen, marked
+groups then: view 3 items, current -1 null, groups 3; list 3 items, selected -1 null, shows [a] a1 a2 more; 0 chosen, marked
+groups == current past the last
+groups selection changed, added more, removed nothing
+groups move to the last: true, current 2
+groups selection changed, added nothing, removed more
+groups move to the next: false, current 3, after the last
+groups move to the next again: false, current 3, after the last
+groups now: view 3 items, current 3 null, groups 3; list 3 items, selected -1 null, shows [a] a1 a2 more; 0 chosen, marked
+groups then: view 3 items, current 3 null, groups 3; list 3 items, selected -1 null, shows [a] a1 a2 more; 0 chosen, marked
+groups == current before the first
+groups selection changed, added a1, removed nothing
+groups move to the first: true, current 0
+groups selection changed, added nothing, removed a1
+groups move to the previous: false, current -1, before the first
+groups move to the previous again: false, current -1, before the first
+groups move to 100: false, current 3, after the last
+groups now: view 3 items, current 3 null, groups 3; list 3 items, selected -1 null, shows [a] a1 a2 more; 0 chosen, marked
+groups then: view 3 items, current 3 null, groups 3; list 3 items, selected -1 null, shows [a] a1 a2 more; 0 chosen, marked
+groups == write to the view
+groups SetAt: -2147467263
+groups InsertAt: -2147467263
+groups Append: -2147467263
+groups RemoveAt: -2147467263
+groups RemoveAtEnd: -2147467263
+groups Clear: -2147467263
+groups now: view 3 items, current 3 null, groups 3; list 3 items, selected -1 null, shows [a] a1 a2 more; 0 chosen, marked
+groups then: view 3 items, current 3 null, groups 3; list 3 items, selected -1 null, shows [a] a1 a2 more; 0 chosen, marked
+groups == multiple, a new source
+groups now: view 6 items, current 0 a1, groups 3 3; list 6 items, selected -1 null, shows; 0 chosen, marked
+groups then: view 6 items, current 0 a1, groups 3 3; list 6 items, selected -1 null, shows [a] a1 a2 a3 [b] b1 b2 b3; 0 chosen, marked
+groups == insert before
+groups now: view 7 items, current 1 a1, groups 4 3; list 7 items, selected -1 null, shows [a] a1 a2 a3 [b] b1 b2 b3; 0 chosen, marked
+groups then: view 7 items, current 1 a1, groups 4 3; list 7 items, selected -1 null, shows [a] a0 a1 a2 a3 [b] b1 b2 b3; 0 chosen, marked
+groups == extended, a new source
+groups now: view 6 items, current 0 a1, groups 3 3; list 6 items, selected -1 null, shows; 0 chosen, marked
+groups then: view 6 items, current 0 a1, groups 3 3; list 6 items, selected -1 null, shows [a] a1 a2 a3 [b] b1 b2 b3; 0 chosen, marked
+groups == no selection, a new source
+groups selection changed, added a1, removed nothing
+groups now: view 6 items, current 0 a1, groups 3 3; list 6 items, selected 0 a1, shows; 1 chosen, marked
+groups then: view 6 items, current 0 a1, groups 3 3; list 6 items, selected 0 a1, shows [a] a1 a2 a3 [b] b1 b2 b3; 1 chosen, marked a1
+groups == insert before, no selection
+groups now: view 7 items, current 1 a1, groups 4 3; list 7 items, selected 1 a1, shows [a] a1 a2 a3 [b] b1 b2 b3; 1 chosen, marked a1
+groups then: view 7 items, current 1 a1, groups 4 3; list 7 items, selected 1 a1, shows [a] a0 a1 a2 a3 [b] b1 b2 b3; 1 chosen, marked a1
+groups == not synchronized, a new source
+groups selection changed, added nothing, removed a1
+groups now: view 6 items, current 0 a1, groups 3 3; list 6 items, selected -1 null, shows; 0 chosen, marked
+groups then: view 6 items, current 0 a1, groups 3 3; list 6 items, selected -1 null, shows [a] a1 a2 a3 [b] b1 b2 b3; 0 chosen, marked
+groups == select, not synchronized
+groups selection changed, added b2, removed nothing
+groups now: view 6 items, current 0 a1, groups 3 3; list 6 items, selected 4 b2, shows [a] a1 a2 a3 [b] b1 b2 b3; 1 chosen, marked b2
+groups then: view 6 items, current 0 a1, groups 3 3; list 6 items, selected 4 b2, shows [a] a1 a2 a3 [b] b1 b2 b3; 1 chosen, marked b2
+groups == current to 2, not synchronized
+groups now: view 6 items, current 2 a3, groups 3 3; list 6 items, selected 4 b2, shows [a] a1 a2 a3 [b] b1 b2 b3; 1 chosen, marked b2
+groups then: view 6 items, current 2 a3, groups 3 3; list 6 items, selected 4 b2, shows [a] a1 a2 a3 [b] b1 b2 b3; 1 chosen, marked b2
+groups == a view without a list
+groups alone: true, current 4
+groups alone, inserted before: current 5 b2
+groups alone, another group emptied: current 1 b2
+groups alone, its group emptied: current 0 null
+groups now: view 6 items, current 2 a3, groups 3 3; list 6 items, selected 4 b2, shows [a] a1 a2 a3 [b] b1 b2 b3; 1 chosen, marked b2
+groups then: view 6 items, current 2 a3, groups 3 3; list 6 items, selected 4 b2, shows [a] a1 a2 a3 [b] b1 b2 b3; 1 chosen, marked b2
+groups == a bound source
+groups bound: 6, its list 6
+groups now: view 6 items, current 2 a3, groups 3 3; list 6 items, selected 4 b2, shows [a] a1 a2 a3 [b] b1 b2 b3; 1 chosen, marked b2
+groups then: view 6 items, current 2 a3, groups 3 3; list 6 items, selected 4 b2, shows [a] a1 a2 a3 [b] b1 b2 b3; 1 chosen, marked b2
+groups == the end
+groups bound: 6, its list 6
+groups selection changed, added a3, removed b2
+groups selection changed, added nothing, removed a3
+groups now: no view; list 0 items, selected -1 null, shows; 0 chosen, marked
+groups then: no view; list 0 items, selected -1 null, shows; 0 chosen, marked
 groups == a CollectionViewSource made in code
 groups == two groups
 groups selection changed, added a1, removed nothing
@@ -131,4 +261,133 @@ groups then: view 2 items, current -1 null, groups 2; list 2 items, selected -1 
 groups == no source
 groups now: no view; list 2 items, selected -1 null, shows i1 i2
 groups then: no view; list 2 items, selected -1 null, shows i1 i2
+groups == three groups, b2 selected
+groups selection changed, added a1, removed nothing
+groups selection changed, added b2, removed a1
+groups now: view 9 items, current 4 b2, groups 3 3 3; list 9 items, selected 4 b2, shows; 1 chosen, marked
+groups then: view 9 items, current 4 b2, groups 3 3 3; list 9 items, selected 4 b2, shows a1 a2 a3 b1 b2 b3 c1 c2 c3; 1 chosen, marked b2
+groups == replace the group before with a smaller one
+groups now: view 8 items, current 3 b2, groups 2 3 3; list 8 items, selected 3 b2, shows b1 b2 b3 c1 c2 c3; 1 chosen, marked b2
+groups then: view 8 items, current 3 b2, groups 2 3 3; list 8 items, selected 3 b2, shows d1 d2 b1 b2 b3 c1 c2 c3; 1 chosen, marked b2
+groups == insert an empty group before b
+groups now: view 8 items, current 3 b2, groups 2 0 3 3; list 8 items, selected 3 b2, shows d1 d2 b1 b2 b3 c1 c2 c3; 1 chosen, marked b2
+groups then: view 8 items, current 3 b2, groups 2 0 3 3; list 8 items, selected 3 b2, shows d1 d2 b1 b2 b3 c1 c2 c3; 1 chosen, marked b2
+groups == insert a filled group before b
+groups now: view 10 items, current 5 b2, groups 2 0 2 3 3; list 10 items, selected 5 b2, shows d1 d2 b1 b2 b3 c1 c2 c3; 1 chosen, marked b2
+groups then: view 10 items, current 5 b2, groups 2 0 2 3 3; list 10 items, selected 5 b2, shows d1 d2 f1 f2 b1 b2 b3 c1; 1 chosen, marked b2
+groups == remove a group, then clear its list
+groups now: view 8 items, current 3 b2, groups 0 2 3 3; list 8 items, selected 3 b2, shows f1 f2 b1 b2 b3 c1; 1 chosen, marked b2
+groups then: view 8 items, current 3 b2, groups 0 2 3 3; list 8 items, selected 3 b2, shows f1 f2 b1 b2 b3 c1 c2 c3; 1 chosen, marked b2
+groups == remove the selected item
+groups selection changed, added nothing, removed b2
+groups now: view 7 items, current -1 null, groups 0 2 2 3; list 7 items, selected -1 null, shows f1 f2 b1 b3 c1 c2 c3; 0 chosen, marked
+groups then: view 7 items, current -1 null, groups 0 2 2 3; list 7 items, selected -1 null, shows f1 f2 b1 b3 c1 c2 c3; 0 chosen, marked
+groups == select the last
+groups selection changed, added c3, removed nothing
+groups now: view 7 items, current 6 c3, groups 0 2 2 3; list 7 items, selected 6 c3, shows f1 f2 b1 b3 c1 c2 c3; 1 chosen, marked c3
+groups then: view 7 items, current 6 c3, groups 0 2 2 3; list 7 items, selected 6 c3, shows f1 f2 b1 b3 c1 c2 c3; 1 chosen, marked c3
+groups == remove its group
+groups selection changed, added nothing, removed c3
+groups now: view 4 items, current -1 null, groups 0 2 2; list 4 items, selected -1 null, shows f1 f2 b1 b3; 0 chosen, marked
+groups then: view 4 items, current -1 null, groups 0 2 2; list 4 items, selected -1 null, shows f1 f2 b1 b3; 0 chosen, marked
+groups == select the last again
+groups selection changed, added b3, removed nothing
+groups now: view 4 items, current 3 b3, groups 0 2 2; list 4 items, selected 3 b3, shows f1 f2 b1 b3; 1 chosen, marked b3
+groups then: view 4 items, current 3 b3, groups 0 2 2; list 4 items, selected 3 b3, shows f1 f2 b1 b3; 1 chosen, marked b3
+groups == empty its group
+groups selection changed, added nothing, removed b3
+groups now: view 2 items, current -1 null, groups 0 2 0; list 2 items, selected -1 null, shows f1 f2; 0 chosen, marked
+groups then: view 2 items, current -1 null, groups 0 2 0; list 2 items, selected -1 null, shows f1 f2; 0 chosen, marked
+groups == select the first
+groups selection changed, added f1, removed nothing
+groups now: view 2 items, current 0 f1, groups 0 2 0; list 2 items, selected 0 f1, shows f1 f2; 1 chosen, marked f1
+groups then: view 2 items, current 0 f1, groups 0 2 0; list 2 items, selected 0 f1, shows f1 f2; 1 chosen, marked f1
+groups == replace its group
+groups selection changed, added nothing, removed f1
+groups now: view 3 items, current -1 null, groups 0 3 0; list 3 items, selected -1 null, shows; 0 chosen, marked
+groups then: view 3 items, current -1 null, groups 0 3 0; list 3 items, selected -1 null, shows g1 g2 g3; 0 chosen, marked
+groups == an empty source
+groups now: view 0 items, current 0 null, groups; list 0 items, selected -1 null, shows; 0 chosen, marked
+groups then: view 0 items, current 0 null, groups; list 0 items, selected -1 null, shows; 0 chosen, marked
+groups == append a filled group
+groups now: view 2 items, current 1 null, groups 2; list 2 items, selected -1 null, shows; 0 chosen, marked
+groups then: view 2 items, current 1 null, groups 2; list 2 items, selected -1 null, shows a1 a2; 0 chosen, marked
+groups == append an item
+groups now: view 3 items, current 1 null, groups 3; list 3 items, selected -1 null, shows a1 a2; 0 chosen, marked
+groups then: view 3 items, current 1 null, groups 3; list 3 items, selected -1 null, shows a1 a2 more; 0 chosen, marked
+groups == current to an item that is not there
+groups selection changed, added a2, removed nothing
+groups selection changed, added nothing, removed a2
+groups move to an unknown item: false, current -1, before the first
+groups now: view 3 items, current -1 null, groups 3; list 3 items, selected -1 null, shows a1 a2 more; 0 chosen, marked
+groups then: view 3 items, current -1 null, groups 3; list 3 items, selected -1 null, shows a1 a2 more; 0 chosen, marked
+groups == current past the last
+groups selection changed, added more, removed nothing
+groups move to the last: true, current 2
+groups selection changed, added nothing, removed more
+groups move to the next: false, current 3, after the last
+groups move to the next again: false, current 3, after the last
+groups now: view 3 items, current 3 null, groups 3; list 3 items, selected -1 null, shows a1 a2 more; 0 chosen, marked
+groups then: view 3 items, current 3 null, groups 3; list 3 items, selected -1 null, shows a1 a2 more; 0 chosen, marked
+groups == current before the first
+groups selection changed, added a1, removed nothing
+groups move to the first: true, current 0
+groups selection changed, added nothing, removed a1
+groups move to the previous: false, current -1, before the first
+groups move to the previous again: false, current -1, before the first
+groups move to 100: false, current 3, after the last
+groups now: view 3 items, current 3 null, groups 3; list 3 items, selected -1 null, shows a1 a2 more; 0 chosen, marked
+groups then: view 3 items, current 3 null, groups 3; list 3 items, selected -1 null, shows a1 a2 more; 0 chosen, marked
+groups == write to the view
+groups SetAt: -2147467263
+groups InsertAt: -2147467263
+groups Append: -2147467263
+groups RemoveAt: -2147467263
+groups RemoveAtEnd: -2147467263
+groups Clear: -2147467263
+groups now: view 3 items, current 3 null, groups 3; list 3 items, selected -1 null, shows a1 a2 more; 0 chosen, marked
+groups then: view 3 items, current 3 null, groups 3; list 3 items, selected -1 null, shows a1 a2 more; 0 chosen, marked
+groups == multiple, a new source
+groups now: view 6 items, current 0 a1, groups 3 3; list 6 items, selected -1 null, shows; 0 chosen, marked
+groups then: view 6 items, current 0 a1, groups 3 3; list 6 items, selected -1 null, shows a1 a2 a3 b1 b2 b3; 0 chosen, marked
+groups == insert before
+groups now: view 7 items, current 1 a1, groups 4 3; list 7 items, selected -1 null, shows a1 a2 a3 b1 b2 b3; 0 chosen, marked
+groups then: view 7 items, current 1 a1, groups 4 3; list 7 items, selected -1 null, shows a0 a1 a2 a3 b1 b2 b3; 0 chosen, marked
+groups == extended, a new source
+groups now: view 6 items, current 0 a1, groups 3 3; list 6 items, selected -1 null, shows; 0 chosen, marked
+groups then: view 6 items, current 0 a1, groups 3 3; list 6 items, selected -1 null, shows a1 a2 a3 b1 b2 b3; 0 chosen, marked
+groups == no selection, a new source
+groups selection changed, added a1, removed nothing
+groups now: view 6 items, current 0 a1, groups 3 3; list 6 items, selected 0 a1, shows; 1 chosen, marked
+groups then: view 6 items, current 0 a1, groups 3 3; list 6 items, selected 0 a1, shows a1 a2 a3 b1 b2 b3; 1 chosen, marked a1
+groups == insert before, no selection
+groups now: view 7 items, current 1 a1, groups 4 3; list 7 items, selected 1 a1, shows a1 a2 a3 b1 b2 b3; 1 chosen, marked a1
+groups then: view 7 items, current 1 a1, groups 4 3; list 7 items, selected 1 a1, shows a0 a1 a2 a3 b1 b2 b3; 1 chosen, marked a1
+groups == not synchronized, a new source
+groups selection changed, added nothing, removed a1
+groups now: view 6 items, current 0 a1, groups 3 3; list 6 items, selected -1 null, shows; 0 chosen, marked
+groups then: view 6 items, current 0 a1, groups 3 3; list 6 items, selected -1 null, shows a1 a2 a3 b1 b2 b3; 0 chosen, marked
+groups == select, not synchronized
+groups selection changed, added b2, removed nothing
+groups now: view 6 items, current 0 a1, groups 3 3; list 6 items, selected 4 b2, shows a1 a2 a3 b1 b2 b3; 1 chosen, marked b2
+groups then: view 6 items, current 0 a1, groups 3 3; list 6 items, selected 4 b2, shows a1 a2 a3 b1 b2 b3; 1 chosen, marked b2
+groups == current to 2, not synchronized
+groups now: view 6 items, current 2 a3, groups 3 3; list 6 items, selected 4 b2, shows a1 a2 a3 b1 b2 b3; 1 chosen, marked b2
+groups then: view 6 items, current 2 a3, groups 3 3; list 6 items, selected 4 b2, shows a1 a2 a3 b1 b2 b3; 1 chosen, marked b2
+groups == a view without a list
+groups alone: true, current 4
+groups alone, inserted before: current 5 b2
+groups alone, another group emptied: current 1 b2
+groups alone, its group emptied: current 0 null
+groups now: view 6 items, current 2 a3, groups 3 3; list 6 items, selected 4 b2, shows a1 a2 a3 b1 b2 b3; 1 chosen, marked b2
+groups then: view 6 items, current 2 a3, groups 3 3; list 6 items, selected 4 b2, shows a1 a2 a3 b1 b2 b3; 1 chosen, marked b2
+groups == a bound source
+groups bound: 6, its list 6
+groups now: view 6 items, current 2 a3, groups 3 3; list 6 items, selected 4 b2, shows a1 a2 a3 b1 b2 b3; 1 chosen, marked b2
+groups then: view 6 items, current 2 a3, groups 3 3; list 6 items, selected 4 b2, shows a1 a2 a3 b1 b2 b3; 1 chosen, marked b2
+groups == the end
+groups bound: 6, its list 6
+groups selection changed, added a3, removed b2
+groups now: no view; list 6 items, selected 2 a3, shows a1 a2 a3 b1 b2 b3; 1 chosen, marked a3
+groups then: no view; list 6 items, selected 2 a3, shows a1 a2 a3 b1 b2 b3; 1 chosen, marked a3
 groups exit

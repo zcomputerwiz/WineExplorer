@@ -13,6 +13,13 @@ namespace XamlProbe
         property Windows::Foundation::Collections::IObservableVector<Platform::Object^>^ Items;
     };
 
+    [Windows::UI::Xaml::Data::Bindable]
+    public ref class ProbeGroups sealed
+    {
+    public:
+        property Platform::Object^ Groups;
+    };
+
     public ref class GroupsPage sealed
     {
     public:
@@ -20,6 +27,8 @@ namespace XamlProbe
     private:
         void Step(Platform::Object^ sender, Platform::Object^ e);
         void State(Platform::String^ what);
+        void Anew(int a, int b, int c, int select);
+        void MoreSteps();
         Platform::Object^ Group(Platform::String^ name, int count);
         Windows::Foundation::Collections::IObservableVector<Platform::Object^>^ ItemsOf(unsigned group);
         Windows::UI::Xaml::DispatcherTimer^ timer;

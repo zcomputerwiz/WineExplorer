@@ -5,6 +5,7 @@
 #include "pch.h"
 #include "GroupsPage.xaml.h"
 #include <algorithm>
+#include <functional>
 #include <vector>
 
 using namespace XamlProbe;
@@ -30,6 +31,8 @@ static void Texts(DependencyObject^ o, ListView^ list, std::vector<std::pair<dou
     }
     for (int i = 0; i < Media::VisualTreeHelper::GetChildrenCount(o); i++) Texts(Media::VisualTreeHelper::GetChild(o, i), list, found);
 }
+
+static const int FIRST_STEPS = 20;      /* the steps in Step; those after them in MoreSteps */
 
 GroupsPage::GroupsPage() : step(0), second(false), code(false)
 {
@@ -86,7 +89,123 @@ void GroupsPage::State(String^ what)
     std::stable_sort(found.begin(), found.end(), [](auto& a, auto& b) { return a.first < b.first; });
     s += L"; list " + List->Items->Size.ToString() + L" items, selected " + List->SelectedIndex.ToString() + L" " + Text(List->SelectedItem) + L", shows";
     for (auto& f : found) s += L" " + f.second;
+    if (step >= FIRST_STEPS)
+    {
+        s += L"; " + List->SelectedItems->Size.ToString() + L" chosen, marked";
+        for (unsigned i = 0; i < List->Items->Size; i++)
+        {
+            auto row = dynamic_cast<ListViewItem^>(List->ContainerFromIndex(i));
+            if (row && row->IsSelected) s += L" " + Text(List->Items->GetAt(i));
+        }
+    }
     Log(s);
+}
+
+void GroupsPage::Anew(int a, int b, int c, int select)
+{
+    groups = ref new Vector<Object^>();
+    if (a) groups->Append(Group(L"a", a));
+    if (b) groups->Append(Group(L"b", b));
+    if (c) groups->Append(Group(L"c", c));
+    source->Source = groups;
+    if (code) List->ItemsSource = source->View;
+    if (select >= 0) List->SelectedIndex = select;
+}
+
+static void Try(String^ what, std::function<void()> f)
+{
+    try { f(); Log(L"groups " + what + L": done"); }
+    catch (Exception^ e) { Log(L"groups " + what + L": " + e->HResult.ToString()); }
+}
+
+static void Where(String^ what, Data::ICollectionView^ view, bool moved)
+{
+    Log(L"groups " + what + (moved ? L": true" : L": false") + L", current " + view->CurrentPosition.ToString() +
+        (view->IsCurrentBeforeFirst ? L", before the first" : L"") + (view->IsCurrentAfterLast ? L", after the last" : L""));
+}
+
+void GroupsPage::MoreSteps()
+{
+    auto view = source->View;
+    auto last = groups ? groups->Size - 1 : 0;
+    switch (step)
+    {
+    case 20: Anew(3, 3, 3, 4); break;
+    case 21: groups->SetAt(0, Group(L"d", 2)); break;
+    case 22: groups->InsertAt(1, Group(L"e", 0)); break;
+    case 23: groups->InsertAt(2, Group(L"f", 2)); break;
+    case 24: { auto items = ItemsOf(0); groups->RemoveAt(0); items->Clear(); break; }
+    case 25: ItemsOf(2)->RemoveAt(1); break;
+    case 26: List->SelectedIndex = List->Items->Size - 1; break;
+    case 27: groups->RemoveAt(last); break;
+    case 28: List->SelectedIndex = List->Items->Size - 1; break;
+    case 29: ItemsOf(last)->Clear(); break;
+    case 30: List->SelectedIndex = 0; break;
+    case 31: groups->SetAt(1, Group(L"g", 3)); break;
+    case 32: Anew(0, 0, 0, -1); break;
+    case 33: groups->Append(Group(L"a", 2)); break;
+    case 34: ItemsOf(0)->Append(L"more"); break;
+    case 35: view->MoveCurrentToPosition(1); Where(L"move to an unknown item", view, view->MoveCurrentTo(L"unknown")); break;
+    case 36:
+        Where(L"move to the last", view, view->MoveCurrentToLast());
+        Where(L"move to the next", view, view->MoveCurrentToNext());
+        Where(L"move to the next again", view, view->MoveCurrentToNext());
+        break;
+    case 37:
+        Where(L"move to the first", view, view->MoveCurrentToFirst());
+        Where(L"move to the previous", view, view->MoveCurrentToPrevious());
+        Where(L"move to the previous again", view, view->MoveCurrentToPrevious());
+        Where(L"move to 100", view, view->MoveCurrentToPosition(100));
+        break;
+    case 38:
+        Try(L"SetAt", [=] { view->SetAt(0, L"x"); });
+        Try(L"InsertAt", [=] { view->InsertAt(0, L"x"); });
+        Try(L"Append", [=] { view->Append(L"x"); });
+        Try(L"RemoveAt", [=] { view->RemoveAt(0); });
+        Try(L"RemoveAtEnd", [=] { view->RemoveAtEnd(); });
+        Try(L"Clear", [=] { view->Clear(); });
+        break;
+    case 39: List->SelectionMode = ListViewSelectionMode::Multiple; Anew(3, 3, 0, -1); break;
+    case 40: ItemsOf(0)->InsertAt(0, L"a0"); break;
+    case 41: List->SelectionMode = ListViewSelectionMode::Extended; Anew(3, 3, 0, -1); break;
+    case 42: List->SelectionMode = ListViewSelectionMode::None; Anew(3, 3, 0, -1); break;
+    case 43: ItemsOf(0)->InsertAt(0, L"a0"); break;
+    case 44: List->SelectionMode = ListViewSelectionMode::Single; List->IsSynchronizedWithCurrentItem = false; Anew(3, 3, 0, -1); break;
+    case 45: List->SelectedIndex = 4; break;
+    case 46: view->MoveCurrentToPosition(2); break;
+    case 47:
+    {
+        auto alone = ref new Data::CollectionViewSource();
+        auto a = ref new Vector<Object^>(), b = ref new Vector<Object^>(), both = ref new Vector<Object^>();
+        for (int i = 1; i <= 3; i++) { a->Append(L"a" + i.ToString()); b->Append(L"b" + i.ToString()); }
+        both->Append(a); both->Append(b);
+        alone->IsSourceGrouped = true;
+        alone->Source = both;
+        auto v = alone->View;
+        Where(L"alone", v, v->MoveCurrentToPosition(4));
+        a->InsertAt(0, L"a0");
+        Log(L"groups alone, inserted before: current " + v->CurrentPosition.ToString() + L" " + Text(v->CurrentItem));
+        a->Clear();
+        Log(L"groups alone, another group emptied: current " + v->CurrentPosition.ToString() + L" " + Text(v->CurrentItem));
+        b->Clear();
+        Log(L"groups alone, its group emptied: current " + v->CurrentPosition.ToString() + L" " + Text(v->CurrentItem));
+        break;
+    }
+    case 48:
+        if (!code)
+        {
+            auto context = ref new ProbeGroups();
+            context->Groups = groups;
+            DataContext = context;
+        }
+        Log(L"groups bound: " + (Bound->View ? Bound->View->Size.ToString() : L"no view") + L", its list " + Other->Items->Size.ToString());
+        break;
+    case 49:
+        Log(L"groups bound: " + (Bound->View ? Bound->View->Size.ToString() : L"no view") + L", its list " + Other->Items->Size.ToString());
+        List->IsSynchronizedWithCurrentItem = nullptr;
+        source->Source = nullptr;
+        break;
+    }
 }
 
 void GroupsPage::Step(Object^, Object^)
@@ -95,7 +214,13 @@ void GroupsPage::Step(Object^, Object^)
         L"two groups", L"select in the second group", L"insert in the first group", L"remove in the first group",
         L"append a group", L"append in the new group", L"insert a group at the start", L"insert in that group",
         L"remove the first group", L"replace a group", L"empty a group", L"replace all groups", L"insert a group after that",
-        L"remove a group after that", L"append in the last group", L"current to the next", L"current to an item", L"clear", L"append after clear", L"no source" };
+        L"remove a group after that", L"append in the last group", L"current to the next", L"current to an item", L"clear", L"append after clear", L"no source",
+        L"three groups, b2 selected", L"replace the group before with a smaller one", L"insert an empty group before b", L"insert a filled group before b",
+        L"remove a group, then clear its list", L"remove the selected item", L"select the last", L"remove its group", L"select the last again",
+        L"empty its group", L"select the first", L"replace its group", L"an empty source", L"append a filled group", L"append an item",
+        L"current to an item that is not there", L"current past the last", L"current before the first", L"write to the view",
+        L"multiple, a new source", L"insert before", L"extended, a new source", L"no selection, a new source", L"insert before, no selection",
+        L"not synchronized, a new source", L"select, not synchronized", L"current to 2, not synchronized", L"a view without a list", L"a bound source", L"the end" };
     if (second)
     {
         second = false;
@@ -157,6 +282,7 @@ void GroupsPage::Step(Object^, Object^)
         case 17: groups->Clear(); break;
         case 18: groups->Append(Group(L"i", 2)); break;
         case 19: source->Source = nullptr; break;
+        default: MoreSteps(); break;
         }
     }
     catch (Exception^ e) { Log(L"groups failed " + e->HResult.ToString()); }

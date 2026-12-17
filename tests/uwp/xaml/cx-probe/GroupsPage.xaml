@@ -7,6 +7,7 @@ Copyright 2026 WineExplorer contributors
       xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
     <Page.Resources>
         <CollectionViewSource x:Name="Declared" IsSourceGrouped="True" ItemsPath="Items" />
+        <CollectionViewSource x:Name="Bound" IsSourceGrouped="True" ItemsPath="Items" Source="{Binding Groups}" />
     </Page.Resources>
     <Grid>
         <ListView x:Name="List" Width="300" Height="560" HorizontalAlignment="Left" VerticalAlignment="Top"
@@ -21,5 +22,7 @@ Copyright 2026 WineExplorer contributors
                 </GroupStyle>
             </ListView.GroupStyle>
         </ListView>
+        <ListView x:Name="Other" Margin="320,0,0,0" Width="200" Height="300" HorizontalAlignment="Left" VerticalAlignment="Top"
+                  ItemsSource="{Binding Source={StaticResource Bound}}" />
     </Grid>
 </Page>
