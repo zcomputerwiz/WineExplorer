@@ -60,7 +60,8 @@ position (BXAML-16). After "scroll to 1000" Windows stops at 1000 in one run and
 With `LocalState\clicks.txt` it runs `ClickProbe.cpp`: the time of a click in a `ListView` of 5000 strings with Extended
 selection, and first the place and size of three rows and where their text starts. Windows 10: rows of 300x40, the text 12 in,
 and a click anywhere on a row selects it (BXAML-17). The clicks come from outside (`xdotool` in the lab, most beside the rows'
-text), five of them: alone, alone, with Shift, with Ctrl, alone. In the lab guest a click took about 3.4 s with the XamlShim that looked for equal values, and 0.1 to
+text), five of them: alone, alone, with Shift, with Ctrl, alone. Two more lists show what the pointer does to a row: on Windows 10
+it turns #E6E6E6 in the light theme, in the first list and in the one that only takes clicks, and not in the read-only one. In the lab guest a click took about 3.4 s with the XamlShim that looked for equal values, and 0.1 to
 0.25 s with the one that remembers the application's objects. Compare builds on one machine only.
 
 Windows suspends a probe that is behind other windows after some seconds: run it in front, or in a virtual machine.

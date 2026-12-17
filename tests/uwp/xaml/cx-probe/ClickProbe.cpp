@@ -90,6 +90,19 @@ bool XamlProbe::RunClickSession()
     }), true);
     auto root = ref new Grid();
     root->Children->Append(view);
+    /* what the pointer does to the rows of a read-only list (x 320) and of one that only takes clicks (x 560): seen in pictures */
+    for (int i = 0; i < 2; i++)
+    {
+        auto other = ref new ListView();
+        other->Width = 220;
+        other->Margin = Thickness(320 + 240 * i, 0, 0, 0);
+        other->HorizontalAlignment = HorizontalAlignment::Left;
+        other->VerticalAlignment = VerticalAlignment::Top;
+        other->SelectionMode = ListViewSelectionMode::None;
+        other->IsItemClickEnabled = i == 1;
+        for (int k = 0; k < 4; k++) other->Items->Append((i ? L"clicks " : L"read-only ") + k.ToString());
+        root->Children->Append(other);
+    }
     Window::Current->Content = root;
     Window::Current->Activate();
 
