@@ -5162,10 +5162,18 @@ if [ "${WEX_B221_NO_PROFILES:-0}" = 1 ]; then
     grep -qF "$B221_FALLBACK_LOG" "$EL/broker.log" || { cat "$EL/broker.log" >&2; fail "the broker did not log the TEMP fallback"; }
     ok c7_msi_unregistered_profile_temp_falls_back
 else
-    echo "c7_msi: the requester's profile in the machine root: $(ls -ld "$M/drive_c/users/$ADM/AppData/Local/Temp" 2>&1)"
-    el_temp_case c7_msi_elevated_temp_is_under_the_requesters_profile "C:\\users\\$ADM\\"
-    ! grep -qF "$B221_FALLBACK_LOG" "$EL/broker.log" 2>/dev/null || { cat "$EL/broker.log" >&2; fail "the broker fell back with the profile registered"; }
-    ok c7_msi_elevated_temp_is_under_the_requesters_profile
+    # B303: the broker creates no folder of the token's block, and the elevated process runs in the machine root, where
+    # the fixture has no C:\users\<requester>\AppData\Local\Temp (nothing provisions it there): TEMP is then the
+    # Windows directory's temp. Where the folder exists, TEMP stays the profile's.
+    if [ -d "$M/drive_c/users/$ADM/AppData/Local/Temp" ]; then
+        el_temp_case c7_msi_elevated_temp_with_the_profile_registered "C:\\users\\$ADM\\"
+        ! grep -qF "$B221_FALLBACK_LOG" "$EL/broker.log" 2>/dev/null || { cat "$EL/broker.log" >&2; fail "the broker fell back with the profile's temp present"; }
+    else
+        el_temp_case c7_msi_elevated_temp_with_the_profile_registered 'C:\windows\temp'
+        [ "$(el_fact "$EL/out.tc" userprofile)" = "C:\\users\\$ADM" ] || { cat "$EL/out.tc" >&2; fail "USERPROFILE is not the requester's profile"; }
+        [ ! -e "$M/drive_c/users/$ADM/AppData/Local/Temp" ] || fail "B303: the broker created the profile's temp"
+    fi
+    ok c7_msi_elevated_temp_with_the_profile_registered
     # F3 (the fallback and its log line) runs as WEX_B221_NO_PROFILES=1 in its own suite run: removing the entry
     # through session 0 in mid-session does not reach the broker: ProfileList is a per-session machine key
     # (WEX_SESSION_MACHINE_KEYS, wex_session0.h), which the user's server loads only at its start (B302)
