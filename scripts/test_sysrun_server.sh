@@ -8202,7 +8202,7 @@ for b in 64 32; do
     # Both of services.exe's paths: with the profiles registered (B221, the default) the block's USERPROFILE comes
     # from ProfileList and the rest is added from it (APPDATA, LOCALAPPDATA and USERNAME were missing then, until
     # env_add_profile filled each one on its own); with WEX_B221_NO_PROFILES=1 all come from the user's name
-    for v in USERPROFILE APPDATA LOCALAPPDATA USERNAME; do
+    for v in USERPROFILE APPDATA LOCALAPPDATA USERNAME HOMEDRIVE HOMEPATH; do
         [ "$(grep "^env $v " "$R")" = "$(grep "^env $v " "$(ul_out self)")" ] ||
             { grep '^env' "$R" "$(ul_out self)" >&2; fail "ul_launch_env_is_the_users_$b"; }
     done
