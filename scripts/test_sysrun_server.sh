@@ -5320,10 +5320,10 @@ for arch in 64 32; do
         grep -qx "name=$u" <<<"$OUT" && grep -qx "domain=$CN" <<<"$OUT" && grep -qx 'use=1' <<<"$OUT" ||
             { echo "$OUT" >&2; fail "SID_TO_NAME: session 0 did not name $u ($sid) as SidTypeUser in [$CN], $arch-bit"; }
     done
-    OUT="$(s0_wine "$ROOT/probes/tierprobe$arch.exe" lookupsid "${sid%-*}-4999" | tr -d '\r')"
+    OUT="$(s0_wine "$ROOT/probes/tierprobe$arch.exe" lookupsid "${sid%-*}-4999" | tr -d '\r' || true)"
     grep -qx 'lookup=error1332' <<<"$OUT" || { echo "$OUT" >&2; fail "SID_TO_NAME: an unmapped RID is not 1332, $arch-bit"; }
 done
-OUT="$(wine_as "$STD" "$ROOT/probes/tierprobe64.exe" lookupsid "$sid" 2>/dev/null | tr -d '\r')"
+OUT="$(wine_as "$STD" "$ROOT/probes/tierprobe64.exe" lookupsid "$sid" 2>/dev/null | tr -d '\r' || true)"
 grep -qx 'lookup=error1332' <<<"$OUT" || { echo "$OUT" >&2; fail "SID_TO_NAME: a user's own server named another user's SID"; }
 ok st_session0_names_every_account_of_the_map_by_sid
 # a deleted account (a tombstone row in the map) is not named: 1332, as on Windows. The map is put back afterwards.
@@ -5338,7 +5338,7 @@ snt_sid="S-1-5-21-$(awk -v n="$SNT" '$1 == n && $4 == "active" { print $6 "-" $7
     fail "SID_TO_NAME: session 0 does not name the new account $SNT ($snt_sid)"
 "$LIBEXEC/wex-accounts" --directory /etc/wineexplorer retire "$SNT" >/dev/null || fail "SID_TO_NAME: retire $SNT"
 grep -q "^$SNT .* tombstone " /etc/wineexplorer/accounts.map || fail "SID_TO_NAME: no tombstone kept for $SNT"
-OUT="$(s0_wine "$ROOT/probes/tierprobe64.exe" lookupsid "$snt_sid" | tr -d '\r')"
+OUT="$(s0_wine "$ROOT/probes/tierprobe64.exe" lookupsid "$snt_sid" | tr -d '\r' || true)"
 userdel -r "$SNT" 2>/dev/null || true
 cp -p "$ROOT/accounts.map.sidname" /etc/wineexplorer/accounts.map; watch_release
 [ "$OUT" = lookup=error1332 ] || fail "SID_TO_NAME: a tombstoned account's SID is still named: [$OUT]"
