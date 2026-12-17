@@ -260,6 +260,7 @@ cp "$ROOT_DIR/scripts/wex-bootmode.sh" "$STAGE_SESSION/usr/local/bin/wex-bootmod
 install -m755 "$ROOT_DIR/scripts/wex-session-choice.sh" "$STAGE_SESSION/usr/local/bin/wex-session-choice"
 cp "$ROOT_DIR/scripts/wex-safemode-pam-check.sh" "$STAGE_SESSION/usr/local/sbin/wex-safemode-pam-check.sh"
 cp "$ROOT_DIR/scripts/wex-domain-admit-pam.sh" "$STAGE_SESSION/usr/local/sbin/wex-domain-admit-pam.sh"
+cp "$ROOT_DIR/scripts/wex-register-profiles.sh" "$STAGE_SESSION/usr/local/sbin/wex-register-profiles.sh"
 cp "$ROOT_DIR/scripts/wex-advanced-options.py" "$STAGE_SESSION/usr/local/sbin/wex-advanced-options"
 # Startup and Recovery's settings (sysdm.cpl; Safe Mode work order D5): a D-Bus activated root service, polkit-checked
 cp "$ROOT_DIR/scripts/wex-boot1.py" "$STAGE_SESSION/usr/local/sbin/wex-boot1"
@@ -347,6 +348,7 @@ for unit in wex-advanced-options.target wex-advanced-options.service wex-safemod
 done
 cp "$SCRIPT_DIR/systemd/wex-accounts.service" "$SCRIPT_DIR/systemd/wex-accounts.path" "$SCRIPT_DIR/systemd/wex-accounts.timer" "$STAGE_SESSION/lib/systemd/system/"
 # the accounts helper's units and the one polkit rule that names its account (enabled with session 0 by setup-machine-root.sh)
+cp "$SCRIPT_DIR/systemd/wex-register-profiles.service" "$STAGE_SESSION/lib/systemd/system/"
 cp "$SCRIPT_DIR/systemd/wex-accounts-sync.service" "$SCRIPT_DIR/systemd/wex-accountsd.socket" "$SCRIPT_DIR/systemd/wex-accountsd.service" \
     "$STAGE_SESSION/lib/systemd/system/"
 install -D -m644 "$SCRIPT_DIR/polkit/49-wexaccounts.rules" "$STAGE_SESSION/etc/polkit-1/rules.d/49-wexaccounts.rules"

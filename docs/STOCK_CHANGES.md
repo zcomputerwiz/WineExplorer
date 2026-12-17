@@ -10797,6 +10797,40 @@ buffer's); the trigger is a width past the output at a fractional scale with a s
 viewport source is the buffer's 1280 while the destination is the window's full width (a stretch of 1%, Windows has no
 crop at all); the crop itself is stock Wine's.
 
+## ntdll: the volatile per-user variables are set before the user's Environment key is expanded (B221, 2026-12-16)
+
+`dlls/ntdll/unix/env.c` `add_registry_environment` read HKCU\Environment and then HKCU\Volatile Environment, where wineboot
+keeps USERPROFILE, APPDATA and LOCALAPPDATA. A REG_EXPAND_SZ value of the user's Environment key that refers to them was
+therefore expanded against an environment without them and stayed literal (`%USERPROFILE%\AppData\Local\Temp`). Windows'
+Default profile holds TEMP and TMP exactly so, and CreateEnvironmentBlock sets the per-user variables first; the template
+prefix of a new account can then name no profile (B221). The volatile key is now read first, then the user's Environment
+key, then the volatile key again: the expand strings see the per-user variables, and a name in both keys still ends with
+the volatile value, as on Windows (a user's own APPDATA does not override the profile's).
+
+## wineboot: the folder TEMP and TMP name is created with the volatile environment (B221, 2026-12-16)
+
+`programs/wineboot/wineboot.c` `create_volatile_environment_registry_key` (it runs at every wineserver start and already
+creates the profile, APPDATA and LOCALAPPDATA) also creates `LOCALAPPDATA\Temp` (`SHGetFolderPathAndSubDirW` with
+`CSIDL_FLAG_CREATE`, one call). shell32's `create_extra_folders` creates that folder only when it writes TEMP itself, which
+it skips when HKCU\Environment already holds the expand strings, as a template prefix that names no profile does (B221):
+an account that never logs on then had TEMP naming a folder nobody made (suite section c7_msi, a per-machine MSI by
+`wexadm`). Windows has the folder before the first program, from the default profile. Wine branch `claude/b221-tempdir`.
+
+## userenv: CreateEnvironmentBlock takes a token's profile from ProfileList by SID first (B221, 2026-12-16)
+
+`dlls/userenv/userenv_main.c` `CreateEnvironmentBlock` named the profile of a token as ProfilesDirectory plus the account
+name, and a process that cannot name the account (advapi32's LookupAccountSidW resolves the SID of the caller's own token
+only; the elevation broker is SYSTEM in session 0 and builds the block of the requester's linked token) set no USERPROFILE
+and no USERNAME. The user's expand-string TEMP (`%USERPROFILE%\AppData\Local\Temp`, which a template prefix holds, as
+Windows' Default profile does) then stayed literal in the elevated process and an elevated per-machine MSI returned 1627.
+Now `HKLM\Software\Microsoft\Windows NT\CurrentVersion\ProfileList\<sid>\ProfileImagePath` is read first through one static helper (`get_profile_list_path`), also used by `GetUserProfileDirectoryW`, as on Windows
+(GetUserProfileDirectory, CreateEnvironmentBlock); the name plus ProfilesDirectory is the fallback when the SID has no
+entry, which keeps the behaviour for tokens whose name resolves and have no entry. USERNAME stays unset when the name
+cannot be resolved. The user's Volatile Environment still wins for USERPROFILE. Test: `test_profile_list_env` in
+`dlls/userenv/tests/userenv.c` (the own token's entry set to a made-up path, an expand-string value of HKCU\Environment
+follows it, and GetUserProfileDirectory gives it; it runs on Wine only and removes a key it made; fails without the change; 306 tests, 0 failures with it, x86_64 and i386). Not covered by a test: a SID with
+no entry and no name (needs a foreign token). Wine branch `claude/b221-envblock` d1c22cc3 and 1fba64c4.
+
 ## B284: session 0 reaches ncalrpc endpoints in users' sessions (2026-12-15)
 
 Design: docs/SESSION0_REVERSE_PIPES.md (draft 6). Wine branch `claude/b284-reverse-pipes` off development 0b010a30.

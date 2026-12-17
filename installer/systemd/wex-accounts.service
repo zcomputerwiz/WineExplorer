@@ -7,3 +7,4 @@ ConditionPathExists=/etc/wineexplorer/accounts.map
 [Service]
 Type=oneshot
 ExecStart=/usr/local/libexec/wineexplorer/wex-accounts sync
+ExecStartPost=-/usr/bin/systemctl start --no-block wex-register-profiles.service
