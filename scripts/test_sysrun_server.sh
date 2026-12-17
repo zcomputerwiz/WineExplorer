@@ -5309,6 +5309,23 @@ for arch in 64 32; do
         { echo "$OUT" >&2; fail "B295 to B298: LocalSystem's token, $arch-bit"; }
 done
 ok st_primary_groups_and_the_system_token_are_as_on_windows
+# docs/SID_TO_NAME.md: session 0's server names every account of the map by SID for a SYSTEM process (the broker, services,
+# elevated programs), as SidTypeUser in the computer's domain; an unmapped RID gives 1332; a user's own server answers
+# what it always did (1332 for another user's SID)
+CN="$(s0_wine cmd.exe /c 'echo %COMPUTERNAME%' 2>/dev/null | tr -d '\r' | tail -n 1)"
+for arch in 64 32; do
+    for u in "$STD" "$ADM"; do
+        sid="S-1-5-21-$(awk -v n="$u" '$1 == n && $4 == "active" { print $6 "-" $7 "-" $8 "-" $9 }' /etc/wineexplorer/accounts.map)"
+        OUT="$(s0_wine "$ROOT/probes/tierprobe$arch.exe" lookupsid "$sid" | tr -d '\r')"
+        grep -qx "name=$u" <<<"$OUT" && grep -qx "domain=$CN" <<<"$OUT" && grep -qx 'use=1' <<<"$OUT" ||
+            { echo "$OUT" >&2; fail "SID_TO_NAME: session 0 did not name $u ($sid) as SidTypeUser in [$CN], $arch-bit"; }
+    done
+    OUT="$(s0_wine "$ROOT/probes/tierprobe$arch.exe" lookupsid "${sid%-*}-4999" | tr -d '\r')"
+    grep -qx 'lookup=error1332' <<<"$OUT" || { echo "$OUT" >&2; fail "SID_TO_NAME: an unmapped RID is not 1332, $arch-bit"; }
+done
+OUT="$(wine_as "$STD" "$ROOT/probes/tierprobe64.exe" lookupsid "$sid" 2>/dev/null | tr -d '\r')"
+grep -qx 'lookup=error1332' <<<"$OUT" || { echo "$OUT" >&2; fail "SID_TO_NAME: a user's own server named another user's SID"; }
+ok st_session0_names_every_account_of_the_map_by_sid
 # the hive file now differs from session 0's copy: a value read from session 0 is 1, from a snapshot 2 (the file is
 # changed behind the running session 0 on purpose)
 set_val_file 'Software\\WexTier' FromSession0 2
