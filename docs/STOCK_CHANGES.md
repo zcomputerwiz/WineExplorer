@@ -11081,3 +11081,12 @@ exist: every equation was marked as wrong. With it, x^2 is drawn.
 - Test: `test_open_properties` in `dlls/ieframe/tests/intshcut.c`. `intshcut` has 316 checks, 0 failures, on x86_64 and
   i386 and on Windows 11 x64 and x86. The `ie` and `webbrowser` tests need Gecko, which the lab prefix does not have; they
   fail there in the same way with and without the change.
+
+## rpcrt4 tests: the server's state is dumped when its stop wait times out (B272, 2026-12-16)
+
+- What: `dlls/rpcrt4/tests/server.c`. When `run_server` (the server process of `test_reconnect`) waits 5 s for the
+  client's `stop()` call and `stop_event` is still not set, it logs the listening state, the bindings, how often `s_stop`
+  ran and the process' thread ids (Wine reports no wait states there). Nothing is logged when the wait succeeds.
+- Why: `rpcrt4:server` fails now and then in that wait and has not been reproduced; the next failure should explain itself.
+- Test: `server` passes with no `B272` line on x86_64 and i386 (2553 checks, 0 failures, 54 in the server child); with
+  the wait cut to 20 ms in a lab copy, both widths print the dump.
