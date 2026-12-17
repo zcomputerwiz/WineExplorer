@@ -74,7 +74,8 @@ grouped view and one to a plain list. They get new sources, the same source agai
 them, the modes change, one view is in both lists, and a source set in code ends the binding until there is a new one. The
 steps are logged as in the groups session. Windows 10 19045: `expected-windows-bound.txt` (the `bound` lines). At the last
 step, "remove the first group for both", the probe itself ends there without a word, so the file has no line after it; on
-Wine it goes on to "bound exit". Compare the "then" lines; differences (x64 and x86 alike) are those listed at BXAML-13, and
+Wine it goes on to "bound exit". Each `SelectionChanged`
+line ends with the number of items the list has at that moment. Compare the "then" lines; differences (x64 and x86 alike) are those listed at BXAML-13, and
 rows that are made anew.
 
 ## Clicks session
