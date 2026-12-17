@@ -11112,6 +11112,8 @@ Measured on Windows 10 19045 (`tests/uwp/xaml/cx-probe`, full screen session, `e
 - `dlls/winewayland.drv/wayland_surface.c`, `waylanddrv.h`: the configure event's "activated" state is kept.
 - `dlls/winewayland.drv/window.c`: `wayland_configure_window` sends SC_RESTORE to a minimized window only with that state. Minimizing
   the active window brings a configure too, which says that it is no longer active, and restored it at once.
-- Windows with the wex protocol never came here. A compositor that shows a minimized window again without activating it does not
-  restore it.
+- Windows with the wex protocol never came here.
+- KWin 6.3.6 and Mutter 48.7 activate a window that the taskbar, the dock or Alt+Tab restores. KWin has two ways to show one without
+  activating it: the second press of the MinimizeAll script (Meta+Shift+D), and the taskbar's separate "toggle minimized" request. The
+  window then shows while Wine still has it minimized; a click or Alt+Tab restores it.
 - Test: `tests/uwp/lab-helpers/fullscreen-control.c` under labwc, and activation through the foreign toplevel protocol.
