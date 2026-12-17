@@ -71,6 +71,25 @@ static List^ Group(String^ name)
     return g;
 }
 
+static void Replace(List^ list, std::initializer_list<Object^> by)
+{
+    auto all = ref new Array<Object^>((unsigned)by.size());
+    unsigned i = 0;
+    for (auto item : by) all[i++] = item;
+    list->ReplaceAll(all);
+}
+
+static void Choose(std::initializer_list<Object^> chosen)
+{
+    view->SelectedItems->Clear();
+    for (auto item : chosen) view->SelectedItems->Append(item);
+}
+
+static String^ First(Windows::Foundation::Collections::IVector<Object^>^ list)
+{
+    return list->Size ? Text(list->GetAt(0)) + (list->Size > 1 ? L" of " + list->Size.ToString() : L"") : L"nothing";
+}
+
 static void Step(Object^, Object^)
 {
     static const wchar_t *const names[] = {
@@ -81,7 +100,11 @@ static void Step(Object^, Object^)
         L"select three", L"insert before the three", L"remove before the three", L"replace the first of the three",
         L"select the second of two equal items", L"look up the selected item", L"scroll to it", L"scroll away", L"scroll back",
         L"a new long list", L"a new shorter list", L"no list", L"a long list again",
-        L"select index 40", L"scroll to 1500", L"the same list again" };
+        L"select index 40", L"scroll to 1500", L"the same list again",
+        L"several: select 5, 1 and 3", L"several: remove item 1", L"several: replace item 5", L"several: insert between",
+        L"several: all anew, the same", L"several: all anew, one moved", L"several: append", L"several: clear",
+        L"several, groups: select b1, a2 and b3", L"several, groups: insert in the first group", L"several, groups: remove a2",
+        L"several, groups: insert a group before", L"several, groups: the group of b anew with the same", L"several, groups: remove the group of b" };
     if (second)
     {
         second = false;
@@ -166,6 +189,40 @@ static void Step(Object^, Object^)
         case 31: view->SelectedIndex = 40; Watch(items->GetAt(40)); break;
         case 32: Scroller(view)->ChangeView(nullptr, 1500.0, nullptr, true); Watch(items->GetAt(40)); break;
         case 33: Watch(items->GetAt(40)); view->ItemsSource = items; break;
+        case 34:
+            watched = nullptr;
+            items = ref new List();
+            for (int i = 0; i < 7; i++) items->Append(L"item " + i.ToString());
+            view->SelectedIndex = -1;
+            view->ItemsSource = items;
+            view->SelectionMode = ListViewSelectionMode::Multiple;
+            Choose({ items->GetAt(5), items->GetAt(1), items->GetAt(3) });
+            break;
+        case 35: items->RemoveAt(1); Log(L"lists left: " + Text(items->GetAt(2)) + L", " + Text(items->GetAt(4))); break;
+        case 36: items->SetAt(4, L"other"); Choose({ items->GetAt(2), items->GetAt(0), items->GetAt(5) }); items->SetAt(5, L"another"); break;
+        case 37: items->InsertAt(1, L"between"); break;
+        case 38: Replace(items, { items->GetAt(0), items->GetAt(1), items->GetAt(2), items->GetAt(3), items->GetAt(4) }); break;
+        case 39: Choose({ items->GetAt(3), items->GetAt(0) }); Replace(items, { items->GetAt(0), items->GetAt(3), items->GetAt(1), items->GetAt(2) }); break;
+        case 40: Choose({ items->GetAt(3), items->GetAt(0) }); items->Append(L"last"); break;
+        case 41: items->Clear(); break;
+        case 42:
+        {
+            groups = ref new List();
+            groups->Append(Group(L"a"));
+            groups->Append(Group(L"b"));
+            auto source = ref new Data::CollectionViewSource();
+            source->IsSourceGrouped = true;
+            source->Source = groups;
+            view->ItemsSource = source->View;
+            auto a = safe_cast<List^>(groups->GetAt(0)), b = safe_cast<List^>(groups->GetAt(1));
+            Choose({ b->GetAt(0), a->GetAt(1), b->GetAt(2) });
+            break;
+        }
+        case 43: safe_cast<List^>(groups->GetAt(0))->InsertAt(0, L"a0"); break;
+        case 44: safe_cast<List^>(groups->GetAt(0))->RemoveAt(2); break;
+        case 45: groups->InsertAt(0, Group(L"c")); break;
+        case 46: { auto b = safe_cast<List^>(groups->GetAt(2)); Replace(b, { b->GetAt(0), b->GetAt(1), b->GetAt(2) }); break; }
+        case 47: groups->RemoveAt(2); break;
         }
     }
     catch (Exception^ e) { Log(L"lists failed " + e->HResult.ToString()); }
@@ -188,8 +245,7 @@ bool XamlProbe::RunListSession()
     view->ItemsSource = items;
     view->SelectionChanged += ref new SelectionChangedEventHandler([](Object^, SelectionChangedEventArgs^ e)
     {
-        Log(L"lists selection changed, added " + (e->AddedItems->Size ? Text(e->AddedItems->GetAt(0)) : L"nothing") +
-            L", removed " + (e->RemovedItems->Size ? Text(e->RemovedItems->GetAt(0)) : L"nothing"));
+        Log(L"lists selection changed, added " + First(e->AddedItems) + L", removed " + First(e->RemovedItems));
     });
     auto root = ref new Grid();
     root->Children->Append(view);

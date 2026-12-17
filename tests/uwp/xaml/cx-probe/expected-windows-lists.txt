@@ -119,4 +119,69 @@ lists then: 100 items, selected 40 long 40 of 1, marked, long 40 has a new conta
 lists == the same list again
 lists now: 100 items, selected 40 long 40 of 1, marked, long 40 keeps its container, offset 1500, top long 37 at -20
 lists then: 100 items, selected 40 long 40 of 1, marked, long 40 keeps its container, offset 1500, top long 37 at -20
-lists exit
+lists == several: select 5, 1 and 3
+lists selection changed, added nothing, removed long 40
+lists selection changed, added item 5, removed nothing
+lists selection changed, added item 1, removed nothing
+lists selection changed, added item 3, removed nothing
+lists now: 7 items, selected 5 item 5 of 3, no container, chosen item 5 + item 1 + item 3, offset 1500, top none
+lists then: 7 items, selected 5 item 5 of 3, marked, chosen item 5 + item 1 + item 3, offset 0, top item 0 at 0
+lists == several: remove item 1
+lists selection changed, added nothing, removed item 1
+lists left: item 3, item 5
+lists now: 6 items, selected 4 item 5 of 2, marked, chosen item 5 + item 3, offset 0, top item 0 at 0
+lists then: 6 items, selected 4 item 5 of 2, marked, chosen item 5 + item 3, offset 0, top item 0 at 0
+lists == several: replace item 5
+lists selection changed, added nothing, removed item 5
+lists selection changed, added nothing, removed item 3
+lists selection changed, added item 3, removed nothing
+lists selection changed, added item 0, removed nothing
+lists selection changed, added item 6, removed nothing
+lists selection changed, added nothing, removed item 6
+lists now: 6 items, selected 2 item 3 of 2, marked, chosen item 3 + item 0, offset 0, top item 0 at 0
+lists then: 6 items, selected 2 item 3 of 2, marked, chosen item 3 + item 0, offset 0, top item 0 at 0
+lists == several: insert between
+lists now: 7 items, selected 3 item 3 of 2, marked, chosen item 3 + item 0, offset 0, top item 0 at 0
+lists then: 7 items, selected 3 item 3 of 2, marked, chosen item 3 + item 0, offset 0, top item 0 at 0
+lists == several: all anew, the same
+lists now: 5 items, selected 3 item 3 of 2, no container, chosen item 3 + item 0, offset 0, top item 0 at 0
+lists then: 5 items, selected 3 item 3 of 2, marked, chosen item 3 + item 0, offset 0, top item 0 at 0
+lists == several: all anew, one moved
+lists selection changed, added nothing, removed item 3 of 2
+lists selection changed, added item 3, removed nothing
+lists selection changed, added item 0, removed nothing
+lists selection changed, added nothing, removed item 3
+lists now: 4 items, selected 0 item 0 of 1, marked, chosen item 0, offset 0, top item 0 at 0
+lists then: 4 items, selected 0 item 0 of 1, marked, chosen item 0, offset 0, top item 0 at 0
+lists == several: append
+lists selection changed, added nothing, removed item 0
+lists selection changed, added item 2, removed nothing
+lists selection changed, added item 0, removed nothing
+lists now: 5 items, selected 3 item 2 of 2, marked, chosen item 2 + item 0, offset 0, top item 0 at 0
+lists then: 5 items, selected 3 item 2 of 2, marked, chosen item 2 + item 0, offset 0, top item 0 at 0
+lists == several: clear
+lists selection changed, added nothing, removed item 2 of 2
+lists now: 0 items, selected -1 null of 0, no container, offset 0, top none
+lists then: 0 items, selected -1 null of 0, no container, offset 0, top none
+lists == several, groups: select b1, a2 and b3
+lists selection changed, added b1, removed nothing
+lists selection changed, added a2, removed nothing
+lists selection changed, added b3, removed nothing
+lists now: 6 items, selected 3 b1 of 3, no container, chosen b1 + a2 + b3, offset 0, top none
+lists then: 6 items, selected 3 b1 of 3, marked, chosen b1 + a2 + b3, offset 0, top a1 at 0
+lists == several, groups: insert in the first group
+lists now: 7 items, selected 4 b1 of 3, marked, chosen b1 + a2 + b3, offset 0, top a1 at 0
+lists then: 7 items, selected 4 b1 of 3, marked, chosen b1 + a2 + b3, offset 0, top a0 at 0
+lists == several, groups: remove a2
+lists selection changed, added nothing, removed a2
+lists now: 6 items, selected 3 b1 of 2, marked, chosen b1 + b3, offset 0, top a0 at 0
+lists then: 6 items, selected 3 b1 of 2, marked, chosen b1 + b3, offset 0, top a0 at 0
+lists == several, groups: insert a group before
+lists now: 9 items, selected 6 b1 of 2, marked, chosen b1 + b3, offset 0, top c2 at 0
+lists then: 9 items, selected 6 b1 of 2, marked, chosen b1 + b3, offset 0, top c1 at 0
+lists == several, groups: the group of b anew with the same
+lists now: 9 items, selected 6 b1 of 2, no container, chosen b1 + b3, offset 0, top c1 at 0
+lists then: 9 items, selected 6 b1 of 2, marked, chosen b1 + b3, offset 0, top c1 at 0
+lists == several, groups: remove the group of b
+lists selection changed, added nothing, removed b3
+lists selection changed, added nothing, removed b1

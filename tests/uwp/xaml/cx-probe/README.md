@@ -50,10 +50,12 @@ when an item is removed and not also before a new one.
 
 With `LocalState\lists.txt` it runs `ListProbe.cpp`: the selection, the containers and the scroll position of a `ListView`
 while its list changes (6 items, then 200), a grouped list, a multiple selection, and a list with two equal items. Windows 10 19045:
-`expected-windows-lists.txt` (the `lists` lines). Differences on Wine: `SelectionChanged` also when the selected item only
-moves, and items lost from a multiple selection (KNOWN_BUGS BXAML-14). Four steps then give the scrolled list new sources:
-it starts at the top (BXAML-16; on Windows only after the next layout). The last one sets the source it has, which changes
+`expected-windows-lists.txt` (the `lists` lines). Four steps then give the scrolled list new sources:
+it starts at the top (BXAML-16; on Windows only after the next layout), and one sets the source it has, which changes
 nothing. After "scroll to 1000" Windows stops at 1000 in one run and at 960 in another, and the steps after it follow.
+The steps "several" change a plain and a grouped list with several selected items; an event line then names the first item and
+the number of items. At the last one, which removes a group with selected items, the probe itself ends on Windows 10, and the
+recording with it; on Wine it goes on to "lists exit". What is still different is listed at BXAML-14.
 
 ## Groups session
 
