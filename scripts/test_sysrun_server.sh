@@ -5477,6 +5477,9 @@ cp -p "$ROOT/user.reg.keep" "$UREG"
 ok st_links_in_user_reg_do_not_reach_the_machine_registry
 # connections that are not trusted are closed at once: a user cannot hold session 0's descriptors
 S0PID="$(pgrep -u "$S0U" -x wineserver | head -1)"
+# compared with the count before the connections: session 0's own services (three pipes per thread) depend on what
+# earlier sections started, so a fixed bound fails when they run
+FDS0="$(ls "/proc/$S0PID/fd" | wc -l)"
 runuser -u "$STD" -- python3 -I - "$S0RUN/session0" <<'PY' &
 import socket, sys, time
 held = []
@@ -5489,7 +5492,17 @@ PY
 HOLDER=$!
 sleep 3
 FDS="$(ls "/proc/$S0PID/fd" | wc -l)"
-[ "$FDS" -lt 100 ] || fail "session 0 holds $FDS descriptors while a user holds 300 idle connections"
+[ "$FDS" -lt $((FDS0 + 50)) ] || { echo "before the connections: $FDS0" >&2 ls -l "/proc/$S0PID/fd" | awk '{ print $NF }' | sed 's/[0-9][0-9]*/N/g' | sort | uniq -c | sort -rn | head -15 >&2 || true
+    # who holds the other ends of session 0's pipes (a process of session 0's own, or a leak)
+    for ino in $(ls -l "/proc/$S0PID/fd" | grep -o 'pipe:\[[0-9]*\]' | sort -u); do
+        for p in /proc/[0-9]*; do
+            [ "${p#/proc/}" != "$S0PID" ] && ls -l "$p/fd" 2>/dev/null | grep -qF "$ino" && echo "$(cat "$p/comm" 2>/dev/null) ${p#/proc/}"
+        done
+    done | sort | uniq -c | sort -rn | head -30 >&2 || true
+    ps -o pid,ppid,etimes,args -u "$S0U" | cut -c1-150 | head -30 >&2 || true
+    echo "S0PID=$S0PID; wineservers:" >&2; ps -o pid,user,etimes,args -C wineserver | cut -c1-150 >&2 || true
+    tail -40 "$ROOT/session0.log" >&2 || true
+    fail "session 0 holds $FDS descriptors ($FDS0 before) while a user holds 300 idle connections"; }
 # FromSession0 is set before session 0 starts (s0_token's fromadm is not there when only s0_base ran before)
 [ "$(s0q "$ADM" FromSession0)" = 0x1 ] ||
     fail "session 0 does not serve while a user holds idle connections: [$(s0q "$ADM" FromSession0)]"

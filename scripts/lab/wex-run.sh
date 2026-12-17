@@ -171,6 +171,9 @@ sync_tree()
 rm -rf "$SNAP"; mkdir -p "$SNAP"
 # tests/ too: suite cases build fixtures from it (tests/uwp/signature)
 for d in scripts tools src installer tests; do cp -a "$D/$d" "$SNAP/$d"; done
+# docs/probe-results too: suite sections compare probe rows with the Windows results kept there (s0_stored_sd,
+# s0_owner_rights)
+mkdir -p "$SNAP/docs"; cp -a "$D/docs/probe-results" "$SNAP/docs/probe-results"
 ln -s "$D/wine" "$SNAP/wine"
 # wexcomp too, as a link: c4_wex_protocol compares its protocol XML and sources with wexhost's and the driver's, and
 # skipped in every batch without it
