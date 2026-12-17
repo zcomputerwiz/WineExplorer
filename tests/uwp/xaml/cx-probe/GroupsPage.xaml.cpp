@@ -32,9 +32,11 @@ static void Texts(DependencyObject^ o, ListView^ list, std::vector<std::pair<dou
     for (int i = 0; i < Media::VisualTreeHelper::GetChildrenCount(o); i++) Texts(Media::VisualTreeHelper::GetChild(o, i), list, found);
 }
 
+static void Replace(Object^ items, std::initializer_list<Object^> by);
+
 static const int FIRST_STEPS = 20;      /* the steps in Step; those after them in MoreSteps */
 
-GroupsPage::GroupsPage() : step(0), second(false), code(false), choose(false)
+GroupsPage::GroupsPage() : step(0), second(false), code(false), choose(false), again(0)
 {
     InitializeComponent();
     source = Declared;
@@ -43,6 +45,7 @@ GroupsPage::GroupsPage() : step(0), second(false), code(false), choose(false)
         Log(L"groups selection changed, added " + (e->AddedItems->Size ? Text(e->AddedItems->GetAt(0)) : L"nothing") +
             L", removed " + (e->RemovedItems->Size ? Text(e->RemovedItems->GetAt(0)) : L"nothing"));
         if (choose && List->SelectedIndex == -1) { choose = false; List->SelectedIndex = 0; }
+        if (again) { again--; Replace(groups, { groups->GetAt(0), groups->GetAt(1) }); }
     });
     Loaded += ref new RoutedEventHandler([this](Object^, RoutedEventArgs^)
     {
@@ -262,8 +265,31 @@ void GroupsPage::MoreSteps()
     }
     case 66: groups->InsertAt(0, Group(L"c", 2)); break;
     case 67:
+    {
+        Anew(3, 3, 0, 4);
+        auto b = ItemsOf(1);
+        Replace(b, { b->GetAt(0), L"b2", b->GetAt(1) });
+        Replace(b, { b->GetAt(0), L"x", b->GetAt(2) });
+        break;
+    }
+    case 68:
+    {
+        Anew(3, 3, 0, 4);
+        auto old = groups;
+        groups = ref new Vector<Object^>();
+        groups->Append(Group(L"a", 3));
+        groups->Append(Group(L"b", 3));
+        ItemsOf(0)->SetAt(0, L"b2");
+        auto by = groups;
+        groups = old;
+        Replace(groups, { by->GetAt(0), by->GetAt(1) });
+        break;
+    }
+    case 69: Anew(3, 3, 0, -1); again = 3; List->SelectedIndex = 4; break;
+    case 70:
         Log(L"groups bound: " + (Bound->View ? Bound->View->Size.ToString() : L"no view") + L", its list " + Other->Items->Size.ToString());
         choose = false;
+        again = 0;
         source->Source = nullptr;
         break;
     }
@@ -288,7 +314,9 @@ void GroupsPage::Step(Object^, Object^)
         L"b2 selected, its group anew with another in its place", L"x2 selected, the group before anew with as many", L"the group before anew with fewer",
         L"b2 selected, all groups anew with equal items", L"b2 selected, the same groups in another order",
         L"all groups anew, the application selects the first", L"its group anew, the application selects the first",
-        L"b2 selected, its group anew with an equal item before it", L"insert a group before that", L"the end" };
+        L"b2 selected, its group anew with an equal item before it", L"insert a group before that",
+        L"the same, then another item in the list's place", L"b2 selected, all groups anew with an equal item first too",
+        L"select b2, the application replaces all groups by the same", L"the end" };
     if (second)
     {
         second = false;
