@@ -5412,16 +5412,28 @@ oc_on_disk first-session || fail "BXSRV-9: the settings of an account's first se
 el_down "$STD"
 ok st_first_session_without_a_user_hive_is_saved
 # the changes made here before the hand-over cannot be saved (the name is a link into a directory that does not exist):
-# the hive is not given, and it is once the save works, with the changes
+# the hive is not given, and it is once the save works, with the changes. A program that opened HKCU before that keeps the
+# old copy and writes to it afterwards, with no name below HKEY_USERS; its RegFlushKey must not save that copy either
 rm "$OCREG"; ln -s "/home/$STD/no-such-directory/user.reg" "$OCREG"
 el_up "$STD"
 wine_as "$STD" reg add 'HKCU\Software\WexOldLocal' /v v /d before-the-hand-over /f >/dev/null 2>&1 || fail "BXSRV-9: the local HKCU write"
+OCF="$ROOT/bxsrv9-late.out"; rm -f "$OCF"
+wine_as "$STD" "$ROOT/probes/tierprobe64.exe" hkcuflush 8000 late-local > "$OCF" 2>/dev/null &
+OCP=$!
+for i in $(seq 150); do grep -q '^ready' "$OCF" 2>/dev/null && break; sleep 0.1; done
+grep -q '^ready' "$OCF" || { cat "$OCF" >&2; fail "BXSRV-9: the program that opens HKCU early did not start"; }
 [ -L "$OCREG" ] || fail "BXSRV-9: the link in place of user.reg was replaced"
 rm "$OCREG"
 [ "$(oc_value WexOldLocal)" = before-the-hand-over ] || fail "BXSRV-9: a change made before the hand-over is lost with it"
 oc_on_disk before-the-hand-over || fail "BXSRV-9: the changes were not saved before the hand-over"
 wine_as "$STD" reg add 'HKCU\Software\WexOldAfter' /v v /d after-the-hand-over /f >/dev/null 2>&1 || fail "BXSRV-9: the HKCU write after the hand-over"
+! grep -q '^flush=' "$OCF" || fail "BXSRV-9: the early program wrote before the hand-over: the case does not test what it says"
+for i in $(seq 150); do grep -q '^flush=' "$OCF" && break; sleep 0.1; done
+grep -q '^flush=' "$OCF" || { cat "$OCF" >&2; fail "BXSRV-9: the early program did not write"; }
+[ "$(oc_value WexOldAfter)" = after-the-hand-over ] || fail "BXSRV-9: an early program's write changed the hive session 0 holds"
+echo "BXSRV-9: the early program's own late value: [$(oc_value WexT4Flush)] (lost until the routing)"
 el_down "$STD"
+wait "$OCP" 2>/dev/null || true
 oc_on_disk before-the-hand-over && oc_on_disk after-the-hand-over || fail "BXSRV-9: user.reg lacks a change made around the hand-over"
 ok st_changes_before_the_hand_over_go_with_the_user_hive
 cp -p "$ROOT/bxsrv9.reg" "$OCREG"
