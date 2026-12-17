@@ -11198,3 +11198,15 @@ Wine branch `claude/system-hkcu-private` (on `claude/hku-routing`); `server/regi
 - Two comments that said all three service profiles get the machine's default descriptor are corrected.
 - Test: `c3_std` and `s0_hku` in `scripts/test_sysrun_server.sh` (`sysrun_roles_probe.c`: `hkcu-secret`, `hkcu-child`,
   `hku-private`).
+
+## server: users cannot read the machine's private keys through the registry (BXSRV-11, 2026-12-17)
+
+Wine branch `claude/system-hkcu-private`; `server/registry.c` only, no protocol change.
+
+- `key_holds_secrets` also finds `\Registry\Machine\Software\Wine\Crypto` and `...\Credential Manager`, and the same below
+  `Software\Wow6432Node`, where 32-bit programs' machine key sets are. SYSTEM and Administrators have full control, nobody
+  else has access, in a user's server and in session 0. `rsaenh` and `dssenh` are not changed: they turn the refusal into
+  `NTE_BAD_KEYSET`, as Windows does.
+- Deviation from Windows: administrators can use a key set that SYSTEM made.
+- Not covered: the hive's file, which users can read (BXSRV-14).
+- Test: `s0_hku` in `scripts/test_sysrun_server.sh`, with `scripts/machine-keyset-probe.c`.

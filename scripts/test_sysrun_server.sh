@@ -5798,6 +5798,57 @@ s0_wine "${HK}64.exe" dacl '.DEFAULT\Software\Wine\Credential Manager' '.DEFAULT
 s0_wine reg delete 'HKU\.DEFAULT\Software\Wine\Credential Manager' /f >/dev/null || true
 [ "$(grep -c '^dacl .*=D:.*;;;SY)' "$ROOT/hksecret.txt")" = 2 ] && ! grep -q ';;;\(BU\|WD\|AU\|IU\))' "$ROOT/hksecret.txt" ||
     { cat "$ROOT/hksecret.txt" >&2; fail "BXSRV-10: users can read credentials in HKU\\.DEFAULT"; }
+# BXSRV-11: machine key sets (CRYPT_MACHINE_KEYSET) are in HKLM\Software\Wine\Crypto, and below Wow6432Node for 32-bit
+# programs. SYSTEM and an elevated administrator each make and use one (SYSTEM opens the
+# administrator's too, but cannot decrypt its key: crypt32 goes by the user name, BXSRV-12); a standard user gets NTE_BAD_KEYSET,
+# as on Windows 10 (scripts/machine-keyset-probe.c ran there); the rest of HKLM\Software\Wine stays readable
+MK="$ROOT/probes/mkprobe"
+x86_64-w64-mingw32-gcc -O2 -Wall -o "${MK}64.exe" "$SRC/scripts/machine-keyset-probe.c" -ladvapi32 &&
+    i686-w64-mingw32-gcc -O2 -Wall -o "${MK}32.exe" "$SRC/scripts/machine-keyset-probe.c" -ladvapi32 || fail "BXSRV-11: cannot build the probe"
+chmod 0755 "${MK}64.exe" "${MK}32.exe"
+: > "$ROOT/mk.txt"
+for w in 64 32; do
+    dir=system32; [ $w = 64 ] || dir=syswow64
+    for t in rsa dss; do
+        s0_wine "$MK$w.exe" create $t WexMkSys$w | tr -d '\r' >> "$ROOT/mk.txt" || true
+        hk_elev mkelev.txt $dir "$(winpath "$MK$w.exe") create $t WexMkElev$w"; cat "$ROOT/mkelev.txt" >> "$ROOT/mk.txt"
+        for n in WexMkSys$w WexMkElev$w; do
+            grep -qx "create $t $n generate=0" "$ROOT/mk.txt" || { cat "$ROOT/mk.txt" >&2; fail "BXSRV-11: $n ($t) is not made"; }
+            out="$(s0_wine "$MK$w.exe" open $t $n | tr -d '\r')" || true
+            grep -qx "open $t $n acquire=0" <<<"$out" || { echo "$out" >&2; fail "BXSRV-11: SYSTEM cannot open $n ($t)"; }
+            [ $n = WexMkSys$w ] || { hk_elev mkelev.txt $dir "$(winpath "$MK$w.exe") open $t $n"; out="$(cat "$ROOT/mkelev.txt")"; }
+            grep -qx "open $t $n export=0" <<<"$out" || { echo "$out" >&2; fail "BXSRV-11: the maker of $n ($t) cannot use it"; }
+        done
+    done
+done
+prefix_server_env "$STD" -k 2>/dev/null || true; prefix_server_env "$STD" -w
+for w in 64 32; do
+    for t in rsa dss; do
+        for n in WexMkSys$w WexMkElev$w; do
+            out="$(wine_as "$STD" "$MK$w.exe" open $t $n 2>/dev/null | tr -d '\r')" || true
+            [ "$out" = "open $t $n acquire=80090016" ] || { echo "$out" >&2; fail "BXSRV-11: a user can open $n ($t)"; }
+        done
+    done
+done
+for k in 'HKLM\Software\Wine\Crypto' 'HKLM\Software\Wow6432Node\Wine\Crypto'; do
+    s0_wine reg query "$k" >/dev/null || fail "BXSRV-11: no $k in session 0"
+    ! as_wine "$STD" 'C:\windows\system32\reg.exe' query "$k\\RSA" >/dev/null 2>&1 || fail "BXSRV-11: a user reads $k"
+    ! as_wine "$STD" 'C:\windows\system32\reg.exe' add "$k\\RSA\\WexMkUser" /f >/dev/null 2>&1 || fail "BXSRV-11: a user writes $k"
+done
+as_wine "$STD" 'C:\windows\system32\reg.exe' query 'HKLM\Software\Wine' >/dev/null 2>&1 || fail "BXSRV-11: a user cannot read HKLM\\Software\\Wine"
+ok st_machine_key_sets_are_closed_to_users
+# the same key sets in the machine root's file, read by the same user without Wine (session 0 saves every 30 s)
+for i in $(seq 1 45); do grep -q 'Crypto.*WexMkElev32' "$M/system.reg" && break; sleep 1; done
+echo "BXSRV-14: $(stat -c '%a %U:%G' "$M/system.reg" "$M/user.reg" | tr '\n' ' ')"
+echo "BXSRV-14: key sets that $STD reads in system.reg: $(runuser -u "$STD" -- grep -c '^\[Software.*Crypto.*WexMk' "$M/system.reg" || true)," \
+     "with key data: $(runuser -u "$STD" -- grep -A4 '^\[Software.*Crypto.*WexMk' "$M/system.reg" | grep -c 'SignatureKeyPair"=hex' || true)"
+echo "BXSRV-14: keys of SYSTEM's HKCU that $STD reads in user.reg: $(runuser -u "$STD" -- grep -c '^\[Software' "$M/user.reg" || true)"
+for w in 64 32; do for t in rsa dss; do for n in WexMkSys$w WexMkElev$w; do
+    s0_wine "$MK$w.exe" delete $t $n >/dev/null || true
+done; done; done
+for k in 'HKLM\Software\Wine\Crypto' 'HKLM\Software\Wow6432Node\Wine\Crypto'; do
+    ! s0_wine reg query "$k" /s | grep WexMk || fail "BXSRV-11: a key set is left"
+done
 s0_wine "${HK}64.exe" dacl .DEFAULT '.DEFAULT\Software\WexHkDef' S-1-5-18 'S-1-5-18\Software' 'S-1-5-18\Software\WexHkSys' \
     WexHkOther 'WexHkOther\Sub' |
     tr -d '\r' > "$ROOT/hkdacl.txt"
