@@ -91,4 +91,14 @@ it turns #E6E6E6 in the light theme, in the first list and in the one that only 
 same; in the dark theme #191919 on black there (not recorded on Windows). In the lab guest a click took about 3.4 s with the XamlShim that looked for equal values, and 0.1 to
 0.25 s with the one that remembers the application's objects. Compare builds on one machine only.
 
+## Tiles session
+
+With `LocalState\tiles.txt` it runs `TileProbe.cpp`: three `GridView`s of four tiles, texts, grey squares and grey squares with a
+multiple selection. The pointer and the keys come from outside, with a picture after each step; the log has the place of each
+tile and the changes of the selection and the focus. `expected-windows-tiles.txt` is the log of Windows 10 19045 for this order:
+point at, press, release, press and release square 1; Right; click square 2; click text 1; click squares 0 and 2 of the last view; Right; Escape.
+In its pictures (light theme, accent #0078D7) every mark is an outline of 2 pixels inside the tile, over the content: pointer over
+#E6E6E6 on white, selected #0078D7, selected with the pointer over #66AEE7 on white. With the keyboard's focus a black
+rectangle of 2 pixels is around the tile and the accent outline stays; a click takes only the black one away (BXAML-20).
+
 Windows suspends a probe that is behind other windows after some seconds: run it in front, or in a virtual machine.
