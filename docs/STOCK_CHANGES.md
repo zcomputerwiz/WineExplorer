@@ -8709,8 +8709,8 @@ Design: docs/SESSION0_USER_LAUNCH.md (draft 2, the review's A1, C1 to C4, the im
   variables pass).
 - `programs/services/launch.c` (new), `services.c`, `services.h`, `Makefile.in`: the session's service manager
   collects launches: the image only from the shared machine trees and the file session 0 named, the user's own logon
-  token, the user's environment (CreateEnvironmentBlock, then the profile variables from the user's name; a
-  service's `lpEnvironment` is ignored), the working directory in the user's view, `NtCreateUserProcess` suspended.
+  token, the user's environment (CreateEnvironmentBlock, then each profile variable the block lacks, from its
+  USERPROFILE when ProfileList gave one (B221), else from the user's name; a service's `lpEnvironment` is ignored), the working directory in the user's view, `NtCreateUserProcess` suspended.
 - The audit's Event Log side (R4, A2): `server/session0_xproc.c` keeps each launch's outcome in a ring of numbered
   records (`launch_audit_*`, at most 64) and answers the new request `get_session_launch_audit` (the first record
   numbered above the reader's cursor, never removed; SYSTEM with SeTcbPrivilege in session 0 only);

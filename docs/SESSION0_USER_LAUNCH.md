@@ -199,7 +199,10 @@ Where the code differs from what draft 2 assumed; the design's intent is unchang
   block is always used (Windows would hand a caller that passes none its own environment, so this is stricter).
   Nothing of the service's environment passes on this path, so there is nothing to sanitise, and `launch_prep`
   stays as it is: no shared `launch_env.c`, no change to its lab gating. The working directory and image rules are
-  in `programs/services/launch.c`.
+  in `programs/services/launch.c`. The block lacks the profile variables the user's Volatile Environment gives its
+  own programs; `env_add_profile` adds each one the block lacks (USERNAME, USERPROFILE, HOMEDRIVE, HOMEPATH,
+  APPDATA, LOCALAPPDATA), from the block's own USERPROFILE when it has one (a profile registered in ProfileList,
+  B221), else from the profiles directory and the session user's name.
 - **The thread stand-in carries exactly one resume.** Wine's kernelbase creates every process suspended and calls
   `NtResumeThread` itself unless the caller asked for `CREATE_SUSPENDED`; that call is the one `WEX_LAUNCH_RESUME`
   for ordinary callers, and the caller's first `ResumeThread` is it for a `CREATE_SUSPENDED` caller. Any further
