@@ -5191,11 +5191,14 @@ else
     b303_temp 'C:\windows\system32\wexb303a'
     el_temp_case c7_msi_b303_missing_system32_temp_falls_back 'C:\windows\temp'
     grep -qF "$B221_FALLBACK_LOG" "$EL/broker.log" || { cat "$EL/broker.log" >&2; fail "B303: the fallback was not logged"; }
+    # the profile's temp is absent in this fixture, so the fallback alone proves nothing: the log must name the set path
+    grep -qF 'TEMP (C:\windows\system32\wexb303a)' "$EL/broker.log" || { cat "$EL/broker.log" >&2; fail "B303: the broker did not see the TEMP that was set"; }
     [ ! -e "$SYS32/wexb303a" ] || { ls -ld "$SYS32/wexb303a" >&2; fail "B303: the broker created the user's TEMP in system32"; }
     ok c7_msi_b303_missing_system32_temp_falls_back_and_creates_nothing
     run_as "$ADM" ln -sfn "$SYS32" "/home/$ADM/wexel/b303link"
     b303_temp "Z:\\home\\$ADM\\wexel\\b303link\\wexb303b"
     el_temp_case c7_msi_b303_temp_through_a_link_falls_back 'C:\windows\temp'
+    grep -qF "TEMP (Z:\\home\\$ADM\\wexel\\b303link\\wexb303b)" "$EL/broker.log" || { cat "$EL/broker.log" >&2; fail "B303: the broker did not see the TEMP that was set (link)"; }
     [ ! -e "$SYS32/wexb303b" ] || { ls -ld "$SYS32/wexb303b" >&2; fail "B303: the broker created a folder through the user's link"; }
     rm -f "/home/$ADM/wexel/b303link"
     ok c7_msi_b303_temp_through_a_link_falls_back_and_creates_nothing
