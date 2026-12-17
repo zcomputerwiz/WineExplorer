@@ -10816,6 +10816,21 @@ it skips when HKCU\Environment already holds the expand strings, as a template p
 an account that never logs on then had TEMP naming a folder nobody made (suite section c7_msi, a per-machine MSI by
 `wexadm`). Windows has the folder before the first program, from the default profile. Wine branch `claude/b221-tempdir`.
 
+## userenv: CreateEnvironmentBlock takes a token's profile from ProfileList by SID first (B221, 2026-12-16)
+
+`dlls/userenv/userenv_main.c` `CreateEnvironmentBlock` named the profile of a token as ProfilesDirectory plus the account
+name, and a process that cannot name the account (advapi32's LookupAccountSidW resolves the SID of the caller's own token
+only; the elevation broker is SYSTEM in session 0 and builds the block of the requester's linked token) set no USERPROFILE
+and no USERNAME. The user's expand-string TEMP (`%USERPROFILE%\AppData\Local\Temp`, which a template prefix holds, as
+Windows' Default profile does) then stayed literal in the elevated process and an elevated per-machine MSI returned 1627.
+Now `HKLM\Software\Microsoft\Windows NT\CurrentVersion\ProfileList\<sid>\ProfileImagePath` is read first, as on Windows
+(GetUserProfileDirectory, CreateEnvironmentBlock); the name plus ProfilesDirectory is the fallback when the SID has no
+entry, which keeps the behaviour for tokens whose name resolves and have no entry. USERNAME stays unset when the name
+cannot be resolved. The user's Volatile Environment still wins for USERPROFILE. Test: `test_profile_list_env` in
+`dlls/userenv/tests/userenv.c` (the own token's entry set to a made-up path, an expand-string value of HKCU\Environment
+follows it; fails without the change: 304 tests, 0 failures with it, x86_64 and i386). Not covered by a test: a SID with
+no entry and no name (needs a foreign token). Wine branch `claude/b221-envblock`.
+
 ## B284: session 0 reaches ncalrpc endpoints in users' sessions (2026-12-15)
 
 Design: docs/SESSION0_REVERSE_PIPES.md (draft 6). Wine branch `claude/b284-reverse-pipes` off development 0b010a30.

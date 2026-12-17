@@ -42,6 +42,13 @@ if [ "$DOMAIN_ACCOUNT" = 1 ]; then
     # (it honours DBUS_SYSTEM_BUS_ADDRESS, LD_* and more).
     env -i PATH="$PATH" busctl --system --timeout=3 call org.freedesktop.Accounts /org/freedesktop/Accounts org.freedesktop.Accounts CacheUser s "$PAM_USER" >/dev/null 2>&1 || true
 fi
+# the account's profile in session 0's ProfileList (B221), so that a service building the environment of this user's
+# token (the elevation broker) finds the profile; one line of the registry when it is missing, at once when it is
+# there. Bounded, and the logon goes on whatever happens.
+WEX_REGISTER_PROFILES=/usr/local/sbin/wex-register-profiles.sh
+if [ -x "$WEX_REGISTER_PROFILES" ]; then
+    timeout -k 5 30 env -i PATH="$PATH" "$WEX_REGISTER_PROFILES" "$PAM_USER" >/dev/null 2>&1 </dev/null || true
+fi
 # the user's policy before the session, bounded; whatever happens, the logon goes on
 if [ -x "$WEX_GPUPDATE" ]; then
     started=$(date +%s)
