@@ -35,6 +35,6 @@ namespace XamlProbe
         Platform::Collections::Vector<Platform::Object^>^ groups;
         Windows::UI::Xaml::Data::CollectionViewSource^ source;
         int step;
-        bool second, code;      /* code: the second round, with a CollectionViewSource made in code */
+        bool second, code, choose;      /* code: the second round, with a CollectionViewSource made in code */
     };
 }

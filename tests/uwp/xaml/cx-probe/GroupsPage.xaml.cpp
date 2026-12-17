@@ -34,14 +34,15 @@ static void Texts(DependencyObject^ o, ListView^ list, std::vector<std::pair<dou
 
 static const int FIRST_STEPS = 20;      /* the steps in Step; those after them in MoreSteps */
 
-GroupsPage::GroupsPage() : step(0), second(false), code(false)
+GroupsPage::GroupsPage() : step(0), second(false), code(false), choose(false)
 {
     InitializeComponent();
     source = Declared;
-    List->SelectionChanged += ref new SelectionChangedEventHandler([](Object^, SelectionChangedEventArgs^ e)
+    List->SelectionChanged += ref new SelectionChangedEventHandler([this](Object^, SelectionChangedEventArgs^ e)
     {
         Log(L"groups selection changed, added " + (e->AddedItems->Size ? Text(e->AddedItems->GetAt(0)) : L"nothing") +
             L", removed " + (e->RemovedItems->Size ? Text(e->RemovedItems->GetAt(0)) : L"nothing"));
+        if (choose && List->SelectedIndex == -1) { choose = false; List->SelectedIndex = 0; }
     });
     Loaded += ref new RoutedEventHandler([this](Object^, RoutedEventArgs^)
     {
@@ -201,8 +202,34 @@ void GroupsPage::MoreSteps()
         Log(L"groups bound: " + (Bound->View ? Bound->View->Size.ToString() : L"no view") + L", its list " + Other->Items->Size.ToString());
         break;
     case 49:
-        Log(L"groups bound: " + (Bound->View ? Bound->View->Size.ToString() : L"no view") + L", its list " + Other->Items->Size.ToString());
         List->IsSynchronizedWithCurrentItem = nullptr;
+        Anew(0, 3, 3, -1);
+        groups->InsertAt(0, Group(L"e", 0));
+        List->SelectedIndex = 2;
+        break;
+    case 50: ItemsOf(1)->RemoveAt(1); break;
+    case 51: ItemsOf(2)->Clear(); break;
+    case 52:
+    {
+        auto same = ref new Array<Object^>(3);
+        same[0] = L"b1"; same[1] = L"b3"; same[2] = L"b4";
+        safe_cast<Vector<Object^>^>(ItemsOf(1))->ReplaceAll(same);
+        break;
+    }
+    case 53:
+    {
+        List->SelectedIndex = 1;
+        auto same = ref new Array<Object^>(4);
+        for (int i = 0; i < 3; i++) same[i] = groups->GetAt(i);
+        same[3] = Group(L"d", 1);
+        groups->ReplaceAll(same);
+        break;
+    }
+    case 54: Anew(3, 3, 0, 4); break;
+    case 55: choose = true; groups->RemoveAt(1); break;
+    case 56:
+        Log(L"groups bound: " + (Bound->View ? Bound->View->Size.ToString() : L"no view") + L", its list " + Other->Items->Size.ToString());
+        choose = false;
         source->Source = nullptr;
         break;
     }
@@ -220,7 +247,9 @@ void GroupsPage::Step(Object^, Object^)
         L"empty its group", L"select the first", L"replace its group", L"an empty source", L"append a filled group", L"append an item",
         L"current to an item that is not there", L"current past the last", L"current before the first", L"write to the view",
         L"multiple, a new source", L"insert before", L"extended, a new source", L"no selection, a new source", L"insert before, no selection",
-        L"not synchronized, a new source", L"select, not synchronized", L"current to 2, not synchronized", L"a view without a list", L"a bound source", L"the end" };
+        L"not synchronized, a new source", L"select, not synchronized", L"current to 2, not synchronized", L"a view without a list", L"a bound source",
+        L"an empty group first, b3 selected", L"remove an item after the empty group", L"empty the group after", L"its group anew with one more",
+        L"all groups anew with one more", L"two groups, b2 selected again", L"remove its group, the application selects the first", L"the end" };
     if (second)
     {
         second = false;

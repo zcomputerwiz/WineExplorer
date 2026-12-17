@@ -188,10 +188,41 @@ groups == a bound source
 groups bound: 6, its list 6
 groups now: view 6 items, current 2 a3, groups 3 3; list 6 items, selected 4 b2, shows [a] a1 a2 a3 [b] b1 b2 b3; 1 chosen, marked b2
 groups then: view 6 items, current 2 a3, groups 3 3; list 6 items, selected 4 b2, shows [a] a1 a2 a3 [b] b1 b2 b3; 1 chosen, marked b2
-groups == the end
-groups bound: 6, its list 6
+groups == an empty group first, b3 selected
 groups selection changed, added a3, removed b2
 groups selection changed, added nothing, removed a3
+groups selection changed, added b1, removed nothing
+groups selection changed, added b3, removed b1
+groups now: view 6 items, current 2 b3, groups 0 3 3; list 6 items, selected 2 b3, shows; 1 chosen, marked
+groups then: view 6 items, current 2 b3, groups 0 3 3; list 6 items, selected 2 b3, shows [e] [b] b1 b2 b3 [c] c1 c2 c3; 1 chosen, marked b3
+groups == remove an item after the empty group
+groups now: view 5 items, current 1 b3, groups 0 2 3; list 5 items, selected 1 b3, shows [e] [b] b1 b3 [c] c1 c2 c3; 1 chosen, marked b3
+groups then: view 5 items, current 1 b3, groups 0 2 3; list 5 items, selected 1 b3, shows [e] [b] b1 b3 [c] c1 c2 c3; 1 chosen, marked b3
+groups == empty the group after
+groups now: view 2 items, current 1 b3, groups 0 2 0; list 2 items, selected 1 b3, shows [e] [b] b1 b3 [c]; 1 chosen, marked b3
+groups then: view 2 items, current 1 b3, groups 0 2 0; list 2 items, selected 1 b3, shows [e] [b] b1 b3 [c]; 1 chosen, marked b3
+groups == its group anew with one more
+groups selection changed, added b1, removed b3
+groups now: view 3 items, current 0 b1, groups 0 3 0; list 3 items, selected 0 b1, shows [e] [b] [c]; 1 chosen, marked
+groups then: view 3 items, current 0 b1, groups 0 3 0; list 3 items, selected 0 b1, shows [e] [b] b1 b3 b4 [c]; 1 chosen, marked b1
+groups == all groups anew with one more
+groups selection changed, added b3, removed b1
+groups now: view 4 items, current 1 b3, groups 0 3 0 1; list 4 items, selected 1 b3, shows [e] [b] b1 b3 b4 [c]; 1 chosen, marked
+groups then: view 4 items, current 1 b3, groups 0 3 0 1; list 4 items, selected 1 b3, shows [e] [b] b1 b3 b4 [c] [d] d1; 1 chosen, marked b3
+groups == two groups, b2 selected again
+groups selection changed, added nothing, removed b3
+groups selection changed, added a1, removed nothing
+groups selection changed, added b2, removed a1
+groups now: view 6 items, current 4 b2, groups 3 3; list 6 items, selected 4 b2, shows; 1 chosen, marked
+groups then: view 6 items, current 4 b2, groups 3 3; list 6 items, selected 4 b2, shows [a] a1 a2 a3 [b] b1 b2 b3; 1 chosen, marked b2
+groups == remove its group, the application selects the first
+groups selection changed, added nothing, removed b2
+groups selection changed, added a1, removed nothing
+groups now: view 3 items, current 0 a1, groups 3; list 3 items, selected 0 a1, shows [a] a1 a2 a3 [b]; 1 chosen, marked a1
+groups then: view 3 items, current 0 a1, groups 3; list 3 items, selected 0 a1, shows [a] a1 a2 a3; 1 chosen, marked a1
+groups == the end
+groups bound: 6, its list 6
+groups selection changed, added nothing, removed a1
 groups now: no view; list 0 items, selected -1 null, shows; 0 chosen, marked
 groups then: no view; list 0 items, selected -1 null, shows; 0 chosen, marked
 groups == a CollectionViewSource made in code
@@ -385,9 +416,40 @@ groups == a bound source
 groups bound: 6, its list 6
 groups now: view 6 items, current 2 a3, groups 3 3; list 6 items, selected 4 b2, shows a1 a2 a3 b1 b2 b3; 1 chosen, marked b2
 groups then: view 6 items, current 2 a3, groups 3 3; list 6 items, selected 4 b2, shows a1 a2 a3 b1 b2 b3; 1 chosen, marked b2
+groups == an empty group first, b3 selected
+groups selection changed, added a3, removed b2
+groups selection changed, added nothing, removed a3
+groups selection changed, added b1, removed nothing
+groups selection changed, added b3, removed b1
+groups now: view 6 items, current 2 b3, groups 0 3 3; list 6 items, selected 2 b3, shows; 1 chosen, marked
+groups then: view 6 items, current 2 b3, groups 0 3 3; list 6 items, selected 2 b3, shows b1 b2 b3 c1 c2 c3; 1 chosen, marked b3
+groups == remove an item after the empty group
+groups now: view 5 items, current 1 b3, groups 0 2 3; list 5 items, selected 1 b3, shows b1 b3 c1 c2 c3; 1 chosen, marked b3
+groups then: view 5 items, current 1 b3, groups 0 2 3; list 5 items, selected 1 b3, shows b1 b3 c1 c2 c3; 1 chosen, marked b3
+groups == empty the group after
+groups now: view 2 items, current 1 b3, groups 0 2 0; list 2 items, selected 1 b3, shows b1 b3; 1 chosen, marked b3
+groups then: view 2 items, current 1 b3, groups 0 2 0; list 2 items, selected 1 b3, shows b1 b3; 1 chosen, marked b3
+groups == its group anew with one more
+groups selection changed, added b1, removed b3
+groups now: view 3 items, current 0 b1, groups 0 3 0; list 3 items, selected 0 b1, shows; 1 chosen, marked
+groups then: view 3 items, current 0 b1, groups 0 3 0; list 3 items, selected 0 b1, shows b1 b3 b4; 1 chosen, marked b1
+groups == all groups anew with one more
+groups selection changed, added b3, removed b1
+groups now: view 4 items, current 1 b3, groups 0 3 0 1; list 4 items, selected 1 b3, shows b1 b3 b4; 1 chosen, marked
+groups then: view 4 items, current 1 b3, groups 0 3 0 1; list 4 items, selected 1 b3, shows b1 b3 b4 d1; 1 chosen, marked b3
+groups == two groups, b2 selected again
+groups selection changed, added nothing, removed b3
+groups selection changed, added a1, removed nothing
+groups selection changed, added b2, removed a1
+groups now: view 6 items, current 4 b2, groups 3 3; list 6 items, selected 4 b2, shows; 1 chosen, marked
+groups then: view 6 items, current 4 b2, groups 3 3; list 6 items, selected 4 b2, shows a1 a2 a3 b1 b2 b3; 1 chosen, marked b2
+groups == remove its group, the application selects the first
+groups selection changed, added nothing, removed b2
+groups selection changed, added a1, removed nothing
+groups now: view 3 items, current 0 a1, groups 3; list 3 items, selected 0 a1, shows a1 a2 a3; 1 chosen, marked a1
+groups then: view 3 items, current 0 a1, groups 3; list 3 items, selected 0 a1, shows a1 a2 a3; 1 chosen, marked a1
 groups == the end
 groups bound: 6, its list 6
-groups selection changed, added a3, removed b2
-groups now: no view; list 6 items, selected 2 a3, shows a1 a2 a3 b1 b2 b3; 1 chosen, marked a3
-groups then: no view; list 6 items, selected 2 a3, shows a1 a2 a3 b1 b2 b3; 1 chosen, marked a3
+groups now: no view; list 3 items, selected 0 a1, shows a1 a2 a3; 1 chosen, marked a1
+groups then: no view; list 3 items, selected 0 a1, shows a1 a2 a3; 1 chosen, marked a1
 groups exit
