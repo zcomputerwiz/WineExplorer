@@ -11090,3 +11090,22 @@ exist: every equation was marked as wrong. With it, x^2 is drawn.
 - Why: `rpcrt4:server` fails now and then in that wait and has not been reproduced; the next failure should explain itself.
 - Test: `server` passes with no `B272` line on x86_64 and i386 (2553 checks, 0 failures, 54 in the server child); with
   the wait cut to 20 ms in a lab copy, both widths print the dump.
+
+## advapi32, ntdll, server: session 0 names every account of the accounts map (BSID-1, Wine branch `claude/sidname` 8a811418, 2026-12-16)
+
+Design: [SID_TO_NAME.md](SID_TO_NAME.md). `LookupAccountSidW` named only the SID of the caller's own token; a SYSTEM process
+in session 0 (the elevation broker, services) got 1332 for any other account, so `CreateEnvironmentBlock` had no
+`USERNAME` and permission dialogs showed raw SIDs.
+
+* **`server/protocol.def`, `server/token.c`, `server/accounts.c`:** new request `lookup_account_sid` (SID in, name and a
+  domain flag out). Session 0's server reads `accounts.map` (new `accounts_name_of_sid`, the twin of `accounts_own_sid`)
+  and answers only active records; a tombstone or an unmapped SID is `STATUS_NONE_MAPPED`; a server that is not session
+  0 answers `STATUS_NOT_SUPPORTED`. `SERVER_PROTOCOL_VERSION` goes up.
+* **`dlls/ntdll`:** private export `NtLookupWexAccountSid` (`-private`, PE `wine_server_call` as the other WineExplorer
+  exports, so WoW64 carries bytes only).
+* **`dlls/advapi32/security.c`:** after the well-known SIDs and the token's own SID, `LookupAccountSidW` asks the server:
+  `SidTypeUser`, domain the computer's name (the joined domain's flat name for a domain SID).
+* **Not done:** a limited program in a user's session asking for another user's SID still gets 1332 (needs the question
+  forwarded over the session link and a `WEX_SESSION0_VERSION` step).
+* Test: `test_LookupAccountSid_unmapped` in `dlls/advapi32/tests/security.c` (no failures of its own, x86_64 and i386);
+  the positive case is the suite's `s0_token` case `st_session0_names_every_account_of_the_map_by_sid`.
