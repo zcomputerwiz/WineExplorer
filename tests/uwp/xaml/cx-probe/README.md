@@ -20,3 +20,12 @@ and trusted in `LocalMachine\TrustedPeople`):
     start shell:AppsFolder\WineExplorer.XamlProbe_neb1jjyzpw9ht!App
 
 Expected output on Windows 11: `expected-windows.txt`. `Assets\` (blank logos) and `build\` are made by `build.ps1`.
+
+## Title bar session
+
+With a file `LocalState\titlebar.txt` the probe runs `TitleBarProbe.cpp` instead of the pages: a view extended into
+the title bar before it is shown, restored, extended again, resized and made full screen. Windows 10 19045 at 96 dpi:
+`expected-windows-titlebar.txt` (the `titlebar` lines of `xamlprobe.txt`; its full screen size is the lab VM's
+1024x768). Differences on Wine (x64 and x86 alike): the default window is larger, the client area grows by the standard
+frame's 8x34 and not only by the strip's height, `TryResizeView` gives 700x500 and not 700x499, the content's layout
+comes after the events, and `TryEnterFullScreenMode` returns no.

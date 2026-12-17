@@ -1,0 +1,42 @@
+titlebar before activate: extend yes, visible no, height 0, insets 0 0, bounds 800x600, visible bounds 800x600 below 0, content 0x0
+titlebar after activate: extend yes, visible no, height 0, insets 0 0, bounds 800x600, visible bounds 800x600 below 0, content 0x0
+titlebar metrics changed, args null: extend yes, visible no, height 32, insets 0 188, bounds 800x600, visible bounds 800x600 below 0, content 800x600
+titlebar size changed 800x632
+titlebar visible changed, args null: extend yes, visible yes, height 32, insets 0 188, bounds 800x632, visible bounds 800x632 below 0, content 800x632
+titlebar visible changed, args null: extend yes, visible yes, height 32, insets 0 188, bounds 800x632, visible bounds 800x632 below 0, content 800x632
+titlebar step 0: extend yes, visible yes, height 32, insets 0 188, bounds 800x632, visible bounds 800x632 below 0, content 800x632
+titlebar restore
+titlebar now extend no, visible yes, height 32, insets 0 188, bounds 800x632, visible bounds 800x632 below 0, content 800x632
+titlebar size changed 800x600
+titlebar metrics changed, args null: extend no, visible yes, height 0, insets 0 0, bounds 800x600, visible bounds 800x600 below 0, content 800x632
+titlebar visible changed, args null: extend no, visible yes, height 0, insets 0 0, bounds 800x600, visible bounds 800x600 below 0, content 800x600
+titlebar step 1: extend no, visible yes, height 0, insets 0 0, bounds 800x600, visible bounds 800x600 below 0, content 800x600
+titlebar extend
+titlebar now extend yes, visible yes, height 0, insets 0 0, bounds 800x600, visible bounds 800x600 below 0, content 800x600
+titlebar size changed 800x632
+titlebar metrics changed, args null: extend yes, visible yes, height 32, insets 0 188, bounds 800x632, visible bounds 800x632 below 0, content 800x632
+titlebar visible changed, args null: extend yes, visible yes, height 32, insets 0 188, bounds 800x632, visible bounds 800x632 below 0, content 800x632
+titlebar step 2: extend yes, visible yes, height 32, insets 0 188, bounds 800x632, visible bounds 800x632 below 0, content 800x632
+titlebar extend again
+titlebar now extend yes, visible yes, height 32, insets 0 188, bounds 800x632, visible bounds 800x632 below 0, content 800x632
+titlebar step 3: extend yes, visible yes, height 32, insets 0 188, bounds 800x632, visible bounds 800x632 below 0, content 800x632
+titlebar resize 700x500 yes
+titlebar size changed 700x499
+titlebar step 4: extend yes, visible yes, height 32, insets 0 188, bounds 700x499, visible bounds 700x499 below 0, content 700x499
+titlebar full screen yes
+titlebar size changed 700x499
+titlebar size changed 716x507
+titlebar size changed 716x508
+titlebar size changed 1024x768
+titlebar visible changed, args null: extend yes, visible no, height 32, insets 0 188, bounds 1024x768, visible bounds 1024x768 below 0, content 1024x768
+titlebar step 5: extend yes, visible no, height 32, insets 0 188, bounds 1024x768, visible bounds 1024x768 below 0, content 1024x768
+titlebar leave full screen
+titlebar size changed 1024x768
+titlebar size changed 1008x760
+titlebar size changed 1008x759
+titlebar size changed 700x499
+titlebar visible changed, args null: extend yes, visible yes, height 32, insets 0 188, bounds 700x499, visible bounds 700x499 below 0, content 1008x759
+titlebar step 6: extend yes, visible yes, height 32, insets 0 188, bounds 700x499, visible bounds 700x499 below 0, content 700x499
+titlebar no element
+titlebar step 7: extend yes, visible yes, height 32, insets 0 188, bounds 700x499, visible bounds 700x499 below 0, content 700x499
+titlebar exit

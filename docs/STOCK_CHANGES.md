@@ -11072,3 +11072,16 @@ exist: every equation was marked as wrong. With it, x^2 is drawn.
 - Test: `test_open_properties` in `dlls/ieframe/tests/intshcut.c`. `intshcut` has 316 checks, 0 failures, on x86_64 and
   i386 and on Windows 11 x64 and x86. The `ie` and `webbrowser` tests need Gecko, which the lab prefix does not have; they
   fail there in the same way with and without the change.
+
+## twinapi.appcore: a view extended into the title bar (UWP, Wine branch `claude/extended-title-bar`, 2026-12-16)
+
+Measured on Windows 10 19045 (`tests/uwp/xaml/cx-probe`, title bar session). Without a XAML host that says it draws the
+caption buttons (XamlShim, registered message `WineCoreTitleBar` to the CoreWindow) the window keeps its standard frame.
+
+- `dlls/twinapi.appcore/title_bar.c`: `CoreApplicationViewTitleBar` reports its metrics (height 32, right inset 188)
+  and raises `LayoutMetricsChanged` and `IsVisibleChanged`; the frame comes off the CoreWindow, whose edges still
+  resize it and whose maximized size is the work area; the button colours of `ApplicationViewTitleBar` go to the host.
+- `dlls/twinapi.appcore/application_view.c`, `private.h`: the CoreWindow of the calling thread is shared with the title
+  bar; `ApplicationView.VisibleBounds` has the origin of `CoreWindow.Bounds` (was 0,0).
+- `dlls/combase/roapi.c`, `combase.spec`: `RoUnregisterForApartmentShutdown` is a stub that succeeds (was missing, which
+  ended a C++/CX application with an error when it exited).
