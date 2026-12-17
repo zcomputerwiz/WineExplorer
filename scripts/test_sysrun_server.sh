@@ -7987,7 +7987,10 @@ for b in 64 32; do
     [ "$(grep '^group ' "$R" | sort)" = "$(grep '^group ' "$(ul_out self)" | sort)" ] ||
         { diff <(grep '^group ' "$(ul_out self)" | sort) <(grep '^group ' "$R" | sort) >&2; fail "ul_launch_groups_equal_users_$b"; }
     ok "ul_launch_groups_equal_users_$b"
-    # the environment is the user's own (CreateEnvironmentBlock, then the profile variables as ntdll gives them)
+    # the environment is the user's own (CreateEnvironmentBlock, then the profile variables as ntdll gives them).
+    # Both of services.exe's paths: with the profiles registered (B221, the default) the block's USERPROFILE comes
+    # from ProfileList and the rest is added from it (APPDATA, LOCALAPPDATA and USERNAME were missing then, until
+    # env_add_profile filled each one on its own); with WEX_B221_NO_PROFILES=1 all come from the user's name
     for v in USERPROFILE APPDATA LOCALAPPDATA USERNAME; do
         [ "$(grep "^env $v " "$R")" = "$(grep "^env $v " "$(ul_out self)")" ] ||
             { grep '^env' "$R" "$(ul_out self)" >&2; fail "ul_launch_env_is_the_users_$b"; }
