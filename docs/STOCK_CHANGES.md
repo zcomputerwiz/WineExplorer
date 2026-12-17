@@ -11123,6 +11123,8 @@ Measured on Windows 10 19045 (`tests/uwp/xaml/cx-probe`, full screen session, `e
 - `dlls/winewayland.drv/window.c`: `wayland_surface_reapply_maximized`, called from `WAYLAND_WindowPosChanged` for a window that was
   minimized: if it and the last configure are maximized and the sizes differ, that configure is applied again. Not for windows with
   the wex protocol, whose size the shell gives.
+- `wayland_configure_window` drops a configure that is applied again if the window was minimized or restored to normal since.
 - `dlls/winewayland.drv/wayland_surface.c`, `waylanddrv.h`: `wayland_surface_ack_current`; a configure remembers that it was
   acknowledged, because acknowledging it twice is a protocol error.
-- Test: `tests/uwp/lab-helpers/fullscreen-control.c` under labwc with a 40 pixel panel.
+- Test: `tests/uwp/lab-helpers/fullscreen-control.c` under labwc with a 40 pixel panel; built with RESTORE_TEST, and
+  `foreign-activate.c`, for activation by a taskbar and for the dropped configure (with the compositor stopped meanwhile).

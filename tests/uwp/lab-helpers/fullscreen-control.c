@@ -27,10 +27,36 @@
 
 static HWND hwnd;
 static int commands;   /* SC_RESTORE and SC_MAXIMIZE that the driver sent since the last line */
+static BOOL minimize_when_restored;
+
+static void signal_file( const char *what, int n )
+{
+    char name[32];
+    sprintf( name, "%s.%d", what, n );
+    CloseHandle( CreateFileA( name, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL ) );
+}
+
+/* the compositor answers nothing from here to signal_file( "cont", n ): its answers would replace what the driver posted */
+static void stop_compositor( int n )
+{
+    char name[32];
+    int i;
+    signal_file( "stop", n );
+    sprintf( name, "stopped.%d", n );
+    for (i = 0; i < 200 && GetFileAttributesA( name ) == INVALID_FILE_ATTRIBUTES; i++) Sleep( 10 );
+    if (i == 200) printf( "the compositor was not stopped\n" );
+}
 
 static LRESULT WINAPI proc( HWND w, UINT msg, WPARAM wp, LPARAM lp )
 {
     if (msg == WM_SYSCOMMAND && ((wp & 0xfff0) == SC_RESTORE || (wp & 0xfff0) == SC_MAXIMIZE)) commands++;
+    if (msg == WM_SIZE && wp == SIZE_MAXIMIZED && minimize_when_restored)
+    {
+        minimize_when_restored = FALSE;
+        stop_compositor( 0 );
+        ShowWindow( w, SW_MINIMIZE );
+        return 0;
+    }
     return DefWindowProcW( w, msg, wp, lp );
 }
 
@@ -80,6 +106,47 @@ int main(void)
     int i, wait;
 
     RegisterClassW( &wc );
+#ifdef HALF_TEST
+    /* a window rule maximizes the window in one direction when it is mapped; the program is not told */
+    {
+        hwnd = CreateWindowW( L"fsctl", L"fsctl", WS_OVERLAPPEDWINDOW, 100, 80, 500, 400, 0, 0, wc.hInstance, 0 );
+        ShowWindow( hwnd, SW_SHOW ); pump( 800 ); show( "one direction" );
+        style = GetWindowLongW( hwnd, GWL_STYLE ); GetWindowRect( hwnd, &r );
+        cover( style ); pump( 800 ); show( "  full screen" );
+        uncover( style, &r ); pump( 800 ); show( "  left" );
+        MoveWindow( hwnd, 60, 50, 420, 330, TRUE ); pump( 800 ); show( "  asks for another place" );
+        return 0;
+    }
+#endif
+#ifdef RESTORE_TEST
+    /* With the files min.N the program lets foreign-activate.c go on (title "fsctl"). A script in the session stops the
+     * compositor when stop.N appears, answers with stopped.N, and continues it when cont.N appears. */
+    /* minimized, and activated by the taskbar's side after that */
+    {
+        for (i = 0; i < 4; i++)
+        {
+            static const char *names[] = { "normal", "maximized", "full screen", "maximized, minimizes itself at once" };
+            hwnd = CreateWindowW( L"fsctl", L"fsctl", WS_OVERLAPPEDWINDOW, 100, 80, 500, 400, 0, 0, wc.hInstance, 0 );
+            ShowWindow( hwnd, i & 1 ? SW_MAXIMIZE : SW_SHOW ); SetForegroundWindow( hwnd ); pump( 300 );
+            if (i == 2) { cover( GetWindowLongW( hwnd, GWL_STYLE ) ); pump( 300 ); }
+            show( names[i] );
+            ShowWindow( hwnd, SW_MINIMIZE ); pump( 1000 ); show( "  minimized" );
+            minimize_when_restored = i == 3;
+            /* now the taskbar's side may go on: it waits for this file */
+            signal_file( "min", i );
+            pump( 3000 );
+            if (i == 3) { show( "  activated, compositor stopped" ); signal_file( "cont", 0 ); pump( 1500 ); }
+            show( "  activated by the taskbar" );
+            DestroyWindow( hwnd ); pump( 200 );
+        }
+        hwnd = CreateWindowW( L"fsctl", L"fsctl", WS_OVERLAPPEDWINDOW, 100, 80, 500, 400, 0, 0, wc.hInstance, 0 );
+        ShowWindow( hwnd, SW_MAXIMIZE ); pump( 500 ); ShowWindow( hwnd, SW_MINIMIZE ); pump( 500 ); show( "maximized, minimized" );
+        stop_compositor( 1 );
+        ShowWindow( hwnd, SW_RESTORE ); ShowWindow( hwnd, SW_RESTORE ); pump( 500 ); show( "  restored twice, stopped" );
+        signal_file( "cont", 1 ); pump( 1500 ); show( "  restored twice" );
+        return 0;
+    }
+#endif
     for (i = 0; i < 2; i++)
     {
         wait = i ? 1500 : 250;
@@ -101,6 +168,8 @@ int main(void)
         ShowWindow( hwnd, SW_MAXIMIZE ); pump( wait ); show( "maximized" );
         ShowWindow( hwnd, SW_MINIMIZE ); pump( wait ); show( "maximized, minimized" );
         ShowWindow( hwnd, SW_RESTORE ); pump( wait ); show( "maximized, restored" );
+        ShowWindow( hwnd, SW_MINIMIZE ); pump( wait );
+        ShowWindow( hwnd, SW_RESTORE ); ShowWindow( hwnd, SW_RESTORE ); pump( wait ); show( "maximized, restored twice" );
         ShowWindow( hwnd, SW_MAXIMIZE ); pump( wait ); show( "maximized again" );
         style = GetWindowLongW( hwnd, GWL_STYLE ); GetWindowRect( hwnd, &r );
         cover( style ); pump( wait ); show( "maximized: full" );
