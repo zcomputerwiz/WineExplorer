@@ -20,14 +20,16 @@ SIDs. `LookupAccountNameW` is the same the other way round (the caller's own nam
   `NetUserGetInfo` gets a SID through the accounts service's `WEXA_*` operations, which return name, full name, uid, type
   and lock state, **no SID** (`wexaccounts_proto.h`), and the "lookup the server already offers" of
   `LOCAL_USERS_DESIGN.md` is `lookup_account` (`server/accounts.c`): by name or uid, used by session 0's token code.
-- The map is read by **session 0's server** (`accounts.c`: `protected_directory`, `read_protected`, `parse_map` under
-  `sysrun_raise`; `accounts_own_sid(uid)` is the model: uid to SID). `/etc/wineexplorer/accounts.map` is 0640
-  `root:wexsys`: a user's own server cannot read it, only session 0's.
+- The map is read by the server under `sysrun_raise` (`accounts.c`: `protected_directory`, `read_protected`, `parse_map`;
+  `accounts_own_sid(uid)` is the model: uid to SID). `/etc/wineexplorer/accounts.map` is 0640 `root:wexsys`, and a
+  launcher-started user's server reads it too (`security_init_server_user` calls `accounts_own_sid`). So the question
+  is answered by session 0's server because the handler is guarded by `session0_server`, not because only it could read
+  the file.
 - The accounts service (`wexaccounts.exe`) forwards writes and reads to the root helper; it is no source of SIDs.
 
 ## Decision
 
-A new server request, `lookup_account_sid`, answered from the map by **session 0's server**; no LSA/SAM path in
+A new server request, `lookup_account_sid`, answered from the map by **session 0's server** (the guard is `session0_server`); no LSA/SAM path in
 `wexaccounts.exe` (it has no SIDs, would add a hop and a service that must be running).
 
 - Request: the SID (VARARG). Reply: `STATUS_SUCCESS` with the account name (UNICODE, as in the map, canonical case),
@@ -53,11 +55,31 @@ A new server request, `lookup_account_sid`, answered from the map by **session 0
   link.
 - Groups (`S-1-5-21-...-<RID>` of a domain group or the admin alias) are not in the map as accounts: unchanged.
 
+## Order inside LookupAccountSidW (review W1)
+
+In session 0 `WINEUSERNAME` is the Unix user of the server (wexsys), so two older answers never reached the map: the
+RID-1000 shortcut of the fixed machine SID, and the token's own SID (an elevated program has the requester's SID as its
+token user, so `LookupAccountSid` on itself and `GetUserNameW`, which uses it, said wexsys). After the well-known SIDs,
+a five-part `S-1-5-21` SID is asked of the server once and the status kept: SUCCESS uses the name; NOT_SUPPORTED (a
+user's own server) is today's code unchanged; NONE_MAPPED skips the RID-1000 shortcut (a tombstoned or absent legacy
+record gives 1332) but keeps the own-token answer, so a machine without a map still names its user. The fixed names of
+the table (Administrator, Guest, None, ...) stay for the fixed machine SID. For a domain account whose domain name is
+not known the domain is empty, never the computer's name.
+
 ## Windows behaviour to match (black box, to be confirmed on the Windows lab VM before the tests are frozen)
 
 Any local account by SID from a limited token and from SYSTEM; the domain output is the computer's NetBIOS name for a
 local account; `SidTypeUser`; a SID of a deleted account (and an unused RID) gives 1332; the account name keeps the case
 it was created with. Domain accounts keep the domain path of today.
+
+## Likely route for the deferred part
+
+A limited program in a user's session asking for another user's SID: the user's own server can read the map itself
+(see above), so it can answer from it without the session link or a `WEX_SESSION0_VERSION` step. That is a separate
+change with its own review; this one only lifts the `session0_server` guard there if the reviewer agrees. Windows lets
+a non-elevated user name other local accounts (black box on a Windows 11 lab VM, 2026-12-17: Administrator, Guest and
+the own account from a medium-integrity token give the name, the computer's name as domain and use 1; an unused RID
+gives 1332), so the deferred part is needed for parity.
 
 ## Tests
 

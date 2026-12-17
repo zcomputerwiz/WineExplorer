@@ -11098,14 +11098,14 @@ in session 0 (the elevation broker, services) got 1332 for any other account, so
 `USERNAME` and permission dialogs showed raw SIDs.
 
 * **`server/protocol.def`, `server/token.c`, `server/accounts.c`:** new request `lookup_account_sid` (SID in, name and a
-  domain flag out). Session 0's server reads `accounts.map` (new `accounts_name_of_sid`, the twin of `accounts_own_sid`)
+  domain flag out). The handler is guarded by `session0_server` (not by access to the map, which a user's server can read too); it reads `accounts.map` (new `accounts_name_of_sid`, the twin of `accounts_own_sid`)
   and answers only active records; a tombstone or an unmapped SID is `STATUS_NONE_MAPPED`; a server that is not session
   0 answers `STATUS_NOT_SUPPORTED`. `SERVER_PROTOCOL_VERSION` goes up.
 * **`dlls/ntdll`:** private export `NtLookupWexAccountSid` (`-private`, PE `wine_server_call` as the other WineExplorer
   exports, so WoW64 carries bytes only).
 * **`dlls/advapi32/security.c`:** after the well-known SIDs and the token's own SID, `LookupAccountSidW` asks the server:
   `SidTypeUser`, domain the computer's name (the joined domain's flat name for a domain SID).
-* **Not done:** a limited program in a user's session asking for another user's SID still gets 1332 (needs the question
-  forwarded over the session link and a `WEX_SESSION0_VERSION` step).
+* **Not done:** a limited program in a user's session asking for another user's SID still gets 1332 (a user's own server can read the map too, so lifting the guard there is the likely route, a separate change;
+  see the design note).
 * Test: `test_LookupAccountSid_unmapped` in `dlls/advapi32/tests/security.c` (no failures of its own, x86_64 and i386);
   the positive case is the suite's `s0_token` case `st_session0_names_every_account_of_the_map_by_sid`.

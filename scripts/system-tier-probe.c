@@ -129,6 +129,21 @@ int __cdecl wmain( int argc, WCHAR **argv )
         return 0;
     }
 
+    /* docs/SID_TO_NAME.md (review W1): GetUserName of this process's token */
+    if (argc == 2 && !lstrcmpW( argv[1], L"username" ))
+    {
+        WCHAR name[256];
+        DWORD size = sizeof(name) / sizeof(name[0]);
+
+        if (!GetUserNameW( name, &size ))
+        {
+            printf( "user=error%lu\n", GetLastError() );
+            return 1;
+        }
+        printf( "user=%ls\n", name );
+        return 0;
+    }
+
     /* docs/SID_TO_NAME.md: LookupAccountSid of a SID text; prints name=, domain=, use= or lookup=error<n> */
     if (argc == 3 && !lstrcmpW( argv[1], L"lookupsid" ))
     {
