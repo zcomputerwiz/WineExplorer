@@ -2,9 +2,9 @@
 
 # Names below HKEY_USERS go where the hive is (routing note)
 
-Status: draft 3, 2026-12-17. Reviewed: steps 1 and 2 may be built (BXSRV-9 and B260's remainder, branch
-`claude/hive-old-copy` here and in Wine); step 3 was changed for the review's R1 and R2 and waits for a second look; no
-code for it before that. Continues T4a ([SYSTEM_TIER_WORK_ORDERS.md](SYSTEM_TIER_WORK_ORDERS.md)) and answers BSID-2,
+Status: 2026-12-17. Reviewed in three rounds; steps 1 and 2 are approved for a batch, step 3 is written (branch
+`claude/hku-routing` here and in Wine) and its diff goes to the reviewer before its batch. Where it differs from the
+design below, "Step 3 as built" says so. Continues T4a ([SYSTEM_TIER_WORK_ORDERS.md](SYSTEM_TIER_WORK_ORDERS.md)) and answers BSID-2,
 BSID-3 and B302. Line numbers are Wine `d330d87b` (batch 1240).
 
 The steps, as the review numbers them: **step 1**, the old copy is never saved; **step 2**, the broker's variables;
@@ -310,13 +310,50 @@ In this order, each its own commit:
    clean end of the server; an elevated `set` with a user's `ProgramFiles` and `ComSpec`; and
    intl.cpl's "apply to the default user".
 
-## Questions for the second look
+## Step 3 as built
 
-1. Step 3c, point 1: is up to 5 s of waiting right for a program start while session 0 does not answer, or should it be
-   shorter? After it, the program runs with a local `HKCU` handle.
-2. Is one second between the server's attempts enough, with 2 s of blocking for each? Session 0's silence would then
-   still take two thirds of the user's server's time while programs keep asking. A hand-over that does not block the
-   server would be better, and is more work.
+The second look added S1 to S3; the rest came up while building.
 
-Decided in the first review: steps 1 and 2 go into the next batch; `PATHEXT` and `PSModulePath` stay the user's; the
-token's own SID keeps today's behaviour; loading a hive over the held SID is only noted.
+- **S1, a collision is checked.** An attempt that timed out is still handled when session 0 wakes up, so the hive may be
+  held for the same server's own earlier attempt. Session 0 replaces the holder when it is the same server process or
+  when its link has ended. The reverse order happens too: an abandoned attempt handled after the live one is dropped,
+  because its own link has ended. Only another running server's hold means "never".
+- **S2, one question per open**, not one per process, until the answer is final. A question for another user's path than
+  the held one is not asked.
+- **S3, the pause covers every request that can block.** It doubles from 1 s to 8 s after each unanswered one and ends
+  with the first answer. The design gated only the hand-over. The test showed that this is not enough: each program
+  start also asks for a registry channel, which blocked the server for 2 s of its own, and ten programs made it
+  answer nobody for 12 s. While session 0 is silent, `get_registry_channel` therefore returns `STATUS_RETRY`, and the
+  program waits in its own process, up to 15 s. A failure that session 0 answered costs little: only a program that asks
+  again waits 1 s.
+- **`wait` in the answer.** The 5 s of waiting are for a silent or restarting session 0. A failure that may last, such as
+  a `user.reg` that cannot be written, gives "not yet" without `wait`, else every program start would take 5 s longer.
+- **"Not yet" can carry a SID:** session 0 had the hive and has it no longer. Names of it stay session 0's and fail until
+  it is back, as the machine trees' do.
+- **`<SID>_Classes` was broken** in session 0, whose strings gave the link a wrong name. Nothing noticed, because `HKCR`
+  goes through `Software\Classes`. It works now, and `Software\Classes` exists from the start.
+- **`HKU\.DEFAULT` was not readable for other users** in session 0: it had the descriptor of a user's tree. Windows gives
+  Users read access (measured), and so does session 0 now. It mattered only once the names went there.
+
+Measured on wexgpo2, builds alternating under the timing lock (`old` is Wine `ee123767`):
+
+| | old | new |
+|---|---|---|
+| `reg query HKU\<own SID>\Environment` (300 runs each) | 103 ms | 98 ms |
+| `reg query HKCU\Environment` | 100 ms | 99 ms |
+| `reg query HKU\.DEFAULT\Environment` | 130 ms | 129 ms |
+| first program of a session (15 starts each) | 1.23 s | 1.22 s |
+
+With session 0 stopped for 12 s and ten programs starting, the user's server answers nobody for at most 2.0 s at a time,
+6.0 s in all.
+
+Open:
+
+- **Two servers of one user after session 0 restarts.** Both have had a hive or kept one; the one that kept its own stays
+  local for its life, so the first still gets it back.
+- **`TEMP` in the elevated block** becomes the user's live value. The fix is on B221's branch and must ship before step 3
+  or with it.
+
+Decided in the reviews: `PATHEXT` and `PSModulePath` stay the user's; the token's own SID keeps today's behaviour;
+loading a hive over the held SID is only noted; 5 s of waiting, once per process; a hand-over that does not block the
+server is not required.
