@@ -11130,8 +11130,10 @@ Wine branch `claude/hku-routing` (on `claude/hive-old-copy`); design `docs/REGIS
   and the asking server then keeps its own copy for its life. A hand-over whose server has given up is dropped.
 - **Server, the hive's keys** (`registry.c`): the link `<SID>_Classes` had a broken name in session 0 (`L""` strings have
   four bytes a character there), so no such key was found; `Software\Classes` is created with the hive, since the link
-  needs its target. In session 0 `HKU\.DEFAULT` and `HKU\S-1-5-18` have the machine's default descriptor (Users read),
-  as on Windows, not the user tree's.
+  needs its target. In session 0 `HKU\.DEFAULT` has the machine's default descriptor (Users read), as on Windows, not the
+  user tree's. `HKU\S-1-5-18`, SYSTEM's `HKCU`, stays unreadable for users: saved credentials and private keys are in it.
+- Known limit: while session 0 is silent, the thread that waits for a channel (up to 15 s) holds the registry mutex with
+  signals blocked, so the program's other threads cannot use session 0's keys and suspending that thread is delayed.
 - Not covered: values and notifications on a handle of the hive opened before the hand-over; `reg save HKU\<SID>`, which
   fails as `reg save HKCU` does.
 - Test: `s0_hku` in `scripts/test_sysrun_server.sh`, with `scripts/hku-routing-probe.c`.

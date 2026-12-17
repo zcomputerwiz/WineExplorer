@@ -5634,6 +5634,18 @@ for dir in system32 syswow64; do
     [ "$(hk_get "$STD" 'HKU\.DEFAULT\Software\WexHkDef' $dir $dir)" = by-elevated ] || fail "BSID-3 b $dir: another user's session does not see the write"
 done
 prefix_server_env "$STD" -k 2>/dev/null || true; prefix_server_env "$STD" -w   # the administrator's session stays up
+# session 0's descriptors below HKEY_USERS: every user reads .DEFAULT; nobody but SYSTEM and Administrators reads SYSTEM's
+# own HKCU, where saved credentials and private keys are, or a tree of another name
+s0_wine reg add 'HKU\S-1-5-18\Software\WexHkSys' /f >/dev/null || fail "BSID-3 b: session 0 cannot write SYSTEM's HKCU"
+s0_wine reg add 'HKU\WexHkOther\Sub' /f >/dev/null || fail "BSID-3 b: session 0 cannot write below HKEY_USERS"
+s0_wine "${HK}64.exe" dacl .DEFAULT '.DEFAULT\Software\WexHkDef' S-1-5-18 'S-1-5-18\Software' 'S-1-5-18\Software\WexHkSys' \
+    WexHkOther 'WexHkOther\Sub' |
+    tr -d '\r' > "$ROOT/hkdacl.txt"
+[ "$(grep -c '^dacl .*=D:.*;;;SY)' "$ROOT/hkdacl.txt")" = 7 ] || { cat "$ROOT/hkdacl.txt" >&2; fail "BSID-3 b: a descriptor could not be read"; }
+[ "$(grep -c '^dacl \.DEFAULT.*;;;BU)' "$ROOT/hkdacl.txt")" = 2 ] || { cat "$ROOT/hkdacl.txt" >&2; fail "BSID-3 b: Users cannot read HKU\\.DEFAULT in session 0"; }
+! grep -v '^dacl \.DEFAULT' "$ROOT/hkdacl.txt" | grep -q ';;;\(BU\|WD\|AU\|IU\))' || { cat "$ROOT/hkdacl.txt" >&2; fail "BSID-3 b: users can read more than HKU\\.DEFAULT in session 0"; }
+s0_wine reg delete 'HKU\S-1-5-18\Software\WexHkSys' /f >/dev/null || true
+s0_wine reg delete 'HKU\WexHkOther' /f >/dev/null || true
 ok st_hku_default_is_the_machines
 # c: the user's variables of this moment reach the next elevated block, without a new logon; the machine's stay the machine's
 wine_as "$ADM" reg add 'HKCU\Environment' /v WexHkEnv /d live /f >/dev/null 2>&1 || fail "BSID-3 c: the environment write"

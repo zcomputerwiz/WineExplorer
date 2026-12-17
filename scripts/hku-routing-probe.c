@@ -23,9 +23,11 @@
  *   probe hive NAME FILE   loads the registry file FILE as HKU\NAME, writes, reads, unloads; prints hive=<each error>
  *   probe latency MS       for MS ms, how long calls to this process's own server take: calls=, max_ms=, total over
  *                          100 ms as slow_ms=
+ *   probe dacl NAME...     the DACL of each HKU\NAME: dacl NAME=<SDDL>
  */
 
 #include <windows.h>
+#include <sddl.h>
 #include <stdio.h>
 #include <stdlib.h>
 
@@ -117,11 +119,43 @@ static int latency( DWORD ms )
     return 0;
 }
 
+static int dacl( const WCHAR *name )
+{
+    char buffer[4096];
+    DWORD size = sizeof(buffer);
+    WCHAR *sddl;
+    LSTATUS ret;
+    HKEY key;
+
+    if (!(ret = RegOpenKeyExW( HKEY_USERS, name, 0, READ_CONTROL, &key )))
+    {
+        ret = RegGetKeySecurity( key, DACL_SECURITY_INFORMATION, buffer, &size );
+        RegCloseKey( key );
+    }
+    if (!ret && !ConvertSecurityDescriptorToStringSecurityDescriptorW( buffer, SDDL_REVISION_1,
+                                                                      DACL_SECURITY_INFORMATION, &sddl, NULL ))
+        ret = GetLastError();
+    if (ret) printf( "dacl %ls=error%ld\n", name, ret );
+    else
+    {
+        printf( "dacl %ls=%ls\n", name, sddl );
+        LocalFree( sddl );
+    }
+    return 0;
+}
+
 int wmain( int argc, WCHAR **argv )
 {
     if (argc == 4 && !lstrcmpW( argv[1], L"late" )) return late( _wtoi( argv[2] ), argv[3] );
     if (argc == 4 && !lstrcmpW( argv[1], L"hive" )) return hive( argv[2], argv[3] );
     if (argc == 3 && !lstrcmpW( argv[1], L"latency" )) return latency( _wtoi( argv[2] ));
-    fprintf( stderr, "usage: late MS NAME | hive NAME FILE | latency MS\n" );
+    if (argc >= 3 && !lstrcmpW( argv[1], L"dacl" ))
+    {
+        int i;
+
+        for (i = 2; i < argc; i++) dacl( argv[i] );
+        return 0;
+    }
+    fprintf( stderr, "usage: late MS NAME | hive NAME FILE | latency MS | dacl NAME...\n" );
     return 2;
 }
