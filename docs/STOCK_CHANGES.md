@@ -11117,3 +11117,12 @@ Measured on Windows 10 19045 (`tests/uwp/xaml/cx-probe`, full screen session, `e
   activating it: the second press of the MinimizeAll script (Meta+Shift+D), and the taskbar's separate "toggle minimized" request. The
   window then shows while Wine still has it minimized; a click or Alt+Tab restores it.
 - Test: `tests/uwp/lab-helpers/fullscreen-control.c` under labwc, and activation through the foreign toplevel protocol.
+
+## winewayland: a restored maximized window gets the compositor's size (BXAML-8, Wine branch `claude/wayland-restore-maximized`, 2026-12-17)
+
+- `dlls/winewayland.drv/window.c`: `wayland_surface_reapply_maximized`, called from `WAYLAND_WindowPosChanged` for a window that was
+  minimized: if it and the last configure are maximized and the sizes differ, that configure is applied again. Not for windows with
+  the wex protocol, whose size the shell gives.
+- `dlls/winewayland.drv/wayland_surface.c`, `waylanddrv.h`: `wayland_surface_ack_current`; a configure remembers that it was
+  acknowledged, because acknowledging it twice is a protocol error.
+- Test: `tests/uwp/lab-helpers/fullscreen-control.c` under labwc with a 40 pixel panel.
