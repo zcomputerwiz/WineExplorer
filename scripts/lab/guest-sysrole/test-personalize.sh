@@ -32,7 +32,8 @@ def p(user, rest=''):
 user = ('[Environment] 1\n"TEMP"="' + p('wexsetup', bs + 'AppData' + bs + 'Local' + bs + 'Temp') + '"\n'
         '"KEEP"="x"\n\n'
         '[Software' + bs + 'Microsoft' + bs + 'Windows' + bs + 'CurrentVersion' + bs + 'Explorer' + bs + 'Shell Folders] 1\n'
-        '"Desktop"="' + p('wexsetup', bs + 'Desktop') + '"\n"Fonts"="C:' + bs + 'windows' + bs + 'Fonts"\n')
+        '"Desktop"="' + p('wexsetup', bs + 'Desktop') + '"\n"Fonts"="C:' + bs + 'windows' + bs + 'Fonts"\n\n'
+        '[Volatile Environment] 1\n"APPDATA"="' + p('wexsetup', bs + 'AppData' + bs + 'Roaming') + '"\n"USERNAME"="wexsetup"\n')
 system = ('[Software' + bs + 'Microsoft' + bs + 'Windows NT' + bs + 'CurrentVersion' + bs + 'ProfileList' + bs + 'S-1-5-21-0-0-0-1000] 1\n'
           '"ProfileImagePath"=str(2):"' + p('wexsetup') + '"\n\n'
           '[Software' + bs + 'Microsoft' + bs + 'Windows NT' + bs + 'CurrentVersion' + bs + 'ProfileList' + bs + 'S-1-5-21-0-0-0-1001] 1\n'

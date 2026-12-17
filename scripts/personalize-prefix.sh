@@ -43,6 +43,8 @@ strip_profile_names() {
             function flush(    i, out, line, key) {
                 if (nbuf == 0) return
                 if (index(hdr, "\\\\ProfileList\\\\S-") && names_profile(body)) { nbuf = 0; body = ""; return }
+                # the volatile environment belongs to the last logon; Wine writes it again at every start
+                if (index(hdr, "[Volatile Environment]") == 1 && names_profile(body)) { nbuf = 0; body = ""; return }
                 for (i = 1; i <= nbuf; i++) {
                     line = buf[i]
                     if (i > 1 && names_profile(line)) {

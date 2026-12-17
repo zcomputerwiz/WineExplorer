@@ -101,6 +101,9 @@ rm -rf "/var/cache/wineexplorer/prefetch/$(id -u wexsetup 2>/dev/null || echo no
 userdel -r -f wexsetup 2>/dev/null || true
 rm -rf /var/lib/wexsetup /etc/skel/.wine/drive_c/users/wexsetup
 chown -R root:root /etc/skel/.wine 2>/dev/null || true
+# Setup and OOBE ran as wexsetup in the template prefix and Wine wrote that profile into its hives again (shell folders,
+# volatile environment): the template must name no profile (B221). This is the last Wine run in it.
+/usr/local/bin/wex-personalize-prefix --strip /etc/skel/.wine wexsetup root || echo "Template prefix cleanup failed" >&2
 rm -rf /etc/wineexplorer/setup
 rm -f /etc/polkit-1/rules.d/49-wexsetup.rules
 rm -f /etc/sudoers.d/wexsetup
