@@ -5155,8 +5155,8 @@ else
     ! grep -qF "$B221_FALLBACK_LOG" "$EL/broker.log" 2>/dev/null || { cat "$EL/broker.log" >&2; fail "the broker fell back with the profile registered"; }
     ok c7_msi_elevated_temp_is_under_the_requesters_profile
     # F3 (the fallback and its log line) runs as WEX_B221_NO_PROFILES=1 in its own suite run: removing the entry
-    # through session 0 in mid-session does not reach the broker (r221: the elevated TEMP stayed the profile's; not
-    # traced, probably the same per-server registry copy as BSID-3)
+    # through session 0 in mid-session does not reach the broker: ProfileList is a per-session machine key
+    # (WEX_SESSION_MACHINE_KEYS, wex_session0.h), which the user's server loads only at its start (B302)
 fi
 el_down "$ADM"
 true; ); section_leave $?; fi
