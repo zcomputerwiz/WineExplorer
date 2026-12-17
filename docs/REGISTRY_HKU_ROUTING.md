@@ -333,7 +333,13 @@ The second look added S1 to S3; the rest came up while building.
 - **`<SID>_Classes` was broken** in session 0, whose strings gave the link a wrong name. Nothing noticed, because `HKCR`
   goes through `Software\Classes`. It works now, and `Software\Classes` exists from the start.
 - **`HKU\.DEFAULT` was not readable for other users** in session 0: it had the descriptor of a user's tree. Windows gives
-  Users read access (measured), and so does session 0 now. It mattered only once the names went there.
+  Users read access (measured), and so does session 0 now. It mattered only once the names went there. Only `.DEFAULT` and
+  the `<SID>_Classes` links have it (the review's F1). `HKU\S-1-5-18` is SYSTEM's `HKCU`, where `advapi32` keeps saved
+  credentials with their key and `rsaenh` private keys; Windows keeps those in protected files, so its readable `S-1-5-18`
+  is no model. The descriptor is the only protection: a program can send a request of its own on its channel. The first
+  version of the code kept `S-1-5-18` private too, since SYSTEM is the user of session 0's server (its description here
+  and in `STOCK_CHANGES.md` was wrong), but made every tree of another name readable, such as a loaded hive.
+- **A full queue of connections at session 0** (`EAGAIN`) counts as silence: a pause and `STATUS_RETRY`.
 
 Measured on wexgpo2, builds alternating under the timing lock (`old` is Wine `ee123767`):
 
@@ -346,6 +352,14 @@ Measured on wexgpo2, builds alternating under the timing lock (`old` is Wine `ee
 
 With session 0 stopped for 12 s and ten programs starting, the user's server answers nobody for at most 2.0 s at a time,
 6.0 s in all.
+
+Known limits:
+
+- While session 0 is silent, the thread that waits for a channel (up to 15 s) holds the registry mutex with signals blocked.
+  The program's other threads cannot use session 0's keys meanwhile, and suspending that thread is delayed.
+- Session 0 restarts, and a new server of the same user with another prefix hands its hive over before the first server
+  does. The first one's hand-over then collides after its hive was given away, and its programs' `HKCU` fails until the
+  other server ends. Rare, and failing is safer than using the old copy.
 
 Open:
 
