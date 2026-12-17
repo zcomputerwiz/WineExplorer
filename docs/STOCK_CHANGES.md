@@ -10823,13 +10823,13 @@ name, and a process that cannot name the account (advapi32's LookupAccountSidW r
 only; the elevation broker is SYSTEM in session 0 and builds the block of the requester's linked token) set no USERPROFILE
 and no USERNAME. The user's expand-string TEMP (`%USERPROFILE%\AppData\Local\Temp`, which a template prefix holds, as
 Windows' Default profile does) then stayed literal in the elevated process and an elevated per-machine MSI returned 1627.
-Now `HKLM\Software\Microsoft\Windows NT\CurrentVersion\ProfileList\<sid>\ProfileImagePath` is read first, as on Windows
+Now `HKLM\Software\Microsoft\Windows NT\CurrentVersion\ProfileList\<sid>\ProfileImagePath` is read first through one static helper (`get_profile_list_path`), also used by `GetUserProfileDirectoryW`, as on Windows
 (GetUserProfileDirectory, CreateEnvironmentBlock); the name plus ProfilesDirectory is the fallback when the SID has no
 entry, which keeps the behaviour for tokens whose name resolves and have no entry. USERNAME stays unset when the name
 cannot be resolved. The user's Volatile Environment still wins for USERPROFILE. Test: `test_profile_list_env` in
 `dlls/userenv/tests/userenv.c` (the own token's entry set to a made-up path, an expand-string value of HKCU\Environment
-follows it; fails without the change: 304 tests, 0 failures with it, x86_64 and i386). Not covered by a test: a SID with
-no entry and no name (needs a foreign token). Wine branch `claude/b221-envblock`.
+follows it, and GetUserProfileDirectory gives it; it runs on Wine only and removes a key it made; fails without the change; 306 tests, 0 failures with it, x86_64 and i386). Not covered by a test: a SID with
+no entry and no name (needs a foreign token). Wine branch `claude/b221-envblock` d1c22cc3 and 1fba64c4.
 
 ## B284: session 0 reaches ncalrpc endpoints in users' sessions (2026-12-15)
 

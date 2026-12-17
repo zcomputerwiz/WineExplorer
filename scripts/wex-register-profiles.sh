@@ -9,39 +9,55 @@
 # reads it by SID), and the user's own expand-string TEMP (%USERPROFILE%\AppData\Local\Temp) follows it.
 #
 # Usage: wex-register-profiles.sh [NAME...]
-#   No NAME: every active local account of the accounts map with a user's uid (1000 and up, not nobody).
+#   No NAME: every active local account of the accounts map with a user's uid (1000 and up, not nobody). The map is
+#   read again after each pass until nothing is missing (an account made meanwhile is served by this run).
 #   Root only. The machine registry is changed through session 0 (root's wex-s0-run), as every machine-registry write
-#   is. An account that has an entry is left alone, and no entry is removed at logoff (Windows keeps it). A failure is
-#   said and ends with 1; the callers (the account sync unit, the logon step of PAM) go on without it.
+#   is. An account whose entry has the right ProfileImagePath is left alone (a renamed account's is corrected), and no
+#   entry is removed at logoff (Windows keeps it). A failure is said and ends with 1; the callers (wex-register-profiles
+#   .service, started by the account sync units; the logon step of PAM) go on without it.
+# Test hooks: WEX_ACCOUNTS_MAP, WEX_MACHINE_ROOT, WEX_S0_RUN (the tests use a fake), WEX_REGISTERED_STATE.
 PATH=/usr/sbin:/usr/bin:/sbin:/bin
 export PATH
 
 MAP=${WEX_ACCOUNTS_MAP:-/etc/wineexplorer/accounts.map}
 MACHINE_ROOT=${WEX_MACHINE_ROOT:-/var/lib/wineexplorer/machine}
-S0_USER=${WEX_SESSION0_USER:-wexsys}
 WINE=${WINE:-/usr/local/bin/wine}
 WEX_S0_RUN=${WEX_S0_RUN:-/usr/local/sbin/wex-s0-run}
+# what this boot registered already: session 0 saves its registry (system.reg) some time after a change, so the file
+# alone would show an account as missing again
+STATE=${WEX_REGISTERED_STATE:-/run/wineexplorer/profiles-registered}
 PROFILE_KEY='Software\Microsoft\Windows NT\CurrentVersion\ProfileList'
 
 [ -r "$MAP" ] || exit 0
-[ "$(id -u)" = 0 ] || { echo "wex-register-profiles: root only" >&2; exit 1; }
+if [ "${WEX_REGISTER_TEST:-}" != 1 ] && [ "$(id -u)" != 0 ]; then echo "wex-register-profiles: root only" >&2; exit 1; fi
 
-# name and SID of the wanted accounts, one line each ("a domain account's folder is its plain name")
+# name and SID of the wanted accounts, one line each (a domain account's folder is its plain name). The names go in
+# through the environment: awk -v would turn a backslash in LAB\alice into an escape (\a is BEL)
 records()
 {
-    awk -v names="$*" '
+    WEX_WANT="$*" awk '
         function plain(s) { sub(/^.*\\/, "", s); return s }
-        BEGIN { n = split(names, w, " "); for (i = 1; i <= n; i++) want[tolower(plain(w[i]))] = 1 }
+        BEGIN { n = split(ENVIRON["WEX_WANT"], w, " "); for (i = 1; i <= n; i++) want[tolower(plain(w[i]))] = 1 }
         NR == 1 { v = $2; next }
         $4 == "active" && $2 >= 1000 && $2 != 65534 && (n == 0 || (tolower(plain($1)) in want)) {
             o = (v == 2) ? 1 : 0
             print plain($1), "S-1-5-21-" $(6 + o) "-" $(7 + o) "-" $(8 + o) "-" $(9 + o) }' "$MAP"
 }
 
-# the entry is in session 0's saved registry (system.reg, as root reads it)
+# the entry, with this ProfileImagePath, is in session 0's saved registry (system.reg, as root reads it) or was
+# registered by this boot with it
 registered()
 {
-    grep -qiF "[Software\\\\Microsoft\\\\Windows NT\\\\CurrentVersion\\\\ProfileList\\\\$1]" "$MACHINE_ROOT/system.reg" 2>/dev/null
+    local name=$1 sid=$2 want="%SystemDrive%\\\\users\\\\$1"
+    grep -qxF "$sid $name" "$STATE" 2>/dev/null && return 0
+    WEX_SID=$sid WEX_PATH="$want" awk '
+        BEGIN { head = tolower("[Software\\\\Microsoft\\\\Windows NT\\\\CurrentVersion\\\\ProfileList\\\\" ENVIRON["WEX_SID"] "]")
+                want = tolower("\"ProfileImagePath\"=str(2):\"" ENVIRON["WEX_PATH"] "\"") }
+        { l = tolower($0) }
+        index(l, head) == 1 { inside = 1; next }
+        substr(l, 1, 1) == "[" { inside = 0 }
+        inside && l == want { found = 1 }
+        END { exit found ? 0 : 1 }' "$MACHINE_ROOT/system.reg" 2>/dev/null
 }
 
 s0_reg()
@@ -51,18 +67,25 @@ s0_reg()
 }
 
 rc=0
-while read -r name sid; do
-    [ -n "$name" ] && [ -n "$sid" ] || continue
-    case $name in *[!A-Za-z0-9._\ \$@-]*|-*) echo "wex-register-profiles: skipping the account name $name" >&2; continue ;; esac
-    registered "$sid" && continue
-    key="HKLM\\$PROFILE_KEY\\$sid"
-    if s0_reg add "$key" /v ProfileImagePath /t REG_EXPAND_SZ /d "%SystemDrive%\\users\\$name" /f &&
-       s0_reg add "$key" /v Flags /t REG_DWORD /d 0 /f &&
-       s0_reg add "$key" /v State /t REG_DWORD /d 0 /f; then
-        logger -t wex-register-profiles "registered the profile of $name ($sid)" 2>/dev/null || true
-    else
-        echo "wex-register-profiles: session 0 did not take the profile of $name ($sid)" >&2
-        rc=1
-    fi
-done < <(records "$@")
+mkdir -p "$(dirname "$STATE")" 2>/dev/null || true
+for pass in 1 2 3 4 5; do
+    did=0
+    while read -r name sid; do
+        [ -n "$name" ] && [ -n "$sid" ] || continue
+        case $name in *[!A-Za-z0-9._\ \$@-]*|-*) echo "wex-register-profiles: skipping the account name $name" >&2; continue ;; esac
+        registered "$name" "$sid" && continue
+        key="HKLM\\$PROFILE_KEY\\$sid"
+        if s0_reg add "$key" /v ProfileImagePath /t REG_EXPAND_SZ /d "%SystemDrive%\\users\\$name" /f &&
+           s0_reg add "$key" /v Flags /t REG_DWORD /d 0 /f &&
+           s0_reg add "$key" /v State /t REG_DWORD /d 0 /f; then
+            echo "$sid $name" >> "$STATE"
+            logger -t wex-register-profiles "registered the profile of $name ($sid)" 2>/dev/null || true
+            did=1
+        else
+            echo "wex-register-profiles: session 0 did not take the profile of $name ($sid)" >&2
+            rc=1
+        fi
+    done < <(records "$@")
+    [ "$did" = 1 ] || break
+done
 exit $rc

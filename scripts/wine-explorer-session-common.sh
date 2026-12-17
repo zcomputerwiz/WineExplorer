@@ -107,8 +107,13 @@ wex_prepare_prefix()
         # The marker goes only when that worked, so a failed or interrupted first logon is tried again at the next one.
         FIRST_LOGON_WINESERVER=no
         pgrep -u "$(id -u)" -x wineserver >/dev/null 2>&1 && FIRST_LOGON_WINESERVER=yes
-        FIRST_LOGON_OUT=$("$WINE" regsvr32.exe /s /n /i:U shell32.dll 2>&1)
+        # (the output goes to a file, not to a command substitution: the wineserver that regsvr32 starts keeps the
+        # descriptor it was given, so a substitution would wait for that server to end)
+        FIRST_LOGON_LOG=$(mktemp "${TMPDIR:-/tmp}/wex-first-logon.XXXXXX" 2>/dev/null) || FIRST_LOGON_LOG=/dev/null
+        "$WINE" regsvr32.exe /s /n /i:U shell32.dll >"$FIRST_LOGON_LOG" 2>&1 </dev/null
         FIRST_LOGON_RC=$?
+        FIRST_LOGON_OUT=$(tail -n 5 "$FIRST_LOGON_LOG" 2>/dev/null)
+        [ "$FIRST_LOGON_LOG" = /dev/null ] || rm -f "$FIRST_LOGON_LOG"
         if [ "$FIRST_LOGON_RC" -eq 0 ]; then
             rm -f "$NEW_PROFILE_MARKER"
         else

@@ -348,6 +348,7 @@ for unit in wex-advanced-options.target wex-advanced-options.service wex-safemod
 done
 cp "$SCRIPT_DIR/systemd/wex-accounts.service" "$SCRIPT_DIR/systemd/wex-accounts.path" "$SCRIPT_DIR/systemd/wex-accounts.timer" "$STAGE_SESSION/lib/systemd/system/"
 # the accounts helper's units and the one polkit rule that names its account (enabled with session 0 by setup-machine-root.sh)
+cp "$SCRIPT_DIR/systemd/wex-register-profiles.service" "$STAGE_SESSION/lib/systemd/system/"
 cp "$SCRIPT_DIR/systemd/wex-accounts-sync.service" "$SCRIPT_DIR/systemd/wex-accountsd.socket" "$SCRIPT_DIR/systemd/wex-accountsd.service" \
     "$STAGE_SESSION/lib/systemd/system/"
 install -D -m644 "$SCRIPT_DIR/polkit/49-wexaccounts.rules" "$STAGE_SESSION/etc/polkit-1/rules.d/49-wexaccounts.rules"

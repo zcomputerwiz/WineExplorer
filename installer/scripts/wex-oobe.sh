@@ -68,6 +68,13 @@ rm -rf "$WEX_SETUP_PREFIX"
 cp -a /etc/skel/.wine "$WEX_SETUP_PREFIX" && chown -R wexsetup:wexsetup "$WEX_SETUP_PREFIX" ||
     { echo "Cannot copy the template prefix for OOBE; running in the template itself" >&2; unset WEX_SETUP_PREFIX; }
 wex_setup_run OOBE OOBE /etc/wineexplorer/setup/stage-oobe-done "$RES" oobe.exe
+if [ -n "${WEX_SETUP_PREFIX:-}" ]; then
+    rm -rf "$WEX_SETUP_PREFIX"
+else
+    # the copy failed and OOBE ran in the template: it names the runner's profile again, so strip it once more
+    [ -L /etc/skel/.wine/user.reg ] || /usr/local/bin/wex-personalize-prefix --strip /etc/skel/.wine wexsetup root ||
+        echo "warning: the template prefix may name wexsetup (B221)" >&2
+fi
 
 # Terminate coordinator and revoke authority
 rm -f /run/wex-oobe/stage
