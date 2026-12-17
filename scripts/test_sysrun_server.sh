@@ -5374,6 +5374,74 @@ grep -q '^"v"="std-hkcu"' "/home/$STD/.wine/user.reg" || fail "T4a: user.reg doe
     fail "T4a: the value is not there in the next session"
 el_down "$STD"
 ok st_user_hive_held_by_session0_and_written_to_user_reg
+# BXSRV-9: the server's own copy of the hive is the one of its start. Once session 0 has had the hive it is never saved:
+# it would undo the HKCU changes of the session. A write through HKU\<SID> goes to that copy (until the routing of
+# docs/REGISTRY_HKU_ROUTING.md) and makes it dirty, and so does a start without a user.reg.
+OCREG="/home/$STD/.wine/user.reg"
+OCSID="$(wine_as "$STD" "$ROOT/probes/tierprobe64.exe" whoami 2>/dev/null | tr -d '\r' | sed -n 's/^user=//p')"
+[[ "$OCSID" == S-1-5-21-* ]] || fail "BXSRV-9: no SID of $STD: [$OCSID]"
+oc_value() { as_wine "$STD" reg query "HKCU\\Software\\$1" /v v | awk '$1 == "v" { print $NF }'; }
+oc_on_disk() { grep -q "^\"v\"=\"$1\"" "$OCREG"; }
+oc_gone()   # the user's server has ended by itself or by a signal
+{
+    local i
+    for i in $(seq 1 300); do [ -n "$(server_pid "$STD")" ] || return 0; sleep 0.1; done
+    fail "BXSRV-9: the server of $STD did not end ($1)"
+}
+el_down "$STD"
+for end in kill:system32 term:syswow64 alone:system32; do
+    way=${end%%:*}; reg="C:\\windows\\${end#*:}\\reg.exe"
+    wine_as "$STD" "$reg" add "HKCU\\Software\\WexOld$way" /v v /d "kept-$way" /f >/dev/null 2>&1 || fail "BXSRV-9 $way: the HKCU write"
+    wine_as "$STD" "$reg" add "HKU\\$OCSID\\Software\\WexOldHku" /v v /d "$way" /f >/dev/null 2>&1 || fail "BXSRV-9 $way: the HKU write"
+    case $way in
+        kill) el_down "$STD" ;;
+        term) pkill -TERM -u "$STD" -x wineserver || fail "BXSRV-9 term: no server to end"; oc_gone $way ;;
+        alone) oc_gone $way ;;
+    esac
+    oc_on_disk "kept-$way" || fail "BXSRV-9: after a write through HKU the server's end ($way) saved its old copy over the session's HKCU changes"
+    [ "$(oc_value "WexOld$way")" = "kept-$way" ] || fail "BXSRV-9 $way: the HKCU value is not there in the next session"
+    el_down "$STD"
+done
+ok st_old_copy_of_the_user_hive_is_not_saved_at_the_exit
+# a new account: there is no user.reg, so the server's own branch is not clean at the start
+cp -p "$OCREG" "$ROOT/bxsrv9.reg"; rm "$OCREG"
+wine_as "$STD" reg add 'HKCU\Software\WexOldNew' /v v /d first-session /f >/dev/null 2>&1 || fail "BXSRV-9: the first HKCU write without a user.reg"
+el_down "$STD"
+oc_on_disk first-session || fail "BXSRV-9: the settings of an account's first session are lost at the server's exit"
+[ "$(oc_value WexOldNew)" = first-session ] || fail "BXSRV-9: the first session's value is not there in the next one"
+el_down "$STD"
+ok st_first_session_without_a_user_hive_is_saved
+# the changes made here before the hand-over cannot be saved (the name is a link into a directory that does not exist):
+# the hive is not given, and it is once the save works, with the changes
+rm "$OCREG"; ln -s "/home/$STD/no-such-directory/user.reg" "$OCREG"
+el_up "$STD"
+wine_as "$STD" reg add 'HKCU\Software\WexOldLocal' /v v /d before-the-hand-over /f >/dev/null 2>&1 || fail "BXSRV-9: the local HKCU write"
+[ -L "$OCREG" ] || fail "BXSRV-9: the link in place of user.reg was replaced"
+rm "$OCREG"
+[ "$(oc_value WexOldLocal)" = before-the-hand-over ] || fail "BXSRV-9: a change made before the hand-over is lost with it"
+oc_on_disk before-the-hand-over || fail "BXSRV-9: the changes were not saved before the hand-over"
+wine_as "$STD" reg add 'HKCU\Software\WexOldAfter' /v v /d after-the-hand-over /f >/dev/null 2>&1 || fail "BXSRV-9: the HKCU write after the hand-over"
+el_down "$STD"
+oc_on_disk before-the-hand-over && oc_on_disk after-the-hand-over || fail "BXSRV-9: user.reg lacks a change made around the hand-over"
+ok st_changes_before_the_hand_over_go_with_the_user_hive
+cp -p "$ROOT/bxsrv9.reg" "$OCREG"
+# session 0 goes away during the session: the periodic save (30 s) must not write the old copy, and neither may the
+# second hand-over. user.reg is unreadable at first when session 0 is back: the server tries again at the next program.
+el_up "$STD"
+wine_as "$STD" reg add 'HKCU\Software\WexOldMid' /v v /d kept-mid /f >/dev/null 2>&1 || fail "BXSRV-9: the HKCU write before the restart"
+wine_as "$STD" reg add "HKU\\$OCSID\\Software\\WexOldHku" /v v /d mid /f >/dev/null 2>&1 || fail "BXSRV-9: the HKU write before the restart"
+s0_stop
+sleep 33
+oc_on_disk kept-mid || fail "BXSRV-9: with session 0 away the periodic save wrote the old copy over the HKCU changes"
+OCMODE="$(stat -c %a "$OCREG")"; chmod 000 "$OCREG"
+s0_start
+oc_value WexOldMid >/dev/null || true
+chmod "$OCMODE" "$OCREG"
+[ "$(oc_value WexOldMid)" = kept-mid ] || fail "BXSRV-9: the hive is not handed over again after session 0's restart"
+wine_as "$STD" reg add 'HKCU\Software\WexOldLate' /v v /d kept-late /f >/dev/null 2>&1 || fail "BXSRV-9: the HKCU write after the restart"
+el_down "$STD"
+oc_on_disk kept-mid && oc_on_disk kept-late || fail "BXSRV-9: the old copy was saved after session 0's restart"
+ok st_old_copy_of_the_user_hive_is_not_saved_when_session0_restarts
 # B113: the server's exit waits for session 0's last save while session 0 is busy, as it is at a logon (B26), when a
 # greeter's server ends right after saving the last user's name; it gave up after 2 s of silence
 wine_as "$STD" reg add 'HKCU\Software\WexT4Busy' /v v /d busy /f >/dev/null 2>&1 || fail "B113: a standard user's HKCU write"

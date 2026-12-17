@@ -11090,3 +11090,20 @@ exist: every equation was marked as wrong. With it, x^2 is drawn.
 - Why: `rpcrt4:server` fails now and then in that wait and has not been reproduced; the next failure should explain itself.
 - Test: `server` passes with no `B272` line on x86_64 and i386 (2553 checks, 0 failures, 54 in the server child); with
   the wait cut to 20 ms in a lab copy, both widths print the dump.
+
+## server: the user's server never saves its old copy of the user's hive (BXSRV-9, 2026-12-17)
+
+Wine branch `claude/hive-old-copy`; `server/session0.c`, `server/session0.h`, `server/registry.c` (code of the system
+tier only; a plain prefix is not affected).
+
+- `hive_given` in `session0.c` is set when the user's hive is handed to session 0 and stays set for the server's life.
+  `save_branch` skips the user's branch by it; before, by the link to session 0, which is gone at the server's exit and
+  when session 0 stops, so the copy of the server's start was written over what session 0 had sent.
+- Before the first hand-over `session0_save_own_user_hive` saves the branch when it is dirty, so the changes made here go
+  with the hive. If that fails, the hive is not given and the next program tries again. It is never done at a later
+  hand-over, when the branch is the old copy.
+- Once the hive has been given, an unreadable `user.reg` no longer makes the server keep the hive for its life: it would
+  serve the old copy and never save it. The next program tries again.
+- Known limits: `docs/KNOWN_BUGS.md`, BXSRV-9. When `user.reg` or its directory is read-only for its user, `do_save_branch`
+  counts the save as done (as in a plain prefix), so changes made before the hand-over are not handed over.
+- Test: `s0_hive` in `scripts/test_sysrun_server.sh`.
