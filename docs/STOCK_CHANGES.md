@@ -11039,3 +11039,16 @@ exist: every equation was marked as wrong. With it, x^2 is drawn.
 - Test: `test_open_properties` in `dlls/ieframe/tests/intshcut.c`. `intshcut` has 316 checks, 0 failures, on x86_64 and
   i386 and on Windows 11 x64 and x86. The `ie` and `webbrowser` tests need Gecko, which the lab prefix does not have; they
   fail there in the same way with and without the change.
+
+## ntdll: ProfileList is session 0's, not each session's (B302, 2026-12-17)
+
+Wine branch `claude/b302-profilelist`; `include/wine/wex_session0.h` only.
+
+- `Software\Microsoft\Windows NT\CurrentVersion\ProfileList` is no longer in `WEX_SESSION_MACHINE_KEYS`, the keys that
+  ntdll opens in the program's own server. That server has the copy of its start, so a profile registered later
+  (`wex-register-profiles.sh`, B221) was not seen before the next session, and the elevated block had no `USERPROFILE`.
+  Nothing below the key differs between sessions.
+- The users' own writers: `wineboot` (`ProfileList\<own SID>`) is refused for a limited token and goes on without it;
+  shell32 falls back to `KEY_READ`, as it already did. So a user's profile is there only when it was registered through
+  session 0: this must not ship before B221's registration.
+- Test: `c7_msi` in `scripts/test_sysrun_server.sh`; `WEX_B221_NO_PROFILES` is gone, its case runs in mid-session now.
