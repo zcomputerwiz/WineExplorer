@@ -1582,7 +1582,8 @@ static BOOL is_machine_variable( const WCHAR *var )
 
 /* The environment of an elevated process: the token user's default block with the machine's variables set again from a
  * block without a user (the machine's values and .Default's, which only an administrator can write; a name that is not
- * there is dropped). *ENV is malloc'd. The standard-user path (lab) uses it too. */
+ * there is dropped). A WEXELEVATE_DOC_* variable of the user's is dropped too: only the broker says what it froze
+ * (env_with_doc). *ENV is malloc'd. The standard-user path (lab) uses it too. */
 BROKER_SHARED DWORD elevated_env( HANDLE token, WCHAR **env )
 {
     void *user = NULL, *machine = NULL;
@@ -1604,7 +1605,7 @@ BROKER_SHARED DWORD elevated_env( HANDLE token, WCHAR **env )
     {
         for (q = user; *q; q += lstrlenW( q ) + 1)
         {
-            if (is_machine_variable( q )) continue;
+            if (is_machine_variable( q ) || !_wcsnicmp( q, L"WEXELEVATE_DOC_", 15 )) continue;
             lstrcpyW( p, q );
             p += lstrlenW( p ) + 1;
         }

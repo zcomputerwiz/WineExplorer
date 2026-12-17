@@ -1949,7 +1949,7 @@ ev_set() { for a in system32 syswow64; do   # label: the elevated cmd's variable
 EVN=(SystemRoot SystemDrive windir ComSpec ProgramFiles 'ProgramFiles(x86)' ProgramW6432 CommonProgramFiles
      'CommonProgramFiles(x86)' CommonProgramW6432 ProgramData ALLUSERSPROFILE)
 ev_set before
-for v in "${EVN[@]}" PATHEXT WexOwn; do
+for v in "${EVN[@]}" PATHEXT WexOwn WEXELEVATE_DOC_NONE; do
     wine_as "$ADM" reg add 'HKCU\Environment' /v "$v" /d 'C:\wexplanted' /f >/dev/null 2>&1 || fail "HKCU\\Environment $v"
 done
 el_down "$ADM"; el_up "$ADM"
@@ -1962,8 +1962,9 @@ for a in system32 syswow64; do
     done
     grep -qix 'WexOwn=C:\\wexplanted' "$ROOT/env.after.$a" && grep -qix 'PATHEXT=C:\\wexplanted' "$ROOT/env.after.$a" ||
         { cat "$ROOT/env.after.$a" >&2; fail "$a: the user's other variables are not in the elevated process"; }
+    ! grep -qi '^WEXELEVATE_DOC_' "$ROOT/env.after.$a" || fail "$a: a WEXELEVATE_DOC_ variable of the user's reached the elevated process"
 done
-for v in "${EVN[@]}" PATHEXT WexOwn; do wine_as "$ADM" reg delete 'HKCU\Environment' /v "$v" /f >/dev/null 2>&1 || fail "HKCU\\Environment $v: delete"; done
+for v in "${EVN[@]}" PATHEXT WexOwn WEXELEVATE_DOC_NONE; do wine_as "$ADM" reg delete 'HKCU\Environment' /v "$v" /f >/dev/null 2>&1 || fail "HKCU\\Environment $v: delete"; done
 ok c4_users_environment_key_does_not_move_the_machines_variables
 el_down "$ADM"
 rm -f "$EL/out.ship"
