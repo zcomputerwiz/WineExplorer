@@ -47,3 +47,11 @@ grep -qF '"TEMP"=str(2):"%USERPROFILE%' "$S/user.reg" || { echo "FAIL: TEMP is n
 grep -q '"KEEP"="x"' "$S/user.reg" && grep -q '"Fonts"=' "$S/user.reg" && grep -q alice "$S/system.reg" ||
     { echo "FAIL: strip removed more than the template"; exit 1; }
 echo "PASS: personalize-prefix.sh --strip"
+
+# --strip leaves the new-profile marker; a symlinked user.reg (the machine root's) is not a template and gets none
+[ -f "$S/.wex-new-profile" ] || { echo "FAIL: no .wex-new-profile marker after --strip"; exit 1; }
+L=$(mktemp -d); trap 'rm -rf "$T" "$S" "$L"' EXIT
+ln -s "$S/user.reg" "$L/user.reg"
+bash "$helper" --strip "$L" wexsetup
+[ ! -e "$L/.wex-new-profile" ] || { echo "FAIL: marker in a prefix whose user.reg is a link"; exit 1; }
+echo "PASS: personalize-prefix.sh --strip marker"

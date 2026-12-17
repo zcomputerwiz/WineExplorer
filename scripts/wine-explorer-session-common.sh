@@ -94,12 +94,22 @@ wex_prepare_prefix()
     # C:\users\user in its own prefix (docs/DOMAIN_LOGON.md, E).
     TEMPLATE_USER=wexsetup
     PROFILE_USER=${USER##*\\}
-    if [ "$PROFILE_USER" != "$TEMPLATE_USER" ] && grep -qs "users\\\\\\\\$TEMPLATE_USER\\\\\\\\" "$WINEPREFIX/user.reg"; then
+    # The template names no profile (B221: wex-personalize-prefix --strip leaves the marker .wex-new-profile in it, which
+    # is copied with it); a template from before that still names the setup account.  Either one means this prefix has
+    # not had its per-user setup.
+    NEW_PROFILE_MARKER="$WINEPREFIX/.wex-new-profile"
+    if [ "$PROFILE_USER" != "$TEMPLATE_USER" ] &&
+       { [ -e "$NEW_PROFILE_MARKER" ] || grep -qs "users\\\\\\\\$TEMPLATE_USER\\\\\\\\" "$WINEPREFIX/user.reg"; }; then
         echo "Making the template prefix this user's..."
         /usr/local/bin/wex-personalize-prefix "$WINEPREFIX" "$PROFILE_USER" "$TEMPLATE_USER" ||
             echo "warning: wex-personalize-prefix failed (exit $?): the profile may still name $TEMPLATE_USER" >&2
         # Per-user setup only (shell32 DllInstall "U", as Windows' Active Setup); the machine part was done by wineboot.
-        "$WINE" regsvr32.exe /s /n /i:U shell32.dll || echo "warning: regsvr32 /n /i:U shell32.dll failed (exit $?): the profile folders may be missing" >&2
+        # The marker goes only when that worked, so a failed or interrupted first logon is tried again at the next one.
+        if "$WINE" regsvr32.exe /s /n /i:U shell32.dll; then
+            rm -f "$NEW_PROFILE_MARKER"
+        else
+            echo "warning: regsvr32 /n /i:U shell32.dll failed (exit $?): the profile folders may be missing" >&2
+        fi
         wex_stop_wine || true
     fi
 

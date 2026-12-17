@@ -123,7 +123,7 @@ wex_setup_run() {
         LABEL=$4
         shift 4
         export DISPLAY=:0
-        export WINEPREFIX=/etc/skel/.wine
+        export WINEPREFIX=${WEX_SETUP_PREFIX:-/etc/skel/.wine}
         export WINEDLLOVERRIDES="winemenubuilder.exe=d"
         export WINEDEBUG=-all
         /usr/local/bin/wine explorer "/desktop=$DESKTOP,$RES" "$@" &

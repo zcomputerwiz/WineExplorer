@@ -60,7 +60,13 @@ chmod 644 /run/wex-oobe/stage
 /usr/local/bin/wex-components --oobe-coordinator &
 COORDINATOR_PID=$!
 
-# Run oobe.exe inside dedicated wine prefix as wexsetup
+# Run oobe.exe inside dedicated wine prefix as wexsetup: a copy of the template, not the template itself. Wine writes
+# the runner's profile into the hives it runs in (shell folders, volatile environment), and the template must name no
+# profile (B221: wex-personalize-prefix --strip at install) for the accounts that OOBE and later Setup create from it.
+export WEX_SETUP_PREFIX=/var/lib/wexsetup/.wine
+rm -rf "$WEX_SETUP_PREFIX"
+cp -a /etc/skel/.wine "$WEX_SETUP_PREFIX" && chown -R wexsetup:wexsetup "$WEX_SETUP_PREFIX" ||
+    { echo "Cannot copy the template prefix for OOBE; running in the template itself" >&2; unset WEX_SETUP_PREFIX; }
 wex_setup_run OOBE OOBE /etc/wineexplorer/setup/stage-oobe-done "$RES" oobe.exe
 
 # Terminate coordinator and revoke authority
@@ -101,9 +107,6 @@ rm -rf "/var/cache/wineexplorer/prefetch/$(id -u wexsetup 2>/dev/null || echo no
 userdel -r -f wexsetup 2>/dev/null || true
 rm -rf /var/lib/wexsetup /etc/skel/.wine/drive_c/users/wexsetup
 chown -R root:root /etc/skel/.wine 2>/dev/null || true
-# Setup and OOBE ran as wexsetup in the template prefix and Wine wrote that profile into its hives again (shell folders,
-# volatile environment): the template must name no profile (B221). This is the last Wine run in it.
-/usr/local/bin/wex-personalize-prefix --strip /etc/skel/.wine wexsetup root || echo "Template prefix cleanup failed" >&2
 rm -rf /etc/wineexplorer/setup
 rm -f /etc/polkit-1/rules.d/49-wexsetup.rules
 rm -f /etc/sudoers.d/wexsetup
