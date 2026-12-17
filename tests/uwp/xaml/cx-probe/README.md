@@ -51,9 +51,19 @@ when an item is removed and not also before a new one.
 With `LocalState\lists.txt` it runs `ListProbe.cpp`: the selection, the containers and the scroll position of a `ListView`
 while its list changes (6 items, then 200), a grouped list, a multiple selection, and a list with two equal items. Windows 10 19045:
 `expected-windows-lists.txt` (the `lists` lines). Differences on Wine: `SelectionChanged` also when the selected item only
-moves, and items lost from a multiple selection (KNOWN_BUGS BXAML-14); no `CollectionViewSource`, so the grouped steps do
-not run (BXAML-13); a new `ItemsSource` keeps the scroll
+moves, and items lost from a multiple selection (KNOWN_BUGS BXAML-14); a new `ItemsSource` keeps the scroll
 position (BXAML-16). After "scroll to 1000" Windows stops at 1000 in one run and at 960 in another, and the steps after it follow. On Windows the probe ended at `Append` on the list of groups (not looked into), so that step is not in it.
+
+## Groups session
+
+With `LocalState\groups.txt` it runs `GroupsPage`: a grouped `ListView`, first with a `CollectionViewSource` declared in the
+page's XAML, then with one made in code. Groups and items are added, removed, replaced and cleared, and changed again after
+a reset; each step logs the view, its current item, the sizes of its groups, the list's selection and the texts it shows, at
+once ("now") and after the next layout ("then"). Windows 10 19045: `expected-windows-groups.txt` (the `groups` lines). The
+headers are in brackets; only the list of the first part has them. Differences on Wine (x64 and x86 alike): no headers
+(KNOWN_BUGS BXAML-19), so the last rows of a longer list are shown too; `SelectionChanged` also when the selected item only
+moves, and twice when the group before it leaves (BXAML-14); right after a change the list may show nothing until the next
+layout.
 
 ## Clicks session
 
@@ -61,7 +71,8 @@ With `LocalState\clicks.txt` it runs `ClickProbe.cpp`: the time of a click in a 
 selection, and first the place and size of three rows and where their text starts. Windows 10: rows of 300x40, the text 12 in,
 and a click anywhere on a row selects it (BXAML-17). The clicks come from outside (`xdotool` in the lab, most beside the rows'
 text), five of them: alone, alone, with Shift, with Ctrl, alone. Two more lists show what the pointer does to a row: on Windows 10
-it turns #E6E6E6 in the light theme, in the first list and in the one that only takes clicks, and not in the read-only one. In the lab guest a click took about 3.4 s with the XamlShim that looked for equal values, and 0.1 to
+it turns #E6E6E6 in the light theme, in the first list and in the one that only takes clicks, and not in the read-only one. On Wine it is the
+same; in the dark theme #191919 on black there (not recorded on Windows). In the lab guest a click took about 3.4 s with the XamlShim that looked for equal values, and 0.1 to
 0.25 s with the one that remembers the application's objects. Compare builds on one machine only.
 
 Windows suspends a probe that is behind other windows after some seconds: run it in front, or in a virtual machine.

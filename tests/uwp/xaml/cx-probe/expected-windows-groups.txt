@@ -1,0 +1,134 @@
+groups == two groups
+groups selection changed, added a1, removed nothing
+groups now: view 6 items, current 0 a1, groups 3 3; list 6 items, selected 0 a1, shows
+groups then: view 6 items, current 0 a1, groups 3 3; list 6 items, selected 0 a1, shows [a] a1 a2 a3 [b] b1 b2 b3
+groups == select in the second group
+groups selection changed, added b2, removed a1
+groups now: view 6 items, current 4 b2, groups 3 3; list 6 items, selected 4 b2, shows [a] a1 a2 a3 [b] b1 b2 b3
+groups then: view 6 items, current 4 b2, groups 3 3; list 6 items, selected 4 b2, shows [a] a1 a2 a3 [b] b1 b2 b3
+groups == insert in the first group
+groups now: view 7 items, current 5 b2, groups 4 3; list 7 items, selected 5 b2, shows [a] a1 a2 a3 [b] b1 b2 b3
+groups then: view 7 items, current 5 b2, groups 4 3; list 7 items, selected 5 b2, shows [a] a0 a1 a2 a3 [b] b1 b2 b3
+groups == remove in the first group
+groups now: view 6 items, current 4 b2, groups 3 3; list 6 items, selected 4 b2, shows [a] a1 a2 a3 [b] b1 b2 b3
+groups then: view 6 items, current 4 b2, groups 3 3; list 6 items, selected 4 b2, shows [a] a1 a2 a3 [b] b1 b2 b3
+groups == append a group
+groups now: view 8 items, current 4 b2, groups 3 3 2; list 8 items, selected 4 b2, shows [a] a1 a2 a3 [b] b1 b2 b3
+groups then: view 8 items, current 4 b2, groups 3 3 2; list 8 items, selected 4 b2, shows [a] a1 a2 a3 [b] b1 b2 b3 [c] c1 c2
+groups == append in the new group
+groups now: view 9 items, current 4 b2, groups 3 3 3; list 9 items, selected 4 b2, shows [a] a1 a2 a3 [b] b1 b2 b3 [c] c1 c2
+groups then: view 9 items, current 4 b2, groups 3 3 3; list 9 items, selected 4 b2, shows [a] a1 a2 a3 [b] b1 b2 b3 [c] c1 c2 c3
+groups == insert a group at the start
+groups now: view 10 items, current 5 b2, groups 1 3 3 3; list 10 items, selected 5 b2, shows [a] a1 a2 a3 [b] b1 b2 b3 [c] c1 c2 c3
+groups then: view 10 items, current 5 b2, groups 1 3 3 3; list 10 items, selected 5 b2, shows [d] d1 [a] a1 a2 a3 [b] b1 b2 b3 [c] c1 c2
+groups == insert in that group
+groups now: view 11 items, current 6 b2, groups 2 3 3 3; list 11 items, selected 6 b2, shows [d] d1 [a] a1 a2 a3 [b] b1 b2 b3 [c] c1 c2
+groups then: view 11 items, current 6 b2, groups 2 3 3 3; list 11 items, selected 6 b2, shows [d] d1 d2 [a] a1 a2 a3 [b] b1 b2 b3 [c] c1
+groups == remove the first group
+groups now: view 9 items, current 4 b2, groups 3 3 3; list 9 items, selected 4 b2, shows [d] [a] a1 a2 a3 [b] b1 b2 b3 [c] c1
+groups then: view 9 items, current 4 b2, groups 3 3 3; list 9 items, selected 4 b2, shows [a] a1 a2 a3 [b] b1 b2 b3 [c] c1 c2 c3
+groups == replace a group
+groups now: view 8 items, current 4 b2, groups 3 3 2; list 8 items, selected 4 b2, shows [a] a1 a2 a3 [b] b1 b2 b3 [c]
+groups then: view 8 items, current 4 b2, groups 3 3 2; list 8 items, selected 4 b2, shows [a] a1 a2 a3 [b] b1 b2 b3 [e] e1 e2
+groups == empty a group
+groups selection changed, added nothing, removed b2
+groups now: view 5 items, current -1 null, groups 0 3 2; list 5 items, selected -1 null, shows [a] [b] b1 b2 b3 [e] e1 e2
+groups then: view 5 items, current -1 null, groups 0 3 2; list 5 items, selected -1 null, shows [a] [b] b1 b2 b3 [e] e1 e2
+groups == replace all groups
+groups now: view 4 items, current -1 null, groups 2 2; list 4 items, selected -1 null, shows [a] [b] b1 b2 b3 [e] e1 e2
+groups then: view 4 items, current -1 null, groups 2 2; list 4 items, selected -1 null, shows [f] f1 f2 [g] g1 g2
+groups == insert a group after that
+groups now: view 5 items, current -1 null, groups 2 1 2; list 5 items, selected -1 null, shows [f] f1 f2 [g] g1 g2
+groups then: view 5 items, current -1 null, groups 2 1 2; list 5 items, selected -1 null, shows [f] f1 f2 [h] h1 [g] g1 g2
+groups == remove a group after that
+groups now: view 3 items, current -1 null, groups 2 1; list 3 items, selected -1 null, shows [f] f1 f2 [h] h1 [g]
+groups then: view 3 items, current -1 null, groups 2 1; list 3 items, selected -1 null, shows [f] f1 f2 [h] h1
+groups == append in the last group
+groups now: view 4 items, current -1 null, groups 2 2; list 4 items, selected -1 null, shows [f] f1 f2 [h] h1
+groups then: view 4 items, current -1 null, groups 2 2; list 4 items, selected -1 null, shows [f] f1 f2 [h] h1 last
+groups == current to the next
+groups selection changed, added f1, removed nothing
+groups now: view 4 items, current 0 f1, groups 2 2; list 4 items, selected 0 f1, shows [f] f1 f2 [h] h1 last
+groups then: view 4 items, current 0 f1, groups 2 2; list 4 items, selected 0 f1, shows [f] f1 f2 [h] h1 last
+groups == current to an item
+groups selection changed, added last, removed f1
+groups now: view 4 items, current 3 last, groups 2 2; list 4 items, selected 3 last, shows [f] f1 f2 [h] h1 last
+groups then: view 4 items, current 3 last, groups 2 2; list 4 items, selected 3 last, shows [f] f1 f2 [h] h1 last
+groups == clear
+groups selection changed, added nothing, removed last
+groups now: view 0 items, current -1 null, groups; list 0 items, selected -1 null, shows [f] f1 f2 [h] h1 last
+groups then: view 0 items, current -1 null, groups; list 0 items, selected -1 null, shows
+groups == append after clear
+groups now: view 2 items, current -1 null, groups 2; list 2 items, selected -1 null, shows
+groups then: view 2 items, current -1 null, groups 2; list 2 items, selected -1 null, shows [i] i1 i2
+groups == no source
+groups now: no view; list 0 items, selected -1 null, shows
+groups then: no view; list 0 items, selected -1 null, shows
+groups == a CollectionViewSource made in code
+groups == two groups
+groups selection changed, added a1, removed nothing
+groups now: view 6 items, current 0 a1, groups 3 3; list 6 items, selected 0 a1, shows
+groups then: view 6 items, current 0 a1, groups 3 3; list 6 items, selected 0 a1, shows a1 a2 a3 b1 b2 b3
+groups == select in the second group
+groups selection changed, added b2, removed a1
+groups now: view 6 items, current 4 b2, groups 3 3; list 6 items, selected 4 b2, shows a1 a2 a3 b1 b2 b3
+groups then: view 6 items, current 4 b2, groups 3 3; list 6 items, selected 4 b2, shows a1 a2 a3 b1 b2 b3
+groups == insert in the first group
+groups now: view 7 items, current 5 b2, groups 4 3; list 7 items, selected 5 b2, shows a1 a2 a3 b1 b2 b3
+groups then: view 7 items, current 5 b2, groups 4 3; list 7 items, selected 5 b2, shows a0 a1 a2 a3 b1 b2 b3
+groups == remove in the first group
+groups now: view 6 items, current 4 b2, groups 3 3; list 6 items, selected 4 b2, shows a1 a2 a3 b1 b2 b3
+groups then: view 6 items, current 4 b2, groups 3 3; list 6 items, selected 4 b2, shows a1 a2 a3 b1 b2 b3
+groups == append a group
+groups now: view 8 items, current 4 b2, groups 3 3 2; list 8 items, selected 4 b2, shows a1 a2 a3 b1 b2 b3
+groups then: view 8 items, current 4 b2, groups 3 3 2; list 8 items, selected 4 b2, shows a1 a2 a3 b1 b2 b3 c1 c2
+groups == append in the new group
+groups now: view 9 items, current 4 b2, groups 3 3 3; list 9 items, selected 4 b2, shows a1 a2 a3 b1 b2 b3 c1 c2
+groups then: view 9 items, current 4 b2, groups 3 3 3; list 9 items, selected 4 b2, shows a1 a2 a3 b1 b2 b3 c1 c2 c3
+groups == insert a group at the start
+groups now: view 10 items, current 5 b2, groups 1 3 3 3; list 10 items, selected 5 b2, shows a1 a2 a3 b1 b2 b3 c1 c2 c3
+groups then: view 10 items, current 5 b2, groups 1 3 3 3; list 10 items, selected 5 b2, shows d1 a1 a2 a3 b1 b2 b3 c1 c2
+groups == insert in that group
+groups now: view 11 items, current 6 b2, groups 2 3 3 3; list 11 items, selected 6 b2, shows d1 a1 a2 a3 b1 b2 b3 c1 c2
+groups then: view 11 items, current 6 b2, groups 2 3 3 3; list 11 items, selected 6 b2, shows d1 d2 a1 a2 a3 b1 b2 b3 c1
+groups == remove the first group
+groups now: view 9 items, current 4 b2, groups 3 3 3; list 9 items, selected 4 b2, shows a1 a2 a3 b1 b2 b3 c1
+groups then: view 9 items, current 4 b2, groups 3 3 3; list 9 items, selected 4 b2, shows a1 a2 a3 b1 b2 b3 c1 c2 c3
+groups == replace a group
+groups now: view 8 items, current 4 b2, groups 3 3 2; list 8 items, selected 4 b2, shows a1 a2 a3 b1 b2 b3
+groups then: view 8 items, current 4 b2, groups 3 3 2; list 8 items, selected 4 b2, shows a1 a2 a3 b1 b2 b3 e1 e2
+groups == empty a group
+groups selection changed, added nothing, removed b2
+groups now: view 5 items, current -1 null, groups 0 3 2; list 5 items, selected -1 null, shows b1 b2 b3 e1 e2
+groups then: view 5 items, current -1 null, groups 0 3 2; list 5 items, selected -1 null, shows b1 b2 b3 e1 e2
+groups == replace all groups
+groups now: view 4 items, current -1 null, groups 2 2; list 4 items, selected -1 null, shows b1 b2 b3 e1 e2
+groups then: view 4 items, current -1 null, groups 2 2; list 4 items, selected -1 null, shows f1 f2 g1 g2
+groups == insert a group after that
+groups now: view 5 items, current -1 null, groups 2 1 2; list 5 items, selected -1 null, shows f1 f2 g1 g2
+groups then: view 5 items, current -1 null, groups 2 1 2; list 5 items, selected -1 null, shows f1 f2 h1 g1 g2
+groups == remove a group after that
+groups now: view 3 items, current -1 null, groups 2 1; list 3 items, selected -1 null, shows f1 f2 h1
+groups then: view 3 items, current -1 null, groups 2 1; list 3 items, selected -1 null, shows f1 f2 h1
+groups == append in the last group
+groups now: view 4 items, current -1 null, groups 2 2; list 4 items, selected -1 null, shows f1 f2 h1
+groups then: view 4 items, current -1 null, groups 2 2; list 4 items, selected -1 null, shows f1 f2 h1 last
+groups == current to the next
+groups selection changed, added f1, removed nothing
+groups now: view 4 items, current 0 f1, groups 2 2; list 4 items, selected 0 f1, shows f1 f2 h1 last
+groups then: view 4 items, current 0 f1, groups 2 2; list 4 items, selected 0 f1, shows f1 f2 h1 last
+groups == current to an item
+groups selection changed, added last, removed f1
+groups now: view 4 items, current 3 last, groups 2 2; list 4 items, selected 3 last, shows f1 f2 h1 last
+groups then: view 4 items, current 3 last, groups 2 2; list 4 items, selected 3 last, shows f1 f2 h1 last
+groups == clear
+groups selection changed, added nothing, removed last
+groups now: view 0 items, current -1 null, groups; list 0 items, selected -1 null, shows f1 f2 h1 last
+groups then: view 0 items, current -1 null, groups; list 0 items, selected -1 null, shows
+groups == append after clear
+groups now: view 2 items, current -1 null, groups 2; list 2 items, selected -1 null, shows
+groups then: view 2 items, current -1 null, groups 2; list 2 items, selected -1 null, shows i1 i2
+groups == no source
+groups now: no view; list 2 items, selected -1 null, shows i1 i2
+groups then: no view; list 2 items, selected -1 null, shows i1 i2
+groups exit

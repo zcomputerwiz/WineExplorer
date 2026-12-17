@@ -11,6 +11,7 @@ namespace XamlProbe
     void RunTitleBarProbe();
     bool RunItemsSession();             /* ItemsPage.xaml.cpp: the same */
     bool RunClickSession();             /* ClickProbe.cpp: the same */
+    bool RunGroupsSession();            /* GroupsPage.xaml.cpp: the same */
     bool RunListSession();              /* ListProbe.cpp: the same */
     bool RunTitleBarSession();          /* TitleBarProbe.cpp: whether it ran instead of the pages */
     void RunUserActivityProbe();
