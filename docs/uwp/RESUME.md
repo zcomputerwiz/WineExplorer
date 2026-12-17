@@ -65,6 +65,26 @@ session), which is under the stream commit on `development`. Different DLLs, but
    2021, 2024; success is: installer completes, Word opens and saves a document; media and keys stay out of the
    repository).
 
+## XAML work in flight (2026-12-17, stopped for the weekly usage limit)
+
+Uno (`D:\DeepThought\uno-xbg`, branches pushed) and WineExplorer (`claude/xaml-*`), one stack, each on the one before:
+
+| Uno branch | head | WE branch | head | state |
+|---|---|---|---|---|
+| `wex/selection-events` | b10f5b7a | `claude/xaml-selection-events` | 5a2702ab | BXAML-14: GO, for the release after 0.3.19 |
+| `wex/wrap-grid` | 9398303d | `claude/xaml-wrap-grid` | fd10c2a9 | BXAML-23: GO with C1-C3; C1, C3, NaN guard done; C2 (timings) missing |
+| `wex/gridview-tiles` | 075a9d90 | `claude/xaml-gridview-tiles` | fe5fa4b0 | BXAML-20: untested on Wine (pictures to compare) |
+| `wex/start-focus` | 257b1277 | `claude/xaml-probe-start` | see the branch | BXAML-24: untested; the activation version gave no focus on the guest |
+
+Left, in order: C2 for BXAML-23 (why the probe's big sessions stall after their first line, then 1,000 and 5,000 tiles
+beside a `ListView`: first frame, memory); BXAML-24 (does the activation reach `StartFocus`; then the Windows 10 focus
+sessions with `bigvm-1217.ps1` and a `ContentDialog`/`Popup` keeping its focus); BXAML-20 pictures on Wine; then the
+items listed under 0.3.19 in `PLAN_XAML.md`. 0.3.19 is tagged only on the Orchestrator's word; BXAML-19 (group headers)
+starts after the tag. Scripts are in the host's transfer folder `D:\WSL\g4b2-xfer\items` (`*-1217.*`).
+
+U1 guest: nothing running; all Wine processes stopped; runs left on purpose: `parity-tbr60`, `tbr75`, `tbr300`
+(and `claude/keep-graph-tbr288`); build disk 29 GB free. The lab VM Copilot-Win10-B is powered off.
+
 ## Open decisions for the owner
 
 * Next piece (2026-11-21): MRT/PRI (U1.6), suspend/resume (U1.1c) and the installer signature check (`SIGNATURE_CHECK.md`: `appxsip`, `wexappx`; two Wine branches wait for a merge) are done. Left then: the consent window for packages and the server-side compatibility gate (both done since), then the smaller storage gaps (thumbnails, file queries, `KnownFolders`, pickers, `GetParentAsync`). The XAML track runs on XamlShim 0.3.3 (Calculator flows pass); `tests/uwp/calculator/README.md` and `GAPS.md` are current.
