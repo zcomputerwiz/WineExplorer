@@ -105,7 +105,12 @@ esac
 exit 0
 EOF
 # the state refresh (refresh_state), seen only where a case turns it on (WEX_NO_STATE_REFRESH= ): session 0's account
-# exists, and systemd-run is written down instead of run
+# and its launcher (wex-s0-run, B241) exist, and systemd-run is written down instead of run
+cat > "$FX/bin/wex-s0-run" <<EOF
+#!/bin/sh
+exit 0
+EOF
+export WEX_S0_RUN="$FX/bin/wex-s0-run"
 cat > "$FX/bin/id" <<EOF
 #!/bin/sh
 [ "\$*" = "-u wexsys" ] && { echo 999; exit 0; }
