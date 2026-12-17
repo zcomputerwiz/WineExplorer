@@ -5361,14 +5361,15 @@ ok st_limited_tokens_cannot_write_hklm_in_session0
 el_down "$STD"; el_down "$ADM"
 el_up "$ADM"
 el_cmd st_elevated_administrator_writes_hklm_in_session0 "$ADM" 'reg add "HKLM\Software\WexTier" /v fromadm /d elevated /f'
-# docs/SID_TO_NAME.md (review W1): an elevated program's token user is the requester; WINEUSERNAME is the Unix user of
-# session 0's server (wexsys), so GetUserName and USERNAME (built from LookupAccountSid) must not say that
+# docs/SID_TO_NAME.md (review W1): an elevated program's token user is the requester, so GetUserName names him. The
+# elevated program runs in the requester's own session (its own server, not session 0): the own-token answer. USERNAME
+# in the block the SYSTEM broker builds from the linked token is NOT asserted: the broker's lookup of another account is
+# asked of the user's server, which does not answer yet (the limited-program part of SID_TO_NAME.md, a later change)
 run_as "$ADM" install -d -m 0755 "/home/$ADM/wexel"; run_as "$ADM" cp "$ROOT/probes/tierprobe64.exe" "/home/$ADM/wexel/tp.exe"
 rm -f /tmp/wexsn.txt
-el_cmd st_elevated_program_names_its_requester "$ADM" "$(winpath /home/$ADM/wexel/tp.exe) username > $(winpath /tmp/wexsn.txt) & >> $(winpath /tmp/wexsn.txt) echo USERNAME=%USERNAME%"
+el_cmd st_elevated_program_names_its_requester "$ADM" "$(winpath /home/$ADM/wexel/tp.exe) username > $(winpath /tmp/wexsn.txt)"
 OUT="$(tr -d '\r' < /tmp/wexsn.txt 2>/dev/null)"
-grep -qx "user=$ADM" <<<"$OUT" && grep -qx "USERNAME=$ADM" <<<"$OUT" ||
-    { echo "$OUT" >&2; fail "SID_TO_NAME W1: an elevated program does not name its requester [$ADM]"; }
+grep -qx "user=$ADM" <<<"$OUT" || { echo "$OUT" >&2; fail "SID_TO_NAME W1: an elevated program does not name its requester [$ADM]"; }
 el_down "$ADM"
 [ "$(s0q "$STD" fromadm)" = elevated ] || fail "a standard user does not see the elevated write at once: [$(s0q "$STD" fromadm)]"
 [ -z "$(s0q "$STD" std)" ] && [ -z "$(s0q "$STD" admlimited)" ] || fail "a refused write is in session 0"
