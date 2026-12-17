@@ -13,3 +13,5 @@ ConditionPathExists=/etc/wineexplorer/accounts.map
 [Service]
 Type=oneshot
 ExecStart=/usr/local/libexec/wineexplorer/wex-accounts sync
+# B221: a new account gets its profile registered with session 0 (ProfileList); started without waiting, so this unit ends
+ExecStartPost=-/usr/bin/systemctl start --no-block wex-register-profiles.service

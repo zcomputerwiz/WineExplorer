@@ -981,6 +981,29 @@ s0_bootstrap()   # session 0's account, its two configuration lines, and session
     fi
 }
 s0_bootstrap
+# B221: an installed system registers each account's profile with session 0 (wex-register-profiles.service at account
+# sync, the logon step of PAM), so that the broker's CreateEnvironmentBlock finds it by SID and the user's own TEMP
+# (%USERPROFILE%\AppData\Local\Temp) expands; without it every elevated installer failed with 1627 (batch 1241). The
+# suite runs the real script for its two users, before the first section's snapshot. Its state file is under $ROOT: the
+# default in /run outlives this machine root, and a second run in the same boot would skip a fresh root.
+# WEX_B221_NO_PROFILES=1 leaves the registration out (diagnostics: the broker's fallback then shows in c7_msi).
+register_profiles()
+{
+    local u
+    "$LIBEXEC/wex-accounts" --directory /etc/wineexplorer sync >/dev/null || fail "B221: accounts sync"
+    for u in "$ADM" "$STD"; do
+        awk -v n="$u" '$1 == n && $4 == "active" { f = 1 } END { exit !f }' /etc/wineexplorer/accounts.map ||
+            fail "B221: $u is not in the accounts map"
+    done
+    rm -f "$ROOT/profiles-registered"
+    WEX_MACHINE_ROOT="$M" WEX_S0_RUN="$S0RUNBIN" WINE="$BUILD/wine" WEX_REGISTERED_STATE="$ROOT/profiles-registered" \
+        bash "$SRC/scripts/wex-register-profiles.sh" "$ADM" "$STD" || fail "B221: wex-register-profiles $ADM $STD"
+    [ "$(grep -c . "$ROOT/profiles-registered" 2>/dev/null)" = 2 ] ||
+        { cat "$ROOT/profiles-registered" >&2 2>/dev/null || true; fail "B221: the two profiles were not registered"; }
+    echo "B221: registered the profiles of $ADM and $STD"
+}
+if [ "${WEX_B221_NO_PROFILES:-0}" = 1 ]; then echo "B221: profile registration left out (WEX_B221_NO_PROFILES=1)"
+else register_profiles; fi
 
 # ---- sections 1 to 6: the launcher and the machine root (group c2; WEX_C3_ONLY=1 leaves them out) --------------
 if section c2_launcher; then set +e; ( section_enter
@@ -5142,6 +5165,89 @@ rm -rf "$M/drive_c/windows/Installer"
 msi_case c7_msi_per_user_install_does_not_elevate peruser none 1627
 [ -z "$(ls "$EL"/consent.*.shown 2>/dev/null)" ] || fail "the per-user MSI asked for consent"
 ok c7_msi_per_user_install_does_not_elevate_and_asks_nothing
+# B221: the elevated process's TEMP and TMP. With the requester's profile registered (at the start), TEMP is under its
+# own profile; with its ProfileList entry gone, the broker gives the Windows directory's temp and logs why (before,
+# TEMP stayed the unexpanded %USERPROFILE%\AppData\Local\Temp and every elevated installer failed with 1627)
+el_temp_case()   # name expected-TEMP-prefix
+{
+    local name="$1" want="$2" shown t lt lw
+    el_clean
+    run_as "$ADM" cp "$ROOT/probes/wexelevate_probe64.exe" "/home/$ADM/wexel/tc.exe"
+    bprobe_f "$ROOT/tc.log" "$ADM" 64 run "$(winpath /home/$ADM/wexel/tc.exe)" 0 "$(winpath $EL/out.tc)" - & CPP=$!
+    shown="$(wait_shown)" || { tr -d '\r' < "$ROOT/tc.log.raw" >&2 || true; fail "$name: no consent window"; }
+    touch "${shown%.shown}.approve"
+    wait "$CPP" || { tr -d '\r' < "$ROOT/tc.log.raw" >&2 || true; fail "$name"; }
+    t="$(el_fact "$EL/out.tc" temp)"
+    echo "$name: elevated temp=$t tmp=$(el_fact "$EL/out.tc" tmp) userprofile=$(el_fact "$EL/out.tc" userprofile)"
+    lt="${t,,}"; lw="${want,,}"
+    [ -n "$t" ] && [ "${lt#"$lw"}" != "$lt" ] || { cat "$EL/out.tc" >&2; fail "$name: TEMP is \"$t\", not under $want"; }
+    [ "$(el_fact "$EL/out.tc" tmp)" = "$t" ] || { cat "$EL/out.tc" >&2; fail "$name: TMP differs from TEMP"; }
+}
+B221_FALLBACK_LOG='is not an existing folder (is the profile in ProfileList?)'
+if [ "${WEX_B221_NO_PROFILES:-0}" = 1 ]; then
+    el_temp_case c7_msi_unregistered_profile_temp_falls_back 'C:\windows\temp'
+    grep -qF "$B221_FALLBACK_LOG" "$EL/broker.log" || { cat "$EL/broker.log" >&2; fail "the broker did not log the TEMP fallback"; }
+    ok c7_msi_unregistered_profile_temp_falls_back
+else
+    # B303: the broker creates no folder of the token's block, and the elevated process runs in the machine root, where
+    # the fixture has no C:\users\<requester>\AppData\Local\Temp (nothing provisions it there): TEMP is then the
+    # Windows directory's temp. Where the folder exists, TEMP stays the profile's.
+    if [ -d "$M/drive_c/users/$ADM/AppData/Local/Temp" ]; then
+        el_temp_case c7_msi_elevated_temp_with_the_profile_registered "C:\\users\\$ADM\\"
+        ! grep -qF "$B221_FALLBACK_LOG" "$EL/broker.log" 2>/dev/null || { cat "$EL/broker.log" >&2; fail "the broker fell back with the profile's temp present"; }
+    else
+        el_temp_case c7_msi_elevated_temp_with_the_profile_registered 'C:\windows\temp'
+        [ "$(el_fact "$EL/out.tc" userprofile)" = "C:\\users\\$ADM" ] || { cat "$EL/out.tc" >&2; fail "USERPROFILE is not the requester's profile"; }
+        [ ! -e "$M/drive_c/users/$ADM/AppData/Local/Temp" ] || fail "B303: the broker created the profile's temp"
+    fi
+    ok c7_msi_elevated_temp_with_the_profile_registered
+    # F3 (the fallback and its log line) runs as WEX_B221_NO_PROFILES=1 in its own suite run: removing the entry
+    # through session 0 in mid-session does not reach the broker: ProfileList is a per-session machine key
+    # (WEX_SESSION_MACHINE_KEYS, wex_session0.h), which the user's server loads only at its start (B302)
+
+    # B303: the user writes TEMP and TMP (HKCU\Environment); the privileged broker creates no folder such a path names
+    # (the server would make it with the user's uid: a folder the user owns inside a protected tree). The values go
+    # into user.reg while the user's server is down (it reads HKCU\Environment only at its start, BSID-3); user.reg is
+    # put back afterwards. A missing folder in system32, and one behind a link in the user's own directory, give the
+    # Windows directory's temp and create nothing; an existing folder of the user's is kept.
+    b303_temp()   # Windows path for TEMP and TMP
+    {
+        local v="${1//\\/\\\\}"
+        el_down "$ADM"
+        V="$v" awk 'BEGIN { v = ENVIRON["V"] }
+            /^\[/ { if (env) { print "\"TEMP\"=\"" v "\""; print "\"TMP\"=\"" v "\"" } env = ($1 == "[Environment]") }
+            env && /^"(TEMP|TMP)"=/ { next }
+            { print }
+            END { if (env) { print "\"TEMP\"=\"" v "\""; print "\"TMP\"=\"" v "\"" } }' \
+            "$ROOT/b303-user.reg" > "/home/$ADM/.wine/user.reg" || fail "B303: cannot write user.reg"
+        grep -c '^\[Environment\]' "/home/$ADM/.wine/user.reg" | grep -qx 1 || fail "B303: user.reg has no [Environment]"
+        el_up "$ADM"
+    }
+    cp -p "/home/$ADM/.wine/user.reg" "$ROOT/b303-user.reg"
+    SYS32="$M/drive_c/windows/system32"
+    rm -rf "$SYS32/wexb303a" "$SYS32/wexb303b"
+    b303_temp 'C:\windows\system32\wexb303a'
+    el_temp_case c7_msi_b303_missing_system32_temp_falls_back 'C:\windows\temp'
+    grep -qF "$B221_FALLBACK_LOG" "$EL/broker.log" || { cat "$EL/broker.log" >&2; fail "B303: the fallback was not logged"; }
+    # the profile's temp is absent in this fixture, so the fallback alone proves nothing: the log must name the set path
+    grep -qF 'TEMP (C:\windows\system32\wexb303a)' "$EL/broker.log" || { cat "$EL/broker.log" >&2; fail "B303: the broker did not see the TEMP that was set"; }
+    [ ! -e "$SYS32/wexb303a" ] || { ls -ld "$SYS32/wexb303a" >&2; fail "B303: the broker created the user's TEMP in system32"; }
+    ok c7_msi_b303_missing_system32_temp_falls_back_and_creates_nothing
+    run_as "$ADM" ln -sfn "$SYS32" "/home/$ADM/wexel/b303link"
+    b303_temp "Z:\\home\\$ADM\\wexel\\b303link\\wexb303b"
+    el_temp_case c7_msi_b303_temp_through_a_link_falls_back 'C:\windows\temp'
+    grep -qF "TEMP (Z:\\home\\$ADM\\wexel\\b303link\\wexb303b)" "$EL/broker.log" || { cat "$EL/broker.log" >&2; fail "B303: the broker did not see the TEMP that was set (link)"; }
+    [ ! -e "$SYS32/wexb303b" ] || { ls -ld "$SYS32/wexb303b" >&2; fail "B303: the broker created a folder through the user's link"; }
+    rm -f "/home/$ADM/wexel/b303link"
+    ok c7_msi_b303_temp_through_a_link_falls_back_and_creates_nothing
+    run_as "$ADM" mkdir -p "/home/$ADM/wexel/b303tmp"
+    b303_temp "Z:\\home\\$ADM\\wexel\\b303tmp"
+    el_temp_case c7_msi_b303_existing_user_temp_is_kept "Z:\\home\\$ADM\\wexel\\b303tmp"
+    ok c7_msi_b303_existing_user_temp_is_kept
+    el_down "$ADM"
+    cp -p "$ROOT/b303-user.reg" "/home/$ADM/.wine/user.reg"
+    el_up "$ADM"
+fi
 el_down "$ADM"
 true; ); section_leave $?; fi
 
@@ -8413,8 +8519,12 @@ for b in 64 32; do
     [ "$(grep '^group ' "$R" | sort)" = "$(grep '^group ' "$(ul_out self)" | sort)" ] ||
         { diff <(grep '^group ' "$(ul_out self)" | sort) <(grep '^group ' "$R" | sort) >&2; fail "ul_launch_groups_equal_users_$b"; }
     ok "ul_launch_groups_equal_users_$b"
-    # the environment is the user's own (CreateEnvironmentBlock, then the profile variables as ntdll gives them)
-    for v in USERPROFILE APPDATA LOCALAPPDATA USERNAME; do
+    # the environment is the user's own (CreateEnvironmentBlock, then the profile variables as ntdll gives them).
+    # With the HKEY_USERS routing (BXSRV-9 step 3) the block has all of them from the user's Volatile Environment in
+    # session 0, with or without WEX_B221_NO_PROFILES=1, so a pass here no longer exercises services.exe's fallback
+    # (env_add_profile, which fills each variable the block lacks from ProfileList or the user's name); the runs of
+    # B221 alone, before the routing, covered it
+    for v in USERPROFILE APPDATA LOCALAPPDATA USERNAME HOMEDRIVE HOMEPATH; do
         [ "$(grep "^env $v " "$R")" = "$(grep "^env $v " "$(ul_out self)")" ] ||
             { grep '^env' "$R" "$(ul_out self)" >&2; fail "ul_launch_env_is_the_users_$b"; }
     done
