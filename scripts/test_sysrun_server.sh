@@ -5158,12 +5158,13 @@ else
     read -r ADM_PSID _ < <(awk -v n="$ADM" '$2 == n' "$ROOT/profiles-registered")
     [ -n "$ADM_PSID" ] || fail "B221: no registered SID of $ADM"
     PKEY="HKLM\\Software\\Microsoft\\Windows NT\\CurrentVersion\\ProfileList\\$ADM_PSID"
-    s0_wine reg.exe delete "$PKEY" /f >/dev/null || fail "B221: cannot remove $ADM's ProfileList entry"
+    # the entry's ProfileImagePath is what userenv reads: without it the entry names no profile
+    s0_reg_out() { (cd / && timeout 120 "${S0X[@]}" WINEDEBUG=-all reg.exe "$@" </dev/null 2>&1); }
+    OUT="$(s0_reg_out delete "$PKEY" /v ProfileImagePath /f)" || { echo "$OUT" >&2; fail "B221: cannot remove $ADM's ProfileImagePath"; }
     el_temp_case c7_msi_unregistered_profile_temp_falls_back 'C:\windows\temp'
-    grep -qF "$B221_FALLBACK_LOG" "$EL/broker.log" || { cat "$EL/broker.log" >&2; fail "the broker did not log the TEMP fallback"; }
-    { s0_wine reg.exe add "$PKEY" /v ProfileImagePath /t REG_EXPAND_SZ /d "%SystemDrive%\\users\\$ADM" /f &&
-      s0_wine reg.exe add "$PKEY" /v Flags /t REG_DWORD /d 0 /f &&
-      s0_wine reg.exe add "$PKEY" /v State /t REG_DWORD /d 0 /f; } >/dev/null || fail "B221: cannot put $ADM's ProfileList entry back"
+    grep -F "$B221_FALLBACK_LOG" "$EL/broker.log" || { cat "$EL/broker.log" >&2; fail "the broker did not log the TEMP fallback"; }
+    OUT="$(s0_reg_out add "$PKEY" /v ProfileImagePath /t REG_EXPAND_SZ /d "%SystemDrive%\\users\\$ADM" /f)" ||
+        { echo "$OUT" >&2; fail "B221: cannot put $ADM's ProfileImagePath back"; }
     ok c7_msi_unregistered_profile_temp_falls_back_and_is_logged
 fi
 el_down "$ADM"
