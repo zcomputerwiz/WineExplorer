@@ -2,20 +2,25 @@
 
 # Names below HKEY_USERS go where the hive is (routing note)
 
-Status: draft 2, 2026-12-17 (the image results, BSID-3, and their tests). For the Session 0 reviewer; no code before the review. Continues T4a
-([SYSTEM_TIER_WORK_ORDERS.md](SYSTEM_TIER_WORK_ORDERS.md)) and answers BSID-2 and BSID-3. Line numbers are Wine `d330d87b`
-(batch 1240).
+Status: draft 3, 2026-12-17. Reviewed: steps 1 and 2 may be built (BXSRV-9 and B260's remainder, branch
+`claude/hive-old-copy` here and in Wine); step 3 was changed for the review's R1 and R2 and waits for a second look; no
+code for it before that. Continues T4a ([SYSTEM_TIER_WORK_ORDERS.md](SYSTEM_TIER_WORK_ORDERS.md)) and answers BSID-2 and
+BSID-3. Line numbers are Wine `d330d87b` (batch 1240).
+
+The steps, as the review numbers them: **step 1**, the old copy is never saved; **step 2**, the broker's variables;
+**step 3**, the routing with its protocol change.
 
 ## Summary
 
 While session 0 holds a user's hive, `HKCU` goes to session 0 and `HKU\<own SID>` goes to the user's server, which has
 an old copy. The proposal:
 
-1. **First, on its own:** the user's server never saves its old copy once it has handed the hive over. Today it can
+1. **Step 1, first:** the user's server never saves its old copy once it has handed the hive over. Until then it can
    overwrite `user.reg` with that copy and lose the session's `HKCU` changes (measured, below).
-2. A name below `HKEY_USERS` is turned into its absolute path, and the existing rule decides where it goes.
-3. The server says *which* SID's hive is held, and a process that asked too early can learn it later.
-4. The elevation broker sets the machine's values again after the user's, **before** step 2 makes the user's values live.
+2. **Step 2:** the elevation broker sets the machine's values again after the user's. It must not come after step 3,
+   which makes the user's values live.
+3. **Step 3:** a name below `HKEY_USERS` is turned into its absolute path, and the existing rule decides where it goes.
+   The server says *which* SID's hive is held, and a process that asked too early can learn it later.
 
 ## What happens now
 
@@ -60,26 +65,27 @@ ISO of WE `b58e8e57`, user `wineuser`:
 | b | elevated `reg add HKU\.DEFAULT\Software\WexD` | succeeds and reads back in the elevated program; not in session 0; gone after a new logon |
 | c | `WEXV` set through `HKCU\Environment` | in session 0 and in the elevated `reg query HKCU\Environment`; the elevated `set WEXV` says it is not defined |
 
-**Case (a) ends differently from the lab run:** on the image the `HKU` value is gone and the `HKCU` value survives; in
-the lab it is the other way round. The lab's server ended by itself and ran `flush_registry`. A likely reason is that
-the image's server was killed at the logoff (systemd ends the session's processes, as in B273) and never made that last
-save, so session 0's earlier save stayed. Not checked. Until it is, take it that the overwriting depends on how the
-server ends, not that an image is safe from it.
+In that run of (a) the `HKCU` value survived, unlike in the lab: the server was killed at the logoff and never made its
+last save. Integration then let the server end by itself (BSID-3 d: `HKCU\Software\WexC` and
+`HKU\<own SID>\Software\WexU` written, `wineboot --shutdown`): `user.reg` had `WexU` and not `WexC`, as in the lab.
 
 ## Design
 
-### 1. The old copy is never saved (separate change, first)
+### Step 1: the old copy is never saved
 
-A flag in `session0.c`, set when `ensure_user_hive` succeeds and never cleared, replaces `hive_link != NULL` in
-`save_branch`. Once session 0 has had the hive, its saves are the only ones that write `user.reg`. If session 0 dies, up
-to 5 s of changes are lost, as T4a already says; the old copy would not have had them either.
+A flag in `session0.c`, set when the hive is handed over and never cleared, replaces `hive_link != NULL` in
+`save_branch`, which every save of the branch goes through (periodic, exit, SIGTERM, `RegFlushKey`). Once session 0 has
+had the hive, its saves are the only ones that write `user.reg`. If session 0 dies, up to 5 s of changes are lost, as
+T4a already says.
 
-`ensure_user_hive` also saves the local branch, if dirty, before it takes the snapshot of `user.reg`. Non-volatile
-changes made here before the hand-over then go with the hive. Volatile keys do not.
+Before the **first** hand-over the local branch is saved, if dirty, so that changes made here go with the hive. If that
+fails, the hive is not handed over and the next program tries again. After the first hand-over the local branch is the
+old copy and is not saved, and an unreadable `user.reg` no longer makes the server keep the hive.
 
-This is a few lines, needs no protocol step and fixes a data loss, so it should not wait for the rest.
+What stays until step 3: writes through `HKU\<SID>` are always lost, and so are `HKCU` writes made while session 0 is
+away.
 
-### 2. From a relative name to the absolute path
+### Step 3a: from a relative name to the absolute path
 
 In `wexkey_target_init`, for a local (untagged) `RootDirectory`, when the process uses session 0 (`s0_state >= 0`):
 
@@ -101,46 +107,78 @@ and send the absolute name.
   filter, costs one query and stays local.
 - Enumerating `HKEY_USERS`: the local list, in which the user's SID is present because the old copy is.
 
-A loaded hive named as the held SID would be hidden by the route: `load_registry` merges it into the existing local key.
-Proposal: refuse it while the hive is held. What Windows does when the name is already a loaded hive, and with which
-status, is still to be measured.
+A hive loaded under the held SID is hidden by the route: `load_registry` merges it into the old copy. After step 1 that
+can no longer reach `user.reg`, so this is only noted, not refused.
 
-### 3. Which SID, and when it is known
+### Step 3b: which SID, and when it is known
 
 The held hive is always the **server user's** (`ensure_user_hive` compares with `security_server_user_sid()`), but the
-reply is a bare flag, and once `hive_link` is set every process gets 1, whatever its user. Proposed reply of
+reply is a bare flag, and once the hive is held every process gets 1, whatever its user. Proposed reply of
 `get_registry_channel` (a `SERVER_PROTOCOL_VERSION` step, now 1017):
 
 - `user_hive`: 0 not yet, 1 held, 2 never in this server's life.
 - `VARARG(sid)`: the held hive's SID, when held.
 
-`s0_user_path` then matches two prefixes, each with its `_Classes`: the held SID, and the process token's user as today.
-In the broker that adds the user's hive and keeps `S-1-5-18`.
+`s0_user_path` then matches two prefixes, each with its `_Classes`:
 
-**Learning it later.** A process whose answer was "not yet" asks again, through a small request without a descriptor
-(`get_session0_user_hive`, same two fields), when it meets a name below `\Registry\User\S-` that it would keep local.
-"Held" and "never" are final, so in practice only a process that connected before the user's first program asks twice.
-The request only reports; it never hands the hive over, because session 0 needs the description of a token of that user
-and the broker has none.
+| Prefix | Active when |
+|---|---|
+| the held SID | the process knows it is held, from the first answer or a later one |
+| the process token's user | the **first** answer was "held", as today |
 
-A key opened locally before that stays local, with the old values, until it is closed. Names relative to `HKEY_USERS`
-are right from the next open on, because the parent's path is looked up at each open.
+**A late answer adds only the held SID (R2).** Otherwise learning it would also move `S-1-5-18` in the broker from the
+local registry to session 0 in mid-life. For a program of the server's own user the two are the same SID. That
+`S-1-5-18` depends on when a process connects is today's behaviour and its own item.
 
-**When "never" applies:**
+**"Never" applies when:**
 
-- `user.reg` is unreadable or not a regular file (`hive_kept_here`, as now).
-- Session 0 refuses because another server of the same user has the hive (`STATUS_OBJECT_NAME_COLLISION`). Today this is
+- `user.reg` is unreadable or not a regular file before the first hand-over (`hive_kept_here`);
+- session 0 refuses because another server of the same user has the hive (`STATUS_OBJECT_NAME_COLLISION`). Today this is
   retried at every program start, so a second server can take the hive in mid-life, when its older programs already use
-  the local copy. It should keep the decision, as an unreadable `user.reg` does.
-- Session 0 not answering stays "not yet".
+  the local copy. It should keep the decision.
 
-In both "never" cases everything stays local and is saved locally, as now.
+Everything then stays local and is saved locally, as now. Session 0 not answering, and a failed save before the
+hand-over, stay "not yet".
 
 **After a lost channel.** `s0_connect` sets `s0_user_hive` to 0 when the reconnection fails, so `HKCU` silently turns to
 the old copy. Once "held" is known it should stay known: the calls then fail as the machine trees' do (T1's rule, no
 fallback to the snapshot).
 
-### 4. Not covered
+### Step 3c: a process whose first answer was "not yet" (R1)
+
+There are two kinds: a program of the server's own user that met a busy session 0 (a logon, B26), and a process of
+another SID, such as the broker, that connected before the user's first program. The first kind is the worse one. Its
+first answer comes with its first `HKLM` access, and kernelbase then caches the `HKEY_CURRENT_USER` handle
+(`create_special_root_hkey`). Everything below that handle is relative to a local key, so the program would stay on the
+old copy until it ends. What it writes *before* the hand-over is kept by step 1's save; what it writes afterwards is
+lost.
+
+**Ask again: `get_session0_user_hive`.** It has the same two reply fields and no descriptor. For a caller of the server's
+own user the server tries the hand-over, as `get_registry_channel` does, because the caller's token is the one to
+describe. For any other caller it only reports.
+
+An attempt can block the user's server for 2 s (`link_request`). The server therefore remembers when the last attempt
+failed and answers "not yet" at once for the next second, however many programs ask.
+
+**When a process asks again:**
+
+1. **Before the first `HKCU` open settles.** A program of the server's own user that is about to open a path of its own
+   hive locally for the first time asks again, every 250 ms for at most 5 s, until the answer is "held" or "never". This
+   is once per process, and only after a "not yet". Nothing is cached yet, so success means no local handle at all.
+2. **Later**, at a name below `\Registry\User\S-` that would stay local: once, without waiting.
+
+The 5 s are a proposal: a program start at a logon already waits for session 0's machine registry, and 5 s is the
+silence that B113's test makes the server's exit survive.
+
+**Names below an old local handle.** A process that has ever had "not yet" asks for the path of **every** local parent
+(`NtQueryKey(KeyNameInformation)`, with a buffer that grows), not only of `\Registry\User` and `\Registry`. A name at or
+below `\Registry\User\<held SID>` or its `_Classes` then goes to session 0, including an empty name, which opens the
+parent again. All other processes pay nothing. The query needs no access right on the parent (`enum_key` with index -1).
+
+**What is still not covered:** values set or read directly on a handle opened before the hand-over, and notifications on
+it. They use the old copy until it is closed. Point 1 is there to make such handles rare.
+
+### Not covered
 
 - **`NtSaveKey`** does not work with a session 0 key (a known T1 limit). `reg save HKU\<SID>` gives the old copy today
   and would fail, as `reg save HKCU` already does. A refusal is better than wrong data; making it work is separate.
@@ -156,8 +194,8 @@ fallback to the snapshot).
 
 `CreateEnvironmentBlock` adds `HKU\<SID>\Environment` and `\Volatile Environment` after the machine's values and protects
 only `SystemRoot` and `SystemDrive` (`userenv_main.c:169`). The limited user can write both keys. So B260's hole is
-still open by another way: a `ProgramFiles` in `HKCU\Environment` reaches the elevated program from the next start of
-the user's server on. With step 2 it would reach it at once.
+open by another way until step 2 ships: a `ProgramFiles` in `HKCU\Environment` reaches the elevated program from the
+next start of the user's server on. With step 3 alone it would reach it at once.
 
 ### What Windows does
 
@@ -177,7 +215,7 @@ the block was the same as before after they were removed. The 64-bit and 32-bit 
 So Windows takes back three names for an elevated process and leaves the rest to the user. The function itself protects
 none.
 
-### Decision proposed
+### Step 2: the decision
 
 **The broker sets the machine's values again after building the user's block**, for:
 
@@ -188,7 +226,7 @@ none.
   value for one of these in an elevated process is hard to imagine.
 
 Not on the list: `TEMP`, `TMP` and `Path` (the user's on Windows too; the machine's part of `Path` comes first), and
-`PATHEXT` and `PSModulePath`, where a user's own value is legitimate (question 2).
+`PATHEXT` and `PSModulePath`, where a user's own value is legitimate (the reviewer agrees).
 
 **How.** The values come from `CreateEnvironmentBlock(&block, NULL, FALSE)`: the machine's values with `.Default`'s
 variables, which only an administrator can write. A name that block lacks is removed from the user's. One helper, used
@@ -198,14 +236,14 @@ by the launch in `main.c` and by the block in `standard.c`.
 build a block for an ordinary process expect that. The broker is where the privilege changes. `userenv`'s skip of
 `SystemRoot` and `SystemDrive` stays.
 
-**Order.** This goes in before step 2 or with it, never after.
+**Order.** This goes in before step 3 or with it, never after.
 
 ## Effect on the findings
 
 | Finding | After the change |
 |---|---|
 | BSID-2: the elevated block lacks the `Volatile Environment` values | the broker reads them from session 0. `USERNAME` comes with them, if wineboot has run |
-| (a) writes through `HKU\<own SID>` | go to session 0 and are saved; step 1 ends the overwriting |
+| (a) writes through `HKU\<own SID>` | go to session 0 and are saved; step 1 ends the overwriting (BXSRV-9) |
 | (b) elevated writes to `HKU\.DEFAULT` (`generalp.c:1119`, `:1224`) | go to session 0. A limited program is refused there by the key's descriptor |
 | (c) `HKCU\Environment` in the elevated block is old | live, with the broker's list applied |
 
@@ -213,31 +251,40 @@ build a block for an ordinary process expect that. The broker is where the privi
 
 In this order, each its own commit:
 
-1. Server: the old copy is never saved; a local save before the snapshot. Suite, `s0_hive`: the table above as a test
-   (an `HKCU` value survives a write through `HKU\<SID>`), and session 0 stopped in mid-session.
-2. Broker: the machine's values after the user's. Suite, `c4_elevated`: the user sets each listed name in
-   `HKCU\Environment`, and the elevated `set` shows the machine's; `TEMP` and a new name show the user's.
-3. Protocol, server and `ntdll`: the SID, the three states, the later question, the routing. Suite, at both widths:
+1. Step 1. Suite, `s0_hive` (BXSRV-9): an `HKCU` value survives a write through `HKU\<SID>` when the server is told to
+   end, gets SIGTERM and ends by itself; an account without a `user.reg`; a local save that fails before the hand-over;
+   session 0 stopped for longer than a periodic save and started again, with `user.reg` unreadable at first.
+2. Step 2. Suite, `c4_shipping`: the user sets each listed name in `HKCU\Environment`, and the elevated `set`, at both
+   widths, shows the machine's; `PATHEXT` and a new name show the user's.
+3. Step 3: protocol, server and `ntdll`. Suite, at both widths:
    - BSID-3 a: `HKU\<own SID>` and `HKCU` read each other's writes, session 0 has both, and both are in `user.reg`
      after the exit and in the next session;
    - BSID-3 b: an elevated write to `HKU\.DEFAULT` is in session 0's hive and in the next session, and a limited one is
      refused;
    - BSID-3 c: a variable set through `HKCU\Environment` is in the next elevated `set`, without a new logon;
-   - the machine-variable test of commit 2 again, now that the user's values are live;
+   - the machine-variable test of step 2 again, now that the user's values are live;
    - the elevated block has the `Volatile Environment` values;
-   - a broker that connects before the user's first program sees them afterwards;
+   - R1: a program starts while session 0 is stopped with SIGSTOP. Continued within 5 s: its `HKCU` is session 0's.
+     Continued later: a key it opens below its cached `HKCU` handle is session 0's, and what it wrote before the
+     hand-over is there too;
+   - R1: ten programs start against a stopped session 0, and the user's server still answers other requests;
+   - R2: a broker that connects before the user's first program sees `HKU\<SID>` afterwards, and its `HKU\S-1-5-18`
+     stays what it was;
    - `RegLoadKey` below `HKEY_USERS`, under a plain name and under another SID: load, write, read, unload;
    - a second server of the same user stays local for its whole life, and its changes are saved as now.
    Module tests: `ntdll:reg`, `advapi32:registry`, `userenv`. Cost: `reg query HKU\...` and a program start, before and
    after.
 4. Image: BSID-3's three cases as Integration ran them, each also after a new logon; case (a) after a logoff and after a
-   clean end of the server; an elevated `set` with a user's `ProgramFiles` and `ComSpec`; and intl.cpl's "apply to the default user".
+   clean end of the server; an elevated `set` with a user's `ProgramFiles` and `ComSpec`; and
+   intl.cpl's "apply to the default user".
 
-## Questions for the reviewer
+## Questions for the second look
 
-1. May step 1 ship alone, in the next batch? It is recommended: it is a data loss in today's builds.
-2. `PATHEXT` and `PSModulePath`: leave them to the user, as Windows does (proposed), or take them back too?
-3. Is "the process token's user", next to the held SID, still wanted? For `S-1-5-18` in a user's session it means session
-   0's own `HKU\S-1-5-18`, but only once the user's hive is held; before that it is the local one. Proposed: keep today's
-   behaviour here and treat it as its own item.
-4. Is the refusal to load a hive over the held SID wanted now, or is a note enough?
+1. Step 3c, point 1: is up to 5 s of waiting right for a program start while session 0 does not answer, or should it be
+   shorter? After it, the program runs with a local `HKCU` handle.
+2. Is one second between the server's attempts enough, with 2 s of blocking for each? Session 0's silence would then
+   still take two thirds of the user's server's time while programs keep asking. A hand-over that does not block the
+   server would be better, and is more work.
+
+Decided in the first review: steps 1 and 2 go into the next batch; `PATHEXT` and `PSModulePath` stay the user's; the
+token's own SID keeps today's behaviour; loading a hive over the held SID is only noted.
