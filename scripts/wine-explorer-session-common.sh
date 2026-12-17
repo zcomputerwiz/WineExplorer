@@ -197,13 +197,36 @@ wex_prepare_prefix()
     return 0
 }
 
-# Winlogon's AutoRestartShell (HKLM\Software\Microsoft\Windows NT\CurrentVersion\Winlogon, a DWORD, 1 when the value is
-# absent): prints 1 or 0. Read from the prefix's system.reg like the Shell value, without starting Wine.
+# Prints a value of HKLM\Software\Microsoft\Windows NT\CurrentVersion\Winlogon, or nothing when it is absent:
+#   wex_winlogon_value Shell|AutoRestartShell      (AutoRestartShell as a number, in hexadecimal or decimal)
+# Read without starting Wine: the first Wine program would start wineserver, wineboot and a bare desktop before the
+# shell. The machine's hive is not readable for users (KNOWN_BUGS BXSRV-14): the launcher reads these two values from it,
+# and nothing else. A prefix with a system.reg of its own is read as it is. "Could not be read" is not "absent": it is
+# logged, and only then does the caller's default stand in.
+wex_winlogon_value()
+{
+    local hive="$WINEPREFIX/system.reg" values rc=0
+    if [ -r "$hive" ]; then
+        wex_reg_section "$hive" 'Software\Microsoft\Windows NT\CurrentVersion\Winlogon' 2>/dev/null | case "$1" in
+            Shell) awk '/^"Shell"=/ { sub(/^"Shell"="/, ""); sub(/"[ \t\r]*$/, ""); gsub(/\\\\/, "\\"); print; exit }' ;;
+            *) awk '/^"AutoRestartShell"=dword:/ { sub(/^"AutoRestartShell"=dword:/, ""); sub(/[ \t\r].*$/, ""); print; exit }' ;;
+        esac
+        return 0
+    fi
+    [ -e "$hive" ] || return 0   # no prefix yet (first boot)
+    values=$("${WEX_SYSRUN:-/usr/local/libexec/wineexplorer/wex-sysrun}" winlogon-values) || rc=$?
+    case "$rc" in
+        0) printf '%s\n' "$values" | sed -n "s/^$1=//p" ;;
+        3) ;;   # the hive was read and has neither value
+        *) echo "warning: Winlogon's $1 could not be read from the machine registry (status $rc); using the default" >&2 ;;
+    esac
+}
+
+# Winlogon's AutoRestartShell (a DWORD, 1 when the value is absent): prints 1 or 0.
 wex_auto_restart_shell()
 {
     local value
-    value=$(wex_reg_section "$WINEPREFIX/system.reg" 'Software\Microsoft\Windows NT\CurrentVersion\Winlogon' 2>/dev/null |
-        awk '/^"AutoRestartShell"=dword:/ { sub(/^"AutoRestartShell"=dword:/, ""); sub(/[ \t\r].*$/, ""); print; exit }')
+    value=$(wex_winlogon_value AutoRestartShell)
     case "$value" in
         "") echo 1 ;;
         *[!0]*) echo 1 ;;

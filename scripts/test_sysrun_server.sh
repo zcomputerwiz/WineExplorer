@@ -139,6 +139,7 @@ c2_sysacct       -                  n   c2
 c2_replace       -                  n   c2
 c2_wineboot      -                  n   c2
 c2_ptrace        -                  n   c2
+c2_hive_modes    c2_ptrace          nl  c2
 reg_hku          -                  nl  reg
 reg_admin_group  -                  n   reg
 reg_elev_switch  -                  nl  reg
@@ -1193,6 +1194,23 @@ true; ); section_leave $?; fi
 if section c2_replace; then set +e; ( section_enter
 # ---- 4. (ii) a replacement server ------------------------------------------------------------------------------
 echo "--- replacement server (ii)"
+# a plain server for the prefix as it is cannot read the machine's hives and ends (BXSRV-14 C2)
+prefix_server_env "$STD" -p 2>"$ROOT/replace.err"; sleep 2
+[ -z "$(server_pid "$STD")" ] && grep -q "cannot open the machine hive $M/system.reg: Permission denied" "$ROOT/replace.err" ||
+    { cat "$ROOT/replace.err" >&2; fail "a replacement server ran without the machine's hives"; }
+ok c2_replacement_server_ends_without_the_machine_hives
+# the checks below need one running: the prefix gets copies of its own while they run (as before BXSRV-14, when
+# the user could read the machine's), and its links back whatever way the section ends
+replace_links_back() { local h; for h in system.reg userdef.reg; do
+    [ ! -L "/home/$STD/.wine/$h.wexlink" ] || mv -f "/home/$STD/.wine/$h.wexlink" "/home/$STD/.wine/$h"; done; }
+trap 'rrc=$? rcmd="$BASH_COMMAND"; set +e
+      case "$rrc:$rcmd" in 0:*|*:exit*) ;; *) echo "FAIL: section c2_replace ended at a failing command: $rcmd" >&2 ;; esac
+      prefix_server_env "$STD" -k 2>/dev/null; prefix_server_env "$STD" -w 2>/dev/null; replace_links_back
+      (exit "$rrc"); section_dump' EXIT
+for h in system.reg userdef.reg; do
+    mv "/home/$STD/.wine/$h" "/home/$STD/.wine/$h.wexlink"
+    cat "$M/$h" > "/home/$STD/.wine/$h"; chown "$STD:" "/home/$STD/.wine/$h"
+done
 prefix_server_env "$STD" -p                # a plain server, no launcher: egid = gid = the user's
 RPID="$(server_pid "$STD")"; [ -n "$RPID" ] || fail "replacement server did not start"
 RIDS="$(awk '/^Gid:/ { print $2, $3, $4 }' "/proc/$RPID/status")"
@@ -1330,6 +1348,84 @@ hold_stop
 true; ); section_leave $?; fi
 
 
+if section c2_hive_modes; then set +e; ( section_enter
+# ---- 6b. users cannot read the machine's hive files (KNOWN_BUGS BXSRV-14) --------------------------------------
+# HKLM (machine keys) and session 0's HKCU and HKU\.DEFAULT hold what the registry's descriptors keep from users; the
+# files are 0660 of the system group, and nobody reads past that through their own server's memory.
+echo "--- the machine hives' files"
+kill_servers
+hives_660()   # label
+{
+    local f
+    for f in system.reg userdef.reg user.reg; do
+        [ "$(stat -c '%a %G' "$M/$f")" = "660 $GRP" ] || fail "$1: $f is $(stat -c '%a %U:%G' "$M/$f"), not 660 and $GRP's"
+    done
+}
+hives_660 "as setup made them and session 0 saved them"
+for u in "$STD" "$ADM"; do
+    for f in system.reg userdef.reg user.reg; do
+        ! run_as "$u" cat "$M/$f" >/dev/null 2>&1 || fail "$u can read $f"
+        ! run_as "$u" cp "$M/$f" "/home/$u/stolen.reg" 2>/dev/null || fail "$u can copy $f"
+    done
+done
+ok c2_users_cannot_read_the_machine_hives
+# C1: session 0 sets the mode at every save, whatever it finds, and for a file that was not there
+hive_values() { s0_run reg.exe add 'HKLM\Software\WexModes' /v v /d "$1" /f >/dev/null &&
+    s0_run reg.exe add 'HKU\.DEFAULT\Software\WexModes' /v v /d "$1" /f >/dev/null &&
+    s0_run reg.exe add 'HKCU\Software\WexModes' /v v /d "$1" /f >/dev/null || fail "session 0 could not change its hives"; }
+hives_saved()   # value: wait for session 0's own save (5 s), without stopping it
+{
+    local i f n
+    for i in $(seq 1 60); do
+        n=0; for f in system.reg userdef.reg user.reg; do grep -qs "^\"v\"=\"$1\"" "$M/$f" && n=$((n + 1)); done
+        [ "$n" != 3 ] || return 0
+        sleep 0.5
+    done
+    fail "session 0 did not save the value $1 in its three hives ($n)"
+}
+chmod 0664 "$M/system.reg" "$M/userdef.reg" "$M/user.reg"
+[ "$(stat -c %a "$M/system.reg")" = 664 ] || fail "control: the mode did not change"
+hive_values one; hives_saved one; hives_660 "saved over 0664 files"
+s0_stop; cp -a "$M/userdef.reg" "$ROOT/userdef.keep"; rm "$M/userdef.reg"; s0_start
+hive_values two; hives_saved two; hives_660 "saved without an old file"
+s0_stop; cat "$ROOT/userdef.keep" > "$M/userdef.reg"; rm "$ROOT/userdef.keep"; s0_start
+ok c2_session0_saves_its_hives_0660
+# C2: a server that cannot read the machine's hive ends with the reason; it must not start on an empty HKLM
+P2="/home/$STD/second"
+rm -rf "$P2"; cp -a "/home/$STD/.wine" "$P2"
+OUT="$(run_as "$STD" env WINEPREFIX="$P2" "$BUILD/wine" "$ROOT/probes/probe64.exe" hklm-read "$WINM" 2>&1)" && { echo "$OUT" >&2; fail "a linked prefix started without the launcher"; }
+grep -q "cannot open the machine hive $M/system.reg: Permission denied" <<<"$OUT" || { echo "$OUT" >&2; fail "no message about the unreadable machine hive"; }
+[ -z "$(server_pid "$STD")" ] || fail "the server without HKLM still runs"
+rm "$P2/system.reg"; cp "$ROOT/skel/.wine/user.reg" "$P2/system.reg" 2>/dev/null || printf 'WINE REGISTRY Version 2\n' > "$P2/system.reg"; chown "$STD" "$P2/system.reg"
+OUT="$(run_as "$STD" env WINEPREFIX="$P2" "$BUILD/wine" "$ROOT/probes/probe64.exe" hklm-read "$WINM" 2>&1)" && { echo "$OUT" >&2; fail "a prefix linked to the machine's userdef.reg started without the launcher"; }
+grep -q "cannot open the machine hive $M/userdef.reg: Permission denied" <<<"$OUT" || { echo "$OUT" >&2; fail "no message about the unreadable userdef.reg"; }
+rm -rf "$P2"
+# the same when the launcher cannot start the server of the user's own prefix
+chmod g-s "$SYSRUN"
+OUT="$(probe "$STD" 64 hklm-read)" && { echo "$OUT" >&2; fail "the user's own prefix started without the launcher"; }
+chmod 2755 "$SYSRUN"
+grep -q "cannot open the machine hive $M/system.reg: Permission denied" <<<"$OUT" || { echo "$OUT" >&2; fail "no message when the launcher is not set group ID"; }
+ok c2_unreadable_machine_hive_ends_the_server
+# Setup's account runs on the template prefix through its ~/.wine, a link to it (installer/scripts/wex-setup-common.sh):
+# the launcher serves it, so OOBE works on a machine whose hives it cannot read
+mv "/home/$STD/.wine" "/home/$STD/template"; run_as "$STD" ln -s "/home/$STD/template" "/home/$STD/.wine"
+hold_start
+OUT="$(probe "$STD" 64 hklm-read)"; grep -q '^hklm-read=PASS' <<<"$OUT" || { echo "$OUT" >&2; fail "no HKLM through a ~/.wine that is a link"; }
+check_server_protected prefix_is_a_link
+hold_stop
+rm "/home/$STD/.wine"; mv "/home/$STD/template" "/home/$STD/.wine"
+ok c2_linked_home_prefix_uses_the_launcher
+# an unelevated administrator's own server (check_server_protected looks at the standard user's)
+probe "$ADM" 64 hold >/dev/null 2>&1 & AHOLD=$!; sleep 4
+APID="$(server_pid "$ADM")"; [ -n "$APID" ] || fail "no server of $ADM"
+OUT="$(run_as "$ADM" python3 -I "$ROOT/ptrace_try.py" "$APID" 2>&1)" || fail "ptrace helper: $OUT"
+grep -q '^CONTROL_ATTACH 0 .*CONTROL_MEM 0' <<<"$OUT" && grep -qE '^TARGET_ATTACH -1 .*TARGET_MEM 13' <<<"$OUT" ||
+    fail "the administrator can trace or read the own server: $OUT"
+prefix_server_env "$ADM" -k || true; prefix_server_env "$ADM" -w; wait "$AHOLD" 2>/dev/null || true
+ok c2_administrator_cannot_read_the_own_server
+hives_660 "at the end"
+true; ); section_leave $?; fi
+
 # ---- 7. (iv) HKU well-known profiles, with elevation enforced -------------------------------------------------
 echo "--- registry (iv), elevation enforced"
 # the machine hive as it is before the enforcement and the test services are added (a reused fixture starts from it)
@@ -1361,20 +1457,22 @@ cp "$CONF" "$ROOT/sysrun.conf.orig"
 prefix_server_env "$ADM" -k || true; prefix_server_env "$ADM" -w
 grep -v '^admin_group=' "$ROOT/sysrun.conf.orig" > "$CONF"
 printf 'admin_group=sudo\nadmin_group=sudo\n' >> "$CONF"
-OUT="$(wine_as "$ADM" "$ROOT/probes/rolesprobe64.exe" token 2>&1 | tr -d '\r')" || { echo "$OUT" >&2; fail "admin_group duplicate: token probe"; }
-grep -q '^admins=absent$' <<<"$OUT" && grep -q '^elevation=1$' <<<"$OUT" && grep -q '^linked=none$' <<<"$OUT" ||
-    { echo "$OUT" >&2; fail "a repeated admin_group= line still gave the administrator token shape"; }
-ok c2_admin_group_duplicate_line_gives_standard_token_shape
+# the launcher refuses an invalid configuration, and the plain server that starts instead cannot read the machine's
+# hives (0660, BXSRV-14): it ends, so no token of any shape is given
+OUT="$(wine_as "$ADM" "$ROOT/probes/rolesprobe64.exe" token 2>&1 | tr -d '\r')" || true
+! grep -q '^admins=enabled$' <<<"$OUT" && grep -q "cannot open the machine hive $M/system.reg" <<<"$OUT" ||
+    { echo "$OUT" >&2; fail "a repeated admin_group= line still gave a token"; }
+ok c2_admin_group_duplicate_line_gives_no_token
 cat "$ROOT/sysrun.conf.orig" > "$CONF"
 prefix_server_env "$ADM" -k || true; prefix_server_env "$ADM" -w
 
 # Unsafe configuration must deny administrator tokens in registry.c too, even
 # when the named group is sudo and the caller is a member of it.
 chmod 0664 "$CONF"
-OUT="$(wine_as "$ADM" "$ROOT/probes/rolesprobe64.exe" token 2>&1 | tr -d '\r')" || { echo "$OUT" >&2; fail "unsafe sysrun config: token probe"; }
-grep -q '^admins=absent$' <<<"$OUT" && grep -q '^elevation=1$' <<<"$OUT" && grep -q '^linked=none$' <<<"$OUT" ||
-    { echo "$OUT" >&2; fail "unsafe sysrun config gave the administrator token shape"; }
-ok c2_unsafe_sysrun_config_gives_standard_token_shape
+OUT="$(wine_as "$ADM" "$ROOT/probes/rolesprobe64.exe" token 2>&1 | tr -d '\r')" || true
+! grep -q '^admins=enabled$' <<<"$OUT" && grep -q "cannot open the machine hive $M/system.reg" <<<"$OUT" ||
+    { echo "$OUT" >&2; fail "unsafe sysrun config still gave a token"; }
+ok c2_unsafe_sysrun_config_gives_no_token
 chmod 0644 "$CONF"
 prefix_server_env "$ADM" -k || true; prefix_server_env "$ADM" -w
 true; ); section_leave $?; fi
@@ -6009,15 +6107,14 @@ sleep 7
 grep -q '^"v"="acked"' "$UREG" || fail "session 0 did not send the hive again after a failed save"
 el_down "$STD"
 ok st_a_failed_save_of_the_user_hive_is_sent_again
-# a server that the user starts without the launcher reads the same configuration but is no client of session 0
-# (session 0 serves launcher-started servers only): it answers from its prefix's own files, as before session 0
-# existed, and session 0 never sees it. (Session 0 has saved the hive by now, so the value itself does not tell.)
+# a server that the user starts without the launcher is no client of session 0 (session 0 serves launcher-started
+# servers only), and since the machine's hives are the system group's (BXSRV-14) it cannot read them either: it ends
+# with the reason instead of running on an empty machine registry, and session 0 never sees it
 S0_LINES="$(wc -l < "$ROOT/session0.log")"
-prefix_server_env "$STD" -p 30 >/dev/null 2>&1 &
+prefix_server_env "$STD" -p 30 >/dev/null 2>"$ROOT/s0link-plain.err" &
 sleep 2
-[ -n "$(server_pid "$STD")" ] || fail "no server started by $STD without the launcher"
-OUT="$(wine_as "$STD" reg query 'HKLM\Software\WexTier' /v FromSession0 2>/dev/null | awk '$1 == "FromSession0" { print $NF }')"
-[ -n "$OUT" ] || fail "a server started without the launcher cannot read the machine registry of its own files"
+[ -z "$(server_pid "$STD")" ] && grep -q "cannot open the machine hive $M/system.reg" "$ROOT/s0link-plain.err" ||
+    { cat "$ROOT/s0link-plain.err" >&2; fail "a server started without the launcher ran without the machine's hives"; }
 # (session 0's own lines; X0's "x0:" lines name the uid of earlier servers that end meanwhile)
 ! tail -n +"$((S0_LINES + 1))" "$ROOT/session0.log" | grep -a '^session0: ' | grep -q "uid $(id -u "$STD")" ||
     fail "session 0 registered a server started without the launcher"
