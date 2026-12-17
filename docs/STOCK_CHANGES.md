@@ -11091,7 +11091,7 @@ exist: every equation was marked as wrong. With it, x^2 is drawn.
 - Test: `server` passes with no `B272` line on x86_64 and i386 (2553 checks, 0 failures, 54 in the server child); with
   the wait cut to 20 ms in a lab copy, both widths print the dump.
 
-## advapi32, ntdll, server: session 0 names every account of the accounts map (BSID-1, Wine branch `claude/sidname` 8a811418, 2026-12-16)
+## advapi32, ntdll, server: session 0 names every account of the accounts map (BSID-1, Wine branch `claude/sidname` 2bd1abe7, 2026-12-16)
 
 Design: [SID_TO_NAME.md](SID_TO_NAME.md). `LookupAccountSidW` named only the SID of the caller's own token; a SYSTEM process
 in session 0 (the elevation broker, services) got 1332 for any other account, so `CreateEnvironmentBlock` had no
