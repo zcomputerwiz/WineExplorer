@@ -4928,7 +4928,10 @@ for u in "$ADM" "$STD"; do
 done
 true; ); section_leave $?; fi
 
-bprobe_f() { local out="$1" u="$2" arch="$3"; shift 3; wine_as "$u" "$ROOT/probes/wexelevate_probe$arch.exe" "$@" > "$out.raw" 2>&1; local rc=$?; tr -d '\r' < "$out.raw" > "$out"; return $rc; }   # to a file: a program the probe starts can keep explorer.exe, which inherits the descriptor, alive, and a pipe would never end
+# to a file: a program the probe starts can keep explorer.exe, which inherits the descriptor, alive, and a pipe would never
+# end. "|| rc=$?": a failing probe must not end the function (errexit) before the cleaned copy is written (1241: c7_msi's
+# reason was lost because msi.log was never made)
+bprobe_f() { local out="$1" u="$2" arch="$3" rc=0; shift 3; wine_as "$u" "$ROOT/probes/wexelevate_probe$arch.exe" "$@" > "$out.raw" 2>&1 || rc=$?; tr -d '\r' < "$out.raw" > "$out"; return $rc; }
 cp_case()   # name user probe-arch verb image expect action(approve|cancel|none) elevation|- [extra]
 {
     local name="$1" u="$2" arch="$3" verb="$4" img="$5" expect="$6" action="$7" elev="$8" extra="${9:-}" shown
@@ -5102,12 +5105,13 @@ msi_case()   # name msi action(approve|none) expected-result
     run_as "$ADM" cp "$MS/$pkg.msi" "/home/$ADM/wexel/$pkg.msi"
     bprobe_f "$ROOT/msi.log" "$ADM" 64 msi "$(winpath /home/$ADM/wexel/$pkg.msi)" "" "$expect" "$(winpath /home/$ADM/wextmp)" & CPP=$!
     if [ "$action" != none ]; then
-        shown="$(wait_shown)" || { cat "$ROOT/msi.log" >&2; fail "$name: no consent window"; }
+        # (the probe is still running: what it said so far is in msi.log.raw)
+        shown="$(wait_shown)" || { tr -d '\r' < "$ROOT/msi.log.raw" >&2 || true; fail "$name: no consent window"; }
         grep -qF 'msiexec.exe' "$shown" && grep -qF "$pkg.msi" "$shown" || { cat "$shown" >&2; fail "$name: the window does not show msiexec and the package"; }
         touch "${shown%.shown}.$action"
     fi
-    wait "$CPP" || { cat "$ROOT/msi.log" >&2; fail "$name"; }
-    grep -q '^msi=PASS' "$ROOT/msi.log" || { cat "$ROOT/msi.log" >&2; fail "$name: no PASS"; }
+    wait "$CPP" || { tr -d '\r' < "$ROOT/msi.log.raw" >&2 || true; fail "$name"; }
+    grep -q '^msi=PASS' "$ROOT/msi.log" || { tr -d '\r' < "$ROOT/msi.log.raw" >&2 || true; fail "$name: no PASS"; }
 }
 el_up "$ADM"
 msi_case c7_msi_per_machine_install_asks_once machine approve 0
