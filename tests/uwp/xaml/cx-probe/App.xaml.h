@@ -9,6 +9,7 @@ namespace XamlProbe
     Platform::String^ ResourcesSummary();
     void RunLaunchProbe(Windows::ApplicationModel::Activation::LaunchActivatedEventArgs^ e);
     void RunTitleBarProbe();
+    bool RunTitleBarSession();          /* TitleBarProbe.cpp: whether it ran instead of the pages */
     void RunUserActivityProbe();
     extern bool MainPageDestroyed;      /* set by MainPage's destructor */
 

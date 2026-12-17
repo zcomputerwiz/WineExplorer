@@ -175,17 +175,27 @@ static void front(void)
     Sleep( 300 );
 }
 
-/* a click at logical pixels from the window's right (x < 0) or left edge, and below the application's own title bar; the
- * window on Wine has the system's title bar above that (29 pixels) */
+/* what is above the view in the window: nothing when it is extended into the title bar, else the system's caption */
+static int view_top(void)
+{
+    POINT origin = { 0, 0 };
+    RECT rc;
+
+    if (on_windows) return 0;
+    bounds( &rc );
+    ClientToScreen( root, &origin );
+    return origin.y - rc.top;
+}
+
+/* a click at logical pixels from the window's right (x < 0) or left edge, and from the top of the view */
 static void click( int x, int y, int dpi )
 {
     INPUT in[2];
     RECT rc;
 
     bounds( &rc );
-    if (!on_windows) y += 29;
     x = x < 0 ? rc.right + MulDiv( x, dpi, 96 ) : rc.left + MulDiv( x, dpi, 96 );
-    SetCursorPos( x, rc.top + MulDiv( y, dpi, 96 ) );
+    SetCursorPos( x, rc.top + view_top() + MulDiv( y, dpi, 96 ) );
     Sleep( 200 );
     memset( in, 0, sizeof(in) );
     in[0].type = in[1].type = INPUT_MOUSE;
@@ -203,6 +213,103 @@ static void graph_steps( int dpi )
     step( "equation-typed", "x^2", 0, 0, "x^2" );
     step( "equation-entered", "Enter", 0, 0, "=" );
     front(); click( -60, 57, dpi ); Sleep( step_ms ); capture( "curve", "click the graph switch" );
+}
+
+static void button( DWORD flags )
+{
+    INPUT in;
+
+    memset( &in, 0, sizeof(in) );
+    in.type = INPUT_MOUSE;
+    in.mi.dwFlags = flags;
+    SendInput( 1, &in, sizeof(in) );
+    Sleep( 300 );
+}
+
+/* moves the mouse there in steps, as a hand would (SetCursorPos alone makes no pointer message on Wine) */
+static void move( int x, int y )
+{
+    int i, width = GetSystemMetrics( SM_CXSCREEN ), height = GetSystemMetrics( SM_CYSCREEN );
+    POINT from;
+    INPUT in;
+
+    GetCursorPos( &from );
+    memset( &in, 0, sizeof(in) );
+    in.type = INPUT_MOUSE;
+    in.mi.dwFlags = MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE;
+    for (i = 1; i <= 10; i++)
+    {
+        in.mi.dx = ((from.x + (x - from.x) * i / 10) * 65536 + 32768) / width;
+        in.mi.dy = ((from.y + (y - from.y) * i / 10) * 65536 + 32768) / height;
+        SendInput( 1, &in, sizeof(in) );
+        Sleep( 30 );
+    }
+}
+
+static void state( const char *what )
+{
+    RECT rc;
+
+    GetWindowRect( root, &rc );
+    fprintf( steps, "%s: window %ld,%ld %ldx%ld, zoomed %d, iconic %d, view top %d\n", what, rc.left, rc.top,
+             rc.right - rc.left, rc.bottom - rc.top, IsZoomed( root ), IsIconic( root ), view_top() );
+    fflush( steps );
+}
+
+/* the caption buttons and the drag area of the extended title bar, with the mouse; the window closes at the end */
+static void title_bar_steps( int dpi )
+{
+    RECT rc;
+    int i;
+
+    front();
+    SetWindowPos( root, NULL, 120, 60, 0, 0, SWP_NOSIZE | SWP_NOZORDER );
+    Sleep( 1000 );
+    state( "start" );
+    capture( "caption", "as it is" );
+    bounds( &rc );
+    move( rc.right - MulDiv( 23, dpi, 96 ), rc.top + MulDiv( 16, dpi, 96 ) );
+    Sleep( 1000 ); capture( "close-hover", "the mouse over Close" );
+    move( rc.right - MulDiv( 115, dpi, 96 ), rc.top + MulDiv( 16, dpi, 96 ) );
+    Sleep( 1000 ); capture( "minimize-hover", "the mouse over Minimize" );
+    move( rc.left + MulDiv( 200, dpi, 96 ), rc.top + MulDiv( 120, dpi, 96 ) );
+    Sleep( 1000 ); capture( "no-hover", "the mouse in the content" );
+
+    SetCursorPos( rc.left + MulDiv( 150, dpi, 96 ), rc.top + MulDiv( 16, dpi, 96 ) );
+    Sleep( 300 );
+    button( MOUSEEVENTF_LEFTDOWN );
+    for (i = 1; i <= 6; i++)
+    {
+        SetCursorPos( rc.left + MulDiv( 150, dpi, 96 ) + 10 * i, rc.top + MulDiv( 16, dpi, 96 ) + 5 * i );
+        Sleep( 100 );
+    }
+    button( MOUSEEVENTF_LEFTUP );
+    Sleep( 1000 ); state( "dragged by 60,30" );
+
+    click( -69, 16, dpi ); Sleep( 2500 ); state( "maximize button" ); capture( "maximized", "the Maximize button" );
+    click( -69, 16, dpi ); Sleep( 2500 ); state( "restore button" ); capture( "restored", "the Restore button" );
+    click( -115, 16, dpi ); Sleep( 2500 ); state( "minimize button" );
+    ShowWindow( root, SW_RESTORE ); Sleep( 2500 ); state( "restored by the test" ); capture( "back", "after minimizing" );
+    click( -23, 16, dpi ); Sleep( 4000 );
+    fprintf( steps, "close button: window %s\n", IsWindow( root ) && IsWindowVisible( root ) ? "still there" : "closed" );
+}
+
+/* maximized and restored by the window manager's functions, with a capture soon after and one later */
+static void maximize_steps(void)
+{
+    front();
+    ShowWindow( root, SW_MAXIMIZE ); Sleep( 2500 ); state( "maximized" ); capture( "maximized", "ShowWindow" );
+    Sleep( 5000 ); capture( "maximized-later", "5 s later" );
+    ShowWindow( root, SW_RESTORE ); Sleep( 2500 ); state( "restored" ); capture( "restored", "ShowWindow" );
+    SetWindowPos( root, NULL, 0, 0, 900, 700, SWP_NOMOVE | SWP_NOZORDER );
+    Sleep( 2500 ); state( "sized to 900x700" ); capture( "sized", "SetWindowPos" );
+    /* as large as the lab's screen, and a line less */
+    SetWindowPos( root, NULL, 0, 0, GetSystemMetrics( SM_CXSCREEN ), GetSystemMetrics( SM_CYSCREEN ) - 1, SWP_NOZORDER );
+    Sleep( 2500 ); state( "a line less than the screen" ); capture( "almost-screen", "SetWindowPos" );
+    SetWindowPos( root, NULL, 0, 0, 900, 700, SWP_NOMOVE | SWP_NOZORDER );
+    Sleep( 2500 );
+    SetWindowPos( root, NULL, 0, 0, GetSystemMetrics( SM_CXSCREEN ), GetSystemMetrics( SM_CYSCREEN ), SWP_NOZORDER );
+    Sleep( 2500 ); state( "as large as the screen" ); capture( "screen", "SetWindowPos" );
 }
 
 static void step( const char *name, const char *what, WORD mod, WORD vk, const char *keys )
@@ -270,6 +377,17 @@ int main( int argc, char **argv )
     if (argc > 5 && !strcmp( argv[5], "graph" ))
     {
         graph_steps( dpi );
+        goto done;
+    }
+
+    if (argc > 5 && !strcmp( argv[5], "titlebar" ))
+    {
+        title_bar_steps( dpi );
+        goto done;
+    }
+    if (argc > 5 && !strcmp( argv[5], "maximize" ))
+    {
+        maximize_steps();
         goto done;
     }
 
