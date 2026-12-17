@@ -920,11 +920,23 @@ s0_stop()
     local i
     for i in $(seq 1 300); do
         [ $((i % 10)) != 1 ] || pkill -u "$S0U" -x wineserver 2>/dev/null || true
-        pgrep -u "$S0U" -x wineserver >/dev/null || return 0
+        pgrep -u "$S0U" -x wineserver >/dev/null || { s0_end_clients; return 0; }
         sleep 0.1
     done
     ps -o pid,ppid,stat,etime,args -u "$S0U" >&2; tail -20 "$ROOT/session0.log" >&2
     fail "session 0 did not stop"
+}
+# The stopped server's clients that wait on it do not notice it is gone (each thread reads a pipe whose write end its
+# own process holds; stock Wine) and stay behind next to the next server's. On a machine the unit's cgroup ends them;
+# here they are ended by name, after the server exited, and listed so that one that outlives it for another reason
+# shows in the log.
+s0_end_clients()
+{
+    local left
+    left="$(ps -o pid=,args= -u "$S0U" | cut -c1-100)" || true
+    [ -n "$left" ] || return 0
+    echo "s0_stop: ending the stopped session 0's clients: $(tr '\n' ';' <<<"$left" | sed 's/  */ /g; s/;$//')"
+    pkill -KILL -u "$S0U" 2>/dev/null || true
 }
 # Session 0 holds the machine hives and saves its own tree over the files: a direct edit of a machine hive file
 # takes effect only while it is stopped (hive_edit COMMAND...), and a check that reads the files lets it save first
@@ -5516,7 +5528,7 @@ PY
 HOLDER=$!
 sleep 3
 FDS="$(ls "/proc/$S0PID/fd" | wc -l)"
-[ "$FDS" -lt $((FDS0 + 50)) ] || { echo "before the connections: $FDS0" >&2 ls -l "/proc/$S0PID/fd" | awk '{ print $NF }' | sed 's/[0-9][0-9]*/N/g' | sort | uniq -c | sort -rn | head -15 >&2 || true
+[ "$FDS" -lt $((FDS0 + 50)) ] || { echo "before the connections: $FDS0" >&2; ls -l "/proc/$S0PID/fd" | awk '{ print $NF }' | sed 's/[0-9][0-9]*/N/g' | sort | uniq -c | sort -rn | head -15 >&2 || true
     # who holds the other ends of session 0's pipes (a process of session 0's own, or a leak)
     for ino in $(ls -l "/proc/$S0PID/fd" | grep -o 'pipe:\[[0-9]*\]' | sort -u); do
         for p in /proc/[0-9]*; do
