@@ -1656,6 +1656,13 @@ for u in $C3_USERS; do
         grep -q '^user=S-1-5-18$' <<<"$OUT" && grep -q '^integrity=16384$' <<<"$OUT" || { echo "$OUT" >&2; fail "the verified system program has no SYSTEM token"; }
         ok c3_verified_system_image_gets_system_token
 
+        # -- SYSTEM's HKCU in this session (HKU\S-1-5-18 of the user's own server): its programs use it, the user cannot
+        # read it, because saved credentials and private keys would be there
+        for arch in 64 32; do
+            expect_spass "c3_system_program_uses_its_own_hkcu_$arch" "$u" "$arch" hkcu-secret
+            expect_rpass "c3_user_cannot_read_the_service_accounts_hkcu_$arch" "$u" "$arch" hku-private
+        done
+
         # -- the three tokens of the request, and the request is only for the system role
         for arch in 64 32; do
             OUT="$(sys_probe "$u" "$arch" service-tokens)" || { echo "$OUT" >&2; fail "service-tokens $arch"; }
@@ -5734,6 +5741,27 @@ for dir in system32 syswow64; do
     [ "$(hk_get "$STD" "HKU\\$HKSID\\Software\\WexHk$dir" us $dir)" = "us-$dir" ] || fail "BSID-3 a $dir: the value is gone in the next session"
 done
 ok st_hku_own_sid_and_hkcu_are_one_hive
+# SYSTEM's HKCU in a user's session (BXSRV-10). A program that the launcher starts uses HKU\S-1-5-18 of the user's own
+# server, also once session 0 has the user's hive; the user cannot read it, in an account's first session and in a later
+# one. A child of such a program is SYSTEM from its start and uses session 0's, which lets it (B133): it works too
+cp -p "$HKREG" "$ROOT/hksys.reg"; rm "$HKREG"
+standin_on
+for run in first later; do
+    el_up "$STD"
+    wine_as "$STD" reg add 'HKCU\Software\WexHkHeld' /v v /d $run /f >/dev/null 2>&1 || fail "S-1-5-18 $run: the HKCU write"
+    [ "$(hk_s0 "HKU\\$HKSID\\Software\\WexHkHeld" v)" = $run ] || fail "S-1-5-18 $run: session 0 does not have the user's hive"
+    for arch in 64 32; do
+        OUT="$(sys_probe "$STD" $arch hkcu-secret)" || { echo "$OUT" >&2; fail "S-1-5-18 $run $arch: a SYSTEM program cannot use its HKCU"; }
+        OUT="$(sys_probe "$STD" $arch hkcu-child)" || { echo "$OUT" >&2; fail "S-1-5-18 $run $arch: a child of a SYSTEM program cannot use its HKCU"; }
+        OUT="$(wine_as "$STD" "$ROOT/probes/rolesprobe$arch.exe" hku-private 2>&1 | tr -d '\r')" || { echo "$OUT" >&2; fail "S-1-5-18 $run $arch: a user can open it"; }
+        grep -q '^hku-private=PASS' <<<"$OUT" || { echo "$OUT" >&2; fail "S-1-5-18 $run $arch: no result"; }
+    done
+    s0_wine reg delete 'HKU\S-1-5-18\Software\WexSysSecret' /f >/dev/null || true
+    el_down "$STD"
+done
+standin_off
+cp -p "$ROOT/hksys.reg" "$HKREG"
+ok st_a_sessions_system_hkcu_is_private_and_usable
 # b: HKU\.DEFAULT is the machine's: an elevated write reaches session 0, a limited one is refused. The test broker as in
 # s0_reverse's T4: it and its stub through session 0's registry, the consent policy cleared, put back at the end
 kill_servers

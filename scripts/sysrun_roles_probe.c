@@ -44,6 +44,9 @@
  *   svc-table <name> [create|-] [out]  (Services snap-in survey) one "row|<name>|<operation>|<error>|<detail>" line per service
  *                              control operation, with the error code each returns (0 is success); never fails on an
  *                              error, only on the probe's own mistakes; "create" makes the service first (and deletes it)
+ *   hkcu-secret                write a value to this account's own HKCU and read it back (run as the system role)
+ *   hkcu-child                 the same in a child, which has its token from the start
+ *   hku-private                the HKCU of SYSTEM, LocalService and NetworkService cannot be opened; lists what can be read
  *   hold                       sleep 120 seconds
  * Prints "ok ..." / "FAIL ..." lines and "<mode>=PASS" or "<mode>=FAIL"; exit status 0 only if everything passed.
  */
@@ -1422,6 +1425,92 @@ static void grants(const char *expect)
     }
 }
 
+/* a value in this account's own HKCU, written and read back; the key stays until the server ends */
+static void hkcu_secret(void)
+{
+    HKEY key;
+    char buf[16] = "";
+    DWORD size = sizeof(buf);
+    LONG ret = RegCreateKeyExA(HKEY_CURRENT_USER, "Software\\WexSysSecret\\Sub", 0, NULL, 0, KEY_ALL_ACCESS, NULL, &key, NULL);
+
+    SetLastError(ret);
+    check(!ret, "HKCU can be written");
+    if (ret) return;
+    ret = RegSetValueExA(key, "Secret", 0, REG_SZ, (const BYTE *)"hidden", 7);
+    if (!ret) ret = RegQueryValueExA(key, "Secret", NULL, NULL, (BYTE *)buf, &size);
+    RegCloseKey(key);
+    SetLastError(ret);
+    check(!ret && !strcmp(buf, "hidden"), "the value in HKCU is read back");
+}
+
+/* hkcu-secret in a child, which is SYSTEM from its start, as a service; this process became it when its image was mapped */
+static void hkcu_child(void)
+{
+    STARTUPINFOW si = { sizeof(si) };
+    PROCESS_INFORMATION pi;
+    WCHAR image[MAX_PATH], cmd[MAX_PATH + 32];
+    DWORD code = ~0u;
+    BOOL ret;
+
+    GetModuleFileNameW(NULL, image, MAX_PATH);
+    swprintf(cmd, ARRAYSIZE(cmd), L"\"%ls\" hkcu-secret", image);
+    fflush(stdout);
+    ret = CreateProcessW(image, cmd, NULL, NULL, TRUE, 0, NULL, NULL, &si, &pi);
+    check(ret, "the child starts");
+    if (!ret) return;
+    WaitForSingleObject(pi.hProcess, 60000);
+    GetExitCodeProcess(pi.hProcess, &code);
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    SetLastError(code);
+    check(!code, "a child that is SYSTEM from its start uses its HKCU");
+}
+
+/* what a caller that can read a key sees below it */
+static void list_key(HKEY root, const char *path)
+{
+    char name[256], sub[1024];
+    DWORD i, len;
+    HKEY key;
+
+    if (RegOpenKeyExA(root, path, 0, KEY_READ, &key)) return;
+    printf("readable HKU\\%s\n", path);
+    for (i = 0; len = sizeof(name), !RegEnumValueA(key, i, name, &len, NULL, NULL, NULL, NULL); i++)
+        printf("readable HKU\\%s [%s]\n", path, name);
+    for (i = 0; len = sizeof(name), !RegEnumKeyExA(key, i, name, &len, NULL, NULL, NULL, NULL); i++)
+    {
+        snprintf(sub, sizeof(sub), "%s\\%s", path, name);
+        list_key(root, sub);
+    }
+    RegCloseKey(key);
+}
+
+/* a user cannot open the service accounts' HKCU for anything; hkcu-secret ran as SYSTEM before */
+static void hku_private(void)
+{
+    static const char * const paths[] = { "S-1-5-18", "S-1-5-18\\Software", "S-1-5-18\\Software\\WexSysSecret",
+                                          "S-1-5-18\\Software\\WexSysSecret\\Sub", "S-1-5-19", "S-1-5-20" };
+    static const REGSAM access[] = { KEY_READ, KEY_QUERY_VALUE, KEY_ENUMERATE_SUB_KEYS, READ_CONTROL, MAXIMUM_ALLOWED };
+    char what[160];
+    HKEY key;
+    LONG ret;
+    int i, j;
+
+    for (i = 0; i < ARRAYSIZE(paths); i++)
+    {
+        for (j = 0; j < ARRAYSIZE(access); j++)
+        {
+            ret = RegOpenKeyExA(HKEY_USERS, paths[i], 0, access[j], &key);
+            if (!ret) RegCloseKey(key);
+            snprintf(what, sizeof(what), "HKU\\%s is refused for access %lx: %ld", paths[i], (unsigned long)access[j], ret);
+            SetLastError(ret);
+            check(ret == ERROR_ACCESS_DENIED, what);
+        }
+    }
+    list_key(HKEY_USERS, "S-1-5-18");
+    list_key(HKEY_USERS, "S-1-5-18_Classes");
+}
+
 int main(int argc, char **argv)
 {
     const char *mode = argc > 1 ? argv[1] : "";
@@ -1460,6 +1549,9 @@ int main(int argc, char **argv)
     else if (!strcmp(mode, "admin-token-rights") && argc > 3) admin_token_rights(argv[2], argv[3]);
     else if (!strcmp(mode, "low-child")) low_child(strtoul(arg, NULL, 10));
     else if (!strcmp(mode, "grants")) grants(arg);
+    else if (!strcmp(mode, "hkcu-secret")) hkcu_secret();
+    else if (!strcmp(mode, "hkcu-child")) hkcu_child();
+    else if (!strcmp(mode, "hku-private")) hku_private();
     else if (!strcmp(mode, "hold")) Sleep(120000);
     else { printf("usage: probe <mode> [arguments]\n"); return 2; }
     printf("%s=%s\n", mode, failures ? "FAIL" : "PASS");

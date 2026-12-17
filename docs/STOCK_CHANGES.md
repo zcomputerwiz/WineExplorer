@@ -4467,7 +4467,7 @@ changes. The launcher is installed by default (since 2026-10-23; `WEX_SYSRUN_ENA
   the fallback is unchanged. `/proc/self/*` of a non-dumpable process belongs to root.
 - `server/registry.c` (`key_in_user_tree`): while elevation is enforced and the system role is active, only the
   subtree of the token user's own SID and its `_Classes` count as the user's tree. `HKU\S-1-5-18`, `-19`, `-20` are
-  created at start and, like `.DEFAULT`, get the machine default descriptor.
+  created at start; each has its account's own descriptor (B56, BXSRV-10), `.DEFAULT` the machine default one.
 - `dlls/ntdll/unix/sysrun.c` (new), `dlls/ntdll/Makefile.in`, `unix_private.h`: reads the configuration, spawns the
   launcher, and checks a server for a client whose own effective gid is the system group
   (`sysrun_client_is_system`, `sysrun_server_ok`). Such a client refuses a server whose saved gid (from
@@ -11182,3 +11182,17 @@ Wine branch `claude/hku-routing` (on `claude/hive-old-copy`); design `docs/REGIS
 - Not covered: values and notifications on a handle of the hive opened before the hand-over; `reg save HKU\<SID>`, which
   fails as `reg save HKCU` does.
 - Test: `s0_hku` in `scripts/test_sysrun_server.sh`, with `scripts/hku-routing-probe.c`.
+
+## server: SYSTEM's HKCU in a user's session is private (BXSRV-10, 2026-12-17)
+
+Wine branch `claude/system-hkcu-private` (on `claude/hku-routing`); `server/registry.c` only, no protocol change.
+
+- `key_service_profile_sid` also knows `S-1-5-18` and `S-1-5-18_Classes`, in a user's server while elevation is enforced:
+  SYSTEM and Administrators have full control, nobody else has access. They had the machine's default descriptor, which
+  lets Users read. A prefix without the system role or without enforced elevation is as before, and so is session 0, where
+  the key is the server's own user's and private already.
+- Deviation from Windows, where users can read that key (it is `.DEFAULT`'s hive there): Wine's `HKCU` holds saved
+  credentials and private keys.
+- Two comments that said the three service profiles get the machine's default descriptor are corrected.
+- Test: `c3_std`, `reg_hku` and `s0_hku` in `scripts/test_sysrun_server.sh` (`sysrun_roles_probe.c`: `hkcu-secret`,
+  `hkcu-child`, `hku-private`).
