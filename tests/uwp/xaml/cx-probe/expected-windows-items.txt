@@ -33,3 +33,4 @@ items == single content y
 items single context y, property y, text y
 items == single content cleared
 items single context page, property page, text page
+items == exit

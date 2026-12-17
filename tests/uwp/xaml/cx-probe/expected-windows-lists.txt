@@ -1,0 +1,80 @@
+lists == select index 3
+lists selection changed, added item 3, removed nothing
+lists now: 6 items, selected 3 item 3 of 1, marked, item 4 keeps its container, offset 0, top item 0 at 0
+lists then: 6 items, selected 3 item 3 of 1, marked, item 4 keeps its container, offset 0, top item 0 at 0
+lists == insert before the selection
+lists now: 7 items, selected 4 item 3 of 1, marked, item 4 keeps its container, offset 0, top item 0 at 0
+lists then: 7 items, selected 4 item 3 of 1, marked, item 4 keeps its container, offset 0, top new at 0
+lists == remove before the selection
+lists now: 6 items, selected 3 item 3 of 1, marked, item 4 keeps its container, offset 0, top item 0 at 40
+lists then: 6 items, selected 3 item 3 of 1, marked, item 4 keeps its container, offset 0, top item 0 at 0
+lists == insert after the selection
+lists now: 7 items, selected 3 item 3 of 1, marked, item 4 keeps its container, offset 0, top item 0 at 0
+lists then: 7 items, selected 3 item 3 of 1, marked, item 4 keeps its container, offset 0, top item 0 at 0
+lists == replace another item
+lists now: 7 items, selected 3 item 3 of 1, marked, item 4 keeps its container, offset 0, top item 1 at 40
+lists then: 7 items, selected 3 item 3 of 1, marked, item 4 keeps its container, offset 0, top other at 0
+lists == replace the selected item
+lists selection changed, added nothing, removed item 3
+lists now: 7 items, selected -1 null of 0, no container, item 4 keeps its container, offset 0, top other at 0
+lists then: 7 items, selected -1 null of 0, no container, item 4 keeps its container, offset 0, top other at 0
+lists == select index 2
+lists selection changed, added item 2, removed nothing
+lists now: 7 items, selected 2 item 2 of 1, marked, item 4 keeps its container, offset 0, top other at 0
+lists then: 7 items, selected 2 item 2 of 1, marked, item 4 keeps its container, offset 0, top other at 0
+lists == remove the selected item
+lists selection changed, added nothing, removed item 2
+lists now: 6 items, selected -1 null of 0, no container, item 4 keeps its container, offset 0, top other at 0
+lists then: 6 items, selected -1 null of 0, no container, item 4 keeps its container, offset 0, top other at 0
+lists == clear
+lists now: 0 items, selected -1 null of 0, no container, offset 0, top none
+lists then: 0 items, selected -1 null of 0, no container, offset 0, top none
+lists == fill with 200
+lists now: 200 items, selected -1 null of 0, no container, offset 0, top none
+lists then: 200 items, selected -1 null of 0, no container, offset 0, top row 0 at 0
+lists == scroll to 1000
+lists selection changed, added row 30, removed nothing
+lists now: 200 items, selected 30 row 30 of 1, marked, offset 940, top row 23 at -20
+lists then: 200 items, selected 30 row 30 of 1, marked, offset 1000, top row 25 at 0
+lists == insert above the view
+lists now: 201 items, selected 31 row 30 of 1, marked, offset 1000, top row 25 at 0
+lists then: 201 items, selected 31 row 30 of 1, marked, offset 1040, top row 25 at 0
+lists == remove above the view
+lists now: 200 items, selected 30 row 30 of 1, marked, offset 1040, top row 25 at 0
+lists then: 200 items, selected 30 row 30 of 1, marked, offset 1000, top row 25 at 0
+lists == append below the view
+lists now: 201 items, selected 30 row 30 of 1, marked, offset 1000, top row 25 at 0
+lists then: 201 items, selected 30 row 30 of 1, marked, offset 1000, top row 25 at 0
+lists == groups
+lists selection changed, added nothing, removed row 30
+lists selection changed, added a1, removed nothing
+lists now: 6 items, selected 0 a1 of 1, no container, offset 1000, top none
+lists then: 6 items, selected 0 a1 of 1, marked, offset 0, top a1 at 0
+lists == select in the second group
+lists selection changed, added b2, removed a1
+lists now: 6 items, selected 4 b2 of 1, marked, offset 0, top a1 at 0
+lists then: 6 items, selected 4 b2 of 1, marked, offset 0, top a1 at 0
+lists == insert in the first group
+lists now: 7 items, selected 5 b2 of 1, marked, offset 0, top a1 at 0
+lists then: 7 items, selected 5 b2 of 1, marked, offset 0, top a0 at 0
+lists == remove in the first group
+lists now: 6 items, selected 4 b2 of 1, marked, offset 0, top a1 at 40
+lists then: 6 items, selected 4 b2 of 1, marked, offset 0, top a1 at 0
+lists == select three
+lists selection changed, added nothing, removed b2
+lists selection changed, added item 2, removed nothing
+lists selection changed, added item 3, removed nothing
+lists selection changed, added item 4, removed nothing
+lists now: 6 items, selected 2 item 2 of 3, no container, chosen item 2 + item 3 + item 4, offset 0, top none
+lists then: 6 items, selected 2 item 2 of 3, marked, chosen item 2 + item 3 + item 4, offset 0, top item 0 at 0
+lists == insert before the three
+lists now: 7 items, selected 3 item 2 of 3, marked, chosen item 2 + item 3 + item 4, offset 0, top item 0 at 0
+lists then: 7 items, selected 3 item 2 of 3, marked, chosen item 2 + item 3 + item 4, offset 0, top new at 0
+lists == remove before the three
+lists now: 6 items, selected 2 item 2 of 3, marked, chosen item 2 + item 3 + item 4, offset 0, top item 0 at 40
+lists then: 6 items, selected 2 item 2 of 3, marked, chosen item 2 + item 3 + item 4, offset 0, top item 0 at 0
+lists == replace the first of the three
+lists selection changed, added nothing, removed item 2
+lists now: 6 items, selected 3 item 3 of 2, marked, chosen item 3 + item 4, offset 0, top item 0 at 0
+lists then: 6 items, selected 3 item 3 of 2, marked, chosen item 3 + item 4, offset 0, top item 0 at 0
+lists exit

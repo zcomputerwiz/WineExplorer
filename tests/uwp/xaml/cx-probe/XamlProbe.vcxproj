@@ -74,6 +74,7 @@ XAML experiment step 2b: the smallest compiled XAML application (C++/CX, Windows
     <ClCompile Include="ItemsPage.xaml.cpp"><DependentUpon>ItemsPage.xaml</DependentUpon></ClCompile>
     <ClCompile Include="DependencyProbe.cpp" />
     <ClCompile Include="LaunchProbe.cpp" />
+    <ClCompile Include="ListProbe.cpp" />
     <ClCompile Include="TitleBarProbe.cpp" />
   </ItemGroup>
   <ItemGroup>
