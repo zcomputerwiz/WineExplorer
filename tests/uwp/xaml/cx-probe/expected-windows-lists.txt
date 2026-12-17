@@ -109,4 +109,14 @@ lists then: 0 items, selected -1 null of 0, no container, offset 0, top none
 lists == a long list again
 lists now: 100 items, selected -1 null of 0, no container, offset 0, top none
 lists then: 100 items, selected -1 null of 0, no container, offset 0, top long 0 at 0
+lists == select index 40
+lists selection changed, added long 40, removed nothing
+lists now: 100 items, selected 40 long 40 of 1, no container, long 40 has no container, offset 0, top long 0 at 0
+lists then: 100 items, selected 40 long 40 of 1, no container, long 40 has no container, offset 0, top long 0 at 0
+lists == scroll to 1500
+lists now: 100 items, selected 40 long 40 of 1, no container, long 40 has no container, offset 0, top long 0 at 0
+lists then: 100 items, selected 40 long 40 of 1, marked, long 40 has a new container, offset 1500, top long 37 at -20
+lists == the same list again
+lists now: 100 items, selected 40 long 40 of 1, marked, long 40 keeps its container, offset 1500, top long 37 at -20
+lists then: 100 items, selected 40 long 40 of 1, marked, long 40 keeps its container, offset 1500, top long 37 at -20
 lists exit

@@ -80,7 +80,8 @@ static void Step(Object^, Object^)
         L"groups", L"select in the second group", L"insert in the first group", L"remove in the first group",
         L"select three", L"insert before the three", L"remove before the three", L"replace the first of the three",
         L"select the second of two equal items", L"look up the selected item", L"scroll to it", L"scroll away", L"scroll back",
-        L"a new long list", L"a new shorter list", L"no list", L"a long list again" };
+        L"a new long list", L"a new shorter list", L"no list", L"a long list again",
+        L"select index 40", L"scroll to 1500", L"the same list again" };
     if (second)
     {
         second = false;
@@ -162,6 +163,9 @@ static void Step(Object^, Object^)
             view->ItemsSource = items;
             break;
         case 29: view->ItemsSource = nullptr; break;
+        case 31: view->SelectedIndex = 40; Watch(items->GetAt(40)); break;
+        case 32: Scroller(view)->ChangeView(nullptr, 1500.0, nullptr, true); Watch(items->GetAt(40)); break;
+        case 33: Watch(items->GetAt(40)); view->ItemsSource = items; break;
         }
     }
     catch (Exception^ e) { Log(L"lists failed " + e->HResult.ToString()); }
