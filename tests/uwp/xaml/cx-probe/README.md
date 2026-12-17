@@ -36,3 +36,13 @@ caption buttons, for a picture. Windows 10 19045 at 96 dpi: `expected-windows-fu
 a window of its own above the caption buttons and may leave the view; a popup is drawn below them. Differences on Wine
 besides those above: one change of size where Windows reports the steps of its animation, and the tooltip opens at the
 pointer instead of at its element (KNOWN_BUGS BXAML-5).
+
+## Items session
+
+With `LocalState\items.txt` it runs `ItemsPage` instead: the data contexts that the elements of an item template see while
+items are added, replaced and removed, in an `ItemsControl`, a `ListView` and a `ContentPresenter` alone. Windows 11, the
+`items` lines of `xamlprobe.txt` (the last one, "exit", was lost to the script that read the file):
+`expected-windows-items.txt`. Only the elements of the items that change are told anything, and none ever sees the page's
+data context. Differences on Wine (x64 and x86 alike, with item by item changes, KNOWN_BUGS BXAML-10): the elements of an
+item removed from an `ItemsControl` see the page's data context and then null (BXAML-11), and the `ListView` sets null
+when an item is removed and not also before a new one.

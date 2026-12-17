@@ -1,0 +1,35 @@
+items single context page, property page, text page
+items == append a
+items plain context a, property a, text a
+items listed context null, property null, text 
+items listed context a, property a, text a
+items == append b, c
+items plain context b, property b, text b
+items plain context c, property c, text c
+items listed context null, property null, text 
+items listed context b, property b, text b
+items listed context null, property null, text 
+items listed context c, property c, text c
+items == remove a
+items == replace b with d
+items listed context a, property a, text a
+items listed context null, property null, text 
+items plain context d, property d, text d
+items listed context d, property d, text d
+items listed context null, property null, text 
+items == clear
+items listed context null, property null, text 
+items listed context null, property null, text 
+items == append e after clear
+items plain context e, property e, text e
+items listed context e, property e, text e
+items == no source
+items listed context null, property null, text 
+items == single content x
+items single context x, property x, text x
+items == single content null
+items single context page, property page, text page
+items == single content y
+items single context y, property y, text y
+items == single content cleared
+items single context page, property page, text page

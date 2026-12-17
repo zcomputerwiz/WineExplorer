@@ -52,6 +52,7 @@ XAML experiment step 2b: the smallest compiled XAML application (C++/CX, Windows
     <ClInclude Include="MainPage.xaml.h"><DependentUpon>MainPage.xaml</DependentUpon></ClInclude>
     <ClInclude Include="SecondPage.xaml.h"><DependentUpon>SecondPage.xaml</DependentUpon></ClInclude>
     <ClInclude Include="ControlsPage.xaml.h"><DependentUpon>ControlsPage.xaml</DependentUpon></ClInclude>
+    <ClInclude Include="ItemsPage.xaml.h"><DependentUpon>ItemsPage.xaml</DependentUpon></ClInclude>
     <ClInclude Include="DependencyProbe.h" />
   </ItemGroup>
   <ItemGroup>
@@ -59,6 +60,7 @@ XAML experiment step 2b: the smallest compiled XAML application (C++/CX, Windows
     <Page Include="MainPage.xaml"><SubType>Designer</SubType></Page>
     <Page Include="SecondPage.xaml"><SubType>Designer</SubType></Page>
     <Page Include="ControlsPage.xaml"><SubType>Designer</SubType></Page>
+    <Page Include="ItemsPage.xaml"><SubType>Designer</SubType></Page>
   </ItemGroup>
   <ItemGroup>
     <AppxManifest Include="Package.appxmanifest"><SubType>Designer</SubType></AppxManifest>
@@ -69,6 +71,7 @@ XAML experiment step 2b: the smallest compiled XAML application (C++/CX, Windows
     <ClCompile Include="MainPage.xaml.cpp"><DependentUpon>MainPage.xaml</DependentUpon></ClCompile>
     <ClCompile Include="SecondPage.xaml.cpp"><DependentUpon>SecondPage.xaml</DependentUpon></ClCompile>
     <ClCompile Include="ControlsPage.xaml.cpp"><DependentUpon>ControlsPage.xaml</DependentUpon></ClCompile>
+    <ClCompile Include="ItemsPage.xaml.cpp"><DependentUpon>ItemsPage.xaml</DependentUpon></ClCompile>
     <ClCompile Include="DependencyProbe.cpp" />
     <ClCompile Include="LaunchProbe.cpp" />
     <ClCompile Include="TitleBarProbe.cpp" />
