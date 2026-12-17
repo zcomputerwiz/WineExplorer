@@ -11128,3 +11128,12 @@ Measured on Windows 10 19045 (`tests/uwp/xaml/cx-probe`, full screen session, `e
   acknowledged, because acknowledging it twice is a protocol error.
 - Test: `tests/uwp/lab-helpers/fullscreen-control.c` under labwc with a 40 pixel panel; built with RESTORE_TEST, and
   `foreign-activate.c`, for activation by a taskbar and for the dropped configure (with the compositor stopped meanwhile).
+
+## dwrite: fallback fonts for symbols and Greek (BXAML-9, Wine branch `claude/dwrite-fallback`, 2026-12-17)
+
+- `dlls/dwrite/analyzer.c`: `system_fallback_config` has entries for Greek, punctuation, super/subscripts, currency, letterlike
+  symbols, number forms, mathematical operators and letters, technical symbols, box drawing, geometric shapes, Braille and enclosed
+  characters. The blocks are those for which Windows' fallback gives a font; the fonts are free ones, found by family name (Noto Sans,
+  Noto Sans Math, Noto Sans Symbols and Symbols2, DejaVu Sans). DejaVu Sans is also added after the Noto fonts of the arrows,
+  dingbats and additional Latin, and both after Tahoma for Latin and Cyrillic.
+- `dlls/dwrite/tests/layout.c`: `test_system_fallback` asks for a font for U+2080 and five other characters.
