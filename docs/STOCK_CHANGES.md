@@ -11080,7 +11080,8 @@ caption buttons (XamlShim, registered message `WineCoreTitleBar` to the CoreWind
 
 - `dlls/twinapi.appcore/title_bar.c`: `CoreApplicationViewTitleBar` reports its metrics (height 32, right inset 188)
   and raises `LayoutMetricsChanged` and `IsVisibleChanged`; the frame comes off the CoreWindow, whose edges still
-  resize it and whose maximized size is the work area; the button colours of `ApplicationViewTitleBar` go to the host.
+  resize it and whose maximized size is the work area (a compositor's larger window keeps the sizing borders outside
+  the client area); the button colours of `ApplicationViewTitleBar` go to the host.
 - `dlls/twinapi.appcore/application_view.c`, `private.h`: the CoreWindow of the calling thread is shared with the title
   bar; `ApplicationView.VisibleBounds` has the origin of `CoreWindow.Bounds` (was 0,0).
 - `dlls/combase/roapi.c`, `combase.spec`: `RoUnregisterForApartmentShutdown` is a stub that succeeds (was missing, which

@@ -310,6 +310,22 @@ static void maximize_steps(void)
     Sleep( 2500 );
     SetWindowPos( root, NULL, 0, 0, GetSystemMetrics( SM_CXSCREEN ), GetSystemMetrics( SM_CYSCREEN ), SWP_NOZORDER );
     Sleep( 2500 ); state( "as large as the screen" ); capture( "screen", "SetWindowPos" );
+
+    /* maximized with the sizing borders beyond the work area, as the shell's Wayland compositor has it */
+    ShowWindow( root, SW_MAXIMIZE ); Sleep( 2500 );
+    {
+        RECT rect, client;
+
+        SystemParametersInfoW( SPI_GETWORKAREA, 0, &rect, 0 );
+        AdjustWindowRectEx( &rect, WS_THICKFRAME | WS_BORDER, FALSE, 0 );
+        SetWindowPos( root, NULL, rect.left, rect.top, rect.right - rect.left, rect.bottom - rect.top,
+                      SWP_NOZORDER | SWP_NOSENDCHANGING | SWP_FRAMECHANGED );
+        Sleep( 2500 ); state( "maximized with borders outside" );
+        GetClientRect( root, &client ); MapWindowPoints( root, NULL, (POINT *)&client, 2 );
+        fprintf( steps, "client %ld,%ld %ldx%ld\n", client.left, client.top, client.right - client.left,
+                 client.bottom - client.top );
+        capture( "maximized-borders", "SetWindowPos" );
+    }
 }
 
 static void step( const char *name, const char *what, WORD mod, WORD vk, const char *keys )
