@@ -11101,4 +11101,8 @@ Measured on Windows 10 19045 (`tests/uwp/xaml/cx-probe`, full screen session, `e
 - `dlls/twinapi.appcore/title_bar.c`, `private.h`: in full screen the title bar is not visible and keeps its metrics; the
   host hides the caption buttons (message 5, `TITLE_BAR_SHOW`; XamlShim 0.3.17 ignores it and keeps them).
 - `dlls/twinapi.appcore/tests/titlebar.c`: `test_full_screen`, from a standard, an extended and a maximized window.
+- Left while minimized, the window stays so and is restored to its old size. If its monitor is gone it moves onto the
+  nearest one; a maximized window follows the work area.
+- If the user turns full screen off through the window manager, the window covers the monitor again.
+- Not checked: more than one monitor, and a display change in full screen.
 - Not done: `PreferredLaunchWindowingMode` full screen, and Windows' title bar that slides in at the top edge.
