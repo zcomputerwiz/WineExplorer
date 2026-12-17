@@ -10938,6 +10938,17 @@ Test: suite section `s0_stored_sd`.
 - `server/sysrun.c`, `server/sysrun.h`: `sysrun_rmdir`, like its siblings.
 - `scripts/probe-create-locked.c`; suite section `s0_owner_rights`.
 
+## server: a descriptor's DACL is stored with the type's own rights (BXSRV-1, Wine branch `claude/bxsrv1-stored-form` a3fa7982, on BXSRV-6 and BXSRV-7, 2026-12-16)
+
+- `server/object.c`, `object.h`: `set_sd_defaults_from_token` replaces the generic rights in every DACL it is given or takes from the
+  token (`map_dacl`) and cuts each mask to what `GENERIC_ALL` stands for on that type; inherit-only entries stay as given. Types that
+  could not be measured on Windows are mapped and not cut. Stock Wine keeps the entries as given.
+- `server/stored_sd.c`, `file.c`: the same mask rule (`map_ace_mask`) for a file made in session 0 and for what it inherits. A folder
+  keeps an inherit-only copy of an entry whose mask that changes; an inherited ACL over 64 KiB fails the create (8888eb97).
+- `server/session0_xsection.c`, `session0_xsync.c`, `session0_x.h`: `x_default_creation_sd` is gone; an empty descriptor gets the
+  token's default DACL in the same function.
+- `docs/GENERIC_ACES.md`; `advapi32:security` (`test_stored_dacl_masks`), suite section `s0_token`.
+
 ## server: a process's and a thread's implied rights are added after the access check (BXSRV-6, Wine branch `claude/bxsrv1-generic-aces` fdc78e1d, on B293's ee123767, 2026-12-16)
 
 - `server/token.c`: `map_request_access` maps the generic rights of a request and leaves a process's and a thread's implied rights out;

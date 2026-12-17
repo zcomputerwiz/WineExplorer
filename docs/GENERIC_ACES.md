@@ -1,7 +1,9 @@
 # Generic rights in descriptors, and rights that imply others (BXSRV-1, BXSRV-6)
 
 Design, 2026-12-16, accepted by the Session 0 review with three changes (C1 to C3, worked in below). Part 1 (the check) is
-written: Wine `claude/bxsrv1-generic-aces`. Part 2 (the stored form) is not. On top of B297 (Wine `claude/b293-system-token-2` ee123767).
+Wine `claude/bxsrv1-generic-aces` fdc78e1d, accepted. Part 2 (the stored form) is Wine `claude/bxsrv1-stored-form`, on part 1 and on
+the checks of an ACL's sizes (BXSRV-7), since it copies every DACL by the size the ACL gives. Both on top of B297 (Wine
+`claude/b293-system-token-2` ee123767).
 
 ## What Windows does
 
@@ -18,6 +20,14 @@ Measured on Windows 11 as a standard user, the same at 64 and 32 bit (`docs/prob
 4. Giving the descriptor at creation and setting it later store the same. A window station was measured only with the descriptor set
    later: a standard user cannot make a named one, and without a name the call opens the one the logon already has. The probe leaves it
    out for that reason.
+
+Files and folders (`scripts/probe-file-masks.c`, `docs/probe-results/file-masks-20261216.txt`) follow rules 1 to 4, and:
+
+- What a new file or folder inherits is mapped and cut in the same way, also from an inherit-only entry.
+- A folder that inherits an entry for folders whose mask this changes gets two: the mapped one for itself, and an inherit-only one with
+  the mask as it was. An entry that needs no change stays one.
+- If the result does not fit into an ACL (64 KiB), the create fails with `ERROR_BAD_INHERITANCE_ACL`.
+- Of two equal entries only one is kept. Wine keeps both; the rights are the same.
 
 **Checking** (`scripts/probe-implied-rights.c`, processes and threads; 18 descriptors, ten requests each):
 
@@ -81,15 +91,17 @@ C1 of B297's review. Once the check follows rules 5 and 6, the plain mask is rig
 - The cut uses the type's `mapping.all` (rule 2), not `valid_access`: five types have `SYNCHRONIZE` in the second only.
 - `x_default_creation_sd` (`server/session0_xsection.c`) goes. Both callers use an empty static descriptor, as `alpc.c` does.
 
-- Types that are not measured (devices, the type objects, the shared graphics objects, our stand-ins) get their generic rights mapped and
-  no cut.
+- Types that are not measured (devices, the type objects, the shared graphics objects) get their generic rights mapped and no cut. The
+  stand-ins for another server's processes and threads do not go through this function: their descriptor comes from there.
+- The descriptors session 0 keeps for its files (`user.WINESD`) use the same mask rule when a file is created, for the DACL given and
+  for what it inherits. One set with generic rights before this change is not mapped when it is read: it reads back as it was until its
+  DACL is set again. The check maps it, so the access is right.
 
 All 24 measured types already have Windows' mapping in the server, so no mapping changes.
 
 ### Not touched
 
-- Files: their descriptor is made from the mode, and the stored one is mapped already (BWO-5). `stored_sd_after_set` does call
-  `set_sd_defaults_from_token` with a temporary file object, so the cut is new there; the mapping repeats what is done (C3).
+- Files outside session 0: their descriptor is made from the mode.
 - `AccessCheck` and the like: the caller gives the mapping.
 - The mandatory label check uses the type's plain mapping already (B94).
 - SACL entries. Not measured: setting them needs a privilege the probe did not have.
@@ -103,9 +115,10 @@ All 24 measured types already have Windows' mapping in the server, so no mapping
 - **Our own descriptors.** Those the server or our programs give processes and threads may have been written for the old order. Each
   one has to be read; where one allows 0x400 and means 0x1000 too, it must say so.
 - **Descriptors already in the registry** are mapped when a key's `#sd=` line is loaded, and saved mapped later (C3). The check mapped
-  them before, so access does not change. One load and save is to be tested.
-- **`SYNCHRONIZE` on those five types.** An entry that gives it by hand loses it. Whether Windows then refuses an open that asks for it is
-  to be measured before part 2.
+  them before, so access does not change (tested, see below).
+- **`SYNCHRONIZE` on those five types.** An entry that gives it by hand loses it. Measured on Windows 11 with an entry of 0x1fffff: an
+  open or duplicate that asks for it is refused (error 5) for a section, a token and a key. Assumed, not measured, for a keyed event
+  and a completion packet; their stored masks are measured like the others.
 - **Session 0 and a user's server of different versions** do not occur: they come from one build.
 
 ## Tests
@@ -121,8 +134,25 @@ Part 1, on ee123767 with it (64 and 32 bit each):
   build before: no new failures.
 - Not run: the protected process rules (lab builds only), `DUPLICATE_MAKE_GLOBAL`, the full suite.
 
-Part 2: rules 1 to 4 in `advapi32:security` on an event, a mutex, a process and a token; `probe-generic-aces` in `s0_token`; a key's
-descriptor loaded and saved.
+Part 2, Wine `claude/bxsrv1-stored-form` 142d293c (64 and 32 bit each; the files' part follows below):
+
+- `advapi32:security`, `test_stored_dacl_masks`: rules 1 to 4 on an event, a mutex, a process and a token. It passes on Windows 11 too.
+- Suite `s0_token`: 40 rows of `probe-generic-aces`, for a standard user and in session 0, equal Windows 11's. The whole probe differs
+  from Windows only for a file, a mailslot and a new key (two entries, B46), and in a token's control flags.
+- `probe-implied-rights`: 204 of 210 rows, as with part 1.
+- A key with an old `#sd=` line: the same access, mapped when loaded, saved mapped, unchanged by a second load and save.
+- Suite `s0_xproc`, `s0_hardening`, `s0_hive`, `c3_std`, `c3_adm`, `c4_std`, `c4_control` pass.
+- The module tests of part 1 against part 1's build: no new failures. `ntdll:reg`: none at all.
+- The full probe and the key's load and save ran on an earlier build of part 2, the rest on 142d293c. Not run: the full suite.
+
+Part 2 with the files (8888eb97), on the merge with B300, BXSRV-3 and BXSRV-6 (`claude/bxsrv1-b300-merge` a92753f4):
+
+- Suite `s0_stored_sd`: the 65 entries of `probe-file-masks` equal Windows 11's, for files and folders, given, set later and inherited.
+- Suite `s0_owner_rights`, `s0_token`, `s0_xproc`, `s0_hive`, `c3_std`, `c3_adm`, `c4_std`, `c4_control` pass.
+- `advapi32:security` and `ntdll:reg`: no failures. `ntdll:om`: the same two as before.
+- With BXSRV-8 (86b1051b), without which a new key's DACL over 64 KiB would be written past its end:
+  `s0_token`, `s0_hive`, `s0_hardening`, `s0_stored_sd` pass; `advapi32:security`, `advapi32:registry`, `ntdll:reg`: no failures.
+- Not tested: the inherited ACL that does not fit. The lab's file system is not expected to hold a descriptor that large.
 
 ## The review's answers
 

@@ -5338,15 +5338,28 @@ el_down "$STD"
 ir_rows() { tr -d '\r' | sed '/^duplicate /s/ 2000000=[0-9a-f]*$//'; }
 IRW="$(sed -n '/^==== Windows 11, standard user: probe-implied-rights/,/^$/p' "$SRC/docs/probe-results/generic-aces-20261216.txt" | sed '1d;/^$/d' | ir_rows)"
 [ "$(grep -c . <<< "$IRW")" = 24 ] || fail "BXSRV-6: Windows' rows are not there"
+# BXSRV-1 (the same document): a DACL given to an object is stored as Windows stores it, 20 types, given at creation and set
+# later. Left out: files and mailslots, whose descriptors are made from the mode, a key, which gets two entries for an
+# inheritable one (B46), and the control flags, where a token's differ
+ga_rows() { tr -d '\r' | sed 's/ control [0-9a-f]*//' |
+    awk '/^[^ ]/ { skip = /^(file|key|mailslot):/; was = $0; sub( /^[^:]*:/, "", was ) }
+         /^  set: / && substr( $0, 7 ) == was { $0 = "  set: the same" }  !skip'; }
+GAW="$(sed -n '/^==== Windows 11, standard user: probe-generic-aces/,/^$/p' "$SRC/docs/probe-results/generic-aces-20261216.txt" | sed '1d;/^$/d' | ga_rows)"
+[ "$(grep -c . <<< "$GAW")" = 40 ] || fail "BXSRV-1: Windows' rows are not there"
 for b in 64 32; do
     CC=x86_64-w64-mingw32-gcc; [ $b = 64 ] || CC=i686-w64-mingw32-gcc
     $CC -O2 -Wall -Wno-format -D_WIN32_WINNT=0x0601 -o "$ROOT/probes/implied$b.exe" "$SRC/scripts/probe-implied-rights.c" -ladvapi32 -lntdll ||
         fail "BXSRV-6: cannot build the probe ($b)"
-    chmod 755 "$ROOT/probes/implied$b.exe"
+    $CC -O2 -Wall -Wno-format -D_WIN32_WINNT=0x0601 -o "$ROOT/probes/generic$b.exe" "$SRC/scripts/probe-generic-aces.c" -ladvapi32 -lntdll ||
+        fail "BXSRV-1: cannot build the probe ($b)"
+    chmod 755 "$ROOT/probes/implied$b.exe" "$ROOT/probes/generic$b.exe"
     for w in user session0; do
         if [ $w = user ]; then GOT="$(as_wine "$STD" "$ROOT/probes/implied$b.exe" | ir_rows)"
         else GOT="$(s0_wine "$ROOT/probes/implied$b.exe" | ir_rows)"; fi
         [ "$GOT" = "$IRW" ] || { diff <(echo "$IRW") <(echo "$GOT") >&2 || true; fail "BXSRV-6: $w, $b-bit: not Windows' rights"; }
+        if [ $w = user ]; then GOT="$(as_wine "$STD" "$ROOT/probes/generic$b.exe" | ga_rows)"
+        else GOT="$(s0_wine "$ROOT/probes/generic$b.exe" | ga_rows)"; fi
+        [ "$GOT" = "$GAW" ] || { diff <(echo "$GAW") <(echo "$GOT") >&2 || true; fail "BXSRV-1: $w, $b-bit: not stored as on Windows"; }
     done
     # a limited program still lists the processes, opens each of its own user's and reads its image's name
     GOT="$(as_wine "$STD" "$ROOT/probes/implied$b.exe" list)"
@@ -5356,6 +5369,7 @@ for b in 64 32; do
 done
 el_down "$STD"
 ok st_implied_rights_are_added_after_the_access_check_as_on_windows
+ok st_generic_rights_of_a_dacl_are_stored_as_on_windows
 true; ); section_leave $?; fi
 if section s0_hive; then set +e; ( section_enter
 # T4a: session 0 holds the user's own hive and sends it back to the user's server, which writes user.reg
@@ -6962,7 +6976,25 @@ for b in 64 32; do
         rm -rf "$d/inherit" "$d/none300" "$d/none700"
     done
 done
+# BXSRV-1 (docs/GENERIC_ACES.md): the masks of a file's and a folder's entries, given at the create, set later and inherited,
+# are those of Windows. Left out: the inherited flag, which Windows sets only below a folder whose descriptor says so. SYSTEM
+# is the user here, and Administrators the owner of what it makes (CREATOR OWNER's entry, the only one with 0x1201ff)
+fm_rows() { tr -d '\r' | sed -E 's/ S-1-5-18$/ the user/; s/ 001201ff .*/ 001201ff the owner/; s/^(  (allow|deny ) )1/\10/'; }
+FMW="$(fm_rows < "$SRC/docs/probe-results/file-masks-20261216.txt" | sed '/^#/d')"
+[ "$(grep -c '^  ' <<<"$FMW")" = 65 ] || fail "BXSRV-1: Windows' rows of files"
+for b in 64 32; do
+    CC=x86_64-w64-mingw32-gcc; [ $b = 64 ] || CC=i686-w64-mingw32-gcc
+    $CC -O2 -Wall -Wno-format -municode -D_WIN32_WINNT=0x0601 -o "$ROOT/probes/filemasks$b.exe" "$SRC/scripts/probe-file-masks.c" -ladvapi32 ||
+        fail "BXSRV-1: cannot build the probe of files ($b)"
+    chmod 755 "$ROOT/probes/filemasks$b.exe"
+    for d in "$SDX" "$SDP"; do
+        W="C:${d#$M/drive_c}"; W="${W//\//\\}"
+        OUT="$(s0_wine "$ROOT/probes/filemasks$b.exe" "$W" | fm_rows)" || true
+        [ "$OUT" = "$FMW" ] || { diff <(echo "$FMW") <(echo "$OUT") >&2 || true; fail "BXSRV-1: a file's masks are not Windows' ($b-bit, $W)"; }
+    done
+done
 rm -rf "$SDX" "$SDP"
+ok bxsrv1_masks_of_files_are_stored_and_inherited_as_on_windows
 ok b292_restrictive_descriptors_are_kept_and_the_files_stay_locked
 ok b292_interrupted_changes_are_finished_by_the_next_read_back
 ok bxsrv3_a_folder_its_owner_cannot_list_passes_on_its_entries
