@@ -35,20 +35,20 @@ lists then: 200 items, selected -1 null of 0, no container, offset 0, top row 0 
 lists == scroll to 1000
 lists selection changed, added row 30, removed nothing
 lists now: 200 items, selected 30 row 30 of 1, marked, offset 940, top row 23 at -20
-lists then: 200 items, selected 30 row 30 of 1, marked, offset 1000, top row 25 at 0
+lists then: 200 items, selected 30 row 30 of 1, marked, offset 960, top row 24 at 0
 lists == insert above the view
-lists now: 201 items, selected 31 row 30 of 1, marked, offset 1000, top row 25 at 0
-lists then: 201 items, selected 31 row 30 of 1, marked, offset 1040, top row 25 at 0
+lists now: 201 items, selected 31 row 30 of 1, marked, offset 960, top row 24 at 0
+lists then: 201 items, selected 31 row 30 of 1, marked, offset 1000, top row 24 at 0
 lists == remove above the view
-lists now: 200 items, selected 30 row 30 of 1, marked, offset 1040, top row 25 at 0
-lists then: 200 items, selected 30 row 30 of 1, marked, offset 1000, top row 25 at 0
+lists now: 200 items, selected 30 row 30 of 1, marked, offset 1000, top row 24 at 0
+lists then: 200 items, selected 30 row 30 of 1, marked, offset 960, top row 24 at 0
 lists == append below the view
-lists now: 201 items, selected 30 row 30 of 1, marked, offset 1000, top row 25 at 0
-lists then: 201 items, selected 30 row 30 of 1, marked, offset 1000, top row 25 at 0
+lists now: 201 items, selected 30 row 30 of 1, marked, offset 960, top row 24 at 0
+lists then: 201 items, selected 30 row 30 of 1, marked, offset 960, top row 24 at 0
 lists == groups
 lists selection changed, added nothing, removed row 30
 lists selection changed, added a1, removed nothing
-lists now: 6 items, selected 0 a1 of 1, no container, offset 1000, top none
+lists now: 6 items, selected 0 a1 of 1, no container, offset 960, top none
 lists then: 6 items, selected 0 a1 of 1, marked, offset 0, top a1 at 0
 lists == select in the second group
 lists selection changed, added b2, removed a1
@@ -77,4 +77,23 @@ lists == replace the first of the three
 lists selection changed, added nothing, removed item 2
 lists now: 6 items, selected 3 item 3 of 2, marked, chosen item 3 + item 4, offset 0, top item 0 at 0
 lists then: 6 items, selected 3 item 3 of 2, marked, chosen item 3 + item 4, offset 0, top item 0 at 0
+lists == select the second of two equal items
+lists selection changed, added nothing, removed item 4
+lists selection changed, added nothing, removed item 3
+lists selection changed, added same, removed nothing
+lists now: 60 items, selected 40 same of 1, no container, offset 0, top none
+lists then: 60 items, selected 40 same of 1, no container, offset 0, top row 0 at 0
+lists == look up the selected item
+lists the application finds the selected item: 40
+lists now: 60 items, selected 40 same of 1, no container, offset 0, top row 0 at 0
+lists then: 60 items, selected 40 same of 1, no container, offset 0, top row 0 at 0
+lists == scroll to it
+lists now: 60 items, selected 40 same of 1, no container, offset 0, top row 0 at 0
+lists then: 60 items, selected 40 same of 1, marked, offset 1500, top row 37 at -20
+lists == scroll away
+lists now: 60 items, selected 40 same of 1, marked, offset 1500, top row 37 at -20
+lists then: 60 items, selected 40 same of 1, no container, offset 0, top row 0 at 0
+lists == scroll back
+lists now: 60 items, selected 40 same of 1, no container, offset 0, top row 0 at 0
+lists then: 60 items, selected 40 same of 1, marked, offset 1500, top row 37 at -20
 lists exit

@@ -2,7 +2,7 @@
 // Copyright 2026 WineExplorer contributors
 // With LocalState\lists.txt: what a ListView keeps while its list changes: the selection, the container of an item that
 // does not change, and the scroll position of a long list; then a grouped list. Each step is logged at once and again
-// after the layout ("then").
+// after the layout ("then"). At the end, a list with equal items.
 #include "pch.h"
 
 using namespace XamlProbe;
@@ -78,7 +78,8 @@ static void Step(Object^, Object^)
         L"replace another item", L"replace the selected item", L"select index 2", L"remove the selected item", L"clear",
         L"fill with 200", L"scroll to 1000", L"insert above the view", L"remove above the view", L"append below the view",
         L"groups", L"select in the second group", L"insert in the first group", L"remove in the first group",
-        L"select three", L"insert before the three", L"remove before the three", L"replace the first of the three" };
+        L"select three", L"insert before the three", L"remove before the three", L"replace the first of the three",
+        L"select the second of two equal items", L"look up the selected item", L"scroll to it", L"scroll away", L"scroll back" };
     if (second)
     {
         second = false;
@@ -137,6 +138,23 @@ static void Step(Object^, Object^)
         case 19: items->InsertAt(0, L"new"); break;
         case 20: items->RemoveAt(0); break;
         case 21: items->SetAt(2, L"other"); break;
+        case 22:
+            items = ref new List();
+            for (int i = 0; i < 60; i++) items->Append(i == 1 || i == 40 ? L"same" : L"row " + i.ToString());
+            view->SelectionMode = ListViewSelectionMode::Single;
+            view->ItemsSource = items;
+            view->SelectedIndex = 40;
+            break;
+        case 23:
+        {
+            unsigned at = 0;
+            bool found = items->IndexOf(view->SelectedItem, &at);
+            Log(L"lists the application finds the selected item: " + (found ? at.ToString() : L"no"));
+            break;
+        }
+        case 24: Scroller(view)->ChangeView(nullptr, 1500.0, nullptr, true); break;
+        case 25: Scroller(view)->ChangeView(nullptr, 0.0, nullptr, true); break;
+        case 26: Scroller(view)->ChangeView(nullptr, 1500.0, nullptr, true); break;
         }
     }
     catch (Exception^ e) { Log(L"lists failed " + e->HResult.ToString()); }
