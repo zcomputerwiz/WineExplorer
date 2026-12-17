@@ -199,6 +199,7 @@ c7_s3            c5_build           n   c7
 s0_base          -                  nl  s0
 s0_token         s0_base,c5_build   nl  s0
 s0_hive          s0_base            nl  s0
+s0_hku           s0_base,c4_build   n   s0
 s0_virt          s0_base            n   s0
 s0_link          s0_base            n   s0
 s0_link2         s0_base            n   s0
@@ -5419,8 +5420,8 @@ grep -q '^"v"="std-hkcu"' "/home/$STD/.wine/user.reg" || fail "T4a: user.reg doe
 el_down "$STD"
 ok st_user_hive_held_by_session0_and_written_to_user_reg
 # BXSRV-9: the server's own copy of the hive is the one of its start. Once session 0 has had the hive it is never saved:
-# it would undo the HKCU changes of the session. A write through HKU\<SID> goes to that copy (until the routing of
-# docs/REGISTRY_HKU_ROUTING.md) and makes it dirty, and so does a start without a user.reg.
+# it would undo the HKCU changes of the session. A write through HKU\<SID> went to that copy and made it dirty before the
+# routing of docs/REGISTRY_HKU_ROUTING.md (s0_hku); a start without a user.reg still does.
 OCREG="/home/$STD/.wine/user.reg"
 OCSID="$(wine_as "$STD" "$ROOT/probes/tierprobe64.exe" whoami 2>/dev/null | tr -d '\r' | sed -n 's/^user=//p')"
 [[ "$OCSID" == S-1-5-21-* ]] || fail "BXSRV-9: no SID of $STD: [$OCSID]"
@@ -5457,7 +5458,7 @@ el_down "$STD"
 ok st_first_session_without_a_user_hive_is_saved
 # the changes made here before the hand-over cannot be saved (the name is a link into a directory that does not exist):
 # the hive is not given, and it is once the save works, with the changes. A program that opened HKCU before that keeps the
-# old copy and writes to it afterwards, with no name below HKEY_USERS; its RegFlushKey must not save that copy either
+# old copy and writes to it afterwards, through a key it already has open; its RegFlushKey must not save that copy either
 rm "$OCREG"; ln -s "/home/$STD/no-such-directory/user.reg" "$OCREG"
 el_up "$STD"
 wine_as "$STD" reg add 'HKCU\Software\WexOldLocal' /v v /d before-the-hand-over /f >/dev/null 2>&1 || fail "BXSRV-9: the local HKCU write"
@@ -5475,7 +5476,7 @@ wine_as "$STD" reg add 'HKCU\Software\WexOldAfter' /v v /d after-the-hand-over /
 for i in $(seq 150); do grep -q '^flush=' "$OCF" && break; sleep 0.1; done
 grep -q '^flush=' "$OCF" || { cat "$OCF" >&2; fail "BXSRV-9: the early program did not write"; }
 [ "$(oc_value WexOldAfter)" = after-the-hand-over ] || fail "BXSRV-9: an early program's write changed the hive session 0 holds"
-echo "BXSRV-9: the early program's own late value: [$(oc_value WexT4Flush)] (lost until the routing)"
+echo "BXSRV-9: the early program's own late value: [$(oc_value WexT4Flush)] (lost: written to a key opened before the hand-over)"
 el_down "$STD"
 wait "$OCP" 2>/dev/null || true
 oc_on_disk before-the-hand-over && oc_on_disk after-the-hand-over || fail "BXSRV-9: user.reg lacks a change made around the hand-over"
@@ -5585,6 +5586,220 @@ for arch in 64 32; do
     ok "b94_low_process_opens_medium_one_as_on_windows_$arch"
 done
 el_down "$STD"
+true; ); section_leave $?; fi
+if section s0_hku; then set +e; ( section_enter
+# docs/REGISTRY_HKU_ROUTING.md, step 3 (BSID-2, BSID-3): a name below HKEY_USERS goes where the hive is, so HKU\<SID> and
+# HKCU are one hive, HKU\.DEFAULT is the machine's, and a program that asked before session 0 had the hive learns it later
+HK="$ROOT/probes/hkuprobe"
+x86_64-w64-mingw32-gcc -O2 -Wall -municode -o "${HK}64.exe" "$SRC/scripts/hku-routing-probe.c" -ladvapi32 &&
+    i686-w64-mingw32-gcc -O2 -Wall -municode -o "${HK}32.exe" "$SRC/scripts/hku-routing-probe.c" -ladvapi32 || fail "BSID-3: cannot build the probe"
+chmod 0755 "${HK}64.exe" "${HK}32.exe"
+hk_sid() { wine_as "$1" "$ROOT/probes/tierprobe64.exe" whoami 2>/dev/null | tr -d '\r' | sed -n 's/^user=//p'; }
+hk_get() { as_wine "$1" "C:\\windows\\${4:-system32}\\reg.exe" query "$2" /v "$3" | val "$3"; }   # USER KEY VALUE [DIR]
+hk_s0() { s0_wine reg query "$1" /v "$2" | tr -d '\r' | val "$2"; }                               # session 0's own view
+hk_s0pid() { pgrep -u "$S0U" -x wineserver | head -1; }
+hk_cont() { kill -CONT "$S0P" "$(ps -o ppid= -p "$S0P" | tr -d ' ')" 2>/dev/null || true; }  # runuser stops with its child
+hk_elev()   # FILE WIDTH-DIR COMMAND: cmd /c COMMAND in the administrator's elevated session, its output in FILE
+{
+    local out
+    rm -f "$EL/$1"
+    out="$(bprobe "$ADM" 64 runcmd "C:\\windows\\$2\\cmd.exe" "/c $3 > $(winpath "$EL/$1") 2>&1" "${4:-0}")" || true
+    grep -q '^runcmd=PASS' <<<"$out" || { echo "$out" >&2; cat "$EL/$1" >&2 2>/dev/null; fail "BSID-3: the elevated command did not run: $3"; }
+    tr -d '\r' < "$EL/$1" > "$ROOT/$1"
+}
+HKREG="/home/$STD/.wine/user.reg"
+kill_servers
+s0_services_up   # else the first program of session 0 starts them, and they keep its output open
+HKSID="$(hk_sid "$STD")"; [[ "$HKSID" == S-1-5-21-* ]] || fail "BSID-3: no SID of $STD: [$HKSID]"
+# a: one hive under both names, both widths, in session 0, on disk and in the next session
+for dir in system32 syswow64; do
+    R="C:\\windows\\$dir\\reg.exe"
+    wine_as "$STD" "$R" add "HKCU\\Software\\WexHk$dir" /v cu /d "cu-$dir" /f >/dev/null 2>&1 || fail "BSID-3 a $dir: the HKCU write"
+    wine_as "$STD" "$R" add "HKU\\$HKSID\\Software\\WexHk$dir" /v us /d "us-$dir" /f >/dev/null 2>&1 || fail "BSID-3 a $dir: the HKU write"
+    wine_as "$STD" "$R" add "HKU\\${HKSID}_Classes\\WexHk$dir" /v cl /d "cl-$dir" /f >/dev/null 2>&1 || fail "BSID-3 a $dir: the _Classes write"
+    [ "$(hk_get "$STD" "HKU\\$HKSID\\Software\\WexHk$dir" cu $dir)" = "cu-$dir" ] || fail "BSID-3 a $dir: an HKCU value is not seen through HKU\\<SID>"
+    [ "$(hk_get "$STD" "HKCU\\Software\\WexHk$dir" us $dir)" = "us-$dir" ] || fail "BSID-3 a $dir: a value written through HKU\\<SID> is not in HKCU"
+    [ "$(hk_get "$STD" "HKCU\\Software\\Classes\\WexHk$dir" cl $dir)" = "cl-$dir" ] || fail "BSID-3 a $dir: a value written through HKU\\<SID>_Classes is not in HKCU\\Software\\Classes"
+    [ "$(hk_s0 "HKU\\$HKSID\\Software\\WexHk$dir" us)" = "us-$dir" ] || fail "BSID-3 a $dir: session 0 does not have the value written through HKU\\<SID>"
+done
+el_down "$STD"
+for dir in system32 syswow64; do
+    for v in cu us cl; do grep -q "^\"$v\"=\"$v-$dir\"" "$HKREG" || fail "BSID-3 a $dir: user.reg lacks $v after the server's exit"; done
+    [ "$(hk_get "$STD" "HKU\\$HKSID\\Software\\WexHk$dir" us $dir)" = "us-$dir" ] || fail "BSID-3 a $dir: the value is gone in the next session"
+done
+ok st_hku_own_sid_and_hkcu_are_one_hive
+# b: HKU\.DEFAULT is the machine's: an elevated write reaches session 0, a limited one is refused. The test broker as in
+# s0_reverse's T4: it and its stub through session 0's registry, the consent policy cleared, put back at the end
+kill_servers
+s0_services_up
+HKSVC='HKLM\System\CurrentControlSet\Services\wexelevate'
+HKPOL='HKLM\Software\Microsoft\Windows\CurrentVersion\Policies\System'
+HKIMGLINE="$(s0_wine reg query "$HKSVC" /v ImagePath | tr -d '\r' | grep -m1 '^ *ImagePath  *REG_' || true)"
+for f in wexelevate_test.exe wexelevate_stub.exe; do
+    rm -f "$ROOT/hk-keep-$f"; [ ! -e "$SYS32/$f" ] || cp -a "$SYS32/$f" "$ROOT/hk-keep-$f"
+    install -m 775 -o root -g "$GRP" "$ROOT/probes/$f" "$SYS32/$f"
+done
+s0_wine reg add "$HKSVC" /v ImagePath /t REG_EXPAND_SZ /d 'C:\windows\system32\wexelevate_test.exe' /f >/dev/null
+HKCPB="$(hk_s0 "$HKPOL" ConsentPromptBehaviorAdmin)"
+[ -z "$HKCPB" ] || s0_wine reg delete "$HKPOL" /v ConsentPromptBehaviorAdmin /f >/dev/null
+kill_servers
+el_up "$ADM"
+el_clean; touch "$EL/approve.all"
+for dir in system32 syswow64; do
+    ! as_wine "$ADM" "C:\\windows\\$dir\\reg.exe" add 'HKU\.DEFAULT\Software\WexHkDef' /v lim /d x /f >/dev/null 2>&1 || fail "BSID-3 b $dir: a limited program wrote HKU\\.DEFAULT"
+    hk_elev hkdef.txt $dir "reg add HKU\\.DEFAULT\\Software\\WexHkDef /v $dir /d by-elevated /f"
+    [ "$(hk_s0 'HKU\.DEFAULT\Software\WexHkDef' $dir)" = by-elevated ] || fail "BSID-3 b $dir: session 0 does not have the elevated write to HKU\\.DEFAULT"
+    [ "$(hk_get "$STD" 'HKU\.DEFAULT\Software\WexHkDef' $dir $dir)" = by-elevated ] || fail "BSID-3 b $dir: another user's session does not see the write"
+done
+prefix_server_env "$STD" -k 2>/dev/null || true; prefix_server_env "$STD" -w   # the administrator's session stays up
+# session 0's descriptors below HKEY_USERS: every user reads .DEFAULT; nobody but SYSTEM and Administrators reads SYSTEM's
+# own HKCU, where saved credentials and private keys are, or a tree of another name
+s0_wine reg add 'HKU\S-1-5-18\Software\WexHkSys' /f >/dev/null || fail "BSID-3 b: session 0 cannot write SYSTEM's HKCU"
+s0_wine reg add 'HKU\WexHkOther\Sub' /f >/dev/null || fail "BSID-3 b: session 0 cannot write below HKEY_USERS"
+s0_wine "${HK}64.exe" dacl .DEFAULT '.DEFAULT\Software\WexHkDef' S-1-5-18 'S-1-5-18\Software' 'S-1-5-18\Software\WexHkSys' \
+    WexHkOther 'WexHkOther\Sub' |
+    tr -d '\r' > "$ROOT/hkdacl.txt"
+[ "$(grep -c '^dacl .*=D:.*;;;SY)' "$ROOT/hkdacl.txt")" = 7 ] || { cat "$ROOT/hkdacl.txt" >&2; fail "BSID-3 b: a descriptor could not be read"; }
+[ "$(grep -c '^dacl \.DEFAULT.*;;;BU)' "$ROOT/hkdacl.txt")" = 2 ] || { cat "$ROOT/hkdacl.txt" >&2; fail "BSID-3 b: Users cannot read HKU\\.DEFAULT in session 0"; }
+! grep -v '^dacl \.DEFAULT' "$ROOT/hkdacl.txt" | grep -q ';;;\(BU\|WD\|AU\|IU\))' || { cat "$ROOT/hkdacl.txt" >&2; fail "BSID-3 b: users can read more than HKU\\.DEFAULT in session 0"; }
+s0_wine reg delete 'HKU\S-1-5-18\Software\WexHkSys' /f >/dev/null || true
+s0_wine reg delete 'HKU\WexHkOther' /f >/dev/null || true
+ok st_hku_default_is_the_machines
+# c: the user's variables of this moment reach the next elevated block, without a new logon; the machine's stay the machine's
+wine_as "$ADM" reg add 'HKCU\Environment' /v WexHkEnv /d live /f >/dev/null 2>&1 || fail "BSID-3 c: the environment write"
+wine_as "$ADM" reg add 'HKCU\Environment' /v ProgramFiles /d 'C:\wexplanted' /f >/dev/null 2>&1 || fail "BSID-3 c: the planted variable"
+wine_as "$ADM" reg add 'HKCU\Volatile Environment' /v WexHkVol /d volatile /f >/dev/null 2>&1 || fail "BSID-3 c: the volatile variable"
+for dir in system32 syswow64; do
+    hk_elev hkenv.txt $dir set
+    grep -qx 'WexHkEnv=live' "$ROOT/hkenv.txt" && grep -qx 'WexHkVol=volatile' "$ROOT/hkenv.txt" ||
+        { cat "$ROOT/hkenv.txt" >&2; fail "BSID-3 c $dir: the elevated block does not have the user's variables of this session"; }
+    grep -qi '^ProgramFiles=' "$ROOT/hkenv.txt" && ! grep -qi 'wexplanted' "$ROOT/hkenv.txt" ||
+        { cat "$ROOT/hkenv.txt" >&2; fail "BSID-3 c $dir: the user's ProgramFiles reached the elevated process"; }
+done
+for v in WexHkEnv ProgramFiles; do wine_as "$ADM" reg delete 'HKCU\Environment' /v $v /f >/dev/null 2>&1 || fail "BSID-3 c: delete $v"; done
+ok st_elevated_block_has_the_users_variables_of_now
+# hives loaded below HKEY_USERS stay this session's: under a plain name and under another SID
+cp "$HKREG" "$EL/load.reg"; chmod 0666 "$EL/load.reg"
+for dir in system32 syswow64; do
+    P="${HK}64.exe"; [ $dir = system32 ] || P="${HK}32.exe"
+    install -m 0755 "$P" "$EL/hkuprobe.exe"
+    for name in WexHkLoad S-1-5-21-1-2-3-4444; do
+        hk_elev hkload.txt $dir "$(winpath "$EL/hkuprobe.exe") hive $name $(winpath "$EL/load.reg")"
+        grep -q '^hive=0,0,0,0 after=2$' "$ROOT/hkload.txt" || { cat "$ROOT/hkload.txt" >&2; fail "a hive loaded as HKU\\$name ($dir)"; }
+        [ -z "$(hk_s0 "HKU\\$name\\Software\\WexLoaded" v)" ] || fail "a hive loaded as HKU\\$name is in session 0"
+    done
+done
+ok st_hives_loaded_below_hkey_users_stay_local
+el_down "$ADM"
+# R2: the broker asked before its user's first program could give session 0 the hive (user.reg is a link into no directory,
+# so the hand-over fails); the same process sees the hive once it is there
+HKAREG="/home/$ADM/.wine/user.reg"
+cp -p "$HKAREG" "$ROOT/hkadm.reg"; rm "$HKAREG"; ln -s "/home/$ADM/no-such-directory/user.reg" "$HKAREG"
+el_up "$ADM"
+hk_elev hkr2a.txt system32 set
+BR="$(pgrep -f 'wexelevate_test[.]exe' | sort | tr '\n' ' ')"
+[ -n "$BR" ] && [ -L "$HKAREG" ] || fail "R2: no broker [$BR], or the link was replaced"
+rm "$HKAREG"
+wine_as "$ADM" reg add 'HKCU\Environment' /v WexHkLate /d after /f >/dev/null 2>&1 || fail "R2: the write after the hand-over"
+ADMSID="$(hk_sid "$ADM")"
+[ "$(hk_s0 "HKU\\$ADMSID\\Environment" WexHkLate)" = after ] || fail "R2: session 0 does not have the user's hive"
+hk_elev hkr2b.txt system32 set
+[ "$(pgrep -f 'wexelevate_test[.]exe' | sort | tr '\n' ' ')" = "$BR" ] || fail "R2: another broker process answered: the case does not test what it says"
+grep -qx 'WexHkLate=after' "$ROOT/hkr2b.txt" || { cat "$ROOT/hkr2b.txt" >&2; fail "R2: a broker that asked too early does not see the user's hive later"; }
+wine_as "$ADM" reg delete 'HKCU\Environment' /v WexHkLate /f >/dev/null 2>&1 || true
+el_down "$ADM"
+cp -p "$ROOT/hkadm.reg" "$HKAREG"
+ok st_another_accounts_process_learns_the_hive_later
+# R1, a program that has its HKCU here already (the same link): what it wrote before goes with the hive, and what it opens
+# afterwards, below its old HKCU handle or an old key with an empty name, is session 0's
+cp -p "$HKREG" "$ROOT/hkstd.reg"
+for arch in 64 32; do
+    rm "$HKREG"; ln -s "/home/$STD/no-such-directory/user.reg" "$HKREG"
+    el_up "$STD"
+    F="$ROOT/hklate$arch.out"; rm -f "$F"
+    wine_as "$STD" "${HK}$arch.exe" late 6000 "WexHkLate$arch" > "$F" 2>/dev/null & P=$!
+    for i in $(seq 300); do grep -q '^ready' "$F" 2>/dev/null && break; sleep 0.1; done
+    grep -q '^ready 0' "$F" && [ -L "$HKREG" ] || { cat "$F" >&2; fail "R1 $arch: the early program"; }
+    rm "$HKREG"
+    wine_as "$STD" reg query 'HKCU\Software' >/dev/null 2>&1 || true
+    [ "$(hk_s0 "HKU\\$HKSID\\Software\\WexHkLate$arch" before)" = set ] || fail "R1 $arch: session 0 lacks what the program wrote before the hand-over"
+    ! grep -q '^late=' "$F" || fail "R1 $arch: the program went on before the hand-over: the case does not test what it says"
+    wait "$P" 2>/dev/null || true
+    grep -q '^late=0,0' "$F" || { cat "$F" >&2; fail "R1 $arch: the early program's later opens"; }
+    for v in child again; do
+        [ "$(hk_s0 "HKU\\$HKSID\\Software\\WexHkLate$arch" $v)" = set ] || fail "R1 $arch: an early program's later write ($v) is not in session 0"
+    done
+    el_down "$STD"
+    grep -q '^"child"="set"' "$HKREG" && grep -q '^"again"="set"' "$HKREG" || fail "R1 $arch: user.reg lacks the early program's later writes"
+    cp -p "$ROOT/hkstd.reg" "$HKREG"
+done
+ok st_an_early_programs_later_opens_reach_session0
+# R1 and S1: session 0 does not answer. 4 s: the program waits for it and has its HKCU there from the start. 12 s: the
+# server has given up at least two attempts, which session 0 still finds in its queue; the next one gets the hive
+for secs in 4 12; do
+    rm "$HKREG"; ln -s "/home/$STD/no-such-directory/user.reg" "$HKREG"
+    WEX_EL_LOG="$ROOT/hkserver-$secs.log" el_up "$STD"
+    S0P="$(hk_s0pid)"
+    wine_as "$STD" "${HK}64.exe" latency $((secs * 1000 + 3000)) > "$ROOT/hklat-$secs.out" 2>/dev/null & LP=$!
+    sleep 2
+    kill -STOP "$S0P"
+    rm "$HKREG"; cp -p "$ROOT/hkstd.reg" "$HKREG"   # from now on only session 0's silence stands in the way
+    ( sleep $secs; hk_cont ) & CONT=$!
+    PIDS=
+    if [ $secs = 4 ]; then
+        wine_as "$STD" reg add 'HKCU\Software\WexHkStop4' /v v /d waited /f >/dev/null 2>&1 & PIDS=$!
+    else   # ten programs that start against a session 0 that does not answer
+        for i in $(seq 10); do wine_as "$STD" reg query 'HKCU\Software' >/dev/null 2>&1 & PIDS="$PIDS $!"; done
+    fi
+    wait "$CONT" || true
+    wait $PIDS 2>/dev/null || true
+    wait "$LP" 2>/dev/null || true
+    echo "R1: the user's server with session 0 stopped for $secs s: $(tr -d '\r' < "$ROOT/hklat-$secs.out")"
+    [ $secs = 4 ] || wine_as "$STD" reg add 'HKCU\Software\WexHkStop12' /v v /d after /f >/dev/null 2>&1 || fail "R1: the write after session 0 went on"
+    WANT=waited; [ $secs = 4 ] || WANT=after
+    [ "$(hk_s0 "HKU\\$HKSID\\Software\\WexHkStop$secs" v)" = $WANT ] || { cat "$ROOT/hkserver-$secs.log" >&2; fail "R1: after $secs s without an answer the program's HKCU is not session 0's"; }
+    MAX="$(sed -n 's/.*max_ms=\([0-9]*\).*/\1/p' "$ROOT/hklat-$secs.out")"
+    [ "${MAX:-99999}" -lt 5000 ] || fail "R1: the user's server answered nobody for $MAX ms while programs started ($secs s)"
+    ! grep -a 'for another server' "$ROOT/hkserver-$secs.log" || fail "S1: the server's own abandoned attempt made it keep the hive"
+    GAVEUP="$(grep -ac 'session 0 does not answer: asked again' "$ROOT/hkserver-$secs.log" || true)"
+    echo "S1: attempts given up in $secs s: $GAVEUP"
+    [ $secs = 4 ] || [ "${GAVEUP:-0}" -ge 2 ] || { cat "$ROOT/hkserver-$secs.log" >&2; fail "S1: $GAVEUP attempts were given up: the case does not test what it says"; }
+    el_down "$STD"
+    grep -q "^\"v\"=\"$WANT\"" "$HKREG" || fail "R1: user.reg lacks the value ($secs s)"
+done
+ok st_a_session0_that_does_not_answer_gets_the_hive_later
+# a second server of the same user (the prefix directory is another one now; the first server goes on in the old one)
+# finds the hive held: it keeps its own for its life, also after the first one ends, and saves it as a plain server does
+el_up "$STD"
+wine_as "$STD" reg add 'HKCU\Software\WexHkFirst' /v v /d first /f >/dev/null 2>&1 || fail "second server: the first one's write"
+S1="$(server_pid "$STD")"
+mv "/home/$STD/.wine" "/home/$STD/.wine-first"; cp -a "/home/$STD/.wine-first" "/home/$STD/.wine"
+wine_as "$STD" reg add 'HKCU\Software\WexHkSecond' /v v /d second /f >/dev/null 2>"$ROOT/hksecond.log" || fail "second server: its HKCU write"
+wine_as "$STD" "$ROOT/probes/probe64.exe" hold "$WINM" >/dev/null 2>&1 & H2=$!
+for i in $(seq 50); do [ "$(pgrep -u "$STD" -x wineserver | wc -l)" = 2 ] && break; sleep 0.1; done
+[ "$(pgrep -u "$STD" -x wineserver | wc -l)" = 2 ] || fail "second server: there are not two servers of $STD"
+[ "$(hk_get "$STD" "HKU\\$HKSID\\Software\\WexHkSecond" v)" = second ] || fail "second server: its HKU and HKCU differ"
+[ -z "$(hk_s0 "HKU\\$HKSID\\Software\\WexHkSecond" v)" ] && [ "$(hk_s0 "HKU\\$HKSID\\Software\\WexHkFirst" v)" = first ] ||
+    fail "second server: it took the first one's hive"
+run_as "$STD" env WINEPREFIX="/home/$STD/.wine-first" "$BUILD/server/wineserver" -k || true
+for i in $(seq 300); do [ -d "/proc/$S1" ] && ! grep -q '^State:.*Z' "/proc/$S1/status" 2>/dev/null || break; sleep 0.1; done
+wine_as "$STD" reg add 'HKCU\Software\WexHkSecond' /v late /d second-late /f >/dev/null 2>&1 || fail "second server: the write after the first one ended"
+[ -z "$(hk_s0 "HKU\\$HKSID\\Software\\WexHkSecond" late)" ] || fail "second server: it handed its hive over in the middle of its life"
+el_down "$STD"; wait "$H2" 2>/dev/null || true
+grep -q '^"v"="second"' "$HKREG" && grep -q '^"late"="second-late"' "$HKREG" || fail "second server: its changes are not saved"
+grep -q '^"v"="first"' "/home/$STD/.wine-first/user.reg" || fail "second server: the first one's changes are not saved"
+rm -rf "/home/$STD/.wine"; mv "/home/$STD/.wine-first" "/home/$STD/.wine"
+cp -p "$ROOT/hkstd.reg" "$HKREG"
+ok st_a_second_server_of_a_user_keeps_its_own_hive
+kill_servers
+[ -z "$HKIMGLINE" ] || s0_wine reg add "$HKSVC" /v ImagePath /t "$(awk '{ print $2 }' <<<"$HKIMGLINE")" \
+    /d "$(sed -E 's/^ *ImagePath +REG_[A-Z_]+ +//' <<<"$HKIMGLINE")" /f >/dev/null
+[ -z "$HKCPB" ] || s0_wine reg add "$HKPOL" /v ConsentPromptBehaviorAdmin /t REG_DWORD /d "$HKCPB" /f >/dev/null
+for f in wexelevate_test.exe wexelevate_stub.exe; do
+    rm -f "$SYS32/$f"; [ ! -e "$ROOT/hk-keep-$f" ] || mv "$ROOT/hk-keep-$f" "$SYS32/$f"
+done
+s0_wine reg delete 'HKU\.DEFAULT\Software\WexHkDef' /f >/dev/null || true
+kill_servers
 true; ); section_leave $?; fi
 if section s0_virt; then set +e; ( section_enter
 # T2b: the virtual store. A 32-bit program of a standard user writes under HKLM\Software: the write goes to the

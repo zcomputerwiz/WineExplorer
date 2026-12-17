@@ -11118,3 +11118,33 @@ tier only; a plain prefix is not affected).
 - Known limits: `docs/KNOWN_BUGS.md`, BXSRV-9. When `user.reg` or its directory is read-only for its user, `do_save_branch`
   counts the save as done (as in a plain prefix), so changes made before the hand-over are not handed over.
 - Test: `s0_hive` in `scripts/test_sysrun_server.sh`.
+
+## ntdll, server: names below HKEY_USERS go where the hive is (BSID-2, BSID-3, 2026-12-17)
+
+Wine branch `claude/hku-routing` (on `claude/hive-old-copy`); design `docs/REGISTRY_HKU_ROUTING.md`.
+`SERVER_PROTOCOL_VERSION` 1021. Only servers that use session 0 are affected, apart from the unused reply fields.
+
+- **Protocol** (`server/protocol.def`, `include/wine/wex_session0.h`): `get_registry_channel` also returns the SID whose
+  hive session 0 has, and its `user_hive` is one of `WEX_USER_HIVE_NOT_YET`, `HELD`, `NEVER`. The new request
+  `get_session0_user_hive` gives the same two answers to a program that asks again, and `wait`: waiting a little is
+  worth it. The SID is sent whenever session 0 has had the hive, also while it is not there.
+- **ntdll** (`wex_regkey.c`, `registry.c`, `unix_private.h`): a name relative to a local `\Registry\User` or `\Registry`
+  handle is joined to its absolute path and routed by it. `HKEY_USERS` itself stays local, so hives loaded there do too.
+  A program that was told "not yet" asks again at each such open; one of the server's own user waits up to 5 s, once,
+  before it opens its own hive here. Names below a key of the hive that was opened too early go to session 0 as well.
+  Once a hive is known to be session 0's it stays so when the channel is lost.
+- **Server, the user's side** (`session0.c`): when session 0 does not answer within 2 s, it is not asked again for 1, 2,
+  4, then 8 s, for the hive and for registry channels alike. `get_registry_channel` returns `STATUS_RETRY` meanwhile and
+  the program waits for itself, up to 15 s, instead of the server for everybody.
+- **Server, session 0's side** (`session0.c`, `registry.c`): a hand-over that finds the hive taken replaces the holder
+  when that is the same server or its link has ended (an attempt that was given up). Only another running server keeps it,
+  and the asking server then keeps its own copy for its life. A hand-over whose server has given up is dropped.
+- **Server, the hive's keys** (`registry.c`): the link `<SID>_Classes` had a broken name in session 0 (`L""` strings have
+  four bytes a character there), so no such key was found; `Software\Classes` is created with the hive, since the link
+  needs its target. In session 0 `HKU\.DEFAULT` has the machine's default descriptor (Users read), as on Windows, not the
+  user tree's. `HKU\S-1-5-18`, SYSTEM's `HKCU`, stays unreadable for users: saved credentials and private keys are in it.
+- Known limit: while session 0 is silent, the thread that waits for a channel (up to 15 s) holds the registry mutex with
+  signals blocked, so the program's other threads cannot use session 0's keys and suspending that thread is delayed.
+- Not covered: values and notifications on a handle of the hive opened before the hand-over; `reg save HKU\<SID>`, which
+  fails as `reg save HKCU` does.
+- Test: `s0_hku` in `scripts/test_sysrun_server.sh`, with `scripts/hku-routing-probe.c`.
