@@ -1560,6 +1560,69 @@ static const WCHAR *env_lookup( const WCHAR *block, const WCHAR *name )
     return NULL;
 }
 
+/* Where the machine's own programs and data are. The user can set these in HKCU\Environment, and CreateEnvironmentBlock
+ * lets the user's value win, as on Windows; what an administrator's process runs or loads must not follow it. Windows
+ * gives back only the first three to an elevated process (measured on Windows 10, 2026-12-17); the others are stricter
+ * here (docs/REGISTRY_HKU_ROUTING.md). TEMP, TMP, PATH (added to the machine's), PATHEXT, PSModulePath and all other
+ * names stay the user's, as on Windows. */
+static BOOL is_machine_variable( const WCHAR *var )
+{
+    static const WCHAR * const names[] =
+    {
+        L"SystemRoot", L"SystemDrive", L"windir", L"ComSpec", L"ProgramFiles", L"ProgramFiles(x86)", L"ProgramW6432",
+        L"CommonProgramFiles", L"CommonProgramFiles(x86)", L"CommonProgramW6432", L"ProgramData", L"ALLUSERSPROFILE"
+    };
+    const WCHAR *eq = wcschr( var, L'=' );
+    SIZE_T i;
+
+    for (i = 0; eq && i < sizeof(names) / sizeof(names[0]); i++)
+        if (eq - var == lstrlenW( names[i] ) && !_wcsnicmp( var, names[i], eq - var )) return TRUE;
+    return FALSE;
+}
+
+/* The environment of an elevated process: the token user's default block with the machine's variables set again from a
+ * block without a user (the machine's values and .Default's, which only an administrator can write; a name that is not
+ * there is dropped). A WEXELEVATE_DOC_* variable of the user's is dropped too: only the broker says what it froze
+ * (env_with_doc). *ENV is malloc'd. The standard-user path (lab) uses it too. */
+BROKER_SHARED DWORD elevated_env( HANDLE token, WCHAR **env )
+{
+    void *user = NULL, *machine = NULL;
+    const WCHAR *q;
+    SIZE_T size = 1;
+    WCHAR *p;
+    DWORD err = ERROR_SUCCESS;
+
+    *env = NULL;
+    if (!CreateEnvironmentBlock( &user, token, FALSE ) || !CreateEnvironmentBlock( &machine, NULL, FALSE ))
+    {
+        err = GetLastError();
+        if (user) DestroyEnvironmentBlock( user );
+        return err ? err : ERROR_ENVVAR_NOT_FOUND;
+    }
+    for (q = user; *q; q += lstrlenW( q ) + 1) size += lstrlenW( q ) + 1;
+    for (q = machine; *q; q += lstrlenW( q ) + 1) size += lstrlenW( q ) + 1;
+    if ((p = *env = malloc( (size + 1) * sizeof(WCHAR) )))
+    {
+        for (q = user; *q; q += lstrlenW( q ) + 1)
+        {
+            if (is_machine_variable( q ) || !_wcsnicmp( q, L"WEXELEVATE_DOC_", 15 )) continue;
+            lstrcpyW( p, q );
+            p += lstrlenW( p ) + 1;
+        }
+        for (q = machine; *q; q += lstrlenW( q ) + 1)
+        {
+            if (!is_machine_variable( q )) continue;
+            lstrcpyW( p, q );
+            p += lstrlenW( p ) + 1;
+        }
+        p[0] = p[1] = 0;   /* an empty block has two */
+    }
+    else err = ERROR_NOT_ENOUGH_MEMORY;
+    DestroyEnvironmentBlock( user );
+    DestroyEnvironmentBlock( machine );
+    return err;
+}
+
 /* A copy of the environment block with WEXELEVATE_DOC_PATH and WEXELEVATE_DOC_SHA256 set to the document the broker
  * froze (any such variable of the caller is dropped): the elevated msiexec compares the copy it makes of the package
  * with this hash, so a path that was made to lead elsewhere after the freeze gets nowhere. With no document (msiexec
@@ -1639,8 +1702,8 @@ static DWORD launch( struct request *req, DWORD *pid, DWORD *tid, ULONGLONG *han
     SIZE_T attr_size = 0;
     HANDLE linked = NULL, remote = NULL;
     WCHAR *cmdline = NULL;
-    void *default_env = NULL;
-    void *env;
+    WCHAR *default_env = NULL;
+    WCHAR *env;
     WCHAR *doc_env = NULL;
     BYTE user[sizeof(TOKEN_USER) + SECURITY_MAX_SID_SIZE];
     DWORD err = ERROR_SUCCESS, len, type, session;
@@ -1686,24 +1749,24 @@ static DWORD launch( struct request *req, DWORD *pid, DWORD *tid, ULONGLONG *han
 
     /* B260: the elevated process gets the full token's default environment, as on Windows, where an elevated process
      * never sees the requester's block. A block sent with WEXELEVATE_ENV_INHERIT is still parsed (older callers send
-     * one) but not used: medium-IL code sets the requester's environment, and values such as ProgramFiles, PATH or
-     * TEMP must not steer what the administrator's process reads, writes or loads. Once every caller sends none
+     * one) but not used: any program of the user's can set the requester's environment. The user's own variables
+     * (HKCU\Environment: TEMP, additions to PATH) do apply, as on Windows; those that say where the machine's programs
+     * and data are (ProgramFiles, ComSpec and so on) are the machine's (elevated_env). Once every caller sends none
      * (shell32 and msi since Wine e3d85a41), the block is refused with ERROR_INVALID_PARAMETER, as on the E1S path. */
     if (req->flags & WEXELEVATE_ENV_INHERIT)
         CONSENT_LOG( req, "the requester's environment block (%lu chars) is ignored (B260)\n", (DWORD)req->env_len );
-    if (!CreateEnvironmentBlock( &default_env, linked, FALSE ))
+    if ((err = elevated_env( linked, &default_env )))
     {
-        err = GetLastError();
         CloseHandle( linked );
-        return err ? err : ERROR_ENVVAR_NOT_FOUND;
+        return err;
     }
-    else env = default_env;
+    env = default_env;
 
     if (req->doc_file || req->msiexec)
     {
-        if (!(doc_env = env_with_doc( env ? (const WCHAR *)env : L"", req )))
+        if (!(doc_env = env_with_doc( env, req )))
         {
-            if (default_env) DestroyEnvironmentBlock( default_env );
+            free( default_env );
             CloseHandle( linked );
             return ERROR_NOT_ENOUGH_MEMORY;
         }
@@ -1838,7 +1901,7 @@ done:
         DeleteProcThreadAttributeList( si.lpAttributeList );
         free( si.lpAttributeList );
     }
-    if (default_env) DestroyEnvironmentBlock( default_env );
+    free( default_env );
     free( doc_env );
     free( cmdline );
     CloseHandle( linked );

@@ -1940,6 +1940,32 @@ el_up "$ADM"
 for arch in 64 32; do
     bp "c4_shipping_broker_no_prompt_policy_elevates_admin_$arch" "$ADM" "$arch" run "$(winpath /home/$ADM/wexel/p$arch.exe)" 0 "$(winpath $EL/out.ship)" -
 done
+# the machine's own variables come from the machine, whatever the user has put in HKCU\Environment; the user's other
+# variables apply, as on Windows. (The block is built from the hive of the server's start: hence the new session.)
+ev_set() { for a in system32 syswow64; do   # label: the elevated cmd's variables, both widths
+    OUT="$(bprobe "$ADM" 64 runcmd "C:\\windows\\$a\\cmd.exe" "/c set > $(winpath "$EL/env.$1.$a")" 0)" || true
+    grep -q '^runcmd=PASS' <<<"$OUT" || { echo "$OUT" >&2; fail "the elevated set ($1, $a) did not run"; }
+    tr -d '\r' < "$EL/env.$1.$a" | sort > "$ROOT/env.$1.$a"; done; }
+EVN=(SystemRoot SystemDrive windir ComSpec ProgramFiles 'ProgramFiles(x86)' ProgramW6432 CommonProgramFiles
+     'CommonProgramFiles(x86)' CommonProgramW6432 ProgramData ALLUSERSPROFILE)
+ev_set before
+for v in "${EVN[@]}" PATHEXT WexOwn WEXELEVATE_DOC_NONE; do
+    wine_as "$ADM" reg add 'HKCU\Environment' /v "$v" /d 'C:\wexplanted' /f >/dev/null 2>&1 || fail "HKCU\\Environment $v"
+done
+el_down "$ADM"; el_up "$ADM"
+ev_set after
+for a in system32 syswow64; do
+    for v in "${EVN[@]}"; do
+        B="$(grep -iF "$v=" "$ROOT/env.before.$a" | awk -v n="$v=" 'index(tolower($0), tolower(n)) == 1')"
+        A="$(grep -iF "$v=" "$ROOT/env.after.$a" | awk -v n="$v=" 'index(tolower($0), tolower(n)) == 1')"
+        [ -n "$B" ] && [ "$A" = "$B" ] || fail "$a: the elevated process has [$A], not the machine's [$B]"
+    done
+    grep -qix 'WexOwn=C:\\wexplanted' "$ROOT/env.after.$a" && grep -qix 'PATHEXT=C:\\wexplanted' "$ROOT/env.after.$a" ||
+        { cat "$ROOT/env.after.$a" >&2; fail "$a: the user's other variables are not in the elevated process"; }
+    ! grep -qi '^WEXELEVATE_DOC_' "$ROOT/env.after.$a" || fail "$a: a WEXELEVATE_DOC_ variable of the user's reached the elevated process"
+done
+for v in "${EVN[@]}" PATHEXT WexOwn WEXELEVATE_DOC_NONE; do wine_as "$ADM" reg delete 'HKCU\Environment' /v "$v" /f >/dev/null 2>&1 || fail "HKCU\\Environment $v: delete"; done
+ok c4_users_environment_key_does_not_move_the_machines_variables
 el_down "$ADM"
 rm -f "$EL/out.ship"
 el_up "$STD"
@@ -5392,6 +5418,86 @@ grep -q '^"v"="std-hkcu"' "/home/$STD/.wine/user.reg" || fail "T4a: user.reg doe
     fail "T4a: the value is not there in the next session"
 el_down "$STD"
 ok st_user_hive_held_by_session0_and_written_to_user_reg
+# BXSRV-9: the server's own copy of the hive is the one of its start. Once session 0 has had the hive it is never saved:
+# it would undo the HKCU changes of the session. A write through HKU\<SID> goes to that copy (until the routing of
+# docs/REGISTRY_HKU_ROUTING.md) and makes it dirty, and so does a start without a user.reg.
+OCREG="/home/$STD/.wine/user.reg"
+OCSID="$(wine_as "$STD" "$ROOT/probes/tierprobe64.exe" whoami 2>/dev/null | tr -d '\r' | sed -n 's/^user=//p')"
+[[ "$OCSID" == S-1-5-21-* ]] || fail "BXSRV-9: no SID of $STD: [$OCSID]"
+oc_value() { as_wine "$STD" reg query "HKCU\\Software\\$1" /v v | awk '$1 == "v" { print $NF }'; }
+oc_on_disk() { grep -q "^\"v\"=\"$1\"" "$OCREG"; }
+oc_gone()   # the user's server has ended by itself or by a signal
+{
+    local i
+    for i in $(seq 1 300); do [ -n "$(server_pid "$STD")" ] || return 0; sleep 0.1; done
+    fail "BXSRV-9: the server of $STD did not end ($1)"
+}
+el_down "$STD"
+for end in kill:system32 term:syswow64 alone:system32; do
+    way=${end%%:*}; reg="C:\\windows\\${end#*:}\\reg.exe"
+    wine_as "$STD" "$reg" add "HKCU\\Software\\WexOld$way" /v v /d "kept-$way" /f >/dev/null 2>&1 || fail "BXSRV-9 $way: the HKCU write"
+    wine_as "$STD" "$reg" add "HKU\\$OCSID\\Software\\WexOldHku" /v v /d "$way" /f >/dev/null 2>&1 || fail "BXSRV-9 $way: the HKU write"
+    case $way in
+        kill) el_down "$STD" ;;
+        term) pkill -TERM -u "$STD" -x wineserver || fail "BXSRV-9 term: no server to end"; oc_gone $way ;;
+        alone) oc_gone $way ;;
+    esac
+    oc_on_disk "kept-$way" || fail "BXSRV-9: after a write through HKU the server's end ($way) saved its old copy over the session's HKCU changes"
+    [ "$(oc_value "WexOld$way")" = "kept-$way" ] || fail "BXSRV-9 $way: the HKCU value is not there in the next session"
+    el_down "$STD"
+done
+ok st_old_copy_of_the_user_hive_is_not_saved_at_the_exit
+# a new account: there is no user.reg, so the server's own branch is not clean at the start
+cp -p "$OCREG" "$ROOT/bxsrv9.reg"; rm "$OCREG"
+wine_as "$STD" reg add 'HKCU\Software\WexOldNew' /v v /d first-session /f >/dev/null 2>&1 || fail "BXSRV-9: the first HKCU write without a user.reg"
+el_down "$STD"
+oc_on_disk first-session || fail "BXSRV-9: the settings of an account's first session are lost at the server's exit"
+[ "$(oc_value WexOldNew)" = first-session ] || fail "BXSRV-9: the first session's value is not there in the next one"
+el_down "$STD"
+ok st_first_session_without_a_user_hive_is_saved
+# the changes made here before the hand-over cannot be saved (the name is a link into a directory that does not exist):
+# the hive is not given, and it is once the save works, with the changes. A program that opened HKCU before that keeps the
+# old copy and writes to it afterwards, with no name below HKEY_USERS; its RegFlushKey must not save that copy either
+rm "$OCREG"; ln -s "/home/$STD/no-such-directory/user.reg" "$OCREG"
+el_up "$STD"
+wine_as "$STD" reg add 'HKCU\Software\WexOldLocal' /v v /d before-the-hand-over /f >/dev/null 2>&1 || fail "BXSRV-9: the local HKCU write"
+OCF="$ROOT/bxsrv9-late.out"; rm -f "$OCF"
+wine_as "$STD" "$ROOT/probes/tierprobe64.exe" hkcuflush 8000 late-local > "$OCF" 2>/dev/null &
+OCP=$!
+for i in $(seq 150); do grep -q '^ready' "$OCF" 2>/dev/null && break; sleep 0.1; done
+grep -q '^ready' "$OCF" || { cat "$OCF" >&2; fail "BXSRV-9: the program that opens HKCU early did not start"; }
+[ -L "$OCREG" ] || fail "BXSRV-9: the link in place of user.reg was replaced"
+rm "$OCREG"
+[ "$(oc_value WexOldLocal)" = before-the-hand-over ] || fail "BXSRV-9: a change made before the hand-over is lost with it"
+oc_on_disk before-the-hand-over || fail "BXSRV-9: the changes were not saved before the hand-over"
+wine_as "$STD" reg add 'HKCU\Software\WexOldAfter' /v v /d after-the-hand-over /f >/dev/null 2>&1 || fail "BXSRV-9: the HKCU write after the hand-over"
+! grep -q '^flush=' "$OCF" || fail "BXSRV-9: the early program wrote before the hand-over: the case does not test what it says"
+for i in $(seq 150); do grep -q '^flush=' "$OCF" && break; sleep 0.1; done
+grep -q '^flush=' "$OCF" || { cat "$OCF" >&2; fail "BXSRV-9: the early program did not write"; }
+[ "$(oc_value WexOldAfter)" = after-the-hand-over ] || fail "BXSRV-9: an early program's write changed the hive session 0 holds"
+echo "BXSRV-9: the early program's own late value: [$(oc_value WexT4Flush)] (lost until the routing)"
+el_down "$STD"
+wait "$OCP" 2>/dev/null || true
+oc_on_disk before-the-hand-over && oc_on_disk after-the-hand-over || fail "BXSRV-9: user.reg lacks a change made around the hand-over"
+ok st_changes_before_the_hand_over_go_with_the_user_hive
+cp -p "$ROOT/bxsrv9.reg" "$OCREG"
+# session 0 goes away during the session: the periodic save (30 s) must not write the old copy, and neither may the
+# second hand-over. user.reg is unreadable at first when session 0 is back: the server tries again at the next program.
+el_up "$STD"
+wine_as "$STD" reg add 'HKCU\Software\WexOldMid' /v v /d kept-mid /f >/dev/null 2>&1 || fail "BXSRV-9: the HKCU write before the restart"
+wine_as "$STD" reg add "HKU\\$OCSID\\Software\\WexOldHku" /v v /d mid /f >/dev/null 2>&1 || fail "BXSRV-9: the HKU write before the restart"
+s0_stop
+sleep 33
+oc_on_disk kept-mid || fail "BXSRV-9: with session 0 away the periodic save wrote the old copy over the HKCU changes"
+OCMODE="$(stat -c %a "$OCREG")"; chmod 000 "$OCREG"
+s0_start
+oc_value WexOldMid >/dev/null || true
+chmod "$OCMODE" "$OCREG"
+[ "$(oc_value WexOldMid)" = kept-mid ] || fail "BXSRV-9: the hive is not handed over again after session 0's restart"
+wine_as "$STD" reg add 'HKCU\Software\WexOldLate' /v v /d kept-late /f >/dev/null 2>&1 || fail "BXSRV-9: the HKCU write after the restart"
+el_down "$STD"
+oc_on_disk kept-mid && oc_on_disk kept-late || fail "BXSRV-9: the old copy was saved after session 0's restart"
+ok st_old_copy_of_the_user_hive_is_not_saved_when_session0_restarts
 # B113: the server's exit waits for session 0's last save while session 0 is busy, as it is at a logon (B26), when a
 # greeter's server ends right after saving the last user's name; it gave up after 2 s of silence
 wine_as "$STD" reg add 'HKCU\Software\WexT4Busy' /v v /d busy /f >/dev/null 2>&1 || fail "B113: a standard user's HKCU write"
