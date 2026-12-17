@@ -11135,5 +11135,9 @@ Measured on Windows 10 19045 (`tests/uwp/xaml/cx-probe`, full screen session, `e
   symbols, number forms, mathematical operators and letters, technical symbols, box drawing, geometric shapes, Braille and enclosed
   characters. The blocks are those for which Windows' fallback gives a font; the fonts are free ones, found by family name (Noto Sans,
   Noto Sans Math, Noto Sans Symbols and Symbols2, DejaVu Sans). DejaVu Sans is also added after the Noto fonts of the arrows,
-  dingbats and additional Latin, and both after Tahoma for Latin and Cyrillic.
+  dingbats and additional Latin, and both after Tahoma for Latin and Cyrillic. Control characters and the invisible characters of
+  General Punctuation stay without these fonts: Noto Sans has glyphs for some, and its metrics would make every line with a line
+  break higher.
+- `fallback_map_characters`: when no font of an entry has the character, the mapped length is that of the entry's characters, not of
+  all the text left.
 - `dlls/dwrite/tests/layout.c`: `test_system_fallback` asks for a font for U+2080 and five other characters.
