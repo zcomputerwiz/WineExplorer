@@ -1651,25 +1651,6 @@ BROKER_SHARED WCHAR *env_with_temp( const WCHAR *env, const WCHAR *temp )
     return out;
 }
 
-/* Create each missing component of an absolute path from the root down. ERROR_ALREADY_EXISTS is success and any
- * other error is ignored, because the launch must not fail because of this. */
-static void ensure_dir_chain( const WCHAR *path )
-{
-    WCHAR buf[MAX_PATH];
-    WCHAR *p;
-
-    if (lstrlenW( path ) >= MAX_PATH) return;
-    lstrcpyW( buf, path );
-    for (p = buf + 2; *p; p++)
-    {
-        if (*p != L'\\') continue;
-        *p = 0;
-        CreateDirectoryW( buf, NULL );
-        *p = L'\\';
-    }
-    CreateDirectoryW( buf, NULL );
-}
-
 static DWORD launch( struct request *req, DWORD *pid, DWORD *tid, ULONGLONG *handle )
 {
     STARTUPINFOEXW si = { { sizeof(si) } };
@@ -1753,9 +1734,11 @@ static DWORD launch( struct request *req, DWORD *pid, DWORD *tid, ULONGLONG *han
      * a missing C:\windows\system32\x would become a folder the user owns inside a protected tree; a link in the
      * profile can point anywhere). The block's TEMP and TMP are used only if both are full paths of existing folders.
      * Otherwise (B221: the profile is not in ProfileList, so %USERPROFILE%\AppData\Local\Temp stayed unexpanded; or
-     * the folder does not exist) both become the Windows directory's temp in the block the elevated process gets, the
-     * only folder the broker creates, and the log says so. Installers then still find a temporary folder (msiexec fails
-     * with 1627 without one). */
+     * the folder does not exist) both become the Windows directory's temp in the block the elevated process gets, and
+     * the log says so. Installers then still find a temporary folder (msiexec fails with 1627 without one). The broker
+     * creates no folder at all, that one included: it would be made with the uid of the first user to elevate, who
+     * would then own the temporary folder every elevated program shares. wine.inf creates it ("10,temp,") and setup
+     * makes it root:wexsys 2775; if it is missing, the log says so. */
     {
         const WCHAR *temp = env_lookup( default_env, L"TEMP" ), *tmp = env_lookup( default_env, L"TMP" );
         WCHAR windir[MAX_PATH], *fixed;
@@ -1776,7 +1759,8 @@ static DWORD launch( struct request *req, DWORD *pid, DWORD *tid, ULONGLONG *han
             free( doc_env );
             doc_env = fixed;
             env = fixed;
-            ensure_dir_chain( windir );
+            if (!temp_dir_ok( windir ))
+                CONSENT_LOG( req, "the Windows directory's temp (%ls) does not exist either\n", windir );
         }
     }
 
