@@ -5162,12 +5162,53 @@ if [ "${WEX_B221_NO_PROFILES:-0}" = 1 ]; then
     grep -qF "$B221_FALLBACK_LOG" "$EL/broker.log" || { cat "$EL/broker.log" >&2; fail "the broker did not log the TEMP fallback"; }
     ok c7_msi_unregistered_profile_temp_falls_back
 else
+    echo "c7_msi: the requester's profile in the machine root: $(ls -ld "$M/drive_c/users/$ADM/AppData/Local/Temp" 2>&1)"
     el_temp_case c7_msi_elevated_temp_is_under_the_requesters_profile "C:\\users\\$ADM\\"
     ! grep -qF "$B221_FALLBACK_LOG" "$EL/broker.log" 2>/dev/null || { cat "$EL/broker.log" >&2; fail "the broker fell back with the profile registered"; }
     ok c7_msi_elevated_temp_is_under_the_requesters_profile
     # F3 (the fallback and its log line) runs as WEX_B221_NO_PROFILES=1 in its own suite run: removing the entry
-    # through session 0 in mid-session does not reach the broker (r221: the elevated TEMP stayed the profile's; not
-    # traced, probably the same per-server registry copy as BSID-3)
+    # through session 0 in mid-session does not reach the broker: ProfileList is a per-session machine key
+    # (WEX_SESSION_MACHINE_KEYS, wex_session0.h), which the user's server loads only at its start (B302)
+
+    # B303: the user writes TEMP and TMP (HKCU\Environment); the privileged broker creates no folder such a path names
+    # (the server would make it with the user's uid: a folder the user owns inside a protected tree). The values go
+    # into user.reg while the user's server is down (it reads HKCU\Environment only at its start, BSID-3); user.reg is
+    # put back afterwards. A missing folder in system32, and one behind a link in the user's own directory, give the
+    # Windows directory's temp and create nothing; an existing folder of the user's is kept.
+    b303_temp()   # Windows path for TEMP and TMP
+    {
+        local v="${1//\\/\\\\}"
+        el_down "$ADM"
+        V="$v" awk 'BEGIN { v = ENVIRON["V"] }
+            /^\[/ { if (env) { print "\"TEMP\"=\"" v "\""; print "\"TMP\"=\"" v "\"" } env = ($1 == "[Environment]") }
+            env && /^"(TEMP|TMP)"=/ { next }
+            { print }
+            END { if (env) { print "\"TEMP\"=\"" v "\""; print "\"TMP\"=\"" v "\"" } }' \
+            "$ROOT/b303-user.reg" > "/home/$ADM/.wine/user.reg" || fail "B303: cannot write user.reg"
+        grep -c '^\[Environment\]' "/home/$ADM/.wine/user.reg" | grep -qx 1 || fail "B303: user.reg has no [Environment]"
+        el_up "$ADM"
+    }
+    cp -p "/home/$ADM/.wine/user.reg" "$ROOT/b303-user.reg"
+    SYS32="$M/drive_c/windows/system32"
+    rm -rf "$SYS32/wexb303a" "$SYS32/wexb303b"
+    b303_temp 'C:\windows\system32\wexb303a'
+    el_temp_case c7_msi_b303_missing_system32_temp_falls_back 'C:\windows\temp'
+    grep -qF "$B221_FALLBACK_LOG" "$EL/broker.log" || { cat "$EL/broker.log" >&2; fail "B303: the fallback was not logged"; }
+    [ ! -e "$SYS32/wexb303a" ] || { ls -ld "$SYS32/wexb303a" >&2; fail "B303: the broker created the user's TEMP in system32"; }
+    ok c7_msi_b303_missing_system32_temp_falls_back_and_creates_nothing
+    run_as "$ADM" ln -sfn "$SYS32" "/home/$ADM/wexel/b303link"
+    b303_temp "Z:\\home\\$ADM\\wexel\\b303link\\wexb303b"
+    el_temp_case c7_msi_b303_temp_through_a_link_falls_back 'C:\windows\temp'
+    [ ! -e "$SYS32/wexb303b" ] || { ls -ld "$SYS32/wexb303b" >&2; fail "B303: the broker created a folder through the user's link"; }
+    rm -f "/home/$ADM/wexel/b303link"
+    ok c7_msi_b303_temp_through_a_link_falls_back_and_creates_nothing
+    run_as "$ADM" mkdir -p "/home/$ADM/wexel/b303tmp"
+    b303_temp "Z:\\home\\$ADM\\wexel\\b303tmp"
+    el_temp_case c7_msi_b303_existing_user_temp_is_kept "Z:\\home\\$ADM\\wexel\\b303tmp"
+    ok c7_msi_b303_existing_user_temp_is_kept
+    el_down "$ADM"
+    cp -p "$ROOT/b303-user.reg" "/home/$ADM/.wine/user.reg"
+    el_up "$ADM"
 fi
 el_down "$ADM"
 true; ); section_leave $?; fi
