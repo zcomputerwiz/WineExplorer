@@ -67,6 +67,16 @@ brackets; only the list of the first part has them. Compare the "then" lines: ri
 on Wine. Differences there (x64 and x86 alike): no headers (KNOWN_BUGS BXAML-19), so the last rows of a longer list are
 shown too, and those listed at BXAML-13.
 
+## Bound session
+
+With `LocalState\bound.txt` it runs `BoundPage`: two lists whose `ItemsSource` is bound to the page's data context, one to a
+grouped view and one to a plain list. They get new sources, the same source again and an empty view, groups change under
+them, the modes change, one view is in both lists, and a source set in code ends the binding until there is a new one. The
+steps are logged as in the groups session. Windows 10 19045: `expected-windows-bound.txt` (the `bound` lines). At the last
+step, "remove the first group for both", the probe itself ends there without a word, so the file has no line after it; on
+Wine it goes on to "bound exit". Compare the "then" lines; differences (x64 and x86 alike) are those listed at BXAML-13, and
+rows that are made anew.
+
 ## Clicks session
 
 With `LocalState\clicks.txt` it runs `ClickProbe.cpp`: the time of a click in a `ListView` of 5000 strings with Extended
