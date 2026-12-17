@@ -57,7 +57,16 @@ static void State(String^ what)
         s += L", " + Text(watched) + (!now ? L" has no container" : now == container ? L" keeps its container" : L" has a new container");
     }
     if (view->SelectionMode == ListViewSelectionMode::Multiple)
+    {
         for (unsigned i = 0; i < view->SelectedItems->Size; i++) s += (i ? L" + " : L", chosen ") + Text(view->SelectedItems->GetAt(i));
+        /* each row that is marked as selected */
+        s += L", marked rows";
+        for (unsigned i = 0; i < view->Items->Size; i++)
+        {
+            auto row = dynamic_cast<ListViewItem^>(view->ContainerFromIndex(i));
+            if (row && row->IsSelected) s += L" " + i.ToString();
+        }
+    }
     if (scroll) s += L", offset " + ((int)scroll->VerticalOffset).ToString() + L", top " + Top();
     Log(s);
 }
@@ -103,6 +112,8 @@ static void Step(Object^, Object^)
         L"select index 40", L"scroll to 1500", L"the same list again",
         L"several: select 5, 1 and 3", L"several: remove item 1", L"several: replace item 5", L"several: insert between",
         L"several: all anew, the same", L"several: all anew, one moved", L"several: append", L"several: clear",
+        L"several, neighbours: select 3 and 2", L"several, neighbours: insert before", L"several, neighbours: remove item 3",
+        L"several, neighbours: select 1 and 2, remove before",
         L"several, groups: select b1, a2 and b3", L"several, groups: insert in the first group", L"several, groups: remove a2",
         L"several, groups: insert a group before", L"several, groups: the group of b anew with the same", L"several, groups: remove the group of b" };
     if (second)
@@ -206,6 +217,13 @@ static void Step(Object^, Object^)
         case 40: Choose({ items->GetAt(3), items->GetAt(0) }); items->Append(L"last"); break;
         case 41: items->Clear(); break;
         case 42:
+            for (int i = 0; i < 6; i++) items->Append(L"item " + i.ToString());
+            Choose({ items->GetAt(3), items->GetAt(2) });
+            break;
+        case 43: items->InsertAt(0, L"new"); break;
+        case 44: items->RemoveAt(4); break;
+        case 45: Choose({ items->GetAt(2), items->GetAt(3) }); items->RemoveAt(0); break;
+        case 46:
         {
             groups = ref new List();
             groups->Append(Group(L"a"));
@@ -218,11 +236,11 @@ static void Step(Object^, Object^)
             Choose({ b->GetAt(0), a->GetAt(1), b->GetAt(2) });
             break;
         }
-        case 43: safe_cast<List^>(groups->GetAt(0))->InsertAt(0, L"a0"); break;
-        case 44: safe_cast<List^>(groups->GetAt(0))->RemoveAt(2); break;
-        case 45: groups->InsertAt(0, Group(L"c")); break;
-        case 46: { auto b = safe_cast<List^>(groups->GetAt(2)); Replace(b, { b->GetAt(0), b->GetAt(1), b->GetAt(2) }); break; }
-        case 47: groups->RemoveAt(2); break;
+        case 47: safe_cast<List^>(groups->GetAt(0))->InsertAt(0, L"a0"); break;
+        case 48: safe_cast<List^>(groups->GetAt(0))->RemoveAt(2); break;
+        case 49: groups->InsertAt(0, Group(L"c")); break;
+        case 50: { auto b = safe_cast<List^>(groups->GetAt(2)); Replace(b, { b->GetAt(0), b->GetAt(1), b->GetAt(2) }); break; }
+        case 51: groups->RemoveAt(2); break;
         }
     }
     catch (Exception^ e) { Log(L"lists failed " + e->HResult.ToString()); }

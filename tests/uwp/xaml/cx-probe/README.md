@@ -54,7 +54,8 @@ while its list changes (6 items, then 200), a grouped list, a multiple selection
 it starts at the top (BXAML-16; on Windows only after the next layout), and one sets the source it has, which changes
 nothing. After "scroll to 1000" Windows stops at 1000 in one run and at 960 in another, and the steps after it follow.
 The steps "several" change a plain and a grouped list with several selected items; an event line then names the first item and
-the number of items. At the last one, which removes a group with selected items, the probe itself ends on Windows 10, and the
+the number of items; with several selected items a line also gives the indices of the rows marked as selected. The steps
+"several, neighbours" select two items next to each other and add or remove items before them. At the last one, which removes a group with selected items, the probe itself ends on Windows 10, and the
 recording with it; on Wine it goes on to "lists exit". What is still different is listed at BXAML-14.
 
 ## Groups session
