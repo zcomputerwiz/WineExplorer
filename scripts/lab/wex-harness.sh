@@ -66,6 +66,19 @@ want() { [[ " $STEPS " == *" $1 "* ]]; }
 keep() { mkdir -p "$K"; cp -a "$@" "$K/" 2>/dev/null; }
 keepas() { mkdir -p "$K"; cp -a "$1" "$K/$2" 2>/dev/null; }   # one file under a name of its own
 
+: > "$H/step"
+rm -f "$H/stall.txt"
+( while :; do echo "$(date +%T) $(cut -d" " -f1-3 /proc/loadavg)"; sleep 60; done ) > "$H/load.log" 2>&1 &
+SAMPLER=$!
+( export K; export -f keep; exec bash "$D/scripts/lab/harness-watchdog.sh" "$$" "$SAMPLER" "$TAG" "$H" ) &
+WATCHDOG=$!
+stop_monitors() {
+    kill "$WATCHDOG" "$SAMPLER" 2>/dev/null
+    wait "$WATCHDOG" 2>/dev/null
+    wait "$SAMPLER" 2>/dev/null
+}
+trap 'stop_monitors' EXIT
+
 # git in a worktree whose .git file names a Windows path (D:/...), as wex-run.sh does
 G=(git -c safe.directory='*')
 gitdir_of() {
@@ -120,9 +133,6 @@ M1_SECTIONS=${WEX_HARNESS_M1_SECTIONS:-c4_dwm,c4_dwm_popup,c4_dwm_menu,c4_dwm_re
 M1_STAGES=${WEX_HARNESS_M1_STAGES:-wayland classic rundialog popups shellrestart uwpxaml waylandrestart}
 
 echo "REV $REV TAG $TAG BASE ${BASE:-none} (${free}G free); steps: $STEPS; mode1: $MODE1"
-( while :; do echo "$(date +%T) $(cut -d" " -f1-3 /proc/loadavg)"; sleep 60; done ) > "$H/load.log" 2>&1 &
-SAMPLER=$!
-trap 'kill $SAMPLER 2>/dev/null' EXIT
 
 # ---- the batch in one mode: wex-batch.sh, then its suite logs under the run's name --------------------------------
 batch() # letter, composition, what, [stage...]; the caller's environment chooses the parts
@@ -144,9 +154,11 @@ batch() # letter, composition, what, [stage...]; the caller's environment choose
     [ "$left" = 0 ] || fail "$TAG$s: $left T1 processes left (B160)"
 }
 if want mode0; then
+    echo mode0 > "$H/step"
     WEX_BATCH_FWS=${WEX_HARNESS_M0_FWS:-bios uefi} batch a 0 "full suite and chain" ${WEX_HARNESS_M0_STAGES:-}
 fi
 if want mode1; then
+    echo mode1 > "$H/step"
     case $MODE1 in
         full)    batch b 1 "full suite and chain" ;;
         reduced) WEX_BATCH_FWS=uefi WEX_BATCH_SUITE=normal1suite WEX_SUITE_ONLY=$M1_SECTIONS \
@@ -170,6 +182,7 @@ fi
 
 # ---- static tests --------------------------------------------------------------------------------------------------
 if want static; then
+    echo static > "$H/step"
     echo "== static tests $(date +%T)"
     # As root: what the batch has always run. As wextest: tests that pass without rights (tried 2026-12-18). Not here:
     # test_component_machine_links, test_component_recovery, test_sysrun_conf, test_component_review and
@@ -177,7 +190,7 @@ if want static; then
     # test_accountsd and test_accountsd_units are not unittest files (scripts/lab/test-map.txt runs them);
     # test_oobe_review_layout fails on master (its probe string is gone from oobe.c); the test_g4_*, test_graphics_*,
     # test_gate_e_* and test_webview2_* files belong to the graphics lab.
-    STATIC_ROOT="test_safemode test_font_tables test_runtime_repairs test_component_uwp_frameworks test_oobe_bridge test_oobe_review"
+    STATIC_ROOT="test_safemode test_font_tables test_runtime_repairs test_component_uwp_frameworks test_oobe_bridge test_oobe_review test_harness_watchdog"
     STATIC_USER="test_assembly_registration test_component_machine_wine test_component_powershell test_component_terms test_component_uwp_xaml test_oobe_capture_audit test_timesync1 test_wexcommon test_wexrootsvc"
     # from a copy with git's file modes (the D: worktree shows every file executable), where wextest can read it. The
     # whole tree at REV (about 50 MB, no submodules): the tests read installer/, assets/, src/ and tools/ next to
@@ -222,6 +235,7 @@ modtest() # module:test, arch, [suffix]: runs it, prints the failure count (-1: 
     find "$dir" -mindepth 1 -maxdepth 1 ! -name win.log -exec rm -rf {} +
 }
 if want modules; then
+    echo modules > "$H/step"
     echo "== Wine tests on the batch build, both architectures, Xvfb $(date +%T)"
     rm -rf "$H/mod"; mkdir -p "$H/mod"
     # flaky differences of earlier batches: "TAG MODULE:TEST ARCH COUNT BASELINE" per line (vm-prune.sh leaves the file)
@@ -296,6 +310,7 @@ fi
 
 # ---- app-service fixtures -------------------------------------------------------------------------------------------
 if want appsvc; then
+    echo appsvc > "$H/step"
     echo "== app-service fixtures (brokertest, clienttest, packaged, wexappx, XAML), both architectures $(date +%T)"
     X=/root/$TAG-appsvc; rm -rf "$X"; mkdir -p "$X"
     rcs=$X/rcs; : > "$rcs"
@@ -330,6 +345,7 @@ fi
 
 # ---- BINT-7 -----------------------------------------------------------------------------------------------------------
 if want bint; then
+    echo bint > "$H/step"
     echo "== BINT-7 sweep $(date +%T)"
     bash "$R/scripts/wexbuild-root/wayland-frame-rounding.sh" "$D/wine" > "$H/bint.log" 2>&1; rc=$?
     tail -1 "$H/bint.log"; [ $rc = 0 ] || { keep "$H/bint.log"; fail "BINT-7 sweep (status $rc)"; }
@@ -340,6 +356,7 @@ fi
 
 # ---- x11fx ------------------------------------------------------------------------------------------------------------
 if want x11fx; then
+    echo x11fx > "$H/step"
     # The reference is pinned and made by hand from a shipped batch's picture (the first: batch 1243's, 2026-12-19).
     # A run never makes it by itself: without it the step fails. WEX_X11FX_BLESS=1 replaces it with this run's picture
     # after a deliberate change to what the composer draws.
@@ -375,6 +392,7 @@ fi
 
 # ---- wexcomp ----------------------------------------------------------------------------------------------------------
 if want wexcomp; then
+    echo wexcomp > "$H/step"
     wpin=$("${SGIT[@]}" rev-parse "$REV:wexcomp" 2>/dev/null)
     echo "== wexcomp tests/wex at the batch's pin ${wpin:0:8} $(date +%T)"
     XC=/root/wexcomp-$TAG; XO=/var/tmp/wexcomp-out-$TAG; rm -rf "$XC" "$XO"; mkdir -p "$XC" "$XO"
@@ -392,7 +410,9 @@ if want wexcomp; then
 fi
 
 # ---- the verdict ------------------------------------------------------------------------------------------------------
-kill $SAMPLER 2>/dev/null
+stop_monitors
+trap - EXIT
+[ ! -s "$H/stall.txt" ] || note "the watchdog reported a stall; report kept in $K/stall.txt"
 echo "load: max $(awk '{print $2}' "$H/load.log" | sort -n | tail -1), mean $(awk '{s+=$2; n++} END {printf "%.1f", s/(n?n:1)}' "$H/load.log") over $(wc -l < "$H/load.log") samples"
 for n in "${NOTES[@]}"; do echo "NOTE $n"; done
 PARTIAL=; [ "$STEPS" = "$ALL_STEPS" ] || PARTIAL=" PARTIAL (steps: $STEPS)"

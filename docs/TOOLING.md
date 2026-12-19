@@ -765,6 +765,10 @@ wexbuild, from the batch's worktree:
 REV is the batch head (the worktree's HEAD), BASE the head the batch was built on (the last one shipped). With BASE
 the harness reads what the batch changes in both trees and sizes two steps by it; without BASE both run in full.
 
+The report-only watchdog records stalls in `TAG-harness/stall.txt` and `keep-TAG/stall.txt` and adds a verdict NOTE.
+It reports no worker after `WEX_HARNESS_STALL_IDLE` seconds (default 600), or no log or worker CPU progress after
+`WEX_HARNESS_STALL_QUIET` seconds (default 7200); neither condition kills the run.
+
 **Before the run (Windows side).** A worktree made with `git worktree add` has an empty `wine` folder. Give it the
 pinned commit: `git -C <main checkout>\wine worktree add --detach <worktree>\wine <pin>`. `wex-batch.sh` refuses a
 worktree whose `wine` folder is not at the pin (before 2026-12-18 the suite's sync failed at once and the image part
