@@ -37,19 +37,26 @@ logs() {
         -printf '%T@ %C@ %s %p\n'
 }
 
-# A single ps snapshot supplies the parent graph, live workers, CPU counters and report.
+# A single ps snapshot supplies the parent graph, live workers and report.
 snapshot() {
-    ps -ww -eo pid=,ppid=,stat=,wchan:32=,etimes=,cputimes=,args=
+    ps -ww -eo pid=,ppid=,stat=,wchan:32=,etimes=,args=
 }
 workers() {
     awk -v root="$harness" -v sampler="$sampler" -v watchdog="$$" '
-        { parent[$1]=$2; state[$1]=$3; elapsed[$1]=$5; cpu[$1]=$6 }
+        { parent[$1]=$2; state[$1]=$3; elapsed[$1]=$5 }
         END {
             for (p in parent) {
                 q=p
                 while (q != root && q != sampler && q != watchdog && q in parent) q=parent[q]
-                if (q == root && p != root && state[p] !~ /^Z/)
-                    print p, elapsed[p], cpu[p]
+                if (q == root && p != root && state[p] !~ /^Z/) {
+                    file="/proc/" p "/stat"
+                    if ((getline stat < file) > 0) {
+                        sub(/^.*\) /, "", stat)
+                        split(stat, fields, " ")
+                        print p, elapsed[p], fields[12]+fields[13]+fields[14]+fields[15]
+                    }
+                    close(file)
+                }
             }
         }' <<<"$1"
 }

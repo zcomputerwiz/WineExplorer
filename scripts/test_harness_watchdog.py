@@ -21,6 +21,7 @@ case $MODE in
     changing) (while :; do echo working >> "$LOG"; sleep 0.4; done) & ;;
     idle) sleep 1000 & ;;
     cpu) yes > /dev/null & ;;
+    bursts) (while :; do timeout 0.15 yes > /dev/null; done) & ;;
 esac
 bash "$WATCHDOG" "$$" "$sampler" "$TAG" "$H" &
 echo "$!" > "$WATCHDOG_PID"
@@ -113,6 +114,11 @@ class TestHarnessWatchdog(unittest.TestCase):
 
     def test_worker_cpu_progress_prevents_stall(self):
         self.start("cpu", idle=2, quiet=3)
+        time.sleep(5)
+        self.assertNotIn("STALL ", self.text())
+
+    def test_short_lived_cpu_workers_prevent_stall(self):
+        self.start("bursts", idle=2, quiet=3)
         time.sleep(5)
         self.assertNotIn("STALL ", self.text())
 
