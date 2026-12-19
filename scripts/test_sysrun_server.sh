@@ -5828,6 +5828,24 @@ for w in 64 32; do
             out="$(wine_as "$STD" "$MK$w.exe" open $t $n 2>/dev/null | tr -d '\r')" || true
             [ "$out" = "open $t $n acquire=80090016" ] || { echo "$out" >&2; fail "BXSRV-11: a user can open $n ($t)"; }
         done
+        # BXSRV-17: on Windows 10 a standard user may make a machine key set (Everyone may add files to MachineKeys\RSA
+        # and DSS; the new set is the creator's). Here Crypto\RSA and DSS give users no create right: the CSP makes the
+        # set in memory (acquire and generate succeed) and cannot store it (it ignores the failed write). A 64-bit
+        # program's set is gone; a 32-bit one's (no manifest) goes to the user's own registry VirtualStore (T2b,
+        # wex_regkey.c), where only that user finds it: it is not a machine set (SYSTEM does not see it)
+        out="$(wine_as "$STD" "$MK$w.exe" create $t WexMkStd$w 2>/dev/null | tr -d '\r')" || true
+        out="$out
+$(wine_as "$STD" "$MK$w.exe" open $t WexMkStd$w 2>/dev/null | tr -d '\r')" || true
+        echo "BXSRV-17: a standard user's $w-bit $t machine key set:" $(grep -o '\(create\|open\) .*\(acquire\|generate\|descriptor\)=[0-9a-f]*' <<<"$out")
+        if [ $w = 64 ]; then
+            grep -qx "open $t WexMkStd$w acquire=80090016" <<<"$out" ||
+                { echo "$out" >&2; fail "BXSRV-17: a standard user's 64-bit machine key set is kept: update BXSRV-11 and 17"; }
+        else
+            sys="$(s0_wine "$MK$w.exe" open $t WexMkStd$w | tr -d '\r')" || true
+            echo "BXSRV-17: SYSTEM opens the 32-bit one: $sys"
+            grep -qx "open $t WexMkStd$w acquire=80090016" <<<"$sys" ||
+                { echo "$sys" >&2; fail "BXSRV-17: a standard user's 32-bit key set is a machine set: update BXSRV-11 and 17"; }
+        fi
     done
 done
 for k in 'HKLM\Software\Wine\Crypto' 'HKLM\Software\Wow6432Node\Wine\Crypto'; do
@@ -5843,7 +5861,7 @@ echo "BXSRV-14: $(stat -c '%a %U:%G' "$M/system.reg" "$M/user.reg" | tr '\n' ' '
 echo "BXSRV-14: key sets that $STD reads in system.reg: $(runuser -u "$STD" -- grep -c '^\[Software.*Crypto.*WexMk' "$M/system.reg" || true)," \
      "with key data: $(runuser -u "$STD" -- grep -A4 '^\[Software.*Crypto.*WexMk' "$M/system.reg" | grep -c 'SignatureKeyPair"=hex' || true)"
 echo "BXSRV-14: keys of SYSTEM's HKCU that $STD reads in user.reg: $(runuser -u "$STD" -- grep -c '^\[Software' "$M/user.reg" || true)"
-for w in 64 32; do for t in rsa dss; do for n in WexMkSys$w WexMkElev$w; do
+for w in 64 32; do for t in rsa dss; do for n in WexMkSys$w WexMkElev$w WexMkStd$w; do
     s0_wine "$MK$w.exe" delete $t $n >/dev/null || true
 done; done; done
 for k in 'HKLM\Software\Wine\Crypto' 'HKLM\Software\Wow6432Node\Wine\Crypto'; do
