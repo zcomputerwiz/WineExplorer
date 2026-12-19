@@ -1250,6 +1250,7 @@ for b in 64 32; do
         { echo "$OUT" >&2; fail "B244: the $b-bit program sees no version with the launcher's wineboot-init"; }
 done
 ok b244_c2_wineboot_init_version_fields_set
+hold_stop   # the user's server and its services stay up otherwise and reg_hku would test them, not a fresh start
 true; ); section_leave $?; fi
 
 if section c2_ptrace; then set +e; ( section_enter
