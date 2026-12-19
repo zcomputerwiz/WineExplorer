@@ -247,12 +247,14 @@ if want modules; then
         if [[ " $flags " == *" serial "* ]]; then SER+=("$dt"); else PAR+=("$dt"); fi
     done < <(bl_rows)
     echo "$(( ${#PAR[@]} + ${#SER[@]} )) tests of $(bl_rows | wc -l) ($([ "$sel" = all ] && echo "all rows" || echo "core and changed modules")); ${WEX_HARNESS_JOBS:-4} at once, ${#SER[@]} alone"
+    # Count the test jobs down with wait -n: a bare wait would also wait for the load sampler, which never ends
+    # (batch 1244 stood still for 14 hours here).
     running=0
     for dt in "${PAR[@]}"; do for a in x86_64 i386; do
         modtest "$dt" $a & running=$((running + 1))
         if [ $running -ge "${WEX_HARNESS_JOBS:-4}" ]; then wait -n; running=$((running - 1)); fi
     done; done
-    wait
+    while [ $running -gt 0 ]; do wait -n; running=$((running - 1)); done
     for dt in "${SER[@]}"; do for a in x86_64 i386; do modtest "$dt" $a; done; done
     known=
     for dt in "${PAR[@]}" "${SER[@]}"; do
