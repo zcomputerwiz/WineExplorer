@@ -80,7 +80,7 @@ static String^ Offset()
     return scroll ? L"offset " + ((int)scroll->VerticalOffset).ToString() + L" of " + ((int)scroll->ScrollableHeight).ToString() : L"no scroller";
 }
 
-static bool keys, wheel, del, held, into, move;
+static bool keys, wheel, del, dellast, held, into, move;
 
 /* COM identity: the IUnknown of an object (BXAML-35); the objects compared stay alive, so the pointer is kept */
 static IUnknown* Identity(Object^ o)
@@ -240,15 +240,18 @@ static void Step(Object^, Object^)
         /* biglistdel1000: row 2 focused by keyboard and scrolled partly out of view (rows of 40 px: row 2 at 80 to 120,
            the offset 100), then the application deletes item 2: Windows moves the focus to the next row and brings it
            into view */
+        /* biglistdellast1000 (BXAML-34 review S2): the list at 0 (500 px: rows 0 to 11 whole, row 12 at 480 to 520
+           partly below the edge), row 11 focused and deleted: the row after it moves up into a whole slot */
+        int at = dellast ? 11 : 2;
         if (step == 0)
         {
             /* row 2 selected too (BXAML-28 review A3): the focus events log SelectedIndex, to see whether it is
                updated before or after the focus moves */
-            view->SelectedIndex = 2;
-            auto row = dynamic_cast<Control^>(view->ContainerFromIndex(2));
-            Log(name + L" select and focus row 2 by keyboard: " + (row && row->Focus(FocusState::Keyboard) ? L"taken" : L"refused") +
+            view->SelectedIndex = at;
+            auto row = dynamic_cast<Control^>(view->ContainerFromIndex(at));
+            Log(name + L" select and focus row " + at.ToString() + L" by keyboard: " + (row && row->Focus(FocusState::Keyboard) ? L"taken" : L"refused") +
                 L", SelectedIndex " + view->SelectedIndex.ToString());
-            if (auto scroll = Scroller(view)) scroll->ChangeView(nullptr, 100.0, nullptr, true);
+            if (auto scroll = Scroller(view)) scroll->ChangeView(nullptr, dellast ? 0.0 : 100.0, nullptr, true);
             view->Dispatcher->RunAsync(Windows::UI::Core::CoreDispatcherPriority::Low, ref new Windows::UI::Core::DispatchedHandler([]
             {
                 view->UpdateLayout();
@@ -257,8 +260,8 @@ static void Step(Object^, Object^)
         }
         else if (step == 1)
         {
-            Log(name + L" == delete item 2 (" + safe_cast<String^>(items->GetAt(2)) + L")");
-            items->RemoveAt(2);
+            Log(name + L" == delete item " + at.ToString() + L" (" + safe_cast<String^>(items->GetAt(at)) + L")");
+            items->RemoveAt(at);
             view->Dispatcher->RunAsync(Windows::UI::Core::CoreDispatcherPriority::Low, ref new Windows::UI::Core::DispatchedHandler([]
             {
                 view->UpdateLayout();
@@ -370,7 +373,7 @@ bool XamlProbe::RunBigSession()
 {
     auto folder = Windows::Storage::ApplicationData::Current->LocalFolder->Path;
     for (auto stem : { L"bigtiles5000", L"bigtiles1000", L"biglist5000", L"biglist1000", L"biglistkeys1000", L"biglistwheel1000", L"biglistdel1000",
-                       L"biglistheld1000", L"bigtilesinto5000", L"biglistmove1000" })
+                       L"biglistheld1000", L"bigtilesinto5000", L"biglistmove1000", L"biglistdellast1000" })
         if (GetFileAttributesW((folder + L"\\" + ref new String(stem) + L".txt")->Data()) != INVALID_FILE_ATTRIBUTES) name = ref new String(stem);
     if (!name) return false;
     bool tiles = wcsncmp(name->Data(), L"bigtiles", 8) == 0;
@@ -378,6 +381,7 @@ bool XamlProbe::RunBigSession()
     keys = wcsncmp(name->Data(), L"biglistkeys", 11) == 0;
     wheel = wcsncmp(name->Data(), L"biglistwheel", 12) == 0;
     del = wcsncmp(name->Data(), L"biglistdel", 10) == 0;
+    dellast = wcsncmp(name->Data(), L"biglistdellast", 14) == 0;
     held = wcsncmp(name->Data(), L"biglistheld", 11) == 0;
     into = wcsncmp(name->Data(), L"bigtilesinto", 12) == 0;
     move = wcsncmp(name->Data(), L"biglistmove", 11) == 0;
