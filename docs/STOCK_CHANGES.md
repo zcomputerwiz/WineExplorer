@@ -11227,8 +11227,10 @@ Wine branch `claude/system-hkcu-bxsrv10`; `server/registry.c` only, no protocol 
   the session as on a policy mismatch (`shutdown_master_socket`), with "session 0 has answered without linking this
   session for N s; the session ends". No answer (a timeout, the link closed, or session 0 busy:
   `STATUS_INSUFFICIENT_RESOURCES`, its answer for too many pending links or sessions, as when every server relinks at
-  once after a restart): the bound is left as it is and never ends the session. While the bound runs the backoff is
-  shortened so that the next try falls on its end. Only a link, or session 0 being gone, clears it.
+  once after a restart): the bound is left as it is and never ends the session. Before the bound's end the backoff is
+  shortened so that the next try falls on it; past it (only tries without an answer get there) the ordinary backoff goes
+  on, doubling up to a minute, since each try blocks the server for up to 2 s; a refusal then ends the session at the
+  next answered try. Only a link, or session 0 being gone, clears the bound.
 - Why: such a server served unlinked for ever, under the elevation policy it took at its registration, which session 0
   may no longer have (BXSRV-18).
 - Test: `c2_relink_refused_by_session0_ends_session_after_bound` in `reg_elev_switch` of `scripts/test_sysrun_server.sh`

@@ -1683,6 +1683,7 @@ sleep 3
 pgrep -u "$STD" -x wineserver >/dev/null ||
     { elev_hold_evidence; fail "the user's server ended although session 0 came back with the same policy"; }
 kill "$HOLD" 2>/dev/null || true; wait "$HOLD" 2>/dev/null || true   # gone already when its session ended
+HOLD=   # reaped: the trap below must not kill a pid that may be another process's by now
 ok c2_elev_switch_relink_with_same_policy_keeps_session
 
 # BXSRV-18 (3): session 0 is back and answers, but will not link the session again (here: the record that the session's
@@ -1701,7 +1702,9 @@ owners_back() {
 owners_back
 trap 'orc=$? ocmd="$BASH_COMMAND"; set +e
       case "$orc:$ocmd" in 0:*|*:exit*) ;; *) echo "FAIL: section reg_elev_switch ended at a failing command: $ocmd" >&2 ;; esac
-      kill "$HOLD" 2>/dev/null; owners_back
+      [ -z "$HOLD" ] || kill "$HOLD" 2>/dev/null
+      # in a subshell: a fail() of s0_stop or s0_start must not end the trap before section_dump
+      ( owners_back ) || echo "BXSRV-18: session0.owners not restored; owners.keep kept for the next run" >&2
       (exit "$orc"); section_dump' EXIT
 elev_hold "a refused relink"
 cp -a "$M/session0.owners" "$ROOT/owners.keep" || fail "BXSRV-18: session 0 keeps no session0.owners"
