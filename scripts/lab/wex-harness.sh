@@ -196,6 +196,7 @@ if want static; then
     ST=/var/tmp/wex-harness-static-$TAG
     rm -rf "$ST"; mkdir -p "$ST"
     cp -a "$R/scripts" "$ST/scripts" || fail "static: no copy of scripts at $REV"
+    mkdir -p "$ST/docs" && "${SGIT[@]}" show "$REV:docs/KNOWN_BUGS.md" > "$ST/docs/KNOWN_BUGS.md" || fail "static: no known bugs document at $REV"
     chmod -R a+rX "$ST"
     static() # user or "", test
     {
