@@ -179,10 +179,12 @@ if want static; then
     # test_gate_e_* and test_webview2_* files belong to the graphics lab.
     STATIC_ROOT="test_safemode test_font_tables test_runtime_repairs test_component_uwp_frameworks test_oobe_bridge test_oobe_review"
     STATIC_USER="test_assembly_registration test_component_machine_wine test_component_powershell test_component_terms test_component_uwp_xaml test_oobe_capture_audit test_timesync1 test_wexcommon test_wexrootsvc"
-    # from a copy with git's file modes (the D: worktree shows every file executable), where wextest can read it
+    # from a copy with git's file modes (the D: worktree shows every file executable), where wextest can read it. The
+    # whole tree at REV (about 50 MB, no submodules): the tests read installer/, assets/, src/ and tools/ next to
+    # scripts/ (batch 1245 copied scripts/ alone and four of them failed).
     ST=/var/tmp/wex-harness-static-$TAG
     rm -rf "$ST"; mkdir -p "$ST"
-    cp -a "$R/scripts" "$ST/scripts" || fail "static: no copy of scripts at $REV"
+    "${SGIT[@]}" archive "$REV" | tar x -C "$ST" || fail "static: no copy of $REV"
     chmod -R a+rX "$ST"
     static() # user or "", test
     {
