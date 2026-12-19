@@ -17,9 +17,32 @@ static ContentDialog^ dialog;
 static int ticks;
 static String^ name;
 
-static int shows;
+static int shows, closings;
+static IAsyncOperation<ContentDialogResult>^ lastShown;
 
-/* the dialog shown; dialogagain shows it again from its first completed handler */
+static void LogClosed(IAsyncOperation<ContentDialogResult>^ operation, AsyncStatus status, String^ what)
+{
+    String^ result = L"none";
+    try { result = ((int)operation->GetResults()).ToString(); } catch (Exception^ e) { result = L"error " + e->HResult.ToString(); }
+    Log(name + L" dialog closed: status " + ((int)status).ToString() + L", result " + result + what);
+}
+
+/* another dialog while this one may be open */
+static void ShowOther(String^ when)
+{
+    auto other = ref new ContentDialog();
+    other->Title = L"a second dialog";
+    try
+    {
+        other->ShowAsync();
+        Log(name + L" second dialog " + when + L": shown");
+        other->Hide();
+    }
+    catch (Exception^ e) { Log(name + L" second dialog " + when + L": not shown, " + e->HResult.ToString()); }
+}
+
+/* the dialog shown; dialogagain shows it again from its first completed handler; dialoglate sets no handler until
+   the dialog has closed */
 static void ShowDialog()
 {
     auto round = ++shows;
@@ -31,6 +54,8 @@ static void ShowDialog()
         return;
     }
     Log(name + L" dialog " + round.ToString() + L" shown");
+    lastShown = shown;
+    if (name == L"focusdialoglate") return;
     shown->Completed = ref new AsyncOperationCompletedHandler<ContentDialogResult>([round](IAsyncOperation<ContentDialogResult>^ operation, AsyncStatus status)
     {
         String^ result = L"none";
@@ -54,7 +79,7 @@ bool XamlProbe::RunFocusSession()
 {
     auto folder = Windows::Storage::ApplicationData::Current->LocalFolder->Path;
     String^ kind = nullptr;
-    for (auto k : { L"plain", L"dialog", L"popup", L"dialogtwo", L"dialogagain" })
+    for (auto k : { L"plain", L"dialog", L"popup", L"dialogtwo", L"dialogagain", L"dialogcancel", L"dialoglate" })
         if (GetFileAttributesW((folder + L"\\focus" + ref new String(k) + L".txt")->Data()) != INVALID_FILE_ATTRIBUTES) kind = ref new String(k);
     if (!kind) return false;
     name = L"focus" + kind;
@@ -72,7 +97,7 @@ bool XamlProbe::RunFocusSession()
     root->Children->Append(box);
     root->Loaded += ref new RoutedEventHandler([kind, root](Object^, RoutedEventArgs^)
     {
-        if (kind == L"dialog" || kind == L"dialogtwo" || kind == L"dialogagain")
+        if (kind == L"dialog" || kind == L"dialogtwo" || kind == L"dialogagain" || kind == L"dialogcancel" || kind == L"dialoglate")
         {
             dialog = ref new ContentDialog();
             dialog->Title = L"a dialog at start";
@@ -80,6 +105,14 @@ bool XamlProbe::RunFocusSession()
             inner->Name = L"dialogbox";
             dialog->Content = inner;
             dialog->PrimaryButtonText = L"OK";
+            /* dialogcancel: the first close refused by the application */
+            if (kind == L"dialogcancel")
+                dialog->Closing += ref new TypedEventHandler<ContentDialog^, ContentDialogClosingEventArgs^>([](ContentDialog^, ContentDialogClosingEventArgs^ args)
+                {
+                    ++closings;
+                    Log(name + L" closing " + closings.ToString() + (closings == 1 ? L": refused" : L": let close"));
+                    if (closings == 1) args->Cancel = true;
+                });
             ShowDialog();
             /* Windows: one dialog open at a time; a second, another object, is refused */
             if (kind == L"dialogtwo")
@@ -119,7 +152,26 @@ bool XamlProbe::RunFocusSession()
     {
         /* dialogagain: the first dialog hidden after two seconds; its handler shows it again */
         if (++ticks == 2 && name == L"focusdialogagain") dialog->Hide();
+        /* dialogcancel: the operation canceled while its Closing handler keeps the dialog open; a second dialog then */
+        if (ticks == 2 && name == L"focusdialogcancel" && lastShown)
+        {
+            lastShown->Cancel();
+            Log(name + L" canceled: status " + ((int)lastShown->Status).ToString());
+            ShowOther(L"after the cancel");
+        }
         if (ticks == 3) Log(name + L" after 3 s: " + Focused());
+        if (ticks == 3 && name == L"focusdialogcancel" && lastShown) Log(name + L" status after 3 s " + ((int)lastShown->Status).ToString());
+        /* dialoglate: a handler set after the dialog closed: does it run within the assignment? */
+        if (ticks == 5 && name == L"focusdialoglate" && lastShown)
+        {
+            static bool ran;
+            lastShown->Completed = ref new AsyncOperationCompletedHandler<ContentDialogResult>([](IAsyncOperation<ContentDialogResult>^ operation, AsyncStatus status)
+            {
+                ran = true;
+                LogClosed(operation, status, L" (handler set late)");
+            });
+            Log(name + L" late handler " + (ran ? L"ran within the assignment" : L"not run within the assignment"));
+        }
         /* the dialog hidden a second before the end, so that its operation completes */
         if (ticks == 4 && dialog) dialog->Hide();
         if (ticks < 5) return;
