@@ -80,7 +80,22 @@ static String^ Offset()
     return scroll ? L"offset " + ((int)scroll->VerticalOffset).ToString() + L" of " + ((int)scroll->ScrollableHeight).ToString() : L"no scroller";
 }
 
-static bool keys, wheel, del, held, into;
+static bool keys, wheel, del, held, into, move;
+
+/* COM identity: the IUnknown of an object (BXAML-35); the objects compared stay alive, so the pointer is kept */
+static IUnknown* Identity(Object^ o)
+{
+    IUnknown* unknown = nullptr;
+    if (o) reinterpret_cast<IUnknown*>(o)->QueryInterface(__uuidof(IUnknown), reinterpret_cast<void**>(&unknown));
+    if (unknown) unknown->Release();
+    return unknown;
+}
+
+static String^ SameIdentity(Object^ a, Object^ b)
+{
+    String^ unknown = Identity(a) && Identity(a) == Identity(b) ? L"IUnknown same" : L"IUnknown different";
+    return unknown + (Object::ReferenceEquals(a, b) ? L", reference equal" : L", reference not equal");
+}
 static Object^ heldBefore; /* biglistheld1000: the focused container before the change */
 static Platform::Collections::Vector<Object^>^ items;
 
@@ -146,6 +161,11 @@ static void Step(Object^, Object^)
             view->UpdateLayout();
             auto row = dynamic_cast<Control^>(view->ContainerFromIndex(50));
             Log(name + L" focus row 50 by keyboard: " + (row && row->Focus(FocusState::Keyboard) ? L"taken" : L"refused"));
+            /* BXAML-35: the same element by three routes */
+            auto focusedNow = Input::FocusManager::GetFocusedElement();
+            Log(name + L" identity, ContainerFromIndex(50) and GetFocusedElement: " + SameIdentity(view->ContainerFromIndex(50), focusedNow) +
+                L"; ContainerFromItem(row 50) and GetFocusedElement: " + SameIdentity(view->ContainerFromItem(items->GetAt(50)), focusedNow) +
+                L"; ContainerFromIndex(50) twice: " + SameIdentity(view->ContainerFromIndex(50), view->ContainerFromIndex(50)));
             if (auto scroll = Scroller(view)) scroll->ChangeView(nullptr, 20000.0, nullptr, true);
             view->Dispatcher->RunAsync(Windows::UI::Core::CoreDispatcherPriority::Low, ref new Windows::UI::Core::DispatchedHandler([]
             {
@@ -222,8 +242,12 @@ static void Step(Object^, Object^)
            into view */
         if (step == 0)
         {
+            /* row 2 selected too (BXAML-28 review A3): the focus events log SelectedIndex, to see whether it is
+               updated before or after the focus moves */
+            view->SelectedIndex = 2;
             auto row = dynamic_cast<Control^>(view->ContainerFromIndex(2));
-            Log(name + L" focus row 2 by keyboard: " + (row && row->Focus(FocusState::Keyboard) ? L"taken" : L"refused"));
+            Log(name + L" select and focus row 2 by keyboard: " + (row && row->Focus(FocusState::Keyboard) ? L"taken" : L"refused") +
+                L", SelectedIndex " + view->SelectedIndex.ToString());
             if (auto scroll = Scroller(view)) scroll->ChangeView(nullptr, 100.0, nullptr, true);
             view->Dispatcher->RunAsync(Windows::UI::Core::CoreDispatcherPriority::Low, ref new Windows::UI::Core::DispatchedHandler([]
             {
@@ -239,6 +263,52 @@ static void Step(Object^, Object^)
             {
                 view->UpdateLayout();
                 Log(name + L" after the delete: " + Focus() + L", " + Offset() + L", " + Made());
+            }));
+        }
+        else
+        {
+            timer->Stop();
+            Log(name + L" a tick later: " + Focus() + L", " + Offset());
+            Log(name + L" exit");
+            Application::Current->Exit();
+        }
+        step++;
+        return;
+    }
+    if (move)
+    {
+        /* biglistmove1000 (BXAML-28 review A2): row 5 focused by keyboard; an IObservableVector has no move
+           notification, so an application moves an item by RemoveAt and InsertAt: first an item before the focused
+           one (row 2 to index 8: the focused row 5 is then index 4), then the focused item itself (index 4 to 1) */
+        if (step == 0)
+        {
+            auto row = dynamic_cast<Control^>(view->ContainerFromIndex(5));
+            Log(name + L" focus row 5 by keyboard: " + (row && row->Focus(FocusState::Keyboard) ? L"taken" : L"refused") + L", " + Focus());
+        }
+        else if (step == 1)
+        {
+            Log(name + L" == move row 2 to index 8 (RemoveAt 2, InsertAt 8)");
+            auto item = items->GetAt(2);
+            items->RemoveAt(2);
+            items->InsertAt(8, item);
+            Log(name + L" at once: " + Focus());
+            view->Dispatcher->RunAsync(Windows::UI::Core::CoreDispatcherPriority::Low, ref new Windows::UI::Core::DispatchedHandler([]
+            {
+                view->UpdateLayout();
+                Log(name + L" after the layout: " + Focus() + L", " + Offset());
+            }));
+        }
+        else if (step == 2)
+        {
+            Log(name + L" == move the focused " + safe_cast<String^>(items->GetAt(4)) + L" to index 1 (RemoveAt 4, InsertAt 1)");
+            auto item = items->GetAt(4);
+            items->RemoveAt(4);
+            items->InsertAt(1, item);
+            Log(name + L" at once: " + Focus());
+            view->Dispatcher->RunAsync(Windows::UI::Core::CoreDispatcherPriority::Low, ref new Windows::UI::Core::DispatchedHandler([]
+            {
+                view->UpdateLayout();
+                Log(name + L" after the layout: " + Focus() + L", " + Offset());
             }));
         }
         else
@@ -300,7 +370,7 @@ bool XamlProbe::RunBigSession()
 {
     auto folder = Windows::Storage::ApplicationData::Current->LocalFolder->Path;
     for (auto stem : { L"bigtiles5000", L"bigtiles1000", L"biglist5000", L"biglist1000", L"biglistkeys1000", L"biglistwheel1000", L"biglistdel1000",
-                       L"biglistheld1000", L"bigtilesinto5000" })
+                       L"biglistheld1000", L"bigtilesinto5000", L"biglistmove1000" })
         if (GetFileAttributesW((folder + L"\\" + ref new String(stem) + L".txt")->Data()) != INVALID_FILE_ATTRIBUTES) name = ref new String(stem);
     if (!name) return false;
     bool tiles = wcsncmp(name->Data(), L"bigtiles", 8) == 0;
@@ -310,6 +380,7 @@ bool XamlProbe::RunBigSession()
     del = wcsncmp(name->Data(), L"biglistdel", 10) == 0;
     held = wcsncmp(name->Data(), L"biglistheld", 11) == 0;
     into = wcsncmp(name->Data(), L"bigtilesinto", 12) == 0;
+    move = wcsncmp(name->Data(), L"biglistmove", 11) == 0;
     /* the count: the name's trailing digits */
     auto digits = name->Data();
     while (*digits && !iswdigit(*digits)) digits++;
@@ -338,7 +409,7 @@ bool XamlProbe::RunBigSession()
     view->HorizontalAlignment = HorizontalAlignment::Left;
     view->VerticalAlignment = VerticalAlignment::Top;
     view->ItemsSource = items;
-    if (wheel || del || held)
+    if (wheel || del || held || move)
     {
         /* the focus events the list sees (they bubble from its rows), with the row they come from */
         auto source = [](Object^ o) -> String^
@@ -352,12 +423,18 @@ bool XamlProbe::RunBigSession()
         };
         view->GotFocus += ref new RoutedEventHandler([source](Object^, RoutedEventArgs^ e)
         {
-            Log(name + L" event GotFocus " + source(e->OriginalSource) + L", " + Offset());
+            Log(name + L" event GotFocus " + source(e->OriginalSource) + L", " + Offset() + (del ? L", SelectedIndex " + view->SelectedIndex.ToString() : L""));
         });
         view->LostFocus += ref new RoutedEventHandler([source](Object^, RoutedEventArgs^ e)
         {
-            Log(name + L" event LostFocus " + source(e->OriginalSource) + L", " + Offset());
+            Log(name + L" event LostFocus " + source(e->OriginalSource) + L", " + Offset() + (del ? L", SelectedIndex " + view->SelectedIndex.ToString() : L""));
         });
+        if (del)
+            view->SelectionChanged += ref new SelectionChangedEventHandler([](Object^, SelectionChangedEventArgs^ e)
+            {
+                Log(name + L" event SelectionChanged, " + e->RemovedItems->Size.ToString() + L" removed, " + e->AddedItems->Size.ToString() +
+                    L" added, SelectedIndex " + view->SelectedIndex.ToString());
+            });
     }
     auto root = ref new Grid();
     root->Children->Append(view);
