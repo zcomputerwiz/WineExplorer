@@ -330,6 +330,17 @@ sec_planned_any() { local sec_n; for sec_n; do [ -n "${SEC_RES[$sec_n]:-}" ] || 
 # a fixture user when a section starts and when it ends, with the process tree, the socket dir and the section that
 # first saw it alive; nothing alive is one line. WHEN full adds what a failing section needs (reg_hku after c2_hives and
 # c2_wineboot failed with the user's server still up; why it was up is not known). Report only: it stops nothing.
+sec_timed()   # SECONDS COMMAND...: the command's output as it comes, ended after SECONDS (a capture must not hang a section)
+{
+    local t="$1" p i; shift
+    "$@" & p=$!
+    for i in $(seq 1 $((t * 2))); do
+        kill -0 "$p" 2>/dev/null || { wait "$p" 2>/dev/null || true; return 0; }
+        sleep 0.5
+    done
+    kill -9 "$p" 2>/dev/null || true
+    return 0
+}
 declare -A SEC_SRV_SEEN=()
 sec_capture()   # WHEN [full]
 {
@@ -345,10 +356,18 @@ sec_capture()   # WHEN [full]
         echo "CAPTURE $1: wineserver of $u alive$none (pid $pid, first seen at: ${SEC_SRV_SEEN[$u]#* })"
         { ps -o pid,ppid,etime,stat,args -u "$u" 2>&1 | cut -c1-170 | sed 's/^/CAPTURE   /'; } || true
         { ls -d "/tmp/.wine-$(id -u "$u")"/server-* 2>&1 | sed 's/^/CAPTURE   socket dir /'; } || true
+        echo "CAPTURE   machine hives: $(stat -c '%n %y %s' "$M/system.reg" "$M/userdef.reg" 2>&1 | sed "s|$M/||" | tr '\n' ';')"
     done
     [ -n "$any" ] || echo "CAPTURE $1: no wineserver of $STD or $ADM"
     [ ! -s "${HOLD_LOG:-/nonexistent}" ] || { tail -n 6 "$HOLD_LOG" | cut -c1-200 | sed 's/^/CAPTURE   hold probe log: /'; } || true
     [ "${2:-}" = full ] || return 0
+    # first, while a surviving server may still be up (one has ended by itself within a second of the failure): its own
+    # view of the elevation switch, and session 0's
+    for u in "$STD" "$ADM"; do
+        [ -n "$(server_pid "$u" 2>/dev/null || true)" ] || continue
+        { sec_timed 90 probe "$u" 64 elevation-policy 2>&1 | tr -d '\r' | head -5 | sed "s/^/CAPTURE   $u server's switch: /"; } || true
+    done
+    { sec_timed 120 s0_run "$ROOT/probes/probe64.exe" elevation-policy "$WINM" 2>&1 | head -5 | sed 's/^/CAPTURE   session 0 switch: /'; } || true
     {
         echo "CAPTURE $1: session 0 servers and state"
         ps -o pid,ppid,etime,stat,args -u "$S0U" 2>&1 | grep -i wineserver | cut -c1-170 | sed 's/^/CAPTURE   /'
@@ -362,6 +381,27 @@ sec_capture()   # WHEN [full]
         sed 's/^/CAPTURE   conf: /' "$CONF" 2>&1 | head -12
         grep -n '^;; All keys relative to\|^#arch=' "$M/userdef.reg" 2>&1 | head -5 | sed 's/^/CAPTURE   userdef: /'
     } || true
+    # Only here, in a failing section (the restore kills everything next): the server's own view of the elevation switch
+    # (one client of the live server), then the question that decides how serious a surviving user server is: does its
+    # save reach the machine files through the links? The machine hives' and the user's hive's times and any WexProbe key
+    # (what reg_hku's probe wrote) are looked for now, the server (if still up) is ended gracefully (it saves), and they
+    # are looked at again after a pause. A server that ended by itself in the meantime (the capture of reg_hku found it
+    # gone within a second or two of the failure: hold probe ended with status 0 after 12 s) shows in "after".
+    local f
+    for u in "$STD" "$ADM"; do
+        echo "CAPTURE $1: before the server of $u is ended ($( [ -n "$(server_pid "$u" 2>/dev/null || true)" ] && echo alive || echo gone )): $(stat -c '%n %y %s' "$M/system.reg" "$M/userdef.reg" "/home/$u/.wine/user.reg" 2>&1 | tr '\n' ';')"
+        for f in "$M/system.reg" "$M/userdef.reg" "/home/$u/.wine/user.reg"; do
+            echo "CAPTURE   WexProbe in $f: $(grep -n 'WexProbe' "$f" 2>/dev/null | head -4 | cut -c1-120 | tr '\n' '|')"
+        done
+        if [ -n "$(server_pid "$u" 2>/dev/null || true)" ]; then
+            { sec_timed 60 prefix_server_env "$u" -k; sec_timed 60 prefix_server_env "$u" -w; } >/dev/null 2>&1 || true
+        fi
+        sleep 4
+        echo "CAPTURE $1: after: $(stat -c '%n %y %s' "$M/system.reg" "$M/userdef.reg" "/home/$u/.wine/user.reg" 2>&1 | tr '\n' ';')"
+        for f in "$M/system.reg" "$M/userdef.reg" "/home/$u/.wine/user.reg"; do
+            echo "CAPTURE   WexProbe in $f: $(grep -n 'WexProbe' "$f" 2>/dev/null | head -4 | cut -c1-120 | tr '\n' '|')"
+        done
+    done
     return 0
 }
 section()   # NAME: 0 when the section runs now (its body follows in a subshell), 1 when it is skipped
@@ -889,14 +929,16 @@ server_pid()   # a live wineserver of the user (a killed one can stay a zombie i
 }
 prefix_server_env() { run_as "$1" env WINEPREFIX="/home/$1/.wine" "$BUILD/server/wineserver" "${@:2}"; }
 
-# a client keeps the server alive. Its stderr (WINEDEBUG=err) and the time and status of its end go to HOLD_LOG, which
-# sec_capture shows: the probe sleeps 120 s, so a server that is gone early means it ended early (why is not known)
+# a client keeps the server alive. The probe's stderr, the user server's and the services' (WINEDEBUG=fixme-all, so the
+# err lines and the server's own messages, e.g. about session 0's link) and the time and status of its end go to HOLD_LOG,
+# which sec_capture shows: the probe sleeps 120 s, so a server that is gone early means it ended early (why is not known)
+HOLD_LOG="${WEX_HOLD_LOG:-$ROOT/hold-probe.log}"
 hold_start()
 {
-    HOLD_LOG="${WEX_HOLD_LOG:-$ROOT/hold-probe.log}"
     echo "hold_start $(date +%T) in section ${SEC_CUR:-none}" >> "$HOLD_LOG"
-    ( t0=$SECONDS; WEX_WINEDEBUG=err probe "$STD" 64 hold >/dev/null 2>>"$HOLD_LOG"
-      echo "hold probe ended, status $? after $((SECONDS - t0)) s at $(date +%T)" >> "$HOLD_LOG" ) &
+    ( set +e; t0=$SECONDS; rc=0
+      WEX_WINEDEBUG=fixme-all wine_as "$STD" "$ROOT/probes/probe64.exe" hold "$WINM" >/dev/null 2>>"$HOLD_LOG" || rc=$?
+      echo "hold probe ended, status $rc after $((SECONDS - t0)) s at $(date +%T)" >> "$HOLD_LOG" ) &
     HOLD=$!; sleep 4
 }
 hold_stop() { prefix_server_env "$STD" -k || true; prefix_server_env "$STD" -w; wait "$HOLD" 2>/dev/null || true; }
