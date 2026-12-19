@@ -84,8 +84,8 @@ static bool keys, wheel, del, held, into;
 static Object^ heldBefore; /* biglistheld1000: the focused container before the change */
 static Platform::Collections::Vector<Object^>^ items;
 
-/* the container focused before the change carries this Tag: a reference comparison cannot tell, as an
-   implementation may hand out a new wrapper for the same element */
+/* the container focused before the change carries this Tag: on XamlShim, Object::ReferenceEquals found the focused
+   container another one although the focus did not move (no focus events); why is not checked yet */
 static bool SameAsBefore(FrameworkElement^ element)
 {
     auto tag = dynamic_cast<String^>(element->Tag);
@@ -121,7 +121,9 @@ static String^ Bound()
         {
             auto index = view->IndexFromContainer(focused);
             focusedItem = L"focus on '" + text + L"' at index " + index.ToString() +
-                (heldBefore ? (SameAsBefore(focused) ? L", the same container as before" : L", another container than before") : L"");
+                (heldBefore ? (SameAsBefore(focused) ? L", the same container as before" : L", another container than before") : L"") +
+                /* for comparison with Windows: whether a reference comparison also finds it the same */
+                (heldBefore ? (Object::ReferenceEquals(heldBefore, focused) ? L" (reference equal)" : L" (reference not equal)") : L"");
             expected = SameAsBefore(focused) && String::CompareOrdinal(text, L"row 50") == 0 && index == 49;
         }
     expected = expected && wrong == 0 && twice == 0;
