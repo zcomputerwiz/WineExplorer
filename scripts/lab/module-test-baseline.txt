@@ -1,0 +1,101 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright 2026 WineExplorer contributors
+#
+# The Wine tests scripts/lab/wex-harness.sh runs on a batch build, and the number of failures each is known to have
+# on wexbuild (root, Xvfb 1280x800x24, no Wayland). A test whose count differs is run once more alone; a count that
+# still differs fails the batch. Change a number here only in the commit that changes the count, and say why.
+#
+# MODULE:TEST   FAILURES-x86_64   FAILURES-i386   [FLAGS]
+# Flags: core    runs on every batch (the others run when the batch changes their module, or with
+#                WEX_HARNESS_MODTESTS=all)
+#        serial  never runs beside another test (message order, input position, display mode)
+#        user    runs as the user wextest (B276: root ignores the mode bits these check)
+#        inter   WINETEST_INTERACTIVE=1
+#
+# Known failures (the rows with a number other than 0):
+#   user32:msg 188, user32:win 2, dxgi:dxgi 67   the Xvfb display (no mode switch, no window manager)
+#   dwrite:layout 3                              the lab's fonts
+#   advapi32:security 4                          run as root
+#   kernel32:sync 1                              "Test succeeded inside todo block" (sync.c:340)
+advapi32:registry                0    0   core
+advapi32:security                4    4   core
+advapi32:service                 0    0   core
+combase:roapi                    0    0
+coremessaging:coremessaging      0    0
+d2d1:d2d1                        0    0
+d3d10core:d3d10core              0    0   serial
+d3d11:d3d11                      0    0   serial
+d3d11:winrt                      0    0
+dataexchange:dataexchange        0    0
+dcomp:dcomp                      0    0
+dwmapi:dwmapi                    0    0
+dwrite:layout                    3    3
+dxgi:dxgi                        67   67  serial
+graphicscapture:capture          0    0
+graphicscapture:graphicscapture  0    0
+ieframe:intshcut                 0    0
+kernel32:change                  0    0   core
+kernel32:file                    0    0   core user
+kernel32:process                 0    0   core
+kernel32:sync                    1    1   core
+kernel32:thread                  0    0   core
+kernel32:version                 0    0   core
+kernelbase:process               0    0   core
+msctf:inputprocessor             0    0
+msxml3:domdoc                    0    0
+msxml3:httpreq                   0    0
+msxml3:saxreader                 0    0
+msxml3:schema                    0    0
+msxml3:xmldoc                    0    0
+msxml3:xmlparser                 0    0
+msxml3:xmlview                   0    0
+msxml6:domdoc                    0    0
+msxml6:saxreader                 0    0
+msxml6:xmldom                    0    0
+ntdll:file                       0    0   core user
+ntdll:info                       0    0   core
+ntdll:om                         0    0   core
+ntdll:reg                        0    0   core
+ntdll:rtl                        0    0   core
+ntdll:sync                       0    0   core
+ntdll:thread                     0    0   core
+rpcrt4:cstub                     0    0   core
+rpcrt4:rpc                       0    0   core
+rpcrt4:server                    0    0   core
+shcore:shcore                    0    0
+shell32:shellpath                0    0   core
+twinapi.appcore:activities       0    0
+twinapi.appcore:capabilities     0    0
+twinapi.appcore:datatransfer     0    0
+twinapi.appcore:settings         0    0
+twinapi.appcore:twinapi          0    0
+twinapi.appcore:viewmode         0    0
+twinapi.appcore:visibility       0    0
+user32:clipboard                 0    0   core serial inter
+user32:input                     0    0   core serial
+user32:msg                       188  188 core serial
+user32:win                       2    2   core serial
+userenv:userenv                  0    0   core
+win32u:win32u                    0    0   core serial
+windows.applicationmodel:model   0    0
+windows.applicationmodel:valueset 0   0
+windows.graphics:codec           0    0
+windows.graphics:graphics        0    0
+windows.graphics:imaging         0    0
+windows.media:media              0    0
+windows.media:mediaprops         0    0
+windows.storage.applicationdata:data 0 0
+windows.storage:storage          0    0
+windows.ui.input.inking:inking   0    0
+windows.ui.xaml:xaml             0    0
+windows.ui:accountssettings      0    0
+windows.ui:compositor            0    0
+windows.ui:corewindow            0    0
+windows.ui:uisettings            0    0
+windowscodecs:bitmap             0    0
+windowscodecs:converter          0    0
+windowscodecs:imageencoder       0    0
+windowscodecs:info               0    0
+windowscodecs:pngformat          0    0
+wintypes:marshal                 0    0
+wintypes:wintypes                0    0

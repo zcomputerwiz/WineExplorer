@@ -752,3 +752,60 @@ Wine runs without a VM (wexbuild, root):
 stop only their own wineserver (by prefix), foot clients and Xvfb (`stop_mine`), and processes of their own prefix that match a
 pattern (`kill_mine_matching`), never `pkill -9 -x wineserver` or `pkill Xvfb`: another session's suite on the same machine
 uses them (all scripts of the directory were converted; the remaining `pkill` lines are scoped by user, display or app id).
+
+## Added 2026-12-18: The batch harness (one script, one verdict)
+
+`scripts/lab/wex-harness.sh REV TAG [BASE]` runs every check a batch gets before it ships and ends with one line,
+`HARNESS PASS TAG ...` or `HARNESS FAILED TAG: N checks` with each failed check above it; its exit status is 0 only for
+a pass. It replaces the per-batch scripts that were copied from batch to batch outside the repository. As root in
+wexbuild, from the batch's worktree:
+
+    wsl.exe -d wexbuild -u root -- bash /mnt/d/DeepThought/Projects/<worktree>/scripts/lab/wex-harness.sh REV b1244 BASE
+
+REV is the batch head (the worktree's HEAD), BASE the head the batch was built on (the last one shipped). With BASE
+the harness reads what the batch changes in both trees and sizes two steps by it; without BASE both run in full.
+
+**Before the run (Windows side).** A worktree made with `git worktree add` has an empty `wine` folder. Give it the
+pinned commit: `git -C <main checkout>\wine worktree add --detach <worktree>\wine <pin>`. `wex-batch.sh` refuses a
+worktree whose `wine` folder is not at the pin (before 2026-12-18 the suite's sync failed at once and the image part
+ran on for an hour).
+
+**Steps** (`WEX_HARNESS_STEPS="mode0 mode1 static modules appsvc bint x11fx wexcomp"`, default all; a run of some
+steps says PARTIAL and is the way to rerun what failed):
+
+| Step | What | Sized by |
+|---|---|---|
+| `mode0` | `wex-batch.sh`, composition off (the product default): full suite, whole chain on both firmwares | `WEX_HARNESS_M0_STAGES`, `WEX_HARNESS_M0_FWS` |
+| `mode1` | composition on: reduced (the drawing sections and stages, UEFI, on mode0's build) or full (as mode0) | `WEX_HARNESS_MODE1=auto\|reduced\|full\|off` |
+| `static` | the python unittest files that need no build | the lists in the script |
+| `modules` | Wine tests on the batch build, both architectures, against the baseline file | `WEX_HARNESS_MODTESTS=auto\|all`, `WEX_HARNESS_JOBS` |
+| `appsvc` | app-service fixtures: broker, client, packaged, wexappx, XAML | |
+| `bint` | the Wayland frame rounding sweep (BINT-7) and its regression check | |
+| `x11fx` | the X11 composer's pixels against `/root/x11fx-golden`, 0 pixels of difference | `WEX_X11FX_BLESS=1` |
+| `wexcomp` | wexcomp's own tests at the commit REV pins | |
+
+**Composition on (`mode1`), owner's decision 2026-12-18.** Composition is off by default, so the full run is mode0's.
+`auto` runs mode1 full when the batch changes graphics code (win32u, the display drivers, user32, gdi32, dwmapi,
+dcomp, the Direct3D and Direct2D modules, uxtheme, comctl32, the server's window code, wexcomp's pin, the shell and
+compositor sources) or when there is no BASE; otherwise reduced: the sections `c4_dwm`, `c4_dwm_popup`,
+`c4_dwm_menu`, `c4_dwm_restart`, `c4_wex_protocol` and the groups `c5` and `sd` (`WEX_HARNESS_M1_SECTIONS`), and the
+stages wayland, classic, rundialog, popups, shellrestart, uwpxaml and waylandrestart on UEFI
+(`WEX_HARNESS_M1_STAGES`). Run it full every few batches as well (`WEX_HARNESS_MODE1=full`). When composition becomes
+the default the two modes change places.
+
+**Wine tests and their baseline.** `scripts/lab/module-test-baseline.txt` has one row per test: the failures it is
+known to have on wexbuild at each architecture, and flags (`core`: every batch; `serial`: never beside another test;
+`user`: as wextest; `inter`: interactive). `auto` runs the core rows and the rows of modules the batch changes, and
+every row when the batch changes the server, ntdll, win32u, kernelbase, kernel32, a header, libs or tools.
+Tests run four at once, the serial ones alone afterwards. A test whose count differs from its row runs once more
+alone: the baseline's count then is a NOTE (flaky, both logs kept), any other count fails the batch. A new test gets a
+row; a count changes only in the commit that changes it.
+
+**What the suites read.** `wex-run.sh` copies the worktree for the suites and gives the copy the file modes git
+records. The worktree is on a Windows drive, where every file looks executable, so a script that is 644 in git ran
+here and nowhere else (B221's `personalize-prefix.sh`, 2026-12-18). `wex-run.sh` also moves the logs of the run before
+into `/var/tmp/wex-run/prev` at its start, so a run that ends before a suite starts leaves no older run's results.
+
+**Evidence.** Logs are `/var/tmp/wex-batch/TAG*`; what a failed or flaky check left is copied to
+`/var/tmp/wex-batch/keep-TAG`, which `vm-prune.sh` leaves alone. A reference picture for x11fx changes only with
+`WEX_X11FX_BLESS=1`, after a deliberate change to what the composer draws.

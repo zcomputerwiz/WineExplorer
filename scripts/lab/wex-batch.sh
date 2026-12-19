@@ -46,6 +46,24 @@ head=$("${WG[@]}" rev-parse HEAD 2>/dev/null)
 [ "$head" = "$REV" ] || { echo "the worktree is at ${head:-?}, not at $REV"; exit 2; }
 [ -z "$("${WG[@]}" status --porcelain --untracked-files=no --ignore-submodules=dirty 2>/dev/null)" ] ||
     { echo "the worktree has changes; commit them (the suite runs the worktree, the ISO REV)"; exit 2; }
+# The suite builds the worktree's wine folder: it must be a checkout of the commit REV pins. A batch worktree made
+# with "git worktree add" has an empty wine folder; the suite's sync then fails at once while the image part runs on
+# for an hour (batch 1243's first run, 2026-12-17). On the Windows side:
+#   git -C <main checkout>\wine worktree add --detach <worktree>\wine <pin>
+if [[ " ${WEX_BATCH_PARTS:-suite image} " == *" suite "* ]]; then
+    pin=$("${WG[@]}" rev-parse "$REV:wine" 2>/dev/null)
+    if [ -f "$D/wine/.git" ]; then
+        WGD=$(sed -n 's/^gitdir: //p' "$D/wine/.git" | tr -d '\r' | sed 's#^\([A-Za-z]\):#/mnt/\L\1#')
+        case $WGD in /*) ;; *) WGD=$(cd "$D/wine/$WGD" 2>/dev/null && pwd) ;; esac
+        whead=$("${G[@]}" --git-dir="$WGD" --work-tree="$D/wine" rev-parse HEAD 2>/dev/null)
+    elif [ -d "$D/wine/.git" ]; then
+        whead=$("${G[@]}" -C "$D/wine" rev-parse HEAD 2>/dev/null)
+    else
+        whead=
+    fi
+    [ -n "$pin" ] && [ "$whead" = "$pin" ] ||
+        { echo "the worktree's wine folder is at ${whead:-nothing (not checked out)}, not at the pinned ${pin:-?}"; exit 2; }
+fi
 
 PARTS=" ${WEX_BATCH_PARTS:-suite image} "
 SUITE_MODE=${WEX_BATCH_SUITE:-full}
