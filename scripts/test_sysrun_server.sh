@@ -1685,6 +1685,31 @@ pgrep -u "$STD" -x wineserver >/dev/null ||
 kill "$HOLD" 2>/dev/null || true; wait "$HOLD" 2>/dev/null || true   # gone already when its session ended
 ok c2_elev_switch_relink_with_same_policy_keeps_session
 
+# BXSRV-18 (3): session 0 is back and answers, but will not link the session again (here: the record that the session's
+# id is this account's is gone, so the id is refused, R9). The server goes on serving unlinked for a bounded time only:
+# about 60 s after the first refusal it ends as on another policy, instead of backing off for ever
+elev_hold "a refused relink"
+cp -a "$M/session0.owners" "$ROOT/owners.keep" || fail "BXSRV-18: session 0 keeps no session0.owners"
+s0_stop
+STD_UID_18="$(id -u "$STD")"
+awk -v u="$STD_UID_18" '$2 != u' "$ROOT/owners.keep" > "$M/session0.owners"
+T0=$SECONDS
+s0_start
+sleep 10
+pgrep -u "$STD" -x wineserver >/dev/null ||
+    { elev_hold_evidence; fail "BXSRV-18: the user's server ended within 10 s of a refused relink (the bound is about 60 s)"; }
+for i in $(seq 1 900); do pgrep -u "$STD" -x wineserver >/dev/null || break; sleep 0.1; done
+T1=$((SECONDS - T0))
+if pgrep -u "$STD" -x wineserver >/dev/null || [ "$T1" -lt 50 ]; then
+    elev_hold_evidence; fail "BXSRV-18: the user's server, refused by session 0, ended after $T1 s (about 60 s is right)"
+fi
+echo "BXSRV-18: the refused session ended $T1 s after session 0 came back"
+grep -aq 'answered without linking this session' "$ROOT/elev-hold.log" ||
+    echo "BXSRV-18: (the server's line is not in the holding probe's output; its stderr goes elsewhere)"
+kill "$HOLD" 2>/dev/null || true; wait "$HOLD" 2>/dev/null || true
+s0_stop; cat "$ROOT/owners.keep" > "$M/session0.owners"; rm -f "$ROOT/owners.keep"; s0_start
+ok c2_relink_refused_by_session0_ends_session_after_bound
+
 # back to enforced, as the next sections need it
 s0_run reg add 'HKLM\Software\Wine\Elevation' /v Helper /t REG_SZ /d 'C:\windows\system32\consent.exe' /f >/dev/null
 s0_stop; s0_start
