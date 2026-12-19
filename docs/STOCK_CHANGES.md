@@ -11242,11 +11242,13 @@ Wine branch `claude/system-hkcu-bxsrv10`; `server/registry.c` only, no protocol 
 `server/session0.c`, `server/session0.h`, `server/registry.c`; Wine branch `claude/bxsrv-18-switch-restart`.
 WineExplorer's own: stock Wine has no session 0.
 
-- `session0_switch_fixed` (new, called by `init_registry` right after session 0's `elevation_fix`): writes the fixed
-  value to `session0.elevation` in session 0's directory ("0" or "1" and a newline, mode 0644, through
-  `session0.elevation.tmp` and a rename), logs when it differs from the previous session 0's record, and removes the
-  record when it cannot be written. Then it sends systemd's `READY=1`, which `init_listener` used to send when the
-  socket listened, before the registry was loaded.
+- `session0_switch_fixed` (new, called by `init_registry` right after session 0's `elevation_fix`, with
+  `elevation_enforced()`): writes "VALUE PID STARTTIME" to `session0.elevation` in session 0's directory ("0" or "1",
+  its pid and its start time in clock ticks after boot from `/proc/self/stat`; mode 0644, through
+  `session0.elevation.tmp` and a rename), logs when the value differs from the previous session 0's record, and
+  removes the record when it cannot be written or the start time cannot be read. Then it sends systemd's `READY=1`,
+  which `init_listener` used to send when the socket listened, before the registry was loaded
+  (`wex-session0.service` now has `TimeoutStartSec=10min`).
 - Why: a change of the switch takes a restart (EnableLUA's rule). Root's step after session 0's start
   (`scripts/wex-session0-switch.sh`, run by `wex-session0-services.service`) reads the record and ends the sessions
   whose servers ran under the old value; units ordered after session 0 must see this run's record. A side effect:

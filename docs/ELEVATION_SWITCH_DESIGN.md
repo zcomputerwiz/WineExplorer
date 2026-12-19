@@ -134,19 +134,35 @@ records the value (`session0.elevation`) and tells systemd it is ready only then
   for ever while session 0 answered without linking.
   - Step 3: a server that session 0 refuses (an answer without an id, other than "busy") for about 60 s ends as on a
     mismatch (`SESSION0_RELINK_BOUND`, `relink` in `server/session0.c`).
-  - Step 1: session 0 records the value it fixed in `session0.elevation` in its directory ("0" or "1", 0644, next to
-    `session0.ids`) and sends `READY=1` only after that (it used to send it when the socket listened, before the
-    registry was loaded). Root's step `wex-session0-switch` (`scripts/wex-session0-switch.sh`, the first
-    `ExecStartPre=-` after the socket check of `wex-session0-services.service`, which runs after every start of session
-    0) compares it with the value root applied last (`/run/wineexplorer/session0-elevation`; at boot no session runs
-    yet). On a change it ends every launcher-started wineserver (effective or saved group the system group) of an
-    account other than root and session 0's that started before this session 0's process: its logind session with
-    `loginctl terminate-session`, as Log Off does, or the server itself (SIGTERM, SIGKILL after 10 s) when it is in no
-    session. A server that started after session 0 took the new value and stays. Session 0 cannot do this itself: its
+  - Step 1: session 0 records the value it fixed in `session0.elevation` in its directory, next to `session0.ids`
+    ("VALUE PID STARTTIME": "0" or "1", its pid and its start time in clock ticks after boot; mode 0644), and sends
+    `READY=1` only after that (it used to send it when the socket listened, before the registry was loaded; the
+    service's `TimeoutStartSec` is 10 minutes, since the load now counts). Root's step `wex-session0-switch`
+    (`scripts/wex-session0-switch.sh`, the first `ExecStartPre=-` after the socket check of
+    `wex-session0-services.service`, which runs after every start of session 0; capped at 60 s, each `loginctl` call at
+    5 s) compares it with the value root applied last (`/run/wineexplorer/session0-elevation`; at boot no session runs
+    yet). It records the new value first, then, on a change, ends every launcher-started wineserver (effective or
+    saved group the system group) of an account other than root and session 0's that started before this session 0's
+    process:
+    - in a graphical session of the display manager (logind `Type` x11, wayland or mir), the session, with `loginctl
+      terminate-session`, as Log Off does;
+    - in any other session (ssh, a tty, an administrator's sudo shell) or in none, only the server (SIGTERM, SIGKILL
+      after 10 s): the session itself is not the switch's business;
+    - each pid is checked again (start time and owner) just before it is signalled, as one session's end can take
+      several servers with it.
+    A server that started after session 0 took the new value and stays. A logon that was still waiting for session 0
+    while it was down (B291's 30 s) has an older server and is ended too. Session 0 cannot do this itself: its
     account must not signal other accounts' processes and stays below Linux root.
-  - The relink mismatch exit stays as the backstop. Root's step trusts session 0's record only as far as session 0 is
-    trusted anyway: the record must be session 0's own file, hold "0" or "1", and be newer than session 0's process.
-    A session 0 that writes a false change can end the users' sessions, which it could already do by refusing their
+  - The relink mismatch exit stays as the backstop, also for a server the step missed (it records the new value before
+    it ends anything, so a step killed halfway does not end sessions again at the next ordinary restart). Root's step
+    trusts session 0's record only as far as session 0 is trusted anyway: read from one bounded open, it must be
+    session 0's own regular file and name this session 0 process. Any other record (missing, a link, malformed, an
+    earlier run's) ends nothing and removes root's applied value, so that the next run acts on nothing either. The
+    directory is the machine root, root and the system group, mode 2775 (as the suite's checks show it): another
+    member of the system group (a launcher-started server keeps it as its saved group) can remove or replace the
+    record, but a replacement is not session 0's own file and is refused, so the worst it can do is make the step end
+    nothing, which leaves the relink check. A
+    session 0 that writes a false change can end the users' sessions, which it could already do by refusing their
     relinks.
 
 ### 3. ntdll and wexappx ask their own server

@@ -1733,14 +1733,26 @@ ok c2_relink_refused_by_session0_ends_session_after_bound
 # step after its start (wex-session0-switch, wex-session0-services.service) ends the launcher-started servers older than
 # this session 0 when the value differs from the one root applied last. Here no logind session holds the servers, so the
 # step ends the server itself; the "applied" record is the test's own file.
+# However these checks end, the holding probe and its server go and the test's "applied" file is removed (a probe left
+# running would hold the std account's server into later sections, the B306 class).
 SWITCH_APPLIED="$ROOT/switch.applied"
+trap 'src=$? scmd="$BASH_COMMAND"; set +e
+      case "$src:$scmd" in 0:*|*:exit*) ;; *) echo "FAIL: section reg_elev_switch ended at a failing command: $scmd" >&2 ;; esac
+      [ -z "$HOLD" ] || { kill "$HOLD" 2>/dev/null; wait "$HOLD" 2>/dev/null; }
+      pkill -u "$STD" -x wineserver 2>/dev/null; rm -f "$SWITCH_APPLIED"
+      (exit "$src"); section_dump' EXIT
+S0PID() { pgrep -o -u "$S0U" -x wineserver; }
 switch_step() {
-    WEX_MACHINE_ROOT="$M" WEX_SWITCH_APPLIED="$SWITCH_APPLIED" WEX_SWITCH_NO_LOGIND=1 \
-        WEX_SESSION0_PID="$(pgrep -o -u "$S0U" -x wineserver)" bash "$SRC/scripts/wex-session0-switch.sh" 2>&1
+    WEX_MACHINE_ROOT="$M" WEX_SWITCH_APPLIED="$SWITCH_APPLIED" WEX_SWITCH_NO_LOGIND=1 WEX_SESSION0_PID="$(S0PID)" \
+        bash "$SRC/scripts/wex-session0-switch.sh" 2>&1
 }
-[ "$(cat "$M/session0.elevation" 2>/dev/null)" = 0 ] && [ "$(stat -c %U:%a "$M/session0.elevation")" = "$S0U:644" ] ||
-    { ls -l "$M/session0.elevation" >&2; cat "$M/session0.elevation" >&2; fail "BXSRV-18: session 0 did not record the switch it fixed (off)"; }
+# "VALUE PID STARTTIME": off, session 0's pid and start time (field 22 of its stat)
+REC="$(cat "$M/session0.elevation" 2>/dev/null)"
+P="$(S0PID)"; ST="$(cut -d' ' -f22 < <(sed 's/^.*) //; s/^/x x /' "/proc/$P/stat"))"
+[ "$REC" = "0 $P $ST" ] && [ "$(stat -c %U:%a "$M/session0.elevation")" = "$S0U:644" ] ||
+    { ls -l "$M/session0.elevation" >&2; echo "record [$REC], session 0 [$P $ST]" >&2; fail "BXSRV-18: session 0 did not record the switch it fixed (off)"; }
 ok c2_session0_records_the_fixed_switch
+echo "BXSRV-18: the record's directory: $(stat -c '%U:%G %a' "$M"), the record: $(stat -c '%U:%G %a' "$M/session0.elevation")"
 # a session older than session 0 (it relinked after a restart with the same value)
 elev_hold "root's switch step"
 s0_stop; s0_start
@@ -1767,9 +1779,21 @@ OUT="$(switch_step)"
 sleep 1
 pgrep -u "$STD" -x wineserver >/dev/null && ! grep -q 'ended' <<<"$OUT" ||
     { echo "$OUT" >&2; elev_hold_evidence; fail "BXSRV-18: root's step ended a session newer than session 0"; }
+ok c2_switch_step_keeps_newer_sessions
+# a record that is not this session 0 process's (an earlier run's, here written by session 0's account) ends nothing
+# and makes the applied value unknown, so that a later ordinary restart ends nothing either
+cp "$M/session0.elevation" "$ROOT/elevation.keep"
+runuser -u "$S0U" -- sh -c 'printf "1 1 1\n" > "$1"' _ "$M/session0.elevation"
+echo 0 > "$SWITCH_APPLIED"
+OUT="$(switch_step)"
+runuser -u "$S0U" -- sh -c 'cat "$2" > "$1"' _ "$M/session0.elevation" "$ROOT/elevation.keep"; rm -f "$ROOT/elevation.keep"
+sleep 1
+grep -q 'not this session 0 process' <<<"$OUT" && [ ! -e "$SWITCH_APPLIED" ] && pgrep -u "$STD" -x wineserver >/dev/null ||
+    { echo "$OUT" >&2; ls -l "$SWITCH_APPLIED" >&2; fail "BXSRV-18: root's step acted on a record that is not this session 0's"; }
+ok c2_switch_step_untrusted_record_ends_nothing
 kill "$HOLD" 2>/dev/null || true; wait "$HOLD" 2>/dev/null || true; HOLD=
 rm -f "$SWITCH_APPLIED"
-ok c2_switch_step_keeps_newer_sessions
+trap section_dump EXIT
 
 # back to enforced, as the next sections need it
 s0_run reg add 'HKLM\Software\Wine\Elevation' /v Helper /t REG_SZ /d 'C:\windows\system32\consent.exe' /f >/dev/null
