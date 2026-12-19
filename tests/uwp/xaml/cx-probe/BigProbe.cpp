@@ -5,6 +5,7 @@
 // the first frame and to the first layout, then of a scroll to the end, with the number of item containers and the
 // visible items the panel reports; the memory is read from outside in the pauses between the steps (6 seconds each).
 #include "pch.h"
+#include <vector>
 
 using namespace XamlProbe;
 using namespace Platform;
@@ -79,13 +80,120 @@ static String^ Offset()
     return scroll ? L"offset " + ((int)scroll->VerticalOffset).ToString() + L" of " + ((int)scroll->ScrollableHeight).ToString() : L"no scroller";
 }
 
-static bool keys, wheel, del;
+static bool keys, wheel, del, held, into;
+static Object^ heldBefore; /* biglistheld1000: the focused container before the change */
 static Platform::Collections::Vector<Object^>^ items;
+
+/* each container against the item at its index: how many hold another item, how many items have two containers */
+static String^ Bound()
+{
+    int wrong = 0, twice = 0, bound = 0;
+    std::vector<String^> seen;
+    auto children = view->ItemsPanelRoot->Children;
+    for (unsigned i = 0; i < children->Size; i++)
+    {
+        UIElement^ child = children->GetAt(i);
+        auto item = dynamic_cast<ContentControl^>(child);
+        if (!item) continue;
+        auto index = view->IndexFromContainer(item);
+        if (index < 0) continue;
+        bound++;
+        auto content = dynamic_cast<String^>(item->Content);
+        if (index >= (int)items->Size || !content || String::CompareOrdinal(content, safe_cast<String^>(items->GetAt(index))) != 0) wrong++;
+        for (auto s : seen) if (content && String::CompareOrdinal(s, content) == 0) twice++;
+        if (content) seen.push_back(content);
+    }
+    /* the focused container's own item: the focus must stay on the item it was on (row 50), whatever its index */
+    String^ focusedItem = L"no focused item";
+    if (auto focused = dynamic_cast<ContentControl^>(Input::FocusManager::GetFocusedElement()))
+        if (auto text = dynamic_cast<String^>(focused->Content)) focusedItem = L"focus on '" + text + L"' at index " + view->IndexFromContainer(focused).ToString() +
+                (heldBefore ? (heldBefore == focused ? L", the same container as before" : L", another container than before") : L"");
+    return bound.ToString() + L" bound containers, " + wrong.ToString() + L" with another item than their index's, " + twice.ToString() + L" items in two, " + focusedItem;
+}
 
 static void Step(Object^, Object^)
 {
     /* the scroll only once the first layout is done: the next tick */
     if (!laidOut) return;
+    if (held)
+    {
+        /* biglistheld1000 (BXAML-29 review R1): row 50 focused by keyboard, the list scrolled far from it (its
+           container held), then in one turn the application removes item 0 and scrolls the item now at index 50
+           (row 51 before) into view: no container may be handed back for an index whose item it does not hold */
+        if (step == 0)
+        {
+            if (auto scroll = Scroller(view)) scroll->ChangeView(nullptr, 2000.0, nullptr, true);
+            view->UpdateLayout();
+            auto row = dynamic_cast<Control^>(view->ContainerFromIndex(50));
+            Log(name + L" focus row 50 by keyboard: " + (row && row->Focus(FocusState::Keyboard) ? L"taken" : L"refused"));
+            if (auto scroll = Scroller(view)) scroll->ChangeView(nullptr, 20000.0, nullptr, true);
+            view->Dispatcher->RunAsync(Windows::UI::Core::CoreDispatcherPriority::Low, ref new Windows::UI::Core::DispatchedHandler([]
+            {
+                view->UpdateLayout();
+                Log(name + L" before the change: " + Focus() + L", " + Offset() + L", " + Made());
+            }));
+        }
+        else if (step == 1)
+        {
+            auto target = items->GetAt(51);
+            heldBefore = Input::FocusManager::GetFocusedElement();
+            Log(name + L" == remove item 0, scroll " + safe_cast<String^>(target) + L" (now index 50) into view, one turn");
+            items->RemoveAt(0);
+            view->ScrollIntoView(target);
+            Log(name + L" at once: " + Bound() + L", " + Focus());
+            view->Dispatcher->RunAsync(Windows::UI::Core::CoreDispatcherPriority::Low, ref new Windows::UI::Core::DispatchedHandler([]
+            {
+                view->UpdateLayout();
+                Log(name + L" after the layout: " + Bound() + L", " + Focus() + L", " + Offset() + L", " + Made());
+            }));
+        }
+        else
+        {
+            timer->Stop();
+            Log(name + L" a tick later: " + Bound() + L", " + Focus() + L", " + Offset());
+            Log(name + L" exit");
+            Application::Current->Exit();
+        }
+        step++;
+        return;
+    }
+    if (into)
+    {
+        /* bigtilesinto5000 (BXAML-29 review R2): ScrollIntoView of tile 4000, then back to the top: the offset near
+           its line's (floor(4000 / per line) * line height), no jump on the way back */
+        auto scroll = Scroller(view);
+        if (step == 0)
+        {
+            Log(name + L" == ScrollIntoView tile 4000, extent " + (scroll ? ((int)scroll->ExtentHeight).ToString() : L"?"));
+            view->ScrollIntoView(items->GetAt(4000));
+            view->Dispatcher->RunAsync(Windows::UI::Core::CoreDispatcherPriority::Low, ref new Windows::UI::Core::DispatchedHandler([scroll]
+            {
+                view->UpdateLayout();
+                auto tile = dynamic_cast<FrameworkElement^>(view->ContainerFromIndex(4000));
+                Log(name + L" after ScrollIntoView: " + Offset() + L" (extent " + (scroll ? ((int)scroll->ExtentHeight).ToString() : L"?") + L"), tile 4000 " +
+                    (tile ? L"has a container" : L"has none") + L", " + Made());
+            }));
+        }
+        else if (step == 1)
+        {
+            Log(name + L" == back to the top");
+            if (scroll) scroll->ChangeView(nullptr, 0.0, nullptr, true);
+            view->Dispatcher->RunAsync(Windows::UI::Core::CoreDispatcherPriority::Low, ref new Windows::UI::Core::DispatchedHandler([scroll]
+            {
+                view->UpdateLayout();
+                Log(name + L" at the top: " + Offset() + L" (extent " + (scroll ? ((int)scroll->ExtentHeight).ToString() : L"?") + L"), " + Made());
+            }));
+        }
+        else
+        {
+            timer->Stop();
+            Log(name + L" a tick later: " + Offset() + L" (extent " + (scroll ? ((int)scroll->ExtentHeight).ToString() : L"?") + L"), " + Made());
+            Log(name + L" exit");
+            Application::Current->Exit();
+        }
+        step++;
+        return;
+    }
     if (del)
     {
         /* biglistdel1000: row 2 focused by keyboard and scrolled partly out of view (rows of 40 px: row 2 at 80 to 120,
@@ -170,7 +278,8 @@ static void Step(Object^, Object^)
 bool XamlProbe::RunBigSession()
 {
     auto folder = Windows::Storage::ApplicationData::Current->LocalFolder->Path;
-    for (auto stem : { L"bigtiles5000", L"bigtiles1000", L"biglist5000", L"biglist1000", L"biglistkeys1000", L"biglistwheel1000", L"biglistdel1000" })
+    for (auto stem : { L"bigtiles5000", L"bigtiles1000", L"biglist5000", L"biglist1000", L"biglistkeys1000", L"biglistwheel1000", L"biglistdel1000",
+                       L"biglistheld1000", L"bigtilesinto5000" })
         if (GetFileAttributesW((folder + L"\\" + ref new String(stem) + L".txt")->Data()) != INVALID_FILE_ATTRIBUTES) name = ref new String(stem);
     if (!name) return false;
     bool tiles = wcsncmp(name->Data(), L"bigtiles", 8) == 0;
@@ -178,7 +287,12 @@ bool XamlProbe::RunBigSession()
     keys = wcsncmp(name->Data(), L"biglistkeys", 11) == 0;
     wheel = wcsncmp(name->Data(), L"biglistwheel", 12) == 0;
     del = wcsncmp(name->Data(), L"biglistdel", 10) == 0;
-    count = _wtoi(name->Data() + (tiles ? 8 : keys ? 11 : wheel ? 12 : del ? 10 : 7));
+    held = wcsncmp(name->Data(), L"biglistheld", 11) == 0;
+    into = wcsncmp(name->Data(), L"bigtilesinto", 12) == 0;
+    /* the count: the name's trailing digits */
+    auto digits = name->Data();
+    while (*digits && !iswdigit(*digits)) digits++;
+    count = _wtoi(digits);
     Window::Current->CoreWindow->KeyUp += ref new TypedEventHandler<Windows::UI::Core::CoreWindow^, Windows::UI::Core::KeyEventArgs^>(
         [](Windows::UI::Core::CoreWindow^, Windows::UI::Core::KeyEventArgs^ e)
         {
@@ -203,7 +317,7 @@ bool XamlProbe::RunBigSession()
     view->HorizontalAlignment = HorizontalAlignment::Left;
     view->VerticalAlignment = VerticalAlignment::Top;
     view->ItemsSource = items;
-    if (wheel || del)
+    if (wheel || del || held)
     {
         /* the focus events the list sees (they bubble from its rows), with the row they come from */
         auto source = [](Object^ o) -> String^
