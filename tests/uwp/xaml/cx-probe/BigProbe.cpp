@@ -53,10 +53,48 @@ static String^ Made()
     return (panel ? panel->Children->Size.ToString() : L"no panel") + L" containers, the last item " + (last ? L"has one" : L"has none") + seen;
 }
 
+/* the focused element: a row by its index, else its type, with its focus state */
+static String^ Focus()
+{
+    auto focused = Input::FocusManager::GetFocusedElement();
+    if (!focused) return L"nothing";
+    String^ what = focused->GetType()->FullName;
+    if (auto item = dynamic_cast<Primitives::SelectorItem^>(focused))
+    {
+        auto index = view->IndexFromContainer(item);
+        what = index >= 0 ? L"row " + index.ToString() : L"a row's container without an item";
+    }
+    if (auto control = dynamic_cast<Control^>(focused))
+    {
+        auto state = control->FocusState;
+        what += state == FocusState::Keyboard ? L" by keyboard" : state == FocusState::Pointer ? L" by pointer" :
+            state == FocusState::Programmatic ? L" programmatic" : L" unfocused";
+    }
+    return what;
+}
+
+static String^ Offset()
+{
+    auto scroll = Scroller(view);
+    return scroll ? L"offset " + ((int)scroll->VerticalOffset).ToString() + L" of " + ((int)scroll->ScrollableHeight).ToString() : L"no scroller";
+}
+
+static bool keys, wheel;
+
 static void Step(Object^, Object^)
 {
     /* the scroll only once the first layout is done: the next tick */
     if (!laidOut) return;
+    if (step == 0 && wheel)
+    {
+        /* biglistwheel1000: row 2 focused by keyboard, then the runner turns the wheel over the list until it is far
+           out of view; the list's focus events are logged as they come */
+        step++;
+        auto row = dynamic_cast<Control^>(view->ContainerFromIndex(2));
+        Log(name + L" focus row 2 by keyboard: " + (row && row->Focus(FocusState::Keyboard) ? L"taken" : L"refused") + L", " + Focus());
+        Log(name + L" wheel ready");
+        return;
+    }
     if (step++ == 0)
     {
         Log(name + L" == scroll to the end");
@@ -77,11 +115,17 @@ static void Step(Object^, Object^)
         }));
         return;
     }
+    if (step == 2)
+    {
+        /* where the scroll ended, a tick later, and where the focus is */
+        if (auto scroll = Scroller(view))
+            Log(name + L" a tick later: offset " + ((int)scroll->VerticalOffset).ToString() + L" of " + ((int)scroll->ScrollableHeight).ToString() +
+                L" (extent " + ((int)scroll->ExtentHeight).ToString() + L"), " + Made());
+        Log(name + (wheel ? L" focus after the wheel: " : L" focus after the scroll: ") + Focus());
+        /* the runner presses Down, then Tab (real keys) once it reads this; the key handler logs each */
+        if (keys) { Log(name + L" keys ready"); return; }
+    }
     timer->Stop();
-    /* where the scroll ended, a tick later */
-    if (auto scroll = Scroller(view))
-        Log(name + L" a tick later: offset " + ((int)scroll->VerticalOffset).ToString() + L" of " + ((int)scroll->ScrollableHeight).ToString() +
-            L" (extent " + ((int)scroll->ExtentHeight).ToString() + L"), " + Made());
     Log(name + L" exit");
     Application::Current->Exit();
 }
@@ -89,11 +133,27 @@ static void Step(Object^, Object^)
 bool XamlProbe::RunBigSession()
 {
     auto folder = Windows::Storage::ApplicationData::Current->LocalFolder->Path;
-    for (auto stem : { L"bigtiles5000", L"bigtiles1000", L"biglist5000", L"biglist1000" })
+    for (auto stem : { L"bigtiles5000", L"bigtiles1000", L"biglist5000", L"biglist1000", L"biglistkeys1000", L"biglistwheel1000" })
         if (GetFileAttributesW((folder + L"\\" + ref new String(stem) + L".txt")->Data()) != INVALID_FILE_ATTRIBUTES) name = ref new String(stem);
     if (!name) return false;
     bool tiles = wcsncmp(name->Data(), L"bigtiles", 8) == 0;
-    count = _wtoi(name->Data() + (tiles ? 8 : 7));
+    /* biglistkeys1000: biglist1000, then Down and Tab pressed by the runner after the scroll */
+    keys = wcsncmp(name->Data(), L"biglistkeys", 11) == 0;
+    wheel = wcsncmp(name->Data(), L"biglistwheel", 12) == 0;
+    count = _wtoi(name->Data() + (tiles ? 8 : keys ? 11 : wheel ? 12 : 7));
+    Window::Current->CoreWindow->KeyUp += ref new TypedEventHandler<Windows::UI::Core::CoreWindow^, Windows::UI::Core::KeyEventArgs^>(
+        [](Windows::UI::Core::CoreWindow^, Windows::UI::Core::KeyEventArgs^ e)
+        {
+            if (!keys || step < 2) return;
+            String^ key = e->VirtualKey == Windows::System::VirtualKey::Down ? L"Down" : e->VirtualKey == Windows::System::VirtualKey::Tab ? L"Tab" :
+                ((int)e->VirtualKey).ToString();
+            /* after the key's own handling and the layout it causes */
+            view->Dispatcher->RunAsync(Windows::UI::Core::CoreDispatcherPriority::Low, ref new Windows::UI::Core::DispatchedHandler([key]
+            {
+                view->UpdateLayout();
+                Log(name + L" after " + key + L": " + Focus() + L", " + Offset() + L", " + Made());
+            }));
+        });
 
     Log(name + L" == first layout of " + (tiles ? L"a GridView" : L"a ListView") + L" of " + count.ToString());
     QueryPerformanceCounter(&started);
@@ -105,6 +165,27 @@ bool XamlProbe::RunBigSession()
     view->HorizontalAlignment = HorizontalAlignment::Left;
     view->VerticalAlignment = VerticalAlignment::Top;
     view->ItemsSource = items;
+    if (wheel)
+    {
+        /* the focus events the list sees (they bubble from its rows), with the row they come from */
+        auto source = [](Object^ o) -> String^
+        {
+            if (!o) return L"nothing";
+            auto item = dynamic_cast<Primitives::SelectorItem^>(o);
+            if (!item) return o->GetType()->FullName;
+            auto index = view->IndexFromContainer(item);
+            if (index < 0) return L"a container without an item";
+            return L"row " + index.ToString();
+        };
+        view->GotFocus += ref new RoutedEventHandler([source](Object^, RoutedEventArgs^ e)
+        {
+            Log(name + L" event GotFocus " + source(e->OriginalSource) + L", " + Offset());
+        });
+        view->LostFocus += ref new RoutedEventHandler([source](Object^, RoutedEventArgs^ e)
+        {
+            Log(name + L" event LostFocus " + source(e->OriginalSource) + L", " + Offset());
+        });
+    }
     auto root = ref new Grid();
     root->Children->Append(view);
     Window::Current->Content = root;

@@ -75,12 +75,12 @@ Uno (`D:\DeepThought\uno-xbg`, branches pushed) and WineExplorer (`claude/xaml-*
 | `wex/wrap-grid` | 9398303d | `claude/xaml-wrap-grid` | fd10c2a9 | BXAML-23: GO with C1-C3; all done (C2 numbers in the row) |
 | `wex/gridview-tiles` | 075a9d90 | `claude/xaml-gridview-tiles` | fe5fa4b0 | BXAML-20: untested on Wine (pictures to compare) |
 | `wex/start-focus` | 257b1277 | | | BXAML-24 |
-| `wex/composition-target` | d4e78af4 | `claude/xaml-probe-start` | see the branch | BXAML-24..27, 30, 31 (GO; F1-F3 GO; N1, N2 done), BXAML-28 fixed; probe 1.0.64.0 |
+| `wex/composition-target` | 749e9cc8 | `claude/xaml-probe-start` | see the branch | BXAML-24..28, 30, 31 (GO; BXAML-28 interim, R1, R2 done); BXAML-32 filed; probe 1.0.66.0 |
 
 Left, in order: BXAML-20 pictures on Wine (the guest's pictures sit in a subfolder `rs-png.sh` does not read);
 the focus state a dialog's element reports (Wine "by pointer") and a `Popup` at start against Windows 10, when the lab
 VM records again (only while wexbuild is idle, on the Orchestrator's word: see the hangs below), with dialogpool;
-BXAML-28's focus after the scroll; BXAML-29; then the items listed under 0.3.19 in `PLAN_XAML.md`. 0.3.19 is tagged
+Windows: dialogpool, biglistkeys1000, biglistwheel1000; BXAML-29 with the panels keeping the focused container (WinUI's rule, BXAML-28/32; RecycledFocus goes then); then the items listed under 0.3.19 in `PLAN_XAML.md`. 0.3.19 is tagged
 only on the Orchestrator's word; BXAML-19 (group headers) starts after the tag. Scripts: `D:\WSL\g4b2-xfer\items` (`*-1217.*`; `bigrun-1217.ps1`
 runs the big and focus sessions on the guest, `bigvm-1217.ps1` on Windows 10).
 
