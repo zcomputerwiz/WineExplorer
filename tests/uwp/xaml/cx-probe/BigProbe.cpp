@@ -409,7 +409,7 @@ bool XamlProbe::RunBigSession()
     view->HorizontalAlignment = HorizontalAlignment::Left;
     view->VerticalAlignment = VerticalAlignment::Top;
     view->ItemsSource = items;
-    if (wheel || del || held || move)
+    if (wheel || del || held || move || keys)
     {
         /* the focus events the list sees (they bubble from its rows), with the row they come from */
         auto source = [](Object^ o) -> String^
