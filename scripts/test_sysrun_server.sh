@@ -1415,6 +1415,20 @@ check_server_protected prefix_is_a_link
 hold_stop
 rm "/home/$STD/.wine"; mv "/home/$STD/template" "/home/$STD/.wine"
 ok c2_linked_home_prefix_uses_the_launcher
+# OOBE's fallback (installer/scripts/wex-oobe.sh): ~/.wine links to the template outside the home, which
+# wex_setup_prepare_user has made the setup account's own: served like any ~/.wine. A target that another account owns
+# is not: the launcher wants the prefix to be the user's (as Wine does), and the plain server then cannot read HKLM.
+OTPL="/var/tmp/wex-oobe-template.$$"
+rm -rf "$OTPL"; mv "/home/$STD/.wine" "$OTPL"; run_as "$STD" ln -s "$OTPL" "/home/$STD/.wine"
+OUT="$(probe "$STD" 64 hklm-read)"; grep -q '^hklm-read=PASS' <<<"$OUT" || { echo "$OUT" >&2; fail "no HKLM through a ~/.wine that links outside the home"; }
+prefix_server_env "$STD" -k || true; prefix_server_env "$STD" -w
+ok c2_home_prefix_linked_outside_the_home_uses_the_launcher
+chown -R -h root: "$OTPL"   # (-h: the hive links themselves, never the machine hives)
+OUT="$(probe "$STD" 64 hklm-read)" && { echo "$OUT" >&2; fail "a ~/.wine of another account's folder was served"; }
+grep -q '^hklm-read=PASS' <<<"$OUT" && { echo "$OUT" >&2; fail "HKLM read through another account's prefix"; }
+[ -z "$(server_pid "$STD")" ] || fail "a server runs for another account's prefix"
+chown -R -h "$STD:" "$OTPL"; rm "/home/$STD/.wine"; mv "$OTPL" "/home/$STD/.wine"
+ok c2_home_prefix_of_another_account_is_refused
 # an unelevated administrator's own server (check_server_protected looks at the standard user's)
 probe "$ADM" 64 hold >/dev/null 2>&1 & AHOLD=$!; sleep 4
 APID="$(server_pid "$ADM")"; [ -n "$APID" ] || fail "no server of $ADM"
@@ -1463,8 +1477,36 @@ OUT="$(wine_as "$ADM" "$ROOT/probes/rolesprobe64.exe" token 2>&1 | tr -d '\r')" 
 ! grep -q '^admins=enabled$' <<<"$OUT" && grep -q "cannot open the machine hive $M/system.reg" <<<"$OUT" ||
     { echo "$OUT" >&2; fail "a repeated admin_group= line still gave a token"; }
 ok c2_admin_group_duplicate_line_gives_no_token
-cat "$ROOT/sysrun.conf.orig" > "$CONF"
+# ...and a server that runs all the same (the prefix holds hives of its own, here copies of the machine's, as before
+# BXSRV-14 when the user could read them) gives the standard token shape: read_policy (accounts.c) takes an invalid
+# configuration for no administrator group. The prefix's links come back whatever way the section ends.
+ag_links_back() { local h; for h in system.reg userdef.reg; do
+    [ ! -L "/home/$ADM/.wine/$h.wexlink" ] || mv -f "/home/$ADM/.wine/$h.wexlink" "/home/$ADM/.wine/$h"; done; }
+trap 'arc=$? acmd="$BASH_COMMAND"; set +e
+      case "$arc:$acmd" in 0:*|*:exit*) ;; *) echo "FAIL: section reg_admin_group ended at a failing command: $acmd" >&2 ;; esac
+      prefix_server_env "$ADM" -k 2>/dev/null; prefix_server_env "$ADM" -w 2>/dev/null; ag_links_back
+      (exit "$arc"); section_dump' EXIT
+ag_own_hives()
+{
+    local h
+    prefix_server_env "$ADM" -k || true; prefix_server_env "$ADM" -w
+    for h in system.reg userdef.reg; do
+        mv "/home/$ADM/.wine/$h" "/home/$ADM/.wine/$h.wexlink"
+        cat "$M/$h" > "/home/$ADM/.wine/$h"; chown "$ADM:" "/home/$ADM/.wine/$h"
+    done
+}
+ag_standard_shape()   # name what
+{
+    OUT="$(wine_as "$ADM" "$ROOT/probes/rolesprobe64.exe" token 2>&1 | tr -d '\r')" || { echo "$OUT" >&2; fail "$2: token probe"; }
+    grep -q '^admins=absent$' <<<"$OUT" && grep -q '^elevation=1$' <<<"$OUT" && grep -q '^linked=none$' <<<"$OUT" ||
+        { echo "$OUT" >&2; fail "$2 gave the administrator token shape"; }
+    ok "$1"
+}
+ag_own_hives
+ag_standard_shape c2_admin_group_duplicate_line_gives_standard_token_shape "a repeated admin_group= line"
 prefix_server_env "$ADM" -k || true; prefix_server_env "$ADM" -w
+ag_links_back
+cat "$ROOT/sysrun.conf.orig" > "$CONF"
 
 # Unsafe configuration must deny administrator tokens in registry.c too, even
 # when the named group is sudo and the caller is a member of it.
@@ -1473,8 +1515,11 @@ OUT="$(wine_as "$ADM" "$ROOT/probes/rolesprobe64.exe" token 2>&1 | tr -d '\r')" 
 ! grep -q '^admins=enabled$' <<<"$OUT" && grep -q "cannot open the machine hive $M/system.reg" <<<"$OUT" ||
     { echo "$OUT" >&2; fail "unsafe sysrun config still gave a token"; }
 ok c2_unsafe_sysrun_config_gives_no_token
-chmod 0644 "$CONF"
+ag_own_hives
+ag_standard_shape c2_unsafe_sysrun_config_gives_standard_token_shape "an unsafe sysrun config"
 prefix_server_env "$ADM" -k || true; prefix_server_env "$ADM" -w
+ag_links_back
+chmod 0644 "$CONF"
 true; ); section_leave $?; fi
 
 if section reg_elev_switch; then set +e; ( section_enter
