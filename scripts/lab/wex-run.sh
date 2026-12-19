@@ -192,6 +192,10 @@ else
     echo "NOTE: no file modes from git for the snapshot (every file stays executable)"
 fi
 rm -f "$SNAP/.modes"
+# which commit the copy is of, for later steps that read it (wex-harness.sh uses it only when it is the batch's)
+"${SGIT[@]}" rev-parse HEAD > "$SNAP/.rev" 2>/dev/null || rm -f "$SNAP/.rev"
+[ -z "$("${SGIT[@]}" status --porcelain --untracked-files=no -- scripts tools src installer tests 2>/dev/null)" ] ||
+    echo dirty >> "$SNAP/.rev"
 ln -s "$D/wine" "$SNAP/wine"
 # wexcomp too, as a link: c4_wex_protocol compares its protocol XML and sources with wexhost's and the driver's, and
 # skipped in every batch without it

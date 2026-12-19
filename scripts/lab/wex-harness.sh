@@ -97,7 +97,9 @@ fi
 # (review F2, 2026-12-19: a list of graphics paths always misses one; anything not listed here gives the full run).
 # The WineExplorer list leaves out the pins: a new Wine commit is judged by its own paths, a new wexcomp pin is full.
 NONGFX_WINE='^(server/(registry|token|security|process|thread|object|handle|file|fd|named_pipe|mailslot|completion|change|mapping|session0[a-z0-9_]*|sysrun[a-z0-9_]*)\.[ch]$|programs/(services|reg|regedit|msiexec|sc|net|whoami|runas)/|dlls/(advapi32|sechost|userenv|rsaenh|dssenh|crypt32|cryptxml|wintrust|msi|netapi32|samlib|secur32|lsasrv|authz|wtsapi32|profapi|appservice[a-z0-9_]*|windows\.applicationmodel[a-z0-9_.]*)/|[^/]*\.md$|ANNOUNCE|AUTHORS)'
-NONGFX_WE='^(docs/|[^/]*\.md$|scripts/test_[^/]*$|scripts/lab/|scripts/(wex-register-profiles|personalize-prefix)\.sh$|tests/uwp/appservice/|tools/wex-accountsd/|installer/systemd/|installer/polkit/|src/programs/(wexpolicy|wexelevate|wexsys[a-z0-9_]*|wexrootsvc|wexaccounts[a-z0-9_]*)/|src/dlls/(secpol|wexgpstore|wexpreg)/)'
+# (installer/systemd only by unit: the plymouth drop-ins, the failure screen, OOBE, setup and the session units decide
+# what comes up on screen and are not listed)
+NONGFX_WE='^(docs/|[^/]*\.md$|scripts/test_[^/]*$|scripts/lab/|scripts/(wex-register-profiles|personalize-prefix)\.sh$|tests/uwp/appservice/|tools/wex-accountsd/|installer/systemd/(wex-accounts[a-z0-9_.@-]*|wex-accountsd\.[a-z]+|wex-gpupdate[a-z0-9_.@-]*|wex-domain-[a-z0-9_.@-]*|wex-journal-bridge\.[a-z]+|wex-bootlog\.service|wex-register-profiles\.service|wex-timesync1\.service|wex-ksm\.conf|wexksmtuned\.service|wexprefetchd\.[a-z]+|zram-generator\.conf|[0-9]{2}-wineexplorer-(memory|recovery)\.conf|[0-9]{2}-[a-z]+\.rules)$|installer/polkit/|src/programs/(wexpolicy|wexelevate|wexsys[a-z0-9_]*|wexrootsvc|wexaccounts[a-z0-9_]*)/|src/dlls/(secpol|wexgpstore|wexpreg)/)'
 # A Wine change that nearly every test loads: then every row of the baseline runs, not only core and changed modules
 WIDE_WINE='^(server/|loader/|nls/|include/|libs/|tools/|configure(\.ac)?$|Make\.rules\.in$|Makefile\.in$|programs/(wineboot|services)/|dlls/(ntdll|win32u|kernelbase|kernel32|combase|ole32|oleaut32|rpcrt4|advapi32|sechost|ucrtbase|msvcrt|user32)/)'
 all_match() # regex, list: true when every non-empty line of the list matches
@@ -153,8 +155,18 @@ if want mode1; then
         off)     note "mode1 (composition on) did not run" ;;
     esac
 fi
-# the later steps read the copy the suites ran from (git's file modes), else the worktree
-R=$D; [ ! -d "$SNAP/scripts" ] || R=$SNAP
+# The later steps read the copy the suites ran from (git's file modes), but only when wex-run.sh made it from REV (it
+# writes .rev there): a run without mode0 could otherwise find an older HEAD's copy of a worktree of the same name
+# (review S2). Else a copy of REV from git, with git's modes.
+if [ -d "$SNAP/scripts" ] && [ "$(cat "$SNAP/.rev" 2>/dev/null)" = "$REV" ]; then
+    R=$SNAP
+else
+    R=/var/tmp/wex-harness-src-$TAG
+    rm -rf "$R"; mkdir -p "$R"
+    "${SGIT[@]}" archive "$REV" scripts tools src installer tests docs/probe-results | tar x -C "$R" ||
+        { echo "no copy of $REV for the later steps"; exit 2; }
+    note "the later steps read a git archive of $REV (no snapshot of it from wex-run.sh)"
+fi
 
 # ---- static tests --------------------------------------------------------------------------------------------------
 if want static; then
@@ -170,10 +182,7 @@ if want static; then
     # from a copy with git's file modes (the D: worktree shows every file executable), where wextest can read it
     ST=/var/tmp/wex-harness-static-$TAG
     rm -rf "$ST"; mkdir -p "$ST"
-    if [ "$R" = "$SNAP" ]; then cp -a "$SNAP/scripts" "$ST/scripts"
-    else
-        "${SGIT[@]}" archive "$REV" scripts | tar x -C "$ST" || fail "static: no copy of scripts at $REV"
-    fi
+    cp -a "$R/scripts" "$ST/scripts" || fail "static: no copy of scripts at $REV"
     chmod -R a+rX "$ST"
     static() # user or "", test
     {
@@ -335,17 +344,27 @@ if want x11fx; then
     if [ ! -d "$GOLD" ]; then
         fail "x11fx: no pinned reference $GOLD (make it by hand from a shipped batch's /var/tmp/x11fx-ref-*)"
     else
-        x86_64-w64-mingw32-gcc -municode -mwindows -o /root/dwm-effects-probe.exe "$R/scripts/dwm-effects-probe.c" -luser32 -lgdi32 -ldwmapi ||
-            fail "x11fx: the probe did not build"
-        rm -rf /root/x11fx-pfx "/var/tmp/x11fx-ref-$TAG"
-        W=$B OUT=/var/tmp/x11fx-out-$TAG COMPARE=$GOLD MAXDIFF=0 SAVE=/var/tmp/x11fx-ref-$TAG \
-            bash "$R/scripts/wexbuild-root/x11-effects-compare.sh" > "$H/x11fx.log" 2>&1; rc=$?
-        tail -6 "$H/x11fx.log"
-        if [ "${WEX_X11FX_BLESS:-0}" = 1 ] && [ -d "/var/tmp/x11fx-ref-$TAG" ]; then
-            rm -rf "$GOLD"; cp -a "/var/tmp/x11fx-ref-$TAG" "$GOLD" &&
-                note "x11fx: WEX_X11FX_BLESS=1: $GOLD is now this run's picture (the comparison's status was $rc)"
-        elif [ $rc != 0 ]; then
-            keep "$H/x11fx.log" "/var/tmp/x11fx-out-$TAG"; fail "x11fx (status $rc)"
+        # an old probe from an earlier run must never be compared, or blessed (review S3)
+        rm -f /root/dwm-effects-probe.exe
+        if ! x86_64-w64-mingw32-gcc -municode -mwindows -o /root/dwm-effects-probe.exe "$R/scripts/dwm-effects-probe.c" -luser32 -lgdi32 -ldwmapi; then
+            fail "x11fx: the probe did not build (no comparison)"
+        else
+            rm -rf /root/x11fx-pfx "/var/tmp/x11fx-ref-$TAG"
+            W=$B OUT=/var/tmp/x11fx-out-$TAG COMPARE=$GOLD MAXDIFF=0 SAVE=/var/tmp/x11fx-ref-$TAG \
+                bash "$R/scripts/wexbuild-root/x11-effects-compare.sh" > "$H/x11fx.log" 2>&1; rc=$?
+            tail -6 "$H/x11fx.log"
+            # the script saves the picture only after it took it, so a saved ref.png means the run reached the end:
+            # a status other than 0 is then a pixel difference, never a crash part-way
+            if [ "${WEX_X11FX_BLESS:-0}" = 1 ]; then
+                if [ -s "/var/tmp/x11fx-ref-$TAG/ref.png" ]; then
+                    rm -rf "$GOLD"; cp -a "/var/tmp/x11fx-ref-$TAG" "$GOLD" &&
+                        note "x11fx: WEX_X11FX_BLESS=1: $GOLD is now this run's picture (the comparison's status was $rc)"
+                else
+                    keep "$H/x11fx.log"; fail "x11fx: WEX_X11FX_BLESS=1 but the run saved no picture (status $rc): nothing blessed"
+                fi
+            elif [ $rc != 0 ]; then
+                keep "$H/x11fx.log" "/var/tmp/x11fx-out-$TAG"; fail "x11fx (status $rc)"
+            fi
         fi
     fi
 fi
