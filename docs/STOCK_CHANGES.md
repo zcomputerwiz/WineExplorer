@@ -11219,12 +11219,18 @@ Wine branch `claude/system-hkcu-bxsrv10`; `server/registry.c` only, no protocol 
 
 `server/session0.c`; Wine branch `claude/bxsrv-18-relink-bound`. WineExplorer's own: stock Wine has no session 0.
 
-- `relink`: when session 0 answers a relink without linking the server (its id refused, or another answer), the first
-  such answer starts a 60 s bound (`SESSION0_RELINK_BOUND`); the backoff is shortened so that the last try falls on it,
-  and past it the session ends as on a policy mismatch (`shutdown_master_socket`), with "session 0 has answered without
-  linking this session for N s; the session ends". A try that finds no session 0 (no socket, no answer) resets the bound:
-  the backoff and the socket directory's watch stay as they were. `request_session_id` records whether session 0 answered.
+- `relink`: a try that does not link has one of three outcomes, which `request_session_id` records
+  (`registration_outcome`). Absent (the connect fails because no socket is there or nobody serves it): the bound is
+  cleared, and the backoff and the socket directory's watch apply as before; a session 0 that crashes in a loop clears
+  it each time it is absent, which is accepted. Refused (an answer that gives no id, with any status but
+  `STATUS_INSUFFICIENT_RESOURCES`): the first one starts a 60 s bound (`SESSION0_RELINK_BOUND`), and one past it ends
+  the session as on a policy mismatch (`shutdown_master_socket`), with "session 0 has answered without linking this
+  session for N s; the session ends". No answer (a timeout, the link closed, or session 0 busy:
+  `STATUS_INSUFFICIENT_RESOURCES`, its answer for too many pending links or sessions, as when every server relinks at
+  once after a restart): the bound is left as it is and never ends the session. While the bound runs the backoff is
+  shortened so that the next try falls on its end. Only a link, or session 0 being gone, clears it.
 - Why: such a server served unlinked for ever, under the elevation policy it took at its registration, which session 0
   may no longer have (BXSRV-18).
 - Test: `c2_relink_refused_by_session0_ends_session_after_bound` in `reg_elev_switch` of `scripts/test_sysrun_server.sh`
-  (session 0 restarted without the record that the session's id is the account's).
+  (session 0 restarted without the record that the session's id is the account's; the records come back from an EXIT
+  trap).

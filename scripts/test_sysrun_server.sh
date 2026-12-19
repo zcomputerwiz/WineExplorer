@@ -1688,10 +1688,24 @@ ok c2_elev_switch_relink_with_same_policy_keeps_session
 # BXSRV-18 (3): session 0 is back and answers, but will not link the session again (here: the record that the session's
 # id is this account's is gone, so the id is refused, R9). The server goes on serving unlinked for a bounded time only:
 # about 60 s after the first refusal it ends as on another policy, instead of backing off for ever
+# The account's records come back however the section ends (an EXIT trap, session 0 stopped), appended: ids are never
+# given twice and a later record wins, so records the restarted session 0 added meanwhile stay. A copy left by an
+# earlier run that ended before its restore is restored first, never overwritten.
+STD_UID_18="$(id -u "$STD")"
+owners_back() {
+    [ -f "$ROOT/owners.keep" ] || return 0
+    s0_stop
+    awk -v u="$STD_UID_18" '$2 == u' "$ROOT/owners.keep" >> "$M/session0.owners" && rm -f "$ROOT/owners.keep"
+    s0_start
+}
+owners_back
+trap 'orc=$? ocmd="$BASH_COMMAND"; set +e
+      case "$orc:$ocmd" in 0:*|*:exit*) ;; *) echo "FAIL: section reg_elev_switch ended at a failing command: $ocmd" >&2 ;; esac
+      kill "$HOLD" 2>/dev/null; owners_back
+      (exit "$orc"); section_dump' EXIT
 elev_hold "a refused relink"
 cp -a "$M/session0.owners" "$ROOT/owners.keep" || fail "BXSRV-18: session 0 keeps no session0.owners"
 s0_stop
-STD_UID_18="$(id -u "$STD")"
 awk -v u="$STD_UID_18" '$2 != u' "$ROOT/owners.keep" > "$M/session0.owners"
 T0=$SECONDS
 s0_start
@@ -1705,9 +1719,10 @@ if pgrep -u "$STD" -x wineserver >/dev/null || [ "$T1" -lt 50 ]; then
 fi
 echo "BXSRV-18: the refused session ended $T1 s after session 0 came back"
 grep -aq 'answered without linking this session' "$ROOT/elev-hold.log" ||
-    echo "BXSRV-18: (the server's line is not in the holding probe's output; its stderr goes elsewhere)"
+    { elev_hold_evidence; fail "BXSRV-18: the user's server ended without the bound's line (another reason?)"; }
 kill "$HOLD" 2>/dev/null || true; wait "$HOLD" 2>/dev/null || true
-s0_stop; cat "$ROOT/owners.keep" > "$M/session0.owners"; rm -f "$ROOT/owners.keep"; s0_start
+owners_back
+trap section_dump EXIT
 ok c2_relink_refused_by_session0_ends_session_after_bound
 
 # back to enforced, as the next sections need it
