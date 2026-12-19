@@ -333,28 +333,34 @@ sec_planned_any() { local sec_n; for sec_n; do [ -n "${SEC_RES[$sec_n]:-}" ] || 
 declare -A SEC_SRV_SEEN=()
 sec_capture()   # WHEN [full]
 {
-    local u pid any="" p
+    local u pid any="" p none seen
     for u in "$STD" "$ADM"; do
         pid="$(server_pid "$u" 2>/dev/null || true)"
         if [ -z "$pid" ]; then unset "SEC_SRV_SEEN[$u]"; continue; fi
         any=1
-        [ -n "${SEC_SRV_SEEN[$u]:-}" ] || SEC_SRV_SEEN[$u]="$1"
-        echo "CAPTURE $1: wineserver of $u alive (pid $pid, first seen at: ${SEC_SRV_SEEN[$u]})"
+        # keyed by pid: a server lingers 3 s after its last client (master_socket_timeout), and a new one started in a later
+        # section is another server
+        seen="${SEC_SRV_SEEN[$u]:-}"; [ "${seen%% *}" = "$pid" ] || SEC_SRV_SEEN[$u]="$pid $1"
+        none=""; [ "$(ps -o pid= -u "$u" 2>/dev/null | wc -l)" -gt 1 ] || none=" (no clients: lingering, not a leftover)"
+        echo "CAPTURE $1: wineserver of $u alive$none (pid $pid, first seen at: ${SEC_SRV_SEEN[$u]#* })"
         { ps -o pid,ppid,etime,stat,args -u "$u" 2>&1 | cut -c1-170 | sed 's/^/CAPTURE   /'; } || true
         { ls -d "/tmp/.wine-$(id -u "$u")"/server-* 2>&1 | sed 's/^/CAPTURE   socket dir /'; } || true
     done
     [ -n "$any" ] || echo "CAPTURE $1: no wineserver of $STD or $ADM"
+    [ ! -s "${HOLD_LOG:-/nonexistent}" ] || { tail -n 6 "$HOLD_LOG" | cut -c1-200 | sed 's/^/CAPTURE   hold probe log: /'; } || true
     [ "${2:-}" = full ] || return 0
     {
         echo "CAPTURE $1: session 0 servers and state"
         ps -o pid,ppid,etime,stat,args -u "$S0U" 2>&1 | grep -i wineserver | cut -c1-170 | sed 's/^/CAPTURE   /'
         ls -l --time-style=full-iso "/home/$STD/.wine"/*.reg 2>&1 | cut -c1-200 | sed 's/^/CAPTURE   /'
         ls -l --time-style=full-iso "$M/system.reg" "$M/userdef.reg" 2>&1 | cut -c1-200 | sed 's/^/CAPTURE   /'
-        for p in $(pgrep -u "$STD" -x wineserver); do
-            echo "CAPTURE   pid $p: $(awk '/^[UG]id:/' "/proc/$p/status" 2>&1 | tr '\n' ' ') $(tr '\0' ' ' < "/proc/$p/environ" 2>/dev/null | grep -o 'WEX_[A-Z_0-9]*=[^ ]*' | tr '\n' ' ')"
+        for u in "$STD" "$ADM"; do
+            for p in $(pgrep -u "$u" -x wineserver); do
+                echo "CAPTURE   $u pid $p: $(awk '/^[UG]id:/' "/proc/$p/status" 2>&1 | tr '\n' ' ') $(tr '\0' ' ' < "/proc/$p/environ" 2>/dev/null | grep -o 'WEX_[A-Z_0-9]*=[^ ]*' | tr '\n' ' ')"
+            done
         done
         sed 's/^/CAPTURE   conf: /' "$CONF" 2>&1 | head -12
-        grep -n '^\[S-1-5-18\|^\[\.Default\]' "$M/userdef.reg" 2>&1 | head -5 | sed 's/^/CAPTURE   userdef: /'
+        grep -n '^;; All keys relative to\|^#arch=' "$M/userdef.reg" 2>&1 | head -5 | sed 's/^/CAPTURE   userdef: /'
     } || true
     return 0
 }
@@ -883,7 +889,16 @@ server_pid()   # a live wineserver of the user (a killed one can stay a zombie i
 }
 prefix_server_env() { run_as "$1" env WINEPREFIX="/home/$1/.wine" "$BUILD/server/wineserver" "${@:2}"; }
 
-hold_start() { probe "$STD" 64 hold >/dev/null 2>>"${WEX_HOLD_LOG:-/dev/null}" & HOLD=$!; sleep 4; }   # a client keeps the server alive
+# a client keeps the server alive. Its stderr (WINEDEBUG=err) and the time and status of its end go to HOLD_LOG, which
+# sec_capture shows: the probe sleeps 120 s, so a server that is gone early means it ended early (why is not known)
+hold_start()
+{
+    HOLD_LOG="${WEX_HOLD_LOG:-$ROOT/hold-probe.log}"
+    echo "hold_start $(date +%T) in section ${SEC_CUR:-none}" >> "$HOLD_LOG"
+    ( t0=$SECONDS; WEX_WINEDEBUG=err probe "$STD" 64 hold >/dev/null 2>>"$HOLD_LOG"
+      echo "hold probe ended, status $? after $((SECONDS - t0)) s at $(date +%T)" >> "$HOLD_LOG" ) &
+    HOLD=$!; sleep 4
+}
 hold_stop() { prefix_server_env "$STD" -k || true; prefix_server_env "$STD" -w; wait "$HOLD" 2>/dev/null || true; }
 # Session 0's service manager, as on an installed system (wex-session0-services.service starts it at boot): a session
 # forwards service calls to it (F1) and fails them while it is not running, never serving them itself. A program of
