@@ -1728,6 +1728,49 @@ owners_back
 trap section_dump EXIT
 ok c2_relink_refused_by_session0_ends_session_after_bound
 
+# BXSRV-19: session 0 takes only ENOENT for "no file" on session0.ids and session0.owners. Any other read error (here
+# each is a directory: EISDIR) leaves the ids and owners unknown: requests are answered busy and read again, ids are not
+# handed out from 1, and a relinking session is not refused (busy is no answer: no BXSRV-18 bound) and links once the
+# files can be read. The files come back however the section ends.
+ids19_back() {
+    [ -e "$ROOT/ids19.keep" ] || [ -e "$ROOT/owners19.keep" ] || return 0
+    s0_stop
+    for f in ids owners; do
+        [ ! -e "$ROOT/${f}19.keep" ] || { rm -rf "$M/session0.$f"; mv "$ROOT/${f}19.keep" "$M/session0.$f"; }
+    done
+    s0_start
+}
+ids19_back
+trap 'irc=$? icmd="$BASH_COMMAND"; set +e
+      case "$irc:$icmd" in 0:*|*:exit*) ;; *) echo "FAIL: section reg_elev_switch ended at a failing command: $icmd" >&2 ;; esac
+      [ -z "$HOLD" ] || { kill "$HOLD" 2>/dev/null; wait "$HOLD" 2>/dev/null; }
+      ( ids19_back ) || echo "BXSRV-19: session0.ids/owners not restored; the .keep files stay for the next run" >&2
+      (exit "$irc"); section_dump' EXIT
+ids19_case() {   # FILE LINE: FILE (ids or owners) alone unreadable; session 0 must say LINE and answer busy
+    elev_hold "unreadable session0.$1"
+    s0_stop
+    mv "$M/session0.$1" "$ROOT/${1}19.keep"; install -d -o "$S0U" -m 700 "$M/session0.$1"
+    R19="$(grep -ac 'linked again$' "$ROOT/session0.log" || true)"
+    s0_start
+    sleep 15
+    pgrep -u "$STD" -x wineserver >/dev/null && grep -aq "$2" "$ROOT/session0.log" &&
+        [ "$(grep -ac 'linked again$' "$ROOT/session0.log" || true)" = "$R19" ] ||
+        { elev_hold_evidence; fail "BXSRV-19: with session0.$1 unreadable session 0 did not answer busy (or the session ended)"; }
+    grep -a "$2" "$ROOT/session0.log" | tail -n 1
+    # readable again: the session links (the watch of session 0's socket brings the next try within a second)
+    s0_stop
+    rm -rf "$M/session0.$1"; mv "$ROOT/${1}19.keep" "$M/session0.$1"
+    s0_start
+    for i in $(seq 1 100); do [ "$(grep -ac 'linked again$' "$ROOT/session0.log" || true)" -gt "$R19" ] && break; sleep 0.1; done
+    [ "$(grep -ac 'linked again$' "$ROOT/session0.log" || true)" -gt "$R19" ] && pgrep -u "$STD" -x wineserver >/dev/null ||
+        { elev_hold_evidence; fail "BXSRV-19: the session did not link again once session0.$1 could be read"; }
+    kill "$HOLD" 2>/dev/null || true; wait "$HOLD" 2>/dev/null || true; HOLD=
+}
+ids19_case ids 'session0.ids holds no session id'
+ids19_case owners 'cannot read the session owners in session0.owners'
+trap section_dump EXIT
+ok c2_unreadable_id_files_answer_busy_and_relink_later
+
 # back to enforced, as the next sections need it
 s0_run reg add 'HKLM\Software\Wine\Elevation' /v Helper /t REG_SZ /d 'C:\windows\system32\consent.exe' /f >/dev/null
 s0_stop; s0_start

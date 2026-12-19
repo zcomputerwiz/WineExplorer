@@ -11236,3 +11236,19 @@ Wine branch `claude/system-hkcu-bxsrv10`; `server/registry.c` only, no protocol 
 - Test: `c2_relink_refused_by_session0_ends_session_after_bound` in `reg_elev_switch` of `scripts/test_sysrun_server.sh`
   (session 0 restarted without the record that the session's id is the account's; the records come back from an EXIT
   trap).
+
+## server: session 0 takes only ENOENT for "no file" on its session id files (BXSRV-19, 2026-12-19)
+
+`server/session0.c`; Wine branch `claude/bxsrv-19-id-files`. WineExplorer's own: stock Wine has no session 0.
+
+- `load_id_owners` now returns whether the owners are known: only ENOENT on `session0.owners` means none yet. Any other
+  failure (open, `fdopen`, a read error, no memory) is logged, the part read is dropped, and the next request reads
+  again. It used to set its flag before the open and take every failure for "no file" until session 0 restarted.
+- `reserve_session_ids` returns whether the next id is known: only ENOENT on `session0.ids` starts the ids at 1; a read
+  error, an empty file or one that holds no id is logged and leaves them unknown. It used to start them at 1 again.
+- `WEX_SESSION0_SESSION_ID`: while either file cannot be read, the answer is busy (`STATUS_INSUFFICIENT_RESOURCES`),
+  also where `reclaim_session_id` cannot read the owners (it returns -1). `request_session_id` takes a busy answer as
+  no answer for a new server too (it waits, as for a session 0 that is not there yet).
+- Why: R9 hands an id back only to its own account and never twice; a transient error must neither refuse every
+  relinking session (which then ends on the BXSRV-18 bound) nor give out ids that servers of an earlier session 0 hold.
+- Test: `c2_unreadable_id_files_answer_busy_and_relink_later` in `reg_elev_switch` of `scripts/test_sysrun_server.sh`.
