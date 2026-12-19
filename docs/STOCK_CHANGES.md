@@ -11255,3 +11255,38 @@ WineExplorer's own: stock Wine has no session 0.
   units ordered after `wex-session0.service` now start once session 0 can serve them, registry loaded.
 - Test: `c2_session0_records_the_fixed_switch`, `c2_switch_step_*` in `reg_elev_switch` of
   `scripts/test_sysrun_server.sh`.
+
+## server: session 0 takes only ENOENT for "no file" on its session id files (BXSRV-19, 2026-12-19)
+
+`server/session0.c`; Wine branch `claude/bxsrv-19-id-files`. WineExplorer's own: stock Wine has no session 0.
+
+- `load_id_owners` now returns whether the owners are known: only ENOENT on `session0.owners` means none yet. Any other
+  failure (open, `fdopen`, a read error, no memory) is logged, the part read is dropped, and the next request reads
+  again. It used to set its flag before the open and take every failure for "no file" until session 0 restarted.
+- `reserve_session_ids` returns whether the next id is known: only ENOENT on `session0.ids` starts the ids at 1; a read
+  error, an empty file or one that holds no id is logged and leaves them unknown. It used to start them at 1 again.
+- `WEX_SESSION0_SESSION_ID`: while either file cannot be read, the answer is busy (`STATUS_INSUFFICIENT_RESOURCES`),
+  also where `reclaim_session_id` cannot read the owners (it returns -1). `request_session_id` takes a busy answer as
+  no answer for a new server too (it waits, as for a session 0 that is not there yet).
+- BXSRV-20: a failed write of the next reservation (`session0.ids.tmp` + rename) is treated like a failed read (busy),
+  so a run no longer gives out ids past the reservation in the file, which a session 0 restarted in the same boot
+  would give out again.
+- S1 (`struct id_file_state`): a failure is kept for a second, in which requests are answered busy without touching
+  the disk (with EIO one read can hold session 0's single thread for seconds, and a new server asks every half
+  second); it is logged when it starts, changes or ends ("can read session0.ids again"), otherwise once a minute with
+  a count.
+- S2: the account's cap (`SESSION0_MAX_SESSIONS_PER_USER`, 32) is answered `STATUS_QUOTA_EXCEEDED` with the cap as the
+  value. A new server gives up at once: "session 0 refused this session: this account has the most sessions it may
+  have (32)"; a relinking one takes it as no answer (a slot may come free; no BXSRV-18 bound). The lab build lowers
+  the cap with `WEX_X0LAB_MAX_SESSIONS` in session 0's environment (`WEX_X0_LAB_TEST` only).
+- S3: a new server that is answered busy says "session 0 is busy: it cannot give out session ids now (see journalctl
+  -u wex-session0)" while it waits and when it gives up; session 0 sets the unit's systemd status
+  (`STATUS=no session ids: cannot read session0.ids: <error>`) meanwhile and clears it when the file works again
+  (`notify_systemd` keeps `NOTIFY_SOCKET`'s address after READY drops the variable).
+- Recovery for the admin: right after a reboot no user servers exist, so a broken `session0.ids` or `session0.owners`
+  (in the machine root, `/var/lib/wineexplorer/machine`) may be removed then; session 0 starts the ids at 1 again.
+- Why: R9 hands an id back only to its own account and never twice; a transient error must neither refuse every
+  relinking session (which then ends on the BXSRV-18 bound) nor give out ids that servers of an earlier session 0 hold.
+- Tests: `c2_unreadable_id_files_answer_busy_and_relink_later` and `c2_session_cap_refuses_a_new_logon_at_once` in
+  `reg_elev_switch` of `scripts/test_sysrun_server.sh`.
+>>>>>>> a3359dc1

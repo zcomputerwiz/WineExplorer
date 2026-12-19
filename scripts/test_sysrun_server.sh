@@ -1007,7 +1007,8 @@ s0_start()   # [LOG]: session 0's stderr to LOG instead of session0.log (B244's 
     local log="${1:-$ROOT/session0.log}"
     # the socket of the last session 0 may still be there: wait for the new server's own
     rm -f "$S0RUN/session0"
-    (cd / && runuser -u "$S0U" -- env -i WINEPREFIX="$M" HOME="$M" PATH=/usr/bin:/bin \
+    # S0_LAB_ENV: lab settings for this start only (e.g. WEX_X0LAB_MAX_SESSIONS=1, lab build)
+    (cd / && runuser -u "$S0U" -- env -i WINEPREFIX="$M" HOME="$M" PATH=/usr/bin:/bin ${S0_LAB_ENV:-} \
         "$BUILD/server/wineserver" --session0 -f >>"$log" 2>&1 &)
     local i; for i in $(seq 1 50); do [ -S "$S0RUN/session0" ] && pgrep -u "$S0U" -x wineserver >/dev/null && return 0; sleep 0.1; done
     cat "$log" >&2; fail "session 0 did not start"
@@ -1728,6 +1729,115 @@ kill "$HOLD" 2>/dev/null || true; wait "$HOLD" 2>/dev/null || true
 owners_back
 trap section_dump EXIT
 ok c2_relink_refused_by_session0_ends_session_after_bound
+
+# BXSRV-19: session 0 takes only ENOENT for "no file" on session0.ids and session0.owners. Any other read error (here
+# each is a directory: EISDIR) leaves the ids and owners unknown: requests are answered busy and read again, ids are not
+# handed out from 1, and a relinking session is not refused (busy is no answer: no BXSRV-18 bound) and links once the
+# files can be read. The files come back however the section ends.
+# A new logon of the same account while a session holds the prefix: the prefix moves aside (the held server goes on in
+# it) and a copy takes its place, so the logon starts a server of its own (as in the second-server check of hkcu)
+P19="/home/$STD/.wine-bxsrv19"
+second_logon() {   # LOG: a new logon of $STD in a server of its own; its output to LOG (given 60 s at most)
+    local p i
+    mv "/home/$STD/.wine" "$P19"; cp -a "$P19" "/home/$STD/.wine"
+    ( wine_as "$STD" "$ROOT/probes/probe64.exe" hold "$WINM" >"$1" 2>&1 ) & p=$!
+    for i in $(seq 1 600); do kill -0 "$p" 2>/dev/null || break; sleep 0.1; done
+    kill "$p" 2>/dev/null || true; wait "$p" 2>/dev/null || true
+}
+prefix19_back() {
+    [ -e "$P19" ] || return 0
+    run_as "$STD" env WINEPREFIX="/home/$STD/.wine" "$BUILD/server/wineserver" -k 2>/dev/null || true
+    rm -rf "/home/$STD/.wine"; mv "$P19" "/home/$STD/.wine"
+}
+ids19_back() {
+    prefix19_back
+    [ -e "$ROOT/ids19.keep" ] || [ -e "$ROOT/owners19.keep" ] || [ -n "${S0_LAB_ENV:-}" ] || return 0
+    S0_LAB_ENV=
+    s0_stop
+    for f in ids owners; do
+        [ ! -e "$ROOT/${f}19.keep" ] || { rm -rf "$M/session0.$f"; mv "$ROOT/${f}19.keep" "$M/session0.$f"; }
+    done
+    s0_start
+}
+ids19_back
+trap 'irc=$? icmd="$BASH_COMMAND"; set +e
+      case "$irc:$icmd" in 0:*|*:exit*) ;; *) echo "FAIL: section reg_elev_switch ended at a failing command: $icmd" >&2 ;; esac
+      [ -z "$HOLD" ] || { kill "$HOLD" 2>/dev/null; wait "$HOLD" 2>/dev/null; }
+      ( ids19_back ) || echo "BXSRV-19: session0.ids/owners or the prefix not restored; the .keep files stay for the next run" >&2
+      (exit "$irc"); section_dump' EXIT
+ids19_case() {   # FILE LINE [new]: FILE (ids or owners) alone unreadable; session 0 must say LINE and answer busy
+    elev_hold "unreadable session0.$1"
+    s0_stop
+    mv "$M/session0.$1" "$ROOT/${1}19.keep"; install -d -o "$S0U" -m 700 "$M/session0.$1"
+    R19="$(grep -ac 'linked again$' "$ROOT/session0.log" || true)"
+    R19LOG="$(grep -ac "$2" "$ROOT/session0.log" || true)"
+    s0_start
+    if [ "${3:-}" = new ]; then
+        # S3: a new logon meanwhile waits (busy is no answer), is not registered, and says that session 0 is busy
+        local t0=$SECONDS
+        second_logon "$ROOT/ids19-new.log"
+        echo "BXSRV-19: the new logon ended after $((SECONDS - t0)) s: $(grep -a 'wineserver: \|session 0' "$ROOT/ids19-new.log" | tr '\n' '|' | cut -c1-400)"
+        [ $((SECONDS - t0)) -ge 25 ] &&
+            grep -aq 'session 0 is busy: it cannot give out session ids now (see journalctl -u wex-session0); waiting' "$ROOT/ids19-new.log" &&
+            grep -aq 'session 0 is busy: it cannot give out session ids now (see journalctl -u wex-session0); this session was not registered' "$ROOT/ids19-new.log" &&
+            ! grep -aq 'did not register this session' "$ROOT/ids19-new.log" ||
+            { cat "$ROOT/ids19-new.log" >&2; fail "BXSRV-19: a new logon while session0.$1 is unreadable did not wait or did not say that session 0 is busy"; }
+        prefix19_back
+    else
+        sleep 15
+    fi
+    pgrep -u "$STD" -x wineserver >/dev/null && grep -aq "$2" "$ROOT/session0.log" &&
+        [ "$(grep -ac 'linked again$' "$ROOT/session0.log" || true)" = "$R19" ] ||
+        { elev_hold_evidence; fail "BXSRV-19: with session0.$1 unreadable session 0 did not answer busy (or the session ended)"; }
+    # S1: no log flood: one line for the failure however many requests came (a repeat at most once a minute)
+    local lines=$(( $(grep -ac "$2" "$ROOT/session0.log" || true) - R19LOG ))
+    echo "BXSRV-19: lines about the failure in session 0's log: $lines"
+    [ "$lines" -le 2 ] ||
+        { grep -a "$2" "$ROOT/session0.log" | tail -n 5 >&2; fail "BXSRV-19: session 0 logged the same failure at every request"; }
+    grep -a "$2" "$ROOT/session0.log" | tail -n 1
+    # readable again: the session links (the watch of session 0's socket brings the next try within a second)
+    s0_stop
+    rm -rf "$M/session0.$1"; mv "$ROOT/${1}19.keep" "$M/session0.$1"
+    s0_start
+    for i in $(seq 1 100); do [ "$(grep -ac 'linked again$' "$ROOT/session0.log" || true)" -gt "$R19" ] && break; sleep 0.1; done
+    [ "$(grep -ac 'linked again$' "$ROOT/session0.log" || true)" -gt "$R19" ] && pgrep -u "$STD" -x wineserver >/dev/null ||
+        { elev_hold_evidence; fail "BXSRV-19: the session did not link again once session0.$1 could be read"; }
+    kill "$HOLD" 2>/dev/null || true; wait "$HOLD" 2>/dev/null || true; HOLD=
+}
+ids19_case ids 'cannot read session0.ids: Is a directory' new
+ids19_case owners 'cannot read session0.owners: Is a directory'
+ok c2_unreadable_id_files_answer_busy_and_relink_later
+
+# S2: the account's cap has a status of its own: a new logon over it gives up at once and says why (it used to wait
+# 30 s on "busy" and then say that session 0 did not register it). The lab build lowers the cap to 1 for this
+# (the lab suite only: the normal build has no lab hooks; the binary tells, as a lab run's control socket can stay)
+if ! grep -aq 'x0lab: at most %u sessions per account' "$BUILD/server/wineserver"; then
+    echo "BXSRV-19: c2_session_cap_refuses_a_new_logon_at_once skipped: not the lab build (it runs in the lab suite)"
+else
+S0_LAB_ENV=WEX_X0LAB_MAX_SESSIONS=1
+s0_stop; s0_start
+grep -aq 'x0lab: at most 1 sessions per account' "$ROOT/session0.log" ||
+    fail "BXSRV-19: the lab build's session 0 did not take the lab's cap"
+# the account's session must be linked when the second logon asks: a server left from the cases above would still be
+# relinking (its backoff), so it ends first and the hold registers a new one
+run_as "$STD" env WINEPREFIX="/home/$STD/.wine" "$BUILD/server/wineserver" -k 2>/dev/null || true
+for i in $(seq 1 100); do [ -z "$(server_pid "$STD")" ] && break; sleep 0.1; done
+[ -z "$(server_pid "$STD")" ] || fail "BXSRV-19: the account's server from the cases above did not end"
+elev_hold "the account's cap"
+T19=$SECONDS
+second_logon "$ROOT/cap19-new.log"
+echo "BXSRV-19: the logon over the cap ended after $((SECONDS - T19)) s: $(grep -a 'wineserver: \|session 0' "$ROOT/cap19-new.log" | tr '\n' '|' | cut -c1-300)"
+[ $((SECONDS - T19)) -lt 15 ] &&
+    grep -aq 'session 0 refused this session: this account has the most sessions it may have (1)' "$ROOT/cap19-new.log" &&
+    ! grep -aq 'session 0 is busy\|waiting for session 0' "$ROOT/cap19-new.log" ||
+    { cat "$ROOT/cap19-new.log" >&2; fail "BXSRV-19: a logon over the account's cap did not end at once with the cap's message"; }
+pgrep -u "$STD" -x wineserver >/dev/null || { elev_hold_evidence; fail "BXSRV-19: the account's first session ended"; }
+prefix19_back
+kill "$HOLD" 2>/dev/null || true; wait "$HOLD" 2>/dev/null || true; HOLD=
+ids19_back
+ok c2_session_cap_refuses_a_new_logon_at_once
+fi
+trap section_dump EXIT
 
 # BXSRV-18 (1): a change of the switch takes a restart. Session 0 records the value it fixed (session0.elevation); root's
 # step after its start (wex-session0-switch, wex-session0-services.service) ends the launcher-started servers older than
