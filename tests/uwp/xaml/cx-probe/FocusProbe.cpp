@@ -2,7 +2,8 @@
 // Copyright 2026 WineExplorer contributors
 // With LocalState\focusplain.txt, focusdialog.txt or focuspopup.txt: which element has the focus when a window opens (no
 // input is made): a button and a text box alone, then with a ContentDialog shown or a Popup opened when the content has
-// loaded. Logs the focused element after three seconds; ends after four.
+// loaded. Logs the focused element after three seconds; ends after four. focusdialogtwo.txt: a second dialog shown
+// while the first is open; focusdialogagain.txt: the dialog shown again from its first completed handler.
 #include "pch.h"
 
 using namespace XamlProbe;
@@ -15,6 +16,29 @@ static DispatcherTimer^ timer;
 static ContentDialog^ dialog;
 static int ticks;
 static String^ name;
+
+static int shows;
+
+/* the dialog shown; dialogagain shows it again from its first completed handler */
+static void ShowDialog()
+{
+    auto round = ++shows;
+    IAsyncOperation<ContentDialogResult>^ shown;
+    try { shown = dialog->ShowAsync(); }
+    catch (Exception^ e)
+    {
+        Log(name + L" dialog " + round.ToString() + L" not shown: " + e->HResult.ToString());
+        return;
+    }
+    Log(name + L" dialog " + round.ToString() + L" shown");
+    shown->Completed = ref new AsyncOperationCompletedHandler<ContentDialogResult>([round](IAsyncOperation<ContentDialogResult>^ operation, AsyncStatus status)
+    {
+        String^ result = L"none";
+        try { result = ((int)operation->GetResults()).ToString(); } catch (Exception^ e) { result = L"error " + e->HResult.ToString(); }
+        Log(name + L" dialog closed: status " + ((int)status).ToString() + L", result " + result + (round > 1 ? L" (shown again)" : L""));
+        if (round == 1 && name == L"focusdialogagain") ShowDialog();
+    });
+}
 
 static String^ Focused()
 {
@@ -30,7 +54,7 @@ bool XamlProbe::RunFocusSession()
 {
     auto folder = Windows::Storage::ApplicationData::Current->LocalFolder->Path;
     String^ kind = nullptr;
-    for (auto k : { L"plain", L"dialog", L"popup" })
+    for (auto k : { L"plain", L"dialog", L"popup", L"dialogtwo", L"dialogagain" })
         if (GetFileAttributesW((folder + L"\\focus" + ref new String(k) + L".txt")->Data()) != INVALID_FILE_ATTRIBUTES) kind = ref new String(k);
     if (!kind) return false;
     name = L"focus" + kind;
@@ -48,7 +72,7 @@ bool XamlProbe::RunFocusSession()
     root->Children->Append(box);
     root->Loaded += ref new RoutedEventHandler([kind, root](Object^, RoutedEventArgs^)
     {
-        if (kind == L"dialog")
+        if (kind == L"dialog" || kind == L"dialogtwo" || kind == L"dialogagain")
         {
             dialog = ref new ContentDialog();
             dialog->Title = L"a dialog at start";
@@ -56,13 +80,19 @@ bool XamlProbe::RunFocusSession()
             inner->Name = L"dialogbox";
             dialog->Content = inner;
             dialog->PrimaryButtonText = L"OK";
-            auto shown = dialog->ShowAsync();
-            shown->Completed = ref new AsyncOperationCompletedHandler<ContentDialogResult>([](IAsyncOperation<ContentDialogResult>^ operation, AsyncStatus status)
+            ShowDialog();
+            /* Windows: one dialog open at a time; a second, another object, is refused */
+            if (kind == L"dialogtwo")
             {
-                String^ result = L"none";
-                try { result = ((int)operation->GetResults()).ToString(); } catch (Exception^ e) { result = L"error " + e->HResult.ToString(); }
-                Log(name + L" dialog closed: status " + ((int)status).ToString() + L", result " + result);
-            });
+                auto other = ref new ContentDialog();
+                other->Title = L"a second dialog";
+                try
+                {
+                    other->ShowAsync();
+                    Log(name + L" second dialog shown");
+                }
+                catch (Exception^ e) { Log(name + L" second dialog not shown: " + e->HResult.ToString()); }
+            }
         }
         else if (kind == L"popup")
         {
@@ -87,7 +117,9 @@ bool XamlProbe::RunFocusSession()
     timer->Interval = span;
     timer->Tick += ref new EventHandler<Object^>([](Object^, Object^)
     {
-        if (++ticks == 3) Log(name + L" after 3 s: " + Focused());
+        /* dialogagain: the first dialog hidden after two seconds; its handler shows it again */
+        if (++ticks == 2 && name == L"focusdialogagain") dialog->Hide();
+        if (ticks == 3) Log(name + L" after 3 s: " + Focused());
         /* the dialog hidden a second before the end, so that its operation completes */
         if (ticks == 4 && dialog) dialog->Hide();
         if (ticks < 5) return;
