@@ -4467,7 +4467,8 @@ changes. The launcher is installed by default (since 2026-10-23; `WEX_SYSRUN_ENA
   the fallback is unchanged. `/proc/self/*` of a non-dumpable process belongs to root.
 - `server/registry.c` (`key_in_user_tree`): while elevation is enforced and the system role is active, only the
   subtree of the token user's own SID and its `_Classes` count as the user's tree. `HKU\S-1-5-18`, `-19`, `-20` are
-  created at start and, like `.DEFAULT`, get the machine default descriptor.
+  created at start; `-19` and `-20` have their account's own descriptor (B56), `-18` and `.DEFAULT` the machine default
+  one, except where secrets are kept (BXSRV-10).
 - `dlls/ntdll/unix/sysrun.c` (new), `dlls/ntdll/Makefile.in`, `unix_private.h`: reads the configuration, spawns the
   launcher, and checks a server for a client whose own effective gid is the system group
   (`sysrun_client_is_system`, `sysrun_server_ok`). Such a client refuses a server whose saved gid (from
@@ -11198,3 +11199,18 @@ Wine branch `claude/hku-routing` (on `claude/hive-old-copy`); design `docs/REGIS
   setup makes them 0660 of the system group, and the launcher reads the two Winlogon values the session scripts need.
 - Test: `c2_hive_modes` in `scripts/test_sysrun_server.sh`; `scripts/test_wex_sysrun.sh` (`winlogon-values`, the logon
   with a kiosk shell); `scripts/test_b3_machine_root.sh`.
+
+## server: users cannot read the credentials and private keys in SYSTEM's HKCU (BXSRV-10, 2026-12-17)
+
+Wine branch `claude/system-hkcu-bxsrv10`; `server/registry.c` only, no protocol change.
+
+- `key_holds_secrets` finds the keys at or below `\Registry\User\<any name>\Software\Wine\Credential Manager` and
+  `...\Software\Wine\Crypto`, comparing names on the way up to the root. `key_get_sd` gives them a default descriptor of
+  their own, with full control for SYSTEM and Administrators and nothing for anyone else, just before the machine's
+  default one. It applies with the system role and enforced elevation, in a user's server and in session 0. A descriptor
+  set on a key still wins (`rsaenh` sets one for `PP_KEYSET_SEC_DESCR`), and the user's own hive is decided earlier.
+- Why by path: Wine keeps in these keys what Windows keeps in files for their owner, with no descriptor. Everything else
+  in `HKU\S-1-5-18` and `HKU\.DEFAULT` stays readable for users, as on Windows.
+- Two comments that said all three service profiles get the machine's default descriptor are corrected.
+- Test: `c3_std` and `s0_hku` in `scripts/test_sysrun_server.sh` (`sysrun_roles_probe.c`: `hkcu-secret`, `hkcu-child`,
+  `hku-private`).
