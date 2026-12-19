@@ -330,17 +330,6 @@ sec_planned_any() { local sec_n; for sec_n; do [ -n "${SEC_RES[$sec_n]:-}" ] || 
 # a fixture user when a section starts and when it ends, with the process tree, the socket dir and the section that
 # first saw it alive; nothing alive is one line. WHEN full adds what a failing section needs (reg_hku after c2_hives and
 # c2_wineboot failed with the user's server still up; why it was up is not known). Report only: it stops nothing.
-sec_timed()   # SECONDS COMMAND...: the command's output as it comes, ended after SECONDS (a capture must not hang a section)
-{
-    local t="$1" p i; shift
-    "$@" & p=$!
-    for i in $(seq 1 $((t * 2))); do
-        kill -0 "$p" 2>/dev/null || { wait "$p" 2>/dev/null || true; return 0; }
-        sleep 0.5
-    done
-    kill -9 "$p" 2>/dev/null || true
-    return 0
-}
 declare -A SEC_SRV_SEEN=()
 sec_capture()   # WHEN [full]
 {
@@ -362,12 +351,18 @@ sec_capture()   # WHEN [full]
     [ ! -s "${HOLD_LOG:-/nonexistent}" ] || { tail -n 6 "$HOLD_LOG" | cut -c1-200 | sed 's/^/CAPTURE   hold probe log: /'; } || true
     [ "${2:-}" = full ] || return 0
     # first, while a surviving server may still be up (one has ended by itself within a second of the failure): its own
-    # view of the elevation switch, and session 0's
+    # view of the elevation switch, and session 0's. The probe is a client of the live server; if the survivor ends
+    # between the check and the probe, the probe starts a new server that registers "on", and the line says so.
+    local pid0 pid1
     for u in "$STD" "$ADM"; do
-        [ -n "$(server_pid "$u" 2>/dev/null || true)" ] || continue
-        { sec_timed 90 probe "$u" 64 elevation-policy 2>&1 | tr -d '\r' | head -5 | sed "s/^/CAPTURE   $u server's switch: /"; } || true
+        pid0="$(server_pid "$u" 2>/dev/null || true)"
+        [ -n "$pid0" ] || continue
+        { run_as "$u" timeout -k 5 30 "$BUILD/wine" "$ROOT/probes/probe64.exe" elevation-policy "$WINM" 2>&1 | tr -d '\r' | head -5 |
+              sed "s/^/CAPTURE   $u server's switch: /"; } || true
+        pid1="$(server_pid "$u" 2>/dev/null || true)"
+        [ "$pid0" = "$pid1" ] || echo "CAPTURE   $u server's switch: (a new server: the survivor, pid $pid0, was gone; now ${pid1:-none})"
     done
-    { sec_timed 120 s0_run "$ROOT/probes/probe64.exe" elevation-policy "$WINM" 2>&1 | head -5 | sed 's/^/CAPTURE   session 0 switch: /'; } || true
+    { s0_run "$ROOT/probes/probe64.exe" elevation-policy "$WINM" 2>&1 | head -5 | sed 's/^/CAPTURE   session 0 switch: /'; } || true
     {
         echo "CAPTURE $1: session 0 servers and state"
         ps -o pid,ppid,etime,stat,args -u "$S0U" 2>&1 | grep -i wineserver | cut -c1-170 | sed 's/^/CAPTURE   /'
@@ -381,27 +376,30 @@ sec_capture()   # WHEN [full]
         sed 's/^/CAPTURE   conf: /' "$CONF" 2>&1 | head -12
         grep -n '^;; All keys relative to\|^#arch=' "$M/userdef.reg" 2>&1 | head -5 | sed 's/^/CAPTURE   userdef: /'
     } || true
-    # Only here, in a failing section (the restore kills everything next): the server's own view of the elevation switch
-    # (one client of the live server), then the question that decides how serious a surviving user server is: does its
-    # save reach the machine files through the links? The machine hives' and the user's hive's times and any WexProbe key
-    # (what reg_hku's probe wrote) are looked for now, the server (if still up) is ended gracefully (it saves), and they
-    # are looked at again after a pause. A server that ended by itself in the meantime (the capture of reg_hku found it
-    # gone within a second or two of the failure: hold probe ended with status 0 after 12 s) shows in "after".
-    local f
+    # The question that decides how serious a surviving user server is: does its save reach the machine files through the
+    # links? Read-only here: the machine hives' and the user's hive's times and any WexProbe key (what reg_hku's probe
+    # wrote). With WEX_CAPTURE_SAVE_CHECK=1 (off by default: it ends the server, and a server ended by -k never prints
+    # its own "ran with off and ends" line) a live server gets 5 s to end by itself, is then ended gracefully (it saves),
+    # and the files are looked at again.
+    local f w
     for u in "$STD" "$ADM"; do
-        echo "CAPTURE $1: before the server of $u is ended ($( [ -n "$(server_pid "$u" 2>/dev/null || true)" ] && echo alive || echo gone )): $(stat -c '%n %y %s' "$M/system.reg" "$M/userdef.reg" "/home/$u/.wine/user.reg" 2>&1 | tr '\n' ';')"
+        echo "CAPTURE $1: the server of $u is $( [ -n "$(server_pid "$u" 2>/dev/null || true)" ] && echo alive || echo gone ): $(stat -c '%n %y %s' "$M/system.reg" "$M/userdef.reg" "/home/$u/.wine/user.reg" 2>&1 | tr '\n' ';')"
         for f in "$M/system.reg" "$M/userdef.reg" "/home/$u/.wine/user.reg"; do
             echo "CAPTURE   WexProbe in $f: $(grep -n 'WexProbe' "$f" 2>/dev/null | head -4 | cut -c1-120 | tr '\n' '|')"
         done
+        [ "${WEX_CAPTURE_SAVE_CHECK:-0}" = 1 ] || continue
+        for w in $(seq 1 10); do [ -n "$(server_pid "$u" 2>/dev/null || true)" ] || break; sleep 0.5; done
         if [ -n "$(server_pid "$u" 2>/dev/null || true)" ]; then
-            { sec_timed 60 prefix_server_env "$u" -k; sec_timed 60 prefix_server_env "$u" -w; } >/dev/null 2>&1 || true
+            { run_as "$u" timeout -k 5 20 env WINEPREFIX="/home/$u/.wine" "$BUILD/server/wineserver" -k
+              run_as "$u" timeout -k 5 20 env WINEPREFIX="/home/$u/.wine" "$BUILD/server/wineserver" -w; } >/dev/null 2>&1 || true
         fi
-        sleep 4
+        sleep 2
         echo "CAPTURE $1: after: $(stat -c '%n %y %s' "$M/system.reg" "$M/userdef.reg" "/home/$u/.wine/user.reg" 2>&1 | tr '\n' ';')"
         for f in "$M/system.reg" "$M/userdef.reg" "/home/$u/.wine/user.reg"; do
             echo "CAPTURE   WexProbe in $f: $(grep -n 'WexProbe' "$f" 2>/dev/null | head -4 | cut -c1-120 | tr '\n' '|')"
         done
     done
+    [ ! -s "${HOLD_LOG:-/nonexistent}" ] || { tail -n 8 "$HOLD_LOG" | cut -c1-200 | sed 's/^/CAPTURE   hold probe log at the end: /'; } || true
     return 0
 }
 section()   # NAME: 0 when the section runs now (its body follows in a subshell), 1 when it is skipped
