@@ -75,7 +75,7 @@ Uno (`D:\DeepThought\uno-xbg`, branches pushed) and WineExplorer (`claude/xaml-*
 | `wex/wrap-grid` | 9398303d | `claude/xaml-wrap-grid` | fd10c2a9 | BXAML-23: GO with C1-C3; all done (C2 numbers in the row) |
 | `wex/gridview-tiles` | 075a9d90 | `claude/xaml-gridview-tiles` | fe5fa4b0 | BXAML-20: untested on Wine (pictures to compare) |
 | `wex/start-focus` | 257b1277 | | | BXAML-24 |
-| `wex/composition-target` | 1b36deb8 | `claude/xaml-probe-start` | see the branch | BXAML-25/26/27; probe 1.0.58.0 |
+| `wex/composition-target` | 405e3df8 | `claude/xaml-probe-start` | see the branch | BXAML-24 review round, 25/26/27 (25 GO; 24, 26, 27 at re-check); probe 1.0.59.0 |
 
 Left, in order: BXAML-20 pictures on Wine (the guest's pictures sit in a subfolder `rs-png.sh` does not read);
 the focus state a dialog's element reports (Wine "by pointer") and a `Popup` at start against Windows 10, when the lab
@@ -86,6 +86,15 @@ runs the big and focus sessions on the guest, `bigvm-1217.ps1` on Windows 10).
 
 U1 guest: nothing running; runs left on purpose: `parity-tbr60`, `tbr75`, `tbr300` (and `claude/keep-graph-tbr288`);
 build disk 31 GB free (a run takes about 1.7 GB: remove runs after each series). The lab VM Copilot-Win10-B is off.
+
+Lab VM hang (2026-12-19, three times): Copilot-Win10-B stops when probe 1.0.58.0/1.0.59.0's session `bigtiles5000`
+starts (a `GridView` of 5,000 tiles): the guest clock stops at the launch minute, two screenshots 20 s apart are
+identical, the guest script writes nothing more. All the sessions before it run (focus sessions, `bigtiles1000`,
+`biglist1000`). Each time it was powered off (`VBoxManage controlvm Copilot-Win10-B poweroff`) and started cold
+again; no snapshot was restored. `D:\VirtualBox_VMs\Copilot-Win10-B\Logs\VBox.log` of the hung run has no guru
+meditation or error before the requested power-off. VM: 6 GB, 4 CPUs, `vboxsvga`, 128 MB VRAM, 3D off, NEM (Hyper-V)
+backend. Not looked into further: the 1,000-tile numbers are enough for BXAML-29. Also: a command typed into the Run
+box after boot (`vmrun.ps1`) can be lost; `bigvm-1217.ps1` now retries until the guest script's progress file appears.
 
 ## Open decisions for the owner
 
