@@ -327,6 +327,87 @@ sec_planned()   # NAME: the section has passed, or will run as far as is known n
 }
 sec_planned_any() { local sec_n; for sec_n; do [ -n "${SEC_RES[$sec_n]:-}" ] || ! sec_planned "$sec_n" || return 0; done; return 1; }
 
+# Capture on failure, in every run (owner's rule: instrument rare failures, do not reproduce them): a live wineserver of
+# a fixture user when a section starts and when it ends, with the process tree, the socket dir and the section that
+# first saw it alive; nothing alive is one line. WHEN full adds what a failing section needs (reg_hku after c2_hives and
+# c2_wineboot failed with the user's server still up; why it was up is not known). Report only: it stops nothing.
+declare -A SEC_SRV_SEEN=()
+sec_capture()   # WHEN [full]
+{
+    local u pid any="" p none seen
+    for u in "$STD" "$ADM"; do
+        pid="$(server_pid "$u" 2>/dev/null || true)"
+        if [ -z "$pid" ]; then unset "SEC_SRV_SEEN[$u]"; continue; fi
+        any=1
+        # keyed by pid: a server lingers 3 s after its last client (master_socket_timeout), and a new one started in a later
+        # section is another server
+        seen="${SEC_SRV_SEEN[$u]:-}"; [ "${seen%% *}" = "$pid" ] || SEC_SRV_SEEN[$u]="$pid $1"
+        none=""; [ "$(ps -o pid= -u "$u" 2>/dev/null | wc -l)" -gt 1 ] || none=" (no clients: lingering, not a leftover)"
+        echo "CAPTURE $1: wineserver of $u alive$none (pid $pid, first seen at: ${SEC_SRV_SEEN[$u]#* })"
+        { ps -o pid,ppid,etime,stat,args -u "$u" 2>&1 | cut -c1-170 | sed 's/^/CAPTURE   /'; } || true
+        { ls -d "/tmp/.wine-$(id -u "$u")"/server-* 2>&1 | sed 's/^/CAPTURE   socket dir /'; } || true
+        echo "CAPTURE   machine hives: $(stat -c '%n %y %s' "$M/system.reg" "$M/userdef.reg" 2>&1 | sed "s|$M/||" | tr '\n' ';')"
+    done
+    [ -n "$any" ] || echo "CAPTURE $1: no wineserver of $STD or $ADM"
+    [ ! -s "${HOLD_LOG:-/nonexistent}" ] || { tail -n 6 "$HOLD_LOG" | cut -c1-200 | sed 's/^/CAPTURE   hold probe log: /'; } || true
+    [ "${2:-}" = full ] || return 0
+    # first, while a surviving server may still be up (one has ended by itself within a second of the failure): its own
+    # view of the elevation switch, and session 0's. The probe is a client of the live server; if the survivor ends
+    # between the check and the probe, the probe starts a new server that registers "on", and the line says so.
+    local pid0 pid1
+    for u in "$STD" "$ADM"; do
+        pid0="$(server_pid "$u" 2>/dev/null || true)"
+        [ -n "$pid0" ] || continue
+        { run_as "$u" timeout -k 5 30 "$BUILD/wine" "$ROOT/probes/probe64.exe" elevation-policy "$WINM" 2>&1 | tr -d '\r' | head -5 |
+              sed "s/^/CAPTURE   $u server's switch: /"; } || true
+        pid1="$(server_pid "$u" 2>/dev/null || true)"
+        [ "$pid0" = "$pid1" ] || echo "CAPTURE   $u server's switch: (a new server: the survivor, pid $pid0, was gone; now ${pid1:-none})"
+    done
+    # only against a running session 0: a client of it with none up would start a server on its prefix
+    if pgrep -u "$S0U" -f 'wineserver --session0' >/dev/null; then
+        { s0_run "$ROOT/probes/probe64.exe" elevation-policy "$WINM" 2>&1 | head -5 | sed 's/^/CAPTURE   session 0 switch: /'; } || true
+    else
+        echo "CAPTURE   session 0 switch: session 0 is not running"
+    fi
+    {
+        echo "CAPTURE $1: session 0 servers and state"
+        ps -o pid,ppid,etime,stat,args -u "$S0U" 2>&1 | grep -i wineserver | cut -c1-170 | sed 's/^/CAPTURE   /'
+        ls -l --time-style=full-iso "/home/$STD/.wine"/*.reg 2>&1 | cut -c1-200 | sed 's/^/CAPTURE   /'
+        ls -l --time-style=full-iso "$M/system.reg" "$M/userdef.reg" 2>&1 | cut -c1-200 | sed 's/^/CAPTURE   /'
+        for u in "$STD" "$ADM"; do
+            for p in $(pgrep -u "$u" -x wineserver); do
+                echo "CAPTURE   $u pid $p: $(awk '/^[UG]id:/' "/proc/$p/status" 2>&1 | tr '\n' ' ') $(tr '\0' ' ' < "/proc/$p/environ" 2>/dev/null | grep -o 'WEX_[A-Z_0-9]*=[^ ]*' | tr '\n' ' ')"
+            done
+        done
+        sed 's/^/CAPTURE   conf: /' "$CONF" 2>&1 | head -12
+        grep -n '^;; All keys relative to\|^#arch=' "$M/userdef.reg" 2>&1 | head -5 | sed 's/^/CAPTURE   userdef: /'
+    } || true
+    # The question that decides how serious a surviving user server is: does its save reach the machine files through the
+    # links? Read-only here: the machine hives' and the user's hive's times and any WexProbe key (what reg_hku's probe
+    # wrote). With WEX_CAPTURE_SAVE_CHECK=1 (off by default: it ends the server, and a server ended by -k never prints
+    # its own "ran with off and ends" line) a live server gets 5 s to end by itself, is then ended gracefully (it saves),
+    # and the files are looked at again.
+    local f w
+    for u in "$STD" "$ADM"; do
+        echo "CAPTURE $1: the server of $u is $( [ -n "$(server_pid "$u" 2>/dev/null || true)" ] && echo alive || echo gone ): $(stat -c '%n %y %s' "$M/system.reg" "$M/userdef.reg" "/home/$u/.wine/user.reg" 2>&1 | tr '\n' ';')"
+        for f in "$M/system.reg" "$M/userdef.reg" "/home/$u/.wine/user.reg"; do
+            echo "CAPTURE   WexProbe in $f: $(grep -n 'WexProbe' "$f" 2>/dev/null | head -4 | cut -c1-120 | tr '\n' '|')"
+        done
+        [ "${WEX_CAPTURE_SAVE_CHECK:-0}" = 1 ] || continue
+        for w in $(seq 1 10); do [ -n "$(server_pid "$u" 2>/dev/null || true)" ] || break; sleep 0.5; done
+        if [ -n "$(server_pid "$u" 2>/dev/null || true)" ]; then
+            { run_as "$u" timeout -k 5 20 env WINEPREFIX="/home/$u/.wine" "$BUILD/server/wineserver" -k
+              run_as "$u" timeout -k 5 20 env WINEPREFIX="/home/$u/.wine" "$BUILD/server/wineserver" -w; } >/dev/null 2>&1 || true
+        fi
+        sleep 2
+        echo "CAPTURE $1: after: $(stat -c '%n %y %s' "$M/system.reg" "$M/userdef.reg" "/home/$u/.wine/user.reg" 2>&1 | tr '\n' ';')"
+        for f in "$M/system.reg" "$M/userdef.reg" "/home/$u/.wine/user.reg"; do
+            echo "CAPTURE   WexProbe in $f: $(grep -n 'WexProbe' "$f" 2>/dev/null | head -4 | cut -c1-120 | tr '\n' '|')"
+        done
+    done
+    [ ! -s "${HOLD_LOG:-/nonexistent}" ] || { tail -n 8 "$HOLD_LOG" | cut -c1-200 | sed 's/^/CAPTURE   hold probe log at the end: /'; } || true
+    return 0
+}
 section()   # NAME: 0 when the section runs now (its body follows in a subshell), 1 when it is skipped
 {
     local sec_n="$1" sec_why="" sec_d
@@ -344,6 +425,7 @@ section()   # NAME: 0 when the section runs now (its body follows in a subshell)
         return 1
     fi
     echo "--- section $sec_n"
+    sec_capture "start $sec_n"
     mkdir -p "$SEC_DIR"; rm -f "$SEC_DIR/fatal" "$SEC_DIR/skip" "$SEC_DIR/state.vars" "$SEC_DIR/state.funcs" "$SEC_DIR/leaves"
     # system32\GroupPolicy is made by gpsvc, on purpose, the first time it finds a user's hive in session 0: it looks for
     # the policy saved for that user (wexpolicy's archive_file). Windows has the folder too. That is in whichever section
@@ -389,6 +471,7 @@ section_dump()   # the section's EXIT trap: hands its functions and variables to
 section_leave()   # STATUS of the section's subshell
 {
     local sec_rc="$1" sec_n="$SEC_CUR" sec_t=$((SECONDS - SEC_T0))
+    sec_capture "leave $sec_n"
     set -e
     [ ! -s "$SEC_DIR/state.funcs" ] || source "$SEC_DIR/state.funcs"
     [ ! -s "$SEC_DIR/state.vars" ] || source "$SEC_DIR/state.vars"
@@ -414,6 +497,7 @@ section_leave()   # STATUS of the section's subshell
     if [ "$sec_rc" = 0 ]; then SEC_RES[$sec_n]=PASS; echo "--- section $sec_n: PASS ($sec_t s)"; return 0; fi
     SEC_RES[$sec_n]=FAIL; SEC_FAILED="$SEC_FAILED $sec_n"
     echo "--- section $sec_n: FAIL ($sec_t s, status $sec_rc)"; echo "FAIL: section $sec_n" >&2
+    sec_capture "failed $sec_n" full
     if [ -e "$SEC_DIR/fatal" ]; then SEC_FATAL="$sec_n"; SEC_WHY[$sec_n]="fatal"; exit 1; fi
     if ! section_restore "$sec_n"; then
         SEC_FATAL="$sec_n"; SEC_WHY[$sec_n]="its changes to the shared state could not be undone"
@@ -849,7 +933,18 @@ server_pid()   # a live wineserver of the user (a killed one can stay a zombie i
 }
 prefix_server_env() { run_as "$1" env WINEPREFIX="/home/$1/.wine" "$BUILD/server/wineserver" "${@:2}"; }
 
-hold_start() { probe "$STD" 64 hold >/dev/null 2>>"${WEX_HOLD_LOG:-/dev/null}" & HOLD=$!; sleep 4; }   # a client keeps the server alive
+# a client keeps the server alive. The probe's stderr, the user server's and the services' (WINEDEBUG=fixme-all, so the
+# err lines and the server's own messages, e.g. about session 0's link) and the time and status of its end go to HOLD_LOG,
+# which sec_capture shows: the probe sleeps 120 s, so a server that is gone early means it ended early (why is not known)
+HOLD_LOG="${WEX_HOLD_LOG:-$ROOT/hold-probe.log}"
+hold_start()
+{
+    echo "hold_start $(date +%T) in section ${SEC_CUR:-none}" >> "$HOLD_LOG"
+    ( set +e; t0=$SECONDS; rc=0
+      WEX_WINEDEBUG=fixme-all wine_as "$STD" "$ROOT/probes/probe64.exe" hold "$WINM" >/dev/null 2>>"$HOLD_LOG" || rc=$?
+      echo "hold probe ended, status $rc after $((SECONDS - t0)) s at $(date +%T)" >> "$HOLD_LOG" ) &
+    HOLD=$!; sleep 4
+}
 hold_stop() { prefix_server_env "$STD" -k || true; prefix_server_env "$STD" -w; wait "$HOLD" 2>/dev/null || true; }
 # Session 0's service manager, as on an installed system (wex-session0-services.service starts it at boot): a session
 # forwards service calls to it (F1) and fails them while it is not running, never serving them itself. A program of
