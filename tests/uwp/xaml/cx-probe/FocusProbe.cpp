@@ -79,7 +79,7 @@ bool XamlProbe::RunFocusSession()
 {
     auto folder = Windows::Storage::ApplicationData::Current->LocalFolder->Path;
     String^ kind = nullptr;
-    for (auto k : { L"plain", L"dialog", L"popup", L"dialogtwo", L"dialogagain", L"dialogcancel", L"dialoglate", L"dialogrefuse" })
+    for (auto k : { L"plain", L"dialog", L"popup", L"dialogtwo", L"dialogagain", L"dialogcancel", L"dialoglate", L"dialogrefuse", L"dialogpool", L"dialogdefer" })
         if (GetFileAttributesW((folder + L"\\focus" + ref new String(k) + L".txt")->Data()) != INVALID_FILE_ATTRIBUTES) kind = ref new String(k);
     if (!kind) return false;
     name = L"focus" + kind;
@@ -97,7 +97,7 @@ bool XamlProbe::RunFocusSession()
     root->Children->Append(box);
     root->Loaded += ref new RoutedEventHandler([kind, root](Object^, RoutedEventArgs^)
     {
-        if (kind == L"dialog" || kind == L"dialogtwo" || kind == L"dialogagain" || kind == L"dialogcancel" || kind == L"dialoglate" || kind == L"dialogrefuse")
+        if (kind == L"dialog" || kind == L"dialogtwo" || kind == L"dialogagain" || kind == L"dialogcancel" || kind == L"dialoglate" || kind == L"dialogrefuse" || kind == L"dialogpool" || kind == L"dialogdefer")
         {
             dialog = ref new ContentDialog();
             dialog->Title = L"a dialog at start";
@@ -105,13 +105,32 @@ bool XamlProbe::RunFocusSession()
             inner->Name = L"dialogbox";
             dialog->Content = inner;
             dialog->PrimaryButtonText = L"OK";
-            /* dialogcancel, dialogrefuse: the first close refused by the application */
-            if (kind == L"dialogcancel" || kind == L"dialogrefuse")
+            /* dialogcancel, dialogrefuse, dialogpool: the first close refused by the application */
+            if (kind == L"dialogcancel" || kind == L"dialogrefuse" || kind == L"dialogpool")
                 dialog->Closing += ref new TypedEventHandler<ContentDialog^, ContentDialogClosingEventArgs^>([](ContentDialog^, ContentDialogClosingEventArgs^ args)
                 {
                     ++closings;
                     Log(name + L" closing " + closings.ToString() + (closings == 1 ? L": refused" : L": let close"));
                     if (closings == 1) args->Cancel = true;
+                });
+            /* dialogdefer: the close waits for a deferral completed a second later */
+            if (kind == L"dialogdefer")
+                dialog->Closing += ref new TypedEventHandler<ContentDialog^, ContentDialogClosingEventArgs^>([](ContentDialog^, ContentDialogClosingEventArgs^ args)
+                {
+                    ++closings;
+                    Log(name + L" closing " + closings.ToString() + L": deferred");
+                    auto deferral = args->GetDeferral();
+                    auto later = ref new DispatcherTimer();
+                    TimeSpan second;
+                    second.Duration = 10000000;
+                    later->Interval = second;
+                    later->Tick += ref new EventHandler<Object^>([deferral, later](Object^, Object^)
+                    {
+                        later->Stop();
+                        Log(name + L" deferral completed: status " + (lastShown ? ((int)lastShown->Status).ToString() : L"-"));
+                        deferral->Complete();
+                    });
+                    later->Start();
                 });
             ShowDialog();
             /* Windows: one dialog open at a time; a second, another object, is refused */
@@ -166,8 +185,29 @@ bool XamlProbe::RunFocusSession()
             Log(name + L" hidden once: status " + ((int)lastShown->Status).ToString());
             ShowOther(L"after the refused hide");
         }
+        /* dialogpool: the operation canceled from a thread pool task (a C++/WinRT application's way); a second dialog at 3 s */
+        if (ticks == 2 && name == L"focusdialogpool" && lastShown)
+        {
+            auto operation = lastShown;
+            Windows::System::Threading::ThreadPool::RunAsync(ref new Windows::System::Threading::WorkItemHandler([operation](IAsyncAction^)
+            {
+                try
+                {
+                    operation->Cancel();
+                    Log(name + L" canceled from the pool: status " + ((int)operation->Status).ToString());
+                }
+                catch (Exception^ e) { Log(name + L" cancel from the pool failed: " + e->HResult.ToString()); }
+            }));
+        }
+        if (ticks == 3 && name == L"focusdialogpool") ShowOther(L"after the pool's cancel");
+        /* dialogdefer: Hide; the close completes when the deferral does, a second later */
+        if (ticks == 2 && name == L"focusdialogdefer" && lastShown)
+        {
+            dialog->Hide();
+            Log(name + L" hidden: status " + ((int)lastShown->Status).ToString());
+        }
         if (ticks == 3) Log(name + L" after 3 s: " + Focused());
-        if (ticks == 3 && (name == L"focusdialogcancel" || name == L"focusdialogrefuse") && lastShown) Log(name + L" status after 3 s " + ((int)lastShown->Status).ToString());
+        if (ticks == 3 && (name == L"focusdialogcancel" || name == L"focusdialogrefuse" || name == L"focusdialogpool" || name == L"focusdialogdefer") && lastShown) Log(name + L" status after 3 s " + ((int)lastShown->Status).ToString());
         /* dialoglate: a handler set after the dialog closed: does it run within the assignment? */
         if (ticks == 5 && name == L"focusdialoglate" && lastShown)
         {

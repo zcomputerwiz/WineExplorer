@@ -75,7 +75,7 @@ Uno (`D:\DeepThought\uno-xbg`, branches pushed) and WineExplorer (`claude/xaml-*
 | `wex/wrap-grid` | 9398303d | `claude/xaml-wrap-grid` | fd10c2a9 | BXAML-23: GO with C1-C3; all done (C2 numbers in the row) |
 | `wex/gridview-tiles` | 075a9d90 | `claude/xaml-gridview-tiles` | fe5fa4b0 | BXAML-20: untested on Wine (pictures to compare) |
 | `wex/start-focus` | 257b1277 | | | BXAML-24 |
-| `wex/composition-target` | ef9276dc | `claude/xaml-probe-start` | see the branch | BXAML-24..27 (GO; N1-N3 GO; C1 fixed here), BXAML-30, 31 fixed; probe 1.0.61.0 |
+| `wex/composition-target` | 07411c3c | `claude/xaml-probe-start` | see the branch | BXAML-24..27, 30, 31 (GO; review F1-F3 fixed here); probe 1.0.63.0 |
 
 Left, in order: BXAML-20 pictures on Wine (the guest's pictures sit in a subfolder `rs-png.sh` does not read);
 the focus state a dialog's element reports (Wine "by pointer") and a `Popup` at start against Windows 10, when the lab
@@ -95,6 +95,14 @@ again; no snapshot was restored. `D:\VirtualBox_VMs\Copilot-Win10-B\Logs\VBox.lo
 meditation or error before the requested power-off. VM: 6 GB, 4 CPUs, `vboxsvga`, 128 MB VRAM, 3D off, NEM (Hyper-V)
 backend. Not looked into further: the 1,000-tile numbers are enough for BXAML-29. Also: a command typed into the Run
 box after boot (`vmrun.ps1`) can be lost; `bigvm-1217.ps1` now retries until the guest script's progress file appears.
+
+Later on 2026-12-19, without `bigtiles5000` (VirtualBox 7.2.20r175154): a fourth clock-stopped hang (Run box
+frozen with the command half sent; host load 5 % before the run), one run whose every scancode failed ("Failed to
+send a scancode"), then a good run. An offline snapshot was taken after it (`xaml-probe-good-20261219`, VM off);
+`bigvm-1217.ps1` restores it before each session, logs the VirtualBox version and host load, and powers the VM
+off at the end. The next run, from that snapshot, hung again: the clock stopped at boot plus about four minutes,
+before the Run box took the command (host load 7 % at the start, 52 % at the end, while the guest ran). Reported to
+the Orchestrator, who decides on a rebuild.
 
 ## Open decisions for the owner
 

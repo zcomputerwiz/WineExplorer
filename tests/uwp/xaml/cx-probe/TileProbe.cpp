@@ -65,6 +65,14 @@ bool XamlProbe::RunTileSession()
     auto root = ref new Grid();
     views = ref new Platform::Array<GridView^>(3);
     for (int i = 0; i < 3; i++) root->Children->Append(views[i] = Tiles(i));
+    /* a plain button after the tiles, away from them: its focus rectangle after a tile's (its own 2 px and 1 px) */
+    auto after = ref new Button();
+    after->Name = L"after";
+    after->Content = L"after the tiles";
+    after->HorizontalAlignment = HorizontalAlignment::Left;
+    after->VerticalAlignment = VerticalAlignment::Bottom;
+    after->Margin = Thickness(20);
+    root->Children->Append(after);
     Window::Current->Content = root;
     Window::Current->CoreWindow->KeyUp += ref new TypedEventHandler<Windows::UI::Core::CoreWindow^, Windows::UI::Core::KeyEventArgs^>(
         [](Windows::UI::Core::CoreWindow^, Windows::UI::Core::KeyEventArgs^ e) { if (e->VirtualKey == Windows::System::VirtualKey::Escape) End(); });
