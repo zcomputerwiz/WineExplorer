@@ -109,6 +109,18 @@ if [ "$ACTION" = "apply" ] && ! getent group "$MACHINE_GROUP" >/dev/null 2>&1; t
     echo "Creating system group $MACHINE_GROUP..."
     groupadd --system "$MACHINE_GROUP"
 fi
+# The system group reads and writes the machine's hives, which hold what users may not read (SYSTEM's and the machine's
+# keys and passwords, KNOWN_BUGS BXSRV-14), and everything else of the machine root. Session 0's account is the only one
+# in it; a person in the group, as a member or as the primary group, would have all of that, so the setup stops.
+if [ "$ACTION" = "apply" ]; then
+    machine_gid="$(getent group "$MACHINE_GROUP" | cut -d: -f3)"
+    group_others="$({ getent group | awk -F: -v gid="$machine_gid" '$3 == gid { print $4 }' | tr , '\n'
+                      getent group "$MACHINE_GROUP" | cut -d: -f4 | tr , '\n'
+                      getent passwd | awk -F: -v gid="$machine_gid" '$4 == gid { print $1 }'; } |
+                    awk -v own="${WEX_SESSION0_USER:-wexsys}" '$0 != "" && $0 != own && !seen[$0]++' | tr '\n' ' ')"
+    [ -z "$group_others" ] || die "only session 0's account may be in the group $MACHINE_GROUP, which can read the machine's \
+secrets; take these accounts out of it first: ${group_others% }"
+fi
 if [ "$ACTION" = "apply" ]; then
     mkdir -p -- "$BACKUP_ROOT"
     install -d -m 0700 -o root -g root -- "$BACKUP_DIR"
@@ -420,7 +432,9 @@ fi
 # root:sudo machine root (setup --update): everything below the root is made root:$MACHINE_GROUP, files that a
 # desktop administrator created or owns included, and every extended ACL entry (g:sudo:rwX, user entries) is
 # dropped before the entries for $MACHINE_GROUP are set. Running it again changes nothing.
-# Result: root:$MACHINE_GROUP, setgid 2775 on dirs, 664 on regular files, 775 on .exe/.dll, and default ACL
+# Result: root:$MACHINE_GROUP, setgid 2775 on dirs, 664 on regular files, 775 on .exe/.dll, 660 on the three hives
+# (users may not read them: HKLM and session 0's HKCU hold keys and passwords, KNOWN_BUGS BXSRV-14; session 0 saves them
+# with the same mode), and default ACL
 # g:$MACHINE_GROUP:rwX so files created with the effective group $MACHINE_GROUP (wex-sysrun) stay group-writable
 # regardless of the umask. No desktop user is in $MACHINE_GROUP, so desktop users cannot write the machine root.
 OLD_GROUP="$(stat -c '%G' -- "$MACHINE_ROOT")"
@@ -574,7 +588,8 @@ def fix(dirfd, name, rel, kind):
             mode = 0o1777 if rel in SHARED else 0o2775
             named = 7
         elif kind == 'hive':
-            mode, named = 0o664, 6
+            # no access for others: a user reads the machine's registry through the servers, which check it
+            mode, named = 0o660, 6
         elif kind == 'private':
             # the event logs (docs/EVENTLOG_DESIGN.md, "Storage"): session 0's service writes them through the system
             # group; no desktop user reads them directly

@@ -45,7 +45,7 @@ useradd -M -N -s /bin/bash -G sudo "$DESKTOP_USER"
 run_setup()
 {
     WEX_MACHINE_ROOT="$FIXTURE" WEX_SKEL_PFX="$SKEL" WEX_MACHINE_GROUP="$GROUP" \
-        WEX_BACKUP_DIR="$BACKUPS" WEX_SKIP_WINEBOOT=1 WEX_SYSRUN_ENABLE=0 WEX_SESSION0=0 WEX_ELEVATION=0 bash "$SETUP" "$@"
+        WEX_SESSION0_USER="$IN_USER" WEX_BACKUP_DIR="$BACKUPS" WEX_SKIP_WINEBOOT=1 WEX_SYSRUN_ENABLE=0 WEX_SESSION0=0 WEX_ELEVATION=0 bash "$SETUP" "$@"
 }
 
 # Fixture with non-default owner, mode and ACL state on the root, a nested dir, files with an
@@ -212,7 +212,7 @@ setfacl -d -m g:sudo:rwX "$FIX2"
 run_setup2()
 {
     WEX_MACHINE_ROOT="$FIX2" WEX_SKEL_PFX="$SKEL" WEX_MACHINE_GROUP="$GROUP2" \
-        WEX_BACKUP_DIR="$FIX2-backup" WEX_SKIP_WINEBOOT=1 WEX_SYSRUN_ENABLE=0 WEX_SESSION0=0 WEX_ELEVATION=0 bash "$SETUP" "$@"
+        WEX_BACKUP_DIR="$FIX2-backup" WEX_SKIP_WINEBOOT=1 WEX_SYSRUN_ENABLE=0 WEX_SESSION0="${WEX_SESSION0:-0}" WEX_ELEVATION=0 bash "$SETUP" "$@"
 }
 ! getent group "$GROUP2" >/dev/null || fail "test group $GROUP2 exists before the run"
 run_setup2 --update >/tmp/b3-mig-$$.log 2>&1 || { cat /tmp/b3-mig-$$.log; fail "migration failed"; }
@@ -229,9 +229,25 @@ TEMPDIR="$FIX2/drive_c/users/wexsetup/AppData/Local/Temp"
 [ -d "$TEMPDIR" ] || fail "session 0's TEMP directory (users/wexsetup/AppData/Local/Temp) is missing"
 case "$(getfacl -p "$TEMPDIR" 2>/dev/null)" in *"group:$GROUP2:rwx"*) ;; *) fail "session 0's TEMP directory has no g:$GROUP2:rwx ACL" ;; esac
 echo "b3_session0_temp_directory=PASS"
-[ "$(stat -c '%a' "$FIX2/system.reg")" = "664" ] && [ "$(stat -c '%a' "$FIX2/userdef.reg")" = "664" ] ||
-    fail "hive modes are not 664"
-[ "$(stat -c '%a' "$FIX2/user.reg")" = "664" ] || fail "session 0's user.reg is not 664 (its account cannot save it)"
+# 660: session 0's account (the group) saves them, users may not read them (KNOWN_BUGS BXSRV-14)
+for f in system.reg userdef.reg user.reg; do
+    [ "$(stat -c '%a %U:%G' "$FIX2/$f")" = "660 root:$GROUP2" ] ||
+        fail "$f is $(stat -c '%a %U:%G' "$FIX2/$f"), not 660 root:$GROUP2"
+    ! runuser -u nobody -- cat "$FIX2/$f" >/dev/null 2>&1 || fail "a user can read $f"
+done
+# only session 0's account may be in the system group, as a member or with it as the primary group (BXSRV-14)
+other="wexb3o$$"
+for how in "-G $GROUP2" "-N -g $GROUP2"; do
+    # shellcheck disable=SC2086
+    useradd -M $how -s /usr/sbin/nologin "$other"
+    out="$(run_setup2 --update 2>&1)" && rc=0 || rc=$?
+    out2="$(WEX_SESSION0_USER="$other" run_setup2 --update 2>&1)" && rc2=0 || rc2=$?
+    userdel "$other"
+    [ "$rc" != 0 ] && grep -q "only session 0's account may be in the group $GROUP2," <<<"$out" && grep -q "first: $other\$" <<<"$out" ||
+        fail "setup did not refuse an account in the system group (useradd $how, status $rc): $out"
+    [ "$rc2" = 0 ] || fail "setup refused session 0's own account in the system group (useradd $how): $out2"
+done
+echo "b3_hives_660_and_no_other_account_in_the_group=PASS"
 case "$(getfacl -p "$FIX2/user.reg" 2>/dev/null)" in *"group:$GROUP2:rw-"*) ;; *) fail "user.reg has no g:$GROUP2:rw ACL" ;; esac
 OUT="$(runuser -u "$DESKTOP_USER" -- bash -c 'echo x >> "$1"' _ "$FIX2/user.reg" 2>&1 || true)"
 case "$OUT" in *"Permission denied"*) ;; *) fail "after migration the desktop administrator can write user.reg: $OUT" ;; esac
@@ -325,6 +341,7 @@ echo "b3_update_themes_not_nested=PASS"
 # group-writable (2770, default ACL for the system group), and empty. A link in place of the directory is refused.
 S0USER="wexs0t$$"
 useradd --system -g "$GROUP2" -M -s /usr/sbin/nologin "$S0USER"
+export WEX_SESSION0_USER="$S0USER"   # for every later run: the only account setup accepts in the system group
 GPD="$FIX2/drive_c/windows/system32/GroupPolicy"
 mkdir -p "$GPD/Machine/Microsoft/Windows NT/SecEdit" "$GPD/Archive" "$GPD/Spool"
 printf 'x' > "$GPD/Machine/Registry.pol"; printf 'x' > "$GPD/Refresh"; printf 'stale' > "$GPD/Spool/Machine.Registry.pol"

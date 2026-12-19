@@ -11182,3 +11182,19 @@ Wine branch `claude/hku-routing` (on `claude/hive-old-copy`); design `docs/REGIS
 - Not covered: values and notifications on a handle of the hive opened before the hand-over; `reg save HKU\<SID>`, which
   fails as `reg save HKCU` does.
 - Test: `s0_hku` in `scripts/test_sysrun_server.sh`, with `scripts/hku-routing-probe.c`.
+
+## server: the machine's hives are never readable by users (BXSRV-14, 2026-12-17)
+
+`server/registry.c`; Wine branch `claude/hive-file-modes`. WineExplorer's own: stock Wine has no shared machine root.
+
+- `do_save_branch`: session 0's server saves its own hives (the machine root's `system.reg`, `userdef.reg` and its
+  `user.reg`) with mode 0660 always, where it kept the old file's mode (0664 for a new file). A file left 0664 by an older
+  setup, or set so by hand, is 0660 after the next save. Plain prefixes keep the stock rule.
+- `load_init_registry_from_file`: a hive that is a link to a file that exists but cannot be opened (the prefix's links
+  into the machine root, whatever root sysrun.conf names, or none if it is invalid) ends the server ("cannot open the machine hive PATH: REASON"), where it was taken as missing and the server ran on an empty HKLM.
+  That happens to a server that the launcher did not start (it refused, or the prefix is not the user's `~/.wine`): only
+  the system group may read the files now.
+- Why: the files held what the registry's descriptors keep from users (machine key sets, SYSTEM's stored credentials);
+  setup makes them 0660 of the system group, and the launcher reads the two Winlogon values the session scripts need.
+- Test: `c2_hive_modes` in `scripts/test_sysrun_server.sh`; `scripts/test_wex_sysrun.sh` (`winlogon-values`, the logon
+  with a kiosk shell); `scripts/test_b3_machine_root.sh`.
