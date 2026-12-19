@@ -75,7 +75,7 @@ Uno (`D:\DeepThought\uno-xbg`, branches pushed) and WineExplorer (`claude/xaml-*
 | `wex/wrap-grid` | 9398303d | `claude/xaml-wrap-grid` | fd10c2a9 | BXAML-23: GO with C1-C3; all done (C2 numbers in the row) |
 | `wex/gridview-tiles` | 075a9d90 | `claude/xaml-gridview-tiles` | fe5fa4b0 | BXAML-20: untested on Wine (pictures to compare) |
 | `wex/start-focus` | 257b1277 | | | BXAML-24 |
-| `wex/composition-target` | 405e3df8 | `claude/xaml-probe-start` | see the branch | BXAML-24 review round, 25/26/27 (25 GO; 24, 26, 27 at re-check); probe 1.0.59.0 |
+| `wex/composition-target` | ef9276dc | `claude/xaml-probe-start` | see the branch | BXAML-24..27 (GO; N1-N3 GO; C1 fixed here), BXAML-30, 31 fixed; probe 1.0.61.0 |
 
 Left, in order: BXAML-20 pictures on Wine (the guest's pictures sit in a subfolder `rs-png.sh` does not read);
 the focus state a dialog's element reports (Wine "by pointer") and a `Popup` at start against Windows 10, when the lab

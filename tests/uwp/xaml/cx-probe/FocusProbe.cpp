@@ -79,7 +79,7 @@ bool XamlProbe::RunFocusSession()
 {
     auto folder = Windows::Storage::ApplicationData::Current->LocalFolder->Path;
     String^ kind = nullptr;
-    for (auto k : { L"plain", L"dialog", L"popup", L"dialogtwo", L"dialogagain", L"dialogcancel", L"dialoglate" })
+    for (auto k : { L"plain", L"dialog", L"popup", L"dialogtwo", L"dialogagain", L"dialogcancel", L"dialoglate", L"dialogrefuse" })
         if (GetFileAttributesW((folder + L"\\focus" + ref new String(k) + L".txt")->Data()) != INVALID_FILE_ATTRIBUTES) kind = ref new String(k);
     if (!kind) return false;
     name = L"focus" + kind;
@@ -97,7 +97,7 @@ bool XamlProbe::RunFocusSession()
     root->Children->Append(box);
     root->Loaded += ref new RoutedEventHandler([kind, root](Object^, RoutedEventArgs^)
     {
-        if (kind == L"dialog" || kind == L"dialogtwo" || kind == L"dialogagain" || kind == L"dialogcancel" || kind == L"dialoglate")
+        if (kind == L"dialog" || kind == L"dialogtwo" || kind == L"dialogagain" || kind == L"dialogcancel" || kind == L"dialoglate" || kind == L"dialogrefuse")
         {
             dialog = ref new ContentDialog();
             dialog->Title = L"a dialog at start";
@@ -105,8 +105,8 @@ bool XamlProbe::RunFocusSession()
             inner->Name = L"dialogbox";
             dialog->Content = inner;
             dialog->PrimaryButtonText = L"OK";
-            /* dialogcancel: the first close refused by the application */
-            if (kind == L"dialogcancel")
+            /* dialogcancel, dialogrefuse: the first close refused by the application */
+            if (kind == L"dialogcancel" || kind == L"dialogrefuse")
                 dialog->Closing += ref new TypedEventHandler<ContentDialog^, ContentDialogClosingEventArgs^>([](ContentDialog^, ContentDialogClosingEventArgs^ args)
                 {
                     ++closings;
@@ -159,8 +159,15 @@ bool XamlProbe::RunFocusSession()
             Log(name + L" canceled: status " + ((int)lastShown->Status).ToString());
             ShowOther(L"after the cancel");
         }
+        /* dialogrefuse: the first Hide refused by the Closing handler; the one at 4 s closes it */
+        if (ticks == 2 && name == L"focusdialogrefuse" && lastShown)
+        {
+            dialog->Hide();
+            Log(name + L" hidden once: status " + ((int)lastShown->Status).ToString());
+            ShowOther(L"after the refused hide");
+        }
         if (ticks == 3) Log(name + L" after 3 s: " + Focused());
-        if (ticks == 3 && name == L"focusdialogcancel" && lastShown) Log(name + L" status after 3 s " + ((int)lastShown->Status).ToString());
+        if (ticks == 3 && (name == L"focusdialogcancel" || name == L"focusdialogrefuse") && lastShown) Log(name + L" status after 3 s " + ((int)lastShown->Status).ToString());
         /* dialoglate: a handler set after the dialog closed: does it run within the assignment? */
         if (ticks == 5 && name == L"focusdialoglate" && lastShown)
         {
