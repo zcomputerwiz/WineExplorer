@@ -16,6 +16,7 @@ static ListViewBase^ view;
 static DispatcherTimer^ timer;
 static LARGE_INTEGER started;
 static int step, count;
+static bool laidOut;
 static EventRegistrationToken frame;
 static String^ name;
 
@@ -54,6 +55,8 @@ static String^ Made()
 
 static void Step(Object^, Object^)
 {
+    /* the scroll only once the first layout is done: the next tick */
+    if (!laidOut) return;
     if (step++ == 0)
     {
         Log(name + L" == scroll to the end");
@@ -96,15 +99,24 @@ bool XamlProbe::RunBigSession()
     root->Children->Append(view);
     Window::Current->Content = root;
     Window::Current->Activate();
-    frame = Media::CompositionTarget::Rendering += ref new EventHandler<Object^>([](Object^, Object^)
+    /* XamlShim may not have CompositionTarget: the session goes on without the first frame */
+    try
     {
-        Media::CompositionTarget::Rendering -= frame;
-        Log(name + L" first frame after " + Since());
-    });
+        frame = Media::CompositionTarget::Rendering += ref new EventHandler<Object^>([](Object^, Object^)
+        {
+            Media::CompositionTarget::Rendering -= frame;
+            Log(name + L" first frame after " + Since());
+        });
+    }
+    catch (Exception^ e)
+    {
+        Log(name + L" no CompositionTarget.Rendering: " + e->HResult.ToString());
+    }
     view->Dispatcher->RunAsync(Windows::UI::Core::CoreDispatcherPriority::Low, ref new Windows::UI::Core::DispatchedHandler([]
     {
         view->UpdateLayout();
         Log(name + L" laid out after " + Since() + L", " + Made());
+        laidOut = true;
     }));
 
     timer = ref new DispatcherTimer();

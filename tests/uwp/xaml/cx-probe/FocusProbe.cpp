@@ -56,7 +56,13 @@ bool XamlProbe::RunFocusSession()
             inner->Name = L"dialogbox";
             dialog->Content = inner;
             dialog->PrimaryButtonText = L"OK";
-            dialog->ShowAsync();
+            auto shown = dialog->ShowAsync();
+            shown->Completed = ref new AsyncOperationCompletedHandler<ContentDialogResult>([](IAsyncOperation<ContentDialogResult>^ operation, AsyncStatus status)
+            {
+                String^ result = L"none";
+                try { result = ((int)operation->GetResults()).ToString(); } catch (Exception^ e) { result = L"error " + e->HResult.ToString(); }
+                Log(name + L" dialog closed: status " + ((int)status).ToString() + L", result " + result);
+            });
         }
         else if (kind == L"popup")
         {
@@ -82,9 +88,10 @@ bool XamlProbe::RunFocusSession()
     timer->Tick += ref new EventHandler<Object^>([](Object^, Object^)
     {
         if (++ticks == 3) Log(name + L" after 3 s: " + Focused());
-        if (ticks < 4) return;
+        /* the dialog hidden a second before the end, so that its operation completes */
+        if (ticks == 4 && dialog) dialog->Hide();
+        if (ticks < 5) return;
         timer->Stop();
-        if (dialog) dialog->Hide();
         Log(name + L" exit");
         Application::Current->Exit();
     });
