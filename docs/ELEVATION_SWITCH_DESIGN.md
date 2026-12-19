@@ -144,10 +144,14 @@ records the value (`session0.elevation`) and tells systemd it is ready only then
     yet). It records the new value first, then, on a change, ends every launcher-started wineserver (effective or
     saved group the system group) of an account other than root and session 0's that started before this session 0's
     process:
-    - in a graphical session of the display manager (logind `Type` x11, wayland or mir), the session, with `loginctl
-      terminate-session`, as Log Off does;
-    - in any other session (ssh, a tty, an administrator's sudo shell) or in none, only the server (SIGTERM, SIGKILL
-      after 10 s): the session itself is not the switch's business;
+    - in a graphical session of the server's own user, the session, with `loginctl terminate-session`, as Log Off
+      does, so that no desktop stays frozen. Graphical: logind `Type` x11, wayland or mir; or a type that is not set
+      ("unspecified", or no answer within 5 s, as with xrdp-sesman or some autologin setups) with a seat or a display
+      manager's PAM service (lightdm, gdm, sddm, xrdp-sesman and their autologin services). The session's `User` must
+      be the server's uid: a cgroup is inherited, so another account's server started from someone's terminal with
+      `sudo -u` or `su` sits in that someone's session, which must not end (each property is asked in its own call);
+    - in any other session (ssh, also with X forwarding; a tty; another account's session) or in none, only the server
+      (SIGTERM, SIGKILL after 10 s): the session itself is not the switch's business;
     - each pid is checked again (start time and owner) just before it is signalled, as one session's end can take
       several servers with it.
     A server that started after session 0 took the new value and stays. A logon that was still waiting for session 0

@@ -1792,7 +1792,43 @@ grep -q 'not this session 0 process' <<<"$OUT" && [ ! -e "$SWITCH_APPLIED" ] && 
     { echo "$OUT" >&2; ls -l "$SWITCH_APPLIED" >&2; fail "BXSRV-18: root's step acted on a record that is not this session 0's"; }
 ok c2_switch_step_untrusted_record_ends_nothing
 kill "$HOLD" 2>/dev/null || true; wait "$HOLD" 2>/dev/null || true; HOLD=
-rm -f "$SWITCH_APPLIED"
+# Which session goes: the suite has no logind sessions, so a fake loginctl answers for "session 9", in which the step
+# is told every server is (WEX_LOGINCTL, WEX_SWITCH_SESSION); it logs the sessions it is asked to end and ends none.
+# F1: the session belongs to another account (the std server was started from the admin's terminal with sudo): only
+# the server ends. F2: the std user's own session whose type is not set, from xrdp's PAM service: the session ends
+# (here the step then kills the server, which the fake session did not take with it).
+cat > "$ROOT/fake-loginctl" <<'EOF'
+#!/bin/sh
+case "$1" in
+    show-session)
+        case "$3" in User) echo "$FAKE_USER" ;; Type) echo "$FAKE_TYPE" ;; Seat) echo "$FAKE_SEAT" ;; Service) echo "$FAKE_SERVICE" ;; esac ;;
+    terminate-session) echo "terminate $2" >> "$FAKE_LOG" ;;
+esac
+EOF
+chmod 755 "$ROOT/fake-loginctl"
+switch_case() {   # LABEL USER TYPE SEAT SERVICE: an older std session, then root's step with the fake session 9
+    elev_hold "$1"
+    s0_stop; s0_start
+    sleep 3
+    pgrep -u "$STD" -x wineserver >/dev/null || { elev_hold_evidence; fail "BXSRV-18 ($1): the session did not survive a restart with the same value"; }
+    echo 1 > "$SWITCH_APPLIED"; : > "$ROOT/fake-loginctl.log"
+    OUT="$(WEX_MACHINE_ROOT="$M" WEX_SWITCH_APPLIED="$SWITCH_APPLIED" WEX_SESSION0_PID="$(S0PID)" \
+        WEX_LOGINCTL="$ROOT/fake-loginctl" WEX_SWITCH_SESSION=9 FAKE_LOG="$ROOT/fake-loginctl.log" \
+        FAKE_USER="$2" FAKE_TYPE="$3" FAKE_SEAT="$4" FAKE_SERVICE="$5" bash "$SRC/scripts/wex-session0-switch.sh" 2>&1)"
+    echo "$OUT"
+}
+switch_case "F1, another account's session" "$(id -u "$ADM")" x11 seat0 lightdm
+[ ! -s "$ROOT/fake-loginctl.log" ] && grep -q "ended the server .* of uid $(id -u "$STD") (in session 9: the session of uid $(id -u "$ADM"))" <<<"$OUT" &&
+    user_server_gone "$STD" ||
+    { cat "$ROOT/fake-loginctl.log" >&2; elev_hold_evidence; fail "BXSRV-18 F1: root's step ended a session of another account for the std user's server"; }
+kill "$HOLD" 2>/dev/null || true; wait "$HOLD" 2>/dev/null || true; HOLD=
+ok c2_switch_step_never_ends_another_accounts_session
+switch_case "F2, a session without a type" "$(id -u "$STD")" unspecified "" xrdp-sesman
+grep -qx 'terminate 9' "$ROOT/fake-loginctl.log" && grep -q 'ended the graphical session 9 of uid' <<<"$OUT" && user_server_gone "$STD" ||
+    { cat "$ROOT/fake-loginctl.log" >&2; elev_hold_evidence; fail "BXSRV-18 F2: root's step did not end the user's own session whose type is not set"; }
+kill "$HOLD" 2>/dev/null || true; wait "$HOLD" 2>/dev/null || true; HOLD=
+ok c2_switch_step_ends_own_session_without_type
+rm -f "$SWITCH_APPLIED" "$ROOT/fake-loginctl" "$ROOT/fake-loginctl.log"
 trap section_dump EXIT
 
 # back to enforced, as the next sections need it

@@ -11,9 +11,10 @@
 # wineserver (its effective or saved group is the system group) of an account other than root and session 0's that
 # started before this session 0's process. That includes a logon that was still waiting for session 0 while it was
 # down (its server is older): it ends too.
-# - A server in a graphical session of the display manager (logind Type x11, wayland or mir) ends with its session
-#   (loginctl terminate-session, as Log Off does). In any other session (ssh, a tty, a sudo shell), or in none, only
-#   the server is ended (SIGTERM, then SIGKILL after 10 s): the session itself is not the switch's business.
+# - A server in a graphical session of its own user (logind Type x11, wayland or mir; or a type not set, with a seat
+#   or a display manager's PAM service) ends with its session (loginctl terminate-session, as Log Off does), so that
+#   the desktop does not stay frozen. In any other session (ssh, a tty, another user's session it was started from
+#   with sudo or su), or in none, only the server is ended (SIGTERM, then SIGKILL after 10 s).
 # - Session 0 cannot do this: its account must not signal other accounts' processes, and it stays below Linux root.
 # - Servers that relink end by themselves on the mismatch (B84); this step covers those that do not link again. The
 #   applied value is recorded before anything is ended, so a step that is killed halfway does not end sessions again at
@@ -23,7 +24,8 @@
 #
 # Usage: wex-session0-switch.sh   (root only; ends with 0 also when it ends nothing, so the unit goes on; the unit
 #   caps it with timeout(1))
-# Test hooks: WEX_MACHINE_ROOT, WEX_SWITCH_APPLIED, WEX_SYSRUN_CONF, WEX_SESSION0_PID, WEX_SWITCH_NO_LOGIND=1.
+# Test hooks: WEX_MACHINE_ROOT, WEX_SWITCH_APPLIED, WEX_SYSRUN_CONF, WEX_SESSION0_PID, WEX_SWITCH_NO_LOGIND=1,
+#   WEX_LOGINCTL (a fake loginctl) with WEX_SWITCH_SESSION (the session every server is taken to be in).
 PATH=/usr/sbin:/usr/bin:/sbin:/bin
 export PATH
 
@@ -91,25 +93,48 @@ old_servers() {
         [ "$start" -lt "$S0_START" ] && echo "$p:$start:$uid"
     done
 }
+# one property of a logind session (one property per call: with several, --value prints them in D-Bus order)
+LOGINCTL=${WEX_LOGINCTL:-loginctl}
+prop() { timeout 5 $LOGINCTL show-session -p "$2" --value "$1" 2>/dev/null; }
+# the display managers' PAM services, for sessions that do not say their type
+GRAPHICAL_SERVICES=" lightdm lightdm-autologin gdm-password gdm-autologin gdm-fingerprint gdm-smartcard sddm sddm-autologin xrdp-sesman "
+# SESSION is a graphical session of the server's own user UID (F1: the cgroup is inherited, so a server of another
+# account started from someone's terminal with sudo or su sits in that someone's session, which must not end). A
+# session is graphical by its type (x11, wayland, mir), or, when the type is not set ("unspecified", or no answer:
+# F2), by a seat or a display manager's PAM service. An ssh session with X forwarding (tty, sshd) is not. DESC says
+# what was found.
+graphical() {
+    local sess=$1 uid=$2 user type seat service
+    DESC=
+    [ -n "$sess" ] || return 1
+    user=$(prop "$sess" User)
+    [ "$user" = "$uid" ] || { DESC="the session of uid ${user:-unknown}"; return 1; }
+    type=$(prop "$sess" Type)
+    DESC="type ${type:-unknown}"
+    case "$type" in x11|wayland|mir) return 0 ;; unspecified|"") ;; *) return 1 ;; esac
+    seat=$(prop "$sess" Seat)
+    service=$(prop "$sess" Service)
+    DESC="$DESC, seat ${seat:-none}, service ${service:-unknown}"
+    [ -n "$seat" ] && return 0
+    case "$GRAPHICAL_SERVICES" in *" $service "*) [ -n "$service" ] && return 0 ;; esac
+    return 1
+}
 # the process is still the one selected (E1: the pid may have ended and been reused meanwhile)
 same() { [ "$(start_of "$1" 2>/dev/null)" = "$2" ] && [ "$(stat -c %u "/proc/$1" 2>/dev/null)" = "$3" ]; }
 
 SELECTED=$(old_servers)
 for e in $SELECTED; do
     IFS=: read -r p start uid <<<"$e"
-    sess=$(sed -n 's/.*\/session-\([^/]*\)\.scope$/\1/p' "/proc/$p/cgroup" 2>/dev/null | head -n 1)
-    type=
-    [ -z "$sess" ] || [ "${WEX_SWITCH_NO_LOGIND:-0}" = 1 ] ||
-        type=$(timeout 5 loginctl show-session -p Type --value "$sess" 2>/dev/null)
+    sess=${WEX_SWITCH_SESSION:-$(sed -n 's/.*\/session-\([^/]*\)\.scope$/\1/p' "/proc/$p/cgroup" 2>/dev/null | head -n 1)}
+    [ "${WEX_SWITCH_NO_LOGIND:-0}" != 1 ] || sess=
+    why=
+    graphical "$sess" "$uid" && why=graphical
     same "$p" "$start" "$uid" || continue   # ended with an earlier session, or no longer this server
-    case "$type" in
-        x11|wayland|mir)
-            if timeout 5 loginctl terminate-session "$sess" 2>/dev/null; then
-                say "ended the $type session $sess of uid $uid (server $p)"; continue
-            fi ;;
-    esac
+    if [ -n "$why" ] && timeout 5 $LOGINCTL terminate-session "$sess" 2>/dev/null; then
+        say "ended the graphical session $sess of uid $uid (server $p; $DESC)"; continue
+    fi
     where="in no logind session"
-    [ -z "$sess" ] || where="in session $sess${type:+ ($type)}"
+    [ -z "$sess" ] || where="in session $sess: $DESC"
     same "$p" "$start" "$uid" && kill -TERM "$p" 2>/dev/null && say "ended the server $p of uid $uid ($where)"
 done
 # what is left of them after 10 s is killed
