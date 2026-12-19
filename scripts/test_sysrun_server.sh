@@ -326,6 +326,38 @@ sec_planned()   # NAME: the section has passed, or will run as far as is known n
 }
 sec_planned_any() { local sec_n; for sec_n; do [ -n "${SEC_RES[$sec_n]:-}" ] || ! sec_planned "$sec_n" || return 0; done; return 1; }
 
+# Capture on failure, in every run (owner's rule: instrument rare failures, do not reproduce them): a live wineserver of
+# a fixture user when a section starts and when it ends, with the process tree, the socket dir and the section that
+# first saw it alive; nothing alive is one line. WHEN full adds what a failing section needs (reg_hku after c2_hives and
+# c2_wineboot failed with the user's server still up; why it was up is not known). Report only: it stops nothing.
+declare -A SEC_SRV_SEEN=()
+sec_capture()   # WHEN [full]
+{
+    local u pid any="" p
+    for u in "$STD" "$ADM"; do
+        pid="$(server_pid "$u" 2>/dev/null || true)"
+        if [ -z "$pid" ]; then unset "SEC_SRV_SEEN[$u]"; continue; fi
+        any=1
+        [ -n "${SEC_SRV_SEEN[$u]:-}" ] || SEC_SRV_SEEN[$u]="$1"
+        echo "CAPTURE $1: wineserver of $u alive (pid $pid, first seen at: ${SEC_SRV_SEEN[$u]})"
+        { ps -o pid,ppid,etime,stat,args -u "$u" 2>&1 | cut -c1-170 | sed 's/^/CAPTURE   /'; } || true
+        { ls -d "/tmp/.wine-$(id -u "$u")"/server-* 2>&1 | sed 's/^/CAPTURE   socket dir /'; } || true
+    done
+    [ -n "$any" ] || echo "CAPTURE $1: no wineserver of $STD or $ADM"
+    [ "${2:-}" = full ] || return 0
+    {
+        echo "CAPTURE $1: session 0 servers and state"
+        ps -o pid,ppid,etime,stat,args -u "$S0U" 2>&1 | grep -i wineserver | cut -c1-170 | sed 's/^/CAPTURE   /'
+        ls -l --time-style=full-iso "/home/$STD/.wine"/*.reg 2>&1 | cut -c1-200 | sed 's/^/CAPTURE   /'
+        ls -l --time-style=full-iso "$M/system.reg" "$M/userdef.reg" 2>&1 | cut -c1-200 | sed 's/^/CAPTURE   /'
+        for p in $(pgrep -u "$STD" -x wineserver); do
+            echo "CAPTURE   pid $p: $(awk '/^[UG]id:/' "/proc/$p/status" 2>&1 | tr '\n' ' ') $(tr '\0' ' ' < "/proc/$p/environ" 2>/dev/null | grep -o 'WEX_[A-Z_0-9]*=[^ ]*' | tr '\n' ' ')"
+        done
+        sed 's/^/CAPTURE   conf: /' "$CONF" 2>&1 | head -12
+        grep -n '^\[S-1-5-18\|^\[\.Default\]' "$M/userdef.reg" 2>&1 | head -5 | sed 's/^/CAPTURE   userdef: /'
+    } || true
+    return 0
+}
 section()   # NAME: 0 when the section runs now (its body follows in a subshell), 1 when it is skipped
 {
     local sec_n="$1" sec_why="" sec_d
@@ -343,6 +375,7 @@ section()   # NAME: 0 when the section runs now (its body follows in a subshell)
         return 1
     fi
     echo "--- section $sec_n"
+    sec_capture "start $sec_n"
     mkdir -p "$SEC_DIR"; rm -f "$SEC_DIR/fatal" "$SEC_DIR/skip" "$SEC_DIR/state.vars" "$SEC_DIR/state.funcs" "$SEC_DIR/leaves"
     # system32\GroupPolicy is made by gpsvc, on purpose, the first time it finds a user's hive in session 0: it looks for
     # the policy saved for that user (wexpolicy's archive_file). Windows has the folder too. That is in whichever section
@@ -388,6 +421,7 @@ section_dump()   # the section's EXIT trap: hands its functions and variables to
 section_leave()   # STATUS of the section's subshell
 {
     local sec_rc="$1" sec_n="$SEC_CUR" sec_t=$((SECONDS - SEC_T0))
+    sec_capture "leave $sec_n"
     set -e
     [ ! -s "$SEC_DIR/state.funcs" ] || source "$SEC_DIR/state.funcs"
     [ ! -s "$SEC_DIR/state.vars" ] || source "$SEC_DIR/state.vars"
@@ -413,6 +447,7 @@ section_leave()   # STATUS of the section's subshell
     if [ "$sec_rc" = 0 ]; then SEC_RES[$sec_n]=PASS; echo "--- section $sec_n: PASS ($sec_t s)"; return 0; fi
     SEC_RES[$sec_n]=FAIL; SEC_FAILED="$SEC_FAILED $sec_n"
     echo "--- section $sec_n: FAIL ($sec_t s, status $sec_rc)"; echo "FAIL: section $sec_n" >&2
+    sec_capture "failed $sec_n" full
     if [ -e "$SEC_DIR/fatal" ]; then SEC_FATAL="$sec_n"; SEC_WHY[$sec_n]="fatal"; exit 1; fi
     if ! section_restore "$sec_n"; then
         SEC_FATAL="$sec_n"; SEC_WHY[$sec_n]="its changes to the shared state could not be undone"
