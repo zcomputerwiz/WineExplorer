@@ -84,6 +84,14 @@ static bool keys, wheel, del, held, into;
 static Object^ heldBefore; /* biglistheld1000: the focused container before the change */
 static Platform::Collections::Vector<Object^>^ items;
 
+/* the container focused before the change carries this Tag: a reference comparison cannot tell, as an
+   implementation may hand out a new wrapper for the same element */
+static bool SameAsBefore(FrameworkElement^ element)
+{
+    auto tag = dynamic_cast<String^>(element->Tag);
+    return tag && String::CompareOrdinal(tag, L"focused before the change") == 0;
+}
+
 /* each container against the item at its index: how many hold another item, how many items have two containers */
 static String^ Bound()
 {
@@ -105,10 +113,20 @@ static String^ Bound()
     }
     /* the focused container's own item: the focus must stay on the item it was on (row 50), whatever its index */
     String^ focusedItem = L"no focused item";
+    /* expected after the change (BXAML-28 review): the focus on 'row 50', now index 49, in the same container as
+       before, every container on its own item, no item in two */
+    bool expected = false;
     if (auto focused = dynamic_cast<ContentControl^>(Input::FocusManager::GetFocusedElement()))
-        if (auto text = dynamic_cast<String^>(focused->Content)) focusedItem = L"focus on '" + text + L"' at index " + view->IndexFromContainer(focused).ToString() +
-                (heldBefore ? (heldBefore == focused ? L", the same container as before" : L", another container than before") : L"");
-    return bound.ToString() + L" bound containers, " + wrong.ToString() + L" with another item than their index's, " + twice.ToString() + L" items in two, " + focusedItem;
+        if (auto text = dynamic_cast<String^>(focused->Content))
+        {
+            auto index = view->IndexFromContainer(focused);
+            focusedItem = L"focus on '" + text + L"' at index " + index.ToString() +
+                (heldBefore ? (SameAsBefore(focused) ? L", the same container as before" : L", another container than before") : L"");
+            expected = SameAsBefore(focused) && String::CompareOrdinal(text, L"row 50") == 0 && index == 49;
+        }
+    expected = expected && wrong == 0 && twice == 0;
+    return bound.ToString() + L" bound containers, " + wrong.ToString() + L" with another item than their index's, " + twice.ToString() + L" items in two, " + focusedItem +
+        (heldBefore ? (expected ? L" (as expected)" : L" (NOT as expected)") : L"");
 }
 
 static void Step(Object^, Object^)
@@ -137,6 +155,7 @@ static void Step(Object^, Object^)
         {
             auto target = items->GetAt(51);
             heldBefore = Input::FocusManager::GetFocusedElement();
+            if (auto before = dynamic_cast<FrameworkElement^>(heldBefore)) before->Tag = L"focused before the change";
             Log(name + L" == remove item 0, scroll " + safe_cast<String^>(target) + L" (now index 50) into view, one turn");
             items->RemoveAt(0);
             view->ScrollIntoView(target);
