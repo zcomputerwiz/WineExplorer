@@ -62,7 +62,13 @@ static void Step(Object^, Object^)
         Log(name + L" == scroll to the end");
         auto scroll = Scroller(view);
         QueryPerformanceCounter(&started);
-        if (scroll) scroll->ChangeView(nullptr, scroll->ScrollableHeight, nullptr, true);
+        if (scroll)
+        {
+            auto asked = scroll->ScrollableHeight;
+            auto taken = scroll->ChangeView(nullptr, asked, nullptr, true);
+            Log(name + L" asked for " + ((int)asked).ToString() + L" (extent " + ((int)scroll->ExtentHeight).ToString() + L", viewport " +
+                ((int)scroll->ViewportHeight).ToString() + L"): " + (taken ? L"taken" : L"refused") + L", offset at once " + ((int)scroll->VerticalOffset).ToString());
+        }
         view->Dispatcher->RunAsync(Windows::UI::Core::CoreDispatcherPriority::Low, ref new Windows::UI::Core::DispatchedHandler([scroll]
         {
             view->UpdateLayout();
@@ -72,6 +78,10 @@ static void Step(Object^, Object^)
         return;
     }
     timer->Stop();
+    /* where the scroll ended, a tick later */
+    if (auto scroll = Scroller(view))
+        Log(name + L" a tick later: offset " + ((int)scroll->VerticalOffset).ToString() + L" of " + ((int)scroll->ScrollableHeight).ToString() +
+            L" (extent " + ((int)scroll->ExtentHeight).ToString() + L"), " + Made());
     Log(name + L" exit");
     Application::Current->Exit();
 }
