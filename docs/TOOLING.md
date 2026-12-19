@@ -785,9 +785,11 @@ steps says PARTIAL and is the way to rerun what failed):
 | `wexcomp` | wexcomp's own tests at the commit REV pins | |
 
 **Composition on (`mode1`), owner's decision 2026-12-18.** Composition is off by default, so the full run is mode0's.
-`auto` runs mode1 full when the batch changes graphics code (win32u, the display drivers, user32, gdi32, dwmapi,
-dcomp, the Direct3D and Direct2D modules, uxtheme, comctl32, the server's window code, wexcomp's pin, the shell and
-compositor sources) or when there is no BASE; otherwise reduced: the sections `c4_dwm`, `c4_dwm_popup`,
+`auto` runs mode1 reduced only when every path the batch changes is on a short list of paths that cannot change what
+is drawn (`NONGFX_WINE` and `NONGFX_WE` in the script: the server's registry, token and process code, services,
+the security and installer modules, the policy and elevation programs, docs and tests); any other path, a new wexcomp
+pin, or no BASE gives the full run (review, 2026-12-19: a list of graphics paths always missed some). Reduced: the
+sections `c4_dwm`, `c4_dwm_popup`,
 `c4_dwm_menu`, `c4_dwm_restart`, `c4_wex_protocol` and the groups `c5` and `sd` (`WEX_HARNESS_M1_SECTIONS`), and the
 stages wayland, classic, rundialog, popups, shellrestart, uwpxaml and waylandrestart on UEFI
 (`WEX_HARNESS_M1_STAGES`). Run it full every few batches as well (`WEX_HARNESS_MODE1=full`). When composition becomes
@@ -796,10 +798,20 @@ the default the two modes change places.
 **Wine tests and their baseline.** `scripts/lab/module-test-baseline.txt` has one row per test: the failures it is
 known to have on wexbuild at each architecture, and flags (`core`: every batch; `serial`: never beside another test;
 `user`: as wextest; `inter`: interactive). `auto` runs the core rows and the rows of modules the batch changes, and
-every row when the batch changes the server, ntdll, win32u, kernelbase, kernel32, a header, libs or tools.
-Tests run four at once, the serial ones alone afterwards. A test whose count differs from its row runs once more
-alone: the baseline's count then is a NOTE (flaky, both logs kept), any other count fails the batch. A new test gets a
-row; a count changes only in the commit that changes it.
+every row when the batch changes a module nearly every test loads (`WIDE_WINE`: the server, loader, nls, headers,
+libs, tools, the build files, wineboot, services, ntdll, win32u, kernelbase, kernel32, combase, ole32, oleaut32,
+rpcrt4, advapi32, sechost, ucrtbase, msvcrt, user32). Tests run four at once, the serial ones alone afterwards.
+
+A test whose count differs from its row runs once more alone, and both logs are kept. The difference is forgiven as
+flaky (a NOTE, and a line in `/var/tmp/wex-batch/flaky-history.txt`) only when all of these hold: the rerun has the
+baseline's count, the batch run ended with a summary (no crash, no timeout), the batch does not change that module,
+and the test was not flaky in either of the last two batches. Anything else fails the batch: a regression that fails
+half the time would otherwise pass three batches in four. A module the batch changes that has Wine tests but no row
+fails the batch until its row is added with the count it has. A count changes only in the commit that changes it.
+
+Counts miss a swap: one known failure fixed and a new one added leave the number as it was. For the rows with known
+failures (user32:msg 188, dxgi 67 and the like) comparing the set of failing `file.c:line` messages would catch that;
+not done yet.
 
 **What the suites read.** `wex-run.sh` copies the worktree for the suites and gives the copy the file modes git
 records. The worktree is on a Windows drive, where every file looks executable, so a script that is 644 in git ran
@@ -807,5 +819,8 @@ here and nowhere else (B221's `personalize-prefix.sh`, 2026-12-18). `wex-run.sh`
 into `/var/tmp/wex-run/prev` at its start, so a run that ends before a suite starts leaves no older run's results.
 
 **Evidence.** Logs are `/var/tmp/wex-batch/TAG*`; what a failed or flaky check left is copied to
-`/var/tmp/wex-batch/keep-TAG`, which `vm-prune.sh` leaves alone. A reference picture for x11fx changes only with
-`WEX_X11FX_BLESS=1`, after a deliberate change to what the composer draws.
+`/var/tmp/wex-batch/keep-TAG`, which `vm-prune.sh` leaves alone. x11fx compares with `/root/x11fx-golden`, made by
+hand from a shipped batch's picture (the first: batch 1243's, which matched 1242's to the pixel); a run never makes
+it by itself, and without it the step fails. It changes only with `WEX_X11FX_BLESS=1`, after a deliberate change to
+what the composer draws, and is only as good as the run it came from. The static tests run from a copy of `scripts`
+with git's modes, as the suites do.

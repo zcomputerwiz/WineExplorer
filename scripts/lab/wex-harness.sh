@@ -14,18 +14,22 @@
 #   mode0    wex-batch.sh with desktop composition off, the product default: the full suite and the whole VM chain on
 #            both firmwares (WEX_HARNESS_M0_STAGES and WEX_HARNESS_M0_FWS narrow the chain)
 #   mode1    desktop composition on. "reduced": the sections and VM stages that draw (WEX_HARNESS_M1_SECTIONS,
-#            WEX_HARNESS_M1_STAGES, on UEFI), on the build mode0 made. "full": everything again, as mode0.
-#            WEX_HARNESS_MODE1=reduced|full|auto|off; auto (the default) is full when the batch changes graphics code
-#            or when there is no BASE to tell, else reduced. Run it full every few batches as well.
+#            WEX_HARNESS_M1_STAGES, on UEFI), the suite on the build mode0 made (the image is packaged again: the
+#            switch is set at packaging). "full": everything again, as mode0. WEX_HARNESS_MODE1=reduced|full|auto|off;
+#            auto (the default) is reduced only when every path the batch changes is on the NONGFX lists below, full
+#            otherwise and when there is no BASE. Run it full every few batches as well.
 #   static   the static tests (python unittest files that need no build)
 #   modules  Wine tests on the batch build, both architectures, against scripts/lab/module-test-baseline.txt: the
 #            core set and the tests of the modules the batch changes (WEX_HARNESS_MODTESTS=all for every row; all is
-#            also what a batch without BASE, or one that changes the server, ntdll, win32u or a header gets). A test
-#            whose failure count differs from the baseline runs once more alone before it counts.
+#            also what a batch without BASE, or one that changes a module nearly every test loads (WIDE_WINE) gets).
+#            A test whose failure count differs from the baseline runs once more alone; the difference is forgiven
+#            as flaky only when the rerun matches, the batch run had a summary, the batch does not change the
+#            module, and the test was not flaky in the last two batches (/var/tmp/wex-batch/flaky-history.txt).
+#            A changed module with tests but no baseline row fails the batch until it has one.
 #   appsvc   the app-service fixtures (broker, client, packaged, wexappx, XAML)
 #   bint     the Wayland frame rounding sweep (BINT-7)
-#   x11fx    the X11 composer's pixels against the pinned reference /root/x11fx-golden (WEX_X11FX_BLESS=1 replaces
-#            the reference with this run's picture after a deliberate change)
+#   x11fx    the X11 composer's pixels against the pinned reference /root/x11fx-golden, made by hand from a shipped
+#            batch's picture (WEX_X11FX_BLESS=1 replaces it with this run's picture after a deliberate change)
 #   wexcomp  wexcomp's own tests at the commit REV pins
 #
 # The last line is "HARNESS PASS TAG ..." or "HARNESS FAILED TAG: ..." with every failed check; the exit status is 0
@@ -60,6 +64,7 @@ fail() { FAILED+=("$*"); echo "FAIL $*"; }
 note() { NOTES+=("$*"); echo "NOTE $*"; }
 want() { [[ " $STEPS " == *" $1 "* ]]; }
 keep() { mkdir -p "$K"; cp -a "$@" "$K/" 2>/dev/null; }
+keepas() { mkdir -p "$K"; cp -a "$1" "$K/$2" 2>/dev/null; }   # one file under a name of its own
 
 # git in a worktree whose .git file names a Windows path (D:/...), as wex-run.sh does
 G=(git -c safe.directory='*')
@@ -88,15 +93,25 @@ if [ -n "$BASE" ]; then
         note "the changes since BASE $BASE could not be read: every check runs in full"
     fi
 fi
-GFX_WINE='^(dlls/(win32u|winex11\.drv|winewayland\.drv|user32|gdi32|dwmapi|dcomp|d2d1|d3d[0-9a-z]*|dxgi|wined3d|uxtheme|comctl32)/|server/(window|region|queue|user)\.)'
-GFX_WE='^(wexcomp$|scripts/wexbuild-root/|src/.*(dwm|wexcomp|explorer|theme|shell|taskbar|startmenu|wexhost))'
-WIDE_WINE='^(server/|dlls/(ntdll|win32u|kernelbase|kernel32)/|include/|libs/|tools/)'
+# Composition on runs reduced only when every changed path is on these lists of paths that cannot change what is drawn
+# (review F2, 2026-12-19: a list of graphics paths always misses one; anything not listed here gives the full run).
+# The WineExplorer list leaves out the pins: a new Wine commit is judged by its own paths, a new wexcomp pin is full.
+NONGFX_WINE='^(server/(registry|token|security|process|thread|object|handle|file|fd|named_pipe|mailslot|completion|change|mapping|session0[a-z0-9_]*|sysrun[a-z0-9_]*)\.[ch]$|programs/(services|reg|regedit|msiexec|sc|net|whoami|runas)/|dlls/(advapi32|sechost|userenv|rsaenh|dssenh|crypt32|cryptxml|wintrust|msi|netapi32|samlib|secur32|lsasrv|authz|wtsapi32|profapi|appservice[a-z0-9_]*|windows\.applicationmodel[a-z0-9_.]*)/|[^/]*\.md$|ANNOUNCE|AUTHORS)'
+NONGFX_WE='^(docs/|[^/]*\.md$|scripts/test_[^/]*$|scripts/lab/|scripts/(wex-register-profiles|personalize-prefix)\.sh$|tests/uwp/appservice/|tools/wex-accountsd/|installer/systemd/|installer/polkit/|src/programs/(wexpolicy|wexelevate|wexsys[a-z0-9_]*|wexrootsvc|wexaccounts[a-z0-9_]*)/|src/dlls/(secpol|wexgpstore|wexpreg)/)'
+# A Wine change that nearly every test loads: then every row of the baseline runs, not only core and changed modules
+WIDE_WINE='^(server/|loader/|nls/|include/|libs/|tools/|configure(\.ac)?$|Make\.rules\.in$|Makefile\.in$|programs/(wineboot|services)/|dlls/(ntdll|win32u|kernelbase|kernel32|combase|ole32|oleaut32|rpcrt4|advapi32|sechost|ucrtbase|msvcrt|user32)/)'
+all_match() # regex, list: true when every non-empty line of the list matches
+{
+    local line
+    while IFS= read -r line; do [ -z "$line" ] || [[ "$line" =~ $1 ]] || return 1; done <<<"$2"
+    return 0
+}
 
 MODE1=${WEX_HARNESS_MODE1:-auto}
 if [ "$MODE1" = auto ]; then
     if [ $KNOWN = 0 ]; then MODE1=full
-    elif grep -qE "$GFX_WINE" <<<"$WINE_CHANGED" || grep -qE "$GFX_WE" <<<"$WE_CHANGED"; then MODE1=full
-    else MODE1=reduced; fi
+    elif all_match "$NONGFX_WINE" "$WINE_CHANGED" && all_match "$NONGFX_WE" "$(grep -v -x -e wine <<<"$WE_CHANGED")"; then MODE1=reduced
+    else MODE1=full; fi
 fi
 case $MODE1 in reduced|full|off) ;; *) echo "WEX_HARNESS_MODE1: reduced, full, auto or off"; exit 2 ;; esac
 M1_SECTIONS=${WEX_HARNESS_M1_SECTIONS:-c4_dwm,c4_dwm_popup,c4_dwm_menu,c4_dwm_restart,c4_wex_protocol,c5,sd}
@@ -152,19 +167,28 @@ if want static; then
     # test_gate_e_* and test_webview2_* files belong to the graphics lab.
     STATIC_ROOT="test_safemode test_font_tables test_runtime_repairs test_component_uwp_frameworks test_oobe_bridge test_oobe_review"
     STATIC_USER="test_assembly_registration test_component_machine_wine test_component_powershell test_component_terms test_component_uwp_xaml test_oobe_capture_audit test_timesync1 test_wexcommon test_wexrootsvc"
+    # from a copy with git's file modes (the D: worktree shows every file executable), where wextest can read it
+    ST=/var/tmp/wex-harness-static-$TAG
+    rm -rf "$ST"; mkdir -p "$ST"
+    if [ "$R" = "$SNAP" ]; then cp -a "$SNAP/scripts" "$ST/scripts"
+    else
+        "${SGIT[@]}" archive "$REV" scripts | tar x -C "$ST" || fail "static: no copy of scripts at $REV"
+    fi
+    chmod -R a+rX "$ST"
     static() # user or "", test
     {
         local out rc
         if [ -n "$1" ]; then
-            out=$(cd "$D/scripts" && timeout 600 runuser -u "$1" -- env HOME=/tmp/wex-harness-home python3 -B -m unittest -q "$2" 2>&1); rc=$?
+            out=$(cd "$ST/scripts" && timeout 600 runuser -u "$1" -- env HOME=/tmp/wex-harness-home python3 -B -m unittest -q "$2" 2>&1); rc=$?
         else
-            out=$(cd "$D/scripts" && timeout 600 python3 -B -m unittest -q "$2" 2>&1); rc=$?
+            out=$(cd "$ST/scripts" && timeout 600 python3 -B -m unittest -q "$2" 2>&1); rc=$?
         fi
         echo "$2: $(grep -E '^Ran|^OK|^FAILED' <<<"$out" | tr '\n' ' ')"
         [ $rc = 0 ] || { grep -E '^(FAIL|ERROR):' <<<"$out" | head -8; echo "$out" > "$H/static-$2.log"; keep "$H/static-$2.log"; fail "static $2 (status $rc)"; }
     }
     for t in $STATIC_ROOT; do static "" "$t"; done
     for t in $STATIC_USER; do static wextest "$t"; done
+    rm -rf "$ST"
 fi
 
 # ---- Wine tests of the batch build against the baseline -------------------------------------------------------------
@@ -189,14 +213,28 @@ modtest() # module:test, arch, [suffix]: runs it, prints the failure count (-1: 
 if want modules; then
     echo "== Wine tests on the batch build, both architectures, Xvfb $(date +%T)"
     rm -rf "$H/mod"; mkdir -p "$H/mod"
+    # flaky differences of earlier batches: "TAG MODULE:TEST ARCH COUNT BASELINE" per line (vm-prune.sh leaves the file)
+    HIST=$L/flaky-history.txt; touch "$HIST"
+    # and "TAG -" for every run, so "the last two batches" counts batches, not only the ones with a flaky test
+    PRIOR_FLAKY=$(awk -v t="$TAG" '$1 != t && !s[$1]++ { print $1 }' "$HIST" | tail -2 | tr '\n' ' ')
+    grep -q "^$TAG -\$" "$HIST" || echo "$TAG -" >> "$HIST"
     sel=${WEX_HARNESS_MODTESTS:-auto}
     if [ "$sel" = auto ]; then
         if [ $KNOWN = 0 ] || grep -qE "$WIDE_WINE" <<<"$WINE_CHANGED"; then sel=all; fi
     fi
+    # the modules the batch changes, by name (Wine's dlls/X/ and the WineExplorer modules' src/dlls/X/)
+    CHANGED_MODS=$( { sed -n 's#^dlls/\([^/]*\)/.*#\1#p' <<<"$WINE_CHANGED"; sed -n 's#^src/dlls/\([^/]*\)/.*#\1#p' <<<"$WE_CHANGED"; } | sort -u)
+    changed_mod() { grep -qxF -- "$1" <<<"$CHANGED_MODS"; }
+    # review F3: a changed module that has Wine tests but no row would be tested by nothing; it fails until it has one
+    # (its row records the count it has now)
+    for m in $CHANGED_MODS; do
+        [ -d "$D/wine/dlls/$m/tests" ] || [ -d "$D/src/dlls/$m/tests" ] || continue
+        bl_rows | awk -v m="$m" 'index($1, m ":") == 1 { f = 1 } END { exit !f }' ||
+            fail "dlls/$m changed and has tests, but scripts/lab/module-test-baseline.txt has no row for it: add its tests with their counts"
+    done
     PAR=() SER=()
     while read -r dt x64 x86 flags; do
-        if [ "$sel" != all ] && [[ " $flags " != *" core "* ]] &&
-           ! grep -q "^dlls/${dt%%:*}/" <<<"$WINE_CHANGED" && ! grep -q "/dlls/${dt%%:*}/" <<<"$WE_CHANGED"; then continue; fi
+        if [ "$sel" != all ] && [[ " $flags " != *" core "* ]] && ! changed_mod "${dt%%:*}"; then continue; fi
         if [[ " $flags " == *" serial "* ]]; then SER+=("$dt"); else PAR+=("$dt"); fi
     done < <(bl_rows)
     echo "$(( ${#PAR[@]} + ${#SER[@]} )) tests of $(bl_rows | wc -l) ($([ "$sel" = all ] && echo "all rows" || echo "core and changed modules")); ${WEX_HARNESS_JOBS:-4} at once, ${#SER[@]} alone"
@@ -218,14 +256,23 @@ if want modules; then
             if [ "$n" != "$w" ]; then
                 modtest "$dt" $a .rerun
                 read -r n2 rc2 < "$H/mod/$d-$t-$a.rerun.res"
-                keep "/var/tmp/wt$TAG-$d-$t-$a/win.log"; mv "$K/win.log" "$K/$d-$t-$a.first.log" 2>/dev/null
-                keep "/var/tmp/wt$TAG-$d-$t-$a.rerun/win.log"; mv "$K/win.log" "$K/$d-$t-$a.rerun.log" 2>/dev/null
-                if [ "$n2" = "$w" ]; then
-                    note "$dt $a: $n failures in the batch run, the baseline's $w alone (flaky; logs in $K)"
+                keepas "/var/tmp/wt$TAG-$d-$t-$a/win.log" "$d-$t-$a.first.log"
+                keepas "/var/tmp/wt$TAG-$d-$t-$a.rerun/win.log" "$d-$t-$a.rerun.log"
+                # review F1: a lone rerun forgives a difference only when none of these hold
+                why=
+                if [ "$n2" != "$w" ]; then why="$n2 failures alone too"
+                elif [ "$n" = -1 ]; then why="the batch run ended without a summary (a crash or a timeout)"
+                elif changed_mod "$d"; then why="the batch changes $d"
+                elif awk -v k="$dt $a" -v p="$PRIOR_FLAKY" 'BEGIN { split(p, t, " ") } { for (i in t) if ($1 == t[i] && $2 " " $3 == k) f = 1 } END { exit !f }' "$HIST" 2>/dev/null; then
+                    why="it was flaky in one of the last two batches as well"
+                fi
+                if [ -z "$why" ]; then
+                    echo "$TAG $dt $a $n $w" >> "$HIST"
+                    note "$dt $a: $n failures in the batch run, the baseline's $w alone (flaky; recorded in $HIST; logs in $K)"
                     grep -a -E 'Test failed|succeeded inside todo' "$K/$d-$t-$a.first.log" | head -3 | cut -c1-200
                 else
-                    fail "$dt $a: $n2 failures (first run $n), baseline $w; $K/$d-$t-$a.rerun.log"
-                    grep -a -E 'Test failed|succeeded inside todo' "$K/$d-$t-$a.rerun.log" | head -5 | cut -c1-200
+                    fail "$dt $a: $n failures (alone: $n2), baseline $w; not forgiven: $why; $K/$d-$t-$a.first.log"
+                    grep -a -E 'Test failed|succeeded inside todo' "$K/$d-$t-$a.first.log" | head -5 | cut -c1-200
                 fi
             elif [ "$w" != 0 ]; then known="$known $dt/$a=$w"
             fi
@@ -280,26 +327,26 @@ fi
 
 # ---- x11fx ------------------------------------------------------------------------------------------------------------
 if want x11fx; then
+    # The reference is pinned and made by hand from a shipped batch's picture (the first: batch 1243's, 2026-12-19).
+    # A run never makes it by itself: without it the step fails. WEX_X11FX_BLESS=1 replaces it with this run's picture
+    # after a deliberate change to what the composer draws.
     GOLD=/root/x11fx-golden
-    ref=$GOLD
-    if [ ! -d "$ref" ]; then
-        ref=$(ls -dt /var/tmp/x11fx-ref-* 2>/dev/null | grep -v -x "/var/tmp/x11fx-ref-$TAG" | head -1)
-        note "x11fx: no pinned reference $GOLD yet; compared with ${ref:-nothing}"
-    fi
-    echo "== x11fx: the X11 composer's pixels on the batch build against $ref (MAXDIFF 0) $(date +%T)"
-    x86_64-w64-mingw32-gcc -municode -mwindows -o /root/dwm-effects-probe.exe "$R/scripts/dwm-effects-probe.c" -luser32 -lgdi32 -ldwmapi ||
-        fail "x11fx: the probe did not build"
-    rm -rf /root/x11fx-pfx "/var/tmp/x11fx-ref-$TAG"
-    W=$B OUT=/var/tmp/x11fx-out-$TAG COMPARE=$ref MAXDIFF=0 SAVE=/var/tmp/x11fx-ref-$TAG \
-        bash "$R/scripts/wexbuild-root/x11-effects-compare.sh" > "$H/x11fx.log" 2>&1; rc=$?
-    tail -6 "$H/x11fx.log"
-    if [ $rc != 0 ] || [ -z "$ref" ]; then
-        keep "$H/x11fx.log" "/var/tmp/x11fx-out-$TAG"; fail "x11fx (status $rc, reference ${ref:-none})"
-    elif [ ! -d "$GOLD" ] || [ "${WEX_X11FX_BLESS:-0}" = 1 ]; then
-        rm -rf "$GOLD"; cp -a "/var/tmp/x11fx-ref-$TAG" "$GOLD" && note "x11fx: $GOLD is now this run's picture"
-    fi
-    if [ $rc != 0 ] && [ "${WEX_X11FX_BLESS:-0}" = 1 ] && [ -d "/var/tmp/x11fx-ref-$TAG" ]; then
-        rm -rf "$GOLD"; cp -a "/var/tmp/x11fx-ref-$TAG" "$GOLD" && note "x11fx: WEX_X11FX_BLESS=1: $GOLD replaced although the comparison failed"
+    echo "== x11fx: the X11 composer's pixels on the batch build against $GOLD (MAXDIFF 0) $(date +%T)"
+    if [ ! -d "$GOLD" ]; then
+        fail "x11fx: no pinned reference $GOLD (make it by hand from a shipped batch's /var/tmp/x11fx-ref-*)"
+    else
+        x86_64-w64-mingw32-gcc -municode -mwindows -o /root/dwm-effects-probe.exe "$R/scripts/dwm-effects-probe.c" -luser32 -lgdi32 -ldwmapi ||
+            fail "x11fx: the probe did not build"
+        rm -rf /root/x11fx-pfx "/var/tmp/x11fx-ref-$TAG"
+        W=$B OUT=/var/tmp/x11fx-out-$TAG COMPARE=$GOLD MAXDIFF=0 SAVE=/var/tmp/x11fx-ref-$TAG \
+            bash "$R/scripts/wexbuild-root/x11-effects-compare.sh" > "$H/x11fx.log" 2>&1; rc=$?
+        tail -6 "$H/x11fx.log"
+        if [ "${WEX_X11FX_BLESS:-0}" = 1 ] && [ -d "/var/tmp/x11fx-ref-$TAG" ]; then
+            rm -rf "$GOLD"; cp -a "/var/tmp/x11fx-ref-$TAG" "$GOLD" &&
+                note "x11fx: WEX_X11FX_BLESS=1: $GOLD is now this run's picture (the comparison's status was $rc)"
+        elif [ $rc != 0 ]; then
+            keep "$H/x11fx.log" "/var/tmp/x11fx-out-$TAG"; fail "x11fx (status $rc)"
+        fi
     fi
 fi
 
