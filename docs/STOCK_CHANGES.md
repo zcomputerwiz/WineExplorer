@@ -11236,3 +11236,20 @@ Wine branch `claude/system-hkcu-bxsrv10`; `server/registry.c` only, no protocol 
 - Test: `c2_relink_refused_by_session0_ends_session_after_bound` in `reg_elev_switch` of `scripts/test_sysrun_server.sh`
   (session 0 restarted without the record that the session's id is the account's; the records come back from an EXIT
   trap).
+
+## server: session 0 records the elevation switch it fixed and is ready only after that (BXSRV-18 step 1, 2026-12-19)
+
+`server/session0.c`, `server/session0.h`, `server/registry.c`; Wine branch `claude/bxsrv-18-switch-restart`.
+WineExplorer's own: stock Wine has no session 0.
+
+- `session0_switch_fixed` (new, called by `init_registry` right after session 0's `elevation_fix`): writes the fixed
+  value to `session0.elevation` in session 0's directory ("0" or "1" and a newline, mode 0644, through
+  `session0.elevation.tmp` and a rename), logs when it differs from the previous session 0's record, and removes the
+  record when it cannot be written. Then it sends systemd's `READY=1`, which `init_listener` used to send when the
+  socket listened, before the registry was loaded.
+- Why: a change of the switch takes a restart (EnableLUA's rule). Root's step after session 0's start
+  (`scripts/wex-session0-switch.sh`, run by `wex-session0-services.service`) reads the record and ends the sessions
+  whose servers ran under the old value; units ordered after session 0 must see this run's record. A side effect:
+  units ordered after `wex-session0.service` now start once session 0 can serve them, registry loaded.
+- Test: `c2_session0_records_the_fixed_switch`, `c2_switch_step_*` in `reg_elev_switch` of
+  `scripts/test_sysrun_server.sh`.

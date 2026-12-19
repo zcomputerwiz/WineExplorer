@@ -27,6 +27,10 @@ WorkingDirectory=/
 # wex-session0.service is Type=notify: it is started (After=) only once its socket listens; this check only refuses
 # to run wineboot against a server that has none
 ExecStartPre=/bin/test -S /run/wineexplorer-session0/session0
+# BXSRV-18 (1): when session 0 came back with another elevation switch than the one applied last, the sessions that
+# ran under the old one end (root's step: session 0 cannot signal other accounts' processes). Session 0 recorded its
+# value before it was ready; the step ends with 0 whatever it finds, so wineboot runs all the same.
+ExecStartPre=-/usr/local/sbin/wex-session0-switch
 ExecStart=/usr/local/sbin/wex-s0-run WINEDEBUG=-all "WINEDLLOVERRIDES=mscoree,mshtml=;winemenubuilder.exe=d" wineboot.exe --init
 # the host's domain join, for Windows programs (docs/GROUP_POLICY.md, step 2); a failure does not fail the unit
 # (a Unix script that calls wine several times: --unix gives its tree the capability)

@@ -261,6 +261,8 @@ install -m755 "$ROOT_DIR/scripts/wex-session-choice.sh" "$STAGE_SESSION/usr/loca
 cp "$ROOT_DIR/scripts/wex-safemode-pam-check.sh" "$STAGE_SESSION/usr/local/sbin/wex-safemode-pam-check.sh"
 cp "$ROOT_DIR/scripts/wex-domain-admit-pam.sh" "$STAGE_SESSION/usr/local/sbin/wex-domain-admit-pam.sh"
 cp "$ROOT_DIR/scripts/wex-register-profiles.sh" "$STAGE_SESSION/usr/local/sbin/wex-register-profiles.sh"
+# BXSRV-18 (1): root's step after session 0's start (wex-session0-services.service)
+cp "$ROOT_DIR/scripts/wex-session0-switch.sh" "$STAGE_SESSION/usr/local/sbin/wex-session0-switch"
 cp "$ROOT_DIR/scripts/wex-advanced-options.py" "$STAGE_SESSION/usr/local/sbin/wex-advanced-options"
 # Startup and Recovery's settings (sysdm.cpl; Safe Mode work order D5): a D-Bus activated root service, polkit-checked
 cp "$ROOT_DIR/scripts/wex-boot1.py" "$STAGE_SESSION/usr/local/sbin/wex-boot1"

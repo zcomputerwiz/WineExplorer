@@ -557,8 +557,9 @@ SNAP_WATCH='winedevice.exe wexelevate.exe wexelevate_test.exe wexelevate_stub.ex
 #   reg<pid hex><count>.tmp  wineserver's registry save (renamed over *.reg, B182)
 #   user.reg.wex-session0    session 0's save of a user's hive (server/session0.c write_user_hive, B251)
 #   session0.ids.tmp         session 0's reserved session ids (renamed over session0.ids)
+#   session0.elevation.tmp   session 0's record of the switch it fixed (renamed over session0.elevation, BXSRV-18)
 #   .e1s14-save              the profile storage's hive save (server/wex_profile_storage.c, renamed over user.reg)
-SNAP_TEMPS='reg[0-9a-f]+\.tmp|user\.reg\.wex-session0|session0\.ids\.tmp|\.e1s14-save'
+SNAP_TEMPS='reg[0-9a-f]+\.tmp|user\.reg\.wex-session0|session0\.ids\.tmp|session0\.elevation\.tmp|\.e1s14-save'
 snap_sig()   # DIR [DEPTH]: names, types, modes, owners, link targets and contents (the S6 service's files left out)
 {
     [ -e "$1" ] || { echo absent; return 0; }
@@ -1727,6 +1728,48 @@ kill "$HOLD" 2>/dev/null || true; wait "$HOLD" 2>/dev/null || true
 owners_back
 trap section_dump EXIT
 ok c2_relink_refused_by_session0_ends_session_after_bound
+
+# BXSRV-18 (1): a change of the switch takes a restart. Session 0 records the value it fixed (session0.elevation); root's
+# step after its start (wex-session0-switch, wex-session0-services.service) ends the launcher-started servers older than
+# this session 0 when the value differs from the one root applied last. Here no logind session holds the servers, so the
+# step ends the server itself; the "applied" record is the test's own file.
+SWITCH_APPLIED="$ROOT/switch.applied"
+switch_step() {
+    WEX_MACHINE_ROOT="$M" WEX_SWITCH_APPLIED="$SWITCH_APPLIED" WEX_SWITCH_NO_LOGIND=1 \
+        WEX_SESSION0_PID="$(pgrep -o -u "$S0U" -x wineserver)" bash "$SRC/scripts/wex-session0-switch.sh" 2>&1
+}
+[ "$(cat "$M/session0.elevation" 2>/dev/null)" = 0 ] && [ "$(stat -c %U:%a "$M/session0.elevation")" = "$S0U:644" ] ||
+    { ls -l "$M/session0.elevation" >&2; cat "$M/session0.elevation" >&2; fail "BXSRV-18: session 0 did not record the switch it fixed (off)"; }
+ok c2_session0_records_the_fixed_switch
+# a session older than session 0 (it relinked after a restart with the same value)
+elev_hold "root's switch step"
+s0_stop; s0_start
+sleep 3
+pgrep -u "$STD" -x wineserver >/dev/null || { elev_hold_evidence; fail "BXSRV-18: the session did not survive a restart with the same value"; }
+echo 0 > "$SWITCH_APPLIED"
+OUT="$(switch_step)"
+sleep 1
+pgrep -u "$STD" -x wineserver >/dev/null && ! grep -q 'ended' <<<"$OUT" ||
+    { echo "$OUT" >&2; elev_hold_evidence; fail "BXSRV-18: root's step ended a session although the switch did not change"; }
+ok c2_switch_step_same_value_keeps_sessions
+echo 1 > "$SWITCH_APPLIED"   # root applied "on" last: session 0 came back with "off"
+OUT="$(switch_step)"
+grep -q 'the elevation switch is off (it was on)' <<<"$OUT" && grep -q "ended the server .* of uid $(id -u "$STD")" <<<"$OUT" &&
+    user_server_gone "$STD" && [ "$(cat "$SWITCH_APPLIED")" = 0 ] ||
+    { echo "$OUT" >&2; elev_hold_evidence; fail "BXSRV-18: root's step did not end the session that ran under the old switch"; }
+kill "$HOLD" 2>/dev/null || true; wait "$HOLD" 2>/dev/null || true; HOLD=
+echo "$OUT"
+ok c2_switch_step_ends_older_sessions_on_a_change
+# a session that started after session 0 took the new value: it stays
+elev_hold "a session newer than session 0"
+echo 1 > "$SWITCH_APPLIED"
+OUT="$(switch_step)"
+sleep 1
+pgrep -u "$STD" -x wineserver >/dev/null && ! grep -q 'ended' <<<"$OUT" ||
+    { echo "$OUT" >&2; elev_hold_evidence; fail "BXSRV-18: root's step ended a session newer than session 0"; }
+kill "$HOLD" 2>/dev/null || true; wait "$HOLD" 2>/dev/null || true; HOLD=
+rm -f "$SWITCH_APPLIED"
+ok c2_switch_step_keeps_newer_sessions
 
 # back to enforced, as the next sections need it
 s0_run reg add 'HKLM\Software\Wine\Elevation' /v Helper /t REG_SZ /d 'C:\windows\system32\consent.exe' /f >/dev/null

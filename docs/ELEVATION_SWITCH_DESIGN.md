@@ -85,7 +85,8 @@ static. From then on it returns that value and ignores the live tree. `regedit` 
 and the change applies from the next start, as on Windows.
 
 This runs before `main_loop`. Session 0 creates its listener earlier (in `session0_init`), but it dispatches no
-request until the main loop, so no user's server can register before the value is fixed.
+request until the main loop, so no user's server can register before the value is fixed. Since BXSRV-18 (1) it also
+records the value (`session0.elevation`) and tells systemd it is ready only then (`session0_switch_fixed`).
 
 ### 2. A user's server takes session 0's value when it registers
 
@@ -128,6 +129,25 @@ request until the main loop, so no user's server can register before the value i
     and exits once they are gone. The shutdown is not instant, but no request of the user's session reaches the new
     session 0 under the old policy (B84 across a restart). Ending the session costs the user's unsaved work. It happens only when an
     administrator changes the switch and session 0 restarts, which on Windows is a reboot.
+- **BXSRV-18: the sessions end through root as session 0 comes back.** The relink check alone left the old value in
+  force until a user's server linked again: from session 0's exit until the relink, seconds with the socket watch, but
+  for ever while session 0 answered without linking.
+  - Step 3: a server that session 0 refuses (an answer without an id, other than "busy") for about 60 s ends as on a
+    mismatch (`SESSION0_RELINK_BOUND`, `relink` in `server/session0.c`).
+  - Step 1: session 0 records the value it fixed in `session0.elevation` in its directory ("0" or "1", 0644, next to
+    `session0.ids`) and sends `READY=1` only after that (it used to send it when the socket listened, before the
+    registry was loaded). Root's step `wex-session0-switch` (`scripts/wex-session0-switch.sh`, the first
+    `ExecStartPre=-` after the socket check of `wex-session0-services.service`, which runs after every start of session
+    0) compares it with the value root applied last (`/run/wineexplorer/session0-elevation`; at boot no session runs
+    yet). On a change it ends every launcher-started wineserver (effective or saved group the system group) of an
+    account other than root and session 0's that started before this session 0's process: its logind session with
+    `loginctl terminate-session`, as Log Off does, or the server itself (SIGTERM, SIGKILL after 10 s) when it is in no
+    session. A server that started after session 0 took the new value and stays. Session 0 cannot do this itself: its
+    account must not signal other accounts' processes and stays below Linux root.
+  - The relink mismatch exit stays as the backstop. Root's step trusts session 0's record only as far as session 0 is
+    trusted anyway: the record must be session 0's own file, hold "0" or "1", and be newer than session 0's process.
+    A session 0 that writes a false change can end the users' sessions, which it could already do by refusing their
+    relinks.
 
 ### 3. ntdll and wexappx ask their own server
 
