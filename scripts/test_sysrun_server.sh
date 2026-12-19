@@ -362,7 +362,12 @@ sec_capture()   # WHEN [full]
         pid1="$(server_pid "$u" 2>/dev/null || true)"
         [ "$pid0" = "$pid1" ] || echo "CAPTURE   $u server's switch: (a new server: the survivor, pid $pid0, was gone; now ${pid1:-none})"
     done
-    { s0_run "$ROOT/probes/probe64.exe" elevation-policy "$WINM" 2>&1 | head -5 | sed 's/^/CAPTURE   session 0 switch: /'; } || true
+    # only against a running session 0: a client of it with none up would start a server on its prefix
+    if pgrep -u "$S0U" -f 'wineserver --session0' >/dev/null; then
+        { s0_run "$ROOT/probes/probe64.exe" elevation-policy "$WINM" 2>&1 | head -5 | sed 's/^/CAPTURE   session 0 switch: /'; } || true
+    else
+        echo "CAPTURE   session 0 switch: session 0 is not running"
+    fi
     {
         echo "CAPTURE $1: session 0 servers and state"
         ps -o pid,ppid,etime,stat,args -u "$S0U" 2>&1 | grep -i wineserver | cut -c1-170 | sed 's/^/CAPTURE   /'
