@@ -79,12 +79,49 @@ static String^ Offset()
     return scroll ? L"offset " + ((int)scroll->VerticalOffset).ToString() + L" of " + ((int)scroll->ScrollableHeight).ToString() : L"no scroller";
 }
 
-static bool keys, wheel;
+static bool keys, wheel, del;
+static Platform::Collections::Vector<Object^>^ items;
 
 static void Step(Object^, Object^)
 {
     /* the scroll only once the first layout is done: the next tick */
     if (!laidOut) return;
+    if (del)
+    {
+        /* biglistdel1000: row 2 focused by keyboard and scrolled partly out of view (rows of 40 px: row 2 at 80 to 120,
+           the offset 100), then the application deletes item 2: Windows moves the focus to the next row and brings it
+           into view */
+        if (step == 0)
+        {
+            auto row = dynamic_cast<Control^>(view->ContainerFromIndex(2));
+            Log(name + L" focus row 2 by keyboard: " + (row && row->Focus(FocusState::Keyboard) ? L"taken" : L"refused"));
+            if (auto scroll = Scroller(view)) scroll->ChangeView(nullptr, 100.0, nullptr, true);
+            view->Dispatcher->RunAsync(Windows::UI::Core::CoreDispatcherPriority::Low, ref new Windows::UI::Core::DispatchedHandler([]
+            {
+                view->UpdateLayout();
+                Log(name + L" before the delete: " + Focus() + L", " + Offset());
+            }));
+        }
+        else if (step == 1)
+        {
+            Log(name + L" == delete item 2 (" + safe_cast<String^>(items->GetAt(2)) + L")");
+            items->RemoveAt(2);
+            view->Dispatcher->RunAsync(Windows::UI::Core::CoreDispatcherPriority::Low, ref new Windows::UI::Core::DispatchedHandler([]
+            {
+                view->UpdateLayout();
+                Log(name + L" after the delete: " + Focus() + L", " + Offset() + L", " + Made());
+            }));
+        }
+        else
+        {
+            timer->Stop();
+            Log(name + L" a tick later: " + Focus() + L", " + Offset());
+            Log(name + L" exit");
+            Application::Current->Exit();
+        }
+        step++;
+        return;
+    }
     if (step == 0 && wheel)
     {
         /* biglistwheel1000: row 2 focused by keyboard, then the runner turns the wheel over the list until it is far
@@ -133,14 +170,15 @@ static void Step(Object^, Object^)
 bool XamlProbe::RunBigSession()
 {
     auto folder = Windows::Storage::ApplicationData::Current->LocalFolder->Path;
-    for (auto stem : { L"bigtiles5000", L"bigtiles1000", L"biglist5000", L"biglist1000", L"biglistkeys1000", L"biglistwheel1000" })
+    for (auto stem : { L"bigtiles5000", L"bigtiles1000", L"biglist5000", L"biglist1000", L"biglistkeys1000", L"biglistwheel1000", L"biglistdel1000" })
         if (GetFileAttributesW((folder + L"\\" + ref new String(stem) + L".txt")->Data()) != INVALID_FILE_ATTRIBUTES) name = ref new String(stem);
     if (!name) return false;
     bool tiles = wcsncmp(name->Data(), L"bigtiles", 8) == 0;
     /* biglistkeys1000: biglist1000, then Down and Tab pressed by the runner after the scroll */
     keys = wcsncmp(name->Data(), L"biglistkeys", 11) == 0;
     wheel = wcsncmp(name->Data(), L"biglistwheel", 12) == 0;
-    count = _wtoi(name->Data() + (tiles ? 8 : keys ? 11 : wheel ? 12 : 7));
+    del = wcsncmp(name->Data(), L"biglistdel", 10) == 0;
+    count = _wtoi(name->Data() + (tiles ? 8 : keys ? 11 : wheel ? 12 : del ? 10 : 7));
     Window::Current->CoreWindow->KeyUp += ref new TypedEventHandler<Windows::UI::Core::CoreWindow^, Windows::UI::Core::KeyEventArgs^>(
         [](Windows::UI::Core::CoreWindow^, Windows::UI::Core::KeyEventArgs^ e)
         {
@@ -157,7 +195,7 @@ bool XamlProbe::RunBigSession()
 
     Log(name + L" == first layout of " + (tiles ? L"a GridView" : L"a ListView") + L" of " + count.ToString());
     QueryPerformanceCounter(&started);
-    auto items = ref new Platform::Collections::Vector<Object^>();
+    items = ref new Platform::Collections::Vector<Object^>();
     for (int i = 0; i < count; i++) items->Append((tiles ? L"tile " : L"row ") + i.ToString());
     if (tiles) view = ref new GridView(); else view = ref new ListView();
     view->Width = 600;
@@ -165,7 +203,7 @@ bool XamlProbe::RunBigSession()
     view->HorizontalAlignment = HorizontalAlignment::Left;
     view->VerticalAlignment = VerticalAlignment::Top;
     view->ItemsSource = items;
-    if (wheel)
+    if (wheel || del)
     {
         /* the focus events the list sees (they bubble from its rows), with the row they come from */
         auto source = [](Object^ o) -> String^
