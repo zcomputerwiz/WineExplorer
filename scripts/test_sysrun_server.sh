@@ -1805,7 +1805,8 @@ case "$1" in
     terminate-session) echo "terminate $2" >> "$FAKE_LOG" ;;
 esac
 EOF
-chmod 755 "$ROOT/fake-loginctl"
+chown root:root "$ROOT/fake-loginctl"; chmod 755 "$ROOT/fake-loginctl"   # the step honours only root's own hook
+echo "BXSRV-18: hook directories: $(stat -c '%n %U %a' /var/lib "$ROOT" | tr '\n' ' ')"
 switch_case() {   # LABEL USER TYPE SEAT SERVICE: an older std session, then root's step with the fake session 9
     elev_hold "$1"
     s0_stop; s0_start
@@ -1828,6 +1829,13 @@ grep -qx 'terminate 9' "$ROOT/fake-loginctl.log" && grep -q 'ended the graphical
     { cat "$ROOT/fake-loginctl.log" >&2; elev_hold_evidence; fail "BXSRV-18 F2: root's step did not end the user's own session whose type is not set"; }
 kill "$HOLD" 2>/dev/null || true; wait "$HOLD" 2>/dev/null || true; HOLD=
 ok c2_switch_step_ends_own_session_without_type
+# a hook that others could have changed (here world writable) is ignored: root does not run it
+chmod 0757 "$ROOT/fake-loginctl"
+OUT="$(WEX_MACHINE_ROOT="$M" WEX_SWITCH_APPLIED="$SWITCH_APPLIED" WEX_SESSION0_PID="$(S0PID)" \
+    WEX_LOGINCTL="$ROOT/fake-loginctl" WEX_SWITCH_SESSION=9 bash "$SRC/scripts/wex-session0-switch.sh" 2>&1)"
+grep -q "ignoring WEX_LOGINCTL=$ROOT/fake-loginctl" <<<"$OUT" ||
+    { echo "$OUT" >&2; fail "BXSRV-18: root's step honoured a loginctl hook that others can write"; }
+ok c2_switch_step_ignores_unsafe_hooks
 rm -f "$SWITCH_APPLIED" "$ROOT/fake-loginctl" "$ROOT/fake-loginctl.log"
 trap section_dump EXIT
 

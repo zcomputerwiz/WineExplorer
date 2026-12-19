@@ -167,7 +167,9 @@ records the value (`session0.elevation`) and tells systemd it is ready only then
     record, but a replacement is not session 0's own file and is refused, so the worst it can do is make the step end
     nothing, which leaves the relink check. A
     session 0 that writes a false change can end the users' sessions, which it could already do by refusing their
-    relinks.
+    relinks. The step's test hooks (`WEX_*` paths, a fake `loginctl`) come from its caller's environment, which
+    systemd and sudo's `env_reset` keep clean; it honours a path hook only when it is absolute, no link, root's own
+    and not writable by group or others (with its directories), and ignores it with a message otherwise.
 
 ### 3. ntdll and wexappx ask their own server
 

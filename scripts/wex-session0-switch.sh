@@ -29,13 +29,44 @@
 PATH=/usr/sbin:/usr/bin:/sbin:/bin
 export PATH
 
-MACHINE_ROOT=${WEX_MACHINE_ROOT:-/var/lib/wineexplorer/machine}
-APPLIED=${WEX_SWITCH_APPLIED:-/run/wineexplorer/session0-elevation}
-CONF=${WEX_SYSRUN_CONF:-/etc/wineexplorer/sysrun.conf}
-RECORD=$MACHINE_ROOT/session0.elevation
-
 say() { echo "wex-session0-switch: $*" >&2; }
 [ "$(id -u)" = 0 ] || { say "root only"; exit 1; }
+
+# The test hooks come from the caller's environment, which systemd and sudo's env_reset keep clean; a sudo rule with
+# env_keep or a wrapper would not. So a hook is honoured only when it cannot make root run, read or write what its
+# caller chose: a path is absolute, no link, root's own and not writable by group or others (each directory of the
+# path too, where root writes or runs it); otherwise it is ignored, said, and the default is used.
+root_only() {   # PATH: root's own, absolute, no link, not group or world writable, and so are its directories
+    local p=$1
+    case "$p" in /*) ;; *) return 1 ;; esac
+    while [ -n "$p" ] && [ "$p" != / ]; do
+        [ ! -L "$p" ] && [ "$(stat -c %u "$p" 2>/dev/null)" = 0 ] || return 1
+        case "$(stat -c %A "$p")" in ?????w????|????????w?) return 1 ;; esac
+        p=${p%/*}
+    done
+}
+hook() {   # NAME DEFAULT KIND: the hook's value when it is safe, else DEFAULT (KIND: file, dir, parent)
+    local value=${!1}
+    [ -n "$value" ] || { echo "$2"; return; }
+    case "$3" in
+        file)   [ -f "$value" ] && root_only "$value" ;;
+        dir)    [ -d "$value" ] && [ ! -L "$value" ] && [ "$(stat -c %u "$value")" = 0 ] && root_only "${value%/*}" ;;
+        parent) [ ! -L "$value" ] && [ ! -e "$value" -o -f "$value" ] && root_only "${value%/*}" ;;
+    esac && { echo "$value"; return; }
+    say "ignoring $1=$value (not root's own, or writable by others)"
+    echo "$2"
+}
+# the machine root itself is root's and the system group's (2775): its owner and its directories are checked
+MACHINE_ROOT=$(hook WEX_MACHINE_ROOT /var/lib/wineexplorer/machine dir)
+APPLIED=$(hook WEX_SWITCH_APPLIED /run/wineexplorer/session0-elevation parent)
+CONF=$(hook WEX_SYSRUN_CONF /etc/wineexplorer/sysrun.conf file)
+LOGINCTL=$(hook WEX_LOGINCTL loginctl file)
+# the session hook only with a fake loginctl that passed; the pid hook is checked against session 0's account and
+# its record below; WEX_SWITCH_NO_LOGIND only ends less (servers instead of their sessions)
+SESSION_HOOK=
+[ "$LOGINCTL" = loginctl ] || case "$WEX_SWITCH_SESSION" in ''|*[!0-9a-z]*) ;; *) SESSION_HOOK=$WEX_SWITCH_SESSION ;; esac
+case "$WEX_SESSION0_PID" in ''|*[!0-9]*) WEX_SESSION0_PID= ;; esac
+RECORD=$MACHINE_ROOT/session0.elevation
 # nothing to act on: the applied value becomes unknown
 untrusted() { say "$*; nothing to do"; rm -f "$APPLIED"; exit 0; }
 
@@ -94,7 +125,6 @@ old_servers() {
     done
 }
 # one property of a logind session (one property per call: with several, --value prints them in D-Bus order)
-LOGINCTL=${WEX_LOGINCTL:-loginctl}
 prop() { timeout 5 $LOGINCTL show-session -p "$2" --value "$1" 2>/dev/null; }
 # the display managers' PAM services, for sessions that do not say their type
 GRAPHICAL_SERVICES=" lightdm lightdm-autologin gdm-password gdm-autologin gdm-fingerprint gdm-smartcard sddm sddm-autologin xrdp-sesman "
@@ -125,7 +155,7 @@ same() { [ "$(start_of "$1" 2>/dev/null)" = "$2" ] && [ "$(stat -c %u "/proc/$1"
 SELECTED=$(old_servers)
 for e in $SELECTED; do
     IFS=: read -r p start uid <<<"$e"
-    sess=${WEX_SWITCH_SESSION:-$(sed -n 's/.*\/session-\([^/]*\)\.scope$/\1/p' "/proc/$p/cgroup" 2>/dev/null | head -n 1)}
+    sess=${SESSION_HOOK:-$(sed -n 's/.*\/session-\([^/]*\)\.scope$/\1/p' "/proc/$p/cgroup" 2>/dev/null | head -n 1)}
     [ "${WEX_SWITCH_NO_LOGIND:-0}" != 1 ] || sess=
     why=
     graphical "$sess" "$uid" && why=graphical
