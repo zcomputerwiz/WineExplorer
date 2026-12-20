@@ -11289,4 +11289,3 @@ WineExplorer's own: stock Wine has no session 0.
   relinking session (which then ends on the BXSRV-18 bound) nor give out ids that servers of an earlier session 0 hold.
 - Tests: `c2_unreadable_id_files_answer_busy_and_relink_later` and `c2_session_cap_refuses_a_new_logon_at_once` in
   `reg_elev_switch` of `scripts/test_sysrun_server.sh`.
->>>>>>> a3359dc1
