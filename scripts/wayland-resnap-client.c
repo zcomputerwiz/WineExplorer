@@ -179,6 +179,12 @@ int main(int argc, char **argv)
                                              ZXDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE);
     xdg_toplevel_set_title(top, getenv("RESNAP_TITLE") ? getenv("RESNAP_TITLE") : "Wex resnap client");
     xdg_toplevel_set_app_id(top, "wex-real");
+    /* RESNAP_FSFILE existing at the start: full screen requested before the first commit (foot --fullscreen), BINT-24 */
+    if (fsfile && !access(fsfile, F_OK))
+    {
+        fs_asked = 1;
+        xdg_toplevel_set_fullscreen(top, NULL);
+    }
     wl_surface_commit(surface);
     for (;;)
     {

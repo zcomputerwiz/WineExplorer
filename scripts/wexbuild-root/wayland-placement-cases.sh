@@ -81,6 +81,7 @@ if [ "${NATIVE:-foot}" = resnap ]; then
         wayland-scanner client-header /usr/share/wayland-protocols/$x.xml "$P/$n-client.h"
         wayland-scanner private-code /usr/share/wayland-protocols/$x.xml "$P/$n-code.c"
     done
+    [ "$CASE" = fullscreen-early ] && touch "$R/fs"   # the client asks for full screen before its first commit
     gcc -I"$P" -o "$R/resnap-client" "$SELF_DIR/../wayland-resnap-client.c" "$P/xdg-shell-code.c" "$P/xdg-decoration-code.c" \
         -lwayland-client || { echo "FAIL the resnap client does not build"; exit 1; }
     (WAYLAND_DISPLAY=wayland-0 RESNAP_TITLE="$FOOT_TITLE" RESNAP_FSFILE="$R/fs" RESNAP_TOGGLEFILE="$R/tg" "$R/resnap-client" "$R/never" 240 169 >"$OUT/foot.log" 2>&1 &)
@@ -346,6 +347,28 @@ elif [ "$CASE" = dragback ]; then
     echo "  plain after the drag back: $(ctl "$t" state)"
     if near "${x2:-99999}" 0 $TOL && near "${y2:-99999}" 0 $TOL; then echo "PASS the drag back to (0,0) reached Win32: ($x2,$y2)"
     else RC=1; echo "FAIL the drag back to (0,0) was swallowed: Win32 keeps ($x2,$y2)"; fi
+elif [ "$CASE" = fullscreen-early ]; then
+    # BINT-24: a native that asks for full screen before it has a frame (foot --fullscreen): the request is its own view's
+    # until the shell hosts it, then the state is handed to the frame. Needs NATIVE=resnap. It covers the monitor once hosted,
+    # and leaves to a window of its own when the client gives it up (rm $R/fs), without a layout transaction timeout.
+    FSETTLE=${FSETTLE:-6}
+    for name in $NAMES; do
+        [ $name = foot ] || continue
+        t=$(title $name)
+        for i in $(seq 40); do [ "$(ctl "$t" state)" != none ] && break; sleep 0.5; done
+        sleep $FSETTLE
+        st=$(ctl "$t" state); echo "  $name started in full screen: $st"
+        set -- $st
+        if [ "$2 $3 $4 $5" = "0 0 1280 800" ]; then echo "PASS full screen from the start covers the monitor: $2 $3 $4 $5"
+        else RC=1; echo "FAIL full screen from the start is $2 $3 $4 $5, the monitor is 0 0 1280 800"; fi
+        rm -f "$R/fs"; sleep $FSETTLE
+        st=$(ctl "$t" state); echo "  $name left full screen: $st"
+        set -- $st
+        if [ "$2 $3 $4 $5" != "0 0 1280 800" ]; then echo "PASS left full screen: $2 $3 $4 $5"
+        else RC=1; echo "FAIL still full screen after the client gave it up: $2 $3 $4 $5"; fi
+        n=$(grep -c "layout transaction timed out" "$OUT/comp.log")
+        if [ $n = 0 ]; then echo "PASS no layout transaction timed out"; else RC=1; echo "FAIL $n layout transaction timeouts"; fi
+    done
 elif [ "$CASE" = fullscreen ]; then
     # BINT-23: a hosted native taken to full screen (caption and thick frame off, then the whole screen by SetWindowPos, as
     # tests/uwp/lab-helpers/fullscreen-control.c does) and back. A full-screen window covers the monitor whatever the hosted
