@@ -34,9 +34,12 @@ so `LookupAccountSidW` there keeps the old behaviour: only the token's own SID, 
   discloses local account names to any user; the map's other fields (uid, key, status text) are never returned, and the
   reply carries only name and domain flag. Tombstoned records stay unnamed (1332). Domain records answer with the
   user part and the flat domain name as in BSID-1. Not disclosed: anything for a SID outside the map's machine SID
-  (1332). Every caller gets the same answer, AppContainer and low-integrity processes included: what Windows answers
-  them is not yet measured (review S4, owed on the Windows lab VM); if Windows refuses them, the handler will refuse by
-  the caller's token. Until then only names leave the server, which the review accepted.
+  (1332). Every caller gets the same answer, AppContainer and low-integrity processes included, as on Windows (review
+  S4, BSID-4): on Windows 10 19045.6466 (lab VM, 2026-12-20, `scripts/bsid4-sidcaller.c` run unelevated as a filtered
+  administrator token by the UWP agent) a medium, a low-integrity (S-1-16-4096) and an AppContainer caller without
+  capabilities each named its own account, the disabled Administrator (500) and Guest (501) and another enabled
+  standard user (1001) as `SidTypeUser` in the computer's domain, and got 1332 for RIDs with no account (1002 to 1004,
+  4999). So the handler needs no check of the caller's token.
 - **Cost**: any limited program can ask, and each question reads the file with raised rights. Keep the parsed map in the
   server and re-read only when the file's mtime/size/inode changes (one `stat` per question, under the same raise as
   today). Bound the cached map (the file is a few KB; a cap on records, as the parser already has). No per-question
