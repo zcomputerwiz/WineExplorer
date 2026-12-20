@@ -292,6 +292,13 @@ static void update_icon( struct linux_window *lw )
     lw->small_icon = small_icon;
 }
 
+/* A window that fills its monitor: maximized or full screen. A full-screen host is a popup that is not zoomed, so the
+ * zoomed test alone took its monitor-sized rectangle for a size the user chose (BINT-23, S3). */
+static BOOL fills_output( const struct linux_window *lw )
+{
+    return lw->fullscreen || IsZoomed( lw->host );
+}
+
 static void set_fullscreen( struct linux_window *lw, BOOL fullscreen )
 {
     MONITORINFO info = { sizeof(info) };
@@ -299,9 +306,12 @@ static void set_fullscreen( struct linux_window *lw, BOOL fullscreen )
     if (fullscreen == lw->fullscreen) return;
     if (fullscreen)
     {
-        if (IsZoomed( lw->host ) || IsIconic( lw->host )) ShowWindow( lw->host, SW_RESTORE );
-        lw->saved_style = GetWindowLongW( lw->host, GWL_STYLE );
+        /* a maximized window stays maximized (it keeps WS_MAXIMIZE, as a program's own full screen does) and leaves to its
+         * maximized rectangle: restoring it first and maximizing again on the way back are layouts the frame would be asked
+         * for and never reach, BINT-24 */
+        if (IsIconic( lw->host )) ShowWindow( lw->host, SW_RESTORE );
         GetWindowRect( lw->host, &lw->saved_rect );
+        lw->saved_style = GetWindowLongW( lw->host, GWL_STYLE );
         GetMonitorInfoW( MonitorFromWindow( lw->host, MONITOR_DEFAULTTONEAREST ), &info );
         lw->fullscreen = TRUE;
         SetWindowLongW( lw->host, GWL_STYLE, (lw->saved_style & ~(WS_CAPTION | WS_THICKFRAME)) | WS_POPUP );
@@ -1314,7 +1324,7 @@ static void configure_host( struct linux_window *lw, const WINDOWPOS *pos )
     client_geometry( lw, &client, &screen );
     if (wm_caps & WEX_WM_CAP_OBSERVE)
     {
-        BOOL zoomed = IsZoomed( hwnd );
+        BOOL zoomed = fills_output( lw );
         int cx = screen.right - screen.left, cy = screen.bottom - screen.top, intent_w, intent_h;
         /* review, finding 2: a restore's size is the restore rectangle (the size the frame last followed, or the driver's
          * conversion of it while maximized), not a new intent, when it is within one snap of the intent */
@@ -1408,13 +1418,15 @@ static LRESULT CALLBACK host_proc( HWND hwnd, UINT msg, WPARAM wp, LPARAM lp )
     {
         const RECT *suggested = (const RECT *)lp;
         UINT dpi = HIWORD( wp );
+        UINT old_dpi = lw ? lw->dpi : 0;
 
         TRACE( "host %p dpi %u suggested %s\n", hwnd, dpi, suggested ? wine_dbgstr_rect( suggested ) : "-" );
         if (lw && dpi)
         {
             RECT area;
-            /* a host created at its size has had no sizing move yet: its intended size is its size now */
-            if (!lw->intended.cx && lw->dpi && !IsZoomed( hwnd ) && GetClientRect( hwnd, &area ))
+            /* a host created at its size has had no sizing move yet: its intended size is its size now (not the
+             * monitor's, when it is full screen: BINT-23 S3) */
+            if (!lw->intended.cx && lw->dpi && !fills_output( lw ) && GetClientRect( hwnd, &area ))
                 set_intended( lw, area.right, area.bottom );   /* at the old DPI, before lw->dpi changes */
             lw->dpi = dpi;
             if ((wm_caps & WEX_WM_CAP_OBSERVE) && lw->managed)
@@ -1424,7 +1436,27 @@ static LRESULT CALLBACK host_proc( HWND hwnd, UINT msg, WPARAM wp, LPARAM lp )
                 SetPropW( hwnd, WEX_WAYLAND_PLACED_SCALE_PROP, (HANDLE)(ULONG_PTR)scale );
             }
         }
-        if (suggested)
+        if (lw && lw->fullscreen)
+        {
+            /* the suggested rectangle is a windowed one: a full-screen window covers its monitor at the new scale, and the
+             * rectangle it returns to keeps its size in device-independent units (the client's intent, as a restore
+             * from maximized does below) */
+            MONITORINFO info = { sizeof(info) };
+            BOOL previous;
+
+            if (old_dpi && dpi && old_dpi != dpi)
+            {
+                lw->saved_rect.right = lw->saved_rect.left + MulDiv( lw->saved_rect.right - lw->saved_rect.left, dpi, old_dpi );
+                lw->saved_rect.bottom = lw->saved_rect.top + MulDiv( lw->saved_rect.bottom - lw->saved_rect.top, dpi, old_dpi );
+            }
+            GetMonitorInfoW( MonitorFromWindow( hwnd, MONITOR_DEFAULTTONEAREST ), &info );
+            previous = internal_begin( lw, TRUE );
+            SetWindowPos( hwnd, HWND_TOPMOST, info.rcMonitor.left, info.rcMonitor.top,
+                          info.rcMonitor.right - info.rcMonitor.left, info.rcMonitor.bottom - info.rcMonitor.top,
+                          SWP_NOACTIVATE );
+            internal_end( lw, previous );
+        }
+        else if (suggested)
         {
             RECT target = *suggested, window, area;
             BOOL previous;

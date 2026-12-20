@@ -83,7 +83,7 @@ if [ "${NATIVE:-foot}" = resnap ]; then
     done
     gcc -I"$P" -o "$R/resnap-client" "$SELF_DIR/../wayland-resnap-client.c" "$P/xdg-shell-code.c" "$P/xdg-decoration-code.c" \
         -lwayland-client || { echo "FAIL the resnap client does not build"; exit 1; }
-    (WAYLAND_DISPLAY=wayland-0 RESNAP_TITLE="$FOOT_TITLE" RESNAP_FSFILE="$R/fs" "$R/resnap-client" "$R/never" 240 169 >"$OUT/foot.log" 2>&1 &)
+    (WAYLAND_DISPLAY=wayland-0 RESNAP_TITLE="$FOOT_TITLE" RESNAP_FSFILE="$R/fs" RESNAP_TOGGLEFILE="$R/tg" "$R/resnap-client" "$R/never" 240 169 >"$OUT/foot.log" 2>&1 &)
 else
     (WAYLAND_DISPLAY=wayland-0 GDK_BACKEND=wayland foot --title="$FOOT_TITLE" --app-id=wex-real -w240x180 \
         -o colors.background=338855 /usr/bin/sleep 1500 >"$OUT/foot.log" 2>&1 &)
@@ -359,7 +359,7 @@ elif [ "$CASE" = fullscreen ]; then
     FSETTLE=${FSETTLE:-3}
     FSTARTS=${FSTARTS:-max restored}
     FSROUTES=${FSROUTES:-win32}
-    [ -n "${FSROUTES_RESNAP:-}" ] && [ "${NATIVE:-foot}" = resnap ] && FSROUTES=$FSROUTES_RESNAP
+    [ "${NATIVE:-foot}" = resnap ] && FSROUTES=${FSROUTES_RESNAP:-win32 native toggle both}
     [ "${FSNATIVE:-0}" = 1 ] && FSROUTES=native
     fs_timeouts() { grep -c "layout transaction timed out" "$OUT/comp.log"; }
     covers() { [ "$2" = 0 ] && [ "$3" = 0 ] && [ "$4" = 1280 ] && [ "$5" = 800 ]; }
@@ -372,7 +372,7 @@ elif [ "$CASE" = fullscreen ]; then
             tag="$route route, from $start, $settle s"
             before=$(fs_timeouts)
             if [ $start = max ]; then ctl "$t" $MAXCMD >/dev/null; sleep $settle; fi
-            if [ $route = native ]; then touch "$R/fs"; else ctl "$t" full >/dev/null; fi; sleep $settle
+            if [ $route = native ]; then touch "$R/fs"; elif [ $route = toggle ]; then touch "$R/tg"; elif [ $route = both ]; then ctl "$t" full >/dev/null; sleep $settle; touch "$R/fs"; else ctl "$t" full >/dev/null; fi; sleep $settle
             st=$(ctl "$t" state); echo "  $name full screen ($tag): $st"
             set -- $st
             if covers $st; then echo "PASS full screen covers the monitor ($tag): $2 $3 $4 $5"
@@ -394,7 +394,7 @@ elif [ "$CASE" = fullscreen ]; then
                 if covers $st; then echo "PASS full screen covers the monitor after a scale cycle ($tag): $2 $3 $4 $5"
                 else RC=1; echo "FAIL full screen after a scale cycle ($tag) is $2 $3 $4 $5, the monitor is 0 0 1280 800"; fi
             fi
-            if [ $route = native ]; then rm -f "$R/fs"; else ctl "$t" unfull >/dev/null; fi; sleep $settle
+            if [ $route = native ]; then rm -f "$R/fs"; elif [ $route = toggle ]; then touch "$R/tg"; elif [ $route = both ]; then rm -f "$R/fs"; sleep $settle; ctl "$t" unfull >/dev/null; else ctl "$t" unfull >/dev/null; fi; sleep $settle
             echo "  $name back from full screen ($tag): $(ctl "$t" state)"
             ctl "$t" $RESTORECMD >/dev/null; sleep $settle
             sleep 3   # a transaction's bound is 2 s: wait it out before counting

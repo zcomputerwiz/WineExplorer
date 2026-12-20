@@ -195,6 +195,27 @@ static void got_maximum_size(void *data, struct wex_foreign_window_v1 *obj, int3
     struct native_window *window = data;
     window->snapshot.max_size = (SIZE){width,height};
 }
+/* BINT-24: the native asked for window states; the compositor applied none. Its own path (an observation is not a
+ * request, queue_event's callers in observe mode never ask), the encoding of x11wm.c's WEX_WM_STATE: states to change and
+ * 1 on or 0 off (the compositor sends no toggle). */
+static void got_state_request(void *data, struct wex_foreign_window_v1 *obj, uint32_t states, uint32_t value)
+{
+    struct native_window *window = data;
+    struct queued_event *node;
+    if (!window->announced || window->released || window->dead) return;
+    if (!(node = malloc(sizeof(*node)))) { running = FALSE; return; }
+    pthread_mutex_lock(&queue_mutex);
+    node->event = window->snapshot;
+    node->event.type = WEX_WM_STATE;
+    node->event.states = states & (WEX_WM_STATE_FULLSCREEN | WEX_WM_STATE_MAXIMIZED | WEX_WM_STATE_MINIMIZED);
+    node->event.value = value ? 1 : 0;
+    node->next = NULL;
+    if (queue_tail) queue_tail->next = node;
+    else queue_head = node;
+    queue_tail = node;
+    pthread_cond_signal(&queue_cond);
+    pthread_mutex_unlock(&queue_mutex);
+}
 static void got_done(void *data, struct wex_foreign_window_v1 *obj)
 {
     struct native_window *window = data;
@@ -215,6 +236,7 @@ static const struct wex_foreign_window_v1_listener supplement_listener = {
     .controller_handle=got_controller,
     .maximum_size=got_maximum_size,
     .geometry_source=got_geometry_source,
+    .state_request=got_state_request,
 };
 static void title(void *data, struct zwlr_foreign_toplevel_handle_v1 *obj, const char *title)
 {
@@ -380,7 +402,7 @@ static void global(void *data, struct wl_registry *registry,uint32_t name,const 
 {
     if (!strcmp(interface,"wex_window_manager_v1") && version >= 3)
     {
-        manager = wl_registry_bind(registry,name,&wex_window_manager_v1_interface,version < 18 ? version : 18);
+        manager = wl_registry_bind(registry,name,&wex_window_manager_v1_interface,version < 20 ? version : 20);
         wex_window_manager_v1_add_listener(manager,&manager_listener,NULL);
     }
     else if (!strcmp(interface,"zwlr_foreign_toplevel_manager_v1") && version >= 3)
