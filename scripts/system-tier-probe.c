@@ -129,6 +129,44 @@ int __cdecl wmain( int argc, WCHAR **argv )
         return 0;
     }
 
+    /* docs/SID_TO_NAME.md (review W1): GetUserName of this process's token */
+    if (argc == 2 && !lstrcmpW( argv[1], L"username" ))
+    {
+        WCHAR name[256];
+        DWORD size = sizeof(name) / sizeof(name[0]);
+
+        if (!GetUserNameW( name, &size ))
+        {
+            printf( "user=error%lu\n", GetLastError() );
+            return 1;
+        }
+        printf( "user=%ls\n", name );
+        return 0;
+    }
+
+    /* docs/SID_TO_NAME.md: LookupAccountSid of a SID text; prints name=, domain=, use= or lookup=error<n> */
+    if (argc == 3 && !lstrcmpW( argv[1], L"lookupsid" ))
+    {
+        WCHAR name[256], domain[256];
+        DWORD nsize = sizeof(name) / sizeof(name[0]), dsize = sizeof(domain) / sizeof(domain[0]);
+        SID_NAME_USE use;
+        PSID sid;
+
+        if (!ConvertStringSidToSidW( argv[2], &sid ))
+        {
+            printf( "lookup=badsid%lu\n", GetLastError() );
+            return 1;
+        }
+        if (!LookupAccountSidW( NULL, sid, name, &nsize, domain, &dsize, &use ))
+        {
+            printf( "lookup=error%lu\n", GetLastError() );
+            return 1;
+        }
+        printf( "name=%ls\ndomain=%ls\nuse=%d\n", name, domain, (int)use );
+        LocalFree( sid );
+        return 0;
+    }
+
     if (argc == 2 && !lstrcmpW( argv[1], L"whoami" ))
     {
         char buffer[256];
