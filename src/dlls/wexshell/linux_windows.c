@@ -380,7 +380,13 @@ static void manage( struct linux_window *lw )
     if (!WexWmBindHost( lw->window, lw->host, &client, &screen ))
     {
         lw->managed = TRUE;
-        if (wm_caps & WEX_WM_CAP_OBSERVE) return; /* observations are not state requests */
+        if (wm_caps & WEX_WM_CAP_OBSERVE)
+        {
+            /* observations are not state requests; but a native that was full screen before it had a host (foot
+             * --fullscreen, BINT-26) is hosted full screen: the compositor hands the state over with the group */
+            if (lw->initial_states & WEX_WM_STATE_FULLSCREEN) apply_state( lw, WEX_WM_STATE_FULLSCREEN, TRUE );
+            return;
+        }
         for (state = WEX_WM_STATE_FULLSCREEN; state <= WEX_WM_STATE_ABOVE; state <<= 1)
             if (lw->initial_states & state) apply_state( lw, state, TRUE );
         send_states( lw, GetForegroundWindow() == lw->host );
@@ -578,7 +584,7 @@ static void map_window( const WEX_WM_EVENT *event )
           event->states,wine_dbgstr_rect(&event->rect));
 
     if ((wm_caps & WEX_WM_CAP_OBSERVE) && !(event->flags & WEX_WM_NO_BORDER) &&
-        (event->states & (WEX_WM_STATE_MINIMIZED | WEX_WM_STATE_MAXIMIZED | WEX_WM_STATE_FULLSCREEN))) return;
+        (event->states & (WEX_WM_STATE_MINIMIZED | WEX_WM_STATE_MAXIMIZED))) return;
 
     if (find_window( event->window ) || !(lw = calloc( 1, sizeof(*lw) ))) return;
     lw->window = event->window;
