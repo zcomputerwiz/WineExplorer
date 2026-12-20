@@ -15,6 +15,8 @@
 //   viewsuggest: an AutoSuggestBox at 370 in a page ScrollViewer (400 px), partly below the fold, clicked
 //   viewtiles: a GridView (600 x 400) of 60 tiles of 100 x 100; the last tile of the first row focused by keyboard,
 //     then Right, Down, Left, Up
+//   viewshifttab: a page ScrollViewer (400 px) with a button at the top and one 600 px below, focused by keyboard;
+//     Shift+Tab back to the top button, then Shift+Tab past the first tab stop (BXAML-46)
 #include "pch.h"
 #include <vector>
 
@@ -205,7 +207,7 @@ static void ClickDone(String^ how)
 bool XamlProbe::RunViewSession()
 {
     auto folder = Windows::Storage::ApplicationData::Current->LocalFolder->Path;
-    for (auto n : { L"viewnested", L"viewpivot", L"viewtextboxtab", L"viewtextboxclick", L"viewsuggest", L"viewtiles" })
+    for (auto n : { L"viewnested", L"viewpivot", L"viewtextboxtab", L"viewtextboxclick", L"viewsuggest", L"viewtiles", L"viewshifttab" })
         if (GetFileAttributesW((folder + L"\\" + ref new String(n) + L".txt")->Data()) != INVALID_FILE_ATTRIBUTES) { name = ref new String(n); break; }
     if (!name) return false;
     QueryPerformanceCounter(&started);
@@ -264,6 +266,20 @@ bool XamlProbe::RunViewSession()
         {
             if (auto own = Scroller(pivot)) Watch(own, L"pivot's scroller");
         });
+    }
+    else if (name == L"viewshifttab")
+    {
+        /* BXAML-46: Shift+Tab from the button below the fold back to the one at the top, then Shift+Tab past the first
+           tab stop (no previous stop: the focus leaves the content and comes back on the last stop) */
+        auto page = ref new ScrollViewer();
+        auto panel = MakePage(page, L"page", 400);
+        panel->Children->Append(MakeButton(L"top"));
+        panel->Children->Append(Spacer(600));
+        first = MakeButton(L"below");
+        panel->Children->Append(first);
+        root->Children->Append(page);
+        Watch(page, L"page");
+        input = L"shift+Tab shift+Tab";
     }
     else if (name == L"viewtextboxtab" || name == L"viewtextboxclick")
     {
