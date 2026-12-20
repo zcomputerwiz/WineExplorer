@@ -1046,6 +1046,7 @@ completion list, and the review changes for batch 1175, rebased on Wine developm
 * Tests: dataexchange, 32 tests, 0 failures on Wine x86_64 and i386.
 
 ## imm32: CtfImmTIMActivate, text services on window activation (UWP, Wine branch `claude/ctfimm-tim`, 2026-11-26)
+**Status (audit 2026-12-20): landed as** 15a48281, 89f15b4d **, not as the commits named below.**
 
 * `dlls/imm32/imm.c`, `imm32.spec`: `CtfImmTIMActivate(hkl, activate)` was a bare `@ stub` (a call aborted the process). It now
   gives the calling thread an apartment (the existing implicit COM initialisation) and an active msctf thread manager
@@ -1153,6 +1154,7 @@ completion list, and the review changes for batch 1175, rebased on Wine developm
   reports 10.0.22631, and the parent does not. Lab u13, x86_64 and i386: 600368/600369 tests, 0 failures.
 
 ## inputhost: the input-site classes of the Windows App SDK's input component (UWP, Wine branch `claude/inputhost`, 2026-11-26)
+**Status (audit 2026-12-20): landed as** 7a2d4506, 68b44984**.**
 
 * New module `dlls/inputhost` (a registered WinRT activation DLL) with the classes `Windows.UI.Internal.Input.InputSite` and
   `Windows.UI.Internal.Input.ActivationConfigurationInputObject`. Notepad's input thread (the application's own copy of the Windows App
@@ -1171,6 +1173,7 @@ completion list, and the review changes for batch 1175, rebased on Wine developm
 * `configure.ac` and `configure`: the module and its tests directory (two and three lines, by hand).
 
 ## windows.security.enterprisedata: ProtectionPolicyManager (UWP, Wine branch `claude/enterprisedata-ppm`, 2026-11-26)
+**Status (audit 2026-12-20): landed as** b364b217**.**
 
 * New module `dlls/windows.security.enterprisedata` (a registered WinRT activation DLL, like windows.security.authentication.onlineid) with
   the class `Windows.Security.EnterpriseData.ProtectionPolicyManager` and the second name `...ProtectionPolicyManagerPrivatePT` that Windows
@@ -1209,6 +1212,7 @@ completion list, and the review changes for batch 1175, rebased on Wine developm
   lines (WM_COPYDATA, PrintWindow, focus, regions); none in the IsGUIThread tests.
 
 ## ntdll: a package's own DLL beats a builtin of the same name (UWP, Wine branch `claude/package-dll-load-order`, 2026-11-26)
+**Status (audit 2026-12-20): landed as** aa5b882a, d4f070ee**.**
 
 * `dlls/ntdll/unix/loadorder.c`: in `get_load_order()`, for a native file outside the system directory, a file inside a package
   installation directory gets `native,builtin`. The directory is matched strictly: a component named `WindowsApps` (case-insensitive)
@@ -1667,6 +1671,7 @@ Wine 0ec8719014e (branch `claude/edge-signin-stacking`).
   that session 0's are in block 0, and that A keeps its blocks across a session 0 restart (probe mode `pids`).
 
 ## server: the E1 S14 crash-injection lab switch retired (2026-11-24)
+**Status (audit 2026-12-20): landed as** a0e4a4ca, bb09b5c4**.**
 
 Removed lab define: `WEX_E1S14_CRASH_TEST`. Only the S10/S11/S13/S14 token harness built it, and that harness has
 not run since 2026-11-09 (it asserted protocol 979 and fixed request positions). The harness is removed with it:
@@ -2042,6 +2047,7 @@ General ntdll gaps found by Office 2024's App-V subsystem (`AppVIsvSubsystems32.
   stub that could call this function.
 
 ## server: inherited CREATOR OWNER / CREATOR GROUP ACEs of keys (B46, 2026-11-18)
+**Status (audit 2026-12-20): landed as** 69c405a3, e31895fa, b47473a3**.**
 
 Wine branch `claude/inherit-creator`, a fix to B42's key inheritance (`server/registry.c` `key_inherit_sd`,
 `inherit_ace`): the effective ACE a new key inherits from a container-inheritable CREATOR OWNER (S-1-3-0) or CREATOR
@@ -2078,6 +2084,7 @@ Wine branch `claude/wam-provider`, `8448c9bb` (docs/WAM_BROKER_PLAN.md, "Status"
   `tests/wam/run-broker-tests.sh`; skipped otherwise; `WEBCORE_TEST_WINDOW` for `tests/wam/run-window-test.sh`).
 
 ## windows.security.authentication.web.core: the token broker's client (WAM step 3, plan step 1, 2026-11-18)
+**Status (audit 2026-12-20): landed as** 21792bb2, 05e942b4**.**
 
 Wine branch `claude/wam-broker` (docs/WAM_BROKER_PLAN.md). Off by default: nothing changes without
 `HKCU\Software\Wine\WebAuthentication` `Broker` (REG_DWORD 1).
@@ -2108,6 +2115,7 @@ App-V API (`OISVAPI::ConfigurePackage`) loads a deployment configuration schema 
   escaped starts one (`\\u0041` stays a literal backslash and `u0041`); U+0000 becomes U+0001 (XML cannot contain it).
 
 ## start.exe: fall back to ShellExecuteEx on ERROR_ELEVATION_REQUIRED (B38, 2026-11-18)
+**Status (audit 2026-12-20): landed as** 2aea03f3**.**
 
 Wine branch `claude/b38-start-elevation`.
 
@@ -2409,6 +2417,7 @@ This replaces the ST-04 prototype (`WEX_REGISTRY_SERVER`), which is gone.
 - Test: `scripts/netmodals-lockout-probe.c` (32-bit and 64-bit).
 
 ## netapi32 and net.exe: password policy and role (local policy 3b, 2026-11-16)
+**Status (audit 2026-12-20): landed as** 989e056a**.**
 
 - `dlls/netapi32/netapi32.c`: `NetUserModalsGet` level 0 (was a FIXME) and `NetUserModalsSet` level 0 keep the
   password policy in the same key as the lockout policy: `MinPasswordLength`, `MaxPasswordAge` and `MinPasswordAge`
@@ -2829,6 +2838,7 @@ Wine branch `claude/svc-notify` on `a80a645e`. WineExplorer-specific (the system
   authentication packages failed in a standard user's programs.
 
 ## services.exe, wine.inf: session 0 starts SamSs (B44, 2026-11-17)
+**Status (audit 2026-12-20): landed as** efb328b7, b1fb66b3**.**
 
 Wine branch `claude/b41-b42-acl`.
 
@@ -3305,6 +3315,7 @@ WSL, VM, bus or kernel validation. Standard-user error 50 remains; no S1
 readiness capability is advertised.
 
 ## E1-S4 protected account/SID provider implemented, statically reviewed (2026-11-06)
+**Status (audit 2026-12-20): landed as** bfef83ee**.**
 
 `wine/server/accounts.c`, `accounts.h`, `Makefile.in`: compile the private,
 currently unused `lookup_account(name, uid, negotiated_caps, result)` provider.
@@ -3706,6 +3717,7 @@ unchanged. See CHROMIUM_GRAPHICS_G4_NATIVE_GEOMETRY_20261021.md for remaining
 installed-theme/native-accelerated/frame-timing gates; no master merge.
 
 ## G4 native Chromium cross-process rendering (2026-10-21)
+**Status (audit 2026-12-20): landed as** 0a3476bc, b5e05301 **, not as the commits named below.**
 
 Wine `571e907`, `dlls/winewayland.drv/{wayland.c,wayland_surface.c,wayland_wex.c,
 waylanddrv.h,wex-window-v1.xml}` and `dlls/wined3d/swapchain.c`: private v11
@@ -3813,6 +3825,7 @@ lifecycle remain passing. Baseline startup flakiness and inherited upstream
 failures remain recorded in the continuation report; no merge approval.
 
 ## G4 transactional bitmap interpolation (2026-10-20, resumed)
+**Status (audit 2026-12-20): landed as** 8b78ca32**.**
 
 `dlls/dcomp/device.c`, `dlls/dxgi/swapchain.c`, `dlls/wined3d/swapchain.c`,
 `include/wine/{dcomp_layer.h,wined3d.h,winedxgi.idl}`: validate NEAREST/LINEAR/
@@ -3983,6 +3996,7 @@ are documented in CHROMIUM_GRAPHICS_G4_R1_REPAIR_REVIEW.md. Classic/Open Luna an
 real X11/Wayland/hardware regressions are not inferred from unchanged theme code.
 
 ## G4 independent correctness boundary (2026-10-19)
+**Status (audit 2026-12-20): not merged.** The code is on origin's branch `codex/g4-correctness` (its tip is `f3ecadd3`, the commit named here); no commit on development matches this section.
 
 Wine f3ecadd3 on codex/g4-correctness repairs shared fence notifications in
 d3d11/device.c and d3d11_private.h; direct builtin composition binding in
@@ -3993,6 +4007,7 @@ This is not a complete retained compositor, browser, hardware or desktop pass.
 See CHROMIUM_GRAPHICS_G4_REPAIR_REVIEW.md and the G4 completion work order.
 
 ## G3 independent correctness repair (2026-10-18)
+**Status (audit 2026-12-20): not merged.** The code is on origin's branch `codex/g3-correctness`; no commit on development matches this section.
 
 On `codex/g3-correctness`, D3D11 CopyResource checks resource dimensions before
 the inherited shared-Texture2D hook; ordinary buffer/1D/3D copies retain the
@@ -4009,6 +4024,7 @@ rather than pretending to implement nonblocking queued waits. See
 `CHROMIUM_GRAPHICS_G3_REPAIR_REVIEW.md` for verification and remaining gates.
 
 ## G4 DirectComposition, Retained Visual Tree, and Pacing (2026-10-18)
+**Status (audit 2026-12-20): not merged.** The code is on origin's branch `gemini/chromium-graphics-g4`; no commit on development matches this section.
 
 On `gemini/chromium-graphics-g4`:
 - `dlls/dcomp/device.c`: Implemented retained visual tree operations (`AddVisual`, `RemoveVisual`, `RemoveAllVisuals`, reparenting with cycle rejection and pre-detach reference visual validation), visual properties (`SetOffsetX`, `SetOffsetY`, `SetTransform` with affine 2D scale/translation, `SetClip`, `SetContent`, `SetEffect`, `SetOpacityMode`), `IDCompositionEffectGroup` (`SetOpacity`), and `IDCompositionRectangleClip` (radii and bounds). Evaluates clip and effect objects dynamically on `Commit()`, unbinds detached visuals from their target HWNDs, and utilizes cross-thread safe parameter posting (`WINE_DCOMP_SET_TARGET_PARAMS_OWNED`).
@@ -4017,6 +4033,7 @@ On `gemini/chromium-graphics-g4`:
 - Verified on Debian WoW64 under isolated Xvfb + llvmpipe: 11/11 G3 entry gate tests PASS, 6/6 G4A composition probe tests PASS, 5/5 G4B presentation and pacing tests PASS on both `x86_64` and `i686`. See `docs/CHROMIUM_GRAPHICS_G4_ACCEPTANCE.md`.
 
 ## Independent token-security correctness repair (2026-10-18)
+**Status (audit 2026-12-20): not merged.** The named branch `codex/token-security-correctness` is no longer on any branch; no commit on development matches this section.
 
 `codex/token-security-correctness` retains deny-only groups in the deny-ACE
 matching path even when ENABLED is clear, while excluding them from allow ACEs.
@@ -4805,6 +4822,7 @@ Project modules: `dlls/wexhost` (`elevate.c`, export `WexElevateRun`, imports `a
 - `dlls/shell32/dialogs.c` (Run dialog placement).
 
 ## Token Security, Elevation & Chromium Compatibility (gemini/token-security)
+**Status (audit 2026-12-20): not merged.** The named branch `gemini/token-security` is no longer on any branch; no commit on development matches this section.
 - `include/winnt.h`: Added definition for `SECURITY_CAPABILITIES`.
 - `dlls/kernelbase/process.c`: Added attribute length check for `PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES`; zeroed output buffer in `GetProcessMitigationPolicy` stub.
 - `server/protocol.def`:
@@ -5051,6 +5069,7 @@ call changes nothing; with swap or zram the pages are compressed or written out 
 with zram swap: 270 MB resident to 8 MB (64-bit) and 141 MB to 10 MB (32-bit), content intact after re-touch.
 
 ## PE images fetched from the wexprefetchd service (2026-11-01)
+**Status (audit 2026-12-20): landed as** 1c87aaef, caa66fdf**.**
 
 `dlls/ntdll/unix/virtual.c`: before falling back to the in-process cache described above, `map_image_into_view` now
 asks the `wexprefetchd` service (`docs/PREFETCH_SERVICE.md`, `src/wexprefetchd/protocol.h`) for a page-aligned "flat
@@ -5113,6 +5132,7 @@ carries no identity. The broker registers with a one-use capability minted only 
 `STATUS_PORT_DISCONNECTED`; messages are capped (size, queue depth 64). Test: `dlls/dwmapi/tests/dwm_channel.c` (skips on Windows).
 
 ## explorer starts and supervises the DWM broker (2026-11-02)
+**Status (audit 2026-12-20): landed as** c653b4ce**.**
 
 `programs/explorer/dwmhost.c` (new), `desktop.c` (`start_dwm_broker()` after the desktop window exists, `stop_dwm_broker()` at exit), `explorer_private.h`,
 `Makefile.in`. (Since 2026-11-23, Wine `claude/dwm-pipe`: no capability. dwm.exe is started on the desktop and
@@ -5360,6 +5380,7 @@ Wine `dlls/uxtheme/{draw.c,buffer.c,uxthemedll.h,tests/glass.c,tests/Makefile.in
     through XWayland.
 
 ## dcomp: IDCompositionSurfaceFactory and IDCompositionSurface BeginDraw/EndDraw (2026-11-04)
+**Status (audit 2026-12-20): landed as** 29696397**.**
 
 Wine `dlls/dcomp/{device.c,Makefile.in,tests/Makefile.in,tests/dcomp.c}`. Ports the behaviour of Wine-Staging's
 DirectComposition series (patches 0047-0054, LGPL-2.1+): CreateSurfaceFactory and CreateSurface on the
@@ -5426,6 +5447,7 @@ contention, Scroll, partial virtual drawing, Resize and Trim. Static inspection
 only; the user will build and run the 941+ test suite on i386 and x86_64.
 
 ## dcomp: IDCompositionSurfaceUnknown resize compatibility (2026-11-04)
+**Status (audit 2026-12-20): landed as** e5483602**.**
 
 `wine/dlls/dcomp/device.c`, `wine/dlls/dcomp/tests/dcomp.c`: ported the Wine-Staging 0063/0064
 `IDCompositionSurfaceUnknown` ABI (IID `5680c979-14c8-48b5-8b92-3247379fd907`) onto the existing
@@ -6456,6 +6478,7 @@ Tests: section `s0_accounts` (a second LocalSystem service with its own SID, wex
 token).
 
 ## netapi32: Local Users and Groups through the accounts service (2026-11-25)
+**Status (audit 2026-12-20): landed as** 65f64b03**.**
 
 Addition (Wine `claude/gpo-blankpw`, 2026-11-25): a NULL or empty password in `NetUserAdd` and `NetUserSetInfo` 1003 is a blank
 password and goes on the wire as the empty string (docs/BLANK_PASSWORDS.md; it was refused with `NERR_PasswordTooShort`), and
@@ -6537,6 +6560,7 @@ at once), which must end the supervisor with no new shell. Stock Wine has the sa
 failures; that was not run.
 
 ## RegFlushKey saves the key's branch (2026-11-25)
+**Status (audit 2026-12-20): landed as** 1b9e348f**.**
 
 Wine `claude/regflush` (one commit on development): `server/registry.c`, `DECL_HANDLER(flush_key)`. For a key that is
 not in a managed (e1s) hive, the server saves the branch that holds it (`find_branch_info`, `save_branch`, the path the
@@ -6574,6 +6598,7 @@ user session).
   `\Sessions\<session>\WineObjects`, not under its Win32 name nor `Global\`; skipped off Wine).
 
 ## winewayland.drv: no layout request for a scale change alone (2026-11-27)
+**Status (audit 2026-12-20): landed as** 31fa9b47, ac47e745**.**
 
 `dlls/winewayland.drv/wayland_wex.c` (`wayland_wex_update_hosting`), `waylanddrv.h` (`wex_host_client`,
 `wex_host_scale`); Wine `claude/wayland-scale-driver-hold`. A hosted native group's layout request (`configure_foreign`)
@@ -6585,6 +6610,7 @@ for the other scale and raced the conversion. Maximized and fullscreen windows k
 (`docs/WAYLAND_DEFAULT.md`, "Hosted case fixed").
 
 ## winewayland.drv: a maximized toplevel's zone position is not the window's place (2026-11-28)
+**Status (audit 2026-12-20): landed as** cd8e4e92, ac47e745**.**
 
 `dlls/winewayland.drv/wayland_zones.c` (`item_position`, `wayland_zone_place`); Wine `claude/wayland-scale-driver-hold`
 (second commit). The position the compositor reports for a maximized or fullscreen toplevel (the corner) was written
@@ -6594,6 +6620,7 @@ hosted frame (`WEX_WAYLAND_HOST_PROP`) is placed by Win32 in every state and is 
 `scripts/wexbuild-root/wayland-placement-cases.sh` (`CASE=max`, plain window: restore at the original place).
 
 ## Link-bound tokens: what session 0 believes of a user's server (B132, 2026-11-27)
+**Status (audit 2026-12-20): landed as** 5684bee1, ce2c4164**.**
 
 Wine `claude/link-bound-hardening` (on development), `docs/SESSION0_CROSS_SERVER.md` ("Link-bound tokens"):
 
@@ -6642,6 +6669,7 @@ Test: suite section `s0_hardening` (fails before the change: the system role was
   the machine root `/var/lib/wineexplorer/machine`), so that a stray drop-in cannot quietly switch B132 off.
 
 ## winewayland.drv: a maximized window's restore rectangle across a scale change (2026-11-28, B139)
+**Status (audit 2026-12-20): landed as** 76ececa8, 99760120**.**
 
 `dlls/winewayland.drv/wayland_surface.c` (`wp_fractional_scale_handle_scale`), `window.c` (`wayland_scale_restore_rect`,
 `WM_WAYLAND_SCALE_RESTORE`), `waylanddrv.h`; Wine `claude/wayland-scale-driver-hold` (third commit). The shell converts the
@@ -6654,6 +6682,7 @@ posts the window a private message and converts `rcNormalPosition` on the window
 window, all nine checks), and `wayland-scale-cycle.sh` (three cycles, twice, 12 of 12 each) as the regression.
 
 ## win32u, server: GetWindowPlacement on a window of another process (B144, 2026-11-28)
+**Status (audit 2026-12-20): landed as** 3ea35e7b, 5ea9ad6d**.**
 
 `server/protocol.def` (`window_shm_t`: `normal_rect`, `min_x`, `min_y`, `max_x`, `max_y`, `placement_flags`; the request
 `set_window_placement`; the constants `WINDOW_PLACEMENT_VALID`, `WINDOW_PLACEMENT_RESTORE_MAX`), `server/window.c`,
@@ -6705,6 +6734,7 @@ Side effect of the material defaults (wexcomp 9fa2e486, not of the blend): no de
 window lost its 25 % white tint (225 over white before, measured on a GPU, `docs/MATERIAL_BLEND_PLAN.md`, "Glass").
 
 ## X3: session 0 waits on and queries a session's processes (2026-11-27)
+**Status (audit 2026-12-20): landed as** 9519f893**.**
 
 Wine `claude/x3-process-waits` (on development), M3 of `docs/SESSION0_CROSS_SERVER.md` ("X3 as built"):
 
@@ -6729,6 +6759,7 @@ Wine `claude/x3-process-waits` (on development), M3 of `docs/SESSION0_CROSS_SERV
 Test: suite section `s0_xproc` (`scripts/x3-process-probe.c`, 64-bit and 32-bit openers in session 0).
 
 ## X4: session 0 reads a session's process's memory and opens its token (2026-11-27)
+**Status (audit 2026-12-20): landed as** 4303ae12**.**
 
 Wine `claude/x4-process-read-token` (on `claude/x3-process-waits`), `docs/SESSION0_CROSS_SERVER.md` ("X4 as built"):
 
@@ -6844,6 +6875,7 @@ after; composition on, identical before and after (that setup lacks the suite's 
 `c4_dwm_popup`/`c4_dwm_menu` suite sections, Notepad itself.
 
 ## dxgi: a DComp scene's surfaces are converted and read back once (2026-11-28)
+**Status (audit 2026-12-20): landed as** fb2d3f6d**.**
 
 `dlls/dxgi/swapchain.c` (`dcomp_binding_target_scene`, `dcomp_surface_frame`); Wine `claude/dcomp-activate-no-readback`
 (one commit on development). The prepare call translated the layer list and copied every composition surface to a staging
@@ -7170,6 +7202,7 @@ the table in docs/B164_BRIDGED_PIPE_ACCESS.md, branch claude/b164-design):
   B170's known lines.
 
 ## B164: a bridged pipe open checked with the client's own access (2026-11-29)
+**Status (audit 2026-12-20): landed as** dda6932a, 9d9b3dce**.**
 
 Wine `claude/b164-bridged-access-1165` (on batch 1165's Wine), docs/B164_BRIDGED_PIPE_ACCESS.md
 (signed off with the reviewer's conditions). Session link version 11 (10 is X5's).
@@ -7194,6 +7227,7 @@ Wine `claude/b164-bridged-access-1165` (on batch 1165's Wine), docs/B164_BRIDGED
   authority, a 32-bit client.
 
 ## B183: one proxy descriptor for a holder's objects across Wine servers (2026-11-29)
+**Status (audit 2026-12-20): landed as** 1211ca60, 9d9b3dce**.**
 
 Wine `claude/b183-proxy-sd-1165` (on B164, on batch 1165's Wine), KNOWN_BUGS B183 (the B164 review):
 
@@ -7242,6 +7276,7 @@ Windows 11 and 10 for Medium, Low, elevated and SYSTEM tokens), a behaviour chan
   for mutexes, events and semaphores, `default_sd_todo`).
 
 ## B169: a swapchain release no longer waits for dxgi's repaint sink to close (2026-11-30)
+**Status (audit 2026-12-20): landed as** 44f183fb, 9ca1b000 **, not as the commits named below.**
 
 Wine `claude/b169-dcomp-close`:
 
@@ -8311,6 +8346,7 @@ and `get_token_info` replies `keep_group`), `dlls/ntdll/unix/process.c` (`NtCrea
   (2026-11-28), was missing from the WoW64 thunks, so a 32-bit program got STATUS_INVALID_INFO_CLASS (`ntdll:info`
   2585 on i386). Both the query and the set list pass it now; i386 `ntdll:info` 0 failures.
 ## B213: a hosted frame's layout request waits for the shell's conversion (2026-12-01)
+**Status (audit 2026-12-20): landed as** 2425b5bf**.**
 
 `dlls/winewayland.drv/wayland_wex.c` (`wayland_wex_update_hosting`), `wayland_surface.c`, `waylanddrv.h`, `include/wexwayland.h` (Wine `claude/b213-hosted-scale-hold`,
 e1621ea19ca, on the B209 branch; `wayland_wex.c` is this project's, the others stock files with a few lines): after an output scale change the
@@ -10809,6 +10845,7 @@ key, then the volatile key again: the expand strings see the per-user variables,
 the volatile value, as on Windows (a user's own APPDATA does not override the profile's).
 
 ## wineboot: the folder TEMP and TMP name is created with the volatile environment (B221, 2026-12-16)
+**Status (audit 2026-12-20): landed as** 0905271f, 4200ee81**.**
 
 `programs/wineboot/wineboot.c` `create_volatile_environment_registry_key` (it runs at every wineserver start and already
 creates the profile, APPDATA and LOCALAPPDATA) also creates `LOCALAPPDATA\Temp` (`SHGetFolderPathAndSubDirW` with
@@ -10818,6 +10855,7 @@ an account that never logs on then had TEMP naming a folder nobody made (suite s
 `wexadm`). Windows has the folder before the first program, from the default profile. Wine branch `claude/b221-tempdir`.
 
 ## userenv: CreateEnvironmentBlock takes a token's profile from ProfileList by SID first (B221, 2026-12-16)
+**Status (audit 2026-12-20): landed as** 17886ec4**.**
 
 `dlls/userenv/userenv_main.c` `CreateEnvironmentBlock` named the profile of a token as ProfilesDirectory plus the account
 name, and a process that cannot name the account (advapi32's LookupAccountSidW resolves the SID of the caller's own token
@@ -10900,6 +10938,7 @@ Suite: `s0_token` (`st_primary_groups_and_the_system_token_are_as_on_windows`) a
 `system-tier-probe.c token`.
 
 ## sechost: access rights given as 0 in a security descriptor string (BXSRV-2, 2026-12-16)
+**Status (audit 2026-12-20): landed as** e44a3045, 7d85f41d**.**
 
 `dlls/sechost/security.c` (`parse_ace_rights`): fails only when nothing could be read as a right, not when a number is 0, as on
 Windows 11. Wine branch `claude/bxsrv2-sddl-zero-rights`. Test: `test_ConvertStringSecurityDescriptor` in `advapi32:security`.
@@ -11253,6 +11292,7 @@ Wine branch `claude/hku-routing` (on `claude/hive-old-copy`); design `docs/REGIS
 - Test: `s0_hku` in `scripts/test_sysrun_server.sh`, with `scripts/hku-routing-probe.c`.
 
 ## server: the machine's hives are never readable by users (BXSRV-14, 2026-12-17)
+**Status (audit 2026-12-20): landed as** 57844e6e, 4bd62355**.**
 
 `server/registry.c`; Wine branch `claude/hive-file-modes`. WineExplorer's own: stock Wine has no shared machine root.
 
@@ -11269,6 +11309,7 @@ Wine branch `claude/hku-routing` (on `claude/hive-old-copy`); design `docs/REGIS
   with a kiosk shell); `scripts/test_b3_machine_root.sh`.
 
 ## server: users cannot read the credentials and private keys in SYSTEM's HKCU (BXSRV-10, 2026-12-17)
+**Status (audit 2026-12-20): landed as** 36b3464d, 4bd62355**.**
 
 Wine branch `claude/system-hkcu-bxsrv10`; `server/registry.c` only, no protocol change.
 
