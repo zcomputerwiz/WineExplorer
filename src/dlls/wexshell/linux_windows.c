@@ -366,7 +366,7 @@ static void set_fullscreen( struct linux_window *lw, BOOL fullscreen )
 
 static void apply_state( struct linux_window *lw, DWORD state, BOOL on )
 {
-    TRACE( "host %p state %#lx %d (full screen %d zoomed %d)\n", lw->host, state, on, lw->fullscreen, IsZoomed( lw->host ) );
+    TRACE( "host %p state %#lx %d (full screen %d zoomed %d born max %d)\n", lw->host, state, on, lw->fullscreen, IsZoomed( lw->host ), lw->born_maximized );
     switch (state)
     {
     case WEX_WM_STATE_FULLSCREEN:
@@ -381,6 +381,9 @@ static void apply_state( struct linux_window *lw, DWORD state, BOOL on )
             WINDOWPLACEMENT placement = { sizeof(placement) };
 
             lw->born_maximized = FALSE;
+            /* maximized first, then the normal rectangle is stored: setting it first would move the window there for one
+             * layout transaction that nothing answers */
+            ShowWindow( lw->host, SW_MAXIMIZE );
             GetWindowPlacement( lw->host, &placement );
             default_window_rect( lw->host, &placement.rcNormalPosition );
             placement.showCmd = SW_SHOWMAXIMIZED;
@@ -426,7 +429,6 @@ static void manage( struct linux_window *lw )
             /* the full screen itself is not applied here: the compositor hands the state over with the group, after the
              * first layout (its adoption) has ended, and set_fullscreen applies it then */
             if (lw->initial_states & WEX_WM_STATE_FULLSCREEN) lw->born_fullscreen = TRUE;
-            else if (lw->initial_states & WEX_WM_STATE_MAXIMIZED) lw->born_maximized = TRUE;
             return;
         }
         for (state = WEX_WM_STATE_FULLSCREEN; state <= WEX_WM_STATE_ABOVE; state <<= 1)
@@ -633,6 +635,12 @@ static void map_window( const WEX_WM_EVENT *event )
     lw->window_type = event->window_type;
     lw->flags = event->flags;
     lw->initial_states = event->states;
+    /* a native that was maximized before it had a host (BINT-26 follow-up). The compositor clears the native's own state when
+     * it adopts it and hands it over as a state request, so the first observation already lacks MAXIMIZED: the flag stays
+     * until that request is applied (a native that gave maximized up before the adoption would be maximized to the default
+     * rectangle as well: no hand-over comes, and the flag only matters when the host is first maximized) */
+    if ((wm_caps & WEX_WM_CAP_OBSERVE) && (event->states & WEX_WM_STATE_MAXIMIZED) && !(event->states & WEX_WM_STATE_FULLSCREEN))
+        lw->born_maximized = TRUE;
     lw->observed_states = event->states & WEX_WM_STATE_MINIMIZED;
     lw->observed_geometry = event->rect;
     lw->owner = event->owner;
@@ -759,7 +767,6 @@ static void observe_wayland_window(struct linux_window *lw, const WEX_WM_EVENT *
 
     /* a native that left full screen before the handover came has no full screen to hand over (BINT-26) */
     if (lw->born_fullscreen && !lw->fullscreen && !(event->states & WEX_WM_STATE_FULLSCREEN)) lw->born_fullscreen = FALSE;
-    if (lw->born_maximized && !IsZoomed( lw->host ) && !(event->states & WEX_WM_STATE_MAXIMIZED)) lw->born_maximized = FALSE;
     if (!event->scale) wex_scale_hold_observation( lw );   /* untagged geometry only (D6) */
     if (!!(event->flags & WEX_WM_NO_BORDER) != !!(lw->flags & WEX_WM_NO_BORDER) ||
         (!(lw->flags & WEX_WM_NO_BORDER) && (event->states & WEX_WM_STATE_FULLSCREEN)))
