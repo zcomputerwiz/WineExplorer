@@ -79,6 +79,10 @@ parameters are `-Transport VirtualBox|HyperV`, `-VmName`, `-Tag` and `-Sessions`
   aborted, the VM is powered off and, with `-Snapshot`, restored.
 - The lab password is read from a file into a credential and never printed. The VM is left powered off.
 - `-DryRun` checks the inputs and touches no VM.
+- `-ViaBroker` (Hyper-V only) is for a shell whose token has no Hyper-V rights. It writes `job.ps1` for the broker
+  task (`-BrokerTask`, `-BrokerDir`), which runs the whole script in one process with its output in
+  `items\winrec-TAG.log`. It then starts the task, waits for `job.done` and reports `rc=N` and the log.
+  `BrokerDir\busy.lock` allows one broker job at a time; a held lock stops the run before anything is written.
 
 ## Not here
 

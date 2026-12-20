@@ -22,18 +22,25 @@ usage: winrec-1217.ps1 -Transport HyperV -VmName Win10-B -Tag big3 [-Sessions a,
 #>
 param(
     [Parameter(Mandatory)][ValidateSet('VirtualBox', 'HyperV')][string]$Transport,
-    [Parameter(Mandatory)][string]$VmName,
+    [Parameter(Mandatory)][ValidatePattern('^[A-Za-z0-9_-]+$')][string]$VmName,
     [Parameter(Mandatory)][ValidatePattern('^[A-Za-z0-9-]+$')][string]$Tag,
     [string[]]$Sessions = @('biglistheld1000', 'biglistwheel1000', 'biglistmove1000', 'biglistdel1000'),
     [ValidatePattern('^1\.0\.[0-9]+\.0$')][string]$Probe = '1.0.76.0',
     # VirtualBox: a snapshot; Hyper-V: a checkpoint. Restored before the run and after an abort; none when empty.
-    [string]$Snapshot = '',
+    [ValidatePattern('^[A-Za-z0-9_-]*$')][string]$Snapshot = '',
     [int]$Cpus = 4,
     [string]$User = 'lab',
     [string]$PwFile = 'C:\Users\Owner\msisamples\lab-win10.pw',
     [string]$VBoxShare = 'D:\WSL\cw10b-xfer',
     [string]$GuestDir = 'C:\Users\lab\winrec',
     [int]$BootSeconds = 240,
+    # Hyper-V without Hyper-V rights in this shell's token: run this script whole inside a job of the broker task
+    # (BrokerTask runs BrokerDir\job.ps1 once when started and writes job.out and job.done "rc=N"); one job at a time,
+    # held by BrokerDir\busy.lock
+    [switch]$ViaBroker,
+    [string]$BrokerDir = 'D:\WSL\hyperv\broker',
+    [ValidatePattern('^[A-Za-z0-9_-]+$')][string]$BrokerTask = 'WexHyperVBroker',
+    [int]$BrokerTimeout = 2400,
     [switch]$DryRun
 )
 $ErrorActionPreference = 'Stop'
@@ -202,6 +209,34 @@ function Remove-GuestTask {
     if ($Transport -eq 'HyperV' -and $script:hv) {
         try { Invoke-Command -Session $script:hv { Unregister-ScheduledTask -TaskName 'WexWinRec' -Confirm:$false -ErrorAction SilentlyContinue } } catch { }
     }
+}
+
+# ---- through the broker: this script again, whole, in the broker's job; its output in items\winrec-TAG.log
+if ($ViaBroker) {
+    if ($Transport -ne 'HyperV') { throw '-ViaBroker is for -Transport HyperV' }
+    $log = Join-Path $i "winrec-$Tag.log"
+    $call = "& '$PSCommandPath' -Transport HyperV -VmName '$VmName' -Tag '$Tag' -Sessions '$sessionList' -Probe '$Probe' -Cpus $Cpus -User '$User' -PwFile '$PwFile' -GuestDir '$GuestDir' -BootSeconds $BootSeconds"
+    if ($Snapshot) { $call += " -Snapshot '$Snapshot'" }
+    foreach ($v in $PSCommandPath, $User, $PwFile, $GuestDir) { if ($v -match "'") { throw "a quote in $v" } }
+    $job = "# winrec-1217.ps1 -ViaBroker, $(Get-Date -f s), tag $Tag`n`$ErrorActionPreference = 'Continue'`n$call *> '$log'`nexit `$LASTEXITCODE`n"
+    if ($DryRun) { Say "dry run: the broker job would be:"; $job; exit 0 }
+    $lock = Join-Path $BrokerDir 'busy.lock'
+    try { $fs = [IO.File]::Open($lock, 'CreateNew', 'Write') } catch { Say "the broker is busy (${lock}: $(Get-Content -LiteralPath $lock -ErrorAction SilentlyContinue)); not started"; exit 1 }
+    $b = [Text.Encoding]::UTF8.GetBytes("winrec-1217.ps1 tag $Tag, $(Get-Date -f s)"); $fs.Write($b, 0, $b.Length); $fs.Dispose()
+    try {
+        foreach ($f in 'job.out', 'job.done') { $p = Join-Path $BrokerDir $f; if (Test-Path -LiteralPath $p) { Remove-Item -LiteralPath $p -Force } }
+        [IO.File]::WriteAllText((Join-Path $BrokerDir 'job.ps1'), $job)
+        Start-ScheduledTask -TaskName $BrokerTask
+        Say "broker job started ($BrokerTask), log $log"
+        $done = Join-Path $BrokerDir 'job.done'
+        for ($t = 0; $t -lt $BrokerTimeout -and -not (Test-Path -LiteralPath $done); $t += 10) { Start-Sleep 10 }
+        if (-not (Test-Path -LiteralPath $done)) { Say "RUN INVALID: the broker job did not finish in $BrokerTimeout s (the VM may still be running; see $log)"; exit 1 }
+        $rc = (Get-Content -LiteralPath $done -Raw).Trim(); Say "broker $rc"
+        Get-Content -LiteralPath (Join-Path $BrokerDir 'job.out') -ErrorAction SilentlyContinue | Select-Object -Last 5
+        if (Test-Path -LiteralPath $log) { Get-Content -LiteralPath $log }
+        if ($rc -ne 'rc=0') { exit 1 }
+        exit 0
+    } finally { Remove-Item -LiteralPath $lock -Force -ErrorAction SilentlyContinue }
 }
 
 # ---- the run
