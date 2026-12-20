@@ -306,9 +306,12 @@ static void set_fullscreen( struct linux_window *lw, BOOL fullscreen )
     if (fullscreen == lw->fullscreen) return;
     if (fullscreen)
     {
-        if (IsZoomed( lw->host ) || IsIconic( lw->host )) ShowWindow( lw->host, SW_RESTORE );
-        lw->saved_style = GetWindowLongW( lw->host, GWL_STYLE );
+        /* a maximized window stays maximized (it keeps WS_MAXIMIZE, as a program's own full screen does) and leaves to its
+         * maximized rectangle: restoring it first and maximizing again on the way back are layouts the frame would be asked
+         * for and never reach, BINT-24 */
+        if (IsIconic( lw->host )) ShowWindow( lw->host, SW_RESTORE );
         GetWindowRect( lw->host, &lw->saved_rect );
+        lw->saved_style = GetWindowLongW( lw->host, GWL_STYLE );
         GetMonitorInfoW( MonitorFromWindow( lw->host, MONITOR_DEFAULTTONEAREST ), &info );
         lw->fullscreen = TRUE;
         SetWindowLongW( lw->host, GWL_STYLE, (lw->saved_style & ~(WS_CAPTION | WS_THICKFRAME)) | WS_POPUP );

@@ -45,6 +45,7 @@
 #include <sys/mman.h>
 #include <time.h>
 #include <unistd.h>
+#include <sys/stat.h>
 #include <wayland-client.h>
 #include "xdg-shell-client.h"
 #include "xdg-decoration-client.h"
@@ -59,6 +60,9 @@ static int snap;               /* RESNAP_SNAP */
 static const char *noack;      /* RESNAP_NOACK */
 static const char *fsfile;     /* RESNAP_FSFILE */
 static int fs_asked;
+static const char *togglefile;   /* RESNAP_TOGGLEFILE */
+static int cfg_fullscreen;     /* the last configure had the fullscreen state */
+static struct timespec toggle_seen;
 static int hung;               /* RESNAP_NOACK=max and maximized once: no acknowledgement any more */
 
 static void buffer_attach(int w, int h)
@@ -120,6 +124,9 @@ static void top_configure(void *data, struct xdg_toplevel *top, int32_t w, int32
 
     want_w = w;
     want_h = h;
+    cfg_fullscreen = 0;
+    wl_array_for_each(state, states)
+        if (*state == XDG_TOPLEVEL_STATE_FULLSCREEN) cfg_fullscreen = 1;
     wl_array_for_each(state, states)
         if (*state == XDG_TOPLEVEL_STATE_MAXIMIZED && noack && !strcmp(noack, "max")) hung = 1;
 }
@@ -157,6 +164,7 @@ int main(int argc, char **argv)
     if (getenv("RESNAP_SNAP")) snap = atoi(getenv("RESNAP_SNAP"));
     noack = getenv("RESNAP_NOACK");
     fsfile = getenv("RESNAP_FSFILE");
+    togglefile = getenv("RESNAP_TOGGLEFILE");
     registry = wl_display_get_registry(display);
     wl_registry_add_listener(registry, &registry_listener, NULL);
     wl_display_roundtrip(display);
@@ -186,6 +194,19 @@ int main(int argc, char **argv)
         }
         /* RESNAP_FSFILE: the client asks for full screen while the file exists and gives it up when it is gone (a
          * terminal's F11), BINT-23 */
+        /* RESNAP_TOGGLEFILE: each touch of the file is an F11: unset when the last configure had full screen, else set
+         * (toolkits decide by the state they were last told), BINT-24 */
+        if (togglefile)
+        {
+            struct stat st;
+            if (!stat(togglefile, &st) && (st.st_mtim.tv_sec != toggle_seen.tv_sec || st.st_mtim.tv_nsec != toggle_seen.tv_nsec))
+            {
+                toggle_seen = st.st_mtim;
+                printf("toggle: %s\n", cfg_fullscreen ? "unset_fullscreen" : "set_fullscreen");
+                fflush(stdout);
+                if (cfg_fullscreen) xdg_toplevel_unset_fullscreen(top); else xdg_toplevel_set_fullscreen(top, NULL);
+            }
+        }
         if (fsfile)
         {
             int want = !access(fsfile, F_OK);
