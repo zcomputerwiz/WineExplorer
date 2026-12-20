@@ -30,7 +30,7 @@
 #   bint     the Wayland frame rounding sweep (BINT-7)
 #   x11fx    the X11 composer's pixels against the pinned reference /root/x11fx-golden, made by hand from a shipped
 #            batch's picture (WEX_X11FX_BLESS=1 replaces it with this run's picture after a deliberate change)
-#   wexcomp  wexcomp's own tests at the commit REV pins
+#   wexcomp  wexcomp's own tests at the commit REV pins, then the placement cases (full screen, maximize, full screen from the start) on its compositor
 #
 # The last line is "HARNESS PASS TAG ..." or "HARNESS FAILED TAG: ..." with every failed check; the exit status is 0
 # only for a pass. A run of some steps says PARTIAL. Logs: /var/tmp/wex-batch/TAG*; what a failed or flaky check left
@@ -404,6 +404,30 @@ if want wexcomp; then
         grep -a -E 'checks:|^   - ' "$XO/effects.log" | tail -12; [ $rc = 0 ] || { keep "$XO"; fail "wexcomp run-effects.sh (status $rc)"; }
         ( cd "$XC" && LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe WEX_CHECK_COMP_BUILD=$XC/build-fx bash tests/wex/run-blur.sh "$XO/blur" > "$XO/blur.log" 2>&1 ); rc=$?
         grep -a -E 'checks:|^   - |TESTS PASSED' "$XO/blur.log" | tail -12; [ $rc = 0 ] || { keep "$XO"; fail "wexcomp run-blur.sh (status $rc)"; }
+        # The placement cases (BINT-23..26: full screen and maximize across routes, a native that is full screen from the start)
+        # against the batch's own shell and Wine build and this compositor. One settle each (FSETTLE), a few minutes in all.
+        # fullscreen-early on one output only: with two scales BINT-27 (a native on a non-primary output gets an alternating
+        # preferred scale) makes it timing-sensitive.
+        if ( cd "$XC" && ninja -C build > "$XO/ninja.log" 2>&1 ); then
+            for a in x86_64:system32 i386:syswow64; do for d in wexshell wexhost; do
+                cp "$B/dlls/$d/${a%%:*}-windows/$d.dll" /root/pc-pfx/drive_c/windows/${a##*:}/$d.dll 2>/dev/null
+            done; done
+            PC="$D/scripts/wexbuild-root/wayland-placement-cases.sh"
+            pcase() {   # name, env...
+                local name=$1; shift
+                env COMP="$XC/build/labwc" W="$B" NAMES="foot" OUT="$XO/pc-$name" WINEDEBUG=-all "$@" timeout 900 bash "$PC" > "$XO/pc-$name.log" 2>&1; rc=$?
+                tail -1 "$XO/pc-$name.log"
+                grep -a -q '^FAIL' "$XO/pc-$name.log" && rc=1
+                [ $rc = 0 ] || { keep "$XO/pc-$name.log" "$XO/pc-$name"; fail "placement case $name (status $rc)"; }
+            }
+            for n in foot resnap; do
+                pcase fullscreen-$n NATIVE=$n CASE=fullscreen FSETTLE=3
+                pcase max-$n NATIVE=$n CASE=max
+            done
+            pcase fullscreen-early OUTPUTS=1 NATIVE=resnap RESNAP_SNAP=7 CASE=fullscreen-early
+        else
+            tail -3 "$XO/ninja.log"; fail "wexcomp: the compositor did not build for the placement cases"
+        fi
     else
         tail -2 "$XO"/setup*.log 2>/dev/null; fail "wexcomp: no source at the pin ${wpin:-?} or meson setup failed"
     fi
