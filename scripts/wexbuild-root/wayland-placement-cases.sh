@@ -391,6 +391,16 @@ elif [ "$CASE" = maximized-early ]; then
         set -- $st
         if [ $(( $4 - $2 )) -lt 1000 ] && [ $(( $4 - $2 )) -gt 300 ] && [ "$2" -gt 0 ] && [ "$3" -gt 0 ]; then echo "PASS left maximized to a window of its own: $2 $3 $4 $5"
         else RC=1; echo "FAIL still maximized, or at no sensible rectangle, after the client gave it up: $2 $3 $4 $5"; fi
+        # S1 (review): the born flag does not outlive the hand-over. Moved, then maximized and restored by the client: the
+        # window comes back to where it was moved, not to the default rectangle
+        ctl "$t" move 200 150 >/dev/null; sleep $FSETTLE
+        st=$(ctl "$t" state); echo "  $name moved: $st"
+        set -- $st; mx0=$2; my0=$3
+        touch "$R/mx"; sleep $FSETTLE; rm -f "$R/mx"; sleep ${FSLEAVE:-$FSETTLE}
+        st=$(ctl "$t" state); echo "  $name maximized again and left: $st"
+        set -- $st
+        if [ $(( $2 - mx0 )) -ge -12 ] && [ $(( $2 - mx0 )) -le 12 ] && [ $(( $3 - my0 )) -ge -12 ] && [ $(( $3 - my0 )) -le 12 ]; then echo "PASS a later maximize and restore comes back to the moved rectangle: $2 $3 (moved: $mx0 $my0)"
+        else RC=1; echo "FAIL restored to $2 $3 after the move to $mx0 $my0 (the default rectangle is 30 30)"; fi
         n=$(grep -c "layout transaction timed out" "$OUT/comp.log")
         if [ $n = 0 ]; then echo "PASS no layout transaction timed out"; else RC=1; echo "FAIL $n layout transaction timeouts"; fi
     done

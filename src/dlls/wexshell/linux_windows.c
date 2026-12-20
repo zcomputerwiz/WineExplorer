@@ -366,6 +366,11 @@ static void set_fullscreen( struct linux_window *lw, BOOL fullscreen )
 
 static void apply_state( struct linux_window *lw, DWORD state, BOOL on )
 {
+    /* the born flag is for the first state applied after the adoption only: a native that gave up maximized before it
+     * never sends one, and a later maximize (hours on, the window moved) must keep its own normal rectangle */
+    BOOL born = lw->born_maximized;
+
+    lw->born_maximized = FALSE;
     TRACE( "host %p state %#lx %d (full screen %d zoomed %d born max %d)\n", lw->host, state, on, lw->fullscreen, IsZoomed( lw->host ), lw->born_maximized );
     switch (state)
     {
@@ -374,13 +379,12 @@ static void apply_state( struct linux_window *lw, DWORD state, BOOL on )
         break;
     case WEX_WM_STATE_MAXIMIZED:
         if (lw->fullscreen) break;
-        if (on && lw->born_maximized)
+        if (on && born)
         {
             /* a window made maximized has its normal rectangle only in name: the default one (CW_USEDEFAULT), as a program
              * started with SW_SHOWMAXIMIZED has, so that restoring it gives a window of its own (BINT-26 follow-up) */
             WINDOWPLACEMENT placement = { sizeof(placement) };
 
-            lw->born_maximized = FALSE;
             /* maximized first, then the normal rectangle is stored: setting it first would move the window there for one
              * layout transaction that nothing answers */
             ShowWindow( lw->host, SW_MAXIMIZE );
