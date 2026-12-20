@@ -1,0 +1,24 @@
+<!--
+SPDX-License-Identifier: GPL-2.0-or-later
+Copyright 2026 WineExplorer contributors
+-->
+<Page x:Class="XamlProbe.ItemsPage"
+      xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+      xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <Page.Resources>
+        <DataTemplate x:Key="Plain">
+            <TextBlock Tag="plain" Text="{Binding}" DataContextChanged="OnItem" />
+        </DataTemplate>
+        <DataTemplate x:Key="Listed">
+            <TextBlock Tag="listed" Text="{Binding}" DataContextChanged="OnItem" />
+        </DataTemplate>
+        <DataTemplate x:Key="Single">
+            <TextBlock Tag="single" Text="{Binding}" DataContextChanged="OnItem" />
+        </DataTemplate>
+    </Page.Resources>
+    <StackPanel Padding="12">
+        <ItemsControl x:Name="Plain1" ItemTemplate="{StaticResource Plain}" />
+        <ListView x:Name="Listed1" ItemTemplate="{StaticResource Listed}" />
+        <ContentPresenter x:Name="Single1" ContentTemplate="{StaticResource Single}" />
+    </StackPanel>
+</Page>

@@ -1,0 +1,84 @@
+titlebar before activate: extend yes, visible no, height 0, insets 0 0, bounds 800x600, visible bounds 800x600 below 0, content 0x0
+titlebar full enter yes
+titlebar full now mode yes, full no, extend yes, visible no, height 0, insets 0 0, bounds 800x600, visible bounds 800x600 below 0, content 0x0
+titlebar after activate: extend yes, visible no, height 0, insets 0 0, bounds 800x600, visible bounds 800x600 below 0, content 0x0
+titlebar size changed 800x600
+titlebar size changed 816x608
+titlebar size changed 1024x768
+titlebar metrics changed, args null: extend yes, visible no, height 32, insets 0 188, bounds 1024x768, visible bounds 1024x768 below 0, content 1024x768
+titlebar visible changed, args null: extend yes, visible no, height 32, insets 0 188, bounds 1024x768, visible bounds 1024x768 below 0, content 1024x768
+titlebar visible changed, args null: extend yes, visible no, height 32, insets 0 188, bounds 1024x768, visible bounds 1024x768 below 0, content 1024x768
+titlebar full step 0: mode yes, full yes, extend yes, visible no, height 32, insets 0 188, bounds 1024x768, visible bounds 1024x768 below 0, content 1024x768
+titlebar full leave
+titlebar full now mode no, full yes, extend yes, visible no, height 32, insets 0 188, bounds 1024x768, visible bounds 1024x768 below 0, content 1024x768
+titlebar size changed 1024x768
+titlebar size changed 1008x760
+titlebar size changed 1008x759
+titlebar size changed 800x632
+titlebar visible changed, args null: extend yes, visible yes, height 32, insets 0 188, bounds 800x632, visible bounds 800x632 below 0, content 800x632
+titlebar full step 1: mode no, full no, extend yes, visible yes, height 32, insets 0 188, bounds 800x632, visible bounds 800x632 below 0, content 800x632
+titlebar full enter yes
+titlebar full now mode yes, full no, extend yes, visible yes, height 32, insets 0 188, bounds 800x632, visible bounds 800x632 below 0, content 800x632
+titlebar size changed 800x632
+titlebar size changed 816x640
+titlebar size changed 816x641
+titlebar size changed 1024x768
+titlebar visible changed, args null: extend yes, visible no, height 32, insets 0 188, bounds 1024x768, visible bounds 1024x768 below 0, content 1024x768
+titlebar full step 2: mode yes, full yes, extend yes, visible no, height 32, insets 0 188, bounds 1024x768, visible bounds 1024x768 below 0, content 1024x768
+titlebar full enter no
+titlebar full now mode yes, full yes, extend yes, visible no, height 32, insets 0 188, bounds 1024x768, visible bounds 1024x768 below 0, content 1024x768
+titlebar full step 3: mode yes, full yes, extend yes, visible no, height 32, insets 0 188, bounds 1024x768, visible bounds 1024x768 below 0, content 1024x768
+titlebar full pointer
+titlebar full step 4: mode yes, full yes, extend yes, visible no, height 32, insets 0 188, bounds 1024x768, visible bounds 1024x768 below 0, content 1024x768
+titlebar full resize 600x400 no
+titlebar full now mode yes, full yes, extend yes, visible no, height 32, insets 0 188, bounds 1024x768, visible bounds 1024x768 below 0, content 1024x768
+titlebar full step 5: mode yes, full yes, extend yes, visible no, height 32, insets 0 188, bounds 1024x768, visible bounds 1024x768 below 0, content 1024x768
+titlebar full restore
+titlebar metrics changed, args null: extend no, visible no, height 0, insets 0 0, bounds 1024x768, visible bounds 1024x768 below 0, content 1024x768
+titlebar visible changed, args null: extend no, visible no, height 0, insets 0 0, bounds 1024x768, visible bounds 1024x768 below 0, content 1024x768
+titlebar full step 6: mode yes, full yes, extend no, visible no, height 0, insets 0 0, bounds 1024x768, visible bounds 1024x768 below 0, content 1024x768
+titlebar full extend
+titlebar metrics changed, args null: extend yes, visible no, height 32, insets 0 188, bounds 1024x768, visible bounds 1024x768 below 0, content 1024x768
+titlebar visible changed, args null: extend yes, visible no, height 32, insets 0 188, bounds 1024x768, visible bounds 1024x768 below 0, content 1024x768
+titlebar full step 7: mode yes, full yes, extend yes, visible no, height 32, insets 0 188, bounds 1024x768, visible bounds 1024x768 below 0, content 1024x768
+titlebar full leave
+titlebar full now mode no, full yes, extend yes, visible no, height 32, insets 0 188, bounds 1024x768, visible bounds 1024x768 below 0, content 1024x768
+titlebar size changed 1024x768
+titlebar size changed 1008x760
+titlebar size changed 1008x759
+titlebar size changed 800x632
+titlebar visible changed, args null: extend yes, visible yes, height 32, insets 0 188, bounds 800x632, visible bounds 800x632 below 0, content 800x632
+titlebar full step 8: mode no, full no, extend yes, visible yes, height 32, insets 0 188, bounds 800x632, visible bounds 800x632 below 0, content 800x632
+titlebar full leave again
+titlebar full now mode no, full no, extend yes, visible yes, height 32, insets 0 188, bounds 800x632, visible bounds 800x632 below 0, content 800x632
+titlebar full step 9: mode no, full no, extend yes, visible yes, height 32, insets 0 188, bounds 800x632, visible bounds 800x632 below 0, content 800x632
+titlebar full restore
+titlebar size changed 800x600
+titlebar metrics changed, args null: extend no, visible yes, height 0, insets 0 0, bounds 800x600, visible bounds 800x600 below 0, content 800x600
+titlebar visible changed, args null: extend no, visible yes, height 0, insets 0 0, bounds 800x600, visible bounds 800x600 below 0, content 800x600
+titlebar full step 10: mode no, full no, extend no, visible yes, height 0, insets 0 0, bounds 800x600, visible bounds 800x600 below 0, content 800x600
+titlebar full enter yes
+titlebar size changed 800x600
+titlebar size changed 816x608
+titlebar size changed 816x641
+titlebar size changed 1024x768
+titlebar visible changed, args null: extend no, visible no, height 0, insets 0 0, bounds 1024x768, visible bounds 1024x768 below 0, content 1024x768
+titlebar full step 11: mode yes, full yes, extend no, visible no, height 0, insets 0 0, bounds 1024x768, visible bounds 1024x768 below 0, content 1024x768
+titlebar full leave
+titlebar size changed 1024x768
+titlebar size changed 1008x760
+titlebar size changed 1008x759
+titlebar size changed 1008x727
+titlebar size changed 800x600
+titlebar visible changed, args null: extend no, visible yes, height 0, insets 0 0, bounds 800x600, visible bounds 800x600 below 0, content 800x600
+titlebar full step 12: mode no, full no, extend no, visible yes, height 0, insets 0 0, bounds 800x600, visible bounds 800x600 below 0, content 800x600
+titlebar full extend
+titlebar size changed 800x632
+titlebar metrics changed, args null: extend yes, visible yes, height 32, insets 0 188, bounds 800x632, visible bounds 800x632 below 0, content 800x600
+titlebar visible changed, args null: extend yes, visible yes, height 32, insets 0 188, bounds 800x632, visible bounds 800x632 below 0, content 800x632
+titlebar full step 13: mode no, full no, extend yes, visible yes, height 32, insets 0 188, bounds 800x632, visible bounds 800x632 below 0, content 800x632
+titlebar full tooltip
+titlebar full step 14: mode no, full no, extend yes, visible yes, height 32, insets 0 188, bounds 800x632, visible bounds 800x632 below 0, content 800x632
+titlebar full popup
+titlebar full step 15: mode no, full no, extend yes, visible yes, height 32, insets 0 188, bounds 800x632, visible bounds 800x632 below 0, content 800x632
+titlebar exit

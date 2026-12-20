@@ -1,0 +1,28 @@
+tiles texts 0 at 20,20 size 58x44
+tiles texts 1 at 82,20 size 58x44
+tiles texts 2 at 144,20 size 58x44
+tiles texts 3 at 206,20 size 58x44
+tiles squares 0 at 20,160 size 100x100
+tiles squares 1 at 124,160 size 100x100
+tiles squares 2 at 228,160 size 100x100
+tiles squares 3 at 332,160 size 100x100
+tiles several 0 at 20,300 size 100x100
+tiles several 1 at 124,300 size 100x100
+tiles several 2 at 228,300 size 100x100
+tiles several 3 at 332,300 size 100x100
+tiles ready
+tiles texts focus 0 by keyboard
+tiles squares selected 1 of 1
+tiles squares focus 1 by pointer
+tiles squares selected 2 of 1
+tiles squares focus 2 by keyboard
+tiles squares focus 2 by keyboard
+tiles squares focus 2 by pointer
+tiles texts selected 1 of 1
+tiles texts focus 1 by pointer
+tiles several selected 0 of 1
+tiles several focus 0 by pointer
+tiles several selected 0 of 2
+tiles several focus 2 by pointer
+tiles several focus 3 by keyboard
+tiles exit

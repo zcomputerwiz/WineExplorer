@@ -11128,6 +11128,74 @@ exist: every equation was marked as wrong. With it, x^2 is drawn.
   i386 and on Windows 11 x64 and x86. The `ie` and `webbrowser` tests need Gecko, which the lab prefix does not have; they
   fail there in the same way with and without the change.
 
+## twinapi.appcore: a view extended into the title bar (UWP, Wine branch `claude/extended-title-bar`, 2026-12-16)
+
+Measured on Windows 10 19045 (`tests/uwp/xaml/cx-probe`, title bar session). Without a XAML host that says it draws the
+caption buttons (XamlShim, registered message `WineCoreTitleBar` to the CoreWindow) the window keeps its standard frame.
+
+- `dlls/twinapi.appcore/title_bar.c`: `CoreApplicationViewTitleBar` reports its metrics (height 32, right inset 188)
+  and raises `LayoutMetricsChanged` and `IsVisibleChanged`; the frame comes off the CoreWindow, whose edges still
+  resize it and whose maximized size is the work area (a compositor's larger window keeps the sizing borders outside
+  the client area); the button colours of `ApplicationViewTitleBar` go to the host.
+  The whole window becomes the view, so the view also grows by the side and bottom borders (Windows': by the strip only).
+- `dlls/twinapi.appcore/tests/titlebar.c` (new): Wine-only test with a stand-in for the host.
+- `dlls/twinapi.appcore/application_view.c`, `private.h`: the CoreWindow of the calling thread is shared with the title
+  bar; `ApplicationView.VisibleBounds` has the origin of `CoreWindow.Bounds` (was 0,0).
+- `dlls/combase/roapi.c`, `combase.spec`: `RoUnregisterForApartmentShutdown` is a stub that succeeds (was missing, which
+  ended a C++/CX application with an error when it exited).
+
+## twinapi.appcore: full screen mode of a view (UWP, Wine branch `claude/view-fullscreen`, 2026-12-16)
+
+Measured on Windows 10 19045 (`tests/uwp/xaml/cx-probe`, full screen session, `expected-windows-fullscreen.txt`).
+
+- `dlls/twinapi.appcore/application_view.c`: `ApplicationView.TryEnterFullScreenMode` (was a stub that returned false) and
+  `ExitFullScreenMode`. The CoreWindow loses its frame and covers its monitor, and gets its old size and state back.
+  `IsFullScreenMode` changes at once, the window and `IsFullScreen` from the message queue; entering twice and
+  `TryResizeView` in full screen fail. The window keeps covering the monitor when the display changes or it comes back
+  from the taskbar.
+- `dlls/twinapi.appcore/title_bar.c`, `private.h`: in full screen the title bar is not visible and keeps its metrics; the
+  host hides the caption buttons (message 5, `TITLE_BAR_SHOW`; XamlShim 0.3.17 ignores it and keeps them).
+- `dlls/twinapi.appcore/tests/titlebar.c`: `test_full_screen`, from a standard, an extended and a maximized window.
+- Left while minimized, the window stays so and is restored to its old size. If its monitor is gone it moves onto the
+  nearest one; a maximized window follows the work area.
+- If the user turns full screen off through the window manager, the window covers the monitor again.
+- Not checked: more than one monitor, and a display change in full screen.
+- Not done: `PreferredLaunchWindowingMode` full screen, and Windows' title bar that slides in at the top edge.
+
+## winewayland: a minimized window is restored only when it becomes active (BXAML-7, Wine branch `claude/wayland-minimize-activated`, 2026-12-17)
+
+- `dlls/winewayland.drv/wayland_surface.c`, `waylanddrv.h`: the configure event's "activated" state is kept.
+- `dlls/winewayland.drv/window.c`: `wayland_configure_window` sends SC_RESTORE to a minimized window only with that state. Minimizing
+  the active window brings a configure too, which says that it is no longer active, and restored it at once.
+- Windows with the wex protocol never came here.
+- KWin 6.3.6 and Mutter 48.7 activate a window that the taskbar, the dock or Alt+Tab restores. KWin has two ways to show one without
+  activating it: the second press of the MinimizeAll script (Meta+Shift+D), and the taskbar's separate "toggle minimized" request. The
+  window then shows while Wine still has it minimized; a click or Alt+Tab restores it.
+- Test: `tests/uwp/lab-helpers/fullscreen-control.c` under labwc, and activation through the foreign toplevel protocol.
+
+## winewayland: a restored maximized window gets the compositor's size (BXAML-8, Wine branch `claude/wayland-restore-maximized`, 2026-12-17)
+
+- `dlls/winewayland.drv/window.c`: `wayland_surface_reapply_maximized`, called from `WAYLAND_WindowPosChanged` for a window that was
+  minimized: if it and the last configure are maximized and the sizes differ, that configure is applied again. Not for windows with
+  the wex protocol, whose size the shell gives.
+- `wayland_configure_window` drops a configure that is applied again if the window was minimized or restored to normal since.
+- `dlls/winewayland.drv/wayland_surface.c`, `waylanddrv.h`: `wayland_surface_ack_current`; a configure remembers that it was
+  acknowledged, because acknowledging it twice is a protocol error.
+- Test: `tests/uwp/lab-helpers/fullscreen-control.c` under labwc with a 40 pixel panel; built with RESTORE_TEST, and
+  `foreign-activate.c`, for activation by a taskbar and for the dropped configure (with the compositor stopped meanwhile).
+
+## dwrite: fallback fonts for symbols and Greek (BXAML-9, Wine branch `claude/dwrite-fallback`, 2026-12-17)
+
+- `dlls/dwrite/analyzer.c`: `system_fallback_config` has entries for Greek, punctuation, super/subscripts, currency, letterlike
+  symbols, number forms, mathematical operators and letters, technical symbols, box drawing, geometric shapes, Braille and enclosed
+  characters. The blocks are those for which Windows' fallback gives a font; the fonts are free ones, found by family name (Noto Sans,
+  Noto Sans Math, Noto Sans Symbols and Symbols2, DejaVu Sans). DejaVu Sans is also added after the Noto fonts of the arrows,
+  dingbats and additional Latin, and both after Tahoma for Latin and Cyrillic. Control characters and the invisible characters of
+  General Punctuation stay without these fonts: Noto Sans has glyphs for some, and its metrics would make every line with a line
+  break higher.
+- `fallback_map_characters`: when no font of an entry has the character, the mapped length is that of the entry's characters, not of
+  all the text left.
+- `dlls/dwrite/tests/layout.c`: `test_system_fallback` asks for a font for U+2080 and five other characters.
 ## rpcrt4 tests: the server's state is dumped when its stop wait times out (B272, 2026-12-16)
 
 - What: `dlls/rpcrt4/tests/server.c`. When `run_server` (the server process of `test_reconnect`) waits 5 s for the

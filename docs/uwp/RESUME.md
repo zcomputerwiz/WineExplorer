@@ -65,6 +65,45 @@ session), which is under the stream commit on `development`. Different DLLs, but
    2021, 2024; success is: installer completes, Word opens and saves a document; media and keys stay out of the
    repository).
 
+## XAML work in flight (2026-12-19)
+
+Uno (`D:\DeepThought\uno-xbg`, branches pushed) and WineExplorer (`claude/xaml-*`), one stack, each on the one before:
+
+| Uno branch | head | WE branch | head | state |
+|---|---|---|---|---|
+| `wex/selection-events` | b10f5b7a | `claude/xaml-selection-events` | 5a2702ab | BXAML-14: GO, for the release after 0.3.19 |
+| `wex/wrap-grid` | 9398303d | `claude/xaml-wrap-grid` | fd10c2a9 | BXAML-23: GO with C1-C3; all done (C2 numbers in the row) |
+| `wex/gridview-tiles` | 075a9d90 | `claude/xaml-gridview-tiles` | fe5fa4b0 | BXAML-20: untested on Wine (pictures to compare) |
+| `wex/start-focus` | 257b1277 | | | BXAML-24 |
+| `wex/composition-target` | 749e9cc8 | `claude/xaml-probe-start` | see the branch | BXAML-24..28, 30, 31 (GO; BXAML-28 interim, R1, R2 done); BXAML-32 filed; probe 1.0.66.0 |
+
+Left, in order: BXAML-20 pictures on Wine (the guest's pictures sit in a subfolder `rs-png.sh` does not read);
+the focus state a dialog's element reports (Wine "by pointer") and a `Popup` at start against Windows 10, when the lab
+VM records again (only while wexbuild is idle, on the Orchestrator's word: see the hangs below), with dialogpool;
+Windows: dialogpool, biglistkeys1000, biglistwheel1000; BXAML-29 with the panels keeping the focused container (WinUI's rule, BXAML-28/32; RecycledFocus goes then); then the items listed under 0.3.19 in `PLAN_XAML.md`. 0.3.19 is tagged
+only on the Orchestrator's word; BXAML-19 (group headers) starts after the tag. Scripts: `D:\WSL\g4b2-xfer\items` (`*-1217.*`; `bigrun-1217.ps1`
+runs the big and focus sessions on the guest, `bigvm-1217.ps1` on Windows 10).
+
+U1 guest: nothing running; runs left on purpose: `parity-tbr60`, `tbr75`, `tbr300` (and `claude/keep-graph-tbr288`);
+build disk 31 GB free (a run takes about 1.7 GB: remove runs after each series). The lab VM Copilot-Win10-B is off.
+
+Lab VM hang (2026-12-19, three times): Copilot-Win10-B stops when probe 1.0.58.0/1.0.59.0's session `bigtiles5000`
+starts (a `GridView` of 5,000 tiles): the guest clock stops at the launch minute, two screenshots 20 s apart are
+identical, the guest script writes nothing more. All the sessions before it run (focus sessions, `bigtiles1000`,
+`biglist1000`). Each time it was powered off (`VBoxManage controlvm Copilot-Win10-B poweroff`) and started cold
+again; no snapshot was restored. `D:\VirtualBox_VMs\Copilot-Win10-B\Logs\VBox.log` of the hung run has no guru
+meditation or error before the requested power-off. VM: 6 GB, 4 CPUs, `vboxsvga`, 128 MB VRAM, 3D off, NEM (Hyper-V)
+backend. Not looked into further: the 1,000-tile numbers are enough for BXAML-29. Also: a command typed into the Run
+box after boot (`vmrun.ps1`) can be lost; `bigvm-1217.ps1` now retries until the guest script's progress file appears.
+
+Later on 2026-12-19, without `bigtiles5000` (VirtualBox 7.2.20r175154): a fourth clock-stopped hang (Run box
+frozen with the command half sent; host load 5 % before the run), one run whose every scancode failed ("Failed to
+send a scancode"), then a good run. An offline snapshot was taken after it (`xaml-probe-good-20261219`, VM off);
+`bigvm-1217.ps1` restores it before each session, logs the VirtualBox version and host load, and powers the VM
+off at the end. The next run, from that snapshot, hung again: the clock stopped at boot plus about four minutes,
+before the Run box took the command (host load 7 % at the start, 52 % at the end, while the guest ran). Reported to
+the Orchestrator, who decides on a rebuild.
+
 ## Open decisions for the owner
 
 * Next piece (2026-11-21): MRT/PRI (U1.6), suspend/resume (U1.1c) and the installer signature check (`SIGNATURE_CHECK.md`: `appxsip`, `wexappx`; two Wine branches wait for a merge) are done. Left then: the consent window for packages and the server-side compatibility gate (both done since), then the smaller storage gaps (thumbnails, file queries, `KnownFolders`, pickers, `GetParentAsync`). The XAML track runs on XamlShim 0.3.3 (Calculator flows pass); `tests/uwp/calculator/README.md` and `GAPS.md` are current.

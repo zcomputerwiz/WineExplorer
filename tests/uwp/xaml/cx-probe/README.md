@@ -20,3 +20,85 @@ and trusted in `LocalMachine\TrustedPeople`):
     start shell:AppsFolder\WineExplorer.XamlProbe_neb1jjyzpw9ht!App
 
 Expected output on Windows 11: `expected-windows.txt`. `Assets\` (blank logos) and `build\` are made by `build.ps1`.
+
+## Title bar session
+
+With a file `LocalState\titlebar.txt` the probe runs `TitleBarProbe.cpp` instead of the pages: a view extended into
+the title bar before it is shown, restored, extended again, resized and made full screen. Windows 10 19045 at 96 dpi:
+`expected-windows-titlebar.txt` (the `titlebar` lines of `xamlprobe.txt`; its full screen size is the lab VM's
+1024x768). Differences on Wine (x64 and x86 alike): the default window is larger, the client area grows by the standard
+frame's 8x34 and not only by the strip's height, `TryResizeView` gives 700x500 and not 700x499, and the content's
+layout comes after the events.
+
+With `LocalState\fullscreen.txt` it runs the full screen session instead: full screen mode entered before the window is
+shown, twice, resized, with and without the standard title bar; then a tooltip and a popup of the application's over the
+caption buttons, for a picture. Windows 10 19045 at 96 dpi: `expected-windows-fullscreen.txt`. On Windows the tooltip is
+a window of its own above the caption buttons and may leave the view; a popup is drawn below them. Differences on Wine
+besides those above: one change of size where Windows reports the steps of its animation, and the tooltip opens at the
+pointer instead of at its element (KNOWN_BUGS BXAML-5).
+
+## Items session
+
+With `LocalState\items.txt` it runs `ItemsPage` instead: the data contexts that the elements of an item template see while
+items are added, replaced and removed, in an `ItemsControl`, a `ListView` and a `ContentPresenter` alone. The `items` lines
+of `xamlprobe.txt`, the same on Windows 10 19045 and Windows 11: `expected-windows-items.txt`. Only the elements of the items that change are told anything, and none ever sees the page's
+data context. Differences on Wine (x64 and x86 alike, with item by item changes, KNOWN_BUGS BXAML-10): the elements of an
+item removed from an `ItemsControl` see the page's data context and then null (BXAML-11), and the `ListView` sets null
+when an item is removed and not also before a new one.
+
+## Lists session
+
+With `LocalState\lists.txt` it runs `ListProbe.cpp`: the selection, the containers and the scroll position of a `ListView`
+while its list changes (6 items, then 200), a grouped list, a multiple selection, and a list with two equal items. Windows 10 19045:
+`expected-windows-lists.txt` (the `lists` lines). Four steps then give the scrolled list new sources:
+it starts at the top (BXAML-16; on Windows only after the next layout), and one sets the source it has, which changes
+nothing. After "scroll to 1000" Windows stops at 1000 in one run and at 960 in another, and the steps after it follow.
+The steps "several" change a plain and a grouped list with several selected items; an event line then names the first item and
+the number of items; with several selected items a line also gives the indices of the rows marked as selected. The steps
+"several, neighbours" select two items next to each other and add or remove items before them. At the last one, which removes a group with selected items, the probe itself ends on Windows 10, and the
+recording with it; on Wine it goes on to "lists exit". What is still different is listed at BXAML-14.
+
+## Groups session
+
+With `LocalState\groups.txt` it runs `GroupsPage`: a grouped `ListView`, first with a `CollectionViewSource` declared in the
+page's XAML, then with one made in code. Groups and items are added, removed, replaced and cleared, also before the selected
+item, after a reset, in an empty source and in a group that has left; then the view's own methods, the selection modes, a
+view without a list, a source bound to the data context, an empty first group, an application that selects in its handler, and groups replaced as a whole. Each step logs the view, its current item, the sizes of its
+groups, the list's selection and the texts it shows, and from "three groups" on the rows marked as selected, at once ("now")
+and after the next layout ("then"). Windows 10 19045: `expected-windows-groups.txt` (the `groups` lines). The headers are in
+brackets; only the list of the first part has them. Compare the "then" lines: right after a change the list may show nothing
+on Wine. Differences there (x64 and x86 alike): no headers (KNOWN_BUGS BXAML-19), so the last rows of a longer list are
+shown too, and those listed at BXAML-13.
+
+## Bound session
+
+With `LocalState\bound.txt` it runs `BoundPage`: two lists whose `ItemsSource` is bound to the page's data context, one to a
+grouped view and one to a plain list. They get new sources, the same source again and an empty view, groups change under
+them, the modes change, one view is in both lists, and a source set in code ends the binding until there is a new one. The
+steps are logged as in the groups session. Windows 10 19045: `expected-windows-bound.txt` (the `bound` lines). At the last
+step, "remove the first group for both", the probe itself ends there without a word, so the file has no line after it; on
+Wine it goes on to "bound exit". Each `SelectionChanged`
+line ends with the number of items the list has at that moment. Compare the "then" lines; differences (x64 and x86 alike) are those listed at BXAML-13, and
+rows that are made anew.
+
+## Clicks session
+
+With `LocalState\clicks.txt` it runs `ClickProbe.cpp`: the time of a click in a `ListView` of 5000 strings with Extended
+selection, and first the place and size of three rows and where their text starts. Windows 10: rows of 300x40, the text 12 in,
+and a click anywhere on a row selects it (BXAML-17). The clicks come from outside (`xdotool` in the lab, most beside the rows'
+text), five of them: alone, alone, with Shift, with Ctrl, alone. Two more lists show what the pointer does to a row: on Windows 10
+it turns #E6E6E6 in the light theme, in the first list and in the one that only takes clicks, and not in the read-only one. On Wine it is the
+same; in the dark theme #191919 on black there (not recorded on Windows). In the lab guest a click took about 3.4 s with the XamlShim that looked for equal values, and 0.1 to
+0.25 s with the one that remembers the application's objects. Compare builds on one machine only.
+
+## Tiles session
+
+With `LocalState\tiles.txt` it runs `TileProbe.cpp`: three `GridView`s of four tiles, texts, grey squares and grey squares with a
+multiple selection. The pointer and the keys come from outside, with a picture after each step; the log has the place of each
+tile and the changes of the selection and the focus. `expected-windows-tiles.txt` is the log of Windows 10 19045 for this order:
+point at, press, release, press and release square 1; Right; click square 2; click text 1; click squares 0 and 2 of the last view; Right; Escape.
+In its pictures (light theme, accent #0078D7) every mark is an outline of 2 pixels inside the tile, over the content: pointer over
+#E6E6E6 on white, selected #0078D7, selected with the pointer over #66AEE7 on white. With the keyboard's focus a black
+rectangle of 2 pixels is around the tile and the accent outline stays; a click takes only the black one away (BXAML-20).
+
+Windows suspends a probe that is behind other windows after some seconds: run it in front, or in a virtual machine.

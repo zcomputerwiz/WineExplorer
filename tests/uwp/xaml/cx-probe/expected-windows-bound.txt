@@ -1,0 +1,211 @@
+bound == a long list
+bound groups now: 0 items, selected -1 null of 0, marked, offset 0, shows
+bound items now: 100 items, selected -1 null of 0, marked, offset 0, shows
+bound groups then: 0 items, selected -1 null of 0, marked, offset 0, shows
+bound items then: 100 items, selected -1 null of 0, marked, offset 0, shows long 1 long 2 long 3 long 4 long 5 long 6 long 7 long 8
+bound == select index 40
+bound items selection changed, added long 41, removed nothing, 100 items
+bound groups now: 0 items, selected -1 null of 0, marked, offset 0, shows
+bound items now: 100 items, selected 40 long 41 of 1, marked, offset 0, shows long 1 long 2 long 3 long 4 long 5 long 6 long 7 long 8
+bound groups then: 0 items, selected -1 null of 0, marked, offset 0, shows
+bound items then: 100 items, selected 40 long 41 of 1, marked, offset 0, shows long 1 long 2 long 3 long 4 long 5 long 6 long 7 long 8
+bound == scroll to 1500
+bound groups now: 0 items, selected -1 null of 0, marked, offset 0, shows
+bound items now: 100 items, selected 40 long 41 of 1, marked, offset 0, shows long 1 long 2 long 3 long 4 long 5 long 6 long 7 long 8
+bound groups then: 0 items, selected -1 null of 0, marked, offset 0, shows
+bound items then: 100 items, selected 40 long 41 of 1, marked long 41, offset 1500, shows long 39 long 40 long 41 long 42 long 43 long 44 long 45, another row
+bound == the same list again
+bound groups now: 0 items, selected -1 null of 0, marked, offset 0, shows
+bound items now: 100 items, selected 40 long 41 of 1, marked long 41, offset 1500, shows long 39 long 40 long 41 long 42 long 43 long 44 long 45, the same row
+bound groups then: 0 items, selected -1 null of 0, marked, offset 0, shows
+bound items then: 100 items, selected 40 long 41 of 1, marked long 41, offset 1500, shows long 39 long 40 long 41 long 42 long 43 long 44 long 45, the same row
+bound == insert before
+bound groups now: 0 items, selected -1 null of 0, marked, offset 0, shows
+bound items now: 101 items, selected 41 long 41 of 1, marked long 41, offset 1500, shows long 39 long 40 long 41 long 42 long 43 long 44 long 45, the same row
+bound groups then: 0 items, selected -1 null of 0, marked, offset 0, shows
+bound items then: 101 items, selected 41 long 41 of 1, marked long 41, offset 1540, shows long 39 long 40 long 41 long 42 long 43 long 44 long 45, the same row
+bound == a new long list
+bound items selection changed, added nothing, removed long 41, 100 items
+bound groups now: 0 items, selected -1 null of 0, marked, offset 0, shows
+bound items now: 100 items, selected -1 null of 0, marked, offset 1540, shows
+bound groups then: 0 items, selected -1 null of 0, marked, offset 0, shows
+bound items then: 100 items, selected -1 null of 0, marked, offset 0, shows next 1 next 2 next 3 next 4 next 5 next 6 next 7 next 8
+bound == no list
+bound groups now: 0 items, selected -1 null of 0, marked, offset 0, shows
+bound items now: 0 items, selected -1 null of 0, marked, offset 0, shows
+bound groups then: 0 items, selected -1 null of 0, marked, offset 0, shows
+bound items then: 0 items, selected -1 null of 0, marked, offset 0, shows
+bound == three groups
+bound groups selection changed, added a1, removed nothing, 9 items
+bound groups now: view at 0; 9 items, selected 0 a1 of 1, marked, offset 0, shows
+bound items now: 0 items, selected -1 null of 0, marked, offset 0, shows
+bound groups then: view at 0; 9 items, selected 0 a1 of 1, marked a1, offset 0, shows a1 a2 a3 b1 b2 b3 c1 c2 c3
+bound items then: 0 items, selected -1 null of 0, marked, offset 0, shows
+bound == select b2
+bound groups selection changed, added b2, removed a1, 9 items
+bound groups now: view at 4; 9 items, selected 4 b2 of 1, marked b2, offset 0, shows a1 a2 a3 b1 b2 b3 c1 c2 c3
+bound items now: 0 items, selected -1 null of 0, marked, offset 0, shows
+bound groups then: view at 4; 9 items, selected 4 b2 of 1, marked b2, offset 0, shows a1 a2 a3 b1 b2 b3 c1 c2 c3
+bound items then: 0 items, selected -1 null of 0, marked, offset 0, shows
+bound == remove b1
+bound groups now: view at 3; 8 items, selected 3 b2 of 1, marked b2, offset 0, shows a1 a2 a3 b2 b3 c1 c2 c3
+bound items now: 0 items, selected -1 null of 0, marked, offset 0, shows
+bound groups then: view at 3; 8 items, selected 3 b2 of 1, marked b2, offset 0, shows a1 a2 a3 b2 b3 c1 c2 c3
+bound items then: 0 items, selected -1 null of 0, marked, offset 0, shows
+bound == insert in the third group
+bound groups now: view at 3; 9 items, selected 3 b2 of 1, marked b2, offset 0, shows a1 a2 a3 b2 b3 c1 c2 c3
+bound items now: 0 items, selected -1 null of 0, marked, offset 0, shows
+bound groups then: view at 3; 9 items, selected 3 b2 of 1, marked b2, offset 0, shows a1 a2 a3 b2 b3 c1 new c2 c3
+bound items then: 0 items, selected -1 null of 0, marked, offset 0, shows
+bound == the same view again
+bound groups now: view at 3; 9 items, selected 3 b2 of 1, marked b2, offset 0, shows a1 a2 a3 b2 b3 c1 new c2 c3
+bound items now: 0 items, selected -1 null of 0, marked, offset 0, shows
+bound groups then: view at 3; 9 items, selected 3 b2 of 1, marked b2, offset 0, shows a1 a2 a3 b2 b3 c1 new c2 c3
+bound items then: 0 items, selected -1 null of 0, marked, offset 0, shows
+bound == a new view at b2
+bound groups selection changed, added nothing, removed b2, 6 items
+bound groups selection changed, added b2, removed nothing, 6 items
+bound groups now: view at 4; 6 items, selected 4 b2 of 1, marked, offset 0, shows
+bound items now: 0 items, selected -1 null of 0, marked, offset 0, shows
+bound groups then: view at 4; 6 items, selected 4 b2 of 1, marked b2, offset 0, shows a1 a2 a3 b1 b2 b3
+bound items then: 0 items, selected -1 null of 0, marked, offset 0, shows
+bound == an empty view
+bound groups selection changed, added nothing, removed b2, 0 items
+bound groups now: view at 0; 0 items, selected -1 null of 0, marked, offset 0, shows
+bound items now: 0 items, selected -1 null of 0, marked, offset 0, shows
+bound groups then: view at 0; 0 items, selected -1 null of 0, marked, offset 0, shows
+bound items then: 0 items, selected -1 null of 0, marked, offset 0, shows
+bound == append a group
+bound groups now: view at 1; 2 items, selected -1 null of 0, marked, offset 0, shows
+bound items now: 0 items, selected -1 null of 0, marked, offset 0, shows
+bound groups then: view at 1; 2 items, selected -1 null of 0, marked, offset 0, shows late 1 late 2
+bound items then: 0 items, selected -1 null of 0, marked, offset 0, shows
+bound == multiple, a new view
+bound groups now: view at 0; 6 items, selected -1 null of 0, marked, offset 0, shows
+bound items now: 0 items, selected -1 null of 0, marked, offset 0, shows
+bound groups then: view at 0; 6 items, selected -1 null of 0, marked, offset 0, shows a1 a2 a3 b1 b2 b3
+bound items then: 0 items, selected -1 null of 0, marked, offset 0, shows
+bound == not synchronized, a new view
+bound groups selection changed, added a1, removed nothing, 6 items
+bound groups selection changed, added nothing, removed a1, 6 items
+bound groups now: view at 0; 6 items, selected -1 null of 0, marked, offset 0, shows
+bound items now: 0 items, selected -1 null of 0, marked, offset 0, shows
+bound groups then: view at 0; 6 items, selected -1 null of 0, marked, offset 0, shows a1 a2 a3 b1 b2 b3
+bound items then: 0 items, selected -1 null of 0, marked, offset 0, shows
+bound == select b2, not synchronized
+bound groups selection changed, added b2, removed nothing, 6 items
+bound groups now: view at 0; 6 items, selected 4 b2 of 1, marked b2, offset 0, shows a1 a2 a3 b1 b2 b3
+bound items now: 0 items, selected -1 null of 0, marked, offset 0, shows
+bound groups then: view at 0; 6 items, selected 4 b2 of 1, marked b2, offset 0, shows a1 a2 a3 b1 b2 b3
+bound items then: 0 items, selected -1 null of 0, marked, offset 0, shows
+bound == remove b1, not synchronized
+bound groups now: view at 0; 5 items, selected 3 b2 of 1, marked b2, offset 0, shows a1 a2 a3 b2 b3
+bound items now: 0 items, selected -1 null of 0, marked, offset 0, shows
+bound groups then: view at 0; 5 items, selected 3 b2 of 1, marked b2, offset 0, shows a1 a2 a3 b2 b3
+bound items then: 0 items, selected -1 null of 0, marked, offset 0, shows
+bound == a new view, remove b1
+bound groups selection changed, added a1, removed b2, 5 items
+bound groups now: view at 0; 5 items, selected 0 a1 of 1, marked, offset 0, shows
+bound items now: 0 items, selected -1 null of 0, marked, offset 0, shows
+bound groups then: view at 0; 5 items, selected 0 a1 of 1, marked a1, offset 0, shows a1 a2 a3 b2 b3
+bound items then: 0 items, selected -1 null of 0, marked, offset 0, shows
+bound == a plain list
+bound groups selection changed, added nothing, removed a1, 5 items
+bound groups now: 5 items, selected -1 null of 0, marked, offset 0, shows
+bound items now: 0 items, selected -1 null of 0, marked, offset 0, shows
+bound groups then: 5 items, selected -1 null of 0, marked, offset 0, shows plain 1 plain 2 plain 3 plain 4 plain 5
+bound items then: 0 items, selected -1 null of 0, marked, offset 0, shows
+bound == insert in the plain list
+bound groups now: 6 items, selected -1 null of 0, marked, offset 0, shows plain 1 plain 2 plain 3 plain 4 plain 5
+bound items now: 0 items, selected -1 null of 0, marked, offset 0, shows
+bound groups then: 6 items, selected -1 null of 0, marked, offset 0, shows first plain 1 plain 2 plain 3 plain 4 plain 5
+bound items then: 0 items, selected -1 null of 0, marked, offset 0, shows
+bound == one view in both lists
+bound items selection changed, added a1, removed nothing, 9 items
+bound groups selection changed, added a1, removed nothing, 9 items
+bound groups now: view at 0; 9 items, selected 0 a1 of 1, marked, offset 0, shows
+bound items now: 9 items, selected 0 a1 of 1, marked, offset 0, shows
+bound groups then: view at 0; 9 items, selected 0 a1 of 1, marked a1, offset 0, shows a1 a2 a3 b1 b2 b3 c1 c2 c3
+bound items then: 9 items, selected 0 a1 of 1, marked a1, offset 0, shows a1 a2 a3 b1 b2 b3 c1 c2, another row
+bound == select b2 in the other
+bound groups selection changed, added b2, removed a1, 9 items
+bound items selection changed, added b2, removed a1, 9 items
+bound groups now: view at 4; 9 items, selected 4 b2 of 1, marked b2, offset 0, shows a1 a2 a3 b1 b2 b3 c1 c2 c3
+bound items now: 9 items, selected 4 b2 of 1, marked b2, offset 0, shows a1 a2 a3 b1 b2 b3 c1 c2, another row
+bound groups then: view at 4; 9 items, selected 4 b2 of 1, marked b2, offset 0, shows a1 a2 a3 b1 b2 b3 c1 c2 c3
+bound items then: 9 items, selected 4 b2 of 1, marked b2, offset 0, shows a1 a2 a3 b1 b2 b3 c1 c2, another row
+bound == remove b1 for both
+bound groups now: view at 3; 8 items, selected 3 b2 of 1, marked b2, offset 0, shows a1 a2 a3 b2 b3 c1 c2 c3
+bound items now: 8 items, selected 3 b2 of 1, marked b2, offset 0, shows a1 a2 a3 b2 b3 c1 c2, the same row
+bound groups then: view at 3; 8 items, selected 3 b2 of 1, marked b2, offset 0, shows a1 a2 a3 b2 b3 c1 c2 c3
+bound items then: 8 items, selected 3 b2 of 1, marked b2, offset 0, shows a1 a2 a3 b2 b3 c1 c2 c3, the same row
+bound == a list set in code
+bound groups selection changed, added nothing, removed b2, 8 items
+bound items selection changed, added nothing, removed b2, 3 items
+bound groups now: view at -1; 8 items, selected -1 null of 0, marked, offset 0, shows a1 a2 a3 b2 b3 c1 c2 c3
+bound items now: 3 items, selected -1 null of 0, marked, offset 0, shows
+bound groups then: view at -1; 8 items, selected -1 null of 0, marked, offset 0, shows a1 a2 a3 b2 b3 c1 c2 c3
+bound items then: 3 items, selected -1 null of 0, marked, offset 0, shows own 1 own 2 own 3
+bound == the property changes
+bound groups now: view at -1; 8 items, selected -1 null of 0, marked, offset 0, shows a1 a2 a3 b2 b3 c1 c2 c3
+bound items now: 3 items, selected -1 null of 0, marked, offset 0, shows own 1 own 2 own 3
+bound groups then: view at -1; 8 items, selected -1 null of 0, marked, offset 0, shows a1 a2 a3 b2 b3 c1 c2 c3
+bound items then: 3 items, selected -1 null of 0, marked, offset 0, shows own 1 own 2 own 3
+bound == a binding set in code
+bound groups now: view at -1; 8 items, selected -1 null of 0, marked, offset 0, shows a1 a2 a3 b2 b3 c1 c2 c3
+bound items now: 3 items, selected -1 null of 0, marked, offset 0, shows
+bound groups then: view at -1; 8 items, selected -1 null of 0, marked, offset 0, shows a1 a2 a3 b2 b3 c1 c2 c3
+bound items then: 3 items, selected -1 null of 0, marked, offset 0, shows not shown 1 not shown 2 not shown 3
+bound == the property changes again
+bound groups now: view at -1; 8 items, selected -1 null of 0, marked, offset 0, shows a1 a2 a3 b2 b3 c1 c2 c3
+bound items now: 3 items, selected -1 null of 0, marked, offset 0, shows
+bound groups then: view at -1; 8 items, selected -1 null of 0, marked, offset 0, shows a1 a2 a3 b2 b3 c1 c2 c3
+bound items then: 3 items, selected -1 null of 0, marked, offset 0, shows shown 1 shown 2 shown 3
+bound == b2 selected, the application selects again, a plain list
+bound groups selection changed, added a1, removed nothing, 6 items
+bound groups selection changed, added b2, removed a1, 6 items
+bound groups selection changed, added nothing, removed b2, 7 items
+bound groups now: 7 items, selected -1 null of 0, marked, offset 0, shows
+bound items now: 3 items, selected -1 null of 0, marked, offset 0, shows shown 1 shown 2 shown 3
+bound groups then: 7 items, selected -1 null of 0, marked, offset 0, shows plain 1 plain 2 plain 3 plain 4 plain 5 plain 6 plain 7
+bound items then: 3 items, selected -1 null of 0, marked, offset 0, shows shown 1 shown 2 shown 3
+bound == b2 selected in a view
+bound groups selection changed, added a1, removed nothing, 6 items
+bound groups selection changed, added b2, removed a1, 6 items
+bound groups now: view at 4; 6 items, selected 4 b2 of 1, marked, offset 0, shows
+bound items now: 3 items, selected -1 null of 0, marked, offset 0, shows shown 1 shown 2 shown 3
+bound groups then: view at 4; 6 items, selected 4 b2 of 1, marked b2, offset 0, shows a1 a2 a3 b1 b2 b3
+bound items then: 3 items, selected -1 null of 0, marked, offset 0, shows shown 1 shown 2 shown 3
+bound == another view with its current item there
+bound groups selection changed, added nothing, removed b2, 6 items
+bound groups selection changed, added e2, removed nothing, 6 items
+bound groups now: view at 4; 6 items, selected 4 e2 of 1, marked, offset 0, shows
+bound items now: 3 items, selected -1 null of 0, marked, offset 0, shows shown 1 shown 2 shown 3
+bound groups then: view at 4; 6 items, selected 4 e2 of 1, marked e2, offset 0, shows d1 d2 d3 e1 e2 e3
+bound items then: 3 items, selected -1 null of 0, marked, offset 0, shows shown 1 shown 2 shown 3
+bound == the same, the application selects the first
+bound groups selection changed, added nothing, removed e2, 6 items
+bound groups selection changed, added g2, removed nothing, 6 items
+bound groups now: view at 4; 6 items, selected 4 g2 of 1, marked, offset 0, shows
+bound items now: 3 items, selected -1 null of 0, marked, offset 0, shows shown 1 shown 2 shown 3
+bound groups then: view at 4; 6 items, selected 4 g2 of 1, marked g2, offset 0, shows f1 f2 f3 g1 g2 g3
+bound items then: 3 items, selected -1 null of 0, marked, offset 0, shows shown 1 shown 2 shown 3
+bound == two selected, a plain list
+bound groups selection changed, added nothing, removed g2, 6 items
+bound groups selection changed, added g2, removed nothing, 6 items
+bound groups selection changed, added f2, removed nothing, 6 items
+bound groups selection changed, added nothing, removed g2, 7 items
+bound groups now: 7 items, selected -1 null of 0, marked, offset 0, shows
+bound items now: 3 items, selected -1 null of 0, marked, offset 0, shows shown 1 shown 2 shown 3
+bound groups then: 7 items, selected -1 null of 0, marked, offset 0, shows plain 1 plain 2 plain 3 plain 4 plain 5 plain 6 plain 7
+bound items then: 3 items, selected -1 null of 0, marked, offset 0, shows shown 1 shown 2 shown 3
+bound == one view in both lists again
+bound items selection changed, added a1, removed nothing, 9 items
+bound groups selection changed, added a1, removed nothing, 9 items
+bound items selection changed, added b2, removed a1, 9 items
+bound groups selection changed, added b2, removed a1, 9 items
+bound groups now: view at 4; 9 items, selected 4 b2 of 1, marked, offset 0, shows
+bound items now: 9 items, selected 4 b2 of 1, marked, offset 0, shows
+bound groups then: view at 4; 9 items, selected 4 b2 of 1, marked b2, offset 0, shows a1 a2 a3 b1 b2 b3 c1 c2 c3
+bound items then: 9 items, selected 4 b2 of 1, marked b2, offset 0, shows a1 a2 a3 b1 b2 b3 c1 c2, another row
+bound == remove the first group for both
