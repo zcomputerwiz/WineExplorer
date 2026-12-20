@@ -316,17 +316,17 @@ static void set_fullscreen( struct linux_window *lw, BOOL fullscreen )
         lw->saved_style = GetWindowLongW( lw->host, GWL_STYLE );
         if (lw->born_fullscreen)
         {
-            /* the host was made at the native's full-screen size: leaving has no windowed rectangle to go back to, so a
-             * centred default, 3/5 of the work area (BINT-26) */
-            RECT work;
-            int w, h;
+            /* the host was made at the native's full-screen size: leaving has no windowed rectangle to go back to, so the
+             * default a Windows program started with CW_USEDEFAULT gets (win32u): the cascade position on the monitor's
+             * work area, and 3/4 of what is left of it (BINT-26) */
+            MONITORINFO monitor = { sizeof(monitor) };
+            int step = GetSystemMetrics( SM_CYCAPTION ) + GetSystemMetrics( SM_CYSIZEFRAME );
 
             lw->born_fullscreen = FALSE;
-            SystemParametersInfoW( SPI_GETWORKAREA, 0, &work, 0 );
-            w = (work.right - work.left) * 3 / 5;
-            h = (work.bottom - work.top) * 3 / 5;
-            SetRect( &lw->saved_rect, (work.left + work.right - w) / 2, (work.top + work.bottom - h) / 2,
-                     (work.left + work.right + w) / 2, (work.top + work.bottom + h) / 2 );
+            GetMonitorInfoW( MonitorFromWindow( lw->host, MONITOR_DEFAULTTONEAREST ), &monitor );
+            SetRect( &lw->saved_rect, monitor.rcWork.left + step, monitor.rcWork.top + step, 0, 0 );
+            lw->saved_rect.right = lw->saved_rect.left + (monitor.rcWork.right - lw->saved_rect.left) * 3 / 4;
+            lw->saved_rect.bottom = lw->saved_rect.top + (monitor.rcWork.bottom - lw->saved_rect.top) * 3 / 4;
         }
         GetMonitorInfoW( MonitorFromWindow( lw->host, MONITOR_DEFAULTTONEAREST ), &info );
         lw->fullscreen = TRUE;
@@ -732,6 +732,8 @@ static void observe_wayland_window(struct linux_window *lw, const WEX_WM_EVENT *
     DWORD style, ex_style;
     BOOL minimized;
 
+    /* a native that left full screen before the handover came has no full screen to hand over (BINT-26) */
+    if (lw->born_fullscreen && !lw->fullscreen && !(event->states & WEX_WM_STATE_FULLSCREEN)) lw->born_fullscreen = FALSE;
     if (!event->scale) wex_scale_hold_observation( lw );   /* untagged geometry only (D6) */
     if (!!(event->flags & WEX_WM_NO_BORDER) != !!(lw->flags & WEX_WM_NO_BORDER) ||
         (!(lw->flags & WEX_WM_NO_BORDER) && (event->states & WEX_WM_STATE_FULLSCREEN)))
