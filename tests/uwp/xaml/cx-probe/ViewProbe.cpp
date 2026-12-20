@@ -15,6 +15,13 @@
 //   viewsuggest: an AutoSuggestBox at 370 in a page ScrollViewer (400 px), partly below the fold, clicked
 //   viewtiles: a GridView (600 x 400) of 60 tiles of 100 x 100; the last tile of the first row focused by keyboard,
 //     then Right, Down, Left, Up
+//   viewshifttab: a page ScrollViewer (400 px) with a button at the top and one 600 px below, focused by keyboard;
+//     Shift+Tab back to the top button, then Shift+Tab past the first tab stop (BXAML-46)
+//   viewtabhandled: as viewshifttab, with the CoreWindow's KeyDown handling Tab; Shift+Tab twice (the second past the
+//     first stop), then Tab past the last. Every session logs the CoreWindow's KeyDown and the characters the
+//     application receives (CharacterReceived)
+//   viewtabkept: a button whose own KeyDown keeps Tab (marks it handled), focused by keyboard, then Tab. The
+//     accelerator line says whether the event came handled already
 #include "pch.h"
 #include <vector>
 
@@ -154,6 +161,7 @@ static void AfterInput(String^ what)
 
 static Control^ first;    /* the control focused by keyboard at the start, if any */
 static String^ input;     /* "input ready: ..." or "click ready at ..." */
+static bool handleTab;    /* the CoreWindow's KeyDown handles Tab (viewtabhandled) */
 static FrameworkElement^ clickTarget;
 static Point clickAt;     /* in clickTarget */
 
@@ -205,7 +213,7 @@ static void ClickDone(String^ how)
 bool XamlProbe::RunViewSession()
 {
     auto folder = Windows::Storage::ApplicationData::Current->LocalFolder->Path;
-    for (auto n : { L"viewnested", L"viewpivot", L"viewtextboxtab", L"viewtextboxclick", L"viewsuggest", L"viewtiles" })
+    for (auto n : { L"viewnested", L"viewpivot", L"viewtextboxtab", L"viewtextboxclick", L"viewsuggest", L"viewtiles", L"viewshifttab", L"viewtabhandled", L"viewtabkept" })
         if (GetFileAttributesW((folder + L"\\" + ref new String(n) + L".txt")->Data()) != INVALID_FILE_ATTRIBUTES) { name = ref new String(n); break; }
     if (!name) return false;
     QueryPerformanceCounter(&started);
@@ -264,6 +272,39 @@ bool XamlProbe::RunViewSession()
         {
             if (auto own = Scroller(pivot)) Watch(own, L"pivot's scroller");
         });
+    }
+    else if (name == L"viewshifttab" || name == L"viewtabhandled")
+    {
+        handleTab = name == L"viewtabhandled";
+        /* BXAML-46: Shift+Tab from the button below the fold back to the one at the top, then Shift+Tab past the first
+           tab stop (no previous stop: the focus leaves the content and comes back on the last stop) */
+        auto page = ref new ScrollViewer();
+        auto panel = MakePage(page, L"page", 400);
+        panel->Children->Append(MakeButton(L"top"));
+        panel->Children->Append(Spacer(600));
+        first = MakeButton(L"below");
+        panel->Children->Append(first);
+        root->Children->Append(page);
+        Watch(page, L"page");
+        input = handleTab ? L"shift+Tab shift+Tab Tab" : L"shift+Tab shift+Tab";
+    }
+    else if (name == L"viewtabkept")
+    {
+        /* BXAML-46 review P2: a control in the tree keeps Tab (its KeyDown marks it handled): the focus stays */
+        auto page = ref new ScrollViewer();
+        auto panel = MakePage(page, L"page", 400);
+        first = MakeButton(L"top");
+        first->KeyDown += ref new KeyEventHandler([](Object^, KeyRoutedEventArgs^ e)
+        {
+            if (e->Key != Windows::System::VirtualKey::Tab) return;
+            e->Handled = true;
+            Log(name + L" Tab kept by the top button at " + Since() + L": " + State());
+        });
+        panel->Children->Append(first);
+        panel->Children->Append(MakeButton(L"next"));
+        root->Children->Append(page);
+        Watch(page, L"page");
+        input = L"Tab";
     }
     else if (name == L"viewtextboxtab" || name == L"viewtextboxclick")
     {
@@ -338,10 +379,23 @@ bool XamlProbe::RunViewSession()
         [](Windows::UI::Core::CoreDispatcher^, Windows::UI::Core::AcceleratorKeyEventArgs^ e)
         {
             if (e->EventType != Windows::UI::Core::CoreAcceleratorKeyEventType::KeyDown) return;
-            Log(name + L" " + KeyName(e->VirtualKey) + L" goes down at " + Since() + L": " + State());
+            Log(name + L" " + KeyName(e->VirtualKey) + L" goes down" + (e->Handled ? L" (handled already)" : L"") + L" at " + Since() + L": " + State());
         });
     Window::Current->CoreWindow->KeyUp += ref new TypedEventHandler<Windows::UI::Core::CoreWindow^, Windows::UI::Core::KeyEventArgs^>(
         [](Windows::UI::Core::CoreWindow^, Windows::UI::Core::KeyEventArgs^ e) { AfterInput(KeyName(e->VirtualKey)); });
+    /* BXAML-46 review: which characters the application gets, and whether a Tab it handled still brings its character */
+    Window::Current->CoreWindow->CharacterReceived += ref new TypedEventHandler<Windows::UI::Core::CoreWindow^, Windows::UI::Core::CharacterReceivedEventArgs^>(
+        [](Windows::UI::Core::CoreWindow^, Windows::UI::Core::CharacterReceivedEventArgs^ e)
+        {
+            Log(name + L" character " + e->KeyCode.ToString() + L" received at " + Since() + L": " + State());
+        });
+    Window::Current->CoreWindow->KeyDown += ref new TypedEventHandler<Windows::UI::Core::CoreWindow^, Windows::UI::Core::KeyEventArgs^>(
+        [](Windows::UI::Core::CoreWindow^, Windows::UI::Core::KeyEventArgs^ e)
+        {
+            bool handle = handleTab && e->VirtualKey == Windows::System::VirtualKey::Tab;
+            if (handle) e->Handled = true;
+            Log(name + L" KeyDown " + KeyName(e->VirtualKey) + (handle ? L", handled by the application" : L"") + L" at " + Since() + L": " + State());
+        });
     root->AddHandler(UIElement::PointerPressedEvent, ref new PointerEventHandler([](Object^, PointerRoutedEventArgs^ e)
     {
         Log(name + L" pointer pressed on " + Describe(e->OriginalSource) + L" at " + Since() + L": " + State());

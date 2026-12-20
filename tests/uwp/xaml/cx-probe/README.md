@@ -104,7 +104,8 @@ rectangle of 2 pixels is around the tile and the accent outline stays; a click t
 ## Order checks
 
 `expected-windows-order.txt` holds, for some sessions of 1.0.80.0 (`biglistkeys1000`, `biglistnobivkeys1000`,
-`viewpivot`, `viewtiles`), lines of the Windows 10 19045 log that must come in this order: the arrow keys' focus
+`viewpivot`, `viewtiles`) and of 1.0.81.0 (`biglistdel1000`, `biglistdellast1000`, `biglistdelscrolled1000`: the
+focused row deleted, BXAML-39), lines of the Windows 10 19045 log that must come in this order: the arrow keys' focus
 padding and Tab in a list (BXAML-33, BXAML-40), Tab into a Pivot item below the view (BXAML-44), arrow keys in a
 `GridView` without scrolling. `python3 check-order.py expected-windows-order.txt LOG` checks a probe log or a lab run's
 output against it, one line per session found ("ok" or "FAIL" with the first pattern missing); the exit code is the

@@ -8,13 +8,13 @@
 # says so.
 #
 # BXAML-33: Down from row 0 with the list at its end: to the edge (40 px), then the focus padding (20 px); Tab leaves
-# row 1 and comes back to it without scrolling. At Tab's key-down Windows reports no focused element, XamlShim the
-# row (BXAML-46, open): both allowed.
+# row 1 and comes back to it without scrolling. At Tab's key-down no element is focused: XAML has handled the key
+# before the application sees it (BXAML-46).
 biglistkeys1000 Down goes down at \d+ ms: row 0 by keyboard, offset 39500 of 39500
 biglistkeys1000 view changed at \d+ ms: offset 40, final
 biglistkeys1000 event GotFocus row 1, offset 40 of 39500
 biglistkeys1000 view changed at \d+ ms: offset 20, final
-biglistkeys1000 Tab goes down at \d+ ms: (nothing|row 1 by keyboard), offset 20 of 39500
+biglistkeys1000 Tab goes down at \d+ ms: nothing, offset 20 of 39500
 biglistkeys1000 event LostFocus row 1, offset 20 of 39500
 biglistkeys1000 event GotFocus row 1, offset 20 of 39500
 biglistkeys1000 after Tab: row 1 by keyboard, offset 20 of 39500
@@ -23,13 +23,14 @@ biglistkeys1000 after Tab: row 1 by keyboard, offset 20 of 39500
 biglistnobivkeys1000 Down goes down at \d+ ms: row 11 by keyboard, offset 0 of 39500
 biglistnobivkeys1000 view changed at \d+ ms: offset 20, final
 biglistnobivkeys1000 event GotFocus row 12, offset 20 of 39500
-biglistnobivkeys1000 Tab goes down at \d+ ms: (nothing|row 12 by keyboard), offset 20 of 39500
+biglistnobivkeys1000 Tab goes down at \d+ ms: nothing, offset 20 of 39500
 biglistnobivkeys1000 event LostFocus row 12, offset 20 of 39500
 biglistnobivkeys1000 event GotFocus row 12, offset 20 of 39500
 biglistnobivkeys1000 after Tab: row 12 by keyboard, offset 20 of 39500
 # BXAML-44: Tab to an element of the Pivot's item below the page's view: the page, not the Pivot's own scroller,
-# brings it into view (Windows scrolls after the focus events, XamlShim before: the order is not checked).
-viewpivot Tab goes down at \d+ ms: focus (top|below) by keyboard, page 0 of 328
+# brings it into view (Windows scrolls after the focus events, XamlShim before: the order is not checked, and at
+# Tab's key-down XamlShim has scrolled already).
+viewpivot Tab goes down \(handled already\) at \d+ ms: focus (top|below) by keyboard, page (0|328) of 328
 viewpivot event GotFocus below at \d+ ms
 viewpivot a tick later: focus below by keyboard, page 328 of 328, ScrollViewer 0 of 0
 # BXAML-33 guard: the arrow keys in a GridView move between tiles that are all in view, and nothing scrolls.
@@ -37,3 +38,46 @@ viewtiles after Right: focus tile 5 at 0,104 by keyboard, ScrollViewer 0 of 858
 viewtiles after Down: focus tile 10 at 0,208 by keyboard, ScrollViewer 0 of 858
 viewtiles after Left: focus tile 9 at 416,104 by keyboard, ScrollViewer 0 of 858
 viewtiles after Up: focus tile 4 at 416,0 by keyboard, ScrollViewer 0 of 858
+# BXAML-46 (probes 1.0.82.0 to 1.0.85.0, Win10-B recordings s1, c1 to c3): Shift+Tab is handled as Tab is. A Tab XAML
+# takes (the focus moves, or a control keeps it) comes to the application's AcceleratorKeyActivated handled already,
+# with the new focus, and raises no KeyDown and no character; past the first or last stop nothing is focused at the
+# key-down, KeyDown and character 9 follow (also when the application handles KeyDown), and the focus comes back on
+# the other end (Windows: already at KeyDown; XamlShim: after it, not checked). The page has scrolled at the first
+# key-down in XamlShim, not in Windows (as for BXAML-44): both allowed.
+viewshifttab Tab goes down \(handled already\) at \d+ ms: focus top by keyboard, page (280|0) of 280
+viewshifttab event LostFocus below at \d+ ms
+viewshifttab event GotFocus top at \d+ ms
+viewshifttab Tab goes down at \d+ ms: focus nothing, page 0 of 280
+viewshifttab KeyDown Tab at \d+ ms
+viewshifttab character 9 received at \d+ ms
+viewshifttab event LostFocus top at \d+ ms
+viewshifttab event GotFocus below at \d+ ms
+viewshifttab after Tab: focus below by keyboard, page 280 of 280
+viewshifttab a tick later: focus below by keyboard, page 280 of 280
+viewtabhandled Tab goes down \(handled already\) at \d+ ms: focus top by keyboard
+viewtabhandled event GotFocus top at \d+ ms
+viewtabhandled Tab goes down at \d+ ms: focus nothing
+viewtabhandled KeyDown Tab, handled by the application at \d+ ms
+viewtabhandled character 9 received at \d+ ms
+viewtabhandled event GotFocus below at \d+ ms
+viewtabhandled Tab goes down at \d+ ms: focus nothing
+viewtabhandled KeyDown Tab, handled by the application at \d+ ms
+viewtabhandled character 9 received at \d+ ms
+viewtabhandled event GotFocus top at \d+ ms
+# a control in the tree keeps Tab: its KeyDown runs first, the application's AcceleratorKeyActivated comes handled,
+# the focus stays
+viewtabkept Tab kept by the top button at \d+ ms: focus top by keyboard
+viewtabkept Tab goes down \(handled already\) at \d+ ms: focus top by keyboard
+viewtabkept a tick later: focus top by keyboard, page 0 of 0
+
+# BXAML-39 (probe 1.0.81.0, Win10-B recording d1): deleting the focused row. Windows brings the new focused row into
+# view at its slot before the layout, then keeps the first visible row in place: row 14 deleted at 120 (XamlShim
+# 0.3.19: 100) gives 160, row 2 at 100 gives 60, row 11 at 0 gives 40. XamlShim 0.3.19 gives 120 and 0 for the first
+# and last (BXAML-39, open): both allowed until its fix lands.
+biglistdelscrolled1000 == delete item 14 \(row 14\) at \d+ ms, offset 1[02]0 of 39500
+biglistdelscrolled1000 a tick later: row 14 by keyboard, offset 1[26]0 of 39460
+biglistdel1000 == delete item 2 \(row 2\) at \d+ ms, offset 100 of 39500
+biglistdel1000 view changed at \d+ ms: offset 60, final
+biglistdel1000 a tick later: row 2 by keyboard, offset 60 of 39460
+biglistdellast1000 == delete item 11 \(row 11\) at \d+ ms, offset 0 of 39500
+biglistdellast1000 a tick later: row 11 by keyboard, offset (0|40) of 39460
