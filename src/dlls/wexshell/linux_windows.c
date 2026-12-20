@@ -317,19 +317,19 @@ static void set_fullscreen( struct linux_window *lw, BOOL fullscreen )
         if (lw->born_fullscreen)
         {
             /* the host was made at the native's full-screen size: leaving has no windowed rectangle to go back to, so the
-             * default a Windows program started with CW_USEDEFAULT gets (win32u): the cascade position on the monitor's
-             * work area, and 3/4 of what is left of it (BINT-26) */
+             * CW_USEDEFAULT rule of win32u: a cascade position on the monitor's work area, and 3/4 of the work area's
+             * size less the offset of that position (BINT-26) */
             MONITORINFO monitor = { sizeof(monitor) };
             int step = GetSystemMetrics( SM_CYCAPTION ) + GetSystemMetrics( SM_CYSIZEFRAME );
 
             lw->born_fullscreen = FALSE;
             GetMonitorInfoW( MonitorFromWindow( lw->host, MONITOR_DEFAULTTONEAREST ), &monitor );
             SetRect( &lw->saved_rect, monitor.rcWork.left + step, monitor.rcWork.top + step, 0, 0 );
-            lw->saved_rect.right = lw->saved_rect.left + (monitor.rcWork.right - lw->saved_rect.left) * 3 / 4;
-            lw->saved_rect.bottom = lw->saved_rect.top + (monitor.rcWork.bottom - lw->saved_rect.top) * 3 / 4;
+            lw->saved_rect.right = lw->saved_rect.left + (monitor.rcWork.right - monitor.rcWork.left) * 3 / 4 - step;
+            lw->saved_rect.bottom = lw->saved_rect.top + (monitor.rcWork.bottom - monitor.rcWork.top) * 3 / 4 - step;
         }
         GetMonitorInfoW( MonitorFromWindow( lw->host, MONITOR_DEFAULTTONEAREST ), &info );
-        lw->fullscreen = TRUE; SetPropW( lw->host, L"__wex_fullscreen", (HANDLE)1 );   /* wexhost leaves SC_RESTORE and SC_MAXIMIZE to the shell */
+        lw->fullscreen = TRUE; SetPropW( lw->host, WEX_FULLSCREEN_HOST_PROP, (HANDLE)1 );   /* wexhost leaves SC_RESTORE and SC_MAXIMIZE to the shell */
         SetWindowLongW( lw->host, GWL_STYLE, (lw->saved_style & ~(WS_CAPTION | WS_THICKFRAME)) | WS_POPUP );
         /* above the taskbar, as Windows does for a full screen window */
         SetWindowPos( lw->host, HWND_TOPMOST, info.rcMonitor.left, info.rcMonitor.top,
@@ -340,7 +340,7 @@ static void set_fullscreen( struct linux_window *lw, BOOL fullscreen )
     {
         RECT rect = lw->saved_rect;
 
-        lw->fullscreen = FALSE; RemovePropW( lw->host, L"__wex_fullscreen" );
+        lw->fullscreen = FALSE; RemovePropW( lw->host, WEX_FULLSCREEN_HOST_PROP );
         SetWindowLongW( lw->host, GWL_STYLE, lw->saved_style );
         if (lw->saved_style & WS_MAXIMIZE)
         {

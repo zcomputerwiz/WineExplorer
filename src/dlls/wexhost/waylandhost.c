@@ -12,6 +12,7 @@
 #include <commctrl.h>
 #include <winternl.h>
 #include "wexhost_unix.h"
+#include "wexhost.h"
 #include "waylandhost.h"
 #include "wexwayland.h"
 #include "wine/debug.h"
@@ -728,7 +729,7 @@ static LRESULT CALLBACK host_subclass(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp,
             !IsIconic(hwnd) && !binding->controlling && GetPropW(hwnd,WEX_WAYLAND_RESIZE_ENABLE_PROP) &&
             /* a full-screen host's restore and maximize belong to the shell (it leaves full screen first): the
              * controller would restore it from the maximized state it keeps underneath (BINT-24 sc) */
-            !GetPropW(hwnd,L"__wex_fullscreen") &&
+            !GetPropW(hwnd,WEX_FULLSCREEN_HOST_PROP) &&
             (ULONG_PTR)GetPropW(hwnd,WEX_WAYLAND_GROUP_PROP)==WEX_WAYLAND_GROUP_ACTIVE &&
             controller_maximize(binding,wp&0xfff0))
         {
