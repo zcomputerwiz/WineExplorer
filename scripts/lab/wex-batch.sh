@@ -95,8 +95,11 @@ xaml_payloads() {
 }
 if [[ $PARTS == *" image "* ]]; then
     pre=$(mktemp)
-    "${WG[@]}" show "$REV:scripts/wex-components.py" > "$pre" 2>/dev/null
-    xaml_payloads "$pre"; rc=$?
+    if "${WG[@]}" show "$REV:scripts/wex-components.py" > "$pre" 2>/dev/null; then
+        xaml_payloads "$pre"; rc=$?
+    else
+        part "image: FAIL cannot read REV's scripts/wex-components.py"; rc=1
+    fi
     rm -f "$pre"
     [ $rc = 0 ] || { echo "ALL FAILED batch $NAME (0 min): preflight"; exit 1; }
 fi
