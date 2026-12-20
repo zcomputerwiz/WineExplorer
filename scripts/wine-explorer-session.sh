@@ -7,7 +7,7 @@
 #   - anything else: start a plain desktop and run that program in it (like setting a custom Shell on Windows).
 # Plain "wine explorer /desktop=Name,WxH" keeps stock Wine behavior; only this session turns the shell on.
 #
-# The Shell value is read without Wine (wex_winlogon_value): running any Wine program first (e.g. "wine reg")
+# The Shell value is read straight from the prefix's system.reg: running any Wine program first (e.g. "wine reg")
 # would start wineserver, wineboot and a bare desktop manager before ours and make our explorer lose the race.
 LOG="$HOME/.wine-session.log"   # persistent: the runtime dir disappears when the session ends
 [ -f "$LOG" ] && mv -f "$LOG" "$LOG.1"
@@ -37,6 +37,8 @@ case "$WEXMODE" in
     *) WEXMODE=normal ;;
 esac
 export WEXMODE
+# the X desktop window outlives the shell, so the programs that run across a shell restart keep their windows (B121)
+export WINE_X11_RETAIN_DESKTOP=1
 # Enable VGA Mode (the menu's start option, docs/SAFE_MODE_WORKORDER.md D2): a normal start at 640x480 with the display
 # driver it has, as XP's. It skips the saved display mode, so a mode chosen in Display Properties then replaces it.
 WEXOPTION=$("${WEX_BOOTMODE_HELPER:-/usr/local/bin/wex-bootmode}" --option 2>/dev/null) || WEXOPTION=
@@ -82,7 +84,12 @@ REFRESH="${REFRESH:-60}"
 wex_prepare_prefix || { echo 'Session setup failed.' >&2; exit 1; }
 
 # --- Winlogon: which shell?  (no prefix yet = first boot = the default)
-SHELL_CMD=$(wex_winlogon_value Shell)
+SHELL_CMD=""
+if [ -r "$WINEPREFIX/system.reg" ]; then
+    SHELL_CMD=$(wex_reg_section "$WINEPREFIX/system.reg" 'Software\Microsoft\Windows NT\CurrentVersion\Winlogon' 2>/dev/null | awk '
+        /^"Shell"=/ { sub(/^"Shell"="/, ""); sub(/"[ \t\r]*$/, ""); gsub(/\\\\/, "\\"); print; exit }
+    ')
+fi
 SHELL_CMD="${SHELL_CMD:-explorer.exe}"
 SHELL_BASE=$(basename "${SHELL_CMD//\\//}" | tr 'A-Z' 'a-z')
 echo "Winlogon Shell=$SHELL_CMD"
