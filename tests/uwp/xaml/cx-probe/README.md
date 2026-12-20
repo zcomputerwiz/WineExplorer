@@ -109,6 +109,9 @@ focused row deleted, BXAML-39), lines of the Windows 10 19045 log that must come
 padding and Tab in a list (BXAML-33, BXAML-40), Tab into a Pivot item below the view (BXAML-44), arrow keys in a
 `GridView` without scrolling. `python3 check-order.py expected-windows-order.txt LOG` checks a probe log or a lab run's
 output against it, one line per session found ("ok" or "FAIL" with the first pattern missing); the exit code is the
-number of failures. It passes on the Windows recordings themselves (Win10-B `k6`, `v2`).
+number of failures. It passes on the Windows recordings themselves (Win10-B `k6`, `v2`). A session missing from the
+log is skipped, so a probe that dies early would pass: a lab run names the sessions it ran after LOG
+(`check-order.py expected-windows-order.txt LOG biglistkeys1000`), and a named session that is missing from the log,
+or has no expected order, fails.
 
 Windows suspends a probe that is behind other windows after some seconds: run it in front, or in a virtual machine.

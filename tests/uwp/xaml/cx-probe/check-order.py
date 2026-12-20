@@ -29,6 +29,9 @@ def main():
     with open(sys.argv[2], encoding="utf-8", errors="replace") as f:
         log = [l.rstrip("\r\n") for l in f]
     failures = 0
+    for session in sorted(wanted - checks.keys()):
+        print(f"FAIL {session}: no expected order for it")
+        failures += 1
     for session, patterns in checks.items():
         lines = [l[len(session) + 1:] for l in log if l.startswith(session + " ")]
         if not lines:
