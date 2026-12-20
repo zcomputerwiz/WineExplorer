@@ -30,6 +30,8 @@ $map = [ordered]@{
     'guest/wsk-1217.sh'          = "$x\wsk-1217.sh"
     'guest/e2e-component.py'     = "$x\e2e-component.py"
     'guest/lab-wm.c'             = "$x\lab-wm.c"
+    'windows/winrec-1217.ps1'    = "$x\items\winrec-1217.ps1"
+    'windows/winrec-guest.ps1'   = "$x\items\winrec-guest.ps1"
 }
 function Read-NoCr([string]$p) { [IO.File]::ReadAllText($p).Replace("`r", '') }
 $bad = 0

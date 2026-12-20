@@ -59,6 +59,27 @@ comparison ignores CR, because a checkout gives `.ps1` files CRLF and the workin
 - It prints `shim ok <hash> nonce <nonce>`, or `RUN INVALID: <reason>`, which also goes at the top of the run's output
   file. The runner exits 1 on `RUN INVALID`.
 
+## Windows recordings
+
+`windows/winrec-1217.ps1` records the probe's sessions in a Windows lab VM, as the oracle for the Wine runs. Its
+parameters are `-Transport VirtualBox|HyperV`, `-VmName`, `-Tag` and `-Sessions`.
+
+- **VirtualBox:** files go through the shared folder (`\\vboxsvr\xfer`). The guest script is started by typing into
+  the Run box, and screenshots come from `screenshotpng`.
+- **Hyper-V:** files go in and out through PowerShell Direct. The guest script is started by a scheduled task in the
+  lab user's interactive session, because a PowerShell Direct session has no desktop. Host screenshots come from
+  `GetVirtualSystemThumbnailImage`. `Msvm_Keyboard` sends only the key that wakes the screen.
+- `windows/winrec-guest.ps1` runs in the guest. It installs the probe, runs each session alone and takes pictures.
+  It sends the keys or the wheel a session waits for, inside the VM.
+- A recording counts only when the guest's output starts with:
+  - this run's nonce;
+  - the SHA-256 of the guest script and of the package the host copied in;
+  - an installed package of the probe version under test.
+- Otherwise `RUN INVALID` goes at the top of the output file. When the guest's progress stops for 60 s, the run is
+  aborted, the VM is powered off and, with `-Snapshot`, restored.
+- The lab password is read from a file into a credential and never printed. The VM is left powered off.
+- `-DryRun` checks the inputs and touches no VM.
+
 ## Not here
 
 - The probe packages are built with `../cx-probe/build.ps1`.
