@@ -37,3 +37,15 @@ viewtiles after Right: focus tile 5 at 0,104 by keyboard, ScrollViewer 0 of 858
 viewtiles after Down: focus tile 10 at 0,208 by keyboard, ScrollViewer 0 of 858
 viewtiles after Left: focus tile 9 at 416,104 by keyboard, ScrollViewer 0 of 858
 viewtiles after Up: focus tile 4 at 416,0 by keyboard, ScrollViewer 0 of 858
+
+# BXAML-39 (probe 1.0.81.0, Win10-B recording d1): deleting the focused row. Windows brings the new focused row into
+# view at its slot before the layout, then keeps the first visible row in place: row 14 deleted at 120 (XamlShim
+# 0.3.19: 100) gives 160, row 2 at 100 gives 60, row 11 at 0 gives 40. XamlShim 0.3.19 gives 120 and 0 for the first
+# and last (BXAML-39, open): both allowed until its fix lands.
+biglistdelscrolled1000 == delete item 14 \(row 14\) at \d+ ms, offset 1[02]0 of 39500
+biglistdelscrolled1000 a tick later: row 14 by keyboard, offset 1[26]0 of 39460
+biglistdel1000 == delete item 2 \(row 2\) at \d+ ms, offset 100 of 39500
+biglistdel1000 view changed at \d+ ms: offset 60, final
+biglistdel1000 a tick later: row 2 by keyboard, offset 60 of 39460
+biglistdellast1000 == delete item 11 \(row 11\) at \d+ ms, offset 0 of 39500
+biglistdellast1000 a tick later: row 11 by keyboard, offset (0|40) of 39460
