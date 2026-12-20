@@ -95,20 +95,20 @@ image() {
             return 1
     done
     # the uwpxaml stage's payloads (one zip per architecture) from the host's component cache (outside the
-    # repository), so the chain does not download them from GitHub: for each architecture the zip of REV's pin, else
-    # the newest zip there (a pin change without a new cache: the stage then fails and says so, instead of
-    # downloading); none, and the guest downloads
-    local xcache=/mnt/d/WSL/wex-iso/component-cache/uwp-xaml xname xnames= xzip= xarch xone
+    # repository), so the chain does not download them from GitHub: for each architecture the zip of REV's pin. A
+    # pin whose zip is not in the cache ends the image part: another version (the newest zip there, as before batch
+    # 1252) could pass the batch on the wrong XamlShim. With no cache directory at all the guests download.
+    local xcache=/mnt/d/WSL/wex-iso/component-cache/uwp-xaml xname xnames= xzip= xarch
     for xarch in x64 x86; do
         xname=$(grep -o "xamlshim-[0-9][0-9.]*-win-$xarch\.zip" "$REPO/scripts/wex-components.py" | head -n 1)
         [ -n "$xname" ] || continue
         xnames="$xnames $xname"
         if [ -f "$xcache/$xname" ]; then
-            xone=$xcache/$xname
-        else
-            xone=$(ls -t "$xcache"/xamlshim-*-win-$xarch.zip 2>/dev/null | head -n 1)
+            xzip="${xzip:+$xzip }$xcache/$xname"
+        elif [ -d "$xcache" ]; then
+            part "image: FAIL the pinned $xname is not in $xcache; cache the release first (docs/TOOLING.md)"
+            return 1
         fi
-        [ -n "$xone" ] && xzip="${xzip:+$xzip }$xone"
     done
     if [ -n "$xzip" ]; then part "image: uwpxaml payloads from the cache:$(for z in $xzip; do printf ' %s' "$(basename "$z")"; done) (pins:${xnames:- ?})"
     else part "image: uwpxaml payloads: no cached zip in $xcache, the guests download${xnames:- them}"; fi

@@ -406,12 +406,11 @@ if want wexcomp; then
         grep -a -E 'checks:|^   - |TESTS PASSED' "$XO/blur.log" | tail -12; [ $rc = 0 ] || { keep "$XO"; fail "wexcomp run-blur.sh (status $rc)"; }
         # The placement cases (BINT-23..26: full screen and maximize across routes, a native that is full screen from the start)
         # against the batch's own shell and Wine build and this compositor. One settle each (FSETTLE), a few minutes in all.
-        # fullscreen-early on one output only: with two scales BINT-27 (a native on a non-primary output gets an alternating
-        # preferred scale) makes it timing-sensitive.
+        # fullscreen-early runs on two outputs again since batch 1252 (BINT-27 fixed: one scale voter per surface).
         if ( cd "$XC" && ninja -C build > "$XO/ninja.log" 2>&1 ); then
             # a prefix of the batch's own (a manual run of the cases and a batch never swap each other's DLLs), made from the lab's
             # and given this build's shell and host DLLs; each copy is checked against its source
-            PCPFX=$L/$TAG-pcpfx; rm -rf "$PCPFX"; cp -a /root/pc-pfx "$PCPFX"
+            PCPFX=${L:?}/$TAG-pcpfx; rm -rf "$PCPFX"; cp -a /root/pc-pfx "$PCPFX"
             for a in x86_64:system32 i386:syswow64; do for d in wexshell wexhost; do
                 src="$B/dlls/$d/${a%%:*}-windows/$d.dll"; dst="$PCPFX/drive_c/windows/${a##*:}/$d.dll"
                 if ! cp "$src" "$dst" 2>/dev/null || [ "$(sha256sum < "$src")" != "$(sha256sum < "$dst")" ]; then
@@ -433,8 +432,10 @@ if want wexcomp; then
                 pcase fullscreen-$n NATIVE=$n CASE=fullscreen FSETTLE=3
                 pcase max-$n NATIVE=$n CASE=max
             done
-            pcase fullscreen-early OUTPUTS=1 NATIVE=resnap RESNAP_SNAP=7 CASE=fullscreen-early
-            rm -rf "$PCPFX"
+            pcase fullscreen-early NATIVE=resnap RESNAP_SNAP=7 CASE=fullscreen-early
+            # the cases' wineserver may still hold the prefix (1.8 GB a copy); vm-prune removes any copy left behind
+            WINEPREFIX="$PCPFX" "$B/server/wineserver" -k 2>/dev/null
+            rm -rf "${PCPFX:?}"
         else
             tail -3 "$XO/ninja.log"; fail "wexcomp: the compositor did not build for the placement cases"
         fi

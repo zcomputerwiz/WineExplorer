@@ -21,6 +21,8 @@
 #   - every run a disk outside DIR is built on, anywhere in its backing chain (lab machines and other projects' VMs
 #     often sit on a chain run's installed disk; the search covers the file system of --scan-root, default /);
 #   - anything that is not a chain run (lab machines are listed in docs/LABS.md and never pruned by this script).
+# Also removed: the harness's placement-case prefixes /var/tmp/wex-batch/b*-pcpfx left behind by a failed or killed
+# harness (not changed in the last H hours).
 # Defaults: DIR=${VMTEST_DIR:-/var/tmp/vmtest-gpt}, --iso-dir /mnt/d/WSL/wex-iso, --scan-root /.
 set -u
 APPLY=0 KEEPN=2 RECENT=2 DIR=${VMTEST_DIR:-/var/tmp/vmtest-gpt} ISODIR=/mnt/d/WSL/wex-iso SCANROOT=/
@@ -140,8 +142,21 @@ if [ -d "$ISODIR" ]; then
     done
 fi
 
-printf '== %d runs to prune: %sG of disk images; %d ISOs: %sG; kept disk images %sG\n' "$runs" \
-    "$(gb $total)" "${#isos[@]}" "$(gb $isototal)" \
+# the harness's placement-case prefixes (/var/tmp/wex-batch/<tag>-pcpfx, about 1.8 GB each) that a failed or killed
+# harness left behind: removed unless changed in the last H hours (a harness that is running)
+PCDIR=/var/tmp/wex-batch pcs=() pctotal=0
+for p in "$PCDIR"/b*-pcpfx; do
+    [ -d "$p" ] || continue
+    if [ -n "$(find "$p" -maxdepth 1 -mmin -$((RECENT * 60)) -print -quit 2>/dev/null)" ]; then
+        printf 'keep  %s (changed in the last %s hours)\n' "$(basename "$p")" "$RECENT"; continue
+    fi
+    sz=$(du -sb "$p" 2>/dev/null | cut -f1); sz=${sz:-0}
+    pcs+=("$p"); pctotal=$((pctotal + sz))
+    printf 'PRUNE %7sG %s\n' "$(gb $sz)" "$(basename "$p")"
+done
+
+printf '== %d runs to prune: %sG of disk images; %d ISOs: %sG; %d placement prefixes: %sG; kept disk images %sG\n' "$runs" \
+    "$(gb $total)" "${#isos[@]}" "$(gb $isototal)" "${#pcs[@]}" "$(gb $pctotal)" \
     "$(gb $kept)"
 if [ $APPLY = 0 ]; then echo "DRY RUN: nothing deleted (--apply deletes)"; exit 0; fi
 
@@ -151,5 +166,8 @@ for n in "${!WHY[@]}"; do
     echo "disk images deleted $(date -Is) by vm-prune.sh; logs and screenshots kept" > "$DIR/$n/PRUNED"
 done
 for f in "${isos[@]+"${isos[@]}"}"; do rm -f "$f"; done
+for p in "${pcs[@]+"${pcs[@]}"}"; do
+    case "$p" in /var/tmp/wex-batch/b*-pcpfx) rm -rf -- "$p" ;; esac
+done
 echo "deleted; fstrim:"
 fstrim -v / 2>&1 || echo "fstrim failed (the space stays inside ext4.vhdx until it is compacted)"
