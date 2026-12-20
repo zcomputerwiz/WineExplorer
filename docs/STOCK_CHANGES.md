@@ -11218,6 +11218,7 @@ Wine branch `claude/system-hkcu-bxsrv10`; `server/registry.c` only, no protocol 
 ## server: a session that session 0 will not link again ends after about 60 s (BXSRV-18 step 3, 2026-12-19)
 
 `server/session0.c`; Wine branch `claude/bxsrv-18-relink-bound`. WineExplorer's own: stock Wine has no session 0.
+Commits (Wine development, batch 1246): 31d73926, de33209e (review C1/C2), feea5461 (re-review D1).
 
 - `relink`: a try that does not link has one of three outcomes, which `request_session_id` records
   (`registration_outcome`). Absent (the connect fails because no socket is there or nobody serves it): the bound is
@@ -11240,7 +11241,7 @@ Wine branch `claude/system-hkcu-bxsrv10`; `server/registry.c` only, no protocol 
 ## server: users cannot read the machine's private keys through the registry (BXSRV-11, 2026-12-17)
 
 Wine branch `claude/bxsrv-17-user-keysets` (first written on `claude/system-hkcu-private`); `server/registry.c` only, no
-protocol change.
+protocol change. Commit: 64f3acb0.
 
 - `key_holds_secrets` also finds `\Registry\Machine\Software\Wine\Crypto` and `...\Credential Manager`, and the same below
   `Software\Wow6432Node`, where 32-bit programs' machine key sets are. SYSTEM and Administrators have full control, nobody
@@ -11253,8 +11254,9 @@ protocol change.
 
 ## server, rsaenh, dssenh: a standard user may make a machine key set, which is its own (BXSRV-17, 2026-12-19)
 
-Wine branch `claude/bxsrv-17-user-keysets`; `server/registry.c`, `dlls/rsaenh/rsaenh.c`, `dlls/dssenh/main.c`, no
-protocol change.
+Wine branch `claude/bxsrv-17-user-keysets`; `server/registry.c`, `dlls/rsaenh/rsaenh.c`, `dlls/dssenh/main.c`,
+`dlls/ntdll/unix/wex_regkey.c` (round 3), no protocol change. Commits: b8761307, f5e1ab04 (review M1), a3665137 (N1),
+2f12073d (round 3: `CRYPT_NEWKEYSET`, listing), a47688c7 (round 3: no virtualization).
 
 - `key_is_keyset_dir`: `\Registry\Machine\Software[\Wow6432Node]\Wine\Crypto\RSA` and `DSS`, Windows' `MachineKeys\RSA`
   and `DSS`. With the system role and enforced elevation `key_get_sd` gives them SYSTEM and Administrators full control,
@@ -11301,3 +11303,58 @@ protocol change.
   links, the squatted names, the direct registry opens and the sharing control;
   `st_a_users_machine_key_set_stays_its_own_after_a_restart`, both widths, with N1's links below and at a key sets' key;
   BXSRV-21 as an expected failure); `rsaenh:rsaenh` and `dssenh:dssenh`.
+
+## server: session 0 records the elevation switch it fixed and is ready only after that (BXSRV-18 step 1, 2026-12-19)
+
+`server/session0.c`, `server/session0.h`, `server/registry.c`; Wine branch `claude/bxsrv-18-switch-restart`.
+WineExplorer's own: stock Wine has no session 0. Commits (Wine development, batch 1247, merge 0d958ace): 4e2fbf03,
+c09d2f51 (review), e66e4468 (re-review nit).
+
+- `session0_switch_fixed` (new, called by `init_registry` right after session 0's `elevation_fix`, with
+  `elevation_enforced()`): writes "VALUE PID STARTTIME" to `session0.elevation` in session 0's directory ("0" or "1",
+  its pid and its start time in clock ticks after boot from `/proc/self/stat`; mode 0644, through
+  `session0.elevation.tmp` and a rename), logs when the value differs from the previous session 0's record, and
+  removes the record when it cannot be written or the start time cannot be read. Then it sends systemd's `READY=1`,
+  which `init_listener` used to send when the socket listened, before the registry was loaded
+  (`wex-session0.service` now has `TimeoutStartSec=10min`).
+- Why: a change of the switch takes a restart (EnableLUA's rule). Root's step after session 0's start
+  (`scripts/wex-session0-switch.sh`, run by `wex-session0-services.service`) reads the record and ends the sessions
+  whose servers ran under the old value; units ordered after session 0 must see this run's record. A side effect:
+  units ordered after `wex-session0.service` now start once session 0 can serve them, registry loaded.
+- Test: `c2_session0_records_the_fixed_switch`, `c2_switch_step_*` in `reg_elev_switch` of
+  `scripts/test_sysrun_server.sh`.
+
+## server: session 0 takes only ENOENT for "no file" on its session id files (BXSRV-19, 2026-12-19)
+
+`server/session0.c`; Wine branch `claude/bxsrv-19-id-files`. WineExplorer's own: stock Wine has no session 0.
+Commits (Wine development, batch 1247, merge 0d958ace): 5e3a1477, f8d76a70 (review S1-S3 and BXSRV-20).
+
+- `load_id_owners` now returns whether the owners are known: only ENOENT on `session0.owners` means none yet. Any other
+  failure (open, `fdopen`, a read error, no memory) is logged, the part read is dropped, and the next request reads
+  again. It used to set its flag before the open and take every failure for "no file" until session 0 restarted.
+- `reserve_session_ids` returns whether the next id is known: only ENOENT on `session0.ids` starts the ids at 1; a read
+  error, an empty file or one that holds no id is logged and leaves them unknown. It used to start them at 1 again.
+- `WEX_SESSION0_SESSION_ID`: while either file cannot be read, the answer is busy (`STATUS_INSUFFICIENT_RESOURCES`),
+  also where `reclaim_session_id` cannot read the owners (it returns -1). `request_session_id` takes a busy answer as
+  no answer for a new server too (it waits, as for a session 0 that is not there yet).
+- BXSRV-20: a failed write of the next reservation (`session0.ids.tmp` + rename) is treated like a failed read (busy),
+  so a run no longer gives out ids past the reservation in the file, which a session 0 restarted in the same boot
+  would give out again.
+- S1 (`struct id_file_state`): a failure is kept for a second, in which requests are answered busy without touching
+  the disk (with EIO one read can hold session 0's single thread for seconds, and a new server asks every half
+  second); it is logged when it starts, changes or ends ("can read session0.ids again"), otherwise once a minute with
+  a count.
+- S2: the account's cap (`SESSION0_MAX_SESSIONS_PER_USER`, 32) is answered `STATUS_QUOTA_EXCEEDED` with the cap as the
+  value. A new server gives up at once: "session 0 refused this session: this account has the most sessions it may
+  have (32)"; a relinking one takes it as no answer (a slot may come free; no BXSRV-18 bound). The lab build lowers
+  the cap with `WEX_X0LAB_MAX_SESSIONS` in session 0's environment (`WEX_X0_LAB_TEST` only).
+- S3: a new server that is answered busy says "session 0 is busy: it cannot give out session ids now (see journalctl
+  -u wex-session0)" while it waits and when it gives up; session 0 sets the unit's systemd status
+  (`STATUS=no session ids: cannot read session0.ids: <error>`) meanwhile and clears it when the file works again
+  (`notify_systemd` keeps `NOTIFY_SOCKET`'s address after READY drops the variable).
+- Recovery for the admin: right after a reboot no user servers exist, so a broken `session0.ids` or `session0.owners`
+  (in the machine root, `/var/lib/wineexplorer/machine`) may be removed then; session 0 starts the ids at 1 again.
+- Why: R9 hands an id back only to its own account and never twice; a transient error must neither refuse every
+  relinking session (which then ends on the BXSRV-18 bound) nor give out ids that servers of an earlier session 0 hold.
+- Tests: `c2_unreadable_id_files_answer_busy_and_relink_later` and `c2_session_cap_refuses_a_new_logon_at_once` in
+  `reg_elev_switch` of `scripts/test_sysrun_server.sh`.

@@ -13,9 +13,15 @@ Documentation=https://github.com/zcomputerwiz/WineExplorer/blob/master/docs/SYST
 Before=display-manager.service
 
 [Service]
-# the server tells systemd when its socket listens (sd_notify READY=1), so units after this one start when it serves
+# the server tells systemd when it can serve (sd_notify READY=1): its socket listens, the machine registry is loaded and
+# the elevation switch is fixed and recorded (BXSRV-18). Units after this one, the display manager among them, wait
+# for that on purpose: wex-session0-services' first step reads the record.
 Type=notify
 NotifyAccess=main
+# The registry load comes before READY=1 and can be slow (a large system.reg, a slow or freshly checked disk, an
+# emulated guest). The default start timeout (90 s) would kill such a start, and Restart=always would repeat it for
+# ever: the start gets ten minutes.
+TimeoutStartSec=10min
 User=wexsys
 Group=wexsys
 UMask=0022

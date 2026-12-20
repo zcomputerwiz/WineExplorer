@@ -557,8 +557,9 @@ SNAP_WATCH='winedevice.exe wexelevate.exe wexelevate_test.exe wexelevate_stub.ex
 #   reg<pid hex><count>.tmp  wineserver's registry save (renamed over *.reg, B182)
 #   user.reg.wex-session0    session 0's save of a user's hive (server/session0.c write_user_hive, B251)
 #   session0.ids.tmp         session 0's reserved session ids (renamed over session0.ids)
+#   session0.elevation.tmp   session 0's record of the switch it fixed (renamed over session0.elevation, BXSRV-18)
 #   .e1s14-save              the profile storage's hive save (server/wex_profile_storage.c, renamed over user.reg)
-SNAP_TEMPS='reg[0-9a-f]+\.tmp|user\.reg\.wex-session0|session0\.ids\.tmp|\.e1s14-save'
+SNAP_TEMPS='reg[0-9a-f]+\.tmp|user\.reg\.wex-session0|session0\.ids\.tmp|session0\.elevation\.tmp|\.e1s14-save'
 snap_sig()   # DIR [DEPTH]: names, types, modes, owners, link targets and contents (the S6 service's files left out)
 {
     [ -e "$1" ] || { echo absent; return 0; }
@@ -1006,7 +1007,8 @@ s0_start()   # [LOG]: session 0's stderr to LOG instead of session0.log (B244's 
     local log="${1:-$ROOT/session0.log}"
     # the socket of the last session 0 may still be there: wait for the new server's own
     rm -f "$S0RUN/session0"
-    (cd / && runuser -u "$S0U" -- env -i WINEPREFIX="$M" HOME="$M" PATH=/usr/bin:/bin \
+    # S0_LAB_ENV: lab settings for this start only (e.g. WEX_X0LAB_MAX_SESSIONS=1, lab build)
+    (cd / && runuser -u "$S0U" -- env -i WINEPREFIX="$M" HOME="$M" PATH=/usr/bin:/bin ${S0_LAB_ENV:-} \
         "$BUILD/server/wineserver" --session0 -f >>"$log" 2>&1 &)
     local i; for i in $(seq 1 50); do [ -S "$S0RUN/session0" ] && pgrep -u "$S0U" -x wineserver >/dev/null && return 0; sleep 0.1; done
     cat "$log" >&2; fail "session 0 did not start"
@@ -1727,6 +1729,225 @@ kill "$HOLD" 2>/dev/null || true; wait "$HOLD" 2>/dev/null || true
 owners_back
 trap section_dump EXIT
 ok c2_relink_refused_by_session0_ends_session_after_bound
+
+# BXSRV-19: session 0 takes only ENOENT for "no file" on session0.ids and session0.owners. Any other read error (here
+# each is a directory: EISDIR) leaves the ids and owners unknown: requests are answered busy and read again, ids are not
+# handed out from 1, and a relinking session is not refused (busy is no answer: no BXSRV-18 bound) and links once the
+# files can be read. The files come back however the section ends.
+# A new logon of the same account while a session holds the prefix: the prefix moves aside (the held server goes on in
+# it) and a copy takes its place, so the logon starts a server of its own (as in the second-server check of hkcu)
+P19="/home/$STD/.wine-bxsrv19"
+second_logon() {   # LOG: a new logon of $STD in a server of its own; its output to LOG (given 60 s at most)
+    local p i
+    mv "/home/$STD/.wine" "$P19"; cp -a "$P19" "/home/$STD/.wine"
+    ( wine_as "$STD" "$ROOT/probes/probe64.exe" hold "$WINM" >"$1" 2>&1 ) & p=$!
+    for i in $(seq 1 600); do kill -0 "$p" 2>/dev/null || break; sleep 0.1; done
+    kill "$p" 2>/dev/null || true; wait "$p" 2>/dev/null || true
+}
+prefix19_back() {
+    [ -e "$P19" ] || return 0
+    run_as "$STD" env WINEPREFIX="/home/$STD/.wine" "$BUILD/server/wineserver" -k 2>/dev/null || true
+    rm -rf "/home/$STD/.wine"; mv "$P19" "/home/$STD/.wine"
+}
+ids19_back() {
+    prefix19_back
+    [ -e "$ROOT/ids19.keep" ] || [ -e "$ROOT/owners19.keep" ] || [ -n "${S0_LAB_ENV:-}" ] || return 0
+    S0_LAB_ENV=
+    s0_stop
+    for f in ids owners; do
+        [ ! -e "$ROOT/${f}19.keep" ] || { rm -rf "$M/session0.$f"; mv "$ROOT/${f}19.keep" "$M/session0.$f"; }
+    done
+    s0_start
+}
+ids19_back
+trap 'irc=$? icmd="$BASH_COMMAND"; set +e
+      case "$irc:$icmd" in 0:*|*:exit*) ;; *) echo "FAIL: section reg_elev_switch ended at a failing command: $icmd" >&2 ;; esac
+      [ -z "$HOLD" ] || { kill "$HOLD" 2>/dev/null; wait "$HOLD" 2>/dev/null; }
+      ( ids19_back ) || echo "BXSRV-19: session0.ids/owners or the prefix not restored; the .keep files stay for the next run" >&2
+      (exit "$irc"); section_dump' EXIT
+ids19_case() {   # FILE LINE [new]: FILE (ids or owners) alone unreadable; session 0 must say LINE and answer busy
+    elev_hold "unreadable session0.$1"
+    s0_stop
+    mv "$M/session0.$1" "$ROOT/${1}19.keep"; install -d -o "$S0U" -m 700 "$M/session0.$1"
+    R19="$(grep -ac 'linked again$' "$ROOT/session0.log" || true)"
+    R19LOG="$(grep -ac "$2" "$ROOT/session0.log" || true)"
+    s0_start
+    if [ "${3:-}" = new ]; then
+        # S3: a new logon meanwhile waits (busy is no answer), is not registered, and says that session 0 is busy
+        local t0=$SECONDS
+        second_logon "$ROOT/ids19-new.log"
+        echo "BXSRV-19: the new logon ended after $((SECONDS - t0)) s: $(grep -a 'wineserver: \|session 0' "$ROOT/ids19-new.log" | tr '\n' '|' | cut -c1-400)"
+        [ $((SECONDS - t0)) -ge 25 ] &&
+            grep -aq 'session 0 is busy: it cannot give out session ids now (see journalctl -u wex-session0); waiting' "$ROOT/ids19-new.log" &&
+            grep -aq 'session 0 is busy: it cannot give out session ids now (see journalctl -u wex-session0); this session was not registered' "$ROOT/ids19-new.log" &&
+            ! grep -aq 'did not register this session' "$ROOT/ids19-new.log" ||
+            { cat "$ROOT/ids19-new.log" >&2; fail "BXSRV-19: a new logon while session0.$1 is unreadable did not wait or did not say that session 0 is busy"; }
+        prefix19_back
+    else
+        sleep 15
+    fi
+    pgrep -u "$STD" -x wineserver >/dev/null && grep -aq "$2" "$ROOT/session0.log" &&
+        [ "$(grep -ac 'linked again$' "$ROOT/session0.log" || true)" = "$R19" ] ||
+        { elev_hold_evidence; fail "BXSRV-19: with session0.$1 unreadable session 0 did not answer busy (or the session ended)"; }
+    # S1: no log flood: one line for the failure however many requests came (a repeat at most once a minute)
+    local lines=$(( $(grep -ac "$2" "$ROOT/session0.log" || true) - R19LOG ))
+    echo "BXSRV-19: lines about the failure in session 0's log: $lines"
+    [ "$lines" -le 2 ] ||
+        { grep -a "$2" "$ROOT/session0.log" | tail -n 5 >&2; fail "BXSRV-19: session 0 logged the same failure at every request"; }
+    grep -a "$2" "$ROOT/session0.log" | tail -n 1
+    # readable again: the session links (the watch of session 0's socket brings the next try within a second)
+    s0_stop
+    rm -rf "$M/session0.$1"; mv "$ROOT/${1}19.keep" "$M/session0.$1"
+    s0_start
+    for i in $(seq 1 100); do [ "$(grep -ac 'linked again$' "$ROOT/session0.log" || true)" -gt "$R19" ] && break; sleep 0.1; done
+    [ "$(grep -ac 'linked again$' "$ROOT/session0.log" || true)" -gt "$R19" ] && pgrep -u "$STD" -x wineserver >/dev/null ||
+        { elev_hold_evidence; fail "BXSRV-19: the session did not link again once session0.$1 could be read"; }
+    kill "$HOLD" 2>/dev/null || true; wait "$HOLD" 2>/dev/null || true; HOLD=
+}
+ids19_case ids 'cannot read session0.ids: Is a directory' new
+ids19_case owners 'cannot read session0.owners: Is a directory'
+ok c2_unreadable_id_files_answer_busy_and_relink_later
+
+# S2: the account's cap has a status of its own: a new logon over it gives up at once and says why (it used to wait
+# 30 s on "busy" and then say that session 0 did not register it). The lab build lowers the cap to 1 for this
+# (the lab suite only: the normal build has no lab hooks; the binary tells, as a lab run's control socket can stay)
+if ! grep -aq 'x0lab: at most %u sessions per account' "$BUILD/server/wineserver"; then
+    echo "BXSRV-19: c2_session_cap_refuses_a_new_logon_at_once skipped: not the lab build (it runs in the lab suite)"
+else
+S0_LAB_ENV=WEX_X0LAB_MAX_SESSIONS=1
+s0_stop; s0_start
+grep -aq 'x0lab: at most 1 sessions per account' "$ROOT/session0.log" ||
+    fail "BXSRV-19: the lab build's session 0 did not take the lab's cap"
+# the account's session must be linked when the second logon asks: a server left from the cases above would still be
+# relinking (its backoff), so it ends first and the hold registers a new one
+run_as "$STD" env WINEPREFIX="/home/$STD/.wine" "$BUILD/server/wineserver" -k 2>/dev/null || true
+for i in $(seq 1 100); do [ -z "$(server_pid "$STD")" ] && break; sleep 0.1; done
+[ -z "$(server_pid "$STD")" ] || fail "BXSRV-19: the account's server from the cases above did not end"
+elev_hold "the account's cap"
+T19=$SECONDS
+second_logon "$ROOT/cap19-new.log"
+echo "BXSRV-19: the logon over the cap ended after $((SECONDS - T19)) s: $(grep -a 'wineserver: \|session 0' "$ROOT/cap19-new.log" | tr '\n' '|' | cut -c1-300)"
+[ $((SECONDS - T19)) -lt 15 ] &&
+    grep -aq 'session 0 refused this session: this account has the most sessions it may have (1)' "$ROOT/cap19-new.log" &&
+    ! grep -aq 'session 0 is busy\|waiting for session 0' "$ROOT/cap19-new.log" ||
+    { cat "$ROOT/cap19-new.log" >&2; fail "BXSRV-19: a logon over the account's cap did not end at once with the cap's message"; }
+pgrep -u "$STD" -x wineserver >/dev/null || { elev_hold_evidence; fail "BXSRV-19: the account's first session ended"; }
+prefix19_back
+kill "$HOLD" 2>/dev/null || true; wait "$HOLD" 2>/dev/null || true; HOLD=
+ids19_back
+ok c2_session_cap_refuses_a_new_logon_at_once
+fi
+trap section_dump EXIT
+
+# BXSRV-18 (1): a change of the switch takes a restart. Session 0 records the value it fixed (session0.elevation); root's
+# step after its start (wex-session0-switch, wex-session0-services.service) ends the launcher-started servers older than
+# this session 0 when the value differs from the one root applied last. Here no logind session holds the servers, so the
+# step ends the server itself; the "applied" record is the test's own file.
+# However these checks end, the holding probe and its server go and the test's "applied" file is removed (a probe left
+# running would hold the std account's server into later sections, the B306 class).
+SWITCH_APPLIED="$ROOT/switch.applied"
+trap 'src=$? scmd="$BASH_COMMAND"; set +e
+      case "$src:$scmd" in 0:*|*:exit*) ;; *) echo "FAIL: section reg_elev_switch ended at a failing command: $scmd" >&2 ;; esac
+      [ -z "$HOLD" ] || { kill "$HOLD" 2>/dev/null; wait "$HOLD" 2>/dev/null; }
+      pkill -u "$STD" -x wineserver 2>/dev/null; rm -f "$SWITCH_APPLIED"
+      (exit "$src"); section_dump' EXIT
+S0PID() { pgrep -o -u "$S0U" -x wineserver; }
+switch_step() {
+    WEX_MACHINE_ROOT="$M" WEX_SWITCH_APPLIED="$SWITCH_APPLIED" WEX_SWITCH_NO_LOGIND=1 WEX_SESSION0_PID="$(S0PID)" \
+        bash "$SRC/scripts/wex-session0-switch.sh" 2>&1
+}
+# "VALUE PID STARTTIME": off, session 0's pid and start time (field 22 of its stat)
+REC="$(cat "$M/session0.elevation" 2>/dev/null)"
+P="$(S0PID)"; ST="$(cut -d' ' -f22 < <(sed 's/^.*) //; s/^/x x /' "/proc/$P/stat"))"
+[ "$REC" = "0 $P $ST" ] && [ "$(stat -c %U:%a "$M/session0.elevation")" = "$S0U:644" ] ||
+    { ls -l "$M/session0.elevation" >&2; echo "record [$REC], session 0 [$P $ST]" >&2; fail "BXSRV-18: session 0 did not record the switch it fixed (off)"; }
+ok c2_session0_records_the_fixed_switch
+echo "BXSRV-18: the record's directory: $(stat -c '%U:%G %a' "$M"), the record: $(stat -c '%U:%G %a' "$M/session0.elevation")"
+# a session older than session 0 (it relinked after a restart with the same value)
+elev_hold "root's switch step"
+s0_stop; s0_start
+sleep 3
+pgrep -u "$STD" -x wineserver >/dev/null || { elev_hold_evidence; fail "BXSRV-18: the session did not survive a restart with the same value"; }
+echo 0 > "$SWITCH_APPLIED"
+OUT="$(switch_step)"
+sleep 1
+pgrep -u "$STD" -x wineserver >/dev/null && ! grep -q 'ended' <<<"$OUT" ||
+    { echo "$OUT" >&2; elev_hold_evidence; fail "BXSRV-18: root's step ended a session although the switch did not change"; }
+ok c2_switch_step_same_value_keeps_sessions
+echo 1 > "$SWITCH_APPLIED"   # root applied "on" last: session 0 came back with "off"
+OUT="$(switch_step)"
+grep -q 'the elevation switch is off (it was on)' <<<"$OUT" && grep -q "ended the server .* of uid $(id -u "$STD")" <<<"$OUT" &&
+    user_server_gone "$STD" && [ "$(cat "$SWITCH_APPLIED")" = 0 ] ||
+    { echo "$OUT" >&2; elev_hold_evidence; fail "BXSRV-18: root's step did not end the session that ran under the old switch"; }
+kill "$HOLD" 2>/dev/null || true; wait "$HOLD" 2>/dev/null || true; HOLD=
+echo "$OUT"
+ok c2_switch_step_ends_older_sessions_on_a_change
+# a session that started after session 0 took the new value: it stays
+elev_hold "a session newer than session 0"
+echo 1 > "$SWITCH_APPLIED"
+OUT="$(switch_step)"
+sleep 1
+pgrep -u "$STD" -x wineserver >/dev/null && ! grep -q 'ended' <<<"$OUT" ||
+    { echo "$OUT" >&2; elev_hold_evidence; fail "BXSRV-18: root's step ended a session newer than session 0"; }
+ok c2_switch_step_keeps_newer_sessions
+# a record that is not this session 0 process's (an earlier run's, here written by session 0's account) ends nothing
+# and makes the applied value unknown, so that a later ordinary restart ends nothing either
+cp "$M/session0.elevation" "$ROOT/elevation.keep"
+runuser -u "$S0U" -- sh -c 'printf "1 1 1\n" > "$1"' _ "$M/session0.elevation"
+echo 0 > "$SWITCH_APPLIED"
+OUT="$(switch_step)"
+runuser -u "$S0U" -- sh -c 'cat "$2" > "$1"' _ "$M/session0.elevation" "$ROOT/elevation.keep"; rm -f "$ROOT/elevation.keep"
+sleep 1
+grep -q 'not this session 0 process' <<<"$OUT" && [ ! -e "$SWITCH_APPLIED" ] && pgrep -u "$STD" -x wineserver >/dev/null ||
+    { echo "$OUT" >&2; ls -l "$SWITCH_APPLIED" >&2; fail "BXSRV-18: root's step acted on a record that is not this session 0's"; }
+ok c2_switch_step_untrusted_record_ends_nothing
+kill "$HOLD" 2>/dev/null || true; wait "$HOLD" 2>/dev/null || true; HOLD=
+# Which session goes: the suite has no logind sessions, so a fake loginctl answers for "session 9", in which the step
+# is told every server is (WEX_LOGINCTL, WEX_SWITCH_SESSION); it logs the sessions it is asked to end and ends none.
+# F1: the session belongs to another account (the std server was started from the admin's terminal with sudo): only
+# the server ends. F2: the std user's own session whose type is not set, from xrdp's PAM service: the session ends
+# (here the step then kills the server, which the fake session did not take with it).
+cat > "$ROOT/fake-loginctl" <<'EOF'
+#!/bin/sh
+case "$1" in
+    show-session)
+        case "$3" in User) echo "$FAKE_USER" ;; Type) echo "$FAKE_TYPE" ;; Seat) echo "$FAKE_SEAT" ;; Service) echo "$FAKE_SERVICE" ;; esac ;;
+    terminate-session) echo "terminate $2" >> "$FAKE_LOG" ;;
+esac
+EOF
+chown root:root "$ROOT/fake-loginctl"; chmod 755 "$ROOT/fake-loginctl"   # the step honours only root's own hook
+echo "BXSRV-18: hook directories: $(stat -c '%n %U %a' /var/lib "$ROOT" | tr '\n' ' ')"
+switch_case() {   # LABEL USER TYPE SEAT SERVICE: an older std session, then root's step with the fake session 9
+    elev_hold "$1"
+    s0_stop; s0_start
+    sleep 3
+    pgrep -u "$STD" -x wineserver >/dev/null || { elev_hold_evidence; fail "BXSRV-18 ($1): the session did not survive a restart with the same value"; }
+    echo 1 > "$SWITCH_APPLIED"; : > "$ROOT/fake-loginctl.log"
+    OUT="$(WEX_MACHINE_ROOT="$M" WEX_SWITCH_APPLIED="$SWITCH_APPLIED" WEX_SESSION0_PID="$(S0PID)" \
+        WEX_LOGINCTL="$ROOT/fake-loginctl" WEX_SWITCH_SESSION=9 FAKE_LOG="$ROOT/fake-loginctl.log" \
+        FAKE_USER="$2" FAKE_TYPE="$3" FAKE_SEAT="$4" FAKE_SERVICE="$5" bash "$SRC/scripts/wex-session0-switch.sh" 2>&1)"
+    echo "$OUT"
+}
+switch_case "F1, another account's session" "$(id -u "$ADM")" x11 seat0 lightdm
+[ ! -s "$ROOT/fake-loginctl.log" ] && grep -q "ended the server .* of uid $(id -u "$STD") (in session 9: the session of uid $(id -u "$ADM"))" <<<"$OUT" &&
+    user_server_gone "$STD" ||
+    { cat "$ROOT/fake-loginctl.log" >&2; elev_hold_evidence; fail "BXSRV-18 F1: root's step ended a session of another account for the std user's server"; }
+kill "$HOLD" 2>/dev/null || true; wait "$HOLD" 2>/dev/null || true; HOLD=
+ok c2_switch_step_never_ends_another_accounts_session
+switch_case "F2, a session without a type" "$(id -u "$STD")" unspecified "" xrdp-sesman
+grep -qx 'terminate 9' "$ROOT/fake-loginctl.log" && grep -q 'ended the graphical session 9 of uid' <<<"$OUT" && user_server_gone "$STD" ||
+    { cat "$ROOT/fake-loginctl.log" >&2; elev_hold_evidence; fail "BXSRV-18 F2: root's step did not end the user's own session whose type is not set"; }
+kill "$HOLD" 2>/dev/null || true; wait "$HOLD" 2>/dev/null || true; HOLD=
+ok c2_switch_step_ends_own_session_without_type
+# a hook that others could have changed (here world writable) is ignored: root does not run it
+chmod 0757 "$ROOT/fake-loginctl"
+OUT="$(WEX_MACHINE_ROOT="$M" WEX_SWITCH_APPLIED="$SWITCH_APPLIED" WEX_SESSION0_PID="$(S0PID)" \
+    WEX_LOGINCTL="$ROOT/fake-loginctl" WEX_SWITCH_SESSION=9 bash "$SRC/scripts/wex-session0-switch.sh" 2>&1)"
+grep -q "ignoring WEX_LOGINCTL=$ROOT/fake-loginctl" <<<"$OUT" ||
+    { echo "$OUT" >&2; fail "BXSRV-18: root's step honoured a loginctl hook that others can write"; }
+ok c2_switch_step_ignores_unsafe_hooks
+rm -f "$SWITCH_APPLIED" "$ROOT/fake-loginctl" "$ROOT/fake-loginctl.log"
+trap section_dump EXIT
 
 # back to enforced, as the next sections need it
 s0_run reg add 'HKLM\Software\Wine\Elevation' /v Helper /t REG_SZ /d 'C:\windows\system32\consent.exe' /f >/dev/null
