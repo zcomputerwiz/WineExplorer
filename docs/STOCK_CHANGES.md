@@ -11258,8 +11258,9 @@ protocol change.
 
 - `key_is_keyset_dir`: `\Registry\Machine\Software[\Wow6432Node]\Wine\Crypto\RSA` and `DSS`, Windows' `MachineKeys\RSA`
   and `DSS`. With the system role and enforced elevation `key_get_sd` gives them SYSTEM and Administrators full control,
-  Everyone `KEY_CREATE_SUB_KEY` only (no listing, no reading the others' sets), and two inherit-only entries for the keys
-  below: CREATOR OWNER and SYSTEM, full control.
+  Everyone `KEY_READ | KEY_CREATE_SUB_KEY`, not inherited (it lists the sets' names, as Windows lists `MachineKeys`, and
+  adds a set; each set's key keeps its own DACL), and two inherit-only entries for the keys below: CREATOR OWNER and
+  SYSTEM, full control.
 - `key_inherit_sd` takes the inheritable entries of these two keys' built-in descriptor as it does a parent's own one, so
   a new set gets its creator's token owner (as owner and in the DACL) and SYSTEM, as on Windows 10. For a standard user's
   set that is the user, and Administrators get nothing; an elevated token's owner is `BUILTIN\Administrators` (B134), so
@@ -11274,13 +11275,29 @@ protocol change.
   Nothing legitimate is lost, and a link that a user made before M1 is gone at the next start.
 - `init_registry`: session 0 creates the four keys at its start (the `Wow6432Node` ones only with a 32-bit view): a user
   may add to them but cannot create them, which needs rights in `Software\Wine`.
-- `rsaenh` (`CPAcquireContext`) and `dssenh` (`create_key_container`, for a new set): `CRYPT_NEWKEYSET` fails with the
-  registry's error when the set's key cannot be created, where they made the set in memory and reported success (its keys
-  were lost when it was released). A second user's `CRYPT_NEWKEYSET` of a name another user has gets `ERROR_ACCESS_DENIED`
-  (Windows probably `NTE_EXISTS`; not measured).
-- Deviation from Windows: no read entry for the maker's logon session (Wine gives every token the same logon SID), so an
-  elevated administrator's set is not readable by that administrator's non-elevated programs.
+- `rsaenh` (`create_new_container_key`) and `dssenh` (`create_new_container_regkey`), round 3 (Codex's must-fix,
+  confirmed by the Session 0 reviewer): `CRYPT_NEWKEYSET` makes the set's key once, with the disposition, before any
+  container exists. Stock Wine created it without one, so a user who took the name first, with a DACL that denies SYSTEM
+  `KEY_QUERY_VALUE` but lets it write (SYSTEM's existence check fails), had SYSTEM open the user's key and store its key
+  pairs there. Now anything but `REG_CREATED_NEW_KEY` is `NTE_EXISTS`, nothing is stored and no key is deleted; a create
+  refused where the key exists (an open of it gives `ERROR_ACCESS_DENIED`, not `ERROR_FILE_NOT_FOUND`: another account's
+  set) is `NTE_EXISTS` too, as Windows documents; any other failure gives the registry's error, where stock Wine made the
+  set in memory and reported success (its keys were lost when it was released). `new_key_container` makes no key for
+  `CRYPT_NEWKEYSET`.
+- `ntdll` (`wex_regkey.c`, `virt_scope`): `Wine\Crypto\RSA` and `DSS` are not virtualized (T2b). A 32-bit program
+  without a manifest and with a limited token otherwise got a private set in its `VirtualStore` for a name another
+  account has, where 64-bit programs get `NTE_EXISTS`.
+- `rsaenh` (`PP_ENUMCONTAINERS`): lists the machine's sets for a context acquired with `CRYPT_MACHINE_KEYSET` (stock Wine
+  took the flag from `CryptGetProvParam`'s flags only) and opens the list with `KEY_ENUMERATE_SUB_KEYS` only.
+- Deviation from Windows (BXSRV-21, known limit): no read entry for the maker's logon session (Wine gives every token the
+  same logon SID, and that entry would open the set to every account), so an elevated administrator's set is not readable
+  by that administrator's non-elevated programs.
+- Known limit (BXSRV-22, not changed here): a 64-bit program asking for the 32-bit view with `KEY_WOW64_32KEY` does not
+  reach the 32-bit sets' keys: stock kernelbase opens each key on the way with the caller's rights, and `Crypto` is
+  closed (BXSRV-11). By the `Wow6432Node` path, and from 32-bit programs, they open.
 - Known limit: keys under `RSA` and `DSS`, and values in a user's own sets, are not bounded; they grow session 0's memory
   and `system.reg` (Windows bounds them by disk and quota).
 - Test: `s0_hku` in `scripts/test_sysrun_server.sh` (`st_a_standard_users_machine_key_set_is_its_own`, with M1's refused
-  links; `st_a_users_machine_key_set_stays_its_own_after_a_restart`); `rsaenh:rsaenh` and `dssenh:dssenh`.
+  links, the squatted names, the direct registry opens and the sharing control;
+  `st_a_users_machine_key_set_stays_its_own_after_a_restart`, both widths, with N1's links below and at a key sets' key;
+  BXSRV-21 as an expected failure); `rsaenh:rsaenh` and `dssenh:dssenh`.
