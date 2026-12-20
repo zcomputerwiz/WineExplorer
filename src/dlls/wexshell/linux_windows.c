@@ -329,7 +329,7 @@ static void set_fullscreen( struct linux_window *lw, BOOL fullscreen )
             lw->saved_rect.bottom = lw->saved_rect.top + (monitor.rcWork.bottom - lw->saved_rect.top) * 3 / 4;
         }
         GetMonitorInfoW( MonitorFromWindow( lw->host, MONITOR_DEFAULTTONEAREST ), &info );
-        lw->fullscreen = TRUE;
+        lw->fullscreen = TRUE; SetPropW( lw->host, L"__wex_fullscreen", (HANDLE)1 );   /* wexhost leaves SC_RESTORE and SC_MAXIMIZE to the shell */
         SetWindowLongW( lw->host, GWL_STYLE, (lw->saved_style & ~(WS_CAPTION | WS_THICKFRAME)) | WS_POPUP );
         /* above the taskbar, as Windows does for a full screen window */
         SetWindowPos( lw->host, HWND_TOPMOST, info.rcMonitor.left, info.rcMonitor.top,
@@ -340,7 +340,7 @@ static void set_fullscreen( struct linux_window *lw, BOOL fullscreen )
     {
         RECT rect = lw->saved_rect;
 
-        lw->fullscreen = FALSE;
+        lw->fullscreen = FALSE; RemovePropW( lw->host, L"__wex_fullscreen" );
         SetWindowLongW( lw->host, GWL_STYLE, lw->saved_style );
         if (lw->saved_style & WS_MAXIMIZE)
         {
@@ -357,6 +357,7 @@ static void set_fullscreen( struct linux_window *lw, BOOL fullscreen )
 
 static void apply_state( struct linux_window *lw, DWORD state, BOOL on )
 {
+    TRACE( "host %p state %#lx %d (full screen %d zoomed %d)\n", lw->host, state, on, lw->fullscreen, IsZoomed( lw->host ) );
     switch (state)
     {
     case WEX_WM_STATE_FULLSCREEN:
@@ -876,6 +877,7 @@ static void configure_window( struct linux_window *lw, const WEX_WM_EVENT *event
     if (rect.left != window.left || rect.top != window.top) flags &= ~SWP_NOMOVE;
     if (rect.right - rect.left != window.right - window.left || rect.bottom - rect.top != window.bottom - window.top)
         flags &= ~SWP_NOSIZE;
+    TRACE( "host %p configure_window %s flags %#x event flags %#lx states %#lx zoomed %d\n", lw->host, wine_dbgstr_rect( &rect ), flags, (ULONG_PTR)event->flags, (ULONG_PTR)event->states, IsZoomed( lw->host ) );
     SetWindowPos( lw->host, NULL, rect.left, rect.top, rect.right - rect.left, rect.bottom - rect.top, flags );
 }
 
@@ -1377,8 +1379,9 @@ static void configure_host( struct linux_window *lw, const WINDOWPOS *pos )
             lw->observed_at_request=lw->observed_geometry;   /* RESNAP R2: an observation equal to it is stale */
         }
     }
-    TRACE("host %p configure screen %s dpi %u scale %Iu\n",hwnd,wine_dbgstr_rect(&screen),
-          GetDpiForWindow(hwnd),(ULONG_PTR)GetPropW(hwnd,WEX_WAYLAND_SCALE_PROP));
+    TRACE("host %p configure screen %s dpi %u scale %Iu pos %d,%d %dx%d flags %#x style %#lx\n",hwnd,wine_dbgstr_rect(&screen),
+          GetDpiForWindow(hwnd),(ULONG_PTR)GetPropW(hwnd,WEX_WAYLAND_SCALE_PROP),pos->x,pos->y,pos->cx,pos->cy,pos->flags,
+          GetWindowLongW(hwnd,GWL_STYLE));
     WexWmConfigure( lw->window, &client, &screen );
 }
 
