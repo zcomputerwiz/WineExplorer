@@ -23,7 +23,9 @@
  *   open     opens it, reads its descriptor, gets and exports the key
  *   enum     lists the names of the key sets that start with NAME (Windows; Wine lists no machine key sets)
  *   delete   deletes it
- *   link     tries to create a registry link named NAME below Crypto\RSA or DSS ("32": the 32-bit view), BXSRV-17 M1
+ *   link     tries to create a registry link named NAME below Crypto\RSA or DSS ("32": the 32-bit view; "keep": a
+ *            lasting one), BXSRV-17 M1
+ *   haslink  opens that link itself (N1: none is left after session 0 starts)
  * One line per step: "<mode> <type> <name> <step>=<error in hex, 0 for success>[ detail]". It makes and deletes only
  * key sets with the names it is given.
  */
@@ -112,22 +114,38 @@ int main( int argc, char **argv )
         }
         report( "end", FALSE, found ? "some" : "none" );
     }
-    else if (!strcmp( mode, "link" ))
+    else if (!strcmp( mode, "link" ) || !strcmp( mode, "haslink" ))
     {
-        /* NAME below the key sets' key of the type (a path: "set\\sub" for below a set); "32": the 32-bit view.
-         * Reports the creation of a registry link there (it is deleted again if it was made) */
+        /* NAME below the key sets' key of the type (a path: "set\\sub" for below a set); options: "32", the 32-bit
+         * view; "keep", a link kept (not volatile, not deleted). link: reports the creation of a registry link there,
+         * deleted again unless kept; haslink: reports the open of that link itself (2: there is none) */
         char path[MAX_PATH + 64];
         HKEY hkey;
         LONG err;
-        REGSAM view = argc > 4 && !strcmp( argv[4], "32" ) ? KEY_WOW64_32KEY : 0;
+        REGSAM view = 0;
+        BOOL keep = FALSE;
+        int i;
 
+        for (i = 4; i < argc; i++)
+        {
+            if (!strcmp( argv[i], "32" )) view = KEY_WOW64_32KEY;
+            if (!strcmp( argv[i], "keep" )) keep = TRUE;
+        }
         snprintf( path, sizeof(path), "Software\\Wine\\Crypto\\%s\\%s", strcmp( type, "dss" ) ? "RSA" : "DSS", name );
-        err = RegCreateKeyExA( HKEY_LOCAL_MACHINE, path, 0, NULL, REG_OPTION_CREATE_LINK | REG_OPTION_VOLATILE,
+        if (!strcmp( mode, "haslink" ))
+        {
+            err = RegOpenKeyExA( HKEY_LOCAL_MACHINE, path, REG_OPTION_OPEN_LINK, KEY_READ | view, &hkey );
+            printf( "%s %s %s open=%lx\n", mode, type, name, (unsigned long)err );
+            if (!err) RegCloseKey( hkey );
+            return 0;
+        }
+        err = RegCreateKeyExA( HKEY_LOCAL_MACHINE, path, 0, NULL,
+                               REG_OPTION_CREATE_LINK | (keep ? REG_OPTION_NON_VOLATILE : REG_OPTION_VOLATILE),
                                KEY_ALL_ACCESS | KEY_CREATE_LINK | view, NULL, &hkey, NULL );
         printf( "%s %s %s create=%lx\n", mode, type, name, (unsigned long)err );
         if (!err)
         {
-            RegDeleteKeyExA( hkey, "", view, 0 );
+            if (!keep) RegDeleteKeyExA( hkey, "", view, 0 );
             RegCloseKey( hkey );
         }
         return 0;

@@ -6310,7 +6310,21 @@ cp -p "$ROOT/hkstd.reg" "$HKREG"
 ok st_a_second_server_of_a_user_keeps_its_own_hive
 # BXSRV-17: the user's 64-bit key sets, made earlier in this section, after session 0 restarted: still the user's
 prefix_server_env "$STD" -k 2>/dev/null || true; prefix_server_env "$STD" -w
-s0_stop; s0_start
+# N1: lasting links that SYSTEM plants in a key sets' key and below a set are gone once session 0 starts again (a
+# user's, made before M1, would be too)
+for p in "rsa WexMkPlant" "dss WexMkStd64\\WexMkPlant"; do
+    out="$(s0_wine "${MK}64.exe" link $p keep | tr -d '\r')" || true
+    [ "$out" = "link $p create=0" ] || { echo "$out" >&2; fail "BXSRV-17 N1: SYSTEM cannot plant the link $p"; }
+    out="$(s0_wine "${MK}64.exe" haslink $p | tr -d '\r')" || true
+    [ "$out" = "haslink $p open=0" ] || { echo "$out" >&2; fail "BXSRV-17 N1: the planted link $p is not there"; }
+done
+s0_stop
+grep -A4 '^\[Software.*Crypto.*RSA.*WexMkPlant\]' "$M/system.reg" | grep -q '^#link' || fail "BXSRV-17 N1: the planted links were not saved: the check would test nothing"
+s0_start
+for p in "rsa WexMkPlant" "dss WexMkStd64\\WexMkPlant"; do
+    out="$(s0_wine "${MK}64.exe" haslink $p | tr -d '\r')" || true
+    [ "$out" = "haslink $p open=2" ] || { echo "$out" >&2; fail "BXSRV-17 N1: the link $p is still there after session 0 started"; }
+done
 for t in rsa dss; do
     out="$(wine_as "$STD" "${MK}64.exe" open $t WexMkStd64 2>/dev/null | tr -d '\r')" || true
     grep -qx "open $t WexMkStd64 export=0" <<<"$out" || { echo "$out" >&2; fail "BXSRV-17: after a restart the maker of WexMkStd64 ($t) cannot use it"; }

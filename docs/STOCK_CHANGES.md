@@ -11269,6 +11269,9 @@ protocol change.
   (`key_in_keyset_tree`) for any token but SYSTEM's. Otherwise a user's link there, as owner able to set
   `SymbolicLinkValue`, would send SYSTEM's later open, store (`KeyExchangeKeyPair`) or `CRYPT_DELETEKEYSET` of a set of
   that name to any key of the machine; a file link in MachineKeys needs a privilege on Windows. The CSPs make no links.
+- `init_registry` (review N1): where session 0 creates the four keys, it first deletes a link on the way to them and then
+  every link below them (`delete_links_below`), each with all below it, as `reset_policy_trees` does for the policy trees.
+  Nothing legitimate is lost, and a link that a user made before M1 is gone at the next start.
 - `init_registry`: session 0 creates the four keys at its start (the `Wow6432Node` ones only with a 32-bit view): a user
   may add to them but cannot create them, which needs rights in `Software\Wine`.
 - `rsaenh` (`CPAcquireContext`) and `dssenh` (`create_key_container`, for a new set): `CRYPT_NEWKEYSET` fails with the
