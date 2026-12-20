@@ -28,6 +28,9 @@
 extern "C" {
 #endif
 
+/* set on a shell host while it is full screen: wexhost leaves its SC_RESTORE and SC_MAXIMIZE to the shell */
+#define WEX_FULLSCREEN_HOST_PROP u"__wex_fullscreen"
+
 #define WEX_TZ_NAME_MAX   64
 #define WEX_COOKIE_MAX    128
 #define WEX_USER_MAX      64

@@ -51,7 +51,7 @@ cat > "$R/cfg/rc.xml" <<'EOF'
   <placement><policy>center</policy></placement>
 </labwc_config>
 EOF
-"$COMP" -C "$R/cfg" > "$OUT/comp.log" 2>&1 &
+"$COMP" ${COMP_ARGS:-} -C "$R/cfg" > "$OUT/comp.log" 2>&1 &
 CPID=$!
 for i in $(seq 1 60); do [ -S "$R/wex-shell-0" ] && [ -S "$R/wayland-0" ] && break; sleep 0.2; done
 [ -S "$R/wex-shell-0" ] || { echo "compositor socket missing"; head "$OUT/comp.log"; kill $CPID; exit 1; }
@@ -81,6 +81,7 @@ if [ "${NATIVE:-foot}" = resnap ]; then
         wayland-scanner client-header /usr/share/wayland-protocols/$x.xml "$P/$n-client.h"
         wayland-scanner private-code /usr/share/wayland-protocols/$x.xml "$P/$n-code.c"
     done
+    [ "$CASE" = fullscreen-early ] && touch "$R/fs"   # the client asks for full screen before its first commit
     gcc -I"$P" -o "$R/resnap-client" "$SELF_DIR/../wayland-resnap-client.c" "$P/xdg-shell-code.c" "$P/xdg-decoration-code.c" \
         -lwayland-client || { echo "FAIL the resnap client does not build"; exit 1; }
     (WAYLAND_DISPLAY=wayland-0 RESNAP_TITLE="$FOOT_TITLE" RESNAP_FSFILE="$R/fs" RESNAP_TOGGLEFILE="$R/tg" "$R/resnap-client" "$R/never" 240 169 >"$OUT/foot.log" 2>&1 &)
@@ -346,6 +347,28 @@ elif [ "$CASE" = dragback ]; then
     echo "  plain after the drag back: $(ctl "$t" state)"
     if near "${x2:-99999}" 0 $TOL && near "${y2:-99999}" 0 $TOL; then echo "PASS the drag back to (0,0) reached Win32: ($x2,$y2)"
     else RC=1; echo "FAIL the drag back to (0,0) was swallowed: Win32 keeps ($x2,$y2)"; fi
+elif [ "$CASE" = fullscreen-early ]; then
+    # BINT-24: a native that asks for full screen before it has a frame (foot --fullscreen): the request is its own view's
+    # until the shell hosts it, then the state is handed to the frame. Needs NATIVE=resnap. It covers the monitor once hosted,
+    # and leaves to a window of its own when the client gives it up (rm $R/fs), without a layout transaction timeout.
+    FSETTLE=${FSETTLE:-6}
+    for name in $NAMES; do
+        [ $name = foot ] || continue
+        t=$(title $name)
+        for i in $(seq 40); do [ "$(ctl "$t" state)" != none ] && break; sleep 0.5; done
+        sleep $FSETTLE
+        st=$(ctl "$t" state); echo "  $name started in full screen: $st"
+        set -- $st
+        if [ "$2 $3 $4 $5" = "0 0 1280 800" ]; then echo "PASS full screen from the start covers the monitor: $2 $3 $4 $5"
+        else RC=1; echo "FAIL full screen from the start is $2 $3 $4 $5, the monitor is 0 0 1280 800"; fi
+        rm -f "$R/fs"; sleep ${FSLEAVE:-$FSETTLE}
+        st=$(ctl "$t" state); echo "  $name left full screen: $st"
+        set -- $st
+        if [ "$2 $3 $4 $5" != "0 0 1280 800" ]; then echo "PASS left full screen: $2 $3 $4 $5"
+        else RC=1; echo "FAIL still full screen after the client gave it up: $2 $3 $4 $5"; fi
+        n=$(grep -c "layout transaction timed out" "$OUT/comp.log")
+        if [ $n = 0 ]; then echo "PASS no layout transaction timed out"; else RC=1; echo "FAIL $n layout transaction timeouts"; fi
+    done
 elif [ "$CASE" = fullscreen ]; then
     # BINT-23: a hosted native taken to full screen (caption and thick frame off, then the whole screen by SetWindowPos, as
     # tests/uwp/lab-helpers/fullscreen-control.c does) and back. A full-screen window covers the monitor whatever the hosted
@@ -372,7 +395,7 @@ elif [ "$CASE" = fullscreen ]; then
             tag="$route route, from $start, $settle s"
             before=$(fs_timeouts)
             if [ $start = max ]; then ctl "$t" $MAXCMD >/dev/null; sleep $settle; fi
-            if [ $route = native ]; then touch "$R/fs"; elif [ $route = toggle ]; then touch "$R/tg"; elif [ $route = both ]; then ctl "$t" full >/dev/null; sleep $settle; touch "$R/fs"; else ctl "$t" full >/dev/null; fi; sleep $settle
+            if [ $route = native ] || [ $route = sc ]; then touch "$R/fs"; elif [ $route = toggle ]; then touch "$R/tg"; elif [ $route = both ]; then ctl "$t" full >/dev/null; sleep $settle; touch "$R/fs"; else ctl "$t" full >/dev/null; fi; sleep $settle
             st=$(ctl "$t" state); echo "  $name full screen ($tag): $st"
             set -- $st
             if covers $st; then echo "PASS full screen covers the monitor ($tag): $2 $3 $4 $5"
@@ -394,7 +417,7 @@ elif [ "$CASE" = fullscreen ]; then
                 if covers $st; then echo "PASS full screen covers the monitor after a scale cycle ($tag): $2 $3 $4 $5"
                 else RC=1; echo "FAIL full screen after a scale cycle ($tag) is $2 $3 $4 $5, the monitor is 0 0 1280 800"; fi
             fi
-            if [ $route = native ]; then rm -f "$R/fs"; elif [ $route = toggle ]; then touch "$R/tg"; elif [ $route = both ]; then rm -f "$R/fs"; sleep $settle; ctl "$t" unfull >/dev/null; else ctl "$t" unfull >/dev/null; fi; sleep $settle
+            if [ $route = sc ]; then ctl "$t" srestore >/dev/null; sleep $settle; rm -f "$R/fs"; elif [ $route = native ]; then rm -f "$R/fs"; elif [ $route = toggle ]; then touch "$R/tg"; elif [ $route = both ]; then rm -f "$R/fs"; sleep $settle; ctl "$t" unfull >/dev/null; else ctl "$t" unfull >/dev/null; fi; sleep $settle
             echo "  $name back from full screen ($tag): $(ctl "$t" state)"
             ctl "$t" $RESTORECMD >/dev/null; sleep $settle
             sleep 3   # a transaction's bound is 2 s: wait it out before counting
