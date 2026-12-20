@@ -1318,14 +1318,25 @@ BROKER_SHARED DWORD consent_timeout(void)
  * request id, on a pipe whose write end only the consent process inherits. Read after the process has ended (every
  * write end is closed then, so the read cannot block). Returns the answer kind, 0 for no valid record; *got the bytes
  * read, for the log. */
-static uint32_t read_consent_reply( HANDLE pipe, ULONGLONG id, DWORD *got )
+static uint32_t read_consent_reply( HANDLE pipe, ULONGLONG id, DWORD *got, DWORD *read_error )
 {
     static const BYTE zero[32];
     BYTE buf[WEX_S1_ANSWER_LENGTH + 1];
     DWORD n;
 
     *got = 0;
-    while (*got < sizeof(buf) && ReadFile( pipe, buf + *got, sizeof(buf) - *got, &n, NULL ) && n) *got += n;
+    *read_error = 0;
+    for (;;)
+    {
+        if (*got >= sizeof(buf)) break;
+        if (!ReadFile( pipe, buf + *got, sizeof(buf) - *got, &n, NULL ))
+        {
+            *read_error = GetLastError();   /* B155: ERROR_BROKEN_PIPE is the end of an empty or drained pipe */
+            break;
+        }
+        if (!n) break;
+        *got += n;
+    }
     if (wex_verify_answer_record( buf, *got, id, 1, 0, 0, WEX_ANSWER_KIND_CONFIRM, zero, zero, zero, zero ))
         return WEX_ANSWER_KIND_CONFIRM;
     if (wex_verify_answer_record( buf, *got, id, 1, 0, 0, WEX_ANSWER_KIND_CANCEL, zero, zero, zero, zero ))
@@ -1339,7 +1350,7 @@ static DWORD approve_consent( struct request *req, BOOL secure )
     PROCESS_INFORMATION pi;
     WCHAR dir[MAX_PATH], *cmd;
     HANDLE handles[4], reply_read, reply_write;
-    DWORD ret, code, len, got;
+    DWORD ret, code, len, got, read_error;
     BOOL got_code, created;
     SIZE_T attr_size = 0;
     uint32_t answer;
@@ -1442,7 +1453,7 @@ static DWORD approve_consent( struct request *req, BOOL secure )
     if (secure) secure_leave();
     /* B278: approval is the Confirm record and nothing else: never an exit code (under Wine a process that dies
      * without exiting has exit code 0) */
-    answer = read_consent_reply( reply_read, req->id, &got );
+    answer = read_consent_reply( reply_read, req->id, &got, &read_error );
     CloseHandle( reply_read );
     if (answer == WEX_ANSWER_KIND_CONFIRM)
     {
@@ -1458,11 +1469,11 @@ static DWORD approve_consent( struct request *req, BOOL secure )
     /* B155: the consent program started but ended without an answer (a crash, its window not shown; under Wine, exit
      * code 0 is a process that died without exiting) */
     if (got_code)
-        CONSENT_LOG( req, "consent pid %04lx gave no answer (%lu bytes) and exited with %lu (%#lx): "
-                     "ERROR_SERVICE_NOT_ACTIVE\n", pi.dwProcessId, got, code, code );
+        CONSENT_LOG( req, "consent pid %04lx gave no answer (%lu bytes, read error %lu) and exited with %lu (%#lx): "
+                     "ERROR_SERVICE_NOT_ACTIVE\n", pi.dwProcessId, got, read_error, code, code );
     else
-        CONSENT_LOG( req, "consent pid %04lx gave no answer (%lu bytes), exit code unavailable: "
-                     "ERROR_SERVICE_NOT_ACTIVE\n", pi.dwProcessId, got );
+        CONSENT_LOG( req, "consent pid %04lx gave no answer (%lu bytes, read error %lu), exit code unavailable: "
+                     "ERROR_SERVICE_NOT_ACTIVE\n", pi.dwProcessId, got, read_error );
     return ERROR_SERVICE_NOT_ACTIVE;
 }
 

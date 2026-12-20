@@ -5055,7 +5055,12 @@ el_consent_ps() { local p; for p in $(pgrep -f 'system32.consent[_]test'); do ec
 el_evidence()
 {
     {
-        echo "--- B278 evidence: hook files"; ls -l "$EL" 2>&1 || true
+        echo "--- B278 evidence: hook files"; ls -l --time-style=+%T.%N "$EL" 2>&1 || true
+        # B155: each window's answer (kind, bytes written, write error) and its own exit (dialog result, exit code);
+        # a window with no exit record died without leaving through its exit
+        for f in "$EL"/consent.*.answer "$EL"/consent.*.exit; do
+            [ -f "$f" ] && { echo "--- B155 evidence: ${f##*/}"; cat "$f"; }
+        done
         echo "--- B278 evidence: the broker's consent log"; cat "$EL/broker.log" 2>&1 || true
         echo "--- B278 evidence: consent processes now"; el_consent_ps || true
         echo "--- B278 evidence: kernel messages"; dmesg 2>/dev/null | tail -n 20 | grep -i -E 'segfault|killed|oom|trap' || true
@@ -5208,7 +5213,9 @@ sed 's/^/c5_killed probe: /' "$ROOT/ck.log"
 [ "$CKRC" = 0 ] || { el_evidence; fail "a killed consent window"; }
 grep -q '^run=PASS' "$ROOT/ck.log" || { el_evidence; fail "a killed consent window: no PASS"; }
 [ ! -e "$EL/out.k" ] || { el_evidence; fail "the request whose consent window was killed ran"; }
-grep -q 'gave no answer (0 bytes)' "$EL/broker.log" || { el_evidence; fail "the broker did not log the killed window's missing answer"; }
+grep -q 'gave no answer (0 bytes, ' "$EL/broker.log" || { el_evidence; fail "the broker did not log the killed window's missing answer"; }
+# B155: a window killed below Win32 leaves no exit record (the record tells such a death from the window's own exit)
+! ls "$EL"/consent.*.exit > /dev/null 2>&1 || { el_evidence; fail "a killed consent window wrote an exit record"; }
 wait_input_default || fail "the input did not return to Default"
 ok c5_killed_consent_window_approves_nothing
 true; ); section_leave $?; fi

@@ -54,6 +54,7 @@ struct consent_data
     DWORD parent_pid;          /* /ppid: the broker; this process ends when the broker does */
     HANDLE reply_pipe;         /* /reply: the broker's answer channel for click consent: one S1 Confirm or Cancel (B278) */
     BOOL answered;             /* the record went out (once) */
+    DWORD answer_error;        /* B155: why the record could not be written (0: written in full) */
 #if defined(WEXCONSENT_TEST_HOOK) || defined(WEX_CRED_DIALOG_TEST_HOOK)
     WCHAR testid[32];          /* /testid: the test hook */
 #endif
@@ -943,6 +944,22 @@ static int test_hook_answer(const struct consent_data *data)
     if (GetFileAttributesW(path) != INVALID_FILE_ATTRIBUTES) return 2;
     return 0;
 }
+
+/* B155: what this process did with its answer and how it ended, for the harness's evidence (consent.<id>.answer,
+ * consent.<id>.exit); a request that the broker served without an answer then tells whether the window got as far as
+ * Continue, whether the record was written, and whether the process left through its own exit */
+static void test_hook_note(const struct consent_data *data, const WCHAR *suffix, const char *line, int len)
+{
+    WCHAR path[MAX_PATH];
+    HANDLE file;
+    DWORD done;
+
+    test_hook_path(data, suffix, path);
+    file = CreateFileW(path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (file == INVALID_HANDLE_VALUE) return;
+    if (len > 0) WriteFile(file, line, len, &done, NULL);
+    CloseHandle(file);
+}
 #endif
 
 #ifdef WEX_CRED_DIALOG_TEST_HOOK
@@ -1037,22 +1054,37 @@ static void test_cred_hook_action(struct consent_data *data, HWND hwnd)
 /* B278: click consent answers the broker the way the credentials dialog does, with one S1 record (Confirm or Cancel)
  * on the channel the broker gave it, bound to the request id; the broker approves on that record only, never on an
  * exit code. The channel is a pipe end only this process inherited, so the record carries no secret. */
-static void send_click_answer(struct consent_data *data, uint32_t kind)
+static BOOL send_click_answer(struct consent_data *data, uint32_t kind)
 {
     static const BYTE zero[32];
     BYTE buf[WEX_S1_ANSWER_LENGTH];
     size_t len = 0;
     DWORD written = 0;
 
-    if (data->answered || data->reply_pipe == INVALID_HANDLE_VALUE) return;
+    if (data->answered) return !data->answer_error;
+    if (data->reply_pipe == INVALID_HANDLE_VALUE) return FALSE;
     data->answered = TRUE;
     /* no FlushFileBuffers: on a pipe it waits for the reader, and the broker reads only after this process ends;
      * the record fits the pipe's buffer, so the write completes at once */
     if (wex_build_answer_record(data->request_id, 1, 0, 0, kind, zero, zero, zero, zero,
-                                buf, sizeof(buf), &len) == WEX_STATUS_OK)
-        WriteFile(data->reply_pipe, buf, (DWORD)len, &written, NULL);
+                                buf, sizeof(buf), &len) != WEX_STATUS_OK)
+        data->answer_error = ERROR_INVALID_DATA;
+    else if (!WriteFile(data->reply_pipe, buf, (DWORD)len, &written, NULL))
+        data->answer_error = GetLastError() ? GetLastError() : ERROR_WRITE_FAULT;
+    else if (written != len)
+        data->answer_error = ERROR_WRITE_FAULT;
+#ifdef WEXCONSENT_TEST_HOOK
+    {
+        char line[96];
+        int n = snprintf(line, sizeof(line), "kind=%s\nlength=%u\nwritten=%lu\nerror=%lu\n",
+                         kind == WEX_ANSWER_KIND_CONFIRM ? "confirm" : "cancel", (unsigned int)len, written,
+                         data->answer_error);
+        test_hook_note(data, L".answer", line, n);
+    }
+#endif
     CloseHandle(data->reply_pipe);
     data->reply_pipe = INVALID_HANDLE_VALUE;
+    return !data->answer_error;
 }
 
 /* Click consent dialog proc */
@@ -1130,8 +1162,8 @@ static INT_PTR CALLBACK consent_dlg_proc(HWND hwnd, UINT msg, WPARAM wparam, LPA
             return TRUE;
 
         case IDYES:
-            send_click_answer(data, WEX_ANSWER_KIND_CONFIRM);
-            EndDialog(hwnd, IDYES);
+            /* B155: Continue whose record did not go out ends as a failure, never with exit code 0 */
+            EndDialog(hwnd, send_click_answer(data, WEX_ANSWER_KIND_CONFIRM) || !data->broker ? IDYES : IDABORT);
             return TRUE;
 
         case IDNO:
@@ -1655,6 +1687,14 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, WCHAR *cmdline, int show)
         DestroyWindow(hdim);
 
     TRACE("Consent dialog finished with result %Id\n", res);
-    if (res == -1) return dialog_error;
-    return (res == IDYES) ? ERROR_SUCCESS : ERROR_CANCELLED;
+    {
+        DWORD code = res == -1 ? dialog_error : res == IDYES ? ERROR_SUCCESS :
+                     res == IDABORT ? (data.answer_error ? data.answer_error : ERROR_WRITE_FAULT) : ERROR_CANCELLED;
+#ifdef WEXCONSENT_TEST_HOOK
+        char line[96];
+        int n = snprintf(line, sizeof(line), "dialog=%ld\nanswered=%d\nexit=%lu\n", (long)res, data.answered, code);
+        test_hook_note(&data, L".exit", line, n);
+#endif
+        return code;
+    }
 }
