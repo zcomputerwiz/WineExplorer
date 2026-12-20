@@ -85,6 +85,7 @@ struct linux_window
     DWORD  initial_states;
     SIZE   min_size, max_size;
     BOOL   fullscreen;
+    BOOL   born_fullscreen;   /* the native was full screen before it had a host (BINT-26): it has no windowed rectangle yet */
     LONG   saved_style;
     RECT   saved_rect;
     HICON  icon, small_icon;
@@ -313,6 +314,20 @@ static void set_fullscreen( struct linux_window *lw, BOOL fullscreen )
         if (IsIconic( lw->host )) ShowWindow( lw->host, SW_RESTORE );
         GetWindowRect( lw->host, &lw->saved_rect );
         lw->saved_style = GetWindowLongW( lw->host, GWL_STYLE );
+        if (lw->born_fullscreen)
+        {
+            /* the host was made at the native's full-screen size: leaving has no windowed rectangle to go back to, so a
+             * centred default, 3/5 of the work area (BINT-26) */
+            RECT work;
+            int w, h;
+
+            lw->born_fullscreen = FALSE;
+            SystemParametersInfoW( SPI_GETWORKAREA, 0, &work, 0 );
+            w = (work.right - work.left) * 3 / 5;
+            h = (work.bottom - work.top) * 3 / 5;
+            SetRect( &lw->saved_rect, (work.left + work.right - w) / 2, (work.top + work.bottom - h) / 2,
+                     (work.left + work.right + w) / 2, (work.top + work.bottom + h) / 2 );
+        }
         GetMonitorInfoW( MonitorFromWindow( lw->host, MONITOR_DEFAULTTONEAREST ), &info );
         lw->fullscreen = TRUE;
         SetWindowLongW( lw->host, GWL_STYLE, (lw->saved_style & ~(WS_CAPTION | WS_THICKFRAME)) | WS_POPUP );
@@ -384,7 +399,9 @@ static void manage( struct linux_window *lw )
         {
             /* observations are not state requests; but a native that was full screen before it had a host (foot
              * --fullscreen, BINT-26) is hosted full screen: the compositor hands the state over with the group */
-            if (lw->initial_states & WEX_WM_STATE_FULLSCREEN) apply_state( lw, WEX_WM_STATE_FULLSCREEN, TRUE );
+            /* the full screen itself is not applied here: the compositor hands the state over with the group, after the
+             * first layout (its adoption) has ended, and set_fullscreen applies it then */
+            if (lw->initial_states & WEX_WM_STATE_FULLSCREEN) lw->born_fullscreen = TRUE;
             return;
         }
         for (state = WEX_WM_STATE_FULLSCREEN; state <= WEX_WM_STATE_ABOVE; state <<= 1)

@@ -361,7 +361,7 @@ elif [ "$CASE" = fullscreen-early ]; then
         set -- $st
         if [ "$2 $3 $4 $5" = "0 0 1280 800" ]; then echo "PASS full screen from the start covers the monitor: $2 $3 $4 $5"
         else RC=1; echo "FAIL full screen from the start is $2 $3 $4 $5, the monitor is 0 0 1280 800"; fi
-        rm -f "$R/fs"; sleep $FSETTLE
+        rm -f "$R/fs"; sleep ${FSLEAVE:-$FSETTLE}
         st=$(ctl "$t" state); echo "  $name left full screen: $st"
         set -- $st
         if [ "$2 $3 $4 $5" != "0 0 1280 800" ]; then echo "PASS left full screen: $2 $3 $4 $5"
