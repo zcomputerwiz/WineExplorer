@@ -17,8 +17,9 @@
 //     then Right, Down, Left, Up
 //   viewshifttab: a page ScrollViewer (400 px) with a button at the top and one 600 px below, focused by keyboard;
 //     Shift+Tab back to the top button, then Shift+Tab past the first tab stop (BXAML-46)
-//   viewtabhandled: as viewshifttab, with the CoreWindow's KeyDown handling Tab; Shift+Tab, then Tab. Every session
-//     logs the characters the application receives (CharacterReceived)
+//   viewtabhandled: as viewshifttab, with the CoreWindow's KeyDown handling Tab; Shift+Tab twice (the second past the
+//     first stop), then Tab past the last. Every session logs the CoreWindow's KeyDown and the characters the
+//     application receives (CharacterReceived)
 #include "pch.h"
 #include <vector>
 
@@ -283,7 +284,7 @@ bool XamlProbe::RunViewSession()
         panel->Children->Append(first);
         root->Children->Append(page);
         Watch(page, L"page");
-        input = handleTab ? L"shift+Tab Tab" : L"shift+Tab shift+Tab";
+        input = handleTab ? L"shift+Tab shift+Tab Tab" : L"shift+Tab shift+Tab";
     }
     else if (name == L"viewtextboxtab" || name == L"viewtextboxclick")
     {
@@ -368,14 +369,13 @@ bool XamlProbe::RunViewSession()
         {
             Log(name + L" character " + e->KeyCode.ToString() + L" received at " + Since() + L": " + State());
         });
-    if (handleTab)
-        Window::Current->CoreWindow->KeyDown += ref new TypedEventHandler<Windows::UI::Core::CoreWindow^, Windows::UI::Core::KeyEventArgs^>(
-            [](Windows::UI::Core::CoreWindow^, Windows::UI::Core::KeyEventArgs^ e)
-            {
-                if (e->VirtualKey != Windows::System::VirtualKey::Tab) return;
-                e->Handled = true;
-                Log(name + L" Tab handled by the application at " + Since() + L": " + State());
-            });
+    Window::Current->CoreWindow->KeyDown += ref new TypedEventHandler<Windows::UI::Core::CoreWindow^, Windows::UI::Core::KeyEventArgs^>(
+        [](Windows::UI::Core::CoreWindow^, Windows::UI::Core::KeyEventArgs^ e)
+        {
+            bool handle = handleTab && e->VirtualKey == Windows::System::VirtualKey::Tab;
+            if (handle) e->Handled = true;
+            Log(name + L" KeyDown " + KeyName(e->VirtualKey) + (handle ? L", handled by the application" : L"") + L" at " + Since() + L": " + State());
+        });
     root->AddHandler(UIElement::PointerPressedEvent, ref new PointerEventHandler([](Object^, PointerRoutedEventArgs^ e)
     {
         Log(name + L" pointer pressed on " + Describe(e->OriginalSource) + L" at " + Since() + L": " + State());
