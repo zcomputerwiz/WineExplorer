@@ -11467,3 +11467,32 @@ Commits (Wine development, batch 1247, merge 0d958ace): 5e3a1477, f8d76a70 (revi
   relinking session (which then ends on the BXSRV-18 bound) nor give out ids that servers of an earlier session 0 hold.
 - Tests: `c2_unreadable_id_files_answer_busy_and_relink_later` and `c2_session_cap_refuses_a_new_logon_at_once` in
   `reg_elev_switch` of `scripts/test_sysrun_server.sh`.
+
+## advapi32, ntdll, server: every server that can read the accounts map names its accounts (BSID-1, 2026-12-20)
+
+Wine branch `claude/bsid1-sid-to-name` (on development 2c42ba99; first written on `claude/sidname` and
+`claude/sidname-user`, 2026-12-16/17, never shipped). Commits: 691fbdbf, a5f0e330 (test), 9a74e9a7 (review W1, W2,
+D1), d6e0ab75 (a user's server answers too), 282d89d5 (comment). Design: [SID_TO_NAME.md](SID_TO_NAME.md),
+[SID_TO_NAME_USER_SERVER.md](SID_TO_NAME_USER_SERVER.md). WineExplorer's own: stock Wine has no accounts map.
+
+- `server/protocol.def`, `server/token.c`: new request `lookup_account_sid` (SID in; the account name without its
+  domain and a domain flag out). Any caller may ask, in any server that can read the map (session 0's, and a user's
+  server started by the launcher). A SID that is not five-part `S-1-5-21-...`, a tombstone and an unmapped RID or
+  machine are `STATUS_NONE_MAPPED`; a server that cannot read the map answers `STATUS_NOT_SUPPORTED`.
+  `SERVER_PROTOCOL_VERSION` 1018 to 1020.
+- `server/accounts.c`: `accounts_name_of_sid` reads the map under `sysrun_raise` with all of the protected file's checks
+  and keeps only its records, for names only (`accounts_own_sid` and every access decision still read the file). The
+  cache holds while the file is the same one (device, inode, size, mtime and ctime with nanoseconds); a failed reload
+  drops it.
+- `dlls/ntdll`: private export `NtLookupWexAccountSid` (PE, `wine_server_call`, so WoW64 carries bytes only).
+- `dlls/advapi32/security.c`: `LookupAccountSidW` asks the server after the well-known SIDs and before the RID-1000 and
+  own-token answers (which give `WINEUSERNAME`, the server's Unix user, not the account asked for; review W1). Found:
+  `SidTypeUser`, domain the computer's name, or the joined domain's flat name for a domain account. Not in the map:
+  the own-token `WINEUSERNAME` answer is skipped. Not supported: the code as before.
+- Why: services and SYSTEM programs could not name the user they act for, the elevation broker's environment block had
+  no `USERNAME`, permission dialogs showed raw SIDs, and a limited program could not name another local account, which
+  Windows allows (Windows 11 lab VM, black box).
+- Tests: `test_LookupAccountSid_unmapped` in `dlls/advapi32/tests/security.c`;
+  `st_session0_names_every_account_of_the_map_by_sid`, `st_session0_does_not_name_a_deleted_account` and
+  `st_elevated_program_names_its_requester` in `s0_token`, and a domain account's `GetUserName` in `dom_logon`, of
+  `scripts/test_sysrun_server.sh` (probe `scripts/system-tier-probe.c`: `username`, `lookupsid`).

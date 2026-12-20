@@ -5964,6 +5964,52 @@ for arch in 64 32; do
         { echo "$OUT" >&2; fail "B295 to B298: LocalSystem's token, $arch-bit"; }
 done
 ok st_primary_groups_and_the_system_token_are_as_on_windows
+# docs/SID_TO_NAME.md, SID_TO_NAME_USER_SERVER.md: every server that reads the map names every account of it by SID, in
+# session 0 for a SYSTEM program and in a user's own server for a limited one (the broker and the elevated program run
+# there), as SidTypeUser in the computer's domain; an unmapped RID and a foreign machine's SID give 1332
+CN="$(s0_wine cmd.exe /c 'echo %COMPUTERNAME%' 2>/dev/null | tr -d '\r' | tail -n 1)"
+for arch in 64 32; do
+    for u in "$STD" "$ADM"; do
+        sid="S-1-5-21-$(awk -v n="$u" '$1 == n && $4 == "active" { print $6 "-" $7 "-" $8 "-" $9 }' /etc/wineexplorer/accounts.map)"
+        OUT="$(s0_wine "$ROOT/probes/tierprobe$arch.exe" lookupsid "$sid" | tr -d '\r')"
+        grep -qx "name=$u" <<<"$OUT" && grep -qx "domain=$CN" <<<"$OUT" && grep -qx 'use=1' <<<"$OUT" ||
+            { echo "$OUT" >&2; fail "SID_TO_NAME: session 0 did not name $u ($sid) as SidTypeUser in [$CN], $arch-bit"; }
+    done
+    OUT="$(s0_wine "$ROOT/probes/tierprobe$arch.exe" lookupsid "${sid%-*}-4999" | tr -d '\r' || true)"
+    grep -qx 'lookup=error1332' <<<"$OUT" || { echo "$OUT" >&2; fail "SID_TO_NAME: an unmapped RID is not 1332, $arch-bit"; }
+done
+# a limited program in a user's own server names another account (and its own), as Windows does, at both widths;
+# an unmapped RID and a SID of another machine give 1332 there too
+adm_sid="S-1-5-21-$(awk -v n="$ADM" '$1 == n && $4 == "active" { print $6 "-" $7 "-" $8 "-" $9 }' /etc/wineexplorer/accounts.map)"
+for arch in 64 32; do
+    OUT="$(wine_as "$STD" "$ROOT/probes/tierprobe$arch.exe" lookupsid "$adm_sid" 2>/dev/null | tr -d '\r' || true)"
+    grep -qx "name=$ADM" <<<"$OUT" && grep -qx "domain=$CN" <<<"$OUT" && grep -qx 'use=1' <<<"$OUT" ||
+        { echo "$OUT" >&2; fail "SID_TO_NAME: a limited program of $STD did not name $ADM in its own server, $arch-bit"; }
+    OUT="$(wine_as "$STD" "$ROOT/probes/tierprobe$arch.exe" lookupsid "${adm_sid%-*}-4999" 2>/dev/null | tr -d '\r' || true)"
+    grep -qx 'lookup=error1332' <<<"$OUT" || { echo "$OUT" >&2; fail "SID_TO_NAME: an unmapped RID is not 1332 in a user's server, $arch-bit"; }
+done
+OUT="$(wine_as "$STD" "$ROOT/probes/tierprobe64.exe" lookupsid S-1-5-21-111-222-333-1000 2>/dev/null | tr -d '\r' || true)"
+grep -qx 'lookup=error1332' <<<"$OUT" || { echo "$OUT" >&2; fail "SID_TO_NAME: a foreign machine's SID was named in a user's server"; }
+ok st_session0_names_every_account_of_the_map_by_sid
+# a deleted account (a tombstone row in the map) is not named: 1332, as on Windows. The map is put back afterwards.
+SNT=wexsnret
+watch_hold
+cp -p /etc/wineexplorer/accounts.map "$ROOT/accounts.map.sidname"
+! id "$SNT" >/dev/null 2>&1 || userdel -r "$SNT" 2>/dev/null
+useradd -m -s /bin/bash "$SNT" || fail "SID_TO_NAME: useradd $SNT"
+"$LIBEXEC/wex-accounts" --directory /etc/wineexplorer sync >/dev/null || fail "SID_TO_NAME: accounts sync"
+snt_sid="S-1-5-21-$(awk -v n="$SNT" '$1 == n && $4 == "active" { print $6 "-" $7 "-" $8 "-" $9 }' /etc/wineexplorer/accounts.map)"
+[ "$(s0_wine "$ROOT/probes/tierprobe64.exe" lookupsid "$snt_sid" | tr -d '\r' | sed -n 's/^name=//p')" = "$SNT" ] ||
+    fail "SID_TO_NAME: session 0 does not name the new account $SNT ($snt_sid)"
+"$LIBEXEC/wex-accounts" --directory /etc/wineexplorer retire "$SNT" >/dev/null || fail "SID_TO_NAME: retire $SNT"
+grep -q "^$SNT .* tombstone " /etc/wineexplorer/accounts.map || fail "SID_TO_NAME: no tombstone kept for $SNT"
+OUT="$(s0_wine "$ROOT/probes/tierprobe64.exe" lookupsid "$snt_sid" | tr -d '\r' || true)"
+OUTU="$(wine_as "$STD" "$ROOT/probes/tierprobe64.exe" lookupsid "$snt_sid" 2>/dev/null | tr -d '\r' || true)"
+userdel -r "$SNT" 2>/dev/null || true
+cp -p "$ROOT/accounts.map.sidname" /etc/wineexplorer/accounts.map; watch_release
+[ "$OUT" = lookup=error1332 ] || fail "SID_TO_NAME: a tombstoned account's SID is still named: [$OUT]"
+[ "$OUTU" = lookup=error1332 ] || fail "SID_TO_NAME: a tombstoned account's SID is still named in a user's server (stale cache?): [$OUTU]"
+ok st_session0_does_not_name_a_deleted_account
 # the hive file now differs from session 0's copy: a value read from session 0 is 1, from a snapshot 2 (the file is
 # changed behind the running session 0 on purpose)
 set_val_file 'Software\\WexTier' FromSession0 2
@@ -5982,6 +6028,15 @@ ok st_limited_tokens_cannot_write_hklm_in_session0
 el_down "$STD"; el_down "$ADM"
 el_up "$ADM"
 el_cmd st_elevated_administrator_writes_hklm_in_session0 "$ADM" 'reg add "HKLM\Software\WexTier" /v fromadm /d elevated /f'
+# docs/SID_TO_NAME_USER_SERVER.md: the elevated program's token user is the requester, so GetUserName names him, and
+# the block the broker builds from the linked token (in the user's own server, which now answers from the map) has
+# USERNAME. Other Volatile Environment values are BSID-2/BSID-3 (ntdll registry routing), not asserted here.
+run_as "$ADM" install -d -m 0755 "/home/$ADM/wexel"; run_as "$ADM" cp "$ROOT/probes/tierprobe64.exe" "/home/$ADM/wexel/tp.exe"
+rm -f /tmp/wexsn.txt
+el_cmd st_elevated_program_names_its_requester "$ADM" "$(winpath /home/$ADM/wexel/tp.exe) username > $(winpath /tmp/wexsn.txt) & >> $(winpath /tmp/wexsn.txt) echo USERNAME=%USERNAME%"
+OUT="$(tr -d '\r' < /tmp/wexsn.txt 2>/dev/null)"
+grep -qx "user=$ADM" <<<"$OUT" && grep -qx "USERNAME=$ADM" <<<"$OUT" ||
+    { echo "$OUT" >&2; fail "SID_TO_NAME: an elevated program or its environment block does not name its requester [$ADM]"; }
 el_down "$ADM"
 [ "$(s0q "$STD" fromadm)" = elevated ] || fail "a standard user does not see the elevated write at once: [$(s0q "$STD" fromadm)]"
 [ -z "$(s0q "$STD" std)" ] && [ -z "$(s0q "$STD" admlimited)" ] || fail "a refused write is in session 0"
@@ -11168,6 +11223,7 @@ dom_env_fail()   # dom_env_fail WHAT
 }
 OUT="$(dom_probe "$DOM" 64 env USERDOMAIN)"; grep -qx 'env=WEXLAB' <<<"$OUT" || dom_env_fail "USERDOMAIN of a domain account"
 OUT="$(dom_probe "$DOM" 64 env USERNAME)"; grep -qx 'env=wexdom' <<<"$OUT" || dom_env_fail "USERNAME of a domain account"
+OUT="$(dom_probe "$DOM" 64 username)"; grep -qx 'user=wexdom' <<<"$OUT" || dom_env_fail "GetUserName of a domain account (from the map)"
 OUT="$(dom_probe "$DOM" 64 env USERPROFILE)"; grep -qix 'env=C:\\users\\wexdom' <<<"$OUT" || dom_env_fail "the profile folder of a domain account"
 OUT="$(dom_probe "$STD" 64 env USERDOMAIN)"; grep -q '^env=.' <<<"$OUT" && ! grep -q '^env=error' <<<"$OUT" && ! grep -q 'WEXLAB' <<<"$OUT" || { echo "$OUT" >&2; fail "domain: USERDOMAIN of a local account"; }
 # SYSTEM (session 0) keeps the computer name, never the well-known SIDs' "NT AUTHORITY"
