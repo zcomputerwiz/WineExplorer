@@ -11261,14 +11261,23 @@ protocol change.
   Everyone `KEY_CREATE_SUB_KEY` only (no listing, no reading the others' sets), and two inherit-only entries for the keys
   below: CREATOR OWNER and SYSTEM, full control.
 - `key_inherit_sd` takes the inheritable entries of these two keys' built-in descriptor as it does a parent's own one, so
-  a new set gets its creator (as owner and in the DACL) and SYSTEM, and nothing for Administrators, as on Windows 10. The
-  descriptor is the key's own and is saved with it (`#sd=`). A descriptor given at creation still wins.
+  a new set gets its creator's token owner (as owner and in the DACL) and SYSTEM, as on Windows 10. For a standard user's
+  set that is the user, and Administrators get nothing; an elevated token's owner is `BUILTIN\Administrators` (B134), so
+  an elevated administrator's set is every elevated administrator's (and SYSTEM's), and not readable by non-elevated
+  programs. The descriptor is the key's own and is saved with it (`#sd=`). A descriptor given at creation still wins.
+- `check_create_subkey` (review M1): no registry link (`OBJ_OPENLINK`, `REG_OPTION_CREATE_LINK`) at or below these keys
+  (`key_in_keyset_tree`) for any token but SYSTEM's. Otherwise a user's link there, as owner able to set
+  `SymbolicLinkValue`, would send SYSTEM's later open, store (`KeyExchangeKeyPair`) or `CRYPT_DELETEKEYSET` of a set of
+  that name to any key of the machine; a file link in MachineKeys needs a privilege on Windows. The CSPs make no links.
 - `init_registry`: session 0 creates the four keys at its start (the `Wow6432Node` ones only with a 32-bit view): a user
   may add to them but cannot create them, which needs rights in `Software\Wine`.
-- `rsaenh` (`CPAcquireContext`) and `dssenh` (`CPAcquireContext`): `CRYPT_NEWKEYSET` fails with the registry's error when
-  the set's key cannot be created, where they made the set in memory and reported success (its keys were lost when it was
-  released).
+- `rsaenh` (`CPAcquireContext`) and `dssenh` (`create_key_container`, for a new set): `CRYPT_NEWKEYSET` fails with the
+  registry's error when the set's key cannot be created, where they made the set in memory and reported success (its keys
+  were lost when it was released). A second user's `CRYPT_NEWKEYSET` of a name another user has gets `ERROR_ACCESS_DENIED`
+  (Windows probably `NTE_EXISTS`; not measured).
 - Deviation from Windows: no read entry for the maker's logon session (Wine gives every token the same logon SID), so an
   elevated administrator's set is not readable by that administrator's non-elevated programs.
-- Test: `s0_hku` in `scripts/test_sysrun_server.sh` (`st_a_standard_users_machine_key_set_is_its_own`,
-  `st_a_users_machine_key_set_stays_its_own_after_a_restart`).
+- Known limit: keys under `RSA` and `DSS`, and values in a user's own sets, are not bounded; they grow session 0's memory
+  and `system.reg` (Windows bounds them by disk and quota).
+- Test: `s0_hku` in `scripts/test_sysrun_server.sh` (`st_a_standard_users_machine_key_set_is_its_own`, with M1's refused
+  links; `st_a_users_machine_key_set_stays_its_own_after_a_restart`); `rsaenh:rsaenh` and `dssenh:dssenh`.

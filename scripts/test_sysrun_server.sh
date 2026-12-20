@@ -6128,6 +6128,16 @@ for w in 64 32; do
         hk_elev mkelev.txt $dir "$(winpath "$MK$w.exe") open $t WexMkStd$w" 1   # the probe exits 1 when refused
         grep -qx "open $t WexMkStd$w acquire=80090016" "$ROOT/mkelev.txt" ||
             { cat "$ROOT/mkelev.txt" >&2; fail "BXSRV-17: an elevated administrator opens WexMkStd$w ($t)"; }
+        # M1: no registry link there for a user (it would send SYSTEM's later writes and deletes for that name anywhere
+        # in the machine's registry): not in the key sets' keys, 64- and 32-bit view, and not below the user's own set
+        if [ $w = 64 ]; then
+            for l in "WexMkLink" "WexMkLink 32" "WexMkStd64\\WexMkLink"; do
+                out="$(wine_as "$STD" "${MK}64.exe" link $t $l 2>/dev/null | tr -d '\r')" || true
+                [ "$out" = "link $t ${l% 32} create=5" ] || { echo "$out" >&2; fail "BXSRV-17 M1: a user's link $l ($t) is not refused"; }
+            done
+            out="$(s0_wine "${MK}64.exe" link $t WexMkLink | tr -d '\r')" || true   # the control: SYSTEM may
+            [ "$out" = "link $t WexMkLink create=0" ] || { echo "$out" >&2; fail "BXSRV-17 M1: SYSTEM cannot make a link ($t)"; }
+        fi
         # a second make of the same name is refused, not hidden (the set exists)
         out="$(wine_as "$STD" "$MK$w.exe" create $t WexMkStd$w 2>/dev/null | tr -d '\r')" || true
         grep -qx "create $t WexMkStd$w acquire=8009000f" <<<"$out" || { echo "$out" >&2; fail "BXSRV-17: a second make of WexMkStd$w ($t) is not NTE_EXISTS"; }
