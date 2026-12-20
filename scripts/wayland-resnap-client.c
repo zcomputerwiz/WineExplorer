@@ -57,7 +57,9 @@ static struct wl_surface *surface;
 static int width = 240, height = 180, want_w, want_h;
 static int snap;               /* RESNAP_SNAP */
 static const char *noack;      /* RESNAP_NOACK */
-static int hung;               /* RESNAP_NOACK=max and maximized once: no acknowledgement any more */
+static const char *fsfile;     /* RESNAP_FSFILE */
+static int fs_asked;
+static int hung;              /* RESNAP_NOACK=max and maximized once: no acknowledgement any more */
 
 static void buffer_attach(int w, int h)
 {
@@ -154,6 +156,7 @@ int main(int argc, char **argv)
     if (argc >= 6) { dw = atoi(argv[4]); dh = atoi(argv[5]); }
     if (getenv("RESNAP_SNAP")) snap = atoi(getenv("RESNAP_SNAP"));
     noack = getenv("RESNAP_NOACK");
+    fsfile = getenv("RESNAP_FSFILE");
     registry = wl_display_get_registry(display);
     wl_registry_add_listener(registry, &registry_listener, NULL);
     wl_display_roundtrip(display);
@@ -180,6 +183,17 @@ int main(int argc, char **argv)
         {
             done = 1;
             buffer_attach(width + dw, height + dh);   /* on its own: nobody asked */
+        }
+        /* RESNAP_FSFILE: the client asks for full screen while the file exists and gives it up when it is gone (a
+         * terminal's F11), BINT-23 */
+        if (fsfile)
+        {
+            int want = !access(fsfile, F_OK);
+            if (want != fs_asked)
+            {
+                fs_asked = want;
+                if (want) xdg_toplevel_set_fullscreen(top, NULL); else xdg_toplevel_unset_fullscreen(top);
+            }
         }
     }
 }

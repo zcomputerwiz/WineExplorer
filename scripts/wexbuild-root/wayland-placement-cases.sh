@@ -83,7 +83,7 @@ if [ "${NATIVE:-foot}" = resnap ]; then
     done
     gcc -I"$P" -o "$R/resnap-client" "$SELF_DIR/../wayland-resnap-client.c" "$P/xdg-shell-code.c" "$P/xdg-decoration-code.c" \
         -lwayland-client || { echo "FAIL the resnap client does not build"; exit 1; }
-    (WAYLAND_DISPLAY=wayland-0 RESNAP_TITLE="$FOOT_TITLE" "$R/resnap-client" "$R/never" 240 169 >"$OUT/foot.log" 2>&1 &)
+    (WAYLAND_DISPLAY=wayland-0 RESNAP_TITLE="$FOOT_TITLE" RESNAP_FSFILE="$R/fs" "$R/resnap-client" "$R/never" 240 169 >"$OUT/foot.log" 2>&1 &)
 else
     (WAYLAND_DISPLAY=wayland-0 GDK_BACKEND=wayland foot --title="$FOOT_TITLE" --app-id=wex-real -w240x180 \
         -o colors.background=338855 /usr/bin/sleep 1500 >"$OUT/foot.log" 2>&1 &)
@@ -346,6 +346,36 @@ elif [ "$CASE" = dragback ]; then
     echo "  plain after the drag back: $(ctl "$t" state)"
     if near "${x2:-99999}" 0 $TOL && near "${y2:-99999}" 0 $TOL; then echo "PASS the drag back to (0,0) reached Win32: ($x2,$y2)"
     else RC=1; echo "FAIL the drag back to (0,0) was swallowed: Win32 keeps ($x2,$y2)"; fi
+elif [ "$CASE" = fullscreen ]; then
+    # BINT-23: a hosted native taken to full screen (caption and thick frame off, then the whole screen by SetWindowPos, as tests/uwp/lab-helpers/fullscreen-control.c does) and back to
+    # maximized and restored. A full-screen window covers the monitor whatever the hosted native snaps to, and no layout
+    # transaction may run into its 2 s timeout on the way (comp.log "layout transaction timed out"). OUTPUTS=1 or 2, on
+    # HEADLESS-1 (1280x800 at 100%). SETTLE per step (default 3 s here; 0.3 s is the second round, where the next step starts
+    # before the native's snap).
+    # NATIVE=resnap RESNAP_SNAP=7 shows a Win32 window of the native's snapped size in full screen (BINT-23 row, not fixed): FAIL there.
+    FSETTLE=${FSETTLE:-3}
+    fs_timeouts() { grep -c "layout transaction timed out" "$OUT/comp.log"; }
+    for name in $NAMES; do
+        [ $name = foot ] || continue   # the plain window has no snap; only the hosted native is the case
+        t=$(title $name)
+        for settle in $FSETTLE 0.3; do
+            before=$(fs_timeouts)
+            ctl "$t" $MAXCMD >/dev/null; sleep $settle
+            if [ "${FSNATIVE:-0}" = 1 ]; then touch "$R/fs"; else ctl "$t" full >/dev/null; fi; sleep $settle
+            st=$(ctl "$t" state); echo "  $name full screen ($settle s): $st"
+            set -- $st
+            if [ "$2" = 0 ] && [ "$3" = 0 ] && [ "$4" = 1280 ] && [ "$5" = 800 ]; then echo "PASS full screen covers the monitor ($settle s): $2 $3 $4 $5"
+            elif [ "$settle" = 0.3 ]; then echo "  (0.3 s: the size may still be on its way: $2 $3 $4 $5)"   # settled below
+            else RC=1; echo "FAIL full screen ($settle s) is $2 $3 $4 $5, the monitor is 0 0 1280 800"; fi
+            if [ "${FSNATIVE:-0}" = 1 ]; then rm -f "$R/fs"; else ctl "$t" unfull >/dev/null; fi; sleep $settle
+            echo "  $name back from full screen ($settle s): $(ctl "$t" state)"
+            ctl "$t" $RESTORECMD >/dev/null; sleep $settle
+            sleep 3   # a transaction's bound is 2 s: wait it out before counting
+            n=$(( $(fs_timeouts) - before ))
+            if [ $n = 0 ]; then echo "PASS no layout transaction timed out in the full-screen round ($settle s)"
+            else RC=1; echo "FAIL $n layout transaction timeouts in the full-screen round ($settle s)"; grep "layout transaction timed out" "$OUT/comp.log" | tail -$n | cut -c1-220; fi
+        done
+    done
 fi
 touch "$WINEPREFIX/drive_c/scale.stop"
 [ "${NATIVE:-foot}" = resnap ] && pkill -9 -f "$R/resnap-client" 2>/dev/null

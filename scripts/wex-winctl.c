@@ -22,7 +22,8 @@
 /* wex-winctl monitors                 one line per monitor: left top right bottom (virtual-screen pixels)
  * wex-winctl TITLE state              window and client rectangles, and min/max/normal; exit 1 if there is none
  * wex-winctl TITLE max | restore      ShowWindow(SW_MAXIMIZE / SW_RESTORE)
- * wex-winctl TITLE smax | srestore    PostMessage(WM_SYSCOMMAND, SC_MAXIMIZE / SC_RESTORE): what the caption buttons send
+ * wex-winctl TITLE full | unfull      full screen as games do it (caption and thick frame off, SetWindowPos to the whole screen) and back
+ * wex-winctl TITLE smax | srestore   PostMessage(WM_SYSCOMMAND, SC_MAXIMIZE / SC_RESTORE): what the caption buttons send
  * wex-winctl TITLE move X Y           SetWindowPos to X,Y (window rectangle, size kept)
  * wex-winctl TITLE grow DX DY         SetWindowPos larger by DX,DY at the same top left
  * wex-winctl TITLE place X Y DX DY    SetWindowPos to X,Y and larger by DX,DY at once
@@ -74,6 +75,39 @@ int wmain( int argc, WCHAR **argv )
     if (!wcscmp( argv[2], L"max" )) ShowWindow( hwnd, SW_MAXIMIZE );
     else if (!wcscmp( argv[2], L"restore" )) ShowWindow( hwnd, SW_RESTORE );
     else if (!wcscmp( argv[2], L"min" )) ShowWindow( hwnd, SW_MINIMIZE );
+    else if (!wcscmp( argv[2], L"full" ))
+    {
+        /* full screen as a game does it (BINT-23): no caption and no thick frame, then the whole screen, so the window covers
+         * the monitor and its client area is the whole window; the style is kept for "unfull" */
+        LONG_PTR style = GetWindowLongPtrW( hwnd, GWL_STYLE );
+        RECT before;
+        GetWindowRect( hwnd, &before );
+        SetPropW( hwnd, L"wexfsl", (HANDLE)(LONG_PTR)before.left );
+        SetPropW( hwnd, L"wexfst", (HANDLE)(LONG_PTR)before.top );
+        SetPropW( hwnd, L"wexfsr", (HANDLE)(LONG_PTR)before.right );
+        SetPropW( hwnd, L"wexfsb", (HANDLE)(LONG_PTR)before.bottom );
+        SetPropW( hwnd, L"wexfs", (HANDLE)(style | 1) );   /* | 1 so that a style of 0 is not "no property" */
+        SetWindowLongPtrW( hwnd, GWL_STYLE, style & ~(LONG_PTR)(WS_CAPTION | WS_THICKFRAME) );
+        /* as tests/uwp/lab-helpers/fullscreen-control.c does: the window is put on the whole screen by SetWindowPos, it is
+         * not maximized again */
+        SetWindowPos( hwnd, NULL, 0, 0, GetSystemMetrics( SM_CXSCREEN ), GetSystemMetrics( SM_CYSCREEN ),
+                      SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED );
+    }
+    else if (!wcscmp( argv[2], L"unfull" ))
+    {
+        /* back from "full": the style again, and maximized as before */
+        LONG_PTR style = (LONG_PTR)GetPropW( hwnd, L"wexfs" );
+        RECT saved = { (LONG)(LONG_PTR)GetPropW( hwnd, L"wexfsl" ), (LONG)(LONG_PTR)GetPropW( hwnd, L"wexfst" ),
+                       (LONG)(LONG_PTR)GetPropW( hwnd, L"wexfsr" ), (LONG)(LONG_PTR)GetPropW( hwnd, L"wexfsb" ) };
+        if (style)
+        {
+            RemovePropW( hwnd, L"wexfs" );
+            SetWindowLongPtrW( hwnd, GWL_STYLE, style & ~(LONG_PTR)1 );
+            /* as the helper does: the rectangle from before, the window stays in the maximized state it was in */
+            SetWindowPos( hwnd, NULL, saved.left, saved.top, saved.right - saved.left, saved.bottom - saved.top,
+                          SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED );
+        }
+    }
     else if (!wcscmp( argv[2], L"smax" )) PostMessageW( hwnd, WM_SYSCOMMAND, SC_MAXIMIZE, 0 );
     else if (!wcscmp( argv[2], L"srestore" )) PostMessageW( hwnd, WM_SYSCOMMAND, SC_RESTORE, 0 );
     else if (!wcscmp( argv[2], L"move" ) && argc >= 5)
