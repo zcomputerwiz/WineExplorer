@@ -82,6 +82,22 @@ static String^ Offset()
 
 static bool keys, wheel, del, dellast, held, into, move, nobiv, nobivkeys;
 
+/* the keys sessions (BXAML-33 offset before Tab): from "keys ready" on, every offset the scroller reaches, with the
+   time, so the log shows whether the scroll after Down comes before Tab or only with it */
+static bool watching;
+static void WatchKeys()
+{
+    if (watching) return;
+    watching = true;
+    if (auto scroll = Scroller(view))
+        scroll->ViewChanged += ref new EventHandler<ScrollViewerViewChangedEventArgs^>([](Object^ sender, ScrollViewerViewChangedEventArgs^ e)
+        {
+            auto scroll = safe_cast<ScrollViewer^>(sender);
+            Log(name + L" view changed at " + Since() + L": offset " + ((int)scroll->VerticalOffset).ToString() +
+                (e->IsIntermediate ? L", intermediate" : L", final"));
+        });
+}
+
 /* COM identity: the IUnknown of an object (BXAML-35); the objects compared stay alive, so the pointer is kept */
 static IUnknown* Identity(Object^ o)
 {
@@ -292,6 +308,7 @@ static void Step(Object^, Object^)
         {
             view->UpdateLayout();
             Log(name + L" before the keys: " + Focus() + L", " + Offset());
+            WatchKeys();
             Log(name + L" keys ready");
         }
         else if (step >= 9)
@@ -437,7 +454,7 @@ static void Step(Object^, Object^)
                 L" (extent " + ((int)scroll->ExtentHeight).ToString() + L"), " + Made());
         Log(name + (wheel ? L" focus after the wheel: " : L" focus after the scroll: ") + Focus());
         /* the runner presses Down, then Tab (real keys) once it reads this; the key handler logs each */
-        if (keys) { Log(name + L" keys ready"); return; }
+        if (keys) { WatchKeys(); Log(name + L" keys ready"); return; }
     }
     timer->Stop();
     Log(name + L" exit");
@@ -466,7 +483,16 @@ bool XamlProbe::RunBigSession()
     auto digits = name->Data();
     while (*digits && !iswdigit(*digits)) digits++;
     count = _wtoi(digits);
-    Window::Current->CoreWindow->KeyUp += ref new TypedEventHandler<Windows::UI::Core::CoreWindow^, Windows::UI::Core::KeyEventArgs^>(
+    /* each key as it goes down, before the XAML elements handle it: where the focus and the list are at that moment */
+    Window::Current->CoreWindow->Dispatcher->AcceleratorKeyActivated += ref new TypedEventHandler<Windows::UI::Core::CoreDispatcher^, Windows::UI::Core::AcceleratorKeyEventArgs^>(
+        [](Windows::UI::Core::CoreDispatcher^, Windows::UI::Core::AcceleratorKeyEventArgs^ e)
+        {
+            if (!(keys || nobivkeys) || step < 2 || e->EventType != Windows::UI::Core::CoreAcceleratorKeyEventType::KeyDown) return;
+            String^ key = e->VirtualKey == Windows::System::VirtualKey::Down ? L"Down" : e->VirtualKey == Windows::System::VirtualKey::Tab ? L"Tab" :
+                ((int)e->VirtualKey).ToString();
+            Log(name + L" " + key + L" goes down at " + Since() + L": " + Focus() + L", " + Offset());
+        });
+    Window::Current->CoreWindow->KeyUp +=ref new TypedEventHandler<Windows::UI::Core::CoreWindow^, Windows::UI::Core::KeyEventArgs^>(
         [](Windows::UI::Core::CoreWindow^, Windows::UI::Core::KeyEventArgs^ e)
         {
             if (!(keys || nobivkeys) || step < 2) return;
