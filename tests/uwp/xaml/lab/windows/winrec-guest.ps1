@@ -54,6 +54,7 @@ Add-Type -Namespace Vm -Name In -MemberDefinition @"
 public static string Under() { POINT p; GetCursorPos(out p); var s = new System.Text.StringBuilder(256); GetClassName(WindowFromPoint(p), s, 256); var f = new System.Text.StringBuilder(256); GetClassName(GetForegroundWindow(), f, 256); return "cursor " + p.X + "," + p.Y + " over " + s + ", foreground " + f; }
 public static void Key(byte vk) { keybd_event(vk, 0, 0, UIntPtr.Zero); keybd_event(vk, 0, 2, UIntPtr.Zero); }
 public static void Wheel(int delta) { mouse_event(0x0800, 0, 0, delta, UIntPtr.Zero); }
+public static void Click() { mouse_event(0x0002, 0, 0, 0, UIntPtr.Zero); System.Threading.Thread.Sleep(50); mouse_event(0x0004, 0, 0, 0, UIntPtr.Zero); }
 "@
 function Save-Shot([string]$Name) {
     $b = [Windows.Forms.Screen]::PrimaryScreen.Bounds; $m = New-Object Drawing.Bitmap $b.Width, $b.Height
@@ -80,8 +81,21 @@ foreach ($s in @($Sessions -split ',' | Where-Object { $_ })) {
         Add-Content $pg "$s $k $([bool]$p) $last"
         # the ready line may be followed by focus events within the same second
         $ready = ($all -match 'ready$') -join ' '
+        $cue = @($all -match ' (input ready: |click ready at )') | Select-Object -First 1
+        if ($cue) { $ready = "$cue" }
         if (-not $sent -and $ready -match 'keys ready') {
             $sent = $true; Start-Sleep -Milliseconds 500; [Vm.In]::Key(0x28); Start-Sleep -Milliseconds 1500; [Vm.In]::Key(0x09); Add-Content $pg "$s keys sent"
+        }
+        # ViewProbe: "input ready: KEYS" (each key 1.5 s apart) or "click ready at client X,Y, screen X,Y"
+        if (-not $sent -and $ready -match 'input ready: ([A-Za-z ]+)$') {
+            $sent = $true; $vk = @{ Tab = 0x09; Left = 0x25; Up = 0x26; Right = 0x27; Down = 0x28 }; Start-Sleep -Milliseconds 500
+            foreach ($kn in ($matches[1].Trim() -split ' ')) { [Vm.In]::Key($vk[$kn]); Start-Sleep -Milliseconds 1500 }
+            Add-Content $pg "$s input sent"
+        }
+        if (-not $sent -and $ready -match 'click ready at client \d+,\d+, screen (\d+),(\d+)') {
+            $sent = $true; Start-Sleep -Milliseconds 500; [void][Vm.In]::SetCursorPos([int]$matches[1], [int]$matches[2]); Start-Sleep -Milliseconds 300
+            Add-Content $pg "$s click at $($matches[1]),$($matches[2]); $([Vm.In]::Under())"; [Vm.In]::Click(); Start-Sleep -Milliseconds 1500; Save-Shot $s
+            $b = [Windows.Forms.Screen]::PrimaryScreen.Bounds; [void][Vm.In]::SetCursorPos($b.Width - 1, 0); Add-Content $pg "$s click sent"
         }
         if (-not $sent -and $ready -match 'wheel ready') {
             $sent = $true; $r = New-Object Vm.In+RECT; [void][Vm.In]::GetWindowRect([Vm.In]::GetForegroundWindow(), [ref]$r)
