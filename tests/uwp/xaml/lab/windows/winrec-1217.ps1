@@ -76,11 +76,11 @@ function Get-VmState {
     } else { "$((Get-VM -Name $VmName).State)".ToLowerInvariant() }
 }
 function Test-VmOff { (Get-VmState) -match '^(poweroff|saved|aborted|off)$' }
-function Restore-VmSnapshot {
+function Restore-LabSnapshot {
     if (-not $Snapshot) { return }
     if (-not (Test-VmOff)) { throw "restore of $Snapshot refused: $VmName is not off" }
     if ($Transport -eq 'VirtualBox') { Invoke-VBox snapshot $VmName restore $Snapshot | Select-Object -Last 1 }
-    else { Restore-VMCheckpoint -VMName $VmName -Name $Snapshot -Confirm:$false; Say "checkpoint $Snapshot restored" }
+    else { Hyper-V\Restore-VMSnapshot -VMName $VmName -Name $Snapshot -Confirm:$false; Say "checkpoint $Snapshot restored" }
 }
 function Set-VmCpus {
     if ($Transport -eq 'VirtualBox') {
@@ -246,7 +246,7 @@ if ($DryRun) { Say "dry run: $VmName not touched; output would go to $outFile"; 
 if ($Transport -eq 'HyperV') { Import-Module Hyper-V -ErrorAction Stop }
 if (-not (Test-VmOff)) { Say "$VmName is $(Get-VmState): in use, not touched"; exit 0 }
 New-Item -ItemType Directory -Force $picDir | Out-Null
-Restore-VmSnapshot
+Restore-LabSnapshot
 Set-VmCpus
 Say "host load $(Get-Load)%"
 Start-LabVm
@@ -284,7 +284,7 @@ try {
     Remove-GuestTask
     if ($script:hv) { Remove-PSSession $script:hv -ErrorAction SilentlyContinue; $script:hv = $null }
     Stop-LabVm
-    if ($why -and $Snapshot) { Restore-VmSnapshot }
+    if ($why -and $Snapshot) { Restore-LabSnapshot }
 }
 
 # ---- does it count
