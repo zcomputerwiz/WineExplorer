@@ -109,3 +109,52 @@ diag_on_fail() {
     "${V[@]}" stop "$TEST" >/dev/null 2>&1; sleep 3
     if attach ro >/dev/null 2>&1; then diag_collect; detach; fi
 }
+
+# The boot menu that did not show by itself (startrec/menu-timeout, b1245a UEFI; B161 1167, B198 1180a): what the next start
+# held, written to $OUT/menu-timeout-capture.txt only when the step fails (the passing path adds one silent copy of the
+# firmware's variable store, menu_before, taken while the VM is off).
+#   menu_before   VM off, just before the start: the variable store as the last start left it.
+#   menu_capture  from the failing step, the VM running: the variable store now and before (UEFI), the serial
+#                 transcript, and, once the serial console answers, the guest's own view: the ESP (mount options, the
+#                 loader's files with their times), the EFI variables, vintner-bless and the journal lines of this boot
+#                 and the one before (boot -1 is where the menu timeout was written and the bless ran).
+menu_before() {
+    [ -f "$STATE/efivars.fd" ] && cp -p "$STATE/efivars.fd" "$OUT/menu-efivars-before.fd" 2>/dev/null
+    return 0
+}
+
+menu_capture() {
+    local f="$OUT/menu-timeout-capture.txt" body
+    {
+        echo "##### menu-timeout capture, $(date '+%F %T'), firmware $FIRMWARE"
+        if [ -f "$STATE/efivars.fd" ] && command -v virt-fw-vars >/dev/null 2>&1; then
+            if [ -f "$OUT/menu-efivars-before.fd" ]; then
+                echo "##### EFI variables (Loader*, Boot*) in the variable store before this start"
+                virt-fw-vars -i "$OUT/menu-efivars-before.fd" -p -x 2>&1 | grep -iE -A2 'Loader|Boot|Timeout' | head -n 80
+            fi
+            echo "##### EFI variables (Loader*, Boot*) in the variable store now"
+            virt-fw-vars -i "$STATE/efivars.fd" -p -x 2>&1 | grep -iE -A2 'Loader|Boot|Timeout' | head -n 80
+        fi
+        echo "##### the serial transcript (the firmware and the loader write nothing there unless a console is set): tail"
+        tail -n 40 "$VMTEST_SERIAL_LOG" 2>/dev/null
+    } > "$f" 2>&1
+    if wait_serial 120; then
+        body='date; uptime -s; echo; echo "## mounts of vfat"; findmnt -t vfat -o TARGET,SOURCE,OPTIONS;
+esp=$(findmnt -n -o TARGET -t vfat | head -n 1); mnt=;
+if [ -z "$esp" ]; then dev=$(lsblk -rno PATH,PARTTYPE | grep -i c12a7328 | cut -d" " -f1 | head -n 1); echo "ESP not mounted; device $dev, read-only copy at /run/menu-esp"; mkdir -p /run/menu-esp; mount -o ro "$dev" /run/menu-esp && esp=/run/menu-esp; mnt=1; fi;
+echo; echo "## ESP $esp: files and times"; ls -l --time-style=full-iso "$esp" "$esp/loader" 2>&1; echo; echo "## loader.conf"; cat "$esp/loader/loader.conf" 2>&1;
+echo; echo "## EFI variables"; for v in /sys/firmware/efi/efivars/Loader* /sys/firmware/efi/efivars/Boot*; do [ -e "$v" ] && { echo "$v: $(od -An -tx1 -v "$v" | tr -s " \n" " ")"; }; done;
+[ -n "$mnt" ] && umount /run/menu-esp;
+echo; echo "## boots"; journalctl --list-boots --no-pager 2>&1 | tail -n 4;
+echo; echo "## vintner-bless"; systemctl status vintner-bless --no-pager -l 2>&1 | head -n 25; systemctl list-units "vintner*" --all --no-pager 2>&1 | head -n 12;
+for b in -1 0; do echo; echo "## journal, boot $b: vintner, bless, Boot1, loader, vfat, ESP"; journalctl -b $b --no-pager -o short-monotonic 2>&1 | grep -iE "vintner|bless|boot1|loader|vfat|menu|efi" | tail -n 80; done'
+        {
+            echo
+            echo "##### the guest, as root"
+            as_root "sh -c '$body'" 120 2>&1
+        } >> "$f" 2>&1 || true
+    else
+        echo "##### the serial console did not answer: no guest view (the disk's journal is saved by the phase's own failure path)" >> "$f"
+    fi
+    echo "  the boot menu's capture (variables, ESP, vintner-bless, journal): $f ($(wc -l < "$f") lines)"
+}

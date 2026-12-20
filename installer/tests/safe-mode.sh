@@ -1350,9 +1350,11 @@ startrec_panic_waits() {   # Automatically restart off: a kernel panic waits (no
 }
 
 startrec_menu_shows() {   # the loader's menu without a key (its own screen, OCR)
-    wait_text "Advanced Options" 60 || { shot no-menu; fail "Vintner Boot's menu did not show by itself"; }
+    wait_text "Advanced Options" 60 || { shot no-menu; menu_capture; fail "Vintner Boot's menu did not show by itself"; }
     shot menu-timeout
     echo "  the boot menu showed without a key"
+    [ "${WEX_MENU_CAPTURE:-0}" = 1 ] && menu_capture   # opt-in: the capture of a passing start, to check it (off by default)
+    return 0
 }
 
 startrec_option() {   # startrec_option yes|no: /proc/cmdline has the published kernel option, or not
@@ -1442,6 +1444,7 @@ phase_startrec() {   # Startup and Recovery (sysdm.cpl, work order D5): see the 
     "${V[@]}" stop "$TEST" >/dev/null 2>&1
     wait_off 60 || fail "the VM did not power off"
     # the next start: the loader's menu without a key, then the default after five seconds, with the option
+    menu_before   # a copy of the variable store (UEFI), for the capture of a menu that does not show
     start_vm
     subresult menu-timeout startrec_menu_shows
     desktop 600
