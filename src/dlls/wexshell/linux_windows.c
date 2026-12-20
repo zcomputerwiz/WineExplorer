@@ -303,6 +303,7 @@ static void set_fullscreen( struct linux_window *lw, BOOL fullscreen )
 {
     MONITORINFO info = { sizeof(info) };
 
+    TRACE( "host %p full screen %d (now %d, zoomed %d)\n", lw->host, fullscreen, lw->fullscreen, IsZoomed( lw->host ) );
     if (fullscreen == lw->fullscreen) return;
     if (fullscreen)
     {
@@ -1539,6 +1540,7 @@ static LRESULT CALLBACK host_proc( HWND hwnd, UINT msg, WPARAM wp, LPARAM lp )
     case WM_SYSCOMMAND:
         /* the taskbar menu and Alt+Space reach a full-screen host too: restoring or maximizing it leaves full screen first
          * (a restore then has nothing more to do) */
+        TRACE( "host %p syscommand %#Ix full screen %d\n", hwnd, wp, lw ? lw->fullscreen : -1 );
         if (lw && lw->fullscreen && ((wp & 0xfff0) == SC_RESTORE || (wp & 0xfff0) == SC_MAXIMIZE))
         {
             set_fullscreen( lw, FALSE );
