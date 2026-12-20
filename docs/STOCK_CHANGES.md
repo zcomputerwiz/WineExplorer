@@ -11482,7 +11482,7 @@ D1), d6e0ab75 (a user's server answers too), 282d89d5 (comment). Design: [SID_TO
   `SERVER_PROTOCOL_VERSION` 1018 to 1020: 9a74e9a7 (review W1; only the request's comment changes in `protocol.def`) takes 1019 and d6e0ab75 (a user's
   server answers) 1020; 1019 is only ever an intermediate commit of this branch, never on development by itself.
 - `server/accounts.c`: `accounts_name_of_sid` reads the map under `sysrun_raise` with all of the protected file's checks
-  and keeps only its records, for names only (`accounts_own_sid` and every access decision still read the file). The
+  and keeps, for the active records only, the name, RID, SID and domain flag (never uid or key; review S2, e4baa767) (`accounts_own_sid` and every access decision still read the file). The
   cache holds while the file is the same one (device, inode, size, mtime and ctime with nanoseconds); a failed reload
   drops it.
 - `dlls/ntdll`: private export `NtLookupWexAccountSid` (PE, `wine_server_call`, so WoW64 carries bytes only).

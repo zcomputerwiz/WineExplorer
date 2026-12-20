@@ -6002,12 +6002,21 @@ useradd -m -s /bin/bash "$SNT" || fail "SID_TO_NAME: useradd $SNT"
 snt_sid="S-1-5-21-$(awk -v n="$SNT" '$1 == n && $4 == "active" { print $6 "-" $7 "-" $8 "-" $9 }' /etc/wineexplorer/accounts.map)"
 [ "$(s0_wine "$ROOT/probes/tierprobe64.exe" lookupsid "$snt_sid" | tr -d '\r' | sed -n 's/^name=//p')" = "$SNT" ] ||
     fail "SID_TO_NAME: session 0 does not name the new account $SNT ($snt_sid)"
+# review S3: the user's server too has the account cached as active before the retire; a held client keeps that one
+# server for both questions, so its reload on the changed map is what the second answer tests
+hold_start
+snt_sp="$(server_pid "$STD")"
+OUTU0="$(wine_as "$STD" "$ROOT/probes/tierprobe64.exe" lookupsid "$snt_sid" 2>/dev/null | tr -d '\r' || true)"
 "$LIBEXEC/wex-accounts" --directory /etc/wineexplorer retire "$SNT" >/dev/null || fail "SID_TO_NAME: retire $SNT"
 grep -q "^$SNT .* tombstone " /etc/wineexplorer/accounts.map || fail "SID_TO_NAME: no tombstone kept for $SNT"
 OUT="$(s0_wine "$ROOT/probes/tierprobe64.exe" lookupsid "$snt_sid" | tr -d '\r' || true)"
 OUTU="$(wine_as "$STD" "$ROOT/probes/tierprobe64.exe" lookupsid "$snt_sid" 2>/dev/null | tr -d '\r' || true)"
+snt_sp2="$(server_pid "$STD")"
+hold_stop
 userdel -r "$SNT" 2>/dev/null || true
 cp -p "$ROOT/accounts.map.sidname" /etc/wineexplorer/accounts.map; watch_release
+grep -qx "name=$SNT" <<<"$OUTU0" || { echo "$OUTU0" >&2; fail "SID_TO_NAME: a user's server does not name the new account $SNT"; }
+[ -n "$snt_sp" ] && [ "$snt_sp" = "$snt_sp2" ] || fail "SID_TO_NAME: the user's server changed between the two questions [$snt_sp] [$snt_sp2]"
 [ "$OUT" = lookup=error1332 ] || fail "SID_TO_NAME: a tombstoned account's SID is still named: [$OUT]"
 [ "$OUTU" = lookup=error1332 ] || fail "SID_TO_NAME: a tombstoned account's SID is still named in a user's server (stale cache?): [$OUTU]"
 ok st_session0_does_not_name_a_deleted_account
