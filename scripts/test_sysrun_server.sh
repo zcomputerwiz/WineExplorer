@@ -5215,7 +5215,7 @@ grep -q '^run=PASS' "$ROOT/ck.log" || { el_evidence; fail "a killed consent wind
 [ ! -e "$EL/out.k" ] || { el_evidence; fail "the request whose consent window was killed ran"; }
 grep -q 'gave no answer (0 bytes, ' "$EL/broker.log" || { el_evidence; fail "the broker did not log the killed window's missing answer"; }
 # B155: a window killed below Win32 leaves no exit record (the record tells such a death from the window's own exit)
-! ls "$EL"/consent.*.exit > /dev/null 2>&1 || { el_evidence; fail "a killed consent window wrote an exit record"; }
+[ ! -e "${shown%.shown}.exit" ] || { el_evidence; fail "a killed consent window wrote an exit record"; }
 wait_input_default || fail "the input did not return to Default"
 ok c5_killed_consent_window_approves_nothing
 true; ); section_leave $?; fi
