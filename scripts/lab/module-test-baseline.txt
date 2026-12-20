@@ -18,8 +18,9 @@
 #   advapi32:security 4                          run as root
 #   kernel32:sync 1                              "Test succeeded inside todo block" (sync.c:340)
 #
-# rpcrt4:server is serial: it listens on the fixed TCP port 4114 (server.c PORT), which its x86_64 and i386 runs
-# share on the host, so run side by side one of them fails (batches 1248 and 1249: 0x800706ba, "got 3 refs").
+# rpcrt4:rpc and rpcrt4:server are serial: both listen on the fixed TCP port 4114 (rpc.c endpoint, server.c PORT),
+# which their x86_64 and i386 runs share on the host, so run side by side one of them fails (rpcrt4:server in
+# batches 1248 and 1249: 0x800706ba, "got 3 refs"). The serial runs come after every parallel one.
 advapi32:registry                0    0   core
 advapi32:security                4    4   core
 advapi32:service                 0    0   core
@@ -64,7 +65,7 @@ ntdll:rtl                        0    0   core
 ntdll:sync                       0    0   core
 ntdll:thread                     0    0   core
 rpcrt4:cstub                     0    0   core
-rpcrt4:rpc                       0    0   core
+rpcrt4:rpc                       0    0   core serial
 rpcrt4:server                    0    0   core serial
 rsaenh:rsaenh                    0    0
 shcore:shcore                    0    0
