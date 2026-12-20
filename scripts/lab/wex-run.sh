@@ -109,6 +109,11 @@ if [ -d /mnt/wsl ]; then
     ACTIVE=/mnt/wsl/wex-run.${WSL_DISTRO_NAME:-unknown}
     date +%s > "$ACTIVE" 2>/dev/null || ACTIVE=
 fi
+# The logs of the run before go first: a run that ends before a suite starts (a failed sync or build) must not leave
+# that run's results to be read as this one's (batch 1243's first run, 2026-12-17: the harness copied batch 1242's
+# logs under the new name). They are kept in prev/ until the next run.
+rm -rf "$LOGS/prev"; mkdir -p "$LOGS/prev"
+for f in "$LOGS"/*.log "$LOGS"/*.out; do [ ! -f "$f" ] || mv "$f" "$LOGS/prev/"; done
 
 # A git worktree's .git file names a Windows path (D:/...): translate it for WSL.
 if [ -f "$D/wine/.git" ]; then
@@ -174,6 +179,23 @@ for d in scripts tools src installer tests; do cp -a "$D/$d" "$SNAP/$d"; done
 # docs/probe-results too: suite sections compare probe rows with the Windows results kept there (s0_stored_sd,
 # s0_owner_rights)
 mkdir -p "$SNAP/docs"; cp -a "$D/docs/probe-results" "$SNAP/docs/probe-results"
+# The worktree is on a Windows drive, where every file looks executable: the copy gets the modes git records (644 or
+# 755), so a script that is not executable in git is not executable here either, as in a checkout on Linux and in the
+# package (B221, 2026-12-18: setup-machine-root.sh skipped scripts/personalize-prefix.sh, 644 in git, on every
+# machine but this one). Files git does not know keep the copy's mode.
+if "${SGIT[@]}" ls-files -s -z -- scripts tools src installer tests > "$SNAP/.modes" 2>/dev/null && [ -s "$SNAP/.modes" ]; then
+    ( cd "$SNAP" &&
+      tr '\0' '\n' < .modes | sed -n 's/^100644 [0-9a-f]* 0\t//p' | tr '\n' '\0' | xargs -0 -r chmod 644 -- &&
+      tr '\0' '\n' < .modes | sed -n 's/^100755 [0-9a-f]* 0\t//p' | tr '\n' '\0' | xargs -0 -r chmod 755 -- ) 2>/dev/null ||
+        echo "NOTE: some of git's file modes could not be set in the snapshot"
+else
+    echo "NOTE: no file modes from git for the snapshot (every file stays executable)"
+fi
+rm -f "$SNAP/.modes"
+# which commit the copy is of, for later steps that read it (wex-harness.sh uses it only when it is the batch's)
+"${SGIT[@]}" rev-parse HEAD > "$SNAP/.rev" 2>/dev/null || rm -f "$SNAP/.rev"
+[ -z "$("${SGIT[@]}" status --porcelain --untracked-files=no -- scripts tools src installer tests 2>/dev/null)" ] ||
+    echo dirty >> "$SNAP/.rev"
 ln -s "$D/wine" "$SNAP/wine"
 # wexcomp too, as a link: c4_wex_protocol compares its protocol XML and sources with wexhost's and the driver's, and
 # skipped in every batch without it

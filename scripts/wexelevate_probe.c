@@ -216,6 +216,23 @@ static void facts(FILE *out)
         free(n);
     }
     else fprintf(out, "var=absent\n");
+    /* B221: the profile and temporary folder the broker's environment block gives the elevated process */
+    {
+        static const WCHAR *const names[] = { L"TEMP", L"TMP", L"USERPROFILE" };
+        static const char *const keys[] = { "temp", "tmp", "userprofile" };
+        unsigned int i;
+
+        for (i = 0; i < 3; i++)
+        {
+            if (GetEnvironmentVariableW(names[i], var, 256))
+            {
+                char *n = narrow(var);
+                fprintf(out, "%s=%s\n", keys[i], n);
+                free(n);
+            }
+            else fprintf(out, "%s=absent\n", keys[i]);
+        }
+    }
     /* the package of an msiexec request, which the broker froze and names to the elevated process */
     if (GetEnvironmentVariableW(L"WEXELEVATE_DOC_PATH", var, 256))
     {

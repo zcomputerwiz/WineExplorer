@@ -256,7 +256,8 @@ static int mode_report(const char *path)
     GetCurrentDirectoryA(sizeof(cwd), cwd);
     fprintf(f, "cwd %s\n", cwd);
     {
-        static const char *vars[] = { "USERPROFILE", "APPDATA", "LOCALAPPDATA", "TEMP", "USERNAME" };
+        static const char *vars[] = { "USERPROFILE", "APPDATA", "LOCALAPPDATA", "TEMP", "USERNAME", "HOMEDRIVE",
+                                      "HOMEPATH" };
         char value[MAX_PATH];
 
         for (i = 0; i < ARRAYSIZE(vars); i++)

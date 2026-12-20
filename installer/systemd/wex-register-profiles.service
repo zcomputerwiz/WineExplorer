@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright 2026 WineExplorer contributors
+#
+# WineExplorer: registers the profile of every local account with session 0 (B221, ProfileList), so that a service
+# that builds the environment of another user's token (the elevation broker) finds the profile. Started without
+# waiting by the account sync units (an account made meanwhile must not wait for a unit that is still running), and
+# bounded: a session 0 that hangs ends this unit, not the account mapping.
+
+[Unit]
+StartLimitIntervalSec=0
+Description=Register account profiles with session 0
+ConditionPathExists=/etc/wineexplorer/accounts.map
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/wex-register-profiles.sh
+TimeoutStartSec=300

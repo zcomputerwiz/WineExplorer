@@ -107,8 +107,8 @@ OUT="$(sysrun "$SYSRUN" wineserver </dev/null)" || fail "control: launcher faile
 case "$OUT" in *"READY"*) ok "sysrun_control_runs" ;; *) fail "control output: $OUT" ;; esac
 
 # 1. Mode table and arguments.
-expect_refused sysrun_unknown_mode_refused "unknown mode" sysrun "$SYSRUN" services
-expect_refused sysrun_unknown_mode_path_refused "unknown mode" sysrun "$SYSRUN" /bin/sh
+expect_refused sysrun_unknown_mode_refused "usage" sysrun "$SYSRUN" services
+expect_refused sysrun_unknown_mode_path_refused "usage" sysrun "$SYSRUN" /bin/sh
 expect_refused sysrun_no_mode_refused "usage" sysrun "$SYSRUN"
 expect_refused sysrun_extra_argument_refused "usage" sysrun "$SYSRUN" wineserver -d
 expect_refused sysrun_extra_argument_wineboot_refused "usage" sysrun "$SYSRUN" wineboot-init -u
@@ -380,6 +380,116 @@ case "$PT" in
 esac
 kill "$FIFO_PID" 2>/dev/null || true; FIFO_PID=""
 wait "$SYS_PID" 2>/dev/null || true; SYS_PID=""
+
+# 7b. winlogon-values (KNOWN_BUGS BXSRV-14): the two Winlogon values from the machine hive, which the user cannot read;
+#     "absent" (3) and "could not be read" (77) are different statuses.
+hive()   # hive LINE...: the machine hive with LINEs in the Winlogon key, between two keys that must not count
+{
+    { printf 'WINE REGISTRY Version 2\n;; All keys relative to \\\\Machine\n\n'
+      printf '[Software\\\\Microsoft\\\\Windows NT\\\\CurrentVersion\\\\Winlogo] 1\n"Shell"="wrong.exe"\n\n'
+      printf '[Software\\\\Microsoft\\\\Windows NT\\\\CurrentVersion\\\\Winlogon] 1700000000\n#time=1d9a0000000000\n'
+      printf '"Userinit"="secret.exe"\n'
+      [ $# = 0 ] || printf '%s\n' "$@"
+      printf '\n[Software\\\\Microsoft\\\\Windows NT\\\\CurrentVersion\\\\Winlogon\\\\Notify] 1\n"Shell"="wrong2.exe"\n'; } > "$M/system.reg"
+    chown "root:$GRP" "$M/system.reg"; chmod 0660 "$M/system.reg"
+}
+values()   # values WANT-STATUS WANT-STDOUT
+{
+    local out rc=0
+    out="$(runuser -u "$USR" -- "$SYSRUN" winlogon-values 2>"$FIX/values.err")" || rc=$?
+    [ "$rc" = "$1" ] && [ "$out" = "$2" ] || fail "winlogon-values: status $rc (want $1), output [$out] (want [$2]), $(cat "$FIX/values.err")"
+}
+hive '"Shell"="explorer.exe"' '"AutoRestartShell"=dword:00000001'
+! runuser -u "$USR" -- cat "$M/system.reg" >/dev/null 2>&1 || fail "the user can read the fixture's hive"
+values 0 $'Shell=explorer.exe\nAutoRestartShell=1'
+ok sysrun_winlogon_values_both
+hive '"AutoRestartShell"=dword:00000000'; values 0 'AutoRestartShell=0'
+hive '"shell"="C:\\kiosk dir\\kiosk.exe \"a b\""'; values 0 'Shell=C:\kiosk dir\kiosk.exe "a b"'
+hive '"Shell"="C:\\caf\xe9\\\x30ad\x30aa\xd83d\xdda5.exe"'; values 0 $'Shell=C:\\caf\xc3\xa9\\\xe3\x82\xad\xe3\x82\xaa\xf0\x9f\x96\xa5.exe'
+hive '"Shell"=""'; values 0 'Shell='
+ok sysrun_winlogon_values_one_and_escapes
+hive '"Shell"="first.exe"'
+printf '\n[Software\\\\Microsoft\\\\Windows NT\\\\CurrentVersion\\\\Winlogon] 1\n"Shell"="last.exe"\n' >> "$M/system.reg"; values 0 'Shell=last.exe'
+ok sysrun_winlogon_values_last_section_counts_as_when_loaded
+hive; values 3 ''
+hive '"Shell"=str(2):"x.exe"'; values 3 ''   # not a plain string: as absent, as before
+ok sysrun_winlogon_values_absent_is_status_3
+# could not be read: a line break in the value (it would forge an output line), each check of the file, no file
+hive '"Shell"="a.exe\nAutoRestartShell=0"'; values 77 ''
+hive '"Shell"="not closed'; values 77 ''
+hive '"Shell"="explorer.exe"'; mv "$M/system.reg" "$M/real.reg"; values 77 ''
+ln -s "$M/real.reg" "$M/system.reg"; values 77 ''; rm "$M/system.reg"
+mkfifo "$M/system.reg"; chown "root:$GRP" "$M/system.reg"; values 77 ''; rm "$M/system.reg"
+mv "$M/real.reg" "$M/system.reg"; values 0 'Shell=explorer.exe'
+chmod 0662 "$M/system.reg"; values 77 ''; chmod 0660 "$M/system.reg"
+chgrp "$USR_GID" "$M/system.reg"; values 77 ''; chgrp "$GRP" "$M/system.reg"
+chown "$USR2" "$M/system.reg"; chmod 0660 "$M/system.reg"; values 77 ''   # another account's file
+cp "$CONF" "$CONF.good"; echo "session0_user=$USR2" >> "$CONF"
+values 0 'Shell=explorer.exe'                                             # but session 0's is fine: it saves the hive
+mv "$CONF.good" "$CONF"; chown root "$M/system.reg"; chmod 0660 "$M/system.reg"
+printf 'MZ' > "$M/system.reg"; values 77 ''
+ok sysrun_winlogon_values_unreadable_is_status_77
+hive '"Shell"="explorer.exe"'
+for a in -- "$M/user.reg" Userinit; do
+    expect_refused "sysrun_winlogon_values_extra_argument_$(basename -- "$a")" "usage" sysrun "$SYSRUN" winlogon-values "$a"
+done
+# nothing of the caller's environment changes what is read
+[ "$(runuser -u "$USR" -- env HOME=/tmp WINEPREFIX=/tmp WINE_MACHINE_ROOT=/tmp WEX_MACHINE_ROOT=/tmp "$SYSRUN" winlogon-values 2>&1)" = Shell=explorer.exe ] ||
+    fail "the caller's environment changed winlogon-values"
+# the process that has read the hive: stopped with its output blocked, a full pipe, and neither traced nor read
+hive "\"Shell\"=\"$(head -c 200000 /dev/zero | tr '\0' a)\""
+mkfifo "$FIX/values.pipe"; chmod 0666 "$FIX/values.pipe"
+exec 6<>"$FIX/values.pipe"
+runuser -u "$USR" -- "$SYSRUN" winlogon-values >&6 2>/dev/null & VAL_PID=$!
+for _ in $(seq 1 50); do VPID="$(pgrep -u "$USR" -x wex-sysrun)" && break; sleep 0.1; done
+sleep 0.5; [ -n "${VPID:-}" ] && kill -0 "$VPID" || fail "winlogon-values did not stay at its full pipe"
+PT="$(runuser -u "$USR" -- python3 -I "$FIX/ptrace_try.py" "$VPID" 2>&1)" || fail "ptrace helper failed: $PT"
+kill "$VPID" 2>/dev/null || true; wait "$VAL_PID" 2>/dev/null || true; exec 6>&-
+grep -q '^CONTROL_ATTACH 0 .*CONTROL_MEM 0' <<<"$PT" && grep -qE '^TARGET_ATTACH -1 .*TARGET_MEM 13' <<<"$PT" ||
+    fail "the user can trace or read the process that has read the hive: $PT"
+ok sysrun_winlogon_values_fixed_input_and_not_traceable
+
+# 7c. The logon with these values: the session script itself, as the user, with a Wine that only writes down what it is
+#     asked to start. A kiosk Shell replaces Explorer, AutoRestartShell=0 ends the session with the shell, and a hive
+#     that cannot be read is logged before the default is taken.
+L="$FIX/logon"; install -d -m 0755 "$L"
+cat > "$L/wine" <<'EOF'
+#!/bin/bash
+[ "$1" = explorer.exe ] && case "$2" in /desktop=*|/shell) printf '%s|' "$@" >> "$HOME/started"; echo >> "$HOME/started"; exit 5 ;; esac
+exit 0
+EOF
+printf '#!/bin/bash\n[ "$1" != -k0 ]\n' > "$L/wineserver"   # -k0: no server is left
+printf '#!/bin/bash\necho normal\n' > "$L/bootmode"
+cp -r "$SRC_DIR/../../scripts/lib" "$SRC_DIR/../../scripts/wine-explorer-session.sh" "$SRC_DIR/../../scripts/wine-explorer-session-common.sh" "$L/"
+chmod -R u=rwX,go=rX "$L"; chmod 0755 "$L/wine" "$L/wineserver" "$L/bootmode"
+UPFX="/home/$USR/.wine"; mkdir -p "$UPFX/drive_c"; touch "$UPFX/user.reg" "$UPFX/.update-timestamp"; chown -R "$USR" "/home/$USR"
+logon()   # logon [LAUNCHER]: the session; what it started is in /home/$USR/started, its log in .wine-session.log
+{
+    rm -f "/home/$USR/started"
+    timeout 60 runuser -u "$USR" -- env -i HOME="/home/$USR" USER="$USR" PATH=/usr/bin:/bin WINE="$L/wine" WEX_WINESERVER="$L/wineserver" \
+        WIDTH=800 HEIGHT=600 WEX_SYSRUN="${1:-$SYSRUN}" WEX_BOOTMODE_HELPER="$L/bootmode" WEX_LIB_DIR="$L/lib" \
+        WEX_MACHINE_ROOT="$M" WEX_THEME_DATA_DIR=/nonexistent WEX_SHELL_PGREP=/bin/false WEX_SHELL_MARKER_WAIT=1 \
+        WEX_SHELL_RESTART_DELAY=0 WEX_SHELL_RESTARTS=2 WEX_SHELL_WAIT=0.1 bash "$L/wine-explorer-session.sh" </dev/null || true
+    pkill -u "$USR" || true   # the session's policy refresh, which waits for a shell in the background
+}
+started() { [ "$(cat "/home/$USR/started" 2>/dev/null)" = "$1" ] || fail "$2: the session started [$(cat "/home/$USR/started" 2>/dev/null)], want [$1]; $(cat "/home/$USR/.wine-session.log")"; }
+for link in system.reg userdef.reg; do ln -sfn "$M/$link" "$UPFX/$link"; done
+hive '"Shell"="C:\\kiosk\\kiosk.exe"' '"AutoRestartShell"=dword:00000000'
+logon; started 'explorer.exe|/desktop=Default,800x600|C:\kiosk\kiosk.exe|' "kiosk shell"
+grep -q 'AutoRestartShell is off' "/home/$USR/.wine-session.log" || fail "AutoRestartShell=0 was not seen: $(cat "/home/$USR/.wine-session.log")"
+ok logon_kiosk_shell_and_no_restart_from_the_machine_hive
+hive; logon
+want='explorer.exe|/desktop=Default,800x600|/shell|'
+started "$want"$'\n'"$want"$'\n'"$want" "no values"
+! grep -q 'could not be read' "/home/$USR/.wine-session.log" || fail "absent values were logged as unreadable"
+ok logon_defaults_when_the_values_are_absent
+hive '"Shell"="kiosk.exe"' '"AutoRestartShell"=dword:00000000'; logon /nonexistent/wex-sysrun
+started "$want"$'\n'"$want"$'\n'"$want" "no launcher"
+grep -q "Winlogon's Shell could not be read" "/home/$USR/.wine-session.log" || fail "an unreadable hive was not logged: $(cat "/home/$USR/.wine-session.log")"
+ok logon_unreadable_hive_is_logged_before_the_default
+rm "$UPFX/system.reg"; install -m 0600 -o "$USR" "$M/system.reg" "$UPFX/system.reg"; logon /nonexistent/wex-sysrun
+started 'explorer.exe|/desktop=Default,800x600|kiosk.exe|' "a prefix with its own hive"
+ok logon_own_hive_is_read_as_before
 
 # 8. The setup script installs the launcher by default; WEX_SYSRUN_ENABLE=0 opts out.
 S="$FIX/setup"; mkdir -p "$S/m/drive_c/windows/system32"

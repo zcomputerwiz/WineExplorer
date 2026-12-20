@@ -44,6 +44,11 @@
  *   svc-table <name> [create|-] [out]  (Services snap-in survey) one "row|<name>|<operation>|<error>|<detail>" line per service
  *                              control operation, with the error code each returns (0 is success); never fails on an
  *                              error, only on the probe's own mistakes; "create" makes the service first (and deletes it)
+ *   hkcu-secret                write values to this account's own HKCU, also where credentials and private keys are, and
+ *                              read them back (run as the system role)
+ *   hkcu-child                 the same in a child, which has its token from the start
+ *   hku-private                of SYSTEM's HKCU a user reads an ordinary value only, never where credentials and private
+ *                              keys are; LocalService's and NetworkService's cannot be opened
  *   hold                       sleep 120 seconds
  * Prints "ok ..." / "FAIL ..." lines and "<mode>=PASS" or "<mode>=FAIL"; exit status 0 only if everything passed.
  */
@@ -1422,6 +1427,105 @@ static void grants(const char *expect)
     }
 }
 
+/* keys of SYSTEM's HKCU: an ordinary one, then one below each of those where secrets are kept */
+static const char * const hkcu_keys[] =
+{
+    "Software\\WexSysPlain", "Software\\Wine\\Credential Manager\\WexSysSecret",
+    "Software\\Wine\\Crypto\\RSA\\WexSysSecret", "Software\\Wine\\Crypto\\DSS\\WexSysSecret",
+};
+
+/* a value in each of them in this account's own HKCU, written and read back; they stay until the server ends */
+static void hkcu_secret(void)
+{
+    char what[160];
+    int i;
+
+    for (i = 0; i < ARRAYSIZE(hkcu_keys); i++)
+    {
+        HKEY key;
+        char buf[16] = "";
+        DWORD size = sizeof(buf);
+        LONG ret = RegCreateKeyExA(HKEY_CURRENT_USER, hkcu_keys[i], 0, NULL, 0, KEY_ALL_ACCESS, NULL, &key, NULL);
+
+        if (!ret)
+        {
+            ret = RegSetValueExA(key, "Value", 0, REG_SZ, (const BYTE *)"hidden", 7);
+            if (!ret) ret = RegQueryValueExA(key, "Value", NULL, NULL, (BYTE *)buf, &size);
+            RegCloseKey(key);
+        }
+        snprintf(what, sizeof(what), "HKCU\\%s is written and read back: %ld", hkcu_keys[i], ret);
+        SetLastError(ret);
+        check(!ret && !strcmp(buf, "hidden"), what);
+    }
+}
+
+/* hkcu-secret in a child, which is SYSTEM from its start, as a service; this process became it when its image was mapped */
+static void hkcu_child(void)
+{
+    STARTUPINFOW si = { sizeof(si) };
+    PROCESS_INFORMATION pi;
+    WCHAR image[MAX_PATH], cmd[MAX_PATH + 32];
+    DWORD code = ~0u;
+    BOOL ret;
+
+    GetModuleFileNameW(NULL, image, MAX_PATH);
+    swprintf(cmd, ARRAYSIZE(cmd), L"\"%ls\" hkcu-secret", image);
+    fflush(stdout);
+    ret = CreateProcessW(image, cmd, NULL, NULL, TRUE, 0, NULL, NULL, &si, &pi);
+    check(ret, "the child starts");
+    if (!ret) return;
+    WaitForSingleObject(pi.hProcess, 60000);
+    GetExitCodeProcess(pi.hProcess, &code);
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    SetLastError(code);
+    check(!code, "a child that is SYSTEM from its start uses its HKCU");
+}
+
+static void hku_refused(const char *path, REGSAM access)
+{
+    char what[200];
+    HKEY key;
+    LONG ret = RegOpenKeyExA(HKEY_USERS, path, 0, access, &key);
+
+    if (!ret) RegCloseKey(key);
+    snprintf(what, sizeof(what), "HKU\\%s is refused for access %lx: %ld", path, (unsigned long)access, ret);
+    SetLastError(ret);
+    check(ret == ERROR_ACCESS_DENIED, what);
+}
+
+/* a user and SYSTEM's HKCU (hkcu-secret ran as SYSTEM before): the ordinary key can be read and not written, as on
+ * Windows, those with secrets cannot be opened for anything; LocalService's and NetworkService's HKCU neither */
+static void hku_private(void)
+{
+    static const char * const closed[] = { "S-1-5-18\\Software\\Wine\\Credential Manager", "S-1-5-18\\Software\\Wine\\Crypto",
+                                           "S-1-5-18\\Software\\Wine\\Crypto\\RSA", "S-1-5-18\\Software\\Wine\\Crypto\\DSS",
+                                           "S-1-5-19", "S-1-5-20" };
+    static const REGSAM access[] = { KEY_READ, KEY_QUERY_VALUE, KEY_ENUMERATE_SUB_KEYS, READ_CONTROL, KEY_SET_VALUE,
+                                     MAXIMUM_ALLOWED };
+    char path[160], buf[16] = "";
+    DWORD size = sizeof(buf);
+    LONG ret;
+    int i, j;
+
+    for (j = 0; j < ARRAYSIZE(access); j++)
+    {
+        for (i = 0; i < ARRAYSIZE(closed); i++) hku_refused(closed[i], access[j]);
+        for (i = 1; i < ARRAYSIZE(hkcu_keys); i++)
+        {
+            snprintf(path, sizeof(path), "S-1-5-18\\%s", hkcu_keys[i]);
+            hku_refused(path, access[j]);
+        }
+    }
+    snprintf(path, sizeof(path), "S-1-5-18\\%s", hkcu_keys[0]);
+    ret = RegGetValueA(HKEY_USERS, path, "Value", RRF_RT_REG_SZ, NULL, buf, &size);
+    SetLastError(ret);
+    check(!ret && !strcmp(buf, "hidden"), "an ordinary value of SYSTEM's HKCU can be read");
+    hku_refused(path, KEY_SET_VALUE);
+    hku_refused(path, KEY_CREATE_SUB_KEY);
+    hku_refused(path, DELETE);
+}
+
 int main(int argc, char **argv)
 {
     const char *mode = argc > 1 ? argv[1] : "";
@@ -1460,6 +1564,9 @@ int main(int argc, char **argv)
     else if (!strcmp(mode, "admin-token-rights") && argc > 3) admin_token_rights(argv[2], argv[3]);
     else if (!strcmp(mode, "low-child")) low_child(strtoul(arg, NULL, 10));
     else if (!strcmp(mode, "grants")) grants(arg);
+    else if (!strcmp(mode, "hkcu-secret")) hkcu_secret();
+    else if (!strcmp(mode, "hkcu-child")) hkcu_child();
+    else if (!strcmp(mode, "hku-private")) hku_private();
     else if (!strcmp(mode, "hold")) Sleep(120000);
     else { printf("usage: probe <mode> [arguments]\n"); return 2; }
     printf("%s=%s\n", mode, failures ? "FAIL" : "PASS");

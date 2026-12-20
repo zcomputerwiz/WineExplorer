@@ -64,8 +64,8 @@ verify_symlinks() {
     local sys_mode sys_grp
     sys_mode=$(stat -c "%a" "$MACHINE_ROOT/system.reg")
     sys_grp=$(stat -c "%G" "$MACHINE_ROOT/system.reg")
-    if [ "$sys_mode" != "664" ] || [ "$sys_grp" != "$SYS_GRP" ]; then
-        echo "FAIL [$stage]: $MACHINE_ROOT/system.reg has mode $sys_mode group $sys_grp, expected 664 $SYS_GRP"
+    if [ "$sys_mode" != "660" ] || [ "$sys_grp" != "$SYS_GRP" ]; then   # users may not read it (BXSRV-14)
+        echo "FAIL [$stage]: $MACHINE_ROOT/system.reg has mode $sys_mode group $sys_grp, expected 660 $SYS_GRP"
         exit 1
     fi
 
@@ -75,7 +75,7 @@ verify_symlinks() {
         echo "FAIL [$stage]: Found $tmp_count leftover reg*.tmp files in $MACHINE_ROOT!"
         exit 1
     fi
-    echo "PASS [$stage]: All symlinks intact, 0664 $SYS_GRP permissions verified, 0 temp files."
+    echo "PASS [$stage]: All symlinks intact, 0660 $SYS_GRP permissions verified, 0 temp files."
 }
 
 # Helper: reset user prefixes from /etc/skel/.wine

@@ -4467,7 +4467,8 @@ changes. The launcher is installed by default (since 2026-10-23; `WEX_SYSRUN_ENA
   the fallback is unchanged. `/proc/self/*` of a non-dumpable process belongs to root.
 - `server/registry.c` (`key_in_user_tree`): while elevation is enforced and the system role is active, only the
   subtree of the token user's own SID and its `_Classes` count as the user's tree. `HKU\S-1-5-18`, `-19`, `-20` are
-  created at start and, like `.DEFAULT`, get the machine default descriptor.
+  created at start; `-19` and `-20` have their account's own descriptor (B56), `-18` and `.DEFAULT` the machine default
+  one, except where secrets are kept (BXSRV-10).
 - `dlls/ntdll/unix/sysrun.c` (new), `dlls/ntdll/Makefile.in`, `unix_private.h`: reads the configuration, spawns the
   launcher, and checks a server for a client whose own effective gid is the system group
   (`sysrun_client_is_system`, `sysrun_server_ok`). Such a client refuses a server whose saved gid (from
@@ -8709,8 +8710,8 @@ Design: docs/SESSION0_USER_LAUNCH.md (draft 2, the review's A1, C1 to C4, the im
   variables pass).
 - `programs/services/launch.c` (new), `services.c`, `services.h`, `Makefile.in`: the session's service manager
   collects launches: the image only from the shared machine trees and the file session 0 named, the user's own logon
-  token, the user's environment (CreateEnvironmentBlock, then the profile variables from the user's name; a
-  service's `lpEnvironment` is ignored), the working directory in the user's view, `NtCreateUserProcess` suspended.
+  token, the user's environment (CreateEnvironmentBlock, then each profile variable the block lacks, from its
+  USERPROFILE when ProfileList gave one (B221), else from the user's name; a service's `lpEnvironment` is ignored), the working directory in the user's view, `NtCreateUserProcess` suspended.
 - The audit's Event Log side (R4, A2): `server/session0_xproc.c` keeps each launch's outcome in a ring of numbered
   records (`launch_audit_*`, at most 64) and answers the new request `get_session_launch_audit` (the first record
   numbered above the reader's cursor, never removed; SYSTEM with SeTcbPrivilege in session 0 only);
@@ -10797,6 +10798,40 @@ buffer's); the trigger is a width past the output at a fractional scale with a s
 viewport source is the buffer's 1280 while the destination is the window's full width (a stretch of 1%, Windows has no
 crop at all); the crop itself is stock Wine's.
 
+## ntdll: the volatile per-user variables are set before the user's Environment key is expanded (B221, 2026-12-16)
+
+`dlls/ntdll/unix/env.c` `add_registry_environment` read HKCU\Environment and then HKCU\Volatile Environment, where wineboot
+keeps USERPROFILE, APPDATA and LOCALAPPDATA. A REG_EXPAND_SZ value of the user's Environment key that refers to them was
+therefore expanded against an environment without them and stayed literal (`%USERPROFILE%\AppData\Local\Temp`). Windows'
+Default profile holds TEMP and TMP exactly so, and CreateEnvironmentBlock sets the per-user variables first; the template
+prefix of a new account can then name no profile (B221). The volatile key is now read first, then the user's Environment
+key, then the volatile key again: the expand strings see the per-user variables, and a name in both keys still ends with
+the volatile value, as on Windows (a user's own APPDATA does not override the profile's).
+
+## wineboot: the folder TEMP and TMP name is created with the volatile environment (B221, 2026-12-16)
+
+`programs/wineboot/wineboot.c` `create_volatile_environment_registry_key` (it runs at every wineserver start and already
+creates the profile, APPDATA and LOCALAPPDATA) also creates `LOCALAPPDATA\Temp` (`SHGetFolderPathAndSubDirW` with
+`CSIDL_FLAG_CREATE`, one call). shell32's `create_extra_folders` creates that folder only when it writes TEMP itself, which
+it skips when HKCU\Environment already holds the expand strings, as a template prefix that names no profile does (B221):
+an account that never logs on then had TEMP naming a folder nobody made (suite section c7_msi, a per-machine MSI by
+`wexadm`). Windows has the folder before the first program, from the default profile. Wine branch `claude/b221-tempdir`.
+
+## userenv: CreateEnvironmentBlock takes a token's profile from ProfileList by SID first (B221, 2026-12-16)
+
+`dlls/userenv/userenv_main.c` `CreateEnvironmentBlock` named the profile of a token as ProfilesDirectory plus the account
+name, and a process that cannot name the account (advapi32's LookupAccountSidW resolves the SID of the caller's own token
+only; the elevation broker is SYSTEM in session 0 and builds the block of the requester's linked token) set no USERPROFILE
+and no USERNAME. The user's expand-string TEMP (`%USERPROFILE%\AppData\Local\Temp`, which a template prefix holds, as
+Windows' Default profile does) then stayed literal in the elevated process and an elevated per-machine MSI returned 1627.
+Now `HKLM\Software\Microsoft\Windows NT\CurrentVersion\ProfileList\<sid>\ProfileImagePath` is read first through one static helper (`get_profile_list_path`), also used by `GetUserProfileDirectoryW`, as on Windows
+(GetUserProfileDirectory, CreateEnvironmentBlock); the name plus ProfilesDirectory is the fallback when the SID has no
+entry, which keeps the behaviour for tokens whose name resolves and have no entry. USERNAME stays unset when the name
+cannot be resolved. The user's Volatile Environment still wins for USERPROFILE. Test: `test_profile_list_env` in
+`dlls/userenv/tests/userenv.c` (the own token's entry set to a made-up path, an expand-string value of HKCU\Environment
+follows it, and GetUserProfileDirectory gives it; it runs on Wine only and removes a key it made; fails without the change; 306 tests, 0 failures with it, x86_64 and i386). Not covered by a test: a SID with
+no entry and no name (needs a foreign token). Wine branch `claude/b221-envblock` d1c22cc3 and 1fba64c4.
+
 ## B284: session 0 reaches ncalrpc endpoints in users' sessions (2026-12-15)
 
 Design: docs/SESSION0_REVERSE_PIPES.md (draft 6). Wine branch `claude/b284-reverse-pipes` off development 0b010a30.
@@ -10937,6 +10972,26 @@ Test: suite section `s0_stored_sd`.
   is not recognized when the wanted mode is 0300; the create then fails there and the new directory is removed.
 - `server/sysrun.c`, `server/sysrun.h`: `sysrun_rmdir`, like its siblings.
 - `scripts/probe-create-locked.c`; suite section `s0_owner_rights`.
+
+## server: a descriptor's DACL is stored with the type's own rights (BXSRV-1, Wine branch `claude/bxsrv1-stored-form` a3fa7982, on BXSRV-6 and BXSRV-7, 2026-12-16)
+
+- `server/object.c`, `object.h`: `set_sd_defaults_from_token` replaces the generic rights in every DACL it is given or takes from the
+  token (`map_dacl`) and cuts each mask to what `GENERIC_ALL` stands for on that type; inherit-only entries stay as given. Types that
+  could not be measured on Windows are mapped and not cut. Stock Wine keeps the entries as given.
+- `server/stored_sd.c`, `file.c`: the same mask rule (`map_ace_mask`) for a file made in session 0 and for what it inherits. A folder
+  keeps an inherit-only copy of an entry whose mask that changes; an inherited ACL over 64 KiB fails the create (8888eb97).
+- `server/session0_xsection.c`, `session0_xsync.c`, `session0_x.h`: `x_default_creation_sd` is gone; an empty descriptor gets the
+  token's default DACL in the same function.
+- `docs/GENERIC_ACES.md`; `advapi32:security` (`test_stored_dacl_masks`), suite section `s0_token`.
+
+## server: a process's and a thread's implied rights are added after the access check (BXSRV-6, Wine branch `claude/bxsrv1-generic-aces` fdc78e1d, on B293's ee123767, 2026-12-16)
+
+- `server/token.c`: `map_request_access` maps the generic rights of a request and leaves a process's and a thread's implied rights out;
+  `check_object_access` maps the entries of their descriptors in the same way.
+- `server/handle.c`, `session0_xproc.c`: opens, duplicates and session 0's opens check that request and then add the implied rights
+  with `map_obj_access`. Stock Wine adds them to the request.
+- `server/process.c`, `session0_xproc.c`: a process stand-in uses `process_map_access`.
+- `docs/GENERIC_ACES.md`; `advapi32:security` (`test_implied_rights`), suite section `s0_token`.
 
 ## server: a new file inherits from a folder its owner cannot list (BXSRV-3, Wine branch `claude/bxsrv3-inherit-unreadable` 640acc7f, on B300, 2026-12-16)
 
@@ -11141,3 +11196,164 @@ Measured on Windows 10 19045 (`tests/uwp/xaml/cx-probe`, full screen session, `e
 - `fallback_map_characters`: when no font of an entry has the character, the mapped length is that of the entry's characters, not of
   all the text left.
 - `dlls/dwrite/tests/layout.c`: `test_system_fallback` asks for a font for U+2080 and five other characters.
+## rpcrt4 tests: the server's state is dumped when its stop wait times out (B272, 2026-12-16)
+
+- What: `dlls/rpcrt4/tests/server.c`. When `run_server` (the server process of `test_reconnect`) waits 5 s for the
+  client's `stop()` call and `stop_event` is still not set, it logs the listening state, the bindings, how often `s_stop`
+  ran and the process' thread ids (Wine reports no wait states there). Nothing is logged when the wait succeeds.
+- Why: `rpcrt4:server` fails now and then in that wait and has not been reproduced; the next failure should explain itself.
+- Test: `server` passes with no `B272` line on x86_64 and i386 (2553 checks, 0 failures, 54 in the server child); with
+  the wait cut to 20 ms in a lab copy, both widths print the dump.
+
+## server: the user's server never saves its old copy of the user's hive (BXSRV-9, 2026-12-17)
+
+Wine branch `claude/hive-old-copy`; `server/session0.c`, `server/session0.h`, `server/registry.c` (code of the system
+tier only; a plain prefix is not affected).
+
+- `hive_given` in `session0.c` is set when the user's hive is handed to session 0 and stays set for the server's life.
+  `save_branch` skips the user's branch by it; before, by the link to session 0, which is gone at the server's exit and
+  when session 0 stops, so the copy of the server's start was written over what session 0 had sent.
+- Before the first hand-over `session0_save_own_user_hive` saves the branch when it is dirty, so the changes made here go
+  with the hive. If that fails, the hive is not given and the next program tries again. It is never done at a later
+  hand-over, when the branch is the old copy.
+- Once the hive has been given, an unreadable `user.reg` no longer makes the server keep the hive for its life: it would
+  serve the old copy and never save it. The next program tries again.
+- Known limits: `docs/KNOWN_BUGS.md`, BXSRV-9. When `user.reg` or its directory is read-only for its user, `do_save_branch`
+  counts the save as done (as in a plain prefix), so changes made before the hand-over are not handed over.
+- Test: `s0_hive` in `scripts/test_sysrun_server.sh`.
+
+## ntdll, server: names below HKEY_USERS go where the hive is (BSID-2, BSID-3, 2026-12-17)
+
+Wine branch `claude/hku-routing` (on `claude/hive-old-copy`); design `docs/REGISTRY_HKU_ROUTING.md`.
+`SERVER_PROTOCOL_VERSION` 1021. Only servers that use session 0 are affected, apart from the unused reply fields.
+
+- **Protocol** (`server/protocol.def`, `include/wine/wex_session0.h`): `get_registry_channel` also returns the SID whose
+  hive session 0 has, and its `user_hive` is one of `WEX_USER_HIVE_NOT_YET`, `HELD`, `NEVER`. The new request
+  `get_session0_user_hive` gives the same two answers to a program that asks again, and `wait`: waiting a little is
+  worth it. The SID is sent whenever session 0 has had the hive, also while it is not there.
+- **ntdll** (`wex_regkey.c`, `registry.c`, `unix_private.h`): a name relative to a local `\Registry\User` or `\Registry`
+  handle is joined to its absolute path and routed by it. `HKEY_USERS` itself stays local, so hives loaded there do too.
+  A program that was told "not yet" asks again at each such open; one of the server's own user waits up to 5 s, once,
+  before it opens its own hive here. Names below a key of the hive that was opened too early go to session 0 as well.
+  Once a hive is known to be session 0's it stays so when the channel is lost.
+- **Server, the user's side** (`session0.c`): when session 0 does not answer within 2 s, it is not asked again for 1, 2,
+  4, then 8 s, for the hive and for registry channels alike. `get_registry_channel` returns `STATUS_RETRY` meanwhile and
+  the program waits for itself, up to 15 s, instead of the server for everybody.
+- **Server, session 0's side** (`session0.c`, `registry.c`): a hand-over that finds the hive taken replaces the holder
+  when that is the same server or its link has ended (an attempt that was given up). Only another running server keeps it,
+  and the asking server then keeps its own copy for its life. A hand-over whose server has given up is dropped.
+- **Server, the hive's keys** (`registry.c`): the link `<SID>_Classes` had a broken name in session 0 (`L""` strings have
+  four bytes a character there), so no such key was found; `Software\Classes` is created with the hive, since the link
+  needs its target. In session 0 `HKU\.DEFAULT` has the machine's default descriptor (Users read), as on Windows, not the
+  user tree's. `HKU\S-1-5-18`, SYSTEM's `HKCU`, stays unreadable for users: saved credentials and private keys are in it.
+- Known limit: while session 0 is silent, the thread that waits for a channel (up to 15 s) holds the registry mutex with
+  signals blocked, so the program's other threads cannot use session 0's keys and suspending that thread is delayed.
+- Not covered: values and notifications on a handle of the hive opened before the hand-over; `reg save HKU\<SID>`, which
+  fails as `reg save HKCU` does.
+- Test: `s0_hku` in `scripts/test_sysrun_server.sh`, with `scripts/hku-routing-probe.c`.
+
+## server: the machine's hives are never readable by users (BXSRV-14, 2026-12-17)
+
+`server/registry.c`; Wine branch `claude/hive-file-modes`. WineExplorer's own: stock Wine has no shared machine root.
+
+- `do_save_branch`: session 0's server saves its own hives (the machine root's `system.reg`, `userdef.reg` and its
+  `user.reg`) with mode 0660 always, where it kept the old file's mode (0664 for a new file). A file left 0664 by an older
+  setup, or set so by hand, is 0660 after the next save. Plain prefixes keep the stock rule.
+- `load_init_registry_from_file`: a hive that is a link to a file that exists but cannot be opened (the prefix's links
+  into the machine root, whatever root sysrun.conf names, or none if it is invalid) ends the server ("cannot open the machine hive PATH: REASON"), where it was taken as missing and the server ran on an empty HKLM.
+  That happens to a server that the launcher did not start (it refused, or the prefix is not the user's `~/.wine`): only
+  the system group may read the files now.
+- Why: the files held what the registry's descriptors keep from users (machine key sets, SYSTEM's stored credentials);
+  setup makes them 0660 of the system group, and the launcher reads the two Winlogon values the session scripts need.
+- Test: `c2_hive_modes` in `scripts/test_sysrun_server.sh`; `scripts/test_wex_sysrun.sh` (`winlogon-values`, the logon
+  with a kiosk shell); `scripts/test_b3_machine_root.sh`.
+
+## server: users cannot read the credentials and private keys in SYSTEM's HKCU (BXSRV-10, 2026-12-17)
+
+Wine branch `claude/system-hkcu-bxsrv10`; `server/registry.c` only, no protocol change.
+
+- `key_holds_secrets` finds the keys at or below `\Registry\User\<any name>\Software\Wine\Credential Manager` and
+  `...\Software\Wine\Crypto`, comparing names on the way up to the root. `key_get_sd` gives them a default descriptor of
+  their own, with full control for SYSTEM and Administrators and nothing for anyone else, just before the machine's
+  default one. It applies with the system role and enforced elevation, in a user's server and in session 0. A descriptor
+  set on a key still wins (`rsaenh` sets one for `PP_KEYSET_SEC_DESCR`), and the user's own hive is decided earlier.
+- Why by path: Wine keeps in these keys what Windows keeps in files for their owner, with no descriptor. Everything else
+  in `HKU\S-1-5-18` and `HKU\.DEFAULT` stays readable for users, as on Windows.
+- Two comments that said all three service profiles get the machine's default descriptor are corrected.
+- Test: `c3_std` and `s0_hku` in `scripts/test_sysrun_server.sh` (`sysrun_roles_probe.c`: `hkcu-secret`, `hkcu-child`,
+  `hku-private`).
+
+## server: a session that session 0 will not link again ends after about 60 s (BXSRV-18 step 3, 2026-12-19)
+
+`server/session0.c`; Wine branch `claude/bxsrv-18-relink-bound`. WineExplorer's own: stock Wine has no session 0.
+
+- `relink`: a try that does not link has one of three outcomes, which `request_session_id` records
+  (`registration_outcome`). Absent (the connect fails because no socket is there or nobody serves it): the bound is
+  cleared, and the backoff and the socket directory's watch apply as before; a session 0 that crashes in a loop clears
+  it each time it is absent, which is accepted. Refused (an answer that gives no id, with any status but
+  `STATUS_INSUFFICIENT_RESOURCES`): the first one starts a 60 s bound (`SESSION0_RELINK_BOUND`), and one past it ends
+  the session as on a policy mismatch (`shutdown_master_socket`), with "session 0 has answered without linking this
+  session for N s; the session ends". No answer (a timeout, the link closed, or session 0 busy:
+  `STATUS_INSUFFICIENT_RESOURCES`, its answer for too many pending links or sessions, as when every server relinks at
+  once after a restart): the bound is left as it is and never ends the session. Before the bound's end the backoff is
+  shortened so that the next try falls on it; past it (only tries without an answer get there) the ordinary backoff goes
+  on, doubling up to a minute, since each try blocks the server for up to 2 s; a refusal then ends the session at the
+  next answered try. Only a link, or session 0 being gone, clears the bound.
+- Why: such a server served unlinked for ever, under the elevation policy it took at its registration, which session 0
+  may no longer have (BXSRV-18).
+- Test: `c2_relink_refused_by_session0_ends_session_after_bound` in `reg_elev_switch` of `scripts/test_sysrun_server.sh`
+  (session 0 restarted without the record that the session's id is the account's; the records come back from an EXIT
+  trap).
+
+## server: session 0 records the elevation switch it fixed and is ready only after that (BXSRV-18 step 1, 2026-12-19)
+
+`server/session0.c`, `server/session0.h`, `server/registry.c`; Wine branch `claude/bxsrv-18-switch-restart`.
+WineExplorer's own: stock Wine has no session 0.
+
+- `session0_switch_fixed` (new, called by `init_registry` right after session 0's `elevation_fix`, with
+  `elevation_enforced()`): writes "VALUE PID STARTTIME" to `session0.elevation` in session 0's directory ("0" or "1",
+  its pid and its start time in clock ticks after boot from `/proc/self/stat`; mode 0644, through
+  `session0.elevation.tmp` and a rename), logs when the value differs from the previous session 0's record, and
+  removes the record when it cannot be written or the start time cannot be read. Then it sends systemd's `READY=1`,
+  which `init_listener` used to send when the socket listened, before the registry was loaded
+  (`wex-session0.service` now has `TimeoutStartSec=10min`).
+- Why: a change of the switch takes a restart (EnableLUA's rule). Root's step after session 0's start
+  (`scripts/wex-session0-switch.sh`, run by `wex-session0-services.service`) reads the record and ends the sessions
+  whose servers ran under the old value; units ordered after session 0 must see this run's record. A side effect:
+  units ordered after `wex-session0.service` now start once session 0 can serve them, registry loaded.
+- Test: `c2_session0_records_the_fixed_switch`, `c2_switch_step_*` in `reg_elev_switch` of
+  `scripts/test_sysrun_server.sh`.
+
+## server: session 0 takes only ENOENT for "no file" on its session id files (BXSRV-19, 2026-12-19)
+
+`server/session0.c`; Wine branch `claude/bxsrv-19-id-files`. WineExplorer's own: stock Wine has no session 0.
+
+- `load_id_owners` now returns whether the owners are known: only ENOENT on `session0.owners` means none yet. Any other
+  failure (open, `fdopen`, a read error, no memory) is logged, the part read is dropped, and the next request reads
+  again. It used to set its flag before the open and take every failure for "no file" until session 0 restarted.
+- `reserve_session_ids` returns whether the next id is known: only ENOENT on `session0.ids` starts the ids at 1; a read
+  error, an empty file or one that holds no id is logged and leaves them unknown. It used to start them at 1 again.
+- `WEX_SESSION0_SESSION_ID`: while either file cannot be read, the answer is busy (`STATUS_INSUFFICIENT_RESOURCES`),
+  also where `reclaim_session_id` cannot read the owners (it returns -1). `request_session_id` takes a busy answer as
+  no answer for a new server too (it waits, as for a session 0 that is not there yet).
+- BXSRV-20: a failed write of the next reservation (`session0.ids.tmp` + rename) is treated like a failed read (busy),
+  so a run no longer gives out ids past the reservation in the file, which a session 0 restarted in the same boot
+  would give out again.
+- S1 (`struct id_file_state`): a failure is kept for a second, in which requests are answered busy without touching
+  the disk (with EIO one read can hold session 0's single thread for seconds, and a new server asks every half
+  second); it is logged when it starts, changes or ends ("can read session0.ids again"), otherwise once a minute with
+  a count.
+- S2: the account's cap (`SESSION0_MAX_SESSIONS_PER_USER`, 32) is answered `STATUS_QUOTA_EXCEEDED` with the cap as the
+  value. A new server gives up at once: "session 0 refused this session: this account has the most sessions it may
+  have (32)"; a relinking one takes it as no answer (a slot may come free; no BXSRV-18 bound). The lab build lowers
+  the cap with `WEX_X0LAB_MAX_SESSIONS` in session 0's environment (`WEX_X0_LAB_TEST` only).
+- S3: a new server that is answered busy says "session 0 is busy: it cannot give out session ids now (see journalctl
+  -u wex-session0)" while it waits and when it gives up; session 0 sets the unit's systemd status
+  (`STATUS=no session ids: cannot read session0.ids: <error>`) meanwhile and clears it when the file works again
+  (`notify_systemd` keeps `NOTIFY_SOCKET`'s address after READY drops the variable).
+- Recovery for the admin: right after a reboot no user servers exist, so a broken `session0.ids` or `session0.owners`
+  (in the machine root, `/var/lib/wineexplorer/machine`) may be removed then; session 0 starts the ids at 1 again.
+- Why: R9 hands an id back only to its own account and never twice; a transient error must neither refuse every
+  relinking session (which then ends on the BXSRV-18 bound) nor give out ids that servers of an earlier session 0 hold.
+- Tests: `c2_unreadable_id_files_answer_busy_and_relink_later` and `c2_session_cap_refuses_a_new_logon_at_once` in
+  `reg_elev_switch` of `scripts/test_sysrun_server.sh`.

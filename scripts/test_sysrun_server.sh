@@ -139,6 +139,7 @@ c2_sysacct       -                  n   c2
 c2_replace       -                  n   c2
 c2_wineboot      -                  n   c2
 c2_ptrace        -                  n   c2
+c2_hive_modes    c2_ptrace          nl  c2
 reg_hku          -                  nl  reg
 reg_admin_group  -                  n   reg
 reg_elev_switch  -                  nl  reg
@@ -199,6 +200,7 @@ c7_s3            c5_build           n   c7
 s0_base          -                  nl  s0
 s0_token         s0_base,c5_build   nl  s0
 s0_hive          s0_base            nl  s0
+s0_hku           s0_base,c4_build   n   s0
 s0_virt          s0_base            n   s0
 s0_link          s0_base            n   s0
 s0_link2         s0_base            n   s0
@@ -325,6 +327,87 @@ sec_planned()   # NAME: the section has passed, or will run as far as is known n
 }
 sec_planned_any() { local sec_n; for sec_n; do [ -n "${SEC_RES[$sec_n]:-}" ] || ! sec_planned "$sec_n" || return 0; done; return 1; }
 
+# Capture on failure, in every run (owner's rule: instrument rare failures, do not reproduce them): a live wineserver of
+# a fixture user when a section starts and when it ends, with the process tree, the socket dir and the section that
+# first saw it alive; nothing alive is one line. WHEN full adds what a failing section needs (reg_hku after c2_hives and
+# c2_wineboot failed with the user's server still up; why it was up is not known). Report only: it stops nothing.
+declare -A SEC_SRV_SEEN=()
+sec_capture()   # WHEN [full]
+{
+    local u pid any="" p none seen
+    for u in "$STD" "$ADM"; do
+        pid="$(server_pid "$u" 2>/dev/null || true)"
+        if [ -z "$pid" ]; then unset "SEC_SRV_SEEN[$u]"; continue; fi
+        any=1
+        # keyed by pid: a server lingers 3 s after its last client (master_socket_timeout), and a new one started in a later
+        # section is another server
+        seen="${SEC_SRV_SEEN[$u]:-}"; [ "${seen%% *}" = "$pid" ] || SEC_SRV_SEEN[$u]="$pid $1"
+        none=""; [ "$(ps -o pid= -u "$u" 2>/dev/null | wc -l)" -gt 1 ] || none=" (no clients: lingering, not a leftover)"
+        echo "CAPTURE $1: wineserver of $u alive$none (pid $pid, first seen at: ${SEC_SRV_SEEN[$u]#* })"
+        { ps -o pid,ppid,etime,stat,args -u "$u" 2>&1 | cut -c1-170 | sed 's/^/CAPTURE   /'; } || true
+        { ls -d "/tmp/.wine-$(id -u "$u")"/server-* 2>&1 | sed 's/^/CAPTURE   socket dir /'; } || true
+        echo "CAPTURE   machine hives: $(stat -c '%n %y %s' "$M/system.reg" "$M/userdef.reg" 2>&1 | sed "s|$M/||" | tr '\n' ';')"
+    done
+    [ -n "$any" ] || echo "CAPTURE $1: no wineserver of $STD or $ADM"
+    [ ! -s "${HOLD_LOG:-/nonexistent}" ] || { tail -n 6 "$HOLD_LOG" | cut -c1-200 | sed 's/^/CAPTURE   hold probe log: /'; } || true
+    [ "${2:-}" = full ] || return 0
+    # first, while a surviving server may still be up (one has ended by itself within a second of the failure): its own
+    # view of the elevation switch, and session 0's. The probe is a client of the live server; if the survivor ends
+    # between the check and the probe, the probe starts a new server that registers "on", and the line says so.
+    local pid0 pid1
+    for u in "$STD" "$ADM"; do
+        pid0="$(server_pid "$u" 2>/dev/null || true)"
+        [ -n "$pid0" ] || continue
+        { run_as "$u" timeout -k 5 30 "$BUILD/wine" "$ROOT/probes/probe64.exe" elevation-policy "$WINM" 2>&1 | tr -d '\r' | head -5 |
+              sed "s/^/CAPTURE   $u server's switch: /"; } || true
+        pid1="$(server_pid "$u" 2>/dev/null || true)"
+        [ "$pid0" = "$pid1" ] || echo "CAPTURE   $u server's switch: (a new server: the survivor, pid $pid0, was gone; now ${pid1:-none})"
+    done
+    # only against a running session 0: a client of it with none up would start a server on its prefix
+    if pgrep -u "$S0U" -f 'wineserver --session0' >/dev/null; then
+        { s0_run "$ROOT/probes/probe64.exe" elevation-policy "$WINM" 2>&1 | head -5 | sed 's/^/CAPTURE   session 0 switch: /'; } || true
+    else
+        echo "CAPTURE   session 0 switch: session 0 is not running"
+    fi
+    {
+        echo "CAPTURE $1: session 0 servers and state"
+        ps -o pid,ppid,etime,stat,args -u "$S0U" 2>&1 | grep -i wineserver | cut -c1-170 | sed 's/^/CAPTURE   /'
+        ls -l --time-style=full-iso "/home/$STD/.wine"/*.reg 2>&1 | cut -c1-200 | sed 's/^/CAPTURE   /'
+        ls -l --time-style=full-iso "$M/system.reg" "$M/userdef.reg" 2>&1 | cut -c1-200 | sed 's/^/CAPTURE   /'
+        for u in "$STD" "$ADM"; do
+            for p in $(pgrep -u "$u" -x wineserver); do
+                echo "CAPTURE   $u pid $p: $(awk '/^[UG]id:/' "/proc/$p/status" 2>&1 | tr '\n' ' ') $(tr '\0' ' ' < "/proc/$p/environ" 2>/dev/null | grep -o 'WEX_[A-Z_0-9]*=[^ ]*' | tr '\n' ' ')"
+            done
+        done
+        sed 's/^/CAPTURE   conf: /' "$CONF" 2>&1 | head -12
+        grep -n '^;; All keys relative to\|^#arch=' "$M/userdef.reg" 2>&1 | head -5 | sed 's/^/CAPTURE   userdef: /'
+    } || true
+    # The question that decides how serious a surviving user server is: does its save reach the machine files through the
+    # links? Read-only here: the machine hives' and the user's hive's times and any WexProbe key (what reg_hku's probe
+    # wrote). With WEX_CAPTURE_SAVE_CHECK=1 (off by default: it ends the server, and a server ended by -k never prints
+    # its own "ran with off and ends" line) a live server gets 5 s to end by itself, is then ended gracefully (it saves),
+    # and the files are looked at again.
+    local f w
+    for u in "$STD" "$ADM"; do
+        echo "CAPTURE $1: the server of $u is $( [ -n "$(server_pid "$u" 2>/dev/null || true)" ] && echo alive || echo gone ): $(stat -c '%n %y %s' "$M/system.reg" "$M/userdef.reg" "/home/$u/.wine/user.reg" 2>&1 | tr '\n' ';')"
+        for f in "$M/system.reg" "$M/userdef.reg" "/home/$u/.wine/user.reg"; do
+            echo "CAPTURE   WexProbe in $f: $(grep -n 'WexProbe' "$f" 2>/dev/null | head -4 | cut -c1-120 | tr '\n' '|')"
+        done
+        [ "${WEX_CAPTURE_SAVE_CHECK:-0}" = 1 ] || continue
+        for w in $(seq 1 10); do [ -n "$(server_pid "$u" 2>/dev/null || true)" ] || break; sleep 0.5; done
+        if [ -n "$(server_pid "$u" 2>/dev/null || true)" ]; then
+            { run_as "$u" timeout -k 5 20 env WINEPREFIX="/home/$u/.wine" "$BUILD/server/wineserver" -k
+              run_as "$u" timeout -k 5 20 env WINEPREFIX="/home/$u/.wine" "$BUILD/server/wineserver" -w; } >/dev/null 2>&1 || true
+        fi
+        sleep 2
+        echo "CAPTURE $1: after: $(stat -c '%n %y %s' "$M/system.reg" "$M/userdef.reg" "/home/$u/.wine/user.reg" 2>&1 | tr '\n' ';')"
+        for f in "$M/system.reg" "$M/userdef.reg" "/home/$u/.wine/user.reg"; do
+            echo "CAPTURE   WexProbe in $f: $(grep -n 'WexProbe' "$f" 2>/dev/null | head -4 | cut -c1-120 | tr '\n' '|')"
+        done
+    done
+    [ ! -s "${HOLD_LOG:-/nonexistent}" ] || { tail -n 8 "$HOLD_LOG" | cut -c1-200 | sed 's/^/CAPTURE   hold probe log at the end: /'; } || true
+    return 0
+}
 section()   # NAME: 0 when the section runs now (its body follows in a subshell), 1 when it is skipped
 {
     local sec_n="$1" sec_why="" sec_d
@@ -342,6 +425,7 @@ section()   # NAME: 0 when the section runs now (its body follows in a subshell)
         return 1
     fi
     echo "--- section $sec_n"
+    sec_capture "start $sec_n"
     mkdir -p "$SEC_DIR"; rm -f "$SEC_DIR/fatal" "$SEC_DIR/skip" "$SEC_DIR/state.vars" "$SEC_DIR/state.funcs" "$SEC_DIR/leaves"
     # system32\GroupPolicy is made by gpsvc, on purpose, the first time it finds a user's hive in session 0: it looks for
     # the policy saved for that user (wexpolicy's archive_file). Windows has the folder too. That is in whichever section
@@ -387,6 +471,7 @@ section_dump()   # the section's EXIT trap: hands its functions and variables to
 section_leave()   # STATUS of the section's subshell
 {
     local sec_rc="$1" sec_n="$SEC_CUR" sec_t=$((SECONDS - SEC_T0))
+    sec_capture "leave $sec_n"
     set -e
     [ ! -s "$SEC_DIR/state.funcs" ] || source "$SEC_DIR/state.funcs"
     [ ! -s "$SEC_DIR/state.vars" ] || source "$SEC_DIR/state.vars"
@@ -412,6 +497,7 @@ section_leave()   # STATUS of the section's subshell
     if [ "$sec_rc" = 0 ]; then SEC_RES[$sec_n]=PASS; echo "--- section $sec_n: PASS ($sec_t s)"; return 0; fi
     SEC_RES[$sec_n]=FAIL; SEC_FAILED="$SEC_FAILED $sec_n"
     echo "--- section $sec_n: FAIL ($sec_t s, status $sec_rc)"; echo "FAIL: section $sec_n" >&2
+    sec_capture "failed $sec_n" full
     if [ -e "$SEC_DIR/fatal" ]; then SEC_FATAL="$sec_n"; SEC_WHY[$sec_n]="fatal"; exit 1; fi
     if ! section_restore "$sec_n"; then
         SEC_FATAL="$sec_n"; SEC_WHY[$sec_n]="its changes to the shared state could not be undone"
@@ -471,8 +557,9 @@ SNAP_WATCH='winedevice.exe wexelevate.exe wexelevate_test.exe wexelevate_stub.ex
 #   reg<pid hex><count>.tmp  wineserver's registry save (renamed over *.reg, B182)
 #   user.reg.wex-session0    session 0's save of a user's hive (server/session0.c write_user_hive, B251)
 #   session0.ids.tmp         session 0's reserved session ids (renamed over session0.ids)
+#   session0.elevation.tmp   session 0's record of the switch it fixed (renamed over session0.elevation, BXSRV-18)
 #   .e1s14-save              the profile storage's hive save (server/wex_profile_storage.c, renamed over user.reg)
-SNAP_TEMPS='reg[0-9a-f]+\.tmp|user\.reg\.wex-session0|session0\.ids\.tmp|\.e1s14-save'
+SNAP_TEMPS='reg[0-9a-f]+\.tmp|user\.reg\.wex-session0|session0\.ids\.tmp|session0\.elevation\.tmp|\.e1s14-save'
 snap_sig()   # DIR [DEPTH]: names, types, modes, owners, link targets and contents (the S6 service's files left out)
 {
     [ -e "$1" ] || { echo absent; return 0; }
@@ -847,7 +934,18 @@ server_pid()   # a live wineserver of the user (a killed one can stay a zombie i
 }
 prefix_server_env() { run_as "$1" env WINEPREFIX="/home/$1/.wine" "$BUILD/server/wineserver" "${@:2}"; }
 
-hold_start() { probe "$STD" 64 hold >/dev/null 2>>"${WEX_HOLD_LOG:-/dev/null}" & HOLD=$!; sleep 4; }   # a client keeps the server alive
+# a client keeps the server alive. The probe's stderr, the user server's and the services' (WINEDEBUG=fixme-all, so the
+# err lines and the server's own messages, e.g. about session 0's link) and the time and status of its end go to HOLD_LOG,
+# which sec_capture shows: the probe sleeps 120 s, so a server that is gone early means it ended early (why is not known)
+HOLD_LOG="${WEX_HOLD_LOG:-$ROOT/hold-probe.log}"
+hold_start()
+{
+    echo "hold_start $(date +%T) in section ${SEC_CUR:-none}" >> "$HOLD_LOG"
+    ( set +e; t0=$SECONDS; rc=0
+      WEX_WINEDEBUG=fixme-all wine_as "$STD" "$ROOT/probes/probe64.exe" hold "$WINM" >/dev/null 2>>"$HOLD_LOG" || rc=$?
+      echo "hold probe ended, status $rc after $((SECONDS - t0)) s at $(date +%T)" >> "$HOLD_LOG" ) &
+    HOLD=$!; sleep 4
+}
 hold_stop() { prefix_server_env "$STD" -k || true; prefix_server_env "$STD" -w; wait "$HOLD" 2>/dev/null || true; }
 # Session 0's service manager, as on an installed system (wex-session0-services.service starts it at boot): a session
 # forwards service calls to it (F1) and fails them while it is not running, never serving them itself. A program of
@@ -909,7 +1007,8 @@ s0_start()   # [LOG]: session 0's stderr to LOG instead of session0.log (B244's 
     local log="${1:-$ROOT/session0.log}"
     # the socket of the last session 0 may still be there: wait for the new server's own
     rm -f "$S0RUN/session0"
-    (cd / && runuser -u "$S0U" -- env -i WINEPREFIX="$M" HOME="$M" PATH=/usr/bin:/bin \
+    # S0_LAB_ENV: lab settings for this start only (e.g. WEX_X0LAB_MAX_SESSIONS=1, lab build)
+    (cd / && runuser -u "$S0U" -- env -i WINEPREFIX="$M" HOME="$M" PATH=/usr/bin:/bin ${S0_LAB_ENV:-} \
         "$BUILD/server/wineserver" --session0 -f >>"$log" 2>&1 &)
     local i; for i in $(seq 1 50); do [ -S "$S0RUN/session0" ] && pgrep -u "$S0U" -x wineserver >/dev/null && return 0; sleep 0.1; done
     cat "$log" >&2; fail "session 0 did not start"
@@ -920,11 +1019,23 @@ s0_stop()
     local i
     for i in $(seq 1 300); do
         [ $((i % 10)) != 1 ] || pkill -u "$S0U" -x wineserver 2>/dev/null || true
-        pgrep -u "$S0U" -x wineserver >/dev/null || return 0
+        pgrep -u "$S0U" -x wineserver >/dev/null || { s0_end_clients; return 0; }
         sleep 0.1
     done
     ps -o pid,ppid,stat,etime,args -u "$S0U" >&2; tail -20 "$ROOT/session0.log" >&2
     fail "session 0 did not stop"
+}
+# The stopped server's clients that wait on it do not notice it is gone (each thread reads a pipe whose write end its
+# own process holds; stock Wine) and stay behind next to the next server's. On a machine the unit's cgroup ends them;
+# here they are ended by name, after the server exited, and listed so that one that outlives it for another reason
+# shows in the log.
+s0_end_clients()
+{
+    local left
+    left="$(ps -o pid=,args= -u "$S0U" | cut -c1-100)" || true
+    [ -n "$left" ] || return 0
+    echo "s0_stop: ending the stopped session 0's clients: $(tr '\n' ';' <<<"$left" | sed 's/  */ /g; s/;$//')"
+    pkill -KILL -u "$S0U" 2>/dev/null || true
 }
 # Session 0 holds the machine hives and saves its own tree over the files: a direct edit of a machine hive file
 # takes effect only while it is stopped (hive_edit COMMAND...), and a check that reads the files lets it save first
@@ -968,6 +1079,29 @@ s0_bootstrap()   # session 0's account, its two configuration lines, and session
     fi
 }
 s0_bootstrap
+# B221: an installed system registers each account's profile with session 0 (wex-register-profiles.service at account
+# sync, the logon step of PAM), so that the broker's CreateEnvironmentBlock finds it by SID and the user's own TEMP
+# (%USERPROFILE%\AppData\Local\Temp) expands; without it every elevated installer failed with 1627 (batch 1241). The
+# suite runs the real script for its two users, before the first section's snapshot. Its state file is under $ROOT: the
+# default in /run outlives this machine root, and a second run in the same boot would skip a fresh root.
+# WEX_B221_NO_PROFILES=1 leaves the registration out (diagnostics: the broker's fallback then shows in c7_msi).
+register_profiles()
+{
+    local u
+    "$LIBEXEC/wex-accounts" --directory /etc/wineexplorer sync >/dev/null || fail "B221: accounts sync"
+    for u in "$ADM" "$STD"; do
+        awk -v n="$u" '$1 == n && $4 == "active" { f = 1 } END { exit !f }' /etc/wineexplorer/accounts.map ||
+            fail "B221: $u is not in the accounts map"
+    done
+    rm -f "$ROOT/profiles-registered"
+    WEX_MACHINE_ROOT="$M" WEX_S0_RUN="$S0RUNBIN" WINE="$BUILD/wine" WEX_REGISTERED_STATE="$ROOT/profiles-registered" \
+        bash "$SRC/scripts/wex-register-profiles.sh" "$ADM" "$STD" || fail "B221: wex-register-profiles $ADM $STD"
+    [ "$(grep -c . "$ROOT/profiles-registered" 2>/dev/null)" = 2 ] ||
+        { cat "$ROOT/profiles-registered" >&2 2>/dev/null || true; fail "B221: the two profiles were not registered"; }
+    echo "B221: registered the profiles of $ADM and $STD"
+}
+if [ "${WEX_B221_NO_PROFILES:-0}" = 1 ]; then echo "B221: profile registration left out (WEX_B221_NO_PROFILES=1)"
+else register_profiles; fi
 
 # ---- sections 1 to 6: the launcher and the machine root (group c2; WEX_C3_ONLY=1 leaves them out) --------------
 if section c2_launcher; then set +e; ( section_enter
@@ -1157,6 +1291,23 @@ true; ); section_leave $?; fi
 if section c2_replace; then set +e; ( section_enter
 # ---- 4. (ii) a replacement server ------------------------------------------------------------------------------
 echo "--- replacement server (ii)"
+# a plain server for the prefix as it is cannot read the machine's hives and ends (BXSRV-14 C2)
+prefix_server_env "$STD" -p 2>"$ROOT/replace.err"; sleep 2
+[ -z "$(server_pid "$STD")" ] && grep -q "cannot open the machine hive $M/system.reg: Permission denied" "$ROOT/replace.err" ||
+    { cat "$ROOT/replace.err" >&2; fail "a replacement server ran without the machine's hives"; }
+ok c2_replacement_server_ends_without_the_machine_hives
+# the checks below need one running: the prefix gets copies of its own while they run (as before BXSRV-14, when
+# the user could read the machine's), and its links back whatever way the section ends
+replace_links_back() { local h; for h in system.reg userdef.reg; do
+    [ ! -L "/home/$STD/.wine/$h.wexlink" ] || mv -f "/home/$STD/.wine/$h.wexlink" "/home/$STD/.wine/$h"; done; }
+trap 'rrc=$? rcmd="$BASH_COMMAND"; set +e
+      case "$rrc:$rcmd" in 0:*|*:exit*) ;; *) echo "FAIL: section c2_replace ended at a failing command: $rcmd" >&2 ;; esac
+      prefix_server_env "$STD" -k 2>/dev/null; prefix_server_env "$STD" -w 2>/dev/null; replace_links_back
+      (exit "$rrc"); section_dump' EXIT
+for h in system.reg userdef.reg; do
+    mv "/home/$STD/.wine/$h" "/home/$STD/.wine/$h.wexlink"
+    cat "$M/$h" > "/home/$STD/.wine/$h"; chown "$STD:" "/home/$STD/.wine/$h"
+done
 prefix_server_env "$STD" -p                # a plain server, no launcher: egid = gid = the user's
 RPID="$(server_pid "$STD")"; [ -n "$RPID" ] || fail "replacement server did not start"
 RIDS="$(awk '/^Gid:/ { print $2, $3, $4 }' "/proc/$RPID/status")"
@@ -1214,6 +1365,7 @@ for b in 64 32; do
         { echo "$OUT" >&2; fail "B244: the $b-bit program sees no version with the launcher's wineboot-init"; }
 done
 ok b244_c2_wineboot_init_version_fields_set
+hold_stop   # the user's server and its services stay up otherwise and reg_hku would test them, not a fresh start
 true; ); section_leave $?; fi
 
 if section c2_ptrace; then set +e; ( section_enter
@@ -1294,6 +1446,98 @@ hold_stop
 true; ); section_leave $?; fi
 
 
+if section c2_hive_modes; then set +e; ( section_enter
+# ---- 6b. users cannot read the machine's hive files (KNOWN_BUGS BXSRV-14) --------------------------------------
+# HKLM (machine keys) and session 0's HKCU and HKU\.DEFAULT hold what the registry's descriptors keep from users; the
+# files are 0660 of the system group, and nobody reads past that through their own server's memory.
+echo "--- the machine hives' files"
+kill_servers
+hives_660()   # label
+{
+    local f
+    for f in system.reg userdef.reg user.reg; do
+        [ "$(stat -c '%a %G' "$M/$f")" = "660 $GRP" ] || fail "$1: $f is $(stat -c '%a %U:%G' "$M/$f"), not 660 and $GRP's"
+    done
+}
+hives_660 "as setup made them and session 0 saved them"
+for u in "$STD" "$ADM"; do
+    for f in system.reg userdef.reg user.reg; do
+        ! run_as "$u" cat "$M/$f" >/dev/null 2>&1 || fail "$u can read $f"
+        ! run_as "$u" cp "$M/$f" "/home/$u/stolen.reg" 2>/dev/null || fail "$u can copy $f"
+    done
+done
+ok c2_users_cannot_read_the_machine_hives
+# C1: session 0 sets the mode at every save, whatever it finds, and for a file that was not there
+hive_values() { s0_run reg.exe add 'HKLM\Software\WexModes' /v v /d "$1" /f >/dev/null &&
+    s0_run reg.exe add 'HKU\.DEFAULT\Software\WexModes' /v v /d "$1" /f >/dev/null &&
+    s0_run reg.exe add 'HKCU\Software\WexModes' /v v /d "$1" /f >/dev/null || fail "session 0 could not change its hives"; }
+hives_saved()   # value: wait for session 0's own save (5 s), without stopping it
+{
+    local i f n
+    for i in $(seq 1 60); do
+        n=0; for f in system.reg userdef.reg user.reg; do grep -qs "^\"v\"=\"$1\"" "$M/$f" && n=$((n + 1)); done
+        [ "$n" != 3 ] || return 0
+        sleep 0.5
+    done
+    fail "session 0 did not save the value $1 in its three hives ($n)"
+}
+chmod 0664 "$M/system.reg" "$M/userdef.reg" "$M/user.reg"
+[ "$(stat -c %a "$M/system.reg")" = 664 ] || fail "control: the mode did not change"
+hive_values one; hives_saved one; hives_660 "saved over 0664 files"
+s0_stop; cp -a "$M/userdef.reg" "$ROOT/userdef.keep"; rm "$M/userdef.reg"; s0_start
+hive_values two; hives_saved two; hives_660 "saved without an old file"
+s0_stop; cat "$ROOT/userdef.keep" > "$M/userdef.reg"; rm "$ROOT/userdef.keep"; s0_start
+ok c2_session0_saves_its_hives_0660
+# C2: a server that cannot read the machine's hive ends with the reason; it must not start on an empty HKLM
+P2="/home/$STD/second"
+rm -rf "$P2"; cp -a "/home/$STD/.wine" "$P2"
+OUT="$(run_as "$STD" env WINEPREFIX="$P2" "$BUILD/wine" "$ROOT/probes/probe64.exe" hklm-read "$WINM" 2>&1)" && { echo "$OUT" >&2; fail "a linked prefix started without the launcher"; }
+grep -q "cannot open the machine hive $M/system.reg: Permission denied" <<<"$OUT" || { echo "$OUT" >&2; fail "no message about the unreadable machine hive"; }
+[ -z "$(server_pid "$STD")" ] || fail "the server without HKLM still runs"
+rm "$P2/system.reg"; cp "$ROOT/skel/.wine/user.reg" "$P2/system.reg" 2>/dev/null || printf 'WINE REGISTRY Version 2\n' > "$P2/system.reg"; chown "$STD" "$P2/system.reg"
+OUT="$(run_as "$STD" env WINEPREFIX="$P2" "$BUILD/wine" "$ROOT/probes/probe64.exe" hklm-read "$WINM" 2>&1)" && { echo "$OUT" >&2; fail "a prefix linked to the machine's userdef.reg started without the launcher"; }
+grep -q "cannot open the machine hive $M/userdef.reg: Permission denied" <<<"$OUT" || { echo "$OUT" >&2; fail "no message about the unreadable userdef.reg"; }
+rm -rf "$P2"
+# the same when the launcher cannot start the server of the user's own prefix
+chmod g-s "$SYSRUN"
+OUT="$(probe "$STD" 64 hklm-read)" && { echo "$OUT" >&2; fail "the user's own prefix started without the launcher"; }
+chmod 2755 "$SYSRUN"
+grep -q "cannot open the machine hive $M/system.reg: Permission denied" <<<"$OUT" || { echo "$OUT" >&2; fail "no message when the launcher is not set group ID"; }
+ok c2_unreadable_machine_hive_ends_the_server
+# Setup's account runs on the template prefix through its ~/.wine, a link to it (installer/scripts/wex-setup-common.sh):
+# the launcher serves it, so OOBE works on a machine whose hives it cannot read
+mv "/home/$STD/.wine" "/home/$STD/template"; run_as "$STD" ln -s "/home/$STD/template" "/home/$STD/.wine"
+hold_start
+OUT="$(probe "$STD" 64 hklm-read)"; grep -q '^hklm-read=PASS' <<<"$OUT" || { echo "$OUT" >&2; fail "no HKLM through a ~/.wine that is a link"; }
+check_server_protected prefix_is_a_link
+hold_stop
+rm "/home/$STD/.wine"; mv "/home/$STD/template" "/home/$STD/.wine"
+ok c2_linked_home_prefix_uses_the_launcher
+# OOBE's fallback (installer/scripts/wex-oobe.sh): ~/.wine links to the template outside the home, which
+# wex_setup_prepare_user has made the setup account's own: served like any ~/.wine. A target that another account owns
+# is not: the launcher wants the prefix to be the user's (as Wine does), and the plain server then cannot read HKLM.
+OTPL="/var/tmp/wex-oobe-template.$$"
+rm -rf "$OTPL"; mv "/home/$STD/.wine" "$OTPL"; run_as "$STD" ln -s "$OTPL" "/home/$STD/.wine"
+OUT="$(probe "$STD" 64 hklm-read)"; grep -q '^hklm-read=PASS' <<<"$OUT" || { echo "$OUT" >&2; fail "no HKLM through a ~/.wine that links outside the home"; }
+prefix_server_env "$STD" -k || true; prefix_server_env "$STD" -w
+ok c2_home_prefix_linked_outside_the_home_uses_the_launcher
+chown -R -h root: "$OTPL"   # (-h: the hive links themselves, never the machine hives)
+OUT="$(probe "$STD" 64 hklm-read)" && { echo "$OUT" >&2; fail "a ~/.wine of another account's folder was served"; }
+grep -q '^hklm-read=PASS' <<<"$OUT" && { echo "$OUT" >&2; fail "HKLM read through another account's prefix"; }
+[ -z "$(server_pid "$STD")" ] || fail "a server runs for another account's prefix"
+chown -R -h "$STD:" "$OTPL"; rm "/home/$STD/.wine"; mv "$OTPL" "/home/$STD/.wine"
+ok c2_home_prefix_of_another_account_is_refused
+# an unelevated administrator's own server (check_server_protected looks at the standard user's)
+probe "$ADM" 64 hold >/dev/null 2>&1 & AHOLD=$!; sleep 4
+APID="$(server_pid "$ADM")"; [ -n "$APID" ] || fail "no server of $ADM"
+OUT="$(run_as "$ADM" python3 -I "$ROOT/ptrace_try.py" "$APID" 2>&1)" || fail "ptrace helper: $OUT"
+grep -q '^CONTROL_ATTACH 0 .*CONTROL_MEM 0' <<<"$OUT" && grep -qE '^TARGET_ATTACH -1 .*TARGET_MEM 13' <<<"$OUT" ||
+    fail "the administrator can trace or read the own server: $OUT"
+prefix_server_env "$ADM" -k || true; prefix_server_env "$ADM" -w; wait "$AHOLD" 2>/dev/null || true
+ok c2_administrator_cannot_read_the_own_server
+hives_660 "at the end"
+true; ); section_leave $?; fi
+
 # ---- 7. (iv) HKU well-known profiles, with elevation enforced -------------------------------------------------
 echo "--- registry (iv), elevation enforced"
 # the machine hive as it is before the enforcement and the test services are added (a reused fixture starts from it)
@@ -1325,22 +1569,55 @@ cp "$CONF" "$ROOT/sysrun.conf.orig"
 prefix_server_env "$ADM" -k || true; prefix_server_env "$ADM" -w
 grep -v '^admin_group=' "$ROOT/sysrun.conf.orig" > "$CONF"
 printf 'admin_group=sudo\nadmin_group=sudo\n' >> "$CONF"
-OUT="$(wine_as "$ADM" "$ROOT/probes/rolesprobe64.exe" token 2>&1 | tr -d '\r')" || { echo "$OUT" >&2; fail "admin_group duplicate: token probe"; }
-grep -q '^admins=absent$' <<<"$OUT" && grep -q '^elevation=1$' <<<"$OUT" && grep -q '^linked=none$' <<<"$OUT" ||
-    { echo "$OUT" >&2; fail "a repeated admin_group= line still gave the administrator token shape"; }
-ok c2_admin_group_duplicate_line_gives_standard_token_shape
-cat "$ROOT/sysrun.conf.orig" > "$CONF"
+# the launcher refuses an invalid configuration, and the plain server that starts instead cannot read the machine's
+# hives (0660, BXSRV-14): it ends, so no token of any shape is given
+OUT="$(wine_as "$ADM" "$ROOT/probes/rolesprobe64.exe" token 2>&1 | tr -d '\r')" || true
+! grep -q '^admins=enabled$' <<<"$OUT" && grep -q "cannot open the machine hive $M/system.reg" <<<"$OUT" ||
+    { echo "$OUT" >&2; fail "a repeated admin_group= line still gave a token"; }
+ok c2_admin_group_duplicate_line_gives_no_token
+# ...and a server that runs all the same (the prefix holds hives of its own, here copies of the machine's, as before
+# BXSRV-14 when the user could read them) gives the standard token shape: read_policy (accounts.c) takes an invalid
+# configuration for no administrator group. The prefix's links come back whatever way the section ends.
+ag_links_back() { local h; for h in system.reg userdef.reg; do
+    [ ! -L "/home/$ADM/.wine/$h.wexlink" ] || mv -f "/home/$ADM/.wine/$h.wexlink" "/home/$ADM/.wine/$h"; done; }
+trap 'arc=$? acmd="$BASH_COMMAND"; set +e
+      case "$arc:$acmd" in 0:*|*:exit*) ;; *) echo "FAIL: section reg_admin_group ended at a failing command: $acmd" >&2 ;; esac
+      prefix_server_env "$ADM" -k 2>/dev/null; prefix_server_env "$ADM" -w 2>/dev/null; ag_links_back
+      (exit "$arc"); section_dump' EXIT
+ag_own_hives()
+{
+    local h
+    prefix_server_env "$ADM" -k || true; prefix_server_env "$ADM" -w
+    for h in system.reg userdef.reg; do
+        mv "/home/$ADM/.wine/$h" "/home/$ADM/.wine/$h.wexlink"
+        cat "$M/$h" > "/home/$ADM/.wine/$h"; chown "$ADM:" "/home/$ADM/.wine/$h"
+    done
+}
+ag_standard_shape()   # name what
+{
+    OUT="$(wine_as "$ADM" "$ROOT/probes/rolesprobe64.exe" token 2>&1 | tr -d '\r')" || { echo "$OUT" >&2; fail "$2: token probe"; }
+    grep -q '^admins=absent$' <<<"$OUT" && grep -q '^elevation=1$' <<<"$OUT" && grep -q '^linked=none$' <<<"$OUT" ||
+        { echo "$OUT" >&2; fail "$2 gave the administrator token shape"; }
+    ok "$1"
+}
+ag_own_hives
+ag_standard_shape c2_admin_group_duplicate_line_gives_standard_token_shape "a repeated admin_group= line"
 prefix_server_env "$ADM" -k || true; prefix_server_env "$ADM" -w
+ag_links_back
+cat "$ROOT/sysrun.conf.orig" > "$CONF"
 
 # Unsafe configuration must deny administrator tokens in registry.c too, even
 # when the named group is sudo and the caller is a member of it.
 chmod 0664 "$CONF"
-OUT="$(wine_as "$ADM" "$ROOT/probes/rolesprobe64.exe" token 2>&1 | tr -d '\r')" || { echo "$OUT" >&2; fail "unsafe sysrun config: token probe"; }
-grep -q '^admins=absent$' <<<"$OUT" && grep -q '^elevation=1$' <<<"$OUT" && grep -q '^linked=none$' <<<"$OUT" ||
-    { echo "$OUT" >&2; fail "unsafe sysrun config gave the administrator token shape"; }
-ok c2_unsafe_sysrun_config_gives_standard_token_shape
-chmod 0644 "$CONF"
+OUT="$(wine_as "$ADM" "$ROOT/probes/rolesprobe64.exe" token 2>&1 | tr -d '\r')" || true
+! grep -q '^admins=enabled$' <<<"$OUT" && grep -q "cannot open the machine hive $M/system.reg" <<<"$OUT" ||
+    { echo "$OUT" >&2; fail "unsafe sysrun config still gave a token"; }
+ok c2_unsafe_sysrun_config_gives_no_token
+ag_own_hives
+ag_standard_shape c2_unsafe_sysrun_config_gives_standard_token_shape "an unsafe sysrun config"
 prefix_server_env "$ADM" -k || true; prefix_server_env "$ADM" -w
+ag_links_back
+chmod 0644 "$CONF"
 true; ); section_leave $?; fi
 
 if section reg_elev_switch; then set +e; ( section_enter
@@ -1408,7 +1685,269 @@ sleep 3
 pgrep -u "$STD" -x wineserver >/dev/null ||
     { elev_hold_evidence; fail "the user's server ended although session 0 came back with the same policy"; }
 kill "$HOLD" 2>/dev/null || true; wait "$HOLD" 2>/dev/null || true   # gone already when its session ended
+HOLD=   # reaped: the trap below must not kill a pid that may be another process's by now
 ok c2_elev_switch_relink_with_same_policy_keeps_session
+
+# BXSRV-18 (3): session 0 is back and answers, but will not link the session again (here: the record that the session's
+# id is this account's is gone, so the id is refused, R9). The server goes on serving unlinked for a bounded time only:
+# about 60 s after the first refusal it ends as on another policy, instead of backing off for ever
+# The account's records come back however the section ends (an EXIT trap, session 0 stopped), appended: ids are never
+# given twice and a later record wins, so records the restarted session 0 added meanwhile stay. A copy left by an
+# earlier run that ended before its restore is restored first, never overwritten.
+STD_UID_18="$(id -u "$STD")"
+owners_back() {
+    [ -f "$ROOT/owners.keep" ] || return 0
+    s0_stop
+    awk -v u="$STD_UID_18" '$2 == u' "$ROOT/owners.keep" >> "$M/session0.owners" && rm -f "$ROOT/owners.keep"
+    s0_start
+}
+owners_back
+trap 'orc=$? ocmd="$BASH_COMMAND"; set +e
+      case "$orc:$ocmd" in 0:*|*:exit*) ;; *) echo "FAIL: section reg_elev_switch ended at a failing command: $ocmd" >&2 ;; esac
+      [ -z "$HOLD" ] || kill "$HOLD" 2>/dev/null
+      # in a subshell: a fail() of s0_stop or s0_start must not end the trap before section_dump
+      ( owners_back ) || echo "BXSRV-18: session0.owners not restored; owners.keep kept for the next run" >&2
+      (exit "$orc"); section_dump' EXIT
+elev_hold "a refused relink"
+cp -a "$M/session0.owners" "$ROOT/owners.keep" || fail "BXSRV-18: session 0 keeps no session0.owners"
+s0_stop
+awk -v u="$STD_UID_18" '$2 != u' "$ROOT/owners.keep" > "$M/session0.owners"
+T0=$SECONDS
+s0_start
+sleep 10
+pgrep -u "$STD" -x wineserver >/dev/null ||
+    { elev_hold_evidence; fail "BXSRV-18: the user's server ended within 10 s of a refused relink (the bound is about 60 s)"; }
+for i in $(seq 1 900); do pgrep -u "$STD" -x wineserver >/dev/null || break; sleep 0.1; done
+T1=$((SECONDS - T0))
+if pgrep -u "$STD" -x wineserver >/dev/null || [ "$T1" -lt 50 ]; then
+    elev_hold_evidence; fail "BXSRV-18: the user's server, refused by session 0, ended after $T1 s (about 60 s is right)"
+fi
+echo "BXSRV-18: the refused session ended $T1 s after session 0 came back"
+grep -aq 'answered without linking this session' "$ROOT/elev-hold.log" ||
+    { elev_hold_evidence; fail "BXSRV-18: the user's server ended without the bound's line (another reason?)"; }
+kill "$HOLD" 2>/dev/null || true; wait "$HOLD" 2>/dev/null || true
+owners_back
+trap section_dump EXIT
+ok c2_relink_refused_by_session0_ends_session_after_bound
+
+# BXSRV-19: session 0 takes only ENOENT for "no file" on session0.ids and session0.owners. Any other read error (here
+# each is a directory: EISDIR) leaves the ids and owners unknown: requests are answered busy and read again, ids are not
+# handed out from 1, and a relinking session is not refused (busy is no answer: no BXSRV-18 bound) and links once the
+# files can be read. The files come back however the section ends.
+# A new logon of the same account while a session holds the prefix: the prefix moves aside (the held server goes on in
+# it) and a copy takes its place, so the logon starts a server of its own (as in the second-server check of hkcu)
+P19="/home/$STD/.wine-bxsrv19"
+second_logon() {   # LOG: a new logon of $STD in a server of its own; its output to LOG (given 60 s at most)
+    local p i
+    mv "/home/$STD/.wine" "$P19"; cp -a "$P19" "/home/$STD/.wine"
+    ( wine_as "$STD" "$ROOT/probes/probe64.exe" hold "$WINM" >"$1" 2>&1 ) & p=$!
+    for i in $(seq 1 600); do kill -0 "$p" 2>/dev/null || break; sleep 0.1; done
+    kill "$p" 2>/dev/null || true; wait "$p" 2>/dev/null || true
+}
+prefix19_back() {
+    [ -e "$P19" ] || return 0
+    run_as "$STD" env WINEPREFIX="/home/$STD/.wine" "$BUILD/server/wineserver" -k 2>/dev/null || true
+    rm -rf "/home/$STD/.wine"; mv "$P19" "/home/$STD/.wine"
+}
+ids19_back() {
+    prefix19_back
+    [ -e "$ROOT/ids19.keep" ] || [ -e "$ROOT/owners19.keep" ] || [ -n "${S0_LAB_ENV:-}" ] || return 0
+    S0_LAB_ENV=
+    s0_stop
+    for f in ids owners; do
+        [ ! -e "$ROOT/${f}19.keep" ] || { rm -rf "$M/session0.$f"; mv "$ROOT/${f}19.keep" "$M/session0.$f"; }
+    done
+    s0_start
+}
+ids19_back
+trap 'irc=$? icmd="$BASH_COMMAND"; set +e
+      case "$irc:$icmd" in 0:*|*:exit*) ;; *) echo "FAIL: section reg_elev_switch ended at a failing command: $icmd" >&2 ;; esac
+      [ -z "$HOLD" ] || { kill "$HOLD" 2>/dev/null; wait "$HOLD" 2>/dev/null; }
+      ( ids19_back ) || echo "BXSRV-19: session0.ids/owners or the prefix not restored; the .keep files stay for the next run" >&2
+      (exit "$irc"); section_dump' EXIT
+ids19_case() {   # FILE LINE [new]: FILE (ids or owners) alone unreadable; session 0 must say LINE and answer busy
+    elev_hold "unreadable session0.$1"
+    s0_stop
+    mv "$M/session0.$1" "$ROOT/${1}19.keep"; install -d -o "$S0U" -m 700 "$M/session0.$1"
+    R19="$(grep -ac 'linked again$' "$ROOT/session0.log" || true)"
+    R19LOG="$(grep -ac "$2" "$ROOT/session0.log" || true)"
+    s0_start
+    if [ "${3:-}" = new ]; then
+        # S3: a new logon meanwhile waits (busy is no answer), is not registered, and says that session 0 is busy
+        local t0=$SECONDS
+        second_logon "$ROOT/ids19-new.log"
+        echo "BXSRV-19: the new logon ended after $((SECONDS - t0)) s: $(grep -a 'wineserver: \|session 0' "$ROOT/ids19-new.log" | tr '\n' '|' | cut -c1-400)"
+        [ $((SECONDS - t0)) -ge 25 ] &&
+            grep -aq 'session 0 is busy: it cannot give out session ids now (see journalctl -u wex-session0); waiting' "$ROOT/ids19-new.log" &&
+            grep -aq 'session 0 is busy: it cannot give out session ids now (see journalctl -u wex-session0); this session was not registered' "$ROOT/ids19-new.log" &&
+            ! grep -aq 'did not register this session' "$ROOT/ids19-new.log" ||
+            { cat "$ROOT/ids19-new.log" >&2; fail "BXSRV-19: a new logon while session0.$1 is unreadable did not wait or did not say that session 0 is busy"; }
+        prefix19_back
+    else
+        sleep 15
+    fi
+    pgrep -u "$STD" -x wineserver >/dev/null && grep -aq "$2" "$ROOT/session0.log" &&
+        [ "$(grep -ac 'linked again$' "$ROOT/session0.log" || true)" = "$R19" ] ||
+        { elev_hold_evidence; fail "BXSRV-19: with session0.$1 unreadable session 0 did not answer busy (or the session ended)"; }
+    # S1: no log flood: one line for the failure however many requests came (a repeat at most once a minute)
+    local lines=$(( $(grep -ac "$2" "$ROOT/session0.log" || true) - R19LOG ))
+    echo "BXSRV-19: lines about the failure in session 0's log: $lines"
+    [ "$lines" -le 2 ] ||
+        { grep -a "$2" "$ROOT/session0.log" | tail -n 5 >&2; fail "BXSRV-19: session 0 logged the same failure at every request"; }
+    grep -a "$2" "$ROOT/session0.log" | tail -n 1
+    # readable again: the session links (the watch of session 0's socket brings the next try within a second)
+    s0_stop
+    rm -rf "$M/session0.$1"; mv "$ROOT/${1}19.keep" "$M/session0.$1"
+    s0_start
+    for i in $(seq 1 100); do [ "$(grep -ac 'linked again$' "$ROOT/session0.log" || true)" -gt "$R19" ] && break; sleep 0.1; done
+    [ "$(grep -ac 'linked again$' "$ROOT/session0.log" || true)" -gt "$R19" ] && pgrep -u "$STD" -x wineserver >/dev/null ||
+        { elev_hold_evidence; fail "BXSRV-19: the session did not link again once session0.$1 could be read"; }
+    kill "$HOLD" 2>/dev/null || true; wait "$HOLD" 2>/dev/null || true; HOLD=
+}
+ids19_case ids 'cannot read session0.ids: Is a directory' new
+ids19_case owners 'cannot read session0.owners: Is a directory'
+ok c2_unreadable_id_files_answer_busy_and_relink_later
+
+# S2: the account's cap has a status of its own: a new logon over it gives up at once and says why (it used to wait
+# 30 s on "busy" and then say that session 0 did not register it). The lab build lowers the cap to 1 for this
+# (the lab suite only: the normal build has no lab hooks; the binary tells, as a lab run's control socket can stay)
+if ! grep -aq 'x0lab: at most %u sessions per account' "$BUILD/server/wineserver"; then
+    echo "BXSRV-19: c2_session_cap_refuses_a_new_logon_at_once skipped: not the lab build (it runs in the lab suite)"
+else
+S0_LAB_ENV=WEX_X0LAB_MAX_SESSIONS=1
+s0_stop; s0_start
+grep -aq 'x0lab: at most 1 sessions per account' "$ROOT/session0.log" ||
+    fail "BXSRV-19: the lab build's session 0 did not take the lab's cap"
+# the account's session must be linked when the second logon asks: a server left from the cases above would still be
+# relinking (its backoff), so it ends first and the hold registers a new one
+run_as "$STD" env WINEPREFIX="/home/$STD/.wine" "$BUILD/server/wineserver" -k 2>/dev/null || true
+for i in $(seq 1 100); do [ -z "$(server_pid "$STD")" ] && break; sleep 0.1; done
+[ -z "$(server_pid "$STD")" ] || fail "BXSRV-19: the account's server from the cases above did not end"
+elev_hold "the account's cap"
+T19=$SECONDS
+second_logon "$ROOT/cap19-new.log"
+echo "BXSRV-19: the logon over the cap ended after $((SECONDS - T19)) s: $(grep -a 'wineserver: \|session 0' "$ROOT/cap19-new.log" | tr '\n' '|' | cut -c1-300)"
+[ $((SECONDS - T19)) -lt 15 ] &&
+    grep -aq 'session 0 refused this session: this account has the most sessions it may have (1)' "$ROOT/cap19-new.log" &&
+    ! grep -aq 'session 0 is busy\|waiting for session 0' "$ROOT/cap19-new.log" ||
+    { cat "$ROOT/cap19-new.log" >&2; fail "BXSRV-19: a logon over the account's cap did not end at once with the cap's message"; }
+pgrep -u "$STD" -x wineserver >/dev/null || { elev_hold_evidence; fail "BXSRV-19: the account's first session ended"; }
+prefix19_back
+kill "$HOLD" 2>/dev/null || true; wait "$HOLD" 2>/dev/null || true; HOLD=
+ids19_back
+ok c2_session_cap_refuses_a_new_logon_at_once
+fi
+trap section_dump EXIT
+
+# BXSRV-18 (1): a change of the switch takes a restart. Session 0 records the value it fixed (session0.elevation); root's
+# step after its start (wex-session0-switch, wex-session0-services.service) ends the launcher-started servers older than
+# this session 0 when the value differs from the one root applied last. Here no logind session holds the servers, so the
+# step ends the server itself; the "applied" record is the test's own file.
+# However these checks end, the holding probe and its server go and the test's "applied" file is removed (a probe left
+# running would hold the std account's server into later sections, the B306 class).
+SWITCH_APPLIED="$ROOT/switch.applied"
+trap 'src=$? scmd="$BASH_COMMAND"; set +e
+      case "$src:$scmd" in 0:*|*:exit*) ;; *) echo "FAIL: section reg_elev_switch ended at a failing command: $scmd" >&2 ;; esac
+      [ -z "$HOLD" ] || { kill "$HOLD" 2>/dev/null; wait "$HOLD" 2>/dev/null; }
+      pkill -u "$STD" -x wineserver 2>/dev/null; rm -f "$SWITCH_APPLIED"
+      (exit "$src"); section_dump' EXIT
+S0PID() { pgrep -o -u "$S0U" -x wineserver; }
+switch_step() {
+    WEX_MACHINE_ROOT="$M" WEX_SWITCH_APPLIED="$SWITCH_APPLIED" WEX_SWITCH_NO_LOGIND=1 WEX_SESSION0_PID="$(S0PID)" \
+        bash "$SRC/scripts/wex-session0-switch.sh" 2>&1
+}
+# "VALUE PID STARTTIME": off, session 0's pid and start time (field 22 of its stat)
+REC="$(cat "$M/session0.elevation" 2>/dev/null)"
+P="$(S0PID)"; ST="$(cut -d' ' -f22 < <(sed 's/^.*) //; s/^/x x /' "/proc/$P/stat"))"
+[ "$REC" = "0 $P $ST" ] && [ "$(stat -c %U:%a "$M/session0.elevation")" = "$S0U:644" ] ||
+    { ls -l "$M/session0.elevation" >&2; echo "record [$REC], session 0 [$P $ST]" >&2; fail "BXSRV-18: session 0 did not record the switch it fixed (off)"; }
+ok c2_session0_records_the_fixed_switch
+echo "BXSRV-18: the record's directory: $(stat -c '%U:%G %a' "$M"), the record: $(stat -c '%U:%G %a' "$M/session0.elevation")"
+# a session older than session 0 (it relinked after a restart with the same value)
+elev_hold "root's switch step"
+s0_stop; s0_start
+sleep 3
+pgrep -u "$STD" -x wineserver >/dev/null || { elev_hold_evidence; fail "BXSRV-18: the session did not survive a restart with the same value"; }
+echo 0 > "$SWITCH_APPLIED"
+OUT="$(switch_step)"
+sleep 1
+pgrep -u "$STD" -x wineserver >/dev/null && ! grep -q 'ended' <<<"$OUT" ||
+    { echo "$OUT" >&2; elev_hold_evidence; fail "BXSRV-18: root's step ended a session although the switch did not change"; }
+ok c2_switch_step_same_value_keeps_sessions
+echo 1 > "$SWITCH_APPLIED"   # root applied "on" last: session 0 came back with "off"
+OUT="$(switch_step)"
+grep -q 'the elevation switch is off (it was on)' <<<"$OUT" && grep -q "ended the server .* of uid $(id -u "$STD")" <<<"$OUT" &&
+    user_server_gone "$STD" && [ "$(cat "$SWITCH_APPLIED")" = 0 ] ||
+    { echo "$OUT" >&2; elev_hold_evidence; fail "BXSRV-18: root's step did not end the session that ran under the old switch"; }
+kill "$HOLD" 2>/dev/null || true; wait "$HOLD" 2>/dev/null || true; HOLD=
+echo "$OUT"
+ok c2_switch_step_ends_older_sessions_on_a_change
+# a session that started after session 0 took the new value: it stays
+elev_hold "a session newer than session 0"
+echo 1 > "$SWITCH_APPLIED"
+OUT="$(switch_step)"
+sleep 1
+pgrep -u "$STD" -x wineserver >/dev/null && ! grep -q 'ended' <<<"$OUT" ||
+    { echo "$OUT" >&2; elev_hold_evidence; fail "BXSRV-18: root's step ended a session newer than session 0"; }
+ok c2_switch_step_keeps_newer_sessions
+# a record that is not this session 0 process's (an earlier run's, here written by session 0's account) ends nothing
+# and makes the applied value unknown, so that a later ordinary restart ends nothing either
+cp "$M/session0.elevation" "$ROOT/elevation.keep"
+runuser -u "$S0U" -- sh -c 'printf "1 1 1\n" > "$1"' _ "$M/session0.elevation"
+echo 0 > "$SWITCH_APPLIED"
+OUT="$(switch_step)"
+runuser -u "$S0U" -- sh -c 'cat "$2" > "$1"' _ "$M/session0.elevation" "$ROOT/elevation.keep"; rm -f "$ROOT/elevation.keep"
+sleep 1
+grep -q 'not this session 0 process' <<<"$OUT" && [ ! -e "$SWITCH_APPLIED" ] && pgrep -u "$STD" -x wineserver >/dev/null ||
+    { echo "$OUT" >&2; ls -l "$SWITCH_APPLIED" >&2; fail "BXSRV-18: root's step acted on a record that is not this session 0's"; }
+ok c2_switch_step_untrusted_record_ends_nothing
+kill "$HOLD" 2>/dev/null || true; wait "$HOLD" 2>/dev/null || true; HOLD=
+# Which session goes: the suite has no logind sessions, so a fake loginctl answers for "session 9", in which the step
+# is told every server is (WEX_LOGINCTL, WEX_SWITCH_SESSION); it logs the sessions it is asked to end and ends none.
+# F1: the session belongs to another account (the std server was started from the admin's terminal with sudo): only
+# the server ends. F2: the std user's own session whose type is not set, from xrdp's PAM service: the session ends
+# (here the step then kills the server, which the fake session did not take with it).
+cat > "$ROOT/fake-loginctl" <<'EOF'
+#!/bin/sh
+case "$1" in
+    show-session)
+        case "$3" in User) echo "$FAKE_USER" ;; Type) echo "$FAKE_TYPE" ;; Seat) echo "$FAKE_SEAT" ;; Service) echo "$FAKE_SERVICE" ;; esac ;;
+    terminate-session) echo "terminate $2" >> "$FAKE_LOG" ;;
+esac
+EOF
+chown root:root "$ROOT/fake-loginctl"; chmod 755 "$ROOT/fake-loginctl"   # the step honours only root's own hook
+echo "BXSRV-18: hook directories: $(stat -c '%n %U %a' /var/lib "$ROOT" | tr '\n' ' ')"
+switch_case() {   # LABEL USER TYPE SEAT SERVICE: an older std session, then root's step with the fake session 9
+    elev_hold "$1"
+    s0_stop; s0_start
+    sleep 3
+    pgrep -u "$STD" -x wineserver >/dev/null || { elev_hold_evidence; fail "BXSRV-18 ($1): the session did not survive a restart with the same value"; }
+    echo 1 > "$SWITCH_APPLIED"; : > "$ROOT/fake-loginctl.log"
+    OUT="$(WEX_MACHINE_ROOT="$M" WEX_SWITCH_APPLIED="$SWITCH_APPLIED" WEX_SESSION0_PID="$(S0PID)" \
+        WEX_LOGINCTL="$ROOT/fake-loginctl" WEX_SWITCH_SESSION=9 FAKE_LOG="$ROOT/fake-loginctl.log" \
+        FAKE_USER="$2" FAKE_TYPE="$3" FAKE_SEAT="$4" FAKE_SERVICE="$5" bash "$SRC/scripts/wex-session0-switch.sh" 2>&1)"
+    echo "$OUT"
+}
+switch_case "F1, another account's session" "$(id -u "$ADM")" x11 seat0 lightdm
+[ ! -s "$ROOT/fake-loginctl.log" ] && grep -q "ended the server .* of uid $(id -u "$STD") (in session 9: the session of uid $(id -u "$ADM"))" <<<"$OUT" &&
+    user_server_gone "$STD" ||
+    { cat "$ROOT/fake-loginctl.log" >&2; elev_hold_evidence; fail "BXSRV-18 F1: root's step ended a session of another account for the std user's server"; }
+kill "$HOLD" 2>/dev/null || true; wait "$HOLD" 2>/dev/null || true; HOLD=
+ok c2_switch_step_never_ends_another_accounts_session
+switch_case "F2, a session without a type" "$(id -u "$STD")" unspecified "" xrdp-sesman
+grep -qx 'terminate 9' "$ROOT/fake-loginctl.log" && grep -q 'ended the graphical session 9 of uid' <<<"$OUT" && user_server_gone "$STD" ||
+    { cat "$ROOT/fake-loginctl.log" >&2; elev_hold_evidence; fail "BXSRV-18 F2: root's step did not end the user's own session whose type is not set"; }
+kill "$HOLD" 2>/dev/null || true; wait "$HOLD" 2>/dev/null || true; HOLD=
+ok c2_switch_step_ends_own_session_without_type
+# a hook that others could have changed (here world writable) is ignored: root does not run it
+chmod 0757 "$ROOT/fake-loginctl"
+OUT="$(WEX_MACHINE_ROOT="$M" WEX_SWITCH_APPLIED="$SWITCH_APPLIED" WEX_SESSION0_PID="$(S0PID)" \
+    WEX_LOGINCTL="$ROOT/fake-loginctl" WEX_SWITCH_SESSION=9 bash "$SRC/scripts/wex-session0-switch.sh" 2>&1)"
+grep -q "ignoring WEX_LOGINCTL=$ROOT/fake-loginctl" <<<"$OUT" ||
+    { echo "$OUT" >&2; fail "BXSRV-18: root's step honoured a loginctl hook that others can write"; }
+ok c2_switch_step_ignores_unsafe_hooks
+rm -f "$SWITCH_APPLIED" "$ROOT/fake-loginctl" "$ROOT/fake-loginctl.log"
+trap section_dump EXIT
 
 # back to enforced, as the next sections need it
 s0_run reg add 'HKLM\Software\Wine\Elevation' /v Helper /t REG_SZ /d 'C:\windows\system32\consent.exe' /f >/dev/null
@@ -1619,6 +2158,13 @@ for u in $C3_USERS; do
         OUT="$(sys_probe "$u" 64 token)" || { echo "$OUT" >&2; fail "stand-in token"; }
         grep -q '^user=S-1-5-18$' <<<"$OUT" && grep -q '^integrity=16384$' <<<"$OUT" || { echo "$OUT" >&2; fail "the verified system program has no SYSTEM token"; }
         ok c3_verified_system_image_gets_system_token
+
+        # -- SYSTEM's HKCU in this session (HKU\S-1-5-18 of the user's own server, BXSRV-10): its programs use it; the user
+        # can read it as on Windows, but not where Wine keeps saved credentials and private keys
+        for arch in 64 32; do
+            expect_spass "c3_system_program_uses_its_own_hkcu_$arch" "$u" "$arch" hkcu-secret
+            expect_rpass "c3_user_cannot_read_secrets_in_the_service_accounts_hkcu_$arch" "$u" "$arch" hku-private
+        done
 
         # -- the three tokens of the request, and the request is only for the system role
         for arch in 64 32; do
@@ -1928,6 +2474,32 @@ el_up "$ADM"
 for arch in 64 32; do
     bp "c4_shipping_broker_no_prompt_policy_elevates_admin_$arch" "$ADM" "$arch" run "$(winpath /home/$ADM/wexel/p$arch.exe)" 0 "$(winpath $EL/out.ship)" -
 done
+# the machine's own variables come from the machine, whatever the user has put in HKCU\Environment; the user's other
+# variables apply, as on Windows. (The block is built from the hive of the server's start: hence the new session.)
+ev_set() { for a in system32 syswow64; do   # label: the elevated cmd's variables, both widths
+    OUT="$(bprobe "$ADM" 64 runcmd "C:\\windows\\$a\\cmd.exe" "/c set > $(winpath "$EL/env.$1.$a")" 0)" || true
+    grep -q '^runcmd=PASS' <<<"$OUT" || { echo "$OUT" >&2; fail "the elevated set ($1, $a) did not run"; }
+    tr -d '\r' < "$EL/env.$1.$a" | sort > "$ROOT/env.$1.$a"; done; }
+EVN=(SystemRoot SystemDrive windir ComSpec ProgramFiles 'ProgramFiles(x86)' ProgramW6432 CommonProgramFiles
+     'CommonProgramFiles(x86)' CommonProgramW6432 ProgramData ALLUSERSPROFILE)
+ev_set before
+for v in "${EVN[@]}" PATHEXT WexOwn WEXELEVATE_DOC_NONE; do
+    wine_as "$ADM" reg add 'HKCU\Environment' /v "$v" /d 'C:\wexplanted' /f >/dev/null 2>&1 || fail "HKCU\\Environment $v"
+done
+el_down "$ADM"; el_up "$ADM"
+ev_set after
+for a in system32 syswow64; do
+    for v in "${EVN[@]}"; do
+        B="$(grep -iF "$v=" "$ROOT/env.before.$a" | awk -v n="$v=" 'index(tolower($0), tolower(n)) == 1')"
+        A="$(grep -iF "$v=" "$ROOT/env.after.$a" | awk -v n="$v=" 'index(tolower($0), tolower(n)) == 1')"
+        [ -n "$B" ] && [ "$A" = "$B" ] || fail "$a: the elevated process has [$A], not the machine's [$B]"
+    done
+    grep -qix 'WexOwn=C:\\wexplanted' "$ROOT/env.after.$a" && grep -qix 'PATHEXT=C:\\wexplanted' "$ROOT/env.after.$a" ||
+        { cat "$ROOT/env.after.$a" >&2; fail "$a: the user's other variables are not in the elevated process"; }
+    ! grep -qi '^WEXELEVATE_DOC_' "$ROOT/env.after.$a" || fail "$a: a WEXELEVATE_DOC_ variable of the user's reached the elevated process"
+done
+for v in "${EVN[@]}" PATHEXT WexOwn WEXELEVATE_DOC_NONE; do wine_as "$ADM" reg delete 'HKCU\Environment' /v "$v" /f >/dev/null 2>&1 || fail "HKCU\\Environment $v: delete"; done
+ok c4_users_environment_key_does_not_move_the_machines_variables
 el_down "$ADM"
 rm -f "$EL/out.ship"
 el_up "$STD"
@@ -4904,7 +5476,10 @@ for u in "$ADM" "$STD"; do
 done
 true; ); section_leave $?; fi
 
-bprobe_f() { local out="$1" u="$2" arch="$3"; shift 3; wine_as "$u" "$ROOT/probes/wexelevate_probe$arch.exe" "$@" > "$out.raw" 2>&1; local rc=$?; tr -d '\r' < "$out.raw" > "$out"; return $rc; }   # to a file: a program the probe starts can keep explorer.exe, which inherits the descriptor, alive, and a pipe would never end
+# to a file: a program the probe starts can keep explorer.exe, which inherits the descriptor, alive, and a pipe would never
+# end. "|| rc=$?": a failing probe must not end the function (errexit) before the cleaned copy is written (1241: c7_msi's
+# reason was lost because msi.log was never made)
+bprobe_f() { local out="$1" u="$2" arch="$3" rc=0; shift 3; wine_as "$u" "$ROOT/probes/wexelevate_probe$arch.exe" "$@" > "$out.raw" 2>&1 || rc=$?; tr -d '\r' < "$out.raw" > "$out"; return $rc; }
 cp_case()   # name user probe-arch verb image expect action(approve|cancel|none) elevation|- [extra]
 {
     local name="$1" u="$2" arch="$3" verb="$4" img="$5" expect="$6" action="$7" elev="$8" extra="${9:-}" shown
@@ -5078,12 +5653,13 @@ msi_case()   # name msi action(approve|none) expected-result
     run_as "$ADM" cp "$MS/$pkg.msi" "/home/$ADM/wexel/$pkg.msi"
     bprobe_f "$ROOT/msi.log" "$ADM" 64 msi "$(winpath /home/$ADM/wexel/$pkg.msi)" "" "$expect" "$(winpath /home/$ADM/wextmp)" & CPP=$!
     if [ "$action" != none ]; then
-        shown="$(wait_shown)" || { cat "$ROOT/msi.log" >&2; fail "$name: no consent window"; }
+        # (the probe is still running: what it said so far is in msi.log.raw)
+        shown="$(wait_shown)" || { tr -d '\r' < "$ROOT/msi.log.raw" >&2 || true; fail "$name: no consent window"; }
         grep -qF 'msiexec.exe' "$shown" && grep -qF "$pkg.msi" "$shown" || { cat "$shown" >&2; fail "$name: the window does not show msiexec and the package"; }
         touch "${shown%.shown}.$action"
     fi
-    wait "$CPP" || { cat "$ROOT/msi.log" >&2; fail "$name"; }
-    grep -q '^msi=PASS' "$ROOT/msi.log" || { cat "$ROOT/msi.log" >&2; fail "$name: no PASS"; }
+    wait "$CPP" || { tr -d '\r' < "$ROOT/msi.log.raw" >&2 || true; fail "$name"; }
+    grep -q '^msi=PASS' "$ROOT/msi.log" || { tr -d '\r' < "$ROOT/msi.log.raw" >&2 || true; fail "$name: no PASS"; }
 }
 el_up "$ADM"
 msi_case c7_msi_per_machine_install_asks_once machine approve 0
@@ -5099,6 +5675,89 @@ rm -rf "$M/drive_c/windows/Installer"
 msi_case c7_msi_per_user_install_does_not_elevate peruser none 1627
 [ -z "$(ls "$EL"/consent.*.shown 2>/dev/null)" ] || fail "the per-user MSI asked for consent"
 ok c7_msi_per_user_install_does_not_elevate_and_asks_nothing
+# B221: the elevated process's TEMP and TMP. With the requester's profile registered (at the start), TEMP is under its
+# own profile; with its ProfileList entry gone, the broker gives the Windows directory's temp and logs why (before,
+# TEMP stayed the unexpanded %USERPROFILE%\AppData\Local\Temp and every elevated installer failed with 1627)
+el_temp_case()   # name expected-TEMP-prefix
+{
+    local name="$1" want="$2" shown t lt lw
+    el_clean
+    run_as "$ADM" cp "$ROOT/probes/wexelevate_probe64.exe" "/home/$ADM/wexel/tc.exe"
+    bprobe_f "$ROOT/tc.log" "$ADM" 64 run "$(winpath /home/$ADM/wexel/tc.exe)" 0 "$(winpath $EL/out.tc)" - & CPP=$!
+    shown="$(wait_shown)" || { tr -d '\r' < "$ROOT/tc.log.raw" >&2 || true; fail "$name: no consent window"; }
+    touch "${shown%.shown}.approve"
+    wait "$CPP" || { tr -d '\r' < "$ROOT/tc.log.raw" >&2 || true; fail "$name"; }
+    t="$(el_fact "$EL/out.tc" temp)"
+    echo "$name: elevated temp=$t tmp=$(el_fact "$EL/out.tc" tmp) userprofile=$(el_fact "$EL/out.tc" userprofile)"
+    lt="${t,,}"; lw="${want,,}"
+    [ -n "$t" ] && [ "${lt#"$lw"}" != "$lt" ] || { cat "$EL/out.tc" >&2; fail "$name: TEMP is \"$t\", not under $want"; }
+    [ "$(el_fact "$EL/out.tc" tmp)" = "$t" ] || { cat "$EL/out.tc" >&2; fail "$name: TMP differs from TEMP"; }
+}
+B221_FALLBACK_LOG='is not an existing folder (is the profile in ProfileList?)'
+if [ "${WEX_B221_NO_PROFILES:-0}" = 1 ]; then
+    el_temp_case c7_msi_unregistered_profile_temp_falls_back 'C:\windows\temp'
+    grep -qF "$B221_FALLBACK_LOG" "$EL/broker.log" || { cat "$EL/broker.log" >&2; fail "the broker did not log the TEMP fallback"; }
+    ok c7_msi_unregistered_profile_temp_falls_back
+else
+    # B303: the broker creates no folder of the token's block, and the elevated process runs in the machine root, where
+    # the fixture has no C:\users\<requester>\AppData\Local\Temp (nothing provisions it there): TEMP is then the
+    # Windows directory's temp. Where the folder exists, TEMP stays the profile's.
+    if [ -d "$M/drive_c/users/$ADM/AppData/Local/Temp" ]; then
+        el_temp_case c7_msi_elevated_temp_with_the_profile_registered "C:\\users\\$ADM\\"
+        ! grep -qF "$B221_FALLBACK_LOG" "$EL/broker.log" 2>/dev/null || { cat "$EL/broker.log" >&2; fail "the broker fell back with the profile's temp present"; }
+    else
+        el_temp_case c7_msi_elevated_temp_with_the_profile_registered 'C:\windows\temp'
+        [ "$(el_fact "$EL/out.tc" userprofile)" = "C:\\users\\$ADM" ] || { cat "$EL/out.tc" >&2; fail "USERPROFILE is not the requester's profile"; }
+        [ ! -e "$M/drive_c/users/$ADM/AppData/Local/Temp" ] || fail "B303: the broker created the profile's temp"
+    fi
+    ok c7_msi_elevated_temp_with_the_profile_registered
+    # F3 (the fallback and its log line) runs as WEX_B221_NO_PROFILES=1 in its own suite run: removing the entry
+    # through session 0 in mid-session does not reach the broker: ProfileList is a per-session machine key
+    # (WEX_SESSION_MACHINE_KEYS, wex_session0.h), which the user's server loads only at its start (B302)
+
+    # B303: the user writes TEMP and TMP (HKCU\Environment); the privileged broker creates no folder such a path names
+    # (the server would make it with the user's uid: a folder the user owns inside a protected tree). The values go
+    # into user.reg while the user's server is down (it reads HKCU\Environment only at its start, BSID-3); user.reg is
+    # put back afterwards. A missing folder in system32, and one behind a link in the user's own directory, give the
+    # Windows directory's temp and create nothing; an existing folder of the user's is kept.
+    b303_temp()   # Windows path for TEMP and TMP
+    {
+        local v="${1//\\/\\\\}"
+        el_down "$ADM"
+        V="$v" awk 'BEGIN { v = ENVIRON["V"] }
+            /^\[/ { if (env) { print "\"TEMP\"=\"" v "\""; print "\"TMP\"=\"" v "\"" } env = ($1 == "[Environment]") }
+            env && /^"(TEMP|TMP)"=/ { next }
+            { print }
+            END { if (env) { print "\"TEMP\"=\"" v "\""; print "\"TMP\"=\"" v "\"" } }' \
+            "$ROOT/b303-user.reg" > "/home/$ADM/.wine/user.reg" || fail "B303: cannot write user.reg"
+        grep -c '^\[Environment\]' "/home/$ADM/.wine/user.reg" | grep -qx 1 || fail "B303: user.reg has no [Environment]"
+        el_up "$ADM"
+    }
+    cp -p "/home/$ADM/.wine/user.reg" "$ROOT/b303-user.reg"
+    SYS32="$M/drive_c/windows/system32"
+    rm -rf "$SYS32/wexb303a" "$SYS32/wexb303b"
+    b303_temp 'C:\windows\system32\wexb303a'
+    el_temp_case c7_msi_b303_missing_system32_temp_falls_back 'C:\windows\temp'
+    grep -qF "$B221_FALLBACK_LOG" "$EL/broker.log" || { cat "$EL/broker.log" >&2; fail "B303: the fallback was not logged"; }
+    # the profile's temp is absent in this fixture, so the fallback alone proves nothing: the log must name the set path
+    grep -qF 'TEMP (C:\windows\system32\wexb303a)' "$EL/broker.log" || { cat "$EL/broker.log" >&2; fail "B303: the broker did not see the TEMP that was set"; }
+    [ ! -e "$SYS32/wexb303a" ] || { ls -ld "$SYS32/wexb303a" >&2; fail "B303: the broker created the user's TEMP in system32"; }
+    ok c7_msi_b303_missing_system32_temp_falls_back_and_creates_nothing
+    run_as "$ADM" ln -sfn "$SYS32" "/home/$ADM/wexel/b303link"
+    b303_temp "Z:\\home\\$ADM\\wexel\\b303link\\wexb303b"
+    el_temp_case c7_msi_b303_temp_through_a_link_falls_back 'C:\windows\temp'
+    grep -qF "TEMP (Z:\\home\\$ADM\\wexel\\b303link\\wexb303b)" "$EL/broker.log" || { cat "$EL/broker.log" >&2; fail "B303: the broker did not see the TEMP that was set (link)"; }
+    [ ! -e "$SYS32/wexb303b" ] || { ls -ld "$SYS32/wexb303b" >&2; fail "B303: the broker created a folder through the user's link"; }
+    rm -f "/home/$ADM/wexel/b303link"
+    ok c7_msi_b303_temp_through_a_link_falls_back_and_creates_nothing
+    run_as "$ADM" mkdir -p "/home/$ADM/wexel/b303tmp"
+    b303_temp "Z:\\home\\$ADM\\wexel\\b303tmp"
+    el_temp_case c7_msi_b303_existing_user_temp_is_kept "Z:\\home\\$ADM\\wexel\\b303tmp"
+    ok c7_msi_b303_existing_user_temp_is_kept
+    el_down "$ADM"
+    cp -p "$ROOT/b303-user.reg" "/home/$ADM/.wine/user.reg"
+    el_up "$ADM"
+fi
 el_down "$ADM"
 true; ); section_leave $?; fi
 
@@ -5320,6 +5979,44 @@ el_down "$ADM"
 [ -z "$(s0q "$STD" std)" ] && [ -z "$(s0q "$STD" admlimited)" ] || fail "a refused write is in session 0"
 ok st_standard_user_sees_the_elevated_write_without_a_restart
 el_down "$STD"
+# BXSRV-6 (docs/GENERIC_ACES.md): the access check of a process and a thread compares what was asked for, and adds the rights
+# that others imply to what it granted. The probe's rows are those of Windows 11; a duplicate asked for with MAXIMUM_ALLOWED
+# (2000000) is left out, Windows gives a handle without rights there
+ir_rows() { tr -d '\r' | sed '/^duplicate /s/ 2000000=[0-9a-f]*$//'; }
+IRW="$(sed -n '/^==== Windows 11, standard user: probe-implied-rights/,/^$/p' "$SRC/docs/probe-results/generic-aces-20261216.txt" | sed '1d;/^$/d' | ir_rows)"
+[ "$(grep -c . <<< "$IRW")" = 24 ] || fail "BXSRV-6: Windows' rows are not there"
+# BXSRV-1 (the same document): a DACL given to an object is stored as Windows stores it, 20 types, given at creation and set
+# later. Left out: files and mailslots, whose descriptors are made from the mode, a key, which gets two entries for an
+# inheritable one (B46), and the control flags, where a token's differ
+ga_rows() { tr -d '\r' | sed 's/ control [0-9a-f]*//' |
+    awk '/^[^ ]/ { skip = /^(file|key|mailslot):/; was = $0; sub( /^[^:]*:/, "", was ) }
+         /^  set: / && substr( $0, 7 ) == was { $0 = "  set: the same" }  !skip'; }
+GAW="$(sed -n '/^==== Windows 11, standard user: probe-generic-aces/,/^$/p' "$SRC/docs/probe-results/generic-aces-20261216.txt" | sed '1d;/^$/d' | ga_rows)"
+[ "$(grep -c . <<< "$GAW")" = 40 ] || fail "BXSRV-1: Windows' rows are not there"
+for b in 64 32; do
+    CC=x86_64-w64-mingw32-gcc; [ $b = 64 ] || CC=i686-w64-mingw32-gcc
+    $CC -O2 -Wall -Wno-format -D_WIN32_WINNT=0x0601 -o "$ROOT/probes/implied$b.exe" "$SRC/scripts/probe-implied-rights.c" -ladvapi32 -lntdll ||
+        fail "BXSRV-6: cannot build the probe ($b)"
+    $CC -O2 -Wall -Wno-format -D_WIN32_WINNT=0x0601 -o "$ROOT/probes/generic$b.exe" "$SRC/scripts/probe-generic-aces.c" -ladvapi32 -lntdll ||
+        fail "BXSRV-1: cannot build the probe ($b)"
+    chmod 755 "$ROOT/probes/implied$b.exe" "$ROOT/probes/generic$b.exe"
+    for w in user session0; do
+        if [ $w = user ]; then GOT="$(as_wine "$STD" "$ROOT/probes/implied$b.exe" | ir_rows)"
+        else GOT="$(s0_wine "$ROOT/probes/implied$b.exe" | ir_rows)"; fi
+        [ "$GOT" = "$IRW" ] || { diff <(echo "$IRW") <(echo "$GOT") >&2 || true; fail "BXSRV-6: $w, $b-bit: not Windows' rights"; }
+        if [ $w = user ]; then GOT="$(as_wine "$STD" "$ROOT/probes/generic$b.exe" | ga_rows)"
+        else GOT="$(s0_wine "$ROOT/probes/generic$b.exe" | ga_rows)"; fi
+        [ "$GOT" = "$GAW" ] || { diff <(echo "$GAW") <(echo "$GOT") >&2 || true; fail "BXSRV-1: $w, $b-bit: not stored as on Windows"; }
+    done
+    # a limited program still lists the processes, opens each of its own user's and reads its image's name
+    GOT="$(as_wine "$STD" "$ROOT/probes/implied$b.exe" list)"
+    [ "${WEX_BXSRV6_SHOW:-0}" != 1 ] || { echo "bxsrv6 list $b"; echo "$GOT"; }
+    grep -q '^services.exe: ' <<< "$GOT" && grep -q "^implied$b.exe: 1000=1000 400=1400 401=1401 image=ok\$" <<< "$GOT" ||
+        { echo "$GOT" >&2; fail "BXSRV-6: a standard user's list of processes ($b-bit)"; }
+done
+el_down "$STD"
+ok st_implied_rights_are_added_after_the_access_check_as_on_windows
+ok st_generic_rights_of_a_dacl_are_stored_as_on_windows
 true; ); section_leave $?; fi
 if section s0_hive; then set +e; ( section_enter
 # T4a: session 0 holds the user's own hive and sends it back to the user's server, which writes user.reg
@@ -5338,6 +6035,86 @@ grep -q '^"v"="std-hkcu"' "/home/$STD/.wine/user.reg" || fail "T4a: user.reg doe
     fail "T4a: the value is not there in the next session"
 el_down "$STD"
 ok st_user_hive_held_by_session0_and_written_to_user_reg
+# BXSRV-9: the server's own copy of the hive is the one of its start. Once session 0 has had the hive it is never saved:
+# it would undo the HKCU changes of the session. A write through HKU\<SID> went to that copy and made it dirty before the
+# routing of docs/REGISTRY_HKU_ROUTING.md (s0_hku); a start without a user.reg still does.
+OCREG="/home/$STD/.wine/user.reg"
+OCSID="$(wine_as "$STD" "$ROOT/probes/tierprobe64.exe" whoami 2>/dev/null | tr -d '\r' | sed -n 's/^user=//p')"
+[[ "$OCSID" == S-1-5-21-* ]] || fail "BXSRV-9: no SID of $STD: [$OCSID]"
+oc_value() { as_wine "$STD" reg query "HKCU\\Software\\$1" /v v | awk '$1 == "v" { print $NF }'; }
+oc_on_disk() { grep -q "^\"v\"=\"$1\"" "$OCREG"; }
+oc_gone()   # the user's server has ended by itself or by a signal
+{
+    local i
+    for i in $(seq 1 300); do [ -n "$(server_pid "$STD")" ] || return 0; sleep 0.1; done
+    fail "BXSRV-9: the server of $STD did not end ($1)"
+}
+el_down "$STD"
+for end in kill:system32 term:syswow64 alone:system32; do
+    way=${end%%:*}; reg="C:\\windows\\${end#*:}\\reg.exe"
+    wine_as "$STD" "$reg" add "HKCU\\Software\\WexOld$way" /v v /d "kept-$way" /f >/dev/null 2>&1 || fail "BXSRV-9 $way: the HKCU write"
+    wine_as "$STD" "$reg" add "HKU\\$OCSID\\Software\\WexOldHku" /v v /d "$way" /f >/dev/null 2>&1 || fail "BXSRV-9 $way: the HKU write"
+    case $way in
+        kill) el_down "$STD" ;;
+        term) pkill -TERM -u "$STD" -x wineserver || fail "BXSRV-9 term: no server to end"; oc_gone $way ;;
+        alone) oc_gone $way ;;
+    esac
+    oc_on_disk "kept-$way" || fail "BXSRV-9: after a write through HKU the server's end ($way) saved its old copy over the session's HKCU changes"
+    [ "$(oc_value "WexOld$way")" = "kept-$way" ] || fail "BXSRV-9 $way: the HKCU value is not there in the next session"
+    el_down "$STD"
+done
+ok st_old_copy_of_the_user_hive_is_not_saved_at_the_exit
+# a new account: there is no user.reg, so the server's own branch is not clean at the start
+cp -p "$OCREG" "$ROOT/bxsrv9.reg"; rm "$OCREG"
+wine_as "$STD" reg add 'HKCU\Software\WexOldNew' /v v /d first-session /f >/dev/null 2>&1 || fail "BXSRV-9: the first HKCU write without a user.reg"
+el_down "$STD"
+oc_on_disk first-session || fail "BXSRV-9: the settings of an account's first session are lost at the server's exit"
+[ "$(oc_value WexOldNew)" = first-session ] || fail "BXSRV-9: the first session's value is not there in the next one"
+el_down "$STD"
+ok st_first_session_without_a_user_hive_is_saved
+# the changes made here before the hand-over cannot be saved (the name is a link into a directory that does not exist):
+# the hive is not given, and it is once the save works, with the changes. A program that opened HKCU before that keeps the
+# old copy and writes to it afterwards, through a key it already has open; its RegFlushKey must not save that copy either
+rm "$OCREG"; ln -s "/home/$STD/no-such-directory/user.reg" "$OCREG"
+el_up "$STD"
+wine_as "$STD" reg add 'HKCU\Software\WexOldLocal' /v v /d before-the-hand-over /f >/dev/null 2>&1 || fail "BXSRV-9: the local HKCU write"
+OCF="$ROOT/bxsrv9-late.out"; rm -f "$OCF"
+wine_as "$STD" "$ROOT/probes/tierprobe64.exe" hkcuflush 8000 late-local > "$OCF" 2>/dev/null &
+OCP=$!
+for i in $(seq 150); do grep -q '^ready' "$OCF" 2>/dev/null && break; sleep 0.1; done
+grep -q '^ready' "$OCF" || { cat "$OCF" >&2; fail "BXSRV-9: the program that opens HKCU early did not start"; }
+[ -L "$OCREG" ] || fail "BXSRV-9: the link in place of user.reg was replaced"
+rm "$OCREG"
+[ "$(oc_value WexOldLocal)" = before-the-hand-over ] || fail "BXSRV-9: a change made before the hand-over is lost with it"
+oc_on_disk before-the-hand-over || fail "BXSRV-9: the changes were not saved before the hand-over"
+wine_as "$STD" reg add 'HKCU\Software\WexOldAfter' /v v /d after-the-hand-over /f >/dev/null 2>&1 || fail "BXSRV-9: the HKCU write after the hand-over"
+! grep -q '^flush=' "$OCF" || fail "BXSRV-9: the early program wrote before the hand-over: the case does not test what it says"
+for i in $(seq 150); do grep -q '^flush=' "$OCF" && break; sleep 0.1; done
+grep -q '^flush=' "$OCF" || { cat "$OCF" >&2; fail "BXSRV-9: the early program did not write"; }
+[ "$(oc_value WexOldAfter)" = after-the-hand-over ] || fail "BXSRV-9: an early program's write changed the hive session 0 holds"
+echo "BXSRV-9: the early program's own late value: [$(oc_value WexT4Flush)] (lost: written to a key opened before the hand-over)"
+el_down "$STD"
+wait "$OCP" 2>/dev/null || true
+oc_on_disk before-the-hand-over && oc_on_disk after-the-hand-over || fail "BXSRV-9: user.reg lacks a change made around the hand-over"
+ok st_changes_before_the_hand_over_go_with_the_user_hive
+cp -p "$ROOT/bxsrv9.reg" "$OCREG"
+# session 0 goes away during the session: the periodic save (30 s) must not write the old copy, and neither may the
+# second hand-over. user.reg is unreadable at first when session 0 is back: the server tries again at the next program.
+el_up "$STD"
+wine_as "$STD" reg add 'HKCU\Software\WexOldMid' /v v /d kept-mid /f >/dev/null 2>&1 || fail "BXSRV-9: the HKCU write before the restart"
+wine_as "$STD" reg add "HKU\\$OCSID\\Software\\WexOldHku" /v v /d mid /f >/dev/null 2>&1 || fail "BXSRV-9: the HKU write before the restart"
+s0_stop
+sleep 33
+oc_on_disk kept-mid || fail "BXSRV-9: with session 0 away the periodic save wrote the old copy over the HKCU changes"
+OCMODE="$(stat -c %a "$OCREG")"; chmod 000 "$OCREG"
+s0_start
+oc_value WexOldMid >/dev/null || true
+chmod "$OCMODE" "$OCREG"
+[ "$(oc_value WexOldMid)" = kept-mid ] || fail "BXSRV-9: the hive is not handed over again after session 0's restart"
+wine_as "$STD" reg add 'HKCU\Software\WexOldLate' /v v /d kept-late /f >/dev/null 2>&1 || fail "BXSRV-9: the HKCU write after the restart"
+el_down "$STD"
+oc_on_disk kept-mid && oc_on_disk kept-late || fail "BXSRV-9: the old copy was saved after session 0's restart"
+ok st_old_copy_of_the_user_hive_is_not_saved_when_session0_restarts
 # B113: the server's exit waits for session 0's last save while session 0 is busy, as it is at a logon (B26), when a
 # greeter's server ends right after saving the last user's name; it gave up after 2 s of silence
 wine_as "$STD" reg add 'HKCU\Software\WexT4Busy' /v v /d busy /f >/dev/null 2>&1 || fail "B113: a standard user's HKCU write"
@@ -5426,6 +6203,249 @@ for arch in 64 32; do
 done
 el_down "$STD"
 true; ); section_leave $?; fi
+if section s0_hku; then set +e; ( section_enter
+# docs/REGISTRY_HKU_ROUTING.md, step 3 (BSID-2, BSID-3): a name below HKEY_USERS goes where the hive is, so HKU\<SID> and
+# HKCU are one hive, HKU\.DEFAULT is the machine's, and a program that asked before session 0 had the hive learns it later
+HK="$ROOT/probes/hkuprobe"
+x86_64-w64-mingw32-gcc -O2 -Wall -municode -o "${HK}64.exe" "$SRC/scripts/hku-routing-probe.c" -ladvapi32 &&
+    i686-w64-mingw32-gcc -O2 -Wall -municode -o "${HK}32.exe" "$SRC/scripts/hku-routing-probe.c" -ladvapi32 || fail "BSID-3: cannot build the probe"
+chmod 0755 "${HK}64.exe" "${HK}32.exe"
+hk_sid() { wine_as "$1" "$ROOT/probes/tierprobe64.exe" whoami 2>/dev/null | tr -d '\r' | sed -n 's/^user=//p'; }
+hk_get() { as_wine "$1" "C:\\windows\\${4:-system32}\\reg.exe" query "$2" /v "$3" | val "$3"; }   # USER KEY VALUE [DIR]
+hk_s0() { s0_wine reg query "$1" /v "$2" | tr -d '\r' | val "$2"; }                               # session 0's own view
+hk_s0pid() { pgrep -u "$S0U" -x wineserver | head -1; }
+hk_cont() { kill -CONT "$S0P" "$(ps -o ppid= -p "$S0P" | tr -d ' ')" 2>/dev/null || true; }  # runuser stops with its child
+hk_elev()   # FILE WIDTH-DIR COMMAND: cmd /c COMMAND in the administrator's elevated session, its output in FILE
+{
+    local out
+    rm -f "$EL/$1"
+    out="$(bprobe "$ADM" 64 runcmd "C:\\windows\\$2\\cmd.exe" "/c $3 > $(winpath "$EL/$1") 2>&1" "${4:-0}")" || true
+    grep -q '^runcmd=PASS' <<<"$out" || { echo "$out" >&2; cat "$EL/$1" >&2 2>/dev/null; fail "BSID-3: the elevated command did not run: $3"; }
+    tr -d '\r' < "$EL/$1" > "$ROOT/$1"
+}
+HKREG="/home/$STD/.wine/user.reg"
+kill_servers
+s0_services_up   # else the first program of session 0 starts them, and they keep its output open
+HKSID="$(hk_sid "$STD")"; [[ "$HKSID" == S-1-5-21-* ]] || fail "BSID-3: no SID of $STD: [$HKSID]"
+# a: one hive under both names, both widths, in session 0, on disk and in the next session
+for dir in system32 syswow64; do
+    R="C:\\windows\\$dir\\reg.exe"
+    wine_as "$STD" "$R" add "HKCU\\Software\\WexHk$dir" /v cu /d "cu-$dir" /f >/dev/null 2>&1 || fail "BSID-3 a $dir: the HKCU write"
+    wine_as "$STD" "$R" add "HKU\\$HKSID\\Software\\WexHk$dir" /v us /d "us-$dir" /f >/dev/null 2>&1 || fail "BSID-3 a $dir: the HKU write"
+    wine_as "$STD" "$R" add "HKU\\${HKSID}_Classes\\WexHk$dir" /v cl /d "cl-$dir" /f >/dev/null 2>&1 || fail "BSID-3 a $dir: the _Classes write"
+    [ "$(hk_get "$STD" "HKU\\$HKSID\\Software\\WexHk$dir" cu $dir)" = "cu-$dir" ] || fail "BSID-3 a $dir: an HKCU value is not seen through HKU\\<SID>"
+    [ "$(hk_get "$STD" "HKCU\\Software\\WexHk$dir" us $dir)" = "us-$dir" ] || fail "BSID-3 a $dir: a value written through HKU\\<SID> is not in HKCU"
+    [ "$(hk_get "$STD" "HKCU\\Software\\Classes\\WexHk$dir" cl $dir)" = "cl-$dir" ] || fail "BSID-3 a $dir: a value written through HKU\\<SID>_Classes is not in HKCU\\Software\\Classes"
+    [ "$(hk_s0 "HKU\\$HKSID\\Software\\WexHk$dir" us)" = "us-$dir" ] || fail "BSID-3 a $dir: session 0 does not have the value written through HKU\\<SID>"
+done
+el_down "$STD"
+for dir in system32 syswow64; do
+    for v in cu us cl; do grep -q "^\"$v\"=\"$v-$dir\"" "$HKREG" || fail "BSID-3 a $dir: user.reg lacks $v after the server's exit"; done
+    [ "$(hk_get "$STD" "HKU\\$HKSID\\Software\\WexHk$dir" us $dir)" = "us-$dir" ] || fail "BSID-3 a $dir: the value is gone in the next session"
+done
+ok st_hku_own_sid_and_hkcu_are_one_hive
+# SYSTEM's HKCU in a user's session (BXSRV-10). A program that the launcher starts uses HKU\S-1-5-18 of the user's own
+# server, also once session 0 has the user's hive; the user cannot read the credentials and private keys in it, in an
+# account's first session and in a later one. A child of such a program is SYSTEM from its start and uses session 0's,
+# which lets it (B133, BXSRV-13): it works too
+cp -p "$HKREG" "$ROOT/hksys.reg"; rm "$HKREG"
+standin_on
+for run in first later; do
+    el_up "$STD"
+    wine_as "$STD" reg add 'HKCU\Software\WexHkHeld' /v v /d $run /f >/dev/null 2>&1 || fail "S-1-5-18 $run: the HKCU write"
+    [ "$(hk_s0 "HKU\\$HKSID\\Software\\WexHkHeld" v)" = $run ] || fail "S-1-5-18 $run: session 0 does not have the user's hive"
+    for arch in 64 32; do
+        OUT="$(sys_probe "$STD" $arch hkcu-secret)" || { echo "$OUT" >&2; fail "S-1-5-18 $run $arch: a SYSTEM program cannot use its HKCU"; }
+        OUT="$(sys_probe "$STD" $arch hkcu-child)" || { echo "$OUT" >&2; fail "S-1-5-18 $run $arch: a child of a SYSTEM program cannot use its HKCU"; }
+        OUT="$(wine_as "$STD" "$ROOT/probes/rolesprobe$arch.exe" hku-private 2>&1 | tr -d '\r')" || { echo "$OUT" >&2; fail "S-1-5-18 $run $arch: a user can open it"; }
+        grep -q '^hku-private=PASS' <<<"$OUT" || { echo "$OUT" >&2; fail "S-1-5-18 $run $arch: no result"; }
+    done
+    for k in WexSysPlain 'Wine\Credential Manager\WexSysSecret' 'Wine\Crypto\RSA\WexSysSecret' 'Wine\Crypto\DSS\WexSysSecret'; do
+        s0_wine reg delete "HKU\\S-1-5-18\\Software\\$k" /f >/dev/null || true
+    done
+    el_down "$STD"
+done
+standin_off
+cp -p "$ROOT/hksys.reg" "$HKREG"
+ok st_secrets_in_a_sessions_system_hkcu_are_private_and_it_is_usable
+# b: HKU\.DEFAULT is the machine's: an elevated write reaches session 0, a limited one is refused. The test broker as in
+# s0_reverse's T4: it and its stub through session 0's registry, the consent policy cleared, put back at the end
+kill_servers
+s0_services_up
+HKSVC='HKLM\System\CurrentControlSet\Services\wexelevate'
+HKPOL='HKLM\Software\Microsoft\Windows\CurrentVersion\Policies\System'
+HKIMGLINE="$(s0_wine reg query "$HKSVC" /v ImagePath | tr -d '\r' | grep -m1 '^ *ImagePath  *REG_' || true)"
+for f in wexelevate_test.exe wexelevate_stub.exe; do
+    rm -f "$ROOT/hk-keep-$f"; [ ! -e "$SYS32/$f" ] || cp -a "$SYS32/$f" "$ROOT/hk-keep-$f"
+    install -m 775 -o root -g "$GRP" "$ROOT/probes/$f" "$SYS32/$f"
+done
+s0_wine reg add "$HKSVC" /v ImagePath /t REG_EXPAND_SZ /d 'C:\windows\system32\wexelevate_test.exe' /f >/dev/null
+HKCPB="$(hk_s0 "$HKPOL" ConsentPromptBehaviorAdmin)"
+[ -z "$HKCPB" ] || s0_wine reg delete "$HKPOL" /v ConsentPromptBehaviorAdmin /f >/dev/null
+kill_servers
+el_up "$ADM"
+el_clean; touch "$EL/approve.all"
+for dir in system32 syswow64; do
+    ! as_wine "$ADM" "C:\\windows\\$dir\\reg.exe" add 'HKU\.DEFAULT\Software\WexHkDef' /v lim /d x /f >/dev/null 2>&1 || fail "BSID-3 b $dir: a limited program wrote HKU\\.DEFAULT"
+    hk_elev hkdef.txt $dir "reg add HKU\\.DEFAULT\\Software\\WexHkDef /v $dir /d by-elevated /f"
+    [ "$(hk_s0 'HKU\.DEFAULT\Software\WexHkDef' $dir)" = by-elevated ] || fail "BSID-3 b $dir: session 0 does not have the elevated write to HKU\\.DEFAULT"
+    [ "$(hk_get "$STD" 'HKU\.DEFAULT\Software\WexHkDef' $dir $dir)" = by-elevated ] || fail "BSID-3 b $dir: another user's session does not see the write"
+done
+prefix_server_env "$STD" -k 2>/dev/null || true; prefix_server_env "$STD" -w   # the administrator's session stays up
+# session 0's descriptors below HKEY_USERS: every user reads .DEFAULT; nobody but SYSTEM and Administrators reads SYSTEM's
+# own HKCU, where saved credentials and private keys are, or a tree of another name
+s0_wine reg add 'HKU\S-1-5-18\Software\WexHkSys' /f >/dev/null || fail "BSID-3 b: session 0 cannot write SYSTEM's HKCU"
+s0_wine reg add 'HKU\WexHkOther\Sub' /f >/dev/null || fail "BSID-3 b: session 0 cannot write below HKEY_USERS"
+s0_wine reg add 'HKU\.DEFAULT\Software\Wine\Credential Manager\WexHk' /f >/dev/null || fail "BSID-3 b: session 0 cannot write .DEFAULT's credentials"
+s0_wine "${HK}64.exe" dacl '.DEFAULT\Software\Wine\Credential Manager' '.DEFAULT\Software\Wine\Credential Manager\WexHk' | tr -d '\r' > "$ROOT/hksecret.txt"
+s0_wine reg delete 'HKU\.DEFAULT\Software\Wine\Credential Manager' /f >/dev/null || true
+[ "$(grep -c '^dacl .*=D:.*;;;SY)' "$ROOT/hksecret.txt")" = 2 ] && ! grep -q ';;;\(BU\|WD\|AU\|IU\))' "$ROOT/hksecret.txt" ||
+    { cat "$ROOT/hksecret.txt" >&2; fail "BXSRV-10: users can read credentials in HKU\\.DEFAULT"; }
+s0_wine "${HK}64.exe" dacl .DEFAULT '.DEFAULT\Software\WexHkDef' S-1-5-18 'S-1-5-18\Software' 'S-1-5-18\Software\WexHkSys' \
+    WexHkOther 'WexHkOther\Sub' |
+    tr -d '\r' > "$ROOT/hkdacl.txt"
+[ "$(grep -c '^dacl .*=D:.*;;;SY)' "$ROOT/hkdacl.txt")" = 7 ] || { cat "$ROOT/hkdacl.txt" >&2; fail "BSID-3 b: a descriptor could not be read"; }
+[ "$(grep -c '^dacl \.DEFAULT.*;;;BU)' "$ROOT/hkdacl.txt")" = 2 ] || { cat "$ROOT/hkdacl.txt" >&2; fail "BSID-3 b: Users cannot read HKU\\.DEFAULT in session 0"; }
+! grep -v '^dacl \.DEFAULT' "$ROOT/hkdacl.txt" | grep -q ';;;\(BU\|WD\|AU\|IU\))' || { cat "$ROOT/hkdacl.txt" >&2; fail "BSID-3 b: users can read more than HKU\\.DEFAULT in session 0"; }
+s0_wine reg delete 'HKU\S-1-5-18\Software\WexHkSys' /f >/dev/null || true
+s0_wine reg delete 'HKU\WexHkOther' /f >/dev/null || true
+ok st_hku_default_is_the_machines
+# c: the user's variables of this moment reach the next elevated block, without a new logon; the machine's stay the machine's
+wine_as "$ADM" reg add 'HKCU\Environment' /v WexHkEnv /d live /f >/dev/null 2>&1 || fail "BSID-3 c: the environment write"
+wine_as "$ADM" reg add 'HKCU\Environment' /v ProgramFiles /d 'C:\wexplanted' /f >/dev/null 2>&1 || fail "BSID-3 c: the planted variable"
+wine_as "$ADM" reg add 'HKCU\Volatile Environment' /v WexHkVol /d volatile /f >/dev/null 2>&1 || fail "BSID-3 c: the volatile variable"
+for dir in system32 syswow64; do
+    hk_elev hkenv.txt $dir set
+    grep -qx 'WexHkEnv=live' "$ROOT/hkenv.txt" && grep -qx 'WexHkVol=volatile' "$ROOT/hkenv.txt" ||
+        { cat "$ROOT/hkenv.txt" >&2; fail "BSID-3 c $dir: the elevated block does not have the user's variables of this session"; }
+    grep -qi '^ProgramFiles=' "$ROOT/hkenv.txt" && ! grep -qi 'wexplanted' "$ROOT/hkenv.txt" ||
+        { cat "$ROOT/hkenv.txt" >&2; fail "BSID-3 c $dir: the user's ProgramFiles reached the elevated process"; }
+done
+for v in WexHkEnv ProgramFiles; do wine_as "$ADM" reg delete 'HKCU\Environment' /v $v /f >/dev/null 2>&1 || fail "BSID-3 c: delete $v"; done
+ok st_elevated_block_has_the_users_variables_of_now
+# hives loaded below HKEY_USERS stay this session's: under a plain name and under another SID
+cp "$HKREG" "$EL/load.reg"; chmod 0666 "$EL/load.reg"
+for dir in system32 syswow64; do
+    P="${HK}64.exe"; [ $dir = system32 ] || P="${HK}32.exe"
+    install -m 0755 "$P" "$EL/hkuprobe.exe"
+    for name in WexHkLoad S-1-5-21-1-2-3-4444; do
+        hk_elev hkload.txt $dir "$(winpath "$EL/hkuprobe.exe") hive $name $(winpath "$EL/load.reg")"
+        grep -q '^hive=0,0,0,0 after=2$' "$ROOT/hkload.txt" || { cat "$ROOT/hkload.txt" >&2; fail "a hive loaded as HKU\\$name ($dir)"; }
+        [ -z "$(hk_s0 "HKU\\$name\\Software\\WexLoaded" v)" ] || fail "a hive loaded as HKU\\$name is in session 0"
+    done
+done
+ok st_hives_loaded_below_hkey_users_stay_local
+el_down "$ADM"
+# R2: the broker asked before its user's first program could give session 0 the hive (user.reg is a link into no directory,
+# so the hand-over fails); the same process sees the hive once it is there
+HKAREG="/home/$ADM/.wine/user.reg"
+cp -p "$HKAREG" "$ROOT/hkadm.reg"; rm "$HKAREG"; ln -s "/home/$ADM/no-such-directory/user.reg" "$HKAREG"
+el_up "$ADM"
+hk_elev hkr2a.txt system32 set
+BR="$(pgrep -f 'wexelevate_test[.]exe' | sort | tr '\n' ' ')"
+[ -n "$BR" ] && [ -L "$HKAREG" ] || fail "R2: no broker [$BR], or the link was replaced"
+rm "$HKAREG"
+wine_as "$ADM" reg add 'HKCU\Environment' /v WexHkLate /d after /f >/dev/null 2>&1 || fail "R2: the write after the hand-over"
+ADMSID="$(hk_sid "$ADM")"
+[ "$(hk_s0 "HKU\\$ADMSID\\Environment" WexHkLate)" = after ] || fail "R2: session 0 does not have the user's hive"
+hk_elev hkr2b.txt system32 set
+[ "$(pgrep -f 'wexelevate_test[.]exe' | sort | tr '\n' ' ')" = "$BR" ] || fail "R2: another broker process answered: the case does not test what it says"
+grep -qx 'WexHkLate=after' "$ROOT/hkr2b.txt" || { cat "$ROOT/hkr2b.txt" >&2; fail "R2: a broker that asked too early does not see the user's hive later"; }
+wine_as "$ADM" reg delete 'HKCU\Environment' /v WexHkLate /f >/dev/null 2>&1 || true
+el_down "$ADM"
+cp -p "$ROOT/hkadm.reg" "$HKAREG"
+ok st_another_accounts_process_learns_the_hive_later
+# R1, a program that has its HKCU here already (the same link): what it wrote before goes with the hive, and what it opens
+# afterwards, below its old HKCU handle or an old key with an empty name, is session 0's
+cp -p "$HKREG" "$ROOT/hkstd.reg"
+for arch in 64 32; do
+    rm "$HKREG"; ln -s "/home/$STD/no-such-directory/user.reg" "$HKREG"
+    el_up "$STD"
+    F="$ROOT/hklate$arch.out"; rm -f "$F"
+    wine_as "$STD" "${HK}$arch.exe" late 6000 "WexHkLate$arch" > "$F" 2>/dev/null & P=$!
+    for i in $(seq 300); do grep -q '^ready' "$F" 2>/dev/null && break; sleep 0.1; done
+    grep -q '^ready 0' "$F" && [ -L "$HKREG" ] || { cat "$F" >&2; fail "R1 $arch: the early program"; }
+    rm "$HKREG"
+    wine_as "$STD" reg query 'HKCU\Software' >/dev/null 2>&1 || true
+    [ "$(hk_s0 "HKU\\$HKSID\\Software\\WexHkLate$arch" before)" = set ] || fail "R1 $arch: session 0 lacks what the program wrote before the hand-over"
+    ! grep -q '^late=' "$F" || fail "R1 $arch: the program went on before the hand-over: the case does not test what it says"
+    wait "$P" 2>/dev/null || true
+    grep -q '^late=0,0' "$F" || { cat "$F" >&2; fail "R1 $arch: the early program's later opens"; }
+    for v in child again; do
+        [ "$(hk_s0 "HKU\\$HKSID\\Software\\WexHkLate$arch" $v)" = set ] || fail "R1 $arch: an early program's later write ($v) is not in session 0"
+    done
+    el_down "$STD"
+    grep -q '^"child"="set"' "$HKREG" && grep -q '^"again"="set"' "$HKREG" || fail "R1 $arch: user.reg lacks the early program's later writes"
+    cp -p "$ROOT/hkstd.reg" "$HKREG"
+done
+ok st_an_early_programs_later_opens_reach_session0
+# R1 and S1: session 0 does not answer. 4 s: the program waits for it and has its HKCU there from the start. 12 s: the
+# server has given up at least two attempts, which session 0 still finds in its queue; the next one gets the hive
+for secs in 4 12; do
+    rm "$HKREG"; ln -s "/home/$STD/no-such-directory/user.reg" "$HKREG"
+    WEX_EL_LOG="$ROOT/hkserver-$secs.log" el_up "$STD"
+    S0P="$(hk_s0pid)"
+    wine_as "$STD" "${HK}64.exe" latency $((secs * 1000 + 3000)) > "$ROOT/hklat-$secs.out" 2>/dev/null & LP=$!
+    sleep 2
+    kill -STOP "$S0P"
+    rm "$HKREG"; cp -p "$ROOT/hkstd.reg" "$HKREG"   # from now on only session 0's silence stands in the way
+    ( sleep $secs; hk_cont ) & CONT=$!
+    PIDS=
+    if [ $secs = 4 ]; then
+        wine_as "$STD" reg add 'HKCU\Software\WexHkStop4' /v v /d waited /f >/dev/null 2>&1 & PIDS=$!
+    else   # ten programs that start against a session 0 that does not answer
+        for i in $(seq 10); do wine_as "$STD" reg query 'HKCU\Software' >/dev/null 2>&1 & PIDS="$PIDS $!"; done
+    fi
+    wait "$CONT" || true
+    wait $PIDS 2>/dev/null || true
+    wait "$LP" 2>/dev/null || true
+    echo "R1: the user's server with session 0 stopped for $secs s: $(tr -d '\r' < "$ROOT/hklat-$secs.out")"
+    [ $secs = 4 ] || wine_as "$STD" reg add 'HKCU\Software\WexHkStop12' /v v /d after /f >/dev/null 2>&1 || fail "R1: the write after session 0 went on"
+    WANT=waited; [ $secs = 4 ] || WANT=after
+    [ "$(hk_s0 "HKU\\$HKSID\\Software\\WexHkStop$secs" v)" = $WANT ] || { cat "$ROOT/hkserver-$secs.log" >&2; fail "R1: after $secs s without an answer the program's HKCU is not session 0's"; }
+    MAX="$(sed -n 's/.*max_ms=\([0-9]*\).*/\1/p' "$ROOT/hklat-$secs.out")"
+    [ "${MAX:-99999}" -lt 5000 ] || fail "R1: the user's server answered nobody for $MAX ms while programs started ($secs s)"
+    ! grep -a 'for another server' "$ROOT/hkserver-$secs.log" || fail "S1: the server's own abandoned attempt made it keep the hive"
+    GAVEUP="$(grep -ac 'session 0 does not answer: asked again' "$ROOT/hkserver-$secs.log" || true)"
+    echo "S1: attempts given up in $secs s: $GAVEUP"
+    [ $secs = 4 ] || [ "${GAVEUP:-0}" -ge 2 ] || { cat "$ROOT/hkserver-$secs.log" >&2; fail "S1: $GAVEUP attempts were given up: the case does not test what it says"; }
+    el_down "$STD"
+    grep -q "^\"v\"=\"$WANT\"" "$HKREG" || fail "R1: user.reg lacks the value ($secs s)"
+done
+ok st_a_session0_that_does_not_answer_gets_the_hive_later
+# a second server of the same user (the prefix directory is another one now; the first server goes on in the old one)
+# finds the hive held: it keeps its own for its life, also after the first one ends, and saves it as a plain server does
+el_up "$STD"
+wine_as "$STD" reg add 'HKCU\Software\WexHkFirst' /v v /d first /f >/dev/null 2>&1 || fail "second server: the first one's write"
+S1="$(server_pid "$STD")"
+mv "/home/$STD/.wine" "/home/$STD/.wine-first"; cp -a "/home/$STD/.wine-first" "/home/$STD/.wine"
+wine_as "$STD" reg add 'HKCU\Software\WexHkSecond' /v v /d second /f >/dev/null 2>"$ROOT/hksecond.log" || fail "second server: its HKCU write"
+wine_as "$STD" "$ROOT/probes/probe64.exe" hold "$WINM" >/dev/null 2>&1 & H2=$!
+for i in $(seq 50); do [ "$(pgrep -u "$STD" -x wineserver | wc -l)" = 2 ] && break; sleep 0.1; done
+[ "$(pgrep -u "$STD" -x wineserver | wc -l)" = 2 ] || fail "second server: there are not two servers of $STD"
+[ "$(hk_get "$STD" "HKU\\$HKSID\\Software\\WexHkSecond" v)" = second ] || fail "second server: its HKU and HKCU differ"
+[ -z "$(hk_s0 "HKU\\$HKSID\\Software\\WexHkSecond" v)" ] && [ "$(hk_s0 "HKU\\$HKSID\\Software\\WexHkFirst" v)" = first ] ||
+    fail "second server: it took the first one's hive"
+run_as "$STD" env WINEPREFIX="/home/$STD/.wine-first" "$BUILD/server/wineserver" -k || true
+for i in $(seq 300); do [ -d "/proc/$S1" ] && ! grep -q '^State:.*Z' "/proc/$S1/status" 2>/dev/null || break; sleep 0.1; done
+wine_as "$STD" reg add 'HKCU\Software\WexHkSecond' /v late /d second-late /f >/dev/null 2>&1 || fail "second server: the write after the first one ended"
+[ -z "$(hk_s0 "HKU\\$HKSID\\Software\\WexHkSecond" late)" ] || fail "second server: it handed its hive over in the middle of its life"
+el_down "$STD"; wait "$H2" 2>/dev/null || true
+grep -q '^"v"="second"' "$HKREG" && grep -q '^"late"="second-late"' "$HKREG" || fail "second server: its changes are not saved"
+grep -q '^"v"="first"' "/home/$STD/.wine-first/user.reg" || fail "second server: the first one's changes are not saved"
+rm -rf "/home/$STD/.wine"; mv "/home/$STD/.wine-first" "/home/$STD/.wine"
+cp -p "$ROOT/hkstd.reg" "$HKREG"
+ok st_a_second_server_of_a_user_keeps_its_own_hive
+kill_servers
+[ -z "$HKIMGLINE" ] || s0_wine reg add "$HKSVC" /v ImagePath /t "$(awk '{ print $2 }' <<<"$HKIMGLINE")" \
+    /d "$(sed -E 's/^ *ImagePath +REG_[A-Z_]+ +//' <<<"$HKIMGLINE")" /f >/dev/null
+[ -z "$HKCPB" ] || s0_wine reg add "$HKPOL" /v ConsentPromptBehaviorAdmin /t REG_DWORD /d "$HKCPB" /f >/dev/null
+for f in wexelevate_test.exe wexelevate_stub.exe; do
+    rm -f "$SYS32/$f"; [ ! -e "$ROOT/hk-keep-$f" ] || mv "$ROOT/hk-keep-$f" "$SYS32/$f"
+done
+s0_wine reg delete 'HKU\.DEFAULT\Software\WexHkDef' /f >/dev/null || true
+kill_servers
+true; ); section_leave $?; fi
 if section s0_virt; then set +e; ( section_enter
 # T2b: the virtual store. A 32-bit program of a standard user writes under HKLM\Software: the write goes to the
 # user's VirtualStore and is read back merged; 64-bit programs and the excluded keys are not virtualized.
@@ -5492,7 +6512,7 @@ PY
 HOLDER=$!
 sleep 3
 FDS="$(ls "/proc/$S0PID/fd" | wc -l)"
-[ "$FDS" -lt $((FDS0 + 50)) ] || { echo "before the connections: $FDS0" >&2 ls -l "/proc/$S0PID/fd" | awk '{ print $NF }' | sed 's/[0-9][0-9]*/N/g' | sort | uniq -c | sort -rn | head -15 >&2 || true
+[ "$FDS" -lt $((FDS0 + 50)) ] || { echo "before the connections: $FDS0" >&2; ls -l "/proc/$S0PID/fd" | awk '{ print $NF }' | sed 's/[0-9][0-9]*/N/g' | sort | uniq -c | sort -rn | head -15 >&2 || true
     # who holds the other ends of session 0's pipes (a process of session 0's own, or a leak)
     for ino in $(ls -l "/proc/$S0PID/fd" | grep -o 'pipe:\[[0-9]*\]' | sort -u); do
         for p in /proc/[0-9]*; do
@@ -5528,15 +6548,14 @@ sleep 7
 grep -q '^"v"="acked"' "$UREG" || fail "session 0 did not send the hive again after a failed save"
 el_down "$STD"
 ok st_a_failed_save_of_the_user_hive_is_sent_again
-# a server that the user starts without the launcher reads the same configuration but is no client of session 0
-# (session 0 serves launcher-started servers only): it answers from its prefix's own files, as before session 0
-# existed, and session 0 never sees it. (Session 0 has saved the hive by now, so the value itself does not tell.)
+# a server that the user starts without the launcher is no client of session 0 (session 0 serves launcher-started
+# servers only), and since the machine's hives are the system group's (BXSRV-14) it cannot read them either: it ends
+# with the reason instead of running on an empty machine registry, and session 0 never sees it
 S0_LINES="$(wc -l < "$ROOT/session0.log")"
-prefix_server_env "$STD" -p 30 >/dev/null 2>&1 &
+prefix_server_env "$STD" -p 30 >/dev/null 2>"$ROOT/s0link-plain.err" &
 sleep 2
-[ -n "$(server_pid "$STD")" ] || fail "no server started by $STD without the launcher"
-OUT="$(wine_as "$STD" reg query 'HKLM\Software\WexTier' /v FromSession0 2>/dev/null | awk '$1 == "FromSession0" { print $NF }')"
-[ -n "$OUT" ] || fail "a server started without the launcher cannot read the machine registry of its own files"
+[ -z "$(server_pid "$STD")" ] && grep -q "cannot open the machine hive $M/system.reg" "$ROOT/s0link-plain.err" ||
+    { cat "$ROOT/s0link-plain.err" >&2; fail "a server started without the launcher ran without the machine's hives"; }
 # (session 0's own lines; X0's "x0:" lines name the uid of earlier servers that end meanwhile)
 ! tail -n +"$((S0_LINES + 1))" "$ROOT/session0.log" | grep -a '^session0: ' | grep -q "uid $(id -u "$STD")" ||
     fail "session 0 registered a server started without the launcher"
@@ -6926,7 +7945,25 @@ for b in 64 32; do
         rm -rf "$d/inherit" "$d/none300" "$d/none700"
     done
 done
+# BXSRV-1 (docs/GENERIC_ACES.md): the masks of a file's and a folder's entries, given at the create, set later and inherited,
+# are those of Windows. Left out: the inherited flag, which Windows sets only below a folder whose descriptor says so. SYSTEM
+# is the user here, and Administrators the owner of what it makes (CREATOR OWNER's entry, the only one with 0x1201ff)
+fm_rows() { tr -d '\r' | sed -E 's/ S-1-5-18$/ the user/; s/ 001201ff .*/ 001201ff the owner/; s/^(  (allow|deny ) )1/\10/'; }
+FMW="$(fm_rows < "$SRC/docs/probe-results/file-masks-20261216.txt" | sed '/^#/d')"
+[ "$(grep -c '^  ' <<<"$FMW")" = 65 ] || fail "BXSRV-1: Windows' rows of files"
+for b in 64 32; do
+    CC=x86_64-w64-mingw32-gcc; [ $b = 64 ] || CC=i686-w64-mingw32-gcc
+    $CC -O2 -Wall -Wno-format -municode -D_WIN32_WINNT=0x0601 -o "$ROOT/probes/filemasks$b.exe" "$SRC/scripts/probe-file-masks.c" -ladvapi32 ||
+        fail "BXSRV-1: cannot build the probe of files ($b)"
+    chmod 755 "$ROOT/probes/filemasks$b.exe"
+    for d in "$SDX" "$SDP"; do
+        W="C:${d#$M/drive_c}"; W="${W//\//\\}"
+        OUT="$(s0_wine "$ROOT/probes/filemasks$b.exe" "$W" | fm_rows)" || true
+        [ "$OUT" = "$FMW" ] || { diff <(echo "$FMW") <(echo "$OUT") >&2 || true; fail "BXSRV-1: a file's masks are not Windows' ($b-bit, $W)"; }
+    done
+done
 rm -rf "$SDX" "$SDP"
+ok bxsrv1_masks_of_files_are_stored_and_inherited_as_on_windows
 ok b292_restrictive_descriptors_are_kept_and_the_files_stay_locked
 ok b292_interrupted_changes_are_finished_by_the_next_read_back
 ok bxsrv3_a_folder_its_owner_cannot_list_passes_on_its_entries
@@ -8020,8 +9057,12 @@ for b in 64 32; do
     [ "$(grep '^group ' "$R" | sort)" = "$(grep '^group ' "$(ul_out self)" | sort)" ] ||
         { diff <(grep '^group ' "$(ul_out self)" | sort) <(grep '^group ' "$R" | sort) >&2; fail "ul_launch_groups_equal_users_$b"; }
     ok "ul_launch_groups_equal_users_$b"
-    # the environment is the user's own (CreateEnvironmentBlock, then the profile variables as ntdll gives them)
-    for v in USERPROFILE APPDATA LOCALAPPDATA USERNAME; do
+    # the environment is the user's own (CreateEnvironmentBlock, then the profile variables as ntdll gives them).
+    # With the HKEY_USERS routing (BXSRV-9 step 3) the block has all of them from the user's Volatile Environment in
+    # session 0, with or without WEX_B221_NO_PROFILES=1, so a pass here no longer exercises services.exe's fallback
+    # (env_add_profile, which fills each variable the block lacks from ProfileList or the user's name); the runs of
+    # B221 alone, before the routing, covered it
+    for v in USERPROFILE APPDATA LOCALAPPDATA USERNAME HOMEDRIVE HOMEPATH; do
         [ "$(grep "^env $v " "$R")" = "$(grep "^env $v " "$(ul_out self)")" ] ||
             { grep '^env' "$R" "$(ul_out self)" >&2; fail "ul_launch_env_is_the_users_$b"; }
     done

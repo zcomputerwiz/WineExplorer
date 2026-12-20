@@ -98,8 +98,12 @@ DWORD consent_timeout( void );
 void report( DWORD state, DWORD error );
 /* the post-approval commit both paths share (design review, finding 1) */
 DWORD commit_approved( struct request *req );
+/* the token user's environment with the machine's own variables set again; malloc'd */
+DWORD elevated_env( HANDLE token, WCHAR **env );
 /* the environment block with the broker's WEXELEVATE_DOC_* variables (B63); malloc'd, NULL when out of memory */
 WCHAR *env_with_doc( const WCHAR *env, const struct request *req );
+/* the environment block with TEMP and TMP set to the given folder (B221); malloc'd, NULL when out of memory */
+WCHAR *env_with_temp( const WCHAR *env, const WCHAR *temp );
 
 /* ---- broker0.c -------------------------------------------------------------------------------------------- */
 

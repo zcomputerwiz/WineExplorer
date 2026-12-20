@@ -1560,6 +1560,69 @@ static const WCHAR *env_lookup( const WCHAR *block, const WCHAR *name )
     return NULL;
 }
 
+/* Where the machine's own programs and data are. The user can set these in HKCU\Environment, and CreateEnvironmentBlock
+ * lets the user's value win, as on Windows; what an administrator's process runs or loads must not follow it. Windows
+ * gives back only the first three to an elevated process (measured on Windows 10, 2026-12-17); the others are stricter
+ * here (docs/REGISTRY_HKU_ROUTING.md). TEMP, TMP, PATH (added to the machine's), PATHEXT, PSModulePath and all other
+ * names stay the user's, as on Windows. */
+static BOOL is_machine_variable( const WCHAR *var )
+{
+    static const WCHAR * const names[] =
+    {
+        L"SystemRoot", L"SystemDrive", L"windir", L"ComSpec", L"ProgramFiles", L"ProgramFiles(x86)", L"ProgramW6432",
+        L"CommonProgramFiles", L"CommonProgramFiles(x86)", L"CommonProgramW6432", L"ProgramData", L"ALLUSERSPROFILE"
+    };
+    const WCHAR *eq = wcschr( var, L'=' );
+    SIZE_T i;
+
+    for (i = 0; eq && i < sizeof(names) / sizeof(names[0]); i++)
+        if (eq - var == lstrlenW( names[i] ) && !_wcsnicmp( var, names[i], eq - var )) return TRUE;
+    return FALSE;
+}
+
+/* The environment of an elevated process: the token user's default block with the machine's variables set again from a
+ * block without a user (the machine's values and .Default's, which only an administrator can write; a name that is not
+ * there is dropped). A WEXELEVATE_DOC_* variable of the user's is dropped too: only the broker says what it froze
+ * (env_with_doc). *ENV is malloc'd. The standard-user path (lab) uses it too. */
+BROKER_SHARED DWORD elevated_env( HANDLE token, WCHAR **env )
+{
+    void *user = NULL, *machine = NULL;
+    const WCHAR *q;
+    SIZE_T size = 1;
+    WCHAR *p;
+    DWORD err = ERROR_SUCCESS;
+
+    *env = NULL;
+    if (!CreateEnvironmentBlock( &user, token, FALSE ) || !CreateEnvironmentBlock( &machine, NULL, FALSE ))
+    {
+        err = GetLastError();
+        if (user) DestroyEnvironmentBlock( user );
+        return err ? err : ERROR_ENVVAR_NOT_FOUND;
+    }
+    for (q = user; *q; q += lstrlenW( q ) + 1) size += lstrlenW( q ) + 1;
+    for (q = machine; *q; q += lstrlenW( q ) + 1) size += lstrlenW( q ) + 1;
+    if ((p = *env = malloc( (size + 1) * sizeof(WCHAR) )))
+    {
+        for (q = user; *q; q += lstrlenW( q ) + 1)
+        {
+            if (is_machine_variable( q ) || !_wcsnicmp( q, L"WEXELEVATE_DOC_", 15 )) continue;
+            lstrcpyW( p, q );
+            p += lstrlenW( p ) + 1;
+        }
+        for (q = machine; *q; q += lstrlenW( q ) + 1)
+        {
+            if (!is_machine_variable( q )) continue;
+            lstrcpyW( p, q );
+            p += lstrlenW( p ) + 1;
+        }
+        p[0] = p[1] = 0;   /* an empty block has two */
+    }
+    else err = ERROR_NOT_ENOUGH_MEMORY;
+    DestroyEnvironmentBlock( user );
+    DestroyEnvironmentBlock( machine );
+    return err;
+}
+
 /* A copy of the environment block with WEXELEVATE_DOC_PATH and WEXELEVATE_DOC_SHA256 set to the document the broker
  * froze (any such variable of the caller is dropped): the elevated msiexec compares the copy it makes of the package
  * with this hash, so a path that was made to lead elsewhere after the freeze gets nowhere. With no document (msiexec
@@ -1613,23 +1676,42 @@ static BOOL temp_path_ok( const WCHAR *path )
     return TRUE;
 }
 
-/* Create each missing component of an absolute path from the root down. ERROR_ALREADY_EXISTS is success and any
- * other error is ignored, because the launch must not fail because of this. */
-static void ensure_dir_chain( const WCHAR *path )
+/* B303: a usable temporary folder of the token's block: a full path (temp_path_ok) of a folder that exists. The
+ * broker never creates it (the user writes TEMP and TMP through HKCU\Environment). */
+static BOOL temp_dir_ok( const WCHAR *path )
 {
-    WCHAR buf[MAX_PATH];
-    WCHAR *p;
+    DWORD attr;
 
-    if (lstrlenW( path ) >= MAX_PATH) return;
-    lstrcpyW( buf, path );
-    for (p = buf + 2; *p; p++)
+    if (!path || !temp_path_ok( path )) return FALSE;
+    attr = GetFileAttributesW( path );
+    return attr != INVALID_FILE_ATTRIBUTES && (attr & FILE_ATTRIBUTE_DIRECTORY);
+}
+
+/* B221: a copy of the environment block with TEMP and TMP set to temp (any TEMP or TMP of the block is dropped). The
+ * broker uses it when the token's own block has no usable temporary folder: the account's profile is not registered in
+ * ProfileList, so %USERPROFILE%\AppData\Local\Temp stayed unexpanded, and every elevated installer would fail with a
+ * bare 1627. temp is the Windows directory's, never anything of the requester's (B260). NULL when out of memory. */
+BROKER_SHARED WCHAR *env_with_temp( const WCHAR *env, const WCHAR *temp )
+{
+    WCHAR *out, *p;
+    const WCHAR *q;
+    SIZE_T size = 2 * (lstrlenW( temp ) + 6) + 2;
+
+    for (q = env; *q; q += lstrlenW( q ) + 1) size += lstrlenW( q ) + 1;
+    if (!(out = malloc( size * sizeof(WCHAR) ))) return NULL;
+    p = out;
+    for (q = env; *q; q += lstrlenW( q ) + 1)
     {
-        if (*p != L'\\') continue;
-        *p = 0;
-        CreateDirectoryW( buf, NULL );
-        *p = L'\\';
+        if (!_wcsnicmp( q, L"TEMP=", 5 ) || !_wcsnicmp( q, L"TMP=", 4 )) continue;
+        lstrcpyW( p, q );
+        p += lstrlenW( p ) + 1;
     }
-    CreateDirectoryW( buf, NULL );
+    swprintf( p, size - (p - out), L"TEMP=%ls", temp );
+    p += lstrlenW( p ) + 1;
+    swprintf( p, size - (p - out), L"TMP=%ls", temp );
+    p += lstrlenW( p ) + 1;
+    *p = 0;
+    return out;
 }
 
 static DWORD launch( struct request *req, DWORD *pid, DWORD *tid, ULONGLONG *handle )
@@ -1639,8 +1721,8 @@ static DWORD launch( struct request *req, DWORD *pid, DWORD *tid, ULONGLONG *han
     SIZE_T attr_size = 0;
     HANDLE linked = NULL, remote = NULL;
     WCHAR *cmdline = NULL;
-    void *default_env = NULL;
-    void *env;
+    WCHAR *default_env = NULL;
+    WCHAR *env;
     WCHAR *doc_env = NULL;
     BYTE user[sizeof(TOKEN_USER) + SECURITY_MAX_SID_SIZE];
     DWORD err = ERROR_SUCCESS, len, type, session;
@@ -1686,45 +1768,62 @@ static DWORD launch( struct request *req, DWORD *pid, DWORD *tid, ULONGLONG *han
 
     /* B260: the elevated process gets the full token's default environment, as on Windows, where an elevated process
      * never sees the requester's block. A block sent with WEXELEVATE_ENV_INHERIT is still parsed (older callers send
-     * one) but not used: medium-IL code sets the requester's environment, and values such as ProgramFiles, PATH or
-     * TEMP must not steer what the administrator's process reads, writes or loads. Once every caller sends none
+     * one) but not used: any program of the user's can set the requester's environment. The user's own variables
+     * (HKCU\Environment: TEMP, additions to PATH) do apply, as on Windows; those that say where the machine's programs
+     * and data are (ProgramFiles, ComSpec and so on) are the machine's (elevated_env). Once every caller sends none
      * (shell32 and msi since Wine e3d85a41), the block is refused with ERROR_INVALID_PARAMETER, as on the E1S path. */
     if (req->flags & WEXELEVATE_ENV_INHERIT)
         CONSENT_LOG( req, "the requester's environment block (%lu chars) is ignored (B260)\n", (DWORD)req->env_len );
-    if (!CreateEnvironmentBlock( &default_env, linked, FALSE ))
+    if ((err = elevated_env( linked, &default_env )))
     {
-        err = GetLastError();
         CloseHandle( linked );
-        return err ? err : ERROR_ENVVAR_NOT_FOUND;
+        return err;
     }
-    else env = default_env;
+    env = default_env;
 
     if (req->doc_file || req->msiexec)
     {
-        if (!(doc_env = env_with_doc( env ? (const WCHAR *)env : L"", req )))
+        if (!(doc_env = env_with_doc( env, req )))
         {
-            if (default_env) DestroyEnvironmentBlock( default_env );
+            free( default_env );
             CloseHandle( linked );
             return ERROR_NOT_ENOUGH_MEMORY;
         }
         env = doc_env;
     }
 
-    /* The elevated process runs in the machine root prefix, where the requesting user has no profile directory, so
-     * TEMP and TMP point at a directory that does not exist and installers such as msiexec fail (GetTempFileNameW,
-     * exit 1627). Create the chain; the launch must not fail because of this. */
+    /* TEMP and TMP of the elevated process. The token's block is partly the user's: HKCU\Environment can set both, so
+     * the broker creates no folder a path of that block names (B303: the server makes a folder with the user's uid, so
+     * a missing C:\windows\system32\x would become a folder the user owns inside a protected tree; a link in the
+     * profile can point anywhere). The block's TEMP and TMP are used only if both are full paths of existing folders.
+     * Otherwise (B221: the profile is not in ProfileList, so %USERPROFILE%\AppData\Local\Temp stayed unexpanded; or
+     * the folder does not exist) both become the Windows directory's temp in the block the elevated process gets, and
+     * the log says so. Installers then still find a temporary folder (msiexec fails with 1627 without one). The broker
+     * creates no folder at all, that one included: it would be made with the uid of the first user to elevate, who
+     * would then own the temporary folder every elevated program shares. wine.inf creates it ("10,temp,") and setup
+     * makes it root:wexsys 2775; if it is missing, the log says so. */
     {
-        /* Only the block the broker derives from the token is trusted: a caller-supplied block (WEXELEVATE_ENV_INHERIT)
-         * must not choose which directories the privileged broker creates. */
-        void *token_env = default_env;
-        const WCHAR *var;
+        const WCHAR *temp = env_lookup( default_env, L"TEMP" ), *tmp = env_lookup( default_env, L"TMP" );
+        WCHAR windir[MAX_PATH], *fixed;
+        UINT n;
 
-        if (!token_env && !CreateEnvironmentBlock( &token_env, linked, FALSE )) token_env = NULL;
-        if (token_env)
+        if (temp_dir_ok( temp ) && temp_dir_ok( tmp ))
+            ;
+        else if ((n = GetWindowsDirectoryW( windir, MAX_PATH - 6 )) && n < MAX_PATH - 6)
         {
-            if ((var = env_lookup( token_env, L"TEMP" )) && temp_path_ok( var )) ensure_dir_chain( var );
-            if ((var = env_lookup( token_env, L"TMP" )) && temp_path_ok( var )) ensure_dir_chain( var );
-            if (token_env != default_env) DestroyEnvironmentBlock( token_env );
+            lstrcatW( windir, L"\\temp" );
+            CONSENT_LOG( req, "the token's TEMP (%ls) or TMP (%ls) is not an existing folder (is the profile in "
+                         "ProfileList?): %ls instead\n", temp ? temp : L"none", tmp ? tmp : L"none", windir );
+            if (!(fixed = env_with_temp( env, windir )))
+            {
+                err = ERROR_NOT_ENOUGH_MEMORY;
+                goto done;
+            }
+            free( doc_env );
+            doc_env = fixed;
+            env = fixed;
+            if (!temp_dir_ok( windir ))
+                CONSENT_LOG( req, "the Windows directory's temp (%ls) does not exist either\n", windir );
         }
     }
 
@@ -1838,7 +1937,7 @@ done:
         DeleteProcThreadAttributeList( si.lpAttributeList );
         free( si.lpAttributeList );
     }
-    if (default_env) DestroyEnvironmentBlock( default_env );
+    free( default_env );
     free( doc_env );
     free( cmdline );
     CloseHandle( linked );

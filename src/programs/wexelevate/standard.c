@@ -2972,33 +2972,30 @@ static DWORD default_prep_launch( struct request *req, HANDLE token,
      * below is a host-side function (file descriptors, Unix paths) and cannot run inside this PE process:
      * its working-directory containment rule is not applied on this path yet (R11 remainder). */
     {
-        void *block = NULL;
+        WCHAR *block = NULL;
         const WCHAR *p;
         size_t size;
         char *copy;
+        DWORD err;
 
         /* design review, finding 1: the working directory the child gets is the one handed out here (exact UTF-8
          * of the request's; none when the request names none), and create_process_suspended uses exactly that */
         if (req->cwd && wex_utf16le_to_utf8( (const uint16_t *)req->cwd, cwd_buf, sizeof(cwd_buf) ) != 0)
             return ERROR_ACCESS_DENIED;
-        if (!CreateEnvironmentBlock( &block, token, FALSE )) return GetLastError() ? GetLastError() : ERROR_ACCESS_DENIED;
+        /* B221/B303, owed before this lab path ships: the administrator path's TEMP rule (the block's TEMP and TMP only
+         * if both are existing folders, else the Windows directory's temp; no folder of the block is created). This
+         * path creates no folder, so only the fallback is missing. */
+        if ((err = elevated_env( token, &block ))) return err;
         if (req->doc_file || req->msiexec)
         {
             /* the frozen package (or none) reaches msiexec as on the administrator path (B63) */
             copy = (char *)env_with_doc( block, req );
-            DestroyEnvironmentBlock( block );
+            free( block );
             if (!copy) return ERROR_NOT_ENOUGH_MEMORY;
-            for (p = (const WCHAR *)copy; *p; p += lstrlenW( p ) + 1) ;
-            size = (size_t)((const char *)(p + 1) - copy);
         }
-        else
-        {
-            for (p = block; *p; p += lstrlenW( p ) + 1) ;
-            size = (size_t)((const char *)(p + 1) - (const char *)block);
-            if (!(copy = malloc( size ))) { DestroyEnvironmentBlock( block ); return ERROR_NOT_ENOUGH_MEMORY; }
-            memcpy( copy, block, size );
-            DestroyEnvironmentBlock( block );
-        }
+        else copy = (char *)block;
+        for (p = (const WCHAR *)copy; *p; p += lstrlenW( p ) + 1) ;
+        size = (size_t)((const char *)(p + 1) - copy);
         if (req->cwd && out_cwd && !(*out_cwd = strdup( cwd_buf ))) { free( copy ); return ERROR_NOT_ENOUGH_MEMORY; }
         if (out_win_env) *out_win_env = copy; else free( copy );
         if (out_win_env_sz) *out_win_env_sz = size;

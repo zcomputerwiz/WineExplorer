@@ -44,6 +44,8 @@ su -s /bin/bash wexsetup -c '
     /usr/local/bin/wineserver -w
 ' || echo "Template prefix generation failed"
 rm -rf /etc/skel/.wine/drive_c/users/wexsetup /var/lib/wexsetup/.wine
+# the hives still name the runner's profile here: wex-setup-machine.sh copies them into the machine root (session 0's
+# own HKCU keeps that profile, B221) and then strips the template (setup-machine-root.sh)
 find /etc/skel/.wine -name "*.tmp" -delete 2>/dev/null || true
 
 # Split prefix into shared machine root (/var/lib/wineexplorer/machine) and per-user symlinks

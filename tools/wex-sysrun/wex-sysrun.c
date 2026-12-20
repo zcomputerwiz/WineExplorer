@@ -33,6 +33,11 @@
  *                   desktop runs elevated, as on Windows where UAC is off in Safe Mode
  *                   (docs/SAFE_MODE_ELEVATED_DESKTOP.md). The server gives it the elevated desktop only for an
  *                   administrator's full token in Safe Mode, and ends it otherwise.
+ *   winlogon-values starts nothing: prints the two values of HKLM\Software\Microsoft\Windows NT\CurrentVersion\
+ *                   Winlogon that the session scripts need before any Wine program runs, Shell and AutoRestartShell,
+ *                   from the machine hive, which users cannot read (KNOWN_BUGS BXSRV-14). One line "Name=value" for
+ *                   each value that is there. Exit status 0: at least one is there; 3: the hive was read and has
+ *                   neither; 77: it could not be read (the reason is on stderr).
  *
  * The paths come from one root-owned file (SYSRUN_CONF, default /etc/wineexplorer/sysrun.conf), lines "key=value":
  * group, loader, ntdll, wineserver, machine_root, and admin_group (read by the Wine server, ignored here). An
@@ -54,6 +59,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <sys/auxv.h>
 #include <sys/socket.h>
 #include <sys/un.h>
@@ -75,6 +81,7 @@
 #endif
 
 #define EXIT_REFUSED 77
+#define EXIT_NO_VALUE 3   /* winlogon-values: the hive was read and has neither value */
 
 struct config
 {
@@ -83,6 +90,7 @@ struct config
     char ntdll[PATH_MAX];
     char wineserver[PATH_MAX];
     char machine_root[PATH_MAX];
+    char session0_user[64];
 };
 
 /* The configured system group; until the configuration is read only root's group may have write permission. */
@@ -178,6 +186,8 @@ static void read_config(struct config *c)
         wex_sysrun_conf_get(&conf, "wineserver", c->wineserver, sizeof(c->wineserver)) != WEX_SYSRUN_CONF_VALUE ||
         wex_sysrun_conf_get(&conf, "machine_root", c->machine_root, sizeof(c->machine_root)) != WEX_SYSRUN_CONF_VALUE)
         refuse("config lacks loader, ntdll, wineserver or machine_root", SYSRUN_CONF);
+    if (wex_sysrun_conf_get(&conf, "session0_user", c->session0_user, sizeof(c->session0_user)) == WEX_SYSRUN_CONF_INVALID)
+        refuse("invalid config session0_user", SYSRUN_CONF);
 }
 
 /* Fds 0-2 must be open, so that nothing the launcher opens lands on them. */
@@ -336,6 +346,118 @@ static unsigned int desktop_size(const char *v)
     return (unsigned int)n;
 }
 
+/* Open the machine hive for reading, with the Wine server's checks (fopen_machine_hive in server/registry.c): no
+ * link, a regular file of root or of session 0's account and of the system group, not writable by others. */
+static FILE *open_machine_hive(const struct config *c, const char *path)
+{
+    const struct passwd *pw = c->session0_user[0] ? getpwnam(c->session0_user) : NULL;
+    struct stat st;
+    FILE *f;
+    int fd;
+
+    if ((fd = open(path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)) < 0)
+        refuse(strerror(errno), path);
+    if (fstat(fd, &st) || !S_ISREG(st.st_mode) || (st.st_uid != 0 && (!pw || st.st_uid != pw->pw_uid)) ||
+        st.st_gid != sys_gid || (st.st_mode & S_IWOTH))
+        refuse("not a regular file of root or session 0 and the system group", path);
+    if (!(f = fdopen(fd, "r"))) refuse("out of memory", NULL);
+    return f;
+}
+
+/* The UTF-16 unit of an escape \xN to \xNNNN at s: the number of characters it takes, 0 when there is none */
+static int decode_unit(const char *s, unsigned int *ch)
+{
+    size_t i, n = s[0] == '\\' && s[1] == 'x' ? strspn(s + 2, "0123456789abcdef") : 0;
+
+    if (!n) return 0;
+    if (n > 4) n = 4;
+    for (i = 2, *ch = 0; i < n + 2; i++) *ch = *ch * 16 + (s[i] <= '9' ? s[i] - '0' : s[i] - 'a' + 10);
+    return n + 2;
+}
+
+/* Decode a quoted string of a hive (the server's dump_strW) in place to UTF-8: a backslash before a backslash or a
+ * quote, \xNNNN for a UTF-16 unit. Anything else the server could have written is a control character, which has no
+ * place in either value and could end the output line: 0, as for a string that is not closed. */
+static int decode_string(char *s)
+{
+    char *in = s, *out = s;
+
+    for (;;)
+    {
+        unsigned int ch, low;
+        int len;
+
+        if (!*in || (unsigned char)*in < 32 || *in == 127) return 0;
+        if (*in == '"') break;
+        if (*in != '\\') { *out++ = *in++; continue; }
+        if (in[1] == '\\' || in[1] == '"') { *out++ = in[1]; in += 2; continue; }
+        if (!(len = decode_unit(in, &ch))) return 0;
+        in += len;
+        if (ch >= 0xd800 && ch < 0xdc00)   /* a surrogate pair is two units, \xd83d\xdda5 */
+        {
+            if (!(len = decode_unit(in, &low)) || low < 0xdc00 || low > 0xdfff) return 0;
+            in += len;
+            ch = 0x10000 + ((ch - 0xd800) << 10) + (low - 0xdc00);
+        }
+        else if (ch < 0xa0 || (ch >= 0xdc00 && ch < 0xe000)) return 0;
+        /* never longer than the escape it replaces */
+        if (ch < 0x800) *out++ = 0xc0 | ch >> 6;
+        else
+        {
+            if (ch < 0x10000) *out++ = 0xe0 | ch >> 12;
+            else
+            {
+                *out++ = 0xf0 | ch >> 18;
+                *out++ = 0x80 | (ch >> 12 & 0x3f);
+            }
+            *out++ = 0x80 | (ch >> 6 & 0x3f);
+        }
+        *out++ = 0x80 | (ch & 0x3f);
+    }
+    *out = 0;
+    return 1;
+}
+
+/* winlogon-values: nothing of the caller chooses what is read; the last value of a name counts, as when Wine loads
+ * the hive. A Shell that is not a plain string is as good as absent, as the session scripts always took it. */
+static int print_winlogon_values(const struct config *c)
+{
+    static const char key[] = "[Software\\\\Microsoft\\\\Windows NT\\\\CurrentVersion\\\\Winlogon]";
+    static const char shell_name[] = "\"Shell\"=\"", restart_name[] = "\"AutoRestartShell\"=dword:";
+    char path[PATH_MAX], *line = NULL, *shell = NULL;
+    unsigned int restart = 0;
+    int in_key = 0, have_restart = 0;
+    size_t size = 0;
+    FILE *f;
+
+    if (snprintf(path, sizeof(path), "%s/system.reg", c->machine_root) >= (int)sizeof(path))
+        refuse("machine root path too long", c->machine_root);
+    check_trusted(c->machine_root);
+    f = open_machine_hive(c, path);
+    if (getline(&line, &size, f) < 0 || strncmp(line, "WINE REGISTRY Version ", 22)) refuse("not a registry file", path);
+    while (getline(&line, &size, f) >= 0)
+    {
+        if (line[0] == '[') in_key = !strncasecmp(line, key, sizeof(key) - 1);
+        else if (!in_key) continue;
+        else if (!strncasecmp(line, shell_name, sizeof(shell_name) - 1))
+        {
+            free(shell);
+            if (!(shell = strdup(line + sizeof(shell_name) - 1))) refuse("out of memory", NULL);
+            if (!decode_string(shell)) refuse("the Shell value is not a plain line of text", NULL);
+        }
+        else if (!strncasecmp(line, restart_name, sizeof(restart_name) - 1))
+        {
+            if (sscanf(line + sizeof(restart_name) - 1, "%8x", &restart) != 1) refuse("invalid AutoRestartShell value", NULL);
+            have_restart = 1;
+        }
+    }
+    if (!feof(f)) refuse("cannot read", path);
+    if (shell) printf("Shell=%s\n", shell);
+    if (have_restart) printf("AutoRestartShell=%u\n", restart);
+    if (fflush(stdout) || ferror(stdout)) refuse("cannot write the values", NULL);
+    return shell || have_restart ? 0 : EXIT_NO_VALUE;
+}
+
 #define MAX_ENV 40
 
 static void add_env(char **env, int *count, const char *key, const char *value)
@@ -415,7 +537,7 @@ int main(int argc, char **argv)
     struct group *gr;
     gid_t rgid, egid, sgid, groups[NGROUPS_MAX];
     uid_t uid;
-    int i, ngroups, wineboot_mode = 0, shell_mode = 0, server_fd = -1;
+    int i, ngroups, wineboot_mode = 0, shell_mode = 0, values_mode = 0, server_fd = -1;
     unsigned int width = 0, height = 0;
     char wineboot[PATH_MAX], services[PATH_MAX], explorer[PATH_MAX], is_admin[PATH_MAX], user_prefix[PATH_MAX];
     char desktop[64], *env[MAX_ENV], *args[5];
@@ -434,7 +556,8 @@ int main(int argc, char **argv)
     }
     else if (argc == 2 && !strcmp(argv[1], "safe-shell-wayland"))
         shell_mode = 2;  /* the same under the Wayland compositor: Explorer's shell on its private socket */
-    else refuse("usage: wex-sysrun wineserver|wineboot-init|safe-shell WIDTH HEIGHT|safe-shell-wayland", NULL);
+    else if (argc == 2 && !strcmp(argv[1], "winlogon-values")) values_mode = 1;
+    else refuse("usage: wex-sysrun wineserver|wineboot-init|safe-shell WIDTH HEIGHT|safe-shell-wayland|winlogon-values", NULL);
 
     /* A setgid bit that was not applied (nosuid mount, no_new_privs, a copy of the file) must not go on. */
     if (prctl(PR_GET_NO_NEW_PRIVS, 0, 0, 0, 0) != 0) refuse("no_new_privs is set, the setgid bit is ignored", NULL);
@@ -448,6 +571,13 @@ int main(int argc, char **argv)
     if ((ngroups = getgroups(NGROUPS_MAX, groups)) < 0) refuse("getgroups failed", NULL);
     for (i = 0; i < ngroups; i++)
         if (groups[i] == gr->gr_gid) refuse("the invoking user is a member of the system group", cfg.group);
+
+    if (values_mode)
+    {
+        /* the hive is read into this process: never dumpable (the kernel has said so since the exec) */
+        if (prctl(PR_SET_DUMPABLE, 0, 0, 0, 0)) refuse("PR_SET_DUMPABLE failed", NULL);
+        return print_winlogon_values(&cfg);
+    }
 
     if (!(pw = getpwuid(uid)) || pw->pw_dir[0] != '/' || !safe_account_name(pw->pw_name) ||
         !safe_value(pw->pw_dir, "/"))
