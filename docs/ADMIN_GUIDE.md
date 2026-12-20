@@ -27,7 +27,7 @@ The pipeline executes through the following stages:
    - `installer/package-wine.sh`: Builds and packages the customized WoW64 Wine distribution (`wine-custom_*.deb`) including 32-bit and 64-bit binaries, PE modules, Unix libraries, and default prefix templates into `config/packages.chroot/`.
    - `installer/package-wexcomp.sh`: Compiles and packages `wexcomp` (the standalone Wayland compositor based on labwc/wlroots with optional SceneFX blur integration) into `packages.chroot/`.
 3. **Configuration & Mode Staging**:
-   - **Interactive Mode** (default): Uses `setupinfs/txtsetup.sif.in` processed via `tools/mklayout.py`. GRUB menu default is set to `0` (interactive setup).
+   - **Interactive Mode** (default): Uses `setupinfs/txtsetup.sif.in` processed via `installer/tools/mklayout.py`. GRUB menu default is set to `0` (interactive setup).
    - **Unattended Mode** (`--unattended`): Copies `setupinfs/unattend.sif` into `setup/unattend.sif` and sets GRUB default to `2` for zero-interaction automated provisioning.
 4. **Live-Build Execution (`lb config` & `lb build`)**:
    - Configures `live-build` with `--mode debian`, `--distribution trixie`, `--architectures amd64`, `--binary-images iso-hybrid`, `--system live`, `--archive-areas "main contrib non-free non-free-firmware"`, and `--bootloaders "grub-efi,grub-pc"`.

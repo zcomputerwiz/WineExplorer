@@ -67,23 +67,23 @@ matches, for example `network-wireless`.
 
 | File | What it shows | Now |
 |---|---|---|
-| `wine/dlls/devmgr/icons/21.ico` | Device Manager class icon: IEEE 1394 Bus host controllers, 16/32 px | placeholder |
-| `wine/dlls/devmgr/icons/22.ico` | Device Manager class icon: Infrared devices and Modems, 16/32 px | placeholder |
-| `wine/dlls/devmgr/icons/25.ico` | Device Manager class icon: Smart card readers, 16/32 px | placeholder |
-| `wine/dlls/sysdm.cpl/windows.bmp` | the product logo on System Properties > General, 118 x 113 | placeholder |
-| `wine/programs/explorer/net_wireless.ico` | wireless network adapter (antenna), 16/32/48 px | placeholder |
-| `wine/programs/explorer/rover.bmp` | Search Companion still character (shown when no animated character is installed), 56 x 68, magenta background | placeholder |
-| `wine/programs/explorer/start.ico` | Start button logo, 16/24/32/48 px | Wine's logo |
-| `wine/programs/explorer/startflag.bmp` | the same logo as a 25 x 20 bitmap on black (the Start button draws it) | Wine's logo |
-| `wine/programs/explorer/res_power/flag.bmp` | the same logo, 48 x 40, on the title band blue (0,52,166) of Turn off computer / Log Off Windows | Wine's logo |
-| `wine/programs/logonui/logo.bmp` | the Welcome screen logo, 137 x 86, on the panel blue (90,126,220), left of "To begin, click your user name" | Wine's logo |
-| `wine/programs/explorer/wzcui.bmp` | wireless network list strip, 8 images of 16 x 16: checkbox off, checkbox on, access point, access point preferred (blue ring), access point unavailable (red X), ad hoc, ad hoc preferred, ad hoc unavailable | placeholder |
-| `wine/dlls/main.cpl/mouse.bmp` | Mouse Properties > Buttons picture, 83 x 80 on cyan; the code frames the left and right button at fixed offsets (8 px in, 16 px tall) | ReactOS mouse icon, scaled |
+| `src/dlls/devmgr/icons/21.ico` | Device Manager class icon: IEEE 1394 Bus host controllers, 16/32 px | placeholder |
+| `src/dlls/devmgr/icons/22.ico` | Device Manager class icon: Infrared devices and Modems, 16/32 px | placeholder |
+| `src/dlls/devmgr/icons/25.ico` | Device Manager class icon: Smart card readers, 16/32 px | placeholder |
+| `src/dlls/sysdm.cpl/windows.bmp` | the product logo on System Properties > General, 118 x 113 | placeholder |
+| `src/dlls/wexres/net_wireless.ico` | wireless network adapter (antenna), 16/32/48 px | placeholder |
+| `src/dlls/wexsearch/rover.bmp` | Search Companion still character (shown when no animated character is installed), 56 x 68, magenta background | placeholder |
+| `src/dlls/wexres/start.ico` | Start button logo, 16/24/32/48 px | Wine's logo |
+| `src/dlls/wexres/startflag.bmp` | the same logo as a 25 x 20 bitmap on black (the Start button draws it) | Wine's logo |
+| `src/dlls/msgina/res_power/flag.bmp` | the same logo, 48 x 40, on the title band blue (0,52,166) of Turn off computer / Log Off Windows | Wine's logo |
+| `src/programs/logonui/logo.bmp` | the Welcome screen logo, 137 x 86, on the panel blue (90,126,220), left of "To begin, click your user name" | Wine's logo |
+| `src/dlls/wexres/wzcui.bmp` | wireless network list strip, 8 images of 16 x 16: checkbox off, checkbox on, access point, access point preferred (blue ring), access point unavailable (red X), ad hoc, ad hoc preferred, ad hoc unavailable | placeholder |
+| `src/dlls/main.cpl/mouse.bmp` | Mouse Properties > Buttons picture, 83 x 80 on cyan; the code frames the left and right button at fixed offsets (8 px in, 16 px tall) | ReactOS mouse icon, scaled |
 
 When one is drawn, put it under `assets/art/`, point its row in `scripts/open_assets.py` at it
 (`copy` with a path), and run the build.
 
-Not pictures, but also modeled on XP and written by hand: the `.theme` files in `wine/resources/themes` (colours and
+Not pictures, but also modeled on XP and written by hand: the `.theme` files in `src/resources/themes` (colours and
 icon indexes), dialog layouts and UI wording in the `.rc` files, and colour values and metrics in the drawing code.
 
 ## Fonts

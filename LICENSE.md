@@ -8,8 +8,8 @@ The tree combines code under several compatible licenses. Every file keeps the n
 | Code | License | Notes |
 |---|---|---|
 | Wine (`wine/`, everything not listed below) | LGPL-2.1-or-later (`wine/LICENSE`, `wine/COPYING.LIB`) | Unmodified and modified upstream files keep Wine's header. The LGPL (section 3) allows these copies to be distributed under the GPL, which is what happens where they are combined with GPL code. |
-| Code ported from ReactOS (for example `wine/programs/wmplayer`, `wine/programs/explorer/alttab.c`) | GPL-2.0-or-later, as stated in each file | Kept with its original header and copyright lines. |
-| ReactOS code under the LGPL (for example `wine/programs/calc`) | LGPL-2.1-or-later, as stated in each file | |
+| Code ported from ReactOS (for example `wine/programs/wmplayer`, `src/dlls/wexshell/alttab.c`) | GPL-2.0-or-later, as stated in each file | Kept with its original header and copyright lines. |
+| ReactOS code under the LGPL (for example `src/programs/calc`) | LGPL-2.1-or-later, as stated in each file | |
 | ReactOS art (icons and bitmaps, listed in `assets/`, including `assets/iconpacks/xp.json` and `assets/cursors/xp.json`) | as in the ReactOS tree (GPL-2.0-or-later, or the license noted next to the art, such as Tango's) | Used for shell32, CPL modules, and cursor scheme in the XP pack. |
 | Fluent UI System Icons (Microsoft), the glyphs of the Fluent icon and cursor packs (`assets/iconpacks/fluent.json`, `assets/cursors/fluent.json`, built by `scripts/build_iconpack.py` and `scripts/build_cursors.py`) | MIT, Copyright (c) 2020 Microsoft Corporation | The licence text ships beside the pack (`Icons/LICENSE-fluent`). Tinted and rendered here. |
 | Tela icon theme (Ubuntu Budgie fork of vinceliuice/Tela-icon-theme), the Recycle Bin of the Fluent icon pack | GPL-3.0 | Edited as listed in `docs/iconpacks/fluent.md`; the licence text ships beside the pack (`Icons/LICENSE-tela`). Because of it the built Fluent pack is GPL-3.0 as a whole. |

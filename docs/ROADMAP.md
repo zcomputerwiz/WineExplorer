@@ -100,7 +100,7 @@ steps and remaining limits are recorded in [HANDOFF.md](HANDOFF.md).
   - [x] General page (`IDD_GENERAL`) with Windows emblem, OS version, registered owner/org, CPU specs, and RAM totals.
   - [x] Computer Name page (`IDD_COMPNAME`) with description, full computer name, and workgroup.
   - [x] Hardware page (`IDD_HARDWARE`) with Device Manager launcher and Hardware Profiles.
-  - [x] Device Manager (`dlls/devmgr`, opened by `devmgmt.msc` through a minimal `programs/mmc`): the Linux kernel's devices
+  - [x] Device Manager (`src/dlls/devmgr`, opened by `devmgmt.msc` through a minimal `src/programs/mmc`): the Linux kernel's devices
     (wexhost `WexHardwareList`: sysfs, udev database, ACPI companions, libkmod) shown as Windows XP would: devices by
     type/connection, resources by type, hidden devices (virtual adapters, volumes, Non-Plug and Play Drivers = unbound
     kernel modules); General/Driver/Details/Resources pages and Driver File Details. Update/Disable/Uninstall grayed.
@@ -110,7 +110,7 @@ steps and remaining limits are recorded in [HANDOFF.md](HANDOFF.md).
   - [x] Performance Options dialog (`IDD_PERFORMANCE`) with Visual Effects checklist (desktop icon drop shadows, window dragging, font smoothing).
   - [x] Environment Variables dialog (`IDD_ENVVARS`) for User and System variables.
   - [x] Desktop "My Computer" icon right-click context menu (Open, Explore, Manage, Properties -> `sysdm.cpl`).
-- [x] Install authentic theme files (`wine/resources/themes/`): `Classic.theme`, `Luna.theme`, `Royale.theme`.
+- [x] Install authentic theme files (`src/resources/themes/`): `Classic.theme`, `Luna.theme`, `Royale.theme`.
 
 ## Phase 9: Wireless Network Configuration & System Tray Network Monitor (Completed)
 - [x] Investigate network applet landscape in Wine and ReactOS (Wine lacks `wlanui`, `netshell.dll`, and network tray monitors; ReactOS relies on NT NDISUIO).
@@ -141,11 +141,11 @@ steps and remaining limits are recorded in [HANDOFF.md](HANDOFF.md).
   - Zero-fork `/proc/net/wireless` reader in `net_backend.c` for microsecond signal level calculations.
   - Zero-fork `/sys/class/net/<dev>/operstate` reader for interface status.
   - System D-Bus Wi-Fi hardware scan trigger (`org.freedesktop.NetworkManager.Device.Wireless.RequestScan`).
-- [x] Implement Network Connections Control Panel Applet (`ncpa.cpl` in `wine/dlls/ncpa.cpl/`):
+- [x] Implement Network Connections Control Panel Applet (`ncpa.cpl` in `src/dlls/ncpa.cpl/`):
   - Standard `CPlApplet` implementation supporting `CPL_INIT`, `CPL_GETCOUNT`, `CPL_INQUIRE`, `CPL_NEWINQUIRE`, `CPL_DBLCLK`, and `CPL_STARTWPARMSW`.
   - Launches wireless connection manager and network connections folder.
   - Authentic `netfol.ico` resource and metadata strings.
-- [x] Implement Network Connections Shell Extension (`netshell.dll` in `wine/dlls/netshell/`):
+- [x] Implement Network Connections Shell Extension (`netshell.dll` in `src/dlls/netshell/`):
   - Registered COM classes: `CLSID_NetworkConnections` (`{7007ACC7-3202-11D1-AAD2-00805FC1270E}`) and `CLSID_ConnectionTray` (`{7007ACCF-3202-11D1-AAD2-00805FC1270E}`).
   - Windows NT 5.2 compatible API exports: `StartNCW` (New Connection Wizard), `RepairConnection`, `NcIsValidConnectionName`, `NcFreeNetconProperties`, `HrLaunchConnection`, `HrLaunchConnectionEx`, `HrCreateDesktopIcon`, `HrRenameConnection`, `InvokeDunFile`.
   - Server 2003 authentic `netfol.ico` and `foldwiz.ico` icon resources.
@@ -173,13 +173,13 @@ steps and remaining limits are recorded in [HANDOFF.md](HANDOFF.md).
   - Left-click popup vertical volume slider (`trayvol_dialog.c` / `IDD_TRAYMASTER`).
   - Double-click mixer application launcher (`sndvol32.exe`).
   - Right-click context menu: "&Open Volume Control", "&Adjust Audio Properties".
-- [x] Implement Sound Volume Control application (`sndvol32.exe` in `wine/programs/sndvol32/`):
+- [x] Implement Sound Volume Control application (`sndvol32.exe` in `src/programs/sndvol32/`):
   - Multi-strip mixer layout: Master Volume, Wave, SW Synth, CD Player, Microphone, Line In.
   - Authentic 3D beveled balance and volume trackbars with tick marks.
   - Options -> Properties (`mmsys.cpl`), Help -> About (`ShellAboutW`).
   - Tray mode support via `/t` command-line switch.
   - Authentic Server 2003 assets: `mixrcont.ico`, `mute.ico`, `lspeak.ico`, `rspeak.ico`, `asound.ico`.
-- [x] Implement Sounds and Audio Devices Control Panel Applet (`mmsys.cpl` in `wine/dlls/mmsys.cpl/`):
+- [x] Implement Sounds and Audio Devices Control Panel Applet (`mmsys.cpl` in `src/dlls/mmsys.cpl/`):
   - `CPlApplet` export supporting Volume, Sounds, and Audio device property sheets.
   - Volume page: device name, master volume slider, mute toggle, "Place volume icon in the taskbar", speaker setup presets.
   - Sounds page: Windows sound scheme selector, program event sound association list, WAV playback preview (`PlaySoundW`), and browse dialog.
@@ -198,7 +198,7 @@ steps and remaining limits are recorded in [HANDOFF.md](HANDOFF.md).
   - Automatic visibility management: hides on desktop machines without batteries.
   - Right-click power scheme switcher (Home/Office Desk, Portable/Laptop, Presentation, Always On, Minimal Power, Max Battery).
   - Double-click launches `powercfg.cpl`.
-- [x] Implement Power Options Control Panel Applet (`powercfg.cpl` in `wine/dlls/powercfg.cpl/`):
+- [x] Implement Power Options Control Panel Applet (`powercfg.cpl` in `src/dlls/powercfg.cpl/`):
   - `CPlApplet` export supporting Power Schemes, Power Meter, Advanced, and Hibernate pages.
   - Power Schemes page: scheme presets, monitor, disk, and standby timeouts for AC and battery.
   - Power Meter page: live AC/battery source indicator, battery percentage progress bar, and battery health details.
@@ -218,7 +218,7 @@ steps and remaining limits are recorded in [HANDOFF.md](HANDOFF.md).
   - Added 16-bit / 32-bit color depth selection from `IDC_SET_BPP_COMBO` with device capability detection.
   - Added authentic Windows XP / Server 2003 15-second countdown confirmation dialog (`IDD_CONFIRMSETTINGS` / `confirm_dialog_proc`): "Your desktop has been reconfigured. Do you want to keep these settings?\n\nReverting in %d seconds".
   - Implemented automatic rollback to previous resolution and bit depth on "No" or timer expiration.
-- [x] Implement Mouse & Keyboard Control Panel Applet (`main.cpl` in `wine/dlls/main.cpl/`):
+- [x] Implement Mouse & Keyboard Control Panel Applet (`main.cpl` in `src/dlls/main.cpl/`):
   - Extracted and integrated 20 authentic Server 2003 binary icons and bitmaps: `mouse.ico`, `keybd.ico`, `prtfldsh.ico`, `fntfldsh.ico`, `admfldsh.ico`, `mouse.bmp`, `fldr_clo.ico`, `fldr_opn.ico`, `clklock.ico`, `dblclk.ico`, `delay.ico`, `pspeed.ico`, `pt02.ico`, `repeat.ico`, `sglclk.ico`, `snapto.ico`, `sonar.ico`, `vanish.ico`, `wheel.ico`.
   - Exported standard `CPlApplet` supporting both Mouse (`@0`) and Keyboard (`@1`) applets, wiring directly into `control.exe`.
   - Mouse Buttons page (`DLG_MOUSE_BUTTONS`): Left/Right button swap (`SwapMouseButton`) with live owner-drawn mouse button highlight preview, double-click speed slider (`GetDoubleClickTime` / `SetDoubleClickTime`), interactive double-click folder test area, ClickLock toggle and settings dialog (`IDD_CLICKLOCK_SETTINGS_DLG`).
@@ -401,7 +401,7 @@ option).
   Reset-ComputerMachinePassword) without Import-Module (tested in the AD lab). When the image has no module, PowerShell
   installs without it.
 * **Needs in the image** (the GPO and Domain session's branches, not merged when this was written: `mi.dll` and the
-  wbemprox changes, `docs/POWERSHELL.md` on `claude/mi-dll`) for the domain cmdlets. The packaging line that puts the
+  wbemprox changes, `docs/POWERSHELL.md`) for the domain cmdlets. The packaging line that puts the
   module under `/usr/local/share/wineexplorer/powershell/` goes in with that merge.
 * **Console:** `pwsh.exe` needs a console window: with plain pipes it exits without running anything. From Explorer
   or Run it gets one. The lab's batch runs it with `start "pwsh" /wait`; a pty works too.
