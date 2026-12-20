@@ -17,6 +17,9 @@
 #   dwrite:layout 3                              the lab's fonts
 #   advapi32:security 4                          run as root
 #   kernel32:sync 1                              "Test succeeded inside todo block" (sync.c:340)
+#
+# rpcrt4:server is serial: it listens on the fixed TCP port 4114 (server.c PORT), which its x86_64 and i386 runs
+# share on the host, so run side by side one of them fails (batches 1248 and 1249: 0x800706ba, "got 3 refs").
 advapi32:registry                0    0   core
 advapi32:security                4    4   core
 advapi32:service                 0    0   core
@@ -28,6 +31,7 @@ d3d11:d3d11                      0    0   serial
 d3d11:winrt                      0    0
 dataexchange:dataexchange        0    0
 dcomp:dcomp                      0    0
+dssenh:dssenh                    0    0
 dwmapi:dwmapi                    0    0
 dwrite:layout                    3    3
 dxgi:dxgi                        67   67  serial
@@ -61,7 +65,8 @@ ntdll:sync                       0    0   core
 ntdll:thread                     0    0   core
 rpcrt4:cstub                     0    0   core
 rpcrt4:rpc                       0    0   core
-rpcrt4:server                    0    0   core
+rpcrt4:server                    0    0   core serial
+rsaenh:rsaenh                    0    0
 shcore:shcore                    0    0
 shell32:shellpath                0    0   core
 twinapi.appcore:activities       0    0
