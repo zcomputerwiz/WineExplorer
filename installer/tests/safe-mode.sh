@@ -1353,6 +1353,8 @@ startrec_menu_shows() {   # the loader's menu without a key (its own screen, OCR
     wait_text "Advanced Options" 60 || { shot no-menu; menu_capture; fail "Vintner Boot's menu did not show by itself"; }
     shot menu-timeout
     echo "  the boot menu showed without a key"
+    [ "${WEX_MENU_CAPTURE:-0}" = 1 ] && menu_capture   # opt-in: the capture of a passing start, to check it (off by default)
+    return 0
 }
 
 startrec_option() {   # startrec_option yes|no: /proc/cmdline has the published kernel option, or not
