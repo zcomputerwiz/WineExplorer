@@ -82,9 +82,10 @@ if [ "${NATIVE:-foot}" = resnap ]; then
         wayland-scanner private-code /usr/share/wayland-protocols/$x.xml "$P/$n-code.c"
     done
     [ "$CASE" = fullscreen-early ] && touch "$R/fs"   # the client asks for full screen before its first commit
+    [ "$CASE" = maximized-early ] && touch "$R/mx"    # the client asks to be maximized before its first commit
     gcc -I"$P" -o "$R/resnap-client" "$SELF_DIR/../wayland-resnap-client.c" "$P/xdg-shell-code.c" "$P/xdg-decoration-code.c" \
         -lwayland-client || { echo "FAIL the resnap client does not build"; exit 1; }
-    (WAYLAND_DISPLAY=wayland-0 RESNAP_TITLE="$FOOT_TITLE" RESNAP_FSFILE="$R/fs" RESNAP_TOGGLEFILE="$R/tg" "$R/resnap-client" "$R/never" 240 169 >"$OUT/foot.log" 2>&1 &)
+    (WAYLAND_DISPLAY=wayland-0 RESNAP_TITLE="$FOOT_TITLE" RESNAP_FSFILE="$R/fs" RESNAP_MAXFILE="$R/mx" RESNAP_TOGGLEFILE="$R/tg" "$R/resnap-client" "$R/never" 240 169 >"$OUT/foot.log" 2>&1 &)
 else
     (WAYLAND_DISPLAY=wayland-0 GDK_BACKEND=wayland foot --title="$FOOT_TITLE" --app-id=wex-real -w240x180 \
         -o colors.background=338855 /usr/bin/sleep 1500 >"$OUT/foot.log" 2>&1 &)
@@ -366,6 +367,30 @@ elif [ "$CASE" = fullscreen-early ]; then
         set -- $st
         if [ "$2 $3 $4 $5" != "0 0 1280 800" ]; then echo "PASS left full screen: $2 $3 $4 $5"
         else RC=1; echo "FAIL still full screen after the client gave it up: $2 $3 $4 $5"; fi
+        n=$(grep -c "layout transaction timed out" "$OUT/comp.log")
+        if [ $n = 0 ]; then echo "PASS no layout transaction timed out"; else RC=1; echo "FAIL $n layout transaction timeouts"; fi
+    done
+elif [ "$CASE" = maximized-early ]; then
+    # A native that asks to be maximized before it has a frame (a program started maximized): it is hosted and maximized (a
+    # taskbar button and a frame exist), covers the monitor's work area, and leaves to a window of its own (the default
+    # rectangle of a window with no position: a cascade position and 3/4 of the work area) when the client gives it up
+    # (rm $R/mx), without a layout transaction timeout. Needs NATIVE=resnap.
+    FSETTLE=${FSETTLE:-6}
+    for name in $NAMES; do
+        [ $name = foot ] || continue
+        t=$(title $name)
+        for i in $(seq 40); do [ "$(ctl "$t" state)" != none ] && break; sleep 0.5; done
+        sleep $FSETTLE
+        st=$(ctl "$t" state); echo "  $name started maximized: $st"
+        set -- $st
+        if [ "$2" = none ] || [ "$1" = none ]; then RC=1; echo "FAIL no host window for the maximized native (state: $st)"
+        elif [ "$2" -le 0 ] && [ "$3" -le 0 ] && [ "$4" -ge 1270 ] && [ "$5" -ge 700 ]; then echo "PASS maximized from the start fills the work area: $2 $3 $4 $5"
+        else RC=1; echo "FAIL maximized from the start is $2 $3 $4 $5 (the work area is about 0 0 1280 770)"; fi
+        rm -f "$R/mx"; sleep ${FSLEAVE:-$FSETTLE}
+        st=$(ctl "$t" state); echo "  $name left maximized: $st"
+        set -- $st
+        if [ $(( $4 - $2 )) -lt 1000 ] && [ $(( $4 - $2 )) -gt 300 ] && [ "$2" -gt 0 ] && [ "$3" -gt 0 ]; then echo "PASS left maximized to a window of its own: $2 $3 $4 $5"
+        else RC=1; echo "FAIL still maximized, or at no sensible rectangle, after the client gave it up: $2 $3 $4 $5"; fi
         n=$(grep -c "layout transaction timed out" "$OUT/comp.log")
         if [ $n = 0 ]; then echo "PASS no layout transaction timed out"; else RC=1; echo "FAIL $n layout transaction timeouts"; fi
     done

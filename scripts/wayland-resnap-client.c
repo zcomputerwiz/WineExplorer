@@ -60,6 +60,8 @@ static int snap;               /* RESNAP_SNAP */
 static const char *noack;      /* RESNAP_NOACK */
 static const char *fsfile;     /* RESNAP_FSFILE */
 static int fs_asked;
+static const char *maxfile;    /* RESNAP_MAXFILE */
+static int max_asked;
 static const char *togglefile;   /* RESNAP_TOGGLEFILE */
 static int cfg_fullscreen;     /* the last configure had the fullscreen state */
 static struct timespec toggle_seen;
@@ -164,6 +166,7 @@ int main(int argc, char **argv)
     if (getenv("RESNAP_SNAP")) snap = atoi(getenv("RESNAP_SNAP"));
     noack = getenv("RESNAP_NOACK");
     fsfile = getenv("RESNAP_FSFILE");
+    maxfile = getenv("RESNAP_MAXFILE");
     togglefile = getenv("RESNAP_TOGGLEFILE");
     registry = wl_display_get_registry(display);
     wl_registry_add_listener(registry, &registry_listener, NULL);
@@ -184,6 +187,12 @@ int main(int argc, char **argv)
     {
         fs_asked = 1;
         xdg_toplevel_set_fullscreen(top, NULL);
+    }
+    /* RESNAP_MAXFILE existing at the start: maximized requested before the first commit (a program started maximized) */
+    if (maxfile && !access(maxfile, F_OK))
+    {
+        max_asked = 1;
+        xdg_toplevel_set_maximized(top);
     }
     wl_surface_commit(surface);
     for (;;)
@@ -211,6 +220,16 @@ int main(int argc, char **argv)
                 printf("toggle: %s\n", cfg_fullscreen ? "unset_fullscreen" : "set_fullscreen");
                 fflush(stdout);
                 if (cfg_fullscreen) xdg_toplevel_unset_fullscreen(top); else xdg_toplevel_set_fullscreen(top, NULL);
+            }
+        }
+        /* RESNAP_MAXFILE: the client asks to be maximized while the file exists and gives it up when it is gone */
+        if (maxfile)
+        {
+            int want = !access(maxfile, F_OK);
+            if (want != max_asked)
+            {
+                max_asked = want;
+                if (want) xdg_toplevel_set_maximized(top); else xdg_toplevel_unset_maximized(top);
             }
         }
         if (fsfile)
