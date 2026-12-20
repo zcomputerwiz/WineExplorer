@@ -6,13 +6,15 @@
 # and started again. The probe must still run and keep creating windows, and the new shell must be the only one's
 # windows (the dead one's are gone). Needs WINE_X11_RETAIN_DESKTOP=1 (the session scripts set it). The wow64 build is W.
 RC=0
-W=/root/WE-chrome/build/wow64
-export WINE_X11_RETAIN_DESKTOP=${WINE_X11_RETAIN_DESKTOP:-1} DISPLAY=:91 WINEPREFIX=/root/b121-pfx WINEDLLOVERRIDES="mscoree,mshtml=" WINEDEBUG=${WINEDEBUG:--all}
+WORK=${WORK:-/root}; PROBE=${PROBE:-$WORK/xwin-probe.exe}   # the probe: scripts/xwin-probe.c
+SELF_DIR=$(cd "$(dirname "$0")" && pwd); . "$SELF_DIR/lib-stop-mine.sh"
+W=${W:-/root/WE-chrome/build/wow64}
+export WINE_X11_RETAIN_DESKTOP=${WINE_X11_RETAIN_DESKTOP:-1} DISPLAY=:91 WINEPREFIX=$WORK/b121-pfx WINEDLLOVERRIDES="mscoree,mshtml=" WINEDEBUG=${WINEDEBUG:--all}
 unset WAYLAND_DISPLAY
-pkill -9 -x Xvfb; pkill -9 -x wineserver; pkill -9 -x services.exe; sleep 1
-Xvfb :91 -screen 0 1280x800x24 >/root/b121-xvfb.log 2>&1 &
+XVFB_DISPLAY=:91; stop_mine; sleep 1
+Xvfb :91 -screen 0 1280x800x24 >$WORK/b121-xvfb.log 2>&1 &
 XPID=$!; sleep 2
-L=/root/b121-wine.log; rm -f $L
+L=$WORK/b121-wine.log; rm -f $L
 rm -rf $WINEPREFIX; cd $W
 timeout 150 ./wine wineboot -i >>$L 2>&1
 timeout 30 ./server/wineserver -w
@@ -20,10 +22,10 @@ PL=$WINEPREFIX/drive_c/xwin-probe.log
 rm -f $PL $WINEPREFIX/drive_c/xwin.stop
 (timeout 200 ./wine explorer.exe /desktop=Default,1024x768 /shell >>$L 2>&1 &)
 sleep 12
-(timeout 150 ./wine Z:/root/xwin-probe.exe 'C:\xwin-probe.log' >>$L 2>&1 &)
+(timeout 150 ./wine Z:$PROBE 'C:\xwin-probe.log' >>$L 2>&1 &)
 sleep 6
 before=$(grep -c "created .* ok" $PL)
-pkill -9 -f 'C:.windows.system32.explorer.exe /desktop'
+kill_mine_matching 'C:.windows.system32.explorer.exe /desktop'
 sleep 3
 (timeout 150 ./wine explorer.exe /desktop=Default,1024x768 /shell >>$L 2>&1 &)
 sleep 15
@@ -34,7 +36,7 @@ if [ "$after" -ge $((before + 8)) ] && ! grep -q "FAILED\|ended" $PL && pgrep -f
 else RC=1; echo "FAIL the program stopped or cannot create windows"; tail -n 4 $PL; fi
 # a second and third kill in a row: the new manager must retain the desktop for the next restart as well
 for n in 2 3; do
-    pkill -9 -f 'C:.windows.system32.explorer.exe /desktop'
+    kill_mine_matching 'C:.windows.system32.explorer.exe /desktop'
     sleep 3
     (timeout 150 ./wine explorer.exe /desktop=Default,1024x768 /shell >>$L 2>&1 &)
     sleep 15
@@ -48,5 +50,5 @@ done
 bars=$(xwininfo -root -tree 2>/dev/null | grep -c '"WineAppBar"')
 if [ "$bars" = 1 ]; then echo "PASS one shell's windows on the desktop"; else RC=1; echo "FAIL $bars WineAppBar windows (the dead shell's were not removed)"; fi
 touch $WINEPREFIX/drive_c/xwin.stop; sleep 2
-./server/wineserver -k; pkill -9 -x wineserver; pkill -9 -x services.exe; kill $XPID
+stop_mine; kill $XPID
 exit $RC

@@ -11471,7 +11471,7 @@ Commits (Wine development, batch 1247, merge 0d958ace): 5e3a1477, f8d76a70 (revi
 
 ## X11 virtual desktop: the desktop window outlives the shell (B121, 2026-11-26)
 
-Wine `claude/b121-retain-desktop` (on development): `dlls/winex11.drv/desktop.c`, `window.c`, `x11drv.h`. Only with
+Wine `claude/b121-adopt-fallback-r` (on development 45c31491; commits caa8e3fe, 2234e047, 19f7b623, 394d65c6, d239a313, 969c2d56, 02b993b3, in order; the hashes change when it is rebased, the branch tip is what counts): `dlls/winex11.drv/desktop.c`, `window.c`, `x11drv.h`. Only with
 `WINE_X11_RETAIN_DESKTOP` set (the X11 session script sets it; stock behaviour otherwise). The desktop manager's
 connection asks the X server to retain its resources when it goes (`XSetCloseDownMode( RetainTemporary )`), so a
 manager killed with -9 leaves the X desktop window, and the other programs' windows (its children) and their ability
@@ -11483,7 +11483,8 @@ makes the adoption fail and the new window stays. Only the desktop named Default
 desktop a program makes goes when it ends. Check:
 `scripts/wexbuild-root/b121-x11-survivors.sh` (Xvfb, `scripts/xwin-probe.c`; fails without the variable).
 Not done: the X server keeps the dead manager's other resources (cursor, colormap, hidden helper windows) until the
-session ends.
+session ends; every crash adds to them, and the 3-in-60-s guard limits that per minute, not per session. `X11DRV_SetDesktopWindow`
+can wait up to 2 x 1 s on the desktop thread when it takes over or scans (acceptable).
 
 Addition (2026-11-26, batch 1147, `claude/b121-adopt-fallback`): a shell restart on the BIOS image left a blank full-screen
 "Wine Desktop" above the desktop and a second one in the window list: the adoption returned FALSE, the caller then made
@@ -11498,9 +11499,9 @@ the new window is the only desktop. `WINE_X11_RETAIN_TEST_REFUSE` (tests only) r
 Addition (2026-11-26, `claude/b121-adopt-fallback`): when the shell is the user wineserver's last client, `kill -9` of the
 shell ends the server too, so no desktop window or property survives and the adoption is never reached; the retained X
 desktop, taskbar and desktop view stay orphaned. When a desktop window is created, `X11DRV_destroy_orphan_desktops` now
-scans the root's children (and one level below, for window manager frames) for windows titled "Wine Desktop" whose
+scans the root's children (and one level below, for window manager frames) for windows that carry the mark `_WEX_RETAINED_DESKTOP` (set where the retained desktop is created: user id and boot id; not the title, which is translated and which another container's Wine shares) whose
 `_NET_WM_PID` is a dead process (`kill(pid, 0)` gives ESRCH; never our own pid; only when `WM_CLIENT_MACHINE` is this host) and destroys them, logging each. A
-live pid is never touched, so no uid check is needed. When the server dies the survivors die with it, so keeping the
+live pid is never touched, and neither is a window without the mark of this user and boot (a live desktop of another pid namespace is not ours); the dead-children destroy works only inside a marked desktop and checks the host too. When the server dies the survivors die with it, so keeping the
 survivors (B121 proper) only matters while another Wine program holds the server. Check:
 `scripts/wexbuild-root/b121-orphan-desktop.sh` (Xvfb with a second X client, no other Wine program: one Wine Desktop
 after the restart; three without the scan). The taskbar window is not counted: it does not show on headless Xvfb.
