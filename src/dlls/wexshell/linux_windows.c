@@ -371,7 +371,7 @@ static void apply_state( struct linux_window *lw, DWORD state, BOOL on )
     BOOL born = lw->born_maximized;
 
     lw->born_maximized = FALSE;
-    TRACE( "host %p state %#lx %d (full screen %d zoomed %d born max %d)\n", lw->host, state, on, lw->fullscreen, IsZoomed( lw->host ), lw->born_maximized );
+    TRACE( "host %p state %#lx %d (full screen %d zoomed %d born max %d)\n", lw->host, state, on, lw->fullscreen, IsZoomed( lw->host ), born );
     switch (state)
     {
     case WEX_WM_STATE_FULLSCREEN:
