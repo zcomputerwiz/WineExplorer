@@ -11471,7 +11471,7 @@ Commits (Wine development, batch 1247, merge 0d958ace): 5e3a1477, f8d76a70 (revi
 
 ## X11 virtual desktop: the desktop window outlives the shell (B121, 2026-11-26)
 
-Wine `claude/b121-adopt-fallback-r` (on development 45c31491; commits caa8e3fe, 2234e047, 19f7b623, 394d65c6, d239a313, 969c2d56, 02b993b3, in order; the hashes change when it is rebased, the branch tip is what counts): `dlls/winex11.drv/desktop.c`, `window.c`, `x11drv.h`. Only with
+Wine `claude/b121-adopt-fallback-r2` (on development 2c42ba99; commits 645abdc6, a850908f, e94bcd9d, 6e667960, 10bb9c59, 69ef8130, f73d6c2f, 07000867, in order; the branch tip is what counts): `dlls/winex11.drv/desktop.c`, `window.c`, `x11drv.h`. Only with
 `WINE_X11_RETAIN_DESKTOP` set (the X11 session script sets it; stock behaviour otherwise). The desktop manager's
 connection asks the X server to retain its resources when it goes (`XSetCloseDownMode( RetainTemporary )`), so a
 manager killed with -9 leaves the X desktop window, and the other programs' windows (its children) and their ability
