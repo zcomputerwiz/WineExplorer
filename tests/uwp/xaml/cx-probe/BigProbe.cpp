@@ -80,7 +80,7 @@ static String^ Offset()
     return scroll ? L"offset " + ((int)scroll->VerticalOffset).ToString() + L" of " + ((int)scroll->ScrollableHeight).ToString() : L"no scroller";
 }
 
-static bool keys, wheel, del, dellast, held, into, move;
+static bool keys, wheel, del, dellast, held, into, move, nobiv;
 
 /* COM identity: the IUnknown of an object (BXAML-35); the objects compared stay alive, so the pointer is kept */
 static IUnknown* Identity(Object^ o)
@@ -278,6 +278,55 @@ static void Step(Object^, Object^)
         step++;
         return;
     }
+    if (nobiv)
+    {
+        /* biglistnobiv1000 (BXAML-37), the list at 100 (rows of 40 px): row 2 (80 to 120, partly out of view) focused by
+           keyboard, then row 18 (720 to 760, out of view, with a container) asked to come into view with StartBringIntoView, then item 40 with ScrollIntoView. With
+           BringIntoViewOnFocusChange false, WinUI's ScrollViewer declines the first two (they are not forced into
+           view); ScrollIntoView scrolls the list directly */
+        auto after = [](String^ what)
+        {
+            view->Dispatcher->RunAsync(Windows::UI::Core::CoreDispatcherPriority::Low, ref new Windows::UI::Core::DispatchedHandler([what]
+            {
+                view->UpdateLayout();
+                Log(name + L" after " + what + L": " + Focus() + L", " + Offset());
+            }));
+        };
+        if (step == 0)
+        {
+            if (auto scroll = Scroller(view))
+                Log(name + L" BringIntoViewOnFocusChange " + (scroll->BringIntoViewOnFocusChange ? L"true" : L"false"));
+            if (auto scroll = Scroller(view)) scroll->ChangeView(nullptr, 100.0, nullptr, true);
+            after(L"the scroll to 100");
+        }
+        else if (step == 1)
+        {
+            auto row = dynamic_cast<Control^>(view->ContainerFromIndex(2));
+            Log(name + L" focus row 2 by keyboard: " + (row && row->Focus(FocusState::Keyboard) ? L"taken" : L"refused"));
+            after(L"the focus");
+        }
+        else if (step == 2)
+        {
+            auto row = dynamic_cast<UIElement^>(view->ContainerFromIndex(18));
+            Log(name + L" StartBringIntoView row 18: " + (row ? L"asked" : L"no container"));
+            if (row) row->StartBringIntoView();
+        }
+        else if (step == 3)
+        {
+            Log(name + L" a tick after StartBringIntoView: " + Focus() + L", " + Offset());
+            view->ScrollIntoView(items->GetAt(40));
+            after(L"ScrollIntoView item 40");
+        }
+        else
+        {
+            timer->Stop();
+            Log(name + L" a tick later: " + Focus() + L", " + Offset());
+            Log(name + L" exit");
+            Application::Current->Exit();
+        }
+        step++;
+        return;
+    }
     if (move)
     {
         /* biglistmove1000 (BXAML-28 review A2): row 5 focused by keyboard; an IObservableVector has no move
@@ -373,7 +422,7 @@ bool XamlProbe::RunBigSession()
 {
     auto folder = Windows::Storage::ApplicationData::Current->LocalFolder->Path;
     for (auto stem : { L"bigtiles5000", L"bigtiles1000", L"biglist5000", L"biglist1000", L"biglistkeys1000", L"biglistwheel1000", L"biglistdel1000",
-                       L"biglistheld1000", L"bigtilesinto5000", L"biglistmove1000", L"biglistdellast1000" })
+                       L"biglistheld1000", L"bigtilesinto5000", L"biglistmove1000", L"biglistdellast1000", L"biglistnobiv1000" })
         if (GetFileAttributesW((folder + L"\\" + ref new String(stem) + L".txt")->Data()) != INVALID_FILE_ATTRIBUTES) name = ref new String(stem);
     if (!name) return false;
     bool tiles = wcsncmp(name->Data(), L"bigtiles", 8) == 0;
@@ -385,6 +434,7 @@ bool XamlProbe::RunBigSession()
     held = wcsncmp(name->Data(), L"biglistheld", 11) == 0;
     into = wcsncmp(name->Data(), L"bigtilesinto", 12) == 0;
     move = wcsncmp(name->Data(), L"biglistmove", 11) == 0;
+    nobiv = wcsncmp(name->Data(), L"biglistnobiv", 12) == 0;
     /* the count: the name's trailing digits */
     auto digits = name->Data();
     while (*digits && !iswdigit(*digits)) digits++;
@@ -413,7 +463,10 @@ bool XamlProbe::RunBigSession()
     view->HorizontalAlignment = HorizontalAlignment::Left;
     view->VerticalAlignment = VerticalAlignment::Top;
     view->ItemsSource = items;
-    if (wheel || del || held || move || keys)
+    /* biglistnobiv1000 (BXAML-37): the list's scroller does not bring elements into view on its own (the attached
+       property on the list reaches its template's ScrollViewer) */
+    if (nobiv) ScrollViewer::SetBringIntoViewOnFocusChange(view, false);
+    if (wheel || del || held || move || keys || nobiv)
     {
         /* the focus events the list sees (they bubble from its rows), with the row they come from */
         auto source = [](Object^ o) -> String^
