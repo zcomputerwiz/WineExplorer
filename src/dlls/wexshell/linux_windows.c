@@ -322,10 +322,19 @@ static void set_fullscreen( struct linux_window *lw, BOOL fullscreen )
     }
     else
     {
+        RECT rect = lw->saved_rect;
+
         lw->fullscreen = FALSE;
         SetWindowLongW( lw->host, GWL_STYLE, lw->saved_style );
-        SetWindowPos( lw->host, HWND_NOTOPMOST, lw->saved_rect.left, lw->saved_rect.top,
-                      lw->saved_rect.right - lw->saved_rect.left, lw->saved_rect.bottom - lw->saved_rect.top,
+        if (lw->saved_style & WS_MAXIMIZE)
+        {
+            /* it was maximized: back to the work area as it is now, not as it was (a taskbar that moved, another monitor),
+             * with the frame border a maximized window overhangs it by */
+            GetMonitorInfoW( MonitorFromWindow( lw->host, MONITOR_DEFAULTTONEAREST ), &info );
+            rect = info.rcWork;
+            InflateRect( &rect, GetSystemMetrics( SM_CXSIZEFRAME ), GetSystemMetrics( SM_CYSIZEFRAME ) );
+        }
+        SetWindowPos( lw->host, HWND_NOTOPMOST, rect.left, rect.top, rect.right - rect.left, rect.bottom - rect.top,
                       SWP_FRAMECHANGED );
     }
 }
@@ -1527,6 +1536,16 @@ static LRESULT CALLBACK host_proc( HWND hwnd, UINT msg, WPARAM wp, LPARAM lp )
         RedrawWindow( hwnd, NULL, NULL, RDW_INVALIDATE | RDW_FRAME );
         return 0;
     }
+    case WM_SYSCOMMAND:
+        /* the taskbar menu and Alt+Space reach a full-screen host too: restoring or maximizing it leaves full screen first
+         * (a restore then has nothing more to do) */
+        if (lw && lw->fullscreen && ((wp & 0xfff0) == SC_RESTORE || (wp & 0xfff0) == SC_MAXIMIZE))
+        {
+            set_fullscreen( lw, FALSE );
+            send_states( lw, GetForegroundWindow() == lw->host );
+            if ((wp & 0xfff0) == SC_RESTORE) return 0;
+        }
+        break;
     case WM_WINDOWPOSCHANGING:
         if (lw && lw->managed && (wm_caps & WEX_WM_CAP_OBSERVE)) restore_to_intent( lw, (WINDOWPOS *)lp );
         break;

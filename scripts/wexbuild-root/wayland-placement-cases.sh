@@ -372,7 +372,7 @@ elif [ "$CASE" = fullscreen ]; then
             tag="$route route, from $start, $settle s"
             before=$(fs_timeouts)
             if [ $start = max ]; then ctl "$t" $MAXCMD >/dev/null; sleep $settle; fi
-            if [ $route = native ]; then touch "$R/fs"; elif [ $route = toggle ]; then touch "$R/tg"; elif [ $route = both ]; then ctl "$t" full >/dev/null; sleep $settle; touch "$R/fs"; else ctl "$t" full >/dev/null; fi; sleep $settle
+            if [ $route = native ] || [ $route = sc ]; then touch "$R/fs"; elif [ $route = toggle ]; then touch "$R/tg"; elif [ $route = both ]; then ctl "$t" full >/dev/null; sleep $settle; touch "$R/fs"; else ctl "$t" full >/dev/null; fi; sleep $settle
             st=$(ctl "$t" state); echo "  $name full screen ($tag): $st"
             set -- $st
             if covers $st; then echo "PASS full screen covers the monitor ($tag): $2 $3 $4 $5"
@@ -387,7 +387,7 @@ elif [ "$CASE" = fullscreen ]; then
                 if covers $st; then echo "PASS full screen covers the monitor after a scale cycle ($tag): $2 $3 $4 $5"
                 else RC=1; echo "FAIL full screen after a scale cycle ($tag) is $2 $3 $4 $5, the monitor is 0 0 1280 800"; fi
             fi
-            if [ $route = native ]; then rm -f "$R/fs"; elif [ $route = toggle ]; then touch "$R/tg"; elif [ $route = both ]; then rm -f "$R/fs"; sleep $settle; ctl "$t" unfull >/dev/null; else ctl "$t" unfull >/dev/null; fi; sleep $settle
+            if [ $route = sc ]; then ctl "$t" srestore >/dev/null; sleep $settle; rm -f "$R/fs"; elif [ $route = native ]; then rm -f "$R/fs"; elif [ $route = toggle ]; then touch "$R/tg"; elif [ $route = both ]; then rm -f "$R/fs"; sleep $settle; ctl "$t" unfull >/dev/null; else ctl "$t" unfull >/dev/null; fi; sleep $settle
             echo "  $name back from full screen ($tag): $(ctl "$t" state)"
             ctl "$t" $RESTORECMD >/dev/null; sleep $settle
             sleep 3   # a transaction's bound is 2 s: wait it out before counting
