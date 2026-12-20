@@ -347,33 +347,62 @@ elif [ "$CASE" = dragback ]; then
     if near "${x2:-99999}" 0 $TOL && near "${y2:-99999}" 0 $TOL; then echo "PASS the drag back to (0,0) reached Win32: ($x2,$y2)"
     else RC=1; echo "FAIL the drag back to (0,0) was swallowed: Win32 keeps ($x2,$y2)"; fi
 elif [ "$CASE" = fullscreen ]; then
-    # BINT-23: a hosted native taken to full screen (caption and thick frame off, then the whole screen by SetWindowPos, as tests/uwp/lab-helpers/fullscreen-control.c does) and back to
-    # maximized and restored. A full-screen window covers the monitor whatever the hosted native snaps to, and no layout
-    # transaction may run into its 2 s timeout on the way (comp.log "layout transaction timed out"). OUTPUTS=1 or 2, on
-    # HEADLESS-1 (1280x800 at 100%). SETTLE per step (default 3 s here; 0.3 s is the second round, where the next step starts
-    # before the native's snap).
-    # NATIVE=resnap RESNAP_SNAP=7 shows a Win32 window of the native's snapped size in full screen (BINT-23 row, not fixed): FAIL there.
+    # BINT-23: a hosted native taken to full screen (caption and thick frame off, then the whole screen by SetWindowPos, as
+    # tests/uwp/lab-helpers/fullscreen-control.c does) and back. A full-screen window covers the monitor whatever the hosted
+    # native snaps to, and no layout transaction may run into its 2 s timeout on the way (comp.log "layout transaction timed
+    # out"). OUTPUTS=1 or 2, on HEADLESS-1 (1280x800 at 100%). FSETTLE per step (default 3 s; 0.3 s is the second round, where
+    # the next step starts before the native's snap). Rounds: FSTARTS (default "max restored": from maximized and from the
+    # restored window, S4) in FSROUTES (default "win32"; "native" with NATIVE=resnap, FSROUTES_RESNAP="win32 native" or FSNATIVE=1: the native asks for full screen
+    # itself, as foot's F11 does, the shell's lw->fullscreen path, S3; FSNATIVE=1 is "native" only). With WINE_EXPERIMENTAL
+    # containing waylanddpi a scale change 100% -> 150% -> 100% in full screen follows each entry, and the window must be
+    # 0 0 1280x800 again afterwards (S3 (b), (c)).
     FSETTLE=${FSETTLE:-3}
+    FSTARTS=${FSTARTS:-max restored}
+    FSROUTES=${FSROUTES:-win32}
+    [ -n "${FSROUTES_RESNAP:-}" ] && [ "${NATIVE:-foot}" = resnap ] && FSROUTES=$FSROUTES_RESNAP
+    [ "${FSNATIVE:-0}" = 1 ] && FSROUTES=native
     fs_timeouts() { grep -c "layout transaction timed out" "$OUT/comp.log"; }
+    covers() { [ "$2" = 0 ] && [ "$3" = 0 ] && [ "$4" = 1280 ] && [ "$5" = 800 ]; }
     for name in $NAMES; do
         [ $name = foot ] || continue   # the plain window has no snap; only the hosted native is the case
         t=$(title $name)
+        for route in $FSROUTES; do
+        for start in $FSTARTS; do
         for settle in $FSETTLE 0.3; do
+            tag="$route route, from $start, $settle s"
             before=$(fs_timeouts)
-            ctl "$t" $MAXCMD >/dev/null; sleep $settle
-            if [ "${FSNATIVE:-0}" = 1 ]; then touch "$R/fs"; else ctl "$t" full >/dev/null; fi; sleep $settle
-            st=$(ctl "$t" state); echo "  $name full screen ($settle s): $st"
+            if [ $start = max ]; then ctl "$t" $MAXCMD >/dev/null; sleep $settle; fi
+            if [ $route = native ]; then touch "$R/fs"; else ctl "$t" full >/dev/null; fi; sleep $settle
+            st=$(ctl "$t" state); echo "  $name full screen ($tag): $st"
             set -- $st
-            if [ "$2" = 0 ] && [ "$3" = 0 ] && [ "$4" = 1280 ] && [ "$5" = 800 ]; then echo "PASS full screen covers the monitor ($settle s): $2 $3 $4 $5"
+            if covers $st; then echo "PASS full screen covers the monitor ($tag): $2 $3 $4 $5"
             elif [ "$settle" = 0.3 ]; then echo "  (0.3 s: the size may still be on its way: $2 $3 $4 $5)"   # settled below
-            else RC=1; echo "FAIL full screen ($settle s) is $2 $3 $4 $5, the monitor is 0 0 1280 800"; fi
-            if [ "${FSNATIVE:-0}" = 1 ]; then rm -f "$R/fs"; else ctl "$t" unfull >/dev/null; fi; sleep $settle
-            echo "  $name back from full screen ($settle s): $(ctl "$t" state)"
+            else RC=1; echo "FAIL full screen ($tag) is $2 $3 $4 $5, the monitor is 0 0 1280 800"; fi
+            if [ "$settle" != 0.3 ] && [[ ",$WINE_EXPERIMENTAL," == *,waylanddpi,* ]]; then
+                randr --output HEADLESS-1 --scale 1.5; sleep 5
+                st=$(ctl "$t" state); echo "  $name full screen at 150% ($tag): $st"
+                set -- $st
+                mon=$(ctl monitors | head -1); set -- $mon; mon="$1 $2 $(( $3 * 3 / 2 )) $(( $4 * 3 / 2 ))"; set -- $st   # the tool is DPI-unaware: the monitor in physical pixels
+                # a DPI-unaware program's game-style full screen keeps the monitor covered across a scale change on Windows;
+                # it is 0 0 1920x812 here (BINT-25): reported, a failure only with FSSTRICT150=1
+                if [ "$2 $3 $4 $5" = "$mon" ]; then echo "PASS full screen at 150% covers the monitor ($tag): $mon"
+                elif [ "${FSSTRICT150:-0}" = 1 ]; then RC=1; echo "FAIL full screen at 150% ($tag) is $2 $3 $4 $5, the monitor is $mon"
+                else echo "  NOTE full screen at 150% ($tag) is $2 $3 $4 $5, the monitor is $mon (BINT-25, FSSTRICT150=1 fails on it)"; fi
+                randr --output HEADLESS-1 --scale 1; sleep 5
+                st=$(ctl "$t" state); echo "  $name full screen back at 100% ($tag): $st"
+                set -- $st
+                if covers $st; then echo "PASS full screen covers the monitor after a scale cycle ($tag): $2 $3 $4 $5"
+                else RC=1; echo "FAIL full screen after a scale cycle ($tag) is $2 $3 $4 $5, the monitor is 0 0 1280 800"; fi
+            fi
+            if [ $route = native ]; then rm -f "$R/fs"; else ctl "$t" unfull >/dev/null; fi; sleep $settle
+            echo "  $name back from full screen ($tag): $(ctl "$t" state)"
             ctl "$t" $RESTORECMD >/dev/null; sleep $settle
             sleep 3   # a transaction's bound is 2 s: wait it out before counting
             n=$(( $(fs_timeouts) - before ))
-            if [ $n = 0 ]; then echo "PASS no layout transaction timed out in the full-screen round ($settle s)"
-            else RC=1; echo "FAIL $n layout transaction timeouts in the full-screen round ($settle s)"; grep "layout transaction timed out" "$OUT/comp.log" | tail -$n | cut -c1-220; fi
+            if [ $n = 0 ]; then echo "PASS no layout transaction timed out in the full-screen round ($tag)"
+            else RC=1; echo "FAIL $n layout transaction timeouts in the full-screen round ($tag)"; grep "layout transaction timed out" "$OUT/comp.log" | tail -$n | cut -c1-220; fi
+        done
+        done
         done
     done
 fi
