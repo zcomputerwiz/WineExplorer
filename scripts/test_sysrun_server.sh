@@ -6007,14 +6007,16 @@ snt_sid="S-1-5-21-$(awk -v n="$SNT" '$1 == n && $4 == "active" { print $6 "-" $7
 hold_start
 snt_sp="$(server_pid "$STD")"
 OUTU0="$(wine_as "$STD" "$ROOT/probes/tierprobe64.exe" lookupsid "$snt_sid" 2>/dev/null | tr -d '\r' || true)"
-"$LIBEXEC/wex-accounts" --directory /etc/wineexplorer retire "$SNT" >/dev/null || fail "SID_TO_NAME: retire $SNT"
-grep -q "^$SNT .* tombstone " /etc/wineexplorer/accounts.map || fail "SID_TO_NAME: no tombstone kept for $SNT"
+snt_ret=0; "$LIBEXEC/wex-accounts" --directory /etc/wineexplorer retire "$SNT" >/dev/null || snt_ret=$?
+snt_tomb=0; grep -q "^$SNT .* tombstone " /etc/wineexplorer/accounts.map || snt_tomb=1
 OUT="$(s0_wine "$ROOT/probes/tierprobe64.exe" lookupsid "$snt_sid" | tr -d '\r' || true)"
 OUTU="$(wine_as "$STD" "$ROOT/probes/tierprobe64.exe" lookupsid "$snt_sid" 2>/dev/null | tr -d '\r' || true)"
 snt_sp2="$(server_pid "$STD")"
 hold_stop
 userdel -r "$SNT" 2>/dev/null || true
 cp -p "$ROOT/accounts.map.sidname" /etc/wineexplorer/accounts.map; watch_release
+[ "$snt_ret" = 0 ] || fail "SID_TO_NAME: retire $SNT (status $snt_ret)"
+[ "$snt_tomb" = 0 ] || fail "SID_TO_NAME: no tombstone kept for $SNT"
 grep -qx "name=$SNT" <<<"$OUTU0" || { echo "$OUTU0" >&2; fail "SID_TO_NAME: a user's server does not name the new account $SNT"; }
 [ -n "$snt_sp" ] && [ "$snt_sp" = "$snt_sp2" ] || fail "SID_TO_NAME: the user's server changed between the two questions [$snt_sp] [$snt_sp2]"
 [ "$OUT" = lookup=error1332 ] || fail "SID_TO_NAME: a tombstoned account's SID is still named: [$OUT]"
