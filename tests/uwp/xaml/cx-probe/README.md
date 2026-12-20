@@ -101,4 +101,13 @@ In its pictures (light theme, accent #0078D7) every mark is an outline of 2 pixe
 #E6E6E6 on white, selected #0078D7, selected with the pointer over #66AEE7 on white. With the keyboard's focus a black
 rectangle of 2 pixels is around the tile and the accent outline stays; a click takes only the black one away (BXAML-20).
 
+## Order checks
+
+`expected-windows-order.txt` holds, for some sessions of 1.0.80.0 (`biglistkeys1000`, `biglistnobivkeys1000`,
+`viewpivot`, `viewtiles`), lines of the Windows 10 19045 log that must come in this order: the arrow keys' focus
+padding and Tab in a list (BXAML-33, BXAML-40), Tab into a Pivot item below the view (BXAML-44), arrow keys in a
+`GridView` without scrolling. `python3 check-order.py expected-windows-order.txt LOG` checks a probe log or a lab run's
+output against it, one line per session found ("ok" or "FAIL" with the first pattern missing); the exit code is the
+number of failures. It passes on the Windows recordings themselves (Win10-B `k6`, `v2`).
+
 Windows suspends a probe that is behind other windows after some seconds: run it in front, or in a virtual machine.
