@@ -80,7 +80,7 @@ static String^ Offset()
     return scroll ? L"offset " + ((int)scroll->VerticalOffset).ToString() + L" of " + ((int)scroll->ScrollableHeight).ToString() : L"no scroller";
 }
 
-static bool keys, wheel, del, dellast, held, into, move, nobiv;
+static bool keys, wheel, del, dellast, held, into, move, nobiv, nobivkeys;
 
 /* COM identity: the IUnknown of an object (BXAML-35); the objects compared stay alive, so the pointer is kept */
 static IUnknown* Identity(Object^ o)
@@ -278,6 +278,32 @@ static void Step(Object^, Object^)
         step++;
         return;
     }
+    if (nobivkeys)
+    {
+        /* biglistnobivkeys1000 (BXAML-37 review M1): the scroller's BringIntoViewOnFocusChange false, the list at 0 (rows
+           of 40 px, 500 px: row 11 at 440 to 480 the last whole row), row 11 focused by keyboard; the runner presses Down
+           (and then Tab): WinUI's arrow keys scroll the new row to the viewport edge whatever the property (20 px) */
+        if (step == 0)
+        {
+            auto row = dynamic_cast<Control^>(view->ContainerFromIndex(11));
+            Log(name + L" focus row 11 by keyboard: " + (row && row->Focus(FocusState::Keyboard) ? L"taken" : L"refused"));
+        }
+        else if (step == 1)
+        {
+            view->UpdateLayout();
+            Log(name + L" before the keys: " + Focus() + L", " + Offset());
+            Log(name + L" keys ready");
+        }
+        else if (step >= 9)
+        {
+            timer->Stop();
+            Log(name + L" a tick later: " + Focus() + L", " + Offset());
+            Log(name + L" exit");
+            Application::Current->Exit();
+        }
+        step++;
+        return;
+    }
     if (nobiv)
     {
         /* biglistnobiv1000 (BXAML-37), the list at 100 (rows of 40 px): row 2 (80 to 120, partly out of view) focused by
@@ -422,7 +448,7 @@ bool XamlProbe::RunBigSession()
 {
     auto folder = Windows::Storage::ApplicationData::Current->LocalFolder->Path;
     for (auto stem : { L"bigtiles5000", L"bigtiles1000", L"biglist5000", L"biglist1000", L"biglistkeys1000", L"biglistwheel1000", L"biglistdel1000",
-                       L"biglistheld1000", L"bigtilesinto5000", L"biglistmove1000", L"biglistdellast1000", L"biglistnobiv1000" })
+                       L"biglistheld1000", L"bigtilesinto5000", L"biglistmove1000", L"biglistdellast1000", L"biglistnobiv1000", L"biglistnobivkeys1000" })
         if (GetFileAttributesW((folder + L"\\" + ref new String(stem) + L".txt")->Data()) != INVALID_FILE_ATTRIBUTES) name = ref new String(stem);
     if (!name) return false;
     bool tiles = wcsncmp(name->Data(), L"bigtiles", 8) == 0;
@@ -435,6 +461,7 @@ bool XamlProbe::RunBigSession()
     into = wcsncmp(name->Data(), L"bigtilesinto", 12) == 0;
     move = wcsncmp(name->Data(), L"biglistmove", 11) == 0;
     nobiv = wcsncmp(name->Data(), L"biglistnobiv", 12) == 0;
+    nobivkeys = wcsncmp(name->Data(), L"biglistnobivkeys", 16) == 0;
     /* the count: the name's trailing digits */
     auto digits = name->Data();
     while (*digits && !iswdigit(*digits)) digits++;
@@ -442,7 +469,7 @@ bool XamlProbe::RunBigSession()
     Window::Current->CoreWindow->KeyUp += ref new TypedEventHandler<Windows::UI::Core::CoreWindow^, Windows::UI::Core::KeyEventArgs^>(
         [](Windows::UI::Core::CoreWindow^, Windows::UI::Core::KeyEventArgs^ e)
         {
-            if (!keys || step < 2) return;
+            if (!(keys || nobivkeys) || step < 2) return;
             String^ key = e->VirtualKey == Windows::System::VirtualKey::Down ? L"Down" : e->VirtualKey == Windows::System::VirtualKey::Tab ? L"Tab" :
                 ((int)e->VirtualKey).ToString();
             /* after the key's own handling and the layout it causes */
@@ -466,6 +493,8 @@ bool XamlProbe::RunBigSession()
     /* biglistnobiv1000 (BXAML-37): the list's scroller does not bring elements into view on its own (the attached
        property on the list reaches its template's ScrollViewer) */
     if (nobiv) ScrollViewer::SetBringIntoViewOnFocusChange(view, false);
+    /* biglistnobivkeys1000: no selection, so only the arrow keys' own scroll can bring the row into view */
+    if (nobivkeys) view->SelectionMode = ListViewSelectionMode::None;
     if (wheel || del || held || move || keys || nobiv)
     {
         /* the focus events the list sees (they bubble from its rows), with the row they come from */
