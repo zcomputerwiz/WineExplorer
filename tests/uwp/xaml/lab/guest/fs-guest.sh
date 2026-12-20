@@ -4,6 +4,10 @@
 # U1 guest: the XAML probe's full screen session on candidate m1238. usage: fs-guest.sh NAME x64|x86   (NAME: tbr<number>)
 # needs claude/xamlshim-tb-win-ARCH.zip and claude/xprobe-ARCH.tar (probe.msix, vclibs.appx)
 set -- $*
+[[ $1 =~ ^tbr[0-9]+$ ]] || { echo "not a run name: $1"; exit 1; }
+case "$2" in x64|x86) ;; *) echo "not an architecture: $2"; exit 1;; esac
+# the run's nonce: itrun-big-1217.ps1 puts a fresh one here, and check-shim-1217.ps1 requires it in the summary
+nonce=none
 c=/home/debian/uwp-u1-20261111/claude
 C=/home/debian/uwp-u1-20261111/build/candidates/m1238
 build=$C/build; run=$C/parity-$1; arch=$2
@@ -26,10 +30,13 @@ WINEDLLOVERRIDES=mscoree,mshtml= "$build/wine" wineboot -i > boot.log 2>&1; "$bu
 "$build/server/wineserver" -w
 sed "s/'x64'/'$arch'/g" $c/e2e-component.py > e2e.py
 python3 e2e.py $c/fw/wex-components.py $c/xamlshim-tb-win-$arch.zip "$WINEPREFIX" "$build/wine" > summary 2>&1
-# the shim under test: the Uno.UI.dll in the zip the guest has, and every one installed in the prefix (the host
-# runner compares them with the zip it built; a run whose guest has another shim does not count)
+# the shim under test: the whole zip file the guest has, the Uno.UI.dll in it, and every one installed in the prefix
+# (check-shim-1217.ps1 compares them with the zip and the build on the host; a run whose guest has another shim does
+# not count), and this run's nonce
+echo "run nonce $nonce" >> summary
+echo "guest zip file $(sha256sum < $c/xamlshim-tb-win-$arch.zip | cut -d' ' -f1)" >> summary
 echo "guest zip Uno.UI.dll $(python3 -c 'import hashlib, sys, zipfile; print(hashlib.sha256(zipfile.ZipFile(sys.argv[1]).read("XamlShim/Uno.UI.dll")).hexdigest())' $c/xamlshim-tb-win-$arch.zip 2>&1)" >> summary
-find "$WINEPREFIX/drive_c" -name Uno.UI.dll -exec sha256sum {} + | sed 's/^/guest installed Uno.UI.dll /' >> summary
+find "$WINEPREFIX/drive_c" -iname Uno.UI.dll -exec sha256sum {} + | sed 's/^/guest installed Uno.UI.dll /' >> summary
 tar -xf $c/xprobe-$arch.tar
 "$build/wine" wexappx install --development "Z:$run/vclibs.appx" > vclibs.log 2>&1; echo "vclibs exit $?" >> summary
 "$build/wine" wexappx install --development "Z:$run/probe.msix" > install.log 2>&1; echo "probe exit $?" >> summary

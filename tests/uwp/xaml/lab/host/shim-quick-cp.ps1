@@ -1,12 +1,14 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Copyright 2026 WineExplorer contributors
 # host: a quick XamlShim build for the lab: the ABI again only when classes.txt or the generator changed, an incremental
-# publish into quickpub-cp\XamlShim, the classes list the component writes, and quick.tar with the files that differ from
-# the base release zip (the one the lab's base prefix was made from).
-# usage: shim-quick.ps1 -BaseZip xamlshim-0.2.128-win-x64.zip
+# publish into WEX_LAB_SCRATCH\quickpub-cp\XamlShim, the classes list the component writes, and quick.tar with the files
+# that differ from the base release zip (the one the lab's base prefix was made from; in WEX_LAB_SCRATCH).
+# usage: shim-quick-cp.ps1 -BaseZip xamlshim-0.3.14-win-x64.zip
 param([Parameter(Mandatory)][string]$BaseZip)
 $ErrorActionPreference = 'Stop'
-$pad = $PSScriptRoot
+. "$PSScriptRoot\lab-common-1217.ps1"
+$pad = $LabScratch
+if (Test-LabInRepo $pad) { throw "the scratch folder $pad is inside a git repository" }
 $wex = 'D:\DeepThought\uno-xbg\wex'
 $env:PATH = "$env:LOCALAPPDATA\Microsoft\dotnet;$env:PATH"
 $abi = Join-Path $wex 'XamlShim\Abi.g.cs'
@@ -21,5 +23,5 @@ if ($LASTEXITCODE -ne 0) { throw 'dotnet publish failed' }
 $list = Join-Path $dir 'classes.txt'
 $p = Start-Process -FilePath (Join-Path $dir 'XamlShim.exe') -ArgumentList '--classes', "`"$list`"" -Wait -PassThru -NoNewWindow
 if ($p.ExitCode -ne 0) { throw 'XamlShim --classes failed' }
-python -I (Join-Path $pad 'quick-pack.py') $dir (Join-Path $pad $BaseZip) (Join-Path $pad 'quick.tar')
+python -I (Join-Path $PSScriptRoot 'quick-pack.py') $dir (Join-Path $pad $BaseZip) (Join-Path $pad 'quick.tar')
 if ($LASTEXITCODE -ne 0) { throw 'quick-pack failed' }
