@@ -66,7 +66,10 @@ RID-1000 shortcut of the fixed machine SID, and the token's own SID (a program o
 another account, so `LookupAccountSid` on itself and `GetUserNameW`, which uses it, said wexsys). After the well-known SIDs,
 a five-part `S-1-5-21` SID is asked of the server once and the status kept: SUCCESS uses the name; NOT_SUPPORTED (the server
 cannot read the map) is today's code unchanged; NONE_MAPPED skips the RID-1000 shortcut (a tombstoned or absent legacy
-record gives 1332) but keeps the own-token answer, so a machine without a map still names its user. The fixed names of
+record gives 1332) but keeps the own-token answer, so a machine without a map still names its user, and a process still
+names its own SID: a still-running process of a retired account names its tombstoned SID by `WINEUSERNAME`, so its
+`GetUserNameW` (which goes through `LookupAccountSidW` on the token user) keeps working, as Windows' does from the logon
+session (review of the redo, S1). The fixed names of
 the table (Administrator, Guest, None, ...) stay for the fixed machine SID unless the map names the account (a map with RID 500 or 501 under the fixed SID gives its spelling, "administrator", not "Administrator"). For a domain account whose domain name is
 not known the domain is empty, never the computer's name.
 

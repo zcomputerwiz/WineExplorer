@@ -5991,7 +5991,8 @@ done
 OUT="$(wine_as "$STD" "$ROOT/probes/tierprobe64.exe" lookupsid S-1-5-21-111-222-333-1000 2>/dev/null | tr -d '\r' || true)"
 grep -qx 'lookup=error1332' <<<"$OUT" || { echo "$OUT" >&2; fail "SID_TO_NAME: a foreign machine's SID was named in a user's server"; }
 ok st_session0_names_every_account_of_the_map_by_sid
-# a deleted account (a tombstone row in the map) is not named: 1332, as on Windows. The map is put back afterwards.
+# a deleted account (a tombstone row in the map) is not named: 1332, as on Windows. The map is put back afterwards,
+# which also drops $SNT's tombstone, so a later sync on this lab machine may give its RID out again (lab only).
 SNT=wexsnret
 watch_hold
 cp -p /etc/wineexplorer/accounts.map "$ROOT/accounts.map.sidname"

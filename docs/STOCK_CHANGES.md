@@ -11479,7 +11479,8 @@ D1), d6e0ab75 (a user's server answers too), 282d89d5 (comment). Design: [SID_TO
   domain and a domain flag out). Any caller may ask, in any server that can read the map (session 0's, and a user's
   server started by the launcher). A SID that is not five-part `S-1-5-21-...`, a tombstone and an unmapped RID or
   machine are `STATUS_NONE_MAPPED`; a server that cannot read the map answers `STATUS_NOT_SUPPORTED`.
-  `SERVER_PROTOCOL_VERSION` 1018 to 1020.
+  `SERVER_PROTOCOL_VERSION` 1018 to 1020: 9a74e9a7 (review W1; only the request's comment changes in `protocol.def`) takes 1019 and d6e0ab75 (a user's
+  server answers) 1020; 1019 is only ever an intermediate commit of this branch, never on development by itself.
 - `server/accounts.c`: `accounts_name_of_sid` reads the map under `sysrun_raise` with all of the protected file's checks
   and keeps only its records, for names only (`accounts_own_sid` and every access decision still read the file). The
   cache holds while the file is the same one (device, inode, size, mtime and ctime with nanoseconds); a failed reload
@@ -11488,7 +11489,8 @@ D1), d6e0ab75 (a user's server answers too), 282d89d5 (comment). Design: [SID_TO
 - `dlls/advapi32/security.c`: `LookupAccountSidW` asks the server after the well-known SIDs and before the RID-1000 and
   own-token answers (which give `WINEUSERNAME`, the server's Unix user, not the account asked for; review W1). Found:
   `SidTypeUser`, domain the computer's name, or the joined domain's flat name for a domain account. Not in the map:
-  the own-token `WINEUSERNAME` answer is skipped. Not supported: the code as before.
+  the RID-1000 answer is skipped; a process still names its own SID (the own-token answer, so a running process of a
+  retired account keeps its `GetUserNameW`). Not supported: the code as before.
 - Why: services and SYSTEM programs could not name the user they act for, the elevation broker's environment block had
   no `USERNAME`, permission dialogs showed raw SIDs, and a limited program could not name another local account, which
   Windows allows (Windows 11 lab VM, black box).
