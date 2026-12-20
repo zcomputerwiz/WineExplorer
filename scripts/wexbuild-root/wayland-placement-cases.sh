@@ -382,9 +382,9 @@ elif [ "$CASE" = fullscreen ]; then
                 randr --output HEADLESS-1 --scale 1.5; sleep 5
                 st=$(ctl "$t" state); echo "  $name full screen at 150% ($tag): $st"
                 set -- $st
-                mon=$(ctl monitors | head -1); set -- $mon; mon="$1 $2 $(( $3 * 3 / 2 )) $(( $4 * 3 / 2 ))"; set -- $st   # the tool is DPI-unaware: the monitor in physical pixels
+                mon=$(ctl monitors | head -1); echo "  raw ctl monitors at 150% ($tag): $mon   raw ctl state: $st"; set -- $mon; mon="$1 $2 $3 $4"; set -- $st   # the tool is DPI-unaware and so are both lines: monitors and window rectangles are in one (virtualized) space, no scaling
                 # a DPI-unaware program's game-style full screen keeps the monitor covered across a scale change on Windows;
-                # it is 0 0 1920x812 here (BINT-25): reported, a failure only with FSSTRICT150=1
+                # the comparison is in the tool's one coordinate space (the raw monitors line is 0 0 1280 800 at 150%, not 1920x1200): reported, a failure only with FSSTRICT150=1
                 if [ "$2 $3 $4 $5" = "$mon" ]; then echo "PASS full screen at 150% covers the monitor ($tag): $mon"
                 elif [ "${FSSTRICT150:-0}" = 1 ]; then RC=1; echo "FAIL full screen at 150% ($tag) is $2 $3 $4 $5, the monitor is $mon"
                 else echo "  NOTE full screen at 150% ($tag) is $2 $3 $4 $5, the monitor is $mon (BINT-25, FSSTRICT150=1 fails on it)"; fi
