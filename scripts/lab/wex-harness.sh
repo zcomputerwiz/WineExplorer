@@ -409,15 +409,24 @@ if want wexcomp; then
         # fullscreen-early on one output only: with two scales BINT-27 (a native on a non-primary output gets an alternating
         # preferred scale) makes it timing-sensitive.
         if ( cd "$XC" && ninja -C build > "$XO/ninja.log" 2>&1 ); then
+            # a prefix of the batch's own (a manual run of the cases and a batch never swap each other's DLLs), made from the lab's
+            # and given this build's shell and host DLLs; each copy is checked against its source
+            PCPFX=$L/$TAG-pcpfx; rm -rf "$PCPFX"; cp -a /root/pc-pfx "$PCPFX"
             for a in x86_64:system32 i386:syswow64; do for d in wexshell wexhost; do
-                cp "$B/dlls/$d/${a%%:*}-windows/$d.dll" /root/pc-pfx/drive_c/windows/${a##*:}/$d.dll 2>/dev/null
+                src="$B/dlls/$d/${a%%:*}-windows/$d.dll"; dst="$PCPFX/drive_c/windows/${a##*:}/$d.dll"
+                if ! cp "$src" "$dst" 2>/dev/null || [ "$(sha256sum < "$src")" != "$(sha256sum < "$dst")" ]; then
+                    fail "placement cases: batch $d.dll (${a%%:*}) missing"
+                fi
             done; done
             PC="$D/scripts/wexbuild-root/wayland-placement-cases.sh"
+            # NAMES is the window kinds a case runs: foot is the native client, whichever program NATIVE says stands for it
             pcase() {   # name, env...
                 local name=$1; shift
-                env COMP="$XC/build/labwc" W="$B" NAMES="foot" OUT="$XO/pc-$name" WINEDEBUG=-all "$@" timeout 900 bash "$PC" > "$XO/pc-$name.log" 2>&1; rc=$?
+                env COMP="$XC/build/labwc" W="$B" WINEPREFIX="$PCPFX" NAMES="foot" OUT="$XO/pc-$name" WINEDEBUG=-all "$@" timeout 900 bash "$PC" > "$XO/pc-$name.log" 2>&1; rc=$?
                 tail -1 "$XO/pc-$name.log"
                 grep -a -q '^FAIL' "$XO/pc-$name.log" && rc=1
+                # positive evidence: a case that did not run (a renamed CASE, an unknown NATIVE, an early exit 0) is a failure
+                grep -a -q '^PASS placement case' "$XO/pc-$name.log" || rc=1
                 [ $rc = 0 ] || { keep "$XO/pc-$name.log" "$XO/pc-$name"; fail "placement case $name (status $rc)"; }
             }
             for n in foot resnap; do
@@ -425,6 +434,7 @@ if want wexcomp; then
                 pcase max-$n NATIVE=$n CASE=max
             done
             pcase fullscreen-early OUTPUTS=1 NATIVE=resnap RESNAP_SNAP=7 CASE=fullscreen-early
+            rm -rf "$PCPFX"
         else
             tail -3 "$XO/ninja.log"; fail "wexcomp: the compositor did not build for the placement cases"
         fi
