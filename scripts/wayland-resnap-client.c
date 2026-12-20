@@ -59,7 +59,7 @@ static int snap;               /* RESNAP_SNAP */
 static const char *noack;      /* RESNAP_NOACK */
 static const char *fsfile;     /* RESNAP_FSFILE */
 static int fs_asked;
-static int hung;              /* RESNAP_NOACK=max and maximized once: no acknowledgement any more */
+static int hung;               /* RESNAP_NOACK=max and maximized once: no acknowledgement any more */
 
 static void buffer_attach(int w, int h)
 {
