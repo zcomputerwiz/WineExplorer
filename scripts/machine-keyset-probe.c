@@ -1,0 +1,123 @@
+/*
+ * Who may use a machine key set (CRYPT_MACHINE_KEYSET), on Windows and here: F2 of BXSRV-10's review.
+ *
+ * SPDX-License-Identifier: GPL-2.0-or-later
+ * Copyright 2026 WineExplorer Desktop Environment Project
+ *
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 2 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
+ * General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License along
+ * with this program; if not, write to the Free Software Foundation, Inc.,
+ * 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA
+ *
+ * Usage: probe MODE rsa|dss NAME [user]     "user": the user's own key set instead of the machine's
+ *   create   a new key set with a signature key; prints its descriptor
+ *   open     opens it, reads its descriptor, gets and exports the key
+ *   enum     lists the names of the key sets that start with NAME (Windows; Wine lists no machine key sets)
+ *   delete   deletes it
+ * One line per step: "<mode> <type> <name> <step>=<error in hex, 0 for success>[ detail]". It makes and deletes only
+ * key sets with the names it is given.
+ */
+#include <windows.h>
+#include <wincrypt.h>
+#include <sddl.h>
+#include <stdio.h>
+#include <string.h>
+
+static const char *mode, *type, *name;
+
+static void report( const char *step, BOOL ok, const char *detail )
+{
+    DWORD err = ok ? 0 : GetLastError();
+    printf( "%s %s %s %s=%lx%s%s\n", mode, type, name, step, (unsigned long)err, detail ? " " : "", detail ? detail : "" );
+}
+
+static void show_descriptor( HCRYPTPROV prov )
+{
+    static const SECURITY_INFORMATION info = OWNER_SECURITY_INFORMATION | GROUP_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION;
+    BYTE sd[4096];
+    DWORD size = sizeof(sd);
+    char *sddl = NULL;
+    BOOL ok = CryptGetProvParam( prov, PP_KEYSET_SEC_DESCR, sd, &size, info );
+
+    if (ok) ok = ConvertSecurityDescriptorToStringSecurityDescriptorA( sd, SDDL_REVISION_1, info, &sddl, NULL );
+    report( "descriptor", ok, sddl );
+    LocalFree( sddl );
+}
+
+int main( int argc, char **argv )
+{
+    const char *provider;
+    DWORD prov_type, flags, size, enum_flags = CRYPT_FIRST;
+    HCRYPTPROV prov = 0;
+    HCRYPTKEY key = 0;
+    BYTE blob[8192];
+    char container[MAX_PATH + 1];
+    int found = 0;
+    BOOL ok;
+
+    if (argc < 4) return 2;
+    mode = argv[1];
+    type = argv[2];
+    name = argv[3];
+    provider = strcmp( type, "dss" ) ? MS_ENHANCED_PROV_A : MS_ENH_DSS_DH_PROV_A;
+    prov_type = strcmp( type, "dss" ) ? PROV_RSA_FULL : PROV_DSS_DH;
+    /* (Wine's dssenh refuses CRYPT_SILENT; Windows was measured with it for both) */
+    flags = (strcmp( type, "dss" ) ? CRYPT_SILENT : 0) | (argc > 4 && !strcmp( argv[4], "user" ) ? 0 : CRYPT_MACHINE_KEYSET);
+
+    if (!strcmp( mode, "create" ))
+    {
+        ok = CryptAcquireContextA( &prov, name, provider, prov_type, flags | CRYPT_NEWKEYSET );
+        report( "acquire", ok, NULL );
+        if (!ok) return 1;
+        ok = CryptGenKey( prov, AT_SIGNATURE, (1024 << 16) | CRYPT_EXPORTABLE, &key );
+        report( "generate", ok, NULL );
+        show_descriptor( prov );
+    }
+    else if (!strcmp( mode, "open" ))
+    {
+        ok = CryptAcquireContextA( &prov, name, provider, prov_type, flags );
+        report( "acquire", ok, NULL );
+        if (!ok) return 1;
+        show_descriptor( prov );
+        ok = CryptGetUserKey( prov, AT_SIGNATURE, &key );
+        report( "getkey", ok, NULL );
+        size = sizeof(blob);
+        if (ok) report( "export", CryptExportKey( key, 0, PRIVATEKEYBLOB, 0, blob, &size ), NULL );
+        SecureZeroMemory( blob, sizeof(blob) );
+    }
+    else if (!strcmp( mode, "enum" ))
+    {
+        ok = CryptAcquireContextA( &prov, NULL, provider, prov_type, flags | CRYPT_VERIFYCONTEXT );
+        report( "acquire", ok, NULL );
+        if (!ok) return 1;
+        for (;;)
+        {
+            size = sizeof(container);
+            ok = CryptGetProvParam( prov, PP_ENUMCONTAINERS, (BYTE *)container, &size, enum_flags );
+            if (!ok) break;
+            enum_flags = 0;
+            if (strncmp( container, name, strlen( name ))) continue;
+            found++;
+            report( "name", TRUE, container );
+        }
+        report( "end", FALSE, found ? "some" : "none" );
+    }
+    else if (!strcmp( mode, "delete" ))
+    {
+        report( "delete", CryptAcquireContextA( &prov, name, provider, prov_type, flags | CRYPT_DELETEKEYSET ), NULL );
+        return 0;
+    }
+    else return 2;
+    if (key) CryptDestroyKey( key );
+    CryptReleaseContext( prov, 0 );
+    return 0;
+}

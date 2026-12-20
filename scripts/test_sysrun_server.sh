@@ -6080,6 +6080,89 @@ s0_wine "${HK}64.exe" dacl '.DEFAULT\Software\Wine\Credential Manager' '.DEFAULT
 s0_wine reg delete 'HKU\.DEFAULT\Software\Wine\Credential Manager' /f >/dev/null || true
 [ "$(grep -c '^dacl .*=D:.*;;;SY)' "$ROOT/hksecret.txt")" = 2 ] && ! grep -q ';;;\(BU\|WD\|AU\|IU\))' "$ROOT/hksecret.txt" ||
     { cat "$ROOT/hksecret.txt" >&2; fail "BXSRV-10: users can read credentials in HKU\\.DEFAULT"; }
+# BXSRV-11: machine key sets (CRYPT_MACHINE_KEYSET) are in HKLM\Software\Wine\Crypto, and below Wow6432Node for 32-bit
+# programs. SYSTEM and an elevated administrator each make and use one (SYSTEM opens the
+# administrator's too, but cannot decrypt its key: crypt32 goes by the user name, BXSRV-12); a standard user gets NTE_BAD_KEYSET,
+# as on Windows 10 (scripts/machine-keyset-probe.c ran there); the rest of HKLM\Software\Wine stays readable
+MK="$ROOT/probes/mkprobe"
+x86_64-w64-mingw32-gcc -O2 -Wall -o "${MK}64.exe" "$SRC/scripts/machine-keyset-probe.c" -ladvapi32 &&
+    i686-w64-mingw32-gcc -O2 -Wall -o "${MK}32.exe" "$SRC/scripts/machine-keyset-probe.c" -ladvapi32 || fail "BXSRV-11: cannot build the probe"
+chmod 0755 "${MK}64.exe" "${MK}32.exe"
+: > "$ROOT/mk.txt"
+for w in 64 32; do
+    dir=system32; [ $w = 64 ] || dir=syswow64
+    for t in rsa dss; do
+        s0_wine "$MK$w.exe" create $t WexMkSys$w | tr -d '\r' >> "$ROOT/mk.txt" || true
+        hk_elev mkelev.txt $dir "$(winpath "$MK$w.exe") create $t WexMkElev$w"; cat "$ROOT/mkelev.txt" >> "$ROOT/mk.txt"
+        for n in WexMkSys$w WexMkElev$w; do
+            grep -qx "create $t $n generate=0" "$ROOT/mk.txt" || { cat "$ROOT/mk.txt" >&2; fail "BXSRV-11: $n ($t) is not made"; }
+            out="$(s0_wine "$MK$w.exe" open $t $n | tr -d '\r')" || true
+            grep -qx "open $t $n acquire=0" <<<"$out" || { echo "$out" >&2; fail "BXSRV-11: SYSTEM cannot open $n ($t)"; }
+            [ $n = WexMkSys$w ] || { hk_elev mkelev.txt $dir "$(winpath "$MK$w.exe") open $t $n"; out="$(cat "$ROOT/mkelev.txt")"; }
+            grep -qx "open $t $n export=0" <<<"$out" || { echo "$out" >&2; fail "BXSRV-11: the maker of $n ($t) cannot use it"; }
+        done
+    done
+done
+prefix_server_env "$STD" -k 2>/dev/null || true; prefix_server_env "$STD" -w
+for w in 64 32; do
+    for t in rsa dss; do
+        for n in WexMkSys$w WexMkElev$w; do
+            out="$(wine_as "$STD" "$MK$w.exe" open $t $n 2>/dev/null | tr -d '\r')" || true
+            [ "$out" = "open $t $n acquire=80090016" ] || { echo "$out" >&2; fail "BXSRV-11: a user can open $n ($t)"; }
+        done
+        # BXSRV-17: as on Windows 10 a standard user makes a machine key set (Everyone may add files to MachineKeys\RSA
+        # and DSS) and it is the creator's: the creator and SYSTEM open it, an administrator does not, elevated or
+        # not (the Windows VM: creator and SYSTEM full control, Administrators nothing). It is a machine set at both
+        # widths: a 32-bit program without a manifest is not virtualized, since the create is allowed
+        dir=system32; [ $w = 64 ] || dir=syswow64
+        out="$(wine_as "$STD" "$MK$w.exe" create $t WexMkStd$w 2>/dev/null | tr -d '\r')" || true
+        echo "BXSRV-17: a standard user's $w-bit $t machine key set:" $(grep -o 'create .*\(acquire\|generate\)=[0-9a-f]*' <<<"$out")
+        grep -qx "create $t WexMkStd$w generate=0" <<<"$out" || { echo "$out" >&2; fail "BXSRV-17: a standard user cannot make a $w-bit $t machine key set"; }
+        out="$(wine_as "$STD" "$MK$w.exe" open $t WexMkStd$w 2>/dev/null | tr -d '\r')" || true
+        grep -qx "open $t WexMkStd$w export=0" <<<"$out" || { echo "$out" >&2; fail "BXSRV-17: the maker of WexMkStd$w ($t) cannot use it"; }
+        echo "BXSRV-17: its $(grep -o 'descriptor=.*' <<<"$out")"
+        out="$(s0_wine "$MK$w.exe" open $t WexMkStd$w | tr -d '\r')" || true
+        grep -qx "open $t WexMkStd$w acquire=0" <<<"$out" || { echo "$out" >&2; fail "BXSRV-17: SYSTEM cannot open WexMkStd$w ($t): not a machine set"; }
+        out="$(wine_as "$ADM" "$MK$w.exe" open $t WexMkStd$w 2>/dev/null | tr -d '\r')" || true
+        [ "$out" = "open $t WexMkStd$w acquire=80090016" ] || { echo "$out" >&2; fail "BXSRV-17: another account opens WexMkStd$w ($t)"; }
+        hk_elev mkelev.txt $dir "$(winpath "$MK$w.exe") open $t WexMkStd$w" 1   # the probe exits 1 when refused
+        grep -qx "open $t WexMkStd$w acquire=80090016" "$ROOT/mkelev.txt" ||
+            { cat "$ROOT/mkelev.txt" >&2; fail "BXSRV-17: an elevated administrator opens WexMkStd$w ($t)"; }
+        # a second make of the same name is refused, not hidden (the set exists)
+        out="$(wine_as "$STD" "$MK$w.exe" create $t WexMkStd$w 2>/dev/null | tr -d '\r')" || true
+        grep -qx "create $t WexMkStd$w acquire=8009000f" <<<"$out" || { echo "$out" >&2; fail "BXSRV-17: a second make of WexMkStd$w ($t) is not NTE_EXISTS"; }
+    done
+done
+for k in 'HKLM\Software\Wine\Crypto' 'HKLM\Software\Wow6432Node\Wine\Crypto'; do
+    s0_wine reg query "$k\\RSA" >/dev/null && s0_wine reg query "$k\\DSS" >/dev/null || fail "BXSRV-17: no $k\\RSA or DSS in session 0"
+    ! as_wine "$STD" 'C:\windows\system32\reg.exe' query "$k" >/dev/null 2>&1 || fail "BXSRV-11: a user reads $k"
+    # BXSRV-17: the sets' keys take new sets but show no names to users; nothing else in Crypto takes a user's key
+    ! as_wine "$STD" 'C:\windows\system32\reg.exe' query "$k\\RSA" >/dev/null 2>&1 || fail "BXSRV-17: a user lists $k\\RSA"
+    ! as_wine "$STD" 'C:\windows\system32\reg.exe' add "$k\\WexMkUser" /f >/dev/null 2>&1 || fail "BXSRV-11: a user writes $k"
+done
+as_wine "$STD" 'C:\windows\system32\reg.exe' query 'HKLM\Software\Wine' >/dev/null 2>&1 || fail "BXSRV-11: a user cannot read HKLM\\Software\\Wine"
+ok st_machine_key_sets_are_closed_to_users
+ok st_a_standard_users_machine_key_set_is_its_own
+# the same key sets in the machine root's file, read by the same user without Wine (session 0 saves every 30 s)
+for i in $(seq 1 45); do grep -q 'Crypto.*WexMkElev32' "$M/system.reg" && break; sleep 1; done
+echo "BXSRV-14: $(stat -c '%a %U:%G' "$M/system.reg" "$M/user.reg" | tr '\n' ' ')"
+echo "BXSRV-14: key sets that $STD reads in system.reg: $(runuser -u "$STD" -- grep -c '^\[Software.*Crypto.*WexMk' "$M/system.reg" || true)," \
+     "with key data: $(runuser -u "$STD" -- grep -A4 '^\[Software.*Crypto.*WexMk' "$M/system.reg" | grep -c 'SignatureKeyPair"=hex' || true)"
+echo "BXSRV-14: keys of SYSTEM's HKCU that $STD reads in user.reg: $(runuser -u "$STD" -- grep -c '^\[Software' "$M/user.reg" || true)"
+# BXSRV-17: a user's set is saved with its own descriptor (the user and SYSTEM), which a later session 0 loads: checked at
+# the end of the section, after a restart of session 0, with the 64-bit sets kept until then
+for i in $(seq 1 45); do grep -q 'Crypto.*WexMkStd32' "$M/system.reg" && break; sleep 1; done
+for w in 64 32; do for t in RSA DSS; do
+    sd="$(grep -A4 "^\[Software.*Crypto.*$t.*WexMkStd$w\]" "$M/system.reg" | grep -m1 '^#sd=')" ||
+        fail "BXSRV-17: WexMkStd$w ($t) is saved without its descriptor"
+    echo "BXSRV-17: WexMkStd$w ($t) saved with $sd"
+done; done
+for w in 64 32; do for t in rsa dss; do for n in WexMkSys$w WexMkElev$w WexMkStd$w; do
+    [ $n = WexMkStd64 ] || s0_wine "$MK$w.exe" delete $t $n >/dev/null || true
+done; done; done
+for k in 'HKLM\Software\Wine\Crypto' 'HKLM\Software\Wow6432Node\Wine\Crypto'; do
+    ! s0_wine reg query "$k" /s | grep WexMk | grep -v 'WexMkStd64' || fail "BXSRV-11: a key set is left"
+done
 s0_wine "${HK}64.exe" dacl .DEFAULT '.DEFAULT\Software\WexHkDef' S-1-5-18 'S-1-5-18\Software' 'S-1-5-18\Software\WexHkSys' \
     WexHkOther 'WexHkOther\Sub' |
     tr -d '\r' > "$ROOT/hkdacl.txt"
@@ -6215,6 +6298,19 @@ grep -q '^"v"="first"' "/home/$STD/.wine-first/user.reg" || fail "second server:
 rm -rf "/home/$STD/.wine"; mv "/home/$STD/.wine-first" "/home/$STD/.wine"
 cp -p "$ROOT/hkstd.reg" "$HKREG"
 ok st_a_second_server_of_a_user_keeps_its_own_hive
+# BXSRV-17: the user's 64-bit key sets, made earlier in this section, after session 0 restarted: still the user's
+prefix_server_env "$STD" -k 2>/dev/null || true; prefix_server_env "$STD" -w
+s0_stop; s0_start
+for t in rsa dss; do
+    out="$(wine_as "$STD" "${MK}64.exe" open $t WexMkStd64 2>/dev/null | tr -d '\r')" || true
+    grep -qx "open $t WexMkStd64 export=0" <<<"$out" || { echo "$out" >&2; fail "BXSRV-17: after a restart the maker of WexMkStd64 ($t) cannot use it"; }
+    out="$(wine_as "$ADM" "${MK}64.exe" open $t WexMkStd64 2>/dev/null | tr -d '\r')" || true
+    [ "$out" = "open $t WexMkStd64 acquire=80090016" ] || { echo "$out" >&2; fail "BXSRV-17: after a restart another account opens WexMkStd64 ($t)"; }
+    out="$(wine_as "$STD" "${MK}64.exe" delete $t WexMkStd64 2>/dev/null | tr -d '\r')" || true
+    [ "$out" = "delete $t WexMkStd64 delete=0" ] || { echo "$out" >&2; fail "BXSRV-17: the maker cannot delete WexMkStd64 ($t)"; }
+done
+! s0_wine reg query 'HKLM\Software\Wine\Crypto' /s | grep WexMk || fail "BXSRV-17: a key set is left"
+ok st_a_users_machine_key_set_stays_its_own_after_a_restart
 kill_servers
 [ -z "$HKIMGLINE" ] || s0_wine reg add "$HKSVC" /v ImagePath /t "$(awk '{ print $2 }' <<<"$HKIMGLINE")" \
     /d "$(sed -E 's/^ *ImagePath +REG_[A-Z_]+ +//' <<<"$HKIMGLINE")" /f >/dev/null

@@ -11236,3 +11236,39 @@ Wine branch `claude/system-hkcu-bxsrv10`; `server/registry.c` only, no protocol 
 - Test: `c2_relink_refused_by_session0_ends_session_after_bound` in `reg_elev_switch` of `scripts/test_sysrun_server.sh`
   (session 0 restarted without the record that the session's id is the account's; the records come back from an EXIT
   trap).
+
+## server: users cannot read the machine's private keys through the registry (BXSRV-11, 2026-12-17)
+
+Wine branch `claude/bxsrv-17-user-keysets` (first written on `claude/system-hkcu-private`); `server/registry.c` only, no
+protocol change.
+
+- `key_holds_secrets` also finds `\Registry\Machine\Software\Wine\Crypto` and `...\Credential Manager`, and the same below
+  `Software\Wow6432Node`, where 32-bit programs' machine key sets are. SYSTEM and Administrators have full control, nobody
+  else has access, in a user's server and in session 0. `rsaenh` and `dssenh` turn the refusal into `NTE_BAD_KEYSET`, as
+  Windows does.
+- Deviation from Windows: administrators can use a key set that SYSTEM made without a descriptor of its own (before
+  BXSRV-17, below).
+- The hive's file is closed to users by BXSRV-14.
+- Test: `s0_hku` in `scripts/test_sysrun_server.sh`, with `scripts/machine-keyset-probe.c`.
+
+## server, rsaenh, dssenh: a standard user may make a machine key set, which is its own (BXSRV-17, 2026-12-19)
+
+Wine branch `claude/bxsrv-17-user-keysets`; `server/registry.c`, `dlls/rsaenh/rsaenh.c`, `dlls/dssenh/main.c`, no
+protocol change.
+
+- `key_is_keyset_dir`: `\Registry\Machine\Software[\Wow6432Node]\Wine\Crypto\RSA` and `DSS`, Windows' `MachineKeys\RSA`
+  and `DSS`. With the system role and enforced elevation `key_get_sd` gives them SYSTEM and Administrators full control,
+  Everyone `KEY_CREATE_SUB_KEY` only (no listing, no reading the others' sets), and two inherit-only entries for the keys
+  below: CREATOR OWNER and SYSTEM, full control.
+- `key_inherit_sd` takes the inheritable entries of these two keys' built-in descriptor as it does a parent's own one, so
+  a new set gets its creator (as owner and in the DACL) and SYSTEM, and nothing for Administrators, as on Windows 10. The
+  descriptor is the key's own and is saved with it (`#sd=`). A descriptor given at creation still wins.
+- `init_registry`: session 0 creates the four keys at its start (the `Wow6432Node` ones only with a 32-bit view): a user
+  may add to them but cannot create them, which needs rights in `Software\Wine`.
+- `rsaenh` (`CPAcquireContext`) and `dssenh` (`CPAcquireContext`): `CRYPT_NEWKEYSET` fails with the registry's error when
+  the set's key cannot be created, where they made the set in memory and reported success (its keys were lost when it was
+  released).
+- Deviation from Windows: no read entry for the maker's logon session (Wine gives every token the same logon SID), so an
+  elevated administrator's set is not readable by that administrator's non-elevated programs.
+- Test: `s0_hku` in `scripts/test_sysrun_server.sh` (`st_a_standard_users_machine_key_set_is_its_own`,
+  `st_a_users_machine_key_set_stays_its_own_after_a_restart`).
