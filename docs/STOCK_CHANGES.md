@@ -11499,7 +11499,7 @@ the new window is the only desktop. `WINE_X11_RETAIN_TEST_REFUSE` (tests only) r
 Addition (2026-11-26, `claude/b121-adopt-fallback`): when the shell is the user wineserver's last client, `kill -9` of the
 shell ends the server too, so no desktop window or property survives and the adoption is never reached; the retained X
 desktop, taskbar and desktop view stay orphaned. When a desktop window is created, `X11DRV_destroy_orphan_desktops` now
-scans the root's children (and one level below, for window manager frames) for windows that carry the mark `_WEX_RETAINED_DESKTOP` (set where the retained desktop is created: user id and boot id; not the title, which is translated and which another container's Wine shares) whose
+scans the root's children (and one level below, for window manager frames) for windows that carry the mark `_WEX_RETAINED_DESKTOP` (set where the retained desktop is created: user id, boot id and pid namespace (`/proc/self/ns/pid`; no mark when it cannot be read, so nothing is retained or destroyed); the atom is `XATOM__WEX_RETAINED_DESKTOP` in the x11drv atom table; not the title, which is translated and which another container's Wine shares) whose
 `_NET_WM_PID` is a dead process (`kill(pid, 0)` gives ESRCH; never our own pid; only when `WM_CLIENT_MACHINE` is this host) and destroys them, logging each. A
 live pid is never touched, and neither is a window without the mark of this user and boot (a live desktop of another pid namespace is not ours); the dead-children destroy works only inside a marked desktop and checks the host too. When the server dies the survivors die with it, so keeping the
 survivors (B121 proper) only matters while another Wine program holds the server. Check:
