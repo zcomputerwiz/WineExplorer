@@ -54,7 +54,19 @@ static String^ Made()
     return (panel ? panel->Children->Size.ToString() : L"no panel") + L" containers, the last item " + (last ? L"has one" : L"has none") + seen;
 }
 
-/* the focused element: a row by its index, else its type, with its focus state */
+/* where an element inside a row is: " in row N", " in a row's container without an item", " outside the rows" */
+static String^ InRow(DependencyObject^ o)
+{
+    for (auto p = o ? Media::VisualTreeHelper::GetParent(o) : nullptr; p; p = Media::VisualTreeHelper::GetParent(p))
+        if (auto item = dynamic_cast<Primitives::SelectorItem^>(p))
+        {
+            auto index = view->IndexFromContainer(item);
+            return index >= 0 ? L" in row " + index.ToString() : L" in a row's container without an item";
+        }
+    return L" outside the rows";
+}
+
+/* the focused element: a row by its index, else its type (and the row it is in), with its focus state */
 static String^ Focus()
 {
     auto focused = Input::FocusManager::GetFocusedElement();
@@ -65,6 +77,8 @@ static String^ Focus()
         auto index = view->IndexFromContainer(item);
         what = index >= 0 ? L"row " + index.ToString() : L"a row's container without an item";
     }
+    else if (auto element = dynamic_cast<DependencyObject^>(focused))
+        what += InRow(element);
     if (auto control = dynamic_cast<Control^>(focused))
     {
         auto state = control->FocusState;
@@ -80,7 +94,20 @@ static String^ Offset()
     return scroll ? L"offset " + ((int)scroll->VerticalOffset).ToString() + L" of " + ((int)scroll->ScrollableHeight).ToString() : L"no scroller";
 }
 
-static bool keys, wheel, del, dellast, held, into, move, nobiv, nobivkeys;
+static bool keys, wheel, del, dellast, delinner, held, into, move, nobiv, nobivkeys;
+
+/* the first element of type T below o, depth first */
+template <typename T> static T^ Descendant(DependencyObject^ o)
+{
+    if (!o) return nullptr;
+    for (int i = 0; i < Media::VisualTreeHelper::GetChildrenCount(o); i++)
+    {
+        auto child = Media::VisualTreeHelper::GetChild(o, i);
+        if (auto found = dynamic_cast<T^>(child)) return found;
+        if (auto found = Descendant<T>(child)) return found;
+    }
+    return nullptr;
+}
 
 /* the keys sessions (BXAML-33 offset before Tab): from "keys ready" on, every offset the scroller reaches, with the
    time, so the log shows whether the scroll after Down comes before Tab or only with it */
@@ -265,8 +292,28 @@ static void Step(Object^, Object^)
                updated before or after the focus moves */
             view->SelectedIndex = at;
             auto row = dynamic_cast<Control^>(view->ContainerFromIndex(at));
-            Log(name + L" select and focus row " + at.ToString() + L" by keyboard: " + (row && row->Focus(FocusState::Keyboard) ? L"taken" : L"refused") +
-                L", SelectedIndex " + view->SelectedIndex.ToString());
+            if (delinner)
+            {
+                /* biglistdelinner1000 (BXAML-36 review N3): the focus on the CheckBox in row 2's template, not on the
+                   row; its own LostFocus is logged too, whether or not it still reaches the list */
+                auto box = Descendant<CheckBox>(row);
+                if (box)
+                {
+                    box->LostFocus += ref new RoutedEventHandler([](Object^ sender, RoutedEventArgs^)
+                    {
+                        Log(name + L" event LostFocus on the focused CheckBox itself," + InRow(safe_cast<DependencyObject^>(sender)) + L", " + Offset());
+                    });
+                    box->Unloaded += ref new RoutedEventHandler([](Object^, RoutedEventArgs^)
+                    {
+                        Log(name + L" event Unloaded of the focused CheckBox, " + Focus());
+                    });
+                }
+                Log(name + L" select row " + at.ToString() + L", focus its CheckBox by keyboard: " + (box && box->Focus(FocusState::Keyboard) ? L"taken" : L"refused") +
+                    L", SelectedIndex " + view->SelectedIndex.ToString() + L", " + Focus());
+            }
+            else
+                Log(name + L" select and focus row " + at.ToString() + L" by keyboard: " + (row && row->Focus(FocusState::Keyboard) ? L"taken" : L"refused") +
+                    L", SelectedIndex " + view->SelectedIndex.ToString());
             if (auto scroll = Scroller(view)) scroll->ChangeView(nullptr, dellast ? 0.0 : 100.0, nullptr, true);
             view->Dispatcher->RunAsync(Windows::UI::Core::CoreDispatcherPriority::Low, ref new Windows::UI::Core::DispatchedHandler([]
             {
@@ -465,7 +512,8 @@ bool XamlProbe::RunBigSession()
 {
     auto folder = Windows::Storage::ApplicationData::Current->LocalFolder->Path;
     for (auto stem : { L"bigtiles5000", L"bigtiles1000", L"biglist5000", L"biglist1000", L"biglistkeys1000", L"biglistwheel1000", L"biglistdel1000",
-                       L"biglistheld1000", L"bigtilesinto5000", L"biglistmove1000", L"biglistdellast1000", L"biglistnobiv1000", L"biglistnobivkeys1000" })
+                       L"biglistheld1000", L"bigtilesinto5000", L"biglistmove1000", L"biglistdellast1000", L"biglistnobiv1000", L"biglistnobivkeys1000",
+        L"biglistdelinner1000" })
         if (GetFileAttributesW((folder + L"\\" + ref new String(stem) + L".txt")->Data()) != INVALID_FILE_ATTRIBUTES) name = ref new String(stem);
     if (!name) return false;
     bool tiles = wcsncmp(name->Data(), L"bigtiles", 8) == 0;
@@ -474,6 +522,7 @@ bool XamlProbe::RunBigSession()
     wheel = wcsncmp(name->Data(), L"biglistwheel", 12) == 0;
     del = wcsncmp(name->Data(), L"biglistdel", 10) == 0;
     dellast = wcsncmp(name->Data(), L"biglistdellast", 14) == 0;
+    delinner = wcsncmp(name->Data(), L"biglistdelinner", 15) == 0;
     held = wcsncmp(name->Data(), L"biglistheld", 11) == 0;
     into = wcsncmp(name->Data(), L"bigtilesinto", 12) == 0;
     move = wcsncmp(name->Data(), L"biglistmove", 11) == 0;
@@ -515,6 +564,10 @@ bool XamlProbe::RunBigSession()
     view->Height = 500;
     view->HorizontalAlignment = HorizontalAlignment::Left;
     view->VerticalAlignment = VerticalAlignment::Top;
+    /* biglistdelinner1000: each row a CheckBox with the item's text (rows stay 40 px: the CheckBox is 32) */
+    if (delinner)
+        view->ItemTemplate = safe_cast<DataTemplate^>(Markup::XamlReader::Load(
+            L"<DataTemplate xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation'><CheckBox Content='{Binding}' /></DataTemplate>"));
     view->ItemsSource = items;
     /* biglistnobiv1000 (BXAML-37): the list's scroller does not bring elements into view on its own (the attached
        property on the list reaches its template's ScrollViewer) */
@@ -528,7 +581,7 @@ bool XamlProbe::RunBigSession()
         {
             if (!o) return L"nothing";
             auto item = dynamic_cast<Primitives::SelectorItem^>(o);
-            if (!item) return o->GetType()->FullName;
+            if (!item) return o->GetType()->FullName + InRow(dynamic_cast<DependencyObject^>(o));
             auto index = view->IndexFromContainer(item);
             if (index < 0) return L"a container without an item";
             return L"row " + index.ToString();

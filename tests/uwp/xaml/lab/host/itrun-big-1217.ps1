@@ -37,6 +37,11 @@ if ($Session -match 'wheel') {
     # focused row is far out of view, a picture, the pointer back in the corner (biglistwheel*)
     $sampler += "`n" + '(for k in $(seq 90); do grep -q "wheel ready" "$state/xamlprobe.txt" 2>/dev/null && break; sleep 1; done; sleep 0.5; xdotool mousemove 304 280; sleep 0.3; xdotool click --repeat 40 --delay 25 5; sleep 1.5; import -display :99 -window root wheel.png; xdotool mousemove 1279 760) > /dev/null 2>&1 &'
 }
+if ($Session -match '^view') {
+    # ViewProbe: "input ready: KEYS" (each key 1.5 s apart) or "click ready at client X,Y" (the window's content at
+    # 4,30 on the screen, as for the wheel), then the pointer back in the corner
+    $sampler += "`n" + '(for k in $(seq 90); do l=$(grep -m1 -E "(input|click) ready" "$state/xamlprobe.txt" 2>/dev/null | tr -d "\r"); [ -n "$l" ] && break; sleep 1; done; sleep 0.5; case "$l" in *"input ready: "*) for key in ${l##*input ready: }; do xdotool key $key; sleep 1.5; done;; *"click ready at client "*) c=${l##*at client }; c=${c%%, screen*}; xdotool mousemove $((${c%%,*} + 4)) $((${c##*,} + 30)); sleep 0.3; xdotool click 1; sleep 1.5; import -display :99 -window root click.png; xdotool mousemove 1279 760;; esac) > /dev/null 2>&1 &'
+}
 $s = $s.Replace('for i in $(seq 90)', $sampler.Replace("`r`n", "`n").TrimEnd() + "`n" + 'for i in $(seq 90)').Replace('echo done > phase', 'kill $sampler; cat mem.txt >> summary; echo done > phase')
 $s = $s.Replace('timeout 120 ', 'timeout 200 ')
 if ($Trace) {

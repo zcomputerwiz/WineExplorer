@@ -64,7 +64,7 @@ void App::OnResuming(Platform::Object^ sender, Platform::Object^)
 void App::OnLaunched(Windows::ApplicationModel::Activation::LaunchActivatedEventArgs^ e)
 {
     Log(L"launched");
-    if (RunTitleBarSession() || RunItemsSession() || RunListSession() || RunClickSession() || RunTileSession() || RunBigSession() || RunFocusSession() || RunGroupsSession() || RunBoundSession()) return;
+    if (RunTitleBarSession() || RunItemsSession() || RunListSession() || RunClickSession() || RunTileSession() || RunBigSession() || RunViewSession() || RunFocusSession() || RunGroupsSession() || RunBoundSession()) return;
     Log(L"app resources at launch: " + ResourcesSummary());
     RunLaunchProbe(e);
     auto frame = ref new Controls::Frame();
