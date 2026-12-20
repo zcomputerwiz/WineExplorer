@@ -13,7 +13,17 @@ param(
     [Parameter(Mandatory)][string]$Nonce,
     # comma-separated (powershell -File passes one string)
     [Parameter(Mandatory)][string]$Sessions,
-    [string]$Family = 'WineExplorer.XamlProbe_neb1jjyzpw9ht'
+    [string]$Family = 'WineExplorer.XamlProbe_neb1jjyzpw9ht',
+    # yes: the pointer goes to the screen's top right corner, away from the probe's window (top left) and from the
+    # taskbar, before each session starts; the output says where it was and what was under it
+    [ValidateSet('yes', 'no')][string]$Park = 'yes',
+    # where the wheel session leaves the pointer: topright, or bottomright (the corner over the taskbar's Show desktop
+    # button, as before 2026-12-19 k-runs; kept to reproduce big1)
+    [ValidateSet('topright', 'bottomright')][string]$WheelPark = 'topright',
+    # yes: Shift (SendInput, inside the VM) just before each session starts, so the last input is the keyboard's. A
+    # session that follows mouse input (the wheel session) otherwise starts with the focus "by pointer" (k3, k4 runs
+    # 2026-12-19), where the probe expects the start Windows gives after keyboard input
+    [ValidateSet('yes', 'no')][string]$KeyFirst = 'yes'
 )
 $ErrorActionPreference = 'Continue'
 $pg = Join-Path $Dir 'rec-progress.txt'
@@ -55,6 +65,12 @@ foreach ($s in @($Sessions -split ',' | Where-Object { $_ })) {
     $sent = $false
     Remove-Item "$ls\*.txt" -ErrorAction SilentlyContinue
     New-Item -ItemType File -Force "$ls\$s.txt" | Out-Null
+    $out += "pointer before $s`: $([Vm.In]::Under())"
+    if ($Park -eq 'yes') {
+        $b = [Windows.Forms.Screen]::PrimaryScreen.Bounds; [void][Vm.In]::SetCursorPos($b.Width - 1, 0); Start-Sleep -Milliseconds 200
+        $out += "pointer parked for $s`: $([Vm.In]::Under())"
+    }
+    if ($KeyFirst -eq 'yes') { [Vm.In]::Key(0x10); Start-Sleep -Milliseconds 200; $out += "last input before ${s}: keyboard (Shift)" }
     Add-Content $pg "$s launch $(Get-Date -f HH:mm:ss)"
     Start-Process "shell:AppsFolder\$Family!App"
     for ($k = 1; $k -le 40; $k++) {
@@ -74,7 +90,7 @@ foreach ($s in @($Sessions -split ',' | Where-Object { $_ })) {
             Add-Content $pg "$s window $($r.Left),$($r.Top),$($r.Right),$($r.Bottom); $([Vm.In]::Under())"
             for ($w = 0; $w -lt 40; $w++) { [Vm.In]::Wheel(-120); Start-Sleep -Milliseconds 25 }
             Start-Sleep -Milliseconds 1500; Save-Shot $s
-            $b = [Windows.Forms.Screen]::PrimaryScreen.Bounds; [void][Vm.In]::SetCursorPos($b.Width - 1, $b.Height - 1); Add-Content $pg "$s wheel sent"
+            $b = [Windows.Forms.Screen]::PrimaryScreen.Bounds; [void][Vm.In]::SetCursorPos($b.Width - 1, $(if ($WheelPark -eq 'bottomright') { $b.Height - 1 } else { 0 })); Add-Content $pg "$s wheel sent"
         }
         if ($p) { $out += "mem $s $k s $([int]($p.WorkingSet64/1024)) kB working set, $([int]($p.PrivateMemorySize64/1024)) kB private, last line: $last" }
         if ($k -eq 3 -and $s -like 'focus*') { Save-Shot $s }

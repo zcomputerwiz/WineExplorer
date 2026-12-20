@@ -34,6 +34,14 @@ param(
     [string]$VBoxShare = 'D:\WSL\cw10b-xfer',
     [string]$GuestDir = 'C:\Users\lab\winrec',
     [int]$BootSeconds = 240,
+    # yes: the guest script parks the pointer in the screen's top right corner before each session (winrec-guest.ps1)
+    [ValidateSet('yes', 'no')][string]$Park = 'yes',
+    # where the guest's wheel session leaves the pointer (winrec-guest.ps1 -WheelPark)
+    [ValidateSet('topright', 'bottomright')][string]$WheelPark = 'topright',
+    # yes: the guest presses Shift before each session, so a session never starts right after mouse input
+    [ValidateSet('yes', 'no')][string]$KeyFirst = 'yes',
+    # Host: Shift from the host (Msvm_Keyboard, VBoxManage) to wake the screen before the guest script starts; None: no key
+    [ValidateSet('Host', 'None')][string]$Wake = 'Host',
     # Hyper-V without Hyper-V rights in this shell's token: run this script whole inside a job of the broker task
     # (BrokerTask runs BrokerDir\job.ps1 once when started and writes job.out and job.done "rc=N"); one job at a time,
     # held by BrokerDir\busy.lock
@@ -183,7 +191,7 @@ function Wait-VmReady {
     $false
 }
 function Start-GuestScript([int]$Try) {
-    $argsLine = "-NoProfile -WindowStyle Minimized -ExecutionPolicy Bypass -File $gdir\winrec-guest.ps1 -Dir $gdir -Nonce $nonce -Sessions $sessionList"
+    $argsLine = "-NoProfile -WindowStyle Minimized -ExecutionPolicy Bypass -File $gdir\winrec-guest.ps1 -Dir $gdir -Nonce $nonce -Sessions $sessionList -Park $Park -WheelPark $WheelPark -KeyFirst $KeyFirst"
     if ($Transport -eq 'VirtualBox') {
         # Win+R, the command line, Enter (the VM's keyboard; injection inside the VM only)
         Invoke-VBox controlvm $VmName keyboardputscancode e0 5b 13 93 e0 db | Out-Null; Start-Sleep 2
@@ -215,7 +223,7 @@ function Remove-GuestTask {
 if ($ViaBroker) {
     if ($Transport -ne 'HyperV') { throw '-ViaBroker is for -Transport HyperV' }
     $log = Join-Path $i "winrec-$Tag.log"
-    $call = "& '$PSCommandPath' -Transport HyperV -VmName '$VmName' -Tag '$Tag' -Sessions '$sessionList' -Probe '$Probe' -Cpus $Cpus -User '$User' -PwFile '$PwFile' -GuestDir '$GuestDir' -BootSeconds $BootSeconds"
+    $call = "& '$PSCommandPath' -Transport HyperV -VmName '$VmName' -Tag '$Tag' -Sessions '$sessionList' -Probe '$Probe' -Cpus $Cpus -User '$User' -PwFile '$PwFile' -GuestDir '$GuestDir' -BootSeconds $BootSeconds -Park $Park -WheelPark $WheelPark -KeyFirst $KeyFirst -Wake $Wake"
     if ($Snapshot) { $call += " -Snapshot '$Snapshot'" }
     foreach ($v in $PSCommandPath, $User, $PwFile, $GuestDir) { if ($v -match "'") { throw "a quote in $v" } }
     $job = "# winrec-1217.ps1 -ViaBroker, $(Get-Date -f s), tag $Tag`n`$ErrorActionPreference = 'Continue'`n$call *> '$log'`nexit `$LASTEXITCODE`n"
@@ -255,7 +263,7 @@ try {
     if (-not (Wait-VmReady)) { $why = "$VmName did not reach the lab user's desktop in $BootSeconds s"; throw $why }
     Clear-VmDir
     Copy-ToVm $pk 'probe.msix'; Copy-ToVm $guestScript 'winrec-guest.ps1'
-    Send-WakeKey; Start-Sleep 3
+    if ($Wake -eq 'Host') { Send-WakeKey; Start-Sleep 3 }
     $started = $false
     for ($try = 1; $try -le 4 -and -not $started; $try++) {
         Start-GuestScript $try
