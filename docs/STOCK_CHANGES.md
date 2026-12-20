@@ -11218,6 +11218,7 @@ Wine branch `claude/system-hkcu-bxsrv10`; `server/registry.c` only, no protocol 
 ## server: a session that session 0 will not link again ends after about 60 s (BXSRV-18 step 3, 2026-12-19)
 
 `server/session0.c`; Wine branch `claude/bxsrv-18-relink-bound`. WineExplorer's own: stock Wine has no session 0.
+Commits (Wine development, batch 1246): 31d73926, de33209e (review C1/C2), feea5461 (re-review D1).
 
 - `relink`: a try that does not link has one of three outcomes, which `request_session_id` records
   (`registration_outcome`). Absent (the connect fails because no socket is there or nobody serves it): the bound is
@@ -11237,10 +11238,77 @@ Wine branch `claude/system-hkcu-bxsrv10`; `server/registry.c` only, no protocol 
   (session 0 restarted without the record that the session's id is the account's; the records come back from an EXIT
   trap).
 
+## server: users cannot read the machine's private keys through the registry (BXSRV-11, 2026-12-17)
+
+Wine branch `claude/bxsrv-17-user-keysets` (first written on `claude/system-hkcu-private`); `server/registry.c` only, no
+protocol change. Commit: 64f3acb0.
+
+- `key_holds_secrets` also finds `\Registry\Machine\Software\Wine\Crypto` and `...\Credential Manager`, and the same below
+  `Software\Wow6432Node`, where 32-bit programs' machine key sets are. SYSTEM and Administrators have full control, nobody
+  else has access, in a user's server and in session 0. `rsaenh` and `dssenh` turn the refusal into `NTE_BAD_KEYSET`, as
+  Windows does.
+- Deviation from Windows: administrators can use a key set that SYSTEM made without a descriptor of its own (before
+  BXSRV-17, below).
+- The hive's file is closed to users by BXSRV-14.
+- Test: `s0_hku` in `scripts/test_sysrun_server.sh`, with `scripts/machine-keyset-probe.c`.
+
+## server, rsaenh, dssenh: a standard user may make a machine key set, which is its own (BXSRV-17, 2026-12-19)
+
+Wine branch `claude/bxsrv-17-user-keysets`; `server/registry.c`, `dlls/rsaenh/rsaenh.c`, `dlls/dssenh/main.c`,
+`dlls/ntdll/unix/wex_regkey.c` (round 3), no protocol change. Commits: b8761307, f5e1ab04 (review M1), a3665137 (N1),
+2f12073d (round 3: `CRYPT_NEWKEYSET`, listing), a47688c7 (round 3: no virtualization).
+
+- `key_is_keyset_dir`: `\Registry\Machine\Software[\Wow6432Node]\Wine\Crypto\RSA` and `DSS`, Windows' `MachineKeys\RSA`
+  and `DSS`. With the system role and enforced elevation `key_get_sd` gives them SYSTEM and Administrators full control,
+  Everyone `KEY_READ | KEY_CREATE_SUB_KEY`, not inherited (it lists the sets' names, as Windows lists `MachineKeys`, and
+  adds a set; each set's key keeps its own DACL), and two inherit-only entries for the keys below: CREATOR OWNER and
+  SYSTEM, full control.
+- `key_inherit_sd` takes the inheritable entries of these two keys' built-in descriptor as it does a parent's own one, so
+  a new set gets its creator's token owner (as owner and in the DACL) and SYSTEM, as on Windows 10. For a standard user's
+  set that is the user, and Administrators get nothing; an elevated token's owner is `BUILTIN\Administrators` (B134), so
+  an elevated administrator's set is every elevated administrator's (and SYSTEM's), and not readable by non-elevated
+  programs. The descriptor is the key's own and is saved with it (`#sd=`). A descriptor given at creation still wins.
+- `check_create_subkey` (review M1): no registry link (`OBJ_OPENLINK`, `REG_OPTION_CREATE_LINK`) at or below these keys
+  (`key_in_keyset_tree`) for any token but SYSTEM's. Otherwise a user's link there, as owner able to set
+  `SymbolicLinkValue`, would send SYSTEM's later open, store (`KeyExchangeKeyPair`) or `CRYPT_DELETEKEYSET` of a set of
+  that name to any key of the machine; a file link in MachineKeys needs a privilege on Windows. The CSPs make no links.
+- `init_registry` (review N1): where session 0 creates the four keys, it first deletes a link on the way to them and then
+  every link below them (`delete_links_below`), each with all below it, as `reset_policy_trees` does for the policy trees.
+  Nothing legitimate is lost, and a link that a user made before M1 is gone at the next start.
+- `init_registry`: session 0 creates the four keys at its start (the `Wow6432Node` ones only with a 32-bit view): a user
+  may add to them but cannot create them, which needs rights in `Software\Wine`.
+- `rsaenh` (`create_new_container_key`) and `dssenh` (`create_new_container_regkey`), round 3 (Codex's must-fix,
+  confirmed by the Session 0 reviewer): `CRYPT_NEWKEYSET` makes the set's key once, with the disposition, before any
+  container exists. Stock Wine created it without one, so a user who took the name first, with a DACL that denies SYSTEM
+  `KEY_QUERY_VALUE` but lets it write (SYSTEM's existence check fails), had SYSTEM open the user's key and store its key
+  pairs there. Now anything but `REG_CREATED_NEW_KEY` is `NTE_EXISTS`, nothing is stored and no key is deleted; a create
+  refused where the key exists (an open of it gives `ERROR_ACCESS_DENIED`, not `ERROR_FILE_NOT_FOUND`: another account's
+  set) is `NTE_EXISTS` too, as Windows documents; any other failure gives the registry's error, where stock Wine made the
+  set in memory and reported success (its keys were lost when it was released). `new_key_container` makes no key for
+  `CRYPT_NEWKEYSET`.
+- `ntdll` (`wex_regkey.c`, `virt_scope`): `Wine\Crypto\RSA` and `DSS` are not virtualized (T2b). A 32-bit program
+  without a manifest and with a limited token otherwise got a private set in its `VirtualStore` for a name another
+  account has, where 64-bit programs get `NTE_EXISTS`.
+- `rsaenh` (`PP_ENUMCONTAINERS`): lists the machine's sets for a context acquired with `CRYPT_MACHINE_KEYSET` (stock Wine
+  took the flag from `CryptGetProvParam`'s flags only) and opens the list with `KEY_ENUMERATE_SUB_KEYS` only.
+- Deviation from Windows (BXSRV-21, known limit): no read entry for the maker's logon session (Wine gives every token the
+  same logon SID, and that entry would open the set to every account), so an elevated administrator's set is not readable
+  by that administrator's non-elevated programs.
+- Known limit (BXSRV-22, not changed here): a 64-bit program asking for the 32-bit view with `KEY_WOW64_32KEY` does not
+  reach the 32-bit sets' keys: stock kernelbase opens each key on the way with the caller's rights, and `Crypto` is
+  closed (BXSRV-11). By the `Wow6432Node` path, and from 32-bit programs, they open.
+- Known limit: keys under `RSA` and `DSS`, and values in a user's own sets, are not bounded; they grow session 0's memory
+  and `system.reg` (Windows bounds them by disk and quota).
+- Test: `s0_hku` in `scripts/test_sysrun_server.sh` (`st_a_standard_users_machine_key_set_is_its_own`, with M1's refused
+  links, the squatted names, the direct registry opens and the sharing control;
+  `st_a_users_machine_key_set_stays_its_own_after_a_restart`, both widths, with N1's links below and at a key sets' key;
+  BXSRV-21 as an expected failure); `rsaenh:rsaenh` and `dssenh:dssenh`.
+
 ## server: session 0 records the elevation switch it fixed and is ready only after that (BXSRV-18 step 1, 2026-12-19)
 
 `server/session0.c`, `server/session0.h`, `server/registry.c`; Wine branch `claude/bxsrv-18-switch-restart`.
-WineExplorer's own: stock Wine has no session 0.
+WineExplorer's own: stock Wine has no session 0. Commits (Wine development, batch 1247, merge 0d958ace): 4e2fbf03,
+c09d2f51 (review), e66e4468 (re-review nit).
 
 - `session0_switch_fixed` (new, called by `init_registry` right after session 0's `elevation_fix`, with
   `elevation_enforced()`): writes "VALUE PID STARTTIME" to `session0.elevation` in session 0's directory ("0" or "1",
@@ -11259,6 +11327,7 @@ WineExplorer's own: stock Wine has no session 0.
 ## server: session 0 takes only ENOENT for "no file" on its session id files (BXSRV-19, 2026-12-19)
 
 `server/session0.c`; Wine branch `claude/bxsrv-19-id-files`. WineExplorer's own: stock Wine has no session 0.
+Commits (Wine development, batch 1247, merge 0d958ace): 5e3a1477, f8d76a70 (review S1-S3 and BXSRV-20).
 
 - `load_id_owners` now returns whether the owners are known: only ENOENT on `session0.owners` means none yet. Any other
   failure (open, `fdopen`, a read error, no memory) is logged, the part read is dropped, and the next request reads
@@ -11289,4 +11358,3 @@ WineExplorer's own: stock Wine has no session 0.
   relinking session (which then ends on the BXSRV-18 bound) nor give out ids that servers of an earlier session 0 hold.
 - Tests: `c2_unreadable_id_files_answer_busy_and_relink_later` and `c2_session_cap_refuses_a_new_logon_at_once` in
   `reg_elev_switch` of `scripts/test_sysrun_server.sh`.
->>>>>>> a3359dc1
