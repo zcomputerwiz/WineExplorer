@@ -13,7 +13,7 @@ if ($Message) {
 $h=(git -C $u rev-parse HEAD).Trim(); "patch $h"
 $pin='D:\DeepThought\uno-xbg\wex\packaging\uno-ui.pin.props'
 if (-not (Test-Path "D:\WSL\wex-iso\component-cache\uno-ui\$h\Uno.UI.dll")) {
-  powershell -NoProfile -ExecutionPolicy Bypass -File D:\DeepThought\uno-xbg\wex\packaging\build-uno-ui.ps1 -Commit $h *> "$i\build-uno-ui-last.log"
+  & D:\WSL\tools\pwsh7\7.7.1\pwsh.exe -NoProfile -File D:\DeepThought\uno-xbg\wex\packaging\build-uno-ui.ps1 -Commit $h *> "$i\build-uno-ui-last.log"
 }
 if (-not (Test-Path "D:\WSL\wex-iso\component-cache\uno-ui\$h\Uno.UI.dll")) { 'Uno.UI build failed'; Get-Content "$i\build-uno-ui-last.log" | Select-String 'error' | Select-Object -First 8 | ForEach-Object Line; return }
 $sha=(Get-FileHash "D:\WSL\wex-iso\component-cache\uno-ui\$h\Uno.UI.dll").Hash.ToLower(); "sha $sha"
