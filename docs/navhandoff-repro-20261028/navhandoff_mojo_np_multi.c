@@ -1,4 +1,9 @@
 /*
+ * SPDX-License-Identifier: GPL-2.0-or-later
+ * Copyright 2026 WineExplorer contributors
+ */
+
+/*
  * navhandoff_mojo_np_multi.c — Rework Task 2 (extended probe): MULTI-HANDLE HANDLE_LIST.
  *
  * Companion to navhandoff_mojo_np.c (the pinned single-pipe-handle primitive). This variant

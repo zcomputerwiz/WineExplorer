@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright 2026 WineExplorer contributors
 """Give every project-authored C/H/RC file the project's GPL-2.0-or-later header (see LICENSE.md).
 
 Targets: project src files and Wine files added since the release tag, excluding code from ReactOS (programs/calc,

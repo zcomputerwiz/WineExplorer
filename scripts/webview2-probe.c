@@ -1,3 +1,8 @@
+/*
+ * SPDX-License-Identifier: GPL-2.0-or-later
+ * Copyright 2026 WineExplorer contributors
+ */
+
 /* Native Win32 WebView2 diagnostic host. Uses the official SDK C interfaces.
  * The lab launcher supplies a fixed runtime, profile and diagnostic arguments.
  * No .NET, WRL, runtime installer, or global Wine configuration is required. */

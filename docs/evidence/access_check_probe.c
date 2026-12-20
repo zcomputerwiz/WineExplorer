@@ -1,3 +1,8 @@
+/*
+ * SPDX-License-Identifier: GPL-2.0-or-later
+ * Copyright 2026 WineExplorer contributors
+ */
+
 #define _WIN32_WINNT 0x0602
 #include <windows.h>
 #include <sddl.h>

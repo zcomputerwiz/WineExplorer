@@ -1,4 +1,6 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright 2026 WineExplorer contributors
 # Build the WoW64 tree, package it and build the ISO from a fresh clone (run inside WSL wexbuild as root).
 set -euo pipefail
 R=/root/WE-prefetch

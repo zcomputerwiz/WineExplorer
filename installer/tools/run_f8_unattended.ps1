@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright 2026 WineExplorer contributors
 $vbox = "C:\Program Files\Oracle\VirtualBox\VBoxManage.exe"
 $vm = "WineExplorer-Install-Test"
 $evidence = "D:\Antigravity\WineExplorer\installer\test-evidence\F8"

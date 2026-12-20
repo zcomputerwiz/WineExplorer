@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright 2026 WineExplorer contributors
 """Fetch Microsoft's SDK/runtime and build the native C probe on Linux.
 
 Requires Python 3, cabextract, and x86_64-w64-mingw32-gcc. No installer,

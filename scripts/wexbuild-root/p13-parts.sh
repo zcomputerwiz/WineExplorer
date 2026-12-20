@@ -1,4 +1,6 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright 2026 WineExplorer contributors
 # p13-parts.sh NAME WINPATH: dump Window/DWMWindow parts of one style inside the shell
 cd /root
 tr -d '\r' < /mnt/d/DeepThought/Projects/WineExplorer/scripts/theme-parts-probe.c > theme-parts-probe.c

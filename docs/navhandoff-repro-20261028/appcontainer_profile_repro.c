@@ -1,4 +1,9 @@
 /*
+ * SPDX-License-Identifier: GPL-2.0-or-later
+ * Copyright 2026 WineExplorer contributors
+ */
+
+/*
  * appcontainer_profile_repro.c — WO-20261028-CHROMIUM-BROWSER-BOUNDARY, Task 1.
  *
  * Focused Win32 PE repro for userenv!CreateAppContainerProfile / DeleteAppContainerProfile,

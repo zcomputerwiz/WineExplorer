@@ -1,4 +1,6 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright 2026 WineExplorer contributors
 LIBDIR=$(cd "$(dirname "$0")" && pwd)
 # DWM Phase P2 (Broker Lifecycle) automated test suite
 # Target: WSL distro wexbuild (root), /root/WE-prefetch/build/wow64

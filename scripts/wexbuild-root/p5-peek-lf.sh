@@ -1,4 +1,6 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright 2026 WineExplorer contributors
 LIBDIR=$(cd "$(dirname "$0")" && pwd)
 # p5-peek-lf.sh: headless labwc (the wexcomp build) + the Wine shell on the Wayland driver + the iconic
 # probe, with TaskbarPeek/TaskbarThumbnails enabled. KEEP=1 keeps the compositor alive and prints the

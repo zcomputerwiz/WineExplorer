@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright 2026 WineExplorer contributors
 LIBDIR=$(cd "$(dirname "$0")" && pwd)
 cd /root/WE-prefetch/build/wow64
 W=$PWD

@@ -1,4 +1,9 @@
 /*
+ * SPDX-License-Identifier: GPL-2.0-or-later
+ * Copyright 2026 WineExplorer contributors
+ */
+
+/*
  * oobe_review_render.c -- F3 live-dialog render harness (test driver PE)
  *
  * Purpose: exercise the REAL IDD_OOBE_REVIEW dialog resource from oobe.rc under

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright 2026 WineExplorer contributors
 $ErrorActionPreference = 'Stop'
 $dir  = 'D:\DeepThought\Projects\OpenClaude\ac_build'
 Set-Location $dir

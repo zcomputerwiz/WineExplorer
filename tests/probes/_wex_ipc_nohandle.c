@@ -1,4 +1,9 @@
 /*
+ * SPDX-License-Identifier: GPL-2.0-or-later
+ * Copyright 2026 WineExplorer contributors
+ */
+
+/*
  * _wex_ipc_nohandle.c - Isolate whether a RESTRICTED token alone (NO handle list, NO attr list)
  * fails CreateProcessAsUserW. Launches target (argv[2]) with the given token mode.
  *   argv[1] = "restr" | "plain"

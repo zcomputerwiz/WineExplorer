@@ -1,4 +1,9 @@
 /*
+ * SPDX-License-Identifier: GPL-2.0-or-later
+ * Copyright 2026 WineExplorer contributors
+ */
+
+/*
  * Focused Win32 PE reproduction for kernelbase!CreateAppContainerToken.
  *
  * Reproduces the exact mechanism used by Chromium's base/win/access_token.cc:753

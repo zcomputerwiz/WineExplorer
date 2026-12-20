@@ -1,4 +1,9 @@
 /*
+ * SPDX-License-Identifier: GPL-2.0-or-later
+ * Copyright 2026 WineExplorer contributors
+ */
+
+/*
  * chromium_mojo_bootstrap_probe.c
  *
  * Self-contained Win32 probe reproducing the exact Windows Mojo PlatformChannel

@@ -1,4 +1,6 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright 2026 WineExplorer contributors
 # p15-iso.sh: P15 release build from a fresh clone of master (WoW64), package, ISO. Log: /root/p15-iso.log
 set -euo pipefail
 R=/root/WE-rel

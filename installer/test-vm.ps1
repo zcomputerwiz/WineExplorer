@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright 2026 WineExplorer contributors
 <#
 .SYNOPSIS
   Manage and drive the WineExplorer-Install-Test VirtualBox VM from PowerShell.

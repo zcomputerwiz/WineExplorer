@@ -1,4 +1,6 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright 2026 WineExplorer contributors
 # LightDM greeter: the Windows logon screen (logonui.exe) in the lightdm account's own Wine prefix.
 # LightDM runs it as the lightdm account (HOME=/var/lib/lightdm) and passes the protocol pipes in
 # LIGHTDM_TO_SERVER_FD / LIGHTDM_FROM_SERVER_FD, which reach logonui.exe through wine and explorer.

@@ -1,4 +1,6 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright 2026 WineExplorer contributors
 # p2-build.sh : register src/programs/dwm in the clone, reconfigure, build dwm.exe and explorer.exe
 set -e
 bash /root/sync-wine.sh >/dev/null

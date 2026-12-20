@@ -1,3 +1,8 @@
+/*
+ * SPDX-License-Identifier: GPL-2.0-or-later
+ * Copyright 2026 WineExplorer contributors
+ */
+
 /* Read-only X11/DRM scanout check. In a VM this verifies the guest connector,
  * not the host monitor. Build: cc display-output-probe.c -o display-output-probe
  * $(pkg-config --cflags --libs x11 xrandr libdrm)

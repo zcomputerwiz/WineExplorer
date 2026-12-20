@@ -1,4 +1,9 @@
 /*
+ * SPDX-License-Identifier: GPL-2.0-or-later
+ * Copyright 2026 WineExplorer contributors
+ */
+
+/*
  * _wex_ipc_initattr.c - Determine the working call pattern for
  * InitializeProcThreadAttributeList in Wine.
  */

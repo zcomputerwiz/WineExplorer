@@ -1,4 +1,6 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright 2026 WineExplorer contributors
 # ST-04: prototype of machine-registry calls against a second server. "nobuild" skips sync and build.
 D=/mnt/d/DeepThought/Projects/WineExplorer/unsloth-tmp
 B=/root/WE-prefetch/build/wow64

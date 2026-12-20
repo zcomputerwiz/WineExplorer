@@ -1,4 +1,6 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright 2026 WineExplorer contributors
 # host (Git Bash): one quick Calculator iteration: build XamlShim incrementally (unless --no-build), push the changed
 # files, run calc-quick.sh on a copy of the lab's base prefix and print its summary.
 #   iterate.sh [--no-build] [WINEDEBUG]        env passes through: QUIET MIN MAX, and for new classes of a changed

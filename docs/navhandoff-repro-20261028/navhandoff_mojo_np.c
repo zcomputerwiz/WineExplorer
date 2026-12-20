@@ -1,4 +1,9 @@
 /*
+ * SPDX-License-Identifier: GPL-2.0-or-later
+ * Copyright 2026 WineExplorer contributors
+ */
+
+/*
  * navhandoff_mojo_np.c — Rework Task 2: Chromium-matching Mojo platform-channel PE repro.
  *
  * Implements the PINNED Chromium Windows primitive exactly (per WO correction 1d):

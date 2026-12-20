@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright 2026 WineExplorer contributors
 systemctl list-units --no-legend | grep -i -E "wex-.*setup" | head -3
 systemctl stop wex-gui-setup.service 2>/dev/null; su -s /bin/bash wexsetup -c 'wineserver -k' 2>/dev/null; sleep 2
 rm -f /tmp/dbg.log

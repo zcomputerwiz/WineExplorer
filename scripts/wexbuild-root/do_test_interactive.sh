@@ -1,4 +1,6 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright 2026 WineExplorer contributors
 set -euo pipefail
 ROOT_DIR=/root/WineExplorer
 cd "$ROOT_DIR"

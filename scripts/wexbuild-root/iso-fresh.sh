@@ -1,4 +1,6 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright 2026 WineExplorer contributors
 # Fresh-clone ISO build (WSL wexbuild, root): clone, assemble, WoW64 build, package, ISO.
 set -euo pipefail
 apt-get install -y zstd msitools cabextract python3-fonttools >/dev/null 2>&1 || true

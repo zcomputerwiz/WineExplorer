@@ -1,3 +1,8 @@
+/*
+ * SPDX-License-Identifier: GPL-2.0-or-later
+ * Copyright 2026 WineExplorer contributors
+ */
+
 /* Run in the shell's Wine desktop. Reports to Z:\tmp\tray-layout-probe.txt.
  * Build: x86_64-w64-mingw32-gcc tray-layout-probe.c -o tray-layout-probe.exe -mwindows
  * Checks actual visible child-window bounds, independently of layout arithmetic. */

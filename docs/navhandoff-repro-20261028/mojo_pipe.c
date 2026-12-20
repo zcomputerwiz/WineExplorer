@@ -1,4 +1,9 @@
 /*
+ * SPDX-License-Identifier: GPL-2.0-or-later
+ * Copyright 2026 WineExplorer contributors
+ */
+
+/*
  * navhandoff_mojo_pipe.c — focused native-vs-Wine semantic repro (Task 2).
  *
  * Models the exact primitive implicated by Task 1: the browser -> network-service

@@ -1,4 +1,9 @@
 /*
+ * SPDX-License-Identifier: GPL-2.0-or-later
+ * Copyright 2026 WineExplorer contributors
+ */
+
+/*
  * _wex_ipc_mininherit.c - Minimal test: does wine preserve INHERITED handle VALUES?
  *
  * Parent creates one anonymous pipe, marks the write end inheritable, and spawns
