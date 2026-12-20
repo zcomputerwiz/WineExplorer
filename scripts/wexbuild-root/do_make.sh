@@ -1,4 +1,6 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright 2026 WineExplorer contributors
 set -euo pipefail
 cd /root/WineExplorer/build/wow64
 START=$(date +%s)

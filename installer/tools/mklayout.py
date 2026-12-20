@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright 2026 WineExplorer contributors
 """Generate layout.inf and update txtsetup.sif from a chroot rootfs.
 
 Usage:

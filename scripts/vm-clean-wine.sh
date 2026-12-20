@@ -1,4 +1,6 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright 2026 WineExplorer contributors
 # Run ON the VM: stop every Wine process of this user, including orphans left behind by "pkill wineserver"
 # (they keep stale server state and make new Wine clients hang), then optionally restart the session.
 #   vm-clean-wine.sh            clean only

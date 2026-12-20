@@ -1,3 +1,8 @@
+/*
+ * SPDX-License-Identifier: GPL-2.0-or-later
+ * Copyright 2026 WineExplorer contributors
+ */
+
 /* Guest-side X11 cursor diagnostic: gcc cursor-probe.c -o cursor-probe -lX11 -lXfixes */
 #include <stdio.h>
 #include <X11/Xlib.h>

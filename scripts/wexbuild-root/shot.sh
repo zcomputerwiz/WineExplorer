@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright 2026 WineExplorer contributors
 # usage: shot.sh <wine build dir> <prefix> <out dir> [theme names...]
 # Themes are files in /root/themes-local (local-only copies, never committed).
 set -u

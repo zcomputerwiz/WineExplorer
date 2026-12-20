@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright 2026 WineExplorer contributors
 # Build the Chromium-matching named-pipe repro PE with mingw (x86_64).
 set -e
 SRC="/mnt/d/DeepThought/Projects/OpenClaude/ac_build/navhandoff_mojo_np.c"

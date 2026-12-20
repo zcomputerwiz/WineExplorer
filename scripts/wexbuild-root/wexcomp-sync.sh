@@ -1,4 +1,6 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright 2026 WineExplorer contributors
 # wexcomp-sync.sh: copy D:\...\wexcomp into /root/wexcomp-dev (CRs stripped), build, run the focused effects tests
 set -e
 cd /mnt/d/DeepThought/Projects/WineExplorer/wexcomp

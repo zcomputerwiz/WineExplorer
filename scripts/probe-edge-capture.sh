@@ -1,4 +1,6 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright 2026 WineExplorer contributors
 export WINEPREFIX="/home/wineuser/edge-test/pfx"
 export WINEDLLOVERRIDES="dcomp=d"
 export WINEDEBUG="+process"

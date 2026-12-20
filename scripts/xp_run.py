@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright 2026 WineExplorer contributors
 """Type a command into the Windows XP VM's Run box (Win+R) through VBoxManage.
 Use {B} for a backslash (shells and tooling mangle them): xp_run.py 'cmd /c copy C:{B}a.txt {B}{B}vboxsvr{B}x'"""
 import subprocess, sys, time

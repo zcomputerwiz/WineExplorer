@@ -1,4 +1,6 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright 2026 WineExplorer contributors
 # lab: run ntdll tests (om, file) of candidate u12 in a fresh prefix; log logs/ntdll-u12.log
 b=/home/debian/uwp-u1-20261111/build/candidates/u12/build
 export WINEPREFIX=$b/../ntdll-prefix WINEDEBUG=-all WINESERVER=$b/server/wineserver DISPLAY=:99

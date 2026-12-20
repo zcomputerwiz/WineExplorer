@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright 2026 WineExplorer contributors
 """Build the open replacements of the Windows XP pictures the UI was designed against.
 
 Every icon and bitmap in this table comes from ReactOS (references/reactos, GPL; its icons are mostly Tango-based),

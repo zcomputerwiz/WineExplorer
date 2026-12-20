@@ -1,4 +1,6 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright 2026 WineExplorer contributors
 # p13-run.sh NAME WINPATH [extra env already exported]: gallery probe under one style, screenshot to ChromiumLab
 cd /root
 export PROBE=theme-gallery-probe PARGS="$2"

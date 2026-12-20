@@ -1,4 +1,6 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright 2026 WineExplorer contributors
 # lab: a quick Calculator run on a copy of the base prefix (calc-prep.sh): the XamlShim files in claude/quick.tar
 # replace the base's (and its classes are registered again when classes.txt changed), the Calculator is launched as
 # from the Start menu (no arguments), and the run ends once the shim log has been quiet for QUIET seconds (at least MIN,

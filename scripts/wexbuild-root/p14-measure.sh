@@ -1,4 +1,6 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright 2026 WineExplorer contributors
 # p14-measure.sh [NAME...]: compositor frame cost; each scenario sets RES, gates and the probe load (fast | move)
 cd /root
 tr -d '\r' < /mnt/d/DeepThought/Projects/WineExplorer/scripts/dwm-blur-visual-probe.c > dwm-blur-visual-probe.c

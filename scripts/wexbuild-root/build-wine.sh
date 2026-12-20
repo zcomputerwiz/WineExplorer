@@ -1,4 +1,6 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright 2026 WineExplorer contributors
 # build-wine.sh : sync the D: wine tree to the clone and build; prints the first errors
 bash /root/sync-wine.sh >/dev/null
 cd /root/WE-prefetch/build/wow64

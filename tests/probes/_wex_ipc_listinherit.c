@@ -1,4 +1,9 @@
 /*
+ * SPDX-License-Identifier: GPL-2.0-or-later
+ * Copyright 2026 WineExplorer contributors
+ */
+
+/*
  * _wex_ipc_listinherit.c - Tests whether PROC_THREAD_ATTRIBUTE_HANDLE_LIST
  * delivers a single anonymous CreatePipe write handle at the parent's handle
  * value across 6 token modes.

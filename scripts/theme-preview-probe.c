@@ -1,3 +1,8 @@
+/*
+ * SPDX-License-Identifier: GPL-2.0-or-later
+ * Copyright 2026 WineExplorer contributors
+ */
+
 /* Run inside the WineExplorer desktop, compiled with -mwindows -luxtheme.
  * Exercises isolated style previews, handle ownership, and applying metrics
  * after a preview has already parsed the file. Restores the original style. */

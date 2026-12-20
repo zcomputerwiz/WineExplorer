@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright 2026 WineExplorer contributors
 # Rework Task 2: run the SAME PEs under the PROJECT candidate wine (g4 fork, wine-11.19).
 # Runs the primary single-handle repro, then the multi-handle probe.
 B=/var/tmp/wex-g4-token-parent-20261027/build

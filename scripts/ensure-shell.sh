@@ -1,4 +1,6 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright 2026 WineExplorer contributors
 # restart the shell in the VM until the desktop is up (the first session after an install and a restart soon after another one
 # often end in the login screen)
 cd "$(dirname "$0")/.."

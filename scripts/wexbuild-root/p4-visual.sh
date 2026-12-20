@@ -1,4 +1,6 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright 2026 WineExplorer contributors
 LIBDIR=$(cd "$(dirname "$0")" && pwd)
 # p4-visual.sh MODE : shell on Xvfb with composition, corner probe, root screenshot. MODE = on (DwmService=1) or off
 # Every Wine process appends to /root/p4-wine.log (O_APPEND, so inherited descriptors never overwrite each other).

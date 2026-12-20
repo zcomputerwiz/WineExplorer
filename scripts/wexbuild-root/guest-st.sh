@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright 2026 WineExplorer contributors
 export WINEPREFIX=/etc/skel/.wine
 su -s /bin/bash wexsetup -c "export WINEPREFIX=/etc/skel/.wine; wineserver -k"; sleep 3
 pkill -u wexsetup; sleep 1

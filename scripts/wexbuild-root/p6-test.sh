@@ -1,4 +1,6 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright 2026 WineExplorer contributors
 LIBDIR=$(cd "$(dirname "$0")" && pwd)
 # p6-test.sh : dwmapi_test.exe dwm_clock on the composited shell desktop (Xvfb), both architectures
 L=/root/p6-wine.log

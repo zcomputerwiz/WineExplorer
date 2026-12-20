@@ -1,4 +1,9 @@
 /*
+ * SPDX-License-Identifier: GPL-2.0-or-later
+ * Copyright 2026 WineExplorer contributors
+ */
+
+/*
  * navhandoff_mojo_pipe_ac.c — Task 2, iteration 2: the DISCRIMINATING variant.
  *
  * Iteration 1 (navhandoff_mojo_pipe.c) showed the generic primitive works identically

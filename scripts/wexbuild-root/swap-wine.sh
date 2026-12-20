@@ -1,4 +1,6 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright 2026 WineExplorer contributors
 # swap-wine.sh STAGE_DIR : replace the Wine runtime on the prefetch-fresh2 disk with STAGE_DIR/usr/local
 set -e
 S=$1

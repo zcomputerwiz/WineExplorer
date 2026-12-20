@@ -1,4 +1,6 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright 2026 WineExplorer contributors
 LIBDIR=$(cd "$(dirname "$0")" && pwd)
 # run the dxgi conformance test in a plain prefix on Xvfb (no shell)
 cd /root/WE-prefetch/build/wow64

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright 2026 WineExplorer contributors
 import subprocess
 
 p = '/opt/VBoxGuestAdditions-7.2.20/init/vboxadd-service'

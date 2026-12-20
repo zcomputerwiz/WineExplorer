@@ -1,4 +1,6 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright 2026 WineExplorer contributors
 # Host-side helper for the WineExplorer-VM (Debian). Run from Git Bash.
 #   scripts/vm.sh sync            push files changed since the last sync (git diff + untracked) to ~/src/wine
 #   scripts/vm.sh build [target]  make in ~/build/wine64 (default: all)

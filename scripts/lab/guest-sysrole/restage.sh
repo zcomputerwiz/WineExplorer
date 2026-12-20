@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright 2026 WineExplorer contributors
 # Host-side (Debian distro): re-create /tmp/gsr in the guest after a reboot (tmpfs) and fix the pieces that live there.
 K=/var/tmp/wex-g4-lab-credentials/vm_key
 L=/mnt/d/DeepThought/ChromiumLab/guest-sysrole

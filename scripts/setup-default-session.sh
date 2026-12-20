@@ -1,4 +1,6 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright 2026 WineExplorer contributors
 # Run as root on the VM: LightDM as the display manager, with automatic logon of wineuser into the WineExplorer
 # session (docs/WINLOGON_AND_DWM.md, phase W1).  Needs the lightdm and lightdm-gtk-greeter packages.
 set -e

@@ -1,4 +1,6 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright 2026 WineExplorer contributors
 # p4-build.sh : sync wine + src overlays into the clone, regenerate makefiles when asked (arg "regen"), build the DWM pieces
 bash /root/sync-wine.sh >/dev/null
 S=/mnt/d/DeepThought/Projects/WineExplorer/src

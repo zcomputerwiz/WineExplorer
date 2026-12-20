@@ -1,4 +1,6 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright 2026 WineExplorer contributors
 # Run inside the existing graphical session. Each case gets an isolated profile.
 set -euo pipefail
 LAB="${WEX_WEBVIEW2_LAB:-$HOME/webview2-lab}"

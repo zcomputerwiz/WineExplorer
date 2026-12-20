@@ -1,4 +1,6 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright 2026 WineExplorer contributors
 # Run as root on the VM: install the Windows logon screen as LightDM's greeter (docs/WINLOGON_AND_DWM.md, phase W2).
 #   setup-greeter.sh          install the files and make the lightdm account's Wine prefix
 #   setup-greeter.sh use      ... and select it in LightDM (otherwise lightdm-gtk-greeter stays the greeter)

@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright 2026 WineExplorer contributors
 """Font sets for the WineExplorer prefix, driven by assets/font_substitutes.json.
 
   fonts.py list            show the table (MS font -> open replacement, kind, license, installed?)

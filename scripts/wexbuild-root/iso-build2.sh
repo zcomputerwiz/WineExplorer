@@ -1,4 +1,6 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright 2026 WineExplorer contributors
 set -euo pipefail
 apt-get install -y zstd msitools cabextract python3-fonttools >/dev/null 2>&1 || true
 R=/root/WE-prefetch; git -C $R pull -q --ff-only
