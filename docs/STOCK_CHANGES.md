@@ -11607,3 +11607,27 @@ D1), d6e0ab75 (a user's server answers too), 282d89d5 (comment). Design: [SID_TO
   `menu` unchanged against the pin (lab, both architectures). Not done: `msg.c` SetActiveWindowSeq3/4 did not change in the lab
   (no window manager), so their todo stays.
 - The desktop view keeps itself at the bottom (`desktop_view.c`, `WM_WINDOWPOSCHANGING`); `CASE=desk-click` checks it.
+
+## win32u: minimizing the active window activates another window (BINT-37, `claude/minimize-activate`)
+
+Measured on Windows 10 with `scripts/probes/minimize-probe.c` (8fba9f89 and 6c1fa567; logs `minimize-win10-m1.txt`
+and `-m2.txt` in `scripts/probes/results` on `claude/minimize-probe-results`) and user32 `test_minimize_window`.
+
+- `dlls/win32u/window.c`, new `activate_after_minimize`, called from `show_window` for `SW_MINIMIZE` and `SW_FORCEMINIMIZE` when the
+  window has become iconic: if the active window is the minimized one or one that it owns, and it is the foreground window (or there
+  is none), the first activatable window from the top of the z-order is activated. The owner is not tried first and windows owned by
+  the minimized one are skipped. If no window is left, `notify_foreground_gone` posts 0x8004 with 0. In a background thread nothing
+  changes but the focus: the minimized window stays the active one and the thread's focus becomes 0, as on
+  Windows when another thread of the same program is in front (BINT-40 has the other cases). `SW_SHOWMINIMIZED` and `SW_SHOWMINNOACTIVE` activate nothing.
+  `activate_other_window` is unchanged. Ownership two levels deep (a window owned by an owned window) is treated like one level; this
+  was not measured.
+- `window_min_maximize` hides the owned windows (`NtUserShowOwnedPopups`) before the owner changes, for all four minimize commands;
+  `show_window` shows them again after the owner has left the minimized state. `dlls/win32u/defwnd.c` loses its own calls for
+  `SC_MINIMIZE` (which hid them after the owner's `WM_SIZE`), `SC_MAXIMIZE` and `SC_RESTORE`. The hiding comes after the
+  `HCBT_MINMAX` hook, so a hook that refuses the minimize leaves the owned windows visible; Windows' order there was not measured.
+- Tests: `user32:win` `test_minimize_window` loses five `todo_wine` and gains the owned window's visibility for every command and an
+  owned window that ignores `WM_SHOWWINDOW`; new `test_minimize_background_thread`; `user32:msg` new `test_minimize_owner` (order of
+  the owned window's `WM_SHOWWINDOW` and the owner's `WM_SIZE`); `test_ShowWindow` row 46 (`SW_RESTORE` after a minimize) loses the
+  `todo` of its EVENT_SYSTEM_FOREGROUND and row 42 (`SW_SHOWMAXIMIZED` after a minimize) now requires that event: Windows 10 sends it
+  right after `HCBT_ACTIVATE` for both, with nothing or another program behind (`minimize-probe.exe --from-minimized`, run m6).
+- Remaining differences: BINT-39 and BINT-40 in `KNOWN_BUGS.md`.
