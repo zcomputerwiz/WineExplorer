@@ -11,7 +11,7 @@ OUT=${OUT:-/root/b136-out}
 export DISPLAY=:95 WINEPREFIX=${WINEPREFIX:-/root/b136-pfx} WINEDLLOVERRIDES="mscoree,mshtml=" WINEDEBUG=${WINEDEBUG:--all}
 unset WAYLAND_DISPLAY
 mkdir -p "$OUT"
-pkill -9 -x Xvfb; pkill -9 -x wineserver; sleep 1
+XVFB_DISPLAY=$DISPLAY; . "$(dirname "$(readlink -f "$0")")/lib-stop-mine.sh"; stop_mine; sleep 1
 Xvfb :95 -screen 0 1280x800x24 >"$OUT/xvfb.log" 2>&1 &
 XPID=$!; sleep 2
 cd "$W"

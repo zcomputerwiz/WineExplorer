@@ -10,16 +10,15 @@
 # line names the compositor, wine, wineserver or explorer, before and after each step; also the 1-minute load average.
 # A DComp-free scenario: wined3d's dcomp counters are zero here (see the streamlining notes).
 #             stays maximized and fills the output's width; restore at 150%: the restored window is at its 100% top
-COMP=${COMP:-/root/wexcomp-dev/build/labwc}
-# W is the Wine build to measure: the current build clone by default (an old tree gives old numbers, as the BINT-8 and
-# BINT-10 mix-up showed); it is printed, with its Wine commit, so that the log says what was measured
-W=${W:-/root/WineExplorer/build/wow64}
+# no defaults for the build and compositor to measure: an old tree gives old numbers (the BINT-8 and BINT-10 mix-up); the
+# build is printed, with its Wine commit, so that the log says what was measured
+for v in W COMP; do
+    [ -n "${!v}" ] || { echo "refusing to run: $v is not set (W: the build under test, COMP: the compositor)"; exit 2; }
+done
 [ -x "$W/wine" ] || { echo "no Wine build at W=$W (set W to the build directory that has ./wine)"; exit 1; }
 echo "measuring Wine build $W ($(git -c safe.directory='*' -C "$W/../../wine" log --oneline -1 2>/dev/null | cut -c1-70))"
 WINEPREFIX=${WINEPREFIX:-/root/pc-pfx}
 OUT=${OUT:-/root/pc-out}
-PROBE=${PROBE:-/root/scale-window-probe.exe}
-CTL=${CTL:-/root/wex-winctl.exe}
 CASE=${CASE:-max}
 NAMES=${NAMES:-plain foot}
 # SYSCMD=1: maximize and restore with WM_SYSCOMMAND, as the caption buttons do (a hosted frame's controller negotiates the native size on them), instead of ShowWindow from another process
@@ -33,6 +32,13 @@ export XDG_RUNTIME_DIR=$R WLR_BACKENDS=headless WLR_RENDERER=pixman WLR_HEADLESS
 unset DISPLAY
 SELF_DIR=$(cd "$(dirname "$0")" && pwd)   # the script changes directory later
 [ -f "$SELF_DIR/lib-stop-mine.sh" ] || { echo "lib-stop-mine.sh is not beside this script ($SELF_DIR): run the script from scripts/wexbuild-root, or copy both files together"; exit 1; }
+TOOLS=${TOOLS:-$OUT/tools}
+. "$SELF_DIR/lib-lab-tools.sh"   # builds the helper programs from this checkout, unless named by the caller
+own_x11_dir "$@"
+need_tools gcc x86_64-w64-mingw32-gcc wayland-scanner wlr-randr grim foot
+[ -n "$PROBE" ] || { build_pe scale-window-probe -mwindows; PROBE=$TOOLS/scale-window-probe.exe; }
+[ -n "$CTL" ] || { build_pe wex-winctl; CTL=$TOOLS/wex-winctl.exe; }
+[ -n "$VP" ] || { build_wl wex-vpointer wlr-virtual-pointer-unstable-v1 vp.h; VP=$TOOLS/wex-vpointer; }
 . "$SELF_DIR/lib-stop-mine.sh"; stop_mine; sleep 1
 mkdir -p "$WINEPREFIX"   # the traced wineserver below changes into it before the prefix is created
 # WINESERVER_TRACE=FILE: the wineserver of the run is started here with request tracing (-d1) into FILE (the stop above would kill an earlier one)
@@ -68,7 +74,6 @@ sleep 15
 sleep 3
 sleep 5
 ctl() { WAYLAND_DISPLAY=wex-shell-0 ./wine "Z:$CTL" "$@" 2>>"$OUT/ctl.err" | tr -d '\r'; }
-VP=${VP:-/root/wex-vpointer}
 STEPS=${STEPS:-5}
 SETTLE_S=${SETTLE_S:-2}
 WAYLAND_DISPLAY=wex-shell-0 grim -o HEADLESS-1 "$OUT/desktop.png"

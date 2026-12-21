@@ -30,9 +30,14 @@ for v in W COMP; do
 done
 WINEPREFIX=${WINEPREFIX:-/root/pc-pfx}
 OUT=${OUT:-/root/pc-out}
-PROBE=${PROBE:-/root/scale-window-probe.exe}
-CTL=${CTL:-/root/wex-winctl.exe}
+# the helper programs are built from this checkout into TOOLS (lib-lab-tools.sh) unless PROBE, CTL, DM, VP name built ones
+SELF_DIR=$(cd "$(dirname "$0")" && pwd)   # the script changes directory later
+TOOLS=${TOOLS:-$OUT/tools}
 CASE=${CASE:-max}
+# what a case cannot do without, unless the caller says otherwise
+case $CASE in dragback|unplug-last) OUTPUTS=${OUTPUTS:-1} ;; esac
+case $CASE in unplug*) export WEX_LAB_OUTPUT_HOTPLUG=${WEX_LAB_OUTPUT_HOTPLUG:-1} ;; esac
+[ "$CASE" != unplug-cycles ] || COMP_ARGS=${COMP_ARGS:--V}   # it reads the zone counts of the log
 NAMES=${NAMES:-plain foot}
 # SYSCMD=1: maximize and restore with WM_SYSCOMMAND, as the caption buttons do (a hosted frame's controller negotiates the native size on them), instead of ShowWindow from another process
 MAXCMD=max; RESTORECMD=restore; [ "${SYSCMD:-0}" = 1 ] && { MAXCMD=smax; RESTORECMD=srestore; }
@@ -43,7 +48,22 @@ mkdir -p "$OUT"; rm -f "$OUT"/*.png
 R=$(mktemp -d /tmp/wex-pc-XXXXXX); chmod 700 "$R"
 export XDG_RUNTIME_DIR=$R WLR_BACKENDS=headless WLR_RENDERER=pixman WLR_HEADLESS_OUTPUTS=${OUTPUTS:-2} WEX_SHELL_SOCKET=wex-shell-0
 unset DISPLAY
-SELF_DIR=$(cd "$(dirname "$0")" && pwd)   # the script changes directory later
+. "$SELF_DIR/lib-lab-tools.sh"
+own_x11_dir "$@"
+need_tools gcc make x86_64-w64-mingw32-gcc wayland-scanner wlr-randr grim foot python3
+python3 -c 'import PIL' 2>/dev/null || { echo "refusing to run: python3 has no PIL (python3-pil)"; exit 2; }
+[ -n "$PROBE" ] || { build_pe scale-window-probe -mwindows; PROBE=$TOOLS/scale-window-probe.exe; }
+[ -n "$CTL" ] || { build_pe wex-winctl; CTL=$TOOLS/wex-winctl.exe; }
+case $CASE in
+dpimove) [ -n "$DM" ] || { build_pe dpimove -mwindows; DM=$TOOLS/dpimove.exe; } ;;
+dragback|fstaskbar) [ -n "$VP" ] || { build_wl wex-vpointer wlr-virtual-pointer-unstable-v1 vp.h; VP=$TOOLS/wex-vpointer; } ;;
+unplug-cycles) [ -n "$ZONE_CLIENT" ] || { build_wexcomp_client zone-cycles-client; ZONE_CLIENT=$TOOLS/zone-cycles-client; } ;;
+unplug-last) [ -n "$ZONE_ORPHAN_CLIENT" ] || { build_wexcomp_client zone-orphan-client; ZONE_ORPHAN_CLIENT=$TOOLS/zone-orphan-client; } ;;
+esac
+case $CASE in
+fs-table|alttab|alttab-real|desk-click|fstaskbar) build_pe fs-twowin -mconsole; TWOWIN=$TOOLS/fs-twowin.exe ;;
+esac
+[ "$CASE" != alttab-real ] || build_wl vkey-client virtual-keyboard-unstable-v1 virtual-keyboard-unstable-v1-client-protocol.h -lxkbcommon
 . "$SELF_DIR/lib-stop-mine.sh"; stop_mine; sleep 1
 mkdir -p "$R/cfg"
 cat > "$R/cfg/rc.xml" <<'EOF'
@@ -313,7 +333,6 @@ elif [ "$CASE" = dpimove ]; then
     # outputs, every step logged. Checked for each awareness variant: the run completes (a window that thrashes between two
     # scales never does: it was 14,000 position messages), and the window is where it was asked to be on the second monitor
     # (top left kept, the size is B209: Windows scales it, the driver does not report a per-monitor DPI, so no WM_DPICHANGED).
-    DM=${DM:-/root/dpimove.exe}
     read -r ml mt mr mb < <(awk '$1 != 0 || $2 != 0' "$OUT/monitors.txt" | head -1)
     [ -n "$ml" ] || { echo "FAIL Win32 sees one monitor only"; RC=1; }
     for v in "pmv2 1" "pmv2 0" "system 0" "unaware 0"; do
@@ -335,7 +354,6 @@ elif [ "$CASE" = dragback ]; then
     # (0,0): both drags must reach Win32. The driver does not convert a position that is the echo of one of its own requests;
     # a return to the place it once asked for is a move like any other and must not be swallowed (wayland_zones.c item_position).
     # VP names wex-vpointer. Run with OUTPUTS=1.
-    VP=${VP:-/root/wex-vpointer}
     t=$(title plain)
     drag() {   # drag FROMX FROMY TOX TOY: press on the caption, three steps, release
         WAYLAND_DISPLAY=wex-shell-0 "$VP" 1280 800 move $1 $2 down sleep 150 \
@@ -539,7 +557,7 @@ elif [ "$CASE" = unplug-emulated ]; then
     randr --output HEADLESS-2 --scale 1.25 >/dev/null 2>&1; sleep $FSETTLE
     line=$(ctl settings | D="$dev2" awk '$1 == ENVIRON["D"]' | cut -c1-120)
     case "$line" in *"at 1280,0 1024x768"*) echo "PASS the emulated mode survives a refresh that leaves the host's mode alone: $line";; *) RC=1; echo "FAIL the emulated mode did not survive the refresh: $line";; esac
-    pkill -USR2 -x labwc; sleep $FSETTLE; grep -a HOTPLUG "$OUT/comp.log" | tail -1
+    kill -USR2 $CPID; sleep $FSETTLE; grep -a HOTPLUG "$OUT/comp.log" | tail -1
     ctl settings > "$OUT/settings-after.txt"
     echo "PASS-info after the first output went: $(tr '\n' '|' < "$OUT/settings-after.txt" | cut -c1-200)"
     if grep -a -q ' current 1 at 0,0 1280x800 ' "$OUT/settings-after.txt"; then echo "PASS the second output is back at the origin with the host's own mode, the stale emulated one dropped"
@@ -553,7 +571,7 @@ elif [ "$CASE" = unplug-saved ]; then
     if [ -z "$dev2" ]; then RC=1; echo "FAIL no second display device at 1280,0"; else
     ctl setmode "$dev2" 1024 768 save >/dev/null; sleep $FSETTLE
     echo "PASS-info saved: $(ctl settings | D=$dev2 awk '$1 == ENVIRON["D"]' | cut -c1-120)"
-    pkill -USR2 -x labwc; sleep $FSETTLE
+    kill -USR2 $CPID; sleep $FSETTLE
     ctl settings > "$OUT/settings-saved.txt"
     echo "PASS-info after the first output went: $(tr '\n' '|' < "$OUT/settings-saved.txt" | cut -c1-200)"
     if grep -a -q 'registry 1 at 0,0 1024x768' "$OUT/settings-saved.txt"; then echo "PASS the saved 1024x768 is at the new place"
@@ -572,7 +590,7 @@ elif [ "$CASE" = unplug ]; then
     t=$(title foot)
     expect() { local got; got=$(ctl tray-z); case "$got" in "tray $1 $2 "*) echo "PASS $3: $got";; *) RC=1; echo "FAIL $3: $got (expected tray $1 $2)";; esac; }
     tray_parent() {   # where the compositor has the taskbar's view (the 1280x30 one at the bottom): shell_tree, workspace or ?
-        pkill -USR1 -x labwc 2>/dev/null; sleep 1
+        kill -USR1 $CPID 2>/dev/null; sleep 1
         awk '/SCENEDUMP begin/{d=""} {d=d $0 "\n"} END{printf "%s", d}' "$OUT/comp.log" | awk '
             { match($0, /^ */); ind=RLENGTH; line[ind]=$0 }
             /tree (view \([a-z.]*\)|tree) en=1 at 0,[5-9][0-9][0-9]$/ { for (i=ind-2; i>=0; i-=2) if (line[i] ~ /shell_tree|Workspace/) { print (line[i] ~ /shell_tree/ ? "shell_tree" : "workspace"); exit } }
@@ -588,14 +606,14 @@ elif [ "$CASE" = unplug ]; then
         done
         RC=1; echo "FAIL $1: the taskbar is $st but its node is in the ${par:-?} (after $try tries)"
     }
-    alive() { if pgrep -x labwc >/dev/null; then echo "PASS the compositor is alive $1"; else RC=1; echo "FAIL the compositor is gone $1"; fi; }
+    alive() { if kill -0 $CPID 2>/dev/null; then echo "PASS the compositor is alive $1"; else RC=1; echo "FAIL the compositor is gone $1"; fi; }
     ctl "$t" full >/dev/null; sleep $FSETTLE
     expect notopmost below "taskbar lowered under the full-screen window"
     where_ok "before the unplug"
     ctl "$t" unfull >/dev/null 2>&1; sleep $FSETTLE; ctl "$t" move 300 200 >/dev/null; sleep $FSETTLE
     echo "PASS-info control, a move before the unplug: $(ctl "$t" state)"
     ctl "$t" full >/dev/null; sleep $FSETTLE
-    pkill -USR2 -x labwc; sleep $FSETTLE
+    kill -USR2 $CPID; sleep $FSETTLE
     grep -a 'HOTPLUG' "$OUT/comp.log" | tail -2
     alive "after the unplug"
     echo "  outputs now: $(randr 2>&1 | grep -a '^[A-Z]' | tr '\n' ' ')"
@@ -618,7 +636,7 @@ elif [ "$CASE" = unplug ]; then
     else echo "PASS-info the window state after a move to $tx 200 on the remaining output (scale 1.5): $st"; fi
     ctl "$t" full >/dev/null; sleep $FSETTLE
     where_ok "after the unplug"
-    pkill -USR2 -x labwc; sleep $FSETTLE
+    kill -USR2 $CPID; sleep $FSETTLE
     grep -a 'HOTPLUG' "$OUT/comp.log" | tail -1
     alive "after the plug"
     echo "  outputs now: $(randr 2>&1 | grep -a '^[A-Z]' | tr '\n' ' ')"
@@ -638,8 +656,7 @@ elif [ "$CASE" = fs-table ]; then
     # expected is lowered or restored. A row the shell does not agree with is FAIL-table (the rows the switch must fix are listed
     # in KNOWN_BUGS BINT-37), so the table passes only when the rule agrees with Windows.
     FSETTLE=${FSETTLE:-3}
-    TW=/root/fs-twowin; TW2=/root/fs-other
-    x86_64-w64-mingw32-gcc -municode -mconsole -O2 -o /root/fs-twowin.exe "$(dirname "$0")/../fs-twowin.c" -luser32 -lgdi32 || RC=1
+    TW=$OUT/fs-twowin; TW2=$OUT/fs-other
     state() { ctl tray-z | awk '{print $2}'; }
     row() {   # row TAG WHO COMMAND EXPECTED
         local tag=$1 who=$2 cmd=$3 want=$4 got dir before
@@ -648,9 +665,9 @@ elif [ "$CASE" = fs-table ]; then
         rm -rf $TW $TW2; mkdir -p $TW $TW2
         # the other program first: the full-screen program, started last, takes the foreground with its new window (a program in the
         # background cannot take it from another, on Windows neither) and the taskbar goes below it
-        env WAYLAND_DISPLAY=wex-shell-0 ./wine /root/fs-twowin.exe "Z:$TW2" other >/dev/null 2>&1 &
+        env WAYLAND_DISPLAY=wex-shell-0 ./wine "Z:$TWOWIN" "Z:$TW2" other >/dev/null 2>&1 &
         sleep 4
-        env WAYLAND_DISPLAY=wex-shell-0 ./wine /root/fs-twowin.exe "Z:$TW" >/dev/null 2>&1 &
+        env WAYLAND_DISPLAY=wex-shell-0 ./wine "Z:$TWOWIN" "Z:$TW" >/dev/null 2>&1 &
         sleep 6
         for n in 1 2 3 4 5 6; do [ "$(state)" = notopmost ] && break; sleep 1; done
         got=$(state); before=$got; [ "$got" = notopmost ] || echo "  (row $tag: the taskbar is $got before the action, not lowered)"
@@ -697,9 +714,8 @@ elif [ "$CASE" = alttab ]; then
     # BINT-37 (the activation raise): 20 cycles of a program switching its foreground between its two windows (SetForegroundWindow,
     # which raises the window it activates), counted by WM_ACTIVATE. Each switch must activate once: more is a focus ping-pong between
     # the compositor and win32u. (A real Alt+Tab through the compositor's virtual keyboard did not reach the lab's compositor.)
-    TW=/root/fs-twowin; rm -rf $TW; mkdir -p $TW
-    x86_64-w64-mingw32-gcc -municode -mconsole -O2 -o /root/fs-twowin.exe "$(dirname "$0")/../fs-twowin.c" -luser32 -lgdi32 || RC=1
-    env WAYLAND_DISPLAY=wex-shell-0 ./wine /root/fs-twowin.exe "Z:$TW" >/dev/null 2>&1 &
+    TW=$OUT/fs-twowin; rm -rf $TW; mkdir -p $TW
+    env WAYLAND_DISPLAY=wex-shell-0 ./wine "Z:$TWOWIN" "Z:$TW" >/dev/null 2>&1 &
     sleep 6
     touch $TW/second; sleep 1; touch $TW/stats; sleep 2
     a0=$(tr -d '\r\n' < $TW/stats 2>/dev/null)
@@ -721,24 +737,16 @@ elif [ "$CASE" = alttab-real ]; then
     # (default 10): every Alt+Tab must activate exactly the program it goes to, once (WM_ACTIVATE counted in the programs), and
     # the taskbar must follow (the tray's full-screen rule on the 0x8004 notices of the switch).
     FSETTLE=${FSETTLE:-3}; CYCLES=${CYCLES:-10}
-    TW=/root/fs-twowin; TW2=/root/fs-other; rm -rf $TW $TW2; mkdir -p $TW $TW2
-    x86_64-w64-mingw32-gcc -municode -mconsole -O2 -o /root/fs-twowin.exe "$(dirname "$0")/../fs-twowin.c" -luser32 -lgdi32 || RC=1
-    VK=/root/vkb; mkdir -p $VK
-    # the protocol file comes from the wexcomp checkout this compositor was built from
-    csrc=$(sed -n 's/.*"source": *"\([^"]*\)".*/\1/p' "$(dirname "$COMP")/meson-info/meson-info.json" | head -1)
-    PROTOCOLS=${PROTOCOLS:-$csrc/protocols}
-    wayland-scanner client-header $PROTOCOLS/virtual-keyboard-unstable-v1.xml $VK/virtual-keyboard-unstable-v1-client-protocol.h
-    wayland-scanner private-code $PROTOCOLS/virtual-keyboard-unstable-v1.xml $VK/vk-protocol.c
-    gcc -O2 -I$VK -o $VK/vkey-client "$(dirname "$0")/../vkey-client.c" $VK/vk-protocol.c -lwayland-client -lxkbcommon || RC=1
-    vkey() { WAYLAND_DISPLAY=wayland-0 $VK/vkey-client "$@"; }   # evdev codes: 56 Left Alt, 15 Tab
+    TW=$OUT/fs-twowin; TW2=$OUT/fs-other; rm -rf $TW $TW2; mkdir -p $TW $TW2
+    vkey() { WAYLAND_DISPLAY=wayland-0 $TOOLS/vkey-client "$@"; }   # evdev codes: 56 Left Alt, 15 Tab
     # the tool's own checks: a bad token is refused before any key is sent; a kill while Alt is held releases Alt and the modifiers
     vkey d56 xx 2>/dev/null; [ $? = 2 ] && echo "PASS a bad token ends vkey-client with 2 before any key" || { RC=1; echo "FAIL vkey-client accepted a bad token"; }
-    WAYLAND_DISPLAY=wayland-0 $VK/vkey-client d56 ma s30000 & vp=$!; sleep 2; kill -TERM $vp; wait $vp; vrc=$?
+    WAYLAND_DISPLAY=wayland-0 $TOOLS/vkey-client d56 ma s30000 & vp=$!; sleep 2; kill -TERM $vp; wait $vp; vrc=$?
     [ $vrc = 0 ] && echo "PASS vkey-client killed while Alt is down releases it and exits cleanly" || { RC=1; echo "FAIL vkey-client killed while Alt is down exited $vrc"; }
     cnt() { tr -d '\r\n' < "$1/stats"; }
-    env WAYLAND_DISPLAY=wex-shell-0 ./wine /root/fs-twowin.exe "Z:$TW2" other >/dev/null 2>&1 &
+    env WAYLAND_DISPLAY=wex-shell-0 ./wine "Z:$TWOWIN" "Z:$TW2" other >/dev/null 2>&1 &
     sleep 4
-    env WAYLAND_DISPLAY=wex-shell-0 ./wine /root/fs-twowin.exe "Z:$TW" >/dev/null 2>&1 &
+    env WAYLAND_DISPLAY=wex-shell-0 ./wine "Z:$TWOWIN" "Z:$TW" >/dev/null 2>&1 &
     sleep 6
     touch $TW/solo; sleep 1; touch $TW/full; sleep $FSETTLE
     tz() { ctl tray-z | awk '{print $2}'; }
@@ -765,9 +773,8 @@ elif [ "$CASE" = alttab-real ]; then
 elif [ "$CASE" = desk-click ]; then
     # a click on the desktop (the view takes the foreground) must leave the program windows above it: once activation raises a
     # window, the desktop view has to stay at the bottom (BINT-37)
-    TW=/root/fs-twowin; rm -rf $TW; mkdir -p $TW
-    x86_64-w64-mingw32-gcc -municode -mconsole -O2 -o /root/fs-twowin.exe "$(dirname "$0")/../fs-twowin.c" -luser32 -lgdi32 || RC=1
-    env WAYLAND_DISPLAY=wex-shell-0 ./wine /root/fs-twowin.exe "Z:$TW" >/dev/null 2>&1 &
+    TW=$OUT/fs-twowin; rm -rf $TW; mkdir -p $TW
+    env WAYLAND_DISPLAY=wex-shell-0 ./wine "Z:$TWOWIN" "Z:$TW" >/dev/null 2>&1 &
     sleep 6
     got=$(ctl desk-click)
     case "$got" in desk-below*) echo "PASS the desktop view stays below the program's windows after a desktop click ($got)";;
@@ -783,14 +790,14 @@ elif [ "$CASE" = unplug-cycles ]; then
     FSETTLE=${FSETTLE:-3}; CYCLES=${CYCLES:-5}
     zones() { grep -a -E 'zone (created, [0-9]+ zones|freed, [0-9]+ zones left)' "$OUT/comp.log" | tail -1 | grep -a -o '[0-9]\+ zone' | head -1 | awk '{print $1}'; }
     if [ ! -x "$ZONE_CLIENT" ]; then RC=1; echo "FAIL ZONE_CLIENT is not set to the built zone-cycles-client"; else
-    rm -f /root/zc-quit; WAYLAND_DISPLAY=wex-shell-0 "$ZONE_CLIENT" /root/zc-quit > "$OUT/zone-client.log" 2>&1 &
+    rm -f $OUT/zc-quit; WAYLAND_DISPLAY=wex-shell-0 "$ZONE_CLIENT" $OUT/zc-quit > "$OUT/zone-client.log" 2>&1 &
     zcpid=$!; sleep 3
     z0=$(zones); echo "PASS-info zones before the first cycle: ${z0:-none logged}; $(tail -1 "$OUT/zone-client.log")"
     zc=""
     for i in $(seq 1 $CYCLES); do
-        pkill -USR2 -x labwc; sleep $FSETTLE; pkill -USR2 -x labwc; sleep $FSETTLE
+        kill -USR2 $CPID; sleep $FSETTLE; kill -USR2 $CPID; sleep $FSETTLE
         zc="$zc $(zones)"
-        pgrep -x labwc >/dev/null || { RC=1; echo "FAIL the compositor is gone in cycle $i"; break; }
+        kill -0 $CPID 2>/dev/null || { RC=1; echo "FAIL the compositor is gone in cycle $i"; break; }
         kill -0 $zcpid 2>/dev/null || { RC=1; echo "FAIL the zone client is gone in cycle $i"; break; }
     done
     echo "PASS-info live zone count after each cycle:$zc"
@@ -798,7 +805,7 @@ elif [ "$CASE" = unplug-cycles ]; then
     first=$(echo $zc | awk '{print $1}'); last=$(echo $zc | awk '{print $NF}')
     if [ -n "$first" ] && [ "$last" -le "$first" ]; then echo "PASS the live zone count does not grow over $CYCLES cycles: first $first, last $last (before: ${z0:-?})"
     else RC=1; echo "FAIL the live zone count grew over $CYCLES cycles: first ${first:-?}, last ${last:-?}"; fi
-    touch /root/zc-quit; sleep 1
+    touch $OUT/zc-quit; sleep 1
     fi
     nto=$(grep -a -c 'layout transaction timed out' "$OUT/comp.log")
     if [ "$nto" = 0 ]; then echo "PASS no 'layout transaction timed out' in the compositor log"
@@ -809,15 +816,15 @@ elif [ "$CASE" = unplug-last ]; then
     # a zone and places it on request. OUTPUTS=1, WEX_LAB_OUTPUT_HOTPLUG=1.
     FSETTLE=${FSETTLE:-3}
     if [ ! -x "$ZONE_ORPHAN_CLIENT" ]; then RC=1; echo "FAIL ZONE_ORPHAN_CLIENT is not set to the built zone-orphan-client"; else
-    ZD=/root/zo-dir; rm -rf $ZD; mkdir -p $ZD
+    ZD=$OUT/zo-dir; rm -rf $ZD; mkdir -p $ZD
     WAYLAND_DISPLAY=wayland-0 "$ZONE_ORPHAN_CLIENT" $ZD > "$OUT/zone-orphan.log" 2>&1 &
     zopid=$!; sleep 4
     ask() { echo "$1 $2" > $ZD/setpos; sleep 2; tail -1 "$OUT/zone-orphan.log"; }
     r=$(ask 100 120); case "$r" in *"position 100 120"*) echo "PASS set_position works with the output: $r";; *) RC=1; echo "FAIL set_position before the unplug: $r";; esac
-    pkill -USR2 -x labwc; sleep $FSETTLE; grep -a HOTPLUG "$OUT/comp.log" | tail -1
-    pgrep -x labwc >/dev/null && echo "PASS the compositor is alive with no output" || { RC=1; echo "FAIL the compositor is gone with no output"; }
+    kill -USR2 $CPID; sleep $FSETTLE; grep -a HOTPLUG "$OUT/comp.log" | tail -1
+    kill -0 $CPID 2>/dev/null && echo "PASS the compositor is alive with no output" || { RC=1; echo "FAIL the compositor is gone with no output"; }
     r=$(ask 110 130); case "$r" in *position_failed*) echo "PASS-info with no output set_position fails: $r";; *) echo "PASS-info with no output: $r";; esac
-    pkill -USR2 -x labwc; sleep $FSETTLE; grep -a HOTPLUG "$OUT/comp.log" | tail -1
+    kill -USR2 $CPID; sleep $FSETTLE; grep -a HOTPLUG "$OUT/comp.log" | tail -1
     r=$(ask 130 140); case "$r" in *"position 130 140"*) echo "PASS set_position works again after an output came back: $r";; *) RC=1; echo "FAIL set_position after the output came back: $r";; esac
     touch $ZD/quit; sleep 1; kill $zopid 2>/dev/null
     fi
@@ -835,7 +842,7 @@ elif [ "$CASE" = fstaskbar ]; then
     ctl tray-activate >/dev/null; sleep 1
     expect topmost above "taskbar after it took the foreground (Win key, Start)"
     # the taskbar is on top again, so a click in the middle goes to the full-screen window and gives it the foreground back
-    click() { WAYLAND_DISPLAY=wex-shell-0 "${VP:-/root/wex-vpointer}" 1280 800 move $1 $2 sleep 200 down sleep 100 up sleep 300 > "$OUT/pointer.log" 2>&1; }
+    click() { WAYLAND_DISPLAY=wex-shell-0 "$VP" 1280 800 move $1 $2 sleep 200 down sleep 100 up sleep 300 > "$OUT/pointer.log" 2>&1; }
     click 640 300; sleep $FSETTLE
     expect notopmost below "taskbar below the full-screen window again after a click on it took the foreground back"
     # a click at the very bottom edge (where the taskbar was) reaches the full-screen window: it keeps the foreground, the taskbar stays below
@@ -852,9 +859,9 @@ elif [ "$CASE" = fstaskbar ]; then
         local before=$1 what=$2
         expect notopmost below "taskbar stays lowered: $what"
         # a change nothing shows (the taskbar is under an opaque window) makes no frame: a pointer move does
-        WAYLAND_DISPLAY=wex-shell-0 "${VP:-/root/wex-vpointer}" 1280 800 move 600 300 sleep 100 move 610 310 sleep 100 move 620 320 sleep 300 >/dev/null 2>&1
+        WAYLAND_DISPLAY=wex-shell-0 "$VP" 1280 800 move 600 300 sleep 100 move 610 310 sleep 100 move 620 320 sleep 300 >/dev/null 2>&1
         # a change nothing shows (the taskbar is under an opaque window) makes no frame: a pointer move does
-        WAYLAND_DISPLAY=wex-shell-0 "${VP:-/root/wex-vpointer}" 1280 800 move 600 300 sleep 100 move 610 310 sleep 100 move 620 320 sleep 300 >/dev/null 2>&1
+        WAYLAND_DISPLAY=wex-shell-0 "$VP" 1280 800 move 600 300 sleep 100 move 610 310 sleep 100 move 620 320 sleep 300 >/dev/null 2>&1
         if [ "$before" -gt 0 ] || [ "$(scans)" -gt 0 ]; then
             if [ "$(scans)" -gt "$before" ]; then echo "PASS scanout check reached after: $what"
             else RC=1; echo "FAIL no scanout check after: $what"; fi
@@ -889,13 +896,12 @@ elif [ "$CASE" = fstaskbar ]; then
     if [ "$ex" = notopmost ]; then echo "PASS full screen did not make the host topmost"
     else RC=1; echo "FAIL the full-screen host is topmost"; fi
     fsmode off
-    TW=/root/fs-twowin; rm -rf $TW; mkdir -p $TW
-    x86_64-w64-mingw32-gcc -municode -mconsole -O2 -o /root/fs-twowin.exe "$(dirname "$0")/../fs-twowin.c" -luser32 -lgdi32 || RC=1
+    TW=$OUT/fs-twowin; rm -rf $TW; mkdir -p $TW
     # the program re-raises its full-screen window while the taskbar is lowered (HWND_TOP, as games do): Wine's order stays
     # full-screen, taskbar, others, but the compositor must put the window above the taskbar's node too (the tray is another
     # process, so the driver reads its not-topmost property): the output still reaches the scanout check
     rm -f $TW/*
-    env $FSDBG WAYLAND_DISPLAY=wex-shell-0 ./wine /root/fs-twowin.exe "Z:$TW" >/dev/null 2>"$OUT/twowin-$RANDOM.log" &
+    env $FSDBG WAYLAND_DISPLAY=wex-shell-0 ./wine "Z:$TWOWIN" "Z:$TW" >/dev/null 2>"$OUT/twowin-$RANDOM.log" &
     sleep 6
     expect notopmost below "taskbar below the program's full-screen window (raise round)"
     touch $TW/second; sleep 2; touch $TW/full; sleep 2
@@ -903,7 +909,7 @@ elif [ "$CASE" = fstaskbar ]; then
     expect notopmost below "taskbar still lowered after the program raised its window (HWND_TOP)"
     # the compositor's own order, from a SIGUSR1 scene dump (a z-order query through Wine cannot see this): the full-screen window's
     # view is above the taskbar's in the workspace tree; the dump goes to the compositor's log
-    marks=$(grep -ac 'SCENEDUMP begin' "$OUT/comp.log"); pkill -USR1 -x labwc 2>/dev/null; sleep 1
+    marks=$(grep -ac 'SCENEDUMP begin' "$OUT/comp.log"); kill -USR1 $CPID 2>/dev/null; sleep 1
     if [ "$(grep -ac 'SCENEDUMP begin' "$OUT/comp.log")" -gt "$marks" ]; then
         order=$(awk '/SCENEDUMP begin/{d=""} {d=d $0 "\n"} END{printf "%s", d}' "$OUT/comp.log" | awk '
             /tree view \(/ {v++} /buffer surface en=1 at 0,770 size 1280x30/ {tray=v} /buffer surface en=1 at 0,0 size 1280x800/ && v>0 {full=v}
@@ -919,13 +925,13 @@ elif [ "$CASE" = fstaskbar ]; then
     visible_nodes() { awk '/SCENEDUMP begin/{d=""} {d=d $0 "\n"} END{printf "%s", d}' "$OUT/comp.log" | grep -a 'VISIBLE=' | grep -ac 'buffer\|rect'; }
     rm -f $TW/*
     n0=$(grep -ac TRYSCANOUT "$OUT/comp.log")
-    WAYLAND_DISPLAY=wayland-0 ./wine /root/fs-twowin.exe "Z:$TW" >/dev/null 2>&1 &
+    WAYLAND_DISPLAY=wayland-0 ./wine "Z:$TWOWIN" "Z:$TW" >/dev/null 2>&1 &
     sleep 6
     if [ "$n0" -gt 0 ]; then   # the probe is on
         if [ "$(grep -ac TRYSCANOUT "$OUT/comp.log")" -gt "$n0" ]; then echo "PASS the output reached the scanout check for the unprivileged full-screen program"
         else RC=1; echo "FAIL no scanout check for the unprivileged full-screen program"; fi
     fi
-    marks=$(grep -ac 'SCENEDUMP begin' "$OUT/comp.log"); pkill -USR1 -x labwc 2>/dev/null; sleep 1
+    marks=$(grep -ac 'SCENEDUMP begin' "$OUT/comp.log"); kill -USR1 $CPID 2>/dev/null; sleep 1
     if [ "$(grep -ac 'SCENEDUMP begin' "$OUT/comp.log")" -gt "$marks" ]; then
         nv=$(visible_nodes)
         if [ "$nv" = 1 ]; then echo "PASS the render list of an unprivileged full-screen program is its window only (1 visible node)"
@@ -935,11 +941,11 @@ elif [ "$CASE" = fstaskbar ]; then
     # BINT-32: a window of ANOTHER program is above the (non-topmost) full-screen frame when it is the foreground window, and a
     # topmost window of another program stays above it while the full-screen program has the foreground. Wine's z-order cannot show
     # it (the order inside Wine was right before): the dump's VISIBLE nodes are the compositor's order.
-    TW2=/root/fs-other; rm -rf $TW2; mkdir -p $TW2; rm -f $TW/*
-    WAYLAND_DISPLAY=wayland-0 ./wine /root/fs-twowin.exe "Z:$TW" >/dev/null 2>&1 &
-    WAYLAND_DISPLAY=wayland-0 ./wine /root/fs-twowin.exe "Z:$TW2" other >/dev/null 2>&1 &
+    TW2=$OUT/fs-other; rm -rf $TW2; mkdir -p $TW2; rm -f $TW/*
+    WAYLAND_DISPLAY=wayland-0 ./wine "Z:$TWOWIN" "Z:$TW" >/dev/null 2>&1 &
+    WAYLAND_DISPLAY=wayland-0 ./wine "Z:$TWOWIN" "Z:$TW2" other >/dev/null 2>&1 &
     sleep 8
-    dump_now() { local m; m=$(grep -ac 'SCENEDUMP begin' "$OUT/comp.log"); pkill -USR1 -x labwc 2>/dev/null; sleep 1
+    dump_now() { local m; m=$(grep -ac 'SCENEDUMP begin' "$OUT/comp.log"); kill -USR1 $CPID 2>/dev/null; sleep 1
         [ "$(grep -ac 'SCENEDUMP begin' "$OUT/comp.log")" -gt "$m" ]; }
     other_visible() { awk '/SCENEDUMP begin/{d=""} {d=d $0 "\n"} END{printf "%s", d}' "$OUT/comp.log" | grep -a 'VISIBLE=' | grep -ac 'surface en=1 at 6[0-9][0-9],3[0-9][0-9] '; }
     # the other program is not the foreground process, so the foreground is given to it from outside, as Alt+Tab does
@@ -957,7 +963,7 @@ elif [ "$CASE" = fstaskbar ]; then
     touch $TW/quit $TW2/quit; sleep 1
     for how in shrink kill caption; do
         rm -f $TW/*
-        env $FSDBG WAYLAND_DISPLAY=wex-shell-0 ./wine /root/fs-twowin.exe "Z:$TW" >/dev/null 2>"$OUT/twowin-$RANDOM.log" &
+        env $FSDBG WAYLAND_DISPLAY=wex-shell-0 ./wine "Z:$TWOWIN" "Z:$TW" >/dev/null 2>"$OUT/twowin-$RANDOM.log" &
         sleep 6; echo "  fs-twowin: $(cat $TW/info 2>/dev/null)"
         expect notopmost below "taskbar below the program's full-screen window ($how round)"
         touch $TW/second; sleep 2

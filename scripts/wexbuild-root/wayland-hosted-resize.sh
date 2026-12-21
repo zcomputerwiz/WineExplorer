@@ -14,20 +14,28 @@
 # output directory and the wex-vpointer binary. KILL_AT=N kills foot after step N of the drag instead: every open resize
 # transaction must end, the frame must go with its client, and the shell must host the next native client (CTL names
 # wex-winctl.exe).
-COMP=${COMP:-/root/wexcomp-dev/build/labwc}
-W=${W:-/root/WE-chrome/build/wow64}
+# no defaults for the build and compositor under test: a run on another branch's tree proves nothing (BINT-37)
+for v in W COMP; do
+    [ -n "${!v}" ] || { echo "refusing to run: $v is not set (W: the build under test, COMP: the compositor)"; exit 2; }
+done
 WINEPREFIX=${WINEPREFIX:-/root/hr-pfx}
 OUT=${OUT:-/root/hr-out}
-VP=${VP:-/root/wex-vpointer}
 STEPS=${STEPS:-8}; DX=${DX:-20}; DY=${DY:-15}; PAUSE=${PAUSE:-400}
 MAXSTALL=${MAXSTALL:-500}; TOL=${TOL:-2}
-KILL_AT=${KILL_AT:-0}; CTL=${CTL:-/root/wex-winctl.exe}
+KILL_AT=${KILL_AT:-0}
 RC=0
 mkdir -p "$OUT"
 R=$(mktemp -d /tmp/wex-hr-XXXXXX); chmod 700 "$R"
 export XDG_RUNTIME_DIR=$R WLR_BACKENDS=headless WLR_RENDERER=pixman WLR_HEADLESS_OUTPUTS=1 WEX_SHELL_SOCKET=wex-shell-0
 unset DISPLAY
-. "$(dirname "$0")/lib-stop-mine.sh"; stop_mine; sleep 1
+SELF_DIR=$(cd "$(dirname "$0")" && pwd)   # the script changes directory later
+TOOLS=${TOOLS:-$OUT/tools}
+. "$SELF_DIR/lib-lab-tools.sh"   # builds the helper programs from this checkout, unless named by the caller
+own_x11_dir "$@"
+need_tools gcc x86_64-w64-mingw32-gcc wayland-scanner wlr-randr grim foot python3
+[ -n "$CTL" ] || { build_pe wex-winctl; CTL=$TOOLS/wex-winctl.exe; }
+[ -n "$VP" ] || { build_wl wex-vpointer wlr-virtual-pointer-unstable-v1 vp.h; VP=$TOOLS/wex-vpointer; }
+. "$SELF_DIR/lib-stop-mine.sh"; stop_mine; sleep 1
 mkdir -p "$R/cfg"
 cat > "$R/cfg/rc.xml" <<'EOF'
 <?xml version="1.0"?>
@@ -85,7 +93,7 @@ CMD+=(up sleep 2000)
 if [ "$KILL_AT" -gt 0 ]; then
     # foot is killed after step KILL_AT, while the drag goes on: the open transaction must end, the frame must go,
     # and the shell must still host the next native client
-    (sleep "$(awk -v ms=$((600 + KILL_AT * PAUSE + PAUSE / 2)) 'BEGIN { print ms / 1000 }')"; pkill -9 -f app-id=wex-real) &
+    (sleep "$(awk -v ms=$((600 + KILL_AT * PAUSE + PAUSE / 2)) 'BEGIN { print ms / 1000 }')"; kill_mine_matching app-id=wex-real) &
 fi
 WAYLAND_DISPLAY=wex-shell-0 "$VP" 1280 800 "${CMD[@]}" > "$OUT/pointer.log" 2>&1
 sleep 2
@@ -116,7 +124,7 @@ PY
     st=$(ctl "Wex second client" state); box=$(bbox second 885533)
     if [ "$st" != none ] && [ "$box" != none ]; then echo "PASS the next native client is hosted: $st"
     else RC=1; echo "FAIL the next native client is not hosted: frame $st, on screen $box"; fi
-    WINEPREFIX=$WINEPREFIX ./server/wineserver -k; pkill -9 -f app-id=wex-; kill $CPID 2>/dev/null
+    WINEPREFIX=$WINEPREFIX ./server/wineserver -k; kill_mine_matching app-id=wex-; kill $CPID 2>/dev/null
     exit $RC
 fi
 read -r F0 G0 F1 G1 <<<"$(bbox end 338855)"
@@ -182,5 +190,5 @@ print("PASS foot fills the frame's client area" if ok else "FAIL a gap or overla
 sys.exit(0 if ok else 1)
 PY
 fi
-WINEPREFIX=$WINEPREFIX ./server/wineserver -k; pkill -9 -f app-id=wex-; kill $CPID 2>/dev/null
+WINEPREFIX=$WINEPREFIX ./server/wineserver -k; kill_mine_matching app-id=wex-; kill $CPID 2>/dev/null
 exit $RC

@@ -10,8 +10,8 @@
 #   COMPARE=DIR x11-effects-compare.sh   the same, and fails when the screenshot differs from DIR/ref.png by more than
 #                                        MAXDIFF pixels (default 0; run it on the new build)
 # W (the Wine build, default /root/WE-b141/build/wow64), PROBE (the built probe), OUT, BG (desktop colour, default
-# 3a6ea5), WINEPREFIX (made when missing; it is not removed). Takes display :97 and kills every Xvfb and wineserver:
-# exclusive distro only.
+# 3a6ea5), WINEPREFIX (made when missing; it is not removed). Takes display :97; it stops only its own
+# prefix's Wine and its own Xvfb, so two runs at once need two prefixes and are not possible on one display.
 RC=0
 HERE=$(cd "$(dirname "$0")" && pwd)
 W=${W:-/root/WE-b141/build/wow64}
@@ -21,7 +21,7 @@ BG=${BG:-3a6ea5}
 export DISPLAY=:97 WINEPREFIX=${WINEPREFIX:-/root/x11fx-pfx} WINEDLLOVERRIDES="mscoree,mshtml=;winemenubuilder.exe=d" WINEDEBUG=${WINEDEBUG:--all}
 unset WAYLAND_DISPLAY
 mkdir -p "$OUT"
-pkill -9 -x Xvfb; pkill -9 -x wineserver; pkill -9 -x services.exe; sleep 1
+XVFB_DISPLAY=$DISPLAY; . "$(dirname "$(readlink -f "$0")")/lib-stop-mine.sh"; stop_mine; sleep 1
 Xvfb :97 -screen 0 1280x800x24 +extension Composite +extension DAMAGE +extension RENDER >"$OUT/xvfb.log" 2>&1 &
 XPID=$!; sleep 2
 cd "$W"

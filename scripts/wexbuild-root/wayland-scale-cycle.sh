@@ -14,11 +14,12 @@
 # Run as root through `unshare -m` with a tmpfs on /tmp/.X11-unix (WSLg mounts it read-only): see wayland-class-shadow.sh.
 # COMP, W (the wow64 build), OUT, PROBE (the plain window's exe) and CYCLES name the compositor, the build, the output
 # directory, the probe and the cycle count.
-COMP=${COMP:-/root/wexcomp-dev/build/labwc}
-W=${W:-/root/WE-chrome/build/wow64}
+# no defaults for the build and compositor under test: a run on another branch's tree proves nothing (BINT-37)
+for v in W COMP; do
+    [ -n "${!v}" ] || { echo "refusing to run: $v is not set (W: the build under test, COMP: the compositor)"; exit 2; }
+done
 WINEPREFIX=${WINEPREFIX:-/root/sc-pfx}
 OUT=${OUT:-/root/sc-out}
-PROBE=${PROBE:-/root/scale-window-probe.exe}
 CYCLES=${CYCLES:-3}
 WITH_FOOT=${WITH_FOOT:-1}   # 0: no hosted foot, the plain window only (the default Wayland session does not host natives)
 WINDOWS="foot plain"; [ "$WITH_FOOT" = 0 ] && WINDOWS=plain
@@ -29,7 +30,12 @@ SELF_DIR=$(cd "$(dirname "$0")" && pwd)   # the script changes directory later
 R=$(mktemp -d /tmp/wex-sc-XXXXXX); chmod 700 "$R"
 export XDG_RUNTIME_DIR=$R WLR_BACKENDS=headless WLR_RENDERER=pixman WLR_HEADLESS_OUTPUTS=$([ -n "$SECOND_OUTPUT" ] && echo 2 || echo 1) WEX_SHELL_SOCKET=wex-shell-0
 unset DISPLAY
-. "$(dirname "$0")/lib-stop-mine.sh"; stop_mine; sleep 1
+TOOLS=${TOOLS:-$OUT/tools}
+. "$SELF_DIR/lib-lab-tools.sh"   # builds the helper programs from this checkout, unless named by the caller
+own_x11_dir "$@"
+need_tools gcc x86_64-w64-mingw32-gcc wlr-randr grim python3
+[ -n "$PROBE" ] || { build_pe scale-window-probe -mwindows; PROBE=$TOOLS/scale-window-probe.exe; }
+. "$SELF_DIR/lib-stop-mine.sh"; stop_mine; sleep 1
 mkdir -p "$R/cfg"
 cat > "$R/cfg/rc.xml" <<'EOF'
 <?xml version="1.0"?>
