@@ -11,8 +11,11 @@
 #include <windows.h>
 #include <stdio.h>
 
+static unsigned int activations;   /* WM_ACTIVATE (active) received, by any window of the program: "stats" writes it to dir/stats */
+
 static LRESULT CALLBACK proc( HWND hwnd, UINT msg, WPARAM wp, LPARAM lp )
 {
+    if (msg == WM_ACTIVATE && LOWORD( wp ) != WA_INACTIVE) activations++;
     if (msg == WM_CLOSE) { DestroyWindow( hwnd ); return 0; }
     return DefWindowProcW( hwnd, msg, wp, lp );
 }
@@ -125,6 +128,13 @@ int wmain( int argc, WCHAR **argv )
                                         GetModuleHandleW( NULL ), NULL );
             ShowWindow( pal, SW_SHOWNA );
             SetForegroundWindow( pal );
+        }
+        if (take( dir, L"stats" ))
+        {
+            WCHAR path[MAX_PATH];
+            FILE *f;
+            swprintf( path, MAX_PATH, L"%ls/stats", dir );
+            if ((f = _wfopen( path, L"w" ))) { fprintf( f, "%u\n", activations ); fclose( f ); }
         }
         if (take( dir, L"ogame" ))   /* a game: hidden monitor-sized popup, takes the foreground while hidden, then is shown */
         {

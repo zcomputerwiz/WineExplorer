@@ -639,6 +639,27 @@ elif [ "$CASE" = fs-table ]; then
     row 40-owned-palette    main  "palette"               same
     row 38-tool-show-act    main  "shrink o:otool"        lowered
     row 39-tool-show-then-fg main "shrink o:otoolna o:otoolfg" restored
+elif [ "$CASE" = alttab ]; then
+    # BINT-37 (the activation raise): 20 cycles of a program switching its foreground between its two windows (SetForegroundWindow,
+    # which raises the window it activates), counted by WM_ACTIVATE. Each switch must activate once: more is a focus ping-pong between
+    # the compositor and win32u. (A real Alt+Tab through the compositor's virtual keyboard did not reach the lab's compositor.)
+    TW=/root/fs-twowin; rm -rf $TW; mkdir -p $TW
+    x86_64-w64-mingw32-gcc -municode -mconsole -O2 -o /root/fs-twowin.exe "$(dirname "$0")/../fs-twowin.c" -luser32 -lgdi32 || RC=1
+    env WAYLAND_DISPLAY=wex-shell-0 ./wine /root/fs-twowin.exe "Z:$TW" >/dev/null 2>&1 &
+    sleep 6
+    touch $TW/second; sleep 1; touch $TW/stats; sleep 2
+    a0=$(tr -d '\r\n' < $TW/stats 2>/dev/null)
+    if [ -z "$a0" ]; then RC=1; echo "FAIL alt+tab: no activation count from the program"; touch $TW/quit; sleep 1
+    else
+        for i in $(seq 1 20); do touch $TW/full; sleep 1; touch $TW/second; sleep 1; done
+        touch $TW/stats; sleep 2
+        a1=$(tr -d '\r\n' < $TW/stats 2>/dev/null)
+        da=$((a1 - a0))
+        echo "activations over 20 cycles of 2 switches: +$da (40 expected)"
+        if [ "$da" -ge 39 ] && [ "$da" -le 41 ]; then echo "PASS focus events: one activation per switch, no ping-pong"
+        else RC=1; echo "FAIL focus events: +$da for 40 switches"; fi
+        touch $TW/quit; sleep 1
+    fi
 elif [ "$CASE" = desk-click ]; then
     # a click on the desktop (the view takes the foreground) must leave the program windows above it: once activation raises a
     # window, the desktop view has to stay at the bottom (BINT-37)
