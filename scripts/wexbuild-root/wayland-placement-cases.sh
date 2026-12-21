@@ -83,10 +83,11 @@ if [ "${NATIVE:-foot}" = resnap ]; then
         wayland-scanner private-code /usr/share/wayland-protocols/$x.xml "$P/$n-code.c"
     done
     [ "$CASE" = fullscreen-early ] && touch "$R/fs"   # the client asks for full screen before its first commit
+    [ "$CASE" = min-born ] && touch "$R/mn"           # the client asks to be minimized before its first commit
     [ "$CASE" = maximized-early ] && touch "$R/mx"    # the client asks to be maximized before its first commit
     gcc -I"$P" -o "$R/resnap-client" "$SELF_DIR/../wayland-resnap-client.c" "$P/xdg-shell-code.c" "$P/xdg-decoration-code.c" \
         -lwayland-client || { echo "FAIL the resnap client does not build"; exit 1; }
-    (WAYLAND_DISPLAY=wayland-0 RESNAP_TITLE="$FOOT_TITLE" RESNAP_FSFILE="$R/fs" RESNAP_MAXFILE="$R/mx" RESNAP_TOGGLEFILE="$R/tg" "$R/resnap-client" "$R/never" 240 169 >"$OUT/foot.log" 2>&1 &)
+    (WAYLAND_DISPLAY=wayland-0 RESNAP_TITLE="$FOOT_TITLE" RESNAP_FSFILE="$R/fs" RESNAP_MAXFILE="$R/mx" RESNAP_MINFILE="$R/mn" RESNAP_TOGGLEFILE="$R/tg" "$R/resnap-client" "$R/never" 240 169 >"$OUT/foot.log" 2>&1 &)
 else
     (WAYLAND_DISPLAY=wayland-0 GDK_BACKEND=wayland foot --title="$FOOT_TITLE" --app-id=wex-real -w240x180 \
         -o colors.background=338855 /usr/bin/sleep 1500 >"$OUT/foot.log" 2>&1 &)
@@ -154,7 +155,7 @@ title() { [ $1 = foot ] && echo "$FOOT_TITLE" || echo "$PLAIN_TITLE"; }
 colour() { [ $1 = foot ] && echo 338855 || echo 0000ff; }
 for name in $NAMES; do
     first=$(bbox start-$name $(colour $name) HEADLESS-1)
-    [ "$first" != none ] || { echo "FAIL the $name window is not on HEADLESS-1 at the start"; RC=1; first="0 0 1 1"; }
+    [ "$first" != none ] || [ "$CASE" = min-born ] || { echo "FAIL the $name window is not on HEADLESS-1 at the start"; RC=1; first="0 0 1 1"; }
     read -r x0 y0 x1 y1 <<<"$first"
     OX0[$name]=$x0; OY0[$name]=$y0; OW[$name]=$((x1 - x0 + 1)); OH[$name]=$((y1 - y0 + 1))
     echo "$name at the start: bbox $first; $(ctl "$(title $name)" state)"
@@ -370,6 +371,50 @@ elif [ "$CASE" = fullscreen-early ]; then
         else RC=1; echo "FAIL still full screen after the client gave it up: $2 $3 $4 $5"; fi
         n=$(grep -c "layout transaction timed out" "$OUT/comp.log")
         if [ $n = 0 ]; then echo "PASS no layout transaction timed out"; else RC=1; echo "FAIL $n layout transaction timeouts"; fi
+    done
+elif [ "$CASE" = min-born ]; then
+    # BINT-34: a native that asks to be minimized before its first commit (xdg_toplevel.set_minimized, a program started
+    # minimized) is hosted, minimized (a taskbar button exists), without taking the foreground, and restores to a window of
+    # its own size on screen. Before this it came up visible and active (view_impl_map focuses, focusing restores).
+    # Needs NATIVE=resnap.
+    FSETTLE=${FSETTLE:-6}
+    for name in $NAMES; do
+        [ $name = foot ] || continue
+        t=$(title $name)
+        for i in $(seq 40); do [ "$(ctl "$t" state)" != none ] && break; sleep 0.5; done
+        sleep $FSETTLE
+        st=$(ctl "$t" state); echo "  $name started minimized: $st"
+        set -- $st
+        if [ "$2" = none ] || [ "$1" = none ]; then RC=1; echo "FAIL no host window for the minimized native (state: $st)"
+        elif [ "${st##* }" = min ]; then echo "PASS the native is hosted and iconic from the start"
+        else RC=1; echo "FAIL the native is not minimized from the start: $st"; fi
+        fg=$(ctl tray-z)
+        case "$fg" in *"$t"*) RC=1; echo "FAIL the minimized native took the foreground: $fg";; *) echo "PASS the minimized native did not take the foreground: $fg";; esac
+        ctl "$t" restore >/dev/null; sleep $FSETTLE
+        st=$(ctl "$t" state); echo "  $name restored: $st"
+        set -- $st
+        if [ "${st##* }" = normal ] && [ $(( $4 - $2 )) -ge 200 ] && [ $(( $4 - $2 )) -le 300 ] && [ "$2" -ge 0 ] && [ "$3" -ge 0 ]; then echo "PASS restored to a window of its own size on screen: $2 $3 $4 $5"
+        else RC=1; echo "FAIL restored to $st (a window of about 240 wide on screen)"; fi
+        n=$(grep -c "layout transaction timed out" "$OUT/comp.log")
+        if [ $n = 0 ]; then echo "PASS no layout transaction timed out"; else RC=1; echo "FAIL $n layout transaction timeouts"; fi
+    done
+elif [ "$CASE" = min-client ]; then
+    # BINT-34 review: a native that is mapped and active minimizes itself later (its own button, set_minimized): the host is
+    # minimized, and the foreground passes to another window (SW_MINIMIZE, not SW_SHOWMINNOACTIVE, which would leave the
+    # activation on the iconic window). Needs NATIVE=resnap.
+    FSETTLE=${FSETTLE:-6}
+    for name in $NAMES; do
+        [ $name = foot ] || continue
+        t=$(title $name)
+        sleep $FSETTLE
+        ctl "$t" activate >/dev/null; sleep 2
+        echo "  foreground before: $(ctl tray-z)"
+        touch "$R/mn"; sleep $FSETTLE
+        st=$(ctl "$t" state); echo "  $name after its own minimize: $st"
+        if [ "${st##* }" = min ]; then echo "PASS the client's own minimize minimized the host"
+        else RC=1; echo "FAIL the host is not minimized: $st"; fi
+        fg=$(ctl tray-z); echo "  foreground after: $fg"
+        case "$fg" in *"$t"*) RC=1; echo "FAIL the iconic window is still the foreground";; *) echo "PASS the foreground passed to another window: $fg";; esac
     done
 elif [ "$CASE" = maximized-early ]; then
     # A native that asks to be maximized before it has a frame (a program started maximized): it is hosted and maximized (a

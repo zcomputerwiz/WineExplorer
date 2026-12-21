@@ -87,6 +87,7 @@ struct linux_window
     BOOL   fullscreen;
     BOOL   born_fullscreen;   /* the native was full screen before it had a host (BINT-26): it has no windowed rectangle yet */
     BOOL   born_maximized;    /* the same for a native that was maximized before it had a host */
+    BOOL   first_state;       /* no state has been applied yet: a minimize now is the hand-over of one asked for before the first map (BINT-34) */
     LONG   saved_style;
     RECT   saved_rect;
     HICON  icon, small_icon;
@@ -386,6 +387,11 @@ static void apply_state( struct linux_window *lw, DWORD state, BOOL on )
     /* the born flag is for the first state applied after the adoption only: a native that gave up maximized before it
      * never sends one, and a later maximize (hours on, the window moved) must keep its own normal rectangle */
     BOOL born = lw->born_maximized;
+    /* a born-minimized host is never the foreground window; a client's own minimize of an active window is not a
+     * hand-over, and activation must pass to the next window as for any minimize (SW_MINIMIZE) */
+    BOOL born_min = lw->first_state && state == WEX_WM_STATE_MINIMIZED && on && GetForegroundWindow() != lw->host;
+
+    lw->first_state = FALSE;
 
     lw->born_maximized = FALSE;
     TRACE( "host %p state %#lx %d (full screen %d zoomed %d born max %d)\n", lw->host, state, on, lw->fullscreen, IsZoomed( lw->host ), born );
@@ -414,7 +420,9 @@ static void apply_state( struct linux_window *lw, DWORD state, BOOL on )
         ShowWindow( lw->host, on ? SW_MAXIMIZE : SW_RESTORE );
         break;
     case WEX_WM_STATE_MINIMIZED:
-        ShowWindow( lw->host, on ? SW_MINIMIZE : SW_RESTORE );
+        /* a born-minimized native (BINT-34) is minimized as start /min and a Run: Minimized shortcut do, without
+         * activation: no Windows program that asks for it leaves the foreground to another window otherwise */
+        ShowWindow( lw->host, on ? (born_min ? SW_SHOWMINNOACTIVE : SW_MINIMIZE) : SW_RESTORE );
         break;
     case WEX_WM_STATE_ABOVE:
         SetWindowPos( lw->host, on ? HWND_TOPMOST : HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE );
@@ -656,6 +664,7 @@ static void map_window( const WEX_WM_EVENT *event )
     lw->window_type = event->window_type;
     lw->flags = event->flags;
     lw->initial_states = event->states;
+    lw->first_state = !!(wm_caps & WEX_WM_CAP_OBSERVE);
     /* a native that was maximized before it had a host (BINT-26 follow-up). The compositor clears the native's own state when
      * it adopts it and hands it over as a state request, so the first observation already lacks MAXIMIZED: the flag stays
      * until that request is applied (a native that gave maximized up before the adoption would be maximized to the default
