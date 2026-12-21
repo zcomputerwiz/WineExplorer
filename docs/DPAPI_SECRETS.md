@@ -262,7 +262,21 @@ for; session 0's forwards (4.2) reach it through that server. Wine processes nev
 #### 4.8.4 Domain accounts (GPO/AD lab, winbind/sssd)
 
 PAM gives the domain password at logon, so 4.8.1 works unchanged; offline logons with cached credentials also give
-it. **A password changed on another computer** is the case Windows covers with the domain's backup key (MS-BKRP,
+it.
+
+**Recognising a domain account at logon:** by its SID, not by the PAM stack that authenticated it. The module (root,
+in `auth`) looks the user's uid up in the accounts map (`/etc/wineexplorer/accounts.map`, root:wexsys 0640); a
+SID under the computer's own account domain (`S-1-5-21-<machine>`) is local, any other `S-1-5-21-` SID is a domain
+account. An account missing from the map (not yet synced) gets nothing at this logon: no protector is made, so
+the first DPAPI call makes a `file` protector as in 4.8.5.
+
+**Joining or leaving a domain:** local accounts keep their SIDs and protectors; nothing is re-wrapped. Joining adds
+domain accounts, which start on a `file` protector under O5 (a). After leaving, domain accounts can no longer log on
+(Windows keeps cached logons for a while; ours follow sssd/winbind's cache), and their protector files stay as they
+are; joining again with the same SIDs finds them. A `domain-backup` protector, once it exists, is added at the next
+logon of a domain account; the `file` one is dropped only after the `password` one has been written.
+
+**A password changed on another computer** is the case Windows covers with the domain's backup key (MS-BKRP,
 the BackupKey protocol; Samba's AD DC implements its server side): the master key's backup copy, wrapped for the DC,
 is unwrapped by the DC and re-wrapped with the new password. Without it the data would be lost where Windows keeps
 it, so a `domain-backup` protector (type 3) is needed before domain accounts get a `password` protector at all.
