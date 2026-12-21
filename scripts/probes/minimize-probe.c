@@ -22,6 +22,11 @@
  * Rows background-thread: a second thread minimizes, hides or destroys its active window while a window of the first thread,
  * or of another program (this one, started again), is the foreground window; the foreground, that
  * thread's active window, the messages and the shell hook are logged.
+ * They also log the thread's focus window. In two more, the thread destroys its only window, and it ends (EndDialog) a dialog
+ * without an owner.
+ * Rows from minimized (user32 msg.c test_ShowWindow, rows 40-42 and 44-46): the foreground window is minimized twice, then shown
+ * with SW_SHOWMAXIMIZED or SW_RESTORE, with nothing or another program's window behind. For the last step the messages, the CBT
+ * hook calls and the winevents (EVENT_SYSTEM_FOREGROUND among them) are logged in the order they come.
  * The probe creates all windows it acts on; of any other window it prints the class name only.
  *
  * Build it without a console (-mwindows): the console window of a console program is a window behind the test window, and
@@ -29,10 +34,10 @@
  * console minimized; each row lists the class of every visible window that is not the probe's.
  *   x86_64-w64-mingw32-gcc -O2 -mwindows -o minimize-probe.exe minimize-probe.c -luser32
  *
- * usage: minimize-probe.exe [--background] [logfile]      --background: the background-thread rows only
+ * usage: minimize-probe.exe [--background | --from-minimized] [logfile]      only the rows of that group
  *              (default minimize-probe.log, next to the program)
  * The helper program is this executable run as "minimize-probe.exe --bg ordinary|tool", which makes one window and waits.
- * Run it from a visible desktop session; do not touch the mouse or keyboard while it runs (about 1 minute).
+ * Run it from a visible desktop session; do not touch the mouse or keyboard while it runs (about 90 seconds).
  */
 
 #include <stdarg.h>
@@ -60,6 +65,8 @@ static void out( const char *fmt, ... )
     if (logf) fflush( logf );
 }
 
+static HWND bg_dialog;
+
 static const char *title( HWND hwnd )
 {
     static char bufs[4][96];
@@ -79,6 +86,7 @@ static const char *title( HWND hwnd )
             GetWindowTextA( hwnd, t, sizeof(t) );
             snprintf( b, 96, "%p \"%s\"", hwnd, t );
         }
+        else if (hwnd == bg_dialog) snprintf( b, 96, "%p \"thread 2, a dialog\"", hwnd );
         else snprintf( b, 96, "%p (not ours) [%s]", hwnd, c );
     }
     return b;
@@ -88,7 +96,7 @@ static const char *title( HWND hwnd )
 static HWND track[4];
 static BOOL msg_logging, swallow_showwindow;
 static int msg_count;
-static struct { HWND hwnd, active; UINT msg, flags; WPARAM wp; LPARAM lp; } msgs[256];
+static struct { HWND hwnd, active; UINT msg, flags; WPARAM wp; LPARAM lp; const char *event; } msgs[256];
 
 static void log_message( HWND hwnd, UINT msg, WPARAM wp, LPARAM lp )
 {
@@ -97,6 +105,7 @@ static void log_message( HWND hwnd, UINT msg, WPARAM wp, LPARAM lp )
     if (msg != WM_SHOWWINDOW && msg != WM_WINDOWPOSCHANGING && msg != WM_ACTIVATE && msg != WM_NCACTIVATE && msg != WM_SIZE) return;
     for (i = 0; i < 4; i++) if (track[i] && track[i] == hwnd) break;
     if (i == 4) return;
+    msgs[msg_count].event = NULL;
     msgs[msg_count].hwnd = hwnd;
     msgs[msg_count].active = GetActiveWindow();
     msgs[msg_count].msg = msg;
@@ -104,6 +113,40 @@ static void log_message( HWND hwnd, UINT msg, WPARAM wp, LPARAM lp )
     msgs[msg_count].lp = lp;
     msgs[msg_count].flags = msg == WM_WINDOWPOSCHANGING ? ((WINDOWPOS *)lp)->flags : 0;
     msg_count++;
+}
+
+/* a winevent or a CBT hook call, in the same list as the messages */
+static void log_event( const char *event, HWND hwnd, WPARAM wp, LPARAM lp )
+{
+    if (!msg_logging || msg_count >= 256) return;
+    msgs[msg_count].event = event;
+    msgs[msg_count].hwnd = hwnd;
+    msgs[msg_count].active = GetActiveWindow();
+    msgs[msg_count].wp = wp;
+    msgs[msg_count].lp = lp;
+    msg_count++;
+}
+
+static void CALLBACK winevent_proc( HWINEVENTHOOK hook, DWORD event, HWND hwnd, LONG object, LONG child, DWORD thread, DWORD time )
+{
+    if (object == OBJID_CURSOR) return;
+    switch (event)
+    {
+    case EVENT_SYSTEM_FOREGROUND: log_event( "EVENT_SYSTEM_FOREGROUND", hwnd, object, child ); break;
+    case EVENT_SYSTEM_MINIMIZESTART: log_event( "EVENT_SYSTEM_MINIMIZESTART", hwnd, object, child ); break;
+    case EVENT_SYSTEM_MINIMIZEEND: log_event( "EVENT_SYSTEM_MINIMIZEEND", hwnd, object, child ); break;
+    case EVENT_OBJECT_FOCUS: log_event( "EVENT_OBJECT_FOCUS", hwnd, object, child ); break;
+    case EVENT_OBJECT_REORDER: log_event( "EVENT_OBJECT_REORDER", hwnd, object, child ); break;
+    case EVENT_OBJECT_LOCATIONCHANGE: log_event( "EVENT_OBJECT_LOCATIONCHANGE", hwnd, object, child ); break;
+    }
+}
+
+static LRESULT CALLBACK cbt_proc( int code, WPARAM wp, LPARAM lp )
+{
+    if (code == HCBT_MINMAX) log_event( "HCBT_MINMAX", (HWND)wp, 0, lp );
+    else if (code == HCBT_ACTIVATE) log_event( "HCBT_ACTIVATE", (HWND)wp, 0, 0 );
+    else if (code == HCBT_SETFOCUS) log_event( "HCBT_SETFOCUS", (HWND)wp, 0, lp );
+    return CallNextHookEx( NULL, code, wp, lp );
 }
 
 static LRESULT CALLBACK proc( HWND hwnd, UINT msg, WPARAM wp, LPARAM lp )
@@ -229,10 +272,10 @@ static void dump_messages(void)
     int i;
     for (i = 0; i < msg_count; i++)
     {
-        const char *name = msgs[i].msg == WM_SHOWWINDOW ? "WM_SHOWWINDOW" : msgs[i].msg == WM_WINDOWPOSCHANGING ? "WM_WINDOWPOSCHANGING" :
+        const char *name = msgs[i].event ? msgs[i].event : msgs[i].msg == WM_SHOWWINDOW ? "WM_SHOWWINDOW" : msgs[i].msg == WM_WINDOWPOSCHANGING ? "WM_WINDOWPOSCHANGING" :
                            msgs[i].msg == WM_ACTIVATE ? "WM_ACTIVATE" : msgs[i].msg == WM_NCACTIVATE ? "WM_NCACTIVATE" : "WM_SIZE";
         out( "      %2d %-20s to %s wparam %#llx ", i + 1, name, title( msgs[i].hwnd ), (unsigned long long)msgs[i].wp );
-        if (msgs[i].msg == WM_WINDOWPOSCHANGING) out( "flags %#x", msgs[i].flags );
+        if (!msgs[i].event && msgs[i].msg == WM_WINDOWPOSCHANGING) out( "flags %#x", msgs[i].flags );
         else out( "lparam %#llx", (unsigned long long)msgs[i].lp );
         out( ", active then %s\n", title( msgs[i].active ) );
     }
@@ -300,37 +343,135 @@ static void owner_row( BOOL owner_active, UINT cmd, const char *name, BOOL swall
     hook_count = 0;
 }
 
-enum bg_action { BG_MINIMIZE, BG_HIDE, BG_DESTROY };
+/* start: the window's state before the first minimize; cmd: the last step */
+static void from_minimized_row( UINT start, UINT cmd, const char *name, BOOL behind )
+{
+    PROCESS_INFORMATION pi = { 0 };
+    HWINEVENTHOOK events;
+    HHOOK cbt;
+
+    out( "\n== from minimized: a %s window, SW_MINIMIZE twice, then %s; behind: %s\n", start == SW_SHOWMAXIMIZED ? "maximized" : "normal",
+         name, behind ? "a window of another program" : "nothing" );
+    if (behind) { pi = spawn_bg( "ordinary" ); Sleep( 1500 ); }
+    track[1] = make_window( "shown", WS_OVERLAPPEDWINDOW, 0, NULL, 120, 120, 500, 350 );
+    ShowWindow( track[1], start );
+    pump( 300 );
+    force_foreground( track[1] );
+    list_windows();
+    if (GetForegroundWindow() != track[1]) out( "  NOTE: the test window is not the foreground window; the row is not valid\n" );
+    ShowWindow( track[1], SW_MINIMIZE );
+    pump( 200 );
+    ShowWindow( track[1], SW_MINIMIZE );
+    pump( 300 );
+    hook_count = msg_count = 0;
+    out( "  minimized    foreground %s | active %s | focus %s\n", title( GetForegroundWindow() ), title( GetActiveWindow() ), title( GetFocus() ) );
+
+    events = SetWinEventHook( EVENT_MIN, EVENT_MAX, GetModuleHandleW( NULL ), winevent_proc, GetCurrentProcessId(), GetCurrentThreadId(),
+                              WINEVENT_INCONTEXT );
+    cbt = SetWindowsHookExW( WH_CBT, cbt_proc, NULL, GetCurrentThreadId() );
+    if (!events || !cbt) out( "  NOTE: a hook is missing (%p %p); the row is not valid\n", events, cbt );
+    msg_logging = TRUE;
+    ShowWindow( track[1], cmd );
+    out( "  on return    foreground %s | active %s | focus %s | iconic %d zoomed %d\n", title( GetForegroundWindow() ), title( GetActiveWindow() ),
+         title( GetFocus() ), IsIconic( track[1] ), IsZoomed( track[1] ) );
+    dump_messages();
+    pump( 500 );
+    msg_logging = FALSE;
+    UnhookWinEvent( events );
+    UnhookWindowsHookEx( cbt );
+    out( "  in the next 500 ms:\n" );
+    dump_messages();
+    snapshot( "500 ms later", track[1] );
+
+    DestroyWindow( track[1] );
+    memset( track, 0, sizeof(track) );
+    pump( 300 );
+    hook_count = 0;
+    if (pi.hProcess) { TerminateProcess( pi.hProcess, 0 ); CloseHandle( pi.hProcess ); CloseHandle( pi.hThread ); Sleep( 500 ); }
+}
+
+enum bg_action { BG_MINIMIZE, BG_HIDE, BG_DESTROY, BG_DESTROY_ONLY, BG_END_DIALOG };
 static HANDLE bg_ready, bg_go, bg_done, bg_quit;
-static HWND bg_before, bg_fg, bg_right, bg_later;
+static HWND bg_before, bg_fg, bg_right, bg_later, bg_focus_before, bg_focus_right, bg_focus_later, bg_ended, bg_focus_ended;
+
+static void background_start(void)
+{
+    bg_before = GetActiveWindow();
+    bg_focus_before = GetFocus();
+    bg_fg = GetForegroundWindow();
+    msg_logging = TRUE;
+}
+
+static INT_PTR CALLBACK bg_dialog_proc( HWND hwnd, UINT msg, WPARAM wp, LPARAM lp )
+{
+    log_message( hwnd, msg, wp, lp );
+    if (msg == WM_INITDIALOG)
+    {
+        track[2] = bg_dialog = hwnd;
+        SetTimer( hwnd, 1, 300, NULL );
+        return TRUE;
+    }
+    if (msg == WM_TIMER && wp == 1)
+    {
+        SetEvent( bg_ready );
+        if (WaitForSingleObject( bg_go, 0 )) return TRUE;
+        KillTimer( hwnd, 1 );
+        SetActiveWindow( hwnd );
+        SetTimer( hwnd, 2, 300, NULL );
+        return TRUE;
+    }
+    if (msg == WM_TIMER && wp == 2)
+    {
+        KillTimer( hwnd, 2 );
+        background_start();
+        EndDialog( hwnd, 0 );
+        bg_ended = GetActiveWindow();
+        bg_focus_ended = GetFocus();
+        return TRUE;
+    }
+    return FALSE;
+}
 
 static DWORD WINAPI background_thread( void *arg )
 {
-    track[1] = make_window( "thread 1", WS_POPUP | WS_VISIBLE, 0, NULL, 100, 100, 200, 200 );
-    track[2] = make_window( "thread 2", WS_POPUP | WS_VISIBLE, 0, NULL, 100, 100, 200, 200 );
-    pump( 300 );
-    SetEvent( bg_ready );
-    while (WaitForSingleObject( bg_go, 0 )) pump( 20 );   /* it handles its messages while the main window comes to the front */
-    /* only now: a thread loses its active window when another one takes the foreground from it */
-    SetActiveWindow( track[2] );
-    pump( 300 );
-    bg_before = GetActiveWindow();
-    bg_fg = GetForegroundWindow();
-    msg_logging = TRUE;
-    switch ((enum bg_action)(INT_PTR)arg)
+    enum bg_action action = (INT_PTR)arg;
+
+    if (action != BG_DESTROY_ONLY) track[1] = make_window( "thread 1", WS_POPUP | WS_VISIBLE, 0, NULL, 100, 100, 200, 200 );
+    if (action == BG_END_DIALOG)
     {
-    case BG_MINIMIZE: ShowWindow( track[2], SW_MINIMIZE ); break;
-    case BG_HIDE: ShowWindow( track[2], SW_HIDE ); break;
-    case BG_DESTROY: DestroyWindow( track[2] ); break;
+        struct { DLGTEMPLATE t; WORD menu, class, title; } dlg = { { WS_POPUP | WS_VISIBLE | WS_CAPTION, 0, 0, 50, 50, 100, 60 } };
+
+        pump( 300 );
+        if (DialogBoxIndirectParamW( GetModuleHandleW( NULL ), &dlg.t, NULL, bg_dialog_proc, 0 ) == -1)
+        {
+            out( "  NOTE: no dialog, error %lu; the row is not valid\n", GetLastError() );
+            SetEvent( bg_ready );
+        }
+    }
+    else
+    {
+        track[2] = make_window( "thread 2", WS_POPUP | WS_VISIBLE, 0, NULL, 100, 100, 200, 200 );
+        pump( 300 );
+        SetEvent( bg_ready );
+        while (WaitForSingleObject( bg_go, 0 )) pump( 20 );   /* it handles its messages while the main window comes to the front */
+        /* only now: a thread loses its active window when another one takes the foreground from it */
+        SetActiveWindow( track[2] );
+        pump( 300 );
+        background_start();
+        if (action == BG_MINIMIZE) ShowWindow( track[2], SW_MINIMIZE );
+        else if (action == BG_HIDE) ShowWindow( track[2], SW_HIDE );
+        else DestroyWindow( track[2] );
     }
     bg_right = GetActiveWindow();
+    bg_focus_right = GetFocus();
     pump( 500 );
     bg_later = GetActiveWindow();
+    bg_focus_later = GetFocus();
     msg_logging = FALSE;
     SetEvent( bg_done );
     while (WaitForSingleObject( bg_quit, 0 )) pump( 20 );
     if (IsWindow( track[2] )) DestroyWindow( track[2] );
-    DestroyWindow( track[1] );
+    if (track[1]) DestroyWindow( track[1] );
     return 0;
 }
 
@@ -341,7 +482,7 @@ static void background_row( enum bg_action action, const char *name, BOOL other_
     HANDLE thread;
     int i;
 
-    out( "\n== background-thread: a thread that is not the foreground one %s its active window; in front: a window of %s\n",
+    out( "\n== background-thread: a thread that is not the foreground one %s; in front: a window of %s\n",
          name, other_program ? "another program" : "another thread of the program" );
     bg_ready = CreateEventW( NULL, TRUE, FALSE, NULL );
     bg_go = CreateEventW( NULL, TRUE, FALSE, NULL );
@@ -350,7 +491,8 @@ static void background_row( enum bg_action action, const char *name, BOOL other_
     if (other_program)
     {
         pi = spawn_bg( "ordinary" );
-        for (i = 0; i < 250 && !(front = FindWindowA( "minprobe", "probe bg ordinary" )); i++) pump( 20 );
+        for (i = 0; i < 750 && !(front = FindWindowA( "minprobe", "probe bg ordinary" )); i++) pump( 20 );
+        if (!front) out( "  NOTE: the other program made no window in 15 s; the row is not valid\n" );
         pump( 300 );
     }
     else front = make_window( "main in front", WS_OVERLAPPEDWINDOW | WS_VISIBLE, 0, NULL, 400, 200, 400, 300 );
@@ -363,6 +505,9 @@ static void background_row( enum bg_action action, const char *name, BOOL other_
     if (bg_fg != front) out( "  NOTE: the window in front was not the foreground window; the row is not valid\n" );
     if (bg_before != track[2]) out( "  NOTE: thread 2 was not its thread's active window; the row is not valid\n" );
     out( "  the thread's active window: before %s | on return %s | 500 ms later %s\n", title( bg_before ), title( bg_right ), title( bg_later ) );
+    out( "  the thread's focus window:  before %s | on return %s | 500 ms later %s\n", title( bg_focus_before ), title( bg_focus_right ),
+         title( bg_focus_later ) );
+    if (action == BG_END_DIALOG) out( "  after EndDialog, before the dialog is destroyed: active %s | focus %s\n", title( bg_ended ), title( bg_focus_ended ) );
     out( "  the foreground before that: %s\n", title( bg_fg ) );
     track[3] = front;
     state( "500 ms later" );
@@ -379,6 +524,7 @@ static void background_row( enum bg_action action, const char *name, BOOL other_
     }
     else DestroyWindow( front );
     memset( track, 0, sizeof(track) );
+    bg_dialog = NULL;
     pump( 300 );
     hook_count = 0;
 }
@@ -389,7 +535,7 @@ int main( int argc, char **argv )
     typedef BOOL (WINAPI *register_fn)( HWND );
     register_fn register_shell_hook;
     const char *logname = "minimize-probe.log";
-    BOOL background_only = FALSE;
+    BOOL background_only = FALSE, from_minimized_only = FALSE;
     int i;
 
     wc.lpfnWndProc = proc;
@@ -413,6 +559,12 @@ int main( int argc, char **argv )
         argv++;
         argc--;
     }
+    else if (argc >= 2 && !strcmp( argv[1], "--from-minimized" ))
+    {
+        from_minimized_only = TRUE;
+        argv++;
+        argc--;
+    }
     if (argc >= 2) logname = argv[1];
     logf = fopen( logname, "w" );
 
@@ -423,6 +575,7 @@ int main( int argc, char **argv )
     out( "minimize probe; windows build: shell hook message %u\n", shellhook_msg );
 
     if (background_only) goto background;
+    if (from_minimized_only) goto from_minimized;
     row( "behind-ordinary", "ordinary", FALSE, FALSE );
     row( "behind-ordinary", "ordinary", FALSE, TRUE );
     row( "behind-none", NULL, FALSE, FALSE );
@@ -440,14 +593,25 @@ int main( int argc, char **argv )
         owner_row( i, SW_SHOWMINNOACTIVE, "ShowWindow SW_SHOWMINNOACTIVE", FALSE );
     }
     owner_row( FALSE, SW_MINIMIZE, "ShowWindow SW_MINIMIZE", TRUE );
+from_minimized:
+    for (i = 0; i < 2; i++)
+    {
+        from_minimized_row( SW_SHOWNORMAL, SW_SHOWMAXIMIZED, "SW_SHOWMAXIMIZED", i );
+        from_minimized_row( SW_SHOWNORMAL, SW_RESTORE, "SW_RESTORE", i );
+        from_minimized_row( SW_SHOWMAXIMIZED, SW_RESTORE, "SW_RESTORE", i );
+    }
+    if (from_minimized_only) goto done;
 background:
     for (i = 0; i < 2; i++)
     {
-        background_row( BG_MINIMIZE, "minimizes (ShowWindow SW_MINIMIZE)", i );
-        background_row( BG_HIDE, "hides (ShowWindow SW_HIDE)", i );
-        background_row( BG_DESTROY, "destroys (DestroyWindow)", i );
+        background_row( BG_MINIMIZE, "minimizes its active window (ShowWindow SW_MINIMIZE)", i );
+        background_row( BG_HIDE, "hides its active window (ShowWindow SW_HIDE)", i );
+        background_row( BG_DESTROY, "destroys its active window (DestroyWindow)", i );
+        background_row( BG_DESTROY_ONLY, "destroys its only window (DestroyWindow)", i );
+        background_row( BG_END_DIALOG, "ends its active dialog, which has no owner (EndDialog)", i );
     }
 
+done:
     out( "\ndone\n" );
     if (logf) fclose( logf );
     return 0;
