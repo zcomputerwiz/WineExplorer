@@ -578,6 +578,8 @@ static BOOL fullscreen_app;
 static HWND fullscreen_hwnd;
 static DWORD fullscreen_tid;
 #define WM_TRAY_FSCHECK (WM_APP + 33)
+#define WM_TRAY_RELOWER (WM_APP + 34)   /* the taskbar was shown again while lowered: below the full-screen window once more */
+static void lower_tray(void);
 
 static void update_tray_timer(void)
 {
@@ -662,6 +664,7 @@ static void position_taskbar(void)
     appbar_publish_reservation(tray_window, ABE_BOTTOM, (s->autohide || !s->always_on_top) ? 0 : total);
     SetWindowPos( tray_window, (s->always_on_top || s->autohide) ? HWND_TOPMOST : HWND_NOTOPMOST, 0, y,
                   tray_width, total, SWP_NOACTIVATE | SWP_SHOWWINDOW | SWP_NOCOPYBITS | (fullscreen_app ? SWP_NOZORDER : 0) );
+    if (fullscreen_app) lower_tray();   /* showing it again puts it at the top of the non-topmost band, above the window */
     /* Off-screen auto-hide pixels cannot be reused when the tray is revealed. */
     RedrawWindow( tray_window, NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN | RDW_UPDATENOW );
     if (SystemParametersInfoW( SPI_GETWORKAREA, 0, &current, 0 ) && !EqualRect( &current, &work ))
@@ -734,6 +737,20 @@ static BOOL keeps_fullscreen(HWND foreground)
     return tid == fullscreen_tid && pid != GetCurrentProcessId();
 }
 
+/* not topmost, and below the full-screen window: HWND_NOTOPMOST is the top of the non-topmost band, below the window when it is
+ * topmost, so only a non-topmost full-screen window needs the second step */
+static void lower_tray(void)
+{
+    HWND w;
+    BOOL below = FALSE;
+
+    if (!fullscreen_app || !IsWindow( fullscreen_hwnd )) return;
+    SetWindowPos( tray_window, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOREDRAW );
+    if (GetWindowLongW( fullscreen_hwnd, GWL_EXSTYLE ) & WS_EX_TOPMOST) return;
+    for (w = fullscreen_hwnd; w; w = GetWindow( w, GW_HWNDNEXT )) if (w == tray_window) { below = TRUE; break; }
+    if (!below) SetWindowPos( tray_window, fullscreen_hwnd, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE );
+}
+
 static void update_fullscreen_app(void)
 {
     HWND foreground = GetForegroundWindow();
@@ -751,10 +768,7 @@ static void update_fullscreen_app(void)
         fullscreen_app = TRUE;
         fullscreen_hwnd = foreground;
         fullscreen_tid = GetWindowThreadProcessId( foreground, NULL );
-        SetWindowPos( tray_window, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE );
-        /* HWND_NOTOPMOST is the top of the non-topmost band: below the full-screen window, whether it is topmost or not */
-        if (!(GetWindowLongW( foreground, GWL_EXSTYLE ) & WS_EX_TOPMOST))
-            SetWindowPos( tray_window, foreground, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE );
+        lower_tray();
     }
     else
     {
@@ -2286,6 +2300,14 @@ static LRESULT WINAPI shell_traywnd_proc( HWND hwnd, UINT msg, WPARAM wparam, LP
         update_fullscreen_app();
         return 0;
 
+    case WM_TRAY_RELOWER:
+        lower_tray();
+        return 0;
+
+    case WM_SHOWWINDOW:
+        if (wparam && fullscreen_app) PostMessageW( hwnd, WM_TRAY_RELOWER, 0, 0 );
+        break;
+
     case WM_DPICHANGED:
     {
         UINT dpi = HIWORD( wparam );
@@ -2740,7 +2762,10 @@ void initialize_systray( BOOL arg_using_root, BOOL arg_enable_shell, BOOL arg_sh
     {
         SetWinEventHook( EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, NULL, fullscreen_event, 0, 0, WINEVENT_OUTOFCONTEXT );
         SetWinEventHook( EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MINIMIZEEND, NULL, fullscreen_event, 0, 0, WINEVENT_OUTOFCONTEXT );
-        SetWinEventHook( EVENT_OBJECT_DESTROY, EVENT_OBJECT_LOCATIONCHANGE, NULL, fullscreen_event, 0, 0, WINEVENT_OUTOFCONTEXT );
+        /* three single events: the range 0x8001-0x800B would wake the shell for every progress bar and title change */
+        SetWinEventHook( EVENT_OBJECT_DESTROY, EVENT_OBJECT_DESTROY, NULL, fullscreen_event, 0, 0, WINEVENT_OUTOFCONTEXT );
+        SetWinEventHook( EVENT_OBJECT_HIDE, EVENT_OBJECT_HIDE, NULL, fullscreen_event, 0, 0, WINEVENT_OUTOFCONTEXT );
+        SetWinEventHook( EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_LOCATIONCHANGE, NULL, fullscreen_event, 0, 0, WINEVENT_OUTOFCONTEXT );
     }
 
     /* waylanddpi: start at the DPI of the taskbar's monitor; WM_DPICHANGED follows changes */

@@ -27,7 +27,7 @@
  * wex-winctl TITLE move X Y           SetWindowPos to X,Y (window rectangle, size kept)
  * wex-winctl TITLE grow DX DY         SetWindowPos larger by DX,DY at the same top left
  * wex-winctl TITLE place X Y DX DY    SetWindowPos to X,Y and larger by DX,DY at once
- * Build: x86_64-w64-mingw32-gcc -municode -O2 -o wex-winctl.exe scripts/wex-winctl.c -luser32 */
+ * Build: x86_64-w64-mingw32-gcc -municode -O2 -o wex-winctl.exe scripts/wex-winctl.c -luser32 -ladvapi32 */
 
 #define _WIN32_WINNT 0x0A00
 #include <windows.h>
@@ -63,6 +63,29 @@ int wmain( int argc, WCHAR **argv )
         ok = !!SendMessageTimeoutW( tray, WM_NULL, 0, 0, SMTO_NORMAL, 5000, &result );
         printf( "tray %s %lu ms\n", ok ? "answered" : "timeout", GetTickCount() - start );
         return ok ? 0 : 1;
+    }
+    if (argc >= 2 && (!wcscmp( argv[1], L"tray-hide" ) || !wcscmp( argv[1], L"tray-show" )))
+    {
+        /* the taskbar hidden and shown again, as do_hide_systray / do_show_systray do */
+        HWND tray = FindWindowW( L"Shell_TrayWnd", NULL );
+        if (!tray) { printf( "tray none\n" ); return 1; }
+        ShowWindow( tray, !wcscmp( argv[1], L"tray-hide" ) ? SW_HIDE : SW_SHOWNA );
+        printf( "tray %s\n", IsWindowVisible( tray ) ? "visible" : "hidden" );
+        return 0;
+    }
+    if (argc >= 4 && !wcscmp( argv[1], L"tray-setting" ))
+    {
+        /* tray-setting NAME 0|1: a taskbar setting (AutoHide, AlwaysOnTop) written as the properties dialog does, then
+         * WM_SETTINGCHANGE to the taskbar */
+        HWND tray = FindWindowW( L"Shell_TrayWnd", NULL );
+        HKEY key;
+        DWORD value = _wtoi( argv[3] );
+        if (RegCreateKeyExW( HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Taskbar", 0, NULL, 0,
+                             KEY_WRITE, NULL, &key, NULL )) return 1;
+        RegSetValueExW( key, argv[2], 0, REG_DWORD, (BYTE *)&value, sizeof(value) );
+        RegCloseKey( key );
+        if (tray) PostMessageW( tray, WM_SETTINGCHANGE, 0, 0 );
+        return tray ? 0 : 1;
     }
     if (argc >= 2 && (!wcscmp( argv[1], L"tray-z" ) || !wcscmp( argv[1], L"tray-activate" )))
     {

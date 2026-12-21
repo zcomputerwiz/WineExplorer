@@ -481,6 +481,24 @@ elif [ "$CASE" = fstaskbar ]; then
     expect topmost above "taskbar after leaving full screen"
     ctl "$t" $RESTORECMD >/dev/null; sleep 2
     ctl "$t" full >/dev/null; sleep $FSETTLE
+    # T3: the taskbar hidden and shown, an always-on-top / auto-hide change, while it is lowered: it stays lowered, and when the
+    # probe is on (COMP is the gdb wrapper of fullscreen-scanout-probe.sh) the output still reaches the scanout check afterwards
+    scans() { grep -ac TRYSCANOUT "$OUT/comp.log"; }
+    stay() {   # stay "step": lowered, and a scanout check after the step when the probe is on
+        local before=$1 what=$2
+        expect notopmost below "taskbar stays lowered: $what"
+        # a change nothing shows (the taskbar is under an opaque window) makes no frame: a pointer move does
+        WAYLAND_DISPLAY=wex-shell-0 "${VP:-/root/wex-vpointer}" 1280 800 move 600 300 sleep 100 move 610 310 sleep 100 move 620 320 sleep 300 >/dev/null 2>&1
+        if [ "$before" -gt 0 ] || [ "$(scans)" -gt 0 ]; then
+            if [ "$(scans)" -gt "$before" ]; then echo "PASS scanout check reached after: $what"
+            else RC=1; echo "FAIL no scanout check after: $what"; fi
+        fi
+    }
+    n=$(scans); ctl tray-hide >/dev/null; sleep 2; ctl tray-show >/dev/null; sleep $FSETTLE; stay $n "the taskbar hidden and shown"
+    n=$(scans); ctl tray-setting AlwaysOnTop 0 >/dev/null; sleep $FSETTLE; stay $n "always on top off"
+    ctl tray-setting AlwaysOnTop 1 >/dev/null; sleep 2
+    n=$(scans); ctl tray-setting AutoHide 1 >/dev/null; sleep $FSETTLE; stay $n "auto-hide on"
+    n=$(scans); ctl tray-setting AutoHide 0 >/dev/null; sleep $FSETTLE; stay $n "auto-hide off"
     ctl "$t" min >/dev/null; sleep $FSETTLE
     expect topmost above "taskbar after the full-screen window was minimized"
     ctl "$t" restore >/dev/null; sleep $FSETTLE
