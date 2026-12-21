@@ -1,8 +1,9 @@
 /*
  * WineExplorer Desktop Environment - Windows probe for BXSRV-12 (docs/DPAPI_SECRETS.md, section 8): what
  * CryptProtectData and CryptUnprotectData give across users, scopes, integrity levels, AppContainer and impersonation.
- * Build: x86_64-w64-mingw32-gcc -O1 -Wall -o dpapiprobe.exe bxsrv12-dpapi-probe.c -lcrypt32 -ladvapi32 -luserenv
- *        -lsecur32 -lnetapi32
+ * Build (reproducible: no PE time stamp, so the same toolchain gives the same bytes):
+ *   x86_64-w64-mingw32-gcc -O1 -Wall -Wl,--no-insert-timestamp -o dpapiprobe.exe dpapiprobe.c -lcrypt32 -ladvapi32
+ *   -luserenv -lsecur32 -lnetapi32
  *
  * Copyright 2026 WineExplorer Desktop Environment Project
  *
@@ -24,13 +25,18 @@
  * at the end; "cleanup" removes the folder.
  *
  * Usage (each step one job; A and B are two local accounts, A an administrator):
- *   dpapiprobe.exe setup            as A: makes the folder (users, Low and AppContainers may write), copies the exe
+ *   dpapiprobe.exe setup            as A: makes the shared folder (users, Low and AppContainers may add files and
+ *                                   change only their own), copies the exe there for the Low and AppContainer children
  *   dpapiprobe.exe as-a             as A, medium: measurements 1-3, 5 (A's side), output as-a.txt
  *   dpapiprobe.exe as-b             as B, medium: measurements 1-2 (B's side), output as-b.txt
- *   dpapiprobe.exe svc-run B-NAME   as A, elevated: installs and runs the SYSTEM service (measurements 2, 4, 6) with
- *                                   B-NAME (not logged on) for the S4U case, connects as A at three impersonation
- *                                   levels, deletes the service; output svc.txt
- *   dpapiprobe.exe cleanup          as A: deletes the folder
+ *   dpapiprobe.exe svc-run B-NAME   as A, elevated, from the staged copy (never the shared folder): copies itself into
+ *                                   a new administrators-only folder and runs from there a uniquely named LocalSystem
+ *                                   service (measurements 2, 4, 6) with B-NAME (not logged on, for the S4U case) and a
+ *                                   random pipe name as start arguments; connects as A at three impersonation levels
+ *                                   to that service's process only; waits for it to end; prints the service's output;
+ *                                   deletes the service and its folder. Each connection waits at most 30 s; a stop
+ *                                   request ends the service
+ *   dpapiprobe.exe cleanup          as A, elevated: deletes the shared folder
  *   dpapiprobe.exe child STEPS...   one process's steps, output to stdout: p:NAME (protect, user scope), pm:NAME
  *                                   (machine scope), u:NAME (unprotect), uv:NAME (with VERIFY_PROTECTION); used for
  *                                   the throwaway account T in measurements 7-10
@@ -51,7 +57,6 @@
 #include <string.h>
 
 #define DIR_W        L"C:\\ProgramData\\WexDpapiProbe"
-#define PIPE_W       L"\\\\.\\pipe\\WexDpapiProbe"
 #define TEST_DATA    "WexDpapiProbe test data"
 #ifndef CRYPTPROTECT_VERIFY_PROTECTION
 #define CRYPTPROTECT_VERIFY_PROTECTION 0x40
@@ -75,8 +80,12 @@ static void who(void)
     DWORD len, ac = 0;
     char *s;
 
-    if (!OpenThreadToken( GetCurrentThread(), TOKEN_QUERY, TRUE, &token ) &&
-        !OpenProcessToken( GetCurrentProcess(), TOKEN_QUERY, &token )) return;
+    if (!OpenThreadToken( GetCurrentThread(), TOKEN_QUERY, TRUE, &token ))
+    {
+        /* impersonating, but the token cannot be opened (anonymous): never fall back to the process's token */
+        if (GetLastError() != ERROR_NO_TOKEN) { fprintf( out, "  thread token not openable (error %lu)\n", GetLastError() ); return; }
+        if (!OpenProcessToken( GetCurrentProcess(), TOKEN_QUERY, &token )) return;
+    }
     if (GetTokenInformation( token, TokenUser, buf, sizeof(buf), &len ) &&
         ConvertSidToStringSidA( ((TOKEN_USER *)buf)->User.Sid, &s )) { fprintf( out, "  user=%s", s ); LocalFree( s ); }
     if (GetTokenInformation( token, TokenIntegrityLevel, buf, sizeof(buf), &len ) &&
@@ -108,23 +117,28 @@ static void prot( const char *name, BOOL machine )
     LocalFree( blob.pbData );
 }
 
-/* unprotects NAME.bin (made by this probe); VERIFY adds CRYPTPROTECT_VERIFY_PROTECTION */
-static void unprot( const char *name, BOOL verify )
+/* reads NAME.bin (made by this probe, at most SIZE bytes) from the shared folder */
+static BOOL load_blob( const char *name, BYTE *data, DWORD size, DWORD *got )
 {
-    BYTE data[4096];
-    DATA_BLOB in, plain = { 0 };
     WCHAR path[MAX_PATH];
     HANDLE file;
-    DWORD got = 0, err;
-    BOOL ok;
 
+    *got = 0;
     path_of( name, path );
     file = CreateFileW( path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL );
-    if (file == INVALID_HANDLE_VALUE) { fprintf( out, "unprot %s: no blob (open error %lu)\n", name, GetLastError() ); return; }
-    ReadFile( file, data, sizeof(data), &got, NULL );
+    if (file == INVALID_HANDLE_VALUE) { fprintf( out, "unprot %s: no blob (open error %lu)\n", name, GetLastError() ); return FALSE; }
+    ReadFile( file, data, size, got, NULL );
     CloseHandle( file );
-    in.cbData = got;
-    in.pbData = data;
+    return TRUE;
+}
+
+/* unprotects a blob in memory; VERIFY adds CRYPTPROTECT_VERIFY_PROTECTION */
+static void unprot_data( const char *name, BYTE *data, DWORD len, BOOL verify )
+{
+    DATA_BLOB in = { len, data }, plain = { 0 };
+    DWORD err;
+    BOOL ok;
+
     SetLastError( 0xdeadbeef );
     ok = CryptUnprotectData( &in, NULL, NULL, NULL, NULL,
                              CRYPTPROTECT_UI_FORBIDDEN | (verify ? CRYPTPROTECT_VERIFY_PROTECTION : 0), &plain );
@@ -134,6 +148,30 @@ static void unprot( const char *name, BOOL verify )
     if (ok) fprintf( out, " match=%d", plain.cbData == sizeof(TEST_DATA) && !memcmp( plain.pbData, TEST_DATA, plain.cbData ) );
     fprintf( out, "\n" );
     if (ok) { SecureZeroMemory( plain.pbData, plain.cbData ); LocalFree( plain.pbData ); }
+}
+
+/* unprotects NAME.bin (made by this probe) */
+static void unprot( const char *name, BOOL verify )
+{
+    BYTE data[4096];
+    DWORD got;
+
+    if (load_blob( name, data, sizeof(data), &got )) unprot_data( name, data, got, verify );
+}
+
+/* protects the test string in user scope and unprotects it again, in memory only (no file under impersonation) */
+static void roundtrip( const char *name )
+{
+    DATA_BLOB in = { sizeof(TEST_DATA), (BYTE *)TEST_DATA }, blob = { 0 };
+    DWORD err = 0;
+    BOOL ok;
+
+    ok = CryptProtectData( &in, L"wex", NULL, NULL, NULL, CRYPTPROTECT_UI_FORBIDDEN, &blob );
+    if (!ok) err = GetLastError();
+    fprintf( out, "prot %s scope=user (memory): %s err=%lu (0x%08lx)\n", name, ok ? "ok" : "FAILED", err, err );
+    if (!ok) return;
+    unprot_data( name, blob.pbData, blob.cbData, FALSE );
+    LocalFree( blob.pbData );
 }
 
 /* runs "exe child CMDS" (a list of prot/unprot steps) with a token or AppContainer attributes; output into out */
@@ -233,19 +271,22 @@ static void low_and_appcontainer( const char *low_cmds, const char *ac_cmds )
     DeleteAppContainerProfile( L"WexDpapiProbe" );
 }
 
-static BOOL open_out( const WCHAR *name )
+static BOOL open_out( const WCHAR *dir, const WCHAR *name )
 {
     WCHAR path[MAX_PATH];
 
-    swprintf( path, MAX_PATH, DIR_W L"\\%ls", name );
+    swprintf( path, MAX_PATH, L"%ls\\%ls", dir, name );
     swprintf( exe_copy, MAX_PATH, DIR_W L"\\dpapiprobe.exe" );
     return (out = _wfopen( path, L"w" )) != NULL;
 }
 
-/* the folder: SYSTEM, administrators, authenticated users and all AppContainers may write; low integrity may write */
+/* the shared folder: authenticated users and AppContainers may list it and add files (no subfolders, no deleting or
+ * renaming others' files), read every file and change only the files they created; SYSTEM and administrators full;
+ * low integrity may write. The SYSTEM service never runs from here (svc-run, R1) */
 static int do_setup(void)
 {
-    static const WCHAR sddl[] = L"D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FA;;;AU)(A;OICI;FA;;;AC)S:(ML;OICI;NW;;;LW)";
+    static const WCHAR sddl[] = L"D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;;0x1200ab;;;AU)(A;;0x1200ab;;;AC)"
+                                L"(A;OIIO;FA;;;CO)(A;OIIO;FRFX;;;AU)(A;OIIO;FRFX;;;AC)S:(ML;OICI;NW;;;LW)";
     SECURITY_ATTRIBUTES sa = { sizeof(sa), NULL, FALSE };
     WCHAR exe[MAX_PATH];
 
@@ -262,7 +303,7 @@ static int do_setup(void)
 
 static int do_as_a(void)
 {
-    if (!open_out( L"as-a.txt" )) return 1;
+    if (!open_out( DIR_W, L"as-a.txt" )) return 1;
     fprintf( out, "== A medium\n" );
     who();
     prot( "a_user", FALSE );
@@ -284,7 +325,7 @@ static int do_as_a(void)
 
 static int do_as_b(void)
 {
-    if (!open_out( L"as-b.txt" )) return 1;
+    if (!open_out( DIR_W, L"as-b.txt" )) return 1;
     fprintf( out, "== B medium\n" );
     who();
     unprot( "a_user", FALSE );                     /* 1 */
@@ -301,8 +342,9 @@ static int do_as_b(void)
 /* --- the SYSTEM service --- */
 
 static SERVICE_STATUS_HANDLE svc_handle;
-static SERVICE_STATUS svc_status = { SERVICE_WIN32_OWN_PROCESS, SERVICE_RUNNING, 0, 0, 0, 0, 0 };
-static char b_name[64];
+static SERVICE_STATUS svc_status = { SERVICE_WIN32_OWN_PROCESS, SERVICE_RUNNING, SERVICE_ACCEPT_STOP, 0, 0, 0, 0 };
+static HANDLE stop_event;
+static WCHAR svc_dir[MAX_PATH];
 
 static const char *level_name( SECURITY_IMPERSONATION_LEVEL l )
 {
@@ -310,47 +352,114 @@ static const char *level_name( SECURITY_IMPERSONATION_LEVEL l )
            l == SecurityImpersonation ? "impersonation" : l == SecurityDelegation ? "delegation" : "?";
 }
 
-/* one client connection: impersonate it, protect and unprotect in user scope */
-static void serve_one( HANDLE pipe, const char *label )
+/* prints the impersonation level of the thread's token; SID (optional) receives the token's user */
+static void print_level( char *sid, size_t sid_len )
 {
-    char byte = 0, tag[64];
-    DWORD got;
     HANDLE token;
     SECURITY_IMPERSONATION_LEVEL level = 0;
-    DWORD len;
+    BYTE buf[512];
+    DWORD len, err;
+    char *s;
 
-    fprintf( out, "== pipe client (%s)\n", label );
-    if (!ConnectNamedPipe( pipe, NULL ) && GetLastError() != ERROR_PIPE_CONNECTED)
-    { fprintf( out, "connect error %lu\n", GetLastError() ); return; }
-    ReadFile( pipe, &byte, 1, &got, NULL );        /* the client's byte: impersonation needs a read first */
-    if (!ImpersonateNamedPipeClient( pipe )) fprintf( out, "impersonate error %lu\n", GetLastError() );
-    else
+    if (sid) sid[0] = 0;
+    if (!OpenThreadToken( GetCurrentThread(), TOKEN_QUERY, TRUE, &token ))
     {
-        if (OpenThreadToken( GetCurrentThread(), TOKEN_QUERY, TRUE, &token ))
-        {
-            GetTokenInformation( token, TokenImpersonationLevel, &level, sizeof(level), &len );
-            fprintf( out, "  level=%s\n", level_name( level ) );
-            CloseHandle( token );
-        }
-        else fprintf( out, "  thread token error %lu\n", GetLastError() );
-        who();
-        snprintf( tag, sizeof(tag), "svc_imp_%s", label );
-        prot( tag, FALSE );
-        unprot( tag, FALSE );
-        unprot( "a_user", FALSE );
-        RevertToSelf();
+        err = GetLastError();
+        if (err == ERROR_CANT_OPEN_ANONYMOUS) fprintf( out, "  level=anonymous (token not openable)\n" );
+        else fprintf( out, "  thread token error %lu\n", err );
+        return;
     }
-    WriteFile( pipe, &byte, 1, &got, NULL );
-    FlushFileBuffers( pipe );
-    DisconnectNamedPipe( pipe );
+    if (GetTokenInformation( token, TokenImpersonationLevel, &level, sizeof(level), &len ))
+        fprintf( out, "  level=%s\n", level_name( level ) );
+    if (sid && GetTokenInformation( token, TokenUser, buf, sizeof(buf), &len ) &&
+        ConvertSidToStringSidA( ((TOKEN_USER *)buf)->User.Sid, &s ))
+    {
+        snprintf( sid, sid_len, "%s", s );
+        LocalFree( s );
+    }
+    CloseHandle( token );
 }
 
-/* 4: a token of B, who is not logged on (S4U: no password, profile not loaded), impersonated */
-static void s4u_b(void)
+/* whether HKEY_USERS\<SID> is loaded (open only, nothing read); called as SYSTEM, not impersonating */
+static void hive_state( const char *label, const char *sid )
+{
+    HKEY key;
+    LONG r;
+
+    if (!sid || !sid[0]) { fprintf( out, "  hive of %s: SID unknown\n", label ); return; }
+    r = RegOpenKeyExA( HKEY_USERS, sid, 0, KEY_QUERY_VALUE, &key );
+    if (!r) { fprintf( out, "  hive of %s (%s): loaded\n", label, sid ); RegCloseKey( key ); }
+    else fprintf( out, "  hive of %s (%s): not loaded (error %ld)\n", label, sid, r );
+}
+
+/* completes an overlapped pipe operation whose call returned OK: TRUE once it is done, FALSE after 30 s or a stop */
+static BOOL finish_io( HANDLE pipe, OVERLAPPED *ov, BOOL ok, DWORD *got )
+{
+    HANDLE waits[2] = { ov->hEvent, stop_event };
+    DWORD dummy, err;
+
+    if (!got) got = &dummy;
+    if (ok) return GetOverlappedResult( pipe, ov, got, FALSE );
+    err = GetLastError();
+    if (err == ERROR_PIPE_CONNECTED) return TRUE;
+    if (err != ERROR_IO_PENDING) return FALSE;
+    if (WaitForMultipleObjects( 2, waits, FALSE, 30000 ) == WAIT_OBJECT_0)
+        return GetOverlappedResult( pipe, ov, got, FALSE );
+    CancelIoEx( pipe, ov );
+    GetOverlappedResult( pipe, ov, got, TRUE );
+    SetLastError( WAIT_TIMEOUT );
+    return FALSE;
+}
+
+static BOOL stopping(void)
+{
+    return WaitForSingleObject( stop_event, 0 ) == WAIT_OBJECT_0;
+}
+
+/* one client connection: impersonate it, protect and unprotect in memory, unprotect A's user blob from memory */
+static void serve_one( HANDLE pipe, const char *label, BYTE *a_user, DWORD a_user_len )
+{
+    OVERLAPPED ov;
+    char byte = 0, tag[64], sid[128];
+    DWORD got = 0;
+
+    fprintf( out, "== pipe client (%s)\n", label );
+    memset( &ov, 0, sizeof(ov) );
+    if (!(ov.hEvent = CreateEventW( NULL, TRUE, FALSE, NULL ))) { fprintf( out, "event error %lu\n", GetLastError() ); return; }
+    if (!finish_io( pipe, &ov, ConnectNamedPipe( pipe, &ov ), NULL ))
+    {
+        fprintf( out, "connect error %lu\n", GetLastError() );
+        CloseHandle( ov.hEvent );
+        return;
+    }
+    /* the client's byte: impersonation needs a read first */
+    if (!finish_io( pipe, &ov, ReadFile( pipe, &byte, 1, NULL, &ov ), &got ) || got != 1)
+        fprintf( out, "read error %lu\n", GetLastError() );
+    else if (!ImpersonateNamedPipeClient( pipe )) fprintf( out, "impersonate error %lu\n", GetLastError() );
+    else
+    {
+        print_level( sid, sizeof(sid) );
+        who();
+        snprintf( tag, sizeof(tag), "svc_imp_%s", label );
+        roundtrip( tag );
+        if (a_user) unprot_data( "a_user (from memory)", a_user, a_user_len, FALSE );
+        RevertToSelf();
+        hive_state( "the client", sid );            /* M2: whether A's profile is loaded */
+        finish_io( pipe, &ov, WriteFile( pipe, &byte, 1, NULL, &ov ), &got );
+        FlushFileBuffers( pipe );
+    }
+    DisconnectNamedPipe( pipe );
+    CloseHandle( ov.hEvent );
+}
+
+/* 4: a token of B, who is not logged on (S4U: no password), impersonated */
+static void s4u_b( const WCHAR *name )
 {
     struct { MSV1_0_LOGON_SUBMIT_TYPE type; ULONG flags; UNICODE_STRING upn, domain; WCHAR buf[160]; } logon;
-    WCHAR name[64], computer[MAX_COMPUTERNAME_LENGTH + 1];
-    DWORD clen = ARRAYSIZE(computer), pkg;
+    WCHAR computer[MAX_COMPUTERNAME_LENGTH + 1], domain_name[256];
+    DWORD clen = ARRAYSIZE(computer), pkg, sid_size = SECURITY_MAX_SID_SIZE, dlen = ARRAYSIZE(domain_name);
+    BYTE sid_buf[SECURITY_MAX_SID_SIZE];
+    SID_NAME_USE use;
     HANDLE lsa, token = NULL;
     LSA_STRING origin = { 8, 9, (char *)"WexProbe" }, pkg_name;
     TOKEN_SOURCE source = { "WexProbe", { 0, 0 } };
@@ -360,11 +469,20 @@ static void s4u_b(void)
     QUOTA_LIMITS limits;
     NTSTATUS st, sub;
     LSA_OPERATIONAL_MODE mode;
-    char pkg_str[] = MSV1_0_PACKAGE_NAME;
+    char pkg_str[] = MSV1_0_PACKAGE_NAME, sid[128] = "";
+    char *s;
 
     fprintf( out, "== S4U token of B (not logged on)\n" );
-    if (!b_name[0]) { fprintf( out, "no B name\n" ); return; }
-    MultiByteToWideChar( CP_ACP, 0, b_name, -1, name, ARRAYSIZE(name) );
+    if (!name || !name[0] || wcslen( name ) >= 64) { fprintf( out, "no B name\n" ); return; }
+    /* R4: is B's hive loaded before the logon? */
+    if (LookupAccountNameW( NULL, name, sid_buf, &sid_size, domain_name, &dlen, &use ) &&
+        ConvertSidToStringSidA( sid_buf, &s ))
+    {
+        snprintf( sid, sizeof(sid), "%s", s );
+        LocalFree( s );
+    }
+    else fprintf( out, "  lookup of B error %lu\n", GetLastError() );
+    hive_state( "B before the logon", sid );
     GetComputerNameW( computer, &clen );
     memset( &logon, 0, sizeof(logon) );
     logon.type = MsV1_0S4ULogon;
@@ -385,122 +503,189 @@ static void s4u_b(void)
     if (st) { fprintf( out, "S4U logon error 0x%08lx sub 0x%08lx\n", st, sub ); goto done; }
     if (profile) LsaFreeReturnBuffer( profile );
     if (!ImpersonateLoggedOnUser( token )) { fprintf( out, "impersonate error %lu\n", GetLastError() ); goto done; }
+    print_level( NULL, 0 );                         /* R4: impersonation, or identification (then = measurement 6) */
     who();
-    prot( "svc_s4u_b", FALSE );
-    unprot( "svc_s4u_b", FALSE );
+    roundtrip( "svc_s4u_b" );
     RevertToSelf();
+    hive_state( "B after the S4U logon", sid );
 done:
     if (token) CloseHandle( token );
     LsaDeregisterLogonProcess( lsa );
 }
 
-static void WINAPI svc_ctrl( DWORD code ) { (void)code; }
+static void WINAPI svc_ctrl( DWORD code )
+{
+    if (code != SERVICE_CONTROL_STOP) return;
+    svc_status.dwCurrentState = SERVICE_STOP_PENDING;
+    svc_status.dwWaitHint = 35000;
+    SetServiceStatus( svc_handle, &svc_status );
+    SetEvent( stop_event );
+}
 
+/* argv: service name, B's account name, the pipe's name (both chosen by svc-run) */
 static void WINAPI svc_main( DWORD argc, WCHAR **argv )
 {
     static const char *labels[] = { "impersonation", "identification", "anonymous" };
-    WCHAR args_path[MAX_PATH];
     SECURITY_ATTRIBUTES sa = { sizeof(sa), NULL, FALSE };
-    HANDLE pipe, f;
-    DWORD got = 0;
+    BYTE a_user[4096];
+    DWORD a_user_len = 0;
+    HANDLE pipe;
+    WCHAR *slash;
     int i;
 
+    stop_event = CreateEventW( NULL, TRUE, FALSE, NULL );
     svc_handle = RegisterServiceCtrlHandlerW( L"", svc_ctrl );
     SetServiceStatus( svc_handle, &svc_status );
-    if (open_out( L"svc.txt" ))
+    /* R1: output only into the service's own folder (administrators and SYSTEM only), next to this exe */
+    GetModuleFileNameW( NULL, svc_dir, MAX_PATH );
+    if ((slash = wcsrchr( svc_dir, '\\' ))) *slash = 0;
+    if (stop_event && argc == 3 && wcslen( argv[1] ) < 64 && wcslen( argv[2] ) < 96 &&
+        !wcsncmp( argv[2], L"\\\\.\\pipe\\WexDpapiProbe-", 23 ) && open_out( svc_dir, L"svc.txt" ))
     {
         fprintf( out, "== SYSTEM, no impersonation\n" );
         who();
-        unprot( "a_mach", FALSE );                 /* 2: SYSTEM and A's machine blob */
+        unprot( "a_mach", FALSE );                 /* 2: SYSTEM and A's machine blob (shared folder, read only) */
         unprot( "a_user", FALSE );                 /* SYSTEM and A's user blob */
-        prot( "svc_system", FALSE );
-        unprot( "svc_system", FALSE );
+        roundtrip( "svc_system" );
+        if (!load_blob( "a_user", a_user, sizeof(a_user), &a_user_len )) a_user_len = 0;
         fflush( out );
-        swprintf( args_path, MAX_PATH, DIR_W L"\\svc-args.txt" );
-        if ((f = CreateFileW( args_path, GENERIC_READ, 0, NULL, OPEN_EXISTING, 0, NULL )) != INVALID_HANDLE_VALUE)
-        {
-            ReadFile( f, b_name, sizeof(b_name) - 1, &got, NULL );
-            b_name[got] = 0;
-            b_name[strcspn( b_name, "\r\n" )] = 0;
-            CloseHandle( f );
-        }
-        /* 6: authenticated users may connect */
-        ConvertStringSecurityDescriptorToSecurityDescriptorW( L"D:(A;;GA;;;SY)(A;;GRGW;;;AU)", SDDL_REVISION_1,
+        /* 6: only SYSTEM and administrators (the client is A, elevated); first instance, random name (R2) */
+        ConvertStringSecurityDescriptorToSecurityDescriptorW( L"D:P(A;;GA;;;SY)(A;;GRGW;;;BA)", SDDL_REVISION_1,
                                                               &sa.lpSecurityDescriptor, NULL );
-        pipe = CreateNamedPipeW( PIPE_W, PIPE_ACCESS_DUPLEX, PIPE_TYPE_BYTE | PIPE_WAIT, 1, 64, 64, 0, &sa );
+        pipe = CreateNamedPipeW( argv[2], PIPE_ACCESS_DUPLEX | FILE_FLAG_FIRST_PIPE_INSTANCE | FILE_FLAG_OVERLAPPED,
+                                 PIPE_TYPE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS, 1, 64, 64, 0, &sa );
         if (pipe == INVALID_HANDLE_VALUE) fprintf( out, "pipe error %lu\n", GetLastError() );
         else
         {
-            for (i = 0; i < 3; i++) { serve_one( pipe, labels[i] ); fflush( out ); }
+            for (i = 0; i < 3 && !stopping(); i++)
+            {
+                serve_one( pipe, labels[i], a_user_len ? a_user : NULL, a_user_len );
+                fflush( out );
+            }
             CloseHandle( pipe );
         }
-        s4u_b();
-        fprintf( out, "done\n" );
+        LocalFree( sa.lpSecurityDescriptor );
+        SecureZeroMemory( a_user, sizeof(a_user) );
+        if (!stopping()) s4u_b( argv[1] );
+        fprintf( out, "%s\n", stopping() ? "stopped" : "done" );
         fclose( out );
     }
     svc_status.dwCurrentState = SERVICE_STOPPED;
     SetServiceStatus( svc_handle, &svc_status );
 }
 
-static void client( const char *level )
+static void client( const char *level, const WCHAR *pipe_name, DWORD svc_pid )
 {
     DWORD sqos = SECURITY_SQOS_PRESENT | (!strcmp( level, "identification" ) ? SECURITY_IDENTIFICATION :
                                           !strcmp( level, "anonymous" ) ? SECURITY_ANONYMOUS : SECURITY_IMPERSONATION);
     HANDLE pipe = INVALID_HANDLE_VALUE;
     char byte = 1;
-    DWORD got;
+    DWORD got, pid = 0;
     int i;
 
     for (i = 0; i < 100 && pipe == INVALID_HANDLE_VALUE; i++)
     {
-        pipe = CreateFileW( PIPE_W, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING, sqos, NULL );
-        if (pipe == INVALID_HANDLE_VALUE) { WaitNamedPipeW( PIPE_W, 200 ); Sleep( 100 ); }
+        pipe = CreateFileW( pipe_name, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING, sqos, NULL );
+        if (pipe == INVALID_HANDLE_VALUE) { WaitNamedPipeW( pipe_name, 200 ); Sleep( 100 ); }
     }
     if (pipe == INVALID_HANDLE_VALUE) { printf( "client %s: open error %lu\n", level, GetLastError() ); return; }
+    /* R2: write nothing unless the server is the service's process */
+    if (!GetNamedPipeServerProcessId( pipe, &pid ) || pid != svc_pid)
+    {
+        printf( "client %s: pipe server pid %lu is not the service's %lu: not used\n", level, pid, svc_pid );
+        CloseHandle( pipe );
+        return;
+    }
     WriteFile( pipe, &byte, 1, &got, NULL );
     ReadFile( pipe, &byte, 1, &got, NULL );        /* the service's answer: it is done with this connection */
     CloseHandle( pipe );
     printf( "client %s: done\n", level );
 }
 
-/* as A elevated: a uniquely named service running this exe as LocalSystem; three clients; the service deleted */
+/* as A elevated, from the staged copy: copies this exe into a new administrators-only folder, runs it there as a
+ * uniquely named LocalSystem service with B's name and a random pipe name as start arguments, connects three
+ * clients, waits for the service process to end, prints its output, deletes the service and the folder */
 static int do_svc_run( const char *b )
 {
     static const char *levels[] = { "impersonation", "identification", "anonymous" };
-    WCHAR name[64], cmd[MAX_PATH + 16], args_path[MAX_PATH];
-    SC_HANDLE scm, svc;
+    static const WCHAR svc_sddl[] = L"D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)";
+    SECURITY_ATTRIBUTES sa = { sizeof(sa), NULL, FALSE };
+    WCHAR name[64], pipe_name[96], cmd[MAX_PATH + 16], exe[MAX_PATH], svc_exe[MAX_PATH], txt[MAX_PATH], bw[64];
+    const WCHAR *args[2] = { bw, pipe_name };
+    SERVICE_STATUS_PROCESS ssp;
     SERVICE_STATUS st;
-    HANDLE f;
-    DWORD done;
+    SC_HANDLE scm, svc;
+    HANDLE proc = NULL, f;
+    ULONG rnd[4];
+    DWORD needed, got, svc_pid = 0;
+    char buf[4096];
     int i;
 
-    swprintf( exe_copy, MAX_PATH, DIR_W L"\\dpapiprobe.exe" );
-    swprintf( args_path, MAX_PATH, DIR_W L"\\svc-args.txt" );
-    if ((f = CreateFileW( args_path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL )) != INVALID_HANDLE_VALUE)
-    { WriteFile( f, b, strlen( b ), &done, NULL ); CloseHandle( f ); }
-    swprintf( name, ARRAYSIZE(name), L"WexDpapiProbe%08lx", GetTickCount() ^ GetCurrentProcessId() );
-    swprintf( cmd, ARRAYSIZE(cmd), L"\"%ls\" svc", exe_copy );
-    if (!(scm = OpenSCManagerW( NULL, NULL, SC_MANAGER_CREATE_SERVICE ))) { printf( "scm error %lu\n", GetLastError() ); return 1; }
+    if (!b[0] || strlen( b ) >= ARRAYSIZE(bw)) { printf( "bad B name\n" ); return 2; }
+    MultiByteToWideChar( CP_ACP, 0, b, -1, bw, ARRAYSIZE(bw) );
+    if (!RtlGenRandom( rnd, sizeof(rnd) )) { printf( "random error\n" ); return 1; }
+    swprintf( svc_dir, MAX_PATH, L"C:\\ProgramData\\WexDpapiProbeSvc-%08lx", rnd[0] );
+    swprintf( pipe_name, ARRAYSIZE(pipe_name), L"\\\\.\\pipe\\WexDpapiProbe-%08lx%08lx", rnd[1], rnd[2] );
+    swprintf( name, ARRAYSIZE(name), L"WexDpapiProbe%08lx", rnd[3] );
+    if (!ConvertStringSecurityDescriptorToSecurityDescriptorW( svc_sddl, SDDL_REVISION_1, &sa.lpSecurityDescriptor, NULL ))
+    { printf( "sddl error %lu\n", GetLastError() ); return 1; }
+    /* a new folder only: one that already exists may be someone else's */
+    if (!CreateDirectoryW( svc_dir, &sa )) { printf( "svc folder error %lu\n", GetLastError() ); return 1; }
+    LocalFree( sa.lpSecurityDescriptor );
+    GetModuleFileNameW( NULL, exe, MAX_PATH );
+    swprintf( svc_exe, MAX_PATH, L"%ls\\dpapiprobe.exe", svc_dir );
+    swprintf( txt, MAX_PATH, L"%ls\\svc.txt", svc_dir );
+    if (!CopyFileW( exe, svc_exe, TRUE )) { printf( "copy error %lu\n", GetLastError() ); goto remove_dir; }
+    swprintf( cmd, ARRAYSIZE(cmd), L"\"%ls\" svc", svc_exe );
+    if (!(scm = OpenSCManagerW( NULL, NULL, SC_MANAGER_CREATE_SERVICE ))) { printf( "scm error %lu\n", GetLastError() ); goto remove_dir; }
     svc = CreateServiceW( scm, name, name, SERVICE_ALL_ACCESS, SERVICE_WIN32_OWN_PROCESS, SERVICE_DEMAND_START,
                           SERVICE_ERROR_IGNORE, cmd, NULL, NULL, NULL, NULL, NULL );
-    if (!svc) { printf( "create service error %lu\n", GetLastError() ); CloseServiceHandle( scm ); return 1; }
+    if (!svc) { printf( "create service error %lu\n", GetLastError() ); CloseServiceHandle( scm ); goto remove_dir; }
     printf( "service %ls created\n", name );
-    if (!StartServiceW( svc, 0, NULL )) printf( "start error %lu\n", GetLastError() );
+    if (!StartServiceW( svc, 2, args )) printf( "start error %lu\n", GetLastError() );
     else
     {
-        for (i = 0; i < 3; i++) client( levels[i] );
-        for (i = 0; i < 300; i++)
+        for (i = 0; i < 150; i++)                   /* the service's process id, for the clients' check (R2) */
+        {
+            if (QueryServiceStatusEx( svc, SC_STATUS_PROCESS_INFO, (BYTE *)&ssp, sizeof(ssp), &needed ) &&
+                ssp.dwProcessId && ssp.dwCurrentState != SERVICE_START_PENDING) { svc_pid = ssp.dwProcessId; break; }
+            Sleep( 200 );
+        }
+        if (svc_pid) proc = OpenProcess( SYNCHRONIZE, FALSE, svc_pid );
+        printf( "service pid %lu\n", svc_pid );
+        for (i = 0; i < 3 && svc_pid; i++) client( levels[i], pipe_name, svc_pid );
+        for (i = 0; i < 600; i++)                  /* up to 120 s: three 30 s connection limits and the S4U case */
         {
             if (QueryServiceStatus( svc, &st ) && st.dwCurrentState == SERVICE_STOPPED) break;
             Sleep( 200 );
         }
-        printf( "service state %lu\n", st.dwCurrentState );
+        if (st.dwCurrentState != SERVICE_STOPPED)   /* R3: a stop ends it within its 30 s wait */
+        {
+            printf( "service still running: stop sent\n" );
+            ControlService( svc, SERVICE_CONTROL_STOP, &st );
+        }
+        if (proc)
+        {
+            printf( "service process %s\n", WaitForSingleObject( proc, 45000 ) == WAIT_OBJECT_0 ? "ended" : "STILL RUNNING" );
+            CloseHandle( proc );
+        }
     }
-    ControlService( svc, SERVICE_CONTROL_STOP, &st );
     printf( "delete %s\n", DeleteService( svc ) ? "ok" : "FAILED" );
     CloseServiceHandle( svc );
     CloseServiceHandle( scm );
-    DeleteFileW( args_path );
+    /* the service's output goes to stdout: nothing is written into the shared folder */
+    if ((f = CreateFileW( txt, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL )) != INVALID_HANDLE_VALUE)
+    {
+        printf( "---- svc.txt\n" );
+        while (ReadFile( f, buf, sizeof(buf), &got, NULL ) && got) fwrite( buf, 1, got, stdout );
+        printf( "---- end of svc.txt\n" );
+        CloseHandle( f );
+    }
+    else printf( "no svc.txt (error %lu)\n", GetLastError() );
+    DeleteFileW( txt );
+remove_dir:
+    DeleteFileW( svc_exe );
+    printf( "svc folder removed: %s\n", RemoveDirectoryW( svc_dir ) ? "ok" : "FAILED" );
     return 0;
 }
 
