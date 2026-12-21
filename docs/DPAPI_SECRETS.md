@@ -2,7 +2,8 @@
 
 # One secret per user and one per machine for CryptProtectData (BXSRV-12 design note)
 
-Status: draft 2, 2026-12-21, for the Session 0 reviewer's re-review. Draft 1 (c533492a) got CHANGES: C1 keyed MAC,
+Status: draft 2, 2026-12-21, **GO for the design** from the Session 0 reviewer (notes folded in); waiting for the
+owner's O1 and the Windows measurements before code. Draft 1 (c533492a) got CHANGES: C1 keyed MAC,
 C2 impersonation level, C3 fallback by configuration, C4 atomic creation; answers and notes N1-N4 folded in (listed
 at the end). No code yet. Base: Wine development 8a4efed1, WE master
 2788fb9e. Facts about our system are cited from our own docs and code; Windows behaviour is from Microsoft's public
@@ -95,7 +96,11 @@ Who can reach what:
 ### 4.2 Where the key is made: the server, never the secret in a process
 
 A new request `get_protect_key` (scope: user or machine; in: the blob's salt and secret id, or "new"; out: a 32-byte
-key and the secret id). The server answers with `HMAC-SHA256(secret, "WineDPAPI1" || scope || salt)`. When the
+key, the secret id and, for "new", the salt). The server answers with
+`HMAC-SHA256(secret, "WineDPAPI1" || scope || salt)`, the scope a fixed-width 32-bit field and the salt exactly 16
+bytes; any other length is refused. **For "new" the server draws the salt itself** (`getrandom`) and returns it with
+the key, so every `CryptProtectData` call gets a fresh salt from a CSPRNG in one place; a salt is never derived or
+reused. This is what makes every encryption key single-use, which the zero IV of 4.4 requires. When the
 secret id in the request is not the current file's (another user's blob, a re-created account, a deleted secret), the
 server returns the error, not a key (N3), so crypt32 reports the Windows error rather than a misleading
 `NTE_BAD_DATA`.
@@ -136,15 +141,20 @@ registry) then open for SYSTEM and for every administrator alike, which is what 
 - New blobs: `info0` becomes `"Wine Crypt32 v2"`, `info1` carries the scope and the 16-byte secret id, the cipher is
   AES-256-CBC (`CALG_AES_256`, `MS_ENH_RSA_AES_PROV`), as Windows 7 and later use AES-256 and SHA-512.
 - **Keys (C1), exactly:** with `K` the server's 32-byte key and `E` the optional entropy (empty if none),
-  `K_enc = HMAC-SHA-512(K, "enc" || E)` truncated to 32 bytes, imported as the AES-256 key (`CryptImportKey`, a
-  `PLAINTEXTKEYBLOB`, no `CryptDeriveKey`; the key is new for every blob, since the salt is random, so CBC with the
-  provider's zero IV is safe), and `K_mac = HMAC-SHA-512(K, "mac" || E)`, 64 bytes. The entropy never
+  `K_enc = HMAC-SHA-512(K, "enc" || E)` truncated to 32 bytes, is the AES-256 key (given to
+  bcrypt as is, no `CryptDeriveKey`). **Requirement:** a `K_enc` encrypts exactly one message; it is new for
+  every blob because the server's salt is (4.2). Under that requirement an explicit all-zero CBC IV is safe (an IV
+  needs to be unique per key only), and the MAC is checked before decrypting, so padding errors leak nothing. And `K_mac = HMAC-SHA-512(K, "mac" || E)`, 64 bytes. The entropy never
   leaves the process.
 - **MAC (C1): encrypt-then-MAC.** `HMAC-SHA-512(K_mac, every serialized byte from count0/info0 to the end of the
   ciphertext)`, covering info0, info1 (scope and secret id), the description, the algorithm ids and lengths, the salt
   and the ciphertext; stored as the blob's last field; checked with a constant-time compare **before** decrypting.
   Today's "fingerprint" (`protectdata.c:877-917`, an unkeyed SHA-1 of the plaintext, stored in clear) is gone from
   v2: it lets anyone with a blob test guesses of a short secret offline.
+- Primitives through bcrypt, which crypt32 already imports: HMAC-SHA-512 with `BCRYPT_ALG_HANDLE_HMAC_FLAG` and the
+  key given to `BCryptCreateHash`, AES-256-CBC with `BCryptEncrypt`/`BCryptDecrypt` and an explicit all-zero IV
+  argument (rsaenh has no HMAC key import for a 64-byte key, and its IV is implicit). `CALG_AES_256` and
+  `CALG_SHA_512` stay in the blob as labels.
 - `CRYPTPROTECT_LOCAL_MACHINE` selects the machine scope; `CRYPTPROTECT_UI_FORBIDDEN` and `CRYPTPROTECT_AUDIT` stay
   ignored as today.
 - Errors: a blob whose secret id is not the caller's (another user, a re-created account, a deleted secret) fails with
@@ -219,7 +229,10 @@ reachable from services, `ssh` logons or session 0), O4.
   Bob's uid (`E1_S_STANDARD_USERS.md:149, 154`).
 - **O3, old blobs.** (a) Read forever, re-protect when programs save, rsaenh re-saves at load. (b) Stop reading them
   after a release. **Recommend (a)**.
-- **O4, B72.** **Recommend** DPAPI for the token cache now, the Secret Service later as an option.
+- **O4, B72.** **Recommend** DPAPI for the token cache once v2 has shipped, the Secret Service later as an option.
+
+Order: O1 changes what a secret file holds and how it is unwrapped, so it is the owner's call **before** the server
+part is written; O2-O4 do not change the format and can follow. The measurements of section 8 come first too.
 
 ## 8. Measurements before code (Windows lab VM, test data only)
 
@@ -255,6 +268,9 @@ file; a tampered byte anywhere from info0 to the ciphertext fails the MAC; the s
   prefix; the SYSTEM divergence is deliberate and tested (2, 4.2, 9). (4) O2 (a) follows from (3). Notes: N1 forgeable
   old blobs, a switch to stop reading them, best-effort re-save (4.6); N2 per-prefix secrets (4.7); N3 the server
   returns an error for a wrong secret id (4.2); N4 B72 only after v2 ships (6).
+- Draft 2 (ba38ff5e), Session 0 reviewer, 2026-12-21: **GO for the design.** Zero IV safe as a stated requirement
+  (single-use keys; the server draws the salt for "new", 4.2, 4.4). Implementation notes folded in: bcrypt primitives
+  (4.4), fixed-width scope and exact salt length (4.2), O4 matches section 6, O1 and the measurements before code (7).
 
 ## Sources
 
