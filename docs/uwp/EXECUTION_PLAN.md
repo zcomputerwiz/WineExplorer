@@ -229,6 +229,8 @@ native tool here, so use its existing MCP stdio protocol through Node. CLI
 version 1.5.4 returned READY in job `d2781531` with model
 `gemini-3.8-flash-high`. No reinstall or provider/model substitution is needed.
 
+Superseded 2026-12-21: the current Gemini models are in `docs/TOOLING.md` (Helium
+preferred, Neon mid, Carbon top); 3.8 Flash and Argon are no longer offered.
 User execution policy (2026-11-11): use Gemini 3.8 Flash while quota remains;
 if its quota is exhausted, switch Antigravity to `gemini-4-argon-high` (verified
 in the installed CLI's model list). Inspect per-job token/cache usage and
