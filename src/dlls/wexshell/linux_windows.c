@@ -86,6 +86,7 @@ struct linux_window
     SIZE   min_size, max_size;
     BOOL   fullscreen;
     BOOL   born_fullscreen;   /* the native was full screen before it had a host (BINT-26): it has no windowed rectangle yet */
+    BOOL   born_maximized;    /* the same for a native that was maximized before it had a host */
     LONG   saved_style;
     RECT   saved_rect;
     HICON  icon, small_icon;
@@ -300,6 +301,20 @@ static BOOL fills_output( const struct linux_window *lw )
     return lw->fullscreen || IsZoomed( lw->host );
 }
 
+/* The rectangle a window gets that was made with CW_USEDEFAULT (win32u): a cascade position on the monitor's work area, and 3/4
+ * of the work area's size less the offset of that position. What a native that was full screen or maximized before it had a
+ * host leaves to: it never had a window of its own (BINT-26) */
+static void default_window_rect( HWND host, RECT *rect )
+{
+    MONITORINFO monitor = { sizeof(monitor) };
+    int step = GetSystemMetrics( SM_CYCAPTION ) + GetSystemMetrics( SM_CYSIZEFRAME );
+
+    GetMonitorInfoW( MonitorFromWindow( host, MONITOR_DEFAULTTONEAREST ), &monitor );
+    SetRect( rect, monitor.rcWork.left + step, monitor.rcWork.top + step, 0, 0 );
+    rect->right = rect->left + (monitor.rcWork.right - monitor.rcWork.left) * 3 / 4 - step;
+    rect->bottom = rect->top + (monitor.rcWork.bottom - monitor.rcWork.top) * 3 / 4 - step;
+}
+
 static void set_fullscreen( struct linux_window *lw, BOOL fullscreen )
 {
     MONITORINFO info = { sizeof(info) };
@@ -319,14 +334,8 @@ static void set_fullscreen( struct linux_window *lw, BOOL fullscreen )
             /* the host was made at the native's full-screen size: leaving has no windowed rectangle to go back to, so the
              * CW_USEDEFAULT rule of win32u: a cascade position on the monitor's work area, and 3/4 of the work area's
              * size less the offset of that position (BINT-26) */
-            MONITORINFO monitor = { sizeof(monitor) };
-            int step = GetSystemMetrics( SM_CYCAPTION ) + GetSystemMetrics( SM_CYSIZEFRAME );
-
             lw->born_fullscreen = FALSE;
-            GetMonitorInfoW( MonitorFromWindow( lw->host, MONITOR_DEFAULTTONEAREST ), &monitor );
-            SetRect( &lw->saved_rect, monitor.rcWork.left + step, monitor.rcWork.top + step, 0, 0 );
-            lw->saved_rect.right = lw->saved_rect.left + (monitor.rcWork.right - monitor.rcWork.left) * 3 / 4 - step;
-            lw->saved_rect.bottom = lw->saved_rect.top + (monitor.rcWork.bottom - monitor.rcWork.top) * 3 / 4 - step;
+            default_window_rect( lw->host, &lw->saved_rect );
         }
         GetMonitorInfoW( MonitorFromWindow( lw->host, MONITOR_DEFAULTTONEAREST ), &info );
         lw->fullscreen = TRUE; SetPropW( lw->host, WEX_FULLSCREEN_HOST_PROP, (HANDLE)1 );   /* wexhost leaves SC_RESTORE and SC_MAXIMIZE to the shell */
@@ -357,14 +366,35 @@ static void set_fullscreen( struct linux_window *lw, BOOL fullscreen )
 
 static void apply_state( struct linux_window *lw, DWORD state, BOOL on )
 {
-    TRACE( "host %p state %#lx %d (full screen %d zoomed %d)\n", lw->host, state, on, lw->fullscreen, IsZoomed( lw->host ) );
+    /* the born flag is for the first state applied after the adoption only: a native that gave up maximized before it
+     * never sends one, and a later maximize (hours on, the window moved) must keep its own normal rectangle */
+    BOOL born = lw->born_maximized;
+
+    lw->born_maximized = FALSE;
+    TRACE( "host %p state %#lx %d (full screen %d zoomed %d born max %d)\n", lw->host, state, on, lw->fullscreen, IsZoomed( lw->host ), born );
     switch (state)
     {
     case WEX_WM_STATE_FULLSCREEN:
         set_fullscreen( lw, on );
         break;
     case WEX_WM_STATE_MAXIMIZED:
-        if (!lw->fullscreen) ShowWindow( lw->host, on ? SW_MAXIMIZE : SW_RESTORE );
+        if (lw->fullscreen) break;
+        if (on && born)
+        {
+            /* a window made maximized has its normal rectangle only in name: the default one (CW_USEDEFAULT), as a program
+             * started with SW_SHOWMAXIMIZED has, so that restoring it gives a window of its own (BINT-26 follow-up) */
+            WINDOWPLACEMENT placement = { sizeof(placement) };
+
+            /* maximized first, then the normal rectangle is stored: setting it first would move the window there for one
+             * layout transaction that nothing answers */
+            ShowWindow( lw->host, SW_MAXIMIZE );
+            GetWindowPlacement( lw->host, &placement );
+            default_window_rect( lw->host, &placement.rcNormalPosition );
+            placement.showCmd = SW_SHOWMAXIMIZED;
+            SetWindowPlacement( lw->host, &placement );
+            break;
+        }
+        ShowWindow( lw->host, on ? SW_MAXIMIZE : SW_RESTORE );
         break;
     case WEX_WM_STATE_MINIMIZED:
         ShowWindow( lw->host, on ? SW_MINIMIZE : SW_RESTORE );
@@ -602,13 +632,19 @@ static void map_window( const WEX_WM_EVENT *event )
           event->states,wine_dbgstr_rect(&event->rect));
 
     if ((wm_caps & WEX_WM_CAP_OBSERVE) && !(event->flags & WEX_WM_NO_BORDER) &&
-        (event->states & (WEX_WM_STATE_MINIMIZED | WEX_WM_STATE_MAXIMIZED))) return;
+        (event->states & WEX_WM_STATE_MINIMIZED)) return;
 
     if (find_window( event->window ) || !(lw = calloc( 1, sizeof(*lw) ))) return;
     lw->window = event->window;
     lw->window_type = event->window_type;
     lw->flags = event->flags;
     lw->initial_states = event->states;
+    /* a native that was maximized before it had a host (BINT-26 follow-up). The compositor clears the native's own state when
+     * it adopts it and hands it over as a state request, so the first observation already lacks MAXIMIZED: the flag stays
+     * until that request is applied (a native that gave maximized up before the adoption would be maximized to the default
+     * rectangle as well: no hand-over comes, and the flag only matters when the host is first maximized) */
+    if ((wm_caps & WEX_WM_CAP_OBSERVE) && (event->states & WEX_WM_STATE_MAXIMIZED) && !(event->states & WEX_WM_STATE_FULLSCREEN))
+        lw->born_maximized = TRUE;
     lw->observed_states = event->states & WEX_WM_STATE_MINIMIZED;
     lw->observed_geometry = event->rect;
     lw->owner = event->owner;
