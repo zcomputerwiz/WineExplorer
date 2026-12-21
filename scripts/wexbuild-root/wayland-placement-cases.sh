@@ -580,27 +580,31 @@ elif [ "$CASE" = unplug ]; then
     else RC=1; echo "FAIL $nto 'layout transaction timed out' lines in the compositor log (BINT-36)"; fi
 elif [ "$CASE" = unplug-cycles ]; then
     # BINT-35: the zones of an unplugged output are freed once no client uses them (one used to stay per plug/unplug cycle until
-    # the compositor exited). N cycles (CYCLES, default 5) of unplug and plug; the compositor logs the zone count at every zone
-    # created and freed, so the count after the last cycle must be the count after the first. OUTPUTS=2, WEX_LAB_OUTPUT_HOTPLUG=1,
-    # compositor started with COMP_ARGS=-V (the counts are INFO lines). Limit: Wine's processes share the zone of the shell's
-    # handle, so the lab makes one zone however often an output comes and goes; the case guards the count and the survival of
-    # the zone through the cycles, and the free path runs when the last client of a re-homed zone goes (see the compositor log).
+    # the compositor exited). A foreign client (wexcomp tests/wex/zone-cycles-client, path in ZONE_CLIENT) keeps one xx_zone_v1
+    # per output as a shell would: get_zone for each output, including every output plugged later, and destroys it when its
+    # output goes away. CYCLES (default 5) of unplug and plug; the compositor logs the live zone count at every zone created and
+    # freed (COMP_ARGS=-V), so the count after the last cycle may not exceed the count after the first. Wine's own processes
+    # share the shell's one zone by handle and make no zone of their own. OUTPUTS=2, WEX_LAB_OUTPUT_HOTPLUG=1.
     FSETTLE=${FSETTLE:-3}; CYCLES=${CYCLES:-5}
     zones() { grep -a -E 'zone (created, [0-9]+ zones|freed, [0-9]+ zones left)' "$OUT/comp.log" | tail -1 | grep -a -o '[0-9]\+ zone' | head -1 | awk '{print $1}'; }
-    z0=$(zones); echo "PASS-info zones before the first cycle: ${z0:-none logged}"
+    if [ ! -x "$ZONE_CLIENT" ]; then RC=1; echo "FAIL ZONE_CLIENT is not set to the built zone-cycles-client"; else
+    rm -f /root/zc-quit; WAYLAND_DISPLAY=wex-shell-0 "$ZONE_CLIENT" /root/zc-quit > "$OUT/zone-client.log" 2>&1 &
+    zcpid=$!; sleep 3
+    z0=$(zones); echo "PASS-info zones before the first cycle: ${z0:-none logged}; $(tail -1 "$OUT/zone-client.log")"
     zc=""
     for i in $(seq 1 $CYCLES); do
-        # a short-lived Wine process on each output state (ctl): each takes the zone of the output it starts on and leaves
-        ctl monitors >/dev/null
-        pkill -USR2 -x labwc; sleep $FSETTLE; ctl monitors >/dev/null
-        pkill -USR2 -x labwc; sleep $FSETTLE; ctl monitors >/dev/null; sleep 1
+        pkill -USR2 -x labwc; sleep $FSETTLE; pkill -USR2 -x labwc; sleep $FSETTLE
         zc="$zc $(zones)"
         pgrep -x labwc >/dev/null || { RC=1; echo "FAIL the compositor is gone in cycle $i"; break; }
+        kill -0 $zcpid 2>/dev/null || { RC=1; echo "FAIL the zone client is gone in cycle $i"; break; }
     done
-    echo "PASS-info zone count after each cycle:$zc"
+    echo "PASS-info live zone count after each cycle:$zc"
+    echo "PASS-info the client's last line: $(tail -1 "$OUT/zone-client.log")"
     first=$(echo $zc | awk '{print $1}'); last=$(echo $zc | awk '{print $NF}')
-    if [ -n "$first" ] && [ "$last" -le "$first" ]; then echo "PASS the zone count does not grow over $CYCLES cycles: first $first, last $last (before: ${z0:-?})"
-    else RC=1; echo "FAIL the zone count grew over $CYCLES cycles: first ${first:-?}, last ${last:-?}"; fi
+    if [ -n "$first" ] && [ "$last" -le "$first" ]; then echo "PASS the live zone count does not grow over $CYCLES cycles: first $first, last $last (before: ${z0:-?})"
+    else RC=1; echo "FAIL the live zone count grew over $CYCLES cycles: first ${first:-?}, last ${last:-?}"; fi
+    touch /root/zc-quit; sleep 1
+    fi
     nto=$(grep -a -c 'layout transaction timed out' "$OUT/comp.log")
     if [ "$nto" = 0 ]; then echo "PASS no 'layout transaction timed out' in the compositor log"
     else RC=1; echo "FAIL $nto 'layout transaction timed out' lines in the compositor log (BINT-36)"; fi
