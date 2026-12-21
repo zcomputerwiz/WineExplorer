@@ -12,7 +12,10 @@
 // redirects it to the second button (TrySetNewFocusedElement), at 2 s a GettingFocus handler cancels a focus to the
 // text box (TryCancel). Since 1.0.89.0 (BXAML-52) focusactivated.txt: the plain layout, and the window's Activated
 // handler focuses the text box by code at the first activation (Windows: the start focus follows Activated, so the text
-// box gets it with no focus on the first button before).
+// box gets it with no focus on the first button before). Since 1.0.90.0 (BXAML-52 follow-up) focusreactivate.txt: the
+// plain layout; at 1 s a second view (CoreApplication.CreateNewView) is shown standalone, which deactivates the window,
+// at 2 s the app switches back to the main view and closes the second (SwitchAsync with ConsolidateViews): the focus
+// events of the deactivation and of the reactivation (WinUI calls SetWindowFocus at each activation change).
 #include "pch.h"
 
 using namespace XamlProbe;
@@ -110,6 +113,71 @@ static String^ InputState()
 static std::vector<Guid> correlations;
 static TextBox^ redirectBox;
 
+/* reactivate: a second view shown standalone at 1 s, the main view shown again at 2 s */
+static int mainViewId, otherViewId;
+static Windows::UI::Core::CoreDispatcher^ mainDispatcher;
+static Windows::UI::Core::CoreDispatcher^ otherDispatcher;
+
+static void ShowOtherView()
+{
+    using namespace Windows::ApplicationModel::Core;
+    using namespace Windows::UI::ViewManagement;
+    try
+    {
+        mainViewId = ApplicationView::GetForCurrentView()->Id;
+        mainDispatcher = Windows::UI::Core::CoreWindow::GetForCurrentThread()->Dispatcher;
+        auto view = CoreApplication::CreateNewView();
+        otherDispatcher = view->Dispatcher;
+        auto made = otherDispatcher->RunAsync(Windows::UI::Core::CoreDispatcherPriority::Normal, ref new Windows::UI::Core::DispatchedHandler([]()
+        {
+            auto text = ref new TextBlock();
+            text->Text = L"another view";
+            Window::Current->Content = text;
+            Window::Current->Activate();
+            otherViewId = ApplicationView::GetForCurrentView()->Id;
+        }));
+        made->Completed = ref new AsyncActionCompletedHandler([](IAsyncAction^, AsyncStatus status)
+        {
+            if (status != AsyncStatus::Completed) { Log(name + L" second view not made: status " + ((int)status).ToString()); return; }
+            mainDispatcher->RunAsync(Windows::UI::Core::CoreDispatcherPriority::Normal, ref new Windows::UI::Core::DispatchedHandler([]()
+            {
+                try
+                {
+                    auto shown = ApplicationViewSwitcher::TryShowAsStandaloneAsync(otherViewId);
+                    Log(name + L" trace " + Since() + L": second view " + otherViewId.ToString() + L" shown standalone");
+                    shown->Completed = ref new AsyncOperationCompletedHandler<bool>([](IAsyncOperation<bool>^ operation, AsyncStatus status)
+                    {
+                        String^ result = L"-";
+                        try { result = operation->GetResults() ? L"true" : L"false"; } catch (Exception^ e) { result = L"error " + e->HResult.ToString(); }
+                        Log(name + L" trace " + Since() + L": second view shown: status " + ((int)status).ToString() + L", " + result);
+                    });
+                }
+                catch (Exception^ e) { Log(name + L" second view not shown: " + e->HResult.ToString()); }
+            }));
+        });
+    }
+    catch (Exception^ e) { Log(name + L" second view not made: " + e->HResult.ToString()); }
+}
+
+static void ShowMainViewAgain()
+{
+    using namespace Windows::UI::ViewManagement;
+    if (!otherDispatcher || !otherViewId) { Log(name + L" no second view to come back from"); return; }
+    otherDispatcher->RunAsync(Windows::UI::Core::CoreDispatcherPriority::Normal, ref new Windows::UI::Core::DispatchedHandler([]()
+    {
+        try
+        {
+            auto back = ApplicationViewSwitcher::SwitchAsync(mainViewId, otherViewId, ApplicationViewSwitchingOptions::ConsolidateViews);
+            Log(name + L" trace " + Since() + L": switching back to the main view");
+            back->Completed = ref new AsyncActionCompletedHandler([](IAsyncAction^, AsyncStatus status)
+            {
+                Log(name + L" trace " + Since() + L": switched back: status " + ((int)status).ToString());
+            });
+        }
+        catch (Exception^ e) { Log(name + L" switch back failed: " + e->HResult.ToString()); }
+    }));
+}
+
 static String^ Change(std::function<Guid()> read)
 {
     Guid id;
@@ -144,7 +212,7 @@ bool XamlProbe::RunFocusSession()
 {
     auto folder = Windows::Storage::ApplicationData::Current->LocalFolder->Path;
     String^ kind = nullptr;
-    for (auto k : { L"plain", L"dialog", L"popup", L"dialogtwo", L"dialogagain", L"dialogcancel", L"dialoglate", L"dialogrefuse", L"dialogpool", L"dialogdefer", L"plainrev", L"plaintwo", L"redirect", L"activated" })
+    for (auto k : { L"plain", L"dialog", L"popup", L"dialogtwo", L"dialogagain", L"dialogcancel", L"dialoglate", L"dialogrefuse", L"dialogpool", L"dialogdefer", L"plainrev", L"plaintwo", L"redirect", L"activated", L"reactivate", L"reactivateswap", L"reactivatedialog" })
         if (GetFileAttributesW((folder + L"\\focus" + ref new String(k) + L".txt")->Data()) != INVALID_FILE_ATTRIBUTES) kind = ref new String(k);
     if (!kind) return false;
     name = L"focus" + kind;
@@ -224,7 +292,7 @@ bool XamlProbe::RunFocusSession()
         });
     root->Loaded += ref new RoutedEventHandler([kind, root](Object^, RoutedEventArgs^)
     {
-        if (kind == L"dialog" || kind == L"dialogtwo" || kind == L"dialogagain" || kind == L"dialogcancel" || kind == L"dialoglate" || kind == L"dialogrefuse" || kind == L"dialogpool" || kind == L"dialogdefer")
+        if (kind == L"dialog" || kind == L"reactivatedialog" || kind == L"dialogtwo" || kind == L"dialogagain" || kind == L"dialogcancel" || kind == L"dialoglate" || kind == L"dialogrefuse" || kind == L"dialogpool" || kind == L"dialogdefer")
         {
             dialog = ref new ContentDialog();
             dialog->Title = L"a dialog at start";
@@ -286,7 +354,31 @@ bool XamlProbe::RunFocusSession()
             popup->IsOpen = true;
         }
     });
-    Window::Current->Content = root;
+    if (kind == L"reactivateswap")
+    {
+        /* reactivateswap (1.0.91.0, BXAML-54 review S1): an extended splash page (one button, 'splash') replaced by the
+           plain layout at 0.5 s (Window.Current.Content set again), before the switch away and back */
+        auto splash = ref new StackPanel();
+        splash->Margin = Thickness(20);
+        auto wait = ref new Button();
+        wait->Name = L"splash";
+        wait->Content = L"splash";
+        splash->Children->Append(wait);
+        Window::Current->Content = splash;
+        auto swap = ref new DispatcherTimer();
+        TimeSpan half;
+        half.Duration = 5000000;
+        swap->Interval = half;
+        swap->Tick += ref new EventHandler<Object^>([swap, root](Object^, Object^)
+        {
+            swap->Stop();
+            Window::Current->Content = root;
+            Log(name + L" trace " + Since() + L": content replaced, focus " + Focused());
+        });
+        swap->Start();
+    }
+    else
+        Window::Current->Content = root;
     Window::Current->Activate();
     Log(L"focus" + kind + L" start");
 
@@ -298,6 +390,10 @@ bool XamlProbe::RunFocusSession()
     {
         /* dialogagain: the first dialog hidden after two seconds; its handler shows it again */
         if (++ticks == 2 && name == L"focusdialogagain") dialog->Hide();
+        /* reactivate: away to a second view at 1 s, back at 2 s (the trace logs the activations and focus events) */
+        bool reactivate = wcsncmp(name->Data(), L"focusreactivate", 15) == 0;
+        if (ticks == 1 && reactivate) ShowOtherView();
+        if (ticks == 2 && reactivate) ShowMainViewAgain();
         /* redirect: the code focuses the text box at 1 s (LosingFocus redirects it) and again at 2 s (GettingFocus cancels it) */
         if ((ticks == 1 || ticks == 2) && name == L"focusredirect")
         {

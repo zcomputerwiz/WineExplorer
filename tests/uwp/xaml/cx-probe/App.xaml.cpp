@@ -2,14 +2,19 @@
 // Copyright 2026 WineExplorer contributors
 #include "pch.h"
 #include "MainPage.xaml.h"
+#include <mutex>
 
 using namespace XamlProbe;
 using namespace Windows::UI::Xaml;
 
-/* one line per call to LocalState\xamlprobe.txt */
+/* one line per call to LocalState\xamlprobe.txt; 1.0.92.0: one writer at a time (_wfopen_s opens the file unshared, so
+   a second view's thread writing at the same moment lost its line, Win10-B g8) */
+static std::mutex logLock;
+
 void XamlProbe::Log(Platform::String^ line)
 {
     auto path = Windows::Storage::ApplicationData::Current->LocalFolder->Path + L"\\xamlprobe.txt";
+    std::lock_guard<std::mutex> hold(logLock);
     FILE *f;
     if (!_wfopen_s(&f, path->Data(), L"a, ccs=UTF-8"))
     {
