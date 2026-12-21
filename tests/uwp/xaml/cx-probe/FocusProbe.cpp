@@ -10,7 +10,9 @@
 // change's CorrelationId (as "change N", numbered in order of first sight, so that runs compare), and
 // focusredirect.txt: two buttons and a text box; at 1 s the code focuses the text box and a LosingFocus handler
 // redirects it to the second button (TrySetNewFocusedElement), at 2 s a GettingFocus handler cancels a focus to the
-// text box (TryCancel).
+// text box (TryCancel). Since 1.0.89.0 (BXAML-52) focusactivated.txt: the plain layout, and the window's Activated
+// handler focuses the text box by code at the first activation (Windows: the start focus follows Activated, so the text
+// box gets it with no focus on the first button before).
 #include "pch.h"
 
 using namespace XamlProbe;
@@ -142,7 +144,7 @@ bool XamlProbe::RunFocusSession()
 {
     auto folder = Windows::Storage::ApplicationData::Current->LocalFolder->Path;
     String^ kind = nullptr;
-    for (auto k : { L"plain", L"dialog", L"popup", L"dialogtwo", L"dialogagain", L"dialogcancel", L"dialoglate", L"dialogrefuse", L"dialogpool", L"dialogdefer", L"plainrev", L"plaintwo", L"redirect" })
+    for (auto k : { L"plain", L"dialog", L"popup", L"dialogtwo", L"dialogagain", L"dialogcancel", L"dialoglate", L"dialogrefuse", L"dialogpool", L"dialogdefer", L"plainrev", L"plaintwo", L"redirect", L"activated" })
         if (GetFileAttributesW((folder + L"\\focus" + ref new String(k) + L".txt")->Data()) != INVALID_FILE_ATTRIBUTES) kind = ref new String(k);
     if (!kind) return false;
     name = L"focus" + kind;
@@ -210,6 +212,16 @@ bool XamlProbe::RunFocusSession()
         root->Children->Append(button);
         root->Children->Append(box);
     }
+    /* activated: the text box focused by code in the Activated handler, at the first activation (after the trace's) */
+    if (kind == L"activated")
+        Window::Current->Activated += ref new Windows::UI::Xaml::WindowActivatedEventHandler([box](Object^, Windows::UI::Core::WindowActivatedEventArgs^ args)
+        {
+            static bool once;
+            if (once || args->WindowActivationState == Windows::UI::Core::CoreWindowActivationState::Deactivated) return;
+            once = true;
+            bool moved = box->Focus(FocusState::Programmatic);
+            Log(name + L" focus to 'box' in Activated: " + (moved ? L"true" : L"false") + L", now " + Focused());
+        });
     root->Loaded += ref new RoutedEventHandler([kind, root](Object^, RoutedEventArgs^)
     {
         if (kind == L"dialog" || kind == L"dialogtwo" || kind == L"dialogagain" || kind == L"dialogcancel" || kind == L"dialoglate" || kind == L"dialogrefuse" || kind == L"dialogpool" || kind == L"dialogdefer")
