@@ -621,6 +621,10 @@ elif [ "$CASE" = unplug ]; then
     ctl "$t" unfull >/dev/null; sleep $FSETTLE
     expect topmost above "taskbar topmost again after leaving full screen"
     where_ok "after leaving full screen"
+    # BINT-36: the layout burst after the unplug (a layout followed the frame's scale change, then transaction timeouts) is gone
+    nto=$(grep -a -c 'layout transaction timed out' "$OUT/comp.log")
+    if [ "$nto" = 0 ]; then echo "PASS no 'layout transaction timed out' in the compositor log"
+    else RC=1; echo "FAIL $nto 'layout transaction timed out' lines in the compositor log (BINT-36)"; fi
 elif [ "$CASE" = fs-table ]; then
     # BINT-37 step 1: the taskbar's decision for a table of full-screen situations, measured on Windows 10 19045 (probes a5-a15,
     # case numbers of the probe log). Each row starts a full-screen program (fs-twowin, on the shell's socket, so the tray sees
@@ -716,6 +720,54 @@ elif [ "$CASE" = desk-click ]; then
     case "$got" in desk-below*) echo "PASS the desktop view stays below the program's windows after a desktop click ($got)";;
                    *) RC=1; echo "FAIL the desktop view came above the program's windows after a desktop click ($got)";; esac
     touch $TW/quit; sleep 1
+elif [ "$CASE" = unplug-cycles ]; then
+    # BINT-35: the zones of an unplugged output are freed once no client uses them (one used to stay per plug/unplug cycle until
+    # the compositor exited). A foreign client (wexcomp tests/wex/zone-cycles-client, path in ZONE_CLIENT) keeps one xx_zone_v1
+    # per output as a shell would: get_zone for each output, including every output plugged later, and destroys it when its
+    # output goes away. CYCLES (default 5) of unplug and plug; the compositor logs the live zone count at every zone created and
+    # freed (COMP_ARGS=-V), so the count after the last cycle may not exceed the count after the first. Wine's own processes
+    # share the shell's one zone by handle and make no zone of their own. OUTPUTS=2, WEX_LAB_OUTPUT_HOTPLUG=1.
+    FSETTLE=${FSETTLE:-3}; CYCLES=${CYCLES:-5}
+    zones() { grep -a -E 'zone (created, [0-9]+ zones|freed, [0-9]+ zones left)' "$OUT/comp.log" | tail -1 | grep -a -o '[0-9]\+ zone' | head -1 | awk '{print $1}'; }
+    if [ ! -x "$ZONE_CLIENT" ]; then RC=1; echo "FAIL ZONE_CLIENT is not set to the built zone-cycles-client"; else
+    rm -f /root/zc-quit; WAYLAND_DISPLAY=wex-shell-0 "$ZONE_CLIENT" /root/zc-quit > "$OUT/zone-client.log" 2>&1 &
+    zcpid=$!; sleep 3
+    z0=$(zones); echo "PASS-info zones before the first cycle: ${z0:-none logged}; $(tail -1 "$OUT/zone-client.log")"
+    zc=""
+    for i in $(seq 1 $CYCLES); do
+        pkill -USR2 -x labwc; sleep $FSETTLE; pkill -USR2 -x labwc; sleep $FSETTLE
+        zc="$zc $(zones)"
+        pgrep -x labwc >/dev/null || { RC=1; echo "FAIL the compositor is gone in cycle $i"; break; }
+        kill -0 $zcpid 2>/dev/null || { RC=1; echo "FAIL the zone client is gone in cycle $i"; break; }
+    done
+    echo "PASS-info live zone count after each cycle:$zc"
+    echo "PASS-info the client's last line: $(tail -1 "$OUT/zone-client.log")"
+    first=$(echo $zc | awk '{print $1}'); last=$(echo $zc | awk '{print $NF}')
+    if [ -n "$first" ] && [ "$last" -le "$first" ]; then echo "PASS the live zone count does not grow over $CYCLES cycles: first $first, last $last (before: ${z0:-?})"
+    else RC=1; echo "FAIL the live zone count grew over $CYCLES cycles: first ${first:-?}, last ${last:-?}"; fi
+    touch /root/zc-quit; sleep 1
+    fi
+    nto=$(grep -a -c 'layout transaction timed out' "$OUT/comp.log")
+    if [ "$nto" = 0 ]; then echo "PASS no 'layout transaction timed out' in the compositor log"
+    else RC=1; echo "FAIL $nto 'layout transaction timed out' lines in the compositor log (BINT-36)"; fi
+elif [ "$CASE" = unplug-last ]; then
+    # BINT-35 follow-up: the last output goes and one comes back; a zone left with no output gets the new one, so a client's
+    # set_position works again. A foreign client (wexcomp tests/wex/zone-orphan-client, ZONE_ORPHAN_CLIENT) holds one window in
+    # a zone and places it on request. OUTPUTS=1, WEX_LAB_OUTPUT_HOTPLUG=1.
+    FSETTLE=${FSETTLE:-3}
+    if [ ! -x "$ZONE_ORPHAN_CLIENT" ]; then RC=1; echo "FAIL ZONE_ORPHAN_CLIENT is not set to the built zone-orphan-client"; else
+    ZD=/root/zo-dir; rm -rf $ZD; mkdir -p $ZD
+    WAYLAND_DISPLAY=wayland-0 "$ZONE_ORPHAN_CLIENT" $ZD > "$OUT/zone-orphan.log" 2>&1 &
+    zopid=$!; sleep 4
+    ask() { echo "$1 $2" > $ZD/setpos; sleep 2; tail -1 "$OUT/zone-orphan.log"; }
+    r=$(ask 100 120); case "$r" in *"position 100 120"*) echo "PASS set_position works with the output: $r";; *) RC=1; echo "FAIL set_position before the unplug: $r";; esac
+    pkill -USR2 -x labwc; sleep $FSETTLE; grep -a HOTPLUG "$OUT/comp.log" | tail -1
+    pgrep -x labwc >/dev/null && echo "PASS the compositor is alive with no output" || { RC=1; echo "FAIL the compositor is gone with no output"; }
+    r=$(ask 110 130); case "$r" in *position_failed*) echo "PASS-info with no output set_position fails: $r";; *) echo "PASS-info with no output: $r";; esac
+    pkill -USR2 -x labwc; sleep $FSETTLE; grep -a HOTPLUG "$OUT/comp.log" | tail -1
+    r=$(ask 130 140); case "$r" in *"position 130 140"*) echo "PASS set_position works again after an output came back: $r";; *) RC=1; echo "FAIL set_position after the output came back: $r";; esac
+    touch $ZD/quit; sleep 1; kill $zopid 2>/dev/null
+    fi
 elif [ "$CASE" = fstaskbar ]; then
     # BINT-26 follow-up (bint31): the taskbar is not topmost and below a hosted full-screen window, and topmost again as soon as
     # another window (here the taskbar itself, as the Win key and the Start button do) or nothing full screen is in front.
