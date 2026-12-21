@@ -11478,3 +11478,18 @@ Commits (Wine development, batch 1247, merge 0d958ace): 5e3a1477, f8d76a70 (revi
 * `dlls/winewayland.drv/wex-window-v1.xml`: the request, `since="21"`.
 * Why: the compositor kept the taskbar in its shell tree above every window, so a full-screen window never was the only
   entry in the output's render list and could not be scanned out. Windows drops the taskbar below the full-screen window.
+
+## win32u: a stored display mode does not keep a position the host's layout has left (BINT-38, Wine branch `claude/bint38-display-position`, 2026-12-20)
+
+- What: `dlls/win32u/sysparams.c`, `add_modes`, in the branch for one host mode or an emulated mode set (what winewayland.drv
+  reports). The stored `WINE_ENUM_PHYSICAL_SETTINGS` mode is read before it is overwritten. When its position, size or
+  orientation differs from the host's mode now, the stored current ("virtual") mode is discarded (`virtual = physical`),
+  as it already was for a change of orientation or a detached source. With the host mode unchanged the stored mode stays,
+  so an application's emulated `ChangeDisplaySettingsEx` mode and position survive refreshes. With no stored physical mode
+  (the first run) nothing changes. The saved (registry) mode is not touched.
+- Why: after an output was removed the compositor moved the one left to 0,0, the driver reported it, and win32u kept the
+  old position of the stored mode (1280,0): a fresh process saw the monitor off the origin (`EnumDisplayMonitors`,
+  `EnumDisplaySettings`), though processes already running did not.
+- Test: `CASE=unplug` with `OUTPUTS=2` (scripts/wexbuild-root/wayland-placement-cases.sh): a fresh process sees the
+  remaining output at 0 0 1280 800 after the unplug (before: 1280 0 2560 800). Not yet run: the emulated-mode survival
+  test, `user32:sysparams` and `user32:monitor`.

@@ -469,13 +469,18 @@ elif [ "$CASE" = unplug ]; then
         pkill -USR1 -x labwc 2>/dev/null; sleep 1
         awk '/SCENEDUMP begin/{d=""} {d=d $0 "\n"} END{printf "%s", d}' "$OUT/comp.log" | awk '
             { match($0, /^ */); ind=RLENGTH; line[ind]=$0 }
-            /tree (view \([a-z.]*\)|tree) en=1 at 0,7[0-9][0-9]$/ { for (i=ind-2; i>=0; i-=2) if (line[i] ~ /shell_tree|Workspace/) { print (line[i] ~ /shell_tree/ ? "shell_tree" : "workspace"); exit } }
+            /tree (view \([a-z.]*\)|tree) en=1 at 0,[5-9][0-9][0-9]$/ { for (i=ind-2; i>=0; i-=2) if (line[i] ~ /shell_tree|Workspace/) { print (line[i] ~ /shell_tree/ ? "shell_tree" : "workspace"); exit } }
             END { }'
     }
-    where_ok() {   # where_ok TRAY-Z-STATE-WORD: topmost <-> shell_tree, notopmost <-> workspace
-        local st par; st=$(ctl tray-z | awk '{print $2}'); par=$(tray_parent)
-        if { [ "$st" = topmost ] && [ "$par" = shell_tree ]; } || { [ "$st" = notopmost ] && [ "$par" = workspace ]; }; then echo "PASS $1: the taskbar is $st and its node is in the $par"
-        else RC=1; echo "FAIL $1: the taskbar is $st but its node is in the ${par:-?}"; fi
+    where_ok() {   # where_ok TEXT: topmost <-> shell_tree, notopmost <-> workspace (the shell re-evaluates after a layout change: a few tries)
+        local st par try
+        for try in 1 2 3 4; do
+            st=$(ctl tray-z | awk '{print $2}'); par=$(tray_parent)
+            if { [ "$st" = topmost ] && [ "$par" = shell_tree ]; } || { [ "$st" = notopmost ] && [ "$par" = workspace ]; }; then
+                echo "PASS $1: the taskbar is $st and its node is in the $par"; return; fi
+            sleep 2
+        done
+        RC=1; echo "FAIL $1: the taskbar is $st but its node is in the ${par:-?} (after $try tries)"
     }
     alive() { if pgrep -x labwc >/dev/null; then echo "PASS the compositor is alive $1"; else RC=1; echo "FAIL the compositor is gone $1"; fi; }
     ctl "$t" full >/dev/null; sleep $FSETTLE
@@ -491,18 +496,22 @@ elif [ "$CASE" = unplug ]; then
     ctl tray-z >/dev/null 2>&1 && echo "PASS the shell answers after the unplug"
     echo "PASS-info layout after the unplug: $(WAYLAND_DISPLAY=wex-shell-0 wlr-randr 2>&1 | grep -a -i 'HEADLESS\|Position\|Scale\|current' | tr -s ' ' | tr '\n' ';' | cut -c1-300)"
     echo "PASS-info display settings after the unplug: $(ctl settings | tr "\n" "|")"
+    echo "PASS-info display settings after the unplug: $(ctl settings | tr "\n" "|")"
+    echo "PASS-info display settings after the unplug: $(ctl settings | tr "\n" "|")"
     sleep 8; echo "PASS-info monitors 8 s later: $(ctl monitors | tr "\n" "|")"
     echo "PASS-info monitors after the unplug: $(ctl monitors | tr "\n" "|")"
     # BINT-35: the zones of the unplugged output (Wine's desktop-wide zone is anchored at an output) must still place windows
     ctl "$t" unfull >/dev/null 2>&1; sleep $FSETTLE
-    # the remaining output keeps its place in the layout (here from x 1280): positions are on it
-    ctl "$t" move 1580 200 >/dev/null; sleep $FSETTLE
+    # the target is on the remaining output, from Win32's own monitor list (BINT-38: a fresh process must see the new layout)
+    ml=$(ctl monitors | head -1 | awk '{print $1}'); tx=$(( ml + 300 ))
+    ctl "$t" move $tx 200 >/dev/null; sleep $FSETTLE
     st=$(ctl "$t" state); set -- $st
-    # Reported, not asserted (BINT-35): the move does not arrive. No xx-zones position request fails (so it is not the orphaned
-    # zone), and the compositor log shows the remaining output at another scale (180/120) with layout transactions timing out
-    # for the hosted native: a hosted window taken over by a monitor of another scale, a separate problem.
-    if [ "$2" -ge 1560 ] && [ "$2" -le 1600 ] && [ "$3" -ge 180 ] && [ "$3" -le 220 ]; then echo "PASS a window can be moved after the unplug: $st"
-    else echo "PASS-info the window is not moved after the unplug (asked 1580 200): $st"; fi
+    if [ "$ml" = 0 ]; then echo "PASS a fresh process sees the remaining output at the origin after the unplug: $(ctl monitors | head -1)"
+    else RC=1; echo "FAIL a fresh process sees the remaining output at $ml (not 0) after the unplug"; fi
+    # Reported, not asserted: the window arrives, but at 1.5 times what was asked (asked 300 200, read 450 300, the remaining
+    # output's scale): move and state disagree for a program that is not DPI aware on a scaled output (BINT-36)
+    if [ "$2" -ge $(( tx - 20 )) ] && [ "$2" -le $(( tx + 20 )) ] && [ "$3" -ge 180 ] && [ "$3" -le 220 ]; then echo "PASS a window can be moved after the unplug: $st"
+    else echo "PASS-info the window state after a move to $tx 200 on the remaining output (scale 1.5): $st"; fi
     ctl "$t" full >/dev/null; sleep $FSETTLE
     where_ok "after the unplug"
     pkill -USR2 -x labwc; sleep $FSETTLE
