@@ -106,6 +106,7 @@ static String^ InputState()
 /* BXAML-51 (1.0.87.0): a focus change's CorrelationId as "change N", N in order of first sight; "change 0" for an empty
    one, "change ?" when it cannot be read (E_NOTIMPL under XamlShim 0.3.23) */
 static std::vector<Guid> correlations;
+static TextBox^ redirectBox;
 
 static String^ Change(std::function<Guid()> read)
 {
@@ -171,6 +172,7 @@ bool XamlProbe::RunFocusSession()
         root->Children->Append(button);
         root->Children->Append(second);
         root->Children->Append(box);
+        redirectBox = box;
         root->LosingFocus += ref new TypedEventHandler<UIElement^, Input::LosingFocusEventArgs^>([second](UIElement^, Input::LosingFocusEventArgs^ args)
         {
             auto target = dynamic_cast<FrameworkElement^>(args->NewFocusedElement);
@@ -287,8 +289,9 @@ bool XamlProbe::RunFocusSession()
         /* redirect: the code focuses the text box at 1 s (LosingFocus redirects it) and again at 2 s (GettingFocus cancels it) */
         if ((ticks == 1 || ticks == 2) && name == L"focusredirect")
         {
-            auto box = dynamic_cast<Control^>(dynamic_cast<FrameworkElement^>(Window::Current->Content)->FindName(L"box"));
-            bool moved = box && box->Focus(FocusState::Programmatic);
+            /* 1.0.88.0: the text box kept, not found by FindName (code-created elements are in no name scope: 1.0.87.0's
+               focus never ran) */
+            bool moved = redirectBox && redirectBox->Focus(FocusState::Programmatic);
             Log(name + L" focus to 'box' by code at " + ticks.ToString() + L" s: " + (moved ? L"true" : L"false") + L", now " + Focused());
         }
         /* dialogcancel: the operation canceled while its Closing handler keeps the dialog open; a second dialog then */
