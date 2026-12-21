@@ -4,6 +4,9 @@
 // input is made): a button and a text box alone, then with a ContentDialog shown or a Popup opened when the content has
 // loaded. Logs the focused element after three seconds; ends after four. focusdialogtwo.txt: a second dialog shown
 // while the first is open; focusdialogagain.txt: the dialog shown again from its first completed handler.
+// focusplainrev.txt: the text box before the button; focusplaintwo.txt: two buttons, no text box (BXAML-50). Since
+// 1.0.86.0 every focus session also traces each focus change and the window's activation ("trace N ms"), with Shift's
+// state and the pointer's place against the window.
 #include "pch.h"
 
 using namespace XamlProbe;
@@ -65,25 +68,61 @@ static void ShowDialog()
     });
 }
 
-static String^ Focused()
+static String^ Describe(Object^ focused)
 {
-    auto element = dynamic_cast<FrameworkElement^>(Input::FocusManager::GetFocusedElement());
-    if (!element) return L"nothing";
+    auto element = dynamic_cast<FrameworkElement^>(focused);
+    if (!element) return focused ? L"an element that is not a FrameworkElement" : L"nothing";
     auto control = dynamic_cast<Control^>(element);
     auto state = control ? control->FocusState : FocusState::Unfocused;
     return element->GetType()->FullName + L" '" + element->Name + L"'" +
         (state == FocusState::Keyboard ? L" by keyboard" : state == FocusState::Pointer ? L" by pointer" : state == FocusState::Programmatic ? L" by code" : L"");
 }
 
+static String^ Focused() { return Describe(Input::FocusManager::GetFocusedElement()); }
+
+/* BXAML-50 (1.0.86.0): every focus change and window activation from the start, with the time since the session
+   started, the Shift key's state and where the pointer is against the window */
+static ULONGLONG started;
+
+static String^ Since() { return (GetTickCount64() - started).ToString() + L" ms"; }
+
+static String^ InputState()
+{
+    auto window = Windows::UI::Core::CoreWindow::GetForCurrentThread();
+    if (!window) return L"no CoreWindow";
+    auto shift = window->GetKeyState(Windows::System::VirtualKey::Shift);
+    auto bounds = window->Bounds;
+    auto pointer = window->PointerPosition;
+    bool inside = pointer.X >= bounds.X && pointer.X < bounds.X + bounds.Width && pointer.Y >= bounds.Y && pointer.Y < bounds.Y + bounds.Height;
+    return L"Shift " + (((int)shift & 1) ? L"down" : L"up") + L", pointer " + ((int)pointer.X).ToString() + L"," + ((int)pointer.Y).ToString() +
+        (inside ? L" inside" : L" outside") + L" the window " + ((int)bounds.X).ToString() + L"," + ((int)bounds.Y).ToString() + L" " +
+        ((int)bounds.Width).ToString() + L"x" + ((int)bounds.Height).ToString();
+}
+
+static void TraceFocus()
+{
+    started = GetTickCount64();
+    Input::FocusManager::GotFocus += ref new EventHandler<Input::FocusManagerGotFocusEventArgs^>([](Object^, Input::FocusManagerGotFocusEventArgs^ args)
+    {
+        Log(name + L" trace " + Since() + L": got focus " + Describe(args->NewFocusedElement) + L"; " + InputState());
+    });
+    Window::Current->Activated += ref new Windows::UI::Xaml::WindowActivatedEventHandler([](Object^, Windows::UI::Core::WindowActivatedEventArgs^ args)
+    {
+        Log(name + L" trace " + Since() + L": window activated, state " + ((int)args->WindowActivationState).ToString() + L", focus " + Focused() + L"; " + InputState());
+    });
+}
+
 bool XamlProbe::RunFocusSession()
 {
     auto folder = Windows::Storage::ApplicationData::Current->LocalFolder->Path;
     String^ kind = nullptr;
-    for (auto k : { L"plain", L"dialog", L"popup", L"dialogtwo", L"dialogagain", L"dialogcancel", L"dialoglate", L"dialogrefuse", L"dialogpool", L"dialogdefer" })
+    for (auto k : { L"plain", L"dialog", L"popup", L"dialogtwo", L"dialogagain", L"dialogcancel", L"dialoglate", L"dialogrefuse", L"dialogpool", L"dialogdefer", L"plainrev", L"plaintwo" })
         if (GetFileAttributesW((folder + L"\\focus" + ref new String(k) + L".txt")->Data()) != INVALID_FILE_ATTRIBUTES) kind = ref new String(k);
     if (!kind) return false;
     name = L"focus" + kind;
+    TraceFocus();
 
+    /* plain: a button, then a text box; plainrev: the text box first; plaintwo: two buttons, no text box */
     auto root = ref new StackPanel();
     root->Margin = Thickness(20);
     auto button = ref new Button();
@@ -93,8 +132,24 @@ bool XamlProbe::RunFocusSession()
     box->Name = L"box";
     box->Width = 200;
     box->HorizontalAlignment = HorizontalAlignment::Left;
-    root->Children->Append(button);
-    root->Children->Append(box);
+    if (kind == L"plainrev")
+    {
+        root->Children->Append(box);
+        root->Children->Append(button);
+    }
+    else if (kind == L"plaintwo")
+    {
+        auto second = ref new Button();
+        second->Name = L"second";
+        second->Content = L"second button";
+        root->Children->Append(button);
+        root->Children->Append(second);
+    }
+    else
+    {
+        root->Children->Append(button);
+        root->Children->Append(box);
+    }
     root->Loaded += ref new RoutedEventHandler([kind, root](Object^, RoutedEventArgs^)
     {
         if (kind == L"dialog" || kind == L"dialogtwo" || kind == L"dialogagain" || kind == L"dialogcancel" || kind == L"dialoglate" || kind == L"dialogrefuse" || kind == L"dialogpool" || kind == L"dialogdefer")
