@@ -1493,6 +1493,18 @@ static LRESULT CALLBACK host_proc( HWND hwnd, UINT msg, WPARAM wp, LPARAM lp )
         const RECT *suggested = (const RECT *)lp;
         UINT dpi = HIWORD( wp );
         UINT old_dpi = lw ? lw->dpi : 0;
+        /* a window that has no caption and covers its monitor (a game-style full screen made by SetWindowPos, as a DPI-unaware
+         * program does) is full screen too: the suggested rectangle is a windowed one, and the maximum track size (the
+         * screen plus the frame at the new DPI) would clamp the physical size the "intended" rule makes of it (BINT-25) */
+        BOOL covers_monitor = FALSE;
+
+        if (lw && !lw->fullscreen && !IsZoomed( hwnd ) && !(GetWindowLongW( hwnd, GWL_STYLE ) & WS_CAPTION))
+        {
+            MONITORINFO mi = { sizeof(mi) };
+            RECT r;
+            covers_monitor = GetWindowRect( hwnd, &r ) && GetMonitorInfoW( MonitorFromWindow( hwnd, MONITOR_DEFAULTTONEAREST ), &mi ) &&
+                             EqualRect( &r, &mi.rcMonitor );
+        }
 
         TRACE( "host %p dpi %u suggested %s\n", hwnd, dpi, suggested ? wine_dbgstr_rect( suggested ) : "-" );
         if (lw && dpi)
@@ -1510,7 +1522,7 @@ static LRESULT CALLBACK host_proc( HWND hwnd, UINT msg, WPARAM wp, LPARAM lp )
                 SetPropW( hwnd, WEX_WAYLAND_PLACED_SCALE_PROP, (HANDLE)(ULONG_PTR)scale );
             }
         }
-        if (lw && lw->fullscreen)
+        if (lw && (lw->fullscreen || covers_monitor))
         {
             /* the suggested rectangle is a windowed one: a full-screen window covers its monitor at the new scale, and the
              * rectangle it returns to keeps its size in device-independent units (the client's intent, as a restore
@@ -1518,7 +1530,7 @@ static LRESULT CALLBACK host_proc( HWND hwnd, UINT msg, WPARAM wp, LPARAM lp )
             MONITORINFO info = { sizeof(info) };
             BOOL previous;
 
-            if (old_dpi && dpi && old_dpi != dpi)
+            if (lw->fullscreen && old_dpi && dpi && old_dpi != dpi)
             {
                 lw->saved_rect.right = lw->saved_rect.left + MulDiv( lw->saved_rect.right - lw->saved_rect.left, dpi, old_dpi );
                 lw->saved_rect.bottom = lw->saved_rect.top + MulDiv( lw->saved_rect.bottom - lw->saved_rect.top, dpi, old_dpi );
@@ -1527,7 +1539,7 @@ static LRESULT CALLBACK host_proc( HWND hwnd, UINT msg, WPARAM wp, LPARAM lp )
             previous = internal_begin( lw, TRUE );
             SetWindowPos( hwnd, HWND_TOPMOST, info.rcMonitor.left, info.rcMonitor.top,
                           info.rcMonitor.right - info.rcMonitor.left, info.rcMonitor.bottom - info.rcMonitor.top,
-                          SWP_NOACTIVATE );
+                          SWP_NOACTIVATE | (lw->fullscreen ? 0 : SWP_NOZORDER) );
             internal_end( lw, previous );
         }
         else if (suggested)
@@ -1648,6 +1660,8 @@ static LRESULT CALLBACK host_proc( HWND hwnd, UINT msg, WPARAM wp, LPARAM lp )
             MINMAXINFO *info = (MINMAXINFO *)lp;
             limit_size( hwnd, lw->min_size, &info->ptMinTrackSize );
             limit_size( hwnd, lw->max_size, &info->ptMaxTrackSize );
+            TRACE( "host %p minmax: max size %ldx%ld track %ldx%ld (hints %ux%u, style %#lx)\n", hwnd, info->ptMaxSize.x, info->ptMaxSize.y,
+                   info->ptMaxTrackSize.x, info->ptMaxTrackSize.y, (unsigned)lw->max_size.cx, (unsigned)lw->max_size.cy, GetWindowLongW( hwnd, GWL_STYLE ) );
         }
         break;
     case WM_ERASEBKGND:
