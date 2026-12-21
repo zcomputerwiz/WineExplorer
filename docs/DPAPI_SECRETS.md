@@ -2,8 +2,8 @@
 
 # One secret per user and one per machine for CryptProtectData (BXSRV-12 design note)
 
-Status: draft 2, 2026-12-21, **GO for the design** from the Session 0 reviewer (notes folded in); waiting for the
-owner's O1 and the Windows measurements before code. Draft 1 (c533492a) got CHANGES: C1 keyed MAC,
+Status: draft 3, 2026-12-21, for the Session 0 reviewer: the owner chose O1 (b), password binding; section 4.8 is
+new, the rest is draft 2 with the reviewer's GO. Waiting for that review and the Windows measurements before code. Draft 1 (c533492a) got CHANGES: C1 keyed MAC,
 C2 impersonation level, C3 fallback by configuration, C4 atomic creation; answers and notes N1-N4 folded in (listed
 at the end). No code yet. Base: Wine development 8a4efed1, WE master
 2788fb9e. Facts about our system are cited from our own docs and code; Windows behaviour is from Microsoft's public
@@ -38,9 +38,8 @@ measurement).
 never opens for session 0's SYSTEM, and the other way round. On Windows both are one SYSTEM; here, handing a user's uid
 session 0's SYSTEM key would expose every service's data. The machine scope is the way across.
 
-The password binding is the one place where Windows is stricter than this design (section 7, O1): "no stricter" lets
-us keep data that Windows would lose after an administrator's reset, and it lets root and the account's own Unix uid
-read the secret.
+The owner decided O1 (2026-12-21): a user's secret is bound to the logon password, as Windows binds the master keys
+(section 4.8). What that protects is stated plainly in 4.8.7.
 
 ## 3. Our identities (what decides who can reach a secret)
 
@@ -65,7 +64,7 @@ read the secret.
 
 | Secret | File | Owner, mode | Created by, when |
 |---|---|---|---|
-| a user's | `$WINEPREFIX/wex/protect/<SID>` (the user's prefix) | the user's uid, 0600 in a 0700 folder | the user's own server, at the first protect or unprotect call that needs it |
+| a user's (wrapped, 4.8) | `~/.local/share/wineexplorer/protect/<SID>` (per account, not per prefix) | the user's uid, 0600 in a 0700 folder | the logon step at a password logon, or the user's server with a file protector (4.8.2) |
 | SYSTEM, LocalService, NetworkService (their user scope) | `<machine prefix>/wex/protect/<SID>` | `wexsys`, 0600 in 0700 | session 0's server, at first use |
 | the machine (`CRYPTPROTECT_LOCAL_MACHINE`) | `<machine prefix>/wex/protect/machine` | `wexsys`, 0600 in 0700 | session 0's server, at first use |
 | another SID in a user's server (SYSTEM and the service accounts of that session, over-the-shoulder Alice) | `$WINEPREFIX/wex/protect/<SID>` in that user's prefix | the user's uid, 0600 | that server, at first use |
@@ -88,8 +87,9 @@ configured but does not answer, the machine and service scopes fail; a user's se
 file, which would split the machine secret and leave blobs made during the outage unreadable afterwards.
 
 Who can reach what:
-- The files in a user's prefix: that user's processes of any token (medium, elevated, Low, AppContainer: the uid) and
-  root. Not other users, not `wexsys`.
+- The files in a user's prefix and the user's protector file: that user's processes of any token (medium, elevated,
+  Low, AppContainer: the uid) and root. A `password` protector opens only with the password (at logon); `S` itself is
+  then in the uid's user keyring until logoff. Not other users, not `wexsys`.
 - Machine and session 0 service secrets: session 0's server and root only. Users never read them; they ask session 0
   (4.3).
 
@@ -118,8 +118,9 @@ uses the impersonated user, by the one rule of 4.1:
   refused in every server, and in session 0 before anything is forwarded; otherwise a service holding only an
   identification token would get the user's keys (**measure** the Windows error, expected
   `ERROR_BAD_IMPERSONATION_LEVEL`).
-- In a user's server: the effective SID's file in that user's prefix (the user, SYSTEM and the service accounts of
-  that session, over-the-shoulder Alice). So a medium program cannot open what SYSTEM protected in user scope there,
+- In a user's server: for the user's own SID, `S` from the user keyring or a `file` protector (4.8); for any other
+  SID, that SID's file in the user's prefix (SYSTEM and the service accounts of that session, over-the-shoulder
+  Alice). So a medium program cannot open what SYSTEM protected in user scope there,
   with the same error as another user's blob, as on Windows. A user's uid never gets session 0's SYSTEM key
   (section 2, deliberate difference).
 - In session 0: its own tokens get the service files in its prefix. A thread impersonating a user is forwarded **by
@@ -182,16 +183,121 @@ question for rsaenh, not this note).
 
 ### 4.7 Password change, blank password, profiles, no session 0
 
-- No password goes into the secret, so a password change, an administrator's reset and a blank password change
-  nothing (less strict than Windows only for the reset, O1).
+- Password change, reset, blank password: section 4.8.
 - Profile folder copied to another account: its blobs fail (the secret is per SID, in the prefix). Prefix copied as a
   whole: works, as a profile with its `Protect` folder and the same password does on Windows.
 - Account deleted: its tombstone keeps the SID unused (`E1_S4_ACCOUNTS_MAP.md:36-38`); a new account has a new SID
   and a new file; its prefix, with the old file, stays unless removed (`LOCAL_USERS_DESIGN.md:95`).
-- Each of a user's prefixes (`WINEPREFIX`) has its own secrets, so blobs do not move between one user's prefixes, as
-  they do not move between computers (N2).
+- A user's own secret is per account (in the home, bound to the password), so all of one user's prefixes share it;
+  the other files of 4.1 (SYSTEM and Alice inside a user's session) are per prefix, so those blobs do not move between
+  one user's prefixes, as they do not move between computers (N2).
 - No session 0 configured (plain Wine, the module tests): everything lives in the one prefix and the one server; user
   and machine scopes have separate files, so the behaviour of the scopes stays testable.
+
+### 4.8 A user's secret bound to the logon password (O1, the owner's decision)
+
+Windows wraps a user's DPAPI master keys with a key derived from the logon password; LSA holds the unwrapped keys for
+the logon session; a password change by the user re-wraps them (and keeps a password history so older keys still
+open); an administrator's reset leaves the older keys closed. We do the same with one per-account secret `S` (32
+random bytes, never re-encrypted) held in **protectors**.
+
+#### 4.8.1 The password-derived key: our own PAM module, not the Secret Service
+
+| | Secret Service (gnome-keyring, `pam_gnome_keyring`) | Our PAM module `pam_wexprotect.so` |
+|---|---|---|
+| Prior art | unlocks the login keyring at logon, re-wraps in the password stack | same pattern; also `pam_fscrypt` (Debian `libpam-fscrypt`): login-password protectors over a fixed key, in the kernel keyring |
+| Needs | a session D-Bus and a running keyring daemon | nothing at run time but the kernel keyring |
+| `passwd` in a terminal, no graphical session | the keyring daemon is not running, the keyring is **not** re-wrapped; the next logon cannot open it (data lost where Windows keeps it) | handled in the password stack directly |
+| ssh, cron, session 0 forwarding | no session bus: not reachable | the user keyring is per uid: reachable by the user's server from any session |
+| A password-handling component | existing, but GNOME's, outside our control | new, small, ours: the reviewer must accept it |
+
+**Recommendation: our own module**, written to `pam_fscrypt`'s and `pam_gnome_keyring`'s pattern (design only, no
+code taken):
+- `auth` (returns `PAM_IGNORE` always): takes `PAM_AUTHTOK` and keeps only the **derived key**
+  `KEK = Argon2id(password, the protector's salt)` (libsodium `crypto_pwhash`, limits tuned to about 0.3 s) in PAM
+  data with a wiping cleanup; the password is never stored, logged, written or passed on. If the protector file
+  cannot be read yet (home not mounted before `pam_mount`), it keeps the KEK only until `open_session`.
+- `open_session` (always `PAM_IGNORE`): in a child that drops to the user's uid (`setresgid`, `setgroups`,
+  `setresuid`; no file work as root in the user's home), with a 5 s alarm: opens the protector file without following
+  links, unwraps `S` (XChaCha20-Poly1305 AEAD), and adds it to the uid's **user keyring** as `wex:protect:<SID>`
+  (`add_key`, permissions possessor and user only). Nothing reaches a Wine process but `S` through the keyring.
+- `close_session`: when the user's last session ends (logind's session list for the uid), the key is unlinked and
+  revoked: gone at logoff, as LSA drops a logon session's keys.
+- `chauthtok` (password stack, `PAM_UPDATE_AUTHTOK`): see 4.8.3.
+- A failure of any kind (no file, wrong format, timeout) is logged without key material and returns `PAM_IGNORE`:
+  **this module can never make a logon fail or hang longer than its alarm.**
+
+The user's server reads `S` from the user keyring (`keyctl` system call, no library) when a user-scope key is asked
+for; session 0's forwards (4.2) reach it through that server. Wine processes never see the password or the KEK.
+
+#### 4.8.2 Protectors and the file format
+
+`~/.local/share/wineexplorer/protect/<SID>`, the user's uid, 0600 in 0700, written atomically (C4):
+- header: magic `WEXPROT`, version 1;
+- one or more **secret records** (the current one first, older ones as history): secret id (16 bytes), creation
+  time, and its **protectors**, each: type, KDF id and limits, salt (16), nonce (24), `AEAD(KEK, S, aad = header ||
+  secret id || type)`.
+- Protector types: 1 `password` (Argon2id KEK); 2 `file` (no KEK: `S` stored as is, protected by the file's
+  permissions alone, the design before O1); 3 `domain-backup` (4.8.4, later). Adding or removing a protector never
+  changes `S`, so no data is re-encrypted.
+- The server reads `S` from the keyring; if the key is not there, from a `file` protector; otherwise the call fails
+  as Windows fails when the keys cannot be opened (**measure** the error, measurement 4).
+
+#### 4.8.3 Password changes
+
+- **By the user, old password known** (our tools, `passwd` in a terminal, the greeter's expired-password dialog,
+  anything through PAM's password stack): `chauthtok` derives the old and new KEKs, unwraps `S` with the old, adds a
+  `password` protector for the new and drops the old one, in one atomic file replacement. Data stays readable.
+- **No old password** (root's `passwd user`, `chpasswd`, our user tool's reset, `usermod -p`, which bypasses PAM):
+  nothing is re-wrapped. At the next password logon the `password` protector does not open with a password PAM has
+  just accepted: that is how we notice the mismatch. The module then **keeps the old record untouched** (moved to the
+  history) and creates a new `S'` (new id) with a protector for the new password, and logs the mismatch (no key
+  material). Blobs made before the reset fail; new ones work. This is Windows' result after a reset (**measure**,
+  measurements 7-9).
+- **Old password back** (the administrator sets it again): the next logon also tries the history records; any record
+  that opens is loaded too, so the older blobs open again (**measure**, measurement 9).
+- **Our user-management tool** warns before a reset, in our own words: the user's protected data (saved passwords,
+  certificates' private keys) can no longer be opened unless the old password is set again.
+
+#### 4.8.4 Domain accounts (GPO/AD lab, winbind/sssd)
+
+PAM gives the domain password at logon, so 4.8.1 works unchanged; offline logons with cached credentials also give
+it. **A password changed on another computer** is the case Windows covers with the domain's backup key (MS-BKRP,
+the BackupKey protocol; Samba's AD DC implements its server side): the master key's backup copy, wrapped for the DC,
+is unwrapped by the DC and re-wrapped with the new password. Without it the data would be lost where Windows keeps
+it, so a `domain-backup` protector (type 3) is needed before domain accounts get a `password` protector at all.
+Until it exists, domain accounts keep a `file` protector (4.8.2). This is a choice for the owner (section 7, O5).
+
+#### 4.8.5 Logons that supply no password
+
+| Logon | Windows | Ours |
+|---|---|---|
+| Automatic logon | the password is stored as an LSA secret (`DefaultPassword`), so the keys open | no password at logon: an account set for automatic logon keeps a `file` protector (our setting adds it), which is as strong as Windows' stored password; the keys open |
+| Blank password | the key is derived from the empty password: no real protection | a `file` protector (no KEK from an empty string); console only, as now |
+| ssh with a key | no password: DPAPI cannot open the keys unless they are already open (**measure**, the S4U case) | works while the user has a password session (the user keyring holds `S`); otherwise fails as Windows does |
+| Service or scheduled task as the user, stored password | the stored password logs on: keys open | we have no stored-password logons yet; when they come, they must run the same unwrap. Until then: works while the user is logged on, else fails (a difference only where Windows has a stored password) |
+| Task "do not store password" (S4U) | keys do not open (local resources only) | same: works only while the user keyring holds `S` |
+| Over-the-shoulder elevation (Alice in Bob's uid) | Alice's password: her keys open | Alice's token uses the Alice-in-Bob file (O2), a `file` protector in Bob's prefix; her own secret is never opened in Bob's uid |
+| A session already running when this ships | n/a | the first call finds no secret and makes `S` with a `file` protector; the next password logon adds a `password` protector and drops the `file` one. No program fails meanwhile |
+| Fingerprint, smart card at the greeter | Windows Hello and smart cards have their own key paths | not offered by our greeter today; if added, each needs a protector type of its own |
+
+None of these makes a logon fail: the module only ever returns `PAM_IGNORE`, and no program fails at start where
+Windows works (a missing key fails only the DPAPI call, as on Windows).
+
+#### 4.8.6 Machine scope and SYSTEM
+
+Unchanged: the machine secret and session 0's service secrets have no password (4.1); Windows does the same with
+its DPAPI_SYSTEM secret.
+
+#### 4.8.7 What it really protects
+
+- **Root can still take the key while the user is logged on**: from the user keyring, from the server's memory, or by
+  replacing the PAM module to catch the next password. So can the account's own uid. The same holds on Windows for an
+  administrator and for LSA.
+- The gain is for **data at rest and logged-off users**: a stolen disk or a backup of the home, or root while the
+  user is logged off (until the user's next logon), no longer opens a user's protected data without the password.
+  Accounts with a `file` protector (automatic logon, blank password, domain accounts until 4.8.4) keep today's
+  protection: Unix permissions.
 
 ## 5. Smallest change to stock Wine
 
@@ -202,6 +308,10 @@ question for rsaenh, not this note).
 - `dlls/crypt32/protectdata.c`: the v2 format, the server call through a private ntdll export
   (`NtGetWexProtectKey`, as `NtLookupWexAccountSid`), the old format read-only.
 - `dlls/rsaenh`: none required; O3 optional.
+- The user's server reads `S` from the user keyring or a `file` protector (4.8.2); it never derives a KEK.
+- Outside Wine (WE, not a stock change): `pam_wexprotect.so` (C, libsodium, about 600 lines, `auth`, `session` and
+  `password` stacks of the greeter and `common-password`, installed by `package-wine.sh` next to the existing
+  `pam_exec` lines), and the reset warning in our user-management tool.
 - Listed in `STOCK_CHANGES.md` as one section.
 
 Alternative considered: crypt32 reading the file through an ntdll Unix call, with no server request. It is smaller
@@ -217,11 +327,14 @@ reachable from services, `ssh` logons or session 0), O4.
 
 ## 7. Choices for the owner (with recommendations)
 
-- **O1, password binding.** (a) No password in the secret: Unix permissions protect it; root and the account's own
-  uid can read it; nothing is lost on an administrator's reset. (b) Wrap each user's secret with a key from the logon
-  password (needs the password in a PAM step that WE does not have today, `wex-domain-admit-pam.sh:19-20`, a key
-  holder per logon, and loses data on reset, as Windows). **Recommend (a)**; (b) only if the owner wants root and
-  administrators kept out, and then through the Secret Service rather than our own PAM step.
+- **O1, password binding: decided (b)** by the owner, 2026-12-21: "If Windows binds the encryption key to the
+  password and it isn't problematic to implement, then yes go ahead and do that". Design in 4.8.
+- **O5, domain accounts (new with O1 = b).** A domain password changed on another computer would leave the data
+  closed where Windows recovers it through the domain's backup key (4.8.4). (a) Domain accounts keep a `file`
+  protector until a `domain-backup` protector (MS-BKRP against Samba's DC) exists, then get a `password` protector;
+  (b) bind them to the password at once and accept the loss on a password change elsewhere; (c) build the
+  `domain-backup` protector first and ship password binding for domain accounts with it. **Recommend (a)**: no data
+  loss where Windows keeps it, and local accounts get the binding without waiting.
 - **O2, another account's token in a user's uid** (over-the-shoulder Alice in Bob's server, a user impersonating
   another account's token). (a) A secret for Alice's SID kept in Bob's prefix: Alice's elevated program can protect
   and read its own data there, Alice's real data is not exposed to Bob's uid. (b) Fail. **Recommend (a)**, the reviewer's view
@@ -245,6 +358,14 @@ prints no key material, only return values and error codes. Run where the orches
 5. `CRYPTPROTECT_VERIFY_PROTECTION` on a fresh blob (expect TRUE, no `CRYPT_I_NEW_PROTECTION_REQUIRED`).
 6. A service impersonating A at `SecurityIdentification` and at `SecurityAnonymous`: protect and unprotect, the error
    (expected `ERROR_BAD_IMPERSONATION_LEVEL`).
+
+On a throwaway account T only (made for the run, deleted with its profile afterwards; passwords only inside the
+broker's jobs):
+7. T protects; T changes its own password (old one given): T's blob still opens.
+8. An administrator resets T's password: T's older blobs fail (the error), a new blob works.
+9. The administrator sets the old password back: do the older blobs open again, and the one made after the reset?
+10. T with a blank password (console-only rule lifted for the run and restored): protect and unprotect, and the blobs
+    made with a password.
 
 ## 9. Tests (when built)
 
@@ -271,6 +392,9 @@ file; a tampered byte anywhere from info0 to the ciphertext fails the MAC; the s
 - Draft 2 (ba38ff5e), Session 0 reviewer, 2026-12-21: **GO for the design.** Zero IV safe as a stated requirement
   (single-use keys; the server draws the salt for "new", 4.2, 4.4). Implementation notes folded in: bcrypt primitives
   (4.4), fixed-width scope and exact salt length (4.2), O4 matches section 6, O1 and the measurements before code (7).
+- Draft 3, 2026-12-21: the owner chose O1 (b). New section 4.8 (our PAM module and the kernel user keyring, protectors,
+  password changes and resets, domain accounts, logons without a password, what it protects); a user's secret moves
+  to the home (per account); O5 (domain accounts) is new; measurements 7-10.
 
 ## Sources
 
