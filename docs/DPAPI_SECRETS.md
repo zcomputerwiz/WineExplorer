@@ -2,12 +2,10 @@
 
 # One secret per user and one per machine for CryptProtectData (BXSRV-12 design note)
 
-Status: draft 5, 2026-12-21, for the Session 0 reviewer: the owner chose O1 (b), password binding, O5 (c),
-recovery through the domain's backup key first, and O7, everything ships together; O6 (a) decided. Sections 4.8
-and 4.9 revised after draft 4's review (D1-D5, N1-N7); sections 4.1-4.7 are draft 2 with the reviewer's GO. Waiting for that review and the Windows
-measurements before code. Draft 1 (c533492a) got CHANGES: C1 keyed MAC,
-C2 impersonation level, C3 fallback by configuration, C4 atomic creation; answers and notes N1-N4 folded in (listed
-at the end). No code yet. Base: Wine development 8a4efed1, WE master
+Status: draft 5, 2026-12-21, **GO for the design** from the Session 0 reviewer (notes I1-I6 folded in). The owner
+chose O1 (b), password binding; O5 (c), recovery through the domain's backup key first; O7, everything ships
+together; O6 (a) is decided. Build step 1 (4.9.8) is under way on its branch; steps 2 and later wait for
+measurements 7-10. Nothing ships before step 5. The review history is at the end. Base: Wine development 8a4efed1, WE master
 2788fb9e. Facts about our system are cited from our own docs and code; Windows behaviour is from Microsoft's public
 documentation, and the points marked **measure** still need a black-box probe on test data the probe makes itself.
 
@@ -229,7 +227,8 @@ random bytes, never re-encrypted) held in **protectors**.
 - **`open_session`** (always `PAM_IGNORE`): with nothing stashed (an `sshd` key or keyboard-interactive logon, whose
   `auth` may run in another process), it ends at once: nothing loaded, no failure, no log above debug (N3).
   Otherwise it forks a child that drops to the user's uid (`setresgid`, `setgroups`, `setresuid`), under the
-  parent's deadline (8 s, enforced by the parent; 4.9.4 gives the split); the child takes `flock` on the protector folder,
+  parent's deadline (8 s, enforced by the parent; 4.9.4 gives the split). Its `session` entry comes after
+  `pam_systemd`, so `/run/user/<uid>` exists at a first session (I4). The child takes `flock` on the protector folder,
   opens the protector file without following links, derives the KEK of the current record (Argon2id,
   `crypto_pwhash` with explicit limits: opslimit 3, memlimit 64 MiB), unwraps `S`, and only if that fails tries the
   history records (at most 4, newest first). Each record that opens is added to the uid's **user keyring**, one key
@@ -421,12 +420,16 @@ keep a copy of each domain user's DPAPI master key that only a domain controller
 - **At logon after a password change elsewhere:** no `password` protector opens; the account is a domain account,
   so instead of rotating (4.8.3) the child derives the KEK for the new password **once** (fresh salt) and puts it in
   the user keyring as `wex:protect-pending:<SID>` (same permissions and lifetime as `S`'s keys; it opens nothing `S`
-  does not) (D2). Then, within the deadline, it tries the emergency restore of the current record's `domain-backup`
+  does not) (D2). The key's payload carries the KEK with its KDF id, limits and salt, so the service can write the
+  protector from it alone (I2). For a domain account it is derived **right after the current record fails, before
+  the history attempts**: if the 3 s run out, the history attempts not yet made are the ones given up, never the
+  pending key. Then, within the deadline, it tries the emergency restore of the current record's `domain-backup`
   protector; when that returns an `S` whose `kcv` matches, it loads `S`, writes the `password` protector with the
   pending KEK, removes that key and marks the old protector `pending`.
 - **Offline, or the deadline ran out:** the old records stay untouched; `S` is not loaded; DPAPI calls of that user
   fail at once with the "keys cannot be opened" error (measurement 4's), never wait. The child leaves the flag
-  `/run/user/<uid>/wexprotect/recover`; a `.path` unit of the user manager starts the recovery service on it, and the
+  `/run/user/<uid>/wexprotect/recover`; a `.path` unit of the user manager (`PathExists=`, so a flag made before the
+  manager started still triggers) starts the recovery service on it, and the
   user's server touches the same flag when a DPAPI call finds no `S` for a domain account (N6; neither waits for the
   service). The service tries when the network comes up and every 15 minutes while the session lasts, with the
   session's tickets. When it gets `S`, it loads it and, **if `wex:protect-pending:<SID>` exists, writes the
@@ -437,13 +440,17 @@ keep a copy of each domain user's DPAPI master key that only a domain controller
   while ours still wraps the old one, that is the D2 case above.
 - **The deadline (D4):** 8 s from the start of `open_session`, enforced by the **parent** with its own monotonic
   wait (`waitpid` with `WNOHANG` in a `ppoll` loop on `CLOCK_MONOTONIC`). Past it, the parent kills the child's
-  whole process group (the child is a group leader; the helper is in that group and also sets `PR_SET_PDEATHSIG`).
+  whole process group (the child is a group leader; the helper is in that group). `PR_SET_PDEATHSIG` is set by the
+  C child between `fork` and `exec` of the helper (it survives the exec), not by the Python program, whose start-up
+  would otherwise be a gap (I3).
   The module reaps its own child by pid and copes with a host program that ignores `SIGCHLD`, as `pam_unix`'s
   helper call does (it restores the disposition it found). The split: Argon2id attempts (current record, then at
   most 4 history records, about 0.3 s each at 64 MiB) and the new-password KEK take at most 3 s; the emergency
   restore gets what is left, at most 5 s, of which 2 s to find and reach a controller.
 - **The helper is started** by absolute path (`/usr/local/libexec/wineexplorer/wex-bkrp`) as `python3 -I`, with a
-  fixed environment (`PATH`, `LANG=C`, and `KRB5CCNAME` only), all descriptors but its pipe closed, cwd `/`. The
+  fixed environment (`PATH`, `LANG=C`, and `KRB5CCNAME` only; the lab checks that Samba's bindings find the
+  domain's Kerberos configuration with only these, and any variable it needs is named here, the list stays closed,
+  I6), all descriptors but its pipe closed, cwd `/`. The
   password never reaches it in any form; it gets the record (or nothing, for a key fetch) and returns `S` or the
   certificate.
 - **Windows:** DPAPI recovers through the controller when it first needs the master key after the change
@@ -463,14 +470,18 @@ keep a copy of each domain user's DPAPI master key that only a domain controller
   - **The controller comes from the computer's authenticated secure channel, not from raw DNS.** Winbind's Netlogon
     secure channel is authenticated with the computer account's password, which only a controller holds (a
     read-only controller only if it caches that password, and N5 excludes those). `wex-bkrp` asks winbind which
-    controller its secure channel uses (`wbinfo --dsgetdcname` / `wbinfo --ping-dc`, to be confirmed in the lab) and
-    talks to that host by the name winbind gives. On an sssd join, which has no Netlogon channel, the fetch is not
+    controller is the peer of its established secure channel (`wbinfo --ping-dc` or `--dc-info`, which report that
+    peer; not `--dsgetdcname`, a locator call that may be answered from DNS or an LDAP ping, I1; lab test 8 (b)
+    decides and the chosen command is written here) and talks to that host by the name winbind gives. With that
+    authenticated name, Kerberos for `cifs/<that name>` ties the connection to that controller: a spoofed address
+    makes the handshake fail. On an sssd join, which has no Netlogon channel, the fetch is not
     done (the domain stays on `file` protectors) until the second check below is shown to work.
   - **Second check, independently:** the Kerberos service name is the three-part `ldap/<host>/<domain DNS name>` form
     that only a controller registers ([MS-DRSR] 2.2.4.2; whether a computer account's validated SPN write can add it,
     [MS-ADTS] 3.1.1.5.3.1.1.4, is to be verified against the spec and in the lab before relying on it).
   - **A changed preferred key is not adopted at first sight**: the new GUID must be returned by two fetches at least
-    24 hours apart, or by two different controllers, before `preferred` moves; the change is logged at warning level.
+    24 hours apart (each from the secure channel's controller; winbind gives one controller, so there is no
+    two-controller alternative, I5) before `preferred` moves; the change is logged at warning level.
     The old protector stays meanwhile, so waiting loses nothing.
   - **Writable controllers only (N5):** read-only controllers do not hold the backup key; the locator asks for a
     writable one (`DS_WRITABLE_REQUIRED`; the LDAP ping's `DS_WRITABLE_FLAG`).
@@ -488,7 +499,7 @@ keep a copy of each domain user's DPAPI master key that only a domain controller
 - **A computer moved to another domain:** the old domain's accounts are as after leaving; the new domain's accounts
   are new SIDs with new files; the cache holds one directory per domain SID ([MS-BKRP] 3.2.1: one key per domain).
 - **A changed backup key on the domain** (a new `G$BCKUPKEY_PREFERRED`): the daily fetch sees a new GUID and, after
-  the delay of 4.9.4 (two fetches a day apart, or two controllers), moves `preferred`; at the next time `S` is open, a new `domain-backup` protector is made for it (pending until one
+  the delay of 4.9.4 (two fetches at least a day apart), moves `preferred`; at the next time `S` is open, a new `domain-backup` protector is made for it (pending until one
   restore), and the old protector is kept: the controller still restores by the old GUID. If a domain administrator
   ever deletes an old key, the newer protector covers the record.
 
@@ -720,6 +731,11 @@ file; a tampered byte anywhere from info0 to the ciphertext fails the MAC; the s
   unit's confinement; N5 writable controllers; N6 how the service is started; N7 the certificate checks are format
   checks; 4.8.7 the limits of recovery; the pipe protocol fixed, the bindings pinned (4.9.6).
 - Draft 5, 2026-12-21: the above. O6 decided (a) under the owner's 2026-12-09 rule (orchestrator).
+- Draft 5 (d06867d5, 3c7c96ad, 1d182544), Session 0 reviewer: **GO for the design.** Notes folded in: I1 the secure
+  channel's peer, not a locator call; I2 the pending key's salt and limits, derived before the history attempts; I3
+  `PR_SET_PDEATHSIG` before exec; I4 after `pam_systemd`, `PathExists=`; I5 no two-controller alternative; I6 the
+  helper's closed environment checked in the lab. Step 1 may start; steps 2 and later wait for measurements 7-10;
+  each step to the reviewer on its branch before the next.
 
 ## Sources
 
