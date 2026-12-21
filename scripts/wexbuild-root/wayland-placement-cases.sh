@@ -457,6 +457,29 @@ elif [ "$CASE" = fullscreen ]; then
         done
         done
     done
+elif [ "$CASE" = unplug-emulated ]; then
+    # BINT-38: a mode an application set on the second output (an emulated resolution, ChangeDisplaySettingsEx) survives a
+    # refresh of the display devices that leaves the host's mode and place alone, and does not survive the first output going
+    # away (the second moves to the origin: the stored mode would keep the old place). OUTPUTS=2, WEX_LAB_OUTPUT_HOTPLUG=first.
+    FSETTLE=${FSETTLE:-3}
+    cur() { ctl settings | awk -v d="$1" '$1 == d { print $5, $6, $7 }'; }   # "current: flag, at X,Y, WxH" -> "1 at X,Y WxH"
+    dev2=$(ctl settings | awk '/ current 1 at 1280,0 /{print $1; exit}')
+    if [ -z "$dev2" ]; then RC=1; echo "FAIL no second display device at 1280,0: $(ctl settings | tr '\n' '|')"; else
+    echo "PASS-info second device $dev2: $(ctl settings | D="$dev2" awk '$1 == ENVIRON["D"]' | cut -c1-120)"
+    ctl setmode "$dev2" 1024 768 >/dev/null; sleep $FSETTLE
+    now=$(ctl settings | D="$dev2" awk '$1 == ENVIRON["D"] { print $6, $7, $8 }')
+    if [ "$now" = "at 1280,0 1024x768" ]; then echo "PASS the emulated mode is set: $now"
+    else RC=1; echo "FAIL the emulated mode is not set: $(ctl settings | D="$dev2" awk '$1 == ENVIRON["D"]' | cut -c1-120)"; fi
+    # a refresh of the devices with the host's mode and place unchanged: the second output's scale
+    randr --output HEADLESS-2 --scale 1.25 >/dev/null 2>&1; sleep $FSETTLE
+    line=$(ctl settings | D="$dev2" awk '$1 == ENVIRON["D"]' | cut -c1-120)
+    case "$line" in *"at 1280,0 1024x768"*) echo "PASS the emulated mode survives a refresh that leaves the host's mode alone: $line";; *) RC=1; echo "FAIL the emulated mode did not survive the refresh: $line";; esac
+    pkill -USR2 -x labwc; sleep $FSETTLE; grep -a HOTPLUG "$OUT/comp.log" | tail -1
+    ctl settings > "$OUT/settings-after.txt"
+    echo "PASS-info after the first output went: $(tr '\n' '|' < "$OUT/settings-after.txt" | cut -c1-200)"
+    if grep -a -q ' current 1 at 0,0 1280x800 ' "$OUT/settings-after.txt"; then echo "PASS the second output is back at the origin with the host's own mode, the stale emulated one dropped"
+    else RC=1; echo "FAIL the stale emulated mode or position survived the unplug: $(tr '\n' '|' < "$OUT/settings-after.txt" | cut -c1-200)"; fi
+    fi
 elif [ "$CASE" = unplug ]; then
     # BINT-31 T1 (BINT-33): an output goes away, then a new one is plugged, while the taskbar is lowered (not topmost on its
     # output). Needs OUTPUTS=2 and WEX_LAB_OUTPUT_HOTPLUG=1 in the environment (the compositor's test-only SIGUSR2). The compositor
@@ -495,8 +518,6 @@ elif [ "$CASE" = unplug ]; then
     echo "  outputs now: $(randr 2>&1 | grep -a '^[A-Z]' | tr '\n' ' ')"
     ctl tray-z >/dev/null 2>&1 && echo "PASS the shell answers after the unplug"
     echo "PASS-info layout after the unplug: $(WAYLAND_DISPLAY=wex-shell-0 wlr-randr 2>&1 | grep -a -i 'HEADLESS\|Position\|Scale\|current' | tr -s ' ' | tr '\n' ';' | cut -c1-300)"
-    echo "PASS-info display settings after the unplug: $(ctl settings | tr "\n" "|")"
-    echo "PASS-info display settings after the unplug: $(ctl settings | tr "\n" "|")"
     echo "PASS-info display settings after the unplug: $(ctl settings | tr "\n" "|")"
     sleep 8; echo "PASS-info monitors 8 s later: $(ctl monitors | tr "\n" "|")"
     echo "PASS-info monitors after the unplug: $(ctl monitors | tr "\n" "|")"

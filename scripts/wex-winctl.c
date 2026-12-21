@@ -63,37 +63,17 @@ int wmain( int argc, WCHAR **argv )
         }
         return 0;
     }
-    if (argc >= 2 && !wcscmp( argv[1], L"settings" ))
+    if (argc >= 5 && !wcscmp( argv[1], L"setmode" ))
     {
-        /* every display device: its state flags and its current and registry modes (position and size) */
-        DISPLAY_DEVICEW dev = { sizeof(dev) };
-        DWORD i;
-        for (i = 0; EnumDisplayDevicesW( NULL, i, &dev, 0 ); i++)
-        {
-            DEVMODEW cur = { .dmSize = sizeof(cur) }, reg = { .dmSize = sizeof(reg) };
-            BOOL a = EnumDisplaySettingsW( dev.DeviceName, ENUM_CURRENT_SETTINGS, &cur );
-            BOOL b = EnumDisplaySettingsW( dev.DeviceName, ENUM_REGISTRY_SETTINGS, &reg );
-            printf( "%ls flags %#lx current %d at %ld,%ld %lux%lu registry %d at %ld,%ld %lux%lu\n", dev.DeviceName, dev.StateFlags,
-                    a, cur.dmPosition.x, cur.dmPosition.y, cur.dmPelsWidth, cur.dmPelsHeight,
-                    b, reg.dmPosition.x, reg.dmPosition.y, reg.dmPelsWidth, reg.dmPelsHeight );
-        }
-        return 0;
-    }
-    if (argc >= 2 && !wcscmp( argv[1], L"settings" ))
-    {
-        /* every display device: its state flags and its current and registry modes (position and size) */
-        DISPLAY_DEVICEW dev = { sizeof(dev) };
-        DWORD i;
-        for (i = 0; EnumDisplayDevicesW( NULL, i, &dev, 0 ); i++)
-        {
-            DEVMODEW cur = { .dmSize = sizeof(cur) }, reg = { .dmSize = sizeof(reg) };
-            BOOL a = EnumDisplaySettingsW( dev.DeviceName, ENUM_CURRENT_SETTINGS, &cur );
-            BOOL b = EnumDisplaySettingsW( dev.DeviceName, ENUM_REGISTRY_SETTINGS, &reg );
-            printf( "%ls flags %#lx current %d at %ld,%ld %lux%lu registry %d at %ld,%ld %lux%lu\n", dev.DeviceName, dev.StateFlags,
-                    a, cur.dmPosition.x, cur.dmPosition.y, cur.dmPelsWidth, cur.dmPelsHeight,
-                    b, reg.dmPosition.x, reg.dmPosition.y, reg.dmPelsWidth, reg.dmPelsHeight );
-        }
-        return 0;
+        /* setmode DEVICE W H: a mode of the device (dynamic, not saved), as an application changing the resolution */
+        DEVMODEW dm = { .dmSize = sizeof(dm) };
+        LONG ret;
+        dm.dmPelsWidth = wcstoul( argv[3], NULL, 10 );
+        dm.dmPelsHeight = wcstoul( argv[4], NULL, 10 );
+        dm.dmFields = DM_PELSWIDTH | DM_PELSHEIGHT;
+        ret = ChangeDisplaySettingsExW( argv[2], &dm, NULL, 0, NULL );
+        printf( "setmode %ld\n", ret );
+        return ret != DISP_CHANGE_SUCCESSFUL;
     }
     if (argc >= 2 && !wcscmp( argv[1], L"monitors" ))
     {

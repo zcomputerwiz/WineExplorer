@@ -11486,10 +11486,13 @@ Commits (Wine development, batch 1247, merge 0d958ace): 5e3a1477, f8d76a70 (revi
   orientation differs from the host's mode now, the stored current ("virtual") mode is discarded (`virtual = physical`),
   as it already was for a change of orientation or a detached source. With the host mode unchanged the stored mode stays,
   so an application's emulated `ChangeDisplaySettingsEx` mode and position survive refreshes. With no stored physical mode
-  (the first run) nothing changes. The saved (registry) mode is not touched.
+  (the first run) nothing changes. When the layout changed, the saved (registry) mode is written again as well: it is of the
+  old layout too, and a reset to it would put the monitor back.
 - Why: after an output was removed the compositor moved the one left to 0,0, the driver reported it, and win32u kept the
   old position of the stored mode (1280,0): a fresh process saw the monitor off the origin (`EnumDisplayMonitors`,
   `EnumDisplaySettings`), though processes already running did not.
 - Test: `CASE=unplug` with `OUTPUTS=2` (scripts/wexbuild-root/wayland-placement-cases.sh): a fresh process sees the
-  remaining output at 0 0 1280 800 after the unplug (before: 1280 0 2560 800). Not yet run: the emulated-mode survival
-  test, `user32:sysparams` and `user32:monitor`.
+  remaining output at 0 0 1280 800 after the unplug (before: 1280 0 2560 800). `CASE=unplug-emulated`
+  (`WEX_LAB_OUTPUT_HOTPLUG=first`): a 1024x768 mode set with `ChangeDisplaySettingsEx` on the second output survives a
+  refresh that leaves the host's mode alone, and is gone when the first output goes. `user32:sysparams` (19 failures)
+  and `user32:monitor` (60) give the same counts with and without the change, on x86_64 and i386, in this lab.
