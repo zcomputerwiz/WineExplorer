@@ -5733,10 +5733,18 @@ for d in system32 syswow64; do
         fail "B302 $d: a limited program wrote ProfileList"
 done
 wine_as "$ADM" reg.exe delete 'HKCU\Volatile Environment' /v USERPROFILE /f >/dev/null 2>&1 || true
+# A profile path that differs from the default: since BSID-1 session 0 names the account, so the broker's block falls
+# back to ProfilesDirectory\<name>, which is the default path; only a different path shows which one it read
+PLALT="%SystemDrive%\\users\\$ADM.b302"
+s0_run reg.exe add "$PLKEY" /v ProfileImagePath /t REG_EXPAND_SZ /d "$PLALT" /f >/dev/null || fail "B302: session 0 did not take the changed profile"
+for d in system32 syswow64; do [ "$(pl_get $d)" = "$PLALT" ] || fail "B302 $d: the profile changed in mid-session is not seen: \"$(pl_get $d)\""; done
+el_temp_case c7_msi_profile_changed_in_mid_session_counts_at_once 'C:\windows\temp'
+[ "$(el_fact "$EL/out.tc" userprofile)" = "C:\\users\\$ADM.b302" ] || { cat "$EL/out.tc" >&2; fail "B302: the broker does not see the profile changed in mid-session"; }
+ok c7_msi_profile_changed_in_mid_session_counts_at_once
 s0_run reg.exe delete "$PLKEY" /v ProfileImagePath /f >/dev/null || fail "B302: session 0 did not remove ProfileImagePath"
 for d in system32 syswow64; do [ -z "$(pl_get $d)" ] || fail "B302 $d: the removed profile is still seen: \"$(pl_get $d)\""; done
 el_temp_case c7_msi_unregistered_profile_temp_falls_back 'C:\windows\temp'
-[ "$(el_fact "$EL/out.tc" userprofile)" != "C:\\users\\$ADM" ] || { cat "$EL/out.tc" >&2; fail "B302: the broker still has the removed profile"; }
+[ "$(el_fact "$EL/out.tc" userprofile)" = "C:\\users\\$ADM" ] || { cat "$EL/out.tc" >&2; fail "B302: the broker still has the removed profile, not the fallback by name"; }
 grep -qF "$B221_FALLBACK_LOG" "$EL/broker.log" || { cat "$EL/broker.log" >&2; fail "the broker did not log the TEMP fallback"; }
 ok c7_msi_unregistered_profile_temp_falls_back
 s0_run reg.exe add "$PLKEY" /v ProfileImagePath /t REG_EXPAND_SZ /d "%SystemDrive%\\users\\$ADM" /f >/dev/null || fail "B302: session 0 did not take the profile"
