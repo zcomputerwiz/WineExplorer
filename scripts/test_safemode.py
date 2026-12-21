@@ -5,6 +5,7 @@
 import configparser
 import contextlib
 import curses
+import hashlib
 import importlib.util
 import io
 import json
@@ -17,6 +18,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 SCRIPTS = REPO_ROOT / "scripts"
@@ -2590,6 +2592,142 @@ class TestPackage(TempDirTest):
         script = PACKAGE.read_text(encoding="utf-8")
         self.assertIn('"$SCRIPT_DIR/vintner/advanced.conf" "$STAGE_SESSION/etc/vintner/variants.d/advanced.conf"', script)
         self.assertIn('echo /etc/vintner/variants.d/advanced.conf >> "$STAGE_SESSION/DEBIAN/conffiles"', script)
+
+    def vintner_disk(self, layout):
+        """Boot storage, root and ESP of an installed disk as check-vintner.py reads them, in one of Vintner Boot's two
+        UEFI layouts. The files' formats are Vintner's (its publish.go and profiles.go); their contents are stand-ins."""
+        base = Path(tempfile.mkdtemp(prefix="wex_vintner_"))
+        self.addCleanup(shutil.rmtree, base, ignore_errors=True)
+        root, storage, esp = base / "root", base / "storage", base / "esp"
+
+        def put(path, data):
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(data if isinstance(data, bytes) else data.encode())
+            return hashlib.sha256(path.read_bytes()).hexdigest()
+
+        title = "WineExplorer (2026-12-21)"
+        cmdline = "root=UUID=r ro vintner.bootstorage=PARTUUID=b"
+        vcmdline = f"{cmdline} wexmode=menu vintner.variant=advanced"
+        slot = (f'set vintner_title="{title}"\nset vintner_variants="advanced"\n'
+                f'set vintner_vtitle_advanced="{title}: Advanced Options"\nset vintner_vcmdline_advanced="{vcmdline}"\n')
+        put(root / "etc/vintner/product.conf", "name=WineExplorer\n")
+        put(root / "etc/vintner/variants.d/advanced.conf", "title=Advanced Options\ntokens=wexmode=menu\n")
+        put(root / "var/log/vintner-install.log", "start\n=== done\n")
+        for path in (root / "usr/lib/vintner/payloads/uefi/systemd-bootx64.efi", esp / "EFI/vintner/systemd-bootx64.efi",
+                     esp / "EFI/BOOT/BOOTX64.EFI"):
+            put(path, "loader")
+        put(storage / "vintner/bios/os-1/slot.cfg", slot)
+        osrel = f'PRETTY_NAME="{title}"\n'
+        image = {"generation": 1, "state": "GOOD", "cmdline": cmdline, "bios": {"dir": "/vintner/bios/os-1"}}
+        variant = {"id": "advanced", "title": "Advanced Options", "cmdline": vcmdline}
+        if layout == "profiles":
+            efi = "/EFI/vintner/vintner-os-1.efi"
+            entries = storage / "loader/entries"
+            image["layout"] = "profiles"
+            image["uefi"] = {"entry": "vintner-os-1", "sha256": put(storage / efi[1:], osrel + cmdline + "\0" + vcmdline),
+                             "conf_sha256": put(entries / "vintner-os-1+3-0.conf",
+                                                f"title {title}\nsort-key vintner-os\nversion 1\nefi {efi}\n")}
+            variant.update(profile=1, conf_sha256=put(
+                entries / "vintner_variant-os-1-advanced.conf",
+                f"title {title}: Advanced Options\nsort-key vintner-os\nversion 1~advanced\nefi {efi}\noptions @1\n"))
+        else:
+            linux = storage / "EFI/Linux"
+            image["uefi"] = {"entry": "vintner-os-1", "sha256": put(linux / "vintner-os-1+3-0.efi", osrel + cmdline)}
+            variant["uefi"] = {"entry": "vintner_variant-os-1-advanced",
+                               "sha256": put(linux / "vintner_variant-os-1-advanced.efi", vcmdline)}
+        image["variants"] = [variant]
+        manifest = {"firmware": "both", "images": [image], "boot_storage": {"partuuid": "b"}, "root": {"uuid": "r"}}
+        put(base / "manifest.json", json.dumps(manifest))
+        vintner = root / "usr/sbin/vintner"
+        put(vintner, f'#!/bin/sh\ncat "{base}/manifest.json"\n')
+        vintner.chmod(0o755)
+        return base, image
+
+    def run_check_vintner(self, base):
+        """main() of check-vintner.py on that disk, with the package states of a good install; (exit code, output)."""
+        spec = importlib.util.spec_from_file_location("check_vintner", REPO_ROOT / "installer/tests/check-vintner.py")
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        module.package_status = lambda root, package: "install ok installed" if package.startswith("vintner-") else ""
+        out = io.StringIO()
+        argv = ["check-vintner.py"] + [str(base / name) for name in ("root", "storage", "esp")]
+        with mock.patch.object(sys, "argv", argv), contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+            try:
+                module.main()
+            except SystemExit as error:
+                return error.code, out.getvalue()
+        return 0, out.getvalue()
+
+    def test_check_vintner_accepts_both_layouts(self):
+        for layout in ("separate", "profiles"):
+            with self.subTest(layout=layout):
+                code, out = self.run_check_vintner(self.vintner_disk(layout)[0])
+                self.assertEqual(code, 0, out)
+                self.assertIn(f"layout {layout},", out)
+
+    def test_check_vintner_refuses_changed_ukis_of_the_original_layout(self):
+        for name, reason in (("vintner-os-1+3-0.efi", "generation 1's UKI is not"),
+                             ("vintner_variant-os-1-advanced.efi", "the advanced variant's UKI is not")):
+            with self.subTest(file=name):
+                base, _ = self.vintner_disk("separate")
+                with open(base / "storage/EFI/Linux" / name, "ab") as uki:
+                    uki.write(b"x")
+                code, out = self.run_check_vintner(base)
+                self.assertEqual(code, 1, out)
+                self.assertIn(reason, out)
+
+    def test_check_vintner_refuses_a_damaged_profiles_disk(self):
+        """Each fault alone fails the check, with its own reason."""
+        entries = "storage/loader/entries"
+        ordinary, variant = f"{entries}/vintner-os-1+3-0.conf", f"{entries}/vintner_variant-os-1-advanced.conf"
+        uki = "storage/EFI/vintner/vintner-os-1.efi"
+
+        def rewrite(path, record, old, new):
+            """Change a file and record its new hash, so that the content check has to find it."""
+            def fault(base, image):
+                data = (base / path).read_bytes()
+                self.assertIn(old, data)
+                (base / path).write_bytes(data.replace(old, new))
+                where, key = record(image)
+                where[key] = hashlib.sha256((base / path).read_bytes()).hexdigest()
+            return fault
+
+        def conf(image):
+            return image["uefi"], "conf_sha256"
+
+        def vconf(image):
+            return image["variants"][0], "conf_sha256"
+
+        faults = {
+            "no UKI": (lambda b, i: (b / uki).unlink(), "no /EFI/vintner/vintner-os-1.efi"),
+            "UKI changed": (lambda b, i: (b / uki).write_bytes(b"x"), "not the one the manifest records"),
+            "no entry": (lambda b, i: (b / ordinary).unlink(), "is not one .conf file"),
+            "two entries": (lambda b, i: shutil.copy(b / ordinary, b / entries / "vintner-os-1+2-1.conf"),
+                            "is not one .conf file"),
+            "entry changed": (lambda b, i: (b / ordinary).write_text("title x\n"), "not the entry the manifest records"),
+            "no variant entry": (lambda b, i: (b / variant).unlink(), "no boot entry for the advanced variant"),
+            "wrong profile": (rewrite(variant, vconf, b"options @1", b"options @2"), "advanced variant's boot entry is"),
+            "variant title": (rewrite(variant, vconf, b": Advanced Options", b": Other"), "titles differ"),
+            "ordinary entry selects a profile": (rewrite(ordinary, conf, b"version 1\n", b"version 1\noptions @1\n"),
+                                                 "ordinary boot"),
+            "ordinary title": (rewrite(ordinary, conf, b"title WineExplorer", b"title Other"), "boot entry has the title"),
+            "no variant profile": (rewrite(uki, lambda i: (i["uefi"], "sha256"), b"wexmode=menu", b"wexmode=none"),
+                                   "no profile with the advanced"),
+            "old files too": (lambda b, i: ((b / "storage/EFI/Linux").mkdir(),
+                                            (b / "storage/EFI/Linux/vintner-os-1+3-0.efi").write_bytes(b"x")),
+                              "/EFI/Linux has files of generation 1"),
+            "unknown layout": (lambda b, i: i.update(layout="other"), "unknown layout"),
+        }
+        for name, (fault, reason) in faults.items():
+            with self.subTest(fault=name):
+                base, image = self.vintner_disk("profiles")
+                fault(base, image)
+                manifest = json.loads((base / "manifest.json").read_text())
+                manifest["images"] = [image]
+                (base / "manifest.json").write_text(json.dumps(manifest))
+                code, out = self.run_check_vintner(base)
+                self.assertEqual(code, 1, out)
+                self.assertIn(reason, out)
 
     def test_iso_installs_vintner(self):
         """Setup installs Vintner Boot (since 2026-11-10; the GRUB path was removed on 2026-11-11). Its packages come

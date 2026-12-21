@@ -305,7 +305,8 @@ contract, from WO-0010 4.3:
   `/run/wineexplorer/bootmode`, which the menu writes; a variant that carries `wexmode=safe` directly needs
   `wex-bootmode-record.service` (`docs/SAFE_MODE_WORKORDER.md` B0).
 - UEFI: one extra uncounted UKI per retained generation and variant, never the default. BIOS: one more command line
-  per variant in `slot.cfg`, listed in the Shift menu.
+  per variant in `slot.cfg`, listed in the Shift menu. In Vintner's `profiles` layout the variant is a profile of the
+  generation's one UKI (below).
 - Choosing a variant from the running system is `vintner next-boot variant <id>`: that variant of the generation
   that would boot next, for one boot, with no state change. It comes with 4.5/V6, not V1, so with V1 alone the
   variants can only be chosen in the loader's menu. The Vintner session gives the exact syntax when it starts V6.
@@ -326,6 +327,22 @@ loader menus list it second:
   "(Advanced Options for WineExplorer)", the two recovery images with their build, and "Reboot Into Firmware
   Interface". These titles come from the UKI's `os-release`. The Vintner session will give both firmwares one title
   source, the product name and the generation, as part of its 4.1.
+
+UEFI layouts (Vintner Boot's ADR-0004). The pinned Vintner Boot (`3b7f0e25`) publishes in the original layout unless
+`/etc/vintner/layout` or `vintner install --layout` says `profiles`; WineExplorer sets neither. The Vintner session
+plans to make `profiles` the default (owner decision 2026-12-21; not on its `main` yet). Images already published keep
+their layout, so one machine can have both.
+
+| | Original | `profiles` |
+|---|---|---|
+| UKI | `/EFI/Linux/vintner-os-<g>+<left>-<done>.efi` | `/EFI/vintner/vintner-os-<g>.efi`, for the variants too |
+| Variant | `/EFI/Linux/vintner_variant-os-<g>-<id>.efi` | `/loader/entries/vintner_variant-os-<g>-<id>.conf` (`options @<n>`) |
+| Boot counter | in the UKI's name | in the name of `/loader/entries/vintner-os-<g>+<left>-<done>.conf` |
+| Entry ID | ends in `.efi` | ends in `.conf` |
+
+The recovery images stay in `/EFI/Linux`. WineExplorer's programs go through `vintner status --json` (`kind`,
+`generation`, `variant`) and `vintner next-boot` and use no entry or file name, so they need no change;
+`check-vintner.py` accepts both layouts.
 
 Since Vintner Boot #82 (4.1, `014aaad`, 2026-11-10) both loaders show the same titles: the installed `PRETTY_NAME`
 and the publish date, the variant as that name followed by `: ` and its title, and the recovery images under the
