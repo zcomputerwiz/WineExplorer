@@ -2,7 +2,9 @@
 
 # One secret per user and one per machine for CryptProtectData (BXSRV-12 design note)
 
-Status: draft 1, 2026-12-21, for the Session 0 reviewer. No code yet. Base: Wine development 8a4efed1, WE master
+Status: draft 2, 2026-12-21, for the Session 0 reviewer's re-review. Draft 1 (c533492a) got CHANGES: C1 keyed MAC,
+C2 impersonation level, C3 fallback by configuration, C4 atomic creation; answers and notes N1-N4 folded in (listed
+at the end). No code yet. Base: Wine development 8a4efed1, WE master
 2788fb9e. Facts about our system are cited from our own docs and code; Windows behaviour is from Microsoft's public
 documentation, and the points marked **measure** still need a black-box probe on test data the probe makes itself.
 
@@ -28,6 +30,12 @@ measurement).
 | Another user's blob | fails; **measure** the error (expected `NTE_BAD_KEY_STATE`) | |
 | Low integrity, AppContainer caller of the same user | **measure** (expected: works for Low; AppContainer unknown) | |
 | Old blob that should be re-protected | `CRYPTPROTECT_VERIFY_PROTECTION` returns TRUE with `CRYPT_I_NEW_PROTECTION_REQUIRED` | `CryptUnprotectData` |
+| Caller with an identification or anonymous impersonation token | **measure** (expected `ERROR_BAD_IMPERSONATION_LEVEL`) | |
+| User-scope blob of SYSTEM, opened by SYSTEM elsewhere on the computer | opens (one SYSTEM) | |
+
+**Deliberate difference:** a user-scope blob that a SYSTEM token protects inside a user's session (that user's uid)
+never opens for session 0's SYSTEM, and the other way round. On Windows both are one SYSTEM; here, handing a user's uid
+session 0's SYSTEM key would expose every service's data. The machine scope is the way across.
 
 The password binding is the one place where Windows is stricter than this design (section 7, O1): "no stricter" lets
 us keep data that Windows would lose after an administrator's reset, and it lets root and the account's own Unix uid
@@ -59,50 +67,84 @@ read the secret.
 | a user's | `$WINEPREFIX/wex/protect/<SID>` (the user's prefix) | the user's uid, 0600 in a 0700 folder | the user's own server, at the first protect or unprotect call that needs it |
 | SYSTEM, LocalService, NetworkService (their user scope) | `<machine prefix>/wex/protect/<SID>` | `wexsys`, 0600 in 0700 | session 0's server, at first use |
 | the machine (`CRYPTPROTECT_LOCAL_MACHINE`) | `<machine prefix>/wex/protect/machine` | `wexsys`, 0600 in 0700 | session 0's server, at first use |
-| no session 0 (plain Wine, tests) | the same names in the one prefix | the prefix's owner | that prefix's server |
+| another SID in a user's server (SYSTEM and the service accounts of that session, over-the-shoulder Alice) | `$WINEPREFIX/wex/protect/<SID>` in that user's prefix | the user's uid, 0600 | that server, at first use |
+| no session 0 configured (plain Wine, tests) | the same names in the one prefix | the prefix's owner | that prefix's server |
 
-Each file holds 32 random bytes (`getrandom`) and a 16-byte random id. It is created with
-`O_CREAT|O_EXCL|O_NOFOLLOW`, the folders without following links, and a file that is not a regular file owned by the
-server's uid with mode 0600 is refused (as `stored_sd.c` treats `wexsd.key`). It is outside `drive_c`, so copying a
-profile folder does not carry it (as on Windows, where a profile copied to another account does not decrypt).
+One rule in every server: **the effective SID selects `protect/<SID>` in that server's own prefix**, plus
+`protect/machine` in session 0's (or, with no session 0 configured, the one) prefix. No identity mapping step.
+
+Each file holds 32 random bytes (`getrandom`) and a 16-byte random id. **Creation is atomic (C4):** `mkstemp` in the
+same folder, write, `fsync`, then `linkat` (or `renameat2` with `RENAME_NOREPLACE`) onto the name; an existing name is
+never replaced, and a lost race reads the winner's file. A crash leaves at most a temporary file, never an empty
+secret. The folders are walked without following links. A file that is not a regular file owned by the server's uid
+with mode 0600 and the expected size is refused. `stored_sd.c:264-283` (`wexsd.key`) has the same window and moves
+to the same helper (section 5). The files are outside `drive_c`, so copying a profile folder does not carry them (as
+on Windows, where a profile copied to another account does not decrypt).
+
+**Fallback by configuration, never by reachability (C3):** the layout follows how the server is configured
+(`session0_client` from `sysrun.conf`, `server/session0.c:1382-1413`), not whether session 0 answers. If session 0 is
+configured but does not answer, the machine and service scopes fail; a user's server never creates a local `machine`
+file, which would split the machine secret and leave blobs made during the outage unreadable afterwards.
 
 Who can reach what:
-- A user's secret: that user's processes of any token (medium, elevated, Low, AppContainer: the uid) and root. Not
-  other users, not `wexsys`.
-- Machine and service secrets: session 0's server and root only. Users never read them; they ask session 0 (4.3).
+- The files in a user's prefix: that user's processes of any token (medium, elevated, Low, AppContainer: the uid) and
+  root. Not other users, not `wexsys`.
+- Machine and session 0 service secrets: session 0's server and root only. Users never read them; they ask session 0
+  (4.3).
 
 ### 4.2 Where the key is made: the server, never the secret in a process
 
 A new request `get_protect_key` (scope: user or machine; in: the blob's salt and secret id, or "new"; out: a 32-byte
-key and the secret id). The server answers with `HMAC-SHA256(secret, "WineDPAPI1" || scope || salt)`, so a process
-learns keys for its salts only, never the secret, and a later change of the file (deleted, replaced) shows as a
-different id.
+key and the secret id). The server answers with `HMAC-SHA256(secret, "WineDPAPI1" || scope || salt)`. When the
+secret id in the request is not the current file's (another user's blob, a re-created account, a deleted secret), the
+server returns the error, not a key (N3), so crypt32 reports the Windows error rather than a misleading
+`NTE_BAD_DATA`.
+
+Why in the server (review answer 1): it is **not** a secrecy boundary for the user scope, since the uid can read its
+own 0600 file. It gives one path for all scopes (the machine scope and impersonation need the servers anyway, so an
+in-process file read would be a second path), 32-bit and 64-bit share the key by construction, and PE code does no file
+handling. That a process sees derived keys and not the secret is hygiene only. Transport: a private ntdll export
+called through `wine_server_call` from PE, as `NtLookupWexAccountSid` (`dlls/ntdll/sec.c`), which needs no WoW64
+thunk.
 
 Which secret: the **effective token's user** (the thread's impersonation token, else the process token), as Windows
-uses the impersonated user. The server checks it as follows:
-- the user's own SID in the user's own server: the user's file;
-- any other SID in a user's server (over-the-shoulder Alice in Bob's server, an impersonated token of another
-  account): see O2; draft: a file for that SID in Bob's prefix (Bob's uid could read Alice's real secret if it were
-  handed out, so it is not);
-- a SYSTEM or service token in a user's server: the user's file (the token is the user's, as session 0 maps it);
-- session 0's own tokens: the service files in the machine prefix;
-- a session 0 thread impersonating a user: forwarded to that user's server over the existing reverse channel
-  (`SESSION0_REVERSE_PIPES.md`), which answers for its own SID only. If the user's server is not running, the call
-  fails as Windows fails without a loaded profile (**measure** the error; draft `ERROR_FILE_NOT_FOUND` mapped as
-  Windows maps it).
+uses the impersonated user, by the one rule of 4.1:
+- **Impersonation level first (C2):** an impersonation token at `SecurityAnonymous` or `SecurityIdentification` is
+  refused in every server, and in session 0 before anything is forwarded; otherwise a service holding only an
+  identification token would get the user's keys (**measure** the Windows error, expected
+  `ERROR_BAD_IMPERSONATION_LEVEL`).
+- In a user's server: the effective SID's file in that user's prefix (the user, SYSTEM and the service accounts of
+  that session, over-the-shoulder Alice). So a medium program cannot open what SYSTEM protected in user scope there,
+  with the same error as another user's blob, as on Windows. A user's uid never gets session 0's SYSTEM key
+  (section 2, deliberate difference).
+- In session 0: its own tokens get the service files in its prefix. A thread impersonating a user is forwarded **by
+  SID through the accounts map to that SID's own server**, never to a server that only holds an O2 copy for the SID,
+  over the authenticated reverse channel (`SESSION0_REVERSE_PIPES.md`); the receiving server answers on that channel
+  only, and for its own SID only. If the user's server is not running, the call fails as Windows fails without a loaded
+  profile (**measure** the error).
 
 ### 4.3 The machine scope
 
-A user's server forwards a machine-scope request to session 0 (the routing of `SESSION0_CROSS_SERVER.md`), which
-derives with the machine secret for any caller: any user on the computer decrypts, as on Windows. Without session 0,
-the prefix's own `machine` file is used. rsaenh's machine key sets (`HKLM\Software\Wine\Crypto\RSA`, session 0's
+A user's server forwards a machine-scope request to session 0 (the routing of `SESSION0_CROSS_SERVER.md`). The
+request carries only the scope, the salt and the secret id, and gets back only the key; no caller identity is needed,
+since any user on the computer decrypts, as on Windows. With no session 0 configured, the prefix's own `machine` file
+is used; with session 0 configured and not answering, the call fails (C3). rsaenh's machine key sets (`HKLM\Software\Wine\Crypto\RSA`, session 0's
 registry) then open for SYSTEM and for every administrator alike, which is what the BXSRV-12 measurement lacked.
 
 ### 4.4 crypt32
 
 - New blobs: `info0` becomes `"Wine Crypt32 v2"`, `info1` carries the scope and the 16-byte secret id, the cipher is
-  AES-256 (`CALG_AES_256`, `MS_ENH_RSA_AES_PROV`) and the MAC SHA-512, as Windows 7 and later use; the key is
-  `SHA-512(server key || optional entropy)` through `CryptDeriveKey`. The entropy never leaves the process.
+  AES-256-CBC (`CALG_AES_256`, `MS_ENH_RSA_AES_PROV`), as Windows 7 and later use AES-256 and SHA-512.
+- **Keys (C1), exactly:** with `K` the server's 32-byte key and `E` the optional entropy (empty if none),
+  `K_enc = HMAC-SHA-512(K, "enc" || E)` truncated to 32 bytes, imported as the AES-256 key (`CryptImportKey`, a
+  `PLAINTEXTKEYBLOB`, no `CryptDeriveKey`; the key is new for every blob, since the salt is random, so CBC with the
+  provider's zero IV is safe), and `K_mac = HMAC-SHA-512(K, "mac" || E)`, 64 bytes. The entropy never
+  leaves the process.
+- **MAC (C1): encrypt-then-MAC.** `HMAC-SHA-512(K_mac, every serialized byte from count0/info0 to the end of the
+  ciphertext)`, covering info0, info1 (scope and secret id), the description, the algorithm ids and lengths, the salt
+  and the ciphertext; stored as the blob's last field; checked with a constant-time compare **before** decrypting.
+  Today's "fingerprint" (`protectdata.c:877-917`, an unkeyed SHA-1 of the plaintext, stored in clear) is gone from
+  v2: it lets anyone with a blob test guesses of a short secret offline.
 - `CRYPTPROTECT_LOCAL_MACHINE` selects the machine scope; `CRYPTPROTECT_UI_FORBIDDEN` and `CRYPTPROTECT_AUDIT` stay
   ignored as today.
 - Errors: a blob whose secret id is not the caller's (another user, a re-created account, a deleted secret) fails with
@@ -122,6 +164,11 @@ question for rsaenh, not this note).
   does for a blob that should be re-protected, and a `WARN_ONCE` names the old format. crypt32 cannot rewrite the
   caller's storage itself; programs that save again (most password stores) re-protect in the new format.
 - rsaenh rewrites a machine or user key set it loaded from an old blob at its next save, and could save at load (O3).
+  A re-save at load is best effort: a standard user cannot write HKLM's machine key sets, and a failed re-save never
+  fails the load.
+- Old blobs need no key, so anyone can forge one: a program that takes a DPAPI blob as proof of who made it accepts
+  forgeries as long as the old format is read (N1). A machine setting (draft: `HKLM\Software\Wine\Crypt32`,
+  `ReadLegacyProtectedData`, default 1) lets a later release, or an administrator, stop reading it.
 
 ### 4.7 Password change, blank password, profiles, no session 0
 
@@ -131,13 +178,17 @@ question for rsaenh, not this note).
   whole: works, as a profile with its `Protect` folder and the same password does on Windows.
 - Account deleted: its tombstone keeps the SID unused (`E1_S4_ACCOUNTS_MAP.md:36-38`); a new account has a new SID
   and a new file; its prefix, with the old file, stays unless removed (`LOCAL_USERS_DESIGN.md:95`).
-- No session 0 (plain Wine, the module tests): everything lives in the one prefix and the one server; user and
-  machine scopes have separate files, so the behaviour of the scopes stays testable.
+- Each of a user's prefixes (`WINEPREFIX`) has its own secrets, so blobs do not move between one user's prefixes, as
+  they do not move between computers (N2).
+- No session 0 configured (plain Wine, the module tests): everything lives in the one prefix and the one server; user
+  and machine scopes have separate files, so the behaviour of the scopes stays testable.
 
 ## 5. Smallest change to stock Wine
 
 - `server/protocol.def`: `get_protect_key` (protocol +1). `server/protect.c` (new, WE-only file): the files, the
-  HMAC (shared with `stored_sd.c` by moving the SHA-256 there into a small `server/sha256.c`), the forwards.
+  rule, the level check, the forwards.
+- `server/wex_secret.c` (new): SHA-256/HMAC moved out of `stored_sd.c`, and the one helper that loads or atomically
+  creates a secret file (C4), used by both `stored_sd.c` (`wexsd.key`) and `protect.c`.
 - `dlls/crypt32/protectdata.c`: the v2 format, the server call through a private ntdll export
   (`NtGetWexProtectKey`, as `NtLookupWexAccountSid`), the old format read-only.
 - `dlls/rsaenh`: none required; O3 optional.
@@ -149,7 +200,7 @@ scope and impersonation need the servers anyway; and the secret would then sit i
 
 ## 6. B72 (token broker cache)
 
-Recommend: once this lands, the token broker protects its refresh tokens with `CryptProtectData` (user scope), as
+Recommend: once v2 has shipped (not with it), the token broker protects its refresh tokens with `CryptProtectData` (user scope), as
 Windows' Web Account Manager keeps its cache with DPAPI. The cache file's group-read bits (0640, B72) then expose
 only ciphertext. The Secret Service stays an option for interactive sessions (password-bound like Windows, but not
 reachable from services, `ssh` logons or session 0), O4.
@@ -163,8 +214,9 @@ reachable from services, `ssh` logons or session 0), O4.
   administrators kept out, and then through the Secret Service rather than our own PAM step.
 - **O2, another account's token in a user's uid** (over-the-shoulder Alice in Bob's server, a user impersonating
   another account's token). (a) A secret for Alice's SID kept in Bob's prefix: Alice's elevated program can protect
-  and read its own data there, Alice's real data is not exposed to Bob's uid. (b) Fail. **Recommend (a)**; it matches
-  how E1-S already gives Alice a prefix-local profile owned by Bob's uid (`E1_S_STANDARD_USERS.md:149, 154`).
+  and read its own data there, Alice's real data is not exposed to Bob's uid. (b) Fail. **Recommend (a)**, the reviewer's view
+  too; it follows from the one rule of 4.1 and matches how E1-S already gives Alice a prefix-local profile owned by
+  Bob's uid (`E1_S_STANDARD_USERS.md:149, 154`).
 - **O3, old blobs.** (a) Read forever, re-protect when programs save, rsaenh re-saves at load. (b) Stop reading them
   after a release. **Recommend (a)**.
 - **O4, B72.** **Recommend** DPAPI for the token cache now, the Secret Service later as an option.
@@ -178,6 +230,8 @@ prints no key material, only return values and error codes. Run where the orches
 3. User scope from a Low and from an AppContainer process of A (protect and unprotect, both ways with A's medium).
 4. A service impersonating A without A's profile loaded: the error.
 5. `CRYPTPROTECT_VERIFY_PROTECTION` on a fresh blob (expect TRUE, no `CRYPT_I_NEW_PROTECTION_REQUIRED`).
+6. A service impersonating A at `SecurityIdentification` and at `SecurityAnonymous`: protect and unprotect, the error
+   (expected `ERROR_BAD_IMPERSONATION_LEVEL`).
 
 ## 9. Tests (when built)
 
@@ -185,7 +239,22 @@ crypt32 `protectdata.c` tests (both architectures): round trips per scope, entro
 read with `CRYPT_I_NEW_PROTECTION_REQUIRED`. Suite: user B cannot unprotect A's blob; a machine blob of A opens for B
 and for SYSTEM (the BXSRV-12 measurement as a test, through rsaenh's machine key set); a 32-bit and a 64-bit program
 share one user's blobs; a session 0 service impersonating a logged-on user succeeds, and fails once that user's server
-is gone; the secret files' owner and mode.
+is gone, and is refused at identification level; the deliberate difference pinned: a user-scope blob of SYSTEM inside
+a user's session does not open for session 0's SYSTEM, nor for the user's medium programs, while a machine-scope blob
+opens for both; with session 0 configured and stopped, the machine scope fails and no `machine` file appears in the
+user's prefix; a secret file interrupted before its link (a stale temporary) is ignored and the next call creates the
+file; a tampered byte anywhere from info0 to the ciphertext fails the MAC; the secret files' owner and mode.
+
+## Review log
+
+- Draft 1 (c533492a), Session 0 reviewer, 2026-12-21: CHANGES. C1 keyed MAC, encrypt-then-MAC, separate keys with the
+  entropy (4.4); C2 impersonation level (4.2, measurement 6); C3 fallback by configuration (4.1, 4.3); C4 atomic
+  creation, shared helper with `wexsd.key` (4.1, 5). Answers: (1) server derivation kept, reason restated as one path,
+  not secrecy; transport as `NtLookupWexAccountSid` (4.2). (2) both forwards accepted; session 0 forwards by SID
+  through the map to the SID's own server (4.2). (3) one rule, effective SID selects `protect/<SID>` in the server's
+  prefix; the SYSTEM divergence is deliberate and tested (2, 4.2, 9). (4) O2 (a) follows from (3). Notes: N1 forgeable
+  old blobs, a switch to stop reading them, best-effort re-save (4.6); N2 per-prefix secrets (4.7); N3 the server
+  returns an error for a wrong secret id (4.2); N4 B72 only after v2 ships (6).
 
 ## Sources
 
