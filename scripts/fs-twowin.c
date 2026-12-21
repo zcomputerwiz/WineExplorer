@@ -11,9 +11,45 @@
 #include <windows.h>
 #include <stdio.h>
 
+static unsigned int activations;   /* WM_ACTIVATE (active) received, by any window of the program: "stats" writes it to dir/stats */
+
 static LRESULT CALLBACK proc( HWND hwnd, UINT msg, WPARAM wp, LPARAM lp )
 {
+    if (msg == WM_ACTIVATE && LOWORD( wp ) != WA_INACTIVE) activations++;
+    if (msg == WM_CLOSE) { DestroyWindow( hwnd ); return 0; }
     return DefWindowProcW( hwnd, msg, wp, lp );
+}
+
+/* BINT-37 table: covers. "cover-KIND" shows a window of that kind, "uncover" destroys the last one. Kinds: full (a monitor-sized
+ * caption-less popup), tool (the same with WS_EX_TOOLWINDOW), small (a 300x200 topmost popup), owned (monitor-sized, owned by
+ * the full-screen window), thread (monitor-sized, made by another thread of this process), overlay (monitor-sized, layered,
+ * alpha 0), full2 (a second monitor-sized popup of this thread). Nothing takes the foreground: SWP_NOACTIVATE. */
+static HWND cover;
+static DWORD WINAPI cover_thread( void *arg )
+{
+    MSG msg;
+    int cx = GetSystemMetrics( SM_CXSCREEN ), cy = GetSystemMetrics( SM_CYSCREEN );
+    HWND w = CreateWindowExW( 0, L"fs_twowin", L"fs-twowin cover", WS_POPUP, 0, 0, cx, cy, NULL, NULL, GetModuleHandleW( NULL ), NULL );
+    SetWindowPos( w, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW );
+    cover = w;
+    while (GetMessageW( &msg, NULL, 0, 0 ) > 0) { TranslateMessage( &msg ); DispatchMessageW( &msg ); }
+    return 0;
+}
+static void make_cover( const WCHAR *kind, HWND full )
+{
+    int cx = GetSystemMetrics( SM_CXSCREEN ), cy = GetSystemMetrics( SM_CYSCREEN );
+    HINSTANCE inst = GetModuleHandleW( NULL );
+    DWORD ex = 0, style = WS_POPUP;
+    HWND owner = NULL, after = HWND_TOP;
+    int w = cx, h = cy;
+    if (!wcscmp( kind, L"thread" )) { CloseHandle( CreateThread( NULL, 0, cover_thread, NULL, 0, NULL )); return; }
+    if (!wcscmp( kind, L"tool" )) ex = WS_EX_TOOLWINDOW;
+    if (!wcscmp( kind, L"small" )) { ex = WS_EX_TOPMOST; after = HWND_TOPMOST; w = 300; h = 200; }
+    if (!wcscmp( kind, L"owned" )) owner = full;
+    if (!wcscmp( kind, L"overlay" )) ex = WS_EX_LAYERED | WS_EX_TRANSPARENT;
+    cover = CreateWindowExW( ex, L"fs_twowin", L"fs-twowin cover", style, 0, 0, w, h, owner, NULL, inst, NULL );
+    if (!wcscmp( kind, L"overlay" )) SetLayeredWindowAttributes( cover, 0, 0, LWA_ALPHA );
+    SetWindowPos( cover, after, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW );
 }
 
 static BOOL take( const WCHAR *dir, const WCHAR *name )
@@ -60,8 +96,54 @@ int wmain( int argc, WCHAR **argv )
     while (alive)
     {
         while (PeekMessageW( &msg, NULL, 0, 0, PM_REMOVE )) { TranslateMessage( &msg ); DispatchMessageW( &msg ); }
+        {
+            static const WCHAR *kinds[] = { L"full", L"tool", L"small", L"owned", L"thread", L"overlay", L"full2" };
+            WCHAR name[32];
+            unsigned int i;
+            for (i = 0; i < ARRAYSIZE(kinds); i++)
+            {
+                swprintf( name, 32, L"cover-%ls", kinds[i] );
+                if (take( dir, name )) make_cover( kinds[i], full );
+            }
+            if (take( dir, L"uncover" ) && cover) { PostMessageW( cover, WM_CLOSE, 0, 0 ); SendMessageW( cover, WM_CLOSE, 0, 0 ); cover = NULL; }
+        }
         if (take( dir, L"second" )) SetForegroundWindow( second );
         if (take( dir, L"full" )) SetForegroundWindow( full );
+        /* a full-screen caption-less tool popup (the other program's window): otool shows and activates it in one call (probe a18,
+         * 47a/b), otoolna shows it without the foreground and otoolfg then takes the foreground (47c) */
+        if (take( dir, L"otool" ))
+        {
+            SetWindowLongW( full, GWL_EXSTYLE, WS_EX_TOOLWINDOW );
+            SetWindowPos( full, HWND_TOP, 0, 0, cx, cy, SWP_SHOWWINDOW | SWP_FRAMECHANGED );
+        }
+        if (take( dir, L"otoolna" ))
+        {
+            SetWindowLongW( full, GWL_EXSTYLE, WS_EX_TOOLWINDOW );
+            SetWindowPos( full, HWND_TOP, 0, 0, cx, cy, SWP_SHOWWINDOW | SWP_FRAMECHANGED | SWP_NOACTIVATE );
+        }
+        if (take( dir, L"otoolfg" )) SetForegroundWindow( full );
+        if (take( dir, L"palette" ))   /* an owned tool palette of the full-screen window takes the foreground (probe a22, 51b) */
+        {
+            HWND pal = CreateWindowExW( WS_EX_TOOLWINDOW, L"fs_twowin", L"fs-palette", WS_POPUP | WS_CAPTION, 200, 200, 200, 150, full, NULL,
+                                        GetModuleHandleW( NULL ), NULL );
+            ShowWindow( pal, SW_SHOWNA );
+            SetForegroundWindow( pal );
+        }
+        if (take( dir, L"stats" ))
+        {
+            WCHAR path[MAX_PATH];
+            FILE *f;
+            swprintf( path, MAX_PATH, L"%ls/stats", dir );
+            if ((f = _wfopen( path, L"w" ))) { fprintf( f, "%u\n", activations ); fclose( f ); }
+        }
+        if (take( dir, L"ogame" ))   /* a game: hidden monitor-sized popup, takes the foreground while hidden, then is shown */
+        {
+            SetWindowPos( full, HWND_TOP, 0, 0, cx, cy, SWP_NOACTIVATE );
+            SetForegroundWindow( full );
+            ShowWindow( full, SW_SHOW );
+        }
+        if (take( dir, L"ofull" ))   /* the other program's window covers the monitor, shown without the foreground */
+            SetWindowPos( full, HWND_TOP, 0, 0, cx, cy, SWP_NOACTIVATE | SWP_SHOWWINDOW );
         if (take( dir, L"hide" )) ShowWindow( second, SW_HIDE );   /* the foreground passes to the next window */
         if (take( dir, L"showtop" ))   /* topmost and shown without the foreground */
         {
@@ -79,6 +161,7 @@ int wmain( int argc, WCHAR **argv )
             SetWindowLongW( full, GWL_STYLE, WS_OVERLAPPEDWINDOW | WS_VISIBLE );
             SetWindowPos( full, NULL, 0, 0, 0, 0, SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE );
         }
+        if (take( dir, L"move" )) SetWindowPos( second, NULL, 150, 150, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE );   /* a pure move */
         if (take( dir, L"shrink" )) SetWindowPos( full, NULL, 200, 200, 300, 200, SWP_NOZORDER );
         if (take( dir, L"kill" )) DestroyWindow( full );
         if (take( dir, L"quit" )) alive = FALSE;

@@ -24,8 +24,10 @@
 #             output only and 1.5 times its HEADLESS-1 size; move it back: its HEADLESS-1 size again.
 # Sizes are checked within 15% or 24 px (foot's cells), positions within TOL px (default 10). COMP, W, OUT, PROBE,
 # CTL name the compositor, the build, the output directory, the probe and wex-winctl.exe.
-COMP=${COMP:-/root/wexcomp-dev/build/labwc}
-W=${W:-/root/WE-chrome/build/wow64}
+# no defaults for the build and compositor under test: a run on another branch's tree proves nothing (BINT-37)
+for v in W COMP; do
+    [ -n "${!v}" ] || { echo "refusing to run: $v is not set (W: the build under test, COMP: the compositor)"; exit 2; }
+done
 WINEPREFIX=${WINEPREFIX:-/root/pc-pfx}
 OUT=${OUT:-/root/pc-out}
 PROBE=${PROBE:-/root/scale-window-probe.exe}
@@ -619,6 +621,101 @@ elif [ "$CASE" = unplug ]; then
     ctl "$t" unfull >/dev/null; sleep $FSETTLE
     expect topmost above "taskbar topmost again after leaving full screen"
     where_ok "after leaving full screen"
+elif [ "$CASE" = fs-table ]; then
+    # BINT-37 step 1: the taskbar's decision for a table of full-screen situations, measured on Windows 10 19045 (probes a5-a15,
+    # case numbers of the probe log). Each row starts a full-screen program (fs-twowin, on the shell's socket, so the tray sees
+    # it), waits for the taskbar to lower, does one thing and compares the taskbar with the Windows result. A row is
+    # "TAG|who|command|expected": who is main (the program itself, same thread), other (a second program) or none;
+    # expected is lowered or restored. A row the shell does not agree with is FAIL-table (the rows the switch must fix are listed
+    # in KNOWN_BUGS BINT-37), so the table passes only when the rule agrees with Windows.
+    FSETTLE=${FSETTLE:-3}
+    TW=/root/fs-twowin; TW2=/root/fs-other
+    x86_64-w64-mingw32-gcc -municode -mconsole -O2 -o /root/fs-twowin.exe "$(dirname "$0")/../fs-twowin.c" -luser32 -lgdi32 || RC=1
+    state() { ctl tray-z | awk '{print $2}'; }
+    row() {   # row TAG WHO COMMAND EXPECTED
+        local tag=$1 who=$2 cmd=$3 want=$4 got dir before
+        # ROWS="tag tag": only these rows (stress runs)
+        if [ -n "$ROWS" ]; then case " $ROWS " in *" $tag "*) ;; *) return;; esac; fi
+        rm -rf $TW $TW2; mkdir -p $TW $TW2
+        # the other program first: the full-screen program, started last, takes the foreground with its new window (a program in the
+        # background cannot take it from another, on Windows neither) and the taskbar goes below it
+        env WAYLAND_DISPLAY=wex-shell-0 ./wine /root/fs-twowin.exe "Z:$TW2" other >/dev/null 2>&1 &
+        sleep 4
+        env WAYLAND_DISPLAY=wex-shell-0 ./wine /root/fs-twowin.exe "Z:$TW" >/dev/null 2>&1 &
+        sleep 6
+        for n in 1 2 3 4 5 6; do [ "$(state)" = notopmost ] && break; sleep 1; done
+        got=$(state); before=$got; [ "$got" = notopmost ] || echo "  (row $tag: the taskbar is $got before the action, not lowered)"
+        case "$who" in main) dir=$TW;; other) dir=$TW2;; esac
+        # "switch-other": the user goes to the other program's full-screen window (Alt+Tab)
+        # "o:NAME": a command to the other program, whoever the row is for
+        for c in $cmd; do
+            case $c in
+                switch-other) ctl "fs-other full" switch >/dev/null;;
+                o:*) touch $TW2/${c#o:};;
+                *) touch $dir/$c;;
+            esac
+            sleep 2
+        done
+        sleep $FSETTLE
+        got=$(state); [ "$got" = notopmost ] && got=lowered || got=restored
+        # "same": a pure move changes nothing (Windows 10, case 29b/31): the state is the one before the action
+        if [ "$want" = same ]; then [ "$before" = notopmost ] && want=lowered || want=restored; fi
+        if [ "$got" = "$want" ]; then echo "PASS-table $tag: $who $cmd -> $got"
+        else RC=1; echo "FAIL-table $tag: $who $cmd -> $got, Windows: $want (ring: $OUT/fsring-$tag.txt)"; ctl tray-fsdump > "$OUT/fsring-$tag.txt" 2>&1; fi
+        touch $TW/quit $TW2/quit; sleep 2
+    }
+    row 19-other-cover      other "cover-full"            restored
+    row 20a-other-tool      other "cover-tool"            lowered
+    row 20b-other-small-top other "cover-small"           lowered
+    row 25-same-thread      main  "cover-full"            lowered
+    row 26-owned            main  "cover-owned"           lowered
+    row 35-other-thread     main  "cover-thread"          restored
+    row 27-overlay          other "cover-overlay"         restored
+    row 28-second-full      main  "cover-full2"           lowered
+    row 31-pure-move        main  "move"                  same
+    row 33-activate-then-up other "second raise"          lowered
+    # review M1: A is full screen and remembered, the user goes to the full-screen window of another program: lowered over it
+    row 36-switch-programs  other "ofull switch-other"    lowered
+    # a game: its popup takes the foreground while hidden, then is shown (no 0x8004 on Windows, only the 53 at the show)
+    row 37-game-hidden-fg   main  "shrink o:ogame"        lowered
+    # probe a18: a full-screen tool popup shown and activated in one call lowers the taskbar (47a, 47b: the 53 and the 0x8004(0) in
+    # either order); shown without the foreground and activated later it does not (47c: the taskbar stays on top)
+    # probe a22 (51b): an owned palette taking the foreground over a full-screen owner leaves the taskbar lowered, no 54, no ABN change
+    row 40-owned-palette    main  "palette"               same
+    row 38-tool-show-act    main  "shrink o:otool"        lowered
+    row 39-tool-show-then-fg main "shrink o:otoolna o:otoolfg" restored
+elif [ "$CASE" = alttab ]; then
+    # BINT-37 (the activation raise): 20 cycles of a program switching its foreground between its two windows (SetForegroundWindow,
+    # which raises the window it activates), counted by WM_ACTIVATE. Each switch must activate once: more is a focus ping-pong between
+    # the compositor and win32u. (A real Alt+Tab through the compositor's virtual keyboard did not reach the lab's compositor.)
+    TW=/root/fs-twowin; rm -rf $TW; mkdir -p $TW
+    x86_64-w64-mingw32-gcc -municode -mconsole -O2 -o /root/fs-twowin.exe "$(dirname "$0")/../fs-twowin.c" -luser32 -lgdi32 || RC=1
+    env WAYLAND_DISPLAY=wex-shell-0 ./wine /root/fs-twowin.exe "Z:$TW" >/dev/null 2>&1 &
+    sleep 6
+    touch $TW/second; sleep 1; touch $TW/stats; sleep 2
+    a0=$(tr -d '\r\n' < $TW/stats 2>/dev/null)
+    if [ -z "$a0" ]; then RC=1; echo "FAIL alt+tab: no activation count from the program"; touch $TW/quit; sleep 1
+    else
+        for i in $(seq 1 20); do touch $TW/full; sleep 1; touch $TW/second; sleep 1; done
+        touch $TW/stats; sleep 2
+        a1=$(tr -d '\r\n' < $TW/stats 2>/dev/null)
+        da=$((a1 - a0))
+        echo "activations over 20 cycles of 2 switches: +$da (40 expected)"
+        if [ "$da" -ge 39 ] && [ "$da" -le 41 ]; then echo "PASS focus events: one activation per switch, no ping-pong"
+        else RC=1; echo "FAIL focus events: +$da for 40 switches"; fi
+        touch $TW/quit; sleep 1
+    fi
+elif [ "$CASE" = desk-click ]; then
+    # a click on the desktop (the view takes the foreground) must leave the program windows above it: once activation raises a
+    # window, the desktop view has to stay at the bottom (BINT-37)
+    TW=/root/fs-twowin; rm -rf $TW; mkdir -p $TW
+    x86_64-w64-mingw32-gcc -municode -mconsole -O2 -o /root/fs-twowin.exe "$(dirname "$0")/../fs-twowin.c" -luser32 -lgdi32 || RC=1
+    env WAYLAND_DISPLAY=wex-shell-0 ./wine /root/fs-twowin.exe "Z:$TW" >/dev/null 2>&1 &
+    sleep 6
+    got=$(ctl desk-click)
+    case "$got" in desk-below*) echo "PASS the desktop view stays below the program's windows after a desktop click ($got)";;
+                   *) RC=1; echo "FAIL the desktop view came above the program's windows after a desktop click ($got)";; esac
+    touch $TW/quit; sleep 1
 elif [ "$CASE" = fstaskbar ]; then
     # BINT-26 follow-up (bint31): the taskbar is not topmost and below a hosted full-screen window, and topmost again as soon as
     # another window (here the taskbar itself, as the Win key and the Start button do) or nothing full screen is in front.
@@ -626,7 +723,7 @@ elif [ "$CASE" = fstaskbar ]; then
     FSETTLE=${FSETTLE:-3}
     t=$(title foot)
     tz() { ctl tray-z; }
-    expect() { local got; got=$(tz); case "$got" in "tray $1 $2 "*) echo "PASS $3: $got";; *) RC=1; echo "FAIL $3: $got (expected tray $1 $2)";; esac; }
+    expect() { local got; got=$(tz); case "$got" in "tray $1 $2 "*) echo "PASS $3: $got";; *) RC=1; echo "FAIL $3: $got (expected tray $1 $2)"; ctl tray-fsdump > "$OUT/fsring-$RANDOM.txt" 2>&1;; esac; }
     expect topmost above "taskbar before full screen"
     ctl "$t" full >/dev/null; sleep $FSETTLE
     expect notopmost below "taskbar in front of nothing, below the full-screen window"
@@ -746,7 +843,9 @@ elif [ "$CASE" = fstaskbar ]; then
     else RC=1; echo "FAIL a window of another program is below the full-screen frame"; fi
     expect topmost above "taskbar topmost again with another program in front"
     touch $TW2/hide; sleep 2; touch $TW/full; sleep 2   # the other program window goes; with no foreground window the full-screen program takes it
-    expect notopmost below "taskbar lowered again with the full-screen program in front"
+    # BINT-37: a full-screen window lowers the taskbar without being the foreground window (Windows 10, probes a5-a15), and with no
+    # foreground window at all tray-z cannot say "below": the state alone
+    case "$(tz)" in "tray notopmost "*) echo "PASS taskbar lowered again with the full-screen program in front (no foreground window needed)";; *) RC=1; echo "FAIL taskbar lowered again with the full-screen program in front: $(tz)";; esac
     touch $TW2/showtop; sleep 2
     if dump_now && [ "$(other_visible)" -ge 1 ]; then echo "PASS a topmost window of another program stays above the full-screen program"
     else RC=1; echo "FAIL a topmost window of another program is below the full-screen frame"; fi

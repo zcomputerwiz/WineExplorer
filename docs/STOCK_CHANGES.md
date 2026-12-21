@@ -11564,3 +11564,46 @@ D1), d6e0ab75 (a user's server answers too), 282d89d5 (comment). Design: [SID_TO
   (`WEX_LAB_OUTPUT_HOTPLUG=first`): a 1024x768 mode set with `ChangeDisplaySettingsEx` on the second output survives a
   refresh that leaves the host's mode alone, and is gone when the first output goes. `user32:sysparams` (19 failures)
   and `user32:monitor` (60) give the same counts with and without the change, on x86_64 and i386, in this lab.
+
+## win32u: the shell hook window is told as Windows 10 does (BINT-37, first cut)
+
+- `dlls/win32u/window.c`: `shell_window_changed` posts to the SHELLHOOK window (`notify_shell_hook`, not the `WH_SHELL`
+  `call_hooks`, which stay where they were) HSHELL_WINDOWCREATED when a window the taskbar lists (unowned and not a tool
+  window, or owned with `WS_EX_APPWINDOW`) is shown, HSHELL_WINDOWDESTROYED when it is hidden or destroyed after that (a
+  per-window `WIN_SHELL_NOTIFIED` flag: a window destroyed while hidden, or a style change while shown, post nothing),
+  HSHELL_MONITORCHANGED (0x10) at the creation of an unowned non-tool top-level window, and HSHELL_FULLSCREENENTER/EXIT
+  (53/54) when a visible, not iconic, caption-less top-level window starts or stops containing its monitor (a
+  `WIN_FULLSCREEN_CANDIDATE` flag, evaluated at set_window_pos, a style change and destroy; DESTROYED goes before EXIT).
+  Not done: MONITORCHANGED when a window moves to another monitor (unmeasured; needs a two-display VM).
+- `dlls/win32u/input.c`: an activation posts HSHELL_RUDEAPPACTIVATED (0x8004), after the activation raise (next section),
+  and no longer HSHELL_WINDOWACTIVATED (4): Windows 10 posts 0x8004 only (probe a15). The window is 0 for a tool window that
+  is not WS_EX_APPWINDOW, or for a window of the shell (a window the taskbar does not track; probes a16, a18), and as the root
+  owner for an owned window that is not WS_EX_APPWINDOW (a19). Nothing is posted for a window activated while it is hidden
+  (a21: dialogs, popups; MessageBox, DialogBox). 0x8004 with window 0 also when the foreground goes to no window at a destroy
+  or hide (`window.c` `notify_foreground_gone`, a17). Not done: a minimize (Wine's SW_MINIMIZE keeps the window the foreground
+  window; Windows activates another one). Known extra post: a #32770 shown with SW_SHOW without focus at creation posts
+  0x8004(owner) (Windows posts nothing; harmless).
+- `dlls/win32u/input.c`: `is_untracked_window` knows two class names of the WE shell (Shell_TrayWnd, SHELLDLL_DefView): a
+  deliberate coupling, Windows' own taskbar tracks these windows the same way.
+- `dlls/win32u/window.c`: `set_window_pos` tells the FULLSCREENENTER/EXIT of a window shown and activated by one call after the
+  activation (`SHELL_NO_FULLSCREEN` / `SHELL_ONLY_FULLSCREEN`), so the taskbar sees it as the foreground window.
+- `dlls/win32u/window.c`: the taskbar lists a window with WS_EX_APPWINDOW (also a tool window or an owned one), else an unowned
+  window that is not a tool window; tool windows are full-screen candidates like others (probe a10).
+- `dlls/user32/hook.c`: the stale HSHELL table comment.
+- Test: `user32:win` `test_shell_hook_notifications` (create/show/hide/show/destroy for an unowned, a tool, an owned and an
+  owned-APPWINDOW window; destroy while hidden; the activation code). Branch `claude/bint37-shellhook`.
+- Evidence: Windows 10 19045 probes a5-a15 (orchestrator, `appbar-probe`).
+
+## win32u: a window that becomes active is raised (BINT-37, `claude/activate-raise`)
+
+- `dlls/win32u/input.c`: `set_active_window` raises a top-level window that becomes active (`HWND_TOP`, `SWP_NOSIZE|SWP_NOMOVE`,
+  after `WM_QUERYNEWPALETTE` and before `WM_ACTIVATEAPP`, as Windows does), but only when a visible window of its band is above it
+  (`needs_activation_raise`: otherwise nothing changes and no extra `WM_WINDOWPOSCHANGING` is sent). Before, only
+  SetWindowPos/ShowWindow raised, so SetActiveWindow, SetForegroundWindow, SetFocus on a top-level window and driver
+  activation left the activated window below others.
+- `dlls/win32u/ntuser_private.h`, `window.c`: a per-thread `activating` marker keeps that SetWindowPos from activating the
+  window a second time (no new SWP bit).
+- Test: `user32:win` `test_hide_window`: the owned-window order passes, its todo is dropped. `user32:msg`, `input`, `dialog`,
+  `menu` unchanged against the pin (lab, both architectures). Not done: `msg.c` SetActiveWindowSeq3/4 did not change in the lab
+  (no window manager), so their todo stays.
+- The desktop view keeps itself at the bottom (`desktop_view.c`, `WM_WINDOWPOSCHANGING`); `CASE=desk-click` checks it.
