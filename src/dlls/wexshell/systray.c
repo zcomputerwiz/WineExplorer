@@ -710,16 +710,14 @@ static BOOL is_shell_window(HWND hwnd)
  * window, and the appbars hear ABN_FULLSCREENAPP(TRUE); any other foreground window (Alt+Tab, the Win key, Start), or the
  * window leaving the monitor, puts it back on top (FALSE). Called on every event that can change it, the restore first. */
 /* Windows 10 (probes a5, a6): a captioned window at exactly the monitor's rectangle, or maximized normally, does not take it; a
- * caption-less one whose rectangle contains the monitor's does (8 px larger on each side too); an iconic one gives it back.
- * Windows 10 (probes a5-a15): a tool window never takes it (no shell-hook notification is posted for one). The shell's own
- * desktop view is such a window here (a screen-sized WS_EX_TOOLWINDOW popup): activating it by a click on the desktop must not
- * lower the taskbar (batch 1254, popups stage: the clock's tooltip was covered). */
+ * caption-less one whose rectangle contains the monitor's does (8 px larger on each side too), tool and topmost windows
+ * included (a10); an iconic one gives it back. The shell's desktop view (SHELLDLL_DefView, a screen-sized caption-less popup
+ * here) is the shell: a click on the desktop gives the taskbar back (batch 1254, popups stage: the clock's tooltip was covered). */
 static BOOL qualifies_fullscreen(HWND hwnd)
 {
     HMONITOR monitor;
 
     return hwnd && IsWindow( hwnd ) && IsWindowVisible( hwnd ) && !IsIconic( hwnd ) && !is_shell_window( hwnd ) &&
-           !(GetWindowLongW( hwnd, GWL_EXSTYLE ) & WS_EX_TOOLWINDOW) &&
            wex_window_covers_monitor( hwnd, FALSE, &monitor ) &&
            monitor == MonitorFromWindow( tray_window, MONITOR_DEFAULTTONEAREST );
 }
