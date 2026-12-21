@@ -2665,6 +2665,17 @@ class TestPackage(TempDirTest):
                 self.assertEqual(code, 0, out)
                 self.assertIn(f"layout {layout},", out)
 
+    def test_check_vintner_refuses_changed_ukis_of_the_original_layout(self):
+        for name, reason in (("vintner-os-1+3-0.efi", "generation 1's UKI is not"),
+                             ("vintner_variant-os-1-advanced.efi", "the advanced variant's UKI is not")):
+            with self.subTest(file=name):
+                base, _ = self.vintner_disk("separate")
+                with open(base / "storage/EFI/Linux" / name, "ab") as uki:
+                    uki.write(b"x")
+                code, out = self.run_check_vintner(base)
+                self.assertEqual(code, 1, out)
+                self.assertIn(reason, out)
+
     def test_check_vintner_refuses_a_damaged_profiles_disk(self):
         """Each fault alone fails the check, with its own reason."""
         entries = "storage/loader/entries"

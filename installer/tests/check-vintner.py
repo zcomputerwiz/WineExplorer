@@ -75,6 +75,7 @@ def read_entry(path, expected_sha256):
     with open(path, encoding="utf-8") as conf:
         pairs = [line.rstrip("\n").split(" ", 1) for line in conf if line.strip()]
     entry = {pair[0]: pair[1] if len(pair) == 2 else "" for pair in pairs}
+    # not a general parser: the format allows repeated options and initrd lines, Vintner's entries have none
     if len(entry) != len(pairs):
         fail(f"{path} has a key twice")
     return entry
@@ -119,6 +120,8 @@ def check_titles(root, storage, image, slot_cfg):
             fail(f"generation 1's boot entry has the title {entry.get('title')!r}, expected {title!r}")
     else:
         uki = counted_file(f"{storage}/EFI/Linux", image["uefi"].get("entry", ""), ".efi")
+        if sha256(uki) != image["uefi"].get("sha256"):
+            fail("generation 1's UKI is not the one the manifest records")
     with open(uki, "rb") as efi:
         data = efi.read()
     if f'PRETTY_NAME="{title}"\n'.encode() not in data and f"PRETTY_NAME={title}\n".encode() not in data:
@@ -162,6 +165,8 @@ def check_variant(root, storage, esp, image, cmdline, slot_cfg):
         entry = (variant.get("uefi") or {}).get("entry", "")
         if entry != "vintner_variant-os-1-advanced" or not os.path.isfile(f"{storage}/EFI/Linux/{entry}.efi"):
             fail(f"boot storage has no UKI for the advanced variant ({entry!r})")
+        if sha256(f"{storage}/EFI/Linux/{entry}.efi") != variant["uefi"].get("sha256"):
+            fail("the advanced variant's UKI is not the one the manifest records")
     for line in ('set vintner_variants="advanced"', f'set vintner_vcmdline_advanced="{expected}"'):
         if line not in slot_cfg.splitlines():
             fail(f"generation 1's slot.cfg lacks {line!r}")
