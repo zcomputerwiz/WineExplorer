@@ -602,7 +602,7 @@ elif [ "$CASE" = fs-table ]; then
         # "same": a pure move changes nothing (Windows 10, case 29b/31): the state is the one before the action
         if [ "$want" = same ]; then [ "$before" = notopmost ] && want=lowered || want=restored; fi
         if [ "$got" = "$want" ]; then echo "PASS-table $tag: $who $cmd -> $got"
-        else RC=1; echo "FAIL-table $tag: $who $cmd -> $got, Windows: $want"; fi
+        else RC=1; echo "FAIL-table $tag: $who $cmd -> $got, Windows: $want (ring: $OUT/fsring-$tag.txt)"; ctl tray-fsdump > "$OUT/fsring-$tag.txt" 2>&1; fi
         touch $TW/quit $TW2/quit; sleep 2
     }
     row 19-other-cover      other "cover-full"            restored
@@ -622,7 +622,7 @@ elif [ "$CASE" = fstaskbar ]; then
     FSETTLE=${FSETTLE:-3}
     t=$(title foot)
     tz() { ctl tray-z; }
-    expect() { local got; got=$(tz); case "$got" in "tray $1 $2 "*) echo "PASS $3: $got";; *) RC=1; echo "FAIL $3: $got (expected tray $1 $2)";; esac; }
+    expect() { local got; got=$(tz); case "$got" in "tray $1 $2 "*) echo "PASS $3: $got";; *) RC=1; echo "FAIL $3: $got (expected tray $1 $2)"; ctl tray-fsdump > "$OUT/fsring-$RANDOM.txt" 2>&1;; esac; }
     expect topmost above "taskbar before full screen"
     ctl "$t" full >/dev/null; sleep $FSETTLE
     expect notopmost below "taskbar in front of nothing, below the full-screen window"

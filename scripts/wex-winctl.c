@@ -123,6 +123,34 @@ int wmain( int argc, WCHAR **argv )
         if (tray) PostMessageW( tray, WM_SETTINGCHANGE, 0, 0 );
         return tray ? 0 : 1;
     }
+    if (argc >= 2 && !wcscmp( argv[1], L"tray-fsdump" ))
+    {
+        /* the taskbar's ring of full-screen evaluations (BINT-37), written by the shell on the private message and printed here */
+        HWND tray = NULL, w = NULL;
+        WCHAR list[400] = L"";
+        while ((w = FindWindowExW( NULL, w, L"Shell_TrayWnd", NULL )))
+        {
+            DWORD wpid = 0;
+            WCHAR one[60];
+            GetWindowThreadProcessId( w, &wpid );
+            swprintf( one, 60, L" [%p pid %lu build %lu]", w, wpid, (unsigned long)(ULONG_PTR)GetPropW( w, L"WexRingBuild" ) );
+            wcscat( list, one );
+            if (GetPropW( w, L"WexRingBuild" )) tray = w;
+        }
+        printf( "Shell_TrayWnd windows:%ls\n", list );
+        if (!tray) tray = FindWindowW( L"Shell_TrayWnd", NULL );
+        HANDLE file;
+        char buf[4096];
+        DWORD n;
+        if (!tray) { printf( "tray none\n" ); return 1; }
+        DeleteFileW( L"C:\\windows\\temp\\wex-fs-ring.txt" );
+        LRESULT sent = PostMessageW( tray, 0x8000 + 33, 0xD0D0, 0 ); Sleep( 700 );
+        file = CreateFileW( L"C:\\windows\\temp\\wex-fs-ring.txt", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL );
+        if (file == INVALID_HANDLE_VALUE) { { WCHAR cls[64] = {0}; DWORD pid = 0, tid, e = GetLastError(); GetClassNameW( tray, cls, 64 ); tid = GetWindowThreadProcessId( tray, &pid ); printf( "no ring file (build %lu evals %lu prop %lu tray %p class %ls tid %lu pid %lu sent %ld err %lu)\n", (unsigned long)(ULONG_PTR)GetPropW( tray, L"WexRingBuild" ), (unsigned long)(ULONG_PTR)GetPropW( tray, L"WexFsEvalCount" ), (unsigned long)(ULONG_PTR)GetPropW( tray, L"WexFsDumpErr" ), tray, cls, tid, pid, (long)sent, e ); return 1; } }
+        while (ReadFile( file, buf, sizeof(buf), &n, NULL ) && n) fwrite( buf, 1, n, stdout );
+        CloseHandle( file );
+        return 0;
+    }
     if (argc >= 2 && (!wcscmp( argv[1], L"tray-z" ) || !wcscmp( argv[1], L"tray-activate" )))
     {
         /* BINT-26 follow-up: tray-z: whether the taskbar is topmost, whether it is below the foreground window, and the

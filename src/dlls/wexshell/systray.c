@@ -170,7 +170,6 @@ static POINT balloon_pos;
 #define MIN_DISPLAYED 8
 #define ICON_BORDER  2
 
-#define IDT_FSRECHECK        0x4653   /* BINT-37: the full-screen rule once more after a trigger */
 #define BALLOON_CREATE_TIMER 1
 #define BALLOON_SHOW_TIMER   2
 
@@ -580,6 +579,7 @@ static HWND fullscreen_hwnd;
 static DWORD fullscreen_tid;
 #define WM_TRAY_FSCHECK (WM_APP + 33)
 #define WM_TRAY_RELOWER (WM_APP + 34)   /* the taskbar was shown again while lowered: below the full-screen window once more */
+#define WM_TRAY_FSDUMP_CODE 0xD0D0   /* WM_TRAY_FSCHECK with this code writes the ring instead */
 static void lower_tray(void);
 
 static void update_tray_timer(void)
@@ -730,21 +730,53 @@ static BOOL qualifies_fullscreen(HWND hwnd)
  * keeps the taskbar lowered when it is the remembered full-screen window, on its thread (not the shell's own, which hosts
  * every native's frame) or in its owner chain; with no valid remembered window a full-screen candidate lowers it; anything
  * else restores it. */
-static HWND fullscreen_deciding_window(void)
+/* what the last evaluations saw, for finding a race afterwards (capture on failure, no tracing: the table driver asks for the ring
+ * with the private message WexTrayFsDump only when a row failed) */
+struct fs_walk
+{
+    HWND first;         /* the walk's first window */
+    int index;          /* its place in the z-order (0 = the top window), counting the skipped ones */
+    int skipped;        /* windows skipped before it (hidden, iconic, tool, shell, other monitor, topmost not covering) */
+    int trigger_pos;    /* the trigger window's place in the z-order, -1 when it is not there */
+    DWORD first_tid, first_pid;
+};
+
+struct fs_eval
+{
+    LARGE_INTEGER time;
+    DWORD trigger;      /* the SHELLHOOK code, 0 for another reason */
+    HWND trigger_hwnd;
+    struct fs_walk walk;
+    HWND target;        /* the window the taskbar stays below, NULL: restored */
+    BOOL was_on;
+};
+
+static struct fs_eval fs_ring[64];
+static unsigned int fs_ring_count;
+
+static void fullscreen_walk( HWND trigger, struct fs_walk *walk )
 {
     HMONITOR tray_monitor = MonitorFromWindow( tray_window, MONITOR_DEFAULTTONEAREST ), monitor;
     HWND w;
+    int n = 0;
 
-    for (w = GetTopWindow( NULL ); w; w = GetWindow( w, GW_HWNDNEXT ))
+    memset( walk, 0, sizeof(*walk) );
+    walk->trigger_pos = -1;
+    for (w = GetTopWindow( NULL ); w; w = GetWindow( w, GW_HWNDNEXT ), n++)
     {
         LONG ex = GetWindowLongW( w, GWL_EXSTYLE );
+        BOOL skip;
 
-        if (!IsWindowVisible( w ) || IsIconic( w ) || (ex & WS_EX_TOOLWINDOW) || is_shell_window( w )) continue;
-        if (MonitorFromWindow( w, MONITOR_DEFAULTTONEAREST ) != tray_monitor) continue;
-        if ((ex & WS_EX_TOPMOST) && !wex_window_covers_monitor( w, FALSE, &monitor )) continue;
-        return w;
+        if (w == trigger) walk->trigger_pos = n;
+        if (walk->first) continue;   /* the rest only for the trigger's place */
+        skip = !IsWindowVisible( w ) || IsIconic( w ) || (ex & WS_EX_TOOLWINDOW) || is_shell_window( w ) ||
+               MonitorFromWindow( w, MONITOR_DEFAULTTONEAREST ) != tray_monitor ||
+               ((ex & WS_EX_TOPMOST) && !wex_window_covers_monitor( w, FALSE, &monitor ));
+        if (skip) { walk->skipped++; continue; }
+        walk->first = w;
+        walk->index = n;
+        walk->first_tid = GetWindowThreadProcessId( w, &walk->first_pid );
     }
-    return NULL;
 }
 
 static BOOL in_owner_chain( HWND a, HWND b )
@@ -794,18 +826,23 @@ static void lower_tray(void)
     if (!below) SetWindowPos( tray_window, fullscreen_hwnd, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE );
 }
 
-static void update_fullscreen_app(void)
+static void dump_fs_ring(void);
+static void update_fullscreen_app( DWORD trigger, HWND trigger_hwnd )
 {
     HWND foreground;
     BOOL on;
+    struct fs_eval *eval;
 
     if (!enable_taskbar || !tray_window) return;
-    {
-        HWND first = fullscreen_deciding_window();
-        foreground = fullscreen_target( first );
-        WCHAR title[40] = {0}; if (first) GetWindowTextW( first, title, ARRAY_SIZE(title) );
-        TRACE( "full-screen check: first %p %s target %p, remembered %p, on %d\n", first, debugstr_w( title ), foreground, fullscreen_hwnd, fullscreen_app );
-    }
+    eval = &fs_ring[fs_ring_count++ % ARRAY_SIZE(fs_ring)];
+    SetPropW( tray_window, L"WexFsEvalCount", (HANDLE)(ULONG_PTR)fs_ring_count );
+    QueryPerformanceCounter( &eval->time );
+    eval->trigger = trigger;
+    eval->trigger_hwnd = trigger_hwnd;
+    eval->was_on = fullscreen_app;
+    fullscreen_walk( trigger_hwnd, &eval->walk );
+    foreground = fullscreen_target( eval->walk.first );
+    eval->target = foreground;
     on = foreground != NULL;
     if (on == fullscreen_app && (!on || foreground == fullscreen_hwnd)) return;
     TRACE( "full-screen app %d (window %p, was %d %p)\n", on, foreground, fullscreen_app, fullscreen_hwnd );
@@ -836,7 +873,7 @@ static void update_fullscreen_app(void)
 }
 
 /* the SHELLHOOK codes that make the taskbar evaluate the rule (BINT-37); called from the task band's hook window */
-void tray_shell_hook( WPARAM code )
+void tray_shell_hook( WPARAM code, HWND hwnd )
 {
     switch (code)
     {
@@ -846,9 +883,36 @@ void tray_shell_hook( WPARAM code )
     case 0x10:   /* HSHELL_MONITORCHANGED */
     case 53:     /* HSHELL_FULLSCREENENTER */
     case 54:     /* HSHELL_FULLSCREENEXIT */
-        if (tray_window) PostMessageW( tray_window, WM_TRAY_FSCHECK, 0, 0 );
+        if (tray_window) PostMessageW( tray_window, WM_TRAY_FSCHECK, code, (LPARAM)hwnd );
         break;
     }
+}
+
+/* the ring written to a file, oldest first, when the table driver asks (WexTrayFsDump) */
+static void dump_fs_ring(void)
+{
+    unsigned int n = min( fs_ring_count, ARRAY_SIZE(fs_ring) ), i, first = fs_ring_count - n;
+    LARGE_INTEGER freq, t0;
+    HANDLE file = CreateFileW( L"C:\\windows\\temp\\wex-fs-ring.txt", GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL );
+    char line[400];
+    DWORD len;
+
+    if (file == INVALID_HANDLE_VALUE) { SetPropW( tray_window, L"WexFsDumpErr", (HANDLE)(ULONG_PTR)(GetLastError() + 1000000) ); return; }
+    SetPropW( tray_window, L"WexFsDumpErr", (HANDLE)(ULONG_PTR)1 );
+    QueryPerformanceFrequency( &freq );
+    for (i = 0; i < n; i++)
+    {
+        const struct fs_eval *e = &fs_ring[(first + i) % ARRAY_SIZE(fs_ring)];
+        WCHAR title[32] = {0};
+
+        if (!i) t0 = e->time;
+        if (e->walk.first) GetWindowTextW( e->walk.first, title, ARRAY_SIZE(title) );
+        len = snprintf( line, sizeof(line), "%8.1f ms trigger %#lx %p pos %d | first %p (%ls) index %d skipped %d tid %lu pid %lu | target %p was_on %d\r\n",
+                        (e->time.QuadPart - t0.QuadPart) * 1000.0 / freq.QuadPart, e->trigger, e->trigger_hwnd, e->walk.trigger_pos,
+                        e->walk.first, title, e->walk.index, e->walk.skipped, e->walk.first_tid, e->walk.first_pid, e->target, e->was_on );
+        WriteFile( file, line, len, &len, NULL );
+    }
+    CloseHandle( file );
 }
 
 static void update_tray_layout(void);
@@ -2339,18 +2403,14 @@ static LRESULT WINAPI shell_traywnd_proc( HWND hwnd, UINT msg, WPARAM wparam, LP
     }
 
     case WM_DISPLAYCHANGE:
-        update_fullscreen_app();
+        update_fullscreen_app( 0, NULL );
         if (!enable_taskbar && (!show_systray || !nb_displayed)) do_hide_systray();
         else do_show_systray();
         break;
 
     case WM_TRAY_FSCHECK:
-        update_fullscreen_app();
-        /* A deliberate deviation from "evaluate at once on each trigger" (BINT-37): one more evaluation 150 ms later. Wine's
-         * activation path (win32u set_active_window) does not raise the window as Windows' SetForegroundWindow does; the
-         * raise that follows comes from the driver on its own thread (CASE=fstaskbar, other-program round: the full-screen
-         * program takes the foreground while a native is above it), so there is no order in win32u to fix. */
-        SetTimer( hwnd, IDT_FSRECHECK, 150, NULL );
+        if (wparam == WM_TRAY_FSDUMP_CODE) { dump_fs_ring(); return 0; }   /* the table driver asks for the ring, only when a row failed */
+        update_fullscreen_app( wparam, (HWND)lparam );
         return 0;
 
     case WM_TRAY_RELOWER:
@@ -2652,12 +2712,6 @@ static LRESULT WINAPI shell_traywnd_proc( HWND hwnd, UINT msg, WPARAM wparam, LP
             refresh_inactive_icons();
             return 0;
         }
-        if (wparam == IDT_FSRECHECK)
-        {
-            KillTimer( hwnd, IDT_FSRECHECK );
-            update_fullscreen_app();
-            return 0;
-        }
         if (wparam == IDT_THEMEREDRAW)
         {
             KillTimer( hwnd, IDT_THEMEREDRAW );
@@ -2816,6 +2870,7 @@ void initialize_systray( BOOL arg_using_root, BOOL arg_enable_shell, BOOL arg_sh
         ERR( "Could not create tray window\n" );
         return;
     }
+    SetPropW( tray_window, L"WexRingBuild", (HANDLE)7 );   /* build identity, read by wex-winctl tray-fsdump */
 
     if (enable_taskbar)
     {
