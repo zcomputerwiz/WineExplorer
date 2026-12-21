@@ -1,0 +1,151 @@
+minimize probe; windows build: shell hook message 49192
+
+== background-thread: a thread that is not the foreground one minimizes its active window (ShowWindow SW_MINIMIZE); in front: a window of another thread of the program
+  the thread's active window: before 0000000000030162 "thread 2" | on return 00000000000201a8 "thread 1" | 500 ms later 00000000000201a8 "thread 1"
+  the thread's focus window:  before 0000000000030162 "thread 2" | on return 00000000000201a8 "thread 1" | 500 ms later 00000000000201a8 "thread 1"
+  the foreground before that: 00000000000302ea "main in front"
+  500 ms later foreground 00000000000201a8 "thread 1" | active 0
+  500 ms later   00000000000201a8 "thread 1" visible 1 iconic 0
+  500 ms later   0000000000030162 "thread 2" visible 1 iconic 1
+  500 ms later   00000000000302ea "main in front" visible 1 iconic 0
+  500 ms later   z-order from the top: 00000000000201a8 "thread 1" 00000000000302ea "main in front" 0000000000030162 "thread 2"
+  500 ms later   shellhook 0x8004 lparam 00000000000201a8 "thread 1"
+       1 WM_WINDOWPOSCHANGING to 0000000000030162 "thread 2" wparam 0 flags 0x8170, active then 0000000000030162 "thread 2"
+       2 WM_SIZE              to 0000000000030162 "thread 2" wparam 0x1 lparam 0, active then 0000000000030162 "thread 2"
+       3 WM_NCACTIVATE        to 0000000000030162 "thread 2" wparam 0x200000 lparam 0x201a8, active then 0000000000030162 "thread 2"
+       4 WM_ACTIVATE          to 0000000000030162 "thread 2" wparam 0x200000 lparam 0x201a8, active then 0000000000030162 "thread 2"
+       5 WM_WINDOWPOSCHANGING to 00000000000201a8 "thread 1" wparam 0 flags 0x3, active then 00000000000201a8 "thread 1"
+       6 WM_NCACTIVATE        to 00000000000201a8 "thread 1" wparam 0x1 lparam 0x30162, active then 00000000000201a8 "thread 1"
+       7 WM_ACTIVATE          to 00000000000201a8 "thread 1" wparam 0x1 lparam 0x30162, active then 00000000000201a8 "thread 1"
+
+== background-thread: a thread that is not the foreground one hides its active window (ShowWindow SW_HIDE); in front: a window of another thread of the program
+  the thread's active window: before 0000000000040162 "thread 2" | on return 0000000000040162 "thread 2" | 500 ms later 0000000000040162 "thread 2"
+  the thread's focus window:  before 0000000000040162 "thread 2" | on return 0 | 500 ms later 0
+  the foreground before that: 0000000000020294 "main in front"
+  500 ms later foreground 0000000000020294 "main in front" | active 0000000000020294 "main in front"
+  500 ms later   00000000000402ea "thread 1" visible 1 iconic 0
+  500 ms later   0000000000040162 "thread 2" visible 0 iconic 0
+  500 ms later   0000000000020294 "main in front" visible 1 iconic 0
+  500 ms later   z-order from the top: 0000000000020294 "main in front" 0000000000040162 "thread 2" 00000000000402ea "thread 1"
+  500 ms later   shellhook 0x2 lparam 0000000000040162 "thread 2"
+       1 WM_SHOWWINDOW        to 0000000000040162 "thread 2" wparam 0 lparam 0, active then 0000000000040162 "thread 2"
+       2 WM_WINDOWPOSCHANGING to 0000000000040162 "thread 2" wparam 0 flags 0x83, active then 0000000000040162 "thread 2"
+
+== background-thread: a thread that is not the foreground one destroys its active window (DestroyWindow); in front: a window of another thread of the program
+  the thread's active window: before 0000000000050162 (destroyed) | on return 00000000000501f6 "thread 1" | 500 ms later 00000000000501f6 "thread 1"
+  the thread's focus window:  before 0000000000050162 (destroyed) | on return 00000000000501f6 "thread 1" | 500 ms later 00000000000501f6 "thread 1"
+  the foreground before that: 0000000000030294 "main in front"
+  500 ms later foreground 0000000000030294 "main in front" | active 0000000000030294 "main in front"
+  500 ms later   00000000000501f6 "thread 1" visible 1 iconic 0
+  500 ms later   0000000000050162 (destroyed) visible 0 iconic 0
+  500 ms later   0000000000030294 "main in front" visible 1 iconic 0
+  500 ms later   z-order from the top: 0000000000030294 "main in front" 00000000000501f6 "thread 1"
+  500 ms later   shellhook 0x2 lparam 0000000000050162 (destroyed)
+       1 WM_WINDOWPOSCHANGING to 0000000000050162 (destroyed) wparam 0 flags 0x97, active then 0000000000050162 (destroyed)
+       2 WM_NCACTIVATE        to 0000000000050162 (destroyed) wparam 0 lparam 0x501f6, active then 0000000000050162 (destroyed)
+       3 WM_ACTIVATE          to 0000000000050162 (destroyed) wparam 0 lparam 0x501f6, active then 0000000000050162 (destroyed)
+       4 WM_WINDOWPOSCHANGING to 00000000000501f6 "thread 1" wparam 0 flags 0x3, active then 00000000000501f6 "thread 1"
+       5 WM_NCACTIVATE        to 00000000000501f6 "thread 1" wparam 0 lparam 0x50162, active then 00000000000501f6 "thread 1"
+       6 WM_ACTIVATE          to 00000000000501f6 "thread 1" wparam 0x1 lparam 0x50162, active then 00000000000501f6 "thread 1"
+
+== background-thread: a thread that is not the foreground one destroys its only window (DestroyWindow); in front: a window of another thread of the program
+  the thread's active window: before 000000000006003a (destroyed) | on return 0 | 500 ms later 0
+  the thread's focus window:  before 000000000006003a (destroyed) | on return 0 | 500 ms later 0
+  the foreground before that: 0000000000040294 "main in front"
+  500 ms later foreground 0000000000040294 "main in front" | active 0000000000040294 "main in front"
+  500 ms later   0 visible 0 iconic 0
+  500 ms later   000000000006003a (destroyed) visible 0 iconic 0
+  500 ms later   0000000000040294 "main in front" visible 1 iconic 0
+  500 ms later   z-order from the top: 0000000000040294 "main in front"
+  500 ms later   shellhook 0x2 lparam 000000000006003a (destroyed)
+  500 ms later   shellhook 0x2 lparam 00000000000601f6 (destroyed)
+  500 ms later   shellhook 0x2 lparam 00000000000601f6 (destroyed)
+       1 WM_WINDOWPOSCHANGING to 000000000006003a (destroyed) wparam 0 flags 0x97, active then 000000000006003a (destroyed)
+
+== background-thread: a thread that is not the foreground one ends its active dialog, which has no owner (EndDialog); in front: a window of another thread of the program
+  the thread's active window: before 0000000000070162 (destroyed) | on return 0 | 500 ms later 0
+  the thread's focus window:  before 0000000000070162 (destroyed) | on return 0 | 500 ms later 0
+  after EndDialog, before the dialog is destroyed: active 0 | focus 0
+  the foreground before that: 0000000000050294 "main in front"
+  500 ms later foreground 0000000000050294 "main in front" | active 0000000000050294 "main in front"
+  500 ms later   00000000000601a8 "thread 1" visible 1 iconic 0
+  500 ms later   0000000000070162 (destroyed) visible 0 iconic 0
+  500 ms later   0000000000050294 "main in front" visible 1 iconic 0
+  500 ms later   z-order from the top: 0000000000050294 "main in front" 00000000000601a8 "thread 1"
+  500 ms later   shellhook 0x2 lparam 0000000000070162 (destroyed)
+  500 ms later   shellhook 0x2 lparam 0000000000070162 (destroyed)
+  500 ms later   shellhook 0x2 lparam 000000000001030e (destroyed)
+  500 ms later   shellhook 0x2 lparam 0000000000010310 (destroyed)
+       1 WM_WINDOWPOSCHANGING to 0000000000070162 (destroyed) wparam 0 flags 0x97, active then 0000000000070162 (destroyed)
+
+== background-thread: a thread that is not the foreground one minimizes its active window (ShowWindow SW_MINIMIZE); in front: a window of another program
+  the thread's active window: before 0000000000020318 "thread 2" | on return 0000000000020318 "thread 2" | 500 ms later 0000000000020318 "thread 2"
+  the thread's focus window:  before 0000000000020318 "thread 2" | on return 0 | 500 ms later 0
+  the foreground before that: 00000000000701a8 "probe bg ordinary"
+  500 ms later foreground 00000000000701a8 "probe bg ordinary" | active 0
+  500 ms later   0000000000030324 "thread 1" visible 1 iconic 0
+  500 ms later   0000000000020318 "thread 2" visible 1 iconic 1
+  500 ms later   00000000000701a8 "probe bg ordinary" visible 1 iconic 0
+  500 ms later   z-order from the top: 00000000000701a8 "probe bg ordinary" 0000000000030324 "thread 1" 0000000000020318 "thread 2"
+       1 WM_WINDOWPOSCHANGING to 0000000000020318 "thread 2" wparam 0 flags 0x8170, active then 0000000000020318 "thread 2"
+       2 WM_SIZE              to 0000000000020318 "thread 2" wparam 0x1 lparam 0, active then 0000000000020318 "thread 2"
+
+== background-thread: a thread that is not the foreground one hides its active window (ShowWindow SW_HIDE); in front: a window of another program
+  the thread's active window: before 0000000000030318 "thread 2" | on return 0000000000030318 "thread 2" | 500 ms later 0000000000030318 "thread 2"
+  the thread's focus window:  before 0000000000030318 "thread 2" | on return 0 | 500 ms later 0
+  the foreground before that: 00000000000e0028 "probe bg ordinary"
+  500 ms later foreground 00000000000e0028 "probe bg ordinary" | active 0
+  500 ms later   000000000003030e "thread 1" visible 1 iconic 0
+  500 ms later   0000000000030318 "thread 2" visible 0 iconic 0
+  500 ms later   00000000000e0028 "probe bg ordinary" visible 1 iconic 0
+  500 ms later   z-order from the top: 00000000000e0028 "probe bg ordinary" 0000000000030318 "thread 2" 000000000003030e "thread 1"
+  500 ms later   shellhook 0x2 lparam 0000000000030318 "thread 2"
+       1 WM_SHOWWINDOW        to 0000000000030318 "thread 2" wparam 0 lparam 0, active then 0000000000030318 "thread 2"
+       2 WM_WINDOWPOSCHANGING to 0000000000030318 "thread 2" wparam 0 flags 0x83, active then 0000000000030318 "thread 2"
+
+== background-thread: a thread that is not the foreground one destroys its active window (DestroyWindow); in front: a window of another program
+  the thread's active window: before 0000000000040318 (destroyed) | on return 000000000004032a "thread 1" | 500 ms later 000000000004032a "thread 1"
+  the thread's focus window:  before 0000000000040318 (destroyed) | on return 000000000004032a "thread 1" | 500 ms later 000000000004032a "thread 1"
+  the foreground before that: 00000000000f0028 "probe bg ordinary"
+  500 ms later foreground 00000000000f0028 "probe bg ordinary" | active 0
+  500 ms later   000000000004032a "thread 1" visible 1 iconic 0
+  500 ms later   0000000000040318 (destroyed) visible 0 iconic 0
+  500 ms later   00000000000f0028 "probe bg ordinary" visible 1 iconic 0
+  500 ms later   z-order from the top: 00000000000f0028 "probe bg ordinary" 000000000004032a "thread 1"
+  500 ms later   shellhook 0x2 lparam 0000000000040318 (destroyed)
+       1 WM_WINDOWPOSCHANGING to 0000000000040318 (destroyed) wparam 0 flags 0x97, active then 0000000000040318 (destroyed)
+       2 WM_NCACTIVATE        to 0000000000040318 (destroyed) wparam 0 lparam 0x4032a, active then 0000000000040318 (destroyed)
+       3 WM_ACTIVATE          to 0000000000040318 (destroyed) wparam 0 lparam 0x4032a, active then 0000000000040318 (destroyed)
+       4 WM_WINDOWPOSCHANGING to 000000000004032a "thread 1" wparam 0 flags 0x3, active then 000000000004032a "thread 1"
+       5 WM_NCACTIVATE        to 000000000004032a "thread 1" wparam 0 lparam 0x40318, active then 000000000004032a "thread 1"
+       6 WM_ACTIVATE          to 000000000004032a "thread 1" wparam 0x1 lparam 0x40318, active then 000000000004032a "thread 1"
+
+== background-thread: a thread that is not the foreground one destroys its only window (DestroyWindow); in front: a window of another program
+  the thread's active window: before 000000000005032c (destroyed) | on return 0 | 500 ms later 0
+  the thread's focus window:  before 000000000005032c (destroyed) | on return 0 | 500 ms later 0
+  the foreground before that: 0000000000100028 "probe bg ordinary"
+  500 ms later foreground 0000000000100028 "probe bg ordinary" | active 0
+  500 ms later   0 visible 0 iconic 0
+  500 ms later   000000000005032c (destroyed) visible 0 iconic 0
+  500 ms later   0000000000100028 "probe bg ordinary" visible 1 iconic 0
+  500 ms later   z-order from the top: 0000000000100028 "probe bg ordinary"
+  500 ms later   shellhook 0x2 lparam 000000000005032c (destroyed)
+  500 ms later   shellhook 0x2 lparam 000000000005032a (destroyed)
+  500 ms later   shellhook 0x2 lparam 000000000005032a (destroyed)
+       1 WM_WINDOWPOSCHANGING to 000000000005032c (destroyed) wparam 0 flags 0x97, active then 000000000005032c (destroyed)
+
+== background-thread: a thread that is not the foreground one ends its active dialog, which has no owner (EndDialog); in front: a window of another program
+  the thread's active window: before 000000000006030e (destroyed) | on return 0 | 500 ms later 0
+  the thread's focus window:  before 000000000006030e (destroyed) | on return 0 | 500 ms later 0
+  after EndDialog, before the dialog is destroyed: active 0 | focus 0
+  the foreground before that: 0000000000110028 "probe bg ordinary"
+  500 ms later foreground 0000000000110028 "probe bg ordinary" | active 0
+  500 ms later   000000000003004c "thread 1" visible 1 iconic 0
+  500 ms later   000000000006030e (destroyed) visible 0 iconic 0
+  500 ms later   0000000000110028 "probe bg ordinary" visible 1 iconic 0
+  500 ms later   z-order from the top: 0000000000110028 "probe bg ordinary" 000000000003004c "thread 1"
+  500 ms later   shellhook 0x2 lparam 000000000006030e (destroyed)
+  500 ms later   shellhook 0x2 lparam 000000000006030e (destroyed)
+       1 WM_WINDOWPOSCHANGING to 000000000006030e (destroyed) wparam 0 flags 0x97, active then 000000000006030e (destroyed)
+
+done
