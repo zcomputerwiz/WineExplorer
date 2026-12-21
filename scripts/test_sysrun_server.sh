@@ -11281,6 +11281,9 @@ grep -q '^env=.' <<<"$OUT" && ! grep -q '^env=error' <<<"$OUT" && ! grep -qi 'NT
 # wex-register-profiles.sh with PAM_USER (DOMAIN\user; test_accounts_map.sh checks that call). The real script, with
 # the name as PAM gives it, then the entry in the account's own server at both widths, while that server runs
 DPL="HKLM\\Software\\Microsoft\\Windows NT\\CurrentVersion\\ProfileList\\S-1-5-21-111-222-333-500"
+# left as found: an entry made before this case is registered again at its end, so later cases do not run on the
+# by-name fallback unnoticed
+DPL_HAD=0; s0_run reg.exe query "$DPL" /v ProfileImagePath >/dev/null 2>&1 && DPL_HAD=1
 s0_run reg.exe delete "$DPL" /f >/dev/null 2>&1 || true
 rm -f "$ROOT/profiles-registered-dom"
 WEX_MACHINE_ROOT="$M" WEX_S0_RUN="$S0RUNBIN" WINE="$BUILD/wine" WEX_REGISTERED_STATE="$ROOT/profiles-registered-dom" \
@@ -11292,7 +11295,7 @@ for d in system32 syswow64; do
     grep -qiE "ProfileImagePath +REG_EXPAND_SZ +%SystemDrive%.users.$DOM\$" <<<"$OUT" ||
         { echo "$OUT" >&2; fail "B302 $d: the domain account's ProfileList entry is not seen in its own server"; }
 done
-s0_run reg.exe delete "$DPL" /f >/dev/null 2>&1 || true
+[ "$DPL_HAD" = 1 ] || s0_run reg.exe delete "$DPL" /f >/dev/null 2>&1 || true
 ok dom_logon_profile_registered_by_the_logon_step_is_seen_at_both_widths
 # group_attrs PREFIX SID: the attributes (hex) of SID in the probe output's PREFIX= lines (group or linkedgroup)
 group_attrs() { sed -n "s/^$1=$2 attrs=//p" <<<"$OUT"; }
