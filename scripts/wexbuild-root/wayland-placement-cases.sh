@@ -379,10 +379,16 @@ elif [ "$CASE" = fullscreen ]; then
             elif [ "$settle" = 0.3 ]; then echo "  (0.3 s: the size may still be on its way: $2 $3 $4 $5)"   # settled below
             else RC=1; echo "FAIL full screen ($tag) is $2 $3 $4 $5, the monitor is 0 0 1280 800"; fi
             if [ "$settle" != 0.3 ] && [[ ",$WINE_EXPERIMENTAL," == *,waylanddpi,* ]]; then
+                mon100=$(ctl monitors | head -1)
                 randr --output HEADLESS-1 --scale 1.5; sleep 5
                 st=$(ctl "$t" state); echo "  $name full screen at 150% ($tag): $st"
                 set -- $st
-                mon=$(ctl monitors | head -1); echo "  raw ctl monitors at 150% ($tag): $mon   raw ctl state: $st"; set -- $mon; mon="$1 $2 $3 $4"; set -- $st   # the tool is DPI-unaware and so are both lines: monitors and window rectangles are in one (virtualized) space, no scaling
+                mon=$(ctl monitors | head -1); echo "  raw ctl monitors at 150% ($tag): $mon   raw ctl state: $st"; # independent of Wine (a blind spot where Wine and the compositor are wrong alike, e.g. Wine never took the scale change): the
+                # compositor's own view of the output (wlr-randr: mode and scale), and the monitors line unchanged from 100%
+                lbox=$(randr | awk '/^HEADLESS-1/{o=1} o&&/current/{split($1,m,"x")} o&&/Scale:/{printf "%d %d", m[1]/$2+0.5, m[2]/$2+0.5; exit}')
+                echo "  compositor: HEADLESS-1 logical box at 150% = $lbox (a 1280x800 mode at 1.5)"
+                if [ "$mon" != "$mon100" ] && [ "$(echo $mon)" != "$(echo $mon100)" ]; then echo "  NOTE the raw monitors line changed with the scale: 100%: $mon100, 150%: $mon"; fi
+                set -- $mon; mon="$1 $2 $3 $4"; set -- $st   # the tool is DPI-unaware and so are both lines: monitors and window rectangles are in one (virtualized) space, no scaling
                 # a DPI-unaware program's game-style full screen keeps the monitor covered across a scale change on Windows;
                 # the comparison is in the tool's one coordinate space (the raw monitors line is 0 0 1280 800 at 150%, not 1920x1200): reported, a failure only with FSSTRICT150=1
                 if [ "$2 $3 $4 $5" = "$mon" ]; then echo "PASS full screen at 150% covers the monitor ($tag): $mon"
