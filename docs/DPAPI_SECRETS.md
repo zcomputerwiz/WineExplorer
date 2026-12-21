@@ -2,8 +2,10 @@
 
 # One secret per user and one per machine for CryptProtectData (BXSRV-12 design note)
 
-Status: draft 3, 2026-12-21, for the Session 0 reviewer: the owner chose O1 (b), password binding; section 4.8 is
-new, the rest is draft 2 with the reviewer's GO. Waiting for that review and the Windows measurements before code. Draft 1 (c533492a) got CHANGES: C1 keyed MAC,
+Status: draft 4, 2026-12-21, for the Session 0 reviewer: the owner chose O1 (b), password binding, and O5 (c),
+recovery through the domain's backup key first. Section 4.8 revised after draft 3's review (P1-P4, N1-N4), section
+4.9 (MS-BKRP) is new; sections 4.1-4.7 are draft 2 with the reviewer's GO. Waiting for that review and the Windows
+measurements before code. Draft 1 (c533492a) got CHANGES: C1 keyed MAC,
 C2 impersonation level, C3 fallback by configuration, C4 atomic creation; answers and notes N1-N4 folded in (listed
 at the end). No code yet. Base: Wine development 8a4efed1, WE master
 2788fb9e. Facts about our system are cited from our own docs and code; Windows behaviour is from Microsoft's public
@@ -209,91 +211,100 @@ random bytes, never re-encrypted) held in **protectors**.
 | Needs | a session D-Bus and a running keyring daemon | nothing at run time but the kernel keyring |
 | `passwd` in a terminal, no graphical session | the keyring daemon is not running, the keyring is **not** re-wrapped; the next logon cannot open it (data lost where Windows keeps it) | handled in the password stack directly |
 | ssh, cron, session 0 forwarding | no session bus: not reachable | the user keyring is per uid: reachable by the user's server from any session |
-| A password-handling component | existing, but GNOME's, outside our control | new, small, ours: the reviewer must accept it |
+| A password-handling component | existing, but GNOME's, outside our control | new, small, ours: accepted in principle by the reviewer (draft 3) |
 
-**Recommendation: our own module**, written to `pam_fscrypt`'s and `pam_gnome_keyring`'s pattern (design only, no
-code taken):
-- `auth` (returns `PAM_IGNORE` always): takes `PAM_AUTHTOK` and keeps only the **derived key**
-  `KEK = Argon2id(password, the protector's salt)` (libsodium `crypto_pwhash`, limits tuned to about 0.3 s) in PAM
-  data with a wiping cleanup; the password is never stored, logged, written or passed on. If the protector file
-  cannot be read yet (home not mounted before `pam_mount`), it keeps the KEK only until `open_session`.
-- `open_session` (always `PAM_IGNORE`): in a child that drops to the user's uid (`setresgid`, `setgroups`,
-  `setresuid`; no file work as root in the user's home), with a 5 s alarm: opens the protector file without following
-  links, unwraps `S` (XChaCha20-Poly1305 AEAD), and adds it to the uid's **user keyring** as `wex:protect:<SID>`
-  (`add_key`, permissions possessor and user only). Nothing reaches a Wine process but `S` through the keyring.
-- `close_session`: when the user's last session ends (logind's session list for the uid), the key is unlinked and
-  revoked: gone at logoff, as LSA drops a logon session's keys.
-- `chauthtok` (password stack, `PAM_UPDATE_AUTHTOK`): see 4.8.3.
-- A failure of any kind (no file, wrong format, timeout) is logged without key material and returns `PAM_IGNORE`:
-  **this module can never make a logon fail or hang longer than its alarm.**
+**Our own module**, written to `pam_fscrypt`'s and `pam_gnome_keyring`'s pattern (design only, no code taken):
+- **Where it runs (P1 a, b).** Only in an allowlist of services: the greeter, `login` and `sshd` (password path) for
+  `auth` and `session`, and `common-password` for `password`; never in `sudo`, `su`, `pkexec`, polkit or a screen
+  locker. In `auth` it sits right after `pam_unix` (or `pam_sss`/`pam_winbind`) with `[success=ok default=ignore]`
+  placement, so it is reached only when the password was accepted, and it acts only when `PAM_USER` is the user the
+  stack authenticated (`PAM_RUSER` empty or equal) and the authtok is a password (not an OTP, PIN or empty token: an
+  empty authtok, or a stack that sets `wexprotect=no_password`, makes it do nothing).
+- **`auth`** (always `PAM_IGNORE`): stashes the authtok only, in `sodium_malloc` memory (locked, guarded) held as PAM
+  data with a wiping cleanup, as `pam_gnome_keyring` does. No file work, no KDF here (P2).
+- **`open_session`** (always `PAM_IGNORE`): forks a child that drops to the user's uid (`setresgid`, `setgroups`,
+  `setresuid`) with an alarm (8 s; 4.9.4 says what may use it); the child takes `flock` on the protector folder,
+  opens the protector file without following links, derives the KEK of the current record (Argon2id,
+  `crypto_pwhash` with explicit limits: opslimit 3, memlimit 64 MiB), unwraps `S`, and only if that fails tries the
+  history records (at most 4, newest first). Each record that opens is added to the uid's **user keyring**, one key
+  per record (4.8.2). The parent wipes and frees the stashed authtok at the end of `open_session` whatever the outcome (some
+  greeters keep the PAM handle for the whole session).
+- **Revocation (P4):** not in `close_session` (a new logon's `add_key` updates the same key serial, which a closing
+  session would then revoke). The keys are revoked by one place that knows the uid's last session has gone:
+  `ExecStopPost` of `user@.service`, which also runs when logind stops the user manager after the last session.
+- **`chauthtok`**: 4.8.3.
+- A failure of any kind (no file, wrong format, timeout, lock busy) is logged without key material and returns
+  `PAM_IGNORE`: **this module can never make a logon fail or hang longer than its alarm.**
+- libsodium (ISC, packaged in Debian) is used by the module only; **wineserver links no crypto library**: it reads
+  `S` from the keyring or a `file` protector.
 
-The user's server reads `S` from the user keyring (`keyctl` system call, no library) when a user-scope key is asked
-for; session 0's forwards (4.2) reach it through that server. Wine processes never see the password or the KEK.
+The user's server reads `S` from the user keyring (`keyctl` system call, no library) for each request and does not
+keep it beyond the request (P4), so revocation takes effect at once; session 0's forwards (4.2) reach it through that
+server. Wine processes never see the password or the KEK.
 
 #### 4.8.2 Protectors and the file format
 
-`~/.local/share/wineexplorer/protect/<SID>`, the user's uid, 0600 in 0700, written atomically (C4):
-- header: magic `WEXPROT`, version 1;
-- one or more **secret records** (the current one first, older ones as history): secret id (16 bytes), creation
-  time, and its **protectors**, each: type, KDF id and limits, salt (16), nonce (24), `AEAD(KEK, S, aad = header ||
-  secret id || type)`.
-- Protector types: 1 `password` (Argon2id KEK); 2 `file` (no KEK: `S` stored as is, protected by the file's
-  permissions alone, the design before O1); 3 `domain-backup` (4.8.4, later). Adding or removing a protector never
-  changes `S`, so no data is re-encrypted.
-- The server reads `S` from the keyring; if the key is not there, from a `file` protector; otherwise the call fails
-  as Windows fails when the keys cannot be opened (**measure** the error, measurement 4).
+`~/.local/share/wineexplorer/protect/<SID>`, the user's uid, 0600 in 0700, written atomically (C4) under `flock` on
+the folder (P3):
+- header: magic `WEXPROT`, version 1, the account's SID;
+- one or more **secret records**, the current one first, older ones as history: secret id (16 bytes), creation time,
+  a check value `kcv = HMAC-SHA256(S, "wex-kcv")[0..15]` (so a recovered or unwrapped `S` is verified before use),
+  and its **protectors**, each: type, state (`active` or `pending`), KDF id and limits, salt (16), nonce (24), the
+  shadow entry's `sp_lstchg` when it was wrapped (local accounts, P1 c), and `AEAD(KEK, S, aad = header || SID ||
+  secret id || type)` (XChaCha20-Poly1305; N1).
+- Protector types: 1 `password` (Argon2id KEK); 2 `file` (no KEK: `S` as is, protected by the file's permissions
+  alone); 3 `domain-backup` (an MS-BKRP client-side-wrapped secret for the account's domain, 4.9). Adding or removing
+  a protector never changes `S`, so no data is re-encrypted.
+- The server picks the record by the blob's secret id (a "new" request uses the current record), reads its `S` from
+  the keyring (`wex:protect:<SID>:<secret id hex>`, one key per record, P4) or from a `file` protector; otherwise the
+  call fails at once with an error, as Windows fails when the keys cannot be opened (**measure** the error,
+  measurement 4). No DPAPI call waits for the network or for a logon.
 
 #### 4.8.3 Password changes
 
 - **By the user, old password known** (our tools, `passwd` in a terminal, the greeter's expired-password dialog,
-  anything through PAM's password stack): `chauthtok` derives the old and new KEKs, unwraps `S` with the old, adds a
-  `password` protector for the new and drops the old one, in one atomic file replacement. Data stays readable.
-- **No old password** (root's `passwd user`, `chpasswd`, our user tool's reset, `usermod -p`, which bypasses PAM):
-  nothing is re-wrapped. At the next password logon the `password` protector does not open with a password PAM has
-  just accepted: that is how we notice the mismatch. The module then **keeps the old record untouched** (moved to the
-  history) and creates a new `S'` (new id) with a protector for the new password, and logs the mismatch (no key
-  material). Blobs made before the reset fail; new ones work. This is Windows' result after a reset (**measure**,
-  measurements 7-9).
-- **Old password back** (the administrator sets it again): the next logon also tries the history records; any record
-  that opens is loaded too, so the older blobs open again (**measure**, measurement 9).
+  anything through PAM's password stack): `chauthtok` acts only on `PAM_UPDATE_AUTHTOK`, never on `PAM_PRELIM_CHECK`,
+  and does its work in the uid-dropped child under the folder lock (P3): it unwraps `S` with the old password, adds a
+  `password` protector for the new one and keeps the old one, marked `pending`. The old one is dropped at the first
+  logon that opens with the new password. If `pam_unix`'s update fails after our step, or the stack runs us first,
+  nothing is lost. A new blank password adds a `file` protector instead (never Argon2 of an empty string).
+- **No old password** (root's `passwd user`, `chpasswd`, `usermod -p`, our user tool's reset): nothing is re-wrapped
+  at the time. **Rotation only on an explicit signal (P1 c):** at the next password logon, if no record opens, the
+  module rotates only when the shadow entry's `sp_lstchg` is later than the one stored with the current protector,
+  or when our user tool's reset left a root-owned marker (`/var/lib/wineexplorer/protect-reset/<uid>`, removed after
+  use). Rotation **keeps the old record untouched** (moved to the history) and creates a new `S'` (new id) with a
+  protector for the new password; blobs made before the reset fail, new ones work, as on Windows (**measure**,
+  measurements 7-9). Without such a signal (a password PAM accepted that is not the protector's: a stack we did not
+  foresee) it logs and does nothing: the user's blobs fail this session, nothing is rotated.
+- **Old password back** (the administrator sets it again): the next logon tries the history records too; any record
+  that opens is loaded, so the older blobs open again (**measure**, measurement 9).
+- **Domain accounts** have no local shadow entry; their reset and changed-elsewhere cases go through the domain's
+  backup key (4.9), never through rotation by inference.
 - **Our user-management tool** warns before a reset, in our own words: the user's protected data (saved passwords,
   certificates' private keys) can no longer be opened unless the old password is set again.
 
-#### 4.8.4 Domain accounts (GPO/AD lab, winbind/sssd)
+#### 4.8.4 Domain accounts: recognising them
 
-PAM gives the domain password at logon, so 4.8.1 works unchanged; offline logons with cached credentials also give
-it.
-
-**Recognising a domain account at logon:** by its SID, not by the PAM stack that authenticated it. The module (root,
-in `auth`) looks the user's uid up in the accounts map (`/etc/wineexplorer/accounts.map`, root:wexsys 0640); a
-SID under the computer's own account domain (`S-1-5-21-<machine>`) is local, any other `S-1-5-21-` SID is a domain
-account. An account missing from the map (not yet synced) gets nothing at this logon: no protector is made, so
-the first DPAPI call makes a `file` protector as in 4.8.5.
-
-**Joining or leaving a domain:** local accounts keep their SIDs and protectors; nothing is re-wrapped. Joining adds
-domain accounts, which start on a `file` protector under O5 (a). After leaving, domain accounts can no longer log on
-(Windows keeps cached logons for a while; ours follow sssd/winbind's cache), and their protector files stay as they
-are; joining again with the same SIDs finds them. A `domain-backup` protector, once it exists, is added at the next
-logon of a domain account; the `file` one is dropped only after the `password` one has been written.
-
-**A password changed on another computer** is the case Windows covers with the domain's backup key (MS-BKRP,
-the BackupKey protocol; Samba's AD DC implements its server side): the master key's backup copy, wrapped for the DC,
-is unwrapped by the DC and re-wrapped with the new password. Without it the data would be lost where Windows keeps
-it, so a `domain-backup` protector (type 3) is needed before domain accounts get a `password` protector at all.
-Until it exists, domain accounts keep a `file` protector (4.8.2). This is a choice for the owner (section 7, O5).
+By the SID, not by the PAM stack that authenticated the user. The module (root, before it forks) looks the uid up in
+the accounts map (`/etc/wineexplorer/accounts.map`, root:wexsys 0640): a SID under the computer's own account domain
+(`S-1-5-21-<machine>`) is local; any other `S-1-5-21-` SID is a domain account of the domain the map names for it
+(its DNS name, needed to find a controller, 4.9). An account missing from the map (not yet synced) gets nothing at
+this logon: no protector is made, and the first DPAPI call makes a `file` protector as in 4.8.5. Joining, leaving,
+a move to another domain and a changed backup key: 4.9.5.
 
 #### 4.8.5 Logons that supply no password
 
 | Logon | Windows | Ours |
 |---|---|---|
-| Automatic logon | the password is stored as an LSA secret (`DefaultPassword`), so the keys open | no password at logon: an account set for automatic logon keeps a `file` protector (our setting adds it), which is as strong as Windows' stored password; the keys open |
+| Automatic logon | the password is stored as an LSA secret (`DefaultPassword`), so the keys open | the account keeps a `file` protector, which is as strong as Windows' stored password. Our setting adds it only while `S` is open (the keyring holds it), so turning automatic logon on needs a running password session or the password once (N2) |
 | Blank password | the key is derived from the empty password: no real protection | a `file` protector (no KEK from an empty string); console only, as now |
 | ssh with a key | no password: DPAPI cannot open the keys unless they are already open (**measure**, the S4U case) | works while the user has a password session (the user keyring holds `S`); otherwise fails as Windows does |
 | Service or scheduled task as the user, stored password | the stored password logs on: keys open | we have no stored-password logons yet; when they come, they must run the same unwrap. Until then: works while the user is logged on, else fails (a difference only where Windows has a stored password) |
 | Task "do not store password" (S4U) | keys do not open (local resources only) | same: works only while the user keyring holds `S` |
+| `sudo -u bob`, `su`, pkexec | the target's keys open only if the target is logged on | not in the allowlist: nothing happens; bob's programs work while bob's keyring holds `S` (P1) |
 | Over-the-shoulder elevation (Alice in Bob's uid) | Alice's password: her keys open | Alice's token uses the Alice-in-Bob file (O2), a `file` protector in Bob's prefix; her own secret is never opened in Bob's uid |
-| A session already running when this ships | n/a | the first call finds no secret and makes `S` with a `file` protector; the next password logon adds a `password` protector and drops the `file` one. No program fails meanwhile |
-| Fingerprint, smart card at the greeter | Windows Hello and smart cards have their own key paths | not offered by our greeter today; if added, each needs a protector type of its own |
+| A session already running when this ships | n/a | the first call finds no secret and makes `S` with a `file` protector; the next password logon adds a `password` protector (and, for a domain account, needs the backup record first, 4.9.2) and only then drops the `file` one. No program fails meanwhile |
+| Fingerprint, smart card at the greeter | Windows Hello and smart cards have their own key paths | not offered by our greeter today; the module ignores their empty or PIN authtok (P1); if added, each needs a protector type of its own |
 
 None of these makes a logon fail: the module only ever returns `PAM_IGNORE`, and no program fails at start where
 Windows works (a missing key fails only the DPAPI call, as on Windows).
@@ -308,10 +319,174 @@ its DPAPI_SYSTEM secret.
 - **Root can still take the key while the user is logged on**: from the user keyring, from the server's memory, or by
   replacing the PAM module to catch the next password. So can the account's own uid. The same holds on Windows for an
   administrator and for LSA.
+- With logind's **linger** on for a user, the user manager and so the keyring outlive the last logoff: `S` stays
+  loaded until the manager stops. A Wine running in another user namespace (bubblewrap, flatpak) does not see the
+  user keyring and fails as without a key.
 - The gain is for **data at rest and logged-off users**: a stolen disk or a backup of the home, or root while the
   user is logged off (until the user's next logon), no longer opens a user's protected data without the password.
-  Accounts with a `file` protector (automatic logon, blank password, domain accounts until 4.8.4) keep today's
-  protection: Unix permissions.
+  Accounts with a `file` protector (automatic logon, blank password, a domain account before its backup record
+  exists) keep today's protection: Unix permissions.
+- A domain's backup key can open every domain user's `S` (4.9): whoever controls the domain controllers can read
+  domain users' protected data, as on Windows ([MS-BKRP] 5.1).
+
+### 4.9 Recovery through the domain's backup key (MS-BKRP; O5 (c), the owner's decision)
+
+The owner chose to build recovery first: binding to the password ships for local and domain accounts together with
+it, not before (O5). Windows uses the BackupKey Remote Protocol ([MS-BKRP], public specification, revision 27.0) to
+keep a copy of each domain user's DPAPI master key that only a domain controller can unwrap, for the user who made it
+([MS-BKRP] 4, the DPAPI example). We keep the same copy of `S`.
+
+#### 4.9.1 Which variant
+
+- **ClientWrap only** ([MS-BKRP] 1.3.1.2, 3.2.4.1): the client fetches the domain's public key once
+  (`BACKUPKEY_RETRIEVE_BACKUP_KEY_GUID`, 3.1.4.1.3), wraps locally, and needs the controller only to unwrap
+  (`BACKUPKEY_RESTORE_GUID`, 3.1.4.1.4).
+- **No ServerWrap** (`BACKUPKEY_BACKUP_GUID` / `RESTORE_GUID_WIN2K`, RC4 and HMAC-SHA1 on the server's symmetric key):
+  Windows no longer falls back to it by default ([MS-BKRP] 7, note 19, CVE-2022-21925), and the client may support
+  one variant only (3.2.4).
+- **Version 3** of the client-side-wrapped secret (AES-256 payload, SHA-512 access check; 2.2.2.2, 2.2.2.4) when the
+  controller restores it, else version 2 (3DES, SHA-1), which every controller since Windows Server 2003 restores
+  (7, note 12). Which one Samba's DC restores is a lab measurement (4.9.7); the record notes the version. The 32-byte
+  `S` fits both (cbSecret must be 51 or 75 bytes shorter than the 256-byte modulus, 3.2.4.1).
+- The wrapped structure carries the user's SID in its access check; the controller returns the secret only to a
+  caller authenticated as that SID (3.1.4.1.4, step 8: `ERROR_INVALID_ACCESS`). That is the recovery's access rule:
+  the user, with their current domain credentials.
+
+#### 4.9.2 When the backup record is made
+
+- The `domain-backup` protector is added whenever `S` of a domain account is open (loaded from the keyring or a
+  `file` protector) and the domain's public key is cached (4.9.3) and no protector for the current preferred key
+  exists yet: at a password logon, or by the user's recovery service (4.9.4).
+- **A record counts only after one successful restore of it** (a round trip through a controller, as the user):
+  until then it is stored with state `pending`. This proves the controller can unwrap what we wrapped (version,
+  format, key) before anything depends on it.
+- **A domain account gets a `password` protector only when an `active` `domain-backup` protector exists.** Until
+  then it keeps its `file` protector. So no state exists in which a password change elsewhere could lose data: either
+  `S` is still readable with file permissions alone, or the controller can give it back.
+- Windows makes the master key and its backup at the same time and, when no controller answers, tries the backup
+  again later (the Learn article on master-key backup failures); we wait with the binding instead, which loses no
+  data and costs only the binding's protection until a controller is reached.
+
+#### 4.9.3 The domain's public key: fetched, checked, cached
+
+- **Fetched by root with the computer's credentials** (the machine account's keytab, as written by `realm join`,
+  sssd or winbind), by a small system service `wex-bkrp-key.service` started after joining, at boot when the network
+  is online, and once a day by a timer. Any authenticated domain principal may call `RETRIEVE_BACKUP_KEY_GUID`
+  (3.1.4.1.3), and the key is public, so no user's credentials are needed for it.
+- **Checked** as [MS-BKRP] 2.2.1 and 3.2.4.1 require: a DER X.509 certificate that parses, an `rsaEncryption`
+  2,048-bit key, a 16-byte `subjectUniqueID` (the key's GUID); in addition we require the subject CN to be the
+  domain's DNS name and a valid self-signature. A key that fails any check is discarded and logged.
+- **Cached** at `/var/lib/wineexplorer/bkrp/<domain SID>/<GUID>.cer` (root, 0644: public), with a `preferred` link
+  to the GUID the controller returned last. Older keys stay in the cache; the controller keeps their private halves
+  too (`G$BCKUPKEY_<GUID>`, 3.1.4.1.4 restores by the record's `guidKey`), so old records stay restorable.
+- We never fetch or touch the private backup key (`G$BCKUPKEY_*` LSA secrets): only the two operations above.
+
+#### 4.9.4 Recovery, and who talks to the controller
+
+- **Restore runs as the user, with the user's Kerberos credentials**, because the controller checks that the caller
+  is the SID in the record. It runs in the uid-dropped child of `open_session` (a logon that just gave the new
+  password: the child gets a ticket with it through the krb5 API into a ccache in `/run/user/<uid>`, mode 0600,
+  removed afterwards, unless sssd or winbind already left one in `KRB5CCNAME`), or later in the user's recovery
+  service `wex-protect-recover.service` (systemd user unit, with the ticket cache sssd or winbind keep for the
+  session; no password).
+- **At logon after a password change elsewhere:** no `password` protector opens; the account is a domain account,
+  so instead of rotating (4.8.3) the child restores the current record's `domain-backup` protector, checks the
+  returned `S` against the record's `kcv`, loads it, adds a `password` protector for the new password and marks the
+  old one `pending` (dropped at the next logon that opens with the new one). This takes the network only in this
+  case, bounded by the module's alarm (8 s: 3 s to find and reach a controller, the rest for the call); past it the
+  child gives up for this logon.
+- **Offline** (cached-credentials logon, or no controller answers, or the alarm ran out): the old records stay
+  untouched; `S` is not loaded; DPAPI calls of that user fail at once with the "keys cannot be opened" error
+  (measurement 4's), never wait; `wex-protect-recover.service` tries again when the network comes up and every 15
+  minutes while the session lasts, with the session's tickets, and loads `S` when it succeeds (the `password`
+  protector for the new password is then added at the next logon, which restores once more, from a controller that
+  is now reachable). A cached-credentials logon normally uses the password the cache knows, i.e. the one this
+  computer's protector was made with, so it opens without the controller at all.
+- **Windows:** DPAPI recovers through the controller when it first needs the master key after the change
+  ([MS-BKRP] 4); without a controller it cannot open the key and the call fails until one is reached. We recover at
+  logon and in the background instead of inside the first `CryptUnprotectData`, so no DPAPI call ever waits for the
+  network (a deliberate difference; the results match once a controller has answered).
+- **A wrong or fake controller is refused:** controllers are found with the DC locator through DNS
+  (`_ldap._tcp.dc._msdcs.<domain>`, [MS-ADTS] 6.3.6 as [MS-BKRP] 3.2.4 requires); the connection is RPC over SMB
+  named pipe `\pipe\protected_storage` (2.1) with SPNEGO restricted to **Kerberos with mutual authentication** and the
+  packet privacy level (3.2.4). NTLM, which has no mutual authentication (7, note 17), is not allowed: a host that is
+  not the controller cannot complete Kerberos mutual authentication for `cifs/<its name>`. A restored `S` is also
+  checked against the record's `kcv`; a mismatch is discarded and logged. The public key is taken only from such a
+  connection (4.9.3).
+
+#### 4.9.5 Joining, leaving, another domain, a new backup key
+
+- **Joining:** `wex-bkrp-key.service` fetches the key; domain accounts start on `file` protectors (4.9.2); local
+  accounts are unchanged.
+- **Leaving:** domain accounts can no longer log on (sssd/winbind's cached logons aside). Their protector files and
+  the cached public keys stay; nothing is deleted or re-wrapped. A `password` protector still opens with the password
+  the cache knows.
+- **Rejoining the same domain:** the same SIDs find their files; the key is fetched again (same GUID unless the domain
+  changed it).
+- **A computer moved to another domain:** the old domain's accounts are as after leaving; the new domain's accounts
+  are new SIDs with new files; the cache holds one directory per domain SID ([MS-BKRP] 3.2.1: one key per domain).
+- **A changed backup key on the domain** (a new `G$BCKUPKEY_PREFERRED`): the daily fetch sees a new GUID and moves
+  `preferred`; at the next time `S` is open, a new `domain-backup` protector is made for it (pending until one
+  restore), and the old protector is kept: the controller still restores by the old GUID. If a domain administrator
+  ever deletes an old key, the newer protector covers the record.
+
+#### 4.9.6 What is reused, and the licence question (O6)
+
+- **Wine's rpcrt4:** not usable for this. The client runs as a native Linux process at logon, outside any Wine
+  prefix, and Wine has no SMB client for a remote `\\dc\pipe\...` (ncacn_np to another host).
+- **Our existing AD parts:** the accounts map and its domain names (4.8.4), sssd/winbind's Kerberos tickets and
+  keytab, `realm join` (`wex-domain-admit-pam.sh` and the GPO lab's join recipe). These find the controller and give
+  the credentials.
+- **The protocol client, two ways:**
+  - (a) A small helper program `wex-bkrp` (Python) on Samba's client bindings (`python3-samba`, its `backupkey`
+    RPC client with Kerberos and sealing). Samba is GPL-3.0-or-later, so **the helper is GPL-3.0-or-later**. It is
+    a separate program that the PAM child and the services run with `execve` and talk to over a pipe (the
+    certificate or record in, `S` or the certificate out); the PAM module, the services' C parts and Wine stay
+    GPL-2.0-or-later. Smallest and quickest; adds `python3-samba` (and its libraries) to the image.
+  - (b) Our own C client: SMB2 with Kerberos (libsmb2, LGPL-2.1) plus a DCE/RPC bind with Kerberos packet privacy
+    (MIT krb5 GSSAPI) and the one `BackuprKey` call. GPL-2.0-or-later, no new licence, but several times the code
+    and the riskiest part (RPC sealing) is ours.
+  **Recommend (a)** for now, proposed openly here: the GPL-3.0 part is one separate helper; (b) stays possible later
+  without changing the file format.
+- The wrap itself (RSA PKCS#1 v1.5 with the cached key, AES or 3DES of the access check, SHA-512 or SHA-1) is local
+  and runs in the same helper.
+
+#### 4.9.7 Tests in a lab (throwaway accounts and data only)
+
+A Samba AD DC of our own on wexgpo3 (a container or network namespace there, not the GPO session's lab, not wexgpo),
+one or two client prefixes joined to it:
+1. the public key fetched, checked and cached; a self-made certificate with a wrong CN or key size refused;
+2. a backup record made, pending until its first restore, then active; which version Samba restores (2, 3);
+3. a domain user's password changed on another computer (`samba-tool user password` from a second client): the next
+   logon here restores `S`, the blobs open, the new password protector is added, the old one pending then dropped;
+4. an administrator's reset of a domain user: as 3 (Windows recovers through the backup key in this case too,
+   [MS-BKRP] 4);
+5. the controller offline during the change and at the next logon: no data lost, DPAPI calls fail at once, the logon
+   is not delayed past the alarm, the recovery service succeeds once the controller is back;
+6. a computer that leaves and rejoins; a second domain;
+7. a new backup key on the domain (`samba-tool domain backupkey` if available, else a lab DC re-provisioned with the
+   same SIDs is out of scope): new protector made, old records restore;
+8. a fake controller (a second Samba with the same domain name but not the real keys, or a DNS answer pointing
+   elsewhere): refused by Kerberos mutual authentication, nothing written;
+9. `sudo -u` with the module in its stack does not rotate (N4), and the local cases of 4.8.3.
+Never read a real domain's keys.
+
+#### 4.9.8 Order of work and what can ship alone
+
+1. **Step 1: the v2 blob format and the server request, with `file` protectors only** (sections 4.1-4.7 as reviewed,
+   in the 4.8.2 file format so nothing migrates later). Closes today's hole: another user can no longer read a
+   user's blobs, the machine scope works for SYSTEM. **Can ship alone without risking data**: no password and no
+   network are involved, old blobs stay readable. For the owner to decide.
+2. **Step 2: the PAM module for local accounts** (`password` protectors, `chauthtok`, history, rotation on a signal,
+   the keyring, the revocation unit, the user tool's warning and marker). Built and tested, **not installed** in the
+   image (binding ships with step 5).
+3. **Step 3: the lab and `wex-bkrp`** (fetch, check and cache the key with the computer's credentials; wrap;
+   restore as the user), tested against our own Samba DC only.
+4. **Step 4: the `domain-backup` protector in the module** (made when `S` is open, pending until a restore,
+   recovery at logon, the user's recovery service, key change, join and leave), lab tests 1-9.
+5. **Step 5: binding on** for local and domain accounts together (the PAM lines installed), image tests, ship.
+Each step is reviewed and tested on its own. Compared with (a), (c) adds steps 3 and 4 before any binding ships;
+the hole of section 1 closes at step 1 either way.
 
 ## 5. Smallest change to stock Wine
 
@@ -323,9 +498,11 @@ its DPAPI_SYSTEM secret.
   (`NtGetWexProtectKey`, as `NtLookupWexAccountSid`), the old format read-only.
 - `dlls/rsaenh`: none required; O3 optional.
 - The user's server reads `S` from the user keyring or a `file` protector (4.8.2); it never derives a KEK.
-- Outside Wine (WE, not a stock change): `pam_wexprotect.so` (C, libsodium, about 600 lines, `auth`, `session` and
-  `password` stacks of the greeter and `common-password`, installed by `package-wine.sh` next to the existing
-  `pam_exec` lines), and the reset warning in our user-management tool.
+- Outside Wine (WE, not stock changes): `pam_wexprotect.so` (C, libsodium, the services of 4.8.1's allowlist,
+  installed by `package-wine.sh` next to the existing `pam_exec` lines), the revocation step in `user@.service`, the
+  reset warning and marker in our user-management tool, `wex-bkrp-key.service` and its timer,
+  `wex-protect-recover.service` (user unit), and the `wex-bkrp` helper (4.9.6, GPL-3.0-or-later if O6 (a)).
+- wineserver links no crypto library for this: it reads `S` from the keyring or a `file` protector.
 - Listed in `STOCK_CHANGES.md` as one section.
 
 Alternative considered: crypt32 reading the file through an ntdll Unix call, with no server request. It is smaller
@@ -343,12 +520,14 @@ reachable from services, `ssh` logons or session 0), O4.
 
 - **O1, password binding: decided (b)** by the owner, 2026-12-21: "If Windows binds the encryption key to the
   password and it isn't problematic to implement, then yes go ahead and do that". Design in 4.8.
-- **O5, domain accounts (new with O1 = b).** A domain password changed on another computer would leave the data
-  closed where Windows recovers it through the domain's backup key (4.8.4). (a) Domain accounts keep a `file`
-  protector until a `domain-backup` protector (MS-BKRP against Samba's DC) exists, then get a `password` protector;
-  (b) bind them to the password at once and accept the loss on a password change elsewhere; (c) build the
-  `domain-backup` protector first and ship password binding for domain accounts with it. **Recommend (a)**: no data
-  loss where Windows keeps it, and local accounts get the binding without waiting.
+- **O5, domain accounts: decided (c)** by the owner, 2026-12-21: "Build recovery first". The MS-BKRP
+  `domain-backup` protector comes first; binding ships for local and domain accounts together with it (4.9, steps in
+  4.9.8).
+- **O6, the MS-BKRP client (new with O5 = c).** (a) A separate helper on Samba's client bindings, GPL-3.0-or-later as
+  a program of its own, everything else stays GPL-2.0-or-later; (b) our own C client, GPL-2.0-or-later, several times
+  the work. **Recommend (a)** (4.9.6).
+- **O7, shipping step 1 alone** (4.9.8): the v2 format and the server request with `file` protectors only, before
+  the binding. Closes today's hole without passwords or network. **Recommend yes.**
 - **O2, another account's token in a user's uid** (over-the-shoulder Alice in Bob's server, a user impersonating
   another account's token). (a) A secret for Alice's SID kept in Bob's prefix: Alice's elevated program can protect
   and read its own data there, Alice's real data is not exposed to Bob's uid. (b) Fail. **Recommend (a)**, the reviewer's view
@@ -409,6 +588,17 @@ file; a tampered byte anywhere from info0 to the ciphertext fails the MAC; the s
 - Draft 3, 2026-12-21: the owner chose O1 (b). New section 4.8 (our PAM module and the kernel user keyring, protectors,
   password changes and resets, domain accounts, logons without a password, what it protects); a user's secret moves
   to the home (per account); O5 (domain accounts) is new; measurements 7-10.
+- Draft 3 (30fd61aa), Session 0 reviewer: CHANGES. The PAM module accepted in principle, the kernel user keyring,
+  history and libsodium accepted. P1 no rotation by inference: service allowlist, `PAM_USER` check, rotation only on
+  an `sp_lstchg` advance or our tool's marker (4.8.1, 4.8.3); P2 `auth` stashes the authtok in `sodium_malloc`
+  memory, the uid-dropped child derives in `open_session`, explicit Argon2 limits, wiped at the end of
+  `open_session` (4.8.1); P3 `chauthtok` on UPDATE only, the old protector pending until confirmed, blank gives a
+  `file` protector, `flock` (4.8.2, 4.8.3); P4 one key per record, no caching in the server, revocation from
+  `user@.service`, linger and user namespaces (4.8.1, 4.8.2, 4.8.7). N1 SID in the AEAD's associated data; N2
+  automatic logon needs `S` open; N3 O5 (since decided (c)); N4 a `sudo -u` test (4.9.7).
+- Draft 4, 2026-12-21: the owner chose O5 (c). New section 4.9 (ClientWrap from [MS-BKRP], the backup record before
+  any binding, recovery at logon and in the background, the controller's authentication, join/leave/key change, the
+  helper and its licence (O6), lab tests, steps); O7 (ship step 1 alone).
 
 ## Sources
 
@@ -419,3 +609,6 @@ file; a tampered byte anywhere from info0 to the ciphertext fails the MAC; the s
 - [CryptUpdateProtectedState](https://learn.microsoft.com/en-us/windows/win32/api/dpapi/nf-dpapi-cryptupdateprotectedstate)
 - [DPAPI backup keys on AD domain controllers](https://learn.microsoft.com/en-us/windows/win32/seccng/cng-dpapi-backup-keys-on-ad-domain-controllers)
 - [DPAPI MasterKey backup failures](https://learn.microsoft.com/en-us/troubleshoot/windows-server/certificates-and-public-key-infrastructure-pki/dpapi-masterkey-backup-failures)
+- [MS-BKRP]: BackupKey Remote Protocol, Microsoft Open Specifications, revision 27.0 (2024-04-23),
+  [learn.microsoft.com/openspecs/windows_protocols/ms-bkrp](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-bkrp/)
+  (cited by section number; nothing copied)
