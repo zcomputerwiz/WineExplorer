@@ -412,7 +412,22 @@ if want wexcomp; then
         # The placement cases (BINT-23..26: full screen and maximize across routes, a native that is full screen from the start)
         # against the batch's own shell and Wine build and this compositor. One settle each (FSETTLE), a few minutes in all.
         # fullscreen-early runs on two outputs again since batch 1252 (BINT-27 fixed: one scale voter per surface).
-        if ( cd "$XC" && ninja -C build > "$XO/ninja.log" 2>&1 ); then
+        # the cases' lab prerequisites (wexbuild is provisioned by hand): every one missing is named on one line, and no case
+        # runs, rather than each case failing on its own (batch 1252: no foot, pc-pfx or test programs gave nine failures)
+        pc_missing() {
+            local m= t
+            for t in foot wlr-randr grim gcc wayland-scanner x86_64-w64-mingw32-gcc python3; do command -v $t >/dev/null || m="$m $t"; done
+            for t in /root/wex-winctl.exe /root/scale-window-probe.exe; do [ -x $t ] || m="$m $t"; done
+            [ -d /root/pc-pfx/drive_c ] || m="$m /root/pc-pfx"
+            for t in stable/xdg-shell/xdg-shell unstable/xdg-decoration/xdg-decoration-unstable-v1; do
+                [ -r /usr/share/wayland-protocols/$t.xml ] || m="$m $t.xml"
+            done
+            echo "${m# }"
+        }
+        PCMISS=$(pc_missing)
+        if [ -n "$PCMISS" ]; then
+            fail "placement cases: missing prerequisites: $PCMISS"
+        elif ( cd "$XC" && ninja -C build > "$XO/ninja.log" 2>&1 ); then
             # a prefix of the batch's own (a manual run of the cases and a batch never swap each other's DLLs), made from the lab's
             # and given this build's shell and host DLLs; each copy is checked against its source
             # touch: cp -a keeps pc-pfx's old times, and vm-prune takes a prefix unchanged for hours for one left behind
