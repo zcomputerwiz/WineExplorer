@@ -480,6 +480,24 @@ elif [ "$CASE" = unplug-emulated ]; then
     if grep -a -q ' current 1 at 0,0 1280x800 ' "$OUT/settings-after.txt"; then echo "PASS the second output is back at the origin with the host's own mode, the stale emulated one dropped"
     else RC=1; echo "FAIL the stale emulated mode or position survived the unplug: $(tr '\n' '|' < "$OUT/settings-after.txt" | cut -c1-200)"; fi
     fi
+elif [ "$CASE" = unplug-saved ]; then
+    # BINT-38: a mode the user saved (CDS_UPDATEREGISTRY) on the second output keeps its size when only the place changes (the
+    # first output goes), and is replaced when the size changes. OUTPUTS=2, WEX_LAB_OUTPUT_HOTPLUG=first.
+    FSETTLE=${FSETTLE:-3}
+    dev2=$(ctl settings | awk '/ current 1 at 1280,0 /{print $1; exit}')
+    if [ -z "$dev2" ]; then RC=1; echo "FAIL no second display device at 1280,0"; else
+    ctl setmode "$dev2" 1024 768 save >/dev/null; sleep $FSETTLE
+    echo "PASS-info saved: $(ctl settings | D=$dev2 awk '$1 == ENVIRON["D"]' | cut -c1-120)"
+    pkill -USR2 -x labwc; sleep $FSETTLE
+    ctl settings > "$OUT/settings-saved.txt"
+    echo "PASS-info after the first output went: $(tr '\n' '|' < "$OUT/settings-saved.txt" | cut -c1-200)"
+    if grep -a -q 'registry 1 at 0,0 1024x768' "$OUT/settings-saved.txt"; then echo "PASS the saved 1024x768 is at the new place"
+    else RC=1; echo "FAIL the saved mode did not keep its size and take the new place"; fi
+    dev1=$(awk '{print $1; exit}' "$OUT/settings-saved.txt")
+    ctl resetmode "$dev1" >/dev/null; sleep $FSETTLE
+    if ctl settings | grep -a -q 'current 1 at 0,0 1024x768'; then echo "PASS a reset to the saved mode gives 1024x768 at the new place"
+    else RC=1; echo "FAIL a reset to the saved mode: $(ctl settings | tr '\n' '|' | cut -c1-200)"; fi
+    fi
 elif [ "$CASE" = unplug ]; then
     # BINT-31 T1 (BINT-33): an output goes away, then a new one is plugged, while the taskbar is lowered (not topmost on its
     # output). Needs OUTPUTS=2 and WEX_LAB_OUTPUT_HOTPLUG=1 in the environment (the compositor's test-only SIGUSR2). The compositor

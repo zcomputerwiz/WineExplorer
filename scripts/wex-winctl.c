@@ -63,6 +63,13 @@ int wmain( int argc, WCHAR **argv )
         }
         return 0;
     }
+    if (argc >= 3 && !wcscmp( argv[1], L"resetmode" ))
+    {
+        /* resetmode DEVICE: ChangeDisplaySettingsEx( DEVICE, NULL, 0 ), back to the saved mode */
+        LONG ret = ChangeDisplaySettingsExW( argv[2], NULL, NULL, 0, NULL );
+        printf( "resetmode %ld\n", ret );
+        return ret != DISP_CHANGE_SUCCESSFUL;
+    }
     if (argc >= 5 && !wcscmp( argv[1], L"setmode" ))
     {
         /* setmode DEVICE W H: a mode of the device (dynamic, not saved), as an application changing the resolution */
@@ -71,7 +78,8 @@ int wmain( int argc, WCHAR **argv )
         dm.dmPelsWidth = wcstoul( argv[3], NULL, 10 );
         dm.dmPelsHeight = wcstoul( argv[4], NULL, 10 );
         dm.dmFields = DM_PELSWIDTH | DM_PELSHEIGHT;
-        ret = ChangeDisplaySettingsExW( argv[2], &dm, NULL, 0, NULL );
+        /* optional 5th argument "save": CDS_UPDATEREGISTRY */
+        ret = ChangeDisplaySettingsExW( argv[2], &dm, NULL, argc >= 6 && !wcscmp( argv[5], L"save" ) ? CDS_UPDATEREGISTRY : 0, NULL );
         printf( "setmode %ld\n", ret );
         return ret != DISP_CHANGE_SUCCESSFUL;
     }
