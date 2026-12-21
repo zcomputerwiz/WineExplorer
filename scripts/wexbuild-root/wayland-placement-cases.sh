@@ -472,8 +472,9 @@ elif [ "$CASE" = fullscreen ]; then
     done
 elif [ "$CASE" = unplug-emulated ]; then
     # BINT-38: a mode an application set on the second output (an emulated resolution, ChangeDisplaySettingsEx) survives a
-    # refresh of the display devices that leaves the host's mode and place alone, and does not survive the first output going
-    # away (the second moves to the origin: the stored mode would keep the old place). OUTPUTS=2, WEX_LAB_OUTPUT_HOTPLUG=first.
+    # refresh of the display devices that leaves the host's mode and place alone, and when the first output goes away (the second
+    # moves to the origin) it keeps its size and takes the new place, as the saved mode does (unplug-saved); the host's mode size
+    # changing would drop it. OUTPUTS=2, WEX_LAB_OUTPUT_HOTPLUG=first.
     FSETTLE=${FSETTLE:-3}
     cur() { ctl settings | awk -v d="$1" '$1 == d { print $5, $6, $7 }'; }   # "current: flag, at X,Y, WxH" -> "1 at X,Y WxH"
     dev2=$(ctl settings | awk '/ current 1 at 1280,0 /{print $1; exit}')
@@ -490,8 +491,8 @@ elif [ "$CASE" = unplug-emulated ]; then
     pkill -USR2 -x labwc; sleep $FSETTLE; grep -a HOTPLUG "$OUT/comp.log" | tail -1
     ctl settings > "$OUT/settings-after.txt"
     echo "PASS-info after the first output went: $(tr '\n' '|' < "$OUT/settings-after.txt" | cut -c1-200)"
-    if grep -a -q ' current 1 at 0,0 1280x800 ' "$OUT/settings-after.txt"; then echo "PASS the second output is back at the origin with the host's own mode, the stale emulated one dropped"
-    else RC=1; echo "FAIL the stale emulated mode or position survived the unplug: $(tr '\n' '|' < "$OUT/settings-after.txt" | cut -c1-200)"; fi
+    if grep -a -q ' current 1 at 0,0 1024x768 ' "$OUT/settings-after.txt"; then echo "PASS the second output is at the origin and keeps the emulated 1024x768 (position-only change)"
+    else RC=1; echo "FAIL the emulated mode did not keep its size at the new place: $(tr '\n' '|' < "$OUT/settings-after.txt" | cut -c1-200)"; fi
     fi
 elif [ "$CASE" = unplug-saved ]; then
     # BINT-38: a mode the user saved (CDS_UPDATEREGISTRY) on the second output keeps its size when only the place changes (the

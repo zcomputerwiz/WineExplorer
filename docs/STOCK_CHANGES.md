@@ -11564,3 +11564,15 @@ D1), d6e0ab75 (a user's server answers too), 282d89d5 (comment). Design: [SID_TO
   (`WEX_LAB_OUTPUT_HOTPLUG=first`): a 1024x768 mode set with `ChangeDisplaySettingsEx` on the second output survives a
   refresh that leaves the host's mode alone, and is gone when the first output goes. `user32:sysparams` (19 failures)
   and `user32:monitor` (60) give the same counts with and without the change, on x86_64 and i386, in this lab.
+
+## win32u: a moved monitor keeps the emulated mode's size (BINT-38 split, Wine branch `claude/bint38-current-position`, 2026-12-21)
+
+- What: `dlls/win32u/sysparams.c`, `add_modes`, on top of the BINT-38 change above. When only the position of the host's
+  mode changed (an output before it was removed: the monitor moves to the origin), the stored current ("virtual") mode keeps
+  its size and takes the host's new position, as the saved (registry) mode already did. A changed size or orientation of the
+  host's mode still discards it (`virtual = physical`).
+- Why: an application's emulated resolution on a monitor is not a property of the monitor's place; Windows keeps a monitor's
+  mode when another monitor goes away. Not measured on Windows 10 (no second monitor in the probes): it follows the saved mode.
+- Test: `CASE=unplug-emulated` (`WEX_LAB_OUTPUT_HOTPLUG=first`) now expects the second output at 0,0 with the emulated
+  1024x768 after the first output went; `CASE=unplug-saved` and `CASE=unplug` pass. `user32:sysparams` (19 failures) and
+  `user32:monitor` (60) are unchanged on x86_64 and i386.
