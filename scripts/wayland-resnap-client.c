@@ -59,6 +59,7 @@ static int width = 240, height = 180, want_w, want_h;
 static int snap;               /* RESNAP_SNAP */
 static const char *noack;      /* RESNAP_NOACK */
 static const char *fsfile;     /* RESNAP_FSFILE */
+static const char *minfile;    /* RESNAP_MINFILE: existing at the start, minimized is requested before the first commit */
 static int fs_asked;
 static const char *maxfile;    /* RESNAP_MAXFILE */
 static int max_asked;
@@ -167,6 +168,7 @@ int main(int argc, char **argv)
     noack = getenv("RESNAP_NOACK");
     fsfile = getenv("RESNAP_FSFILE");
     maxfile = getenv("RESNAP_MAXFILE");
+    minfile = getenv("RESNAP_MINFILE");
     togglefile = getenv("RESNAP_TOGGLEFILE");
     registry = wl_display_get_registry(display);
     wl_registry_add_listener(registry, &registry_listener, NULL);
@@ -194,6 +196,7 @@ int main(int argc, char **argv)
         max_asked = 1;
         xdg_toplevel_set_maximized(top);
     }
+    if (minfile && !access(minfile, F_OK)) xdg_toplevel_set_minimized(top);
     wl_surface_commit(surface);
     for (;;)
     {
