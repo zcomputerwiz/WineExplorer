@@ -1,4 +1,5 @@
 #!/bin/bash
+# EXCLUSIVE: uses fixed paths (/root/gdbso, /root/labwc-gdb.sh, /root/pc-out): no concurrent lab runs.
 # Structural probe for direct scanout of a hosted full-screen native (BINT-26 follow-up). wlroots tries direct scanout only when the
 # output's render list has exactly one entry, and calls wlr_output_is_direct_scanout_allowed then; so a count of those calls
 # (timestamped, next to the case's timestamped steps) says in which phases the list was a single buffer. The headless lab backend cannot
@@ -22,4 +23,5 @@ here=$(dirname "$0")
 NAMES=foot NATIVE=foot OUTPUTS=1 FSTARTS=${FSTARTS:-restored} FSETTLE=3 WINEDEBUG=-all WLR_RENDERER=pixman COMP=/root/labwc-gdb.sh \
     W=${W:-/root/WE-prefetch/build/wow64} CASE=fullscreen timeout 600 bash "$here/wayland-placement-cases.sh" 2>&1 |
     while IFS= read -r l; do echo "$(date +%T.%N) $l"; done | grep -a 'full screen\|back from' | cut -c1-170
+pkill -f "gdb -batch -x /root/gdbso" 2>/dev/null   # a timed-out run leaves gdb and labwc holding the lab socket
 echo "single-entry render lists (timestamps):"; grep -a TRYSCANOUT /root/pc-out/comp.log

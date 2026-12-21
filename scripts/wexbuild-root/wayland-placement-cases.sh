@@ -53,6 +53,7 @@ cat > "$R/cfg/rc.xml" <<'EOF'
 EOF
 "$COMP" ${COMP_ARGS:-} -C "$R/cfg" > "$OUT/comp.log" 2>&1 &
 CPID=$!
+trap 'kill $CPID 2>/dev/null' EXIT   # a timeout or an error exit must not leave the compositor holding the lab socket
 for i in $(seq 1 60); do [ -S "$R/wex-shell-0" ] && [ -S "$R/wayland-0" ] && break; sleep 0.2; done
 [ -S "$R/wex-shell-0" ] || { echo "compositor socket missing"; head "$OUT/comp.log"; kill $CPID; exit 1; }
 randr() { WAYLAND_DISPLAY=wex-shell-0 wlr-randr "$@"; }
