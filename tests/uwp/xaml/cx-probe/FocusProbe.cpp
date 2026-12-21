@@ -212,7 +212,7 @@ bool XamlProbe::RunFocusSession()
 {
     auto folder = Windows::Storage::ApplicationData::Current->LocalFolder->Path;
     String^ kind = nullptr;
-    for (auto k : { L"plain", L"dialog", L"popup", L"dialogtwo", L"dialogagain", L"dialogcancel", L"dialoglate", L"dialogrefuse", L"dialogpool", L"dialogdefer", L"plainrev", L"plaintwo", L"redirect", L"activated", L"reactivate" })
+    for (auto k : { L"plain", L"dialog", L"popup", L"dialogtwo", L"dialogagain", L"dialogcancel", L"dialoglate", L"dialogrefuse", L"dialogpool", L"dialogdefer", L"plainrev", L"plaintwo", L"redirect", L"activated", L"reactivate", L"reactivateswap", L"reactivatedialog" })
         if (GetFileAttributesW((folder + L"\\focus" + ref new String(k) + L".txt")->Data()) != INVALID_FILE_ATTRIBUTES) kind = ref new String(k);
     if (!kind) return false;
     name = L"focus" + kind;
@@ -292,7 +292,7 @@ bool XamlProbe::RunFocusSession()
         });
     root->Loaded += ref new RoutedEventHandler([kind, root](Object^, RoutedEventArgs^)
     {
-        if (kind == L"dialog" || kind == L"dialogtwo" || kind == L"dialogagain" || kind == L"dialogcancel" || kind == L"dialoglate" || kind == L"dialogrefuse" || kind == L"dialogpool" || kind == L"dialogdefer")
+        if (kind == L"dialog" || kind == L"reactivatedialog" || kind == L"dialogtwo" || kind == L"dialogagain" || kind == L"dialogcancel" || kind == L"dialoglate" || kind == L"dialogrefuse" || kind == L"dialogpool" || kind == L"dialogdefer")
         {
             dialog = ref new ContentDialog();
             dialog->Title = L"a dialog at start";
@@ -354,7 +354,31 @@ bool XamlProbe::RunFocusSession()
             popup->IsOpen = true;
         }
     });
-    Window::Current->Content = root;
+    if (kind == L"reactivateswap")
+    {
+        /* reactivateswap (1.0.91.0, BXAML-54 review S1): an extended splash page (one button, 'splash') replaced by the
+           plain layout at 0.5 s (Window.Current.Content set again), before the switch away and back */
+        auto splash = ref new StackPanel();
+        splash->Margin = Thickness(20);
+        auto wait = ref new Button();
+        wait->Name = L"splash";
+        wait->Content = L"splash";
+        splash->Children->Append(wait);
+        Window::Current->Content = splash;
+        auto swap = ref new DispatcherTimer();
+        TimeSpan half;
+        half.Duration = 5000000;
+        swap->Interval = half;
+        swap->Tick += ref new EventHandler<Object^>([swap, root](Object^, Object^)
+        {
+            swap->Stop();
+            Window::Current->Content = root;
+            Log(name + L" trace " + Since() + L": content replaced, focus " + Focused());
+        });
+        swap->Start();
+    }
+    else
+        Window::Current->Content = root;
     Window::Current->Activate();
     Log(L"focus" + kind + L" start");
 
@@ -367,8 +391,9 @@ bool XamlProbe::RunFocusSession()
         /* dialogagain: the first dialog hidden after two seconds; its handler shows it again */
         if (++ticks == 2 && name == L"focusdialogagain") dialog->Hide();
         /* reactivate: away to a second view at 1 s, back at 2 s (the trace logs the activations and focus events) */
-        if (ticks == 1 && name == L"focusreactivate") ShowOtherView();
-        if (ticks == 2 && name == L"focusreactivate") ShowMainViewAgain();
+        bool reactivate = wcsncmp(name->Data(), L"focusreactivate", 15) == 0;
+        if (ticks == 1 && reactivate) ShowOtherView();
+        if (ticks == 2 && reactivate) ShowMainViewAgain();
         /* redirect: the code focuses the text box at 1 s (LosingFocus redirects it) and again at 2 s (GettingFocus cancels it) */
         if ((ticks == 1 || ticks == 2) && name == L"focusredirect")
         {
