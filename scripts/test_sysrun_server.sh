@@ -5726,6 +5726,12 @@ PLSID="$(awk -v n="$ADM" 'NR == 1 { o = ($2 == 2) ? 1 : 0; next }
     $1 == n && $4 == "active" { print "S-1-5-21-" $(6 + o) "-" $(7 + o) "-" $(8 + o) "-" $(9 + o) }' /etc/wineexplorer/accounts.map)"
 PLKEY="HKLM\\Software\\Microsoft\\Windows NT\\CurrentVersion\\ProfileList\\$PLSID"
 pl_get() { wine_as "$ADM" "C:\\windows\\$1\\reg.exe" query "$PLKEY" /v ProfileImagePath 2>/dev/null | tr -d '\r' | sed -n 's/^ *ProfileImagePath  *REG_[A-Z_]*  *//p'; }
+# a check that fails between the change and the write-back must not leave the profile changed for later sections
+pl_back() { s0_run reg.exe add "$PLKEY" /v ProfileImagePath /t REG_EXPAND_SZ /d "%SystemDrive%\\users\\$ADM" /f >/dev/null 2>&1; }
+trap 'prc=$? pcmd="$BASH_COMMAND"; set +e
+      case "$prc:$pcmd" in 0:*|*:exit*) ;; *) echo "FAIL: section c7_msi ended at a failing command: $pcmd" >&2 ;; esac
+      [ "$prc" = 0 ] || pl_back || echo "B302: the profile of $ADM was not written back" >&2
+      (exit "$prc"); section_dump' EXIT
 s0_services_up
 for d in system32 syswow64; do
     [ "$(pl_get $d)" = "%SystemDrive%\\users\\$ADM" ] || fail "B302 $d: the registered profile reads as \"$(pl_get $d)\""
@@ -11271,6 +11277,23 @@ OUT="$(dom_probe "$STD" 64 env USERDOMAIN)"; grep -q '^env=.' <<<"$OUT" && ! gre
 OUT="$(s0_wine "$ROOT/probes/tierprobe64.exe" env USERDOMAIN | tr -d '\r')"
 grep -q '^env=.' <<<"$OUT" && ! grep -q '^env=error' <<<"$OUT" && ! grep -qi 'NT AUTHORITY' <<<"$OUT" && ! grep -q 'WEXLAB' <<<"$OUT" ||
     { echo "$OUT" >&2; fail "domain: USERDOMAIN of SYSTEM in session 0"; }
+# B302: since ProfileList is session 0's alone, a domain account's entry comes only from the PAM step's call of
+# wex-register-profiles.sh with PAM_USER (DOMAIN\user; test_accounts_map.sh checks that call). The real script, with
+# the name as PAM gives it, then the entry in the account's own server at both widths, while that server runs
+DPL="HKLM\\Software\\Microsoft\\Windows NT\\CurrentVersion\\ProfileList\\S-1-5-21-111-222-333-500"
+s0_run reg.exe delete "$DPL" /f >/dev/null 2>&1 || true
+rm -f "$ROOT/profiles-registered-dom"
+WEX_MACHINE_ROOT="$M" WEX_S0_RUN="$S0RUNBIN" WINE="$BUILD/wine" WEX_REGISTERED_STATE="$ROOT/profiles-registered-dom" \
+    bash "$SRC/scripts/wex-register-profiles.sh" "WEXLAB\\$DOM" || fail "B302: wex-register-profiles WEXLAB\\$DOM"
+grep -qx "S-1-5-21-111-222-333-500 $DOM" "$ROOT/profiles-registered-dom" ||
+    { cat "$ROOT/profiles-registered-dom" >&2 2>/dev/null || true; fail "B302: the domain account's profile was not registered"; }
+for d in system32 syswow64; do
+    OUT="$(wine_as "$DOM" "C:\\windows\\$d\\reg.exe" query "$DPL" /v ProfileImagePath 2>/dev/null | tr -d '\r')"
+    grep -qiE "ProfileImagePath +REG_EXPAND_SZ +%SystemDrive%.users.$DOM\$" <<<"$OUT" ||
+        { echo "$OUT" >&2; fail "B302 $d: the domain account's ProfileList entry is not seen in its own server"; }
+done
+s0_run reg.exe delete "$DPL" /f >/dev/null 2>&1 || true
+ok dom_logon_profile_registered_by_the_logon_step_is_seen_at_both_widths
 # group_attrs PREFIX SID: the attributes (hex) of SID in the probe output's PREFIX= lines (group or linkedgroup)
 group_attrs() { sed -n "s/^$1=$2 attrs=//p" <<<"$OUT"; }
 # deny_only HEX: SE_GROUP_USE_FOR_DENY_ONLY (0x10) set, SE_GROUP_ENABLED (0x4) clear; enabled HEX: 0x4 set, 0x10 clear

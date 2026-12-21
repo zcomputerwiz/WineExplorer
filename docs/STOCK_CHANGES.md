@@ -11564,9 +11564,10 @@ D1), d6e0ab75 (a user's server answers too), 282d89d5 (comment). Design: [SID_TO
   (`WEX_LAB_OUTPUT_HOTPLUG=first`): a 1024x768 mode set with `ChangeDisplaySettingsEx` on the second output survives a
   refresh that leaves the host's mode alone, and is gone when the first output goes. `user32:sysparams` (19 failures)
   and `user32:monitor` (60) give the same counts with and without the change, on x86_64 and i386, in this lab.
+
 ## ntdll: ProfileList is session 0's, not each session's (B302, 2026-12-17)
 
-Wine branch `claude/b302-profilelist`; `include/wine/wex_session0.h` only.
+Wine branch `claude/b302-profilelist-r2`; `include/wine/wex_session0.h` and `dlls/shell32/shellpath.c`.
 
 - `Software\Microsoft\Windows NT\CurrentVersion\ProfileList` is no longer in `WEX_SESSION_MACHINE_KEYS`, the keys that
   ntdll opens in the program's own server. That server has the copy of its start, so a profile registered later
@@ -11575,4 +11576,9 @@ Wine branch `claude/b302-profilelist`; `include/wine/wex_session0.h` only.
 - The users' own writers: `wineboot` (`ProfileList\<own SID>`) is refused for a limited token and goes on without it;
   shell32 falls back to `KEY_READ`, as it already did. So a user's profile is there only when it was registered through
   session 0: this must not ship before B221's registration.
+- `dlls/shell32/shellpath.c` (`_SHGetProfilesValue`): a missing `ProfilesDirectory`, `Public` or `ProgramData`
+  value still gives the default when saving it is refused (a limited process with the `KEY_READ` handle); before,
+  `SHGetFolderPath` failed. Session 0's `ProfileList` is now the only place these values come from.
+- `ProfileList` can no longer carry a per-prefix value: E1-S's profile of another account inside a user's prefix
+  (Alice in Bob's) comes only from the server-managed per-prefix mapping (`E1_S_STANDARD_USERS.md`).
 - Test: `c7_msi` in `scripts/test_sysrun_server.sh`; `WEX_B221_NO_PROFILES` is gone, its case runs in mid-session now.
