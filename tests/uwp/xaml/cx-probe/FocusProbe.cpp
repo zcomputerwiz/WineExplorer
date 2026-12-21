@@ -6,7 +6,13 @@
 // while the first is open; focusdialogagain.txt: the dialog shown again from its first completed handler.
 // focusplainrev.txt: the text box before the button; focusplaintwo.txt: two buttons, no text box (BXAML-50). Since
 // 1.0.86.0 every focus session also traces each focus change and the window's activation ("trace N ms"), with Shift's
-// state and the pointer's place against the window.
+// state and the pointer's place against the window. Since 1.0.87.0 (BXAML-51) the trace also has LostFocus, each
+// change's CorrelationId (as "change N", numbered in order of first sight, so that runs compare), and
+// focusredirect.txt: two buttons and a text box; at 1 s the code focuses the text box and a LosingFocus handler
+// redirects it to the second button (TrySetNewFocusedElement), at 2 s a GettingFocus handler cancels a focus to the
+// text box (TryCancel). Since 1.0.89.0 (BXAML-52) focusactivated.txt: the plain layout, and the window's Activated
+// handler focuses the text box by code at the first activation (Windows: the start focus follows Activated, so the text
+// box gets it with no focus on the first button before).
 #include "pch.h"
 
 using namespace XamlProbe;
@@ -99,12 +105,34 @@ static String^ InputState()
         ((int)bounds.Width).ToString() + L"x" + ((int)bounds.Height).ToString();
 }
 
+/* BXAML-51 (1.0.87.0): a focus change's CorrelationId as "change N", N in order of first sight; "change 0" for an empty
+   one, "change ?" when it cannot be read (E_NOTIMPL under XamlShim 0.3.23) */
+static std::vector<Guid> correlations;
+static TextBox^ redirectBox;
+
+static String^ Change(std::function<Guid()> read)
+{
+    Guid id;
+    try { id = read(); }
+    catch (Exception^ e) { return L"change ? (" + e->HResult.ToString() + L")"; }
+    if (id == Guid()) return L"change 0";
+    for (size_t i = 0; i < correlations.size(); i++)
+        if (correlations[i] == id) return L"change " + (i + 1).ToString();
+    correlations.push_back(id);
+    return L"change " + correlations.size().ToString();
+}
+
 static void TraceFocus()
 {
     started = GetTickCount64();
     Input::FocusManager::GotFocus += ref new EventHandler<Input::FocusManagerGotFocusEventArgs^>([](Object^, Input::FocusManagerGotFocusEventArgs^ args)
     {
-        Log(name + L" trace " + Since() + L": got focus " + Describe(args->NewFocusedElement) + L"; " + InputState());
+        Log(name + L" trace " + Since() + L": got focus " + Describe(args->NewFocusedElement) + L", " + Change([args] { return args->CorrelationId; }) + L"; " + InputState());
+    });
+    Input::FocusManager::LostFocus += ref new EventHandler<Input::FocusManagerLostFocusEventArgs^>([](Object^, Input::FocusManagerLostFocusEventArgs^ args)
+    {
+        auto old = dynamic_cast<FrameworkElement^>(args->OldFocusedElement);
+        Log(name + L" trace " + Since() + L": lost focus " + (old ? old->GetType()->FullName + L" '" + old->Name + L"'" : L"nothing") + L", " + Change([args] { return args->CorrelationId; }));
     });
     Window::Current->Activated += ref new Windows::UI::Xaml::WindowActivatedEventHandler([](Object^, Windows::UI::Core::WindowActivatedEventArgs^ args)
     {
@@ -116,7 +144,7 @@ bool XamlProbe::RunFocusSession()
 {
     auto folder = Windows::Storage::ApplicationData::Current->LocalFolder->Path;
     String^ kind = nullptr;
-    for (auto k : { L"plain", L"dialog", L"popup", L"dialogtwo", L"dialogagain", L"dialogcancel", L"dialoglate", L"dialogrefuse", L"dialogpool", L"dialogdefer", L"plainrev", L"plaintwo" })
+    for (auto k : { L"plain", L"dialog", L"popup", L"dialogtwo", L"dialogagain", L"dialogcancel", L"dialoglate", L"dialogrefuse", L"dialogpool", L"dialogdefer", L"plainrev", L"plaintwo", L"redirect", L"activated" })
         if (GetFileAttributesW((folder + L"\\focus" + ref new String(k) + L".txt")->Data()) != INVALID_FILE_ATTRIBUTES) kind = ref new String(k);
     if (!kind) return false;
     name = L"focus" + kind;
@@ -137,6 +165,40 @@ bool XamlProbe::RunFocusSession()
         root->Children->Append(box);
         root->Children->Append(button);
     }
+    else if (kind == L"redirect")
+    {
+        /* redirect: first, second, box; LosingFocus redirects the focus by code at 1 s, GettingFocus cancels the one at 2 s */
+        auto second = ref new Button();
+        second->Name = L"second";
+        second->Content = L"second button";
+        root->Children->Append(button);
+        root->Children->Append(second);
+        root->Children->Append(box);
+        redirectBox = box;
+        root->LosingFocus += ref new TypedEventHandler<UIElement^, Input::LosingFocusEventArgs^>([second](UIElement^, Input::LosingFocusEventArgs^ args)
+        {
+            auto target = dynamic_cast<FrameworkElement^>(args->NewFocusedElement);
+            String^ what = L"losing focus to " + (target ? L"'" + target->Name + L"'" : L"nothing") + L", " + Change([args] { return args->CorrelationId; });
+            if (ticks == 1 && target && target->Name == L"box")
+            {
+                bool done = false;
+                try { done = args->TrySetNewFocusedElement(second); what += done ? L": redirected to 'second'" : L": redirect refused"; }
+                catch (Exception^ e) { what += L": redirect failed " + e->HResult.ToString(); }
+            }
+            Log(name + L" trace " + Since() + L": " + what);
+        });
+        root->GettingFocus += ref new TypedEventHandler<UIElement^, Input::GettingFocusEventArgs^>([](UIElement^, Input::GettingFocusEventArgs^ args)
+        {
+            auto target = dynamic_cast<FrameworkElement^>(args->NewFocusedElement);
+            String^ what = L"getting focus " + (target ? L"'" + target->Name + L"'" : L"nothing") + L", " + Change([args] { return args->CorrelationId; });
+            if (ticks == 2 && target && target->Name == L"box")
+            {
+                try { what += args->TryCancel() ? L": canceled" : L": cancel refused"; }
+                catch (Exception^ e) { what += L": cancel failed " + e->HResult.ToString(); }
+            }
+            Log(name + L" trace " + Since() + L": " + what);
+        });
+    }
     else if (kind == L"plaintwo")
     {
         auto second = ref new Button();
@@ -150,6 +212,16 @@ bool XamlProbe::RunFocusSession()
         root->Children->Append(button);
         root->Children->Append(box);
     }
+    /* activated: the text box focused by code in the Activated handler, at the first activation (after the trace's) */
+    if (kind == L"activated")
+        Window::Current->Activated += ref new Windows::UI::Xaml::WindowActivatedEventHandler([box](Object^, Windows::UI::Core::WindowActivatedEventArgs^ args)
+        {
+            static bool once;
+            if (once || args->WindowActivationState == Windows::UI::Core::CoreWindowActivationState::Deactivated) return;
+            once = true;
+            bool moved = box->Focus(FocusState::Programmatic);
+            Log(name + L" focus to 'box' in Activated: " + (moved ? L"true" : L"false") + L", now " + Focused());
+        });
     root->Loaded += ref new RoutedEventHandler([kind, root](Object^, RoutedEventArgs^)
     {
         if (kind == L"dialog" || kind == L"dialogtwo" || kind == L"dialogagain" || kind == L"dialogcancel" || kind == L"dialoglate" || kind == L"dialogrefuse" || kind == L"dialogpool" || kind == L"dialogdefer")
@@ -226,6 +298,14 @@ bool XamlProbe::RunFocusSession()
     {
         /* dialogagain: the first dialog hidden after two seconds; its handler shows it again */
         if (++ticks == 2 && name == L"focusdialogagain") dialog->Hide();
+        /* redirect: the code focuses the text box at 1 s (LosingFocus redirects it) and again at 2 s (GettingFocus cancels it) */
+        if ((ticks == 1 || ticks == 2) && name == L"focusredirect")
+        {
+            /* 1.0.88.0: the text box kept, not found by FindName (code-created elements are in no name scope: 1.0.87.0's
+               focus never ran) */
+            bool moved = redirectBox && redirectBox->Focus(FocusState::Programmatic);
+            Log(name + L" focus to 'box' by code at " + ticks.ToString() + L" s: " + (moved ? L"true" : L"false") + L", now " + Focused());
+        }
         /* dialogcancel: the operation canceled while its Closing handler keeps the dialog open; a second dialog then */
         if (ticks == 2 && name == L"focusdialogcancel" && lastShown)
         {
