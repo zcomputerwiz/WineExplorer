@@ -161,7 +161,8 @@ registry) then open for SYSTEM and for every administrator alike, which is what 
 - Errors (measured, run 4): a blob whose secret id is not among the caller's records (another user, a re-created
   account, a deleted secret) fails with `NTE_BAD_KEY_STATE`; a caller that has no secret file at all fails with
   `ERROR_PATH_NOT_FOUND`, as SYSTEM did on Windows for a user's blob (its key folder has no such key); a blob that
-  fails its MAC keeps `NTE_BAD_DATA`.
+  fails its MAC gets `ERROR_INVALID_DATA`, as a wrong entropy does on Windows (crypt32's own tests, which run on
+  Windows, expect it; draft 2 said `NTE_BAD_DATA`).
 
 ### 4.5 32-bit and 64-bit
 
@@ -266,8 +267,7 @@ the folder (P3):
   a protector never changes `S`, so no data is re-encrypted.
 - The server picks the record by the blob's secret id (a "new" request uses the current record), reads its `S` from
   the keyring (`wex:protect:<SID>:<secret id hex>`, one key per record, P4) or from a `file` protector; otherwise the
-  call fails at once with an error, as Windows fails when the keys cannot be opened (**measure** the error,
-  measurement 4). No DPAPI call waits for the network or for a logon.
+  call fails at once with `ERROR_ACCESS_DENIED`, as Windows fails when the keys cannot be opened (measurement 4). No DPAPI call waits for the network or for a logon.
 
 #### 4.8.3 Password changes
 
@@ -667,8 +667,10 @@ standard account logged on as a batch job, for which the run granted it `SeBatch
    for SYSTEM. SYSTEM without impersonation gets `ERROR_PATH_NOT_FOUND` (3) for A's user blob.
 3. All directions work: Low and AppContainer (no capabilities) protect and unprotect in user and machine scope,
    and A's medium opens their blobs and they open its.
-4. Not yet measured: A's hive was loaded during the impersonation, and B's hive was still loaded at the S4U
-   logon (an S4U token of B could not protect: `ERROR_ACCESS_DENIED`, hive loaded). Run 5 restarts the guest first.
+4. (Run 5, guest restarted so that B's hive was unloaded; the S4U logon did not load it.) An S4U token of B, at
+   the impersonation level, cannot protect: `ERROR_ACCESS_DENIED`, the same as in run 4 with the hive loaded. So
+   "the keys cannot be opened in this logon" is `ERROR_ACCESS_DENIED` whatever the profile's state; crypt32 uses it
+   for a password-bound record that is not loaded (4.8.2).
 5. TRUE, last error 0: no `CRYPT_I_NEW_PROTECTION_REQUIRED` on a fresh blob.
 6. Identification: protect `ERROR_ENCRYPTION_FAILED` (6000), unprotect `ERROR_ACCESS_DENIED` (5). Anonymous: the
    thread token cannot be opened (1347), protect 6000, unprotect 5. At impersonation, with A's hive loaded, both work.
