@@ -6,6 +6,35 @@ Convention for experimental items: work that is complete and tested but has no c
 process may set it before then. One helper parses it: `__wine_experimental_enabled(name)` in `include/wine/experimental.h`. Each
 experimental entry below names its feature.
 
+## crypt32, ntdll, server: CryptProtectData keys held by the server, per SID and for the machine (BXSRV-12 step 1, Wine branch `claude/bxsrv12-step1` 1bec049d, abcaf7a8 and 32096668, 2026-12-21)
+
+* `dlls/crypt32/protectdata.c`: new blobs are format v2 (`docs/DPAPI_SECRETS.md` 4.4). The key comes from the server
+  (`NtWexGetProtectKey`); the data is AES-256-CBC with an encrypt-then-MAC HMAC-SHA-512 over the whole serialized blob,
+  checked before decrypting, all through bcrypt. info1 holds the secret id, data0 the scope (`CRYPTPROTECT_LOCAL_MACHINE`
+  is honoured). The old format ("Wine Crypt32 ok", keyed by the user name and a constant, so anyone could forge it) is
+  still read while `HKLM\Software\Wine\Crypt32` `ReadLegacyProtectedData` is not 0 (default 1); `VERIFY_PROTECTION` on
+  one gives `CRYPT_I_NEW_PROTECTION_REQUIRED`. The errors are the ones measured on Windows (section 8): no such key
+  `NTE_BAD_KEY_STATE`, no key store `ERROR_PATH_NOT_FOUND`, identification or anonymous token 6000 (protect) and 5
+  (unprotect), keys not open 5 (protect) and `NTE_BAD_KEY_STATE` (unprotect), a changed blob or wrong entropy
+  `ERROR_INVALID_DATA`.
+* `dlls/ntdll/sec.c`, `ntdll.spec`, `include/winternl.h`: the private export `NtWexGetProtectKey` (a server request,
+  as `NtLookupWexAccountSid`; it waits when another server answers).
+* `server/wex_protect.c` (new), `protocol.def` (`get_protect_key`, `get_protect_key_result`): the key is
+  HMAC-SHA256 of a 32-byte secret, the scope and a salt the server draws; a secret never leaves the server. A user's own
+  SID in a user's server: the WEXPROT file in `~/.local/share/wineexplorer/protect` (a file protector in step 1); any
+  other SID, and every SID without session 0, `<prefix>/wex/protect/<SID>`; the machine in session 0's prefix (or the
+  one prefix without session 0). Made at first use, atomically. An identification or anonymous token is refused.
+* `server/session0_x.c`, `include/wine/wex_session0.h` (`WEX_X_PROTECT`): a user's server asks session 0 for a machine
+  key; session 0 asks the user's own server (by SID, through the accounts map) for the key of a thread impersonating
+  that user, and fails as Windows without a loaded profile when it is not running. Only the derived key crosses.
+* `server/wex_secret.c` (new): SHA-256, HMAC, random bytes and the checked secret-file reads and atomic creation, moved
+  out of `server/stored_sd.c`, which now uses them (its machine key is created atomically too).
+* Why: BXSRV-12 (`docs/DPAPI_SECRETS.md`); stock Wine's blobs open for anyone with the same user name.
+* Test: `dlls/crypt32/tests/protectdata.c` (`test_scopes_and_changes`, `test_impersonation_level`: both scopes, a new
+  salt per blob, changed bytes, an unknown secret id, a relabelled scope, identification), 70 tests at 64 and 32 bits
+  with no failures; suite section `s0_dpapi` (`scripts/bxsrv12-dpapi-probe.c`): the home and prefix files, both
+  forwards, other accounts' blobs, identification, 32-bit clients.
+
 ## rpcrt4: RpcServerInqCallAttributesW/A and RpcServerInqBindingHandle (WO-A, Wine branch `claude/rpc-call-attributes` 08c53f94 and dde6169d, 2026-12-12)
 
 * `dlls/rpcrt4/rpc_binding.c`, `rpcrt4.spec`, `include/rpcasync.h`, `include/rpcdce.h`: the two exports were stubs

@@ -208,6 +208,7 @@ s0_link2         s0_base            n   s0
 s0_programs      s0_base            n   s0
 s0_service       s0_base            n   s0
 s0_stored_sd     s0_base            n   s0
+s0_dpapi         s0_base            n   s0
 s0_owner_rights  s0_base,c5_build   n   s0
 s0_bridge        s0_base            n   s0
 s0_xproc         s0_base            n   s0
@@ -8266,6 +8267,93 @@ ok bxsrv1_masks_of_files_are_stored_and_inherited_as_on_windows
 ok b292_restrictive_descriptors_are_kept_and_the_files_stay_locked
 ok b292_interrupted_changes_are_finished_by_the_next_read_back
 ok bxsrv3_a_folder_its_owner_cannot_list_passes_on_its_entries
+true; ); section_leave $?; fi
+if section s0_dpapi; then set +e; ( section_enter
+# BXSRV-12 (docs/DPAPI_SECRETS.md, build step 1): CryptProtectData's keys come from the server. A user's own keys are
+# in the user's home (WEXPROT, 4.8.2); the machine's only in session 0's prefix (C3): a user's server asks session 0
+# for a machine-scope key, and session 0 asks the user's own server for the key of a thread impersonating that user
+# (4.2). Only a derived key crosses. The errors are Windows' (section 8): another account's user blob
+# NTE_BAD_KEY_STATE, an identification token ERROR_ENCRYPTION_FAILED (protect) and ERROR_ACCESS_DENIED (unprotect).
+for b in 64 32; do
+    CC=x86_64-w64-mingw32-gcc; [ $b = 64 ] || CC=i686-w64-mingw32-gcc
+    $CC -O2 -Wall -o "$ROOT/probes/dpapi$b.exe" "$SRC/scripts/bxsrv12-dpapi-probe.c" -lcrypt32 -ladvapi32 ||
+        fail "s0_dpapi: cannot build the probe ($b)"
+done
+DPD="$M/drive_c/ProgramData/wexdpapi"
+mkdir -p "$DPD" && cp "$ROOT/probes/dpapi64.exe" "$ROOT/probes/dpapi32.exe" "$DPD/" && chmod 755 "$DPD" "$DPD"/*.exe ||
+    fail "s0_dpapi: cannot place the probe in ProgramData"
+dp_s0() { s0_wine "$DPD/dpapi${DPB:-64}.exe" "$@" | tr -d '\r'; }   # a program of session 0 (LocalSystem)
+dp_user() { wine_as "$STD" "$DPD/dpapi${DPB:-64}.exe" "$@" 2>/dev/null | tr -d '\r'; }
+dp_blob() { sed -n 's/^prot=0x0 blob=\([0-9a-f]*\)$/\1/p' <<<"$1"; }
+dp_expect()   # check-name want-regex output
+{
+    grep -Eq "$2" <<<"$3" || { echo "$3" >&2; grep -a 'wex_protect\|x0:' "$ROOT/session0.log" 2>/dev/null | tail -5 >&2 || true; fail "$1"; }
+    ok "$1"
+}
+kill_servers
+el_up "$STD"
+STD_HOME="$(getent passwd "$STD" | cut -d: -f6)"
+DPH="$STD_HOME/.local/share/wineexplorer/protect"
+
+# the user's own scope, in the user's server: one protector file in the home, mode 600, nothing in the prefix
+OUT="$(dp_user prot user)"; U1="$(dp_blob "$OUT")"
+[ -n "$U1" ] || { echo "$OUT" >&2; fail dpapi_user_protects_in_its_own_scope; }
+ok dpapi_user_protects_in_its_own_scope
+dp_expect dpapi_user_unprotects_its_own_blob '^unprot=0x0 match=1$' "$(dp_user unprot "$U1")"
+dp_expect dpapi_32bit_user_unprotects_the_64bit_blob '^unprot=0x0 match=1$' "$(DPB=32 dp_user unprot "$U1")"
+dp_expect dpapi_fresh_blob_needs_no_new_protection '^verify=0x0 last=0x0$' "$(dp_user verify "$U1")"
+OUT="$(dp_user prot user)"; U2="$(dp_blob "$OUT")"
+[ -n "$U2" ] && [ "$U1" != "$U2" ] || { echo "$OUT" >&2; fail dpapi_two_blobs_of_the_same_text_differ; }
+ok dpapi_two_blobs_of_the_same_text_differ
+DPF="$(ls "$DPH" 2>/dev/null)"
+[[ "$DPF" == S-1-5-21-* ]] && [ "$(wc -l <<<"$DPF")" = 1 ] && [ "$(stat -c '%a %U' "$DPH/$DPF")" = "600 $STD" ] &&
+    [ "$(stat -c '%a' "$DPH")" = 700 ] || { ls -la "$DPH" >&2; fail dpapi_users_keys_are_in_its_home_mode_600; }
+ok dpapi_users_keys_are_in_its_home_mode_600
+[ ! -e "$STD_HOME/.wine/wex/protect/$DPF" ] || fail dpapi_users_keys_are_not_in_its_prefix
+ok dpapi_users_keys_are_not_in_its_prefix
+
+# the machine scope: the user's server asks session 0 (C3); only session 0's prefix holds the machine's secret
+OUT="$(dp_user prot machine)"; UM="$(dp_blob "$OUT")"
+[ -n "$UM" ] || { echo "$OUT" >&2; fail dpapi_user_protects_in_machine_scope_through_session0; }
+ok dpapi_user_protects_in_machine_scope_through_session0
+dp_expect dpapi_session0_opens_the_users_machine_blob '^unprot=0x0 match=1$' "$(dp_s0 unprot "$UM")"
+OUT="$(dp_s0 prot machine)"; SM="$(dp_blob "$OUT")"
+[ -n "$SM" ] || { echo "$OUT" >&2; fail dpapi_session0_protects_in_machine_scope; }
+ok dpapi_session0_protects_in_machine_scope
+dp_expect dpapi_user_opens_session0s_machine_blob '^unprot=0x0 match=1$' "$(dp_user unprot "$SM")"
+dp_expect dpapi_32bit_user_opens_session0s_machine_blob '^unprot=0x0 match=1$' "$(DPB=32 dp_user unprot "$SM")"
+[ ! -e "$STD_HOME/.wine/wex/protect/machine" ] || fail dpapi_no_machine_secret_in_a_users_prefix
+ok dpapi_no_machine_secret_in_a_users_prefix
+[ "$(stat -c '%a' "$M/wex/protect/machine" 2>/dev/null)" = 600 ] ||
+    { find "$M" "$STD_HOME" -path '*wex/protect*' -ls 2>/dev/null | head >&2; fail dpapi_machine_secret_in_session0s_prefix; }
+ok dpapi_machine_secret_in_session0s_prefix
+
+# another account's user blob: no such key, as on Windows (run 4); SYSTEM without impersonating holds no key of the
+# user's (Windows: ERROR_PATH_NOT_FOUND while SYSTEM has no key store, else the same NTE_BAD_KEY_STATE)
+dp_expect dpapi_system_cannot_open_the_users_blob_without_impersonating '^unprot=0x(3|8009000b)$' "$(dp_s0 unprot "$U1")"
+OUT="$(dp_s0 prot user)"; SU="$(dp_blob "$OUT")"
+[ -n "$SU" ] || { echo "$OUT" >&2; fail dpapi_system_protects_in_its_own_scope; }
+ok dpapi_system_protects_in_its_own_scope
+dp_expect dpapi_system_opens_its_own_blob '^unprot=0x0 match=1$' "$(dp_s0 unprot "$SU")"
+dp_expect dpapi_user_cannot_open_systems_user_blob '^unprot=0x8009000b$' "$(dp_user unprot "$SU")"
+
+# session 0 impersonating the user: forwarded by SID to the user's own server, which answers for its own SID only
+s0_wine "$DPD/dpapi64.exe" impserve WexDpapi 240 > "$ROOT/dpapi-serve.out" 2>&1 &
+for i in $(seq 1 30); do grep -q '^serving=' "$ROOT/dpapi-serve.out" 2>/dev/null && break; sleep 1; done
+grep -q '^serving=' "$ROOT/dpapi-serve.out" || { cat "$ROOT/dpapi-serve.out" >&2; fail "s0_dpapi: session 0's pipe is not served"; }
+OUT="$(dp_user impprot WexDpapi impersonation)"; IU="$(dp_blob "$OUT")"
+[ -n "$IU" ] || { echo "$OUT" >&2; grep -a 'wex_protect\|x0:' "$ROOT/session0.log" 2>/dev/null | tail -5 >&2 || true; fail dpapi_session0_protects_as_the_impersonated_user; }
+ok dpapi_session0_protects_as_the_impersonated_user
+dp_expect dpapi_user_opens_what_session0_protected_as_it '^unprot=0x0 match=1$' "$(dp_user unprot "$IU")"
+dp_expect dpapi_session0_opens_the_users_blob_as_the_user '^unprot=0x0 match=1$' "$(dp_user impunprot WexDpapi impersonation "$U1")"
+dp_expect dpapi_no_quality_of_service_is_impersonation '^unprot=0x0 match=1$' "$(dp_user impunprot WexDpapi none "$U2")"
+dp_expect dpapi_32bit_client_impersonated '^unprot=0x0 match=1$' "$(DPB=32 dp_user impunprot WexDpapi impersonation "$U1")"
+dp_expect dpapi_impersonated_user_cannot_open_systems_blob '^unprot=0x8009000b$' "$(dp_user impunprot WexDpapi impersonation "$SU")"
+# C2: an identification token gets no keys, refused in session 0 before anything is forwarded (Windows: 6000 and 5)
+dp_expect dpapi_identification_cannot_protect '^prot=0x1770$' "$(dp_user impprot WexDpapi identification)"
+dp_expect dpapi_identification_cannot_unprotect '^unprot=0x5$' "$(dp_user impunprot WexDpapi identification "$U1")"
+pkill -u "$S0U" -f dpapi64.exe 2>/dev/null || true
+kill_servers
 true; ); section_leave $?; fi
 if section s0_owner_rights; then set +e; ( section_enter
 # B300 (docs/OWNER_RIGHTS_FILES.md): the owner of a file may always read and set its descriptor, whatever the DACL says,
