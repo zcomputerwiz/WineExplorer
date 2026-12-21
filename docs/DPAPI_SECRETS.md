@@ -4,7 +4,7 @@
 
 Status: draft 4, 2026-12-21, for the Session 0 reviewer: the owner chose O1 (b), password binding, and O5 (c),
 recovery through the domain's backup key first. Section 4.8 revised after draft 3's review (P1-P4, N1-N4), section
-4.9 (MS-BKRP) is new; sections 4.1-4.7 are draft 2 with the reviewer's GO. Waiting for that review and the Windows
+4.9 (MS-BKRP) is new, everything ships together (O7); sections 4.1-4.7 are draft 2 with the reviewer's GO. Waiting for that review and the Windows
 measurements before code. Draft 1 (c533492a) got CHANGES: C1 keyed MAC,
 C2 impersonation level, C3 fallback by configuration, C4 atomic creation; answers and notes N1-N4 folded in (listed
 at the end). No code yet. Base: Wine development 8a4efed1, WE master
@@ -471,46 +471,24 @@ one or two client prefixes joined to it:
 9. `sudo -u` with the module in its stack does not rotate (N4), and the local cases of 4.8.3.
 Never read a real domain's keys.
 
-#### 4.9.8 Order of work and what can ship alone
+#### 4.9.8 Order of work (everything ships together, O7)
 
-1. **Step 1: the v2 blob format and the server request, with `file` protectors only** (sections 4.1-4.7 as reviewed,
-   in the 4.8.2 file format so nothing migrates later). Closes today's hole: another user can no longer read a
-   user's blobs, the machine scope works for SYSTEM. **Can ship alone without risking data**: no password and no
-   network are involved, old blobs stay readable. For the owner to decide.
-2. **Step 2: the PAM module for local accounts** (`password` protectors, `chauthtok`, history, rotation on a signal,
-   the keyring, the revocation unit, the user tool's warning and marker). Built and tested, **not installed** in the
-   image (binding ships with step 5).
-3. **Step 3: the lab and `wex-bkrp`** (fetch, check and cache the key with the computer's credentials; wrap;
-   restore as the user), tested against our own Samba DC only.
-4. **Step 4: the `domain-backup` protector in the module** (made when `S` is open, pending until a restore,
-   recovery at logon, the user's recovery service, key change, join and leave), lab tests 1-9.
-5. **Step 5: binding on** for local and domain accounts together (the PAM lines installed), image tests, ship.
-Each step is reviewed and tested on its own. Compared with (a), (c) adds steps 3 and 4 before any binding ships;
-the hole of section 1 closes at step 1 either way.
-
-### 4.10 Step 1 by itself (O7, waits for the owner)
-
-What ships if the owner lets step 1 go out before the binding; no code before that answer.
-- **The final layout from the start:** a user's secret is `~/.local/share/wineexplorer/protect/<SID>` in the 4.8.2
-  format (`WEXPROT` header version 1 with the SID, one secret record with its id and `kcv`, one type-2 `file`
-  protector). SYSTEM's, the service accounts' and Alice-in-Bob's secrets in a user's prefix, session 0's and the
-  machine's are the 4.1 files in the same format. Later steps only add protectors (`password`, `domain-backup`) and
-  history records; `S` and every blob made with it stay as they are: nothing is migrated or re-encrypted.
-- **The server's lookup order is already the final one:** for the user's own SID, the keyring key
-  `wex:protect:<SID>:<id>` (none exists yet), then a `file` protector of the record the blob names, else the call
-  fails at once with the "keys cannot be opened" error. A record without a `file` protector (made by a later step)
-  is therefore never opened by step 1's server, and a step-1 file is read unchanged by the later ones.
-- **The parser accepts the whole format:** unknown protector types and `pending` states are skipped, not rejected,
-  so a file written by a later step does not break an older server (a downgrade keeps working wherever a `file`
-  protector is left).
-- **What it protects, stated in the docs (this note, `KNOWN_BUGS` BXSRV-12, the release notes):** until binding
-  ships, a user's secret is protected **by Unix permissions only** (the user's uid, 0600 in a 0700 folder): another
-  user can no longer read the user's blobs, the machine scope opens for every user and SYSTEM as on Windows, but root,
-  the user's own uid and anyone with the disk or a backup of the home can read the secret.
-- **Not in step 1:** the PAM module, libsodium, the keyring writer, MS-BKRP. crypt32's v2 format, the server request
-  and the forwards (4.2-4.6) are all of it.
-- **Tests:** section 9, plus a file with an unknown protector type and a `pending` one next to a `file` protector
-  (read), and one without a `file` protector (fails at once, no file rewritten).
+The owner decided that the new format, domain recovery and password binding reach users in one release, for local
+and domain accounts (O7). The steps below are built, reviewed and tested one at a time on branches; none goes into a
+shipping batch, onto master or development, or behind a default-off switch, until all are ready and tested together.
+1. **The v2 blob format and the server request** (4.1-4.7), already in the final layout so no later step migrates
+   anything: a user's secret in `~/.local/share/wineexplorer/protect/<SID>` in the 4.8.2 format (`WEXPROT` header
+   with the SID, records with id and `kcv`, a type-2 `file` protector), the server's final lookup order (the keyring
+   key, then a `file` protector of the record the blob names, else fail at once), and a parser that skips protector
+   types and states it does not know.
+2. **The PAM module for local accounts** (`password` protectors, `chauthtok`, history, rotation on a signal, the
+   keyring, the revocation unit, the user tool's warning and marker).
+3. **The lab and `wex-bkrp`** (fetch, check and cache the key with the computer's credentials; wrap; restore as the
+   user), against our own Samba DC only.
+4. **The `domain-backup` protector in the module** (made when `S` is open, pending until a restore, recovery at
+   logon, the user's recovery service, key change, join and leave), lab tests 1-9.
+5. **All together:** the PAM lines installed, image tests for local and domain accounts, then one batch.
+The hole of section 1 stays open until step 5 ships.
 
 ## 5. Smallest change to stock Wine
 
@@ -550,8 +528,8 @@ reachable from services, `ssh` logons or session 0), O4.
 - **O6, the MS-BKRP client (new with O5 = c).** (a) A separate helper on Samba's client bindings, GPL-3.0-or-later as
   a program of its own, everything else stays GPL-2.0-or-later; (b) our own C client, GPL-2.0-or-later, several times
   the work. **Recommend (a)** (4.9.6).
-- **O7, shipping step 1 alone** (4.9.8, 4.10): the v2 format and the server request with `file` protectors only,
-  before the binding, in the final layout. Closes today's hole without passwords or network. **Recommend yes.**
+- **O7, shipping step 1 alone: decided no** by the owner, 2026-12-21: "Ship all together". The new format, recovery
+  and binding reach users in one release (4.9.8).
 - **O2, another account's token in a user's uid** (over-the-shoulder Alice in Bob's server, a user impersonating
   another account's token). (a) A secret for Alice's SID kept in Bob's prefix: Alice's elevated program can protect
   and read its own data there, Alice's real data is not exposed to Bob's uid. (b) Fail. **Recommend (a)**, the reviewer's view
@@ -622,7 +600,7 @@ file; a tampered byte anywhere from info0 to the ciphertext fails the MAC; the s
   automatic logon needs `S` open; N3 O5 (since decided (c)); N4 a `sudo -u` test (4.9.7).
 - Draft 4, 2026-12-21: the owner chose O5 (c). New section 4.9 (ClientWrap from [MS-BKRP], the backup record before
   any binding, recovery at logon and in the background, the controller's authentication, join/leave/key change, the
-  helper and its licence (O6), lab tests, steps); O7 (ship step 1 alone).
+  helper and its licence (O6), lab tests, steps); O7 decided by the owner: everything ships together.
 
 ## Sources
 
