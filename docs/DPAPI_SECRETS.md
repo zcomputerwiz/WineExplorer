@@ -407,7 +407,11 @@ keep a copy of each domain user's DPAPI master key that only a domain controller
   with `krb5_auth`: `KRB5CCNAME` from the PAM environment) or, later, the one the session keeps. **No `kinit` of our
   own** (D4): the module links no libkrb5, and the password is used once, for the KEK only. No cache means offline:
   the recovery service does it later. (If the lab shows an online stack that leaves no cache, that comes back to the
-  review.)
+  review.) Our join is a Winbind join and enables Debian's `winbind` PAM profile (`pam-auth-update --enable winbind`
+  in `wex-domain-join.sh`), whose auth line is `pam_winbind.so krb5_auth krb5_ccache_type=FILE cached_login`: a
+  ticket cache is made at every online logon and `KRB5CCNAME` is put in the PAM environment. The join keeps that
+  profile; a lab test checks the variable at `open_session`. Our module is an `Additional` auth entry of
+  `pam-auth-update`, so it runs after the primary block's success jump, as `pam_gnome_keyring` does.
 - **Who calls the helper:** the user's recovery service `wex-protect-recover.service` (systemd user unit) does all
   routine work: making the backup record when `S` is in the keyring, the first restore that makes it `active`
   (4.9.2), and recovery after a change elsewhere. The logon child calls the helper for one thing only: the emergency
