@@ -227,11 +227,8 @@ modtest() # module:test, arch, [suffix]: runs it, prints the failure count (-1: 
     [ -f "$e" ] || { echo "noexe" > "$H/mod/$d-$t-$a$sfx.res"; return; }
     flags=$(bl_rows | awk -v k="$dt" '$1 == k { for (i = 4; i <= NF; i++) printf "%s ", $i }')
     iv=WINETEST_INTERACTIVE=0; [[ " $flags" != *" inter "* ]] || iv=WINETEST_INTERACTIVE=1
-    # rpcrt4:server flakes (B2): warnings of the rpc channels and thread/process ids go to win.log, which is kept only when
-    # the failure count differs from the baseline (no repeat loops; -all everywhere else)
-    wd=-all; [ "$dt" != rpcrt4:server ] || wd=err+all,warn+rpc,warn+ncacn_np,+pid,+tid,+timestamp
     ru=; if [[ " $flags" == *" user "* ]]; then chown wextest: "$dir"; ru="runuser -u wextest -- env HOME=$dir"; fi
-    ( cd "$dir" && $ru env -u WAYLAND_DISPLAY -u XDG_RUNTIME_DIR $iv WINEPREFIX=$dir/pfx WINEDEBUG=$wd \
+    ( cd "$dir" && $ru env -u WAYLAND_DISPLAY -u XDG_RUNTIME_DIR $iv WINEPREFIX=$dir/pfx WINEDEBUG=-all \
         timeout 900 xvfb-run -a -s '-screen 0 1280x800x24' "$B/wine" "$e" "$t" > win.log 2>&1 ); rc=$?
     n=$(grep -a 'tests executed' "$dir/win.log" | tail -1 | sed -n 's/.*, \([0-9]*\) failures\{0,1\}).*/\1/p')
     echo "${n:--1} $rc" > "$H/mod/$d-$t-$a$sfx.res"
