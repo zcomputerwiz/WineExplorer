@@ -47,6 +47,22 @@ int wmain( int argc, WCHAR **argv )
 
     /* physical pixels, as the screenshots are */
     SetProcessDpiAwarenessContext( DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 );
+    if (argc >= 2 && !wcscmp( argv[1], L"settings" ))
+    {
+        /* every display device: its state flags and its current and registry modes (position and size) */
+        DISPLAY_DEVICEW dev = { sizeof(dev) };
+        DWORD i;
+        for (i = 0; EnumDisplayDevicesW( NULL, i, &dev, 0 ); i++)
+        {
+            DEVMODEW cur = { .dmSize = sizeof(cur) }, reg = { .dmSize = sizeof(reg) };
+            BOOL a = EnumDisplaySettingsW( dev.DeviceName, ENUM_CURRENT_SETTINGS, &cur );
+            BOOL b = EnumDisplaySettingsW( dev.DeviceName, ENUM_REGISTRY_SETTINGS, &reg );
+            printf( "%ls flags %#lx current %d at %ld,%ld %lux%lu registry %d at %ld,%ld %lux%lu\n", dev.DeviceName, dev.StateFlags,
+                    a, cur.dmPosition.x, cur.dmPosition.y, cur.dmPelsWidth, cur.dmPelsHeight,
+                    b, reg.dmPosition.x, reg.dmPosition.y, reg.dmPelsWidth, reg.dmPelsHeight );
+        }
+        return 0;
+    }
     if (argc >= 2 && !wcscmp( argv[1], L"monitors" ))
     {
         EnumDisplayMonitors( NULL, NULL, monitor_proc, 0 );

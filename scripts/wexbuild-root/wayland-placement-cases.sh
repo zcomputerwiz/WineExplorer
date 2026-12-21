@@ -490,6 +490,7 @@ elif [ "$CASE" = unplug ]; then
     echo "  outputs now: $(randr 2>&1 | grep -a '^[A-Z]' | tr '\n' ' ')"
     ctl tray-z >/dev/null 2>&1 && echo "PASS the shell answers after the unplug"
     echo "PASS-info layout after the unplug: $(WAYLAND_DISPLAY=wex-shell-0 wlr-randr 2>&1 | grep -a -i 'HEADLESS\|Position\|Scale\|current' | tr -s ' ' | tr '\n' ';' | cut -c1-300)"
+    echo "PASS-info display settings after the unplug: $(ctl settings | tr "\n" "|")"
     sleep 8; echo "PASS-info monitors 8 s later: $(ctl monitors | tr "\n" "|")"
     echo "PASS-info monitors after the unplug: $(ctl monitors | tr "\n" "|")"
     # BINT-35: the zones of the unplugged output (Wine's desktop-wide zone is anchored at an output) must still place windows
