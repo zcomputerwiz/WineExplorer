@@ -24,8 +24,10 @@
 #             output only and 1.5 times its HEADLESS-1 size; move it back: its HEADLESS-1 size again.
 # Sizes are checked within 15% or 24 px (foot's cells), positions within TOL px (default 10). COMP, W, OUT, PROBE,
 # CTL name the compositor, the build, the output directory, the probe and wex-winctl.exe.
-COMP=${COMP:-/root/wexcomp-dev/build/labwc}
-W=${W:-/root/WE-chrome/build/wow64}
+# no defaults for the build and compositor under test: a run on another branch's tree proves nothing (BINT-37)
+for v in W COMP; do
+    [ -n "${!v}" ] || { echo "refusing to run: $v is not set (W: the build under test, COMP: the compositor)"; exit 2; }
+done
 WINEPREFIX=${WINEPREFIX:-/root/pc-pfx}
 OUT=${OUT:-/root/pc-out}
 PROBE=${PROBE:-/root/scale-window-probe.exe}
