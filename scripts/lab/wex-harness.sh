@@ -289,7 +289,7 @@ if want modules; then
                 keepas "/var/tmp/wt$TAG-$d-$t-$a/win.log" "$d-$t-$a.first.log"
                 keepas "/var/tmp/wt$TAG-$d-$t-$a.rerun/win.log" "$d-$t-$a.rerun.log"
                 if [ "$dt" = rpcrt4:server ]; then   # the trace log is big: compressed, and its size said once
-                    echo "$dt $a: kept trace log $(stat -c %s "$K/$d-$t-$a.first.log" 2>/dev/null) bytes (first run), $(stat -c %s "$K/$d-$t-$a.rerun.log" 2>/dev/null) bytes (rerun)"
+                    echo "$dt $a: kept trace log $(stat -c %s "$K/$d-$t-$a.first.log" 2>/dev/null) bytes (first run), $(stat -c %s "$K/$d-$t-$a.rerun.log" 2>/dev/null) bytes (rerun); both are gzipped (.gz) once this step ends"
                 fi
                 # review F1: a lone rerun forgives a difference only when none of these hold
                 why=
