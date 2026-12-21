@@ -37,11 +37,13 @@
  */
 
 #include <windows.h>
+#include <winioctl.h>
 #include <appmodel.h>
 #include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cstdarg>
+#include <cstddef>
 #include <cstdlib>
 #include <cstdio>
 #include <cstring>
@@ -422,6 +424,60 @@ static bool exists_path(std::wstring const &path)
     return GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES;
 }
 
+static bool make_junction(std::wstring const &link, std::wstring const &target)
+{
+    struct junction_reparse_buffer
+    {
+        ULONG ReparseTag;
+        USHORT ReparseDataLength;
+        USHORT Reserved;
+        USHORT SubstituteNameOffset;
+        USHORT SubstituteNameLength;
+        USHORT PrintNameOffset;
+        USHORT PrintNameLength;
+        WCHAR PathBuffer[1];
+    };
+    std::wstring subst = L"\\??\\" + target;
+    size_t subst_bytes = subst.size() * sizeof(WCHAR);
+    size_t print_bytes = target.size() * sizeof(WCHAR);
+    size_t path_bytes = subst_bytes + sizeof(WCHAR) + print_bytes + sizeof(WCHAR);
+    size_t header_bytes = offsetof(junction_reparse_buffer, SubstituteNameOffset);
+    size_t data_bytes = (offsetof(junction_reparse_buffer, PathBuffer) - header_bytes) + path_bytes;
+    size_t total_bytes = header_bytes + data_bytes;
+    if (total_bytes > 16 * 1024)
+    {
+        SetLastError(ERROR_FILENAME_EXCED_RANGE);
+        return false;
+    }
+
+    std::vector<BYTE> raw(total_bytes, 0);
+    auto *buf = reinterpret_cast<junction_reparse_buffer *>(raw.data());
+    buf->ReparseTag = IO_REPARSE_TAG_MOUNT_POINT;
+    buf->ReparseDataLength = (USHORT)data_bytes;
+    buf->Reserved = 0;
+    buf->SubstituteNameOffset = 0;
+    buf->SubstituteNameLength = (USHORT)subst_bytes;
+    buf->PrintNameOffset = (USHORT)(subst_bytes + sizeof(WCHAR));
+    buf->PrintNameLength = (USHORT)print_bytes;
+    std::memcpy(buf->PathBuffer, subst.c_str(), subst_bytes + sizeof(WCHAR));
+    std::memcpy(reinterpret_cast<BYTE *>(buf->PathBuffer) + buf->PrintNameOffset,
+                target.c_str(), print_bytes + sizeof(WCHAR));
+
+    if (!CreateDirectoryW(link.c_str(), nullptr))
+        return false;
+    HANDLE dir = CreateFileW(link.c_str(), GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr,
+                             OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS, nullptr);
+    if (dir == INVALID_HANDLE_VALUE)
+        return false;
+    DWORD returned = 0;
+    BOOL ok = DeviceIoControl(dir, FSCTL_SET_REPARSE_POINT, raw.data(), (DWORD)total_bytes, nullptr, 0, &returned, nullptr);
+    DWORD err = ok ? ERROR_SUCCESS : GetLastError();
+    CloseHandle(dir);
+    if (!ok)
+        SetLastError(err);
+    return ok != FALSE;
+}
+
 /* MapChanged events seen by run_appdata, from whichever thread raises them */
 static std::mutex map_log_mutex;
 static std::vector<std::string> map_log_events;
@@ -634,9 +690,52 @@ static void run_appdata()
     /* ClearAsync(Local) removes the local files and settings of the package */
     if (runs >= 1)
     {
+        std::wstring target_dir = std::wstring(data.TemporaryFolder().Path()) + L"\\u1_link_target";
+        std::wstring target_file = target_dir + L"\\keep.txt";
+        std::wstring link_dir = local_path + L"\\linked";
+        std::wstring link_file = link_dir + L"\\keep.txt";
+
+        if (!CreateDirectoryW(target_dir.c_str(), nullptr) && GetLastError() != ERROR_ALREADY_EXISTS)
+            info("link target CreateDirectoryW failed err %lu", (unsigned long)GetLastError());
+        HANDLE keep = CreateFileW(target_file.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (keep != INVALID_HANDLE_VALUE)
+        {
+            static char const content[] = "keep";
+            DWORD written = 0;
+            WriteFile(keep, content, sizeof(content) - 1, &written, nullptr);
+            CloseHandle(keep);
+        }
+        else
+            info("link target CreateFileW failed err %lu", (unsigned long)GetLastError());
+
+        bool linked = make_junction(link_dir, target_dir);
+        if (linked)
+            info("junction target file visible through link before clear: %d",
+                 GetFileAttributesW(link_file.c_str()) != INVALID_FILE_ATTRIBUTES ? 1 : 0);
+        else
+        {
+            DWORD err = GetLastError();
+            RemoveDirectoryW(link_dir.c_str());
+            info("make_junction failed err %lu; link case skipped", (unsigned long)err);
+        }
+
         data.ClearAsync(ApplicationDataLocality::Local).get();
         check("clear_removes_local_files", !exists_path(local_path + L"\\hello.txt") && exists_path(local_path));
         check("clear_removes_local_settings", data.LocalSettings().Values().Size() == 0);
+
+        if (linked)
+        {
+            bool target_exists = exists_path(target_file);
+            bool link_exists = exists_path(link_dir);
+            info("after clear: target file exists: %d, link exists: %d", target_exists ? 1 : 0, link_exists ? 1 : 0);
+            check("clear_keeps_a_junction_targets_files", target_exists);
+            check("clear_removes_the_junction", !link_exists);
+        }
+
+        if (exists_path(link_dir))
+            RemoveDirectoryW(link_dir.c_str());
+        DeleteFileW(target_file.c_str());
+        RemoveDirectoryW(target_dir.c_str());
     }
     put("READY");
     put("Uninitialize");

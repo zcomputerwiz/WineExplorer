@@ -112,6 +112,14 @@ on Windows 11 build 26300, x64 and x86. What Windows does:
 Wine (`windows.storage.applicationdata`, 2026-12-15): the same, all checks on x64 and x86 with
 `run-wine-lifecycle.sh`. One difference no check covers: Wine gives the same `LocalSettings` object twice.
 
+### ClearAsync and a junction (measured on Windows, passes on Wine from 4e6d1dab)
+
+2026-12-21, the second run: a junction `LocalState\linked` to `TempState\u1_link_target`, which holds `keep.txt`, is
+made before `ClearAsync(Local)`; both are the package's own test folders. Windows 11 build 26300, x64 and x86: the
+junction is removed and `keep.txt` is still there (2 more checks, 41 in the second run). Wine before 4e6d1dab went
+into the junction and deleted `keep.txt` (the check fails); from 4e6d1dab it removes the link only (both checks pass,
+x64 and x86). If the junction cannot be made the two checks are left out and the run fails on their absence.
+
 ## StorageFolder, StorageFile and FileIO (U1.5, measured on Windows, passes on Wine)
 
 2026-11-13, application `ViewStorage` (run with `run-mode.ps1 -Mode storage`): 59 checks pass on Windows 11 (list in

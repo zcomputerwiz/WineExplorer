@@ -1,8 +1,10 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Copyright 2026 WineExplorer contributors
-# The checks of view.exe application ViewAppdata, run 2 of 2 in one installation (Windows 11 build 26300, 2026-11-13). MapChanged checks: Windows 11 build 26300, x64 and x86, 2026-12-15.
+# The checks of view.exe application ViewAppdata, run 2 of 2 in one installation (Windows 11 build 26300, 2026-11-13). MapChanged checks: Windows 11 build 26300, x64 and x86, 2026-12-15. Junction checks of ClearAsync: Windows 11 build 26300, x64 and x86, 2026-12-21.
+PASS clear_keeps_a_junction_targets_files
 PASS clear_removes_local_files
 PASS clear_removes_local_settings
+PASS clear_removes_the_junction
 PASS composite_mapchanged_can_be_added
 PASS composite_mapchanged_clear_raises_one_event_per_item_and_one_more
 PASS composite_mapchanged_insert_raises_one_event
