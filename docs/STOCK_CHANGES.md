@@ -11614,8 +11614,10 @@ D1), d6e0ab75 (a user's server answers too), 282d89d5 (comment). Design: [SID_TO
   that moment (`show_foreground_activation`). A window that becomes active in a thread that is not the foreground one keeps its place
   and tells the taskbar nothing, as on Windows 10 (`scripts/probes/minimize-probe.c`, runs m1 and m5). There is no raise with no
   foreground window either.
-- `dlls/win32u/ntuser_private.h`: a per-thread `active_in_background` marker. When such a window comes to the front later it is
+- `dlls/win32u/ntuser_private.h`: a per-thread `active_in_background` marker (the window's full handle). When such a window comes to the front later it is
   already the active one of its thread; `set_active_window` then raises it and posts 0x8004 once. This late part is not measured on
   Windows. Activating the window in front again does neither.
 - Test: `user32:win` `test_activation_raise` (same thread, another thread, another process, a click).
+- Known limit: with attached threads, when one thread activates the window in the background and the other brings it to the front,
+  there is no late raise and no 0x8004 (the marker belongs to the first thread).
 - Known difference left: Windows sends the newly active background window a WM_WINDOWPOSCHANGING with flags 0x3; Wine sends none.
