@@ -29,6 +29,12 @@ A UWP launch passes no command line: the activated application id selects the mo
   registration (`../u1_0/register-wine.py`), the same activations, the same comparison.
 * `expected-*.txt` are what Windows 11 produced.
 
+* For a batch: `make-fixture.ps1 -OutTar FILE` packs the built files of both architectures (view.exe, the launcher,
+  `build\payload`) with their hashes and the hashes of their sources; `run-fixture.sh WINE_BUILD FIXTURE_DIR RESULTS`
+  on the runner checks that the unpacked fixture was built from the tree's sources and runs `run-wine-lifecycle.sh`
+  (about 90 s for both architectures). Exit 2 means the checks did not run (no fixture, a damaged or a stale one, a
+  missing payload): after a change of `view.cpp`, `plm.cpp` or the launcher the fixture must be made again.
+
 ## Evidence
 
 2026-11-12. Windows 11 Pro build 26300 (x64 host, x86 package under WoW64), MSVC 19.44, SDK 10.0.26100.0, signed with
