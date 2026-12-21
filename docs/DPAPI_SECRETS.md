@@ -446,15 +446,30 @@ keep a copy of each domain user's DPAPI master key that only a domain controller
   - (b) Our own C client: SMB2 with Kerberos (libsmb2, LGPL-2.1) plus a DCE/RPC bind with Kerberos packet privacy
     (MIT krb5 GSSAPI) and the one `BackuprKey` call. GPL-2.0-or-later, no new licence, but several times the code
     and the riskiest part (RPC sealing) is ours.
-  **Recommend (a)** for now, proposed openly here: the GPL-3.0 part is one separate helper; (b) stays possible later
-  without changing the file format.
+  **Decided (a)** (O6). Conditions (the orchestrator's, from the owner's 2026-12-09 rule that GPL-3.0 code may be
+  reused, preferably in a standalone program):
+  - `wex-bkrp` is a program of its own, run with `execve` and a pipe; nothing imports it, and it holds no
+    GPL-2.0-only code.
+  - It carries a GPL-3.0-or-later header, has an entry in `LICENSE.md`, and the GPL-3.0 text ships with it.
+  - It and `python3-samba` are needed only on joined computers. Our join (`wex-domain-join.sh`) is a Winbind join
+    and already requires `samba`, which only *recommends* `python3-samba` (Debian 13 backports, 4.24.7; `winbind`,
+    `sssd`, `realmd`, `adcli` do not pull it in). So `python3-samba` is added to the join's package list (installed
+    with the join's packages, not in the base image), and `wex-bkrp` ships in the same optional package as the join
+    tools.
+  - The part run by root only fetches the public key (`RETRIEVE_BACKUP_KEY_GUID`): it takes no input from any user
+    (the domain and the controller come from the join's own state), and what the controller returns is checked
+    strictly (4.9.3: a size limit, DER parse, key type and size, GUID, CN, self-signature) before anything is
+    written; nothing a user wrote is read by it.
+  (b) stays possible later without changing the file format.
 - The wrap itself (RSA PKCS#1 v1.5 with the cached key, AES or 3DES of the access check, SHA-512 or SHA-1) is local
   and runs in the same helper.
 
 #### 4.9.7 Tests in a lab (throwaway accounts and data only)
 
-A Samba AD DC of our own on wexgpo3 (a container or network namespace there, not the GPO session's lab, not wexgpo),
-one or two client prefixes joined to it:
+A Samba AD DC of our own on wexgpo3 (a container or network namespace there, off the network the other labs use,
+not the GPO session's lab, not wexgpo; throwaway domain, names and accounts; the timing lock taken as a shared user),
+one or two client prefixes joined to it. The same lab also runs the suite's `dom_logon` against B302 (domain
+accounts get their `ProfileList` entry only from `wex-domain-admit-pam.sh`):
 1. the public key fetched, checked and cached; a self-made certificate with a wrong CN or key size refused;
 2. a backup record made, pending until its first restore, then active; which version Samba restores (2, 3);
 3. a domain user's password changed on another computer (`samba-tool user password` from a second client): the next
@@ -525,9 +540,9 @@ reachable from services, `ssh` logons or session 0), O4.
 - **O5, domain accounts: decided (c)** by the owner, 2026-12-21: "Build recovery first". The MS-BKRP
   `domain-backup` protector comes first; binding ships for local and domain accounts together with it (4.9, steps in
   4.9.8).
-- **O6, the MS-BKRP client (new with O5 = c).** (a) A separate helper on Samba's client bindings, GPL-3.0-or-later as
-  a program of its own, everything else stays GPL-2.0-or-later; (b) our own C client, GPL-2.0-or-later, several times
-  the work. **Recommend (a)** (4.9.6).
+- **O6, the MS-BKRP client: (a)**, a separate helper on Samba's client bindings, GPL-3.0-or-later as a program of its
+  own, everything else GPL-2.0-or-later; covered by the owner's 2026-12-09 rule on GPL-3.0 reuse (orchestrator,
+  2026-12-21), with the conditions of 4.9.6.
 - **O7, shipping step 1 alone: decided no** by the owner, 2026-12-21: "Ship all together". The new format, recovery
   and binding reach users in one release (4.9.8).
 - **O2, another account's token in a user's uid** (over-the-shoulder Alice in Bob's server, a user impersonating
