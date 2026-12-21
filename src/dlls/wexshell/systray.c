@@ -572,6 +572,11 @@ static POINT get_icon_pos( struct icon *icon )
 #define IDT_ICON_AGING 9996
 static BOOL taskbar_hidden;
 static BOOL tray_polling;
+/* the foreground window is a full-screen window on the taskbar's monitor: the taskbar is not topmost, below it (as Windows
+ * does, and the compositor then lets an opaque full-screen window be scanned out); the window it is below */
+static BOOL fullscreen_app;
+static HWND fullscreen_hwnd;
+#define WM_TRAY_FSCHECK (WM_APP + 33)
 
 static void update_tray_timer(void)
 {
@@ -655,7 +660,7 @@ static void position_taskbar(void)
 
     appbar_publish_reservation(tray_window, ABE_BOTTOM, (s->autohide || !s->always_on_top) ? 0 : total);
     SetWindowPos( tray_window, (s->always_on_top || s->autohide) ? HWND_TOPMOST : HWND_NOTOPMOST, 0, y,
-                  tray_width, total, SWP_NOACTIVATE | SWP_SHOWWINDOW | SWP_NOCOPYBITS );
+                  tray_width, total, SWP_NOACTIVATE | SWP_SHOWWINDOW | SWP_NOCOPYBITS | (fullscreen_app ? SWP_NOZORDER : 0) );
     /* Off-screen auto-hide pixels cannot be reused when the tray is revealed. */
     RedrawWindow( tray_window, NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN | RDW_UPDATENOW );
     if (SystemParametersInfoW( SPI_GETWORKAREA, 0, &current, 0 ) && !EqualRect( &current, &work ))
@@ -683,6 +688,80 @@ static void autohide_tick(void)
         taskbar_hidden = TRUE;
         position_taskbar();
     }
+}
+
+/* A window that is not the desktop, the shell, the taskbar or a menu of it */
+static BOOL is_shell_window(HWND hwnd)
+{
+    WCHAR name[32];
+
+    if (hwnd == GetDesktopWindow() || hwnd == GetShellWindow() || GetAncestor( hwnd, GA_ROOT ) == tray_window) return TRUE;
+    if (!GetClassNameW( hwnd, name, ARRAY_SIZE(name) )) return FALSE;
+    return !wcscmp( name, L"Progman" ) || !wcscmp( name, L"WorkerW" ) || !wcscmp( name, L"Shell_TrayWnd" ) ||
+           !wcscmp( name, L"#32768" );
+}
+
+/* Windows' rule (ReactOS traywnd.cpp, HSHELL_RUDEAPPACTIVATED): only the foreground window counts, only when it is visible, not
+ * minimized, not the shell, and covers the taskbar's monitor. The taskbar then drops its topmost status and goes below that
+ * window, and the appbars hear ABN_FULLSCREENAPP(TRUE); any other foreground window (Alt+Tab, the Win key, Start), or the
+ * window leaving the monitor, puts it back on top (FALSE). Called on every event that can change it, the restore first. */
+static void update_fullscreen_app(void)
+{
+    HWND foreground = GetForegroundWindow();
+    BOOL on = FALSE;
+
+    if (!enable_taskbar || !tray_window) return;
+    if (foreground && IsWindowVisible( foreground ) && !IsIconic( foreground ) && !is_shell_window( foreground ) &&
+        !startmenu_view_is_open())
+    {
+        HMONITOR monitor;
+        on = wex_window_covers_monitor( foreground, &monitor ) &&
+             monitor == MonitorFromWindow( tray_window, MONITOR_DEFAULTTONEAREST );
+    }
+    if (on == fullscreen_app && (!on || foreground == fullscreen_hwnd)) return;
+    TRACE( "full-screen app %d (window %p, was %d %p)\n", on, foreground, fullscreen_app, fullscreen_hwnd );
+    if (on)
+    {
+        /* the property first: the driver reads it with the z-order change below */
+        SetPropW( tray_window, WEX_WAYLAND_NOTOPMOST_PROP, (HANDLE)1 );
+        fullscreen_app = TRUE;
+        fullscreen_hwnd = foreground;
+        SetWindowPos( tray_window, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE );
+        /* HWND_NOTOPMOST is the top of the non-topmost band: below the full-screen window, whether it is topmost or not */
+        if (!(GetWindowLongW( foreground, GWL_EXSTYLE ) & WS_EX_TOPMOST))
+            SetWindowPos( tray_window, foreground, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE );
+    }
+    else
+    {
+        TASKBAR_SETTINGS *s = taskbar_settings_get();
+
+        RemovePropW( tray_window, WEX_WAYLAND_NOTOPMOST_PROP );
+        fullscreen_app = FALSE;
+        fullscreen_hwnd = NULL;
+        SetWindowPos( tray_window, (s->always_on_top || s->autohide) ? HWND_TOPMOST : HWND_NOTOPMOST, 0, 0, 0, 0,
+                      SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE );
+    }
+    appbar_notify_fullscreen( on );
+}
+
+static void CALLBACK fullscreen_event( HWINEVENTHOOK hook, DWORD event, HWND hwnd, LONG object, LONG child,
+                                       DWORD thread, DWORD time )
+{
+    switch (event)
+    {
+    case EVENT_SYSTEM_FOREGROUND:
+    case EVENT_SYSTEM_MINIMIZESTART:
+    case EVENT_SYSTEM_MINIMIZEEND:
+        break;
+    case EVENT_OBJECT_LOCATIONCHANGE:   /* carets and cursors fire it too */
+    case EVENT_OBJECT_HIDE:
+    case EVENT_OBJECT_DESTROY:
+        if (object != OBJID_WINDOW || child != CHILDID_SELF || (hwnd != GetForegroundWindow() && hwnd != fullscreen_hwnd)) return;
+        break;
+    default:
+        return;
+    }
+    if (tray_window) PostMessageW( tray_window, WM_TRAY_FSCHECK, 0, 0 );
 }
 
 static void update_tray_layout(void);
@@ -2173,9 +2252,14 @@ static LRESULT WINAPI shell_traywnd_proc( HWND hwnd, UINT msg, WPARAM wparam, LP
     }
 
     case WM_DISPLAYCHANGE:
+        update_fullscreen_app();
         if (!enable_taskbar && (!show_systray || !nb_displayed)) do_hide_systray();
         else do_show_systray();
         break;
+
+    case WM_TRAY_FSCHECK:
+        update_fullscreen_app();
+        return 0;
 
     case WM_DPICHANGED:
     {
@@ -2625,6 +2709,13 @@ void initialize_systray( BOOL arg_using_root, BOOL arg_enable_shell, BOOL arg_sh
     {
         ERR( "Could not create tray window\n" );
         return;
+    }
+
+    if (enable_taskbar)
+    {
+        SetWinEventHook( EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, NULL, fullscreen_event, 0, 0, WINEVENT_OUTOFCONTEXT );
+        SetWinEventHook( EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MINIMIZEEND, NULL, fullscreen_event, 0, 0, WINEVENT_OUTOFCONTEXT );
+        SetWinEventHook( EVENT_OBJECT_DESTROY, EVENT_OBJECT_LOCATIONCHANGE, NULL, fullscreen_event, 0, 0, WINEVENT_OUTOFCONTEXT );
     }
 
     /* waylanddpi: start at the DPI of the taskbar's monitor; WM_DPICHANGED follows changes */
