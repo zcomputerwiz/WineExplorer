@@ -24,6 +24,11 @@
  * thread's active window, the messages and the shell hook are logged.
  * The probe creates all windows it acts on; of any other window it prints the class name only.
  *
+ * Build it without a console (-mwindows): the console window of a console program is a window behind the test window, and
+ * Windows activated it in the rows that want nothing behind (run of 8fba9f89). Start it from Explorer, or by "start" with every
+ * console minimized; each row lists the class of every visible window that is not the probe's.
+ *   x86_64-w64-mingw32-gcc -O2 -mwindows -o minimize-probe.exe minimize-probe.c -luser32
+ *
  * usage: minimize-probe.exe [--background] [logfile]      --background: the background-thread rows only
  *              (default minimize-probe.log, next to the program)
  * The helper program is this executable run as "minimize-probe.exe --bg ordinary|tool", which makes one window and waits.
@@ -147,6 +152,28 @@ static HWND make_window( const char *name, DWORD style, DWORD ex, HWND owner, in
     return hwnd;
 }
 
+static BOOL CALLBACK list_foreign( HWND hwnd, LPARAM count )
+{
+    char c[64] = "";
+    LONG style = GetWindowLongW( hwnd, GWL_STYLE );
+
+    GetClassNameA( hwnd, c, sizeof(c) );
+    if (!(style & WS_VISIBLE) || !strcmp( c, "minprobe" )) return TRUE;
+    out( "%s %s%s%s", *(int *)count ? "," : "", c, style & WS_MINIMIZE ? " (minimized)" : "", style & WS_DISABLED ? " (disabled)" : "" );
+    ++*(int *)count;
+    if (!strcmp( c, "ConsoleWindowClass" ) || !strcmp( c, "CASCADIA_HOSTING_WINDOW_CLASS" ))
+        if (!(style & WS_MINIMIZE)) out( " <- NOTE a console that is not minimized: nothing-behind rows are not valid" );
+    return TRUE;
+}
+
+static void list_windows(void)
+{
+    int count = 0;
+    out( "  visible windows that are not the probe's, from the top:" );
+    EnumWindows( list_foreign, (LPARAM)&count );
+    out( "%s\n", count ? "" : " none" );
+}
+
 static void force_foreground( HWND hwnd )
 {
     /* a program may not always take the foreground; the Alt key press is the usual way past it */
@@ -179,6 +206,7 @@ static void row( const char *name, const char *bg, BOOL owned, BOOL syscmd )
     pump( 300 );
     force_foreground( test );
     hook_count = 0;
+    list_windows();
     snapshot( "before", test );
     if (GetForegroundWindow() != test) out( "  NOTE: the test window is not the foreground window; the row is not valid\n" );
 
@@ -246,6 +274,7 @@ static void owner_row( BOOL owner_active, UINT cmd, const char *name, BOOL swall
     force_foreground( first );
     hook_count = 0;
     msg_count = 0;
+    list_windows();
     state( "before" );
     if (GetForegroundWindow() != first || GetActiveWindow() != first)
         out( "  NOTE: the window to be active first is not active and foreground; the row is not valid\n" );
