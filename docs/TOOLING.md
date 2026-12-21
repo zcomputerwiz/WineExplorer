@@ -798,7 +798,7 @@ steps says PARTIAL and is the way to rerun what failed):
 | `mode1` | composition on: reduced (the drawing sections and stages, UEFI, on mode0's build) or full (as mode0) | `WEX_HARNESS_MODE1=auto\|reduced\|full\|off` |
 | `static` | the python unittest files that need no build | the lists in the script |
 | `modules` | Wine tests on the batch build, both architectures, against the baseline file | `WEX_HARNESS_MODTESTS=auto\|all`, `WEX_HARNESS_JOBS` |
-| `appsvc` | app-service fixtures: broker, client, packaged, wexappx, XAML | |
+| `appsvc` | app-service fixtures: broker, client, packaged, wexappx, XAML; the U1.1 fixture (`tests/uwp/u1_1/run-fixture.sh`, about 90 s) from `/root/u11-fx`, the unpacked tar of `make-fixture.ps1` on the host: made again after a change of `view.cpp`, `plm.cpp` or the launcher, else the step fails with "did not run" | |
 | `bint` | the Wayland frame rounding sweep (BINT-7) and its regression check | |
 | `x11fx` | the X11 composer's pixels against `/root/x11fx-golden`, 0 pixels of difference | `WEX_X11FX_BLESS=1` |
 | `wexcomp` | wexcomp's own tests at the commit REV pins | |

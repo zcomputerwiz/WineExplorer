@@ -26,7 +26,7 @@
 #            as flaky only when the rerun matches, the batch run had a summary, the batch does not change the
 #            module, and the test was not flaky in the last two batches (/var/tmp/wex-batch/flaky-history.txt).
 #            A changed module with tests but no baseline row fails the batch until it has one.
-#   appsvc   the app-service fixtures (broker, client, packaged, wexappx, XAML)
+#   appsvc   the app-service fixtures (broker, client, packaged, wexappx, XAML) and the U1.1 fixture from /root/u11-fx
 #   bint     the Wayland frame rounding sweep (BINT-7)
 #   x11fx    the X11 composer's pixels against the pinned reference /root/x11fx-golden, made by hand from a shipped
 #            batch's picture (WEX_X11FX_BLESS=1 replaces it with this run's picture after a deliberate change)
@@ -345,7 +345,17 @@ if want appsvc; then
       flock -o -s /mnt/wsl/wex-timing.lock env -u WAYLAND_DISPLAY xvfb-run -a bash "$FX/test-wexappx.sh" $B "$FX" "$X/wx-res" > "$X/wx.log" 2>&1; ok wexappx $?
       grep -a 'FAIL' "$X/wx.log" | head -6 | cut -c1-200
       ( cd "$R" && env -u WAYLAND_DISPLAY xvfb-run -a bash tests/uwp/appservice/xaml/run-wine.sh $B /root/xbgfx /mnt/d/WSL/wex-iso/component-cache/uwp-xaml "$X/xaml-run" > "$X/xaml.log" 2>&1 ); ok xaml $?
-      grep -a -E '^(PASS|FAIL)|overall=' "$X/xaml.log" | head -12 | cut -c1-200 )
+      grep -a -E '^(PASS|FAIL)|overall=' "$X/xaml.log" | head -12 | cut -c1-200
+      # the U1.1 fixture (lifecycle, package API, application data, storage, resources). view.exe is built on the
+      # Windows host: /root/u11-fx is the unpacked tar of tests/uwp/u1_1/make-fixture.ps1. Status 2: the checks did
+      # not run (no fixture, a stale or damaged one, a tree without the runner), which fails the batch as well.
+      if [ -f "$R/tests/uwp/u1_1/run-fixture.sh" ]; then
+          flock -o -s /mnt/wsl/wex-timing.lock bash "$R/tests/uwp/u1_1/run-fixture.sh" $B /root/u11-fx "$X/u11-res" > "$X/u11.log" 2>&1; rc=$?
+      else
+          echo "u1_1 fixture NOT RUN: no tests/uwp/u1_1/run-fixture.sh in this tree" > "$X/u11.log"; rc=2
+      fi
+      grep -a -E 'NOT RUN|FAIL|no result|^u1_1 fixture' "$X/u11.log" | head -14 | cut -c1-200
+      if [ $rc = 2 ]; then ok "u1_1 fixture did not run" $rc; else ok "u1_1 fixture" $rc; fi )
     cp "$X/broker-run/summary.txt" "$L/$TAG-broker-summary.txt" 2>/dev/null; cp "$X/client-run/summary.txt" "$L/$TAG-client-summary.txt" 2>/dev/null
     while read -r line; do fail "appsvc $line; logs in $X"; done < "$rcs"
 fi
