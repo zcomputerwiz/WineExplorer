@@ -590,12 +590,13 @@ elif [ "$CASE" = fs-table ]; then
     row() {   # row TAG WHO COMMAND EXPECTED
         local tag=$1 who=$2 cmd=$3 want=$4 got dir before
         rm -rf $TW $TW2; mkdir -p $TW $TW2
-        env WAYLAND_DISPLAY=wex-shell-0 ./wine /root/fs-twowin.exe "Z:$TW" >/dev/null 2>&1 &
+        # the other program first: the full-screen program, started last, takes the foreground with its new window (a program in the
+        # background cannot take it from another, on Windows neither) and the taskbar goes below it
         env WAYLAND_DISPLAY=wex-shell-0 ./wine /root/fs-twowin.exe "Z:$TW2" other >/dev/null 2>&1 &
+        sleep 4
+        env WAYLAND_DISPLAY=wex-shell-0 ./wine /root/fs-twowin.exe "Z:$TW" >/dev/null 2>&1 &
         sleep 6
-        # the program takes the foreground itself once more when its window is not the first one yet (the driver raises it on its
-        # own thread: a start-up race, not the rule under test)
-        for n in 1 2 3 4 5 6; do [ "$(state)" = notopmost ] && break; [ $n = 3 ] && touch $TW/full; sleep 1; done
+        for n in 1 2 3 4 5 6; do [ "$(state)" = notopmost ] && break; sleep 1; done
         got=$(state); before=$got; [ "$got" = notopmost ] || echo "  (row $tag: the taskbar is $got before the action, not lowered)"
         case "$who" in main) dir=$TW;; other) dir=$TW2;; esac
         for c in $cmd; do touch $dir/$c; sleep 2; done
@@ -617,6 +618,17 @@ elif [ "$CASE" = fs-table ]; then
     row 28-second-full      main  "cover-full2"           lowered
     row 31-pure-move        main  "move"                  same
     row 33-activate-then-up other "second raise"          lowered
+elif [ "$CASE" = desk-click ]; then
+    # a click on the desktop (the view takes the foreground) must leave the program windows above it: once activation raises a
+    # window, the desktop view has to stay at the bottom (BINT-37)
+    TW=/root/fs-twowin; rm -rf $TW; mkdir -p $TW
+    x86_64-w64-mingw32-gcc -municode -mconsole -O2 -o /root/fs-twowin.exe "$(dirname "$0")/../fs-twowin.c" -luser32 -lgdi32 || RC=1
+    env WAYLAND_DISPLAY=wex-shell-0 ./wine /root/fs-twowin.exe "Z:$TW" >/dev/null 2>&1 &
+    sleep 6
+    got=$(ctl desk-click)
+    case "$got" in desk-below*) echo "PASS the desktop view stays below the program's windows after a desktop click ($got)";;
+                   *) RC=1; echo "FAIL the desktop view came above the program's windows after a desktop click ($got)";; esac
+    touch $TW/quit; sleep 1
 elif [ "$CASE" = fstaskbar ]; then
     # BINT-26 follow-up (bint31): the taskbar is not topmost and below a hosted full-screen window, and topmost again as soon as
     # another window (here the taskbar itself, as the Win key and the Start button do) or nothing full screen is in front.

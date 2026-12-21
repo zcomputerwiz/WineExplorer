@@ -123,6 +123,24 @@ int wmain( int argc, WCHAR **argv )
         if (tray) PostMessageW( tray, WM_SETTINGCHANGE, 0, 0 );
         return tray ? 0 : 1;
     }
+    if (argc >= 2 && !wcscmp( argv[1], L"desk-click" ))
+    {
+        /* a click on the desktop activates the desktop view: it must stay below every program window (a raise on activation must
+         * not bring it up). Prints "desk-below N" (N visible program windows above it, or "desk-top" when none). */
+        HWND view = FindWindowW( L"SHELLDLL_DefView", NULL ), w;
+        unsigned int above = 0;
+        if (!view) { printf( "desk none\n" ); return 1; }
+        SetForegroundWindow( view );
+        Sleep( 700 );
+        for (w = GetTopWindow( NULL ); w && w != view; w = GetWindow( w, GW_HWNDNEXT ))
+        {
+            WCHAR cls[64] = L"";
+            GetClassNameW( w, cls, 64 );
+            if (IsWindowVisible( w ) && !(GetWindowLongW( w, GWL_EXSTYLE ) & WS_EX_TOOLWINDOW) && !wcscmp( cls, L"fs_twowin" )) above++;
+        }
+        if (above) printf( "desk-below %u\n", above ); else printf( "desk-top\n" );
+        return 0;
+    }
     if (argc >= 2 && !wcscmp( argv[1], L"tray-fsdump" ))
     {
         /* the taskbar's ring of full-screen evaluations (BINT-37), written by the shell on the private message and printed here */
@@ -231,8 +249,16 @@ int wmain( int argc, WCHAR **argv )
     else if (!wcscmp( argv[2], L"switch" ))
     {
         /* as Alt+Tab does: the window gets the foreground from another process */
+        unsigned int before = 0, after = 0;
+        HWND w;
+        for (w = GetWindow( hwnd, GW_HWNDPREV ); w; w = GetWindow( w, GW_HWNDPREV ))
+            if (IsWindowVisible( w ) && !(GetWindowLongW( w, GWL_EXSTYLE ) & WS_EX_TOPMOST)) before++;
         SwitchToThisWindow( hwnd, TRUE );
         Sleep( 700 );
+        for (w = GetWindow( hwnd, GW_HWNDPREV ); w; w = GetWindow( w, GW_HWNDPREV ))
+            if (IsWindowVisible( w ) && !(GetWindowLongW( w, GWL_EXSTYLE ) & WS_EX_TOPMOST)) after++;
+        printf( "switch: visible non-topmost windows above the target: before %u, after %u, foreground %s\n", before, after,
+                GetForegroundWindow() == hwnd ? "target" : "other" );
         return 0;
     }
     else if (!wcscmp( argv[2], L"exstyle" ))

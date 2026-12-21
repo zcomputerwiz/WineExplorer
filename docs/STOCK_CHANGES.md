@@ -11575,8 +11575,23 @@ D1), d6e0ab75 (a user's server answers too), 282d89d5 (comment). Design: [SID_TO
   (53/54) when a visible, not iconic, caption-less top-level window starts or stops containing its monitor (a
   `WIN_FULLSCREEN_CANDIDATE` flag, evaluated at set_window_pos, a style change and destroy; DESTROYED goes before EXIT).
   Not done: MONITORCHANGED when a window moves to another monitor (unmeasured; needs a two-display VM).
-- `dlls/win32u/input.c`: an activation also posts HSHELL_RUDEAPPACTIVATED (0x8004), always.
+- `dlls/win32u/input.c`: an activation also posts HSHELL_RUDEAPPACTIVATED (0x8004), always, after the activation raise
+  (next section).
 - `dlls/user32/hook.c`: the stale HSHELL table comment.
 - Test: `user32:win` `test_shell_hook_notifications` (create/show/hide/show/destroy for an unowned, a tool, an owned and an
   owned-APPWINDOW window; destroy while hidden; the activation code). Branch `claude/bint37-shellhook`.
 - Evidence: Windows 10 19045 probes a5-a15 (orchestrator, `appbar-probe`).
+
+## win32u: a window that becomes active is raised (BINT-37, `claude/activate-raise`)
+
+- `dlls/win32u/input.c`: `set_active_window` raises a top-level window that becomes active (`HWND_TOP`, `SWP_NOSIZE|SWP_NOMOVE`,
+  after `WM_QUERYNEWPALETTE` and before `WM_ACTIVATEAPP`, as Windows does), but only when a visible window of its band is above it
+  (`needs_activation_raise`: otherwise nothing changes and no extra `WM_WINDOWPOSCHANGING` is sent). Before, only
+  SetWindowPos/ShowWindow raised, so SetActiveWindow, SetForegroundWindow, SetFocus on a top-level window and driver
+  activation left the activated window below others.
+- `dlls/win32u/ntuser_private.h`, `window.c`: a per-thread `activating` marker keeps that SetWindowPos from activating the
+  window a second time (no new SWP bit).
+- Test: `user32:win` `test_hide_window`: the owned-window order passes, its todo is dropped. `user32:msg`, `input`, `dialog`,
+  `menu` unchanged against the pin (lab, both architectures). Not done: `msg.c` SetActiveWindowSeq3/4 did not change in the lab
+  (no window manager), so their todo stays.
+- The desktop view keeps itself at the bottom (`desktop_view.c`, `WM_WINDOWPOSCHANGING`); `CASE=desk-click` checks it.

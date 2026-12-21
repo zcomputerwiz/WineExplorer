@@ -739,6 +739,7 @@ struct fs_walk
     int skipped;        /* windows skipped before it (hidden, iconic, tool, shell, other monitor, topmost not covering) */
     int trigger_pos;    /* the trigger window's place in the z-order, -1 when it is not there */
     DWORD first_tid, first_pid;
+    LONG first_ex, trigger_ex;   /* extended styles (topmost, tool) of the first window and of the trigger window */
 };
 
 struct fs_eval
@@ -767,15 +768,17 @@ static void fullscreen_walk( HWND trigger, struct fs_walk *walk )
         LONG ex = GetWindowLongW( w, GWL_EXSTYLE );
         BOOL skip;
 
-        if (w == trigger) walk->trigger_pos = n;
+        if (w == trigger) { walk->trigger_pos = n; walk->trigger_ex = ex; }
         if (walk->first) continue;   /* the rest only for the trigger's place */
-        skip = !IsWindowVisible( w ) || IsIconic( w ) || (ex & WS_EX_TOOLWINDOW) || is_shell_window( w ) ||
+        /* tool windows are left out of the walk, unless it is the one the user is in: full-screen players and games are tool windows */
+        skip = !IsWindowVisible( w ) || IsIconic( w ) || ((ex & WS_EX_TOOLWINDOW) && w != GetForegroundWindow()) || is_shell_window( w ) ||
                MonitorFromWindow( w, MONITOR_DEFAULTTONEAREST ) != tray_monitor ||
                ((ex & WS_EX_TOPMOST) && !wex_window_covers_monitor( w, FALSE, &monitor ));
         if (skip) { walk->skipped++; continue; }
         walk->first = w;
         walk->index = n;
         walk->first_tid = GetWindowThreadProcessId( w, &walk->first_pid );
+        walk->first_ex = ex;
     }
 }
 
@@ -907,9 +910,9 @@ static void dump_fs_ring(void)
 
         if (!i) t0 = e->time;
         if (e->walk.first) GetWindowTextW( e->walk.first, title, ARRAY_SIZE(title) );
-        len = snprintf( line, sizeof(line), "%8.1f ms trigger %#lx %p pos %d | first %p (%ls) index %d skipped %d tid %lu pid %lu | target %p was_on %d\r\n",
+        len = snprintf( line, sizeof(line), "%8.1f ms trigger %#lx %p pos %d | first %p (%ls) index %d skipped %d tid %lu pid %lu | ex first %#lx trigger %#lx | target %p was_on %d\r\n",
                         (e->time.QuadPart - t0.QuadPart) * 1000.0 / freq.QuadPart, e->trigger, e->trigger_hwnd, e->walk.trigger_pos,
-                        e->walk.first, title, e->walk.index, e->walk.skipped, e->walk.first_tid, e->walk.first_pid, e->target, e->was_on );
+                        e->walk.first, title, e->walk.index, e->walk.skipped, e->walk.first_tid, e->walk.first_pid, e->walk.first_ex, e->walk.trigger_ex, e->target, e->was_on );
         WriteFile( file, line, len, &len, NULL );
     }
     CloseHandle( file );
