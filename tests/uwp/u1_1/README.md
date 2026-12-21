@@ -125,6 +125,8 @@ made before `ClearAsync(Local)`; both are the package's own test folders. Window
 junction is removed and `keep.txt` is still there (2 more checks, 41 in the second run). Wine before 4e6d1dab went
 into the junction and deleted `keep.txt` (the check fails); from 4e6d1dab it removes the link only (both checks pass,
 x64 and x86). If the junction cannot be made the two checks are left out and the run fails on their absence.
+Covered: a mount-point junction only. Symbolic links to a folder or a file are not tested (Wine reports a Linux
+symbolic link to a folder as a reparse point too, by its code; no run).
 
 ## StorageFolder, StorageFile and FileIO (U1.5, measured on Windows, passes on Wine)
 
