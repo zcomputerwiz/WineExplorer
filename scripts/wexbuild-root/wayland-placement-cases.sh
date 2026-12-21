@@ -457,6 +457,44 @@ elif [ "$CASE" = fullscreen ]; then
         done
         done
     done
+elif [ "$CASE" = unplug ]; then
+    # BINT-31 T1 (BINT-33): an output goes away, then a new one is plugged, while the taskbar is lowered (not topmost on its
+    # output). Needs OUTPUTS=2 and WEX_LAB_OUTPUT_HOTPLUG=1 in the environment (the compositor's test-only SIGUSR2). The compositor
+    # must survive both; the taskbar's node is where its Wine state says (shell_tree when topmost, the workspace when not), and
+    # a taskbar that is topmost on an output nothing is full screen on never keeps a stale "not topmost" entry.
+    FSETTLE=${FSETTLE:-3}
+    t=$(title foot)
+    expect() { local got; got=$(ctl tray-z); case "$got" in "tray $1 $2 "*) echo "PASS $3: $got";; *) RC=1; echo "FAIL $3: $got (expected tray $1 $2)";; esac; }
+    tray_parent() {   # where the compositor has the taskbar's view (the 1280x30 one at the bottom): shell_tree, workspace or ?
+        pkill -USR1 -x labwc 2>/dev/null; sleep 1
+        awk '/SCENEDUMP begin/{d=""} {d=d $0 "\n"} END{printf "%s", d}' "$OUT/comp.log" | awk '
+            { match($0, /^ */); ind=RLENGTH; line[ind]=$0 }
+            /tree (view \([a-z.]*\)|tree) en=1 at 0,7[0-9][0-9]$/ { for (i=ind-2; i>=0; i-=2) if (line[i] ~ /shell_tree|Workspace/) { print (line[i] ~ /shell_tree/ ? "shell_tree" : "workspace"); exit } }
+            END { }'
+    }
+    where_ok() {   # where_ok TRAY-Z-STATE-WORD: topmost <-> shell_tree, notopmost <-> workspace
+        local st par; st=$(ctl tray-z | awk '{print $2}'); par=$(tray_parent)
+        if { [ "$st" = topmost ] && [ "$par" = shell_tree ]; } || { [ "$st" = notopmost ] && [ "$par" = workspace ]; }; then echo "PASS $1: the taskbar is $st and its node is in the $par"
+        else RC=1; echo "FAIL $1: the taskbar is $st but its node is in the ${par:-?}"; fi
+    }
+    alive() { if pgrep -x labwc >/dev/null; then echo "PASS the compositor is alive $1"; else RC=1; echo "FAIL the compositor is gone $1"; fi; }
+    ctl "$t" full >/dev/null; sleep $FSETTLE
+    expect notopmost below "taskbar lowered under the full-screen window"
+    where_ok "before the unplug"
+    pkill -USR2 -x labwc; sleep $FSETTLE
+    grep -a 'HOTPLUG' "$OUT/comp.log" | tail -2
+    alive "after the unplug"
+    echo "  outputs now: $(randr 2>&1 | grep -a '^[A-Z]' | tr '\n' ' ')"
+    ctl tray-z >/dev/null 2>&1 && echo "PASS the shell answers after the unplug"
+    where_ok "after the unplug"
+    pkill -USR2 -x labwc; sleep $FSETTLE
+    grep -a 'HOTPLUG' "$OUT/comp.log" | tail -1
+    alive "after the plug"
+    echo "  outputs now: $(randr 2>&1 | grep -a '^[A-Z]' | tr '\n' ' ')"
+    where_ok "after the plug"
+    ctl "$t" unfull >/dev/null; sleep $FSETTLE
+    expect topmost above "taskbar topmost again after leaving full screen"
+    where_ok "after leaving full screen"
 elif [ "$CASE" = fstaskbar ]; then
     # BINT-26 follow-up (bint31): the taskbar is not topmost and below a hosted full-screen window, and topmost again as soon as
     # another window (here the taskbar itself, as the Win key and the Start button do) or nothing full screen is in front.
