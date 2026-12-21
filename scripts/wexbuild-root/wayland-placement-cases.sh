@@ -608,6 +608,24 @@ elif [ "$CASE" = unplug-cycles ]; then
     nto=$(grep -a -c 'layout transaction timed out' "$OUT/comp.log")
     if [ "$nto" = 0 ]; then echo "PASS no 'layout transaction timed out' in the compositor log"
     else RC=1; echo "FAIL $nto 'layout transaction timed out' lines in the compositor log (BINT-36)"; fi
+elif [ "$CASE" = unplug-last ]; then
+    # BINT-35 follow-up: the last output goes and one comes back; a zone left with no output gets the new one, so a client's
+    # set_position works again. A foreign client (wexcomp tests/wex/zone-orphan-client, ZONE_ORPHAN_CLIENT) holds one window in
+    # a zone and places it on request. OUTPUTS=1, WEX_LAB_OUTPUT_HOTPLUG=1.
+    FSETTLE=${FSETTLE:-3}
+    if [ ! -x "$ZONE_ORPHAN_CLIENT" ]; then RC=1; echo "FAIL ZONE_ORPHAN_CLIENT is not set to the built zone-orphan-client"; else
+    ZD=/root/zo-dir; rm -rf $ZD; mkdir -p $ZD
+    WAYLAND_DISPLAY=wayland-0 "$ZONE_ORPHAN_CLIENT" $ZD > "$OUT/zone-orphan.log" 2>&1 &
+    zopid=$!; sleep 4
+    ask() { echo "$1 $2" > $ZD/setpos; sleep 2; tail -1 "$OUT/zone-orphan.log"; }
+    r=$(ask 100 120); case "$r" in *"position 100 120"*) echo "PASS set_position works with the output: $r";; *) RC=1; echo "FAIL set_position before the unplug: $r";; esac
+    pkill -USR2 -x labwc; sleep $FSETTLE; grep -a HOTPLUG "$OUT/comp.log" | tail -1
+    pgrep -x labwc >/dev/null && echo "PASS the compositor is alive with no output" || { RC=1; echo "FAIL the compositor is gone with no output"; }
+    r=$(ask 110 130); case "$r" in *position_failed*) echo "PASS-info with no output set_position fails: $r";; *) echo "PASS-info with no output: $r";; esac
+    pkill -USR2 -x labwc; sleep $FSETTLE; grep -a HOTPLUG "$OUT/comp.log" | tail -1
+    r=$(ask 130 140); case "$r" in *"position 130 140"*) echo "PASS set_position works again after an output came back: $r";; *) RC=1; echo "FAIL set_position after the output came back: $r";; esac
+    touch $ZD/quit; sleep 1; kill $zopid 2>/dev/null
+    fi
 elif [ "$CASE" = fstaskbar ]; then
     # BINT-26 follow-up (bint31): the taskbar is not topmost and below a hosted full-screen window, and topmost again as soon as
     # another window (here the taskbar itself, as the Win key and the Start button do) or nothing full screen is in front.
