@@ -30,10 +30,10 @@ measurement).
 | User changes own password | data stays readable (keys re-wrapped) | `CryptUpdateProtectedState`, DPAPI backup docs |
 | Administrator resets a local password | the user's older keys can no longer be opened (data lost) | `CryptUpdateProtectedState` remarks |
 | Account deleted and re-created | new SID, old data not readable | (SID-keyed master keys) |
-| Another user's blob | fails; **measure** the error (expected `NTE_BAD_KEY_STATE`) | |
-| Low integrity, AppContainer caller of the same user | **measure** (expected: works for Low; AppContainer unknown) | |
+| Another user's blob | fails with `NTE_BAD_KEY_STATE` (0x8009000B), also from B's Low and AppContainer processes; SYSTEM without impersonation gets `ERROR_PATH_NOT_FOUND` instead (measured, run 4) | measurements 1, 2 |
+| Low integrity, AppContainer caller of the same user | works both ways: blobs made at Low or in an AppContainer (no capabilities) open at medium and the reverse, user and machine scope (measured, run 4) | measurement 3 |
 | Old blob that should be re-protected | `CRYPTPROTECT_VERIFY_PROTECTION` returns TRUE with `CRYPT_I_NEW_PROTECTION_REQUIRED` | `CryptUnprotectData` |
-| Caller with an identification or anonymous impersonation token | **measure** (expected `ERROR_BAD_IMPERSONATION_LEVEL`) | |
+| Caller with an identification or anonymous impersonation token | protect fails with `ERROR_ENCRYPTION_FAILED` (6000), unprotect with `ERROR_ACCESS_DENIED` (measured, run 4; not `ERROR_BAD_IMPERSONATION_LEVEL` as expected) | measurement 6 |
 | User-scope blob of SYSTEM, opened by SYSTEM elsewhere on the computer | opens (one SYSTEM) | |
 
 **Deliberate difference:** a user-scope blob that a SYSTEM token protects inside a user's session (that user's uid)
@@ -118,8 +118,8 @@ Which secret: the **effective token's user** (the thread's impersonation token, 
 uses the impersonated user, by the one rule of 4.1:
 - **Impersonation level first (C2):** an impersonation token at `SecurityAnonymous` or `SecurityIdentification` is
   refused in every server, and in session 0 before anything is forwarded; otherwise a service holding only an
-  identification token would get the user's keys (**measure** the Windows error, expected
-  `ERROR_BAD_IMPERSONATION_LEVEL`).
+  identification token would get the user's keys. The errors are Windows' (measured, run 4): protect
+  `ERROR_ENCRYPTION_FAILED`, unprotect `ERROR_ACCESS_DENIED`.
 - In a user's server: for the user's own SID, `S` from the user keyring or a `file` protector (4.8); for any other
   SID, that SID's file in the user's prefix (SYSTEM and the service accounts of that session, over-the-shoulder
   Alice). So a medium program cannot open what SYSTEM protected in user scope there,
@@ -160,8 +160,10 @@ registry) then open for SYSTEM and for every administrator alike, which is what 
   `CALG_SHA_512` stay in the blob as labels.
 - `CRYPTPROTECT_LOCAL_MACHINE` selects the machine scope; `CRYPTPROTECT_UI_FORBIDDEN` and `CRYPTPROTECT_AUDIT` stay
   ignored as today.
-- Errors: a blob whose secret id is not the caller's (another user, a re-created account, a deleted secret) fails with
-  the error Windows gives (**measure**); a blob that fails its MAC keeps `NTE_BAD_DATA`.
+- Errors (measured, run 4): a blob whose secret id is not among the caller's records (another user, a re-created
+  account, a deleted secret) fails with `NTE_BAD_KEY_STATE`; a caller that has no secret file at all fails with
+  `ERROR_PATH_NOT_FOUND`, as SYSTEM did on Windows for a user's blob (its key folder has no such key); a blob that
+  fails its MAC keeps `NTE_BAD_DATA`.
 
 ### 4.5 32-bit and 64-bit
 
@@ -646,6 +648,19 @@ prints no key material, only return values and error codes. Run where the orches
 5. `CRYPTPROTECT_VERIFY_PROTECTION` on a fresh blob (expect TRUE, no `CRYPT_I_NEW_PROTECTION_REQUIRED`).
 6. A service impersonating A at `SecurityIdentification` and at `SecurityAnonymous`: protect and unprotect, the error
    (expected `ERROR_BAD_IMPERSONATION_LEVEL`).
+
+**Results of run 4** (UWP agent, Hyper-V Win10-B, 10.0.19045.6466, probe 6A013177..., 2026-12-21; B is a new
+standard account logged on as a batch job, for which the run granted it `SeBatchLogonRight`):
+1. `NTE_BAD_KEY_STATE` (0x8009000B) for B at medium, Low and in an AppContainer.
+2. Machine blobs of A (made at medium, Low and in an AppContainer) open for B at medium, Low and AppContainer, and
+   for SYSTEM. SYSTEM without impersonation gets `ERROR_PATH_NOT_FOUND` (3) for A's user blob.
+3. All directions work: Low and AppContainer (no capabilities) protect and unprotect in user and machine scope,
+   and A's medium opens their blobs and they open its.
+4. Not yet measured: A's hive was loaded during the impersonation, and B's hive was still loaded at the S4U
+   logon (an S4U token of B could not protect: `ERROR_ACCESS_DENIED`, hive loaded). Run 5 restarts the guest first.
+5. TRUE, last error 0: no `CRYPT_I_NEW_PROTECTION_REQUIRED` on a fresh blob.
+6. Identification: protect `ERROR_ENCRYPTION_FAILED` (6000), unprotect `ERROR_ACCESS_DENIED` (5). Anonymous: the
+   thread token cannot be opened (1347), protect 6000, unprotect 5. At impersonation, with A's hive loaded, both work.
 
 On a throwaway account T only (made for the run, deleted with its profile afterwards; passwords only inside the
 broker's jobs):
