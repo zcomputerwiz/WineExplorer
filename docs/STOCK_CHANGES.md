@@ -11607,3 +11607,15 @@ D1), d6e0ab75 (a user's server answers too), 282d89d5 (comment). Design: [SID_TO
   `menu` unchanged against the pin (lab, both architectures). Not done: `msg.c` SetActiveWindowSeq3/4 did not change in the lab
   (no window manager), so their todo stays.
 - The desktop view keeps itself at the bottom (`desktop_view.c`, `WM_WINDOWPOSCHANGING`); `CASE=desk-click` checks it.
+
+## win32u: only the window in front is raised and told as activated (BINT-41, `claude/activate-raise-foreground`)
+
+- `dlls/win32u/input.c`: the raise of the section above and the 0x8004 post are done only when the window is the foreground window at
+  that moment (`show_foreground_activation`). A window that becomes active in a thread that is not the foreground one keeps its place
+  and tells the taskbar nothing, as on Windows 10 (`scripts/probes/minimize-probe.c`, runs m1 and m5). There is no raise with no
+  foreground window either.
+- `dlls/win32u/ntuser_private.h`: a per-thread `active_in_background` marker. When such a window comes to the front later it is
+  already the active one of its thread; `set_active_window` then raises it and posts 0x8004 once. This late part is not measured on
+  Windows. Activating the window in front again does neither.
+- Test: `user32:win` `test_activation_raise` (same thread, another thread, another process, a click).
+- Known difference left: Windows sends the newly active background window a WM_WINDOWPOSCHANGING with flags 0x3; Wine sends none.
