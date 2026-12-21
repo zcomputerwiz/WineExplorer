@@ -19,7 +19,11 @@
 // Since 1.0.93.0 (BXAML-56) focusdialogpair.txt: the dialog's content is its text box and then a button
 // ('dialogbutton'), so that the focus leaving the text box as the dialog closes has a next element inside the dialog's
 // content; focusdialogrestore.txt: the page's text box focused by code before the dialog is shown, so that the focus has
-// an element to go back to when the dialog closes.
+// an element to go back to when the dialog closes. Since 1.0.94.0 (BXAML-56 review: popups other than the dialog)
+// focusflyout.txt: a Flyout of two buttons shown at the first button, closed by Escape (light dismiss) at 1 s;
+// focusmenu.txt: a MenuFlyout of two items shown at the first button, its first item invoked by Return at 1 s
+// ("input ready: KEY" for the runner); focusremove.txt and focuscollapse.txt: a third button after the text box, the
+// text box focused by code at 1 s and removed from the page's panel (or collapsed) at 2 s.
 #include "pch.h"
 
 using namespace XamlProbe;
@@ -116,6 +120,8 @@ static String^ InputState()
    one, "change ?" when it cannot be read (E_NOTIMPL under XamlShim 0.3.23) */
 static std::vector<Guid> correlations;
 static TextBox^ redirectBox;
+static StackPanel^ pageRoot;
+static TextBox^ pageBox;
 
 /* reactivate: a second view shown standalone at 1 s, the main view shown again at 2 s */
 static int mainViewId, otherViewId;
@@ -216,7 +222,7 @@ bool XamlProbe::RunFocusSession()
 {
     auto folder = Windows::Storage::ApplicationData::Current->LocalFolder->Path;
     String^ kind = nullptr;
-    for (auto k : { L"plain", L"dialog", L"popup", L"dialogtwo", L"dialogagain", L"dialogcancel", L"dialoglate", L"dialogrefuse", L"dialogpool", L"dialogdefer", L"plainrev", L"plaintwo", L"redirect", L"activated", L"reactivate", L"reactivateswap", L"reactivatedialog", L"dialogpair", L"dialogrestore" })
+    for (auto k : { L"plain", L"dialog", L"popup", L"dialogtwo", L"dialogagain", L"dialogcancel", L"dialoglate", L"dialogrefuse", L"dialogpool", L"dialogdefer", L"plainrev", L"plaintwo", L"redirect", L"activated", L"reactivate", L"reactivateswap", L"reactivatedialog", L"dialogpair", L"dialogrestore", L"flyout", L"menu", L"remove", L"collapse" })
         if (GetFileAttributesW((folder + L"\\focus" + ref new String(k) + L".txt")->Data()) != INVALID_FILE_ATTRIBUTES) kind = ref new String(k);
     if (!kind) return false;
     name = L"focus" + kind;
@@ -283,7 +289,17 @@ bool XamlProbe::RunFocusSession()
     {
         root->Children->Append(button);
         root->Children->Append(box);
+        /* remove, collapse: a third button after the text box */
+        if (kind == L"remove" || kind == L"collapse")
+        {
+            auto third = ref new Button();
+            third->Name = L"third";
+            third->Content = L"third button";
+            root->Children->Append(third);
+        }
     }
+    pageRoot = root;
+    pageBox = box;
     /* activated: the text box focused by code in the Activated handler, at the first activation (after the trace's) */
     if (kind == L"activated")
         Window::Current->Activated += ref new Windows::UI::Xaml::WindowActivatedEventHandler([box](Object^, Windows::UI::Core::WindowActivatedEventArgs^ args)
@@ -362,6 +378,43 @@ bool XamlProbe::RunFocusSession()
                 }
                 catch (Exception^ e) { Log(name + L" second dialog not shown: " + e->HResult.ToString()); }
             }
+        }
+        else if (kind == L"flyout")
+        {
+            /* flyout: two buttons, shown at the first button; Escape closes it at 1 s */
+            auto flyout = ref new Flyout();
+            auto panel = ref new StackPanel();
+            for (auto n : { L"flyoutone", L"flyouttwo" })
+            {
+                auto inner = ref new Button();
+                inner->Name = ref new String(n);
+                inner->Content = ref new String(n);
+                panel->Children->Append(inner);
+            }
+            flyout->Content = panel;
+            flyout->Opened += ref new EventHandler<Object^>([](Object^, Object^) { Log(name + L" trace " + Since() + L": flyout opened, focus " + Focused()); });
+            flyout->Closed += ref new EventHandler<Object^>([](Object^, Object^) { Log(name + L" trace " + Since() + L": flyout closed, focus " + Focused()); });
+            flyout->ShowAt(dynamic_cast<FrameworkElement^>(root->Children->GetAt(0)));
+        }
+        else if (kind == L"menu")
+        {
+            /* menu: two items, shown at the first button; Return invokes the focused item at 1 s */
+            auto menu = ref new MenuFlyout();
+            for (auto n : { L"menuone", L"menutwo" })
+            {
+                auto item = ref new MenuFlyoutItem();
+                item->Name = ref new String(n);
+                item->Text = ref new String(n);
+                item->Click += ref new RoutedEventHandler([](Object^ sender, RoutedEventArgs^)
+                {
+                    auto clicked = dynamic_cast<FrameworkElement^>(sender);
+                    Log(name + L" trace " + Since() + L": item '" + (clicked ? clicked->Name : L"?") + L"' invoked, focus " + Focused());
+                });
+                menu->Items->Append(item);
+            }
+            menu->Opened += ref new EventHandler<Object^>([](Object^, Object^) { Log(name + L" trace " + Since() + L": menu opened, focus " + Focused()); });
+            menu->Closed += ref new EventHandler<Object^>([](Object^, Object^) { Log(name + L" trace " + Since() + L": menu closed, focus " + Focused()); });
+            menu->ShowAt(dynamic_cast<FrameworkElement^>(root->Children->GetAt(0)));
         }
         else if (kind == L"popup")
         {
@@ -458,6 +511,26 @@ bool XamlProbe::RunFocusSession()
         {
             dialog->Hide();
             Log(name + L" hidden: status " + ((int)lastShown->Status).ToString());
+        }
+        /* flyout, menu: the runner's key at 1 s */
+        if (ticks == 1 && name == L"focusflyout") Log(name + L" input ready: Escape");
+        if (ticks == 1 && name == L"focusmenu") Log(name + L" input ready: Return");
+        /* remove, collapse: the text box focused at 1 s, taken out of the page at 2 s */
+        if (ticks == 1 && (name == L"focusremove" || name == L"focuscollapse"))
+        {
+            bool moved = pageBox->Focus(FocusState::Programmatic);
+            Log(name + L" trace " + Since() + L": focus to 'box' by code: " + (moved ? L"true" : L"false") + L", now " + Focused());
+        }
+        if (ticks == 2 && name == L"focusremove")
+        {
+            unsigned int at;
+            if (pageRoot->Children->IndexOf(pageBox, &at)) pageRoot->Children->RemoveAt(at);
+            Log(name + L" trace " + Since() + L": 'box' removed, focus " + Focused());
+        }
+        if (ticks == 2 && name == L"focuscollapse")
+        {
+            pageBox->Visibility = Visibility::Collapsed;
+            Log(name + L" trace " + Since() + L": 'box' collapsed, focus " + Focused());
         }
         if (ticks == 3) Log(name + L" after 3 s: " + Focused());
         if (ticks == 3 && (name == L"focusdialogcancel" || name == L"focusdialogrefuse" || name == L"focusdialogpool" || name == L"focusdialogdefer") && lastShown) Log(name + L" status after 3 s " + ((int)lastShown->Status).ToString());
