@@ -16,6 +16,10 @@
 // plain layout; at 1 s a second view (CoreApplication.CreateNewView) is shown standalone, which deactivates the window,
 // at 2 s the app switches back to the main view and closes the second (SwitchAsync with ConsolidateViews): the focus
 // events of the deactivation and of the reactivation (WinUI calls SetWindowFocus at each activation change).
+// Since 1.0.93.0 (BXAML-56) focusdialogpair.txt: the dialog's content is its text box and then a button
+// ('dialogbutton'), so that the focus leaving the text box as the dialog closes has a next element inside the dialog's
+// content; focusdialogrestore.txt: the page's text box focused by code before the dialog is shown, so that the focus has
+// an element to go back to when the dialog closes.
 #include "pch.h"
 
 using namespace XamlProbe;
@@ -212,7 +216,7 @@ bool XamlProbe::RunFocusSession()
 {
     auto folder = Windows::Storage::ApplicationData::Current->LocalFolder->Path;
     String^ kind = nullptr;
-    for (auto k : { L"plain", L"dialog", L"popup", L"dialogtwo", L"dialogagain", L"dialogcancel", L"dialoglate", L"dialogrefuse", L"dialogpool", L"dialogdefer", L"plainrev", L"plaintwo", L"redirect", L"activated", L"reactivate", L"reactivateswap", L"reactivatedialog" })
+    for (auto k : { L"plain", L"dialog", L"popup", L"dialogtwo", L"dialogagain", L"dialogcancel", L"dialoglate", L"dialogrefuse", L"dialogpool", L"dialogdefer", L"plainrev", L"plaintwo", L"redirect", L"activated", L"reactivate", L"reactivateswap", L"reactivatedialog", L"dialogpair", L"dialogrestore" })
         if (GetFileAttributesW((folder + L"\\focus" + ref new String(k) + L".txt")->Data()) != INVALID_FILE_ATTRIBUTES) kind = ref new String(k);
     if (!kind) return false;
     name = L"focus" + kind;
@@ -290,15 +294,33 @@ bool XamlProbe::RunFocusSession()
             bool moved = box->Focus(FocusState::Programmatic);
             Log(name + L" focus to 'box' in Activated: " + (moved ? L"true" : L"false") + L", now " + Focused());
         });
-    root->Loaded += ref new RoutedEventHandler([kind, root](Object^, RoutedEventArgs^)
+    root->Loaded += ref new RoutedEventHandler([kind, root, box](Object^, RoutedEventArgs^)
     {
-        if (kind == L"dialog" || kind == L"reactivatedialog" || kind == L"dialogtwo" || kind == L"dialogagain" || kind == L"dialogcancel" || kind == L"dialoglate" || kind == L"dialogrefuse" || kind == L"dialogpool" || kind == L"dialogdefer")
+        if (kind == L"dialog" || kind == L"reactivatedialog" || kind == L"dialogtwo" || kind == L"dialogagain" || kind == L"dialogcancel" || kind == L"dialoglate" || kind == L"dialogrefuse" || kind == L"dialogpool" || kind == L"dialogdefer" || kind == L"dialogpair" || kind == L"dialogrestore")
         {
+            /* dialogrestore: the page's text box focused before the dialog is shown */
+            if (kind == L"dialogrestore")
+            {
+                bool moved = box->Focus(FocusState::Programmatic);
+                Log(name + L" trace " + Since() + L": focus to 'box' before the dialog: " + (moved ? L"true" : L"false") + L", now " + Focused());
+            }
             dialog = ref new ContentDialog();
             dialog->Title = L"a dialog at start";
             auto inner = ref new TextBox();
             inner->Name = L"dialogbox";
-            dialog->Content = inner;
+            if (kind == L"dialogpair")
+            {
+                /* dialogpair: the text box, then a button, in the dialog's content */
+                auto pair = ref new StackPanel();
+                auto after = ref new Button();
+                after->Name = L"dialogbutton";
+                after->Content = L"in the dialog";
+                pair->Children->Append(inner);
+                pair->Children->Append(after);
+                dialog->Content = pair;
+            }
+            else
+                dialog->Content = inner;
             dialog->PrimaryButtonText = L"OK";
             /* dialogcancel, dialogrefuse, dialogpool: the first close refused by the application */
             if (kind == L"dialogcancel" || kind == L"dialogrefuse" || kind == L"dialogpool")
