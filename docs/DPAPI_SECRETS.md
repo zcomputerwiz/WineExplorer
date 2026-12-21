@@ -7,7 +7,7 @@ chose O1 (b), password binding; O5 (c), recovery through the domain's backup key
 together; O6 (a) is decided. Build step 1 (4.9.8) is under way on its branch; steps 2 and later wait for
 measurements 7-10. Nothing ships before step 5. The review history is at the end. Base: Wine development 8a4efed1, WE master
 2788fb9e. Facts about our system are cited from our own docs and code; Windows behaviour is from Microsoft's public
-documentation, and the points marked **measure** still need a black-box probe on test data the probe makes itself.
+documentation and from our own probe's black-box measurements on test data it made itself (section 8).
 
 ## 1. Today
 
@@ -127,7 +127,7 @@ uses the impersonated user, by the one rule of 4.1:
   SID through the accounts map to that SID's own server**, never to a server that only holds an O2 copy for the SID,
   over the authenticated reverse channel (`SESSION0_REVERSE_PIPES.md`); the receiving server answers on that channel
   only, and for its own SID only. If the user's server is not running, the call fails as Windows fails without a loaded
-  profile (**measure** the error).
+  profile: a protect gets `ERROR_ACCESS_DENIED`, an unprotect `NTE_BAD_KEY_STATE` (measurements 4, 8).
 
 ### 4.3 The machine scope
 
@@ -283,11 +283,12 @@ the folder (P3):
   module rotates only when the shadow entry's `sp_lstchg` is later than the one stored with the current protector,
   or when our user tool's reset left a root-owned marker (`/var/lib/wineexplorer/protect-reset/<uid>`, removed after
   use). Rotation **keeps the old record untouched** (moved to the history) and creates a new `S'` (new id) with a
-  protector for the new password; blobs made before the reset fail, new ones work, as on Windows (**measure**,
-  measurements 7-9). Without such a signal (a password PAM accepted that is not the protector's: a stack we did not
+  protector for the new password; blobs made before the reset fail, new ones work, as on Windows (measurements 8,
+  10). Without such a signal (a password PAM accepted that is not the protector's: a stack we did not
   foresee) it logs and does nothing: the user's blobs fail this session, nothing is rotated.
 - **Old password back** (the administrator sets it again): the next logon tries the history records too; any record
-  that opens is loaded, so the older blobs open again (**measure**, measurement 9).
+  that opens is loaded, so the older blobs open again, and the one made after the reset does not, as on Windows
+  (measurement 9).
 - **Domain accounts** have no local shadow entry; their reset and changed-elsewhere cases go through the domain's
   backup key (4.9), never through rotation by inference.
 - **Our user-management tool** warns before a reset, in our own words: the user's protected data (saved passwords,
@@ -308,7 +309,7 @@ a move to another domain and a changed backup key: 4.9.5.
 |---|---|---|
 | Automatic logon | the password is stored as an LSA secret (`DefaultPassword`), so the keys open | the account keeps a `file` protector, which is as strong as Windows' stored password. Our setting adds it only while `S` is open (the keyring holds it), so turning automatic logon on needs a running password session or the password once (N2) |
 | Blank password | the key is derived from the empty password: no real protection | a `file` protector (no KEK from an empty string); console only, as now |
-| ssh with a key | no password: DPAPI cannot open the keys unless they are already open (**measure**, the S4U case) | works while the user has a password session (the user keyring holds `S`); otherwise fails as Windows does |
+| ssh with a key | no password: DPAPI cannot open the keys unless they are already open (measured with S4U: protect fails, `ERROR_ACCESS_DENIED`) | works while the user has a password session (the user keyring holds `S`); otherwise fails as Windows does |
 | Service or scheduled task as the user, stored password | the stored password logs on: keys open | we have no stored-password logons yet; when they come, they must run the same unwrap. Until then: works while the user is logged on, else fails (a difference only where Windows has a stored password) |
 | Task "do not store password" (S4U) | keys do not open (local resources only) | same: works only while the user keyring holds `S` |
 | `sudo -u bob`, `su`, pkexec | the target's keys open only if the target is logged on | not in the allowlist: nothing happens; bob's programs work while bob's keyring holds `S` (P1) |
@@ -682,6 +683,21 @@ broker's jobs):
 9. The administrator sets the old password back: do the older blobs open again, and the one made after the reset?
 10. T with a blank password (console-only rule lifted for the run and restored): protect and unprotect, and the blobs
     made with a password.
+
+**Results of the password run** (UWP agent, Win10-B, probe BD36FCB7..., RUN.txt 392ED159..., 2026-12-21; T a
+throwaway standard account, its steps started with its name and password and its profile loaded, an interactive
+logon through the secondary logon service; A's from an elevated session):
+7. T changes its own password (old one given): the blob made before opens; new blobs work.
+8. An administrator resets T's password: both older blobs fail with `NTE_BAD_KEY_STATE` (0x8009000B); a new blob
+   works.
+9. The administrator sets the old password back: the blobs made before the reset open again; the one made after the
+   reset fails with `NTE_BAD_KEY_STATE`.
+10. A blank password set by the administrator: as a reset. Every older blob fails with `NTE_BAD_KEY_STATE`; a new
+    blob works.
+These match 4.8.3 as designed: a reset rotates and keeps the old record in the history; the old password back opens
+the history record again but not the one the reset made (its protector is for the reset's password). The error of
+an unprotect whose record is not open is `NTE_BAD_KEY_STATE`; a protect without open keys fails with
+`ERROR_ACCESS_DENIED` (measurement 4). crypt32 uses each for its direction.
 
 ## 9. Tests (when built)
 
