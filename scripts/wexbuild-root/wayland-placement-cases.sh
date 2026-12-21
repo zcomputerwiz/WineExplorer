@@ -589,6 +589,8 @@ elif [ "$CASE" = fs-table ]; then
     state() { ctl tray-z | awk '{print $2}'; }
     row() {   # row TAG WHO COMMAND EXPECTED
         local tag=$1 who=$2 cmd=$3 want=$4 got dir before
+        # ROWS="tag tag": only these rows (stress runs)
+        if [ -n "$ROWS" ]; then case " $ROWS " in *" $tag "*) ;; *) return;; esac; fi
         rm -rf $TW $TW2; mkdir -p $TW $TW2
         # the other program first: the full-screen program, started last, takes the foreground with its new window (a program in the
         # background cannot take it from another, on Windows neither) and the taskbar goes below it
@@ -631,6 +633,12 @@ elif [ "$CASE" = fs-table ]; then
     row 36-switch-programs  other "ofull switch-other"    lowered
     # a game: its popup takes the foreground while hidden, then is shown (no 0x8004 on Windows, only the 53 at the show)
     row 37-game-hidden-fg   main  "shrink o:ogame"        lowered
+    # probe a18: a full-screen tool popup shown and activated in one call lowers the taskbar (47a, 47b: the 53 and the 0x8004(0) in
+    # either order); shown without the foreground and activated later it does not (47c: the taskbar stays on top)
+    # probe a22 (51b): an owned palette taking the foreground over a full-screen owner leaves the taskbar lowered, no 54, no ABN change
+    row 40-owned-palette    main  "palette"               same
+    row 38-tool-show-act    main  "shrink o:otool"        lowered
+    row 39-tool-show-then-fg main "shrink o:otoolna o:otoolfg" restored
 elif [ "$CASE" = desk-click ]; then
     # a click on the desktop (the view takes the foreground) must leave the program windows above it: once activation raises a
     # window, the desktop view has to stay at the bottom (BINT-37)

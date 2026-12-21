@@ -591,7 +591,9 @@ static void abn_update( DWORD code, HWND hwnd )
         if (abn_windows[i] && (!IsWindow( abn_windows[i] ) || (code == 54 && abn_windows[i] == hwnd))) abn_windows[i] = NULL;
         else if (code == 53 && abn_windows[i] == hwnd) code = 0;   /* already in */
     }
-    if (code == 53) for (i = 0; i < ARRAY_SIZE(abn_windows); i++) if (!abn_windows[i]) { abn_windows[i] = hwnd; break; }
+    /* only the windows of the taskbar's monitor count; the 54 removal is by window whatever the monitor */
+    if (code == 53 && IsWindow( hwnd ) && MonitorFromWindow( hwnd, MONITOR_DEFAULTTONEAREST ) == MonitorFromWindow( tray_window, MONITOR_DEFAULTTONEAREST ))
+        for (i = 0; i < ARRAY_SIZE(abn_windows); i++) if (!abn_windows[i]) { abn_windows[i] = hwnd; break; }
     for (i = 0; i < ARRAY_SIZE(abn_windows); i++) if (abn_windows[i]) { now = TRUE; break; }
     if (now != was) appbar_notify_fullscreen( now );
 }
@@ -770,6 +772,7 @@ struct fs_eval
     struct fs_walk walk;
     HWND target;        /* the window the taskbar stays below, NULL: restored */
     BOOL was_on;
+    BOOL skipped;       /* a 0x8004 with window 0: nothing was evaluated */
 };
 
 static struct fs_eval fs_ring[64];
@@ -862,6 +865,12 @@ static void update_fullscreen_app( DWORD trigger, HWND trigger_hwnd )
 
     if (!enable_taskbar || !tray_window) return;
     if (trigger == 53 || trigger == 54) abn_update( trigger, trigger_hwnd );
+    eval = &fs_ring[fs_ring_count++ % ARRAY_SIZE(fs_ring)];
+    memset( eval, 0, sizeof(*eval) );
+    QueryPerformanceCounter( &eval->time );
+    eval->trigger = trigger;
+    eval->trigger_hwnd = trigger_hwnd;
+    eval->was_on = fullscreen_app;
     /* window 0: the foreground went to a window the taskbar does not track (a palette, the task switcher, a full-screen tool
      * window), which changes nothing (Windows 10, probes a16, a18) unless it is the taskbar's own foreground (the Win key,
      * Start): that one is a tool window too and must give the taskbar back */
@@ -869,13 +878,13 @@ static void update_fullscreen_app( DWORD trigger, HWND trigger_hwnd )
     {
         HWND fg = GetForegroundWindow();
 
-        if (!(fg && GetAncestor( fg, GA_ROOT ) == tray_window) && !startmenu_view_is_open()) return;
+        /* a Start menu that does not take the foreground and is not open as a view would not evaluate here */
+        if (!(fg && GetAncestor( fg, GA_ROOT ) == tray_window) && !startmenu_view_is_open())
+        {
+            eval->skipped = TRUE;
+            return;
+        }
     }
-    eval = &fs_ring[fs_ring_count++ % ARRAY_SIZE(fs_ring)];
-    QueryPerformanceCounter( &eval->time );
-    eval->trigger = trigger;
-    eval->trigger_hwnd = trigger_hwnd;
-    eval->was_on = fullscreen_app;
     fullscreen_walk( trigger_hwnd, &eval->walk );
     foreground = fullscreen_target( eval->walk.first );
     eval->target = foreground;
@@ -941,9 +950,9 @@ static void dump_fs_ring(void)
 
         if (!i) t0 = e->time;
         if (e->walk.first) GetWindowTextW( e->walk.first, title, ARRAY_SIZE(title) );
-        len = snprintf( line, sizeof(line), "%8.1f ms trigger %#lx %p pos %d | first %p (%ls) index %d skipped %d tid %lu pid %lu | ex first %#lx trigger %#lx | target %p was_on %d\r\n",
+        len = snprintf( line, sizeof(line), "%8.1f ms trigger %#lx %p pos %d | first %p (%ls) index %d skipped %d tid %lu pid %lu | ex first %#lx trigger %#lx | target %p was_on %d%s\r\n",
                         (e->time.QuadPart - t0.QuadPart) * 1000.0 / freq.QuadPart, e->trigger, e->trigger_hwnd, e->walk.trigger_pos,
-                        e->walk.first, title, e->walk.index, e->walk.skipped, e->walk.first_tid, e->walk.first_pid, e->walk.first_ex, e->walk.trigger_ex, e->target, e->was_on );
+                        e->walk.first, title, e->walk.index, e->walk.skipped, e->walk.first_tid, e->walk.first_pid, e->walk.first_ex, e->walk.trigger_ex, e->target, e->was_on, e->skipped ? " (skipped: window 0)" : "" );
         WriteFile( file, line, len, &len, NULL );
     }
     CloseHandle( file );

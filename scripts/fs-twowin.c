@@ -106,6 +106,26 @@ int wmain( int argc, WCHAR **argv )
         }
         if (take( dir, L"second" )) SetForegroundWindow( second );
         if (take( dir, L"full" )) SetForegroundWindow( full );
+        /* a full-screen caption-less tool popup (the other program's window): otool shows and activates it in one call (probe a18,
+         * 47a/b), otoolna shows it without the foreground and otoolfg then takes the foreground (47c) */
+        if (take( dir, L"otool" ))
+        {
+            SetWindowLongW( full, GWL_EXSTYLE, WS_EX_TOOLWINDOW );
+            SetWindowPos( full, HWND_TOP, 0, 0, cx, cy, SWP_SHOWWINDOW | SWP_FRAMECHANGED );
+        }
+        if (take( dir, L"otoolna" ))
+        {
+            SetWindowLongW( full, GWL_EXSTYLE, WS_EX_TOOLWINDOW );
+            SetWindowPos( full, HWND_TOP, 0, 0, cx, cy, SWP_SHOWWINDOW | SWP_FRAMECHANGED | SWP_NOACTIVATE );
+        }
+        if (take( dir, L"otoolfg" )) SetForegroundWindow( full );
+        if (take( dir, L"palette" ))   /* an owned tool palette of the full-screen window takes the foreground (probe a22, 51b) */
+        {
+            HWND pal = CreateWindowExW( WS_EX_TOOLWINDOW, L"fs_twowin", L"fs-palette", WS_POPUP | WS_CAPTION, 200, 200, 200, 150, full, NULL,
+                                        GetModuleHandleW( NULL ), NULL );
+            ShowWindow( pal, SW_SHOWNA );
+            SetForegroundWindow( pal );
+        }
         if (take( dir, L"ogame" ))   /* a game: hidden monitor-sized popup, takes the foreground while hidden, then is shown */
         {
             SetWindowPos( full, HWND_TOP, 0, 0, cx, cy, SWP_NOACTIVATE );

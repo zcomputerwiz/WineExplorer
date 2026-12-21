@@ -11583,6 +11583,8 @@ D1), d6e0ab75 (a user's server answers too), 282d89d5 (comment). Design: [SID_TO
   or hide (`window.c` `notify_foreground_gone`, a17). Not done: a minimize (Wine's SW_MINIMIZE keeps the window the foreground
   window; Windows activates another one). Known extra post: a #32770 shown with SW_SHOW without focus at creation posts
   0x8004(owner) (Windows posts nothing; harmless).
+- `dlls/win32u/input.c`: `is_untracked_window` knows two class names of the WE shell (Shell_TrayWnd, SHELLDLL_DefView): a
+  deliberate coupling, Windows' own taskbar tracks these windows the same way.
 - `dlls/win32u/window.c`: `set_window_pos` tells the FULLSCREENENTER/EXIT of a window shown and activated by one call after the
   activation (`SHELL_NO_FULLSCREEN` / `SHELL_ONLY_FULLSCREEN`), so the taskbar sees it as the foreground window.
 - `dlls/win32u/window.c`: the taskbar lists a window with WS_EX_APPWINDOW (also a tool window or an owned one), else an unowned
