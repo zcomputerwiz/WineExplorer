@@ -572,6 +572,14 @@ static POINT get_icon_pos( struct icon *icon )
 #define IDT_ICON_AGING 9996
 static BOOL taskbar_hidden;
 static BOOL tray_polling;
+/* the foreground window is a full-screen window on the taskbar's monitor: the taskbar is not topmost, below it (as Windows
+ * does, and the compositor then lets an opaque full-screen window be scanned out); the window it is below */
+static BOOL fullscreen_app;
+static HWND fullscreen_hwnd;
+static DWORD fullscreen_tid;
+#define WM_TRAY_FSCHECK (WM_APP + 33)
+#define WM_TRAY_RELOWER (WM_APP + 34)   /* the taskbar was shown again while lowered: below the full-screen window once more */
+static void lower_tray(void);
 
 static void update_tray_timer(void)
 {
@@ -655,7 +663,8 @@ static void position_taskbar(void)
 
     appbar_publish_reservation(tray_window, ABE_BOTTOM, (s->autohide || !s->always_on_top) ? 0 : total);
     SetWindowPos( tray_window, (s->always_on_top || s->autohide) ? HWND_TOPMOST : HWND_NOTOPMOST, 0, y,
-                  tray_width, total, SWP_NOACTIVATE | SWP_SHOWWINDOW | SWP_NOCOPYBITS );
+                  tray_width, total, SWP_NOACTIVATE | SWP_SHOWWINDOW | SWP_NOCOPYBITS | (fullscreen_app ? SWP_NOZORDER : 0) );
+    if (fullscreen_app) lower_tray();   /* showing it again puts it at the top of the non-topmost band, above the window */
     /* Off-screen auto-hide pixels cannot be reused when the tray is revealed. */
     RedrawWindow( tray_window, NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN | RDW_UPDATENOW );
     if (SystemParametersInfoW( SPI_GETWORKAREA, 0, &current, 0 ) && !EqualRect( &current, &work ))
@@ -683,6 +692,120 @@ static void autohide_tick(void)
         taskbar_hidden = TRUE;
         position_taskbar();
     }
+}
+
+/* A window that is not the desktop, the shell, the taskbar or a menu of it */
+static BOOL is_shell_window(HWND hwnd)
+{
+    WCHAR name[32];
+
+    if (hwnd == GetDesktopWindow() || hwnd == GetShellWindow() || GetAncestor( hwnd, GA_ROOT ) == tray_window) return TRUE;
+    if (!GetClassNameW( hwnd, name, ARRAY_SIZE(name) )) return FALSE;
+    return !wcscmp( name, L"Progman" ) || !wcscmp( name, L"WorkerW" ) || !wcscmp( name, L"Shell_TrayWnd" ) ||
+           !wcscmp( name, L"#32768" );
+}
+
+/* Windows' rule (ReactOS traywnd.cpp, HSHELL_RUDEAPPACTIVATED; confirmed on Windows 10 19045): only the foreground window counts,
+ * only when it is visible, not minimized, not the shell, has no caption and its rectangle contains the taskbar's monitor. The taskbar then drops its topmost status and goes below that
+ * window, and the appbars hear ABN_FULLSCREENAPP(TRUE); any other foreground window (Alt+Tab, the Win key, Start), or the
+ * window leaving the monitor, puts it back on top (FALSE). Called on every event that can change it, the restore first. */
+/* Windows 10 (probes a5, a6): a captioned window at exactly the monitor's rectangle, or maximized normally, does not take it; a
+ * caption-less one whose rectangle contains the monitor's does (8 px larger on each side too); an iconic one gives it back */
+static BOOL qualifies_fullscreen(HWND hwnd)
+{
+    HMONITOR monitor;
+
+    return hwnd && IsWindow( hwnd ) && IsWindowVisible( hwnd ) && !IsIconic( hwnd ) && !is_shell_window( hwnd ) &&
+           wex_window_covers_monitor( hwnd, FALSE, &monitor ) &&
+           monitor == MonitorFromWindow( tray_window, MONITOR_DEFAULTTONEAREST );
+}
+
+/* The state follows the thread (Windows 10, probe a6): a window of the full-screen window's own thread (a second window, its
+ * console) keeps the taskbar lowered; the foreground moving to another thread, another process or the full-screen window
+ * ceasing to qualify gives topmost back. The shell's own thread hosts every native's frame, so there only the window itself counts. */
+static BOOL keeps_fullscreen(HWND foreground)
+{
+    DWORD pid, tid;
+
+    /* the remembered window itself (identity: the handle must be alive and still on its thread, thread ids are reused) */
+    if (!fullscreen_app || !foreground || !qualifies_fullscreen( fullscreen_hwnd ) ||
+        GetWindowThreadProcessId( fullscreen_hwnd, NULL ) != fullscreen_tid) return FALSE;
+    if (foreground == fullscreen_hwnd) return TRUE;
+    if (qualifies_fullscreen( foreground )) return FALSE;   /* a newer full-screen window becomes the remembered one */
+    if (is_shell_window( foreground ) || startmenu_view_is_open()) return FALSE;
+    tid = GetWindowThreadProcessId( foreground, &pid );
+    return tid == fullscreen_tid && pid != GetCurrentProcessId();
+}
+
+/* not topmost, and below the full-screen window: HWND_NOTOPMOST is the top of the non-topmost band, below the window when it is
+ * topmost, so only a non-topmost full-screen window needs the second step */
+static void lower_tray(void)
+{
+    HWND w;
+    BOOL below = FALSE;
+
+    if (!fullscreen_app || !IsWindow( fullscreen_hwnd )) return;
+    /* HWND_NOTOPMOST on a window that is not topmost already moves it to the top of the band, above the full-screen window */
+    if (GetWindowLongW( tray_window, GWL_EXSTYLE ) & WS_EX_TOPMOST)
+        SetWindowPos( tray_window, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOREDRAW );
+    if (GetWindowLongW( fullscreen_hwnd, GWL_EXSTYLE ) & WS_EX_TOPMOST) return;
+    for (w = fullscreen_hwnd; w; w = GetWindow( w, GW_HWNDNEXT )) if (w == tray_window) { below = TRUE; break; }
+    if (!below) SetWindowPos( tray_window, fullscreen_hwnd, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE );
+}
+
+static void update_fullscreen_app(void)
+{
+    HWND foreground = GetForegroundWindow();
+    BOOL on;
+
+    if (!enable_taskbar || !tray_window) return;
+    if (keeps_fullscreen( foreground )) return;
+    on = qualifies_fullscreen( foreground ) && !startmenu_view_is_open();
+    if (on == fullscreen_app && (!on || foreground == fullscreen_hwnd)) return;
+    TRACE( "full-screen app %d (window %p, was %d %p)\n", on, foreground, fullscreen_app, fullscreen_hwnd );
+    if (on)
+    {
+        /* the property first: the driver reads it with the z-order change below */
+        SetPropW( tray_window, WEX_WAYLAND_NOTOPMOST_PROP, (HANDLE)1 );
+        fullscreen_app = TRUE;
+        fullscreen_hwnd = foreground;
+        fullscreen_tid = GetWindowThreadProcessId( foreground, NULL );
+        lower_tray();
+        /* Windows 10 (probe a7): a full-screen popup that gets a caption through SetWindowLong + SWP_FRAMECHANGED, same rectangle,
+         * gives topmost back: Wine's EVENT_OBJECT_LOCATIONCHANGE for the remembered window covers it (CASE=fstaskbar, caption round,
+         * passes with a 10 s timer in place of the event, so no timer is kept) */
+    }
+    else
+    {
+        TASKBAR_SETTINGS *s = taskbar_settings_get();
+
+        RemovePropW( tray_window, WEX_WAYLAND_NOTOPMOST_PROP );
+        fullscreen_app = FALSE;
+        fullscreen_hwnd = NULL;
+        SetWindowPos( tray_window, (s->always_on_top || s->autohide) ? HWND_TOPMOST : HWND_NOTOPMOST, 0, 0, 0, 0,
+                      SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE );
+    }
+    appbar_notify_fullscreen( on );
+}
+
+static void CALLBACK fullscreen_event( HWINEVENTHOOK hook, DWORD event, HWND hwnd, LONG object, LONG child,
+                                       DWORD thread, DWORD time )
+{
+    switch (event)
+    {
+    case EVENT_SYSTEM_FOREGROUND:
+    case EVENT_SYSTEM_MINIMIZESTART:
+    case EVENT_SYSTEM_MINIMIZEEND:
+        break;
+    case EVENT_OBJECT_LOCATIONCHANGE:   /* carets and cursors fire it too */
+    case EVENT_OBJECT_HIDE:
+    case EVENT_OBJECT_DESTROY:
+        if (object != OBJID_WINDOW || child != CHILDID_SELF || (hwnd != GetForegroundWindow() && hwnd != fullscreen_hwnd)) return;
+        break;
+    default:
+        return;
+    }
+    if (tray_window) PostMessageW( tray_window, WM_TRAY_FSCHECK, 0, 0 );
 }
 
 static void update_tray_layout(void);
@@ -2173,8 +2296,21 @@ static LRESULT WINAPI shell_traywnd_proc( HWND hwnd, UINT msg, WPARAM wparam, LP
     }
 
     case WM_DISPLAYCHANGE:
+        update_fullscreen_app();
         if (!enable_taskbar && (!show_systray || !nb_displayed)) do_hide_systray();
         else do_show_systray();
+        break;
+
+    case WM_TRAY_FSCHECK:
+        update_fullscreen_app();
+        return 0;
+
+    case WM_TRAY_RELOWER:
+        lower_tray();
+        return 0;
+
+    case WM_SHOWWINDOW:
+        if (wparam && fullscreen_app) PostMessageW( hwnd, WM_TRAY_RELOWER, 0, 0 );
         break;
 
     case WM_DPICHANGED:
@@ -2625,6 +2761,16 @@ void initialize_systray( BOOL arg_using_root, BOOL arg_enable_shell, BOOL arg_sh
     {
         ERR( "Could not create tray window\n" );
         return;
+    }
+
+    if (enable_taskbar)
+    {
+        SetWinEventHook( EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, NULL, fullscreen_event, 0, 0, WINEVENT_OUTOFCONTEXT );
+        SetWinEventHook( EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MINIMIZEEND, NULL, fullscreen_event, 0, 0, WINEVENT_OUTOFCONTEXT );
+        /* three single events: the range 0x8001-0x800B would wake the shell for every progress bar and title change */
+        SetWinEventHook( EVENT_OBJECT_DESTROY, EVENT_OBJECT_DESTROY, NULL, fullscreen_event, 0, 0, WINEVENT_OUTOFCONTEXT );
+        SetWinEventHook( EVENT_OBJECT_HIDE, EVENT_OBJECT_HIDE, NULL, fullscreen_event, 0, 0, WINEVENT_OUTOFCONTEXT );
+        SetWinEventHook( EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_LOCATIONCHANGE, NULL, fullscreen_event, 0, 0, WINEVENT_OUTOFCONTEXT );
     }
 
     /* waylanddpi: start at the DPI of the taskbar's monitor; WM_DPICHANGED follows changes */

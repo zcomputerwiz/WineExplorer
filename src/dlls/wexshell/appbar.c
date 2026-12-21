@@ -110,6 +110,14 @@ static void send_poschanged(HWND hwnd)
     }
 }
 
+/* ABN_FULLSCREENAPP to every appbar: the foreground window is (or no longer is) a full-screen window on the taskbar's monitor */
+void appbar_notify_fullscreen(BOOL on)
+{
+    struct appbar_data* data;
+    LIST_FOR_EACH_ENTRY(data, &appbars, struct appbar_data, entry)
+        PostMessageW(data->hwnd, data->callback_msg, ABN_FULLSCREENAPP, on);
+}
+
 /* appbar_cliprect: cut out parts of the rectangle that interfere with existing appbars */
 static void appbar_cliprect( HWND hwnd, RECT *rect )
 {

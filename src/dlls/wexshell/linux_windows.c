@@ -340,8 +340,10 @@ static void set_fullscreen( struct linux_window *lw, BOOL fullscreen )
         GetMonitorInfoW( MonitorFromWindow( lw->host, MONITOR_DEFAULTTONEAREST ), &info );
         lw->fullscreen = TRUE; SetPropW( lw->host, WEX_FULLSCREEN_HOST_PROP, (HANDLE)1 );   /* wexhost leaves SC_RESTORE and SC_MAXIMIZE to the shell */
         SetWindowLongW( lw->host, GWL_STYLE, (lw->saved_style & ~(WS_CAPTION | WS_THICKFRAME)) | WS_POPUP );
-        /* above the taskbar, as Windows does for a full screen window */
-        SetWindowPos( lw->host, HWND_TOPMOST, info.rcMonitor.left, info.rcMonitor.top,
+        /* Windows keeps a full screen window above the taskbar by taking the taskbar's topmost status away (systray.c,
+         * update_fullscreen_app), not by making the window topmost: a program the user switches to, and the topmost windows of
+         * other programs, stay above a non-topmost full screen window (BINT-32). A window that was topmost stays so. */
+        SetWindowPos( lw->host, HWND_TOP, info.rcMonitor.left, info.rcMonitor.top,
                       info.rcMonitor.right - info.rcMonitor.left, info.rcMonitor.bottom - info.rcMonitor.top,
                       SWP_FRAMECHANGED );
     }
@@ -359,9 +361,24 @@ static void set_fullscreen( struct linux_window *lw, BOOL fullscreen )
             rect = info.rcWork;
             InflateRect( &rect, GetSystemMetrics( SM_CXSIZEFRAME ), GetSystemMetrics( SM_CYSIZEFRAME ) );
         }
-        SetWindowPos( lw->host, HWND_NOTOPMOST, rect.left, rect.top, rect.right - rect.left, rect.bottom - rect.top,
-                      SWP_FRAMECHANGED );
+        /* the z-order is as it was: full screen changed no topmost state (a native that was above stays above) */
+        SetWindowPos( lw->host, NULL, rect.left, rect.top, rect.right - rect.left, rect.bottom - rect.top,
+                      SWP_FRAMECHANGED | SWP_NOZORDER );
     }
+}
+
+BOOL wex_window_covers_monitor( HWND hwnd, BOOL exact, HMONITOR *ret )
+{
+    MONITORINFO info = { sizeof(info) };
+    HMONITOR monitor = MonitorFromWindow( hwnd, MONITOR_DEFAULTTONEAREST );
+    RECT rect;
+
+    if (ret) *ret = monitor;
+    if (GetWindowLongW( hwnd, GWL_STYLE ) & WS_CAPTION) return FALSE;
+    if (!GetWindowRect( hwnd, &rect ) || !GetMonitorInfoW( monitor, &info )) return FALSE;
+    if (exact) return EqualRect( &rect, &info.rcMonitor );
+    return rect.left <= info.rcMonitor.left && rect.top <= info.rcMonitor.top &&
+           rect.right >= info.rcMonitor.right && rect.bottom >= info.rcMonitor.bottom;
 }
 
 static void apply_state( struct linux_window *lw, DWORD state, BOOL on )
@@ -1500,10 +1517,8 @@ static LRESULT CALLBACK host_proc( HWND hwnd, UINT msg, WPARAM wp, LPARAM lp )
 
         if (lw && !lw->fullscreen && !IsZoomed( hwnd ) && !(GetWindowLongW( hwnd, GWL_STYLE ) & WS_CAPTION))
         {
-            MONITORINFO mi = { sizeof(mi) };
-            RECT r;
-            covers_monitor = GetWindowRect( hwnd, &r ) && GetMonitorInfoW( MonitorFromWindow( hwnd, MONITOR_DEFAULTTONEAREST ), &mi ) &&
-                             EqualRect( &r, &mi.rcMonitor );
+            /* exactly the monitor's rectangle here (the tray's test accepts an oversized window) */
+            covers_monitor = wex_window_covers_monitor( hwnd, TRUE, NULL );
         }
 
         TRACE( "host %p dpi %u suggested %s\n", hwnd, dpi, suggested ? wine_dbgstr_rect( suggested ) : "-" );
@@ -1537,9 +1552,9 @@ static LRESULT CALLBACK host_proc( HWND hwnd, UINT msg, WPARAM wp, LPARAM lp )
             }
             GetMonitorInfoW( MonitorFromWindow( hwnd, MONITOR_DEFAULTTONEAREST ), &info );
             previous = internal_begin( lw, TRUE );
-            SetWindowPos( hwnd, lw->fullscreen ? HWND_TOPMOST : NULL, info.rcMonitor.left, info.rcMonitor.top,
+            SetWindowPos( hwnd, NULL, info.rcMonitor.left, info.rcMonitor.top,
                           info.rcMonitor.right - info.rcMonitor.left, info.rcMonitor.bottom - info.rcMonitor.top,
-                          SWP_NOACTIVATE | (lw->fullscreen ? 0 : SWP_NOZORDER) );
+                          SWP_NOACTIVATE | SWP_NOZORDER );
             internal_end( lw, previous );
         }
         else if (suggested)

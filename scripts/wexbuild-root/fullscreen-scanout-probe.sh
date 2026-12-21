@@ -8,6 +8,7 @@
 cat > /root/gdbso <<'G'
 set pagination off
 set breakpoint pending on
+handle SIGUSR1 nostop noprint pass
 break wlr_output_is_direct_scanout_allowed
 commands
 silent
@@ -21,7 +22,7 @@ printf '#!/bin/sh\nexec gdb -batch -x /root/gdbso --args %s "$@"\n' "${COMP_LABW
 chmod +x /root/labwc-gdb.sh
 here=$(dirname "$0")
 NAMES=foot NATIVE=foot OUTPUTS=1 FSTARTS=${FSTARTS:-restored} FSETTLE=3 WINEDEBUG=-all WLR_RENDERER=pixman COMP=/root/labwc-gdb.sh \
-    W=${W:-/root/WE-prefetch/build/wow64} CASE=fullscreen timeout 600 bash "$here/wayland-placement-cases.sh" 2>&1 |
-    while IFS= read -r l; do echo "$(date +%T.%N) $l"; done | grep -a 'full screen\|back from' | cut -c1-170
+    W=${W:-/root/WE-prefetch/build/wow64} CASE=${CASE:-fullscreen} timeout 600 bash "$here/wayland-placement-cases.sh" 2>&1 |
+    while IFS= read -r l; do echo "$(date +%T.%N) $l"; done | grep -a 'full screen\|back from\|PASS\|FAIL\|scanout' | cut -c1-170
 pkill -f "gdb -batch -x /root/gdbso" 2>/dev/null   # a timed-out run leaves gdb and labwc holding the lab socket
 echo "single-entry render lists (timestamps):"; grep -a TRYSCANOUT /root/pc-out/comp.log

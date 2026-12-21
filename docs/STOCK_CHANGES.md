@@ -11536,3 +11536,31 @@ D1), d6e0ab75 (a user's server answers too), 282d89d5 (comment). Design: [SID_TO
   `st_session0_names_every_account_of_the_map_by_sid`, `st_session0_does_not_name_a_deleted_account` and
   `st_elevated_program_names_its_requester` in `s0_token`, and a domain account's `GetUserName` in `dom_logon`, of
   `scripts/test_sysrun_server.sh` (probe `scripts/system-tier-probe.c`: `username`, `lookupsid`).
+## winewayland.drv: the taskbar can be not topmost, below a full-screen window (BINT-26 follow-up, Wine branch `claude/bint31-fs-scanout`, 2026-12-20)
+
+* `include/wexwayland.h`: new window property `WEX_WAYLAND_NOTOPMOST_PROP`, read for shell-role windows (the taskbar).
+* `dlls/winewayland.drv/wayland_wex.c`, `waylanddrv.h`, `wayland.c`: `wayland_wex_update` sends the new request
+  `wex_window_v1.set_topmost(output, topmost)` (protocol version 21; the driver binds 21 when the compositor offers it) when the
+  property or the output changes, and again for a re-created surface; z-order requests treat a not-topmost shell window as a
+  normal one (`stack_layer`), so Wine's own stacking puts it below the full-screen window.
+* `dlls/winewayland.drv/wex-window-v1.xml`: the request, `since="21"`.
+* Why: the compositor kept the taskbar in its shell tree above every window, so a full-screen window never was the only
+  entry in the output's render list and could not be scanned out. Windows drops the taskbar below the full-screen window.
+
+## win32u: a stored display mode does not keep a position the host's layout has left (BINT-38, Wine branch `claude/bint38-display-position`, 2026-12-20)
+
+- What: `dlls/win32u/sysparams.c`, `add_modes`, in the branch for one host mode or an emulated mode set (what winewayland.drv
+  reports). The stored `WINE_ENUM_PHYSICAL_SETTINGS` mode is read before it is overwritten. When its position, size or
+  orientation differs from the host's mode now, the stored current ("virtual") mode is discarded (`virtual = physical`),
+  as it already was for a change of orientation or a detached source. With the host mode unchanged the stored mode stays,
+  so an application's emulated `ChangeDisplaySettingsEx` mode and position survive refreshes. With no stored physical mode
+  (the first run) nothing changes. When the layout changed, the saved (registry) mode is written again as well: it is of the
+  old layout too, and a reset to it would put the monitor back.
+- Why: after an output was removed the compositor moved the one left to 0,0, the driver reported it, and win32u kept the
+  old position of the stored mode (1280,0): a fresh process saw the monitor off the origin (`EnumDisplayMonitors`,
+  `EnumDisplaySettings`), though processes already running did not.
+- Test: `CASE=unplug` with `OUTPUTS=2` (scripts/wexbuild-root/wayland-placement-cases.sh): a fresh process sees the
+  remaining output at 0 0 1280 800 after the unplug (before: 1280 0 2560 800). `CASE=unplug-emulated`
+  (`WEX_LAB_OUTPUT_HOTPLUG=first`): a 1024x768 mode set with `ChangeDisplaySettingsEx` on the second output survives a
+  refresh that leaves the host's mode alone, and is gone when the first output goes. `user32:sysparams` (19 failures)
+  and `user32:monitor` (60) give the same counts with and without the change, on x86_64 and i386, in this lab.
