@@ -574,6 +574,36 @@ elif [ "$CASE" = unplug ]; then
     ctl "$t" unfull >/dev/null; sleep $FSETTLE
     expect topmost above "taskbar topmost again after leaving full screen"
     where_ok "after leaving full screen"
+    # BINT-36: the layout burst after the unplug (a layout followed the frame's scale change, then transaction timeouts) is gone
+    nto=$(grep -a -c 'layout transaction timed out' "$OUT/comp.log")
+    if [ "$nto" = 0 ]; then echo "PASS no 'layout transaction timed out' in the compositor log"
+    else RC=1; echo "FAIL $nto 'layout transaction timed out' lines in the compositor log (BINT-36)"; fi
+elif [ "$CASE" = unplug-cycles ]; then
+    # BINT-35: the zones of an unplugged output are freed once no client uses them (one used to stay per plug/unplug cycle until
+    # the compositor exited). N cycles (CYCLES, default 5) of unplug and plug; the compositor logs the zone count at every zone
+    # created and freed, so the count after the last cycle must be the count after the first. OUTPUTS=2, WEX_LAB_OUTPUT_HOTPLUG=1,
+    # compositor started with COMP_ARGS=-V (the counts are INFO lines). Limit: Wine's processes share the zone of the shell's
+    # handle, so the lab makes one zone however often an output comes and goes; the case guards the count and the survival of
+    # the zone through the cycles, and the free path runs when the last client of a re-homed zone goes (see the compositor log).
+    FSETTLE=${FSETTLE:-3}; CYCLES=${CYCLES:-5}
+    zones() { grep -a -E 'zone (created, [0-9]+ zones|freed, [0-9]+ zones left)' "$OUT/comp.log" | tail -1 | grep -a -o '[0-9]\+ zone' | head -1 | awk '{print $1}'; }
+    z0=$(zones); echo "PASS-info zones before the first cycle: ${z0:-none logged}"
+    zc=""
+    for i in $(seq 1 $CYCLES); do
+        # a short-lived Wine process on each output state (ctl): each takes the zone of the output it starts on and leaves
+        ctl monitors >/dev/null
+        pkill -USR2 -x labwc; sleep $FSETTLE; ctl monitors >/dev/null
+        pkill -USR2 -x labwc; sleep $FSETTLE; ctl monitors >/dev/null; sleep 1
+        zc="$zc $(zones)"
+        pgrep -x labwc >/dev/null || { RC=1; echo "FAIL the compositor is gone in cycle $i"; break; }
+    done
+    echo "PASS-info zone count after each cycle:$zc"
+    first=$(echo $zc | awk '{print $1}'); last=$(echo $zc | awk '{print $NF}')
+    if [ -n "$first" ] && [ "$last" -le "$first" ]; then echo "PASS the zone count does not grow over $CYCLES cycles: first $first, last $last (before: ${z0:-?})"
+    else RC=1; echo "FAIL the zone count grew over $CYCLES cycles: first ${first:-?}, last ${last:-?}"; fi
+    nto=$(grep -a -c 'layout transaction timed out' "$OUT/comp.log")
+    if [ "$nto" = 0 ]; then echo "PASS no 'layout transaction timed out' in the compositor log"
+    else RC=1; echo "FAIL $nto 'layout transaction timed out' lines in the compositor log (BINT-36)"; fi
 elif [ "$CASE" = fstaskbar ]; then
     # BINT-26 follow-up (bint31): the taskbar is not topmost and below a hosted full-screen window, and topmost again as soon as
     # another window (here the taskbar itself, as the Win key and the Start button do) or nothing full screen is in front.
