@@ -488,6 +488,30 @@ Never read a real domain's keys.
 Each step is reviewed and tested on its own. Compared with (a), (c) adds steps 3 and 4 before any binding ships;
 the hole of section 1 closes at step 1 either way.
 
+### 4.10 Step 1 by itself (O7, waits for the owner)
+
+What ships if the owner lets step 1 go out before the binding; no code before that answer.
+- **The final layout from the start:** a user's secret is `~/.local/share/wineexplorer/protect/<SID>` in the 4.8.2
+  format (`WEXPROT` header version 1 with the SID, one secret record with its id and `kcv`, one type-2 `file`
+  protector). SYSTEM's, the service accounts' and Alice-in-Bob's secrets in a user's prefix, session 0's and the
+  machine's are the 4.1 files in the same format. Later steps only add protectors (`password`, `domain-backup`) and
+  history records; `S` and every blob made with it stay as they are: nothing is migrated or re-encrypted.
+- **The server's lookup order is already the final one:** for the user's own SID, the keyring key
+  `wex:protect:<SID>:<id>` (none exists yet), then a `file` protector of the record the blob names, else the call
+  fails at once with the "keys cannot be opened" error. A record without a `file` protector (made by a later step)
+  is therefore never opened by step 1's server, and a step-1 file is read unchanged by the later ones.
+- **The parser accepts the whole format:** unknown protector types and `pending` states are skipped, not rejected,
+  so a file written by a later step does not break an older server (a downgrade keeps working wherever a `file`
+  protector is left).
+- **What it protects, stated in the docs (this note, `KNOWN_BUGS` BXSRV-12, the release notes):** until binding
+  ships, a user's secret is protected **by Unix permissions only** (the user's uid, 0600 in a 0700 folder): another
+  user can no longer read the user's blobs, the machine scope opens for every user and SYSTEM as on Windows, but root,
+  the user's own uid and anyone with the disk or a backup of the home can read the secret.
+- **Not in step 1:** the PAM module, libsodium, the keyring writer, MS-BKRP. crypt32's v2 format, the server request
+  and the forwards (4.2-4.6) are all of it.
+- **Tests:** section 9, plus a file with an unknown protector type and a `pending` one next to a `file` protector
+  (read), and one without a `file` protector (fails at once, no file rewritten).
+
 ## 5. Smallest change to stock Wine
 
 - `server/protocol.def`: `get_protect_key` (protocol +1). `server/protect.c` (new, WE-only file): the files, the
@@ -526,8 +550,8 @@ reachable from services, `ssh` logons or session 0), O4.
 - **O6, the MS-BKRP client (new with O5 = c).** (a) A separate helper on Samba's client bindings, GPL-3.0-or-later as
   a program of its own, everything else stays GPL-2.0-or-later; (b) our own C client, GPL-2.0-or-later, several times
   the work. **Recommend (a)** (4.9.6).
-- **O7, shipping step 1 alone** (4.9.8): the v2 format and the server request with `file` protectors only, before
-  the binding. Closes today's hole without passwords or network. **Recommend yes.**
+- **O7, shipping step 1 alone** (4.9.8, 4.10): the v2 format and the server request with `file` protectors only,
+  before the binding, in the final layout. Closes today's hole without passwords or network. **Recommend yes.**
 - **O2, another account's token in a user's uid** (over-the-shoulder Alice in Bob's server, a user impersonating
   another account's token). (a) A secret for Alice's SID kept in Bob's prefix: Alice's elevated program can protect
   and read its own data there, Alice's real data is not exposed to Bob's uid. (b) Fail. **Recommend (a)**, the reviewer's view
