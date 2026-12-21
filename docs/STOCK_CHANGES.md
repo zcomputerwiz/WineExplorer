@@ -11467,3 +11467,14 @@ Commits (Wine development, batch 1247, merge 0d958ace): 5e3a1477, f8d76a70 (revi
   relinking session (which then ends on the BXSRV-18 bound) nor give out ids that servers of an earlier session 0 hold.
 - Tests: `c2_unreadable_id_files_answer_busy_and_relink_later` and `c2_session_cap_refuses_a_new_logon_at_once` in
   `reg_elev_switch` of `scripts/test_sysrun_server.sh`.
+
+## winewayland.drv: the taskbar can be not topmost, below a full-screen window (BINT-26 follow-up, Wine branch `claude/bint31-fs-scanout`, 2026-12-20)
+
+* `include/wexwayland.h`: new window property `WEX_WAYLAND_NOTOPMOST_PROP`, read for shell-role windows (the taskbar).
+* `dlls/winewayland.drv/wayland_wex.c`, `waylanddrv.h`, `wayland.c`: `wayland_wex_update` sends the new request
+  `wex_window_v1.set_topmost(output, topmost)` (protocol version 21; the driver binds 21 when the compositor offers it) when the
+  property or the output changes, and again for a re-created surface; z-order requests treat a not-topmost shell window as a
+  normal one (`stack_layer`), so Wine's own stacking puts it below the full-screen window.
+* `dlls/winewayland.drv/wex-window-v1.xml`: the request, `since="21"`.
+* Why: the compositor kept the taskbar in its shell tree above every window, so a full-screen window never was the only
+  entry in the output's render list and could not be scanned out. Windows drops the taskbar below the full-screen window.
