@@ -27,18 +27,19 @@ SETTLE=${SETTLE:-10}
 TOL=${TOL:-10}
 FOOT_TITLE="Wex real native client"; PLAIN_TITLE="scale probe"
 mkdir -p "$OUT"; rm -f "$OUT"/*.png
-R=$(mktemp -d /tmp/wex-pc-XXXXXX); chmod 700 "$R"
-export XDG_RUNTIME_DIR=$R WLR_BACKENDS=headless WLR_RENDERER=pixman WLR_HEADLESS_OUTPUTS=${OUTPUTS:-2} WEX_SHELL_SOCKET=wex-shell-0
 unset DISPLAY
 SELF_DIR=$(cd "$(dirname "$0")" && pwd)   # the script changes directory later
 [ -f "$SELF_DIR/lib-stop-mine.sh" ] || { echo "lib-stop-mine.sh is not beside this script ($SELF_DIR): run the script from scripts/wexbuild-root, or copy both files together"; exit 1; }
 TOOLS=${TOOLS:-$OUT/tools}
 . "$SELF_DIR/lib-lab-tools.sh"   # builds the helper programs from this checkout, unless named by the caller
 own_x11_dir "$@"
+R=$(mktemp -d /tmp/wex-pc-XXXXXX); chmod 700 "$R"
+export XDG_RUNTIME_DIR=$R WLR_BACKENDS=headless WLR_RENDERER=pixman WLR_HEADLESS_OUTPUTS=${OUTPUTS:-2} WEX_SHELL_SOCKET=wex-shell-0
 need_tools gcc x86_64-w64-mingw32-gcc wayland-scanner wlr-randr grim foot
 [ -n "$PROBE" ] || { build_pe scale-window-probe -mwindows; PROBE=$TOOLS/scale-window-probe.exe; }
 [ -n "$CTL" ] || { build_pe wex-winctl; CTL=$TOOLS/wex-winctl.exe; }
 [ -n "$VP" ] || { build_wl wex-vpointer wlr-virtual-pointer-unstable-v1 vp.h; VP=$TOOLS/wex-vpointer; }
+export WINEPREFIX   # the compositor has it too, so that stop_mine finds one left behind
 . "$SELF_DIR/lib-stop-mine.sh"; stop_mine; sleep 1
 mkdir -p "$WINEPREFIX"   # the traced wineserver below changes into it before the prefix is created
 # WINESERVER_TRACE=FILE: the wineserver of the run is started here with request tracing (-d1) into FILE (the stop above would kill an earlier one)

@@ -27,14 +27,15 @@ SETTLE=${SETTLE:-10}
 TOL=${TOL:-10}
 mkdir -p "$OUT"
 SELF_DIR=$(cd "$(dirname "$0")" && pwd)   # the script changes directory later
+. "$SELF_DIR/lib-lab-tools.sh"   # builds the helper programs from this checkout, unless named by the caller
+own_x11_dir "$@"
 R=$(mktemp -d /tmp/wex-sc-XXXXXX); chmod 700 "$R"
 export XDG_RUNTIME_DIR=$R WLR_BACKENDS=headless WLR_RENDERER=pixman WLR_HEADLESS_OUTPUTS=$([ -n "$SECOND_OUTPUT" ] && echo 2 || echo 1) WEX_SHELL_SOCKET=wex-shell-0
 unset DISPLAY
 TOOLS=${TOOLS:-$OUT/tools}
-. "$SELF_DIR/lib-lab-tools.sh"   # builds the helper programs from this checkout, unless named by the caller
-own_x11_dir "$@"
 need_tools gcc x86_64-w64-mingw32-gcc wlr-randr grim python3
 [ -n "$PROBE" ] || { build_pe scale-window-probe -mwindows; PROBE=$TOOLS/scale-window-probe.exe; }
+export WINEPREFIX   # the compositor has it too, so that stop_mine finds one left behind
 . "$SELF_DIR/lib-stop-mine.sh"; stop_mine; sleep 1
 mkdir -p "$R/cfg"
 cat > "$R/cfg/rc.xml" <<'EOF'

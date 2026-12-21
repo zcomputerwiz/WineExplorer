@@ -25,16 +25,17 @@ MAXSTALL=${MAXSTALL:-500}; TOL=${TOL:-2}
 KILL_AT=${KILL_AT:-0}
 RC=0
 mkdir -p "$OUT"
-R=$(mktemp -d /tmp/wex-hr-XXXXXX); chmod 700 "$R"
-export XDG_RUNTIME_DIR=$R WLR_BACKENDS=headless WLR_RENDERER=pixman WLR_HEADLESS_OUTPUTS=1 WEX_SHELL_SOCKET=wex-shell-0
 unset DISPLAY
 SELF_DIR=$(cd "$(dirname "$0")" && pwd)   # the script changes directory later
 TOOLS=${TOOLS:-$OUT/tools}
 . "$SELF_DIR/lib-lab-tools.sh"   # builds the helper programs from this checkout, unless named by the caller
 own_x11_dir "$@"
+R=$(mktemp -d /tmp/wex-hr-XXXXXX); chmod 700 "$R"; trap 'rm -rf "$R"' EXIT
+export XDG_RUNTIME_DIR=$R WLR_BACKENDS=headless WLR_RENDERER=pixman WLR_HEADLESS_OUTPUTS=1 WEX_SHELL_SOCKET=wex-shell-0
 need_tools gcc x86_64-w64-mingw32-gcc wayland-scanner wlr-randr grim foot python3
 [ -n "$CTL" ] || { build_pe wex-winctl; CTL=$TOOLS/wex-winctl.exe; }
 [ -n "$VP" ] || { build_wl wex-vpointer wlr-virtual-pointer-unstable-v1 vp.h; VP=$TOOLS/wex-vpointer; }
+export WINEPREFIX   # the compositor has it too, so that stop_mine finds one left behind
 . "$SELF_DIR/lib-stop-mine.sh"; stop_mine; sleep 1
 mkdir -p "$R/cfg"
 cat > "$R/cfg/rc.xml" <<'EOF'

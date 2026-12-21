@@ -377,6 +377,8 @@ if want x11fx; then
         if ! x86_64-w64-mingw32-gcc -municode -mwindows -o /root/dwm-effects-probe.exe "$R/scripts/dwm-effects-probe.c" -luser32 -lgdi32 -ldwmapi; then
             fail "x11fx: the probe did not build (no comparison)"
         else
+            # the script stops only what its own prefix runs, and with the prefix gone its server could not be found any more
+            [ ! -d /root/x11fx-pfx ] || WINEPREFIX=/root/x11fx-pfx "$B/server/wineserver" -k 2>/dev/null
             rm -rf /root/x11fx-pfx "/var/tmp/x11fx-ref-$TAG"
             W=$B OUT=/var/tmp/x11fx-out-$TAG COMPARE=$GOLD MAXDIFF=0 SAVE=/var/tmp/x11fx-ref-$TAG \
                 bash "$R/scripts/wexbuild-root/x11-effects-compare.sh" > "$H/x11fx.log" 2>&1; rc=$?
@@ -423,13 +425,12 @@ if want wexcomp; then
         # runs, rather than each case failing on its own (batch 1252: no foot, pc-pfx or test programs gave nine failures)
         pc_missing() {
             local m= t
-            for t in foot wlr-randr grim gcc pkg-config wayland-scanner x86_64-w64-mingw32-gcc python3; do
+            for t in foot wlr-randr grim gcc make pkg-config wayland-scanner x86_64-w64-mingw32-gcc python3; do
                 command -v $t >/dev/null || m="$m $t"
             done
             # the resnap client links wayland-client (libwayland-dev)
             pkg-config --exists wayland-client 2>/dev/null || m="$m wayland-client(pkg-config)"
-            # Wine runs these, so readable is enough (a copied one is often 644)
-            for t in /root/wex-winctl.exe /root/scale-window-probe.exe; do [ -r $t ] || m="$m $t"; done
+            python3 -c 'import PIL' 2>/dev/null || m="$m PIL(python3-pil)"
             [ -d /root/pc-pfx/drive_c ] || m="$m /root/pc-pfx"
             for t in stable/xdg-shell/xdg-shell unstable/xdg-decoration/xdg-decoration-unstable-v1; do
                 [ -r /usr/share/wayland-protocols/$t.xml ] || m="$m $t.xml"

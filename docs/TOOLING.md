@@ -86,7 +86,7 @@ See [WEXDEV.md](WEXDEV.md) for exact commands, overrides, dependencies and accep
   checkout into `$OUT/tools` at every run by `lib-lab-tools.sh`; nothing in `/root` is used. `PROBE`, `CTL`, `VP`, `DM`,
   `ZONE_CLIENT` and `ZONE_ORPHAN_CLIENT` name a built one instead. The protocol files come from the source `COMP` was built
   from (meson's record), else the `wexcomp` submodule, or `WEXCOMP_SRC`. Needs gcc, make, x86_64 MinGW, wayland-scanner,
-  libwayland-dev, libxkbcommon-dev, wlr-randr, grim, foot, python3-pil. Without a DRM render node (WSL) `COMP` must be a build without
+  libwayland-dev, libxkbcommon-dev, wayland-protocols (for `NATIVE=resnap`), wlr-randr, grim, foot, python3-pil. Without a DRM render node (WSL) `COMP` must be a build without
   SceneFX (`-Dscenefx=disabled`): a SceneFX build stops with "Failed to find any DRM render node". WSL's read-only
   `/tmp/.X11-unix` (no sticky bit; wexcomp cannot start Xwayland) is handled: as root the scripts run in a mount
   namespace with a directory of their own. Do not type with `wtype`

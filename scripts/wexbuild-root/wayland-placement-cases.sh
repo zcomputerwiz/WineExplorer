@@ -45,12 +45,14 @@ SETTLE=${SETTLE:-10}
 TOL=${TOL:-10}
 FOOT_TITLE="Wex real native client"; PLAIN_TITLE="scale probe"
 mkdir -p "$OUT"; rm -f "$OUT"/*.png
+. "$SELF_DIR/lib-lab-tools.sh"
+own_x11_dir "$@"
 R=$(mktemp -d /tmp/wex-pc-XXXXXX); chmod 700 "$R"
 export XDG_RUNTIME_DIR=$R WLR_BACKENDS=headless WLR_RENDERER=pixman WLR_HEADLESS_OUTPUTS=${OUTPUTS:-2} WEX_SHELL_SOCKET=wex-shell-0
 unset DISPLAY
-. "$SELF_DIR/lib-lab-tools.sh"
-own_x11_dir "$@"
 need_tools gcc make x86_64-w64-mingw32-gcc wayland-scanner wlr-randr grim foot python3
+[ "${NATIVE:-foot}" != resnap ] || [ -r /usr/share/wayland-protocols/unstable/xdg-decoration/xdg-decoration-unstable-v1.xml ] ||
+    { echo "refusing to run: NATIVE=resnap needs wayland-protocols"; exit 2; }
 python3 -c 'import PIL' 2>/dev/null || { echo "refusing to run: python3 has no PIL (python3-pil)"; exit 2; }
 [ -n "$PROBE" ] || { build_pe scale-window-probe -mwindows; PROBE=$TOOLS/scale-window-probe.exe; }
 [ -n "$CTL" ] || { build_pe wex-winctl; CTL=$TOOLS/wex-winctl.exe; }
@@ -64,6 +66,7 @@ case $CASE in
 fs-table|alttab|alttab-real|desk-click|fstaskbar) build_pe fs-twowin -mconsole; TWOWIN=$TOOLS/fs-twowin.exe ;;
 esac
 [ "$CASE" != alttab-real ] || build_wl vkey-client virtual-keyboard-unstable-v1 virtual-keyboard-unstable-v1-client-protocol.h -lxkbcommon
+export WINEPREFIX   # the compositor has it too, so that stop_mine finds one left behind
 . "$SELF_DIR/lib-stop-mine.sh"; stop_mine; sleep 1
 mkdir -p "$R/cfg"
 cat > "$R/cfg/rc.xml" <<'EOF'
