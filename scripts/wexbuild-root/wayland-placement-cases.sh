@@ -398,6 +398,24 @@ elif [ "$CASE" = min-born ]; then
         n=$(grep -c "layout transaction timed out" "$OUT/comp.log")
         if [ $n = 0 ]; then echo "PASS no layout transaction timed out"; else RC=1; echo "FAIL $n layout transaction timeouts"; fi
     done
+elif [ "$CASE" = min-client ]; then
+    # BINT-34 review: a native that is mapped and active minimizes itself later (its own button, set_minimized): the host is
+    # minimized, and the foreground passes to another window (SW_MINIMIZE, not SW_SHOWMINNOACTIVE, which would leave the
+    # activation on the iconic window). Needs NATIVE=resnap.
+    FSETTLE=${FSETTLE:-6}
+    for name in $NAMES; do
+        [ $name = foot ] || continue
+        t=$(title $name)
+        sleep $FSETTLE
+        ctl "$t" activate >/dev/null; sleep 2
+        echo "  foreground before: $(ctl tray-z)"
+        touch "$R/mn"; sleep $FSETTLE
+        st=$(ctl "$t" state); echo "  $name after its own minimize: $st"
+        if [ "${st##* }" = min ]; then echo "PASS the client's own minimize minimized the host"
+        else RC=1; echo "FAIL the host is not minimized: $st"; fi
+        fg=$(ctl tray-z); echo "  foreground after: $fg"
+        case "$fg" in *"$t"*) RC=1; echo "FAIL the iconic window is still the foreground";; *) echo "PASS the foreground passed to another window: $fg";; esac
+    done
 elif [ "$CASE" = maximized-early ]; then
     # A native that asks to be maximized before it has a frame (a program started maximized): it is hosted and maximized (a
     # taskbar button and a frame exist), covers the monitor's work area, and leaves to a window of its own (the default

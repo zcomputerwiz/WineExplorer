@@ -387,7 +387,9 @@ static void apply_state( struct linux_window *lw, DWORD state, BOOL on )
     /* the born flag is for the first state applied after the adoption only: a native that gave up maximized before it
      * never sends one, and a later maximize (hours on, the window moved) must keep its own normal rectangle */
     BOOL born = lw->born_maximized;
-    BOOL born_min = lw->first_state && state == WEX_WM_STATE_MINIMIZED && on;
+    /* a born-minimized host is never the foreground window; a client's own minimize of an active window is not a
+     * hand-over, and activation must pass to the next window as for any minimize (SW_MINIMIZE) */
+    BOOL born_min = lw->first_state && state == WEX_WM_STATE_MINIMIZED && on && GetForegroundWindow() != lw->host;
 
     lw->first_state = FALSE;
 
