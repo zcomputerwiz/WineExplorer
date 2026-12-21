@@ -11564,3 +11564,19 @@ D1), d6e0ab75 (a user's server answers too), 282d89d5 (comment). Design: [SID_TO
   (`WEX_LAB_OUTPUT_HOTPLUG=first`): a 1024x768 mode set with `ChangeDisplaySettingsEx` on the second output survives a
   refresh that leaves the host's mode alone, and is gone when the first output goes. `user32:sysparams` (19 failures)
   and `user32:monitor` (60) give the same counts with and without the change, on x86_64 and i386, in this lab.
+
+## win32u: the shell hook window is told as Windows 10 does (BINT-37, first cut)
+
+- `dlls/win32u/window.c`: `shell_window_changed` posts to the SHELLHOOK window (`notify_shell_hook`, not the `WH_SHELL`
+  `call_hooks`, which stay where they were) HSHELL_WINDOWCREATED when a window the taskbar lists (unowned and not a tool
+  window, or owned with `WS_EX_APPWINDOW`) is shown, HSHELL_WINDOWDESTROYED when it is hidden or destroyed after that (a
+  per-window `WIN_SHELL_NOTIFIED` flag: a window destroyed while hidden, or a style change while shown, post nothing),
+  HSHELL_MONITORCHANGED (0x10) at the creation of an unowned non-tool top-level window, and HSHELL_FULLSCREENENTER/EXIT
+  (53/54) when a visible, not iconic, caption-less top-level window starts or stops containing its monitor (a
+  `WIN_FULLSCREEN_CANDIDATE` flag, evaluated at set_window_pos, a style change and destroy; DESTROYED goes before EXIT).
+  Not done: MONITORCHANGED when a window moves to another monitor (unmeasured; needs a two-display VM).
+- `dlls/win32u/input.c`: an activation also posts HSHELL_RUDEAPPACTIVATED (0x8004), always.
+- `dlls/user32/hook.c`: the stale HSHELL table comment.
+- Test: `user32:win` `test_shell_hook_notifications` (create/show/hide/show/destroy for an unowned, a tool, an owned and an
+  owned-APPWINDOW window; destroy while hidden; the activation code). Branch `claude/bint37-shellhook`.
+- Evidence: Windows 10 19045 probes a5-a15 (orchestrator, `appbar-probe`).
