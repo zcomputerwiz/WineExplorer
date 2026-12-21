@@ -288,6 +288,9 @@ if want modules; then
                 read -r n2 rc2 < "$H/mod/$d-$t-$a.rerun.res"
                 keepas "/var/tmp/wt$TAG-$d-$t-$a/win.log" "$d-$t-$a.first.log"
                 keepas "/var/tmp/wt$TAG-$d-$t-$a.rerun/win.log" "$d-$t-$a.rerun.log"
+                if [ "$dt" = rpcrt4:server ]; then   # the trace log is big: compressed, and its size said once
+                    echo "$dt $a: kept trace log $(stat -c %s "$K/$d-$t-$a.first.log" 2>/dev/null) bytes (first run), $(stat -c %s "$K/$d-$t-$a.rerun.log" 2>/dev/null) bytes (rerun)"
+                fi
                 # review F1: a lone rerun forgives a difference only when none of these hold
                 why=
                 if [ "$n2" != "$w" ]; then why="$n2 failures alone too"
@@ -304,6 +307,7 @@ if want modules; then
                     fail "$dt $a: $n failures (alone: $n2), baseline $w; not forgiven: $why; $K/$d-$t-$a.first.log"
                     grep -a -E 'Test failed|succeeded inside todo' "$K/$d-$t-$a.first.log" | head -5 | cut -c1-200
                 fi
+                [ "$dt" != rpcrt4:server ] || gzip -9f "$K/$d-$t-$a.first.log" "$K/$d-$t-$a.rerun.log" 2>/dev/null
             elif [ "$w" != 0 ]; then known="$known $dt/$a=$w"
             fi
         done
