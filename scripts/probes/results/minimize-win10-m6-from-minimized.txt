@@ -1,0 +1,152 @@
+minimize probe; windows build: shell hook message 49192
+
+== from minimized: a normal window, SW_MINIMIZE twice, then SW_SHOWMAXIMIZED; behind: nothing
+  visible windows that are not the probe's, from the top: Shell_TrayWnd, DummyDWMListenerWindow, EdgeUiInputTopWndClass, DummyDWMListenerWindow, DummyDWMListenerWindow, Progman
+  minimized    foreground 00000000000100a0 (not ours) [Shell_TrayWnd] | active 0 | focus 0
+  on return    foreground 00000000000202f4 "shown" | active 00000000000202f4 "shown" | focus 00000000000202f4 "shown" | iconic 0 zoomed 1
+       1 HCBT_MINMAX          to 00000000000202f4 "shown" wparam 0 lparam 0x3, active then 0
+       2 WM_WINDOWPOSCHANGING to 00000000000202f4 "shown" wparam 0 flags 0x8120, active then 0
+       3 EVENT_OBJECT_REORDER to 00000000000202f4 "shown" wparam 0 lparam 0, active then 0
+       4 EVENT_OBJECT_REORDER to 0000000000010010 (not ours) [#32769] wparam 0xfffffffffffffffc lparam 0, active then 0
+       5 HCBT_ACTIVATE        to 00000000000202f4 "shown" wparam 0 lparam 0, active then 0
+       6 EVENT_SYSTEM_FOREGROUND to 00000000000202f4 "shown" wparam 0 lparam 0, active then 00000000000202f4 "shown"
+       7 WM_WINDOWPOSCHANGING to 00000000000202f4 "shown" wparam 0 flags 0x3, active then 00000000000202f4 "shown"
+       8 WM_NCACTIVATE        to 00000000000202f4 "shown" wparam 0x1 lparam 0, active then 00000000000202f4 "shown"
+       9 WM_ACTIVATE          to 00000000000202f4 "shown" wparam 0x1 lparam 0, active then 00000000000202f4 "shown"
+      10 HCBT_SETFOCUS        to 00000000000202f4 "shown" wparam 0 lparam 0, active then 00000000000202f4 "shown"
+      11 EVENT_OBJECT_FOCUS   to 00000000000202f4 "shown" wparam 0xfffffffffffffffc lparam 0, active then 00000000000202f4 "shown"
+      12 WM_SIZE              to 00000000000202f4 "shown" wparam 0x2 lparam 0x2c10400, active then 00000000000202f4 "shown"
+      13 EVENT_OBJECT_LOCATIONCHANGE to 00000000000202f4 "shown" wparam 0 lparam 0, active then 00000000000202f4 "shown"
+      14 EVENT_SYSTEM_MINIMIZEEND to 00000000000202f4 "shown" wparam 0 lparam 0, active then 00000000000202f4 "shown"
+      15 WM_ACTIVATE          to 00000000000202f4 "shown" wparam 0x1 lparam 0, active then 00000000000202f4 "shown"
+  in the next 500 ms:
+       1 WM_NCACTIVATE        to 00000000000202f4 "shown" wparam 0x1 lparam 0, active then 00000000000202f4 "shown"
+  500 ms later foreground 00000000000202f4 "shown" | active 00000000000202f4 "shown" | test iconic 0 visible 1
+  500 ms later   shellhook 0x5 lparam 0000006b27dff568 (destroyed)
+  500 ms later   shellhook 0x8004 lparam 00000000000202f4 "shown"
+  500 ms later   shellhook 0x6 lparam 00000000000202f4 "shown"
+
+== from minimized: a normal window, SW_MINIMIZE twice, then SW_RESTORE; behind: nothing
+  visible windows that are not the probe's, from the top: Shell_TrayWnd, DummyDWMListenerWindow, EdgeUiInputTopWndClass, DummyDWMListenerWindow, DummyDWMListenerWindow, Progman
+  minimized    foreground 00000000000100a0 (not ours) [Shell_TrayWnd] | active 0 | focus 0
+  on return    foreground 0000000000020298 "shown" | active 0000000000020298 "shown" | focus 0000000000020298 "shown" | iconic 0 zoomed 0
+       1 HCBT_MINMAX          to 0000000000020298 "shown" wparam 0 lparam 0x9, active then 0
+       2 WM_WINDOWPOSCHANGING to 0000000000020298 "shown" wparam 0 flags 0x8120, active then 0
+       3 EVENT_OBJECT_REORDER to 0000000000020298 "shown" wparam 0 lparam 0, active then 0
+       4 EVENT_OBJECT_REORDER to 0000000000010010 (not ours) [#32769] wparam 0xfffffffffffffffc lparam 0, active then 0
+       5 HCBT_ACTIVATE        to 0000000000020298 "shown" wparam 0 lparam 0, active then 0
+       6 EVENT_SYSTEM_FOREGROUND to 0000000000020298 "shown" wparam 0 lparam 0, active then 0000000000020298 "shown"
+       7 WM_WINDOWPOSCHANGING to 0000000000020298 "shown" wparam 0 flags 0x3, active then 0000000000020298 "shown"
+       8 WM_NCACTIVATE        to 0000000000020298 "shown" wparam 0x1 lparam 0, active then 0000000000020298 "shown"
+       9 WM_ACTIVATE          to 0000000000020298 "shown" wparam 0x1 lparam 0, active then 0000000000020298 "shown"
+      10 HCBT_SETFOCUS        to 0000000000020298 "shown" wparam 0 lparam 0, active then 0000000000020298 "shown"
+      11 EVENT_OBJECT_FOCUS   to 0000000000020298 "shown" wparam 0xfffffffffffffffc lparam 0, active then 0000000000020298 "shown"
+      12 WM_SIZE              to 0000000000020298 "shown" wparam 0 lparam 0x13701e4, active then 0000000000020298 "shown"
+      13 EVENT_OBJECT_LOCATIONCHANGE to 0000000000020298 "shown" wparam 0 lparam 0, active then 0000000000020298 "shown"
+      14 EVENT_SYSTEM_MINIMIZEEND to 0000000000020298 "shown" wparam 0 lparam 0, active then 0000000000020298 "shown"
+      15 WM_ACTIVATE          to 0000000000020298 "shown" wparam 0x1 lparam 0, active then 0000000000020298 "shown"
+  in the next 500 ms:
+  500 ms later foreground 0000000000020298 "shown" | active 0000000000020298 "shown" | test iconic 0 visible 1
+  500 ms later   shellhook 0x5 lparam 0000006b27dff568 (destroyed)
+  500 ms later   shellhook 0x8004 lparam 0000000000020298 "shown"
+  500 ms later   shellhook 0x2 lparam 0000000000030018 (destroyed)
+  500 ms later   shellhook 0x10 lparam 0000000000040018 (destroyed)
+  500 ms later   shellhook 0x2 lparam 0000000000040018 (destroyed)
+
+== from minimized: a maximized window, SW_MINIMIZE twice, then SW_RESTORE; behind: nothing
+  visible windows that are not the probe's, from the top: Shell_TrayWnd, DummyDWMListenerWindow, EdgeUiInputTopWndClass, DummyDWMListenerWindow, DummyDWMListenerWindow, Progman
+  minimized    foreground 00000000000100a0 (not ours) [Shell_TrayWnd] | active 0 | focus 0
+  on return    foreground 0000000000030298 "shown" | active 0000000000030298 "shown" | focus 0000000000030298 "shown" | iconic 0 zoomed 1
+       1 HCBT_MINMAX          to 0000000000030298 "shown" wparam 0 lparam 0x9, active then 0
+       2 WM_WINDOWPOSCHANGING to 0000000000030298 "shown" wparam 0 flags 0x8120, active then 0
+       3 EVENT_OBJECT_REORDER to 0000000000030298 "shown" wparam 0 lparam 0, active then 0
+       4 EVENT_OBJECT_REORDER to 0000000000010010 (not ours) [#32769] wparam 0xfffffffffffffffc lparam 0, active then 0
+       5 HCBT_ACTIVATE        to 0000000000030298 "shown" wparam 0 lparam 0, active then 0
+       6 EVENT_SYSTEM_FOREGROUND to 0000000000030298 "shown" wparam 0 lparam 0, active then 0000000000030298 "shown"
+       7 WM_WINDOWPOSCHANGING to 0000000000030298 "shown" wparam 0 flags 0x3, active then 0000000000030298 "shown"
+       8 WM_NCACTIVATE        to 0000000000030298 "shown" wparam 0x1 lparam 0, active then 0000000000030298 "shown"
+       9 WM_ACTIVATE          to 0000000000030298 "shown" wparam 0x1 lparam 0, active then 0000000000030298 "shown"
+      10 HCBT_SETFOCUS        to 0000000000030298 "shown" wparam 0 lparam 0, active then 0000000000030298 "shown"
+      11 EVENT_OBJECT_FOCUS   to 0000000000030298 "shown" wparam 0xfffffffffffffffc lparam 0, active then 0000000000030298 "shown"
+      12 WM_SIZE              to 0000000000030298 "shown" wparam 0x2 lparam 0x2c10400, active then 0000000000030298 "shown"
+      13 EVENT_OBJECT_LOCATIONCHANGE to 0000000000030298 "shown" wparam 0 lparam 0, active then 0000000000030298 "shown"
+      14 EVENT_SYSTEM_MINIMIZEEND to 0000000000030298 "shown" wparam 0 lparam 0, active then 0000000000030298 "shown"
+      15 WM_ACTIVATE          to 0000000000030298 "shown" wparam 0x1 lparam 0, active then 0000000000030298 "shown"
+  in the next 500 ms:
+  500 ms later foreground 0000000000030298 "shown" | active 0000000000030298 "shown" | test iconic 0 visible 1
+  500 ms later   shellhook 0x8004 lparam 0000000000030298 "shown"
+  500 ms later   shellhook 0x5 lparam 0000006b27dff568 (destroyed)
+
+== from minimized: a normal window, SW_MINIMIZE twice, then SW_SHOWMAXIMIZED; behind: a window of another program
+  visible windows that are not the probe's, from the top: Shell_TrayWnd, DummyDWMListenerWindow, EdgeUiInputTopWndClass, DummyDWMListenerWindow, DummyDWMListenerWindow, Progman
+  minimized    foreground 0000000000040298 "probe bg ordinary" | active 0 | focus 0
+  on return    foreground 000000000002029c "shown" | active 000000000002029c "shown" | focus 000000000002029c "shown" | iconic 0 zoomed 1
+       1 HCBT_MINMAX          to 000000000002029c "shown" wparam 0 lparam 0x3, active then 0
+       2 WM_WINDOWPOSCHANGING to 000000000002029c "shown" wparam 0 flags 0x8120, active then 0
+       3 EVENT_OBJECT_REORDER to 000000000002029c "shown" wparam 0 lparam 0, active then 0
+       4 EVENT_OBJECT_REORDER to 0000000000010010 (not ours) [#32769] wparam 0xfffffffffffffffc lparam 0, active then 0
+       5 HCBT_ACTIVATE        to 000000000002029c "shown" wparam 0 lparam 0, active then 0
+       6 EVENT_SYSTEM_FOREGROUND to 000000000002029c "shown" wparam 0 lparam 0, active then 000000000002029c "shown"
+       7 WM_WINDOWPOSCHANGING to 000000000002029c "shown" wparam 0 flags 0x3, active then 000000000002029c "shown"
+       8 WM_NCACTIVATE        to 000000000002029c "shown" wparam 0x1 lparam 0, active then 000000000002029c "shown"
+       9 WM_ACTIVATE          to 000000000002029c "shown" wparam 0x1 lparam 0, active then 000000000002029c "shown"
+      10 HCBT_SETFOCUS        to 000000000002029c "shown" wparam 0 lparam 0, active then 000000000002029c "shown"
+      11 EVENT_OBJECT_FOCUS   to 000000000002029c "shown" wparam 0xfffffffffffffffc lparam 0, active then 000000000002029c "shown"
+      12 WM_SIZE              to 000000000002029c "shown" wparam 0x2 lparam 0x2c10400, active then 000000000002029c "shown"
+      13 EVENT_OBJECT_LOCATIONCHANGE to 000000000002029c "shown" wparam 0 lparam 0, active then 000000000002029c "shown"
+      14 EVENT_SYSTEM_MINIMIZEEND to 000000000002029c "shown" wparam 0 lparam 0, active then 000000000002029c "shown"
+      15 WM_ACTIVATE          to 000000000002029c "shown" wparam 0x1 lparam 0, active then 000000000002029c "shown"
+  in the next 500 ms:
+  500 ms later foreground 000000000002029c "shown" | active 000000000002029c "shown" | test iconic 0 visible 1
+  500 ms later   shellhook 0x5 lparam 0000006b27dff568 (destroyed)
+  500 ms later   shellhook 0x8004 lparam 000000000002029c "shown"
+
+== from minimized: a normal window, SW_MINIMIZE twice, then SW_RESTORE; behind: a window of another program
+  visible windows that are not the probe's, from the top: Shell_TrayWnd, DummyDWMListenerWindow, EdgeUiInputTopWndClass, DummyDWMListenerWindow, DummyDWMListenerWindow, Progman
+  minimized    foreground 00000000000300c4 "probe bg ordinary" | active 0 | focus 0
+  on return    foreground 0000000000020302 "shown" | active 0000000000020302 "shown" | focus 0000000000020302 "shown" | iconic 0 zoomed 0
+       1 HCBT_MINMAX          to 0000000000020302 "shown" wparam 0 lparam 0x9, active then 0
+       2 WM_WINDOWPOSCHANGING to 0000000000020302 "shown" wparam 0 flags 0x8120, active then 0
+       3 EVENT_OBJECT_REORDER to 0000000000020302 "shown" wparam 0 lparam 0, active then 0
+       4 EVENT_OBJECT_REORDER to 0000000000010010 (not ours) [#32769] wparam 0xfffffffffffffffc lparam 0, active then 0
+       5 HCBT_ACTIVATE        to 0000000000020302 "shown" wparam 0 lparam 0, active then 0
+       6 EVENT_SYSTEM_FOREGROUND to 0000000000020302 "shown" wparam 0 lparam 0, active then 0000000000020302 "shown"
+       7 WM_WINDOWPOSCHANGING to 0000000000020302 "shown" wparam 0 flags 0x3, active then 0000000000020302 "shown"
+       8 WM_NCACTIVATE        to 0000000000020302 "shown" wparam 0x1 lparam 0, active then 0000000000020302 "shown"
+       9 WM_ACTIVATE          to 0000000000020302 "shown" wparam 0x1 lparam 0, active then 0000000000020302 "shown"
+      10 HCBT_SETFOCUS        to 0000000000020302 "shown" wparam 0 lparam 0, active then 0000000000020302 "shown"
+      11 EVENT_OBJECT_FOCUS   to 0000000000020302 "shown" wparam 0xfffffffffffffffc lparam 0, active then 0000000000020302 "shown"
+      12 WM_SIZE              to 0000000000020302 "shown" wparam 0 lparam 0x13701e4, active then 0000000000020302 "shown"
+      13 EVENT_OBJECT_LOCATIONCHANGE to 0000000000020302 "shown" wparam 0 lparam 0, active then 0000000000020302 "shown"
+      14 EVENT_SYSTEM_MINIMIZEEND to 0000000000020302 "shown" wparam 0 lparam 0, active then 0000000000020302 "shown"
+      15 WM_ACTIVATE          to 0000000000020302 "shown" wparam 0x1 lparam 0, active then 0000000000020302 "shown"
+  in the next 500 ms:
+  500 ms later foreground 0000000000020302 "shown" | active 0000000000020302 "shown" | test iconic 0 visible 1
+  500 ms later   shellhook 0x5 lparam 0000006b27dff568 (destroyed)
+  500 ms later   shellhook 0x8004 lparam 0000000000020302 "shown"
+
+== from minimized: a maximized window, SW_MINIMIZE twice, then SW_RESTORE; behind: a window of another program
+  visible windows that are not the probe's, from the top: Shell_TrayWnd, DummyDWMListenerWindow, EdgeUiInputTopWndClass, DummyDWMListenerWindow, DummyDWMListenerWindow, Progman
+  minimized    foreground 000000000004029c "probe bg ordinary" | active 0 | focus 0
+  on return    foreground 0000000000030046 "shown" | active 0000000000030046 "shown" | focus 0000000000030046 "shown" | iconic 0 zoomed 1
+       1 HCBT_MINMAX          to 0000000000030046 "shown" wparam 0 lparam 0x9, active then 0
+       2 WM_WINDOWPOSCHANGING to 0000000000030046 "shown" wparam 0 flags 0x8120, active then 0
+       3 EVENT_OBJECT_REORDER to 0000000000030046 "shown" wparam 0 lparam 0, active then 0
+       4 EVENT_OBJECT_REORDER to 0000000000010010 (not ours) [#32769] wparam 0xfffffffffffffffc lparam 0, active then 0
+       5 HCBT_ACTIVATE        to 0000000000030046 "shown" wparam 0 lparam 0, active then 0
+       6 EVENT_SYSTEM_FOREGROUND to 0000000000030046 "shown" wparam 0 lparam 0, active then 0000000000030046 "shown"
+       7 WM_WINDOWPOSCHANGING to 0000000000030046 "shown" wparam 0 flags 0x3, active then 0000000000030046 "shown"
+       8 WM_NCACTIVATE        to 0000000000030046 "shown" wparam 0x1 lparam 0, active then 0000000000030046 "shown"
+       9 WM_ACTIVATE          to 0000000000030046 "shown" wparam 0x1 lparam 0, active then 0000000000030046 "shown"
+      10 HCBT_SETFOCUS        to 0000000000030046 "shown" wparam 0 lparam 0, active then 0000000000030046 "shown"
+      11 EVENT_OBJECT_FOCUS   to 0000000000030046 "shown" wparam 0xfffffffffffffffc lparam 0, active then 0000000000030046 "shown"
+      12 WM_SIZE              to 0000000000030046 "shown" wparam 0x2 lparam 0x2c10400, active then 0000000000030046 "shown"
+      13 EVENT_OBJECT_LOCATIONCHANGE to 0000000000030046 "shown" wparam 0 lparam 0, active then 0000000000030046 "shown"
+      14 EVENT_SYSTEM_MINIMIZEEND to 0000000000030046 "shown" wparam 0 lparam 0, active then 0000000000030046 "shown"
+      15 WM_ACTIVATE          to 0000000000030046 "shown" wparam 0x1 lparam 0, active then 0000000000030046 "shown"
+  in the next 500 ms:
+  500 ms later foreground 0000000000030046 "shown" | active 0000000000030046 "shown" | test iconic 0 visible 1
+  500 ms later   shellhook 0x8004 lparam 0000000000030046 "shown"
+  500 ms later   shellhook 0x5 lparam 0000006b27dff568 (destroyed)
+
+done
