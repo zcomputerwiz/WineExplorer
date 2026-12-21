@@ -533,6 +533,25 @@ elif [ "$CASE" = fstaskbar ]; then
         else RC=1; echo "FAIL the compositor stacks the taskbar's node above the re-raised window (taskbar view ${1:-?}, window view ${2:-?})"; fi
     else RC=1; echo "FAIL no scene dump after the re-raise (SIGUSR1)"; fi
     touch $TW/quit; sleep 1
+    # An ordinary program, as a game is in a real session: it connects to the unprivileged socket (wayland-0), so it has no
+    # wex_window and the shell cannot place the taskbar relative to it by handle. The taskbar must still be below it in the
+    # compositor: the render list has the program's window only (render-list candidates are the dump's VISIBLE nodes).
+    visible_nodes() { awk '/SCENEDUMP begin/{d=""} {d=d $0 "\n"} END{printf "%s", d}' "$OUT/comp.log" | grep -a 'VISIBLE=' | grep -ac 'buffer\|rect'; }
+    rm -f $TW/*
+    n0=$(grep -ac TRYSCANOUT "$OUT/comp.log")
+    WAYLAND_DISPLAY=wayland-0 ./wine /root/fs-twowin.exe "Z:$TW" >/dev/null 2>&1 &
+    sleep 6
+    if [ "$n0" -gt 0 ]; then   # the probe is on
+        if [ "$(grep -ac TRYSCANOUT "$OUT/comp.log")" -gt "$n0" ]; then echo "PASS the output reached the scanout check for the unprivileged full-screen program"
+        else RC=1; echo "FAIL no scanout check for the unprivileged full-screen program"; fi
+    fi
+    marks=$(grep -ac 'SCENEDUMP begin' "$OUT/comp.log"); pkill -USR1 -x labwc 2>/dev/null; sleep 1
+    if [ "$(grep -ac 'SCENEDUMP begin' "$OUT/comp.log")" -gt "$marks" ]; then
+        nv=$(visible_nodes)
+        if [ "$nv" = 1 ]; then echo "PASS the render list of an unprivileged full-screen program is its window only (1 visible node)"
+        else RC=1; echo "FAIL the render list of an unprivileged full-screen program has $nv visible nodes (the taskbar's node is above it?)"; awk '/SCENEDUMP begin/{d=""} {d=d $0 "\n"} END{printf "%s", d}' "$OUT/comp.log" | grep -a 'VISIBLE=' | cut -c1-150; fi
+    else RC=1; echo "FAIL no scene dump for the unprivileged round (SIGUSR1)"; fi
+    touch $TW/quit; sleep 1
     for how in shrink kill caption; do
         rm -f $TW/*
         env $FSDBG WAYLAND_DISPLAY=wex-shell-0 ./wine /root/fs-twowin.exe "Z:$TW" >/dev/null 2>"$OUT/twowin-$RANDOM.log" &

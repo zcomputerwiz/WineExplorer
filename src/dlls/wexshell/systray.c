@@ -578,7 +578,6 @@ static BOOL fullscreen_app;
 static HWND fullscreen_hwnd;
 static DWORD fullscreen_tid;
 #define WM_TRAY_FSCHECK (WM_APP + 33)
-#define IDT_FULLSCREEN 0xF5C3           /* while lowered: re-check the remembered window, whose style can change with no event */
 #define WM_TRAY_RELOWER (WM_APP + 34)   /* the taskbar was shown again while lowered: below the full-screen window once more */
 static void lower_tray(void);
 
@@ -773,14 +772,13 @@ static void update_fullscreen_app(void)
         fullscreen_tid = GetWindowThreadProcessId( foreground, NULL );
         lower_tray();
         /* Windows 10 (probe a7): a full-screen popup that gets a caption through SetWindowLong + SWP_FRAMECHANGED, same rectangle,
-         * gives topmost back. Wine fires no event for a style change without a move: look again while lowered */
-        SetTimer( tray_window, IDT_FULLSCREEN, 250, NULL );
+         * gives topmost back: Wine's EVENT_OBJECT_LOCATIONCHANGE for the remembered window covers it (CASE=fstaskbar, caption round,
+         * passes with a 10 s timer in place of the event, so no timer is kept) */
     }
     else
     {
         TASKBAR_SETTINGS *s = taskbar_settings_get();
 
-        KillTimer( tray_window, IDT_FULLSCREEN );
         RemovePropW( tray_window, WEX_WAYLAND_NOTOPMOST_PROP );
         fullscreen_app = FALSE;
         fullscreen_hwnd = NULL;
@@ -2600,12 +2598,6 @@ static LRESULT WINAPI shell_traywnd_proc( HWND hwnd, UINT msg, WPARAM wparam, LP
         break;
 
     case WM_TIMER:
-        if (wparam == IDT_FULLSCREEN)
-        {
-            if (fullscreen_app) update_fullscreen_app();
-            else KillTimer( hwnd, IDT_FULLSCREEN );
-            return 0;
-        }
         if (wparam == IDT_ICON_AGING)
         {
             KillTimer(hwnd, IDT_ICON_AGING);
