@@ -123,6 +123,7 @@ int wmain( int argc, WCHAR **argv )
             SetWindowLongW( full, GWL_STYLE, WS_OVERLAPPEDWINDOW | WS_VISIBLE );
             SetWindowPos( full, NULL, 0, 0, 0, 0, SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE );
         }
+        if (take( dir, L"move" )) SetWindowPos( second, NULL, 150, 150, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE );   /* a pure move */
         if (take( dir, L"shrink" )) SetWindowPos( full, NULL, 200, 200, 300, 200, SWP_NOZORDER );
         if (take( dir, L"kill" )) DestroyWindow( full );
         if (take( dir, L"quit" )) alive = FALSE;

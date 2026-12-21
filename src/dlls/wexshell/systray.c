@@ -170,6 +170,7 @@ static POINT balloon_pos;
 #define MIN_DISPLAYED 8
 #define ICON_BORDER  2
 
+#define IDT_FSRECHECK        0x4653   /* BINT-37: the full-screen rule once more after a trigger */
 #define BALLOON_CREATE_TIMER 1
 #define BALLOON_SHOW_TIMER   2
 
@@ -722,21 +723,59 @@ static BOOL qualifies_fullscreen(HWND hwnd)
            monitor == MonitorFromWindow( tray_window, MONITOR_DEFAULTTONEAREST );
 }
 
-/* The state follows the thread (Windows 10, probe a6): a window of the full-screen window's own thread (a second window, its
- * console) keeps the taskbar lowered; the foreground moving to another thread, another process or the full-screen window
- * ceasing to qualify gives topmost back. The shell's own thread hosts every native's frame, so there only the window itself counts. */
-static BOOL keeps_fullscreen(HWND foreground)
+/* BINT-37: the rule is evaluated at once on each trigger (a SHELLHOOK message: CREATED, DESTROYED, RUDEAPPACTIVATED,
+ * MONITORCHANGED, FULLSCREENENTER, FULLSCREENEXIT; pure z-order moves trigger nothing), against the current z-order on the
+ * taskbar's monitor (Windows 10 19045, probes a5-a15): walk down from the top, skipping hidden, iconic, tool and shell
+ * windows, windows of other monitors, and topmost windows that do not cover the monitor. The first window left decides: it
+ * keeps the taskbar lowered when it is the remembered full-screen window, on its thread (not the shell's own, which hosts
+ * every native's frame) or in its owner chain; with no valid remembered window a full-screen candidate lowers it; anything
+ * else restores it. */
+static HWND fullscreen_deciding_window(void)
 {
-    DWORD pid, tid;
+    HMONITOR tray_monitor = MonitorFromWindow( tray_window, MONITOR_DEFAULTTONEAREST ), monitor;
+    HWND w;
 
-    /* the remembered window itself (identity: the handle must be alive and still on its thread, thread ids are reused) */
-    if (!fullscreen_app || !foreground || !qualifies_fullscreen( fullscreen_hwnd ) ||
-        GetWindowThreadProcessId( fullscreen_hwnd, NULL ) != fullscreen_tid) return FALSE;
-    if (foreground == fullscreen_hwnd) return TRUE;
-    if (qualifies_fullscreen( foreground )) return FALSE;   /* a newer full-screen window becomes the remembered one */
-    if (is_shell_window( foreground ) || startmenu_view_is_open()) return FALSE;
-    tid = GetWindowThreadProcessId( foreground, &pid );
-    return tid == fullscreen_tid && pid != GetCurrentProcessId();
+    for (w = GetTopWindow( NULL ); w; w = GetWindow( w, GW_HWNDNEXT ))
+    {
+        LONG ex = GetWindowLongW( w, GWL_EXSTYLE );
+
+        if (!IsWindowVisible( w ) || IsIconic( w ) || (ex & WS_EX_TOOLWINDOW) || is_shell_window( w )) continue;
+        if (MonitorFromWindow( w, MONITOR_DEFAULTTONEAREST ) != tray_monitor) continue;
+        if ((ex & WS_EX_TOPMOST) && !wex_window_covers_monitor( w, FALSE, &monitor )) continue;
+        return w;
+    }
+    return NULL;
+}
+
+static BOOL in_owner_chain( HWND a, HWND b )
+{
+    HWND o;
+
+    for (o = a; o; o = GetWindow( o, GW_OWNER )) if (o == b) return TRUE;
+    for (o = b; o; o = GetWindow( o, GW_OWNER )) if (o == a) return TRUE;
+    return FALSE;
+}
+
+/* the window the taskbar stays below for the walk's first window, or NULL: restore */
+static HWND fullscreen_target( HWND first )
+{
+    BOOL valid;
+
+    HWND foreground = GetForegroundWindow();
+
+    if (!first || startmenu_view_is_open()) return NULL;
+    if (foreground && GetAncestor( foreground, GA_ROOT ) == tray_window) return NULL;   /* the Win key, the Start button */
+    valid = fullscreen_hwnd && qualifies_fullscreen( fullscreen_hwnd ) &&
+            GetWindowThreadProcessId( fullscreen_hwnd, NULL ) == fullscreen_tid;
+    if (valid)
+    {
+        DWORD pid, tid = GetWindowThreadProcessId( first, &pid );
+
+        if (first == fullscreen_hwnd || in_owner_chain( first, fullscreen_hwnd )) return fullscreen_hwnd;
+        if (tid == fullscreen_tid && pid != GetCurrentProcessId()) return fullscreen_hwnd;
+        return NULL;
+    }
+    return qualifies_fullscreen( first ) ? first : NULL;
 }
 
 /* not topmost, and below the full-screen window: HWND_NOTOPMOST is the top of the non-topmost band, below the window when it is
@@ -757,12 +796,17 @@ static void lower_tray(void)
 
 static void update_fullscreen_app(void)
 {
-    HWND foreground = GetForegroundWindow();
+    HWND foreground;
     BOOL on;
 
     if (!enable_taskbar || !tray_window) return;
-    if (keeps_fullscreen( foreground )) return;
-    on = qualifies_fullscreen( foreground ) && !startmenu_view_is_open();
+    {
+        HWND first = fullscreen_deciding_window();
+        foreground = fullscreen_target( first );
+        WCHAR title[40] = {0}; if (first) GetWindowTextW( first, title, ARRAY_SIZE(title) );
+        TRACE( "full-screen check: first %p %s target %p, remembered %p, on %d\n", first, debugstr_w( title ), foreground, fullscreen_hwnd, fullscreen_app );
+    }
+    on = foreground != NULL;
     if (on == fullscreen_app && (!on || foreground == fullscreen_hwnd)) return;
     TRACE( "full-screen app %d (window %p, was %d %p)\n", on, foreground, fullscreen_app, fullscreen_hwnd );
     if (on)
@@ -783,31 +827,28 @@ static void update_fullscreen_app(void)
 
         RemovePropW( tray_window, WEX_WAYLAND_NOTOPMOST_PROP );
         fullscreen_app = FALSE;
-        fullscreen_hwnd = NULL;
+        /* fullscreen_hwnd stays while it is valid: the FULLSCREENENTER of the window that restored the taskbar (Windows
+         * 10 probe, case 19) must not lower it again, and the remembered window itself lowers it when it is first again */
         SetWindowPos( tray_window, (s->always_on_top || s->autohide) ? HWND_TOPMOST : HWND_NOTOPMOST, 0, 0, 0, 0,
                       SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE );
     }
     appbar_notify_fullscreen( on );
 }
 
-static void CALLBACK fullscreen_event( HWINEVENTHOOK hook, DWORD event, HWND hwnd, LONG object, LONG child,
-                                       DWORD thread, DWORD time )
+/* the SHELLHOOK codes that make the taskbar evaluate the rule (BINT-37); called from the task band's hook window */
+void tray_shell_hook( WPARAM code )
 {
-    switch (event)
+    switch (code)
     {
-    case EVENT_SYSTEM_FOREGROUND:
-    case EVENT_SYSTEM_MINIMIZESTART:
-    case EVENT_SYSTEM_MINIMIZEEND:
+    case HSHELL_WINDOWCREATED:
+    case HSHELL_WINDOWDESTROYED:
+    case HSHELL_RUDEAPPACTIVATED:
+    case 0x10:   /* HSHELL_MONITORCHANGED */
+    case 53:     /* HSHELL_FULLSCREENENTER */
+    case 54:     /* HSHELL_FULLSCREENEXIT */
+        if (tray_window) PostMessageW( tray_window, WM_TRAY_FSCHECK, 0, 0 );
         break;
-    case EVENT_OBJECT_LOCATIONCHANGE:   /* carets and cursors fire it too */
-    case EVENT_OBJECT_HIDE:
-    case EVENT_OBJECT_DESTROY:
-        if (object != OBJID_WINDOW || child != CHILDID_SELF || (hwnd != GetForegroundWindow() && hwnd != fullscreen_hwnd)) return;
-        break;
-    default:
-        return;
     }
-    if (tray_window) PostMessageW( tray_window, WM_TRAY_FSCHECK, 0, 0 );
 }
 
 static void update_tray_layout(void);
@@ -2305,6 +2346,11 @@ static LRESULT WINAPI shell_traywnd_proc( HWND hwnd, UINT msg, WPARAM wparam, LP
 
     case WM_TRAY_FSCHECK:
         update_fullscreen_app();
+        /* A deliberate deviation from "evaluate at once on each trigger" (BINT-37): one more evaluation 150 ms later. Wine's
+         * activation path (win32u set_active_window) does not raise the window as Windows' SetForegroundWindow does; the
+         * raise that follows comes from the driver on its own thread (CASE=fstaskbar, other-program round: the full-screen
+         * program takes the foreground while a native is above it), so there is no order in win32u to fix. */
+        SetTimer( hwnd, IDT_FSRECHECK, 150, NULL );
         return 0;
 
     case WM_TRAY_RELOWER:
@@ -2606,6 +2652,12 @@ static LRESULT WINAPI shell_traywnd_proc( HWND hwnd, UINT msg, WPARAM wparam, LP
             refresh_inactive_icons();
             return 0;
         }
+        if (wparam == IDT_FSRECHECK)
+        {
+            KillTimer( hwnd, IDT_FSRECHECK );
+            update_fullscreen_app();
+            return 0;
+        }
         if (wparam == IDT_THEMEREDRAW)
         {
             KillTimer( hwnd, IDT_THEMEREDRAW );
@@ -2767,12 +2819,8 @@ void initialize_systray( BOOL arg_using_root, BOOL arg_enable_shell, BOOL arg_sh
 
     if (enable_taskbar)
     {
-        SetWinEventHook( EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, NULL, fullscreen_event, 0, 0, WINEVENT_OUTOFCONTEXT );
-        SetWinEventHook( EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MINIMIZEEND, NULL, fullscreen_event, 0, 0, WINEVENT_OUTOFCONTEXT );
-        /* three single events: the range 0x8001-0x800B would wake the shell for every progress bar and title change */
-        SetWinEventHook( EVENT_OBJECT_DESTROY, EVENT_OBJECT_DESTROY, NULL, fullscreen_event, 0, 0, WINEVENT_OUTOFCONTEXT );
-        SetWinEventHook( EVENT_OBJECT_HIDE, EVENT_OBJECT_HIDE, NULL, fullscreen_event, 0, 0, WINEVENT_OUTOFCONTEXT );
-        SetWinEventHook( EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_LOCATIONCHANGE, NULL, fullscreen_event, 0, 0, WINEVENT_OUTOFCONTEXT );
+        /* the full-screen rule is evaluated on SHELLHOOK messages (tray_shell_hook), not on WinEvents (BINT-37) */
+        PostMessageW( tray_window, WM_TRAY_FSCHECK, 0, 0 );
     }
 
     /* waylanddpi: start at the DPI of the taskbar's monitor; WM_DPICHANGED follows changes */

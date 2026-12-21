@@ -586,16 +586,21 @@ elif [ "$CASE" = fs-table ]; then
     x86_64-w64-mingw32-gcc -municode -mconsole -O2 -o /root/fs-twowin.exe "$(dirname "$0")/../fs-twowin.c" -luser32 -lgdi32 || RC=1
     state() { ctl tray-z | awk '{print $2}'; }
     row() {   # row TAG WHO COMMAND EXPECTED
-        local tag=$1 who=$2 cmd=$3 want=$4 got dir
+        local tag=$1 who=$2 cmd=$3 want=$4 got dir before
         rm -rf $TW $TW2; mkdir -p $TW $TW2
         env WAYLAND_DISPLAY=wex-shell-0 ./wine /root/fs-twowin.exe "Z:$TW" >/dev/null 2>&1 &
         env WAYLAND_DISPLAY=wex-shell-0 ./wine /root/fs-twowin.exe "Z:$TW2" other >/dev/null 2>&1 &
         sleep 6
-        got=$(state); [ "$got" = notopmost ] || echo "  (row $tag: the taskbar is $got before the action, not lowered)"
+        # the program takes the foreground itself once more when its window is not the first one yet (the driver raises it on its
+        # own thread: a start-up race, not the rule under test)
+        for n in 1 2 3 4 5 6; do [ "$(state)" = notopmost ] && break; [ $n = 3 ] && touch $TW/full; sleep 1; done
+        got=$(state); before=$got; [ "$got" = notopmost ] || echo "  (row $tag: the taskbar is $got before the action, not lowered)"
         case "$who" in main) dir=$TW;; other) dir=$TW2;; esac
         for c in $cmd; do touch $dir/$c; sleep 2; done
         sleep $FSETTLE
         got=$(state); [ "$got" = notopmost ] && got=lowered || got=restored
+        # "same": a pure move changes nothing (Windows 10, case 29b/31): the state is the one before the action
+        if [ "$want" = same ]; then [ "$before" = notopmost ] && want=lowered || want=restored; fi
         if [ "$got" = "$want" ]; then echo "PASS-table $tag: $who $cmd -> $got"
         else RC=1; echo "FAIL-table $tag: $who $cmd -> $got, Windows: $want"; fi
         touch $TW/quit $TW2/quit; sleep 2
@@ -608,7 +613,7 @@ elif [ "$CASE" = fs-table ]; then
     row 35-other-thread     main  "cover-thread"          restored
     row 27-overlay          other "cover-overlay"         restored
     row 28-second-full      main  "cover-full2"           lowered
-    row 31-pure-move        main  "raise"                 lowered
+    row 31-pure-move        main  "move"                  same
     row 33-activate-then-up other "second raise"          lowered
 elif [ "$CASE" = fstaskbar ]; then
     # BINT-26 follow-up (bint31): the taskbar is not topmost and below a hosted full-screen window, and topmost again as soon as
@@ -737,7 +742,9 @@ elif [ "$CASE" = fstaskbar ]; then
     else RC=1; echo "FAIL a window of another program is below the full-screen frame"; fi
     expect topmost above "taskbar topmost again with another program in front"
     touch $TW2/hide; sleep 2; touch $TW/full; sleep 2   # the other program window goes; with no foreground window the full-screen program takes it
-    expect notopmost below "taskbar lowered again with the full-screen program in front"
+    # BINT-37: a full-screen window lowers the taskbar without being the foreground window (Windows 10, probes a5-a15), and with no
+    # foreground window at all tray-z cannot say "below": the state alone
+    case "$(tz)" in "tray notopmost "*) echo "PASS taskbar lowered again with the full-screen program in front (no foreground window needed)";; *) RC=1; echo "FAIL taskbar lowered again with the full-screen program in front: $(tz)";; esac
     touch $TW2/showtop; sleep 2
     if dump_now && [ "$(other_visible)" -ge 1 ]; then echo "PASS a topmost window of another program stays above the full-screen program"
     else RC=1; echo "FAIL a topmost window of another program is below the full-screen frame"; fi
