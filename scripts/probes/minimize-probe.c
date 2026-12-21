@@ -19,11 +19,18 @@
  * does not pass a WM_SHOWWINDOW caused by its owner on to DefWindowProc. Logged:
  * visible/iconic of each, the active and foreground window, the z-order of the three, and in order every WM_SHOWWINDOW (with its
  * lParam), WM_WINDOWPOSCHANGING (flags), WM_ACTIVATE, WM_NCACTIVATE and WM_SIZE of the three.
- * Row background-thread: a second thread, not the foreground one, minimizes its active window; the foreground, that
+ * Rows background-thread: a second thread minimizes, hides or destroys its active window while a window of the first thread,
+ * or of another program (this one, started again), is the foreground window; the foreground, that
  * thread's active window, the messages and the shell hook are logged.
  * The probe creates all windows it acts on; of any other window it prints the class name only.
  *
- * usage: minimize-probe.exe [logfile]       (default minimize-probe.log, next to the program)
+ * Build it without a console (-mwindows): the console window of a console program is a window behind the test window, and
+ * Windows activated it in the rows that want nothing behind (run of 8fba9f89). Start it from Explorer, or by "start" with every
+ * console minimized; each row lists the class of every visible window that is not the probe's.
+ *   x86_64-w64-mingw32-gcc -O2 -mwindows -o minimize-probe.exe minimize-probe.c -luser32
+ *
+ * usage: minimize-probe.exe [--background] [logfile]      --background: the background-thread rows only
+ *              (default minimize-probe.log, next to the program)
  * The helper program is this executable run as "minimize-probe.exe --bg ordinary|tool", which makes one window and waits.
  * Run it from a visible desktop session; do not touch the mouse or keyboard while it runs (about 1 minute).
  */
@@ -59,6 +66,11 @@ static const char *title( HWND hwnd )
     static int n;
     char *b = bufs[n++ % 4];
     if (!hwnd) return "0";
+    if (!IsWindow( hwnd ))
+    {
+        snprintf( b, 96, "%p (destroyed)", hwnd );
+        return b;
+    }
     {
         char t[64] = "", c[32] = "";
         GetClassNameA( hwnd, c, sizeof(c) );
@@ -140,6 +152,28 @@ static HWND make_window( const char *name, DWORD style, DWORD ex, HWND owner, in
     return hwnd;
 }
 
+static BOOL CALLBACK list_foreign( HWND hwnd, LPARAM count )
+{
+    char c[64] = "";
+    LONG style = GetWindowLongW( hwnd, GWL_STYLE );
+
+    GetClassNameA( hwnd, c, sizeof(c) );
+    if (!(style & WS_VISIBLE) || !strcmp( c, "minprobe" )) return TRUE;
+    out( "%s %s%s%s", *(int *)count ? "," : "", c, style & WS_MINIMIZE ? " (minimized)" : "", style & WS_DISABLED ? " (disabled)" : "" );
+    ++*(int *)count;
+    if (!strcmp( c, "ConsoleWindowClass" ) || !strcmp( c, "CASCADIA_HOSTING_WINDOW_CLASS" ))
+        if (!(style & WS_MINIMIZE)) out( " <- NOTE a console that is not minimized: nothing-behind rows are not valid" );
+    return TRUE;
+}
+
+static void list_windows(void)
+{
+    int count = 0;
+    out( "  visible windows that are not the probe's, from the top:" );
+    EnumWindows( list_foreign, (LPARAM)&count );
+    out( "%s\n", count ? "" : " none" );
+}
+
 static void force_foreground( HWND hwnd )
 {
     /* a program may not always take the foreground; the Alt key press is the usual way past it */
@@ -172,6 +206,7 @@ static void row( const char *name, const char *bg, BOOL owned, BOOL syscmd )
     pump( 300 );
     force_foreground( test );
     hook_count = 0;
+    list_windows();
     snapshot( "before", test );
     if (GetForegroundWindow() != test) out( "  NOTE: the test window is not the foreground window; the row is not valid\n" );
 
@@ -239,6 +274,7 @@ static void owner_row( BOOL owner_active, UINT cmd, const char *name, BOOL swall
     force_foreground( first );
     hook_count = 0;
     msg_count = 0;
+    list_windows();
     state( "before" );
     if (GetForegroundWindow() != first || GetActiveWindow() != first)
         out( "  NOTE: the window to be active first is not active and foreground; the row is not valid\n" );
@@ -264,6 +300,7 @@ static void owner_row( BOOL owner_active, UINT cmd, const char *name, BOOL swall
     hook_count = 0;
 }
 
+enum bg_action { BG_MINIMIZE, BG_HIDE, BG_DESTROY };
 static HANDLE bg_ready, bg_go, bg_done, bg_quit;
 static HWND bg_before, bg_fg, bg_right, bg_later;
 
@@ -280,46 +317,67 @@ static DWORD WINAPI background_thread( void *arg )
     bg_before = GetActiveWindow();
     bg_fg = GetForegroundWindow();
     msg_logging = TRUE;
-    ShowWindow( track[2], SW_MINIMIZE );
+    switch ((enum bg_action)(INT_PTR)arg)
+    {
+    case BG_MINIMIZE: ShowWindow( track[2], SW_MINIMIZE ); break;
+    case BG_HIDE: ShowWindow( track[2], SW_HIDE ); break;
+    case BG_DESTROY: DestroyWindow( track[2] ); break;
+    }
     bg_right = GetActiveWindow();
     pump( 500 );
     bg_later = GetActiveWindow();
     msg_logging = FALSE;
     SetEvent( bg_done );
     while (WaitForSingleObject( bg_quit, 0 )) pump( 20 );
-    DestroyWindow( track[2] );
+    if (IsWindow( track[2] )) DestroyWindow( track[2] );
     DestroyWindow( track[1] );
     return 0;
 }
 
-static void background_row(void)
+static void background_row( enum bg_action action, const char *name, BOOL other_program )
 {
+    PROCESS_INFORMATION pi = { 0 };
     HWND front;
     HANDLE thread;
+    int i;
 
-    out( "\n== background-thread: a thread that is not the foreground one minimizes its active window, by ShowWindow SW_MINIMIZE\n" );
+    out( "\n== background-thread: a thread that is not the foreground one %s its active window; in front: a window of %s\n",
+         name, other_program ? "another program" : "another thread of the program" );
     bg_ready = CreateEventW( NULL, TRUE, FALSE, NULL );
     bg_go = CreateEventW( NULL, TRUE, FALSE, NULL );
     bg_done = CreateEventW( NULL, TRUE, FALSE, NULL );
     bg_quit = CreateEventW( NULL, TRUE, FALSE, NULL );
-    front = make_window( "main in front", WS_OVERLAPPEDWINDOW | WS_VISIBLE, 0, NULL, 400, 200, 400, 300 );
-    thread = CreateThread( NULL, 0, background_thread, NULL, 0, NULL );
+    if (other_program)
+    {
+        pi = spawn_bg( "ordinary" );
+        for (i = 0; i < 250 && !(front = FindWindowA( "minprobe", "probe bg ordinary" )); i++) pump( 20 );
+        pump( 300 );
+    }
+    else front = make_window( "main in front", WS_OVERLAPPEDWINDOW | WS_VISIBLE, 0, NULL, 400, 200, 400, 300 );
+    thread = CreateThread( NULL, 0, background_thread, (void *)(INT_PTR)action, 0, NULL );
     while (WaitForSingleObject( bg_ready, 0 )) pump( 20 );
     force_foreground( front );
     hook_count = 0;
     SetEvent( bg_go );
     while (WaitForSingleObject( bg_done, 0 )) pump( 20 );
-    if (bg_fg != front) out( "  NOTE: the main window was not the foreground window; the row is not valid\n" );
+    if (bg_fg != front) out( "  NOTE: the window in front was not the foreground window; the row is not valid\n" );
     if (bg_before != track[2]) out( "  NOTE: thread 2 was not its thread's active window; the row is not valid\n" );
     out( "  the thread's active window: before %s | on return %s | 500 ms later %s\n", title( bg_before ), title( bg_right ), title( bg_later ) );
-    out( "  the foreground before the minimize: %s\n", title( bg_fg ) );
+    out( "  the foreground before that: %s\n", title( bg_fg ) );
     track[3] = front;
     state( "500 ms later" );
     SetEvent( bg_quit );
     while (WaitForSingleObject( thread, 0 )) pump( 20 );   /* its windows' destruction may send to this thread */
     CloseHandle( thread );
     CloseHandle( bg_ready ); CloseHandle( bg_go ); CloseHandle( bg_done ); CloseHandle( bg_quit );
-    DestroyWindow( front );
+    if (pi.hProcess)
+    {
+        TerminateProcess( pi.hProcess, 0 );
+        WaitForSingleObject( pi.hProcess, 2000 );
+        CloseHandle( pi.hProcess );
+        CloseHandle( pi.hThread );
+    }
+    else DestroyWindow( front );
     memset( track, 0, sizeof(track) );
     pump( 300 );
     hook_count = 0;
@@ -331,6 +389,7 @@ int main( int argc, char **argv )
     typedef BOOL (WINAPI *register_fn)( HWND );
     register_fn register_shell_hook;
     const char *logname = "minimize-probe.log";
+    BOOL background_only = FALSE;
     int i;
 
     wc.lpfnWndProc = proc;
@@ -348,6 +407,12 @@ int main( int argc, char **argv )
         while (GetMessageW( &msg, NULL, 0, 0 ) > 0) { TranslateMessage( &msg ); DispatchMessageW( &msg ); }
         return 0;
     }
+    if (argc >= 2 && !strcmp( argv[1], "--background" ))
+    {
+        background_only = TRUE;
+        argv++;
+        argc--;
+    }
     if (argc >= 2) logname = argv[1];
     logf = fopen( logname, "w" );
 
@@ -357,6 +422,7 @@ int main( int argc, char **argv )
     if (!register_shell_hook || !register_shell_hook( hook_wnd )) out( "RegisterShellHookWindow failed: %lu\n", GetLastError() );
     out( "minimize probe; windows build: shell hook message %u\n", shellhook_msg );
 
+    if (background_only) goto background;
     row( "behind-ordinary", "ordinary", FALSE, FALSE );
     row( "behind-ordinary", "ordinary", FALSE, TRUE );
     row( "behind-none", NULL, FALSE, FALSE );
@@ -374,7 +440,13 @@ int main( int argc, char **argv )
         owner_row( i, SW_SHOWMINNOACTIVE, "ShowWindow SW_SHOWMINNOACTIVE", FALSE );
     }
     owner_row( FALSE, SW_MINIMIZE, "ShowWindow SW_MINIMIZE", TRUE );
-    background_row();
+background:
+    for (i = 0; i < 2; i++)
+    {
+        background_row( BG_MINIMIZE, "minimizes (ShowWindow SW_MINIMIZE)", i );
+        background_row( BG_HIDE, "hides (ShowWindow SW_HIDE)", i );
+        background_row( BG_DESTROY, "destroys (DestroyWindow)", i );
+    }
 
     out( "\ndone\n" );
     if (logf) fclose( logf );

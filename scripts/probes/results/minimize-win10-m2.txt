@@ -1,0 +1,710 @@
+minimize probe; windows build: shell hook message 49192
+
+== behind-ordinary, minimize by ShowWindow SW_MINIMIZE
+  visible windows that are not the probe's, from the top: Shell_TrayWnd, DummyDWMListenerWindow, EdgeUiInputTopWndClass, DummyDWMListenerWindow, DummyDWMListenerWindow, Progman
+  before       foreground 000000000002029a "probe test" | active 000000000002029a "probe test" | test iconic 0 visible 1
+  right after  foreground 00000000000202fc "probe bg ordinary" | active 0 | test iconic 1 visible 1
+  right after    shellhook 0x5 lparam 000000b9967ff038 (destroyed)
+  500 ms later foreground 00000000000202fc "probe bg ordinary" | active 0 | test iconic 1 visible 1
+  500 ms later   shellhook 0x8004 lparam 00000000000202fc "probe bg ordinary"
+
+== behind-ordinary, minimize by WM_SYSCOMMAND SC_MINIMIZE
+  visible windows that are not the probe's, from the top: Shell_TrayWnd, DummyDWMListenerWindow, EdgeUiInputTopWndClass, DummyDWMListenerWindow, DummyDWMListenerWindow, Progman
+  before       foreground 0000000000020196 "probe test" | active 0000000000020196 "probe test" | test iconic 0 visible 1
+  right after  foreground 00000000000401be "probe bg ordinary" | active 0 | test iconic 1 visible 1
+  right after    shellhook 0x5 lparam 000000b9967ff038 (destroyed)
+  right after    shellhook 0x8004 lparam 00000000000401be "probe bg ordinary"
+  500 ms later foreground 00000000000401be "probe bg ordinary" | active 0 | test iconic 1 visible 1
+
+== behind-none, minimize by ShowWindow SW_MINIMIZE
+  visible windows that are not the probe's, from the top: Shell_TrayWnd, DummyDWMListenerWindow, EdgeUiInputTopWndClass, DummyDWMListenerWindow, DummyDWMListenerWindow, Progman
+  before       foreground 000000000006004e "probe test" | active 000000000006004e "probe test" | test iconic 0 visible 1
+  right after  foreground 000000000001009e (not ours) [Shell_TrayWnd] | active 0 | test iconic 1 visible 1
+  right after    shellhook 0x5 lparam 000000b9967ff038 (destroyed)
+  500 ms later foreground 000000000001009e (not ours) [Shell_TrayWnd] | active 0 | test iconic 1 visible 1
+  500 ms later   shellhook 0x8004 lparam 0
+
+== behind-none, minimize by WM_SYSCOMMAND SC_MINIMIZE
+  visible windows that are not the probe's, from the top: Shell_TrayWnd, DummyDWMListenerWindow, EdgeUiInputTopWndClass, DummyDWMListenerWindow, DummyDWMListenerWindow, Progman
+  before       foreground 000000000003030c "probe test" | active 000000000003030c "probe test" | test iconic 0 visible 1
+  right after  foreground 000000000001009e (not ours) [Shell_TrayWnd] | active 0 | test iconic 1 visible 1
+  right after    shellhook 0x5 lparam 000000b9967ff038 (destroyed)
+  right after    shellhook 0x8004 lparam 0
+  500 ms later foreground 000000000001009e (not ours) [Shell_TrayWnd] | active 0 | test iconic 1 visible 1
+
+== behind-tool, minimize by ShowWindow SW_MINIMIZE
+  visible windows that are not the probe's, from the top: Shell_TrayWnd, DummyDWMListenerWindow, EdgeUiInputTopWndClass, DummyDWMListenerWindow, DummyDWMListenerWindow, Progman
+  before       foreground 00000000000301b6 "probe test" | active 00000000000301b6 "probe test" | test iconic 0 visible 1
+  right after  foreground 000000000001009e (not ours) [Shell_TrayWnd] | active 0 | test iconic 1 visible 1
+  right after    shellhook 0x5 lparam 000000b9967ff038 (destroyed)
+  right after    shellhook 0x8004 lparam 0
+  500 ms later foreground 000000000001009e (not ours) [Shell_TrayWnd] | active 0 | test iconic 1 visible 1
+
+== behind-tool, minimize by WM_SYSCOMMAND SC_MINIMIZE
+  visible windows that are not the probe's, from the top: Shell_TrayWnd, DummyDWMListenerWindow, EdgeUiInputTopWndClass, DummyDWMListenerWindow, DummyDWMListenerWindow, Progman
+  before       foreground 0000000000030066 "probe test" | active 0000000000030066 "probe test" | test iconic 0 visible 1
+  right after  foreground 000000000001009e (not ours) [Shell_TrayWnd] | active 0 | test iconic 1 visible 1
+  right after    shellhook 0x5 lparam 000000b9967ff038 (destroyed)
+  500 ms later foreground 000000000001009e (not ours) [Shell_TrayWnd] | active 0 | test iconic 1 visible 1
+  500 ms later   shellhook 0x8004 lparam 0
+
+== behind-owned, minimize by ShowWindow SW_MINIMIZE
+  visible windows that are not the probe's, from the top: Shell_TrayWnd, DummyDWMListenerWindow, EdgeUiInputTopWndClass, DummyDWMListenerWindow, DummyDWMListenerWindow, Progman
+  before       foreground 0000000000040308 "probe test" | active 0000000000040308 "probe test" | test iconic 0 visible 1
+  right after  foreground 000000000001009e (not ours) [Shell_TrayWnd] | active 0 | test iconic 1 visible 1
+  right after    shellhook 0x5 lparam 000000b9967ff038 (destroyed)
+  500 ms later foreground 000000000001009e (not ours) [Shell_TrayWnd] | active 0 | test iconic 1 visible 1
+  500 ms later   shellhook 0x8004 lparam 0
+
+== behind-owned, minimize by WM_SYSCOMMAND SC_MINIMIZE
+  visible windows that are not the probe's, from the top: Shell_TrayWnd, DummyDWMListenerWindow, EdgeUiInputTopWndClass, DummyDWMListenerWindow, DummyDWMListenerWindow, Progman
+  before       foreground 0000000000050308 "probe test" | active 0000000000050308 "probe test" | test iconic 0 visible 1
+  right after  foreground 000000000001009e (not ours) [Shell_TrayWnd] | active 0 | test iconic 1 visible 1
+  right after    shellhook 0x5 lparam 000000b9967ff038 (destroyed)
+  right after    shellhook 0x8004 lparam 0
+  500 ms later foreground 000000000001009e (not ours) [Shell_TrayWnd] | active 0 | test iconic 1 visible 1
+
+== owner minimized, the owned window 3 active first, by ShowWindow SW_MINIMIZE
+  visible windows that are not the probe's, from the top: Shell_TrayWnd, DummyDWMListenerWindow, EdgeUiInputTopWndClass, DummyDWMListenerWindow, DummyDWMListenerWindow, Progman
+  before       foreground 0000000000040314 "3 owned by 1" | active 0000000000040314 "3 owned by 1"
+  before         0000000000060308 "1 owner" visible 1 iconic 0
+  before         000000000008030c "2 other" visible 1 iconic 0
+  before         0000000000040314 "3 owned by 1" visible 1 iconic 0
+  before         z-order from the top: 0000000000040314 "3 owned by 1" 0000000000060308 "1 owner" 000000000008030c "2 other"
+  on return    foreground 000000000008030c "2 other" | active 000000000008030c "2 other"
+  on return      0000000000060308 "1 owner" visible 1 iconic 1
+  on return      000000000008030c "2 other" visible 1 iconic 0
+  on return      0000000000040314 "3 owned by 1" visible 0 iconic 0
+  on return      z-order from the top: 000000000008030c "2 other" 0000000000040314 "3 owned by 1" 0000000000060308 "1 owner"
+       1 WM_SHOWWINDOW        to 0000000000040314 "3 owned by 1" wparam 0 lparam 0x1, active then 0000000000040314 "3 owned by 1"
+       2 WM_SHOWWINDOW        to 0000000000040314 "3 owned by 1" wparam 0 lparam 0, active then 0000000000040314 "3 owned by 1"
+       3 WM_WINDOWPOSCHANGING to 0000000000040314 "3 owned by 1" wparam 0 flags 0x83, active then 0000000000040314 "3 owned by 1"
+       4 WM_WINDOWPOSCHANGING to 0000000000060308 "1 owner" wparam 0 flags 0x13, active then 0000000000040314 "3 owned by 1"
+       5 WM_NCACTIVATE        to 0000000000040314 "3 owned by 1" wparam 0 lparam 0x60308, active then 0000000000040314 "3 owned by 1"
+       6 WM_ACTIVATE          to 0000000000040314 "3 owned by 1" wparam 0 lparam 0x60308, active then 0000000000040314 "3 owned by 1"
+       7 WM_WINDOWPOSCHANGING to 0000000000040314 "3 owned by 1" wparam 0 flags 0x13, active then 0000000000060308 "1 owner"
+       8 WM_WINDOWPOSCHANGING to 0000000000060308 "1 owner" wparam 0 flags 0x3, active then 0000000000060308 "1 owner"
+       9 WM_NCACTIVATE        to 0000000000060308 "1 owner" wparam 0x1 lparam 0x40314, active then 0000000000060308 "1 owner"
+      10 WM_ACTIVATE          to 0000000000060308 "1 owner" wparam 0x1 lparam 0x40314, active then 0000000000060308 "1 owner"
+      11 WM_WINDOWPOSCHANGING to 0000000000040314 "3 owned by 1" wparam 0 flags 0x13, active then 0000000000060308 "1 owner"
+      12 WM_WINDOWPOSCHANGING to 0000000000060308 "1 owner" wparam 0 flags 0x8170, active then 0000000000060308 "1 owner"
+      13 WM_SIZE              to 0000000000060308 "1 owner" wparam 0x1 lparam 0, active then 0000000000060308 "1 owner"
+      14 WM_NCACTIVATE        to 0000000000060308 "1 owner" wparam 0x200000 lparam 0x8030c, active then 0000000000060308 "1 owner"
+      15 WM_ACTIVATE          to 0000000000060308 "1 owner" wparam 0x200000 lparam 0x8030c, active then 0000000000060308 "1 owner"
+      16 WM_WINDOWPOSCHANGING to 000000000008030c "2 other" wparam 0 flags 0x3, active then 000000000008030c "2 other"
+      17 WM_NCACTIVATE        to 000000000008030c "2 other" wparam 0x1 lparam 0x60308, active then 000000000008030c "2 other"
+      18 WM_ACTIVATE          to 000000000008030c "2 other" wparam 0x1 lparam 0x60308, active then 000000000008030c "2 other"
+  500 ms later foreground 000000000008030c "2 other" | active 000000000008030c "2 other"
+  500 ms later   0000000000060308 "1 owner" visible 1 iconic 1
+  500 ms later   000000000008030c "2 other" visible 1 iconic 0
+  500 ms later   0000000000040314 "3 owned by 1" visible 0 iconic 0
+  500 ms later   z-order from the top: 000000000008030c "2 other" 0000000000040314 "3 owned by 1" 0000000000060308 "1 owner"
+  500 ms later   shellhook 0x8004 lparam 0000000000060308 "1 owner"
+  500 ms later   shellhook 0x8004 lparam 000000000008030c "2 other"
+  restored     foreground 0000000000060308 "1 owner" | active 0000000000060308 "1 owner"
+  restored       0000000000060308 "1 owner" visible 1 iconic 0
+  restored       000000000008030c "2 other" visible 1 iconic 0
+  restored       0000000000040314 "3 owned by 1" visible 1 iconic 0
+  restored       z-order from the top: 0000000000040314 "3 owned by 1" 0000000000060308 "1 owner" 000000000008030c "2 other"
+       1 WM_WINDOWPOSCHANGING to 0000000000040314 "3 owned by 1" wparam 0 flags 0x13, active then 000000000008030c "2 other"
+       2 WM_WINDOWPOSCHANGING to 0000000000060308 "1 owner" wparam 0 flags 0x8120, active then 000000000008030c "2 other"
+       3 WM_NCACTIVATE        to 000000000008030c "2 other" wparam 0 lparam 0x60308, active then 000000000008030c "2 other"
+       4 WM_ACTIVATE          to 000000000008030c "2 other" wparam 0 lparam 0x60308, active then 000000000008030c "2 other"
+       5 WM_WINDOWPOSCHANGING to 0000000000040314 "3 owned by 1" wparam 0 flags 0x13, active then 0000000000060308 "1 owner"
+       6 WM_WINDOWPOSCHANGING to 0000000000060308 "1 owner" wparam 0 flags 0x3, active then 0000000000060308 "1 owner"
+       7 WM_NCACTIVATE        to 0000000000060308 "1 owner" wparam 0x1 lparam 0x8030c, active then 0000000000060308 "1 owner"
+       8 WM_ACTIVATE          to 0000000000060308 "1 owner" wparam 0x1 lparam 0x8030c, active then 0000000000060308 "1 owner"
+       9 WM_SIZE              to 0000000000060308 "1 owner" wparam 0 lparam 0xc800c8, active then 0000000000060308 "1 owner"
+      10 WM_SHOWWINDOW        to 0000000000040314 "3 owned by 1" wparam 0x1 lparam 0x3, active then 0000000000060308 "1 owner"
+      11 WM_SHOWWINDOW        to 0000000000040314 "3 owned by 1" wparam 0x1 lparam 0, active then 0000000000060308 "1 owner"
+      12 WM_WINDOWPOSCHANGING to 0000000000040314 "3 owned by 1" wparam 0 flags 0x57, active then 0000000000060308 "1 owner"
+      13 WM_ACTIVATE          to 0000000000060308 "1 owner" wparam 0x1 lparam 0, active then 0000000000060308 "1 owner"
+  500 ms later foreground 0000000000060308 "1 owner" | active 0000000000060308 "1 owner"
+  500 ms later   0000000000060308 "1 owner" visible 1 iconic 0
+  500 ms later   000000000008030c "2 other" visible 1 iconic 0
+  500 ms later   0000000000040314 "3 owned by 1" visible 1 iconic 0
+  500 ms later   z-order from the top: 0000000000040314 "3 owned by 1" 0000000000060308 "1 owner" 000000000008030c "2 other"
+  500 ms later   shellhook 0x8004 lparam 0000000000060308 "1 owner"
+
+== owner minimized, the owned window 3 active first, by WM_SYSCOMMAND SC_MINIMIZE
+  visible windows that are not the probe's, from the top: Shell_TrayWnd, DummyDWMListenerWindow, EdgeUiInputTopWndClass, DummyDWMListenerWindow, DummyDWMListenerWindow, Progman
+  before       foreground 000000000009030c "3 owned by 1" | active 000000000009030c "3 owned by 1"
+  before         0000000000070308 "1 owner" visible 1 iconic 0
+  before         0000000000050314 "2 other" visible 1 iconic 0
+  before         000000000009030c "3 owned by 1" visible 1 iconic 0
+  before         z-order from the top: 000000000009030c "3 owned by 1" 0000000000070308 "1 owner" 0000000000050314 "2 other"
+  on return    foreground 0000000000050314 "2 other" | active 0000000000050314 "2 other"
+  on return      0000000000070308 "1 owner" visible 1 iconic 1
+  on return      0000000000050314 "2 other" visible 1 iconic 0
+  on return      000000000009030c "3 owned by 1" visible 0 iconic 0
+  on return      z-order from the top: 0000000000050314 "2 other" 000000000009030c "3 owned by 1" 0000000000070308 "1 owner"
+       1 WM_SHOWWINDOW        to 000000000009030c "3 owned by 1" wparam 0 lparam 0x1, active then 000000000009030c "3 owned by 1"
+       2 WM_SHOWWINDOW        to 000000000009030c "3 owned by 1" wparam 0 lparam 0, active then 000000000009030c "3 owned by 1"
+       3 WM_WINDOWPOSCHANGING to 000000000009030c "3 owned by 1" wparam 0 flags 0x83, active then 000000000009030c "3 owned by 1"
+       4 WM_WINDOWPOSCHANGING to 0000000000070308 "1 owner" wparam 0 flags 0x13, active then 000000000009030c "3 owned by 1"
+       5 WM_NCACTIVATE        to 000000000009030c "3 owned by 1" wparam 0 lparam 0x70308, active then 000000000009030c "3 owned by 1"
+       6 WM_ACTIVATE          to 000000000009030c "3 owned by 1" wparam 0 lparam 0x70308, active then 000000000009030c "3 owned by 1"
+       7 WM_WINDOWPOSCHANGING to 000000000009030c "3 owned by 1" wparam 0 flags 0x13, active then 0000000000070308 "1 owner"
+       8 WM_WINDOWPOSCHANGING to 0000000000070308 "1 owner" wparam 0 flags 0x3, active then 0000000000070308 "1 owner"
+       9 WM_NCACTIVATE        to 0000000000070308 "1 owner" wparam 0x1 lparam 0x9030c, active then 0000000000070308 "1 owner"
+      10 WM_ACTIVATE          to 0000000000070308 "1 owner" wparam 0x1 lparam 0x9030c, active then 0000000000070308 "1 owner"
+      11 WM_WINDOWPOSCHANGING to 000000000009030c "3 owned by 1" wparam 0 flags 0x13, active then 0000000000070308 "1 owner"
+      12 WM_WINDOWPOSCHANGING to 0000000000070308 "1 owner" wparam 0 flags 0x8170, active then 0000000000070308 "1 owner"
+      13 WM_SIZE              to 0000000000070308 "1 owner" wparam 0x1 lparam 0, active then 0000000000070308 "1 owner"
+      14 WM_NCACTIVATE        to 0000000000070308 "1 owner" wparam 0x200000 lparam 0x50314, active then 0000000000070308 "1 owner"
+      15 WM_ACTIVATE          to 0000000000070308 "1 owner" wparam 0x200000 lparam 0x50314, active then 0000000000070308 "1 owner"
+      16 WM_WINDOWPOSCHANGING to 0000000000050314 "2 other" wparam 0 flags 0x3, active then 0000000000050314 "2 other"
+      17 WM_NCACTIVATE        to 0000000000050314 "2 other" wparam 0x1 lparam 0x70308, active then 0000000000050314 "2 other"
+      18 WM_ACTIVATE          to 0000000000050314 "2 other" wparam 0x1 lparam 0x70308, active then 0000000000050314 "2 other"
+  500 ms later foreground 0000000000050314 "2 other" | active 0000000000050314 "2 other"
+  500 ms later   0000000000070308 "1 owner" visible 1 iconic 1
+  500 ms later   0000000000050314 "2 other" visible 1 iconic 0
+  500 ms later   000000000009030c "3 owned by 1" visible 0 iconic 0
+  500 ms later   z-order from the top: 0000000000050314 "2 other" 000000000009030c "3 owned by 1" 0000000000070308 "1 owner"
+  500 ms later   shellhook 0x8004 lparam 0000000000070308 "1 owner"
+  500 ms later   shellhook 0x8004 lparam 0000000000050314 "2 other"
+  restored     foreground 0000000000070308 "1 owner" | active 0000000000070308 "1 owner"
+  restored       0000000000070308 "1 owner" visible 1 iconic 0
+  restored       0000000000050314 "2 other" visible 1 iconic 0
+  restored       000000000009030c "3 owned by 1" visible 1 iconic 0
+  restored       z-order from the top: 000000000009030c "3 owned by 1" 0000000000070308 "1 owner" 0000000000050314 "2 other"
+       1 WM_WINDOWPOSCHANGING to 000000000009030c "3 owned by 1" wparam 0 flags 0x13, active then 0000000000050314 "2 other"
+       2 WM_WINDOWPOSCHANGING to 0000000000070308 "1 owner" wparam 0 flags 0x8120, active then 0000000000050314 "2 other"
+       3 WM_NCACTIVATE        to 0000000000050314 "2 other" wparam 0 lparam 0x70308, active then 0000000000050314 "2 other"
+       4 WM_ACTIVATE          to 0000000000050314 "2 other" wparam 0 lparam 0x70308, active then 0000000000050314 "2 other"
+       5 WM_WINDOWPOSCHANGING to 000000000009030c "3 owned by 1" wparam 0 flags 0x13, active then 0000000000070308 "1 owner"
+       6 WM_WINDOWPOSCHANGING to 0000000000070308 "1 owner" wparam 0 flags 0x3, active then 0000000000070308 "1 owner"
+       7 WM_NCACTIVATE        to 0000000000070308 "1 owner" wparam 0x1 lparam 0x50314, active then 0000000000070308 "1 owner"
+       8 WM_ACTIVATE          to 0000000000070308 "1 owner" wparam 0x1 lparam 0x50314, active then 0000000000070308 "1 owner"
+       9 WM_SIZE              to 0000000000070308 "1 owner" wparam 0 lparam 0xc800c8, active then 0000000000070308 "1 owner"
+      10 WM_SHOWWINDOW        to 000000000009030c "3 owned by 1" wparam 0x1 lparam 0x3, active then 0000000000070308 "1 owner"
+      11 WM_SHOWWINDOW        to 000000000009030c "3 owned by 1" wparam 0x1 lparam 0, active then 0000000000070308 "1 owner"
+      12 WM_WINDOWPOSCHANGING to 000000000009030c "3 owned by 1" wparam 0 flags 0x57, active then 0000000000070308 "1 owner"
+      13 WM_ACTIVATE          to 0000000000070308 "1 owner" wparam 0x1 lparam 0, active then 0000000000070308 "1 owner"
+  500 ms later foreground 0000000000070308 "1 owner" | active 0000000000070308 "1 owner"
+  500 ms later   0000000000070308 "1 owner" visible 1 iconic 0
+  500 ms later   0000000000050314 "2 other" visible 1 iconic 0
+  500 ms later   000000000009030c "3 owned by 1" visible 1 iconic 0
+  500 ms later   z-order from the top: 000000000009030c "3 owned by 1" 0000000000070308 "1 owner" 0000000000050314 "2 other"
+  500 ms later   shellhook 0x8004 lparam 0000000000070308 "1 owner"
+
+== owner minimized, the owned window 3 active first, by ShowWindow SW_FORCEMINIMIZE
+  visible windows that are not the probe's, from the top: Shell_TrayWnd, DummyDWMListenerWindow, EdgeUiInputTopWndClass, DummyDWMListenerWindow, DummyDWMListenerWindow, Progman
+  before       foreground 0000000000060070 "3 owned by 1" | active 0000000000060070 "3 owned by 1"
+  before         0000000000020136 "1 owner" visible 1 iconic 0
+  before         0000000000020134 "2 other" visible 1 iconic 0
+  before         0000000000060070 "3 owned by 1" visible 1 iconic 0
+  before         z-order from the top: 0000000000060070 "3 owned by 1" 0000000000020136 "1 owner" 0000000000020134 "2 other"
+  on return    foreground 0000000000020134 "2 other" | active 0000000000020134 "2 other"
+  on return      0000000000020136 "1 owner" visible 0 iconic 0
+  on return      0000000000020134 "2 other" visible 1 iconic 0
+  on return      0000000000060070 "3 owned by 1" visible 0 iconic 0
+  on return      z-order from the top: 0000000000020134 "2 other" 0000000000060070 "3 owned by 1" 0000000000020136 "1 owner"
+  on return      shellhook 0x5 lparam 000000b9967ff1b8 (destroyed)
+       1 WM_NCACTIVATE        to 0000000000060070 "3 owned by 1" wparam 0 lparam 0x20134, active then 0000000000060070 "3 owned by 1"
+       2 WM_ACTIVATE          to 0000000000060070 "3 owned by 1" wparam 0 lparam 0x20134, active then 0000000000060070 "3 owned by 1"
+       3 WM_WINDOWPOSCHANGING to 0000000000020134 "2 other" wparam 0 flags 0x3, active then 0000000000020134 "2 other"
+       4 WM_NCACTIVATE        to 0000000000020134 "2 other" wparam 0x1 lparam 0x60070, active then 0000000000020134 "2 other"
+       5 WM_ACTIVATE          to 0000000000020134 "2 other" wparam 0x1 lparam 0x60070, active then 0000000000020134 "2 other"
+  500 ms later foreground 0000000000020134 "2 other" | active 0000000000020134 "2 other"
+  500 ms later   0000000000020136 "1 owner" visible 1 iconic 1
+  500 ms later   0000000000020134 "2 other" visible 1 iconic 0
+  500 ms later   0000000000060070 "3 owned by 1" visible 0 iconic 0
+  500 ms later   z-order from the top: 0000000000020134 "2 other" 0000000000060070 "3 owned by 1" 0000000000020136 "1 owner"
+  500 ms later   shellhook 0x8004 lparam 0000000000020134 "2 other"
+       1 WM_WINDOWPOSCHANGING to 0000000000060070 "3 owned by 1" wparam 0 flags 0x13, active then 0000000000020134 "2 other"
+       2 WM_WINDOWPOSCHANGING to 0000000000020136 "1 owner" wparam 0 flags 0x8130, active then 0000000000020134 "2 other"
+       3 WM_SIZE              to 0000000000020136 "1 owner" wparam 0x1 lparam 0, active then 0000000000020134 "2 other"
+  restored     foreground 0000000000020136 "1 owner" | active 0000000000020136 "1 owner"
+  restored       0000000000020136 "1 owner" visible 1 iconic 0
+  restored       0000000000020134 "2 other" visible 1 iconic 0
+  restored       0000000000060070 "3 owned by 1" visible 1 iconic 0
+  restored       z-order from the top: 0000000000060070 "3 owned by 1" 0000000000020136 "1 owner" 0000000000020134 "2 other"
+       1 WM_WINDOWPOSCHANGING to 0000000000060070 "3 owned by 1" wparam 0 flags 0x13, active then 0000000000020134 "2 other"
+       2 WM_WINDOWPOSCHANGING to 0000000000020136 "1 owner" wparam 0 flags 0x8120, active then 0000000000020134 "2 other"
+       3 WM_NCACTIVATE        to 0000000000020134 "2 other" wparam 0 lparam 0x20136, active then 0000000000020134 "2 other"
+       4 WM_ACTIVATE          to 0000000000020134 "2 other" wparam 0 lparam 0x20136, active then 0000000000020134 "2 other"
+       5 WM_WINDOWPOSCHANGING to 0000000000060070 "3 owned by 1" wparam 0 flags 0x13, active then 0000000000020136 "1 owner"
+       6 WM_WINDOWPOSCHANGING to 0000000000020136 "1 owner" wparam 0 flags 0x3, active then 0000000000020136 "1 owner"
+       7 WM_NCACTIVATE        to 0000000000020136 "1 owner" wparam 0x1 lparam 0x20134, active then 0000000000020136 "1 owner"
+       8 WM_ACTIVATE          to 0000000000020136 "1 owner" wparam 0x1 lparam 0x20134, active then 0000000000020136 "1 owner"
+       9 WM_SIZE              to 0000000000020136 "1 owner" wparam 0 lparam 0xc800c8, active then 0000000000020136 "1 owner"
+      10 WM_SHOWWINDOW        to 0000000000060070 "3 owned by 1" wparam 0x1 lparam 0x3, active then 0000000000020136 "1 owner"
+      11 WM_SHOWWINDOW        to 0000000000060070 "3 owned by 1" wparam 0x1 lparam 0, active then 0000000000020136 "1 owner"
+      12 WM_WINDOWPOSCHANGING to 0000000000060070 "3 owned by 1" wparam 0 flags 0x57, active then 0000000000020136 "1 owner"
+      13 WM_ACTIVATE          to 0000000000020136 "1 owner" wparam 0x1 lparam 0, active then 0000000000020136 "1 owner"
+  500 ms later foreground 0000000000020136 "1 owner" | active 0000000000020136 "1 owner"
+  500 ms later   0000000000020136 "1 owner" visible 1 iconic 0
+  500 ms later   0000000000020134 "2 other" visible 1 iconic 0
+  500 ms later   0000000000060070 "3 owned by 1" visible 1 iconic 0
+  500 ms later   z-order from the top: 0000000000060070 "3 owned by 1" 0000000000020136 "1 owner" 0000000000020134 "2 other"
+  500 ms later   shellhook 0x8004 lparam 0000000000020136 "1 owner"
+
+== owner minimized, the owned window 3 active first, by ShowWindow SW_SHOWMINIMIZED
+  visible windows that are not the probe's, from the top: Shell_TrayWnd, DummyDWMListenerWindow, EdgeUiInputTopWndClass, DummyDWMListenerWindow, DummyDWMListenerWindow, Progman
+  before       foreground 0000000000070070 "3 owned by 1" | active 0000000000070070 "3 owned by 1"
+  before         0000000000030136 "1 owner" visible 1 iconic 0
+  before         0000000000030134 "2 other" visible 1 iconic 0
+  before         0000000000070070 "3 owned by 1" visible 1 iconic 0
+  before         z-order from the top: 0000000000070070 "3 owned by 1" 0000000000030136 "1 owner" 0000000000030134 "2 other"
+  on return    foreground 0000000000030136 "1 owner" | active 0000000000030136 "1 owner"
+  on return      0000000000030136 "1 owner" visible 1 iconic 1
+  on return      0000000000030134 "2 other" visible 1 iconic 0
+  on return      0000000000070070 "3 owned by 1" visible 0 iconic 0
+  on return      z-order from the top: 0000000000070070 "3 owned by 1" 0000000000030136 "1 owner" 0000000000030134 "2 other"
+       1 WM_SHOWWINDOW        to 0000000000070070 "3 owned by 1" wparam 0 lparam 0x1, active then 0000000000070070 "3 owned by 1"
+       2 WM_SHOWWINDOW        to 0000000000070070 "3 owned by 1" wparam 0 lparam 0, active then 0000000000070070 "3 owned by 1"
+       3 WM_WINDOWPOSCHANGING to 0000000000070070 "3 owned by 1" wparam 0 flags 0x83, active then 0000000000070070 "3 owned by 1"
+       4 WM_WINDOWPOSCHANGING to 0000000000030136 "1 owner" wparam 0 flags 0x13, active then 0000000000070070 "3 owned by 1"
+       5 WM_NCACTIVATE        to 0000000000070070 "3 owned by 1" wparam 0 lparam 0x30136, active then 0000000000070070 "3 owned by 1"
+       6 WM_ACTIVATE          to 0000000000070070 "3 owned by 1" wparam 0 lparam 0x30136, active then 0000000000070070 "3 owned by 1"
+       7 WM_WINDOWPOSCHANGING to 0000000000070070 "3 owned by 1" wparam 0 flags 0x13, active then 0000000000030136 "1 owner"
+       8 WM_WINDOWPOSCHANGING to 0000000000030136 "1 owner" wparam 0 flags 0x3, active then 0000000000030136 "1 owner"
+       9 WM_NCACTIVATE        to 0000000000030136 "1 owner" wparam 0x1 lparam 0x70070, active then 0000000000030136 "1 owner"
+      10 WM_ACTIVATE          to 0000000000030136 "1 owner" wparam 0x1 lparam 0x70070, active then 0000000000030136 "1 owner"
+      11 WM_WINDOWPOSCHANGING to 0000000000070070 "3 owned by 1" wparam 0 flags 0x13, active then 0000000000030136 "1 owner"
+      12 WM_WINDOWPOSCHANGING to 0000000000030136 "1 owner" wparam 0 flags 0x8160, active then 0000000000030136 "1 owner"
+      13 WM_SIZE              to 0000000000030136 "1 owner" wparam 0x1 lparam 0, active then 0000000000030136 "1 owner"
+  500 ms later foreground 0000000000030136 "1 owner" | active 0000000000030136 "1 owner"
+  500 ms later   0000000000030136 "1 owner" visible 1 iconic 1
+  500 ms later   0000000000030134 "2 other" visible 1 iconic 0
+  500 ms later   0000000000070070 "3 owned by 1" visible 0 iconic 0
+  500 ms later   z-order from the top: 0000000000070070 "3 owned by 1" 0000000000030136 "1 owner" 0000000000030134 "2 other"
+  500 ms later   shellhook 0x8004 lparam 0000000000030136 "1 owner"
+  restored     foreground 0000000000030136 "1 owner" | active 0000000000030136 "1 owner"
+  restored       0000000000030136 "1 owner" visible 1 iconic 0
+  restored       0000000000030134 "2 other" visible 1 iconic 0
+  restored       0000000000070070 "3 owned by 1" visible 1 iconic 0
+  restored       z-order from the top: 0000000000070070 "3 owned by 1" 0000000000030136 "1 owner" 0000000000030134 "2 other"
+       1 WM_WINDOWPOSCHANGING to 0000000000070070 "3 owned by 1" wparam 0 flags 0x13, active then 0000000000030136 "1 owner"
+       2 WM_WINDOWPOSCHANGING to 0000000000030136 "1 owner" wparam 0 flags 0x8120, active then 0000000000030136 "1 owner"
+       3 WM_SIZE              to 0000000000030136 "1 owner" wparam 0 lparam 0xc800c8, active then 0000000000030136 "1 owner"
+       4 WM_SHOWWINDOW        to 0000000000070070 "3 owned by 1" wparam 0x1 lparam 0x3, active then 0000000000030136 "1 owner"
+       5 WM_SHOWWINDOW        to 0000000000070070 "3 owned by 1" wparam 0x1 lparam 0, active then 0000000000030136 "1 owner"
+       6 WM_WINDOWPOSCHANGING to 0000000000070070 "3 owned by 1" wparam 0 flags 0x57, active then 0000000000030136 "1 owner"
+       7 WM_ACTIVATE          to 0000000000030136 "1 owner" wparam 0x1 lparam 0, active then 0000000000030136 "1 owner"
+  500 ms later foreground 0000000000030136 "1 owner" | active 0000000000030136 "1 owner"
+  500 ms later   0000000000030136 "1 owner" visible 1 iconic 0
+  500 ms later   0000000000030134 "2 other" visible 1 iconic 0
+  500 ms later   0000000000070070 "3 owned by 1" visible 1 iconic 0
+  500 ms later   z-order from the top: 0000000000070070 "3 owned by 1" 0000000000030136 "1 owner" 0000000000030134 "2 other"
+
+== owner minimized, the owned window 3 active first, by ShowWindow SW_SHOWMINNOACTIVE
+  visible windows that are not the probe's, from the top: Shell_TrayWnd, DummyDWMListenerWindow, EdgeUiInputTopWndClass, DummyDWMListenerWindow, DummyDWMListenerWindow, Progman
+  before       foreground 0000000000080070 "3 owned by 1" | active 0000000000080070 "3 owned by 1"
+  before         0000000000040136 "1 owner" visible 1 iconic 0
+  before         0000000000040134 "2 other" visible 1 iconic 0
+  before         0000000000080070 "3 owned by 1" visible 1 iconic 0
+  before         z-order from the top: 0000000000080070 "3 owned by 1" 0000000000040136 "1 owner" 0000000000040134 "2 other"
+  on return    foreground 0000000000040136 "1 owner" | active 0000000000040136 "1 owner"
+  on return      0000000000040136 "1 owner" visible 1 iconic 1
+  on return      0000000000040134 "2 other" visible 1 iconic 0
+  on return      0000000000080070 "3 owned by 1" visible 0 iconic 0
+  on return      z-order from the top: 0000000000040134 "2 other" 0000000000080070 "3 owned by 1" 0000000000040136 "1 owner"
+       1 WM_SHOWWINDOW        to 0000000000080070 "3 owned by 1" wparam 0 lparam 0x1, active then 0000000000080070 "3 owned by 1"
+       2 WM_SHOWWINDOW        to 0000000000080070 "3 owned by 1" wparam 0 lparam 0, active then 0000000000080070 "3 owned by 1"
+       3 WM_WINDOWPOSCHANGING to 0000000000080070 "3 owned by 1" wparam 0 flags 0x83, active then 0000000000080070 "3 owned by 1"
+       4 WM_WINDOWPOSCHANGING to 0000000000040136 "1 owner" wparam 0 flags 0x13, active then 0000000000080070 "3 owned by 1"
+       5 WM_NCACTIVATE        to 0000000000080070 "3 owned by 1" wparam 0 lparam 0x40136, active then 0000000000080070 "3 owned by 1"
+       6 WM_ACTIVATE          to 0000000000080070 "3 owned by 1" wparam 0 lparam 0x40136, active then 0000000000080070 "3 owned by 1"
+       7 WM_WINDOWPOSCHANGING to 0000000000080070 "3 owned by 1" wparam 0 flags 0x13, active then 0000000000040136 "1 owner"
+       8 WM_WINDOWPOSCHANGING to 0000000000040136 "1 owner" wparam 0 flags 0x3, active then 0000000000040136 "1 owner"
+       9 WM_NCACTIVATE        to 0000000000040136 "1 owner" wparam 0x1 lparam 0x80070, active then 0000000000040136 "1 owner"
+      10 WM_ACTIVATE          to 0000000000040136 "1 owner" wparam 0x1 lparam 0x80070, active then 0000000000040136 "1 owner"
+      11 WM_WINDOWPOSCHANGING to 0000000000080070 "3 owned by 1" wparam 0 flags 0x13, active then 0000000000040136 "1 owner"
+      12 WM_WINDOWPOSCHANGING to 0000000000040136 "1 owner" wparam 0 flags 0x8170, active then 0000000000040136 "1 owner"
+      13 WM_SIZE              to 0000000000040136 "1 owner" wparam 0x1 lparam 0, active then 0000000000040136 "1 owner"
+  500 ms later foreground 0000000000040136 "1 owner" | active 0000000000040136 "1 owner"
+  500 ms later   0000000000040136 "1 owner" visible 1 iconic 1
+  500 ms later   0000000000040134 "2 other" visible 1 iconic 0
+  500 ms later   0000000000080070 "3 owned by 1" visible 0 iconic 0
+  500 ms later   z-order from the top: 0000000000040134 "2 other" 0000000000080070 "3 owned by 1" 0000000000040136 "1 owner"
+  500 ms later   shellhook 0x8004 lparam 0000000000040136 "1 owner"
+  restored     foreground 0000000000040136 "1 owner" | active 0000000000040136 "1 owner"
+  restored       0000000000040136 "1 owner" visible 1 iconic 0
+  restored       0000000000040134 "2 other" visible 1 iconic 0
+  restored       0000000000080070 "3 owned by 1" visible 1 iconic 0
+  restored       z-order from the top: 0000000000080070 "3 owned by 1" 0000000000040136 "1 owner" 0000000000040134 "2 other"
+       1 WM_WINDOWPOSCHANGING to 0000000000080070 "3 owned by 1" wparam 0 flags 0x13, active then 0000000000040136 "1 owner"
+       2 WM_WINDOWPOSCHANGING to 0000000000040136 "1 owner" wparam 0 flags 0x8120, active then 0000000000040136 "1 owner"
+       3 WM_SIZE              to 0000000000040136 "1 owner" wparam 0 lparam 0xc800c8, active then 0000000000040136 "1 owner"
+       4 WM_SHOWWINDOW        to 0000000000080070 "3 owned by 1" wparam 0x1 lparam 0x3, active then 0000000000040136 "1 owner"
+       5 WM_SHOWWINDOW        to 0000000000080070 "3 owned by 1" wparam 0x1 lparam 0, active then 0000000000040136 "1 owner"
+       6 WM_WINDOWPOSCHANGING to 0000000000080070 "3 owned by 1" wparam 0 flags 0x57, active then 0000000000040136 "1 owner"
+       7 WM_ACTIVATE          to 0000000000040136 "1 owner" wparam 0x1 lparam 0, active then 0000000000040136 "1 owner"
+  500 ms later foreground 0000000000040136 "1 owner" | active 0000000000040136 "1 owner"
+  500 ms later   0000000000040136 "1 owner" visible 1 iconic 0
+  500 ms later   0000000000040134 "2 other" visible 1 iconic 0
+  500 ms later   0000000000080070 "3 owned by 1" visible 1 iconic 0
+  500 ms later   z-order from the top: 0000000000080070 "3 owned by 1" 0000000000040136 "1 owner" 0000000000040134 "2 other"
+
+== owner minimized, the owner 1 active first, by ShowWindow SW_MINIMIZE
+  visible windows that are not the probe's, from the top: Shell_TrayWnd, DummyDWMListenerWindow, EdgeUiInputTopWndClass, DummyDWMListenerWindow, DummyDWMListenerWindow, Progman
+  before       foreground 0000000000050136 "1 owner" | active 0000000000050136 "1 owner"
+  before         0000000000050136 "1 owner" visible 1 iconic 0
+  before         0000000000050134 "2 other" visible 1 iconic 0
+  before         0000000000090070 "3 owned by 1" visible 1 iconic 0
+  before         z-order from the top: 0000000000090070 "3 owned by 1" 0000000000050136 "1 owner" 0000000000050134 "2 other"
+  on return    foreground 0000000000050134 "2 other" | active 0000000000050134 "2 other"
+  on return      0000000000050136 "1 owner" visible 1 iconic 1
+  on return      0000000000050134 "2 other" visible 1 iconic 0
+  on return      0000000000090070 "3 owned by 1" visible 0 iconic 0
+  on return      z-order from the top: 0000000000050134 "2 other" 0000000000090070 "3 owned by 1" 0000000000050136 "1 owner"
+       1 WM_SHOWWINDOW        to 0000000000090070 "3 owned by 1" wparam 0 lparam 0x1, active then 0000000000050136 "1 owner"
+       2 WM_SHOWWINDOW        to 0000000000090070 "3 owned by 1" wparam 0 lparam 0, active then 0000000000050136 "1 owner"
+       3 WM_WINDOWPOSCHANGING to 0000000000090070 "3 owned by 1" wparam 0 flags 0x97, active then 0000000000050136 "1 owner"
+       4 WM_WINDOWPOSCHANGING to 0000000000090070 "3 owned by 1" wparam 0 flags 0x13, active then 0000000000050136 "1 owner"
+       5 WM_WINDOWPOSCHANGING to 0000000000050136 "1 owner" wparam 0 flags 0x8170, active then 0000000000050136 "1 owner"
+       6 WM_SIZE              to 0000000000050136 "1 owner" wparam 0x1 lparam 0, active then 0000000000050136 "1 owner"
+       7 WM_NCACTIVATE        to 0000000000050136 "1 owner" wparam 0x200000 lparam 0x50134, active then 0000000000050136 "1 owner"
+       8 WM_ACTIVATE          to 0000000000050136 "1 owner" wparam 0x200000 lparam 0x50134, active then 0000000000050136 "1 owner"
+       9 WM_WINDOWPOSCHANGING to 0000000000050134 "2 other" wparam 0 flags 0x3, active then 0000000000050134 "2 other"
+      10 WM_NCACTIVATE        to 0000000000050134 "2 other" wparam 0x1 lparam 0x50136, active then 0000000000050134 "2 other"
+      11 WM_ACTIVATE          to 0000000000050134 "2 other" wparam 0x1 lparam 0x50136, active then 0000000000050134 "2 other"
+  500 ms later foreground 0000000000050134 "2 other" | active 0000000000050134 "2 other"
+  500 ms later   0000000000050136 "1 owner" visible 1 iconic 1
+  500 ms later   0000000000050134 "2 other" visible 1 iconic 0
+  500 ms later   0000000000090070 "3 owned by 1" visible 0 iconic 0
+  500 ms later   z-order from the top: 0000000000050134 "2 other" 0000000000090070 "3 owned by 1" 0000000000050136 "1 owner"
+  500 ms later   shellhook 0x8004 lparam 0000000000050134 "2 other"
+  restored     foreground 0000000000050136 "1 owner" | active 0000000000050136 "1 owner"
+  restored       0000000000050136 "1 owner" visible 1 iconic 0
+  restored       0000000000050134 "2 other" visible 1 iconic 0
+  restored       0000000000090070 "3 owned by 1" visible 1 iconic 0
+  restored       z-order from the top: 0000000000090070 "3 owned by 1" 0000000000050136 "1 owner" 0000000000050134 "2 other"
+       1 WM_WINDOWPOSCHANGING to 0000000000090070 "3 owned by 1" wparam 0 flags 0x13, active then 0000000000050134 "2 other"
+       2 WM_WINDOWPOSCHANGING to 0000000000050136 "1 owner" wparam 0 flags 0x8120, active then 0000000000050134 "2 other"
+       3 WM_NCACTIVATE        to 0000000000050134 "2 other" wparam 0 lparam 0x50136, active then 0000000000050134 "2 other"
+       4 WM_ACTIVATE          to 0000000000050134 "2 other" wparam 0 lparam 0x50136, active then 0000000000050134 "2 other"
+       5 WM_WINDOWPOSCHANGING to 0000000000090070 "3 owned by 1" wparam 0 flags 0x13, active then 0000000000050136 "1 owner"
+       6 WM_WINDOWPOSCHANGING to 0000000000050136 "1 owner" wparam 0 flags 0x3, active then 0000000000050136 "1 owner"
+       7 WM_NCACTIVATE        to 0000000000050136 "1 owner" wparam 0x1 lparam 0x50134, active then 0000000000050136 "1 owner"
+       8 WM_ACTIVATE          to 0000000000050136 "1 owner" wparam 0x1 lparam 0x50134, active then 0000000000050136 "1 owner"
+       9 WM_SIZE              to 0000000000050136 "1 owner" wparam 0 lparam 0xc800c8, active then 0000000000050136 "1 owner"
+      10 WM_SHOWWINDOW        to 0000000000090070 "3 owned by 1" wparam 0x1 lparam 0x3, active then 0000000000050136 "1 owner"
+      11 WM_SHOWWINDOW        to 0000000000090070 "3 owned by 1" wparam 0x1 lparam 0, active then 0000000000050136 "1 owner"
+      12 WM_WINDOWPOSCHANGING to 0000000000090070 "3 owned by 1" wparam 0 flags 0x57, active then 0000000000050136 "1 owner"
+      13 WM_ACTIVATE          to 0000000000050136 "1 owner" wparam 0x1 lparam 0, active then 0000000000050136 "1 owner"
+  500 ms later foreground 0000000000050136 "1 owner" | active 0000000000050136 "1 owner"
+  500 ms later   0000000000050136 "1 owner" visible 1 iconic 0
+  500 ms later   0000000000050134 "2 other" visible 1 iconic 0
+  500 ms later   0000000000090070 "3 owned by 1" visible 1 iconic 0
+  500 ms later   z-order from the top: 0000000000090070 "3 owned by 1" 0000000000050136 "1 owner" 0000000000050134 "2 other"
+  500 ms later   shellhook 0x8004 lparam 0000000000050136 "1 owner"
+
+== owner minimized, the owner 1 active first, by WM_SYSCOMMAND SC_MINIMIZE
+  visible windows that are not the probe's, from the top: Shell_TrayWnd, DummyDWMListenerWindow, EdgeUiInputTopWndClass, DummyDWMListenerWindow, DummyDWMListenerWindow, Progman
+  before       foreground 0000000000060136 "1 owner" | active 0000000000060136 "1 owner"
+  before         0000000000060136 "1 owner" visible 1 iconic 0
+  before         0000000000060134 "2 other" visible 1 iconic 0
+  before         00000000000a0070 "3 owned by 1" visible 1 iconic 0
+  before         z-order from the top: 00000000000a0070 "3 owned by 1" 0000000000060136 "1 owner" 0000000000060134 "2 other"
+  on return    foreground 0000000000060134 "2 other" | active 0000000000060134 "2 other"
+  on return      0000000000060136 "1 owner" visible 1 iconic 1
+  on return      0000000000060134 "2 other" visible 1 iconic 0
+  on return      00000000000a0070 "3 owned by 1" visible 0 iconic 0
+  on return      z-order from the top: 0000000000060134 "2 other" 00000000000a0070 "3 owned by 1" 0000000000060136 "1 owner"
+       1 WM_SHOWWINDOW        to 00000000000a0070 "3 owned by 1" wparam 0 lparam 0x1, active then 0000000000060136 "1 owner"
+       2 WM_SHOWWINDOW        to 00000000000a0070 "3 owned by 1" wparam 0 lparam 0, active then 0000000000060136 "1 owner"
+       3 WM_WINDOWPOSCHANGING to 00000000000a0070 "3 owned by 1" wparam 0 flags 0x97, active then 0000000000060136 "1 owner"
+       4 WM_WINDOWPOSCHANGING to 00000000000a0070 "3 owned by 1" wparam 0 flags 0x13, active then 0000000000060136 "1 owner"
+       5 WM_WINDOWPOSCHANGING to 0000000000060136 "1 owner" wparam 0 flags 0x8170, active then 0000000000060136 "1 owner"
+       6 WM_SIZE              to 0000000000060136 "1 owner" wparam 0x1 lparam 0, active then 0000000000060136 "1 owner"
+       7 WM_NCACTIVATE        to 0000000000060136 "1 owner" wparam 0x200000 lparam 0x60134, active then 0000000000060136 "1 owner"
+       8 WM_ACTIVATE          to 0000000000060136 "1 owner" wparam 0x200000 lparam 0x60134, active then 0000000000060136 "1 owner"
+       9 WM_WINDOWPOSCHANGING to 0000000000060134 "2 other" wparam 0 flags 0x3, active then 0000000000060134 "2 other"
+      10 WM_NCACTIVATE        to 0000000000060134 "2 other" wparam 0x1 lparam 0x60136, active then 0000000000060134 "2 other"
+      11 WM_ACTIVATE          to 0000000000060134 "2 other" wparam 0x1 lparam 0x60136, active then 0000000000060134 "2 other"
+  500 ms later foreground 0000000000060134 "2 other" | active 0000000000060134 "2 other"
+  500 ms later   0000000000060136 "1 owner" visible 1 iconic 1
+  500 ms later   0000000000060134 "2 other" visible 1 iconic 0
+  500 ms later   00000000000a0070 "3 owned by 1" visible 0 iconic 0
+  500 ms later   z-order from the top: 0000000000060134 "2 other" 00000000000a0070 "3 owned by 1" 0000000000060136 "1 owner"
+  500 ms later   shellhook 0x8004 lparam 0000000000060134 "2 other"
+  restored     foreground 0000000000060136 "1 owner" | active 0000000000060136 "1 owner"
+  restored       0000000000060136 "1 owner" visible 1 iconic 0
+  restored       0000000000060134 "2 other" visible 1 iconic 0
+  restored       00000000000a0070 "3 owned by 1" visible 1 iconic 0
+  restored       z-order from the top: 00000000000a0070 "3 owned by 1" 0000000000060136 "1 owner" 0000000000060134 "2 other"
+       1 WM_WINDOWPOSCHANGING to 00000000000a0070 "3 owned by 1" wparam 0 flags 0x13, active then 0000000000060134 "2 other"
+       2 WM_WINDOWPOSCHANGING to 0000000000060136 "1 owner" wparam 0 flags 0x8120, active then 0000000000060134 "2 other"
+       3 WM_NCACTIVATE        to 0000000000060134 "2 other" wparam 0 lparam 0x60136, active then 0000000000060134 "2 other"
+       4 WM_ACTIVATE          to 0000000000060134 "2 other" wparam 0 lparam 0x60136, active then 0000000000060134 "2 other"
+       5 WM_WINDOWPOSCHANGING to 00000000000a0070 "3 owned by 1" wparam 0 flags 0x13, active then 0000000000060136 "1 owner"
+       6 WM_WINDOWPOSCHANGING to 0000000000060136 "1 owner" wparam 0 flags 0x3, active then 0000000000060136 "1 owner"
+       7 WM_NCACTIVATE        to 0000000000060136 "1 owner" wparam 0x1 lparam 0x60134, active then 0000000000060136 "1 owner"
+       8 WM_ACTIVATE          to 0000000000060136 "1 owner" wparam 0x1 lparam 0x60134, active then 0000000000060136 "1 owner"
+       9 WM_SIZE              to 0000000000060136 "1 owner" wparam 0 lparam 0xc800c8, active then 0000000000060136 "1 owner"
+      10 WM_SHOWWINDOW        to 00000000000a0070 "3 owned by 1" wparam 0x1 lparam 0x3, active then 0000000000060136 "1 owner"
+      11 WM_SHOWWINDOW        to 00000000000a0070 "3 owned by 1" wparam 0x1 lparam 0, active then 0000000000060136 "1 owner"
+      12 WM_WINDOWPOSCHANGING to 00000000000a0070 "3 owned by 1" wparam 0 flags 0x57, active then 0000000000060136 "1 owner"
+      13 WM_ACTIVATE          to 0000000000060136 "1 owner" wparam 0x1 lparam 0, active then 0000000000060136 "1 owner"
+  500 ms later foreground 0000000000060136 "1 owner" | active 0000000000060136 "1 owner"
+  500 ms later   0000000000060136 "1 owner" visible 1 iconic 0
+  500 ms later   0000000000060134 "2 other" visible 1 iconic 0
+  500 ms later   00000000000a0070 "3 owned by 1" visible 1 iconic 0
+  500 ms later   z-order from the top: 00000000000a0070 "3 owned by 1" 0000000000060136 "1 owner" 0000000000060134 "2 other"
+  500 ms later   shellhook 0x8004 lparam 0000000000060136 "1 owner"
+
+== owner minimized, the owner 1 active first, by ShowWindow SW_FORCEMINIMIZE
+  visible windows that are not the probe's, from the top: Shell_TrayWnd, DummyDWMListenerWindow, EdgeUiInputTopWndClass, DummyDWMListenerWindow, DummyDWMListenerWindow, Progman
+  before       foreground 000000000008004e "1 owner" | active 000000000008004e "1 owner"
+  before         000000000008004e "1 owner" visible 1 iconic 0
+  before         00000000000502f6 "2 other" visible 1 iconic 0
+  before         0000000000080136 "3 owned by 1" visible 1 iconic 0
+  before         z-order from the top: 0000000000080136 "3 owned by 1" 000000000008004e "1 owner" 00000000000502f6 "2 other"
+  on return    foreground 00000000000502f6 "2 other" | active 00000000000502f6 "2 other"
+  on return      000000000008004e "1 owner" visible 0 iconic 0
+  on return      00000000000502f6 "2 other" visible 1 iconic 0
+  on return      0000000000080136 "3 owned by 1" visible 0 iconic 0
+  on return      z-order from the top: 00000000000502f6 "2 other" 0000000000080136 "3 owned by 1" 000000000008004e "1 owner"
+  on return      shellhook 0x5 lparam 000000b9967ff1b8 (destroyed)
+       1 WM_NCACTIVATE        to 000000000008004e "1 owner" wparam 0 lparam 0x502f6, active then 000000000008004e "1 owner"
+       2 WM_ACTIVATE          to 000000000008004e "1 owner" wparam 0 lparam 0x502f6, active then 000000000008004e "1 owner"
+       3 WM_WINDOWPOSCHANGING to 00000000000502f6 "2 other" wparam 0 flags 0x3, active then 00000000000502f6 "2 other"
+       4 WM_NCACTIVATE        to 00000000000502f6 "2 other" wparam 0x1 lparam 0x8004e, active then 00000000000502f6 "2 other"
+       5 WM_ACTIVATE          to 00000000000502f6 "2 other" wparam 0x1 lparam 0x8004e, active then 00000000000502f6 "2 other"
+  500 ms later foreground 00000000000502f6 "2 other" | active 00000000000502f6 "2 other"
+  500 ms later   000000000008004e "1 owner" visible 1 iconic 1
+  500 ms later   00000000000502f6 "2 other" visible 1 iconic 0
+  500 ms later   0000000000080136 "3 owned by 1" visible 0 iconic 0
+  500 ms later   z-order from the top: 00000000000502f6 "2 other" 0000000000080136 "3 owned by 1" 000000000008004e "1 owner"
+  500 ms later   shellhook 0x8004 lparam 00000000000502f6 "2 other"
+       1 WM_WINDOWPOSCHANGING to 0000000000080136 "3 owned by 1" wparam 0 flags 0x13, active then 00000000000502f6 "2 other"
+       2 WM_WINDOWPOSCHANGING to 000000000008004e "1 owner" wparam 0 flags 0x8130, active then 00000000000502f6 "2 other"
+       3 WM_SIZE              to 000000000008004e "1 owner" wparam 0x1 lparam 0, active then 00000000000502f6 "2 other"
+  restored     foreground 000000000008004e "1 owner" | active 000000000008004e "1 owner"
+  restored       000000000008004e "1 owner" visible 1 iconic 0
+  restored       00000000000502f6 "2 other" visible 1 iconic 0
+  restored       0000000000080136 "3 owned by 1" visible 1 iconic 0
+  restored       z-order from the top: 0000000000080136 "3 owned by 1" 000000000008004e "1 owner" 00000000000502f6 "2 other"
+       1 WM_WINDOWPOSCHANGING to 0000000000080136 "3 owned by 1" wparam 0 flags 0x13, active then 00000000000502f6 "2 other"
+       2 WM_WINDOWPOSCHANGING to 000000000008004e "1 owner" wparam 0 flags 0x8120, active then 00000000000502f6 "2 other"
+       3 WM_NCACTIVATE        to 00000000000502f6 "2 other" wparam 0 lparam 0x8004e, active then 00000000000502f6 "2 other"
+       4 WM_ACTIVATE          to 00000000000502f6 "2 other" wparam 0 lparam 0x8004e, active then 00000000000502f6 "2 other"
+       5 WM_WINDOWPOSCHANGING to 0000000000080136 "3 owned by 1" wparam 0 flags 0x13, active then 000000000008004e "1 owner"
+       6 WM_WINDOWPOSCHANGING to 000000000008004e "1 owner" wparam 0 flags 0x3, active then 000000000008004e "1 owner"
+       7 WM_NCACTIVATE        to 000000000008004e "1 owner" wparam 0x1 lparam 0x502f6, active then 000000000008004e "1 owner"
+       8 WM_ACTIVATE          to 000000000008004e "1 owner" wparam 0x1 lparam 0x502f6, active then 000000000008004e "1 owner"
+       9 WM_SIZE              to 000000000008004e "1 owner" wparam 0 lparam 0xc800c8, active then 000000000008004e "1 owner"
+      10 WM_SHOWWINDOW        to 0000000000080136 "3 owned by 1" wparam 0x1 lparam 0x3, active then 000000000008004e "1 owner"
+      11 WM_SHOWWINDOW        to 0000000000080136 "3 owned by 1" wparam 0x1 lparam 0, active then 000000000008004e "1 owner"
+      12 WM_WINDOWPOSCHANGING to 0000000000080136 "3 owned by 1" wparam 0 flags 0x57, active then 000000000008004e "1 owner"
+      13 WM_ACTIVATE          to 000000000008004e "1 owner" wparam 0x1 lparam 0, active then 000000000008004e "1 owner"
+  500 ms later foreground 000000000008004e "1 owner" | active 000000000008004e "1 owner"
+  500 ms later   000000000008004e "1 owner" visible 1 iconic 0
+  500 ms later   00000000000502f6 "2 other" visible 1 iconic 0
+  500 ms later   0000000000080136 "3 owned by 1" visible 1 iconic 0
+  500 ms later   z-order from the top: 0000000000080136 "3 owned by 1" 000000000008004e "1 owner" 00000000000502f6 "2 other"
+  500 ms later   shellhook 0x8004 lparam 000000000008004e "1 owner"
+
+== owner minimized, the owner 1 active first, by ShowWindow SW_SHOWMINIMIZED
+  visible windows that are not the probe's, from the top: Shell_TrayWnd, DummyDWMListenerWindow, EdgeUiInputTopWndClass, DummyDWMListenerWindow, DummyDWMListenerWindow, Progman
+  before       foreground 000000000009004e "1 owner" | active 000000000009004e "1 owner"
+  before         000000000009004e "1 owner" visible 1 iconic 0
+  before         00000000000602f6 "2 other" visible 1 iconic 0
+  before         0000000000090136 "3 owned by 1" visible 1 iconic 0
+  before         z-order from the top: 0000000000090136 "3 owned by 1" 000000000009004e "1 owner" 00000000000602f6 "2 other"
+  on return    foreground 000000000009004e "1 owner" | active 000000000009004e "1 owner"
+  on return      000000000009004e "1 owner" visible 1 iconic 1
+  on return      00000000000602f6 "2 other" visible 1 iconic 0
+  on return      0000000000090136 "3 owned by 1" visible 0 iconic 0
+  on return      z-order from the top: 0000000000090136 "3 owned by 1" 000000000009004e "1 owner" 00000000000602f6 "2 other"
+       1 WM_SHOWWINDOW        to 0000000000090136 "3 owned by 1" wparam 0 lparam 0x1, active then 000000000009004e "1 owner"
+       2 WM_SHOWWINDOW        to 0000000000090136 "3 owned by 1" wparam 0 lparam 0, active then 000000000009004e "1 owner"
+       3 WM_WINDOWPOSCHANGING to 0000000000090136 "3 owned by 1" wparam 0 flags 0x97, active then 000000000009004e "1 owner"
+       4 WM_WINDOWPOSCHANGING to 0000000000090136 "3 owned by 1" wparam 0 flags 0x13, active then 000000000009004e "1 owner"
+       5 WM_WINDOWPOSCHANGING to 000000000009004e "1 owner" wparam 0 flags 0x8160, active then 000000000009004e "1 owner"
+       6 WM_SIZE              to 000000000009004e "1 owner" wparam 0x1 lparam 0, active then 000000000009004e "1 owner"
+  500 ms later foreground 000000000009004e "1 owner" | active 000000000009004e "1 owner"
+  500 ms later   000000000009004e "1 owner" visible 1 iconic 1
+  500 ms later   00000000000602f6 "2 other" visible 1 iconic 0
+  500 ms later   0000000000090136 "3 owned by 1" visible 0 iconic 0
+  500 ms later   z-order from the top: 0000000000090136 "3 owned by 1" 000000000009004e "1 owner" 00000000000602f6 "2 other"
+  restored     foreground 000000000009004e "1 owner" | active 000000000009004e "1 owner"
+  restored       000000000009004e "1 owner" visible 1 iconic 0
+  restored       00000000000602f6 "2 other" visible 1 iconic 0
+  restored       0000000000090136 "3 owned by 1" visible 1 iconic 0
+  restored       z-order from the top: 0000000000090136 "3 owned by 1" 000000000009004e "1 owner" 00000000000602f6 "2 other"
+       1 WM_WINDOWPOSCHANGING to 0000000000090136 "3 owned by 1" wparam 0 flags 0x13, active then 000000000009004e "1 owner"
+       2 WM_WINDOWPOSCHANGING to 000000000009004e "1 owner" wparam 0 flags 0x8120, active then 000000000009004e "1 owner"
+       3 WM_SIZE              to 000000000009004e "1 owner" wparam 0 lparam 0xc800c8, active then 000000000009004e "1 owner"
+       4 WM_SHOWWINDOW        to 0000000000090136 "3 owned by 1" wparam 0x1 lparam 0x3, active then 000000000009004e "1 owner"
+       5 WM_SHOWWINDOW        to 0000000000090136 "3 owned by 1" wparam 0x1 lparam 0, active then 000000000009004e "1 owner"
+       6 WM_WINDOWPOSCHANGING to 0000000000090136 "3 owned by 1" wparam 0 flags 0x57, active then 000000000009004e "1 owner"
+       7 WM_ACTIVATE          to 000000000009004e "1 owner" wparam 0x1 lparam 0, active then 000000000009004e "1 owner"
+  500 ms later foreground 000000000009004e "1 owner" | active 000000000009004e "1 owner"
+  500 ms later   000000000009004e "1 owner" visible 1 iconic 0
+  500 ms later   00000000000602f6 "2 other" visible 1 iconic 0
+  500 ms later   0000000000090136 "3 owned by 1" visible 1 iconic 0
+  500 ms later   z-order from the top: 0000000000090136 "3 owned by 1" 000000000009004e "1 owner" 00000000000602f6 "2 other"
+
+== owner minimized, the owner 1 active first, by ShowWindow SW_SHOWMINNOACTIVE
+  visible windows that are not the probe's, from the top: Shell_TrayWnd, DummyDWMListenerWindow, EdgeUiInputTopWndClass, DummyDWMListenerWindow, DummyDWMListenerWindow, Progman
+  before       foreground 00000000000a0136 "1 owner" | active 00000000000a0136 "1 owner"
+  before         00000000000a0136 "1 owner" visible 1 iconic 0
+  before         000000000003031a "2 other" visible 1 iconic 0
+  before         0000000000030318 "3 owned by 1" visible 1 iconic 0
+  before         z-order from the top: 0000000000030318 "3 owned by 1" 00000000000a0136 "1 owner" 000000000003031a "2 other"
+  on return    foreground 00000000000a0136 "1 owner" | active 00000000000a0136 "1 owner"
+  on return      00000000000a0136 "1 owner" visible 1 iconic 1
+  on return      000000000003031a "2 other" visible 1 iconic 0
+  on return      0000000000030318 "3 owned by 1" visible 0 iconic 0
+  on return      z-order from the top: 000000000003031a "2 other" 0000000000030318 "3 owned by 1" 00000000000a0136 "1 owner"
+       1 WM_SHOWWINDOW        to 0000000000030318 "3 owned by 1" wparam 0 lparam 0x1, active then 00000000000a0136 "1 owner"
+       2 WM_SHOWWINDOW        to 0000000000030318 "3 owned by 1" wparam 0 lparam 0, active then 00000000000a0136 "1 owner"
+       3 WM_WINDOWPOSCHANGING to 0000000000030318 "3 owned by 1" wparam 0 flags 0x97, active then 00000000000a0136 "1 owner"
+       4 WM_WINDOWPOSCHANGING to 0000000000030318 "3 owned by 1" wparam 0 flags 0x13, active then 00000000000a0136 "1 owner"
+       5 WM_WINDOWPOSCHANGING to 00000000000a0136 "1 owner" wparam 0 flags 0x8170, active then 00000000000a0136 "1 owner"
+       6 WM_SIZE              to 00000000000a0136 "1 owner" wparam 0x1 lparam 0, active then 00000000000a0136 "1 owner"
+  500 ms later foreground 00000000000a0136 "1 owner" | active 00000000000a0136 "1 owner"
+  500 ms later   00000000000a0136 "1 owner" visible 1 iconic 1
+  500 ms later   000000000003031a "2 other" visible 1 iconic 0
+  500 ms later   0000000000030318 "3 owned by 1" visible 0 iconic 0
+  500 ms later   z-order from the top: 000000000003031a "2 other" 0000000000030318 "3 owned by 1" 00000000000a0136 "1 owner"
+  restored     foreground 00000000000a0136 "1 owner" | active 00000000000a0136 "1 owner"
+  restored       00000000000a0136 "1 owner" visible 1 iconic 0
+  restored       000000000003031a "2 other" visible 1 iconic 0
+  restored       0000000000030318 "3 owned by 1" visible 1 iconic 0
+  restored       z-order from the top: 0000000000030318 "3 owned by 1" 00000000000a0136 "1 owner" 000000000003031a "2 other"
+       1 WM_WINDOWPOSCHANGING to 0000000000030318 "3 owned by 1" wparam 0 flags 0x13, active then 00000000000a0136 "1 owner"
+       2 WM_WINDOWPOSCHANGING to 00000000000a0136 "1 owner" wparam 0 flags 0x8120, active then 00000000000a0136 "1 owner"
+       3 WM_SIZE              to 00000000000a0136 "1 owner" wparam 0 lparam 0xc800c8, active then 00000000000a0136 "1 owner"
+       4 WM_SHOWWINDOW        to 0000000000030318 "3 owned by 1" wparam 0x1 lparam 0x3, active then 00000000000a0136 "1 owner"
+       5 WM_SHOWWINDOW        to 0000000000030318 "3 owned by 1" wparam 0x1 lparam 0, active then 00000000000a0136 "1 owner"
+       6 WM_WINDOWPOSCHANGING to 0000000000030318 "3 owned by 1" wparam 0 flags 0x57, active then 00000000000a0136 "1 owner"
+       7 WM_ACTIVATE          to 00000000000a0136 "1 owner" wparam 0x1 lparam 0, active then 00000000000a0136 "1 owner"
+  500 ms later foreground 00000000000a0136 "1 owner" | active 00000000000a0136 "1 owner"
+  500 ms later   00000000000a0136 "1 owner" visible 1 iconic 0
+  500 ms later   000000000003031a "2 other" visible 1 iconic 0
+  500 ms later   0000000000030318 "3 owned by 1" visible 1 iconic 0
+  500 ms later   z-order from the top: 0000000000030318 "3 owned by 1" 00000000000a0136 "1 owner" 000000000003031a "2 other"
+
+== owner minimized, the owned window 3 active first, by ShowWindow SW_MINIMIZE, the owned window swallows WM_SHOWWINDOW
+  visible windows that are not the probe's, from the top: Shell_TrayWnd, DummyDWMListenerWindow, EdgeUiInputTopWndClass, DummyDWMListenerWindow, DummyDWMListenerWindow, Progman
+  before       foreground 0000000000040318 "3 owned by 1" | active 0000000000040318 "3 owned by 1"
+  before         00000000000b0136 "1 owner" visible 1 iconic 0
+  before         000000000004031a "2 other" visible 1 iconic 0
+  before         0000000000040318 "3 owned by 1" visible 1 iconic 0
+  before         z-order from the top: 0000000000040318 "3 owned by 1" 00000000000b0136 "1 owner" 000000000004031a "2 other"
+  on return    foreground 000000000004031a "2 other" | active 000000000004031a "2 other"
+  on return      00000000000b0136 "1 owner" visible 1 iconic 1
+  on return      000000000004031a "2 other" visible 1 iconic 0
+  on return      0000000000040318 "3 owned by 1" visible 1 iconic 0
+  on return      z-order from the top: 000000000004031a "2 other" 0000000000040318 "3 owned by 1" 00000000000b0136 "1 owner"
+       1 WM_SHOWWINDOW        to 0000000000040318 "3 owned by 1" wparam 0 lparam 0x1, active then 0000000000040318 "3 owned by 1"
+       2 WM_WINDOWPOSCHANGING to 0000000000040318 "3 owned by 1" wparam 0 flags 0x13, active then 0000000000040318 "3 owned by 1"
+       3 WM_WINDOWPOSCHANGING to 00000000000b0136 "1 owner" wparam 0 flags 0x8170, active then 0000000000040318 "3 owned by 1"
+       4 WM_SIZE              to 00000000000b0136 "1 owner" wparam 0x1 lparam 0, active then 0000000000040318 "3 owned by 1"
+       5 WM_NCACTIVATE        to 0000000000040318 "3 owned by 1" wparam 0 lparam 0x4031a, active then 0000000000040318 "3 owned by 1"
+       6 WM_ACTIVATE          to 0000000000040318 "3 owned by 1" wparam 0 lparam 0x4031a, active then 0000000000040318 "3 owned by 1"
+       7 WM_WINDOWPOSCHANGING to 000000000004031a "2 other" wparam 0 flags 0x3, active then 000000000004031a "2 other"
+       8 WM_NCACTIVATE        to 000000000004031a "2 other" wparam 0x1 lparam 0x40318, active then 000000000004031a "2 other"
+       9 WM_ACTIVATE          to 000000000004031a "2 other" wparam 0x1 lparam 0x40318, active then 000000000004031a "2 other"
+  500 ms later foreground 000000000004031a "2 other" | active 000000000004031a "2 other"
+  500 ms later   00000000000b0136 "1 owner" visible 1 iconic 1
+  500 ms later   000000000004031a "2 other" visible 1 iconic 0
+  500 ms later   0000000000040318 "3 owned by 1" visible 1 iconic 0
+  500 ms later   z-order from the top: 000000000004031a "2 other" 0000000000040318 "3 owned by 1" 00000000000b0136 "1 owner"
+  500 ms later   shellhook 0x8004 lparam 000000000004031a "2 other"
+  restored     foreground 00000000000b0136 "1 owner" | active 00000000000b0136 "1 owner"
+  restored       00000000000b0136 "1 owner" visible 1 iconic 0
+  restored       000000000004031a "2 other" visible 1 iconic 0
+  restored       0000000000040318 "3 owned by 1" visible 1 iconic 0
+  restored       z-order from the top: 0000000000040318 "3 owned by 1" 00000000000b0136 "1 owner" 000000000004031a "2 other"
+       1 WM_WINDOWPOSCHANGING to 0000000000040318 "3 owned by 1" wparam 0 flags 0x13, active then 000000000004031a "2 other"
+       2 WM_WINDOWPOSCHANGING to 00000000000b0136 "1 owner" wparam 0 flags 0x8120, active then 000000000004031a "2 other"
+       3 WM_NCACTIVATE        to 000000000004031a "2 other" wparam 0 lparam 0xb0136, active then 000000000004031a "2 other"
+       4 WM_ACTIVATE          to 000000000004031a "2 other" wparam 0 lparam 0xb0136, active then 000000000004031a "2 other"
+       5 WM_WINDOWPOSCHANGING to 0000000000040318 "3 owned by 1" wparam 0 flags 0x13, active then 00000000000b0136 "1 owner"
+       6 WM_WINDOWPOSCHANGING to 00000000000b0136 "1 owner" wparam 0 flags 0x3, active then 00000000000b0136 "1 owner"
+       7 WM_NCACTIVATE        to 00000000000b0136 "1 owner" wparam 0x1 lparam 0x4031a, active then 00000000000b0136 "1 owner"
+       8 WM_ACTIVATE          to 00000000000b0136 "1 owner" wparam 0x1 lparam 0x4031a, active then 00000000000b0136 "1 owner"
+       9 WM_SIZE              to 00000000000b0136 "1 owner" wparam 0 lparam 0xc800c8, active then 00000000000b0136 "1 owner"
+      10 WM_ACTIVATE          to 00000000000b0136 "1 owner" wparam 0x1 lparam 0, active then 00000000000b0136 "1 owner"
+  500 ms later foreground 00000000000b0136 "1 owner" | active 00000000000b0136 "1 owner"
+  500 ms later   00000000000b0136 "1 owner" visible 1 iconic 0
+  500 ms later   000000000004031a "2 other" visible 1 iconic 0
+  500 ms later   0000000000040318 "3 owned by 1" visible 1 iconic 0
+  500 ms later   z-order from the top: 0000000000040318 "3 owned by 1" 00000000000b0136 "1 owner" 000000000004031a "2 other"
+  500 ms later   shellhook 0x8004 lparam 00000000000b0136 "1 owner"
+
+== background-thread: a thread that is not the foreground one minimizes (ShowWindow SW_MINIMIZE) its active window; in front: a window of another thread of the program
+  the thread's active window: before 00000000000501be "thread 2" | on return 00000000000501be "thread 2" | 500 ms later 00000000000501be "thread 2"
+  the foreground before that: 00000000000c0136 "main in front"
+  500 ms later foreground 00000000000c0136 "main in front" | active 00000000000c0136 "main in front"
+  500 ms later   000000000005031a "thread 1" visible 1 iconic 0
+  500 ms later   00000000000501be "thread 2" visible 1 iconic 1
+  500 ms later   00000000000c0136 "main in front" visible 1 iconic 0
+  500 ms later   z-order from the top: 00000000000c0136 "main in front" 000000000005031a "thread 1" 00000000000501be "thread 2"
+       1 WM_WINDOWPOSCHANGING to 00000000000501be "thread 2" wparam 0 flags 0x8170, active then 00000000000501be "thread 2"
+       2 WM_SIZE              to 00000000000501be "thread 2" wparam 0x1 lparam 0, active then 00000000000501be "thread 2"
+
+== background-thread: a thread that is not the foreground one hides (ShowWindow SW_HIDE) its active window; in front: a window of another thread of the program
+  the thread's active window: before 00000000000601be "thread 2" | on return 00000000000601be "thread 2" | 500 ms later 00000000000601be "thread 2"
+  the foreground before that: 00000000000d0136 "main in front"
+  500 ms later foreground 00000000000d0136 "main in front" | active 00000000000d0136 "main in front"
+  500 ms later   0000000000040302 "thread 1" visible 1 iconic 0
+  500 ms later   00000000000601be "thread 2" visible 0 iconic 0
+  500 ms later   00000000000d0136 "main in front" visible 1 iconic 0
+  500 ms later   z-order from the top: 00000000000d0136 "main in front" 00000000000601be "thread 2" 0000000000040302 "thread 1"
+  500 ms later   shellhook 0x2 lparam 00000000000601be "thread 2"
+       1 WM_SHOWWINDOW        to 00000000000601be "thread 2" wparam 0 lparam 0, active then 00000000000601be "thread 2"
+       2 WM_WINDOWPOSCHANGING to 00000000000601be "thread 2" wparam 0 flags 0x83, active then 00000000000601be "thread 2"
+
+== background-thread: a thread that is not the foreground one destroys (DestroyWindow) its active window; in front: a window of another thread of the program
+  the thread's active window: before 00000000000701be (destroyed) | on return 00000000000602f8 "thread 1" | 500 ms later 00000000000602f8 "thread 1"
+  the foreground before that: 00000000000e0136 "main in front"
+  500 ms later foreground 00000000000e0136 "main in front" | active 00000000000e0136 "main in front"
+  500 ms later   00000000000602f8 "thread 1" visible 1 iconic 0
+  500 ms later   00000000000701be (destroyed) visible 0 iconic 0
+  500 ms later   00000000000e0136 "main in front" visible 1 iconic 0
+  500 ms later   z-order from the top: 00000000000e0136 "main in front" 00000000000602f8 "thread 1"
+  500 ms later   shellhook 0x2 lparam 00000000000701be (destroyed)
+       1 WM_WINDOWPOSCHANGING to 00000000000701be (destroyed) wparam 0 flags 0x97, active then 00000000000701be (destroyed)
+       2 WM_NCACTIVATE        to 00000000000701be (destroyed) wparam 0 lparam 0x602f8, active then 00000000000701be (destroyed)
+       3 WM_ACTIVATE          to 00000000000701be (destroyed) wparam 0 lparam 0x602f8, active then 00000000000701be (destroyed)
+       4 WM_WINDOWPOSCHANGING to 00000000000602f8 "thread 1" wparam 0 flags 0x3, active then 00000000000602f8 "thread 1"
+       5 WM_NCACTIVATE        to 00000000000602f8 "thread 1" wparam 0 lparam 0x701be, active then 00000000000602f8 "thread 1"
+       6 WM_ACTIVATE          to 00000000000602f8 "thread 1" wparam 0x1 lparam 0x701be, active then 00000000000602f8 "thread 1"
+
+== background-thread: a thread that is not the foreground one minimizes (ShowWindow SW_MINIMIZE) its active window; in front: a window of another program
+  the thread's active window: before 00000000000300c2 "thread 2" | on return 00000000000300c2 "thread 2" | 500 ms later 00000000000300c2 "thread 2"
+  the foreground before that: 00000000000f0136 "probe bg ordinary"
+  500 ms later foreground 00000000000f0136 "probe bg ordinary" | active 0
+  500 ms later   00000000000801be "thread 1" visible 1 iconic 0
+  500 ms later   00000000000300c2 "thread 2" visible 1 iconic 1
+  500 ms later   00000000000f0136 "probe bg ordinary" visible 1 iconic 0
+  500 ms later   z-order from the top: 00000000000f0136 "probe bg ordinary" 00000000000801be "thread 1" 00000000000300c2 "thread 2"
+       1 WM_WINDOWPOSCHANGING to 00000000000300c2 "thread 2" wparam 0 flags 0x8170, active then 00000000000300c2 "thread 2"
+       2 WM_SIZE              to 00000000000300c2 "thread 2" wparam 0x1 lparam 0, active then 00000000000300c2 "thread 2"
+
+== background-thread: a thread that is not the foreground one hides (ShowWindow SW_HIDE) its active window; in front: a window of another program
+  the thread's active window: before 00000000000400c2 "thread 2" | on return 00000000000400c2 "thread 2" | 500 ms later 00000000000400c2 "thread 2"
+  the foreground before that: 0000000000100136 "probe bg ordinary"
+  500 ms later foreground 0000000000100136 "probe bg ordinary" | active 0
+  500 ms later   000000000005029a "thread 1" visible 1 iconic 0
+  500 ms later   00000000000400c2 "thread 2" visible 0 iconic 0
+  500 ms later   0000000000100136 "probe bg ordinary" visible 1 iconic 0
+  500 ms later   z-order from the top: 0000000000100136 "probe bg ordinary" 00000000000400c2 "thread 2" 000000000005029a "thread 1"
+  500 ms later   shellhook 0x2 lparam 00000000000400c2 "thread 2"
+       1 WM_SHOWWINDOW        to 00000000000400c2 "thread 2" wparam 0 lparam 0, active then 00000000000400c2 "thread 2"
+       2 WM_WINDOWPOSCHANGING to 00000000000400c2 "thread 2" wparam 0 flags 0x83, active then 00000000000400c2 "thread 2"
+
+== background-thread: a thread that is not the foreground one destroys (DestroyWindow) its active window; in front: a window of another program
+  the thread's active window: before 00000000000500c2 (destroyed) | on return 00000000000602a8 "thread 1" | 500 ms later 00000000000602a8 "thread 1"
+  the foreground before that: 0000000000110136 "probe bg ordinary"
+  500 ms later foreground 0000000000110136 "probe bg ordinary" | active 0
+  500 ms later   00000000000602a8 "thread 1" visible 1 iconic 0
+  500 ms later   00000000000500c2 (destroyed) visible 0 iconic 0
+  500 ms later   0000000000110136 "probe bg ordinary" visible 1 iconic 0
+  500 ms later   z-order from the top: 0000000000110136 "probe bg ordinary" 00000000000602a8 "thread 1"
+  500 ms later   shellhook 0x2 lparam 00000000000500c2 (destroyed)
+       1 WM_WINDOWPOSCHANGING to 00000000000500c2 (destroyed) wparam 0 flags 0x97, active then 00000000000500c2 (destroyed)
+       2 WM_NCACTIVATE        to 00000000000500c2 (destroyed) wparam 0 lparam 0x602a8, active then 00000000000500c2 (destroyed)
+       3 WM_ACTIVATE          to 00000000000500c2 (destroyed) wparam 0 lparam 0x602a8, active then 00000000000500c2 (destroyed)
+       4 WM_WINDOWPOSCHANGING to 00000000000602a8 "thread 1" wparam 0 flags 0x3, active then 00000000000602a8 "thread 1"
+       5 WM_NCACTIVATE        to 00000000000602a8 "thread 1" wparam 0 lparam 0x500c2, active then 00000000000602a8 "thread 1"
+       6 WM_ACTIVATE          to 00000000000602a8 "thread 1" wparam 0x1 lparam 0x500c2, active then 00000000000602a8 "thread 1"
+
+done
