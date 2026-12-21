@@ -489,6 +489,8 @@ elif [ "$CASE" = fstaskbar ]; then
         expect notopmost below "taskbar stays lowered: $what"
         # a change nothing shows (the taskbar is under an opaque window) makes no frame: a pointer move does
         WAYLAND_DISPLAY=wex-shell-0 "${VP:-/root/wex-vpointer}" 1280 800 move 600 300 sleep 100 move 610 310 sleep 100 move 620 320 sleep 300 >/dev/null 2>&1
+        # a change nothing shows (the taskbar is under an opaque window) makes no frame: a pointer move does
+        WAYLAND_DISPLAY=wex-shell-0 "${VP:-/root/wex-vpointer}" 1280 800 move 600 300 sleep 100 move 610 310 sleep 100 move 620 320 sleep 300 >/dev/null 2>&1
         if [ "$before" -gt 0 ] || [ "$(scans)" -gt 0 ]; then
             if [ "$(scans)" -gt "$before" ]; then echo "PASS scanout check reached after: $what"
             else RC=1; echo "FAIL no scanout check after: $what"; fi
@@ -509,9 +511,31 @@ elif [ "$CASE" = fstaskbar ]; then
     # A plain Win32 program on its own thread, not a hosted native: the thread rule does not apply to the shell's own process.
     TW=/root/fs-twowin; rm -rf $TW; mkdir -p $TW
     x86_64-w64-mingw32-gcc -municode -mconsole -O2 -o /root/fs-twowin.exe "$(dirname "$0")/../fs-twowin.c" -luser32 -lgdi32 || RC=1
-    for how in shrink kill; do
+    # the program re-raises its full-screen window while the taskbar is lowered (HWND_TOP, as games do): Wine's order stays
+    # full-screen, taskbar, others, but the compositor must put the window above the taskbar's node too (the tray is another
+    # process, so the driver reads its not-topmost property): the output still reaches the scanout check
+    rm -f $TW/*
+    env $FSDBG WAYLAND_DISPLAY=wex-shell-0 ./wine /root/fs-twowin.exe "Z:$TW" >/dev/null 2>"$OUT/twowin-$RANDOM.log" &
+    sleep 6
+    expect notopmost below "taskbar below the program's full-screen window (raise round)"
+    touch $TW/second; sleep 2; touch $TW/full; sleep 2
+    [ "${NORAISE:-0}" = 1 ] || touch $TW/raise; sleep 2
+    expect notopmost below "taskbar still lowered after the program raised its window (HWND_TOP)"
+    # the compositor's own order, from a SIGUSR1 scene dump (a z-order query through Wine cannot see this): the full-screen window's
+    # view is above the taskbar's in the workspace tree; the dump goes to the compositor's log
+    marks=$(grep -ac 'SCENEDUMP begin' "$OUT/comp.log"); pkill -USR1 -x labwc 2>/dev/null; sleep 1
+    if [ "$(grep -ac 'SCENEDUMP begin' "$OUT/comp.log")" -gt "$marks" ]; then
+        order=$(awk '/SCENEDUMP begin/{d=""} {d=d $0 "\n"} END{printf "%s", d}' "$OUT/comp.log" | awk '
+            /tree view \(/ {v++} /buffer surface en=1 at 0,770 size 1280x30/ {tray=v} /buffer surface en=1 at 0,0 size 1280x800/ && v>0 {full=v}
+            END {print tray, full}')
+        set -- $order
+        if [ -n "$1" ] && [ -n "$2" ] && [ "$2" -gt "$1" ]; then echo "PASS the compositor stacks the re-raised window above the taskbar (view $2 above view $1)"
+        else RC=1; echo "FAIL the compositor stacks the taskbar's node above the re-raised window (taskbar view ${1:-?}, window view ${2:-?})"; fi
+    else RC=1; echo "FAIL no scene dump after the re-raise (SIGUSR1)"; fi
+    touch $TW/quit; sleep 1
+    for how in shrink kill caption; do
         rm -f $TW/*
-        WAYLAND_DISPLAY=wex-shell-0 ./wine /root/fs-twowin.exe "Z:$TW" >/dev/null 2>&1 &
+        env $FSDBG WAYLAND_DISPLAY=wex-shell-0 ./wine /root/fs-twowin.exe "Z:$TW" >/dev/null 2>"$OUT/twowin-$RANDOM.log" &
         sleep 6; echo "  fs-twowin: $(cat $TW/info 2>/dev/null)"
         expect notopmost below "taskbar below the program's full-screen window ($how round)"
         touch $TW/second; sleep 2

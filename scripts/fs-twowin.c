@@ -4,7 +4,7 @@
  * BINT-26 follow-up (bint31): two windows on one thread, for the taskbar's thread rule (Windows 10 19045 keeps the taskbar lowered
  * while a window of the full-screen window's own thread is in front). Window "fs-twowin full" is a WS_POPUP over the whole
  * primary monitor, "fs-twowin second" a captioned window on the same thread. Commands are files in the directory named by
- * argv[1], each removed when taken: "second" gives the second window the foreground, "full" the full-screen one, "shrink" makes
+ * argv[1], each removed when taken: "second" gives the second window the foreground, "full" the full-screen one, "raise" sends it to the bottom and back to the top of the z-order (a restack as games do: HWND_TOP alone is no change to Wine when the window is on top), "caption" gives the full-screen window a caption in place (SetWindowLong + SWP_FRAMECHANGED, same rectangle), "shrink" makes
  * the full-screen window small (a caption-less 300x200 window), "kill" destroys it, "quit" ends the program.
  * Prints the thread of its console window (if any) next to its own thread. Build:
  *   x86_64-w64-mingw32-gcc -municode -mwindows -O2 -o fs-twowin.exe scripts/fs-twowin.c -luser32 -lgdi32 -lkernel32 */
@@ -58,6 +58,17 @@ int wmain( int argc, WCHAR **argv )
         while (PeekMessageW( &msg, NULL, 0, 0, PM_REMOVE )) { TranslateMessage( &msg ); DispatchMessageW( &msg ); }
         if (take( dir, L"second" )) SetForegroundWindow( second );
         if (take( dir, L"full" )) SetForegroundWindow( full );
+        if (take( dir, L"raise" ))
+        {
+            SetWindowPos( full, HWND_BOTTOM, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE );
+            Sleep( 300 );
+            SetWindowPos( full, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE );
+        }
+        if (take( dir, L"caption" ))
+        {
+            SetWindowLongW( full, GWL_STYLE, WS_OVERLAPPEDWINDOW | WS_VISIBLE );
+            SetWindowPos( full, NULL, 0, 0, 0, 0, SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE );
+        }
         if (take( dir, L"shrink" )) SetWindowPos( full, NULL, 200, 200, 300, 200, SWP_NOZORDER );
         if (take( dir, L"kill" )) DestroyWindow( full );
         if (take( dir, L"quit" )) alive = FALSE;

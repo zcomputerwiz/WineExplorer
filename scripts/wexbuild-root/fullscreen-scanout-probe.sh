@@ -8,6 +8,7 @@
 cat > /root/gdbso <<'G'
 set pagination off
 set breakpoint pending on
+handle SIGUSR1 nostop noprint pass
 break wlr_output_is_direct_scanout_allowed
 commands
 silent
