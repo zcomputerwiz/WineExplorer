@@ -599,7 +599,16 @@ elif [ "$CASE" = fs-table ]; then
         for n in 1 2 3 4 5 6; do [ "$(state)" = notopmost ] && break; sleep 1; done
         got=$(state); before=$got; [ "$got" = notopmost ] || echo "  (row $tag: the taskbar is $got before the action, not lowered)"
         case "$who" in main) dir=$TW;; other) dir=$TW2;; esac
-        for c in $cmd; do touch $dir/$c; sleep 2; done
+        # "switch-other": the user goes to the other program's full-screen window (Alt+Tab)
+        # "o:NAME": a command to the other program, whoever the row is for
+        for c in $cmd; do
+            case $c in
+                switch-other) ctl "fs-other full" switch >/dev/null;;
+                o:*) touch $TW2/${c#o:};;
+                *) touch $dir/$c;;
+            esac
+            sleep 2
+        done
         sleep $FSETTLE
         got=$(state); [ "$got" = notopmost ] && got=lowered || got=restored
         # "same": a pure move changes nothing (Windows 10, case 29b/31): the state is the one before the action
@@ -618,6 +627,10 @@ elif [ "$CASE" = fs-table ]; then
     row 28-second-full      main  "cover-full2"           lowered
     row 31-pure-move        main  "move"                  same
     row 33-activate-then-up other "second raise"          lowered
+    # review M1: A is full screen and remembered, the user goes to the full-screen window of another program: lowered over it
+    row 36-switch-programs  other "ofull switch-other"    lowered
+    # a game: its popup takes the foreground while hidden, then is shown (no 0x8004 on Windows, only the 53 at the show)
+    row 37-game-hidden-fg   main  "shrink o:ogame"        lowered
 elif [ "$CASE" = desk-click ]; then
     # a click on the desktop (the view takes the foreground) must leave the program windows above it: once activation raises a
     # window, the desktop view has to stay at the bottom (BINT-37)

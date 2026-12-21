@@ -106,6 +106,14 @@ int wmain( int argc, WCHAR **argv )
         }
         if (take( dir, L"second" )) SetForegroundWindow( second );
         if (take( dir, L"full" )) SetForegroundWindow( full );
+        if (take( dir, L"ogame" ))   /* a game: hidden monitor-sized popup, takes the foreground while hidden, then is shown */
+        {
+            SetWindowPos( full, HWND_TOP, 0, 0, cx, cy, SWP_NOACTIVATE );
+            SetForegroundWindow( full );
+            ShowWindow( full, SW_SHOW );
+        }
+        if (take( dir, L"ofull" ))   /* the other program's window covers the monitor, shown without the foreground */
+            SetWindowPos( full, HWND_TOP, 0, 0, cx, cy, SWP_NOACTIVATE | SWP_SHOWWINDOW );
         if (take( dir, L"hide" )) ShowWindow( second, SW_HIDE );   /* the foreground passes to the next window */
         if (take( dir, L"showtop" ))   /* topmost and shown without the foreground */
         {

@@ -11575,8 +11575,18 @@ D1), d6e0ab75 (a user's server answers too), 282d89d5 (comment). Design: [SID_TO
   (53/54) when a visible, not iconic, caption-less top-level window starts or stops containing its monitor (a
   `WIN_FULLSCREEN_CANDIDATE` flag, evaluated at set_window_pos, a style change and destroy; DESTROYED goes before EXIT).
   Not done: MONITORCHANGED when a window moves to another monitor (unmeasured; needs a two-display VM).
-- `dlls/win32u/input.c`: an activation also posts HSHELL_RUDEAPPACTIVATED (0x8004), always, after the activation raise
-  (next section).
+- `dlls/win32u/input.c`: an activation posts HSHELL_RUDEAPPACTIVATED (0x8004), after the activation raise (next section),
+  and no longer HSHELL_WINDOWACTIVATED (4): Windows 10 posts 0x8004 only (probe a15). The window is 0 for a tool window that
+  is not WS_EX_APPWINDOW, or for a window of the shell (a window the taskbar does not track; probes a16, a18), and as the root
+  owner for an owned window that is not WS_EX_APPWINDOW (a19). Nothing is posted for a window activated while it is hidden
+  (a21: dialogs, popups; MessageBox, DialogBox). 0x8004 with window 0 also when the foreground goes to no window at a destroy
+  or hide (`window.c` `notify_foreground_gone`, a17). Not done: a minimize (Wine's SW_MINIMIZE keeps the window the foreground
+  window; Windows activates another one). Known extra post: a #32770 shown with SW_SHOW without focus at creation posts
+  0x8004(owner) (Windows posts nothing; harmless).
+- `dlls/win32u/window.c`: `set_window_pos` tells the FULLSCREENENTER/EXIT of a window shown and activated by one call after the
+  activation (`SHELL_NO_FULLSCREEN` / `SHELL_ONLY_FULLSCREEN`), so the taskbar sees it as the foreground window.
+- `dlls/win32u/window.c`: the taskbar lists a window with WS_EX_APPWINDOW (also a tool window or an owned one), else an unowned
+  window that is not a tool window; tool windows are full-screen candidates like others (probe a10).
 - `dlls/user32/hook.c`: the stale HSHELL table comment.
 - Test: `user32:win` `test_shell_hook_notifications` (create/show/hide/show/destroy for an unowned, a tool, an owned and an
   owned-APPWINDOW window; destroy while hidden; the activation code). Branch `claude/bint37-shellhook`.
