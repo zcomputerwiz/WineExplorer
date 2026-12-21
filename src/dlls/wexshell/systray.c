@@ -576,6 +576,7 @@ static BOOL tray_polling;
  * does, and the compositor then lets an opaque full-screen window be scanned out); the window it is below */
 static BOOL fullscreen_app;
 static HWND fullscreen_hwnd;
+static DWORD fullscreen_tid;
 #define WM_TRAY_FSCHECK (WM_APP + 33)
 
 static void update_tray_timer(void)
@@ -701,23 +702,46 @@ static BOOL is_shell_window(HWND hwnd)
            !wcscmp( name, L"#32768" );
 }
 
-/* Windows' rule (ReactOS traywnd.cpp, HSHELL_RUDEAPPACTIVATED): only the foreground window counts, only when it is visible, not
- * minimized, not the shell, and covers the taskbar's monitor. The taskbar then drops its topmost status and goes below that
+/* Windows' rule (ReactOS traywnd.cpp, HSHELL_RUDEAPPACTIVATED; confirmed on Windows 10 19045): only the foreground window counts,
+ * only when it is visible, not minimized, not the shell, has no caption and its rectangle contains the taskbar's monitor. The taskbar then drops its topmost status and goes below that
  * window, and the appbars hear ABN_FULLSCREENAPP(TRUE); any other foreground window (Alt+Tab, the Win key, Start), or the
  * window leaving the monitor, puts it back on top (FALSE). Called on every event that can change it, the restore first. */
+/* Windows 10 (probes a5, a6): a captioned window at exactly the monitor's rectangle, or maximized normally, does not take it; a
+ * caption-less one whose rectangle contains the monitor's does (8 px larger on each side too); an iconic one gives it back */
+static BOOL qualifies_fullscreen(HWND hwnd)
+{
+    HMONITOR monitor;
+
+    return hwnd && IsWindow( hwnd ) && IsWindowVisible( hwnd ) && !IsIconic( hwnd ) && !is_shell_window( hwnd ) &&
+           wex_window_covers_monitor( hwnd, FALSE, &monitor ) &&
+           monitor == MonitorFromWindow( tray_window, MONITOR_DEFAULTTONEAREST );
+}
+
+/* The state follows the thread (Windows 10, probe a6): a window of the full-screen window's own thread (a second window, its
+ * console) keeps the taskbar lowered; the foreground moving to another thread, another process or the full-screen window
+ * ceasing to qualify gives topmost back. The shell's own thread hosts every native's frame, so there only the window itself counts. */
+static BOOL keeps_fullscreen(HWND foreground)
+{
+    DWORD pid, tid;
+
+    /* the remembered window itself (identity: the handle must be alive and still on its thread, thread ids are reused) */
+    if (!fullscreen_app || !foreground || !qualifies_fullscreen( fullscreen_hwnd ) ||
+        GetWindowThreadProcessId( fullscreen_hwnd, NULL ) != fullscreen_tid) return FALSE;
+    if (foreground == fullscreen_hwnd) return TRUE;
+    if (qualifies_fullscreen( foreground )) return FALSE;   /* a newer full-screen window becomes the remembered one */
+    if (is_shell_window( foreground ) || startmenu_view_is_open()) return FALSE;
+    tid = GetWindowThreadProcessId( foreground, &pid );
+    return tid == fullscreen_tid && pid != GetCurrentProcessId();
+}
+
 static void update_fullscreen_app(void)
 {
     HWND foreground = GetForegroundWindow();
-    BOOL on = FALSE;
+    BOOL on;
 
     if (!enable_taskbar || !tray_window) return;
-    if (foreground && IsWindowVisible( foreground ) && !IsIconic( foreground ) && !is_shell_window( foreground ) &&
-        !startmenu_view_is_open())
-    {
-        HMONITOR monitor;
-        on = wex_window_covers_monitor( foreground, &monitor ) &&
-             monitor == MonitorFromWindow( tray_window, MONITOR_DEFAULTTONEAREST );
-    }
+    if (keeps_fullscreen( foreground )) return;
+    on = qualifies_fullscreen( foreground ) && !startmenu_view_is_open();
     if (on == fullscreen_app && (!on || foreground == fullscreen_hwnd)) return;
     TRACE( "full-screen app %d (window %p, was %d %p)\n", on, foreground, fullscreen_app, fullscreen_hwnd );
     if (on)
@@ -726,6 +750,7 @@ static void update_fullscreen_app(void)
         SetPropW( tray_window, WEX_WAYLAND_NOTOPMOST_PROP, (HANDLE)1 );
         fullscreen_app = TRUE;
         fullscreen_hwnd = foreground;
+        fullscreen_tid = GetWindowThreadProcessId( foreground, NULL );
         SetWindowPos( tray_window, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE );
         /* HWND_NOTOPMOST is the top of the non-topmost band: below the full-screen window, whether it is topmost or not */
         if (!(GetWindowLongW( foreground, GWL_EXSTYLE ) & WS_EX_TOPMOST))

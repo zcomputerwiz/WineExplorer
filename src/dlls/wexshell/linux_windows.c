@@ -364,15 +364,17 @@ static void set_fullscreen( struct linux_window *lw, BOOL fullscreen )
     }
 }
 
-BOOL wex_window_covers_monitor( HWND hwnd, HMONITOR *ret )
+BOOL wex_window_covers_monitor( HWND hwnd, BOOL exact, HMONITOR *ret )
 {
     MONITORINFO info = { sizeof(info) };
     HMONITOR monitor = MonitorFromWindow( hwnd, MONITOR_DEFAULTTONEAREST );
     RECT rect;
 
     if (ret) *ret = monitor;
-    return GetWindowRect( hwnd, &rect ) && GetMonitorInfoW( monitor, &info ) &&
-           rect.left <= info.rcMonitor.left && rect.top <= info.rcMonitor.top &&
+    if (GetWindowLongW( hwnd, GWL_STYLE ) & WS_CAPTION) return FALSE;
+    if (!GetWindowRect( hwnd, &rect ) || !GetMonitorInfoW( monitor, &info )) return FALSE;
+    if (exact) return EqualRect( &rect, &info.rcMonitor );
+    return rect.left <= info.rcMonitor.left && rect.top <= info.rcMonitor.top &&
            rect.right >= info.rcMonitor.right && rect.bottom >= info.rcMonitor.bottom;
 }
 
@@ -1512,12 +1514,8 @@ static LRESULT CALLBACK host_proc( HWND hwnd, UINT msg, WPARAM wp, LPARAM lp )
 
         if (lw && !lw->fullscreen && !IsZoomed( hwnd ) && !(GetWindowLongW( hwnd, GWL_STYLE ) & WS_CAPTION))
         {
-            MONITORINFO mi = { sizeof(mi) };
-            HMONITOR monitor;
-            RECT r;
-            /* the shared geometric test, and exactly the monitor's rectangle here (the tray's test accepts an oversized window) */
-            covers_monitor = wex_window_covers_monitor( hwnd, &monitor ) && GetWindowRect( hwnd, &r ) &&
-                             GetMonitorInfoW( monitor, &mi ) && EqualRect( &r, &mi.rcMonitor );
+            /* exactly the monitor's rectangle here (the tray's test accepts an oversized window) */
+            covers_monitor = wex_window_covers_monitor( hwnd, TRUE, NULL );
         }
 
         TRACE( "host %p dpi %u suggested %s\n", hwnd, dpi, suggested ? wine_dbgstr_rect( suggested ) : "-" );

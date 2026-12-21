@@ -1,0 +1,67 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later
+ * Copyright 2026 WineExplorer contributors
+ *
+ * BINT-26 follow-up (bint31): two windows on one thread, for the taskbar's thread rule (Windows 10 19045 keeps the taskbar lowered
+ * while a window of the full-screen window's own thread is in front). Window "fs-twowin full" is a WS_POPUP over the whole
+ * primary monitor, "fs-twowin second" a captioned window on the same thread. Commands are files in the directory named by
+ * argv[1], each removed when taken: "second" gives the second window the foreground, "full" the full-screen one, "shrink" makes
+ * the full-screen window small (a caption-less 300x200 window), "kill" destroys it, "quit" ends the program.
+ * Prints the thread of its console window (if any) next to its own thread. Build:
+ *   x86_64-w64-mingw32-gcc -municode -mwindows -O2 -o fs-twowin.exe scripts/fs-twowin.c -luser32 -lgdi32 -lkernel32 */
+#include <windows.h>
+#include <stdio.h>
+
+static LRESULT CALLBACK proc( HWND hwnd, UINT msg, WPARAM wp, LPARAM lp )
+{
+    return DefWindowProcW( hwnd, msg, wp, lp );
+}
+
+static BOOL take( const WCHAR *dir, const WCHAR *name )
+{
+    WCHAR path[MAX_PATH];
+    swprintf( path, MAX_PATH, L"%ls/%ls", dir, name );
+    return DeleteFileW( path );
+}
+
+int wmain( int argc, WCHAR **argv )
+{
+    WNDCLASSW wc = { 0 };
+    HWND full, second, console = GetConsoleWindow();
+    int cx = GetSystemMetrics( SM_CXSCREEN ), cy = GetSystemMetrics( SM_CYSCREEN );
+    DWORD tid = GetCurrentThreadId();
+    const WCHAR *dir = argc > 1 ? argv[1] : L".";
+    BOOL alive = TRUE;
+    MSG msg;
+
+    wc.lpfnWndProc = proc;
+    wc.hInstance = GetModuleHandleW( NULL );
+    wc.lpszClassName = L"fs_twowin";
+    wc.hbrBackground = (HBRUSH)GetStockObject( BLACK_BRUSH );
+    RegisterClassW( &wc );
+    full = CreateWindowW( L"fs_twowin", L"fs-twowin full", WS_POPUP | WS_VISIBLE, 0, 0, cx, cy, NULL, NULL, wc.hInstance, NULL );
+    second = CreateWindowW( L"fs_twowin", L"fs-twowin second", WS_OVERLAPPEDWINDOW | WS_VISIBLE, 100, 100, 400, 300, NULL, NULL,
+                            wc.hInstance, NULL );
+    SetForegroundWindow( full );
+    {
+        WCHAR path[MAX_PATH];
+        FILE *f;
+        swprintf( path, MAX_PATH, L"%ls/info", dir );
+        if ((f = _wfopen( path, L"w" )))
+        {
+            fprintf( f, "thread %lu console-window %p console-thread %lu\n", tid, console,
+                     console ? GetWindowThreadProcessId( console, NULL ) : 0 );
+            fclose( f );
+        }
+    }
+    while (alive)
+    {
+        while (PeekMessageW( &msg, NULL, 0, 0, PM_REMOVE )) { TranslateMessage( &msg ); DispatchMessageW( &msg ); }
+        if (take( dir, L"second" )) SetForegroundWindow( second );
+        if (take( dir, L"full" )) SetForegroundWindow( full );
+        if (take( dir, L"shrink" )) SetWindowPos( full, NULL, 200, 200, 300, 200, SWP_NOZORDER );
+        if (take( dir, L"kill" )) DestroyWindow( full );
+        if (take( dir, L"quit" )) alive = FALSE;
+        Sleep( 50 );
+    }
+    return 0;
+}

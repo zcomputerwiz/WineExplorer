@@ -457,6 +457,52 @@ elif [ "$CASE" = fullscreen ]; then
         done
         done
     done
+elif [ "$CASE" = fstaskbar ]; then
+    # BINT-26 follow-up (bint31): the taskbar is not topmost and below a hosted full-screen window, and topmost again as soon as
+    # another window (here the taskbar itself, as the Win key and the Start button do) or nothing full screen is in front.
+    # OUTPUTS=1, NAMES=foot. Pass criteria are the taskbar's extended style and z-order from wex-winctl.exe "tray-z".
+    FSETTLE=${FSETTLE:-3}
+    t=$(title foot)
+    tz() { ctl tray-z; }
+    expect() { local got; got=$(tz); case "$got" in "tray $1 $2 "*) echo "PASS $3: $got";; *) RC=1; echo "FAIL $3: $got (expected tray $1 $2)";; esac; }
+    expect topmost above "taskbar before full screen"
+    ctl "$t" full >/dev/null; sleep $FSETTLE
+    expect notopmost below "taskbar in front of nothing, below the full-screen window"
+    ctl tray-activate >/dev/null; sleep 1
+    expect topmost above "taskbar after it took the foreground (Win key, Start)"
+    # the taskbar is on top again, so a click in the middle goes to the full-screen window and gives it the foreground back
+    click() { WAYLAND_DISPLAY=wex-shell-0 "${VP:-/root/wex-vpointer}" 1280 800 move $1 $2 sleep 200 down sleep 100 up sleep 300 > "$OUT/pointer.log" 2>&1; }
+    click 640 300; sleep $FSETTLE
+    expect notopmost below "taskbar below the full-screen window again after a click on it took the foreground back"
+    # a click at the very bottom edge (where the taskbar was) reaches the full-screen window: it keeps the foreground, the taskbar stays below
+    click 640 799; sleep 1
+    expect notopmost below "taskbar still below the full-screen window after a click at y=799 (the click reached the native)"
+    ctl "$t" unfull >/dev/null; sleep $FSETTLE
+    expect topmost above "taskbar after leaving full screen"
+    ctl "$t" $RESTORECMD >/dev/null; sleep 2
+    ctl "$t" full >/dev/null; sleep $FSETTLE
+    ctl "$t" min >/dev/null; sleep $FSETTLE
+    expect topmost above "taskbar after the full-screen window was minimized"
+    ctl "$t" restore >/dev/null; sleep $FSETTLE
+    ctl "$t" unfull >/dev/null; sleep $FSETTLE
+    expect topmost above "taskbar after the end of the round"
+    # Windows 10 (probe a6): a window of the full-screen window's own thread keeps the taskbar lowered; the full-screen window
+    # shrinking or dying behind it gives topmost back (the events are for the remembered window, not the foreground one).
+    # A plain Win32 program on its own thread, not a hosted native: the thread rule does not apply to the shell's own process.
+    TW=/root/fs-twowin; rm -rf $TW; mkdir -p $TW
+    x86_64-w64-mingw32-gcc -municode -mconsole -O2 -o /root/fs-twowin.exe "$(dirname "$0")/../fs-twowin.c" -luser32 -lgdi32 || RC=1
+    for how in shrink kill; do
+        rm -f $TW/*
+        WAYLAND_DISPLAY=wex-shell-0 ./wine /root/fs-twowin.exe "Z:$TW" >/dev/null 2>&1 &
+        sleep 6; echo "  fs-twowin: $(cat $TW/info 2>/dev/null)"
+        expect notopmost below "taskbar below the program's full-screen window ($how round)"
+        touch $TW/second; sleep 2
+        expect notopmost below "taskbar still lowered with a second window of the same thread in front ($how round)"
+        touch $TW/$how; sleep 3
+        expect topmost above "taskbar back on top after the full-screen window ($how) behind the same-thread window"
+        touch $TW/quit; sleep 1
+    done
+    echo "taskbar events:"; grep -a 'full-screen app\|shell window' "$OUT/comp.log" | cut -c1-150 | tail -12
 fi
 touch "$WINEPREFIX/drive_c/scale.stop"
 [ "${NATIVE:-foot}" = resnap ] && pkill -9 -f "$R/resnap-client" 2>/dev/null

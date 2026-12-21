@@ -64,6 +64,36 @@ int wmain( int argc, WCHAR **argv )
         printf( "tray %s %lu ms\n", ok ? "answered" : "timeout", GetTickCount() - start );
         return ok ? 0 : 1;
     }
+    if (argc >= 2 && (!wcscmp( argv[1], L"tray-z" ) || !wcscmp( argv[1], L"tray-activate" )))
+    {
+        /* BINT-26 follow-up: tray-z: whether the taskbar is topmost, whether it is below the foreground window, and the
+         * foreground window's title; tray-activate: the taskbar takes the foreground (the Win key, the Start button) */
+        HWND tray = FindWindowW( L"Shell_TrayWnd", NULL ), fg = GetForegroundWindow(), w;
+        BOOL below = FALSE;
+        WCHAR title[128] = L"";
+        if (!tray) { printf( "tray none\n" ); return 1; }
+        if (!wcscmp( argv[1], L"tray-activate" ))
+        {
+            SetForegroundWindow( tray );
+            Sleep( 500 );
+            fg = GetForegroundWindow();
+        }
+        if (fg != tray) for (w = fg; w; w = GetWindow( w, GW_HWNDNEXT )) if (w == tray) { below = TRUE; break; }
+        if (fg) GetWindowTextW( fg, title, sizeof(title) / sizeof(title[0]) );
+        printf( "tray %s %s foreground \"%ls\"\n", (GetWindowLongW( tray, GWL_EXSTYLE ) & WS_EX_TOPMOST) ? "topmost" : "notopmost",
+                below ? "below" : "above", title );
+        return 0;
+    }
+    if (argc >= 3 && !wcscmp( argv[2], L"activate" ))
+    {
+        HWND target = FindWindowW( NULL, argv[1] );
+        if (!target) { printf( "none\n" ); return 1; }
+        if (IsIconic( target )) ShowWindow( target, SW_RESTORE );
+        SetForegroundWindow( target );
+        Sleep( 500 );
+        { WCHAR t[128] = L""; HWND f = GetForegroundWindow(); if (f) GetWindowTextW( f, t, 128 ); printf( "foreground \"%ls\"\n", t ); }
+        return 0;
+    }
     if (argc < 3)
     {
         fprintf( stderr, "usage: wex-winctl monitors | TITLE state | TITLE max | TITLE restore | TITLE min | TITLE move X Y"
