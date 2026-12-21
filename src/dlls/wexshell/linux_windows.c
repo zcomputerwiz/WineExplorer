@@ -1537,7 +1537,7 @@ static LRESULT CALLBACK host_proc( HWND hwnd, UINT msg, WPARAM wp, LPARAM lp )
             }
             GetMonitorInfoW( MonitorFromWindow( hwnd, MONITOR_DEFAULTTONEAREST ), &info );
             previous = internal_begin( lw, TRUE );
-            SetWindowPos( hwnd, HWND_TOPMOST, info.rcMonitor.left, info.rcMonitor.top,
+            SetWindowPos( hwnd, lw->fullscreen ? HWND_TOPMOST : NULL, info.rcMonitor.left, info.rcMonitor.top,
                           info.rcMonitor.right - info.rcMonitor.left, info.rcMonitor.bottom - info.rcMonitor.top,
                           SWP_NOACTIVATE | (lw->fullscreen ? 0 : SWP_NOZORDER) );
             internal_end( lw, previous );
