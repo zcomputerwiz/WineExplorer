@@ -574,6 +574,42 @@ elif [ "$CASE" = unplug ]; then
     ctl "$t" unfull >/dev/null; sleep $FSETTLE
     expect topmost above "taskbar topmost again after leaving full screen"
     where_ok "after leaving full screen"
+elif [ "$CASE" = fs-table ]; then
+    # BINT-37 step 1: the taskbar's decision for a table of full-screen situations, measured on Windows 10 19045 (probes a5-a15,
+    # case numbers of the probe log). Each row starts a full-screen program (fs-twowin, on the shell's socket, so the tray sees
+    # it), waits for the taskbar to lower, does one thing and compares the taskbar with the Windows result. A row is
+    # "TAG|who|command|expected": who is main (the program itself, same thread), other (a second program) or none;
+    # expected is lowered or restored. A row the shell does not agree with is FAIL-table (the rows the switch must fix are listed
+    # in KNOWN_BUGS BINT-37), so the table passes only when the rule agrees with Windows.
+    FSETTLE=${FSETTLE:-3}
+    TW=/root/fs-twowin; TW2=/root/fs-other
+    x86_64-w64-mingw32-gcc -municode -mconsole -O2 -o /root/fs-twowin.exe "$(dirname "$0")/../fs-twowin.c" -luser32 -lgdi32 || RC=1
+    state() { ctl tray-z | awk '{print $2}'; }
+    row() {   # row TAG WHO COMMAND EXPECTED
+        local tag=$1 who=$2 cmd=$3 want=$4 got dir
+        rm -rf $TW $TW2; mkdir -p $TW $TW2
+        env WAYLAND_DISPLAY=wex-shell-0 ./wine /root/fs-twowin.exe "Z:$TW" >/dev/null 2>&1 &
+        env WAYLAND_DISPLAY=wex-shell-0 ./wine /root/fs-twowin.exe "Z:$TW2" other >/dev/null 2>&1 &
+        sleep 6
+        got=$(state); [ "$got" = notopmost ] || echo "  (row $tag: the taskbar is $got before the action, not lowered)"
+        case "$who" in main) dir=$TW;; other) dir=$TW2;; esac
+        for c in $cmd; do touch $dir/$c; sleep 2; done
+        sleep $FSETTLE
+        got=$(state); [ "$got" = notopmost ] && got=lowered || got=restored
+        if [ "$got" = "$want" ]; then echo "PASS-table $tag: $who $cmd -> $got"
+        else RC=1; echo "FAIL-table $tag: $who $cmd -> $got, Windows: $want"; fi
+        touch $TW/quit $TW2/quit; sleep 2
+    }
+    row 19-other-cover      other "cover-full"            restored
+    row 20a-other-tool      other "cover-tool"            lowered
+    row 20b-other-small-top other "cover-small"           lowered
+    row 25-same-thread      main  "cover-full"            lowered
+    row 26-owned            main  "cover-owned"           lowered
+    row 35-other-thread     main  "cover-thread"          restored
+    row 27-overlay          other "cover-overlay"         restored
+    row 28-second-full      main  "cover-full2"           lowered
+    row 31-pure-move        main  "raise"                 lowered
+    row 33-activate-then-up other "second raise"          lowered
 elif [ "$CASE" = fstaskbar ]; then
     # BINT-26 follow-up (bint31): the taskbar is not topmost and below a hosted full-screen window, and topmost again as soon as
     # another window (here the taskbar itself, as the Win key and the Start button do) or nothing full screen is in front.

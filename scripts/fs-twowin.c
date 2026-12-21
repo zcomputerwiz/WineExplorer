@@ -13,7 +13,40 @@
 
 static LRESULT CALLBACK proc( HWND hwnd, UINT msg, WPARAM wp, LPARAM lp )
 {
+    if (msg == WM_CLOSE) { DestroyWindow( hwnd ); return 0; }
     return DefWindowProcW( hwnd, msg, wp, lp );
+}
+
+/* BINT-37 table: covers. "cover-KIND" shows a window of that kind, "uncover" destroys the last one. Kinds: full (a monitor-sized
+ * caption-less popup), tool (the same with WS_EX_TOOLWINDOW), small (a 300x200 topmost popup), owned (monitor-sized, owned by
+ * the full-screen window), thread (monitor-sized, made by another thread of this process), overlay (monitor-sized, layered,
+ * alpha 0), full2 (a second monitor-sized popup of this thread). Nothing takes the foreground: SWP_NOACTIVATE. */
+static HWND cover;
+static DWORD WINAPI cover_thread( void *arg )
+{
+    MSG msg;
+    int cx = GetSystemMetrics( SM_CXSCREEN ), cy = GetSystemMetrics( SM_CYSCREEN );
+    HWND w = CreateWindowExW( 0, L"fs_twowin", L"fs-twowin cover", WS_POPUP, 0, 0, cx, cy, NULL, NULL, GetModuleHandleW( NULL ), NULL );
+    SetWindowPos( w, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW );
+    cover = w;
+    while (GetMessageW( &msg, NULL, 0, 0 ) > 0) { TranslateMessage( &msg ); DispatchMessageW( &msg ); }
+    return 0;
+}
+static void make_cover( const WCHAR *kind, HWND full )
+{
+    int cx = GetSystemMetrics( SM_CXSCREEN ), cy = GetSystemMetrics( SM_CYSCREEN );
+    HINSTANCE inst = GetModuleHandleW( NULL );
+    DWORD ex = 0, style = WS_POPUP;
+    HWND owner = NULL, after = HWND_TOP;
+    int w = cx, h = cy;
+    if (!wcscmp( kind, L"thread" )) { CloseHandle( CreateThread( NULL, 0, cover_thread, NULL, 0, NULL )); return; }
+    if (!wcscmp( kind, L"tool" )) ex = WS_EX_TOOLWINDOW;
+    if (!wcscmp( kind, L"small" )) { ex = WS_EX_TOPMOST; after = HWND_TOPMOST; w = 300; h = 200; }
+    if (!wcscmp( kind, L"owned" )) owner = full;
+    if (!wcscmp( kind, L"overlay" )) ex = WS_EX_LAYERED | WS_EX_TRANSPARENT;
+    cover = CreateWindowExW( ex, L"fs_twowin", L"fs-twowin cover", style, 0, 0, w, h, owner, NULL, inst, NULL );
+    if (!wcscmp( kind, L"overlay" )) SetLayeredWindowAttributes( cover, 0, 0, LWA_ALPHA );
+    SetWindowPos( cover, after, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW );
 }
 
 static BOOL take( const WCHAR *dir, const WCHAR *name )
@@ -60,6 +93,17 @@ int wmain( int argc, WCHAR **argv )
     while (alive)
     {
         while (PeekMessageW( &msg, NULL, 0, 0, PM_REMOVE )) { TranslateMessage( &msg ); DispatchMessageW( &msg ); }
+        {
+            static const WCHAR *kinds[] = { L"full", L"tool", L"small", L"owned", L"thread", L"overlay", L"full2" };
+            WCHAR name[32];
+            unsigned int i;
+            for (i = 0; i < ARRAYSIZE(kinds); i++)
+            {
+                swprintf( name, 32, L"cover-%ls", kinds[i] );
+                if (take( dir, name )) make_cover( kinds[i], full );
+            }
+            if (take( dir, L"uncover" ) && cover) { PostMessageW( cover, WM_CLOSE, 0, 0 ); SendMessageW( cover, WM_CLOSE, 0, 0 ); cover = NULL; }
+        }
         if (take( dir, L"second" )) SetForegroundWindow( second );
         if (take( dir, L"full" )) SetForegroundWindow( full );
         if (take( dir, L"hide" )) ShowWindow( second, SW_HIDE );   /* the foreground passes to the next window */
