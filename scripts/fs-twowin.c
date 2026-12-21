@@ -11,11 +11,13 @@
 #include <windows.h>
 #include <stdio.h>
 
+static unsigned int keys[32], keycount;   /* "keystats" writes them: msg<<16|vk, in order */
 static unsigned int activations;   /* WM_ACTIVATE (active) received, by any window of the program: "stats" writes it to dir/stats */
 
 static LRESULT CALLBACK proc( HWND hwnd, UINT msg, WPARAM wp, LPARAM lp )
 {
     if (msg == WM_ACTIVATE && LOWORD( wp ) != WA_INACTIVE) activations++;
+    if (msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN || msg == WM_KEYUP || msg == WM_SYSKEYUP) keys[keycount++ % 32] = (msg << 16) | (wp & 0xffff);
     if (msg == WM_CLOSE) { DestroyWindow( hwnd ); return 0; }
     return DefWindowProcW( hwnd, msg, wp, lp );
 }
@@ -107,6 +109,7 @@ int wmain( int argc, WCHAR **argv )
             }
             if (take( dir, L"uncover" ) && cover) { PostMessageW( cover, WM_CLOSE, 0, 0 ); SendMessageW( cover, WM_CLOSE, 0, 0 ); cover = NULL; }
         }
+        if (take( dir, L"solo" )) ShowWindow( second, SW_HIDE );   /* one visible top-level window left: Alt+Tab has two entries in all */
         if (take( dir, L"second" )) SetForegroundWindow( second );
         if (take( dir, L"full" )) SetForegroundWindow( full );
         /* a full-screen caption-less tool popup (the other program's window): otool shows and activates it in one call (probe a18,
@@ -128,6 +131,18 @@ int wmain( int argc, WCHAR **argv )
                                         GetModuleHandleW( NULL ), NULL );
             ShowWindow( pal, SW_SHOWNA );
             SetForegroundWindow( pal );
+        }
+        if (take( dir, L"keystats" ))
+        {
+            WCHAR path[MAX_PATH];
+            FILE *f;
+            unsigned int i;
+            swprintf( path, MAX_PATH, L"%ls/keystats", dir );
+            if ((f = _wfopen( path, L"w" )))
+            {
+                for (i = 0; i < keycount && i < 32; i++) fprintf( f, "%x:%x ", keys[i] >> 16, keys[i] & 0xffff );
+                fprintf( f, "\n" ); fclose( f );
+            }
         }
         if (take( dir, L"stats" ))
         {
