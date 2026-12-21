@@ -42,6 +42,8 @@
  *                                   the throwaway account T in measurements 7-10
  *   dpapiprobe.exe chpw             as T: T changes its own password from WEX_PW_OLD to WEX_PW_NEW (environment,
  *                                   never printed)
+ *   dpapiprobe.exe setpw T          as A, elevated: resets T's password to WEX_PW_NEW (NetUserSetInfo 1003)
+ *   dpapiprobe.exe setpw-blank T    as A, elevated: sets T's password to blank
  * Internal: svc, client LEVEL.
  */
 
@@ -613,7 +615,7 @@ static int do_svc_run( const char *b )
     WCHAR name[64], pipe_name[96], cmd[MAX_PATH + 16], exe[MAX_PATH], svc_exe[MAX_PATH], txt[MAX_PATH], bw[64];
     const WCHAR *args[2] = { bw, pipe_name };
     SERVICE_STATUS_PROCESS ssp;
-    SERVICE_STATUS st;
+    SERVICE_STATUS st = { 0 };
     SC_HANDLE scm, svc;
     HANDLE proc = NULL, f;
     ULONG rnd[4];
@@ -689,6 +691,17 @@ remove_dir:
     return 0;
 }
 
+/* a non-empty password from the job's environment; FALSE when it is missing, empty, or does not fit (then
+ * GetEnvironmentVariableW returns the size it needs, ARRAYSIZE or more) */
+static BOOL get_pw( const WCHAR *var, WCHAR *buf, DWORD size )
+{
+    DWORD len = GetEnvironmentVariableW( var, buf, size );
+
+    if (len && len < size) return TRUE;
+    SecureZeroMemory( buf, size * sizeof(WCHAR) );
+    return FALSE;
+}
+
 /* measurement 7: the caller changes its own password (old one known). The passwords come from the environment
  * (WEX_PW_OLD, WEX_PW_NEW, set by the broker's job), are never printed, and are wiped after the call */
 static int do_chpw(void)
@@ -696,14 +709,36 @@ static int do_chpw(void)
     WCHAR user[256], oldpw[256], newpw[256];
     DWORD n = ARRAYSIZE(user), st;
 
-    if (!GetUserNameW( user, &n ) ||
-        !GetEnvironmentVariableW( L"WEX_PW_OLD", oldpw, ARRAYSIZE(oldpw) ) ||
-        !GetEnvironmentVariableW( L"WEX_PW_NEW", newpw, ARRAYSIZE(newpw) ))
-    { printf( "chpw: missing user or WEX_PW_OLD/WEX_PW_NEW\n" ); return 1; }
+    if (!GetUserNameW( user, &n ) || !get_pw( L"WEX_PW_OLD", oldpw, ARRAYSIZE(oldpw) ) ||
+        !get_pw( L"WEX_PW_NEW", newpw, ARRAYSIZE(newpw) ))
+    {
+        SecureZeroMemory( oldpw, sizeof(oldpw) );
+        printf( "chpw: missing user or WEX_PW_OLD/WEX_PW_NEW\n" );
+        return 1;
+    }
     st = NetUserChangePassword( NULL, user, oldpw, newpw );
     SecureZeroMemory( oldpw, sizeof(oldpw) );
     SecureZeroMemory( newpw, sizeof(newpw) );
     printf( "chpw: status %lu\n", st );
+    return st != 0;
+}
+
+/* measurements 8-10: an administrator sets USER's password (a reset: NetUserSetInfo level 1003) from WEX_PW_NEW in
+ * the environment, never on a command line, never printed; BLANK sets an empty password (measurement 10: an
+ * environment variable cannot be empty) */
+static int do_setpw( const char *user_a, BOOL blank )
+{
+    WCHAR user[64], pw[256] = { 0 };
+    USER_INFO_1003 info;
+    DWORD st, parm = 0;
+
+    if (!user_a[0] || strlen( user_a ) >= ARRAYSIZE(user)) { printf( "setpw: bad user name\n" ); return 2; }
+    MultiByteToWideChar( CP_ACP, 0, user_a, -1, user, ARRAYSIZE(user) );
+    if (!blank && !get_pw( L"WEX_PW_NEW", pw, ARRAYSIZE(pw) )) { printf( "setpw: missing WEX_PW_NEW\n" ); return 1; }
+    info.usri1003_password = pw;
+    st = NetUserSetInfo( NULL, user, 1003, (BYTE *)&info, &parm );
+    SecureZeroMemory( pw, sizeof(pw) );
+    printf( "setpw: status %lu\n", st );
     return st != 0;
 }
 
@@ -739,6 +774,8 @@ int main( int argc, char **argv )
     if (argc == 3 && !strcmp( argv[1], "svc-run" )) return do_svc_run( argv[2] );
     if (argc == 2 && !strcmp( argv[1], "cleanup" )) return do_cleanup();
     if (argc == 2 && !strcmp( argv[1], "chpw" )) return do_chpw();
+    if (argc == 3 && !strcmp( argv[1], "setpw" )) return do_setpw( argv[2], FALSE );
+    if (argc == 3 && !strcmp( argv[1], "setpw-blank" )) return do_setpw( argv[2], TRUE );
     fprintf( stderr, "usage: dpapiprobe.exe setup|as-a|as-b|svc-run B-NAME|cleanup\n" );
     return 2;
 }
