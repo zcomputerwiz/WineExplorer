@@ -161,6 +161,21 @@ int wmain( int argc, WCHAR **argv )
                           SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED );
         }
     }
+    else if (!wcscmp( argv[2], L"topmost" ) || !wcscmp( argv[2], L"notopmost" ))
+        SetWindowPos( hwnd, !wcscmp( argv[2], L"topmost" ) ? HWND_TOPMOST : HWND_NOTOPMOST, 0, 0, 0, 0,
+                      SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE );
+    else if (!wcscmp( argv[2], L"switch" ))
+    {
+        /* as Alt+Tab does: the window gets the foreground from another process */
+        SwitchToThisWindow( hwnd, TRUE );
+        Sleep( 700 );
+        return 0;
+    }
+    else if (!wcscmp( argv[2], L"exstyle" ))
+    {
+        printf( "%s\n", (GetWindowLongW( hwnd, GWL_EXSTYLE ) & WS_EX_TOPMOST) ? "topmost" : "notopmost" );
+        return 0;
+    }
     else if (!wcscmp( argv[2], L"smax" )) PostMessageW( hwnd, WM_SYSCOMMAND, SC_MAXIMIZE, 0 );
     else if (!wcscmp( argv[2], L"srestore" )) PostMessageW( hwnd, WM_SYSCOMMAND, SC_RESTORE, 0 );
     else if (!wcscmp( argv[2], L"move" ) && argc >= 5)

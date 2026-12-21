@@ -509,6 +509,22 @@ elif [ "$CASE" = fstaskbar ]; then
     # Windows 10 (probe a6): a window of the full-screen window's own thread keeps the taskbar lowered; the full-screen window
     # shrinking or dying behind it gives topmost back (the events are for the remembered window, not the foreground one).
     # A plain Win32 program on its own thread, not a hosted native: the thread rule does not apply to the shell's own process.
+    # BINT-32: full screen changes no topmost state. A native that was above (topmost) is above after leaving full screen.
+    # With NATIVE=resnap the native asks for full screen itself (the shell's set_fullscreen, where the z-order is set); the plain
+    # "full" of wex-winctl does its own SetWindowPos and passes whatever the shell does.
+    fsmode() { if [ "${NATIVE:-foot}" = resnap ]; then [ $1 = on ] && touch "$R/fs" || rm -f "$R/fs"; else ctl "$t" $([ $1 = on ] && echo full || echo unfull) >/dev/null; fi; sleep $FSETTLE; }
+    ctl "$t" topmost >/dev/null; sleep 1
+    fsmode on
+    fsmode off
+    ex=$(ctl "$t" exstyle)
+    if [ "$ex" = topmost ]; then echo "PASS a native that was above is above after leaving full screen"
+    else RC=1; echo "FAIL a native that was above is $ex after leaving full screen"; fi
+    ctl "$t" notopmost >/dev/null; sleep 1
+    fsmode on
+    ex=$(ctl "$t" exstyle)
+    if [ "$ex" = notopmost ]; then echo "PASS full screen did not make the host topmost"
+    else RC=1; echo "FAIL the full-screen host is topmost"; fi
+    fsmode off
     TW=/root/fs-twowin; rm -rf $TW; mkdir -p $TW
     x86_64-w64-mingw32-gcc -municode -mconsole -O2 -o /root/fs-twowin.exe "$(dirname "$0")/../fs-twowin.c" -luser32 -lgdi32 || RC=1
     # the program re-raises its full-screen window while the taskbar is lowered (HWND_TOP, as games do): Wine's order stays
@@ -552,6 +568,27 @@ elif [ "$CASE" = fstaskbar ]; then
         else RC=1; echo "FAIL the render list of an unprivileged full-screen program has $nv visible nodes (the taskbar's node is above it?)"; awk '/SCENEDUMP begin/{d=""} {d=d $0 "\n"} END{printf "%s", d}' "$OUT/comp.log" | grep -a 'VISIBLE=' | cut -c1-150; fi
     else RC=1; echo "FAIL no scene dump for the unprivileged round (SIGUSR1)"; fi
     touch $TW/quit; sleep 1
+    # BINT-32: a window of ANOTHER program is above the (non-topmost) full-screen frame when it is the foreground window, and a
+    # topmost window of another program stays above it while the full-screen program has the foreground. Wine's z-order cannot show
+    # it (the order inside Wine was right before): the dump's VISIBLE nodes are the compositor's order.
+    TW2=/root/fs-other; rm -rf $TW2; mkdir -p $TW2; rm -f $TW/*
+    WAYLAND_DISPLAY=wayland-0 ./wine /root/fs-twowin.exe "Z:$TW" >/dev/null 2>&1 &
+    WAYLAND_DISPLAY=wayland-0 ./wine /root/fs-twowin.exe "Z:$TW2" other >/dev/null 2>&1 &
+    sleep 8
+    dump_now() { local m; m=$(grep -ac 'SCENEDUMP begin' "$OUT/comp.log"); pkill -USR1 -x labwc 2>/dev/null; sleep 1
+        [ "$(grep -ac 'SCENEDUMP begin' "$OUT/comp.log")" -gt "$m" ]; }
+    other_visible() { awk '/SCENEDUMP begin/{d=""} {d=d $0 "\n"} END{printf "%s", d}' "$OUT/comp.log" | grep -a 'VISIBLE=' | grep -ac 'surface en=1 at 6[0-9][0-9],3[0-9][0-9] '; }
+    # the other program is not the foreground process, so the foreground is given to it from outside, as Alt+Tab does
+    ctl "fs-other second" switch >/dev/null; sleep 2
+    if dump_now && [ "$(other_visible)" -ge 1 ]; then echo "PASS a window of another program is above the full-screen frame (its node is visible)"
+    else RC=1; echo "FAIL a window of another program is below the full-screen frame"; fi
+    expect topmost above "taskbar topmost again with another program in front"
+    touch $TW2/hide; sleep 2; touch $TW/full; sleep 2   # the other program window goes; with no foreground window the full-screen program takes it
+    expect notopmost below "taskbar lowered again with the full-screen program in front"
+    touch $TW2/showtop; sleep 2
+    if dump_now && [ "$(other_visible)" -ge 1 ]; then echo "PASS a topmost window of another program stays above the full-screen program"
+    else RC=1; echo "FAIL a topmost window of another program is below the full-screen frame"; fi
+    touch $TW/quit $TW2/quit; sleep 1
     for how in shrink kill caption; do
         rm -f $TW/*
         env $FSDBG WAYLAND_DISPLAY=wex-shell-0 ./wine /root/fs-twowin.exe "Z:$TW" >/dev/null 2>"$OUT/twowin-$RANDOM.log" &

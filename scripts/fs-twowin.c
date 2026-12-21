@@ -30,6 +30,9 @@ int wmain( int argc, WCHAR **argv )
     int cx = GetSystemMetrics( SM_CXSCREEN ), cy = GetSystemMetrics( SM_CYSCREEN );
     DWORD tid = GetCurrentThreadId();
     const WCHAR *dir = argc > 1 ? argv[1] : L".";
+    /* argv[2] "other": the program of the other-program rounds: no full-screen window (a 1x1 hidden one), titles "fs-other ...",
+     * the second window at 600,300; its command "topmost" makes the second window topmost without activating it */
+    BOOL other = argc > 2 && !wcscmp( argv[2], L"other" );
     BOOL alive = TRUE;
     MSG msg;
 
@@ -38,10 +41,11 @@ int wmain( int argc, WCHAR **argv )
     wc.lpszClassName = L"fs_twowin";
     wc.hbrBackground = (HBRUSH)GetStockObject( BLACK_BRUSH );
     RegisterClassW( &wc );
-    full = CreateWindowW( L"fs_twowin", L"fs-twowin full", WS_POPUP | WS_VISIBLE, 0, 0, cx, cy, NULL, NULL, wc.hInstance, NULL );
-    second = CreateWindowW( L"fs_twowin", L"fs-twowin second", WS_OVERLAPPEDWINDOW | WS_VISIBLE, 100, 100, 400, 300, NULL, NULL,
-                            wc.hInstance, NULL );
-    SetForegroundWindow( full );
+    full = CreateWindowW( L"fs_twowin", other ? L"fs-other full" : L"fs-twowin full", other ? WS_POPUP : WS_POPUP | WS_VISIBLE, 0, 0,
+                          other ? 1 : cx, other ? 1 : cy, NULL, NULL, wc.hInstance, NULL );
+    second = CreateWindowW( L"fs_twowin", other ? L"fs-other second" : L"fs-twowin second", WS_OVERLAPPEDWINDOW | WS_VISIBLE,
+                            other ? 600 : 100, other ? 300 : 100, 400, 300, NULL, NULL, wc.hInstance, NULL );
+    if (!other) SetForegroundWindow( full );
     {
         WCHAR path[MAX_PATH];
         FILE *f;
@@ -58,6 +62,12 @@ int wmain( int argc, WCHAR **argv )
         while (PeekMessageW( &msg, NULL, 0, 0, PM_REMOVE )) { TranslateMessage( &msg ); DispatchMessageW( &msg ); }
         if (take( dir, L"second" )) SetForegroundWindow( second );
         if (take( dir, L"full" )) SetForegroundWindow( full );
+        if (take( dir, L"hide" )) ShowWindow( second, SW_HIDE );   /* the foreground passes to the next window */
+        if (take( dir, L"showtop" ))   /* topmost and shown without the foreground */
+        {
+            SetWindowPos( second, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW );
+        }
+        if (take( dir, L"topmost" )) SetWindowPos( second, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE );
         if (take( dir, L"raise" ))
         {
             SetWindowPos( full, HWND_BOTTOM, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE );
