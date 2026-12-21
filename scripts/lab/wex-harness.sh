@@ -416,8 +416,13 @@ if want wexcomp; then
         # runs, rather than each case failing on its own (batch 1252: no foot, pc-pfx or test programs gave nine failures)
         pc_missing() {
             local m= t
-            for t in foot wlr-randr grim gcc wayland-scanner x86_64-w64-mingw32-gcc python3; do command -v $t >/dev/null || m="$m $t"; done
-            for t in /root/wex-winctl.exe /root/scale-window-probe.exe; do [ -x $t ] || m="$m $t"; done
+            for t in foot wlr-randr grim gcc pkg-config wayland-scanner x86_64-w64-mingw32-gcc python3; do
+                command -v $t >/dev/null || m="$m $t"
+            done
+            # the resnap client links wayland-client (libwayland-dev)
+            pkg-config --exists wayland-client 2>/dev/null || m="$m wayland-client(pkg-config)"
+            # Wine runs these, so readable is enough (a copied one is often 644)
+            for t in /root/wex-winctl.exe /root/scale-window-probe.exe; do [ -r $t ] || m="$m $t"; done
             [ -d /root/pc-pfx/drive_c ] || m="$m /root/pc-pfx"
             for t in stable/xdg-shell/xdg-shell unstable/xdg-decoration/xdg-decoration-unstable-v1; do
                 [ -r /usr/share/wayland-protocols/$t.xml ] || m="$m $t.xml"
