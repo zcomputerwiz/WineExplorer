@@ -52,9 +52,9 @@ cat > "$R/cfg/rc.xml" <<'EOF'
   <core><decoration>server</decoration></core>
   <placement><policy>center</policy></placement>
   <keyboard>
-    <!-- as the shipped config does (ADMIN_GUIDE): labwc's own switcher is off, wexshell's alttab.c owns Alt+Tab -->
+    <!-- as the shipped config does (wayland-session.sh): one inert binding, so labwc's default keybinds are not loaded at all,
+         Alt+Tab's among them; wexshell's alttab.c owns Alt+Tab (ADMIN_GUIDE) -->
     <keybind key="A-Tab"><action name="None"/></keybind>
-    <keybind key="A-S-Tab"><action name="None"/></keybind>
   </keyboard>
 </labwc_config>
 EOF
@@ -675,10 +675,17 @@ elif [ "$CASE" = alttab-real ]; then
     TW=/root/fs-twowin; TW2=/root/fs-other; rm -rf $TW $TW2; mkdir -p $TW $TW2
     x86_64-w64-mingw32-gcc -municode -mconsole -O2 -o /root/fs-twowin.exe "$(dirname "$0")/../fs-twowin.c" -luser32 -lgdi32 || RC=1
     VK=/root/vkb; mkdir -p $VK
-    wayland-scanner client-header ${PROTOCOLS:-/root/wexcomp-zb/protocols}/virtual-keyboard-unstable-v1.xml $VK/virtual-keyboard-unstable-v1-client-protocol.h
-    wayland-scanner private-code ${PROTOCOLS:-/root/wexcomp-zb/protocols}/virtual-keyboard-unstable-v1.xml $VK/vk-protocol.c
+    # the protocol file comes from the wexcomp checkout this compositor was built from
+    csrc=$(sed -n 's/.*"source": *"\([^"]*\)".*/\1/p' "$(dirname "$COMP")/meson-info/meson-info.json" | head -1)
+    PROTOCOLS=${PROTOCOLS:-$csrc/protocols}
+    wayland-scanner client-header $PROTOCOLS/virtual-keyboard-unstable-v1.xml $VK/virtual-keyboard-unstable-v1-client-protocol.h
+    wayland-scanner private-code $PROTOCOLS/virtual-keyboard-unstable-v1.xml $VK/vk-protocol.c
     gcc -O2 -I$VK -o $VK/vkey-client "$(dirname "$0")/../vkey-client.c" $VK/vk-protocol.c -lwayland-client -lxkbcommon || RC=1
     vkey() { WAYLAND_DISPLAY=wayland-0 $VK/vkey-client "$@"; }   # evdev codes: 56 Left Alt, 15 Tab
+    # the tool's own checks: a bad token is refused before any key is sent; a kill while Alt is held releases Alt and the modifiers
+    vkey d56 xx 2>/dev/null; [ $? = 2 ] && echo "PASS a bad token ends vkey-client with 2 before any key" || { RC=1; echo "FAIL vkey-client accepted a bad token"; }
+    WAYLAND_DISPLAY=wayland-0 $VK/vkey-client d56 ma s30000 & vp=$!; sleep 2; kill -TERM $vp; wait $vp; vrc=$?
+    [ $vrc = 0 ] && echo "PASS vkey-client killed while Alt is down releases it and exits cleanly" || { RC=1; echo "FAIL vkey-client killed while Alt is down exited $vrc"; }
     cnt() { tr -d '\r\n' < "$1/stats"; }
     env WAYLAND_DISPLAY=wex-shell-0 ./wine /root/fs-twowin.exe "Z:$TW2" other >/dev/null 2>&1 &
     sleep 4
@@ -704,6 +711,7 @@ elif [ "$CASE" = alttab-real ]; then
     touch $TW/stats $TW2/stats; sleep 2; a1=$(cnt $TW); b1=$(cnt $TW2)
     echo "activations over $CYCLES round trips: A +$((a1 - a0)), B +$((b1 - b0)) ($CYCLES each expected)"
     if [ $keyfail = 0 ]; then echo "PASS $((CYCLES * 2)) real Alt+Tab switches: one activation each, the taskbar followed every time"; fi
+    vkey m0   # a safety net (also after a failed switch): no modifier stays down in the compositor, whatever happened above
     touch $TW/quit $TW2/quit; sleep 1
 elif [ "$CASE" = desk-click ]; then
     # a click on the desktop (the view takes the foreground) must leave the program windows above it: once activation raises a
