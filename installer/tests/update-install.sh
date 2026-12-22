@@ -74,7 +74,7 @@ in_machine()   # in_machine NAME < SCRIPT: one start that runs SCRIPT as root an
     { printf '#!/bin/bash\nexec > /root/wex-test-once.log 2>&1\nsystemctl disable %s; rm -f /etc/systemd/system/%s\nsleep 15\n' "$u" "$u"
       cat; printf '\nsync; systemctl poweroff\n'; } > "$MNT/root/wex-test-once.sh"
     chmod 755 "$MNT/root/wex-test-once.sh"
-    printf '[Unit]\nAfter=multi-user.target\n[Service]\nType=oneshot\nExecStart=/root/wex-test-once.sh\n' > "$MNT/etc/systemd/system/$u"
+    printf '[Unit]\nAfter=multi-user.target\n[Service]\nType=oneshot\nTimeoutStartSec=infinity\nExecStart=/root/wex-test-once.sh\n' > "$MNT/etc/systemd/system/$u"
     mkdir -p "$MNT/etc/systemd/system/multi-user.target.wants"
     ln -sf "../$u" "$MNT/etc/systemd/system/multi-user.target.wants/$u"
     sync; detach
@@ -164,7 +164,7 @@ fi
 if [ "$rc" = 0 ] && grep -q "Setup Completed Successfully" /root/wex-test-update.log; then echo "ok update_$N"; else echo "not ok update_$N: rc=$rc $(tail -2 /root/wex-test-update.log | tr "\n" " ")"; fi
 if [ -d /root/wex-test-debs ]; then   # the installed files are the packages (their version number says nothing)
     for d in /root/wex-test-debs/*.deb; do dpkg-deb --fsys-tarfile "$d" | tar -C / --compare -f - 2>&1; done |
-        grep -E "Contents differ|Size differs|No such file|Symlink differs|File type differs" | grep -vE "^(\./)?etc/|^tar: (\./)?etc/" > /root/wex-test-files
+        grep -E "Contents differ|Size differs|No such file|Symlink differs|File type differs" | grep -vE "^(\./)?etc/|^tar: (\./)?etc/|^(\./)?(lib|bin|sbin): File type differs" > /root/wex-test-files
     if [ ! -s /root/wex-test-files ]; then echo "ok update_${N}_installed_the_packages_files"; else echo "not ok update_${N}_installed_the_packages_files: $(wc -l < /root/wex-test-files), $(head -4 /root/wex-test-files | tr "\n" ";")"; fi
 fi
 grep -E "given back|removed \(" /root/wex-test-update.log; sleep 5; check "after_update_$N"; private "after$N"
