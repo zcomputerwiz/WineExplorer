@@ -839,18 +839,20 @@ inside the test jobs and are never printed.
   probe with the user's `get_session_user_token` token works, and so do a duplicate and a filtered copy of it. In a
   development build, a link-bound token whose session is not the server of its SID (G1) is refused.
 
-#### 4.10.7 For the owner: N8, old-format blobs on fresh installs
+#### 4.10.7 N8, old-format blobs: decided by the owner, 2026-12-21
 
-Old "Wine Crypt32 ok" blobs carry no MAC, so anyone who can write a program's data can forge one (draft 1, N1).
-Step 1 still reads them while `HKLM\Software\Wine\Crypt32` `ReadLegacyProtectedData` is not 0 (the default is 1), so
-upgraded prefixes keep their data.
+The owner: "We don't have any real users yet, only these lab machines, so we can support imports for migration but we
+won't directly upgrade any existing Wine installs".
 
-A fresh install has no such blobs. The only ones it could meet are copied in from another Wine prefix: an
-application's settings, or a whole prefix brought over.
-
-**Recommend** that the image sets 0 on fresh installs and keeps 1 on upgrades. Copied-in old data would then need
-the value set to 1 by hand (documented). This is the owner's call, and it goes to the owner through the Orchestrator
-with this design.
+Old "Wine Crypt32 ok" blobs carry no MAC, so anyone who can write a program's data can forge one (draft 1, N1). With
+no existing install to upgrade, nothing needs them read by default:
+- **Off by default, everywhere.** `HKLM\Software\Wine\Crypt32` `ReadLegacyProtectedData` defaults to 0 in crypt32
+  itself, not through a value the image sets. Step 1 (Wine 243e5c5b) still defaults to 1; the change goes with step
+  2, with a test row that an old blob is refused by default and read with the value set to 1.
+- **Read only for an import.** Data brought over from another Wine prefix is migrated by an import: the old blobs
+  are read once and protected again in the v2 format. Until an import tool exists, an administrator sets the value to
+  1 for the migration and back to 0 afterwards. The tool is not designed yet and is not part of step 2.
+- This replaces the earlier recommendation (0 on fresh installs, 1 on upgrades) and O3's "read forever".
 
 ## 5. Smallest change to stock Wine
 
@@ -897,7 +899,8 @@ reachable from services, `ssh` logons or session 0), O4.
   and read its own data there, Alice's real data is not exposed to Bob's uid. (b) Fail. **Recommend (a)**, the reviewer's view
   too; it follows from the one rule of 4.1 and matches how E1-S already gives Alice a prefix-local profile owned by
   Bob's uid (`E1_S_STANDARD_USERS.md:149, 154`).
-- **O3, old blobs.** (a) Read forever, re-protect when programs save, rsaenh re-saves at load. (b) Stop reading them
+- **O3, old blobs: superseded by the owner's N8 decision (4.10.7): off by default, read for an import only.** The
+  choices were: (a) Read forever, re-protect when programs save, rsaenh re-saves at load. (b) Stop reading them
   after a release. **Recommend (a)**.
 - **O4, B72.** **Recommend** DPAPI for the token cache once v2 has shipped, the Secret Service later as an option.
 
@@ -1039,6 +1042,8 @@ file; a tampered byte anywhere from info0 to the ciphertext fails the MAC; the s
   - S5: `PR_SET_DUMPABLE`, the folder's rules, the home directory (4.10.1).
   - S6: the peer from the token's session (4.10.2).
   - The optional "reopen the history record instead of rotating" is not taken: rotation matches Windows.
+- N8 decided by the owner, 2026-12-21: no upgrades of existing installs, imports for migration; the old format is off
+  by default everywhere (4.10.7).
 
 ## Sources
 
