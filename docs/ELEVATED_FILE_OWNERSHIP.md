@@ -203,6 +203,8 @@ folder for a name in another case. That is not this design's, but worth a row of
   becomes `wexadmins`'. **Modes that somebody chose stay**: the pass sets modes only on what it makes itself and removes setuid
   and setgid from files.
 - **C8. The packages:** the account (`sysusers`), the launcher's capability.
+- **C9. Texts that become untrue** when this ships: the comment at `is_cached_package` (`dlls/msi/package.c`), point 15 of
+  `MSI_NOIMPERSONATE_SYSTEM.md` and the known limit in the MSI host's STOCK_CHANGES entry.
 - `OWNER_RIGHTS_FILES.md` R4 (a limited program may read and change the permissions of a file that an elevated one locked) is closed by
   this for new files in the machine root; said there when it ships.
 
