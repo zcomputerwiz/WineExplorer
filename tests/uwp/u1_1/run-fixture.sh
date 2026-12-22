@@ -48,7 +48,8 @@ env -u DISPLAY -u WAYLAND_DISPLAY -u XDG_RUNTIME_DIR bash "$work/u1_1/run-wine-l
 [ "$status" != 2 ] || stop "run-wine-lifecycle.sh stopped with status 2 before or while staging (its message is above)"
 # every mode must have reported, on both architectures: a run that ends early is not a pass
 for arch in x64 x86; do
-    for row in "unpackaged control" positive return sta pkgapi "appdata run 1" "appdata run 2" storage resources; do
+    for row in "unpackaged control" positive return sta pkgapi "appdata run 1" "appdata run 2" storage resources \
+               settingsa settingsb settingsread settingsw1 settingsw2 settingscount; do
         grep -q "^$arch \(PASS\|FAIL\) $row\( \|\$\)" "$results/summary.txt" 2>/dev/null || { echo "u1_1 fixture: no result for $arch $row"; status=1; }
     done
 done

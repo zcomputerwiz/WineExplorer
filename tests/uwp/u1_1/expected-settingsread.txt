@@ -7,4 +7,10 @@ PASS reader_has_a_second_value
 PASS reader_has_b_value
 PASS datetime_insert_succeeds
 PASS datetime_value_is_stored
+PASS datetime_value_reads_back
 PASS datetime_insert_keeps_the_other_values
+PASS composite_lookups_are_separate_objects
+PASS composite_change_without_insert_is_not_stored
+PASS names_ignore_case
+PASS name_keeps_its_first_spelling
+PASS empty_name_is_refused

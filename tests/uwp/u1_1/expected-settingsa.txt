@@ -4,5 +4,9 @@
 PASS package_identity
 PASS a_reads_its_own_value
 PASS a_was_signalled_by_b
+PASS a_sees_b_value_through_held_values
 PASS a_sees_b_value_through_new_values
+PASS a_sees_b_container
+PASS a_sees_b_container_value
+PASS a_sees_b_composite
 PASS a_still_sees_b_value_after_its_second_write

@@ -51,8 +51,20 @@ try {
     if (-not $first.WaitForExit(40000)) { Write-Host "A's launcher still runs"; $first.Kill() }
     $r = Start-View 'ViewSettingsRead' 'settingsread'
     Wait-Line $r '^Uninitialize' 30 | Out-Null
+    # the stress row: W1 waits for W2's marker, both write from a common start time, a third process counts
+    $w1 = Join-Path $folder 'view-settingsw1.txt'
+    if (Test-Path -LiteralPath $w1) { Remove-Item -LiteralPath $w1 }
+    $first = Start-Process -FilePath $launcher -ArgumentList ($installed.PackageFamilyName + '!ViewSettingsW1'), 'settingsw1', 'unused', $installed.PackageFullName -WindowStyle Hidden -PassThru
+    if (Wait-Line $w1 '^WAITING' 60) {
+        $w2 = Start-View 'ViewSettingsW2' 'settingsw2'
+        Wait-Line $w2 '^Uninitialize' 120 | Out-Null
+    }
+    Wait-Line $w1 '^Uninitialize' 120 | Out-Null
+    if (-not $first.WaitForExit(40000)) { Write-Host "W1's launcher still runs"; $first.Kill() }
+    $c = Start-View 'ViewSettingsCount' 'settingscount'
+    Wait-Line $c '^Uninitialize' 60 | Out-Null
     Start-Sleep -Seconds 2
-    foreach ($mode in 'settingsa', 'settingsb', 'settingsread') {
+    foreach ($mode in 'settingsa', 'settingsb', 'settingsread', 'settingsw1', 'settingsw2', 'settingscount') {
         $file = Join-Path $folder "view-$mode.txt"
         if (Test-Path -LiteralPath $file) { Copy-Item -LiteralPath $file -Destination (Join-Path $results "$mode.txt") } else { Write-Host "${mode}: no output in $folder" }
     }

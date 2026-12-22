@@ -153,7 +153,19 @@ for arch in x64 x86; do
     wait $first || true
     wine_run "$out/settingsread.log" "$u10/$arch/launcher.exe" "$family!ViewSettingsRead" settingsread unused "$full" || true
     waitline "$appdata/view-settingsread.txt" Uninitialize 30 || true
-    for mode in settingsa settingsb settingsread; do
+    # the stress row: W1 waits for W2's marker, both write 1000 values from a common start time (W1 also removes 200
+    # that W2 wrote before it), a third process counts
+    wine_run "$out/settingsw1.log" "$u10/$arch/launcher.exe" "$family!ViewSettingsW1" settingsw1 unused "$full" &
+    first=$!
+    if waitline "$appdata/view-settingsw1.txt" WAITING 60; then
+        wine_run "$out/settingsw2.log" "$u10/$arch/launcher.exe" "$family!ViewSettingsW2" settingsw2 unused "$full" || true
+        waitline "$appdata/view-settingsw2.txt" Uninitialize 120 || true
+    fi
+    waitline "$appdata/view-settingsw1.txt" Uninitialize 120 || true
+    wait $first || true
+    wine_run "$out/settingscount.log" "$u10/$arch/launcher.exe" "$family!ViewSettingsCount" settingscount unused "$full" || true
+    waitline "$appdata/view-settingscount.txt" Uninitialize 60 || true
+    for mode in settingsa settingsb settingsread settingsw1 settingsw2 settingscount; do
         file="$appdata/view-$mode.txt"
         if [ ! -f "$file" ]; then note "$arch FAIL $mode (no output)"; overall=1; continue; fi
         cp "$file" "$out/$mode.txt"

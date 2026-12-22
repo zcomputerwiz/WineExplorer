@@ -4,4 +4,5 @@
 PASS package_identity
 PASS b_sees_a_value
 PASS b_reads_its_own_value
+PASS b_made_a_container_and_a_composite
 PASS b_made_the_marker
