@@ -65,7 +65,7 @@ unplug-cycles) [ -n "$ZONE_CLIENT" ] || { build_wexcomp_client zone-cycles-clien
 unplug-last) [ -n "$ZONE_ORPHAN_CLIENT" ] || { build_wexcomp_client zone-orphan-client; ZONE_ORPHAN_CLIENT=$TOOLS/zone-orphan-client; } ;;
 esac
 case $CASE in
-fs-table|alttab|alttab-real|desk-click|fstaskbar|shell-kill) build_pe fs-twowin -mconsole; TWOWIN=$TOOLS/fs-twowin.exe ;;
+fs-table|fs-monitor|alttab|alttab-real|desk-click|fstaskbar|shell-kill) build_pe fs-twowin -mconsole; TWOWIN=$TOOLS/fs-twowin.exe ;;
 esac
 case $CASE in alttab-real|shell-kill) build_wl vkey-client virtual-keyboard-unstable-v1 virtual-keyboard-unstable-v1-client-protocol.h -lxkbcommon ;; esac
 export WINEPREFIX   # the compositor has it too, so that stop_mine finds one left behind
@@ -844,6 +844,37 @@ elif [ "$CASE" = unplug-last ]; then
     r=$(ask 130 140); case "$r" in *"position 130 140"*) echo "PASS set_position works again after an output came back: $r";; *) RC=1; echo "FAIL set_position after the output came back: $r";; esac
     touch $ZD/quit; sleep 1; kill $zopid 2>/dev/null
     fi
+elif [ "$CASE" = fs-monitor ]; then
+    # BINT-37: a full-screen window that covers a monitor before and after a change, but not the same one or not the same size.
+    # OUTPUTS=1: the display mode changes and the window follows it, as a game does. OUTPUTS=2: the window moves to the other
+    # monitor (at 150%) and back; the taskbar is on the first. Pass criterion: the taskbar's topmost state.
+    TW=$OUT/fs-twowin; rm -rf $TW; mkdir -p $TW
+    step() {   # step WANT "text" [command]
+        local got=
+        [ -z "$3" ] || touch "$TW/$3"
+        for n in 1 2 3 4 5 6; do sleep 1; got=$(ctl tray-z); case "$got" in "tray $1 "*) break;; esac; done
+        case "$got" in "tray $1 "*) echo "PASS $2: $got";; *) RC=1; echo "FAIL $2: $got (expected $1)"; ctl tray-fsdump > "$OUT/fsring-$RANDOM.txt" 2>&1;; esac
+    }
+    mode() { randr --output HEADLESS-1 --custom-mode $1 >/dev/null 2>&1; sleep 3; }
+    for front in full second; do
+        rm -f $TW/*
+        WAYLAND_DISPLAY=wex-shell-0 ./wine "Z:$TWOWIN" "Z:$TW" >/dev/null 2>&1 &
+        sleep 6
+        step notopmost "$front in front: full screen" $front
+        for n in 1 2; do
+            if [ "${OUTPUTS:-2}" = 1 ]; then
+                mode 1024x640
+                step notopmost "$front in front, $n: lower mode, the window follows" fit
+                mode 1280x800
+                step topmost "$front in front, $n: higher mode, the window does not cover it yet"
+                step notopmost "$front in front, $n: higher mode, the window follows" fit
+            else
+                step topmost "$front in front, $n: the window moved to the other monitor" othermon
+                step notopmost "$front in front, $n: the window moved back" othermon
+            fi
+        done
+        touch $TW/quit; sleep 2
+    done
 elif [ "$CASE" = fstaskbar ]; then
     # BINT-26 follow-up (bint31): the taskbar is not topmost and below a hosted full-screen window, and topmost again as soon as
     # another window (here the taskbar itself, as the Win key and the Start button do) or nothing full screen is in front.

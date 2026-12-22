@@ -864,7 +864,7 @@ static void update_fullscreen_app( DWORD trigger, HWND trigger_hwnd )
     struct fs_eval *eval;
 
     if (!enable_taskbar || !tray_window) return;
-    if (trigger == 53 || trigger == 54) abn_update( trigger, trigger_hwnd );
+    if (trigger == 53 || trigger == 54 || trigger == HSHELL_WINDOWDESTROYED) abn_update( trigger, trigger_hwnd );
     eval = &fs_ring[fs_ring_count++ % ARRAY_SIZE(fs_ring)];
     memset( eval, 0, sizeof(*eval) );
     QueryPerformanceCounter( &eval->time );
@@ -937,10 +937,15 @@ static void dump_fs_ring(void)
 {
     unsigned int n = min( fs_ring_count, ARRAY_SIZE(fs_ring) ), i, first = fs_ring_count - n;
     LARGE_INTEGER freq, t0;
-    HANDLE file = CreateFileW( L"C:\\windows\\temp\\wex-fs-ring.txt", GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL );
+    WCHAR path[MAX_PATH + 16];
+    HANDLE file;
     char line[400];
     DWORD len;
 
+    /* the user's own folder: the lines have window titles in them */
+    if (!GetTempPathW( MAX_PATH, path )) return;
+    wcscat( path, L"wex-fs-ring.txt" );
+    file = CreateFileW( path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL );
     if (file == INVALID_HANDLE_VALUE) return;
     QueryPerformanceFrequency( &freq );
     for (i = 0; i < n; i++)
