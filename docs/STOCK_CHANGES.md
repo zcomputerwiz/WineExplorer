@@ -11713,3 +11713,23 @@ Measured on Windows 10 with `scripts/probes/minimize-probe.c` (8fba9f89 and 6c1f
   per width: `test_ShowWindow` rows 42 and 46 and line 5751 (`ShowWindow(SW_RESTORE):overlapped`), old mismatches of the X11 runs
   (B246) that these rows now reach. `test32.exe` and the 32-bit Notepad open their windows.
 - Not tested under an X11 window manager: the X11 runs use the shell in Wine's virtual desktop.
+
+## server: the next window when a thread ends with the foreground window (BINT-57, `claude/foreground-after-process-end`)
+
+When a process or thread ends without destroying its windows, the server removes them and clears the foreground input. Nobody chose
+another window, and no event told the shell, whose taskbar stayed below the full-screen window that was gone. Stock Wine has the same gap.
+
+- `server/window.c`, `destroy_thread_windows`: if the thread has the foreground window, `find_window_to_activate` chooses the next one
+  before the windows go: the owner of a popup, the next window below, then the first from the top; visible, enabled, not minimized,
+  not of a process that is being terminated. Tool windows of the shell (taskbar and desktop) and of the ending process come last,
+  from the top, so the taskbar before the desktop. Another program's tool window and a window with `WS_EX_NOACTIVATE` are taken like
+  any other. All of this is what Windows 10 does (`minimize-probe.exe --ended` and `--next`, runs m11 to m14), except the ending
+  process's own tool windows, where the rows with `DestroyWindow` of runs m8 to m10 are the model.
+- `server/queue.c`, `set_desktop_foreground_window`: makes the window's input the foreground one and sends `WM_WINE_SETACTIVEWINDOW`,
+  as `set_foreground_window` in win32u does. A window whose thread hangs gets it when the thread answers again; until then no window
+  is in front, as on Windows.
+- `server/hook.c`, `post_window_event`: `EVENT_OBJECT_HIDE` and `EVENT_OBJECT_DESTROY` for the top-level windows of the ended thread, to
+  hooks that run out of context. Windows sends them for a terminated process too. The shell's full-screen rule hears of the end this
+  way, not through the next window. `post_win_event` gets the thread that the event is about as a parameter.
+- Not done: hooks that run in context do not get these events (no thread is left to run them), child windows get none.
+- Tests: `user32:win`, new `test_ended_process`.
