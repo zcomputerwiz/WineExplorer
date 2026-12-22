@@ -1,0 +1,87 @@
+minimize probe; windows build: shell hook message 49192
+
+== left: ShowWindow SW_MINIMIZE of the main window; left is no other window
+  visible windows that are not the probe's, from the top: Shell_TrayWnd, DummyDWMListenerWindow, EdgeUiInputTopWndClass, DummyDWMListenerWindow, DummyDWMListenerWindow, Progman
+  before       z-order from the top: 00000000000401c8 "own main"
+  before       foreground 00000000000401c8 "own main" | the thread's active 00000000000401c8 "own main" | focus 00000000000401c8 "own main"
+  on return    foreground 000000000001009a (not ours) [Shell_TrayWnd] | the thread's active 0 | focus 0
+  500 ms later foreground 000000000001009a (not ours) [Shell_TrayWnd] | the thread's active 0 | focus 0
+
+== left: ShowWindow SW_HIDE of the main window; left is no other window
+  visible windows that are not the probe's, from the top: Shell_TrayWnd, DummyDWMListenerWindow, EdgeUiInputTopWndClass, DummyDWMListenerWindow, DummyDWMListenerWindow, Progman
+  before       z-order from the top: 00000000000501c8 "own main"
+  before       foreground 00000000000501c8 "own main" | the thread's active 00000000000501c8 "own main" | focus 00000000000501c8 "own main"
+  on return    foreground 000000000001009a (not ours) [Shell_TrayWnd] | the thread's active 0 | focus 0
+  500 ms later foreground 000000000001009a (not ours) [Shell_TrayWnd] | the thread's active 0 | focus 0
+
+== left: DestroyWindow of the main window; left is no other window
+  visible windows that are not the probe's, from the top: Shell_TrayWnd, DummyDWMListenerWindow, EdgeUiInputTopWndClass, DummyDWMListenerWindow, DummyDWMListenerWindow, Progman
+  before       z-order from the top: 00000000000601c8 "own main"
+  before       foreground 00000000000601c8 "own main" | the thread's active 00000000000601c8 "own main" | focus 00000000000601c8 "own main"
+  on return    foreground 000000000001009a (not ours) [Shell_TrayWnd] | the thread's active 0 | focus 0
+  500 ms later foreground 000000000001009a (not ours) [Shell_TrayWnd] | the thread's active 0 | focus 0
+
+== left: ShowWindow SW_MINIMIZE of the main window; left is its own tool window
+  visible windows that are not the probe's, from the top: Shell_TrayWnd, DummyDWMListenerWindow, EdgeUiInputTopWndClass, DummyDWMListenerWindow, DummyDWMListenerWindow, Progman
+  before       z-order from the top: 00000000000202e2 "own main" 00000000000701c8 "own tool"
+  before       foreground 00000000000202e2 "own main" | the thread's active 00000000000202e2 "own main" | focus 00000000000202e2 "own main"
+  on return    foreground 000000000001009a (not ours) [Shell_TrayWnd] | the thread's active 0 | focus 0
+  500 ms later foreground 000000000001009a (not ours) [Shell_TrayWnd] | the thread's active 0 | focus 0
+
+== left: ShowWindow SW_HIDE of the main window; left is its own tool window
+  visible windows that are not the probe's, from the top: Shell_TrayWnd, DummyDWMListenerWindow, EdgeUiInputTopWndClass, DummyDWMListenerWindow, DummyDWMListenerWindow, Progman
+  before       z-order from the top: 00000000000302e2 "own main" 00000000000801c8 "own tool"
+  before       foreground 00000000000302e2 "own main" | the thread's active 00000000000302e2 "own main" | focus 00000000000302e2 "own main"
+  on return    foreground 000000000001009a (not ours) [Shell_TrayWnd] | the thread's active 0 | focus 0
+  500 ms later foreground 000000000001009a (not ours) [Shell_TrayWnd] | the thread's active 0 | focus 0
+
+== left: DestroyWindow of the main window; left is its own tool window
+  visible windows that are not the probe's, from the top: Shell_TrayWnd, DummyDWMListenerWindow, EdgeUiInputTopWndClass, DummyDWMListenerWindow, DummyDWMListenerWindow, Progman
+  before       z-order from the top: 00000000000402e2 "own main" 00000000000901c8 "own tool"
+  before       foreground 00000000000402e2 "own main" | the thread's active 00000000000402e2 "own main" | focus 00000000000402e2 "own main"
+  on return    foreground 00000000000901c8 "own tool" | the thread's active 00000000000901c8 "own tool" | focus 00000000000901c8 "own tool"
+  500 ms later foreground 00000000000901c8 "own tool" | the thread's active 00000000000901c8 "own tool" | focus 00000000000901c8 "own tool"
+
+== left: ShowWindow SW_MINIMIZE of the main window; left is its own tool window with WS_EX_APPWINDOW
+  visible windows that are not the probe's, from the top: Shell_TrayWnd, DummyDWMListenerWindow, EdgeUiInputTopWndClass, DummyDWMListenerWindow, DummyDWMListenerWindow, Progman
+  before       z-order from the top: 0000000000020298 "own main" 00000000000a01c8 "own tool"
+  before       foreground 0000000000020298 "own main" | the thread's active 0000000000020298 "own main" | focus 0000000000020298 "own main"
+  on return    foreground 000000000001009a (not ours) [Shell_TrayWnd] | the thread's active 0 | focus 0
+  500 ms later foreground 000000000001009a (not ours) [Shell_TrayWnd] | the thread's active 0 | focus 0
+
+== left: ShowWindow SW_HIDE of the main window; left is its own tool window with WS_EX_APPWINDOW
+  visible windows that are not the probe's, from the top: Shell_TrayWnd, DummyDWMListenerWindow, EdgeUiInputTopWndClass, DummyDWMListenerWindow, DummyDWMListenerWindow, Progman
+  before       z-order from the top: 0000000000030298 "own main" 00000000000b01c8 "own tool"
+  before       foreground 0000000000030298 "own main" | the thread's active 0000000000030298 "own main" | focus 0000000000030298 "own main"
+  on return    foreground 000000000001009a (not ours) [Shell_TrayWnd] | the thread's active 0 | focus 0
+  500 ms later foreground 000000000001009a (not ours) [Shell_TrayWnd] | the thread's active 0 | focus 0
+
+== left: DestroyWindow of the main window; left is its own tool window with WS_EX_APPWINDOW
+  visible windows that are not the probe's, from the top: Shell_TrayWnd, DummyDWMListenerWindow, EdgeUiInputTopWndClass, DummyDWMListenerWindow, DummyDWMListenerWindow, Progman
+  before       z-order from the top: 0000000000040298 "own main" 00000000000c01c8 "own tool"
+  before       foreground 0000000000040298 "own main" | the thread's active 0000000000040298 "own main" | focus 0000000000040298 "own main"
+  on return    foreground 00000000000c01c8 "own tool" | the thread's active 00000000000c01c8 "own tool" | focus 00000000000c01c8 "own tool"
+  500 ms later foreground 00000000000c01c8 "own tool" | the thread's active 00000000000c01c8 "own tool" | focus 00000000000c01c8 "own tool"
+
+== left: ShowWindow SW_MINIMIZE of the main window; left is another program's tool window
+  visible windows that are not the probe's, from the top: Shell_TrayWnd, DummyDWMListenerWindow, EdgeUiInputTopWndClass, DummyDWMListenerWindow, DummyDWMListenerWindow, Progman
+  before       z-order from the top: 00000000000202ec "own main" 00000000000d01c8 "probe bg tool"
+  before       foreground 00000000000202ec "own main" | the thread's active 00000000000202ec "own main" | focus 00000000000202ec "own main"
+  on return    foreground 000000000001009a (not ours) [Shell_TrayWnd] | the thread's active 0 | focus 0
+  500 ms later foreground 000000000001009a (not ours) [Shell_TrayWnd] | the thread's active 0 | focus 0
+
+== left: ShowWindow SW_HIDE of the main window; left is another program's tool window
+  visible windows that are not the probe's, from the top: Shell_TrayWnd, DummyDWMListenerWindow, EdgeUiInputTopWndClass, DummyDWMListenerWindow, DummyDWMListenerWindow, Progman
+  before       z-order from the top: 00000000000302ec "own main" 00000000000e01c8 "probe bg tool"
+  before       foreground 00000000000302ec "own main" | the thread's active 00000000000302ec "own main" | focus 00000000000302ec "own main"
+  on return    foreground 00000000000e01c8 "probe bg tool" | the thread's active 0 | focus 0
+  500 ms later foreground 00000000000e01c8 "probe bg tool" | the thread's active 0 | focus 0
+
+== left: DestroyWindow of the main window; left is another program's tool window
+  visible windows that are not the probe's, from the top: Shell_TrayWnd, DummyDWMListenerWindow, EdgeUiInputTopWndClass, DummyDWMListenerWindow, DummyDWMListenerWindow, Progman
+  before       z-order from the top: 00000000000402ec "own main" 00000000000f01c8 "probe bg tool"
+  before       foreground 00000000000402ec "own main" | the thread's active 00000000000402ec "own main" | focus 00000000000402ec "own main"
+  on return    foreground 00000000000f01c8 "probe bg tool" | the thread's active 0 | focus 0
+  500 ms later foreground 00000000000f01c8 "probe bg tool" | the thread's active 0 | focus 0
+
+done
