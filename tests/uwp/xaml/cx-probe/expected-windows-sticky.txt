@@ -1,0 +1,152 @@
+groupsticky == scroll to 0
+groupsticky offset 0 of 1188, visible 0 to 5, sticky, shows [a]@0+44 a1@59 a2@99 a3@139 a4@179 a5@219 a6@259 [b]@288+44
+groupsticky == scroll to 15
+groupsticky offset 15 of 1188, visible 0 to 5, sticky, shows [a]@0+44 a1@44 a2@84 a3@124 a4@164 a5@204 a6@244 [b]@273+44
+groupsticky == scroll to 45
+groupsticky picture ready 45
+groupsticky offset 45 of 1188, visible 1 to 6, sticky, shows [a]@0+44 a1@14 a2@54 a3@94 a4@134 a5@174 a6@214 [b]@243+44
+groupsticky == scroll to 150
+groupsticky offset 150 of 1188, visible 3 to 8, sticky, shows a3@-11 [a]@0+44 a4@29 a5@69 a6@109 [b]@138+44 b1@197 b2@237 b3@277
+groupsticky == scroll to 210
+groupsticky offset 210 of 1188, visible 5 to 10, sticky, shows [a]@0+44 a5@9 a6@49 [b]@78+44 b1@137 b2@177 b3@217 b4@257 b5@297
+groupsticky == scroll to 225
+groupsticky picture ready 225
+groupsticky offset 225 of 1188, visible 5 to 10, sticky, shows a5@-6 [a]@0+44 a6@34 [b]@63+44 b1@122 b2@162 b3@202 b4@242 b5@282
+groupsticky == scroll to 240
+groupsticky offset 240 of 1188, visible 6 to 11, sticky, shows [a]@0+44 a6@19 [b]@48+44 b1@107 b2@147 b3@187 b4@227 b5@267
+groupsticky == scroll to 255
+groupsticky offset 255 of 1188, visible 6 to 11, sticky, shows [a]@-15+44 a6@4 [b]@33+44 b1@92 b2@132 b3@172 b4@212 b5@252 b6@292
+groupsticky == scroll to 270
+groupsticky picture ready 270
+groupsticky offset 270 of 1188, visible 6 to 11, sticky, shows [a]@-30+44 a6@-11 [b]@18+44 b1@77 b2@117 b3@157 b4@197 b5@237 b6@277
+groupsticky == scroll to 285
+groupsticky offset 285 of 1188, visible 6 to 11, sticky, shows [a]@-45+44 [b]@3+44 b1@62 b2@102 b3@142 b4@182 b5@222 b6@262 [c]@291+44
+groupsticky == scroll to 300
+groupsticky offset 300 of 1188, visible 6 to 11, sticky, shows [a]@-60+44 [b]@0+44 b1@47 b2@87 b3@127 b4@167 b5@207 b6@247 [c]@276+44
+groupsticky == scroll to 330
+groupsticky offset 330 of 1188, visible 7 to 11, sticky, shows [a]@-90+44 [b]@0+44 b1@17 b2@57 b3@97 b4@137 b5@177 b6@217 [c]@246+44
+groupsticky == scroll to 500
+groupsticky offset 500 of 1188, visible 11 to 15, sticky, shows b5@7 [b]@0+44 b6@47 [c]@76+44 [d]@124+44 d1@183 d2@223 d3@263
+groupsticky == scroll to 540
+groupsticky offset 540 of 1188, visible 12 to 16, sticky, shows [b]@-12+44 b6@7 [c]@36+44 [d]@84+44 d1@143 d2@183 d3@223 d4@263
+groupsticky == scroll to 560
+groupsticky offset 560 of 1188, visible 12 to 16, sticky, shows [b]@-32+44 b6@-13 [c]@16+44 [d]@64+44 d1@123 d2@163 d3@203 d4@243 d5@283
+groupsticky == scroll to 580
+groupsticky offset 580 of 1188, visible 12 to 17, sticky, shows [b]@-52+44 [c]@-4+44 [d]@44+44 d1@103 d2@143 d3@183 d4@223 d5@263
+groupsticky == scroll to 600
+groupsticky offset 600 of 1188, visible 12 to 17, sticky, shows [b]@-72+44 [c]@-24+44 [d]@24+44 d1@83 d2@123 d3@163 d4@203 d5@243 d6@283
+groupsticky == scroll to 640
+groupsticky offset 640 of 1188, visible 12 to 17, sticky, shows [c]@-64+44 [d]@0+44 d1@43 d2@83 d3@123 d4@163 d5@203 d6@243 [e]@272+44
+groupsticky == scroll to 5000
+groupsticky offset 1188 of 1188, visible 24 to 29, sticky, shows [e]@-36+44 e6@-17 [f]@12+44 f1@71 f2@111 f3@151 f4@191 f5@231 f6@271
+groupsticky == scroll to 560
+groupsticky offset 560 of 1188, visible 12 to 16, sticky, shows [b]@-32+44 b6@-13 [c]@16+44 [d]@64+44 d1@123 d2@163 d3@203 d4@243 d5@283
+groupsticky == scroll to 225
+groupsticky picture ready 225
+groupsticky offset 225 of 1188, visible 5 to 10, sticky, shows a5@-6 [a]@0+44 a6@34 [b]@63+44 b1@122 b2@162 b3@202 b4@242 b5@282
+groupsticky == scroll to 0
+groupsticky offset 0 of 1188, visible 0 to 5, sticky, shows [a]@0+44 a1@59 a2@99 a3@139 a4@179 a5@219 a6@259 [b]@288+44
+groupsticky == item 20 into view
+groupsticky offset 780 of 1188, visible 15 to 20, sticky, shows d3@-17 [d]@0+44 d4@23 d5@63 d6@103 [e]@132+44 e1@191 e2@231 e3@271
+groupsticky == item 8 into view, from below
+groupsticky offset 368 of 1188, visible 8 to 11, sticky, shows [b]@0+44 b2@19 b3@59 b4@99 b5@139 b6@179 [c]@208+44 [d]@256+44
+groupsticky == item 14 leading
+groupsticky offset 704 of 1188, visible 14 to 19, sticky, shows [d]@0+44 d2@19 d3@59 d4@99 d5@139 d6@179 [e]@208+44 e1@267
+groupsticky == item 6 leading, the first of its group
+groupsticky offset 288 of 1188, visible 6 to 11, sticky, shows [a]@-48+44 [b]@0+44 b1@59 b2@99 b3@139 b4@179 b5@219 b6@259 [c]@288+44
+groupsticky == item 29 into view, the last
+groupsticky offset 1188 of 1188, visible 24 to 29, sticky, shows [e]@-36+44 e6@-17 [f]@12+44 f1@71 f2@111 f3@151 f4@191 f5@231 f6@271
+groupsticky == item 0 into view
+groupsticky offset 0 of 1188, visible 0 to 5, sticky, shows [a]@0+44 a1@59 a2@99 a3@139 a4@179 a5@219 a6@259 [b]@288+44
+groupsticky == scroll to 0
+groupsticky offset 0 of 1188, visible 0 to 5, not sticky, shows [a]@0+44 a1@59 a2@99 a3@139 a4@179 a5@219 a6@259 [b]@288+44
+groupsticky == scroll to 15
+groupsticky offset 15 of 1188, visible 0 to 5, not sticky, shows [a]@-15+44 a1@44 a2@84 a3@124 a4@164 a5@204 a6@244 [b]@273+44
+groupsticky == scroll to 45
+groupsticky offset 45 of 1188, visible 0 to 6, not sticky, shows [a]@-45+44 a1@14 a2@54 a3@94 a4@134 a5@174 a6@214 [b]@243+44
+groupsticky == scroll to 150
+groupsticky offset 150 of 1188, visible 2 to 8, not sticky, shows a3@-11 a4@29 a5@69 a6@109 [b]@138+44 b1@197 b2@237 b3@277
+groupsticky == scroll to 210
+groupsticky offset 210 of 1188, visible 4 to 10, not sticky, shows a5@9 a6@49 [b]@78+44 b1@137 b2@177 b3@217 b4@257 b5@297
+groupsticky == scroll to 225
+groupsticky offset 225 of 1188, visible 4 to 10, not sticky, shows a5@-6 a6@34 [b]@63+44 b1@122 b2@162 b3@202 b4@242 b5@282
+groupsticky == scroll to 240
+groupsticky offset 240 of 1188, visible 4 to 11, not sticky, shows a6@19 [b]@48+44 b1@107 b2@147 b3@187 b4@227 b5@267
+groupsticky == scroll to 255
+groupsticky offset 255 of 1188, visible 5 to 11, not sticky, shows a6@4 [b]@33+44 b1@92 b2@132 b3@172 b4@212 b5@252 b6@292
+groupsticky == scroll to 270
+groupsticky offset 270 of 1188, visible 5 to 11, not sticky, shows a6@-11 [b]@18+44 b1@77 b2@117 b3@157 b4@197 b5@237 b6@277
+groupsticky == scroll to 285
+groupsticky offset 285 of 1188, visible 5 to 11, not sticky, shows [b]@3+44 b1@62 b2@102 b3@142 b4@182 b5@222 b6@262 [c]@291+44
+groupsticky == scroll to 300
+groupsticky offset 300 of 1188, visible 6 to 11, not sticky, shows [b]@-12+44 b1@47 b2@87 b3@127 b4@167 b5@207 b6@247 [c]@276+44
+groupsticky == scroll to 330
+groupsticky offset 330 of 1188, visible 6 to 11, not sticky, shows [b]@-42+44 b1@17 b2@57 b3@97 b4@137 b5@177 b6@217 [c]@246+44
+groupsticky == scroll to 500
+groupsticky offset 500 of 1188, visible 10 to 15, not sticky, shows b5@7 b6@47 [c]@76+44 [d]@124+44 d1@183 d2@223 d3@263
+groupsticky == scroll to 540
+groupsticky offset 540 of 1188, visible 11 to 16, not sticky, shows b6@7 [c]@36+44 [d]@84+44 d1@143 d2@183 d3@223 d4@263
+groupsticky == scroll to 560
+groupsticky offset 560 of 1188, visible 11 to 16, not sticky, shows b6@-13 [c]@16+44 [d]@64+44 d1@123 d2@163 d3@203 d4@243 d5@283
+groupsticky == scroll to 580
+groupsticky offset 580 of 1188, visible 12 to 17, not sticky, shows [c]@-4+44 [d]@44+44 d1@103 d2@143 d3@183 d4@223 d5@263
+groupsticky == scroll to 600
+groupsticky offset 600 of 1188, visible 12 to 17, not sticky, shows [c]@-24+44 [d]@24+44 d1@83 d2@123 d3@163 d4@203 d5@243 d6@283
+groupsticky == scroll to 640
+groupsticky offset 640 of 1188, visible 12 to 17, not sticky, shows [c]@-64+44 [d]@-16+44 d1@43 d2@83 d3@123 d4@163 d5@203 d6@243 [e]@272+44
+groupsticky == scroll to 5000
+groupsticky offset 1188 of 1188, visible 23 to 29, not sticky, shows e6@-17 [f]@12+44 f1@71 f2@111 f3@151 f4@191 f5@231 f6@271
+groupsticky == scroll to 560
+groupsticky offset 560 of 1188, visible 11 to 16, not sticky, shows b6@-13 [c]@16+44 [d]@64+44 d1@123 d2@163 d3@203 d4@243 d5@283
+groupsticky == scroll to 225
+groupsticky offset 225 of 1188, visible 4 to 10, not sticky, shows a5@-6 a6@34 [b]@63+44 b1@122 b2@162 b3@202 b4@242 b5@282
+groupsticky == scroll to 0
+groupsticky offset 0 of 1188, visible 0 to 5, not sticky, shows [a]@0+44 a1@59 a2@99 a3@139 a4@179 a5@219 a6@259 [b]@288+44
+groupsticky == item 20 into view
+groupsticky offset 780 of 1188, visible 14 to 20, not sticky, shows d3@-17 d4@23 d5@63 d6@103 [e]@132+44 e1@191 e2@231 e3@271
+groupsticky == item 8 into view, from below
+groupsticky offset 416 of 1188, visible 8 to 13, not sticky, shows b3@11 b4@51 b5@91 b6@131 [c]@160+44 [d]@208+44 d1@267
+groupsticky == item 14 leading
+groupsticky offset 752 of 1188, visible 14 to 20, not sticky, shows d3@11 d4@51 d5@91 d6@131 [e]@160+44 e1@219 e2@259 e3@299
+groupsticky == item 6 leading, the first of its group
+groupsticky offset 336 of 1188, visible 6 to 11, not sticky, shows [b]@-48+44 b1@11 b2@51 b3@91 b4@131 b5@171 b6@211 [c]@240+44 [d]@288+44
+groupsticky == item 29 into view, the last
+groupsticky offset 1188 of 1188, visible 23 to 29, not sticky, shows e6@-17 [f]@12+44 f1@71 f2@111 f3@151 f4@191 f5@231 f6@271
+groupsticky == item 0 into view
+groupsticky offset 48 of 1188, visible 0 to 6, not sticky, shows [a]@-48+44 a1@11 a2@51 a3@91 a4@131 a5@171 a6@211 [b]@240+44 b1@299
+groupsticky exit
+groupstickykeys header [a] by keyboard, offset 0, selected 0
+groupstickykeys input ready: Down Down Up Up Up Tab shift+Tab
+groupstickykeys item 0 a1 at 48 by keyboard, offset 0, selected 0
+groupstickykeys item 1 a2 at 88 by keyboard, offset 0, selected 1
+groupstickykeys item 0 a1 at 48 by keyboard, offset 0, selected 0
+groupstickykeys header [a] by keyboard, offset 0, selected 0
+groupstickykeys item 0 a1 at 48 by keyboard, offset 0, selected 0
+groupstickykeys exit
+groupstickyup header [a] by keyboard, offset 0, selected 0
+groupstickyup header [a] by keyboard, offset 240, selected 0
+groupstickyup item 10 b5 at 240 by keyboard, offset 256, selected 0
+groupstickyup input ready: Up Up Up Up Up Up Up Up
+groupstickyup item 9 b4 at 200 by keyboard, offset 256, selected 9
+groupstickyup item 8 b3 at 160 by keyboard, offset 256, selected 8
+groupstickyup item 7 b2 at 120 by keyboard, offset 256, selected 7
+groupstickyup item 6 b1 at 80 by keyboard, offset 256, selected 6
+groupstickyup header [b] by keyboard, offset 256, selected 6
+groupstickyup item 5 a6 at 48 by keyboard, offset 200, selected 5
+groupstickyup item 4 a5 at 48 by keyboard, offset 160, selected 4
+groupstickyup item 3 a4 at 48 by keyboard, offset 120, selected 3
+groupstickyup exit
+groupstickydown header [a] by keyboard, offset 0, selected 0
+groupstickydown header [a] by keyboard, offset 240, selected 0
+groupstickydown item 10 b5 at 240 by keyboard, offset 256, selected 0
+groupstickydown input ready: Down Down Down Down Down Up Up Up Up
+groupstickydown item 11 b6 at 240 by keyboard, offset 296, selected 11
+groupstickydown header [c] by keyboard, offset 340, selected 11
+groupstickydown header [d] by keyboard, offset 388, selected 11
+groupstickydown item 12 d1 at 240 by keyboard, offset 432, selected 12
+groupstickydown item 13 d2 at 240 by keyboard, offset 472, selected 13
+groupstickydown item 12 d1 at 200 by keyboard, offset 472, selected 12
+groupstickydown header [d] by keyboard, offset 472, selected 12
+groupstickydown header [c] by keyboard, offset 472, selected 12
+groupstickydown item 11 b6 at 64 by keyboard, offset 472, selected 11
+groupstickydown exit

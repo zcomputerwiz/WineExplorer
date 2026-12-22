@@ -67,8 +67,21 @@ view without a list, a source bound to the data context, an empty first group, a
 groups, the list's selection and the texts it shows, and from "three groups" on the rows marked as selected, at once ("now")
 and after the next layout ("then"). Windows 10 19045: `expected-windows-groups.txt` (the `groups` lines). The headers are in
 brackets; only the list of the first part has them. Compare the "then" lines: right after a change the list may show nothing
-on Wine. Differences there (x64 and x86 alike): no headers (KNOWN_BUGS BXAML-19), so the last rows of a longer list are
-shown too, and those listed at BXAML-13.
+on Wine. Differences there (x64 and x86 alike): those listed at BXAML-13 (and before the Uno.UI change for BXAML-19 no headers).
+
+## Sticky header sessions
+
+`StickyProbe.cpp`, a `ListView` of six groups (the third empty) made in code. With `LocalState\groupsticky.txt` it scrolls to a
+row of offsets and brings items into view, first with `AreStickyGroupHeadersEnabled` as it is (on), then off; each step
+logs the offset, the visible range the panel reports and the place of every header (`[a]@top+height`) and row text. At
+"picture ready" it waits 3 seconds. On Windows the header of the group at the top stays there until the next one pushes it
+out, and the rows are cut off at the end of its margin (its background is transparent). Compare the places without headers
+that are out of view: Windows keeps the one pushed out last.
+
+With `groupstickykeys.txt`, `groupstickyup.txt` or `groupstickydown.txt` keys come from outside after "input ready: KEYS"
+(1.5 s apart); the focused element, the offset and the selection are logged when they change. The headers are stops of
+the arrow keys, and the selection stays while one has the focus. Whether the first focus is "by keyboard" or "by pointer"
+follows the last input before the start. Windows 10 19045, all four: `expected-windows-sticky.txt`.
 
 ## Bound session
 
