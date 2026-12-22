@@ -11,7 +11,8 @@
 #                 NAME-bios, the chain's logon stages run on it:
 #                 run-chain.sh -j 1 --fws uefi NAME logon=safe,normal wayland
 #   --times N     N updates, each in a start of its own (default 2)
-#   --debs DIR    install the packages in DIR (dpkg -i, all in one call); without it the installed packages' postinst
+#   --debs DIR    install the packages in DIR (dpkg -i, all in one call; their version number does not change from batch
+#                 to batch, so for dpkg this is a reinstallation); without it the installed packages' postinst
 #                 scripts are run again ("configure"), which is what an update of the same version does
 #   --break-with SCRIPT   first run this setup-machine-root.sh --update once (an old one, to break the machine)
 #   --setup SCRIPT        put this setup-machine-root.sh on the machine before the updates (test it without packages)
@@ -141,7 +142,7 @@ for i in $(seq "$TIMES"); do
 [ "$N" = 1 ] || { check "restart_after_update_$((N - 1))" start; [ -z "$USERS" ] || user_check "restart_after_update_$((N - 1))"; }
 dpkg-query -W -f "packages before update $N: \${Package} \${Version}\n" wineexplorer wineexplorer-session
 export DEBIAN_FRONTEND=noninteractive; rc=0
-if [ -d /root/wex-test-debs ]; then dpkg -i /root/wex-test-debs/*.deb > /root/wex-test-update.log 2>&1 || rc=$?
+if [ -d /root/wex-test-debs ]; then dpkg --force-confold -i /root/wex-test-debs/*.deb > /root/wex-test-update.log 2>&1 || rc=$?
 else
     : > /root/wex-test-update.log
     for p in wineexplorer wineexplorer-session; do "/var/lib/dpkg/info/$p.postinst" configure "$(dpkg-query -W -f "\${Version}" $p)" >> /root/wex-test-update.log 2>&1 || rc=$?; done
