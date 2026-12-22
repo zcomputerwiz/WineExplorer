@@ -1,0 +1,95 @@
+#!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright 2026 WineExplorer contributors
+# lib-shell-kill.sh: sourced by x11-shell-kill.sh and by wayland-placement-cases.sh (CASE=shell-kill). Processes that end with
+# SIGKILL while they have the front (BINT-57, 2026-12-22):
+#   shell   the shell is killed and started again: the same wineserver, the taskbar is back, a program that ran all the time
+#           still takes keys. A version of the BINT-57 change crashed the wineserver here, and every program was gone.
+#   both    the program in front and the next one are killed together: the third program is in front, with the keyboard
+#   hung    the next program is stopped, the one in front killed, then the stopped one killed: the same
+# A round that could not be set up is a failure, never a skip, and shell_kill_rounds returns 0 only when every round ran.
+# The caller sets W (and is there), WINEPREFIX, OUT, TWOWIN (scripts/fs-twowin.c built), and defines
+#   ctl ARGS       wex-winctl
+#   sk_wine ARGS   runs a program in the session        sk_shell    starts the shell (returns at once)
+#   sk_key         types the letter a                   sk_click    clicks on fs-twowin's window "fs-other second" (800,450)
+
+sk_till() { local i; for i in $(seq "$1"); do eval "$2" && return 0; sleep 0.25; done; return 1; }   # sk_till TRIES COMMAND
+sk_front() { ctl tray-z | sed 's/^[^"]*//'; }
+sk_topmost() { ctl tray-z | awk '{print $2}'; }
+# sk_pids NAME ARGUMENT: this prefix's processes whose command line matches NAME and has an argument that matches ARGUMENT in full
+sk_pids() {
+    local p
+    for p in $(pgrep -f "$1"); do
+        [ "$p" != $$ ] && tr '\0' '\n' 2>/dev/null </proc/$p/environ | grep -qxF "WINEPREFIX=$WINEPREFIX" &&
+            tr '\0' '\n' 2>/dev/null </proc/$p/cmdline | grep -qix "$2" && echo "$p"
+    done
+}
+sk_server() {
+    local p
+    for p in $(pgrep -x wineserver); do
+        tr '\0' '\n' 2>/dev/null </proc/$p/environ | grep -qxF "WINEPREFIX=$WINEPREFIX" && echo "$p"
+    done
+}
+sk_keystats() {   # the keys the program with directory $1 has seen so far, "none" when it does not answer
+    local f=$1/keystats i
+    rm -f "$f"; touch "$f"   # the program takes the empty file away and writes a new one
+    for i in $(seq 100); do
+        [ -s "$f" ] && { sleep 0.1; echo "stats $(tr -d '\r' <"$f")"; rm -f "$f"; return; }
+        sleep 0.1
+    done
+    rm -f "$f"; echo none
+}
+sk_keys_arrive() {   # sk_keys_arrive DIR [COMMAND]: the program with directory DIR gets a typed key; COMMAND goes before each try
+    # three tries: the window is in front a moment before the display server gives it the keyboard, and a new shell may still
+    # be opening its windows. A later try is printed, so that a slow change does not go unseen.
+    local a b n
+    for n in 1 2 3; do
+        [ -z "$2" ] || { $2; sleep 1; }
+        a=$(sk_keystats "$1"); sk_key; sleep 0.8; b=$(sk_keystats "$1")
+        [ "$a" != none ] && [ "$b" != none ] && [ "$a" != "$b" ] && { [ $n = 1 ] || echo "NOTE keys arrived at try $n"; return 0; }
+        echo "INFO try $n: before '$a' after '$b', in front $(sk_front)"
+        sleep 1
+    done
+    return 1
+}
+sk_result() {   # sk_result LABEL WHY: a pass when WHY is empty
+    if [ -z "$2" ]; then echo "PASS $1"; SK_PASS=$((SK_PASS + 1)); else echo "FAIL $1:$2"; fi
+}
+sk_open_other() { mkdir -p "$SK_C"; sk_wine "Z:$TWOWIN" "Z:$SK_C" other >/dev/null 2>&1 & sk_till 60 'sk_front | grep -q "fs-other second"'; }
+
+shell_kill_rounds() {   # shell_kill_rounds SHELL_ROUNDS PROGRAM_ROUNDS
+    local r way why server now p a b want=$(($1 + 2 * $2))
+    SK_PASS=0 SK_C=$OUT/sk-other
+    server=$(sk_server)
+    [ "$(echo $server | wc -w)" = 1 ] || { echo "FAIL shell-kill: no single wineserver of this prefix at the start ($server)"; return 1; }
+    rm -rf "$SK_C"; sk_open_other || { echo "FAIL shell-kill: the program did not open"; return 1; }
+    for r in $(seq "$1"); do
+        why=""
+        p=$(sk_pids explorer.exe /shell)
+        [ -n "$p" ] && kill -9 $p || why=" no shell to kill"
+        sleep 1.5; now=$(sk_server); [ "$now" = "$server" ] || { why="$why the wineserver is another one ($server, now ${now:-none})"; server=$now; }
+        sk_shell; sk_till 120 '[ "$(sk_topmost)" = topmost ]' || why="$why no taskbar after the restart"
+        sleep 2; [ -n "$(sk_pids explorer.exe /shell)" ] || why="$why the shell is not running"
+        sk_keys_arrive "$SK_C" sk_click || why="$why the running program gets no keys (in front: $(sk_front))"
+        sk_result "shell-kill shell $r" "$why"
+    done
+    touch "$SK_C/quit"; sleep 1.5
+    for r in $(seq "$2"); do for way in both hung; do
+        why=""; a=$OUT/sk-front; rm -rf "$a" "$SK_C"; mkdir -p "$a"
+        sk_open_other || why=" the third program did not open"
+        sk_wine notepad.exe >/dev/null 2>&1 & sk_till 60 'sk_front | grep -q "Notepad"' || why="$why Notepad did not open"
+        sk_wine "Z:$TWOWIN" "Z:$a" >/dev/null 2>&1 & sk_till 60 'sk_front | grep -q "fs-twowin full"' || why="$why the full-screen program did not open"
+        touch "$a/solo"; sleep 1; touch "$a/full"; sleep 1
+        p=$(sk_pids fs-twowin "Z:$a"); b=$(sk_pids notepad.exe '.*notepad\.exe')
+        [ -n "$p" ] && [ -n "$b" ] && [ "$(sk_front)" = '"fs-twowin full"' ] || why="$why not set up (in front: $(sk_front))"
+        if [ $way = both ]; then kill -9 $p $b; else kill -STOP $b; sleep 0.3; kill -9 $p; sleep 1; kill -9 $b; fi
+        sk_till 12 'sk_front | grep -q "fs-other second"' || why="$why in front afterwards: $(sk_front)"
+        [ "$(sk_topmost)" = topmost ] || why="$why the taskbar is not back"
+        sk_keys_arrive "$SK_C" || why="$why the third program gets no keys"
+        now=$(sk_server); [ "$now" = "$server" ] || { why="$why the wineserver is another one ($server, now ${now:-none})"; server=$now; }
+        sk_result "shell-kill $way $r" "$why"
+        touch "$SK_C/quit"; sleep 1.5
+    done; done
+    echo "shell-kill: $SK_PASS of $want rounds passed"
+    [ "$want" -gt 0 ] && [ $SK_PASS = "$want" ]
+}

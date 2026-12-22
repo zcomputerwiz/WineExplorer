@@ -805,9 +805,9 @@ steps says PARTIAL and is the way to rerun what failed):
 | `static` | the python unittest files that need no build | the lists in the script |
 | `modules` | Wine tests on the batch build, both architectures, against the baseline file | `WEX_HARNESS_MODTESTS=auto\|all`, `WEX_HARNESS_JOBS` |
 | `appsvc` | app-service fixtures: broker, client, packaged, wexappx, XAML; the U1.1 fixture (`tests/uwp/u1_1/run-fixture.sh`, about 90 s) from `/root/u11-fx`, the unpacked tar of `make-fixture.ps1` on the host: made again after a change of `view.cpp`, `plm.cpp` or the launcher, else the step fails with "did not run" | |
-| `bint` | the Wayland frame rounding sweep (BINT-7) and its regression check | |
+| `bint` | the Wayland frame rounding sweep (BINT-7) and its regression check; `x11-shell-kill.sh`: the shell, and programs with the front, killed in the X11 session: same wineserver, a window in front that takes keys (BINT-57). Log `x11-shell-kill.log`, last line `PASS x11 shell-kill` | |
 | `x11fx` | the X11 composer's pixels against `/root/x11fx-golden`, 0 pixels of difference | `WEX_X11FX_BLESS=1` |
-| `wexcomp` | wexcomp's own tests at the commit REV pins | |
+| `wexcomp` | wexcomp's own tests at the commit REV pins, then the placement cases on that compositor, `CASE=shell-kill` among them (log `pc-shell-kill.log`) | |
 
 **Composition on (`mode1`), owner's decision 2026-12-18.** Composition is off by default, so the full run is mode0's.
 `auto` runs mode1 reduced only when every path the batch changes is on a short list of paths that cannot change what

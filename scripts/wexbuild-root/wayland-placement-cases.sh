@@ -10,6 +10,8 @@
 #             stays maximized and fills the output's width; restore at 150%: the restored window is at its 100% top
 #             left with 1.5 times its 100% size (its device-independent size kept); back to 100%: as at the start. Then
 #             the same the other way round: maximize at 150%, back to 100% while maximized, restore at 100%.
+#   CASE=shell-kill (OUTPUTS=1): the shell, and programs with the front, are killed: the same wineserver afterwards, and a window
+#     in front that takes keys (lib-shell-kill.sh; ROUNDS, default 5, and PROGRAM_ROUNDS, default 3).
 #   CASE=min  (minimize and restore on HEADLESS-1): minimize, restore: as at the start; maximize, minimize, restore: still
 #             maximized; restore: as at the start.
 #   CASE=dpimove: scripts/dpimove.c under Wine (DM), four awareness variants: completes, and the window is where it was put on monitor 2.
@@ -35,7 +37,7 @@ SELF_DIR=$(cd "$(dirname "$0")" && pwd)   # the script changes directory later
 TOOLS=${TOOLS:-$OUT/tools}
 CASE=${CASE:-max}
 # what a case cannot do without, unless the caller says otherwise
-case $CASE in dragback|unplug-last) OUTPUTS=${OUTPUTS:-1} ;; esac
+case $CASE in dragback|unplug-last|shell-kill) OUTPUTS=${OUTPUTS:-1} ;; esac
 case $CASE in unplug*) export WEX_LAB_OUTPUT_HOTPLUG=${WEX_LAB_OUTPUT_HOTPLUG:-1} ;; esac
 [ "$CASE" != unplug-cycles ] || COMP_ARGS=${COMP_ARGS:--V}   # it reads the zone counts of the log
 NAMES=${NAMES:-plain foot}
@@ -58,14 +60,14 @@ python3 -c 'import PIL' 2>/dev/null || { echo "refusing to run: python3 has no P
 [ -n "$CTL" ] || { build_pe wex-winctl; CTL=$TOOLS/wex-winctl.exe; }
 case $CASE in
 dpimove) [ -n "$DM" ] || { build_pe dpimove -mwindows; DM=$TOOLS/dpimove.exe; } ;;
-dragback|fstaskbar) [ -n "$VP" ] || { build_wl wex-vpointer wlr-virtual-pointer-unstable-v1 vp.h; VP=$TOOLS/wex-vpointer; } ;;
+dragback|fstaskbar|shell-kill) [ -n "$VP" ] || { build_wl wex-vpointer wlr-virtual-pointer-unstable-v1 vp.h; VP=$TOOLS/wex-vpointer; } ;;
 unplug-cycles) [ -n "$ZONE_CLIENT" ] || { build_wexcomp_client zone-cycles-client; ZONE_CLIENT=$TOOLS/zone-cycles-client; } ;;
 unplug-last) [ -n "$ZONE_ORPHAN_CLIENT" ] || { build_wexcomp_client zone-orphan-client; ZONE_ORPHAN_CLIENT=$TOOLS/zone-orphan-client; } ;;
 esac
 case $CASE in
-fs-table|alttab|alttab-real|desk-click|fstaskbar) build_pe fs-twowin -mconsole; TWOWIN=$TOOLS/fs-twowin.exe ;;
+fs-table|alttab|alttab-real|desk-click|fstaskbar|shell-kill) build_pe fs-twowin -mconsole; TWOWIN=$TOOLS/fs-twowin.exe ;;
 esac
-[ "$CASE" != alttab-real ] || build_wl vkey-client virtual-keyboard-unstable-v1 virtual-keyboard-unstable-v1-client-protocol.h -lxkbcommon
+case $CASE in alttab-real|shell-kill) build_wl vkey-client virtual-keyboard-unstable-v1 virtual-keyboard-unstable-v1-client-protocol.h -lxkbcommon ;; esac
 export WINEPREFIX   # the compositor has it too, so that stop_mine finds one left behind
 . "$SELF_DIR/lib-stop-mine.sh"; stop_mine; sleep 1
 mkdir -p "$R/cfg"
@@ -191,7 +193,14 @@ for name in $NAMES; do
     echo "$name at the start: bbox $first; $(ctl "$(title $name)" state)"
 done
 
-if [ "$CASE" = max ]; then
+if [ "$CASE" = shell-kill ]; then
+    . "$SELF_DIR/lib-shell-kill.sh"
+    sk_wine() { WAYLAND_DISPLAY=wayland-0 ./wine "$@"; }
+    sk_shell() { (WAYLAND_DISPLAY=wex-shell-0 WEX_WAYLAND_NATIVE_WINDOWS=1 timeout 900 ./wine explorer.exe /shell >>"$L" 2>&1 &); }
+    sk_key() { WAYLAND_DISPLAY=wayland-0 "$TOOLS/vkey-client" d30 u30 s300; }
+    sk_click() { WAYLAND_DISPLAY=wex-shell-0 "$VP" 1280 800 move 800 450 sleep 200 down sleep 100 up sleep 300 >/dev/null; }
+    shell_kill_rounds "${ROUNDS:-5}" "${PROGRAM_ROUNDS:-3}" || RC=1
+elif [ "$CASE" = max ]; then
     for name in $NAMES; do
         c=$(colour $name); t=$(title $name)
         # control: maximize and restore with no scale change
