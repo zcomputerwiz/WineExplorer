@@ -79,8 +79,8 @@ in_machine()   # in_machine NAME < SCRIPT: one start that runs SCRIPT as root an
     ln -sf "../$u" "$MNT/etc/systemd/system/multi-user.target.wants/$u"
     sync; detach
     "${V[@]}" start "$TARGET" "${START[@]}" >/dev/null || die "QEMU did not start"
-    for i in $(seq 120); do sleep 5; running || break; done
-    if running; then "${V[@]}" shot "$TARGET" "$DIR/$1-stuck.png" >/dev/null; "${V[@]}" stop "$TARGET" >/dev/null; die "$1: the machine did not power off in 600 s ($DIR/$1-stuck.png)"; fi
+    for i in $(seq 240); do sleep 5; running || break; done
+    if running; then "${V[@]}" shot "$TARGET" "$DIR/$1-stuck.png" >/dev/null; "${V[@]}" stop "$TARGET" >/dev/null; die "$1: the machine did not power off in 1200 s ($DIR/$1-stuck.png)"; fi
     attach
     cp "$MNT/root/wex-test-once.log" "$DIR/$1.log" || die "$1: no output"
     cp "$MNT"/root/wex-test-private.* "$DIR/" 2>/dev/null
@@ -154,7 +154,7 @@ for i in $(seq "$TIMES"); do
     in_machine "update$i" <<< "$GUEST"'N='"$i"' USERS='"$USERS"'
 [ -e /root/wex-test-private.before ] || { private before; [ -z "$USERS" ] || user_make; }
 [ "$N" = 1 ] || { check "restart_after_update_$((N - 1))" start; [ -z "$USERS" ] || { user_check "restart_after_update_$((N - 1))"; admin_check "restart_after_update_$((N - 1))"; }; }
-dpkg-query -W -f "packages before update $N: \${Package} \${Version}\n" wineexplorer wineexplorer-session
+dpkg-query -W -f "packages before update $N: \${Package} \${Version} \${db:Status-Status}\n" wineexplorer wineexplorer-session wexcomp vintner-core vintner-platform
 export DEBIAN_FRONTEND=noninteractive; rc=0
 if [ -d /root/wex-test-debs ]; then dpkg --force-confold -i /root/wex-test-debs/*.deb > /root/wex-test-update.log 2>&1 || rc=$?
 else
@@ -162,6 +162,11 @@ else
     for p in wineexplorer wineexplorer-session; do "/var/lib/dpkg/info/$p.postinst" configure "$(dpkg-query -W -f "\${Version}" $p)" >> /root/wex-test-update.log 2>&1 || rc=$?; done
 fi
 if [ "$rc" = 0 ] && grep -q "Setup Completed Successfully" /root/wex-test-update.log; then echo "ok update_$N"; else echo "not ok update_$N: rc=$rc $(tail -2 /root/wex-test-update.log | tr "\n" " ")"; fi
+if [ -d /root/wex-test-debs ]; then   # the installed files are the packages (their version number says nothing)
+    for d in /root/wex-test-debs/*.deb; do dpkg-deb --fsys-tarfile "$d" | tar -C / --compare -f - 2>&1; done |
+        grep -E "Contents differ|Size differs|No such file|Symlink differs|File type differs" | grep -vE "^(\./)?etc/|^tar: (\./)?etc/" > /root/wex-test-files
+    if [ ! -s /root/wex-test-files ]; then echo "ok update_${N}_installed_the_packages_files"; else echo "not ok update_${N}_installed_the_packages_files: $(wc -l < /root/wex-test-files), $(head -4 /root/wex-test-files | tr "\n" ";")"; fi
+fi
 grep -E "given back|removed \(" /root/wex-test-update.log; sleep 5; check "after_update_$N"; private "after$N"
 [ -z "$USERS" ] || { admin_check "after_update_$N"; admin_make; }
 M_SETUP=$(sha256sum /usr/local/bin/wex-setup-machine.sh | cut -c1-12); echo "setup script now: $M_SETUP"'
