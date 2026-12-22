@@ -11577,4 +11577,5 @@ Wine branch `claude/wayland-private-socket`; `dlls/winewayland.drv/{wayland.c,wa
   a `/`, an empty or too long one, the ordinary socket itself.
 - `wayland_zones_init`: the shared zone's value is named after the socket of the connection, not after `WAYLAND_DISPLAY`.
 - A program that is running before the shell keeps the ordinary socket, its frame and its second taskbar button.
+- Where every program runs elevated (the token says so), no program looks, and all of this stays as it was.
 - Without the shell nothing is published and nothing changes.
