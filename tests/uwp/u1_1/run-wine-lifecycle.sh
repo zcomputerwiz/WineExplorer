@@ -139,6 +139,34 @@ for arch in x64 x86; do
         grep -E '^INFO' "$out/$mode.txt" | tr -d '\r' | sed "s/^/$arch $mode /" >> "$results/observations.txt" || true
     fi
 
+    # settings shared by two processes of the package: A writes and waits, B writes, A writes again, a third reads
+    rm -f "$appdata"/view-settings*.txt
+    waitline() { local i; for i in $(seq 1 "$3"); do grep -q "^$2" "$1" 2>/dev/null && return 0; sleep 1; done; return 1; }
+    # A's launcher is not waited for: on Windows it returns only when A's wait is over, and B must run meanwhile
+    wine_run "$out/settingsa.log" "$u10/$arch/launcher.exe" "$family!ViewSettingsA" settingsa unused "$full" &
+    first=$!
+    if waitline "$appdata/view-settingsa.txt" WAITING 30; then
+        wine_run "$out/settingsb.log" "$u10/$arch/launcher.exe" "$family!ViewSettingsB" settingsb unused "$full" || true
+        waitline "$appdata/view-settingsb.txt" Uninitialize 30 || true
+    fi
+    waitline "$appdata/view-settingsa.txt" Uninitialize 45 || true
+    wait $first || true
+    wine_run "$out/settingsread.log" "$u10/$arch/launcher.exe" "$family!ViewSettingsRead" settingsread unused "$full" || true
+    waitline "$appdata/view-settingsread.txt" Uninitialize 30 || true
+    for mode in settingsa settingsb settingsread; do
+        file="$appdata/view-$mode.txt"
+        if [ ! -f "$file" ]; then note "$arch FAIL $mode (no output)"; overall=1; continue; fi
+        cp "$file" "$out/$mode.txt"
+        checks "$out/$mode.txt" > "$out/$mode-checks.txt" || true
+        expected "$u11/expected-$mode.txt" > "$out/expected-$mode.txt"
+        if grep -q '^Uninitialize' "$out/$mode.txt" && diff -u "$out/expected-$mode.txt" "$out/$mode-checks.txt" > "$out/$mode.diff"; then
+            note "$arch PASS $mode (all $(wc -l < "$out/expected-$mode.txt") checks)"
+        else
+            note "$arch FAIL $mode"; head -20 "$out/$mode.diff" >> "$results/summary.txt"; overall=1
+        fi
+        grep -E '^INFO' "$out/$mode.txt" | tr -d '\r' | sed "s/^/$arch $mode /" >> "$results/observations.txt" || true
+    done
+
     # presentation and input: the probe presents frames to its CoreWindow and records what arrives while inject.exe
     # moves the mouse, clicks, turns the wheel and types; suspend: suspend.exe minimizes the window and restores it
     # (needs the display: PRESENT=1, run under xvfb-run)

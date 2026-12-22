@@ -330,10 +330,10 @@ static void pkgapi_checks()
         LONG r = GetPackageApplicationIds(reference, &length, nullptr, &count);
         std::vector<BYTE> buffer(length ? length : 1);
         if (r == ERROR_INSUFFICIENT_BUFFER) r = GetPackageApplicationIds(reference, &length, buffer.data(), &count);
-        bool ids_ok = r == ERROR_SUCCESS && count == 9;
+        bool ids_ok = r == ERROR_SUCCESS && count == 12;
         std::vector<std::wstring> seen;
         for (UINT32 i = 0; ids_ok && i < count; ++i) seen.push_back(reinterpret_cast<PCWSTR *>(buffer.data())[i]);
-        for (wchar_t const *app : { L"View", L"ViewSta", L"ViewReturn", L"ViewPresent", L"ViewSuspend", L"ViewPkgapi", L"ViewAppdata", L"ViewStorage", L"ViewResources" })
+        for (wchar_t const *app : { L"View", L"ViewSta", L"ViewReturn", L"ViewPresent", L"ViewSuspend", L"ViewPkgapi", L"ViewAppdata", L"ViewStorage", L"ViewResources", L"ViewSettingsA", L"ViewSettingsB", L"ViewSettingsRead" })
             if (std::find(seen.begin(), seen.end(), family + L"!" + app) == seen.end()) ids_ok = false;
         check("application_ids_are_all_applications_of_the_package", ids_ok);
         length = 0; count = 0;
@@ -737,6 +737,117 @@ static void run_appdata()
         DeleteFileW(target_file.c_str());
         RemoveDirectoryW(target_dir.c_str());
     }
+    put("READY");
+    put("Uninitialize");
+}
+
+/* settingsa, settingsb, settingsread modes: three unattended processes sharing LocalSettings of this package.
+ * Process A clears the marker and the test keys, writes set_a, prints WAITING, and polls TemporaryFolder for
+ * settings_b_done. Process B checks set_a, writes set_b, and creates settings_b_done. Process A then inspects
+ * its held Values object and a freshly obtained Values object, writes set_a2 through the held object, and checks
+ * that set_b is still present. Finally, the reader checks all three values, tests replacing an Int32 value with a
+ * DateTime in key "when", verifies the other keys remain, and cleans up the test keys and marker file. */
+static void run_settings_a()
+{
+    using namespace Windows::Storage;
+    using namespace Windows::Foundation;
+    auto data = ApplicationData::Current();
+    std::wstring marker = std::wstring(data.TemporaryFolder().Path()) + L"\\settings_b_done";
+    if (exists_path(marker)) DeleteFileW(marker.c_str());
+
+    auto values = data.LocalSettings().Values();
+    for (wchar_t const *key : { L"set_a", L"set_a2", L"set_b", L"when" })
+        if (values.HasKey(key)) values.Remove(key);
+
+    values.Insert(L"set_a", PropertyValue::CreateInt32(1));
+    check("a_reads_its_own_value", values.HasKey(L"set_a") &&
+          unbox_value_or<int32_t>(values.TryLookup(L"set_a"), 0) == 1);
+
+    put("WAITING");
+    DWORD start = GetTickCount();
+    bool seen = exists_path(marker);
+    while (!seen && GetTickCount() - start < 30000)
+    {
+        Sleep(100);
+        seen = exists_path(marker);
+    }
+    info("marker seen: %d after %u ms", seen ? 1 : 0, (unsigned)(GetTickCount() - start));
+    check("a_was_signalled_by_b", seen);
+
+    bool held_has_b = values.HasKey(L"set_b");
+    auto fresh = data.LocalSettings().Values();
+    bool fresh_has_b = fresh.HasKey(L"set_b");
+    info("a's held Values has set_b: %d", held_has_b ? 1 : 0);
+    info("a's new Values has set_b: %d", fresh_has_b ? 1 : 0);
+    check("a_sees_b_value_through_new_values", fresh_has_b &&
+          unbox_value_or<int32_t>(fresh.TryLookup(L"set_b"), 0) == 1);
+
+    values.Insert(L"set_a2", PropertyValue::CreateInt32(2));
+    auto after = data.LocalSettings().Values();
+    check("a_still_sees_b_value_after_its_second_write", after.HasKey(L"set_b"));
+    put("READY");
+    put("Uninitialize");
+}
+
+static void run_settings_b()
+{
+    using namespace Windows::Storage;
+    using namespace Windows::Foundation;
+    auto data = ApplicationData::Current();
+    std::wstring marker = std::wstring(data.TemporaryFolder().Path()) + L"\\settings_b_done";
+    auto values = data.LocalSettings().Values();
+    bool has_a = values.HasKey(L"set_a");
+    info("b's Values has set_a: %d", has_a ? 1 : 0);
+    check("b_sees_a_value", has_a && unbox_value_or<int32_t>(values.TryLookup(L"set_a"), 0) == 1);
+
+    values.Insert(L"set_b", PropertyValue::CreateInt32(1));
+    check("b_reads_its_own_value", values.HasKey(L"set_b") &&
+          unbox_value_or<int32_t>(values.TryLookup(L"set_b"), 0) == 1);
+
+    HANDLE file = CreateFileW(marker.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (file != INVALID_HANDLE_VALUE) CloseHandle(file);
+    check("b_made_the_marker", exists_path(marker));
+    put("READY");
+    put("Uninitialize");
+}
+
+static void run_settings_read()
+{
+    using namespace Windows::Storage;
+    using namespace Windows::Foundation;
+    auto data = ApplicationData::Current();
+    std::wstring marker = std::wstring(data.TemporaryFolder().Path()) + L"\\settings_b_done";
+    auto values = data.LocalSettings().Values();
+    bool has_a = values.HasKey(L"set_a"), has_a2 = values.HasKey(L"set_a2"), has_b = values.HasKey(L"set_b");
+    info("reader: set_a %d, set_a2 %d, set_b %d", has_a ? 1 : 0, has_a2 ? 1 : 0, has_b ? 1 : 0);
+    check("reader_has_a_first_value", has_a && unbox_value_or<int32_t>(values.TryLookup(L"set_a"), 0) == 1);
+    check("reader_has_a_second_value", has_a2 && unbox_value_or<int32_t>(values.TryLookup(L"set_a2"), 0) == 2);
+    check("reader_has_b_value", has_b && unbox_value_or<int32_t>(values.TryLookup(L"set_b"), 0) == 1);
+
+    values.Insert(L"when", PropertyValue::CreateInt32(5));
+    int32_t hr = 0;
+    try { values.Insert(L"when", PropertyValue::CreateDateTime(winrt::clock::now())); }
+    catch (hresult_error const &e) { hr = e.code(); }
+    info("DateTime insert: 0x%08X", (unsigned)hr);
+
+    auto fresh = data.LocalSettings().Values();
+    bool has_when = fresh.HasKey(L"when");
+    int when_type = -1;
+    if (has_when)
+    {
+        auto obj = fresh.TryLookup(L"when");
+        auto prop = obj ? obj.try_as<IPropertyValue>() : nullptr;
+        if (prop) when_type = (int)prop.Type();
+    }
+    info("after the DateTime insert: when exists %d, type %d", has_when ? 1 : 0, when_type);
+    check("datetime_insert_succeeds", hr == 0);
+    check("datetime_value_is_stored", has_when && when_type == (int)PropertyType::DateTime);
+    check("datetime_insert_keeps_the_other_values",
+          fresh.HasKey(L"set_a") && fresh.HasKey(L"set_a2") && fresh.HasKey(L"set_b"));
+
+    for (wchar_t const *key : { L"set_a", L"set_a2", L"set_b", L"when" })
+        if (fresh.HasKey(key)) fresh.Remove(key);
+    if (exists_path(marker)) DeleteFileW(marker.c_str());
     put("READY");
     put("Uninitialize");
 }
@@ -2402,7 +2513,11 @@ int wmain(int argc, wchar_t **argv)
         std::wstring id = aumid.data();
         application_id = id.substr(id.find(L'!') + 1);
         mode = application_id == L"ViewSta" ? "sta" : application_id == L"ViewReturn" ? "return" :
-               application_id == L"ViewStorage" ? "storage" : application_id == L"ViewResources" ? "resources" : application_id == L"ViewAppdata" ? "appdata" : application_id == L"ViewPkgapi" ? "pkgapi" : application_id == L"ViewPresent" ? "present" : application_id == L"ViewSuspend" ? "suspend" : application_id == L"View" ? "positive" : "";
+               application_id == L"ViewStorage" ? "storage" : application_id == L"ViewResources" ? "resources" :
+               application_id == L"ViewSettingsA" ? "settingsa" : application_id == L"ViewSettingsB" ? "settingsb" :
+               application_id == L"ViewSettingsRead" ? "settingsread" : application_id == L"ViewAppdata" ? "appdata" :
+               application_id == L"ViewPkgapi" ? "pkgapi" : application_id == L"ViewPresent" ? "present" :
+               application_id == L"ViewSuspend" ? "suspend" : application_id == L"View" ? "positive" : "";
         wchar_t dir[MAX_PATH];
         if (mode.empty() || !GetEnvironmentVariableW(L"LOCALAPPDATA", dir, ARRAYSIZE(dir))) return 2;
         out = std::wstring(dir) + L"\\view-" + std::wstring(mode.begin(), mode.end()) + L".txt";
@@ -2428,10 +2543,20 @@ int wmain(int argc, wchar_t **argv)
         return failures ? 1 : 0;
     }
 
-    if (mode == "pkgapi" || mode == "appdata" || mode == "storage" || mode == "resources")
+    if (mode == "pkgapi" || mode == "appdata" || mode == "storage" || mode == "resources" ||
+        mode == "settingsa" || mode == "settingsb" || mode == "settingsread")
     {
         check("package_identity", !package_full_name.empty());
-        try { if (mode == "pkgapi") run_pkgapi(); else if (mode == "storage") run_storage(); else if (mode == "resources") run_resources(); else run_appdata(); }
+        try
+        {
+            if (mode == "pkgapi") run_pkgapi();
+            else if (mode == "storage") run_storage();
+            else if (mode == "resources") run_resources();
+            else if (mode == "settingsa") run_settings_a();
+            else if (mode == "settingsb") run_settings_b();
+            else if (mode == "settingsread") run_settings_read();
+            else run_appdata();
+        }
         catch (hresult_error const &e) { info("threw 0x%08X", (unsigned)e.code()); check("no_exception", false); put("READY"); put("Uninitialize"); }
         return 0;
     }

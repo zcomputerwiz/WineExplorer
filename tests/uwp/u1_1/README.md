@@ -128,6 +128,20 @@ x64 and x86). If the junction cannot be made the two checks are left out and the
 Covered: a mount-point junction only. Symbolic links to a folder or a file are not tested (Wine reports a Linux
 symbolic link to a folder as a reparse point too, by its code; no run).
 
+### Settings of two processes (measured on Windows, FAILS on Wine: BXAML-63)
+
+2026-12-21, applications `ViewSettingsA`, `ViewSettingsB` and `ViewSettingsRead` (`run-settings.ps1`; on Wine a part
+of `run-wine-lifecycle.sh`): A sets `set_a`, prints `WAITING` and waits for a marker file in `TempState`; B checks
+`set_a`, sets `set_b` and makes the marker; A looks for `set_b` and sets `set_a2` through the `Values` object it held
+from the start; the reader looks for all three, then replaces an `Int32` by a `DateTime`. A's launcher must not be
+waited for: `ActivateApplication` returns only when A's wait is over (a first run that waited measured nothing).
+
+* Windows 11 build 26300, x64 and x86: all 16 checks pass. A sees B's value at once, through the object it held and
+  through a new one; nothing is lost; the `DateTime` is stored (`PropertyType` 14).
+* Wine (modules of 5a46445f, x64 and x86): 6 checks fail. A never sees `set_b`, the reader finds it gone after A's
+  second write, the `DateTime` insert fails with E_INVALIDARG (the `Int32` stays). `KNOWN_BUGS.md` BXAML-63. Until
+  Wine is fixed the lifecycle run fails on these lists.
+
 ## StorageFolder, StorageFile and FileIO (U1.5, measured on Windows, passes on Wine)
 
 2026-11-13, application `ViewStorage` (run with `run-mode.ps1 -Mode storage`): 59 checks pass on Windows 11 (list in

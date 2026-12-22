@@ -35,6 +35,15 @@
     <Application Id="ViewResources" Executable="view.exe" EntryPoint="view.App">
       <uap:VisualElements DisplayName="WineExplorer U1.1 View (Resources)" Description="Package resource probe" BackgroundColor="transparent" Square150x150Logo="logo.png" Square44x44Logo="small.png" />
     </Application>
+    <Application Id="ViewSettingsA" Executable="view.exe" EntryPoint="view.App">
+      <uap:VisualElements DisplayName="WineExplorer U1.1 View (Settings A)" Description="Settings shared by two processes: first writer" BackgroundColor="transparent" Square150x150Logo="logo.png" Square44x44Logo="small.png" />
+    </Application>
+    <Application Id="ViewSettingsB" Executable="view.exe" EntryPoint="view.App">
+      <uap:VisualElements DisplayName="WineExplorer U1.1 View (Settings B)" Description="Settings shared by two processes: second writer" BackgroundColor="transparent" Square150x150Logo="logo.png" Square44x44Logo="small.png" />
+    </Application>
+    <Application Id="ViewSettingsRead" Executable="view.exe" EntryPoint="view.App">
+      <uap:VisualElements DisplayName="WineExplorer U1.1 View (Settings reader)" Description="Settings shared by two processes: reader" BackgroundColor="transparent" Square150x150Logo="logo.png" Square44x44Logo="small.png" />
+    </Application>
   </Applications>
   <Extensions>
     <Extension Category="windows.publisherCacheFolders">

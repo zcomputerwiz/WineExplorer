@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright 2026 WineExplorer contributors
+# The checks of view.exe application ViewSettingsA, the first writer of the settings test (Windows 11 build 26300, x64 and x86, 2026-12-21).
+PASS package_identity
+PASS a_reads_its_own_value
+PASS a_was_signalled_by_b
+PASS a_sees_b_value_through_new_values
+PASS a_still_sees_b_value_after_its_second_write
