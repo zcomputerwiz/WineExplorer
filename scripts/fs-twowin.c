@@ -5,7 +5,8 @@
  * while a window of the full-screen window's own thread is in front). Window "fs-twowin full" is a WS_POPUP over the whole
  * primary monitor, "fs-twowin second" a captioned window on the same thread. Commands are files in the directory named by
  * argv[1], each removed when taken: "second" gives the second window the foreground, "full" the full-screen one, "raise" sends it to the bottom and back to the top of the z-order (a restack as games do: HWND_TOP alone is no change to Wine when the window is on top), "caption" gives the full-screen window a caption in place (SetWindowLong + SWP_FRAMECHANGED, same rectangle), "shrink" makes
- * the full-screen window small (a caption-less 300x200 window), "kill" destroys it, "quit" ends the program.
+ * the full-screen window small (a caption-less 300x200 window), "kill" destroys it, "give" gives the ordinary
+ * window of the other program (started with "other") the foreground, "quit" ends the program.
  * Prints the thread of its console window (if any) next to its own thread. Build:
  *   x86_64-w64-mingw32-gcc -municode -mwindows -O2 -o fs-twowin.exe scripts/fs-twowin.c -luser32 -lgdi32 -lkernel32 */
 #include <windows.h>
@@ -109,6 +110,8 @@ int wmain( int argc, WCHAR **argv )
             }
             if (take( dir, L"uncover" ) && cover) { PostMessageW( cover, WM_CLOSE, 0, 0 ); SendMessageW( cover, WM_CLOSE, 0, 0 ); cover = NULL; }
         }
+        /* the program in front may always give it away; the other one asking for it itself is refused */
+        if (take( dir, L"give" )) SetForegroundWindow( FindWindowW( L"fs_twowin", L"fs-other second" ) );
         if (take( dir, L"solo" )) ShowWindow( second, SW_HIDE );   /* one visible top-level window left: Alt+Tab has two entries in all */
         if (take( dir, L"second" )) SetForegroundWindow( second );
         if (take( dir, L"full" )) SetForegroundWindow( full );
