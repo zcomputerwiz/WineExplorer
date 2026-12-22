@@ -210,6 +210,7 @@ s0_programs      s0_base            n   s0
 s0_service       s0_base            n   s0
 s0_stored_sd     s0_base            n   s0
 s0_owner_rights  s0_base,c5_build   n   s0
+s0_owner_runs    s0_base,c5_build   n   s0
 s0_bridge        s0_base            n   s0
 s0_xproc         s0_base            n   s0
 s0_reverse       s0_base,c4_build   n   s0
@@ -1015,8 +1016,24 @@ s0_start()   # [LOG]: session 0's stderr to LOG instead of session0.log (B244's 
     # S0_LAB_ENV: lab settings for this start only (e.g. WEX_X0LAB_MAX_SESSIONS=1, lab build)
     (cd / && runuser -u "$S0U" -- env -i WINEPREFIX="$M" HOME="$M" PATH=/usr/bin:/bin ${S0_LAB_ENV:-} \
         "$BUILD/server/wineserver" --session0 -f >>"$log" 2>&1 &)
-    local i; for i in $(seq 1 50); do [ -S "$S0RUN/session0" ] && pgrep -u "$S0U" -x wineserver >/dev/null && return 0; sleep 0.1; done
+    local i; for i in $(seq 1 50); do [ -S "$S0RUN/session0" ] && pgrep -u "$S0U" -x wineserver >/dev/null && { s0_recorded; return 0; }; sleep 0.1; done
     cat "$log" >&2; fail "session 0 did not start"
+}
+# The socket is there before the server has recorded the elevation switch it fixed (session0.elevation: value, pid, start
+# time); on a loaded machine the record is still the last session 0's for a moment, and root's switch step rightly does
+# nothing with that. On an installed machine systemd waits for READY=1, which comes after the record. Up to 10 s; a
+# section that keeps session 0 from writing it goes on without.
+s0_recorded()
+{
+    local i p rec st
+    for i in $(seq 1 100); do
+        p="$(pgrep -o -u "$S0U" -x wineserver || true)"
+        st="$(sed 's/^.*) //' "/proc/${p:-none}/stat" 2>/dev/null | cut -d' ' -f20 || true)"
+        rec="$(cut -d' ' -f2,3 "$M/session0.elevation" 2>/dev/null || true)"
+        [ -z "$p" ] || [ "$rec" != "$p $st" ] || return 0
+        sleep 0.1
+    done
+    echo "NOTE: session 0 ($p $st) has not recorded its elevation switch after 10 s (the record: ${rec:-none})"
 }
 s0_stop()
 {
@@ -5694,6 +5711,15 @@ msi_case c7_msi_per_machine_install_asks_once machine approve 0
 [ -f "$M/drive_c/Program Files (x86)/WexCallersmachine/hello.txt" ] || { find "$M/drive_c" -name hello.txt >&2; fail "the per-machine MSI did not install into Program Files"; }
 [ "$(el_fact "$EL/out.msi.act" elevation)" = 2 ] && [ "$(el_fact "$EL/out.msi.act" program_files)" = writable ] || { cat "$EL/out.msi.act" >&2; fail "the deferred custom action did not run elevated"; }
 ok c7_msi_per_machine_install_one_consent_and_the_deferred_action_is_elevated
+# the cached package, whose actions run at a repair or an uninstall, cannot be replaced by the user's other programs (T3 of
+# docs/ELEVATED_FILE_OWNERSHIP.md)
+MSC="$(ls -t "$M"/drive_c/windows/Installer/*.msi | head -1)"; MSCSUM="$(sha256sum < "$MSC")"
+[ "$(stat -c %U:%G "$MSC")" = "$ADMINS_USER:$GRP" ] || fail "the cached package is $(stat -c %U:%G:%a "$MSC")"
+as_wine "$ADM" cmd.exe /c "copy /y $(winpath "$MS/peruser.msi") C:\\windows\\Installer\\${MSC##*/}" >/dev/null || true
+run_as "$ADM" cp -f "$MS/peruser.msi" "$MSC" 2>/dev/null || true
+[ "$(sha256sum < "$MSC")" = "$MSCSUM" ] || fail "a limited program replaced the cached package"
+! run_as "$ADM" sh -c "echo bad >> '$M/drive_c/Program Files (x86)/WexCallersmachine/hello.txt'" 2>/dev/null || fail "the user can change what the MSI installed"
+ok c7_msi_the_cached_package_cannot_be_replaced
 msi_case c7_msi_per_machine_cancel_is_user_exit machine cancel 1602
 ok c7_msi_per_machine_cancel_returns_error_install_userexit
 # a per-user install does not elevate and asks nothing. It does not complete either while elevation is enforced: opening the
@@ -8397,6 +8423,45 @@ ok b292_restrictive_descriptors_are_kept_and_the_files_stay_locked
 ok b292_interrupted_changes_are_finished_by_the_next_read_back
 ok bxsrv3_a_folder_its_owner_cannot_list_passes_on_its_entries
 true; ); section_leave $?; fi
+if section s0_owner_runs; then set +e; ( section_enter
+# Who runs an installed program after a limited program of the same user tried to replace it (T3 of
+# docs/ELEVATED_FILE_OWNERSHIP.md, BXSRV-25): session 0 as SYSTEM, an administrator elevated, another user. Before that
+# change the first two ran the replacement.
+for l in original changed; do
+    x86_64-w64-mingw32-gcc -O2 -Wall -DLABEL="\"$l\"" -o "$ROOT/probes/who_$l.exe" "$SRC/scripts/elevated_files_probe.c" -ladvapi32 || fail "cannot build the probe"
+done
+chmod 755 "$ROOT"/probes/who_*.exe
+WHO="$ROOT/who"; rm -rf "$WHO"; install -d -m 1777 "$WHO"; WD="$M/drive_c/ProgramData/WexOwnerRuns"; rm -rf "$WD"
+ran() { local i; for i in $(seq 40); do [ -s "$WHO/$1" ] && break; sleep 0.5; done; tr -d '\r' < "$WHO/$1" 2>/dev/null; }
+el_up "$ADM"
+el_cmd s0_owner_runs_install "$ADM" "mkdir C:\\ProgramData\\WexOwnerRuns & copy /y $(winpath "$ROOT/probes/who_original.exe") C:\\ProgramData\\WexOwnerRuns\\prog.exe"
+[ "$(stat -c %U:%G:%a "$WD/prog.exe")" = "$ADMINS_USER:$GRP:775" ] || fail "the program is $(stat -c %U:%G:%a "$WD/prog.exe")"
+s0_wine sc create WexOwnerRuns binPath= "C:\\ProgramData\\WexOwnerRuns\\prog.exe who $(winpath "$WHO/service1")" >/dev/null || fail "cannot create the service"
+s0_wine sc start WexOwnerRuns >/dev/null 2>&1 || true
+[[ "$(ran service1)" == "program=original user=S-1-5-18 session=0" ]] || fail "control: the service ran as [$(ran service1)]"
+# every way a limited program of the installing user has
+run_as "$ADM" cp "$ROOT/probes/who_changed.exe" "/home/$ADM/wexel/changed.exe"
+as_wine "$ADM" cmd.exe /c "copy /y Z:\\home\\$ADM\\wexel\\changed.exe C:\\ProgramData\\WexOwnerRuns\\prog.exe" >/dev/null || true
+as_wine "$ADM" cmd.exe /c "move /y Z:\\home\\$ADM\\wexel\\changed.exe C:\\ProgramData\\WexOwnerRuns\\prog.exe" >/dev/null || true
+as_wine "$ADM" cmd.exe /c "ren C:\\ProgramData\\WexOwnerRuns old" >/dev/null || true
+run_as "$ADM" cp -f "$ROOT/probes/who_changed.exe" "$WD/prog.exe" 2>/dev/null || true
+run_as "$ADM" mv -f "$WD" "$M/drive_c/ProgramData/old" 2>/dev/null || true
+cmp -s "$WD/prog.exe" "$ROOT/probes/who_original.exe" || fail "a limited program replaced it: $(ls -la "$WD" 2>&1)"
+s0_wine sc delete WexOwnerRuns >/dev/null 2>&1 || true
+s0_wine sc create WexOwnerRuns2 binPath= "C:\\ProgramData\\WexOwnerRuns\\prog.exe who $(winpath "$WHO/service2")" >/dev/null || fail "cannot create the second service"
+s0_wine sc start WexOwnerRuns2 >/dev/null 2>&1 || true
+[[ "$(ran service2)" == "program=original user=S-1-5-18 session=0" ]] || fail "session 0 ran [$(ran service2)]"
+s0_wine sc delete WexOwnerRuns2 >/dev/null 2>&1 || true
+el_cmd s0_owner_runs_elevated "$ADM" "C:\\ProgramData\\WexOwnerRuns\\prog.exe who $(winpath "$WHO/elevated")"
+[[ "$(ran elevated)" == "program=original "* ]] || fail "the elevated start ran [$(ran elevated)]"
+el_down "$ADM"
+as_wine "$STD" 'C:\ProgramData\WexOwnerRuns\prog.exe' who "$(winpath "$WHO/other")" >/dev/null || true
+[[ "$(ran other)" == "program=original "* ]] || fail "the other user ran [$(ran other)]"
+kill_servers
+rm -rf "$WD" "$WHO"
+ok st_an_installed_program_stays_the_one_that_session0_elevated_and_other_users_run
+true; ); section_leave $?; fi
+
 if section s0_owner_rights; then set +e; ( section_enter
 # B300 (docs/OWNER_RIGHTS_FILES.md): the owner of a file may always read and set its descriptor, whatever the DACL says,
 # and gets nothing else by it. The probe's rows are compared with those of Windows 11, for READ_CONTROL, WRITE_DAC and both

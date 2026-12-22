@@ -16,12 +16,17 @@
  *   clean DIR NAME         an elevated uninstall in a sticky folder: opens and removes a user's file
  *   many DIR N             makes N files
  *   move FROM TO           moves a file
+ *   who FILE               writes which build it is (LABEL, given to the compiler), its user and session: also as a service
  * One line "NAME=ERROR" for each step, 0 is done.
  */
 #include <windows.h>
 #include <aclapi.h>
 #include <sddl.h>
 #include <stdio.h>
+
+#ifndef LABEL
+#define LABEL "original"
+#endif
 
 static char dir[MAX_PATH];
 
@@ -229,6 +234,22 @@ int main( int argc, char **argv )
         printf( "many_ms=%lu\n", GetTickCount() - start );
     }
     else if (!strcmp( argv[1], "move" ) && argc == 4) say( "move", MoveFileA( argv[2], argv[3] ));
+    else if (!strcmp( argv[1], "who" ))
+    {
+        BYTE buf[256];
+        DWORD len, session = 0;
+        char *sid = NULL;
+        HANDLE token;
+        FILE *f;
+
+        if (!(f = fopen( argv[2], "w" ))) return 1;
+        ProcessIdToSessionId( GetCurrentProcessId(), &session );
+        if (OpenProcessToken( GetCurrentProcess(), TOKEN_QUERY, &token ) &&
+            GetTokenInformation( token, TokenUser, buf, sizeof(buf), &len ))
+            ConvertSidToStringSidA( ((TOKEN_USER *)buf)->User.Sid, &sid );
+        fprintf( f, "program=%s user=%s session=%lu\n", LABEL, sid ? sid : "?", session );
+        fclose( f );
+    }
     else return 2;
     return 0;
 }

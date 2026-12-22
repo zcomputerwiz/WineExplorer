@@ -11576,3 +11576,18 @@ Design: `docs/ELEVATED_FILE_OWNERSHIP.md`. No file of stock Wine changes in step
     and `dlls/ntdll/unix/sysrun.c` (`sysrun_server_ok`).
   - `server/sysrun.c` (`sysrun_init`): makes the user the effective uid first thing; a server with the system group but
     without the account, or with a second uid that the launcher did not give, ends with a message.
+- Step 3, the files. Everything below happens only for a client of the system role in a folder of the machine root;
+  without the launcher nothing changes.
+  - `server/sysrun.c`, `sysrun.h`: `sysrun_open`, `sysrun_mkdir` make what is new with the file system uid of `admins_user`;
+    what is there is opened without `O_CREAT`. A file that only that owner may open is opened again as it. `sysrun_unlink`,
+    `sysrun_rmdir`, `sysrun_rename` and a delete on close (`server/fd.c`, `unlink_closed_fd`) work in sticky folders.
+  - `server/file.c`: `sysrun_fchmod` acts as the owner and never sets a setuid bit, nor a setgid bit on a file; `create_file`
+    gives a new entry the whole mode of its descriptor, which the parent's default ACL had cut; `sd_system_group_mode`: ACEs for
+    Users, Authenticated Users, Interactive and Everyone give the others' bits; `sd_set_inherited_users`: what is made
+    later in such a folder, through its default ACL.
+  - `server/protocol.def`, `set_owned_file_info` (new), and `dlls/ntdll/unix/file.c` (`NtSetInformationFile`,
+    `FileBasicInformation`): times and attributes of such a file, asked of the server after `EPERM`, for elevated programs only.
+  - `dlls/ntdll/unix/file.c` (`check_cow_break_symlink`, `create_cow_file`): the copy that replaces a linked DLL of Wine's is
+    made by the server for an elevated program.
+  - `server/token.c` (`security_unix_uid_to_sid`): that account is Administrators.
+  - `server/fd.c` (`set_fd_name`): a file of the user's own that an elevated program moves or links there is named in the log.
