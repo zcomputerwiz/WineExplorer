@@ -223,7 +223,7 @@ Q1's proposal (anyone adds, only the owner removes) is what Windows does.
   **Modes that somebody chose stay**: the pass sets modes only on what it makes itself and removes setuid and setgid from files.
   - **Users' own files (C7a).** The pass runs at every package update. It takes a desktop user's file only when the folder it is in
     is not writable by others. In the shared folders, and in folders open to Users, a file stays its maker's.
-    **Today it takes them (measured, BXSRV-26):** a user's letter in Shared Documents became `root:wexsys` 0664; the user could then
+    **Today it takes them (measured, BXSRV-27):** a user's letter in Shared Documents became `root:wexsys` 0664; the user could then
     neither change nor delete it. This is repaired here, in the same pass.
   - The pass's last check (nothing but root's may remain) becomes: root, `wexadmins`, session 0's account, or a user's file in a folder
     that others may write.
@@ -240,7 +240,10 @@ Q1's proposal (anyone adds, only the owner removes) is what Windows does.
   | `wex-session0-switch.sh` | the machine root's folder, `/run`, `/etc` | no change |
   | `wex-s0-run.c`, `check_binary` | Wine's loader and programs in `/usr/local` | no change |
   | `wexhost/lease.c:315` | the image an administrator approves: another's file that the user cannot write needs no lease | right as it is, and now true for installed programs too |
-- **C8. The packages:** the account (`sysusers`), the launcher's capability.
+- **C8. The packages and Setup.** The setup script makes the account and sets the capability; `libcap2-bin` is a dependency. The launcher
+  is not in the image: Setup's graphical phase installs it on the disk (`wex-setup-machine.sh`), and a package update does it
+  again. The text phase has its own copy routine (`textsetup/screens.c`), which lost file capabilities; it now keeps them.
+  `session0-guest.sh` checks the launcher's rights and the user's server on the installed machine.
 - **C9. Texts that become untrue** when this ships: the comment at `is_cached_package` (`dlls/msi/package.c`), point 15 of
   `MSI_NOIMPERSONATE_SYSTEM.md` and the known limit in the MSI host's STOCK_CHANGES entry.
 - `OWNER_RIGHTS_FILES.md` R4 (a limited program may read and change the permissions of a file that an elevated one locked) is closed by
@@ -291,6 +294,24 @@ user's program makes is the user's: as on Windows. What is open is who may add f
   files, and only a file's owner (or an elevated program, C4) removes it, which is what Windows does (measured, section 4);
 - in `ProgramData` itself: `2775` from `setup-machine-root.sh` (read, not measured), so a limited program cannot add to it at all.
   On Windows it can (measured). That is BWO-2, which waits for the owner. The two should be one answer.
+
+- **Which folders become open:** `ProgramData` itself, and a folder made without a descriptor of its own **in an open folder**. A folder in a
+  closed one stays closed, as an inherited descriptor would have it: so a program's folder in the common Start Menu never opens.
+- **Planting** (the Orchestrator's note): whoever makes a name in an open folder first owns it, as on Windows. So everything of ours has
+  to lie in a folder that setup makes in advance and keeps closed. That is `ProgramData\Microsoft` and `ProgramData\WineExplorer`; setup
+  makes both today (`ensure_common_shell_dirs`), 2775, and they stay so. By reading (a search for the folder's name and its CSIDL in
+  both trees):
+
+  | Who | Folder below `ProgramData` | Covered |
+  |---|---|---|
+  | Wine's server, `kernelbase`, the app service broker (trust it), `wexappx`, `wex-components.py` (write it) | `WineExplorer\appx-catalog` | made by setup |
+  | The shell: common Start Menu, Startup, Templates | `Microsoft\Windows\...` | made by setup |
+  | The start menu reads the user's picture | `Microsoft\User Account Pictures` | not made, but in a closed folder |
+  | Session 0's service manager and wexhost | none of their own. `services.exe` starts a service's program from anywhere in `ProgramData` when its registration names it, and compares the file with the one that session 0 named | the registration is an administrator's |
+  | Office (ClickToRun, its licensing store), Edge's updater | `Microsoft\...`, made by their own installers | in a closed folder |
+
+  An installer or service of somebody else that makes its folder directly in `ProgramData` is exposed, as on Windows.
+- `wex-components.py` (`machine_open_dir`) refuses a folder that others may write: it must accept `ProgramData` itself when that is sticky.
 
 ## 8. Files already installed
 
@@ -363,5 +384,6 @@ in one batch with it.
 - Draft 2 (62f851f6), Session 0 reviewer, 2026-12-22: step 2 GO with S2-1 to S2-4 (section 9). Before step 3: C3a, C6a, C7a, C7b and N4,
   now in the text. N1 as proposed; one hit from a common installer is enough to ship the copy. Hint: `kernelbase` already copies when a
   rename answers `STATUS_NOT_SAME_DEVICE`; callers without `MOVEFILE_COPY_ALLOWED` have to be looked at.
-- Orchestrator, 2026-12-22: to be built first of all, and the MSI host's batch waits. N1: rather take ownership, by a fresh copy; Q1:
-  the same rule by creator.
+- Orchestrator, 2026-12-22: to be built first of all, and the MSI host's batch waits. After the measurement on Windows: N1 as the
+  reviewer has it (log first). Q1 goes to the owner with BWO-2, with the recommendation "as on Windows"; steps 2 and 3 do not wait for it.
+  Two notes: planting in `ProgramData` (Q1), and whether Setup's copy keeps the capability (C8).
