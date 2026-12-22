@@ -293,20 +293,39 @@ static void use_token(const char *what, HANDLE token)
     printf("%s prot=0x%lx unprot=0x%lx match=%d\n", what, err, uerr, match);
 }
 
+/* the token of the first session that has a user. Session numbers are not reused while session 0 runs, so they can be any */
+static HANDLE session_user_token(void)
+{
+    WTS_SESSION_INFOA *info = NULL;
+    HANDLE token = NULL;
+    DWORD i, count = 0;
+
+    if (!WTSEnumerateSessionsA(WTS_CURRENT_SERVER_HANDLE, 0, 1, &info, &count))
+    {
+        printf("FAIL cannot list the sessions %lu\n", GetLastError());
+        return NULL;
+    }
+    for (i = 0; i < count && !token; i++)
+        if (info[i].SessionId && WTSQueryUserToken(info[i].SessionId, &token)) fprintf(stderr, "session %lu\n", info[i].SessionId);
+    if (!token)
+    {
+        printf("FAIL no session's user token %lu, sessions:", GetLastError());
+        for (i = 0; i < count; i++) printf(" %lu", info[i].SessionId);
+        printf("\n");
+    }
+    WTSFreeMemory(info);
+    return token;
+}
+
 /* session 0: keep a session user's token, and use it each time the file FOLDER\\step1, step2, ... appears */
 static int held(const char *folder, int steps)
 {
     HANDLE token = NULL;
     char path[MAX_PATH], what[16];
-    DWORD session, start;
+    DWORD start;
     int i;
 
-    for (session = 1; session < 64 && !WTSQueryUserToken(session, &token); session++) ;
-    if (!token)
-    {
-        printf("FAIL no session's user token %lu\n", GetLastError());
-        return 1;
-    }
+    if (!(token = session_user_token())) return 1;
     use_token("step0", token);
     fflush(stdout);
     for (i = 1; i <= steps; i++)
@@ -332,15 +351,10 @@ static int tokens(void)
         TOKEN_DEFAULT_DACL *, TOKEN_SOURCE *);
     create_token_t create = (create_token_t)(void *)GetProcAddress(GetModuleHandleA("ntdll.dll"), "NtCreateToken");
     HANDLE token = NULL, copy;
-    DWORD session, size;
+    DWORD size;
     BYTE buf[256], gbuf[4096];
 
-    for (session = 1; session < 64 && !WTSQueryUserToken(session, &token); session++) ;
-    if (!token)
-    {
-        printf("FAIL no session's user token %lu\n", GetLastError());
-        return 1;
-    }
+    if (!(token = session_user_token())) return 1;
     use_token("session", token);
     if (DuplicateTokenEx(token, MAXIMUM_ALLOWED, NULL, SecurityImpersonation, TokenImpersonation, &copy))
     {

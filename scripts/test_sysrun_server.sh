@@ -8405,7 +8405,7 @@ pl_set() { printf '%s:%s\n' "$STD" "$1" | chpasswd || plfail "s0_dpapi_logon: ch
 pl_logon() { printf '%s\n' "$1" | unshare -m sh -c 'mount --bind "$0/pam.d" /etc/pam.d && exec pamtester login "$1" authenticate open_session' "$PWD_DIR" "$STD" >"$ROOT/pl.out" 2>&1 || { tail -2 "$ROOT/pl.out" >&2; plfail "s0_dpapi_logon: the logon failed"; }; }
 pl_logoff() { "$PWD_DIR/wex-protect-revoke" "$STD_ID" || plfail "s0_dpapi_logon: the logoff step"; }
 pl_file() { setpriv --reuid "$STD_ID" --regid "$(id -g "$STD")" --clear-groups "$PWD_DIR/test-keyring" "$STD_SID" "$DPH/$STD_SID" 2>&1; }
-dp_user() { wine_as "$STD" "$DPD/dpapi64.exe" "$@" 2>/dev/null | tr -d '\r'; }
+dpl_user() { wine_as "$STD" "$DPD/dpapi64.exe" "$@" 2>/dev/null | tr -d '\r'; }
 dp_blob() { sed -n 's/^prot=0x0 blob=\([0-9a-f]*\)$/\1/p' <<<"$1"; }
 pl_is() { grep -Eq "$2" <<<"$3" || { echo "$3" >&2; pl_file >&2; plfail "$1"; }; ok "$1"; }
 kill_servers; rm -rf "$DPH"; "$PWD_DIR/wex-protect-revoke" "$STD_ID"
@@ -8413,34 +8413,34 @@ el_up "$STD"
 PA="$(pl_pw)"; PB="$(pl_pw)"; pl_set "$PA"
 
 # a program first, then the logon: the module reads the file that Wine's server made, and binds its secret to the password
-U0="$(dp_blob "$(dp_user prot user)")"; [ -n "$U0" ] || plfail "s0_dpapi_logon: no blob before a logon"
+U0="$(dp_blob "$(dpl_user prot user)")"; [ -n "$U0" ] || plfail "s0_dpapi_logon: no blob before a logon"
 pl_logon "$PA"; pl_is dpl_the_module_opens_the_servers_file '^record=0 open=yes .*file.*password|^record=0 open=yes password.*file' "$(pl_file)"
 pl_logon "$PA"; pl_is dpl_the_second_logon_leaves_the_password_only '^record=0 open=yes password$' "$(pl_file)"
-pl_is dpl_an_older_blob_opens_with_the_key_from_the_logon '^unprot=0x0 match=1$' "$(dp_user unprot "$U0")"
-U1="$(dp_blob "$(dp_user prot user)")"; [ -n "$U1" ] || plfail "s0_dpapi_logon: no blob after a logon"
-KU="$(dp_user userkeyset make | sed -n 's/.* pub=//p')"; [ -n "$KU" ] || plfail "s0_dpapi_logon: no user key set"
+pl_is dpl_an_older_blob_opens_with_the_key_from_the_logon '^unprot=0x0 match=1$' "$(dpl_user unprot "$U0")"
+U1="$(dp_blob "$(dpl_user prot user)")"; [ -n "$U1" ] || plfail "s0_dpapi_logon: no blob after a logon"
+KU="$(dpl_user userkeyset make | sed -n 's/.* pub=//p')"; [ -n "$KU" ] || plfail "s0_dpapi_logon: no user key set"
 
 # after the logoff step the keys are closed: Windows' errors (measurements 4 and 8), and a stored key pair stays
 pl_logoff
-pl_is dpl_closed_keys_protect_nothing '^prot=0x5$' "$(dp_user prot user)"
-pl_is dpl_closed_keys_unprotect_nothing '^unprot=0x8009000b$' "$(dp_user unprot "$U1")"
-pl_is dpl_a_closed_user_key_is_not_replaced '^acquire=0x0 get=0x8009000b gen=0x8009000b$' "$(dp_user userkeyset use)"
+pl_is dpl_closed_keys_protect_nothing '^prot=0x5$' "$(dpl_user prot user)"
+pl_is dpl_closed_keys_unprotect_nothing '^unprot=0x8009000b$' "$(dpl_user unprot "$U1")"
+pl_is dpl_a_closed_user_key_is_not_replaced '^acquire=0x0 get=0x8009000b gen=0x8009000b$' "$(dpl_user userkeyset use)"
 pl_logon "$PA"
-pl_is dpl_the_next_logon_opens_them_again '^unprot=0x0 match=1$' "$(dp_user unprot "$U1")"
-[ "$(dp_user userkeyset show | sed -n 's/.* pub=//p')" = "$KU" ] || plfail dpl_the_user_key_is_still_there
+pl_is dpl_the_next_logon_opens_them_again '^unprot=0x0 match=1$' "$(dpl_user unprot "$U1")"
+[ "$(dpl_user userkeyset show | sed -n 's/.* pub=//p')" = "$KU" ] || plfail dpl_the_user_key_is_still_there
 ok dpl_the_user_key_is_still_there
 
 # an administrator's reset, and the old password back (measurements 8 and 9)
 pl_logoff; pl_set "$PB"; pl_logon "$PB"
-pl_is dpl_after_a_reset_older_blobs_are_closed '^unprot=0x8009000b$' "$(dp_user unprot "$U1")"
-U2="$(dp_blob "$(dp_user prot user)")"; [ -n "$U2" ] || plfail dpl_after_a_reset_new_blobs_work
-pl_is dpl_after_a_reset_new_blobs_work '^unprot=0x0 match=1$' "$(dp_user unprot "$U2")"
+pl_is dpl_after_a_reset_older_blobs_are_closed '^unprot=0x8009000b$' "$(dpl_user unprot "$U1")"
+U2="$(dp_blob "$(dpl_user prot user)")"; [ -n "$U2" ] || plfail dpl_after_a_reset_new_blobs_work
+pl_is dpl_after_a_reset_new_blobs_work '^unprot=0x0 match=1$' "$(dpl_user unprot "$U2")"
 pl_logoff; pl_set "$PA"; pl_logon "$PA"
-pl_is dpl_the_old_password_back_opens_the_older_blobs '^unprot=0x0 match=1$' "$(dp_user unprot "$U1")"
-pl_is dpl_and_not_the_resets '^unprot=0x8009000b$' "$(dp_user unprot "$U2")"
+pl_is dpl_the_old_password_back_opens_the_older_blobs '^unprot=0x0 match=1$' "$(dpl_user unprot "$U1")"
+pl_is dpl_and_not_the_resets '^unprot=0x8009000b$' "$(dpl_user unprot "$U2")"
 pl_logoff; pl_logon "$PA"
-pl_is dpl_and_again_at_the_logon_after_it '^unprot=0x0 match=1$' "$(dp_user unprot "$U1")"
-dp_user userkeyset del >/dev/null
+pl_is dpl_and_again_at_the_logon_after_it '^unprot=0x0 match=1$' "$(dpl_user unprot "$U1")"
+dpl_user userkeyset del >/dev/null
 
 # session 0 with the user's token while the user's server answers nothing, answers again, and is gone
 rm -f "$DPD"/step*; s0_wine "$DPD/dpapi64.exe" held 'C:\ProgramData\wexdpapi' 3 > "$ROOT/dpl-held.out" 2>&1 & HELD=$!
@@ -8462,9 +8462,9 @@ wait $HELD 2>/dev/null; rm -f "$DPD"/step*
 kill_servers; el_up "$STD"; pl_logoff; rm -f "$DPH"/S-*
 as_wine "$STD" cmd.exe /c exit >/dev/null
 ( exec 9<"$DPH"; flock 9; sleep 6 ) & LOCKER=$!; sleep 0.3
-pl_is dpl_a_lock_held_too_long_is_busy '^prot=0xaa$' "$(dp_user prot user)"
+pl_is dpl_a_lock_held_too_long_is_busy '^prot=0xaa$' "$(dpl_user prot user)"
 wait $LOCKER
-pl_is dpl_and_the_next_call_makes_the_key '^prot=0x0 blob=' "$(dp_user prot user)"
+pl_is dpl_and_the_next_call_makes_the_key '^prot=0x0 blob=' "$(dpl_user prot user)"
 pl_done
 kill_servers
 true; ); section_leave $?; fi
