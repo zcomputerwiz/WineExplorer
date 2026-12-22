@@ -709,6 +709,13 @@ if [ "${WEX_SYSRUN_ENABLE:-1}" != "0" ]; then
         fi
         admins_uid="$(awk -F: -v name="$ADMINS_USER" '$1 == name { print $3; exit }' /etc/passwd)"
         [ -n "$admins_uid" ] && [ "$admins_uid" != 0 ] || die "the account $ADMINS_USER is not usable"
+        # an account of that name that was there before may be a person's
+        case "$(awk -F: -v name="$ADMINS_USER" '$1 == name { print $7; exit }' /etc/passwd)" in
+            */nologin|*/false) ;;
+            *) die "the account $ADMINS_USER has a login shell: it is somebody's account, not the system's" ;;
+        esac
+        uid_min="$(awk '$1 == "UID_MIN" { print $2; exit }' /etc/login.defs 2>/dev/null)"
+        [ "$admins_uid" -lt "${uid_min:-1000}" ] || die "the account $ADMINS_USER ($admins_uid) is not a system account"
         [ "$(awk -F: -v uid="$admins_uid" '$3 == uid' /etc/passwd | wc -l)" = 1 ] ||
             die "another account has the user id of $ADMINS_USER ($admins_uid)"
         install -d -m 0755 -o root -g root -- "$SYSRUN_DIR" "$(dirname -- "$SYSRUN_CONF")"

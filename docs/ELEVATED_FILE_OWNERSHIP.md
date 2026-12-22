@@ -2,9 +2,9 @@
 
 # Files that an elevated program makes belong to Administrators (BXSRV-25)
 
-Status: design draft 2, 2026-12-22. The Session 0 reviewer gave the direction and step 1 a GO on draft 1 and asked for seven
-changes (R1 to R7), which are in here. Then the Orchestrator. No product code is built; prototypes and measurements ran on
-wexgpo2 (section 4). The MSI host's batch (B108) waits for this.
+Status, 2026-12-22: step 1 is done; step 2 is built on `claude/bxsrv25-step2` and read by the Session 0 reviewer, whose final GO
+waits for the logons on an installed machine. Steps 3 to 5 are not built. The Orchestrator agrees with draft 2; Q1 is with
+the owner. The MSI host's batch (B108) waits for this.
 
 ## 1. The problem
 
@@ -360,7 +360,8 @@ in one batch with it.
   user's.
 - **T16,** the setup pass run again: T1, T4 and T12 still pass; a user's file in Shared Documents and in a folder open to
   Users is still theirs; local policy is still written.
-- **T17,** the launcher: neither a user nor a user's server can change it; without its capability no server starts.
+- **T17,** the launcher: neither a user nor a user's server can change it; without its capability no server **of the system role** starts.
+  Wine then starts an ordinary one, as after every refusal of the launcher; the reason is in the session's log and in the journal.
 - **T18,** no request sets a setuid or setgid bit on a file.
 
 ## 11. Rejected
@@ -384,6 +385,9 @@ in one batch with it.
 - Draft 2 (62f851f6), Session 0 reviewer, 2026-12-22: step 2 GO with S2-1 to S2-4 (section 9). Before step 3: C3a, C6a, C7a, C7b and N4,
   now in the text. N1 as proposed; one hit from a common installer is enough to ship the copy. Hint: `kernelbase` already copies when a
   rename answers `STATUS_NOT_SAME_DEVICE`; callers without `MOVEFILE_COPY_ALLOWED` have to be looked at.
+- Step 2 (Wine edd0c8e9, WE ee3bae9e), Session 0 reviewer, 2026-12-22: S2-1 to S2-4 met, nothing that blocks. Four small points, taken up:
+  the launcher's refusal is logged, session 0 says when `admins_user` names no account, setup refuses a person's account
+  of that name, this status. Step 3 may be written on top, and is not merged before step 2's final GO.
 - Orchestrator, 2026-12-22: to be built first of all, and the MSI host's batch waits. After the measurement on Windows: N1 as the
   reviewer has it (log first). Q1 goes to the owner with BWO-2, with the recommendation "as on Windows"; steps 2 and 3 do not wait for it.
   Two notes: planting in `ProgramData` (Q1), and whether Setup's copy keeps the capability (C8).

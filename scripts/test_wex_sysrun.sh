@@ -571,6 +571,13 @@ setup_run || fail "setup failed"
 grep -qx "admins_user=$ADMU" "$S/etc/sysrun.conf" || fail "default setup: no admins_user in sysrun.conf"
 [ -f "$S/etc/sysrun.conf" ] || fail "default setup: no sysrun.conf"
 ok setup_installs_launcher_by_default
+# an account that is a person's: a login shell, or a uid of the people's range
+! setup_run WEX_ADMINS_USER="$USR2" || fail "setup took an account with a login shell"
+usermod -s /usr/sbin/nologin "$USR2"
+! setup_run WEX_ADMINS_USER="$USR2" || fail "setup took an account outside the system range"
+usermod -s /bin/bash "$USR2"
+grep -qx "admins_user=$ADMU" "$S/etc/sysrun.conf" || fail "a refused setup changed sysrun.conf"
+ok setup_refuses_a_persons_account
 rm -rf "$S/lib" "$S/etc"
 setup_run WEX_SYSRUN_ENABLE=0 || fail "setup with WEX_SYSRUN_ENABLE=0 failed"
 [ ! -e "$S/lib/wex-sysrun" ] && [ ! -e "$S/etc/sysrun.conf" ] || fail "WEX_SYSRUN_ENABLE=0 still installed the launcher"

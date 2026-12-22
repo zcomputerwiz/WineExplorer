@@ -75,6 +75,7 @@
 #include <sys/syscall.h>
 #include <sys/types.h>
 #include <sys/wait.h>
+#include <syslog.h>
 #include <unistd.h>
 #include "../../wine/include/wine/wex_sysrun_conf.h"
 #include "../../wine/include/wine/wex_sysrun_peer.h"
@@ -106,8 +107,16 @@ static gid_t sys_gid = (gid_t)-1;
 /* The account of what elevated programs make in the machine root, (uid_t)-1 when the configuration names none. */
 static uid_t admins_uid = (uid_t)-1;
 
+/* Set once no capability is left, and only for the server: Wine then starts an ordinary server without the system role,
+ * so the session half works and the reason would be on the first program's stderr alone. No refusal of this mode
+ * prints anything that the caller chose. */
+static int log_refusals;
+
 static void refuse(const char *what, const char *path)
 {
+    if (log_refusals)
+        syslog(LOG_AUTH | LOG_ERR, "refused to start the Wine server of uid %u: %s%s%s", (unsigned int)getuid(), what,
+               path ? ": " : "", path ? path : "");
     fprintf(stderr, "wex-sysrun: refused: %s%s%s\n", what, path ? ": " : "", path ? path : "");
     exit(EXIT_REFUSED);
 }
@@ -642,6 +651,11 @@ int main(int argc, char **argv)
     if (admins_uid == uid) refuse("the invoking user is the account of elevated programs' files", NULL);
     if (server_mode && have_capability && admins_uid != (uid_t)-1) take_saved_uid(uid);
     drop_capabilities();
+    if (server_mode)
+    {
+        openlog("wex-sysrun", LOG_PID, LOG_AUTH);
+        log_refusals = 1;
+    }
     if (getresuid(&ruid, &euid, &suid)) refuse("getresuid failed", NULL);
     if (getresgid(&rgid, &egid, &sgid)) refuse("getresgid failed", NULL);
     read_config(&cfg);
