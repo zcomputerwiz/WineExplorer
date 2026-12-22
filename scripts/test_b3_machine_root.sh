@@ -279,7 +279,8 @@ fi
 grep -q "dedicated system group" /tmp/b3-sudo-$$.log || fail "sudo refusal has the wrong reason"
 echo "b3_sudo_group_refused=PASS"
 # Root's whole-tree chown, chmod and setfacl act on inodes: a second name (hard link) of a file outside the machine root,
-# planted in a shared folder, goes before anything is changed, and the outside file keeps its owner, mode and ACL; two
+# planted in a closed folder, goes before anything is changed, and the outside file keeps its owner, mode and ACL; in a
+# folder open to users a user's file stays theirs and is not changed, so it keeps all its names (BXSRV-25, C7a); two
 # names of one file that are both inside stay; a symbolic link's target is not touched; such a name at the top (where
 # the hives are) refuses the setup.
 HLO=/tmp/b3-hlo-$$; HLS=/tmp/b3-hls-$$; HLP=/tmp/b3-hlp-$$; DINI=/tmp/b3-dini-$$
@@ -289,15 +290,17 @@ mkdir -p "$FIX2/drive_c/users/Public/Documents"; chmod 1777 "$FIX2/drive_c/users
 ln "$HLO" "$FIX2/drive_c/users/Public/Documents/planted.txt"
 # a name ending in a space (the earlier scan lost it and removed nothing), and a dangling link where the setup creates
 # desktop.ini (root's write must not create the link's target)
-ln "$HLP" "$FIX2/drive_c/users/Public/Documents/secret "
+ln "$HLP" "$FIX2/drive_c/windows/secret "; ln "$HLP" "$FIX2/drive_c/windows/planted.txt"
 rm -f "$FIX2/drive_c/users/Public/Documents/desktop.ini"; ln -s "$DINI" "$FIX2/drive_c/users/Public/Documents/desktop.ini"
 printf dll > "$FIX2/drive_c/windows/system32/a.dll"; ln "$FIX2/drive_c/windows/system32/a.dll" "$FIX2/drive_c/windows/b.dll"
 ln -s "$HLS" "$FIX2/drive_c/windows/outside.txt"
 run_setup2 --update >/tmp/b3-hl-$$.log 2>&1 || { cat /tmp/b3-hl-$$.log; fail "the run with planted links failed"; }
-[ ! -e "$FIX2/drive_c/users/Public/Documents/planted.txt" ] || fail "a second name of an outside file stayed"
-grep -q "removed (a second name of a file outside the machine root): .*planted.txt" /tmp/b3-hl-$$.log ||
+[ "$(stat -c '%h' "$FIX2/drive_c/users/Public/Documents/planted.txt" 2>&1)" = 2 ] || fail "a user's file in a shared folder lost a name"
+rm -f "$FIX2/drive_c/users/Public/Documents/planted.txt"
+[ ! -e "$FIX2/drive_c/windows/planted.txt" ] || fail "a second name of an outside file stayed"
+grep -q "removed (a second name of a file outside the machine root): .*windows/planted.txt" /tmp/b3-hl-$$.log ||
     fail "the removal was not reported"
-[ ! -e "$FIX2/drive_c/users/Public/Documents/secret " ] || fail "a second name ending in a space stayed"
+[ ! -e "$FIX2/drive_c/windows/secret " ] || fail "a second name ending in a space stayed"
 for f in "$HLO" "$HLS" "$HLP"; do
     [ "$(stat -c '%U:%G:%a' "$f")" = "$OUT_USER:root:600" ] || fail "the outside file $f became $(stat -c '%U:%G:%a' "$f")"
     ! getfacl -p "$f" 2>/dev/null | grep -q "^group:$GROUP2" || fail "the outside file $f got an ACL entry"
