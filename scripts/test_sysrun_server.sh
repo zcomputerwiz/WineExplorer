@@ -195,6 +195,7 @@ c7_policy0       c4_build           n   c7
 c7_shexec        c7_build,c5_build  n   c7
 c7_installers    c5_build           n   c7
 c7_msi           c5_build           n   c7
+c7_owner         c5_build           n   c7
 c7_s4            c5_build           n   c7
 c7_s2            c5_build           n   c7
 c7_s3            c5_build           n   c7
@@ -5819,6 +5820,120 @@ as_wine()   # user args: a Wine program of a user's own (limited) session, outpu
     local u="$1"; shift
     wine_as "$u" "$@" 2>/dev/null | tr -d '\r'
 }
+
+if section c7_owner; then set +e; ( section_enter
+# What an elevated program makes in the machine root belongs to the account of admins_user (docs/ELEVATED_FILE_OWNERSHIP.md,
+# BXSRV-25; T1 to T14 there), so that no other program of the user can change it.
+for a in 64:x86_64 32:i686; do
+    "${a#*:}-w64-mingw32-gcc" -O2 -Wall -o "$ROOT/probes/ownprobe${a%:*}.exe" "$SRC/scripts/elevated_files_probe.c" -ladvapi32 || fail "cannot build the probe"
+done
+chmod 0755 "$ROOT"/probes/ownprobe*.exe
+OWN="$ROOT/own"; rm -rf "$OWN"; install -d -m 1777 "$OWN"; PD="$M/drive_c/ProgramData"
+ids() { stat -c '%U:%G:%a' "$1" 2>&1; }
+want_ids() { [ "$(ids "$1")" = "$2" ] || { ls -laR "$PD"/WexOwner* >&2; fail "$3: $1 is $(ids "$1"), want $2"; }; }
+el_own()   # el_own NAME USER ARCH ARGS...: the probe elevated; its lines in $OWN/NAME.txt
+{
+    local n="$1" u="$2" a="$3"; shift 3
+    el_cmd "c7_owner_$n" "$u" "$(winpath "$ROOT/probes/ownprobe$a.exe") $* > $(winpath "$OWN/$n.txt")"
+    tr -d '\r' < "$OWN/$n.txt" > "$OWN/$n"
+}
+lim_own() { local n="$1" u="$2" a="$3"; shift 3; as_wine "$u" "$ROOT/probes/ownprobe$a.exe" "$@" > "$OWN/$n"; }
+all_are()   # all_are NAME ERROR: every step of a run ended with this error, and there were some
+{
+    grep -q = "$OWN/$1" && ! grep -vE "^owner_|_ms=|=$2\$" "$OWN/$1" | grep -q . || { cat "$OWN/$1" >&2; fail "$1: not every step gave $2"; }
+}
+rm -rf "$PD"/WexOwner*
+for a in 64 32; do
+    W="C:\\ProgramData\\WexOwner$a"; L="$PD/WexOwner$a"
+    el_up "$ADM"
+    el_own install$a "$ADM" $a install "$W" "Z:\\home\\$ADM\\wexel\\own$a.txt"
+    all_are install$a 0
+    grep -qx 'owner_app=S-1-5-32-544' "$OWN/install$a" && grep -qx 'owner_folder=S-1-5-32-544' "$OWN/install$a" &&
+        ! grep -qx 'owner_own=S-1-5-32-544' "$OWN/install$a" || { cat "$OWN/install$a" >&2; fail "the owners as programs see them"; }
+    want_ids "$L" "$ADMINS_USER:$GRP:2775" install; want_ids "$L/app.txt" "$ADMINS_USER:$GRP:664" install
+    want_ids "$L/prog.exe" "$ADMINS_USER:$GRP:775" install; want_ids "$L/always.txt" "$ADMINS_USER:$GRP:664" install
+    want_ids "$L/ro.txt" "$ADMINS_USER:$GRP:444" install; want_ids "$L/locked" "$ADMINS_USER:$GRP:2770" install
+    want_ids "$L/locked/key.txt" "$ADMINS_USER:$GRP:660" install; want_ids "$L/later.txt" "$ADMINS_USER:$GRP:660" install
+    want_ids "$L/open" "$ADMINS_USER:$GRP:2777" install; want_ids "$L/open/admin.txt" "$ADMINS_USER:$GRP:666" install
+    want_ids "$L/open2" "$ADMINS_USER:$GRP:2777" install
+    [ "$(stat -c %U "/home/$ADM/wexel/own$a.txt")" = "$ADM" ] || fail "an elevated program's file in the user's own folder is $(ids "/home/$ADM/wexel/own$a.txt")"
+    ok c7_owner_install_is_administrators_$a
+    # the same user, not elevated: Windows programs, and a Linux one
+    lim_own attack$a "$ADM" $a attack "$W"; all_are attack$a 5
+    for f in app.txt prog.exe later.txt locked/key.txt; do
+        ! run_as "$ADM" sh -c "echo bad >> '$L/$f'" 2>/dev/null || fail "a Linux program of the user wrote $f"
+        ! run_as "$ADM" chmod 666 "$L/$f" 2>/dev/null || fail "a Linux program of the user changed the mode of $f"
+    done
+    ! run_as "$ADM" sh -c "rm -f '$L/app.txt' || mv '$L/app.txt' '$L/x'" 2>/dev/null; [ "$(cat "$L/app.txt")" = app ] || fail "app.txt changed"
+    ok c7_owner_the_users_other_programs_cannot_change_it_$a
+    lim_own shared1$a "$ADM" $a shared "$W\\open" "adm.txt" admin.txt; all_are shared1$a 0
+    el_own use$a "$ADM" $a use "$W"; all_are use$a 0
+    want_ids "$L/app.txt" "$ADMINS_USER:$GRP:664" use; want_ids "$L/locked/key.txt" "$ADMINS_USER:$GRP:660" use
+    ok c7_owner_elevated_programs_change_it_times_and_attributes_too_$a
+    el_down "$ADM"
+    el_up "$CAR"; el_own second$a "$CAR" $a use "$W"; all_are second$a 0; el_down "$CAR"
+    ok c7_owner_another_administrator_changes_it_$a
+    # a folder that the installer opened to Users: every user makes files, and changes the others'
+    el_up "$STD"
+    lim_own shared2$a "$STD" $a shared "$W\\open" "std.txt" adm.txt; all_are shared2$a 0
+    lim_own shared3$a "$STD" $a shared "$W\\open2" "std.txt" ../open/admin.txt; all_are shared3$a 0
+    lim_own attack_std$a "$STD" $a attack "$W"; all_are attack_std$a 5
+    [ "$(stat -c %U "$L/open/std.txt")" = "$STD" ] || fail "a user's file in an open folder is $(ids "$L/open/std.txt")"
+    as_wine "$STD" cmd.exe /c "echo letter> C:\\users\\Public\\Documents\\wexletter$a.txt" >/dev/null
+    want_ids "$M/drive_c/users/Public/Documents" "$ADMINS_USER:$GRP:1777" "shared documents"
+    [ "$(stat -c %U "$M/drive_c/users/Public/Documents/wexletter$a.txt")" = "$STD" ] || fail "the letter's owner"
+    el_down "$STD"
+    ok c7_owner_a_folder_opened_to_users_is_every_users_$a
+    # a sticky folder: an elevated program opens (OPEN_ALWAYS) and removes another user's file
+    el_up "$ADM"
+    el_own clean$a "$ADM" $a clean 'C:\users\Public\Documents' wexletter$a.txt; all_are clean$a 0
+    [ ! -e "$M/drive_c/users/Public/Documents/wexletter$a.txt" ] || fail "the letter is still there"
+    ok c7_owner_elevated_program_cleans_a_sticky_folder_$a
+    # a file moved from the user's own folder stays the user's, as on Windows (N1); the log names it
+    run_as "$ADM" sh -c "echo mine > '/home/$ADM/wexel/move$a.txt'"
+    el_own move$a "$ADM" $a move "Z:\\home\\$ADM\\wexel\\move$a.txt" "$W\\moved.txt"; all_are move$a 0
+    echo "moved file: $(ids "$L/moved.txt")"
+    el_down "$ADM"
+done
+# not for a moment the user's: each new file is looked at as it appears
+el_up "$ADM"; install -d -m 2775 -o "$ADMINS_USER" -g "$GRP" "$PD/WexOwnerMany"
+cat > "$ROOT/watch_owner.py" <<'EOF'
+import collections, ctypes, os, select, struct, sys
+libc = ctypes.CDLL(None, use_errno=True)
+fd = libc.inotify_init1(os.O_NONBLOCK)
+assert libc.inotify_add_watch(fd, sys.argv[1].encode(), 0x100) >= 0   # IN_CREATE
+print('ready', flush=True)
+seen = collections.Counter()
+while select.select([fd], [], [], 20)[0]:
+    data = os.read(fd, 65536)
+    while data:
+        length = struct.unpack('iIII', data[:16])[3]
+        name = data[16:16 + length].rstrip(b'\0'); data = data[16 + length:]
+        try: seen[os.stat(os.path.join(sys.argv[1].encode(), name)).st_uid] += 1
+        except FileNotFoundError: seen['gone'] += 1
+    if sum(seen.values()) >= int(sys.argv[2]): break
+print(dict(seen))
+EOF
+python3 -I "$ROOT/watch_owner.py" "$PD/WexOwnerMany" 1000 > "$OWN/watch" & WATCH=$!
+for i in $(seq 50); do grep -q ready "$OWN/watch" && break; sleep 0.1; done
+el_own many "$ADM" 64 many 'C:\ProgramData\WexOwnerMany' 1000; all_are many 0
+wait "$WATCH"; grep -qx "{$ADMINS_UID: 1000}" "$OWN/watch" || { cat "$OWN/watch" >&2; fail "a new file had another owner than $ADMINS_UID"; }
+echo "1000 files: $(grep many_ms "$OWN/many")"
+ok c7_owner_never_the_users_for_a_moment
+# a DLL of Wine's in system32, a link to the installed one, replaced by an elevated program (copy-on-write, C6a)
+COWT="$(find "$BUILD/dlls/version" -name version.dll -path '*x86_64*' | head -1)"; [ -n "$COWT" ] || fail "no DLL to link to"
+ln -sfn "$COWT" "$M/drive_c/windows/system32/wexcow.dll"; COWSUM="$(sha256sum < "$COWT")"
+el_cmd c7_owner_cow "$ADM" 'echo bad>> C:\windows\system32\wexcow.dll'
+[ ! -L "$M/drive_c/windows/system32/wexcow.dll" ] || fail "the DLL is still a link"
+[ "$(stat -c %U:%G "$M/drive_c/windows/system32/wexcow.dll")" = "$ADMINS_USER:$GRP" ] && [ "$(sha256sum < "$COWT")" = "$COWSUM" ] &&
+    [ "$(stat -c %s "$M/drive_c/windows/system32/wexcow.dll")" -gt "$(stat -c %s "$COWT")" ] ||
+    fail "a replaced DLL is $(ids "$M/drive_c/windows/system32/wexcow.dll")"
+! run_as "$ADM" sh -c "echo bad >> '$M/drive_c/windows/system32/wexcow.dll'" 2>/dev/null || fail "the user can change a replaced DLL"
+rm -f "$M/drive_c/windows/system32/wexcow.dll"
+ok c7_owner_a_replaced_dll_is_administrators
+el_down "$ADM"
+rm -rf "$PD"/WexOwner* "$OWN"
+true; ); section_leave $?; fi
 
 if section c7_s4; then set +e; ( section_enter
 # S4 Case 5: the administrator's own session installs a shared tool; a standard user runs it and cannot write

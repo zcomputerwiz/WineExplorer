@@ -1,0 +1,230 @@
+/*
+ * Files that elevated programs make in the machine root (docs/ELEVATED_FILE_OWNERSHIP.md, BXSRV-25): what the maker and
+ * what others may do with them. Used by section c7_owner of scripts/test_sysrun_server.sh.
+ *
+ * SPDX-License-Identifier: GPL-2.0-or-later
+ * Copyright 2026 WineExplorer contributors
+ *
+ * This program is free software; you can redistribute it and/or modify it under the terms of the GNU General Public
+ * License as published by the Free Software Foundation; either version 2 of the License, or (at your option) any later
+ * version. It is distributed WITHOUT ANY WARRANTY; see the GNU General Public License for more details.
+ *
+ *   install DIR OWN        as an installer: files, folders and descriptors below DIR, and a file OWN of the user's own
+ *   use DIR                an elevated program later, also another administrator's: everything on what install made
+ *   attack DIR             a limited program: everything it must not be able to do
+ *   shared DIR NAME OTHER  a user in the folder that install opened to Users: makes NAME, changes OTHER
+ *   clean DIR NAME         an elevated uninstall in a sticky folder: opens and removes a user's file
+ *   many DIR N             makes N files
+ *   move FROM TO           moves a file
+ * One line "NAME=ERROR" for each step, 0 is done.
+ */
+#include <windows.h>
+#include <aclapi.h>
+#include <sddl.h>
+#include <stdio.h>
+
+static char dir[MAX_PATH];
+
+static const char *in( const char *name )
+{
+    static char path[4][MAX_PATH];
+    static int i;
+
+    i = (i + 1) % 4;
+    snprintf( path[i], MAX_PATH, "%s\\%s", dir, name );
+    return path[i];
+}
+
+static void say( const char *name, BOOL ok )
+{
+    printf( "%s=%lu\n", name, ok ? 0 : GetLastError() );
+}
+
+static BOOL opened( HANDLE h )
+{
+    if (h == INVALID_HANDLE_VALUE) return FALSE;  /* closing it would succeed: it is the current process's handle */
+    CloseHandle( h );
+    return TRUE;
+}
+
+static BOOL put( const char *path, const char *text, DWORD disposition, const char *sddl )
+{
+    SECURITY_ATTRIBUTES sa = { sizeof(sa) };
+    DWORD n, err;
+    HANDLE h;
+    BOOL ok;
+
+    if (sddl && !ConvertStringSecurityDescriptorToSecurityDescriptorA( sddl, 1, &sa.lpSecurityDescriptor, NULL )) return FALSE;
+    h = CreateFileA( path, GENERIC_WRITE, FILE_SHARE_READ, sddl ? &sa : NULL, disposition, 0, NULL );
+    if (h == INVALID_HANDLE_VALUE) return FALSE;
+    SetFilePointer( h, 0, NULL, FILE_END );
+    ok = WriteFile( h, text, strlen( text ), &n, NULL );
+    err = GetLastError();
+    CloseHandle( h );
+    SetLastError( err );
+    return ok;
+}
+
+static BOOL folder( const char *path, const char *sddl )
+{
+    SECURITY_ATTRIBUTES sa = { sizeof(sa) };
+
+    if (sddl && !ConvertStringSecurityDescriptorToSecurityDescriptorA( sddl, 1, &sa.lpSecurityDescriptor, NULL )) return FALSE;
+    return CreateDirectoryA( path, sddl ? &sa : NULL );
+}
+
+static BOOL set_dacl( const char *path, const char *sddl )
+{
+    PSECURITY_DESCRIPTOR sd;
+    BOOL present, defaulted;
+    DWORD err;
+    PACL dacl;
+
+    if (!ConvertStringSecurityDescriptorToSecurityDescriptorA( sddl, 1, &sd, NULL )) return FALSE;
+    GetSecurityDescriptorDacl( sd, &present, &dacl, &defaulted );
+    err = SetNamedSecurityInfoA( (char *)path, SE_FILE_OBJECT, DACL_SECURITY_INFORMATION, NULL, NULL, dacl, NULL );
+    SetLastError( err );
+    return !err;
+}
+
+static BOOL set_time( const char *path, DWORD access, FILETIME *ft )
+{
+    HANDLE h = CreateFileA( path, access, 7, NULL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL );
+    DWORD err;
+    BOOL ok;
+
+    if (h == INVALID_HANDLE_VALUE) return FALSE;
+    ok = SetFileTime( h, NULL, NULL, ft );
+    err = GetLastError();
+    CloseHandle( h );
+    SetLastError( err );
+    return ok;
+}
+
+static void print_owner( const char *name, const char *path )
+{
+    PSECURITY_DESCRIPTOR sd;
+    char *str = NULL;
+    PSID owner;
+
+    if (!GetNamedSecurityInfoA( (char *)path, SE_FILE_OBJECT, OWNER_SECURITY_INFORMATION, &owner, NULL, NULL, NULL, &sd ))
+        ConvertSidToStringSidA( owner, &str );
+    printf( "owner_%s=%s\n", name, str ? str : "?" );
+}
+
+/* times and attributes, and whether they are there afterwards */
+static void attributes( const char *tag, const char *path )
+{
+    static const struct { const char *name; DWORD set, want; } steps[] =
+    {
+        { "readonly", FILE_ATTRIBUTE_READONLY, FILE_ATTRIBUTE_READONLY },
+        { "normal", FILE_ATTRIBUTE_NORMAL, 0 },
+        { "hidden", FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM, FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM },
+        { "normal_again", FILE_ATTRIBUTE_NORMAL, 0 },
+    };
+    const DWORD mask = FILE_ATTRIBUTE_READONLY | FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM;
+    FILETIME ft = { 0x12345680, 0x01c00000 };
+    WIN32_FILE_ATTRIBUTE_DATA data;
+    char name[64];
+    unsigned int i;
+
+    snprintf( name, sizeof(name), "%s_time", tag );
+    say( name, set_time( path, FILE_WRITE_ATTRIBUTES, &ft ));
+    if (GetFileAttributesExA( path, GetFileExInfoStandard, &data ))
+        printf( "%s_time_kept=%d\n", tag, CompareFileTime( &data.ftLastWriteTime, &ft ) != 0 );
+    for (i = 0; i < ARRAYSIZE(steps); i++)
+    {
+        snprintf( name, sizeof(name), "%s_%s", tag, steps[i].name );
+        if (!SetFileAttributesA( path, steps[i].set )) say( name, FALSE );
+        else printf( "%s=%s\n", name, (GetFileAttributesA( path ) & mask) == steps[i].want ? "0" : "not kept" );
+    }
+}
+
+static const char admins_only[] = "D:P(A;OICI;FA;;;BA)(A;OICI;FA;;;SY)";
+static const char users_modify[] = "D:P(A;OICI;FA;;;BA)(A;OICI;FA;;;SY)(A;OICI;0x1301bf;;;BU)";
+static const char normal[] = "D:P(A;;FA;;;BA)(A;;FA;;;SY)(A;;0x1200a9;;;BU)";
+
+int main( int argc, char **argv )
+{
+    if (argc < 3) return 2;
+    snprintf( dir, sizeof(dir), "%s", argv[2] );
+    setvbuf( stdout, NULL, _IONBF, 0 );
+
+    if (!strcmp( argv[1], "install" ) && argc == 4)
+    {
+        say( "folder", folder( dir, NULL ));
+        say( "app", put( in( "app.txt" ), "app", CREATE_NEW, NULL ));
+        say( "program", put( in( "prog.exe" ), "MZ", CREATE_NEW, NULL ));
+        say( "truncated", put( in( "app.txt" ), "app", CREATE_ALWAYS, NULL ));
+        say( "open_always", put( in( "always.txt" ), "x", OPEN_ALWAYS, NULL ));
+        say( "read_only_new", opened( CreateFileA( in( "ro.txt" ), GENERIC_WRITE, 0, NULL, CREATE_NEW, FILE_ATTRIBUTE_READONLY, NULL )));
+        say( "locked_folder", folder( in( "locked" ), admins_only ));
+        say( "locked_file", put( in( "locked\\key.txt" ), "key", CREATE_NEW, admins_only ));
+        say( "locked_later", put( in( "later.txt" ), "key", CREATE_NEW, NULL ) && set_dacl( in( "later.txt" ), admins_only ));
+        say( "open_folder", folder( in( "open" ), users_modify ));
+        say( "open_file", put( in( "open\\admin.txt" ), "admin", CREATE_NEW, NULL ));
+        say( "opened_later", folder( in( "open2" ), NULL ) && set_dacl( in( "open2" ), users_modify ));
+        say( "own", put( argv[3], "own", CREATE_ALWAYS, NULL ));
+        print_owner( "app", in( "app.txt" )); print_owner( "folder", dir ); print_owner( "own", argv[3] );
+    }
+    else if (!strcmp( argv[1], "use" ))
+    {
+        attributes( "app", in( "app.txt" )); attributes( "folder", dir );
+        say( "write", put( in( "app.txt" ), "+", OPEN_EXISTING, NULL ));
+        say( "locked_write", put( in( "locked\\key.txt" ), "+", OPEN_EXISTING, NULL ));
+        say( "later_write", put( in( "later.txt" ), "+", OPEN_EXISTING, NULL ));
+        say( "locked_dacl", set_dacl( in( "locked\\key.txt" ), normal ) && set_dacl( in( "locked\\key.txt" ), admins_only ));
+        say( "rename", MoveFileA( in( "app.txt" ), in( "app2.txt" )) && MoveFileA( in( "app2.txt" ), in( "app.txt" )));
+        say( "replace", put( in( "new.txt" ), "new", CREATE_ALWAYS, NULL ) && MoveFileExA( in( "new.txt" ), in( "always.txt" ), MOVEFILE_REPLACE_EXISTING ));
+        say( "delete", DeleteFileA( in( "always.txt" )) && put( in( "always.txt" ), "x", CREATE_NEW, NULL ));
+        say( "delete_locked", put( in( "locked\\tmp.txt" ), "t", CREATE_NEW, admins_only ) && DeleteFileA( in( "locked\\tmp.txt" )));
+    }
+    else if (!strcmp( argv[1], "attack" ))
+    {
+        FILETIME ft = { 0, 0x01c00000 };
+
+        say( "write", put( in( "app.txt" ), "bad", OPEN_EXISTING, NULL ));
+        say( "truncate", put( in( "app.txt" ), "bad", CREATE_ALWAYS, NULL ));
+        say( "program", put( in( "prog.exe" ), "bad", OPEN_EXISTING, NULL ));
+        say( "delete", DeleteFileA( in( "app.txt" )));
+        say( "dacl", set_dacl( in( "app.txt" ), users_modify ));
+        say( "rename", MoveFileA( in( "app.txt" ), in( "gone.txt" )));
+        say( "new_file", put( in( "bad.txt" ), "bad", CREATE_NEW, NULL ));
+        say( "new_folder", folder( in( "bad" ), NULL ));
+        say( "time", set_time( in( "app.txt" ), FILE_WRITE_ATTRIBUTES, &ft ));
+        say( "readonly", SetFileAttributesA( in( "app.txt" ), FILE_ATTRIBUTE_READONLY ));
+        say( "folder_time", set_time( dir, FILE_WRITE_ATTRIBUTES, &ft ));
+        say( "read_locked", opened( CreateFileA( in( "locked\\key.txt" ), GENERIC_READ, 7, NULL, OPEN_EXISTING, 0, NULL )));
+        say( "read_later", opened( CreateFileA( in( "later.txt" ), GENERIC_READ, 7, NULL, OPEN_EXISTING, 0, NULL )));
+        say( "folder_rename", MoveFileA( dir, "C:\\Program Files\\gone" ));
+    }
+    else if (!strcmp( argv[1], "shared" ) && argc == 5)
+    {
+        say( "make", put( in( argv[3] ), "mine", CREATE_NEW, NULL ));
+        say( "change_other", put( in( argv[4] ), "+", OPEN_EXISTING, NULL ));
+    }
+    else if (!strcmp( argv[1], "clean" ) && argc == 4)
+    {
+        say( "open_always", put( in( argv[3] ), "+", OPEN_ALWAYS, NULL ));
+        say( "delete", DeleteFileA( in( argv[3] )));
+        say( "make", put( in( "admins.txt" ), "x", CREATE_NEW, NULL ));
+        say( "delete_own", DeleteFileA( in( "admins.txt" )));
+    }
+    else if (!strcmp( argv[1], "many" ) && argc == 4)
+    {
+        int i, n = atoi( argv[3] );
+        DWORD start = GetTickCount();
+        char name[32];
+
+        for (i = 0; i < n; i++)
+        {
+            snprintf( name, sizeof(name), "f%d.txt", i );
+            if (!put( in( name ), "x", CREATE_NEW, NULL )) break;
+        }
+        say( "many", i == n );
+        printf( "many_ms=%lu\n", GetTickCount() - start );
+    }
+    else if (!strcmp( argv[1], "move" ) && argc == 4) say( "move", MoveFileA( argv[2], argv[3] ));
+    else return 2;
+    return 0;
+}
