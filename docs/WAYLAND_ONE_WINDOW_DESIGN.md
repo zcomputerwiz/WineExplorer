@@ -78,9 +78,18 @@ sockets belong to one process.
 Changing the environment instead was considered. The shell can't give `wex-shell-0` to a Linux program: it would lose its
 frame. A wrapper around `wine` misses programs that are started in other ways.
 
-**Rights:** nothing new. The private socket is open to every process of the user that can reach the runtime directory, and
-Start menu programs already use it. A sandbox that hides the socket falls under step 4. It does mean more programs on the
-private protocol, so a program that misuses it has more reach than on `wayland-0`.
+**Rights: who may connect is the same as for `wayland-0`; what a client may do there is not.**
+
+- Owner and mode are the same for both sockets (measured): the user's own, the mode set by the umask (755 at 022, 700 at
+  077), in the runtime directory, which is 700.
+- Another user is refused on both, also with a runtime directory of 755 at umask 022. Only a 755 directory together with
+  umask 000 lets another user in, and then on both (measured).
+- A sandbox with a security context gets a socket of its own name, so the driver doesn't look for the private one. A sandbox
+  that hides the private socket falls under step 4 (from reading).
+- A Windows program with limited rights is the same Unix user, so it can connect to either, as today (from reading).
+- A client of the private socket may also use the shell's protocols: layers, session lock, outputs, gamma, other programs'
+  windows, workspaces (from reading). Every program of the user could already connect there, and Start menu programs do. The
+  change moves more programs there, so one that misuses it has more reach than on `wayland-0`.
 
 ## Which programs still get two windows
 
@@ -88,11 +97,11 @@ private protocol, so a program that misuses it has more reach than on `wayland-0
 |---|---|---|
 | from another prefix, or Proton | another Wine server, another registry | one frame in our session; its own window is unknown to our shell, so there is no second button |
 | of another user, or elevated | an elevated program gets a checked `WAYLAND_DISPLAY`; whether it shares the Wine server and the user's key is not checked | as today, until the test below says otherwise |
-| started before the shell | nothing is published yet | two windows, as today, until it is restarted |
+| started before the shell | nothing is published yet | not reached in a session: with a program running first in a fresh Wine server the shell doesn't start at all (measured, BINT-52); the session script stops Wine before it starts the shell |
 | still running after a shell restart | keeps the socket it has | no change: the private ones stay private |
 
-The first row differs from BINT-44's text, which names another prefix as a source of two windows. From reading, its own window
-lives on another Wine server and can't be in our taskbar. To be tested, and the row corrected if so.
+The first row is measured for another prefix: no window of its own in our session, one frame. An elevated program on the
+ordinary socket has its own window and a frame, as today (measured).
 
 ## What the frame has been hiding
 
