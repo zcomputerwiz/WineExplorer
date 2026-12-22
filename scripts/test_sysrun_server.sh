@@ -5929,10 +5929,10 @@ ok c7_debuglog_block_cannot_choose_a_log_outside_wineexplorer
 run_as "$ADM" env "WINEDEBUGLOG=$DL.unix" "$BUILD/wine" cmd.exe /c "set WINEDEBUGLOG=&& ping -n 8 127.0.0.1 >nul" \
     >/dev/null 2>&1 & DLP=$!
 PP=
-for i in $(seq 1 40); do PP="$(pgrep -u "$ADM" -f '^[^ ]*ping\.exe' | head -1)" || true; [ -n "$PP" ] && break; sleep 0.25; done
+for i in $(seq 1 40); do PP="$(pgrep -u "$ADM" -x ping | head -1)" || true; [ -n "$PP" ] && break; sleep 0.25; done
 PENV="$( [ -n "$PP" ] && tr '\0' '\n' < "/proc/$PP/environ" | grep '^WINEDEBUGLOG=' )" || true
 wait "$DLP" || true
-[ -n "$PP" ] || { rm -f "$DL".*; fail "debuglog: the child (ping.exe) did not run"; }
+[ -n "$PP" ] || { rm -f "$DL".*; fail "debuglog: the child (ping) did not run"; }
 [ -z "$PENV" ] || { rm -f "$DL".*; fail "debuglog: a child whose block names none inherited [$PENV]"; }
 [ -e "$DL.unix" ] || { rm -f "$DL".*; fail "debuglog: the user's own Unix WINEDEBUGLOG no longer reaches its process"; }
 rm -f "$DL".*
