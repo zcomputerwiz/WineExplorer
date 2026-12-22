@@ -229,10 +229,11 @@ random bytes, never re-encrypted) held in **protectors**.
   `auth` may run in another process), it ends at once: nothing loaded, no failure, no log above debug (N3).
   Otherwise it forks a child that drops to the user's uid (`setresgid`, `setgroups`, `setresuid`), under the
   parent's deadline (8 s, enforced by the parent; 4.9.4 gives the split). Its `session` entry comes after
-  `pam_systemd`, so `/run/user/<uid>` exists at a first session (I4). The child takes `flock` on the protector folder,
-  opens the protector file without following links, derives the KEK of the current record (Argon2id,
-  `crypto_pwhash` with explicit limits: opslimit 3, memlimit 64 MiB), unwraps `S`, and only if that fails tries the
-  history records (at most 4, newest first). Each record that opens is added to the uid's **user keyring**, one key
+  `pam_systemd`, so `/run/user/<uid>` exists at a first session (I4). The child reads the protector file without
+  following links and **without the folder lock** (writers replace it atomically, so a read sees one whole version),
+  derives the KEK of the current record (Argon2id, `crypto_pwhash` with explicit limits: opslimit 3, memlimit
+  64 MiB), unwraps `S`, and only if that fails tries the history records (at most 4, newest first). The `flock` is
+  taken only afterwards, for a change of the file, and never around a KDF (4.10.1). Each record that opens is added to the uid's **user keyring**, one key
   per record (4.8.2). **Key permissions (N1):** a key made with `add_key` is readable by its possessor only, and a
   process whose session keyring does not link the user keyring (an ssh key logon, a systemd user service, the
   user's server reached through session 0) would get "permission denied" with the same uid (`pam_fscrypt` met
@@ -310,8 +311,8 @@ a move to another domain and a changed backup key: 4.9.5.
 | Automatic logon | the password is stored as an LSA secret (`DefaultPassword`), so the keys open | the account keeps a `file` protector, which is as strong as Windows' stored password. Our setting adds it only while `S` is open (the keyring holds it), so turning automatic logon on needs a running password session or the password once (N2) |
 | Blank password | the key is derived from the empty password: no real protection | a `file` protector (no KEK from an empty string); console only, as now |
 | ssh with a key | no password: DPAPI cannot open the keys unless they are already open (measured with S4U: protect fails, `ERROR_ACCESS_DENIED`) | works while the user has a password session (the user keyring holds `S`); otherwise fails as Windows does |
-| Service or scheduled task as the user, stored password | the stored password logs on: keys open | we have no stored-password logons yet; when they come, they must run the same unwrap. Until then: works while the user is logged on, else fails (a difference only where Windows has a stored password) |
-| Task "do not store password" (S4U) | keys do not open (local resources only) | same: works only while the user keyring holds `S` |
+| Service or scheduled task as the user, stored password | the stored password logs on: keys open | we have no stored-password logons yet; when they come, they must run the same unwrap. Until then: works only with the token of the user's running session while the keyring holds `S` (4.10.2), else fails (a difference only where Windows has a stored password) |
+| Task "do not store password" (S4U) | keys do not open (local resources only); measured: `ERROR_ACCESS_DENIED` (measurement 4) | refused: session 0 forwards only for a token that came over a user's link, never for one it made itself (4.10.2); `ERROR_ACCESS_DENIED` |
 | `sudo -u bob`, `su`, pkexec | the target's keys open only if the target is logged on | not in the allowlist: nothing happens; bob's programs work while bob's keyring holds `S` (P1) |
 | Over-the-shoulder elevation (Alice in Bob's uid) | Alice's password: her keys open | Alice's token uses the Alice-in-Bob file (O2), a `file` protector in Bob's prefix; her own secret is never opened in Bob's uid |
 | A session already running when this ships | n/a | the first call finds no secret and makes `S` with a `file` protector; the next password logon adds a `password` protector (for a domain account only once an `active` backup record exists, 4.9.2). The `file` protector is dropped **only at a later logon at which that `password` protector has opened `S` (`kcv` checked), never in the step that wrote it** (D3): for a local account it is the only net if the password the greeter hands PAM next time is not byte for byte the one we wrapped with. No program fails meanwhile |
@@ -597,6 +598,164 @@ shipping batch, onto master or development, or behind a default-off switch, unti
 5. **All together:** the PAM lines installed, image tests for local and domain accounts, then one batch.
 The hole of section 1 stays open until step 5 ships.
 
+### 4.10 Step 2 in detail: the PAM module for local accounts
+
+Step 2 builds 4.8 for local accounts: `pam_wexprotect.so` (`auth`, `open_session`, `chauthtok`), `password`
+protectors, history and rotation on a signal, the keyring keys, the revocation step, the reset marker and the user
+tool's warning, and session 0's gate for logon-less tokens. Domain accounts get nothing new in this step (a `file`
+protector, as in step 1); `domain-backup` and `wex-bkrp` are steps 3 and 4. The step installs the PAM lines on lab
+machines only: images get them in step 5 (O7).
+
+#### 4.10.1 The folder lock: what it covers, and the KDF outside it
+
+The server reads a protector file **without** the lock: writers replace the file atomically (temporary file, `fsync`,
+`rename`), so a read sees one whole version. The server takes the lock only to create the file at a first use, with
+`LOCK_NB`; a busy lock gives `STATUS_RETRY`, and `NtWexGetProtectKey` tries again 40 times, 50 ms apart, then fails
+with `ERROR_BUSY`. **So no holder may keep the lock for anything near 2 s, and no Argon2id runs under it.**
+
+The lock covers one read-compare-write of the file, nothing else: read, compare, AEAD with keys already derived,
+write the temporary file, `fsync`, `rename`, unlock. That takes milliseconds. In the logon child (`open_session`):
+1. Read the file unlocked (snapshot A).
+2. Derive and unwrap, all outside the lock: the current record's `password` protector, then the history records
+   (at most 4, newest first), each checked with its `kcv`. Each record that opens goes into the user keyring. The
+   keyring is not the file, so it needs no lock.
+3. Decide whether the file must change: drop a `pending` protector whose successor has opened `S` (D3); add a
+   `password` protector to a record that has only a `file` protector (4.8.5, last row); rotate on a signal (4.8.3).
+   Every new protector's salt and nonce are drawn, and its KEK derived, **now**, still outside the lock.
+4. Take the lock (blocking, under the child's deadline), read again (snapshot B), and compare the records the change
+   touches, byte for byte, with snapshot A. If they differ, someone else changed the file: the change is dropped for
+   this logon and logged, and the keys already loaded stay. Nothing is ever derived under the lock. If they match,
+   write and unlock.
+
+`chauthtok` (`PAM_UPDATE_AUTHTOK`) follows the same order. It derives the old KEK (unwrap and check `S`) and the new
+KEK (fresh salt) first, then locks, reads, compares, writes the new protector `active` and the old one `pending`, and
+unlocks. Rotation (4.8.3) makes `S'`, wraps it with a KEK derived before the lock, and under the lock puts the new
+record first and keeps the old one as history. Records are never deleted, since blobs name them by id.
+
+Budget: about 0.3–0.6 s per Argon2id at 64 MiB on the lab machines (measured in step 2). The worst logon (current
+record, 4 history records, one new protector) stays inside the parent's 8 s deadline. If the deadline kills the
+child, the kernel drops its `flock`, and a temporary file it left is ignored (C4). The server holds the lock only to
+create a file (random bytes and one write, no KDF), so the child's blocking lock waits at most that long.
+
+#### 4.10.2 Logon-less tokens: session 0 refuses to forward (the gate chosen)
+
+**Choice: session 0 refusing to forward**, not a gate at token creation.
+
+Rule: in session 0, a user-scope request from a thread impersonating a user's SID is forwarded to that user's server
+only when the impersonation token is **link-bound** (`token_is_link_bound`, H3). Link-bound tokens are:
+- tokens session 0 made from a user's server's description over the link (`link_bound_token`);
+- the token session 0 builds for a linked session's user (`token_create_session_user`, B216, which
+  `get_session_user_token` hands out);
+- copies of either (duplication keeps the mark).
+
+Any other token of a user account that session 0 holds was made inside session 0 without that user's logon: by
+`NtCreateToken` with `SeCreateTokenPrivilege`, or by a future S4U `LsaLogonUser` without a password. Such a token gets
+`STATUS_ACCESS_DENIED` before anything is forwarded. crypt32 maps that to `ERROR_ACCESS_DENIED` in both directions,
+which is what Windows gives for an S4U token (measurement 4). The check sits in `DECL_HANDLER(get_protect_key)` right
+after the level check (C2), on the same path as `peer_of_sid`.
+
+Why not at token creation:
+- **Creation is already gated.** `create_token` needs `SeCreateTokenPrivilege`, and `get_session_user_token`,
+  `create_service_token` and `create_linked_token` need TCB or the system role. But that gate decides who may make a
+  token, not whether a token made without a logon may open a logged-on user's keys. On Windows even a TCB service's
+  S4U token gets no keys.
+- **One place instead of many.** A gate at creation would have to be remembered by every future way of making a
+  token. The forwarding check is one place, fails closed for any token it does not recognise, and uses a mark the
+  server already keeps and copies.
+
+The token of a linked session's user stands for that user's running logon, as `WTSQueryUserToken` does on Windows,
+whose logon has its keys. It is allowed, and still fails when the user keyring does not hold `S`.
+
+A user's own server needs no gate: it serves only its own user's SID, every token in it comes from that user's
+logons, and an O2 copy (another account in this uid) uses the prefix file. Plain mode (no session 0) is unchanged.
+
+#### 4.10.3 The keyring read (N2, for the reviewer with this step)
+
+Step 1's server side (`keyring_secret` in `server/wex_protect.c`) and what step 2's module must match:
+- **The calls.** The server makes raw `keyctl` system calls, no library: `KEYCTL_SEARCH` in `KEY_SPEC_USER_KEYRING`
+  for type `user`, description `wex:protect:<SID>:<secret id hex>`, then `KEYCTL_READ` of that serial. Only the user
+  keyring is searched, never the session or process keyrings.
+- **Permissions.** The server runs as the user's uid but usually does not possess the key: its session keyring may
+  not link the user keyring. So the read relies on the uid permissions the module sets (N1). The module calls
+  `add_key("user", desc, S, 32, KEY_SPEC_USER_KEYRING)` and then `keyctl_setperm` with all for the possessor plus
+  view, read and search for the user. Group and other get nothing, and no timeout is set (revocation is explicit). The
+  tests read the key from a password session, an ssh key logon and session 0's forward (the three places of N1).
+- **Revocation between search and read.** If the key is revoked or replaced between the two calls, the read fails and
+  the key counts as absent (`STATUS_NO_SUCH_LOGON_SESSION`). A read of any length other than 32 bytes is never used.
+- **The check value.** Every key read is checked against the record's `kcv` before use; a mismatch is logged without
+  key material. A key planted by the same uid passes only if it is `S` itself, and that uid could read a `file`
+  protector anyway.
+- **No caching.** The key is read per request and wiped after the derivation (P4), so a revocation takes effect at
+  the next call.
+- **The revocation step.** A drop-in for `user@.service`, `ExecStopPost=/usr/libexec/wineexplorer/wex-protect-revoke`,
+  runs as the user (no root). It revokes every `wex:protect:` key in that uid's user keyring.
+
+#### 4.10.4 The `password` protector (type 1)
+
+The payload, little endian:
+- `u16` KDF (1 = Argon2id 1.3), `u32` opslimit, `u32` memlimit in KiB, salt (16), nonce (24);
+- `u64` `sp_lstchg` at wrapping (local accounts, 4.8.3);
+- `S` under XChaCha20-Poly1305 (48 bytes: 32 plus the 16-byte tag), with associated data = the file's header bytes
+  (magic, version, SID) || secret id || type.
+
+Step 1's parser already skips type 1. The module has its own reader and writer of the format, and the tests
+cross-check both ways: files the module writes are read by the server, and files the server writes are read by the
+module.
+
+#### 4.10.5 Where it lives
+
+- **The module.** `src/pam_wexprotect/` (GPL-2.0-or-later headers): the module, the format code and the uid-dropped
+  child. It links libpam and libsodium; the build machines need `libpam0g-dev` and `libsodium-dev`. It is a native
+  64-bit module only, since it is no Windows program.
+- **The revocation helper.** `wex-protect-revoke` and the `user@.service` drop-in.
+- **The reset marker.** The accounts service's set-password operation without the old password writes
+  `/var/lib/wineexplorer/protect-reset/<uid>` (root, 0600, in a 0700 folder). The user-management UI's Set Password
+  dialog warns in our own words (4.8.3).
+- **The PAM lines.** In step 2 only a lab script installs them, next to `pam_unix` in `common-auth` and after
+  `pam_systemd` in `common-session`, with `common-password` for `chauthtok`. The services the module acts in are its
+  compiled allowlist (4.8.1): `lightdm`, `login`, `sshd`, and `passwd` for `chauthtok`; never `chpasswd`, `sudo`,
+  `su`, `pkexec` or the lockers.
+
+#### 4.10.6 Tests for step 2 (lab, throwaway local accounts only)
+
+On wexgpo2 or wexgpo3, through `pamtester` with the services `login`, `sshd` and `passwd`. Passwords exist only
+inside the test jobs and are never printed.
+- A password logon loads the current record's key, and the server reads it from the three places of N1.
+- `sudo -u` and `su` do nothing (N4).
+- The user's own password change: the new protector is `active` and the old one `pending`; the next logon with the
+  new password drops the `pending` one.
+- A root reset with the marker, and a `sp_lstchg` advance, each rotate. Older blobs give `NTE_BAD_KEY_STATE` and a
+  new blob works (measurement 8).
+- A password PAM accepted with no signal rotates nothing.
+- The old password set back opens the history record, but not the record the reset made (measurement 9).
+- A blank password gives a `file` protector (measurement 10).
+- A logon with 5 records holds the lock for under 50 ms. The module logs how long it held the lock at debug level,
+  and the test reads that line.
+- While a test helper holds the lock for 1 s, a first-use protect succeeds; held for 3 s, it fails with
+  `ERROR_BUSY`.
+- Cross-reading of the format between the module and the server (4.10.4).
+- **Suite rows owed from step 1** (`s0_dpapi`):
+  - **The user's server down.** Session 0 impersonating a user whose server has exited: unprotect gives
+    `NTE_BAD_KEY_STATE` and protect gives `ERROR_ACCESS_DENIED`.
+  - **The deadline.** A user's server stopped with `SIGSTOP`: the call ends after 30 s with `ERROR_TIMEOUT`, and
+    session 0 serves other requests meanwhile. Then `SIGCONT`, and the next call works.
+- **The gate (4.10.2).** A session 0 probe running as SYSTEM makes a token for a logged-on test user with
+  `NtCreateToken` and impersonates it: protect gives `ERROR_ACCESS_DENIED`, unprotect gives 5. The same probe with the
+  user's `get_session_user_token` token works.
+
+#### 4.10.7 For the owner: N8, old-format blobs on fresh installs
+
+Old "Wine Crypt32 ok" blobs carry no MAC, so anyone who can write a program's data can forge one (draft 1, N1).
+Step 1 still reads them while `HKLM\Software\Wine\Crypt32` `ReadLegacyProtectedData` is not 0 (the default is 1), so
+upgraded prefixes keep their data.
+
+A fresh install has no such blobs. The only ones it could meet are copied in from another Wine prefix: an
+application's settings, or a whole prefix brought over.
+
+**Recommend** that the image sets 0 on fresh installs and keeps 1 on upgrades. Copied-in old data would then need
+the value set to 1 by hand (documented). This is the owner's call, and it goes to the owner through the Orchestrator
+with this design.
+
 ## 5. Smallest change to stock Wine
 
 - `server/protocol.def`: `get_protect_key` (protocol +1). `server/protect.c` (new, WE-only file): the files, the
@@ -754,6 +913,13 @@ file; a tampered byte anywhere from info0 to the ciphertext fails the MAC; the s
   `PR_SET_PDEATHSIG` before exec; I4 after `pam_systemd`, `PathExists=`; I5 no two-controller alternative; I6 the
   helper's closed environment checked in the lab. Step 1 may start; steps 2 and later wait for measurements 7-10;
   each step to the reviewer on its branch before the next.
+- Step 1 (Wine 243e5c5b, WE 8aac7f3d), Session 0 reviewer, 2026-12-21: **GO** for a batch. Step 2's design to carry:
+  the password KDF outside the folder lock, the gate for logon-less tokens with the choice named, N8 to the owner,
+  the keyring read (N2) reviewed with it, suite rows for the user's server down and the deadline.
+- Step 2 design (4.10), 2026-12-21: the lock covers one read-compare-write, every KDF before it (4.10.1); session 0
+  refuses to forward for a token that is not link-bound (4.10.2); the keyring read laid out for review (4.10.3); the
+  `password` protector's layout (4.10.4); tests including the owed suite rows (4.10.6); N8 recommended 0 on fresh
+  installs, for the owner (4.10.7).
 
 ## Sources
 
