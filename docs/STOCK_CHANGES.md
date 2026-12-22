@@ -11567,7 +11567,7 @@ D1), d6e0ab75 (a user's server answers too), 282d89d5 (comment). Design: [SID_TO
 
 ## Session 0's default graphics driver is the null driver (2026-11-26, rebased 2026-12-21)
 
-Wine `claude/session0-null-driver-r2` (one commit on batch 1258's Wine 022ecf8e; first built on development d4f070ee
+Wine `claude/session0-null-driver-r3` (one commit on batch 1258's Wine 5a46445f; first built on development d4f070ee
 as `claude/session0-null-driver` 182b28c9): `programs/explorer/desktop.c`,
 `load_graphics_driver`. When no driver is named (no `/desktop=...,driver` argument), a process whose session id is 0
 starts from `null` instead of `mac,x11,wayland`; an explicit `HKCU\Software\Wine\Drivers` `Graphics` value is read
