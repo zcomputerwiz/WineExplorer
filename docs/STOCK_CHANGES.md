@@ -11621,3 +11621,10 @@ D1), d6e0ab75 (a user's server answers too), 282d89d5 (comment). Design: [SID_TO
 - Known limit: with attached threads, when one thread activates the window in the background and the other brings it to the front,
   there is no late raise and no 0x8004 (the marker belongs to the first thread).
 - Known difference left: Windows sends the newly active background window a WM_WINDOWPOSCHANGING with flags 0x3; Wine sends none.
+
+## winex11.drv: a missing WM_HINTS property counts as empty hints (BINT-46, `claude/winex11-wm-hints-null`)
+
+- `dlls/winex11.drv/event.c` (`handle_wm_hints_notify`): `XGetWMHints` returns NULL when the property is gone again or the event is for
+  an X window that was replaced. The handler passed the NULL on and faulted with `win_data_mutex` held, so the next thread that needed
+  the mutex waited for good. It now uses empty hints. The other property readers that hold the mutex were checked and need no change.
+- Test: none of its own (a race). `user32:win`, 66 runs without a hang.
