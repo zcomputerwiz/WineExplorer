@@ -12,6 +12,7 @@
 #   --iso     install them first from FILE.iso (built with --unattended or not: the test's unattend.sif is put in),
 #             both firmwares at once, through Vintner Boot (install-unattended.sh, check-vintner.py)
 #   STAGE     defaults accounts classic rundialog popups shellrestart wayland startrec journal uwpxaml waylandrestart
+#             shellkeys (the shell's keys over a Linux program, and Win+L; X11, then Wayland)
 #             (all when none is named), or NAME=PHASE,PHASE
 #             for other phases of safe-mode.sh. Each stage on each firmware is one job on its own overlay
 #             (NAME-STAGE-FW), so jobs do not share a disk. The overlays are forked from one provisioned baseline
@@ -53,6 +54,7 @@ phases_of() {   # the safe-mode.sh phases of a stage; nothing for the defaults
         accounts|classic|rundialog|popups|startrec|shellrestart|journal|uwpxaml) echo "$1" ;;
         wayland) echo waylanddisplay waylandsafe waylandcmd ;;
         waylandrestart) echo waylandshellrestart ;;
+        shellkeys) echo shellkeys waylandshellkeys ;;
         *=*) echo "${1#*=}" | tr ',' ' ' ;;
         *) return 1 ;;
     esac
@@ -62,7 +64,7 @@ stage_name() { echo "${1%%=*}"; }
 STAGES=("$@")
 NAMED=${#STAGES[@]}
 # the longest first, so the short ones fill the lanes around it
-[ ${#STAGES[@]} -gt 0 ] || STAGES=(defaults startrec wayland classic accounts rundialog popups shellrestart journal uwpxaml waylandrestart)
+[ ${#STAGES[@]} -gt 0 ] || STAGES=(defaults startrec shellkeys wayland classic accounts rundialog popups shellrestart journal uwpxaml waylandrestart)
 for s in "${STAGES[@]}"; do
     phases_of "$s" >/dev/null || { echo "unknown stage $s"; exit 2; }
 done

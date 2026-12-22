@@ -93,7 +93,20 @@ xaml_payloads() {
         fi
     done
 }
+# what the image part needs from the machine, named at the start: on a new machine (2026-12-22) the build clone was missing and
+# nobody saw it for two hours, then a Python module, and without virt-fw-vars the chain missed the boot menu
+image_missing() {
+    local m= t
+    [ -f "${WEX_BUILD_CLONE:-/root/WineExplorer}/build/wow64/config.status" ] || m="$m build-clone(docs/TOOLING.md)"
+    for t in lb mksquashfs xorriso dpkg-buildpackage go qemu-system-x86_64 qemu-img tesseract convert virt-fw-vars; do
+        command -v "$t" >/dev/null || m="$m $t"
+    done
+    python3 -c "import fontTools" 2>/dev/null || m="$m python3-fonttools"
+    echo "${m# }"
+}
 if [[ $PARTS == *" image "* ]]; then
+    miss=$(image_missing)
+    [ -z "$miss" ] || { echo "image: FAIL this machine lacks: $miss"; echo "ALL FAILED batch $NAME (0 min): preflight"; exit 1; }
     pre=$(mktemp)
     if "${WG[@]}" show "$REV:scripts/wex-components.py" > "$pre" 2>/dev/null; then
         xaml_payloads "$pre"; rc=$?

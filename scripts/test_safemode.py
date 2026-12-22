@@ -146,10 +146,10 @@ class TestSyntax(unittest.TestCase):
         chain = (tests / "run-chain.sh").read_text(encoding="utf-8")
         phases = set(re.findall(r"^phase_([a-z0-9]+)\(\)", VM_TEST.read_text(encoding="utf-8"), re.M))
         for stage in ("accounts", "classic", "rundialog", "startrec", "waylanddisplay", "waylandsafe", "waylandcmd",
-                      "waylandshellrestart"):
+                      "waylandshellrestart", "shellkeys", "waylandshellkeys"):
             self.assertIn(stage, phases)
             self.assertIn(stage, chain)
-        self.assertIn("STAGES=(defaults startrec wayland classic accounts rundialog popups shellrestart journal uwpxaml "
+        self.assertIn("STAGES=(defaults startrec shellkeys wayland classic accounts rundialog popups shellrestart journal uwpxaml "
                       "waylandrestart)", chain)
         self.assertIn('bash "$SRC/installer/tests/safe-mode.sh"', chain)   # the copy, not the checkout
         # and the runner itself runs from the copy (an edit of the checkout's copy broke a run once)
