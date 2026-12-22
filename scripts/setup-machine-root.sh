@@ -259,6 +259,33 @@ WINESERVER_BIN="${WEX_WINESERVER_BIN:-/usr/local/bin/wineserver}"
 # them. Sessions that are logged in need a new logon after a Wine upgrade anyway.
 S0_CLIENT=0
 S0_WINE_ACCOUNT="${WEX_SESSION0_USER:-wexsys}"
+# BXSRV-28: updates before 2026-12-22 gave session 0's private files to root. Beside the hives and the two trees, a file or
+# folder of root's that only its owner may use is session 0's: root keeps nothing private there, and the permission pass
+# below leaves nobody else's thing private when it takes it. Done before session 0 starts again below, so that this start reads them.
+give_back_session0_files()
+{
+    id "$S0_WINE_ACCOUNT" >/dev/null 2>&1 && [ -d "$MACHINE_ROOT" ] || return 0
+    python3 -I - "$MACHINE_ROOT" "$S0_WINE_ACCOUNT" <<'GIVEBACK'
+import os, pwd, stat, sys
+
+root, uid = sys.argv[1], pwd.getpwnam(sys.argv[2]).pw_uid
+rootfd = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+for name in sorted(os.listdir(rootfd)):
+    if name in ('system.reg', 'userdef.reg', 'user.reg', 'drive_c', 'pe_section_cache', 'dosdevices'):
+        continue
+    try:
+        fd = os.open(name, os.O_PATH | os.O_NOFOLLOW, dir_fd=rootfd)   # what is looked at is what is changed
+    except FileNotFoundError:   # session 0 may still run and rename its temporary files
+        continue
+    st = os.fstat(fd)
+    if (st.st_uid == 0 and not st.st_mode & 0o077 and
+            (stat.S_ISDIR(st.st_mode) or stat.S_ISREG(st.st_mode) and st.st_nlink == 1)):
+        os.chown('/proc/self/fd/%d' % fd, uid, -1)
+        print('  given back to %s: %s' % (sys.argv[2], ascii(name)))
+    os.close(fd)
+GIVEBACK
+}
+give_back_session0_files || die "session 0's private files could not be given back to $S0_WINE_ACCOUNT"
 WEX_S0_RUN="${WEX_S0_RUN:-/usr/local/sbin/wex-s0-run}"
 if [ -d "$MACHINE_ROOT/drive_c/windows/system32" ] && [ -d /run/systemd/system ] &&
    systemctl is-active --quiet wex-session0.service 2>/dev/null; then
@@ -495,9 +522,12 @@ fi
 # user.reg is session 0's own HKCU (the system account's settings, such as its Windows version): session 0 runs as
 # the system group and saves it like the machine hives. Read-only, the server dropped every change at the next
 # save (B19).
-# Session 0's private files beside the hives (its session ids and their owners, the key of its stored descriptors, mode
-# 0600) stay its account's: given to root, session 0 could not read them after its next start, gave out no session ids,
-# and nobody could log on after a package update (BXSRV-28). A machine that has them as root's gets them back.
+# Beside the hives and the two trees, what session 0's account owns stays its own, a folder with all that is in it: its
+# session ids, the key of its stored descriptors, and whatever it keeps there later. Given to root, it could not read
+# them after its next start, gave out no session ids, and nobody could log on after a package update (BXSRV-28;
+# give_back_session0_files above repairs a machine that has them as root's). A private file or folder there of anybody
+# else becomes root's and readable: still private, it would look like one of session 0's at the next update, which would
+# then trust what somebody else wrote and knows (the key of its stored descriptors; readable, it is refused).
 [ "$(cat /proc/sys/fs/protected_hardlinks 2>/dev/null || echo 1)" = 1 ] ||
     echo "Warning: fs.protected_hardlinks is off; users can plant links to any file in the shared folders" >&2
 echo "Applying permissions and default ACLs to machine root (root:$MACHINE_GROUP, mode 2775, default ACL g:$MACHINE_GROUP:rwX)..."
@@ -510,7 +540,6 @@ try:
     S0UID = pwd.getpwnam(session0).pw_uid
 except KeyError:
     S0UID = 0       # the first setup: the account comes later, and there are no such files yet
-S0_FILES = ('session0.ids', 'session0.blocks', 'session0.owners', 'session0.elevation', 'wexsd.key')
 HIVES = ('system.reg', 'userdef.reg', 'user.reg')
 TREES = ('drive_c', 'pe_section_cache')
 SHARED = {'drive_c/users/Public/' + name: rid for name, rid in
@@ -570,7 +599,8 @@ def set_acl(path, data, name=ACCESS):
 
 
 def fix(dirfd, name, rel, kind):
-    """kind: root, hive, dir, file, private (owner, mode, ACL), chown or session0 (owner only)."""
+    """kind: root, hive, dir, file, private (owner, mode, ACL), chown (owner only) or top (the same, but not what is
+    session 0's account's)."""
     fd = os.open(name, os.O_PATH | os.O_NOFOLLOW, dir_fd=dirfd)
     try:
         st = os.fstat(fd)
@@ -589,10 +619,14 @@ def fix(dirfd, name, rel, kind):
             os.unlink(name, dir_fd=dirfd)
             print('  removed (a second name of a file outside the machine root): ' + show(rel))
             return
-        if kind == 'session0' and regular:
-            os.chown(path, S0UID, GID)
+        if kind == 'top' and S0UID and st.st_uid == S0UID:
             return
-        if kind in ('chown', 'session0') or not (regular or directory):
+        if kind == 'top' and (regular or directory) and st.st_uid != 0 and not st.st_mode & 0o077:
+            os.chown(path, 0, GID)
+            os.chmod(path, stat.S_IMODE(st.st_mode) | (0o055 if directory else 0o044))
+            print('  taken from uid %d and made readable (private, beside the hives): %s' % (st.st_uid, show(rel)))
+            return
+        if kind in ('chown', 'top') or not (regular or directory):
             os.chown(path, 0, GID)
             return
         if directory:
@@ -659,13 +693,14 @@ for hive in HIVES:
 # Pass 2: the changes.
 fix(rootfd, '.', '.', 'root')
 for name in sorted(os.listdir(rootfd)):
-    st = os.stat(name, dir_fd=rootfd, follow_symlinks=False)
+    try:
+        st = os.stat(name, dir_fd=rootfd, follow_symlinks=False)
+    except FileNotFoundError:   # session 0 runs and renames its temporary files
+        continue
     if stat.S_ISLNK(st.st_mode):
         continue
     if name in HIVES:
         fix(rootfd, name, name, 'hive')
-    elif name.removesuffix('.tmp') in S0_FILES:
-        fix(rootfd, name, name, 'session0')
     elif name in TREES and stat.S_ISDIR(st.st_mode):
         full = name == 'drive_c'
         for dirpath, dirnames, filenames, dirfd in os.fwalk(name, dir_fd=rootfd):
@@ -681,11 +716,17 @@ for name in sorted(os.listdir(rootfd)):
                 private = rel.lower() == 'drive_c/windows/system32/config' and entry.lower().endswith('.evt')
                 fix(dirfd, entry, rel + '/' + entry, 'private' if full and private else 'file' if full else 'chown')
     else:
-        fix(rootfd, name, name, 'chown')
+        try:
+            fix(rootfd, name, name, 'top')
+        except FileNotFoundError:   # as above
+            pass
 FIXPERMS
-# Nothing may remain that a desktop user owns (an owner can always write), and nothing may have another group.
-LEFTOVER="$(find "$MACHINE_ROOT" ! -type l \( ! -group "$MACHINE_GROUP" -o ! -user root ! -path "$MACHINE_ROOT/session0.*" \
-    ! -path "$MACHINE_ROOT/wexsd.key*" \) -print -quit)"
+# Nothing may remain that a desktop user owns (an owner can always write), and nothing may have another group. Outside the
+# two trees session 0's account may own things (see above).
+S0_OWNS=(-false)
+! id "${WEX_SESSION0_USER:-wexsys}" >/dev/null 2>&1 || S0_OWNS=(-user "${WEX_SESSION0_USER:-wexsys}")
+LEFTOVER="$(find "$MACHINE_ROOT" ! -type l \( ! -group "$MACHINE_GROUP" -o ! -user root \
+    ! \( "${S0_OWNS[@]}" ! -path "$MACHINE_ROOT/drive_c/*" ! -path "$MACHINE_ROOT/pe_section_cache/*" \) \) -print -quit)"
 [ -z "$LEFTOVER" ] || die "migration incomplete: $LEFTOVER is not root:$MACHINE_GROUP"
 
 # 2b. Install the launcher wex-sysrun (tools/wex-sysrun) root:$MACHINE_GROUP, mode 2755, with the file capability
