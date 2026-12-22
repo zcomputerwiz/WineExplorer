@@ -5965,7 +5965,7 @@ done
 ok c7_owner_programdata_every_user_adds
 for b in 64 32; do   # the administrator's limited programs: reading works, changing and removing others' things does not
     lim_own pd_read$b "$ADM" $b read_always 'C:\ProgramData\WexOpen' std.txt; all_are pd_read$b 0
-    as_wine "$ADM" cmd.exe /c 'del C:\ProgramData\WexOpen\std.txt & del C:\ProgramData\WexOpen\admin.txt & echo bad>> C:\ProgramData\WexOpen\admin.txt & echo bad>> C:\ProgramData\WexOpen\std.txt & ren C:\ProgramData\WexOpen gone & ren C:\ProgramData\WexOpenStd gone & mkdir C:\ProgramData\Microsoft\WexOpenBad & mkdir C:\ProgramData\WineExplorer\WexOpenBad & mkdir C:\ProgramData\Microsoft\WexOpen\bad' >/dev/null
+    as_wine "$ADM" cmd.exe /c 'del C:\ProgramData\WexOpen\std.txt & del C:\ProgramData\WexOpen\admin.txt & echo bad>> C:\ProgramData\WexOpen\admin.txt & echo bad>> C:\ProgramData\WexOpen\std.txt & ren C:\ProgramData\WexOpen gone & ren C:\ProgramData\WexOpenStd gone & mkdir C:\ProgramData\Microsoft\WexOpenBad & mkdir C:\ProgramData\WineExplorer\WexOpenBad & mkdir C:\ProgramData\Microsoft\WexOpen\bad' >/dev/null || true   # the last one is refused, as it must be
     [ "$(tr -d '\r\n' < "$OP/WexOpen/admin.txt")" = admin ] && [ "$(tr -d '\r\n' < "$OP/WexOpen/std.txt")" = std ] && [ -d "$OP/WexOpenStd" ] ||
         fail "a limited program changed another's things in ProgramData"
     [ ! -e "$OP/Microsoft/WexOpenBad" ] && [ ! -e "$OP/WineExplorer/WexOpenBad" ] && [ ! -e "$OP/Microsoft/WexOpen/bad" ] ||
