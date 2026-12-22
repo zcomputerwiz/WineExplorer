@@ -253,16 +253,15 @@ binaries the host writes itself keep the SYSTEM host tied to the install it was 
     - A SYSTEM action's binary is sent straight from the package's stream; nothing is written on this side.
     - Other binaries, nested packages, patch files, patched programs and shared assemblies on their way to their place
       are made in `C:\windows\Installer`, where Windows has its `MSI*.tmp`. Others cannot add or rename files there.
-    - **The files there are still the user's** (the elevated `msiexec` has the user's uid), and a limited Windows program
-      may write them: measured, write, delete and DACL change all succeed on such a file. What protects a binary and a
-      nested package is a handle that msi keeps open without sharing write or delete until the install ends. A binary is
+    - **The files there belong to Administrators** since BXSRV-25 (the account `wexadmins`), and a limited program of the user is
+      refused, a Linux program too. Written before that, and kept as a second protection: msi keeps a handle to a binary and
+      to a nested package open, without sharing write or delete, until the install ends. A binary is
       compared with the package's stream after that handle is there. The package's own copy is protected by the
       database's handle, and its hash is checked again once that is open.
-    - Not held: patch files, patched programs and assembly folders for the moment they are there, and a nested package
-      between its writing and its handle.
-    - Outside all of this: the handles bind only programs of the same wineserver. A program of the user that makes Linux
-      calls itself, or a Windows program in another session or prefix of the user, is not stopped by them. And an
-      installed file, the cached package among them, can be changed after the install: it is the user's too (BXSRV-25).
+    - Without such a handle, and protected by their owner alone: patch files, patched programs and assembly folders for the
+      moment they are there, and a nested package between its writing and its handle.
+    - An installed file, the cached package among them, cannot be changed by the user's other programs after the install
+      either (`c7_msi`, `c7_msi_the_cached_package_cannot_be_replaced`).
     The binary of a SYSTEM action is sent on the install's thread, so the progress window does not answer meanwhile: to
     be measured with Edge's 290 MB in the acceptance run.
 11. **An existing case changes:** `c7_msi` asserts `elevation=2` for its 3138 action (deferred, no impersonation);
