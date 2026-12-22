@@ -5865,6 +5865,10 @@ for a in 64 32; do
         ! run_as "$ADM" chmod 666 "$L/$f" 2>/dev/null || fail "a Linux program of the user changed the mode of $f"
     done
     ! run_as "$ADM" sh -c "rm -f '$L/app.txt' || mv '$L/app.txt' '$L/x'" 2>/dev/null; [ "$(cat "$L/app.txt")" = app ] || fail "app.txt changed"
+    if [ "$a" = 64 ]; then   # BXSRV-30, for the row only: the same answer on a file of setup's?
+        install -m 0664 -o root -g "$GRP" /dev/null "$PD/WexOwnerSetup.txt"
+        echo "a limited delete of setup's file: exit $(wine_as "$ADM" cmd.exe /c 'del C:\\ProgramData\\WexOwnerSetup.txt' >"$OWN/del" 2>/dev/null; echo $?), output '$(tr -d '\r\n' < "$OWN/del")', the file is $([ -e "$PD/WexOwnerSetup.txt" ] && echo there || echo gone)"
+    fi
     ok c7_owner_the_users_other_programs_cannot_change_it_$a
     lim_own shared1$a "$ADM" $a shared "$W\\open" "adm.txt" admin.txt; all_are shared1$a 0
     el_own use$a "$ADM" $a use "$W"; all_are use$a 0

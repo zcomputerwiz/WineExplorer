@@ -187,7 +187,10 @@ int main( int argc, char **argv )
         say( "write", put( in( "app.txt" ), "bad", OPEN_EXISTING, NULL ));
         say( "truncate", put( in( "app.txt" ), "bad", CREATE_ALWAYS, NULL ));
         say( "program", put( in( "prog.exe" ), "bad", OPEN_EXISTING, NULL ));
-        say( "delete", DeleteFileA( in( "app.txt" )));
+        /* Wine says that the delete is done and finds out when the file is closed (BXSRV-30): what counts is the file */
+        if (DeleteFileA( in( "app.txt" )) && GetFileAttributesA( in( "app.txt" )) != INVALID_FILE_ATTRIBUTES)
+            SetLastError( ERROR_ACCESS_DENIED ), say( "delete", FALSE );
+        else say( "delete", GetFileAttributesA( in( "app.txt" )) == INVALID_FILE_ATTRIBUTES );
         say( "dacl", set_dacl( in( "app.txt" ), users_modify ));
         say( "rename", MoveFileA( in( "app.txt" ), in( "gone.txt" )));
         say( "new_file", put( in( "bad.txt" ), "bad", CREATE_NEW, NULL ));
