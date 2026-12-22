@@ -11564,3 +11564,11 @@ D1), d6e0ab75 (a user's server answers too), 282d89d5 (comment). Design: [SID_TO
   (`WEX_LAB_OUTPUT_HOTPLUG=first`): a 1024x768 mode set with `ChangeDisplaySettingsEx` on the second output survives a
   refresh that leaves the host's mode alone, and is gone when the first output goes. `user32:sysparams` (19 failures)
   and `user32:monitor` (60) give the same counts with and without the change, on x86_64 and i386, in this lab.
+
+## winex11.drv: a missing WM_HINTS property counts as empty hints (BINT-46, `claude/winex11-wm-hints-null`)
+
+- `dlls/winex11.drv/event.c` (`handle_wm_hints_notify`): `XGetWMHints` returns NULL when the property is gone again or the event is for
+  an X window that was replaced. The handler passed the NULL on and faulted with `win_data_mutex` held, so the next thread that needed
+  the mutex waited for good. It now uses empty hints. The other property readers that hold the mutex were checked and need no change.
+- Test: none of its own (a race). `user32:win`, 66 runs without a hang; with a 3 ms pause before the lock
+  0 of 8 hang (8 of 8 without the change).
