@@ -522,7 +522,9 @@ fi
 # Beside the hives and the two trees, what session 0's account owns stays its own, a folder with all that is in it: its
 # session ids, the key of its stored descriptors, and whatever it keeps there later. Given to root, it could not read
 # them after its next start, gave out no session ids, and nobody could log on after a package update (BXSRV-28;
-# give_back_session0_files above repairs a machine that has them as root's).
+# give_back_session0_files above repairs a machine that has them as root's). A private file there of anybody else goes:
+# as root's it would be session 0's after the next update, which would then trust what somebody else wrote and knows
+# (the key of its stored descriptors). Session 0 makes a new one.
 [ "$(cat /proc/sys/fs/protected_hardlinks 2>/dev/null || echo 1)" = 1 ] ||
     echo "Warning: fs.protected_hardlinks is off; users can plant links to any file in the shared folders" >&2
 echo "Applying permissions and default ACLs to machine root (root:$MACHINE_GROUP, mode 2775, default ACL g:$MACHINE_GROUP:rwX)..."
@@ -615,6 +617,10 @@ def fix(dirfd, name, rel, kind):
             print('  removed (a second name of a file outside the machine root): ' + show(rel))
             return
         if kind == 'top' and S0UID and st.st_uid == S0UID:
+            return
+        if kind == 'top' and regular and st.st_uid != 0 and not st.st_mode & 0o077:
+            os.unlink(name, dir_fd=dirfd)
+            print('  removed (a private file of uid %d beside the hives): %s' % (st.st_uid, show(rel)))
             return
         if kind in ('chown', 'top') or not (regular or directory):
             os.chown(path, 0, GID)

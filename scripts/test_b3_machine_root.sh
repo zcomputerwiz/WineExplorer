@@ -361,22 +361,32 @@ SECRET=/tmp/b3-secret-$$; printf secret > "$SECRET"; chmod 0600 "$SECRET"; chown
 ln -s "$SECRET" "$GUD/S-1-5-32-544/User/Registry.pol.link"; ln -s "$SECRET" "$GPD/Machine/secret.pol"
 ln -s /etc "$GUD/S-1-5-32-544/User/linkdir"
 # session 0's private files beside the hives (BXSRV-28): its account's after an update, whatever they are called, and
-# given back when an earlier update made them root's; so is a folder with what is in it (BXSRV-12's keys). A desktop
-# user's file there is still taken, a private one too, and a readable one of root's stays root's.
+# given back when an earlier update made them root's; so is a folder with what is in it (BXSRV-12's keys). A private file of
+# anybody else goes, or session 0 would trust it after the next update; a readable one of theirs is taken by root.
 S0F="session0.ids session0.blocks session0.owners session0.elevation wexsd.key any.new.name wex/protect/machine/key wex2/key"
 install -d -m 0700 -o "$S0USER" -g "$GROUP2" "$FIX2/wex" "$FIX2/wex/protect" "$FIX2/wex/protect/machine" "$FIX2/wex2"
 for f in $S0F; do install -m 0600 -o "$S0USER" -g "$GROUP2" /dev/null "$FIX2/$f"; done
 chmod 0644 "$FIX2/session0.elevation"; chown root "$FIX2/session0.owners" "$FIX2/wexsd.key" "$FIX2/wex2"
-install -m 0600 -o "$DESKTOP_USER" -g "$GROUP2" /dev/null "$FIX2/users.file"; install -m 0644 -o root -g "$GROUP2" /dev/null "$FIX2/roots.file"
+install -m 0644 -o "$DESKTOP_USER" -g "$GROUP2" /dev/null "$FIX2/users.file"
+install -m 0600 -o "$DESKTOP_USER" -g "$GROUP2" /dev/null "$FIX2/session0.planted"; install -m 0644 -o root -g "$GROUP2" /dev/null "$FIX2/roots.file"
 WEX_SESSION0=1 WEX_SESSION0_USER="$S0USER" run_setup2 --update >/tmp/b3-gp-$$.log 2>&1 || { cat /tmp/b3-gp-$$.log; fail "the store run failed"; }
 for f in $S0F; do
     want=600; [ "$f" != session0.elevation ] || want=644
     [ "$(stat -c '%U:%G:%a' "$FIX2/$f")" = "$S0USER:$GROUP2:$want" ] || fail "after an update session 0's $f is $(stat -c '%U:%G:%a' "$FIX2/$f")"
     runuser -u "$S0USER" -- cat "$FIX2/$f" || fail "after an update session 0 cannot read its $f"
 done
-[ "$(stat -c '%U:%a' "$FIX2/users.file" "$FIX2/roots.file" | tr '\n' ' ')" = "root:600 root:644 " ] ||
+[ "$(stat -c '%U:%a' "$FIX2/users.file" "$FIX2/roots.file" | tr '\n' ' ')" = "root:644 root:644 " ] ||
     fail "other files beside the hives: $(stat -c '%n %U:%a' "$FIX2/users.file" "$FIX2/roots.file")"
 rm "$FIX2/users.file" "$FIX2/roots.file"
+[ ! -e "$FIX2/session0.planted" ] && grep -q 'removed (a private file of uid .*session0.planted' /tmp/b3-gp-$$.log ||
+    fail "a private file of a user beside the hives stayed, or its removal was not said"
+# the key itself, planted by a third user: gone after one update, and not session 0's after a second
+rm "$FIX2/wexsd.key"; install -m 0600 -o "$DESKTOP_USER" -g "$GROUP2" /dev/null "$FIX2/wexsd.key"
+for i in 1 2; do
+    WEX_SESSION0=1 WEX_SESSION0_USER="$S0USER" run_setup2 --update >/tmp/b3-key-$$.log 2>&1 || { cat /tmp/b3-key-$$.log; fail "the run with a planted key failed"; }
+    [ ! -e "$FIX2/wexsd.key" ] || fail "a key planted by a user is there after update $i: $(stat -c '%U:%a' "$FIX2/wexsd.key")"
+done
+rm -f /tmp/b3-key-$$.log
 echo b3_session0s_private_files_stay_its_own=PASS
 for d in "$GPD" "$GPD/Machine" "$GPD/Machine/Microsoft/Windows NT/SecEdit" "$GPD/Archive"; do
     [ "$(stat -c '%U:%G:%a' "$d")" = "$S0USER:$GROUP2:2755" ] || fail "store directory $d is $(stat -c '%U:%G:%a' "$d")"
