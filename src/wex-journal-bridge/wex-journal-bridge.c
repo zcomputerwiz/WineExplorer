@@ -365,7 +365,8 @@ static void report_drops(void)
 
 /* ---- units: description, restart delay, failures ---- */
 
-static struct unit_state unit_states[UNIT_STATES_MAX];
+static struct unit_state unit_states[UNIT_STATES_MAX];      /* units that failed */
+static struct unit_state stopping_units[UNIT_STATES_MAX];   /* units that are being stopped */
 
 static struct unit_state *unit_state( const char *unit )
 {
@@ -555,16 +556,16 @@ static void handle_pid1( sd_journal *j, const char *mid, const char *cursor )
     if (!field( j, "UNIT", unit, sizeof(unit) ) || !unit[0]) return;
     /* deliberate stops (de5b426a... Stopping, 9d1aaa27... Stopped, 39f53479... Started): systemd never restarts
      * a unit that fails while being stopped. Updated before pending_find() so Stopped/Started clears stopping even
-     * while that failure waits in pendings[]. A unit that never failed gives its slot back: most stops (session
-     * scopes, timers) are of no interest here, and the failure counts must not run out of slots on a long boot */
+     * while that failure waits in pendings[]. They have a table of their own: most stops (session scopes, timers) are
+     * of no interest here and take nothing from the failure counts, and a full table of those loses no stop */
     if (!strcmp( mid, MID_UNIT_STOPPING ))
     {
-        unit_state_set_stopping( unit_states, UNIT_STATES_MAX, unit );
+        unit_state_set_stopping( stopping_units, UNIT_STATES_MAX, unit );
         return;
     }
     if (!strcmp( mid, MID_UNIT_STOPPED ) || !strcmp( mid, MID_UNIT_STARTED ))
     {
-        unit_state_clear_stopping( unit_states, UNIT_STATES_MAX, unit );
+        unit_state_clear_stopping( stopping_units, UNIT_STATES_MAX, unit );
         return;
     }
     if ((p = pending_find( unit )))
@@ -624,7 +625,8 @@ static void handle_pid1( sd_journal *j, const char *mid, const char *cursor )
         field( j, "UNIT_RESULT", p->result, sizeof(p->result) );
         snprintf( p->cursor, sizeof(p->cursor), "%s", cursor );
         p->restart_msec = info.restart_msec;
-        p->will_restart = !us->stopping && restart_would_trigger( info.restart, info.type, p->result );
+        p->will_restart = !unit_state_is_stopping( stopping_units, UNIT_STATES_MAX, unit ) &&
+                          restart_would_trigger( info.restart, info.type, p->result );
         /* a scheduled restart comes after the unit's restart delay: the wait covers it */
         p->deadline = now_usec() + LOOKAHEAD_USEC + p->restart_msec * 1000;
     }
