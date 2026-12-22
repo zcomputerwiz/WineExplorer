@@ -12,6 +12,8 @@
 #             the same the other way round: maximize at 150%, back to 100% while maximized, restore at 100%.
 #   CASE=shell-kill (OUTPUTS=1): the shell, and programs with the front, are killed: the same wineserver afterwards, and a window
 #     in front that takes keys (lib-shell-kill.sh; ROUNDS, default 5, and PROGRAM_ROUNDS, default 3).
+#   CASE=fs-monitor: the taskbar when a full-screen window covers another monitor, or the same one in another size (BINT-37).
+#     OUTPUTS=1: the display mode changes and the window follows; OUTPUTS=2: the window moves to the other monitor and back.
 #   CASE=min  (minimize and restore on HEADLESS-1): minimize, restore: as at the start; maximize, minimize, restore: still
 #             maximized; restore: as at the start.
 #   CASE=dpimove: scripts/dpimove.c under Wine (DM), four awareness variants: completes, and the window is where it was put on monitor 2.
@@ -96,8 +98,8 @@ export WINEPREFIX=${WINEPREFIX:-/root/pc-pfx} WINEDLLOVERRIDES="mscoree,mshtml=;
 L=$OUT/wine.log; rm -f "$L"
 cd "$W"
 if [ ! -d "$WINEPREFIX/drive_c" ]; then
-    WAYLAND_DISPLAY=wex-shell-0 timeout 150 ./wine wineboot -i >>"$L" 2>&1
-    WAYLAND_DISPLAY=wex-shell-0 ./wine reg add 'HKCU\Software\Wine\Drivers' /v Graphics /t REG_SZ /d wayland /f >>"$L" 2>&1
+    WAYLAND_DISPLAY=wex-shell-0 lab_step boot ./wine wineboot -i
+    WAYLAND_DISPLAY=wex-shell-0 lab_step reg-wayland ./wine reg add 'HKCU\Software\Wine\Drivers' /v Graphics /t REG_SZ /d wayland /f
     timeout 30 ./server/wineserver -w
 fi
 rm -f "$WINEPREFIX/drive_c/scale.stop"

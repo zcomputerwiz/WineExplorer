@@ -5,7 +5,8 @@
 # afterwards, and a window in front that takes keys (lib-shell-kill.sh has the rounds; the Wayland session's are
 # CASE=shell-kill of wayland-placement-cases.sh). Set up as x11-fullscreen-taskbar.sh.
 # W: the Wine build under test. ROUNDS (default 5) for the shell, PROGRAM_ROUNDS (default 3) for each kind of program end.
-# OUT, WINEPREFIX (made new, removed at the end), KEEP=1 keeps the prefix. The last line is PASS or FAIL.
+# OUT, WINEPREFIX (made new, removed at the end), KEEP=1 keeps the prefix. The last line is PASS or FAIL. A setup step that
+# hangs leaves OUT/slow-STEP.txt (lab_step in lib-lab-tools.sh).
 [ -n "$W" ] || { echo "refusing to run: W is not set (the build under test)"; exit 2; }
 OUT=${OUT:-/root/x11sk-out}
 export WINEPREFIX=${WINEPREFIX:-/root/x11sk-pfx}
@@ -15,7 +16,7 @@ TOOLS=${TOOLS:-$OUT/tools}
 . "$SELF_DIR/lib-lab-tools.sh"
 own_x11_dir "$@"
 need_tools x86_64-w64-mingw32-gcc Xvfb xdotool
-mkdir -p "$OUT"; rm -f "$OUT/display"
+mkdir -p "$OUT"; rm -f "$OUT/display" "$OUT"/slow-*.txt
 build_pe fs-twowin -mconsole; build_pe wex-winctl; TWOWIN=$TOOLS/fs-twowin.exe
 . "$SELF_DIR/lib-shell-kill.sh"
 export WINEDEBUG=${WINEDEBUG:--all} WINEDLLOVERRIDES="mscoree,mshtml=;winemenubuilder.exe=d"
@@ -28,9 +29,9 @@ finish() { ./server/wineserver -k; kill $XPID; [ "${KEEP:-0}" = 1 ] || rm -rf "$
 trap finish EXIT
 sk_till 40 '[ -s "$OUT/display" ]' || { echo "FAIL no X server"; exit 1; }
 export DISPLAY=:$(cat "$OUT/display")
-timeout 150 ./wine wineboot -i >"$OUT/boot.log" 2>&1; timeout 30 ./server/wineserver -w
-./wine reg add 'HKCU\Software\Wine\Drivers' /v Graphics /t REG_SZ /d x11 /f >/dev/null 2>&1
-./wine reg add 'HKCU\Software\Wine\Explorer\Desktops\Default' /v EnableShell /t REG_DWORD /d 1 /f >/dev/null 2>&1
+lab_step boot ./wine wineboot -i; timeout 30 ./server/wineserver -w
+lab_step reg-x11 ./wine reg add 'HKCU\Software\Wine\Drivers' /v Graphics /t REG_SZ /d x11 /f
+lab_step reg-desktop ./wine reg add 'HKCU\Software\Wine\Explorer\Desktops\Default' /v EnableShell /t REG_DWORD /d 1 /f
 timeout 30 ./server/wineserver -w
 ctl() { ./wine "Z:$TOOLS/wex-winctl.exe" "$@" 2>>"$OUT/ctl.err" | tr -d '\r'; }
 sk_wine() { ./wine "$@"; }
@@ -39,8 +40,8 @@ sk_key() { xdotool key a; }
 sk_click() { xdotool mousemove 800 450 sleep 0.2 click 1; }
 sk_shell
 # the first Windows program in a new session gets the desktop: it has to be the shell, not ctl (BINT-52)
-sk_till 240 'xdotool search --name "Wine Desktop" >/dev/null 2>&1' || { echo "FAIL the shell did not open the desktop"; exit 1; }
-sk_till 120 '[ "$(sk_topmost)" = topmost ]' || { echo "FAIL no taskbar"; exit 1; }
+sk_till 240 'xdotool search --name "Wine Desktop" >/dev/null 2>&1' || { lab_evidence desktop "no desktop"; echo "FAIL the shell did not open the desktop"; exit 1; }
+sk_till 120 '[ "$(sk_topmost)" = topmost ]' || { lab_evidence taskbar "no taskbar"; echo "FAIL no taskbar"; exit 1; }
 sleep 3
 shell_kill_rounds "${ROUNDS:-5}" "${PROGRAM_ROUNDS:-3}"; RC=$?
 [ $RC = 0 ] && echo "PASS x11 shell-kill" || { import -window root "$OUT/end.png" 2>/dev/null; echo "FAIL x11 shell-kill"; }

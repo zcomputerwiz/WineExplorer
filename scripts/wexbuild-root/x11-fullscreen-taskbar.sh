@@ -23,7 +23,7 @@ TOOLS=${TOOLS:-$OUT/tools}
 . "$SELF_DIR/lib-lab-tools.sh"
 own_x11_dir "$@"
 need_tools x86_64-w64-mingw32-gcc Xvfb xdotool
-mkdir -p "$OUT"; rm -f "$OUT"/fsring-*.txt "$OUT/display"
+mkdir -p "$OUT"; rm -f "$OUT"/fsring-*.txt "$OUT"/slow-*.txt "$OUT/display"
 build_pe fs-twowin -mconsole; build_pe wex-winctl
 export WINEDEBUG=${WINEDEBUG:--all} WINEDLLOVERRIDES="mscoree,mshtml=;winemenubuilder.exe=d"
 unset WAYLAND_DISPLAY DISPLAY
@@ -35,20 +35,20 @@ trap finish EXIT
 till() { local i; for i in $(seq "$1"); do eval "$2" && return 0; sleep 0.25; done; return 1; }   # till TRIES COMMAND
 till 40 '[ -s "$OUT/display" ]' || { echo "FAIL no X server"; exit 1; }
 export DISPLAY=:$(cat "$OUT/display")
-timeout 150 ./wine wineboot -i >"$OUT/boot.log" 2>&1; timeout 30 ./server/wineserver -w
+lab_step boot ./wine wineboot -i; timeout 30 ./server/wineserver -w
 for v in Composition DwmService DwmAlpha DwmMaterials DwmFrameEffects; do
-    ./wine reg add 'HKCU\Software\WineExplorer\Shell' /v $v /t REG_DWORD /d 1 /f >/dev/null 2>&1
+    lab_step reg-$v ./wine reg add 'HKCU\Software\WineExplorer\Shell' /v $v /t REG_DWORD /d 1 /f
 done
-./wine reg add 'HKCU\Software\Wine\Drivers' /v Graphics /t REG_SZ /d x11 /f >/dev/null 2>&1
-./wine reg add 'HKCU\Software\Wine\Explorer\Desktops\Default' /v EnableShell /t REG_DWORD /d 1 /f >/dev/null 2>&1
+lab_step reg-x11 ./wine reg add 'HKCU\Software\Wine\Drivers' /v Graphics /t REG_SZ /d x11 /f
+lab_step reg-desktop ./wine reg add 'HKCU\Software\Wine\Explorer\Desktops\Default' /v EnableShell /t REG_DWORD /d 1 /f
 timeout 30 ./server/wineserver -w
 (timeout 3000 ./wine explorer.exe /desktop=Default,1280x800 /shell >"$OUT/shell.log" 2>&1 &)
 ctl() { ./wine "Z:$TOOLS/wex-winctl.exe" "$@" 2>>"$OUT/ctl.err" | tr -d '\r'; }
 topmost() { ctl tray-z | awk '{print $2}'; }
 front() { ctl tray-z | sed 's/^[^"]*//'; }
 # the first Windows program in a new session gets the desktop: it has to be the shell, not ctl (BINT-52)
-till 240 'xdotool search --name "Wine Desktop" >/dev/null 2>&1' || { echo "FAIL the shell did not open the desktop"; exit 1; }
-till 120 '[ "$(topmost)" = topmost ]' || { echo "FAIL no taskbar"; exit 1; }
+till 240 'xdotool search --name "Wine Desktop" >/dev/null 2>&1' || { lab_evidence desktop "no desktop"; echo "FAIL the shell did not open the desktop"; exit 1; }
+till 120 '[ "$(topmost)" = topmost ]' || { lab_evidence taskbar "no taskbar"; echo "FAIL no taskbar"; exit 1; }
 sleep 3
 A=$OUT/fs-twowin; B=$OUT/fs-other; pass=0; RC=0
 for r in $(seq "$ROUNDS"); do
