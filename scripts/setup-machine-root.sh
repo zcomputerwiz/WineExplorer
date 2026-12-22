@@ -495,14 +495,22 @@ fi
 # user.reg is session 0's own HKCU (the system account's settings, such as its Windows version): session 0 runs as
 # the system group and saves it like the machine hives. Read-only, the server dropped every change at the next
 # save (B19).
+# Session 0's private files beside the hives (its session ids and their owners, the key of its stored descriptors, mode
+# 0600) stay its account's: given to root, session 0 could not read them after its next start, gave out no session ids,
+# and nobody could log on after a package update (BXSRV-28). A machine that has them as root's gets them back.
 [ "$(cat /proc/sys/fs/protected_hardlinks 2>/dev/null || echo 1)" = 1 ] ||
     echo "Warning: fs.protected_hardlinks is off; users can plant links to any file in the shared folders" >&2
 echo "Applying permissions and default ACLs to machine root (root:$MACHINE_GROUP, mode 2775, default ACL g:$MACHINE_GROUP:rwX)..."
-python3 -I - "$MACHINE_ROOT" "$MACHINE_GROUP" <<'FIXPERMS' || die "the permissions of the machine root were not set"
-import ctypes, errno, grp, os, stat, struct, sys
+python3 -I - "$MACHINE_ROOT" "$MACHINE_GROUP" "${WEX_SESSION0_USER:-wexsys}" <<'FIXPERMS' || die "the permissions of the machine root were not set"
+import ctypes, errno, grp, os, pwd, stat, struct, sys
 
-root, group = sys.argv[1], sys.argv[2]
+root, group, session0 = sys.argv[1], sys.argv[2], sys.argv[3]
 GID = grp.getgrnam(group).gr_gid
+try:
+    S0UID = pwd.getpwnam(session0).pw_uid
+except KeyError:
+    S0UID = 0       # the first setup: the account comes later, and there are no such files yet
+S0_FILES = ('session0.ids', 'session0.blocks', 'session0.owners', 'session0.elevation', 'wexsd.key')
 HIVES = ('system.reg', 'userdef.reg', 'user.reg')
 TREES = ('drive_c', 'pe_section_cache')
 SHARED = {'drive_c/users/Public/' + name: rid for name, rid in
@@ -562,7 +570,7 @@ def set_acl(path, data, name=ACCESS):
 
 
 def fix(dirfd, name, rel, kind):
-    """kind: root, hive, dir, file, private (owner, mode, ACL) or chown (owner only)."""
+    """kind: root, hive, dir, file, private (owner, mode, ACL), chown or session0 (owner only)."""
     fd = os.open(name, os.O_PATH | os.O_NOFOLLOW, dir_fd=dirfd)
     try:
         st = os.fstat(fd)
@@ -581,7 +589,10 @@ def fix(dirfd, name, rel, kind):
             os.unlink(name, dir_fd=dirfd)
             print('  removed (a second name of a file outside the machine root): ' + show(rel))
             return
-        if kind == 'chown' or not (regular or directory):
+        if kind == 'session0' and regular:
+            os.chown(path, S0UID, GID)
+            return
+        if kind in ('chown', 'session0') or not (regular or directory):
             os.chown(path, 0, GID)
             return
         if directory:
@@ -653,6 +664,8 @@ for name in sorted(os.listdir(rootfd)):
         continue
     if name in HIVES:
         fix(rootfd, name, name, 'hive')
+    elif name.removesuffix('.tmp') in S0_FILES:
+        fix(rootfd, name, name, 'session0')
     elif name in TREES and stat.S_ISDIR(st.st_mode):
         full = name == 'drive_c'
         for dirpath, dirnames, filenames, dirfd in os.fwalk(name, dir_fd=rootfd):
@@ -671,7 +684,8 @@ for name in sorted(os.listdir(rootfd)):
         fix(rootfd, name, name, 'chown')
 FIXPERMS
 # Nothing may remain that a desktop user owns (an owner can always write), and nothing may have another group.
-LEFTOVER="$(find "$MACHINE_ROOT" ! -type l \( ! -user root -o ! -group "$MACHINE_GROUP" \) -print -quit)"
+LEFTOVER="$(find "$MACHINE_ROOT" ! -type l \( ! -group "$MACHINE_GROUP" -o ! -user root ! -path "$MACHINE_ROOT/session0.*" \
+    ! -path "$MACHINE_ROOT/wexsd.key*" \) -print -quit)"
 [ -z "$LEFTOVER" ] || die "migration incomplete: $LEFTOVER is not root:$MACHINE_GROUP"
 
 # 2b. Install the launcher wex-sysrun (tools/wex-sysrun) root:$MACHINE_GROUP, mode 2755, with the file capability
