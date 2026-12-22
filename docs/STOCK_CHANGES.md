@@ -11692,7 +11692,8 @@ Measured on Windows 10 with `scripts/probes/minimize-probe.c` (8fba9f89 and 6c1f
   Windows when another thread of the same program is in front (BINT-40 has the other cases). `SW_SHOWMINIMIZED` and `SW_SHOWMINNOACTIVE` activate nothing.
   Ownership two levels deep (a window owned by an owned window) is treated like one level; this
   was not measured.
-- `activate_after_minimize` and `activate_other_window` (hide and destroy) pass over windows with `WS_EX_TOOLWINDOW` first and take
+- (The search itself is now in the server, see "one rule for the next window" below.)
+  `activate_after_minimize` and `activate_other_window` (hide and destroy) pass over windows with `WS_EX_TOOLWINDOW` first and take
   them only when no other window is left. Windows 10 does so on minimize, `SW_HIDE` and destroy, also when the program's own tool
   window is next in the z-order or has `WS_EX_APPWINDOW` (run m8, 12 foreground rows). The shell's taskbar and desktop window are
   tool windows; before, the taskbar, which lies directly below a full-screen window, could get the front (BINT-53).
@@ -11741,3 +11742,33 @@ another window, and no event told the shell, whose taskbar stayed below the full
   user32's win, msg, input and dialog tests in both widths, and the probe's `--ended` and `--next` rows on X11.
 - Not done: hooks that run in context do not get these events (no thread is left to run them), child windows get none.
 - Tests: `user32:win`, new `test_ended_process`.
+
+## server, win32u: one rule for the next window (BINT-53, `claude/next-window-in-server`)
+
+win32u had two searches for the window to activate (destroy and hide; minimize) and the server a third (end of a thread), each with
+its own order. Now the server has the only one, `find_window_to_activate` in `server/window.c`, and win32u asks for it with the new
+request `get_next_active_window` (window, reason). `can_activate_window`, `is_tool_window` and both searches in
+`dlls/win32u/window.c` are gone.
+
+- Callers and reasons: `send_destroy_message` DESTROY; `show_window` for `SW_HIDE` HIDE; `NtUserCallHwnd_ActivateOtherWindow`
+  (`EndDialog`, which hides the dialog) HIDE; `activate_after_minimize` MINIMIZE; `destroy_thread_windows` in the server itself
+  THREAD_END, a value that a request cannot pass.
+- Order: the owner of a popup, the windows below, then from the top; after a minimize only from the top, without what the window
+  owns. Windows that can be activated are ranked, and the higher ranks are always searched from the top:
+
+  | window | destroy, thread end | hide | minimize |
+  |---|---|---|---|
+  | ordinary, also with `WS_EX_NOACTIVATE` | 1st | 1st | 1st |
+  | another program's tool window | 1st | 1st | last |
+  | the program's own tool window | 2nd | last | last |
+  | the shell's tool windows (taskbar, desktop) | 3rd | 2nd | 2nd |
+
+- What changes for a user: with no window left the taskbar gets the front as on Windows, not now and then the desktop; after
+  `SW_HIDE` the taskbar comes before the program's own tool window; another program's tool window is taken on destroy and hide.
+- A popup inside another window (`SetParent`) can be the active one: the outer window can be next (`user32:win`,
+  `test_SetParent`).
+- Checked against the Windows 10 logs (`minimize-probe.exe`, X11): the window in front 500 ms after the call is the same in all rows
+  of `--left` (12, m10) and `--tool` (40, m8); `--ended` and `--next` (34, m11 to m14) are the same but for the first row of each run,
+  where the Windows log is not reliable, and one accepted row (only a thread ends and its program has another window: Wine takes that).
+- Remaining: right after `ShowWindow` with hide or minimize a program can see no foreground window for a moment, Windows names the
+  next one at once. A minimized window goes to the end of the z-order on Windows, here it keeps a place further up (BINT-59).
