@@ -11731,5 +11731,10 @@ another window, and no event told the shell, whose taskbar stayed below the full
 - `server/hook.c`, `post_window_event`: `EVENT_OBJECT_HIDE` and `EVENT_OBJECT_DESTROY` for the top-level windows of the ended thread, to
   hooks that run out of context. Windows sends them for a terminated process too. The shell's full-screen rule hears of the end this
   way, not through the next window. `post_win_event` gets the thread that the event is about as a parameter.
+  It holds the hook chain and the queue meanwhile: waking up a thread of a process that was killed makes the server clean up that
+  thread at once and free its hooks. Without this, `kill -9` of the shell crashed the server.
+- Checked on the files of batch 1261 with only this server: 17 Wayland cases without a failure (`proc` and `quit` with no window or
+  a Linux window left: 24 of 24; batch 1261: 0 of 24), the shell killed 32 times with the server and the published socket intact,
+  user32's win, msg, input and dialog tests in both widths, and the probe's `--ended` and `--next` rows on X11.
 - Not done: hooks that run in context do not get these events (no thread is left to run them), child windows get none.
 - Tests: `user32:win`, new `test_ended_process`.
