@@ -14,7 +14,7 @@
 #
 # Known failures (the rows with a number other than 0):
 #   user32:msg 188, user32:win 2, dxgi:dxgi 67   the Xvfb display (no mode switch, no window manager)
-#   dwrite:layout 3                              the lab's fonts
+#   dwrite:layout 2                              the lab's fonts (no font for U+3058)
 #   advapi32:security 4                          run as root
 #   kernel32:sync 1                              "Test succeeded inside todo block" (sync.c:340)
 #
@@ -34,7 +34,7 @@ dataexchange:dataexchange        0    0
 dcomp:dcomp                      0    0
 dssenh:dssenh                    0    0
 dwmapi:dwmapi                    0    0
-dwrite:layout                    3    3
+dwrite:layout                    2    2
 dxgi:dxgi                        67   67  serial
 graphicscapture:capture          0    0
 graphicscapture:graphicscapture  0    0
