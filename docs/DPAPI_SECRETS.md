@@ -319,8 +319,8 @@ a move to another domain and a changed backup key: 4.9.5.
 
 | Logon | Windows | Ours |
 |---|---|---|
-| Automatic logon | the password is stored as an LSA secret (`DefaultPassword`), so the keys open | the account keeps a `file` protector, which is as strong as Windows' stored password. Our setting adds it only while `S` is open (the keyring holds it), so turning automatic logon on needs a running password session or the password once (N2) |
-| Blank password | the key is derived from the empty password: no real protection | a `file` protector (no KEK from an empty string); console only, as now |
+| Automatic logon | the password is stored as an LSA secret (`DefaultPassword`), so the keys open | the account keeps a `file` protector in the "kept" state, on every record that is open and not only the current one (4.10.4), which is as strong as Windows' stored password. Our setting adds it only while `S` is open (the keyring holds it), so turning automatic logon on needs a running password session or the password once (N2) |
+| Blank password | the key is derived from the empty password: no real protection | a `file` protector on every record that is open (no KEK from an empty string; 4.10.4); console only, as now |
 | ssh with a key | no password: DPAPI cannot open the keys unless they are already open (measured with S4U: protect fails, `ERROR_ACCESS_DENIED`) | works while the user has a password session (the user keyring holds `S`); otherwise fails as Windows does |
 | Service or scheduled task as the user, stored password | the stored password logs on: keys open | we have no stored-password logons yet; when they come, they must run the same unwrap. Until then: works only with the token of the user's running session while the keyring holds `S` (4.10.2), else fails (a difference only where Windows has a stored password) |
 | Task "do not store password" (S4U) | keys do not open (local resources only); measured: `ERROR_ACCESS_DENIED` (measurement 4) | refused: session 0 forwards only for a token that came over a user's link, never for one it made itself (4.10.2); `ERROR_ACCESS_DENIED` |
@@ -797,6 +797,14 @@ needed only once. From then on the record also holds its secret sealed with the 
 - the older records are tried with the password itself only at the first logon with a changed password, or when the
   current record did not open. Only the module reads this type.
 
+**Where nobody follows the links** (the module does nothing without a password, and Wine's server does not read them):
+- **A blank password:** `protect_change` follows the links once more and gives every record it opens a `file` protector
+  of its own. They go again at a later logon with a password, once the link has opened the record.
+- **Automatic logon:** the setting must do the same with "kept" `file` protectors, for the older records too.
+
+A try that ran out of time is not repeated: the older records are tried with a changed password at its first logon only.
+Only a very slow machine gets there.
+
 **The state 2, "kept"**, marks a `file` protector that stays beside a password on purpose (automatic logon, 4.8.5).
 Wine's server and the module read it and keep it. Nothing writes it yet: the automatic logon setting must do so before
 the PAM lines reach a machine that logs on automatically.
@@ -1092,6 +1100,8 @@ file; a tampered byte anywhere from info0 to the ciphertext fails the MAC; the s
     of an ended writer removed under the lock, an earlier kept password dropped, the later `user-...` session classes,
     `-+` for the logoff step.
   - The reserved "kept" state (4.10.4).
+- Step 2 code (Wine 7e4f5384, WE e2934934), Session 0 reviewer: **GO**. N1, the older records with a blank password and
+  with automatic logon, and N2 are in 4.8.5 and 4.10.4; the blank case is built, the automatic logon setting is not.
 - N8 decided by the owner, 2026-12-21: no upgrades of existing installs, imports for migration. The design was read
   through with that in mind (the Orchestrator asked): crypt32 no longer reads the old format, and its switch and the
   re-protect path go; format versions and replaceable protectors stay for our own updates (4.6, 4.10.7).
