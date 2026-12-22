@@ -45,6 +45,7 @@ extern void appbar_notify_fullscreen(BOOL on);   /* ABN_FULLSCREENAPP to every a
 /* a window without WS_CAPTION whose rectangle contains (exact: equals) the rectangle of the monitor it is mostly on (a game
  * oversizes its window by the frame). Foreground, visible, not iconic and not the shell are the caller's. */
 extern BOOL wex_window_covers_monitor(HWND hwnd, BOOL exact, HMONITOR *monitor);
+extern void tray_shell_hook(WPARAM code, HWND hwnd);
 extern void handle_parent_notify( HWND hwnd, WPARAM wp );
 extern void do_startmenu( HWND owner );
 extern LRESULT menu_wndproc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam);

@@ -575,10 +575,33 @@ static BOOL tray_polling;
 /* the foreground window is a full-screen window on the taskbar's monitor: the taskbar is not topmost, below it (as Windows
  * does, and the compositor then lets an opaque full-screen window be scanned out); the window it is below */
 static BOOL fullscreen_app;
+static HWND abn_windows[32];   /* the windows of the 53 notices not yet ended by a 54 */
+
+/* ABN_FULLSCREENAPP follows the FULLSCREENENTER/EXIT notices as a set of windows: TRUE when it goes from empty to not empty,
+ * FALSE when it is empty again (53 A, 53 B, 54 A leaves it on); the lowering follows the walk (Windows 10, probe a18, case 47c:
+ * the notice comes at the show of a full-screen popup that does not have the foreground, and the taskbar stays on top) */
+static void abn_update( DWORD code, HWND hwnd )
+{
+    BOOL was = FALSE, now = FALSE;
+    unsigned int i;
+
+    for (i = 0; i < ARRAY_SIZE(abn_windows); i++) if (abn_windows[i]) { was = TRUE; break; }
+    for (i = 0; i < ARRAY_SIZE(abn_windows); i++)
+    {
+        if (abn_windows[i] && (!IsWindow( abn_windows[i] ) || (code == 54 && abn_windows[i] == hwnd))) abn_windows[i] = NULL;
+        else if (code == 53 && abn_windows[i] == hwnd) code = 0;   /* already in */
+    }
+    /* only the windows of the taskbar's monitor count; the 54 removal is by window whatever the monitor */
+    if (code == 53 && IsWindow( hwnd ) && MonitorFromWindow( hwnd, MONITOR_DEFAULTTONEAREST ) == MonitorFromWindow( tray_window, MONITOR_DEFAULTTONEAREST ))
+        for (i = 0; i < ARRAY_SIZE(abn_windows); i++) if (!abn_windows[i]) { abn_windows[i] = hwnd; break; }
+    for (i = 0; i < ARRAY_SIZE(abn_windows); i++) if (abn_windows[i]) { now = TRUE; break; }
+    if (now != was) appbar_notify_fullscreen( now );
+}
 static HWND fullscreen_hwnd;
 static DWORD fullscreen_tid;
 #define WM_TRAY_FSCHECK (WM_APP + 33)
 #define WM_TRAY_RELOWER (WM_APP + 34)   /* the taskbar was shown again while lowered: below the full-screen window once more */
+#define WM_TRAY_FSDUMP_CODE 0xD0D0   /* WM_TRAY_FSCHECK with this code writes the ring instead */
 static void lower_tray(void);
 
 static void update_tray_timer(void)
@@ -722,21 +745,99 @@ static BOOL qualifies_fullscreen(HWND hwnd)
            monitor == MonitorFromWindow( tray_window, MONITOR_DEFAULTTONEAREST );
 }
 
-/* The state follows the thread (Windows 10, probe a6): a window of the full-screen window's own thread (a second window, its
- * console) keeps the taskbar lowered; the foreground moving to another thread, another process or the full-screen window
- * ceasing to qualify gives topmost back. The shell's own thread hosts every native's frame, so there only the window itself counts. */
-static BOOL keeps_fullscreen(HWND foreground)
+/* BINT-37: the rule is evaluated at once on each trigger (a SHELLHOOK message: CREATED, DESTROYED, RUDEAPPACTIVATED,
+ * MONITORCHANGED, FULLSCREENENTER, FULLSCREENEXIT; pure z-order moves trigger nothing), against the current z-order on the
+ * taskbar's monitor (Windows 10 19045, probes a5-a15): walk down from the top, skipping hidden, iconic, tool and shell
+ * windows, windows of other monitors, and topmost windows that do not cover the monitor. The first window left decides: it
+ * keeps the taskbar lowered when it is the remembered full-screen window, on its thread (not the shell's own, which hosts
+ * every native's frame) or in its owner chain; with no valid remembered window a full-screen candidate lowers it; anything
+ * else restores it. */
+/* what the last evaluations saw, for finding a race afterwards (capture on failure, no tracing: the table driver asks for the ring
+ * with the private message WexTrayFsDump only when a row failed) */
+struct fs_walk
 {
-    DWORD pid, tid;
+    HWND first;         /* the walk's first window */
+    int index;          /* its place in the z-order (0 = the top window), counting the skipped ones */
+    int skipped;        /* windows skipped before it (hidden, iconic, tool, shell, other monitor, topmost not covering) */
+    int trigger_pos;    /* the trigger window's place in the z-order, -1 when it is not there */
+    DWORD first_tid, first_pid;
+    LONG first_ex, trigger_ex;   /* extended styles (topmost, tool) of the first window and of the trigger window */
+};
 
-    /* the remembered window itself (identity: the handle must be alive and still on its thread, thread ids are reused) */
-    if (!fullscreen_app || !foreground || !qualifies_fullscreen( fullscreen_hwnd ) ||
-        GetWindowThreadProcessId( fullscreen_hwnd, NULL ) != fullscreen_tid) return FALSE;
-    if (foreground == fullscreen_hwnd) return TRUE;
-    if (qualifies_fullscreen( foreground )) return FALSE;   /* a newer full-screen window becomes the remembered one */
-    if (is_shell_window( foreground ) || startmenu_view_is_open()) return FALSE;
-    tid = GetWindowThreadProcessId( foreground, &pid );
-    return tid == fullscreen_tid && pid != GetCurrentProcessId();
+struct fs_eval
+{
+    LARGE_INTEGER time;
+    DWORD trigger;      /* the SHELLHOOK code, 0 for another reason */
+    HWND trigger_hwnd;
+    struct fs_walk walk;
+    HWND target;        /* the window the taskbar stays below, NULL: restored */
+    BOOL was_on;
+    BOOL skipped;       /* a 0x8004 with window 0: nothing was evaluated */
+};
+
+static struct fs_eval fs_ring[64];
+static unsigned int fs_ring_count;
+
+static void fullscreen_walk( HWND trigger, struct fs_walk *walk )
+{
+    HMONITOR tray_monitor = MonitorFromWindow( tray_window, MONITOR_DEFAULTTONEAREST ), monitor;
+    HWND w;
+    int n = 0;
+
+    memset( walk, 0, sizeof(*walk) );
+    walk->trigger_pos = -1;
+    for (w = GetTopWindow( NULL ); w; w = GetWindow( w, GW_HWNDNEXT ), n++)
+    {
+        LONG ex = GetWindowLongW( w, GWL_EXSTYLE );
+        BOOL skip;
+
+        if (w == trigger) { walk->trigger_pos = n; walk->trigger_ex = ex; }
+        if (walk->first) continue;   /* the rest only for the trigger's place */
+        /* tool windows are left out of the walk, unless it is the one the user is in: full-screen players and games are tool
+         * windows (Windows 10, probes a10 and a15) */
+        skip = !IsWindowVisible( w ) || IsIconic( w ) || ((ex & WS_EX_TOOLWINDOW) && w != GetForegroundWindow()) || is_shell_window( w ) ||
+               MonitorFromWindow( w, MONITOR_DEFAULTTONEAREST ) != tray_monitor ||
+               ((ex & WS_EX_TOPMOST) && !wex_window_covers_monitor( w, FALSE, &monitor ));
+        if (skip) { walk->skipped++; continue; }
+        walk->first = w;
+        walk->index = n;
+        walk->first_tid = GetWindowThreadProcessId( w, &walk->first_pid );
+        walk->first_ex = ex;
+    }
+}
+
+static BOOL in_owner_chain( HWND a, HWND b )
+{
+    HWND o;
+
+    for (o = a; o; o = GetWindow( o, GW_OWNER )) if (o == b) return TRUE;
+    for (o = b; o; o = GetWindow( o, GW_OWNER )) if (o == a) return TRUE;
+    return FALSE;
+}
+
+/* the window the taskbar stays below for the walk's first window, or NULL: restore */
+static HWND fullscreen_target( HWND first )
+{
+    BOOL valid;
+
+    HWND foreground = GetForegroundWindow();
+
+    if (!first || startmenu_view_is_open()) return NULL;
+    if (foreground && GetAncestor( foreground, GA_ROOT ) == tray_window) return NULL;   /* the Win key, the Start button */
+    /* the window the user is in covers the monitor: it is the full-screen window, also when another program's was remembered
+     * (Alt+Tab from one full-screen program to another) */
+    if (first == foreground && qualifies_fullscreen( first )) return first;
+    valid = fullscreen_hwnd && qualifies_fullscreen( fullscreen_hwnd ) &&
+            GetWindowThreadProcessId( fullscreen_hwnd, NULL ) == fullscreen_tid;
+    if (valid)
+    {
+        DWORD pid, tid = GetWindowThreadProcessId( first, &pid );
+
+        if (first == fullscreen_hwnd || in_owner_chain( first, fullscreen_hwnd )) return fullscreen_hwnd;
+        if (tid == fullscreen_tid && pid != GetCurrentProcessId()) return fullscreen_hwnd;
+        return NULL;
+    }
+    return qualifies_fullscreen( first ) ? first : NULL;
 }
 
 /* not topmost, and below the full-screen window: HWND_NOTOPMOST is the top of the non-topmost band, below the window when it is
@@ -755,14 +856,39 @@ static void lower_tray(void)
     if (!below) SetWindowPos( tray_window, fullscreen_hwnd, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE );
 }
 
-static void update_fullscreen_app(void)
+static void dump_fs_ring(void);
+static void update_fullscreen_app( DWORD trigger, HWND trigger_hwnd )
 {
-    HWND foreground = GetForegroundWindow();
+    HWND foreground;
     BOOL on;
+    struct fs_eval *eval;
 
     if (!enable_taskbar || !tray_window) return;
-    if (keeps_fullscreen( foreground )) return;
-    on = qualifies_fullscreen( foreground ) && !startmenu_view_is_open();
+    if (trigger == 53 || trigger == 54) abn_update( trigger, trigger_hwnd );
+    eval = &fs_ring[fs_ring_count++ % ARRAY_SIZE(fs_ring)];
+    memset( eval, 0, sizeof(*eval) );
+    QueryPerformanceCounter( &eval->time );
+    eval->trigger = trigger;
+    eval->trigger_hwnd = trigger_hwnd;
+    eval->was_on = fullscreen_app;
+    /* window 0: the foreground went to a window the taskbar does not track (a palette, the task switcher, a full-screen tool
+     * window), which changes nothing (Windows 10, probes a16, a18) unless it is the taskbar's own foreground (the Win key,
+     * Start): that one is a tool window too and must give the taskbar back */
+    if (trigger == HSHELL_RUDEAPPACTIVATED && !trigger_hwnd)
+    {
+        HWND fg = GetForegroundWindow();
+
+        /* a Start menu that does not take the foreground and is not open as a view would not evaluate here */
+        if (!(fg && GetAncestor( fg, GA_ROOT ) == tray_window) && !startmenu_view_is_open())
+        {
+            eval->skipped = TRUE;
+            return;
+        }
+    }
+    fullscreen_walk( trigger_hwnd, &eval->walk );
+    foreground = fullscreen_target( eval->walk.first );
+    eval->target = foreground;
+    on = foreground != NULL;
     if (on == fullscreen_app && (!on || foreground == fullscreen_hwnd)) return;
     TRACE( "full-screen app %d (window %p, was %d %p)\n", on, foreground, fullscreen_app, fullscreen_hwnd );
     if (on)
@@ -783,31 +909,53 @@ static void update_fullscreen_app(void)
 
         RemovePropW( tray_window, WEX_WAYLAND_NOTOPMOST_PROP );
         fullscreen_app = FALSE;
-        fullscreen_hwnd = NULL;
+        /* fullscreen_hwnd stays while it is valid: the FULLSCREENENTER of the window that restored the taskbar (Windows
+         * 10 probe, case 19) must not lower it again, and the remembered window itself lowers it when it is first again */
         SetWindowPos( tray_window, (s->always_on_top || s->autohide) ? HWND_TOPMOST : HWND_NOTOPMOST, 0, 0, 0, 0,
                       SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE );
     }
-    appbar_notify_fullscreen( on );
 }
 
-static void CALLBACK fullscreen_event( HWINEVENTHOOK hook, DWORD event, HWND hwnd, LONG object, LONG child,
-                                       DWORD thread, DWORD time )
+/* the SHELLHOOK codes that make the taskbar evaluate the rule (BINT-37); called from the task band's hook window */
+void tray_shell_hook( WPARAM code, HWND hwnd )
 {
-    switch (event)
+    switch (code)
     {
-    case EVENT_SYSTEM_FOREGROUND:
-    case EVENT_SYSTEM_MINIMIZESTART:
-    case EVENT_SYSTEM_MINIMIZEEND:
+    case HSHELL_WINDOWCREATED:
+    case HSHELL_WINDOWDESTROYED:
+    case HSHELL_RUDEAPPACTIVATED:
+    case 0x10:   /* HSHELL_MONITORCHANGED */
+    case 53:     /* HSHELL_FULLSCREENENTER */
+    case 54:     /* HSHELL_FULLSCREENEXIT */
+        if (tray_window) PostMessageW( tray_window, WM_TRAY_FSCHECK, code, (LPARAM)hwnd );
         break;
-    case EVENT_OBJECT_LOCATIONCHANGE:   /* carets and cursors fire it too */
-    case EVENT_OBJECT_HIDE:
-    case EVENT_OBJECT_DESTROY:
-        if (object != OBJID_WINDOW || child != CHILDID_SELF || (hwnd != GetForegroundWindow() && hwnd != fullscreen_hwnd)) return;
-        break;
-    default:
-        return;
     }
-    if (tray_window) PostMessageW( tray_window, WM_TRAY_FSCHECK, 0, 0 );
+}
+
+/* the ring written to a file, oldest first, when the table driver asks (WexTrayFsDump) */
+static void dump_fs_ring(void)
+{
+    unsigned int n = min( fs_ring_count, ARRAY_SIZE(fs_ring) ), i, first = fs_ring_count - n;
+    LARGE_INTEGER freq, t0;
+    HANDLE file = CreateFileW( L"C:\\windows\\temp\\wex-fs-ring.txt", GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL );
+    char line[400];
+    DWORD len;
+
+    if (file == INVALID_HANDLE_VALUE) return;
+    QueryPerformanceFrequency( &freq );
+    for (i = 0; i < n; i++)
+    {
+        const struct fs_eval *e = &fs_ring[(first + i) % ARRAY_SIZE(fs_ring)];
+        WCHAR title[32] = {0};
+
+        if (!i) t0 = e->time;
+        if (e->walk.first) GetWindowTextW( e->walk.first, title, ARRAY_SIZE(title) );
+        len = snprintf( line, sizeof(line), "%8.1f ms trigger %#lx %p pos %d | first %p (%ls) index %d skipped %d tid %lu pid %lu | ex first %#lx trigger %#lx | target %p was_on %d%s\r\n",
+                        (e->time.QuadPart - t0.QuadPart) * 1000.0 / freq.QuadPart, e->trigger, e->trigger_hwnd, e->walk.trigger_pos,
+                        e->walk.first, title, e->walk.index, e->walk.skipped, e->walk.first_tid, e->walk.first_pid, e->walk.first_ex, e->walk.trigger_ex, e->target, e->was_on, e->skipped ? " (skipped: window 0)" : "" );
+        WriteFile( file, line, len, &len, NULL );
+    }
+    CloseHandle( file );
 }
 
 static void update_tray_layout(void);
@@ -2298,13 +2446,14 @@ static LRESULT WINAPI shell_traywnd_proc( HWND hwnd, UINT msg, WPARAM wparam, LP
     }
 
     case WM_DISPLAYCHANGE:
-        update_fullscreen_app();
+        update_fullscreen_app( 0, NULL );
         if (!enable_taskbar && (!show_systray || !nb_displayed)) do_hide_systray();
         else do_show_systray();
         break;
 
     case WM_TRAY_FSCHECK:
-        update_fullscreen_app();
+        if (wparam == WM_TRAY_FSDUMP_CODE) { dump_fs_ring(); return 0; }   /* the table driver asks for the ring, only when a row failed */
+        update_fullscreen_app( wparam, (HWND)lparam );
         return 0;
 
     case WM_TRAY_RELOWER:
@@ -2771,12 +2920,8 @@ void initialize_systray( BOOL arg_using_root, BOOL arg_enable_shell, BOOL arg_sh
 
     if (enable_taskbar)
     {
-        SetWinEventHook( EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, NULL, fullscreen_event, 0, 0, WINEVENT_OUTOFCONTEXT );
-        SetWinEventHook( EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MINIMIZEEND, NULL, fullscreen_event, 0, 0, WINEVENT_OUTOFCONTEXT );
-        /* three single events: the range 0x8001-0x800B would wake the shell for every progress bar and title change */
-        SetWinEventHook( EVENT_OBJECT_DESTROY, EVENT_OBJECT_DESTROY, NULL, fullscreen_event, 0, 0, WINEVENT_OUTOFCONTEXT );
-        SetWinEventHook( EVENT_OBJECT_HIDE, EVENT_OBJECT_HIDE, NULL, fullscreen_event, 0, 0, WINEVENT_OUTOFCONTEXT );
-        SetWinEventHook( EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_LOCATIONCHANGE, NULL, fullscreen_event, 0, 0, WINEVENT_OUTOFCONTEXT );
+        /* the full-screen rule is evaluated on SHELLHOOK messages (tray_shell_hook), not on WinEvents (BINT-37) */
+        PostMessageW( tray_window, WM_TRAY_FSCHECK, 0, 0 );
     }
 
     /* waylanddpi: start at the DPI of the taskbar's monitor; WM_DPICHANGED follows changes */
