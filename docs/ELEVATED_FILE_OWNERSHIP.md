@@ -2,8 +2,9 @@
 
 # Files that an elevated program makes belong to Administrators (BXSRV-25)
 
-Status: design draft 1, 2026-12-22, for the Session 0 reviewer, then the Orchestrator. Nothing is built. A prototype of
-the mechanism ran on wexgpo2 (section 4).
+Status: design draft 2, 2026-12-22. The Session 0 reviewer gave the direction and step 1 a GO on draft 1 and asked for seven
+changes (R1 to R7), which are in here. Then the Orchestrator. No product code is built; prototypes and measurements ran on
+wexgpo2 (section 4). The MSI host's batch (B108) waits for this.
 
 ## 1. The problem
 
@@ -42,57 +43,82 @@ limited program's is the user. Only file creation ignores it.
 
 ## 2. The rule
 
-As on Windows: **what a program creates belongs to its token's default owner.** For files that means:
+As on Windows: **what a program creates belongs to its token's default owner.** A file or folder is made with the Linux
+account `wexadmins` as its owner when all of this holds:
 
-- when the creating thread's effective token has Administrators as its default owner, **and**
-- the new name is in the machine root,
+1. the creating process came over the launcher's privileged connection (`sysrun_process_privileged`);
+2. the owner is Administrators: the owner in the descriptor given at the creation, if there is one, else the default owner of
+   the thread's effective token;
+3. the folder that the name goes into is **in the machine root**: its group is the system group (`wexsys`) and its owner is `root`,
+   `wexadmins` or session 0's account. The opened folder is tested, not the path.
 
-the file or folder is made with the Linux account `wexadmins` as its owner. In every other case the user stays the owner.
+In every other case the user stays the owner.
 
-- **Why only in the machine root.** A file that an elevated Notepad saves in the user's Documents belongs to Administrators
-  on Windows too, but the folder's inherited entries still give the user full control. Here the Linux owner is what gives
-  the user control, so a foreign owner would take the file away from them.
-- **What counts as the machine root:** the folder that the name goes into has the system group (`wexsys`) as its group and
-  the setgid bit. `setup-machine-root.sh` gives every folder of the tree both, and Linux passes them on. A user cannot
-  make such a folder: they are not in that group. The test is on the opened parent folder, not on the path's text.
-- **SYSTEM in a user's session** (a session service of the system role) has Administrators as default owner too, and follows
-  the same rule. Session 0's own files belong to its account already; nothing changes there.
+- **Why the folder's owner and not its setgid bit** (R2). The shared folders are 1777 without setgid, so a test for the bit would
+  leave files there the user's. And a folder that a user makes inside a shared one inherits group and bit, and can be
+  moved home: a test of those two would take it for the machine's. A user cannot give a folder to root or `wexadmins`.
+- **Why only there.** A file that an elevated Notepad saves in the user's Documents belongs to Administrators on Windows too,
+  but the folder's inherited entries still give the user full control. Here the Linux owner is what gives the user
+  control, so a foreign owner would take the file away from them.
+- **SYSTEM in a user's session** has Administrators as default owner too, and follows the same rule. Session 0's own files belong
+  to its account already.
+- **If the switch of the uid fails, the creation fails.** `setfsuid` reports nothing, so it is asked again what it is now. A
+  file is never made as the user instead.
 
-`security_unix_uid_to_sid` maps `wexadmins` to Administrators, so programs see the owner they would see on Windows. (Root, the
-owner of setup's files, reads as Anonymous today; it should read as Administrators as well. A separate line in the same
-function.)
+`security_unix_uid_to_sid` maps `wexadmins` and root to Administrators, so programs see the owner they would see on Windows
+(both read as Anonymous today).
 
 ## 3. How: the server switches its file system uid, as it switches its group
 
-Today the launcher `wex-sysrun` is setgid `wexsys`. The user's server starts with that group, drops it at once and keeps it as
-its **saved** gid; around each file operation for an elevated program it raises the effective gid (`sysrun_raise`). All
-creation of files and folders in the server goes through two of these functions, `sysrun_open` and `sysrun_mkdir`.
+Today the launcher `wex-sysrun` is `root:wexsys`, setgid. The user's server starts with that group, drops it at once and keeps it
+as its **saved** gid; around each file operation for an elevated program it raises the effective gid (`sysrun_raise`). All
+creation of files and folders in the server goes through `sysrun_open` and `sysrun_mkdir`.
 
 The same with a uid:
-1. A system account **`wexadmins`**: no login, no home, no process ever runs as it, and it owns nothing but what elevated
-   programs create. **Not** session 0's account: that one owns the machine's secrets and hives, and a server that could
-   become it could read and signal them.
-2. The launcher becomes setuid `wexadmins` as well as setgid `wexsys`. Not setuid root: the launcher never has more than
-   these two.
-3. The server drops both at its start (`sysrun_init`) and keeps `wexadmins` as its **saved** uid.
-4. For a creation that section 2 names, it raises the group and sets its **file system uid** (`setfsuid`) to `wexadmins`, creates, and
-   drops both. The file is never the user's, not for a moment.
+1. A system account **`wexadmins`**: no login, no home, no process ever runs as it. **Not** session 0's account: that one owns the
+   machine's secrets and hives, and a server that could become it could read and signal them.
+2. The launcher gives the server `wexadmins` as its effective and saved uid (R1, below).
+3. The server drops the effective uid at its start (`sysrun_init`), as the gid, and keeps the **saved** one.
+4. For an operation that needs it, the server raises the group and sets its **file system uid** (`setfsuid`) to `wexadmins`, works, and
+   drops both. The file is never the user's, not for a moment. `setfsuid` and not `seteuid`: only file access changes;
+   who may signal the server does not.
 
-`setfsuid` and not `seteuid`: only file access changes; who may signal the server does not.
+**The launcher (R1).** A program gets another uid by being setuid (it must then belong to that uid), by being root, or by a
+capability:
+
+| | Setuid `wexadmins` (draft 1) | Setuid root | **`cap_setuid` on a setgid file of root's** |
+|---|---|---|---|
+| Who owns the file | `wexadmins`: every user's server could change the program that all users start | root | root |
+| A bug before the drop | worth `wexadmins` | worth root | worth root (it can become uid 0) |
+| Afterwards | nothing left | nothing left | nothing left (measured) |
+| Packaging | mode bits | mode bits | an extended attribute: survives tar and squashfs, **not a plain `cp`** (measured) |
+| `sysrun_launcher_usable` (`st_uid == 0`) | must change | as it is | as it is |
+
+**Chosen: the capability.** Against setuid root it has one advantage: the program never runs with euid 0, so what happens before the
+drop (the dynamic loader, reading the configuration) does not write or open files as root. The launcher's first
+statements in `main` set the uids and clear all capabilities; everything else comes after. If the attribute got lost, the
+launcher fails with a clear message, and the server is not started: never one without the saved uid. The package's
+`postinst` sets it, and the image build checks it.
+
+Only the mode that starts a **server** passes the uid on. The loader modes (`wineboot-init`, the safe shell) drop it before
+their `exec`.
 
 **Who else sees the saved uid:**
 - A program the server or the launcher starts: `exec` copies the effective uid into the saved one, so it is gone (measured).
-- `wex_sysrun_peer.h` (session 0, wexhost, the bridges) requires all four uids of a server to be the user's. It must require the
-  saved uid to be `wexadmins` instead, for servers. That is one more thing an impostor cannot have.
+- `wex_sysrun_peer.h` (session 0, wexhost, the bridges) requires all four uids of a server to be the user's. For servers it must
+  require the saved uid to be `wexadmins`, and take either one as the file system uid, which changes during an operation. That
+  is one more thing an impostor cannot have. Servers that the old launcher started are refused then: step 2 needs a
+  restart after the update.
 - The server stays non-dumpable through each change (B106's `set_egid` holds the signals and sets the flag again; the new
   function does the same).
 
-**What the server could do that it cannot today:** write and chmod the files `wexadmins` owns. It can write them already
-through the group, like the rest of the machine root. So the trust in the user's server does not grow.
+**What the server could do that it cannot today:** chmod the files `wexadmins` owns, and set their times. It can write them already
+through the group, like the rest of the machine root. With the launcher root's, the trust in the user's server does not
+grow beyond that.
 
-## 4. The prototype
+## 4. Prototypes and measurements
 
-`proto.c` on wexgpo2 (ext4): a launcher with both bits, a "server" that keeps both ids saved, throwaway accounts.
+**The mechanism.** `proto.c` on wexgpo2 (ext4): a launcher with both bits, a "server" that keeps both ids saved, throwaway accounts.
 
 | | Group only (today) | Group and owner |
 |---|---|---|
@@ -101,37 +127,97 @@ through the group, like the rest of the machine root. So the trust in the user's
 | It renames another file over it | refused (the folder is setup's) | refused |
 | 20,000 files, three rounds | 246, 258, 251 ms | 278, 271, 352 ms |
 
-So 13 to 100 ms more for 20,000 files, against a real installer's many seconds. That is system calls only, not a Wine
-program's whole creation; step 1 measures that.
+So 13 to 100 ms more for 20,000 files. That is system calls only; a Wine program's whole creation is below.
 
 Through a descriptor of such a file, as the user (what `ntdll` does in the program itself):
 - writing works;
 - **setting the times and the mode fails** (`EPERM`), and an extended attribute too (`EACCES`). Raised in the server, times and
   mode work; the attribute was not tried raised.
 
+**The launcher with `cap_setuid`:** the server has the ids `user user wexadmins user`, no capabilities, and cannot become root; the user
+cannot chmod the launcher.
+
+**Sticky folders** (1777, owned by `wexadmins`, with another user's file in it):
+
+| | Group only | Group and `wexadmins` |
+|---|---|---|
+| remove the other user's file | refused (`EPERM`) | done |
+| open it with `O_CREAT`, to read (`fs.protected_regular` on) | | **refused (`EACCES`)** |
+| open it without `O_CREAT` | | opens |
+
+**Today's behaviour in Wine** (step 1, `c7_msi`'s fixture, before any change; error codes, 0 is done):
+
+| | Its own file | A file of setup's (root, 0664) |
+|---|---|---|
+| Elevated: set the times | 0 | **5** |
+| Elevated: read-only, hidden, normal | 0 | **5** |
+| Elevated: set the DACL | 0 | **5** |
+| Limited: open with `FILE_WRITE_ATTRIBUTES` | | **0** |
+| Limited: set times, attributes, DACL through it | | 5 |
+
+- So an elevated program already cannot do to setup's files what Windows lets it do. C1 and C7 repair that as well.
+- And R6 is right: a limited program gets such a handle on a file it may only read.
+
+**A folder that an elevated program lets Users write** (`0x1301bf` for Users, in Program Files): mode 2770, owner the user. The user who made it
+can add a file; another user gets 5. A folder with the default descriptor: 2775, the same results. So R3 is a fault today
+too: such grants reach only the installer's user.
+
+**The Linux ids of an elevated program** (started through the broker): uids all the user's; gids real the user's, **effective, saved and
+file system the system group**. So its own Linux code can write to the machine root (see C6).
+
+**A Wine program's creation:** 20,000 files with their times, in 200 folders: 4.8, 4.6 and 4.8 s (plain prefix). The switch of the uid
+adds 0.3 to 2 percent. (20,000 files in *one* folder took 81 s, and 238 s for the next 20,000: each creation looks through the
+folder for a name in another case. That is not this design's, but worth a row of its own.)
+
+`fs.protected_regular` is 2 and `fs.protected_hardlinks` 1 in Debian's defaults.
+
+
 ## 5. What has to change with it
 
 - **C1. Times, the read-only attribute, extended attributes.** `ntdll` calls `futimens`, `fchmod` and `fsetxattr` itself
-  (`unix/file.c`), and every installer sets file times. On `EPERM` or `EACCES` it asks the server, which does it raised, for
-  a handle that has `FILE_WRITE_ATTRIBUTES`. The server's own `fchmod` calls (`sysrun_fchmod`, `fd.c:3256`) raise the uid when the
-  file is `wexadmins`'. How files of setup's (root) behave there today is to be measured in step 1: they cannot be chmodded
-  by the user's server either.
+  (`unix/file.c`), and every installer sets file times. On `EPERM` or `EACCES` it asks the server. **The request checks the caller,
+  not only the handle** (R6): it is done raised only when the current process is privileged. A handle with
+  `FILE_WRITE_ATTRIBUTES` proves nothing: such an open is read-only for Linux, so a limited program should get one on any
+  file it can read. The client names attributes and times; **the server works out the mode** from the file's own mode and the
+  read-only attribute, and never takes mode bits from the client. Setuid and setgid on a file are never set.
 - **C2. Opening a locked file.** An elevated program that gave a file "Administrators only" gets mode 0600 or 0660. The group
   opens the second; for the first the open is tried again as `wexadmins` when `EACCES` comes back (next to `open_for_owner`).
-- **C3. Files that native code makes in an elevated program** (a Unix library that calls `open` itself) stay the user's. Step 1
-  lists those that write into the machine root. Each goes through the server or gets a reason why not.
-- **C4. `setup-machine-root.sh` and the packages:** the account (`sysusers`), the launcher's owner and mode, and the ownership pass:
-  it sets `root:wexsys` on the whole tree at every run and may go on doing so, since root is as good an owner.
+- **C3. Grants to Users (R3).** Installers often make a folder that Users may write. `sd_to_mode` turns an entry for Users or
+  Authenticated Users into the owner's and the group's bits, never into the others'. It works today only because whoever
+  installed the program is the owner; afterwards it would work for nobody. In the machine root these two SIDs (and
+  Everyone, as today) give the **others'** bits. An entry for one named user has no place in a mode: it becomes a POSIX ACL
+  entry when the SID is an account of the accounts map, else it is dropped with a warning in the log.
+- **C4. Sticky folders (R4).** Removing or renaming another user's file there takes the folder's owner: `sysrun_unlink`, `sysrun_rename` and
+  `sysrun_rmdir` raise the uid as well, under condition 1 and 3 of section 2. A disposition that may create (`OPEN_ALWAYS` and the like) first
+  opens **without** `O_CREAT`, and creates with `O_CREAT | O_EXCL` only when there is no such file.
+- **C5. The server's own `chmod` calls** (`sysrun_fchmod`, `fd.c:3256`) raise the uid under the same conditions.
+- **C6. Native code in elevated programs** that creates files itself. An elevated program's Linux process has the system group
+  (section 4), so such code can create in the machine root, and the file is the user's. (Draft 1's review expected the
+  opposite.) The places in Wine, by reading: `ntdll`'s copy-on-write (`check_cow_break_symlink`, `unix/file.c:4409, 4429`), `unix/file.c:7712`,
+  the two CUPS outputs and `mountmgr`'s folders. The translation cache in `unix/virtual.c` is in the user's home. The
+  copy-on-write asks the server to make the file; the others are checked in step 3, whether they can point into the
+  machine root at all.
+- **C7. `setup-machine-root.sh` (R5).** Its pass gives the tree to `root:wexsys` at every run and sets every other folder to 2775. Then an
+  elevated program could not set times on an installed file, nor clean a sticky folder, and folders that Users may write would
+  be closed. New: `drive_c` belongs to `wexadmins`, except the private files; the hives stay root's. What a desktop user owns
+  becomes `wexadmins`'. **Modes that somebody chose stay**: the pass sets modes only on what it makes itself and removes setuid
+  and setgid from files.
+- **C8. The packages:** the account (`sysusers`), the launcher's capability.
+- `OWNER_RIGHTS_FILES.md` R4 (a limited program may read and change the permissions of a file that an elevated one locked) is closed by
+  this for new files in the machine root; said there when it ships.
 
 ## 6. What is not solved by it
 
 - **N1. A file moved into the machine root keeps its owner.** An installer that unpacks into the user's Temp and then renames the
-  result into Program Files leaves the user's file there. The same for a hard link. As far as I know Windows has a weaker
-  form of this: a file moved within a volume keeps its descriptor, with the user's full control from Temp. To be measured on
-  Windows before deciding. Choices:
-  (a) as Windows, whatever the measurement says; (b) for an elevated program, `ntdll` copies instead of renaming when the source is the
-  user's and the target is in the machine root, so that the new file is `wexadmins`'. I lean to (b) for files; for whole folders
-  it is a tree copy, and I would log those first to see whether any installer does it.
+  result into Program Files leaves the user's file there. The same for a hard link. On Windows, too, a move within a volume
+  keeps the file's owner and descriptor (as the Orchestrator and I understand it; step 1 measures it).
+  - **Changing the owner is not enough:** the user may hold the file open for writing or have a hard link to it. Only a fresh
+    copy is safe.
+  - The Orchestrator prefers to take ownership here, as a deliberate difference from Windows. The reviewer prefers Windows' behaviour
+    until the log shows that common installers do this, because a copy changes the file id, open handles and
+    atomicity. **Proposal:** step 3 logs each such rename and link, for files and folders. Step 4 makes a **file** a fresh copy when
+    its owner is a user: copied in the program's own process, under a temporary name in the target folder, then renamed
+    there. For **folders** the log decides. If the log stays empty with the installers of step 5, only the log ships.
 - **N2. An elevated installer that runs programs from the user's Temp** is open while it runs, as on Windows. For msi it is closed
   (BXSRV-24).
 - **N3. A program of the same user that attacks the elevated program itself** (one uid, `ELEVATION.md`). This design does not
@@ -143,37 +229,41 @@ Through a descriptor of such a file, as the user (what `ntdll` does in the progr
 |---|---|---|
 | A program rewrites its own files in Program Files without elevation | refused (UAC virtualisation is a separate question) | refused; works today for whoever installed it |
 | An installed program writes to its folder in `C:\ProgramData` without elevation | Users may add files to such folders, and own what they add | **refused, where it works today for the installer's user: question Q1** |
+| A folder that the installer lets Users write | every user may | every user may (C3); today only the user who installed it |
+| An elevated program's descriptor for one named user | works | a POSIX ACL entry, or dropped with a warning (C3) |
 | Uninstall, repair, update by any administrator, elevated | works | works, through the group, and as `wexadmins` for locked files |
 | Per-user installs, the user's own folders | the user's | the user's: outside the machine root |
 | A second administrator | the same owner, Administrators | the same: one account for all |
 | `C:\windows\temp` | an elevated program's files are Administrators' | the same; the user's programs can no longer swap them |
 | An account is deleted | nothing | better: installed files are no longer left with a dead uid |
 | Disk quotas, backups by user | n/a | installed programs no longer count for, or are found under, the user who installed them |
-| Paths that look at the Linux owner: `e1s_profile.c`, B300 (`file_owner_rights`), `stored_sd.c`, wexhost | n/a | to be read in step 1, each with its answer |
+| Places in the server that look at a file's Linux owner | n/a | `open_for_owner` (`fd.c:2041`) and `file_owner_rights`: the user is no longer the owner, as wanted; C2 adds the elevated case. `stored_sd.c` acts in session 0 only. `e1s_profile.c` and `wex_profile_storage.c` are about profiles, which stay the user's. wexhost: not read yet |
 
-**Q1, `C:\ProgramData`.** Proposal: folders made there with Administrators as owner get mode 1777, unless the program sets a DACL. The
-sticky bit gives what Windows' defaults give: everyone may add files, and only the owner changes or removes them. The
-folder `ProgramData` itself gets `2775` from `setup-machine-root.sh` (read, not measured), so a limited program cannot add to it at all, which is stricter than Windows. Both
-together, or only the first?
+**Q1, `C:\ProgramData`, for the owner, together with BWO-2.** By the rule, what an elevated program makes there is `wexadmins`', and what a
+user's program makes is the user's: as on Windows. What is open is who may add files:
+- in a folder that an elevated program makes there without a descriptor of its own: proposal mode 1777. Everyone may add
+  files, and only a file's owner (or an elevated program, C4) removes it, which is what Windows' defaults come to;
+- in `ProgramData` itself: `2775` from `setup-machine-root.sh` (read, not measured), so a limited program cannot add to it at all.
+  That is BWO-2, which waits for the owner. The two should be one answer.
 
 ## 8. Files already installed
 
 Fresh installs are enough, by the owner's decision of 2026-12-21. A repair is easy all the same: running
-`setup-machine-root.sh` again gives the whole tree to `root:wexsys`. It cannot tell whether a file was changed before.
+`setup-machine-root.sh` again takes what users own in the tree (C7). It cannot tell whether a file was changed before.
 
 ## 9. Steps
 
-1. Measure and list, no product change: a Wine program's creation of 20,000 files; what elevated programs do today with
-   root's files (times, read-only, attributes); native code that creates files in the machine root (C3); every place that
-   compares a file's uid. On Windows, with own files only: a file and a folder moved from Temp, a hard link, the default
-   entries below `ProgramData`.
-2. The account, the launcher, the server's drop, the peer test. No file changes its owner yet.
-3. Creation (section 2), the SID mapping, C1 and C2.
+1. **Measure:** done on wexgpo2 (section 4), T3 without the change included (section 1). **Not done: Windows.** On Win10-B, with throwaway files: a file and a folder moved from Temp, a
+   hard link, the default entries below `ProgramData`.
+2. The account, the launcher, the server's drop, the peer test. No file changes its owner yet. Needs a restart after the update.
+3. Creation (section 2), the SID mapping, C1 to C5, C7, the log of N1. These belong together: creation alone would break
+   installers.
 4. N1 and Q1 as decided.
 5. The full suite, an image, and real installers: Edge, Office, an NSIS, an Inno and a WiX one, each installed, updated, repaired and
    removed.
 
-Each step goes to the reviewer on a branch of its own. It touches every elevated program, so it gets a batch of its own.
+Each step goes to the reviewer on a branch of its own. It touches every elevated program. It ships before the MSI host of B108, or
+in one batch with it.
 
 ## 10. Tests
 
@@ -192,6 +282,14 @@ Each step goes to the reviewer on a branch of its own. It touches every elevated
 - **T9,** the time for 20,000 files, before and after.
 - **T10,** plain Wine and `WEX_ELEVATION=0`: unchanged.
 - **T11,** `C:\ProgramData` as Q1 is decided.
+- **T12,** a folder where an installer gives Users write access: the user who installed it and a second user add and change files.
+- **T13,** a limited program with a `FILE_WRITE_ATTRIBUTES` handle on an installed file: times and read-only refused.
+- **T14,** an elevated uninstall removes a user's file from a sticky folder; an elevated `OPEN_ALWAYS` on a user's file there.
+- **T15,** a user's own folder made inside a shared one and moved home, then used by an elevated program: its files stay the
+  user's.
+- **T16,** the setup pass run again: T1, T4 and T12 still pass.
+- **T17,** the launcher: neither a user nor a user's server can change it; without its capability no server starts.
+- **T18,** no request sets a setuid or setgid bit on a file.
 
 ## 11. Rejected
 
@@ -204,3 +302,12 @@ Each step goes to the reviewer on a branch of its own. It touches every elevated
   descriptor for every file that says who made it.
 - **A server for elevated programs under another uid:** it would separate the processes as well (N3), but such a program could no
   longer reach the user's own files, windows and session. That is another design.
+
+## 12. Review log
+
+- Draft 1 (0aeebe5e), Session 0 reviewer, 2026-12-22: direction GO, step 1 GO, draft 2 before step 2. R1 the launcher must stay root's
+  (section 3); R2 the machine-root test (section 2); R3 grants to Users (C3); R4 sticky folders (C4); R5 the setup pass (C7);
+  R6 C1's request checks the caller (C1); R7 the rule in full (section 2, the peer test in section 3). A saved uid in the
+  user's server is acceptable. N1 as Windows for now, with a log; Q1 yes in principle, to the owner with BWO-2.
+- Orchestrator, 2026-12-22: to be built first of all, and the MSI host's batch waits. N1: rather take ownership, by a fresh copy; Q1:
+  the same rule by creator.
