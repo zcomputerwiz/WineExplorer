@@ -29,7 +29,7 @@ class TestReaders(unittest.TestCase):
     readers = ('launcher', 'server', 'client', 'gpstore', 'registry')
     config = ('group=root\nloader=/wine\nntdll=/ntdll.so\nwineserver=/wineserver\n'
               'machine_root=/machine\nadmin_group=root\nbuiltin_administrator=administrator\n'
-              'session0_socket=/run/session0\nsession0_user=wexsys\n')
+              'admins_user=wexadmins\nsession0_socket=/run/session0\nsession0_user=wexsys\n')
 
     @classmethod
     def setUpClass(cls):
@@ -51,7 +51,7 @@ class TestReaders(unittest.TestCase):
                 'static void refuse(const char *reason, const char *path)\n'
                 '{ (void)reason; (void)path; exit(77); }\n'
                 # the launcher's path diagnostic (its own suite covers it); the shared reader decides here
-                'static void check_components(const char *path) { (void)path; }\n' +
+                'static void check_components(const char *path, const char *root) { (void)path; (void)root; }\n' +
                 function('tools/wex-sysrun/wex-sysrun.c', 'static void read_config(') +
                 function('wine/server/sysrun.c', 'enum sysrun_conf sysrun_conf_get(') +
                 function('wine/dlls/ntdll/unix/sysrun.c', 'static BOOL read_config(').replace(

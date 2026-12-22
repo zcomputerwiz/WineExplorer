@@ -11564,3 +11564,15 @@ D1), d6e0ab75 (a user's server answers too), 282d89d5 (comment). Design: [SID_TO
   (`WEX_LAB_OUTPUT_HOTPLUG=first`): a 1024x768 mode set with `ChangeDisplaySettingsEx` on the second output survives a
   refresh that leaves the host's mode alone, and is gone when the first output goes. `user32:sysparams` (19 failures)
   and `user32:monitor` (60) give the same counts with and without the change, on x86_64 and i386, in this lab.
+
+# Elevated programs' files belong to Administrators (BXSRV-25, 2026-12-22)
+
+Design: `docs/ELEVATED_FILE_OWNERSHIP.md`. No file of stock Wine changes in step 2; all of these are WineExplorer's own.
+
+- Step 2, the account: the launcher `wex-sysrun` gives the user's server a second user id, the account `admins_user` of
+  `sysrun.conf` (`wexadmins`), as its saved uid. Nothing uses it yet: no file changes its owner before step 3.
+  - `include/wine/wex_sysrun_conf.h`: `wex_sysrun_conf_admins_uid`, the account's number from `/etc/passwd` itself.
+  - `include/wine/wex_sysrun_peer.h`: the peer test asks for that saved uid; users `server/session0.c` (`peer_trusted`)
+    and `dlls/ntdll/unix/sysrun.c` (`sysrun_server_ok`).
+  - `server/sysrun.c` (`sysrun_init`): makes the user the effective uid first thing; a server with the system group but
+    without the account, or with a second uid that the launcher did not give, ends with a message.
