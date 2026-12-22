@@ -11585,13 +11585,15 @@ Wine `claude/session0-service-logs-r2` (on batch 1258's Wine 022ecf8e; first bui
   never takes the launcher's.
 - `programs/services/services.c` (`service_log_environment`, `service_start_process`): in session 0 each service
   process gets `WINEDEBUGLOG=/var/log/wineexplorer/services/<name>.log` (name limited to letters, digits, `-`, `_`,
-  `.`; shared processes by their group name), and services.exe's `WINEDEBUG` is copied into the services' block
-  (`create_service_environment`, so both a service account's own block and the SCM's get it).
+  `.`; a shared process logs under the name of the service that started it), and services.exe's `WINEDEBUG`
+  is copied into the services' block (`create_service_environment`, so both a service account's own block and the SCM's get it).
 
 WineExplorer side: `wex-session0-services.service` appends the unit's own output (wineboot, services.exe) to
 `/var/log/wineexplorer/session0.log` (root, 0600) and takes a `WINEDEBUG` override from
 `/etc/wineexplorer/session0.env` (passed to `wex-s0-run` as `WINEDEBUG=${WINEDEBUG}`: its environment is `env -i`'s,
-B241, so no other variable of the file reaches session 0);
+B241, so no other variable of the file reaches session 0). With its output in that file, the unit's own messages
+(`wex-s0-run`, the elevation switch step, the domain state script) are there and not in the journal; and without
+`/var/log/wineexplorer` the unit fails before any of its commands runs (tmpfiles.d makes the folder at every boot).
 `tmpfiles.d/wex-session0.conf` makes `/var/log/wineexplorer` (0755), the log (0600) and `services/` (wexsys, 0700);
 `/etc/logrotate.d/wex-session0` rotates both weekly or at 20 MB (copytruncate). Checked in a VM of the test ISO:
 every session 0 service (lsass, winedevice, wexpolicy, wexmsiserver, wexaccounts, plugplay, eventlog's svchost) had

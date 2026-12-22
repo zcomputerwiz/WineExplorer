@@ -2,7 +2,8 @@
 # Copyright 2026 WineExplorer contributors
 #
 # Session 0's logs (wex-session0-services.service, tmpfiles.d wex-session0.conf). The writers keep their descriptors
-# open, so the files are copied and truncated, not moved.
+# open, so the files are copied and truncated, not moved. wexsys is sysrun.conf's default session0_user: change it
+# below when that is set to another account.
 /var/log/wineexplorer/session0.log {
     weekly
     maxsize 20M

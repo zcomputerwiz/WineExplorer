@@ -10053,10 +10053,10 @@ if section s0_logs; then set +e; ( section_enter
 # session 0's services.exe gives each service WINEDEBUGLOG=/var/log/wineexplorer/services/NAME.log; ntdll opens it as
 # the service's stderr (the installed image's tmpfiles.d makes the folder, session 0's account's only). The folder
 # is made here when the machine has none, and removed again.
-LOGD=/var/log/wineexplorer/services; MADE_LOGD=
+LOGD=/var/log/wineexplorer/services; MADE_LOGD=; MADE_LOGTOP=; [ -d /var/log/wineexplorer ] || MADE_LOGTOP=1
 if [ ! -d "$LOGD" ]; then MADE_LOGD=1; install -d -m 0755 /var/log/wineexplorer; install -d -m 0700 -o "$S0U" -g "$S0U" "$LOGD" ||
     install -d -m 0700 -o "$S0U" "$LOGD"; fi
-s0_logs_done() { s0_wine sc stop wuauserv >/dev/null || true; [ -z "$MADE_LOGD" ] || rm -rf /var/log/wineexplorer; }
+s0_logs_done() { s0_wine sc stop wuauserv >/dev/null || true; [ -z "$MADE_LOGD" ] || rm -rf "$LOGD"; [ -z "$MADE_LOGTOP" ] || rmdir /var/log/wineexplorer || true; }
 s0_wine sc start wuauserv >/dev/null || true
 for i in $(seq 1 20); do WP="$(pgrep -u "$S0U" -f wuauserv | head -1)"; [ -n "$WP" ] && break; sleep 0.5; done
 [ -n "$WP" ] || { s0_logs_done; fail "s0_logs: wuauserv does not run in session 0"; }
