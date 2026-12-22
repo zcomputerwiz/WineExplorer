@@ -11566,7 +11566,7 @@ D1), d6e0ab75 (a user's server answers too), 282d89d5 (comment). Design: [SID_TO
   and `user32:monitor` (60) give the same counts with and without the change, on x86_64 and i386, in this lab.
 ## msi: deferred custom actions without impersonation run as SYSTEM in session 0 (B108, 2026-11-26)
 
-Wine `claude/msi-system-host-r2` (nine commits on batch 1258's Wine 5a46445f; first built on d4f070ee as
+Wine `claude/msi-system-host-r2` (ten commits on batch 1258's Wine 5a46445f; first built on d4f070ee as
 `claude/msi-noimpersonate-system` 20f95d63). Design: `MSI_NOIMPERSONATE_SYSTEM.md`, option B with
 the draft 4 corrections. A deferred action with `msidbCustomActionTypeNoImpersonate` of an elevated
 administrator's per-machine install (a full token or an unfiltered administrator's; `package->Context` is the machine)

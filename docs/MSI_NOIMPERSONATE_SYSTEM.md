@@ -260,8 +260,9 @@ binaries the host writes itself keep the SYSTEM host tied to the install it was 
       database's handle, and its hash is checked again once that is open.
     - Not held: patch files, patched programs and assembly folders for the moment they are there, and a nested package
       between its writing and its handle.
-    - Outside all of this: a program of the user that makes Linux calls itself is not bound by Wine's sharing, and an
-      installed file can be changed after the install: it is the user's too (measured; compare OWNER_RIGHTS_FILES.md, R4).
+    - Outside all of this: the handles bind only programs of the same wineserver. A program of the user that makes Linux
+      calls itself, or a Windows program in another session or prefix of the user, is not stopped by them. And an
+      installed file, the cached package among them, can be changed after the install: it is the user's too (BXSRV-25).
     The binary of a SYSTEM action is sent on the install's thread, so the progress window does not answer meanwhile: to
     be measured with Edge's 290 MB in the acceptance run.
 11. **An existing case changes:** `c7_msi` asserts `elevation=2` for its 3138 action (deferred, no impersonation);
