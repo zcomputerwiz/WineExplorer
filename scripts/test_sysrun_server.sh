@@ -5790,12 +5790,18 @@ ok c7_msi_gate_refuses_a_standard_user
 chmod 755 "$ROOT/probes/evp64.exe"
 msi_s0 "$ROOT/probes/evp64.exe" read System | tr -d '\r' > "$ROOT/msisys-events.txt"
 for a in Act SysDll32 SysDll64; do
-    grep -q "id=3 .*source=WexMsiServer .*first=$a\$" "$ROOT/msisys-events.txt" || { grep WexMsiServer "$ROOT/msisys-events.txt" >&2; fail "no audit event for the SYSTEM action $a"; }
+    grep -q "id=3 .*source=WexMsiServer .*first=$a all=" "$ROOT/msisys-events.txt" || { grep WexMsiServer "$ROOT/msisys-events.txt" >&2; fail "no audit event for the SYSTEM action $a"; }
 done
-grep -q 'id=3 .*source=WexMsiServer .*first=ImpDll32$' "$ROOT/msisys-events.txt" && fail "an impersonated action was audited as a SYSTEM action"
+grep -q 'id=3 .*source=WexMsiServer .*first=ImpDll32 all=' "$ROOT/msisys-events.txt" && fail "an impersonated action was audited as a SYSTEM action"
 ok c7_msi_each_system_action_is_audited_in_session0
 # the limited administrator, the elevated per-user request and the standard user: each refused by the service, logged
 [ "$(grep -c 'id=2 .*source=WexMsiServer' "$ROOT/msisys-events.txt")" -ge 3 ] || { grep WexMsiServer "$ROOT/msisys-events.txt" >&2; fail "the gate's refusals were not all logged"; }
+# each names the account that was refused (the reviewer's item): the administrator twice, the standard user once
+for u in "$ADM:2" "$STD:1"; do
+    sid="S-1-5-21-$(awk -v n="${u%:*}" '$1 == n && $4 == "active" { print $(NF-3) "-" $(NF-2) "-" $(NF-1) "-" $NF }' /etc/wineexplorer/accounts.map)"
+    [ "$(grep 'id=2 .*source=WexMsiServer' "$ROOT/msisys-events.txt" | grep -cF "|$sid|")" -ge "${u#*:}" ] ||
+        { grep WexMsiServer "$ROOT/msisys-events.txt" >&2; fail "a refusal does not name ${u%:*} ($sid)"; }
+done
 ok c7_msi_gate_refusals_are_logged
 # an elevated per-user install: its actions without impersonation run as the user (no host), as on Windows
 msi_el_cmd c7_msi_elevated_per_user "$ADM" "msiexec /i $(winpath $MS/peruser.msi) /qn"
