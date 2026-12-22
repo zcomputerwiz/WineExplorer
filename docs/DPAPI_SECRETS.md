@@ -172,6 +172,10 @@ question for rsaenh, not this note).
 
 ### 4.6 Existing blobs
 
+**Since the owner's N8 decision (4.10.7) the old format is off by default; what follows applies while
+`ReadLegacyProtectedData` is set to 1, for an import.** With it off, a lab prefix kept from before step 1 loses what it
+saved in the old format (saved passwords, rsaenh key sets) unless it is imported or made anew.
+
 - The old format (`info0` = `"Wine Crypt32 ok"`) still decrypts with the old derivation, for any caller whose name
   matches, as today. It protects nothing, but refusing it would lose every saved password and machine key set.
 - `CRYPTPROTECT_VERIFY_PROTECTION` on an old blob returns TRUE with `CRYPT_I_NEW_PROTECTION_REQUIRED`, as Windows
@@ -182,7 +186,7 @@ question for rsaenh, not this note).
   fails the load.
 - Old blobs need no key, so anyone can forge one: a program that takes a DPAPI blob as proof of who made it accepts
   forgeries as long as the old format is read (N1). A machine setting (draft: `HKLM\Software\Wine\Crypt32`,
-  `ReadLegacyProtectedData`, default 1) lets a later release, or an administrator, stop reading it.
+  `ReadLegacyProtectedData`; default 1 in step 1, 0 from step 2 on) decides whether it is read.
 
 ### 4.7 Password change, blank password, profiles, no session 0
 
