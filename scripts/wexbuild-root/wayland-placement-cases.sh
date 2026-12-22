@@ -98,9 +98,13 @@ export WINEPREFIX=${WINEPREFIX:-/root/pc-pfx} WINEDLLOVERRIDES="mscoree,mshtml=;
 L=$OUT/wine.log; rm -f "$L"
 cd "$W"
 if [ ! -d "$WINEPREFIX/drive_c" ]; then
+    # a run that ends in here must not leave a prefix that the next one takes for finished; one that was there keeps the rest
+    MADE=$WINEPREFIX; [ ! -e "$WINEPREFIX" ] || MADE=$WINEPREFIX/drive_c
+    trap 'kill $CPID 2>/dev/null; ./server/wineserver -k; timeout 30 ./server/wineserver -w; rm -rf "${MADE:?}"' EXIT
     WAYLAND_DISPLAY=wex-shell-0 lab_step boot ./wine wineboot -i
     WAYLAND_DISPLAY=wex-shell-0 lab_step reg-wayland ./wine reg add 'HKCU\Software\Wine\Drivers' /v Graphics /t REG_SZ /d wayland /f
     timeout 30 ./server/wineserver -w
+    trap 'kill $CPID 2>/dev/null' EXIT
 fi
 rm -f "$WINEPREFIX/drive_c/scale.stop"
 (WAYLAND_DISPLAY=wex-shell-0 WEX_WAYLAND_NATIVE_WINDOWS=1 timeout 900 ./wine explorer.exe /shell >>"$L" 2>&1 &)
