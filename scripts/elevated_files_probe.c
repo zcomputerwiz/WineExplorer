@@ -244,7 +244,8 @@ int main( int argc, char **argv )
     {
         static const WCHAR target[] = L"\\??\\C:\\windows";
         struct { DWORD tag; WORD len, reserved, sub_off, sub_len, print_off, print_len; WCHAR path[64]; } data = { IO_REPARSE_TAG_MOUNT_POINT };
-        struct { DWORD tag; WORD len, reserved; } none = { IO_REPARSE_TAG_MOUNT_POINT };
+        /* Wine takes only the size of its whole REPARSE_DATA_BUFFER here */
+        struct { DWORD tag; WORD len, reserved; BYTE rest[16]; } none = { IO_REPARSE_TAG_MOUNT_POINT };
         char name[32], buf[1024];
         DWORD n;
         HANDLE h;
@@ -264,7 +265,7 @@ int main( int argc, char **argv )
             snprintf( name, sizeof(name), "get%d", i );
             say( name, DeviceIoControl( h, FSCTL_GET_REPARSE_POINT, NULL, 0, buf, sizeof(buf), &n, NULL ));
             snprintf( name, sizeof(name), "delete%d", i );
-            say( name, DeviceIoControl( h, FSCTL_DELETE_REPARSE_POINT, &none, 8, NULL, 0, &n, NULL ));
+            say( name, DeviceIoControl( h, FSCTL_DELETE_REPARSE_POINT, &none, sizeof(none), NULL, 0, &n, NULL ));
             CloseHandle( h );
         }
         if (GetFileAttributesA( in( "link" )) & FILE_ATTRIBUTE_REPARSE_POINT) SetLastError( ERROR_ALREADY_EXISTS ), say( "plain_again", FALSE );
