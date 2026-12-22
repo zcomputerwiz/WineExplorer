@@ -5708,6 +5708,7 @@ msi_case()   # name msi action(approve|none) expected-result
     wait "$CPP" || { tr -d '\r' < "$ROOT/msi.log.raw" >&2 || true; fail "$name"; }
     grep -q '^msi=PASS' "$ROOT/msi.log" || { tr -d '\r' < "$ROOT/msi.log.raw" >&2 || true; fail "$name: no PASS"; }
 }
+wow_config_mark   # the 32-bit SYSTEM host makes its profile's folder there
 el_up "$ADM"
 # session 0's services as its boot starts them on a machine: the event log (the audit) and msi's SYSTEM host service.
 # A program of session 0 (s0_wine is defined further down, with the s0 sections)
@@ -5926,6 +5927,7 @@ else
     el_up "$ADM"
 fi
 el_down "$ADM"
+wow_config_drop
 true; ); section_leave $?; fi
 
 # -- the S2, S3 and S4 assertions that waited for the broker, as far as this fixture can run them: an administrator's own
