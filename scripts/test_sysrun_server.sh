@@ -9327,12 +9327,15 @@ rv_expect b284_t6b_absent_name_fails_the_wait '^open=2 busy=1 failed_at=wait$' "
 
 # T2 (R1): a name a session 0 program made stays session 0's after it ends, also across a restart of session 0; the
 # set is in the machine registry, which a standard user cannot read
+RVOLD="$(grep -a -F -A5 'Session0LrpcNames]' "$M/system.reg" | cut -c1-300 || true)"   # was the key there already?
 rv_s0 create 'lrpc\WexB284S' 1 >/dev/null
 sleep 2
 rv_has WexB284S || { s0_wine reg query "$RVKEY" >&2; rv_log; fail b284_t2_session0_name_is_remembered; }
 ok b284_t2_session0_name_is_remembered
 if RVOUT="$(wine_as "$STD" reg query "$RVKEY" 2>&1)"; then   # what was read, and the key with its descriptor as stored
     { echo "the standard user's reg query (status 0):"; tr -d '\r' <<<"$RVOUT" | head -12
+      rc=0; wine_as "$STD" reg query "$RVKEY" 2>&1 | tr -d '\r' | head -4 || rc=$?; echo "once more: status $rc"
+      echo "in system.reg before the name was made:"; echo "${RVOLD:-no such key}"
       echo "the key as session 0 shows it:"; s0_wine reg query "$RVKEY" | tr -d '\r' | head -12
       echo "in system.reg ($(stat -c %y "$M/system.reg")):"; grep -a -F -A5 'Session0LrpcNames]' "$M/system.reg" | cut -c1-300; } >&2
     rv_log 20; fail b284_t2_standard_user_cannot_read_the_set
