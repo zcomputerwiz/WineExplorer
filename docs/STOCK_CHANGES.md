@@ -11596,3 +11596,11 @@ Wine branch `claude/b302-profilelist-r2`; `include/wine/wex_session0.h` and `dll
 - `ProfileList` can no longer carry a per-prefix value: E1-S's profile of another account inside a user's prefix
   (Alice in Bob's) comes only from the server-managed per-prefix mapping (`E1_S_STANDARD_USERS.md`).
 - Test: `c7_msi` in `scripts/test_sysrun_server.sh`; `WEX_B221_NO_PROFILES` is gone, its case runs in mid-session now.
+
+## winex11.drv: a missing WM_HINTS property counts as empty hints (BINT-46, `claude/winex11-wm-hints-null`)
+
+- `dlls/winex11.drv/event.c` (`handle_wm_hints_notify`): `XGetWMHints` returns NULL when the property is gone again or the event is for
+  an X window that was replaced. The handler passed the NULL on and faulted with `win_data_mutex` held, so the next thread that needed
+  the mutex waited for good. It now uses empty hints. The other property readers that hold the mutex were checked and need no change.
+- Test: none of its own (a race). `user32:win`, 66 runs without a hang; with a 3 ms pause before the lock
+  0 of 8 hang (8 of 8 without the change).
