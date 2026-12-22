@@ -1,0 +1,531 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later
+ *
+ * Tests of the logon and password change logic (protect.c), without PAM and without the kernel keyring.
+ *
+ * Copyright 2026 WineExplorer contributors
+ *
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 2 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License along
+ * with this program; if not, write to the Free Software Foundation, Inc.,
+ * 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA.
+ */
+
+/* The passwords and shadow entries here are made up. Usage: test-protect; exit 0 when all pass. */
+
+#include <dirent.h>
+#include <fcntl.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/file.h>
+#include <sys/stat.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+#include "protect.h"
+
+static int checks, failures, verbose;
+
+#define ok( cond, ... ) do { checks++; if (!(cond)) { failures++; printf( "FAIL line %d: ", __LINE__ ); \
+                             printf( __VA_ARGS__ ); printf( "\n" ); } } while (0)
+
+/* S-1-5-21-1-2-3-1000 */
+static const uint8_t sid[28] = { 1, 5, 0,0,0,0,0,5, 21,0,0,0, 1,0,0,0, 2,0,0,0, 3,0,0,0, 0xe8,3,0,0 };
+static const char name[] = "S-1-5-21-1-2-3-1000";
+
+static char home[] = "/tmp/test-protect-XXXXXX";
+static int home_fd, dir_fd;
+
+/* the session's "keyring" */
+static struct { uint8_t id[16], secret[32]; } keys[16];
+static int key_count, bad_key;
+static char last_log[1024];
+
+static struct wexprot file;   /* as it is on the disk now */
+
+static void load(void)
+{
+    static uint8_t buf[WEXPROT_MAX];
+    ssize_t size;
+    int fd;
+
+    wexprot_free( &file );
+    if ((fd = openat( dir_fd, name, O_RDONLY )) == -1) return;
+    size = read( fd, buf, sizeof(buf) );
+    close( fd );
+    ok( size > 0 && !wexprot_parse( &file, buf, size, sid, sizeof(sid) ), "the file on the disk is not valid" );
+}
+
+static int add_key( void *arg, const uint8_t id[16], const uint8_t secret[32] )
+{
+    uint8_t kcv[16];
+    uint32_t i;
+
+    (void)arg;
+    /* every key given out is a record of the file, with the right check value (F2) */
+    load();
+    protect_kcv( secret, kcv );
+    for (i = 0; i < file.count; i++) if (!memcmp( file.records[i].id, id, 16 )) break;
+    if (i == file.count || memcmp( file.records[i].kcv, kcv, 16 )) bad_key++;
+    memcpy( keys[key_count].id, id, 16 );
+    memcpy( keys[key_count++].secret, secret, 32 );
+    return 0;
+}
+
+static void log_msg( void *arg, const char *msg )
+{
+    (void)arg;
+    if (verbose) printf( "  log: %s\n", msg );
+    if (strlen( last_log ) + strlen( msg ) + 2 < sizeof(last_log)) strcat( strcat( last_log, msg ), "\n" );
+}
+
+static uint8_t digest[PROTECT_DIGEST_SIZE];
+static struct protect ctx =
+{
+    .sid = sid, .sid_len = sizeof(sid), .name = name, .digest = digest, .opslimit = 1, .memlimit = 8,
+    .add_key = add_key, .log = log_msg,
+};
+
+/* the account's shadow entry is now this one */
+static void shadow( const char *entry ) { protect_shadow_digest( entry, digest ); }
+
+static void logon( const char *password )
+{
+    key_count = bad_key = 0;
+    last_log[0] = 0;
+    protect_logon( &ctx, dir_fd, password );
+    ok( !bad_key, "a key without a record in the file was given out" );
+    load();
+}
+
+static void change( const char *old, const char *new )
+{
+    key_count = 0;
+    last_log[0] = 0;
+    protect_change( &ctx, dir_fd, old, new );
+    load();
+}
+
+static int has_key( const uint8_t id[16] )
+{
+    int i;
+    for (i = 0; i < key_count; i++) if (!memcmp( keys[i].id, id, 16 )) return 1;
+    return 0;
+}
+
+/* how many protectors of this type and state the record has */
+static int count( uint32_t rec, int type, int state )
+{
+    uint32_t i;
+    int n = 0;
+    if (rec >= file.count) return -1;
+    for (i = 0; i < file.records[rec].count; i++)
+        n += file.records[rec].protectors[i].type == type && file.records[rec].protectors[i].state == state;
+    return n;
+}
+
+static void fresh(void)
+{
+    struct dirent *ent;
+    DIR *dir = fdopendir( dup( dir_fd ) );
+
+    rewinddir( dir );
+    while ((ent = readdir( dir ))) if (ent->d_name[0] != '.' || !strncmp( ent->d_name, ".tmp-", 5 )) unlinkat( dir_fd, ent->d_name, 0 );
+    closedir( dir );
+    ctx.reset = 0;
+    ctx.digest = digest;
+    ctx.budget_ms = 0;
+    load();
+}
+
+static int leftovers(void)
+{
+    struct dirent *ent;
+    DIR *dir = fdopendir( dup( dir_fd ) );
+    int n = 0;
+
+    rewinddir( dir );
+    while ((ent = readdir( dir ))) n += !strncmp( ent->d_name, ".tmp-", 5 );
+    closedir( dir );
+    return n;
+}
+
+/* a file as Wine's server makes it before any password logon */
+static void server_first_use( uint8_t id[16] )
+{
+    uint8_t secret[32], kcv[16], *data;
+    struct wexprot f;
+    size_t size;
+    int fd;
+
+    memset( secret, 0x5a, sizeof(secret) );
+    memset( id, 0x11, 16 );
+    protect_kcv( secret, kcv );
+    wexprot_init( &f, sid, sizeof(sid) );
+    wexprot_add_record( &f, id, 1, kcv );
+    wexprot_add_protector( &f.records[0], WEXPROT_FILE, WEXPROT_ACTIVE, secret, 32 );
+    wexprot_write( &f, &data, &size );
+    fd = openat( dir_fd, name, O_WRONLY | O_CREAT | O_TRUNC, 0600 );
+    ok( write( fd, data, size ) == (ssize_t)size, "cannot write" );
+    close( fd );
+    wexprot_free_data( data, size );
+    wexprot_free( &f );
+    load();
+}
+
+static void test_new_account(void)
+{
+    uint8_t id[16], secret[32];
+    struct stat st;
+
+    fresh();
+    shadow( "$y$one" );
+    logon( "" );
+    ok( !file.count && !key_count, "an empty password made a file" );
+    logon( "alpha" );
+    ok( file.count == 1 && count( 0, WEXPROT_PASSWORD, 0 ) == 1 && count( 0, WEXPROT_FILE, 0 ) == 1, "first logon" );
+    ok( key_count == 1 && has_key( file.records[0].id ), "no key at the first logon" );
+    ok( !fstatat( dir_fd, name, &st, 0 ) && (st.st_mode & 0777) == 0600, "mode %o", st.st_mode );
+    memcpy( id, file.records[0].id, 16 );
+    memcpy( secret, keys[0].secret, 32 );
+    logon( "alpha" );
+    ok( file.count == 1 && count( 0, WEXPROT_PASSWORD, 0 ) == 1 && !count( 0, WEXPROT_FILE, 0 ), "second logon keeps the file protector" );
+    ok( key_count == 1 && !memcmp( keys[0].secret, secret, 32 ), "another secret at the second logon" );
+    logon( "alpha" );
+    ok( has_key( id ) && !strstr( last_log, "written" ), "a plain logon writes the file" );
+    ok( !leftovers(), "temporary files are left" );
+
+    /* a password PAM took, but no sign of a reset: nothing changes */
+    logon( "other" );
+    ok( file.count == 1 && !key_count && strstr( last_log, "no sign of a reset" ), "rotated without a signal" );
+    ctx.digest = NULL;
+    logon( "other" );
+    ok( file.count == 1 && !key_count, "rotated without a shadow entry" );
+    ctx.digest = digest;
+}
+
+static void test_change(void)
+{
+    uint8_t id[16];
+
+    fresh();
+    shadow( "$y$one" );
+    logon( "alpha" ); logon( "alpha" );
+    memcpy( id, file.records[0].id, 16 );
+
+    /* the user changes it; the module runs before pam_unix wrote the entry */
+    change( "alpha", "beta" );
+    ok( file.count == 1 && count( 0, WEXPROT_PASSWORD, 0 ) == 1 && count( 0, WEXPROT_PASSWORD, 1 ) == 1, "after the change" );
+    ok( !memcmp( file.records[0].id, id, 16 ), "a change made a new secret" );
+    /* pam_unix failed after all: the old password is still the one */
+    logon( "alpha" );
+    ok( key_count == 1 && has_key( id ) && count( 0, WEXPROT_PASSWORD, 0 ) == 1 && count( 0, WEXPROT_PASSWORD, 1 ) == 1,
+        "the old password does not open while the change is pending" );
+    /* it did take effect */
+    shadow( "$y$two" );
+    logon( "beta" );
+    ok( key_count == 1 && has_key( id ) && count( 0, WEXPROT_PASSWORD, 0 ) == 1 && !count( 0, WEXPROT_PASSWORD, 1 ), "logon with the new one" );
+    logon( "alpha" );
+    ok( !key_count && file.count == 1, "the old password still opens" );
+
+    change( "wrong", "gamma" );
+    ok( count( 0, WEXPROT_PASSWORD, 0 ) == 1 && !count( 0, WEXPROT_PASSWORD, 1 ), "a wrong old password changed something" );
+    change( NULL, "gamma" );
+    ok( count( 0, WEXPROT_PASSWORD, 0 ) == 1 && !count( 0, WEXPROT_PASSWORD, 1 ), "no old password changed something" );
+
+    /* two changes without a logon between them */
+    change( "beta", "gamma" ); change( "gamma", "delta" );
+    ok( count( 0, WEXPROT_PASSWORD, 0 ) == 1 && count( 0, WEXPROT_PASSWORD, 1 ) == 1, "two changes" );
+    shadow( "$y$three" );
+    logon( "delta" );
+    ok( has_key( id ), "two changes lost the secret" );
+
+    /* to a blank password: a file protector, no key from an empty string */
+    change( "delta", "" );
+    ok( count( 0, WEXPROT_FILE, 0 ) == 1 && !count( 0, WEXPROT_PASSWORD, 0 ) && count( 0, WEXPROT_PASSWORD, 1 ) == 1, "blank" );
+    shadow( "" );
+    change( "", "epsilon" );
+    shadow( "$y$four" );
+    logon( "epsilon" );
+    ok( has_key( id ) && !count( 0, WEXPROT_FILE, 0 ) && count( 0, WEXPROT_PASSWORD, 0 ) == 1, "from blank to a password" );
+}
+
+static void test_reset(void)
+{
+    uint8_t first[16], second[16], third[16];
+
+    fresh();
+    shadow( "$y$one" );
+    logon( "alpha" ); logon( "alpha" );
+    memcpy( first, file.records[0].id, 16 );
+
+    /* root sets another password, on the same day: the entry is another one, which is all that counts (F1) */
+    shadow( "$y$two" );
+    logon( "beta" );
+    ok( file.count == 2 && !memcmp( file.records[1].id, first, 16 ), "a reset did not rotate" );
+    ok( key_count == 1 && has_key( file.records[0].id ) && !has_key( first ), "keys after a reset" );
+    ok( !count( 0, WEXPROT_FILE, 0 ), "a rotation left a file protector" );
+    memcpy( second, file.records[0].id, 16 );
+    logon( "beta" );
+    ok( file.count == 2 && has_key( second ), "rotated twice" );
+
+    /* the administrator sets the old one back: the older blobs open, the one made after the reset does not */
+    shadow( "$y$three" );
+    logon( "alpha" );
+    ok( file.count == 3 && has_key( first ) && !has_key( second ), "the old password back" );
+    memcpy( third, file.records[0].id, 16 );
+    ok( has_key( third ) && key_count == 2, "no key for new blobs" );
+    logon( "alpha" );
+    ok( file.count == 3 && has_key( third ), "it rotates again" );
+
+    /* only the marker */
+    fresh();
+    ctx.digest = NULL;
+    logon( "alpha" ); logon( "alpha" );
+    logon( "beta" );
+    ok( file.count == 1, "rotated without a signal" );
+    ctx.reset = 1;
+    logon( "beta" );
+    ok( file.count == 2 && key_count == 1, "the marker did not rotate" );
+    ctx.reset = 0;
+
+    /* a reset while a new account still has its file protector: the same secret goes on */
+    fresh();
+    shadow( "$y$one" );
+    logon( "alpha" );
+    memcpy( first, file.records[0].id, 16 );
+    shadow( "$y$two" );
+    logon( "beta" );
+    ok( file.count == 1 && has_key( first ) && count( 0, WEXPROT_PASSWORD, 0 ) == 1 && count( 0, WEXPROT_FILE, 0 ) == 1, "reset with a file protector" );
+    logon( "beta" );
+    ok( has_key( first ) && !count( 0, WEXPROT_FILE, 0 ), "then bound to the password" );
+}
+
+static void test_server_first(void)
+{
+    uint8_t id[16];
+
+    fresh();
+    shadow( "$y$one" );
+    server_first_use( id );
+    logon( "alpha" );
+    ok( file.count == 1 && has_key( id ) && count( 0, WEXPROT_FILE, 0 ) == 1 && count( 0, WEXPROT_PASSWORD, 0 ) == 1, "first logon after a first use" );
+    logon( "alpha" );
+    ok( has_key( id ) && !count( 0, WEXPROT_FILE, 0 ), "second logon after a first use" );
+}
+
+static void test_bad_files(void)
+{
+    uint8_t before[4096];
+    struct wexprot f;
+    uint8_t *data;
+    size_t size;
+    ssize_t n;
+    int fd, i;
+
+    fresh();
+    shadow( "$y$one" );
+    fd = openat( dir_fd, name, O_WRONLY | O_CREAT, 0600 );
+    ok( write( fd, "garbage", 7 ) == 7, "write" );
+    close( fd );
+    key_count = 0;
+    protect_logon( &ctx, dir_fd, "alpha" );
+    fd = openat( dir_fd, name, O_RDONLY );
+    ok( read( fd, before, sizeof(before) ) == 7 && !key_count, "a damaged file was replaced" );
+    close( fd );
+    fchmodat( dir_fd, name, 0644, 0 );
+    protect_logon( &ctx, dir_fd, "alpha" );
+    ok( !key_count, "a readable file was used" );
+    fresh();
+    ok( !symlinkat( "/etc/passwd", dir_fd, name ), "symlink" );
+    protect_logon( &ctx, dir_fd, "alpha" );
+    ok( !key_count, "a link was followed" );
+    fresh();
+
+    /* limits above the caps: skipped, not obeyed */
+    logon( "alpha" ); logon( "alpha" );
+    memset( &f, 0, sizeof(f) );
+    for (i = 0; i < 2; i++)
+    {
+        wexprot_free( &f );
+        wexprot_write( &file, &data, &size );
+        wexprot_parse( &f, data, size, NULL, 0 );
+        wexprot_free_data( data, size );
+        if (i) memset( f.records[0].protectors[0].payload + 6, 0xff, 4 );
+        else f.records[0].protectors[0].payload[2] = PROTECT_OPSLIMIT_MAX + 1;
+        wexprot_write( &f, &data, &size );
+        fd = openat( dir_fd, name, O_WRONLY | O_TRUNC );
+        n = write( fd, data, size );
+        close( fd );
+        ok( n == (ssize_t)size, "write" );
+        wexprot_free_data( data, size );
+        last_log[0] = 0;
+        key_count = 0;
+        protect_logon( &ctx, dir_fd, "alpha" );
+        ok( !key_count && strstr( last_log, "excessive limits" ), "limits over the caps were used" );
+    }
+    wexprot_free( &f );
+}
+
+static void test_moved_protector(void)
+{
+    uint8_t id[16], *data;
+    struct wexprot f;
+    size_t size;
+    int fd;
+
+    /* a protector copied into another record does not open there (its encryption is bound to the record) */
+    fresh();
+    shadow( "$y$one" );
+    logon( "alpha" ); logon( "alpha" );
+    memset( id, 0x33, sizeof(id) );
+    wexprot_init( &f, sid, sizeof(sid) );
+    wexprot_add_record( &f, id, 1, file.records[0].kcv );
+    wexprot_add_protector( &f.records[0], WEXPROT_PASSWORD, WEXPROT_ACTIVE, file.records[0].protectors[0].payload,
+                           file.records[0].protectors[0].len );
+    wexprot_write( &f, &data, &size );
+    fd = openat( dir_fd, name, O_WRONLY | O_TRUNC );
+    ok( write( fd, data, size ) == (ssize_t)size, "write" );
+    close( fd );
+    wexprot_free_data( data, size );
+    wexprot_free( &f );
+    logon( "alpha" );
+    ok( !key_count, "a protector of another record opened" );
+}
+
+static void test_two_logons(void)
+{
+    pid_t pids[8];
+    int i, status, bad = 0;
+
+    /* a reset pending, eight logons at once: one new record, and every key given out is in the file */
+    fresh();
+    shadow( "$y$one" );
+    logon( "alpha" ); logon( "alpha" );
+    shadow( "$y$two" );
+    fflush( stdout );
+    for (i = 0; i < 8; i++)
+    {
+        if ((pids[i] = fork())) continue;
+        /* a descriptor of its own, as each logon has: a flock belongs to the open folder, not to the process */
+        key_count = bad_key = 0;
+        dir_fd = protect_open_folder( home_fd, 0 );
+        protect_logon( &ctx, dir_fd, "beta" );
+        _exit( bad_key ? 1 : 0 );
+    }
+    for (i = 0; i < 8; i++)
+    {
+        waitpid( pids[i], &status, 0 );
+        bad += status != 0;
+    }
+    ok( !bad, "%d logons gave out a key that no record names", bad );
+    load();
+    ok( file.count == 2, "%u records after eight logons at once", file.count );
+    logon( "beta" );
+    ok( file.count == 2 && key_count == 1, "the next logon" );
+    ok( !leftovers(), "temporary files are left" );
+}
+
+static void test_killed(void)
+{
+    uint8_t id[16];
+    int status;
+    pid_t pid;
+
+    fresh();
+    shadow( "$y$one" );
+    logon( "alpha" ); logon( "alpha" );
+    memcpy( id, file.records[0].id, 16 );
+    shadow( "$y$two" );
+    fflush( stdout );
+    if (!(pid = fork()))
+    {
+        setenv( "WEX_TEST_DIE_BEFORE_RENAME", "1", 1 );
+        protect_logon( &ctx, dir_fd, "beta" );
+        _exit( 0 );
+    }
+    waitpid( pid, &status, 0 );
+    ok( WIFEXITED( status ) && WEXITSTATUS( status ) == 77, "the child was not ended in the write" );
+    load();
+    ok( file.count == 1 && !memcmp( file.records[0].id, id, 16 ) && leftovers() == 1, "the file after a kill" );
+    logon( "beta" );
+    ok( file.count == 2 && key_count == 1, "the logon after a kill" );
+}
+
+static void test_time(void)
+{
+    /* a real derivation takes far longer than 1 ms, so nothing but the first is made */
+    fresh();
+    shadow( "$y$one" );
+    ctx.memlimit = 65536;
+    logon( "alpha" ); logon( "alpha" );
+    shadow( "$y$two" );
+    ctx.budget_ms = 1;
+    logon( "beta" );
+    ok( file.count == 1 && !key_count && strstr( last_log, "no time" ), "no time, yet it rotated" );
+    logon( "alpha" );
+    ok( key_count == 1, "the current record is not opened when time is short" );
+    ctx.budget_ms = 60000;
+    logon( "beta" );
+    /* the logon before refreshed the stamp for the entry "two", so this is a password without a signal */
+    ok( file.count == 1 && !key_count, "no signal" );
+    shadow( "$y$three" );
+    logon( "beta" );
+    ok( file.count == 2 && key_count == 1, "with time it rotates" );
+    ctx.budget_ms = 0;
+    ctx.memlimit = 8;
+}
+
+static void test_folder(void)
+{
+    struct stat st;
+    int fd;
+
+    ok( !fstat( dir_fd, &st ) && (st.st_mode & 0777) == 0700, "the folder's mode %o", st.st_mode );
+    fchmod( dir_fd, 0770 );
+    ok( (fd = protect_open_folder( home_fd, 0 )) == -1, "a folder others can write to is used" );
+    fchmod( dir_fd, 0700 );
+    ok( (fd = protect_open_folder( home_fd, 0 )) != -1, "the folder does not open" );
+    close( fd );
+    ok( !renameat( home_fd, ".local/share/wineexplorer", home_fd, "elsewhere" ) &&
+        !symlinkat( "../../elsewhere", home_fd, ".local/share/wineexplorer" ), "rename" );
+    ok( protect_open_folder( home_fd, 1 ) == -1, "a link in the path is followed" );
+    unlinkat( home_fd, ".local/share/wineexplorer", 0 );
+    ok( !renameat( home_fd, "elsewhere", home_fd, ".local/share/wineexplorer" ), "rename back" );
+}
+
+int main( int argc, char **argv )
+{
+    char cmd[128];
+
+    (void)argv;
+    verbose = argc > 1;
+    if (protect_init() || !mkdtemp( home ) || (home_fd = open( home, O_RDONLY | O_DIRECTORY )) == -1) return 2;
+    ok( protect_open_folder( home_fd, 0 ) == -1, "a folder that is not there" );
+    if ((dir_fd = protect_open_folder( home_fd, 1 )) == -1) { perror( "folder" ); return 2; }
+    test_folder();
+    test_new_account();
+    test_change();
+    test_reset();
+    test_server_first();
+    test_bad_files();
+    test_moved_protector();
+    test_two_logons();
+    test_killed();
+    test_time();
+    fresh();
+    wexprot_free( &file );
+    snprintf( cmd, sizeof(cmd), "rm -rf %s", home );
+    if (system( cmd )) printf( "cannot remove %s\n", home );
+    printf( "protect: %d checks, %d failures\n", checks, failures );
+    return failures != 0;
+}
