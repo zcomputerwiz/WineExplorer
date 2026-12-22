@@ -28,7 +28,10 @@
  * top-level CoreWindow), sizes it to width x height logical pixels (default 400 x 640), then runs the steps below with
  * the keyboard only (keys are the same on both systems; numpad operators so that the layout does not matter). After
  * each step it waits step-ms (default 2500) and writes OUTDIR\NN-name.bmp (the window's visible bounds, from the
- * screen) and a line in OUTDIR\steps.txt. At the end it goes back to Standard and restores the window's old size,
+ * screen) and a line in OUTDIR\steps.txt. While it waits it reads the window's picture every 100 ms, and the line
+ * says when the picture first and last changed after the step's keys, or that it did not change. A page switch
+ * (Alt+digit) whose picture did not change is watched 15 s longer: if the page comes then, the line says after how
+ * long and OUTDIR\NN-name-late.bmp shows it; so a late page is told from one that never came. At the end it goes back to Standard and restores the window's old size,
  * then posts WM_CLOSE. Nothing else on the system is changed.
  *
  * "graph" runs the graphing steps instead: the equation page, y = x^2, and its curve. They click, because the two
@@ -70,21 +73,17 @@ static void bounds( RECT *rc )
         GetWindowRect( root, rc );
 }
 
-static void capture( const char *name, const char *what )
+/* the window's picture, as capture() reads it */
+static HBITMAP grab( RECT *rc, void **bits )
 {
-    BITMAPFILEHEADER bf = { 0x4d42 };
     BITMAPINFOHEADER bi = { sizeof(bi) };
-    char path[MAX_PATH];
     HDC screen, mem;
     HBITMAP bmp;
-    RECT rc;
-    void *bits;
-    FILE *f;
     int w, h;
 
-    bounds( &rc );
-    w = rc.right - rc.left;
-    h = rc.bottom - rc.top;
+    bounds( rc );
+    w = rc->right - rc->left;
+    h = rc->bottom - rc->top;
     bi.biWidth = w;
     bi.biHeight = -h;
     bi.biPlanes = 1;
@@ -93,12 +92,117 @@ static void capture( const char *name, const char *what )
      * screen does not show what Uno draws, a window DC reads it back) */
     screen = on_windows ? GetDC( NULL ) : GetWindowDC( root );
     mem = CreateCompatibleDC( screen );
-    bmp = CreateDIBSection( screen, (BITMAPINFO *)&bi, DIB_RGB_COLORS, &bits, NULL, 0 );
+    bmp = CreateDIBSection( screen, (BITMAPINFO *)&bi, DIB_RGB_COLORS, bits, NULL, 0 );
     SelectObject( mem, bmp );
-    if (on_windows) BitBlt( mem, 0, 0, w, h, screen, rc.left, rc.top, SRCCOPY );
+    if (on_windows) BitBlt( mem, 0, 0, w, h, screen, rc->left, rc->top, SRCCOPY );
     else BitBlt( mem, 0, 0, w, h, screen, 0, 0, SRCCOPY );
     GdiFlush();
-    snprintf( path, sizeof(path), "%s\\%02d-%s.bmp", outdir, ++shot, name );
+    DeleteDC( mem );
+    ReleaseDC( on_windows ? NULL : root, screen );
+    return bmp;
+}
+
+static unsigned long long picture(void)
+{
+    unsigned long long hash = 1469598103934665603ull;
+    const unsigned int *px;
+    void *bits;
+    HBITMAP bmp;
+    RECT rc;
+    int i, n;
+
+    bmp = grab( &rc, &bits );
+    px = bits;
+    n = (rc.right - rc.left) * (rc.bottom - rc.top);
+    for (i = 0; i < n; i++) hash = (hash ^ (px[i] & 0xffffff)) * 1099511628211ull;
+    DeleteObject( bmp );
+    return hash;
+}
+
+/* what the picture did since the step's keys */
+static struct { DWORD start; unsigned long long before, last; int first_ms, last_ms; } watch;
+
+static void watch_start(void)
+{
+    watch.before = watch.last = picture();
+    watch.first_ms = watch.last_ms = -1;
+    watch.start = GetTickCount();
+}
+
+/* reads the picture every 100 ms until `until` ms after the keys; with stop_at_change, returns at the first change */
+static void watch_until( int until, BOOL stop_at_change )
+{
+    for (;;)
+    {
+        int now = GetTickCount() - watch.start;
+        unsigned long long hash;
+
+        if (now >= until) break;
+        hash = picture();
+        if (hash != watch.last)
+        {
+            now = GetTickCount() - watch.start;
+            if (watch.first_ms < 0) watch.first_ms = now;
+            watch.last_ms = now;
+            watch.last = hash;
+            if (stop_at_change) break;
+        }
+        now = GetTickCount() - watch.start;
+        if (now < until) Sleep( min( 100, until - now ) );
+    }
+}
+
+static void capture_as( const char *name, const char *what, const char *suffix );
+
+static void capture( const char *name, const char *what )
+{
+    capture_as( name, what, NULL );
+}
+
+/* the step's wait, picture and line; a page switch that showed nothing is watched longer */
+static void wait_capture( const char *name, const char *what, BOOL page_switch )
+{
+    char line[400];
+
+    watch_until( step_ms, FALSE );
+    if (watch.first_ms < 0) snprintf( line, sizeof(line), "%s; picture unchanged for %d ms", what, step_ms );
+    else snprintf( line, sizeof(line), "%s; picture changed first after %d ms, last after %d ms%s", what,
+                   watch.first_ms, watch.last_ms, watch.last == watch.before ? ", and is as before the keys" : "" );
+    capture( name, line );
+    if (watch.first_ms >= 0 || !page_switch) return;
+    watch_until( step_ms + 15000, TRUE );
+    if (watch.first_ms < 0)
+    {
+        fprintf( steps, "%02d %s: LATE CHECK: the picture did not change in %d ms after the keys\n", shot, name, step_ms + 15000 );
+        fflush( steps );
+        return;
+    }
+    watch_until( watch.first_ms + 2000, FALSE );
+    snprintf( line, sizeof(line), "LATE: the picture changed first after %d ms, last after %d ms", watch.first_ms, watch.last_ms );
+    capture_as( name, line, "-late" );
+}
+
+static void capture_as( const char *name, const char *what, const char *suffix )
+{
+    BITMAPFILEHEADER bf = { 0x4d42 };
+    BITMAPINFOHEADER bi = { sizeof(bi) };
+    char path[MAX_PATH];
+    HBITMAP bmp;
+    RECT rc;
+    void *bits;
+    FILE *f;
+    int w, h;
+
+    bmp = grab( &rc, &bits );
+    w = rc.right - rc.left;
+    h = rc.bottom - rc.top;
+    bi.biWidth = w;
+    bi.biHeight = -h;
+    bi.biPlanes = 1;
+    bi.biBitCount = 32;
+    /* a late picture keeps its step's number */
+    if (!suffix) shot++;
+    snprintf( path, sizeof(path), "%s\\%02d-%s%s.bmp", outdir, shot, name, suffix ? suffix : "" );
     if ((f = fopen( path, "wb" )))
     {
         bf.bfOffBits = sizeof(bf) + sizeof(bi);
@@ -108,14 +212,12 @@ static void capture( const char *name, const char *what )
         fwrite( bits, 4, w * h, f );
         fclose( f );
     }
-    fprintf( steps, "%02d %s: %s; window %ld,%ld %dx%d; foreground %s\n", shot, name, what, rc.left, rc.top, w, h,
-             GetForegroundWindow() == root ? "yes" : "no" );
+    fprintf( steps, "%02d %s%s: %s; window %ld,%ld %dx%d; foreground %s\n", shot, name, suffix ? suffix : "", what,
+             rc.left, rc.top, w, h, GetForegroundWindow() == root ? "yes" : "no" );
     fflush( steps );
-    printf( "%02d %s\n", shot, name );
+    printf( "%02d %s%s\n", shot, name, suffix ? suffix : "" );
     fflush( stdout );
     DeleteObject( bmp );
-    DeleteDC( mem );
-    ReleaseDC( on_windows ? NULL : root, screen );
 }
 
 static void key( WORD vk, WORD mod )
@@ -340,10 +442,10 @@ static void maximize_steps(void)
 static void step( const char *name, const char *what, WORD mod, WORD vk, const char *keys )
 {
     front();
+    watch_start();
     if (vk) key( vk, mod );
     if (keys) type( keys );
-    Sleep( step_ms );
-    capture( name, what );
+    wait_capture( name, what, vk && mod == VK_MENU );
 }
 
 int main( int argc, char **argv )
@@ -423,9 +525,9 @@ int main( int argc, char **argv )
     step( "history", "Ctrl+H", VK_CONTROL, 'H', NULL );
     step( "history-closed", "Escape", 0, 0, "!" );
     step( "memory-store", "Escape, 42, Ctrl+M", 0, 0, "!42" );
-    front(); key( 'M', VK_CONTROL ); Sleep( step_ms ); capture( "memory-stored", "Ctrl+M" );
+    front(); watch_start(); key( 'M', VK_CONTROL ); wait_capture( "memory-stored", "Ctrl+M", FALSE );
     step( "memory-recall", "Escape, Ctrl+R", 0, 0, "!" );
-    front(); key( 'R', VK_CONTROL ); Sleep( step_ms ); capture( "memory-recalled", "Ctrl+R" );
+    front(); watch_start(); key( 'R', VK_CONTROL ); wait_capture( "memory-recalled", "Ctrl+R", FALSE );
     step( "scientific", "Alt+2, Escape", VK_MENU, '2', "!" );
     step( "power", "2 ^ 10 =", 0, 0, "2^10=" );
     step( "sine", "Escape, 30 s", 0, 0, "!30s" );
