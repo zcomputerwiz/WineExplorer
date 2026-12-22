@@ -617,6 +617,12 @@ section_leave()   # STATUS of the section's subshell
     [ ! -s "$SEC_DIR/state.vars" ] || source "$SEC_DIR/state.vars"
     rm -f "$SEC_DIR/state.funcs" "$SEC_DIR/state.vars"
     SEC_CUR=""
+    # Temp in an administrator's profile in the machine root: in full runs something makes it, and it is then the TEMP of
+    # every elevated installer there (c7_msi, BXSRV-25). The first section after which it is there is named.
+    if [ -z "${SEC_PTEMP:-}" ] && [ -n "${M:-}" ] && [ -n "${ADM:-}" ] && [ -d "$M/drive_c/users/$ADM/AppData/Local/Temp" ]; then
+        SEC_PTEMP="$sec_n"
+        echo "PROFILE TEMP: first there after section $sec_n: $(cd "$M/drive_c/users" && stat -c '%n %U:%G:%a made %w;' "$ADM" "$ADM/AppData" "$ADM/AppData/Local" "$ADM/AppData/Local/Temp" 2>&1 | tr '\n' ' ')"
+    fi
     if [ "$sec_rc" = 0 ] && [ -s "$SEC_DIR/skip" ]; then
         SEC_RES[$sec_n]=SKIP; SEC_WHY[$sec_n]="$(cat "$SEC_DIR/skip")"; rm -f "$SEC_DIR/skip"
         echo "--- section $sec_n: SKIP (${SEC_WHY[$sec_n]})"; return 0
