@@ -753,7 +753,7 @@ Step 1's server side (`keyring_secret` in `server/wex_protect.c`) and what step 
 - **No caching.** The key is read per request and wiped after the derivation (P4), so a revocation takes effect at
   the next call.
 - **The revocation step.** A drop-in for `user@.service`:
-  `ExecStopPost=+/usr/libexec/wineexplorer/wex-protect-revoke %i`. It starts as root and becomes the user before it
+  `ExecStopPost=-+/usr/libexec/wineexplorer/wex-protect-revoke %i`. It starts as root and becomes the user before it
   touches anything.
   - **Why the `+` (found when it was built, not in the reviewed design).** Without it systemd starts the step as the
     user through the unit's PAM service, `systemd-user`, and `pam_systemd` opens a logind session for the step itself.
@@ -786,6 +786,20 @@ The payload, little endian:
 
 The reader caps the limits it accepts from the file, since the file is the user's own: opslimit at most 10 and
 memlimit at most 256 MiB. A protector beyond either is skipped and logged.
+
+**The `link` protector (type 4), for older records** (from the code review). A password that opens an older record is
+needed only once. From then on the record also holds its secret sealed with the current record's:
+- payload: the newer record's id (16), a nonce (24), the older `S` under XChaCha20-Poly1305 (48); the key is
+  `HMAC-SHA256(newer S, "wex-history")`, the associated data as above with type 4;
+- every later logon opens it without a derivation, whatever the password is by then, also through a chain of links;
+- a reset breaks the chain: the current record does not open, a new one is made, and what was linked to the old one
+  stays closed until a password that opens one of them is back;
+- the older records are tried with the password itself only at the first logon with a changed password, or when the
+  current record did not open. Only the module reads this type.
+
+**The state 2, "kept"**, marks a `file` protector that stays beside a password on purpose (automatic logon, 4.8.5).
+Wine's server and the module read it and keep it. Nothing writes it yet: the automatic logon setting must do so before
+the PAM lines reach a machine that logs on automatically.
 
 Step 1's parser already skips type 1. The module has its own reader and writer of the format, and the tests
 cross-check both ways: files the module writes are read by the server, and files the server writes are read by the
@@ -1070,6 +1084,14 @@ file; a tampered byte anywhere from info0 to the ciphertext fails the MAC; the s
   - The optional "reopen the history record instead of rotating" is not taken: rotation matches Windows.
 - Changed while building step 2, for the code review: the revocation step runs with systemd's `+`, as root until it has
   become the user (4.10.3).
+- Step 2 code (Wine b69a6bec, WE f82ada57), Session 0 reviewer: Wine GO, the logoff change GO. Changed in the module:
+  - F1: older records that once opened stay open at later logons, by `link` protectors (4.10.4).
+  - F2: a password changed between the logon and its session replaces the one that was kept; and when the `file`
+    protector opens the record, a new `password` protector needs no sign of a reset, since nothing can be lost.
+  - S1 to S5: the child's parent-death signal after the uid change, a status only from the module's own child, leftovers
+    of an ended writer removed under the lock, an earlier kept password dropped, the later `user-...` session classes,
+    `-+` for the logoff step.
+  - The reserved "kept" state (4.10.4).
 - N8 decided by the owner, 2026-12-21: no upgrades of existing installs, imports for migration. The design was read
   through with that in mind (the Orchestrator asked): crypt32 no longer reads the old format, and its switch and the
   re-protect path go; format versions and replaceable protectors stay for our own updates (4.6, 4.10.7).
