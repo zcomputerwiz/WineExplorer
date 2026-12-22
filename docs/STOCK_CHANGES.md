@@ -11809,6 +11809,8 @@ request `get_next_active_window` (window, reason). `can_activate_window`, `is_to
   Windows). Wine does not raise the activated window itself (BINT-41), only some drivers do; those rows of `test_activation_raise`
   are `todo_wine`. Known limit: with attached threads, when one thread activates the window in the background and the other brings it
   to the front, there is no late 0x8004.
+- `user_destroy_window` hides the window first and tells afterwards. Told before, a quick taskbar still found the full-screen window
+  and stayed lowered (2 of about 200 rounds; `user32:win` checks the order).
 - `server/window.c`, `notify_shell_window_destroyed`: when a thread ends without destroying its windows (a program that is killed,
   or one that returns from `main`), the server posts DESTROYED for each window the taskbar lists and FULLSCREENEXIT for each that
   covered its monitor, as Windows 10 does (`minimize-probe.exe --ended`, runs m11 and m12). Without it the taskbar stayed lowered
