@@ -617,6 +617,14 @@ Notes:
   probes, the provisioning part of `safe-mode.sh`, the installed disk) are refused: make the baseline again.
   `WEX_CHAIN_BASELINE=0` provisions each overlay itself, as before. A single stage by hand:
   `WEX_SAFEMODE_BASELINE=use safe-mode.sh NAME-base-uefi NAME-mine-uefi PHASE`.
+* **The update stage** (since batch 1262). No batch had ever updated an installed machine until 1258's update locked everybody
+  out (BXSRV-28). `WEX_CHAIN_UPDATE_FROM=OLD` adds the stage `update` to the chain: OLD's installed disks (`OLD-bios`, `OLD-uefi`, from
+  the last shipped image; never written) get the new image's packages with dpkg, twice, each with a restart; then session 0's
+  private files, the user's settings and files, elevated programs' locked files, every installed file against the packages, session
+  0's service logs, and five logons (automatic, Welcome screen and safe mode on X11, three Wayland sessions). `vm-prune.sh` must keep OLD's disks; if they
+  are gone, `run-chain.sh --iso OLD.iso OLD defaults` installs them again. The packages come out of the new image
+  (`installer/tests/packages-from-iso.sh`, needs Debian's `dpkg-repack`), because `build-iso.sh` deletes the ones it built. By hand:
+  `installer/tests/update-install.sh --help`. For batch 1262 OLD is `b1260r2a`. About 20 minutes for each firmware.
 * **A failed install or baseline** leaves that firmware out; the other firmware's stages still run, and the chain
   still fails.
 * **Readiness from windows, not OCR.** The desktop is up when the X11 session's X server shows the shell's
@@ -798,7 +806,7 @@ steps says PARTIAL and is the way to rerun what failed):
 |---|---|---|
 | `mode0` | `wex-batch.sh`, composition off (the product default): full suite, whole chain on both firmwares | `WEX_HARNESS_M0_STAGES`, `WEX_HARNESS_M0_FWS` |
 | `mode1` | composition on: reduced (the drawing sections and stages, UEFI, on mode0's build) or full (as mode0) | `WEX_HARNESS_MODE1=auto\|reduced\|full\|off` |
-| `static` | the python unittest files that need no build | the lists in the script |
+| `static` | the python unittest files that need no build; `test_b3_machine_root.sh` (setup's permission pass) | the lists in the script |
 | `modules` | Wine tests on the batch build, both architectures, against the baseline file | `WEX_HARNESS_MODTESTS=auto\|all`, `WEX_HARNESS_JOBS` |
 | `appsvc` | app-service fixtures: broker, client, packaged, wexappx, XAML; the U1.1 fixture (`tests/uwp/u1_1/run-fixture.sh`, about 90 s) from `/root/u11-fx`, the unpacked tar of `make-fixture.ps1` on the host: made again after a change of `view.cpp`, `plm.cpp` or the launcher, else the step fails with "did not run" | |
 | `bint` | the Wayland frame rounding sweep (BINT-7) and its regression check | |

@@ -192,6 +192,8 @@ if want static; then
     # test_gate_e_* and test_webview2_* files belong to the graphics lab.
     STATIC_ROOT="test_safemode test_font_tables test_runtime_repairs test_component_uwp_frameworks test_oobe_bridge test_oobe_review test_harness_watchdog test_harness_wait_capture"
     STATIC_USER="test_assembly_registration test_component_machine_wine test_component_powershell test_component_terms test_component_uwp_xaml test_oobe_capture_audit test_timesync1 test_wexcommon test_wexrootsvc test_kbcheck test_conflict_markers"
+    # shell tests, as root (bash FILE): setup's permission pass and rollback, with accounts and folders of its own in /tmp
+    STATIC_SH="test_b3_machine_root"
     # from a copy with git's file modes (the D: worktree shows every file executable), where wextest can read it. The
     # whole tree at REV (about 50 MB, no submodules): the tests read installer/, assets/, src/ and tools/ next to
     # scripts/ (batch 1245 copied scripts/ alone and four of them failed).
@@ -212,6 +214,11 @@ if want static; then
     }
     for t in $STATIC_ROOT; do static "" "$t"; done
     for t in $STATIC_USER; do static wextest "$t"; done
+    for t in $STATIC_SH; do
+        rc=0; out=$(cd "$ST/scripts" && timeout 600 bash "$t.sh" 2>&1) || rc=$?
+        echo "$t: $(grep -c '=PASS$' <<<"$out") passed, status $rc"
+        [ $rc = 0 ] || { grep '^FAIL' <<<"$out" | head -4; echo "$out" > "$H/static-$t.log"; keep "$H/static-$t.log"; fail "static $t (status $rc)"; }
+    done
     rm -rf "$ST"
 fi
 
