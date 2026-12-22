@@ -5963,11 +5963,14 @@ for f in WexOpenStd WexOpenStd/own.txt WexOpen/std.txt WexOpen/std WexOpen/std/i
     [ "$(stat -c %U "$OP/$f" 2>&1)" = "$STD" ] || fail "a standard user could not make $f in ProgramData: $(ids "$OP/$f")"
 done
 ok c7_owner_programdata_every_user_adds
+# owner, mode and text of what is there: the same before and after
+pd_state() { ( cd "$OP" && find WexOpen WexOpenStd -printf '%p %u:%g:%m\n' | sort && cat WexOpen/admin.txt WexOpen/std.txt WexOpen/std/in.txt WexOpenStd/own.txt | cat -A ) 2>&1; }
+pd_state > "$OWN/pd_before"
 for b in 64 32; do   # the administrator's limited programs: reading works, changing and removing others' things does not
     lim_own pd_read$b "$ADM" $b read_always 'C:\ProgramData\WexOpen' std.txt; all_are pd_read$b 0
     as_wine "$ADM" cmd.exe /c 'del C:\ProgramData\WexOpen\std.txt & del C:\ProgramData\WexOpen\admin.txt & echo bad>> C:\ProgramData\WexOpen\admin.txt & echo bad>> C:\ProgramData\WexOpen\std.txt & ren C:\ProgramData\WexOpen gone & ren C:\ProgramData\WexOpenStd gone & mkdir C:\ProgramData\Microsoft\WexOpenBad & mkdir C:\ProgramData\WineExplorer\WexOpenBad & mkdir C:\ProgramData\Microsoft\WexOpen\bad' >/dev/null || true   # the last one is refused, as it must be
-    [ "$(tr -d '\r\n' < "$OP/WexOpen/admin.txt")" = admin ] && [ "$(tr -d '\r\n' < "$OP/WexOpen/std.txt")" = std ] && [ -d "$OP/WexOpenStd" ] ||
-        fail "a limited program changed another's things in ProgramData"
+    pd_state > "$OWN/pd_after"
+    cmp -s "$OWN/pd_before" "$OWN/pd_after" || { diff "$OWN/pd_before" "$OWN/pd_after" >&2; fail "a limited program changed another's things in ProgramData"; }
     [ ! -e "$OP/Microsoft/WexOpenBad" ] && [ ! -e "$OP/WineExplorer/WexOpenBad" ] && [ ! -e "$OP/Microsoft/WexOpen/bad" ] ||
         fail "a limited program made a folder in a closed one"
 done
