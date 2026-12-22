@@ -84,7 +84,9 @@ the arrow keys, and the selection stays while one has the focus. Whether the fir
 follows the last input before the start.
 
 With `groupstickyfocus.txt` a header has the focus while its group scrolls away and back and while groups are inserted and
-removed; the `children` lines (the panel's children) are for reading on Wine. With `groupstickywheel.txt` the wheel comes
+removed; the `children` and `trace` lines are for reading on Wine. With `groupstickybutton.txt` a
+button in the header has the focus instead; before that it logs what `VisualTreeHelper::FindElementsInHostCoordinates` gives for
+some points and a rectangle on a small tree beside the list. With `groupstickywheel.txt` the wheel comes
 from outside at "wheel ready", with `groupstickydrag.txt` a drag of a row at "drag ready" (`CanReorderItems` on; not recorded
 on Windows, whose documentation has no reordering in a grouped list): the items and the extent must stay. Windows 10 19045,
 all but the drag: `expected-windows-sticky.txt`.

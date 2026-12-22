@@ -191,3 +191,28 @@ groupstickywheel offset 1175 of 1188, visible 24 to 29, sticky, shows e6@-12 [f]
 groupstickywheel offset 1188 of 1188, visible 24 to 29, sticky, shows [e]@-36+44 e6@-17 [f]@12+44 f1@71 f2@111 f3@151 f4@191 f5@231 f6@271
 groupstickywheel items a1 a2 a3 a4 a5 a6 b1 b2 b3 b4 b5 b6 d1 d2 d3 d4 d5 d6 e1 e2 e3 e4 e5 e6 f1 f2 f3 f4 f5 f6
 groupstickywheel exit
+groupstickybutton hits at 10: raised inner back root
+groupstickybutton hits at 10, all: raised empty inner back root
+groupstickybutton hits at 40: inner back root
+groupstickybutton hits at 40, all: empty inner back root
+groupstickybutton hits at 80: back root
+groupstickybutton hits at 80, all: empty back root
+groupstickybutton hits at 150: none
+groupstickybutton hits at 150, all: empty root
+groupstickybutton hits at 250: none
+groupstickybutton hits at 250, all: none
+groupstickybutton hits in a rectangle: inner back root
+groupstickybutton focus at the start on header [a] by keyboard
+groupstickybutton == scroll to 330
+groupstickybutton focus on header [a] by keyboard, offset 330
+groupstickybutton == focus the button in header b
+groupstickybutton focus on button b, offset 318
+groupstickybutton == scroll to 500
+groupstickybutton focus on button b, offset 500
+groupstickybutton == scroll to 700
+groupstickybutton focus on button b, offset 700
+groupstickybutton == scroll to 5000
+groupstickybutton focus on button b, offset 1218
+groupstickybutton == scroll to 330
+groupstickybutton focus on button b, offset 330
+groupstickybutton exit

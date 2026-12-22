@@ -9,7 +9,7 @@
 // "input ready"): the arrow keys and Tab from the focus the application starts with; Up from a row in the second group, the
 // list scrolled so that rows of the first are under its header; Down from it over the empty group, and back. Logs the focused element and the offset whenever they have changed.
 // With groupstickyfocus.txt a header has the focus while its group scrolls away and back and groups are inserted and
-// removed; with groupstickywheel.txt and groupstickydrag.txt the wheel and a drag come from outside ("wheel ready", "drag
+// removed; with groupstickybutton.txt a button in the header has it; with groupstickywheel.txt and groupstickydrag.txt the wheel and a drag come from outside ("wheel ready", "drag
 // ready").
 #include "pch.h"
 #include <vector>
@@ -223,6 +223,126 @@ static void Children()
 static Vector<Object^>^ all;
 static Object^ Group(String^ name, int count);
 
+/* groupstickybutton: a button in the header has the focus while its group scrolls away and back */
+static Button^ InHeader(DependencyObject^ o)
+{
+    if (auto button = dynamic_cast<Button^>(o)) return button;
+    for (int i = 0; i < VisualTreeHelper::GetChildrenCount(o); i++)
+        if (auto found = InHeader(VisualTreeHelper::GetChild(o, i))) return found;
+    return nullptr;
+}
+
+/* VisualTreeHelper::FindElementsInHostCoordinates: the names it gives for a point and for a rectangle, in its order. The
+ * tree, right of the list: a panel without background, in it a square with a smaller one in it, an empty panel without
+ * background over both, a square that is not hit test visible, and a small square raised by its ZIndex. */
+static Grid^ hitTree;
+
+static Border^ Square(String^ name, double size, int z, bool visible)
+{
+    auto b = ref new Border();
+    b->Name = name;
+    b->Width = size;
+    b->Height = size;
+    b->HorizontalAlignment = HorizontalAlignment::Left;
+    b->VerticalAlignment = VerticalAlignment::Top;
+    b->Background = ref new SolidColorBrush(Windows::UI::Colors::LightGray);
+    b->IsHitTestVisible = visible;
+    Canvas::SetZIndex(b, z);
+    return b;
+}
+
+static Grid^ HitTree()
+{
+    hitTree = ref new Grid();
+    hitTree->Name = L"root";
+    hitTree->Width = 200;
+    hitTree->Height = 200;
+    hitTree->Margin = Thickness(320, 0, 0, 0);
+    hitTree->HorizontalAlignment = HorizontalAlignment::Left;
+    hitTree->VerticalAlignment = VerticalAlignment::Top;
+    hitTree->Children->Append(Square(L"raised", 20, 1, true));
+    auto back = Square(L"back", 100, 0, true);
+    back->Child = Square(L"inner", 50, 0, true);
+    hitTree->Children->Append(back);
+    auto empty = ref new Grid();
+    empty->Name = L"empty";
+    hitTree->Children->Append(empty);
+    hitTree->Children->Append(Square(L"untouchable", 100, 0, false));
+    return hitTree;
+}
+
+static void Hits()
+{
+    auto names = [](Windows::Foundation::Collections::IIterable<UIElement^>^ found)
+    {
+        String^ s = L"";
+        for (auto e : found)
+        {
+            auto f = dynamic_cast<FrameworkElement^>(e);
+            s += L" " + (f && f->Name->Length() ? f->Name : e->GetType()->FullName);
+        }
+        return s->Length() ? s : ref new String(L" none");
+    };
+    static const float points[] = { 10, 40, 80, 150, 250 };
+    for (auto p : points)
+        for (int all = 0; all < 2; all++)
+        {
+            Point at(320 + p, p);
+            String^ s;
+            try { s = names(VisualTreeHelper::FindElementsInHostCoordinates(at, hitTree, all != 0)); }
+            catch (Exception^ e) { s = L" error " + e->HResult.ToString(); }
+            Log(L"groupstickybutton hits at " + p.ToString() + (all ? L", all:" : L":") + s);
+        }
+    try { Log(L"groupstickybutton hits in a rectangle:" + names(VisualTreeHelper::FindElementsInHostCoordinates(Rect(360, 40, 100, 100), hitTree, false))); }
+    catch (Exception^ e) { Log(L"groupstickybutton hits in a rectangle: error " + e->HResult.ToString()); }
+}
+
+static void ButtonStep()
+{
+    /* not before the application has its first focus: on a loaded machine it comes late and would go to a header in view */
+    if (!step && !acted && !Input::FocusManager::GetFocusedElement() && ++ticks < 40) return;
+    if (!step && !acted)
+    {
+        Hits();
+        Log(L"groupstickybutton focus at the start on " + Focused());
+        Input::FocusManager::GotFocus += ref new EventHandler<Input::FocusManagerGotFocusEventArgs^>([](Object^, Input::FocusManagerGotFocusEventArgs^ e)
+        {
+            Log(L"trace focus now on " + (e->NewFocusedElement ? e->NewFocusedElement->GetType()->FullName : L"nothing") + L", " + Focused());
+        });
+    }
+    static const int places[] = { 330, -1, 500, 700, 5000, 330 };
+    if (acted)
+    {
+        auto button = dynamic_cast<Button^>(Input::FocusManager::GetFocusedElement());
+        Log(L"groupstickybutton focus on " + (button ? L"button " + button->Content->ToString() : Focused()) + L", offset " +
+            ((int)Scroller(list)->VerticalOffset).ToString());
+        Children();
+        acted = false;
+        return;
+    }
+    if (step == ARRAYSIZE(places))
+    {
+        timer->Stop();
+        Log(L"groupstickybutton exit");
+        Application::Current->Exit();
+        return;
+    }
+    auto place = places[step++];
+    if (place < 0)
+    {
+        auto header = Header(list, L"b");
+        auto button = header ? InHeader(header) : nullptr;
+        if (button) button->Focus(FocusState::Keyboard);
+        Log(button ? L"groupstickybutton == focus the button in header b" : L"groupstickybutton == no button in header b");
+    }
+    else
+    {
+        Scroller(list)->ChangeView(nullptr, (double)place, nullptr, true);
+        Log(L"groupstickybutton == scroll to " + place.ToString());
+    }
+    acted = true;
+}
+
 /* groupstickyfocus: a header has the focus while its group scrolls away and back, and while groups come and go; then the
  * same with the header of an ordinary place */
 static void FocusStep()
@@ -306,6 +426,7 @@ bool XamlProbe::RunStickySession()
     else if (there(L"groupstickyup")) session = L"groupstickyup";
     else if (there(L"groupstickydown")) session = L"groupstickydown";
     else if (there(L"groupstickyfocus")) session = L"groupstickyfocus";
+    else if (there(L"groupstickybutton")) session = L"groupstickybutton";
     else if (there(L"groupstickywheel")) session = L"groupstickywheel";
     else if (there(L"groupstickydrag")) session = L"groupstickydrag";
     else if (!there(L"groupsticky")) return false;
@@ -325,6 +446,8 @@ bool XamlProbe::RunStickySession()
 
     auto style = ref new GroupStyle();
     style->HeaderTemplate = safe_cast<DataTemplate^>(Markup::XamlReader::Load(
+        session == L"groupstickybutton" ?
+        L"<DataTemplate xmlns=\"http://schemas.microsoft.com/winfx/2006/xaml/presentation\"><Button Content=\"{Binding Title}\" /></DataTemplate>" :
         L"<DataTemplate xmlns=\"http://schemas.microsoft.com/winfx/2006/xaml/presentation\"><TextBlock Text=\"{Binding Title}\" /></DataTemplate>"));
     list = ref new ListView();
     list->Width = 300;
@@ -337,6 +460,7 @@ bool XamlProbe::RunStickySession()
     list->ItemsSource = source->View;
     auto root = ref new Grid();
     root->Children->Append(list);
+    if (session == L"groupstickybutton") root->Children->Append(HitTree());
     Window::Current->Content = root;
     Window::Current->Activate();
 
@@ -344,7 +468,7 @@ bool XamlProbe::RunStickySession()
     {
         timer = ref new DispatcherTimer();
         TimeSpan span;
-        auto other = session == L"groupstickyfocus" ? FocusStep : session == L"groupstickywheel" || session == L"groupstickydrag" ? WatchInput :
+        auto other = session == L"groupstickyfocus" ? FocusStep : session == L"groupstickybutton" ? ButtonStep : session == L"groupstickywheel" || session == L"groupstickydrag" ? WatchInput :
             session == L"groupsticky" ? nullptr : WatchKeys;
         span.Duration = !other ? 10000000 : other == WatchKeys ? 1000000 : 5000000;
         timer->Interval = span;
