@@ -4,8 +4,8 @@
 
 Status: draft 5, 2026-12-21, **GO for the design** from the Session 0 reviewer (notes I1-I6 folded in). The owner
 chose O1 (b), password binding; O5 (c), recovery through the domain's backup key first; O7, everything ships
-together; O6 (a) is decided. Build step 1 (4.9.8) is under way on its branch; steps 2 and later wait for
-measurements 7-10. Nothing ships before step 5. The review history is at the end. Base: Wine development 8a4efed1, WE master
+together; O6 (a) is decided. Step 1 (4.9.8) has the reviewer's GO; step 2 (4.10) has its GO to build. Nothing ships
+before step 5. The review history is at the end. Base: Wine development 8a4efed1, WE master
 2788fb9e. Facts about our system are cited from our own docs and code; Windows behaviour is from Microsoft's public
 documentation and from our own probe's black-box measurements on test data it made itself (section 8).
 
@@ -170,23 +170,26 @@ The key comes from the server, so both architectures of one prefix share it; no 
 `HKLM\...\Crypto\RSA` may land under `Wow6432Node` for 32-bit callers (registry redirection, untested; a separate
 question for rsaenh, not this note).
 
-### 4.6 Existing blobs
+### 4.6 The old format is not read; our own later formats are
 
-**Since the owner's N8 decision (4.10.7) the old format is off by default; what follows applies while
-`ReadLegacyProtectedData` is set to 1, for an import.** With it off, a lab prefix kept from before step 1 loses what it
-saved in the old format (saved passwords, rsaenh key sets) unless it is imported or made anew.
+The owner's decision (4.10.7): no existing Wine install is upgraded in place, data from one may be imported.
+- **crypt32 does not read the old format at all.** A blob with `info0` = `"Wine Crypt32 ok"` fails with
+  `ERROR_INVALID_DATA`, as any data that is not ours. No switch turns it on again: old blobs need no key, so while any
+  running program accepts them, anyone who can write its data can forge one (N1).
+- **What that loses:** a lab prefix kept from before step 1 cannot open what it saved in the old format (saved
+  passwords, rsaenh key sets). It is imported or made anew.
+- **What stays, for updates between our own versions:** the version in the blob's `info0` (`"Wine Crypt32 v2"`), the
+  version in the `WEXPROT` header, protector types and states that a reader skips when it does not know them, and
+  protectors that can be added or replaced without changing `S` (4.8.2). If a later version of ours replaces v2, it
+  reads v2 blobs and answers `CRYPTPROTECT_VERIFY_PROTECTION` on them with `CRYPT_I_NEW_PROTECTION_REQUIRED`. Until
+  then no blob gets that code.
 
-- The old format (`info0` = `"Wine Crypt32 ok"`) still decrypts with the old derivation, for any caller whose name
-  matches, as today. It protects nothing, but refusing it would lose every saved password and machine key set.
-- `CRYPTPROTECT_VERIFY_PROTECTION` on an old blob returns TRUE with `CRYPT_I_NEW_PROTECTION_REQUIRED`, as Windows
-  does for a blob that should be re-protected, and a `WARN_ONCE` names the old format. crypt32 cannot rewrite the
-  caller's storage itself; programs that save again (most password stores) re-protect in the new format.
-- rsaenh rewrites a machine or user key set it loaded from an old blob at its next save, and could save at load (O3).
-  A re-save at load is best effort: a standard user cannot write HKLM's machine key sets, and a failed re-save never
-  fails the load.
-- Old blobs need no key, so anyone can forge one: a program that takes a DPAPI blob as proof of who made it accepts
-  forgeries as long as the old format is read (N1). A machine setting (draft: `HKLM\Software\Wine\Crypt32`,
-  `ReadLegacyProtectedData`; default 1 in step 1, 0 from step 2 on) decides whether it is read.
+**What an import would need** (not part of BXSRV-12, no tool now). The old derivation lives in the import tool, not in
+crypt32. The tool runs once, started by the user or an administrator, on a prefix they name. It decrypts each old blob
+with the old user name (part of the old key) and protects it again through `CryptProtectData` as the account that will
+own it. It has to know where blobs are kept: rsaenh's key sets in the registry can be found, a program's own files only
+program by program. A blob made with extra entropy opens only with that program's entropy, so such data cannot be
+imported in general.
 
 ### 4.7 Password change, blank password, profiles, no session 0
 
@@ -324,7 +327,7 @@ a move to another domain and a changed backup key: 4.9.5.
 | `sudo -u bob`, `su`, pkexec | the target's keys open only if the target is logged on | not in the allowlist: nothing happens; bob's programs work while bob's keyring holds `S` (P1) |
 | Over-the-shoulder elevation (Alice in Bob's uid) | Alice's password: her keys open | Alice's token uses the Alice-in-Bob file (O2), a `file` protector in Bob's prefix; her own secret is never opened in Bob's uid |
 | A new account (every account's path) | keys made at the first logon | a local account's first password logon finds no protector file and creates it with one record and two protectors, `password` and `file` (4.10.1, step 3); the `file` one goes by D3 at the next logon whose password opens `S`, so binding holds from the second logon, and a password the protector does not take (a stack we did not foresee) still leaves a working `file` protector. A first DPAPI call before any password logon (automatic logon, a service as the user) makes the record with a `file` protector only, which then goes as in the next row |
-| A session already running when this ships | n/a | the first call finds no secret and makes `S` with a `file` protector; the next password logon adds a `password` protector (for a domain account only once an `active` backup record exists, 4.9.2). The `file` protector is dropped **only at a later logon at which that `password` protector has opened `S` (`kcv` checked), never in the step that wrote it** (D3): for a local account it is the only net if the password the greeter hands PAM next time is not byte for byte the one we wrapped with. No program fails meanwhile |
+| A session already running when our own update brings this (lab machines), or automatic logon before any password logon | n/a | the first call finds no secret and makes `S` with a `file` protector; the next password logon adds a `password` protector (for a domain account only once an `active` backup record exists, 4.9.2). The `file` protector is dropped **only at a later logon at which that `password` protector has opened `S` (`kcv` checked), never in the step that wrote it** (D3): for a local account it is the only net if the password the greeter hands PAM next time is not byte for byte the one we wrapped with. No program fails meanwhile |
 | Fingerprint, smart card at the greeter | Windows Hello and smart cards have their own key paths | not offered by our greeter today; the module ignores their empty or PIN authtok (P1); if added, each needs a protector type of its own |
 
 None of these makes a logon fail: the module only ever returns `PAM_IGNORE`, and no program fails at start where
@@ -848,15 +851,14 @@ inside the test jobs and are never printed.
 The owner: "We don't have any real users yet, only these lab machines, so we can support imports for migration but we
 won't directly upgrade any existing Wine installs".
 
-Old "Wine Crypt32 ok" blobs carry no MAC, so anyone who can write a program's data can forge one (draft 1, N1). With
-no existing install to upgrade, nothing needs them read by default:
-- **Off by default, everywhere.** `HKLM\Software\Wine\Crypt32` `ReadLegacyProtectedData` defaults to 0 in crypt32
-  itself, not through a value the image sets. Step 1 (Wine 243e5c5b) still defaults to 1; the change goes with step
-  2, with a test row that an old blob is refused by default and read with the value set to 1.
-- **Read only for an import.** Data brought over from another Wine prefix is migrated by an import: the old blobs
-  are read once and protected again in the v2 format. Until an import tool exists, an administrator sets the value to
-  1 for the migration and back to 0 afterwards. The tool is not designed yet and is not part of step 2.
-- This replaces the earlier recommendation (0 on fresh installs, 1 on upgrades) and O3's "read forever".
+So the old format goes from crypt32 altogether (4.6). Step 1 (Wine 243e5c5b) still reads it by default; step 2 removes,
+as a commit of its own for the reviewer:
+- the old decryption path in `CryptUnprotectData`, with its derivation and SHA-1 fingerprint check;
+- the `ReadLegacyProtectedData` setting (`read_legacy_allowed`);
+- the `CRYPT_I_NEW_PROTECTION_REQUIRED` answer for old blobs.
+
+Test row: an old-format blob made by our own test data fails with `ERROR_INVALID_DATA`. This replaces the earlier
+recommendation (0 on fresh installs, 1 on upgrades) and O3.
 
 ## 5. Smallest change to stock Wine
 
@@ -865,7 +867,7 @@ no existing install to upgrade, nothing needs them read by default:
 - `server/wex_secret.c` (new): SHA-256/HMAC moved out of `stored_sd.c`, and the one helper that loads or atomically
   creates a secret file (C4), used by both `stored_sd.c` (`wexsd.key`) and `protect.c`.
 - `dlls/crypt32/protectdata.c`: the v2 format, the server call through a private ntdll export
-  (`NtGetWexProtectKey`, as `NtLookupWexAccountSid`), the old format read-only.
+  (`NtWexGetProtectKey`, as `NtLookupWexAccountSid`); the old format is removed (4.6).
 - `dlls/rsaenh`: none required; O3 optional.
 - The user's server reads `S` from the user keyring or a `file` protector (4.8.2); it never derives a KEK.
 - Outside Wine (WE, not stock changes): `pam_wexprotect.so` (C, libsodium, the services of 4.8.1's allowlist,
@@ -903,7 +905,7 @@ reachable from services, `ssh` logons or session 0), O4.
   and read its own data there, Alice's real data is not exposed to Bob's uid. (b) Fail. **Recommend (a)**, the reviewer's view
   too; it follows from the one rule of 4.1 and matches how E1-S already gives Alice a prefix-local profile owned by
   Bob's uid (`E1_S_STANDARD_USERS.md:149, 154`).
-- **O3, old blobs: superseded by the owner's N8 decision (4.10.7): off by default, read for an import only.** The
+- **O3, old blobs: superseded by the owner's N8 decision (4.10.7): crypt32 does not read them; an import may.** The
   choices were: (a) Read forever, re-protect when programs save, rsaenh re-saves at load. (b) Stop reading them
   after a release. **Recommend (a)**.
 - **O4, B72.** **Recommend** DPAPI for the token cache once v2 has shipped, the Secret Service later as an option.
@@ -963,8 +965,8 @@ an unprotect whose record is not open is `NTE_BAD_KEY_STATE`; a protect without 
 
 ## 9. Tests (when built)
 
-crypt32 `protectdata.c` tests (both architectures): round trips per scope, entropy, a tampered blob, the old format
-read with `CRYPT_I_NEW_PROTECTION_REQUIRED`. Suite: user B cannot unprotect A's blob; a machine blob of A opens for B
+crypt32 `protectdata.c` tests (both architectures): round trips per scope, entropy, a tampered blob, an
+old-format blob refused with `ERROR_INVALID_DATA`. Suite: user B cannot unprotect A's blob; a machine blob of A opens for B
 and for SYSTEM (the BXSRV-12 measurement as a test, through rsaenh's machine key set); a 32-bit and a 64-bit program
 share one user's blobs; a session 0 service impersonating a logged-on user succeeds, and fails once that user's server
 is gone, and is refused at identification level; the deliberate difference pinned: a user-scope blob of SYSTEM inside
@@ -1046,8 +1048,9 @@ file; a tampered byte anywhere from info0 to the ciphertext fails the MAC; the s
   - S5: `PR_SET_DUMPABLE`, the folder's rules, the home directory (4.10.1).
   - S6: the peer from the token's session (4.10.2).
   - The optional "reopen the history record instead of rotating" is not taken: rotation matches Windows.
-- N8 decided by the owner, 2026-12-21: no upgrades of existing installs, imports for migration; the old format is off
-  by default everywhere (4.10.7).
+- N8 decided by the owner, 2026-12-21: no upgrades of existing installs, imports for migration. The design was read
+  through with that in mind (the Orchestrator asked): crypt32 no longer reads the old format, and its switch and the
+  re-protect path go; format versions and replaceable protectors stay for our own updates (4.6, 4.10.7).
 
 ## Sources
 
