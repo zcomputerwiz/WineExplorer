@@ -11621,3 +11621,15 @@ D1), d6e0ab75 (a user's server answers too), 282d89d5 (comment). Design: [SID_TO
 - Known limit: with attached threads, when one thread activates the window in the background and the other brings it to the front,
   there is no late raise and no 0x8004 (the marker belongs to the first thread).
 - Known difference left: Windows sends the newly active background window a WM_WINDOWPOSCHANGING with flags 0x3; Wine sends none.
+
+## winewayland.drv: a frame leaves the foreground to the program it hosts (BINT-45, `claude/frame-yields-to-program`)
+
+- What: `dlls/winewayland.drv/wex-window-v1.xml`, `wayland.c`, `waylanddrv.h`, `wayland_wex.c`, `window.c`. The compositor
+  names the Unix process of the window a frame hosts (`wex_window_v1.foreign_client`, protocol version 22, from the
+  socket's credentials). `WM_WAYLAND_FOREIGN_FOREGROUND` no longer makes the frame the foreground window when the
+  foreground window belongs to that process. The pid is dropped with the association, as pids are used again.
+- Why: a Windows program started outside the shell has its own window and a frame. When it gets the keyboard, its driver
+  takes the foreground for its own window and the shell takes it for the frame; when the shell came last the keys went to
+  the shell.
+- As before: Linux programs, X11 programs (pid 0), programs of another prefix (the server knows only its own processes),
+  a window whose process is not the one that opened the Wayland connection, and an older compositor or driver.
