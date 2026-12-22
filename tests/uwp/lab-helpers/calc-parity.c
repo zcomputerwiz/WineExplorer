@@ -29,9 +29,12 @@
  * the keyboard only (keys are the same on both systems; numpad operators so that the layout does not matter). After
  * each step it waits step-ms (default 2500) and writes OUTDIR\NN-name.bmp (the window's visible bounds, from the
  * screen) and a line in OUTDIR\steps.txt. While it waits it reads the window's picture every 100 ms, and the line
- * says when the picture first and last changed after the step's keys, or that it did not change. A page switch
- * (Alt+digit) whose picture did not change is watched 15 s longer: if the page comes then, the line says after how
- * long and OUTDIR\NN-name-late.bmp shows it; so a late page is told from one that never came. At the end it goes back to Standard and restores the window's old size,
+ * says when the picture first and last changed after the step's keys and how many pixels differ from the picture
+ * before them, or that it did not change. A page switch (Alt+digit) has its page when more than an eighth of the
+ * window differs. If it has not after step-ms, the step is watched 15 s longer: a page that comes then gives a
+ * "LATE:" line and OUTDIR\NN-name-late.bmp, none gives a "LATE CHECK:" line; so a late page is told from one that
+ * never came. A run with either line is not valid for comparing: run it again and report it. The -late pictures are
+ * extra files: a comparison by the names of the reference run does not see them. At the end it goes back to Standard and restores the window's old size,
  * then posts WM_CLOSE. Nothing else on the system is changed.
  *
  * "graph" runs the graphing steps instead: the equation page, y = x^2, and its curve. They click, because the two
@@ -119,18 +122,57 @@ static unsigned long long picture(void)
     return hash;
 }
 
-/* what the picture did since the step's keys */
-static struct { DWORD start; unsigned long long before, last; int first_ms, last_ms; } watch;
+/* what the picture did since the step's keys. A page has come when more than an eighth of the window differs from the
+ * picture before the keys: a key tip, a focus mark or a moved highlight is far less, a page is a quarter and more */
+static struct
+{
+    DWORD start;
+    unsigned long long before, last;
+    unsigned int *before_px;
+    int size, differ, first_ms, last_ms, page_ms;
+} watch;
+
+/* the picture's hash; sets watch.differ, the pixels that differ from the picture before the keys */
+static unsigned long long picture_now(void)
+{
+    unsigned long long hash = 1469598103934665603ull;
+    const unsigned int *px;
+    void *bits;
+    HBITMAP bmp;
+    RECT rc;
+    int i, n, differ = 0;
+
+    bmp = grab( &rc, &bits );
+    px = bits;
+    n = (rc.right - rc.left) * (rc.bottom - rc.top);
+    for (i = 0; i < n; i++) hash = (hash ^ (px[i] & 0xffffff)) * 1099511628211ull;
+    if (n != watch.size) differ = max( n, watch.size );
+    else for (i = 0; i < n; i++) if ((px[i] ^ watch.before_px[i]) & 0xffffff) differ++;
+    watch.differ = differ;
+    DeleteObject( bmp );
+    return hash;
+}
 
 static void watch_start(void)
 {
+    void *bits;
+    HBITMAP bmp;
+    RECT rc;
+
+    bmp = grab( &rc, &bits );
+    watch.size = (rc.right - rc.left) * (rc.bottom - rc.top);
+    free( watch.before_px );
+    watch.before_px = malloc( watch.size * sizeof(*watch.before_px) );
+    memcpy( watch.before_px, bits, watch.size * sizeof(*watch.before_px) );
+    DeleteObject( bmp );
     watch.before = watch.last = picture();
-    watch.first_ms = watch.last_ms = -1;
+    watch.first_ms = watch.last_ms = watch.page_ms = -1;
+    watch.differ = 0;
     watch.start = GetTickCount();
 }
 
-/* reads the picture every 100 ms until `until` ms after the keys; with stop_at_change, returns at the first change */
-static void watch_until( int until, BOOL stop_at_change )
+/* reads the picture every 100 ms until `until` ms after the keys; with stop_at_page, returns when a page has come */
+static void watch_until( int until, BOOL stop_at_page )
 {
     for (;;)
     {
@@ -138,14 +180,15 @@ static void watch_until( int until, BOOL stop_at_change )
         unsigned long long hash;
 
         if (now >= until) break;
-        hash = picture();
+        hash = picture_now();
         if (hash != watch.last)
         {
             now = GetTickCount() - watch.start;
             if (watch.first_ms < 0) watch.first_ms = now;
             watch.last_ms = now;
             watch.last = hash;
-            if (stop_at_change) break;
+            if (watch.page_ms < 0 && watch.differ > watch.size / 8) watch.page_ms = now;
+            if (stop_at_page && watch.page_ms >= 0) break;
         }
         now = GetTickCount() - watch.start;
         if (now < until) Sleep( min( 100, until - now ) );
@@ -159,26 +202,30 @@ static void capture( const char *name, const char *what )
     capture_as( name, what, NULL );
 }
 
-/* the step's wait, picture and line; a page switch that showed nothing is watched longer */
+/* the step's wait, picture and line; a page switch whose page did not come is watched longer */
 static void wait_capture( const char *name, const char *what, BOOL page_switch )
 {
-    char line[400];
+    char line[400], page[80] = "";
 
     watch_until( step_ms, FALSE );
+    if (page_switch && watch.page_ms >= 0) snprintf( page, sizeof(page), ", page after %d ms", watch.page_ms );
     if (watch.first_ms < 0) snprintf( line, sizeof(line), "%s; picture unchanged for %d ms", what, step_ms );
-    else snprintf( line, sizeof(line), "%s; picture changed first after %d ms, last after %d ms%s", what,
-                   watch.first_ms, watch.last_ms, watch.last == watch.before ? ", and is as before the keys" : "" );
+    else snprintf( line, sizeof(line), "%s; picture changed first after %d ms, last after %d ms%s, %d of %d pixels differ%s",
+                   what, watch.first_ms, watch.last_ms, page, watch.differ, watch.size,
+                   watch.last == watch.before ? " (as before the keys)" : "" );
     capture( name, line );
-    if (watch.first_ms >= 0 || !page_switch) return;
+    if (!page_switch || watch.page_ms >= 0) return;
     watch_until( step_ms + 15000, TRUE );
-    if (watch.first_ms < 0)
+    if (watch.page_ms < 0)
     {
-        fprintf( steps, "%02d %s: LATE CHECK: the picture did not change in %d ms after the keys\n", shot, name, step_ms + 15000 );
+        fprintf( steps, "%02d %s: LATE CHECK: no page in %d ms after the keys, %d of %d pixels differ\n", shot, name,
+                 step_ms + 15000, watch.differ, watch.size );
         fflush( steps );
         return;
     }
-    watch_until( watch.first_ms + 2000, FALSE );
-    snprintf( line, sizeof(line), "LATE: the picture changed first after %d ms, last after %d ms", watch.first_ms, watch.last_ms );
+    watch_until( watch.page_ms + 2000, FALSE );
+    snprintf( line, sizeof(line), "LATE: page after %d ms, picture changed last after %d ms, %d of %d pixels differ",
+              watch.page_ms, watch.last_ms, watch.differ, watch.size );
     capture_as( name, line, "-late" );
 }
 
@@ -518,7 +565,8 @@ int main( int argc, char **argv )
         goto done;
     }
 
-    step( "standard", "Alt+1, Escape", VK_MENU, '1', "!" );
+    /* the window shows Standard already: not a page switch */
+    front(); watch_start(); key( '1', VK_MENU ); type( "!" ); wait_capture( "standard", "Alt+1, Escape", FALSE );
     step( "add", "7 + 5 =", 0, 0, "7+5=" );
     step( "divide", "Escape, 1 / 3 =", 0, 0, "!1/3=" );
     step( "chain", "Escape, 12.5 * 4 - 8 =", 0, 0, "!12.5*4-8=" );
