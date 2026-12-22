@@ -66,6 +66,7 @@ struct opened
 {
     int     yes;
     int     tried;      /* with this logon's password */
+    int     by_link;    /* the link of an earlier logon opened it, so that one is good */
     uint8_t secret[WEXPROT_SECRET_SIZE];
 };
 
@@ -595,10 +596,46 @@ static int make_link( struct work *w, uint32_t i )
     return 1;
 }
 
+static int drop_file_protectors( struct wexprot_record *rec )
+{
+    int changed = 0;
+    uint32_t i;
+
+    for (i = rec->count; i-- > 0;)
+    {
+        if (rec->protectors[i].type != WEXPROT_FILE || rec->protectors[i].state == WEXPROT_KEPT) continue;
+        wexprot_remove_protector( rec, i );
+        changed = 1;
+    }
+    return changed;
+}
+
+/* A blank password: nobody will follow the links any more (the module does nothing without a password, and Wine's server
+ * does not read them), so each older record that is open gets a "file" protector of its own, as the current one does */
+static void open_history_without_password( struct work *w )
+{
+    uint8_t secret[WEXPROT_SECRET_SIZE];
+    int progress;
+    uint32_t i;
+
+    do
+    {
+        progress = 0;
+        for (i = 1; i < w->file.count; i++)
+        {
+            if (w->opened[i].yes || !follow_link( w, i )) continue;
+            w->opened[i].yes = progress = 1;
+            if (open_from_file( &w->file.records[i], secret ))
+                wexprot_add_protector( &w->file.records[i], WEXPROT_FILE, WEXPROT_ACTIVE, w->opened[i].secret, WEXPROT_SECRET_SIZE );
+        }
+    } while (progress);
+    sodium_memzero( secret, sizeof(secret) );
+}
+
 /* The older records: by their links to the open ones; those that stay closed with the password too when WITH_PASSWORD (it
- * may be one they had). What opens is given out, and linked to the current record when that is open. 1 when the file has
- * to be written */
-static int open_history( struct work *w, const char *password, int with_password )
+ * may be one they had). What opens is given out, and linked to the current record when that is open. BOUND: the password
+ * opened the current record itself. 1 when the file has to be written */
+static int open_history( struct work *w, const char *password, int with_password, int bound )
 {
     uint32_t i, count = 0, tried = 0;
     int progress, skipped = 0, changed = 0, index;
@@ -607,8 +644,12 @@ static int open_history( struct work *w, const char *password, int with_password
     {
         progress = 0;
         for (i = 1; i < w->file.count; i++)
-            if (!w->opened[i].yes && (follow_link( w, i ) || !open_from_file( &w->file.records[i], w->opened[i].secret )))
-                w->opened[i].yes = progress = 1;
+        {
+            if (w->opened[i].yes) continue;
+            if (follow_link( w, i )) w->opened[i].by_link = 1;
+            else if (open_from_file( &w->file.records[i], w->opened[i].secret )) continue;
+            w->opened[i].yes = progress = 1;
+        }
         if (progress || !with_password) continue;
         /* the newest that is still closed; what is linked to it follows without a derivation */
         for (i = 1; i < w->file.count && tried < PROTECT_HISTORY_MAX && !skipped && !progress; i++)
@@ -626,6 +667,8 @@ static int open_history( struct work *w, const char *password, int with_password
         if (!w->opened[i].yes) continue;
         if (!w->ctx->add_key( w->ctx->arg, w->file.records[i].id, w->opened[i].secret )) count++;
         if (w->opened[0].yes) changed |= make_link( w, i );
+        /* made for a blank password (protect_change); the account has one again, and the link has proved itself (D3) */
+        if (bound && w->opened[i].by_link) changed |= drop_file_protectors( &w->file.records[i] );
     }
     if (skipped) report( w->ctx, "no time to try all older records: they stay closed for this session" );
     if (count) report( w->ctx, "%u older records opened", count );
@@ -698,7 +741,7 @@ int protect_logon( const struct protect *ctx, int dir_fd, const char *password )
     }
 
     /* without an open current record its password is tried on the older ones all the same, as Windows opens what it can */
-    changed |= open_history( &w, password, new_password || !w.opened[0].yes );
+    changed |= open_history( &w, password, new_password || !w.opened[0].yes, index >= 0 );
     if (changed && commit( &w ) && from_file) bound = 0;  /* its new protector is not in the file */
 
 done:
@@ -744,6 +787,12 @@ void protect_change( const struct protect *ctx, int dir_fd, const char *old_pass
     if (!blank) i = !wexprot_add_protector( rec, WEXPROT_PASSWORD, WEXPROT_ACTIVE, payload, sizeof(payload) );
     else if (open_from_file( rec, payload )) i = !wexprot_add_protector( rec, WEXPROT_FILE, WEXPROT_ACTIVE, secret, sizeof(secret) );
     else i = 1;  /* it has one */
+    if (i && blank)
+    {
+        memcpy( w.opened[0].secret, secret, sizeof(secret) );
+        w.opened[0].yes = 1;
+        open_history_without_password( &w );
+    }
     if (i) commit( &w );
 
 done:

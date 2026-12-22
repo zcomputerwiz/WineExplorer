@@ -356,6 +356,50 @@ static void test_history_stays_open(void)
     ok( key_count == 4, "the chain a second time: %d keys", key_count );
 }
 
+/* is there a file protector that opens this record, as Wine's server looks for it? */
+static int file_opens( const uint8_t id[16] )
+{
+    uint8_t kcv[16];
+    uint32_t i, j;
+
+    for (i = 0; i < file.count; i++)
+        for (j = 0; j < file.records[i].count; j++)
+        {
+            if (memcmp( file.records[i].id, id, 16 ) || file.records[i].protectors[j].type != WEXPROT_FILE) continue;
+            protect_kcv( file.records[i].protectors[j].payload, kcv );
+            if (!memcmp( kcv, file.records[i].kcv, 16 )) return 1;
+        }
+    return 0;
+}
+
+static void test_blank_with_history(void)
+{
+    uint8_t first[16], second[16], third[16];
+    uint32_t i;
+    int n;
+
+    fresh();
+    shadow( "$y$one" ); logon( "alpha" ); logon( "alpha" );
+    memcpy( first, file.records[0].id, 16 );
+    shadow( "$y$two" ); logon( "beta" );
+    memcpy( second, file.records[0].id, 16 );
+    shadow( "$y$three" ); logon( "alpha" );
+    memcpy( third, file.records[0].id, 16 );
+
+    /* no password: what was open stays readable without one, what the reset closed stays closed */
+    change( "alpha", "" );
+    ok( file_opens( first ) && file_opens( third ) && !file_opens( second ), "file protectors for a blank password" );
+
+    /* a password again: they go once it has proved itself */
+    shadow( "" ); change( "", "gamma" ); shadow( "$y$four" );
+    logon( "gamma" );
+    ok( has_key( first ) && has_key( third ) && !has_key( second ), "a password again" );
+    logon( "gamma" );
+    ok( has_key( first ) && has_key( third ), "the logon after it" );
+    for (n = 0, i = 0; i < file.count; i++) n += count( i, WEXPROT_FILE, 0 );
+    ok( !n, "%d secrets are still in the file in the clear", n );
+}
+
 static void test_changed_between_auth_and_session(void)
 {
     /* the record is made with a password that is no longer the account's; the file protector heals it */
@@ -599,6 +643,7 @@ int main( int argc, char **argv )
     test_change();
     test_reset();
     test_history_stays_open();
+    test_blank_with_history();
     test_changed_between_auth_and_session();
     test_kept();
     test_server_first();
