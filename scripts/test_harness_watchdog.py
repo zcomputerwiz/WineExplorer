@@ -93,6 +93,8 @@ class TestHarnessWatchdog(unittest.TestCase):
         (self.h / "newer-image.png").write_bytes(b"not a log")
         self.start("none")
         self.wait_for(lambda: "STALL test-run: no worker" in self.text(), 7)
+        # the report is written line by line; the kept copy is made when it is complete (b1258r3, load 20)
+        self.wait_for(lambda: (self.root / "wex-batch" / "keep-test-run" / "stall.txt").exists(), 15)
         self.assertIn("PID PPID STATE WCHAN ELAPSED COMMAND", self.text())
         self.assertIn("sleep 1", self.text())
         self.assertIn("step modules", self.text())

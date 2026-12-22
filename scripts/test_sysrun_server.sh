@@ -2005,8 +2005,14 @@ switch_step() {
         bash "$SRC/scripts/wex-session0-switch.sh" 2>&1
 }
 # "VALUE PID STARTTIME": off, session 0's pid and start time (field 22 of its stat)
-REC="$(cat "$M/session0.elevation" 2>/dev/null)"
-P="$(S0PID)"; ST="$(cut -d' ' -f22 < <(sed 's/^.*) //; s/^/x x /' "/proc/$P/stat"))"
+# session 0 was just restarted: on a loaded machine its record can still be the last one's (b1258r3, load 18), so wait
+# for it, up to 10 s
+for _ in $(seq 1 50); do
+    REC="$(cat "$M/session0.elevation" 2>/dev/null || true)"
+    P="$(S0PID || true)"; ST="$(cut -d' ' -f22 < <(sed 's/^.*) //; s/^/x x /' "/proc/$P/stat" 2>/dev/null) || true)"
+    [ -z "$P" ] || [ "$REC" != "0 $P $ST" ] || break
+    sleep 0.2
+done
 [ "$REC" = "0 $P $ST" ] && [ "$(stat -c %U:%a "$M/session0.elevation")" = "$S0U:644" ] ||
     { ls -l "$M/session0.elevation" >&2; echo "record [$REC], session 0 [$P $ST]" >&2; fail "BXSRV-18: session 0 did not record the switch it fixed (off)"; }
 ok c2_session0_records_the_fixed_switch
