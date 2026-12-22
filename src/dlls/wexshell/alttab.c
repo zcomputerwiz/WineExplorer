@@ -370,8 +370,9 @@ static void open_switcher( BOOL backwards )
                                        explorer_hInstance, NULL );
         if (!switch_hwnd) { free_list(); return; }
     }
-    /* the first window is the active one: start at the next (or the last one with Shift) */
-    selected = backwards ? count - 1 : 1;
+    /* the first window is the active one: start at the next (or the last one with Shift). With no window in front (the
+     * program that was there died) the first one is where the user wants to go. */
+    selected = backwards ? count - 1 : GetForegroundWindow() ? 1 : 0;
     layout();
     update_preview();
     InvalidateRect( switch_hwnd, NULL, TRUE );
