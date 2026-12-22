@@ -1,0 +1,601 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright 2026 WineExplorer contributors
+"""List known-bug fixes on branches that are not in a given batch."""
+
+import argparse
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+from typing import NamedTuple
+
+# python3 -I ignores the script directory: kbcheck is next to this script
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+import kbcheck  # noqa: E402
+
+
+BRANCH = re.compile(r"(?<![A-Za-z0-9._/-])((?:claude|wex)/[A-Za-z0-9][A-Za-z0-9._/-]*)")
+PATH_EXT = re.compile(
+    r"\.(?:cs|cpp|cc|c|h|hpp|py|sh|ps1|md|txt|props|xml|json|reg|inf|xaml|csproj|sln)\Z",
+    re.IGNORECASE,
+)
+HEX_VALUE = r"[0-9a-f]{7,40}"
+BACKTICK_HASH = re.compile(r"`(" + HEX_VALUE + r")`")
+AFTER_BRANCH_HASH = re.compile(
+    r"(?:`?"
+    + r"(?<![A-Za-z0-9._/-])((?:claude|wex)/[A-Za-z0-9][A-Za-z0-9._/-]*)"
+    + r"`?)"
+    + r"(?:"
+    + r"\s+(?:(?:head|commit|at|pin|on)\s+)?`?(" + HEX_VALUE + r")\b"
+    + r"|\s*\(\s*(?:(?:Wine|WE|WineExplorer|wexcomp|vintner|Uno(?:\.UI)?|XamlShim)\s+)?"
+    + r"(?:(?:head|commit|at|pin|on)\s+)?`?(" + HEX_VALUE + r")\b"
+    + r")"
+)
+DATE_LIKE = re.compile(r"20\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])\Z")
+
+TRAILING_PUNCT = ".,;:)]}'\"`"
+
+SHIPPED_START = re.compile(
+    r"^\s*\*{0,2}(?:"
+    r"(?:fixed|fix|shipped|on wine development)\b"
+    r"|batch\s+\d+[a-z]?\s+shipped\b"
+    r")",
+    re.IGNORECASE,
+)
+SHIPPED_MARKER = re.compile(
+    r"(?:\bshipped\s+in\s+batch\s+\d+[a-z]?\b"
+    r"|\bbatch\s+\d+[a-z]?\s+shipped\b"
+    r"|\bon\s+wine\s+development\b"
+    r"|\bfixed\s+in\s+batch\s+\d+[a-z]?\b"
+    r"|\bfixed,\s*merged\b"
+    r"|\bmerged\s+in\s+batch\s+\d+[a-z]?\b)",
+    re.IGNORECASE,
+)
+HISTORY_SPLIT = re.compile(
+    r"(?:^|[.;]\s+|\s+)(?:was|before|earlier\s+status|earlier\s+notes?|history)\s*:",
+    re.IGNORECASE,
+)
+UNSHIPPED_MARKER = re.compile(
+    r"(?:\bnot\s+shipped\b"
+    r"|\bunshipped\b"
+    r"|\bnot\s+yet\s+(?:shipped|merged|in\s+a\s+batch)\b"
+    r"|\bbatch\s+to\s+come\b"
+    r"|\bnext\s+(?:merge|batch)\b"
+    r"|\bplanned:\s*batch\b"
+    r"|\bpending\s+(?:review\s+and\s+)?batch\b"
+    r"|\blands\s+on\b)",
+    re.IGNORECASE,
+)
+
+OTHER_PROJECT_HINT = re.compile(
+    r"\b(XamlShim|Uno\.UI|Uno|wexcomp|vintner)\b",
+    re.IGNORECASE,
+)
+WINE_HINT = re.compile(r"\bWine\b", re.IGNORECASE)
+WE_HINT = re.compile(r"\b(?:WineExplorer|WE)\b")
+
+
+class GitError(Exception):
+    """Raised when git cannot inspect the requested repository or revision."""
+
+
+class Ref(NamedTuple):
+    branch: str
+    commit: str
+    project: str  # "", "wine", "we", or display name of another repository
+    other: bool
+
+
+class Finding(NamedTuple):
+    row_id: str
+    branch: str
+    short_hash: str
+    date: str
+    status: str
+    note: str
+    is_other: bool
+
+
+class ParseResult(NamedTuple):
+    rows: list
+    unreadable: list
+
+
+PROJECT_DISPLAY = {
+    "xamlshim": "XamlShim",
+    "uno.ui": "Uno.UI",
+    "uno": "Uno",
+    "wexcomp": "wexcomp",
+    "vintner": "vintner",
+}
+
+
+def normalize_project(label):
+    return PROJECT_DISPLAY.get(label.lower(), label)
+
+
+def is_file_path(branch):
+    return branch.startswith("wex/XamlShim/") or bool(PATH_EXT.search(branch))
+
+
+def strip_branch(name):
+    return name.rstrip(TRAILING_PUNCT)
+
+
+def run_git(git_dir, args, cwd=None):
+    """Run git read-only and return CompletedProcess; never invoke a shell."""
+    cmd = ["git"]
+    if git_dir is not None:
+        cmd.append(f"--git-dir={git_dir}")
+    cmd.extend(args)
+    try:
+        return subprocess.run(
+            cmd, cwd=cwd, capture_output=True, text=True,
+            encoding="utf-8", errors="replace", check=False,
+        )
+    except OSError as exc:
+        raise GitError(f"cannot run git: {exc}") from exc
+
+
+def resolve_repos(cwd, we_rev, wine_rev_arg, wine_git_arg):
+    """Resolve WE repo, WE revision, Wine git dir, and Wine revision."""
+    res = run_git(None, ["rev-parse", "--git-common-dir"], cwd=cwd)
+    if res.returncode != 0:
+        msg = res.stderr.strip() or "not a git repository"
+        raise GitError(f"WineExplorer repository: {msg}")
+    common_raw = res.stdout.strip()
+    common_dir = (Path(cwd) / common_raw).resolve()
+
+    res_we = run_git(None, ["rev-parse", "--git-dir"], cwd=cwd)
+    if res_we.returncode != 0:
+        msg = res_we.stderr.strip() or "cannot locate git directory"
+        raise GitError(f"WineExplorer repository: {msg}")
+    we_git = (Path(cwd) / res_we.stdout.strip()).resolve()
+
+    res_rev = run_git(we_git, ["rev-parse", "--verify", f"{we_rev}^{{commit}}"])
+    if res_rev.returncode != 0:
+        msg = res_rev.stderr.strip() or f"unknown revision {we_rev}"
+        raise GitError(f"WineExplorer revision {we_rev!r}: {msg}")
+    we_commit = res_rev.stdout.strip()
+
+    if wine_git_arg is not None:
+        wine_git = Path(wine_git_arg).resolve()
+    else:
+        wine_git = common_dir / "modules" / "wine"
+    if not wine_git.is_dir():
+        raise GitError(f"Wine git directory not found: {wine_git}")
+    res_wg = run_git(wine_git, ["rev-parse", "--git-dir"])
+    if res_wg.returncode != 0:
+        msg = res_wg.stderr.strip() or "not a git repository"
+        raise GitError(f"Wine git directory {wine_git}: {msg}")
+
+    if wine_rev_arg is not None:
+        wine_target = wine_rev_arg
+    else:
+        res_link = run_git(we_git, ["ls-tree", we_commit, "--", "wine"])
+        if res_link.returncode != 0:
+            msg = res_link.stderr.strip() or "ls-tree failed"
+            raise GitError(f"reading wine gitlink of {we_rev!r}: {msg}")
+        parts = res_link.stdout.strip().split()
+        if len(parts) < 4 or parts[0] != "160000" or parts[1] != "commit":
+            raise GitError(f"no wine gitlink found at {we_rev!r}")
+        wine_target = parts[2]
+
+    res_wr = run_git(wine_git, ["rev-parse", "--verify", f"{wine_target}^{{commit}}"])
+    if res_wr.returncode != 0:
+        msg = res_wr.stderr.strip() or f"unknown revision {wine_target}"
+        raise GitError(f"Wine revision {wine_target!r}: {msg}")
+    wine_commit = res_wr.stdout.strip()
+
+    return we_git, we_commit, wine_git, wine_commit
+
+
+def parse_bug_rows(text):
+    """Parse bug-table rows via kbcheck helpers; report odd rows without crashing."""
+    lines = text.splitlines()
+    rows = []
+    unreadable = []
+    active = None
+    i = 0
+    while i < len(lines):
+        line = lines[i]
+        try:
+            row = kbcheck.cells(line)
+        except Exception as exc:  # pragma: no cover - defensive guard
+            if active == "bug":
+                unreadable.append((i + 1, f"cannot parse row: {exc}"))
+            i += 1
+            continue
+        header = kbcheck.HEADERS.get(tuple(row)) if row is not None else None
+        if header:
+            active = header
+            i += 1
+            continue
+        if active and not line.strip():
+            end = i + 1
+            while end < len(lines) and not lines[end].strip():
+                end += 1
+            following = kbcheck.cells(lines[end]) if end < len(lines) else None
+            next_header = kbcheck.HEADERS.get(tuple(following)) if following is not None else None
+            if next_header == "bug":
+                active = "bug"
+                i = end + 1
+                continue
+            active = None
+            i = end
+            continue
+        if active == "bug" and row is not None:
+            if not kbcheck.is_separator(row):
+                if len(row) != 4:
+                    unreadable.append((i + 1, f"expected 4 cells, got {len(row)}"))
+                elif not row[0] or not kbcheck.ID.fullmatch(row[0]):
+                    unreadable.append((i + 1, f"invalid bug id {row[0]!r}"))
+                else:
+                    rows.append((i + 1, row[0], row[3]))
+        elif active and row is None:
+            active = None
+        i += 1
+    return ParseResult(rows, unreadable)
+
+
+def clearly_shipped(state):
+    """Return True only when the row clearly states everything named was shipped."""
+    stripped = state.strip()
+    if not SHIPPED_START.match(stripped):
+        return False
+    lead_match = HISTORY_SPLIT.search(stripped)
+    lead = stripped[:lead_match.start()] if lead_match else stripped
+    if not SHIPPED_MARKER.search(lead[:200]):
+        return False
+    if UNSHIPPED_MARKER.search(lead):
+        return False
+    return True
+
+
+def local_clause_before(text, start):
+    """Return the local text immediately preceding start within the same clause."""
+    window = text[max(0, start - 60):start]
+    # Cut at clear clause boundaries so hints from another sentence do not leak in.
+    for sep in (";", ". ", "\n"):
+        pos = window.rfind(sep)
+        if pos != -1:
+            window = window[pos + len(sep):]
+    return window
+
+
+def detect_project(text, span_start, span_end, token_text):
+    """Identify repository hint immediately around a branch or hash token."""
+    before = local_clause_before(text, span_start)
+    # Remove any branch/path literals containing hyphens or slashes so names like
+    # claude/vintner-boot-integration do not trigger a vintner hint.
+    cleaned_before = re.sub(r"`[^`]*`", " ", before)
+    cleaned_before = re.sub(r"\b(?:claude|wex)/[A-Za-z0-9._/-]+", " ", cleaned_before)
+
+    # Check the closest explicit project label before the token.
+    matches = []
+    for match in OTHER_PROJECT_HINT.finditer(cleaned_before):
+        matches.append((match.end(), match.group(1), True))
+    for match in WINE_HINT.finditer(cleaned_before):
+        matches.append((match.end(), "wine", False))
+    for match in WE_HINT.finditer(cleaned_before):
+        matches.append((match.end(), "we", False))
+    if matches:
+        matches.sort(key=lambda item: item[0])
+        _, label, is_other = matches[-1]
+        return (normalize_project(label) if is_other else label), is_other
+
+    # Also check an immediate parenthesized label right after the token, e.g.
+    # `claude/uisettings-palette` (Wine b89730f9)
+    after = text[span_end:span_end + 32]
+    paren = re.match(
+        r"`?\s*\(\s*(Wine|WineExplorer|WE|XamlShim|Uno\.UI|Uno|wexcomp|vintner)\b",
+        after,
+    )
+    if paren:
+        label = paren.group(1)
+        if label.lower() == "wine":
+            return "wine", False
+        if label in ("WE", "WineExplorer"):
+            return "we", False
+        return normalize_project(label), True
+
+    # No explicit hint in the immediate clause.
+    return "", False
+
+
+def extract_refs(state):
+    """Collect deduplicated (branch, commit, project, other) references from a State cell."""
+    refs = []
+    covered_branch_spans = []
+    covered_hash_spans = []
+
+    def overlaps(span, spans):
+        return any(span[0] < s[1] and span[1] > s[0] for s in spans)
+
+    # 1. Branch immediately followed by a commit hash.
+    for match in AFTER_BRANCH_HASH.finditer(state):
+        raw_branch = match.group(1)
+        commit = match.group(2) or match.group(3)
+        branch = strip_branch(raw_branch)
+        if is_file_path(branch):
+            continue
+        if DATE_LIKE.fullmatch(commit):
+            continue
+        project, is_other = detect_project(state, match.start(), match.end(), match.group(0))
+        b_start = match.start(1)
+        b_end = b_start + len(branch)
+        h_group = 2 if match.group(2) else 3
+        covered_branch_spans.append((b_start, b_end))
+        covered_hash_spans.append(match.span(h_group))
+        refs.append(Ref(branch, commit, project, is_other))
+
+    # 2. Branches without a paired hash right after them.
+    branches_with_hash = {r.branch for r in refs if r.commit}
+    for match in BRANCH.finditer(state):
+        branch = strip_branch(match.group(1))
+        if not branch or is_file_path(branch):
+            continue
+        span = (match.start(1), match.start(1) + len(branch))
+        if overlaps(span, covered_branch_spans):
+            continue
+        if branch in branches_with_hash:
+            covered_branch_spans.append(span)
+            continue
+        project, is_other = detect_project(state, span[0], span[1], branch)
+        covered_branch_spans.append(span)
+        refs.append(Ref(branch, "", project, is_other))
+
+    # 3. Standalone commit hashes in backticks.
+    for match in BACKTICK_HASH.finditer(state):
+        commit = match.group(1)
+        if DATE_LIKE.fullmatch(commit):
+            continue
+        if overlaps(match.span(1), covered_hash_spans):
+            continue
+        project, is_other = detect_project(state, match.start(), match.end(), commit)
+        covered_hash_spans.append(match.span(1))
+        refs.append(Ref("", commit, project, is_other))
+
+    # Deduplicate preserving order.
+    deduped = []
+    seen = set()
+    for ref in refs:
+        key = (ref.branch, ref.commit, ref.project, ref.other)
+        if key not in seen:
+            seen.add(key)
+            deduped.append(ref)
+    return deduped
+
+
+def load_refs(git_dir):
+    """Map ref names to full commit SHAs using one git for-each-ref call."""
+    res = run_git(git_dir, ["for-each-ref", "--format=%(refname) %(objectname)"])
+    if res.returncode != 0:
+        return {}
+    refs = {}
+    for line in res.stdout.splitlines():
+        parts = line.split()
+        if len(parts) == 2:
+            refs[parts[0]] = parts[1]
+    return refs
+
+
+def resolve_commit(git_dir, ref, known_refs=None):
+    """Resolve a commit hash or branch name in git_dir; return full SHA or None."""
+    if ref.commit:
+        res = run_git(git_dir, ["rev-parse", "--verify", f"{ref.commit}^{{commit}}"])
+        if res.returncode == 0:
+            return res.stdout.strip()
+        return None
+    if known_refs is not None:
+        for refname in (f"refs/heads/{ref.branch}", f"refs/remotes/origin/{ref.branch}"):
+            if refname in known_refs:
+                return known_refs[refname]
+        return None
+    for candidate in (
+        f"refs/heads/{ref.branch}^{{commit}}",
+        f"refs/remotes/origin/{ref.branch}^{{commit}}",
+        f"{ref.branch}^{{commit}}",
+    ):
+        res = run_git(git_dir, ["rev-parse", "--verify", candidate])
+        if res.returncode == 0:
+            return res.stdout.strip()
+    return None
+
+
+def commit_date(git_dir, commit):
+    """Return YYYY-MM-DD committer date for commit."""
+    res = run_git(git_dir, ["show", "-s", "--format=%cs", commit])
+    if res.returncode == 0:
+        return res.stdout.strip() or "-"
+    return "-"
+
+
+def is_ancestor(git_dir, commit, target):
+    """Return True if commit is an ancestor of target in git_dir."""
+    res = run_git(git_dir, ["merge-base", "--is-ancestor", commit, target])
+    if res.returncode == 0:
+        return True
+    if res.returncode == 1:
+        return False
+    msg = res.stderr.strip() or f"merge-base exited {res.returncode}"
+    raise GitError(msg)
+
+
+def cherry_summary(git_dir, target, commit):
+    """Compare patches with git cherry; return (all patches are there, formatted note)."""
+    res = run_git(git_dir, ["cherry", target, commit])
+    if res.returncode != 0:
+        return False, "(git cherry failed)"
+    lines = [line for line in res.stdout.splitlines() if line.startswith(("+ ", "- "))]
+    equal = sum(1 for line in lines if line.startswith("- "))
+    total = len(lines)
+    return 0 < equal == total, f"({equal} of {total} commits have an equal patch there)"
+
+
+def classify_ref(row_id, ref, we_git, we_rev, wine_git, wine_rev, cache, ref_maps=None):
+    """Classify one extracted reference against WE and Wine repositories."""
+    branch_disp = ref.branch or "-"
+    short_disp = ref.commit[:8] if ref.commit else "-"
+
+    if ref.other:
+        return Finding(
+            row_id, branch_disp, short_disp, "-", "unknown commit",
+            f"({ref.project}; other repository)", True,
+        )
+
+    cache_key = (ref.branch, ref.commit, ref.project)
+    if cache_key in cache:
+        short_hash, date, status, note, is_other = cache[cache_key]
+        return Finding(row_id, branch_disp, short_hash, date, status, note, is_other)
+
+    if ref.project == "wine":
+        candidates = [("wine", wine_git, wine_rev, "in Wine")]
+    elif ref.project == "we":
+        candidates = [("we", we_git, we_rev, "in WE")]
+    else:
+        candidates = [
+            ("wine", wine_git, wine_rev, "in Wine"),
+            ("we", we_git, we_rev, "in WE"),
+        ]
+
+    resolved = None
+    for key, git_dir, target, in_label in candidates:
+        known = ref_maps.get(key) if ref_maps is not None else None
+        full = resolve_commit(git_dir, ref, known_refs=known)
+        if full is not None:
+            resolved = (key, git_dir, target, in_label, full)
+            break
+
+    if resolved is None:
+        if ref.project == "wine":
+            note = "(not in local Wine repository; a fetch may be needed)"
+        elif ref.project == "we":
+            note = "(not in local WineExplorer repository; a fetch may be needed)"
+        else:
+            note = "(not in local repository; a fetch may be needed)"
+        result = (short_disp, "-", "unknown commit", note, True)
+        cache[cache_key] = result
+        return Finding(row_id, branch_disp, *result)
+
+    _, git_dir, target, in_label, full = resolved
+    short_hash = full[:8]
+    date = commit_date(git_dir, full)
+    if is_ancestor(git_dir, full, target):
+        result = (short_hash, date, in_label, "", False)
+    else:
+        # rebased or cherry-picked as a whole: in, under other commits
+        all_there, note = cherry_summary(git_dir, target, full)
+        result = (short_hash, date, in_label if all_there else "NOT IN A BATCH", note, False)
+    cache[cache_key] = result
+    return Finding(row_id, branch_disp, *result)
+
+
+def format_finding(finding):
+    """Format one finding line."""
+    parts = [finding.row_id, finding.branch, finding.short_hash, finding.date, finding.status]
+    if finding.note:
+        parts.append(finding.note)
+    return "  ".join(parts)
+
+
+def sort_key(finding):
+    """Sort oldest commit date first, unknown dates last."""
+    unknown_date = 1 if finding.date == "-" else 0
+    return (unknown_date, finding.date, finding.row_id, finding.branch, finding.short_hash)
+
+
+def check_bugs(text, we_git, we_rev, wine_git, wine_rev, show_all=False):
+    """Return (main_findings, other_findings, unreadable_rows)."""
+    parsed = parse_bug_rows(text)
+    cache = {}
+    ref_maps = {"we": load_refs(we_git), "wine": load_refs(wine_git)}
+    main_findings = []
+    other_findings = []
+    seen = set()
+
+    for _, row_id, state in parsed.rows:
+        if not show_all and clearly_shipped(state):
+            continue
+        refs = extract_refs(state)
+        for ref in refs:
+            finding = classify_ref(
+                row_id, ref, we_git, we_rev, wine_git, wine_rev, cache, ref_maps=ref_maps,
+            )
+            dedup_key = (finding.row_id, finding.branch, finding.short_hash, finding.status)
+            if dedup_key in seen:
+                continue
+            seen.add(dedup_key)
+            if finding.is_other:
+                other_findings.append(finding)
+            elif show_all or finding.status == "NOT IN A BATCH":
+                main_findings.append(finding)
+
+    main_findings.sort(key=sort_key)
+    other_findings.sort(key=sort_key)
+    return main_findings, other_findings, parsed.unreadable
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--bugs", type=Path,
+        default=Path(__file__).resolve().parent.parent / "docs" / "KNOWN_BUGS.md",
+        help="path to KNOWN_BUGS.md",
+    )
+    parser.add_argument(
+        "--we", default="HEAD",
+        help="WineExplorer revision to check against (default: HEAD)",
+    )
+    parser.add_argument(
+        "--wine", default=None,
+        help="Wine revision to check against (default: wine gitlink of --we)",
+    )
+    parser.add_argument(
+        "--wine-git", type=Path, default=None,
+        help="Wine git directory (default: <git-common-dir>/modules/wine)",
+    )
+    parser.add_argument(
+        "--all", action="store_true",
+        help="print shipped commits (in WE, in Wine) as well",
+    )
+    args = parser.parse_args(argv)
+
+    try:
+        text = args.bugs.read_text(encoding="utf-8")
+    except (OSError, UnicodeError) as exc:
+        print(f"{args.bugs}: {exc}", file=sys.stderr)
+        return 2
+
+    try:
+        we_git, we_rev, wine_git, wine_rev = resolve_repos(
+            Path.cwd(), args.we, args.wine, args.wine_git,
+        )
+        main_findings, other_findings, unreadable = check_bugs(
+            text, we_git, we_rev, wine_git, wine_rev, show_all=args.all,
+        )
+    except GitError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+
+    for line_no, reason in unreadable:
+        print(f"{args.bugs}:{line_no}: unreadable row: {reason}", file=sys.stderr)
+
+    for finding in main_findings:
+        print(format_finding(finding))
+
+    if other_findings:
+        if main_findings:
+            print()
+        print("other repositories or not fetched:")
+        for finding in other_findings:
+            print(format_finding(finding))
+
+    has_unshipped = any(f.status == "NOT IN A BATCH" for f in main_findings)
+    return 1 if has_unshipped else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
