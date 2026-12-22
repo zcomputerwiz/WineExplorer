@@ -150,3 +150,44 @@ groupstickydown header [d] by keyboard, offset 472, selected 12
 groupstickydown header [c] by keyboard, offset 472, selected 12
 groupstickydown item 11 b6 at 64 by keyboard, offset 472, selected 11
 groupstickydown exit
+groupstickyfocus == scroll to 330
+groupstickyfocus header [a] by keyboard; offset 330 of 1188, visible 7 to 11, sticky, shows [a]@-90+44 [b]@0+44 b1@17 b2@57 b3@97 b4@137 b5@177 b6@217 [c]@246+44
+groupstickyfocus == focus the sticky header b
+groupstickyfocus header [b] by keyboard; offset 310 of 1188, visible 6 to 11, sticky, shows [a]@-70+44 [b]@0+44 b1@37 b2@77 b3@117 b4@157 b5@197 b6@237 [c]@266+44
+groupstickyfocus == scroll to 500, still its group
+groupstickyfocus header [b] by keyboard; offset 500 of 1188, visible 11 to 15, sticky, shows b5@7 [b]@0+44 b6@47 [c]@76+44 [d]@124+44 d1@183 d2@223 d3@263
+groupstickyfocus == scroll to 700, group d
+groupstickyfocus header [b] by keyboard; offset 700 of 1188, visible 13 to 18, sticky, shows d1@-17 [d]@0+44 d2@23 d3@63 d4@103 d5@143 d6@183 [e]@212+44 e1@271
+groupstickyfocus == scroll to the end
+groupstickyfocus header [b] by keyboard; offset 1188 of 1188, visible 24 to 29, sticky, shows [e]@-36+44 e6@-17 [f]@12+44 f1@71 f2@111 f3@151 f4@191 f5@231 f6@271
+groupstickyfocus == scroll back to 330
+groupstickyfocus header [b] by keyboard; offset 330 of 1188, visible 7 to 11, sticky, shows [a]@-90+44 [b]@0+44 b1@17 b2@57 b3@97 b4@137 b5@177 b6@217 [c]@246+44
+groupstickyfocus == insert a group first
+groupstickyfocus header [b] by keyboard; offset 522 of 1380, visible 10 to 14, sticky, shows [a]@-90+44 [b]@0+44 b1@17 b2@57 b3@97 b4@137 b5@177 b6@217 [c]@246+44
+groupstickyfocus == scroll to 330
+groupstickyfocus item 1 n2 at 20 by keyboard; offset 68 of 1356, visible 1 to 6, sticky, shows n1@-9 [n]@0+44 n2@31 n3@71 [a]@100+44 a1@159 a2@199 a3@239 a4@279
+groupstickyfocus == remove it
+groupstickyfocus item 0 a1 at 48 by keyboard; offset 0 of 1188, visible 0 to 5, sticky, shows [a]@0+44 a1@59 a2@99 a3@139 a4@179 a5@219 a6@259 [b]@288+44
+groupstickyfocus == scroll to 330
+groupstickyfocus item 0 a1 at -282 by keyboard; offset 330 of 1188, visible 7 to 11, sticky, shows [a]@-90+44 [b]@0+44 b1@17 b2@57 b3@97 b4@137 b5@177 b6@217 [c]@246+44
+groupstickyfocus == focus header b again
+groupstickyfocus header [b] by keyboard; offset 310 of 1188, visible 6 to 11, sticky, shows [a]@-70+44 [b]@0+44 b1@37 b2@77 b3@117 b4@157 b5@197 b6@237 [c]@266+44
+groupstickyfocus == scroll to 700
+groupstickyfocus header [b] by keyboard; offset 700 of 1188, visible 13 to 18, sticky, shows d1@-17 [d]@0+44 d2@23 d3@63 d4@103 d5@143 d6@183 [e]@212+44 e1@271
+groupstickyfocus == insert a group first, b out of view
+groupstickyfocus header [b] by keyboard; offset 860 of 1348, visible 16 to 21, sticky, shows d1@-17 [d]@0+44 d2@23 d3@63 d4@103 d5@143 d6@183 [e]@212+44 e1@271
+groupstickyfocus == scroll to 0
+groupstickyfocus header [b] by keyboard; offset 0 of 1356, visible 0 to 5, sticky, shows [n]@0+44 n1@59 n2@99 n3@139 [a]@168+44 a1@227 a2@267
+groupstickyfocus == scroll to 330
+groupstickyfocus header [b] by keyboard; offset 330 of 1356, visible 7 to 12, sticky, shows [a]@0+44 a4@17 a5@57 a6@97 [b]@126+44 b1@185 b2@225 b3@265
+groupstickyfocus == remove group b
+groupstickyfocus header [b] by keyboard; offset 330 of 1068, visible 7 to 10, sticky, shows [a]@0+44 a4@17 a5@57 a6@97 [c]@126+44 [d]@174+44 d1@233 d2@273
+groupstickyfocus == scroll to 100
+groupstickyfocus header [b] by keyboard; offset 100 of 1068, visible 2 to 7, sticky, shows n2@-1 [n]@0+44 n3@39 [a]@68+44 a1@127 a2@167 a3@207 a4@247 a5@287
+groupstickyfocus exit
+groupstickywheel offset 0 of 1188, visible 0 to 5, sticky, shows [a]@0+44 a1@59 a2@99 a3@139 a4@179 a5@219 a6@259 [b]@288+44
+groupstickywheel wheel ready
+groupstickywheel offset 1175 of 1188, visible 24 to 29, sticky, shows e6@-12 [f]@17+44 f1@76 f2@116 f3@156 f4@196 f5@236 f6@276
+groupstickywheel offset 1188 of 1188, visible 24 to 29, sticky, shows [e]@-36+44 e6@-17 [f]@12+44 f1@71 f2@111 f3@151 f4@191 f5@231 f6@271
+groupstickywheel items a1 a2 a3 a4 a5 a6 b1 b2 b3 b4 b5 b6 d1 d2 d3 d4 d5 d6 e1 e2 e3 e4 e5 e6 f1 f2 f3 f4 f5 f6
+groupstickywheel exit

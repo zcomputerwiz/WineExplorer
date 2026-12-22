@@ -81,7 +81,13 @@ that are out of view: Windows keeps the one pushed out last.
 With `groupstickykeys.txt`, `groupstickyup.txt` or `groupstickydown.txt` keys come from outside after "input ready: KEYS"
 (1.5 s apart); the focused element, the offset and the selection are logged when they change. The headers are stops of
 the arrow keys, and the selection stays while one has the focus. Whether the first focus is "by keyboard" or "by pointer"
-follows the last input before the start. Windows 10 19045, all four: `expected-windows-sticky.txt`.
+follows the last input before the start.
+
+With `groupstickyfocus.txt` a header has the focus while its group scrolls away and back and while groups are inserted and
+removed; the `children` lines (the panel's children) are for reading on Wine. With `groupstickywheel.txt` the wheel comes
+from outside at "wheel ready", with `groupstickydrag.txt` a drag of a row at "drag ready" (`CanReorderItems` on; not recorded
+on Windows, whose documentation has no reordering in a grouped list): the items and the extent must stay. Windows 10 19045,
+all but the drag: `expected-windows-sticky.txt`.
 
 ## Bound session
 

@@ -8,6 +8,9 @@
 // With groupstickykeys.txt, groupstickyup.txt or groupstickydown.txt: the same list and the keyboard (sent from outside at
 // "input ready"): the arrow keys and Tab from the focus the application starts with; Up from a row in the second group, the
 // list scrolled so that rows of the first are under its header; Down from it over the empty group, and back. Logs the focused element and the offset whenever they have changed.
+// With groupstickyfocus.txt a header has the focus while its group scrolls away and back and groups are inserted and
+// removed; with groupstickywheel.txt and groupstickydrag.txt the wheel and a drag come from outside ("wheel ready", "drag
+// ready").
 #include "pch.h"
 #include <vector>
 #include <algorithm>
@@ -185,6 +188,106 @@ static void WatchKeys()
     }
 }
 
+/* the header of a group in the tree, or null */
+static ListViewHeaderItem^ Header(DependencyObject^ o, String^ title)
+{
+    if (auto header = dynamic_cast<ListViewHeaderItem^>(o))
+    {
+        auto g = dynamic_cast<ProbeGroup^>(header->Content);
+        return g && g->Title == title ? header : nullptr;
+    }
+    for (int i = 0; i < VisualTreeHelper::GetChildrenCount(o); i++)
+        if (auto found = Header(VisualTreeHelper::GetChild(o, i), title)) return found;
+    return nullptr;
+}
+
+/* every child of the items panel: its item's index, text, place on the panel and size; not compared with Windows, which
+ * keeps other containers */
+static void Children()
+{
+    String^ s = L"children";
+    auto panel = list->ItemsPanelRoot;
+    for (int i = 0; i < VisualTreeHelper::GetChildrenCount(panel); i++)
+    {
+        auto child = dynamic_cast<ContentControl^>(VisualTreeHelper::GetChild(panel, i));
+        if (!child) { s += L" ?"; continue; }
+        auto text = dynamic_cast<String^>(child->Content);
+        auto g = dynamic_cast<ProbeGroup^>(child->Content);
+        auto y = child->TransformToVisual(panel)->TransformPoint(Point(0, 0)).Y;
+        s += L" " + (text ? text : g ? L"[" + g->Title + L"]" : L"none") + (g ? L"" : L"#" + list->IndexFromContainer(child).ToString()) + L"@" +
+            ((int)floor(y + 0.5)).ToString() + L"+" + ((int)floor(child->ActualHeight + 0.5)).ToString() + (child->Visibility == Visibility::Visible ? L"" : L" hidden");
+    }
+    Log(s);
+}
+
+static Vector<Object^>^ all;
+static Object^ Group(String^ name, int count);
+
+/* groupstickyfocus: a header has the focus while its group scrolls away and back, and while groups come and go; then the
+ * same with the header of an ordinary place */
+static void FocusStep()
+{
+    auto scroll = Scroller(list);
+    auto to = [scroll](double y) { scroll->ChangeView(nullptr, y, nullptr, true); };
+    auto focus = [](String^ title) { if (auto header = Header(list, title)) header->Focus(FocusState::Keyboard); else Log(L"groupstickyfocus no header " + title); };
+    if (acted)
+    {
+        Log(L"groupstickyfocus " + Focused() + L"; " + State());
+        Children();
+        acted = false;
+        return;
+    }
+    String^ what;
+    switch (step++)
+    {
+    case 0: what = L"scroll to 330"; to(330); break;
+    case 1: what = L"focus the sticky header b"; focus(L"b"); break;
+    case 2: what = L"scroll to 500, still its group"; to(500); break;
+    case 3: what = L"scroll to 700, group d"; to(700); break;
+    case 4: what = L"scroll to the end"; to(5000); break;
+    case 5: what = L"scroll back to 330"; to(330); break;
+    case 6: what = L"insert a group first"; all->InsertAt(0, Group(L"n", 3)); break;
+    case 7: what = L"scroll to 330"; to(330); break;
+    case 8: what = L"remove it"; all->RemoveAt(0); break;
+    case 9: what = L"scroll to 330"; to(330); break;
+    case 10: what = L"focus header b again"; focus(L"b"); break;
+    case 11: what = L"scroll to 700"; to(700); break;
+    case 12: what = L"insert a group first, b out of view"; all->InsertAt(0, Group(L"n", 3)); break;
+    case 13: what = L"scroll to 0"; to(0); break;
+    case 14: what = L"scroll to 330"; to(330); break;
+    case 15: what = L"remove group b"; all->RemoveAt(2); break;
+    case 16: what = L"scroll to 100"; to(100); break;
+    default:
+        timer->Stop();
+        Log(L"groupstickyfocus exit");
+        Application::Current->Exit();
+        return;
+    }
+    Log(L"groupstickyfocus == " + what);
+    acted = true;
+}
+
+/* groupstickywheel, groupstickydrag: the state each half second it has changed; the input comes from outside */
+static void WatchInput()
+{
+    auto now = State();
+    if (now != seen)
+    {
+        if (++quiet > 1 || !seen) { Log(session + L" " + now); seen = now; quiet = 0; }
+    }
+    else quiet = 0;
+    if (++ticks == 6) Log(session + (session == L"groupstickywheel" ? L" wheel ready" : L" drag ready"));
+    if (ticks == 50)
+    {
+        String^ order = L"";
+        for (auto item : list->Items) order += L" " + item->ToString();
+        Log(session + L" items" + order);
+        timer->Stop();
+        Log(session + L" exit");
+        Application::Current->Exit();
+    }
+}
+
 static Object^ Group(String^ name, int count)
 {
     auto items = ref new Vector<Object^>();
@@ -202,6 +305,9 @@ bool XamlProbe::RunStickySession()
     if (there(L"groupstickykeys")) session = L"groupstickykeys";
     else if (there(L"groupstickyup")) session = L"groupstickyup";
     else if (there(L"groupstickydown")) session = L"groupstickydown";
+    else if (there(L"groupstickyfocus")) session = L"groupstickyfocus";
+    else if (there(L"groupstickywheel")) session = L"groupstickywheel";
+    else if (there(L"groupstickydrag")) session = L"groupstickydrag";
     else if (!there(L"groupsticky")) return false;
 
     auto groups = ref new Vector<Object^>();
@@ -211,6 +317,7 @@ bool XamlProbe::RunStickySession()
     groups->Append(Group(L"d", 6));
     groups->Append(Group(L"e", 6));
     groups->Append(Group(L"f", 6));
+    all = groups;
     auto source = ref new Data::CollectionViewSource();
     source->IsSourceGrouped = true;
     source->ItemsPath = ref new PropertyPath(L"Items");
@@ -225,6 +332,8 @@ bool XamlProbe::RunStickySession()
     list->HorizontalAlignment = HorizontalAlignment::Left;
     list->VerticalAlignment = VerticalAlignment::Top;
     list->GroupStyle->Append(style);
+    if (session == L"groupstickywheel") list->Width = 600;
+    if (session == L"groupstickydrag") { list->CanDragItems = true; list->CanReorderItems = true; list->AllowDrop = true; }
     list->ItemsSource = source->View;
     auto root = ref new Grid();
     root->Children->Append(list);
@@ -235,10 +344,11 @@ bool XamlProbe::RunStickySession()
     {
         timer = ref new DispatcherTimer();
         TimeSpan span;
-        auto keys = session != L"groupsticky";
-        span.Duration = keys ? 1000000 : 10000000;
+        auto other = session == L"groupstickyfocus" ? FocusStep : session == L"groupstickywheel" || session == L"groupstickydrag" ? WatchInput :
+            session == L"groupsticky" ? nullptr : WatchKeys;
+        span.Duration = !other ? 10000000 : other == WatchKeys ? 1000000 : 5000000;
         timer->Interval = span;
-        timer->Tick += ref new EventHandler<Object^>([keys](Object^, Object^) { if (keys) WatchKeys(); else Step(); });
+        timer->Tick += ref new EventHandler<Object^>([other](Object^, Object^) { if (other) other(); else Step(); });
         timer->Start();
     });
     return true;
