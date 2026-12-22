@@ -819,9 +819,13 @@ module.
   child. It links libpam and libsodium; the build machines need `libpam0g-dev` and `libsodium-dev`. It is a native
   64-bit module only, since it is no Windows program.
 - **The revocation helper.** `wex-protect-revoke` and the `user@.service` drop-in.
-- **The reset marker.** The accounts service's set-password operation without the old password writes
-  `/var/lib/wineexplorer/protect-reset/<uid>` (root, 0600, in a 0700 folder). The user-management UI's Set Password
-  dialog warns in our own words (4.8.3).
+- **The reset marker.** The module reads it (`/var/lib/wineexplorer/protect-reset/<uid>`, root's only); **nothing writes it, and by the
+  proposal of 2026-12-22 nothing will.** The stamp already shows every reset of a local account, since AccountsService, `passwd` and `chpasswd` all
+  write a new shadow entry with a new salt, also for the same password. The marker would add something only where root cannot
+  read the shadow entry. Its writer would have to be root: the accounts helper (`wex-accountsd`) runs as `wexaccounts` without
+  capabilities and with a read-only system, on purpose. For the reviewer to decide; the reader would then go too.
+- **The warning.** Computer Management's Set Password dialog says in our own words what the user loses, and that setting the old
+  password again brings it back (4.8.3).
 - **The PAM lines.** In step 2 only a lab script installs them, next to `pam_unix` in `common-auth`, after
   `pam_systemd` (and `pam_mkhomedir`, where present) in `common-session`, and after `pam_unix` in `common-password`
   for `chauthtok`, so it stamps the new entry (the refresh at the next logon covers the other order). The services the module acts in are its
