@@ -8344,7 +8344,7 @@ OUT="$(dp_s0 keyset make)"; KP="$(sed -n 's/.* pub=//p' <<<"$OUT")"
 [ -n "$KP" ] || { echo "$OUT" >&2; fail dpapi_machine_key_set_is_made; }
 ok dpapi_machine_key_set_is_made
 mv "$M/wex/protect/machine" "$M/wex/protect/machine.away" || fail "s0_dpapi: cannot move the machine secret away"
-OUT="$(dp_s0 keyset use)"
+OUT="$(dp_s0 keyset use)" || true   # the secret comes back whatever happens
 mv -f "$M/wex/protect/machine.away" "$M/wex/protect/machine"
 dp_expect dpapi_a_closed_machine_key_is_not_replaced '^acquire=0x0 get=0x8009000b gen=0x8009000b$' "$OUT"
 OUT="$(dp_s0 keyset show)"

@@ -30,7 +30,7 @@ experimental entry below names its feature.
   that user, and fails as Windows without a loaded profile when it is not running. Only the derived key crosses.
 * `server/wex_secret.c` (new): SHA-256, HMAC, random bytes and the checked secret-file reads and atomic creation, moved
   out of `server/stored_sd.c`, which now uses them (its machine key is created atomically too).
-* `dlls/rsaenh/rsaenh.c`, `dlls/dssenh/main.c`: a stored key pair in the v2 format that does not open is **closed**, not
+* `dlls/rsaenh/rsaenh.c`, `dlls/dssenh/main.c`: a stored key pair in the v2 format (or a later one) that does not open is **closed**, not
   absent. `CryptGetUserKey` on it, and generating or importing a key pair over it, fail with `NTE_BAD_KEY_STATE`, and
   the stored value stays. Before, the container opened empty, a program was told `NTE_NO_KEY`, made a new key, and that
   was written over the stored one. With stock crypt32 that could not happen for a passing reason; with keys from the
