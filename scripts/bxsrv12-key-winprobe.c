@@ -21,7 +21,7 @@
  *
  * Limits: it runs only as the lab VM's user "lab", elevated, and never on a machine in use. It opens only key sets that
  * it made itself, by names of its own (WexKP...), and lists none; it reads no file of a key store. It prints return
- * values and whether a public key is the one it made, never key bytes. The account it makes, WexKeyT, gets random
+ * values, whether a public key is the one it made and whether a signature fits, never key or signature bytes. The account it makes, WexKeyT, gets random
  * passwords that exist only in this process's memory: they go to CreateProcessWithLogonW and NetUserSetInfo, and into
  * no command line, environment, file or output. The account, its profile, the key sets and the folder go at the end.
  *
@@ -30,8 +30,9 @@
  *
  * Questions:
  *  K1  is a key pair stored when it is made (the process ends without closing anything)?
- *  K2  after an administrator's reset of the password: the errors of CryptAcquireContext, CryptGetUserKey, a new key set
- *      of the same name, CryptGenKey and CryptImportKey over the closed pair, and into the set's other, empty place
+ *  K2  after an administrator's reset of the password: the errors of CryptAcquireContext, CryptGetUserKey, CryptSignHash,
+ *      a new key set of the same name, CryptGenKey and CryptImportKey over the closed pair, and into the set's other, empty
+ *      place; what is stored then (the set is opened anew). A set of a new name is the control
  *  K3  the old password back: does an untouched key pair open again, and what is in the place that was written over?
  *  K4  a machine key set that the user may only read: the errors of CryptAcquireContext, CryptGetUserKey, CryptGenKey and
  *      CryptImportKey, and whether the stored key pair is still the same afterwards
@@ -68,6 +69,8 @@ static void say( const char *what, BOOL ok )
     fflush( out );
 }
 
+static BOOL keep_handle;   /* K1: no handle of the key or the set is closed */
+
 static const char *spec_name( DWORD spec ) { return spec == AT_SIGNATURE ? "sign" : "keyx"; }
 
 /* the public key of SPEC in our own set is noted at the first look, and compared with the note later */
@@ -86,8 +89,9 @@ static void public_key( HCRYPTPROV prov, const char *set, DWORD spec, BOOL note 
     say( what, ok );
     if (!ok) return;
     ok = CryptExportKey( key, 0, PUBLICKEYBLOB, 0, now, &len );
-    CryptDestroyKey( key );
-    if (!ok) { say( "  export the public key", FALSE ); return; }
+    if (!ok) say( "  export the public key", FALSE );
+    if (!keep_handle) CryptDestroyKey( key );
+    if (!ok) return;
     swprintf( path, MAX_PATH, DIR_W L"\\%hs-%hs.pub", set, spec_name( spec ) );
     file = CreateFileW( path, note ? GENERIC_WRITE : GENERIC_READ, FILE_SHARE_READ, NULL, note ? CREATE_ALWAYS : OPEN_EXISTING, 0, NULL );
     if (file == INVALID_HANDLE_VALUE) { say( "  the note of the public key", FALSE ); return; }
@@ -99,6 +103,40 @@ static void public_key( HCRYPTPROV prov, const char *set, DWORD spec, BOOL note 
     }
     if (!ok) say( "  the note of the public key", FALSE );
     CloseHandle( file );
+}
+
+/* the private half in use: the public one may be readable while the pair is closed. Tried without a key handle too */
+static void sign( HCRYPTPROV prov, const char *set, DWORD spec )
+{
+    static const BYTE text[] = "WexKeyProbe test data";
+    DWORD len;
+    BYTE sig[1024];
+    HCRYPTHASH hash;
+    HCRYPTKEY key;
+    char what[80];
+    BOOL ok;
+
+    if (!CryptCreateHash( prov, CALG_SHA1, 0, 0, &hash )) { say( "  a hash to sign", FALSE ); return; }
+    if (!CryptHashData( hash, text, sizeof(text), 0 )) say( "  hash the text", FALSE );
+    else
+    {
+        len = sizeof(sig);
+        sprintf( what, "%s sign with %s", set, spec_name( spec ) );
+        ok = CryptSignHashA( hash, spec, NULL, 0, sig, &len );
+        say( what, ok );
+        if (ok && CryptGetUserKey( prov, spec, &key ))
+        {
+            say( "  the signature fits", CryptVerifySignatureA( hash, sig, len, key, NULL, 0 ));
+            CryptDestroyKey( key );
+        }
+    }
+    CryptDestroyHash( hash );
+}
+
+static void look( HCRYPTPROV prov, const char *set, DWORD spec, BOOL note )
+{
+    public_key( prov, set, spec, note );
+    sign( prov, set, spec );
 }
 
 static BOOL open_set( HCRYPTPROV *prov, const char *set, DWORD type, DWORD flags )
@@ -121,7 +159,7 @@ static void generate( HCRYPTPROV prov, const char *set, DWORD spec )
     sprintf( what, "%s generate %s", set, spec_name( spec ) );
     ok = CryptGenKey( prov, spec, 1024u << 16, &key );
     say( what, ok );
-    if (ok) CryptDestroyKey( key );
+    if (ok && !keep_handle) CryptDestroyKey( key );
 }
 
 /* a private key made for this in a context without a key set */
@@ -139,10 +177,11 @@ static void import( HCRYPTPROV prov, const char *set, DWORD type, DWORD spec )
     if (ok)
     {
         ok = CryptExportKey( key, 0, PRIVATEKEYBLOB, 0, blob, &len );
+        if (!ok) say( "  export the key for the import", FALSE );
         CryptDestroyKey( key );
     }
-    if (!ok) say( "  a key for the import", FALSE );
-    else
+    else say( "  a key for the import", FALSE );
+    if (ok)
     {
         sprintf( what, "%s import %s", set, spec_name( spec ) );
         ok = CryptImportKey( prov, blob, len, 0, 0, &key );
@@ -158,6 +197,60 @@ static void import( HCRYPTPROV prov, const char *set, DWORD type, DWORD spec )
 /* the sets of one provider: KEEP is never written over, GEN and IMP are, HALF has only a signature key, CRASH was made by
  * a process that ended without closing it */
 static void set_name( char *buf, const char *what, int p ) { sprintf( buf, "WexKP-%s-%s", what, provs[p].name ); }
+
+static void delete_set( const char *set, DWORD type )
+{
+    HCRYPTPROV prov;
+    char what[80];
+
+    sprintf( what, "%s delete", set );
+    say( what, CryptAcquireContextA( &prov, set, NULL, type, CRYPT_DELETEKEYSET | CRYPT_SILENT ));
+}
+
+/* what is stored, not what a context has in memory */
+static void look_again( const char *set, DWORD type, DWORD flags, DWORD spec )
+{
+    HCRYPTPROV prov;
+
+    if (!open_set( &prov, set, type, flags )) return;
+    look( prov, set, spec, FALSE );
+    CryptReleaseContext( prov, 0 );
+}
+
+/* K2, one set */
+static void after_reset( const char *kind, int p )
+{
+    DWORD type = provs[p].type, keyx = provs[p].keyx, spec = AT_SIGNATURE;
+    BOOL half = !strcmp( kind, "half" );
+    HCRYPTPROV prov;
+    char set[64];
+
+    set_name( set, kind, p );
+    if (open_set( &prov, set, type, CRYPT_NEWKEYSET )) CryptReleaseContext( prov, 0 );
+    if (!open_set( &prov, set, type, 0 ))
+    {
+        if (strcmp( kind, "imp" )) return;
+        delete_set( set, type );   /* the way out that is left to a program */
+        if (!open_set( &prov, set, type, CRYPT_NEWKEYSET )) return;
+        generate( prov, set, spec );
+        CryptReleaseContext( prov, 0 );
+        look_again( set, type, 0, spec );
+        return;
+    }
+    look( prov, set, AT_SIGNATURE, FALSE );
+    if (keyx && !half) look( prov, set, keyx, FALSE );
+    if (!strcmp( kind, "gen" )) generate( prov, set, spec );
+    else if (!strcmp( kind, "imp" )) import( prov, set, type, spec );
+    else if (half && keyx)
+    {
+        generate( prov, set, spec = keyx );
+        public_key( prov, set, spec, TRUE );
+    }
+    CryptReleaseContext( prov, 0 );
+    if (!strcmp( kind, "keep" )) return;
+    look_again( set, type, 0, spec );
+    if (spec != AT_SIGNATURE) look_again( set, type, 0, AT_SIGNATURE );
+}
 
 static int step( const char *name )
 {
@@ -193,6 +286,7 @@ static int step( const char *name )
         {
             if (p != name[5] - '0') continue;
             set_name( set, "crash", p );
+            keep_handle = TRUE;
             if (open_set( &prov, set, type, CRYPT_NEWKEYSET ))
             {
                 generate( prov, set, AT_SIGNATURE );
@@ -207,32 +301,25 @@ static int step( const char *name )
             {
                 set_name( set, sets[i], p );
                 if (!open_set( &prov, set, type, 0 )) continue;
-                public_key( prov, set, AT_SIGNATURE, FALSE );
-                if (provs[p].keyx && strcmp( sets[i], "half" )) public_key( prov, set, provs[p].keyx, FALSE );
+                look( prov, set, AT_SIGNATURE, FALSE );
+                /* half's exchange key is there only after the reset */
+                if (provs[p].keyx && (strcmp( sets[i], "half" ) || !strcmp( name, "back" ))) look( prov, set, provs[p].keyx, FALSE );
                 CryptReleaseContext( prov, 0 );
             }
             set_name( set, "crash", p );
-            if (open_set( &prov, set, type, 0 ))
-            {
-                public_key( prov, set, AT_SIGNATURE, FALSE );
-                CryptReleaseContext( prov, 0 );
-            }
+            look_again( set, type, 0, AT_SIGNATURE );
         }
         else if (!strcmp( name, "reset" ))   /* K2 */
         {
-            for (i = 0; i < ARRAYSIZE(sets); i++)
+            set_name( set, "new", p );   /* the control: can this logon store a key at all? */
+            if (open_set( &prov, set, type, CRYPT_NEWKEYSET ))
             {
-                set_name( set, sets[i], p );
-                if (open_set( &prov, set, type, CRYPT_NEWKEYSET )) CryptReleaseContext( prov, 0 );
-                if (!open_set( &prov, set, type, 0 )) continue;
-                public_key( prov, set, AT_SIGNATURE, FALSE );
-                if (provs[p].keyx && strcmp( sets[i], "half" )) public_key( prov, set, provs[p].keyx, FALSE );
-                if (!strcmp( sets[i], "gen" )) generate( prov, set, AT_SIGNATURE );
-                if (!strcmp( sets[i], "imp" )) import( prov, set, type, AT_SIGNATURE );
-                if (!strcmp( sets[i], "half" ) && provs[p].keyx) generate( prov, set, provs[p].keyx );
-                if (strcmp( sets[i], "keep" )) public_key( prov, set, AT_SIGNATURE, FALSE );
+                generate( prov, set, AT_SIGNATURE );
+                public_key( prov, set, AT_SIGNATURE, TRUE );
                 CryptReleaseContext( prov, 0 );
+                look_again( set, type, 0, AT_SIGNATURE );
             }
+            for (i = 0; i < ARRAYSIZE(sets); i++) after_reset( sets[i], p );
         }
         else if (!strcmp( name, "machine" ))   /* K4: made by the administrator, this account may read */
         {
@@ -242,10 +329,11 @@ static int step( const char *name )
             {
                 set_name( set, ro[i], p );
                 if (!open_set( &prov, set, type, CRYPT_MACHINE_KEYSET )) continue;
-                public_key( prov, set, AT_SIGNATURE, FALSE );
+                look( prov, set, AT_SIGNATURE, FALSE );
                 if (!strcmp( ro[i], "roimp" )) import( prov, set, type, AT_SIGNATURE );
                 else generate( prov, set, AT_SIGNATURE );
                 CryptReleaseContext( prov, 0 );
+                look_again( set, type, CRYPT_MACHINE_KEYSET, AT_SIGNATURE );
             }
         }
         else if (!strcmp( name, "delete" ))
@@ -253,10 +341,12 @@ static int step( const char *name )
             for (i = 0; i < ARRAYSIZE(sets); i++)
             {
                 set_name( set, sets[i], p );
-                CryptAcquireContextA( &prov, set, NULL, type, CRYPT_DELETEKEYSET | CRYPT_SILENT );
+                delete_set( set, type );
             }
             set_name( set, "crash", p );
-            CryptAcquireContextA( &prov, set, NULL, type, CRYPT_DELETEKEYSET | CRYPT_SILENT );
+            delete_set( set, type );
+            set_name( set, "new", p );
+            delete_set( set, type );
         }
     }
     fprintf( out, "end\n" );
@@ -354,7 +444,8 @@ static void machine_sets( const char *sid, BOOL make )
         set_name( set, ro[i], p );
         if (!open_set( &prov, set, provs[p].type, CRYPT_MACHINE_KEYSET | (make ? CRYPT_NEWKEYSET : 0) )) continue;
         if (make && strcmp( ro[i], "roempty" )) generate( prov, set, AT_SIGNATURE );
-        if (strcmp( ro[i], "roempty" ) || !make) public_key( prov, set, AT_SIGNATURE, make );
+        if (!make) look( prov, set, AT_SIGNATURE, FALSE );
+        else if (strcmp( ro[i], "roempty" )) public_key( prov, set, AT_SIGNATURE, TRUE );
         if (make && ConvertStringSecurityDescriptorToSecurityDescriptorA( sddl, SDDL_REVISION_1, &sd, NULL ))
         {
             say( "  its access list", CryptSetProvParam( prov, PP_KEYSET_SEC_DESCR, sd, DACL_SECURITY_INFORMATION ));
