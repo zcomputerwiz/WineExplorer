@@ -94,7 +94,21 @@ static String^ Offset()
     return scroll ? L"offset " + ((int)scroll->VerticalOffset).ToString() + L" of " + ((int)scroll->ScrollableHeight).ToString() : L"no scroller";
 }
 
-static bool keys, wheel, del, dellast, delinner, delscrolled, held, into, move, nobiv, nobivkeys;
+/* the item text at a row container's index, empty when o is not a row with an item */
+static Platform::Collections::Vector<Object^>^ items;
+static String^ RowItem(Object^ o)
+{
+    if (auto item = dynamic_cast<Primitives::SelectorItem^>(o))
+    {
+        auto index = view->IndexFromContainer(item);
+        if (index >= 0 && index < (int)items->Size)
+            if (auto text = dynamic_cast<String^>(items->GetAt(index)))
+                return L"'" + text + L"'";
+    }
+    return L"";
+}
+
+static bool keys, keysinsert, wheel, del, dellast, delinner, delscrolled, held, into, move, nobiv, nobivkeys;
 
 /* the first element of type T below o, depth first */
 template <typename T> static T^ Descendant(DependencyObject^ o)
@@ -140,7 +154,6 @@ static String^ SameIdentity(Object^ a, Object^ b)
     return unknown + (Object::ReferenceEquals(a, b) ? L", reference equal" : L", reference not equal");
 }
 static Object^ heldBefore; /* biglistheld1000: the focused container before the change */
-static Platform::Collections::Vector<Object^>^ items;
 
 /* the container focused before the change carries this Tag: on XamlShim, Object::ReferenceEquals found the focused
    container another one although the focus did not move (no focus events); why is not checked yet */
@@ -349,6 +362,38 @@ static void Step(Object^, Object^)
         step++;
         return;
     }
+    if (keysinsert)
+    {
+        /* biglistkeysinsert: row 11 focused by keyboard, then a new item inserted at index 0 before Down and Tab */
+        if (step == 0)
+        {
+            auto row = dynamic_cast<Control^>(view->ContainerFromIndex(11));
+            Log(name + L" focus row 11 by keyboard: " + (row && row->Focus(FocusState::Keyboard) ? L"taken" : L"refused"));
+        }
+        else if (step == 1)
+        {
+            view->UpdateLayout();
+            Log(name + L" == insert at 0, focused " + Focus());
+            items->InsertAt(0, ref new String(L"inserted 0"));
+            view->Dispatcher->RunAsync(Windows::UI::Core::CoreDispatcherPriority::Low, ref new Windows::UI::Core::DispatchedHandler([]
+            {
+                view->UpdateLayout();
+                String^ item = RowItem(Input::FocusManager::GetFocusedElement());
+                Log(name + L" after insert: focused " + Focus() + L", item " + (item->Length() ? item : L"none") + L", " + Offset() + L", " + Made());
+                WatchKeys();
+                Log(name + L" keys ready");
+            }));
+        }
+        else if (step >= 9)
+        {
+            timer->Stop();
+            Log(name + L" a tick later: " + Focus() + L", " + Offset());
+            Log(name + L" exit");
+            Application::Current->Exit();
+        }
+        step++;
+        return;
+    }
     if (nobivkeys)
     {
         /* biglistnobivkeys1000 (BXAML-37 review M1): the scroller's BringIntoViewOnFocusChange false, the list at 0 (rows
@@ -521,12 +566,13 @@ bool XamlProbe::RunBigSession()
     auto folder = Windows::Storage::ApplicationData::Current->LocalFolder->Path;
     for (auto stem : { L"bigtiles5000", L"bigtiles1000", L"biglist5000", L"biglist1000", L"biglistkeys1000", L"biglistwheel1000", L"biglistdel1000",
                        L"biglistheld1000", L"bigtilesinto5000", L"biglistmove1000", L"biglistdellast1000", L"biglistnobiv1000", L"biglistnobivkeys1000",
-        L"biglistdelinner1000", L"biglistdelscrolled1000" })
+        L"biglistdelinner1000", L"biglistdelscrolled1000", L"biglistkeysinsert" })
         if (GetFileAttributesW((folder + L"\\" + ref new String(stem) + L".txt")->Data()) != INVALID_FILE_ATTRIBUTES) name = ref new String(stem);
     if (!name) return false;
     bool tiles = wcsncmp(name->Data(), L"bigtiles", 8) == 0;
     /* biglistkeys1000: biglist1000, then Down and Tab pressed by the runner after the scroll */
     keys = wcsncmp(name->Data(), L"biglistkeys", 11) == 0;
+    keysinsert = wcsncmp(name->Data(), L"biglistkeysinsert", 17) == 0;
     wheel = wcsncmp(name->Data(), L"biglistwheel", 12) == 0;
     del = wcsncmp(name->Data(), L"biglistdel", 10) == 0;
     dellast = wcsncmp(name->Data(), L"biglistdellast", 14) == 0;
@@ -537,10 +583,10 @@ bool XamlProbe::RunBigSession()
     move = wcsncmp(name->Data(), L"biglistmove", 11) == 0;
     nobiv = wcsncmp(name->Data(), L"biglistnobiv", 12) == 0;
     nobivkeys = wcsncmp(name->Data(), L"biglistnobivkeys", 16) == 0;
-    /* the count: the name's trailing digits */
+    /* the count: the name's trailing digits; biglistkeysinsert has none and uses 1000 */
     auto digits = name->Data();
     while (*digits && !iswdigit(*digits)) digits++;
-    count = _wtoi(digits);
+    count = keysinsert ? 1000 : _wtoi(digits);
     /* each key as it goes down, before the XAML elements handle it: where the focus and the list are at that moment */
     Window::Current->CoreWindow->Dispatcher->AcceleratorKeyActivated += ref new TypedEventHandler<Windows::UI::Core::CoreDispatcher^, Windows::UI::Core::AcceleratorKeyEventArgs^>(
         [](Windows::UI::Core::CoreDispatcher^, Windows::UI::Core::AcceleratorKeyEventArgs^ e)
@@ -560,7 +606,8 @@ bool XamlProbe::RunBigSession()
             view->Dispatcher->RunAsync(Windows::UI::Core::CoreDispatcherPriority::Low, ref new Windows::UI::Core::DispatchedHandler([key]
             {
                 view->UpdateLayout();
-                Log(name + L" after " + key + L": " + Focus() + L", " + Offset() + L", " + Made());
+                String^ item = keysinsert ? RowItem(Input::FocusManager::GetFocusedElement()) : L"";
+                Log(name + L" after " + key + L": " + Focus() + (keysinsert ? L", item " + (item->Length() ? item : L"none") : L"") + L", " + Offset() + L", " + Made());
             }));
         });
 
@@ -597,7 +644,9 @@ bool XamlProbe::RunBigSession()
         };
         view->GotFocus += ref new RoutedEventHandler([source](Object^, RoutedEventArgs^ e)
         {
-            Log(name + L" event GotFocus " + source(e->OriginalSource) + L", " + Offset() + (del ? L", SelectedIndex " + view->SelectedIndex.ToString() : L""));
+            String^ item = keysinsert ? RowItem(e->OriginalSource) : L"";
+            Log(name + L" event GotFocus " + source(e->OriginalSource) + (item->Length() ? L", item " + item : L"") +
+                L", " + Offset() + (del ? L", SelectedIndex " + view->SelectedIndex.ToString() : L""));
         });
         view->LostFocus += ref new RoutedEventHandler([source](Object^, RoutedEventArgs^ e)
         {

@@ -79,6 +79,10 @@ unimplemented, the table above is newer. See `EXECUTION_PLAN.md` for the earlier
    identity or activation fails with an error, never a fabricated success. Package identity is not AppContainer: no
    sandbox claim is made, and token restrictions are never relaxed to make a fixture pass. The existing LowBox token work
    in the fork is partial machinery, not verified containment.
+   **What a package can reach (known limit):** the storage classes (`windows.storage`) make no capability checks, so a
+   packaged application opens any path its Linux user can, whatever its manifest declares. The package boundary is
+   not a sandbox; do not run a package here that you would not run as an ordinary program
+   (`REVIEW_2026-12-21.md`, Wine 6).
 7. **Windows 11 is a versioned comparison environment, not truth.** Pin OS build, SDK and toolset, package and dependency
    versions, architecture, locale, DPI and activation route; also run clean-account Release builds, because an installed
    framework or debugger can hide a dependency. Compare documented observable contracts only.

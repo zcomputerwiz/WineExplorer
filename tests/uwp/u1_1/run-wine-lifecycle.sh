@@ -17,6 +17,17 @@ u11=$(readlink -f "$3")
 results=$4
 test -x "$build/wine" && test -x "$build/server/wineserver"
 test ! -e /etc/wineexplorer
+# the resources mode reads the package's resources.pri: without it every one of its checks fails with 0x80070002
+if [ ! -f "$u11/payload/resources.pri" ]; then
+    echo "run-wine-lifecycle.sh: no $u11/payload/resources.pri (copy build/payload, which package.ps1 makes, to U1_1_DIR/payload)" >&2
+    exit 2
+fi
+for arch in x64 x86; do
+    if [ ! -f "$u11/$arch/view.exe" ] || [ ! -f "$u10/$arch/launcher.exe" ]; then
+        echo "run-wine-lifecycle.sh: no $u11/$arch/view.exe or $u10/$arch/launcher.exe" >&2
+        exit 2
+    fi
+done
 mkdir -- "$results"
 results=$(readlink -f "$results")
 register="$u10/register-wine.py"

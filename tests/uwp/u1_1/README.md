@@ -29,6 +29,12 @@ A UWP launch passes no command line: the activated application id selects the mo
   registration (`../u1_0/register-wine.py`), the same activations, the same comparison.
 * `expected-*.txt` are what Windows 11 produced.
 
+* For a batch: `make-fixture.ps1 -OutTar FILE` packs the built files of both architectures (view.exe, the launcher,
+  `build\payload`) with their hashes and the hashes of their sources; `run-fixture.sh WINE_BUILD FIXTURE_DIR RESULTS`
+  on the runner checks that the unpacked fixture was built from the tree's sources and runs `run-wine-lifecycle.sh`
+  (about 90 s for both architectures). Exit 2 means the checks did not run (no fixture, a damaged or a stale one, a
+  missing payload): after a change of `view.cpp`, `plm.cpp` or the launcher the fixture must be made again.
+
 ## Evidence
 
 2026-11-12. Windows 11 Pro build 26300 (x64 host, x86 package under WoW64), MSVC 19.44, SDK 10.0.26100.0, signed with
@@ -111,6 +117,16 @@ on Windows 11 build 26300, x64 and x86. What Windows does:
 
 Wine (`windows.storage.applicationdata`, 2026-12-15): the same, all checks on x64 and x86 with
 `run-wine-lifecycle.sh`. One difference no check covers: Wine gives the same `LocalSettings` object twice.
+
+### ClearAsync and a junction (measured on Windows, passes on Wine from 4e6d1dab)
+
+2026-12-21, the second run: a junction `LocalState\linked` to `TempState\u1_link_target`, which holds `keep.txt`, is
+made before `ClearAsync(Local)`; both are the package's own test folders. Windows 11 build 26300, x64 and x86: the
+junction is removed and `keep.txt` is still there (2 more checks, 41 in the second run). Wine before 4e6d1dab went
+into the junction and deleted `keep.txt` (the check fails); from 4e6d1dab it removes the link only (both checks pass,
+x64 and x86). If the junction cannot be made the two checks are left out and the run fails on their absence.
+Covered: a mount-point junction only. Symbolic links to a folder or a file are not tested (Wine reports a Linux
+symbolic link to a folder as a reparse point too, by its code; no run).
 
 ## StorageFolder, StorageFile and FileIO (U1.5, measured on Windows, passes on Wine)
 
