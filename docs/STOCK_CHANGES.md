@@ -11592,6 +11592,9 @@ new host per architecture after its host died. An install that is SYSTEM already
   `action.c`) are made in `C:\windows\Installer`, as Windows' `MSI*.tmp`, not in the user's temporary folder. They are the
   user's files there all the same, so msi keeps a binary open against changes until the install ends and compares it with
   the package; `package.c` checks the package copy's hash again once the database holds it (BXSRV-24).
+  **Known limit (BXSRV-25):** after the install the cached package in `C:\windows\Installer` is a file that any program of
+  the installing user can change. At the next approved repair or uninstall its actions run, and with this host those
+  without impersonation run as SYSTEM (measured). `ELEVATED_FILE_OWNERSHIP.md` is the design that closes it.
 - `dlls/msi/handle.c`: a restricted flag on a handle (`alloc_msihandle_restricted`, `msi_handle_is_restricted`).
 - `dlls/msi/package.c`: `s_remote_GetProperty` on a restricted handle answers only `CustomActionData`, `ProductCode`
   and `UserSID` (others are empty, as for a deferred action on Windows); `s_remote_FormatRecord` formats without the
