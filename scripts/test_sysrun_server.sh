@@ -9331,7 +9331,12 @@ rv_s0 create 'lrpc\WexB284S' 1 >/dev/null
 sleep 2
 rv_has WexB284S || { s0_wine reg query "$RVKEY" >&2; rv_log; fail b284_t2_session0_name_is_remembered; }
 ok b284_t2_session0_name_is_remembered
-! wine_as "$STD" reg query "$RVKEY" >/dev/null 2>&1 || fail b284_t2_standard_user_cannot_read_the_set
+if RVOUT="$(wine_as "$STD" reg query "$RVKEY" 2>&1)"; then   # what was read, and the key with its descriptor as stored
+    { echo "the standard user's reg query (status 0):"; tr -d '\r' <<<"$RVOUT" | head -12
+      echo "the key as session 0 shows it:"; s0_wine reg query "$RVKEY" | tr -d '\r' | head -12
+      echo "in system.reg ($(stat -c %y "$M/system.reg")):"; grep -a -F -A5 'Session0LrpcNames]' "$M/system.reg" | cut -c1-300; } >&2
+    rv_log 20; fail b284_t2_standard_user_cannot_read_the_set
+fi
 ok b284_t2_standard_user_cannot_read_the_set
 rv_serve "$STD" pipe 'lrpc\WexB284S' 240
 rv_expect b284_t2_users_squatter_is_not_reached '^open=2 ' "$(rv_s0 call-pipe 'lrpc\WexB284S')"
