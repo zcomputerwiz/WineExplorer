@@ -746,7 +746,9 @@ elif [ "$CASE" = alttab-real ]; then
     vkey d56 xx 2>/dev/null; [ $? = 2 ] && echo "PASS a bad token ends vkey-client with 2 before any key" || { RC=1; echo "FAIL vkey-client accepted a bad token"; }
     WAYLAND_DISPLAY=wayland-0 $TOOLS/vkey-client d56 ma s30000 & vp=$!; sleep 2; kill -TERM $vp; wait $vp; vrc=$?
     [ $vrc = 0 ] && echo "PASS vkey-client killed while Alt is down releases it and exits cleanly" || { RC=1; echo "FAIL vkey-client killed while Alt is down exited $vrc"; }
-    cnt() { tr -d '\r\n' < "$1/stats"; }
+    # fs-twowin answers in the file that asks, so it takes its own answer for the next question and writes it again: the
+    # file is gone for moments. Read until there is a number.
+    cnt() { local i v; for i in $(seq 1 100); do v=$(tr -d '\r\n' < "$1/stats" 2>/dev/null); [ -n "$v" ] && break; sleep 0.05; done; echo "$v"; }
     env WAYLAND_DISPLAY=wex-shell-0 ./wine "Z:$TWOWIN" "Z:$TW2" other >/dev/null 2>&1 &
     sleep 4
     env WAYLAND_DISPLAY=wex-shell-0 ./wine "Z:$TWOWIN" "Z:$TW" >/dev/null 2>&1 &
