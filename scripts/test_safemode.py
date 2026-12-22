@@ -2093,7 +2093,8 @@ class TestWaylandSession(TempDirTest):
 
     def test_shell_defaults_and_explorer_spellings(self):
         cases = (None, "", "explorer.exe", "Explorer.EXE", "C:\\windows\\explorer.exe",
-                 "C:\\Windows\\EXPLORER.EXE", "c:/windows/explorer.exe", '"C:\\Windows\\explorer.exe"', "   ")
+                 "C:\\Windows\\EXPLORER.EXE", "c:/windows/explorer.exe", '"C:\\Windows\\explorer.exe"',
+                 "   ", '""', '"" --ignored')
         for shell in cases:
             with self.subTest(shell=shell):
                 rc, calls, runs = self.run_session_with_socket(shell_value=shell, auto_restart=0)
@@ -2116,6 +2117,26 @@ class TestWaylandSession(TempDirTest):
             self.assertEqual(runs, [{"argv": expected, "wayland": "wex-shell-0", "socket": "wex-shell-0"}])
             self.assertIn("sysrun winlogon-values", calls)
             self.assertNotIn("sysrun safe-shell-wayland", calls)
+
+    def test_custom_shell_unquoted_paths_with_spaces(self):
+        cases = (
+            ("C:\\Program Files\\My Kiosk\\kiosk.exe --full",
+             ["C:\\Program Files\\My Kiosk\\kiosk.exe", "--full"]),
+            ("C:\\Program Files\\My Kiosk\\Kiosk App.EXE /a /b",
+             ["C:\\Program Files\\My Kiosk\\Kiosk App.EXE", "/a", "/b"]),
+            ("C:\\a.exe.d\\b c.exe --opt",
+             ["C:\\a.exe.d\\b c.exe", "--opt"]),
+            ("C:\\bin\\kiosk.exe arg.exe --flag",
+             ["C:\\bin\\kiosk.exe", "arg.exe", "--flag"]),
+            ("kiosk --full",
+             ["kiosk", "--full"]),
+        )
+        for shell, expected in cases:
+            with self.subTest(shell=shell):
+                rc, calls, runs = self.run_session_with_socket(shell_value=shell, auto_restart=0)
+                self.assertEqual(rc, 0)
+                self.assertEqual(runs, [{"argv": expected, "wayland": "wex-shell-0", "socket": "wex-shell-0"}])
+                self.assertNotIn("sysrun safe-shell-wayland", calls)
 
     def test_custom_shell_special_characters_are_not_evaluated(self):
         (self.tmp / "decoy.txt").write_text("decoy", encoding="ascii")

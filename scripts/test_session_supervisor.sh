@@ -96,12 +96,41 @@ wex_winlogon_shell
 [ "$SHELL_CMD" = '-custom' ] && [ "$SHELL_BASE" = '-custom' ] || fail "leading dash: [$SHELL_CMD] [$SHELL_BASE]"
 wex_split_cmdline '   '
 [ "${#WEX_CMD_ARGV[@]}" -eq 0 ] || fail "whitespace-only split: got ${#WEX_CMD_ARGV[@]}"
+wex_split_cmdline '""'
+[ "${#WEX_CMD_ARGV[@]}" -eq 1 ] && [ -z "${WEX_CMD_ARGV[0]}" ] || fail "two-quotes split: got ${#WEX_CMD_ARGV[@]} [${WEX_CMD_ARGV[0]-}]"
+wex_split_cmdline 'C:\Program Files\My Kiosk\kiosk.exe --full'
+[ "${#WEX_CMD_ARGV[@]}" -eq 2 ] && [ "${WEX_CMD_ARGV[0]}" = 'C:\Program Files\My Kiosk\kiosk.exe' ] && [ "${WEX_CMD_ARGV[1]}" = '--full' ] ||
+    fail "unquoted spaces: got ${#WEX_CMD_ARGV[@]} [${WEX_CMD_ARGV[0]-}] [${WEX_CMD_ARGV[1]-}]"
+wex_split_cmdline 'C:\Program Files\My Kiosk\Kiosk App.EXE /a /b'
+[ "${#WEX_CMD_ARGV[@]}" -eq 3 ] && [ "${WEX_CMD_ARGV[0]}" = 'C:\Program Files\My Kiosk\Kiosk App.EXE' ] && [ "${WEX_CMD_ARGV[1]}" = '/a' ] && [ "${WEX_CMD_ARGV[2]}" = '/b' ] ||
+    fail "unquoted upper-case EXE: got ${#WEX_CMD_ARGV[@]} [${WEX_CMD_ARGV[0]-}]"
+wex_split_cmdline 'C:\a.exe.d\b c.exe --opt'
+[ "${#WEX_CMD_ARGV[@]}" -eq 2 ] && [ "${WEX_CMD_ARGV[0]}" = 'C:\a.exe.d\b c.exe' ] && [ "${WEX_CMD_ARGV[1]}" = '--opt' ] ||
+    fail "unquoted .exe in dir: got ${#WEX_CMD_ARGV[@]} [${WEX_CMD_ARGV[0]-}] [${WEX_CMD_ARGV[1]-}]"
+wex_split_cmdline 'C:\bin\kiosk.exe arg.exe --flag'
+[ "${#WEX_CMD_ARGV[@]}" -eq 3 ] && [ "${WEX_CMD_ARGV[0]}" = 'C:\bin\kiosk.exe' ] && [ "${WEX_CMD_ARGV[1]}" = 'arg.exe' ] && [ "${WEX_CMD_ARGV[2]}" = '--flag' ] ||
+    fail "arg with .exe after .exe: got ${#WEX_CMD_ARGV[@]} [${WEX_CMD_ARGV[0]-}] [${WEX_CMD_ARGV[1]-}]"
+wex_split_cmdline 'kiosk --full'
+[ "${#WEX_CMD_ARGV[@]}" -eq 2 ] && [ "${WEX_CMD_ARGV[0]}" = 'kiosk' ] && [ "${WEX_CMD_ARGV[1]}" = '--full' ] ||
+    fail "no extension: got ${#WEX_CMD_ARGV[@]} [${WEX_CMD_ARGV[0]-}] [${WEX_CMD_ARGV[1]-}]"
+wex_split_cmdline 'C:\Program Files\App\tool.cmd'
+[ "${#WEX_CMD_ARGV[@]}" -eq 1 ] && [ "${WEX_CMD_ARGV[0]}" = 'C:\Program Files\App\tool.cmd' ] ||
+    fail "unquoted .cmd at end: got ${#WEX_CMD_ARGV[@]} [${WEX_CMD_ARGV[0]-}]"
+wex_split_cmdline $'C:\\Program Files\\App\\tool.bat\t--x'
+[ "${#WEX_CMD_ARGV[@]}" -eq 2 ] && [ "${WEX_CMD_ARGV[0]}" = 'C:\Program Files\App\tool.bat' ] && [ "${WEX_CMD_ARGV[1]}" = '--x' ] ||
+    fail "unquoted .bat with tab: got ${#WEX_CMD_ARGV[@]} [${WEX_CMD_ARGV[0]-}] [${WEX_CMD_ARGV[1]-}]"
 wex_split_cmdline '"C:\Program Files\App\app.exe" "" "a""b" "unclosed'
 [ "${#WEX_CMD_ARGV[@]}" -eq 4 ] || fail "edge count: got ${#WEX_CMD_ARGV[@]}"
 [ "${WEX_CMD_ARGV[0]}" = 'C:\Program Files\App\app.exe' ] || fail "edge[0]: [${WEX_CMD_ARGV[0]}]"
 [ "${WEX_CMD_ARGV[1]}" = '' ] || fail "edge[1]: [${WEX_CMD_ARGV[1]}]"
 [ "${WEX_CMD_ARGV[2]}" = 'a"b' ] || fail "edge[2]: [${WEX_CMD_ARGV[2]}]"
 [ "${WEX_CMD_ARGV[3]}" = 'unclosed' ] || fail "edge[3]: [${WEX_CMD_ARGV[3]}]"
+wex_split_cmdline 'cmd /k start.bat'
+[ "${#WEX_CMD_ARGV[@]}" -eq 3 ] && [ "${WEX_CMD_ARGV[0]}" = cmd ] && [ "${WEX_CMD_ARGV[2]}" = start.bat ] ||
+    fail "a bare name must not be joined: got ${#WEX_CMD_ARGV[@]} [${WEX_CMD_ARGV[0]}]"
+wex_split_cmdline 'C:/Program Files/App/app.exe x'
+[ "${#WEX_CMD_ARGV[@]}" -eq 2 ] && [ "${WEX_CMD_ARGV[0]}" = 'C:/Program Files/App/app.exe' ] ||
+    fail "forward slashes: got ${#WEX_CMD_ARGV[@]} [${WEX_CMD_ARGV[0]}]"
 echo 'winlogon_shell_and_split=PASS'
 
 # the shell ends with the marker (Log Off): the session ends, with the shell's status, no restart

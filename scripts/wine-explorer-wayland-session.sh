@@ -157,7 +157,7 @@ if [ "$SHELL_BASE" = explorer.exe ]; then
     LAUNCH=("$WINE" explorer.exe /shell)
 else
     wex_split_cmdline "$SHELL_CMD"
-    if [ "${#WEX_CMD_ARGV[@]}" -eq 0 ]; then
+    if [ "${#WEX_CMD_ARGV[@]}" -eq 0 ] || [ -z "${WEX_CMD_ARGV[0]}" ]; then
         echo "warning: Winlogon Shell is empty after splitting; starting Explorer instead"
         SHELL_BASE=explorer.exe
         LAUNCH=("$WINE" explorer.exe /shell)

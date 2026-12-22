@@ -87,6 +87,8 @@ WineExplorer supports three distinct session models configured via display manag
     - Standard Socket (`wayland-0`): Unprivileged application socket. Applications connecting here cannot access `wex_window_manager_v1` (attempts return `WL_DISPLAY_ERROR_INVALID_OBJECT`).
   - Win32 Graphics Driver: `winewayland.drv` selected via registry key `HKCU\Software\Wine\Drivers` (`Graphics="wayland"`).
 
+- **Custom Shell (Kiosk)**: An administrator can replace Explorer by setting `HKLM\Software\Microsoft\Windows NT\CurrentVersion\Winlogon`, value `Shell`, to another program (with `AutoRestartShell` controlling whether it restarts when it ends unexpectedly). A path with spaces is best written in quotes (for example `"C:\Program Files\Kiosk\kiosk.exe" --full`), because the Wayland session splits the command line without searching the file system and only approximates unquoted paths ending in `.exe`, `.com`, `.bat` or `.cmd`. Group Policy is not refreshed after logon when a custom shell runs instead of `explorer.exe`.
+
 ### 2.3 Gamescope Integration (Per-Application Runtime)
 
 Gamescope is supported as an optional per-application sandbox/compositor for games, preserving native game resolution switching, integer scaling, and AMD FSR/NIS spatial upscaling. Gamescope is not run as a session-wide display manager; it wraps individual gaming prefixes while `explorer.exe` hosts the main desktop.

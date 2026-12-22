@@ -260,14 +260,59 @@ wex_winlogon_shell()
 }
 
 # Splits a Windows command line into the array WEX_CMD_ARGV without bash word splitting, globbing, expansion or eval.
-# Follows Windows' argv[0] rule (backslashes are literal; double quotes delimit a span with spaces) and
-# CommandLineToArgvW's rule for arguments (2n backslashes before " emit n backslashes and keep " as a delimiter;
-# 2n+1 emit n backslashes and a literal "; "" inside quotes emits a literal "; other backslashes are literal).
+# Follows Windows' argv[0] rule (backslashes are literal; double quotes delimit a span with spaces) and, for arguments,
+# 2n backslashes before " emit n backslashes and keep " as a delimiter; 2n+1 emit n backslashes and a literal ";
+# other backslashes are literal. For "" inside quotes, this keeps the quoted span open (the C runtime's rule;
+# CommandLineToArgvW closes it).
+# When the value does not start with a quote and its first word looks like a path (it has a \, / or :) that does not end
+# in .exe, .com, .bat or .cmd (any case), everything up to and including the first word ending in one of those extensions
+# is taken as argv[0] without touching the file system. This approximates CreateProcess's prefix search for unquoted
+# paths with spaces, and does not cover other extensions, a directory ending in one of those extensions followed by a
+# space, a path without an extension followed by an argument ending in one of those extensions, or quotes inside an
+# unquoted path. A bare name (cmd /k start.bat) is never joined.
 wex_split_cmdline()
 {
     local s="$1" len i=0 ch bs=0 k arg="" in_q=0 first=1
+    local tail j wend
     WEX_CMD_ARGV=()
     len=${#s}
+    # Skip leading spaces/tabs and handle unquoted paths with spaces before the main loop.
+    while (( i < len )); do
+        ch="${s:i:1}"
+        [ "$ch" = ' ' ] || [ "$ch" = $'\t' ] || break
+        i=$((i + 1))
+    done
+    if (( i < len )) && [ "${s:i:1}" != '"' ]; then
+        tail="${s:i}"
+        j=0
+        while (( j < ${#tail} )); do
+            wend=$j
+            while (( wend < ${#tail} )); do
+                ch="${tail:wend:1}"
+                if [ "$ch" = ' ' ] || [ "$ch" = $'\t' ]; then break; fi
+                wend=$((wend + 1))
+            done
+            if (( j == 0 )); then
+                case "${tail:0:wend}" in *[\\/:]*) ;; *) break ;; esac
+            fi
+            if (( wend >= 4 )); then
+                case "${tail:wend-4:4}" in
+                    .[eE][xX][eE]|.[cC][oO][mM]|.[bB][aA][tT]|.[cC][mM][dD])
+                        WEX_CMD_ARGV=("${tail:0:wend}")
+                        i=$((i + wend))
+                        first=0
+                        break
+                        ;;
+                esac
+            fi
+            j=$wend
+            while (( j < ${#tail} )); do
+                ch="${tail:j:1}"
+                [ "$ch" = ' ' ] || [ "$ch" = $'\t' ] || break
+                j=$((j + 1))
+            done
+        done
+    fi
     while (( i < len )); do
         while (( i < len )); do
             ch="${s:i:1}"
