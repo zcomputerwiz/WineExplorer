@@ -11811,9 +11811,17 @@ request `get_next_active_window` (window, reason). `can_activate_window`, `is_to
   to the front, there is no late 0x8004.
 - `user_destroy_window` hides the window first and tells afterwards. Told before, a quick taskbar still found the full-screen window
   and stayed lowered (2 of about 200 rounds; `user32:win` checks the order).
+- A window that covers a monitor before and after a change, but another one or one of another size (it moves to the other monitor, or
+  follows a new display mode), tells FULLSCREENEXIT and then FULLSCREENENTER: `covered_rect` in the `WND` keeps the monitor's
+  rectangle of the last ENTER (`update_fullscreen_candidate`). The taskbar no longer listens to location changes, so without it the
+  taskbar stayed over a game that raised the resolution and then its window's size (X11, 3 of 3 rounds), and stayed lowered after
+  a full-screen window left its monitor. What Windows posts here is not measured. Tests: `x11-fullscreen-taskbar.sh` `ROW=mode`,
+  `CASE=fs-monitor` with `OUTPUTS=1` and `2`.
 - `server/window.c`, `notify_shell_window_destroyed`: when a thread ends without destroying its windows (a program that is killed,
   or one that returns from `main`), the server posts DESTROYED for each window the taskbar lists and FULLSCREENEXIT for each that
   covered its monitor, as Windows 10 does (`minimize-probe.exe --ended`, runs m11 and m12). Without it the taskbar stayed lowered
   when a full-screen program that was not in front was killed (10 of 10 rounds; with it 0 of 10). The queue is held while posting, for
-  the same reason as in `post_window_event`. Test: `user32:win` `test_shell_hook_notifications`: a terminated full-screen process, and one
+  the same reason as in `post_window_event`. The rectangles are compared in the window's DPI (`covers_monitor`): a DPI-unaware
+  full-screen program on a scaled monitor told no FULLSCREENEXIT before. `user32:win` checks that only when it runs with a system
+  DPI other than 96 (`LogPixels` 144). Test: `user32:win` `test_shell_hook_notifications`: a terminated full-screen process, and one
   with nine windows, where each listed one is told once and those hidden or destroyed before are not told again.
