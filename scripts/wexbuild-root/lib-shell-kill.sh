@@ -41,12 +41,14 @@ sk_keystats() {   # the keys the program with directory $1 has seen so far, "non
 }
 sk_keys_arrive() {   # sk_keys_arrive DIR [COMMAND]: the program with directory DIR gets a typed key; COMMAND goes before each try
     # three tries: the window is in front a moment before the display server gives it the keyboard, and a new shell may still
-    # be opening its windows. A later try is printed, so that a slow change does not go unseen.
+    # be opening its windows. Later tries are printed and counted in the last line: after "both" and "hung" one is a finding.
     local a b n
     for n in 1 2 3; do
         [ -z "$2" ] || { $2; sleep 1; }
         a=$(sk_keystats "$1"); sk_key; sleep 0.8; b=$(sk_keystats "$1")
-        [ "$a" != none ] && [ "$b" != none ] && [ "$a" != "$b" ] && { [ $n = 1 ] || echo "NOTE keys arrived at try $n"; return 0; }
+        [ "$a" != none ] && [ "$b" != none ] && [ "$a" != "$b" ] && {
+            [ $n = 1 ] || { SK_LATE=$((SK_LATE + 1)); echo "NOTE $SK_ROUND: keys arrived at try $n, in front before the first: $SK_WAS"; }
+            return 0; }
         echo "INFO try $n: before '$a' after '$b', in front $(sk_front)"
         sleep 1
     done
@@ -59,12 +61,12 @@ sk_open_other() { mkdir -p "$SK_C"; sk_wine "Z:$TWOWIN" "Z:$SK_C" other >/dev/nu
 
 shell_kill_rounds() {   # shell_kill_rounds SHELL_ROUNDS PROGRAM_ROUNDS
     local r way why server now p a b want=$(($1 + 2 * $2))
-    SK_PASS=0 SK_C=$OUT/sk-other
+    SK_PASS=0 SK_LATE=0 SK_C=$OUT/sk-other
     server=$(sk_server)
     [ "$(echo $server | wc -w)" = 1 ] || { echo "FAIL shell-kill: no single wineserver of this prefix at the start ($server)"; return 1; }
     rm -rf "$SK_C"; sk_open_other || { echo "FAIL shell-kill: the program did not open"; return 1; }
     for r in $(seq "$1"); do
-        why=""
+        why="" SK_ROUND="shell $r" SK_WAS="not checked"
         p=$(sk_pids explorer.exe /shell)
         [ -n "$p" ] && kill -9 $p || why=" no shell to kill"
         sleep 1.5; now=$(sk_server); [ "$now" = "$server" ] || { why="$why the wineserver is another one ($server, now ${now:-none})"; server=$now; }
@@ -75,7 +77,7 @@ shell_kill_rounds() {   # shell_kill_rounds SHELL_ROUNDS PROGRAM_ROUNDS
     done
     touch "$SK_C/quit"; sleep 1.5
     for r in $(seq "$2"); do for way in both hung; do
-        why=""; a=$OUT/sk-front; rm -rf "$a" "$SK_C"; mkdir -p "$a"
+        why=""; SK_ROUND="$way $r"; a=$OUT/sk-front; rm -rf "$a" "$SK_C"; mkdir -p "$a"
         sk_open_other || why=" the third program did not open"
         sk_wine notepad.exe >/dev/null 2>&1 & sk_till 60 'sk_front | grep -q "Notepad"' || why="$why Notepad did not open"
         sk_wine "Z:$TWOWIN" "Z:$a" >/dev/null 2>&1 & sk_till 60 'sk_front | grep -q "fs-twowin full"' || why="$why the full-screen program did not open"
@@ -83,13 +85,13 @@ shell_kill_rounds() {   # shell_kill_rounds SHELL_ROUNDS PROGRAM_ROUNDS
         p=$(sk_pids fs-twowin "Z:$a"); b=$(sk_pids notepad.exe '.*notepad\.exe')
         [ -n "$p" ] && [ -n "$b" ] && [ "$(sk_front)" = '"fs-twowin full"' ] || why="$why not set up (in front: $(sk_front))"
         if [ $way = both ]; then kill -9 $p $b; else kill -STOP $b; sleep 0.3; kill -9 $p; sleep 1; kill -9 $b; fi
-        sk_till 12 'sk_front | grep -q "fs-other second"' || why="$why in front afterwards: $(sk_front)"
+        sk_till 12 'SK_WAS=$(sk_front); [ "$SK_WAS" = "\"fs-other second\"" ]' || why="$why in front afterwards: $(sk_front)"
         [ "$(sk_topmost)" = topmost ] || why="$why the taskbar is not back"
         sk_keys_arrive "$SK_C" || why="$why the third program gets no keys"
         now=$(sk_server); [ "$now" = "$server" ] || { why="$why the wineserver is another one ($server, now ${now:-none})"; server=$now; }
         sk_result "shell-kill $way $r" "$why"
         touch "$SK_C/quit"; sleep 1.5
     done; done
-    echo "shell-kill: $SK_PASS of $want rounds passed"
+    echo "shell-kill: $SK_PASS of $want rounds passed, $SK_LATE with keys at a later try"
     [ "$want" -gt 0 ] && [ $SK_PASS = "$want" ]
 }

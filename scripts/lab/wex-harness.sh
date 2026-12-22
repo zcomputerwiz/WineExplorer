@@ -375,6 +375,7 @@ if want bint; then
     echo "== BINT-57 shell-kill, X11 $(date +%T)"
     SKPFX=/root/$TAG-x11sk-pfx; [ ! -d "$SKPFX" ] || WINEPREFIX=$SKPFX "$B/server/wineserver" -k 2>/dev/null; rm -rf "${SKPFX:?}"
     W=$B OUT="$H/x11sk" WINEPREFIX=$SKPFX timeout 900 bash "$R/scripts/wexbuild-root/x11-shell-kill.sh" > "$H/x11-shell-kill.log" 2>&1; rc=$?
+    grep -a '^NOTE ' "$H/x11-shell-kill.log"
     tail -2 "$H/x11-shell-kill.log"
     # the last line says so, or it did not run
     [ $rc = 0 ] && tail -1 "$H/x11-shell-kill.log" | grep -qx 'PASS x11 shell-kill' ||
@@ -476,6 +477,7 @@ if want wexcomp; then
             pcase() {   # name, env...
                 local name=$1; shift
                 env COMP="$XC/build/labwc" W="$B" WINEPREFIX="$PCPFX" NAMES="foot" OUT="$XO/pc-$name" WINEDEBUG=-all "$@" timeout 900 bash "$PC" > "$XO/pc-$name.log" 2>&1; rc=$?
+                grep -a -E '^(NOTE |shell-kill: )' "$XO/pc-$name.log"
                 tail -1 "$XO/pc-$name.log"
                 grep -a -q '^FAIL' "$XO/pc-$name.log" && rc=1
                 # positive evidence: a case that did not run (a renamed CASE, an unknown NATIVE, an early exit 0) is a failure
