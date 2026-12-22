@@ -7815,10 +7815,12 @@ sleep 2
     { jevs read System | grep -i 'stopped' >&2; jfail "journal: wrong 7031/7034 count for a unit stopped during RestartSec"; }
 ok st_journal_stopped_during_restart_delay_gives_7031
 # a Restart=on-failure unit that fails during a deliberate systemctl stop is never restarted by systemd (the
-# Stopping entry precedes the failure, unlike the stop during RestartSec above): one 7034, no 7031 (B265)
+# Stopping entry precedes the failure, unlike the stop during RestartSec above): one 7034, no 7031 (B265). The unit
+# says itself when its trap is set: it is "active" as soon as it is forked, and a TERM before the trap is no failure
 systemd-run --quiet --unit=wexj-stopfail-$R -p Restart=on-failure -p RestartSec=10 -p 'Description=WexJ StopFail Test' \
-    /bin/sh -c 'trap "exit 5" TERM; while :; do sleep 1; done' || true
-for i in $(seq 1 30); do systemctl is-active --quiet "wexj-stopfail-$R" && break; sleep 0.2; done
+    /bin/sh -c 'trap "exit 5" TERM; : > "$0"; while :; do sleep 1; done' "$JB/stopfail.ready" || true
+for i in $(seq 1 50); do [ -e "$JB/stopfail.ready" ] && break; sleep 0.2; done
+[ -e "$JB/stopfail.ready" ] || jfail "journal: wexj-stopfail-$R did not start"
 systemctl stop "wexj-stopfail-$R" 2>/dev/null || true
 want System 'id=7034 type=1 source=Service Control Manager strings=2 first=WexJ StopFail Test all=WexJ StopFail Test|1$' ||
     { jevs read System | grep -i 'stopfail\|wexj' >&2; jfail "journal: no 7034 for a Restart=on-failure unit failing during stop"; }
