@@ -8424,7 +8424,8 @@ dpl_user newkeyset del >/dev/null; KL="$(dpl_user newkeyset lose | sed -n 's/.* 
 [ -n "$KL" ] && [ "$(dpl_user newkeyset show | sed -n 's/.* pub=//p')" = "$KL" ] || plfail dpl_a_new_key_is_stored_at_once
 ok dpl_a_new_key_is_stored_at_once
 dpl_user newkeyset del >/dev/null
-pl_is dpl_schannel_uses_a_stored_key '^credentials=0x0$' "$(dpl_user credentials make >/dev/null; dpl_user credentials use)"
+TLS="$(dpl_user credentials make | sed -n 's/.*cert=//p')"; [ -n "$TLS" ] || plfail "s0_dpapi_logon: no certificate"
+pl_is dpl_schannel_uses_a_stored_key '^credentials=0x0$' "$(dpl_user credentials "$TLS")"
 
 # after the logoff step the keys are closed: Windows' errors (measurements 4 and 8), and a stored key pair stays
 pl_logoff
@@ -8433,14 +8434,14 @@ pl_is dpl_closed_keys_unprotect_nothing '^unprot=0x8009000b$' "$(dpl_user unprot
 pl_is dpl_a_closed_user_key_is_not_replaced '^acquire=0x0 get=0x8009000b gen=0x8009000b$' "$(dpl_user userkeyset use)"
 # a new key that cannot be stored: the program is told, and no key is there afterwards that nobody can open
 pl_is dpl_a_key_that_cannot_be_stored_is_not_made '^acquire=0x0 gen=0x5$' "$(dpl_user newkeyset make)"
-pl_is dpl_schannel_ends_cleanly_with_a_closed_key '^credentials=0x8009[0-9a-f]{4}$' "$(dpl_user credentials public)"
+pl_is dpl_schannel_ends_cleanly_with_a_closed_key '^credentials=0x8009[0-9a-f]{4}$' "$(dpl_user credentials "$TLS")"
 pl_logon "$PA"
 pl_is dpl_the_next_logon_opens_them_again '^unprot=0x0 match=1$' "$(dpl_user unprot "$U1")"
 [ "$(dpl_user userkeyset show | sed -n 's/.* pub=//p')" = "$KU" ] || plfail dpl_the_user_key_is_still_there
 ok dpl_the_user_key_is_still_there
 pl_is dpl_and_no_key_that_was_not_stored '^acquire=0x0 get=0x8009000d$' "$(dpl_user newkeyset show)"
 dpl_user newkeyset del >/dev/null
-pl_is dpl_schannel_works_again '^credentials=0x0$' "$(dpl_user credentials use)"
+pl_is dpl_schannel_works_again '^credentials=0x0$' "$(dpl_user credentials "$TLS")"
 
 # an administrator's reset, and the old password back (measurements 8 and 9)
 pl_logoff; pl_set "$PB"; pl_logon "$PB"

@@ -17,8 +17,8 @@
  *   impunprot NAME QOS HEX             ask the server to unprotect HEX as this client; prints unprot= as unprot
  *   keyset|userkeyset|newkeyset OP     a key set of the probe's own, the machine's, the user's, and another of the user's;
  *                                      OP: make, use, show, del, or lose (make a key and end at once, as a crash)
- *   credentials make|use               a certificate of the probe's own with a key pair in the user's store; use it for
- *                                      schannel (AcquireCredentialsHandle); prints credentials=0xSTATUS
+ *   credentials make|HEX               a certificate of the probe's own with a key pair in the user's store (cert=HEX); use it
+ *                                      for schannel (AcquireCredentialsHandle); prints credentials=0xSTATUS
  */
 #define SECURITY_WIN32
 #include <windows.h>
@@ -282,43 +282,49 @@ static int keyset(const char *op, DWORD where, const char *name)
     return 0;
 }
 
-/* a self-signed certificate whose key pair is in the user's store, and schannel credentials with it */
+/* "make" a self-signed certificate whose key pair is in the user's store, printed as cert=HEX; HEX: schannel credentials
+ * with that certificate, whose key schannel then reads from the store itself */
 static int credentials(const char *op)
 {
     static WCHAR container[] = L"wex dpapi probe tls", subject[] = L"CN=wex dpapi probe";
     CRYPT_KEY_PROV_INFO info = { container, NULL, PROV_RSA_AES, 0, 0, NULL, AT_KEYEXCHANGE };
     CRYPT_ALGORITHM_IDENTIFIER alg = { (char *)szOID_RSA_SHA256RSA };
     SCHANNEL_CRED cred = { SCHANNEL_CRED_VERSION };
+    BYTE encoded[MAX_BLOB];
     const CERT_CONTEXT *cert;
     CERT_NAME_BLOB name;
-    BYTE encoded[256];
     CredHandle handle;
     HCRYPTPROV prov;
     HCRYPTKEY key;
     SECURITY_STATUS status;
+    DWORD size;
 
     if (!strcmp(op, "make"))
     {
         CryptAcquireContextW(&prov, container, NULL, PROV_RSA_AES, CRYPT_DELETEKEYSET);
+        name.cbData = sizeof(encoded);
+        name.pbData = encoded;
         if (!CryptAcquireContextW(&prov, container, NULL, PROV_RSA_AES, CRYPT_NEWKEYSET) ||
-            !CryptGenKey(prov, AT_KEYEXCHANGE, 2048 << 16, &key))
+            !CryptGenKey(prov, AT_KEYEXCHANGE, 2048 << 16, &key) ||
+            !CertStrToNameW(X509_ASN_ENCODING, subject, CERT_X500_NAME_STR, NULL, encoded, &name.cbData, NULL) ||
+            !(cert = CertCreateSelfSignCertificate(prov, &name, 0, &info, &alg, NULL, NULL, NULL)))
         {
-            printf("FAIL key set 0x%lx\n", GetLastError());
+            printf("FAIL certificate 0x%lx\n", GetLastError());
             return 1;
         }
+        print_hex("cert", cert->pbCertEncoded, cert->cbCertEncoded);
+        printf("\n");
+        CertFreeCertificateContext(cert);
         CryptDestroyKey(key);
         CryptReleaseContext(prov, 0);
-        printf("made=1\n");
         return 0;
     }
-    /* the certificate is only a public one that names the container: made anew without its key */
-    name.cbData = sizeof(encoded);
-    name.pbData = encoded;
-    if (!CertStrToNameW(X509_ASN_ENCODING, subject, CERT_X500_NAME_STR, NULL, encoded, &name.cbData, NULL) ||
-        !(cert = CertCreateSelfSignCertificate(0, &name, !strcmp(op, "public") ? CERT_CREATE_SELFSIGN_NO_SIGN : 0, &info, &alg, NULL, NULL, NULL)))
+    if (!(size = from_hex(op, encoded, sizeof(encoded))) ||
+        !(cert = CertCreateCertificateContext(X509_ASN_ENCODING, encoded, size)) ||
+        !CertSetCertificateContextProperty(cert, CERT_KEY_PROV_INFO_PROP_ID, 0, &info))
     {
-        printf("certificate=0x%lx\n", GetLastError());
-        return 0;
+        printf("FAIL certificate 0x%lx\n", GetLastError());
+        return 1;
     }
     cred.cCreds = 1;
     cred.paCred = &cert;
