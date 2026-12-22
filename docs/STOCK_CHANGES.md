@@ -11575,7 +11575,7 @@ D1), d6e0ab75 (a user's server answers too), 282d89d5 (comment). Design: [SID_TO
   (53/54) when a visible, not iconic, caption-less top-level window starts or stops containing its monitor (a
   `WIN_FULLSCREEN_CANDIDATE` flag, evaluated at set_window_pos, a style change and destroy; DESTROYED goes before EXIT).
   Not done: MONITORCHANGED when a window moves to another monitor (unmeasured; needs a two-display VM).
-- `dlls/win32u/input.c`: an activation posts HSHELL_RUDEAPPACTIVATED (0x8004), after the activation raise (next section),
+- `dlls/win32u/input.c`: the activation of the window in front posts HSHELL_RUDEAPPACTIVATED (0x8004) (next section),
   and no longer HSHELL_WINDOWACTIVATED (4): Windows 10 posts 0x8004 only (probe a15). The window is 0 for a tool window that
   is not WS_EX_APPWINDOW, or for a window of the shell (a window the taskbar does not track; probes a16, a18), and as the root
   owner for an owned window that is not WS_EX_APPWINDOW (a19). Nothing is posted for a window activated while it is hidden
@@ -11594,30 +11594,20 @@ D1), d6e0ab75 (a user's server answers too), 282d89d5 (comment). Design: [SID_TO
   owned-APPWINDOW window; destroy while hidden; the activation code). Branch `claude/bint37-shellhook`.
 - Evidence: Windows 10 19045 probes a5-a15 (orchestrator, `appbar-probe`).
 
-## win32u: a window that becomes active is raised (BINT-37, `claude/activate-raise`)
+## win32u: only the window in front is told as activated (BINT-41, `claude/activate-raise-foreground`, `claude/no-activation-raise`)
 
-- `dlls/win32u/input.c`: `set_active_window` raises a top-level window that becomes active (`HWND_TOP`, `SWP_NOSIZE|SWP_NOMOVE`,
-  after `WM_QUERYNEWPALETTE` and before `WM_ACTIVATEAPP`, as Windows does), but only when a visible window of its band is above it
-  (`needs_activation_raise`: otherwise nothing changes and no extra `WM_WINDOWPOSCHANGING` is sent). Before, only
-  SetWindowPos/ShowWindow raised, so SetActiveWindow, SetForegroundWindow, SetFocus on a top-level window and driver
-  activation left the activated window below others.
-- `dlls/win32u/ntuser_private.h`, `window.c`: a per-thread `activating` marker keeps that SetWindowPos from activating the
-  window a second time (no new SWP bit).
-- Test: `user32:win` `test_hide_window`: the owned-window order passes, its todo is dropped. `user32:msg`, `input`, `dialog`,
-  `menu` unchanged against the pin (lab, both architectures). Not done: `msg.c` SetActiveWindowSeq3/4 did not change in the lab
-  (no window manager), so their todo stays.
-- The desktop view keeps itself at the bottom (`desktop_view.c`, `WM_WINDOWPOSCHANGING`); `CASE=desk-click` checks it.
-
-## win32u: only the window in front is raised and told as activated (BINT-41, `claude/activate-raise-foreground`)
-
-- `dlls/win32u/input.c`: the raise of the section above and the 0x8004 post are done only when the window is the foreground window at
-  that moment (`show_foreground_activation`). A window that becomes active in a thread that is not the foreground one keeps its place
-  and tells the taskbar nothing, as on Windows 10 (`scripts/probes/minimize-probe.c`, runs m1 and m5). There is no raise with no
-  foreground window either.
-- `dlls/win32u/ntuser_private.h`: a per-thread `active_in_background` marker (the window's full handle). When such a window comes to the front later it is
-  already the active one of its thread; `set_active_window` then raises it and posts 0x8004 once. This late part is not measured on
-  Windows. Activating the window in front again does neither.
-- Test: `user32:win` `test_activation_raise` (same thread, another thread, another process, a click).
+- `dlls/win32u/input.c`: the 0x8004 post is done only when the window is the foreground window at that moment
+  (`show_foreground_activation`). A window that becomes active in a thread that is not the foreground one tells the taskbar
+  nothing, as on Windows 10 (`scripts/probes/minimize-probe.c`, runs m1 and m5).
+- `dlls/win32u/ntuser_private.h`: a per-thread `active_in_background` marker (the window's full handle). When such a window comes
+  to the front later it is already the active one of its thread; `set_active_window` then posts 0x8004 once. This late part is not
+  measured on Windows. Activating the window in front again posts nothing.
+- Not done: Windows also raises the window that is activated in front (`HWND_TOP`, after `WM_QUERYNEWPALETTE` and before
+  `WM_ACTIVATEAPP`). Wine did so between 89c1e16a and 022ecf8e, never shipped; 8a55b09f took it out. The raise put a program's
+  window directly above the frame that the shell makes for it on wayland-0. When the program destroyed that window, the frame was
+  chosen as the next one and was gone before it became active, and no window was in front (31 of 40 rounds; Wine 8a4efed1: 0 of 40).
+  The drivers still raise at the end of an activation, as before.
+- Test: `user32:win` `test_activation_raise` (same thread, another thread, another process, a click); its rows for the raise are
+  `todo_wine`, as are the two of `test_hide_window`.
 - Known limit: with attached threads, when one thread activates the window in the background and the other brings it to the front,
-  there is no late raise and no 0x8004 (the marker belongs to the first thread).
-- Known difference left: Windows sends the newly active background window a WM_WINDOWPOSCHANGING with flags 0x3; Wine sends none.
+  there is no late 0x8004 (the marker belongs to the first thread).
