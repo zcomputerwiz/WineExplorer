@@ -409,6 +409,142 @@ sec_capture()   # WHEN [full]
     [ ! -s "${HOLD_LOG:-/nonexistent}" ] || { tail -n 8 "$HOLD_LOG" | cut -c1-200 | sed 's/^/CAPTURE   hold probe log at the end: /'; } || true
     return 0
 }
+# Capture on wait timeout (B286: el_up wexadm timed out once while wineboot --init was still running): records how
+# long the wait lasted and what it waited for, holder process state, wineserver socket state, user processes (with
+# start time, elapsed time, state and wait channel), host load and PSI pressure, and the last lines of the logs
+# already written for that user. Bounded in time (every external command runs under timeout) and size; never starts
+# a Wine program, never signals anything, never prints environment variables or secret file contents, and returns 0.
+# If every one of its commands hung it would take about two minutes; the only limit above it is the harness's cap on a
+# whole suite run (90 minutes).
+sec_wait_capture()   # LABEL USER WAITED WHAT HOLDERS PREFIX [LOG...]
+{
+    local label="${1:-wait}" user="${2:-}" waited="${3:-unknown}" what="${4:-}" holders="${5:-}" prefix="${6:-}"
+    shift $(( $# >= 6 ? 6 : $# ))
+    local logs=("$@")
+    (
+        set +e +o pipefail
+        local -a to=(timeout -k 1 3)
+        local uid="" dev_ino="" dev="" ino="" sock="" h name hp pstate ps_out="" ps_rc=0 ps_total=0 f d count=0
+        echo "--- $label: timed out after $waited; waited for: $what"
+        if [ -n "$user" ]; then
+            uid="$("${to[@]}" id -u -- "$user" 2>/dev/null)" || uid=""
+            echo "--- user: $user (uid ${uid:-unknown}); prefix: ${prefix:-none}"
+        else
+            echo "--- user: (none); prefix: ${prefix:-none}"
+        fi
+        # holder process(es)
+        if [ -n "$holders" ] && [ "$holders" != "-" ]; then
+            for h in $holders; do
+                if [[ "$h" == *:* ]]; then
+                    name="${h%%:*}"; hp="${h#*:}"
+                else
+                    name="holder"; hp="$h"
+                fi
+                if [ -z "$hp" ] || ! [[ "$hp" =~ ^[0-9]+$ ]]; then
+                    echo "--- holder $name: pid unknown"
+                elif [ -d "/proc/$hp" ]; then
+                    pstate="$("${to[@]}" grep -m1 '^State:' "/proc/$hp/status" 2>/dev/null | "${to[@]}" cut -c1-80)" || pstate="unknown"
+                    echo "--- holder $name (pid $hp): present (${pstate:-unknown})"
+                    "${to[@]}" ps -p "$hp" -ww -o pid,ppid,user,lstart,etimes,stat,wchan:32,args 2>&1 |
+                        "${to[@]}" head -n 5 | "${to[@]}" cut -c1-240 || true
+                else
+                    echo "--- holder $name (pid $hp): gone"
+                fi
+            done
+        fi
+        # wineserver socket(s)
+        if [ -n "$uid" ] && [[ "$uid" =~ ^[0-9]+$ ]]; then
+            if [ -n "$prefix" ] && [ -d "$prefix" ]; then
+                dev_ino="$("${to[@]}" stat -c '%d %i' -- "$prefix" 2>/dev/null)" || dev_ino=""
+                if [[ "$dev_ino" =~ ^[0-9]+\ [0-9]+$ ]]; then
+                    dev="${dev_ino% *}"; ino="${dev_ino#* }"
+                    sock="$(printf '/tmp/.wine-%s/server-%x-%x/socket' "$uid" "$dev" "$ino")"
+                    if [ -S "$sock" ]; then
+                        echo "--- wineserver socket (prefix $prefix): present ($sock)"
+                        "${to[@]}" ls -ld -- "$sock" 2>&1 | "${to[@]}" cut -c1-200 || true
+                    elif [ -e "$sock" ]; then
+                        echo "--- wineserver socket (prefix $prefix): exists, not a socket ($sock)"
+                        "${to[@]}" ls -ld -- "$sock" 2>&1 | "${to[@]}" cut -c1-200 || true
+                    else
+                        echo "--- wineserver socket (prefix $prefix): absent ($sock)"
+                    fi
+                else
+                    echo "--- wineserver socket (prefix $prefix): stat failed"
+                fi
+            elif [ -n "$prefix" ]; then
+                echo "--- wineserver socket (prefix $prefix): prefix dir absent"
+            fi
+            if [ -d "/tmp/.wine-$uid" ]; then
+                echo "--- /tmp/.wine-$uid/server-*:"
+                count=0
+                for d in "/tmp/.wine-$uid"/server-*; do
+                    [ -e "$d" ] || [ -L "$d" ] || continue
+                    count=$((count + 1))
+                    if [ "$count" -gt 10 ]; then
+                        echo "(truncated after 10 entries)"
+                        break
+                    fi
+                    if [ -S "$d/socket" ]; then
+                        echo "socket present: $d/socket"
+                        "${to[@]}" ls -ld -- "$d/socket" 2>&1 | "${to[@]}" cut -c1-200 || true
+                    else
+                        echo "socket absent: $d/socket"
+                        "${to[@]}" ls -ld -- "$d" 2>&1 | "${to[@]}" cut -c1-200 || true
+                    fi
+                done
+                [ "$count" -gt 0 ] || echo "(none)"
+            else
+                echo "--- /tmp/.wine-$uid: absent"
+            fi
+        fi
+        # processes of that user (wineboot and wineserver included)
+        if [ -n "$user" ]; then
+            echo "--- processes of $user:"
+            ps_out="$(set -o pipefail; "${to[@]}" ps -u "$user" -ww -o pid,ppid,lstart,etimes,stat,wchan:32,args 2>&1 | "${to[@]}" head -c 131072)" || ps_rc=$?
+            if [ "$ps_rc" = 124 ] || [ "$ps_rc" = 137 ]; then
+                echo "(ps timed out, rc $ps_rc)"
+            elif [ -n "$ps_out" ]; then
+                printf '%s\n' "$ps_out" | "${to[@]}" head -n 120 | "${to[@]}" cut -c1-240 || true
+                ps_total="$(printf '%s\n' "$ps_out" | "${to[@]}" wc -l 2>/dev/null)" || ps_total=0
+                if [[ "$ps_total" =~ ^[0-9]+$ ]] && [ "$ps_total" -gt 120 ]; then
+                    echo "(truncated: $ps_total lines, first 120 shown; wineserver/wineboot lines:)"
+                    printf '%s\n' "$ps_out" | "${to[@]}" grep -E 'wineserver|wineboot' | "${to[@]}" head -n 20 | "${to[@]}" cut -c1-240 || true
+                fi
+            elif [ "$ps_rc" != 0 ]; then
+                echo "(no processes or ps exited $ps_rc)"
+            else
+                echo "(none)"
+            fi
+        fi
+        # host load and pressure
+        echo "--- host load and pressure:"
+        for f in /proc/loadavg /proc/pressure/cpu /proc/pressure/io /proc/pressure/memory; do
+            if [ -r "$f" ]; then
+                echo "$f:"
+                "${to[@]}" head -n 5 -- "$f" 2>&1 | "${to[@]}" cut -c1-200 || true
+            else
+                echo "$f: (absent)"
+            fi
+        done
+        # logs already written for that user (bounded in bytes, lines, and line width)
+        for f in "${logs[@]}"; do
+            [ -n "$f" ] || continue
+            if [ "$f" = /dev/null ]; then
+                echo "--- log: /dev/null (discarded)"
+            elif [ ! -e "$f" ]; then
+                echo "--- log $f: (absent)"
+            elif [ ! -f "$f" ]; then
+                echo "--- log $f: (not a regular file)"
+            elif [ ! -s "$f" ]; then
+                echo "--- log $f: (empty)"
+            else
+                echo "--- log $f (last 40 lines):"
+                "${to[@]}" tail -c 16384 -- "$f" 2>&1 | "${to[@]}" tail -n 40 | "${to[@]}" cut -c1-200 || true
+            fi
+        done
+    ) >&2 || true
+    return 0
+}
 section()   # NAME: 0 when the section runs now (its body follows in a subshell), 1 when it is skipped
 {
     local sec_n="$1" sec_why="" sec_d
@@ -971,7 +1107,9 @@ s0_services_live() {
 s0_services_up() {
     s0_services_live && return 0
     s0_run cmd.exe /c exit >/dev/null || true
-    local i; for i in $(seq 1 60); do s0_services_live && { sleep 2; return 0; }; sleep 1; done
+    local i t0=$SECONDS; for i in $(seq 1 60); do s0_services_live && { sleep 2; return 0; }; sleep 1; done
+    sec_wait_capture "s0_services_up" "$S0U" "$((SECONDS - t0)) s (limit 60 s)" \
+        "session 0 services.exe" "-" "$M" "$ROOT/session0.log"
     fail "session 0's service manager did not start"
 }
 # A fresh session of the standard user whose system role services report: an earlier section's server must be gone
@@ -1005,13 +1143,18 @@ s0_conf_on()   # the machine with session 0: its two lines in the launcher's con
 }
 s0_start()   # [LOG]: session 0's stderr to LOG instead of session0.log (B244's rows in s0_launchcap)
 {
-    local log="${1:-$ROOT/session0.log}"
+    local log="${1:-$ROOT/session0.log}" t0=$SECONDS
     # the socket of the last session 0 may still be there: wait for the new server's own
     rm -f "$S0RUN/session0"
     # S0_LAB_ENV: lab settings for this start only (e.g. WEX_X0LAB_MAX_SESSIONS=1, lab build)
     (cd / && runuser -u "$S0U" -- env -i WINEPREFIX="$M" HOME="$M" PATH=/usr/bin:/bin ${S0_LAB_ENV:-} \
         "$BUILD/server/wineserver" --session0 -f >>"$log" 2>&1 &)
     local i; for i in $(seq 1 50); do [ -S "$S0RUN/session0" ] && pgrep -u "$S0U" -x wineserver >/dev/null && return 0; sleep 0.1; done
+    { if [ -S "$S0RUN/session0" ]; then echo "--- session 0 socket: present ($S0RUN/session0)"; timeout -k 1 3 ls -ld -- "$S0RUN/session0" 2>&1 || true
+      elif [ -e "$S0RUN/session0" ]; then echo "--- session 0 socket: exists, not a socket ($S0RUN/session0)"; timeout -k 1 3 ls -ld -- "$S0RUN/session0" 2>&1 || true
+      else echo "--- session 0 socket: absent ($S0RUN/session0)"; fi; } >&2 || true
+    sec_wait_capture "s0_start" "$S0U" "$((SECONDS - t0)) s (limit 5 s)" \
+        "session 0 socket $S0RUN/session0 and wineserver" "-" "$M"
     cat "$log" >&2; fail "session 0 did not start"
 }
 s0_stop()
@@ -1660,10 +1803,13 @@ elev_hold_evidence() {
     echo "--- session 0's log (last 40 lines)" >&2; tail -40 "$ROOT/session0.log" >&2 || true
 }
 elev_hold() {
-    local i
+    local i t0=$SECONDS
     probe "$STD" 64 hold >"$ROOT/elev-hold.log" 2>&1 &
     HOLD=$!
     for i in $(seq 1 300); do grep -q '^hold=ready' "$ROOT/elev-hold.log" && return 0; kill -0 "$HOLD" 2>/dev/null || break; sleep 0.1; done
+    sec_wait_capture "elev_hold ($1)" "$STD" "$((SECONDS - t0)) s (limit 30 s)" \
+        "holding program (hold=ready in $ROOT/elev-hold.log)" "hold:${HOLD:-}" \
+        "/home/$STD/.wine"
     elev_hold_evidence; fail "the holding program did not start before session 0's restart ($1)"
 }
 
@@ -2340,15 +2486,16 @@ el_up()
     local log=/dev/null
     [ "${WEX_E1S6_LAB:-0}" != 1 ] || log="$ROOT/e1s6-wine.log"
     [ -z "${WEX_EL_LOG:-}" ] || log="$WEX_EL_LOG"   # diagnostics: keep server/service stderr of a normal run
-    local ready="$ROOT/el_hold.$1" i
+    local ready="$ROOT/el_hold.$1" i sd_pid t0=$SECONDS
     probe "$1" 64 hold >>"$log" 2>&1 & EL_HOLD=$!
     rm -f "$ready"
-    wine_as "$1" "$ROOT/probes/sdprobe64.exe" hold >"$ready" 2>>"$log" &
+    wine_as "$1" "$ROOT/probes/sdprobe64.exe" hold >"$ready" 2>>"$log" & sd_pid=$!
     # ready when the WinSta0 holder has its window station and desktop (it prints hold=ready then: the session's
     # wineboot has run by the time its main() does); a fixed 4 s before
     for i in $(seq 1 600); do grep -q '^hold=ready' "$ready" 2>/dev/null && return 0; sleep 0.1; done
-    { echo "--- el_up $1: the holder printed:"; cat "$ready"; echo "--- processes of $1:"; ps -u "$1" -o pid,stat,etimes,args
-      [ "$log" = /dev/null ] || { echo "--- $log:"; tail -40 "$log"; }; } >&2 2>/dev/null || true
+    sec_wait_capture "el_up $1" "$1" "$((SECONDS - t0)) s (limit 60 s)" \
+        "WinSta0 holder (hold=ready in $ready)" "probe:${EL_HOLD:-} sdprobe:${sd_pid:-}" \
+        "/home/$1/.wine" "$ready" "$log"
     fail "el_up $1: the WinSta0 holder did not get ready in 60 s"
 }
 el_down()
@@ -10030,8 +10177,11 @@ b291_start_down()   # arch seconds: starts the holding program with session 0 do
 }
 b291_ready()   # arch: session 0 is back: the program runs within 10 s
 {
-    local i
+    local i t0=$SECONDS
     for i in $(seq 1 100); do grep -q '^hold=ready' "$ROOT/b291-hold.log" && return 0; sleep 0.1; done
+    sec_wait_capture "b291_ready $1-bit" "$STD" "$((SECONDS - t0)) s (limit 10 s)" \
+        "holding program (hold=ready in $ROOT/b291-hold.log)" "hold:${HOLD:-}" \
+        "/home/$STD/.wine" "$ROOT/session0.log"
     cat "$ROOT/b291-hold.log" >&2; fail "B291: the $1-bit program did not run after session 0 came back"
 }
 # B: the user's session starts while session 0 is down
