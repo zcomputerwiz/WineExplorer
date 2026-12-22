@@ -5699,6 +5699,10 @@ mkmsi machinekill 1 ProgramFilesFolder 2 "$MSW/kill"
 mkmsi machinerestart 1 ProgramFilesFolder 3
 mkmsi machinefail 1 ProgramFilesFolder 4 "" Fail
 mkmsi machineinherit 1 ProgramFilesFolder 5 "" Inherit
+mkmsi machineswap 1 ProgramFilesFolder 6
+for a in Act SysShexec; do   # its DLL actions only: a DLL in the place of an EXE would only fail the install
+    msibuild "$MS/machineswap.msi" -q "DELETE FROM \`InstallExecuteSequence\` WHERE \`Action\` = '$a'"
+done
 msi_is_system() { [ "$(el_fact "$1" done)" = 1 ] && [ "$(el_fact "$1" user)" = S-1-5-18 ] && [ "$(el_fact "$1" session)" = 0 ]; }
 msi_case()   # name msi action(approve|none) expected-result
 {
@@ -5738,6 +5742,15 @@ msi_s0 sc query wexmsiserver | tr -d '\r' | grep -q RUNNING || { msi_s0 sc query
 # while SysDll64 holds, the hosts' folders as Linux sees them (the reviewer's condition: no other uid may swap a binary)
 ( for i in $(seq 1 600); do [ -e "$MSW/waiting" ] && break; sleep 0.2; done
   for d in "$M/drive_c/windows/Installer"/WexSys*; do [ -d "$d" ] && stat -c '%U %G %a %n' "$d"; done > "$MSW/stat"
+  # BXSRV-24: msi's working copy of the package, against a Windows program of the user that is not elevated. (A Linux
+  # program of the user can write it: the elevated msiexec has the same uid, docs/ELEVATION.md "Same-UID")
+  wine_as "$ADM" cmd.exe /c "echo x>> $(winpath /home/$ADM/wexel/appended.txt)" >/dev/null 2>&1
+  for f in "$M/drive_c/windows/Installer"/*.msi; do
+      [ -f "$f" ] || continue
+      h="$(md5sum < "$f")"
+      wine_as "$ADM" cmd.exe /c "echo x>> C:\\windows\\Installer\\${f##*/} & del /f /q C:\\windows\\Installer\\${f##*/}" >/dev/null 2>&1
+      [ -f "$f" ] && [ "$h" = "$(md5sum < "$f")" ] && echo "kept ${f##*/}" || echo "CHANGED ${f##*/}"
+  done > "$MSW/package"
   touch "$MSW/go" ) & MSWP=$!
 msi_case c7_msi_per_machine_install_asks_once machine approve 0
 wait "$MSWP" || true
@@ -5749,6 +5762,10 @@ while read -r owner group mode path; do
         { cat "$MSW/stat" >&2; fail "a host folder is open to others: $owner $group $mode $path"; }
 done < "$MSW/stat"
 ok c7_msi_host_folder_is_session0s_and_the_system_groups_while_actions_run
+[ -s "/home/$ADM/wexel/appended.txt" ] || fail "BXSRV-24: the user's program appends to nothing, so this proves nothing"
+grep -q '^kept' "$MSW/package" && ! grep -q '^CHANGED' "$MSW/package" ||
+    { cat "$MSW/package" >&2; fail "BXSRV-24: a program of the user that is not elevated changed msi's copy of the package"; }
+ok c7_msi_a_limited_program_cannot_change_the_packages_copy
 [ "$(ls "$EL"/consent.*.shown | wc -l)" = 1 ] || fail "the per-machine MSI asked more than once"
 [ -f "$M/drive_c/Program Files (x86)/WexCallersmachine/hello.txt" ] || { find "$M/drive_c" -name hello.txt >&2; fail "the per-machine MSI did not install into Program Files"; }
 ok c7_msi_per_machine_install_one_consent
@@ -5952,6 +5969,41 @@ else
     b303_temp "Z:\\home\\$ADM\\wexel\\b303tmp"
     el_temp_case c7_msi_b303_existing_user_temp_is_kept "Z:\\home\\$ADM\\wexel\\b303tmp"
     ok c7_msi_b303_existing_user_temp_is_kept
+    # BXSRV-24: the elevated install's TEMP is this folder of the user's now. A program of the user, not elevated, puts
+    # its own DLL in the place of every program that appears there. The actions must still be the package's, those as
+    # SYSTEM and the one as the elevated user. A program that the test puts there is swapped: so the swapping works
+    SWT="/home/$ADM/wexel/b303tmp"
+    i686-w64-mingw32-gcc -O2 -Wall -shared -DMSISYS_DLL -DMSISYS_SWAPPED -Wl,--kill-at -o "$ROOT/probes/swapped.dll" \
+        "$SRC/scripts/msisys_probe.c" -lmsi -ladvapi32 || fail "BXSRV-24: cannot build the other DLL"
+    run_as "$ADM" rm -rf "/home/$ADM/wexel/swap"; run_as "$ADM" mkdir "/home/$ADM/wexel/swap"
+    for i in $(seq 1 20); do run_as "$ADM" cp "$ROOT/probes/swapped.dll" "/home/$ADM/wexel/swap/$i"; done
+    cat > "$ROOT/swapper.sh" <<'SWAPPER'
+# TEMP-FOLDER READY-MADE-COPIES: until a file "stop" is there
+shopt -s nullglob nocaseglob; n=1; declare -A mine
+while [ ! -e "$2/stop" ]; do
+    for f in "$1"/msi*.tmp; do
+        [ -z "${mine[$f]:-}" ] || continue
+        magic=; IFS= read -r -n 2 magic < "$f" 2>/dev/null; [ "$magic" = MZ ] || continue
+        mv -f "$2/$n" "$f" && { mine[$f]=1; n=$((n+1)); echo "$f" >> "$2/log"; }
+    done
+done
+SWAPPER
+    chmod 755 "$ROOT/swapper.sh"
+    run_as "$ADM" bash "$ROOT/swapper.sh" "$SWT" "/home/$ADM/wexel/swap" & SWP=$!
+    run_as "$ADM" cp "$ROOT/probes/msisys_probe32.dll" "$SWT/msi0bait.tmp"
+    for i in $(seq 1 40); do cmp -s "$SWT/msi0bait.tmp" "$ROOT/probes/swapped.dll" && break; sleep 0.25; done
+    cmp -s "$SWT/msi0bait.tmp" "$ROOT/probes/swapped.dll" || fail "BXSRV-24: the user's program swaps nothing, so this proves nothing"
+    msi_case c7_msi_swapped_binaries machineswap approve 0
+    run_as "$ADM" touch "/home/$ADM/wexel/swap/stop"; wait "$SWP" || true
+    [ "$(el_fact "$EL/out.ImpDll32" done)" = 1 ] && [ "$(el_fact "$EL/out.ImpDll32" elevation)" = 2 ] && [ -z "$(el_fact "$EL/out.ImpDll32" swapped)" ] ||
+        { cat "$EL/out.ImpDll32" >&2 || true; fail "BXSRV-24: the user's DLL ran elevated, or the package's did not (ImpDll32)"; }
+    for f in SysDll32 SysDll64 CmDll32; do
+        msi_is_system "$EL/out.$f" && [ -z "$(el_fact "$EL/out.$f" swapped)" ] ||
+            { cat "$EL/out.$f" >&2 || true; fail "BXSRV-24: the user's DLL ran as SYSTEM, or the package's did not ($f)"; }
+    done
+    ok c7_msi_a_program_of_the_user_cannot_swap_an_elevated_installs_actions
+    ! ls "$M/drive_c/windows/Installer"/*.tmp >/dev/null 2>&1 || { ls -la "$M/drive_c/windows/Installer" >&2; fail "BXSRV-24: the install left its programs in the Installer folder"; }
+    ok c7_msi_an_install_removes_its_programs
     el_down "$ADM"
     cp -p "$ROOT/b303-user.reg" "/home/$ADM/.wine/user.reg"
     el_up "$ADM"

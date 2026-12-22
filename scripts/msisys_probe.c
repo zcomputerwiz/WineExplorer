@@ -94,6 +94,9 @@ __declspec(dllexport) UINT WINAPI Facts( MSIHANDLE h )
         for (i = 0; i < 1200 && GetFileAttributesA( flag ) == INVALID_FILE_ATTRIBUTES; i++) Sleep( 100 );
     }
     if (!(out = fopen( path, "w" ))) return ERROR_INSTALL_FAILURE;
+#ifdef MSISYS_SWAPPED
+    fprintf( out, "swapped=1\n" );   /* the DLL that a program of the user put in the place of the package's */
+#endif
     token_facts( out );
     GetModuleFileNameA( (HMODULE)&__ImageBase, module, sizeof(module) );  /* where the host wrote us */
     fprintf( out, "module=%s\n", module );

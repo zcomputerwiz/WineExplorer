@@ -246,10 +246,14 @@ binaries the host writes itself keep the SYSTEM host tied to the install it was 
     install fail. It hurts no other account.
 14. **Owed:** a test of a default-type administrator's install, when a fixture makes such a token; and a test of an
     install that runs as a session's system role.
-15. **Follow-up (the rebase's review, 2026-12-22):** the client sends the binary from its temporary folder, which for an
-    elevated program is the user's own: a limited process of the same user could swap the file before it is opened. The
-    design accepts that boundary, and impersonated actions had it before. Sending the bytes straight from the Binary
-    table would close it for SYSTEM actions.
+15. **No program of an elevated install goes through the user's temporary folder (BXSRV-24, 2026-12-22).** The client
+    used to write each action's binary there and read it back. A program of the user that is not elevated could put its
+    own file in its place: it then ran as SYSTEM, or, for an impersonated action, as the elevated user (both shown in
+    `c7_msi` without the fix). Now a SYSTEM action's binary is sent straight from the package's stream, and the other
+    binaries and nested packages are made in `C:\windows\Installer`, where Windows has its `MSI*.tmp`. msi's working copy
+    of the package was there already, and a program that is not elevated can neither change nor delete it. What stays is
+    the boundary above: a Linux program of the user has the elevated `msiexec`'s uid and can write its files.
+    Not covered: patch files and dialog pictures, which are not run, still go through the temporary folder.
 11. **An existing case changes:** `c7_msi` asserts `elevation=2` for its 3138 action (deferred, no impersonation);
     under B that action is SYSTEM in session 0, so the case moves to the new section's expectations. As built, the
     tests are in `c7_msi` itself: the EXE and 32- and 64-bit DLL actions as SYSTEM in session 0 with a deferred
