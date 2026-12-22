@@ -1159,6 +1159,8 @@ static void run_settings_count()
     int64_t overlap_end = end1 < end2 ? end1 : end2;
     int64_t overlap = overlap_end > overlap_start ? overlap_end - overlap_start : 0;
     info("the loops overlapped for %lld ms", (long long)overlap);
+    /* without an overlap the row shows nothing about two writers at once */
+    check("count_loops_overlapped", overlap > 0);
     check("count_has_all_w1_values", w1 == settings_stress_count);
     check("count_has_all_w2_values", w2 == settings_stress_count);
     check("count_has_none_of_the_removed_values", pre == 0);
