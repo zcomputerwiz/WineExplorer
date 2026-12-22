@@ -30,6 +30,8 @@
 
 #define COBJMACROS
 #include <windows.h>
+#include <ntuser.h>
+#include <commctrl.h>
 #include <shlobj.h>
 #include <shellapi.h>
 #include <shlwapi.h>
@@ -869,10 +871,57 @@ void startmenu_on_enter_menu_loop(void)
     }
 }
 
+/* Bringing the Start menu to the front when the Windows key or Ctrl+Esc opened it. The key went to the program in front, so
+ * Wine takes the last input for that program's and refuses us the foreground: the Start menu showed, but the keyboard and a
+ * full-screen program's hold on the pointer stayed with the program (BINT-48). Any program can post SC_TASKLIST to the shell, so
+ * the refusal is overruled only when the keyboard hook saw the key, once per key. Attaching to the other program's input instead, as Alt+Tab does, would wait for a program that hangs. */
+static LONG shell_key_time;
+
+void shell_key_pressed(void)
+{
+    InterlockedExchange(&shell_key_time, GetTickCount() | 1);
+}
+
+/* The program that was in front when the Start menu or the Run box opened: it is again when that is closed without a choice */
+static HWND g_return_to;
+
+static void remember_foreground(void)
+{
+    HWND hwnd = GetForegroundWindow();
+    WCHAR cls[32];
+
+    if (!hwnd || hwnd == g_startmenu_wnd) return;
+    /* the taskbar is no window to return to: Run opened from the Start menu keeps the program from before the menu */
+    if (GetClassNameW(hwnd, cls, ARRAY_SIZE(cls)) && !wcscmp(cls, L"Shell_TrayWnd")) return;
+    g_return_to = hwnd;
+}
+
+static void take_foreground(HWND hwnd)
+{
+    DWORD key = InterlockedExchange(&shell_key_time, 0);
+
+    if (!SetForegroundWindow(hwnd) && key && GetTickCount() - key <= 2000) NtUserSetForegroundWindowInternal(hwnd);
+}
+
+static void return_foreground(HWND from)
+{
+    HWND hwnd = g_return_to;
+
+    g_return_to = NULL;
+    if (hwnd && GetForegroundWindow() == from && IsWindowVisible(hwnd) && !IsIconic(hwnd)) SetForegroundWindow(hwnd);
+}
+
 /* XP opens the Run box in the lower-left corner just above the taskbar when started from the Start menu.
  * shell32 centers it, so move it from a CBT hook the first time its window is activated. */
 static HHOOK g_run_hook;
 static HWND g_run_owner;
+static BOOL g_run_cancelled;
+
+static LRESULT CALLBACK run_subclass_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam, UINT_PTR id, DWORD_PTR data)
+{
+    if (msg == WM_COMMAND && LOWORD(wparam) == IDCANCEL) g_run_cancelled = TRUE;
+    return DefSubclassProc(hwnd, msg, wparam, lparam);
+}
 
 static LRESULT CALLBACK run_cbt_proc(int code, WPARAM wparam, LPARAM lparam)
 {
@@ -888,6 +937,7 @@ static LRESULT CALLBACK run_cbt_proc(int code, WPARAM wparam, LPARAM lparam)
             GetWindowRect(g_run_owner, &tray);
             SetWindowPos(dlg, NULL, tray.left + 14, tray.top - (rc.bottom - rc.top) - 14,
                          0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+            SetWindowSubclass(dlg, run_subclass_proc, 0, 0);
             UnhookWindowsHookEx(g_run_hook);
             g_run_hook = NULL;
         }
@@ -906,9 +956,12 @@ static void run_dialog_inproc(HWND owner)
         if (pRunFileDlg)
         {
             g_run_owner = owner;
+            g_run_cancelled = FALSE;
+            remember_foreground();
             g_run_hook = SetWindowsHookExW(WH_CBT, run_cbt_proc, NULL, GetCurrentThreadId());
             pRunFileDlg(owner, NULL, NULL, NULL, NULL, 0);
             if (g_run_hook) { UnhookWindowsHookEx(g_run_hook); g_run_hook = NULL; }
+            if (g_run_cancelled) return_foreground(owner);
         }
         FreeLibrary(hShell32);
     }
@@ -1033,6 +1086,17 @@ static void run_start_command(UINT cmd, HWND tray)
         power_mgmt_show_shutdown_dialog(tray);
         break;
     }
+}
+
+/* Esc, or the key or button that opened the menu */
+static void close_start_menu(void)
+{
+    HWND hwnd = GetForegroundWindow() == g_startmenu_wnd ? g_return_to : NULL;
+
+    g_return_to = NULL;
+    /* hidden first: hiding the active window activates the taskbar, which could take the front from the program again */
+    startmenu_view_hide();
+    if (hwnd && IsWindowVisible(hwnd) && !IsIconic(hwnd)) SetForegroundWindow(hwnd);
 }
 
 static void show_classic_start_menu(HWND tray_hwnd, const RECT *btn_rect)
@@ -1166,11 +1230,14 @@ static void show_classic_start_menu(HWND tray_hwnd, const RECT *btn_rect)
     InvalidateRect(g_startbutton_hwnd, NULL, FALSE);
     UpdateWindow(g_startbutton_hwnd);
 
-    SetForegroundWindow(tray_hwnd);
+    g_return_to = NULL;
+    remember_foreground();
+    take_foreground(tray_hwnd);
     SetTimer(tray_hwnd, 9999, 15, NULL);
     cmd = TrackPopupMenu(hMenu, TPM_LEFTALIGN | TPM_BOTTOMALIGN | TPM_RETURNCMD,
                          btn_rect->left + banner_w - banner_overlap, btn_rect->top, 0, tray_hwnd, NULL);
     KillTimer(tray_hwnd, 9999);
+    if (!cmd) return_foreground(tray_hwnd);
 
     if (banner_w > 0 && g_banner_wnd)
         ShowWindow(g_banner_wnd, SW_HIDE);
@@ -2424,7 +2491,7 @@ static LRESULT CALLBACK two_column_startmenu_proc(HWND hwnd, UINT msg, WPARAM wp
     case WM_KEYDOWN:
         if (wparam == VK_ESCAPE)
         {
-            startmenu_view_hide();
+            close_start_menu();
             return 0;
         }
         if (wparam == VK_UP || wparam == VK_DOWN || wparam == VK_LEFT || wparam == VK_RIGHT || wparam == VK_TAB)
@@ -2559,8 +2626,11 @@ void startmenu_view_show(HWND tray_hwnd, const RECT *btn_rect)
             if (theme) CloseThemeData(theme);
         }
 
+        /* before the menu is shown: that alone can bring it to the front (Wine grants a new window one try) */
+        g_return_to = NULL;
+        remember_foreground();
         SetWindowPos(g_startmenu_wnd, HWND_TOPMOST, x, y, width, height, SWP_SHOWWINDOW);
-        SetForegroundWindow(g_startmenu_wnd);
+        take_foreground(g_startmenu_wnd);
         SetFocus(g_startmenu_wnd);
 
         if (!g_mouse_hook)
@@ -2605,7 +2675,7 @@ void startmenu_toggle(void)
     if (!g_startbutton_hwnd) return;
     if (g_startmenu_open)
     {
-        startmenu_view_hide();
+        close_start_menu();
         return;
     }
     SetWindowPos(GetParent(g_startbutton_hwnd), HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
@@ -2616,6 +2686,7 @@ void startmenu_toggle(void)
 /* Run a Start menu command from elsewhere (the Windows key shortcuts of the taskbar) */
 void startmenu_run(UINT cmd, HWND tray)
 {
+    g_return_to = NULL;
     run_start_command(cmd, tray);
 }
 
@@ -2873,7 +2944,7 @@ static LRESULT CALLBACK startbutton_proc(HWND hwnd, UINT msg, WPARAM wparam, LPA
         {
             if (g_startmenu_open)
             {
-                startmenu_view_hide();
+                close_start_menu();
             }
             else if (GetTickCount() - g_last_close_tick >= 350)
             {
