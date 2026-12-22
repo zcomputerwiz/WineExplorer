@@ -327,6 +327,10 @@ static void switch_to( HWND hwnd )
     hwnd = GetLastActivePopup( hwnd );
     activated = SetForegroundWindow( hwnd );
     if (attached) AttachThreadInput( thread, self, FALSE );
+    /* Another window of the program that was in front: its thread leaves with a new input state, and the foreground
+     * stays with ours, which has no window. Ours is the foreground one now, so it may hand it on. */
+    if (attached && activated && GetForegroundWindow() != hwnd && GetWindowThreadProcessId( hwnd, NULL ) == thread)
+        SetForegroundWindow( hwnd );
     /* The session WM owns X keyboard focus across Wine and foreign clients. */
     if (activated || GetForegroundWindow() == hwnd)
         WexWmFocus( (ULONG_PTR)GetPropW( hwnd, L"__wine_x11_whole_window" ) );
