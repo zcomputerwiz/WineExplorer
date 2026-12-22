@@ -278,7 +278,7 @@ Run `bash D:/DeepThought/ChromiumLab/guest-sysrole/guest-cleanup.sh dry` (throug
 
 `C:/Users/Owner/.agents/skills/qwen-bridge/SKILL.md` documents native `qwen_status`, `qwen_run` and `qwen_job` and the JSON CLI fallback. Use an absolute forward-slash workspace; select `mode: edit` for authorized edits, and `allow_shell: true` only when shell execution is authorized. One job at a time; save its exact ID and poll `qwen_job` (`status`, `result`, `cancel`, `list`). Foreground wait is at most 120 seconds, not the job lifetime. Only `state=done` with an actual response proves completion; process exit 0 does not establish job success, and denied tool calls can lead to failure. Prompts/logs persist in the bridge job directory; exclude secrets.
 
-Antigravity: user-reported operational guidance is `agy_run`, `mode: edit` for writes, model `gemini-3.8-flash-high`; keep jobs short because of a reported 10-minute print timeout and poll long commands. The installed implementation and exact argument schema were not verified in this inventory. For Codex, launch from the repo root and specify `--model` and the supported effort option for the installed CLI; exact version-specific syntax was not verified here.
+Antigravity: user-reported operational guidance is `agy_run`, `mode: edit` for writes. Models (owner, 2026-12-21): prefer Gemini Helium (`gemini-helium-high`, the bridge's default) when available; Gemini Neon (`gemini-4-neon-high`) is the mid model and Gemini Carbon (`gemini-4-carbon-high`) the top one. `agy models` lists the current names; Gemini 3.8 Flash and Argon are no longer offered. Keep jobs short because of a reported 10-minute print timeout and poll long commands. The installed implementation and exact argument schema were not verified in this inventory. For Codex, launch from the repo root and specify `--model` and the supported effort option for the installed CLI; exact version-specific syntax was not verified here.
 
 ## Pitfalls and standing rules
 
@@ -543,8 +543,8 @@ check at minute 4); now:
 * Compare with the native Windows 11 result with a tiny probe (`scripts/keywrite_dacl.c` is the pattern) before assuming
   Wine's behaviour is right: both the elevated-token theory and the handle-access theory were checked this way.
 * Codex runs in a sandbox: it cannot reach WSL, the QEMU guests or `D:/DeepThought/ChromiumLab`. Give it static work only.
-* Antigravity's quota is per model: a 429 ("Individual quota reached") on one model does not stop `gemini-3.8-flash-high`; pass
-  `model: gemini-3.8-flash-high` explicitly and test with a trivial prompt.
+* Antigravity's quota is per model: a 429 ("Individual quota reached") on one model does not stop the others; name
+  another one with `model` (or `cli-default`) and test with a trivial prompt.
 * Scripts that go through `wsl ... bash -c '...'` from PowerShell lose their quotes: put the commands in a script file and run
   `wsl -d <distro> --exec bash /mnt/d/.../script.sh`.
 * The lab scripts for the Edge/Chrome work are in `D:/DeepThought/ChromiumLab/guest-sysrole/` (`run-edge-trace.sh`,
