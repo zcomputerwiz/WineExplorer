@@ -91,6 +91,27 @@ frame. A wrapper around `wine` misses programs that are started in other ways.
   windows, workspaces (from reading). Every program of the user could already connect there, and Start menu programs do. The
   change moves more programs there, so one that misuses it has more reach than on `wayland-0`.
 
+**What a program on the private socket could do to others** (from reading wexcomp ab76788c; no condition for the first step,
+because Start menu programs can do it today):
+
+| Request | Harm | Check? |
+|---|---|---|
+| `ext_session_lock_manager_v1` | locks the session with a screen of its own: a false password prompt, or no way back | **yes**: the shell only |
+| `set_shell_keys`, `hold_keyboard` | the last caller replaces the shell's list: Alt+Tab and the Windows key are gone, and it can keep every key typed into a Linux program | **yes**: the shell only, or at least no second caller while the first is connected |
+| `zwlr_layer_shell_v1` | a surface over everything that takes the keyboard | **yes**: the shell only, once it is known that no driver path for ordinary programs needs it |
+| `set_peek`, `set_thumbnails` | hides the other windows; replaces the taskbar's previews. The picture is drawn by the compositor, the caller can't read it | useful: the shell only; an annoyance, no loss |
+| `set_effects` | changes the look of a window whose handle it knows | no: harmless |
+| `activate`, `set_foreign_focus`, `capture_foreign_pointer` | takes the keyboard or the pointer without being asked | not here: the driver needs `activate` for its own windows; whether a program may come to the front is Wine's decision |
+| `associate_foreign`, `commit_foreign`, `configure_foreign`, `resize_foreign` | moves and resizes a Linux program's window that has no frame yet | no: a program may move other windows on XP too |
+| `zwlr_foreign_toplevel_manager_v1`, workspaces | activates, minimizes or closes other windows | no: the same on XP |
+| output, power and gamma management | changes the resolution, turns a monitor off | no: the same on XP |
+
+Reading the screen, the window list and the clipboard, and sending keys and clicks through virtual devices, are open on
+**both** sockets, on purpose (`protocol_is_shell_only` in wexcomp). The private socket adds nothing there.
+
+A check needs a way to know the shell, which the socket's name no longer gives. One way: the session script starts the shell
+on a connection of its own (`WAYLAND_SOCKET`), and only that client gets the requests marked "yes". Not designed further.
+
 ## Which programs still get two windows
 
 | Program | Why | What it does then |
