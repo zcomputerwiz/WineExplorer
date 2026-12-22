@@ -151,6 +151,9 @@ struct wm_get_icon_params { UINT64 window; DWORD size; ULONG64 pixels; DWORD max
 struct wm_stop_params { DWORD err; };
 struct wm_start_ex_params { UINT64 desktop; DWORD backend; DWORD err; };
 struct wm_capabilities_params { DWORD backend; DWORD capabilities; DWORD err; };
+/* The registry value by which Wine's Wayland driver finds the shell's socket: value is its name, data the runtime directory,
+ * the ordinary socket and the shell's own, each with its terminating zero; err ERROR_NOT_SUPPORTED without one */
+struct wm_shell_socket_params { char value[32]; char data[332]; DWORD size; DWORD err; };
 struct wm_native_info_params { UINT64 window; WEX_NATIVE_WINDOW info; DWORD err; };
 struct wm_binding_params { UINT64 window; char token[33], controller[33]; DWORD err; };
 /* The output a logical point is on, from the Wayland driver (WEX_WAYLAND_OUTPUT_ORIGINS_SYMBOL); err ERROR_NOT_SUPPORTED without it */
@@ -239,6 +242,7 @@ extern void wex_clock_wake(void);
 extern INT64 wex_clock_qpc(INT64 monotonic_ns);
 extern NTSTATUS wm_binding(void *args);
 extern NTSTATUS wm_output_origins(void *args);
+extern NTSTATUS wm_shell_socket(void *args);
 extern NTSTATUS wm_native_info(void *args);
 extern NTSTATUS wm_start_ex(void *args);
 extern NTSTATUS wm_capabilities(void *args);

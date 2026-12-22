@@ -11658,3 +11658,23 @@ its fd 2 on its own file and `WINEDEBUG` from session0.env; user sessions unchan
 process, an elevated one and a broker caller creates no file; a child whose block names none has no
 `WINEDEBUGLOG`, while the user's own Unix one still reaches its process). The checks in a VM of the test ISO above
 are from the first build (2026-11-26) and were not repeated after the rebase.
+
+## winewayland.drv: a Windows program with the session's ordinary socket uses the shell's (BINT-44, 2026-12-21)
+
+Wine branch `claude/wayland-private-socket`; `dlls/winewayland.drv/{wayland.c,wayland_zones.c,waylanddrv.h}`.
+
+- `connect_display` (`wayland.c`): before it connects, a process looks for `Shell_<hash>` in the volatile key
+  `HKCU\Software\Wine\Wayland`, where the shell (wexhost, `WexWmStartHosted`) publishes its runtime directory, the ordinary
+  socket and its own. If the first two are the process's own `XDG_RUNTIME_DIR` and `WAYLAND_DISPLAY` (not set: `wayland-0`),
+  it uses the third, after one plain round trip on it. In every other case it connects as before.
+- Not looked for: with `WAYLAND_SOCKET` set, in an elevated process, with a path in `WAYLAND_DISPLAY`. Not taken: a name with
+  a `/`, an empty or too long one, the ordinary socket itself.
+- `wayland_zones_init`: the shared zone's value is named after the socket of the connection, not after `WAYLAND_DISPLAY`.
+- After the shell is killed the value stays, and its socket works: a program started then uses it and needs no frame when the
+  shell is back.
+- A program of another prefix finds nothing and keeps its one frame, like a Linux program.
+- Where every program runs elevated (the token says so), no program looks, and all of this stays as it was.
+- Without the shell nothing is published and nothing changes.
+- Tests, in the headless lab: two sessions of one user, a killed shell, 60 programs started while the shell restarts (all with
+  a window), an elevated program, another prefix; on a second monitor at scale 1.5 the same place and picture as a program the
+  shell started.
