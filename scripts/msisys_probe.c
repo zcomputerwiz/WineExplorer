@@ -115,6 +115,25 @@ __declspec(dllexport) UINT WINAPI Facts( MSIHANDLE h )
     return ERROR_SUCCESS;
 }
 
+/* an action that fails: the install rolls back */
+__declspec(dllexport) UINT WINAPI Fail( MSIHANDLE h )
+{
+    return ERROR_INSTALL_FAILURE;
+}
+
+/* an action that starts a program with inheritable handles, as some installers' helpers do, and leaves it running */
+__declspec(dllexport) UINT WINAPI Inherit( MSIHANDLE h )
+{
+    char cmd[] = "C:\\windows\\system32\\ping.exe -n 100 127.0.0.1";
+    STARTUPINFOA si = { sizeof(si) };
+    PROCESS_INFORMATION pi;
+
+    if (!CreateProcessA( NULL, cmd, NULL, NULL, TRUE, 0, NULL, NULL, &si, &pi )) return ERROR_INSTALL_FAILURE;
+    CloseHandle( pi.hThread );
+    CloseHandle( pi.hProcess );
+    return ERROR_SUCCESS;
+}
+
 BOOL WINAPI DllMain( HINSTANCE inst, DWORD reason, void *reserved )
 {
     return TRUE;
@@ -139,7 +158,30 @@ static BOOL read_full( HANDLE h, void *buffer, DWORD size )
     return TRUE;
 }
 
-static int gate( int arch, int flags )
+/* the host must end the connection on an action's name of LEN characters that is too long for its audit:
+ * name=ended, name=taken (a DONE came back) or name=error */
+static void long_name( HANDLE pipe, int len )
+{
+    DWORD size = sizeof(struct wex_msisys_run) + 2 + (len + 1) * sizeof(WCHAR), done;
+    struct wex_msisys_frame frame = { WEX_MSISYS_RUN, 0, size }, chunk = { WEX_MSISYS_CHUNK, 0, 4 }, reply;
+    struct wex_msisys_run run = { { 0 }, WEX_MSISYS_KIND_EXE, 0, 2, (len + 1) * sizeof(WCHAR), 4 };
+    BYTE *msg = calloc( 1, size );
+    WCHAR *name = (WCHAR *)(msg + sizeof(run) + 2);
+    int i;
+
+    memcpy( msg, &run, sizeof(run) );   /* an EXE without arguments, whose 4 bytes are no program */
+    for (i = 0; i < len; i++) name[i] = 'A';
+    if (!WriteFile( pipe, &frame, sizeof(frame), &done, NULL ) || !WriteFile( pipe, msg, size, &done, NULL ))
+        printf( "name=error:%lu\n", GetLastError() );
+    else
+    {
+        if (WriteFile( pipe, &chunk, sizeof(chunk), &done, NULL )) WriteFile( pipe, "none", 4, &done, NULL );
+        printf( "name=%s\n", read_full( pipe, &reply, sizeof(reply) ) && reply.type == WEX_MSISYS_DONE ? "taken" : "ended" );
+    }
+    free( msg );
+}
+
+static int gate( int arch, int flags, int name_len )
 {
     struct wex_msisys_request request = { WEX_MSISYS_MAGIC, WEX_MSISYS_VERSION, arch, flags };
     struct wex_msisys_frame frame;
@@ -167,7 +209,10 @@ static int gate( int arch, int flags )
     {
         if (read_full( pipe, &frame, sizeof(frame) ) && frame.type == WEX_MSISYS_READY &&
                 frame.size == sizeof(ready) && read_full( pipe, &ready, sizeof(ready) ))
+        {
             printf( "host=ready\nhost_pid=%u\n", ready.pid );
+            if (name_len) long_name( pipe, name_len );
+        }
         else printf( "host=none:%lu\n", GetLastError() );
     }
     CloseHandle( pipe );  /* the host's connection ends: it removes its folder and exits */
@@ -229,10 +274,11 @@ static int shexec( const char *image, const char *args, const char *path )
 
 int main( int argc, char **argv )
 {
-    if (argc == 4 && !strcmp( argv[1], "gate" )) return gate( atoi( argv[2] ), atoi( argv[3] ) );
+    if (argc == 4 && !strcmp( argv[1], "gate" )) return gate( atoi( argv[2] ), atoi( argv[3] ), 0 );
+    if (argc == 5 && !strcmp( argv[1], "gate" )) return gate( atoi( argv[2] ), atoi( argv[3] ), atoi( argv[4] ) );
     if (argc == 2 && !strcmp( argv[1], "silent" )) return silent();
     if (argc == 5 && !strcmp( argv[1], "shexec" )) return shexec( argv[2], argv[3], argv[4] );
-    fprintf( stderr, "usage: msisys_probe gate ARCH FLAGS | silent | shexec IMAGE ARGS OUT\n" );
+    fprintf( stderr, "usage: msisys_probe gate ARCH FLAGS [NAME-LENGTH] | silent | shexec IMAGE ARGS OUT\n" );
     return 2;
 }
 

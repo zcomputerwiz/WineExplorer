@@ -11570,8 +11570,9 @@ Wine `claude/msi-system-host-r2` (six commits on batch 1258's Wine 5a46445f; fir
 `claude/msi-noimpersonate-system` 20f95d63). Design: `MSI_NOIMPERSONATE_SYSTEM.md`, option B with
 the draft 4 corrections. A deferred action with `msidbCustomActionTypeNoImpersonate` of an elevated (full token)
 per-machine install (`package->Context` is the machine) runs as SYSTEM in session 0 when the session 0 service
-`wexmsiserver` is there; without it (a plain prefix, development mode) or after its refusal it runs as the installing
-user, as before (the WARN stays for that case).
+`wexmsiserver` is there. Only without session 0 (a plain prefix, development mode) does it run as the installing user, as
+before (the WARN stays for that case); a stopped service, a refusal or a dead host fails the action. A rollback gets one
+new host per architecture after its host died. An install that is SYSTEM already runs its actions itself.
 
 - `dlls/msi/syshost.c` (new): the client (connect to `\\.\pipe\WexSession0\wexmsiserver`, send the action's binary,
   relay the action's ncalrpc channels to this process's own msi endpoint, filtered: a bind to the msi interface only;
@@ -11596,8 +11597,9 @@ user, as before (the WARN stays for that case).
 - `include/wine/wex_msisys.h` (new, in `include/Makefile.in`): the request and the frames.
 
 WineExplorer side: `src/programs/wexmsiserver` (the service: the gate is the server's caller class
-`WEX_CALLER_ELEVATED_ADMIN` on the bridged connection plus `TokenElevationTypeFull`, and the request's per-machine flag;
+`WEX_CALLER_ELEVATED_ADMIN` on the bridged connection, and the request's per-machine flag;
 it starts `msiexec -WexSysHost` as its child and hands it the connection as the only inherited handle; an event in the
-System log for each host and each refusal). Tests: suite section `c7_msi` (the EXE and the 32- and 64-bit DLL actions
+System log for each host and each refusal). The host has the service's environment, with the session 0 service logs its
+`WINEDEBUGLOG` too, so what an action prints goes into the service's log. Tests: suite section `c7_msi` (the EXE and the 32- and 64-bit DLL actions
 without impersonation as SYSTEM in session 0 with a deferred action's view, an impersonated one as the elevated user,
 the folder removed, the gate's refusals of a limited administrator and of a per-user request); `scripts/msisys_probe.c`.

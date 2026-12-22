@@ -5635,9 +5635,9 @@ MS="$ROOT/msi"; install -d -m 755 "$MS"
 echo hello > "$MS/hello.txt"; cp "$ROOT/probes/wexelevate_probe32.exe" "$MS/act.exe"
 cp "$ROOT/probes/msisys_probe32.dll" "$MS/act32.dll"; cp "$ROOT/probes/msisys_probe64.dll" "$MS/act64.dll"
 cp "$ROOT/probes/msisys_probe32.exe" "$MS/sh32.exe"
-mkmsi()   # name all-users(1|0) folder-id [guid-tag [wait-dir]]: SysDll64 holds in WAIT-DIR (msisys_probe.c)
-{
-    local name="$1" allusers="$2" dir="$3" tag="${4:-$2}" waitdir="${5:-}" prop=""
+mkmsi()   # name all-users(1|0) folder-id [guid-tag [wait-dir [function]]]: SysDll64 holds in WAIT-DIR; FUNCTION: one more
+{         # 32-bit SYSTEM action, the last one (msisys_probe.c)
+    local name="$1" allusers="$2" dir="$3" tag="${4:-$2}" waitdir="${5:-}" extra="${6:-}" prop=""
     [ "$allusers" = 1 ] && prop='<Property Id="ALLUSERS" Value="1"/>'
     cat > "$MS/$name.wxs" <<EOF
 <?xml version="1.0" encoding="utf-8"?>
@@ -5675,10 +5675,14 @@ EOF
             -q "INSERT INTO \`Property\` (\`Property\`, \`Value\`) VALUES ('$act', '$data')" \
             -q "INSERT INTO \`InstallExecuteSequence\` (\`Action\`, \`Condition\`, \`Sequence\`) VALUES ('$act', 'NOT Installed', $seq)"
     done <<'ACTIONS'
+RbDll32 3329 Dll32 4099
 SysDll32 3073 Dll32 4101
 SysDll64 3073 Dll64 4102
 ImpDll32 1025 Dll32 4103
+CmDll32 3585 Dll32 4105
 ACTIONS
+    [ -z "$extra" ] || msibuild "$MS/$name.msi" -q "INSERT INTO \`CustomAction\` (\`Action\`, \`Type\`, \`Source\`, \`Target\`) VALUES ('Extra', 3073, 'Dll32', '$extra')" \
+        -q "INSERT INTO \`InstallExecuteSequence\` (\`Action\`, \`Condition\`, \`Sequence\`) VALUES ('Extra', 'NOT Installed', 4110)"
     # a 32-bit EXE action without impersonation that starts a program through the shell, as Edge Update's /handoff
     # does (B108): continue (0x40), so the install goes on and the facts say what happened
     msibuild "$MS/$name.msi" -q "INSERT INTO \`CustomAction\` (\`Action\`, \`Type\`, \`Source\`, \`Target\`) VALUES ('SysShexec', 3138, 'ShBin', 'shexec C:\\windows\\system32\\cmd.exe \"/c exit 7\" $(winpath $EL/out.shexec)')" \
@@ -5693,6 +5697,9 @@ mkmsi machine 1 ProgramFilesFolder 1 "$MSW"
 mkmsi peruser 0 AppDataFolder
 mkmsi machinekill 1 ProgramFilesFolder 2 "$MSW/kill"
 mkmsi machinerestart 1 ProgramFilesFolder 3
+mkmsi machinefail 1 ProgramFilesFolder 4 "" Fail
+mkmsi machineinherit 1 ProgramFilesFolder 5 "" Inherit
+msi_is_system() { [ "$(el_fact "$1" done)" = 1 ] && [ "$(el_fact "$1" user)" = S-1-5-18 ] && [ "$(el_fact "$1" session)" = 0 ]; }
 msi_case()   # name msi action(approve|none) expected-result
 {
     local name="$1" pkg="$2" action="$3" expect="$4" shown
@@ -5772,6 +5779,22 @@ f="$EL/out.ImpDll32"
 ok c7_msi_impersonated_deferred_dll_runs_as_the_elevated_user
 ls "$M/drive_c/windows/Installer" 2>/dev/null | grep -q '^WexSys' && { ls -la "$M/drive_c/windows/Installer" >&2; fail "a SYSTEM host left its folder"; }
 ok c7_msi_system_host_removes_its_folder
+# the commit script's action ran as SYSTEM too; the rollback action did not run
+msi_is_system "$EL/out.CmDll32" && [ ! -e "$EL/out.RbDll32" ] || { cat "$EL/out.CmDll32" "$EL/out.RbDll32" >&2 || true; fail "the commit action did not run as SYSTEM, or a rollback action ran"; }
+ok c7_msi_commit_action_without_impersonation_runs_as_system
+# a failing action: the rollback action runs as SYSTEM in the same host, the commit action does not run
+msi_case c7_msi_failing_install machinefail approve 1603
+msi_is_system "$EL/out.RbDll32" && [ ! -e "$EL/out.CmDll32" ] || { cat "$EL/out.RbDll32" "$EL/out.CmDll32" >&2 || true; fail "the rollback action did not run as SYSTEM, or the commit action ran"; }
+ok c7_msi_rollback_action_without_impersonation_runs_as_system
+# an action leaves a program behind that it started with inheritable handles: the program does not hold the host's
+# connection, so the install ends at once (it waited 60 s for the host's end) and the next one gets a host
+T=$SECONDS
+msi_case c7_msi_inheriting_child machineinherit approve 0
+T=$((SECONDS - T))
+pgrep -u "$S0U" -x 'ping.exe|ping' >/dev/null || fail "the program that the action left behind is not there, so this proves nothing"
+[ $T -lt 40 ] || fail "an action's program with inherited handles held up the install: $T s"
+pkill -u "$S0U" -x 'ping.exe|ping' || true
+ok c7_msi_an_actions_child_does_not_hold_the_hosts_connection
 # the gate (WexMsiServer): only an elevated administrator's per-machine install gets a host
 out="$(wine_as "$ADM" "$ROOT/probes/msisys_probe64.exe" gate 64 1 2>&1 | tr -d '\r' || true)"   # a refusal may exit 1
 grep -q '^gate=5$' <<<"$out" || { echo "$out" >&2; fail "a limited administrator got a SYSTEM host"; }
@@ -5782,6 +5805,10 @@ ok c7_msi_gate_refuses_a_per_user_install
 msi_el_cmd c7_msi_gate_per_machine "$ADM" "$(winpath $ROOT/probes/msisys_probe64.exe) gate 64 1 > $(winpath $EL/gate1.txt)"
 grep -q '^gate=0' "$EL/gate1.txt" && grep -q '^host=ready' "$EL/gate1.txt" || { cat "$EL/gate1.txt" >&2; fail "an elevated per-machine request got no SYSTEM host"; }
 ok c7_msi_gate_starts_a_host_for_an_elevated_per_machine_install
+# an action's name that its audit event could not hold is malformed: the host ends, nothing runs; a long one that fits is taken
+msi_el_cmd c7_msi_long_name "$ADM" "$(winpath $ROOT/probes/msisys_probe64.exe) gate 64 1 256 > $(winpath $EL/name256.txt) & $(winpath $ROOT/probes/msisys_probe64.exe) gate 64 1 255 > $(winpath $EL/name255.txt)"
+grep -q '^name=ended' "$EL/name256.txt" && grep -q '^name=taken' "$EL/name255.txt" || { cat "$EL/name256.txt" "$EL/name255.txt" >&2; fail "the limit of an action's name"; }
+ok c7_msi_an_action_cannot_have_a_name_too_long_for_its_audit
 out="$(wine_as "$STD" "$ROOT/probes/msisys_probe64.exe" gate 64 1 2>&1 | tr -d '\r' || true)"
 grep -q '^gate=5$' <<<"$out" || { echo "$out" >&2; fail "a standard user got a SYSTEM host, or was not refused by the service"; }
 ok c7_msi_gate_refuses_a_standard_user
@@ -5819,6 +5846,9 @@ wait "$MSWP" || true
 f="$EL/out.SysDll64"
 [ ! -e "$f" ] || [ "$(el_fact "$f" user)" = S-1-5-18 ] || { cat "$f" >&2; fail "the action of an ended host ran as the user"; }
 ok c7_msi_install_fails_when_the_host_ends_mid_action
+# and what the SYSTEM actions did is undone: the rollback has a new host
+msi_is_system "$EL/out.RbDll32" || { cat "$EL/out.RbDll32" >&2 || true; fail "after the host ended, the rollback action did not run as SYSTEM"; }
+ok c7_msi_rollback_gets_a_new_host_after_the_host_ended
 # a stopped service on a machine with session 0 is never bypassed: the install fails and rolls back (1603), and no
 # action runs as the user (a session cannot start session 0's service: its service manager starts a local copy)
 msi_s0 sc stop wexmsiserver >/dev/null || true

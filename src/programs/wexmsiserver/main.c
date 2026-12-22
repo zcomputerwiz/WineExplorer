@@ -6,8 +6,8 @@
  * through the pipe bridge (the pipe is \\.\pipe\wexmsiserver here) when a deferred custom action without impersonation is
  * to run, and sends one request (wine/wex_msisys.h). The service:
  *   - checks the caller on that connection: the server's caller class must be an elevated administrator (the decision
- *     the event log and the accounts service use), the token's elevation must be full, and the request must say the
- *     install is per machine; anything else is refused with ERROR_ACCESS_DENIED, and msi runs the action as the user;
+ *     the event log and the accounts service use), and the request must say the install is per machine; anything
+ *     else is refused with ERROR_ACCESS_DENIED and logged, and the install fails: msi never runs the action as the user;
  *   - starts the host, msiexec -WexSysHost <handle> (32 or 64 bit as asked), as its own child: SYSTEM in session 0;
  *   - hands the host that connection, and only it (an inherited duplicate, the one handle the child inherits): the
  *     host's only client is the install that asked;
