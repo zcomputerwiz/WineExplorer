@@ -177,6 +177,22 @@ static BOOL CALLBACK add_window( HWND hwnd, LPARAM lparam )
     return TRUE;
 }
 
+/* The active window comes first, as in Windows' list. It need not be the topmost one: an activation doesn't always raise. */
+static void active_window_first(void)
+{
+    HWND active = GetForegroundWindow();
+    HICON icon;
+    int i;
+
+    for (i = 0; i < count && windows[i] != active; i++) ;
+    if (!i || i == count) return;
+    icon = icons[i];
+    memmove( windows + 1, windows, i * sizeof(*windows) );
+    memmove( icons + 1, icons, i * sizeof(*icons) );
+    windows[0] = active;
+    icons[0] = icon;
+}
+
 static void free_list(void)
 {
     while (count) if (icons[--count]) DestroyIcon( icons[count] );
@@ -353,6 +369,7 @@ static void open_switcher( BOOL backwards )
     if (!load_settings()) return;
     free_list();
     EnumWindows( add_window, 0 );
+    active_window_first();
     if (count < 2)
     {
         if (count) switch_to( windows[0] );
