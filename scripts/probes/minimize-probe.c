@@ -35,6 +35,8 @@
  * window's thread ends), full screen or not, in front or not; to compare, the same with DestroyWindow first. For 1.5 seconds
  * every change of the foreground window and of the taskbar's topmost style, the winevents and the shell hook are logged with
  * their time, then which program gets a key and what messages the next window got (BINT-57).
+ * Rows next (only with --next, 15 rows, about 75 seconds): the same for a window that is hidden, with a WS_EX_NOACTIVATE window
+ * next, and with a next window that hangs.
  * The probe creates all windows it acts on; of any other window it prints the class name only.
  *
  * Build it without a console (-mwindows): the console window of a console program is a window behind the test window, and
@@ -42,7 +44,7 @@
  * console minimized; each row lists the class of every visible window that is not the probe's.
  *   x86_64-w64-mingw32-gcc -O2 -mwindows -o minimize-probe.exe minimize-probe.c -luser32
  *
- * usage: minimize-probe.exe [--background | --from-minimized | --repeat-background-minimize | --tool | --left | --ended] [logfile]
+ * usage: minimize-probe.exe [--background | --from-minimized | --repeat-background-minimize | --tool | --left | --ended | --next] [logfile]
  *              only the rows of that group. The last one, which is not part of the full run, repeats the background SW_MINIMIZE
  *              row 20 times as the first rows of the process and 20 times after four others (about 2 minutes)
  *              --tool is not part of the full run either: 40 rows, about 3 minutes; nor are --left, 12 rows, and --ended, 19 rows, about 90 seconds
@@ -786,12 +788,15 @@ static void left_row( enum tool_action action, enum left_kind kind )
 }
 
 /* A program ends and leaves its windows to the system */
-enum end_action { END_TERMINATE, END_EXITPROCESS, END_THREAD, END_DESTROY };
-enum end_left { LEFT_WINDOW, LEFT_TWO, LEFT_TOOL_FIRST, LEFT_MINIMIZED, LEFT_NOTHING };
+enum end_action { END_TERMINATE, END_EXITPROCESS, END_THREAD, END_DESTROY, END_HIDE };
+enum end_left { LEFT_WINDOW, LEFT_TWO, LEFT_TOOL_FIRST, LEFT_MINIMIZED, LEFT_NOTHING, LEFT_NOACTIVATE_FIRST, LEFT_ONLY_NOACTIVATE, LEFT_HUNG };
 
-static const char * const end_names[] = { "TerminateProcess", "ExitProcess", "only the window's thread ends (ExitThread)", "DestroyWindow, then ExitProcess" };
+static const char * const end_names[] = { "TerminateProcess", "ExitProcess", "only the window's thread ends (ExitThread)", "DestroyWindow, then ExitProcess",
+                                          "ShowWindow( SW_HIDE )" };
 static const char * const end_left_names[] = { "another program's window", "windows of two other programs", "a tool window directly behind, then another program's window",
-                                               "another program's minimized window", "no other window" };
+                                               "another program's minimized window", "no other window",
+                                               "a WS_EX_NOACTIVATE window directly behind, then another program's window", "only a WS_EX_NOACTIVATE window",
+                                               "another program's window that hangs for 5 seconds" };
 
 /* in the helper programs: what a window got, as window properties that the probe reads */
 static void count_prop( HWND hwnd, const char *name )
@@ -813,7 +818,10 @@ static LRESULT WINAPI helper_proc( HWND hwnd, UINT msg, WPARAM wp, LPARAM lp )
         break;
     case WM_SETFOCUS:    count_prop( hwnd, "p_focus" ); break;
     case WM_KEYDOWN:     count_prop( hwnd, "p_key" ); break;
+    case WM_APP + 3:     Sleep( 5000 ); return 0;
+    case WM_APP + 2:     SetForegroundWindow( hwnd ); break;   /* its program has the foreground: it may */
     case WM_APP + 1:
+        if (wp == END_HIDE) { ShowWindow( hwnd, SW_HIDE ); return 0; }
         if (wp == END_DESTROY) DestroyWindow( hwnd );
         if (wp == END_THREAD) ExitThread( 0 );
         ExitProcess( 0 );
@@ -880,15 +888,16 @@ static void ended_row( enum end_action action, BOOL full, enum end_left left, BO
     step = "making the windows";
     out( "\n== ended: %s; a %s window, %s; left is %s\n", end_names[action], full ? "full-screen" : "ordinary",
          in_front ? "in front" : "not in front", end_left_names[left] );
-    if (left != LEFT_NOTHING && in_front)
+    if (left != LEFT_NOTHING && left != LEFT_ONLY_NOACTIVATE && in_front)
     {
         one = spawn_bg( "between" );
         w1 = wait_for_helper( "probe bg between" );
     }
-    if (left == LEFT_TWO || left == LEFT_TOOL_FIRST)
+    if (left == LEFT_TWO || left == LEFT_TOOL_FIRST || left == LEFT_NOACTIVATE_FIRST || left == LEFT_ONLY_NOACTIVATE)
     {
-        two = spawn_bg( left == LEFT_TWO ? "ordinary" : "tool" );
-        w2 = wait_for_helper( left == LEFT_TWO ? "probe bg ordinary" : "probe bg tool" );
+        two = spawn_bg( left == LEFT_TOOL_FIRST ? "tool" : "ordinary" );
+        w2 = wait_for_helper( left == LEFT_TOOL_FIRST ? "probe bg tool" : "probe bg ordinary" );
+        if (left != LEFT_TWO && left != LEFT_TOOL_FIRST) SetWindowLongW( w2, GWL_EXSTYLE, GetWindowLongW( w2, GWL_EXSTYLE ) | WS_EX_NOACTIVATE );
     }
     helper2 = one.hProcess;
     if (left == LEFT_MINIMIZED) ShowWindow( w1, SW_MINIMIZE );
@@ -905,6 +914,11 @@ static void ended_row( enum end_action action, BOOL full, enum end_left left, BO
         pump( 300 );
     }
     force_foreground( in_front ? end_victim : w1 );
+    if (own && in_front && GetForegroundWindow() == own)
+    {
+        PostMessageW( end_victim, WM_APP + 2, 0, 0 );
+        pump( 300 );
+    }
     /* from the top: the victim, the other thread's window of its process, w2, w1 */
     if (in_front && own) SetWindowPos( own, end_victim, 0, 0, 0, 0, flags );
     if (in_front && w2) SetWindowPos( w2, own ? own : end_victim, 0, 0, 0, 0, flags );
@@ -917,6 +931,7 @@ static void ended_row( enum end_action action, BOOL full, enum end_left left, BO
     end_clear( w1 ); end_clear( w2 ); end_clear( own );
     hook_count = 0;
 
+    if (left == LEFT_HUNG) { PostMessageW( w1, WM_APP + 3, 0, 0 ); Sleep( 200 ); }
     step = "ending the program";
     hook1 = SetWinEventHook( EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, NULL, end_event, 0, 0, WINEVENT_OUTOFCONTEXT );
     hook2 = SetWinEventHook( EVENT_OBJECT_DESTROY, EVENT_OBJECT_HIDE, NULL, end_event, 0, 0, WINEVENT_OUTOFCONTEXT );
@@ -949,7 +964,7 @@ static void ended_row( enum end_action action, BOOL full, enum end_left left, BO
     pump( 300 );
     out( "  after a key  foreground %s\n", title( GetForegroundWindow() ) );
     end_window_line( "the window \"between\"", w1 );
-    end_window_line( w2 && left == LEFT_TOOL_FIRST ? "the tool window" : "the window \"ordinary\"", w2 );
+    end_window_line( w2 && left == LEFT_TOOL_FIRST ? "the tool window" : left == LEFT_TWO ? "the window \"ordinary\"" : "the WS_EX_NOACTIVATE window", w2 );
     end_window_line( "the other thread's window", own );
 
     helper = helper2 = NULL;
@@ -967,7 +982,7 @@ int main( int argc, char **argv )
     typedef BOOL (WINAPI *register_fn)( HWND );
     register_fn register_shell_hook;
     const char *logname = "minimize-probe.log";
-    BOOL background_only = FALSE, from_minimized_only = FALSE, repeat_only = FALSE, tool_only = FALSE, left_only = FALSE, ended_only = FALSE;
+    BOOL background_only = FALSE, from_minimized_only = FALSE, repeat_only = FALSE, tool_only = FALSE, left_only = FALSE, ended_only = FALSE, rule_only = FALSE;
     int i;
 
     wc.lpfnWndProc = argc >= 3 && !strcmp( argv[1], "--bg" ) ? helper_proc : proc;
@@ -1023,6 +1038,12 @@ int main( int argc, char **argv )
     else if (argc >= 2 && !strcmp( argv[1], "--left" ))
     {
         left_only = TRUE;
+        argv++;
+        argc--;
+    }
+    else if (argc >= 2 && !strcmp( argv[1], "--next" ))
+    {
+        rule_only = TRUE;
         argv++;
         argc--;
     }
@@ -1096,6 +1117,23 @@ int main( int argc, char **argv )
         ended_row( END_THREAD, FALSE, LEFT_WINDOW, TRUE );
         ended_row( END_TERMINATE, FALSE, LEFT_WINDOW, FALSE );
         ended_row( END_THREAD, FALSE, LEFT_WINDOW, FALSE );
+        goto done;
+    }
+    if (rule_only)
+    {
+        static const enum end_action actions[] = { END_HIDE, END_DESTROY, END_TERMINATE };
+        static const enum end_left lefts[] = { LEFT_WINDOW, LEFT_TOOL_FIRST, LEFT_NOACTIVATE_FIRST, LEFT_ONLY_NOACTIVATE, LEFT_MINIMIZED, LEFT_NOTHING };
+        int j;
+
+        /* the first row of a run ended differently from the same row later (run m11, m12): it is repeated below */
+        ended_row( END_HIDE, FALSE, LEFT_WINDOW, TRUE );
+        for (i = 0; i < 3; i++)
+            for (j = 0; j < 6; j++)
+                if (i == 0 || lefts[j] == LEFT_NOACTIVATE_FIRST || lefts[j] == LEFT_ONLY_NOACTIVATE) ended_row( actions[i], FALSE, lefts[j], TRUE );
+        ended_row( END_HIDE, TRUE, LEFT_WINDOW, TRUE );
+        ended_row( END_HIDE, TRUE, LEFT_NOTHING, TRUE );
+        ended_row( END_TERMINATE, TRUE, LEFT_HUNG, TRUE );
+        ended_row( END_DESTROY, TRUE, LEFT_HUNG, TRUE );
         goto done;
     }
     if (background_only) goto background;
