@@ -31,6 +31,10 @@
  * window; the main window is minimized, hidden or destroyed, in the foreground and in a background thread, with and without
  * WS_EX_APPWINDOW on the tool window, and with the tool window behind or in front of the other program's (BINT-53).
  * Rows left (only with --left): the main window goes away and only a tool window, or no window, is left.
+ * Rows ended (only with --ended): a program ends without destroying its window (TerminateProcess, ExitProcess, or only the
+ * window's thread ends), full screen or not, in front or not; to compare, the same with DestroyWindow first. For 1.5 seconds
+ * every change of the foreground window and of the taskbar's topmost style, the winevents and the shell hook are logged with
+ * their time, then which program gets a key and what messages the next window got (BINT-57).
  * The probe creates all windows it acts on; of any other window it prints the class name only.
  *
  * Build it without a console (-mwindows): the console window of a console program is a window behind the test window, and
@@ -38,10 +42,10 @@
  * console minimized; each row lists the class of every visible window that is not the probe's.
  *   x86_64-w64-mingw32-gcc -O2 -mwindows -o minimize-probe.exe minimize-probe.c -luser32
  *
- * usage: minimize-probe.exe [--background | --from-minimized | --repeat-background-minimize | --tool | --left] [logfile]
+ * usage: minimize-probe.exe [--background | --from-minimized | --repeat-background-minimize | --tool | --left | --ended] [logfile]
  *              only the rows of that group. The last one, which is not part of the full run, repeats the background SW_MINIMIZE
  *              row 20 times as the first rows of the process and 20 times after four others (about 2 minutes)
- *              --tool is not part of the full run either: 40 rows, about 3 minutes; nor is --left, 12 rows
+ *              --tool is not part of the full run either: 40 rows, about 3 minutes; nor are --left, 12 rows, and --ended, 19 rows, about 90 seconds
  * A row that takes longer than 30 seconds, or a run longer than 5 minutes, ends the program with status 3; the last lines of the
  * log then say at which step it was and whether the thread was in a menu loop.
  *              (default minimize-probe.log, next to the program)
@@ -781,16 +785,192 @@ static void left_row( enum tool_action action, enum left_kind kind )
     hook_count = 0;
 }
 
+/* A program ends and leaves its windows to the system */
+enum end_action { END_TERMINATE, END_EXITPROCESS, END_THREAD, END_DESTROY };
+enum end_left { LEFT_WINDOW, LEFT_TWO, LEFT_TOOL_FIRST, LEFT_MINIMIZED, LEFT_NOTHING };
+
+static const char * const end_names[] = { "TerminateProcess", "ExitProcess", "only the window's thread ends (ExitThread)", "DestroyWindow, then ExitProcess" };
+static const char * const end_left_names[] = { "another program's window", "windows of two other programs", "a tool window directly behind, then another program's window",
+                                               "another program's minimized window", "no other window" };
+
+/* in the helper programs: what a window got, as window properties that the probe reads */
+static void count_prop( HWND hwnd, const char *name )
+{
+    SetPropA( hwnd, name, (HANDLE)((INT_PTR)GetPropA( hwnd, name ) + 1) );
+}
+
+static LRESULT WINAPI helper_proc( HWND hwnd, UINT msg, WPARAM wp, LPARAM lp )
+{
+    switch (msg)
+    {
+    case WM_ACTIVATEAPP: if (wp) count_prop( hwnd, "p_app" ); break;
+    case WM_NCACTIVATE:  if (wp) count_prop( hwnd, "p_nc" ); break;
+    case WM_ACTIVATE:
+        if (!LOWORD( wp )) break;
+        count_prop( hwnd, "p_act" );
+        SetPropA( hwnd, "p_actwp", (HANDLE)(INT_PTR)wp );
+        SetPropA( hwnd, "p_actlp", (HANDLE)lp );
+        break;
+    case WM_SETFOCUS:    count_prop( hwnd, "p_focus" ); break;
+    case WM_KEYDOWN:     count_prop( hwnd, "p_key" ); break;
+    case WM_APP + 1:
+        if (wp == END_DESTROY) DestroyWindow( hwnd );
+        if (wp == END_THREAD) ExitThread( 0 );
+        ExitProcess( 0 );
+    }
+    return DefWindowProcW( hwnd, msg, wp, lp );
+}
+
+static DWORD WINAPI victim_thread( void *full )
+{
+    MSG msg;
+
+    if (full) make_window( "probe victim", WS_POPUP | WS_VISIBLE, 0, NULL, 0, 0, GetSystemMetrics( SM_CXSCREEN ), GetSystemMetrics( SM_CYSCREEN ) );
+    else make_window( "probe victim", WS_OVERLAPPEDWINDOW | WS_VISIBLE, 0, NULL, 120, 120, 500, 350 );
+    while (GetMessageW( &msg, NULL, 0, 0 ) > 0) { TranslateMessage( &msg ); DispatchMessageW( &msg ); }
+    return 0;
+}
+
+static LARGE_INTEGER end_start;
+
+static double end_ms(void)
+{
+    LARGE_INTEGER now, freq;
+    QueryPerformanceCounter( &now );
+    QueryPerformanceFrequency( &freq );
+    return (now.QuadPart - end_start.QuadPart) * 1000.0 / freq.QuadPart;
+}
+
+static HWND end_victim;
+
+static void CALLBACK end_event( HWINEVENTHOOK hook, DWORD event, HWND hwnd, LONG object, LONG child, DWORD thread, DWORD time )
+{
+    if (event == EVENT_SYSTEM_FOREGROUND) out( "    %7.1f ms winevent EVENT_SYSTEM_FOREGROUND %s\n", end_ms(), title( hwnd ) );
+    else if (object == OBJID_WINDOW && child == CHILDID_SELF && hwnd == end_victim)
+        out( "    %7.1f ms winevent %s of the victim's window\n", end_ms(), event == EVENT_OBJECT_DESTROY ? "EVENT_OBJECT_DESTROY" : "EVENT_OBJECT_HIDE" );
+}
+
+static void end_window_line( const char *name, HWND hwnd )
+{
+    if (!IsWindow( hwnd )) return;
+    out( "    %s got: WM_ACTIVATEAPP %d, WM_NCACTIVATE %d, WM_ACTIVATE %d (last wparam %#llx, lparam %#llx), WM_SETFOCUS %d, WM_KEYDOWN %d\n", name,
+         (int)(INT_PTR)GetPropA( hwnd, "p_app" ), (int)(INT_PTR)GetPropA( hwnd, "p_nc" ), (int)(INT_PTR)GetPropA( hwnd, "p_act" ),
+         (unsigned long long)(ULONG_PTR)GetPropA( hwnd, "p_actwp" ), (unsigned long long)(ULONG_PTR)GetPropA( hwnd, "p_actlp" ),
+         (int)(INT_PTR)GetPropA( hwnd, "p_focus" ), (int)(INT_PTR)GetPropA( hwnd, "p_key" ) );
+}
+
+static void end_clear( HWND hwnd )
+{
+    static const char * const names[] = { "p_app", "p_nc", "p_act", "p_actwp", "p_actlp", "p_focus", "p_key" };
+    int i;
+    for (i = 0; hwnd && i < 7; i++) RemovePropA( hwnd, names[i] );
+}
+
+static void ended_row( enum end_action action, BOOL full, enum end_left left, BOOL in_front )
+{
+    UINT flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE;
+    PROCESS_INFORMATION one = { 0 }, two = { 0 }, victim;
+    HWND w1 = 0, w2 = 0, own = 0, fg, last_fg = (HWND)1, tray = FindWindowW( L"Shell_TrayWnd", NULL );
+    LONG top, last_top = -1;
+    HWINEVENTHOOK hook1, hook2;
+    INPUT key[2] = { { INPUT_KEYBOARD }, { INPUT_KEYBOARD } };
+    int i;
+
+    row_start = GetTickCount();
+    step = "making the windows";
+    out( "\n== ended: %s; a %s window, %s; left is %s\n", end_names[action], full ? "full-screen" : "ordinary",
+         in_front ? "in front" : "not in front", end_left_names[left] );
+    if (left != LEFT_NOTHING && in_front)
+    {
+        one = spawn_bg( "between" );
+        w1 = wait_for_helper( "probe bg between" );
+    }
+    if (left == LEFT_TWO || left == LEFT_TOOL_FIRST)
+    {
+        two = spawn_bg( left == LEFT_TWO ? "ordinary" : "tool" );
+        w2 = wait_for_helper( left == LEFT_TWO ? "probe bg ordinary" : "probe bg tool" );
+    }
+    helper2 = one.hProcess;
+    if (left == LEFT_MINIMIZED) ShowWindow( w1, SW_MINIMIZE );
+    victim = spawn_bg( action == END_THREAD ? (full ? "victim-full-threads" : "victim-threads") : full ? "victim-full" : "victim" );
+    end_victim = wait_for_helper( "probe victim" );
+    if (action == END_THREAD) own = wait_for_helper( "probe victim's other thread" );
+    pump( 300 );
+    if (!in_front)   /* started last, so that it may take the foreground */
+    {
+        one = spawn_bg( "between" );
+        w1 = wait_for_helper( "probe bg between" );
+        helper = victim.hProcess;
+        helper2 = one.hProcess;
+        pump( 300 );
+    }
+    force_foreground( in_front ? end_victim : w1 );
+    /* from the top: the victim, the other thread's window of its process, w2, w1 */
+    if (in_front && own) SetWindowPos( own, end_victim, 0, 0, 0, 0, flags );
+    if (in_front && w2) SetWindowPos( w2, own ? own : end_victim, 0, 0, 0, 0, flags );
+    if (in_front && w1 && left != LEFT_MINIMIZED) SetWindowPos( w1, w2 ? w2 : own ? own : end_victim, 0, 0, 0, 0, flags );
+    pump( 500 );
+    list_windows();
+    probe_z_order( "before" );
+    out( "  %-12s foreground %s, taskbar %s\n", "before", title( GetForegroundWindow() ), GetWindowLongW( tray, GWL_EXSTYLE ) & WS_EX_TOPMOST ? "topmost" : "not topmost" );
+    if (GetForegroundWindow() != (in_front ? end_victim : w1)) out( "  NOTE: another window is the foreground window; the row is not valid\n" );
+    end_clear( w1 ); end_clear( w2 ); end_clear( own );
+    hook_count = 0;
+
+    step = "ending the program";
+    hook1 = SetWinEventHook( EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, NULL, end_event, 0, 0, WINEVENT_OUTOFCONTEXT );
+    hook2 = SetWinEventHook( EVENT_OBJECT_DESTROY, EVENT_OBJECT_HIDE, NULL, end_event, 0, 0, WINEVENT_OUTOFCONTEXT );
+    QueryPerformanceCounter( &end_start );
+    {
+        DWORD start_tick = GetTickCount();
+        if (action == END_TERMINATE) TerminateProcess( victim.hProcess, 1 );
+        else PostMessageW( end_victim, WM_APP + 1, action, 0 );
+        while (end_ms() < 1500)
+        {
+            fg = GetForegroundWindow();
+            top = GetWindowLongW( tray, GWL_EXSTYLE ) & WS_EX_TOPMOST;
+            if (fg != last_fg) out( "    %7.1f ms foreground %s\n", end_ms(), title( fg ) );
+            if (top != last_top) out( "    %7.1f ms taskbar %s\n", end_ms(), top ? "topmost" : "not topmost" );
+            last_fg = fg;
+            last_top = top;
+            pump( 1 );
+        }
+        for (i = 0; i < hook_count; i++)
+            out( "    %4lu ms (tick) shell hook %#llx %s\n", hooks[i].tick - start_tick, (unsigned long long)hooks[i].code, title( (HWND)hooks[i].lp ) );
+    }
+    UnhookWinEvent( hook1 );
+    UnhookWinEvent( hook2 );
+    out( "  %-12s victim's window %s, its process %s\n", "1.5 s later", IsWindow( end_victim ) ? "still exists" : "is gone",
+         WaitForSingleObject( victim.hProcess, 0 ) ? "runs" : "has ended" );
+    probe_z_order( "1.5 s later" );
+    key[0].ki.wVk = key[1].ki.wVk = 0xe8;   /* an unassigned key */
+    key[1].ki.dwFlags = KEYEVENTF_KEYUP;
+    SendInput( 2, key, sizeof(INPUT) );
+    pump( 300 );
+    out( "  after a key  foreground %s\n", title( GetForegroundWindow() ) );
+    end_window_line( "the window \"between\"", w1 );
+    end_window_line( w2 && left == LEFT_TOOL_FIRST ? "the tool window" : "the window \"ordinary\"", w2 );
+    end_window_line( "the other thread's window", own );
+
+    helper = helper2 = NULL;
+    end_helper( &victim );
+    end_helper( &two );
+    end_helper( &one );
+    end_victim = 0;
+    pump( 300 );
+    hook_count = 0;
+}
+
 int main( int argc, char **argv )
 {
     WNDCLASSW wc = { 0 };
     typedef BOOL (WINAPI *register_fn)( HWND );
     register_fn register_shell_hook;
     const char *logname = "minimize-probe.log";
-    BOOL background_only = FALSE, from_minimized_only = FALSE, repeat_only = FALSE, tool_only = FALSE, left_only = FALSE;
+    BOOL background_only = FALSE, from_minimized_only = FALSE, repeat_only = FALSE, tool_only = FALSE, left_only = FALSE, ended_only = FALSE;
     int i;
 
-    wc.lpfnWndProc = proc;
+    wc.lpfnWndProc = argc >= 3 && !strcmp( argv[1], "--bg" ) ? helper_proc : proc;
     wc.hInstance = GetModuleHandleW( NULL );
     wc.lpszClassName = L"minprobe";
     wc.hbrBackground = (HBRUSH)(COLOR_WINDOW + 1);
@@ -800,7 +980,18 @@ int main( int argc, char **argv )
     {
         BOOL tool = !strcmp( argv[2], "tool" );
         MSG msg;
-        make_window( tool ? "probe bg tool" : !strcmp( argv[2], "between" ) ? "probe bg between" : "probe bg ordinary", tool ? WS_POPUP | WS_CAPTION | WS_VISIBLE : WS_OVERLAPPEDWINDOW | WS_VISIBLE,
+        if (!strncmp( argv[2], "victim", 6 ))
+        {
+            BOOL threads = !!strstr( argv[2], "threads" );
+            HANDLE thread = CreateThread( NULL, 0, victim_thread, (void *)(INT_PTR)!!strstr( argv[2], "full" ), 0, NULL );
+            if (!threads)
+            {
+                WaitForSingleObject( thread, INFINITE );
+                return 0;
+            }
+            make_window( "probe victim's other thread", WS_OVERLAPPEDWINDOW | WS_VISIBLE, 0, NULL, 700, 120, 400, 300 );
+        }
+        else make_window( tool ? "probe bg tool" : !strcmp( argv[2], "between" ) ? "probe bg between" : "probe bg ordinary", tool ? WS_POPUP | WS_CAPTION | WS_VISIBLE : WS_OVERLAPPEDWINDOW | WS_VISIBLE,
                      tool ? WS_EX_TOOLWINDOW : 0, NULL, 300, 200, 500, 350 );
         while (GetMessageW( &msg, NULL, 0, 0 ) > 0) { TranslateMessage( &msg ); DispatchMessageW( &msg ); }
         return 0;
@@ -832,6 +1023,12 @@ int main( int argc, char **argv )
     else if (argc >= 2 && !strcmp( argv[1], "--left" ))
     {
         left_only = TRUE;
+        argv++;
+        argc--;
+    }
+    else if (argc >= 2 && !strcmp( argv[1], "--ended" ))
+    {
+        ended_only = TRUE;
         argv++;
         argc--;
     }
@@ -878,6 +1075,27 @@ int main( int argc, char **argv )
             left_row( TOOL_HIDE, i );
             left_row( TOOL_DESTROY, i );
         }
+        goto done;
+    }
+    if (ended_only)
+    {
+        for (i = 0; i < 3; i++) ended_row( END_TERMINATE, TRUE, LEFT_WINDOW, TRUE );
+        ended_row( END_EXITPROCESS, TRUE, LEFT_WINDOW, TRUE );
+        ended_row( END_DESTROY, TRUE, LEFT_WINDOW, TRUE );
+        ended_row( END_TERMINATE, FALSE, LEFT_WINDOW, TRUE );
+        ended_row( END_TERMINATE, TRUE, LEFT_TWO, TRUE );
+        ended_row( END_TERMINATE, TRUE, LEFT_TOOL_FIRST, TRUE );
+        ended_row( END_DESTROY, TRUE, LEFT_TOOL_FIRST, TRUE );
+        ended_row( END_TERMINATE, TRUE, LEFT_MINIMIZED, TRUE );
+        ended_row( END_DESTROY, TRUE, LEFT_MINIMIZED, TRUE );
+        ended_row( END_TERMINATE, TRUE, LEFT_NOTHING, TRUE );
+        ended_row( END_EXITPROCESS, TRUE, LEFT_NOTHING, TRUE );
+        ended_row( END_DESTROY, TRUE, LEFT_NOTHING, TRUE );
+        ended_row( END_TERMINATE, FALSE, LEFT_NOTHING, TRUE );
+        ended_row( END_THREAD, TRUE, LEFT_WINDOW, TRUE );
+        ended_row( END_THREAD, FALSE, LEFT_WINDOW, TRUE );
+        ended_row( END_TERMINATE, FALSE, LEFT_WINDOW, FALSE );
+        ended_row( END_THREAD, FALSE, LEFT_WINDOW, FALSE );
         goto done;
     }
     if (background_only) goto background;
