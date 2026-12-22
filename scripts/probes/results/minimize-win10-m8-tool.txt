@@ -1,0 +1,363 @@
+minimize probe; windows build: shell hook message 49192
+
+== tool-window: ShowWindow SW_MINIMIZE of the main window, in the foreground; the tool window without WS_EX_APPWINDOW, behind another program's window
+  before       z-order from the top: 000000000003002a "own main" 000000000002029c "probe bg between" 00000000000202f8 "own tool"
+  before       foreground 000000000003002a "own main" | the thread's active 000000000003002a "own main" | focus 000000000003002a "own main"
+  on return    foreground 000000000002029c "probe bg between" | the thread's active 0 | focus 0
+  500 ms later foreground 000000000002029c "probe bg between" | the thread's active 0 | focus 0
+  500 ms later z-order from the top: 000000000002029c "probe bg between" 00000000000202f8 "own tool" 000000000003002a "own main" (minimized)
+       1 WM_WINDOWPOSCHANGING to 000000000003002a "own main" wparam 0 flags 0x8170, active then 000000000003002a "own main"
+       2 WM_SIZE              to 000000000003002a "own main" wparam 0x1 lparam 0, active then 000000000003002a "own main"
+       3 WM_NCACTIVATE        to 000000000003002a "own main" wparam 0 lparam 0, active then 000000000003002a "own main"
+       4 WM_ACTIVATE          to 000000000003002a "own main" wparam 0x200000 lparam 0, active then 000000000003002a "own main"
+
+== tool-window: ShowWindow SW_MINIMIZE of the main window, in a thread that is not the foreground one; the tool window without WS_EX_APPWINDOW, behind another program's window
+  before       z-order from the top: 00000000000302f8 "probe bg ordinary" 0000000000040066 "own main" 000000000004017c "probe bg between" 0000000000020196 "own tool"
+  before       foreground 00000000000302f8 "probe bg ordinary" | the thread's active 0000000000040066 "own main" | focus 0000000000040066 "own main"
+  on return    foreground 00000000000302f8 "probe bg ordinary" | the thread's active 0000000000040066 "own main" | focus 0
+  500 ms later foreground 00000000000302f8 "probe bg ordinary" | the thread's active 0000000000040066 "own main" | focus 0
+  500 ms later z-order from the top: 00000000000302f8 "probe bg ordinary" 000000000004017c "probe bg between" 0000000000020196 "own tool" 0000000000040066 "own main" (minimized)
+       1 WM_WINDOWPOSCHANGING to 0000000000040066 "own main" wparam 0 flags 0x8170, active then 0000000000040066 "own main"
+       2 WM_SIZE              to 0000000000040066 "own main" wparam 0x1 lparam 0, active then 0000000000040066 "own main"
+
+== tool-window: ShowWindow SW_MINIMIZE of the main window, in the foreground; the tool window with WS_EX_APPWINDOW, behind another program's window
+  before       z-order from the top: 000000000005002a "own main" 000000000005017c "probe bg between" 00000000000401bc "own tool"
+  before       foreground 000000000005002a "own main" | the thread's active 000000000005002a "own main" | focus 000000000005002a "own main"
+  on return    foreground 000000000005017c "probe bg between" | the thread's active 0 | focus 0
+  500 ms later foreground 000000000005017c "probe bg between" | the thread's active 0 | focus 0
+  500 ms later z-order from the top: 000000000005017c "probe bg between" 00000000000401bc "own tool" 000000000005002a "own main" (minimized)
+       1 WM_WINDOWPOSCHANGING to 000000000005002a "own main" wparam 0 flags 0x8170, active then 000000000005002a "own main"
+       2 WM_SIZE              to 000000000005002a "own main" wparam 0x1 lparam 0, active then 000000000005002a "own main"
+       3 WM_NCACTIVATE        to 000000000005002a "own main" wparam 0 lparam 0, active then 000000000005002a "own main"
+       4 WM_ACTIVATE          to 000000000005002a "own main" wparam 0x200000 lparam 0, active then 000000000005002a "own main"
+
+== tool-window: ShowWindow SW_MINIMIZE of the main window, in a thread that is not the foreground one; the tool window with WS_EX_APPWINDOW, behind another program's window
+  before       z-order from the top: 00000000000202fe "probe bg ordinary" 0000000000010344 "own main" 00000000000502fa "probe bg between" 00000000000501ac "own tool"
+  before       foreground 00000000000202fe "probe bg ordinary" | the thread's active 0000000000010344 "own main" | focus 0000000000010344 "own main"
+  on return    foreground 00000000000202fe "probe bg ordinary" | the thread's active 0000000000010344 "own main" | focus 0
+  500 ms later foreground 00000000000202fe "probe bg ordinary" | the thread's active 0000000000010344 "own main" | focus 0
+  500 ms later z-order from the top: 00000000000202fe "probe bg ordinary" 00000000000502fa "probe bg between" 00000000000501ac "own tool" 0000000000010344 "own main" (minimized)
+       1 WM_WINDOWPOSCHANGING to 0000000000010344 "own main" wparam 0 flags 0x8170, active then 0000000000010344 "own main"
+       2 WM_SIZE              to 0000000000010344 "own main" wparam 0x1 lparam 0, active then 0000000000010344 "own main"
+
+== tool-window: ShowWindow SW_MINIMIZE of the main window, in the foreground; the tool window without WS_EX_APPWINDOW, directly behind the main window
+  before       z-order from the top: 000000000007002a "own main" 00000000000401a8 "own tool" 0000000000070334 "probe bg between"
+  before       foreground 000000000007002a "own main" | the thread's active 000000000007002a "own main" | focus 000000000007002a "own main"
+  on return    foreground 0000000000070334 "probe bg between" | the thread's active 0 | focus 0
+  500 ms later foreground 0000000000070334 "probe bg between" | the thread's active 0 | focus 0
+  500 ms later z-order from the top: 0000000000070334 "probe bg between" 00000000000401a8 "own tool" 000000000007002a "own main" (minimized)
+       1 WM_WINDOWPOSCHANGING to 000000000007002a "own main" wparam 0 flags 0x8170, active then 000000000007002a "own main"
+       2 WM_SIZE              to 000000000007002a "own main" wparam 0x1 lparam 0, active then 000000000007002a "own main"
+       3 WM_NCACTIVATE        to 000000000007002a "own main" wparam 0 lparam 0, active then 000000000007002a "own main"
+       4 WM_ACTIVATE          to 000000000007002a "own main" wparam 0x200000 lparam 0, active then 000000000007002a "own main"
+
+== tool-window: ShowWindow SW_MINIMIZE of the main window, in a thread that is not the foreground one; the tool window without WS_EX_APPWINDOW, directly behind the main window
+  before       z-order from the top: 0000000000080334 "probe bg ordinary" 0000000000050052 "own main" 000000000008003e "own tool" 000000000004033c "probe bg between"
+  before       foreground 0000000000080334 "probe bg ordinary" | the thread's active 0000000000050052 "own main" | focus 0000000000050052 "own main"
+  on return    foreground 0000000000080334 "probe bg ordinary" | the thread's active 0000000000050052 "own main" | focus 0
+  500 ms later foreground 0000000000080334 "probe bg ordinary" | the thread's active 0000000000050052 "own main" | focus 0
+  500 ms later z-order from the top: 0000000000080334 "probe bg ordinary" 000000000008003e "own tool" 000000000004033c "probe bg between" 0000000000050052 "own main" (minimized)
+       1 WM_WINDOWPOSCHANGING to 0000000000050052 "own main" wparam 0 flags 0x8170, active then 0000000000050052 "own main"
+       2 WM_SIZE              to 0000000000050052 "own main" wparam 0x1 lparam 0, active then 0000000000050052 "own main"
+
+== tool-window: ShowWindow SW_MINIMIZE of the main window, in the foreground; the tool window with WS_EX_APPWINDOW, directly behind the main window
+  before       z-order from the top: 0000000000090334 "own main" 000000000005033c "own tool" 000000000003035e "probe bg between"
+  before       foreground 0000000000090334 "own main" | the thread's active 0000000000090334 "own main" | focus 0000000000090334 "own main"
+  on return    foreground 000000000003035e "probe bg between" | the thread's active 0 | focus 0
+  500 ms later foreground 000000000003035e "probe bg between" | the thread's active 0 | focus 0
+  500 ms later z-order from the top: 000000000003035e "probe bg between" 000000000005033c "own tool" 0000000000090334 "own main" (minimized)
+       1 WM_WINDOWPOSCHANGING to 0000000000090334 "own main" wparam 0 flags 0x8170, active then 0000000000090334 "own main"
+       2 WM_SIZE              to 0000000000090334 "own main" wparam 0x1 lparam 0, active then 0000000000090334 "own main"
+       3 WM_NCACTIVATE        to 0000000000090334 "own main" wparam 0 lparam 0, active then 0000000000090334 "own main"
+       4 WM_ACTIVATE          to 0000000000090334 "own main" wparam 0x200000 lparam 0, active then 0000000000090334 "own main"
+
+== tool-window: ShowWindow SW_MINIMIZE of the main window, in a thread that is not the foreground one; the tool window with WS_EX_APPWINDOW, directly behind the main window
+  before       z-order from the top: 00000000000500be "probe bg ordinary" 000000000009003e "own main" 00000000000a0334 "own tool" 00000000000600c0 "probe bg between"
+  before       foreground 00000000000500be "probe bg ordinary" | the thread's active 000000000009003e "own main" | focus 000000000009003e "own main"
+  on return    foreground 00000000000500be "probe bg ordinary" | the thread's active 000000000009003e "own main" | focus 0
+  500 ms later foreground 00000000000500be "probe bg ordinary" | the thread's active 000000000009003e "own main" | focus 0
+  500 ms later z-order from the top: 00000000000500be "probe bg ordinary" 00000000000a0334 "own tool" 00000000000600c0 "probe bg between" 000000000009003e "own main" (minimized)
+       1 WM_WINDOWPOSCHANGING to 000000000009003e "own main" wparam 0 flags 0x8170, active then 000000000009003e "own main"
+       2 WM_SIZE              to 000000000009003e "own main" wparam 0x1 lparam 0, active then 000000000009003e "own main"
+
+== tool-window: ShowWindow SW_HIDE of the main window, in the foreground; the tool window without WS_EX_APPWINDOW, behind another program's window
+  before       z-order from the top: 00000000000b02a2 "own main" 00000000000700c0 "probe bg between" 00000000000a005e "own tool"
+  before       foreground 00000000000b02a2 "own main" | the thread's active 00000000000b02a2 "own main" | focus 00000000000b02a2 "own main"
+  on return    foreground 00000000000700c0 "probe bg between" | the thread's active 0 | focus 0
+  500 ms later foreground 00000000000700c0 "probe bg between" | the thread's active 0 | focus 0
+  500 ms later z-order from the top: 00000000000700c0 "probe bg between" 00000000000a005e "own tool"
+       1 WM_SHOWWINDOW        to 00000000000b02a2 "own main" wparam 0 lparam 0, active then 00000000000b02a2 "own main"
+       2 WM_WINDOWPOSCHANGING to 00000000000b02a2 "own main" wparam 0 flags 0x83, active then 00000000000b02a2 "own main"
+       3 WM_NCACTIVATE        to 00000000000b02a2 "own main" wparam 0 lparam 0, active then 00000000000b02a2 "own main"
+       4 WM_ACTIVATE          to 00000000000b02a2 "own main" wparam 0 lparam 0, active then 00000000000b02a2 "own main"
+
+== tool-window: ShowWindow SW_HIDE of the main window, in a thread that is not the foreground one; the tool window without WS_EX_APPWINDOW, behind another program's window
+  before       z-order from the top: 00000000000c0334 "probe bg ordinary" 0000000000060340 "own main" 00000000000800c0 "probe bg between" 00000000000c02a2 "own tool"
+  before       foreground 00000000000c0334 "probe bg ordinary" | the thread's active 0000000000060340 "own main" | focus 0000000000060340 "own main"
+  on return    foreground 00000000000c0334 "probe bg ordinary" | the thread's active 0000000000060340 "own main" | focus 0
+  500 ms later foreground 00000000000c0334 "probe bg ordinary" | the thread's active 0000000000060340 "own main" | focus 0
+  500 ms later z-order from the top: 00000000000c0334 "probe bg ordinary" 00000000000800c0 "probe bg between" 00000000000c02a2 "own tool"
+       1 WM_SHOWWINDOW        to 0000000000060340 "own main" wparam 0 lparam 0, active then 0000000000060340 "own main"
+       2 WM_WINDOWPOSCHANGING to 0000000000060340 "own main" wparam 0 flags 0x83, active then 0000000000060340 "own main"
+
+== tool-window: ShowWindow SW_HIDE of the main window, in the foreground; the tool window with WS_EX_APPWINDOW, behind another program's window
+  before       z-order from the top: 000000000009033c "own main" 00000000000900c0 "probe bg between" 00000000000800be "own tool"
+  before       foreground 000000000009033c "own main" | the thread's active 000000000009033c "own main" | focus 000000000009033c "own main"
+  on return    foreground 00000000000900c0 "probe bg between" | the thread's active 0 | focus 0
+  500 ms later foreground 00000000000900c0 "probe bg between" | the thread's active 0 | focus 0
+  500 ms later z-order from the top: 00000000000900c0 "probe bg between" 00000000000800be "own tool"
+       1 WM_SHOWWINDOW        to 000000000009033c "own main" wparam 0 lparam 0, active then 000000000009033c "own main"
+       2 WM_WINDOWPOSCHANGING to 000000000009033c "own main" wparam 0 flags 0x83, active then 000000000009033c "own main"
+       3 WM_NCACTIVATE        to 000000000009033c "own main" wparam 0 lparam 0, active then 000000000009033c "own main"
+       4 WM_ACTIVATE          to 000000000009033c "own main" wparam 0 lparam 0, active then 000000000009033c "own main"
+
+== tool-window: ShowWindow SW_HIDE of the main window, in a thread that is not the foreground one; the tool window with WS_EX_APPWINDOW, behind another program's window
+  before       z-order from the top: 00000000000900be "probe bg ordinary" 00000000000a003e "own main" 00000000000a00c0 "probe bg between" 00000000000a02f8 "own tool"
+  before       foreground 00000000000900be "probe bg ordinary" | the thread's active 00000000000a003e "own main" | focus 00000000000a003e "own main"
+  on return    foreground 00000000000900be "probe bg ordinary" | the thread's active 00000000000a003e "own main" | focus 0
+  500 ms later foreground 00000000000900be "probe bg ordinary" | the thread's active 00000000000a003e "own main" | focus 0
+  500 ms later z-order from the top: 00000000000900be "probe bg ordinary" 00000000000a00c0 "probe bg between" 00000000000a02f8 "own tool"
+       1 WM_SHOWWINDOW        to 00000000000a003e "own main" wparam 0 lparam 0, active then 00000000000a003e "own main"
+       2 WM_WINDOWPOSCHANGING to 00000000000a003e "own main" wparam 0 flags 0x83, active then 00000000000a003e "own main"
+
+== tool-window: ShowWindow SW_HIDE of the main window, in the foreground; the tool window without WS_EX_APPWINDOW, directly behind the main window
+  before       z-order from the top: 00000000000b033c "own main" 00000000000e005e "own tool" 00000000000b00c0 "probe bg between"
+  before       foreground 00000000000b033c "own main" | the thread's active 00000000000b033c "own main" | focus 00000000000b033c "own main"
+  on return    foreground 00000000000b00c0 "probe bg between" | the thread's active 0 | focus 0
+  500 ms later foreground 00000000000b00c0 "probe bg between" | the thread's active 0 | focus 0
+  500 ms later z-order from the top: 00000000000b00c0 "probe bg between" 00000000000e005e "own tool"
+       1 WM_SHOWWINDOW        to 00000000000b033c "own main" wparam 0 lparam 0, active then 00000000000b033c "own main"
+       2 WM_WINDOWPOSCHANGING to 00000000000b033c "own main" wparam 0 flags 0x83, active then 00000000000b033c "own main"
+       3 WM_NCACTIVATE        to 00000000000b033c "own main" wparam 0 lparam 0, active then 00000000000b033c "own main"
+       4 WM_ACTIVATE          to 00000000000b033c "own main" wparam 0 lparam 0, active then 00000000000b033c "own main"
+
+== tool-window: ShowWindow SW_HIDE of the main window, in a thread that is not the foreground one; the tool window without WS_EX_APPWINDOW, directly behind the main window
+  before       z-order from the top: 00000000000c02f8 "probe bg ordinary" 0000000000080340 "own main" 00000000000c033c "own tool" 00000000000c00c0 "probe bg between"
+  before       foreground 00000000000c02f8 "probe bg ordinary" | the thread's active 0000000000080340 "own main" | focus 0000000000080340 "own main"
+  on return    foreground 00000000000c02f8 "probe bg ordinary" | the thread's active 0000000000080340 "own main" | focus 0
+  500 ms later foreground 00000000000c02f8 "probe bg ordinary" | the thread's active 0000000000080340 "own main" | focus 0
+  500 ms later z-order from the top: 00000000000c02f8 "probe bg ordinary" 00000000000c033c "own tool" 00000000000c00c0 "probe bg between"
+       1 WM_SHOWWINDOW        to 0000000000080340 "own main" wparam 0 lparam 0, active then 0000000000080340 "own main"
+       2 WM_WINDOWPOSCHANGING to 0000000000080340 "own main" wparam 0 flags 0x83, active then 0000000000080340 "own main"
+
+== tool-window: ShowWindow SW_HIDE of the main window, in the foreground; the tool window with WS_EX_APPWINDOW, directly behind the main window
+  before       z-order from the top: 0000000000120334 "own main" 00000000000c00be "own tool" 00000000000d00c0 "probe bg between"
+  before       foreground 0000000000120334 "own main" | the thread's active 0000000000120334 "own main" | focus 0000000000120334 "own main"
+  on return    foreground 00000000000d00c0 "probe bg between" | the thread's active 0 | focus 0
+  500 ms later foreground 00000000000d00c0 "probe bg between" | the thread's active 0 | focus 0
+  500 ms later z-order from the top: 00000000000d00c0 "probe bg between" 00000000000c00be "own tool"
+       1 WM_SHOWWINDOW        to 0000000000120334 "own main" wparam 0 lparam 0, active then 0000000000120334 "own main"
+       2 WM_WINDOWPOSCHANGING to 0000000000120334 "own main" wparam 0 flags 0x83, active then 0000000000120334 "own main"
+       3 WM_NCACTIVATE        to 0000000000120334 "own main" wparam 0 lparam 0, active then 0000000000120334 "own main"
+       4 WM_ACTIVATE          to 0000000000120334 "own main" wparam 0 lparam 0, active then 0000000000120334 "own main"
+
+== tool-window: ShowWindow SW_HIDE of the main window, in a thread that is not the foreground one; the tool window with WS_EX_APPWINDOW, directly behind the main window
+  before       z-order from the top: 00000000000e033c "probe bg ordinary" 0000000000090340 "own main" 0000000000130334 "own tool" 00000000000e00c0 "probe bg between"
+  before       foreground 00000000000e033c "probe bg ordinary" | the thread's active 0000000000090340 "own main" | focus 0000000000090340 "own main"
+  on return    foreground 00000000000e033c "probe bg ordinary" | the thread's active 0000000000090340 "own main" | focus 0
+  500 ms later foreground 00000000000e033c "probe bg ordinary" | the thread's active 0000000000090340 "own main" | focus 0
+  500 ms later z-order from the top: 00000000000e033c "probe bg ordinary" 0000000000130334 "own tool" 00000000000e00c0 "probe bg between"
+       1 WM_SHOWWINDOW        to 0000000000090340 "own main" wparam 0 lparam 0, active then 0000000000090340 "own main"
+       2 WM_WINDOWPOSCHANGING to 0000000000090340 "own main" wparam 0 flags 0x83, active then 0000000000090340 "own main"
+
+== tool-window: SetWindowPos SWP_HIDEWINDOW of the main window, in the foreground; the tool window without WS_EX_APPWINDOW, behind another program's window
+  before       z-order from the top: 000000000012005e "own main" 00000000000f00c0 "probe bg between" 00000000001701a6 "own tool"
+  before       foreground 000000000012005e "own main" | the thread's active 000000000012005e "own main" | focus 000000000012005e "own main"
+  on return    foreground 000000000012005e "own main" | the thread's active 000000000012005e "own main" | focus 000000000012005e "own main"
+  500 ms later foreground 000000000012005e "own main" | the thread's active 000000000012005e "own main" | focus 000000000012005e "own main"
+  500 ms later z-order from the top: 00000000000f00c0 "probe bg between" 00000000001701a6 "own tool"
+       1 WM_WINDOWPOSCHANGING to 000000000012005e "own main" wparam 0 flags 0x87, active then 000000000012005e "own main"
+
+== tool-window: SetWindowPos SWP_HIDEWINDOW of the main window, in a thread that is not the foreground one; the tool window without WS_EX_APPWINDOW, behind another program's window
+  before       z-order from the top: 000000000013005e "probe bg ordinary" 00000000000b01e6 "own main" 0000000000150334 "probe bg between" 000000000008003c "own tool"
+  before       foreground 000000000013005e "probe bg ordinary" | the thread's active 00000000000b01e6 "own main" | focus 00000000000b01e6 "own main"
+  on return    foreground 000000000013005e "probe bg ordinary" | the thread's active 00000000000b01e6 "own main" | focus 00000000000b01e6 "own main"
+  500 ms later foreground 000000000013005e "probe bg ordinary" | the thread's active 00000000000b01e6 "own main" | focus 00000000000b01e6 "own main"
+  500 ms later z-order from the top: 000000000013005e "probe bg ordinary" 0000000000150334 "probe bg between" 000000000008003c "own tool"
+       1 WM_WINDOWPOSCHANGING to 00000000000b01e6 "own main" wparam 0 flags 0x87, active then 00000000000b01e6 "own main"
+
+== tool-window: SetWindowPos SWP_HIDEWINDOW of the main window, in the foreground; the tool window with WS_EX_APPWINDOW, behind another program's window
+  before       z-order from the top: 000000000009034c "own main" 00000000001301a8 "probe bg between" 000000000006004e "own tool"
+  before       foreground 000000000009034c "own main" | the thread's active 000000000009034c "own main" | focus 000000000009034c "own main"
+  on return    foreground 000000000009034c "own main" | the thread's active 000000000009034c "own main" | focus 000000000009034c "own main"
+  500 ms later foreground 000000000009034c "own main" | the thread's active 000000000009034c "own main" | focus 000000000009034c "own main"
+  500 ms later z-order from the top: 00000000001301a8 "probe bg between" 000000000006004e "own tool"
+       1 WM_WINDOWPOSCHANGING to 000000000009034c "own main" wparam 0 flags 0x87, active then 000000000009034c "own main"
+
+== tool-window: SetWindowPos SWP_HIDEWINDOW of the main window, in a thread that is not the foreground one; the tool window with WS_EX_APPWINDOW, behind another program's window
+  before       z-order from the top: 000000000015005e "probe bg ordinary" 00000000000a0218 "own main" 00000000001401a8 "probe bg between" 00000000000c003e "own tool"
+  before       foreground 000000000015005e "probe bg ordinary" | the thread's active 00000000000a0218 "own main" | focus 00000000000a0218 "own main"
+  on return    foreground 000000000015005e "probe bg ordinary" | the thread's active 00000000000a0218 "own main" | focus 00000000000a0218 "own main"
+  500 ms later foreground 000000000015005e "probe bg ordinary" | the thread's active 00000000000a0218 "own main" | focus 00000000000a0218 "own main"
+  500 ms later z-order from the top: 000000000015005e "probe bg ordinary" 00000000001401a8 "probe bg between" 00000000000c003e "own tool"
+       1 WM_WINDOWPOSCHANGING to 00000000000a0218 "own main" wparam 0 flags 0x87, active then 00000000000a0218 "own main"
+
+== tool-window: SetWindowPos SWP_HIDEWINDOW of the main window, in the foreground; the tool window without WS_EX_APPWINDOW, directly behind the main window
+  before       z-order from the top: 00000000000b0330 "own main" 000000000014033c "own tool" 00000000000701f4 "probe bg between"
+  before       foreground 00000000000b0330 "own main" | the thread's active 00000000000b0330 "own main" | focus 00000000000b0330 "own main"
+  on return    foreground 00000000000b0330 "own main" | the thread's active 00000000000b0330 "own main" | focus 00000000000b0330 "own main"
+  500 ms later foreground 00000000000b0330 "own main" | the thread's active 00000000000b0330 "own main" | focus 00000000000b0330 "own main"
+  500 ms later z-order from the top: 000000000014033c "own tool" 00000000000701f4 "probe bg between"
+       1 WM_WINDOWPOSCHANGING to 00000000000b0330 "own main" wparam 0 flags 0x87, active then 00000000000b0330 "own main"
+
+== tool-window: SetWindowPos SWP_HIDEWINDOW of the main window, in a thread that is not the foreground one; the tool window without WS_EX_APPWINDOW, directly behind the main window
+  before       z-order from the top: 0000000000080200 "probe bg ordinary" 000000000002035a "own main" 00000000000c0330 "own tool" 000000000009004e "probe bg between"
+  before       foreground 0000000000080200 "probe bg ordinary" | the thread's active 000000000002035a "own main" | focus 000000000002035a "own main"
+  on return    foreground 0000000000080200 "probe bg ordinary" | the thread's active 000000000002035a "own main" | focus 000000000002035a "own main"
+  500 ms later foreground 0000000000080200 "probe bg ordinary" | the thread's active 000000000002035a "own main" | focus 000000000002035a "own main"
+  500 ms later z-order from the top: 0000000000080200 "probe bg ordinary" 00000000000c0330 "own tool" 000000000009004e "probe bg between"
+       1 WM_WINDOWPOSCHANGING to 000000000002035a "own main" wparam 0 flags 0x87, active then 000000000002035a "own main"
+
+== tool-window: SetWindowPos SWP_HIDEWINDOW of the main window, in the foreground; the tool window with WS_EX_APPWINDOW, directly behind the main window
+  before       z-order from the top: 0000000000090326 "own main" 000000000018005e "own tool" 000000000012003c "probe bg between"
+  before       foreground 0000000000090326 "own main" | the thread's active 0000000000090326 "own main" | focus 0000000000090326 "own main"
+  on return    foreground 0000000000090326 "own main" | the thread's active 0000000000090326 "own main" | focus 0000000000090326 "own main"
+  500 ms later foreground 0000000000090326 "own main" | the thread's active 0000000000090326 "own main" | focus 0000000000090326 "own main"
+  500 ms later z-order from the top: 000000000018005e "own tool" 000000000012003c "probe bg between"
+       1 WM_WINDOWPOSCHANGING to 0000000000090326 "own main" wparam 0 flags 0x87, active then 0000000000090326 "own main"
+
+== tool-window: SetWindowPos SWP_HIDEWINDOW of the main window, in a thread that is not the foreground one; the tool window with WS_EX_APPWINDOW, directly behind the main window
+  before       z-order from the top: 00000000000e0330 "probe bg ordinary" 000000000003035a "own main" 00000000000a0326 "own tool" 000000000013003c "probe bg between"
+  before       foreground 00000000000e0330 "probe bg ordinary" | the thread's active 000000000003035a "own main" | focus 000000000003035a "own main"
+  on return    foreground 00000000000e0330 "probe bg ordinary" | the thread's active 000000000003035a "own main" | focus 000000000003035a "own main"
+  500 ms later foreground 00000000000e0330 "probe bg ordinary" | the thread's active 000000000003035a "own main" | focus 000000000003035a "own main"
+  500 ms later z-order from the top: 00000000000e0330 "probe bg ordinary" 00000000000a0326 "own tool" 000000000013003c "probe bg between"
+       1 WM_WINDOWPOSCHANGING to 000000000003035a "own main" wparam 0 flags 0x87, active then 000000000003035a "own main"
+
+== tool-window: SetWindowPos SWP_HIDEWINDOW | SWP_NOACTIVATE of the main window, in the foreground; the tool window without WS_EX_APPWINDOW, behind another program's window
+  before       z-order from the top: 000000000018033c "own main" 000000000014003c "probe bg between" 00000000000e006e "own tool"
+  before       foreground 000000000018033c "own main" | the thread's active 000000000018033c "own main" | focus 000000000018033c "own main"
+  on return    foreground 000000000018033c "own main" | the thread's active 000000000018033c "own main" | focus 000000000018033c "own main"
+  500 ms later foreground 000000000018033c "own main" | the thread's active 000000000018033c "own main" | focus 000000000018033c "own main"
+  500 ms later z-order from the top: 000000000014003c "probe bg between" 00000000000e006e "own tool"
+       1 WM_WINDOWPOSCHANGING to 000000000018033c "own main" wparam 0 flags 0x97, active then 000000000018033c "own main"
+
+== tool-window: SetWindowPos SWP_HIDEWINDOW | SWP_NOACTIVATE of the main window, in a thread that is not the foreground one; the tool window without WS_EX_APPWINDOW, behind another program's window
+  before       z-order from the top: 00000000000c0326 "probe bg ordinary" 000000000004035a "own main" 000000000015003c "probe bg between" 000000000019033c "own tool"
+  before       foreground 00000000000c0326 "probe bg ordinary" | the thread's active 000000000004035a "own main" | focus 000000000004035a "own main"
+  on return    foreground 00000000000c0326 "probe bg ordinary" | the thread's active 000000000004035a "own main" | focus 000000000004035a "own main"
+  500 ms later foreground 00000000000c0326 "probe bg ordinary" | the thread's active 000000000004035a "own main" | focus 000000000004035a "own main"
+  500 ms later z-order from the top: 00000000000c0326 "probe bg ordinary" 000000000015003c "probe bg between" 000000000019033c "own tool"
+       1 WM_WINDOWPOSCHANGING to 000000000004035a "own main" wparam 0 flags 0x97, active then 000000000004035a "own main"
+
+== tool-window: SetWindowPos SWP_HIDEWINDOW | SWP_NOACTIVATE of the main window, in the foreground; the tool window with WS_EX_APPWINDOW, behind another program's window
+  before       z-order from the top: 0000000000110330 "own main" 000000000016003c "probe bg between" 00000000000f0192 "own tool"
+  before       foreground 0000000000110330 "own main" | the thread's active 0000000000110330 "own main" | focus 0000000000110330 "own main"
+  on return    foreground 0000000000110330 "own main" | the thread's active 0000000000110330 "own main" | focus 0000000000110330 "own main"
+  500 ms later foreground 0000000000110330 "own main" | the thread's active 0000000000110330 "own main" | focus 0000000000110330 "own main"
+  500 ms later z-order from the top: 000000000016003c "probe bg between" 00000000000f0192 "own tool"
+       1 WM_WINDOWPOSCHANGING to 0000000000110330 "own main" wparam 0 flags 0x97, active then 0000000000110330 "own main"
+
+== tool-window: SetWindowPos SWP_HIDEWINDOW | SWP_NOACTIVATE of the main window, in a thread that is not the foreground one; the tool window with WS_EX_APPWINDOW, behind another program's window
+  before       z-order from the top: 00000000001b033c "probe bg ordinary" 000000000005035a "own main" 000000000017003c "probe bg between" 0000000000120330 "own tool"
+  before       foreground 00000000001b033c "probe bg ordinary" | the thread's active 000000000005035a "own main" | focus 000000000005035a "own main"
+  on return    foreground 00000000001b033c "probe bg ordinary" | the thread's active 000000000005035a "own main" | focus 000000000005035a "own main"
+  500 ms later foreground 00000000001b033c "probe bg ordinary" | the thread's active 000000000005035a "own main" | focus 000000000005035a "own main"
+  500 ms later z-order from the top: 00000000001b033c "probe bg ordinary" 000000000017003c "probe bg between" 0000000000120330 "own tool"
+       1 WM_WINDOWPOSCHANGING to 000000000005035a "own main" wparam 0 flags 0x97, active then 000000000005035a "own main"
+
+== tool-window: SetWindowPos SWP_HIDEWINDOW | SWP_NOACTIVATE of the main window, in the foreground; the tool window without WS_EX_APPWINDOW, directly behind the main window
+  before       z-order from the top: 00000000001e005e "own main" 000000000012006e "own tool" 000000000018003c "probe bg between"
+  before       foreground 00000000001e005e "own main" | the thread's active 00000000001e005e "own main" | focus 00000000001e005e "own main"
+  on return    foreground 00000000001e005e "own main" | the thread's active 00000000001e005e "own main" | focus 00000000001e005e "own main"
+  500 ms later foreground 00000000001e005e "own main" | the thread's active 00000000001e005e "own main" | focus 00000000001e005e "own main"
+  500 ms later z-order from the top: 000000000012006e "own tool" 000000000018003c "probe bg between"
+       1 WM_WINDOWPOSCHANGING to 00000000001e005e "own main" wparam 0 flags 0x97, active then 00000000001e005e "own main"
+
+== tool-window: SetWindowPos SWP_HIDEWINDOW | SWP_NOACTIVATE of the main window, in a thread that is not the foreground one; the tool window without WS_EX_APPWINDOW, directly behind the main window
+  before       z-order from the top: 0000000000140330 "probe bg ordinary" 000000000006035a "own main" 00000000001f005e "own tool" 000000000019003c "probe bg between"
+  before       foreground 0000000000140330 "probe bg ordinary" | the thread's active 000000000006035a "own main" | focus 000000000006035a "own main"
+  on return    foreground 0000000000140330 "probe bg ordinary" | the thread's active 000000000006035a "own main" | focus 000000000006035a "own main"
+  500 ms later foreground 0000000000140330 "probe bg ordinary" | the thread's active 000000000006035a "own main" | focus 000000000006035a "own main"
+  500 ms later z-order from the top: 0000000000140330 "probe bg ordinary" 00000000001f005e "own tool" 000000000019003c "probe bg between"
+       1 WM_WINDOWPOSCHANGING to 000000000006035a "own main" wparam 0 flags 0x97, active then 000000000006035a "own main"
+
+== tool-window: SetWindowPos SWP_HIDEWINDOW | SWP_NOACTIVATE of the main window, in the foreground; the tool window with WS_EX_APPWINDOW, directly behind the main window
+  before       z-order from the top: 00000000001e033c "own main" 0000000000120200 "own tool" 00000000001a003c "probe bg between"
+  before       foreground 00000000001e033c "own main" | the thread's active 00000000001e033c "own main" | focus 00000000001e033c "own main"
+  on return    foreground 00000000001e033c "own main" | the thread's active 00000000001e033c "own main" | focus 00000000001e033c "own main"
+  500 ms later foreground 00000000001e033c "own main" | the thread's active 00000000001e033c "own main" | focus 00000000001e033c "own main"
+  500 ms later z-order from the top: 0000000000120200 "own tool" 00000000001a003c "probe bg between"
+       1 WM_WINDOWPOSCHANGING to 00000000001e033c "own main" wparam 0 flags 0x97, active then 00000000001e033c "own main"
+
+== tool-window: SetWindowPos SWP_HIDEWINDOW | SWP_NOACTIVATE of the main window, in a thread that is not the foreground one; the tool window with WS_EX_APPWINDOW, directly behind the main window
+  before       z-order from the top: 000000000021005e "probe bg ordinary" 000000000007035a "own main" 00000000001f033c "own tool" 00000000001b003c "probe bg between"
+  before       foreground 000000000021005e "probe bg ordinary" | the thread's active 000000000007035a "own main" | focus 000000000007035a "own main"
+  on return    foreground 000000000021005e "probe bg ordinary" | the thread's active 000000000007035a "own main" | focus 000000000007035a "own main"
+  500 ms later foreground 000000000021005e "probe bg ordinary" | the thread's active 000000000007035a "own main" | focus 000000000007035a "own main"
+  500 ms later z-order from the top: 000000000021005e "probe bg ordinary" 00000000001f033c "own tool" 00000000001b003c "probe bg between"
+       1 WM_WINDOWPOSCHANGING to 000000000007035a "own main" wparam 0 flags 0x97, active then 000000000007035a "own main"
+
+== tool-window: DestroyWindow of the main window, in the foreground; the tool window without WS_EX_APPWINDOW, behind another program's window
+  before       z-order from the top: 00000000000c01bc "own main" 00000000002101a8 "probe bg between" 0000000000160200 "own tool"
+  before       foreground 00000000000c01bc "own main" | the thread's active 00000000000c01bc "own main" | focus 00000000000c01bc "own main"
+  on return    foreground 00000000002101a8 "probe bg between" | the thread's active 0 | focus 0
+  500 ms later foreground 00000000002101a8 "probe bg between" | the thread's active 0 | focus 0
+  500 ms later z-order from the top: 00000000002101a8 "probe bg between" 0000000000160200 "own tool"
+       1 WM_WINDOWPOSCHANGING to 00000000000c01bc (destroyed) wparam 0 flags 0x97, active then 00000000000c01bc (destroyed)
+       2 WM_NCACTIVATE        to 00000000000c01bc (destroyed) wparam 0 lparam 0, active then 00000000000c01bc (destroyed)
+       3 WM_ACTIVATE          to 00000000000c01bc (destroyed) wparam 0 lparam 0, active then 00000000000c01bc (destroyed)
+
+== tool-window: DestroyWindow of the main window, in a thread that is not the foreground one; the tool window without WS_EX_APPWINDOW, behind another program's window
+  before       z-order from the top: 00000000000a0066 "probe bg ordinary" 0000000000080354 "own main" 000000000023005e "probe bg between" 00000000001001bc "own tool"
+  before       foreground 00000000000a0066 "probe bg ordinary" | the thread's active 0000000000080354 "own main" | focus 0000000000080354 "own main"
+  on return    foreground 00000000000a0066 "probe bg ordinary" | the thread's active 0 | focus 0
+  500 ms later foreground 00000000000a0066 "probe bg ordinary" | the thread's active 0 | focus 0
+  500 ms later z-order from the top: 00000000000a0066 "probe bg ordinary" 000000000023005e "probe bg between" 00000000001001bc "own tool"
+       1 WM_WINDOWPOSCHANGING to 0000000000080354 (destroyed) wparam 0 flags 0x97, active then 0000000000080354 (destroyed)
+
+== tool-window: DestroyWindow of the main window, in the foreground; the tool window with WS_EX_APPWINDOW, behind another program's window
+  before       z-order from the top: 000000000022033c "own main" 000000000024005e "probe bg between" 00000000000b0066 "own tool"
+  before       foreground 000000000022033c "own main" | the thread's active 000000000022033c "own main" | focus 000000000022033c "own main"
+  on return    foreground 000000000024005e "probe bg between" | the thread's active 0 | focus 0
+  500 ms later foreground 000000000024005e "probe bg between" | the thread's active 0 | focus 0
+  500 ms later z-order from the top: 000000000024005e "probe bg between" 00000000000b0066 "own tool"
+       1 WM_WINDOWPOSCHANGING to 000000000022033c (destroyed) wparam 0 flags 0x97, active then 000000000022033c (destroyed)
+       2 WM_NCACTIVATE        to 000000000022033c (destroyed) wparam 0 lparam 0, active then 000000000022033c (destroyed)
+       3 WM_ACTIVATE          to 000000000022033c (destroyed) wparam 0 lparam 0, active then 000000000022033c (destroyed)
+
+== tool-window: DestroyWindow of the main window, in a thread that is not the foreground one; the tool window with WS_EX_APPWINDOW, behind another program's window
+  before       z-order from the top: 0000000000060350 "probe bg ordinary" 00000000002102fe "own main" 000000000025005e "probe bg between" 000000000016004e "own tool"
+  before       foreground 0000000000060350 "probe bg ordinary" | the thread's active 00000000002102fe "own main" | focus 00000000002102fe "own main"
+  on return    foreground 0000000000060350 "probe bg ordinary" | the thread's active 0 | focus 0
+  500 ms later foreground 0000000000060350 "probe bg ordinary" | the thread's active 0 | focus 0
+  500 ms later z-order from the top: 0000000000060350 "probe bg ordinary" 000000000025005e "probe bg between" 000000000016004e "own tool"
+       1 WM_WINDOWPOSCHANGING to 00000000002102fe (destroyed) wparam 0 flags 0x97, active then 00000000002102fe (destroyed)
+
+== tool-window: DestroyWindow of the main window, in the foreground; the tool window without WS_EX_APPWINDOW, directly behind the main window
+  before       z-order from the top: 00000000001a0326 "own main" 00000000002301f4 "own tool" 00000000000e01e6 "probe bg between"
+  before       foreground 00000000001a0326 "own main" | the thread's active 00000000001a0326 "own main" | focus 00000000001a0326 "own main"
+  on return    foreground 00000000000e01e6 "probe bg between" | the thread's active 0 | focus 0
+  500 ms later foreground 00000000000e01e6 "probe bg between" | the thread's active 0 | focus 0
+  500 ms later z-order from the top: 00000000000e01e6 "probe bg between" 00000000002301f4 "own tool"
+       1 WM_WINDOWPOSCHANGING to 00000000001a0326 (destroyed) wparam 0 flags 0x97, active then 00000000001a0326 (destroyed)
+       2 WM_NCACTIVATE        to 00000000001a0326 (destroyed) wparam 0 lparam 0, active then 00000000001a0326 (destroyed)
+       3 WM_ACTIVATE          to 00000000001a0326 (destroyed) wparam 0 lparam 0, active then 00000000001a0326 (destroyed)
+
+== tool-window: DestroyWindow of the main window, in a thread that is not the foreground one; the tool window without WS_EX_APPWINDOW, directly behind the main window
+  before       z-order from the top: 0000000000080350 "probe bg ordinary" 000000000024033c "own main" 00000000001b0326 "own tool" 000000000028005e "probe bg between"
+  before       foreground 0000000000080350 "probe bg ordinary" | the thread's active 000000000024033c "own main" | focus 000000000024033c "own main"
+  on return    foreground 0000000000080350 "probe bg ordinary" | the thread's active 0 | focus 0
+  500 ms later foreground 0000000000080350 "probe bg ordinary" | the thread's active 0 | focus 0
+  500 ms later z-order from the top: 0000000000080350 "probe bg ordinary" 00000000001b0326 "own tool" 000000000028005e "probe bg between"
+       1 WM_WINDOWPOSCHANGING to 000000000024033c (destroyed) wparam 0 flags 0x97, active then 000000000024033c (destroyed)
+
+== tool-window: DestroyWindow of the main window, in the foreground; the tool window with WS_EX_APPWINDOW, directly behind the main window
+  before       z-order from the top: 00000000001d0200 "own main" 00000000001b0192 "own tool" 000000000011003e "probe bg between"
+  before       foreground 00000000001d0200 "own main" | the thread's active 00000000001d0200 "own main" | focus 00000000001d0200 "own main"
+  on return    foreground 000000000011003e "probe bg between" | the thread's active 0 | focus 0
+  500 ms later foreground 000000000011003e "probe bg between" | the thread's active 0 | focus 0
+  500 ms later z-order from the top: 000000000011003e "probe bg between" 00000000001b0192 "own tool"
+       1 WM_WINDOWPOSCHANGING to 00000000001d0200 (destroyed) wparam 0 flags 0x97, active then 00000000001d0200 (destroyed)
+       2 WM_NCACTIVATE        to 00000000001d0200 (destroyed) wparam 0 lparam 0, active then 00000000001d0200 (destroyed)
+       3 WM_ACTIVATE          to 00000000001d0200 (destroyed) wparam 0 lparam 0, active then 00000000001d0200 (destroyed)
+
+== tool-window: DestroyWindow of the main window, in a thread that is not the foreground one; the tool window with WS_EX_APPWINDOW, directly behind the main window
+  before       z-order from the top: 00000000001d0326 "probe bg ordinary" 000000000025033c "own main" 00000000001e0200 "own tool" 000000000012003e "probe bg between"
+  before       foreground 00000000001d0326 "probe bg ordinary" | the thread's active 000000000025033c "own main" | focus 000000000025033c "own main"
+  on return    foreground 00000000001d0326 "probe bg ordinary" | the thread's active 0 | focus 0
+  500 ms later foreground 00000000001d0326 "probe bg ordinary" | the thread's active 0 | focus 0
+  500 ms later z-order from the top: 00000000001d0326 "probe bg ordinary" 00000000001e0200 "own tool" 000000000012003e "probe bg between"
+       1 WM_WINDOWPOSCHANGING to 000000000025033c (destroyed) wparam 0 flags 0x97, active then 000000000025033c (destroyed)
+
+done
