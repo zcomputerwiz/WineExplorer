@@ -72,7 +72,7 @@ manager_gone || echo "note: the user manager did not stop"
 OUT="$(outside)"; is_open "$OUT" && pass without_the_step_the_key_outlives_the_logoff || bad without_the_step_the_key_outlives_the_logoff "[$OUT]"
 
 DROP="/run/systemd/system/user@$ID.service.d"; mkdir -p "$DROP"
-printf '[Service]\nExecStopPost=+%s/wex-protect-revoke %%i\n' "$W" > "$DROP/wex-protect.conf"; systemctl daemon-reload
+printf '[Service]\nExecStopPost=-+%s/wex-protect-revoke %%i\n' "$W" > "$DROP/wex-protect.conf"; systemctl daemon-reload
 
 OUT="$(by_key "$SEE")"; echo "a key logon after that: $(grep '^record=0' <<<"$OUT")"
 T=$(date +%s); manager_gone || echo "note: the user manager did not stop"; T=$(($(date +%s) - T))

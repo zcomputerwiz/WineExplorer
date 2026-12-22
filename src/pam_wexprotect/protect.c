@@ -23,6 +23,7 @@
  * taken, which covers one read, compare and write of the file and nothing else (4.10.1): Wine's server gives up on a
  * busy lock after 2 s. */
 
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <stdarg.h>
@@ -53,7 +54,20 @@
 #define OFF_SEALED   (OFF_STAMP + STAMP_SIZE)
 #define PASSWORD_PAYLOAD_SIZE (OFF_SEALED + SEALED_SIZE)
 
+/* the "link" protector's: the newer record's id, a nonce, the sealed secret */
+#define LINK_NONCE   WEXPROT_ID_SIZE
+#define LINK_SEALED  (LINK_NONCE + NONCE_SIZE)
+#define LINK_PAYLOAD_SIZE (LINK_SEALED + SEALED_SIZE)
+
 _Static_assert( SALT_SIZE == 16 && NONCE_SIZE == 24 && PASSWORD_PAYLOAD_SIZE == 114, "the file's layout" );
+
+/* a record that is open in this logon */
+struct opened
+{
+    int     yes;
+    int     tried;      /* with this logon's password */
+    uint8_t secret[WEXPROT_SECRET_SIZE];
+};
 
 struct work
 {
@@ -64,6 +78,7 @@ struct work
     struct wexprot        file;
     unsigned int          start;      /* ms */
     unsigned int          slowest;    /* the slowest derivation so far, ms */
+    struct opened        *opened;     /* one per record of the file, in its order */
     int                   derived;    /* how many */
 };
 
@@ -177,14 +192,14 @@ static int derive( struct work *w, const char *password, const uint8_t salt[SALT
 }
 
 /* what a protector's encryption is bound to: the file's header, the record and the type */
-static size_t associated( const struct wexprot *file, const uint8_t id[WEXPROT_ID_SIZE],
+static size_t associated( const struct wexprot *file, const uint8_t id[WEXPROT_ID_SIZE], uint8_t type,
                           uint8_t out[WEXPROT_HEADER_MAX + WEXPROT_ID_SIZE + 2] )
 {
     size_t len = wexprot_header( file, out );
 
     memcpy( out + len, id, WEXPROT_ID_SIZE );
     len += WEXPROT_ID_SIZE;
-    out[len++] = WEXPROT_PASSWORD;
+    out[len++] = type;
     out[len++] = 0;
     return len;
 }
@@ -207,7 +222,8 @@ static int seal( struct work *w, const uint8_t id[WEXPROT_ID_SIZE], const uint8_
     make_stamp( w->ctx, payload + OFF_SALT, payload + OFF_STAMP );
     if (!(ret = derive( w, password, payload + OFF_SALT, ops, mem, key )))
         ret = crypto_aead_xchacha20poly1305_ietf_encrypt( payload + OFF_SEALED, NULL, secret, WEXPROT_SECRET_SIZE, ad,
-                                                          associated( &w->file, id, ad ), NULL, payload + OFF_NONCE, key );
+                                                          associated( &w->file, id, WEXPROT_PASSWORD, ad ), NULL,
+                                                          payload + OFF_NONCE, key );
     sodium_memzero( key, sizeof(key) );
     return ret;
 }
@@ -229,7 +245,8 @@ static int unseal( struct work *w, const struct wexprot_record *rec, const struc
     }
     if (!derive( w, password, prot->payload + OFF_SALT, ops, mem, key ) &&
         !crypto_aead_xchacha20poly1305_ietf_decrypt( secret, NULL, NULL, prot->payload + OFF_SEALED, SEALED_SIZE, ad,
-                                                     associated( &w->file, rec->id, ad ), prot->payload + OFF_NONCE, key ))
+                                                     associated( &w->file, rec->id, WEXPROT_PASSWORD, ad ),
+                                                     prot->payload + OFF_NONCE, key ))
     {
         protect_kcv( secret, kcv );
         if (!sodium_memcmp( kcv, rec->kcv, sizeof(kcv) )) ret = 0;
@@ -268,7 +285,7 @@ static int open_from_file( const struct wexprot_record *rec, uint8_t secret[WEXP
     {
         const struct wexprot_protector *prot = &rec->protectors[i];
 
-        if (prot->type != WEXPROT_FILE || prot->state > WEXPROT_PENDING || prot->len != WEXPROT_SECRET_SIZE) continue;
+        if (prot->type != WEXPROT_FILE || prot->state > WEXPROT_KEPT || prot->len != WEXPROT_SECRET_SIZE) continue;
         protect_kcv( prot->payload, kcv );
         if (sodium_memcmp( kcv, rec->kcv, sizeof(kcv) )) continue;
         memcpy( secret, prot->payload, WEXPROT_SECRET_SIZE );
@@ -350,6 +367,24 @@ static int write_file( const struct protect *ctx, int dir_fd, const uint8_t *dat
     return ok ? 0 : -1;
 }
 
+/* What a writer that was ended left behind can hold a "file" protector, the secret itself. Every writer has the folder
+ * lock, Wine's server too, so under it none of these belongs to anyone */
+static void remove_leftovers( int dir_fd )
+{
+    struct dirent *ent;
+    DIR *dir;
+    int fd;
+
+    if ((fd = openat( dir_fd, ".", O_RDONLY | O_DIRECTORY | O_CLOEXEC )) == -1) return;
+    if (!(dir = fdopendir( fd )))
+    {
+        close( fd );
+        return;
+    }
+    while ((ent = readdir( dir ))) if (!strncmp( ent->d_name, ".tmp-", 5 )) unlinkat( dir_fd, ent->d_name, 0 );
+    closedir( dir );
+}
+
 /* write w->file, if the file is still the one that was read: under the folder lock, with nothing left to derive */
 static int commit( struct work *w )
 {
@@ -370,6 +405,7 @@ static int commit( struct work *w )
         return -1;
     }
     start = now_ms();
+    remove_leftovers( w->dir_fd );
     got = read_file( w->ctx, w->dir_fd, &now, &now_size );
     if (got < 0 || now_size != w->size || (now_size && memcmp( now, w->data, now_size )))
         report( w->ctx, "the protector file was changed by someone else: this change is dropped" );
@@ -379,7 +415,14 @@ static int commit( struct work *w )
         report( w->ctx, "the protector file cannot be written (error %d)", errno );
     flock( w->dir_fd, LOCK_UN );
     wexprot_free_data( now, now_size );
-    wexprot_free_data( out, out_size );
+    if (ret) wexprot_free_data( out, out_size );
+    else
+    {
+        /* what the next change of this logon starts from */
+        wexprot_free_data( w->data, w->size );
+        w->data = out;
+        w->size = out_size;
+    }
     return ret;
 }
 
@@ -395,7 +438,11 @@ static int start( struct work *w, const struct protect *ctx, int dir_fd )
     w->dir_fd = dir_fd;
     w->start = now_ms();
     if (!(got = read_file( ctx, dir_fd, &w->data, &w->size ))) return wexprot_init( &w->file, ctx->sid, ctx->sid_len );
-    if (got > 0 && !wexprot_parse( &w->file, w->data, w->size, ctx->sid, ctx->sid_len )) return 0;
+    if (got > 0 && !wexprot_parse( &w->file, w->data, w->size, ctx->sid, ctx->sid_len ))
+    {
+        if ((w->opened = calloc( w->file.count + 1, sizeof(*w->opened) ))) return 0;  /* one more for a new record */
+        wexprot_free( &w->file );
+    }
     report( ctx, "the protector file is not valid: it is left as it is" );
     wexprot_free_data( w->data, w->size );
     return -1;
@@ -403,6 +450,8 @@ static int start( struct work *w, const struct protect *ctx, int dir_fd )
 
 static void finish( struct work *w )
 {
+    if (w->opened) sodium_memzero( w->opened, w->file.count * sizeof(*w->opened) );
+    free( w->opened );
     wexprot_free( &w->file );
     wexprot_free_data( w->data, w->size );
 }
@@ -448,6 +497,7 @@ static int tidy_current( struct work *w, uint32_t index )
     {
         if (i == index) continue;
         if (rec->protectors[i].type != WEXPROT_FILE && !is_password( &rec->protectors[i] )) continue;
+        if (rec->protectors[i].state == WEXPROT_KEPT) continue;
         wexprot_remove_protector( rec, i );
         if (i < index) index--;
         changed = 1;
@@ -471,29 +521,122 @@ static int password_was_reset( const struct work *w )
     return count != 0;
 }
 
-static void open_history( struct work *w, uint32_t first, const char *password )
+/* ---- the older records (F1) ----
+ * The password that opens one is needed once: from then on it is sealed with the current record's secret too, so every
+ * later logon opens it with the current one, whatever the password is by then. A reset breaks that where it must: the
+ * current record does not open, a new one takes its place, and what was linked to the old one stays closed with it. */
+
+static void link_key( const uint8_t secret[WEXPROT_SECRET_SIZE], uint8_t key[crypto_aead_xchacha20poly1305_ietf_KEYBYTES] )
 {
-    uint8_t secret[WEXPROT_SECRET_SIZE];
-    uint32_t i, opened = 0;
-    int skipped = 0;
+    static const char label[] = "wex-history";
+    crypto_auth_hmacsha256_state state;
 
-    for (i = first; i < w->file.count && i < first + PROTECT_HISTORY_MAX && !skipped; i++)
+    crypto_auth_hmacsha256_init( &state, secret, WEXPROT_SECRET_SIZE );
+    crypto_auth_hmacsha256_update( &state, (const uint8_t *)label, sizeof(label) - 1 );
+    crypto_auth_hmacsha256_final( &state, key );
+    sodium_memzero( &state, sizeof(state) );
+}
+
+static int is_link( const struct wexprot_protector *prot )
+{
+    return prot->type == WEXPROT_LINK && prot->state == WEXPROT_ACTIVE && prot->len == LINK_PAYLOAD_SIZE;
+}
+
+/* open record I with the link protectors to records that are open */
+static int follow_link( struct work *w, uint32_t i )
+{
+    uint8_t key[crypto_aead_xchacha20poly1305_ietf_KEYBYTES], ad[WEXPROT_HEADER_MAX + WEXPROT_ID_SIZE + 2];
+    const struct wexprot_record *rec = &w->file.records[i];
+    uint8_t kcv[WEXPROT_KCV_SIZE];
+    uint32_t j, k;
+    int ret = 0;
+
+    for (j = 0; j < rec->count && !ret; j++)
     {
-        const struct wexprot_record *rec = &w->file.records[i];
+        const uint8_t *payload = rec->protectors[j].payload;
 
-        if (open_from_file( rec, secret ) && open_with_password( w, rec, password, secret, &skipped ) < 0) continue;
-        if (!w->ctx->add_key( w->ctx->arg, rec->id, secret )) opened++;
+        if (!is_link( &rec->protectors[j] )) continue;
+        for (k = 0; k < w->file.count; k++)
+            if (k != i && w->opened[k].yes && !memcmp( w->file.records[k].id, payload, WEXPROT_ID_SIZE )) break;
+        if (k == w->file.count) continue;
+        link_key( w->opened[k].secret, key );
+        if (crypto_aead_xchacha20poly1305_ietf_decrypt( w->opened[i].secret, NULL, NULL, payload + LINK_SEALED, SEALED_SIZE,
+                                                        ad, associated( &w->file, rec->id, WEXPROT_LINK, ad ),
+                                                        payload + LINK_NONCE, key ))
+            continue;
+        protect_kcv( w->opened[i].secret, kcv );
+        if (!sodium_memcmp( kcv, rec->kcv, sizeof(kcv) )) ret = 1;
+        else sodium_memzero( w->opened[i].secret, WEXPROT_SECRET_SIZE );
     }
-    sodium_memzero( secret, sizeof(secret) );
+    sodium_memzero( key, sizeof(key) );
+    return ret;
+}
+
+/* seal record I's secret with the current record's, instead of any link it had. 1 when the file has to be written */
+static int make_link( struct work *w, uint32_t i )
+{
+    uint8_t key[crypto_aead_xchacha20poly1305_ietf_KEYBYTES], ad[WEXPROT_HEADER_MAX + WEXPROT_ID_SIZE + 2];
+    struct wexprot_record *rec = &w->file.records[i];
+    uint8_t payload[LINK_PAYLOAD_SIZE];
+    uint32_t j;
+
+    for (j = 0; j < rec->count; j++)
+        if (is_link( &rec->protectors[j] ) && !memcmp( rec->protectors[j].payload, w->file.records[0].id, WEXPROT_ID_SIZE ))
+            return 0;
+    memcpy( payload, w->file.records[0].id, WEXPROT_ID_SIZE );
+    randombytes_buf( payload + LINK_NONCE, NONCE_SIZE );
+    link_key( w->opened[0].secret, key );
+    crypto_aead_xchacha20poly1305_ietf_encrypt( payload + LINK_SEALED, NULL, w->opened[i].secret, WEXPROT_SECRET_SIZE, ad,
+                                                associated( &w->file, rec->id, WEXPROT_LINK, ad ), NULL,
+                                                payload + LINK_NONCE, key );
+    sodium_memzero( key, sizeof(key) );
+    if (wexprot_add_protector( rec, WEXPROT_LINK, WEXPROT_ACTIVE, payload, sizeof(payload) )) return 0;
+    for (j = rec->count - 1; j-- > 0;) if (rec->protectors[j].type == WEXPROT_LINK) wexprot_remove_protector( rec, j );
+    return 1;
+}
+
+/* The older records: by their links to the open ones; those that stay closed with the password too when WITH_PASSWORD (it
+ * may be one they had). What opens is given out, and linked to the current record when that is open. 1 when the file has
+ * to be written */
+static int open_history( struct work *w, const char *password, int with_password )
+{
+    uint32_t i, count = 0, tried = 0;
+    int progress, skipped = 0, changed = 0, index;
+
+    do
+    {
+        progress = 0;
+        for (i = 1; i < w->file.count; i++)
+            if (!w->opened[i].yes && (follow_link( w, i ) || !open_from_file( &w->file.records[i], w->opened[i].secret )))
+                w->opened[i].yes = progress = 1;
+        if (progress || !with_password) continue;
+        /* the newest that is still closed; what is linked to it follows without a derivation */
+        for (i = 1; i < w->file.count && tried < PROTECT_HISTORY_MAX && !skipped && !progress; i++)
+        {
+            if (w->opened[i].yes || w->opened[i].tried) continue;
+            index = open_with_password( w, &w->file.records[i], password, w->opened[i].secret, &skipped );
+            w->opened[i].tried = 1;
+            tried++;
+            if (index >= 0) w->opened[i].yes = progress = 1;
+        }
+    } while (progress);
+
+    for (i = 1; i < w->file.count; i++)
+    {
+        if (!w->opened[i].yes) continue;
+        if (!w->ctx->add_key( w->ctx->arg, w->file.records[i].id, w->opened[i].secret )) count++;
+        if (w->opened[0].yes) changed |= make_link( w, i );
+    }
     if (skipped) report( w->ctx, "no time to try all older records: they stay closed for this session" );
-    if (opened) report( w->ctx, "%u older records opened", opened );
+    if (count) report( w->ctx, "%u older records opened", count );
+    return changed;
 }
 
 int protect_logon( const struct protect *ctx, int dir_fd, const char *password )
 {
     uint8_t secret[WEXPROT_SECRET_SIZE], payload[PASSWORD_PAYLOAD_SIZE];
     struct wexprot_record *rec;
-    int index, skipped = 0, from_file, has_password = 0, bound = 0;
+    int index, skipped = 0, bound = 0, changed = 0, new_password = 0, from_file = 0;
     struct work w;
     uint32_t i;
 
@@ -502,7 +645,7 @@ int protect_logon( const struct protect *ctx, int dir_fd, const char *password )
 
     if (!w.file.count)
     {
-        /* a new account. The secret is given out only once the file holds it (F2) */
+        /* a new account. The secret is given out only once the file holds it (F2 of the design review) */
         if (!add_new_secret( &w, password, secret, 1 ) && !commit( &w ))
         {
             ctx->add_key( ctx->arg, w.file.records[0].id, secret );
@@ -515,32 +658,27 @@ int protect_logon( const struct protect *ctx, int dir_fd, const char *password )
     if ((index = open_with_password( &w, rec, password, secret, &skipped )) >= 0)
     {
         ctx->add_key( ctx->arg, rec->id, secret );
-        if (tidy_current( &w, index )) commit( &w );
-        bound = 1;
-        goto done;
+        memcpy( w.opened[0].secret, secret, sizeof(secret) );
+        w.opened[0].yes = bound = 1;
+        /* something to tidy: the first logon with a changed password, which an older record may have had */
+        changed = new_password = tidy_current( &w, index );
     }
-
-    for (i = 0; i < rec->count; i++) if (is_password( &rec->protectors[i] )) has_password = 1;
-    from_file = !open_from_file( rec, secret );
-    if (from_file)
+    else if (!open_from_file( rec, secret ))
     {
         ctx->add_key( ctx->arg, rec->id, secret );
-        if (has_password && (skipped || !password_was_reset( &w )))
-            report( ctx, "the password does not open the current record; its file protector does" );
-        else if (!have_time( &w ))
+        memcpy( w.opened[0].secret, secret, sizeof(secret) );
+        w.opened[0].yes = new_password = from_file = 1;
+        /* no sign of a reset is needed here: nothing can be lost, as the file protector stays until the new one has
+         * opened at a later logon (an account whose password was changed between its logon and its session, say) */
+        if (skipped || !have_time( &w ))
             report( ctx, "no time to make a password protector at this logon" );
         else if (!seal( &w, rec->id, secret, password, payload ))
         {
-            /* the ones of a password that was reset are of no use; the file protector stays until this one has opened */
             for (i = rec->count; i-- > 0;) if (is_password( &rec->protectors[i] )) wexprot_remove_protector( rec, i );
-            if (!wexprot_add_protector( rec, WEXPROT_PASSWORD, WEXPROT_ACTIVE, payload, sizeof(payload) ))
-                bound = !commit( &w );
+            if (!wexprot_add_protector( rec, WEXPROT_PASSWORD, WEXPROT_ACTIVE, payload, sizeof(payload) )) changed = bound = 1;
         }
-        goto done;
     }
-
-    i = 1;  /* the first record of the history */
-    if (skipped)
+    else if (skipped)
         report( ctx, "no time to try all protectors of the current record" );
     else if (!password_was_reset( &w ))
         report( ctx, "the password does not open the current record, and there is no sign of a reset: nothing is changed "
@@ -549,18 +687,23 @@ int protect_logon( const struct protect *ctx, int dir_fd, const char *password )
         report( ctx, "no time to make a new record at this logon" );
     else if (!add_new_secret( &w, password, secret, 0 ))
     {
-        i = 2;
+        w.opened[1].tried = 1;  /* the records moved on by one, and the old current one is known not to open */
         if (!commit( &w ))
         {
             report( ctx, "the password was reset: a new record is made, the older ones are kept" );
             ctx->add_key( ctx->arg, w.file.records[0].id, secret );
-            bound = 1;
+            memcpy( w.opened[0].secret, secret, sizeof(secret) );
+            w.opened[0].yes = bound = new_password = 1;
         }
     }
-    open_history( &w, i, password );
+
+    /* without an open current record its password is tried on the older ones all the same, as Windows opens what it can */
+    changed |= open_history( &w, password, new_password || !w.opened[0].yes );
+    if (changed && commit( &w ) && from_file) bound = 0;  /* its new protector is not in the file */
 
 done:
     sodium_memzero( secret, sizeof(secret) );
+    sodium_memzero( payload, sizeof(payload) );
     finish( &w );
     return bound;
 }

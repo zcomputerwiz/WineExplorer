@@ -310,6 +310,87 @@ static void test_reset(void)
     ok( has_key( first ) && !count( 0, WEXPROT_FILE, 0 ), "then bound to the password" );
 }
 
+static void test_history_stays_open(void)
+{
+    uint8_t first[16], second[16], third[16];
+
+    fresh();
+    shadow( "$y$one" );
+    logon( "alpha" ); logon( "alpha" );
+    memcpy( first, file.records[0].id, 16 );
+    shadow( "$y$two" ); logon( "beta" );
+    memcpy( second, file.records[0].id, 16 );
+    ok( key_count == 1 && !count( 1, WEXPROT_LINK, 0 ), "a reset linked the closed record" );
+
+    /* the old password back: at every logon from then on, not only at the first */
+    shadow( "$y$three" ); logon( "alpha" );
+    memcpy( third, file.records[0].id, 16 );
+    ok( has_key( first ) && has_key( third ) && count( 2, WEXPROT_LINK, 0 ) == 1, "the old password back" );
+    logon( "alpha" );
+    ok( has_key( first ) && has_key( third ) && key_count == 2 && !strstr( last_log, "written" ), "the logon after it" );
+
+    /* and after the user's own change */
+    change( "alpha", "gamma" ); shadow( "$y$four" );
+    logon( "gamma" );
+    ok( has_key( first ) && has_key( third ) && !has_key( second ), "after a change" );
+    logon( "gamma" );
+    ok( has_key( first ) && has_key( third ), "a second time" );
+
+    /* the user goes back to the password of the reset: that record opens too, and stays */
+    change( "gamma", "beta" ); shadow( "$y$five" );
+    logon( "beta" );
+    ok( key_count == 3 && has_key( second ), "a password that an older record had, by the user's own change" );
+    logon( "beta" );
+    ok( key_count == 3 && has_key( second ), "a second time" );
+    change( "beta", "delta" ); shadow( "$y$six" ); logon( "delta" );
+    ok( key_count == 3, "after another change" );
+
+    /* a reset closes them all; the last password back opens them all */
+    shadow( "$y$seven" ); logon( "epsilon" );
+    ok( key_count == 1 && file.count == 4, "a reset left older records open" );
+    logon( "epsilon" );
+    ok( key_count == 1, "the logon after a reset" );
+    shadow( "$y$eight" ); logon( "delta" );
+    ok( key_count == 4 && file.count == 5 && has_key( first ) && has_key( second ) && has_key( third ), "the chain: %d keys", key_count );
+    logon( "delta" );
+    ok( key_count == 4, "the chain a second time: %d keys", key_count );
+}
+
+static void test_changed_between_auth_and_session(void)
+{
+    /* the record is made with a password that is no longer the account's; the file protector heals it */
+    fresh();
+    shadow( "$y$new" );
+    logon( "old" );
+    ok( count( 0, WEXPROT_PASSWORD, 0 ) == 1 && count( 0, WEXPROT_FILE, 0 ) == 1, "first logon" );
+    logon( "new" );
+    ok( key_count == 1 && count( 0, WEXPROT_PASSWORD, 0 ) == 1 && count( 0, WEXPROT_FILE, 0 ) == 1, "second logon" );
+    logon( "new" );
+    ok( key_count == 1 && count( 0, WEXPROT_PASSWORD, 0 ) == 1 && !count( 0, WEXPROT_FILE, 0 ), "not bound to the password" );
+}
+
+static void test_kept(void)
+{
+    uint8_t *data;
+    size_t size;
+    int fd;
+
+    /* a file protector kept on purpose survives logons, and opens the record */
+    fresh();
+    shadow( "$y$one" );
+    logon( "alpha" );
+    file.records[0].protectors[1].state = WEXPROT_KEPT;
+    ok( file.records[0].protectors[1].type == WEXPROT_FILE && !wexprot_write( &file, &data, &size ), "write" );
+    fd = openat( dir_fd, name, O_WRONLY | O_TRUNC );
+    ok( write( fd, data, size ) == (ssize_t)size, "write" );
+    close( fd );
+    wexprot_free_data( data, size );
+    logon( "alpha" ); logon( "alpha" );
+    ok( key_count == 1 && count( 0, WEXPROT_FILE, WEXPROT_KEPT ) == 1 && count( 0, WEXPROT_PASSWORD, 0 ) == 1, "a kept protector went" );
+    logon( "other" );
+    ok( key_count == 1, "a kept protector does not open" );
+}
+
 static void test_server_first(void)
 {
     uint8_t id[16];
@@ -459,6 +540,7 @@ static void test_killed(void)
     ok( file.count == 1 && !memcmp( file.records[0].id, id, 16 ) && leftovers() == 1, "the file after a kill" );
     logon( "beta" );
     ok( file.count == 2 && key_count == 1, "the logon after a kill" );
+    ok( !leftovers(), "the killed writer's file, which can hold a secret, is still there" );
 }
 
 static void test_time(void)
@@ -516,6 +598,9 @@ int main( int argc, char **argv )
     test_new_account();
     test_change();
     test_reset();
+    test_history_stays_open();
+    test_changed_between_auth_and_session();
+    test_kept();
     test_server_first();
     test_bad_files();
     test_moved_protector();

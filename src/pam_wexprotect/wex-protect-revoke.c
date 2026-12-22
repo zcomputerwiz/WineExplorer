@@ -22,7 +22,7 @@
 
 /* Usage: wex-protect-revoke UID (root: becomes that user), or without an argument as the user.
  *
- * "ExecStopPost=+wex-protect-revoke %i" of user@.service: the user manager stops when the last session has ended. The "+"
+ * "ExecStopPost=-+wex-protect-revoke %i" of user@.service ("-": a failure here is not the user manager's): the user manager stops when the last session has ended. The "+"
  * matters. Without it systemd starts the step through the unit's PAM service as the user, which opens a logind session of
  * its own for the step: the user then always has a session, and that session waits for the very unit that is stopping.
  *
@@ -65,7 +65,8 @@ static int has_user_session( uid_t uid )
             if (!(s = fopen( file, "re" ))) continue;
             while (fgets( line, sizeof(line), s ))
             {
-                if (!strcmp( line, "CLASS=user\n" ) || !strcmp( line, "CLASS=user-early\n" )) user_class = 1;
+                /* user, user-early, and the later user-light and user-early-light */
+                if (!strcmp( line, "CLASS=user\n" ) || !strncmp( line, "CLASS=user-", 11 )) user_class = 1;
                 if (!strcmp( line, "STATE=closing\n" )) closing = 1;
             }
             fclose( s );

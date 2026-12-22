@@ -107,8 +107,49 @@ drop
 # root sets another one, on the same day
 setpw "$B"; logon login "$B"; want reset_rotates $'records=2\nrecord=0 open=yes password\nrecord=1 open=no password'
 drop
-setpw "$C"; logon login "$C"; want old_password_back $'records=3\nrecord=0 open=yes password\nrecord=1 open=no password\nrecord=2 open=yes password'
+setpw "$C"; logon login "$C"; want old_password_back $'records=3\nrecord=0 open=yes password\nrecord=1 open=no password\nrecord=2 open=yes password link'
 drop
+logon login "$C"; want and_at_the_logon_after_it $'records=3\nrecord=0 open=yes password\nrecord=1 open=no password\nrecord=2 open=yes password link'
+drop
+
+# an account that must change its password at the first logon: the session opens with the new one (F2)
+rm -rf "$H/.local"; setpw "$A"; chage -d 0 "$U"
+cat > flow.c <<'E'
+/* a greeter's order: authenticate, the forced change, the session; each prompt takes the next line */
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <security/pam_appl.h>
+static int conv( int count, const struct pam_message **msg, struct pam_response **resp, void *p )
+{
+    char line[128]; int i; (void)p;
+    *resp = calloc( count, sizeof(**resp) );
+    for (i = 0; i < count; i++)
+    {
+        if (msg[i]->msg_style != PAM_PROMPT_ECHO_OFF && msg[i]->msg_style != PAM_PROMPT_ECHO_ON) continue;
+        if (!fgets( line, sizeof(line), stdin )) return PAM_CONV_ERR;
+        line[strcspn( line, "\n" )] = 0;
+        (*resp)[i].resp = strdup( line );
+    }
+    return PAM_SUCCESS;
+}
+int main( int argc, char **argv )
+{
+    struct pam_conv c = { conv, NULL }; pam_handle_t *h; int ret, expired;
+    if (argc != 2 || pam_start( "login", argv[1], &c, &h )) return 2;
+    if ((ret = pam_authenticate( h, 0 ))) return printf( "auth %s\n", pam_strerror( h, ret ) ), 1;
+    expired = pam_acct_mgmt( h, 0 ) == PAM_NEW_AUTHTOK_REQD;
+    if (expired && (ret = pam_chauthtok( h, PAM_CHANGE_EXPIRED_AUTHTOK ))) return printf( "change %s\n", pam_strerror( h, ret ) ), 1;
+    ret = pam_open_session( h, 0 );
+    printf( "expired=%d session=%d\n", expired, ret );
+    return pam_end( h, ret );
+}
+E
+gcc -O2 -Wall flow.c -lpam -o flow || exit 2
+printf '%s\n%s\n%s\n%s\n' "$A" "$A" "$B" "$B" | ./flow "$U" > "$W/out" 2>&1; grep -q '^expired=1 session=0' "$W/out" && pass forced_change || bad forced_change "$(tail -2 "$W/out")"
+want forced_change_makes_a_record $'records=1\nrecord=0 open=yes password file'
+drop; logon login "$B"; want then_bound_to_the_new_password $'records=1\nrecord=0 open=yes password'
+drop; setpw "$C"; logon login "$C"; drop
 
 # the marker goes when it has done its work, and only a root file counts
 touch "$W/markers/$ID"; logon login "$C"; [ ! -e "$W/markers/$ID" ] && pass marker_is_used_up || bad marker_is_used_up

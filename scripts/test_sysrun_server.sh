@@ -8393,6 +8393,8 @@ PWD_DIR="$ROOT/pamwex"; rm -rf "$PWD_DIR"; cp -r "$SRC/src/pam_wexprotect" "$PWD
     make -s -C "$PWD_DIR" clean all test-keyring >"$ROOT/pamwex.log" 2>&1 || { tail -5 "$ROOT/pamwex.log" >&2; fail "s0_dpapi_logon: cannot build the module"; }
 mkdir -p "$PWD_DIR/pam.d"; for i in auth account session password; do echo "$i required pam_deny.so"; done > "$PWD_DIR/pam.d/other"
 printf 'auth [success=1 default=ignore] pam_unix.so\nauth requisite pam_deny.so\nauth optional %s/pam_wexprotect.so\nauth required pam_permit.so\naccount required pam_permit.so\nsession required pam_permit.so\nsession optional %s/pam_wexprotect.so\n' "$PWD_DIR" "$PWD_DIR" > "$PWD_DIR/pam.d/login"
+make -s -C "$PWD_DIR" check >"$ROOT/pamwex.log" 2>&1 || { grep FAIL "$ROOT/pamwex.log" >&2; fail "s0_dpapi_logon: the module's own tests"; }
+ok dpl_the_modules_own_tests
 STD_ID="$(id -u "$STD")"; STD_HOME="$(getent passwd "$STD" | cut -d: -f6)"; DPH="$STD_HOME/.local/share/wineexplorer/protect"
 STD_SID="S-1-5-21-$(awk -v n="$STD" '$1 == n && $4 == "active" { print $(NF-3) "-" $(NF-2) "-" $(NF-1) "-" $NF }' /etc/wineexplorer/accounts.map)"
 OLDHASH="$(getent shadow "$STD" | cut -d: -f2)"
@@ -8436,6 +8438,8 @@ pl_is dpl_after_a_reset_new_blobs_work '^unprot=0x0 match=1$' "$(dp_user unprot 
 pl_logoff; pl_set "$PA"; pl_logon "$PA"
 pl_is dpl_the_old_password_back_opens_the_older_blobs '^unprot=0x0 match=1$' "$(dp_user unprot "$U1")"
 pl_is dpl_and_not_the_resets '^unprot=0x8009000b$' "$(dp_user unprot "$U2")"
+pl_logoff; pl_logon "$PA"
+pl_is dpl_and_again_at_the_logon_after_it '^unprot=0x0 match=1$' "$(dp_user unprot "$U1")"
 dp_user userkeyset del >/dev/null
 
 # session 0 with the user's token while the user's server answers nothing, answers again, and is gone

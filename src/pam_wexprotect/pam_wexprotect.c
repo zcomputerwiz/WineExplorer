@@ -150,7 +150,7 @@ static int become_user( const struct passwd *pw )
 }
 
 /* exit status: 0 for a reset marker that has done its work, else 1 */
-static void __attribute__((noreturn)) run_child( const struct job *job )
+static void __attribute__((noreturn)) run_child( const struct job *job, pid_t parent )
 {
     struct protect ctx =
     {
@@ -164,6 +164,9 @@ static void __attribute__((noreturn)) run_child( const struct job *job )
     if (setgroups( 0, NULL ) || !become_user( &job->pw )) _exit( 1 );
     /* the kernel does this by itself only as fs.suid_dumpable says, and the password is in this process (S5) */
     prctl( PR_SET_DUMPABLE, 0 );
+    /* the kernel forgets this one when the uid changes, so it is set here; the parent may have gone before that */
+    prctl( PR_SET_PDEATHSIG, SIGKILL );
+    if (getppid() != parent) _exit( 1 );
     umask( 077 );
     if (keyring_prepare()) syslog( LOG_AUTHPRIV | LOG_WARNING, "pam_wexprotect: no user keyring (error %d)", errno );
 
@@ -194,15 +197,14 @@ static int run_job( pam_handle_t *pamh, const struct job *job )
     unsigned int start = now_ms(), used;
     int status = 0, ret = -1, got, fd;
     struct pollfd pfd;
-    pid_t pid;
+    pid_t pid, waited, parent = getpid();
 
     /* the greeter may ignore SIGCHLD or reap in a handler, which would take the child's status away */
     sigaction( SIGCHLD, &dfl, &old );
     if (!(pid = fork()))
     {
-        prctl( PR_SET_PDEATHSIG, SIGKILL );
         setpgid( 0, 0 );
-        run_child( job );
+        run_child( job, parent );
     }
     if (pid > 0)
     {
@@ -220,8 +222,8 @@ static int run_job( pam_handle_t *pamh, const struct job *job )
             pam_syslog( pamh, LOG_WARNING, "the key step did not end in %d s: it was stopped", DEADLINE_MS / 1000 );
         }
         if (fd != -1) close( fd );
-        while (waitpid( pid, &status, 0 ) == -1 && errno == EINTR) ;
-        if (WIFEXITED( status )) ret = WEXITSTATUS( status );
+        while ((waited = waitpid( pid, &status, 0 )) == -1 && errno == EINTR) ;
+        if (waited == pid && WIFEXITED( status )) ret = WEXITSTATUS( status );  /* else someone else took it: unknown */
     }
     sigaction( SIGCHLD, &old, NULL );
     return ret;
@@ -266,20 +268,28 @@ static int prepare_job( const char *user, struct job *job, char *buf, size_t siz
     return 1;
 }
 
+/* keep the password for open_session, in place of an earlier one */
+static void keep_password( pam_handle_t *pamh, const char *password )
+{
+    char *stash;
+
+    if (protect_init() || !(stash = lock_away( password ))) return;
+    if (pam_set_data( pamh, STASH, stash, free_stash ) != PAM_SUCCESS) sodium_free( stash );
+}
+
 EXPORT int pam_sm_authenticate( pam_handle_t *pamh, int flags, int argc, const char **argv )
 {
     const char *user, *ruser, *password;
-    char *stash;
     int i;
 
     (void)flags;
     if (!allowed( pamh, ACT_LOGON )) return PAM_IGNORE;
+    pam_set_data( pamh, STASH, NULL, NULL );  /* never one of an earlier authentication on the same handle */
     for (i = 0; i < argc; i++) if (!strcmp( argv[i], "no_password" )) return PAM_IGNORE;  /* the stack's token is none */
     if (!(user = get_item( pamh, PAM_USER )) || !(password = get_item( pamh, PAM_AUTHTOK )) || !*password) return PAM_IGNORE;
     /* one account authenticating as another is not that account's logon */
     if ((ruser = get_item( pamh, PAM_RUSER )) && *ruser && strcmp( ruser, user )) return PAM_IGNORE;
-    if (protect_init() || !(stash = lock_away( password ))) return PAM_IGNORE;
-    if (pam_set_data( pamh, STASH, stash, free_stash ) != PAM_SUCCESS) sodium_free( stash );
+    keep_password( pamh, password );
     return PAM_IGNORE;
 }
 
@@ -324,11 +334,16 @@ EXPORT int pam_sm_chauthtok( pam_handle_t *pamh, int flags, int argc, const char
 {
     const char *user, *old_password, *new_password;
     char *old_copy = NULL, *new_copy = NULL;
+    const void *stash = NULL;
     struct job job = { 0 };
     char buf[4096];
 
     (void)argc; (void)argv;
     if (!(flags & PAM_UPDATE_AUTHTOK) || !allowed( pamh, ACT_PASSWORD )) return PAM_IGNORE;
+    /* a password that had to be changed at the logon: the session that follows opens with the new one (F2) */
+    if (allowed( pamh, ACT_LOGON ) && (new_password = get_item( pamh, PAM_AUTHTOK )) && *new_password &&
+        pam_get_data( pamh, STASH, &stash ) == PAM_SUCCESS && stash)
+        keep_password( pamh, new_password );
     /* without the old password (root's passwd) nothing can be opened: the next logon sees the reset */
     if (!(user = get_item( pamh, PAM_USER )) || !(old_password = get_item( pamh, PAM_OLDAUTHTOK )) ||
         !(new_password = get_item( pamh, PAM_AUTHTOK )))

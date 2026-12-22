@@ -57,7 +57,8 @@ int main( int argc, char **argv )
         printf( "record=%u open=%s", i, len != 32 ? "no" : memcmp( kcv, file.records[i].kcv, 16 ) ? "WRONG" : "yes" );
         for (j = 0; j < file.records[i].count; j++)
             printf( " %s%s", file.records[i].protectors[j].type == WEXPROT_PASSWORD ? "password" :
-                    file.records[i].protectors[j].type == WEXPROT_FILE ? "file" : "other",
+                    file.records[i].protectors[j].type == WEXPROT_FILE ? "file" :
+                    file.records[i].protectors[j].type == WEXPROT_LINK ? "link" : "other",
                     file.records[i].protectors[j].state == WEXPROT_PENDING ? "(pending)" : "" );
         printf( "\n" );
         explicit_bzero( got, sizeof(got) );
