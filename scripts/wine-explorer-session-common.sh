@@ -208,7 +208,29 @@ wex_winlogon_value()
     local hive="$WINEPREFIX/system.reg" values rc=0
     if [ -r "$hive" ]; then
         wex_reg_section "$hive" 'Software\Microsoft\Windows NT\CurrentVersion\Winlogon' 2>/dev/null | case "$1" in
-            Shell) awk '/^"Shell"=/ { sub(/^"Shell"="/, ""); sub(/"[ \t\r]*$/, ""); gsub(/\\\\/, "\\"); print; exit }' ;;
+            Shell) awk '
+                /^"Shell"="/ {
+                    s = $0
+                    sub(/^"Shell"="/, "", s)
+                    sub(/"[ \t\r]*$/, "", s)
+                    out = ""
+                    for (i = 1; i <= length(s); i++) {
+                        ch = substr(s, i, 1)
+                        if (ch == "\\" && i < length(s)) {
+                            nxt = substr(s, i + 1, 1)
+                            if (nxt == "\\" || nxt == "\"") {
+                                out = out nxt
+                                i++
+                                continue
+                            }
+                        }
+                        out = out ch
+                    }
+                    found = 1
+                    val = out
+                }
+                END { if (found) print val }
+            ' ;;
             *) awk '/^"AutoRestartShell"=dword:/ { sub(/^"AutoRestartShell"=dword:/, ""); sub(/[ \t\r].*$/, ""); print; exit }' ;;
         esac
         return 0
@@ -220,6 +242,89 @@ wex_winlogon_value()
         3) ;;   # the hive was read and has neither value
         *) echo "warning: Winlogon's $1 could not be read from the machine registry (status $rc); using the default" >&2 ;;
     esac
+}
+
+# Reads Winlogon's Shell value (defaulting to explorer.exe) into SHELL_CMD and its lower-case file name into SHELL_BASE.
+# A value that is one quoted path counts as that path ("C:\windows\explorer.exe" is Explorer).
+wex_winlogon_shell()
+{
+    local path
+    SHELL_CMD=$(wex_winlogon_value Shell)
+    SHELL_CMD="${SHELL_CMD:-explorer.exe}"
+    path="$SHELL_CMD"
+    case "$path" in
+        \"*\"*\"*) ;;
+        \"*\") path="${path#\"}"; path="${path%\"}" ;;
+    esac
+    SHELL_BASE=$(basename -- "${path//\\//}" | LC_ALL=C tr 'A-Z' 'a-z')
+}
+
+# Splits a Windows command line into the array WEX_CMD_ARGV without bash word splitting, globbing, expansion or eval.
+# Follows Windows' argv[0] rule (backslashes are literal; double quotes delimit a span with spaces) and
+# CommandLineToArgvW's rule for arguments (2n backslashes before " emit n backslashes and keep " as a delimiter;
+# 2n+1 emit n backslashes and a literal "; "" inside quotes emits a literal "; other backslashes are literal).
+wex_split_cmdline()
+{
+    local s="$1" len i=0 ch bs=0 k arg="" in_q=0 first=1
+    WEX_CMD_ARGV=()
+    len=${#s}
+    while (( i < len )); do
+        while (( i < len )); do
+            ch="${s:i:1}"
+            [ "$ch" = ' ' ] || [ "$ch" = $'\t' ] || break
+            i=$((i + 1))
+        done
+        (( i < len )) || break
+
+        arg=""
+        in_q=0
+        while (( i < len )); do
+            ch="${s:i:1}"
+            if [ "$first" = 0 ] && [ "$ch" = '\' ]; then
+                bs=0
+                while (( i < len )) && [ "${s:i:1}" = '\' ]; do
+                    bs=$((bs + 1))
+                    i=$((i + 1))
+                done
+                if (( i < len )) && [ "${s:i:1}" = '"' ]; then
+                    for (( k=0; k < bs/2; k++ )); do arg+='\'; done
+                    if (( bs % 2 == 1 )); then
+                        arg+='"'
+                        i=$((i + 1))
+                    fi
+                else
+                    for (( k=0; k < bs; k++ )); do arg+='\'; done
+                fi
+                continue
+            fi
+            if [ "$ch" = '"' ]; then
+                if [ "$first" = 1 ]; then
+                    if [ "$in_q" = 1 ]; then
+                        i=$((i + 1))
+                        break
+                    fi
+                    in_q=1
+                    i=$((i + 1))
+                    continue
+                fi
+                if [ "$in_q" = 1 ] && (( i + 1 < len )) && [ "${s:i+1:1}" = '"' ]; then
+                    arg+='"'
+                    i=$((i + 2))
+                else
+                    in_q=$((1 - in_q))
+                    i=$((i + 1))
+                fi
+                continue
+            fi
+            if [ "$in_q" = 0 ] && { [ "$ch" = ' ' ] || [ "$ch" = $'\t' ]; }; then
+                break
+            fi
+            arg+="$ch"
+            i=$((i + 1))
+        done
+        WEX_CMD_ARGV+=("$arg")
+        first=0
+    done
 }
 
 # Winlogon's AutoRestartShell (a DWORD, 1 when the value is absent): prints 1 or 0.

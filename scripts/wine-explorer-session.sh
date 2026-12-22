@@ -86,9 +86,7 @@ REFRESH="${REFRESH:-60}"
 wex_prepare_prefix || { echo 'Session setup failed.' >&2; exit 1; }
 
 # --- Winlogon: which shell?  (no prefix yet = first boot = the default)
-SHELL_CMD=$(wex_winlogon_value Shell)
-SHELL_CMD="${SHELL_CMD:-explorer.exe}"
-SHELL_BASE=$(basename "${SHELL_CMD//\\//}" | tr 'A-Z' 'a-z')
+wex_winlogon_shell
 echo "Winlogon Shell=$SHELL_CMD"
 
 if [ "$SHELL_BASE" = "explorer.exe" ]; then

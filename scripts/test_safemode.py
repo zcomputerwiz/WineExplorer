@@ -1996,6 +1996,167 @@ class TestWaylandSession(TempDirTest):
         profile.write_text("1024 x768 60004\n")
         self.assertIn("WEX_OUTPUT_MODE=unset", compositor(self.run_session("normal", compositor_status=1)[1]))
 
+    def run_session_with_socket(self, mode="normal", shell_value=None, auto_restart=None, admin=False,
+                                sysrun_values=None, wine_exit=0, extra_env=None, script_path=None):
+        """Run wine-explorer-wayland-session.sh past a stand-in compositor that creates WEX_SHELL_SOCKET, recording
+        each shell wine invocation's argv, WAYLAND_DISPLAY and WEX_SHELL_SOCKET as JSON lines."""
+        log = self.tmp / "calls.log"
+        log.unlink(missing_ok=True)
+        argv_log = self.tmp / "wine_argv.jsonl"
+        argv_log.unlink(missing_ok=True)
+        runtime = self.tmp / "run"
+        runtime.mkdir(exist_ok=True)
+        prefix = self.tmp / ".wine"
+        (prefix / "drive_c").mkdir(parents=True, exist_ok=True)
+        (prefix / "user.reg").write_text('WINE REGISTRY Version 2\n"CurrentTheme"="Luna"\n', encoding="utf-8")
+        sysreg = prefix / "system.reg"
+        sysreg.unlink(missing_ok=True)
+        if shell_value is not None or auto_restart is not None:
+            lines = ["WINE REGISTRY Version 2", "",
+                     "[Software\\\\Microsoft\\\\Windows NT\\\\CurrentVersion\\\\Winlogon] 1"]
+            if shell_value is not None:
+                escaped = shell_value.replace("\\", "\\\\").replace('"', '\\"')
+                lines.append(f'"Shell"="{escaped}"')
+            if auto_restart is not None:
+                lines.append(f'"AutoRestartShell"=dword:{auto_restart:08x}')
+            sysreg.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        elif sysrun_values is not None:
+            # Make system.reg unreadable (mode 000) so wex_winlogon_value goes through wex-sysrun winlogon-values.
+            sysreg.write_text("WINE REGISTRY Version 2\n", encoding="utf-8")
+            sysreg.chmod(0o000)
+            self.addCleanup(lambda p=sysreg: p.exists() and p.chmod(0o600))
+        compositor = self.tmp / "wexcomp-sock"
+        compositor.write_text(
+            f"#!{sys.executable}\n"
+            "import os, signal, socket, sys, time\n"
+            "sock_path = os.path.join(os.environ['XDG_RUNTIME_DIR'], os.environ['WEX_SHELL_SOCKET'])\n"
+            "if os.path.exists(sock_path): os.unlink(sock_path)\n"
+            "s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)\n"
+            "s.bind(sock_path)\n"
+            "s.listen(1)\n"
+            "signal.signal(signal.SIGTERM, lambda *_: (s.close(), os.path.exists(sock_path) and os.unlink(sock_path), sys.exit(0)))\n"
+            "while True: time.sleep(0.1)\n",
+            encoding="ascii")
+        compositor.chmod(0o755)
+        wine = self.tmp / "wine"
+        wine.write_text(
+            f"#!{sys.executable}\n"
+            "import json, os, sys\n"
+            "args = sys.argv[1:]\n"
+            "if args[:2] == ['reg', 'add']: sys.exit(0)\n"
+            "if args[:1] == ['gpupdate.exe']: sys.exit(0)\n"
+            "entry = {'argv': args, 'wayland': os.environ.get('WAYLAND_DISPLAY'), 'socket': os.environ.get('WEX_SHELL_SOCKET')}\n"
+            "with open(os.environ['ARGV_LOG'], 'a', encoding='utf-8') as f: f.write(json.dumps(entry) + '\\n')\n"
+            "sys.exit(int(os.environ.get('FAKE_WINE_EXIT', '0')))\n",
+            encoding="ascii")
+        wine.chmod(0o755)
+        wineserver = self.tmp / "wineserver"
+        wineserver.write_text('#!/bin/sh\n[ "$1" = -k0 ] && exit 1\nexit 0\n', encoding="ascii")
+        wineserver.chmod(0o755)
+        choice = self.tmp / "session-choice"
+        choice.write_text('#!/bin/sh\necho "choice $*" >> "$LOG"\n', encoding="ascii")
+        choice.chmod(0o755)
+        is_admin = self.tmp / "is-admin"
+        is_admin.write_text(f"#!/bin/sh\nexit {0 if admin else 1}\n", encoding="ascii")
+        is_admin.chmod(0o755)
+        sysrun = self.tmp / "sysrun"
+        sysrun.write_text(
+            '#!/bin/sh\n'
+            'echo "sysrun $*" >> "$LOG"\n'
+            'if [ "$1" = winlogon-values ]; then\n'
+            '    [ -n "${FAKE_SYSRUN_VALUES:-}" ] && { printf "%s\\n" "$FAKE_SYSRUN_VALUES"; exit 0; }\n'
+            '    exit 3\n'
+            'fi\n'
+            'exit 77\n',
+            encoding="ascii")
+        sysrun.chmod(0o755)
+        env = {
+            "PATH": os.environ["PATH"], "LOG": str(log), "ARGV_LOG": str(argv_log),
+            "HOME": str(self.tmp), "USER": "wineuser", "WINEPREFIX": str(prefix),
+            "XDG_RUNTIME_DIR": str(runtime), "DISPLAY": ":9", "WINE": str(wine),
+            "WEX_SESSION_CHOICE": str(choice), "WEX_WEXCOMP_BIN": str(compositor),
+            "WEX_WAYLAND_CONFIG": "/cfg", "WEX_BOOTMODE_HELPER": self.fake_helper(mode),
+            "WEX_SYSRUN": str(sysrun), "WEX_IS_ADMIN_HELPER": str(is_admin),
+            "WEX_NTDLL": str(self.tmp / "no-ntdll.so"), "WEX_MACHINE_ROOT": str(self.tmp / "no-machine-root"),
+            "WEX_SHELL_RESTART_DELAY": "0", "WEX_SHELL_WAIT": "0.1", "WEX_SHELL_MARKER_WAIT": "2",
+            "WEX_SHELL_PGREP": "/bin/false", "FAKE_WINE_EXIT": str(wine_exit),
+            **(extra_env or {}),
+        }
+        if sysrun_values is not None:
+            env["FAKE_SYSRUN_VALUES"] = sysrun_values
+        target = script_path or (SCRIPTS / "wine-explorer-wayland-session.sh")
+        result = subprocess.run(["bash", str(target)], env=env, cwd=str(self.tmp),
+                                capture_output=True, text=True, timeout=30)
+        calls = log.read_text(encoding="utf-8").splitlines() if log.exists() else []
+        runs = [json.loads(line) for line in argv_log.read_text(encoding="utf-8").splitlines()] if argv_log.exists() else []
+        return result.returncode, calls, runs
+
+    def test_shell_defaults_and_explorer_spellings(self):
+        cases = (None, "", "explorer.exe", "Explorer.EXE", "C:\\windows\\explorer.exe",
+                 "C:\\Windows\\EXPLORER.EXE", "c:/windows/explorer.exe", '"C:\\Windows\\explorer.exe"', "   ")
+        for shell in cases:
+            with self.subTest(shell=shell):
+                rc, calls, runs = self.run_session_with_socket(shell_value=shell, auto_restart=0)
+                self.assertEqual(rc, 0)
+                self.assertEqual(runs, [{"argv": ["explorer.exe", "/shell"],
+                                         "wayland": "wex-shell-0", "socket": "wex-shell-0"}])
+                self.assertNotIn("sysrun safe-shell-wayland", calls)
+
+    def test_custom_shell_quoted_path_and_args(self):
+        shell = '"C:\\Program Files\\Kiosk\\app.exe" --flag "two words" /x=1 "a\\"b" "C:\\Dir\\\\"'
+        expected = ["C:\\Program Files\\Kiosk\\app.exe", "--flag", "two words", "/x=1", 'a"b', "C:\\Dir\\"]
+        rc, calls, runs = self.run_session_with_socket(shell_value=shell, auto_restart=0)
+        self.assertEqual(rc, 0)
+        self.assertEqual(runs, [{"argv": expected, "wayland": "wex-shell-0", "socket": "wex-shell-0"}])
+        self.assertNotIn("sysrun safe-shell-wayland", calls)
+        # Also verify the sysrun winlogon-values path (unreadable system.reg, BXSRV-14) if not running as root
+        if os.geteuid() != 0:
+            rc, calls, runs = self.run_session_with_socket(sysrun_values=f"Shell={shell}\nAutoRestartShell=0")
+            self.assertEqual(rc, 0)
+            self.assertEqual(runs, [{"argv": expected, "wayland": "wex-shell-0", "socket": "wex-shell-0"}])
+            self.assertIn("sysrun winlogon-values", calls)
+            self.assertNotIn("sysrun safe-shell-wayland", calls)
+
+    def test_custom_shell_special_characters_are_not_evaluated(self):
+        (self.tmp / "decoy.txt").write_text("decoy", encoding="ascii")
+        pwned1 = self.tmp / "pwned1"
+        pwned2 = self.tmp / "pwned2"
+        shell = f"C:\\Kiosk\\app.exe $EVIL `touch {pwned1}` * ; $(touch {pwned2})"
+        rc, _, runs = self.run_session_with_socket(shell_value=shell, auto_restart=0,
+                                                   extra_env={"EVIL": "EXPANDED"})
+        self.assertEqual(rc, 0)
+        self.assertEqual(runs[0]["argv"], [
+            "C:\\Kiosk\\app.exe", "$EVIL", "`touch", f"{pwned1}`", "*", ";", "$(touch", f"{pwned2})"
+        ])
+        self.assertFalse(pwned1.exists())
+        self.assertFalse(pwned2.exists())
+
+    def test_custom_shell_auto_restart_on_and_off(self):
+        shell = '"C:\\Program Files\\Kiosk\\app.exe" --kiosk'
+        expected = ["C:\\Program Files\\Kiosk\\app.exe", "--kiosk"]
+        rc, _, runs = self.run_session_with_socket(shell_value=shell, auto_restart=1, wine_exit=7)
+        self.assertEqual(rc, 7)
+        self.assertEqual(len(runs), 4)   # 1 start + 3 restarts before crash-loop guard
+        self.assertTrue(all(r["argv"] == expected for r in runs))
+        rc, _, runs = self.run_session_with_socket(shell_value=shell, auto_restart=0, wine_exit=9)
+        self.assertEqual(rc, 9)
+        self.assertEqual(len(runs), 1)
+        self.assertEqual(runs[0]["argv"], expected)
+
+    def test_custom_shell_safe_mode_does_not_elevate(self):
+        rc, calls, runs = self.run_session_with_socket(
+            mode="safe", shell_value="C:\\Kiosk\\app.exe --safe", auto_restart=0, admin=True)
+        self.assertEqual(rc, 0)
+        self.assertNotIn("sysrun safe-shell-wayland", calls)
+        self.assertEqual(runs, [{"argv": ["C:\\Kiosk\\app.exe", "--safe"],
+                                 "wayland": "wex-shell-0", "socket": "wex-shell-0"}])
+        # With explorer.exe as the shell, Safe Mode for an administrator still asks for the elevated shell
+        rc, calls, runs = self.run_session_with_socket(
+            mode="safe", shell_value="explorer.exe", auto_restart=0, admin=True)
+        self.assertEqual(rc, 0)
+        self.assertIn("sysrun safe-shell-wayland", calls)
+        self.assertEqual(runs[0]["argv"], ["explorer.exe", "/shell"])
+
 
 class TestLocaleGen(TempDirTest):
     """wex-locale-gen.sh: the system locale that Setup set through localed is generated when glibc lacks it."""

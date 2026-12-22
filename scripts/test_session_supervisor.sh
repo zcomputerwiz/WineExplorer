@@ -50,6 +50,60 @@ winlogon_reg '"AutoRestartShell"=dword:00000001'
 [ "$(wex_auto_restart_shell)" = 1 ] || fail 'dword 1: AutoRestartShell is not 1'
 echo 'auto_restart_shell_value=PASS'
 
+# Winlogon Shell reading (default, Explorer spellings, escaping, last value wins, leading dash) and splitting
+rm -f "$WINEPREFIX/system.reg"
+wex_winlogon_shell
+[ "$SHELL_CMD" = explorer.exe ] && [ "$SHELL_BASE" = explorer.exe ] || fail "no system.reg: got [$SHELL_CMD] [$SHELL_BASE]"
+for spelling in 'explorer.exe' 'Explorer.EXE' 'C:\\windows\\explorer.exe' 'C:\\Windows\\EXPLORER.EXE' 'c:/windows/explorer.exe'; do
+    winlogon_reg "\"Shell\"=\"$spelling\""
+    wex_winlogon_shell
+    [ "$SHELL_BASE" = explorer.exe ] || fail "spelling [$spelling]: SHELL_BASE=[$SHELL_BASE]"
+done
+printf 'WINE REGISTRY Version 2\n\n[Software\\\\Microsoft\\\\Windows NT\\\\CurrentVersion\\\\Winlogon] 1\n"Shell"="first.exe"\n"Shell"="\\"C:\\\\Program Files\\\\Kiosk\\\\app.exe\\" --flag \\"two words\\" \\"a\\\\\\"b\\" \\"a\\\\\\\\\\""\n' > "$WINEPREFIX/system.reg"
+wex_winlogon_shell
+want_cmd='"C:\Program Files\Kiosk\app.exe" --flag "two words" "a\"b" "a\\"'
+[ "$SHELL_CMD" = "$want_cmd" ] || fail "escaped Shell: got [$SHELL_CMD] want [$want_cmd]"
+wex_split_cmdline "$SHELL_CMD"
+[ "${#WEX_CMD_ARGV[@]}" -eq 5 ] || fail "split count: got ${#WEX_CMD_ARGV[@]}, want 5"
+[ "${WEX_CMD_ARGV[0]}" = 'C:\Program Files\Kiosk\app.exe' ] || fail "split[0]: [${WEX_CMD_ARGV[0]}]"
+[ "${WEX_CMD_ARGV[1]}" = '--flag' ] || fail "split[1]: [${WEX_CMD_ARGV[1]}]"
+[ "${WEX_CMD_ARGV[2]}" = 'two words' ] || fail "split[2]: [${WEX_CMD_ARGV[2]}]"
+[ "${WEX_CMD_ARGV[3]}" = 'a"b' ] || fail "split[3]: [${WEX_CMD_ARGV[3]}]"
+[ "${WEX_CMD_ARGV[4]}" = 'a\' ] || fail "split[4]: [${WEX_CMD_ARGV[4]}]"
+# special bash characters must never expand, glob or execute
+mkdir -p "$FIXTURE/globdir"
+touch "$FIXTURE/globdir/decoy"
+pwned="$FIXTURE/pwned"
+(
+    cd "$FIXTURE/globdir"
+    EVIL=EXPANDED
+    export EVIL
+    wex_split_cmdline "C:\\Kiosk\\app.exe \$EVIL \`touch $pwned\` * ; \$(touch $pwned.2)"
+    [ "${#WEX_CMD_ARGV[@]}" -eq 8 ] || fail "special count: got ${#WEX_CMD_ARGV[@]}, want 8"
+    [ "${WEX_CMD_ARGV[0]}" = 'C:\Kiosk\app.exe' ] || fail "special[0]: [${WEX_CMD_ARGV[0]}]"
+    [ "${WEX_CMD_ARGV[1]}" = '$EVIL' ] || fail "special[1]: [${WEX_CMD_ARGV[1]}]"
+    [ "${WEX_CMD_ARGV[2]}" = '`touch' ] || fail "special[2]: [${WEX_CMD_ARGV[2]}]"
+    [ "${WEX_CMD_ARGV[3]}" = "$pwned\`" ] || fail "special[3]: [${WEX_CMD_ARGV[3]}]"
+    [ "${WEX_CMD_ARGV[4]}" = '*' ] || fail "special[4]: [${WEX_CMD_ARGV[4]}]"
+    [ "${WEX_CMD_ARGV[5]}" = ';' ] || fail "special[5]: [${WEX_CMD_ARGV[5]}]"
+    [ "${WEX_CMD_ARGV[6]}" = '$(touch' ] || fail "special[6]: [${WEX_CMD_ARGV[6]}]"
+    [ "${WEX_CMD_ARGV[7]}" = "$pwned.2)" ] || fail "special[7]: [${WEX_CMD_ARGV[7]}]"
+)
+[ ! -e "$pwned" ] && [ ! -e "$pwned.2" ] || fail 'special characters were executed'
+# leading dash, empty/whitespace, doubled quotes and empty argument
+winlogon_reg '"Shell"="-custom"'
+wex_winlogon_shell
+[ "$SHELL_CMD" = '-custom' ] && [ "$SHELL_BASE" = '-custom' ] || fail "leading dash: [$SHELL_CMD] [$SHELL_BASE]"
+wex_split_cmdline '   '
+[ "${#WEX_CMD_ARGV[@]}" -eq 0 ] || fail "whitespace-only split: got ${#WEX_CMD_ARGV[@]}"
+wex_split_cmdline '"C:\Program Files\App\app.exe" "" "a""b" "unclosed'
+[ "${#WEX_CMD_ARGV[@]}" -eq 4 ] || fail "edge count: got ${#WEX_CMD_ARGV[@]}"
+[ "${WEX_CMD_ARGV[0]}" = 'C:\Program Files\App\app.exe' ] || fail "edge[0]: [${WEX_CMD_ARGV[0]}]"
+[ "${WEX_CMD_ARGV[1]}" = '' ] || fail "edge[1]: [${WEX_CMD_ARGV[1]}]"
+[ "${WEX_CMD_ARGV[2]}" = 'a"b' ] || fail "edge[2]: [${WEX_CMD_ARGV[2]}]"
+[ "${WEX_CMD_ARGV[3]}" = 'unclosed' ] || fail "edge[3]: [${WEX_CMD_ARGV[3]}]"
+echo 'winlogon_shell_and_split=PASS'
+
 # the shell ends with the marker (Log Off): the session ends, with the shell's status, no restart
 reset; echo 3 > "$FIXTURE/status"
 cat > "$FIXTURE/shell_logoff" <<SH
