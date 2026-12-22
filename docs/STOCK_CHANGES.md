@@ -68,6 +68,19 @@ experimental entry below names its feature.
   With the privilege check lifted in a lab build, a token made in session 0 is refused; without this change it opened the
   user's blob.
 
+## rsaenh: a key pair is stored when it is made, or not made (BXSRV-12 step 2, Wine branch `claude/bxsrv12-step2` 7e46b6e4, 2026-12-22)
+
+* `dlls/rsaenh/rsaenh.c` (`store_key_pair`, `store_key_container_keys`, `create_container_key`, `release_and_install_key`,
+  `import_private_key`, `RSAENH_CPGenKey`): `CryptGenKey` and `CryptImportKey` write a key pair of a persistent key set at once, and
+  fail with the storing's error when that is not possible; the key set then keeps the pair that it had. A key set opened with
+  `CRYPT_VERIFYCONTEXT` stores nothing (an imported pair was written to the registry before).
+* Why: stock Wine wrote a generated pair only when the key set was closed, and ignored every failure. A program that crashed, or whose
+  key could not be protected (a user's keys closed, session 0 stopped), had been told that its key exists and lost it. dssenh
+  stores at once and reports already. The error code (5 for closed keys, crypt32's own) is not measured on Windows.
+* Test: suite section `s0_dpapi_logon` (`dpl_a_new_key_is_stored_at_once`, `dpl_a_key_that_cannot_be_stored_is_not_made`,
+  `dpl_and_no_key_that_was_not_stored`). Wine's rsaenh, dssenh, crypt32 (protectdata, cert, msg), schannel and advapi32 crypt
+  tests give the same counts before and after, at 64 and 32 bits.
+
 ## rpcrt4: RpcServerInqCallAttributesW/A and RpcServerInqBindingHandle (WO-A, Wine branch `claude/rpc-call-attributes` 08c53f94 and dde6169d, 2026-12-12)
 
 * `dlls/rpcrt4/rpc_binding.c`, `rpcrt4.spec`, `include/rpcasync.h`, `include/rpcdce.h`: the two exports were stubs
