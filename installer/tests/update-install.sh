@@ -17,7 +17,9 @@
 #   --break-with SCRIPT   first run this setup-machine-root.sh --update once (an old one, to break the machine)
 #   --setup SCRIPT        put this setup-machine-root.sh on the machine before the updates (test it without packages)
 #   --user        what the installed user (wineuser) has stays: a registry value, a file of the own, one in Shared Documents
-#                 (the last is shown, not judged: KNOWN_BUGS BXSRV-27)
+#                 (the last is shown, not judged: KNOWN_BUGS BXSRV-27). On a machine whose sysrun.conf names admins_user
+#                 (BXSRV-25), also: a folder and a file that an elevated program locked keep owner and mode, and a user's
+#                 file in an open folder of ProgramData stays the user's
 #   --logs        after the updates, session 0's service logs (batch 1259), in two more starts
 #   WEX_TEST_FIRMWARE=uefi|bios   the firmware SOURCE_VM was installed with (default uefi)
 #
@@ -111,6 +113,18 @@ user_check() {
     if [ "$(su - "$U" -c "cat ~/wex-update-test.txt")" = mine ]; then echo "ok $1_users_own_file"; else echo "not ok $1_users_own_file"; fi
     echo "shared document $1: $(stat -c %U:%G:%a "$UD" 2>&1), $(su - "$U" -c "echo more >> \"$UD\"" 2>/dev/null && echo "the user can change it" || echo "the user can no longer change it")"
 }
+AL="$M/drive_c/windows/wex-update-locked"; AO="$M/drive_c/ProgramData/wex-update-open"
+admin_state() { stat -c "%n %U:%G:%a" "$AL" "$AL/key" "$AO" "$AO/user.txt" "$M/drive_c/ProgramData" "$M/drive_c/ProgramData/Microsoft" 2>&1 | sed "s|$M/drive_c/||"; }
+admin_make() {
+    local AU; AU=$(sed -n "s/^admins_user=//p" /etc/wineexplorer/sysrun.conf)   # there since the first update that brings it
+    [ -n "$AU" ] && [ ! -e "$AL" ] || return 0
+    install -d -m 2770 -o "$AU" -g "$S0" "$AL"; install -m 600 -o "$AU" -g "$S0" /dev/null "$AL/key"; install -d -m 1777 -o "$AU" -g "$S0" "$AO"
+    su - "$U" -c "echo mine > \"$AO/user.txt\""; admin_state > /root/wex-test-admins; sed "s/^/  made: /" /root/wex-test-admins
+}
+admin_check() {
+    [ -e /root/wex-test-admins ] || return 0
+    if d=$(admin_state | diff /root/wex-test-admins -) && su - "$U" -c "echo more >> \"$AO/user.txt\""; then echo "ok $1_elevated_programs_files"; else echo "not ok $1_elevated_programs_files: $(tr "\n" " " <<< "$d")"; fi
+}
 private() { find "$M/drive_c" ! -type l ! -perm -004 -printf "%m %u:%g %P\n" | sort -k3 > "/root/wex-test-private.$1"; echo "$(wc -l < "/root/wex-test-private.$1") files and folders below drive_c that others cannot read ($1)"; }
 '
 
@@ -139,7 +153,7 @@ for i in $(seq "$TIMES"); do
     echo "--- $(date +%T) update $i"
     in_machine "update$i" <<< "$GUEST"'N='"$i"' USERS='"$USERS"'
 [ -e /root/wex-test-private.before ] || { private before; [ -z "$USERS" ] || user_make; }
-[ "$N" = 1 ] || { check "restart_after_update_$((N - 1))" start; [ -z "$USERS" ] || user_check "restart_after_update_$((N - 1))"; }
+[ "$N" = 1 ] || { check "restart_after_update_$((N - 1))" start; [ -z "$USERS" ] || { user_check "restart_after_update_$((N - 1))"; admin_check "restart_after_update_$((N - 1))"; }; }
 dpkg-query -W -f "packages before update $N: \${Package} \${Version}\n" wineexplorer wineexplorer-session
 export DEBIAN_FRONTEND=noninteractive; rc=0
 if [ -d /root/wex-test-debs ]; then dpkg --force-confold -i /root/wex-test-debs/*.deb > /root/wex-test-update.log 2>&1 || rc=$?
@@ -149,13 +163,14 @@ else
 fi
 if [ "$rc" = 0 ] && grep -q "Setup Completed Successfully" /root/wex-test-update.log; then echo "ok update_$N"; else echo "not ok update_$N: rc=$rc $(tail -2 /root/wex-test-update.log | tr "\n" " ")"; fi
 grep -E "given back|removed \(" /root/wex-test-update.log; sleep 5; check "after_update_$N"; private "after$N"
+[ -z "$USERS" ] || { admin_check "after_update_$N"; admin_make; }
 M_SETUP=$(sha256sum /usr/local/bin/wex-setup-machine.sh | cut -c1-12); echo "setup script now: $M_SETUP"'
-    grep -E 'given back|removed \(|taken from|cannot read \(|^user before|^shared document|^packages before|^setup script' "$DIR/update$i.log"
+    grep -E 'given back|removed \(|taken from|cannot read \(|^user before|^  made: |^shared document|^packages before|^setup script' "$DIR/update$i.log"
     diff "$DIR/wex-test-private.before" "$DIR/wex-test-private.after$i" > "$DIR/private$i.diff"
     echo "  $(grep -c '^<' "$DIR/private$i.diff") of them changed or can be read by others after update $i ($DIR/private$i.diff)"
 done
 echo "--- $(date +%T) the start after the last update"
-in_machine last <<< "$GUEST"'check "restart_after_the_last_update" start; [ -z "'"$USERS"'" ] || user_check restart_after_the_last_update; rm -rf /root/wex-test-debs /root/wex-test-private.* /root/wex-test-update.log'
+in_machine last <<< "$GUEST"'check "restart_after_the_last_update" start; [ -z "'"$USERS"'" ] || { user_check restart_after_the_last_update; admin_check restart_after_the_last_update; }; rm -rf /root/wex-test-admins /root/wex-test-debs /root/wex-test-private.* /root/wex-test-update.log'
 grep '^shared document' "$DIR/last.log"
 if [ -n "$LOGS" ]; then
     echo "--- $(date +%T) session 0's service logs"
