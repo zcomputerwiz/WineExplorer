@@ -955,8 +955,9 @@ elif [ "$CASE" = fstaskbar ]; then
     dump_now() { local m; m=$(grep -ac 'SCENEDUMP begin' "$OUT/comp.log"); kill -USR1 $CPID 2>/dev/null; sleep 1
         [ "$(grep -ac 'SCENEDUMP begin' "$OUT/comp.log")" -gt "$m" ]; }
     other_visible() { awk '/SCENEDUMP begin/{d=""} {d=d $0 "\n"} END{printf "%s", d}' "$OUT/comp.log" | grep -a 'VISIBLE=' | grep -ac 'surface en=1 at 6[0-9][0-9],3[0-9][0-9] '; }
-    # the other program is not the foreground process, so the foreground is given to it from outside, as Alt+Tab does
-    ctl "fs-other second" switch >/dev/null; sleep 2
+    # The program in front hands the foreground over, to the other program's own window (found by class and title). A switch
+    # from outside is refused for that window (BINT-42); it only worked where the title found the shell's frame.
+    touch $TW/give; sleep 2
     if dump_now && [ "$(other_visible)" -ge 1 ]; then echo "PASS a window of another program is above the full-screen frame (its node is visible)"
     else RC=1; echo "FAIL a window of another program is below the full-screen frame"; fi
     expect topmost above "taskbar topmost again with another program in front"
