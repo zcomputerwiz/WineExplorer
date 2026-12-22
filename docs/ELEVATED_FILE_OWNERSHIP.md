@@ -56,7 +56,7 @@ function.)
 
 Today the launcher `wex-sysrun` is setgid `wexsys`. The user's server starts with that group, drops it at once and keeps it as
 its **saved** gid; around each file operation for an elevated program it raises the effective gid (`sysrun_raise`). All
-creation goes through a few functions (`sysrun_open`, `sysrun_mkdir`, the symlink of a reparse point).
+creation of files and folders in the server goes through two of these functions, `sysrun_open` and `sysrun_mkdir`.
 
 The same with a uid:
 1. A system account **`wexadmins`**: no login, no home, no process ever runs as it, and it owns nothing but what elevated
@@ -143,7 +143,7 @@ Through a descriptor of such a file, as the user (what `ntdll` does in the progr
 
 **Q1, `C:\ProgramData`.** Proposal: folders made there with Administrators as owner get mode 1777, unless the program sets a DACL. The
 sticky bit gives what Windows' defaults give: everyone may add files, and only the owner changes or removes them. The
-folder `ProgramData` itself is `2775` today, so a limited program cannot add to it at all, which is stricter than Windows. Both
+folder `ProgramData` itself gets `2775` from `setup-machine-root.sh` (read, not measured), so a limited program cannot add to it at all, which is stricter than Windows. Both
 together, or only the first?
 
 ## 8. Files already installed
