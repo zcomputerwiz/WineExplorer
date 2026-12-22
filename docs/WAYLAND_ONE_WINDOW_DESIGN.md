@@ -138,7 +138,7 @@ only. When the holder's connection ends the list is dropped, as today.
 - Step 1: the protocol is not in the registry, as on `wayland-0` today and under a compositor without it. Programs handle that
   (they report that the compositor lacks the protocol).
 - Step 2: nothing: no error and no key events. The compositor logs the caller's and the holder's process id at the error level,
-  so the session log shows it without debugging; once per caller. The shell sends its list only once: if it is refused, it doesn't
+  so the session log shows it without debugging; at most ten lines for each holder. The shell sends its list only once: if it is refused, it doesn't
   ask again, not even after the holder has gone. A protocol error would end the
   program's connection, and with it its windows. An event would need a new protocol version, and only the shell could use it.
 
@@ -155,7 +155,7 @@ compositor leaves the keys to a client of the private socket, because in a Windo
 the shell's memory or set a keyboard hook, as on XP.
 
 **Tests:** `tests/wex/run-closed-protocols.sh`: neither protocol is offered on either socket, binding them by their number is refused,
-and the same with the variable on a backend that isn't headless. `tests/wex/run.sh`, shell keys: a second caller changes nothing,
+and the same with the variable on a backend that isn't headless (`run.sh` runs it, too). `tests/wex/run.sh`, shell keys: a second caller changes nothing,
 and after the first disconnects the next caller gets the keys. In the lab, three rounds each: a full-screen Windows program on either
 socket and a full-screen Linux program on `wayland-0` in front, and the shell killed with -9 and started again with a Linux program
 in front: Alt+Tab and the Windows key work. Not run: Win+L in a VM.
