@@ -42,6 +42,11 @@
  *   cancel NAME TAG                        ovbyte: server fills the 4 MB credit window, queues a pending 64 KB
  *                                          overlapped write, starts FlushFileBuffers on another thread, cancels the
  *                                          write, and client reads the 4 MB after 1000 ms
+ *   cancel-mid NAME TAG                    ovbyte (C4): server starts a 3 MB overlapped write (client sleeps 800 ms),
+ *                                          cancels it immediately, writes "AFTER-CANCEL" + "TAIL-OK", flushes and
+ *                                          disconnects; client verifies intact tail (and intact 3 MB if started)
+ *   unread NAME TAG SECS                   send 'F' and hold the handle open without reading for SECS seconds
+ *   rst-flush NAME TAG                     send 'H', write "HOLD-MSG", call FlushFileBuffers (for session 0 restart)
  *
  * Client modes print "ok ..." / "FAIL ..." lines and "<mode>=PASS" or "<mode>=FAIL".
  */
@@ -63,6 +68,7 @@
 #define BOTH_TIMEOUT_MS 30000u
 #define FILL_TOTAL      (4u * 1024u * 1024u)
 #define FILL_CHUNK      (64u * 1024u)
+#define CMID_TOTAL      (3u * 1024u * 1024u)
 #define CANCEL_TIMEOUT  15000u
 
 static const char msg_flush[]   = "BXSRV23-OK";
@@ -73,6 +79,9 @@ static const char msg_drop[]    = "DROPME-DATA";
 static const char msg_pending[] = "WAIT-BEFORE-CLOSE";
 static const char msg_client[]  = "CLIENT-MSG";
 static const char msg_ack[]     = "ACK-OK";
+static const char msg_after[]   = "AFTER-CANCEL";
+static const char msg_tail[]    = "TAIL-OK";
+static const char msg_hold[]    = "HOLD-MSG";
 
 static int failures;
 
@@ -644,6 +653,62 @@ static void server_handle_cancel( HANDLE h, const char *tag )
     free( fc );
 }
 
+static void server_handle_cancel_mid( HANDLE h, const char *tag )
+{
+    unsigned char *big = malloc( CMID_TOTAL );
+    OVERLAPPED ov;
+    DWORD got = 0, pend_err = 0, cancel_err = 0, tail_err = 0, flush_err = 0;
+    int pending = 0, cancelled = 0, tail_ok = 0, flush_ok = 0;
+    ULONGLONG t0;
+
+    if (!big)
+    {
+        printf( "server tag=%s case=cancel-mid ok=0 err=%lu\n", tag, (unsigned long)ERROR_OUTOFMEMORY );
+        fflush( stdout );
+        return;
+    }
+    fill_pattern( big, 0x42, 0, CMID_TOTAL );
+    memset( &ov, 0, sizeof(ov) );
+    ov.hEvent = CreateEventA( NULL, TRUE, FALSE, NULL );
+    t0 = GetTickCount64();
+    SetLastError( 0xdeadbeef );
+    if (!WriteFile( h, big, CMID_TOTAL, &got, &ov ))
+    {
+        pend_err = GetLastError();
+        if (pend_err == ERROR_IO_PENDING)
+        {
+            pending = 1;
+            /* cancel immediately so the 3 MB frame is likely part-way onto the socket (C4) */
+            SetLastError( 0xdeadbeef );
+            if (!CancelIoEx( h, &ov ))
+                cancel_err = GetLastError();
+            else
+            {
+                SetLastError( 0xdeadbeef );
+                if (!GetOverlappedResult( h, &ov, &got, TRUE ))
+                {
+                    cancel_err = GetLastError();
+                    if (cancel_err == ERROR_OPERATION_ABORTED) cancelled = 1;
+                }
+            }
+        }
+    }
+    CloseHandle( ov.hEvent );
+    free( big );
+    tail_ok = write_exact_ex( h, msg_after, (DWORD)strlen( msg_after ), &tail_err, 1, 10000 ) &&
+              write_exact_ex( h, msg_tail, (DWORD)strlen( msg_tail ), &tail_err, 1, 10000 );
+    if (tail_ok)
+    {
+        SetLastError( 0xdeadbeef );
+        flush_ok = FlushFileBuffers( h ) ? 1 : 0;
+        flush_err = flush_ok ? 0 : GetLastError();
+    }
+    printf( "server tag=%s case=cancel-mid ok=%d pending=%d pend_err=%lu cancelled=%d cancel_err=%lu tail_ok=%d tail_err=%lu flush_ok=%d flush_err=%lu ms=%lu\n",
+            tag, (tail_ok && flush_ok) ? 1 : 0, pending, pend_err, cancelled, cancel_err,
+            tail_ok, tail_err, flush_ok, flush_err, (unsigned long)(GetTickCount64() - t0) );
+    fflush( stdout );
+}
+
 static DWORD WINAPI serve_thread( void *arg )
 {
     struct serve_ctx *ctx = arg;
@@ -784,6 +849,16 @@ static DWORD WINAPI serve_thread( void *arg )
 
             case 'X':
                 server_handle_cancel( ctx->h, tag );
+                break;
+
+            case 'V':
+                server_handle_cancel_mid( ctx->h, tag );
+                break;
+
+            case 'H':
+                printf( "server tag=%s case=hold-no-read\n", tag );
+                fflush( stdout );
+                Sleep( 60000 );
                 break;
 
             default:
@@ -1254,6 +1329,116 @@ static void mode_cancel( const char *name, const char *tag )
     free( buf );
 }
 
+static void mode_cancel_mid( const char *name, const char *tag )
+{
+    DWORD cap = CMID_TOTAL + 64, total = 0, got = 0, err = 0, bad_at = 0;
+    DWORD after_len = (DWORD)strlen( msg_after ), tail_len = (DWORD)strlen( msg_tail );
+    DWORD want_tail = after_len + tail_len;
+    unsigned char *buf = malloc( cap );
+    char what[260], expect_tail[32];
+    int tail_ok = 0, body_ok = 1;
+    HANDLE h;
+
+    if (!buf)
+    {
+        check( 0, "cancel-mid: out of memory" );
+        return;
+    }
+    memcpy( expect_tail, msg_after, after_len );
+    memcpy( expect_tail + after_len, msg_tail, tail_len );
+    h = open_client_pipe( name, 0, 0 );
+    if (h == INVALID_HANDLE_VALUE)
+    {
+        free( buf );
+        return;
+    }
+    if (send_cmd( h, 'V', tag, 0 ))
+    {
+        Sleep( 800 );
+        for (;;)
+        {
+            DWORD chunk = cap - total;
+            if (!chunk) { err = ERROR_BUFFER_OVERFLOW; break; }
+            if (chunk > FILL_CHUNK) chunk = FILL_CHUNK;
+            SetLastError( 0xdeadbeef );
+            if (!ReadFile( h, buf + total, chunk, &got, NULL ))
+            {
+                err = GetLastError();
+                break;
+            }
+            if (!got)
+            {
+                err = ERROR_HANDLE_EOF;
+                break;
+            }
+            total += got;
+        }
+        if (total == CMID_TOTAL + want_tail)
+            body_ok = verify_pattern( buf, 0x42, 0, CMID_TOTAL, &bad_at );
+        else if (total != want_tail)
+            body_ok = 0;
+        if (total >= want_tail)
+            tail_ok = !memcmp( buf + total - want_tail, expect_tail, want_tail );
+        snprintf( what, sizeof(what),
+                  "cancel-mid: total=%lu (expect %lu or %lu), body_ok=%d bad_at=%lu, tail_ok=%d, end_err=%lu (expect %lu)",
+                  total, want_tail, (unsigned long)CMID_TOTAL + want_tail, body_ok, bad_at, tail_ok,
+                  err, (unsigned long)ERROR_PIPE_NOT_CONNECTED );
+        check( body_ok && tail_ok && err == ERROR_PIPE_NOT_CONNECTED, what );
+    }
+    CloseHandle( h );
+    free( buf );
+}
+
+static void mode_unread( const char *name, const char *tag, DWORD seconds )
+{
+    HANDLE h = open_client_pipe( name, 0, 0 );
+
+    if (h == INVALID_HANDLE_VALUE) return;
+    if (send_cmd( h, 'F', tag, 0 ))
+    {
+        printf( "ok unread: holding %s for %lu s without reading\n", tag, seconds );
+        fflush( stdout );
+        Sleep( seconds * 1000 );
+    }
+    CloseHandle( h );
+}
+
+static void mode_rst_flush( const char *name, const char *tag )
+{
+    char what[220];
+    DWORD n = 0, err = 0;
+    ULONGLONG t0, elapsed;
+    BOOL ok;
+    HANDLE h = open_client_pipe( name, 0, 0 );
+
+    if (h == INVALID_HANDLE_VALUE) return;
+    if (send_cmd( h, 'H', tag, 0 ))
+    {
+        SetLastError( 0xdeadbeef );
+        if (!WriteFile( h, msg_hold, (DWORD)strlen( msg_hold ), &n, NULL ) || n != strlen( msg_hold ))
+        {
+            snprintf( what, sizeof(what), "rst-flush: write failed (err %lu, n %lu)", GetLastError(), n );
+            check( 0, what );
+        }
+        else
+        {
+            printf( "rst-flush=waiting\n" );
+            fflush( stdout );
+            t0 = GetTickCount64();
+            SetLastError( 0xdeadbeef );
+            ok = FlushFileBuffers( h );
+            elapsed = GetTickCount64() - t0;
+            err = ok ? 0 : GetLastError();
+            snprintf( what, sizeof(what), "rst-flush: ok=%d err=%lu ms=%lu (expected ok=0)",
+                      ok ? 1 : 0, err, (unsigned long)elapsed );
+            printf( "rst-flush ok=%d err=%lu ms=%lu\n", ok ? 1 : 0, err, (unsigned long)elapsed );
+            fflush( stdout );
+            check( !ok && err != 0, what );
+        }
+    }
+    CloseHandle( h );
+}
+
 int main( int argc, char **argv )
 {
     const char *mode = argc > 1 ? argv[1] : "";
@@ -1273,6 +1458,9 @@ int main( int argc, char **argv )
     else if (!strcmp( mode, "big" ) && argc > 3) mode_big( argv[2], argv[3] );
     else if (!strcmp( mode, "both" ) && argc > 3) mode_both( argv[2], argv[3] );
     else if (!strcmp( mode, "cancel" ) && argc > 3) mode_cancel( argv[2], argv[3] );
+    else if (!strcmp( mode, "cancel-mid" ) && argc > 3) mode_cancel_mid( argv[2], argv[3] );
+    else if (!strcmp( mode, "unread" ) && argc > 4) mode_unread( argv[2], argv[3], strtoul( argv[4], NULL, 0 ) );
+    else if (!strcmp( mode, "rst-flush" ) && argc > 3) mode_rst_flush( argv[2], argv[3] );
     else
     {
         printf( "FAIL usage\n" );

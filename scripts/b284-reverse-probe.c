@@ -294,6 +294,52 @@ static int call_rpc( const char *ep, int level )
     return 0;
 }
 
+static int rpc1000( const char *ep, int count )
+{
+    RPC_CSTR str = NULL;
+    RPC_BINDING_HANDLE b = NULL;
+    RPC_SECURITY_QOS qos = { RPC_C_SECURITY_QOS_VERSION, RPC_C_QOS_CAPABILITIES_DEFAULT, RPC_C_QOS_IDENTITY_STATIC,
+                             RPC_C_IMP_LEVEL_IDENTIFY };
+    RPC_STATUS st, last_st = 0;
+    ULONGLONG t0;
+    int i, ok = 0, fail = 0;
+
+    RpcStringBindingComposeA( NULL, (RPC_CSTR)"ncalrpc", NULL, (RPC_CSTR)ep, NULL, &str );
+    if ((st = RpcBindingFromStringBindingA( str, &b )))
+    {
+        say( "rpc1000 bind=%ld", st );
+        RpcStringFreeA( &str );
+        return 1;
+    }
+    RpcBindingSetAuthInfoExA( b, NULL, RPC_C_AUTHN_LEVEL_PKT_PRIVACY, RPC_C_AUTHN_WINNT, NULL, 0, &qos );
+    t0 = GetTickCount64();
+    for (i = 0; i < count; i++)
+    {
+        RPC_MESSAGE msg;
+        int in = 0, out[2] = { -2, 0 };
+
+        memset( &msg, 0, sizeof(msg) );
+        msg.Handle = b;
+        msg.RpcInterfaceInformation = &level_client_if;
+        msg.ProcNum = 0;
+        msg.BufferLength = sizeof(in);
+        if (!(st = I_RpcGetBuffer( &msg )))
+        {
+            memcpy( msg.Buffer, &in, sizeof(in) );
+            if (!(st = I_RpcSendReceive( &msg )) && msg.BufferLength >= sizeof(out))
+                memcpy( out, msg.Buffer, sizeof(out) );
+            I_RpcFreeBuffer( &msg );
+        }
+        if (!st && out[1] == 1) ok++;
+        else { fail++; last_st = st; }
+    }
+    say( "rpc1000 count=%d ok=%d fail=%d last_status=%ld ms=%lu",
+         count, ok, fail, last_st, (unsigned long)(GetTickCount64() - t0) );
+    RpcBindingFree( &b );
+    RpcStringFreeA( &str );
+    return fail ? 1 : 0;
+}
+
 static void pipe_path( char *path, size_t n, const char *name )
 {
     snprintf( path, n, "\\\\.\\pipe\\%s", name );
@@ -732,6 +778,7 @@ int main( int argc, char **argv )
     if (!strcmp( cmd, "serve-pipe" ) && argc > 3)
         return serve_pipe( argv[2], atoi( argv[3] ), argc > 4 ? argv[4] : NULL );
     if (!strcmp( cmd, "call-rpc" ) && argc > 2) return call_rpc( argv[2], argc > 3 ? atoi( argv[3] ) : 2 );
+    if (!strcmp( cmd, "rpc1000" ) && argc > 2) return rpc1000( argv[2], argc > 3 ? atoi( argv[3] ) : 1000 );
     if (!strcmp( cmd, "call-pipe" ) && argc > 2) return call_pipe( argv[2], argc > 3 ? atoi( argv[3] ) : -1 );
     if (!strcmp( cmd, "wait" ) && argc > 3) return wait_pipe( argv[2], strtoul( argv[3], NULL, 0 ) );
     if (!strcmp( cmd, "poll" ) && argc > 3) return poll_pipe( argv[2], atoi( argv[3] ) );

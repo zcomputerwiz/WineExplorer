@@ -11679,9 +11679,9 @@ Wine branch `claude/wayland-private-socket`; `dlls/winewayland.drv/{wayland.c,wa
   a window), an elevated program, another prefix; on a second monitor at scale 1.5 the same place and picture as a program the
   shell started.
 
-## server: FlushFileBuffers waits for remote reads on bridged named pipes (BXSRV-23, `claude/pipe-bridge-flush`)
+## server: FlushFileBuffers waits for remote reads on bridged named pipes (BXSRV-23, `claude/pipe-bridge-flush-r2`)
 
-Not built or tested. **Session link version 18** (`WEX_SESSION0_VERSION` in `include/wine/wex_session0.h`; old and new
+Not built or run yet. **Session link version 18** (`WEX_SESSION0_VERSION` in `include/wine/wex_session0.h`; old and new
 servers do not understand each other, so session 0's server, every user's server, and `wex-s0-run` ship together).
 
 - `include/wine/wex_session0.h`: bumped `WEX_SESSION0_VERSION` from 17 to 18 for the pipe bridge acknowledgement frame.
@@ -11702,11 +11702,21 @@ servers do not understand each other, so session 0's server, every user's server
     close, discarding in-window incoming frames into a stack buffer with no allocation and a per-event byte budget) so ACKs,
     disconnects, and EOF never deadlock behind a paused `POLLIN`. When the 64-frame per-poll budget ends `pipe_bridge_poll_event`
     while `POLLIN` and `POLLHUP`/`POLLERR` are both set, the bridge stays alive to read the rest at the next poll event.
+  - **C2 (broken peer):** every protocol violation and failed allocation sets `bridge->broken = 1` via `goto broken;`;
+    `pipe_bridge_closed` cuts it off immediately with `pipe_bridge_finish` and no drain (ordinary remote close keeps draining).
+  - **C3 (no assert):** `pipe_bridge_note_read` logs any read-accounting mismatch to `stderr`, marks `bridge->broken = 1`, and
+    calls `shutdown( sock, SHUT_RDWR )` instead of `assert()`, freeing nothing inside the call.
+  - **C4 (half-sent frame cancelled or nonblocking):** `reselect_write_queue` keeps the head message of a bridge's queue when
+    `tx_head_pos != 0` (releasing/completing its async as before and still counting its remaining bytes in `avail`) until
+    `pipe_bridge_flush` finishes sending the frame.
+  - **Drain timeout:** the 10 s idle drain timeout resets whenever an ACK arrives while draining, capped at 60 s total
+    (`monotonic_time`, `PIPE_BRIDGE_DRAIN_IDLE_SECS` / `PIPE_BRIDGE_DRAIN_MAX_SECS`).
   - Security: invalid ACKs (zero count, count > `tx_unacked_msgs`, bytes > `tx_in_flight_bytes`, or clearing all messages with
     bytes remaining), frames past the window, `PIPE_BRIDGE_MAX_UNACKED_MSGS` exceeded, and `PIPE_BRIDGE_DISCONNECT` from a
     session close the connection immediately with no memory allocation, no wrap-around, and a 64-frame per-poll budget.
-  - `pipe_bridge_deliver` returns 0 on OOM so the caller closes the connection rather than silently dropping a message and
-    leaving a flush stuck forever.
+  - `pipe_bridge_deliver` returns 0 on OOM so the caller marks the bridge broken and closes it immediately rather than silently
+    dropping a message and leaving a flush stuck forever.
 - WineExplorer: `scripts/bxsrv23-flush-probe.c` (modes `flush`, `msg2`, `zero`, `partial`, `noflush`, `close`, `kill`,
-  `client-flush`, `burst`, `burst-client`, `big`, `both`, `cancel`) and rows in `s0_bridge` and `s0_reverse`
-  (`scripts/test_sysrun_server.sh`). Not built or tested.
+  `client-flush`, `burst`, `burst-client`, `big`, `both`, `cancel`, `cancel-mid`, `unread`, `rst-flush`),
+  `scripts/b284-reverse-probe.c` (`rpc1000`), and rows in `s0_bridge`, `s0_reverse`, and `s0_reconnect`
+  (`scripts/test_sysrun_server.sh`). Not built or run yet.

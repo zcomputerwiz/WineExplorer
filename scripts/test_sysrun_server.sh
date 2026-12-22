@@ -8804,6 +8804,27 @@ line="$(bx23_wait_line WexBx23Ov cx1)" || { cat "$ROOT/bx23-WexBx23Ov.out" >&2; 
 grep -q 'ok=1 pending=1 pend_err=997 cancelled=1 cancel_err=995 flush_ok=1 flush_err=0' <<<"$line" || { echo "$line" >&2; fail "bxsrv23_cancel_pending_write_ends_flush ($line)"; }
 ok bxsrv23_cancel_pending_write_ends_flush
 
+bx23_run bxsrv23_cancel_mid_write_keeps_framing cancel-mid WexBx23Ov cm1
+line="$(bx23_wait_line WexBx23Ov cm1)" || { cat "$ROOT/bx23-WexBx23Ov.out" >&2; fail "bxsrv23_cancel_mid_write_keeps_framing (no server line)"; }
+grep -q 'ok=1 .*tail_ok=1 tail_err=0 flush_ok=1 flush_err=0' <<<"$line" || { echo "$line" >&2; fail "bxsrv23_cancel_mid_write_keeps_framing ($line)"; }
+ok bxsrv23_cancel_mid_write_keeps_framing
+
+# C5 smoke: one client leaves its answer unread (holding one listener thread in FlushFileBuffers); another client
+# still completes normally, and when the unread client exits the pending flush ends with ERROR_BROKEN_PIPE (109).
+wine_as "$STD" "$BX23P" unread WexBx23Byte unr1 15 > "$ROOT/bx23-unread.out" 2>/dev/null &
+BX23UNR=$!
+for i in $(seq 1 50); do grep -q '^ok unread:' "$ROOT/bx23-unread.out" 2>/dev/null && break; sleep 0.1; done
+grep -q '^ok unread:' "$ROOT/bx23-unread.out" 2>/dev/null || { cat "$ROOT/bx23-unread.out" >&2; fail "bxsrv23_unread_client_allows_other_clients (unread did not connect)"; }
+bx23_run bxsrv23_unread_client_allows_other_clients flush WexBx23Byte oth1
+line="$(bx23_wait_line WexBx23Byte oth1)" || { cat "$ROOT/bx23-WexBx23Byte.out" >&2; fail "bxsrv23_unread_client_allows_other_clients (no other line)"; }
+ms="$(bx23_ms "$line")"
+grep -q 'ok=1 err=0' <<<"$line" && [ -n "$ms" ] && [ "$ms" -ge 400 ] || { echo "$line" >&2; fail "bxsrv23_unread_client_allows_other_clients ($line)"; }
+kill "$BX23UNR" 2>/dev/null || true
+wait "$BX23UNR" 2>/dev/null || true
+line="$(bx23_wait_line WexBx23Byte unr1)" || { cat "$ROOT/bx23-WexBx23Byte.out" >&2; fail "bxsrv23_unread_client_allows_other_clients (no unread server line)"; }
+grep -q 'ok=0 err=109' <<<"$line" || { echo "$line" >&2; fail "bxsrv23_unread_client_allows_other_clients (unread: $line)"; }
+ok bxsrv23_unread_client_allows_other_clients
+
 pkill -u "$S0U" -f bxsrv23probe64.exe 2>/dev/null || true
 kill_servers
 true; ); section_leave $?; fi
@@ -8916,6 +8937,10 @@ line="$(bx23_rv_wait WexBx23RevMsg revb1)" || { cat "$ROOT/bx23-rev-WexBx23RevMs
 grep -q 'wrote=300 ok=1' <<<"$line" || { echo "$line" >&2; fail "bxsrv23_reverse_burst_server_to_client ($line)"; }
 ok bxsrv23_reverse_burst_server_to_client
 pkill -u "$STD" -f bxsrv23probe64.exe 2>/dev/null || true
+OUT="$(rv_s0 rpc1000 WexB284A 1000)"
+echo "bxsrv23_rpc1000: $OUT"
+grep -q '^rpc1000 count=1000 ok=1000 fail=0 ' <<<"$OUT" || { echo "$OUT" >&2; rv_log; fail bxsrv23_rpc1000_through_bridge; }
+ok bxsrv23_rpc1000_through_bridge
 sleep 1
 # (the serving probe's file is written by a Windows program: CRLF)
 rv_expect b284_t4_pipe_client_is_system_at_identification '^client level=1 user=S-1-5-18 .*csession=0 pid=[0-9]+$' \
@@ -10423,6 +10448,27 @@ s0_start
 OUT="$(probe "$STD" 64 elevation-policy)" || { echo "$OUT" >&2; fail "B291: no program runs after the failed wait"; }
 kill_servers
 ok st_program_fails_after_the_wait_when_session0_stays_down
+# BXSRV-23: session 0 restarts while a user client has a pending FlushFileBuffers; the flush must end with an error
+# and nothing may hang (not built or tested yet).
+x86_64-w64-mingw32-gcc -O2 -Wall -o "$ROOT/probes/bxsrv23probe64.exe" "$SRC/scripts/bxsrv23-flush-probe.c" -ladvapi32 ||
+    fail "s0_reconnect: cannot build the BXSRV-23 probe"
+BX23RST="$ROOT/probes/bxsrv23probe64.exe"
+s0_wine "$BX23RST" serve WexBx23Rst byte 'D:(A;;0x12019f;;;WD)' 240 > "$ROOT/bx23-rst.out" 2>&1 &
+for i in $(seq 1 60); do grep -q '^serving=WexBx23Rst' "$ROOT/bx23-rst.out" 2>/dev/null && break; sleep 0.5; done
+grep -q '^serving=WexBx23Rst' "$ROOT/bx23-rst.out" 2>/dev/null || { cat "$ROOT/bx23-rst.out" >&2; fail "bxsrv23_session0_restart_ends_pending_flush (not serving)"; }
+wine_as "$STD" "$BX23RST" rst-flush WexBx23Rst rst1 > "$ROOT/bx23-rst-client.out" 2>&1 &
+BX23RC=$!
+for i in $(seq 1 50); do grep -q '^rst-flush=waiting' "$ROOT/bx23-rst-client.out" 2>/dev/null && break; sleep 0.1; done
+grep -q '^rst-flush=waiting' "$ROOT/bx23-rst-client.out" 2>/dev/null || { cat "$ROOT/bx23-rst-client.out" >&2; fail "bxsrv23_session0_restart_ends_pending_flush (client not waiting)"; }
+sleep 0.5
+s0_stop; s0_start
+for i in $(seq 1 150); do grep -q '^rst-flush=' "$ROOT/bx23-rst-client.out" 2>/dev/null && grep -q '^rst-flush ok=' "$ROOT/bx23-rst-client.out" 2>/dev/null && break; sleep 0.1; done
+wait "$BX23RC" 2>/dev/null || true
+OUT="$(tr -d '\r' < "$ROOT/bx23-rst-client.out")"
+grep -q '^rst-flush ok=0 err=[1-9]' <<<"$OUT" && grep -q '^rst-flush=PASS' <<<"$OUT" ||
+    { echo "$OUT" >&2; fail "bxsrv23_session0_restart_ends_pending_flush ($OUT)"; }
+kill_servers
+ok bxsrv23_session0_restart_ends_pending_flush
 true; ); section_leave $?; fi
 if section s0_window; then set +e; ( section_enter
 # B108: session 0 has no display (s0_wine has no DISPLAY or WAYLAND_DISPLAY, like the installed image's session 0).
