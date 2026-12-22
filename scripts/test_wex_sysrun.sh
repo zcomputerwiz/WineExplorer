@@ -571,6 +571,38 @@ setup_run || fail "setup failed"
 grep -qx "admins_user=$ADMU" "$S/etc/sysrun.conf" || fail "default setup: no admins_user in sysrun.conf"
 [ -f "$S/etc/sysrun.conf" ] || fail "default setup: no sysrun.conf"
 ok setup_installs_launcher_by_default
+# the tree is the account's (docs/ELEVATED_FILE_OWNERSHIP.md, C7), the machine root's own folder and the hives root's; a
+# later run leaves what an elevated program locked or opened, and what a user made in a folder open to users
+C="$S/m/drive_c"; PUB="$C/users/Public/Documents"
+own() { stat -c '%U:%G:%a' "$1"; }
+is() { [ "$(own "$1")" = "$2" ] || fail "$3: $1 is $(own "$1"), want $2"; }
+for d in "$C" "$C/windows" "$C/windows/system32"; do is "$d" "$ADMU:$GRP:2775" "first setup"; done
+is "$S/m" "root:$GRP:2775" "first setup"; is "$PUB" "$ADMU:$GRP:1777" "first setup"
+mkdir -p "$C/Program Files/App"
+put() { install -m "$1" -o "$2" -g "$3" /dev/null "$4"; }
+folder() { install -d -m "$1" -o "$2" -g "$3" "$4"; }
+folder 2770 "$ADMU" "$GRP" "$C/Program Files/App/locked"; put 0600 "$ADMU" "$GRP" "$C/Program Files/App/locked/key"
+put 0660 "$ADMU" "$GRP" "$C/Program Files/App/admins.dat"; put 4775 "$ADMU" "$GRP" "$C/Program Files/App/setuid.exe"
+folder 2777 "$ADMU" "$GRP" "$C/Program Files/App/open"; put 0664 "$USR2" "$GRP" "$C/Program Files/App/open/users.txt"
+folder 0700 "$USR2" "$GRP" "$C/Program Files/App/open/private"; put 0600 "$USR2" "$USR_GID" "$C/Program Files/App/open/private/note"
+put 0644 "$USR2" "$USR_GID" "$PUB/letter.txt"; folder 0755 "$USR2" "$USR_GID" "$PUB/album"; put 0644 "$USR2" "$USR_GID" "$PUB/album/picture"
+put 0664 "$USR2" "$GRP" "$C/Program Files/App/app.exe"     # installed before step 3: the user's, in a closed folder
+put 0600 "$USR2" "$GRP" "$C/Program Files/App/old.key"     # the same, locked then
+put 0644 root root "$C/windows/new.dll"                    # a package's
+for i in 1 2; do
+    setup_run || fail "setup run $i over an elevated program's files failed"
+    is "$C/Program Files/App/locked" "$ADMU:$GRP:2770" "run $i"; is "$C/Program Files/App/locked/key" "$ADMU:$GRP:600" "run $i"
+    is "$C/Program Files/App/admins.dat" "$ADMU:$GRP:660" "run $i"; is "$C/Program Files/App/setuid.exe" "$ADMU:$GRP:775" "run $i"
+    is "$C/Program Files/App/open" "$ADMU:$GRP:2777" "run $i"; is "$C/Program Files/App/open/users.txt" "$USR2:$GRP:664" "run $i"
+    is "$C/Program Files/App/open/private/note" "$USR2:$(getent group "$USR_GID" | cut -d: -f1):600" "run $i"
+    [ "$(stat -c %U:%a "$PUB/letter.txt")" = "$USR2:644" ] && [ "$(stat -c %U:%a "$PUB/album/picture")" = "$USR2:644" ] ||
+        fail "run $i took a user's shared documents: $(own "$PUB/letter.txt") $(own "$PUB/album/picture")"
+    runuser -u "$USR2" -- sh -c "echo more >> '$PUB/letter.txt'" || fail "run $i: the user cannot change the own letter"
+    is "$C/Program Files/App/app.exe" "$ADMU:$GRP:775" "run $i"; is "$C/Program Files/App/old.key" "$ADMU:$GRP:600" "run $i"
+    is "$C/windows/new.dll" "$ADMU:$GRP:775" "run $i"; is "$PUB" "$ADMU:$GRP:1777" "run $i"
+done
+! runuser -u "$USR2" -- sh -c "echo x >> '$C/Program Files/App/app.exe'" 2>/dev/null || fail "the user who installed a program can still change it"
+ok setup_tree_is_admins_users_and_keeps_owners_and_modes
 # an account that is a person's: a login shell, or a uid of the people's range
 ! setup_run WEX_ADMINS_USER="$USR2" || fail "setup took an account with a login shell"
 usermod -s /usr/sbin/nologin "$USR2"

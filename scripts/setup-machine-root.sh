@@ -632,6 +632,8 @@ def in_tree(st, dirfd, name, rel):
         return False                    # an elevated program's, or an earlier pass's: the mode is what somebody chose
     if S0UID and st.st_uid == S0UID and (private or (rel + '/').startswith('drive_c/windows/system32/config/')):
         return None                     # session 0's own, with its stored descriptor
+    if st.st_uid == 0:
+        return True                     # setup's own, whatever root's umask was
     if st.st_uid not in (0, S0UID):     # a desktop user's
         parent = os.stat('..' if name == '.' else '.', dir_fd=dirfd)
         if parent.st_mode & 0o002:
