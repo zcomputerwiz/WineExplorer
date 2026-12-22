@@ -1,0 +1,131 @@
+# One window per Windows program in the Wayland session
+
+Design note for BINT-44, BINT-45 and the Wayland part of BINT-42 (`KNOWN_BUGS.md`). Status: draft for review, no code.
+**Measured** means a lab run (headless wexcomp, `wayland-placement-cases.sh` and the user-path runs of 2026-12-21).
+**From reading** means nobody ran it.
+
+## The fault
+
+The compositor has two sockets. `wayland-0` is for ordinary programs. `wex-shell-0` is the private one: its clients may use
+the shell protocol (`wex_client_is_privileged` in wexcomp decides by the socket's name alone).
+
+The shell makes a frame (`WineExplorerLinuxWindow`) for every window on `wayland-0`, because a Linux program has no window of
+its own in Wine. A Windows program on `wayland-0` does have one, so it ends up with two: its own and the frame. Both are in
+the taskbar and in Alt+Tab, and only the frame can get the keyboard: **a program on `wayland-0` can't ask for the focus.**
+So a Windows program of this session shouldn't be there.
+
+It gets there by inheriting its environment. The shell passes `WAYLAND_DISPLAY=wex-shell-0` to the programs it starts. For a
+Linux program it sets the ordinary socket (`apps_launch` in `src/dlls/wexhost/apps.c`), and a Windows program started from
+that one, from a terminal for example, inherits `wayland-0`. The driver connects to whatever `WAYLAND_DISPLAY` says
+(`wayland_process_init` in `dlls/winewayland.drv/wayland.c`).
+
+## Today, by path
+
+The program in front goes away and the window behind it should get the keyboard. Rounds without keyboard out of 40, all four
+paths in one run, Wine 8a4efed1 (measured):
+
+| Front program | What it does | No keyboard | What the design must give |
+|---|---|---|---|
+| on `wex-shell-0` | closes | 6 | the program behind has one window, and activating it brings the keyboard |
+| on `wex-shell-0` | hides | 1 | the same |
+| on `wayland-0` | closes | 3 | the front program has no frame that could be picked and destroyed |
+| on `wayland-0` | hides | 6 | the same |
+
+In all four paths the program behind was on `wayland-0`. Also measured on `wayland-0`: a click on the taskbar button of the
+program's own window brings no keyboard (12 of 12). A program that finds its first instance and brings it to the front fails
+(0 of 6). When both of a program's windows are on `wex-shell-0`, its second window came to the front in 40 of 40 rounds after
+the first was destroyed.
+
+## Three directions
+
+| | a: the program connects to `wex-shell-0` | b: the shell makes no frame for a program of its own Wine server | c: both windows stay, one rule says which stands for the program |
+|---|---|---|---|
+| What users see | one window, one button, like a program started from the Start menu | one window and button | one button, if every list applies the rule |
+| Keyboard | the driver can ask for it | **still can't ask**: the shell would have to ask for it | through the frame, with today's race |
+| Program from another prefix | keeps its frame, works like a Linux program | the same | the same |
+| What stays broken | programs that are not found (below) | cause 2 of BINT-45, unless the shell passes on every activation | cause 1 of BINT-45; `FindWindow` can still return the wrong window |
+| Where the change is | Wine's Wayland driver, a few lines in the shell | shell and compositor | shell, taskbar, Alt+Tab, Wine's server |
+
+**Recommendation: a.** It removes the second window instead of managing it, and it uses the path that Start menu programs
+already take. A trial of c's kind ("the frame yields to the program's own window") ended cause 1 and uncovered three other
+faults, because the program's own window was then in front without a way to the keyboard.
+
+## How a program finds the private socket
+
+**Who decides: the driver of the program, from what the shell of the same Wine server has published.** Being on the same
+Wine server is the right test, because only then do the program's own windows exist for the shell.
+
+1. At its start the shell writes three values into a volatile registry key of the user (it disappears with the Wine
+   server): `XDG_RUNTIME_DIR`, the name of the ordinary socket and the name of the private one. It writes them only in the
+   Wayland session, and removes them when it exits normally.
+2. `wayland_process_init` reads the key before it connects. It takes the private socket only if **both** its own
+   `XDG_RUNTIME_DIR` and its own `WAYLAND_DISPLAY` equal the published ordinary ones. So a program told to use another
+   compositor (a nested one, another login session) goes where it was told.
+3. If the key is missing, the values differ or the connection fails, it calls `wl_display_connect( NULL )` as today.
+4. If the connection succeeds but the start-up round trips fail, it disconnects and starts over on the ordinary socket, once.
+   The result of the round trips is ignored today; it would have to be checked.
+
+**It must never fail to start because of this.** Any doubt leads to `wayland-0`, which is today's behaviour. A compositor
+that accepts the connection and never answers would block the round trip, but it would block it on `wayland-0` as well: both
+sockets belong to one process.
+
+Changing the environment instead was considered. The shell can't give `wex-shell-0` to a Linux program: it would lose its
+frame. A wrapper around `wine` misses programs that are started in other ways.
+
+**Rights:** nothing new. The private socket is open to every process of the user that can reach the runtime directory, and
+Start menu programs already use it. A sandbox that hides the socket falls under step 3. It does mean more programs on the
+private protocol, so a program that misuses it has more reach than on `wayland-0`.
+
+## Which programs still get two windows
+
+| Program | Why | What it does then |
+|---|---|---|
+| from another prefix, or Proton | another Wine server, another registry | one frame in our session; its own window is unknown to our shell, so there is no second button |
+| of another user, or elevated | an elevated program gets a checked `WAYLAND_DISPLAY`; whether it shares the Wine server and the user's key is not checked | as today, until the test below says otherwise |
+| started before the shell | nothing is published yet | two windows, as today, until it is restarted |
+| still running after a shell restart | keeps the socket it has | no change: the private ones stay private |
+
+The first row differs from BINT-44's text, which names another prefix as a source of two windows. From reading, its own window
+lives on another Wine server and can't be in our taskbar. To be tested, and the row corrected if so.
+
+## What the frame has been hiding
+
+- A hidden program's own frame is picked as the next window, the shell destroys it 1 ms later, and nothing is picked after
+  it. Without a frame this can't happen to a Windows program; **a Linux program with two windows may still show it.**
+- Alt+Tab does nothing when no window is in front (BINT-49). Direction a removes one way to get there, not the fault.
+- `activate_other_window` may pick the topmost taskbar after a minimize (M1). Independent of the socket.
+
+## Two rules for Wine's foreground check
+
+Direction a gives a program the means to take the keyboard. Whether it is allowed to is a separate check
+(`set_foreground_window` in `server/queue.c`): it refuses a process that is neither the foreground process nor its direct
+child when its last input is older than that of the window in front.
+
+- **Second start (BINT-42).** A second instance finds the first one's window and calls `SetForegroundWindow` or
+  `SwitchToThisWindow`. The activation runs in the process of the target window, so the server judges the first instance and
+  not the caller. The check should judge the process that asked. What Windows does for a caller in the background is not
+  measured.
+- **Hotkeys.** Windows lets the process that receives a hotkey set the foreground. The server should treat the receiver of
+  `WM_HOTKEY` that way, for that one hotkey. It would cover every program with a global hotkey. The Start menu has its own
+  narrow answer to the same problem (BINT-48).
+
+Also noted: Alt+Tab attaches its input to the window in front (`AttachThreadInput`), so a hung program could block it. This is
+from reading; with a hung program in the lab the taskbar still answered at once.
+
+## Tests before it ships
+
+1. The four paths above, 40 rounds each, against the shipped pair.
+2. A Windows program from a Linux terminal: one taskbar button, one Alt+Tab entry, keyboard after a click on its button.
+3. Second start from a terminal; `wex-winctl` by class and by process.
+4. Fallback: no key, a wrong socket name, a private socket that refuses, `WAYLAND_DISPLAY` set to another compositor. The
+   program must start each time.
+5. Another prefix; an elevated program; a program started before the shell; a shell restart with programs running.
+6. A 32-bit program, a full-screen program, and the destroy and Alt+Tab rounds.
+7. X11 session: unchanged, because the Wayland driver isn't used there.
+
+## Order of work
+
+1. The shell publishes the socket (WineExplorer), the driver uses it (Wine), tests 2 and 4.
+2. Tests 1, 3, 5 and 6; then BINT-45 again.
+3. BINT-49 and M1, which stay after direction a.
+4. The two foreground rules, each on its own, after a measurement on Windows.
