@@ -414,6 +414,8 @@ sec_capture()   # WHEN [full]
 # start time, elapsed time, state and wait channel), host load and PSI pressure, and the last lines of the logs
 # already written for that user. Bounded in time (every external command runs under timeout) and size; never starts
 # a Wine program, never signals anything, never prints environment variables or secret file contents, and returns 0.
+# If every one of its commands hung it would take about two minutes; the only limit above it is the harness's cap on a
+# whole suite run (90 minutes).
 sec_wait_capture()   # LABEL USER WAITED WHAT HOLDERS PREFIX [LOG...]
 {
     local label="${1:-wait}" user="${2:-}" waited="${3:-unknown}" what="${4:-}" holders="${5:-}" prefix="${6:-}"
