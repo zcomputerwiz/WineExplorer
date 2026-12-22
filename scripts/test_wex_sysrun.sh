@@ -590,6 +590,8 @@ folder 0700 "$USR2" "$GRP" "$C/Program Files/App/open/private"; put 0600 "$USR2"
 put 0644 "$USR2" "$USR_GID" "$PUB/letter.txt"; folder 0755 "$USR2" "$USR_GID" "$PUB/album"; put 0644 "$USR2" "$USR_GID" "$PUB/album/picture"
 folder 1777 "$ADMU" "$GRP" "$PRD/App"; folder 0755 "$USR2" "$USR_GID" "$PRD/App/mine"; put 0644 "$USR2" "$USR_GID" "$PRD/App/mine/state"
 put 0644 "$USR2" "$USR_GID" "$PRD/users.txt"
+runuser -u "$USR2" -- ln -s users.txt "$PRD/users.link"; ln -s App "$PRD/ours.link"          # links: a user's, and root's
+put 0644 "$USR2" "$USR_GID" "$FIX/outside"; chown "$USR2" "$FIX/outside"; ln "$FIX/outside" "$PRD/twonames.txt"   # a user's file with a name elsewhere
 put 0664 "$USR2" "$GRP" "$C/Program Files/App/app.exe"     # installed before step 3: the user's, in a closed folder
 put 0600 "$USR2" "$GRP" "$C/Program Files/App/old.key"     # the same, locked then
 put 0644 root root "$C/windows/new.dll"                    # a package's
@@ -604,12 +606,26 @@ for i in 1 2; do
     is "$PRD" "$ADMU:$GRP:1777" "run $i"; is "$PRD/App" "$ADMU:$GRP:1777" "run $i"; is "$PRD/Microsoft" "$ADMU:$GRP:2775" "run $i"
     [ "$(stat -c %U:%a "$PRD/users.txt" "$PRD/App/mine" "$PRD/App/mine/state" | tr '\n' ' ')" = "$USR2:644 $USR2:755 $USR2:644 " ] ||
         fail "run $i took what a user made in ProgramData"
+    [ "$(stat -c %U "$PRD/users.link")" = "$USR2" ] && runuser -u "$USR2" -- cat "$PRD/users.link" >/dev/null || fail "run $i took a user's link"
+    [ "$(stat -c %U "$PRD/ours.link")" = "$ADMU" ] && runuser -u "$USR2" -- ls "$PRD/ours.link/" >/dev/null || fail "run $i: a link of ours is not followed"
+    [ "$(stat -c %U:%h "$PRD/twonames.txt" 2>&1)" = "$USR2:2" ] || fail "run $i removed a user's file with a second name"
     runuser -u "$USR2" -- sh -c "echo more >> '$PUB/letter.txt'" || fail "run $i: the user cannot change the own letter"
     is "$C/Program Files/App/app.exe" "$ADMU:$GRP:775" "run $i"; is "$C/Program Files/App/old.key" "$ADMU:$GRP:600" "run $i"
     is "$C/windows/new.dll" "$ADMU:$GRP:775" "run $i"; is "$PUB" "$ADMU:$GRP:1777" "run $i"
 done
 ! runuser -u "$USR2" -- sh -c "echo x >> '$C/Program Files/App/app.exe'" 2>/dev/null || fail "the user who installed a program can still change it"
 ok setup_tree_is_admins_users_and_keeps_owners_and_modes
+# a folder that a service opened to users keeps its mode; the trusted folders in ProgramData are nobody's to plant
+folder 0777 "$USR" "$GRP" "$PRD/service"
+setup_run WEX_SESSION0_USER="$USR" || fail "setup with a service's folder failed"
+is "$PRD/service" "$ADMU:$GRP:777" "a service's open folder"
+mv "$PRD/Microsoft" "$S/ms"; folder 0755 "$USR2" "$USR_GID" "$PRD/Microsoft"
+! setup_run || fail "setup took a user's folder as ProgramData's Microsoft"
+[ "$(stat -c %U "$PRD/Microsoft")" = "$USR2" ] || fail "a refused setup changed the planted folder"
+rmdir "$PRD/Microsoft"; runuser -u "$USR2" -- ln -s /tmp "$PRD/Microsoft"
+! setup_run || fail "setup followed a link named Microsoft in ProgramData"
+rm "$PRD/Microsoft"; mv "$S/ms" "$PRD/Microsoft"; setup_run || fail "setup failed after the folder was put back"
+ok setup_keeps_open_folders_and_refuses_planted_ones
 # an account that is a person's: a login shell, or a uid of the people's range
 ! setup_run WEX_ADMINS_USER="$USR2" || fail "setup took an account with a login shell"
 usermod -s /usr/sbin/nologin "$USR2"

@@ -5882,6 +5882,12 @@ for a in 64 32; do
     want_ids "$L/locked/key.txt" "$ADMINS_USER:$GRP:770" install; want_ids "$L/later.txt" "$ADMINS_USER:$GRP:770" install
     want_ids "$L/open" "$ADMINS_USER:$GRP:2777" install; want_ids "$L/open/admin.txt" "$ADMINS_USER:$GRP:666" install
     want_ids "$L/open2" "$ADMINS_USER:$GRP:2777" install
+    # Users may add but not remove (F1 of the review): sticky; without setgid where folders inherit it, and only there open too
+    want_ids "$L/add" "$ADMINS_USER:$GRP:1777" install; want_ids "$L/add/sub" "$ADMINS_USER:$GRP:1777" install
+    want_ids "$L/add2" "$ADMINS_USER:$GRP:1777" install; want_ids "$L/add3" "$ADMINS_USER:$GRP:3777" install
+    want_ids "$L/add3/sub" "$ADMINS_USER:$GRP:2775" install; want_ids "$L/add4" "$ADMINS_USER:$GRP:2777" install
+    # a descriptor for the services only, below a folder that the user cannot search (F3)
+    want_ids "$L/locked/services" "$ADMINS_USER:$GRP:2770" install
     [ "$(stat -c %U "/home/$ADM/wexel/own$a.txt")" = "$ADM" ] || fail "an elevated program's file in the user's own folder is $(ids "/home/$ADM/wexel/own$a.txt")"
     ok c7_owner_install_is_administrators_$a
     # the same user, not elevated: Windows programs, and a Linux one
@@ -5899,6 +5905,9 @@ for a in 64 32; do
     lim_own shared1$a "$ADM" $a shared "$W\\open" "adm.txt" admin.txt; all_are shared1$a 0
     lim_own shared4$a "$ADM" $a shared "$W\\open2" "adm.txt" ../open/admin.txt; all_are shared4$a 0
     el_own use$a "$ADM" $a use "$W"; all_are use$a 0
+    el_own junction$a "$ADM" $a junction "$W"; all_are junction$a 0
+    [ -z "$(getfattr -h --absolute-names -n user.WINEREPARSE "$L/link" 2>/dev/null)" ] || fail "a removed junction left its data"
+    el_own hardlink$a "$ADM" $a hardlink "$W"; all_are hardlink$a 0
     want_ids "$L/app.txt" "$ADMINS_USER:$GRP:664" use; want_ids "$L/locked/key.txt" "$ADMINS_USER:$GRP:770" use
     ok c7_owner_elevated_programs_change_it_times_and_attributes_too_$a
     el_down "$ADM"
@@ -5909,6 +5918,13 @@ for a in 64 32; do
     lim_own shared2$a "$STD" $a shared "$W\\open" "std.txt" adm.txt; all_are shared2$a 0
     lim_own shared3$a "$STD" $a shared "$W\\open2" "std.txt" adm.txt; all_are shared3$a 0   # the DACL came after the folder
     lim_own attack_std$a "$STD" $a attack "$W"; all_are attack_std$a 5
+    for f in add add2 add3; do
+        lim_own adds$a "$STD" $a adds "$W\\$f"; all_are adds$a 0
+        lim_own replaces$a "$STD" $a replaces "$W\\$f"; all_are replaces$a 5
+        ! run_as "$STD" sh -c "rm -f '$L/$f/prog.exe'; mv -f '$L/$f/user.exe' '$L/$f/prog.exe'" 2>/dev/null; [ "$(cat "$L/$f/prog.exe")" = MZ ] ||
+            fail "a user replaced the program in $f, where Users may only add"
+    done
+    ok c7_owner_users_who_may_only_add_replace_nothing_$a
     [ "$(stat -c %U "$L/open/std.txt")" = "$STD" ] || fail "a user's file in an open folder is $(ids "$L/open/std.txt")"
     as_wine "$STD" cmd.exe /c "echo letter> C:\\users\\Public\\Documents\\wexletter$a.txt" >/dev/null
     want_ids "$M/drive_c/users/Public/Documents" "$ADMINS_USER:$GRP:1777" "shared documents"
@@ -5990,6 +6006,14 @@ el_cmd c7_owner_cow "$ADM" 'echo bad>> C:\windows\system32\wexcow.dll'
 ! run_as "$ADM" sh -c "echo bad >> '$M/drive_c/windows/system32/wexcow.dll'" 2>/dev/null || fail "the user can change a replaced DLL"
 rm -f "$M/drive_c/windows/system32/wexcow.dll"
 ok c7_owner_a_replaced_dll_is_administrators
+# the user's own folder, made in a shared one and moved home, stays the user's for elevated programs too (T15)
+as_wine "$ADM" cmd.exe /c 'mkdir C:\users\Public\Documents\WexT15' >/dev/null
+run_as "$ADM" mv "$M/drive_c/users/Public/Documents/WexT15" "/home/$ADM/wexel/t15" || fail "T15: the folder could not be moved home"
+el_cmd c7_owner_t15 "$ADM" "mkdir Z:\\home\\$ADM\\wexel\\t15\\sub & echo x> Z:\\home\\$ADM\\wexel\\t15\\sub\\f.txt & echo x> Z:\\home\\$ADM\\wexel\\t15\\f.txt"
+[ "$(stat -c %U "/home/$ADM/wexel/t15" "/home/$ADM/wexel/t15/sub" "/home/$ADM/wexel/t15/f.txt" "/home/$ADM/wexel/t15/sub/f.txt" | sort -u)" = "$ADM" ] ||
+    { ls -laR "/home/$ADM/wexel/t15" >&2; fail "T15: an elevated program's files in the user's own folder"; }
+rm -rf "/home/$ADM/wexel/t15"
+ok c7_owner_a_folder_moved_home_is_the_users
 el_down "$ADM"
 rm -rf "$PD"/WexOwner* "$OWN"
 true; ); section_leave $?; fi

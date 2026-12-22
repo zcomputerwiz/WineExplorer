@@ -13,6 +13,9 @@
  *   use DIR                an elevated program later, also another administrator's: everything on what install made
  *   attack DIR             a limited program: everything it must not be able to do
  *   shared DIR NAME OTHER  a user in the folder that install opened to Users: makes NAME, changes OTHER
+ *   adds DIR               a user in a folder where Users may only add: makes a file there
+ *   replaces DIR           the same user or another one: every way to replace or remove the installer's file there
+ *   junction DIR           an elevated program: makes DIR\link a junction, asks for it, and takes it back, twice
  *   read_always DIR NAME   opens a file for reading that would be made if it were not there
  *   clean DIR NAME         an elevated uninstall in a sticky folder: opens and removes a user's file
  *   many DIR N             makes N files
@@ -149,6 +152,11 @@ static void attributes( const char *tag, const char *path )
 
 static const char admins_only[] = "D:P(A;OICI;FA;;;BA)(A;OICI;FA;;;SY)";
 static const char users_modify[] = "D:P(A;OICI;FA;;;BA)(A;OICI;FA;;;SY)(A;OICI;0x1301bf;;;BU)";
+/* as ProgramData's own entry for Users: they add files and folders, also in subfolders, and remove nothing */
+static const char users_add[] = "D:P(A;OICI;FA;;;BA)(A;OICI;FA;;;SY)(A;OICI;0x1200a9;;;BU)(A;CI;0x116;;;BU)";
+/* the same for this folder only: a folder made in it stays closed to them */
+static const char users_add_here[] = "D:P(A;OICI;FA;;;BA)(A;OICI;FA;;;SY)(A;OICI;0x1200a9;;;BU)(A;;0x116;;;BU)";
+static const char services_only[] = "D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;NS)";
 static const char normal[] = "D:P(A;;FA;;;BA)(A;;FA;;;SY)(A;;0x1200a9;;;BU)";
 
 int main( int argc, char **argv )
@@ -171,6 +179,14 @@ int main( int argc, char **argv )
         say( "open_folder", folder( in( "open" ), users_modify ));
         say( "open_file", put( in( "open\\admin.txt" ), "admin", CREATE_NEW, NULL ));
         say( "opened_later", folder( in( "open2" ), NULL ) && set_dacl( in( "open2" ), users_modify ));
+        say( "add", folder( in( "add" ), users_add ) && put( in( "add\\prog.exe" ), "MZ", CREATE_NEW, NULL ));
+        say( "add_sub", folder( in( "add\\sub" ), NULL ));
+        say( "add_later", folder( in( "add2" ), NULL ) && set_dacl( in( "add2" ), users_add ) &&
+                          put( in( "add2\\prog.exe" ), "MZ", CREATE_NEW, NULL ));
+        say( "add_here", folder( in( "add3" ), users_add_here ) && put( in( "add3\\prog.exe" ), "MZ", CREATE_NEW, NULL ) &&
+                         folder( in( "add3\\sub" ), NULL ));
+        say( "add_then_modify", folder( in( "add4" ), users_add ) && set_dacl( in( "add4" ), users_modify ));
+        say( "services", folder( in( "locked\\services" ), services_only ) && put( in( "locked\\services\\a.txt" ), "a", CREATE_NEW, NULL ));
         say( "own", put( argv[3], "own", CREATE_ALWAYS, NULL ));
         print_owner( "app", in( "app.txt" )); print_owner( "folder", dir ); print_owner( "own", argv[3] );
     }
@@ -213,6 +229,48 @@ int main( int argc, char **argv )
         say( "make", put( in( argv[3] ), "mine", CREATE_NEW, NULL ));
         say( "change_other", put( in( argv[4] ), "+", OPEN_EXISTING, NULL ));
     }
+    else if (!strcmp( argv[1], "adds" ))
+        say( "adds", put( in( "user.exe" ), "MZuser", CREATE_ALWAYS, NULL ) && folder( in( "userdir" ), NULL ));
+    else if (!strcmp( argv[1], "replaces" ))
+    {
+        if (DeleteFileA( in( "prog.exe" )) && GetFileAttributesA( in( "prog.exe" )) != INVALID_FILE_ATTRIBUTES)
+            SetLastError( ERROR_ACCESS_DENIED ), say( "delete", FALSE );  /* BXSRV-30, as in attack */
+        else say( "delete", GetFileAttributesA( in( "prog.exe" )) == INVALID_FILE_ATTRIBUTES );
+        say( "rename", MoveFileA( in( "prog.exe" ), in( "gone.exe" )));
+        say( "replace", MoveFileExA( in( "user.exe" ), in( "prog.exe" ), MOVEFILE_REPLACE_EXISTING ));
+        say( "write", put( in( "prog.exe" ), "bad", OPEN_EXISTING, NULL ));
+    }
+    else if (!strcmp( argv[1], "junction" ))
+    {
+        static const WCHAR target[] = L"\\??\\C:\\windows";
+        struct { DWORD tag; WORD len, reserved, sub_off, sub_len, print_off, print_len; WCHAR path[64]; } data = { IO_REPARSE_TAG_MOUNT_POINT };
+        struct { DWORD tag; WORD len, reserved; } none = { IO_REPARSE_TAG_MOUNT_POINT };
+        char name[32], buf[1024];
+        DWORD n;
+        HANDLE h;
+        int i;
+
+        data.sub_len = sizeof(target) - sizeof(WCHAR);
+        data.print_off = sizeof(target);
+        memcpy( data.path, target, sizeof(target) );
+        data.len = 8 + sizeof(target) + sizeof(WCHAR);
+        say( "folder", folder( in( "link" ), NULL ));
+        for (i = 1; i <= 2; i++)
+        {
+            h = CreateFileA( in( "link" ), GENERIC_READ | GENERIC_WRITE, 7, NULL, OPEN_EXISTING,
+                             FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, NULL );
+            snprintf( name, sizeof(name), "set%d", i );
+            say( name, DeviceIoControl( h, FSCTL_SET_REPARSE_POINT, &data, 8 + data.len, NULL, 0, &n, NULL ));
+            snprintf( name, sizeof(name), "get%d", i );
+            say( name, DeviceIoControl( h, FSCTL_GET_REPARSE_POINT, NULL, 0, buf, sizeof(buf), &n, NULL ));
+            snprintf( name, sizeof(name), "delete%d", i );
+            say( name, DeviceIoControl( h, FSCTL_DELETE_REPARSE_POINT, &none, 8, NULL, 0, &n, NULL ));
+            CloseHandle( h );
+        }
+        if (GetFileAttributesA( in( "link" )) & FILE_ATTRIBUTE_REPARSE_POINT) SetLastError( ERROR_ALREADY_EXISTS ), say( "plain_again", FALSE );
+        else say( "plain_again", TRUE );
+    }
+    else if (!strcmp( argv[1], "hardlink" )) say( "hardlink", CreateHardLinkA( in( "ro2.txt" ), in( "ro.txt" ), NULL ));
     else if (!strcmp( argv[1], "read_always" ) && argc == 4)
         say( "read_always", opened( CreateFileA( in( argv[3] ), GENERIC_READ, 7, NULL, OPEN_ALWAYS, 0, NULL )));
     else if (!strcmp( argv[1], "clean" ) && argc == 4)

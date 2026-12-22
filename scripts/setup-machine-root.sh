@@ -224,6 +224,18 @@ ensure_machine_prefix_links()
 
 ensure_common_shell_dirs()
 {
+    # Every user may add to ProgramData (BWO-2). The folders in it that everybody trusts are made below, once; but an
+    # administrator may have deleted one, and then the next user could take its name.
+    local d
+    for d in ProgramData ProgramData/Microsoft ProgramData/WineExplorer; do
+        d="$MACHINE_ROOT/drive_c/$d"
+        [ ! -L "$d" ] || die "$d is a symbolic link; every program trusts what is in it. Remove it and run the setup again"
+        [ -d "$d" ] && [ -n "$(find "$MACHINE_ROOT/drive_c/ProgramData" -maxdepth 0 -perm -002)" ] || continue
+        case "$(stat -c %U -- "$d")" in
+            root|"${WEX_ADMINS_USER:-wexadmins}"|"$S0_WINE_ACCOUNT") ;;
+            *) die "$d belongs to $(stat -c %U -- "$d"), and every program trusts what is in it. Look at it, move it away and run the setup again" ;;
+        esac
+    done
     mkdir -p "$MACHINE_ROOT/drive_c/ProgramData/Microsoft/Windows/Start Menu/Programs/StartUp"
     mkdir -p "$MACHINE_ROOT/drive_c/ProgramData/Microsoft/Windows/Start Menu/Programs/Administrative Tools"
     mkdir -p "$MACHINE_ROOT/drive_c/ProgramData/Microsoft/Windows/Templates"
@@ -637,8 +649,8 @@ def in_tree(st, dirfd, name, rel):
         return False                    # an elevated program's, or an earlier pass's: the mode is what somebody chose
     if S0UID and st.st_uid == S0UID and (private or (rel + '/').startswith('drive_c/windows/system32/config/')):
         return None                     # session 0's own, with its stored descriptor
-    if S0UID and st.st_uid == S0UID and stat.S_ISDIR(st.st_mode) and st.st_mode & 0o1002 == 0o1002:
-        return False                    # a service's folder in ProgramData: open to users, and stays so
+    if S0UID and st.st_uid == S0UID and stat.S_ISDIR(st.st_mode) and st.st_mode & 0o002:
+        return False                    # a folder that a service opened to users stays open
     if st.st_uid == 0:
         return True                     # setup's own, whatever root's umask was
     if st.st_uid not in (0, S0UID):     # a desktop user's
@@ -655,14 +667,23 @@ def fix(dirfd, name, rel, kind):
     try:
         st = os.fstat(fd)
         if stat.S_ISLNK(st.st_mode):
-            # the link itself (as chown -h did; never its target): fchownat(fd, "", AT_EMPTY_PATH)
-            if kind != 'hive' and libc.fchownat(fd, b'', 0, GID, 0x1000) != 0:
+            # the link itself (as chown -h did; never its target): fchownat(fd, "", AT_EMPTY_PATH). In a folder open to
+            # users a user's link stays its maker's, and one of ours belongs to the folder's owner: with
+            # fs.protected_symlinks nobody else's is followed in a sticky folder
+            link_owner = 0
+            if ADMINS and rel.startswith('drive_c/') and os.stat('.', dir_fd=dirfd).st_mode & 0o002:
+                if st.st_uid not in (0, ADMINS, S0UID):
+                    return
+                link_owner = ADMINS
+            if kind != 'hive' and libc.fchownat(fd, b'', link_owner, GID, 0x1000) != 0:
                 error = ctypes.get_errno()
                 raise OSError(error, os.strerror(error), show(rel))
             return
         # The descriptor's magic link: chown, chmod and the xattr calls act on the opened inode, whatever the name is now.
         path = '/proc/self/fd/%d' % fd
         regular, directory = stat.S_ISREG(st.st_mode), stat.S_ISDIR(st.st_mode)
+        if regular and kind == 'file' and rel not in OPEN and in_tree(st, dirfd, name, rel) is None:
+            return                      # nothing is changed on it, so its other names do not matter
         if regular and st.st_nlink > 1 and inside.get((st.st_dev, st.st_ino), 0) < st.st_nlink:
             if kind == 'hive' or rel.split('/')[0] not in TREES:
                 die(show(rel) + ' has a name outside the machine root')
