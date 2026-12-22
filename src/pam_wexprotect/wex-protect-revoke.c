@@ -20,11 +20,18 @@
  * 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA.
  */
 
-/* ExecStopPost of user@.service, as the user: the user manager stops when the last session has ended. A new logon may
- * have come in meanwhile, and its keys are the same ones: while logind has a session of a person for this uid, nothing
- * is taken out. The user manager's own session (class manager, systemd 256 and later) is none of a person's (S3). */
+/* Usage: wex-protect-revoke UID (root: becomes that user), or without an argument as the user.
+ *
+ * "ExecStopPost=+wex-protect-revoke %i" of user@.service: the user manager stops when the last session has ended. The "+"
+ * matters. Without it systemd starts the step through the unit's PAM service as the user, which opens a logind session of
+ * its own for the step: the user then always has a session, and that session waits for the very unit that is stopping.
+ *
+ * A new logon may have come in meanwhile, and its keys are the same ones: while logind has a session of a person for this
+ * uid, nothing is taken out. The user manager's own session (class manager, systemd 256 and later) is none of a
+ * person's (S3). */
 
 #include <errno.h>
+#include <grp.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -70,11 +77,31 @@ static int has_user_session( uid_t uid )
     return found;
 }
 
-int main(void)
+/* the keyring calls are the user's own; the first account of a person is 1000, as in the module */
+static int become( const char *arg )
+{
+    unsigned long uid;
+    char *end;
+
+    if (*arg < '1' || *arg > '9') return 0;
+    errno = 0;
+    uid = strtoul( arg, &end, 10 );
+    if (errno || *end || uid < 1000 || uid >= 0xfffffffful) return 0;
+    return !setgroups( 0, NULL ) && !setresgid( uid, uid, uid ) && !setresuid( uid, uid, uid ) && getuid() == uid &&
+           setuid( 0 ) == -1;
+}
+
+int main( int argc, char **argv )
 {
     int count;
 
     openlog( "wex-protect-revoke", 0, LOG_AUTHPRIV );
+    if (argc > 2 || (argc == 2 && !become( argv[1] )))
+    {
+        if (argc == 2 && !strcmp( argv[1], "0" )) return 0;  /* root's user manager: no keys of this kind */
+        syslog( LOG_WARNING, "cannot become uid %s: its keys stay", argc == 2 ? argv[1] : "?" );
+        return 1;
+    }
     if (has_user_session( getuid() ))
     {
         syslog( LOG_INFO, "uid %u has a session again: its keys stay", (unsigned int)getuid() );
