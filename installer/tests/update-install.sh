@@ -71,7 +71,9 @@ in_machine()   # in_machine NAME < SCRIPT: one start that runs SCRIPT as root an
 {
     local i u=wex-test-once.service
     attach
-    { printf '#!/bin/bash\nexec > /root/wex-test-once.log 2>&1\nsystemctl disable %s; rm -f /etc/systemd/system/%s\nsleep 15\n' "$u" "$u"
+    # (its unit file stays until the machine is off: without it a reload, which every update does, gives the running unit
+    # systemd's default time limit of 90 s)
+    { printf '#!/bin/bash\nexec > /root/wex-test-once.log 2>&1\nsystemctl disable %s\nsleep 15\n' "$u"
       cat; printf '\nsync; systemctl poweroff\n'; } > "$MNT/root/wex-test-once.sh"
     chmod 755 "$MNT/root/wex-test-once.sh"
     printf '[Unit]\nAfter=multi-user.target\n[Service]\nType=oneshot\nTimeoutStartSec=infinity\nExecStart=/root/wex-test-once.sh\n' > "$MNT/etc/systemd/system/$u"
@@ -84,7 +86,7 @@ in_machine()   # in_machine NAME < SCRIPT: one start that runs SCRIPT as root an
     attach
     cp "$MNT/root/wex-test-once.log" "$DIR/$1.log" || die "$1: no output"
     cp "$MNT"/root/wex-test-private.* "$DIR/" 2>/dev/null
-    rm -f "$MNT/root/wex-test-once.sh" "$MNT/root/wex-test-once.log"
+    rm -f "$MNT/root/wex-test-once.sh" "$MNT/root/wex-test-once.log" "$MNT/etc/systemd/system/$u"
     detach
     grep -E '^(not )?ok ' "$DIR/$1.log"
     ! grep -q '^not ok ' "$DIR/$1.log" || BAD=1
