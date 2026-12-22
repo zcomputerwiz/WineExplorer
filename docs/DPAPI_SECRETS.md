@@ -1010,6 +1010,14 @@ the history record again but not the one the reset made (its protector is for th
 an unprotect whose record is not open is `NTE_BAD_KEY_STATE`; a protect without open keys fails with
 `ERROR_ACCESS_DENIED` (measurement 4). crypt32 uses each for its direction.
 
+**Still to measure: stored key pairs** (`scripts/bxsrv12-key-winprobe.c`; a throwaway account, key sets of the probe's own, no key
+bytes printed). For RSA and DSS:
+- K1: is a key pair stored when it is made, also when the process ends without closing the key set?
+- K2: after an administrator's reset: the errors of `CryptAcquireContext`, `CryptGetUserKey`, a new key set of the same name, and
+  `CryptGenKey` and `CryptImportKey` over the closed pair and into the set's empty place.
+- K3: the old password back: does an untouched pair open again, and what is in the place that was written over?
+- K4: a machine key set that the user may only read: the errors of the same calls, and is the stored pair unchanged afterwards?
+
 ## 9. Tests (when built)
 
 crypt32 `protectdata.c` tests (both architectures): round trips per scope, entropy, a tampered blob, an
