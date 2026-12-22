@@ -1,0 +1,50 @@
+# Accepted exceptions for scripts/kbunshipped.py.
+# Format: <row_id> <branch-or-hash> [tip=<short-hash>] <reason>
+# Entries whose row/reference disappears or whose branch tip moves are reported
+# again and count toward exit status 1.
+#
+# Do NOT add unshipped work from B108, B131, BXAML-2, BXAML-4, BXAML-7,
+# BXAML-8, BXAML-9, BINT-38, or BXAML-63.
+
+# Rows marked shipped whose older/superseded branch is not in this batch
+B230 claude/win32u-coremessaging-iocp2 tip=76dd2108 superseded (held per row); shipped via Wine 88f4eba0, batch 1175
+B121 claude/b121-adopt-fallback tip=af4c1062 superseded by claude/b121-adopt-fallback-r2 222e53d4 (Wine 07000867, WE 8e72d1ea), batch 1250
+B216 claude/c2r-wts-1169 tip=409e7220 superseded/squashed into Wine c363fd39 (B216 steps 1-2), batch 1174
+B230 claude/cm-drain2-slist tip=61e55a5b superseded by claude/b230-coremessaging-1175 88f4eba0, batch 1175
+BWO-9 claude/bwo9-token-mask tip=681d2857 WE branch superseded by claude/bwo9-signer-masks 36b7d505 (merged 9db36257), batch 1222
+BWO-9 claude/bwo9-token-mask tip=9e1506c9 Wine branch superseded by claude/bwo9-signer-masks fb35fe2e, batch 1222
+BSID-1 claude/sid-to-name-user tip=a0c48a8b superseded first draft; shipped in batch 1251 (Wine f55e08bf, WE a376991c)
+BSID-1 claude/sidname tip=f9374f9c superseded first draft; shipped in batch 1251 (Wine f55e08bf, WE a376991c)
+BSID-1 claude/sidname-user tip=e64eb279 superseded first draft; shipped in batch 1251 (Wine f55e08bf, WE a376991c)
+
+# Log/directory names matched as branches (not git branches)
+B227 claude/decide-logs/dbp-dialogs- not a branch (log directory prefix)
+B228 claude/decide-logs/dbp-text- not a branch (log directory prefix)
+B230 claude/decide-logs/ not a branch (log directory prefix)
+BXAML-22 claude/keep-graph-tbr288 not a branch (guest log and picture directory)
+
+# Deleted old branches whose work is in git history (or archived notes)
+B3 claude/wine-reuse deleted old branch; merged commit 9d89bf3b is an ancestor of Wine 022ecf8e
+B6 claude/wine-reuse deleted old branch; merged commit 14aa3229 is an ancestor of Wine 022ecf8e
+B13 claude/wine-reuse deleted old branch; merged commit c20ad9b7 is an ancestor of Wine 022ecf8e
+B14 claude/wine-reuse deleted old branch; merged commit 016ef85a is an ancestor of Wine 022ecf8e
+B18 claude/office-wineexplorer-vm-600501 deleted docs branch; archived as origin/archive/office-bug-notes (ec9b5550)
+B19 claude/office-wineexplorer-vm-600501 deleted docs branch; archived as origin/archive/office-bug-notes (ec9b5550)
+B41 claude/b41-b42-acl deleted old branch; create part merged as Wine f9814213 (b4097d00)
+B42 claude/b41-b42-acl deleted old branch; key inheritance in Wine e31895fa, 69c405a3, 6fb5ff38
+B44 claude/b41-b42-acl deleted old branch; SamSs startup in Wine efb328b7
+B45 claude/svc-notify deleted old branch; session 0 notify and SamSs in Wine 6dfe48df
+B46 claude/inherit-creator deleted old branch; merged as Wine ab59c560
+B47 claude/msxml3-schema deleted old branch; merged as Wine 13d6cd31
+B63 claude/b63-msiexec-unfrozen deleted old branch; merged in round 4 (WE 3ddc18e2)
+B84 claude/b84-b115-design deleted old branch; merged in round 4 (WE 0f5f5fcf)
+B110 claude/edge-signin-stacking deleted old branch; merged commit 7217a7389b7 is an ancestor of Wine 022ecf8e
+B115 claude/b84-b115-design deleted old branch; merged in round 4 (WE 0f5f5fcf)
+B116 claude/popup-chain-stage deleted old branch; merged commit cbf98025 is an ancestor of WE HEAD
+B117 claude/gpo-blankpw deleted old branch; merged commit 8d4b354e is an ancestor of WE HEAD
+B118 claude/gpo-lusrmgr deleted old branch; test fix in WE de2b16a9
+B121 claude/b121-x11-survivors deleted old branch; shipped in batch 1252 (WE 5929f9c0, c8f4eae3)
+B132 claude/session0-dev-guard deleted old branch; shipped in batch 1154 (Wine fd3efae0, ce2c4164)
+B139 claude/wayland-scale-driver-hold deleted old branch; merged in batch 1154 (Wine 99760120)
+B183 claude/b183-proxy-sd-1165 deleted old branch; merged commit 2f580fd1 is an ancestor of Wine 022ecf8e
+B209 claude/b209-window-scale deleted old branch; merged in batch 1171 (Wine a7a00415)

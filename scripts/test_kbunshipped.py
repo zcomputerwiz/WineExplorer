@@ -111,8 +111,15 @@ class TestKbunshipped(unittest.TestCase):
     def run_cli(self, text, *extra_args, cwd=None):
         bugs_path = self.base / "KNOWN_BUGS.md"
         bugs_path.write_text(text, encoding="utf-8")
+        args = [sys.executable, "-I", str(Path(kbunshipped.__file__)), "--bugs", str(bugs_path)]
+        if "--accepted" not in extra_args:
+            empty_accepted = self.base / "empty-accepted.txt"
+            if not empty_accepted.exists():
+                empty_accepted.write_text("", encoding="utf-8")
+            args.extend(["--accepted", str(empty_accepted)])
+        args.extend(extra_args)
         return subprocess.run(
-            [sys.executable, "-I", str(Path(kbunshipped.__file__)), "--bugs", str(bugs_path), *extra_args],
+            args,
             cwd=cwd or self.we,
             capture_output=True, text=True, encoding="utf-8", check=False,
         )
@@ -129,9 +136,9 @@ class TestKbunshipped(unittest.TestCase):
         )
         res = self.run_cli(text)
         self.assertEqual(res.returncode, 0, res.stderr + res.stdout)
-        self.assertEqual(
-            res.stdout.strip(),
+        self.assertIn(
             "summary: nothing to report (0 not in a batch, 0 marked shipped disagree, 0 unresolved)",
+            res.stdout,
         )
 
         res_all = self.run_cli(text, "--all")
@@ -181,10 +188,10 @@ class TestKbunshipped(unittest.TestCase):
 
         text = document(f"| B20 | rebased | me | fixed on Wine `claude/rebased` {orig[:8]} |")
         res = self.run_cli(text)
-        self.assertEqual(
-            (res.returncode, res.stdout.strip()),
-            (0, "summary: nothing to report (0 not in a batch, 0 marked shipped disagree, 0 unresolved)"),
-            res.stderr,
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertIn(
+            "summary: nothing to report (0 not in a batch, 0 marked shipped disagree, 0 unresolved)",
+            res.stdout,
         )
         res = self.run_cli(text, "--all")
         self.assertIn(
@@ -366,7 +373,7 @@ class TestKbunshipped(unittest.TestCase):
         text = document(f"| B96 | extra | me | fixed on Wine `claude/extra` {named[:8]} |")
         res = self.run_cli(text)
         self.assertEqual(res.returncode, 1, res.stderr + res.stdout)
-        self.assertIn("the branch has 2 commits after the named one that are not in", res.stdout)
+        self.assertIn("in Wine, but the branch has 2 commits after it that are not in", res.stdout)
         self.assertIn(tip[:8], res.stdout)
 
     def test_git_error_in_ancestry_does_not_abort_run(self):
@@ -404,6 +411,112 @@ class TestKbunshipped(unittest.TestCase):
         self.assertEqual(other_findings[0].row_id, "B97")
         self.assertEqual(other_findings[0].status, "unknown commit")
         self.assertIn("simulated corrupt commit graph", other_findings[0].note)
+
+    def test_accepted_file_suppresses_and_detects_stale_and_moved(self):
+        git(self.wine_src, "checkout", "-b", "claude/acc-ok", self.wine_base)
+        ok_tip = commit_file(self.wine_src, "ao.c", "ao\n", "acc ok", date="2026-12-02T10:00:00Z")
+        self.sync_wine_branch("claude/acc-ok", ok_tip)
+
+        git(self.wine_src, "checkout", "-b", "claude/acc-moved", self.wine_base)
+        old_tip = commit_file(self.wine_src, "am1.c", "am1\n", "moved 1", date="2026-12-02T10:00:00Z")
+        new_tip = commit_file(self.wine_src, "am2.c", "am2\n", "moved 2", date="2026-12-03T10:00:00Z")
+        self.sync_wine_branch("claude/acc-moved", new_tip)
+
+        accepted = self.base / "accepted.txt"
+        accepted.write_text(
+            "# comment line\n"
+            f"B101 claude/acc-ok tip={ok_tip[:8]} superseded by something else\n"
+            f"B102 claude/acc-moved tip={old_tip[:8]} old superseded tip\n"
+            "B103 claude/gone tip=12345678 no longer listed\n",
+            encoding="utf-8",
+        )
+        # First check only the clean accepted entry: exit 0, hidden by default, shown with --all.
+        accepted_clean = self.base / "accepted_clean.txt"
+        accepted_clean.write_text(
+            f"B101 claude/acc-ok tip={ok_tip[:8]} superseded by something else\n",
+            encoding="utf-8",
+        )
+        text_clean = document(f"| B101 | ok | me | fixed on Wine `claude/acc-ok` {ok_tip[:8]} |")
+        res_clean = self.run_cli(text_clean, "--accepted", str(accepted_clean))
+        self.assertEqual(res_clean.returncode, 0, res_clean.stderr + res_clean.stdout)
+        self.assertNotIn("B101", res_clean.stdout)
+        self.assertIn("1 accepted", res_clean.stdout)
+
+        res_all = self.run_cli(text_clean, "--accepted", str(accepted_clean), "--all")
+        self.assertEqual(res_all.returncode, 0, res_all.stderr + res_all.stdout)
+        self.assertIn("B101", res_all.stdout)
+        self.assertIn("superseded by something else", res_all.stdout)
+
+        # Now check moved and stale entries: both must be reported and exit 1.
+        text_bad = document(
+            f"| B101 | ok | me | fixed on Wine `claude/acc-ok` {ok_tip[:8]} |\n"
+            f"| B102 | moved | me | fixed on Wine `claude/acc-moved` |"
+        )
+        res_bad = self.run_cli(text_bad, "--accepted", str(accepted))
+        self.assertEqual(res_bad.returncode, 1, res_bad.stderr + res_bad.stdout)
+        self.assertIn("B102", res_bad.stdout)
+        self.assertIn("B103", res_bad.stdout)
+        self.assertIn("1 accepted", res_bad.stdout)
+
+    def test_branch_with_hash_checks_paired_branch_in_other_repo(self):
+        git(self.wine_src, "checkout", "-b", "claude/pair-hash", self.wine_base)
+        wine_tip = commit_file(self.wine_src, "ph.c", "ph\n", "wine pair hash", date="2026-12-02T10:00:00Z")
+        self.sync_wine_branch("claude/pair-hash", wine_tip)
+        self.update_wine_pin(wine_tip)
+
+        we_base = git(self.we, "rev-parse", "HEAD")
+        git(self.we, "checkout", "-b", "claude/pair-hash", we_base)
+        we_tip = commit_file(self.we, "ph.txt", "ph\n", "we pair hash", date="2026-12-04T10:00:00Z")
+        git(self.we, "checkout", "main")
+
+        text = document(f"| B110 | paired hash | me | fixed on `claude/pair-hash` {wine_tip[:8]} |")
+        res = self.run_cli(text)
+        self.assertEqual(res.returncode, 1, res.stderr + res.stdout)
+        self.assertIn(f"B110  claude/pair-hash  {we_tip[:8]}  2026-12-04  NOT IN A BATCH", res.stdout)
+        self.assertIn("WE", res.stdout)
+
+    def test_named_commit_in_but_branch_ahead_wording(self):
+        git(self.wine_src, "checkout", "-b", "claude/ahead", self.wine_base)
+        named = commit_file(self.wine_src, "a1.c", "a1\n", "named", date="2026-12-02T10:00:00Z")
+        self.update_wine_pin(named)
+        commit_file(self.wine_src, "a2.c", "a2\n", "extra 1", date="2026-12-03T10:00:00Z")
+        tip = commit_file(self.wine_src, "a3.c", "a3\n", "extra 2", date="2026-12-04T10:00:00Z")
+        self.sync_wine_branch("claude/ahead", tip)
+
+        text = document(f"| B111 | ahead | me | fixed on Wine `claude/ahead` {named[:8]} |")
+        res = self.run_cli(text)
+        self.assertEqual(res.returncode, 1, res.stderr + res.stdout)
+        self.assertIn("in Wine, but the branch has 2 commits after it that are not in", res.stdout)
+        self.assertNotIn("NOT IN A BATCH", res.stdout)
+
+    def test_wexcomp_and_vintner_submodules_checked_when_present(self):
+        wc_src = self.base / "wexcomp-src"
+        wc_src.mkdir()
+        git(wc_src, "init", "-b", "main")
+        wc_base = commit_file(wc_src, "c.c", "base\n", "wc init", date="2026-12-01T09:00:00Z")
+        wc_git = self.we / ".git" / "modules" / "wexcomp"
+        wc_git.parent.mkdir(parents=True, exist_ok=True)
+        git(self.base, "clone", "--bare", str(wc_src), str(wc_git))
+        git(self.we, "update-index", "--add", "--cacheinfo", f"160000,{wc_base},wexcomp")
+        git(
+            self.we, "commit", "-m", "pin wexcomp",
+            env={"GIT_AUTHOR_DATE": "2026-12-01T11:30:00Z", "GIT_COMMITTER_DATE": "2026-12-01T11:30:00Z"},
+        )
+
+        git(wc_src, "checkout", "-b", "claude/wc-fix", wc_base)
+        wc_tip = commit_file(wc_src, "fix.c", "fix\n", "wc fix", date="2026-12-06T10:00:00Z")
+        git(wc_git, "fetch", str(wc_src), "claude/wc-fix:refs/heads/claude/wc-fix")
+
+        # wexcomp exists locally (unshipped commit found); vintner does not (grouped + noted in summary).
+        text = document(
+            f"| B112 | wc | me | fixed on wexcomp `claude/wc-fix` {wc_tip[:8]} |\n"
+            "| B113 | vn | me | fixed on vintner `claude/vn-fix` |"
+        )
+        res = self.run_cli(text)
+        self.assertEqual(res.returncode, 1, res.stderr + res.stdout)
+        self.assertIn(f"B112  claude/wc-fix  {wc_tip[:8]}  2026-12-06  NOT IN A BATCH", res.stdout)
+        self.assertIn("B113  claude/vn-fix  -  -  unknown commit  (vintner; other repository)", res.stdout)
+        self.assertIn("vintner not cloned locally", res.stdout)
 
 
 if __name__ == "__main__":
