@@ -489,21 +489,25 @@ static void open_history( struct work *w, uint32_t first, const char *password )
     if (opened) report( w->ctx, "%u older records opened", opened );
 }
 
-void protect_logon( const struct protect *ctx, int dir_fd, const char *password )
+int protect_logon( const struct protect *ctx, int dir_fd, const char *password )
 {
     uint8_t secret[WEXPROT_SECRET_SIZE], payload[PASSWORD_PAYLOAD_SIZE];
     struct wexprot_record *rec;
-    int index, skipped = 0, from_file, has_password = 0;
+    int index, skipped = 0, from_file, has_password = 0, bound = 0;
     struct work w;
     uint32_t i;
 
-    if (!password || !*password) return;  /* never a key from an empty string */
-    if (start( &w, ctx, dir_fd )) return;
+    if (!password || !*password) return 0;  /* never a key from an empty string */
+    if (start( &w, ctx, dir_fd )) return 0;
 
     if (!w.file.count)
     {
         /* a new account. The secret is given out only once the file holds it (F2) */
-        if (!add_new_secret( &w, password, secret, 1 ) && !commit( &w )) ctx->add_key( ctx->arg, w.file.records[0].id, secret );
+        if (!add_new_secret( &w, password, secret, 1 ) && !commit( &w ))
+        {
+            ctx->add_key( ctx->arg, w.file.records[0].id, secret );
+            bound = 1;
+        }
         goto done;
     }
 
@@ -512,6 +516,7 @@ void protect_logon( const struct protect *ctx, int dir_fd, const char *password 
     {
         ctx->add_key( ctx->arg, rec->id, secret );
         if (tidy_current( &w, index )) commit( &w );
+        bound = 1;
         goto done;
     }
 
@@ -528,7 +533,8 @@ void protect_logon( const struct protect *ctx, int dir_fd, const char *password 
         {
             /* the ones of a password that was reset are of no use; the file protector stays until this one has opened */
             for (i = rec->count; i-- > 0;) if (is_password( &rec->protectors[i] )) wexprot_remove_protector( rec, i );
-            if (!wexprot_add_protector( rec, WEXPROT_PASSWORD, WEXPROT_ACTIVE, payload, sizeof(payload) )) commit( &w );
+            if (!wexprot_add_protector( rec, WEXPROT_PASSWORD, WEXPROT_ACTIVE, payload, sizeof(payload) ))
+                bound = !commit( &w );
         }
         goto done;
     }
@@ -548,6 +554,7 @@ void protect_logon( const struct protect *ctx, int dir_fd, const char *password 
         {
             report( ctx, "the password was reset: a new record is made, the older ones are kept" );
             ctx->add_key( ctx->arg, w.file.records[0].id, secret );
+            bound = 1;
         }
     }
     open_history( &w, i, password );
@@ -555,6 +562,7 @@ void protect_logon( const struct protect *ctx, int dir_fd, const char *password 
 done:
     sodium_memzero( secret, sizeof(secret) );
     finish( &w );
+    return bound;
 }
 
 void protect_change( const struct protect *ctx, int dir_fd, const char *old_password, const char *new_password )

@@ -1,0 +1,347 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later
+ *
+ * pam_wexprotect.so: opens an account's CryptProtectData secret with its logon password (docs/DPAPI_SECRETS.md 4.8,
+ * 4.10).
+ *
+ * Copyright 2026 WineExplorer contributors
+ *
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 2 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License along
+ * with this program; if not, write to the Free Software Foundation, Inc.,
+ * 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA.
+ */
+
+/* auth      keeps the password that PAM accepted, in locked memory, and nothing else
+ * session   a child that is the user opens the secrets with it and puts them into the user's kernel keyring, where the
+ *           user's wineserver reads them; the password is wiped whatever the outcome
+ * password  the user's own change, both passwords known: the same kind of child adds a protector for the new one
+ *
+ * Every entry point returns PAM_IGNORE, always: this module can neither refuse nor hold up a logon beyond its deadline.
+ * It acts only in the services below, whatever the PAM files say, and never writes key material or a password. */
+
+#define PAM_SM_AUTH
+#define PAM_SM_SESSION
+#define PAM_SM_PASSWORD
+
+#include <errno.h>
+#include <fcntl.h>
+#include <grp.h>
+#include <poll.h>
+#include <pwd.h>
+#include <shadow.h>
+#include <signal.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/prctl.h>
+#include <sys/stat.h>
+#include <sys/syscall.h>
+#include <sys/wait.h>
+#include <syslog.h>
+#include <time.h>
+#include <unistd.h>
+
+#include <security/pam_ext.h>
+#include <security/pam_modules.h>
+
+#include <sodium.h>
+
+#include "account.h"
+#include "keyring.h"
+#include "protect.h"
+
+/* the rest of the module is hidden: it shares its process with every other module */
+#define EXPORT __attribute__((visibility("default")))
+
+#define DEADLINE_MS  8000   /* the parent ends the child then */
+#define BUDGET_MS    6000   /* the child's own limit for key derivations */
+#define FIRST_UID    1000   /* accounts of people; root and the system's have no keys of this kind */
+#define STASH        "wexprotect_password"
+
+#ifndef MARKER_DIR
+#define MARKER_DIR   "/var/lib/wineexplorer/protect-reset"
+#endif
+
+enum { ACT_LOGON = 1, ACT_PASSWORD = 2 };
+
+/* The module's own allowlist (N2): common-auth and common-session are also read by sudo, su and the lockers */
+static int allowed( pam_handle_t *pamh, int act )
+{
+    static const struct { const char *name; int act; } services[] =
+    {
+        { "lightdm", ACT_LOGON | ACT_PASSWORD }, { "login", ACT_LOGON | ACT_PASSWORD },
+        { "sshd", ACT_LOGON | ACT_PASSWORD }, { "passwd", ACT_PASSWORD },
+    };
+    const void *service = NULL;
+    size_t i;
+
+    if (pam_get_item( pamh, PAM_SERVICE, &service ) != PAM_SUCCESS || !service) return 0;
+    for (i = 0; i < sizeof(services) / sizeof(services[0]); i++)
+        if (!strcmp( service, services[i].name )) return services[i].act & act;
+    return 0;
+}
+
+static const char *get_item( pam_handle_t *pamh, int item )
+{
+    const void *val = NULL;
+
+    return pam_get_item( pamh, item, &val ) == PAM_SUCCESS ? val : NULL;
+}
+
+/* the password in memory that is locked, guarded and wiped when PAM drops it */
+static void free_stash( pam_handle_t *pamh, void *data, int status )
+{
+    (void)pamh;
+    (void)status;
+    sodium_free( data );
+}
+
+static char *lock_away( const char *str )
+{
+    size_t size = strlen( str ) + 1;
+    char *ret = sodium_malloc( size );
+
+    if (ret) memcpy( ret, str, size );
+    return ret;
+}
+
+struct job
+{
+    const char    *password;      /* the old one for a change */
+    const char    *new_password;  /* NULL for a logon */
+    struct passwd  pw;
+    struct account account;
+    uint8_t        digest[PROTECT_DIGEST_SIZE];
+    int            have_digest;
+    int            reset;
+};
+
+/* ---- the child, which is the user ---- */
+
+static void child_log( void *arg, const char *msg )
+{
+    (void)arg;
+    /* nothing in protect.c formats key material */
+    syslog( LOG_AUTHPRIV | LOG_NOTICE, "pam_wexprotect: %s", msg );
+}
+
+static int child_add_key( void *arg, const uint8_t id[WEXPROT_ID_SIZE], const uint8_t secret[WEXPROT_SECRET_SIZE] )
+{
+    const struct job *job = arg;
+
+    if (!keyring_add( job->account.sid_name, id, secret )) return 0;
+    syslog( LOG_AUTHPRIV | LOG_WARNING, "pam_wexprotect: a key cannot be put into the keyring (error %d)", errno );
+    return -1;
+}
+
+static int become_user( const struct passwd *pw )
+{
+    return !setresgid( pw->pw_gid, pw->pw_gid, pw->pw_gid ) && !setresuid( pw->pw_uid, pw->pw_uid, pw->pw_uid ) &&
+           getuid() == pw->pw_uid && geteuid() == pw->pw_uid && setuid( 0 ) == -1;
+}
+
+/* exit status: 0 for a reset marker that has done its work, else 1 */
+static void __attribute__((noreturn)) run_child( const struct job *job )
+{
+    struct protect ctx =
+    {
+        .sid = job->account.sid, .sid_len = job->account.sid_len, .name = job->account.sid_name,
+        .digest = job->have_digest ? job->digest : NULL, .reset = job->reset, .budget_ms = BUDGET_MS,
+        .add_key = child_add_key, .log = child_log, .arg = (void *)job,
+    };
+    int home_fd, dir_fd, ret = 1;
+
+    /* the groups are root's to drop, so before the uid */
+    if (setgroups( 0, NULL ) || !become_user( &job->pw )) _exit( 1 );
+    /* the kernel does this by itself only as fs.suid_dumpable says, and the password is in this process (S5) */
+    prctl( PR_SET_DUMPABLE, 0 );
+    umask( 077 );
+    if (keyring_prepare()) syslog( LOG_AUTHPRIV | LOG_WARNING, "pam_wexprotect: no user keyring (error %d)", errno );
+
+    if ((home_fd = open( job->pw.pw_dir, O_RDONLY | O_DIRECTORY | O_CLOEXEC )) == -1) _exit( 1 );  /* no home yet */
+    if ((dir_fd = protect_open_folder( home_fd, 1 )) != -1)
+    {
+        if (job->new_password) protect_change( &ctx, dir_fd, job->password, job->new_password );
+        else ret = !protect_logon( &ctx, dir_fd, job->password );
+    }
+    else syslog( LOG_AUTHPRIV | LOG_WARNING, "pam_wexprotect: the protector folder cannot be used (error %d)", errno );
+    _exit( ret );
+}
+
+/* ---- the parent, which is root ---- */
+
+static unsigned int now_ms(void)
+{
+    struct timespec ts;
+
+    clock_gettime( CLOCK_MONOTONIC, &ts );
+    return ts.tv_sec * 1000u + ts.tv_nsec / 1000000;
+}
+
+/* run the child under the deadline; its exit status, or -1 */
+static int run_job( pam_handle_t *pamh, const struct job *job )
+{
+    struct sigaction dfl = { .sa_handler = SIG_DFL }, old;
+    unsigned int start = now_ms(), used;
+    int status = 0, ret = -1, got, fd;
+    struct pollfd pfd;
+    pid_t pid;
+
+    /* the greeter may ignore SIGCHLD or reap in a handler, which would take the child's status away */
+    sigaction( SIGCHLD, &dfl, &old );
+    if (!(pid = fork()))
+    {
+        prctl( PR_SET_PDEATHSIG, SIGKILL );
+        setpgid( 0, 0 );
+        run_child( job );
+    }
+    if (pid > 0)
+    {
+        fd = syscall( SYS_pidfd_open, pid, 0 );
+        pfd.fd = fd;
+        pfd.events = POLLIN;
+        do
+        {
+            used = now_ms() - start;
+            got = fd == -1 ? 0 : poll( &pfd, 1, used < DEADLINE_MS ? DEADLINE_MS - used : 0 );
+        } while (got == -1 && errno == EINTR);
+        if (got <= 0)
+        {
+            kill( pid, SIGKILL );
+            pam_syslog( pamh, LOG_WARNING, "the key step did not end in %d s: it was stopped", DEADLINE_MS / 1000 );
+        }
+        if (fd != -1) close( fd );
+        while (waitpid( pid, &status, 0 ) == -1 && errno == EINTR) ;
+        if (WIFEXITED( status )) ret = WEXITSTATUS( status );
+    }
+    sigaction( SIGCHLD, &old, NULL );
+    return ret;
+}
+
+static void marker_path( char *buf, size_t size, uid_t uid )
+{
+    snprintf( buf, size, "%s/%u", MARKER_DIR, (unsigned int)uid );
+}
+
+/* an administrator's reset left this file; only root's counts */
+static int has_marker( uid_t uid )
+{
+    struct stat st;
+    char path[128];
+
+    marker_path( path, sizeof(path), uid );
+    return !lstat( path, &st ) && S_ISREG( st.st_mode ) && !st.st_uid;
+}
+
+/* the account the job is for. 0 when there is nothing to do for it: a system account, a domain account (until the
+ * recovery of 4.9 is there), one that the accounts map does not know (yet) */
+static int prepare_job( const char *user, struct job *job, char *buf, size_t size )
+{
+    struct passwd *found;
+    struct spwd sp, *entry = NULL;
+    char *shadow_buf;
+
+    if (getpwnam_r( user, &job->pw, buf, size, &found ) || !found || job->pw.pw_uid < FIRST_UID) return 0;
+    if (account_lookup( job->pw.pw_name, job->pw.pw_uid, &job->account ) || job->account.domain) return 0;
+    if ((shadow_buf = malloc( 16384 )))
+    {
+        if (!getspnam_r( user, &sp, shadow_buf, 16384, &entry ) && entry && entry->sp_pwdp && *entry->sp_pwdp)
+        {
+            protect_shadow_digest( entry->sp_pwdp, job->digest );
+            job->have_digest = 1;
+        }
+        explicit_bzero( shadow_buf, 16384 );
+        free( shadow_buf );
+    }
+    job->reset = has_marker( job->pw.pw_uid );
+    return 1;
+}
+
+EXPORT int pam_sm_authenticate( pam_handle_t *pamh, int flags, int argc, const char **argv )
+{
+    const char *user, *ruser, *password;
+    char *stash;
+    int i;
+
+    (void)flags;
+    if (!allowed( pamh, ACT_LOGON )) return PAM_IGNORE;
+    for (i = 0; i < argc; i++) if (!strcmp( argv[i], "no_password" )) return PAM_IGNORE;  /* the stack's token is none */
+    if (!(user = get_item( pamh, PAM_USER )) || !(password = get_item( pamh, PAM_AUTHTOK )) || !*password) return PAM_IGNORE;
+    /* one account authenticating as another is not that account's logon */
+    if ((ruser = get_item( pamh, PAM_RUSER )) && *ruser && strcmp( ruser, user )) return PAM_IGNORE;
+    if (protect_init() || !(stash = lock_away( password ))) return PAM_IGNORE;
+    if (pam_set_data( pamh, STASH, stash, free_stash ) != PAM_SUCCESS) sodium_free( stash );
+    return PAM_IGNORE;
+}
+
+EXPORT int pam_sm_setcred( pam_handle_t *pamh, int flags, int argc, const char **argv )
+{
+    (void)pamh; (void)flags; (void)argc; (void)argv;
+    return PAM_IGNORE;
+}
+
+EXPORT int pam_sm_open_session( pam_handle_t *pamh, int flags, int argc, const char **argv )
+{
+    struct job job = { 0 };
+    const void *password = NULL;
+    const char *user;
+    char buf[4096], path[128];
+
+    (void)flags; (void)argc; (void)argv;
+    if (!allowed( pamh, ACT_LOGON )) return PAM_IGNORE;
+    /* nothing kept: a logon with a key, or auth ran in another process (N3) */
+    if (pam_get_data( pamh, STASH, &password ) != PAM_SUCCESS || !password) return PAM_IGNORE;
+    if ((user = get_item( pamh, PAM_USER )) && prepare_job( user, &job, buf, sizeof(buf) ))
+    {
+        job.password = password;
+        if (!run_job( pamh, &job ) && job.reset)
+        {
+            marker_path( path, sizeof(path), job.pw.pw_uid );
+            unlink( path );
+        }
+    }
+    explicit_bzero( &job, sizeof(job) );
+    pam_set_data( pamh, STASH, NULL, NULL );  /* wipes and frees it: some greeters keep the handle for the session */
+    return PAM_IGNORE;
+}
+
+EXPORT int pam_sm_close_session( pam_handle_t *pamh, int flags, int argc, const char **argv )
+{
+    (void)pamh; (void)flags; (void)argc; (void)argv;
+    return PAM_IGNORE;  /* the keys go with the user's last session (wex-protect-revoke), not with this one (P4) */
+}
+
+EXPORT int pam_sm_chauthtok( pam_handle_t *pamh, int flags, int argc, const char **argv )
+{
+    const char *user, *old_password, *new_password;
+    char *old_copy = NULL, *new_copy = NULL;
+    struct job job = { 0 };
+    char buf[4096];
+
+    (void)argc; (void)argv;
+    if (!(flags & PAM_UPDATE_AUTHTOK) || !allowed( pamh, ACT_PASSWORD )) return PAM_IGNORE;
+    /* without the old password (root's passwd) nothing can be opened: the next logon sees the reset */
+    if (!(user = get_item( pamh, PAM_USER )) || !(old_password = get_item( pamh, PAM_OLDAUTHTOK )) ||
+        !(new_password = get_item( pamh, PAM_AUTHTOK )))
+        return PAM_IGNORE;
+    if (!protect_init() && prepare_job( user, &job, buf, sizeof(buf) ) && (old_copy = lock_away( old_password )) &&
+        (new_copy = lock_away( new_password )))
+    {
+        job.password = old_copy;
+        job.new_password = new_copy;
+        run_job( pamh, &job );
+    }
+    sodium_free( old_copy );
+    sodium_free( new_copy );
+    explicit_bzero( &job, sizeof(job) );
+    return PAM_IGNORE;
+}

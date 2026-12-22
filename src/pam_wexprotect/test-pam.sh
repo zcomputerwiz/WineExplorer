@@ -1,0 +1,136 @@
+#!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright 2026 WineExplorer contributors
+#
+# pam_wexprotect through PAM (docs/DPAPI_SECRETS.md 4.10.6). Root, on a lab machine only; needs pamtester.
+# It makes a throwaway account and deletes it with its home. The PAM files are changed in a mount namespace of the test's
+# own, so the machine's logons never see the module. The passwords are random, and are never printed.
+set -u
+[ "$(id -u)" = 0 ] || { echo "root only"; exit 2; }
+command -v pamtester >/dev/null || { echo "SKIP: no pamtester"; exit 77; }
+if [ "${WEXPT_NS:-}" != 1 ]; then exec env WEXPT_NS=1 unshare -m --propagation private bash "$0" "$@"; fi
+
+HERE="$(cd "$(dirname "$0")" && pwd)"; W="$(mktemp -d)"; U=wexpt1; N=0; F=0
+chmod 755 "$W"
+pw() { head -c 18 /dev/urandom | base64; }
+pass() { N=$((N+1)); echo "$1=PASS"; }
+bad() { N=$((N+1)); F=$((F+1)); echo "$1=FAIL ${2:-}"; }
+clean() { pkill -9 -u "$U" 2>/dev/null; userdel -r "$U" >/dev/null 2>&1; rm -rf "$W"; }
+trap clean EXIT
+clean 2>/dev/null; mkdir -p "$W/markers"; chmod 755 "$W"
+
+# the module, looking for its map and its markers here
+cp "$HERE"/*.c "$HERE"/*.h "$HERE"/Makefile "$W/" && cd "$W" || exit 2
+make -s pam_wexprotect.so test-keyring LAB="-DACCOUNTS_MAP='\"$W/accounts.map\"' -DMARKER_DIR='\"$W/markers\"'" || exit 2
+chmod 755 test-keyring
+
+useradd -m -s /bin/sh "$U" || exit 2
+ID="$(id -u "$U")"; H="$(getent passwd "$U" | cut -d: -f6)"; SID="S-1-5-21-1-2-3-$ID"
+printf 'WEXACCOUNTS 1 1 1 2 3 9999\n%s %s 0123456789abcdef active 21 1 2 3 %s\n' "$U" "$ID" "$ID" > accounts.map
+chmod 640 accounts.map
+FILE="$H/.local/share/wineexplorer/protect/$SID"
+
+# the stacks: the common files' own lines, with the module where 4.10.5 puts it, and no logind session here
+cp -a /etc/pam.d "$W/pam.d"
+M="$W/pam_wexprotect.so"
+printf 'auth [success=1 default=ignore] pam_unix.so nullok\nauth requisite pam_deny.so\nauth optional %s\nauth required pam_permit.so\n' "$M" > pam.d/common-auth
+printf 'session required pam_unix.so\nsession optional %s\nsession required pam_permit.so\n' "$M" > pam.d/common-session
+printf 'password [success=1 default=ignore] pam_unix.so yescrypt\npassword requisite pam_deny.so\npassword optional %s\npassword required pam_permit.so\n' "$M" > pam.d/common-password
+for s in login sshd sudo su lightdm; do
+    printf '@include common-auth\naccount required pam_unix.so\n@include common-session\n@include common-password\n' > "pam.d/$s"
+done
+printf '@include common-password\n' > pam.d/passwd
+mount --bind "$W/pam.d" /etc/pam.d || exit 2
+
+setpw() { printf '%s:%s\n' "$U" "$1" | chpasswd -c YESCRYPT 2>/dev/null || printf '%s:%s\n' "$U" "$1" | chpasswd; }
+# service password: a logon; its success is PAM's
+logon() { printf '%s\n' "$2" | pamtester "$1" "$U" authenticate open_session >"$W/out" 2>&1; }
+# the server's view: the uid, no session keyring that has the user's
+keys() { setpriv --reuid "$ID" --regid "$ID" --clear-groups "$W/test-keyring" "$SID" "$FILE" 2>&1; }
+drop() { setpriv --reuid "$ID" --regid "$ID" --clear-groups "$W/revoke"; }
+gcc -std=gnu11 -Wall -Wextra -O2 -D_GNU_SOURCE wex-protect-revoke.c keyring.c -o revoke && chmod 755 revoke || exit 2
+want() { local out; out="$(keys)"; [ "$out" = "$2" ] && pass "$1" || bad "$1" "[$(tr '\n' '|' <<<"$out")]"; }
+
+A="$(pw)"; B="$(pw)"; C="$(pw)"
+setpw "$A"
+logon login "$B" && bad wrong_password_refused "PAM took it" || pass wrong_password_refused
+[ ! -e "$FILE" ] && pass wrong_password_makes_nothing || bad wrong_password_makes_nothing
+for s in sudo su; do
+    logon $s "$A" || bad "${s}_logon" "$(tail -1 "$W/out")"
+    [ ! -e "$FILE" ] && pass "${s}_is_not_a_logon" || bad "${s}_is_not_a_logon"
+done
+logon login "$A" && pass first_logon || bad first_logon "$(tail -1 "$W/out")"
+want first_logon_opens_the_key $'records=1\nrecord=0 open=yes password file'
+[ "$(stat -c '%a %u' "$FILE")" = "600 $ID" ] && [ "$(stat -c '%a %u' "$(dirname "$FILE")")" = "700 $ID" ] && pass modes || bad modes
+drop; want revoke_takes_the_key $'records=1\nrecord=0 open=no password file'
+logon sshd "$A"; want second_logon_binds_to_the_password $'records=1\nrecord=0 open=yes password'
+drop
+# a key from another uid's process is out of reach
+[ "$(setpriv --reuid 65534 --regid 65534 --clear-groups "$W/test-keyring" "$SID" "$FILE" >/dev/null 2>&1; echo $?)" = 2 ] && pass file_is_private || bad file_is_private
+
+# the user's own change, both passwords given
+printf '%s\n%s\n%s\n' "$A" "$C" "$C" > "$W/in"; chmod 600 "$W/in"
+cat > chg.c <<'E'
+/* the user's own passwd: the real uid is the user's, so pam_unix asks for the old password */
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+#include <security/pam_appl.h>
+static char line[3][128]; static int n;
+static int conv( int count, const struct pam_message **msg, struct pam_response **resp, void *p )
+{
+    int i; (void)p;
+    *resp = calloc( count, sizeof(**resp) );
+    for (i = 0; i < count; i++)
+        if (msg[i]->msg_style == PAM_PROMPT_ECHO_OFF || msg[i]->msg_style == PAM_PROMPT_ECHO_ON)
+            (*resp)[i].resp = strdup( line[n < 2 ? n++ : 2] );
+    return PAM_SUCCESS;
+}
+int main( int argc, char **argv )
+{
+    struct pam_conv c = { conv, NULL }; pam_handle_t *h; int i, ret;
+    for (i = 0; i < 3; i++) { if (!fgets( line[i], sizeof(line[i]), stdin )) return 2; line[i][strcspn( line[i], "\n" )] = 0; }
+    if (argc != 3 || setresuid( atoi( argv[2] ), 0, 0 )) return 2;
+    if (pam_start( "passwd", argv[1], &c, &h )) return 2;
+    ret = pam_chauthtok( h, 0 ); pam_end( h, ret );
+    if (ret) printf( "%s\n", pam_strerror( NULL, ret ) );
+    return ret != 0;
+}
+E
+gcc -O2 -Wall -D_GNU_SOURCE chg.c -lpam -o chg || exit 2
+./chg "$U" "$ID" < "$W/in" > "$W/out" && pass own_change || bad own_change "$(tail -1 "$W/out")"
+want own_change_keeps_the_old_one_pending $'records=1\nrecord=0 open=no password(pending) password'
+logon login "$C"; want logon_with_the_new_password $'records=1\nrecord=0 open=yes password'
+drop
+
+# root sets another one, on the same day
+setpw "$B"; logon login "$B"; want reset_rotates $'records=2\nrecord=0 open=yes password\nrecord=1 open=no password'
+drop
+setpw "$C"; logon login "$C"; want old_password_back $'records=3\nrecord=0 open=yes password\nrecord=1 open=no password\nrecord=2 open=yes password'
+drop
+
+# the marker goes when it has done its work, and only a root file counts
+touch "$W/markers/$ID"; logon login "$C"; [ ! -e "$W/markers/$ID" ] && pass marker_is_used_up || bad marker_is_used_up
+drop
+
+# a logon while the folder is locked by someone else: it waits, is stopped at the deadline, and is still a logon
+( exec 9<"$(dirname "$FILE")"; flock 9; sleep 12 ) & sleep 0.3
+setpw "$A"; T=$(date +%s%N); logon login "$A"; R=$?; T=$((($(date +%s%N) - T) / 1000000))
+[ $R = 0 ] && [ $T -ge 7500 ] && [ $T -lt 10500 ] && pass "a_held_lock_never_fails_a_logon (${T} ms)" || bad a_held_lock_never_fails_a_logon "rc=$R ${T} ms"
+wait; drop
+logon login "$A"; keys | grep -q '^record=0 open=yes' && pass the_next_logon_catches_up || bad the_next_logon_catches_up "$(keys | tr '\n' '|')"
+drop
+
+# not in the map, and a domain account: nothing is made, the logon works
+rm -rf "$H/.local"; printf 'WEXACCOUNTS 1 1 1 2 3 9999\n' > accounts.map
+logon login "$A" && [ ! -e "$FILE" ] && pass unknown_account_is_left_alone || bad unknown_account_is_left_alone
+printf 'WEXACCOUNTS 2 1 1 2 3 9999 4 5 6 LAB\n%s %s 0123456789abcdef active domain 21 4 5 6 1105\n' "$U" "$ID" > accounts.map
+logon login "$A" && [ -z "$(ls -A "$H/.local/share/wineexplorer/protect" 2>/dev/null)" ] && pass domain_account_is_left_alone || bad domain_account_is_left_alone
+printf 'WEXACCOUNTS 1 1 1 2 3 9999\n%s %s 0123456789abcdef active 21 1 2 3 %s\n' "$U" "$ID" "$ID" > accounts.map
+# a home that is not there yet
+mv "$H" "$H.away"; logon login "$A" && [ ! -e "$H" ] && pass no_home_is_no_failure || bad no_home_is_no_failure; mv "$H.away" "$H"
+
+T=$(date +%s%N); logon login "$A"; T=$((($(date +%s%N) - T) / 1000000)); echo "a logon takes $T ms with pam_unix"
+echo "pam: $N checks, $F failures"
+[ $F = 0 ]

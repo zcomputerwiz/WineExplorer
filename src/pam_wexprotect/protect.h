@@ -66,8 +66,9 @@ void protect_kcv( const uint8_t secret[WEXPROT_SECRET_SIZE], uint8_t kcv[WEXPROT
  * created 0700, owned by this uid and writable by nobody else. The descriptor, or -1. */
 int protect_open_folder( int home_fd, int create );
 
-/* A password logon that PAM accepted: opens the secrets, hands them to add_key, and keeps the file up to date. */
-void protect_logon( const struct protect *ctx, int dir_fd, const char *password );
+/* A password logon that PAM accepted: opens the secrets, hands them to add_key, and keeps the file up to date. 1 when
+ * the password opens the current record now (a reset marker has then done its work), else 0. */
+int protect_logon( const struct protect *ctx, int dir_fd, const char *password );
 
 /* The user's own password change, the old password known. An empty new password gives a "file" protector. */
 void protect_change( const struct protect *ctx, int dir_fd, const char *old_password, const char *new_password );
