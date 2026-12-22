@@ -778,8 +778,15 @@ sed -e "s#^WEX_ACCOUNTS=/usr/local/libexec/wineexplorer/wex-accounts\$#WEX_ACCOU
     -e "s#^WEX_GPUPDATE=/usr/local/bin/wex-gpupdate.sh\$#WEX_GPUPDATE=$FIXTURE/fake-gpupdate#" \
     -e "s#^LOGON_POLICY_WAIT=60 #LOGON_POLICY_WAIT=2 #" \
     -e "s#logger -t wex-domain-admit#$FIXTURE/fake-logger -t wex-domain-admit#" \
+    -e "s#^WEX_REGISTER_PROFILES=/usr/local/sbin/wex-register-profiles.sh\$#WEX_REGISTER_PROFILES=$FIXTURE/fake-register#" \
     "$REPO/scripts/wex-domain-admit-pam.sh" > "$PAMSTEP"
 grep -q "^WEX_ACCOUNTS=$FIXTURE/fake-wex-accounts\$" "$PAMSTEP" || fail 'pam step: the tool path line moved'
+grep -q "^WEX_REGISTER_PROFILES=$FIXTURE/fake-register\$" "$PAMSTEP" || fail 'pam step: the profile registration line moved'
+# B302: the step registers the account's profile with session 0 (the only source of a domain account's ProfileList
+# entry); the fake logs its arguments and what it got of the PAM environment
+printf '#!/bin/sh\necho "$* leak=${WEX_LEAK:-}${LD_LIBRARY_PATH:-}${PAM_USER:-}" >> "%s"\n' "$FIXTURE/register.log" > "$FIXTURE/fake-register"
+chmod 0755 "$FIXTURE/fake-register"
+rm -f "$FIXTURE/register.log"
 grep -q "^ *env -i PATH=\"\$PATH\" $FIXTURE/fake-busctl --system .* CacheUser s " "$PAMSTEP" || fail 'pam step: the CacheUser line moved'
 ! grep -q 'systemctl' "$PAMSTEP" || fail 'pam step: the policy refresh is not started from the logon any more'
 # the fake logs what the PAM environment leaked into it (WEX_LEAK, LD_LIBRARY_PATH, DBUS_SYSTEM_BUS_ADDRESS)
@@ -802,9 +809,13 @@ grep -qx 'admit user=WEXLAB\\wexuser1 type=account leak=' "$FIXTURE/fake.log" ||
 # the user is cached for the logon screen, by the name PAM gave, once, and busctl got nothing of the PAM environment
 grep -qx -- '--system --timeout=3 call org.freedesktop.Accounts /org/freedesktop/Accounts org.freedesktop.Accounts CacheUser s WEXLAB\\wexuser1 leak=' "$FIXTURE/busctl.log" ||
     { cat "$FIXTURE/busctl.log"; fail 'pam step: the admitted user was not cached for the logon screen'; }
+grep -qxF 'WEXLAB\wexuser1 leak=' "$FIXTURE/register.log" ||
+    { cat "$FIXTURE/register.log"; fail 'pam step: the admitted domain account was not registered with its PAM name, or the tool got the PAM environment'; }
+grep -qx 'alice leak=' "$FIXTURE/register.log" || { cat "$FIXTURE/register.log"; fail 'pam step: a local account was not registered'; }
 echo 9 > "$FIXTURE/fake.rc"
 if pam_step 'WEXLAB\wexuser1'; then fail 'pam step: a refused admission passed'; fi
 [ "$(grep -c . "$FIXTURE/busctl.log")" = 1 ] || fail 'pam step: a user was cached after a refusal or for a local account'
+[ "$(grep -cF 'WEXLAB\wexuser1' "$FIXTURE/register.log")" = 1 ] || fail 'pam step: a refused domain account was registered'
 echo 'OK: domain admission PAM step'
 # the policy step (docs/GROUP_POLICY.md, "Policy before the desktop"): wex-gpupdate.sh --logon NAME runs for every account that
 # passes (a local one too, and after the admission of a domain one), gets nothing of the PAM environment, is bounded, and

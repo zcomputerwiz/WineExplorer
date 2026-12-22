@@ -328,10 +328,10 @@ loader menus list it second:
   Interface". These titles come from the UKI's `os-release`. The Vintner session will give both firmwares one title
   source, the product name and the generation, as part of its 4.1.
 
-UEFI layouts (Vintner Boot's ADR-0004). The pinned Vintner Boot (`3b7f0e25`) publishes in the original layout unless
-`/etc/vintner/layout` or `vintner install --layout` says `profiles`; WineExplorer sets neither. The Vintner session
-plans to make `profiles` the default (owner decision 2026-12-21; not on its `main` yet). Images already published keep
-their layout, so one machine can have both.
+UEFI layouts (Vintner Boot's ADR-0004). The pinned Vintner Boot (`a8ccef1`) publishes in `profiles` unless
+`/etc/vintner/layout` or `vintner install --layout` says `separate`, the original layout; WineExplorer sets neither.
+Images already published keep their layout, and an installed machine moves with its next real change (a kernel, an
+initramfs, the command line, a variant), so one machine can have both.
 
 | | Original | `profiles` |
 |---|---|---|
@@ -342,7 +342,13 @@ their layout, so one machine can have both.
 
 The recovery images stay in `/EFI/Linux`. WineExplorer's programs go through `vintner status --json` (`kind`,
 `generation`, `variant`) and `vintner next-boot` and use no entry or file name, so they need no change;
-`check-vintner.py` accepts both layouts.
+`check-vintner.py` accepts both layouts. The harness's install (`install-unattended.sh`) requires `profiles`: with a
+`ukify` older than systemd 257 Vintner publishes `separate` and says so only on stderr.
+
+Recovery images made by a Vintner Boot from before 2026-12-19 refuse a manifest that has a `layout`. They still start,
+but recovery A does not get its tries back, and once they are used up recovery B takes over. This concerns machines
+installed from an ISO of before that date and updated since: reinstall them, or write `separate` to
+`/etc/vintner/layout`. Recovery images of the pinned version re-arm themselves whatever a newer manifest holds.
 
 Since Vintner Boot #82 (4.1, `014aaad`, 2026-11-10) both loaders show the same titles: the installed `PRETTY_NAME`
 and the publish date, the variant as that name followed by `: ` and its title, and the recovery images under the

@@ -199,6 +199,7 @@ c7_owner         c5_build           n   c7
 c7_s4            c5_build           n   c7
 c7_s2            c5_build           n   c7
 c7_s3            c5_build           n   c7
+c7_debuglog      c5_build           n   c7
 s0_base          -                  nl  s0
 s0_token         s0_base,c5_build   nl  s0
 s0_hive          s0_base            nl  s0
@@ -221,6 +222,8 @@ s0_wts           s0_base            n   s0
 s0_userlaunch    s0_base            n   s0
 s0_launchcap     s0_base            n   s0
 s0_reconnect     s0_base            n   s0
+s0_window        s0_base            n   s0
+s0_logs          s0_base            n   s0
 s0_scmloop       s0_base            n   s0
 s0_eventlog      s0_base,c5_build   n   s0
 s0_hardening     s0_base,c5_build   n   s0
@@ -409,6 +412,142 @@ sec_capture()   # WHEN [full]
         done
     done
     [ ! -s "${HOLD_LOG:-/nonexistent}" ] || { tail -n 8 "$HOLD_LOG" | cut -c1-200 | sed 's/^/CAPTURE   hold probe log at the end: /'; } || true
+    return 0
+}
+# Capture on wait timeout (B286: el_up wexadm timed out once while wineboot --init was still running): records how
+# long the wait lasted and what it waited for, holder process state, wineserver socket state, user processes (with
+# start time, elapsed time, state and wait channel), host load and PSI pressure, and the last lines of the logs
+# already written for that user. Bounded in time (every external command runs under timeout) and size; never starts
+# a Wine program, never signals anything, never prints environment variables or secret file contents, and returns 0.
+# If every one of its commands hung it would take about two minutes; the only limit above it is the harness's cap on a
+# whole suite run (90 minutes).
+sec_wait_capture()   # LABEL USER WAITED WHAT HOLDERS PREFIX [LOG...]
+{
+    local label="${1:-wait}" user="${2:-}" waited="${3:-unknown}" what="${4:-}" holders="${5:-}" prefix="${6:-}"
+    shift $(( $# >= 6 ? 6 : $# ))
+    local logs=("$@")
+    (
+        set +e +o pipefail
+        local -a to=(timeout -k 1 3)
+        local uid="" dev_ino="" dev="" ino="" sock="" h name hp pstate ps_out="" ps_rc=0 ps_total=0 f d count=0
+        echo "--- $label: timed out after $waited; waited for: $what"
+        if [ -n "$user" ]; then
+            uid="$("${to[@]}" id -u -- "$user" 2>/dev/null)" || uid=""
+            echo "--- user: $user (uid ${uid:-unknown}); prefix: ${prefix:-none}"
+        else
+            echo "--- user: (none); prefix: ${prefix:-none}"
+        fi
+        # holder process(es)
+        if [ -n "$holders" ] && [ "$holders" != "-" ]; then
+            for h in $holders; do
+                if [[ "$h" == *:* ]]; then
+                    name="${h%%:*}"; hp="${h#*:}"
+                else
+                    name="holder"; hp="$h"
+                fi
+                if [ -z "$hp" ] || ! [[ "$hp" =~ ^[0-9]+$ ]]; then
+                    echo "--- holder $name: pid unknown"
+                elif [ -d "/proc/$hp" ]; then
+                    pstate="$("${to[@]}" grep -m1 '^State:' "/proc/$hp/status" 2>/dev/null | "${to[@]}" cut -c1-80)" || pstate="unknown"
+                    echo "--- holder $name (pid $hp): present (${pstate:-unknown})"
+                    "${to[@]}" ps -p "$hp" -ww -o pid,ppid,user,lstart,etimes,stat,wchan:32,args 2>&1 |
+                        "${to[@]}" head -n 5 | "${to[@]}" cut -c1-240 || true
+                else
+                    echo "--- holder $name (pid $hp): gone"
+                fi
+            done
+        fi
+        # wineserver socket(s)
+        if [ -n "$uid" ] && [[ "$uid" =~ ^[0-9]+$ ]]; then
+            if [ -n "$prefix" ] && [ -d "$prefix" ]; then
+                dev_ino="$("${to[@]}" stat -c '%d %i' -- "$prefix" 2>/dev/null)" || dev_ino=""
+                if [[ "$dev_ino" =~ ^[0-9]+\ [0-9]+$ ]]; then
+                    dev="${dev_ino% *}"; ino="${dev_ino#* }"
+                    sock="$(printf '/tmp/.wine-%s/server-%x-%x/socket' "$uid" "$dev" "$ino")"
+                    if [ -S "$sock" ]; then
+                        echo "--- wineserver socket (prefix $prefix): present ($sock)"
+                        "${to[@]}" ls -ld -- "$sock" 2>&1 | "${to[@]}" cut -c1-200 || true
+                    elif [ -e "$sock" ]; then
+                        echo "--- wineserver socket (prefix $prefix): exists, not a socket ($sock)"
+                        "${to[@]}" ls -ld -- "$sock" 2>&1 | "${to[@]}" cut -c1-200 || true
+                    else
+                        echo "--- wineserver socket (prefix $prefix): absent ($sock)"
+                    fi
+                else
+                    echo "--- wineserver socket (prefix $prefix): stat failed"
+                fi
+            elif [ -n "$prefix" ]; then
+                echo "--- wineserver socket (prefix $prefix): prefix dir absent"
+            fi
+            if [ -d "/tmp/.wine-$uid" ]; then
+                echo "--- /tmp/.wine-$uid/server-*:"
+                count=0
+                for d in "/tmp/.wine-$uid"/server-*; do
+                    [ -e "$d" ] || [ -L "$d" ] || continue
+                    count=$((count + 1))
+                    if [ "$count" -gt 10 ]; then
+                        echo "(truncated after 10 entries)"
+                        break
+                    fi
+                    if [ -S "$d/socket" ]; then
+                        echo "socket present: $d/socket"
+                        "${to[@]}" ls -ld -- "$d/socket" 2>&1 | "${to[@]}" cut -c1-200 || true
+                    else
+                        echo "socket absent: $d/socket"
+                        "${to[@]}" ls -ld -- "$d" 2>&1 | "${to[@]}" cut -c1-200 || true
+                    fi
+                done
+                [ "$count" -gt 0 ] || echo "(none)"
+            else
+                echo "--- /tmp/.wine-$uid: absent"
+            fi
+        fi
+        # processes of that user (wineboot and wineserver included)
+        if [ -n "$user" ]; then
+            echo "--- processes of $user:"
+            ps_out="$(set -o pipefail; "${to[@]}" ps -u "$user" -ww -o pid,ppid,lstart,etimes,stat,wchan:32,args 2>&1 | "${to[@]}" head -c 131072)" || ps_rc=$?
+            if [ "$ps_rc" = 124 ] || [ "$ps_rc" = 137 ]; then
+                echo "(ps timed out, rc $ps_rc)"
+            elif [ -n "$ps_out" ]; then
+                printf '%s\n' "$ps_out" | "${to[@]}" head -n 120 | "${to[@]}" cut -c1-240 || true
+                ps_total="$(printf '%s\n' "$ps_out" | "${to[@]}" wc -l 2>/dev/null)" || ps_total=0
+                if [[ "$ps_total" =~ ^[0-9]+$ ]] && [ "$ps_total" -gt 120 ]; then
+                    echo "(truncated: $ps_total lines, first 120 shown; wineserver/wineboot lines:)"
+                    printf '%s\n' "$ps_out" | "${to[@]}" grep -E 'wineserver|wineboot' | "${to[@]}" head -n 20 | "${to[@]}" cut -c1-240 || true
+                fi
+            elif [ "$ps_rc" != 0 ]; then
+                echo "(no processes or ps exited $ps_rc)"
+            else
+                echo "(none)"
+            fi
+        fi
+        # host load and pressure
+        echo "--- host load and pressure:"
+        for f in /proc/loadavg /proc/pressure/cpu /proc/pressure/io /proc/pressure/memory; do
+            if [ -r "$f" ]; then
+                echo "$f:"
+                "${to[@]}" head -n 5 -- "$f" 2>&1 | "${to[@]}" cut -c1-200 || true
+            else
+                echo "$f: (absent)"
+            fi
+        done
+        # logs already written for that user (bounded in bytes, lines, and line width)
+        for f in "${logs[@]}"; do
+            [ -n "$f" ] || continue
+            if [ "$f" = /dev/null ]; then
+                echo "--- log: /dev/null (discarded)"
+            elif [ ! -e "$f" ]; then
+                echo "--- log $f: (absent)"
+            elif [ ! -f "$f" ]; then
+                echo "--- log $f: (not a regular file)"
+            elif [ ! -s "$f" ]; then
+                echo "--- log $f: (empty)"
+            else
+                echo "--- log $f (last 40 lines):"
+                "${to[@]}" tail -c 16384 -- "$f" 2>&1 | "${to[@]}" tail -n 40 | "${to[@]}" cut -c1-200 || true
+            fi
+        done
+    ) >&2 || true
     return 0
 }
 section()   # NAME: 0 when the section runs now (its body follows in a subshell), 1 when it is skipped
@@ -976,7 +1115,9 @@ s0_services_live() {
 s0_services_up() {
     s0_services_live && return 0
     s0_run cmd.exe /c exit >/dev/null || true
-    local i; for i in $(seq 1 60); do s0_services_live && { sleep 2; return 0; }; sleep 1; done
+    local i t0=$SECONDS; for i in $(seq 1 60); do s0_services_live && { sleep 2; return 0; }; sleep 1; done
+    sec_wait_capture "s0_services_up" "$S0U" "$((SECONDS - t0)) s (limit 60 s)" \
+        "session 0 services.exe" "-" "$M" "$ROOT/session0.log"
     fail "session 0's service manager did not start"
 }
 # A fresh session of the standard user whose system role services report: an earlier section's server must be gone
@@ -1010,13 +1151,18 @@ s0_conf_on()   # the machine with session 0: its two lines in the launcher's con
 }
 s0_start()   # [LOG]: session 0's stderr to LOG instead of session0.log (B244's rows in s0_launchcap)
 {
-    local log="${1:-$ROOT/session0.log}"
+    local log="${1:-$ROOT/session0.log}" t0=$SECONDS
     # the socket of the last session 0 may still be there: wait for the new server's own
     rm -f "$S0RUN/session0"
     # S0_LAB_ENV: lab settings for this start only (e.g. WEX_X0LAB_MAX_SESSIONS=1, lab build)
     (cd / && runuser -u "$S0U" -- env -i WINEPREFIX="$M" HOME="$M" PATH=/usr/bin:/bin ${S0_LAB_ENV:-} \
         "$BUILD/server/wineserver" --session0 -f >>"$log" 2>&1 &)
     local i; for i in $(seq 1 50); do [ -S "$S0RUN/session0" ] && pgrep -u "$S0U" -x wineserver >/dev/null && { s0_recorded; return 0; }; sleep 0.1; done
+    { if [ -S "$S0RUN/session0" ]; then echo "--- session 0 socket: present ($S0RUN/session0)"; timeout -k 1 3 ls -ld -- "$S0RUN/session0" 2>&1 || true
+      elif [ -e "$S0RUN/session0" ]; then echo "--- session 0 socket: exists, not a socket ($S0RUN/session0)"; timeout -k 1 3 ls -ld -- "$S0RUN/session0" 2>&1 || true
+      else echo "--- session 0 socket: absent ($S0RUN/session0)"; fi; } >&2 || true
+    sec_wait_capture "s0_start" "$S0U" "$((SECONDS - t0)) s (limit 5 s)" \
+        "session 0 socket $S0RUN/session0 and wineserver" "-" "$M"
     cat "$log" >&2; fail "session 0 did not start"
 }
 # The socket is there before the server has recorded the elevation switch it fixed (session0.elevation: value, pid, start
@@ -1106,7 +1252,6 @@ s0_bootstrap
 # (%USERPROFILE%\AppData\Local\Temp) expands; without it every elevated installer failed with 1627 (batch 1241). The
 # suite runs the real script for its two users, before the first section's snapshot. Its state file is under $ROOT: the
 # default in /run outlives this machine root, and a second run in the same boot would skip a fresh root.
-# WEX_B221_NO_PROFILES=1 leaves the registration out (diagnostics: the broker's fallback then shows in c7_msi).
 register_profiles()
 {
     local u
@@ -1122,8 +1267,7 @@ register_profiles()
         { cat "$ROOT/profiles-registered" >&2 2>/dev/null || true; fail "B221: the two profiles were not registered"; }
     echo "B221: registered the profiles of $ADM and $STD"
 }
-if [ "${WEX_B221_NO_PROFILES:-0}" = 1 ]; then echo "B221: profile registration left out (WEX_B221_NO_PROFILES=1)"
-else register_profiles; fi
+register_profiles
 
 # ---- sections 1 to 6: the launcher and the machine root (group c2; WEX_C3_ONLY=1 leaves them out) --------------
 if section c2_launcher; then set +e; ( section_enter
@@ -1691,10 +1835,13 @@ elev_hold_evidence() {
     echo "--- session 0's log (last 40 lines)" >&2; tail -40 "$ROOT/session0.log" >&2 || true
 }
 elev_hold() {
-    local i
+    local i t0=$SECONDS
     probe "$STD" 64 hold >"$ROOT/elev-hold.log" 2>&1 &
     HOLD=$!
     for i in $(seq 1 300); do grep -q '^hold=ready' "$ROOT/elev-hold.log" && return 0; kill -0 "$HOLD" 2>/dev/null || break; sleep 0.1; done
+    sec_wait_capture "elev_hold ($1)" "$STD" "$((SECONDS - t0)) s (limit 30 s)" \
+        "holding program (hold=ready in $ROOT/elev-hold.log)" "hold:${HOLD:-}" \
+        "/home/$STD/.wine"
     elev_hold_evidence; fail "the holding program did not start before session 0's restart ($1)"
 }
 
@@ -1887,8 +2034,14 @@ switch_step() {
         bash "$SRC/scripts/wex-session0-switch.sh" 2>&1
 }
 # "VALUE PID STARTTIME": off, session 0's pid and start time (field 22 of its stat)
-REC="$(cat "$M/session0.elevation" 2>/dev/null)"
-P="$(S0PID)"; ST="$(cut -d' ' -f22 < <(sed 's/^.*) //; s/^/x x /' "/proc/$P/stat"))"
+# session 0 was just restarted: on a loaded machine its record can still be the last one's (b1258r3, load 18), so wait
+# for it, up to 10 s
+for _ in $(seq 1 50); do
+    REC="$(cat "$M/session0.elevation" 2>/dev/null || true)"
+    P="$(S0PID || true)"; ST="$(cut -d' ' -f22 < <(sed 's/^.*) //; s/^/x x /' "/proc/$P/stat" 2>/dev/null) || true)"
+    [ -z "$P" ] || [ "$REC" != "0 $P $ST" ] || break
+    sleep 0.2
+done
 [ "$REC" = "0 $P $ST" ] && [ "$(stat -c %U:%a "$M/session0.elevation")" = "$S0U:644" ] ||
     { ls -l "$M/session0.elevation" >&2; echo "record [$REC], session 0 [$P $ST]" >&2; fail "BXSRV-18: session 0 did not record the switch it fixed (off)"; }
 ok c2_session0_records_the_fixed_switch
@@ -2371,15 +2524,16 @@ el_up()
     local log=/dev/null
     [ "${WEX_E1S6_LAB:-0}" != 1 ] || log="$ROOT/e1s6-wine.log"
     [ -z "${WEX_EL_LOG:-}" ] || log="$WEX_EL_LOG"   # diagnostics: keep server/service stderr of a normal run
-    local ready="$ROOT/el_hold.$1" i
+    local ready="$ROOT/el_hold.$1" i sd_pid t0=$SECONDS
     probe "$1" 64 hold >>"$log" 2>&1 & EL_HOLD=$!
     rm -f "$ready"
-    wine_as "$1" "$ROOT/probes/sdprobe64.exe" hold >"$ready" 2>>"$log" &
+    wine_as "$1" "$ROOT/probes/sdprobe64.exe" hold >"$ready" 2>>"$log" & sd_pid=$!
     # ready when the WinSta0 holder has its window station and desktop (it prints hold=ready then: the session's
     # wineboot has run by the time its main() does); a fixed 4 s before
     for i in $(seq 1 600); do grep -q '^hold=ready' "$ready" 2>/dev/null && return 0; sleep 0.1; done
-    { echo "--- el_up $1: the holder printed:"; cat "$ready"; echo "--- processes of $1:"; ps -u "$1" -o pid,stat,etimes,args
-      [ "$log" = /dev/null ] || { echo "--- $log:"; tail -40 "$log"; }; } >&2 2>/dev/null || true
+    sec_wait_capture "el_up $1" "$1" "$((SECONDS - t0)) s (limit 60 s)" \
+        "WinSta0 holder (hold=ready in $ready)" "probe:${EL_HOLD:-} sdprobe:${sd_pid:-}" \
+        "/home/$1/.wine" "$ready" "$log"
     fail "el_up $1: the WinSta0 holder did not get ready in 60 s"
 }
 el_down()
@@ -5958,75 +6112,109 @@ el_temp_case()   # name expected-TEMP-prefix
     [ "$(el_fact "$EL/out.tc" tmp)" = "$t" ] || { cat "$EL/out.tc" >&2; fail "$name: TMP differs from TEMP"; }
 }
 B221_FALLBACK_LOG='is not an existing folder (is the profile in ProfileList?)'
-if [ "${WEX_B221_NO_PROFILES:-0}" = 1 ]; then
-    el_temp_case c7_msi_unregistered_profile_temp_falls_back 'C:\windows\temp'
-    grep -qF "$B221_FALLBACK_LOG" "$EL/broker.log" || { cat "$EL/broker.log" >&2; fail "the broker did not log the TEMP fallback"; }
-    ok c7_msi_unregistered_profile_temp_falls_back
+# B303: the broker creates no folder of the token's block, and the elevated process runs in the machine root, where
+# the fixture has no C:\users\<requester>\AppData\Local\Temp (nothing provisions it there): TEMP is then the
+# Windows directory's temp. Where the folder exists, TEMP stays the profile's.
+if [ -d "$M/drive_c/users/$ADM/AppData/Local/Temp" ]; then
+    el_temp_case c7_msi_elevated_temp_with_the_profile_registered "C:\\users\\$ADM\\"
+    ! grep -qF "$B221_FALLBACK_LOG" "$EL/broker.log" 2>/dev/null || { cat "$EL/broker.log" >&2; fail "the broker fell back with the profile's temp present"; }
 else
-    # B303: the broker creates no folder of the token's block, and the elevated process runs in the machine root, where
-    # the fixture has no C:\users\<requester>\AppData\Local\Temp (nothing provisions it there): TEMP is then the
-    # Windows directory's temp. Where the folder exists, TEMP stays the profile's.
-    if [ -d "$M/drive_c/users/$ADM/AppData/Local/Temp" ]; then
-        el_temp_case c7_msi_elevated_temp_with_the_profile_registered "C:\\users\\$ADM\\"
-        ! grep -qF "$B221_FALLBACK_LOG" "$EL/broker.log" 2>/dev/null || { cat "$EL/broker.log" >&2; fail "the broker fell back with the profile's temp present"; }
-    else
-        el_temp_case c7_msi_elevated_temp_with_the_profile_registered 'C:\windows\temp'
-        [ "$(el_fact "$EL/out.tc" userprofile)" = "C:\\users\\$ADM" ] || { cat "$EL/out.tc" >&2; fail "USERPROFILE is not the requester's profile"; }
-        [ ! -e "$M/drive_c/users/$ADM/AppData/Local/Temp" ] || fail "B303: the broker created the profile's temp"
-    fi
-    ok c7_msi_elevated_temp_with_the_profile_registered
-    # F3 (the fallback and its log line) runs as WEX_B221_NO_PROFILES=1 in its own suite run: removing the entry
-    # through session 0 in mid-session does not reach the broker: ProfileList is a per-session machine key
-    # (WEX_SESSION_MACHINE_KEYS, wex_session0.h), which the user's server loads only at its start (B302)
+    el_temp_case c7_msi_elevated_temp_with_the_profile_registered 'C:\windows\temp'
+    [ "$(el_fact "$EL/out.tc" userprofile)" = "C:\\users\\$ADM" ] || { cat "$EL/out.tc" >&2; fail "USERPROFILE is not the requester's profile"; }
+    [ ! -e "$M/drive_c/users/$ADM/AppData/Local/Temp" ] || fail "B303: the broker created the profile's temp"
+fi
+ok c7_msi_elevated_temp_with_the_profile_registered
+# B302: ProfileList is session 0's, so a profile taken away or registered in mid-session counts at once: in the
+# user's own programs, in elevated ones and in the broker's block (B221's F3). The user's Volatile Environment,
+# which can give the block a USERPROFILE too, is cleared for it
+PLSID="$(awk -v n="$ADM" 'NR == 1 { o = ($2 == 2) ? 1 : 0; next }
+    $1 == n && $4 == "active" { print "S-1-5-21-" $(6 + o) "-" $(7 + o) "-" $(8 + o) "-" $(9 + o) }' /etc/wineexplorer/accounts.map)"
+PLKEY="HKLM\\Software\\Microsoft\\Windows NT\\CurrentVersion\\ProfileList\\$PLSID"
+pl_get() { wine_as "$ADM" "C:\\windows\\$1\\reg.exe" query "$PLKEY" /v ProfileImagePath 2>/dev/null | tr -d '\r' | sed -n 's/^ *ProfileImagePath  *REG_[A-Z_]*  *//p'; }
+# a check that fails between the change and the write-back must not leave the profile changed for later sections
+pl_back() { s0_run reg.exe add "$PLKEY" /v ProfileImagePath /t REG_EXPAND_SZ /d "%SystemDrive%\\users\\$ADM" /f >/dev/null 2>&1; }
+trap 'prc=$? pcmd="$BASH_COMMAND"; set +e
+      case "$prc:$pcmd" in 0:*|*:exit*) ;; *) echo "FAIL: section c7_msi ended at a failing command: $pcmd" >&2 ;; esac
+      [ "$prc" = 0 ] || pl_back || echo "B302: the profile of $ADM was not written back" >&2
+      (exit "$prc"); section_dump' EXIT
+s0_services_up
+for d in system32 syswow64; do
+    [ "$(pl_get $d)" = "%SystemDrive%\\users\\$ADM" ] || fail "B302 $d: the registered profile reads as \"$(pl_get $d)\""
+    ! wine_as "$ADM" "C:\\windows\\$d\\reg.exe" add "$PLKEY" /v ProfileImagePath /t REG_EXPAND_SZ /d 'C:\planted' /f >/dev/null 2>&1 ||
+        fail "B302 $d: a limited program wrote ProfileList"
+done
+wine_as "$ADM" reg.exe delete 'HKCU\Volatile Environment' /v USERPROFILE /f >/dev/null 2>&1 || true
+# A profile path that differs from the default: since BSID-1 session 0 names the account, so the broker's block falls
+# back to ProfilesDirectory\<name>, which is the default path; only a different path shows which one it read
+PLALT="%SystemDrive%\\users\\$ADM.b302"
+s0_run reg.exe add "$PLKEY" /v ProfileImagePath /t REG_EXPAND_SZ /d "$PLALT" /f >/dev/null || fail "B302: session 0 did not take the changed profile"
+for d in system32 syswow64; do [ "$(pl_get $d)" = "$PLALT" ] || fail "B302 $d: the profile changed in mid-session is not seen: \"$(pl_get $d)\""; done
+el_temp_case c7_msi_profile_changed_in_mid_session_counts_at_once 'C:\windows\temp'
+[ "$(el_fact "$EL/out.tc" userprofile)" = "C:\\users\\$ADM.b302" ] || { cat "$EL/out.tc" >&2; fail "B302: the broker does not see the profile changed in mid-session"; }
+grep -qF "$B221_FALLBACK_LOG" "$EL/broker.log" || { cat "$EL/broker.log" >&2; fail "the broker did not log the TEMP fallback"; }
+ok c7_msi_profile_changed_in_mid_session_counts_at_once
+s0_run reg.exe delete "$PLKEY" /v ProfileImagePath /f >/dev/null || fail "B302: session 0 did not remove ProfileImagePath"
+for d in system32 syswow64; do [ -z "$(pl_get $d)" ] || fail "B302 $d: the removed profile is still seen: \"$(pl_get $d)\""; done
+# the block's profile is then ProfilesDirectory\<name> (BSID-1), the same path as the registered one: its Temp counts where
+# it exists in the machine root, as in the first case above (it does in a full run on the build machine, not in a new lab)
+PLTEMP='C:\windows\temp'; [ ! -d "$M/drive_c/users/$ADM/AppData/Local/Temp" ] || PLTEMP="C:\\users\\$ADM\\"
+el_temp_case c7_msi_unregistered_profile_temp_falls_back "$PLTEMP"
+[ "$(el_fact "$EL/out.tc" userprofile)" = "C:\\users\\$ADM" ] || { cat "$EL/out.tc" >&2; fail "B302: the broker still has the removed profile, not the fallback by name"; }
+ok c7_msi_unregistered_profile_temp_falls_back
+s0_run reg.exe add "$PLKEY" /v ProfileImagePath /t REG_EXPAND_SZ /d "%SystemDrive%\\users\\$ADM" /f >/dev/null || fail "B302: session 0 did not take the profile"
+for d in system32 syswow64; do [ "$(pl_get $d)" = "%SystemDrive%\\users\\$ADM" ] || fail "B302 $d: the profile registered in mid-session is not seen"; done
+el_temp_case c7_msi_profile_registered_in_mid_session_counts_at_once 'C:\'
+[ "$(el_fact "$EL/out.tc" userprofile)" = "C:\\users\\$ADM" ] || { cat "$EL/out.tc" >&2; fail "B302: the broker does not see the profile registered in mid-session"; }
+ok c7_msi_profile_registered_in_mid_session_counts_at_once
 
-    # B303: the user writes TEMP and TMP (HKCU\Environment); the privileged broker creates no folder such a path names
-    # (the server would make it with the user's uid: a folder the user owns inside a protected tree). The values go
-    # into user.reg while the user's server is down (it reads HKCU\Environment only at its start, BSID-3); user.reg is
-    # put back afterwards. A missing folder in system32, and one behind a link in the user's own directory, give the
-    # Windows directory's temp and create nothing; an existing folder of the user's is kept.
-    b303_temp()   # Windows path for TEMP and TMP
-    {
-        local v="${1//\\/\\\\}"
-        el_down "$ADM"
-        V="$v" awk 'BEGIN { v = ENVIRON["V"] }
-            /^\[/ { if (env) { print "\"TEMP\"=\"" v "\""; print "\"TMP\"=\"" v "\"" } env = ($1 == "[Environment]") }
-            env && /^"(TEMP|TMP)"=/ { next }
-            { print }
-            END { if (env) { print "\"TEMP\"=\"" v "\""; print "\"TMP\"=\"" v "\"" } }' \
-            "$ROOT/b303-user.reg" > "/home/$ADM/.wine/user.reg" || fail "B303: cannot write user.reg"
-        grep -c '^\[Environment\]' "/home/$ADM/.wine/user.reg" | grep -qx 1 || fail "B303: user.reg has no [Environment]"
-        el_up "$ADM"
-    }
-    cp -p "/home/$ADM/.wine/user.reg" "$ROOT/b303-user.reg"
-    SYS32="$M/drive_c/windows/system32"
-    rm -rf "$SYS32/wexb303a" "$SYS32/wexb303b"
-    b303_temp 'C:\windows\system32\wexb303a'
-    el_temp_case c7_msi_b303_missing_system32_temp_falls_back 'C:\windows\temp'
-    grep -qF "$B221_FALLBACK_LOG" "$EL/broker.log" || { cat "$EL/broker.log" >&2; fail "B303: the fallback was not logged"; }
-    # the profile's temp is absent in this fixture, so the fallback alone proves nothing: the log must name the set path
-    grep -qF 'TEMP (C:\windows\system32\wexb303a)' "$EL/broker.log" || { cat "$EL/broker.log" >&2; fail "B303: the broker did not see the TEMP that was set"; }
-    [ ! -e "$SYS32/wexb303a" ] || { ls -ld "$SYS32/wexb303a" >&2; fail "B303: the broker created the user's TEMP in system32"; }
-    ok c7_msi_b303_missing_system32_temp_falls_back_and_creates_nothing
-    run_as "$ADM" ln -sfn "$SYS32" "/home/$ADM/wexel/b303link"
-    b303_temp "Z:\\home\\$ADM\\wexel\\b303link\\wexb303b"
-    el_temp_case c7_msi_b303_temp_through_a_link_falls_back 'C:\windows\temp'
-    grep -qF "TEMP (Z:\\home\\$ADM\\wexel\\b303link\\wexb303b)" "$EL/broker.log" || { cat "$EL/broker.log" >&2; fail "B303: the broker did not see the TEMP that was set (link)"; }
-    [ ! -e "$SYS32/wexb303b" ] || { ls -ld "$SYS32/wexb303b" >&2; fail "B303: the broker created a folder through the user's link"; }
-    rm -f "/home/$ADM/wexel/b303link"
-    ok c7_msi_b303_temp_through_a_link_falls_back_and_creates_nothing
-    run_as "$ADM" mkdir -p "/home/$ADM/wexel/b303tmp"
-    b303_temp "Z:\\home\\$ADM\\wexel\\b303tmp"
-    el_temp_case c7_msi_b303_existing_user_temp_is_kept "Z:\\home\\$ADM\\wexel\\b303tmp"
-    ok c7_msi_b303_existing_user_temp_is_kept
-    # BXSRV-24: the elevated install's TEMP is this folder of the user's now. A program of the user, not elevated, puts
-    # its own DLL in the place of every program that appears there. The actions must still be the package's, those as
-    # SYSTEM and the one as the elevated user. A program that the test puts there is swapped: so the swapping works
-    SWT="/home/$ADM/wexel/b303tmp"
-    i686-w64-mingw32-gcc -O2 -Wall -shared -DMSISYS_DLL -DMSISYS_SWAPPED -Wl,--kill-at -o "$ROOT/probes/swapped.dll" \
-        "$SRC/scripts/msisys_probe.c" -lmsi -ladvapi32 || fail "BXSRV-24: cannot build the other DLL"
-    run_as "$ADM" rm -rf "/home/$ADM/wexel/swap"; run_as "$ADM" mkdir "/home/$ADM/wexel/swap"
-    for i in $(seq 1 20); do run_as "$ADM" cp "$ROOT/probes/swapped.dll" "/home/$ADM/wexel/swap/$i"; done
-    cat > "$ROOT/swapper.sh" <<'SWAPPER'
+# B303: the user writes TEMP and TMP (HKCU\Environment); the privileged broker creates no folder such a path names
+# (the server would make it with the user's uid: a folder the user owns inside a protected tree). The values go
+# into user.reg while the user's server is down (it reads HKCU\Environment only at its start, BSID-3); user.reg is
+# put back afterwards. A missing folder in system32, and one behind a link in the user's own directory, give the
+# Windows directory's temp and create nothing; an existing folder of the user's is kept.
+b303_temp()   # Windows path for TEMP and TMP
+{
+    local v="${1//\\/\\\\}"
+    el_down "$ADM"
+    V="$v" awk 'BEGIN { v = ENVIRON["V"] }
+        /^\[/ { if (env) { print "\"TEMP\"=\"" v "\""; print "\"TMP\"=\"" v "\"" } env = ($1 == "[Environment]") }
+        env && /^"(TEMP|TMP)"=/ { next }
+        { print }
+        END { if (env) { print "\"TEMP\"=\"" v "\""; print "\"TMP\"=\"" v "\"" } }' \
+        "$ROOT/b303-user.reg" > "/home/$ADM/.wine/user.reg" || fail "B303: cannot write user.reg"
+    grep -c '^\[Environment\]' "/home/$ADM/.wine/user.reg" | grep -qx 1 || fail "B303: user.reg has no [Environment]"
+    el_up "$ADM"
+}
+cp -p "/home/$ADM/.wine/user.reg" "$ROOT/b303-user.reg"
+SYS32="$M/drive_c/windows/system32"
+rm -rf "$SYS32/wexb303a" "$SYS32/wexb303b"
+b303_temp 'C:\windows\system32\wexb303a'
+el_temp_case c7_msi_b303_missing_system32_temp_falls_back 'C:\windows\temp'
+grep -qF "$B221_FALLBACK_LOG" "$EL/broker.log" || { cat "$EL/broker.log" >&2; fail "B303: the fallback was not logged"; }
+# the profile's temp is absent in this fixture, so the fallback alone proves nothing: the log must name the set path
+grep -qF 'TEMP (C:\windows\system32\wexb303a)' "$EL/broker.log" || { cat "$EL/broker.log" >&2; fail "B303: the broker did not see the TEMP that was set"; }
+[ ! -e "$SYS32/wexb303a" ] || { ls -ld "$SYS32/wexb303a" >&2; fail "B303: the broker created the user's TEMP in system32"; }
+ok c7_msi_b303_missing_system32_temp_falls_back_and_creates_nothing
+run_as "$ADM" ln -sfn "$SYS32" "/home/$ADM/wexel/b303link"
+b303_temp "Z:\\home\\$ADM\\wexel\\b303link\\wexb303b"
+el_temp_case c7_msi_b303_temp_through_a_link_falls_back 'C:\windows\temp'
+grep -qF "TEMP (Z:\\home\\$ADM\\wexel\\b303link\\wexb303b)" "$EL/broker.log" || { cat "$EL/broker.log" >&2; fail "B303: the broker did not see the TEMP that was set (link)"; }
+[ ! -e "$SYS32/wexb303b" ] || { ls -ld "$SYS32/wexb303b" >&2; fail "B303: the broker created a folder through the user's link"; }
+rm -f "/home/$ADM/wexel/b303link"
+ok c7_msi_b303_temp_through_a_link_falls_back_and_creates_nothing
+run_as "$ADM" mkdir -p "/home/$ADM/wexel/b303tmp"
+b303_temp "Z:\\home\\$ADM\\wexel\\b303tmp"
+el_temp_case c7_msi_b303_existing_user_temp_is_kept "Z:\\home\\$ADM\\wexel\\b303tmp"
+ok c7_msi_b303_existing_user_temp_is_kept
+# BXSRV-24: the elevated install's TEMP is this folder of the user's now. A program of the user, not elevated, puts
+# its own DLL in the place of every program that appears there. The actions must still be the package's, those as
+# SYSTEM and the one as the elevated user. A program that the test puts there is swapped: so the swapping works
+SWT="/home/$ADM/wexel/b303tmp"
+i686-w64-mingw32-gcc -O2 -Wall -shared -DMSISYS_DLL -DMSISYS_SWAPPED -Wl,--kill-at -o "$ROOT/probes/swapped.dll" \
+    "$SRC/scripts/msisys_probe.c" -lmsi -ladvapi32 || fail "BXSRV-24: cannot build the other DLL"
+run_as "$ADM" rm -rf "/home/$ADM/wexel/swap"; run_as "$ADM" mkdir "/home/$ADM/wexel/swap"
+for i in $(seq 1 20); do run_as "$ADM" cp "$ROOT/probes/swapped.dll" "/home/$ADM/wexel/swap/$i"; done
+cat > "$ROOT/swapper.sh" <<'SWAPPER'
 # TEMP-FOLDER READY-MADE-COPIES: until a file "stop" is there
 shopt -s nullglob nocaseglob; n=1; declare -A mine
 while [ ! -e "$2/stop" ]; do
@@ -6037,26 +6225,25 @@ while [ ! -e "$2/stop" ]; do
     done
 done
 SWAPPER
-    chmod 755 "$ROOT/swapper.sh"
-    run_as "$ADM" bash "$ROOT/swapper.sh" "$SWT" "/home/$ADM/wexel/swap" & SWP=$!
-    run_as "$ADM" cp "$ROOT/probes/msisys_probe32.dll" "$SWT/msi0bait.tmp"
-    for i in $(seq 1 40); do cmp -s "$SWT/msi0bait.tmp" "$ROOT/probes/swapped.dll" && break; sleep 0.25; done
-    cmp -s "$SWT/msi0bait.tmp" "$ROOT/probes/swapped.dll" || fail "BXSRV-24: the user's program swaps nothing, so this proves nothing"
-    msi_case c7_msi_swapped_binaries machineswap approve 0
-    run_as "$ADM" touch "/home/$ADM/wexel/swap/stop"; wait "$SWP" || true
-    [ "$(el_fact "$EL/out.ImpDll32" done)" = 1 ] && [ "$(el_fact "$EL/out.ImpDll32" elevation)" = 2 ] && [ -z "$(el_fact "$EL/out.ImpDll32" swapped)" ] ||
-        { cat "$EL/out.ImpDll32" >&2 || true; fail "BXSRV-24: the user's DLL ran elevated, or the package's did not (ImpDll32)"; }
-    for f in SysDll32 SysDll64 CmDll32; do
-        msi_is_system "$EL/out.$f" && [ -z "$(el_fact "$EL/out.$f" swapped)" ] ||
-            { cat "$EL/out.$f" >&2 || true; fail "BXSRV-24: the user's DLL ran as SYSTEM, or the package's did not ($f)"; }
-    done
-    ok c7_msi_a_program_of_the_user_cannot_swap_an_elevated_installs_actions
-    ! ls "$M/drive_c/windows/Installer"/*.tmp >/dev/null 2>&1 || { ls -la "$M/drive_c/windows/Installer" >&2; fail "BXSRV-24: the install left its programs in the Installer folder"; }
-    ok c7_msi_an_install_removes_its_programs
-    el_down "$ADM"
-    cp -p "$ROOT/b303-user.reg" "/home/$ADM/.wine/user.reg"
-    el_up "$ADM"
-fi
+chmod 755 "$ROOT/swapper.sh"
+run_as "$ADM" bash "$ROOT/swapper.sh" "$SWT" "/home/$ADM/wexel/swap" & SWP=$!
+run_as "$ADM" cp "$ROOT/probes/msisys_probe32.dll" "$SWT/msi0bait.tmp"
+for i in $(seq 1 40); do cmp -s "$SWT/msi0bait.tmp" "$ROOT/probes/swapped.dll" && break; sleep 0.25; done
+cmp -s "$SWT/msi0bait.tmp" "$ROOT/probes/swapped.dll" || fail "BXSRV-24: the user's program swaps nothing, so this proves nothing"
+msi_case c7_msi_swapped_binaries machineswap approve 0
+run_as "$ADM" touch "/home/$ADM/wexel/swap/stop"; wait "$SWP" || true
+[ "$(el_fact "$EL/out.ImpDll32" done)" = 1 ] && [ "$(el_fact "$EL/out.ImpDll32" elevation)" = 2 ] && [ -z "$(el_fact "$EL/out.ImpDll32" swapped)" ] ||
+    { cat "$EL/out.ImpDll32" >&2 || true; fail "BXSRV-24: the user's DLL ran elevated, or the package's did not (ImpDll32)"; }
+for f in SysDll32 SysDll64 CmDll32; do
+    msi_is_system "$EL/out.$f" && [ -z "$(el_fact "$EL/out.$f" swapped)" ] ||
+        { cat "$EL/out.$f" >&2 || true; fail "BXSRV-24: the user's DLL ran as SYSTEM, or the package's did not ($f)"; }
+done
+ok c7_msi_a_program_of_the_user_cannot_swap_an_elevated_installs_actions
+! ls "$M/drive_c/windows/Installer"/*.tmp >/dev/null 2>&1 || { ls -la "$M/drive_c/windows/Installer" >&2; fail "BXSRV-24: the install left its programs in the Installer folder"; }
+ok c7_msi_an_install_removes_its_programs
+el_down "$ADM"
+cp -p "$ROOT/b303-user.reg" "/home/$ADM/.wine/user.reg"
+el_up "$ADM"
 el_down "$ADM"
 wow_config_drop
 true; ); section_leave $?; fi
@@ -6352,6 +6539,45 @@ el_down "$STD"
 hive_flush
 ! grep -q 'BobApp' "$M/system.reg" || fail "S3: a standard user wrote HKLM"
 ok c7_s3_standard_user_sees_the_registrations_and_cannot_write_hklm
+true; ); section_leave $?; fi
+
+if section c7_debuglog; then set +e; ( section_enter
+# ntdll takes WINEDEBUGLOG from a new process's Windows environment only under /var/log/wineexplorer/ (session 0's
+# per-service logs): the block is the creator's, and an elevated process (or another account's) must not create or
+# append to a file its caller chose. Three creators put WINEDEBUGLOG=/tmp/... in the block: a limited process, an
+# elevated one (its child), and a limited caller of the broker (the elevated probe it starts); no file may appear.
+DL="/tmp/wexdbglog-$$-$RANDOM"
+rm -f "$DL".*
+as_wine "$ADM" cmd.exe /c "set WINEDEBUGLOG=$DL.limited&& cmd.exe /c echo x" >/dev/null || true
+el_up "$ADM"
+el_cmd c7_debuglog_elevated_cmd "$ADM" "set WINEDEBUGLOG=$DL.elevated&& cmd.exe /c echo x"
+el_clean
+PRB="$(winpath "$ROOT/probes/wexelevate_probe64.exe")"
+run_as "$ADM" "$BUILD/wine" cmd.exe /c "set WINEDEBUGLOG=$DL.broker&& $PRB shexec runas $PRB 0 $(winpath $EL/out.dl) -" \
+    > "$ROOT/dl.log" 2>&1 & DLP=$!
+shown="$(wait_shown)" || { cat "$ROOT/dl.log" >&2; fail "debuglog: no consent window for the broker case"; }
+touch "${shown%.shown}.approve"
+wait "$DLP" || true
+tr -d '\r' < "$ROOT/dl.log" | grep -q '^shexec=PASS' || { cat "$ROOT/dl.log" >&2; fail "debuglog: the elevated probe did not run"; }
+el_down "$ADM"
+for k in limited elevated broker; do
+    [ ! -e "$DL.$k" ] || { ls -la "$DL.$k" >&2; rm -f "$DL".*; fail "debuglog: the $k case created $DL.$k from the environment block"; }
+done
+ok c7_debuglog_block_cannot_choose_a_log_outside_wineexplorer
+# a block that names no WINEDEBUGLOG gives the child none, not its creator's Unix one (a session 0 service that
+# starts a process with an account's default block must not have it write into the service's log); the user's own Unix
+# setting still reaches the process it was given to
+run_as "$ADM" env "WINEDEBUGLOG=$DL.unix" "$BUILD/wine" cmd.exe /c "set WINEDEBUGLOG=&& ping -n 8 127.0.0.1 >nul" \
+    >/dev/null 2>&1 & DLP=$!
+PP=
+for i in $(seq 1 40); do PP="$(pgrep -u "$ADM" -x ping | head -1)" || true; [ -n "$PP" ] && break; sleep 0.25; done
+PENV="$( [ -n "$PP" ] && tr '\0' '\n' < "/proc/$PP/environ" | grep '^WINEDEBUGLOG=' )" || true
+wait "$DLP" || true
+[ -n "$PP" ] || { rm -f "$DL".*; fail "debuglog: the child (ping) did not run"; }
+[ -z "$PENV" ] || { rm -f "$DL".*; fail "debuglog: a child whose block names none inherited [$PENV]"; }
+[ -e "$DL.unix" ] || { rm -f "$DL".*; fail "debuglog: the user's own Unix WINEDEBUGLOG no longer reaches its process"; }
+rm -f "$DL".*
+ok c7_debuglog_a_block_without_one_inherits_none
 true; ); section_leave $?; fi
 
 # System tier T1 (docs/SYSTEM_TIER_WORK_ORDERS.md): session 0 holds the machine registry. It runs as an account
@@ -8104,7 +8330,7 @@ cp -r "$SRC/src/common" "$SRC/src/wex-journal-bridge" "$JB/src/" && cp -r "$SRC/
 JBIN="$JB/src/wex-journal-bridge/wex-journal-bridge"
 JSOCK=/run/wineexplorer-journal/events
 R=$(date +%s)   # unit names of this run: the journal of a long-lived boot keeps earlier runs' units
-JUNITS="wexj-start-$R wexj-crash-$R wexj-restart-$R wexj-listed-$R wexj-flood-$R wexj-after-$R wexj-forged-$R wexj-window-$R"
+JUNITS="wexj-start-$R wexj-crash-$R wexj-restart-$R wexj-listed-$R wexj-flood-$R wexj-after-$R wexj-forged-$R wexj-window-$R wexj-stopped-$R wexj-stopfail-$R"
 printf 'unit=wexj-listed-%s.service source=WexJ Listed\nunit=wexj-flood-%s.service source=WexJ Flood\n' "$R" "$R" \
     > "$JB/events.conf"
 chmod 644 "$JB/events.conf"
@@ -8251,6 +8477,40 @@ JLOST="$(comm -23 <(echo "$JBEFORE") <(jrows) || true)"
     [ "$(jevs read System | grep -c 'id=7034 .*first=\(WexJ Window Test\|wexj-window-\)' || true)" = 0 ] ||
     { jevs read System | grep -i 'window' >&2; jfail "journal: a failure in the lookahead gave another row after the service's restart"; }
 ok st_journal_a_restart_during_the_lookahead_loses_and_repeats_nothing
+# a Restart=on-failure unit stopped during a long RestartSec logs no scheduled restart, yet its Restart= setting at
+# the failure would have restarted it: one 7031 when the wait ends and no 7034 (B265)
+systemd-run --quiet --unit=wexj-stopped-$R -p Restart=on-failure -p RestartSec=10 -p 'Description=WexJ Stopped Test' \
+    /bin/sh -c 'sleep 1; exit 6' || true
+for i in $(seq 1 30); do
+    [ "$(systemctl show -p SubState --value "wexj-stopped-$R" 2>/dev/null)" = auto-restart ] && break
+    sleep 0.2
+done
+[ "$(systemctl show -p SubState --value "wexj-stopped-$R" 2>/dev/null)" = auto-restart ] ||
+    jfail "journal: wexj-stopped-$R did not enter auto-restart"
+sleep 2   # the bridge polls every 500 ms and reads Restart= while the unit sits in auto-restart
+systemctl stop "wexj-stopped-$R" 2>/dev/null || true
+wantlong System 'id=7031 type=1 source=Service Control Manager strings=5 first=WexJ Stopped Test all=WexJ Stopped Test|1|10000|1|Restart the service$' ||
+    { jevs read System | grep -i 'stopped\|wexj' >&2; jfail "journal: no 7031 for a Restart=on-failure unit stopped during RestartSec"; }
+sleep 2
+[ "$(jevs read System | grep -c 'id=7031 .*first=WexJ Stopped Test' || true)" = 1 ] &&
+    [ "$(jevs read System | grep -c 'id=7034 .*first=\(WexJ Stopped Test\|wexj-stopped-\)' || true)" = 0 ] ||
+    { jevs read System | grep -i 'stopped' >&2; jfail "journal: wrong 7031/7034 count for a unit stopped during RestartSec"; }
+ok st_journal_stopped_during_restart_delay_gives_7031
+# a Restart=on-failure unit that fails during a deliberate systemctl stop is never restarted by systemd (the
+# Stopping entry precedes the failure, unlike the stop during RestartSec above): one 7034, no 7031 (B265). The unit
+# says itself when its trap is set: it is "active" as soon as it is forked, and a TERM before the trap is no failure
+systemd-run --quiet --unit=wexj-stopfail-$R -p Restart=on-failure -p RestartSec=10 -p 'Description=WexJ StopFail Test' \
+    /bin/sh -c 'trap "exit 5" TERM; : > "$0"; while :; do sleep 1; done' "$JB/stopfail.ready" || true
+for i in $(seq 1 50); do [ -e "$JB/stopfail.ready" ] && break; sleep 0.2; done
+[ -e "$JB/stopfail.ready" ] || jfail "journal: wexj-stopfail-$R did not start"
+systemctl stop "wexj-stopfail-$R" 2>/dev/null || true
+want System 'id=7034 type=1 source=Service Control Manager strings=2 first=WexJ StopFail Test all=WexJ StopFail Test|1$' ||
+    { jevs read System | grep -i 'stopfail\|wexj' >&2; jfail "journal: no 7034 for a Restart=on-failure unit failing during stop"; }
+sleep 2
+[ "$(jevs read System | grep -c 'id=7034 .*first=WexJ StopFail Test' || true)" = 1 ] &&
+    [ "$(jevs read System | grep -c 'id=7031 .*first=\(WexJ StopFail Test\|wexj-stopfail-\)' || true)" = 0 ] ||
+    { jevs read System | grep -i 'stopfail' >&2; jfail "journal: wrong 7031/7034 count for a failure during deliberate stop"; }
+ok st_journal_failure_during_deliberate_stop_gives_7034
 # a flood of a listed unit's errors is rate-limited (burst 50), and the minute's notice says how many were dropped
 cat > "$JB/flood.sh" <<'EOF'
 for i in $(seq 1 150); do echo "<3>WEXJ FLOOD $i"; done
@@ -10463,8 +10723,11 @@ b291_start_down()   # arch seconds: starts the holding program with session 0 do
 }
 b291_ready()   # arch: session 0 is back: the program runs within 10 s
 {
-    local i
+    local i t0=$SECONDS
     for i in $(seq 1 100); do grep -q '^hold=ready' "$ROOT/b291-hold.log" && return 0; sleep 0.1; done
+    sec_wait_capture "b291_ready $1-bit" "$STD" "$((SECONDS - t0)) s (limit 10 s)" \
+        "holding program (hold=ready in $ROOT/b291-hold.log)" "hold:${HOLD:-}" \
+        "/home/$STD/.wine" "$ROOT/session0.log"
     cat "$ROOT/b291-hold.log" >&2; fail "B291: the $1-bit program did not run after session 0 came back"
 }
 # B: the user's session starts while session 0 is down
@@ -10502,6 +10765,68 @@ s0_start
 OUT="$(probe "$STD" 64 elevation-policy)" || { echo "$OUT" >&2; fail "B291: no program runs after the failed wait"; }
 kill_servers
 ok st_program_fails_after_the_wait_when_session0_stays_down
+true; ); section_leave $?; fi
+if section s0_window; then set +e; ( section_enter
+# B108: session 0 has no display (s0_wine has no DISPLAY or WAYLAND_DISPLAY, like the installed image's session 0).
+# Its default graphics driver is the null driver, so a program there (a setup's hidden window, explorer /desktop)
+# gets a window that is never shown, as in Windows' non-interactive session 0; before, every window failed ("no
+# driver could be loaded") and so did ShellExecuteEx. A user's session keeps its own driver (winex11 here).
+for b in 64 32; do
+    if [ $b = 64 ]; then CC=x86_64-w64-mingw32-gcc; else CC=i686-w64-mingw32-gcc; fi
+    $CC -O2 -Wall -municode -o "$ROOT/probes/s0window$b.exe" "$SRC/scripts/session0-window-probe.c" -luser32 -ladvapi32 ||
+        fail "s0_window: cannot build the probe ($b)"
+done
+# a Graphics value an interrupted run of this section left in session 0's account would fail every row below
+s0_wine reg delete 'HKCU\Software\Wine\Drivers' /v Graphics /f >/dev/null 2>&1 || true
+kill_servers
+for b in 64 32; do
+    OUT="$(s0_wine "$ROOT/probes/s0window$b.exe" | tr -d '\r')"
+    grep -qx 'session=0' <<<"$OUT" && grep -qx 'window=ok' <<<"$OUT" && grep -qx 'driver=null' <<<"$OUT" ||
+        { echo "$OUT" >&2; fail "B108: a $b-bit session 0 program gets no window from the null driver"; }
+done
+ok st_session0_windows_use_the_null_driver_without_a_display
+# the reviewer's open item: an explicit Graphics value of session 0's account (HKU\S-1-5-18) still wins over the
+# default. x11 with no display cannot load, so the desktop records the error instead of falling back to null.
+kill_servers
+s0_wine reg add 'HKCU\Software\Wine\Drivers' /v Graphics /d x11 /f >/dev/null 2>&1 ||
+    fail "s0_window: cannot set session 0's Graphics value"
+kill_servers
+OUT="$(s0_wine "$ROOT/probes/s0window64.exe" | tr -d '\r')"
+grep -qx 'session=0' <<<"$OUT" && grep -q '^driver=none' <<<"$OUT" && ! grep -qx 'driver=null' <<<"$OUT" ||
+    { echo "$OUT" >&2; fail "s0_window: session 0's Graphics value does not override the null default"; }
+s0_wine reg delete 'HKCU\Software\Wine\Drivers' /v Graphics /f >/dev/null 2>&1 ||
+    fail "s0_window: cannot remove session 0's Graphics value"
+kill_servers
+OUT="$(s0_wine "$ROOT/probes/s0window64.exe" | tr -d '\r')"
+grep -qx 'driver=null' <<<"$OUT" || { echo "$OUT" >&2; fail "s0_window: the null default did not come back"; }
+ok st_session0_graphics_value_overrides_the_null_default
+OUT="$(as_wine "$STD" "$ROOT/probes/s0window64.exe")"
+grep -qx 'session=0' <<<"$OUT" && { echo "$OUT" >&2; fail "s0_window: $STD's program runs in session 0"; }
+grep -qx 'window=ok' <<<"$OUT" && grep -qx 'driver=wine[a-z0-9]*\.drv' <<<"$OUT" ||
+    { echo "$OUT" >&2; fail "s0_window: $STD's session does not keep its own graphics driver"; }
+kill_servers
+ok st_user_sessions_keep_their_graphics_driver
+true; ); section_leave $?; fi
+if section s0_logs; then set +e; ( section_enter
+# session 0's services.exe gives each service WINEDEBUGLOG=/var/log/wineexplorer/services/NAME.log; ntdll opens it as
+# the service's stderr (the installed image's tmpfiles.d makes the folder, session 0's account's only). The folder
+# is made here when the machine has none, and removed again.
+LOGD=/var/log/wineexplorer/services; MADE_LOGD=; MADE_LOGTOP=; [ -d /var/log/wineexplorer ] || MADE_LOGTOP=1
+if [ ! -d "$LOGD" ]; then MADE_LOGD=1; install -d -m 0755 /var/log/wineexplorer; install -d -m 0700 -o "$S0U" -g "$S0U" "$LOGD" ||
+    install -d -m 0700 -o "$S0U" "$LOGD"; fi
+s0_logs_done() { s0_wine sc stop wuauserv >/dev/null || true; [ -z "$MADE_LOGD" ] || rm -rf "$LOGD"; [ -z "$MADE_LOGTOP" ] || rmdir /var/log/wineexplorer || true; }
+s0_wine sc start wuauserv >/dev/null || true
+for i in $(seq 1 20); do WP="$(pgrep -u "$S0U" -f wuauserv | head -1)"; [ -n "$WP" ] && break; sleep 0.5; done
+[ -n "$WP" ] || { s0_logs_done; fail "s0_logs: wuauserv does not run in session 0"; }
+FD2="$(readlink "/proc/$WP/fd/2")"
+grep -qx 'WINEDEBUGLOG=/var/log/wineexplorer/services/wuauserv.log' <(tr '\0' '\n' < "/proc/$WP/environ") ||
+    { tr '\0' '\n' < "/proc/$WP/environ" | grep WINEDEBUG >&2; s0_logs_done; fail "s0_logs: wuauserv has no WINEDEBUGLOG"; }
+[ "$FD2" = "$LOGD/wuauserv.log" ] || { s0_logs_done; fail "s0_logs: wuauserv's stderr is [$FD2], not its log"; }
+[ "$(stat -c '%U %a' "$LOGD/wuauserv.log")" = "$S0U 600" ] ||
+    { stat -c '%U %a' "$LOGD/wuauserv.log" >&2; s0_logs_done; fail "s0_logs: the service's log is not its account's, 0600"; }
+s0_logs_done
+kill_servers
+ok st_session0_services_write_their_own_logs
 true; ); section_leave $?; fi
 if section s0_scmloop; then set +e; ( section_enter
 # B109: the calls that a session forwards to session 0 (T5.4) failed with 1722 after hours of uptime with many elevated
@@ -11744,6 +12069,26 @@ OUT="$(dom_probe "$STD" 64 env USERDOMAIN)"; grep -q '^env=.' <<<"$OUT" && ! gre
 OUT="$(s0_wine "$ROOT/probes/tierprobe64.exe" env USERDOMAIN | tr -d '\r')"
 grep -q '^env=.' <<<"$OUT" && ! grep -q '^env=error' <<<"$OUT" && ! grep -qi 'NT AUTHORITY' <<<"$OUT" && ! grep -q 'WEXLAB' <<<"$OUT" ||
     { echo "$OUT" >&2; fail "domain: USERDOMAIN of SYSTEM in session 0"; }
+# B302: since ProfileList is session 0's alone, a domain account's entry comes only from the PAM step's call of
+# wex-register-profiles.sh with PAM_USER (DOMAIN\user; test_accounts_map.sh checks that call). The real script, with
+# the name as PAM gives it, then the entry in the account's own server at both widths, while that server runs
+DPL="HKLM\\Software\\Microsoft\\Windows NT\\CurrentVersion\\ProfileList\\S-1-5-21-111-222-333-500"
+# left as found: an entry made before this case is registered again at its end, so later cases do not run on the
+# by-name fallback unnoticed
+DPL_HAD=0; s0_run reg.exe query "$DPL" /v ProfileImagePath >/dev/null 2>&1 && DPL_HAD=1
+s0_run reg.exe delete "$DPL" /f >/dev/null 2>&1 || true
+rm -f "$ROOT/profiles-registered-dom"
+WEX_MACHINE_ROOT="$M" WEX_S0_RUN="$S0RUNBIN" WINE="$BUILD/wine" WEX_REGISTERED_STATE="$ROOT/profiles-registered-dom" \
+    bash "$SRC/scripts/wex-register-profiles.sh" "WEXLAB\\$DOM" || fail "B302: wex-register-profiles WEXLAB\\$DOM"
+grep -qx "S-1-5-21-111-222-333-500 $DOM" "$ROOT/profiles-registered-dom" ||
+    { cat "$ROOT/profiles-registered-dom" >&2 2>/dev/null || true; fail "B302: the domain account's profile was not registered"; }
+for d in system32 syswow64; do
+    OUT="$(wine_as "$DOM" "C:\\windows\\$d\\reg.exe" query "$DPL" /v ProfileImagePath 2>/dev/null | tr -d '\r')"
+    grep -qiE "ProfileImagePath +REG_EXPAND_SZ +%SystemDrive%.users.$DOM\$" <<<"$OUT" ||
+        { echo "$OUT" >&2; fail "B302 $d: the domain account's ProfileList entry is not seen in its own server"; }
+done
+[ "$DPL_HAD" = 1 ] || s0_run reg.exe delete "$DPL" /f >/dev/null 2>&1 || true
+ok dom_logon_profile_registered_by_the_logon_step_is_seen_at_both_widths
 # group_attrs PREFIX SID: the attributes (hex) of SID in the probe output's PREFIX= lines (group or linkedgroup)
 group_attrs() { sed -n "s/^$1=$2 attrs=//p" <<<"$OUT"; }
 # deny_only HEX: SE_GROUP_USE_FOR_DENY_ONLY (0x10) set, SE_GROUP_ENABLED (0x4) clear; enabled HEX: 0x4 set, 0x10 clear

@@ -11169,6 +11169,9 @@ exist: every equation was marked as wrong. With it, x^2 is drawn.
 
 ## twinapi.appcore: a view extended into the title bar (UWP, Wine branch `claude/extended-title-bar`, 2026-12-16)
 
+Not in Wine development until 2026-12-21 (the branch was never merged); it comes with `claude/view-fullscreen-r1258`,
+which holds this section's commits and those of the next one.
+
 Measured on Windows 10 19045 (`tests/uwp/xaml/cx-probe`, title bar session). Without a XAML host that says it draws the
 caption buttons (XamlShim, registered message `WineCoreTitleBar` to the CoreWindow) the window keeps its standard frame.
 
@@ -11185,6 +11188,8 @@ caption buttons (XamlShim, registered message `WineCoreTitleBar` to the CoreWind
 
 ## twinapi.appcore: full screen mode of a view (UWP, Wine branch `claude/view-fullscreen`, 2026-12-16)
 
+Not in Wine development until 2026-12-21; rebased on Wine 022ecf8e as `claude/view-fullscreen-r1258`.
+
 Measured on Windows 10 19045 (`tests/uwp/xaml/cx-probe`, full screen session, `expected-windows-fullscreen.txt`).
 
 - `dlls/twinapi.appcore/application_view.c`: `ApplicationView.TryEnterFullScreenMode` (was a stub that returned false) and
@@ -11193,7 +11198,7 @@ Measured on Windows 10 19045 (`tests/uwp/xaml/cx-probe`, full screen session, `e
   `TryResizeView` in full screen fail. The window keeps covering the monitor when the display changes or it comes back
   from the taskbar.
 - `dlls/twinapi.appcore/title_bar.c`, `private.h`: in full screen the title bar is not visible and keeps its metrics; the
-  host hides the caption buttons (message 5, `TITLE_BAR_SHOW`; XamlShim 0.3.17 ignores it and keeps them).
+  host hides the caption buttons (message 5, `TITLE_BAR_SHOW`; XamlShim handles it from 0.3.18, 0.3.17 ignored it and kept them).
 - `dlls/twinapi.appcore/tests/titlebar.c`: `test_full_screen`, from a standard, an extended and a maximized window.
 - Left while minimized, the window stays so and is restored to its old size. If its monitor is gone it moves onto the
   nearest one; a maximized window follows the work area.
@@ -11223,7 +11228,16 @@ Measured on Windows 10 19045 (`tests/uwp/xaml/cx-probe`, full screen session, `e
 - Test: `tests/uwp/lab-helpers/fullscreen-control.c` under labwc with a 40 pixel panel; built with RESTORE_TEST, and
   `foreign-activate.c`, for activation by a taskbar and for the dropped configure (with the compositor stopped meanwhile).
 
+## windows.ui: the user's accent palette is kept (BXAML-4, Wine branch `claude/uisettings-palette-r1258`, 2026-12-16)
+
+- `dlls/windows.ui/uisettings.c`: an `AccentPalette` value of any size from 28 bytes is read (was: at most 28 bytes; a
+  larger value, such as the 32 bytes of Windows, was overwritten with the default); the default is written only when the value is missing or not
+  `REG_BINARY`.
+- `dlls/windows.ui/tests/uisettings.c`: `test_user_palette` (Wine only; writes HKCU, so lab only).
+
 ## dwrite: fallback fonts for symbols and Greek (BXAML-9, Wine branch `claude/dwrite-fallback`, 2026-12-17)
+
+Not in Wine development until 2026-12-21; rebased on Wine 022ecf8e as `claude/dwrite-fallback-r1258`.
 
 - `dlls/dwrite/analyzer.c`: `system_fallback_config` has entries for Greek, punctuation, super/subscripts, currency, letterlike
   symbols, number forms, mathematical operators and letters, technical symbols, box drawing, geometric shapes, Braille and enclosed
@@ -11564,6 +11578,116 @@ D1), d6e0ab75 (a user's server answers too), 282d89d5 (comment). Design: [SID_TO
   (`WEX_LAB_OUTPUT_HOTPLUG=first`): a 1024x768 mode set with `ChangeDisplaySettingsEx` on the second output survives a
   refresh that leaves the host's mode alone, and is gone when the first output goes. `user32:sysparams` (19 failures)
   and `user32:monitor` (60) give the same counts with and without the change, on x86_64 and i386, in this lab.
+
+## ntdll: ProfileList is session 0's, not each session's (B302, 2026-12-17)
+
+Wine branch `claude/b302-profilelist-r2`; `include/wine/wex_session0.h` and `dlls/shell32/shellpath.c`.
+
+- `Software\Microsoft\Windows NT\CurrentVersion\ProfileList` is no longer in `WEX_SESSION_MACHINE_KEYS`, the keys that
+  ntdll opens in the program's own server. That server has the copy of its start, so a profile registered later
+  (`wex-register-profiles.sh`, B221) was not seen before the next session, and the elevated block had no `USERPROFILE`.
+  Nothing below the key differs between sessions.
+- The users' own writers: `wineboot` (`ProfileList\<own SID>`) is refused for a limited token and goes on without it;
+  shell32 falls back to `KEY_READ`, as it already did. So a user's profile is there only when it was registered through
+  session 0: this must not ship before B221's registration.
+- `dlls/shell32/shellpath.c` (`_SHGetProfilesValue`): a missing `ProfilesDirectory`, `Public` or `ProgramData`
+  value still gives the default when saving it is refused (a limited process with the `KEY_READ` handle); before,
+  `SHGetFolderPath` failed. Session 0's `ProfileList` is now the only place these values come from.
+- `ProfileList` can no longer carry a per-prefix value: E1-S's profile of another account inside a user's prefix
+  (Alice in Bob's) comes only from the server-managed per-prefix mapping (`E1_S_STANDARD_USERS.md`).
+- Test: `c7_msi` in `scripts/test_sysrun_server.sh`; `WEX_B221_NO_PROFILES` is gone, its case runs in mid-session now.
+
+## winex11.drv: a missing WM_HINTS property counts as empty hints (BINT-46, `claude/winex11-wm-hints-null`)
+
+- `dlls/winex11.drv/event.c` (`handle_wm_hints_notify`): `XGetWMHints` returns NULL when the property is gone again or the event is for
+  an X window that was replaced. The handler passed the NULL on and faulted with `win_data_mutex` held, so the next thread that needed
+  the mutex waited for good. It now uses empty hints. The other property readers that hold the mutex were checked and need no change.
+- Test: none of its own (a race). `user32:win`, 66 runs without a hang; with a 3 ms pause before the lock
+  0 of 8 hang (8 of 8 without the change).
+
+## Session 0's default graphics driver is the null driver (2026-11-26, rebased 2026-12-21)
+
+Wine `claude/session0-null-driver-r3` (one commit on batch 1258's Wine 5a46445f; first built on development d4f070ee
+as `claude/session0-null-driver` 182b28c9): `programs/explorer/desktop.c`,
+`load_graphics_driver`. When no driver is named (no `/desktop=...,driver` argument), a process whose session id is 0
+starts from `null` instead of `mac,x11,wayland`; an explicit `HKCU\Software\Wine\Drivers` `Graphics` value is read
+afterwards and still wins. Other sessions (stock Wine's processes are in session 1) are unchanged. Session 0 has no
+display: every driver failed, win32u then refused every top-level window ("no driver could be loaded"), and
+ShellExecuteEx from a session 0 setup failed with it (B108: Edge's `MicrosoftEdgeUpdate.exe /handoff` from the MSI's
+SYSTEM custom action, 0x80004005). As in Windows' non-interactive session 0, its windows now exist and are never
+shown. Test: suite section `s0_window` (`scripts/session0-window-probe.c`, 64-bit and 32-bit in session 0 without
+DISPLAY or WAYLAND_DISPLAY: a window and driver `null`; session 0's account's own `Graphics` value
+(`HKU\S-1-5-18\Software\Wine\Drivers`), `x11`, wins over the default and fails without a display; a user's session
+keeps its own driver). Known limit, not a regression: a session 0 service that renders offscreen with D3D/D2D gets no
+GL context from the null driver (Windows has WARP or the GPU there).
+
+## Session 0 services' logs (2026-11-26, rebased 2026-12-21)
+
+Wine `claude/session0-service-logs-r3` (on batch 1258's Wine 5a46445f; first built on development d4f070ee as
+`claude/session0-service-logs` 1904701c):
+
+- `dlls/ntdll/unix/debug.c` (`open_debug_log`, first in `init_options`): `WINEDEBUGLOG=/absolute/path` in the Unix
+  environment sends the process's debug output (fd 2) to that file, appended, created 0600 by the process's own
+  account, `O_NOFOLLOW`. Unset or relative: nothing changes.
+- `dlls/ntdll/unix/process.c` (`get_debug_log_var`, `spawn_process`): like `WINEDEBUG`, a `WINEDEBUGLOG` in the new
+  process's Windows environment is put into its Unix environment (a child otherwise inherits only the parent's),
+  but only a path under `/var/log/wineexplorer/` with no `..` component: the block is the creator's and the new
+  process may run as another account (the broker, runas), which must not create or append to a file its caller
+  chose. Exact spelling only (a variant is ignored). A block that names no `WINEDEBUGLOG` gives the child none
+  (`unsetenv` in the child), not its creator's Unix one: a session 0 service that starts a process with an
+  account's default block must not have it write into the service's log (from reading the code, not seen; the
+  elevation broker of a user's session has no such log); a block that names one outside the folder still leaves the Unix
+  one, so a user's own setting keeps reaching its own processes. A session launch (B216, `build_session_envp`)
+  never takes the launcher's.
+- `programs/services/services.c` (`service_log_environment`, `service_start_process`): in session 0 each service
+  process gets `WINEDEBUGLOG=/var/log/wineexplorer/services/<name>.log` (name limited to letters, digits, `-`, `_`,
+  `.`; a shared process logs under the name of the service that started it), and services.exe's `WINEDEBUG`
+  is copied into the services' block (`create_service_environment`, so both a service account's own block and the SCM's get it).
+
+WineExplorer side: `wex-session0-services.service` appends the unit's own output (wineboot, services.exe) to
+`/var/log/wineexplorer/session0.log` (root, 0600) and takes a `WINEDEBUG` override from
+`/etc/wineexplorer/session0.env` (passed to `wex-s0-run` as `WINEDEBUG=${WINEDEBUG}`: its environment is `env -i`'s,
+B241, so no other variable of the file reaches session 0). With its output in that file, the unit's own messages
+(`wex-s0-run`, the elevation switch step, the domain state script) are there and not in the journal; and without
+`/var/log/wineexplorer` the unit fails before any of its commands runs (tmpfiles.d makes the folder at every boot).
+`tmpfiles.d/wex-session0.conf` makes `/var/log/wineexplorer` (0755), the log (0600) and `services/` (wexsys, 0700);
+`/etc/logrotate.d/wex-session0` rotates both weekly or at 20 MB (copytruncate). Checked in a VM of the test ISO:
+every session 0 service (lsass, winedevice, wexpolicy, wexmsiserver, wexaccounts, plugplay, eventlog's svchost) had
+its fd 2 on its own file and `WINEDEBUG` from session0.env; user sessions unchanged. Suite: `s0_logs` (a session
+0 service's stderr is its own 0600 file), `c7_debuglog` (`WINEDEBUGLOG=/tmp/...` in the block of a limited
+process, an elevated one and a broker caller creates no file; a child whose block names none has no
+`WINEDEBUGLOG`, while the user's own Unix one still reaches its process). The checks in a VM of the test ISO above
+are from the first build (2026-11-26) and were not repeated after the rebase.
+
+## winewayland.drv: a Windows program with the session's ordinary socket uses the shell's (BINT-44, 2026-12-21)
+
+Wine branch `claude/wayland-private-socket`; `dlls/winewayland.drv/{wayland.c,wayland_zones.c,waylanddrv.h}`.
+
+- `connect_display` (`wayland.c`): before it connects, a process looks for `Shell_<hash>` in the volatile key
+  `HKCU\Software\Wine\Wayland`, where the shell (wexhost, `WexWmStartHosted`) publishes its runtime directory, the ordinary
+  socket and its own. If the first two are the process's own `XDG_RUNTIME_DIR` and `WAYLAND_DISPLAY` (not set: `wayland-0`),
+  it uses the third, after one plain round trip on it. In every other case it connects as before.
+- Not looked for: with `WAYLAND_SOCKET` set, in an elevated process, with a path in `WAYLAND_DISPLAY`. Not taken: a name with
+  a `/`, an empty or too long one, the ordinary socket itself.
+- `wayland_zones_init`: the shared zone's value is named after the socket of the connection, not after `WAYLAND_DISPLAY`.
+- After the shell is killed the value stays, and its socket works: a program started then uses it and needs no frame when the
+  shell is back.
+- A program of another prefix finds nothing and keeps its one frame, like a Linux program.
+- Where every program runs elevated (the token says so), no program looks, and all of this stays as it was.
+- Without the shell nothing is published and nothing changes.
+- Tests, in the headless lab: two sessions of one user, a killed shell, 60 programs started while the shell restarts (all with
+  a window), an elevated program, another prefix; on a second monitor at scale 1.5 the same place and picture as a program the
+  shell started.
+
+## windows.storage.applicationdata: settings are read and written in the registry at each call (BXAML-63, 2026-12-21)
+
+Wine f89e9689 (branch `claude/appdata-settings-shared`); `applicationdata.c`, `propertyset.c`, `private.h`.
+
+- The property set of a container keeps no copy of its values: each call reads or writes the one registry value, so the processes
+  of a package see each other's settings and lose none. Before, a process wrote its whole copy back after any change.
+- A looked-up composite is a new object each time, names ignore case and keep their first spelling, the empty name is refused, and
+  `DateTime` values are stored (`dt:<ticks>`), as measured on Windows 11. Existing settings are read as before.
+- Not done: `MapChanged` for a change by another process.
 
 # Elevated programs' files belong to Administrators (BXSRV-25, 2026-12-22)
 

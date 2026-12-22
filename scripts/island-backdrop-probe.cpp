@@ -29,7 +29,7 @@
  * Wine the strips and the islands are black, so the squares (the text) cannot be seen.
  *
  * Build: x86_64-w64-mingw32-g++ -O2 -municode -o island-backdrop-probe.exe island-backdrop-probe.cpp \
- *            -ld3d11 -ldxgi -ldcomp -ldwmapi -lgdi32 -luser32 -mwindows -static */
+ *            -ld3d11 -ldxgi -ldcomp -ldwmapi -lcomctl32 -lgdi32 -luser32 -mwindows -static */
 
 #include <windows.h>
 #include <dwmapi.h>
