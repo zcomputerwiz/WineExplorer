@@ -183,7 +183,8 @@ int wmain( int argc, WCHAR **argv )
         if (take( dir, L"shrink" )) SetWindowPos( full, NULL, 200, 200, 300, 200, SWP_NOZORDER );
         if (take( dir, L"kill" )) DestroyWindow( full );
         if (take( dir, L"quit" )) alive = FALSE;
-        Sleep( 50 );
+        /* wake up for messages as programs do: with a plain Sleep every exchange of a window switch took up to 50 ms (BINT-55) */
+        MsgWaitForMultipleObjects( 0, NULL, FALSE, 50, QS_ALLINPUT );
     }
     return 0;
 }
