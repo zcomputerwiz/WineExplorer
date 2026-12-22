@@ -591,6 +591,7 @@ ACCESS, DEFAULT = 'system.posix_acl_access', 'system.posix_acl_default'
 UNDEFINED = 0xFFFFFFFF
 acl_ok = True
 inside = {}
+outside = set()     # files that had a name outside before anything was changed: every name inside goes, not only the first
 libc = ctypes.CDLL(None, use_errno=True)
 
 
@@ -684,7 +685,8 @@ def fix(dirfd, name, rel, kind):
         regular, directory = stat.S_ISREG(st.st_mode), stat.S_ISDIR(st.st_mode)
         if regular and kind == 'file' and rel not in OPEN and in_tree(st, dirfd, name, rel) is None:
             return                      # nothing is changed on it, so its other names do not matter
-        if regular and st.st_nlink > 1 and inside.get((st.st_dev, st.st_ino), 0) < st.st_nlink:
+        key = (st.st_dev, st.st_ino)
+        if regular and st.st_nlink > 1 and (key in outside or inside.get(key, 0) < st.st_nlink):
             if kind == 'hive' or rel.split('/')[0] not in TREES:
                 die(show(rel) + ' has a name outside the machine root')
             os.unlink(name, dir_fd=dirfd)
@@ -766,6 +768,8 @@ for dirpath, dirnames, filenames, dirfd in os.fwalk('.', dir_fd=rootfd):
             inside[key] = inside.get(key, 0) + 1
             multiple.append((os.path.normpath(os.path.join(dirpath, name)), key, st.st_nlink))
 for rel, key, links in multiple:
+    if inside[key] < links:
+        outside.add(key)
     if inside[key] < links and (rel.split('/')[0] not in TREES or '/' not in rel):
         die(show(rel) + ' has a name outside the machine root')
 for hive in HIVES:
