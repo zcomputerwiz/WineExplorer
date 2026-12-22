@@ -8378,6 +8378,22 @@ grep '^made' <<<"$OUT"
 dp_expect dpapi_identification_cannot_protect '^prot=0x1770$' "$(dp_user impprot WexDpapi identification)"
 dp_expect dpapi_identification_cannot_unprotect '^unprot=0x5$' "$(dp_user impunprot WexDpapi identification "$U1")"
 pkill -u "$S0U" -f dpapi64.exe 2>/dev/null || true
+
+# session 0 stopped while the user is logged on: the machine's scope ends in an error, at once, and no machine secret is
+# made in the user's prefix instead (its blobs would open nowhere else); the user's own keys do not need session 0
+s0_stop; T=$SECONDS
+OUT="$(dp_user prot machine)"; echo "machine scope without session 0: $OUT, $((SECONDS - T)) s"
+dp_expect dpapi_machine_scope_fails_without_session0 '^prot=0x[1-9a-f][0-9a-f]*$' "$OUT"
+[ $((SECONDS - T)) -lt 20 ] || fail dpapi_machine_scope_fails_without_waiting
+OUT="$(dp_user unprot "$UM")"; echo "a machine blob without session 0: $OUT"
+dp_expect dpapi_a_machine_blob_stays_closed_without_session0 '^unprot=0x[1-9a-f][0-9a-f]*$' "$OUT"
+[ ! -e "$STD_HOME/.wine/wex/protect/machine" ] && [ ! -e "$DPH/machine" ] ||
+    { ls -la "$STD_HOME/.wine/wex/protect" "$DPH" >&2; fail dpapi_no_machine_secret_is_made_without_session0; }
+ok dpapi_no_machine_secret_is_made_without_session0
+dp_expect dpapi_the_users_own_blobs_open_without_session0 '^unprot=0x0 match=1$' "$(dp_user unprot "$U1")"
+dp_expect dpapi_the_user_protects_without_session0 '^prot=0x0 blob=' "$(dp_user prot user)"
+s0_start; kill_servers; el_up "$STD"
+dp_expect dpapi_the_machine_blob_opens_when_session0_is_back '^unprot=0x0 match=1$' "$(dp_user unprot "$UM")"
 kill_servers
 true; ); section_leave $?; fi
 if section s0_dpapi_logon; then set +e; ( section_enter
