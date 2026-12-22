@@ -1381,7 +1381,7 @@ rm -f "$M/.update-timestamp"
 hold_start
 OUT="$(probe "$STD" 64 hklm-read)" || fail "start after removing .update-timestamp: $OUT"
 [ -f "$M/.update-timestamp" ] || fail "wineboot-init did not write the machine root's .update-timestamp"
-[ "$(stat -c '%u:%G' "$M/.update-timestamp")" = "$STD_UID:$GRP" ] || fail ".update-timestamp owner or group: $(stat -c '%u:%G' "$M/.update-timestamp")"
+[ "$(stat -c '%u:%G' "$M/.update-timestamp")" = "$ADMINS_UID:$GRP" ] || fail ".update-timestamp owner or group: $(stat -c '%u:%G' "$M/.update-timestamp")"
 ok c2_wineboot_init_with_system_group_writes_machine_root
 # B244 (the Session 0 reviewer's R1): with the launcher's wineboot-init (a system client, not the sender: the user's
 # first program is) the version fields still come from the user's flagged wineboot --init, at 64 and 32 bits
