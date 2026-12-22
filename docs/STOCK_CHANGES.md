@@ -11713,3 +11713,13 @@ Measured on Windows 10 with `scripts/probes/minimize-probe.c` (8fba9f89 and 6c1f
   per width: `test_ShowWindow` rows 42 and 46 and line 5751 (`ShowWindow(SW_RESTORE):overlapped`), old mismatches of the X11 runs
   (B246) that these rows now reach. `test32.exe` and the 32-bit Notepad open their windows.
 - Not tested under an X11 window manager: the X11 runs use the shell in Wine's virtual desktop.
+
+## windows.storage.applicationdata: settings are read and written in the registry at each call (BXAML-63, 2026-12-21)
+
+Wine f89e9689 (branch `claude/appdata-settings-shared`); `applicationdata.c`, `propertyset.c`, `private.h`.
+
+- The property set of a container keeps no copy of its values: each call reads or writes the one registry value, so the processes
+  of a package see each other's settings and lose none. Before, a process wrote its whole copy back after any change.
+- A looked-up composite is a new object each time, names ignore case and keep their first spelling, the empty name is refused, and
+  `DateTime` values are stored (`dt:<ticks>`), as measured on Windows 11. Existing settings are read as before.
+- Not done: `MapChanged` for a change by another process.
