@@ -271,6 +271,44 @@ static Grid^ HitTree()
     return hitTree;
 }
 
+/* the second tree, 200 px further right: a square turned by 45 degrees, one with a Clip, one whose Clip has a transform */
+static Grid^ hitTree2;
+
+static Grid^ HitTree2()
+{
+    hitTree2 = ref new Grid();
+    hitTree2->Name = L"root2";
+    hitTree2->Width = 200;
+    hitTree2->Height = 500;
+    hitTree2->Margin = Thickness(540, 0, 0, 0);
+    hitTree2->HorizontalAlignment = HorizontalAlignment::Left;
+    hitTree2->VerticalAlignment = VerticalAlignment::Top;
+    auto turned = Square(L"turned", 100, 0, true);
+    turned->Margin = Thickness(30, 30, 0, 0);
+    turned->RenderTransformOrigin = Point(0.5, 0.5);
+    auto turn = ref new RotateTransform();
+    turn->Angle = 45;
+    turned->RenderTransform = turn;
+    hitTree2->Children->Append(turned);
+    auto clipped = Square(L"clipped", 100, 0, true);
+    clipped->Margin = Thickness(0, 200, 0, 0);
+    auto clip = ref new RectangleGeometry();
+    clip->Rect = Rect(0, 0, 50, 50);
+    clipped->Clip = clip;
+    clipped->Child = Square(L"inclipped", 100, 0, true);
+    hitTree2->Children->Append(clipped);
+    auto moved = Square(L"movedclip", 100, 0, true);
+    moved->Margin = Thickness(0, 350, 0, 0);
+    auto clip2 = ref new RectangleGeometry();
+    clip2->Rect = Rect(0, 0, 30, 30);
+    auto shift = ref new TranslateTransform();
+    shift->X = 50;
+    clip2->Transform = shift;
+    moved->Clip = clip2;
+    hitTree2->Children->Append(moved);
+    return hitTree2;
+}
+
 static void Hits()
 {
     auto names = [](Windows::Foundation::Collections::IIterable<UIElement^>^ found)
@@ -293,6 +331,27 @@ static void Hits()
             catch (Exception^ e) { s = L" error " + e->HResult.ToString(); }
             Log(L"groupstickybutton hits at " + p.ToString() + (all ? L", all:" : L":") + s);
         }
+    auto one = [names](String^ what, float x, float y, UIElement^ tree, bool all)
+    {
+        String^ s;
+        try { s = names(VisualTreeHelper::FindElementsInHostCoordinates(Point(x, y), tree, all)); }
+        catch (Exception^ e) { s = L" error " + e->HResult.ToString(); }
+        Log(L"groupstickybutton hits " + what + (all ? L", all:" : L":") + s);
+    };
+    one(L"on the turned square's middle", 540 + 80, 80, hitTree2, false);
+    one(L"in its layout corner, outside the turned one", 540 + 33, 33, hitTree2, false);
+    one(L"in the turned one's tip, outside its layout", 540 + 80, 15, hitTree2, false);
+    one(L"in the clip", 540 + 20, 220, hitTree2, false);
+    one(L"outside the clip", 540 + 80, 280, hitTree2, false);
+    one(L"outside the clip", 540 + 80, 280, hitTree2, true);
+    one(L"in the moved clip", 540 + 60, 360, hitTree2, false);
+    one(L"where the clip would be unmoved", 540 + 10, 360, hitTree2, false);
+    one(L"on a row", 50, 60, list, false);
+    one(L"on a row below the viewport", 50, 330, list, false);
+    one(L"on a row below the viewport", 50, 330, list, true);
+    one(L"without a tree, on a square", 320 + 40, 40, nullptr, false);
+    one(L"without a tree, on a square", 320 + 40, 40, nullptr, true);
+    one(L"without a tree, on nothing", 320 + 40, 480, nullptr, false);
     try { Log(L"groupstickybutton hits in a rectangle:" + names(VisualTreeHelper::FindElementsInHostCoordinates(Rect(360, 40, 100, 100), hitTree, false))); }
     catch (Exception^ e) { Log(L"groupstickybutton hits in a rectangle: error " + e->HResult.ToString()); }
 }
@@ -460,7 +519,11 @@ bool XamlProbe::RunStickySession()
     list->ItemsSource = source->View;
     auto root = ref new Grid();
     root->Children->Append(list);
-    if (session == L"groupstickybutton") root->Children->Append(HitTree());
+    if (session == L"groupstickybutton")
+    {
+        root->Children->Append(HitTree());
+        root->Children->Append(HitTree2());
+    }
     Window::Current->Content = root;
     Window::Current->Activate();
 

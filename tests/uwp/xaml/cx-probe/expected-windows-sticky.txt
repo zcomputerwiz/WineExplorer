@@ -201,6 +201,20 @@ groupstickybutton hits at 150: none
 groupstickybutton hits at 150, all: empty root
 groupstickybutton hits at 250: none
 groupstickybutton hits at 250, all: none
+groupstickybutton hits on the turned square's middle: turned root2
+groupstickybutton hits in its layout corner, outside the turned one: none
+groupstickybutton hits in the turned one's tip, outside its layout: turned root2
+groupstickybutton hits in the clip: inclipped clipped root2
+groupstickybutton hits outside the clip: none
+groupstickybutton hits outside the clip, all: root2
+groupstickybutton hits in the moved clip: movedclip root2
+groupstickybutton hits where the clip would be unmoved: none
+groupstickybutton hits on a row: Root Windows.UI.Xaml.Controls.ListViewItem Windows.UI.Xaml.UIElement Windows.UI.Xaml.Controls.Canvas Windows.UI.Xaml.Controls.Grid Root ScrollViewer Windows.UI.Xaml.Controls.Border Windows.UI.Xaml.Controls.ListView
+groupstickybutton hits on a row below the viewport: none
+groupstickybutton hits on a row below the viewport, all: none
+groupstickybutton hits without a tree, on a square: inner back root Windows.UI.Xaml.Controls.Grid
+groupstickybutton hits without a tree, on a square, all: empty inner back root Windows.UI.Xaml.Controls.Grid
+groupstickybutton hits without a tree, on nothing: none
 groupstickybutton hits in a rectangle: inner back root
 groupstickybutton focus at the start on header [a] by keyboard
 groupstickybutton == scroll to 330
