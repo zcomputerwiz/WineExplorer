@@ -11167,7 +11167,7 @@ exist: every equation was marked as wrong. With it, x^2 is drawn.
   i386 and on Windows 11 x64 and x86. The `ie` and `webbrowser` tests need Gecko, which the lab prefix does not have; they
   fail there in the same way with and without the change.
 
-## twinapi.appcore: a view extended into the title bar (UWP, Wine branch `claude/extended-title-bar`, 2026-12-16)
+## twinapi.appcore: a view extended into the title bar (UWP, Wine branch `claude/extended-title-bar`, 2026-12-16; `claude/view-fullscreen-r1261`)
 
 Not in Wine development until 2026-12-21 (the branch was never merged); it comes with `claude/view-fullscreen-r1258`,
 which holds this section's commits and those of the next one.
@@ -11186,7 +11186,7 @@ caption buttons (XamlShim, registered message `WineCoreTitleBar` to the CoreWind
 - `dlls/combase/roapi.c`, `combase.spec`: `RoUnregisterForApartmentShutdown` is a stub that succeeds (was missing, which
   ended a C++/CX application with an error when it exited).
 
-## twinapi.appcore: full screen mode of a view (UWP, Wine branch `claude/view-fullscreen`, 2026-12-16)
+## twinapi.appcore: full screen mode of a view (UWP, Wine branch `claude/view-fullscreen`, 2026-12-16; `claude/view-fullscreen-r1261`)
 
 Not in Wine development until 2026-12-21; rebased on Wine 022ecf8e as `claude/view-fullscreen-r1258`.
 
@@ -11206,7 +11206,7 @@ Measured on Windows 10 19045 (`tests/uwp/xaml/cx-probe`, full screen session, `e
 - Not checked: more than one monitor, and a display change in full screen.
 - Not done: `PreferredLaunchWindowingMode` full screen, and Windows' title bar that slides in at the top edge.
 
-## winewayland: a minimized window is restored only when it becomes active (BXAML-7, Wine branch `claude/wayland-minimize-activated`, 2026-12-17)
+## winewayland: a minimized window is restored only when it becomes active (BXAML-7, Wine branch `claude/wayland-minimize-activated`, 2026-12-17; `claude/wayland-minimize-restore-r1261`)
 
 - `dlls/winewayland.drv/wayland_surface.c`, `waylanddrv.h`: the configure event's "activated" state is kept.
 - `dlls/winewayland.drv/window.c`: `wayland_configure_window` sends SC_RESTORE to a minimized window only with that state. Minimizing
@@ -11217,7 +11217,7 @@ Measured on Windows 10 19045 (`tests/uwp/xaml/cx-probe`, full screen session, `e
   window then shows while Wine still has it minimized; a click or Alt+Tab restores it.
 - Test: `tests/uwp/lab-helpers/fullscreen-control.c` under labwc, and activation through the foreign toplevel protocol.
 
-## winewayland: a restored maximized window gets the compositor's size (BXAML-8, Wine branch `claude/wayland-restore-maximized`, 2026-12-17)
+## winewayland: a restored maximized window gets the compositor's size (BXAML-8, Wine branch `claude/wayland-restore-maximized`, 2026-12-17; `claude/wayland-minimize-restore-r1261`)
 
 - `dlls/winewayland.drv/window.c`: `wayland_surface_reapply_maximized`, called from `WAYLAND_WindowPosChanged` for a window that was
   minimized: if it and the last configure are maximized and the sizes differ, that configure is applied again. Not for windows with
