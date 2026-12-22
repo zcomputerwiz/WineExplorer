@@ -5694,6 +5694,8 @@ run_as "$ADM" install -d "/home/$ADM/wextmp"
 # SysDll64 of "machine" holds while the test looks at the host's folder; that of "machinekill" while it ends the host
 MSW=/tmp/wexmsiwait; rm -rf "$MSW"; install -d -m 1777 "$MSW" "$MSW/kill"
 mkmsi machine 1 ProgramFilesFolder 1 "$MSW"
+# the impersonated DLL before SysDll64, which holds: its file is there then
+msibuild "$MS/machine.msi" -q "UPDATE \`InstallExecuteSequence\` SET \`Sequence\` = 4098 WHERE \`Action\` = 'ImpDll32'"
 mkmsi peruser 0 AppDataFolder
 mkmsi machinekill 1 ProgramFilesFolder 2 "$MSW/kill"
 mkmsi machinerestart 1 ProgramFilesFolder 3
@@ -5742,15 +5744,17 @@ msi_s0 sc query wexmsiserver | tr -d '\r' | grep -q RUNNING || { msi_s0 sc query
 # while SysDll64 holds, the hosts' folders as Linux sees them (the reviewer's condition: no other uid may swap a binary)
 ( for i in $(seq 1 600); do [ -e "$MSW/waiting" ] && break; sleep 0.2; done
   for d in "$M/drive_c/windows/Installer"/WexSys*; do [ -d "$d" ] && stat -c '%U %G %a %n' "$d"; done > "$MSW/stat"
-  # BXSRV-24: msi's working copy of the package, against a Windows program of the user that is not elevated. (A Linux
-  # program of the user can write it: the elevated msiexec has the same uid, docs/ELEVATION.md "Same-UID")
-  wine_as "$ADM" cmd.exe /c "echo x>> $(winpath /home/$ADM/wexel/appended.txt)" >/dev/null 2>&1
-  for f in "$M/drive_c/windows/Installer"/*.msi; do
+  # BXSRV-24: a Windows program of the user that is not elevated, against msi's copy of the package and the program of the
+  # impersonated action. Both files are the user's (the elevated msiexec has its uid), so only the handles that msi keeps
+  # open protect them: the control is such a file that nobody has open
+  INS="$M/drive_c/windows/Installer"; SPARE="/home/$ADM/wexel/spare.dll"
+  cp "$ROOT/probes/msisys_probe32.dll" "$INS/control.dat"; chown "$ADM" "$INS/control.dat"
+  for f in "$INS"/control.dat "$INS"/*.tmp $(find "$INS" -maxdepth 1 -name '*.msi' -user "$ADM"); do
       [ -f "$f" ] || continue
-      h="$(md5sum < "$f")"
-      wine_as "$ADM" cmd.exe /c "echo x>> C:\\windows\\Installer\\${f##*/} & del /f /q C:\\windows\\Installer\\${f##*/}" >/dev/null 2>&1
-      [ -f "$f" ] && [ "$h" = "$(md5sum < "$f")" ] && echo "kept ${f##*/}" || echo "CHANGED ${f##*/}"
+      run_as "$ADM" cp "$ROOT/probes/msisys_probe32.dll" "$SPARE"
+      echo "${f##*/} $(wine_as "$ADM" "$ROOT/probes/msisys_probe64.exe" tamper "C:\\windows\\Installer\\${f##*/}" "$(winpath "$SPARE")" 2>/dev/null | tr -d '\r')"
   done > "$MSW/package"
+  rm -f "$INS/control.dat"
   touch "$MSW/go" ) & MSWP=$!
 msi_case c7_msi_per_machine_install_asks_once machine approve 0
 wait "$MSWP" || true
@@ -5762,13 +5766,19 @@ while read -r owner group mode path; do
         { cat "$MSW/stat" >&2; fail "a host folder is open to others: $owner $group $mode $path"; }
 done < "$MSW/stat"
 ok c7_msi_host_folder_is_session0s_and_the_system_groups_while_actions_run
-[ -s "/home/$ADM/wexel/appended.txt" ] || fail "BXSRV-24: the user's program appends to nothing, so this proves nothing"
-grep -q '^kept' "$MSW/package" && ! grep -q '^CHANGED' "$MSW/package" ||
-    { cat "$MSW/package" >&2; fail "BXSRV-24: a program of the user that is not elevated changed msi's copy of the package"; }
-ok c7_msi_a_limited_program_cannot_change_the_packages_copy
+sed 's/^/--- a limited program on /' "$MSW/package"
+grep -q '^control.dat read=0 write=0 ' "$MSW/package" || { cat "$MSW/package" >&2; fail "BXSRV-24: the user's program may not write a file of the user that nobody has open, so this proves nothing"; }
+for k in tmp msi; do
+    grep -Eq "^[0-9a-f]+\.$k read=0 write=32 delete=32 setdacl=[0-9]+ write-again=32 rename=[1-9]" "$MSW/package" && ! grep -E "\.$k " "$MSW/package" | grep -Eq 'write=0|delete=0|write-again=0|rename=0' ||
+        { cat "$MSW/package" >&2; fail "BXSRV-24: a limited program can change an elevated install's .$k while it runs"; }
+done
+ok c7_msi_a_limited_program_cannot_change_an_elevated_installs_files_while_it_runs
 [ "$(ls "$EL"/consent.*.shown | wc -l)" = 1 ] || fail "the per-machine MSI asked more than once"
 [ -f "$M/drive_c/Program Files (x86)/WexCallersmachine/hello.txt" ] || { find "$M/drive_c" -name hello.txt >&2; fail "the per-machine MSI did not install into Program Files"; }
 ok c7_msi_per_machine_install_one_consent
+# for the record (not a check): what a limited program may do to a file that this elevated install put into Program Files
+run_as "$ADM" cp "$MS/hello.txt" "/home/$ADM/wexel/spare.txt"
+echo "--- a limited program on an installed file: $(stat -c '%U %a' "$M/drive_c/Program Files (x86)/WexCallersmachine/hello.txt") $(wine_as "$ADM" "$ROOT/probes/msisys_probe64.exe" tamper 'C:\Program Files (x86)\WexCallersmachine\hello.txt' "$(winpath "/home/$ADM/wexel/spare.txt")" 2>/dev/null | tr -d '\r')"
 # deferred actions without impersonation run as SYSTEM in session 0 (docs/MSI_NOIMPERSONATE_SYSTEM.md, option B): the EXE
 # and the DLLs, 32 and 64 bit, which see a deferred action's view of the package; an impersonated one runs as the
 # elevated user in the user's session

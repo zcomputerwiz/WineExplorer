@@ -246,14 +246,24 @@ binaries the host writes itself keep the SYSTEM host tied to the install it was 
     install fail. It hurts no other account.
 14. **Owed:** a test of a default-type administrator's install, when a fixture makes such a token; and a test of an
     install that runs as a session's system role.
-15. **No program of an elevated install goes through the user's temporary folder (BXSRV-24, 2026-12-22).** The client
-    used to write each action's binary there and read it back. A program of the user that is not elevated could put its
-    own file in its place: it then ran as SYSTEM, or, for an impersonated action, as the elevated user (both shown in
-    `c7_msi` without the fix). Now a SYSTEM action's binary is sent straight from the package's stream, and the other
-    binaries and nested packages are made in `C:\windows\Installer`, where Windows has its `MSI*.tmp`. msi's working copy
-    of the package was there already, and a program that is not elevated can neither change nor delete it. What stays is
-    the boundary above: a Linux program of the user has the elevated `msiexec`'s uid and can write its files.
-    Not covered: patch files and dialog pictures, which are not run, still go through the temporary folder.
+15. **An elevated install's programs, kept from the user's other programs (BXSRV-24, 2026-12-22).** The client used to
+    write each action's binary into the temporary folder, which is the user's, and read it back. A program of the user
+    that is not elevated could put its own file in its place: it then ran as SYSTEM, or, for an impersonated action, as
+    the elevated user (both shown in `c7_msi` without the fix). Now:
+    - A SYSTEM action's binary is sent straight from the package's stream; nothing is written on this side.
+    - Other binaries, nested packages, patch files, patched programs and shared assemblies on their way to their place
+      are made in `C:\windows\Installer`, where Windows has its `MSI*.tmp`. Others cannot add or rename files there.
+    - **The files there are still the user's** (the elevated `msiexec` has the user's uid), and a limited Windows program
+      may write them: measured, write, delete and DACL change all succeed on such a file. What protects a binary and a
+      nested package is a handle that msi keeps open without sharing write or delete until the install ends. A binary is
+      compared with the package's stream after that handle is there. The package's own copy is protected by the
+      database's handle, and its hash is checked again once that is open.
+    - Not held: patch files, patched programs and assembly folders for the moment they are there, and a nested package
+      between its writing and its handle.
+    - Outside all of this: a program of the user that makes Linux calls itself is not bound by Wine's sharing, and an
+      installed file can be changed after the install (the boundary above; OWNER_RIGHTS_FILES.md, "One uid").
+    The binary of a SYSTEM action is sent on the install's thread, so the progress window does not answer meanwhile: to
+    be measured with Edge's 290 MB in the acceptance run.
 11. **An existing case changes:** `c7_msi` asserts `elevation=2` for its 3138 action (deferred, no impersonation);
     under B that action is SYSTEM in session 0, so the case moves to the new section's expectations. As built, the
     tests are in `c7_msi` itself: the EXE and 32- and 64-bit DLL actions as SYSTEM in session 0 with a deferred

@@ -145,6 +145,7 @@ BOOL WINAPI DllMain( HINSTANCE inst, DWORD reason, void *reserved )
 #else  /* the EXE */
 
 #include <shellapi.h>
+#include <aclapi.h>
 #include "wine/wex_msisys.h"
 
 static BOOL read_full( HANDLE h, void *buffer, DWORD size )
@@ -275,13 +276,35 @@ static int shexec( const char *image, const char *args, const char *path )
     return 0;
 }
 
+static DWORD try_open( const char *path, DWORD access )
+{
+    HANDLE h = CreateFileA( path, access, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, 0, NULL );
+
+    if (h == INVALID_HANDLE_VALUE) return GetLastError();
+    CloseHandle( h );
+    return 0;
+}
+
+/* what this process may do to a file: the error of each try, 0 for allowed. SPARE, a file of ours, is renamed over it */
+static int tamper( const char *path, const char *spare )
+{
+    printf( "read=%lu", try_open( path, GENERIC_READ ) );
+    printf( " write=%lu", try_open( path, GENERIC_WRITE ) );
+    printf( " delete=%lu", try_open( path, DELETE ) );
+    printf( " setdacl=%lu", SetNamedSecurityInfoA( (char *)path, SE_FILE_OBJECT, DACL_SECURITY_INFORMATION, NULL, NULL, NULL, NULL ) );
+    printf( " write-again=%lu", try_open( path, GENERIC_WRITE ) );
+    printf( " rename=%lu\n", MoveFileExA( spare, path, MOVEFILE_REPLACE_EXISTING ) ? 0 : GetLastError() );
+    return 0;
+}
+
 int main( int argc, char **argv )
 {
     if (argc == 4 && !strcmp( argv[1], "gate" )) return gate( atoi( argv[2] ), atoi( argv[3] ), 0 );
     if (argc == 5 && !strcmp( argv[1], "gate" )) return gate( atoi( argv[2] ), atoi( argv[3] ), atoi( argv[4] ) );
+    if (argc == 4 && !strcmp( argv[1], "tamper" )) return tamper( argv[2], argv[3] );
     if (argc == 2 && !strcmp( argv[1], "silent" )) return silent();
     if (argc == 5 && !strcmp( argv[1], "shexec" )) return shexec( argv[2], argv[3], argv[4] );
-    fprintf( stderr, "usage: msisys_probe gate ARCH FLAGS [NAME-LENGTH] | silent | shexec IMAGE ARGS OUT\n" );
+    fprintf( stderr, "usage: msisys_probe gate ARCH FLAGS [NAME-LENGTH] | silent | tamper FILE SPARE | shexec IMAGE ARGS OUT\n" );
     return 2;
 }
 

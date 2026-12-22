@@ -11566,10 +11566,11 @@ D1), d6e0ab75 (a user's server answers too), 282d89d5 (comment). Design: [SID_TO
   and `user32:monitor` (60) give the same counts with and without the change, on x86_64 and i386, in this lab.
 ## msi: deferred custom actions without impersonation run as SYSTEM in session 0 (B108, 2026-11-26)
 
-Wine `claude/msi-system-host-r2` (eight commits on batch 1258's Wine 5a46445f; first built on d4f070ee as
+Wine `claude/msi-system-host-r2` (nine commits on batch 1258's Wine 5a46445f; first built on d4f070ee as
 `claude/msi-noimpersonate-system` 20f95d63). Design: `MSI_NOIMPERSONATE_SYSTEM.md`, option B with
 the draft 4 corrections. A deferred action with `msidbCustomActionTypeNoImpersonate` of an elevated
-administrator's per-machine install (a full token, or an unfiltered administrator's) (`package->Context` is the machine) runs as SYSTEM in session 0 when the session 0 service
+administrator's per-machine install (a full token or an unfiltered administrator's; `package->Context` is the machine)
+runs as SYSTEM in session 0 when the session 0 service
 `wexmsiserver` is there. Only without session 0 (a plain prefix, development mode) does it run as the installing user, as
 before (the WARN stays for that case); a stopped service, a refusal or a dead host fails the action. A rollback gets one
 new host per architecture after its host died. An install that is SYSTEM already runs its actions itself.
@@ -11587,8 +11588,10 @@ new host per architecture after its host died. An install that is SYSTEM already
   without impersonation keep running as the user with a FIXME naming the action (script actions run in the client in
   Wine).
   A SYSTEM action's binary is sent from the package's own stream and never written on this side; an elevated install's
-  other binaries and nested packages (`create_program_file`) are made in `C:\windows\Installer`, as Windows' `MSI*.tmp`,
-  not in the user's temporary folder (BXSRV-24).
+  other binaries, nested packages, patches and shared assemblies (`msi_create_program_file`, also in `files.c` and
+  `action.c`) are made in `C:\windows\Installer`, as Windows' `MSI*.tmp`, not in the user's temporary folder. They are the
+  user's files there all the same, so msi keeps a binary open against changes until the install ends and compares it with
+  the package; `package.c` checks the package copy's hash again once the database holds it (BXSRV-24).
 - `dlls/msi/handle.c`: a restricted flag on a handle (`alloc_msihandle_restricted`, `msi_handle_is_restricted`).
 - `dlls/msi/package.c`: `s_remote_GetProperty` on a restricted handle answers only `CustomActionData`, `ProductCode`
   and `UserSID` (others are empty, as for a deferred action on Windows); `s_remote_FormatRecord` formats without the
