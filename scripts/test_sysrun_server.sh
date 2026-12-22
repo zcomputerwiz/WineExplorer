@@ -5902,12 +5902,15 @@ s0_run reg.exe add "$PLKEY" /v ProfileImagePath /t REG_EXPAND_SZ /d "$PLALT" /f 
 for d in system32 syswow64; do [ "$(pl_get $d)" = "$PLALT" ] || fail "B302 $d: the profile changed in mid-session is not seen: \"$(pl_get $d)\""; done
 el_temp_case c7_msi_profile_changed_in_mid_session_counts_at_once 'C:\windows\temp'
 [ "$(el_fact "$EL/out.tc" userprofile)" = "C:\\users\\$ADM.b302" ] || { cat "$EL/out.tc" >&2; fail "B302: the broker does not see the profile changed in mid-session"; }
+grep -qF "$B221_FALLBACK_LOG" "$EL/broker.log" || { cat "$EL/broker.log" >&2; fail "the broker did not log the TEMP fallback"; }
 ok c7_msi_profile_changed_in_mid_session_counts_at_once
 s0_run reg.exe delete "$PLKEY" /v ProfileImagePath /f >/dev/null || fail "B302: session 0 did not remove ProfileImagePath"
 for d in system32 syswow64; do [ -z "$(pl_get $d)" ] || fail "B302 $d: the removed profile is still seen: \"$(pl_get $d)\""; done
-el_temp_case c7_msi_unregistered_profile_temp_falls_back 'C:\windows\temp'
+# the block's profile is then ProfilesDirectory\<name> (BSID-1), the same path as the registered one: its Temp counts where
+# it exists in the machine root, as in the first case above (it does in a full run on the build machine, not in a new lab)
+PLTEMP='C:\windows\temp'; [ ! -d "$M/drive_c/users/$ADM/AppData/Local/Temp" ] || PLTEMP="C:\\users\\$ADM\\"
+el_temp_case c7_msi_unregistered_profile_temp_falls_back "$PLTEMP"
 [ "$(el_fact "$EL/out.tc" userprofile)" = "C:\\users\\$ADM" ] || { cat "$EL/out.tc" >&2; fail "B302: the broker still has the removed profile, not the fallback by name"; }
-grep -qF "$B221_FALLBACK_LOG" "$EL/broker.log" || { cat "$EL/broker.log" >&2; fail "the broker did not log the TEMP fallback"; }
 ok c7_msi_unregistered_profile_temp_falls_back
 s0_run reg.exe add "$PLKEY" /v ProfileImagePath /t REG_EXPAND_SZ /d "%SystemDrive%\\users\\$ADM" /f >/dev/null || fail "B302: session 0 did not take the profile"
 for d in system32 syswow64; do [ "$(pl_get $d)" = "%SystemDrive%\\users\\$ADM" ] || fail "B302 $d: the profile registered in mid-session is not seen"; done
