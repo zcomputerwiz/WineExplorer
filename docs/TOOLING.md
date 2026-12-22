@@ -157,6 +157,10 @@ See [WEXDEV.md](WEXDEV.md) for exact commands, overrides, dependencies and accep
     - WSLg mounts `/tmp/.X11-unix` read-only without the sticky bit, so XWayland, and with it the compositor, cannot
       start. `run.sh` remounts it; do the same for a compositor started by hand.
     - Keep `tests/wex/output` in the copy: `check-handles.py` writes there.
+    - `run.sh` ends with `run-closed-protocols.sh` (nobody gets the session lock and the layer shell, BINT-54).
+    - The SceneFX build (`-Dscenefx=enabled`) runs the same suites with `modprobe vgem` and
+      `WLR_RENDERER_ALLOW_SOFTWARE=1 WEX_BLUR_TEST_VGEM=1`. There, `run-effects.sh` fails its one check for the pixman
+      renderer ("Surface Effects (Pixman)"); that is expected.
 * `tests/uwp/lab-helpers/` (the UWP / Windows App SDK lab in the owned U1 guest): `lab.sh` drives the guest from the host
   (`push`, `wait`; put anything with `$`, quotes or `;` in a pushed script, not inline), `notepad-run.sh` and
   `notepad-bypass-run.sh` run Notepad on a candidate build (the bypass is lab-only and restored by the script),

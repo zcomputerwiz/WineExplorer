@@ -11678,3 +11678,38 @@ Wine branch `claude/wayland-private-socket`; `dlls/winewayland.drv/{wayland.c,wa
 - Tests, in the headless lab: two sessions of one user, a killed shell, 60 programs started while the shell restarts (all with
   a window), an elevated program, another prefix; on a second monitor at scale 1.5 the same place and picture as a program the
   shell started.
+
+## win32u: minimizing the active window activates another window; tool windows come last (BINT-37, BINT-53, `claude/minimize-activate-r2`)
+
+Measured on Windows 10 with `scripts/probes/minimize-probe.c` (8fba9f89 and 6c1fa567; logs `minimize-win10-m1.txt`
+`-m2.txt` and `-m8-tool.txt` in `scripts/probes/results` on `claude/minimize-probe-results`) and user32 `test_minimize_window`.
+
+- `dlls/win32u/window.c`, new `activate_after_minimize`, called from `show_window` for `SW_MINIMIZE` and `SW_FORCEMINIMIZE` when the
+  window has become iconic: if the active window is the minimized one or one that it owns, and it is the foreground window (or there
+  is none), the first activatable window from the top of the z-order is activated. The owner is not tried first and windows owned by
+  the minimized one are skipped. Windows also posts 0x8004 with 0 when no window is left; that is not here yet. In a background thread nothing
+  changes but the focus: the minimized window stays the active one and the thread's focus becomes 0, as on
+  Windows when another thread of the same program is in front (BINT-40 has the other cases). `SW_SHOWMINIMIZED` and `SW_SHOWMINNOACTIVE` activate nothing.
+  Ownership two levels deep (a window owned by an owned window) is treated like one level; this
+  was not measured.
+- `activate_after_minimize` and `activate_other_window` (hide and destroy) pass over windows with `WS_EX_TOOLWINDOW` first and take
+  them only when no other window is left. Windows 10 does so on minimize, `SW_HIDE` and destroy, also when the program's own tool
+  window is next in the z-order or has `WS_EX_APPWINDOW` (run m8, 12 foreground rows). The shell's taskbar and desktop window are
+  tool windows; before, the taskbar, which lies directly below a full-screen window, could get the front (BINT-53).
+- `window_min_maximize` hides the owned windows (`NtUserShowOwnedPopups`) before the owner changes, for all four minimize commands;
+  `show_window` shows them again after the owner has left the minimized state. `dlls/win32u/defwnd.c` loses its own calls for
+  `SC_MINIMIZE` (which hid them after the owner's `WM_SIZE`), `SC_MAXIMIZE` and `SC_RESTORE`. The hiding comes after the
+  `HCBT_MINMAX` hook, so a hook that refuses the minimize leaves the owned windows visible; Windows' order there was not measured.
+- Tests: `user32:win` `test_minimize_window` loses five `todo_wine` and gains the owned window's visibility for every command and an
+  owned window that ignores `WM_SHOWWINDOW`; new `test_minimize_background_thread`; `user32:msg` new `test_minimize_owner` (order of
+  the owned window's `WM_SHOWWINDOW` and the owner's `WM_SIZE`); `test_ShowWindow` row 46 (`SW_RESTORE` after a minimize) loses the
+  `todo` of its EVENT_SYSTEM_FOREGROUND and row 42 (`SW_SHOWMAXIMIZED` after a minimize) now requires that event: Windows 10 sends it
+  right after `HCBT_ACTIVATE` for both, with nothing or another program behind (`minimize-probe.exe --from-minimized`, run m6).
+- Remaining differences: BINT-39 and BINT-40 in `KNOWN_BUGS.md`.
+- Checked: 96b10144's win32u on Wine 8a4efed1 with batch 1260's Alt+Tab, Start menu, socket and compositor changes: the 40 rows of `--tool` end as on Windows 10; a program destroys its front
+  window, 200 of 200; minimize gives the front and the keyboard to the program behind, 24 of 24 on Wayland (0 of 24 before) and
+  12 of 12 on X11 (0 of 12 before). user32 on Xvfb, `win` with the X11 driver of batch 1260 (BINT-46): `win`, `input` and `dialog`: no new failure at either width; `win` 23 to 25 failures before, 0
+  to 2 after (two mouse checks that fail now and then without the change too). `msg`: 207 before, 184 after, with nine new lines
+  per width: `test_ShowWindow` rows 42 and 46 and line 5751 (`ShowWindow(SW_RESTORE):overlapped`), old mismatches of the X11 runs
+  (B246) that these rows now reach. `test32.exe` and the 32-bit Notepad open their windows.
+- Not tested under an X11 window manager: the X11 runs use the shell in Wine's virtual desktop.
