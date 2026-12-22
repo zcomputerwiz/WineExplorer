@@ -11564,3 +11564,17 @@ D1), d6e0ab75 (a user's server answers too), 282d89d5 (comment). Design: [SID_TO
   (`WEX_LAB_OUTPUT_HOTPLUG=first`): a 1024x768 mode set with `ChangeDisplaySettingsEx` on the second output survives a
   refresh that leaves the host's mode alone, and is gone when the first output goes. `user32:sysparams` (19 failures)
   and `user32:monitor` (60) give the same counts with and without the change, on x86_64 and i386, in this lab.
+
+## winewayland.drv: a Windows program with the session's ordinary socket uses the shell's (BINT-44, 2026-12-21)
+
+Wine branch `claude/wayland-private-socket`; `dlls/winewayland.drv/{wayland.c,wayland_zones.c,waylanddrv.h}`.
+
+- `connect_display` (`wayland.c`): before it connects, a process looks for `Shell_<hash>` in the volatile key
+  `HKCU\Software\Wine\Wayland`, where the shell (wexhost, `WexWmStartHosted`) publishes its runtime directory, the ordinary
+  socket and its own. If the first two are the process's own `XDG_RUNTIME_DIR` and `WAYLAND_DISPLAY` (not set: `wayland-0`),
+  it uses the third, after one plain round trip on it. In every other case it connects as before.
+- Not looked for: with `WAYLAND_SOCKET` set, in an elevated process, with a path in `WAYLAND_DISPLAY`. Not taken: a name with
+  a `/`, an empty or too long one, the ordinary socket itself.
+- `wayland_zones_init`: the shared zone's value is named after the socket of the connection, not after `WAYLAND_DISPLAY`.
+- A program that is running before the shell keeps the ordinary socket, its frame and its second taskbar button.
+- Without the shell nothing is published and nothing changes.
