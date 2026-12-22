@@ -813,6 +813,7 @@ static LRESULT WINAPI helper_proc( HWND hwnd, UINT msg, WPARAM wp, LPARAM lp )
         break;
     case WM_SETFOCUS:    count_prop( hwnd, "p_focus" ); break;
     case WM_KEYDOWN:     count_prop( hwnd, "p_key" ); break;
+    case WM_APP + 2:     SetForegroundWindow( hwnd ); break;   /* its program has the foreground: it may */
     case WM_APP + 1:
         if (wp == END_DESTROY) DestroyWindow( hwnd );
         if (wp == END_THREAD) ExitThread( 0 );
@@ -905,6 +906,11 @@ static void ended_row( enum end_action action, BOOL full, enum end_left left, BO
         pump( 300 );
     }
     force_foreground( in_front ? end_victim : w1 );
+    if (own && in_front && GetForegroundWindow() == own)
+    {
+        PostMessageW( end_victim, WM_APP + 2, 0, 0 );
+        pump( 300 );
+    }
     /* from the top: the victim, the other thread's window of its process, w2, w1 */
     if (in_front && own) SetWindowPos( own, end_victim, 0, 0, 0, 0, flags );
     if (in_front && w2) SetWindowPos( w2, own ? own : end_victim, 0, 0, 0, 0, flags );
