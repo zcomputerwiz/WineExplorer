@@ -67,6 +67,42 @@ fi
 
 PARTS=" ${WEX_BATCH_PARTS:-suite image} "
 SUITE_MODE=${WEX_BATCH_SUITE:-full}
+
+# The uwpxaml stage's payloads (one zip per architecture) from the host's component cache (outside the repository),
+# so the chain does not download them from GitHub: for each architecture the zip of REV's pin (wex-components.py,
+# the file given). When the cache directory exists, a pin that cannot be read or whose zip is not cached fails:
+# another version (the newest zip there, as before batch 1252) could pass the batch on the wrong XamlShim. With no
+# cache directory at all the guests download. Sets xnames and xzip. Checked before anything starts and again by the
+# image part.
+xcache=/mnt/d/WSL/wex-iso/component-cache/uwp-xaml
+xaml_payloads() {
+    local xarch xname
+    xnames= xzip=
+    for xarch in x64 x86; do
+        xname=$(grep -o "xamlshim-[0-9][0-9.]*-win-$xarch\.zip" "$1" 2>/dev/null | head -n 1)
+        if [ -z "$xname" ]; then
+            [ -d "$xcache" ] || continue
+            part "image: FAIL no XamlShim $xarch zip name in REV's wex-components.py"; return 1
+        fi
+        xnames="$xnames $xname"
+        if [ -f "$xcache/$xname" ]; then
+            xzip="${xzip:+$xzip }$xcache/$xname"
+        elif [ -d "$xcache" ]; then
+            part "image: FAIL the pinned $xname is not in $xcache; cache the release first (docs/TOOLING.md)"
+            return 1
+        fi
+    done
+}
+if [[ $PARTS == *" image "* ]]; then
+    pre=$(mktemp)
+    if "${WG[@]}" show "$REV:scripts/wex-components.py" > "$pre" 2>/dev/null; then
+        xaml_payloads "$pre"; rc=$?
+    else
+        part "image: FAIL cannot read REV's scripts/wex-components.py"; rc=1
+    fi
+    rm -f "$pre"
+    [ $rc = 0 ] || { echo "ALL FAILED batch $NAME (0 min): preflight"; exit 1; }
+fi
 suite_pid= image_pid=
 if [[ $PARTS == *" suite "* ]]; then
     part "suite: wex-run.sh $SUITE_MODE"
@@ -94,22 +130,7 @@ image() {
             $cc -O2 -o "/var/tmp/wex-probes/display-probe$a.exe" "$REPO/installer/tests/display-probe.c" -luser32 -lgdi32 ||
             return 1
     done
-    # the uwpxaml stage's payloads (one zip per architecture) from the host's component cache (outside the
-    # repository), so the chain does not download them from GitHub: for each architecture the zip of REV's pin. A
-    # pin whose zip is not in the cache ends the image part: another version (the newest zip there, as before batch
-    # 1252) could pass the batch on the wrong XamlShim. With no cache directory at all the guests download.
-    local xcache=/mnt/d/WSL/wex-iso/component-cache/uwp-xaml xname xnames= xzip= xarch
-    for xarch in x64 x86; do
-        xname=$(grep -o "xamlshim-[0-9][0-9.]*-win-$xarch\.zip" "$REPO/scripts/wex-components.py" | head -n 1)
-        [ -n "$xname" ] || continue
-        xnames="$xnames $xname"
-        if [ -f "$xcache/$xname" ]; then
-            xzip="${xzip:+$xzip }$xcache/$xname"
-        elif [ -d "$xcache" ]; then
-            part "image: FAIL the pinned $xname is not in $xcache; cache the release first (docs/TOOLING.md)"
-            return 1
-        fi
-    done
+    xaml_payloads "$REPO/scripts/wex-components.py" || return 1
     if [ -n "$xzip" ]; then part "image: uwpxaml payloads from the cache:$(for z in $xzip; do printf ' %s' "$(basename "$z")"; done) (pins:${xnames:- ?})"
     else part "image: uwpxaml payloads: no cached zip in $xcache, the guests download${xnames:- them}"; fi
     part "image: chain on ${WEX_BATCH_FWS:-bios uefi}, ${WEX_BATCH_LANES:-3} at once: ${*:-all stages}"

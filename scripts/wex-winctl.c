@@ -27,7 +27,7 @@
  * wex-winctl TITLE move X Y           SetWindowPos to X,Y (window rectangle, size kept)
  * wex-winctl TITLE grow DX DY         SetWindowPos larger by DX,DY at the same top left
  * wex-winctl TITLE place X Y DX DY    SetWindowPos to X,Y and larger by DX,DY at once
- * Build: x86_64-w64-mingw32-gcc -municode -O2 -o wex-winctl.exe scripts/wex-winctl.c -luser32 */
+ * Build: x86_64-w64-mingw32-gcc -municode -O2 -o wex-winctl.exe scripts/wex-winctl.c -luser32 -ladvapi32 */
 
 #define _WIN32_WINNT 0x0A00
 #include <windows.h>
@@ -47,6 +47,42 @@ int wmain( int argc, WCHAR **argv )
 
     /* physical pixels, as the screenshots are */
     SetProcessDpiAwarenessContext( DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 );
+    if (argc >= 2 && !wcscmp( argv[1], L"settings" ))
+    {
+        /* every display device: its state flags and its current and registry modes (position and size) */
+        DISPLAY_DEVICEW dev = { sizeof(dev) };
+        DWORD i;
+        for (i = 0; EnumDisplayDevicesW( NULL, i, &dev, 0 ); i++)
+        {
+            DEVMODEW cur = { .dmSize = sizeof(cur) }, reg = { .dmSize = sizeof(reg) };
+            BOOL a = EnumDisplaySettingsW( dev.DeviceName, ENUM_CURRENT_SETTINGS, &cur );
+            BOOL b = EnumDisplaySettingsW( dev.DeviceName, ENUM_REGISTRY_SETTINGS, &reg );
+            printf( "%ls flags %#lx current %d at %ld,%ld %lux%lu registry %d at %ld,%ld %lux%lu\n", dev.DeviceName, dev.StateFlags,
+                    a, cur.dmPosition.x, cur.dmPosition.y, cur.dmPelsWidth, cur.dmPelsHeight,
+                    b, reg.dmPosition.x, reg.dmPosition.y, reg.dmPelsWidth, reg.dmPelsHeight );
+        }
+        return 0;
+    }
+    if (argc >= 3 && !wcscmp( argv[1], L"resetmode" ))
+    {
+        /* resetmode DEVICE: ChangeDisplaySettingsEx( DEVICE, NULL, 0 ), back to the saved mode */
+        LONG ret = ChangeDisplaySettingsExW( argv[2], NULL, NULL, 0, NULL );
+        printf( "resetmode %ld\n", ret );
+        return ret != DISP_CHANGE_SUCCESSFUL;
+    }
+    if (argc >= 5 && !wcscmp( argv[1], L"setmode" ))
+    {
+        /* setmode DEVICE W H: a mode of the device (dynamic, not saved), as an application changing the resolution */
+        DEVMODEW dm = { .dmSize = sizeof(dm) };
+        LONG ret;
+        dm.dmPelsWidth = wcstoul( argv[3], NULL, 10 );
+        dm.dmPelsHeight = wcstoul( argv[4], NULL, 10 );
+        dm.dmFields = DM_PELSWIDTH | DM_PELSHEIGHT;
+        /* optional 5th argument "save": CDS_UPDATEREGISTRY */
+        ret = ChangeDisplaySettingsExW( argv[2], &dm, NULL, argc >= 6 && !wcscmp( argv[5], L"save" ) ? CDS_UPDATEREGISTRY : 0, NULL );
+        printf( "setmode %ld\n", ret );
+        return ret != DISP_CHANGE_SUCCESSFUL;
+    }
     if (argc >= 2 && !wcscmp( argv[1], L"monitors" ))
     {
         EnumDisplayMonitors( NULL, NULL, monitor_proc, 0 );
@@ -63,6 +99,59 @@ int wmain( int argc, WCHAR **argv )
         ok = !!SendMessageTimeoutW( tray, WM_NULL, 0, 0, SMTO_NORMAL, 5000, &result );
         printf( "tray %s %lu ms\n", ok ? "answered" : "timeout", GetTickCount() - start );
         return ok ? 0 : 1;
+    }
+    if (argc >= 2 && (!wcscmp( argv[1], L"tray-hide" ) || !wcscmp( argv[1], L"tray-show" )))
+    {
+        /* the taskbar hidden and shown again, as do_hide_systray / do_show_systray do */
+        HWND tray = FindWindowW( L"Shell_TrayWnd", NULL );
+        if (!tray) { printf( "tray none\n" ); return 1; }
+        ShowWindow( tray, !wcscmp( argv[1], L"tray-hide" ) ? SW_HIDE : SW_SHOWNA );
+        printf( "tray %s\n", IsWindowVisible( tray ) ? "visible" : "hidden" );
+        return 0;
+    }
+    if (argc >= 4 && !wcscmp( argv[1], L"tray-setting" ))
+    {
+        /* tray-setting NAME 0|1: a taskbar setting (AutoHide, AlwaysOnTop) written as the properties dialog does, then
+         * WM_SETTINGCHANGE to the taskbar */
+        HWND tray = FindWindowW( L"Shell_TrayWnd", NULL );
+        HKEY key;
+        DWORD value = _wtoi( argv[3] );
+        if (RegCreateKeyExW( HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Taskbar", 0, NULL, 0,
+                             KEY_WRITE, NULL, &key, NULL )) return 1;
+        RegSetValueExW( key, argv[2], 0, REG_DWORD, (BYTE *)&value, sizeof(value) );
+        RegCloseKey( key );
+        if (tray) PostMessageW( tray, WM_SETTINGCHANGE, 0, 0 );
+        return tray ? 0 : 1;
+    }
+    if (argc >= 2 && (!wcscmp( argv[1], L"tray-z" ) || !wcscmp( argv[1], L"tray-activate" )))
+    {
+        /* BINT-26 follow-up: tray-z: whether the taskbar is topmost, whether it is below the foreground window, and the
+         * foreground window's title; tray-activate: the taskbar takes the foreground (the Win key, the Start button) */
+        HWND tray = FindWindowW( L"Shell_TrayWnd", NULL ), fg = GetForegroundWindow(), w;
+        BOOL below = FALSE;
+        WCHAR title[128] = L"";
+        if (!tray) { printf( "tray none\n" ); return 1; }
+        if (!wcscmp( argv[1], L"tray-activate" ))
+        {
+            SetForegroundWindow( tray );
+            Sleep( 500 );
+            fg = GetForegroundWindow();
+        }
+        if (fg != tray) for (w = fg; w; w = GetWindow( w, GW_HWNDNEXT )) if (w == tray) { below = TRUE; break; }
+        if (fg) GetWindowTextW( fg, title, sizeof(title) / sizeof(title[0]) );
+        printf( "tray %s %s foreground \"%ls\"\n", (GetWindowLongW( tray, GWL_EXSTYLE ) & WS_EX_TOPMOST) ? "topmost" : "notopmost",
+                below ? "below" : "above", title );
+        return 0;
+    }
+    if (argc >= 3 && !wcscmp( argv[2], L"activate" ))
+    {
+        HWND target = FindWindowW( NULL, argv[1] );
+        if (!target) { printf( "none\n" ); return 1; }
+        if (IsIconic( target )) ShowWindow( target, SW_RESTORE );
+        SetForegroundWindow( target );
+        Sleep( 500 );
+        { WCHAR t[128] = L""; HWND f = GetForegroundWindow(); if (f) GetWindowTextW( f, t, 128 ); printf( "foreground \"%ls\"\n", t ); }
+        return 0;
     }
     if (argc < 3)
     {
@@ -107,6 +196,21 @@ int wmain( int argc, WCHAR **argv )
             SetWindowPos( hwnd, NULL, saved.left, saved.top, saved.right - saved.left, saved.bottom - saved.top,
                           SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED );
         }
+    }
+    else if (!wcscmp( argv[2], L"topmost" ) || !wcscmp( argv[2], L"notopmost" ))
+        SetWindowPos( hwnd, !wcscmp( argv[2], L"topmost" ) ? HWND_TOPMOST : HWND_NOTOPMOST, 0, 0, 0, 0,
+                      SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE );
+    else if (!wcscmp( argv[2], L"switch" ))
+    {
+        /* as Alt+Tab does: the window gets the foreground from another process */
+        SwitchToThisWindow( hwnd, TRUE );
+        Sleep( 700 );
+        return 0;
+    }
+    else if (!wcscmp( argv[2], L"exstyle" ))
+    {
+        printf( "%s\n", (GetWindowLongW( hwnd, GWL_EXSTYLE ) & WS_EX_TOPMOST) ? "topmost" : "notopmost" );
+        return 0;
     }
     else if (!wcscmp( argv[2], L"smax" )) PostMessageW( hwnd, WM_SYSCOMMAND, SC_MAXIMIZE, 0 );
     else if (!wcscmp( argv[2], L"srestore" )) PostMessageW( hwnd, WM_SYSCOMMAND, SC_RESTORE, 0 );

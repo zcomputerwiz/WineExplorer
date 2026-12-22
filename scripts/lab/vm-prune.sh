@@ -145,8 +145,11 @@ fi
 # the harness's placement-case prefixes (/var/tmp/wex-batch/<tag>-pcpfx, about 1.8 GB each) that a failed or killed
 # harness left behind: removed unless changed in the last H hours (a harness that is running)
 PCDIR=/var/tmp/wex-batch pcs=() pctotal=0
+LIVEPFX=$(for s in $(pgrep -x wineserver 2>/dev/null); do
+    tr '\0' '\n' < /proc/$s/environ 2>/dev/null | sed -n 's/^WINEPREFIX=//p' | while IFS= read -r w; do realpath -m "$w"; done; done)
 for p in "$PCDIR"/b*-pcpfx; do
     [ -d "$p" ] || continue
+    if grep -qxF "$(realpath -m "$p")" <<< "$LIVEPFX"; then printf 'keep  %s (a running wineserver uses it)\n' "$(basename "$p")"; continue; fi
     if [ -n "$(find "$p" -maxdepth 1 -mmin -$((RECENT * 60)) -print -quit 2>/dev/null)" ]; then
         printf 'keep  %s (changed in the last %s hours)\n' "$(basename "$p")" "$RECENT"; continue
     fi

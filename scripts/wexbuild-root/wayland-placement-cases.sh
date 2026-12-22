@@ -53,6 +53,7 @@ cat > "$R/cfg/rc.xml" <<'EOF'
 EOF
 "$COMP" ${COMP_ARGS:-} -C "$R/cfg" > "$OUT/comp.log" 2>&1 &
 CPID=$!
+trap 'kill $CPID 2>/dev/null' EXIT   # a timeout or an error exit must not leave the compositor holding the lab socket
 for i in $(seq 1 60); do [ -S "$R/wex-shell-0" ] && [ -S "$R/wayland-0" ] && break; sleep 0.2; done
 [ -S "$R/wex-shell-0" ] || { echo "compositor socket missing"; head "$OUT/comp.log"; kill $CPID; exit 1; }
 randr() { WAYLAND_DISPLAY=wex-shell-0 wlr-randr "$@"; }
@@ -82,9 +83,11 @@ if [ "${NATIVE:-foot}" = resnap ]; then
         wayland-scanner private-code /usr/share/wayland-protocols/$x.xml "$P/$n-code.c"
     done
     [ "$CASE" = fullscreen-early ] && touch "$R/fs"   # the client asks for full screen before its first commit
+    [ "$CASE" = min-born ] && touch "$R/mn"           # the client asks to be minimized before its first commit
+    [ "$CASE" = maximized-early ] && touch "$R/mx"    # the client asks to be maximized before its first commit
     gcc -I"$P" -o "$R/resnap-client" "$SELF_DIR/../wayland-resnap-client.c" "$P/xdg-shell-code.c" "$P/xdg-decoration-code.c" \
         -lwayland-client || { echo "FAIL the resnap client does not build"; exit 1; }
-    (WAYLAND_DISPLAY=wayland-0 RESNAP_TITLE="$FOOT_TITLE" RESNAP_FSFILE="$R/fs" RESNAP_TOGGLEFILE="$R/tg" "$R/resnap-client" "$R/never" 240 169 >"$OUT/foot.log" 2>&1 &)
+    (WAYLAND_DISPLAY=wayland-0 RESNAP_TITLE="$FOOT_TITLE" RESNAP_FSFILE="$R/fs" RESNAP_MAXFILE="$R/mx" RESNAP_MINFILE="$R/mn" RESNAP_TOGGLEFILE="$R/tg" "$R/resnap-client" "$R/never" 240 169 >"$OUT/foot.log" 2>&1 &)
 else
     (WAYLAND_DISPLAY=wayland-0 GDK_BACKEND=wayland foot --title="$FOOT_TITLE" --app-id=wex-real -w240x180 \
         -o colors.background=338855 /usr/bin/sleep 1500 >"$OUT/foot.log" 2>&1 &)
@@ -152,7 +155,7 @@ title() { [ $1 = foot ] && echo "$FOOT_TITLE" || echo "$PLAIN_TITLE"; }
 colour() { [ $1 = foot ] && echo 338855 || echo 0000ff; }
 for name in $NAMES; do
     first=$(bbox start-$name $(colour $name) HEADLESS-1)
-    [ "$first" != none ] || { echo "FAIL the $name window is not on HEADLESS-1 at the start"; RC=1; first="0 0 1 1"; }
+    [ "$first" != none ] || [ "$CASE" = min-born ] || { echo "FAIL the $name window is not on HEADLESS-1 at the start"; RC=1; first="0 0 1 1"; }
     read -r x0 y0 x1 y1 <<<"$first"
     OX0[$name]=$x0; OY0[$name]=$y0; OW[$name]=$((x1 - x0 + 1)); OH[$name]=$((y1 - y0 + 1))
     echo "$name at the start: bbox $first; $(ctl "$(title $name)" state)"
@@ -369,6 +372,84 @@ elif [ "$CASE" = fullscreen-early ]; then
         n=$(grep -c "layout transaction timed out" "$OUT/comp.log")
         if [ $n = 0 ]; then echo "PASS no layout transaction timed out"; else RC=1; echo "FAIL $n layout transaction timeouts"; fi
     done
+elif [ "$CASE" = min-born ]; then
+    # BINT-34: a native that asks to be minimized before its first commit (xdg_toplevel.set_minimized, a program started
+    # minimized) is hosted, minimized (a taskbar button exists), without taking the foreground, and restores to a window of
+    # its own size on screen. Before this it came up visible and active (view_impl_map focuses, focusing restores).
+    # Needs NATIVE=resnap.
+    FSETTLE=${FSETTLE:-6}
+    for name in $NAMES; do
+        [ $name = foot ] || continue
+        t=$(title $name)
+        for i in $(seq 40); do [ "$(ctl "$t" state)" != none ] && break; sleep 0.5; done
+        sleep $FSETTLE
+        st=$(ctl "$t" state); echo "  $name started minimized: $st"
+        set -- $st
+        if [ "$2" = none ] || [ "$1" = none ]; then RC=1; echo "FAIL no host window for the minimized native (state: $st)"
+        elif [ "${st##* }" = min ]; then echo "PASS the native is hosted and iconic from the start"
+        else RC=1; echo "FAIL the native is not minimized from the start: $st"; fi
+        fg=$(ctl tray-z)
+        case "$fg" in *"$t"*) RC=1; echo "FAIL the minimized native took the foreground: $fg";; *) echo "PASS the minimized native did not take the foreground: $fg";; esac
+        ctl "$t" restore >/dev/null; sleep $FSETTLE
+        st=$(ctl "$t" state); echo "  $name restored: $st"
+        set -- $st
+        if [ "${st##* }" = normal ] && [ $(( $4 - $2 )) -ge 200 ] && [ $(( $4 - $2 )) -le 300 ] && [ "$2" -ge 0 ] && [ "$3" -ge 0 ]; then echo "PASS restored to a window of its own size on screen: $2 $3 $4 $5"
+        else RC=1; echo "FAIL restored to $st (a window of about 240 wide on screen)"; fi
+        n=$(grep -c "layout transaction timed out" "$OUT/comp.log")
+        if [ $n = 0 ]; then echo "PASS no layout transaction timed out"; else RC=1; echo "FAIL $n layout transaction timeouts"; fi
+    done
+elif [ "$CASE" = min-client ]; then
+    # BINT-34 review: a native that is mapped and active minimizes itself later (its own button, set_minimized): the host is
+    # minimized, and the foreground passes to another window (SW_MINIMIZE, not SW_SHOWMINNOACTIVE, which would leave the
+    # activation on the iconic window). Needs NATIVE=resnap.
+    FSETTLE=${FSETTLE:-6}
+    for name in $NAMES; do
+        [ $name = foot ] || continue
+        t=$(title $name)
+        sleep $FSETTLE
+        ctl "$t" activate >/dev/null; sleep 2
+        echo "  foreground before: $(ctl tray-z)"
+        touch "$R/mn"; sleep $FSETTLE
+        st=$(ctl "$t" state); echo "  $name after its own minimize: $st"
+        if [ "${st##* }" = min ]; then echo "PASS the client's own minimize minimized the host"
+        else RC=1; echo "FAIL the host is not minimized: $st"; fi
+        fg=$(ctl tray-z); echo "  foreground after: $fg"
+        case "$fg" in *"$t"*) RC=1; echo "FAIL the iconic window is still the foreground";; *) echo "PASS the foreground passed to another window: $fg";; esac
+    done
+elif [ "$CASE" = maximized-early ]; then
+    # A native that asks to be maximized before it has a frame (a program started maximized): it is hosted and maximized (a
+    # taskbar button and a frame exist), covers the monitor's work area, and leaves to a window of its own (the default
+    # rectangle of a window with no position: a cascade position and 3/4 of the work area) when the client gives it up
+    # (rm $R/mx), without a layout transaction timeout. Needs NATIVE=resnap.
+    FSETTLE=${FSETTLE:-6}
+    for name in $NAMES; do
+        [ $name = foot ] || continue
+        t=$(title $name)
+        for i in $(seq 40); do [ "$(ctl "$t" state)" != none ] && break; sleep 0.5; done
+        sleep $FSETTLE
+        st=$(ctl "$t" state); echo "  $name started maximized: $st"
+        set -- $st
+        if [ "$2" = none ] || [ "$1" = none ]; then RC=1; echo "FAIL no host window for the maximized native (state: $st)"
+        elif [ "$2" -le 0 ] && [ "$3" -le 0 ] && [ "$4" -ge 1270 ] && [ "$5" -ge 700 ]; then echo "PASS maximized from the start fills the work area: $2 $3 $4 $5"
+        else RC=1; echo "FAIL maximized from the start is $2 $3 $4 $5 (the work area is about 0 0 1280 770)"; fi
+        rm -f "$R/mx"; sleep ${FSLEAVE:-$FSETTLE}
+        st=$(ctl "$t" state); echo "  $name left maximized: $st"
+        set -- $st
+        if [ $(( $4 - $2 )) -lt 1000 ] && [ $(( $4 - $2 )) -gt 300 ] && [ "$2" -gt 0 ] && [ "$3" -gt 0 ]; then echo "PASS left maximized to a window of its own: $2 $3 $4 $5"
+        else RC=1; echo "FAIL still maximized, or at no sensible rectangle, after the client gave it up: $2 $3 $4 $5"; fi
+        # S1 (review): the born flag does not outlive the hand-over. Moved, then maximized and restored by the client: the
+        # window comes back to where it was moved, not to the default rectangle
+        ctl "$t" move 200 150 >/dev/null; sleep $FSETTLE
+        st=$(ctl "$t" state); echo "  $name moved: $st"
+        set -- $st; mx0=$2; my0=$3
+        touch "$R/mx"; sleep $FSETTLE; rm -f "$R/mx"; sleep ${FSLEAVE:-$FSETTLE}
+        st=$(ctl "$t" state); echo "  $name maximized again and left: $st"
+        set -- $st
+        if [ $(( $2 - mx0 )) -ge -12 ] && [ $(( $2 - mx0 )) -le 12 ] && [ $(( $3 - my0 )) -ge -12 ] && [ $(( $3 - my0 )) -le 12 ]; then echo "PASS a later maximize and restore comes back to the moved rectangle: $2 $3 (moved: $mx0 $my0)"
+        else RC=1; echo "FAIL restored to $2 $3 after the move to $mx0 $my0 (the default rectangle is 30 30)"; fi
+        n=$(grep -c "layout transaction timed out" "$OUT/comp.log")
+        if [ $n = 0 ]; then echo "PASS no layout transaction timed out"; else RC=1; echo "FAIL $n layout transaction timeouts"; fi
+    done
 elif [ "$CASE" = fullscreen ]; then
     # BINT-23: a hosted native taken to full screen (caption and thick frame off, then the whole screen by SetWindowPos, as
     # tests/uwp/lab-helpers/fullscreen-control.c does) and back. A full-screen window covers the monitor whatever the hosted
@@ -402,12 +483,18 @@ elif [ "$CASE" = fullscreen ]; then
             elif [ "$settle" = 0.3 ]; then echo "  (0.3 s: the size may still be on its way: $2 $3 $4 $5)"   # settled below
             else RC=1; echo "FAIL full screen ($tag) is $2 $3 $4 $5, the monitor is 0 0 1280 800"; fi
             if [ "$settle" != 0.3 ] && [[ ",$WINE_EXPERIMENTAL," == *,waylanddpi,* ]]; then
+                mon100=$(ctl monitors | head -1)
                 randr --output HEADLESS-1 --scale 1.5; sleep 5
                 st=$(ctl "$t" state); echo "  $name full screen at 150% ($tag): $st"
                 set -- $st
-                mon=$(ctl monitors | head -1); set -- $mon; mon="$1 $2 $(( $3 * 3 / 2 )) $(( $4 * 3 / 2 ))"; set -- $st   # the tool is DPI-unaware: the monitor in physical pixels
+                mon=$(ctl monitors | head -1); echo "  raw ctl monitors at 150% ($tag): $mon   raw ctl state: $st"; # independent of Wine (a blind spot where Wine and the compositor are wrong alike, e.g. Wine never took the scale change): the
+                # compositor's own view of the output (wlr-randr: mode and scale), and the monitors line unchanged from 100%
+                lbox=$(randr | awk '/^HEADLESS-1/{o=1} o&&/current/{split($1,m,"x")} o&&/Scale:/{printf "%d %d", m[1]/$2+0.5, m[2]/$2+0.5; exit}')
+                echo "  compositor: HEADLESS-1 logical box at 150% = $lbox (a 1280x800 mode at 1.5)"
+                if [ "$mon" != "$mon100" ] && [ "$(echo $mon)" != "$(echo $mon100)" ]; then echo "  NOTE the raw monitors line changed with the scale: 100%: $mon100, 150%: $mon"; fi
+                set -- $mon; mon="$1 $2 $3 $4"; set -- $st   # the tool is DPI-unaware and so are both lines: monitors and window rectangles are in one (virtualized) space, no scaling
                 # a DPI-unaware program's game-style full screen keeps the monitor covered across a scale change on Windows;
-                # it is 0 0 1920x812 here (BINT-25): reported, a failure only with FSSTRICT150=1
+                # the comparison is in the tool's one coordinate space (the raw monitors line is 0 0 1280 800 at 150%, not 1920x1200): reported, a failure only with FSSTRICT150=1
                 if [ "$2 $3 $4 $5" = "$mon" ]; then echo "PASS full screen at 150% covers the monitor ($tag): $mon"
                 elif [ "${FSSTRICT150:-0}" = 1 ]; then RC=1; echo "FAIL full screen at 150% ($tag) is $2 $3 $4 $5, the monitor is $mon"
                 else echo "  NOTE full screen at 150% ($tag) is $2 $3 $4 $5, the monitor is $mon (BINT-25, FSSTRICT150=1 fails on it)"; fi
@@ -428,6 +515,254 @@ elif [ "$CASE" = fullscreen ]; then
         done
         done
     done
+elif [ "$CASE" = unplug-emulated ]; then
+    # BINT-38: a mode an application set on the second output (an emulated resolution, ChangeDisplaySettingsEx) survives a
+    # refresh of the display devices that leaves the host's mode and place alone, and does not survive the first output going
+    # away (the second moves to the origin: the stored mode would keep the old place). OUTPUTS=2, WEX_LAB_OUTPUT_HOTPLUG=first.
+    FSETTLE=${FSETTLE:-3}
+    cur() { ctl settings | awk -v d="$1" '$1 == d { print $5, $6, $7 }'; }   # "current: flag, at X,Y, WxH" -> "1 at X,Y WxH"
+    dev2=$(ctl settings | awk '/ current 1 at 1280,0 /{print $1; exit}')
+    if [ -z "$dev2" ]; then RC=1; echo "FAIL no second display device at 1280,0: $(ctl settings | tr '\n' '|')"; else
+    echo "PASS-info second device $dev2: $(ctl settings | D="$dev2" awk '$1 == ENVIRON["D"]' | cut -c1-120)"
+    ctl setmode "$dev2" 1024 768 >/dev/null; sleep $FSETTLE
+    now=$(ctl settings | D="$dev2" awk '$1 == ENVIRON["D"] { print $6, $7, $8 }')
+    if [ "$now" = "at 1280,0 1024x768" ]; then echo "PASS the emulated mode is set: $now"
+    else RC=1; echo "FAIL the emulated mode is not set: $(ctl settings | D="$dev2" awk '$1 == ENVIRON["D"]' | cut -c1-120)"; fi
+    # a refresh of the devices with the host's mode and place unchanged: the second output's scale
+    randr --output HEADLESS-2 --scale 1.25 >/dev/null 2>&1; sleep $FSETTLE
+    line=$(ctl settings | D="$dev2" awk '$1 == ENVIRON["D"]' | cut -c1-120)
+    case "$line" in *"at 1280,0 1024x768"*) echo "PASS the emulated mode survives a refresh that leaves the host's mode alone: $line";; *) RC=1; echo "FAIL the emulated mode did not survive the refresh: $line";; esac
+    pkill -USR2 -x labwc; sleep $FSETTLE; grep -a HOTPLUG "$OUT/comp.log" | tail -1
+    ctl settings > "$OUT/settings-after.txt"
+    echo "PASS-info after the first output went: $(tr '\n' '|' < "$OUT/settings-after.txt" | cut -c1-200)"
+    if grep -a -q ' current 1 at 0,0 1280x800 ' "$OUT/settings-after.txt"; then echo "PASS the second output is back at the origin with the host's own mode, the stale emulated one dropped"
+    else RC=1; echo "FAIL the stale emulated mode or position survived the unplug: $(tr '\n' '|' < "$OUT/settings-after.txt" | cut -c1-200)"; fi
+    fi
+elif [ "$CASE" = unplug-saved ]; then
+    # BINT-38: a mode the user saved (CDS_UPDATEREGISTRY) on the second output keeps its size when only the place changes (the
+    # first output goes), and is replaced when the size changes. OUTPUTS=2, WEX_LAB_OUTPUT_HOTPLUG=first.
+    FSETTLE=${FSETTLE:-3}
+    dev2=$(ctl settings | awk '/ current 1 at 1280,0 /{print $1; exit}')
+    if [ -z "$dev2" ]; then RC=1; echo "FAIL no second display device at 1280,0"; else
+    ctl setmode "$dev2" 1024 768 save >/dev/null; sleep $FSETTLE
+    echo "PASS-info saved: $(ctl settings | D=$dev2 awk '$1 == ENVIRON["D"]' | cut -c1-120)"
+    pkill -USR2 -x labwc; sleep $FSETTLE
+    ctl settings > "$OUT/settings-saved.txt"
+    echo "PASS-info after the first output went: $(tr '\n' '|' < "$OUT/settings-saved.txt" | cut -c1-200)"
+    if grep -a -q 'registry 1 at 0,0 1024x768' "$OUT/settings-saved.txt"; then echo "PASS the saved 1024x768 is at the new place"
+    else RC=1; echo "FAIL the saved mode did not keep its size and take the new place"; fi
+    dev1=$(awk '{print $1; exit}' "$OUT/settings-saved.txt")
+    ctl resetmode "$dev1" >/dev/null; sleep $FSETTLE
+    if ctl settings | grep -a -q 'current 1 at 0,0 1024x768'; then echo "PASS a reset to the saved mode gives 1024x768 at the new place"
+    else RC=1; echo "FAIL a reset to the saved mode: $(ctl settings | tr '\n' '|' | cut -c1-200)"; fi
+    fi
+elif [ "$CASE" = unplug ]; then
+    # BINT-31 T1 (BINT-33): an output goes away, then a new one is plugged, while the taskbar is lowered (not topmost on its
+    # output). Needs OUTPUTS=2 and WEX_LAB_OUTPUT_HOTPLUG=1 in the environment (the compositor's test-only SIGUSR2). The compositor
+    # must survive both; the taskbar's node is where its Wine state says (shell_tree when topmost, the workspace when not), and
+    # a taskbar that is topmost on an output nothing is full screen on never keeps a stale "not topmost" entry.
+    FSETTLE=${FSETTLE:-3}
+    t=$(title foot)
+    expect() { local got; got=$(ctl tray-z); case "$got" in "tray $1 $2 "*) echo "PASS $3: $got";; *) RC=1; echo "FAIL $3: $got (expected tray $1 $2)";; esac; }
+    tray_parent() {   # where the compositor has the taskbar's view (the 1280x30 one at the bottom): shell_tree, workspace or ?
+        pkill -USR1 -x labwc 2>/dev/null; sleep 1
+        awk '/SCENEDUMP begin/{d=""} {d=d $0 "\n"} END{printf "%s", d}' "$OUT/comp.log" | awk '
+            { match($0, /^ */); ind=RLENGTH; line[ind]=$0 }
+            /tree (view \([a-z.]*\)|tree) en=1 at 0,[5-9][0-9][0-9]$/ { for (i=ind-2; i>=0; i-=2) if (line[i] ~ /shell_tree|Workspace/) { print (line[i] ~ /shell_tree/ ? "shell_tree" : "workspace"); exit } }
+            END { }'
+    }
+    where_ok() {   # where_ok TEXT: topmost <-> shell_tree, notopmost <-> workspace (the shell re-evaluates after a layout change: a few tries)
+        local st par try
+        for try in 1 2 3 4; do
+            st=$(ctl tray-z | awk '{print $2}'); par=$(tray_parent)
+            if { [ "$st" = topmost ] && [ "$par" = shell_tree ]; } || { [ "$st" = notopmost ] && [ "$par" = workspace ]; }; then
+                echo "PASS $1: the taskbar is $st and its node is in the $par"; return; fi
+            sleep 2
+        done
+        RC=1; echo "FAIL $1: the taskbar is $st but its node is in the ${par:-?} (after $try tries)"
+    }
+    alive() { if pgrep -x labwc >/dev/null; then echo "PASS the compositor is alive $1"; else RC=1; echo "FAIL the compositor is gone $1"; fi; }
+    ctl "$t" full >/dev/null; sleep $FSETTLE
+    expect notopmost below "taskbar lowered under the full-screen window"
+    where_ok "before the unplug"
+    ctl "$t" unfull >/dev/null 2>&1; sleep $FSETTLE; ctl "$t" move 300 200 >/dev/null; sleep $FSETTLE
+    echo "PASS-info control, a move before the unplug: $(ctl "$t" state)"
+    ctl "$t" full >/dev/null; sleep $FSETTLE
+    pkill -USR2 -x labwc; sleep $FSETTLE
+    grep -a 'HOTPLUG' "$OUT/comp.log" | tail -2
+    alive "after the unplug"
+    echo "  outputs now: $(randr 2>&1 | grep -a '^[A-Z]' | tr '\n' ' ')"
+    ctl tray-z >/dev/null 2>&1 && echo "PASS the shell answers after the unplug"
+    echo "PASS-info layout after the unplug: $(WAYLAND_DISPLAY=wex-shell-0 wlr-randr 2>&1 | grep -a -i 'HEADLESS\|Position\|Scale\|current' | tr -s ' ' | tr '\n' ';' | cut -c1-300)"
+    echo "PASS-info display settings after the unplug: $(ctl settings | tr "\n" "|")"
+    sleep 8; echo "PASS-info monitors 8 s later: $(ctl monitors | tr "\n" "|")"
+    echo "PASS-info monitors after the unplug: $(ctl monitors | tr "\n" "|")"
+    # BINT-35: the zones of the unplugged output (Wine's desktop-wide zone is anchored at an output) must still place windows
+    ctl "$t" unfull >/dev/null 2>&1; sleep $FSETTLE
+    # the target is on the remaining output, from Win32's own monitor list (BINT-38: a fresh process must see the new layout)
+    ml=$(ctl monitors | head -1 | awk '{print $1}'); tx=$(( ml + 300 ))
+    ctl "$t" move $tx 200 >/dev/null; sleep $FSETTLE
+    st=$(ctl "$t" state); set -- $st
+    if [ "$ml" = 0 ]; then echo "PASS a fresh process sees the remaining output at the origin after the unplug: $(ctl monitors | head -1)"
+    else RC=1; echo "FAIL a fresh process sees the remaining output at $ml (not 0) after the unplug"; fi
+    # Reported, not asserted: the window arrives, but at 1.5 times what was asked (asked 300 200, read 450 300, the remaining
+    # output's scale): move and state disagree for a program that is not DPI aware on a scaled output (BINT-36)
+    if [ "$2" -ge $(( tx - 20 )) ] && [ "$2" -le $(( tx + 20 )) ] && [ "$3" -ge 180 ] && [ "$3" -le 220 ]; then echo "PASS a window can be moved after the unplug: $st"
+    else echo "PASS-info the window state after a move to $tx 200 on the remaining output (scale 1.5): $st"; fi
+    ctl "$t" full >/dev/null; sleep $FSETTLE
+    where_ok "after the unplug"
+    pkill -USR2 -x labwc; sleep $FSETTLE
+    grep -a 'HOTPLUG' "$OUT/comp.log" | tail -1
+    alive "after the plug"
+    echo "  outputs now: $(randr 2>&1 | grep -a '^[A-Z]' | tr '\n' ' ')"
+    where_ok "after the plug"
+    ctl "$t" unfull >/dev/null; sleep $FSETTLE
+    expect topmost above "taskbar topmost again after leaving full screen"
+    where_ok "after leaving full screen"
+elif [ "$CASE" = fstaskbar ]; then
+    # BINT-26 follow-up (bint31): the taskbar is not topmost and below a hosted full-screen window, and topmost again as soon as
+    # another window (here the taskbar itself, as the Win key and the Start button do) or nothing full screen is in front.
+    # OUTPUTS=1, NAMES=foot. Pass criteria are the taskbar's extended style and z-order from wex-winctl.exe "tray-z".
+    FSETTLE=${FSETTLE:-3}
+    t=$(title foot)
+    tz() { ctl tray-z; }
+    expect() { local got; got=$(tz); case "$got" in "tray $1 $2 "*) echo "PASS $3: $got";; *) RC=1; echo "FAIL $3: $got (expected tray $1 $2)";; esac; }
+    expect topmost above "taskbar before full screen"
+    ctl "$t" full >/dev/null; sleep $FSETTLE
+    expect notopmost below "taskbar in front of nothing, below the full-screen window"
+    ctl tray-activate >/dev/null; sleep 1
+    expect topmost above "taskbar after it took the foreground (Win key, Start)"
+    # the taskbar is on top again, so a click in the middle goes to the full-screen window and gives it the foreground back
+    click() { WAYLAND_DISPLAY=wex-shell-0 "${VP:-/root/wex-vpointer}" 1280 800 move $1 $2 sleep 200 down sleep 100 up sleep 300 > "$OUT/pointer.log" 2>&1; }
+    click 640 300; sleep $FSETTLE
+    expect notopmost below "taskbar below the full-screen window again after a click on it took the foreground back"
+    # a click at the very bottom edge (where the taskbar was) reaches the full-screen window: it keeps the foreground, the taskbar stays below
+    click 640 799; sleep 1
+    expect notopmost below "taskbar still below the full-screen window after a click at y=799 (the click reached the native)"
+    ctl "$t" unfull >/dev/null; sleep $FSETTLE
+    expect topmost above "taskbar after leaving full screen"
+    ctl "$t" $RESTORECMD >/dev/null; sleep 2
+    ctl "$t" full >/dev/null; sleep $FSETTLE
+    # T3: the taskbar hidden and shown, an always-on-top / auto-hide change, while it is lowered: it stays lowered, and when the
+    # probe is on (COMP is the gdb wrapper of fullscreen-scanout-probe.sh) the output still reaches the scanout check afterwards
+    scans() { grep -ac TRYSCANOUT "$OUT/comp.log"; }
+    stay() {   # stay "step": lowered, and a scanout check after the step when the probe is on
+        local before=$1 what=$2
+        expect notopmost below "taskbar stays lowered: $what"
+        # a change nothing shows (the taskbar is under an opaque window) makes no frame: a pointer move does
+        WAYLAND_DISPLAY=wex-shell-0 "${VP:-/root/wex-vpointer}" 1280 800 move 600 300 sleep 100 move 610 310 sleep 100 move 620 320 sleep 300 >/dev/null 2>&1
+        # a change nothing shows (the taskbar is under an opaque window) makes no frame: a pointer move does
+        WAYLAND_DISPLAY=wex-shell-0 "${VP:-/root/wex-vpointer}" 1280 800 move 600 300 sleep 100 move 610 310 sleep 100 move 620 320 sleep 300 >/dev/null 2>&1
+        if [ "$before" -gt 0 ] || [ "$(scans)" -gt 0 ]; then
+            if [ "$(scans)" -gt "$before" ]; then echo "PASS scanout check reached after: $what"
+            else RC=1; echo "FAIL no scanout check after: $what"; fi
+        fi
+    }
+    n=$(scans); ctl tray-hide >/dev/null; sleep 2; ctl tray-show >/dev/null; sleep $FSETTLE; stay $n "the taskbar hidden and shown"
+    n=$(scans); ctl tray-setting AlwaysOnTop 0 >/dev/null; sleep $FSETTLE; stay $n "always on top off"
+    ctl tray-setting AlwaysOnTop 1 >/dev/null; sleep 2
+    n=$(scans); ctl tray-setting AutoHide 1 >/dev/null; sleep $FSETTLE; stay $n "auto-hide on"
+    n=$(scans); ctl tray-setting AutoHide 0 >/dev/null; sleep $FSETTLE; stay $n "auto-hide off"
+    ctl "$t" min >/dev/null; sleep $FSETTLE
+    expect topmost above "taskbar after the full-screen window was minimized"
+    ctl "$t" restore >/dev/null; sleep $FSETTLE
+    ctl "$t" unfull >/dev/null; sleep $FSETTLE
+    expect topmost above "taskbar after the end of the round"
+    # Windows 10 (probe a6): a window of the full-screen window's own thread keeps the taskbar lowered; the full-screen window
+    # shrinking or dying behind it gives topmost back (the events are for the remembered window, not the foreground one).
+    # A plain Win32 program on its own thread, not a hosted native: the thread rule does not apply to the shell's own process.
+    # BINT-32: full screen changes no topmost state. A native that was above (topmost) is above after leaving full screen.
+    # With NATIVE=resnap the native asks for full screen itself (the shell's set_fullscreen, where the z-order is set); the plain
+    # "full" of wex-winctl does its own SetWindowPos and passes whatever the shell does.
+    fsmode() { if [ "${NATIVE:-foot}" = resnap ]; then [ $1 = on ] && touch "$R/fs" || rm -f "$R/fs"; else ctl "$t" $([ $1 = on ] && echo full || echo unfull) >/dev/null; fi; sleep $FSETTLE; }
+    ctl "$t" topmost >/dev/null; sleep 1
+    fsmode on
+    fsmode off
+    ex=$(ctl "$t" exstyle)
+    if [ "$ex" = topmost ]; then echo "PASS a native that was above is above after leaving full screen"
+    else RC=1; echo "FAIL a native that was above is $ex after leaving full screen"; fi
+    ctl "$t" notopmost >/dev/null; sleep 1
+    fsmode on
+    ex=$(ctl "$t" exstyle)
+    if [ "$ex" = notopmost ]; then echo "PASS full screen did not make the host topmost"
+    else RC=1; echo "FAIL the full-screen host is topmost"; fi
+    fsmode off
+    TW=/root/fs-twowin; rm -rf $TW; mkdir -p $TW
+    x86_64-w64-mingw32-gcc -municode -mconsole -O2 -o /root/fs-twowin.exe "$(dirname "$0")/../fs-twowin.c" -luser32 -lgdi32 || RC=1
+    # the program re-raises its full-screen window while the taskbar is lowered (HWND_TOP, as games do): Wine's order stays
+    # full-screen, taskbar, others, but the compositor must put the window above the taskbar's node too (the tray is another
+    # process, so the driver reads its not-topmost property): the output still reaches the scanout check
+    rm -f $TW/*
+    env $FSDBG WAYLAND_DISPLAY=wex-shell-0 ./wine /root/fs-twowin.exe "Z:$TW" >/dev/null 2>"$OUT/twowin-$RANDOM.log" &
+    sleep 6
+    expect notopmost below "taskbar below the program's full-screen window (raise round)"
+    touch $TW/second; sleep 2; touch $TW/full; sleep 2
+    [ "${NORAISE:-0}" = 1 ] || touch $TW/raise; sleep 2
+    expect notopmost below "taskbar still lowered after the program raised its window (HWND_TOP)"
+    # the compositor's own order, from a SIGUSR1 scene dump (a z-order query through Wine cannot see this): the full-screen window's
+    # view is above the taskbar's in the workspace tree; the dump goes to the compositor's log
+    marks=$(grep -ac 'SCENEDUMP begin' "$OUT/comp.log"); pkill -USR1 -x labwc 2>/dev/null; sleep 1
+    if [ "$(grep -ac 'SCENEDUMP begin' "$OUT/comp.log")" -gt "$marks" ]; then
+        order=$(awk '/SCENEDUMP begin/{d=""} {d=d $0 "\n"} END{printf "%s", d}' "$OUT/comp.log" | awk '
+            /tree view \(/ {v++} /buffer surface en=1 at 0,770 size 1280x30/ {tray=v} /buffer surface en=1 at 0,0 size 1280x800/ && v>0 {full=v}
+            END {print tray, full}')
+        set -- $order
+        if [ -n "$1" ] && [ -n "$2" ] && [ "$2" -gt "$1" ]; then echo "PASS the compositor stacks the re-raised window above the taskbar (view $2 above view $1)"
+        else RC=1; echo "FAIL the compositor stacks the taskbar's node above the re-raised window (taskbar view ${1:-?}, window view ${2:-?})"; fi
+    else RC=1; echo "FAIL no scene dump after the re-raise (SIGUSR1)"; fi
+    touch $TW/quit; sleep 1
+    # An ordinary program, as a game is in a real session: it connects to the unprivileged socket (wayland-0), so it has no
+    # wex_window and the shell cannot place the taskbar relative to it by handle. The taskbar must still be below it in the
+    # compositor: the render list has the program's window only (render-list candidates are the dump's VISIBLE nodes).
+    visible_nodes() { awk '/SCENEDUMP begin/{d=""} {d=d $0 "\n"} END{printf "%s", d}' "$OUT/comp.log" | grep -a 'VISIBLE=' | grep -ac 'buffer\|rect'; }
+    rm -f $TW/*
+    n0=$(grep -ac TRYSCANOUT "$OUT/comp.log")
+    WAYLAND_DISPLAY=wayland-0 ./wine /root/fs-twowin.exe "Z:$TW" >/dev/null 2>&1 &
+    sleep 6
+    if [ "$n0" -gt 0 ]; then   # the probe is on
+        if [ "$(grep -ac TRYSCANOUT "$OUT/comp.log")" -gt "$n0" ]; then echo "PASS the output reached the scanout check for the unprivileged full-screen program"
+        else RC=1; echo "FAIL no scanout check for the unprivileged full-screen program"; fi
+    fi
+    marks=$(grep -ac 'SCENEDUMP begin' "$OUT/comp.log"); pkill -USR1 -x labwc 2>/dev/null; sleep 1
+    if [ "$(grep -ac 'SCENEDUMP begin' "$OUT/comp.log")" -gt "$marks" ]; then
+        nv=$(visible_nodes)
+        if [ "$nv" = 1 ]; then echo "PASS the render list of an unprivileged full-screen program is its window only (1 visible node)"
+        else RC=1; echo "FAIL the render list of an unprivileged full-screen program has $nv visible nodes (the taskbar's node is above it?)"; awk '/SCENEDUMP begin/{d=""} {d=d $0 "\n"} END{printf "%s", d}' "$OUT/comp.log" | grep -a 'VISIBLE=' | cut -c1-150; fi
+    else RC=1; echo "FAIL no scene dump for the unprivileged round (SIGUSR1)"; fi
+    touch $TW/quit; sleep 1
+    # BINT-32: a window of ANOTHER program is above the (non-topmost) full-screen frame when it is the foreground window, and a
+    # topmost window of another program stays above it while the full-screen program has the foreground. Wine's z-order cannot show
+    # it (the order inside Wine was right before): the dump's VISIBLE nodes are the compositor's order.
+    TW2=/root/fs-other; rm -rf $TW2; mkdir -p $TW2; rm -f $TW/*
+    WAYLAND_DISPLAY=wayland-0 ./wine /root/fs-twowin.exe "Z:$TW" >/dev/null 2>&1 &
+    WAYLAND_DISPLAY=wayland-0 ./wine /root/fs-twowin.exe "Z:$TW2" other >/dev/null 2>&1 &
+    sleep 8
+    dump_now() { local m; m=$(grep -ac 'SCENEDUMP begin' "$OUT/comp.log"); pkill -USR1 -x labwc 2>/dev/null; sleep 1
+        [ "$(grep -ac 'SCENEDUMP begin' "$OUT/comp.log")" -gt "$m" ]; }
+    other_visible() { awk '/SCENEDUMP begin/{d=""} {d=d $0 "\n"} END{printf "%s", d}' "$OUT/comp.log" | grep -a 'VISIBLE=' | grep -ac 'surface en=1 at 6[0-9][0-9],3[0-9][0-9] '; }
+    # the other program is not the foreground process, so the foreground is given to it from outside, as Alt+Tab does
+    ctl "fs-other second" switch >/dev/null; sleep 2
+    if dump_now && [ "$(other_visible)" -ge 1 ]; then echo "PASS a window of another program is above the full-screen frame (its node is visible)"
+    else RC=1; echo "FAIL a window of another program is below the full-screen frame"; fi
+    expect topmost above "taskbar topmost again with another program in front"
+    touch $TW2/hide; sleep 2; touch $TW/full; sleep 2   # the other program window goes; with no foreground window the full-screen program takes it
+    expect notopmost below "taskbar lowered again with the full-screen program in front"
+    touch $TW2/showtop; sleep 2
+    if dump_now && [ "$(other_visible)" -ge 1 ]; then echo "PASS a topmost window of another program stays above the full-screen program"
+    else RC=1; echo "FAIL a topmost window of another program is below the full-screen frame"; fi
+    touch $TW/quit $TW2/quit; sleep 1
+    for how in shrink kill caption; do
+        rm -f $TW/*
+        env $FSDBG WAYLAND_DISPLAY=wex-shell-0 ./wine /root/fs-twowin.exe "Z:$TW" >/dev/null 2>"$OUT/twowin-$RANDOM.log" &
+        sleep 6; echo "  fs-twowin: $(cat $TW/info 2>/dev/null)"
+        expect notopmost below "taskbar below the program's full-screen window ($how round)"
+        touch $TW/second; sleep 2
+        expect notopmost below "taskbar still lowered with a second window of the same thread in front ($how round)"
+        touch $TW/$how; sleep 3
+        expect topmost above "taskbar back on top after the full-screen window ($how) behind the same-thread window"
+        touch $TW/quit; sleep 1
+    done
+    echo "taskbar events:"; grep -a 'full-screen app\|shell window' "$OUT/comp.log" | cut -c1-150 | tail -12
 fi
 touch "$WINEPREFIX/drive_c/scale.stop"
 [ "${NATIVE:-foot}" = resnap ] && pkill -9 -f "$R/resnap-client" 2>/dev/null

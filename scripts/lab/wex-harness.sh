@@ -227,8 +227,11 @@ modtest() # module:test, arch, [suffix]: runs it, prints the failure count (-1: 
     [ -f "$e" ] || { echo "noexe" > "$H/mod/$d-$t-$a$sfx.res"; return; }
     flags=$(bl_rows | awk -v k="$dt" '$1 == k { for (i = 4; i <= NF; i++) printf "%s ", $i }')
     iv=WINETEST_INTERACTIVE=0; [[ " $flags" != *" inter "* ]] || iv=WINETEST_INTERACTIVE=1
+    # rpcrt4:server flakes (B2): warnings of the rpc channels and thread/process ids go to win.log, which is kept only when
+    # the failure count differs from the baseline (no repeat loops; -all everywhere else)
+    wd=-all; [ "$dt" != rpcrt4:server ] || wd=err+all,warn+rpc,warn+ncacn_np,+pid,+tid,+timestamp
     ru=; if [[ " $flags" == *" user "* ]]; then chown wextest: "$dir"; ru="runuser -u wextest -- env HOME=$dir"; fi
-    ( cd "$dir" && $ru env -u WAYLAND_DISPLAY -u XDG_RUNTIME_DIR $iv WINEPREFIX=$dir/pfx WINEDEBUG=-all \
+    ( cd "$dir" && $ru env -u WAYLAND_DISPLAY -u XDG_RUNTIME_DIR $iv WINEPREFIX=$dir/pfx WINEDEBUG=$wd \
         timeout 900 xvfb-run -a -s '-screen 0 1280x800x24' "$B/wine" "$e" "$t" > win.log 2>&1 ); rc=$?
     n=$(grep -a 'tests executed' "$dir/win.log" | tail -1 | sed -n 's/.*, \([0-9]*\) failures\{0,1\}).*/\1/p')
     echo "${n:--1} $rc" > "$H/mod/$d-$t-$a$sfx.res"
@@ -285,6 +288,9 @@ if want modules; then
                 read -r n2 rc2 < "$H/mod/$d-$t-$a.rerun.res"
                 keepas "/var/tmp/wt$TAG-$d-$t-$a/win.log" "$d-$t-$a.first.log"
                 keepas "/var/tmp/wt$TAG-$d-$t-$a.rerun/win.log" "$d-$t-$a.rerun.log"
+                if [ "$dt" = rpcrt4:server ]; then   # the trace log is big: compressed, and its size said once
+                    echo "$dt $a: kept trace log $(stat -c %s "$K/$d-$t-$a.first.log" 2>/dev/null) bytes (first run), $(stat -c %s "$K/$d-$t-$a.rerun.log" 2>/dev/null) bytes (rerun); both are gzipped (.gz) once this step ends"
+                fi
                 # review F1: a lone rerun forgives a difference only when none of these hold
                 why=
                 if [ "$n2" != "$w" ]; then why="$n2 failures alone too"
@@ -301,6 +307,7 @@ if want modules; then
                     fail "$dt $a: $n failures (alone: $n2), baseline $w; not forgiven: $why; $K/$d-$t-$a.first.log"
                     grep -a -E 'Test failed|succeeded inside todo' "$K/$d-$t-$a.first.log" | head -5 | cut -c1-200
                 fi
+                [ "$dt" != rpcrt4:server ] || gzip -9f "$K/$d-$t-$a.first.log" "$K/$d-$t-$a.rerun.log" 2>/dev/null
             elif [ "$w" != 0 ]; then known="$known $dt/$a=$w"
             fi
         done
@@ -404,13 +411,39 @@ if want wexcomp; then
         grep -a -E 'checks:|^   - ' "$XO/effects.log" | tail -12; [ $rc = 0 ] || { keep "$XO"; fail "wexcomp run-effects.sh (status $rc)"; }
         ( cd "$XC" && LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe WEX_CHECK_COMP_BUILD=$XC/build-fx bash tests/wex/run-blur.sh "$XO/blur" > "$XO/blur.log" 2>&1 ); rc=$?
         grep -a -E 'checks:|^   - |TESTS PASSED' "$XO/blur.log" | tail -12; [ $rc = 0 ] || { keep "$XO"; fail "wexcomp run-blur.sh (status $rc)"; }
+        # BINT-27: scale votes of a window at an output edge on two outputs (wexcomp has the script since claude/bint27-corners)
+        if [ -f "$XC/tests/wex/run-scale-edge.sh" ]; then
+            ( cd "$XC" && bash tests/wex/run-scale-edge.sh "$XO/scale-edge" > "$XO/scale-edge.log" 2>&1 ); rc=$?
+            tail -3 "$XO/scale-edge.log"; [ $rc = 0 ] || { keep "$XO"; fail "wexcomp run-scale-edge.sh (status $rc)"; }
+        fi
         # The placement cases (BINT-23..26: full screen and maximize across routes, a native that is full screen from the start)
         # against the batch's own shell and Wine build and this compositor. One settle each (FSETTLE), a few minutes in all.
         # fullscreen-early runs on two outputs again since batch 1252 (BINT-27 fixed: one scale voter per surface).
-        if ( cd "$XC" && ninja -C build > "$XO/ninja.log" 2>&1 ); then
+        # the cases' lab prerequisites (wexbuild is provisioned by hand): every one missing is named on one line, and no case
+        # runs, rather than each case failing on its own (batch 1252: no foot, pc-pfx or test programs gave nine failures)
+        pc_missing() {
+            local m= t
+            for t in foot wlr-randr grim gcc pkg-config wayland-scanner x86_64-w64-mingw32-gcc python3; do
+                command -v $t >/dev/null || m="$m $t"
+            done
+            # the resnap client links wayland-client (libwayland-dev)
+            pkg-config --exists wayland-client 2>/dev/null || m="$m wayland-client(pkg-config)"
+            # Wine runs these, so readable is enough (a copied one is often 644)
+            for t in /root/wex-winctl.exe /root/scale-window-probe.exe; do [ -r $t ] || m="$m $t"; done
+            [ -d /root/pc-pfx/drive_c ] || m="$m /root/pc-pfx"
+            for t in stable/xdg-shell/xdg-shell unstable/xdg-decoration/xdg-decoration-unstable-v1; do
+                [ -r /usr/share/wayland-protocols/$t.xml ] || m="$m $t.xml"
+            done
+            echo "${m# }"
+        }
+        PCMISS=$(pc_missing)
+        if [ -n "$PCMISS" ]; then
+            fail "placement cases: missing prerequisites: $PCMISS"
+        elif ( cd "$XC" && ninja -C build > "$XO/ninja.log" 2>&1 ); then
             # a prefix of the batch's own (a manual run of the cases and a batch never swap each other's DLLs), made from the lab's
             # and given this build's shell and host DLLs; each copy is checked against its source
-            PCPFX=${L:?}/$TAG-pcpfx; rm -rf "$PCPFX"; cp -a /root/pc-pfx "$PCPFX"
+            # touch: cp -a keeps pc-pfx's old times, and vm-prune takes a prefix unchanged for hours for one left behind
+            PCPFX=${L:?}/$TAG-pcpfx; rm -rf "$PCPFX"; cp -a /root/pc-pfx "$PCPFX" && touch "$PCPFX"
             for a in x86_64:system32 i386:syswow64; do for d in wexshell wexhost; do
                 src="$B/dlls/$d/${a%%:*}-windows/$d.dll"; dst="$PCPFX/drive_c/windows/${a##*:}/$d.dll"
                 if ! cp "$src" "$dst" 2>/dev/null || [ "$(sha256sum < "$src")" != "$(sha256sum < "$dst")" ]; then
@@ -434,7 +467,9 @@ if want wexcomp; then
             done
             pcase fullscreen-early NATIVE=resnap RESNAP_SNAP=7 CASE=fullscreen-early
             # the cases' wineserver may still hold the prefix (1.8 GB a copy); vm-prune removes any copy left behind
+            # -w: the server writes the registry into the prefix as it ends, which would race the rm
             WINEPREFIX="$PCPFX" "$B/server/wineserver" -k 2>/dev/null
+            WINEPREFIX="$PCPFX" timeout 30 "$B/server/wineserver" -w 2>/dev/null
             rm -rf "${PCPFX:?}"
         else
             tail -3 "$XO/ninja.log"; fail "wexcomp: the compositor did not build for the placement cases"

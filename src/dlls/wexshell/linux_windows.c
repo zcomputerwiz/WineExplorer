@@ -86,6 +86,8 @@ struct linux_window
     SIZE   min_size, max_size;
     BOOL   fullscreen;
     BOOL   born_fullscreen;   /* the native was full screen before it had a host (BINT-26): it has no windowed rectangle yet */
+    BOOL   born_maximized;    /* the same for a native that was maximized before it had a host */
+    BOOL   first_state;       /* no state has been applied yet: a minimize now is the hand-over of one asked for before the first map (BINT-34) */
     LONG   saved_style;
     RECT   saved_rect;
     HICON  icon, small_icon;
@@ -300,6 +302,20 @@ static BOOL fills_output( const struct linux_window *lw )
     return lw->fullscreen || IsZoomed( lw->host );
 }
 
+/* The rectangle a window gets that was made with CW_USEDEFAULT (win32u): a cascade position on the monitor's work area, and 3/4
+ * of the work area's size less the offset of that position. What a native that was full screen or maximized before it had a
+ * host leaves to: it never had a window of its own (BINT-26) */
+static void default_window_rect( HWND host, RECT *rect )
+{
+    MONITORINFO monitor = { sizeof(monitor) };
+    int step = GetSystemMetrics( SM_CYCAPTION ) + GetSystemMetrics( SM_CYSIZEFRAME );
+
+    GetMonitorInfoW( MonitorFromWindow( host, MONITOR_DEFAULTTONEAREST ), &monitor );
+    SetRect( rect, monitor.rcWork.left + step, monitor.rcWork.top + step, 0, 0 );
+    rect->right = rect->left + (monitor.rcWork.right - monitor.rcWork.left) * 3 / 4 - step;
+    rect->bottom = rect->top + (monitor.rcWork.bottom - monitor.rcWork.top) * 3 / 4 - step;
+}
+
 static void set_fullscreen( struct linux_window *lw, BOOL fullscreen )
 {
     MONITORINFO info = { sizeof(info) };
@@ -319,20 +335,16 @@ static void set_fullscreen( struct linux_window *lw, BOOL fullscreen )
             /* the host was made at the native's full-screen size: leaving has no windowed rectangle to go back to, so the
              * CW_USEDEFAULT rule of win32u: a cascade position on the monitor's work area, and 3/4 of the work area's
              * size less the offset of that position (BINT-26) */
-            MONITORINFO monitor = { sizeof(monitor) };
-            int step = GetSystemMetrics( SM_CYCAPTION ) + GetSystemMetrics( SM_CYSIZEFRAME );
-
             lw->born_fullscreen = FALSE;
-            GetMonitorInfoW( MonitorFromWindow( lw->host, MONITOR_DEFAULTTONEAREST ), &monitor );
-            SetRect( &lw->saved_rect, monitor.rcWork.left + step, monitor.rcWork.top + step, 0, 0 );
-            lw->saved_rect.right = lw->saved_rect.left + (monitor.rcWork.right - monitor.rcWork.left) * 3 / 4 - step;
-            lw->saved_rect.bottom = lw->saved_rect.top + (monitor.rcWork.bottom - monitor.rcWork.top) * 3 / 4 - step;
+            default_window_rect( lw->host, &lw->saved_rect );
         }
         GetMonitorInfoW( MonitorFromWindow( lw->host, MONITOR_DEFAULTTONEAREST ), &info );
         lw->fullscreen = TRUE; SetPropW( lw->host, WEX_FULLSCREEN_HOST_PROP, (HANDLE)1 );   /* wexhost leaves SC_RESTORE and SC_MAXIMIZE to the shell */
         SetWindowLongW( lw->host, GWL_STYLE, (lw->saved_style & ~(WS_CAPTION | WS_THICKFRAME)) | WS_POPUP );
-        /* above the taskbar, as Windows does for a full screen window */
-        SetWindowPos( lw->host, HWND_TOPMOST, info.rcMonitor.left, info.rcMonitor.top,
+        /* Windows keeps a full screen window above the taskbar by taking the taskbar's topmost status away (systray.c,
+         * update_fullscreen_app), not by making the window topmost: a program the user switches to, and the topmost windows of
+         * other programs, stay above a non-topmost full screen window (BINT-32). A window that was topmost stays so. */
+        SetWindowPos( lw->host, HWND_TOP, info.rcMonitor.left, info.rcMonitor.top,
                       info.rcMonitor.right - info.rcMonitor.left, info.rcMonitor.bottom - info.rcMonitor.top,
                       SWP_FRAMECHANGED );
     }
@@ -350,24 +362,67 @@ static void set_fullscreen( struct linux_window *lw, BOOL fullscreen )
             rect = info.rcWork;
             InflateRect( &rect, GetSystemMetrics( SM_CXSIZEFRAME ), GetSystemMetrics( SM_CYSIZEFRAME ) );
         }
-        SetWindowPos( lw->host, HWND_NOTOPMOST, rect.left, rect.top, rect.right - rect.left, rect.bottom - rect.top,
-                      SWP_FRAMECHANGED );
+        /* the z-order is as it was: full screen changed no topmost state (a native that was above stays above) */
+        SetWindowPos( lw->host, NULL, rect.left, rect.top, rect.right - rect.left, rect.bottom - rect.top,
+                      SWP_FRAMECHANGED | SWP_NOZORDER );
     }
+}
+
+BOOL wex_window_covers_monitor( HWND hwnd, BOOL exact, HMONITOR *ret )
+{
+    MONITORINFO info = { sizeof(info) };
+    HMONITOR monitor = MonitorFromWindow( hwnd, MONITOR_DEFAULTTONEAREST );
+    RECT rect;
+
+    if (ret) *ret = monitor;
+    if (GetWindowLongW( hwnd, GWL_STYLE ) & WS_CAPTION) return FALSE;
+    if (!GetWindowRect( hwnd, &rect ) || !GetMonitorInfoW( monitor, &info )) return FALSE;
+    if (exact) return EqualRect( &rect, &info.rcMonitor );
+    return rect.left <= info.rcMonitor.left && rect.top <= info.rcMonitor.top &&
+           rect.right >= info.rcMonitor.right && rect.bottom >= info.rcMonitor.bottom;
 }
 
 static void apply_state( struct linux_window *lw, DWORD state, BOOL on )
 {
-    TRACE( "host %p state %#lx %d (full screen %d zoomed %d)\n", lw->host, state, on, lw->fullscreen, IsZoomed( lw->host ) );
+    /* the born flag is for the first state applied after the adoption only: a native that gave up maximized before it
+     * never sends one, and a later maximize (hours on, the window moved) must keep its own normal rectangle */
+    BOOL born = lw->born_maximized;
+    /* a born-minimized host is never the foreground window; a client's own minimize of an active window is not a
+     * hand-over, and activation must pass to the next window as for any minimize (SW_MINIMIZE) */
+    BOOL born_min = lw->first_state && state == WEX_WM_STATE_MINIMIZED && on && GetForegroundWindow() != lw->host;
+
+    lw->first_state = FALSE;
+
+    lw->born_maximized = FALSE;
+    TRACE( "host %p state %#lx %d (full screen %d zoomed %d born max %d)\n", lw->host, state, on, lw->fullscreen, IsZoomed( lw->host ), born );
     switch (state)
     {
     case WEX_WM_STATE_FULLSCREEN:
         set_fullscreen( lw, on );
         break;
     case WEX_WM_STATE_MAXIMIZED:
-        if (!lw->fullscreen) ShowWindow( lw->host, on ? SW_MAXIMIZE : SW_RESTORE );
+        if (lw->fullscreen) break;
+        if (on && born)
+        {
+            /* a window made maximized has its normal rectangle only in name: the default one (CW_USEDEFAULT), as a program
+             * started with SW_SHOWMAXIMIZED has, so that restoring it gives a window of its own (BINT-26 follow-up) */
+            WINDOWPLACEMENT placement = { sizeof(placement) };
+
+            /* maximized first, then the normal rectangle is stored: setting it first would move the window there for one
+             * layout transaction that nothing answers */
+            ShowWindow( lw->host, SW_MAXIMIZE );
+            GetWindowPlacement( lw->host, &placement );
+            default_window_rect( lw->host, &placement.rcNormalPosition );
+            placement.showCmd = SW_SHOWMAXIMIZED;
+            SetWindowPlacement( lw->host, &placement );
+            break;
+        }
+        ShowWindow( lw->host, on ? SW_MAXIMIZE : SW_RESTORE );
         break;
     case WEX_WM_STATE_MINIMIZED:
-        ShowWindow( lw->host, on ? SW_MINIMIZE : SW_RESTORE );
+        /* a born-minimized native (BINT-34) is minimized as start /min and a Run: Minimized shortcut do, without
+         * activation: no Windows program that asks for it leaves the foreground to another window otherwise */
+        ShowWindow( lw->host, on ? (born_min ? SW_SHOWMINNOACTIVE : SW_MINIMIZE) : SW_RESTORE );
         break;
     case WEX_WM_STATE_ABOVE:
         SetWindowPos( lw->host, on ? HWND_TOPMOST : HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE );
@@ -602,13 +657,20 @@ static void map_window( const WEX_WM_EVENT *event )
           event->states,wine_dbgstr_rect(&event->rect));
 
     if ((wm_caps & WEX_WM_CAP_OBSERVE) && !(event->flags & WEX_WM_NO_BORDER) &&
-        (event->states & (WEX_WM_STATE_MINIMIZED | WEX_WM_STATE_MAXIMIZED))) return;
+        (event->states & WEX_WM_STATE_MINIMIZED)) return;
 
     if (find_window( event->window ) || !(lw = calloc( 1, sizeof(*lw) ))) return;
     lw->window = event->window;
     lw->window_type = event->window_type;
     lw->flags = event->flags;
     lw->initial_states = event->states;
+    lw->first_state = !!(wm_caps & WEX_WM_CAP_OBSERVE);
+    /* a native that was maximized before it had a host (BINT-26 follow-up). The compositor clears the native's own state when
+     * it adopts it and hands it over as a state request, so the first observation already lacks MAXIMIZED: the flag stays
+     * until that request is applied (a native that gave maximized up before the adoption would be maximized to the default
+     * rectangle as well: no hand-over comes, and the flag only matters when the host is first maximized) */
+    if ((wm_caps & WEX_WM_CAP_OBSERVE) && (event->states & WEX_WM_STATE_MAXIMIZED) && !(event->states & WEX_WM_STATE_FULLSCREEN))
+        lw->born_maximized = TRUE;
     lw->observed_states = event->states & WEX_WM_STATE_MINIMIZED;
     lw->observed_geometry = event->rect;
     lw->owner = event->owner;
@@ -1457,6 +1519,16 @@ static LRESULT CALLBACK host_proc( HWND hwnd, UINT msg, WPARAM wp, LPARAM lp )
         const RECT *suggested = (const RECT *)lp;
         UINT dpi = HIWORD( wp );
         UINT old_dpi = lw ? lw->dpi : 0;
+        /* a window that has no caption and covers its monitor (a game-style full screen made by SetWindowPos, as a DPI-unaware
+         * program does) is full screen too: the suggested rectangle is a windowed one, and the maximum track size (the
+         * screen plus the frame at the new DPI) would clamp the physical size the "intended" rule makes of it (BINT-25) */
+        BOOL covers_monitor = FALSE;
+
+        if (lw && !lw->fullscreen && !IsZoomed( hwnd ) && !(GetWindowLongW( hwnd, GWL_STYLE ) & WS_CAPTION))
+        {
+            /* exactly the monitor's rectangle here (the tray's test accepts an oversized window) */
+            covers_monitor = wex_window_covers_monitor( hwnd, TRUE, NULL );
+        }
 
         TRACE( "host %p dpi %u suggested %s\n", hwnd, dpi, suggested ? wine_dbgstr_rect( suggested ) : "-" );
         if (lw && dpi)
@@ -1474,7 +1546,7 @@ static LRESULT CALLBACK host_proc( HWND hwnd, UINT msg, WPARAM wp, LPARAM lp )
                 SetPropW( hwnd, WEX_WAYLAND_PLACED_SCALE_PROP, (HANDLE)(ULONG_PTR)scale );
             }
         }
-        if (lw && lw->fullscreen)
+        if (lw && (lw->fullscreen || covers_monitor))
         {
             /* the suggested rectangle is a windowed one: a full-screen window covers its monitor at the new scale, and the
              * rectangle it returns to keeps its size in device-independent units (the client's intent, as a restore
@@ -1482,16 +1554,16 @@ static LRESULT CALLBACK host_proc( HWND hwnd, UINT msg, WPARAM wp, LPARAM lp )
             MONITORINFO info = { sizeof(info) };
             BOOL previous;
 
-            if (old_dpi && dpi && old_dpi != dpi)
+            if (lw->fullscreen && old_dpi && dpi && old_dpi != dpi)
             {
                 lw->saved_rect.right = lw->saved_rect.left + MulDiv( lw->saved_rect.right - lw->saved_rect.left, dpi, old_dpi );
                 lw->saved_rect.bottom = lw->saved_rect.top + MulDiv( lw->saved_rect.bottom - lw->saved_rect.top, dpi, old_dpi );
             }
             GetMonitorInfoW( MonitorFromWindow( hwnd, MONITOR_DEFAULTTONEAREST ), &info );
             previous = internal_begin( lw, TRUE );
-            SetWindowPos( hwnd, HWND_TOPMOST, info.rcMonitor.left, info.rcMonitor.top,
+            SetWindowPos( hwnd, NULL, info.rcMonitor.left, info.rcMonitor.top,
                           info.rcMonitor.right - info.rcMonitor.left, info.rcMonitor.bottom - info.rcMonitor.top,
-                          SWP_NOACTIVATE );
+                          SWP_NOACTIVATE | SWP_NOZORDER );
             internal_end( lw, previous );
         }
         else if (suggested)
@@ -1612,6 +1684,8 @@ static LRESULT CALLBACK host_proc( HWND hwnd, UINT msg, WPARAM wp, LPARAM lp )
             MINMAXINFO *info = (MINMAXINFO *)lp;
             limit_size( hwnd, lw->min_size, &info->ptMinTrackSize );
             limit_size( hwnd, lw->max_size, &info->ptMaxTrackSize );
+            TRACE( "host %p minmax: max size %ldx%ld track %ldx%ld (hints %ux%u, style %#lx)\n", hwnd, info->ptMaxSize.x, info->ptMaxSize.y,
+                   info->ptMaxTrackSize.x, info->ptMaxTrackSize.y, (unsigned)lw->max_size.cx, (unsigned)lw->max_size.cy, GetWindowLongW( hwnd, GWL_STYLE ) );
         }
         break;
     case WM_ERASEBKGND:
