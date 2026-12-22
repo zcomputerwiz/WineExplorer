@@ -58,7 +58,10 @@ static inline struct unit_state *unit_state_lookup( struct unit_state *states, u
     return &states[i];
 }
 
-/* Mark a unit as stopping without ever evicting an existing slot (failure counts take priority). */
+/* Stopping units have a table of their own: the one with the failure counts can be full, because a unit that failed keeps its
+ * slot there (a journal read from its oldest entry names hundreds), and a stop must neither push a count out nor be lost. */
+
+/* Mark a unit as stopping. Its slot is free again when the stop has finished (unit_state_clear_stopping). */
 static inline void unit_state_set_stopping( struct unit_state *states, unsigned int count, const char *unit )
 {
     struct unit_state *us = unit_state_lookup( states, count, unit, US_ALLOC );
@@ -74,6 +77,13 @@ static inline void unit_state_clear_stopping( struct unit_state *states, unsigne
     if (!us) return;
     us->stopping = 0;
     if (!us->failures) memset( us, 0, sizeof(*us) );
+}
+
+static inline int unit_state_is_stopping( struct unit_state *states, unsigned int count, const char *unit )
+{
+    struct unit_state *us = unit_state_lookup( states, count, unit, US_FIND );
+
+    return us && us->stopping;
 }
 
 #endif /* WEX_UNIT_STATE_H */
