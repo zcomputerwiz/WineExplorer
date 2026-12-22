@@ -11727,7 +11727,8 @@ another window, and no event told the shell, whose taskbar stayed below the full
   process's own tool windows, where the rows with `DestroyWindow` of runs m8 to m10 are the model.
 - `server/queue.c`, `set_desktop_foreground_window`: makes the window's input the foreground one and sends `WM_WINE_SETACTIVEWINDOW`,
   as `set_foreground_window` in win32u does. A window whose thread hangs gets it when the thread answers again; until then no window
-  is in front, as on Windows.
+  is in front, as on Windows. If it ends before that, `get_thread_foreground_window` finds the waiting message and the server chooses
+  again; the same holds after `SetForegroundWindow` to a hung program.
 - `server/hook.c`, `post_window_event`: `EVENT_OBJECT_HIDE` and `EVENT_OBJECT_DESTROY` for the top-level windows of the ended thread, to
   hooks that run out of context. Windows sends them for a terminated process too. The shell's full-screen rule hears of the end this
   way, not through the next window. `post_win_event` gets the thread that the event is about as a parameter.
@@ -11735,6 +11736,8 @@ another window, and no event told the shell, whose taskbar stayed below the full
   thread at once and free its hooks. Without this, `kill -9` of the shell crashed the server.
 - Checked on the files of batch 1261 with only this server: 17 Wayland cases without a failure (`proc` and `quit` with no window or
   a Linux window left: 24 of 24; batch 1261: 0 of 24), the shell killed 32 times with the server and the published socket intact,
+  the front program and the next one killed together, or the next one stopped and killed later (20 rounds each: the third program is
+  in front with the keyboard),
   user32's win, msg, input and dialog tests in both widths, and the probe's `--ended` and `--next` rows on X11.
 - Not done: hooks that run in context do not get these events (no thread is left to run them), child windows get none.
 - Tests: `user32:win`, new `test_ended_process`.
