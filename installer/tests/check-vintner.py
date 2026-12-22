@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """Check a disk that text-mode Setup installed with Vintner Boot (docs/VINTNER_BOOT.md section 4.2).
 
-Usage: check-vintner.py ROOT BOOT_STORAGE ESP
+Usage: check-vintner.py [--layout LAYOUT] ROOT BOOT_STORAGE ESP
 
 ROOT, BOOT_STORAGE and ESP are the installed disk's root, boot storage and EFI system partitions, mounted read-only
 from a stopped VM. The installed system must have started at least once to the logon screen or desktop, so that
@@ -15,7 +15,9 @@ removable path; when the system declares the Advanced Options variant, generatio
 it declares its product name, both firmwares' titles carry it. Prints a one-line summary.
 
 Generation 1 may be in either of Vintner's UEFI layouts (its schema/manifest.md, `layout`): the original one, a UKI per
-entry in /EFI/Linux, or `profiles` (its ADR-0004), one UKI in /EFI/vintner that /loader/entries/*.conf point at.
+entry in /EFI/Linux (`separate`), or `profiles` (its ADR-0004), one UKI in /EFI/vintner that /loader/entries/*.conf
+point at. With --layout it must be in that one: Vintner falls back from `profiles` to `separate` with only a message
+when the target's ukify is older than systemd 257.
 """
 import filecmp
 import glob
@@ -174,10 +176,14 @@ def check_variant(root, storage, esp, image, cmdline, slot_cfg):
 
 
 def main():
-    if len(sys.argv) != 4:
+    args = sys.argv[1:]
+    required = None
+    if args[:1] == ["--layout"]:
+        required, args = "".join(args[1:2]), args[2:]
+    if len(args) != 3 or required not in (None, "profiles", "separate"):
         print(__doc__, file=sys.stderr)
         sys.exit(2)
-    root, storage, esp = sys.argv[1:4]
+    root, storage, esp = args
 
     for package in ("vintner-core", "vintner-platform"):
         if package_status(root, package) != "install ok installed":
@@ -227,7 +233,10 @@ def main():
             slot_cfg = slot.read()
     except (KeyError, OSError) as error:
         fail(f"no slot.cfg for generation 1: {error}")
-    if in_profiles(image):
+    layout = "profiles" if in_profiles(image) else "separate"
+    if required not in (None, layout):
+        fail(f"generation 1 is in the layout {layout}, expected {required}; see {log_path}")
+    if layout == "profiles":
         check_profiles(storage, image)   # also on a system that declares no variant and no product name
     variant = check_variant(root, storage, esp, image, cmdline, slot_cfg)
     variant += check_titles(root, storage, image, slot_cfg)
@@ -240,7 +249,7 @@ def main():
         fail("the ESP still has Debian's loader directory")
 
     print(f"vintner: generation 1 GOOD ({image.get('kernel', {}).get('abi')}), "
-          f"{len(images)} image(s), layout {image.get('layout') or 'separate'}, cmdline {cmdline!r}{variant}")
+          f"{len(images)} image(s), layout {layout}, cmdline {cmdline!r}{variant}")
 
 
 if __name__ == "__main__":

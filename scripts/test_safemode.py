@@ -2643,14 +2643,14 @@ class TestPackage(TempDirTest):
         vintner.chmod(0o755)
         return base, image
 
-    def run_check_vintner(self, base):
+    def run_check_vintner(self, base, *options):
         """main() of check-vintner.py on that disk, with the package states of a good install; (exit code, output)."""
         spec = importlib.util.spec_from_file_location("check_vintner", REPO_ROOT / "installer/tests/check-vintner.py")
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
         module.package_status = lambda root, package: "install ok installed" if package.startswith("vintner-") else ""
         out = io.StringIO()
-        argv = ["check-vintner.py"] + [str(base / name) for name in ("root", "storage", "esp")]
+        argv = ["check-vintner.py", *options] + [str(base / name) for name in ("root", "storage", "esp")]
         with mock.patch.object(sys, "argv", argv), contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
             try:
                 module.main()
@@ -2664,6 +2664,20 @@ class TestPackage(TempDirTest):
                 code, out = self.run_check_vintner(self.vintner_disk(layout)[0])
                 self.assertEqual(code, 0, out)
                 self.assertIn(f"layout {layout},", out)
+
+    def test_check_vintner_requires_the_named_layout(self):
+        for layout, other in (("separate", "profiles"), ("profiles", "separate")):
+            with self.subTest(layout=layout):
+                base = self.vintner_disk(layout)[0]
+                code, out = self.run_check_vintner(base, "--layout", layout)
+                self.assertEqual(code, 0, out)
+                code, out = self.run_check_vintner(base, "--layout", other)
+                self.assertEqual(code, 1, out)
+                self.assertIn(f"is in the layout {layout}, expected {other}", out)
+                self.assertEqual(self.run_check_vintner(base, "--layout", "other")[0], 2)
+        # the harness's install names the pinned Vintner Boot's default
+        self.assertIn("check-vintner.py\" --layout profiles ",
+                      (REPO_ROOT / "installer/tests/install-unattended.sh").read_text(encoding="utf-8"))
 
     def test_check_vintner_refuses_changed_ukis_of_the_original_layout(self):
         for name, reason in (("vintner-os-1+3-0.efi", "generation 1's UKI is not"),
