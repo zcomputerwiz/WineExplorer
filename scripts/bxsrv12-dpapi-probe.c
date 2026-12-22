@@ -235,9 +235,9 @@ static int impcall(const char *name, const char *qos, const char *hex)
     return 0;
 }
 
-/* a machine key set of the probe's own: "make" it, "use" it as programs do (no key: generate one), "show" its public
- * key, "del" it */
-static int keyset(const char *op)
+/* a key set of the probe's own, the machine's or the user's: "make" it, "use" it as programs do (no key: generate one),
+ * "show" its public key, "del" it */
+static int keyset(const char *op, DWORD where)
 {
     static const char name[] = "wex dpapi probe";
     BYTE pub[1024];
@@ -246,7 +246,7 @@ static int keyset(const char *op)
     HCRYPTKEY key;
     BOOL ret;
 
-    ret = CryptAcquireContextA(&prov, name, MS_ENHANCED_PROV_A, PROV_RSA_FULL, CRYPT_MACHINE_KEYSET |
+    ret = CryptAcquireContextA(&prov, name, MS_ENHANCED_PROV_A, PROV_RSA_FULL, where |
                                (!strcmp(op, "make") ? CRYPT_NEWKEYSET : !strcmp(op, "del") ? CRYPT_DELETEKEYSET : 0));
     printf("acquire=0x%lx", ret ? 0 : GetLastError());
     if (ret && strcmp(op, "del"))
@@ -291,6 +291,36 @@ static void use_token(const char *what, HANDLE token)
     if (first.pbData) uerr = do_unprotect(first.pbData, first.cbData, 0, &match, NULL);
     RevertToSelf();
     printf("%s prot=0x%lx unprot=0x%lx match=%d\n", what, err, uerr, match);
+}
+
+/* session 0: keep a session user's token, and use it each time the file FOLDER\\step1, step2, ... appears */
+static int held(const char *folder, int steps)
+{
+    HANDLE token = NULL;
+    char path[MAX_PATH], what[16];
+    DWORD session, start;
+    int i;
+
+    for (session = 1; session < 64 && !WTSQueryUserToken(session, &token); session++) ;
+    if (!token)
+    {
+        printf("FAIL no session's user token %lu\n", GetLastError());
+        return 1;
+    }
+    use_token("step0", token);
+    fflush(stdout);
+    for (i = 1; i <= steps; i++)
+    {
+        snprintf(path, sizeof(path), "%s\\step%d", folder, i);
+        while (GetFileAttributesA(path) == INVALID_FILE_ATTRIBUTES) Sleep(100);
+        snprintf(what, sizeof(what), "step%d", i);
+        start = GetTickCount();
+        use_token(what, token);
+        printf("%s took=%lu\n", what, (GetTickCount() - start) / 1000);
+        fflush(stdout);
+    }
+    CloseHandle(token);
+    return 0;
 }
 
 /* session 0 (LocalSystem): the token of a session's user as a service gets it, a duplicate and a filtered copy of it;
@@ -397,7 +427,9 @@ int main(int argc, char **argv)
         return 0;
     }
     if (!strcmp(mode, "tokens") && argc == 2) return tokens();
-    if (!strcmp(mode, "keyset") && argc == 3) return keyset(argv[2]);
+    if (!strcmp(mode, "keyset") && argc == 3) return keyset(argv[2], CRYPT_MACHINE_KEYSET);
+    if (!strcmp(mode, "userkeyset") && argc == 3) return keyset(argv[2], 0);
+    if (!strcmp(mode, "held") && argc == 4) return held(argv[2], atoi(argv[3]));
     if (!strcmp(mode, "impserve") && argc == 4) return impserve(argv[2], atoi(argv[3]));
     if (!strcmp(mode, "impprot") && argc == 4) return impcall(argv[2], argv[3], NULL);
     if (!strcmp(mode, "impunprot") && argc == 5) return impcall(argv[2], argv[3], argv[4]);

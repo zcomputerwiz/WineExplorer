@@ -209,6 +209,7 @@ s0_programs      s0_base            n   s0
 s0_service       s0_base            n   s0
 s0_stored_sd     s0_base            n   s0
 s0_dpapi         s0_base            n   s0
+s0_dpapi_logon   s0_base            n   s0
 s0_owner_rights  s0_base,c5_build   n   s0
 s0_bridge        s0_base            n   s0
 s0_xproc         s0_base            n   s0
@@ -8377,6 +8378,90 @@ grep '^made' <<<"$OUT"
 dp_expect dpapi_identification_cannot_protect '^prot=0x1770$' "$(dp_user impprot WexDpapi identification)"
 dp_expect dpapi_identification_cannot_unprotect '^unprot=0x5$' "$(dp_user impunprot WexDpapi identification "$U1")"
 pkill -u "$S0U" -f dpapi64.exe 2>/dev/null || true
+kill_servers
+true; ); section_leave $?; fi
+if section s0_dpapi_logon; then set +e; ( section_enter
+# BXSRV-12 step 2 (docs/DPAPI_SECRETS.md 4.10): the login module and Wine together. A logon through PAM opens the user's
+# keys, Windows programs use them, and they are closed after the logoff step. The module is the one that ships; its PAM
+# files are in a mount namespace of each logon's own. The passwords are random and never printed; the account's shadow
+# entry is put back at the end.
+command -v pamtester >/dev/null && [ -f /usr/include/sodium.h ] || { echo "SKIP: s0_dpapi_logon needs pamtester and libsodium-dev"; exit 0; }
+$(command -v x86_64-w64-mingw32-gcc) -O2 -Wall -o "$ROOT/probes/dpapi64.exe" "$SRC/scripts/bxsrv12-dpapi-probe.c" -lcrypt32 -ladvapi32 -lwtsapi32 ||
+    fail "s0_dpapi_logon: cannot build the probe"
+DPD="$M/drive_c/ProgramData/wexdpapi"; mkdir -p "$DPD" && cp "$ROOT/probes/dpapi64.exe" "$DPD/" && chmod 755 "$DPD" "$DPD/dpapi64.exe" || fail "s0_dpapi_logon: the probe's place"
+PWD_DIR="$ROOT/pamwex"; rm -rf "$PWD_DIR"; cp -r "$SRC/src/pam_wexprotect" "$PWD_DIR" && chmod 755 "$PWD_DIR" &&
+    make -s -C "$PWD_DIR" clean all test-keyring >"$ROOT/pamwex.log" 2>&1 || { tail -5 "$ROOT/pamwex.log" >&2; fail "s0_dpapi_logon: cannot build the module"; }
+mkdir -p "$PWD_DIR/pam.d"; for i in auth account session password; do echo "$i required pam_deny.so"; done > "$PWD_DIR/pam.d/other"
+printf 'auth [success=1 default=ignore] pam_unix.so\nauth requisite pam_deny.so\nauth optional %s/pam_wexprotect.so\nauth required pam_permit.so\naccount required pam_permit.so\nsession required pam_permit.so\nsession optional %s/pam_wexprotect.so\n' "$PWD_DIR" "$PWD_DIR" > "$PWD_DIR/pam.d/login"
+STD_ID="$(id -u "$STD")"; STD_HOME="$(getent passwd "$STD" | cut -d: -f6)"; DPH="$STD_HOME/.local/share/wineexplorer/protect"
+STD_SID="S-1-5-21-$(awk -v n="$STD" '$1 == n && $4 == "active" { print $(NF-3) "-" $(NF-2) "-" $(NF-1) "-" $NF }' /etc/wineexplorer/accounts.map)"
+OLDHASH="$(getent shadow "$STD" | cut -d: -f2)"
+pl_done() { usermod -p "$OLDHASH" "$STD" 2>/dev/null; "$PWD_DIR/wex-protect-revoke" "$STD_ID" 2>/dev/null; rm -rf "$DPH" "$PWD_DIR"; }
+plfail() { pkill -CONT -u "$STD" -x wineserver 2>/dev/null; pl_done; fail "$@"; }
+pl_pw() { head -c 18 /dev/urandom | base64; }
+pl_set() { printf '%s:%s\n' "$STD" "$1" | chpasswd || plfail "s0_dpapi_logon: chpasswd"; }
+pl_logon() { printf '%s\n' "$1" | unshare -m sh -c 'mount --bind "$0/pam.d" /etc/pam.d && exec pamtester login "$1" authenticate open_session' "$PWD_DIR" "$STD" >"$ROOT/pl.out" 2>&1 || { tail -2 "$ROOT/pl.out" >&2; plfail "s0_dpapi_logon: the logon failed"; }; }
+pl_logoff() { "$PWD_DIR/wex-protect-revoke" "$STD_ID" || plfail "s0_dpapi_logon: the logoff step"; }
+pl_file() { setpriv --reuid "$STD_ID" --regid "$(id -g "$STD")" --clear-groups "$PWD_DIR/test-keyring" "$STD_SID" "$DPH/$STD_SID" 2>&1; }
+dp_user() { wine_as "$STD" "$DPD/dpapi64.exe" "$@" 2>/dev/null | tr -d '\r'; }
+dp_blob() { sed -n 's/^prot=0x0 blob=\([0-9a-f]*\)$/\1/p' <<<"$1"; }
+pl_is() { grep -Eq "$2" <<<"$3" || { echo "$3" >&2; pl_file >&2; plfail "$1"; }; ok "$1"; }
+kill_servers; rm -rf "$DPH"; "$PWD_DIR/wex-protect-revoke" "$STD_ID"
+el_up "$STD"
+PA="$(pl_pw)"; PB="$(pl_pw)"; pl_set "$PA"
+
+# a program first, then the logon: the module reads the file that Wine's server made, and binds its secret to the password
+U0="$(dp_blob "$(dp_user prot user)")"; [ -n "$U0" ] || plfail "s0_dpapi_logon: no blob before a logon"
+pl_logon "$PA"; pl_is dpl_the_module_opens_the_servers_file '^record=0 open=yes .*file.*password|^record=0 open=yes password.*file' "$(pl_file)"
+pl_logon "$PA"; pl_is dpl_the_second_logon_leaves_the_password_only '^record=0 open=yes password$' "$(pl_file)"
+pl_is dpl_an_older_blob_opens_with_the_key_from_the_logon '^unprot=0x0 match=1$' "$(dp_user unprot "$U0")"
+U1="$(dp_blob "$(dp_user prot user)")"; [ -n "$U1" ] || plfail "s0_dpapi_logon: no blob after a logon"
+KU="$(dp_user userkeyset make | sed -n 's/.* pub=//p')"; [ -n "$KU" ] || plfail "s0_dpapi_logon: no user key set"
+
+# after the logoff step the keys are closed: Windows' errors (measurements 4 and 8), and a stored key pair stays
+pl_logoff
+pl_is dpl_closed_keys_protect_nothing '^prot=0x5$' "$(dp_user prot user)"
+pl_is dpl_closed_keys_unprotect_nothing '^unprot=0x8009000b$' "$(dp_user unprot "$U1")"
+pl_is dpl_a_closed_user_key_is_not_replaced '^acquire=0x0 get=0x8009000b gen=0x8009000b$' "$(dp_user userkeyset use)"
+pl_logon "$PA"
+pl_is dpl_the_next_logon_opens_them_again '^unprot=0x0 match=1$' "$(dp_user unprot "$U1")"
+[ "$(dp_user userkeyset show | sed -n 's/.* pub=//p')" = "$KU" ] || plfail dpl_the_user_key_is_still_there
+ok dpl_the_user_key_is_still_there
+
+# an administrator's reset, and the old password back (measurements 8 and 9)
+pl_logoff; pl_set "$PB"; pl_logon "$PB"
+pl_is dpl_after_a_reset_older_blobs_are_closed '^unprot=0x8009000b$' "$(dp_user unprot "$U1")"
+U2="$(dp_blob "$(dp_user prot user)")"; [ -n "$U2" ] || plfail dpl_after_a_reset_new_blobs_work
+pl_is dpl_after_a_reset_new_blobs_work '^unprot=0x0 match=1$' "$(dp_user unprot "$U2")"
+pl_logoff; pl_set "$PA"; pl_logon "$PA"
+pl_is dpl_the_old_password_back_opens_the_older_blobs '^unprot=0x0 match=1$' "$(dp_user unprot "$U1")"
+pl_is dpl_and_not_the_resets '^unprot=0x8009000b$' "$(dp_user unprot "$U2")"
+dp_user userkeyset del >/dev/null
+
+# session 0 with the user's token while the user's server answers nothing, answers again, and is gone
+rm -f "$DPD"/step*; s0_wine "$DPD/dpapi64.exe" held 'C:\ProgramData\wexdpapi' 3 > "$ROOT/dpl-held.out" 2>&1 & HELD=$!
+pl_step() { local i; for i in $(seq 1 "$2"); do grep -q "^$1 took=\|^FAIL" "$ROOT/dpl-held.out" && break; sleep 0.5; done; tr -d '\r' < "$ROOT/dpl-held.out"; }
+for i in $(seq 1 60); do grep -q '^step0\|^FAIL' "$ROOT/dpl-held.out" && break; sleep 0.5; done
+pl_is dpl_session0_uses_the_logons_keys '^step0 prot=0x0 unprot=0x0 match=1' "$(tr -d '\r' < "$ROOT/dpl-held.out")"
+pkill -STOP -u "$STD" -x wineserver; : > "$DPD/step1"; sleep 2
+s0_wine "$DPD/dpapi64.exe" prot user | tr -d '\r' | grep -q '^prot=0x0' || plfail dpl_session0_goes_on_while_a_users_server_is_stuck
+ok dpl_session0_goes_on_while_a_users_server_is_stuck
+OUT="$(pl_step step1 150)"; pkill -CONT -u "$STD" -x wineserver
+pl_is dpl_a_stuck_server_ends_in_a_timeout '^step1 prot=0x5b4 unprot=0x5b4' "$OUT"
+sleep 1; : > "$DPD/step2"
+pl_is dpl_and_works_again_afterwards '^step2 prot=0x0 unprot=0x0 match=1' "$(pl_step step2 60)"
+prefix_server_env "$STD" -k || true; prefix_server_env "$STD" -w; sleep 1; : > "$DPD/step3"
+pl_is dpl_without_the_users_server_the_keys_are_closed '^step3 prot=0x5 unprot=0x8009000b' "$(pl_step step3 60)"
+wait $HELD 2>/dev/null; rm -f "$DPD"/step*
+
+# the first use while someone holds the folder's lock: tried again for 2 s, then busy, never "no key"
+kill_servers; el_up "$STD"; pl_logoff; rm -f "$DPH"/S-*
+as_wine "$STD" cmd.exe /c exit >/dev/null
+( exec 9<"$DPH"; flock 9; sleep 6 ) & LOCKER=$!; sleep 0.3
+pl_is dpl_a_lock_held_too_long_is_busy '^prot=0xaa$' "$(dp_user prot user)"
+wait $LOCKER
+pl_is dpl_and_the_next_call_makes_the_key '^prot=0x0 blob=' "$(dp_user prot user)"
+pl_done
 kill_servers
 true; ); section_leave $?; fi
 if section s0_owner_rights; then set +e; ( section_enter
