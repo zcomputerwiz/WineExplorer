@@ -11169,6 +11169,9 @@ exist: every equation was marked as wrong. With it, x^2 is drawn.
 
 ## twinapi.appcore: a view extended into the title bar (UWP, Wine branch `claude/extended-title-bar`, 2026-12-16)
 
+Not in Wine development until 2026-12-21 (the branch was never merged); it comes with `claude/view-fullscreen-r1258`,
+which holds this section's commits and those of the next one.
+
 Measured on Windows 10 19045 (`tests/uwp/xaml/cx-probe`, title bar session). Without a XAML host that says it draws the
 caption buttons (XamlShim, registered message `WineCoreTitleBar` to the CoreWindow) the window keeps its standard frame.
 
@@ -11185,6 +11188,8 @@ caption buttons (XamlShim, registered message `WineCoreTitleBar` to the CoreWind
 
 ## twinapi.appcore: full screen mode of a view (UWP, Wine branch `claude/view-fullscreen`, 2026-12-16)
 
+Not in Wine development until 2026-12-21; rebased on Wine 022ecf8e as `claude/view-fullscreen-r1258`.
+
 Measured on Windows 10 19045 (`tests/uwp/xaml/cx-probe`, full screen session, `expected-windows-fullscreen.txt`).
 
 - `dlls/twinapi.appcore/application_view.c`: `ApplicationView.TryEnterFullScreenMode` (was a stub that returned false) and
@@ -11193,7 +11198,7 @@ Measured on Windows 10 19045 (`tests/uwp/xaml/cx-probe`, full screen session, `e
   `TryResizeView` in full screen fail. The window keeps covering the monitor when the display changes or it comes back
   from the taskbar.
 - `dlls/twinapi.appcore/title_bar.c`, `private.h`: in full screen the title bar is not visible and keeps its metrics; the
-  host hides the caption buttons (message 5, `TITLE_BAR_SHOW`; XamlShim 0.3.17 ignores it and keeps them).
+  host hides the caption buttons (message 5, `TITLE_BAR_SHOW`; XamlShim handles it from 0.3.18, 0.3.17 ignored it and kept them).
 - `dlls/twinapi.appcore/tests/titlebar.c`: `test_full_screen`, from a standard, an extended and a maximized window.
 - Left while minimized, the window stays so and is restored to its old size. If its monitor is gone it moves onto the
   nearest one; a maximized window follows the work area.
@@ -11223,7 +11228,16 @@ Measured on Windows 10 19045 (`tests/uwp/xaml/cx-probe`, full screen session, `e
 - Test: `tests/uwp/lab-helpers/fullscreen-control.c` under labwc with a 40 pixel panel; built with RESTORE_TEST, and
   `foreign-activate.c`, for activation by a taskbar and for the dropped configure (with the compositor stopped meanwhile).
 
+## windows.ui: the user's accent palette is kept (BXAML-4, Wine branch `claude/uisettings-palette-r1258`, 2026-12-16)
+
+- `dlls/windows.ui/uisettings.c`: an `AccentPalette` value of any size from 28 bytes is read (was: at most 28 bytes; a
+  larger value, such as the 32 bytes of Windows, was overwritten with the default); the default is written only when the value is missing or not
+  `REG_BINARY`.
+- `dlls/windows.ui/tests/uisettings.c`: `test_user_palette` (Wine only; writes HKCU, so lab only).
+
 ## dwrite: fallback fonts for symbols and Greek (BXAML-9, Wine branch `claude/dwrite-fallback`, 2026-12-17)
+
+Not in Wine development until 2026-12-21; rebased on Wine 022ecf8e as `claude/dwrite-fallback-r1258`.
 
 - `dlls/dwrite/analyzer.c`: `system_fallback_config` has entries for Greek, punctuation, super/subscripts, currency, letterlike
   symbols, number forms, mathematical operators and letters, technical symbols, box drawing, geometric shapes, Braille and enclosed
