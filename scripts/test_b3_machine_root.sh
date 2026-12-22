@@ -360,7 +360,17 @@ chown -R "root:$GROUP2" "$GUD"; chmod -R 2775 "$GUD"; setfacl -R -m "g:$GROUP2:r
 SECRET=/tmp/b3-secret-$$; printf secret > "$SECRET"; chmod 0600 "$SECRET"; chown root:root "$SECRET"
 ln -s "$SECRET" "$GUD/S-1-5-32-544/User/Registry.pol.link"; ln -s "$SECRET" "$GPD/Machine/secret.pol"
 ln -s /etc "$GUD/S-1-5-32-544/User/linkdir"
+# session 0's private files beside the hives (BXSRV-28): its account's after an update, and given back when they are root's
+S0F="session0.ids session0.blocks session0.owners session0.elevation wexsd.key session0.ids.tmp"
+for f in $S0F; do install -m 0600 -o "$S0USER" -g "$GROUP2" /dev/null "$FIX2/$f"; done
+chmod 0644 "$FIX2/session0.elevation"; chown root "$FIX2/session0.owners" "$FIX2/wexsd.key"
 WEX_SESSION0=1 WEX_SESSION0_USER="$S0USER" run_setup2 --update >/tmp/b3-gp-$$.log 2>&1 || { cat /tmp/b3-gp-$$.log; fail "the store run failed"; }
+for f in $S0F; do
+    want=600; [ "$f" != session0.elevation ] || want=644
+    [ "$(stat -c '%U:%G:%a' "$FIX2/$f")" = "$S0USER:$GROUP2:$want" ] || fail "after an update session 0's $f is $(stat -c '%U:%G:%a' "$FIX2/$f")"
+    runuser -u "$S0USER" -- cat "$FIX2/$f" || fail "after an update session 0 cannot read its $f"
+done
+echo b3_session0s_private_files_stay_its_own=PASS
 for d in "$GPD" "$GPD/Machine" "$GPD/Machine/Microsoft/Windows NT/SecEdit" "$GPD/Archive"; do
     [ "$(stat -c '%U:%G:%a' "$d")" = "$S0USER:$GROUP2:2755" ] || fail "store directory $d is $(stat -c '%U:%G:%a' "$d")"
 done
