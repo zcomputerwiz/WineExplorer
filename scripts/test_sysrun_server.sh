@@ -219,6 +219,7 @@ s0_wts           s0_base            n   s0
 s0_userlaunch    s0_base            n   s0
 s0_launchcap     s0_base            n   s0
 s0_reconnect     s0_base            n   s0
+s0_window        s0_base            n   s0
 s0_scmloop       s0_base            n   s0
 s0_eventlog      s0_base,c5_build   n   s0
 s0_hardening     s0_base,c5_build   n   s0
@@ -10219,6 +10220,47 @@ s0_start
 OUT="$(probe "$STD" 64 elevation-policy)" || { echo "$OUT" >&2; fail "B291: no program runs after the failed wait"; }
 kill_servers
 ok st_program_fails_after_the_wait_when_session0_stays_down
+true; ); section_leave $?; fi
+if section s0_window; then set +e; ( section_enter
+# B108: session 0 has no display (s0_wine has no DISPLAY or WAYLAND_DISPLAY, like the installed image's session 0).
+# Its default graphics driver is the null driver, so a program there (a setup's hidden window, explorer /desktop)
+# gets a window that is never shown, as in Windows' non-interactive session 0; before, every window failed ("no
+# driver could be loaded") and so did ShellExecuteEx. A user's session keeps its own driver (winex11 here).
+for b in 64 32; do
+    if [ $b = 64 ]; then CC=x86_64-w64-mingw32-gcc; else CC=i686-w64-mingw32-gcc; fi
+    $CC -O2 -Wall -municode -o "$ROOT/probes/s0window$b.exe" "$SRC/scripts/session0-window-probe.c" -luser32 -ladvapi32 ||
+        fail "s0_window: cannot build the probe ($b)"
+done
+# a Graphics value an interrupted run of this section left in session 0's account would fail every row below
+s0_wine reg delete 'HKCU\Software\Wine\Drivers' /v Graphics /f >/dev/null 2>&1 || true
+kill_servers
+for b in 64 32; do
+    OUT="$(s0_wine "$ROOT/probes/s0window$b.exe" | tr -d '\r')"
+    grep -qx 'session=0' <<<"$OUT" && grep -qx 'window=ok' <<<"$OUT" && grep -qx 'driver=null' <<<"$OUT" ||
+        { echo "$OUT" >&2; fail "B108: a $b-bit session 0 program gets no window from the null driver"; }
+done
+ok st_session0_windows_use_the_null_driver_without_a_display
+# the reviewer's open item: an explicit Graphics value of session 0's account (HKU\S-1-5-18) still wins over the
+# default. x11 with no display cannot load, so the desktop records the error instead of falling back to null.
+kill_servers
+s0_wine reg add 'HKCU\Software\Wine\Drivers' /v Graphics /d x11 /f >/dev/null 2>&1 ||
+    fail "s0_window: cannot set session 0's Graphics value"
+kill_servers
+OUT="$(s0_wine "$ROOT/probes/s0window64.exe" | tr -d '\r')"
+grep -qx 'session=0' <<<"$OUT" && grep -q '^driver=none' <<<"$OUT" && ! grep -qx 'driver=null' <<<"$OUT" ||
+    { echo "$OUT" >&2; fail "s0_window: session 0's Graphics value does not override the null default"; }
+s0_wine reg delete 'HKCU\Software\Wine\Drivers' /v Graphics /f >/dev/null 2>&1 ||
+    fail "s0_window: cannot remove session 0's Graphics value"
+kill_servers
+OUT="$(s0_wine "$ROOT/probes/s0window64.exe" | tr -d '\r')"
+grep -qx 'driver=null' <<<"$OUT" || { echo "$OUT" >&2; fail "s0_window: the null default did not come back"; }
+ok st_session0_graphics_value_overrides_the_null_default
+OUT="$(as_wine "$STD" "$ROOT/probes/s0window64.exe")"
+grep -qx 'session=0' <<<"$OUT" && { echo "$OUT" >&2; fail "s0_window: $STD's program runs in session 0"; }
+grep -qx 'window=ok' <<<"$OUT" && grep -qx 'driver=wine[a-z0-9]*\.drv' <<<"$OUT" ||
+    { echo "$OUT" >&2; fail "s0_window: $STD's session does not keep its own graphics driver"; }
+kill_servers
+ok st_user_sessions_keep_their_graphics_driver
 true; ); section_leave $?; fi
 if section s0_scmloop; then set +e; ( section_enter
 # B109: the calls that a session forwards to session 0 (T5.4) failed with 1722 after hours of uptime with many elevated

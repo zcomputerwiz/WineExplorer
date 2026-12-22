@@ -11604,3 +11604,19 @@ Wine branch `claude/b302-profilelist-r2`; `include/wine/wex_session0.h` and `dll
   the mutex waited for good. It now uses empty hints. The other property readers that hold the mutex were checked and need no change.
 - Test: none of its own (a race). `user32:win`, 66 runs without a hang; with a 3 ms pause before the lock
   0 of 8 hang (8 of 8 without the change).
+
+## Session 0's default graphics driver is the null driver (2026-11-26, rebased 2026-12-21)
+
+Wine `claude/session0-null-driver-r3` (one commit on batch 1258's Wine 5a46445f; first built on development d4f070ee
+as `claude/session0-null-driver` 182b28c9): `programs/explorer/desktop.c`,
+`load_graphics_driver`. When no driver is named (no `/desktop=...,driver` argument), a process whose session id is 0
+starts from `null` instead of `mac,x11,wayland`; an explicit `HKCU\Software\Wine\Drivers` `Graphics` value is read
+afterwards and still wins. Other sessions (stock Wine's processes are in session 1) are unchanged. Session 0 has no
+display: every driver failed, win32u then refused every top-level window ("no driver could be loaded"), and
+ShellExecuteEx from a session 0 setup failed with it (B108: Edge's `MicrosoftEdgeUpdate.exe /handoff` from the MSI's
+SYSTEM custom action, 0x80004005). As in Windows' non-interactive session 0, its windows now exist and are never
+shown. Test: suite section `s0_window` (`scripts/session0-window-probe.c`, 64-bit and 32-bit in session 0 without
+DISPLAY or WAYLAND_DISPLAY: a window and driver `null`; session 0's account's own `Graphics` value
+(`HKU\S-1-5-18\Software\Wine\Drivers`), `x11`, wins over the default and fails without a display; a user's session
+keeps its own driver). Known limit, not a regression: a session 0 service that renders offscreen with D3D/D2D gets no
+GL context from the null driver (Windows has WARP or the GPU there).

@@ -187,8 +187,9 @@ service-account SIDs outright.
 
 ## Risks
 
-- **MSI: option B only.** The B108 retest uses option B, the WexMsiServer host in session 0 (reviewed and batched):
-  NoImpersonate custom actions run as SYSTEM there through the consented path, and P1 does not touch it. Option A
+- **MSI: option B only.** The B108 retest uses option B, the WexMsiServer host in session 0 (reviewed
+  2026-11-26/27, never batched; to be rebased, KNOWN_BUGS B108): NoImpersonate custom actions run as SYSTEM there
+  through the consented path, and P1 does not touch it. Option A
   (the actions in the session's system role) contradicts this fix and is not coming back.
 - A write the measurement did not reach (installers, the install chain, Office, Edge) fails after P1. The refusal log
   finds it; S1 or a code change fixes it, P2 only under option 1.
