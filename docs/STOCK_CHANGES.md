@@ -11,9 +11,8 @@ experimental entry below names its feature.
 * `dlls/crypt32/protectdata.c`: new blobs are format v2 (`docs/DPAPI_SECRETS.md` 4.4). The key comes from the server
   (`NtWexGetProtectKey`); the data is AES-256-CBC with an encrypt-then-MAC HMAC-SHA-512 over the whole serialized blob,
   checked before decrypting, all through bcrypt. info1 holds the secret id, data0 the scope (`CRYPTPROTECT_LOCAL_MACHINE`
-  is honoured). The old format ("Wine Crypt32 ok", keyed by the user name and a constant, so anyone could forge it) is
-  still read while `HKLM\Software\Wine\Crypt32` `ReadLegacyProtectedData` is not 0 (default 1); `VERIFY_PROTECTION` on
-  one gives `CRYPT_I_NEW_PROTECTION_REQUIRED`. The errors are the ones measured on Windows (section 8): no such key
+  is honoured). The old format ("Wine Crypt32 ok", keyed by the user name and a constant, so anyone could forge it) was
+  still read in step 1; step 2 removes it (next section). The errors are the ones measured on Windows (section 8): no such key
   `NTE_BAD_KEY_STATE`, no key store `ERROR_PATH_NOT_FOUND`, identification or anonymous token 6000 (protect) and 5
   (unprotect), keys not open 5 (protect) and `NTE_BAD_KEY_STATE` (unprotect), a changed blob or wrong entropy
   `ERROR_INVALID_DATA`. Passing conditions keep errors of their own (`ERROR_TIMEOUT`, `ERROR_NOT_ENOUGH_MEMORY`,
@@ -36,6 +35,17 @@ experimental entry below names its feature.
   salt per blob, changed bytes, an unknown secret id, a relabelled scope, identification), 70 tests at 64 and 32 bits
   with no failures; suite section `s0_dpapi` (`scripts/bxsrv12-dpapi-probe.c`): the home and prefix files, both
   forwards, other accounts' blobs, identification, 32-bit clients.
+
+## crypt32: Wine's old CryptProtectData format is no longer read (BXSRV-12 step 2, Wine branch `claude/bxsrv12-step2` ac07c80e, 2026-12-21)
+
+* `dlls/crypt32/protectdata.c`: the old decryption is removed (the key from the user name and a constant, the unkeyed
+  SHA-1 fingerprint, `valid_protect_data`), with step 1's `ReadLegacyProtectedData` setting and its
+  `CRYPT_I_NEW_PROTECTION_REQUIRED` answer. A blob that is not v2 fails with `ERROR_INVALID_DATA`.
+* Why: anyone could make such a blob, so a program that accepts one accepts forgeries. The owner decided on 2026-12-21
+  that no existing Wine install is upgraded in place; an import may read old data in a tool of its own
+  (`docs/DPAPI_SECRETS.md` 4.6, 4.10.7). Prefixes from before step 1 lose what they saved in the old format.
+* Test: `dlls/crypt32/tests/protectdata.c` `test_old_wine_format` makes a genuine old blob. Step 1's code opened it (2
+  failures of 90 at each width); without the old path it is refused (90 tests, no failures, 64 and 32 bits).
 
 ## rpcrt4: RpcServerInqCallAttributesW/A and RpcServerInqBindingHandle (WO-A, Wine branch `claude/rpc-call-attributes` 08c53f94 and dde6169d, 2026-12-12)
 
