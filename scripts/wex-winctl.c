@@ -123,6 +123,16 @@ int wmain( int argc, WCHAR **argv )
         if (tray) PostMessageW( tray, WM_SETTINGCHANGE, 0, 0 );
         return tray ? 0 : 1;
     }
+    if (argc >= 2 && !wcscmp( argv[1], L"front" ))   /* the foreground window: class, title */
+    {
+        WCHAR cls[64] = {0}, title[128] = {0};
+        HWND front = GetForegroundWindow();
+        if (!front) { printf( "none\n" ); return 1; }
+        GetClassNameW( front, cls, 64 );
+        GetWindowTextW( front, title, 128 );
+        printf( "%ls \"%ls\"\n", cls, title );
+        return 0;
+    }
     if (argc >= 2 && !wcscmp( argv[1], L"desk-click" ))
     {
         /* a click on the desktop activates the desktop view: it must stay below every program window (a raise on activation must

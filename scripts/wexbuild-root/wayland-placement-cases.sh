@@ -22,6 +22,8 @@
 #   restore with no scale change), within 1 px: the intent does not drift by a cell per round (RESNAP review).
 #   CASE=move (a move between outputs at different scales): move each window onto HEADLESS-2 (150%): it is on that
 #             output only and 1.5 times its HEADLESS-1 size; move it back: its HEADLESS-1 size again.
+#   CASE=minimize (OUTPUTS=1): the program in front minimizes its only window: the other program's window comes to the front and gets the
+#             keys, also with a third program's tool window above it (BINT-39). ROUNDS (default 3) on each socket.
 # Sizes are checked within 15% or 24 px (foot's cells), positions within TOL px (default 10). COMP, W, OUT, PROBE,
 # CTL name the compositor, the build, the output directory, the probe and wex-winctl.exe.
 # no defaults for the build and compositor under test: a run on another branch's tree proves nothing (BINT-37)
@@ -63,9 +65,9 @@ unplug-cycles) [ -n "$ZONE_CLIENT" ] || { build_wexcomp_client zone-cycles-clien
 unplug-last) [ -n "$ZONE_ORPHAN_CLIENT" ] || { build_wexcomp_client zone-orphan-client; ZONE_ORPHAN_CLIENT=$TOOLS/zone-orphan-client; } ;;
 esac
 case $CASE in
-fs-table|alttab|alttab-real|desk-click|fstaskbar) build_pe fs-twowin -mconsole; TWOWIN=$TOOLS/fs-twowin.exe ;;
+fs-table|alttab|alttab-real|desk-click|fstaskbar|minimize) build_pe fs-twowin -mconsole; TWOWIN=$TOOLS/fs-twowin.exe ;;
 esac
-[ "$CASE" != alttab-real ] || build_wl vkey-client virtual-keyboard-unstable-v1 virtual-keyboard-unstable-v1-client-protocol.h -lxkbcommon
+case $CASE in alttab-real|minimize) build_wl vkey-client virtual-keyboard-unstable-v1 virtual-keyboard-unstable-v1-client-protocol.h -lxkbcommon ;; esac
 export WINEPREFIX   # the compositor has it too, so that stop_mine finds one left behind
 . "$SELF_DIR/lib-stop-mine.sh"; stop_mine; sleep 1
 mkdir -p "$R/cfg"
@@ -777,6 +779,26 @@ elif [ "$CASE" = alttab-real ]; then
     if [ $keyfail = 0 ]; then echo "PASS $((CYCLES * 2)) real Alt+Tab switches: one activation each, the taskbar followed every time"; fi
     vkey m0   # a safety net (also after a failed switch): no modifier stays down in the compositor, whatever happened above
     touch $TW/quit $TW2/quit; sleep 1
+elif [ "$CASE" = minimize ]; then
+    TW=$OUT/fs-twowin; TW2=$OUT/fs-other; TW3=$OUT/fs-tool
+    vkey() { WAYLAND_DISPLAY=wayland-0 $TOOLS/vkey-client "$@"; }
+    # the program's answer replaces the question file, so it is gone for moments: read until there is a line (it can be empty)
+    keys_of() { local i v; touch $1/keystats; for i in $(seq 1 200); do IFS= read -r v < $1/keystats && break; sleep 0.05; done 2>/dev/null; rm -f $1/keystats; [ $i -lt 200 ] && echo "keys:${v%$'\r'}" || echo "no answer"; }
+    for round in $(seq 1 ${ROUNDS:-3}); do for sock in wex-shell-0 wayland-0; do for way in alone tool; do
+        rm -rf $TW $TW2 $TW3; mkdir -p $TW $TW2 $TW3; what="round $round, $sock, $way"
+        env WAYLAND_DISPLAY=wex-shell-0 ./wine "Z:$TWOWIN" "Z:$TW2" other >/dev/null 2>&1 & sleep 3
+        [ $way = alone ] || { env WAYLAND_DISPLAY=wex-shell-0 ./wine "Z:$TWOWIN" "Z:$TW3" other >/dev/null 2>&1 & sleep 3; touch $TW3/toolonly; sleep 1; }
+        env WAYLAND_DISPLAY=$sock ./wine "Z:$TWOWIN" "Z:$TW" >/dev/null 2>&1 & sleep 4
+        touch $TW/kill; sleep 1.5; touch $TW/second; sleep 1; was=$(ctl front)
+        touch $TW/min; sleep 1.5; now=$(ctl front)
+        a=$(keys_of $TW2); b=$(keys_of $TW); vkey d30 u30 s300; sleep 0.5; c=$(keys_of $TW2); d=$(keys_of $TW)
+        case "$was" in *'"fs-twowin second"'*) ;; *) RC=1; echo "FAIL $what: the program was not in front before ($was)"; now=;; esac
+        if [ -z "$now" ]; then :
+        elif [[ "$a$b$c$d" = *"no answer"* ]]; then RC=1; echo "FAIL $what: a program did not answer"
+        elif [[ "$now" = *'"fs-other second"'* && "$a" != "$c" && "$b" = "$d" ]]; then echo "PASS $what: the other program is in front and gets the key"
+        else RC=1; echo "FAIL $what: in front $now; other program $a -> $c, minimized one $b -> $d"; fi
+        touch $TW/quit $TW2/quit $TW3/quit; sleep 2
+    done; done; done
 elif [ "$CASE" = desk-click ]; then
     # a click on the desktop (the view takes the foreground) must leave the program windows above it: once activation raises a
     # window, the desktop view has to stay at the bottom (BINT-37)

@@ -182,6 +182,13 @@ int wmain( int argc, WCHAR **argv )
         if (take( dir, L"move" )) SetWindowPos( second, NULL, 150, 150, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE );   /* a pure move */
         if (take( dir, L"shrink" )) SetWindowPos( full, NULL, 200, 200, 300, 200, SWP_NOZORDER );
         if (take( dir, L"kill" )) DestroyWindow( full );
+        if (take( dir, L"min" )) ShowWindow( second, SW_MINIMIZE );
+        if (take( dir, L"toolonly" ))   /* only a tool window is left, above the other programs' windows: a minimize must pass it over */
+        {
+            ShowWindow( CreateWindowExW( WS_EX_TOOLWINDOW, L"fs_twowin", L"fs-tool", WS_POPUP | WS_CAPTION, 700, 100, 200, 150, NULL, NULL,
+                                         GetModuleHandleW( NULL ), NULL ), SW_SHOWNOACTIVATE );
+            DestroyWindow( second );
+        }
         if (take( dir, L"quit" )) alive = FALSE;
         /* wake up for messages as programs do: with a plain Sleep every exchange of a window switch took up to 50 ms (BINT-55) */
         MsgWaitForMultipleObjects( 0, NULL, FALSE, 50, QS_ALLINPUT );
