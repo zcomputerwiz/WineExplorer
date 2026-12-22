@@ -27,6 +27,9 @@
  * Rows from minimized (user32 msg.c test_ShowWindow, rows 40-42 and 44-46): the foreground window is minimized twice, then shown
  * with SW_SHOWMAXIMIZED or SW_RESTORE, with nothing or another program's window behind. For the last step the messages, the CBT
  * hook calls and the winevents (EVENT_SYSTEM_FOREGROUND among them) are logged in the order they come.
+ * Rows tool-window (only with --tool): a program with a main window and a tool window without an owner, and another program's
+ * window; the main window is minimized, hidden or destroyed, in the foreground and in a background thread, with and without
+ * WS_EX_APPWINDOW on the tool window, and with the tool window behind or in front of the other program's (BINT-53).
  * The probe creates all windows it acts on; of any other window it prints the class name only.
  *
  * Build it without a console (-mwindows): the console window of a console program is a window behind the test window, and
@@ -34,13 +37,14 @@
  * console minimized; each row lists the class of every visible window that is not the probe's.
  *   x86_64-w64-mingw32-gcc -O2 -mwindows -o minimize-probe.exe minimize-probe.c -luser32
  *
- * usage: minimize-probe.exe [--background | --from-minimized | --repeat-background-minimize] [logfile]
+ * usage: minimize-probe.exe [--background | --from-minimized | --repeat-background-minimize | --tool] [logfile]
  *              only the rows of that group. The last one, which is not part of the full run, repeats the background SW_MINIMIZE
  *              row 20 times as the first rows of the process and 20 times after four others (about 2 minutes)
+ *              --tool is not part of the full run either: 40 rows, about 3 minutes
  * A row that takes longer than 30 seconds, or a run longer than 5 minutes, ends the program with status 3; the last lines of the
  * log then say at which step it was and whether the thread was in a menu loop.
  *              (default minimize-probe.log, next to the program)
- * The helper program is this executable run as "minimize-probe.exe --bg ordinary|tool", which makes one window and waits.
+ * The helper program is this executable run as "minimize-probe.exe --bg ordinary|tool|between", which makes one window and waits.
  * Run it from a visible desktop session; do not touch the mouse or keyboard while it runs (about 90 seconds).
  */
 
@@ -175,7 +179,7 @@ static LRESULT CALLBACK proc( HWND hwnd, UINT msg, WPARAM wp, LPARAM lp )
 static const char * volatile step = "start";
 static volatile DWORD row_start;
 static DWORD main_thread;
-static HANDLE helper;
+static HANDLE helper, helper2;
 
 static void out_thread_info( const char *what, DWORD tid )
 {
@@ -200,6 +204,7 @@ static DWORD WINAPI time_limit( void *arg )
         out( "\n" );
         if (logf) fclose( logf );
         if (helper) TerminateProcess( helper, 0 );
+        if (helper2) TerminateProcess( helper2, 0 );
         ExitProcess( 3 );
     }
 }
@@ -608,13 +613,135 @@ static void background_row( enum bg_action action, const char *name, BOOL other_
     hook_count = 0;
 }
 
+/* A thread with a main window and a tool window without an owner, and another program's window: which one is next when the main
+ * window goes away. The z-order is main, other program, tool or main, tool, other program. */
+enum tool_action { TOOL_MINIMIZE, TOOL_HIDE, TOOL_HIDE_POS, TOOL_HIDE_POS_NOACTIVATE, TOOL_DESTROY, TOOL_ACTIONS };
+
+static const char * const tool_action_names[TOOL_ACTIONS] = { "ShowWindow SW_MINIMIZE", "ShowWindow SW_HIDE", "SetWindowPos SWP_HIDEWINDOW",
+                                                              "SetWindowPos SWP_HIDEWINDOW | SWP_NOACTIVATE", "DestroyWindow" };
+static HWND tool_between, tool_front;
+static BOOL tool_appwindow, tool_directly_behind;
+
+static void probe_z_order( const char *what )
+{
+    HWND h;
+    char c[64];
+
+    out( "  %-12s z-order from the top:", what );
+    for (h = GetTopWindow( 0 ); h; h = GetWindow( h, GW_HWNDNEXT ))
+        if (IsWindowVisible( h ) && GetClassNameA( h, c, sizeof(c) ) && !strcmp( c, "minprobe" )) out( " %s%s", title( h ), IsIconic( h ) ? " (minimized)" : "" );
+    out( "\n" );
+}
+
+static DWORD WINAPI tool_thread( void *arg )
+{
+    enum tool_action action = (INT_PTR)arg;
+    UINT flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE;
+    HWND tool, test;
+
+    tool = make_window( "own tool", WS_POPUP | WS_CAPTION | WS_VISIBLE, WS_EX_TOOLWINDOW | (tool_appwindow ? WS_EX_APPWINDOW : 0),
+                        NULL, 500, 150, 250, 200 );
+    test = make_window( "own main", WS_OVERLAPPEDWINDOW | WS_VISIBLE, 0, NULL, 120, 120, 500, 350 );
+    track[1] = tool;
+    track[2] = test;
+    track[3] = tool_between;
+    pump( 300 );
+    if (!tool_front) force_foreground( test );
+    SetEvent( bg_ready );
+    while (WaitForSingleObject( bg_go, 0 )) pump( 20 );
+    SetActiveWindow( test );
+    SetWindowPos( tool_directly_behind ? tool : tool_between, test, 0, 0, 0, 0, flags );
+    SetWindowPos( tool_directly_behind ? tool_between : tool, tool_directly_behind ? tool : tool_between, 0, 0, 0, 0, flags );
+    pump( 300 );
+    probe_z_order( "before" );
+    out( "  %-12s foreground %s | the thread's active %s | focus %s\n", "before", title( GetForegroundWindow() ), title( GetActiveWindow() ), title( GetFocus() ) );
+    if (GetForegroundWindow() != (tool_front ? tool_front : test)) out( "  NOTE: another window is the foreground window; the row is not valid\n" );
+    if (GetActiveWindow() != test) out( "  NOTE: the main window is not its thread's active window; the row is not valid\n" );
+    msg_logging = TRUE;
+    switch (action)
+    {
+    case TOOL_MINIMIZE: ShowWindow( test, SW_MINIMIZE ); break;
+    case TOOL_HIDE: ShowWindow( test, SW_HIDE ); break;
+    case TOOL_HIDE_POS: SetWindowPos( test, 0, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_HIDEWINDOW ); break;
+    case TOOL_HIDE_POS_NOACTIVATE: SetWindowPos( test, 0, 0, 0, 0, 0, flags | SWP_NOZORDER | SWP_HIDEWINDOW ); break;
+    default: DestroyWindow( test ); break;
+    }
+    out( "  %-12s foreground %s | the thread's active %s | focus %s\n", "on return", title( GetForegroundWindow() ), title( GetActiveWindow() ), title( GetFocus() ) );
+    pump( 500 );
+    msg_logging = FALSE;
+    out( "  %-12s foreground %s | the thread's active %s | focus %s\n", "500 ms later", title( GetForegroundWindow() ), title( GetActiveWindow() ), title( GetFocus() ) );
+    probe_z_order( "500 ms later" );
+    dump_messages();
+    if (IsWindow( test )) DestroyWindow( test );
+    DestroyWindow( tool );
+    SetEvent( bg_done );
+    return 0;
+}
+
+static HWND wait_for_helper( const char *name )
+{
+    HWND hwnd = 0;
+    int i;
+
+    for (i = 0; i < 750 && !(hwnd = FindWindowA( "minprobe", name )); i++) pump( 20 );
+    if (!hwnd) out( "  NOTE: the other program made no window in 15 s; the row is not valid\n" );
+    return hwnd;
+}
+
+static void end_helper( PROCESS_INFORMATION *pi )
+{
+    if (!pi->hProcess) return;
+    TerminateProcess( pi->hProcess, 0 );
+    WaitForSingleObject( pi->hProcess, 2000 );
+    CloseHandle( pi->hProcess );
+    CloseHandle( pi->hThread );
+}
+
+static void tool_row( enum tool_action action, BOOL background, BOOL appwindow, BOOL directly_behind )
+{
+    PROCESS_INFORMATION between, front = { 0 };
+    HANDLE thread;
+
+    row_start = GetTickCount();
+    step = "making the windows";
+    out( "\n== tool-window: %s of the main window, %s; the tool window %s WS_EX_APPWINDOW, %s\n", tool_action_names[action],
+         background ? "in a thread that is not the foreground one" : "in the foreground", appwindow ? "with" : "without",
+         directly_behind ? "directly behind the main window" : "behind another program's window" );
+    tool_appwindow = appwindow;
+    tool_directly_behind = directly_behind;
+    between = spawn_bg( "between" );
+    helper2 = between.hProcess;
+    tool_between = wait_for_helper( "probe bg between" );
+    if (background) front = spawn_bg( "ordinary" );
+    tool_front = background ? wait_for_helper( "probe bg ordinary" ) : 0;
+    pump( 300 );
+    bg_ready = CreateEventW( NULL, TRUE, FALSE, NULL );
+    bg_go = CreateEventW( NULL, TRUE, FALSE, NULL );
+    bg_done = CreateEventW( NULL, TRUE, FALSE, NULL );
+    thread = CreateThread( NULL, 0, tool_thread, (void *)(INT_PTR)action, 0, NULL );
+    while (WaitForSingleObject( bg_ready, 0 )) pump( 20 );
+    if (tool_front) force_foreground( tool_front );
+    step = "waiting for the thread's action";
+    SetEvent( bg_go );
+    while (WaitForSingleObject( bg_done, 0 )) pump( 20 );
+    while (WaitForSingleObject( thread, 0 )) pump( 20 );
+    CloseHandle( thread );
+    CloseHandle( bg_ready ); CloseHandle( bg_go ); CloseHandle( bg_done );
+    helper = helper2 = NULL;
+    end_helper( &front );
+    end_helper( &between );
+    memset( track, 0, sizeof(track) );
+    pump( 200 );
+    hook_count = 0;
+}
+
 int main( int argc, char **argv )
 {
     WNDCLASSW wc = { 0 };
     typedef BOOL (WINAPI *register_fn)( HWND );
     register_fn register_shell_hook;
     const char *logname = "minimize-probe.log";
-    BOOL background_only = FALSE, from_minimized_only = FALSE, repeat_only = FALSE;
+    BOOL background_only = FALSE, from_minimized_only = FALSE, repeat_only = FALSE, tool_only = FALSE;
     int i;
 
     wc.lpfnWndProc = proc;
@@ -627,7 +754,7 @@ int main( int argc, char **argv )
     {
         BOOL tool = !strcmp( argv[2], "tool" );
         MSG msg;
-        make_window( tool ? "probe bg tool" : "probe bg ordinary", tool ? WS_POPUP | WS_CAPTION | WS_VISIBLE : WS_OVERLAPPEDWINDOW | WS_VISIBLE,
+        make_window( tool ? "probe bg tool" : !strcmp( argv[2], "between" ) ? "probe bg between" : "probe bg ordinary", tool ? WS_POPUP | WS_CAPTION | WS_VISIBLE : WS_OVERLAPPEDWINDOW | WS_VISIBLE,
                      tool ? WS_EX_TOOLWINDOW : 0, NULL, 300, 200, 500, 350 );
         while (GetMessageW( &msg, NULL, 0, 0 ) > 0) { TranslateMessage( &msg ); DispatchMessageW( &msg ); }
         return 0;
@@ -647,6 +774,12 @@ int main( int argc, char **argv )
     else if (argc >= 2 && !strcmp( argv[1], "--repeat-background-minimize" ))
     {
         repeat_only = TRUE;
+        argv++;
+        argc--;
+    }
+    else if (argc >= 2 && !strcmp( argv[1], "--tool" ))
+    {
+        tool_only = TRUE;
         argv++;
         argc--;
     }
@@ -678,6 +811,11 @@ int main( int argc, char **argv )
             }
             background_row( BG_MINIMIZE, "minimizes its active window (ShowWindow SW_MINIMIZE)", i & 1 );
         }
+        goto done;
+    }
+    if (tool_only)
+    {
+        for (i = 0; i < TOOL_ACTIONS * 8; i++) tool_row( i / 8, i & 1, !!(i & 2), !!(i & 4) );
         goto done;
     }
     if (background_only) goto background;
