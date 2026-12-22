@@ -78,9 +78,39 @@ sockets belong to one process.
 Changing the environment instead was considered. The shell can't give `wex-shell-0` to a Linux program: it would lose its
 frame. A wrapper around `wine` misses programs that are started in other ways.
 
-**Rights:** nothing new. The private socket is open to every process of the user that can reach the runtime directory, and
-Start menu programs already use it. A sandbox that hides the socket falls under step 4. It does mean more programs on the
-private protocol, so a program that misuses it has more reach than on `wayland-0`.
+**Rights: who may connect is the same as for `wayland-0`; what a client may do there is not.**
+
+- Owner and mode are the same for both sockets (measured): the user's own, the mode set by the umask (755 at 022, 700 at
+  077), in the runtime directory, which is 700.
+- Another user is refused on both, also with a runtime directory of 755 at umask 022. Only a 755 directory together with
+  umask 000 lets another user in, and then on both (measured).
+- A sandbox with a security context gets a socket of its own name, so the driver doesn't look for the private one. A sandbox
+  that hides the private socket falls under step 4 (from reading).
+- A Windows program with limited rights is the same Unix user, so it can connect to either, as today (from reading).
+- A client of the private socket may also use the shell's protocols: layers, session lock, outputs, gamma, other programs'
+  windows, workspaces (from reading). Every program of the user could already connect there, and Start menu programs do. The
+  change moves more programs there, so one that misuses it has more reach than on `wayland-0`.
+
+**What a program on the private socket could do to others** (from reading wexcomp ab76788c; no condition for the first step,
+because Start menu programs can do it today):
+
+| Request | Harm | Check? |
+|---|---|---|
+| `ext_session_lock_manager_v1` | locks the session with a screen of its own: a false password prompt, or no way back | **yes**: the shell only |
+| `set_shell_keys`, `hold_keyboard` | the last caller replaces the shell's list: Alt+Tab and the Windows key are gone, and it can keep every key typed into a Linux program | **yes**: the shell only, or at least no second caller while the first is connected |
+| `zwlr_layer_shell_v1` | a surface over everything that takes the keyboard | **yes**: the shell only, once it is known that no driver path for ordinary programs needs it |
+| `set_peek`, `set_thumbnails` | hides the other windows; replaces the taskbar's previews. The picture is drawn by the compositor, the caller can't read it | useful: the shell only; an annoyance, no loss |
+| `set_effects` | changes the look of a window whose handle it knows | no: harmless |
+| `activate`, `set_foreign_focus`, `capture_foreign_pointer` | takes the keyboard or the pointer without being asked | not here: the driver needs `activate` for its own windows; whether a program may come to the front is Wine's decision |
+| `associate_foreign`, `commit_foreign`, `configure_foreign`, `resize_foreign` | moves and resizes a Linux program's window that has no frame yet | no: a program may move other windows on XP too |
+| `zwlr_foreign_toplevel_manager_v1`, workspaces | activates, minimizes or closes other windows | no: the same on XP |
+| output, power and gamma management | changes the resolution, turns a monitor off | no: the same on XP |
+
+Reading the screen, the window list and the clipboard, and sending keys and clicks through virtual devices, are open on
+**both** sockets, on purpose (`protocol_is_shell_only` in wexcomp). The private socket adds nothing there.
+
+A check needs a way to know the shell, which the socket's name no longer gives. One way: the session script starts the shell
+on a connection of its own (`WAYLAND_SOCKET`), and only that client gets the requests marked "yes". Not designed further.
 
 ## Which programs still get two windows
 
@@ -88,11 +118,11 @@ private protocol, so a program that misuses it has more reach than on `wayland-0
 |---|---|---|
 | from another prefix, or Proton | another Wine server, another registry | one frame in our session; its own window is unknown to our shell, so there is no second button |
 | of another user, or elevated | an elevated program gets a checked `WAYLAND_DISPLAY`; whether it shares the Wine server and the user's key is not checked | as today, until the test below says otherwise |
-| started before the shell | nothing is published yet | two windows, as today, until it is restarted |
+| started before the shell | nothing is published yet | not reached in a session: with a program running first in a fresh Wine server the shell doesn't start at all (measured, BINT-52); the session script stops Wine before it starts the shell |
 | still running after a shell restart | keeps the socket it has | no change: the private ones stay private |
 
-The first row differs from BINT-44's text, which names another prefix as a source of two windows. From reading, its own window
-lives on another Wine server and can't be in our taskbar. To be tested, and the row corrected if so.
+The first row is measured for another prefix: no window of its own in our session, one frame. An elevated program on the
+ordinary socket has its own window and a frame, as today (measured).
 
 ## What the frame has been hiding
 
