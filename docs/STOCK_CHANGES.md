@@ -11566,10 +11566,10 @@ D1), d6e0ab75 (a user's server answers too), 282d89d5 (comment). Design: [SID_TO
   and `user32:monitor` (60) give the same counts with and without the change, on x86_64 and i386, in this lab.
 ## msi: deferred custom actions without impersonation run as SYSTEM in session 0 (B108, 2026-11-26)
 
-Wine `claude/msi-system-host-r2` (six commits on batch 1258's Wine 5a46445f; first built on d4f070ee as
+Wine `claude/msi-system-host-r2` (seven commits on batch 1258's Wine 5a46445f; first built on d4f070ee as
 `claude/msi-noimpersonate-system` 20f95d63). Design: `MSI_NOIMPERSONATE_SYSTEM.md`, option B with
-the draft 4 corrections. A deferred action with `msidbCustomActionTypeNoImpersonate` of an elevated (full token)
-per-machine install (`package->Context` is the machine) runs as SYSTEM in session 0 when the session 0 service
+the draft 4 corrections. A deferred action with `msidbCustomActionTypeNoImpersonate` of an elevated
+administrator's per-machine install (a full token, or an unfiltered administrator's) (`package->Context` is the machine) runs as SYSTEM in session 0 when the session 0 service
 `wexmsiserver` is there. Only without session 0 (a plain prefix, development mode) does it run as the installing user, as
 before (the WARN stays for that case); a stopped service, a refusal or a dead host fails the action. A rollback gets one
 new host per architecture after its host died. An install that is SYSTEM already runs its actions itself.
