@@ -6,7 +6,7 @@ Convention for experimental items: work that is complete and tested but has no c
 process may set it before then. One helper parses it: `__wine_experimental_enabled(name)` in `include/wine/experimental.h`. Each
 experimental entry below names its feature.
 
-## crypt32, ntdll, server: CryptProtectData keys held by the server, per SID and for the machine (BXSRV-12 step 1, Wine branch `claude/bxsrv12-step1` 1bec049d, abcaf7a8, 32096668 and 5ef54e2b, 2026-12-21)
+## crypt32, ntdll, server: CryptProtectData keys held by the server, per SID and for the machine (BXSRV-12 step 1, Wine branch `claude/bxsrv12-step1` 1bec049d, abcaf7a8, 32096668, 5ef54e2b and 2ac4297f, 2026-12-21)
 
 * `dlls/crypt32/protectdata.c`: new blobs are format v2 (`docs/DPAPI_SECRETS.md` 4.4). The key comes from the server
   (`NtWexGetProtectKey`); the data is AES-256-CBC with an encrypt-then-MAC HMAC-SHA-512 over the whole serialized blob,
