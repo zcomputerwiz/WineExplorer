@@ -1425,17 +1425,19 @@ phase_startrec() {   # Startup and Recovery (sysdm.cpl, work order D5): see the 
     close_window esc '^Startup and Recovery$'
     close_window esc '^System Properties$'
     subresult refused startrec_refused
-    # as root: a 5-second menu, a 7-second countdown, Automatically restart off, and a kernel option
+    # as root: a 20-second menu, a 7-second countdown, Automatically restart off, and a kernel option. Not 5 seconds:
+    # the check looks at the screen every 3 seconds at best (two OCR runs and a pause), and on a loaded host a menu of
+    # 5 seconds can come and go between two looks (B305, batch 1258)
     as_root 'id -u' | grep -qx 0 || fail "sudo does not work for $USER_NAME"
     # from here until startrec_restore the phase's own changes are on the disk: a failure in between leaves them to
     # the main loop, which puts them back on the stopped disk before comparing /etc
     printf 'saved=%s crashdir=%s\n' "$saved" "$crashdir" > "$OUT/startrec-restore"
-    boot1_call "Apply ububb 5 true 7 false false"
+    boot1_call "Apply ububb 20 true 7 false false"
     raw=$(boot1_call "SetOptions sb '$options wextest.d5=1' false")
     out=$(grep '^bu ' <<<"$raw" | tail -n 1)
     echo "  options published: $out"
     case "$out" in "bu true "[1-9]*) ;; *) fail "the kernel option was not published: ${out:-no answer (${raw:-nothing was printed})}" ;; esac
-    expect_settings MenuTimeout=5 RecoveryTimeout=7 AutoRestart=False
+    expect_settings MenuTimeout=20 RecoveryTimeout=7 AutoRestart=False
     out=$(gsh 'echo files: $(grep -h ^recovery_timeout= /etc/wineexplorer/boot.conf) panic=$(cat /proc/sys/kernel/panic) $(grep -h ^CrashAction= /etc/systemd/system.conf.d/90-wineexplorer-recovery.conf)' \
         | grep '^files:' | tail -n 1)
     echo "  $out"
@@ -1443,7 +1445,7 @@ phase_startrec() {   # Startup and Recovery (sysdm.cpl, work order D5): see the 
     subresult panic-waits startrec_panic_waits
     "${V[@]}" stop "$TEST" >/dev/null 2>&1
     wait_off 60 || fail "the VM did not power off"
-    # the next start: the loader's menu without a key, then the default after five seconds, with the option
+    # the next start: the loader's menu without a key, then the default after 20 seconds, with the option
     menu_before   # a copy of the variable store (UEFI), for the capture of a menu that does not show
     start_vm
     subresult menu-timeout startrec_menu_shows

@@ -1764,13 +1764,13 @@ class TestSessionAndGreeter(unittest.TestCase):
             self.assertRegex(body, rf"subresult {name} startrec_")
         self.assertIn("needs password dialog && subresult password startrec_password", body)
         self.assertTrue(body.rstrip().endswith("subresults_end"))
-        for change in ("boot1_call \"Apply ububb 5 true 7 false false\"", "boot1_call \"Apply ububb 0 true 30 true false\"",
+        for change in ("boot1_call \"Apply ububb 20 true 7 false false\"", "boot1_call \"Apply ububb 0 true 30 true false\"",
                        "startrec_restore ||", "> \"$OUT/startrec-restore\""):
             line = next(l for l in body.splitlines() if change in l)
             self.assertNotIn("subresult", line)
         # the phase's changes are recorded before the first one; a failure before their restoration leaves them to
         # the main loop, which puts them back on the stopped disk before /etc is compared (batch b1124a)
-        self.assertLess(body.index("> \"$OUT/startrec-restore\""), body.index("Apply ububb 5 true 7 false false"))
+        self.assertLess(body.index("> \"$OUT/startrec-restore\""), body.index("Apply ububb 20 true 7 false false"))
         loop = vm[vm.index("for PHASE in \"${PHASES[@]}\"; do"):]
         self.assertLess(loop.index("[ -f \"$OUT/startrec-restore\" ]"), loop.index("snapshot \"$OUT/after-$PHASE.txt\""))
         # a file that cannot be read on the stopped disk is reported as that, not as a change
