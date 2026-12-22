@@ -38,7 +38,6 @@
 #include "taskbar_props.h"
 #include "linux_windows.h"
 #include "module.h"
-extern void tray_shell_hook(WPARAM code, HWND hwnd);   /* systray.c */
 
 
 #define TASKBAND_CLASS L"MSTaskListWClass"
@@ -781,10 +780,7 @@ static void show_group_menu(HWND hwnd, TASK_ITEM *group, POINT pt)
 static LRESULT CALLBACK taskband_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
 {
     if (msg && msg == g_taskband.shell_hook_msg)
-    {
-        tray_shell_hook(wparam, (HWND)lparam);   /* the taskbar's full-screen rule (BINT-37) */
         return taskband_handle_shell_hook(wparam, lparam);
-    }
 
     switch (msg)
     {
