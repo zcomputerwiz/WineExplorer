@@ -2,9 +2,9 @@
 
 # Files that an elevated program makes belong to Administrators (BXSRV-25)
 
-Status, 2026-12-22: step 1 is done; step 2 is built on `claude/bxsrv25-step2` and read by the Session 0 reviewer, whose final GO
-waits for the logons on an installed machine. Steps 3 to 5 are not built. The Orchestrator agrees with draft 2; Q1 is with
-the owner. The MSI host's batch (B108) waits for this.
+Status, 2026-12-22: steps 1 and 2 are done (step 2 has the Session 0 reviewer's final GO). Step 3 is built on
+`claude/bxsrv25-step3`, with Q1 (`C:\ProgramData` as on Windows) as commits of its own; its run on an installed disk and the review are
+to come. Steps 4 and 5 are not built. The MSI host's batch (B108) waits for this.
 
 ## 1. The problem
 
@@ -356,7 +356,9 @@ in one batch with it.
   user's uid.
 - **T7,** the owner as programs see it: Administrators.
 - **T8,** session 0 refuses a server without the saved uid; a program started by the server has none.
-- **T9,** the time for 20,000 files, before and after.
+- **T9,** the time for 20,000 files in 200 folders with their times, by an elevated program: 5.0 s on step 2, 6.0 s on step 3 (six rounds
+  each, 4.97 to 5.08 and 5.90 to 6.05 s, on a quiet machine): 0.05 ms more for each file. A part of it is the request to the server
+  for the times (C1), which the program can no longer set itself.
 - **T10,** plain Wine and `WEX_ELEVATION=0`: unchanged.
 - **T11,** `C:\ProgramData`: a standard user makes files and folders in it and in an elevated program's folder; a limited program
   of another user reads them and can neither change nor remove them, nor what the elevated program made; it cannot make anything in
