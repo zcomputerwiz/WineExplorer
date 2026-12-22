@@ -8277,7 +8277,7 @@ if section s0_dpapi; then set +e; ( section_enter
 # NTE_BAD_KEY_STATE, an identification token ERROR_ENCRYPTION_FAILED (protect) and ERROR_ACCESS_DENIED (unprotect).
 for b in 64 32; do
     CC=x86_64-w64-mingw32-gcc; [ $b = 64 ] || CC=i686-w64-mingw32-gcc
-    $CC -O2 -Wall -o "$ROOT/probes/dpapi$b.exe" "$SRC/scripts/bxsrv12-dpapi-probe.c" -lcrypt32 -ladvapi32 -lwtsapi32 ||
+    $CC -O2 -Wall -o "$ROOT/probes/dpapi$b.exe" "$SRC/scripts/bxsrv12-dpapi-probe.c" -lcrypt32 -ladvapi32 -lwtsapi32 -lsecur32 ||
         fail "s0_dpapi: cannot build the probe ($b)"
 done
 DPD="$M/drive_c/ProgramData/wexdpapi"
@@ -8386,7 +8386,7 @@ if section s0_dpapi_logon; then set +e; ( section_enter
 # files are in a mount namespace of each logon's own. The passwords are random and never printed; the account's shadow
 # entry is put back at the end.
 command -v pamtester >/dev/null && [ -f /usr/include/sodium.h ] || { echo "SKIP: s0_dpapi_logon needs pamtester and libsodium-dev"; exit 0; }
-$(command -v x86_64-w64-mingw32-gcc) -O2 -Wall -o "$ROOT/probes/dpapi64.exe" "$SRC/scripts/bxsrv12-dpapi-probe.c" -lcrypt32 -ladvapi32 -lwtsapi32 ||
+$(command -v x86_64-w64-mingw32-gcc) -O2 -Wall -o "$ROOT/probes/dpapi64.exe" "$SRC/scripts/bxsrv12-dpapi-probe.c" -lcrypt32 -ladvapi32 -lwtsapi32 -lsecur32 ||
     fail "s0_dpapi_logon: cannot build the probe"
 DPD="$M/drive_c/ProgramData/wexdpapi"; mkdir -p "$DPD" && cp "$ROOT/probes/dpapi64.exe" "$DPD/" && chmod 755 "$DPD" "$DPD/dpapi64.exe" || fail "s0_dpapi_logon: the probe's place"
 PWD_DIR="$ROOT/pamwex"; rm -rf "$PWD_DIR"; cp -r "$SRC/src/pam_wexprotect" "$PWD_DIR" && chmod 755 "$PWD_DIR" &&
@@ -8419,16 +8419,28 @@ pl_logon "$PA"; pl_is dpl_the_second_logon_leaves_the_password_only '^record=0 o
 pl_is dpl_an_older_blob_opens_with_the_key_from_the_logon '^unprot=0x0 match=1$' "$(dpl_user unprot "$U0")"
 U1="$(dp_blob "$(dpl_user prot user)")"; [ -n "$U1" ] || plfail "s0_dpapi_logon: no blob after a logon"
 KU="$(dpl_user userkeyset make | sed -n 's/.* pub=//p')"; [ -n "$KU" ] || plfail "s0_dpapi_logon: no user key set"
+# rsaenh stores a new key pair when it is made, not when the key set is closed: a program that crashes keeps its key
+dpl_user newkeyset del >/dev/null; KL="$(dpl_user newkeyset lose | sed -n 's/.* pub=//p')"
+[ -n "$KL" ] && [ "$(dpl_user newkeyset show | sed -n 's/.* pub=//p')" = "$KL" ] || plfail dpl_a_new_key_is_stored_at_once
+ok dpl_a_new_key_is_stored_at_once
+dpl_user newkeyset del >/dev/null
+pl_is dpl_schannel_uses_a_stored_key '^credentials=0x0$' "$(dpl_user credentials make >/dev/null; dpl_user credentials use)"
 
 # after the logoff step the keys are closed: Windows' errors (measurements 4 and 8), and a stored key pair stays
 pl_logoff
 pl_is dpl_closed_keys_protect_nothing '^prot=0x5$' "$(dpl_user prot user)"
 pl_is dpl_closed_keys_unprotect_nothing '^unprot=0x8009000b$' "$(dpl_user unprot "$U1")"
 pl_is dpl_a_closed_user_key_is_not_replaced '^acquire=0x0 get=0x8009000b gen=0x8009000b$' "$(dpl_user userkeyset use)"
+# a new key that cannot be stored: the program is told, and no key is there afterwards that nobody can open
+pl_is dpl_a_key_that_cannot_be_stored_is_not_made '^acquire=0x0 gen=0x5$' "$(dpl_user newkeyset make)"
+pl_is dpl_schannel_ends_cleanly_with_a_closed_key '^credentials=0x8009[0-9a-f]{4}$' "$(dpl_user credentials public)"
 pl_logon "$PA"
 pl_is dpl_the_next_logon_opens_them_again '^unprot=0x0 match=1$' "$(dpl_user unprot "$U1")"
 [ "$(dpl_user userkeyset show | sed -n 's/.* pub=//p')" = "$KU" ] || plfail dpl_the_user_key_is_still_there
 ok dpl_the_user_key_is_still_there
+pl_is dpl_and_no_key_that_was_not_stored '^acquire=0x0 get=0x8009000d$' "$(dpl_user newkeyset show)"
+dpl_user newkeyset del >/dev/null
+pl_is dpl_schannel_works_again '^credentials=0x0$' "$(dpl_user credentials use)"
 
 # an administrator's reset, and the old password back (measurements 8 and 9)
 pl_logoff; pl_set "$PB"; pl_logon "$PB"

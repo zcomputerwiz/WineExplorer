@@ -15,9 +15,16 @@
  *   impprot NAME QOS                   ask the server to protect as this client; QOS none, identification or
  *                                      impersonation; prints prot=0xERR and blob=HEX as prot
  *   impunprot NAME QOS HEX             ask the server to unprotect HEX as this client; prints unprot= as unprot
+ *   keyset|userkeyset|newkeyset OP     a key set of the probe's own, the machine's, the user's, and another of the user's;
+ *                                      OP: make, use, show, del, or lose (make a key and end at once, as a crash)
+ *   credentials make|use               a certificate of the probe's own with a key pair in the user's store; use it for
+ *                                      schannel (AcquireCredentialsHandle); prints credentials=0xSTATUS
  */
+#define SECURITY_WIN32
 #include <windows.h>
 #include <wincrypt.h>
+#include <security.h>
+#include <schannel.h>
 #include <winternl.h>
 #include <wtsapi32.h>
 #include <stdio.h>
@@ -237,9 +244,8 @@ static int impcall(const char *name, const char *qos, const char *hex)
 
 /* a key set of the probe's own, the machine's or the user's: "make" it, "use" it as programs do (no key: generate one),
  * "show" its public key, "del" it */
-static int keyset(const char *op, DWORD where)
+static int keyset(const char *op, DWORD where, const char *name)
 {
-    static const char name[] = "wex dpapi probe";
     BYTE pub[1024];
     DWORD size = sizeof(pub);
     HCRYPTPROV prov;
@@ -247,11 +253,11 @@ static int keyset(const char *op, DWORD where)
     BOOL ret;
 
     ret = CryptAcquireContextA(&prov, name, MS_ENHANCED_PROV_A, PROV_RSA_FULL, where |
-                               (!strcmp(op, "make") ? CRYPT_NEWKEYSET : !strcmp(op, "del") ? CRYPT_DELETEKEYSET : 0));
+                               (!strcmp(op, "make") || !strcmp(op, "lose") ? CRYPT_NEWKEYSET : !strcmp(op, "del") ? CRYPT_DELETEKEYSET : 0));
     printf("acquire=0x%lx", ret ? 0 : GetLastError());
     if (ret && strcmp(op, "del"))
     {
-        if (!strcmp(op, "make")) ret = FALSE;
+        if (!strcmp(op, "make") || !strcmp(op, "lose")) ret = FALSE;
         else
         {
             ret = CryptGetUserKey(prov, AT_SIGNATURE, &key);
@@ -263,10 +269,63 @@ static int keyset(const char *op, DWORD where)
             printf(" gen=0x%lx", ret ? 0 : GetLastError());
         }
         if (ret && CryptExportKey(key, 0, PUBLICKEYBLOB, 0, pub, &size)) print_hex("pub", pub, size);
+        if (!strcmp(op, "lose"))
+        {
+            printf("\n");
+            fflush(stdout);
+            TerminateProcess(GetCurrentProcess(), 0);  /* the key set is never closed */
+        }
         if (ret) CryptDestroyKey(key);
         CryptReleaseContext(prov, 0);
     }
     printf("\n");
+    return 0;
+}
+
+/* a self-signed certificate whose key pair is in the user's store, and schannel credentials with it */
+static int credentials(const char *op)
+{
+    static WCHAR container[] = L"wex dpapi probe tls", subject[] = L"CN=wex dpapi probe";
+    CRYPT_KEY_PROV_INFO info = { container, NULL, PROV_RSA_FULL, 0, 0, NULL, AT_KEYEXCHANGE };
+    CRYPT_ALGORITHM_IDENTIFIER alg = { (char *)szOID_RSA_SHA256RSA };
+    SCHANNEL_CRED cred = { SCHANNEL_CRED_VERSION };
+    const CERT_CONTEXT *cert;
+    CERT_NAME_BLOB name;
+    BYTE encoded[256];
+    CredHandle handle;
+    HCRYPTPROV prov;
+    HCRYPTKEY key;
+    SECURITY_STATUS status;
+
+    if (!strcmp(op, "make"))
+    {
+        CryptAcquireContextW(&prov, container, NULL, PROV_RSA_FULL, CRYPT_DELETEKEYSET);
+        if (!CryptAcquireContextW(&prov, container, NULL, PROV_RSA_FULL, CRYPT_NEWKEYSET) ||
+            !CryptGenKey(prov, AT_KEYEXCHANGE, 2048 << 16, &key))
+        {
+            printf("FAIL key set 0x%lx\n", GetLastError());
+            return 1;
+        }
+        CryptDestroyKey(key);
+        CryptReleaseContext(prov, 0);
+        printf("made=1\n");
+        return 0;
+    }
+    /* the certificate is only a public one that names the container: made anew without its key */
+    name.cbData = sizeof(encoded);
+    name.pbData = encoded;
+    if (!CertStrToNameW(X509_ASN_ENCODING, subject, CERT_X500_NAME_STR, NULL, encoded, &name.cbData, NULL) ||
+        !(cert = CertCreateSelfSignCertificate(0, &name, !strcmp(op, "public") ? CERT_CREATE_SELFSIGN_NO_SIGN : 0, &info, &alg, NULL, NULL, NULL)))
+    {
+        printf("certificate=0x%lx\n", GetLastError());
+        return 0;
+    }
+    cred.cCreds = 1;
+    cred.paCred = &cert;
+    status = AcquireCredentialsHandleW(NULL, (WCHAR *)UNISP_NAME_W, SECPKG_CRED_INBOUND, NULL, &cred, NULL, NULL, &handle, NULL);
+    printf("credentials=0x%lx\n", status);
+    if (!status) FreeCredentialsHandle(&handle);
+    CertFreeCertificateContext(cert);
     return 0;
 }
 
@@ -441,8 +500,10 @@ int main(int argc, char **argv)
         return 0;
     }
     if (!strcmp(mode, "tokens") && argc == 2) return tokens();
-    if (!strcmp(mode, "keyset") && argc == 3) return keyset(argv[2], CRYPT_MACHINE_KEYSET);
-    if (!strcmp(mode, "userkeyset") && argc == 3) return keyset(argv[2], 0);
+    if (!strcmp(mode, "keyset") && argc == 3) return keyset(argv[2], CRYPT_MACHINE_KEYSET, "wex dpapi probe");
+    if (!strcmp(mode, "userkeyset") && argc == 3) return keyset(argv[2], 0, "wex dpapi probe");
+    if (!strcmp(mode, "newkeyset") && argc == 3) return keyset(argv[2], 0, "wex dpapi probe 2");
+    if (!strcmp(mode, "credentials") && argc == 3) return credentials(argv[2]);
     if (!strcmp(mode, "held") && argc == 4) return held(argv[2], atoi(argv[3]));
     if (!strcmp(mode, "impserve") && argc == 4) return impserve(argv[2], atoi(argv[3]));
     if (!strcmp(mode, "impprot") && argc == 4) return impcall(argv[2], argv[3], NULL);

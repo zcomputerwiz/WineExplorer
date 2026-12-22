@@ -400,6 +400,39 @@ static void test_blank_with_history(void)
     ok( !n, "%d secrets are still in the file in the clear", n );
 }
 
+/* a record that opens by a file protector of its own, and an older one that is linked to it and not to the current one (a
+ * logon whose write was dropped leaves such a file): a blank password keeps both open */
+static void test_blank_with_a_link_to_an_older_record(void)
+{
+    uint8_t first[16], third[16], secret[32], *data;
+    size_t size;
+    uint32_t i;
+    int fd;
+
+    fresh();
+    shadow( "$y$one" ); logon( "alpha" ); logon( "alpha" );
+    memcpy( first, file.records[0].id, 16 );
+    shadow( "$y$two" ); logon( "beta" );
+    shadow( "$y$three" ); logon( "alpha" );
+    memcpy( third, file.records[0].id, 16 );
+    for (i = 0; i < (uint32_t)key_count; i++) if (!memcmp( keys[i].id, third, 16 )) memcpy( secret, keys[i].secret, 32 );
+    shadow( "$y$four" ); logon( "epsilon" );
+    ok( key_count == 1 && !has_key( first ) && !has_key( third ), "a reset closes both" );
+
+    for (i = 0; i < file.count && memcmp( file.records[i].id, third, 16 ); i++) ;
+    ok( i < file.count && !wexprot_add_protector( &file.records[i], WEXPROT_FILE, WEXPROT_ACTIVE, secret, 32 ), "no file protector" );
+    wexprot_write( &file, &data, &size );
+    fd = openat( dir_fd, name, O_WRONLY | O_TRUNC );
+    ok( write( fd, data, size ) == (ssize_t)size, "cannot write" );
+    close( fd );
+    wexprot_free_data( data, size );
+    load();
+    ok( file_opens( third ) && !file_opens( first ), "the file is not as this case needs it" );
+
+    change( "epsilon", "" );
+    ok( file_opens( first ) && file_opens( third ), "a record linked to an older one that is open stayed closed" );
+}
+
 static void test_changed_between_auth_and_session(void)
 {
     /* the record is made with a password that is no longer the account's; the file protector heals it */
@@ -644,6 +677,7 @@ int main( int argc, char **argv )
     test_reset();
     test_history_stays_open();
     test_blank_with_history();
+    test_blank_with_a_link_to_an_older_record();
     test_changed_between_auth_and_session();
     test_kept();
     test_server_first();

@@ -623,7 +623,9 @@ static void open_history_without_password( struct work *w )
         progress = 0;
         for (i = 1; i < w->file.count; i++)
         {
-            if (w->opened[i].yes || !follow_link( w, i )) continue;
+            if (w->opened[i].yes) continue;
+            /* one that opens by a file protector of its own counts too: another may be linked to it */
+            if (!follow_link( w, i ) && open_from_file( &w->file.records[i], w->opened[i].secret )) continue;
             w->opened[i].yes = progress = 1;
             if (open_from_file( &w->file.records[i], secret ))
                 wexprot_add_protector( &w->file.records[i], WEXPROT_FILE, WEXPROT_ACTIVE, w->opened[i].secret, WEXPROT_SECRET_SIZE );
