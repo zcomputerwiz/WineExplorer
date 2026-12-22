@@ -1,0 +1,359 @@
+minimize probe; windows build: shell hook message 49192
+
+== ended: TerminateProcess; a full-screen window, in front; left is another program's window
+  visible windows that are not the probe's, from the top: DummyDWMListenerWindow, DummyDWMListenerWindow, DummyDWMListenerWindow, Shell_TrayWnd, Progman
+  before       z-order from the top: 00000000000301aa "probe victim" 000000000002029c "probe bg between"
+  before       foreground 00000000000301aa "probe victim", taskbar not topmost
+        0.1 ms foreground 00000000000301aa "probe victim"
+        0.2 ms taskbar not topmost
+       17.8 ms foreground 000000000001009a (not ours) [Shell_TrayWnd]
+       21.5 ms taskbar topmost
+       21.8 ms winevent EVENT_OBJECT_HIDE of the victim's window
+       22.1 ms winevent EVENT_OBJECT_DESTROY of the victim's window
+       22.3 ms winevent EVENT_SYSTEM_FOREGROUND 000000000001009a (not ours) [Shell_TrayWnd]
+      16 ms (tick) shell hook 0x2 00000000000301aa (destroyed)
+      16 ms (tick) shell hook 0x36 00000000000301aa (destroyed)
+      16 ms (tick) shell hook 0x8004 0
+  1.5 s later  victim's window is gone, its process has ended
+  1.5 s later  z-order from the top: 000000000002029c "probe bg between"
+  after a key  foreground 000000000001009a (not ours) [Shell_TrayWnd]
+    the window "between" got: WM_ACTIVATEAPP 0, WM_NCACTIVATE 0, WM_ACTIVATE 0 (last wparam 0, lparam 0), WM_SETFOCUS 0, WM_KEYDOWN 0
+
+== ended: TerminateProcess; a full-screen window, in front; left is another program's window
+  visible windows that are not the probe's, from the top: DummyDWMListenerWindow, DummyDWMListenerWindow, DummyDWMListenerWindow, Shell_TrayWnd, Progman
+  before       z-order from the top: 000000000005003a "probe victim" 00000000000400b4 "probe bg between"
+  before       foreground 000000000005003a "probe victim", taskbar not topmost
+        0.6 ms foreground 000000000005003a ""
+        5.0 ms taskbar not topmost
+       10.9 ms winevent EVENT_OBJECT_HIDE of the victim's window
+       14.4 ms winevent EVENT_OBJECT_DESTROY of the victim's window
+       16.7 ms winevent EVENT_SYSTEM_FOREGROUND 00000000000400b4 "probe bg between"
+       45.3 ms foreground 00000000000400b4 "probe bg between"
+       60.9 ms taskbar topmost
+       0 ms (tick) shell hook 0x2 000000000005003a (destroyed)
+       0 ms (tick) shell hook 0x36 000000000005003a (destroyed)
+       0 ms (tick) shell hook 0x8004 00000000000400b4 "probe bg between"
+  1.5 s later  victim's window is gone, its process has ended
+  1.5 s later  z-order from the top: 00000000000400b4 "probe bg between"
+  after a key  foreground 00000000000400b4 "probe bg between"
+    the window "between" got: WM_ACTIVATEAPP 1, WM_NCACTIVATE 1, WM_ACTIVATE 1 (last wparam 0x1, lparam 0), WM_SETFOCUS 1, WM_KEYDOWN 1
+
+== ended: TerminateProcess; a full-screen window, in front; left is another program's window
+  visible windows that are not the probe's, from the top: DummyDWMListenerWindow, DummyDWMListenerWindow, DummyDWMListenerWindow, Shell_TrayWnd, Progman
+  before       z-order from the top: 0000000000010328 "probe victim" 0000000000080218 "probe bg between"
+  before       foreground 0000000000010328 "probe victim", taskbar not topmost
+       23.9 ms foreground 0000000000080218 "probe bg between"
+       23.9 ms taskbar topmost
+       24.0 ms winevent EVENT_OBJECT_HIDE of the victim's window
+       24.0 ms winevent EVENT_OBJECT_DESTROY of the victim's window
+       24.0 ms winevent EVENT_SYSTEM_FOREGROUND 0000000000080218 "probe bg between"
+      16 ms (tick) shell hook 0x2 0000000000010328 (destroyed)
+      16 ms (tick) shell hook 0x36 0000000000010328 (destroyed)
+      16 ms (tick) shell hook 0x8004 0000000000080218 "probe bg between"
+     656 ms (tick) shell hook 0x2 0000000000040050 (destroyed)
+     656 ms (tick) shell hook 0x2 0000000000030060 (destroyed)
+     766 ms (tick) shell hook 0x2 0000000000020214 (destroyed)
+  1.5 s later  victim's window is gone, its process has ended
+  1.5 s later  z-order from the top: 0000000000080218 "probe bg between"
+  after a key  foreground 0000000000080218 "probe bg between"
+    the window "between" got: WM_ACTIVATEAPP 1, WM_NCACTIVATE 1, WM_ACTIVATE 1 (last wparam 0x1, lparam 0), WM_SETFOCUS 1, WM_KEYDOWN 1
+
+== ended: ExitProcess; a full-screen window, in front; left is another program's window
+  visible windows that are not the probe's, from the top: DummyDWMListenerWindow, DummyDWMListenerWindow, DummyDWMListenerWindow, Shell_TrayWnd, Progman
+  before       z-order from the top: 00000000000300c2 "probe victim" 0000000000020132 "probe bg between"
+  before       foreground 00000000000300c2 "probe victim", taskbar not topmost
+        0.5 ms foreground 00000000000300c2 "probe victim"
+        0.5 ms taskbar not topmost
+       15.5 ms foreground 0000000000020132 "probe bg between"
+       15.5 ms taskbar topmost
+       15.6 ms winevent EVENT_OBJECT_HIDE of the victim's window
+       15.6 ms winevent EVENT_OBJECT_DESTROY of the victim's window
+       15.6 ms winevent EVENT_SYSTEM_FOREGROUND 0000000000020132 "probe bg between"
+      16 ms (tick) shell hook 0x2 00000000000300c2 (destroyed)
+      16 ms (tick) shell hook 0x36 00000000000300c2 (destroyed)
+      16 ms (tick) shell hook 0x8004 0000000000020132 "probe bg between"
+  1.5 s later  victim's window is gone, its process has ended
+  1.5 s later  z-order from the top: 0000000000020132 "probe bg between"
+  after a key  foreground 0000000000020132 "probe bg between"
+    the window "between" got: WM_ACTIVATEAPP 1, WM_NCACTIVATE 1, WM_ACTIVATE 1 (last wparam 0x1, lparam 0), WM_SETFOCUS 1, WM_KEYDOWN 1
+
+== ended: DestroyWindow, then ExitProcess; a full-screen window, in front; left is another program's window
+  visible windows that are not the probe's, from the top: DummyDWMListenerWindow, DummyDWMListenerWindow, DummyDWMListenerWindow, Shell_TrayWnd, Progman
+  before       z-order from the top: 0000000000080038 "probe victim" 0000000000040032 "probe bg between"
+  before       foreground 0000000000080038 "probe victim", taskbar not topmost
+        0.0 ms foreground 0000000000080038 "probe victim"
+        0.0 ms taskbar not topmost
+       15.6 ms foreground 0000000000040032 "probe bg between"
+       15.6 ms taskbar topmost
+       16.8 ms winevent EVENT_OBJECT_HIDE of the victim's window
+       17.1 ms winevent EVENT_SYSTEM_FOREGROUND 0000000000040032 "probe bg between"
+       17.2 ms winevent EVENT_OBJECT_DESTROY of the victim's window
+      16 ms (tick) shell hook 0x2 0000000000080038 (destroyed)
+      16 ms (tick) shell hook 0x36 0000000000080038 (destroyed)
+      16 ms (tick) shell hook 0x2 00000000000b032c (destroyed)
+      16 ms (tick) shell hook 0x8004 0000000000040032 "probe bg between"
+      16 ms (tick) shell hook 0x2 00000000000b032c (destroyed)
+  1.5 s later  victim's window is gone, its process has ended
+  1.5 s later  z-order from the top: 0000000000040032 "probe bg between"
+  after a key  foreground 0000000000040032 "probe bg between"
+    the window "between" got: WM_ACTIVATEAPP 1, WM_NCACTIVATE 1, WM_ACTIVATE 1 (last wparam 0x1, lparam 0), WM_SETFOCUS 1, WM_KEYDOWN 1
+
+== ended: TerminateProcess; a ordinary window, in front; left is another program's window
+  visible windows that are not the probe's, from the top: Shell_TrayWnd, DummyDWMListenerWindow, EdgeUiInputTopWndClass, DummyDWMListenerWindow, DummyDWMListenerWindow, Progman
+  before       z-order from the top: 0000000000070166 "probe victim" 0000000000050032 "probe bg between"
+  before       foreground 0000000000070166 "probe victim", taskbar topmost
+        0.5 ms foreground 0
+        0.5 ms taskbar topmost
+        1.4 ms winevent EVENT_OBJECT_HIDE of the victim's window
+        2.5 ms winevent EVENT_OBJECT_DESTROY of the victim's window
+        3.2 ms winevent EVENT_SYSTEM_FOREGROUND 0000000000050032 "probe bg between"
+       15.5 ms foreground 0000000000050032 "probe bg between"
+       0 ms (tick) shell hook 0x2 0000000000070166 (destroyed)
+      15 ms (tick) shell hook 0x8004 0000000000050032 "probe bg between"
+  1.5 s later  victim's window is gone, its process has ended
+  1.5 s later  z-order from the top: 0000000000050032 "probe bg between"
+  after a key  foreground 0000000000050032 "probe bg between"
+    the window "between" got: WM_ACTIVATEAPP 1, WM_NCACTIVATE 1, WM_ACTIVATE 1 (last wparam 0x1, lparam 0), WM_SETFOCUS 1, WM_KEYDOWN 1
+
+== ended: TerminateProcess; a full-screen window, in front; left is windows of two other programs
+  visible windows that are not the probe's, from the top: DummyDWMListenerWindow, DummyDWMListenerWindow, DummyDWMListenerWindow, Shell_TrayWnd, Progman
+  before       z-order from the top: 0000000000070326 "probe victim" 00000000000a0064 "probe bg ordinary" 0000000000060032 "probe bg between"
+  before       foreground 0000000000070326 "probe victim", taskbar not topmost
+        0.1 ms foreground 0000000000070326 "probe victim"
+        0.1 ms taskbar not topmost
+       15.4 ms foreground 00000000000a0064 "probe bg ordinary"
+       15.5 ms taskbar topmost
+       15.6 ms winevent EVENT_OBJECT_HIDE of the victim's window
+       15.6 ms winevent EVENT_OBJECT_DESTROY of the victim's window
+       15.6 ms winevent EVENT_SYSTEM_FOREGROUND 00000000000a0064 "probe bg ordinary"
+      16 ms (tick) shell hook 0x2 0000000000070326 (destroyed)
+      16 ms (tick) shell hook 0x36 0000000000070326 (destroyed)
+      16 ms (tick) shell hook 0x8004 00000000000a0064 "probe bg ordinary"
+  1.5 s later  victim's window is gone, its process has ended
+  1.5 s later  z-order from the top: 00000000000a0064 "probe bg ordinary" 0000000000060032 "probe bg between"
+  after a key  foreground 00000000000a0064 "probe bg ordinary"
+    the window "between" got: WM_ACTIVATEAPP 0, WM_NCACTIVATE 0, WM_ACTIVATE 0 (last wparam 0, lparam 0), WM_SETFOCUS 0, WM_KEYDOWN 0
+    the window "ordinary" got: WM_ACTIVATEAPP 1, WM_NCACTIVATE 1, WM_ACTIVATE 1 (last wparam 0x1, lparam 0), WM_SETFOCUS 1, WM_KEYDOWN 1
+
+== ended: TerminateProcess; a full-screen window, in front; left is a tool window directly behind, then another program's window
+  visible windows that are not the probe's, from the top: DummyDWMListenerWindow, DummyDWMListenerWindow, DummyDWMListenerWindow, Shell_TrayWnd, Progman
+  before       z-order from the top: 0000000000050046 "probe victim" 00000000000c0038 "probe bg tool" 0000000000070032 "probe bg between"
+  before       foreground 0000000000050046 "probe victim", taskbar not topmost
+        0.1 ms foreground 0000000000050046 "probe victim"
+        0.1 ms taskbar not topmost
+       15.5 ms foreground 00000000000c0038 "probe bg tool"
+       15.5 ms taskbar topmost
+       16.4 ms winevent EVENT_OBJECT_HIDE of the victim's window
+       16.5 ms winevent EVENT_OBJECT_DESTROY of the victim's window
+       16.6 ms winevent EVENT_SYSTEM_FOREGROUND 00000000000c0038 "probe bg tool"
+      16 ms (tick) shell hook 0x2 0000000000050046 (destroyed)
+      16 ms (tick) shell hook 0x36 0000000000050046 (destroyed)
+      16 ms (tick) shell hook 0x8004 0
+  1.5 s later  victim's window is gone, its process has ended
+  1.5 s later  z-order from the top: 00000000000c0038 "probe bg tool" 0000000000070032 "probe bg between"
+  after a key  foreground 00000000000c0038 "probe bg tool"
+    the window "between" got: WM_ACTIVATEAPP 0, WM_NCACTIVATE 0, WM_ACTIVATE 0 (last wparam 0, lparam 0), WM_SETFOCUS 0, WM_KEYDOWN 0
+    the tool window got: WM_ACTIVATEAPP 1, WM_NCACTIVATE 1, WM_ACTIVATE 1 (last wparam 0x1, lparam 0), WM_SETFOCUS 1, WM_KEYDOWN 1
+
+== ended: DestroyWindow, then ExitProcess; a full-screen window, in front; left is a tool window directly behind, then another program's window
+  visible windows that are not the probe's, from the top: DummyDWMListenerWindow, DummyDWMListenerWindow, DummyDWMListenerWindow, Shell_TrayWnd, Progman
+  before       z-order from the top: 0000000000060046 "probe victim" 00000000000d0038 "probe bg tool" 0000000000080032 "probe bg between"
+  before       foreground 0000000000060046 "probe victim", taskbar not topmost
+        0.0 ms foreground 0000000000060046 "probe victim"
+        0.0 ms taskbar not topmost
+       16.0 ms foreground 00000000000d0038 "probe bg tool"
+       16.0 ms taskbar topmost
+       16.2 ms winevent EVENT_OBJECT_HIDE of the victim's window
+       16.2 ms winevent EVENT_SYSTEM_FOREGROUND 00000000000d0038 "probe bg tool"
+       16.2 ms winevent EVENT_OBJECT_DESTROY of the victim's window
+      15 ms (tick) shell hook 0x2 0000000000060046 (destroyed)
+      15 ms (tick) shell hook 0x36 0000000000060046 (destroyed)
+      15 ms (tick) shell hook 0x2 00000000000701a4 (destroyed)
+      15 ms (tick) shell hook 0x8004 0
+      15 ms (tick) shell hook 0x2 00000000000701a4 (destroyed)
+  1.5 s later  victim's window is gone, its process has ended
+  1.5 s later  z-order from the top: 00000000000d0038 "probe bg tool" 0000000000080032 "probe bg between"
+  after a key  foreground 00000000000d0038 "probe bg tool"
+    the window "between" got: WM_ACTIVATEAPP 0, WM_NCACTIVATE 0, WM_ACTIVATE 0 (last wparam 0, lparam 0), WM_SETFOCUS 0, WM_KEYDOWN 0
+    the tool window got: WM_ACTIVATEAPP 1, WM_NCACTIVATE 1, WM_ACTIVATE 1 (last wparam 0x1, lparam 0), WM_SETFOCUS 1, WM_KEYDOWN 1
+
+== ended: TerminateProcess; a full-screen window, in front; left is another program's minimized window
+  visible windows that are not the probe's, from the top: DummyDWMListenerWindow, DummyDWMListenerWindow, DummyDWMListenerWindow, Shell_TrayWnd, Progman
+  before       z-order from the top: 000000000008031e "probe victim" 0000000000030190 "probe bg between" (minimized)
+  before       foreground 000000000008031e "probe victim", taskbar not topmost
+        0.7 ms foreground 000000000008031e ""
+        0.7 ms taskbar not topmost
+        2.0 ms winevent EVENT_OBJECT_HIDE of the victim's window
+        2.8 ms winevent EVENT_OBJECT_DESTROY of the victim's window
+       15.4 ms foreground 000000000001009a (not ours) [Shell_TrayWnd]
+       15.4 ms taskbar topmost
+       15.9 ms winevent EVENT_SYSTEM_FOREGROUND 000000000001009a (not ours) [Shell_TrayWnd]
+       0 ms (tick) shell hook 0x2 000000000008031e (destroyed)
+       0 ms (tick) shell hook 0x36 000000000008031e (destroyed)
+      16 ms (tick) shell hook 0x8004 0
+  1.5 s later  victim's window is gone, its process has ended
+  1.5 s later  z-order from the top: 0000000000030190 "probe bg between" (minimized)
+  after a key  foreground 000000000001009a (not ours) [Shell_TrayWnd]
+    the window "between" got: WM_ACTIVATEAPP 0, WM_NCACTIVATE 0, WM_ACTIVATE 0 (last wparam 0, lparam 0), WM_SETFOCUS 0, WM_KEYDOWN 0
+
+== ended: DestroyWindow, then ExitProcess; a full-screen window, in front; left is another program's minimized window
+  visible windows that are not the probe's, from the top: DummyDWMListenerWindow, DummyDWMListenerWindow, DummyDWMListenerWindow, Shell_TrayWnd, Progman
+  before       z-order from the top: 00000000000e0064 "probe victim" 00000000000b00c0 "probe bg between" (minimized)
+  before       foreground 00000000000e0064 "probe victim", taskbar not topmost
+        0.0 ms foreground 00000000000e0064 "probe victim"
+        0.0 ms taskbar not topmost
+       15.5 ms foreground 000000000001009a (not ours) [Shell_TrayWnd]
+       15.6 ms taskbar topmost
+       16.4 ms winevent EVENT_OBJECT_HIDE of the victim's window
+       16.6 ms winevent EVENT_OBJECT_DESTROY of the victim's window
+       16.7 ms winevent EVENT_SYSTEM_FOREGROUND 000000000001009a (not ours) [Shell_TrayWnd]
+      15 ms (tick) shell hook 0x2 00000000000e0064 (destroyed)
+      15 ms (tick) shell hook 0x36 00000000000e0064 (destroyed)
+      15 ms (tick) shell hook 0x2 00000000000c00c2 (destroyed)
+      15 ms (tick) shell hook 0x2 00000000000c00c2 (destroyed)
+      31 ms (tick) shell hook 0x8004 0
+  1.5 s later  victim's window is gone, its process has ended
+  1.5 s later  z-order from the top: 00000000000b00c0 "probe bg between" (minimized)
+  after a key  foreground 000000000001009a (not ours) [Shell_TrayWnd]
+    the window "between" got: WM_ACTIVATEAPP 0, WM_NCACTIVATE 0, WM_ACTIVATE 0 (last wparam 0, lparam 0), WM_SETFOCUS 0, WM_KEYDOWN 0
+
+== ended: TerminateProcess; a full-screen window, in front; left is no other window
+  visible windows that are not the probe's, from the top: DummyDWMListenerWindow, DummyDWMListenerWindow, DummyDWMListenerWindow, Shell_TrayWnd, Progman
+  before       z-order from the top: 00000000000b0032 "probe victim"
+  before       foreground 00000000000b0032 "probe victim", taskbar not topmost
+        0.1 ms foreground 00000000000b0032 "probe victim"
+        0.1 ms taskbar not topmost
+       15.5 ms foreground 000000000001009a (not ours) [Shell_TrayWnd]
+       15.5 ms taskbar topmost
+       15.7 ms winevent EVENT_OBJECT_HIDE of the victim's window
+       15.7 ms winevent EVENT_OBJECT_DESTROY of the victim's window
+       15.7 ms winevent EVENT_SYSTEM_FOREGROUND 000000000001009a (not ours) [Shell_TrayWnd]
+      16 ms (tick) shell hook 0x2 00000000000b0032 (destroyed)
+      16 ms (tick) shell hook 0x36 00000000000b0032 (destroyed)
+      16 ms (tick) shell hook 0x8004 0
+  1.5 s later  victim's window is gone, its process has ended
+  1.5 s later  z-order from the top:
+  after a key  foreground 000000000001009a (not ours) [Shell_TrayWnd]
+
+== ended: ExitProcess; a full-screen window, in front; left is no other window
+  visible windows that are not the probe's, from the top: DummyDWMListenerWindow, DummyDWMListenerWindow, DummyDWMListenerWindow, Shell_TrayWnd, Progman
+  before       z-order from the top: 000000000004033a "probe victim"
+  before       foreground 000000000004033a "probe victim", taskbar not topmost
+        0.0 ms foreground 000000000004033a "probe victim"
+        0.0 ms taskbar not topmost
+       15.5 ms foreground 000000000001009a (not ours) [Shell_TrayWnd]
+       15.6 ms taskbar topmost
+       15.7 ms winevent EVENT_OBJECT_HIDE of the victim's window
+       15.7 ms winevent EVENT_OBJECT_DESTROY of the victim's window
+       15.8 ms winevent EVENT_SYSTEM_FOREGROUND 000000000001009a (not ours) [Shell_TrayWnd]
+      15 ms (tick) shell hook 0x2 000000000004033a (destroyed)
+      15 ms (tick) shell hook 0x36 000000000004033a (destroyed)
+      31 ms (tick) shell hook 0x8004 0
+  1.5 s later  victim's window is gone, its process has ended
+  1.5 s later  z-order from the top:
+  after a key  foreground 000000000001009a (not ours) [Shell_TrayWnd]
+
+== ended: DestroyWindow, then ExitProcess; a full-screen window, in front; left is no other window
+  visible windows that are not the probe's, from the top: DummyDWMListenerWindow, DummyDWMListenerWindow, DummyDWMListenerWindow, Shell_TrayWnd, Progman
+  before       z-order from the top: 0000000000020348 "probe victim"
+  before       foreground 0000000000020348 "probe victim", taskbar not topmost
+        0.0 ms foreground 0000000000020348 "probe victim"
+        0.0 ms taskbar not topmost
+       17.3 ms foreground 000000000001009a (not ours) [Shell_TrayWnd]
+       17.3 ms taskbar topmost
+       17.4 ms winevent EVENT_OBJECT_HIDE of the victim's window
+       17.4 ms winevent EVENT_SYSTEM_FOREGROUND 000000000001009a (not ours) [Shell_TrayWnd]
+       17.4 ms winevent EVENT_OBJECT_DESTROY of the victim's window
+      15 ms (tick) shell hook 0x2 0000000000020348 (destroyed)
+      15 ms (tick) shell hook 0x36 0000000000020348 (destroyed)
+      15 ms (tick) shell hook 0x2 0000000000070190 (destroyed)
+      15 ms (tick) shell hook 0x2 0000000000070190 (destroyed)
+      15 ms (tick) shell hook 0x8004 0
+  1.5 s later  victim's window is gone, its process has ended
+  1.5 s later  z-order from the top:
+  after a key  foreground 000000000001009a (not ours) [Shell_TrayWnd]
+
+== ended: TerminateProcess; a ordinary window, in front; left is no other window
+  visible windows that are not the probe's, from the top: Shell_TrayWnd, DummyDWMListenerWindow, EdgeUiInputTopWndClass, DummyDWMListenerWindow, DummyDWMListenerWindow, Progman
+  before       z-order from the top: 000000000004017c "probe victim"
+  before       foreground 000000000004017c "probe victim", taskbar topmost
+        0.2 ms foreground 000000000004017c "probe victim"
+        0.2 ms taskbar topmost
+       15.5 ms foreground 000000000001009a (not ours) [Shell_TrayWnd]
+       15.5 ms winevent EVENT_OBJECT_HIDE of the victim's window
+       15.6 ms winevent EVENT_OBJECT_DESTROY of the victim's window
+       15.6 ms winevent EVENT_SYSTEM_FOREGROUND 000000000001009a (not ours) [Shell_TrayWnd]
+      16 ms (tick) shell hook 0x2 000000000004017c (destroyed)
+      16 ms (tick) shell hook 0x8004 0
+  1.5 s later  victim's window is gone, its process has ended
+  1.5 s later  z-order from the top:
+  after a key  foreground 000000000001009a (not ours) [Shell_TrayWnd]
+
+== ended: only the window's thread ends (ExitThread); a full-screen window, in front; left is another program's window
+  visible windows that are not the probe's, from the top: DummyDWMListenerWindow, DummyDWMListenerWindow, DummyDWMListenerWindow, Shell_TrayWnd, Progman
+  before       z-order from the top: 00000000000601ac "probe victim" 00000000000402b4 "probe victim's other thread" 000000000005017c "probe bg between"
+  before       foreground 00000000000601ac "probe victim", taskbar not topmost
+        0.0 ms foreground 00000000000601ac "probe victim"
+        0.0 ms taskbar not topmost
+       16.1 ms foreground 000000000005017c "probe bg between"
+       16.2 ms taskbar topmost
+       17.5 ms winevent EVENT_OBJECT_HIDE of the victim's window
+       17.5 ms winevent EVENT_OBJECT_DESTROY of the victim's window
+       17.6 ms winevent EVENT_SYSTEM_FOREGROUND 000000000005017c "probe bg between"
+      16 ms (tick) shell hook 0x2 00000000000601ac (destroyed)
+      16 ms (tick) shell hook 0x36 00000000000601ac (destroyed)
+      16 ms (tick) shell hook 0x8004 000000000005017c "probe bg between"
+  1.5 s later  victim's window is gone, its process runs
+  1.5 s later  z-order from the top: 000000000005017c "probe bg between" 00000000000402b4 "probe victim's other thread"
+  after a key  foreground 000000000005017c "probe bg between"
+    the window "between" got: WM_ACTIVATEAPP 1, WM_NCACTIVATE 1, WM_ACTIVATE 1 (last wparam 0x1, lparam 0), WM_SETFOCUS 1, WM_KEYDOWN 1
+    the other thread's window got: WM_ACTIVATEAPP 0, WM_NCACTIVATE 0, WM_ACTIVATE 0 (last wparam 0, lparam 0), WM_SETFOCUS 0, WM_KEYDOWN 0
+
+== ended: only the window's thread ends (ExitThread); a ordinary window, in front; left is another program's window
+  visible windows that are not the probe's, from the top: Shell_TrayWnd, DummyDWMListenerWindow, EdgeUiInputTopWndClass, DummyDWMListenerWindow, DummyDWMListenerWindow, Progman
+  before       z-order from the top: 00000000000502b4 "probe victim" 0000000000110166 "probe victim's other thread" 000000000006017c "probe bg between"
+  before       foreground 00000000000502b4 "probe victim", taskbar topmost
+        0.0 ms foreground 00000000000502b4 "probe victim"
+        0.0 ms taskbar topmost
+       15.5 ms foreground 000000000006017c "probe bg between"
+       15.5 ms winevent EVENT_OBJECT_HIDE of the victim's window
+       15.5 ms winevent EVENT_OBJECT_DESTROY of the victim's window
+       15.5 ms winevent EVENT_SYSTEM_FOREGROUND 000000000006017c "probe bg between"
+      15 ms (tick) shell hook 0x2 00000000000502b4 (destroyed)
+      15 ms (tick) shell hook 0x8004 000000000006017c "probe bg between"
+  1.5 s later  victim's window is gone, its process runs
+  1.5 s later  z-order from the top: 000000000006017c "probe bg between" 0000000000110166 "probe victim's other thread"
+  after a key  foreground 000000000006017c "probe bg between"
+    the window "between" got: WM_ACTIVATEAPP 1, WM_NCACTIVATE 1, WM_ACTIVATE 1 (last wparam 0x1, lparam 0), WM_SETFOCUS 1, WM_KEYDOWN 1
+    the other thread's window got: WM_ACTIVATEAPP 0, WM_NCACTIVATE 0, WM_ACTIVATE 0 (last wparam 0, lparam 0), WM_SETFOCUS 0, WM_KEYDOWN 0
+
+== ended: TerminateProcess; a ordinary window, not in front; left is another program's window
+  visible windows that are not the probe's, from the top: Shell_TrayWnd, DummyDWMListenerWindow, EdgeUiInputTopWndClass, DummyDWMListenerWindow, DummyDWMListenerWindow, Progman
+  before       z-order from the top: 0000000000120166 "probe bg between" 000000000007017c "probe victim"
+  before       foreground 0000000000120166 "probe bg between", taskbar topmost
+        0.5 ms foreground 0000000000120166 "probe bg between"
+        0.6 ms taskbar topmost
+        1.3 ms winevent EVENT_OBJECT_HIDE of the victim's window
+        1.4 ms winevent EVENT_OBJECT_DESTROY of the victim's window
+       0 ms (tick) shell hook 0x2 000000000007017c (destroyed)
+  1.5 s later  victim's window is gone, its process has ended
+  1.5 s later  z-order from the top: 0000000000120166 "probe bg between"
+  after a key  foreground 0000000000120166 "probe bg between"
+    the window "between" got: WM_ACTIVATEAPP 0, WM_NCACTIVATE 0, WM_ACTIVATE 0 (last wparam 0, lparam 0), WM_SETFOCUS 0, WM_KEYDOWN 1
+
+== ended: only the window's thread ends (ExitThread); a ordinary window, not in front; left is another program's window
+  visible windows that are not the probe's, from the top: Shell_TrayWnd, DummyDWMListenerWindow, EdgeUiInputTopWndClass, DummyDWMListenerWindow, DummyDWMListenerWindow, Progman
+  before       z-order from the top: 0000000000160214 "probe bg between" 0000000000130166 "probe victim's other thread" 000000000006010c "probe victim"
+  before       foreground 0000000000160214 "probe bg between", taskbar topmost
+        0.0 ms foreground 0000000000160214 "probe bg between"
+        0.0 ms taskbar topmost
+       15.6 ms winevent EVENT_OBJECT_HIDE of the victim's window
+       15.6 ms winevent EVENT_OBJECT_DESTROY of the victim's window
+      16 ms (tick) shell hook 0x2 000000000006010c (destroyed)
+  1.5 s later  victim's window is gone, its process runs
+  1.5 s later  z-order from the top: 0000000000160214 "probe bg between" 0000000000130166 "probe victim's other thread"
+  after a key  foreground 0000000000160214 "probe bg between"
+    the window "between" got: WM_ACTIVATEAPP 0, WM_NCACTIVATE 0, WM_ACTIVATE 0 (last wparam 0, lparam 0), WM_SETFOCUS 0, WM_KEYDOWN 1
+    the other thread's window got: WM_ACTIVATEAPP 0, WM_NCACTIVATE 0, WM_ACTIVATE 0 (last wparam 0, lparam 0), WM_SETFOCUS 0, WM_KEYDOWN 0
+
+done
