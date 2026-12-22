@@ -328,7 +328,7 @@ loader menus list it second:
   Interface". These titles come from the UKI's `os-release`. The Vintner session will give both firmwares one title
   source, the product name and the generation, as part of its 4.1.
 
-UEFI layouts (Vintner Boot's ADR-0004). The pinned Vintner Boot (`da8f48b`) publishes in `profiles` unless
+UEFI layouts (Vintner Boot's ADR-0004). The pinned Vintner Boot (`a8ccef1`) publishes in `profiles` unless
 `/etc/vintner/layout` or `vintner install --layout` says `separate`, the original layout; WineExplorer sets neither.
 Images already published keep their layout, and an installed machine moves with its next real change (a kernel, an
 initramfs, the command line, a variant), so one machine can have both.
