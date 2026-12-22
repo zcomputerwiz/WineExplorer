@@ -10019,6 +10019,9 @@ for b in 64 32; do
     $CC -O2 -Wall -municode -o "$ROOT/probes/s0window$b.exe" "$SRC/scripts/session0-window-probe.c" -luser32 -ladvapi32 ||
         fail "s0_window: cannot build the probe ($b)"
 done
+# a Graphics value an interrupted run of this section left in session 0's account would fail every row below
+s0_wine reg delete 'HKCU\Software\Wine\Drivers' /v Graphics /f >/dev/null 2>&1 || true
+kill_servers
 for b in 64 32; do
     OUT="$(s0_wine "$ROOT/probes/s0window$b.exe" | tr -d '\r')"
     grep -qx 'session=0' <<<"$OUT" && grep -qx 'window=ok' <<<"$OUT" && grep -qx 'driver=null' <<<"$OUT" ||
