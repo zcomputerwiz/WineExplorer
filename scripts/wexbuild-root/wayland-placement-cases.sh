@@ -10,6 +10,10 @@
 #             stays maximized and fills the output's width; restore at 150%: the restored window is at its 100% top
 #             left with 1.5 times its 100% size (its device-independent size kept); back to 100%: as at the start. Then
 #             the same the other way round: maximize at 150%, back to 100% while maximized, restore at 100%.
+#   CASE=shell-kill (OUTPUTS=1): the shell, and programs with the front, are killed: the same wineserver afterwards, and a window
+#     in front that takes keys (lib-shell-kill.sh; ROUNDS, default 5, and PROGRAM_ROUNDS, default 3).
+#   CASE=fs-monitor: the taskbar when a full-screen window covers another monitor, or the same one in another size (BINT-37).
+#     OUTPUTS=1: the display mode changes and the window follows; OUTPUTS=2: the window moves to the other monitor and back.
 #   CASE=min  (minimize and restore on HEADLESS-1): minimize, restore: as at the start; maximize, minimize, restore: still
 #             maximized; restore: as at the start.
 #   CASE=dpimove: scripts/dpimove.c under Wine (DM), four awareness variants: completes, and the window is where it was put on monitor 2.
@@ -35,7 +39,7 @@ SELF_DIR=$(cd "$(dirname "$0")" && pwd)   # the script changes directory later
 TOOLS=${TOOLS:-$OUT/tools}
 CASE=${CASE:-max}
 # what a case cannot do without, unless the caller says otherwise
-case $CASE in dragback|unplug-last) OUTPUTS=${OUTPUTS:-1} ;; esac
+case $CASE in dragback|unplug-last|shell-kill) OUTPUTS=${OUTPUTS:-1} ;; esac
 case $CASE in unplug*) export WEX_LAB_OUTPUT_HOTPLUG=${WEX_LAB_OUTPUT_HOTPLUG:-1} ;; esac
 [ "$CASE" != unplug-cycles ] || COMP_ARGS=${COMP_ARGS:--V}   # it reads the zone counts of the log
 NAMES=${NAMES:-plain foot}
@@ -58,14 +62,14 @@ python3 -c 'import PIL' 2>/dev/null || { echo "refusing to run: python3 has no P
 [ -n "$CTL" ] || { build_pe wex-winctl; CTL=$TOOLS/wex-winctl.exe; }
 case $CASE in
 dpimove) [ -n "$DM" ] || { build_pe dpimove -mwindows; DM=$TOOLS/dpimove.exe; } ;;
-dragback|fstaskbar) [ -n "$VP" ] || { build_wl wex-vpointer wlr-virtual-pointer-unstable-v1 vp.h; VP=$TOOLS/wex-vpointer; } ;;
+dragback|fstaskbar|shell-kill) [ -n "$VP" ] || { build_wl wex-vpointer wlr-virtual-pointer-unstable-v1 vp.h; VP=$TOOLS/wex-vpointer; } ;;
 unplug-cycles) [ -n "$ZONE_CLIENT" ] || { build_wexcomp_client zone-cycles-client; ZONE_CLIENT=$TOOLS/zone-cycles-client; } ;;
 unplug-last) [ -n "$ZONE_ORPHAN_CLIENT" ] || { build_wexcomp_client zone-orphan-client; ZONE_ORPHAN_CLIENT=$TOOLS/zone-orphan-client; } ;;
 esac
 case $CASE in
-fs-table|alttab|alttab-real|desk-click|fstaskbar) build_pe fs-twowin -mconsole; TWOWIN=$TOOLS/fs-twowin.exe ;;
+fs-table|fs-monitor|alttab|alttab-real|desk-click|fstaskbar|shell-kill) build_pe fs-twowin -mconsole; TWOWIN=$TOOLS/fs-twowin.exe ;;
 esac
-[ "$CASE" != alttab-real ] || build_wl vkey-client virtual-keyboard-unstable-v1 virtual-keyboard-unstable-v1-client-protocol.h -lxkbcommon
+case $CASE in alttab-real|shell-kill) build_wl vkey-client virtual-keyboard-unstable-v1 virtual-keyboard-unstable-v1-client-protocol.h -lxkbcommon ;; esac
 export WINEPREFIX   # the compositor has it too, so that stop_mine finds one left behind
 . "$SELF_DIR/lib-stop-mine.sh"; stop_mine; sleep 1
 mkdir -p "$R/cfg"
@@ -94,8 +98,8 @@ export WINEPREFIX=${WINEPREFIX:-/root/pc-pfx} WINEDLLOVERRIDES="mscoree,mshtml=;
 L=$OUT/wine.log; rm -f "$L"
 cd "$W"
 if [ ! -d "$WINEPREFIX/drive_c" ]; then
-    WAYLAND_DISPLAY=wex-shell-0 timeout 150 ./wine wineboot -i >>"$L" 2>&1
-    WAYLAND_DISPLAY=wex-shell-0 ./wine reg add 'HKCU\Software\Wine\Drivers' /v Graphics /t REG_SZ /d wayland /f >>"$L" 2>&1
+    WAYLAND_DISPLAY=wex-shell-0 lab_step boot ./wine wineboot -i
+    WAYLAND_DISPLAY=wex-shell-0 lab_step reg-wayland ./wine reg add 'HKCU\Software\Wine\Drivers' /v Graphics /t REG_SZ /d wayland /f
     timeout 30 ./server/wineserver -w
 fi
 rm -f "$WINEPREFIX/drive_c/scale.stop"
@@ -191,7 +195,14 @@ for name in $NAMES; do
     echo "$name at the start: bbox $first; $(ctl "$(title $name)" state)"
 done
 
-if [ "$CASE" = max ]; then
+if [ "$CASE" = shell-kill ]; then
+    . "$SELF_DIR/lib-shell-kill.sh"
+    sk_wine() { WAYLAND_DISPLAY=wayland-0 ./wine "$@"; }
+    sk_shell() { (WAYLAND_DISPLAY=wex-shell-0 WEX_WAYLAND_NATIVE_WINDOWS=1 timeout 900 ./wine explorer.exe /shell >>"$L" 2>&1 &); }
+    sk_key() { WAYLAND_DISPLAY=wayland-0 "$TOOLS/vkey-client" d30 u30 s300; }
+    sk_click() { WAYLAND_DISPLAY=wex-shell-0 "$VP" 1280 800 move 800 450 sleep 200 down sleep 100 up sleep 300 >/dev/null; }
+    shell_kill_rounds "${ROUNDS:-5}" "${PROGRAM_ROUNDS:-3}" || RC=1
+elif [ "$CASE" = max ]; then
     for name in $NAMES; do
         c=$(colour $name); t=$(title $name)
         # control: maximize and restore with no scale change
@@ -835,6 +846,37 @@ elif [ "$CASE" = unplug-last ]; then
     r=$(ask 130 140); case "$r" in *"position 130 140"*) echo "PASS set_position works again after an output came back: $r";; *) RC=1; echo "FAIL set_position after the output came back: $r";; esac
     touch $ZD/quit; sleep 1; kill $zopid 2>/dev/null
     fi
+elif [ "$CASE" = fs-monitor ]; then
+    # BINT-37: a full-screen window that covers a monitor before and after a change, but not the same one or not the same size.
+    # OUTPUTS=1: the display mode changes and the window follows it, as a game does. OUTPUTS=2: the window moves to the other
+    # monitor (at 150%) and back; the taskbar is on the first. Pass criterion: the taskbar's topmost state.
+    TW=$OUT/fs-twowin; rm -rf $TW; mkdir -p $TW
+    step() {   # step WANT "text" [command]
+        local got=
+        [ -z "$3" ] || touch "$TW/$3"
+        for n in 1 2 3 4 5 6; do sleep 1; got=$(ctl tray-z); case "$got" in "tray $1 "*) break;; esac; done
+        case "$got" in "tray $1 "*) echo "PASS $2: $got";; *) RC=1; echo "FAIL $2: $got (expected $1)"; ctl tray-fsdump > "$OUT/fsring-$RANDOM.txt" 2>&1;; esac
+    }
+    mode() { randr --output HEADLESS-1 --custom-mode $1 >/dev/null 2>&1; sleep 3; }
+    for front in full second; do
+        rm -f $TW/*
+        WAYLAND_DISPLAY=wex-shell-0 ./wine "Z:$TWOWIN" "Z:$TW" >/dev/null 2>&1 &
+        sleep 6
+        step notopmost "$front in front: full screen" $front
+        for n in 1 2; do
+            if [ "${OUTPUTS:-2}" = 1 ]; then
+                mode 1024x640
+                step notopmost "$front in front, $n: lower mode, the window follows" fit
+                mode 1280x800
+                step topmost "$front in front, $n: higher mode, the window does not cover it yet"
+                step notopmost "$front in front, $n: higher mode, the window follows" fit
+            else
+                step topmost "$front in front, $n: the window moved to the other monitor" othermon
+                step notopmost "$front in front, $n: the window moved back" othermon
+            fi
+        done
+        touch $TW/quit; sleep 2
+    done
 elif [ "$CASE" = fstaskbar ]; then
     # BINT-26 follow-up (bint31): the taskbar is not topmost and below a hosted full-screen window, and topmost again as soon as
     # another window (here the taskbar itself, as the Win key and the Start button do) or nothing full screen is in front.

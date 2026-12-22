@@ -27,7 +27,8 @@
 #            module, and the test was not flaky in the last two batches (/var/tmp/wex-batch/flaky-history.txt).
 #            A changed module with tests but no baseline row fails the batch until it has one.
 #   appsvc   the app-service fixtures (broker, client, packaged, wexappx, XAML) and the U1.1 fixture from /root/u11-fx
-#   bint     the Wayland frame rounding sweep (BINT-7)
+#   bint     the Wayland frame rounding sweep (BINT-7); the shell and programs killed in the X11 session (BINT-57; the
+#            Wayland session's case runs in the wexcomp step, which builds the compositor)
 #   x11fx    the X11 composer's pixels against the pinned reference /root/x11fx-golden, made by hand from a shipped
 #            batch's picture (WEX_X11FX_BLESS=1 replaces it with this run's picture after a deliberate change)
 #   wexcomp  wexcomp's own tests at the commit REV pins, then the placement cases (full screen, maximize, full screen from the start) on its compositor
@@ -371,6 +372,26 @@ if want bint; then
     REGRESS=1 bash "$R/scripts/wexbuild-root/wayland-frame-rounding.sh" "$D/wine" > "$H/bint-regress.log" 2>&1
     tail -1 "$H/bint-regress.log"
     tail -1 "$H/bint-regress.log" | grep -q '^PASS' || { keep "$H/bint-regress.log"; fail "BINT-7: the old mapping is not caught"; }
+    echo "== BINT-57 shell-kill, X11 $(date +%T)"
+    SKPFX=/root/$TAG-x11sk-pfx; [ ! -d "$SKPFX" ] || WINEPREFIX=$SKPFX "$B/server/wineserver" -k 2>/dev/null; rm -rf "${SKPFX:?}"
+    W=$B OUT="$H/x11sk" WINEPREFIX=$SKPFX timeout 900 bash "$R/scripts/wexbuild-root/x11-shell-kill.sh" > "$H/x11-shell-kill.log" 2>&1; rc=$?
+    grep -a '^NOTE ' "$H/x11-shell-kill.log"
+    tail -2 "$H/x11-shell-kill.log"
+    # the last line says so, or it did not run
+    [ $rc = 0 ] && tail -1 "$H/x11-shell-kill.log" | grep -qx 'PASS x11 shell-kill' ||
+        { keep "$H/x11-shell-kill.log" "$H/x11sk"; fail "BINT-57 shell-kill, X11 (status $rc)"; }
+    echo "== BINT-37 full-screen taskbar after a mode change, X11 $(date +%T)"
+    TBPFX=/root/$TAG-x11tb-pfx; [ ! -d "$TBPFX" ] || WINEPREFIX=$TBPFX "$B/server/wineserver" -k 2>/dev/null; rm -rf "${TBPFX:?}"
+    W=$B OUT="$H/x11tb" WINEPREFIX=$TBPFX ROW=mode ROUNDS=5 timeout 900 bash "$R/scripts/wexbuild-root/x11-fullscreen-taskbar.sh" > "$H/x11-taskbar-mode.log" 2>&1; rc=$?
+    grep -a '^NOTE ' "$H/x11-taskbar-mode.log"
+    tail -1 "$H/x11-taskbar-mode.log"
+    # all five rounds: a VOID round leaves fewer
+    [ $rc = 0 ] && tail -1 "$H/x11-taskbar-mode.log" | grep -qxF 'PASS x11 full-screen taskbar mode (5 of 5)' ||
+        { keep "$H/x11-taskbar-mode.log" "$H/x11tb"; fail "BINT-37 full-screen taskbar mode, X11 (status $rc)"; }
+    # a slow setup step's evidence is kept from a run that passed as well
+    for f in "$H"/x11sk/slow-*.txt "$H"/x11tb/slow-*.txt; do
+        [ -e "$f" ] && mkdir -p "$K" && cp "$f" "$K/$(basename "${f%/*}")-${f##*/}"
+    done
 fi
 
 # ---- x11fx ------------------------------------------------------------------------------------------------------------
@@ -468,6 +489,7 @@ if want wexcomp; then
             pcase() {   # name, env...
                 local name=$1; shift
                 env COMP="$XC/build/labwc" W="$B" WINEPREFIX="$PCPFX" NAMES="foot" OUT="$XO/pc-$name" WINEDEBUG=-all "$@" timeout 900 bash "$PC" > "$XO/pc-$name.log" 2>&1; rc=$?
+                grep -a -E '^(NOTE |shell-kill: )' "$XO/pc-$name.log"
                 tail -1 "$XO/pc-$name.log"
                 grep -a -q '^FAIL' "$XO/pc-$name.log" && rc=1
                 # positive evidence: a case that did not run (a renamed CASE, an unknown NATIVE, an early exit 0) is a failure
@@ -479,6 +501,10 @@ if want wexcomp; then
                 pcase max-$n NATIVE=$n CASE=max
             done
             pcase fullscreen-early NATIVE=resnap RESNAP_SNAP=7 CASE=fullscreen-early
+            pcase shell-kill CASE=shell-kill
+            # BINT-37: the full-screen window follows a mode change (one output), or moves to the other monitor and back (two)
+            pcase fs-monitor-mode CASE=fs-monitor OUTPUTS=1
+            pcase fs-monitor-move CASE=fs-monitor OUTPUTS=2
             # the cases' wineserver may still hold the prefix (1.8 GB a copy); vm-prune removes any copy left behind
             # -w: the server writes the registry into the prefix as it ends, which would race the rm
             WINEPREFIX="$PCPFX" "$B/server/wineserver" -k 2>/dev/null

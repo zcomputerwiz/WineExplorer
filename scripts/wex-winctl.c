@@ -148,11 +148,14 @@ int wmain( int argc, WCHAR **argv )
         HANDLE file;
         char buf[4096];
         DWORD n;
+        WCHAR path[MAX_PATH + 16];
         if (!tray) { printf( "tray none\n" ); return 1; }
-        DeleteFileW( L"C:\\windows\\temp\\wex-fs-ring.txt" );
+        if (!GetTempPathW( MAX_PATH, path )) return 1;
+        wcscat( path, L"wex-fs-ring.txt" );
+        DeleteFileW( path );
         PostMessageW( tray, 0x8000 + 33, 0xD0D0, 0 );
         Sleep( 700 );
-        file = CreateFileW( L"C:\\windows\\temp\\wex-fs-ring.txt", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL );
+        file = CreateFileW( path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL );
         if (file == INVALID_HANDLE_VALUE) { printf( "no ring file (error %lu)\n", GetLastError() ); return 1; }
         while (ReadFile( file, buf, sizeof(buf), &n, NULL ) && n) fwrite( buf, 1, n, stdout );
         CloseHandle( file );
