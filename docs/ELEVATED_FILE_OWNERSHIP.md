@@ -172,6 +172,21 @@ folder for a name in another case. That is not this design's, but worth a row of
 `fs.protected_regular` is 2 and `fs.protected_hardlinks` 1 in Debian's defaults.
 
 
+**Windows** (Windows 10 19045 in the lab, 2026-12-22, a probe of our own; administrator with UAC on, elevated at high integrity, then limited
+at medium):
+
+| Made by the elevated program | Owner | The user's limited program afterwards |
+|---|---|---|
+| A file or folder made in Program Files, or copied there from Temp | Administrators | 5 for writing, times, DACL, rename, delete, and for adding files |
+| A file **moved** there from the user's Temp, made by the user | the user | **may write it, set times, change the DACL, delete it** |
+| The same, made in the user's Temp by the elevated program | Administrators | **the same**: the DACL came along and names the user |
+| A folder moved there, and what is in it | as before the move | the same, and may add files |
+| A hard link there to the user's file | the user | may write it, set times, change the DACL |
+| A folder in `C:\ProgramData`, and a file in it | Administrators | may add files and folders, and owns them; 5 for the elevated program's file |
+
+A limited program may also make files and folders in `C:\ProgramData` itself. Everyone may read all of it. So N1 is Windows' behaviour, and
+Q1's proposal (anyone adds, only the owner removes) is what Windows does.
+
 ## 5. What has to change with it
 
 - **C1. Times, the read-only attribute, extended attributes.** `ntdll` calls `futimens`, `fchmod` and `fsetxattr` itself
@@ -235,7 +250,7 @@ folder for a name in another case. That is not this design's, but worth a row of
 
 - **N1. A file moved into the machine root keeps its owner.** An installer that unpacks into the user's Temp and then renames the
   result into Program Files leaves the user's file there. The same for a hard link. On Windows, too, a move within a volume
-  keeps the file's owner and descriptor (as the Orchestrator and I understand it; step 1 measures it).
+  keeps the file's owner and descriptor, and the user can then change the file in Program Files (measured, section 4).
   - **Changing the owner is not enough:** the user may hold the file open for writing or have a hard link to it. Only a fresh
     copy is safe.
   - The Orchestrator prefers to take ownership here, as a deliberate difference from Windows. The reviewer prefers Windows' behaviour
@@ -273,9 +288,9 @@ folder for a name in another case. That is not this design's, but worth a row of
 **Q1, `C:\ProgramData`, for the owner, together with BWO-2.** By the rule, what an elevated program makes there is `wexadmins`', and what a
 user's program makes is the user's: as on Windows. What is open is who may add files:
 - in a folder that an elevated program makes there without a descriptor of its own: proposal mode 1777. Everyone may add
-  files, and only a file's owner (or an elevated program, C4) removes it, which is what Windows' defaults come to;
+  files, and only a file's owner (or an elevated program, C4) removes it, which is what Windows does (measured, section 4);
 - in `ProgramData` itself: `2775` from `setup-machine-root.sh` (read, not measured), so a limited program cannot add to it at all.
-  That is BWO-2, which waits for the owner. The two should be one answer.
+  On Windows it can (measured). That is BWO-2, which waits for the owner. The two should be one answer.
 
 ## 8. Files already installed
 
@@ -284,8 +299,7 @@ Fresh installs are enough, by the owner's decision of 2026-12-21. A repair is ea
 
 ## 9. Steps
 
-1. **Measure:** done on wexgpo2 (section 4), T3 without the change included (section 1). **Not done: Windows.** On Win10-B, with throwaway files: a file and a folder moved from Temp, a
-   hard link, the default entries below `ProgramData`.
+1. **Measure:** done on wexgpo2 (section 4), T3 without the change included (section 1). Windows too (section 4, the last table).
 2. The account, the launcher, the server's drop, the peer test, and the launcher's own check of the machine root's programs: without
    it nobody could log on once one of them is `wexadmins`'. No file changes its owner yet. Needs a restart after the update.
    The conditions S2-1 to S2-4 of the review are in: the account's number comes from `/etc/passwd` itself, the capability is out
