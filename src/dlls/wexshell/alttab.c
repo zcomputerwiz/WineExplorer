@@ -177,6 +177,22 @@ static BOOL CALLBACK add_window( HWND hwnd, LPARAM lparam )
     return TRUE;
 }
 
+/* The active window comes first, as in Windows' list. It need not be the topmost one: an activation doesn't always raise. */
+static void active_window_first(void)
+{
+    HWND active = GetForegroundWindow();
+    HICON icon;
+    int i;
+
+    for (i = 0; i < count && windows[i] != active; i++) ;
+    if (!i || i == count) return;
+    icon = icons[i];
+    memmove( windows + 1, windows, i * sizeof(*windows) );
+    memmove( icons + 1, icons, i * sizeof(*icons) );
+    windows[0] = active;
+    icons[0] = icon;
+}
+
 static void free_list(void)
 {
     while (count) if (icons[--count]) DestroyIcon( icons[count] );
@@ -327,6 +343,10 @@ static void switch_to( HWND hwnd )
     hwnd = GetLastActivePopup( hwnd );
     activated = SetForegroundWindow( hwnd );
     if (attached) AttachThreadInput( thread, self, FALSE );
+    /* Another window of the program that was in front: its thread leaves with a new input state, and the foreground
+     * stays with ours, which has no window. Ours is the foreground one now, so it may hand it on. */
+    if (attached && activated && GetForegroundWindow() != hwnd && GetWindowThreadProcessId( hwnd, NULL ) == thread)
+        SetForegroundWindow( hwnd );
     /* The session WM owns X keyboard focus across Wine and foreign clients. */
     if (activated || GetForegroundWindow() == hwnd)
         WexWmFocus( (ULONG_PTR)GetPropW( hwnd, L"__wine_x11_whole_window" ) );
@@ -349,6 +369,7 @@ static void open_switcher( BOOL backwards )
     if (!load_settings()) return;
     free_list();
     EnumWindows( add_window, 0 );
+    active_window_first();
     if (count < 2)
     {
         if (count) switch_to( windows[0] );
@@ -366,8 +387,9 @@ static void open_switcher( BOOL backwards )
                                        explorer_hInstance, NULL );
         if (!switch_hwnd) { free_list(); return; }
     }
-    /* the first window is the active one: start at the next (or the last one with Shift) */
-    selected = backwards ? count - 1 : 1;
+    /* the first window is the active one: start at the next (or the last one with Shift). With no window in front (the
+     * program that was there died) the first one is where the user wants to go. */
+    selected = backwards ? count - 1 : GetForegroundWindow() ? 1 : 0;
     layout();
     update_preview();
     InvalidateRect( switch_hwnd, NULL, TRUE );

@@ -55,6 +55,10 @@ COMMANDS = [
                                            "-u", "plymouth-quit", "-u", "plymouth-quit-wait", "-u", "plymouth-start",
                                            "-u", "wex-plymouth-quit", "-u", "getty@tty1"]),
     ("journal tail", ["journalctl", "-b", "--no-pager", "-o", "short-monotonic", "-n", "150"]),
+    # wineboot, services.exe and session 0's services write there, not to the journal (B108)
+    ("session 0 logs", ["sh", "-c", "ls -lR /var/log/wineexplorer/; for f in /var/log/wineexplorer/session0.log "
+                        "/var/log/wineexplorer/services/*.log; do [ -s \"$f\" ] || continue; echo \"--- $f\"; "
+                        "tail -n 100 \"$f\"; done"]),
     # B268: a plymouthd that is still alive when Xorg waits for its VT (vt_waitactive). Who has the console, what the
     # splash daemon waits on, and what the kernel thinks the active VT is.
     ("plymouthd", ["sh", "-c",

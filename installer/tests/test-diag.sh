@@ -80,6 +80,7 @@ diag_capture() {   # the VM runs
 
 diag_collect() {   # the stopped overlay is mounted at $MNT
     local f n=0
+    rm -f "$OUT/$PHASE-session0-logs.txt"
     : > "$OUT/$PHASE-stuck-state.txt"
     for f in "$MNT"/var/log/wex-test/stuck-state-*.txt; do
         [ -f "$f" ] || continue
@@ -92,6 +93,12 @@ diag_collect() {   # the stopped overlay is mounted at $MNT
         rm -f "$OUT/$PHASE-stuck-state.txt"
         echo "  no state dump on the guest's disk (the dump service did not run or did not finish)"
     fi
+    # session 0's own logs (wineboot, services.exe, one file per service), which are not in the journal (B108)
+    for f in "$MNT"/var/log/wineexplorer/session0.log "$MNT"/var/log/wineexplorer/services/*.log; do
+        [ -s "$f" ] || continue
+        { echo "##### ${f#"$MNT"}"; tail -n 300 "$f"; } >> "$OUT/$PHASE-session0-logs.txt"
+    done
+    if [ -s "$OUT/$PHASE-session0-logs.txt" ]; then echo "  session 0's logs: $OUT/$PHASE-session0-logs.txt"; fi
 }
 
 diag_clean() {   # the overlay is mounted read-write: forget the dumps, so that the next phase's failure shows its own

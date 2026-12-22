@@ -1173,7 +1173,9 @@ static void open_flood( const WCHAR *family )
     BYTE payload[1024];
     size_t flen = wcslen( family ) * sizeof(WCHAR), nlen = sizeof(L"com.wineexplorer.probe") - sizeof(WCHAR);
     struct endpoint flood[2];
-    unsigned int i, j, refused = 0;
+    struct { unsigned int pipe, request, status; DWORD ms; } answers[40];
+    unsigned int i, j, refused = 0, unavailable = 0, count = 0, quiet = 0;
+    DWORD start;
     struct msg m;
 
     if (!ep_connect( &flood[0], 5000 ) || !ep_connect( &flood[1], 5000 ))
@@ -1183,14 +1185,37 @@ static void open_flood( const WCHAR *family )
     }
     memcpy( payload, family, flen );
     memcpy( payload + flen, L"com.wineexplorer.probe", nlen );
+    start = GetTickCount();
     for (j = 0; j < 2; j++)
         for (i = 0; i < 20; i++)
             send_raw( &flood[j], APPSERVICE_OPEN, 0, 100 + i, 0, 0, flen, payload, flen + nlen );
-    for (j = 0; j < 2; j++)
-        while (wait_for( &flood[j], APPSERVICE_OPENED, ~0u, &m, 3000 ))
+    /* the two pipes are read in turn, so that every answer has its time; the reading ends with the 40th answer or
+     * after 6 s without one on either pipe (the waiting opens are answered when the started host has ended) */
+    while (count < ARRAY_SIZE(answers) && quiet < 2 * 30)
+    {
+        for (j = 0; j < 2 && count < ARRAY_SIZE(answers); j++)
+        {
+            if (!wait_for( &flood[j], APPSERVICE_OPENED, ~0u, &m, 100 )) { quiet++; continue; }
+            quiet = 0;
+            answers[count].pipe = j;
+            answers[count].request = m.hdr.request_id;
+            answers[count].status = m.hdr.status;
+            answers[count++].ms = GetTickCount() - start;
             if (m.hdr.status == APPSERVICE_STATUS_UNKNOWN) refused++;
+            else if (m.hdr.status == APPSERVICE_STATUS_APP_UNAVAILABLE) unavailable++;
+        }
+    }
     check( refused == 40 - 32, "R4/C2: 40 opens over two pipes of one process without a provider: 32 wait, the rest "
            "Unknown at once (%u)", refused );
+    /* BXAML-65: what the broker answered, when the count is not the expected one (which opens waited, and how long) */
+    if (refused != 40 - 32)
+    {
+        printf( "R4/C2: %u answers in %lu ms: %u Unknown, %u AppUnavailable\n", count, GetTickCount() - start,
+                refused, unavailable );
+        for (i = 0; i < count; i++)
+            printf( "R4/C2:   pipe %u request %u: status %u after %lu ms\n", answers[i].pipe, answers[i].request,
+                    answers[i].status, answers[i].ms );
+    }
     ep_close( &flood[0] );
     ep_close( &flood[1] );
 }

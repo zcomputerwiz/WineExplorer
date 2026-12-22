@@ -27,6 +27,7 @@
 #include <winbase.h>
 #include <winnls.h>
 #include <winuser.h>
+#include <winreg.h>
 #include <winternl.h>
 
 #include "wexhost_unix.h"
@@ -986,6 +987,37 @@ static DWORD WINAPI wm_event_thread( void *arg )
     return 0;
 }
 
+/* Windows programs of the session that have the ordinary Wayland socket find the shell's through this value (BINT-44). The key is
+ * volatile and one value stands for one session, so a second session of the user keeps its own. */
+static char wm_socket_value[32];
+
+static void publish_shell_socket(void)
+{
+    struct wm_shell_socket_params params = { { 0 } };
+    HKEY key;
+
+    WEXHOST_CALL( wm_shell_socket, &params );
+    if (params.err) return;
+    if (RegCreateKeyExW( HKEY_CURRENT_USER, L"Software\\Wine\\Wayland", 0, NULL, REG_OPTION_VOLATILE, KEY_SET_VALUE, NULL,
+                         &key, NULL )) return;
+    if (!RegSetValueExA( key, params.value, 0, REG_BINARY, (const BYTE *)params.data, params.size ))
+        lstrcpyA( wm_socket_value, params.value );
+    RegCloseKey( key );
+}
+
+static void withdraw_shell_socket(void)
+{
+    HKEY key;
+
+    if (!wm_socket_value[0]) return;
+    if (!RegOpenKeyExW( HKEY_CURRENT_USER, L"Software\\Wine\\Wayland", 0, KEY_SET_VALUE, &key ))
+    {
+        RegDeleteValueA( key, wm_socket_value );
+        RegCloseKey( key );
+    }
+    wm_socket_value[0] = 0;
+}
+
 static DWORD wm_start( DWORD backend, UINT64 desktop_window, BOOL hosted, DWORD flags, WEX_WM_CALLBACK callback,
                        void *context )
 {
@@ -1051,6 +1083,7 @@ static DWORD wm_start( DWORD backend, UINT64 desktop_window, BOOL hosted, DWORD 
         LeaveCriticalSection( &wm_lifetime_lock );
         return ERROR_NOT_ENOUGH_MEMORY;
     }
+    if (hosted && wm_logical) publish_shell_socket();
     LeaveCriticalSection( &wm_lifetime_lock );
     return ERROR_SUCCESS;
 }
@@ -1542,6 +1575,7 @@ void WINAPI WexWmStop( void )
     if (!unix_ready) return;
     lock_wm_lifetime();
     if (!wm_thread) { LeaveCriticalSection( &wm_lifetime_lock ); return; }
+    withdraw_shell_socket();
     wayland_host_stop();
     WEXHOST_CALL( wm_stop, &params );
     /* the event thread may be sending its last events to this thread */

@@ -13,6 +13,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include <sys/socket.h>
+#include <sys/un.h>
 #include <unistd.h>
 #include <wayland-client.h>
 #include <ntstatus.h>
@@ -72,6 +74,38 @@ BOOL wayland_wm_native_environment(char wayland[108], char xdisplay[128])
     }
     pthread_mutex_unlock(&wl_mutex);
     return available;
+}
+
+/* For the Windows programs started from native ones, which have inherited the ordinary socket (wayland_get_shell_socket in
+ * winewayland.drv/wayland_zones.c reads this and computes the same value name). The shell's own socket is the one its
+ * connection has, not what the environment says; nothing is published unless it is a plain name in the runtime directory. */
+NTSTATUS wm_shell_socket(void *args)
+{
+    struct wm_shell_socket_params *params = args;
+    const char *runtime = getenv("XDG_RUNTIME_DIR"), *name, *p;
+    struct sockaddr_un addr;
+    socklen_t len = sizeof(addr);
+    unsigned int hash = 2166136261u;
+    size_t dir;
+
+    params->err = ERROR_NOT_SUPPORTED;
+    params->size = 0;
+    memset(&addr,0,sizeof(addr));
+    pthread_mutex_lock(&wl_mutex);
+    if (!running || !display || !runtime || !native_socket[0] || strchr(native_socket,'/')) goto done;
+    if (getpeername(wl_display_get_fd(display),(struct sockaddr *)&addr,&len) || len >= sizeof(addr)) goto done;
+    dir = strlen(runtime);
+    if (strncmp(addr.sun_path,runtime,dir) || addr.sun_path[dir] != '/') goto done;
+    name = addr.sun_path + dir + 1;
+    if (!*name || strchr(name,'/') || !strcmp(name,native_socket)) goto done;
+    for (p = runtime; *p; p++) hash = (hash ^ (unsigned char)*p) * 16777619u;
+    for (p = native_socket; *p; p++) hash = (hash ^ (unsigned char)*p) * 16777619u;
+    snprintf(params->value,sizeof(params->value),"Shell_%08x",hash);
+    params->size = snprintf(params->data,sizeof(params->data),"%s%c%s%c%s",runtime,0,native_socket,0,name) + 1;
+    params->err = ERROR_SUCCESS;
+done:
+    pthread_mutex_unlock(&wl_mutex);
+    return STATUS_SUCCESS;
 }
 
 static void stop_queue(void)

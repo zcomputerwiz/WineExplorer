@@ -27,7 +27,7 @@
  * wex-winctl TITLE move X Y           SetWindowPos to X,Y (window rectangle, size kept)
  * wex-winctl TITLE grow DX DY         SetWindowPos larger by DX,DY at the same top left
  * wex-winctl TITLE place X Y DX DY    SetWindowPos to X,Y and larger by DX,DY at once
- * Build: x86_64-w64-mingw32-gcc -municode -O2 -o wex-winctl.exe scripts/wex-winctl.c -luser32 -ladvapi32 */
+ * Build: x86_64-w64-mingw32-gcc -municode -O2 -o wex-winctl.exe scripts/wex-winctl.c -luser32 -ladvapi32 -lgdi32 */
 
 #define _WIN32_WINNT 0x0A00
 #include <windows.h>
@@ -123,6 +123,41 @@ int wmain( int argc, WCHAR **argv )
         if (tray) PostMessageW( tray, WM_SETTINGCHANGE, 0, 0 );
         return tray ? 0 : 1;
     }
+    if (argc >= 2 && !wcscmp( argv[1], L"desk-click" ))
+    {
+        /* a click on the desktop activates the desktop view: it must stay below every program window (a raise on activation must
+         * not bring it up). Prints "desk-below N" (N visible program windows above it, or "desk-top" when none). */
+        HWND view = FindWindowW( L"SHELLDLL_DefView", NULL ), w;
+        unsigned int above = 0;
+        if (!view) { printf( "desk none\n" ); return 1; }
+        SetForegroundWindow( view );
+        Sleep( 700 );
+        for (w = GetTopWindow( NULL ); w && w != view; w = GetWindow( w, GW_HWNDNEXT ))
+        {
+            WCHAR cls[64] = L"";
+            GetClassNameW( w, cls, 64 );
+            if (IsWindowVisible( w ) && !(GetWindowLongW( w, GWL_EXSTYLE ) & WS_EX_TOOLWINDOW) && !wcscmp( cls, L"fs_twowin" )) above++;
+        }
+        if (above) printf( "desk-below %u\n", above ); else printf( "desk-top\n" );
+        return 0;
+    }
+    if (argc >= 2 && !wcscmp( argv[1], L"tray-fsdump" ))
+    {
+        /* the taskbar's ring of full-screen evaluations (BINT-37), written by the shell on the private message and printed here */
+        HWND tray = FindWindowW( L"Shell_TrayWnd", NULL );
+        HANDLE file;
+        char buf[4096];
+        DWORD n;
+        if (!tray) { printf( "tray none\n" ); return 1; }
+        DeleteFileW( L"C:\\windows\\temp\\wex-fs-ring.txt" );
+        PostMessageW( tray, 0x8000 + 33, 0xD0D0, 0 );
+        Sleep( 700 );
+        file = CreateFileW( L"C:\\windows\\temp\\wex-fs-ring.txt", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL );
+        if (file == INVALID_HANDLE_VALUE) { printf( "no ring file (error %lu)\n", GetLastError() ); return 1; }
+        while (ReadFile( file, buf, sizeof(buf), &n, NULL ) && n) fwrite( buf, 1, n, stdout );
+        CloseHandle( file );
+        return 0;
+    }
     if (argc >= 2 && (!wcscmp( argv[1], L"tray-z" ) || !wcscmp( argv[1], L"tray-activate" )))
     {
         /* BINT-26 follow-up: tray-z: whether the taskbar is topmost, whether it is below the foreground window, and the
@@ -203,8 +238,16 @@ int wmain( int argc, WCHAR **argv )
     else if (!wcscmp( argv[2], L"switch" ))
     {
         /* as Alt+Tab does: the window gets the foreground from another process */
+        unsigned int before = 0, after = 0;
+        HWND w;
+        for (w = GetWindow( hwnd, GW_HWNDPREV ); w; w = GetWindow( w, GW_HWNDPREV ))
+            if (IsWindowVisible( w ) && !(GetWindowLongW( w, GWL_EXSTYLE ) & WS_EX_TOPMOST)) before++;
         SwitchToThisWindow( hwnd, TRUE );
         Sleep( 700 );
+        for (w = GetWindow( hwnd, GW_HWNDPREV ); w; w = GetWindow( w, GW_HWNDPREV ))
+            if (IsWindowVisible( w ) && !(GetWindowLongW( w, GWL_EXSTYLE ) & WS_EX_TOPMOST)) after++;
+        printf( "switch: visible non-topmost windows above the target: before %u, after %u, foreground %s\n", before, after,
+                GetForegroundWindow() == hwnd ? "target" : "other" );
         return 0;
     }
     else if (!wcscmp( argv[2], L"exstyle" ))

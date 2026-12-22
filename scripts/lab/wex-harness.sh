@@ -26,7 +26,7 @@
 #            as flaky only when the rerun matches, the batch run had a summary, the batch does not change the
 #            module, and the test was not flaky in the last two batches (/var/tmp/wex-batch/flaky-history.txt).
 #            A changed module with tests but no baseline row fails the batch until it has one.
-#   appsvc   the app-service fixtures (broker, client, packaged, wexappx, XAML)
+#   appsvc   the app-service fixtures (broker, client, packaged, wexappx, XAML) and the U1.1 fixture from /root/u11-fx
 #   bint     the Wayland frame rounding sweep (BINT-7)
 #   x11fx    the X11 composer's pixels against the pinned reference /root/x11fx-golden, made by hand from a shipped
 #            batch's picture (WEX_X11FX_BLESS=1 replaces it with this run's picture after a deliberate change)
@@ -190,7 +190,7 @@ if want static; then
     # test_accountsd and test_accountsd_units are not unittest files (scripts/lab/test-map.txt runs them);
     # test_oobe_review_layout fails on master (its probe string is gone from oobe.c); the test_g4_*, test_graphics_*,
     # test_gate_e_* and test_webview2_* files belong to the graphics lab.
-    STATIC_ROOT="test_safemode test_font_tables test_runtime_repairs test_component_uwp_frameworks test_oobe_bridge test_oobe_review test_harness_watchdog"
+    STATIC_ROOT="test_safemode test_font_tables test_runtime_repairs test_component_uwp_frameworks test_oobe_bridge test_oobe_review test_harness_watchdog test_harness_wait_capture"
     STATIC_USER="test_assembly_registration test_component_machine_wine test_component_powershell test_component_terms test_component_uwp_xaml test_oobe_capture_audit test_timesync1 test_wexcommon test_wexrootsvc test_kbcheck test_conflict_markers"
     # from a copy with git's file modes (the D: worktree shows every file executable), where wextest can read it. The
     # whole tree at REV (about 50 MB, no submodules): the tests read installer/, assets/, src/ and tools/ next to
@@ -324,7 +324,9 @@ if want appsvc; then
     ok() { echo "$1 rc=$2"; [ "$2" = 0 ] || echo "$1 (status $2)" >> "$rcs"; }
     ( unset WAYLAND_DISPLAY XDG_RUNTIME_DIR
       bash "$R/tests/uwp/appservice/broker/build-brokertest.sh" "$D/wine" "$X/bout" > "$X/broker-build.log" 2>&1; ok "brokertest build" $?
-      xvfb-run -a bash "$R/tests/uwp/appservice/broker/run-broker.sh" $B "$X/bout" "$X/broker-run" > "$X/broker.log" 2>&1; ok brokertest $?
+      # the broker's warnings are kept with every run (BXAML-65: a failed check without them could not be explained);
+      # they go to the test's log and so into summary.txt
+      WINEDEBUG=warn+appsvcbroker xvfb-run -a bash "$R/tests/uwp/appservice/broker/run-broker.sh" $B "$X/bout" "$X/broker-run" > "$X/broker.log" 2>&1; ok brokertest $?
       grep -a -E 'FAIL|overall=' "$X/broker-run/summary.txt" 2>/dev/null | head -12 | cut -c1-200
       bash "$R/tests/uwp/appservice/client/build-clienttest.sh" "$D/wine" $B "$X/cout" > "$X/client-build.log" 2>&1; ok "clienttest build" $?
       xvfb-run -a bash "$R/tests/uwp/appservice/client/run-client.sh" $B "$X/cout" "$X/client-run" > "$X/client.log" 2>&1; ok clienttest $?
@@ -345,7 +347,17 @@ if want appsvc; then
       flock -o -s /mnt/wsl/wex-timing.lock env -u WAYLAND_DISPLAY xvfb-run -a bash "$FX/test-wexappx.sh" $B "$FX" "$X/wx-res" > "$X/wx.log" 2>&1; ok wexappx $?
       grep -a 'FAIL' "$X/wx.log" | head -6 | cut -c1-200
       ( cd "$R" && env -u WAYLAND_DISPLAY xvfb-run -a bash tests/uwp/appservice/xaml/run-wine.sh $B /root/xbgfx /mnt/d/WSL/wex-iso/component-cache/uwp-xaml "$X/xaml-run" > "$X/xaml.log" 2>&1 ); ok xaml $?
-      grep -a -E '^(PASS|FAIL)|overall=' "$X/xaml.log" | head -12 | cut -c1-200 )
+      grep -a -E '^(PASS|FAIL)|overall=' "$X/xaml.log" | head -12 | cut -c1-200
+      # the U1.1 fixture (lifecycle, package API, application data, storage, resources). view.exe is built on the
+      # Windows host: /root/u11-fx is the unpacked tar of tests/uwp/u1_1/make-fixture.ps1. Status 2: the checks did
+      # not run (no fixture, a stale or damaged one, a tree without the runner), which fails the batch as well.
+      if [ -f "$R/tests/uwp/u1_1/run-fixture.sh" ]; then
+          flock -o -s /mnt/wsl/wex-timing.lock bash "$R/tests/uwp/u1_1/run-fixture.sh" $B /root/u11-fx "$X/u11-res" > "$X/u11.log" 2>&1; rc=$?
+      else
+          echo "u1_1 fixture NOT RUN: no tests/uwp/u1_1/run-fixture.sh in this tree" > "$X/u11.log"; rc=2
+      fi
+      grep -a -E 'NOT RUN|FAIL|no result|^u1_1 fixture' "$X/u11.log" | head -14 | cut -c1-200
+      if [ $rc = 2 ]; then ok "u1_1 fixture did not run" $rc; else ok "u1_1 fixture" $rc; fi )
     cp "$X/broker-run/summary.txt" "$L/$TAG-broker-summary.txt" 2>/dev/null; cp "$X/client-run/summary.txt" "$L/$TAG-client-summary.txt" 2>/dev/null
     while read -r line; do fail "appsvc $line; logs in $X"; done < "$rcs"
 fi
@@ -377,6 +389,8 @@ if want x11fx; then
         if ! x86_64-w64-mingw32-gcc -municode -mwindows -o /root/dwm-effects-probe.exe "$R/scripts/dwm-effects-probe.c" -luser32 -lgdi32 -ldwmapi; then
             fail "x11fx: the probe did not build (no comparison)"
         else
+            # the script stops only what its own prefix runs, and with the prefix gone its server could not be found any more
+            [ ! -d /root/x11fx-pfx ] || WINEPREFIX=/root/x11fx-pfx "$B/server/wineserver" -k 2>/dev/null
             rm -rf /root/x11fx-pfx "/var/tmp/x11fx-ref-$TAG"
             W=$B OUT=/var/tmp/x11fx-out-$TAG COMPARE=$GOLD MAXDIFF=0 SAVE=/var/tmp/x11fx-ref-$TAG \
                 bash "$R/scripts/wexbuild-root/x11-effects-compare.sh" > "$H/x11fx.log" 2>&1; rc=$?
@@ -423,13 +437,12 @@ if want wexcomp; then
         # runs, rather than each case failing on its own (batch 1252: no foot, pc-pfx or test programs gave nine failures)
         pc_missing() {
             local m= t
-            for t in foot wlr-randr grim gcc pkg-config wayland-scanner x86_64-w64-mingw32-gcc python3; do
+            for t in foot wlr-randr grim gcc make pkg-config wayland-scanner x86_64-w64-mingw32-gcc python3; do
                 command -v $t >/dev/null || m="$m $t"
             done
             # the resnap client links wayland-client (libwayland-dev)
             pkg-config --exists wayland-client 2>/dev/null || m="$m wayland-client(pkg-config)"
-            # Wine runs these, so readable is enough (a copied one is often 644)
-            for t in /root/wex-winctl.exe /root/scale-window-probe.exe; do [ -r $t ] || m="$m $t"; done
+            python3 -c 'import PIL' 2>/dev/null || m="$m PIL(python3-pil)"
             [ -d /root/pc-pfx/drive_c ] || m="$m /root/pc-pfx"
             for t in stable/xdg-shell/xdg-shell unstable/xdg-decoration/xdg-decoration-unstable-v1; do
                 [ -r /usr/share/wayland-protocols/$t.xml ] || m="$m $t.xml"

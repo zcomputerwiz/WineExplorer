@@ -1266,7 +1266,11 @@ static LRESULT CALLBACK winkey_hook( int code, WPARAM wp, LPARAM lp )
         }
         else if (win)
         {
-            if (win_down && !win_used) PostMessageW( shell_hwnd, WM_SYSCOMMAND, SC_TASKLIST, 0 );
+            if (win_down && !win_used)
+            {
+                shell_key_pressed();
+                PostMessageW( shell_hwnd, WM_SYSCOMMAND, SC_TASKLIST, 0 );
+            }
             win_down = FALSE;
         }
         else if (down && win_down)
@@ -1275,6 +1279,9 @@ static LRESULT CALLBACK winkey_hook( int code, WPARAM wp, LPARAM lp )
             /* NoWinKeys: the Windows key still opens Start by itself, its combinations do nothing */
             if (shell_restricted( L"NoWinKeys" )) return 1;
         }
+        /* Ctrl+Esc, not Ctrl+Shift+Esc (Task Manager) */
+        else if (down && kb->vkCode == VK_ESCAPE && GetAsyncKeyState( VK_CONTROL ) < 0 &&
+                 GetAsyncKeyState( VK_SHIFT ) >= 0 && !(kb->flags & LLKHF_ALTDOWN)) shell_key_pressed();
     }
     return CallNextHookEx( NULL, code, wp, lp );
 }

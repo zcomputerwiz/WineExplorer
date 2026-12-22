@@ -70,7 +70,8 @@ fi
 mkdir -p "$STATE/check-esp" "$STATE/check-bootstorage"
 mount -o ro "${NBD}p2" "$STATE/check-esp"
 mount -o ro "${NBD}p3" "$STATE/check-bootstorage"
-python3 "$HERE/check-vintner.py" "$ROOT" "$STATE/check-bootstorage" "$STATE/check-esp" \
+# The pinned Vintner Boot publishes in `profiles`; anything else means that it fell back (docs/VINTNER_BOOT.md).
+python3 "$HERE/check-vintner.py" --layout profiles "$ROOT" "$STATE/check-bootstorage" "$STATE/check-esp" \
     || fail "Vintner Boot checks failed"
 cp "$ROOT/var/log/vintner-install.log" "$STATE/" 2>/dev/null || true
 python3 "$HERE/check-lightdm.py" "$ROOT" wineuser || fail "installed display manager checks failed"

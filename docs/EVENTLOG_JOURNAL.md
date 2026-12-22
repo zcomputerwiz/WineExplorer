@@ -40,7 +40,9 @@ go through the Event Log.
 - systemd's message ids (`MESSAGE_ID`) come from systemd's own catalog (LGPL-2.1, the installed `journalctl
   --list-catalog`), **checked against Debian 13, systemd 257** (recheck on a systemd bump): `be02cf68...` a start job
   failed (7000), `d9b373ed...` a unit failed (the 7031/7034 look-ahead starts), `5eb03494...` a restart scheduled
-  (7031), `98e32220...` a unit's process exited (its exit status), `fc2e22bc...` a core dump.
+  (7031), `98e32220...` a unit's process exited (its exit status), `de5b426a...` a stop job began, `9d1aaa27...` a
+  stop job finished, `39f53479...` a start job finished (the last three track deliberate stops), `fc2e22bc...` a core
+  dump.
 
 ## Who reads the journal: a native bridge, not session 0
 
@@ -123,11 +125,19 @@ match wins; an entry that matches no rule is dropped.
 
 - **Telling 7000, 7031 and 7034 apart (R5)** from PID 1's entries: PID 1 logs a job's end with its type and result
   (`JOB_TYPE=start`, `JOB_RESULT=failed`, `UNIT`): a failed start job is row 1. A unit that was active and fails gets
-  PID 1's "unit failed" entry with no failed start job before it; the bridge then waits for that unit's next PID 1
-  entry, at most 2 s: a "restart scheduled" entry (with the restart counter) makes it row 3, anything else or the end
-  of the wait row 2. So 7031 and 7034 exclude each other. The restart delay is the unit's `RestartUSec`, read once per
-  unit over systemd's D-Bus interface (a property any account may read; the bridge's one bus use, read-only). The
-  failure count is the bridge's own, per unit and boot.
+  PID 1's "unit failed" entry with no failed start job before it; the bridge then reads the unit's `Description`,
+  `RestartUSec`, `Restart` and `Type` over systemd's D-Bus interface (properties any account may read; the bridge's one
+  bus use, read-only) and waits 2 s plus `RestartUSec` for PID 1's next word on that unit: a "restart scheduled" entry
+  makes it row 3 at once; if the wait ends or another failure ends it without one, a failure during a deliberate stop
+  (between `de5b426a...` "Stopping" and `9d1aaa27...` "Stopped" or `39f53479...` "Started") is row 2, and otherwise
+  `Restart=` (systemd's Table 1 in `systemd.service(5)`, plus `protocol` and `resources` measured on systemd 257 as
+  matching `timeout`, with `start-limit-hit` and `exec-condition` never restarting, `Type=oneshot` rejecting
+  `always`/`on-success`, and `oom-kill` or an unreadable or unknown setting falling back to row 2) chooses row 3 or
+  row 2. A stop issued during `RestartSec` logs no "Stopping" entry, so a failure before that stop still gets row 3.
+  `RestartPreventExitStatus=` and `RestartForceExitStatus=` are not read (`MID_UNIT_FAILED` does not identify whether
+  the exiting process was the main process, and `EXIT_STATUS` carries signal names rather than D-Bus signal numbers);
+  `RestartForceExitStatus=` still produces 7031 when PID 1 logs a scheduled restart. So 7031 and 7034 exclude each
+  other. The failure count is the bridge's own, per unit and boot.
 - **The "Linux" log (R2)** is a custom log, `HKLM\System\CurrentControlSet\Services\EventLog\Linux`, made by `wine.inf`
   with a `CustomSD` of `O:SYG:SYD:(A;;0xf0007;;;SY)(A;;0x5;;;BA)`: SYSTEM full, elevated administrators read and clear,
   nobody else. Free-text kernel and unit messages go there: Debian restricts the kernel log (`kernel.dmesg_restrict=1`)
@@ -250,11 +260,18 @@ Wine `claude/eventlog-journal-j1`, WineExplorer `claude/eventlog-journal-j1`:
   0's uid replaces it (the service restarted), any other uid is refused at once. `--first-start now` (tests): without
   a stored cursor, from now instead of from this boot.
 - **7031/7034:** a "unit failed" entry waits for PID 1's next word on that unit, 2 s plus the unit's `RestartUSec`: a
-  failed start job gives 7000, a scheduled restart 7031, another failure or the end of the wait 7034. Resource
+  failed start job gives 7000, a scheduled restart 7031 at once; when the wait ends or another failure ends it without
+  one, a failure during a deliberate stop (`de5b426a...` Stopping until `9d1aaa27...` Stopped or `39f53479...`
+  Started) gives 7034, and otherwise the unit's `Restart=` and `Type=` read at the failure decide between 7031 and 7034
+  (so a `Restart=on-failure` unit stopped during its restart delay still gets 7031; `restart_policy.h`, `test_restart.c`,
+  where `protocol` and `resources` were measured on systemd 257 and `oom-kill`/`exec-condition` were not). Resource
   accounting entries in between decide nothing.
 - **Known limit:** journald attributes a stream to a unit by looking up the writing process; a short-lived helper
   (`systemd-cat` in a unit) can be gone first, and its lines then carry no `_SYSTEMD_UNIT`, so row 12 does not see
   them (fail-safe: nothing is mapped). A unit's own stdout and stderr are always attributed.
+- **Known limit:** a restarted bridge loses the `stopping` flag of a stop that began before the last stored row; the
+  failure is then judged by `Restart=` alone and can give 7031 where 7034 is right (for example, a unit that hangs in
+  its stop at shutdown).
 - **7031's insertion strings:** five, the message using `%1 %2 %3 %5` in that order (`%4` unused in the text). Source:
   Windows 11's Service Control Manager manifest, read black-box on the host by the orchestrator (`wevtutil gp /ge
   /gm`, tokens only, no wording kept), since the lab VM's guest control did not answer; XP's 7031 may differ. Sent
