@@ -11687,7 +11687,7 @@ Measured on Windows 10 with `scripts/probes/minimize-probe.c` (8fba9f89 and 6c1f
 - `dlls/win32u/window.c`, new `activate_after_minimize`, called from `show_window` for `SW_MINIMIZE` and `SW_FORCEMINIMIZE` when the
   window has become iconic: if the active window is the minimized one or one that it owns, and it is the foreground window (or there
   is none), the first activatable window from the top of the z-order is activated. The owner is not tried first and windows owned by
-  the minimized one are skipped. Windows also posts 0x8004 with 0 when no window is left; that is not here yet. In a background thread nothing
+  the minimized one are skipped. Windows also posts 0x8004 with 0 when no window is left (in the BINT-37 section below). In a background thread nothing
   changes but the focus: the minimized window stays the active one and the thread's focus becomes 0, as on
   Windows when another thread of the same program is in front (BINT-40 has the other cases). `SW_SHOWMINIMIZED` and `SW_SHOWMINNOACTIVE` activate nothing.
   Ownership two levels deep (a window owned by an owned window) is treated like one level; this
@@ -11772,3 +11772,46 @@ request `get_next_active_window` (window, reason). `can_activate_window`, `is_to
   where the Windows log is not reliable, and one accepted row (only a thread ends and its program has another window: Wine takes that).
 - Remaining: right after `ShowWindow` with hide or minimize a program can see no foreground window for a moment, Windows names the
   next one at once. A minimized window goes to the end of the z-order on Windows, here it keeps a place further up (BINT-59).
+
+## win32u: the shell hook window is told as Windows 10 does (BINT-37, `claude/bint37-r2`)
+
+- `dlls/win32u/window.c`: `shell_window_changed` posts to the SHELLHOOK window (`notify_shell_hook`, not the `WH_SHELL`
+  `call_hooks`, which stay where they were) HSHELL_WINDOWCREATED when a window the taskbar lists (unowned and not a tool
+  window, or owned with `WS_EX_APPWINDOW`) is shown, HSHELL_WINDOWDESTROYED when it is hidden or destroyed after that (a
+  per-window `WIN_SHELL_NOTIFIED` flag: a window destroyed while hidden, or a style change while shown, post nothing),
+  HSHELL_MONITORCHANGED (0x10) at the creation of an unowned non-tool top-level window, and HSHELL_FULLSCREENENTER/EXIT
+  (53/54) when a visible, not iconic, caption-less top-level window starts or stops containing its monitor (a
+  `WIN_FULLSCREEN_CANDIDATE` flag, evaluated at set_window_pos, a style change and destroy; DESTROYED goes before EXIT).
+  Not done: MONITORCHANGED when a window moves to another monitor (unmeasured; needs a two-display VM).
+- `dlls/win32u/input.c`: the activation of the window in front posts HSHELL_RUDEAPPACTIVATED (0x8004),
+  and no longer HSHELL_WINDOWACTIVATED (4): Windows 10 posts 0x8004 only (probe a15). The window is 0 for a tool window that
+  is not WS_EX_APPWINDOW, or for a window of the shell (a window the taskbar does not track; probes a16, a18), and as the root
+  owner for an owned window that is not WS_EX_APPWINDOW (a19). Nothing is posted for a window activated while it is hidden
+  (a21: dialogs, popups; MessageBox, DialogBox). 0x8004 with window 0 also when the foreground goes to no window at a destroy,
+  hide or minimize (`window.c` `notify_foreground_gone`, a17). Known extra post: a #32770 shown with SW_SHOW without focus at creation posts
+  0x8004(owner) (Windows posts nothing; harmless).
+- `dlls/win32u/input.c`: `is_untracked_window` knows two class names of the WE shell (Shell_TrayWnd, SHELLDLL_DefView): a
+  deliberate coupling, Windows' own taskbar tracks these windows the same way.
+- `dlls/win32u/window.c`: `set_window_pos` tells the FULLSCREENENTER/EXIT of a window shown and activated by one call after the
+  activation (`SHELL_NO_FULLSCREEN` / `SHELL_ONLY_FULLSCREEN`), so the taskbar sees it as the foreground window.
+- `dlls/win32u/window.c`: the taskbar lists a window with WS_EX_APPWINDOW (also a tool window or an owned one), else an unowned
+  window that is not a tool window; tool windows are full-screen candidates like others (probe a10).
+- `dlls/user32/hook.c`: the stale HSHELL table comment.
+- Test: `user32:win` `test_shell_hook_notifications` (create/show/hide/show/destroy for an unowned, a tool, an owned and an
+  owned-APPWINDOW window; destroy while hidden; the activation code). Branch `claude/bint37-shellhook`.
+- Evidence: Windows 10 19045 probes a5-a15 (orchestrator, `appbar-probe`).
+- The notice goes out after the driver's raise, at the end of `set_active_window`: the taskbar looks at the z-order when it is told,
+  and nothing makes it look again. So it now comes after the program's own `WM_ACTIVATE` and `WM_SETFOCUS` handlers: while a program is
+  busy in one of them, its taskbar button and the return of the taskbar are late, and so is the driver's raise. An activation made
+  inside such a handler is told once, by the inner one (`foreground_activations`; `user32:win` `test_activation_in_handler`).
+- Only the window in front is told as activated. A window that becomes active in the background tells nothing, as on Windows 10
+  (`minimize-probe.c`, runs m1 and m5), and is told when it comes to the front later (`active_in_background`, not measured on
+  Windows). Wine does not raise the activated window itself (BINT-41), only some drivers do; those rows of `test_activation_raise`
+  are `todo_wine`. Known limit: with attached threads, when one thread activates the window in the background and the other brings it
+  to the front, there is no late 0x8004.
+- `server/window.c`, `notify_shell_window_destroyed`: when a thread ends without destroying its windows (a program that is killed,
+  or one that returns from `main`), the server posts DESTROYED for each window the taskbar lists and FULLSCREENEXIT for each that
+  covered its monitor, as Windows 10 does (`minimize-probe.exe --ended`, runs m11 and m12). Without it the taskbar stayed lowered
+  when a full-screen program that was not in front was killed (10 of 10 rounds; with it 0 of 10). The queue is held while posting, for
+  the same reason as in `post_window_event`. Test: `user32:win` `test_shell_hook_notifications`: a terminated full-screen process, and one
+  with nine windows, where each listed one is told once and those hidden or destroyed before are not told again.
