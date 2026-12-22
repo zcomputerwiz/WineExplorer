@@ -6,7 +6,7 @@ Convention for experimental items: work that is complete and tested but has no c
 process may set it before then. One helper parses it: `__wine_experimental_enabled(name)` in `include/wine/experimental.h`. Each
 experimental entry below names its feature.
 
-## crypt32, ntdll, server: CryptProtectData keys held by the server, per SID and for the machine (BXSRV-12 step 1, Wine branch `claude/bxsrv12-step1` 1bec049d, abcaf7a8, 32096668, 5ef54e2b, 2ac4297f and 243e5c5b, 2026-12-21)
+## crypt32, ntdll, server: CryptProtectData keys held by the server, per SID and for the machine (BXSRV-12 step 1, Wine branch `claude/bxsrv12-step1` 1bec049d, abcaf7a8, 32096668, 5ef54e2b, 2ac4297f, 243e5c5b and f2c9cf88, 2026-12-21)
 
 * `dlls/crypt32/protectdata.c`: new blobs are format v2 (`docs/DPAPI_SECRETS.md` 4.4). The key comes from the server
   (`NtWexGetProtectKey`); the data is AES-256-CBC with an encrypt-then-MAC HMAC-SHA-512 over the whole serialized blob,
@@ -31,11 +31,19 @@ experimental entry below names its feature.
   that user, and fails as Windows without a loaded profile when it is not running. Only the derived key crosses.
 * `server/wex_secret.c` (new): SHA-256, HMAC, random bytes and the checked secret-file reads and atomic creation, moved
   out of `server/stored_sd.c`, which now uses them (its machine key is created atomically too).
+* `dlls/rsaenh/rsaenh.c`, `dlls/dssenh/main.c`: a stored key pair in the v2 format that does not open is **closed**, not
+  absent. `CryptGetUserKey` on it, and generating or importing a key pair over it, fail with `NTE_BAD_KEY_STATE`, and
+  the stored value stays. Before, the container opened empty, a program was told `NTE_NO_KEY`, made a new key, and that
+  was written over the stored one. With stock crypt32 that could not happen for a passing reason; with keys from the
+  server it can (session 0 down, a busy key folder, a user's keys closed). A value in any other format still counts as
+  no key. The error code is ours until measured on Windows. `CRYPT_DELETEKEYSET` still removes such a key set.
 * Why: BXSRV-12 (`docs/DPAPI_SECRETS.md`); stock Wine's blobs open for anyone with the same user name.
 * Test: `dlls/crypt32/tests/protectdata.c` (`test_scopes_and_changes`, `test_impersonation_level`: both scopes, a new
   salt per blob, changed bytes, an unknown secret id, a relabelled scope, identification), 70 tests at 64 and 32 bits
   with no failures; suite section `s0_dpapi` (`scripts/bxsrv12-dpapi-probe.c`): the home and prefix files, both
-  forwards, other accounts' blobs, identification, 32-bit clients.
+  forwards, other accounts' blobs, identification, 32-bit clients, and a machine key set whose secret is moved away
+  (the first key is still there afterwards). `dlls/rsaenh/tests/rsaenh.c` and `dlls/dssenh/tests/dssenh.c`
+  `test_closed_key`: 5 failures each at 64 and 32 bits without the guard, the stored key pair overwritten; none with it.
 
 ## rpcrt4: RpcServerInqCallAttributesW/A and RpcServerInqBindingHandle (WO-A, Wine branch `claude/rpc-call-attributes` 08c53f94 and dde6169d, 2026-12-12)
 

@@ -131,6 +131,9 @@ static void serve_one(HANDLE pipe)
         write_all(pipe, &n, 4);
     }
     FlushFileBuffers(pipe);
+    /* wait for the client to close: over the bridge between session 0 and a session the flush returns before the client
+     * has read, and the disconnect that follows would drop the answer (the client then gets ERROR_PIPE_NOT_CONNECTED) */
+    read_all(pipe, &op, 1);
 }
 
 static int impserve(const char *name, int seconds)
@@ -169,11 +172,21 @@ static HANDLE open_server(const char *name, const char *qos)
 {
     char path[MAX_PATH];
     DWORD flags = 0;
+    HANDLE pipe = INVALID_HANDLE_VALUE;
+    int i;
 
     snprintf(path, sizeof(path), "\\\\.\\pipe\\lrpc\\%s", name);
     if (!strcmp(qos, "identification")) flags = SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION;
     else if (!strcmp(qos, "impersonation")) flags = SECURITY_SQOS_PRESENT | SECURITY_IMPERSONATION;
-    return CreateFileA(path, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING, flags, NULL);
+    /* the server says "serving" before its first pipe is there, and has none for a moment between two clients */
+    for (i = 0; i < 50; i++)
+    {
+        pipe = CreateFileA(path, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING, flags, NULL);
+        if (pipe != INVALID_HANDLE_VALUE || (GetLastError() != ERROR_FILE_NOT_FOUND && GetLastError() != ERROR_PIPE_BUSY))
+            break;
+        Sleep(100);
+    }
+    return pipe;
 }
 
 static int impcall(const char *name, const char *qos, const char *hex)
@@ -220,6 +233,41 @@ static int impcall(const char *name, const char *qos, const char *hex)
     return 0;
 }
 
+/* a machine key set of the probe's own: "make" it, "use" it as programs do (no key: generate one), "show" its public
+ * key, "del" it */
+static int keyset(const char *op)
+{
+    static const char name[] = "wex dpapi probe";
+    BYTE pub[1024];
+    DWORD size = sizeof(pub);
+    HCRYPTPROV prov;
+    HCRYPTKEY key;
+    BOOL ret;
+
+    ret = CryptAcquireContextA(&prov, name, MS_ENHANCED_PROV_A, PROV_RSA_FULL, CRYPT_MACHINE_KEYSET |
+                               (!strcmp(op, "make") ? CRYPT_NEWKEYSET : !strcmp(op, "del") ? CRYPT_DELETEKEYSET : 0));
+    printf("acquire=0x%lx", ret ? 0 : GetLastError());
+    if (ret && strcmp(op, "del"))
+    {
+        if (!strcmp(op, "make")) ret = FALSE;
+        else
+        {
+            ret = CryptGetUserKey(prov, AT_SIGNATURE, &key);
+            printf(" get=0x%lx", ret ? 0 : GetLastError());
+        }
+        if (!ret && strcmp(op, "show"))
+        {
+            ret = CryptGenKey(prov, AT_SIGNATURE, 1024 << 16, &key);
+            printf(" gen=0x%lx", ret ? 0 : GetLastError());
+        }
+        if (ret && CryptExportKey(key, 0, PUBLICKEYBLOB, 0, pub, &size)) print_hex("pub", pub, size);
+        if (ret) CryptDestroyKey(key);
+        CryptReleaseContext(prov, 0);
+    }
+    printf("\n");
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
     const char *mode = argc > 1 ? argv[1] : "";
@@ -261,6 +309,7 @@ int main(int argc, char **argv)
         printf("\n");
         return 0;
     }
+    if (!strcmp(mode, "keyset") && argc == 3) return keyset(argv[2]);
     if (!strcmp(mode, "impserve") && argc == 4) return impserve(argv[2], atoi(argv[3]));
     if (!strcmp(mode, "impprot") && argc == 4) return impcall(argv[2], argv[3], NULL);
     if (!strcmp(mode, "impunprot") && argc == 5) return impcall(argv[2], argv[3], argv[4]);

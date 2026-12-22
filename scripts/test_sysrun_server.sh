@@ -8337,11 +8337,26 @@ ok dpapi_system_protects_in_its_own_scope
 dp_expect dpapi_system_opens_its_own_blob '^unprot=0x0 match=1$' "$(dp_s0 unprot "$SU")"
 dp_expect dpapi_user_cannot_open_systems_user_blob '^unprot=0x8009000b$' "$(dp_user unprot "$SU")"
 
+# rsaenh: a stored machine key pair whose protecting key is out of reach is closed, not absent. A program that finds "no
+# key" makes a new one, which was then written over the stored one. The machine's secret is moved away for the time
+dp_s0 keyset del >/dev/null
+OUT="$(dp_s0 keyset make)"; KP="$(sed -n 's/.* pub=//p' <<<"$OUT")"
+[ -n "$KP" ] || { echo "$OUT" >&2; fail dpapi_machine_key_set_is_made; }
+ok dpapi_machine_key_set_is_made
+mv "$M/wex/protect/machine" "$M/wex/protect/machine.away" || fail "s0_dpapi: cannot move the machine secret away"
+OUT="$(dp_s0 keyset use)"
+mv -f "$M/wex/protect/machine.away" "$M/wex/protect/machine"
+dp_expect dpapi_a_closed_machine_key_is_not_replaced '^acquire=0x0 get=0x8009000b gen=0x8009000b$' "$OUT"
+OUT="$(dp_s0 keyset show)"
+[ "$(sed -n 's/.* pub=//p' <<<"$OUT")" = "$KP" ] || { echo "$OUT" >&2; fail dpapi_the_first_machine_key_is_still_there; }
+ok dpapi_the_first_machine_key_is_still_there
+dp_s0 keyset del >/dev/null
+
 # session 0 impersonating the user: forwarded by SID to the user's own server, which answers for its own SID only
 s0_wine "$DPD/dpapi64.exe" impserve WexDpapi 240 > "$ROOT/dpapi-serve.out" 2>&1 &
 for i in $(seq 1 30); do grep -q '^serving=' "$ROOT/dpapi-serve.out" 2>/dev/null && break; sleep 1; done
 grep -q '^serving=' "$ROOT/dpapi-serve.out" || { cat "$ROOT/dpapi-serve.out" >&2; fail "s0_dpapi: session 0's pipe is not served"; }
-OUT="$(dp_user impprot WexDpapi impersonation)"; IU="$(dp_blob "$OUT")"
+OUT="$(dp_user impprot WexDpapi impersonation)" || true; IU="$(dp_blob "$OUT")"
 [ -n "$IU" ] || { echo "$OUT" >&2; grep -a 'wex_protect\|x0:' "$ROOT/session0.log" 2>/dev/null | tail -5 >&2 || true; fail dpapi_session0_protects_as_the_impersonated_user; }
 ok dpapi_session0_protects_as_the_impersonated_user
 dp_expect dpapi_user_opens_what_session0_protected_as_it '^unprot=0x0 match=1$' "$(dp_user unprot "$IU")"
