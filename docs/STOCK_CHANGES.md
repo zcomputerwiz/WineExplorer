@@ -10887,7 +10887,8 @@ header; a lab that swaps only the wineserver must swap `wex-s0-run` too (found i
   (C2: one accept path), and a stand-in is never bridged on to a third server.
 - `server/mapping.c`, `server/file.h`: `get_process_image_fd`, the main exe's file (R1 records the image's Unix path).
 - `server/registry.c`: the remembered set's key `HKLM\System\WineExplorer\Session0LrpcNames` (SYSTEM and
-  Administrators only), its find/add/remove helpers, a save within a second of a change.
+  Administrators only), its find/add/remove helpers, a save within a second of a change. A key there without a stored
+  descriptor gets the same one by default (`key_in_lrpc_names` in `key_get_sd`, BXSRV-33), in session 0 and in a user's server.
 - `server/session0_xpipe.c` (new), `server/Makefile.in`: session 0's side (the set, the queries with their 1 s cache,
   the opens held 5 s for the opener's next open, which takes the held end only with the same access, quality of
   service and token description, byte for byte, as the reviewer's R1 asks; the 5 s reply timeout) and a user's server's side (`x_pipe_serve`:
