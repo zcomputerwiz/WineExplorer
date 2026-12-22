@@ -96,9 +96,9 @@ because Start menu programs can do it today):
 
 | Request | Harm | Check? |
 |---|---|---|
-| `ext_session_lock_manager_v1` | locks the session with a screen of its own: a false password prompt, or no way back | **yes**: the shell only |
-| `set_shell_keys`, `hold_keyboard` | the last caller replaces the shell's list: Alt+Tab and the Windows key are gone, and it can keep every key typed into a Linux program | **yes**: the shell only, or at least no second caller while the first is connected |
-| `zwlr_layer_shell_v1` | a surface over everything that takes the keyboard | **yes**: the shell only, once it is known that no driver path for ordinary programs needs it |
+| `ext_session_lock_manager_v1` | locks the session with a screen of its own: a false password prompt, or no way back | **yes**: nobody needs it |
+| `set_shell_keys`, `hold_keyboard` | the last caller replaces the shell's list: Alt+Tab and the Windows key are gone, and it can keep every key typed into a Linux program | **yes**: no second caller while the first is connected |
+| `zwlr_layer_shell_v1` | a surface over everything that takes the keyboard | **yes**: nobody needs it |
 | `set_peek`, `set_thumbnails` | hides the other windows; replaces the taskbar's previews. The picture is drawn by the compositor, the caller can't read it | useful: the shell only; an annoyance, no loss |
 | `set_effects` | changes the look of a window whose handle it knows | no: harmless |
 | `activate`, `set_foreign_focus`, `capture_foreign_pointer` | takes the keyboard or the pointer without being asked | not here: the driver needs `activate` for its own windows; whether a program may come to the front is Wine's decision |
@@ -109,8 +109,49 @@ because Start menu programs can do it today):
 Reading the screen, the window list and the clipboard, and sending keys and clicks through virtual devices, are open on
 **both** sockets, on purpose (`protocol_is_shell_only` in wexcomp). The private socket adds nothing there.
 
-A check needs a way to know the shell, which the socket's name no longer gives. One way: the session script starts the shell
-on a connection of its own (`WAYLAND_SOCKET`), and only that client gets the requests marked "yes". Not designed further.
+### Closing the three requests (BINT-54; design, not built)
+
+**Who uses them** (from reading wexcomp 2478c3d1, WE 162139d4, Wine 5949abef):
+
+| Request | The shell | Wine's driver | Lock screen | Others |
+|---|---|---|---|---|
+| `ext_session_lock_manager_v1` | no | no | no: Win+L is LightDM's `Seat.Lock`, a session of its own (`WAYLAND_DEFAULT.md`) | wexcomp's test of the shell keys |
+| `zwlr_layer_shell_v1` | no: taskbar and desktop use `wex_window_v1` layers | no | no | none found |
+| `set_shell_keys`, `hold_keyboard` | yes: wexhost in the shell's process, one connection | no | no | wexcomp's test |
+
+**Step 1: nobody gets the session lock and the layer shell.** `server_global_filter` hides both on every socket. No question of
+who the shell is arises, and the worst case, a false lock screen, is gone. An environment variable read when the compositor
+starts (say `WEXCOMP_TEST_PROTOCOLS=1`) shows them again on the private socket for wexcomp's own tests; the session script
+does not set it. If the shell needs one of them one day, that change has to bring its own check.
+
+**Step 2: the shell keys belong to the first caller until its connection ends.** While one client holds the list,
+`set_shell_keys` from another client does nothing; the holder may change its list. `hold_keyboard` already works for the holder
+only. When the holder's connection ends the list is dropped, as today.
+
+- *A shell that restarts after a crash:* the kernel closes the dead shell's connection at once, and the session script starts the
+  new one 2 s later and only when no other shell of the account runs. It finds the list free.
+- *A program that waits for the crash* can be first and keep the keys until it ends; Alt+Tab and the Windows key then fail over
+  Linux programs. Today it can do that at any time, so this is less, not nothing.
+
+**What a refused program sees**
+
+- Step 1: the protocol is not in the registry, as on `wayland-0` today and under a compositor without it. Programs handle that
+  (they report that the compositor lacks the protocol).
+- Step 2: nothing: no error and no key events; the compositor logs the caller's process id. A protocol error would end the
+  program's connection, and with it its windows. An event would need a new protocol version, and only the shell could use it.
+
+**Not chosen: recognizing the shell's process.** A socket passed by the session script (`WAYLAND_SOCKET`) serves one connection,
+while the shell has several (the driver's and wexhost's), and a shell started by the user or from Task Manager would have none. The
+caller's process id, program name or a secret in the environment can be copied by any program of the same user.
+
+**Limits.** This stops misuse through the compositor. It is no wall between programs of one user: a Windows program can also change
+the shell's memory or set a keyboard hook, as on XP.
+
+**Tests:** a client on each socket sees neither protocol; a second caller's list changes nothing and the first still gets its keys;
+after the first disconnects the next caller gets them; the shell killed with -9 has Alt+Tab over a Linux program after its restart;
+wexcomp's suite with the variable; Win+L in the VM.
+
+**Size:** wexcomp only, about 30 lines and the tests. No change to the protocol, Wine or the shell.
 
 ## Which programs still get two windows
 
