@@ -11621,3 +11621,35 @@ D1), d6e0ab75 (a user's server answers too), 282d89d5 (comment). Design: [SID_TO
 - Known limit: with attached threads, when one thread activates the window in the background and the other brings it to the front,
   there is no late raise and no 0x8004 (the marker belongs to the first thread).
 - Known difference left: Windows sends the newly active background window a WM_WINDOWPOSCHANGING with flags 0x3; Wine sends none.
+
+## server: FlushFileBuffers waits for remote reads on bridged named pipes (BXSRV-23, `claude/pipe-bridge-flush`)
+
+Not built or tested. **Session link version 18** (`WEX_SESSION0_VERSION` in `include/wine/wex_session0.h`; old and new
+servers do not understand each other, so session 0's server, every user's server, and `wex-s0-run` ship together).
+
+- `include/wine/wex_session0.h`: bumped `WEX_SESSION0_VERSION` from 17 to 18 for the pipe bridge acknowledgement frame.
+- `server/named_pipe.c`: added read acknowledgements (`PIPE_BRIDGE_ACK = 0xfffffffe`, followed by little-endian `uint64_t`
+  message count and `uint64_t` byte count, 20 bytes total) and credit-based flow control (`PIPE_BRIDGE_MAX_QUEUED` bytes or one
+  frame up to `PIPE_BRIDGE_MAX_MESSAGE` when `tx_in_flight_bytes` is zero, and `PIPE_BRIDGE_MAX_UNACKED_MSGS` 16384 messages) on
+  the pipe bridge stream socket, in both directions (forward and B284 reverse).
+  - `pipe_end_flush` keeps the flush pending on `ASYNC_TYPE_WAIT` while the bridge's local `message_queue` is non-empty or
+    `tx_unacked_msgs` is non-zero; `pipe_bridge_flush` is the one place that completes a pending flush with `STATUS_SUCCESS`
+    (when both `message_queue` is empty and `tx_unacked_msgs` is zero, including when a write it waited for was cancelled), and
+    any disconnect/EOF/error wakes it through `pipe_end_disconnect` with `STATUS_PIPE_BROKEN` or `STATUS_PIPE_DISCONNECTED`.
+  - `message_queue_read` calls `pipe_bridge_note_read` only when a whole queued message is completed and freed (both fast and
+    slow paths, covering message mode, byte mode, partial reads and zero-length messages); `reselect_read_queue` calls
+    `pipe_bridge_flush` to transmit pending ACKs between frames and ahead of new messages, saving partial ACKs in `tx_ack` /
+    `tx_ack_pos` so a full socket never loses or tears an ACK. `PIPE_BRIDGE_DISCONNECT` is only sent when neither `tx_head_pos`
+    nor `tx_ack_pos` is non-zero.
+  - Because senders respect the credit window, receivers keep `POLLIN` enabled (including while draining queued data after a
+    close, discarding in-window incoming frames into a stack buffer with no allocation and a per-event byte budget) so ACKs,
+    disconnects, and EOF never deadlock behind a paused `POLLIN`. When the 64-frame per-poll budget ends `pipe_bridge_poll_event`
+    while `POLLIN` and `POLLHUP`/`POLLERR` are both set, the bridge stays alive to read the rest at the next poll event.
+  - Security: invalid ACKs (zero count, count > `tx_unacked_msgs`, bytes > `tx_in_flight_bytes`, or clearing all messages with
+    bytes remaining), frames past the window, `PIPE_BRIDGE_MAX_UNACKED_MSGS` exceeded, and `PIPE_BRIDGE_DISCONNECT` from a
+    session close the connection immediately with no memory allocation, no wrap-around, and a 64-frame per-poll budget.
+  - `pipe_bridge_deliver` returns 0 on OOM so the caller closes the connection rather than silently dropping a message and
+    leaving a flush stuck forever.
+- WineExplorer: `scripts/bxsrv23-flush-probe.c` (modes `flush`, `msg2`, `zero`, `partial`, `noflush`, `close`, `kill`,
+  `client-flush`, `burst`, `burst-client`, `big`, `both`, `cancel`) and rows in `s0_bridge` and `s0_reverse`
+  (`scripts/test_sysrun_server.sh`). Not built or tested.
