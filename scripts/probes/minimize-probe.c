@@ -30,6 +30,7 @@
  * Rows tool-window (only with --tool): a program with a main window and a tool window without an owner, and another program's
  * window; the main window is minimized, hidden or destroyed, in the foreground and in a background thread, with and without
  * WS_EX_APPWINDOW on the tool window, and with the tool window behind or in front of the other program's (BINT-53).
+ * Rows left (only with --left): the main window goes away and only a tool window, or no window, is left.
  * The probe creates all windows it acts on; of any other window it prints the class name only.
  *
  * Build it without a console (-mwindows): the console window of a console program is a window behind the test window, and
@@ -37,10 +38,10 @@
  * console minimized; each row lists the class of every visible window that is not the probe's.
  *   x86_64-w64-mingw32-gcc -O2 -mwindows -o minimize-probe.exe minimize-probe.c -luser32
  *
- * usage: minimize-probe.exe [--background | --from-minimized | --repeat-background-minimize | --tool] [logfile]
+ * usage: minimize-probe.exe [--background | --from-minimized | --repeat-background-minimize | --tool | --left] [logfile]
  *              only the rows of that group. The last one, which is not part of the full run, repeats the background SW_MINIMIZE
  *              row 20 times as the first rows of the process and 20 times after four others (about 2 minutes)
- *              --tool is not part of the full run either: 40 rows, about 3 minutes
+ *              --tool is not part of the full run either: 40 rows, about 3 minutes; nor is --left, 12 rows
  * A row that takes longer than 30 seconds, or a run longer than 5 minutes, ends the program with status 3; the last lines of the
  * log then say at which step it was and whether the thread was in a menu loop.
  *              (default minimize-probe.log, next to the program)
@@ -735,13 +736,58 @@ static void tool_row( enum tool_action action, BOOL background, BOOL appwindow, 
     hook_count = 0;
 }
 
+/* The main window goes away and nothing but a tool window is left, or nothing at all */
+enum left_kind { LEFT_NONE, LEFT_OWN_TOOL, LEFT_OWN_TOOL_APPWINDOW, LEFT_OTHER_TOOL, LEFT_KINDS };
+
+static void left_row( enum tool_action action, enum left_kind kind )
+{
+    static const char * const names[LEFT_KINDS] = { "no other window", "its own tool window", "its own tool window with WS_EX_APPWINDOW",
+                                                    "another program's tool window" };
+    PROCESS_INFORMATION pi = { 0 };
+    HWND test, tool = 0;
+
+    row_start = GetTickCount();
+    step = "making the windows";
+    out( "\n== left: %s of the main window; left is %s\n", tool_action_names[action], names[kind] );
+    if (kind == LEFT_OTHER_TOOL)
+    {
+        pi = spawn_bg( "tool" );
+        tool = wait_for_helper( "probe bg tool" );
+    }
+    else if (kind != LEFT_NONE)
+        tool = make_window( "own tool", WS_POPUP | WS_CAPTION | WS_VISIBLE, WS_EX_TOOLWINDOW | (kind == LEFT_OWN_TOOL_APPWINDOW ? WS_EX_APPWINDOW : 0),
+                            NULL, 500, 150, 250, 200 );
+    test = make_window( "own main", WS_OVERLAPPEDWINDOW | WS_VISIBLE, 0, NULL, 120, 120, 500, 350 );
+    pump( 300 );
+    force_foreground( test );
+    if (tool) SetWindowPos( tool, test, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE );
+    pump( 200 );
+    hook_count = 0;
+    list_windows();
+    probe_z_order( "before" );
+    out( "  %-12s foreground %s | the thread's active %s | focus %s\n", "before", title( GetForegroundWindow() ), title( GetActiveWindow() ), title( GetFocus() ) );
+    if (GetForegroundWindow() != test) out( "  NOTE: the main window is not the foreground window; the row is not valid\n" );
+    if (action == TOOL_MINIMIZE) ShowWindow( test, SW_MINIMIZE );
+    else if (action == TOOL_HIDE) ShowWindow( test, SW_HIDE );
+    else DestroyWindow( test );
+    out( "  %-12s foreground %s | the thread's active %s | focus %s\n", "on return", title( GetForegroundWindow() ), title( GetActiveWindow() ), title( GetFocus() ) );
+    pump( 500 );
+    out( "  %-12s foreground %s | the thread's active %s | focus %s\n", "500 ms later", title( GetForegroundWindow() ), title( GetActiveWindow() ), title( GetFocus() ) );
+    if (IsWindow( test )) DestroyWindow( test );
+    if (tool && !pi.hProcess) DestroyWindow( tool );
+    helper = NULL;
+    end_helper( &pi );
+    pump( 200 );
+    hook_count = 0;
+}
+
 int main( int argc, char **argv )
 {
     WNDCLASSW wc = { 0 };
     typedef BOOL (WINAPI *register_fn)( HWND );
     register_fn register_shell_hook;
     const char *logname = "minimize-probe.log";
-    BOOL background_only = FALSE, from_minimized_only = FALSE, repeat_only = FALSE, tool_only = FALSE;
+    BOOL background_only = FALSE, from_minimized_only = FALSE, repeat_only = FALSE, tool_only = FALSE, left_only = FALSE;
     int i;
 
     wc.lpfnWndProc = proc;
@@ -783,6 +829,12 @@ int main( int argc, char **argv )
         argv++;
         argc--;
     }
+    else if (argc >= 2 && !strcmp( argv[1], "--left" ))
+    {
+        left_only = TRUE;
+        argv++;
+        argc--;
+    }
     if (argc >= 2) logname = argv[1];
     logf = fopen( logname, "w" );
 
@@ -816,6 +868,16 @@ int main( int argc, char **argv )
     if (tool_only)
     {
         for (i = 0; i < TOOL_ACTIONS * 8; i++) tool_row( i / 8, i & 1, !!(i & 2), !!(i & 4) );
+        goto done;
+    }
+    if (left_only)
+    {
+        for (i = 0; i < LEFT_KINDS; i++)
+        {
+            left_row( TOOL_MINIMIZE, i );
+            left_row( TOOL_HIDE, i );
+            left_row( TOOL_DESTROY, i );
+        }
         goto done;
     }
     if (background_only) goto background;
