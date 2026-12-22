@@ -68,7 +68,7 @@ experimental entry below names its feature.
   With the privilege check lifted in a lab build, a token made in session 0 is refused; without this change it opened the
   user's blob.
 
-## rsaenh: a key pair is stored when it is made, or not made (BXSRV-12 step 2, Wine branch `claude/bxsrv12-step2` 7e46b6e4, 2026-12-22)
+## rsaenh: a key pair is stored when it is made, or not made (BXSRV-12 step 2, Wine branch `claude/bxsrv12-step2` 10a8d117, 2026-12-22)
 
 * `dlls/rsaenh/rsaenh.c` (`store_key_pair`, `store_key_container_key` (new), `create_container_key`, `release_and_install_key`,
   `import_private_key`, `RSAENH_CPGenKey`): `CryptGenKey` and `CryptImportKey` write a key pair of a persistent key set at once, and

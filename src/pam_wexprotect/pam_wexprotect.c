@@ -67,10 +67,6 @@
 #define FIRST_UID    1000   /* accounts of people; root and the system's have no keys of this kind */
 #define STASH        "wexprotect_password"
 
-#ifndef MARKER_DIR
-#define MARKER_DIR   "/var/lib/wineexplorer/protect-reset"
-#endif
-
 enum { ACT_LOGON = 1, ACT_PASSWORD = 2 };
 
 /* The module's own allowlist (N2): common-auth and common-session are also read by sudo, su and the lockers */
@@ -122,7 +118,6 @@ struct job
     struct account account;
     uint8_t        digest[PROTECT_DIGEST_SIZE];
     int            have_digest;
-    int            reset;
 };
 
 /* ---- the child, which is the user ---- */
@@ -149,16 +144,15 @@ static int become_user( const struct passwd *pw )
            getuid() == pw->pw_uid && geteuid() == pw->pw_uid && setuid( 0 ) == -1;
 }
 
-/* exit status: 0 for a reset marker that has done its work, else 1 */
 static void __attribute__((noreturn)) run_child( const struct job *job, pid_t parent )
 {
     struct protect ctx =
     {
         .sid = job->account.sid, .sid_len = job->account.sid_len, .name = job->account.sid_name,
-        .digest = job->have_digest ? job->digest : NULL, .reset = job->reset, .budget_ms = BUDGET_MS,
+        .digest = job->have_digest ? job->digest : NULL, .budget_ms = BUDGET_MS,
         .add_key = child_add_key, .log = child_log, .arg = (void *)job,
     };
-    int home_fd, dir_fd, ret = 1;
+    int home_fd, dir_fd;
 
     /* the groups are root's to drop, so before the uid */
     if (setgroups( 0, NULL ) || !become_user( &job->pw )) _exit( 1 );
@@ -174,10 +168,10 @@ static void __attribute__((noreturn)) run_child( const struct job *job, pid_t pa
     if ((dir_fd = protect_open_folder( home_fd, 1 )) != -1)
     {
         if (job->new_password) protect_change( &ctx, dir_fd, job->password, job->new_password );
-        else ret = !protect_logon( &ctx, dir_fd, job->password );
+        else protect_logon( &ctx, dir_fd, job->password );
     }
     else syslog( LOG_AUTHPRIV | LOG_WARNING, "pam_wexprotect: the protector folder cannot be used (error %d)", errno );
-    _exit( ret );
+    _exit( 0 );
 }
 
 /* ---- the parent, which is root ---- */
@@ -190,16 +184,16 @@ static unsigned int now_ms(void)
     return ts.tv_sec * 1000u + ts.tv_nsec / 1000000;
 }
 
-/* run the child under the deadline; its exit status, or -1 */
-static int run_job( pam_handle_t *pamh, const struct job *job )
+/* run the child under the deadline. How it ended does not matter to the logon */
+static void run_job( pam_handle_t *pamh, const struct job *job )
 {
     struct sigaction dfl = { .sa_handler = SIG_DFL }, old;
     unsigned int start = now_ms(), used;
-    int status = 0, ret = -1, got, fd;
+    int got, fd;
     struct pollfd pfd;
-    pid_t pid, waited, parent = getpid();
+    pid_t pid, parent = getpid();
 
-    /* the greeter may ignore SIGCHLD or reap in a handler, which would take the child's status away */
+    /* the greeter's handler must not see a child that it does not know */
     sigaction( SIGCHLD, &dfl, &old );
     if (!(pid = fork()))
     {
@@ -222,26 +216,9 @@ static int run_job( pam_handle_t *pamh, const struct job *job )
             pam_syslog( pamh, LOG_WARNING, "the key step did not end in %d s: it was stopped", DEADLINE_MS / 1000 );
         }
         if (fd != -1) close( fd );
-        while ((waited = waitpid( pid, &status, 0 )) == -1 && errno == EINTR) ;
-        if (waited == pid && WIFEXITED( status )) ret = WEXITSTATUS( status );  /* else someone else took it: unknown */
+        while (waitpid( pid, NULL, 0 ) == -1 && errno == EINTR) ;
     }
     sigaction( SIGCHLD, &old, NULL );
-    return ret;
-}
-
-static void marker_path( char *buf, size_t size, uid_t uid )
-{
-    snprintf( buf, size, "%s/%u", MARKER_DIR, (unsigned int)uid );
-}
-
-/* an administrator's reset left this file; only root's counts */
-static int has_marker( uid_t uid )
-{
-    struct stat st;
-    char path[128];
-
-    marker_path( path, sizeof(path), uid );
-    return !lstat( path, &st ) && S_ISREG( st.st_mode ) && !st.st_uid;
 }
 
 /* the account the job is for. 0 when there is nothing to do for it: a system account, a domain account (until the
@@ -264,7 +241,6 @@ static int prepare_job( const char *user, struct job *job, char *buf, size_t siz
         explicit_bzero( shadow_buf, 16384 );
         free( shadow_buf );
     }
-    job->reset = has_marker( job->pw.pw_uid );
     return 1;
 }
 
@@ -304,7 +280,7 @@ EXPORT int pam_sm_open_session( pam_handle_t *pamh, int flags, int argc, const c
     struct job job = { 0 };
     const void *password = NULL;
     const char *user;
-    char buf[4096], path[128];
+    char buf[4096];
 
     (void)flags; (void)argc; (void)argv;
     if (!allowed( pamh, ACT_LOGON )) return PAM_IGNORE;
@@ -313,11 +289,7 @@ EXPORT int pam_sm_open_session( pam_handle_t *pamh, int flags, int argc, const c
     if ((user = get_item( pamh, PAM_USER )) && prepare_job( user, &job, buf, sizeof(buf) ))
     {
         job.password = password;
-        if (!run_job( pamh, &job ) && job.reset)
-        {
-            marker_path( path, sizeof(path), job.pw.pw_uid );
-            unlink( path );
-        }
+        run_job( pamh, &job );
     }
     explicit_bzero( &job, sizeof(job) );
     pam_set_data( pamh, STASH, NULL, NULL );  /* wipes and frees it: some greeters keep the handle for the session */

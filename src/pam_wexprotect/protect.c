@@ -512,7 +512,6 @@ static int password_was_reset( const struct work *w )
     const struct wexprot_record *rec = &w->file.records[0];
     uint32_t i, count = 0;
 
-    if (w->ctx->reset) return 1;
     for (i = 0; i < rec->count; i++)
     {
         if (!is_password( &rec->protectors[i] )) continue;
@@ -677,25 +676,22 @@ static int open_history( struct work *w, const char *password, int with_password
     return changed;
 }
 
-int protect_logon( const struct protect *ctx, int dir_fd, const char *password )
+void protect_logon( const struct protect *ctx, int dir_fd, const char *password )
 {
     uint8_t secret[WEXPROT_SECRET_SIZE], payload[PASSWORD_PAYLOAD_SIZE];
     struct wexprot_record *rec;
-    int index, skipped = 0, bound = 0, changed = 0, new_password = 0, from_file = 0;
+    int index, skipped = 0, changed = 0, new_password = 0;
     struct work w;
     uint32_t i;
 
-    if (!password || !*password) return 0;  /* never a key from an empty string */
-    if (start( &w, ctx, dir_fd )) return 0;
+    if (!password || !*password) return;  /* never a key from an empty string */
+    if (start( &w, ctx, dir_fd )) return;
 
     if (!w.file.count)
     {
         /* a new account. The secret is given out only once the file holds it (F2 of the design review) */
         if (!add_new_secret( &w, password, secret, 1 ) && !commit( &w ))
-        {
             ctx->add_key( ctx->arg, w.file.records[0].id, secret );
-            bound = 1;
-        }
         goto done;
     }
 
@@ -704,7 +700,7 @@ int protect_logon( const struct protect *ctx, int dir_fd, const char *password )
     {
         ctx->add_key( ctx->arg, rec->id, secret );
         memcpy( w.opened[0].secret, secret, sizeof(secret) );
-        w.opened[0].yes = bound = 1;
+        w.opened[0].yes = 1;
         /* something to tidy: the first logon with a changed password, which an older record may have had */
         changed = new_password = tidy_current( &w, index );
     }
@@ -712,7 +708,7 @@ int protect_logon( const struct protect *ctx, int dir_fd, const char *password )
     {
         ctx->add_key( ctx->arg, rec->id, secret );
         memcpy( w.opened[0].secret, secret, sizeof(secret) );
-        w.opened[0].yes = new_password = from_file = 1;
+        w.opened[0].yes = new_password = 1;
         /* no sign of a reset is needed here: nothing can be lost, as the file protector stays until the new one has
          * opened at a later logon (an account whose password was changed between its logon and its session, say) */
         if (skipped || !have_time( &w ))
@@ -720,11 +716,14 @@ int protect_logon( const struct protect *ctx, int dir_fd, const char *password )
         else if (!seal( &w, rec->id, secret, password, payload ))
         {
             for (i = rec->count; i-- > 0;) if (is_password( &rec->protectors[i] )) wexprot_remove_protector( rec, i );
-            if (!wexprot_add_protector( rec, WEXPROT_PASSWORD, WEXPROT_ACTIVE, payload, sizeof(payload) )) changed = bound = 1;
+            if (!wexprot_add_protector( rec, WEXPROT_PASSWORD, WEXPROT_ACTIVE, payload, sizeof(payload) )) changed = 1;
         }
     }
     else if (skipped)
         report( ctx, "no time to try all protectors of the current record" );
+    else if (!ctx->digest)
+        report( ctx, "the password does not open the current record, and the shadow entry cannot be read, so a reset does not "
+                "show: nothing is changed (the earlier password opens it again)" );
     else if (!password_was_reset( &w ))
         report( ctx, "the password does not open the current record, and there is no sign of a reset: nothing is changed "
                 "(an administrator's reset makes a new one)" );
@@ -738,19 +737,18 @@ int protect_logon( const struct protect *ctx, int dir_fd, const char *password )
             report( ctx, "the password was reset: a new record is made, the older ones are kept" );
             ctx->add_key( ctx->arg, w.file.records[0].id, secret );
             memcpy( w.opened[0].secret, secret, sizeof(secret) );
-            w.opened[0].yes = bound = new_password = 1;
+            w.opened[0].yes = new_password = 1;
         }
     }
 
     /* without an open current record its password is tried on the older ones all the same, as Windows opens what it can */
     changed |= open_history( &w, password, new_password || !w.opened[0].yes, index >= 0 );
-    if (changed && commit( &w ) && from_file) bound = 0;  /* its new protector is not in the file */
+    if (changed) commit( &w );
 
 done:
     sodium_memzero( secret, sizeof(secret) );
     sodium_memzero( payload, sizeof(payload) );
     finish( &w );
-    return bound;
 }
 
 void protect_change( const struct protect *ctx, int dir_fd, const char *old_password, const char *new_password )

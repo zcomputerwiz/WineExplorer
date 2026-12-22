@@ -22,9 +22,9 @@ clean()
     userdel -r "$U" >/dev/null 2>&1; rm -rf "$W"
 }
 trap clean EXIT
-chmod 755 "$W"; mkdir -p "$W/markers"
+chmod 755 "$W"
 cp "$HERE"/*.c "$HERE"/*.h "$HERE"/Makefile "$W/" && cd "$W" || exit 2
-make -s pam_wexprotect.so wex-protect-revoke test-keyring LAB="-DACCOUNTS_MAP='\"$W/accounts.map\"' -DMARKER_DIR='\"$W/markers\"'" || exit 2
+make -s pam_wexprotect.so wex-protect-revoke test-keyring LAB="-DACCOUNTS_MAP='\"$W/accounts.map\"'" || exit 2
 chmod 755 test-keyring wex-protect-revoke
 
 useradd -m -s /bin/bash "$U" || exit 2

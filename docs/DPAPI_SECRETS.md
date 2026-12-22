@@ -292,11 +292,13 @@ the folder (P3):
   does not open, the module rotates only when the shadow entry has changed since the current record's protectors last
   opened (the entry's stamp now differs from the stamp of **every** `password` protector of the current record, the
   `active` and a `pending` one alike, 4.10.4; a reset on the same day counts, which a day count such as `sp_lstchg`
-  would miss), or when our user tool's reset left a root-owned marker
-  (`/var/lib/wineexplorer/protect-reset/<uid>`, removed after use). Rotation **keeps the old record untouched** (moved to the history) and creates a new `S'` (new id) with a
+  would miss). Rotation **keeps the old record untouched** (moved to the history) and creates a new `S'` (new id) with a
   protector for the new password; blobs made before the reset fail, new ones work, as on Windows (measurements 8,
   10). Without such a signal (a password PAM accepted that is not the protector's: a stack we did not
   foresee) it logs and does nothing: the user's blobs fail this session, nothing is rotated.
+  **The limit:** where root cannot read the shadow entry, no reset ever shows, so nothing rotates: after a reset such an
+  account's keys stay closed, also for new blobs, until the old password is set again. The log says so in a message of its own.
+  No local account of ours is like that, and domain accounts go through 4.9.
 - **Old password back** (the administrator sets it again): the next logon tries the history records too; any record
   that opens is loaded, so the older blobs open again, and the one made after the reset does not, as on Windows
   (measurement 9). The current record (the reset's) does not open and the shadow entry has changed, so the logon
@@ -602,7 +604,7 @@ shipping batch, onto master or development, or behind a default-off switch, unti
    key, then a `file` protector of the record the blob names, else fail at once), and a parser that skips protector
    types and states it does not know.
 2. **The PAM module for local accounts** (`password` protectors, `chauthtok`, history, rotation on a signal, the
-   keyring, the revocation unit, the user tool's warning and marker).
+   keyring, the revocation unit, the user tool's warning).
 3. **The lab and `wex-bkrp`** (fetch, check and cache the key with the computer's credentials; wrap; restore as the
    user), against our own Samba DC only.
 4. **The `domain-backup` protector in the module** (made when `S` is open, pending until a restore, recovery at
@@ -613,7 +615,7 @@ The hole of section 1 stays open until step 5 ships.
 ### 4.10 Step 2 in detail: the PAM module for local accounts
 
 Step 2 builds 4.8 for local accounts: `pam_wexprotect.so` (`auth`, `open_session`, `chauthtok`), `password`
-protectors, history and rotation on a signal, the keyring keys, the revocation step, the reset marker and the user
+protectors, history and rotation on a signal, the keyring keys, the revocation step, the user
 tool's warning, and session 0's gate for logon-less tokens. Domain accounts get nothing new in this step (a `file`
 protector, as in step 1); `domain-backup` and `wex-bkrp` are steps 3 and 4. The step installs the PAM lines on lab
 machines only: images get them in step 5 (O7).
@@ -633,7 +635,7 @@ Before it forks, the parent (still root) reads the user's shadow entry (`getspna
 once it has dropped to the uid, cannot read the shadow file. It is not dumpable after the credential change, so the
 user's other processes cannot read `D` from it: the child calls `prctl(PR_SET_DUMPABLE, 0)` itself after the uid
 drop, since the kernel's own reset depends on `fs.suid_dumpable`, and the child holds the password too. With no
-readable shadow entry (no `D`) there is no stamp signal; only the reset marker rotates. In the logon child
+readable shadow entry (no `D`) there is no signal and nothing rotates (4.8.3). In the logon child
 (`open_session`):
 1. Read the file unlocked (snapshot A). With no file at all (a new local account, 4.8.5), skip to 3. The module
    creates the protector folder when it is missing, with the server's rules (`wex_secret_open_dir`: 0700, owned by
@@ -819,11 +821,10 @@ module.
   child. It links libpam and libsodium; the build machines need `libpam0g-dev` and `libsodium-dev`. It is a native
   64-bit module only, since it is no Windows program.
 - **The revocation helper.** `wex-protect-revoke` and the `user@.service` drop-in.
-- **The reset marker.** The module reads it (`/var/lib/wineexplorer/protect-reset/<uid>`, root's only); **nothing writes it, and by the
-  proposal of 2026-12-22 nothing will.** The stamp already shows every reset of a local account, since AccountsService, `passwd` and `chpasswd` all
-  write a new shadow entry with a new salt, also for the same password. The marker would add something only where root cannot
-  read the shadow entry. Its writer would have to be root: the accounts helper (`wex-accountsd`) runs as `wexaccounts` without
-  capabilities and with a read-only system, on purpose. For the reviewer to decide; the reader would then go too.
+- **No reset marker** (decided 2026-12-22). Earlier drafts had the user tool leave a file for the module. The stamp already shows every reset of a local account, since AccountsService, `passwd` and `chpasswd` all
+  write a new shadow entry with a new salt, also for the same password. The marker would have added something only where root cannot
+  read the shadow entry (4.8.3). Its writer would have to be root: the accounts helper (`wex-accountsd`) runs as `wexaccounts` without
+  capabilities and with a read-only system, on purpose.
 - **The warning.** Computer Management's Set Password dialog says in our own words what the user loses, and that setting the old
   password again brings it back (4.8.3).
 - **The PAM lines.** In step 2 only a lab script installs them, next to `pam_unix` in `common-auth`, after
@@ -840,7 +841,7 @@ inside the test jobs and are never printed.
 - `sudo -u` and `su` do nothing (N4).
 - The user's own password change: the new protector is `active` and the old one `pending`; the next logon with the
   new password drops the `pending` one.
-- A root reset with the marker, and a root reset without it, each rotate. Older blobs give `NTE_BAD_KEY_STATE` and a
+- A root reset rotates. Without a readable shadow entry it does not, and the old password opens the record again. Older blobs give `NTE_BAD_KEY_STATE` and a
   new blob works (measurement 8).
 - **A root reset on the same day as the last change** (`passwd user` right after the account's first logon, also with
   the clock set back) rotates (F1).
@@ -918,7 +919,7 @@ regression. The list is not made yet. The ISO's template is built fresh each tim
 - The user's server reads `S` from the user keyring or a `file` protector (4.8.2); it never derives a KEK.
 - Outside Wine (WE, not stock changes): `pam_wexprotect.so` (C, libsodium, the services of 4.8.1's allowlist,
   installed by `package-wine.sh` next to the existing `pam_exec` lines), the revocation step in `user@.service`, the
-  reset warning and marker in our user-management tool, `wex-bkrp-key.service` and its timer,
+  reset warning in our user-management tool, `wex-bkrp-key.service` and its timer,
   `wex-protect-recover.service` (user unit), and the `wex-bkrp` helper (4.9.6, GPL-3.0-or-later if O6 (a)).
 - wineserver links no crypto library for this: it reads `S` from the keyring or a `file` protector.
 - Listed in `STOCK_CHANGES.md` as one section.
@@ -1109,6 +1110,16 @@ file; a tampered byte anywhere from info0 to the ciphertext fails the MAC; the s
 - N8 decided by the owner, 2026-12-21: no upgrades of existing installs, imports for migration. The design was read
   through with that in mind (the Orchestrator asked): crypt32 no longer reads the old format, and its switch and the
   re-protect path go; format versions and replaceable protectors stay for our own updates (4.6, 4.10.7).
+- Step 2, after the code review (Session 0 reviewer, 2026-12-22: GO for the older records with a blank password, WE 59fc33ca): a blank
+  password also follows links to an older record that opens by a `file` protector of its own. rsaenh: a key pair is stored when it is
+  made or imported (stock Wine stored a made one when the key set was closed, so a crash lost it), and the call fails with the
+  storing's error when it cannot be; the container keeps the key it had. dssenh did both already. schannel reads the stored key
+  itself: with a closed one `AcquireCredentialsHandle` fails and nothing else happens. Which errors Windows gives for the two is not
+  measured. Rows: a key that cannot be stored, a crash after `CryptGenKey`, schannel with a closed key (`s0_dpapi_logon`); session 0
+  stopped (`s0_dpapi`).
+- Session 0 reviewer, 2026-12-22 (WE 14adbf6e, Wine 10a8d117): GO for storing only the key that was made, and for the warning. Decided: no
+  reset marker. The stamp shows every reset of a local account, also after a logon that ran out of time, so its reader is removed (the
+  module's exit status with it), and an account without a readable shadow entry gets a log message of its own (4.8.3).
 
 ## Sources
 
@@ -1122,10 +1133,3 @@ file; a tampered byte anywhere from info0 to the ciphertext fails the MAC; the s
 - [MS-BKRP]: BackupKey Remote Protocol, Microsoft Open Specifications, revision 27.0 (2024-04-23),
   [learn.microsoft.com/openspecs/windows_protocols/ms-bkrp](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-bkrp/)
   (cited by section number; nothing copied)
-- Step 2, after the code review (Session 0 reviewer, 2026-12-22: GO for the older records with a blank password, WE 59fc33ca): a blank
-  password also follows links to an older record that opens by a `file` protector of its own. rsaenh: a key pair is stored when it is
-  made or imported (stock Wine stored a made one when the key set was closed, so a crash lost it), and the call fails with the
-  storing's error when it cannot be; the container keeps the key it had. dssenh did both already. schannel reads the stored key
-  itself: with a closed one `AcquireCredentialsHandle` fails and nothing else happens. Which errors Windows gives for the two is not
-  measured. Rows: a key that cannot be stored, a crash after `CryptGenKey`, schannel with a closed key (`s0_dpapi_logon`); session 0
-  stopped (`s0_dpapi`).

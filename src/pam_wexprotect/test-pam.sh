@@ -17,11 +17,11 @@ pass() { N=$((N+1)); echo "$1=PASS"; }
 bad() { N=$((N+1)); F=$((F+1)); echo "$1=FAIL ${2:-}"; }
 clean() { pkill -9 -u "$U" 2>/dev/null; userdel -r "$U" >/dev/null 2>&1; rm -rf "$W"; }
 trap clean EXIT
-clean 2>/dev/null; mkdir -p "$W/markers"; chmod 755 "$W"
+clean 2>/dev/null; mkdir -p "$W"; chmod 755 "$W"
 
-# the module, looking for its map and its markers here
+# the module, looking for its map here
 cp "$HERE"/*.c "$HERE"/*.h "$HERE"/Makefile "$W/" && cd "$W" || exit 2
-make -s pam_wexprotect.so test-keyring LAB="-DACCOUNTS_MAP='\"$W/accounts.map\"' -DMARKER_DIR='\"$W/markers\"'" || exit 2
+make -s pam_wexprotect.so test-keyring LAB="-DACCOUNTS_MAP='\"$W/accounts.map\"'" || exit 2
 chmod 755 test-keyring
 
 useradd -m -s /bin/sh "$U" || exit 2
@@ -150,10 +150,6 @@ printf '%s\n%s\n%s\n%s\n' "$A" "$A" "$B" "$B" | ./flow "$U" > "$W/out" 2>&1; gre
 want forced_change_makes_a_record $'records=1\nrecord=0 open=yes password file'
 drop; logon login "$B"; want then_bound_to_the_new_password $'records=1\nrecord=0 open=yes password'
 drop; setpw "$C"; logon login "$C"; drop
-
-# the marker goes when it has done its work, and only a root file counts
-touch "$W/markers/$ID"; logon login "$C"; [ ! -e "$W/markers/$ID" ] && pass marker_is_used_up || bad marker_is_used_up
-drop
 
 # a logon while the folder is locked by someone else: it waits, is stopped at the deadline, and is still a logon
 ( exec 9<"$(dirname "$FILE")"; flock 9; sleep 12 ) & sleep 0.3

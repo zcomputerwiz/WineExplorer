@@ -141,7 +141,6 @@ static void fresh(void)
     rewinddir( dir );
     while ((ent = readdir( dir ))) if (ent->d_name[0] != '.' || !strncmp( ent->d_name, ".tmp-", 5 )) unlinkat( dir_fd, ent->d_name, 0 );
     closedir( dir );
-    ctx.reset = 0;
     ctx.digest = digest;
     ctx.budget_ms = 0;
     load();
@@ -209,7 +208,8 @@ static void test_new_account(void)
     ok( file.count == 1 && !key_count && strstr( last_log, "no sign of a reset" ), "rotated without a signal" );
     ctx.digest = NULL;
     logon( "other" );
-    ok( file.count == 1 && !key_count, "rotated without a shadow entry" );
+    ok( file.count == 1 && !key_count && strstr( last_log, "shadow entry cannot be read" ) && !strstr( last_log, "administrator" ),
+        "rotated without a shadow entry" );
     ctx.digest = digest;
 }
 
@@ -287,16 +287,14 @@ static void test_reset(void)
     logon( "alpha" );
     ok( file.count == 3 && has_key( third ), "it rotates again" );
 
-    /* only the marker */
+    /* without a readable shadow entry a reset does not show: the keys stay closed until the old password is back */
     fresh();
     ctx.digest = NULL;
     logon( "alpha" ); logon( "alpha" );
     logon( "beta" );
-    ok( file.count == 1, "rotated without a signal" );
-    ctx.reset = 1;
-    logon( "beta" );
-    ok( file.count == 2 && key_count == 1, "the marker did not rotate" );
-    ctx.reset = 0;
+    ok( file.count == 1 && !key_count, "rotated without a signal" );
+    logon( "alpha" );
+    ok( file.count == 1 && key_count == 1, "the old password back, without a shadow entry" );
 
     /* a reset while a new account still has its file protector: the same secret goes on */
     fresh();
