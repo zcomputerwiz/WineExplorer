@@ -2446,7 +2446,11 @@ x86_64-w64-mingw32-gcc -O2 -Wall -o "$ROOT/probes/wexelevate_stub.exe" "$SRC/scr
 for arch in 64 32; do
     cc=x86_64-w64-mingw32-gcc; [ $arch = 32 ] && cc=i686-w64-mingw32-gcc
     $cc -O2 -Wall -DWEXELEVATE_TEST_APPROVAL -I"$SRC/src/include" -o "$ROOT/probes/wexelevate_probe$arch.exe" "$SRC/scripts/wexelevate_probe.c" -ladvapi32 -lshell32 -lmsi
+    # msi's SYSTEM custom action host: the custom action DLL and the gate client (docs/MSI_NOIMPERSONATE_SYSTEM.md)
+    $cc -O2 -Wall -shared -DMSISYS_DLL -Wl,--kill-at -o "$ROOT/probes/msisys_probe$arch.dll" "$SRC/scripts/msisys_probe.c" -lmsi -ladvapi32
 done
+x86_64-w64-mingw32-gcc -O2 -Wall -idirafter "$SRC/wine/include" -o "$ROOT/probes/msisys_probe64.exe" "$SRC/scripts/msisys_probe.c" -lshell32
+i686-w64-mingw32-gcc -O2 -Wall -idirafter "$SRC/wine/include" -o "$ROOT/probes/msisys_probe32.exe" "$SRC/scripts/msisys_probe.c" -lshell32
 gcc -O2 -Wall -o "$ROOT/bin/x11probe" "$SRC/scripts/x11_grab_probe.c" -lX11
 chmod 0755 "$ROOT/probes"/*.exe
 has_str "$ROOT/probes/wexelevate_test.exe" wexelevate_stub || fail "the test broker does not call the stub (control)"
@@ -5648,8 +5652,9 @@ el_down "$STD"
 true; ); section_leave $?; fi
 fi
 
-# -- a per-machine MSI by a limited administrator is relaunched once through the broker (one consent) and its deferred
-# custom action runs with the full token; a per-user MSI does not elevate
+# -- a per-machine MSI by a limited administrator is relaunched once through the broker (one consent); its deferred
+# custom actions without impersonation run as SYSTEM in session 0 (WexMsiServer's host), an impersonated one with the
+# full token; only an elevated per-machine install gets the host; a per-user MSI does not elevate
 if section c7_msi; then set +e; ( section_enter
 # a missing test tool is a SKIP with its reason, never a PASS (wexbuild had no wixl, and c7_msi "passed" in 1 s)
 command -v wixl >/dev/null || section_skip "no wixl (Debian package wixl)"
@@ -5657,25 +5662,30 @@ command -v msibuild >/dev/null || section_skip "no msibuild (Debian package msit
 echo "--- msi"
 MS="$ROOT/msi"; install -d -m 755 "$MS"
 echo hello > "$MS/hello.txt"; cp "$ROOT/probes/wexelevate_probe32.exe" "$MS/act.exe"
-mkmsi()   # name all-users(1|0) folder-id
-{
-    local name="$1" allusers="$2" dir="$3" prop=""
+cp "$ROOT/probes/msisys_probe32.dll" "$MS/act32.dll"; cp "$ROOT/probes/msisys_probe64.dll" "$MS/act64.dll"
+cp "$ROOT/probes/msisys_probe32.exe" "$MS/sh32.exe"
+mkmsi()   # name all-users(1|0) folder-id [guid-tag [wait-dir [function]]]: SysDll64 holds in WAIT-DIR; FUNCTION: one more
+{         # 32-bit SYSTEM action, the last one (msisys_probe.c)
+    local name="$1" allusers="$2" dir="$3" tag="${4:-$2}" waitdir="${5:-}" extra="${6:-}" prop=""
     [ "$allusers" = 1 ] && prop='<Property Id="ALLUSERS" Value="1"/>'
     cat > "$MS/$name.wxs" <<EOF
 <?xml version="1.0" encoding="utf-8"?>
 <Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
-  <Product Id="*" UpgradeCode="6d3a3f0e-5a49-4a41-9a3e-0c5d2b7b1a0$allusers" Name="WexCallers$name" Language="1033" Version="1.0.0" Manufacturer="WineExplorer test">
+  <Product Id="*" UpgradeCode="6d3a3f0e-5a49-4a41-9a3e-0c5d2b7b1a0$tag" Name="WexCallers$name" Language="1033" Version="1.0.0" Manufacturer="WineExplorer test">
     <Package Description="$name" InstallerVersion="200" Compressed="yes"/>
     <Media Id="1" Cabinet="a.cab" EmbedCab="yes"/>
     $prop
     <Directory Id="TARGETDIR" Name="SourceDir">
       <Directory Id="$dir">
         <Directory Id="INSTALLDIR" Name="WexCallers$name">
-          <Component Id="C1" Guid="6d3a3f0e-5a49-4a41-9a3e-0c5d2b7b1a1$allusers"><File Id="F1" Source="$MS/hello.txt"/></Component>
+          <Component Id="C1" Guid="6d3a3f0e-5a49-4a41-9a3e-0c5d2b7b1a1$tag"><File Id="F1" Source="$MS/hello.txt"/></Component>
         </Directory>
       </Directory>
     </Directory>
     <Binary Id="ActBin" SourceFile="$MS/act.exe"/>
+    <Binary Id="Dll32" SourceFile="$MS/act32.dll"/>
+    <Binary Id="Dll64" SourceFile="$MS/act64.dll"/>
+    <Binary Id="ShBin" SourceFile="$MS/sh32.exe"/>
     <Feature Id="Main" Level="1"><ComponentRef Id="C1"/></Feature>
   </Product>
 </Wix>
@@ -5684,12 +5694,47 @@ EOF
     # a deferred custom action without impersonation (type 2 | continue 0x40 | in-script 0x400 | no impersonation 0x800) that reports the token it runs with
     msibuild "$MS/$name.msi" -q "INSERT INTO \`CustomAction\` (\`Action\`, \`Type\`, \`Source\`, \`Target\`) VALUES ('Act', 3138, 'ActBin', 'child $(winpath $EL/out.msi.act)')" \
         -q "INSERT INTO \`InstallExecuteSequence\` (\`Action\`, \`Condition\`, \`Sequence\`) VALUES ('Act', 'NOT Installed', 4100)"
+    # DLL actions, deferred: without impersonation (1 | 0x400 | 0x800), 32 and 64 bit, and one impersonated (1 | 0x400);
+    # each writes its facts to the path in its CustomActionData (the property of its name)
+    local act type bin seq data
+    while read -r act type bin seq; do
+        data="$(winpath $EL/out.$act)"
+        [ "$act" != SysDll64 ] || [ -z "$waitdir" ] || data="$data|$(winpath $waitdir)"
+        msibuild "$MS/$name.msi" -q "INSERT INTO \`CustomAction\` (\`Action\`, \`Type\`, \`Source\`, \`Target\`) VALUES ('$act', $type, '$bin', 'Facts')" \
+            -q "INSERT INTO \`Property\` (\`Property\`, \`Value\`) VALUES ('$act', '$data')" \
+            -q "INSERT INTO \`InstallExecuteSequence\` (\`Action\`, \`Condition\`, \`Sequence\`) VALUES ('$act', 'NOT Installed', $seq)"
+    done <<'ACTIONS'
+RbDll32 3329 Dll32 4099
+SysDll32 3073 Dll32 4101
+SysDll64 3073 Dll64 4102
+ImpDll32 1025 Dll32 4103
+CmDll32 3585 Dll32 4105
+ACTIONS
+    [ -z "$extra" ] || msibuild "$MS/$name.msi" -q "INSERT INTO \`CustomAction\` (\`Action\`, \`Type\`, \`Source\`, \`Target\`) VALUES ('Extra', 3073, 'Dll32', '$extra')" \
+        -q "INSERT INTO \`InstallExecuteSequence\` (\`Action\`, \`Condition\`, \`Sequence\`) VALUES ('Extra', 'NOT Installed', 4110)"
+    # a 32-bit EXE action without impersonation that starts a program through the shell, as Edge Update's /handoff
+    # does (B108): continue (0x40), so the install goes on and the facts say what happened
+    msibuild "$MS/$name.msi" -q "INSERT INTO \`CustomAction\` (\`Action\`, \`Type\`, \`Source\`, \`Target\`) VALUES ('SysShexec', 3138, 'ShBin', 'shexec C:\\windows\\system32\\cmd.exe \"/c exit 7\" $(winpath $EL/out.shexec)')" \
+        -q "INSERT INTO \`InstallExecuteSequence\` (\`Action\`, \`Condition\`, \`Sequence\`) VALUES ('SysShexec', 'NOT Installed', 4104)"
     chmod 644 "$MS/$name.msi"
 }
 # TEMP of the machine root points into the setup user's profile, which a limited process cannot write: the probe sets its own
 run_as "$ADM" install -d "/home/$ADM/wextmp"
-mkmsi machine 1 ProgramFilesFolder
+# SysDll64 of "machine" holds while the test looks at the host's folder; that of "machinekill" while it ends the host
+MSW=/tmp/wexmsiwait; rm -rf "$MSW"; install -d -m 1777 "$MSW" "$MSW/kill"
+mkmsi machine 1 ProgramFilesFolder 1 "$MSW"
+# the impersonated DLL before SysDll64, which holds: its file is there then
+msibuild "$MS/machine.msi" -q "UPDATE \`InstallExecuteSequence\` SET \`Sequence\` = 4098 WHERE \`Action\` = 'ImpDll32'"
 mkmsi peruser 0 AppDataFolder
+mkmsi machinekill 1 ProgramFilesFolder 2 "$MSW/kill"
+mkmsi machinerestart 1 ProgramFilesFolder 3
+mkmsi machinefail 1 ProgramFilesFolder 4 "" Fail
+mkmsi machineinherit 1 ProgramFilesFolder 5 "" Inherit
+mkmsi machineswap 1 ProgramFilesFolder 6
+for a in Act SysShexec; do   # its DLL actions only: a DLL in the place of an EXE would only fail the install
+    msibuild "$MS/machineswap.msi" -q "DELETE FROM \`InstallExecuteSequence\` WHERE \`Action\` = '$a'"
+done
+msi_is_system() { [ "$(el_fact "$1" done)" = 1 ] && [ "$(el_fact "$1" user)" = S-1-5-18 ] && [ "$(el_fact "$1" session)" = 0 ]; }
 msi_case()   # name msi action(approve|none) expected-result
 {
     local name="$1" pkg="$2" action="$3" expect="$4" shown
@@ -5705,12 +5750,61 @@ msi_case()   # name msi action(approve|none) expected-result
     wait "$CPP" || { tr -d '\r' < "$ROOT/msi.log.raw" >&2 || true; fail "$name"; }
     grep -q '^msi=PASS' "$ROOT/msi.log" || { tr -d '\r' < "$ROOT/msi.log.raw" >&2 || true; fail "$name: no PASS"; }
 }
+wow_config_mark   # the 32-bit SYSTEM host makes its profile's folder there
 el_up "$ADM"
+# session 0's services as its boot starts them on a machine: the event log (the audit) and msi's SYSTEM host service.
+# A program of session 0 (s0_wine is defined further down, with the s0 sections)
+msi_s0() { (cd / && timeout 120 "${S0X[@]}" WINEDEBUG=-all WINEDLLOVERRIDES='mscoree,mshtml=;winemenubuilder.exe=d' \
+    "$@" </dev/null 2>/dev/null); }
+# "cmd.exe /c ARGS" elevated through the broker, Approve once (el_cmd's body: el_cmd is defined further down too)
+msi_el_cmd()   # name user arguments-of-cmd.exe
+{
+    local name="$1" u="$2" args="$3" shown
+    el_clean
+    bprobe_f "$ROOT/ec.log" "$u" 64 shexec runas 'C:\windows\system32\cmd.exe' 0 "$(winpath $EL/out.ec)" - "raw:/c $args" & ECP=$!
+    shown="$(wait_shown)" || { cat "$ROOT/ec.log" >&2; fail "$name: no consent window"; }
+    touch "${shown%.shown}.approve"
+    wait "$ECP" || { cat "$ROOT/ec.log.raw" >&2; fail "$name"; }
+    grep -q '^shexec=PASS' "$ROOT/ec.log" || { cat "$ROOT/ec.log" >&2; fail "$name: no PASS"; }
+}
+msi_s0 sc start EventLog >/dev/null || true
+msi_s0 sc start wexmsiserver >/dev/null || true
+msi_s0 sc query wexmsiserver | tr -d '\r' | grep -q RUNNING || { msi_s0 sc query wexmsiserver >&2 || true; fail "wexmsiserver does not run in session 0"; }
+# while SysDll64 holds, the hosts' folders as Linux sees them (the reviewer's condition: no other uid may swap a binary)
+( for i in $(seq 1 600); do [ -e "$MSW/waiting" ] && break; sleep 0.2; done
+  for d in "$M/drive_c/windows/Installer"/WexSys*; do [ -d "$d" ] && stat -c '%U %G %a %n' "$d"; done > "$MSW/stat"
+  # BXSRV-24: a Windows program of the user that is not elevated, against msi's copy of the package and the program of the
+  # impersonated action. Both belong to admins_user since BXSRV-25, and msi keeps handles open on them besides: the
+  # control is a file of the user's own there that nobody has open
+  INS="$M/drive_c/windows/Installer"; SPARE="/home/$ADM/wexel/spare.dll"
+  cp "$ROOT/probes/msisys_probe32.dll" "$INS/control.dat"; chown "$ADM" "$INS/control.dat"
+  for f in "$INS"/control.dat "$INS"/*.tmp $(find "$INS" -maxdepth 1 -name '*.msi' -user "$ADMINS_USER"); do
+      [ -f "$f" ] || continue
+      run_as "$ADM" cp "$ROOT/probes/msisys_probe32.dll" "$SPARE"
+      echo "${f##*/} $(wine_as "$ADM" "$ROOT/probes/msisys_probe64.exe" tamper "C:\\windows\\Installer\\${f##*/}" "$(winpath "$SPARE")" 2>/dev/null | tr -d '\r')"
+  done > "$MSW/package"
+  rm -f "$INS/control.dat"
+  touch "$MSW/go" ) & MSWP=$!
 msi_case c7_msi_per_machine_install_asks_once machine approve 0
+wait "$MSWP" || true
+[ -s "$MSW/stat" ] || fail "no host folder was there while a SYSTEM action ran"
+# session 0's account and the system group (which stands for SYSTEM and Administrators in the machine root, B41),
+# nothing for others: a user's limited processes cannot reach the binaries
+while read -r owner group mode path; do
+    [ "$owner" = "$S0U" ] && [ "$group" = "$GRP" ] && [ "${mode: -1}" = 0 ] ||
+        { cat "$MSW/stat" >&2; fail "a host folder is open to others: $owner $group $mode $path"; }
+done < "$MSW/stat"
+ok c7_msi_host_folder_is_session0s_and_the_system_groups_while_actions_run
+sed 's/^/--- a limited program on /' "$MSW/package"
+grep -q '^control.dat read=0 write=0 ' "$MSW/package" || { cat "$MSW/package" >&2; fail "BXSRV-24: the user's program may not write a file of the user that nobody has open, so this proves nothing"; }
+for k in tmp msi; do
+    grep -Eq "^[0-9a-f]+\.$k read=(0|5) write=(5|32) delete=(5|32) setdacl=[1-9][0-9]* write-again=(5|32) rename=[1-9]" "$MSW/package" && ! grep -E "\.$k " "$MSW/package" | grep -Eq 'write=0|delete=0|write-again=0|rename=0' ||
+        { cat "$MSW/package" >&2; fail "BXSRV-24: a limited program can change an elevated install's .$k while it runs"; }
+done
+ok c7_msi_a_limited_program_cannot_change_an_elevated_installs_files_while_it_runs
 [ "$(ls "$EL"/consent.*.shown | wc -l)" = 1 ] || fail "the per-machine MSI asked more than once"
 [ -f "$M/drive_c/Program Files (x86)/WexCallersmachine/hello.txt" ] || { find "$M/drive_c" -name hello.txt >&2; fail "the per-machine MSI did not install into Program Files"; }
-[ "$(el_fact "$EL/out.msi.act" elevation)" = 2 ] && [ "$(el_fact "$EL/out.msi.act" program_files)" = writable ] || { cat "$EL/out.msi.act" >&2; fail "the deferred custom action did not run elevated"; }
-ok c7_msi_per_machine_install_one_consent_and_the_deferred_action_is_elevated
+ok c7_msi_per_machine_install_one_consent
 # the cached package, whose actions run at a repair or an uninstall, cannot be replaced by the user's other programs (T3 of
 # docs/ELEVATED_FILE_OWNERSHIP.md)
 MSC="$(ls -t "$M"/drive_c/windows/Installer/*.msi | head -1)"; MSCSUM="$(sha256sum < "$MSC")"
@@ -5720,6 +5814,122 @@ run_as "$ADM" cp -f "$MS/peruser.msi" "$MSC" 2>/dev/null || true
 [ "$(sha256sum < "$MSC")" = "$MSCSUM" ] || fail "a limited program replaced the cached package"
 ! run_as "$ADM" sh -c "echo bad >> '$M/drive_c/Program Files (x86)/WexCallersmachine/hello.txt'" 2>/dev/null || fail "the user can change what the MSI installed"
 ok c7_msi_the_cached_package_cannot_be_replaced
+# for the record (not a check): what a limited program may do to a file that this elevated install put into Program Files
+run_as "$ADM" cp "$MS/hello.txt" "/home/$ADM/wexel/spare.txt"
+echo "--- a limited program on an installed file: $(stat -c '%U %a' "$M/drive_c/Program Files (x86)/WexCallersmachine/hello.txt") $(wine_as "$ADM" "$ROOT/probes/msisys_probe64.exe" tamper 'C:\Program Files (x86)\WexCallersmachine\hello.txt' "$(winpath "/home/$ADM/wexel/spare.txt")" 2>/dev/null | tr -d '\r')"
+# deferred actions without impersonation run as SYSTEM in session 0 (docs/MSI_NOIMPERSONATE_SYSTEM.md, option B): the EXE
+# and the DLLs, 32 and 64 bit, which see a deferred action's view of the package; an impersonated one runs as the
+# elevated user in the user's session
+[ "$(el_fact "$EL/out.msi.act" user)" = S-1-5-18 ] && [ "$(el_fact "$EL/out.msi.act" session)" = 0 ] &&
+    [ "$(el_fact "$EL/out.msi.act" program_files)" = writable ] || { cat "$EL/out.msi.act" >&2; fail "the deferred EXE action without impersonation did not run as SYSTEM in session 0"; }
+ok c7_msi_deferred_exe_without_impersonation_runs_as_system_in_session0
+for b in 32 64; do
+    f="$EL/out.SysDll$b"
+    [ "$(el_fact "$f" done)" = 1 ] && [ "$(el_fact "$f" user)" = S-1-5-18 ] && [ "$(el_fact "$f" session)" = 0 ] &&
+        [ "$(el_fact "$f" bits)" = $b ] || { cat "$f" >&2; fail "the $b-bit deferred DLL action without impersonation did not run as SYSTEM in session 0"; }
+    el_fact "$f" module | grep -qi '\\Installer\\WexSys' || { cat "$f" >&2; fail "the $b-bit SYSTEM action was not loaded from the host's own folder"; }
+    # a deferred action's view: its CustomActionData (it found the path), ProductCode and UserSID; nothing else
+    [ -z "$(el_fact "$f" prop_ProductName)" ] && el_fact "$f" prop_ProductCode | grep -q '^{' &&
+        [ "$(el_fact "$f" activedb)" = 0 ] && [ "$(el_fact "$f" setprop)" != 0 ] &&
+        [ "$(el_fact "$f" mode_scheduled)" = 1 ] || { cat "$f" >&2; fail "the $b-bit SYSTEM action saw more than a deferred action does"; }
+done
+ok c7_msi_deferred_dlls_without_impersonation_run_as_system_with_the_deferred_view
+echo "--- the SYSTEM host's token: $(grep -E '^(user|elevation|elevated|integrity)=' "$EL/out.SysDll64" | tr '\n' ' ')"
+# an EXE action in the host can start a program through the shell (Edge Update's /handoff, B108)
+[ "$(el_fact "$EL/out.shexec" shexec)" = ok:7 ] || { cat "$EL/out.shexec" >&2 || true; fail "a SYSTEM action could not start a program through the shell"; }
+ok c7_msi_system_action_starts_a_program_through_the_shell
+f="$EL/out.ImpDll32"
+[ "$(el_fact "$f" done)" = 1 ] && [ "$(el_fact "$f" user)" != S-1-5-18 ] && [ "$(el_fact "$f" elevation)" = 2 ] &&
+    [ "$(el_fact "$f" session)" != 0 ] || { cat "$f" >&2; fail "the impersonated deferred DLL action did not run as the elevated user"; }
+ok c7_msi_impersonated_deferred_dll_runs_as_the_elevated_user
+ls "$M/drive_c/windows/Installer" 2>/dev/null | grep -q '^WexSys' && { ls -la "$M/drive_c/windows/Installer" >&2; fail "a SYSTEM host left its folder"; }
+ok c7_msi_system_host_removes_its_folder
+# the commit script's action ran as SYSTEM too; the rollback action did not run
+msi_is_system "$EL/out.CmDll32" && [ ! -e "$EL/out.RbDll32" ] || { cat "$EL/out.CmDll32" "$EL/out.RbDll32" >&2 || true; fail "the commit action did not run as SYSTEM, or a rollback action ran"; }
+ok c7_msi_commit_action_without_impersonation_runs_as_system
+# a failing action: the rollback action runs as SYSTEM in the same host, the commit action does not run
+msi_case c7_msi_failing_install machinefail approve 1603
+msi_is_system "$EL/out.RbDll32" && [ ! -e "$EL/out.CmDll32" ] || { cat "$EL/out.RbDll32" "$EL/out.CmDll32" >&2 || true; fail "the rollback action did not run as SYSTEM, or the commit action ran"; }
+ok c7_msi_rollback_action_without_impersonation_runs_as_system
+# an action leaves a program behind that it started with inheritable handles: the program does not hold the host's
+# connection, so the install ends at once (it waited 60 s for the host's end) and the next one gets a host
+T=$SECONDS
+msi_case c7_msi_inheriting_child machineinherit approve 0
+T=$((SECONDS - T))
+pgrep -u "$S0U" -x 'ping.exe|ping' >/dev/null || fail "the program that the action left behind is not there, so this proves nothing"
+[ $T -lt 40 ] || fail "an action's program with inherited handles held up the install: $T s"
+pkill -u "$S0U" -x 'ping.exe|ping' || true
+ok c7_msi_an_actions_child_does_not_hold_the_hosts_connection
+# the gate (WexMsiServer): only an elevated administrator's per-machine install gets a host
+out="$(wine_as "$ADM" "$ROOT/probes/msisys_probe64.exe" gate 64 1 2>&1 | tr -d '\r' || true)"   # a refusal may exit 1
+grep -q '^gate=5$' <<<"$out" || { echo "$out" >&2; fail "a limited administrator got a SYSTEM host"; }
+ok c7_msi_gate_refuses_a_limited_administrator
+msi_el_cmd c7_msi_gate_per_user "$ADM" "$(winpath $ROOT/probes/msisys_probe64.exe) gate 64 0 > $(winpath $EL/gate0.txt)"
+grep -q '^gate=5' "$EL/gate0.txt" || { cat "$EL/gate0.txt" >&2; fail "an elevated per-user request got a SYSTEM host"; }
+ok c7_msi_gate_refuses_a_per_user_install
+msi_el_cmd c7_msi_gate_per_machine "$ADM" "$(winpath $ROOT/probes/msisys_probe64.exe) gate 64 1 > $(winpath $EL/gate1.txt)"
+grep -q '^gate=0' "$EL/gate1.txt" && grep -q '^host=ready' "$EL/gate1.txt" || { cat "$EL/gate1.txt" >&2; fail "an elevated per-machine request got no SYSTEM host"; }
+ok c7_msi_gate_starts_a_host_for_an_elevated_per_machine_install
+# an action's name that its audit event could not hold is malformed: the host ends, nothing runs; a long one that fits is taken
+msi_el_cmd c7_msi_long_name "$ADM" "$(winpath $ROOT/probes/msisys_probe64.exe) gate 64 1 256 > $(winpath $EL/name256.txt) & $(winpath $ROOT/probes/msisys_probe64.exe) gate 64 1 255 > $(winpath $EL/name255.txt)"
+grep -q '^name=ended' "$EL/name256.txt" && grep -q '^name=taken' "$EL/name255.txt" || { cat "$EL/name256.txt" "$EL/name255.txt" >&2; fail "the limit of an action's name"; }
+ok c7_msi_an_action_cannot_have_a_name_too_long_for_its_audit
+out="$(wine_as "$STD" "$ROOT/probes/msisys_probe64.exe" gate 64 1 2>&1 | tr -d '\r' || true)"
+grep -q '^gate=5$' <<<"$out" || { echo "$out" >&2; fail "a standard user got a SYSTEM host, or was not refused by the service"; }
+ok c7_msi_gate_refuses_a_standard_user
+# the audit, from session 0 (System log, source WexMsiServer): each action run as SYSTEM (3) and each refusal (2)
+[ -x "$ROOT/probes/evp64.exe" ] || x86_64-w64-mingw32-gcc -O2 -Wall -idirafter "$SRC/wine/include" -o "$ROOT/probes/evp64.exe" \
+    "$SRC/scripts/eventlog-probe.c" -ladvapi32 -lntdll
+chmod 755 "$ROOT/probes/evp64.exe"
+msi_s0 "$ROOT/probes/evp64.exe" read System | tr -d '\r' > "$ROOT/msisys-events.txt"
+for a in Act SysDll32 SysDll64; do
+    grep -q "id=3 .*source=WexMsiServer .*first=$a all=" "$ROOT/msisys-events.txt" || { grep WexMsiServer "$ROOT/msisys-events.txt" >&2; fail "no audit event for the SYSTEM action $a"; }
+done
+grep -q 'id=3 .*source=WexMsiServer .*first=ImpDll32 all=' "$ROOT/msisys-events.txt" && fail "an impersonated action was audited as a SYSTEM action"
+ok c7_msi_each_system_action_is_audited_in_session0
+# the limited administrator, the elevated per-user request and the standard user: each refused by the service, logged
+[ "$(grep -c 'id=2 .*source=WexMsiServer' "$ROOT/msisys-events.txt")" -ge 3 ] || { grep WexMsiServer "$ROOT/msisys-events.txt" >&2; fail "the gate's refusals were not all logged"; }
+# each names the account that was refused (the reviewer's item): the administrator twice, the standard user once
+for u in "$ADM:2" "$STD:1"; do
+    sid="S-1-5-21-$(awk -v n="${u%:*}" '$1 == n && $4 == "active" { print $(NF-3) "-" $(NF-2) "-" $(NF-1) "-" $NF }' /etc/wineexplorer/accounts.map)"
+    [ "$(grep 'id=2 .*source=WexMsiServer' "$ROOT/msisys-events.txt" | grep -cF "|$sid|")" -ge "${u#*:}" ] ||
+        { grep WexMsiServer "$ROOT/msisys-events.txt" >&2; fail "a refusal does not name ${u%:*} ($sid)"; }
+done
+ok c7_msi_gate_refusals_are_logged
+# an elevated per-user install: its actions without impersonation run as the user (no host), as on Windows
+msi_el_cmd c7_msi_elevated_per_user "$ADM" "msiexec /i $(winpath $MS/peruser.msi) /qn"
+f="$EL/out.SysDll32"
+[ "$(el_fact "$f" done)" = 1 ] && [ "$(el_fact "$f" user)" != S-1-5-18 ] && [ "$(el_fact "$f" session)" != 0 ] ||
+    { cat "$f" >&2; fail "a per-user install's action without impersonation did not run as the user"; }
+ok c7_msi_per_user_install_runs_actions_without_impersonation_as_the_user
+# the host ends while a SYSTEM action runs: the install fails and rolls back (1603); the action is not run as the user
+( for i in $(seq 1 600); do [ -e "$MSW/kill/waiting" ] && break; sleep 0.2; done
+  pkill -KILL -u "$S0U" -f -- '-WexSysHost' && touch "$MSW/kill/done" ) & MSWP=$!
+msi_case c7_msi_host_ended_mid_action machinekill approve 1603
+wait "$MSWP" || true
+[ -e "$MSW/kill/done" ] || fail "the SYSTEM action never held, or its host could not be ended"
+f="$EL/out.SysDll64"
+[ ! -e "$f" ] || [ "$(el_fact "$f" user)" = S-1-5-18 ] || { cat "$f" >&2; fail "the action of an ended host ran as the user"; }
+ok c7_msi_install_fails_when_the_host_ends_mid_action
+# and what the SYSTEM actions did is undone: the rollback has a new host
+msi_is_system "$EL/out.RbDll32" || { cat "$EL/out.RbDll32" >&2 || true; fail "after the host ended, the rollback action did not run as SYSTEM"; }
+ok c7_msi_rollback_gets_a_new_host_after_the_host_ended
+# a stopped service on a machine with session 0 is never bypassed: the install fails and rolls back (1603), and no
+# action runs as the user (a session cannot start session 0's service: its service manager starts a local copy)
+msi_s0 sc stop wexmsiserver >/dev/null || true
+for i in $(seq 1 40); do msi_s0 sc query wexmsiserver | tr -d '\r' | grep -q STOPPED && break; sleep 0.25; done
+msi_s0 sc query wexmsiserver | tr -d '\r' | grep -q STOPPED || fail "wexmsiserver did not stop"
+msi_case c7_msi_stopped_service machinerestart approve 1603
+for f in "$EL/out.SysDll32" "$EL/out.SysDll64" "$EL/out.msi.act"; do
+    [ ! -e "$f" ] || [ "$(el_fact "$f" user)" = S-1-5-18 ] || { cat "$f" >&2; fail "with the service stopped, an action ran as the user"; }
+done
+ok c7_msi_stopped_service_fails_the_install_instead_of_bypassing_it
+msi_s0 sc start wexmsiserver >/dev/null || true
+# a client that connects and says nothing is dropped after the service's deadline
+out="$(wine_as "$ADM" "$ROOT/probes/msisys_probe64.exe" silent 2>&1 | tr -d '\r' || true)"
+ms="$(sed -n 's/^silent=dropped:\([0-9]*\)$/\1/p' <<<"$out")"
+[ -n "$ms" ] && [ "$ms" -ge 3000 ] && [ "$ms" -le 20000 ] || { echo "$out" >&2; fail "a silent client was not dropped after the deadline"; }
+ok c7_msi_silent_client_is_dropped_after_the_deadline
 msi_case c7_msi_per_machine_cancel_is_user_exit machine cancel 1602
 ok c7_msi_per_machine_cancel_returns_error_install_userexit
 # a per-user install does not elevate and asks nothing. It does not complete either while elevation is enforced: opening the
@@ -5807,11 +6017,47 @@ else
     b303_temp "Z:\\home\\$ADM\\wexel\\b303tmp"
     el_temp_case c7_msi_b303_existing_user_temp_is_kept "Z:\\home\\$ADM\\wexel\\b303tmp"
     ok c7_msi_b303_existing_user_temp_is_kept
+    # BXSRV-24: the elevated install's TEMP is this folder of the user's now. A program of the user, not elevated, puts
+    # its own DLL in the place of every program that appears there. The actions must still be the package's, those as
+    # SYSTEM and the one as the elevated user. A program that the test puts there is swapped: so the swapping works
+    SWT="/home/$ADM/wexel/b303tmp"
+    i686-w64-mingw32-gcc -O2 -Wall -shared -DMSISYS_DLL -DMSISYS_SWAPPED -Wl,--kill-at -o "$ROOT/probes/swapped.dll" \
+        "$SRC/scripts/msisys_probe.c" -lmsi -ladvapi32 || fail "BXSRV-24: cannot build the other DLL"
+    run_as "$ADM" rm -rf "/home/$ADM/wexel/swap"; run_as "$ADM" mkdir "/home/$ADM/wexel/swap"
+    for i in $(seq 1 20); do run_as "$ADM" cp "$ROOT/probes/swapped.dll" "/home/$ADM/wexel/swap/$i"; done
+    cat > "$ROOT/swapper.sh" <<'SWAPPER'
+# TEMP-FOLDER READY-MADE-COPIES: until a file "stop" is there
+shopt -s nullglob nocaseglob; n=1; declare -A mine
+while [ ! -e "$2/stop" ]; do
+    for f in "$1"/msi*.tmp; do
+        [ -z "${mine[$f]:-}" ] || continue
+        magic=; IFS= read -r -n 2 magic < "$f" 2>/dev/null; [ "$magic" = MZ ] || continue
+        mv -f "$2/$n" "$f" && { mine[$f]=1; n=$((n+1)); echo "$f" >> "$2/log"; }
+    done
+done
+SWAPPER
+    chmod 755 "$ROOT/swapper.sh"
+    run_as "$ADM" bash "$ROOT/swapper.sh" "$SWT" "/home/$ADM/wexel/swap" & SWP=$!
+    run_as "$ADM" cp "$ROOT/probes/msisys_probe32.dll" "$SWT/msi0bait.tmp"
+    for i in $(seq 1 40); do cmp -s "$SWT/msi0bait.tmp" "$ROOT/probes/swapped.dll" && break; sleep 0.25; done
+    cmp -s "$SWT/msi0bait.tmp" "$ROOT/probes/swapped.dll" || fail "BXSRV-24: the user's program swaps nothing, so this proves nothing"
+    msi_case c7_msi_swapped_binaries machineswap approve 0
+    run_as "$ADM" touch "/home/$ADM/wexel/swap/stop"; wait "$SWP" || true
+    [ "$(el_fact "$EL/out.ImpDll32" done)" = 1 ] && [ "$(el_fact "$EL/out.ImpDll32" elevation)" = 2 ] && [ -z "$(el_fact "$EL/out.ImpDll32" swapped)" ] ||
+        { cat "$EL/out.ImpDll32" >&2 || true; fail "BXSRV-24: the user's DLL ran elevated, or the package's did not (ImpDll32)"; }
+    for f in SysDll32 SysDll64 CmDll32; do
+        msi_is_system "$EL/out.$f" && [ -z "$(el_fact "$EL/out.$f" swapped)" ] ||
+            { cat "$EL/out.$f" >&2 || true; fail "BXSRV-24: the user's DLL ran as SYSTEM, or the package's did not ($f)"; }
+    done
+    ok c7_msi_a_program_of_the_user_cannot_swap_an_elevated_installs_actions
+    ! ls "$M/drive_c/windows/Installer"/*.tmp >/dev/null 2>&1 || { ls -la "$M/drive_c/windows/Installer" >&2; fail "BXSRV-24: the install left its programs in the Installer folder"; }
+    ok c7_msi_an_install_removes_its_programs
     el_down "$ADM"
     cp -p "$ROOT/b303-user.reg" "/home/$ADM/.wine/user.reg"
     el_up "$ADM"
 fi
 el_down "$ADM"
+wow_config_drop
 true; ); section_leave $?; fi
 
 # -- the S2, S3 and S4 assertions that waited for the broker, as far as this fixture can run them: an administrator's own

@@ -11597,3 +11597,52 @@ Design: `docs/ELEVATED_FILE_OWNERSHIP.md`. No file of stock Wine changes in step
     made by the server for an elevated program.
   - `server/token.c` (`security_unix_uid_to_sid`): that account is Administrators.
   - `server/fd.c` (`set_fd_name`): a file of the user's own that an elevated program moves or links there is named in the log.
+
+## msi: deferred custom actions without impersonation run as SYSTEM in session 0 (B108, 2026-11-26)
+
+Wine `claude/msi-system-host-r2` (ten commits on batch 1258's Wine 5a46445f; first built on d4f070ee as
+`claude/msi-noimpersonate-system` 20f95d63). Design: `MSI_NOIMPERSONATE_SYSTEM.md`, option B with
+the draft 4 corrections. A deferred action with `msidbCustomActionTypeNoImpersonate` of an elevated
+administrator's per-machine install (a full token or an unfiltered administrator's; `package->Context` is the machine)
+runs as SYSTEM in session 0 when the session 0 service
+`wexmsiserver` is there. Only without session 0 (a plain prefix, development mode) does it run as the installing user, as
+before (the WARN stays for that case); a stopped service, a refusal or a dead host fails the action. A rollback gets one
+new host per architecture after its host died. An install that is SYSTEM already runs its actions itself.
+
+- `dlls/msi/syshost.c` (new): the client (connect to `\\.\pipe\WexSession0\wexmsiserver`, send the action's binary,
+  relay the action's ncalrpc channels to this process's own msi endpoint, filtered: a bind to the msi interface only;
+  requests GetProperty, ProcessMessage, GetMode, GetLanguage, FormatRecord, CloseHandle on a restricted handle and
+  GetActionInfo of an action of the host; anything else gets a fault with `ERROR_ACCESS_DENIED`) and the host
+  (`__wine_msi_syshost`: a random local ncalrpc endpoint with a SYSTEM-only DACL, the binaries written into a folder
+  of its own under `C:\windows\Installer\WexSys*` with SYSTEM and Administrators only, removed at the end; EXE actions
+  started from there, from `C:\`).
+- `dlls/msi/custom.c`: types 1 (DLL in the Binary table) and 2 (EXE in the Binary table) go to the host when
+  `msi_syshost_wanted`; `__wine_msi_call_dll_function` became `custom_call_dll_function` (an endpoint name and the
+  host's own copy of the DLL); `s_remote_GetActionInfo` gives a host's action a restricted handle; other action types
+  without impersonation keep running as the user with a FIXME naming the action (script actions run in the client in
+  Wine).
+  A SYSTEM action's binary is sent from the package's own stream and never written on this side; an elevated install's
+  other binaries, nested packages, patches and shared assemblies (`msi_create_program_file`, also in `files.c` and
+  `action.c`) are made in `C:\windows\Installer`, as Windows' `MSI*.tmp`, not in the user's temporary folder. They are the
+  user's files there all the same, so msi keeps a binary open against changes until the install ends and compares it with
+  the package; `package.c` checks the package copy's hash again once the database holds it (BXSRV-24).
+  **Known limit (BXSRV-25):** after the install the cached package in `C:\windows\Installer` is a file that any program of
+  the installing user can change. At the next approved repair or uninstall its actions run, and with this host those
+  without impersonation run as SYSTEM (measured). `ELEVATED_FILE_OWNERSHIP.md` is the design that closes it.
+- `dlls/msi/handle.c`: a restricted flag on a handle (`alloc_msihandle_restricted`, `msi_handle_is_restricted`).
+- `dlls/msi/package.c`: `s_remote_GetProperty` on a restricted handle answers only `CustomActionData`, `ProductCode`
+  and `UserSID` (others are empty, as for a deferred action on Windows); `s_remote_FormatRecord` formats without the
+  package's properties; the package's end stops its hosts.
+- `dlls/msi/msipriv.h`, `msi.spec` (`__wine_msi_syshost`), `Makefile.in`.
+- `programs/msiexec/msiexec.c`: `-WexSysHost <handle>` runs the host on the inherited connection.
+- `server/named_pipe.c`, `pipe_bridge_allowed`: `wexmsiserver` (needs a session link, like `eventlog`).
+- `loader/wine.inf.in`: the service `wexmsiserver` (LocalSystem, auto start, `WexStartInSession0Only`).
+- `include/wine/wex_msisys.h` (new, in `include/Makefile.in`): the request and the frames.
+
+WineExplorer side: `src/programs/wexmsiserver` (the service: the gate is the server's caller class
+`WEX_CALLER_ELEVATED_ADMIN` on the bridged connection, and the request's per-machine flag;
+it starts `msiexec -WexSysHost` as its child and hands it the connection as the only inherited handle; an event in the
+System log for each host and each refusal). The host has the service's environment, with the session 0 service logs its
+`WINEDEBUGLOG` too, so what an action prints goes into the service's log. Tests: suite section `c7_msi` (the EXE and the 32- and 64-bit DLL actions
+without impersonation as SYSTEM in session 0 with a deferred action's view, an impersonated one as the elevated user,
+the folder removed, the gate's refusals of a limited administrator and of a per-user request); `scripts/msisys_probe.c`.
