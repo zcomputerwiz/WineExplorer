@@ -5853,7 +5853,7 @@ for a in 64 32; do
     want_ids "$L" "$ADMINS_USER:$GRP:2775" install; want_ids "$L/app.txt" "$ADMINS_USER:$GRP:664" install
     want_ids "$L/prog.exe" "$ADMINS_USER:$GRP:775" install; want_ids "$L/always.txt" "$ADMINS_USER:$GRP:664" install
     want_ids "$L/ro.txt" "$ADMINS_USER:$GRP:444" install; want_ids "$L/locked" "$ADMINS_USER:$GRP:2770" install
-    want_ids "$L/locked/key.txt" "$ADMINS_USER:$GRP:660" install; want_ids "$L/later.txt" "$ADMINS_USER:$GRP:660" install
+    want_ids "$L/locked/key.txt" "$ADMINS_USER:$GRP:770" install; want_ids "$L/later.txt" "$ADMINS_USER:$GRP:770" install
     want_ids "$L/open" "$ADMINS_USER:$GRP:2777" install; want_ids "$L/open/admin.txt" "$ADMINS_USER:$GRP:666" install
     want_ids "$L/open2" "$ADMINS_USER:$GRP:2777" install
     [ "$(stat -c %U "/home/$ADM/wexel/own$a.txt")" = "$ADM" ] || fail "an elevated program's file in the user's own folder is $(ids "/home/$ADM/wexel/own$a.txt")"
@@ -5868,7 +5868,7 @@ for a in 64 32; do
     ok c7_owner_the_users_other_programs_cannot_change_it_$a
     lim_own shared1$a "$ADM" $a shared "$W\\open" "adm.txt" admin.txt; all_are shared1$a 0
     el_own use$a "$ADM" $a use "$W"; all_are use$a 0
-    want_ids "$L/app.txt" "$ADMINS_USER:$GRP:664" use; want_ids "$L/locked/key.txt" "$ADMINS_USER:$GRP:660" use
+    want_ids "$L/app.txt" "$ADMINS_USER:$GRP:664" use; want_ids "$L/locked/key.txt" "$ADMINS_USER:$GRP:770" use
     ok c7_owner_elevated_programs_change_it_times_and_attributes_too_$a
     el_down "$ADM"
     el_up "$CAR"; el_own second$a "$CAR" $a use "$W"; all_are second$a 0; el_down "$CAR"

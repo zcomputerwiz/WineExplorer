@@ -82,7 +82,8 @@ static BOOL set_dacl( const char *path, const char *sddl )
 
     if (!ConvertStringSecurityDescriptorToSecurityDescriptorA( sddl, 1, &sd, NULL )) return FALSE;
     GetSecurityDescriptorDacl( sd, &present, &dacl, &defaulted );
-    err = SetNamedSecurityInfoA( (char *)path, SE_FILE_OBJECT, DACL_SECURITY_INFORMATION, NULL, NULL, dacl, NULL );
+    err = SetNamedSecurityInfoA( (char *)path, SE_FILE_OBJECT, DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION,
+                                 NULL, NULL, dacl, NULL );
     SetLastError( err );
     return !err;
 }
