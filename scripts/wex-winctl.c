@@ -27,7 +27,7 @@
  * wex-winctl TITLE move X Y           SetWindowPos to X,Y (window rectangle, size kept)
  * wex-winctl TITLE grow DX DY         SetWindowPos larger by DX,DY at the same top left
  * wex-winctl TITLE place X Y DX DY    SetWindowPos to X,Y and larger by DX,DY at once
- * Build: x86_64-w64-mingw32-gcc -municode -O2 -o wex-winctl.exe scripts/wex-winctl.c -luser32 -ladvapi32 */
+ * Build: x86_64-w64-mingw32-gcc -municode -O2 -o wex-winctl.exe scripts/wex-winctl.c -luser32 -ladvapi32 -lgdi32 */
 
 #define _WIN32_WINNT 0x0A00
 #include <windows.h>
