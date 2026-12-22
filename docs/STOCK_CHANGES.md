@@ -11567,7 +11567,7 @@ D1), d6e0ab75 (a user's server answers too), 282d89d5 (comment). Design: [SID_TO
 
 ## Session 0 services' logs (2026-11-26, rebased 2026-12-21)
 
-Wine `claude/session0-service-logs-r2` (on batch 1258's Wine 022ecf8e; first built on development d4f070ee as
+Wine `claude/session0-service-logs-r3` (on batch 1258's Wine 5a46445f; first built on development d4f070ee as
 `claude/session0-service-logs` 1904701c):
 
 - `dlls/ntdll/unix/debug.c` (`open_debug_log`, first in `init_options`): `WINEDEBUGLOG=/absolute/path` in the Unix
