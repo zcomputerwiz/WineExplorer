@@ -269,7 +269,8 @@ wex_winlogon_shell()
 # is taken as argv[0] without touching the file system. This approximates CreateProcess's prefix search for unquoted
 # paths with spaces, and does not cover other extensions, a directory ending in one of those extensions followed by a
 # space, a path without an extension followed by an argument ending in one of those extensions, or quotes inside an
-# unquoted path. A bare name (cmd /k start.bat) is never joined.
+# unquoted path. A bare name (cmd /k start.bat) is never joined, and a later word that starts with / or - is an option
+# and ends the search (C:\windows\system32\cmd /c C:\kiosk\start.bat).
 wex_split_cmdline()
 {
     local s="$1" len i=0 ch bs=0 k arg="" in_q=0 first=1
@@ -294,6 +295,8 @@ wex_split_cmdline()
             done
             if (( j == 0 )); then
                 case "${tail:0:wend}" in *[\\/:]*) ;; *) break ;; esac
+            else
+                case "${tail:j:1}" in /|-) break ;; esac
             fi
             if (( wend >= 4 )); then
                 case "${tail:wend-4:4}" in

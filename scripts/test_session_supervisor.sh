@@ -128,6 +128,9 @@ wex_split_cmdline '"C:\Program Files\App\app.exe" "" "a""b" "unclosed'
 wex_split_cmdline 'cmd /k start.bat'
 [ "${#WEX_CMD_ARGV[@]}" -eq 3 ] && [ "${WEX_CMD_ARGV[0]}" = cmd ] && [ "${WEX_CMD_ARGV[2]}" = start.bat ] ||
     fail "a bare name must not be joined: got ${#WEX_CMD_ARGV[@]} [${WEX_CMD_ARGV[0]}]"
+wex_split_cmdline 'C:\windows\system32\cmd /c C:\kiosk\start.bat'
+[ "${#WEX_CMD_ARGV[@]}" -eq 3 ] && [ "${WEX_CMD_ARGV[0]}" = 'C:\windows\system32\cmd' ] && [ "${WEX_CMD_ARGV[1]}" = /c ] ||
+    fail "an option must end the search: got ${#WEX_CMD_ARGV[@]} [${WEX_CMD_ARGV[0]}]"
 wex_split_cmdline 'C:/Program Files/App/app.exe x'
 [ "${#WEX_CMD_ARGV[@]}" -eq 2 ] && [ "${WEX_CMD_ARGV[0]}" = 'C:/Program Files/App/app.exe' ] ||
     fail "forward slashes: got ${#WEX_CMD_ARGV[@]} [${WEX_CMD_ARGV[0]}]"
