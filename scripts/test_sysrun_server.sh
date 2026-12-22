@@ -864,6 +864,7 @@ cleanup()
         userdel "$S0U" 2>/dev/null
     fi
     groupdel "$GRP" 2>/dev/null
+    userdel "$ADMINS_USER" 2>/dev/null
     rm -rf "$ROOT" /etc/wineexplorer "$LIBEXEC"
     rmdir /usr/local/libexec 2>/dev/null
     exit "$rc"
@@ -899,9 +900,11 @@ if [ "$REUSE" != 1 ]; then
 echo "--- machine root and launcher"
 DISPLAY=":$DNUM" wex_fixture_machine || { tail -20 "$ROOT/setup.log" >&2; fail "setup failed"; }
 [ "$(stat -c '%a %U:%G' "$SYSRUN")" = "2755 root:$GRP" ] || fail "launcher not installed setgid"
+[ "$(getcap "$SYSRUN")" = "$SYSRUN cap_setuid=ep" ] || fail "launcher without its capability: $(getcap "$SYSRUN")"
 fi
 install -m 2755 -o root -g "$GRP" "$ROOT/bin/asgroup" "$ROOT/bin/asgroup.sg"
 GRP_GID="$(getent group "$GRP" | cut -d: -f3)"
+ADMINS_UID="$(id -u "$ADMINS_USER")"
 
 if [ "$REUSE" != 1 ]; then
 for u in "$ADM" "$STD"; do
@@ -1114,11 +1117,13 @@ grep -q '^hklm-read=PASS' <<<"$OUT" || { echo "$OUT" >&2; fail "HKLM did not com
 ok c2_hklm_comes_from_machine_root
 SPID="$(server_pid "$STD")"; [ -n "$SPID" ] || fail "no server of $STD"
 IDS="$(awk '/^Uid:/ { u = $2 "/" $3 "/" $4 } /^Gid:/ { print u, $2, $3, $4 }' "/proc/$SPID/status")"
-[ "$IDS" = "$STD_UID/$STD_UID/$STD_UID $STD_GID $STD_GID $GRP_GID" ] || fail "server ids are not (user, user, saved $GRP): $IDS"
+[ "$IDS" = "$STD_UID/$STD_UID/$ADMINS_UID $STD_GID $STD_GID $GRP_GID" ] || fail "server ids are not (user, user, saved $ADMINS_USER and $GRP): $IDS"
 ok c2_server_started_by_launcher_effective_gid_dropped
 [ -s "$M/.update-timestamp" ] || fail "no machine .update-timestamp"
 SVC="$(pgrep -u "$STD" -f services.exe | head -1 || true)"
 [ -n "$SVC" ] || fail "no services.exe"
+[ "$(awk '/^Uid:/ { print $2, $3, $4, $5 }' "/proc/$SVC/status")" = "$STD_UID $STD_UID $STD_UID $STD_UID" ] ||
+    fail "services.exe has a user id that is not the user's: $(grep ^Uid "/proc/$SVC/status")"
 SG="$(awk '/^Gid:/ { print $2, $3, $4 }' "/proc/$SVC/status")"
 [ "$SG" = "$STD_GID $GRP_GID $GRP_GID" ] || fail "services.exe ids are not (user, $GRP, $GRP): $SG"
 ok c2_services_exe_runs_with_system_group
@@ -1272,7 +1277,7 @@ sysprobe "$SYS" 64 hold >/dev/null 2>&1 &
 sleep 4
 SPID="$(server_pid "$SYS")"; [ -n "$SPID" ] || fail "no server of $SYS"
 IDS="$(awk '/^Uid:/ { u = $2 "/" $3 "/" $4 } /^Gid:/ { print u, $2, $3, $4 }' "/proc/$SPID/status")"
-[ "$IDS" = "$SYS_UID/$SYS_UID/$SYS_UID $SYS_GID $SYS_GID $GRP_GID" ] || fail "server ids are not (user, user, saved $GRP): $IDS"
+[ "$IDS" = "$SYS_UID/$SYS_UID/$ADMINS_UID $SYS_GID $SYS_GID $GRP_GID" ] || fail "server ids are not (user, user, saved $ADMINS_USER and $GRP): $IDS"
 ok c2_symlinked_hives_system_account_server_started_by_launcher
 sysprefix_env "$SYS" -k || true; sysprefix_env "$SYS" -w
 [ "$(cat "$M/drive_c/windows/wex_marker2.txt")" = MARKER2 ] || fail "the machine-root file behind the prefix symlink was overwritten"
@@ -1318,6 +1323,12 @@ OUT="$(run_as "$STD" "$SYSRUN" wineboot-init 2>&1 </dev/null)"; rc=$?
 set -e
 [ "$rc" -eq 77 ] && grep -q "the server was not started by this launcher" <<<"$OUT" || fail "launcher accepted a replacement server (rc $rc): $OUT"
 ok c2_launcher_refuses_replacement_server
+# the system group alone does not make a server of the system role (BXSRV-25): it says so and ends
+set +e
+OUT="$(run_as "$STD" env WINEPREFIX="/home/$STD/.wine" "$ROOT/bin/asgroup.sg" "$BUILD/server/wineserver" -f 2>&1 </dev/null)"; rc=$?
+set -e
+[ "$rc" -ne 0 ] && grep -q "without the account of admins_user" <<<"$OUT" || fail "a server with the system group only did not end (rc $rc): $OUT"
+ok c2_server_without_the_admins_account_ends
 # safe-shell (an administrator's elevated desktop in Safe Mode, docs/SAFE_MODE_ELEVATED_DESKTOP.md): refused here, a
 # normal start and a standard user; and for sizes or arguments that are not two numbers in range
 for args in "safe-shell 800 600" "safe-shell 80 600" "safe-shell 800 x600" "safe-shell 800" "safe-shell 800 600 /x" \

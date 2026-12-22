@@ -18,11 +18,17 @@
  * with this program; if not, write to the Free Software Foundation, Inc.,
  * 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA.
  *
- * Installed root:wexsys, mode 2755. A desktop user runs it as "wex-sysrun <mode>" and the program starts one of
+ * Installed root:wexsys, mode 2755, with the file capability cap_setuid=ep. A desktop user runs it as "wex-sysrun <mode>" and the program starts one of
  * a fixed set of programs of the machine root with the effective group wexsys (see
  * docs/ELEVATION_SYSTEM_ROLE_WORKORDER.md, decisions S1, S2). The real uid and the real gid stay the user's, so
  * the kernel keeps the new process non-dumpable and sets AT_SECURE: the user cannot ptrace it, and the dynamic
  * linker ignores LD_*. Nothing from the caller's environment or argument list reaches the new program.
+ *
+ * The capability is for one thing (docs/ELEVATED_FILE_OWNERSHIP.md): the server, and only it, gets the account
+ * "admins_user" as its saved uid, so that files which elevated programs make in the machine root are not the user's.
+ * It is out of the effective set before anything else happens, is used for one setresuid of the saved uid, and is
+ * gone before any other file than the configuration and /etc/passwd is read and before a name service module loads.
+ * The launcher itself stays root's: owned by that account, every user's server could rewrite it.
  *
  * Modes:
  *   wineserver      the Wine server, started with the effective group wexsys.
@@ -40,7 +46,7 @@
  *                   neither; 77: it could not be read (the reason is on stderr).
  *
  * The paths come from one root-owned file (SYSRUN_CONF, default /etc/wineexplorer/sysrun.conf), lines "key=value":
- * group, loader, ntdll, wineserver, machine_root, and admin_group (read by the Wine server, ignored here). An
+ * group, loader, ntdll, wineserver, machine_root, admins_user, and admin_group (read by the Wine server, ignored here). An
  * optional winedebug= is passed on as WINEDEBUG (tracing in a lab; only root can set it).
  * wineserver mode starts a fresh server for the user's own prefix (<passwd home>/.wine). The server drops its
  * effective group to the user's real group at once and keeps the system group as its saved group; it raises it
@@ -55,6 +61,7 @@
 #include <fcntl.h>
 #include <grp.h>
 #include <limits.h>
+#include <linux/capability.h>
 #include <pwd.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -96,19 +103,80 @@ struct config
 /* The configured system group; until the configuration is read only root's group may have write permission. */
 static gid_t sys_gid = (gid_t)-1;
 
+/* The account of what elevated programs make in the machine root, (uid_t)-1 when the configuration names none. */
+static uid_t admins_uid = (uid_t)-1;
+
 static void refuse(const char *what, const char *path)
 {
     fprintf(stderr, "wex-sysrun: refused: %s%s%s\n", what, path ? ": " : "", path ? path : "");
     exit(EXIT_REFUSED);
 }
 
-/* A file or directory the launcher trusts: root-owned and not writable by others or by the invoking user. */
-static void check_node(const char *path)
+/* This process's capabilities become CAP_SETUID in the permitted set (keep) and the effective set (use), or nothing;
+ * the inheritable set is empty, and with it the ambient one. */
+static int set_capabilities(int keep, int use)
 {
+    struct __user_cap_header_struct hdr = { _LINUX_CAPABILITY_VERSION_3, 0 };
+    struct __user_cap_data_struct data[_LINUX_CAPABILITY_U32S_3];
+
+    memset(data, 0, sizeof(data));
+    if (keep) data[0].permitted = 1u << CAP_SETUID;
+    if (use) data[0].effective = 1u << CAP_SETUID;
+    return syscall(SYS_capset, &hdr, data);
+}
+
+/* First thing in main: nothing in the effective set. Returns whether CAP_SETUID is still permitted. */
+static int hold_capability(void)
+{
+    struct __user_cap_header_struct hdr = { _LINUX_CAPABILITY_VERSION_3, 0 };
+    struct __user_cap_data_struct data[_LINUX_CAPABILITY_U32S_3];
+    int have;
+
+    if (syscall(SYS_capget, &hdr, data)) _exit(EXIT_REFUSED);
+    have = !!(data[0].permitted & (1u << CAP_SETUID));
+    if (set_capabilities(have, 0)) _exit(EXIT_REFUSED);
+    return have;
+}
+
+static void drop_capabilities(void)
+{
+    struct __user_cap_header_struct hdr = { _LINUX_CAPABILITY_VERSION_3, 0 };
+    struct __user_cap_data_struct data[_LINUX_CAPABILITY_U32S_3];
+    size_t i;
+
+    if (set_capabilities(0, 0) || syscall(SYS_capget, &hdr, data)) refuse("cannot drop the capabilities", NULL);
+    for (i = 0; i < _LINUX_CAPABILITY_U32S_3; i++)
+        if (data[i].permitted || data[i].effective || data[i].inheritable) refuse("cannot drop the capabilities", NULL);
+}
+
+/* The number of admins_user, without a name service; an unusable configuration is reported by read_config. */
+static void find_admins(void)
+{
+    struct wex_sysrun_conf conf;
+
+    if (wex_sysrun_conf_load(SYSRUN_CONF, &conf)) admins_uid = wex_sysrun_conf_admins_uid(&conf);
+}
+
+/* The saved uid becomes admins_user's; the real and effective ones stay the user's. */
+static void take_saved_uid(uid_t uid)
+{
+    uid_t r, e, s;
+
+    if (set_capabilities(1, 1) || setresuid(-1, -1, admins_uid)) refuse("cannot set the saved user", NULL);
+    if (getresuid(&r, &e, &s) || r != uid || e != uid || s != admins_uid) refuse("the saved user was not set", NULL);
+}
+
+/* A file or directory the launcher trusts: root-owned and not writable by others or by the invoking user. Below the
+ * machine root (when that is given) it may also be admins_user's: an elevated program may have replaced it. */
+static void check_node(const char *path, const char *machine_root)
+{
+    size_t len = machine_root ? strlen(machine_root) : 0;
     struct stat st;
 
     if (lstat(path, &st)) refuse("cannot stat", path);
-    if (st.st_uid != 0) refuse("not owned by root", path);
+    if (st.st_uid != 0 && (!len || admins_uid == (uid_t)-1 || st.st_uid != admins_uid ||
+                           strncmp(path, machine_root, len) || path[len] != '/'))
+        refuse("not owned by root", path);
     if (S_ISLNK(st.st_mode)) return;  /* the target is checked through the resolved path */
     if (st.st_mode & S_IWOTH) refuse("writable by others", path);
     /* access() uses the real uid and the real and supplementary groups, ACLs included, but not wexsys. */
@@ -119,13 +187,13 @@ static void check_node(const char *path)
 }
 
 /* Check every component of an absolute path, from / down to the path itself. */
-static void check_components(const char *path)
+static void check_components(const char *path, const char *machine_root)
 {
     char buf[PATH_MAX];
     const char *p = path;
     size_t len = 0;
 
-    check_node("/");
+    check_node("/", NULL);
     while (*p)
     {
         const char *end;
@@ -139,21 +207,28 @@ static void check_components(const char *path)
         memcpy(buf + len, p, end - p);
         len += end - p;
         buf[len] = 0;
-        check_node(buf);
+        check_node(buf, machine_root);
         p = end;
     }
 }
 
-/* Check a path as written and as resolved: both the symlinks on the way and what they lead to. */
-static void check_trusted(const char *path)
+/* Check a path as written and as resolved: both the symlinks on the way and what they lead to. machine_root: for a
+ * file of the machine root (check_node), else NULL. */
+static void check_path(const char *path, const char *machine_root)
 {
-    char real[PATH_MAX];
+    char real[PATH_MAX], real_root[PATH_MAX];
 
     if (path[0] != '/' || strstr(path, "/../") || strstr(path, "/./") || strstr(path, "//"))
         refuse("path is not absolute and canonical", path);
-    check_components(path);
+    check_components(path, machine_root);
     if (!realpath(path, real)) refuse("cannot resolve", path);
-    if (strcmp(real, path)) check_components(real);
+    if (machine_root && !realpath(machine_root, real_root)) refuse("cannot resolve", machine_root);
+    if (strcmp(real, path)) check_components(real, machine_root ? real_root : NULL);
+}
+
+static void check_trusted(const char *path)
+{
+    check_path(path, NULL);
 }
 
 static void read_config(struct config *c)
@@ -161,12 +236,12 @@ static void read_config(struct config *c)
     struct wex_sysrun_conf conf;
     char *line, *end, *eq;
     const char *keys[] = { "group", "loader", "ntdll", "wineserver", "machine_root", "admin_group",
-                           "builtin_administrator", "session0_socket", "session0_user", "winedebug" };
+                           "admins_user", "builtin_administrator", "session0_socket", "session0_user", "winedebug" };
     size_t i;
 
     /* the path's directories first, for the administrator's diagnostic (which one is writable by whom); the shared
      * reader then checks the same again on descriptors and is the one that decides */
-    check_components(SYSRUN_CONF);
+    check_components(SYSRUN_CONF, NULL);
     if (!wex_sysrun_conf_load(SYSRUN_CONF, &conf)) refuse("invalid or unprotected config", SYSRUN_CONF);
     /* The launcher has always refused unknown keys. Other readers may ignore them. */
     for (line = conf.text; *line; line = end + 1)
@@ -244,14 +319,14 @@ static int safe_account_name(const char *v)
 }
 
 /* Is the process at the other end of the socket a server that this launcher started? The kernel gives the pid
- * and uid at listen time; the process must have the user's own ids and the system group as its saved group (its
- * effective group is the user's, or the system group while it is raised). Only a program run through a setgid
+ * and uid at listen time; the process must have the user's own ids, admins_user as its saved user and the system
+ * group as its saved group (its effective group is the user's, or the system group while it is raised). Only a program run through a setgid
  * program of the system group has that saved group, and the only ones that this launcher runs are the
  * configured server and the loader. /proc/<pid>/exe is not readable for a non-dumpable process, so the image
  * cannot be compared. */
 static int server_ok(int fd, uid_t uid, gid_t rgid, gid_t sys_gid)
 {
-    struct wex_sysrun_peer_rule rule = { uid, rgid, sys_gid, 0 };
+    struct wex_sysrun_peer_rule rule = { uid, admins_uid, rgid, sys_gid, 0 };
 
     return wex_sysrun_peer_ok(fd, &rule);
 }
@@ -536,8 +611,9 @@ int main(int argc, char **argv)
     struct passwd *pw;
     struct group *gr;
     gid_t rgid, egid, sgid, groups[NGROUPS_MAX];
-    uid_t uid;
-    int i, ngroups, wineboot_mode = 0, shell_mode = 0, values_mode = 0, server_fd = -1;
+    uid_t uid = getuid(), ruid, euid, suid;
+    int have_capability = hold_capability();
+    int i, ngroups, server_mode = 0, wineboot_mode = 0, shell_mode = 0, values_mode = 0, server_fd = -1;
     unsigned int width = 0, height = 0;
     char wineboot[PATH_MAX], services[PATH_MAX], explorer[PATH_MAX], is_admin[PATH_MAX], user_prefix[PATH_MAX];
     char desktop[64], *env[MAX_ENV], *args[5];
@@ -545,7 +621,7 @@ int main(int argc, char **argv)
 
     fix_std_fds();
     /* The table of modes. Anything else, and any extra argument, is refused. */
-    if (argc == 2 && !strcmp(argv[1], "wineserver")) ;
+    if (argc == 2 && !strcmp(argv[1], "wineserver")) server_mode = 1;
     else if (argc == 2 && !strcmp(argv[1], "wineboot-init")) wineboot_mode = 1;
     else if (argc == 4 && !strcmp(argv[1], "safe-shell"))
     {
@@ -561,7 +637,12 @@ int main(int argc, char **argv)
 
     /* A setgid bit that was not applied (nosuid mount, no_new_privs, a copy of the file) must not go on. */
     if (prctl(PR_GET_NO_NEW_PRIVS, 0, 0, 0, 0) != 0) refuse("no_new_privs is set, the setgid bit is ignored", NULL);
-    uid = getuid();
+    if (getresuid(&ruid, &euid, &suid) || ruid != euid || ruid != suid) refuse("started with a second user id", NULL);
+    find_admins();
+    if (admins_uid == uid) refuse("the invoking user is the account of elevated programs' files", NULL);
+    if (server_mode && have_capability && admins_uid != (uid_t)-1) take_saved_uid(uid);
+    drop_capabilities();
+    if (getresuid(&ruid, &euid, &suid)) refuse("getresuid failed", NULL);
     if (getresgid(&rgid, &egid, &sgid)) refuse("getresgid failed", NULL);
     read_config(&cfg);
     if (!(gr = getgrnam(cfg.group))) refuse("no such group", cfg.group);
@@ -571,6 +652,9 @@ int main(int argc, char **argv)
     if ((ngroups = getgroups(NGROUPS_MAX, groups)) < 0) refuse("getgroups failed", NULL);
     for (i = 0; i < ngroups; i++)
         if (groups[i] == gr->gr_gid) refuse("the invoking user is a member of the system group", cfg.group);
+
+    if (admins_uid == (uid_t)-1) refuse("admins_user of the config names no account of /etc/passwd", SYSRUN_CONF);
+    if (server_mode && suid != admins_uid) refuse("this program lacks its file capability, cap_setuid=ep", NULL);
 
     if (values_mode)
     {
@@ -590,8 +674,8 @@ int main(int argc, char **argv)
     check_trusted(cfg.loader);
     check_trusted(cfg.ntdll);
     check_trusted(cfg.wineserver);
-    check_trusted(wineboot);
-    check_trusted(services);
+    check_path(wineboot, cfg.machine_root);
+    check_path(services, cfg.machine_root);
 
     if (snprintf(user_prefix, sizeof(user_prefix), "%s/.wine", pw->pw_dir) >= (int)sizeof(user_prefix))
         refuse("home directory path too long", pw->pw_dir);
@@ -602,7 +686,7 @@ int main(int argc, char **argv)
         if (snprintf(explorer, sizeof(explorer), "%s/drive_c/windows/explorer.exe", cfg.machine_root) >= (int)sizeof(explorer) ||
             snprintf(is_admin, sizeof(is_admin), "%s/wex-is-admin", SYSRUN_LIBEXEC) >= (int)sizeof(is_admin))
             refuse("path too long", NULL);
-        check_trusted(explorer);
+        check_path(explorer, cfg.machine_root);
         check_trusted(is_admin);
         if (!(boot_mode = safe_mode_desktop())) refuse("not a Safe Mode start with a desktop", NULL);
         if (!caller_is_administrator(is_admin, pw, rgid, gr->gr_gid))
@@ -657,6 +741,12 @@ int main(int argc, char **argv)
     {
         args[0] = "wineserver";
         args[1] = NULL;
+        /* The exec makes the saved uid the effective one, so the effective one is raised to admins_user only now. The
+         * server lowers it again first thing (sysrun_init). */
+        if (setresuid(-1, admins_uid, -1) || getresuid(&ruid, &euid, &suid) || ruid != uid || euid != admins_uid ||
+            suid != admins_uid)
+            refuse("cannot set the server's user", NULL);
+        if (prctl(PR_SET_DUMPABLE, 0, 0, 0, 0)) refuse("PR_SET_DUMPABLE failed", NULL);
         execve(cfg.wineserver, args, env);
     }
     fprintf(stderr, "wex-sysrun: exec failed: %s\n", strerror(errno));

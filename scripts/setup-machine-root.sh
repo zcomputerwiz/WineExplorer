@@ -674,7 +674,9 @@ FIXPERMS
 LEFTOVER="$(find "$MACHINE_ROOT" ! -type l \( ! -user root -o ! -group "$MACHINE_GROUP" \) -print -quit)"
 [ -z "$LEFTOVER" ] || die "migration incomplete: $LEFTOVER is not root:$MACHINE_GROUP"
 
-# 2b. Install the launcher wex-sysrun (tools/wex-sysrun) root:$MACHINE_GROUP, mode 2755, in a root-owned
+# 2b. Install the launcher wex-sysrun (tools/wex-sysrun) root:$MACHINE_GROUP, mode 2755, with the file capability
+# cap_setuid (it gives the user's server the account that owns what elevated programs make here,
+# docs/ELEVATED_FILE_OWNERSHIP.md), in a root-owned
 # directory, with its root-owned configuration of fixed paths. ON BY DEFAULT: the constraints of
 # ELEVATION_SYSTEM_ROLE_WORKORDER.md (phase C) are met and validated (ELEVATION_LOCAL_VALIDATION_WORKORDER.md).
 # WEX_SYSRUN_ENABLE=0 opts out. WEX_SYSRUN_BIN installs a prebuilt binary instead of building from the source next
@@ -696,6 +698,19 @@ if [ "${WEX_SYSRUN_ENABLE:-1}" != "0" ]; then
     fi
     if [ -f "$SYSRUN_TMP/wex-sysrun" ]; then
         echo "Installing wex-sysrun to $SYSRUN_DIR (root:$MACHINE_GROUP, mode 2755), configuration $SYSRUN_CONF..."
+        command -v setcap >/dev/null 2>&1 || die "setcap (package libcap2-bin) is needed to install wex-sysrun"
+        # The account of what elevated programs make in the machine root. Nobody logs on as it and it is in no group
+        # but its own; it must be in /etc/passwd itself (the launcher and the servers read no other source).
+        ADMINS_USER="${WEX_ADMINS_USER:-wexadmins}"
+        case "$ADMINS_USER" in ''|root|*[!A-Za-z0-9_.-]*|-*) die "invalid account name for elevated programs' files: $ADMINS_USER" ;; esac
+        if ! grep -q "^${ADMINS_USER//./\\.}:" /etc/passwd; then
+            echo "Creating system account $ADMINS_USER..."
+            useradd --system --user-group --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin "$ADMINS_USER"
+        fi
+        admins_uid="$(awk -F: -v name="$ADMINS_USER" '$1 == name { print $3; exit }' /etc/passwd)"
+        [ -n "$admins_uid" ] && [ "$admins_uid" != 0 ] || die "the account $ADMINS_USER is not usable"
+        [ "$(awk -F: -v uid="$admins_uid" '$3 == uid' /etc/passwd | wc -l)" = 1 ] ||
+            die "another account has the user id of $ADMINS_USER ($admins_uid)"
         install -d -m 0755 -o root -g root -- "$SYSRUN_DIR" "$(dirname -- "$SYSRUN_CONF")"
         # Install the unprivileged policy reader before preserving any old configuration.
         IS_ADMIN_SOURCE="$(dirname -- "$(readlink -f -- "$0")")/../tools/wex-is-admin/wex-is-admin.c"
@@ -730,6 +745,8 @@ if [ "${WEX_SYSRUN_ENABLE:-1}" != "0" ]; then
         # A coarse check here; wex-accounts and the server apply the exact account-name grammar.
         case "$BUILTIN_ADMIN" in *[!A-Za-z0-9_.\$-]*|-*) die "invalid built-in Administrator account name: $BUILTIN_ADMIN" ;; esac
         install -m 2755 -o root -g "$MACHINE_GROUP" -- "$SYSRUN_TMP/wex-sysrun" "$SYSRUN_DIR/wex-sysrun"
+        # after owner and mode: a chown takes the capability away
+        setcap cap_setuid=ep "$SYSRUN_DIR/wex-sysrun" || die "cannot give wex-sysrun its capability"
         if [ "$SESSION0_ENABLE" = "1" ] && ! getent passwd wexsys >/dev/null 2>&1; then
             echo "Creating system account wexsys..."
             useradd --system --gid "$MACHINE_GROUP" --no-create-home --home-dir "$MACHINE_ROOT" --shell /usr/sbin/nologin wexsys
@@ -743,6 +760,7 @@ ntdll=${WEX_NTDLL:-/usr/local/lib/wine/x86_64-unix/ntdll.so}
 wineserver=$WINESERVER_BIN
 machine_root=$MACHINE_ROOT
 admin_group=$ADMIN_GROUP
+admins_user=$ADMINS_USER
 EOF
         [ -z "$BUILTIN_ADMIN" ] || printf 'builtin_administrator=%s\n' "$BUILTIN_ADMIN" >> "$SYSRUN_TMP/sysrun.conf"
         if [ "$SESSION0_ENABLE" = "1" ]; then

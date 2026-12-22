@@ -23,6 +23,7 @@
 #include <dirent.h>
 #include <errno.h>
 #include <limits.h>
+#include <linux/capability.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -30,6 +31,7 @@
 #include <sys/prctl.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/syscall.h>
 #include <sys/un.h>
 #include <unistd.h>
 
@@ -42,7 +44,7 @@ static void remove_socket(void)
 }
 
 /* As the server does: listening in /tmp/.wine-<uid>/server-<dev>-<ino>/socket of $WINEPREFIX, with the effective
- * group already the real one (the saved group stays). Used when the program is named wineserver. */
+ * user and group already the real ones (the saved ones stay). Used when the program is named wineserver. */
 static void serve(const char *argv0)
 {
     const char *prefix = getenv("WINEPREFIX");
@@ -51,7 +53,7 @@ static void serve(const char *argv0)
     struct stat st;
 
     if (!prefix || strcmp(strrchr(argv0, '/') ? strrchr(argv0, '/') + 1 : argv0, "wineserver") || stat(prefix, &st)) return;
-    if (setegid(getgid())) return;
+    if (seteuid(getuid()) || setegid(getgid())) return;
     snprintf(dir, sizeof(dir), "/tmp/.wine-%u", (unsigned int)getuid());
     mkdir(dir, 0700);
     snprintf(dir, sizeof(dir), "/tmp/.wine-%u/server-%llx-%llx", (unsigned int)getuid(),
@@ -76,6 +78,8 @@ int main(int argc, char **argv, char **envp)
 {
     uid_t r, e, s;
     gid_t rg, eg, sg;
+    struct __user_cap_header_struct hdr = { _LINUX_CAPABILITY_VERSION_3, 0 };
+    struct __user_cap_data_struct caps[_LINUX_CAPABILITY_U32S_3];
     DIR *dir;
     struct dirent *de;
     char *p;
@@ -89,6 +93,9 @@ int main(int argc, char **argv, char **envp)
     getresgid(&rg, &eg, &sg);
     printf("UID %u %u %u\nGID %u %u %u\n", r, e, s, rg, eg, sg);
     printf("DUMPABLE %d\nAT_SECURE %lu\n", prctl(PR_GET_DUMPABLE), getauxval(AT_SECURE));
+    if (!syscall(SYS_capget, &hdr, caps))
+        printf("CAPS %x %x %x\n", caps[0].permitted | caps[1].permitted, caps[0].effective | caps[1].effective,
+               caps[0].inheritable | caps[1].inheritable);
     p = getcwd(NULL, 0);
     printf("CWD %s\n", p ? p : "?");
     printf("PID %d\n", getpid());

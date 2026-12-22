@@ -17,6 +17,7 @@ FIX="/opt/wexsysrun-test-$$"
 GRP="wexsrg$$"
 USR="wexsru$$"
 USR2="wexsrv$$"
+ADMU="wexsra$$"   # admins_user: the account of what elevated programs make (docs/ELEVATED_FILE_OWNERSHIP.md)
 SYSRUN="$FIX/libexec/wex-sysrun"
 CONF="$FIX/etc/sysrun.conf"
 OUTDIR="$FIX/out"
@@ -37,6 +38,7 @@ cleanup()
     rm -rf "$FIX" "/home/$USR" "/home/$USR2" "/tmp/.wine-${USR_UID:-x}" "/tmp/.wine-${USR2_UID:-x}"
     userdel "$USR" 2>/dev/null || true
     userdel "$USR2" 2>/dev/null || true
+    userdel "$ADMU" 2>/dev/null || true
     groupdel "$GRP" 2>/dev/null || true
 }
 trap cleanup EXIT
@@ -47,6 +49,8 @@ ok() { echo "$1=PASS"; PASS=$((PASS + 1)); }
 groupadd --system "$GRP"
 useradd -M -N -s /bin/bash -d "/home/$USR" "$USR"
 useradd -M -N -s /bin/bash -d "/home/$USR2" "$USR2"
+useradd --system --user-group -M -s /usr/sbin/nologin "$ADMU"
+ADM_UID="$(id -u "$ADMU")"
 USR_GID="$(id -g "$USR")"
 SYS_GID="$(getent group "$GRP" | cut -d: -f3)"
 USR_UID="$(id -u "$USR")"
@@ -72,6 +76,7 @@ loader=$FIX/bin/wine
 ntdll=$FIX/lib/ntdll.so
 wineserver=$FIX/bin/wineserver
 machine_root=$M
+admins_user=$ADMU
 EOF
 chmod 0644 "$CONF"
 
@@ -79,6 +84,7 @@ chmod 0644 "$CONF"
 gcc -O2 -Wall -fPIE -pie -D_FORTIFY_SOURCE=2 -fstack-protector-strong -Wl,-z,relro,-z,now \
     -DSYSRUN_CONF="\"$CONF\"" -o "$FIX/wex-sysrun.build" "$SRC_DIR/wex-sysrun.c"
 install -m 2755 -o root -g "$GRP" "$FIX/wex-sysrun.build" "$SYSRUN"
+setcap cap_setuid=ep "$SYSRUN"
 rm -f "$FIX/wex-sysrun.build"
 [ "$(stat -c '%a %U:%G' "$SYSRUN")" = "2755 root:$GRP" ] || fail "launcher is not 2755 root:$GRP: $(stat -c '%a %U:%G' "$SYSRUN")"
 
@@ -206,6 +212,51 @@ usermod -a -G "$GRP" "$USR"
 expect_refused sysrun_user_in_system_group_refused "member of the system group" sysrun "$SYSRUN" wineserver
 gpasswd -d "$USR" "$GRP" >/dev/null
 OUT="$(sysrun "$SYSRUN" wineserver </dev/null)" || fail "control after the group tests: $OUT"
+
+# 5a. admins_user and the capability. Without either no server of the system role starts.
+cp "$SYSRUN" "$FIX/libexec/no-cap"; chown "root:$GRP" "$FIX/libexec/no-cap"; chmod 2755 "$FIX/libexec/no-cap"
+expect_refused sysrun_without_capability_refused "lacks its file capability" sysrun "$FIX/libexec/no-cap" wineserver
+rm -f "$FIX/libexec/no-cap"
+cp "$CONF" "$CONF.good"
+for bad in "" "admins_user=nosuch$$" "admins_user=root" "admins_user=$USR"; do
+    grep -v '^admins_user=' "$CONF.good" > "$CONF"; [ -z "$bad" ] || echo "$bad" >> "$CONF"
+    why="names no account"; [ "$bad" != "admins_user=$USR" ] || why="the invoking user is the account"
+    expect_refused "sysrun_admins_user_refused_[$bad]" "$why" sysrun "$SYSRUN" wineserver
+done
+cp "$CONF.good" "$CONF"; rm -f "$CONF.good"
+# the user can neither change the launcher nor give a copy its rights
+for c in "chmod 0777 $SYSRUN" "chown $USR $SYSRUN" "setcap cap_setuid=ep $SYSRUN"; do
+    ! runuser -u "$USR" -- $c 2>/dev/null || fail "the user could run: $c"
+done
+! runuser -u "$USR" -- sh -c ": > '$SYSRUN'" 2>/dev/null || fail "the user could write the launcher"
+[ "$(getcap "$SYSRUN")" = "$SYSRUN cap_setuid=ep" ] && [ "$(stat -c '%a %U:%G' "$SYSRUN")" = "2755 root:$GRP" ] ||
+    fail "the launcher changed: $(getcap "$SYSRUN") $(stat -c '%a %U:%G' "$SYSRUN")"
+ok sysrun_user_cannot_change_the_launcher
+# An elevated program may have replaced a program of the machine root, or a folder there: then it is admins_user's.
+# Everything outside the machine root, and the machine root itself, stays root's.
+for f in "$M/drive_c/windows/system32/wineboot.exe" "$M/drive_c/windows/system32/services.exe" "$M/drive_c/windows/system32" "$M/drive_c"; do
+    chown "$ADM_UID" "$f"
+    OUT="$(sysrun "$SYSRUN" wineserver </dev/null)" || fail "refused although $f is only admins_user's: $OUT"
+    chmod o+w "$f"; expect_refused "sysrun_admins_world_writable_$(basename "$f")" "writable by others" sysrun "$SYSRUN" wineserver
+    chmod o-w "$f"; chown root "$f"
+done
+ok sysrun_admins_files_below_the_machine_root_accepted
+for f in "$FIX/bin/wineserver" "$FIX/bin/wine" "$FIX/lib/ntdll.so" "$M" "$FIX/bin"; do
+    chown "$ADM_UID" "$f"
+    expect_refused "sysrun_admins_owned_$(basename "$f")_refused" "not owned by root" sysrun "$SYSRUN" wineserver
+    chown root "$f"
+done
+# a link in the machine root to a file outside it: what counts there is root
+install -m 0755 -o "$ADM_UID" /dev/null "$FIX/outside.exe"
+mv "$M/drive_c/windows/system32/services.exe" "$M/services.kept"; ln -s "$FIX/outside.exe" "$M/drive_c/windows/system32/services.exe"
+expect_refused sysrun_admins_file_outside_through_a_link_refused "not owned by root" sysrun "$SYSRUN" wineserver
+rm "$M/drive_c/windows/system32/services.exe" "$FIX/outside.exe"; mv "$M/services.kept" "$M/drive_c/windows/system32/services.exe"
+# the machine root reached through a link of root's
+ln -s "$M" "$FIX/mlink"; sed -i "s|^machine_root=.*|machine_root=$FIX/mlink|" "$CONF"; chown "$ADM_UID" "$M/drive_c/windows/system32/services.exe"
+OUT="$(sysrun "$SYSRUN" wineserver </dev/null)" || fail "refused through a linked machine root: $OUT"
+chown root "$M/drive_c/windows/system32/services.exe"; sed -i "s|^machine_root=.*|machine_root=$M|" "$CONF"; rm "$FIX/mlink"
+ok sysrun_admins_files_below_a_linked_machine_root_accepted
+OUT="$(sysrun "$SYSRUN" wineserver </dev/null)" || fail "control after the admins_user tests: $OUT"
 # Root cannot use it either (every file is writable by root).
 OUT="$("$SYSRUN" wineserver 2>&1 </dev/null)" && rc=0 || rc=$?
 [ "$rc" -ne 0 ] || fail "root was allowed to run the launcher"
@@ -258,7 +309,10 @@ for mode in wineserver wineboot-init; do
     [ "$mode" = wineboot-init ] || ! grep -q "^WINESERVERSOCKET=" <<<"$ENVS" || fail "wineserver: WINESERVERSOCKET reached the program"
     [ "$(grep -c '^ENV ' <<<"$OUT")" -le 12 ] || fail "$mode: unexpected extra variables: $ENVS"
     ok "sysrun_${mode}_environment_clean"
-    grep -qx "UID $USR_UID $USR_UID $USR_UID" <<<"$OUT" || fail "$mode: uid changed: $(grep '^UID' <<<"$OUT")"
+    # only the server has admins_user, as its saved uid
+    wantuid="$USR_UID"; [ "$mode" != wineserver ] || wantuid="$ADM_UID"
+    grep -qx "UID $USR_UID $USR_UID $wantuid" <<<"$OUT" || fail "$mode: uids are not ($USR_UID $USR_UID $wantuid): $(grep '^UID' <<<"$OUT")"
+    grep -qx "CAPS 0 0 0" <<<"$OUT" || fail "$mode: capabilities reached the program: $(grep '^CAPS' <<<"$OUT")"
     # the stand-in server drops the effective group as the real server does; the client keeps it
     wantgid="$USR_GID $SYS_GID $SYS_GID"; [ "$mode" != wineserver ] || wantgid="$USR_GID $USR_GID $SYS_GID"
     grep -qx "GID $wantgid" <<<"$OUT" || fail "$mode: gids are not ($wantgid): $(grep '^GID' <<<"$OUT")"
@@ -495,12 +549,14 @@ ok logon_own_hive_is_read_as_before
 S="$FIX/setup"; mkdir -p "$S/m/drive_c/windows/system32"
 setup_run()
 {
-    env -u WEX_SYSRUN_ENABLE WEX_MACHINE_ROOT="$S/m" WEX_SKEL_PFX="$S/skel" WEX_BACKUP_DIR="$S/bk" WEX_MACHINE_GROUP="$GRP" \
+    env -u WEX_SYSRUN_ENABLE WEX_MACHINE_ROOT="$S/m" WEX_SKEL_PFX="$S/skel" WEX_BACKUP_DIR="$S/bk" WEX_MACHINE_GROUP="$GRP" WEX_ADMINS_USER="$ADMU" \
         WEX_SKIP_WINEBOOT=1 WEX_SYSRUN_DIR="$S/lib" WEX_SYSRUN_CONF="$S/etc/sysrun.conf" WEX_SESSION0=0 WEX_ELEVATION=0 "$@" \
         bash "$SRC_DIR/../../scripts/setup-machine-root.sh" --update >/dev/null 2>&1
 }
 setup_run || fail "setup failed"
 [ "$(stat -c '%a %U:%G' "$S/lib/wex-sysrun")" = "2755 root:$GRP" ] || fail "default setup: wrong launcher mode"
+[ "$(getcap "$S/lib/wex-sysrun")" = "$S/lib/wex-sysrun cap_setuid=ep" ] || fail "default setup: the launcher lacks its capability"
+grep -qx "admins_user=$ADMU" "$S/etc/sysrun.conf" || fail "default setup: no admins_user in sysrun.conf"
 [ -f "$S/etc/sysrun.conf" ] || fail "default setup: no sysrun.conf"
 ok setup_installs_launcher_by_default
 rm -rf "$S/lib" "$S/etc"

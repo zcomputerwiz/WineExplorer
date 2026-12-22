@@ -237,6 +237,7 @@ if [ "${WEX_LAB_TREE_TOOLS:-0}" = 1 ]; then
     install -m 0755 "$TOOLS/wex-sysrun" "$LIBEXEC/wex-sysrun"
     chroot "$MNT" chown root:wexsys /usr/local/libexec/wineexplorer/wex-sysrun || fail "chown wex-sysrun"
     chmod 2755 "$LIBEXEC/wex-sysrun"
+    setcap cap_setuid=ep "$LIBEXEC/wex-sysrun" || fail "setcap wex-sysrun"   # after the chown, which takes it away
     install -m 0755 "$REPO/scripts/wex-domain-admit-pam.sh" "$MNT/usr/local/sbin/wex-domain-admit-pam.sh"
     # the session scripts (the refresh after the shell is up is theirs)
     for s in wine-explorer-session.sh wine-explorer-session-common.sh wine-explorer-wayland-session.sh; do
