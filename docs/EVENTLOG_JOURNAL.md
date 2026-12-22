@@ -269,6 +269,9 @@ Wine `claude/eventlog-journal-j1`, WineExplorer `claude/eventlog-journal-j1`:
 - **Known limit:** journald attributes a stream to a unit by looking up the writing process; a short-lived helper
   (`systemd-cat` in a unit) can be gone first, and its lines then carry no `_SYSTEMD_UNIT`, so row 12 does not see
   them (fail-safe: nothing is mapped). A unit's own stdout and stderr are always attributed.
+- **Known limit:** a restarted bridge loses the `stopping` flag of a stop that began before the last stored row; the
+  failure is then judged by `Restart=` alone and can give 7031 where 7034 is right (for example, a unit that hangs in
+  its stop at shutdown).
 - **7031's insertion strings:** five, the message using `%1 %2 %3 %5` in that order (`%4` unused in the text). Source:
   Windows 11's Service Control Manager manifest, read black-box on the host by the orchestrator (`wevtutil gp /ge
   /gm`, tokens only, no wording kept), since the lab VM's guest control did not answer; XP's 7031 may differ. Sent

@@ -23,6 +23,73 @@
 #include <stdio.h>
 
 #include "restart_policy.h"
+#include "unit_state.h"
+
+static int check( const char *name, int ok, unsigned int *passed, unsigned int *failed )
+{
+    if (ok) (*passed)++;
+    else
+    {
+        fprintf( stderr, "FAIL: %s\n", name );
+        (*failed)++;
+    }
+    return ok;
+}
+
+static void test_unit_states( unsigned int *passed, unsigned int *failed )
+{
+    static struct unit_state states[UNIT_STATES_MAX];
+    struct unit_state *us;
+    char name[32];
+    unsigned int i;
+
+    /* 128 units fill the table (a failed unit in slot 0), then one more Stopping must not evict slot 0 */
+    memset( states, 0, sizeof(states) );
+    us = unit_state_lookup( states, UNIT_STATES_MAX, "failed-0.service", US_EVICT );
+    us->failures = 3;
+    snprintf( us->exit_status, sizeof(us->exit_status), "42" );
+    snprintf( us->exit_code, sizeof(us->exit_code), "exited" );
+    for (i = 1; i < UNIT_STATES_MAX; i++)
+    {
+        snprintf( name, sizeof(name), "stop-%u.service", i );
+        unit_state_set_stopping( states, UNIT_STATES_MAX, name );
+    }
+    unit_state_set_stopping( states, UNIT_STATES_MAX, "stop-overflow.service" );
+    check( "overflow stopping keeps slot 0 unit",
+           !strcmp( states[0].unit, "failed-0.service" ), passed, failed );
+    check( "overflow stopping keeps slot 0 count", states[0].failures == 3, passed, failed );
+    check( "overflow stopping keeps slot 0 exit status",
+           !strcmp( states[0].exit_status, "42" ) && !strcmp( states[0].exit_code, "exited" ), passed, failed );
+    check( "overflow stopping allocates no slot",
+           unit_state_lookup( states, UNIT_STATES_MAX, "stop-overflow.service", US_FIND ) == NULL,
+           passed, failed );
+
+    /* Stopping an already-tracked failed unit still sets stopping even when the table is full */
+    unit_state_set_stopping( states, UNIT_STATES_MAX, "failed-0.service" );
+    check( "full table sets stopping on existing failed unit", states[0].stopping == 1, passed, failed );
+    check( "full table keeps failure count when setting stopping", states[0].failures == 3, passed, failed );
+
+    /* Started clears stopping on the failed unit and keeps its count */
+    unit_state_clear_stopping( states, UNIT_STATES_MAX, "failed-0.service" );
+    check( "Started clears stopping on failed unit", states[0].stopping == 0, passed, failed );
+    check( "Started keeps failure count on failed unit",
+           !strcmp( states[0].unit, "failed-0.service" ) && states[0].failures == 3, passed, failed );
+
+    /* A unit that only stopped gives its slot back on Stopped, allowing a new unit to take it */
+    unit_state_clear_stopping( states, UNIT_STATES_MAX, "stop-1.service" );
+    check( "Stopped frees slot of unit without failures",
+           states[1].unit[0] == 0 &&
+           unit_state_lookup( states, UNIT_STATES_MAX, "stop-1.service", US_FIND ) == NULL,
+           passed, failed );
+    unit_state_set_stopping( states, UNIT_STATES_MAX, "stop-overflow.service" );
+    us = unit_state_lookup( states, UNIT_STATES_MAX, "stop-overflow.service", US_FIND );
+    check( "freed slot is reused by next Stopping",
+           us != NULL && us == &states[1] && us->stopping == 1, passed, failed );
+    unit_state_clear_stopping( states, UNIT_STATES_MAX, "never-seen.service" );
+    check( "clear on unknown unit does nothing",
+           unit_state_lookup( states, UNIT_STATES_MAX, "never-seen.service", US_FIND ) == NULL,
+           passed, failed );
+}
 
 struct test_case
 {
@@ -112,6 +179,7 @@ int main(void)
         }
         else passed++;
     }
+    test_unit_states( &passed, &failed );
     printf( "test_restart: %u passed, %u failed\n", passed, failed );
     return failed ? 1 : 0;
 }

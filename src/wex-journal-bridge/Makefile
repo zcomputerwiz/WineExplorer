@@ -11,10 +11,10 @@ DESTDIR ?=
 
 all: wex-journal-bridge
 
-wex-journal-bridge: wex-journal-bridge.c restart_policy.h ../common/wex_peer.h ../../wine/include/wine/wex_journal.h
+wex-journal-bridge: wex-journal-bridge.c restart_policy.h unit_state.h ../common/wex_peer.h ../../wine/include/wine/wex_journal.h
 	$(CC) $(CFLAGS) wex-journal-bridge.c -o $@ $(LIBS)
 
-test_restart: test_restart.c restart_policy.h
+test_restart: test_restart.c restart_policy.h unit_state.h
 	$(CC) -std=gnu11 -Wall -Wextra -Werror -O2 test_restart.c -o $@
 
 install: all

@@ -53,6 +53,7 @@
 #include "wex_journal.h"
 #include "wex_peer.h"
 #include "restart_policy.h"
+#include "unit_state.h"
 
 /* systemd's catalog (Debian 13, systemd 257) */
 #define MID_JOB_FAILED        "be02cf6855d2428ba40df7e9d022f03d"  /* a start job has failed */
@@ -364,31 +365,11 @@ static void report_drops(void)
 
 /* ---- units: description, restart delay, failures ---- */
 
-struct unit_state { char unit[128]; unsigned int failures; int stopping; char exit_status[32]; char exit_code[16]; };
-static struct unit_state unit_states[128];
-
-static struct unit_state *unit_state_find( const char *unit )
-{
-    unsigned int i;
-
-    for (i = 0; i < sizeof(unit_states) / sizeof(unit_states[0]); i++)
-        if (!strcmp( unit_states[i].unit, unit )) return &unit_states[i];
-    return NULL;
-}
+static struct unit_state unit_states[UNIT_STATES_MAX];
 
 static struct unit_state *unit_state( const char *unit )
 {
-    unsigned int i, slot = 0;
-
-    for (i = 0; i < sizeof(unit_states) / sizeof(unit_states[0]); i++)
-    {
-        if (!strcmp( unit_states[i].unit, unit )) return &unit_states[i];
-        if (!unit_states[i].unit[0] && !slot) slot = i + 1;
-    }
-    i = slot ? slot - 1 : 0;
-    memset( &unit_states[i], 0, sizeof(unit_states[i]) );
-    snprintf( unit_states[i].unit, sizeof(unit_states[i].unit), "%s", unit );
-    return &unit_states[i];
+    return unit_state_lookup( unit_states, UNIT_STATES_MAX, unit, US_EVICT );
 }
 
 /* the unit's object path over systemd's D-Bus interface (read-only use: properties any account may read) */
@@ -578,16 +559,12 @@ static void handle_pid1( sd_journal *j, const char *mid, const char *cursor )
      * scopes, timers) are of no interest here, and the failure counts must not run out of slots on a long boot */
     if (!strcmp( mid, MID_UNIT_STOPPING ))
     {
-        unit_state( unit )->stopping = 1;
+        unit_state_set_stopping( unit_states, UNIT_STATES_MAX, unit );
         return;
     }
     if (!strcmp( mid, MID_UNIT_STOPPED ) || !strcmp( mid, MID_UNIT_STARTED ))
     {
-        if ((us = unit_state_find( unit )))
-        {
-            us->stopping = 0;
-            if (!us->failures) memset( us, 0, sizeof(*us) );
-        }
+        unit_state_clear_stopping( unit_states, UNIT_STATES_MAX, unit );
         return;
     }
     if ((p = pending_find( unit )))
