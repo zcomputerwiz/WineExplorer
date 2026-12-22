@@ -8685,6 +8685,126 @@ b164 bridge_client_gets_the_server_process_id_and_disconnect endclient WexR6End 
 b164 bridge_server_close_stays_a_close endclient WexR6End close
 B164B=32 b164 bridge_32bit_client_gets_the_disconnect endclient WexR6End disconnect
 pkill -u "$S0U" -f b164probe64.exe 2>/dev/null || true
+# BXSRV-23: FlushFileBuffers waits for the remote reader over session 0's pipe bridge (not built or tested yet).
+# Both byte mode and message mode (two messages, zero-length message, partial read), disconnect without flush,
+# client close/kill while flush is pending, and the client's own flush toward session 0.
+for b in 64 32; do
+    if [ $b = 64 ]; then CC=x86_64-w64-mingw32-gcc; else CC=i686-w64-mingw32-gcc; fi
+    $CC -O2 -Wall -o "$ROOT/probes/bxsrv23probe$b.exe" "$SRC/scripts/bxsrv23-flush-probe.c" -ladvapi32 ||
+        fail "s0_bridge: cannot build the BXSRV-23 probe ($b)"
+done
+BX23P="$ROOT/probes/bxsrv23probe64.exe"
+bx23_serve()   # name byte|message
+{
+    s0_wine "$BX23P" serve "$1" "$2" 'D:(A;;0x12019f;;;WD)' 240 > "$ROOT/bx23-$1.out" 2>&1 &
+    for i in $(seq 1 30); do grep -q '^serving=' "$ROOT/bx23-$1.out" 2>/dev/null && return 0; sleep 1; done
+    cat "$ROOT/bx23-$1.out" >&2; fail "BXSRV-23: session 0's pipe $1 ($2) is not served"
+}
+bx23_wait_line()   # pipe-name tag -> prints the matching "server tag=TAG ..." line
+{
+    local file="$ROOT/bx23-$1.out" tag="$2" i
+    for i in $(seq 1 180); do
+        grep -m1 "^server tag=$tag " "$file" 2>/dev/null | tr -d '\r' && return 0
+        sleep 0.2
+    done
+    return 1
+}
+bx23_ms()   # line -> ms value
+{
+    sed -n 's/.* ms=\([0-9][0-9]*\).*/\1/p' <<<"$1"
+}
+bx23_run()   # check-name mode pipe tag [no_pass_line]
+{
+    local name="$1" mode="$2" pipe="$3" tag="$4" out
+    out="$(wine_as "$STD" "$ROOT/probes/bxsrv23probe${BX23B:-64}.exe" "$mode" "$pipe" "$tag" 2>/dev/null | tr -d '\r')" || true
+    if [ "${5:-}" != no_pass_line ]; then
+        grep -q "^$mode=PASS" <<<"$out" || { echo "$out" >&2; cat "$ROOT/bx23-$pipe.out" >&2; fail "$name (client)"; }
+    fi
+}
+bx23_serve WexBx23Byte byte
+bx23_serve WexBx23Msg message
+
+bx23_run bxsrv23_flush_waits_for_client flush WexBx23Byte fl1
+line="$(bx23_wait_line WexBx23Byte fl1)" || { cat "$ROOT/bx23-WexBx23Byte.out" >&2; fail "bxsrv23_flush_waits_for_client (no server line)"; }
+ms="$(bx23_ms "$line")"
+grep -q 'ok=1 err=0' <<<"$line" && [ -n "$ms" ] && [ "$ms" -ge 400 ] || { echo "$line" >&2; fail "bxsrv23_flush_waits_for_client ($line)"; }
+ok bxsrv23_flush_waits_for_client
+
+bx23_run bxsrv23_msg2_waits_for_both_messages msg2 WexBx23Msg m21
+line="$(bx23_wait_line WexBx23Msg m21)" || { cat "$ROOT/bx23-WexBx23Msg.out" >&2; fail "bxsrv23_msg2_waits_for_both_messages (no server line)"; }
+ms="$(bx23_ms "$line")"
+grep -q 'ok=1 err=0' <<<"$line" && [ -n "$ms" ] && [ "$ms" -ge 700 ] || { echo "$line" >&2; fail "bxsrv23_msg2_waits_for_both_messages ($line)"; }
+ok bxsrv23_msg2_waits_for_both_messages
+
+bx23_run bxsrv23_zero_length_message_waits zero WexBx23Msg z01
+line="$(bx23_wait_line WexBx23Msg z01)" || { cat "$ROOT/bx23-WexBx23Msg.out" >&2; fail "bxsrv23_zero_length_message_waits (no server line)"; }
+ms="$(bx23_ms "$line")"
+grep -q 'ok=1 err=0' <<<"$line" && [ -n "$ms" ] && [ "$ms" -ge 400 ] || { echo "$line" >&2; fail "bxsrv23_zero_length_message_waits ($line)"; }
+ok bxsrv23_zero_length_message_waits
+
+bx23_run bxsrv23_byte_partial_read_waits partial WexBx23Byte p01
+line="$(bx23_wait_line WexBx23Byte p01)" || { cat "$ROOT/bx23-WexBx23Byte.out" >&2; fail "bxsrv23_byte_partial_read_waits (no server line)"; }
+ms="$(bx23_ms "$line")"
+grep -q 'ok=1 err=0' <<<"$line" && [ -n "$ms" ] && [ "$ms" -ge 700 ] || { echo "$line" >&2; fail "bxsrv23_byte_partial_read_waits ($line)"; }
+ok bxsrv23_byte_partial_read_waits
+
+bx23_run bxsrv23_disconnect_without_flush_drops_data noflush WexBx23Byte n01
+line="$(bx23_wait_line WexBx23Byte n01)" || { cat "$ROOT/bx23-WexBx23Byte.out" >&2; fail "bxsrv23_disconnect_without_flush_drops_data (no server line)"; }
+ms="$(bx23_ms "$line")"
+grep -q 'write_ok=1' <<<"$line" && [ -n "$ms" ] && [ "$ms" -lt 300 ] || { echo "$line" >&2; fail "bxsrv23_disconnect_without_flush_drops_data ($line)"; }
+ok bxsrv23_disconnect_without_flush_drops_data
+
+bx23_run bxsrv23_client_close_ends_pending_flush close WexBx23Byte c01
+line="$(bx23_wait_line WexBx23Byte c01)" || { cat "$ROOT/bx23-WexBx23Byte.out" >&2; fail "bxsrv23_client_close_ends_pending_flush (no server line)"; }
+ms="$(bx23_ms "$line")"
+grep -q 'ok=0 err=109' <<<"$line" && [ -n "$ms" ] && [ "$ms" -ge 400 ] && [ "$ms" -lt 5000 ] || { echo "$line" >&2; fail "bxsrv23_client_close_ends_pending_flush ($line)"; }
+ok bxsrv23_client_close_ends_pending_flush
+
+bx23_run bxsrv23_client_kill_ends_pending_flush kill WexBx23Byte k01 no_pass_line
+line="$(bx23_wait_line WexBx23Byte k01)" || { cat "$ROOT/bx23-WexBx23Byte.out" >&2; fail "bxsrv23_client_kill_ends_pending_flush (no server line)"; }
+ms="$(bx23_ms "$line")"
+grep -q 'ok=0 err=109' <<<"$line" && [ -n "$ms" ] && [ "$ms" -ge 400 ] && [ "$ms" -lt 5000 ] || { echo "$line" >&2; fail "bxsrv23_client_kill_ends_pending_flush ($line)"; }
+ok bxsrv23_client_kill_ends_pending_flush
+
+bx23_run bxsrv23_client_own_flush_waits client-flush WexBx23Byte cf1
+line="$(bx23_wait_line WexBx23Byte cf1)" || { cat "$ROOT/bx23-WexBx23Byte.out" >&2; fail "bxsrv23_client_own_flush_waits (no server line)"; }
+grep -q 'read_ok=1 read_err=0 n=10 match=1' <<<"$line" || { echo "$line" >&2; fail "bxsrv23_client_own_flush_waits ($line)"; }
+ok bxsrv23_client_own_flush_waits
+
+BX23B=32 bx23_run bxsrv23_32bit_flush_waits_for_client flush WexBx23Byte fl32
+line="$(bx23_wait_line WexBx23Byte fl32)" || { cat "$ROOT/bx23-WexBx23Byte.out" >&2; fail "bxsrv23_32bit_flush_waits_for_client (no server line)"; }
+ms="$(bx23_ms "$line")"
+grep -q 'ok=1 err=0' <<<"$line" && [ -n "$ms" ] && [ "$ms" -ge 400 ] || { echo "$line" >&2; fail "bxsrv23_32bit_flush_waits_for_client ($line)"; }
+ok bxsrv23_32bit_flush_waits_for_client
+
+bx23_run bxsrv23_burst_server_to_client burst WexBx23Msg bu1
+line="$(bx23_wait_line WexBx23Msg bu1)" || { cat "$ROOT/bx23-WexBx23Msg.out" >&2; fail "bxsrv23_burst_server_to_client (no server line)"; }
+grep -q 'wrote=300 ok=1' <<<"$line" || { echo "$line" >&2; fail "bxsrv23_burst_server_to_client ($line)"; }
+ok bxsrv23_burst_server_to_client
+
+bx23_run bxsrv23_burst_client_to_server burst-client WexBx23Msg bc1
+line="$(bx23_wait_line WexBx23Msg bc1)" || { cat "$ROOT/bx23-WexBx23Msg.out" >&2; fail "bxsrv23_burst_client_to_server (no server line)"; }
+grep -q 'got=300 ok=1 end_err=109 bad=-1' <<<"$line" || { echo "$line" >&2; fail "bxsrv23_burst_client_to_server ($line)"; }
+ok bxsrv23_burst_client_to_server
+
+bx23_run bxsrv23_big_8mb_flush big WexBx23Byte bg1
+line="$(bx23_wait_line WexBx23Byte bg1)" || { cat "$ROOT/bx23-WexBx23Byte.out" >&2; fail "bxsrv23_big_8mb_flush (no server line)"; }
+grep -q 'ok=1 err=0 wrote=8388608' <<<"$line" || { echo "$line" >&2; fail "bxsrv23_big_8mb_flush ($line)"; }
+ok bxsrv23_big_8mb_flush
+
+bx23_serve WexBx23Ov ovbyte
+
+bx23_run bxsrv23_both_6mb_no_deadlock both WexBx23Ov bo1
+line="$(bx23_wait_line WexBx23Ov bo1)" || { cat "$ROOT/bx23-WexBx23Ov.out" >&2; fail "bxsrv23_both_6mb_no_deadlock (no server line)"; }
+grep -q 'ok=1 write_err=0 flush_ok=1 flush_err=0 read_err=0 read=6291456 bad=0' <<<"$line" || { echo "$line" >&2; fail "bxsrv23_both_6mb_no_deadlock ($line)"; }
+ok bxsrv23_both_6mb_no_deadlock
+
+bx23_run bxsrv23_cancel_pending_write_ends_flush cancel WexBx23Ov cx1
+line="$(bx23_wait_line WexBx23Ov cx1)" || { cat "$ROOT/bx23-WexBx23Ov.out" >&2; fail "bxsrv23_cancel_pending_write_ends_flush (no server line)"; }
+grep -q 'ok=1 pending=1 pend_err=997 cancelled=1 cancel_err=995 flush_ok=1 flush_err=0' <<<"$line" || { echo "$line" >&2; fail "bxsrv23_cancel_pending_write_ends_flush ($line)"; }
+ok bxsrv23_cancel_pending_write_ends_flush
+
+pkill -u "$S0U" -f bxsrv23probe64.exe 2>/dev/null || true
 kill_servers
 true; ); section_leave $?; fi
 if section s0_reverse; then set +e; ( section_enter
@@ -8760,6 +8880,42 @@ rv_expect b284_t4_identification_asked_stays_identification '^rpclevel=1 system=
 rv_serve "$STD" pipe 'lrpc\WexB284P' 240
 OUT="$(rv_s0 call-pipe 'lrpc\WexB284P' 2)"
 rv_expect b284_t1_pipe_open_takes_the_held_connection '^open=0 busy=1 server_session='"$RVSTD"' reply=y$' "$OUT"
+# BXSRV-23 over a reversed bridge (session 0 client, user server): flush wait and 300-message burst (not built or tested yet)
+x86_64-w64-mingw32-gcc -O2 -Wall -o "$ROOT/probes/bxsrv23probe64.exe" "$SRC/scripts/bxsrv23-flush-probe.c" -ladvapi32 ||
+    fail "s0_reverse: cannot build the BXSRV-23 probe"
+cp "$ROOT/probes/bxsrv23probe64.exe" "$RV/" && chmod 755 "$RV/bxsrv23probe64.exe" ||
+    fail "s0_reverse: cannot place the BXSRV-23 probe in ProgramData"
+BX23RV="$RV/bxsrv23probe64.exe"
+bx23_rv_serve()   # name byte|message
+{
+    local out="$ROOT/bx23-rev-$1.out" i
+    wine_as "$STD" "$BX23RV" serve "$1" "$2" - 240 > "$out" 2>/dev/null &
+    for i in $(seq 1 60); do grep -q '^serving=' "$out" 2>/dev/null && break; sleep 0.5; done
+    grep -qF "serving=$1" "$out" || { cat "$out" >&2; fail "s0_reverse: $STD does not serve $1"; }
+}
+bx23_rv_wait()   # name tag
+{
+    local file="$ROOT/bx23-rev-$1.out" tag="$2" i
+    for i in $(seq 1 100); do
+        grep -m1 "^server tag=$tag " "$file" 2>/dev/null | tr -d '\r' && return 0
+        sleep 0.2
+    done
+    return 1
+}
+bx23_rv_serve WexBx23RevByte byte
+bx23_rv_serve WexBx23RevMsg message
+OUT="$(s0_wine "$BX23RV" flush WexBx23RevByte revfl1 2>/dev/null | tr -d '\r')" || true
+grep -q '^flush=PASS' <<<"$OUT" || { echo "$OUT" >&2; cat "$ROOT/bx23-rev-WexBx23RevByte.out" >&2; rv_log; fail "bxsrv23_reverse_flush_waits (client)"; }
+line="$(bx23_rv_wait WexBx23RevByte revfl1)" || { cat "$ROOT/bx23-rev-WexBx23RevByte.out" >&2; fail "bxsrv23_reverse_flush_waits (no server line)"; }
+ms="$(sed -n 's/.* ms=\([0-9][0-9]*\).*/\1/p' <<<"$line")"
+grep -q 'ok=1 err=0' <<<"$line" && [ -n "$ms" ] && [ "$ms" -ge 400 ] || { echo "$line" >&2; fail "bxsrv23_reverse_flush_waits ($line)"; }
+ok bxsrv23_reverse_flush_waits
+OUT="$(s0_wine "$BX23RV" burst WexBx23RevMsg revb1 2>/dev/null | tr -d '\r')" || true
+grep -q '^burst=PASS' <<<"$OUT" || { echo "$OUT" >&2; cat "$ROOT/bx23-rev-WexBx23RevMsg.out" >&2; rv_log; fail "bxsrv23_reverse_burst_server_to_client (client)"; }
+line="$(bx23_rv_wait WexBx23RevMsg revb1)" || { cat "$ROOT/bx23-rev-WexBx23RevMsg.out" >&2; fail "bxsrv23_reverse_burst_server_to_client (no server line)"; }
+grep -q 'wrote=300 ok=1' <<<"$line" || { echo "$line" >&2; fail "bxsrv23_reverse_burst_server_to_client ($line)"; }
+ok bxsrv23_reverse_burst_server_to_client
+pkill -u "$STD" -f bxsrv23probe64.exe 2>/dev/null || true
 sleep 1
 # (the serving probe's file is written by a Windows program: CRLF)
 rv_expect b284_t4_pipe_client_is_system_at_identification '^client level=1 user=S-1-5-18 .*csession=0 pid=[0-9]+$' \
