@@ -420,7 +420,9 @@ static DWORD WINAPI connection_thread( void *param )
         if (slot_may_log_refusal( slot ))
             write_event( EVENTLOG_WARNING_TYPE, WEX_MSISYS_EVENT_REFUSED, strings, 5,
                          caller.sid_size ? caller.sid : NULL, caller.sid_size );
-        WriteFile( pipe, &status, sizeof(status), &done, NULL );
+        /* the client reads the answer and closes: wait for that, no longer than for a request. Over the bridge a write
+         * is done before the client has read, and the disconnect below would drop the answer (BXSRV-23) */
+        if (WriteFile( pipe, &status, sizeof(status), &done, NULL )) read_request( pipe, &request );
         goto end;
     }
 
