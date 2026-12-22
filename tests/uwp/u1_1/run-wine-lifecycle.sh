@@ -98,7 +98,7 @@ for arch in x64 x86; do
         else
             note "$arch FAIL $mode run $run"; head -30 "$out/$mode-$run.diff" >> "$results/summary.txt"; overall=1
         fi
-        grep -E '^INFO' "$out/$mode-$run.txt" | tr -d '' | sed "s/^/$arch $mode-$run /" >> "$results/observations.txt" || true
+        grep -E '^INFO' "$out/$mode-$run.txt" | tr -d '\r' | sed "s/^/$arch $mode-$run /" >> "$results/observations.txt" || true
     done
 
     # storage: StorageFolder, StorageFile, FileIO and PathIO in the LocalState folder of the package

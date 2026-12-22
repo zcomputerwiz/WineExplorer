@@ -38,7 +38,11 @@ try {
         "$((Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant())  $rel"
     }
     [IO.File]::WriteAllText("$stage\SHA256SUMS", ($sums -join "`n") + "`n")
-    $src = 'view.cpp', 'plm.cpp', 'launcher.cpp' | ForEach-Object { "$(Get-LfSha256 $sources[$_])  $_" }
+    $src = @('view.cpp', 'plm.cpp', 'launcher.cpp' | ForEach-Object { "$(Get-LfSha256 $sources[$_])  $_" })
+    # the files resources.pri is made from: a changed resource needs a new payload
+    $src += Get-ChildItem -LiteralPath (Join-Path $here 'resources') -Recurse -File | Sort-Object FullName | ForEach-Object {
+        "$(Get-LfSha256 $_.FullName)  " + $_.FullName.Substring($here.Length + 1).Replace('\', '/')
+    }
     [IO.File]::WriteAllText("$stage\SOURCES.sha256", ($src -join "`n") + "`n")
     $out = [IO.Path]::GetFullPath($OutTar)
     & tar.exe -cf $out -C $stage .
