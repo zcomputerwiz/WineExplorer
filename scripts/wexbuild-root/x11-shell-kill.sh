@@ -38,6 +38,8 @@ sk_shell() { (timeout 3000 ./wine explorer.exe /desktop=Default,1280x800 /shell 
 sk_key() { xdotool key a; }
 sk_click() { xdotool mousemove 800 450 sleep 0.2 click 1; }
 sk_shell
+# the first Windows program in a new session gets the desktop: it has to be the shell, not ctl (BINT-52)
+sk_till 240 'xdotool search --name "Wine Desktop" >/dev/null 2>&1' || { echo "FAIL the shell did not open the desktop"; exit 1; }
 sk_till 120 '[ "$(sk_topmost)" = topmost ]' || { echo "FAIL no taskbar"; exit 1; }
 sleep 3
 shell_kill_rounds "${ROUNDS:-5}" "${PROGRAM_ROUNDS:-3}"; RC=$?
