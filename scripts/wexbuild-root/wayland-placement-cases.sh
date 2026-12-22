@@ -761,6 +761,8 @@ elif [ "$CASE" = alttab-real ]; then
             touch $TW/stats $TW2/stats; sleep 1; pa=$(cnt $TW); pb=$(cnt $TW2)
             vkey d56 ma d15 u15 s600 u56 m0; sleep $FSETTLE
             touch $TW/stats $TW2/stats; sleep 1; na=$(cnt $TW); nb=$(cnt $TW2); st=$(tz)
+            # a count that went down was read while the program wrote it: ask once more
+            if [ "${na:-0}" -lt "${pa:-0}" ] || [ "${nb:-0}" -lt "${pb:-0}" ]; then touch $TW/stats $TW2/stats; sleep 1; na=$(cnt $TW); nb=$(cnt $TW2); fi
             if [ $dir = other ]; then want=topmost; da_want=0; db_want=1; else want=notopmost; da_want=1; db_want=0; fi
             if [ "$st" != $want ] || [ $((na - pa)) != $da_want ] || [ $((nb - pb)) != $db_want ]; then
                 keyfail=$((keyfail + 1)); RC=1
