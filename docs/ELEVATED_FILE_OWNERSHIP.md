@@ -47,8 +47,8 @@ As on Windows: **what a program creates belongs to its token's default owner.** 
 account `wexadmins` as its owner when all of this holds:
 
 1. the creating process came over the launcher's privileged connection (`sysrun_process_privileged`);
-2. the owner is Administrators: the owner in the descriptor given at the creation, if there is one, else the default owner of
-   the thread's effective token;
+2. (not looked at) the owner that the descriptor or the thread's token names: such a process's default owner is Administrators, and
+   where a descriptor names somebody else the file is still Administrators', the safer side;
 3. the folder that the name goes into is **in the machine root**: its group is the system group (`wexsys`) and its owner is `root`,
    `wexadmins` or session 0's account. The opened folder is tested, not the path.
 
@@ -65,8 +65,8 @@ In every other case the user stays the owner.
 - **If the switch of the uid fails, the creation fails.** `setfsuid` reports nothing, so it is asked again what it is now. A
   file is never made as the user instead.
 
-`security_unix_uid_to_sid` maps `wexadmins` and root to Administrators, so programs see the owner they would see on Windows
-(both read as Anonymous today).
+`security_unix_uid_to_sid` maps `wexadmins` to Administrators, so programs see the owner they would see on Windows. Root still reads
+as Anonymous; below `drive_c` nothing is root's any more (C7).
 
 ## 3. How: the server switches its file system uid, as it switches its group
 
@@ -205,6 +205,14 @@ Q1's proposal (anyone adds, only the owner removes) is what Windows does.
   **Files made inside such a folder (C3a):** the machine root's default ACL gives a new file "others: read", so a second user
   could add a file but not change the first one's. When the entry for Users is inheritable (as installers write it), the
   folder's **default ACL** gets the same bits for others. Files and folders made below then have them from the start.
+  **Users may add but not remove (C3b, the review of step 3).** Linux' write bit on a folder also allows to remove and rename what others
+  have in it. On Windows that takes `FILE_DELETE_CHILD` on the folder or `DELETE` on the file, and an installer often gives Users only the
+  right to add, as `ProgramData`'s own entry does. Without more, every user could have put another EXE in the installer's place. So
+  such a folder is **sticky** (`sd_machine_folder_bits`), unless the Users' entries give `FILE_DELETE_CHILD`, or `DELETE` to the files in it
+  ("modify" does). A descriptor set later sets the bit or takes it away. When folders inherit the right to add, the folder has no
+  setgid bit, which tells the server to open the folders made in it as well (Q1); else it has both bits, and they stay closed.
+  Not covered: a folder that a *user's* program makes where files inherit write access without `DELETE`: other users can remove
+  its files.
 - **C4. Sticky folders (R4).** Removing or renaming another user's file there takes the folder's owner: `sysrun_unlink`, `sysrun_rename` and
   `sysrun_rmdir` raise the uid as well, under condition 1 and 3 of section 2. A disposition that may create (`OPEN_ALWAYS` and the like) first
   opens **without** `O_CREAT`, and creates with `O_CREAT | O_EXCL` only when there is no such file.
@@ -278,7 +286,8 @@ Q1's proposal (anyone adds, only the owner removes) is what Windows does.
 |---|---|---|
 | A program rewrites its own files in Program Files without elevation | refused (UAC virtualisation is a separate question) | refused; works today for whoever installed it |
 | An installed program writes to its folder in `C:\ProgramData` without elevation | Users may add files to such folders, and own what they add | the same: every user adds and owns what they add (Q1). In a folder that a limited program made there, only its maker |
-| A folder that the installer lets Users write | every user may | every user may (C3); today only the user who installed it |
+| A folder that the installer lets Users write | every user may | every user may (C3); today only the user who installed it. Not when a service made the folder (BXSRV-32) |
+| A folder where Users may add but not remove | nobody replaces another's file | the same (C3b) |
 | An elevated program's descriptor for one named user | works | a POSIX ACL entry, or dropped with a warning (C3) |
 | Uninstall, repair, update by any administrator, elevated | works | works, through the group, and as `wexadmins` for locked files |
 | Per-user installs, the user's own folders | the user's | the user's: outside the machine root |
@@ -292,11 +301,13 @@ Q1's proposal (anyone adds, only the owner removes) is what Windows does.
 `wexadmins`', and what a user's program makes is the user's. Who may add files:
 - `ProgramData` itself is mode 1777, set by `setup-machine-root.sh`: every user adds files and folders, and only their maker or an
   elevated program (C4) removes them. It was 2775, so a limited program could not add to it at all (BWO-2).
-- **A folder that an elevated program or a service makes there** without a descriptor of its own becomes 1777 too, by the server
-  (`create_file`). The rule: the folder it goes into is the machine's, sticky, and every user may write it. So it reaches folders
-  inside such a folder, and the shared document folders. A folder in a closed one stays closed, as an inherited descriptor
+- **A folder that an elevated program makes there** without a descriptor of its own becomes 1777 too, by the server
+  (`create_file`). The rule: the folder it goes into is the machine's, sticky without the setgid bit (C3b), and every user may write it. So
+  it reaches folders inside such a folder, and the shared document folders. A folder in a closed one stays closed, as an inherited descriptor
   would have it: a program's folder in the common Start Menu never opens.
-- With a descriptor, the descriptor decides (C3).
+- With a descriptor, the descriptor decides (C3, C3b).
+- **A service's folder there stays closed**, and a service's grants to Users have no effect (C3): session 0's server is not started by the
+  launcher and has none of this (BXSRV-32). On Windows both work.
 - **A folder that a user's program makes there stays closed to other users**; on Windows they may add to it. The reason: only the
   folder's owner may remove others' files in a sticky folder, and that would be the user. An elevated program, which here is no
   root, could then not clean up. As it is, it removes everything through the group.
@@ -408,3 +419,11 @@ in one batch with it.
   `ntdll`, launcher, setup, `wexgpstore` and `wex-components`: three updates with restarts (session 0's files, the user's settings and
   files, a shared document, a folder and a file that an elevated program locked, a user's file in `ProgramData`), the check of the
   installed machine (18 checks), and the logons (14 phases, X11 and Wayland).
+- Step 3 (Wine 3878815b, WE 135f5a83), Session 0 reviewer, 2026-12-22: changes. F1 (security) a folder where Users may only add let them
+  replace what is in it: C3b. F2 an elevated program could not make a junction in the machine root: the server set its data
+  without the group. F3 the parent of a new file was looked at with the user's rights, so below a locked folder a descriptor's
+  group and others' bits were lost. F4 the setup pass closed a service's open folder, took users' links in open folders, and
+  removed a user's file there that has a second name elsewhere. F5 services: BXSRV-32. Setup now refuses a planted `Microsoft` or
+  `WineExplorer` in `ProgramData`; the log of N1 names every owner that is not the machine's; an elevated program can link its own
+  read-only file. T10: Wine's file, directory, change and security tests give the same counts on steps 2 and 3, both widths.
+  T15 is in `c7_owner`. `c7_installers` passes with 7-Zip 26.06 and Notepad++ 8.9.9.1, both widths.

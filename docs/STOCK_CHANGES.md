@@ -11585,7 +11585,9 @@ Design: `docs/ELEVATED_FILE_OWNERSHIP.md`. No file of stock Wine changes in step
     gives a new entry the whole mode of its descriptor, which the parent's default ACL had cut; `sd_system_group_mode`: ACEs for
     Users, Authenticated Users, Interactive and Everyone give the others' bits; `sd_set_inherited_users`: what is made
     later in such a folder, through its default ACL (also from `dir_set_sd_mode` in `server/change.c`).
-  - `server/file.c` (`create_file`), Q1 and BWO-2: a folder that an elevated program or a service makes without a descriptor in a
+  - `server/file.c` (`sd_machine_folder_bits`), also from `server/change.c`: a folder where Users may add but not remove is sticky.
+  - `server/fd.c` (`set_reparse_point`, `delete_reparse_point`): the link's data is written with the system group and as the owner.
+  - `server/file.c` (`create_file`), Q1 and BWO-2: a folder that an elevated program makes without a descriptor in a
     sticky folder of the machine root that every user may write (`C:\ProgramData`) becomes such a folder too. A descriptor given at
     the creation counts in such folders as in the others. `sysrun_open`: another user's file there opens for reading with
     `OPEN_ALWAYS`, which `fs.protected_regular` refuses.
