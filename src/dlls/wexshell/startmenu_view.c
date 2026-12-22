@@ -1093,6 +1093,11 @@ static void close_start_menu(void)
 {
     HWND hwnd = GetForegroundWindow() == g_startmenu_wnd ? g_return_to : NULL;
 
+    if (!g_startmenu_wnd || !IsWindowVisible(g_startmenu_wnd))
+    {
+        EndMenu();   /* the classic menu: show_classic_start_menu does the rest */
+        return;
+    }
     g_return_to = NULL;
     /* hidden first: hiding the active window activates the taskbar, which could take the front from the program again */
     startmenu_view_hide();
@@ -1237,7 +1242,8 @@ static void show_classic_start_menu(HWND tray_hwnd, const RECT *btn_rect)
     cmd = TrackPopupMenu(hMenu, TPM_LEFTALIGN | TPM_BOTTOMALIGN | TPM_RETURNCMD,
                          btn_rect->left + banner_w - banner_overlap, btn_rect->top, 0, tray_hwnd, NULL);
     KillTimer(tray_hwnd, 9999);
-    if (!cmd) return_foreground(tray_hwnd);
+    /* closed by a click elsewhere: what was clicked gets the front */
+    if (!cmd && GetAsyncKeyState(VK_LBUTTON) >= 0 && GetAsyncKeyState(VK_RBUTTON) >= 0) return_foreground(tray_hwnd);
 
     if (banner_w > 0 && g_banner_wnd)
         ShowWindow(g_banner_wnd, SW_HIDE);
