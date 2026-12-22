@@ -5923,8 +5923,8 @@ for k in limited elevated broker; do
     [ ! -e "$DL.$k" ] || { ls -la "$DL.$k" >&2; rm -f "$DL".*; fail "debuglog: the $k case created $DL.$k from the environment block"; }
 done
 ok c7_debuglog_block_cannot_choose_a_log_outside_wineexplorer
-# a block that names no WINEDEBUGLOG gives the child none, not its creator's Unix one (an elevated process gets the
-# administrator's default block, B260, and must not write into the broker's log); the user's own Unix setting still
+# a block that names no WINEDEBUGLOG gives the child none, not its creator's Unix one (a session 0 service that
+# starts a process with an account's default block must not have it write into the service's log); the user's own Unix setting still
 # reaches the process it was given to
 run_as "$ADM" env "WINEDEBUGLOG=$DL.unix" "$BUILD/wine" cmd.exe /c "set WINEDEBUGLOG=&& ping -n 8 127.0.0.1 >nul" \
     >/dev/null 2>&1 & DLP=$!

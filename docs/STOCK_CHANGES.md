@@ -11578,8 +11578,9 @@ Wine `claude/session0-service-logs-r2` (on batch 1258's Wine 022ecf8e; first bui
   but only a path under `/var/log/wineexplorer/` with no `..` component: the block is the creator's and the new
   process may run as another account (the broker, runas), which must not create or append to a file its caller
   chose. Exact spelling only (a variant is ignored). A block that names no `WINEDEBUGLOG` gives the child none
-  (`unsetenv` in the child), not its creator's Unix one: an elevated process gets the administrator's default block
-  (B260) and must not write into the broker's log; a block that names one outside the folder still leaves the Unix
+  (`unsetenv` in the child), not its creator's Unix one: a session 0 service that starts a process with an
+  account's default block must not have it write into the service's log (from reading the code, not seen; the
+  elevation broker of a user's session has no such log); a block that names one outside the folder still leaves the Unix
   one, so a user's own setting keeps reaching its own processes. A session launch (B216, `build_session_envp`)
   never takes the launcher's.
 - `programs/services/services.c` (`service_log_environment`, `service_start_process`): in session 0 each service
