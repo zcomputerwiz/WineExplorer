@@ -670,8 +670,8 @@ longer matters: the stamp is refreshed at the next logon at which the protector 
 wraps it with a KEK derived before the lock, and under the lock puts the new record first and keeps the old one as
 history. Records are never deleted, since blobs name them by id.
 
-**Budget.** About 0.3–0.6 s per Argon2id at 64 MiB on the lab machines (measured in step 2). A normal logon is one
-derivation. The worst logon (current record, 4 history records, one new protector) is six, 3.6 s at 0.6 s, inside the
+**Budget.** Planned with 0.3–0.6 s per Argon2id at 64 MiB; measured on wexgpo2 in step 2: 0.06–0.09 s. A normal logon
+is one derivation. The worst logon (current record, 4 history records, one new protector) is six, 3.6 s at 0.6 s, inside the
 parent's 8 s deadline.
 - **On a machine where it does not fit**, the current record's key is already in the keyring (step 2). The order
   after that is: the one new protector this logon needs (creation, rotation, adding a `password` protector), then the
@@ -752,8 +752,13 @@ Step 1's server side (`keyring_secret` in `server/wex_protect.c`) and what step 
   protector anyway.
 - **No caching.** The key is read per request and wiped after the derivation (P4), so a revocation takes effect at
   the next call.
-- **The revocation step.** A drop-in for `user@.service`, `ExecStopPost=/usr/libexec/wineexplorer/wex-protect-revoke`,
-  runs as the user (no root).
+- **The revocation step.** A drop-in for `user@.service`:
+  `ExecStopPost=+/usr/libexec/wineexplorer/wex-protect-revoke %i`. It starts as root and becomes the user before it
+  touches anything.
+  - **Why the `+` (found when it was built, not in the reviewed design).** Without it systemd starts the step as the
+    user through the unit's PAM service, `systemd-user`, and `pam_systemd` opens a logind session for the step itself.
+    The helper then always finds a session of the user and keeps the keys, and that session waits for the unit that is
+    stopping (over 20 s in the lab). With `+` there is no PAM and no session.
   - **Unlink, not revoke.** It reads the user keyring (`KEYCTL_READ` on `KEY_SPEC_USER_KEYRING`, which the uid may)
     and **unlinks** every `wex:protect:` key from it (`KEYCTL_UNLINK`, which needs write on the keyring, held by the
     uid), rather than revoking it. `KEYCTL_REVOKE` needs write or setattr on the key itself, which the uid does not
@@ -1063,6 +1068,8 @@ file; a tampered byte anywhere from info0 to the ciphertext fails the MAC; the s
   - S5: `PR_SET_DUMPABLE`, the folder's rules, the home directory (4.10.1).
   - S6: the peer from the token's session (4.10.2).
   - The optional "reopen the history record instead of rotating" is not taken: rotation matches Windows.
+- Changed while building step 2, for the code review: the revocation step runs with systemd's `+`, as root until it has
+  become the user (4.10.3).
 - N8 decided by the owner, 2026-12-21: no upgrades of existing installs, imports for migration. The design was read
   through with that in mind (the Orchestrator asked): crypt32 no longer reads the old format, and its switch and the
   re-protect path go; format versions and replaceable protectors stay for our own updates (4.6, 4.10.7).
