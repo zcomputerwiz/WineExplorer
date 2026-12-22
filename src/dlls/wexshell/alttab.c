@@ -177,7 +177,8 @@ static BOOL CALLBACK add_window( HWND hwnd, LPARAM lparam )
     return TRUE;
 }
 
-/* The active window comes first, as in Windows' list. It need not be the topmost one: an activation doesn't always raise. */
+/* The active window comes first, as in Windows' list. It need not be the topmost one: an activation doesn't always raise.
+ * A dialog that isn't in the list itself stands for the window that owns it. */
 static void active_window_first(void)
 {
     HWND active = GetForegroundWindow();
@@ -185,6 +186,11 @@ static void active_window_first(void)
     int i;
 
     for (i = 0; i < count && windows[i] != active; i++) ;
+    if (i == count)
+    {
+        active = GetAncestor( active, GA_ROOTOWNER );
+        for (i = 0; i < count && windows[i] != active; i++) ;
+    }
     if (!i || i == count) return;
     icon = icons[i];
     memmove( windows + 1, windows, i * sizeof(*windows) );
