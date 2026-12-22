@@ -19,8 +19,18 @@ into `C:\Program Files (x86)`. A program of the same administrator that was not 
 The file is `wexadm wexsysc2 0664`: the elevated program's server has the user's uid, so Linux makes the user the owner,
 and for a file open the Linux mode decides. On Windows the owner is Administrators and a limited program is refused.
 
-**What follows, by reasoning, not tried:** when such a program later runs elevated, as a service in session 0 or for another
-user, code that nobody approved runs with those rights.
+**It gives SYSTEM, measured in two ways** (the reviewer's cases; harmless stand-ins that write down who they run as):
+
+1. **A service's program, without any approval.** An elevated command put `svc.exe` into `C:\Program Files\WexB25` and made a
+   service of it. A limited program of the same administrator copied another EXE over it. Session 0 then started the
+   service: the other program ran, as `S-1-5-18` in session 0. A service that starts at boot needs nobody to start it.
+2. **The cached package.** msi keeps an installed product's package in `C:\windows\Installer`, and nobody holds it open after the
+   install. A limited program copied a changed package over it. At the next uninstall, which the administrator approves as
+   usual, the added custom action ran as `S-1-5-18` in session 0. That is with the MSI host of B108; without it the
+   action runs as the elevated user. `is_cached_package` lets a package in that folder pass without a hash.
+
+Case 1 goes from the user's uid to session 0's, so the same-UID boundary that `ELEVATION.md` accepts does not cover it. By
+reasoning, the same holds for a program that a second user or the user elevated runs later.
 
 **The registry and services do not have the gap** (measured the same way). An elevated program made keys below
 `HKLM\Software`, `CLSID`, `Uninstall`, `Wow6432Node`, a value in `Run`, and a service. Their owner is
@@ -170,9 +180,8 @@ Each step goes to the reviewer on a branch of its own. It touches every elevated
 - **T1, the measurement of section 1:** a limited program against an installed file: write, delete, DACL change, rename over it; the
   same for a folder, and for a new file in an installed folder. All refused.
 - **T2,** the same by a Linux program of the user.
-- **T3, who runs it afterwards:** the limited program tries to change an installed program, which then runs elevated, as a
-  service of session 0, and for a second user: the original runs each time. Without the change it is the swapped one; that is
-  the proof of section 1's reasoning.
+- **T3, who runs it afterwards:** the limited program tries to change a service's program, a cached package, and a program that
+  then runs elevated and for a second user: the original runs each time. The first two run changed today (section 1).
 - **T4,** what must go on working for an elevated program on such a file: write, times, read-only, attributes, rename, delete,
   "Administrators only" and opening that again; the same as another administrator.
 - **T5,** the user's own files from an elevated program (Documents, a per-user install): still the user's.
@@ -187,8 +196,10 @@ Each step goes to the reviewer on a branch of its own. It touches every elevated
 ## 11. Rejected
 
 - **`chown` after creation** by root or session 0: the file is the user's for a moment, and a descriptor opened then stays good.
-- **Session 0 creates the file and passes the descriptor:** right owner from the start, but a round trip for each file, no
-  installs while session 0 is down, and session 0's own account would own the files, next to its secrets.
+- **Session 0 creates the file and passes the descriptor** (the reviewer's first suggestion): right owner from the start, but a
+  round trip for each file, no installs while session 0 is down, and session 0's own account would own the files, next to
+  its secrets. If a saved uid in the user's server is not acceptable, this is the next best.
+- **setup's ownership pass after each elevated install:** a window of the whole install, and nothing says when one ends.
 - **The server refuses a limited token** and leaves the owner as it is: a Linux program of the user still can. It would also need a
   descriptor for every file that says who made it.
 - **A server for elevated programs under another uid:** it would separate the processes as well (N3), but such a program could no
