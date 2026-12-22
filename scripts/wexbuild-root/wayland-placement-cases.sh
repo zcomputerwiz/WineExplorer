@@ -746,7 +746,9 @@ elif [ "$CASE" = alttab-real ]; then
     vkey d56 xx 2>/dev/null; [ $? = 2 ] && echo "PASS a bad token ends vkey-client with 2 before any key" || { RC=1; echo "FAIL vkey-client accepted a bad token"; }
     WAYLAND_DISPLAY=wayland-0 $TOOLS/vkey-client d56 ma s30000 & vp=$!; sleep 2; kill -TERM $vp; wait $vp; vrc=$?
     [ $vrc = 0 ] && echo "PASS vkey-client killed while Alt is down releases it and exits cleanly" || { RC=1; echo "FAIL vkey-client killed while Alt is down exited $vrc"; }
-    cnt() { tr -d '\r\n' < "$1/stats"; }
+    # fs-twowin answers in the file that asks, so it takes its own answer for the next question and writes it again: the
+    # file is gone for moments. Read until there is a number.
+    cnt() { local i v; for i in $(seq 1 100); do v=$(tr -d '\r\n' < "$1/stats" 2>/dev/null); [ -n "$v" ] && break; sleep 0.05; done; echo "$v"; }
     env WAYLAND_DISPLAY=wex-shell-0 ./wine "Z:$TWOWIN" "Z:$TW2" other >/dev/null 2>&1 &
     sleep 4
     env WAYLAND_DISPLAY=wex-shell-0 ./wine "Z:$TWOWIN" "Z:$TW" >/dev/null 2>&1 &
@@ -953,8 +955,9 @@ elif [ "$CASE" = fstaskbar ]; then
     dump_now() { local m; m=$(grep -ac 'SCENEDUMP begin' "$OUT/comp.log"); kill -USR1 $CPID 2>/dev/null; sleep 1
         [ "$(grep -ac 'SCENEDUMP begin' "$OUT/comp.log")" -gt "$m" ]; }
     other_visible() { awk '/SCENEDUMP begin/{d=""} {d=d $0 "\n"} END{printf "%s", d}' "$OUT/comp.log" | grep -a 'VISIBLE=' | grep -ac 'surface en=1 at 6[0-9][0-9],3[0-9][0-9] '; }
-    # the other program is not the foreground process, so the foreground is given to it from outside, as Alt+Tab does
-    ctl "fs-other second" switch >/dev/null; sleep 2
+    # The program in front hands the foreground over, to the other program's own window (found by class and title). A switch
+    # from outside is refused for that window (BINT-42); it only worked where the title found the shell's frame.
+    touch $TW/give; sleep 2
     if dump_now && [ "$(other_visible)" -ge 1 ]; then echo "PASS a window of another program is above the full-screen frame (its node is visible)"
     else RC=1; echo "FAIL a window of another program is below the full-screen frame"; fi
     expect topmost above "taskbar topmost again with another program in front"
