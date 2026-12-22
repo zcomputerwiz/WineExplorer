@@ -9,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 # python3 -I ignores the current directory: the module is next to this test
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
@@ -96,6 +97,10 @@ class TestKbunshipped(unittest.TestCase):
         git(self.wine_git, "fetch", str(self.wine_src), f"{branch}:refs/heads/{branch}")
         return commit
 
+    def sync_wine_remote(self, branch, commit):
+        git(self.wine_git, "fetch", str(self.wine_src), f"{branch}:refs/remotes/origin/{branch}")
+        return commit
+
     def update_wine_pin(self, commit):
         git(self.we, "update-index", "--cacheinfo", f"160000,{commit},wine")
         git(
@@ -124,7 +129,10 @@ class TestKbunshipped(unittest.TestCase):
         )
         res = self.run_cli(text)
         self.assertEqual(res.returncode, 0, res.stderr + res.stdout)
-        self.assertEqual(res.stdout.strip(), "")
+        self.assertEqual(
+            res.stdout.strip(),
+            "summary: nothing to report (0 not in a batch, 0 marked shipped disagree, 0 unresolved)",
+        )
 
         res_all = self.run_cli(text, "--all")
         self.assertEqual(res_all.returncode, 0, res_all.stderr + res_all.stdout)
@@ -147,7 +155,7 @@ class TestKbunshipped(unittest.TestCase):
         res = self.run_cli(text)
         self.assertEqual(res.returncode, 1, res.stderr + res.stdout)
         lines = [line for line in res.stdout.splitlines() if line.strip()]
-        self.assertEqual(len(lines), 2)
+        self.assertEqual(len(lines), 3)
         self.assertIn(
             f"B11  claude/older  {older[:8]}  2026-12-04  NOT IN A BATCH  (0 of 1 commits have an equal patch there)",
             lines[0],
@@ -156,6 +164,7 @@ class TestKbunshipped(unittest.TestCase):
             f"B10  claude/newer  {newer[:8]}  2026-12-08  NOT IN A BATCH  (0 of 1 commits have an equal patch there)",
             lines[1],
         )
+        self.assertIn("summary: 2 not in a batch, 0 marked shipped disagree, 0 unresolved", lines[2])
 
     def test_rebased_with_equal_patch(self):
         git(self.wine_src, "checkout", "-b", "claude/rebased", self.wine_base)
@@ -172,7 +181,11 @@ class TestKbunshipped(unittest.TestCase):
 
         text = document(f"| B20 | rebased | me | fixed on Wine `claude/rebased` {orig[:8]} |")
         res = self.run_cli(text)
-        self.assertEqual((res.returncode, res.stdout), (0, ""), res.stderr)
+        self.assertEqual(
+            (res.returncode, res.stdout.strip()),
+            (0, "summary: nothing to report (0 not in a batch, 0 marked shipped disagree, 0 unresolved)"),
+            res.stderr,
+        )
         res = self.run_cli(text, "--all")
         self.assertIn(
             f"B20  claude/rebased  {orig[:8]}  2026-12-05  in Wine  (1 of 1 commits have an equal patch there)",
@@ -199,12 +212,13 @@ class TestKbunshipped(unittest.TestCase):
             "| B42 | path | me | fixed on Uno `wex/items` (`wex/XamlShim/NativeLists.cs`) |"
         )
         res = self.run_cli(text)
-        self.assertEqual(res.returncode, 0, res.stderr + res.stdout)
+        self.assertEqual(res.returncode, 1, res.stderr + res.stdout)
         self.assertIn("other repositories or not fetched:", res.stdout)
         self.assertIn("B40  -  deadbeef  -  unknown commit  (not in local repository; a fetch may be needed)", res.stdout)
         self.assertIn("B41  wex/uno-fix  1234abcd  -  unknown commit  (Uno.UI; other repository)", res.stdout)
         self.assertIn("B42  wex/items  -  -  unknown commit  (Uno; other repository)", res.stdout)
         self.assertNotIn("NativeLists.cs", res.stdout)
+        self.assertIn("summary: 0 not in a batch, 0 marked shipped disagree, 1 unresolved, 2 in other repositories", res.stdout)
 
     def test_escaped_pipe_and_unreadable_row(self):
         git(self.wine_src, "checkout", "-b", "claude/pipe-fix", self.wine_base)
@@ -246,8 +260,10 @@ class TestKbunshipped(unittest.TestCase):
         )
         res = self.run_cli(text)
         self.assertEqual(res.returncode, 1, res.stderr + res.stdout)
-        self.assertNotIn("B70", res.stdout)
+        self.assertIn("marked shipped, but not in this batch", res.stdout)
+        self.assertIn(f"B70  claude/old-branch  {old_tip[:8]}", res.stdout)
         self.assertIn(f"B71  claude/old-branch  {old_tip[:8]}", res.stdout)
+        self.assertIn("summary: 1 not in a batch, 1 marked shipped disagree, 0 unresolved", res.stdout)
 
     def test_branch_name_containing_vintner_not_misclassified(self):
         we_fix = commit_file(
@@ -270,6 +286,124 @@ class TestKbunshipped(unittest.TestCase):
         not_repo.mkdir()
         no_git = self.run_cli(document("| B1 | a | b | open |"), cwd=not_repo)
         self.assertEqual(no_git.returncode, 2)
+
+    def test_shipped_row_checked_in_disagreement_group(self):
+        git(self.wine_src, "checkout", "-b", "claude/shipped-miss", self.wine_base)
+        tip = commit_file(self.wine_src, "sm.c", "sm\n", "missed", date="2026-12-03T10:00:00Z")
+        self.sync_wine_branch("claude/shipped-miss", tip)
+
+        text = document(
+            f"| B90 | done | me | **Fixed, shipped in batch 1250** (2026-12-20, Wine `claude/shipped-miss` {tip[:8]}) |"
+        )
+        res = self.run_cli(text)
+        self.assertEqual(res.returncode, 1, res.stderr + res.stdout)
+        self.assertIn("disagree", res.stdout)
+        self.assertIn("superseded", res.stdout.lower())
+        self.assertIn(f"B90  claude/shipped-miss  {tip[:8]}  2026-12-03  NOT IN A BATCH", res.stdout)
+        last_line = res.stdout.strip().splitlines()[-1]
+        self.assertIn("summary:", last_line)
+        self.assertIn("1 marked shipped disagree", last_line)
+
+    def test_local_branch_does_not_hide_newer_remote(self):
+        git(self.wine_src, "checkout", "-b", "claude/split", self.wine_base)
+        local_tip = commit_file(self.wine_src, "s1.c", "s1\n", "local", date="2026-12-02T10:00:00Z")
+        self.sync_wine_branch("claude/split", local_tip)
+        self.update_wine_pin(local_tip)
+
+        remote_tip = commit_file(self.wine_src, "s2.c", "s2\n", "remote", date="2026-12-04T10:00:00Z")
+        self.sync_wine_remote("claude/split", remote_tip)
+
+        text = document("| B91 | split | me | fixed on Wine `claude/split` |")
+        res = self.run_cli(text)
+        self.assertEqual(res.returncode, 1, res.stderr + res.stdout)
+        self.assertIn(f"B91  claude/split  {remote_tip[:8]}  2026-12-04  NOT IN A BATCH", res.stdout)
+        self.assertIn("refs/remotes/origin/claude/split", res.stdout)
+
+    def test_paired_branch_in_both_repos_checked_both(self):
+        git(self.wine_src, "checkout", "-b", "claude/paired", self.wine_base)
+        wine_tip = commit_file(self.wine_src, "pw.c", "pw\n", "wine paired", date="2026-12-02T10:00:00Z")
+        self.sync_wine_branch("claude/paired", wine_tip)
+        self.update_wine_pin(wine_tip)
+
+        we_base = git(self.we, "rev-parse", "HEAD")
+        git(self.we, "checkout", "-b", "claude/paired", we_base)
+        we_tip = commit_file(self.we, "pe.txt", "pe\n", "we paired", date="2026-12-05T10:00:00Z")
+        git(self.we, "checkout", "main")
+
+        text = document("| B92 | paired | me | fixed on `claude/paired` |")
+        res = self.run_cli(text)
+        self.assertEqual(res.returncode, 1, res.stderr + res.stdout)
+        self.assertIn(f"B92  claude/paired  {we_tip[:8]}  2026-12-05  NOT IN A BATCH", res.stdout)
+        self.assertIn("WE", res.stdout)
+
+    def test_unresolved_we_or_wine_exits_1_and_summary_printed(self):
+        res_clean = self.run_cli(document("| B93 | open | me | open, no branch |"))
+        self.assertEqual(res_clean.returncode, 0, res_clean.stderr + res_clean.stdout)
+        last_clean = res_clean.stdout.strip().splitlines()[-1]
+        self.assertIn("summary:", last_clean)
+        self.assertIn("nothing to report", last_clean)
+
+        res_unk = self.run_cli(document("| B94 | unfetched | me | fixed on `deadbeef` |"))
+        self.assertEqual(res_unk.returncode, 1, res_unk.stderr + res_unk.stdout)
+        last_unk = res_unk.stdout.strip().splitlines()[-1]
+        self.assertIn("summary:", last_unk)
+        self.assertIn("1 unresolved", last_unk)
+
+        res_other = self.run_cli(document("| B95 | uno | me | fixed on Uno.UI branch wex/uno-x 1234abcd |"))
+        self.assertEqual(res_other.returncode, 0, res_other.stderr + res_other.stdout)
+        last_other = res_other.stdout.strip().splitlines()[-1]
+        self.assertIn("0 unresolved", last_other)
+        self.assertIn("1 in other repositories", last_other)
+
+    def test_branch_with_commits_after_named_hash(self):
+        git(self.wine_src, "checkout", "-b", "claude/extra", self.wine_base)
+        named = commit_file(self.wine_src, "e1.c", "e1\n", "named", date="2026-12-02T10:00:00Z")
+        self.update_wine_pin(named)
+        commit_file(self.wine_src, "e2.c", "e2\n", "extra 1", date="2026-12-03T10:00:00Z")
+        tip = commit_file(self.wine_src, "e3.c", "e3\n", "extra 2", date="2026-12-04T10:00:00Z")
+        self.sync_wine_branch("claude/extra", tip)
+
+        text = document(f"| B96 | extra | me | fixed on Wine `claude/extra` {named[:8]} |")
+        res = self.run_cli(text)
+        self.assertEqual(res.returncode, 1, res.stderr + res.stdout)
+        self.assertIn("the branch has 2 commits after the named one that are not in", res.stdout)
+        self.assertIn(tip[:8], res.stdout)
+
+    def test_git_error_in_ancestry_does_not_abort_run(self):
+        git(self.wine_src, "checkout", "-b", "claude/err-a", self.wine_base)
+        commit_a = commit_file(self.wine_src, "ea.c", "ea\n", "err a", date="2026-12-02T10:00:00Z")
+        self.sync_wine_branch("claude/err-a", commit_a)
+
+        git(self.wine_src, "checkout", "-b", "claude/ok-b", self.wine_base)
+        commit_b = commit_file(self.wine_src, "eb.c", "eb\n", "ok b", date="2026-12-03T10:00:00Z")
+        self.sync_wine_branch("claude/ok-b", commit_b)
+
+        text = document(
+            f"| B97 | err | me | fixed on Wine `claude/err-a` {commit_a[:8]} |\n"
+            f"| B98 | ok | me | fixed on Wine `claude/ok-b` {commit_b[:8]} |"
+        )
+        real_run_git = kbunshipped.run_git
+
+        def failing_run_git(git_dir, args, cwd=None):
+            if args[:2] == ["merge-base", "--is-ancestor"] and commit_a in args:
+                return subprocess.CompletedProcess(
+                    ["git", *args], 128, "", "simulated corrupt commit graph",
+                )
+            return real_run_git(git_dir, args, cwd=cwd)
+
+        with mock.patch.object(kbunshipped, "run_git", side_effect=failing_run_git):
+            groups = kbunshipped.check_bugs(
+                text, self.we / ".git", git(self.we, "rev-parse", "HEAD"),
+                self.wine_git, self.wine_base,
+            )
+        main_findings, _, other_findings, _ = groups
+        self.assertEqual(len(main_findings), 1)
+        self.assertEqual(main_findings[0].row_id, "B98")
+        self.assertEqual(main_findings[0].status, "NOT IN A BATCH")
+        self.assertEqual(len(other_findings), 1)
+        self.assertEqual(other_findings[0].row_id, "B97")
+        self.assertEqual(other_findings[0].status, "unknown commit")
+        self.assertIn("simulated corrupt commit graph", other_findings[0].note)
 
 
 if __name__ == "__main__":

@@ -96,6 +96,7 @@ class Finding(NamedTuple):
     status: str
     note: str
     is_other: bool
+    is_unresolved: bool = False
 
 
 class ParseResult(NamedTuple):
@@ -382,27 +383,42 @@ def load_refs(git_dir):
     return refs
 
 
+def branch_tips(branch, known_refs):
+    """Return distinct (refname, sha) tips from refs/heads and refs/remotes/origin."""
+    local_ref = f"refs/heads/{branch}"
+    remote_ref = f"refs/remotes/origin/{branch}"
+    local_sha = known_refs.get(local_ref)
+    remote_sha = known_refs.get(remote_ref)
+    if local_sha and remote_sha:
+        if local_sha == remote_sha:
+            return [(local_ref, local_sha)]
+        return [(local_ref, local_sha), (remote_ref, remote_sha)]
+    if local_sha:
+        return [(local_ref, local_sha)]
+    if remote_sha:
+        return [(remote_ref, remote_sha)]
+    return []
+
+
 def resolve_commit(git_dir, ref, known_refs=None):
-    """Resolve a commit hash or branch name in git_dir; return full SHA or None."""
+    """Resolve a commit hash or branch name in git_dir; return list of (refname, sha)."""
     if ref.commit:
         res = run_git(git_dir, ["rev-parse", "--verify", f"{ref.commit}^{{commit}}"])
         if res.returncode == 0:
-            return res.stdout.strip()
-        return None
+            return [(None, res.stdout.strip())]
+        return []
     if known_refs is not None:
-        for refname in (f"refs/heads/{ref.branch}", f"refs/remotes/origin/{ref.branch}"):
-            if refname in known_refs:
-                return known_refs[refname]
-        return None
-    for candidate in (
-        f"refs/heads/{ref.branch}^{{commit}}",
-        f"refs/remotes/origin/{ref.branch}^{{commit}}",
-        f"{ref.branch}^{{commit}}",
-    ):
-        res = run_git(git_dir, ["rev-parse", "--verify", candidate])
+        return branch_tips(ref.branch, known_refs)
+    found = []
+    seen_shas = set()
+    for refname in (f"refs/heads/{ref.branch}", f"refs/remotes/origin/{ref.branch}"):
+        res = run_git(git_dir, ["rev-parse", "--verify", f"{refname}^{{commit}}"])
         if res.returncode == 0:
-            return res.stdout.strip()
-    return None
+            sha = res.stdout.strip()
+            if sha not in seen_shas:
+                seen_shas.add(sha)
+                found.append((refname, sha))
+    return found
 
 
 def commit_date(git_dir, commit):
@@ -435,62 +451,133 @@ def cherry_summary(git_dir, target, commit):
     return 0 < equal == total, f"({equal} of {total} commits have an equal patch there)"
 
 
-def classify_ref(row_id, ref, we_git, we_rev, wine_git, wine_rev, cache, ref_maps=None):
-    """Classify one extracted reference against WE and Wine repositories."""
+def rev_list_count(git_dir, tip, named, target):
+    """Count commits reachable from tip that are not in named or target."""
+    res = run_git(git_dir, ["rev-list", "--count", tip, f"^{named}", f"^{target}"])
+    if res.returncode != 0:
+        msg = res.stderr.strip() or f"rev-list exited {res.returncode}"
+        raise GitError(msg)
+    try:
+        return int(res.stdout.strip())
+    except ValueError as exc:
+        raise GitError(f"bad rev-list count {res.stdout.strip()!r}") from exc
+
+
+def extra_branch_notes(git_dir, target, named_full, branch, known_refs, commit_cache):
+    """Return notes for branch tips that have commits beyond named_full not in target."""
+    tips = branch_tips(branch, known_refs)
+    has_split = len(tips) > 1
+    notes = []
+    for refname, tip_sha in tips:
+        if tip_sha == named_full:
+            continue
+        tip_in, _ = check_commit_in_target(git_dir, tip_sha, target, commit_cache)
+        if tip_in:
+            continue
+        label = f"the branch ({refname})" if has_split else "the branch"
+        if is_ancestor(git_dir, named_full, tip_sha):
+            count = rev_list_count(git_dir, tip_sha, named_full, target)
+            noun, verb = ("commit", "is") if count == 1 else ("commits", "are")
+            notes.append(
+                f"{label} has {count} {noun} after the named one that {verb} not in (tip {tip_sha[:8]})"
+            )
+        else:
+            notes.append(
+                f"{label} tip {tip_sha[:8]} is not in and does not descend from the named commit"
+            )
+    return notes
+
+
+def check_commit_in_target(git_dir, full, target, commit_cache):
+    """Return (is_in_target, cherry_note) with caching; raises GitError on failure."""
+    key = (str(git_dir), full, target)
+    if key in commit_cache:
+        return commit_cache[key]
+    if is_ancestor(git_dir, full, target):
+        result = (True, "")
+    else:
+        # rebased or cherry-picked as a whole: in, under other commits
+        all_there, note = cherry_summary(git_dir, target, full)
+        result = (all_there, note)
+    commit_cache[key] = result
+    return result
+
+
+def classify_ref(row_id, ref, we_git, we_rev, wine_git, wine_rev, commit_cache, ref_maps=None):
+    """Classify one extracted reference against WE and Wine; return list of Findings."""
     branch_disp = ref.branch or "-"
     short_disp = ref.commit[:8] if ref.commit else "-"
 
     if ref.other:
-        return Finding(
+        return [Finding(
             row_id, branch_disp, short_disp, "-", "unknown commit",
-            f"({ref.project}; other repository)", True,
-        )
-
-    cache_key = (ref.branch, ref.commit, ref.project)
-    if cache_key in cache:
-        short_hash, date, status, note, is_other = cache[cache_key]
-        return Finding(row_id, branch_disp, short_hash, date, status, note, is_other)
+            f"({ref.project}; other repository)", True, False,
+        )]
 
     if ref.project == "wine":
-        candidates = [("wine", wine_git, wine_rev, "in Wine")]
+        candidates = [("wine", "Wine", wine_git, wine_rev, "in Wine")]
     elif ref.project == "we":
-        candidates = [("we", we_git, we_rev, "in WE")]
+        candidates = [("we", "WE", we_git, we_rev, "in WE")]
     else:
         candidates = [
-            ("wine", wine_git, wine_rev, "in Wine"),
-            ("we", we_git, we_rev, "in WE"),
+            ("wine", "Wine", wine_git, wine_rev, "in Wine"),
+            ("we", "WE", we_git, we_rev, "in WE"),
         ]
 
-    resolved = None
-    for key, git_dir, target, in_label in candidates:
-        known = ref_maps.get(key) if ref_maps is not None else None
-        full = resolve_commit(git_dir, ref, known_refs=known)
-        if full is not None:
-            resolved = (key, git_dir, target, in_label, full)
-            break
+    resolved = []
+    for key, repo_label, git_dir, target, in_label in candidates:
+        known = ref_maps.get(key) if ref_maps is not None else {}
+        tips = resolve_commit(git_dir, ref, known_refs=known)
+        if tips:
+            resolved.append((key, repo_label, git_dir, target, in_label, known, tips))
 
-    if resolved is None:
+    if not resolved:
         if ref.project == "wine":
             note = "(not in local Wine repository; a fetch may be needed)"
         elif ref.project == "we":
             note = "(not in local WineExplorer repository; a fetch may be needed)"
         else:
             note = "(not in local repository; a fetch may be needed)"
-        result = (short_disp, "-", "unknown commit", note, True)
-        cache[cache_key] = result
-        return Finding(row_id, branch_disp, *result)
+        return [Finding(row_id, branch_disp, short_disp, "-", "unknown commit", note, True, True)]
 
-    _, git_dir, target, in_label, full = resolved
-    short_hash = full[:8]
-    date = commit_date(git_dir, full)
-    if is_ancestor(git_dir, full, target):
-        result = (short_hash, date, in_label, "", False)
-    else:
-        # rebased or cherry-picked as a whole: in, under other commits
-        all_there, note = cherry_summary(git_dir, target, full)
-        result = (short_hash, date, in_label if all_there else "NOT IN A BATCH", note, False)
-    cache[cache_key] = result
-    return Finding(row_id, branch_disp, *result)
+    multi_repo = len(resolved) > 1
+    findings = []
+    for _, repo_label, git_dir, target, in_label, known, tips in resolved:
+        has_split = len(tips) > 1
+        for refname, full in tips:
+            short_hash = full[:8]
+            notes = []
+            if multi_repo:
+                notes.append(f"({repo_label})")
+            if has_split and refname:
+                notes.append(f"({refname})")
+            try:
+                date = commit_date(git_dir, full)
+                is_in, cherry_note = check_commit_in_target(git_dir, full, target, commit_cache)
+                if cherry_note:
+                    notes.append(cherry_note)
+                extra_notes = []
+                if ref.branch and ref.commit:
+                    extra_notes = extra_branch_notes(
+                        git_dir, target, full, ref.branch, known, commit_cache,
+                    )
+                if extra_notes:
+                    notes.extend(extra_notes)
+                    status = "NOT IN A BATCH"
+                else:
+                    status = in_label if is_in else "NOT IN A BATCH"
+            except GitError as exc:
+                notes.append(f"(git error: {exc})")
+                findings.append(Finding(
+                    row_id, branch_disp, short_hash, "-", "unknown commit",
+                    "  ".join(notes), True, True,
+                ))
+                continue
+            findings.append(Finding(
+                row_id, branch_disp, short_hash, date, status,
+                "  ".join(notes), False, False,
+            ))
+    return findings
 
 
 def format_finding(finding):
@@ -508,34 +595,63 @@ def sort_key(finding):
 
 
 def check_bugs(text, we_git, we_rev, wine_git, wine_rev, show_all=False):
-    """Return (main_findings, other_findings, unreadable_rows)."""
+    """Return (main_findings, shipped_disagree, other_findings, unreadable_rows)."""
     parsed = parse_bug_rows(text)
-    cache = {}
+    commit_cache = {}
     ref_maps = {"we": load_refs(we_git), "wine": load_refs(wine_git)}
     main_findings = []
+    shipped_disagree = []
     other_findings = []
     seen = set()
 
     for _, row_id, state in parsed.rows:
-        if not show_all and clearly_shipped(state):
-            continue
+        is_shipped_row = clearly_shipped(state)
         refs = extract_refs(state)
         for ref in refs:
-            finding = classify_ref(
-                row_id, ref, we_git, we_rev, wine_git, wine_rev, cache, ref_maps=ref_maps,
-            )
-            dedup_key = (finding.row_id, finding.branch, finding.short_hash, finding.status)
-            if dedup_key in seen:
-                continue
-            seen.add(dedup_key)
-            if finding.is_other:
-                other_findings.append(finding)
-            elif show_all or finding.status == "NOT IN A BATCH":
-                main_findings.append(finding)
+            for finding in classify_ref(
+                row_id, ref, we_git, we_rev, wine_git, wine_rev, commit_cache, ref_maps=ref_maps,
+            ):
+                dedup_key = (
+                    finding.row_id, finding.branch, finding.short_hash,
+                    finding.status, finding.note, is_shipped_row,
+                )
+                if dedup_key in seen:
+                    continue
+                seen.add(dedup_key)
+                if finding.is_other:
+                    other_findings.append(finding)
+                elif finding.status == "NOT IN A BATCH":
+                    if is_shipped_row:
+                        shipped_disagree.append(finding)
+                    else:
+                        main_findings.append(finding)
+                elif show_all:
+                    main_findings.append(finding)
 
     main_findings.sort(key=sort_key)
+    shipped_disagree.sort(key=sort_key)
     other_findings.sort(key=sort_key)
-    return main_findings, other_findings, parsed.unreadable
+    return main_findings, shipped_disagree, other_findings, parsed.unreadable
+
+
+def summary_line(main_findings, shipped_disagree, other_findings):
+    """Format the final summary line."""
+    n_unshipped = sum(1 for f in main_findings if f.status == "NOT IN A BATCH")
+    n_disagree_lines = len(shipped_disagree)
+    n_disagree_rows = len({f.row_id for f in shipped_disagree})
+    n_unresolved = sum(1 for f in other_findings if f.is_unresolved)
+    n_other_repo = sum(1 for f in other_findings if not f.is_unresolved)
+
+    if n_disagree_lines == n_disagree_rows:
+        disagree = f"{n_disagree_rows} marked shipped disagree"
+    else:
+        disagree = f"{n_disagree_rows} marked shipped disagree ({n_disagree_lines} refs)"
+    other_suffix = f", {n_other_repo} in other repositories" if n_other_repo else ""
+    if n_unshipped == 0 and n_disagree_lines == 0 and n_unresolved == 0:
+        if n_other_repo == 0:
+            return "summary: nothing to report (0 not in a batch, 0 marked shipped disagree, 0 unresolved)"
+        return f"summary: 0 not in a batch, 0 marked shipped disagree, 0 unresolved{other_suffix}"
+    return f"summary: {n_unshipped} not in a batch, {disagree}, {n_unresolved} unresolved{other_suffix}"
 
 
 def main(argv=None):
@@ -573,7 +689,7 @@ def main(argv=None):
         we_git, we_rev, wine_git, wine_rev = resolve_repos(
             Path.cwd(), args.we, args.wine, args.wine_git,
         )
-        main_findings, other_findings, unreadable = check_bugs(
+        main_findings, shipped_disagree, other_findings, unreadable = check_bugs(
             text, we_git, we_rev, wine_git, wine_rev, show_all=args.all,
         )
     except GitError as exc:
@@ -583,18 +699,33 @@ def main(argv=None):
     for line_no, reason in unreadable:
         print(f"{args.bugs}:{line_no}: unreadable row: {reason}", file=sys.stderr)
 
+    printed_any = False
     for finding in main_findings:
         print(format_finding(finding))
+        printed_any = True
+
+    if shipped_disagree:
+        if printed_any:
+            print()
+        print("marked shipped, but not in this batch (text and history disagree; superseded branches are normal here):")
+        for finding in shipped_disagree:
+            print(format_finding(finding))
+        printed_any = True
 
     if other_findings:
-        if main_findings:
+        if printed_any:
             print()
         print("other repositories or not fetched:")
         for finding in other_findings:
             print(format_finding(finding))
+        printed_any = True
+
+    print(summary_line(main_findings, shipped_disagree, other_findings))
 
     has_unshipped = any(f.status == "NOT IN A BATCH" for f in main_findings)
-    return 1 if has_unshipped else 0
+    has_disagree = bool(shipped_disagree)
+    has_unresolved = any(f.is_unresolved for f in other_findings)
+    return 1 if (has_unshipped or has_disagree or has_unresolved) else 0
 
 
 if __name__ == "__main__":
