@@ -4,7 +4,7 @@
 
 Status, 2026-12-22: steps 1 and 2 are done (step 2 has the Session 0 reviewer's final GO). Step 3 is built on
 `claude/bxsrv25-step3`, with Q1 (`C:\ProgramData` as on Windows) as commits of its own; the whole suite, an installed disk with three updates and
-the logons pass (section 12), and it is with the reviewer. Not tested: T10's module tests, T15, real packages. Steps 4 and 5 are not built. The MSI host's batch (B108) waits for this.
+the logons pass (section 12), and it is with the reviewer. Not tested: real packages, a BIOS machine. Steps 4 and 5 are not built. The MSI host's batch (B108) waits for this.
 
 ## 1. The problem
 
@@ -427,3 +427,7 @@ in one batch with it.
   `WineExplorer` in `ProgramData`; the log of N1 names every owner that is not the machine's; an elevated program can link its own
   read-only file. T10: Wine's file, directory, change and security tests give the same counts on steps 2 and 3, both widths.
   T15 is in `c7_owner`. `c7_installers` passes with 7-Zip 26.06 and Notepad++ 8.9.9.1, both widths.
+- After those changes, on wexgpo2, 2026-12-22: 112 suite sections, 850 checks, no failure (`c3` and `c7_installers` included); the new cases of
+  `c7_owner` fail on the reviewed version (F1: the folder was 2777). With the MSI host (B108) merged on top, `c7_msi` passes, 34 checks. Beside
+  the findings, a fault of setup's older than this: of several names inside of a file that also has one outside, only the first was
+  removed, and setup then took the file.
