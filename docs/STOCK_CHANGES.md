@@ -11606,8 +11606,10 @@ D1), d6e0ab75 (a user's server answers too), 282d89d5 (comment). Design: [SID_TO
   `WM_ACTIVATEAPP`). Wine did so between 89c1e16a and 022ecf8e, never shipped; 8a55b09f took it out. The raise put a program's
   window directly above the frame that the shell makes for it on wayland-0. When the program destroyed that window, the frame was
   chosen as the next one and was gone before it became active, and no window was in front (31 of 40 rounds; Wine 8a4efed1: 0 of 40).
-  The drivers still raise at the end of an activation, as before.
+  As before, some drivers raise the window at the end of an activation: Wayland with our compositor, and X11 for unmanaged
+  windows in a virtual desktop. For managed X11 windows it is left to the window manager; the null driver does nothing.
 - Test: `user32:win` `test_activation_raise` (same thread, another thread, another process, a click); its rows for the raise are
   `todo_wine`, as are the two of `test_hide_window`.
 - Known limit: with attached threads, when one thread activates the window in the background and the other brings it to the front,
   there is no late 0x8004 (the marker belongs to the first thread).
+- Known difference left: Windows sends the newly active background window a WM_WINDOWPOSCHANGING with flags 0x3; Wine sends none.

@@ -92,7 +92,7 @@
 #                opens the dialog; a change there asks for an administrator's password (wexhost's polkit agent):
 #                cancelled, the dialog stays open with no message; the Administrator's password saves it.
 #                org.wineexplorer.Boot1 tells anyone the settings and refuses a change without a password; as root
-#                (sudo, the test user is an administrator) it sets a 5-second boot menu, a 7-second failure countdown,
+#                (sudo, the test user is an administrator) it sets a 20-second boot menu, a 7-second failure countdown,
 #                Automatically restart off and a kernel option; a kernel panic then waits (the power is cut). The
 #                next start shows Vintner Boot's menu without a key and boots with the option. Then everything goes
 #                back, /etc byte for byte (on the stopped disk), and one more start shows no menu, where a kernel panic
