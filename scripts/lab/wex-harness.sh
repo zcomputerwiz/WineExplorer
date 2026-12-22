@@ -380,6 +380,18 @@ if want bint; then
     # the last line says so, or it did not run
     [ $rc = 0 ] && tail -1 "$H/x11-shell-kill.log" | grep -qx 'PASS x11 shell-kill' ||
         { keep "$H/x11-shell-kill.log" "$H/x11sk"; fail "BINT-57 shell-kill, X11 (status $rc)"; }
+    echo "== BINT-37 full-screen taskbar after a mode change, X11 $(date +%T)"
+    TBPFX=/root/$TAG-x11tb-pfx; [ ! -d "$TBPFX" ] || WINEPREFIX=$TBPFX "$B/server/wineserver" -k 2>/dev/null; rm -rf "${TBPFX:?}"
+    W=$B OUT="$H/x11tb" WINEPREFIX=$TBPFX ROW=mode ROUNDS=5 timeout 900 bash "$R/scripts/wexbuild-root/x11-fullscreen-taskbar.sh" > "$H/x11-taskbar-mode.log" 2>&1; rc=$?
+    grep -a '^NOTE ' "$H/x11-taskbar-mode.log"
+    tail -1 "$H/x11-taskbar-mode.log"
+    # all five rounds: a VOID round leaves fewer
+    [ $rc = 0 ] && tail -1 "$H/x11-taskbar-mode.log" | grep -qxF 'PASS x11 full-screen taskbar mode (5 of 5)' ||
+        { keep "$H/x11-taskbar-mode.log" "$H/x11tb"; fail "BINT-37 full-screen taskbar mode, X11 (status $rc)"; }
+    # a slow setup step's evidence is kept from a run that passed as well
+    for f in "$H"/x11sk/slow-*.txt "$H"/x11tb/slow-*.txt; do
+        [ -e "$f" ] && mkdir -p "$K" && cp "$f" "$K/$(basename "${f%/*}")-${f##*/}"
+    done
 fi
 
 # ---- x11fx ------------------------------------------------------------------------------------------------------------
@@ -490,6 +502,9 @@ if want wexcomp; then
             done
             pcase fullscreen-early NATIVE=resnap RESNAP_SNAP=7 CASE=fullscreen-early
             pcase shell-kill CASE=shell-kill
+            # BINT-37: the full-screen window follows a mode change (one output), or moves to the other monitor and back (two)
+            pcase fs-monitor-mode CASE=fs-monitor OUTPUTS=1
+            pcase fs-monitor-move CASE=fs-monitor OUTPUTS=2
             # the cases' wineserver may still hold the prefix (1.8 GB a copy); vm-prune removes any copy left behind
             # -w: the server writes the registry into the prefix as it ends, which would race the rm
             WINEPREFIX="$PCPFX" "$B/server/wineserver" -k 2>/dev/null
