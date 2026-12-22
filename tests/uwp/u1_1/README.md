@@ -128,6 +128,39 @@ x64 and x86). If the junction cannot be made the two checks are left out and the
 Covered: a mount-point junction only. Symbolic links to a folder or a file are not tested (Wine reports a Linux
 symbolic link to a folder as a reparse point too, by its code; no run).
 
+### Settings of two processes (measured on Windows, passes on Wine from f89e9689: BXAML-63)
+
+2026-12-21, six applications (`run-settings.ps1`; on Wine a part of `run-wine-lifecycle.sh`). A writer's launcher
+must not be waited for: `ActivateApplication` returns only when the application's wait is over (a first run that
+waited measured nothing).
+
+* `ViewSettingsA`, `ViewSettingsB`, `ViewSettingsRead`: A sets `set_a`, prints `WAITING` and waits for a marker file
+  in `TempState`; B checks `set_a`, sets `set_b`, makes a container `shared` with a value and a composite value
+  `comp_b`, then the marker; A looks for all of B's through the `Values` object it held from the start and through a
+  new one, and sets `set_a2` through the held one; the reader looks for the three values, replaces an `Int32` by a
+  `DateTime` and reads it back. The reader then measures three things in one process, in a container `probe`.
+* `ViewSettingsW1`, `ViewSettingsW2`, `ViewSettingsCount`, the stress row: W2 inserts 200 `pre_` values and makes a
+  marker; from a common start time 500 ms later W1 and W2 each insert 1000 values of their own, and W1 removes the
+  200 on its way; the third process counts.
+
+Windows 11 build 26300, x64 and x86 (the same on both):
+
+* Every process sees the others' values, containers and composite values at once, through an object it already held
+  too. Nothing is lost: 2000 of 2000 stress values, none of the 200 removed ones back; the loops took 40 to 70 ms and
+  overlapped 40 to 45 ms.
+* A `DateTime` is stored (`PropertyType` 14) and reads back the same ticks.
+* A composite value looked up twice is two objects, neither the inserted one; a change made through either without
+  `Insert` is not stored.
+* Names ignore case and keep their first spelling: after `Insert("Key")`, `HasKey("key")` and `HasKey("KEY")` are
+  true, `Insert("KEY")` replaces, `Size` is 1, the iterator gives `Key`.
+* The empty name is refused: `Insert`, `HasKey`, `Lookup` and `Remove` fail with 0x800700A1 (ERROR_BAD_PATHNAME).
+
+Wine (wexgpo2, both architectures): with the module of 5a46445f 4 checks of A, 11 of the reader and 2 of the counter
+fail (A never sees B's value or composite, the reader finds `set_b` gone, the `DateTime` is refused, a composite is
+the cached object, names differ by case, the empty name is taken; the stress loops take 45 to 95 s, W1's 1000 values
+are lost and all 200 removed ones are back). With Wine f89e9689 (`claude/appdata-settings-shared`) every check
+passes; the stress loops take 160 to 240 ms.
+
 ## StorageFolder, StorageFile and FileIO (U1.5, measured on Windows, passes on Wine)
 
 2026-11-13, application `ViewStorage` (run with `run-mode.ps1 -Mode storage`): 59 checks pass on Windows 11 (list in

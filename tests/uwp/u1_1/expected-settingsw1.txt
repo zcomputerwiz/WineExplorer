@@ -1,0 +1,6 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright 2026 WineExplorer contributors
+# The checks of view.exe application ViewSettingsW1, the first writer of the settings stress row (Windows 11 build 26300, x64 and x86, 2026-12-21).
+PASS package_identity
+PASS w1_was_started
+PASS w1_has_its_values
