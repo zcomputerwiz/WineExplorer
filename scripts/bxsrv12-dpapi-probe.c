@@ -18,6 +18,8 @@
  */
 #include <windows.h>
 #include <wincrypt.h>
+#include <winternl.h>
+#include <wtsapi32.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -268,6 +270,91 @@ static int keyset(const char *op)
     return 0;
 }
 
+/* as TOKEN: protect, then unprotect a blob of that user: the first one made here */
+static void use_token(const char *what, HANDLE token)
+{
+    static DATA_BLOB first;
+    DATA_BLOB blob;
+    DWORD err, uerr = 0;
+    int match = 0;
+
+    if (!ImpersonateLoggedOnUser(token))
+    {
+        printf("%s impersonate=0x%lx\n", what, GetLastError());
+        return;
+    }
+    if (!(err = do_protect(0, &blob)))
+    {
+        if (!first.pbData) first = blob;
+        else LocalFree(blob.pbData);
+    }
+    if (first.pbData) uerr = do_unprotect(first.pbData, first.cbData, 0, &match, NULL);
+    RevertToSelf();
+    printf("%s prot=0x%lx unprot=0x%lx match=%d\n", what, err, uerr, match);
+}
+
+/* session 0 (LocalSystem): the token of a session's user as a service gets it, a duplicate and a filtered copy of it;
+ * and a token for the same user made here, without a logon, if this system lets anyone make one */
+static int tokens(void)
+{
+    typedef NTSTATUS (WINAPI *create_token_t)(HANDLE *, ACCESS_MASK, OBJECT_ATTRIBUTES *, TOKEN_TYPE, LUID *,
+        LARGE_INTEGER *, TOKEN_USER *, TOKEN_GROUPS *, TOKEN_PRIVILEGES *, TOKEN_OWNER *, TOKEN_PRIMARY_GROUP *,
+        TOKEN_DEFAULT_DACL *, TOKEN_SOURCE *);
+    create_token_t create = (create_token_t)(void *)GetProcAddress(GetModuleHandleA("ntdll.dll"), "NtCreateToken");
+    HANDLE token = NULL, copy;
+    DWORD session, size;
+    BYTE buf[256], gbuf[4096];
+
+    for (session = 1; session < 64 && !WTSQueryUserToken(session, &token); session++) ;
+    if (!token)
+    {
+        printf("FAIL no session's user token %lu\n", GetLastError());
+        return 1;
+    }
+    use_token("session", token);
+    if (DuplicateTokenEx(token, MAXIMUM_ALLOWED, NULL, SecurityImpersonation, TokenImpersonation, &copy))
+    {
+        use_token("duplicate", copy);
+        CloseHandle(copy);
+    }
+    else printf("duplicate make=0x%lx\n", GetLastError());
+    if (CreateRestrictedToken(token, DISABLE_MAX_PRIVILEGE, 0, NULL, 0, NULL, 0, NULL, &copy))
+    {
+        use_token("filtered", copy);
+        CloseHandle(copy);
+    }
+    else printf("filtered make=0x%lx\n", GetLastError());
+
+    if (create && GetTokenInformation(token, TokenUser, buf, sizeof(buf), &size) &&
+        GetTokenInformation(token, TokenPrimaryGroup, gbuf, sizeof(gbuf), &size))
+    {
+        SECURITY_QUALITY_OF_SERVICE qos = { sizeof(qos), SecurityImpersonation, SECURITY_STATIC_TRACKING, FALSE };
+        OBJECT_ATTRIBUTES attr = { sizeof(attr) };
+        LUID auth = { 0x3e7, 0 };   /* the system's logon */
+        LARGE_INTEGER never;
+        TOKEN_USER *user = (TOKEN_USER *)buf;
+        TOKEN_GROUPS groups = { 0 };
+        TOKEN_PRIVILEGES privs = { 0 };
+        TOKEN_OWNER owner = { user->User.Sid };
+        TOKEN_DEFAULT_DACL dacl = { NULL };
+        TOKEN_SOURCE source = { "probe" };
+        NTSTATUS status;
+
+        never.QuadPart = 0x7fffffffffffffffll;
+        attr.SecurityQualityOfService = &qos;
+        status = create(&copy, TOKEN_ALL_ACCESS, &attr, TokenImpersonation, &auth, &never, user, &groups, &privs, &owner,
+                        (TOKEN_PRIMARY_GROUP *)gbuf, &dacl, &source);
+        if (status) printf("made status=0x%lx\n", (DWORD)status);
+        else
+        {
+            use_token("made", copy);
+            CloseHandle(copy);
+        }
+    }
+    CloseHandle(token);
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
     const char *mode = argc > 1 ? argv[1] : "";
@@ -309,6 +396,7 @@ int main(int argc, char **argv)
         printf("\n");
         return 0;
     }
+    if (!strcmp(mode, "tokens") && argc == 2) return tokens();
     if (!strcmp(mode, "keyset") && argc == 3) return keyset(argv[2]);
     if (!strcmp(mode, "impserve") && argc == 4) return impserve(argv[2], atoi(argv[3]));
     if (!strcmp(mode, "impprot") && argc == 4) return impcall(argv[2], argv[3], NULL);

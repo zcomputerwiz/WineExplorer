@@ -55,6 +55,19 @@ experimental entry below names its feature.
 * Test: `dlls/crypt32/tests/protectdata.c` `test_old_wine_format` makes a genuine old blob. Step 1's code opened it (2
   failures of 90 at each width); without the old path it is refused (90 tests, no failures, 64 and 32 bits).
 
+## server: session 0 opens a user's CryptProtectData keys only with a token of that user's session (BXSRV-12 step 2, Wine branch `claude/bxsrv12-step2` b69a6bec, 2026-12-21)
+
+* `server/wex_protect.c` (`peer_of_token`), `server/token.c` (`token_link_session`): session 0 asks a user's own server for a key
+  only when the impersonation token is link-bound, and asks the server of the session the token is bound to, if that is
+  the server of the token's user. Step 1 looked at the token's SID alone. Copies and filtered copies of a session's
+  token keep the binding.
+* Why: a token that session 0 makes for a user without a logon (NtCreateToken, an S4U logon one day) must not open that
+  user's data, as on Windows (`docs/DPAPI_SECRETS.md` 4.10.2). Nothing can make one today: no Wine token has
+  SeCreateTokenPrivilege.
+* Test: suite section `s0_dpapi` (the probe's `tokens` mode): the session's token, a duplicate and a filtered copy work.
+  With the privilege check lifted in a lab build, a token made in session 0 is refused; without this change it opened the
+  user's blob.
+
 ## rpcrt4: RpcServerInqCallAttributesW/A and RpcServerInqBindingHandle (WO-A, Wine branch `claude/rpc-call-attributes` 08c53f94 and dde6169d, 2026-12-12)
 
 * `dlls/rpcrt4/rpc_binding.c`, `rpcrt4.spec`, `include/rpcasync.h`, `include/rpcdce.h`: the two exports were stubs

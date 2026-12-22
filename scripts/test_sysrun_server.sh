@@ -8276,7 +8276,7 @@ if section s0_dpapi; then set +e; ( section_enter
 # NTE_BAD_KEY_STATE, an identification token ERROR_ENCRYPTION_FAILED (protect) and ERROR_ACCESS_DENIED (unprotect).
 for b in 64 32; do
     CC=x86_64-w64-mingw32-gcc; [ $b = 64 ] || CC=i686-w64-mingw32-gcc
-    $CC -O2 -Wall -o "$ROOT/probes/dpapi$b.exe" "$SRC/scripts/bxsrv12-dpapi-probe.c" -lcrypt32 -ladvapi32 ||
+    $CC -O2 -Wall -o "$ROOT/probes/dpapi$b.exe" "$SRC/scripts/bxsrv12-dpapi-probe.c" -lcrypt32 -ladvapi32 -lwtsapi32 ||
         fail "s0_dpapi: cannot build the probe ($b)"
 done
 DPD="$M/drive_c/ProgramData/wexdpapi"
@@ -8364,6 +8364,15 @@ dp_expect dpapi_session0_opens_the_users_blob_as_the_user '^unprot=0x0 match=1$'
 dp_expect dpapi_no_quality_of_service_is_impersonation '^unprot=0x0 match=1$' "$(dp_user impunprot WexDpapi none "$U2")"
 dp_expect dpapi_32bit_client_impersonated '^unprot=0x0 match=1$' "$(DPB=32 dp_user impunprot WexDpapi impersonation "$U1")"
 dp_expect dpapi_impersonated_user_cannot_open_systems_blob '^unprot=0x8009000b$' "$(dp_user impunprot WexDpapi impersonation "$SU")"
+# the gate (4.10.2): session 0 opens a user's keys only with a token that came from the user's session or was made for
+# it, copies included. A token it makes itself (NtCreateToken) opens none; no Wine token may make one while the elevation
+# rules are on (0xc0000061), which is as good
+OUT="$(dp_s0 tokens)" || true
+for t in session duplicate filtered; do
+    dp_expect "dpapi_session0_opens_keys_with_the_users_${t}_token" "^$t prot=0x0 unprot=0x0 match=1\$" "$OUT"
+done
+dp_expect dpapi_a_token_without_a_logon_opens_no_keys '^made (status=0xc0000061|prot=0x5 unprot=0x8009000b match=0)$' "$OUT"
+grep '^made' <<<"$OUT"
 # C2: an identification token gets no keys, refused in session 0 before anything is forwarded (Windows: 6000 and 5)
 dp_expect dpapi_identification_cannot_protect '^prot=0x1770$' "$(dp_user impprot WexDpapi identification)"
 dp_expect dpapi_identification_cannot_unprotect '^unprot=0x5$' "$(dp_user impunprot WexDpapi identification "$U1")"
