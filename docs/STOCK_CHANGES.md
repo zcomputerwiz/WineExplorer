@@ -11817,6 +11817,9 @@ request `get_next_active_window` (window, reason). `can_activate_window`, `is_to
   taskbar stayed over a game that raised the resolution and then its window's size (X11, 3 of 3 rounds), and stayed lowered after
   a full-screen window left its monitor. What Windows posts here is not measured. Tests: `x11-fullscreen-taskbar.sh` `ROW=mode`,
   `CASE=fs-monitor` with `OUTPUTS=1` and `2`.
+- `dlls/winex11.drv/event.c`, `X11DRV_Expose`: no `update_window_zorder` request in a virtual desktop (BINT-60). X exposes every window
+  below a full-screen one when the shell's compositor redirects it again, and the server then put them above it; the taskbar's rule
+  walks that order. Without a virtual desktop nothing changes: a window manager may have raised the window.
 - `server/window.c`, `notify_shell_window_destroyed`: when a thread ends without destroying its windows (a program that is killed,
   or one that returns from `main`), the server posts DESTROYED for each window the taskbar lists and FULLSCREENEXIT for each that
   covered its monitor, as Windows 10 does (`minimize-probe.exe --ended`, runs m11 and m12). Without it the taskbar stayed lowered
