@@ -286,7 +286,7 @@ static int keyset(const char *op, DWORD where, const char *name)
 static int credentials(const char *op)
 {
     static WCHAR container[] = L"wex dpapi probe tls", subject[] = L"CN=wex dpapi probe";
-    CRYPT_KEY_PROV_INFO info = { container, NULL, PROV_RSA_FULL, 0, 0, NULL, AT_KEYEXCHANGE };
+    CRYPT_KEY_PROV_INFO info = { container, NULL, PROV_RSA_AES, 0, 0, NULL, AT_KEYEXCHANGE };
     CRYPT_ALGORITHM_IDENTIFIER alg = { (char *)szOID_RSA_SHA256RSA };
     SCHANNEL_CRED cred = { SCHANNEL_CRED_VERSION };
     const CERT_CONTEXT *cert;
@@ -299,8 +299,8 @@ static int credentials(const char *op)
 
     if (!strcmp(op, "make"))
     {
-        CryptAcquireContextW(&prov, container, NULL, PROV_RSA_FULL, CRYPT_DELETEKEYSET);
-        if (!CryptAcquireContextW(&prov, container, NULL, PROV_RSA_FULL, CRYPT_NEWKEYSET) ||
+        CryptAcquireContextW(&prov, container, NULL, PROV_RSA_AES, CRYPT_DELETEKEYSET);
+        if (!CryptAcquireContextW(&prov, container, NULL, PROV_RSA_AES, CRYPT_NEWKEYSET) ||
             !CryptGenKey(prov, AT_KEYEXCHANGE, 2048 << 16, &key))
         {
             printf("FAIL key set 0x%lx\n", GetLastError());
