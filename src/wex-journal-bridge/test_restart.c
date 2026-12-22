@@ -38,7 +38,7 @@ static int check( const char *name, int ok, unsigned int *passed, unsigned int *
 
 static void test_unit_states( unsigned int *passed, unsigned int *failed )
 {
-    static struct unit_state states[UNIT_STATES_MAX];
+    static struct unit_state states[UNIT_STATES_MAX], stopping[UNIT_STATES_MAX];
     struct unit_state *us;
     char name[32];
     unsigned int i;
@@ -89,6 +89,24 @@ static void test_unit_states( unsigned int *passed, unsigned int *failed )
     check( "clear on unknown unit does nothing",
            unit_state_lookup( states, UNIT_STATES_MAX, "never-seen.service", US_FIND ) == NULL,
            passed, failed );
+
+    /* as in the bridge: a full table of units that failed, and a stop in the other one */
+    memset( states, 0, sizeof(states) );
+    memset( stopping, 0, sizeof(stopping) );
+    for (i = 0; i < UNIT_STATES_MAX; i++)
+    {
+        snprintf( name, sizeof(name), "failed-%u.service", i );
+        unit_state_lookup( states, UNIT_STATES_MAX, name, US_EVICT )->failures = 1;
+    }
+    unit_state_set_stopping( stopping, UNIT_STATES_MAX, "new.service" );
+    unit_state_lookup( states, UNIT_STATES_MAX, "new.service", US_EVICT )->failures++;
+    check( "a stop is known while the failure table is full",
+           unit_state_is_stopping( stopping, UNIT_STATES_MAX, "new.service" ), passed, failed );
+    check( "another unit is not stopping",
+           !unit_state_is_stopping( stopping, UNIT_STATES_MAX, "failed-5.service" ), passed, failed );
+    unit_state_clear_stopping( stopping, UNIT_STATES_MAX, "new.service" );
+    check( "Stopped ends it and frees the slot",
+           !unit_state_is_stopping( stopping, UNIT_STATES_MAX, "new.service" ) && !stopping[0].unit[0], passed, failed );
 }
 
 struct test_case
