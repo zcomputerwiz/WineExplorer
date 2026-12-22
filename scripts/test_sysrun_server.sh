@@ -5775,10 +5775,11 @@ msi_s0 sc query wexmsiserver | tr -d '\r' | grep -q RUNNING || { msi_s0 sc query
   for d in "$M/drive_c/windows/Installer"/WexSys*; do [ -d "$d" ] && stat -c '%U %G %a %n' "$d"; done > "$MSW/stat"
   # BXSRV-24: a Windows program of the user that is not elevated, against msi's copy of the package and the program of the
   # impersonated action. Both belong to admins_user since BXSRV-25, and msi keeps handles open on them besides: the
-  # control is a file of the user's own there that nobody has open
+  # control is a file of the user's own there that nobody has open. (The packages that setup cached are older; a handle for
+  # deleting one is given and the deletion refused, BXSRV-30)
   INS="$M/drive_c/windows/Installer"; SPARE="/home/$ADM/wexel/spare.dll"
   cp "$ROOT/probes/msisys_probe32.dll" "$INS/control.dat"; chown "$ADM" "$INS/control.dat"
-  for f in "$INS"/control.dat "$INS"/*.tmp $(find "$INS" -maxdepth 1 -name '*.msi' -user "$ADMINS_USER"); do
+  for f in "$INS"/control.dat "$INS"/*.tmp $(find "$INS" -maxdepth 1 -name '*.msi' -user "$ADMINS_USER" -newer "$MS/machine.msi"); do
       [ -f "$f" ] || continue
       run_as "$ADM" cp "$ROOT/probes/msisys_probe32.dll" "$SPARE"
       echo "${f##*/} $(wine_as "$ADM" "$ROOT/probes/msisys_probe64.exe" tamper "C:\\windows\\Installer\\${f##*/}" "$(winpath "$SPARE")" 2>/dev/null | tr -d '\r')"
