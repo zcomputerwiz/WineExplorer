@@ -11620,3 +11620,41 @@ DISPLAY or WAYLAND_DISPLAY: a window and driver `null`; session 0's account's ow
 (`HKU\S-1-5-18\Software\Wine\Drivers`), `x11`, wins over the default and fails without a display; a user's session
 keeps its own driver). Known limit, not a regression: a session 0 service that renders offscreen with D3D/D2D gets no
 GL context from the null driver (Windows has WARP or the GPU there).
+
+## Session 0 services' logs (2026-11-26, rebased 2026-12-21)
+
+Wine `claude/session0-service-logs-r3` (on batch 1258's Wine 5a46445f; first built on development d4f070ee as
+`claude/session0-service-logs` 1904701c):
+
+- `dlls/ntdll/unix/debug.c` (`open_debug_log`, first in `init_options`): `WINEDEBUGLOG=/absolute/path` in the Unix
+  environment sends the process's debug output (fd 2) to that file, appended, created 0600 by the process's own
+  account, `O_NOFOLLOW`. Unset or relative: nothing changes.
+- `dlls/ntdll/unix/process.c` (`get_debug_log_var`, `spawn_process`): like `WINEDEBUG`, a `WINEDEBUGLOG` in the new
+  process's Windows environment is put into its Unix environment (a child otherwise inherits only the parent's),
+  but only a path under `/var/log/wineexplorer/` with no `..` component: the block is the creator's and the new
+  process may run as another account (the broker, runas), which must not create or append to a file its caller
+  chose. Exact spelling only (a variant is ignored). A block that names no `WINEDEBUGLOG` gives the child none
+  (`unsetenv` in the child), not its creator's Unix one: a session 0 service that starts a process with an
+  account's default block must not have it write into the service's log (from reading the code, not seen; the
+  elevation broker of a user's session has no such log); a block that names one outside the folder still leaves the Unix
+  one, so a user's own setting keeps reaching its own processes. A session launch (B216, `build_session_envp`)
+  never takes the launcher's.
+- `programs/services/services.c` (`service_log_environment`, `service_start_process`): in session 0 each service
+  process gets `WINEDEBUGLOG=/var/log/wineexplorer/services/<name>.log` (name limited to letters, digits, `-`, `_`,
+  `.`; a shared process logs under the name of the service that started it), and services.exe's `WINEDEBUG`
+  is copied into the services' block (`create_service_environment`, so both a service account's own block and the SCM's get it).
+
+WineExplorer side: `wex-session0-services.service` appends the unit's own output (wineboot, services.exe) to
+`/var/log/wineexplorer/session0.log` (root, 0600) and takes a `WINEDEBUG` override from
+`/etc/wineexplorer/session0.env` (passed to `wex-s0-run` as `WINEDEBUG=${WINEDEBUG}`: its environment is `env -i`'s,
+B241, so no other variable of the file reaches session 0). With its output in that file, the unit's own messages
+(`wex-s0-run`, the elevation switch step, the domain state script) are there and not in the journal; and without
+`/var/log/wineexplorer` the unit fails before any of its commands runs (tmpfiles.d makes the folder at every boot).
+`tmpfiles.d/wex-session0.conf` makes `/var/log/wineexplorer` (0755), the log (0600) and `services/` (wexsys, 0700);
+`/etc/logrotate.d/wex-session0` rotates both weekly or at 20 MB (copytruncate). Checked in a VM of the test ISO:
+every session 0 service (lsass, winedevice, wexpolicy, wexmsiserver, wexaccounts, plugplay, eventlog's svchost) had
+its fd 2 on its own file and `WINEDEBUG` from session0.env; user sessions unchanged. Suite: `s0_logs` (a session
+0 service's stderr is its own 0600 file), `c7_debuglog` (`WINEDEBUGLOG=/tmp/...` in the block of a limited
+process, an elevated one and a broker caller creates no file; a child whose block names none has no
+`WINEDEBUGLOG`, while the user's own Unix one still reaches its process). The checks in a VM of the test ISO above
+are from the first build (2026-11-26) and were not repeated after the rebase.
