@@ -31,7 +31,9 @@ WorkingDirectory=/
 Environment=WINEDEBUG=-all
 EnvironmentFile=-/etc/wineexplorer/session0.env
 # what wineboot and services.exe write; each service writes its own file in /var/log/wineexplorer/services
-# (services.exe gives it WINEDEBUGLOG). Root's folder (tmpfiles.d wex-session0.conf), rotated by logrotate.
+# (services.exe gives it WINEDEBUGLOG). Root's folder (tmpfiles.d wex-session0.conf), rotated by logrotate. This
+# unit's own messages go there too, not to the journal; without the folder the unit fails before its first command
+# ("systemd-tmpfiles --create wex-session0.conf" makes it)
 StandardOutput=append:/var/log/wineexplorer/session0.log
 StandardError=inherit
 # wex-session0.service is Type=notify: it is started (After=) only once its socket listens; this check only refuses
