@@ -2659,6 +2659,10 @@ static LRESULT WINAPI shell_traywnd_proc( HWND hwnd, UINT msg, WPARAM wparam, LP
         }
         break;
 
+    case WM_ACTIVATE:
+        if (LOWORD( wparam ) == WA_INACTIVE) startmenu_view_tray_deactivated();
+        break;
+
     case WM_USER + 0:
         update_systray_balloon_position();
         return 0;
