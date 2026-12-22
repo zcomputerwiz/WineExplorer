@@ -3,8 +3,8 @@
 # Files that an elevated program makes belong to Administrators (BXSRV-25)
 
 Status, 2026-12-22: steps 1 and 2 are done (step 2 has the Session 0 reviewer's final GO). Step 3 is built on
-`claude/bxsrv25-step3`, with Q1 (`C:\ProgramData` as on Windows) as commits of its own; its run on an installed disk and the review are
-to come. Steps 4 and 5 are not built. The MSI host's batch (B108) waits for this.
+`claude/bxsrv25-step3`, with Q1 (`C:\ProgramData` as on Windows) as commits of its own; the whole suite, an installed disk with three updates and
+the logons pass (section 12), and it is with the reviewer. Not tested: T10's module tests, T15, real packages. Steps 4 and 5 are not built. The MSI host's batch (B108) waits for this.
 
 ## 1. The problem
 
@@ -404,3 +404,7 @@ in one batch with it.
 - The owner, 2026-12-22, through the Orchestrator: Q1 and BWO-2 as on Windows; behaviour that matches Windows needs no further question.
   Writing T11 showed a gap in step 3: a descriptor set on a folder **after** it was made did not reach what is made in it later
   (`sd_set_inherited_users` was called for files only). Repaired; `c7_owner` now has two users change each other's files there.
+- Step 3, tested on wexgpo2, 2026-12-22: 105 suite sections, 838 checks, no failure. On batch 1258's installed UEFI disk with step 3's server,
+  `ntdll`, launcher, setup, `wexgpstore` and `wex-components`: three updates with restarts (session 0's files, the user's settings and
+  files, a shared document, a folder and a file that an elevated program locked, a user's file in `ProgramData`), the check of the
+  installed machine (18 checks), and the logons (14 phases, X11 and Wayland).
