@@ -1085,7 +1085,6 @@ s0_bootstrap
 # (%USERPROFILE%\AppData\Local\Temp) expands; without it every elevated installer failed with 1627 (batch 1241). The
 # suite runs the real script for its two users, before the first section's snapshot. Its state file is under $ROOT: the
 # default in /run outlives this machine root, and a second run in the same boot would skip a fresh root.
-# WEX_B221_NO_PROFILES=1 leaves the registration out (diagnostics: the broker's fallback then shows in c7_msi).
 register_profiles()
 {
     local u
@@ -1101,8 +1100,7 @@ register_profiles()
         { cat "$ROOT/profiles-registered" >&2 2>/dev/null || true; fail "B221: the two profiles were not registered"; }
     echo "B221: registered the profiles of $ADM and $STD"
 }
-if [ "${WEX_B221_NO_PROFILES:-0}" = 1 ]; then echo "B221: profile registration left out (WEX_B221_NO_PROFILES=1)"
-else register_profiles; fi
+register_profiles
 
 # ---- sections 1 to 6: the launcher and the machine root (group c2; WEX_C3_ONLY=1 leaves them out) --------------
 if section c2_launcher; then set +e; ( section_enter
@@ -5709,70 +5707,100 @@ el_temp_case()   # name expected-TEMP-prefix
     [ "$(el_fact "$EL/out.tc" tmp)" = "$t" ] || { cat "$EL/out.tc" >&2; fail "$name: TMP differs from TEMP"; }
 }
 B221_FALLBACK_LOG='is not an existing folder (is the profile in ProfileList?)'
-if [ "${WEX_B221_NO_PROFILES:-0}" = 1 ]; then
-    el_temp_case c7_msi_unregistered_profile_temp_falls_back 'C:\windows\temp'
-    grep -qF "$B221_FALLBACK_LOG" "$EL/broker.log" || { cat "$EL/broker.log" >&2; fail "the broker did not log the TEMP fallback"; }
-    ok c7_msi_unregistered_profile_temp_falls_back
+# B303: the broker creates no folder of the token's block, and the elevated process runs in the machine root, where
+# the fixture has no C:\users\<requester>\AppData\Local\Temp (nothing provisions it there): TEMP is then the
+# Windows directory's temp. Where the folder exists, TEMP stays the profile's.
+if [ -d "$M/drive_c/users/$ADM/AppData/Local/Temp" ]; then
+    el_temp_case c7_msi_elevated_temp_with_the_profile_registered "C:\\users\\$ADM\\"
+    ! grep -qF "$B221_FALLBACK_LOG" "$EL/broker.log" 2>/dev/null || { cat "$EL/broker.log" >&2; fail "the broker fell back with the profile's temp present"; }
 else
-    # B303: the broker creates no folder of the token's block, and the elevated process runs in the machine root, where
-    # the fixture has no C:\users\<requester>\AppData\Local\Temp (nothing provisions it there): TEMP is then the
-    # Windows directory's temp. Where the folder exists, TEMP stays the profile's.
-    if [ -d "$M/drive_c/users/$ADM/AppData/Local/Temp" ]; then
-        el_temp_case c7_msi_elevated_temp_with_the_profile_registered "C:\\users\\$ADM\\"
-        ! grep -qF "$B221_FALLBACK_LOG" "$EL/broker.log" 2>/dev/null || { cat "$EL/broker.log" >&2; fail "the broker fell back with the profile's temp present"; }
-    else
-        el_temp_case c7_msi_elevated_temp_with_the_profile_registered 'C:\windows\temp'
-        [ "$(el_fact "$EL/out.tc" userprofile)" = "C:\\users\\$ADM" ] || { cat "$EL/out.tc" >&2; fail "USERPROFILE is not the requester's profile"; }
-        [ ! -e "$M/drive_c/users/$ADM/AppData/Local/Temp" ] || fail "B303: the broker created the profile's temp"
-    fi
-    ok c7_msi_elevated_temp_with_the_profile_registered
-    # F3 (the fallback and its log line) runs as WEX_B221_NO_PROFILES=1 in its own suite run: removing the entry
-    # through session 0 in mid-session does not reach the broker: ProfileList is a per-session machine key
-    # (WEX_SESSION_MACHINE_KEYS, wex_session0.h), which the user's server loads only at its start (B302)
-
-    # B303: the user writes TEMP and TMP (HKCU\Environment); the privileged broker creates no folder such a path names
-    # (the server would make it with the user's uid: a folder the user owns inside a protected tree). The values go
-    # into user.reg while the user's server is down (it reads HKCU\Environment only at its start, BSID-3); user.reg is
-    # put back afterwards. A missing folder in system32, and one behind a link in the user's own directory, give the
-    # Windows directory's temp and create nothing; an existing folder of the user's is kept.
-    b303_temp()   # Windows path for TEMP and TMP
-    {
-        local v="${1//\\/\\\\}"
-        el_down "$ADM"
-        V="$v" awk 'BEGIN { v = ENVIRON["V"] }
-            /^\[/ { if (env) { print "\"TEMP\"=\"" v "\""; print "\"TMP\"=\"" v "\"" } env = ($1 == "[Environment]") }
-            env && /^"(TEMP|TMP)"=/ { next }
-            { print }
-            END { if (env) { print "\"TEMP\"=\"" v "\""; print "\"TMP\"=\"" v "\"" } }' \
-            "$ROOT/b303-user.reg" > "/home/$ADM/.wine/user.reg" || fail "B303: cannot write user.reg"
-        grep -c '^\[Environment\]' "/home/$ADM/.wine/user.reg" | grep -qx 1 || fail "B303: user.reg has no [Environment]"
-        el_up "$ADM"
-    }
-    cp -p "/home/$ADM/.wine/user.reg" "$ROOT/b303-user.reg"
-    SYS32="$M/drive_c/windows/system32"
-    rm -rf "$SYS32/wexb303a" "$SYS32/wexb303b"
-    b303_temp 'C:\windows\system32\wexb303a'
-    el_temp_case c7_msi_b303_missing_system32_temp_falls_back 'C:\windows\temp'
-    grep -qF "$B221_FALLBACK_LOG" "$EL/broker.log" || { cat "$EL/broker.log" >&2; fail "B303: the fallback was not logged"; }
-    # the profile's temp is absent in this fixture, so the fallback alone proves nothing: the log must name the set path
-    grep -qF 'TEMP (C:\windows\system32\wexb303a)' "$EL/broker.log" || { cat "$EL/broker.log" >&2; fail "B303: the broker did not see the TEMP that was set"; }
-    [ ! -e "$SYS32/wexb303a" ] || { ls -ld "$SYS32/wexb303a" >&2; fail "B303: the broker created the user's TEMP in system32"; }
-    ok c7_msi_b303_missing_system32_temp_falls_back_and_creates_nothing
-    run_as "$ADM" ln -sfn "$SYS32" "/home/$ADM/wexel/b303link"
-    b303_temp "Z:\\home\\$ADM\\wexel\\b303link\\wexb303b"
-    el_temp_case c7_msi_b303_temp_through_a_link_falls_back 'C:\windows\temp'
-    grep -qF "TEMP (Z:\\home\\$ADM\\wexel\\b303link\\wexb303b)" "$EL/broker.log" || { cat "$EL/broker.log" >&2; fail "B303: the broker did not see the TEMP that was set (link)"; }
-    [ ! -e "$SYS32/wexb303b" ] || { ls -ld "$SYS32/wexb303b" >&2; fail "B303: the broker created a folder through the user's link"; }
-    rm -f "/home/$ADM/wexel/b303link"
-    ok c7_msi_b303_temp_through_a_link_falls_back_and_creates_nothing
-    run_as "$ADM" mkdir -p "/home/$ADM/wexel/b303tmp"
-    b303_temp "Z:\\home\\$ADM\\wexel\\b303tmp"
-    el_temp_case c7_msi_b303_existing_user_temp_is_kept "Z:\\home\\$ADM\\wexel\\b303tmp"
-    ok c7_msi_b303_existing_user_temp_is_kept
-    el_down "$ADM"
-    cp -p "$ROOT/b303-user.reg" "/home/$ADM/.wine/user.reg"
-    el_up "$ADM"
+    el_temp_case c7_msi_elevated_temp_with_the_profile_registered 'C:\windows\temp'
+    [ "$(el_fact "$EL/out.tc" userprofile)" = "C:\\users\\$ADM" ] || { cat "$EL/out.tc" >&2; fail "USERPROFILE is not the requester's profile"; }
+    [ ! -e "$M/drive_c/users/$ADM/AppData/Local/Temp" ] || fail "B303: the broker created the profile's temp"
 fi
+ok c7_msi_elevated_temp_with_the_profile_registered
+# B302: ProfileList is session 0's, so a profile taken away or registered in mid-session counts at once: in the
+# user's own programs, in elevated ones and in the broker's block (B221's F3). The user's Volatile Environment,
+# which can give the block a USERPROFILE too, is cleared for it
+PLSID="$(awk -v n="$ADM" 'NR == 1 { o = ($2 == 2) ? 1 : 0; next }
+    $1 == n && $4 == "active" { print "S-1-5-21-" $(6 + o) "-" $(7 + o) "-" $(8 + o) "-" $(9 + o) }' /etc/wineexplorer/accounts.map)"
+PLKEY="HKLM\\Software\\Microsoft\\Windows NT\\CurrentVersion\\ProfileList\\$PLSID"
+pl_get() { wine_as "$ADM" "C:\\windows\\$1\\reg.exe" query "$PLKEY" /v ProfileImagePath 2>/dev/null | tr -d '\r' | sed -n 's/^ *ProfileImagePath  *REG_[A-Z_]*  *//p'; }
+# a check that fails between the change and the write-back must not leave the profile changed for later sections
+pl_back() { s0_run reg.exe add "$PLKEY" /v ProfileImagePath /t REG_EXPAND_SZ /d "%SystemDrive%\\users\\$ADM" /f >/dev/null 2>&1; }
+trap 'prc=$? pcmd="$BASH_COMMAND"; set +e
+      case "$prc:$pcmd" in 0:*|*:exit*) ;; *) echo "FAIL: section c7_msi ended at a failing command: $pcmd" >&2 ;; esac
+      [ "$prc" = 0 ] || pl_back || echo "B302: the profile of $ADM was not written back" >&2
+      (exit "$prc"); section_dump' EXIT
+s0_services_up
+for d in system32 syswow64; do
+    [ "$(pl_get $d)" = "%SystemDrive%\\users\\$ADM" ] || fail "B302 $d: the registered profile reads as \"$(pl_get $d)\""
+    ! wine_as "$ADM" "C:\\windows\\$d\\reg.exe" add "$PLKEY" /v ProfileImagePath /t REG_EXPAND_SZ /d 'C:\planted' /f >/dev/null 2>&1 ||
+        fail "B302 $d: a limited program wrote ProfileList"
+done
+wine_as "$ADM" reg.exe delete 'HKCU\Volatile Environment' /v USERPROFILE /f >/dev/null 2>&1 || true
+# A profile path that differs from the default: since BSID-1 session 0 names the account, so the broker's block falls
+# back to ProfilesDirectory\<name>, which is the default path; only a different path shows which one it read
+PLALT="%SystemDrive%\\users\\$ADM.b302"
+s0_run reg.exe add "$PLKEY" /v ProfileImagePath /t REG_EXPAND_SZ /d "$PLALT" /f >/dev/null || fail "B302: session 0 did not take the changed profile"
+for d in system32 syswow64; do [ "$(pl_get $d)" = "$PLALT" ] || fail "B302 $d: the profile changed in mid-session is not seen: \"$(pl_get $d)\""; done
+el_temp_case c7_msi_profile_changed_in_mid_session_counts_at_once 'C:\windows\temp'
+[ "$(el_fact "$EL/out.tc" userprofile)" = "C:\\users\\$ADM.b302" ] || { cat "$EL/out.tc" >&2; fail "B302: the broker does not see the profile changed in mid-session"; }
+ok c7_msi_profile_changed_in_mid_session_counts_at_once
+s0_run reg.exe delete "$PLKEY" /v ProfileImagePath /f >/dev/null || fail "B302: session 0 did not remove ProfileImagePath"
+for d in system32 syswow64; do [ -z "$(pl_get $d)" ] || fail "B302 $d: the removed profile is still seen: \"$(pl_get $d)\""; done
+el_temp_case c7_msi_unregistered_profile_temp_falls_back 'C:\windows\temp'
+[ "$(el_fact "$EL/out.tc" userprofile)" = "C:\\users\\$ADM" ] || { cat "$EL/out.tc" >&2; fail "B302: the broker still has the removed profile, not the fallback by name"; }
+grep -qF "$B221_FALLBACK_LOG" "$EL/broker.log" || { cat "$EL/broker.log" >&2; fail "the broker did not log the TEMP fallback"; }
+ok c7_msi_unregistered_profile_temp_falls_back
+s0_run reg.exe add "$PLKEY" /v ProfileImagePath /t REG_EXPAND_SZ /d "%SystemDrive%\\users\\$ADM" /f >/dev/null || fail "B302: session 0 did not take the profile"
+for d in system32 syswow64; do [ "$(pl_get $d)" = "%SystemDrive%\\users\\$ADM" ] || fail "B302 $d: the profile registered in mid-session is not seen"; done
+el_temp_case c7_msi_profile_registered_in_mid_session_counts_at_once 'C:\'
+[ "$(el_fact "$EL/out.tc" userprofile)" = "C:\\users\\$ADM" ] || { cat "$EL/out.tc" >&2; fail "B302: the broker does not see the profile registered in mid-session"; }
+ok c7_msi_profile_registered_in_mid_session_counts_at_once
+
+# B303: the user writes TEMP and TMP (HKCU\Environment); the privileged broker creates no folder such a path names
+# (the server would make it with the user's uid: a folder the user owns inside a protected tree). The values go
+# into user.reg while the user's server is down (it reads HKCU\Environment only at its start, BSID-3); user.reg is
+# put back afterwards. A missing folder in system32, and one behind a link in the user's own directory, give the
+# Windows directory's temp and create nothing; an existing folder of the user's is kept.
+b303_temp()   # Windows path for TEMP and TMP
+{
+    local v="${1//\\/\\\\}"
+    el_down "$ADM"
+    V="$v" awk 'BEGIN { v = ENVIRON["V"] }
+        /^\[/ { if (env) { print "\"TEMP\"=\"" v "\""; print "\"TMP\"=\"" v "\"" } env = ($1 == "[Environment]") }
+        env && /^"(TEMP|TMP)"=/ { next }
+        { print }
+        END { if (env) { print "\"TEMP\"=\"" v "\""; print "\"TMP\"=\"" v "\"" } }' \
+        "$ROOT/b303-user.reg" > "/home/$ADM/.wine/user.reg" || fail "B303: cannot write user.reg"
+    grep -c '^\[Environment\]' "/home/$ADM/.wine/user.reg" | grep -qx 1 || fail "B303: user.reg has no [Environment]"
+    el_up "$ADM"
+}
+cp -p "/home/$ADM/.wine/user.reg" "$ROOT/b303-user.reg"
+SYS32="$M/drive_c/windows/system32"
+rm -rf "$SYS32/wexb303a" "$SYS32/wexb303b"
+b303_temp 'C:\windows\system32\wexb303a'
+el_temp_case c7_msi_b303_missing_system32_temp_falls_back 'C:\windows\temp'
+grep -qF "$B221_FALLBACK_LOG" "$EL/broker.log" || { cat "$EL/broker.log" >&2; fail "B303: the fallback was not logged"; }
+# the profile's temp is absent in this fixture, so the fallback alone proves nothing: the log must name the set path
+grep -qF 'TEMP (C:\windows\system32\wexb303a)' "$EL/broker.log" || { cat "$EL/broker.log" >&2; fail "B303: the broker did not see the TEMP that was set"; }
+[ ! -e "$SYS32/wexb303a" ] || { ls -ld "$SYS32/wexb303a" >&2; fail "B303: the broker created the user's TEMP in system32"; }
+ok c7_msi_b303_missing_system32_temp_falls_back_and_creates_nothing
+run_as "$ADM" ln -sfn "$SYS32" "/home/$ADM/wexel/b303link"
+b303_temp "Z:\\home\\$ADM\\wexel\\b303link\\wexb303b"
+el_temp_case c7_msi_b303_temp_through_a_link_falls_back 'C:\windows\temp'
+grep -qF "TEMP (Z:\\home\\$ADM\\wexel\\b303link\\wexb303b)" "$EL/broker.log" || { cat "$EL/broker.log" >&2; fail "B303: the broker did not see the TEMP that was set (link)"; }
+[ ! -e "$SYS32/wexb303b" ] || { ls -ld "$SYS32/wexb303b" >&2; fail "B303: the broker created a folder through the user's link"; }
+rm -f "/home/$ADM/wexel/b303link"
+ok c7_msi_b303_temp_through_a_link_falls_back_and_creates_nothing
+run_as "$ADM" mkdir -p "/home/$ADM/wexel/b303tmp"
+b303_temp "Z:\\home\\$ADM\\wexel\\b303tmp"
+el_temp_case c7_msi_b303_existing_user_temp_is_kept "Z:\\home\\$ADM\\wexel\\b303tmp"
+ok c7_msi_b303_existing_user_temp_is_kept
+el_down "$ADM"
+cp -p "$ROOT/b303-user.reg" "/home/$ADM/.wine/user.reg"
+el_up "$ADM"
 el_down "$ADM"
 true; ); section_leave $?; fi
 
@@ -11249,6 +11277,26 @@ OUT="$(dom_probe "$STD" 64 env USERDOMAIN)"; grep -q '^env=.' <<<"$OUT" && ! gre
 OUT="$(s0_wine "$ROOT/probes/tierprobe64.exe" env USERDOMAIN | tr -d '\r')"
 grep -q '^env=.' <<<"$OUT" && ! grep -q '^env=error' <<<"$OUT" && ! grep -qi 'NT AUTHORITY' <<<"$OUT" && ! grep -q 'WEXLAB' <<<"$OUT" ||
     { echo "$OUT" >&2; fail "domain: USERDOMAIN of SYSTEM in session 0"; }
+# B302: since ProfileList is session 0's alone, a domain account's entry comes only from the PAM step's call of
+# wex-register-profiles.sh with PAM_USER (DOMAIN\user; test_accounts_map.sh checks that call). The real script, with
+# the name as PAM gives it, then the entry in the account's own server at both widths, while that server runs
+DPL="HKLM\\Software\\Microsoft\\Windows NT\\CurrentVersion\\ProfileList\\S-1-5-21-111-222-333-500"
+# left as found: an entry made before this case is registered again at its end, so later cases do not run on the
+# by-name fallback unnoticed
+DPL_HAD=0; s0_run reg.exe query "$DPL" /v ProfileImagePath >/dev/null 2>&1 && DPL_HAD=1
+s0_run reg.exe delete "$DPL" /f >/dev/null 2>&1 || true
+rm -f "$ROOT/profiles-registered-dom"
+WEX_MACHINE_ROOT="$M" WEX_S0_RUN="$S0RUNBIN" WINE="$BUILD/wine" WEX_REGISTERED_STATE="$ROOT/profiles-registered-dom" \
+    bash "$SRC/scripts/wex-register-profiles.sh" "WEXLAB\\$DOM" || fail "B302: wex-register-profiles WEXLAB\\$DOM"
+grep -qx "S-1-5-21-111-222-333-500 $DOM" "$ROOT/profiles-registered-dom" ||
+    { cat "$ROOT/profiles-registered-dom" >&2 2>/dev/null || true; fail "B302: the domain account's profile was not registered"; }
+for d in system32 syswow64; do
+    OUT="$(wine_as "$DOM" "C:\\windows\\$d\\reg.exe" query "$DPL" /v ProfileImagePath 2>/dev/null | tr -d '\r')"
+    grep -qiE "ProfileImagePath +REG_EXPAND_SZ +%SystemDrive%.users.$DOM\$" <<<"$OUT" ||
+        { echo "$OUT" >&2; fail "B302 $d: the domain account's ProfileList entry is not seen in its own server"; }
+done
+[ "$DPL_HAD" = 1 ] || s0_run reg.exe delete "$DPL" /f >/dev/null 2>&1 || true
+ok dom_logon_profile_registered_by_the_logon_step_is_seen_at_both_widths
 # group_attrs PREFIX SID: the attributes (hex) of SID in the probe output's PREFIX= lines (group or linkedgroup)
 group_attrs() { sed -n "s/^$1=$2 attrs=//p" <<<"$OUT"; }
 # deny_only HEX: SE_GROUP_USE_FOR_DENY_ONLY (0x10) set, SE_GROUP_ENABLED (0x4) clear; enabled HEX: 0x4 set, 0x10 clear
