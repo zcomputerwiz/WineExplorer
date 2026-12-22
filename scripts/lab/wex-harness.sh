@@ -324,7 +324,9 @@ if want appsvc; then
     ok() { echo "$1 rc=$2"; [ "$2" = 0 ] || echo "$1 (status $2)" >> "$rcs"; }
     ( unset WAYLAND_DISPLAY XDG_RUNTIME_DIR
       bash "$R/tests/uwp/appservice/broker/build-brokertest.sh" "$D/wine" "$X/bout" > "$X/broker-build.log" 2>&1; ok "brokertest build" $?
-      xvfb-run -a bash "$R/tests/uwp/appservice/broker/run-broker.sh" $B "$X/bout" "$X/broker-run" > "$X/broker.log" 2>&1; ok brokertest $?
+      # the broker's warnings are kept with every run (BXAML-65: a failed check without them could not be explained);
+      # they go to the test's log and so into summary.txt
+      WINEDEBUG=warn+appsvcbroker xvfb-run -a bash "$R/tests/uwp/appservice/broker/run-broker.sh" $B "$X/bout" "$X/broker-run" > "$X/broker.log" 2>&1; ok brokertest $?
       grep -a -E 'FAIL|overall=' "$X/broker-run/summary.txt" 2>/dev/null | head -12 | cut -c1-200
       bash "$R/tests/uwp/appservice/client/build-clienttest.sh" "$D/wine" $B "$X/cout" > "$X/client-build.log" 2>&1; ok "clienttest build" $?
       xvfb-run -a bash "$R/tests/uwp/appservice/client/run-client.sh" $B "$X/cout" "$X/client-run" > "$X/client.log" 2>&1; ok clienttest $?
