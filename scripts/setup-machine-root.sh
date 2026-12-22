@@ -515,6 +515,10 @@ fi
 # only warns.
 # The shared document folders (Shared Documents, Music, Video and Pictures of Windows XP) are every user's to
 # write, and a user's files there are that user's to delete: world-writable with the sticky bit, like /tmp.
+# C:\ProgramData is open in the same way, as on Windows (BWO-2): every user's programs may add files and folders, and
+# only their maker or an elevated program removes them. The server makes an elevated program's folders in it alike, unless
+# they get a descriptor. So what everybody trusts there lies in a folder that is made here, before any user can take
+# its name, and that is closed: Microsoft and WineExplorer (ensure_common_shell_dirs).
 # C:\users\Public itself and the common desktop and favourites stay machine state, as on XP, where only
 # administrators change what every user sees. The folders' XP names are set here (desktop.ini, created only where none
 # exists, never through a link), because a user's shell cannot be relied on to write them at first logon (they are
@@ -570,6 +574,7 @@ HIVES = ('system.reg', 'userdef.reg', 'user.reg')
 TREES = ('drive_c', 'pe_section_cache')
 SHARED = {'drive_c/users/Public/' + name: rid for name, rid in
           (('Documents', 21785), ('Music', 29059), ('Videos', 29060), ('Pictures', 29061))}
+OPEN = set(SHARED) | {'drive_c/ProgramData'}     # every user adds, only an entry's owner removes: 1777
 ACCESS, DEFAULT = 'system.posix_acl_access', 'system.posix_acl_default'
 UNDEFINED = 0xFFFFFFFF
 acl_ok = True
@@ -632,6 +637,8 @@ def in_tree(st, dirfd, name, rel):
         return False                    # an elevated program's, or an earlier pass's: the mode is what somebody chose
     if S0UID and st.st_uid == S0UID and (private or (rel + '/').startswith('drive_c/windows/system32/config/')):
         return None                     # session 0's own, with its stored descriptor
+    if S0UID and st.st_uid == S0UID and stat.S_ISDIR(st.st_mode) and st.st_mode & 0o1002 == 0o1002:
+        return False                    # a service's folder in ProgramData: open to users, and stays so
     if st.st_uid == 0:
         return True                     # setup's own, whatever root's umask was
     if st.st_uid not in (0, S0UID):     # a desktop user's
@@ -674,7 +681,7 @@ def fix(dirfd, name, rel, kind):
             return
         owner = 0
         if kind in ('dir', 'file'):
-            standard = True if rel in SHARED else in_tree(st, dirfd, name, rel)
+            standard = True if rel in OPEN else in_tree(st, dirfd, name, rel)
             if standard is None:
                 return
             owner = ADMINS
@@ -687,7 +694,7 @@ def fix(dirfd, name, rel, kind):
         elif kind == 'private' and S0UID and st.st_uid == S0UID:
             owner = S0UID
         if directory:
-            mode = 0o1777 if rel in SHARED else 0o2775
+            mode = 0o1777 if rel in OPEN else 0o2775
             named = 7
         elif kind == 'hive':
             # no access for others: a user reads the machine's registry through the servers, which check it
@@ -763,7 +770,7 @@ for name in sorted(os.listdir(rootfd)):
         for dirpath, dirnames, filenames, dirfd in os.fwalk(name, dir_fd=rootfd):
             rel = os.path.normpath(dirpath)
             fix(dirfd, '.', rel, 'dir' if full else 'chown')
-            if full and rel not in SHARED and os.fstat(dirfd).st_uid not in (0, ADMINS, S0UID):
+            if full and rel not in OPEN and os.fstat(dirfd).st_uid not in (0, ADMINS, S0UID):
                 dirnames[:] = []    # a user's own folder in an open one: not entered
                 continue
             if full and rel in SHARED:

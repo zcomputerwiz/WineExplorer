@@ -11584,7 +11584,11 @@ Design: `docs/ELEVATED_FILE_OWNERSHIP.md`. No file of stock Wine changes in step
   - `server/file.c`: `sysrun_fchmod` acts as the owner and never sets a setuid bit, nor a setgid bit on a file; `create_file`
     gives a new entry the whole mode of its descriptor, which the parent's default ACL had cut; `sd_system_group_mode`: ACEs for
     Users, Authenticated Users, Interactive and Everyone give the others' bits; `sd_set_inherited_users`: what is made
-    later in such a folder, through its default ACL.
+    later in such a folder, through its default ACL (also from `dir_set_sd_mode` in `server/change.c`).
+  - `server/file.c` (`create_file`), Q1 and BWO-2: a folder that an elevated program or a service makes without a descriptor in a
+    sticky folder of the machine root that every user may write (`C:\ProgramData`) becomes such a folder too. A descriptor given at
+    the creation counts in such folders as in the others. `sysrun_open`: another user's file there opens for reading with
+    `OPEN_ALWAYS`, which `fs.protected_regular` refuses.
   - `server/protocol.def`, `set_owned_file_info` (new), and `dlls/ntdll/unix/file.c` (`NtSetInformationFile`,
     `FileBasicInformation`): times and attributes of such a file, asked of the server after `EPERM`, for elevated programs only.
   - `dlls/ntdll/unix/file.c` (`check_cow_break_symlink`, `create_cow_file`): the copy that replaces a linked DLL of Wine's is

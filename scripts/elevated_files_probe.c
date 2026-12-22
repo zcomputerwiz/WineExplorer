@@ -13,6 +13,7 @@
  *   use DIR                an elevated program later, also another administrator's: everything on what install made
  *   attack DIR             a limited program: everything it must not be able to do
  *   shared DIR NAME OTHER  a user in the folder that install opened to Users: makes NAME, changes OTHER
+ *   read_always DIR NAME   opens a file for reading that would be made if it were not there
  *   clean DIR NAME         an elevated uninstall in a sticky folder: opens and removes a user's file
  *   many DIR N             makes N files
  *   move FROM TO           moves a file
@@ -212,6 +213,8 @@ int main( int argc, char **argv )
         say( "make", put( in( argv[3] ), "mine", CREATE_NEW, NULL ));
         say( "change_other", put( in( argv[4] ), "+", OPEN_EXISTING, NULL ));
     }
+    else if (!strcmp( argv[1], "read_always" ) && argc == 4)
+        say( "read_always", opened( CreateFileA( in( argv[3] ), GENERIC_READ, 7, NULL, OPEN_ALWAYS, 0, NULL )));
     else if (!strcmp( argv[1], "clean" ) && argc == 4)
     {
         say( "open_always", put( in( argv[3] ), "+", OPEN_ALWAYS, NULL ));

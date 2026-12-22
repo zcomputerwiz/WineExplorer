@@ -277,7 +277,7 @@ Q1's proposal (anyone adds, only the owner removes) is what Windows does.
 | Case | Windows | Here afterwards |
 |---|---|---|
 | A program rewrites its own files in Program Files without elevation | refused (UAC virtualisation is a separate question) | refused; works today for whoever installed it |
-| An installed program writes to its folder in `C:\ProgramData` without elevation | Users may add files to such folders, and own what they add | **refused, where it works today for the installer's user: question Q1** |
+| An installed program writes to its folder in `C:\ProgramData` without elevation | Users may add files to such folders, and own what they add | the same: every user adds and owns what they add (Q1). In a folder that a limited program made there, only its maker |
 | A folder that the installer lets Users write | every user may | every user may (C3); today only the user who installed it |
 | An elevated program's descriptor for one named user | works | a POSIX ACL entry, or dropped with a warning (C3) |
 | Uninstall, repair, update by any administrator, elevated | works | works, through the group, and as `wexadmins` for locked files |
@@ -288,15 +288,21 @@ Q1's proposal (anyone adds, only the owner removes) is what Windows does.
 | Disk quotas, backups by user | n/a | installed programs no longer count for, or are found under, the user who installed them |
 | Places in the server that look at a file's Linux owner | n/a | `open_for_owner` (`fd.c:2041`) and `file_owner_rights`: the user is no longer the owner, as wanted; C2 adds the elevated case. `stored_sd.c` acts in session 0 only. `e1s_profile.c` and `wex_profile_storage.c` are about profiles, which stay the user's. Outside the server: C7b |
 
-**Q1, `C:\ProgramData`, for the owner, together with BWO-2.** By the rule, what an elevated program makes there is `wexadmins`', and what a
-user's program makes is the user's: as on Windows. What is open is who may add files:
-- in a folder that an elevated program makes there without a descriptor of its own: proposal mode 1777. Everyone may add
-  files, and only a file's owner (or an elevated program, C4) removes it, which is what Windows does (measured, section 4);
-- in `ProgramData` itself: `2775` from `setup-machine-root.sh` (read, not measured), so a limited program cannot add to it at all.
-  On Windows it can (measured). That is BWO-2, which waits for the owner. The two should be one answer.
+**Q1, `C:\ProgramData`, and BWO-2: as on Windows** (the owner, 2026-12-22). By the rule, what an elevated program makes there is
+`wexadmins`', and what a user's program makes is the user's. Who may add files:
+- `ProgramData` itself is mode 1777, set by `setup-machine-root.sh`: every user adds files and folders, and only their maker or an
+  elevated program (C4) removes them. It was 2775, so a limited program could not add to it at all (BWO-2).
+- **A folder that an elevated program or a service makes there** without a descriptor of its own becomes 1777 too, by the server
+  (`create_file`). The rule: the folder it goes into is the machine's, sticky, and every user may write it. So it reaches folders
+  inside such a folder, and the shared document folders. A folder in a closed one stays closed, as an inherited descriptor
+  would have it: a program's folder in the common Start Menu never opens.
+- With a descriptor, the descriptor decides (C3).
+- **A folder that a user's program makes there stays closed to other users**; on Windows they may add to it. The reason: only the
+  folder's owner may remove others' files in a sticky folder, and that would be the user. An elevated program, which here is no
+  root, could then not clean up. As it is, it removes everything through the group.
+- **Opening another user's file there with `OPEN_ALWAYS`, to read:** Linux refuses it in a sticky folder (`fs.protected_regular`). The
+  server opens it again without `O_CREAT`; for reading only.
 
-- **Which folders become open:** `ProgramData` itself, and a folder made without a descriptor of its own **in an open folder**. A folder in a
-  closed one stays closed, as an inherited descriptor would have it: so a program's folder in the common Start Menu never opens.
 - **Planting** (the Orchestrator's note): whoever makes a name in an open folder first owns it, as on Windows. So everything of ours has
   to lie in a folder that setup makes in advance and keeps closed. That is `ProgramData\Microsoft` and `ProgramData\WineExplorer`; setup
   makes both today (`ensure_common_shell_dirs`), 2775, and they stay so. By reading (a search for the folder's name and its CSIDL in
@@ -311,7 +317,7 @@ user's program makes is the user's: as on Windows. What is open is who may add f
   | Office (ClickToRun, its licensing store), Edge's updater | `Microsoft\...`, made by their own installers | in a closed folder |
 
   An installer or service of somebody else that makes its folder directly in `ProgramData` is exposed, as on Windows.
-- `wex-components.py` (`machine_open_dir`) refuses a folder that others may write: it must accept `ProgramData` itself when that is sticky.
+- `wex-components.py` (`machine_open_dir`) refused a folder that others may write; it accepts a sticky one, which `ProgramData` is.
 
 ## 8. Files already installed
 
@@ -328,7 +334,7 @@ Fresh installs are enough, by the owner's decision of 2026-12-21. A repair is ea
    exec, and a server with the system group but without the account ends with a message.
 3. Creation (section 2), the SID mapping, C1 to C5, C7, the log of N1. These belong together: creation alone would break
    installers.
-4. N1 and Q1 as decided.
+4. N1 as decided. (Q1 is built with step 3, as a commit of its own.)
 5. The full suite, an image, and real installers: Edge, Office, an NSIS, an Inno and a WiX one, each installed, updated, repaired and
    removed.
 
@@ -352,7 +358,9 @@ in one batch with it.
 - **T8,** session 0 refuses a server without the saved uid; a program started by the server has none.
 - **T9,** the time for 20,000 files, before and after.
 - **T10,** plain Wine and `WEX_ELEVATION=0`: unchanged.
-- **T11,** `C:\ProgramData` as Q1 is decided.
+- **T11,** `C:\ProgramData`: a standard user makes files and folders in it and in an elevated program's folder; a limited program
+  of another user reads them and can neither change nor remove them, nor what the elevated program made; it cannot make anything in
+  `Microsoft` and `WineExplorer`; an elevated program removes all of it. After setup's next pass the modes and owners are the same.
 - **T12,** a folder where an installer gives Users write access: the user who installed it and a second user add files and change each other's.
 - **T13,** a limited program with a `FILE_WRITE_ATTRIBUTES` handle on an installed file: times and read-only refused.
 - **T14,** an elevated uninstall removes a user's file from a sticky folder; an elevated `OPEN_ALWAYS` on a user's file there.
@@ -391,3 +399,6 @@ in one batch with it.
 - Orchestrator, 2026-12-22: to be built first of all, and the MSI host's batch waits. After the measurement on Windows: N1 as the
   reviewer has it (log first). Q1 goes to the owner with BWO-2, with the recommendation "as on Windows"; steps 2 and 3 do not wait for it.
   Two notes: planting in `ProgramData` (Q1), and whether Setup's copy keeps the capability (C8).
+- The owner, 2026-12-22, through the Orchestrator: Q1 and BWO-2 as on Windows; behaviour that matches Windows needs no further question.
+  Writing T11 showed a gap in step 3: a descriptor set on a folder **after** it was made did not reach what is made in it later
+  (`sd_set_inherited_users` was called for files only). Repaired; `c7_owner` now has two users change each other's files there.

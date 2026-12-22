@@ -5854,7 +5854,7 @@ for a in 64:x86_64 32:i686; do
     "${a#*:}-w64-mingw32-gcc" -O2 -Wall -o "$ROOT/probes/ownprobe${a%:*}.exe" "$SRC/scripts/elevated_files_probe.c" -ladvapi32 || fail "cannot build the probe"
 done
 chmod 0755 "$ROOT"/probes/ownprobe*.exe
-OWN="$ROOT/own"; rm -rf "$OWN"; install -d -m 1777 "$OWN"; PD="$M/drive_c/ProgramData"
+OWN="$ROOT/own"; rm -rf "$OWN"; install -d -m 1777 "$OWN"; PD="$M/drive_c/windows"
 ids() { stat -c '%U:%G:%a' "$1" 2>&1; }
 want_ids() { [ "$(ids "$1")" = "$2" ] || { ls -laR "$PD"/WexOwner* >&2; fail "$3: $1 is $(ids "$1"), want $2"; }; }
 el_own()   # el_own NAME USER ARCH ARGS...: the probe elevated; its lines in $OWN/NAME.txt
@@ -5870,7 +5870,7 @@ all_are()   # all_are NAME ERROR: every step of a run ended with this error, and
 }
 rm -rf "$PD"/WexOwner*
 for a in 64 32; do
-    W="C:\\ProgramData\\WexOwner$a"; L="$PD/WexOwner$a"
+    W="C:\\windows\\WexOwner$a"; L="$PD/WexOwner$a"
     el_up "$ADM"
     el_own install$a "$ADM" $a install "$W" "Z:\\home\\$ADM\\wexel\\own$a.txt"
     all_are install$a 0
@@ -5893,10 +5893,11 @@ for a in 64 32; do
     ! run_as "$ADM" sh -c "rm -f '$L/app.txt' || mv '$L/app.txt' '$L/x'" 2>/dev/null; [ "$(cat "$L/app.txt")" = app ] || fail "app.txt changed"
     if [ "$a" = 64 ]; then   # BXSRV-30, for the row only: the same answer on a file of setup's?
         install -m 0664 -o root -g "$GRP" /dev/null "$PD/WexOwnerSetup.txt"
-        echo "a limited delete of setup's file: exit $(wine_as "$ADM" cmd.exe /c 'del C:\\ProgramData\\WexOwnerSetup.txt' >"$OWN/del" 2>/dev/null; echo $?), output '$(tr -d '\r\n' < "$OWN/del")', the file is $([ -e "$PD/WexOwnerSetup.txt" ] && echo there || echo gone)"
+        echo "a limited delete of setup's file: exit $(wine_as "$ADM" cmd.exe /c 'del C:\\windows\\WexOwnerSetup.txt' >"$OWN/del" 2>/dev/null; echo $?), output '$(tr -d '\r\n' < "$OWN/del")', the file is $([ -e "$PD/WexOwnerSetup.txt" ] && echo there || echo gone)"
     fi
     ok c7_owner_the_users_other_programs_cannot_change_it_$a
     lim_own shared1$a "$ADM" $a shared "$W\\open" "adm.txt" admin.txt; all_are shared1$a 0
+    lim_own shared4$a "$ADM" $a shared "$W\\open2" "adm.txt" ../open/admin.txt; all_are shared4$a 0
     el_own use$a "$ADM" $a use "$W"; all_are use$a 0
     want_ids "$L/app.txt" "$ADMINS_USER:$GRP:664" use; want_ids "$L/locked/key.txt" "$ADMINS_USER:$GRP:770" use
     ok c7_owner_elevated_programs_change_it_times_and_attributes_too_$a
@@ -5906,7 +5907,7 @@ for a in 64 32; do
     # a folder that the installer opened to Users: every user makes files, and changes the others'
     el_up "$STD"
     lim_own shared2$a "$STD" $a shared "$W\\open" "std.txt" adm.txt; all_are shared2$a 0
-    lim_own shared3$a "$STD" $a shared "$W\\open2" "std.txt" ../open/admin.txt; all_are shared3$a 0
+    lim_own shared3$a "$STD" $a shared "$W\\open2" "std.txt" adm.txt; all_are shared3$a 0   # the DACL came after the folder
     lim_own attack_std$a "$STD" $a attack "$W"; all_are attack_std$a 5
     [ "$(stat -c %U "$L/open/std.txt")" = "$STD" ] || fail "a user's file in an open folder is $(ids "$L/open/std.txt")"
     as_wine "$STD" cmd.exe /c "echo letter> C:\\users\\Public\\Documents\\wexletter$a.txt" >/dev/null
@@ -5946,10 +5947,35 @@ print(dict(seen))
 EOF
 python3 -I "$ROOT/watch_owner.py" "$PD/WexOwnerMany" 1000 > "$OWN/watch" & WATCH=$!
 for i in $(seq 50); do grep -q ready "$OWN/watch" && break; sleep 0.1; done
-el_own many "$ADM" 64 many 'C:\ProgramData\WexOwnerMany' 1000; all_are many 0
+el_own many "$ADM" 64 many 'C:\windows\WexOwnerMany' 1000; all_are many 0
 wait "$WATCH"; grep -qx "{$ADMINS_UID: 1000}" "$OWN/watch" || { cat "$OWN/watch" >&2; fail "a new file had another owner than $ADMINS_UID"; }
 echo "1000 files: $(grep many_ms "$OWN/many")"
 ok c7_owner_never_the_users_for_a_moment
+# C:\ProgramData as on Windows (T11, BWO-2): every user adds, also in a folder that an elevated program made there without a
+# descriptor; only the maker or an elevated program removes. The folders that everybody trusts are closed.
+OP="$M/drive_c/ProgramData"; rm -rf "$OP"/WexOpen*; el_up "$STD"
+want_ids "$OP" "$ADMINS_USER:$GRP:1777" ProgramData
+el_cmd c7_owner_pd_make "$ADM" 'mkdir C:\ProgramData\WexOpen & echo admin> C:\ProgramData\WexOpen\admin.txt & mkdir C:\ProgramData\Microsoft\WexOpen'
+want_ids "$OP/WexOpen" "$ADMINS_USER:$GRP:1777" "an elevated program's folder"; want_ids "$OP/WexOpen/admin.txt" "$ADMINS_USER:$GRP:664" "its file"
+want_ids "$OP/Microsoft/WexOpen" "$ADMINS_USER:$GRP:2775" "a folder in a closed one"
+as_wine "$STD" cmd.exe /c 'mkdir C:\ProgramData\WexOpenStd & echo std> C:\ProgramData\WexOpenStd\own.txt & echo std> C:\ProgramData\WexOpen\std.txt & mkdir C:\ProgramData\WexOpen\std & echo std> C:\ProgramData\WexOpen\std\in.txt' >/dev/null
+for f in WexOpenStd WexOpenStd/own.txt WexOpen/std.txt WexOpen/std WexOpen/std/in.txt; do
+    [ "$(stat -c %U "$OP/$f" 2>&1)" = "$STD" ] || fail "a standard user could not make $f in ProgramData: $(ids "$OP/$f")"
+done
+ok c7_owner_programdata_every_user_adds
+for b in 64 32; do   # the administrator's limited programs: reading works, changing and removing others' things does not
+    lim_own pd_read$b "$ADM" $b read_always 'C:\ProgramData\WexOpen' std.txt; all_are pd_read$b 0
+    as_wine "$ADM" cmd.exe /c 'del C:\ProgramData\WexOpen\std.txt & del C:\ProgramData\WexOpen\admin.txt & echo bad>> C:\ProgramData\WexOpen\admin.txt & echo bad>> C:\ProgramData\WexOpen\std.txt & ren C:\ProgramData\WexOpen gone & ren C:\ProgramData\WexOpenStd gone & mkdir C:\ProgramData\Microsoft\WexOpenBad & mkdir C:\ProgramData\WineExplorer\WexOpenBad & mkdir C:\ProgramData\Microsoft\WexOpen\bad' >/dev/null
+    [ "$(tr -d '\r\n' < "$OP/WexOpen/admin.txt")" = admin ] && [ "$(tr -d '\r\n' < "$OP/WexOpen/std.txt")" = std ] && [ -d "$OP/WexOpenStd" ] ||
+        fail "a limited program changed another's things in ProgramData"
+    [ ! -e "$OP/Microsoft/WexOpenBad" ] && [ ! -e "$OP/WineExplorer/WexOpenBad" ] && [ ! -e "$OP/Microsoft/WexOpen/bad" ] ||
+        fail "a limited program made a folder in a closed one"
+done
+ok c7_owner_programdata_only_the_maker_changes_and_trusted_folders_are_closed
+el_cmd c7_owner_pd_clean "$ADM" 'rd /s /q C:\ProgramData\WexOpen & rd /s /q C:\ProgramData\WexOpenStd & rd /s /q C:\ProgramData\Microsoft\WexOpen'
+[ ! -e "$OP/WexOpen" ] && [ ! -e "$OP/WexOpenStd" ] && [ ! -e "$OP/Microsoft/WexOpen" ] || { ls -laR "$OP"/WexOpen* >&2; fail "an elevated program could not clean up ProgramData"; }
+el_down "$STD"
+ok c7_owner_programdata_an_elevated_program_cleans_up
 # a DLL of Wine's in system32, a link to the installed one, replaced by an elevated program (copy-on-write, C6a)
 COWT="$(find "$BUILD/dlls/version" -name version.dll -path '*x86_64*' | head -1)"; [ -n "$COWT" ] || fail "no DLL to link to"
 ln -sfn "$COWT" "$M/drive_c/windows/system32/wexcow.dll"; COWSUM="$(sha256sum < "$COWT")"

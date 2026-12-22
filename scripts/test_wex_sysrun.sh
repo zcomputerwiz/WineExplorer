@@ -578,6 +578,8 @@ own() { stat -c '%U:%G:%a' "$1"; }
 is() { [ "$(own "$1")" = "$2" ] || fail "$3: $1 is $(own "$1"), want $2"; }
 for d in "$C" "$C/windows" "$C/windows/system32"; do is "$d" "$ADMU:$GRP:2775" "first setup"; done
 is "$S/m" "root:$GRP:2775" "first setup"; is "$PUB" "$ADMU:$GRP:1777" "first setup"
+PRD="$C/ProgramData"; is "$PRD" "$ADMU:$GRP:1777" "first setup"      # open to users (BWO-2), our own folders in it closed
+is "$PRD/Microsoft" "$ADMU:$GRP:2775" "first setup"; is "$PRD/WineExplorer/appx-catalog" "$ADMU:$GRP:2775" "first setup"
 mkdir -p "$C/Program Files/App"
 put() { install -m "$1" -o "$2" -g "$3" /dev/null "$4"; }
 folder() { install -d -m "$1" -o "$2" -g "$3" "$4"; }
@@ -586,6 +588,8 @@ put 0660 "$ADMU" "$GRP" "$C/Program Files/App/admins.dat"; put 4775 "$ADMU" "$GR
 folder 2777 "$ADMU" "$GRP" "$C/Program Files/App/open"; put 0664 "$USR2" "$GRP" "$C/Program Files/App/open/users.txt"
 folder 0700 "$USR2" "$GRP" "$C/Program Files/App/open/private"; put 0600 "$USR2" "$USR_GID" "$C/Program Files/App/open/private/note"
 put 0644 "$USR2" "$USR_GID" "$PUB/letter.txt"; folder 0755 "$USR2" "$USR_GID" "$PUB/album"; put 0644 "$USR2" "$USR_GID" "$PUB/album/picture"
+folder 1777 "$ADMU" "$GRP" "$PRD/App"; folder 0755 "$USR2" "$USR_GID" "$PRD/App/mine"; put 0644 "$USR2" "$USR_GID" "$PRD/App/mine/state"
+put 0644 "$USR2" "$USR_GID" "$PRD/users.txt"
 put 0664 "$USR2" "$GRP" "$C/Program Files/App/app.exe"     # installed before step 3: the user's, in a closed folder
 put 0600 "$USR2" "$GRP" "$C/Program Files/App/old.key"     # the same, locked then
 put 0644 root root "$C/windows/new.dll"                    # a package's
@@ -597,6 +601,9 @@ for i in 1 2; do
     is "$C/Program Files/App/open/private/note" "$USR2:$(getent group "$USR_GID" | cut -d: -f1):600" "run $i"
     [ "$(stat -c %U:%a "$PUB/letter.txt")" = "$USR2:644" ] && [ "$(stat -c %U:%a "$PUB/album/picture")" = "$USR2:644" ] ||
         fail "run $i took a user's shared documents: $(own "$PUB/letter.txt") $(own "$PUB/album/picture")"
+    is "$PRD" "$ADMU:$GRP:1777" "run $i"; is "$PRD/App" "$ADMU:$GRP:1777" "run $i"; is "$PRD/Microsoft" "$ADMU:$GRP:2775" "run $i"
+    [ "$(stat -c %U:%a "$PRD/users.txt" "$PRD/App/mine" "$PRD/App/mine/state" | tr '\n' ' ')" = "$USR2:644 $USR2:755 $USR2:644 " ] ||
+        fail "run $i took what a user made in ProgramData"
     runuser -u "$USR2" -- sh -c "echo more >> '$PUB/letter.txt'" || fail "run $i: the user cannot change the own letter"
     is "$C/Program Files/App/app.exe" "$ADMU:$GRP:775" "run $i"; is "$C/Program Files/App/old.key" "$ADMU:$GRP:600" "run $i"
     is "$C/windows/new.dll" "$ADMU:$GRP:775" "run $i"; is "$PUB" "$ADMU:$GRP:1777" "run $i"
