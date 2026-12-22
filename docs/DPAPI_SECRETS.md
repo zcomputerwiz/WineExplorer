@@ -68,7 +68,7 @@ The owner decided O1 (2026-12-21): a user's secret is bound to the logon passwor
 | SYSTEM, LocalService, NetworkService (their user scope) | `<machine prefix>/wex/protect/<SID>` | `wexsys`, 0600 in 0700 | session 0's server, at first use |
 | the machine (`CRYPTPROTECT_LOCAL_MACHINE`) | `<machine prefix>/wex/protect/machine` | `wexsys`, 0600 in 0700 | session 0's server, at first use |
 | another SID in a user's server (SYSTEM and the service accounts of that session, over-the-shoulder Alice) | `$WINEPREFIX/wex/protect/<SID>` in that user's prefix | the user's uid, 0600 | that server, at first use |
-| no session 0 configured (plain Wine, tests) | the same names in the one prefix | the prefix's owner | that prefix's server |
+| no session 0 configured (plain Wine, tests) | the same names in the one prefix, the user's own SID included: `$WINEPREFIX/wex/protect/<SID>` (48 bytes: id and secret), never the home `WEXPROT` file, which only a server that uses session 0 reads and writes | the prefix's owner | that prefix's server |
 
 One rule in every server: **the effective SID selects `protect/<SID>` in that server's own prefix**, plus
 `protect/machine` in session 0's (or, with no session 0 configured, the one) prefix. No identity mapping step.
