@@ -860,6 +860,21 @@ as a commit of its own for the reviewer:
 Test row: an old-format blob made by our own test data fails with `ERROR_INVALID_DATA`. This replaces the earlier
 recommendation (0 on fresh installs, 1 on upgrades) and O3.
 
+**The readers in our tree** (the reviewer's note): rsaenh (`read_key_value`), dssenh (`main.c`) and secur32
+(`schannel.c`). Each gets a test row with a refused blob: a clean error, no crash, no silent reuse of the old data.
+
+**Open: a key that is only closed for now looks like no key at all** (from reading rsaenh, not run).
+`read_key_container` ignores why `read_key_value` failed, so the container opens empty. For an old blob that is right:
+the program makes a new key. But the same happens when the keys are not open in this logon, after a password reset, or
+while session 0 does not answer. A program that then generates a key overwrites one that would have opened again later.
+To settle with the reviewer before step 2 ships: measure on Windows, with the probe's own container, what
+`CryptAcquireContext`, `CryptGetUserKey` and `CryptGenKey` give when the container's key cannot be decrypted, and make
+rsaenh follow it. dssenh and schannel need the same look.
+
+**Lab prefixes with old blobs** (the reviewer's note): the step 2 hand-over lists the long-lived ones (candidates: the
+Office and licensing prefixes, the U1 guests) and which need a rebuild, so a refused blob there is not taken for a
+regression. The list is not made yet. The ISO's template is built fresh each time and is not affected.
+
 ## 5. Smallest change to stock Wine
 
 - `server/protocol.def`: `get_protect_key` (protocol +1). `server/protect.c` (new, WE-only file): the files, the
