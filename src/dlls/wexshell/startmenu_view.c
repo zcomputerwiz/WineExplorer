@@ -875,11 +875,13 @@ void startmenu_on_enter_menu_loop(void)
  * Wine takes the last input for that program's and refuses us the foreground: the Start menu showed, but the keyboard and a
  * full-screen program's hold on the pointer stayed with the program (BINT-48). Any program can post SC_TASKLIST to the shell, so
  * the refusal is overruled only when the keyboard hook saw the key, once per key. Attaching to the other program's input instead, as Alt+Tab does, would wait for a program that hangs. */
-static LONG shell_key_time;
+static LONG shell_key_pending;
+static DWORD shell_key_time;
 
 void shell_key_pressed(void)
 {
-    InterlockedExchange(&shell_key_time, GetTickCount() | 1);
+    shell_key_time = GetTickCount();
+    InterlockedExchange(&shell_key_pending, TRUE);
 }
 
 /* The program that was in front when the Start menu or the Run box opened: it is again when that is closed without a choice */
@@ -898,9 +900,9 @@ static void remember_foreground(void)
 
 static void take_foreground(HWND hwnd)
 {
-    DWORD key = InterlockedExchange(&shell_key_time, 0);
+    BOOL key = InterlockedExchange(&shell_key_pending, FALSE);
 
-    if (!SetForegroundWindow(hwnd) && key && GetTickCount() - key <= 2000) NtUserSetForegroundWindowInternal(hwnd);
+    if (!SetForegroundWindow(hwnd) && key && GetTickCount() - shell_key_time <= 2000) NtUserSetForegroundWindowInternal(hwnd);
 }
 
 static void return_foreground(HWND from)
@@ -1093,6 +1095,7 @@ static void close_start_menu(void)
 {
     HWND hwnd = GetForegroundWindow() == g_startmenu_wnd ? g_return_to : NULL;
 
+    InterlockedExchange(&shell_key_pending, FALSE);   /* the key that closes the menu is used up by that */
     if (!g_startmenu_wnd || !IsWindowVisible(g_startmenu_wnd))
     {
         EndMenu();   /* the classic menu: show_classic_start_menu does the rest */

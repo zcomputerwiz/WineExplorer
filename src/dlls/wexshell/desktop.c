@@ -1279,7 +1279,9 @@ static LRESULT CALLBACK winkey_hook( int code, WPARAM wp, LPARAM lp )
             /* NoWinKeys: the Windows key still opens Start by itself, its combinations do nothing */
             if (shell_restricted( L"NoWinKeys" )) return 1;
         }
-        else if (down && kb->vkCode == VK_ESCAPE && GetAsyncKeyState( VK_CONTROL ) < 0) shell_key_pressed();
+        /* Ctrl+Esc, not Ctrl+Shift+Esc (Task Manager) */
+        else if (down && kb->vkCode == VK_ESCAPE && GetAsyncKeyState( VK_CONTROL ) < 0 &&
+                 GetAsyncKeyState( VK_SHIFT ) >= 0 && !(kb->flags & LLKHF_ALTDOWN)) shell_key_pressed();
     }
     return CallNextHookEx( NULL, code, wp, lp );
 }
