@@ -1,6 +1,7 @@
 # One window per Windows program in the Wayland session
 
-Design note for BINT-44, BINT-45 and the Wayland part of BINT-42 (`KNOWN_BUGS.md`). Status: draft for review, no code.
+Design note for BINT-44, BINT-45 and the Wayland part of BINT-42 (`KNOWN_BUGS.md`). Status: reviewed; first step (publish,
+choose, zone value) on `claude/wayland-private-socket` in Wine and WineExplorer.
 **Measured** means a lab run (headless wexcomp, `wayland-placement-cases.sh` and the user-path runs of 2026-12-21).
 **From reading** means nobody ran it.
 
@@ -55,15 +56,20 @@ faults, because the program's own window was then in front without a way to the 
 **Who decides: the driver of the program, from what the shell of the same Wine server has published.** Being on the same
 Wine server is the right test, because only then do the program's own windows exist for the shell.
 
-1. At its start the shell writes three values into a volatile registry key of the user (it disappears with the Wine
-   server): `XDG_RUNTIME_DIR`, the name of the ordinary socket and the name of the private one. It writes them only in the
-   Wayland session, and removes them when it exits normally.
-2. `wayland_process_init` reads the key before it connects. It takes the private socket only if **both** its own
-   `XDG_RUNTIME_DIR` and its own `WAYLAND_DISPLAY` equal the published ordinary ones. So a program told to use another
-   compositor (a nested one, another login session) goes where it was told.
-3. If the key is missing, the values differ or the connection fails, it calls `wl_display_connect( NULL )` as today.
-4. If the connection succeeds but the start-up round trips fail, it disconnects and starts over on the ordinary socket, once.
-   The result of the round trips is ignored today; it would have to be checked.
+1. When it starts to manage native windows, the shell writes one value into the volatile key `HKCU\Software\Wine\Wayland`
+   (it disappears with the Wine server): its `XDG_RUNTIME_DIR`, the name of the ordinary socket and the name of the private
+   one. The value's name is made from the first two, so two sessions of one user have two values. The private name is taken
+   from the shell's own connection, not from its environment. At a normal exit the shell removes its own value only.
+2. The driver looks for that value before it connects. It takes the private socket only if the published runtime directory
+   and ordinary socket equal its own `XDG_RUNTIME_DIR` and `WAYLAND_DISPLAY` (not set counts as `wayland-0`). So a program
+   told to use another compositor (a nested one, another login session) goes where it was told.
+3. It does not look when `WAYLAND_SOCKET` is set (the program was given its connection) or when it is elevated (the launcher
+   gave it a checked name). Every program of the user can write the key, so only a plain name counts: no `/`, bounded
+   length. It always means a socket in the program's own runtime directory.
+4. On the fresh connection it does one plain round trip before anything is bound. If that fails, it disconnects and calls
+   `wl_display_connect( NULL )` as today; nothing has to be undone.
+5. The shared zone's value (window positions) is named after the socket of the connection. It was named after
+   `WAYLAND_DISPLAY`, which no longer names the connection.
 
 **It must never fail to start because of this.** Any doubt leads to `wayland-0`, which is today's behaviour. A compositor
 that accepts the connection and never answers would block the round trip, but it would block it on `wayland-0` as well: both
@@ -73,7 +79,7 @@ Changing the environment instead was considered. The shell can't give `wex-shell
 frame. A wrapper around `wine` misses programs that are started in other ways.
 
 **Rights:** nothing new. The private socket is open to every process of the user that can reach the runtime directory, and
-Start menu programs already use it. A sandbox that hides the socket falls under step 3. It does mean more programs on the
+Start menu programs already use it. A sandbox that hides the socket falls under step 4. It does mean more programs on the
 private protocol, so a program that misuses it has more reach than on `wayland-0`.
 
 ## Which programs still get two windows
@@ -114,18 +120,19 @@ from reading; with a hung program in the lab the taskbar still answered at once.
 
 ## Tests before it ships
 
-1. The four paths above, 40 rounds each, against the shipped pair.
+1. The four paths above, 40 rounds each: 0 of 40 without keyboard on each. The shipped pair runs for comparison.
 2. A Windows program from a Linux terminal: one taskbar button, one Alt+Tab entry, keyboard after a click on its button.
 3. Second start from a terminal; `wex-winctl` by class and by process.
-4. Fallback: no key, a wrong socket name, a private socket that refuses, `WAYLAND_DISPLAY` set to another compositor. The
-   program must start each time.
-5. Another prefix; an elevated program; a program started before the shell; a shell restart with programs running.
+4. Fallback: no key, a wrong socket name, a private socket that refuses, a stale value, `WAYLAND_DISPLAY` set to another
+   compositor, `WAYLAND_SOCKET` set. The program must start each time.
+5. Two sessions of one user; placement on the second monitor; another prefix; an elevated program; a program started before the shell; a shell restart with programs running.
 6. A 32-bit program, a full-screen program, and the destroy and Alt+Tab rounds.
 7. X11 session: unchanged, because the Wayland driver isn't used there.
 
 ## Order of work
 
 1. The shell publishes the socket (WineExplorer), the driver uses it (Wine), tests 2 and 4.
-2. Tests 1, 3, 5 and 6; then BINT-45 again.
+2. Tests 1, 3, 5 and 6; then BINT-45 again. Direction a passes alone, with the shipped taskbar rule. BINT-37 comes on top of
+   it with its whole list, `fs-below` with a program from a terminal included: it needs a.
 3. BINT-49 and M1, which stay after direction a.
 4. The two foreground rules, each on its own, after a measurement on Windows.
