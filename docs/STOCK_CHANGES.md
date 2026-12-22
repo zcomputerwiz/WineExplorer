@@ -11627,4 +11627,5 @@ D1), d6e0ab75 (a user's server answers too), 282d89d5 (comment). Design: [SID_TO
 - `dlls/winex11.drv/event.c` (`handle_wm_hints_notify`): `XGetWMHints` returns NULL when the property is gone again or the event is for
   an X window that was replaced. The handler passed the NULL on and faulted with `win_data_mutex` held, so the next thread that needed
   the mutex waited for good. It now uses empty hints. The other property readers that hold the mutex were checked and need no change.
-- Test: none of its own (a race). `user32:win`, 66 runs without a hang.
+- Test: none of its own (a race). `user32:win`, 66 runs without a hang; with a 3 ms pause before the lock
+  0 of 8 hang (8 of 8 without the change).
