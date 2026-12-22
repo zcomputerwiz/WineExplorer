@@ -282,9 +282,10 @@ the folder (P3):
   nothing is lost. A new blank password adds a `file` protector instead (never Argon2 of an empty string).
 - **No old password** (root's `passwd user`, `chpasswd`, `usermod -p`, our user tool's reset): nothing is re-wrapped
   at the time. **Rotation only on an explicit signal (P1 c):** at the next password logon, if the current record
-  does not open, the module rotates only when the shadow entry has changed since the current protector last opened
-  (its stored stamp differs from the entry's stamp now, 4.10.4; a reset on the same day counts, which a day count
-  such as `sp_lstchg` would miss), or when our user tool's reset left a root-owned marker
+  does not open, the module rotates only when the shadow entry has changed since the current record's protectors last
+  opened (the entry's stamp now differs from the stamp of **every** `password` protector of the current record, the
+  `active` and a `pending` one alike, 4.10.4; a reset on the same day counts, which a day count such as `sp_lstchg`
+  would miss), or when our user tool's reset left a root-owned marker
   (`/var/lib/wineexplorer/protect-reset/<uid>`, removed after use). Rotation **keeps the old record untouched** (moved to the history) and creates a new `S'` (new id) with a
   protector for the new password; blobs made before the reset fail, new ones work, as on Windows (measurements 8,
   10). Without such a signal (a password PAM accepted that is not the protector's: a stack we did not
@@ -318,7 +319,7 @@ a move to another domain and a changed backup key: 4.9.5.
 | Task "do not store password" (S4U) | keys do not open (local resources only); measured: `ERROR_ACCESS_DENIED` (measurement 4) | refused: session 0 forwards only for a token that came over a user's link, never for one it made itself (4.10.2); `ERROR_ACCESS_DENIED` |
 | `sudo -u bob`, `su`, pkexec | the target's keys open only if the target is logged on | not in the allowlist: nothing happens; bob's programs work while bob's keyring holds `S` (P1) |
 | Over-the-shoulder elevation (Alice in Bob's uid) | Alice's password: her keys open | Alice's token uses the Alice-in-Bob file (O2), a `file` protector in Bob's prefix; her own secret is never opened in Bob's uid |
-| A new account (every account's path) | keys made at the first logon | a local account's first password logon finds no protector file and creates it with one record and its `password` protector (4.10.1, step 3), so binding starts at the first logon. Only a first DPAPI call before any password logon (automatic logon, a service as the user) makes a `file` protector first, which then goes as in the next row |
+| A new account (every account's path) | keys made at the first logon | a local account's first password logon finds no protector file and creates it with one record and two protectors, `password` and `file` (4.10.1, step 3); the `file` one goes by D3 at the next logon whose password opens `S`, so binding holds from the second logon, and a password the protector does not take (a stack we did not foresee) still leaves a working `file` protector. A first DPAPI call before any password logon (automatic logon, a service as the user) makes the record with a `file` protector only, which then goes as in the next row |
 | A session already running when this ships | n/a | the first call finds no secret and makes `S` with a `file` protector; the next password logon adds a `password` protector (for a domain account only once an `active` backup record exists, 4.9.2). The `file` protector is dropped **only at a later logon at which that `password` protector has opened `S` (`kcv` checked), never in the step that wrote it** (D3): for a local account it is the only net if the password the greeter hands PAM next time is not byte for byte the one we wrapped with. No program fails meanwhile |
 | Fingerprint, smart card at the greeter | Windows Hello and smart cards have their own key paths | not offered by our greeter today; the module ignores their empty or PIN authtok (P1); if added, each needs a protector type of its own |
 
@@ -623,8 +624,14 @@ write the temporary file, `fsync`, `rename`, unlock. That takes milliseconds.
 Before it forks, the parent (still root) reads the user's shadow entry (`getspnam_r`) and computes
 `D = SHA-256("wex-pwstamp" || sp_pwdp)`; it wipes its copy of the entry and the child inherits only `D`. The child,
 once it has dropped to the uid, cannot read the shadow file. It is not dumpable after the credential change, so the
-user's other processes cannot read `D` from it. In the logon child (`open_session`):
-1. Read the file unlocked (snapshot A). With no file at all (a new local account, 4.8.5), skip to 3.
+user's other processes cannot read `D` from it: the child calls `prctl(PR_SET_DUMPABLE, 0)` itself after the uid
+drop, since the kernel's own reset depends on `fs.suid_dumpable`, and the child holds the password too. With no
+readable shadow entry (no `D`) there is no stamp signal; only the reset marker rotates. In the logon child
+(`open_session`):
+1. Read the file unlocked (snapshot A). With no file at all (a new local account, 4.8.5), skip to 3. The module
+   creates the protector folder when it is missing, with the server's rules (`wex_secret_open_dir`: 0700, owned by
+   the uid, no links followed). If the home directory does not exist yet (`pam_mkhomedir` later in the stack), the
+   logon creates nothing; the lab script orders the line after `pam_mkhomedir` where that is present.
 2. Derive and unwrap the **current record's** `password` protector first, check its `kcv`, and put it into the user
    keyring at once: a normal logon is one Argon2id, and the part that matters survives whatever follows. Only if it
    does not open are the history records tried (at most 4, newest first, 4.8.1), each going into the keyring as it
@@ -659,10 +666,12 @@ history. Records are never deleted, since blobs name them by id.
 **Budget.** About 0.3–0.6 s per Argon2id at 64 MiB on the lab machines (measured in step 2). A normal logon is one
 derivation. The worst logon (current record, 4 history records, one new protector) is six, 3.6 s at 0.6 s, inside the
 parent's 8 s deadline.
-- **On a machine where it does not fit**, the current record's key is already in the keyring (step 2). The child
-  times each derivation. When one takes longer than a sixth of the deadline, it stops the optional work (history
-  records, new protectors) for this logon, logs it, and leaves the file unchanged, so it is not killed at every logon.
-  History records it skips stay closed for this session, and the log line says so.
+- **On a machine where it does not fit**, the current record's key is already in the keyring (step 2). The order
+  after that is: the one new protector this logon needs (creation, rotation, adding a `password` protector), then the
+  history records. The child times each derivation and, before each further one, goes on only if the elapsed time plus
+  1.5 times the slowest derivation so far fits its share of the deadline. Otherwise it stops, logs what it skipped,
+  and writes only the changes whose keys it already has, so it is not killed at every logon. History records it skips
+  stay closed for this session.
 - **If the deadline kills the child anyway**, the kernel drops its `flock` and a temporary file it left is ignored
   (C4); the file is the old version or the new one, whole.
 - **The server's hold.** It holds the lock only to create a file (random bytes and one write, no KDF), so the
@@ -693,11 +702,11 @@ of a user without a running server.
 
 **Where the check sits, and the token tied to its peer (G1).** The check sits in `DECL_HANDLER(get_protect_key)`
 inside the `session0_server && !session0_own_sid( sid )` branch, before `peer_of_sid`. Directly after the level check
-it would also refuse session 0's own accounts, whose tokens are not link-bound. The request is forwarded only when:
-- the token is link-bound;
-- the peer found by the SID is the very server of the session the token is bound to
-  (`x_peer_of_session( token_link_session( token ) ) == peer_of_sid( sid )`, with a small `token_link_session`
-  accessor).
+it would also refuse session 0's own accounts, whose tokens are not link-bound. The request is forwarded only when the
+token is link-bound, and then to the server of the session the token is bound to: the peer is
+`x_peer_of_session( token_link_session( token ) )` (a small `token_link_session` accessor), checked to be a server
+whose uid's own SID is the token's SID. `peer_of_sid` is not used on this path, so a user with two linked servers is
+served by the one the token came from.
 
 Today the second condition follows from `described_token_bound`. But in a development build (`session0_dev`) that
 accepts any SID, so one user's server could describe another user's SID and get that user's key forwarded. The extra
@@ -743,8 +752,9 @@ Step 1's server side (`keyring_secret` in `server/wex_protect.c`) and what step 
     uid), rather than revoking it. `KEYCTL_REVOKE` needs write or setattr on the key itself, which the uid does not
     get, and whether the stop step possesses the key depends on its keyring setup. An unlinked key is no longer found
     by the server's search, so the effect is the same, and the kernel frees it once nothing links it.
-  - **A new logon first.** If logind still reports a session for the uid when the helper runs (a new logon that came
-    in while the old user manager stopped), it unlinks nothing and logs that. The test of 4.10.6 shows the order in a
+  - **A new logon first.** If logind still reports a session of class `user` for the uid when the helper runs (a new
+    logon that came in while the old user manager stopped), it unlinks nothing and logs that. The user manager's own
+    session (class `manager`, systemd 256 and later; Debian 13 has 257) may still be listed then and is not counted. The test of 4.10.6 shows the order in a
     real `user@.service` stop.
   - **Linger.** A user with logind's linger on never stops `user@.service`, so the keys stay until the machine
     restarts (4.8.7).
@@ -778,8 +788,9 @@ module.
 - **The reset marker.** The accounts service's set-password operation without the old password writes
   `/var/lib/wineexplorer/protect-reset/<uid>` (root, 0600, in a 0700 folder). The user-management UI's Set Password
   dialog warns in our own words (4.8.3).
-- **The PAM lines.** In step 2 only a lab script installs them, next to `pam_unix` in `common-auth` and after
-  `pam_systemd` in `common-session`, with `common-password` for `chauthtok`. The services the module acts in are its
+- **The PAM lines.** In step 2 only a lab script installs them, next to `pam_unix` in `common-auth`, after
+  `pam_systemd` (and `pam_mkhomedir`, where present) in `common-session`, and after `pam_unix` in `common-password`
+  for `chauthtok`, so it stamps the new entry (the refresh at the next logon covers the other order). The services the module acts in are its
   compiled allowlist (4.8.1): `lightdm`, `login`, `sshd`, and `passwd` for `chauthtok`; never `chpasswd`, `sudo`,
   `su`, `pkexec` or the lockers.
 
@@ -799,9 +810,10 @@ inside the test jobs and are never printed.
   nothing.
 - The old password set back opens the history record, but not the record the reset made (measurement 9). It rotates
   once, so a new blob works.
-- **A new account:** its first password logon creates the file with a `password` protector and loads the key, and a
-  first DPAPI call before any password logon gives a `file` protector that goes at the second password logon after it
-  (N4).
+- **A new account:** its first password logon creates the folder and the file with a `password` and a `file`
+  protector and loads the key; the second drops the `file` one. A first DPAPI call before any password logon gives a
+  `file` protector only, which goes at the second password logon after it (N4, S2). The cross-read test includes a
+  folder the module made (S5).
 - **Two password logons at once** (`login` and `sshd`, a rotation pending): one write wins, the file stays valid,
   both sessions end up with a working key, and the keyring holds no key that no record names (F2).
 - **The deadline kills the child during the write** (a lab build that stops it between the temporary file and
@@ -1018,6 +1030,15 @@ file; a tampered byte anywhere from info0 to the ciphertext fails the MAC; the s
   - N4: the first password logon creates the record; the old-password-back case rotates once.
   - N5: linger.
   - Tests added (4.10.6).
+- Step 2 design (5e5e87c2), Session 0 reviewer: **GO to build**. Folded in:
+  - S1: the time-left rule, with the needed new protector before the history (4.10.1).
+  - S2: a new account's record gets a `file` protector too, dropped by D3 (4.8.5).
+  - S3: only `user`-class sessions count (4.10.3).
+  - S4: rotate only when every `password` protector's stamp differs; the module after `pam_unix` in the password
+    stack; no `D`, marker only (4.8.3, 4.10.1, 4.10.5).
+  - S5: `PR_SET_DUMPABLE`, the folder's rules, the home directory (4.10.1).
+  - S6: the peer from the token's session (4.10.2).
+  - The optional "reopen the history record instead of rotating" is not taken: rotation matches Windows.
 
 ## Sources
 
