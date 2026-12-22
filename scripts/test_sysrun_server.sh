@@ -7648,7 +7648,7 @@ cp -r "$SRC/src/common" "$SRC/src/wex-journal-bridge" "$JB/src/" && cp -r "$SRC/
 JBIN="$JB/src/wex-journal-bridge/wex-journal-bridge"
 JSOCK=/run/wineexplorer-journal/events
 R=$(date +%s)   # unit names of this run: the journal of a long-lived boot keeps earlier runs' units
-JUNITS="wexj-start-$R wexj-crash-$R wexj-restart-$R wexj-listed-$R wexj-flood-$R wexj-after-$R wexj-forged-$R wexj-window-$R"
+JUNITS="wexj-start-$R wexj-crash-$R wexj-restart-$R wexj-listed-$R wexj-flood-$R wexj-after-$R wexj-forged-$R wexj-window-$R wexj-stopped-$R wexj-stopfail-$R"
 printf 'unit=wexj-listed-%s.service source=WexJ Listed\nunit=wexj-flood-%s.service source=WexJ Flood\n' "$R" "$R" \
     > "$JB/events.conf"
 chmod 644 "$JB/events.conf"
@@ -7795,6 +7795,38 @@ JLOST="$(comm -23 <(echo "$JBEFORE") <(jrows) || true)"
     [ "$(jevs read System | grep -c 'id=7034 .*first=\(WexJ Window Test\|wexj-window-\)' || true)" = 0 ] ||
     { jevs read System | grep -i 'window' >&2; jfail "journal: a failure in the lookahead gave another row after the service's restart"; }
 ok st_journal_a_restart_during_the_lookahead_loses_and_repeats_nothing
+# a Restart=on-failure unit stopped during a long RestartSec logs no scheduled restart, yet its Restart= setting at
+# the failure would have restarted it: one 7031 when the wait ends and no 7034 (B265)
+systemd-run --quiet --unit=wexj-stopped-$R -p Restart=on-failure -p RestartSec=10 -p 'Description=WexJ Stopped Test' \
+    /bin/sh -c 'sleep 1; exit 6' || true
+for i in $(seq 1 30); do
+    [ "$(systemctl show -p SubState --value "wexj-stopped-$R" 2>/dev/null)" = auto-restart ] && break
+    sleep 0.2
+done
+[ "$(systemctl show -p SubState --value "wexj-stopped-$R" 2>/dev/null)" = auto-restart ] ||
+    jfail "journal: wexj-stopped-$R did not enter auto-restart"
+sleep 2   # the bridge polls every 500 ms and reads Restart= while the unit sits in auto-restart
+systemctl stop "wexj-stopped-$R" 2>/dev/null || true
+wantlong System 'id=7031 type=1 source=Service Control Manager strings=5 first=WexJ Stopped Test all=WexJ Stopped Test|1|10000|1|Restart the service$' ||
+    { jevs read System | grep -i 'stopped\|wexj' >&2; jfail "journal: no 7031 for a Restart=on-failure unit stopped during RestartSec"; }
+sleep 2
+[ "$(jevs read System | grep -c 'id=7031 .*first=WexJ Stopped Test' || true)" = 1 ] &&
+    [ "$(jevs read System | grep -c 'id=7034 .*first=\(WexJ Stopped Test\|wexj-stopped-\)' || true)" = 0 ] ||
+    { jevs read System | grep -i 'stopped' >&2; jfail "journal: wrong 7031/7034 count for a unit stopped during RestartSec"; }
+ok st_journal_stopped_during_restart_delay_gives_7031
+# a Restart=on-failure unit that fails during a deliberate systemctl stop is never restarted by systemd (the
+# Stopping entry precedes the failure, unlike the stop during RestartSec above): one 7034, no 7031 (B265)
+systemd-run --quiet --unit=wexj-stopfail-$R -p Restart=on-failure -p RestartSec=10 -p 'Description=WexJ StopFail Test' \
+    /bin/sh -c 'trap "exit 5" TERM; while :; do sleep 1; done' || true
+for i in $(seq 1 30); do systemctl is-active --quiet "wexj-stopfail-$R" && break; sleep 0.2; done
+systemctl stop "wexj-stopfail-$R" 2>/dev/null || true
+want System 'id=7034 type=1 source=Service Control Manager strings=2 first=WexJ StopFail Test all=WexJ StopFail Test|1$' ||
+    { jevs read System | grep -i 'stopfail\|wexj' >&2; jfail "journal: no 7034 for a Restart=on-failure unit failing during stop"; }
+sleep 2
+[ "$(jevs read System | grep -c 'id=7034 .*first=WexJ StopFail Test' || true)" = 1 ] &&
+    [ "$(jevs read System | grep -c 'id=7031 .*first=\(WexJ StopFail Test\|wexj-stopfail-\)' || true)" = 0 ] ||
+    { jevs read System | grep -i 'stopfail' >&2; jfail "journal: wrong 7031/7034 count for a failure during deliberate stop"; }
+ok st_journal_failure_during_deliberate_stop_gives_7034
 # a flood of a listed unit's errors is rate-limited (burst 50), and the minute's notice says how many were dropped
 cat > "$JB/flood.sh" <<'EOF'
 for i in $(seq 1 150); do echo "<3>WEXJ FLOOD $i"; done

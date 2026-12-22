@@ -11,14 +11,17 @@ DESTDIR ?=
 
 all: wex-journal-bridge
 
-wex-journal-bridge: wex-journal-bridge.c ../common/wex_peer.h ../../wine/include/wine/wex_journal.h
+wex-journal-bridge: wex-journal-bridge.c restart_policy.h ../common/wex_peer.h ../../wine/include/wine/wex_journal.h
 	$(CC) $(CFLAGS) wex-journal-bridge.c -o $@ $(LIBS)
+
+test_restart: test_restart.c restart_policy.h
+	$(CC) -std=gnu11 -Wall -Wextra -Werror -O2 test_restart.c -o $@
 
 install: all
 	install -d $(DESTDIR)$(PREFIX)/libexec/wineexplorer
 	install -m 0755 wex-journal-bridge $(DESTDIR)$(PREFIX)/libexec/wineexplorer/wex-journal-bridge
 
 clean:
-	rm -f wex-journal-bridge
+	rm -f wex-journal-bridge test_restart
 
 .PHONY: all install clean

@@ -52,12 +52,16 @@
 
 #include "wex_journal.h"
 #include "wex_peer.h"
+#include "restart_policy.h"
 
 /* systemd's catalog (Debian 13, systemd 257) */
 #define MID_JOB_FAILED        "be02cf6855d2428ba40df7e9d022f03d"  /* a start job has failed */
 #define MID_UNIT_FAILED       "d9b373ed55a64feb8242e02dbe79a49c"  /* unit failed */
 #define MID_RESTART_SCHEDULED "5eb03494b6584870a536b337290809b3"  /* automatic restart scheduled */
 #define MID_PROCESS_EXIT      "98e322203f7a4ed290d09fe03c09fe15"  /* unit process exited */
+#define MID_UNIT_STOPPING     "de5b426a63be47a7b6ac3eaac82e2f6f"  /* a stop job has begun */
+#define MID_UNIT_STOPPED      "9d1aaa27d60140bd96365438aad20286"  /* a stop job has finished */
+#define MID_UNIT_STARTED      "39f53479d3a045ac8e11786248231fbf"  /* a start job has finished */
 #define MID_COREDUMP          "fc2e22bc6ee647b6b90729ab34a250b1"  /* a process dumped core */
 
 #define EVT_ERROR       1
@@ -360,8 +364,17 @@ static void report_drops(void)
 
 /* ---- units: description, restart delay, failures ---- */
 
-struct unit_state { char unit[128]; unsigned int failures; char exit_status[32]; char exit_code[16]; };
+struct unit_state { char unit[128]; unsigned int failures; int stopping; char exit_status[32]; char exit_code[16]; };
 static struct unit_state unit_states[128];
+
+static struct unit_state *unit_state_find( const char *unit )
+{
+    unsigned int i;
+
+    for (i = 0; i < sizeof(unit_states) / sizeof(unit_states[0]); i++)
+        if (!strcmp( unit_states[i].unit, unit )) return &unit_states[i];
+    return NULL;
+}
 
 static struct unit_state *unit_state( const char *unit )
 {
@@ -433,6 +446,39 @@ static uint64_t unit_restart_msec( const char *unit )
     return usec / 1000;
 }
 
+struct unit_info { char desc[256]; uint64_t restart_msec; char restart[32]; char type[32]; };
+
+static void unit_info( const char *unit, struct unit_info *info )
+{
+    sd_bus_error err = SD_BUS_ERROR_NULL;
+    char *path = NULL, *desc = NULL, *restart = NULL, *type = NULL;
+    uint64_t usec = 0;
+
+    memset( info, 0, sizeof(*info) );
+    snprintf( info->desc, sizeof(info->desc), "%s", unit );
+    if (unit_path( unit, &path )) return;
+    if (sd_bus_get_property_string( bus, "org.freedesktop.systemd1", path, "org.freedesktop.systemd1.Unit",
+                                    "Description", &err, &desc ) >= 0 && desc && *desc)
+        snprintf( info->desc, sizeof(info->desc), "%s", desc );
+    sd_bus_error_free( &err );
+    if (sd_bus_get_property_trivial( bus, "org.freedesktop.systemd1", path, "org.freedesktop.systemd1.Service",
+                                     "RestartUSec", &err, 't', &usec ) >= 0)
+        info->restart_msec = usec / 1000;
+    sd_bus_error_free( &err );
+    if (sd_bus_get_property_string( bus, "org.freedesktop.systemd1", path, "org.freedesktop.systemd1.Service",
+                                    "Restart", &err, &restart ) >= 0 && restart && *restart)
+        snprintf( info->restart, sizeof(info->restart), "%s", restart );
+    sd_bus_error_free( &err );
+    if (sd_bus_get_property_string( bus, "org.freedesktop.systemd1", path, "org.freedesktop.systemd1.Service",
+                                    "Type", &err, &type ) >= 0 && type && *type)
+        snprintf( info->type, sizeof(info->type), "%s", type );
+    sd_bus_error_free( &err );
+    free( desc );
+    free( restart );
+    free( type );
+    free( path );
+}
+
 /* the reason of a failure, in words (the 7000 event's second string: text, not a token) */
 static void failure_text( const char *result, const struct unit_state *us, char *buf, size_t size )
 {
@@ -451,9 +497,18 @@ static void failure_text( const char *result, const struct unit_state *us, char 
 }
 
 /* a unit that failed waits up to LOOKAHEAD_USEC (plus its restart delay) for PID 1's word on it: a failed start job
- * makes it 7000, a scheduled restart 7031, another failure or the end of the wait 7034; so 7031 and 7034 exclude
- * each other (R5) */
-struct pending { char unit[128]; char desc[256]; char result[64]; char cursor[WEXJ_MAX_CURSOR]; uint64_t deadline; };
+ * makes it 7000, a scheduled restart 7031 at once; when the wait ends or another failure ends it without a scheduled
+ * restart, Restart= (read at the failure) decides between 7031 and 7034, so 7031 and 7034 exclude each other (R5) */
+struct pending
+{
+    char unit[128];
+    char desc[256];
+    char result[64];
+    char cursor[WEXJ_MAX_CURSOR];
+    uint64_t deadline;
+    uint64_t restart_msec;
+    int will_restart;
+};
 static struct pending pendings[32];
 static char newest_cursor[WEXJ_MAX_CURSOR];  /* the newest entry read (the stored cursors stay in journal order) */
 
@@ -466,21 +521,36 @@ static struct pending *pending_find( const char *unit )
     return NULL;
 }
 
-static void emit_7034( struct pending *p, int expired )
+static void emit_pending( struct pending *p, int expired )
 {
     struct unit_state *us = unit_state( p->unit );
     char count[16];
-    const char *strings[2] = { p->desc, count };
     const char *cursor = expired && newest_cursor[0] ? newest_cursor : p->cursor;
     unsigned int i;
 
-    /* the service resumes from the cursor of the row it stored last: a 7034 comes after its lookahead, so it carries
-     * the newest entry read (its own failure's cursor would replay the rows stored since). Only while another failure
-     * still waits does it keep its own (older) one, so that failure is read again after a restart (at least once) */
+    /* the service resumes from the cursor of the row it stored last: a 7034 or late 7031 comes after its lookahead,
+     * so it carries the newest entry read (its own failure's cursor would replay the rows stored since). Only while
+     * another failure still waits does it keep its own (older) one, so that failure is read again after a restart
+     * (at least once) */
     for (i = 0; i < sizeof(pendings) / sizeof(pendings[0]); i++)
         if (pendings[i].unit[0] && &pendings[i] != p) cursor = p->cursor;
     snprintf( count, sizeof(count), "%u", us->failures );
-    send_event( "service-crash", WEXJ_LOG_SYSTEM, "Service Control Manager", EVT_ERROR, 7034, cursor, 2, strings );
+    if (p->will_restart)
+    {
+        char delay[32];
+        const char *strings[5] = { p->desc, count, delay, "1", "Restart the service" };
+
+        snprintf( delay, sizeof(delay), "%llu", (unsigned long long)p->restart_msec );
+        send_event( "service-restart", WEXJ_LOG_SYSTEM, "Service Control Manager", EVT_ERROR, 7031, cursor, 5,
+                    strings );
+    }
+    else
+    {
+        const char *strings[2] = { p->desc, count };
+
+        send_event( "service-crash", WEXJ_LOG_SYSTEM, "Service Control Manager", EVT_ERROR, 7034, cursor, 2,
+                    strings );
+    }
     p->unit[0] = 0;
 }
 
@@ -490,7 +560,7 @@ static void expire_pendings(void)
     unsigned int i;
 
     for (i = 0; i < sizeof(pendings) / sizeof(pendings[0]); i++)
-        if (pendings[i].unit[0] && now >= pendings[i].deadline) emit_7034( &pendings[i], 1 );
+        if (pendings[i].unit[0] && now >= pendings[i].deadline) emit_pending( &pendings[i], 1 );
 }
 
 /* rows 1-3: entries of PID 1 (its _PID and _UID are journald's) */
@@ -502,6 +572,24 @@ static void handle_pid1( sd_journal *j, const char *mid, const char *cursor )
     struct pending *p;
 
     if (!field( j, "UNIT", unit, sizeof(unit) ) || !unit[0]) return;
+    /* deliberate stops (de5b426a... Stopping, 9d1aaa27... Stopped, 39f53479... Started): systemd never restarts
+     * a unit that fails while being stopped. Updated before pending_find() so Stopped/Started clears stopping even
+     * while that failure waits in pendings[]. A unit that never failed gives its slot back: most stops (session
+     * scopes, timers) are of no interest here, and the failure counts must not run out of slots on a long boot */
+    if (!strcmp( mid, MID_UNIT_STOPPING ))
+    {
+        unit_state( unit )->stopping = 1;
+        return;
+    }
+    if (!strcmp( mid, MID_UNIT_STOPPED ) || !strcmp( mid, MID_UNIT_STARTED ))
+    {
+        if ((us = unit_state_find( unit )))
+        {
+            us->stopping = 0;
+            if (!us->failures) memset( us, 0, sizeof(*us) );
+        }
+        return;
+    }
     if ((p = pending_find( unit )))
     {
         us = unit_state( unit );
@@ -531,10 +619,10 @@ static void handle_pid1( sd_journal *j, const char *mid, const char *cursor )
             p->unit[0] = 0;
             return;
         }
-        /* a failure again: the earlier one had no restart; other entries (resource accounting, which comes between
-         * the failure and the scheduled restart) decide nothing */
+        /* a failure again: close the earlier one from its Restart= setting; other entries (resource accounting,
+         * which comes between the failure and the scheduled restart) decide nothing */
         if (strcmp( mid, MID_UNIT_FAILED )) return;
-        emit_7034( p, 0 );
+        emit_pending( p, 0 );
     }
     if (!strcmp( mid, MID_PROCESS_EXIT ))
     {
@@ -544,20 +632,24 @@ static void handle_pid1( sd_journal *j, const char *mid, const char *cursor )
     }
     else if (!strcmp( mid, MID_UNIT_FAILED ))
     {
+        struct unit_info info;
         unsigned int i;
 
         us = unit_state( unit );
         us->failures++;
         for (i = 0; i < sizeof(pendings) / sizeof(pendings[0]) && pendings[i].unit[0]; i++);
-        if (i == sizeof(pendings) / sizeof(pendings[0])) emit_7034( &pendings[0], 0 );
+        if (i == sizeof(pendings) / sizeof(pendings[0])) emit_pending( &pendings[0], 0 );
         if (i == sizeof(pendings) / sizeof(pendings[0])) i = 0;
         p = &pendings[i];
         snprintf( p->unit, sizeof(p->unit), "%s", unit );
-        unit_description( unit, p->desc, sizeof(p->desc) );
+        unit_info( unit, &info );
+        snprintf( p->desc, sizeof(p->desc), "%s", info.desc );
         field( j, "UNIT_RESULT", p->result, sizeof(p->result) );
         snprintf( p->cursor, sizeof(p->cursor), "%s", cursor );
+        p->restart_msec = info.restart_msec;
+        p->will_restart = !us->stopping && restart_would_trigger( info.restart, info.type, p->result );
         /* a scheduled restart comes after the unit's restart delay: the wait covers it */
-        p->deadline = now_usec() + LOOKAHEAD_USEC + unit_restart_msec( unit ) * 1000;
+        p->deadline = now_usec() + LOOKAHEAD_USEC + p->restart_msec * 1000;
     }
     else if (!strcmp( mid, MID_JOB_FAILED ))
     {
