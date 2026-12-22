@@ -390,6 +390,18 @@ expect_refused sysrun_replacement_server_refused "the server was not started by 
 kill "$FIFO2_PID" 2>/dev/null || true; wait "$SYS2_PID" 2>/dev/null || true
 expect_refused sysrun_no_server_after_replacement_exits "no server socket of the user" \
     run_as "$USR2" "$SYSRUN" wineboot-init </dev/null
+# a server with the system group as its saved group, but without admins_user as its saved user (BXSRV-25): the peer test
+# is the one that session 0 and ntdll use, too (include/wine/wex_sysrun_peer.h)
+gcc -O2 -Wall -o "$FIX/libexec/asgroup" "$SRC_DIR/../../scripts/sysrun_asgroup.c"
+chown "root:$GRP" "$FIX/libexec/asgroup"; chmod 2755 "$FIX/libexec/asgroup"
+sleep 300 > "$FIX/hold2" & FIFO2_PID=$!
+runuser -u "$USR2" -- env WINEPREFIX="/home/$USR2/.wine" "$FIX/libexec/asgroup" "$FIX/bin/wineserver" < "$FIX/hold2" > "$OUTDIR/hold2.txt" 2>&1 & SYS2_PID=$!
+for _ in $(seq 1 50); do grep -q '^READY' "$OUTDIR/hold2.txt" 2>/dev/null && break; sleep 0.1; done
+grep -q '^SERVING' "$OUTDIR/hold2.txt" && grep -qx "GID $(id -g "$USR2") $(id -g "$USR2") $SYS_GID" "$OUTDIR/hold2.txt" &&
+    grep -qx "UID $USR2_UID $USR2_UID $USR2_UID" "$OUTDIR/hold2.txt" || fail "the server with the group only did not start: $(cat "$OUTDIR/hold2.txt")"
+expect_refused sysrun_server_with_the_group_only_refused "the server was not started by this launcher" \
+    run_as "$USR2" "$SYSRUN" wineboot-init </dev/null
+kill "$FIFO2_PID" 2>/dev/null || true; wait "$SYS2_PID" 2>/dev/null || true
 
 # 7. ptrace and /proc/pid/mem by the user fail against the started process, and work against the user's own
 #    process (control).
