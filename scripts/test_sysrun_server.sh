@@ -4913,10 +4913,12 @@ wine_as "$ADM" reg add 'HKCU\Software\Wine\Explorer\Desktops\Default' /v EnableS
 if [ "$1" = restart ]; then
     # the session's own supervisor runs the shell, as wine-explorer-session.sh does: it starts it again after the kill
     # (six seconds later, a gap wide enough for the refusals below) and ends with a Log Off
+    # WINE_X11_RETAIN_DESKTOP as in wine-explorer-session.sh: the X server keeps the dead shell's desktop window. Without it a program
+    # that gets the foreground from the server when the shell dies (BINT-57) ends with BadWindow (BINT-63)
     cp "$SRC/scripts/wine-explorer-session-common.sh" "$MENUD/"
     mkdir -p "$MENUD/lib" && cp "$SRC/scripts/lib/wex-common.sh" "$MENUD/lib/" && chmod -R a+rX "$MENUD/lib" "$MENUD/wine-explorer-session-common.sh"
     run_as "$ADM" env DISPLAY=":$MENUDN" WINE="$BUILD/wine" WEX_WINESERVER="$BUILD/server/wineserver" WEX_LIB_DIR="$MENUD/lib" XDG_SESSION_ID=7 \
-        WEX_SKEL_PFX=/nonexistent WEX_SHELL_RESTART_DELAY=6 timeout 400 bash -c \
+        WEX_SKEL_PFX=/nonexistent WEX_SHELL_RESTART_DELAY=6 WINE_X11_RETAIN_DESKTOP=1 timeout 400 bash -c \
         '. "$1"; wex_run_shell "$WINE" explorer.exe /desktop=Default,1280x800 /shell; echo "supervisor returned $?"' _ \
         "$MENUD/wine-explorer-session-common.sh" >"$MENUD/shell.log" 2>&1 &
 else
@@ -4931,7 +4933,7 @@ if [ "$1" = restart ]; then
     SVD="/home/$ADM/.wine/drive_c"
     rm -f "$SVD"/survivor-*.log "$SVD/survivor.go" "$SVD/survivor.stop"
     for a in 64 32; do
-        run_as "$ADM" env WINEDEBUG=-all DISPLAY=":$MENUDN" timeout 150 "$BUILD/wine" "$(winpath "$MENUD/dwm-survivor-probe$a.exe")" nowin \
+        run_as "$ADM" env WINE_X11_RETAIN_DESKTOP=1 WINEDEBUG=-all DISPLAY=":$MENUDN" timeout 150 "$BUILD/wine" "$(winpath "$MENUD/dwm-survivor-probe$a.exe")" nowin \
             >"$MENUD/survivor$a.out" 2>&1 &
     done
     for _ in $(seq 60); do
@@ -4943,11 +4945,11 @@ if [ "$1" = restart ]; then
     # who may NOT take the desktop over (the server's rule, may_take_over_desktop): a service desktop is not adopted, and
     # a Low integrity process is refused in the gap between the old shell and the new one
     rm -f "$SVD"/adopt-*.log "$SVD/adopt.go"
-    run_as "$ADM" env WINEDEBUG=-all DISPLAY=":$MENUDN" timeout 100 "$BUILD/wine" "$(winpath "$MENUD/dwm-adopt-probe.exe")" service \
+    run_as "$ADM" env WINE_X11_RETAIN_DESKTOP=1 WINEDEBUG=-all DISPLAY=":$MENUDN" timeout 100 "$BUILD/wine" "$(winpath "$MENUD/dwm-adopt-probe.exe")" service \
         >"$MENUD/adopt-service.out" 2>&1 || true
-    run_as "$ADM" env WINEDEBUG=-all DISPLAY=":$MENUDN" timeout 150 "$BUILD/wine" "$(winpath "$MENUD/dwm-adopt-probe.exe")" lowil \
+    run_as "$ADM" env WINE_X11_RETAIN_DESKTOP=1 WINEDEBUG=-all DISPLAY=":$MENUDN" timeout 150 "$BUILD/wine" "$(winpath "$MENUD/dwm-adopt-probe.exe")" lowil \
         >"$MENUD/adopt-lowil.out" 2>&1 &
-    run_as "$ADM" env WINEDEBUG=-all DISPLAY=":$MENUDN" timeout 150 "$BUILD/wine" "$(winpath "$MENUD/dwm-adopt-probe.exe")" appcontainer \
+    run_as "$ADM" env WINE_X11_RETAIN_DESKTOP=1 WINEDEBUG=-all DISPLAY=":$MENUDN" timeout 150 "$BUILD/wine" "$(winpath "$MENUD/dwm-adopt-probe.exe")" appcontainer \
         >"$MENUD/adopt-ac.out" 2>&1 &
     for _ in $(seq 60); do grep -qs 'lowchild ready' "$SVD/adopt-lowil.log" && break; sleep 1; done
     for _ in $(seq 30); do grep -qs 'acchild ready\|ac FAIL' "$SVD/adopt-ac.log" && break; sleep 1; done
