@@ -907,6 +907,61 @@ rsaenh follow it. dssenh and schannel need the same look.
 Office and licensing prefixes, the U1 guests) and which need a rebuild, so a refused blob there is not taken for a
 regression. The list is not made yet. The ISO's template is built fresh each time and is not affected.
 
+### 4.11 Automatic logon: the second protector (proposal, 2026-12-22, for review; not built)
+
+**The problem.** Nobody types a password at an automatic logon. The keys then open only through a `file` protector, and the module drops
+that one at the second password logon (D3). An account with a password that is logged on automatically after that finds its keys closed:
+`CryptUnprotectData` fails with `NTE_BAD_KEY_STATE` and `CryptProtectData` with `ERROR_ACCESS_DENIED`, so a browser neither reads its
+saved passwords nor saves new ones, until somebody logs on with the password. Nothing is lost, but no program says why. The state
+"kept" of 4.8.2 is there for this; nothing writes it.
+
+**Who switches it on today.** Setup (`oobe.c`), for a single account with a blank password only: that account has `file` protectors
+(4.8.5) and works. It gets into the problem when its user sets a password later and logs on with it. Else an administrator, with
+AccountsService (`SetAutomaticLogin`) or by editing lightdm's files.
+
+**Windows** keeps the password itself as an LSA secret and logs on with it, so the keys open.
+
+**Proposal: the module decides, from lightdm's setting.**
+1. **The question.** The parent (root) asks before the fork: is this account the one that lightdm logs on by itself? It reads
+   `autologin-user` as lightdm does: the `conf.d` folders of `/usr/share/lightdm`, `/etc/xdg/lightdm` and `/etc/lightdm`, then
+   `/etc/lightdm/lightdm.conf`, sections `[Seat:*]` and `[Seat:NAME]`, the last value counts, an empty one is none. Only files of root that
+   nobody else may write; a file that cannot be read counts as "no". The child gets one bit.
+2. **A password logon, bit set:** every record that is open gets a `file` protector in the state "kept", the older ones too.
+   **Bit not set:** kept protectors of the records that are open go, under D3's rule: only when the `password` protector has opened that
+   record at this logon.
+3. **A password change by the user:** a kept protector stays, and a change to a blank password works as before.
+4. **An administrator's reset** must lock the old values away also here. Today a record that opens by a `file` protector goes on being used after a
+   reset, which is right for a new account (its first password may be set twice) and wrong for a kept one. So: the password opens no `password`
+   protector, every stamp differs (4.8.3), and the current record has a kept protector: that is a reset. A new record is made, the kept
+   protectors of all older records are removed, and the new record gets one of its own if the bit is set. The old password back opens the
+   older records again, as in 4.8.3.
+5. **An automatic logon after a reset,** before any password logon: the server would open the keys by the kept protector. Therefore the
+   module also acts in the session of `lightdm-autologin`, without a password: when every stamp differs, it removes the kept protectors and makes nothing
+   new. The keys are then closed until the next password logon, as on Windows, where the stored password no longer fits.
+6. **Switched on, no password logon since.** Where WineExplorer switches it on for an account that has a password, it asks for that
+   password at that moment, as Windows does, and has the second protector made at once. No page of ours does that today; the first one
+   that does must bring it. For a file edited by hand the gap stays: the program gets the errors above, and the module writes one line
+   into the journal at that logon: automatic logon of NAME, whose protected data is closed; log on once with the password.
+
+**What it means for security, for the administrator's guide.** With automatic logon, whoever can start the computer, or read its disk, can open
+what this account's programs protected: saved passwords, private keys. It is the same on Windows. It holds from the first password
+logon after automatic logon was switched on, until the first one after it was switched off.
+
+**Not affected:** accounts without automatic logon; the machine's keys; domain accounts (4.9; whether lightdm may log one on automatically
+is `wex-domain-admit-pam.sh`'s question, and their kept protector would need an `active` backup record first).
+
+**Questions for the review.**
+- Q1: is it right that a root-written configuration file decides about weakening an account's own protection? Whoever can write it is root,
+  who could take the password at the next logon anyway.
+- Q2: point 5 makes the module act without a password for the first time. It may only remove. Is that acceptable in `lightdm-autologin`?
+- Q3: after a reset with automatic logon still on: should the new record really get a kept protector at once (point 4)? Proposal: yes, that is
+  what the setting asks for; the values from before the reset stay closed.
+
+**Tests.** `test-protect`: kept made for all open records; gone with the bit off, but not when only the `file` protector opened the
+record; reset with a kept protector rotates and removes; the old password back; automatic logon after a reset removes and makes
+nothing; a user's change keeps it. The parser on lightdm's files: order, sections, empty value, a file others may write. `test-pam` with a service
+`lightdm-autologin`. On the machine: password logon, restart with automatic logon, the value opens; then the reset, a restart, and it does not.
+
 ## 5. Smallest change to stock Wine
 
 - `server/protocol.def`: `get_protect_key` (protocol +1). `server/protect.c` (new, WE-only file): the files, the
