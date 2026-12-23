@@ -902,6 +902,13 @@ elif [ "$CASE" = fs-output ]; then
         sleep 7; want $((3 - m)) "pointer on $p, the window moved from monitor $m" fs-$p-$m-moved
         wait $fp; sleep 1
     done; done
+    # full screen, and moved before the first picture in that size: the driver must ask for the new output then (batch 1265's merge)
+    for m in 1 2; do
+        pointer_on $m
+        WAYLAND_DISPLAY=wex-shell-0 ./wine "Z:$TOOLS/fs-output.exe" $m 7 early >/dev/null 2>&1 & fp=$!
+        sleep 7; want $((3 - m)) "the window moved from monitor $m before its first full-screen picture" fs-early-$m
+        wait $fp; sleep 1
+    done
 elif [ "$CASE" = fstaskbar ]; then
     # BINT-26 follow-up (bint31): the taskbar is not topmost and below a hosted full-screen window, and topmost again as soon as
     # another window (here the taskbar itself, as the Win key and the Start button do) or nothing full screen is in front.
