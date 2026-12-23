@@ -520,6 +520,12 @@ if want wexcomp; then
                     fail "placement cases: batch $d.dll (${a%%:*}) missing"
                 fi
             done; done
+            # a batch that changes wine.inf makes the first start update the prefix (20 s), which is longer than a case waits
+            # for the shell: the first case of batch 1262 failed for that and passed the second time
+            ( cd "$B" && WINEPREFIX="$PCPFX" WINEDEBUG=-all WINEDLLOVERRIDES="mscoree,mshtml=;winemenubuilder.exe=d" \
+                timeout 300 env -u WAYLAND_DISPLAY -u DISPLAY ./wine wineboot -u ) > "$XO/pc-update.log" 2>&1 ||
+                { keep "$XO/pc-update.log"; fail "placement cases: the prefix was not updated (status $?)"; }
+            WINEPREFIX="$PCPFX" timeout 60 "$B/server/wineserver" -w 2>/dev/null
             PC="$D/scripts/wexbuild-root/wayland-placement-cases.sh"
             # NAMES is the window kinds a case runs: foot is the native client, whichever program NATIVE says stands for it
             pcase() {   # name, env...
