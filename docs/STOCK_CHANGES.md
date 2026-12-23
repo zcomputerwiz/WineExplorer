@@ -11838,3 +11838,11 @@ request `get_next_active_window` (window, reason). `can_activate_window`, `is_to
   full-screen program on a scaled monitor told no FULLSCREENEXIT before. `user32:win` checks that only when it runs with a system
   DPI other than 96 (`LogPixels` 144). Test: `user32:win` `test_shell_hook_notifications`: a terminated full-screen process, and one
   with nine windows, where each listed one is told once and those hidden or destroyed before are not told again.
+
+## winewayland.drv: a full-screen window goes to its own monitor (BINT-67, Wine branch `claude/fullscreen-output`, 2026-12-22)
+
+* `window.c`, `wayland_surface_update_state_toplevel`: `xdg_toplevel.set_fullscreen` names the output the window is on in Win32
+  (`fullscreen_output`, the rule of `wayland_output_scale_for_rect`), where it named none. It is sent again when a window that is
+  full screen already moves to another output (`fullscreen_output_id`); that part needs wexcomp `claude/fullscreen-output`, other
+  compositors may ignore it.
+* Test: `wayland-placement-cases.sh` `CASE=fs-output`.
