@@ -59,13 +59,15 @@ struct info
 
 /* The components of the setup that bring framework packages, and the packages (scripts/wex-components.py): a name covers every
  * package whose name begins with it. scripts/test_component_uwp_frameworks.py compares the lists. */
-static const WCHAR *component_titles[] = { L"UWP application frameworks" };
+static const WCHAR *component_titles[] = { L"UWP application frameworks", L"Windows App Runtime" };
 static const struct { const WCHAR *name; unsigned int component; } offered[] =
 {
     { L"Microsoft.UI.Xaml.2.8", 0 },
     { L"Microsoft.NET.Native.Framework.2.2", 0 },
     { L"Microsoft.NET.Native.Runtime.2.2", 0 },
     { L"Microsoft.VCLibs.140.00", 0 },
+    { L"Microsoft.WindowsAppRuntime.1.8", 1 },
+    { L"Microsoft.WindowsAppRuntime.2", 1 },
 };
 
 static struct info info;

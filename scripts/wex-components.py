@@ -72,6 +72,7 @@ COMPONENTS = {
     'powershell': 'PowerShell 7 (optional)',
     'uwp-xaml': 'UWP XAML support, Uno Platform (optional)',
     'uwp-frameworks': 'UWP application frameworks, Microsoft (optional)',
+    'windows-app-runtime': 'Windows App Runtime, Microsoft (optional)',
 }
 
 COMPONENTS_METADATA = {
@@ -458,6 +459,60 @@ COMPONENTS_METADATA = {
                  {'member': 'Microsoft.VCLibs.x64.14.00.Desktop.appx', 'size': 6757465,
                   'sha256': '077a3d1a5d0622bd3004dca85f5e192d6e98ec79b83d4aa06766759ea6c09c3d',
                   'name': 'Microsoft.VCLibs.140.00.UWPDesktop', 'version': '14.0.33728.0', 'architecture': 'x64'}]},
+        ],
+    },
+    # Microsoft's Windows App Runtime (the framework package of Windows App SDK applications: Notepad, Paint, Photos, Clock and
+    # others), offered since the owner's decision of 2026-12-23. A component of its own because its terms are: section 1a allows
+    # it "to develop and test your applications, solely for use on Windows". The user reads them in full, accepts them, and
+    # downloads the packages from Microsoft; nothing of them is in WineExplorer. The other packages of the runtime (Main,
+    # Singleton, DDLM: push notifications and unpackaged applications) are no frameworks and are left out.
+    'windows-app-runtime': {
+        'title': 'Windows App Runtime (Microsoft)',
+        'publisher': 'Microsoft Corporation',
+        'description': 'Windows App Runtime 1.8 and 2, the framework packages that newer Microsoft Store applications such as '
+                       'Notepad, Paint, Photos and Clock depend on. They are verified, unpacked and registered for every '
+                       'user; no installer program runs. Microsoft\'s terms limit how it may be used: please read them.',
+        'size': '~308 MiB download, ~331 MiB installed (x64 and x86)',
+        'reboot': False,
+        'disabled': False,
+        'disabled_reason': '',
+        # the licence inside Microsoft's package; the file in the 1.8 package is the same, byte for byte
+        'terms_url': '',
+        'terms_documents': [
+            {'title': 'Microsoft Windows App SDK (Windows App Runtime 1.8 and 2)', 'format': 'zip-member',
+             'url': 'https://api.nuget.org/v3-flatcontainer/microsoft.windowsappsdk.runtime/2.7.2/'
+                    'microsoft.windowsappsdk.runtime.2.7.2.nupkg',
+             'size': 172694115, 'member': 'license.txt',
+             'sha256': '5b11e6347756e40fe0274bc08c97f89201b94f0d50181a09a00f1f4740840501'},
+        ],
+        'terms_sha256': '58e37f1a1899d29a8f759439b21711f673be9152d873318d02488aabaaacb5f8',     # the document set
+        'terms_text_sha256': 'd3fc5d6f17735f1348ebd4440b48dd8d9dc5cd07313aaf1a0545bc6bb1f9ff37',
+        'release': '1.8.260921001 and 2.7.2',
+        'execution_policy': 'uwp-frameworks-extract-register-v1',
+        'publisher_name': 'CN=Microsoft Corporation, O=Microsoft Corporation, L=Redmond, S=Washington, C=US',
+        'containers': [
+            {'name': 'microsoft.windowsappsdk.runtime.1.8.260921001.nupkg', 'format': 'zip', 'size': 150325608,
+             'sha256': '7c354110e299c4854713f75c6d47b594de8c1989e5914dc72b43037ef2c6cf14',
+             'url': 'https://api.nuget.org/v3-flatcontainer/microsoft.windowsappsdk.runtime/1.8.260921001/'
+                    'microsoft.windowsappsdk.runtime.1.8.260921001.nupkg',
+             'packages': [
+                 {'member': 'tools/MSIX/win10-x64/Microsoft.WindowsAppRuntime.1.8.msix', 'size': 43025663,
+                  'sha256': '07af369968cd15c56a7fc8865b7190643a7adef49b8191752ff17094e4efe504',
+                  'name': 'Microsoft.WindowsAppRuntime.1.8', 'version': '8000.994.2142.0', 'architecture': 'x64'},
+                 {'member': 'tools/MSIX/win10-x86/Microsoft.WindowsAppRuntime.1.8.msix', 'size': 21691200,
+                  'sha256': '0af2a0e5fd6ed43d46240f930a5fdc6fcab46da5acf10fa12c4a7aee0fc9a74c',
+                  'name': 'Microsoft.WindowsAppRuntime.1.8', 'version': '8000.994.2142.0', 'architecture': 'x86'}]},
+            {'name': 'microsoft.windowsappsdk.runtime.2.7.2.nupkg', 'format': 'zip', 'size': 172694115,
+             'sha256': '635593bfb285050f72806e50fe2d0d29a2a4371bc89348c446df49dde91ad4a2',
+             'url': 'https://api.nuget.org/v3-flatcontainer/microsoft.windowsappsdk.runtime/2.7.2/'
+                    'microsoft.windowsappsdk.runtime.2.7.2.nupkg',
+             'packages': [
+                 {'member': 'tools/MSIX/win10-x64/Microsoft.WindowsAppRuntime.2.msix', 'size': 50488827,
+                  'sha256': '4ff1580cb977007b4b55c636efbccf4ade7da5e94c0ec7e0f267d16d2ce0f092',
+                  'name': 'Microsoft.WindowsAppRuntime.2', 'version': '2.7.2.0', 'architecture': 'x64'},
+                 {'member': 'tools/MSIX/win10-x86/Microsoft.WindowsAppRuntime.2.msix', 'size': 23975761,
+                  'sha256': '594578f2a6fc25fe03fc26b37010b5c31ee796935c54f22cbc59f3db5c9dac3a',
+                  'name': 'Microsoft.WindowsAppRuntime.2', 'version': '2.7.2.0', 'architecture': 'x86'}]},
         ],
     },
 }
@@ -4247,8 +4302,9 @@ def uwp_frameworks_check_identity(data, package, publisher):
     return appx_full_name(name, version, architecture, publisher)
 
 
-FRAMEWORK_RECORD_MAX_BYTES = 60000   # the server reads a record of 64 KiB at most
-UWP_RECORD_LIMIT = 65536
+# WEX_RECORD_MAX_BYTES of Wine's include/wine/wex_appx_record.h: what the server and kernelbase read of a record
+UWP_RECORD_LIMIT = 512 * 1024
+FRAMEWORK_RECORD_MAX_BYTES = 400000   # as wexappx (MAX_RECORD_CHARS)
 FRAMEWORK_CLASS_ID = re.compile(r'^[A-Za-z0-9._-]{1,255}$')
 FRAMEWORK_SERVER_COMPONENT = re.compile(r'^[A-Za-z0-9_()+,. -]+$')
 
@@ -4287,7 +4343,7 @@ def uwp_frameworks_record(full_name, publisher, manifest=b''):
         for class_id, path in appx_manifest_classes(manifest):
             line = f'class\t{class_id}\t{path}\n'
             if (len(text) + len(line)) * 2 > FRAMEWORK_RECORD_MAX_BYTES:
-                break
+                raise ValueError('The package declares too many classes for its record: ' + full_name)
             text += line
     if any(ord(ch) < 0x20 and ch not in '\t\n' or ord(ch) > 0x7e for ch in text):
         raise ValueError('Framework record is not plain ASCII')

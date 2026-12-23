@@ -445,6 +445,31 @@ class FrameworkTests(unittest.TestCase):
                 c.install('uwp-frameworks', 'digest')
         self.assertFalse((self.cache / 'uwp-frameworks').exists())
 
+    def test_windows_app_runtime_metadata(self):
+        meta = c.COMPONENTS_METADATA['windows-app-runtime']
+        pins = c.uwp_frameworks_packages('windows-app-runtime')
+        self.assertEqual([(p['name'], p['architecture']) for _, p in pins],
+                         [('Microsoft.WindowsAppRuntime.1.8', 'x64'), ('Microsoft.WindowsAppRuntime.1.8', 'x86'),
+                          ('Microsoft.WindowsAppRuntime.2', 'x64'), ('Microsoft.WindowsAppRuntime.2', 'x86')])
+        self.assertFalse(meta['disabled'])
+        self.assertEqual(c.terms_documents_identity(meta['terms_documents']), meta['terms_sha256'])
+        self.assertTrue(all(container['url'].startswith('https://api.nuget.org/') for container in meta['containers']))
+        with patch.object(c, 'TERMS', self.root / 'terms'):
+            with self.assertRaises(ValueError):                  # no accepted terms, nothing downloaded
+                c.install('windows-app-runtime', 'digest')
+        self.assertFalse((self.cache / 'windows-app-runtime').exists())
+
+    def test_record_holds_every_class_or_fails(self):
+        """The runtime declares about a thousand classes: none may be left out quietly."""
+        def manifest(count):
+            return ('<Package><InProcessServer><Path>some.library.dll</Path>' + ''.join(
+                f'<ActivatableClass ActivatableClassId="Microsoft.UI.Xaml.Controls.Class{i:05}"/>' for i in range(count)) +
+                '</InProcessServer></Package>').encode()
+        record = c.uwp_frameworks_record(self.FULL, MS, manifest(1100)).decode('utf-16-le')
+        self.assertEqual(record.count('\nclass\t'), 1100)
+        with self.assertRaisesRegex(ValueError, 'too many classes'):
+            c.uwp_frameworks_record(self.FULL, MS, manifest(5000))
+
     def test_installer_window_names_the_components(self):
         """The list in wexappinstall.c (which component brings a missing framework) agrees with the components."""
         source = (Path(__file__).resolve().parent.parent / 'src/programs/wexappinstall/wexappinstall.c').read_text(encoding='utf-8')
