@@ -52,14 +52,17 @@ typedef struct _DESKTOP_ITEM
     RECT  bounds;
     BOOL  selected;
     BOOL  focused;
-    int   grid_x;
+    int   grid_x;               /* the cell on its monitor */
     int   grid_y;
+    POINT base;                 /* the origin of its monitor, in screen coordinates as pos and bounds */
 } DESKTOP_ITEM;
 
 typedef struct _DESKTOP_VIEW
 {
     HWND hwnd;
     HWND parent_desktop;
+    BOOL  host_monitors;        /* the desktop has the monitors of the host (explorer's /monitors) */
+    POINT origin;               /* the screen position of the view's client area */
 
     DESKTOP_ITEM **items;
     int item_count;

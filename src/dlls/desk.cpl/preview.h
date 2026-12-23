@@ -53,4 +53,8 @@ void preview_register_class(HINSTANCE hinst);
 void preview_unregister_class(HINSTANCE hinst);
 void preview_update(HWND hwnd_preview, const PREVIEW_DATA *data);
 
+/* settings_page.c: the arrangement of several monitors in place of the one monitor picture */
+BOOL settings_draw_monitors(HDC dc, const RECT *rc);
+void settings_click_monitor(HWND page, const RECT *rc, POINT pt);
+
 #endif /* __WINE_DESKCPL_PREVIEW_H */

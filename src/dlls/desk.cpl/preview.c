@@ -304,6 +304,7 @@ static void sample_window(HDC dc, PREVIEW_STATE *s, RECT rc, const WCHAR *title,
 static void draw_sample(HWND hwnd,HDC dc,const RECT *rc,PREVIEW_STATE *s)
 {
     RECT r; int w=rc->right,h=rc->bottom,id=GetDlgCtrlID(hwnd);
+    if(id==IDC_SET_MONITOR_IMG && settings_draw_monitors(dc,rc)) return;
     if(id==IDC_BG_PREVIEW || id==IDC_SET_MONITOR_IMG)
     {
         HBITMAP monitor=LoadBitmapW((HINSTANCE)GetWindowLongPtrW(hwnd,GWLP_HINSTANCE),MAKEINTRESOURCEW(126));
@@ -371,6 +372,13 @@ static LRESULT CALLBACK preview_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM 
         SelectObject(mem,old); DeleteObject(bm); DeleteDC(mem); EndPaint(hwnd,&ps); return 0;
     }
     case WM_ERASEBKGND: return 1;
+    case WM_LBUTTONDOWN:
+        if(GetDlgCtrlID(hwnd)==IDC_SET_MONITOR_IMG)
+        {
+            RECT rc; POINT pt={(short)LOWORD(lp),(short)HIWORD(lp)};
+            GetClientRect(hwnd,&rc); settings_click_monitor(GetParent(hwnd),&rc,pt); return 0;
+        }
+        break;
     }
     return DefWindowProcW(hwnd,msg,wp,lp);
 }

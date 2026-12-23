@@ -12080,3 +12080,44 @@ servers do not understand each other, so session 0's server, every user's server
   went into session 0's remembered set and over the pipe bridge. Names already in a set are not looked up any more; they go
   when the set is full, with those whose image is gone (`evict_gone`, `server/session0_xpipe.c`; `is_lrpc_pipe_name` is in `session0.h` for it).
 - Test: `bxsrv35_com_endpoints_stay_out_of_the_set` (`s0_reverse`); fails on batch 1264's server.
+
+## winex11: a new surface without a shape clears the window's old one (BINT-73, `claude/x11-fullscreen-shape`)
+
+- `dlls/winex11.drv/bitblt.c` (`x11drv_surface_flush`, new `shape_synced` in the surface): the first flush of a window surface
+  that has no shape sets the X window's bounding shape to none. A surface reports only changes of its own shape, so the shape its
+  predecessor had set stayed on the window when the region went and the window grew.
+- `sync_window_surface_shape` (`bitblt.c`, called by `X11DRV_WindowPosChanged`, `claude/x11-fullscreen-shape-gl`): the same when
+  the window's position is applied, for a program that only draws with OpenGL or Vulkan: its new surface is never flushed, or it is
+  drawn directly and has none (then cleared once, `unshaped` in the window data, and only for a window without a region). Layered
+  windows are left out: `UpdateLayeredWindow` sets the alpha mask later, and their transparent parts would flash at each resize. It takes the surface's mutex under the window data lock, as `sync_empty_window_shape` does.
+- Not changed: a surface with a shape (region, color key, alpha mask) reports it with its first flush, as before.
+- Test: `scripts/wexbuild-root/x11-fullscreen-shape.sh` (64 and 32 bit), 2026-12-22.
+
+## The monitors of the host on a virtual desktop (BINT-65, 2026-12-23)
+
+Stock Wine gives a virtual desktop one monitor. The X11 session runs on one, so with two monitors programs saw one wide
+one. `explorer.exe /desktop=... /monitors` (the session script) sets the desktop flag `DF_WINE_HOST_MONITORS`; without it
+everything is as before. With one monitor on the host the desktop has its one virtual monitor, and programs change its mode
+without the host, as before.
+
+- `include/ntuser.h`, `server/winstation.c`: the flag, passed on to new desktops and set on an existing one like the other two.
+- `programs/explorer/desktop.c`: `/monitors`; the desktop has the size of the virtual screen and follows it.
+- `dlls/win32u/sysparams.c`: such a desktop has the driver's monitors when several are active (`include/wine/gdi_driver.h`:
+  `WINE_DISPLAY_DEVICE_MULTIPLE`, a private state bit; the driver's function table is unchanged, so is its version).
+- `dlls/win32u/sysparams.c` (`move_windows_with_monitors`), `defwnd.c`, `window.c`: when the monitors change, the desktop's
+  process moves the windows: with their monitor, or to the primary one when it is gone, at the same place on it; maximized
+  and full-screen ones fill it; a restored window's saved place is brought back in the same way. They stay there when the monitor returns, as up to Windows 10; the exact place, the maximized and the minimized case are assumed (BINT-65). The Wayland session has the
+  same rule: wexshell sets the flag on its root desktop (`desktop_follows_monitors` asks for the flag only), because the
+  compositor leaves Wine's windows alone.
+- `dlls/win32u/sysparams.c` (`display_mode_changed`): on such a desktop all windows get `WM_DISPLAYCHANGE` when the host's
+  monitors changed, as on Windows; stock Wine tells the desktop window only. Once per change, without waiting for answers.
+- `dlls/win32u/sysparams.c` (`update_virtual_source_mode`): with one monitor left, or when its size changes on the host, such a desktop
+  takes the host's size: the stored one can be another monitor's (a laptop that is docked and closed). A mode set by a
+  program stays while the host's is the same. While the only monitor is off the host has no size: the last one is kept.
+- `dlls/winex11.drv/display.c`: changing the mode of one monitor keeps the others.
+- `dlls/winex11.drv/xrandr.c` (`xrandr14_get_gpus`): the kept current modes are dropped when the devices are listed anew. Only
+  the desktop's process hears of a change by the host; another process passed on the modes from before it.
+- `dlls/winex11.drv/window.c`, `x11drv.h` (`origin`): a monitor that comes left of or above the primary one moves the origin
+  of the virtual screen; X windows are placed again even when their Win32 position is the same (virtual desktop only: else
+  the window manager does it).
+- Test: `scripts/wexbuild-root/x11-two-monitors.sh`, `CASE=unplug-windows` of `wayland-placement-cases.sh`.
