@@ -332,6 +332,20 @@ struct properties
 };
 
 /* the list of the controls that the chosen kind has, each with a box for whether it is shown */
+static void set_checked(HWND list, int item, BOOL checked)
+{
+    LVITEMW state = { 0 };
+
+    state.stateMask = LVIS_STATEIMAGEMASK;
+    state.state = INDEXTOSTATEIMAGEMASK(checked ? 2 : 1);
+    SendMessageW(list, LVM_SETITEMSTATE, item, (LPARAM)&state);
+}
+
+static BOOL is_checked(HWND list, int item)
+{
+    return (SendMessageW(list, LVM_GETITEMSTATE, item, LVIS_STATEIMAGEMASK) >> 12) == 2;
+}
+
 static void show_properties(HWND hwnd, struct properties *props)
 {
     HWND list = GetDlgItem(hwnd, IDC_PROP_CONTROLS), combo = GetDlgItem(hwnd, IDC_PROP_DEVICE);
@@ -365,7 +379,7 @@ static void show_properties(HWND hwnd, struct properties *props)
         item.iItem = j;
         item.pszText = props->controls[j].title;
         SendMessageW(list, LVM_INSERTITEMW, 0, (LPARAM)&item);
-        ListView_SetCheckState(list, j, !is_hidden(props->controls[j].key));
+        set_checked(list, j, !is_hidden(props->controls[j].key));
     }
 }
 
@@ -374,7 +388,7 @@ static BOOL any_checked(HWND hwnd, const struct properties *props)
     HWND list = GetDlgItem(hwnd, IDC_PROP_CONTROLS);
     int i;
 
-    for (i = 0; i < props->count; i++) if (ListView_GetCheckState(list, i)) return TRUE;
+    for (i = 0; i < props->count; i++) if (is_checked(list, i)) return TRUE;
     return FALSE;
 }
 
@@ -423,7 +437,7 @@ static INT_PTR CALLBACK PropertiesDlgProc(HWND hwnd, UINT msg, WPARAM wparam, LP
             return TRUE;
 
         case IDOK:
-            for (i = 0; i < props.count; i++) set_hidden(props.controls[i].key, !ListView_GetCheckState(list, i));
+            for (i = 0; i < props.count; i++) set_hidden(props.controls[i].key, !is_checked(list, i));
             g_recording = props.recording;
             i = SendDlgItemMessageW(hwnd, IDC_PROP_DEVICE, CB_GETCURSEL, 0, 0);
             if (!g_recording && i >= 0 && i < props.device_count)
