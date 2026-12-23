@@ -51,11 +51,21 @@ Without a shell (it is restarted, or a session has none) `Show` succeeds, as wit
    * **A thread of its own** in the shell, a fixed number of connections and a time limit for each: a program that connects and says
      nothing holds neither the taskbar nor another program. In the program, `Show` hands the message to a worker and returns: a
      hanging shell does not block its window.
-2. **Linux programs:** `wexhost` owns `org.freedesktop.Notifications` on the session bus, as it does for the tray: only when nobody
-   has the name, never taking it from somebody (another desktop's service keeps working). D-Bus starts `notification-daemon` when a
-   program asks before that, and autostart programs do: a race that being quick does not solve. Either the package leaves the image,
-   or a service file of ours stands in its place (asked of the Orchestrator). `Notify` returns a real id, and `NotificationClosed`
-   comes with its reason.
+2. **Linux programs:** the name `org.freedesktop.Notifications` on the session bus, taken only when nobody has it, never from somebody. The
+   image has no such service (batch 1266), but a user can get one with a Linux program (`notification-daemon` comes with
+   network-manager's GNOME applet), and D-Bus starts it when any program notifies before our shell is up, as autostart programs do.
+   So a small **helper** of ours is what D-Bus starts:
+   * a service file in `/usr/local/share/dbus-1/services`, which D-Bus looks at before `/usr/share`; Debian's file stays as it is. To be
+     tried with a real `notification-daemon` installed; part of the package with our session files, not a hook of the image.
+   * the helper takes the name, keeps what arrives (with the limits of section 4) and hands it to the shell as soon as that is there.
+     The shell does not own the name itself, so a restarted shell loses nothing either.
+   * **Another desktop on the same machine keeps its service:** the helper works only if `XDG_CURRENT_DESKTOP` names WineExplorer.
+     Otherwise, or without the variable, it does not take the name and starts instead what the next service file for the name in the
+     order of `XDG_DATA_DIRS` says. Our session script sets the variable today but does not pass it to D-Bus; it has to
+     (`dbus-update-activation-environment`), before anything else is started.
+   * If another service has the name already, the shell shows the notifications of Windows programs and leaves the Linux ones to it.
+
+   `Notify` returns a real id, and `NotificationClosed` comes with its reason.
 
 Both become the same record for the shell: source (kind, identity, display name, icon), title, text, picture, a number, a time limit.
 
@@ -110,7 +120,7 @@ from the message; never when the shell itself runs elevated; and never for a cal
 * Pictures: for a package only files inside it or its own data (`ms-appx:`, `ms-appdata:`), read **by the program** and sent as
   pixels, at most 256x256. Never a web address. For Linux programs the pixels of `image-data` with the same limit, or a named icon.
   Width, height, row length and the size of the message are checked against each other before any pixel is used, in the shell and in
-  `wexhost`, with tests that send wrong numbers.
+  the helper, with tests that send wrong numbers.
 * Limits: separate totals for Windows and Linux programs, 20 waiting each. They count what a program cannot choose: the package family,
   the process of a desktop program, the D-Bus connection of a Linux one; never the id or the claimed name. 5 for one source; when a
   total is full, the source with the most entries loses its oldest. Besides that a rate limit for each source.
@@ -175,7 +185,8 @@ popup gets the topmost layer by itself; if that is not enough, the taskbar's rol
    desktop program can send the broker such a request, as it can call `ActivateApplication` today: the kind tells the application how
    it was started, it proves no click. The broker runs unelevated only: under an elevated shell a click starts nothing, and a line is
    logged.
-3. `org.freedesktop.Notifications` in `wexhost`; `notify-send` in both themes; a session where another service has the name.
+3. The helper for `org.freedesktop.Notifications`; `notify-send` in both themes, and before the shell is up; `notification-daemon`
+   installed; another desktop's session; a session where another service has the name.
 4. Sound, `scenario="alarm"`, schedules, with Clock's timer and alarm as the test.
 5. The Fluent card.
 
@@ -184,6 +195,5 @@ notifications or changes settings, never the host).
 
 ## Open
 
-* Orchestrator: may `notification-daemon` leave the image, or does our own service file replace its (section 1)?
 * To measure in a VM: an alarm while locked, and with notifications off; a click on a desktop program's toast after the program has ended; what `Show` returns while
   notifications are off.
