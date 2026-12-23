@@ -25,6 +25,7 @@ static Flyout^ flyout;
 static MenuFlyout^ menu;
 static ContentDialog^ dialog;
 static int ticks;
+static bool acrylicOnly;   /* looks.txt holds "acrylic": the patches alone, for looks-host.c, which closes the window */
 
 static String^ Now()
 {
@@ -120,7 +121,7 @@ static void Lists(String^ when)
 }
 
 /* two popups at once, made in code and put nowhere, the second one over the first: the order of the lists, both ways to
- * ask, at once and 1 s later, and a null window */
+ * ask, at once and 1 s later */
 static Popup^ two[2];
 
 /* a third one, magenta, opened before the window has content; open until the other two close */
@@ -160,8 +161,6 @@ static void Order()
         two[i]->IsOpen = true;
     }
     Lists(L"at once");
-    try { Log(L"looks order without a window " + Names(VisualTreeHelper::GetOpenPopups(nullptr))); }
-    catch (Exception^ e) { Log(L"looks order without a window failed " + e->HResult.ToString()); }
 }
 
 static void OrderEnd()
@@ -216,12 +215,17 @@ static void Tick()
             L", bounds " + Window::Current->Bounds.X.ToString() + L"," + Window::Current->Bounds.Y.ToString() + L" " +
             Window::Current->Bounds.Width.ToString() + L"x" + Window::Current->Bounds.Height.ToString());
     }
-    if (t == 4)
+    if (t == 4 && !acrylicOnly)
     {
         Log(L"looks early IsOpen " + early->IsOpen.ToString());
         Lists(L"with content");
     }
     if (t == 6) Say(L"ready");
+    if (acrylicOnly)
+    {
+        if (t == 50) Application::Current->Exit();
+        return;
+    }
     if (t == 8) Order();
     if (t == 10) OrderEnd();
     int k = t - first;
@@ -237,6 +241,10 @@ static void Tick()
     if (k == 0) Say(L"inactive");
     if (k == 14)
     {
+        /* last, because Windows 10 may end the program here */
+        Say(L"null window");
+        try { Log(L"looks null window " + Names(VisualTreeHelper::GetOpenPopups(nullptr))); }
+        catch (Exception^ e) { Log(L"looks null window failed " + e->HResult.ToString()); }
         Say(L"exit");
         timer->Stop();
         Application::Current->Exit();
@@ -247,6 +255,14 @@ bool XamlProbe::RunLooksSession()
 {
     auto path = Windows::Storage::ApplicationData::Current->LocalFolder->Path + L"\\looks.txt";
     if (GetFileAttributesW(path->Data()) == INVALID_FILE_ATTRIBUTES) return false;
+    FILE* file = nullptr;
+    char word[8] = {};
+    if (!_wfopen_s(&file, path->Data(), L"r") && file)
+    {
+        fread(word, 1, 7, file);
+        fclose(file);
+    }
+    acrylicOnly = !strcmp(word, "acrylic");
 
     root = ref new Grid();
     root->Background = ref new SolidColorBrush(Argb(0xff808080));
@@ -319,7 +335,7 @@ bool XamlProbe::RunLooksSession()
 
     root->RequestedTheme = ElementTheme::Light;
     dialog->RequestedTheme = ElementTheme::Light;
-    Early();
+    if (!acrylicOnly) Early();
     Window::Current->Content = root;
     Window::Current->Activated += ref new WindowActivatedEventHandler([](Object^, Windows::UI::Core::WindowActivatedEventArgs^ e)
         { Say(e->WindowActivationState == Windows::UI::Core::CoreWindowActivationState::Deactivated ? L"window deactivated" : L"window activated"); });
