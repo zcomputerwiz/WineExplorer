@@ -17,7 +17,6 @@
  * along with this program; if not, see <https://www.gnu.org/licenses/>.
  */
 
-/* wex-vpointer WIDTH HEIGHT COMMAND...: on WAYLAND_DISPLAY, with the output's size in logical pixels, runs
 /* fs-output.exe MONITOR SECONDS: a caption-less window in 0xc03060 that covers MONITOR (1: the one at the origin, 2: another one)
  * for SECONDS, then the other monitor for SECONDS. For wayland-placement-cases.sh CASE=fs-output. */
 
