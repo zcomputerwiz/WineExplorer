@@ -29,9 +29,9 @@ lab_step boot "$W/wine" wineboot -i; timeout 60 "$W/server/wineserver" -w
 FAIL=0
 for b in 64 32; do
     "$W/wine" "$OUT/test$b.exe" limits 2>/dev/null | tr -d '\r' >"$OUT/limits$b"
-    sed "s/^\(PASS\|FAIL\)/\1 $b bit:/" "$OUT/limits$b"; { [ "$(grep -c ^PASS "$OUT/limits$b")" = 6 ] && ! grep -q ^FAIL "$OUT/limits$b"; } || FAIL=1
+    sed "s/^\(PASS\|FAIL\)/\1 $b bit:/" "$OUT/limits$b"; { [ "$(grep -c ^PASS "$OUT/limits$b")" = 11 ] && ! grep -q ^FAIL "$OUT/limits$b"; } || FAIL=1
     # each word on a keyboard that has its letters: xdotool would else change the layout in the middle of the word
-    for word in us:Secret-1 de:Grüße ru:пароль de:10€ pl:łódź es:ñandú; do
+    for word in us:Secret-1 de:Grüße ru:пароль de:10€ pl:łódź es:mañana; do
         setxkbmap "${word%%:*}"; word=${word#*:}; rm -f "$OUT/typed"
         "$W/wine" "$OUT/test$b.exe" type "Z:$OUT/typed" >/dev/null 2>&1 & P=$!
         till 80 'WIN=$(xdotool search --onlyvisible --name "^dlgtext-test$" 2>/dev/null | head -1); [ -n "$WIN" ]' || { echo "FAIL $b bit: no window"; FAIL=1; break; }

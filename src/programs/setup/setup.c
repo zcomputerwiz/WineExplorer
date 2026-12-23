@@ -175,13 +175,8 @@ static void CheckUnattended(void)
     }
 
     /* [GuiUnattended] */
-    if (GetPrivateProfileStringW(L"GuiUnattended", L"AdminPassword", L"", buf, 256, wpath)) {
-        if (!WideCharToMultiByte(CP_UTF8, 0, buf, -1, g_ctx.admin_pass, sizeof(g_ctx.admin_pass), NULL, NULL)) {
-            SecureZeroMemory(g_ctx.admin_pass, sizeof(g_ctx.admin_pass));
-            LogSetup("AdminPassword in the answer file is too long: the Administrator account gets no password and stays locked.");
-        }
-        SecureZeroMemory(buf, sizeof(buf));
-    }
+    if (wex_get_answer(wpath, L"GuiUnattended", L"AdminPassword", WEX_PASSWORD_CHARS, g_ctx.admin_pass, sizeof(g_ctx.admin_pass)) < 0)
+        LogSetup("AdminPassword in the answer file is longer than 127 characters: the Administrator account gets no password and stays locked.");
     if (GetPrivateProfileStringW(L"GuiUnattended", L"TimeZone", L"", buf, 256, wpath)) {
         char raw[128];
         WideCharToMultiByte(CP_UTF8, 0, buf, -1, raw, sizeof(raw), NULL, NULL);
@@ -454,8 +449,8 @@ static INT_PTR CALLBACK ComputerPageProc(HWND hwnd, UINT uMsg, WPARAM wParam, LP
     switch (uMsg) {
         case WM_INITDIALOG:
             SetDlgItemTextA(hwnd, IDC_COMP_NAME, g_ctx.comp_name);
-            SendDlgItemMessageW(hwnd, IDC_ADMIN_PASS1, EM_LIMITTEXT, 127, 0);
-            SendDlgItemMessageW(hwnd, IDC_ADMIN_PASS2, EM_LIMITTEXT, 127, 0);
+            SendDlgItemMessageW(hwnd, IDC_ADMIN_PASS1, EM_LIMITTEXT, WEX_PASSWORD_CHARS, 0);
+            SendDlgItemMessageW(hwnd, IDC_ADMIN_PASS2, EM_LIMITTEXT, WEX_PASSWORD_CHARS, 0);
             wex_set_dlg_text(hwnd, IDC_ADMIN_PASS1, g_ctx.admin_pass);
             wex_set_dlg_text(hwnd, IDC_ADMIN_PASS2, g_ctx.admin_pass);
             return TRUE;

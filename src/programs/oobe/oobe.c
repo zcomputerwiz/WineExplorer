@@ -71,7 +71,6 @@ static void CheckUnattended(void)
 {
     int i;
     WCHAR wpath[MAX_PATH];
-    WCHAR buf[256];
     const char *paths[] = {
         "Z:\\etc\\wineexplorer\\setup\\unattend.sif",
         "Z:\\run\\live\\medium\\setup\\unattend.sif",
@@ -94,45 +93,43 @@ static void CheckUnattended(void)
 
     MultiByteToWideChar(CP_UTF8, 0, g_ctx.unattend_path, -1, wpath, MAX_PATH);
 
-    /* Read users from [WexOobe] or [UserData] */
+    /* Read users from [WexOobe] or [UserData]. One that cannot be taken as it stands ends the unattended part for the accounts:
+     * all of them are dropped, no password of the file stays behind, and somebody has to type them. */
     for (i = 1; i <= 5; ++i) {
-        WCHAR key[32];
+        WCHAR key[32], admin_key[32], pass_key[32];
+        char raw[128], clean[64];
+        UserAccount *user = &g_ctx.users[g_ctx.user_count];
+        int found;
+
         swprintf(key, 32, L"User%d", i);
-        if (GetPrivateProfileStringW(L"WexOobe", key, L"", buf, 256, wpath)) {
-            char raw[128];
-            char clean[64];
-            WideCharToMultiByte(CP_UTF8, 0, buf, -1, raw, sizeof(raw), NULL, NULL);
+        swprintf(admin_key, 32, L"User%dAdmin", i);
+        swprintf(pass_key, 32, L"User%dPassword", i);
+        if (!(found = wex_get_answer(wpath, L"WexOobe", key, ARRAYSIZE(raw) - 1, raw, sizeof(raw)))) continue;
+        if (found > 0) {
             SanitizeUsername(raw, clean, sizeof(clean));
-            if (clean[0]) {
-                int idx = g_ctx.user_count++;
-                WCHAR admin_key[32], pass_key[32];
-                snprintf(g_ctx.users[idx].name, sizeof(g_ctx.users[idx].name), "%s", clean);
-                snprintf(g_ctx.users[idx].real_name, sizeof(g_ctx.users[idx].real_name), "%s", raw);
-                swprintf(admin_key, 32, L"User%dAdmin", i);
-                g_ctx.users[idx].is_admin = (GetPrivateProfileIntW(L"WexOobe", admin_key, (idx == 0) ? 1 : 0, wpath) != 0);
-                swprintf(pass_key, 32, L"User%dPassword", i);
-                if (GetPrivateProfileStringW(L"WexOobe", pass_key, L"", buf, 256, wpath)) {
-                    BOOL fits = WideCharToMultiByte(CP_UTF8, 0, buf, -1, g_ctx.users[idx].password, sizeof(g_ctx.users[idx].password), NULL, NULL) != 0;
-                    SecureZeroMemory(buf, sizeof(buf));
-                    if (!fits) {
-                        /* an account that is to have a password is never made without one: somebody has to type it */
-                        SecureZeroMemory(&g_ctx.users[idx], sizeof(g_ctx.users[idx]));
-                        g_ctx.user_count = idx;
-                        g_ctx.unattended = false;
-                        LogOobe("A user's password in the answer file is too long: the accounts have to be entered by hand.");
-                        break;
-                    }
-                }
-            }
+            if (!clean[0]) continue;
+            snprintf(user->name, sizeof(user->name), "%s", clean);
+            snprintf(user->real_name, sizeof(user->real_name), "%s", raw);
+            user->is_admin = (GetPrivateProfileIntW(L"WexOobe", admin_key, (g_ctx.user_count == 0) ? 1 : 0, wpath) != 0);
+            found = wex_get_answer(wpath, L"WexOobe", pass_key, WEX_PASSWORD_CHARS, user->password, sizeof(user->password));
         }
+        if (found < 0) {
+            LogOobe("The answer file has a user name or a password that is too long: its accounts are not made, they have to be entered by hand. "
+                    "Only the first of them is asked for a password.");
+            SecureZeroMemory(g_ctx.users, sizeof(g_ctx.users));
+            g_ctx.user_count = 0;
+            g_ctx.unattended = false;
+            break;
+        }
+        g_ctx.user_count++;
     }
 
     /* Fallback to UserData FullName if no WexOobe users */
-    if (g_ctx.user_count == 0) {
-        if (GetPrivateProfileStringW(L"UserData", L"FullName", L"", buf, 256, wpath)) {
-            char raw[128];
-            char clean[64];
-            WideCharToMultiByte(CP_UTF8, 0, buf, -1, raw, sizeof(raw), NULL, NULL);
+    if (g_ctx.unattended && g_ctx.user_count == 0) {
+        char raw[128];
+        char clean[64];
+
+        if (wex_get_answer(wpath, L"UserData", L"FullName", ARRAYSIZE(raw) - 1, raw, sizeof(raw)) > 0) {
             SanitizeUsername(raw, clean, sizeof(clean));
             if (clean[0]) {
                 g_ctx.user_count = 1;
@@ -1249,6 +1246,8 @@ static INT_PTR CALLBACK OobeUsersProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARA
                     }
                     if (clean[0]) {
                         int idx = g_ctx.user_count++;
+                        /* nothing of an account that was there before, above all not its password */
+                        SecureZeroMemory(&g_ctx.users[idx], sizeof(g_ctx.users[idx]));
                         snprintf(g_ctx.users[idx].name, sizeof(g_ctx.users[idx].name), "%s", clean);
                         snprintf(g_ctx.users[idx].real_name, sizeof(g_ctx.users[idx].real_name), "%s", raw);
                         g_ctx.users[idx].is_admin = (idx == 0);
@@ -1271,8 +1270,8 @@ static INT_PTR CALLBACK OobePasswordProc(HWND hwnd, UINT uMsg, WPARAM wParam, LP
 {
     switch (uMsg) {
         case WM_INITDIALOG:
-            SendDlgItemMessageW(hwnd, IDC_PASS_EDIT1, EM_LIMITTEXT, 127, 0);
-            SendDlgItemMessageW(hwnd, IDC_PASS_EDIT2, EM_LIMITTEXT, 127, 0);
+            SendDlgItemMessageW(hwnd, IDC_PASS_EDIT1, EM_LIMITTEXT, WEX_PASSWORD_CHARS, 0);
+            SendDlgItemMessageW(hwnd, IDC_PASS_EDIT2, EM_LIMITTEXT, WEX_PASSWORD_CHARS, 0);
             return TRUE;
         case WM_NOTIFY: {
             LPNMHDR pnmh = (LPNMHDR)lParam;

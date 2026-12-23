@@ -8,6 +8,9 @@
 
 #include <windows.h>
 
+/* what the logon screens let somebody type */
+#define WEX_PASSWORD_CHARS 127
+
 /* FALSE, and out empty, when the text does not fit or is not valid Unicode: nothing is ever cut silently */
 static inline BOOL wex_get_dlg_text( HWND dlg, int id, char *out, int size )
 {
@@ -20,6 +23,23 @@ static inline BOOL wex_get_dlg_text( HWND dlg, int id, char *out, int size )
         GetDlgItemTextW( dlg, id, text, ARRAYSIZE(text) );
         ret = WideCharToMultiByte( CP_UTF8, WC_ERR_INVALID_CHARS, text, -1, out, size, NULL, NULL ) != 0;
         if (!ret) SecureZeroMemory( out, size );
+    }
+    SecureZeroMemory( text, sizeof(text) );
+    return ret;
+}
+
+/* A value of an answer file as UTF-8, of at most chars characters. 0: it is not there; 1: read; -1: too long or not valid, and out
+ * is empty: GetPrivateProfileString would cut it without a word. */
+static inline int wex_get_answer( const WCHAR *file, const WCHAR *section, const WCHAR *key, int chars, char *out, int size )
+{
+    WCHAR text[512];
+    int len = GetPrivateProfileStringW( section, key, L"", text, ARRAYSIZE(text), file ), ret = 0;
+
+    out[0] = 0;
+    if (len)
+    {
+        ret = len <= chars && WideCharToMultiByte( CP_UTF8, WC_ERR_INVALID_CHARS, text, -1, out, size, NULL, NULL ) ? 1 : -1;
+        if (ret < 0) SecureZeroMemory( out, size );
     }
     SecureZeroMemory( text, sizeof(text) );
     return ret;

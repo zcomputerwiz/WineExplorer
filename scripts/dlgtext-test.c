@@ -3,7 +3,7 @@
 /* dlgtext-test.c: src/include/wexdlgtext.h as Setup and OOBE use it, for dlgtext-check.sh (B325).
  *   type FILE    a wizard page like theirs (PropertySheetA) with a password field; what is typed is written to FILE as UTF-8 when
  *                Next is pressed. The window's title is "dlgtext-test".
- *   limits       what does not fit and what is not valid Unicode is refused and leaves nothing
+ *   limits       what does not fit and what is not valid Unicode is refused and leaves nothing; the same for an answer file
  */
 #include <windows.h>
 #include <commctrl.h>
@@ -81,6 +81,31 @@ static int type_test( void )
     return PropertySheetA( &sheet ) < 0;
 }
 
+/* an answer file: 127 characters are taken, 128 and 300 are refused and leave nothing, a missing value is no error */
+static int answers_test( void )
+{
+    static const struct { const WCHAR *key; int count, expect; } tests[] =
+        { { L"Short", 127, 1 }, { L"Long", 128, -1 }, { L"Cut", 300, -1 }, { L"Longest", 600, -1 }, { L"Missing", 0, 0 } };
+    WCHAR dir[MAX_PATH], file[MAX_PATH], text[601];
+    char out[WEX_PASSWORD_MAX];
+    int i, j, ret, failed = 0;
+
+    GetTempPathW( MAX_PATH, dir );
+    GetTempFileNameW( dir, L"ans", 0, file );
+    for (i = 0; i < ARRAYSIZE(tests); i++)
+    {
+        for (j = 0; j < tests[i].count; j++) text[j] = 'a' + j % 26;
+        text[j] = 0;
+        if (j) WritePrivateProfileStringW( L"Test", tests[i].key, text, file );
+        memset( out, 'x', sizeof(out) );
+        ret = wex_get_answer( file, L"Test", tests[i].key, WEX_PASSWORD_CHARS, out, sizeof(out) );
+        if (ret == tests[i].expect && strlen( out ) == (ret == 1 ? tests[i].count : 0)) printf( "PASS answer file, %d characters\n", tests[i].count );
+        else { printf( "FAIL answer file, %d characters: %d\n", tests[i].count, ret ); failed = 1; }
+    }
+    DeleteFileW( file );
+    return failed;
+}
+
 static int limits_test( void )
 {
     HWND parent = CreateWindowExW( 0, L"Static", NULL, WS_POPUP, 0, 0, 300, 100, NULL, NULL, NULL, NULL );
@@ -110,7 +135,7 @@ static int limits_test( void )
         else { printf( "FAIL U+%04X, %d times: %d\n", tests[i].letter, tests[i].count, ret ); failed = 1; }
     }
     DestroyWindow( parent );
-    return failed;
+    return answers_test() || failed;
 }
 
 int main( int argc, char **argv )
