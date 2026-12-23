@@ -802,9 +802,22 @@ static void apply_page( void )
         break;
     }
     case PAGE_DELETE_SURE:
+    {
+        DWORD err;
+
         wait_cursor();
-        finish( account_delete( ua.dlg, current(), ua.delete_files ), PAGE_HOME );
+        err = account_delete( ua.dlg, current(), ua.delete_files );
+        if (err == ERROR_IO_PENDING)
+        {
+            SetCursor( LoadCursorW( NULL, (const WCHAR *)IDC_ARROW ) );
+            message( MB_ICONINFORMATION, IDS_MSG_DEL_PENDING, current()->display );
+            reload( NULL );
+            go( PAGE_HOME );
+            break;
+        }
+        finish( err, PAGE_HOME );
         break;
+    }
     case PAGE_NEW_NAME: apply_new_name(); break;
     case PAGE_NEW_TYPE:
         ua.new_admin = IsDlgButtonChecked( ua.dlg, IDC_TYPE_ADMIN ) == BST_CHECKED;

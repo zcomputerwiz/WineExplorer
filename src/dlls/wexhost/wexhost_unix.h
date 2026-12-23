@@ -83,7 +83,6 @@ struct user_get_params { WEX_USER info; DWORD err; };
 
 struct net_get_status_params { WEX_NET_STATUS status; DWORD err; };
 struct net_scan_wifi_params { ULONG64 buffer; DWORD max; DWORD count; DWORD err; };
-struct net_connect_wifi_params { char ssid[64]; char passphrase[128]; BOOL sae; DWORD err; };
 struct net_disconnect_params { DWORD err; };
 struct net_enable_params { DWORD err; };
 /* Network Connections (netshell.dll, wzcdlg.dll) */

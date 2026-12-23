@@ -12,7 +12,7 @@ export WINEPREFIX=${WINEPREFIX:-/tmp/net-check-pfx}
 [ ! -e "$WINEPREFIX" ] || { echo "refusing to run: $WINEPREFIX exists (it is made new and removed)"; exit 2; }
 SELF_DIR=$(cd "$(dirname "$0")" && pwd)
 mkdir -p "$OUT"
-rm -f "$OUT/bus.log" "$OUT/bus.log.deny" "$OUT/bus.log.bad" "$OUT/bus.log.no_reapply" "$OUT/probe.exe"
+rm -f "$OUT/bus.log" "$OUT/bus.log.deny" "$OUT/bus.log.bad" "$OUT/bus.log.no_reapply" "$OUT/bus.log.timeout_wifi" "$OUT/probe.exe"
 
 for tool in dbus-daemon python3 x86_64-w64-mingw32-gcc; do
     command -v "$tool" >/dev/null 2>&1 || { echo "missing tool: $tool"; exit 2; }
@@ -70,24 +70,74 @@ timeout 60 ./server/wineserver -w
 # 1. Online with fake NetworkManager + systemd-resolved
 start_bus || { echo "FAIL start_bus"; exit 1; }
 start_fake || { cat "$OUT/fake.err"; echo "FAIL start_fake"; exit 1; }
+# W3: check GetSettings is called once per saved connection, not once per scanned AP
+./wine "$OUT/probe.exe" scan-only >"$OUT/scan.txt" 2>"$OUT/scan.log"
+cat "$OUT/scan.txt"
+grep -q "^COMPLETE: 0 failures" "$OUT/scan.txt" && pass "scan-only probe" || bad "scan-only probe"
+python3 - "$OUT/bus.log" <<'PY' && pass "W3: GetSettings called once per connection per scan" || bad "W3: GetSettings called too many times per scan"
+import json, sys
+rows = [json.loads(l) for l in open(sys.argv[1]) if l.strip()]
+gs = [r for r in rows if r.get('op') == 'GetSettings']
+# 8 initial connections in net-fake-bus.py; scan-only sees 6 APs.
+assert len(gs) == 8, 'expected 8 GetSettings calls (1 per connection), got %d' % len(gs)
+PY
 ./wine "$OUT/probe.exe" online >"$OUT/online.txt" 2>"$OUT/online.log"
 cat "$OUT/online.txt"
 grep -q "^COMPLETE: 0 failures" "$OUT/online.txt" && pass "online probe" || bad "online probe"
 grep -q '"op": "Delete"' "$OUT/bus.log" && pass "failed Wi-Fi profile deleted" || bad "failed Wi-Fi profile was not deleted"
-python3 - "$OUT/bus.log" <<'PY' && pass "Wi-Fi joins leave one profile" || bad "Wi-Fi joins did not leave one profile"
+python3 - "$OUT/bus.log" <<'PY' && pass "Wi-Fi W1/W5 assertions" || bad "Wi-Fi W1/W5 assertions failed"
 import json, sys
 rows = [json.loads(l) for l in open(sys.argv[1]) if l.strip()]
 wifi = [r for r in rows if r.get('ssid') == 'HomeWifi']
 adds = [r for r in wifi if r.get('op') == 'AddAndActivateConnection']
 acts = [r for r in wifi if r.get('op') == 'ActivateConnection']
 assert len(adds) == 2, 'expected 2 AddAndActivateConnection calls, got %d' % len(adds)
-assert len(acts) >= 3, 'expected >= 3 ActivateConnection calls, got %d' % len(acts)
+assert len(acts) >= 4, 'expected >= 4 ActivateConnection calls, got %d' % len(acts)
 assert wifi and wifi[-1].get('wifi_profiles') == 1, 'expected 1 HomeWifi profile, got %r' % (wifi[-1] if wifi else None)
+
+# W1: 802.1X profile CorpEAP never got Update2
+eap_updates = [r for r in rows if r.get('op') == 'Update2' and r.get('ssid') == 'CorpEAP']
+assert not eap_updates, 'CorpEAP should never be updated: %r' % eap_updates
+
+# W1: mode=ap profile APSameName never got Update2 or ActivateConnection; a new client profile was added
+ap_uuid = '55555555-5555-5555-5555-555555555555'
+assert not any(r.get('op') in ('Update2', 'ActivateConnection') and r.get('uuid') == ap_uuid for r in rows), \
+    'mode=ap profile should never be updated or activated'
+assert any(r.get('op') == 'AddAndActivateConnection' and r.get('ssid') == 'APSameName' for r in rows), \
+    'APSameName should have created a new client profile'
+
+# W1 + W5: KeyringWifi got GetSecrets before Update2, first Update2 wrote psk-flags=0, restore wrote psk-flags=1 and old key
+kr = [r for r in rows if r.get('ssid') == 'KeyringWifi' and r.get('op') in ('GetSecrets', 'Update2')]
+assert len(kr) >= 3 and kr[0]['op'] == 'GetSecrets', 'expected GetSecrets before Update2 for KeyringWifi: %r' % kr
+assert kr[1]['op'] == 'Update2' and kr[1].get('psk_flags') == 0 and kr[1].get('psk_matches_accepted') is False, \
+    'expected first Update2 to set psk-flags=0 and new key: %r' % kr[1]
+assert kr[2]['op'] == 'Update2' and kr[2].get('psk_flags') == 1 and kr[2].get('psk_matches_accepted') is True, \
+    'expected restore Update2 to set psk-flags=1 and old key: %r' % kr[2]
+
+# W5: NoKeyWifi had GetSecrets return empty, so only 1 Update2 (no key restored)
+nk = [r for r in rows if r.get('ssid') == 'NoKeyWifi' and r.get('op') in ('GetSecrets', 'Update2')]
+assert [r['op'] for r in nk] == ['GetSecrets', 'Update2'], 'expected no restore Update2 for NoKeyWifi: %r' % nk
 PY
-grep -q 'wrongpass\|correctpass' "$OUT/bus.log" "$OUT/online.log" && bad "Wi-Fi passphrase appeared in a log" || pass "Wi-Fi passphrase absent from logs"
+grep -q 'wrongpass\|correctpass\|hotspotsecret' "$OUT/bus.log" "$OUT/online.log" "$OUT/scan.log" && bad "Wi-Fi passphrase appeared in a log" || pass "Wi-Fi passphrase absent from logs"
 grep -q '"op": "Update2"' "$OUT/bus.log" && pass "Update2 called" || bad "Update2 not called"
 grep -q '"op": "Reapply"' "$OUT/bus.log" && pass "Reapply called" || bad "Reapply not called"
 grep -q '"op": "FlushCaches"' "$OUT/bus.log" && pass "FlushCaches called" || bad "FlushCaches not called"
+
+# 1a. W5: timed-out Wi-Fi join restores old key and psk-flags=1
+BEFORE_TO=$(wc -l <"$OUT/bus.log")
+touch "$OUT/bus.log.timeout_wifi"
+./wine "$OUT/probe.exe" timeout-wifi >"$OUT/timeout.txt" 2>"$OUT/timeout.log"
+cat "$OUT/timeout.txt"
+grep -q "^COMPLETE: 0 failures" "$OUT/timeout.txt" && pass "timeout-wifi probe" || bad "timeout-wifi probe"
+rm -f "$OUT/bus.log.timeout_wifi"
+python3 - "$OUT/bus.log" "$BEFORE_TO" <<'PY' && pass "W5: timed-out join restored old key and psk-flags=1" || bad "W5: timed-out join did not restore old key"
+import json, sys
+rows = [json.loads(l) for i, l in enumerate(open(sys.argv[1])) if i >= int(sys.argv[2]) and l.strip()]
+kr = [r for r in rows if r.get('ssid') == 'KeyringWifi' and r.get('op') in ('GetSecrets', 'Update2')]
+assert [r['op'] for r in kr] == ['GetSecrets', 'Update2', 'Update2'], 'unexpected KeyringWifi sequence on timeout: %r' % kr
+assert kr[1].get('psk_flags') == 0 and kr[1].get('psk_matches_accepted') is False, kr[1]
+assert kr[2].get('psk_flags') == 1 and kr[2].get('psk_matches_accepted') is True, kr[2]
+PY
 
 # 1b. PermissionDenied, InvalidProperty, and Reapply fallback
 touch "$OUT/bus.log.deny"

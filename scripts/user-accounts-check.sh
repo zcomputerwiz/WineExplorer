@@ -121,6 +121,11 @@ logged "and is what the page had chosen, an administrator" "type eve 1"
 rm -f "$OUT/service.log.noblank"
 accounts 2 eve
 drive "one of two administrators can become limited" "$UA" click:1017 has:1051 click:1051 click:1 has:1018 shows:"Limited account" close gone
+touch "$OUT/service.log.delpending"
+accounts 2 eve
+drive "deleting with files still running shows pending text" "$UA" shows:"Eve" click:1018 has:1058 click:1058 shows:"cannot be undone" click:1 box:"is being deleted. Removing its files can take a while." has:1012 close gone
+logged "the pending delete was sent with remove" "delete eve remove pending"
+rm -f "$OUT/service.log.delpending"
 
 accounts 2 root
 drive "the own account: no deletion; the only administrator stays one" "$UA" none:1018 click:1017 has:1050 disabled:1051 shows:"only computer administrator" click:2 has:1014 click:1014

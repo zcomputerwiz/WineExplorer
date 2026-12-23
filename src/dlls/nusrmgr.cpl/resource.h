@@ -144,6 +144,7 @@
 #define IDS_MSG_NOT_A_PICTURE   137
 #define IDS_MSG_FAILED          138
 #define IDS_MSG_NO_ACCOUNTS     139
+#define IDS_MSG_DEL_PENDING     140
 
 #define IDS_ERR_EXISTS          150
 #define IDS_ERR_BAD_NAME        151

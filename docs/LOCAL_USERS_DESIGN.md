@@ -92,12 +92,14 @@ lusrmgr snap-in / net.exe / any program
 - **Protective rules in the service** (not the client): never `root`, never a UID below 1000; `DeleteUser` of the
   caller's own account, of the last administrator, and of the built-in administrator (RID 500) is refused
   (`NERR_LastAdmin` or `ERROR_ACCESS_DENIED`); the last administrator cannot be removed from Administrators or locked;
-  `removeFiles` is always false (a deleted user's profile stays, as Windows keeps it).
+  `NetUserDel` keeps `removeFiles` false (a deleted user's profile stays, as Windows keeps it), while `netapi32`'s
+  private `WexNetUserDel(..., TRUE)` asks `wex-accountsd` to pass `removeFiles = true` asynchronously (waiting about
+  8 s before returning `WEXA_DELETE_PENDING` / `ERROR_IO_PENDING` if `userdel` is still removing files).
 - **Authorization at the host:** the polkit rule (`installer/polkit/`) grants `org.freedesktop.accounts.user-administration`
   only to the unix account of session 0, and nothing else; a rule that names the account, never a group a user can
   join, and never `login-session` or `change-own-password`. A process in a session cannot use it: it is not that
   account, and the D-Bus caller identity is the connection's uid.
-- **The calls** (AccountsService methods): `CreateUser(name, fullname, type)`, `DeleteUser(id, false)`,
+- **The calls** (AccountsService methods): `CreateUser(name, fullname, type)`, `DeleteUser(id, remove_files)`,
   `SetRealName`, `SetAccountType`, `SetLocked`, `SetUserName`, `SetPassword(hash, hint)` (the hash made in the service:
   the password crosses the bridged pipe once, never a file, never an argument, and is wiped after use),
   `FindUserByName`, `ListCachedUsers`, `CacheUser` (so a Linux account AccountsService has not seen is found). Group
@@ -297,7 +299,7 @@ those rules without reading them too, which would be a second copy.
 | get user (name) | user | the name's grammar; UID in range; not a system account | `FindUserByName`, properties |
 | admin group members | user | none (reads `getgrnam` of the admin group named in the accounts config) | none |
 | create user (name, full name, type, hash) | elevated administrator | name grammar and not existing; the full name at most 255, no control characters; **hash form** `$6$` + bounded `rounds=` + salt + digest, length and alphabet (U2); type 0 or 1 | `CreateUser`, `SetPassword`, then `SetAccountType` |
-| delete user | elevated administrator | UID in range; not the caller's own account (the verdict carries it); not the last administrator; not RID 500's account; not a logged-in user (`loginctl`-style check through `ListSessions` or utmp: refused with a distinct status) | `DeleteUser(id, false)` |
+| delete user | elevated administrator | UID in range; not the caller's own account (the verdict carries it); not the last administrator; not RID 500's account; not a logged-in user (`loginctl`-style check through `ListSessions` or utmp: refused with a distinct status); no second deletion of the same account while a `remove_files` delete is running (`WEXA_BUSY`) | `DeleteUser(id, remove_files)` (with `remove_files=1`, async call with ~8 s wait, returning `WEXA_DELETE_PENDING` if still running while serving other requests, logging errors, and syncing the map when done) |
 | rename user | elevated administrator | the new name's grammar; not existing; not a logged-in user; not RID 500's | `SetUserName` |
 | set full name | elevated administrator | as above | `SetRealName` |
 | lock / unlock | elevated administrator | not the last administrator when locking; not the caller | `SetLocked` |

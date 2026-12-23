@@ -73,8 +73,9 @@ typedef struct _NET_STATUS_INFO {
 void net_backend_init(void);
 BOOL net_backend_get_status(NET_STATUS_INFO *info);
 int  net_backend_scan_wireless(WLAN_NETWORK_ENTRY *entries, int max_entries);
-/* both wait for the result with owner disabled; error gets the reason in plain words when they fail */
-BOOL net_backend_connect_wireless(HWND owner, const WCHAR *ssid, const WCHAR *passphrase, WCHAR *error, int count);
+/* both wait for the result with owner disabled; error gets the reason in plain words when they fail.
+ * reason (may be NULL) receives WEX_NET_FAIL_* on failure (0 on success). */
+BOOL net_backend_connect_wireless(HWND owner, const WCHAR *ssid, const WCHAR *passphrase, DWORD *reason, WCHAR *error, int count);
 BOOL net_backend_disconnect(HWND owner, WCHAR *error, int count);
 
 /* the dialogs of the connection in use */

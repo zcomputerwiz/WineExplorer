@@ -134,6 +134,15 @@ static WORD serve_request( WORD op, struct reader *r, BYTE *out, DWORD *out_len 
         value = 0;
         if (r->pos < r->len) value = get_number( r );
         if (r->bad || r->pos != r->len || value > 1) return WEXA_BAD_REQUEST;
+        swprintf( marker, ARRAY_SIZE(marker), L"%ls.delpending", log_file );
+        if (value && GetFileAttributesW( marker ) != INVALID_FILE_ATTRIBUTES)
+        {
+            append( log_file, "delete %s remove pending\n", name );
+            append( commands_file, "{\"op\": \"delete\", \"name\": \"%s\", \"remove\": true}\n", name );
+            users[user] = users[--user_count];
+            wait_for_bus();
+            return WEXA_DELETE_PENDING;
+        }
         append( log_file, "delete %s%s\n", name, value ? " remove" : "" );
         append( commands_file, "{\"op\": \"delete\", \"name\": \"%s\", \"remove\": %s}\n", name, value ? "true" : "false" );
         users[user] = users[--user_count];

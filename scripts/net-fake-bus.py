@@ -14,7 +14,8 @@ Control files alongside LOGFILE:
   LOGFILE.deny         refuse Update2 with PermissionDenied
   LOGFILE.bad          refuse Update2 with InvalidProperty error message
   LOGFILE.no_reapply   fail Device.Reapply so client falls back to ActivateConnection
-Every mutating call is appended to LOGFILE as JSON. Wi-Fi passphrases are never logged.
+  LOGFILE.timeout_wifi fail Wi-Fi ActivateConnection with org.freedesktop.DBus.Error.NoReply
+Every mutating call and GetSettings/GetSecrets is appended to LOGFILE as JSON. Wi-Fi passphrases are never logged.
 """
 import json
 import os
@@ -202,6 +203,9 @@ class Connection(dbus.service.Object):
 
     @dbus.service.method(NM_CONN, in_signature='', out_signature='a{sa{sv}}')
     def GetSettings(self):
+        ssid = wifi_ssid_of(self.settings)
+        extra = {'ssid': ssid} if ssid is not None else {}
+        log(op='GetSettings', uuid=self.uuid(), **extra)
         # Match real NetworkManager: never return secrets from GetSettings.
         out = {}
         for sec, kv in self.settings.items():
@@ -210,6 +214,19 @@ class Connection(dbus.service.Object):
                 clean.pop('psk', None)
             out[sec] = dbus.Dictionary(clean, signature='sv')
         return dbus.Dictionary(out, signature='sa{sv}')
+
+    @dbus.service.method(NM_CONN, in_signature='s', out_signature='a{sa{sv}}')
+    def GetSecrets(self, setting_name):
+        sec_name = str(setting_name)
+        ssid = wifi_ssid_of(self.settings)
+        extra = {'ssid': ssid} if ssid is not None else {}
+        log(op='GetSecrets', uuid=self.uuid(), setting=sec_name, **extra)
+        sec = self.settings.get(sec_name, {})
+        if sec_name == '802-11-wireless-security' and 'psk' in sec:
+            return dbus.Dictionary({
+                sec_name: dbus.Dictionary({'psk': sec['psk']}, signature='sv')
+            }, signature='sa{sv}')
+        return dbus.Dictionary({}, signature='sa{sv}')
 
     @dbus.service.method(NM_CONN, in_signature='a{sa{sv}}ua{sv}', out_signature='a{sv}')
     def Update2(self, new_settings, flags, args):
@@ -223,8 +240,9 @@ class Connection(dbus.service.Object):
                 name='org.freedesktop.NetworkManager.Settings.Connection.InvalidProperty')
         plain = deep_plain(new_settings)
         # Never log secret material
+        new_psk = None
         if '802-11-wireless-security' in plain:
-            plain['802-11-wireless-security'].pop('psk', None)
+            new_psk = plain['802-11-wireless-security'].pop('psk', None)
         old_sec = self.settings.get('802-11-wireless-security', {})
         old_psk = old_sec.get('psk')
         updated = {str(s): dict(kv) for s, kv in new_settings.items()}
@@ -235,6 +253,11 @@ class Connection(dbus.service.Object):
         if ssid is not None:
             extra['ssid'] = ssid
             extra['wifi_profiles'] = wifi_profile_count(ssid)
+            if new_psk is not None:
+                extra['psk_matches_accepted'] = (str(new_psk) == accepted_key)
+                extra['has_psk_flags'] = 'psk-flags' in plain.get('802-11-wireless-security', {})
+                if extra['has_psk_flags']:
+                    extra['psk_flags'] = plain['802-11-wireless-security']['psk-flags']
         log(op='Update2', uuid=self.uuid(), flags=int(flags), settings=plain, **extra)
         self.settings = updated
         self.Updated()
@@ -466,6 +489,9 @@ class NetworkManager(dbus.service.Object):
         ssid = wifi_ssid_of(conn.settings)
         extra = {'ssid': ssid, 'wifi_profiles': wifi_profile_count(ssid)} if ssid is not None else {}
         log(op='ActivateConnection', uuid=conn.uuid(), device=str(dev_path), **extra)
+        if ssid is not None and flag_file('.timeout_wifi'):
+            raise dbus.exceptions.DBusException('timed out waiting for NetworkManager',
+                                                name='org.freedesktop.DBus.Error.NoReply')
         aid = next_active_id[0]
         next_active_id[0] += 1
         apath = '/org/freedesktop/NetworkManager/ActiveConnection/%d' % aid
@@ -597,13 +623,49 @@ c_docker = Connection('/org/freedesktop/NetworkManager/Settings/4', {
                    'uuid': dbus.String('33333333-3333-3333-3333-333333333333', variant_level=1),
                    'type': dbus.String('bridge', variant_level=1)},
 }, flags=2)  # NM_SETTINGS_CONNECTION_FLAG_NM_GENERATED: must stay hidden
+c_eap = Connection('/org/freedesktop/NetworkManager/Settings/5', {
+    'connection': {'id': dbus.String('CorpEAP', variant_level=1),
+                   'uuid': dbus.String('44444444-4444-4444-4444-444444444444', variant_level=1),
+                   'type': dbus.String('802-11-wireless', variant_level=1)},
+    '802-11-wireless': {'ssid': dbus.Array([dbus.Byte(b) for b in b'CorpEAP'], signature='y'),
+                        'mode': dbus.String('infrastructure', variant_level=1)},
+    '802-11-wireless-security': {'key-mgmt': dbus.String('wpa-eap', variant_level=1)},
+})
+c_ap = Connection('/org/freedesktop/NetworkManager/Settings/6', {
+    'connection': {'id': dbus.String('APSameName', variant_level=1),
+                   'uuid': dbus.String('55555555-5555-5555-5555-555555555555', variant_level=1),
+                   'type': dbus.String('802-11-wireless', variant_level=1)},
+    '802-11-wireless': {'ssid': dbus.Array([dbus.Byte(b) for b in b'APSameName'], signature='y'),
+                        'mode': dbus.String('ap', variant_level=1)},
+    '802-11-wireless-security': {'key-mgmt': dbus.String('wpa-psk', variant_level=1),
+                                 'psk': dbus.String('hotspotsecret', variant_level=1)},
+})
+c_keyring = Connection('/org/freedesktop/NetworkManager/Settings/7', {
+    'connection': {'id': dbus.String('KeyringWifi', variant_level=1),
+                   'uuid': dbus.String('66666666-6666-6666-6666-666666666666', variant_level=1),
+                   'type': dbus.String('802-11-wireless', variant_level=1)},
+    '802-11-wireless': {'ssid': dbus.Array([dbus.Byte(b) for b in b'KeyringWifi'], signature='y')},
+    '802-11-wireless-security': {'key-mgmt': dbus.String('wpa-psk', variant_level=1),
+                                 'psk-flags': dbus.UInt32(1, variant_level=1),
+                                 'psk': dbus.String(accepted_key, variant_level=1)},
+})
+c_nokey = Connection('/org/freedesktop/NetworkManager/Settings/8', {
+    'connection': {'id': dbus.String('NoKeyWifi', variant_level=1),
+                   'uuid': dbus.String('77777777-7777-7777-7777-777777777777', variant_level=1),
+                   'type': dbus.String('802-11-wireless', variant_level=1)},
+    '802-11-wireless': {'ssid': dbus.Array([dbus.Byte(b) for b in b'NoKeyWifi'], signature='y')},
+    '802-11-wireless-security': {'key-mgmt': dbus.String('wpa-psk', variant_level=1)},
+})
 
-for c in (c_eth, c_vpn, c_br, c_docker):
+for c in (c_eth, c_vpn, c_br, c_docker, c_eap, c_ap, c_keyring, c_nokey):
     connections[c.path] = c
 
 ap1 = AccessPoint('/org/freedesktop/NetworkManager/AccessPoint/1', 'HomeWifi', 82, 1, 0, 0x100)
 ap2 = AccessPoint('/org/freedesktop/NetworkManager/AccessPoint/2', 'OpenCafe', 55, 0, 0, 0)
 ap3 = AccessPoint('/org/freedesktop/NetworkManager/AccessPoint/3', 'CorpEAP', 60, 1, 0, 0x200)
+ap4 = AccessPoint('/org/freedesktop/NetworkManager/AccessPoint/4', 'APSameName', 70, 1, 0, 0x100)
+ap5 = AccessPoint('/org/freedesktop/NetworkManager/AccessPoint/5', 'KeyringWifi', 75, 1, 0, 0x100)
+ap6 = AccessPoint('/org/freedesktop/NetworkManager/AccessPoint/6', 'NoKeyWifi', 65, 1, 0, 0x100)
 
 ac_eth = ActiveConnection('/org/freedesktop/NetworkManager/ActiveConnection/1',
                           c_eth.uuid(), c_eth.path, ['/org/freedesktop/NetworkManager/Devices/1'],
@@ -619,7 +681,8 @@ devices['/org/freedesktop/NetworkManager/Devices/1'] = Device(
     ip4='/org/freedesktop/NetworkManager/IP4Config/1', ip4_conn=4, ip6_conn=4)
 devices['/org/freedesktop/NetworkManager/Devices/2'] = Device(
     '/org/freedesktop/NetworkManager/Devices/2', 'wlan0', 'iwlwifi', 2, 30, '52:54:00:AB:CD:EF',
-    carrier=False, speed=300, active='/', aps=[ap1.path, ap2.path, ap3.path], active_ap='/')
+    carrier=False, speed=300, active='/',
+    aps=[ap1.path, ap2.path, ap3.path, ap4.path, ap5.path, ap6.path], active_ap='/')
 
 nm_name = dbus.service.BusName(NM_DEST, bus)
 nm_obj = NetworkManager()
