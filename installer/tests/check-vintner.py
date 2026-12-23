@@ -177,6 +177,8 @@ def check_variant(root, storage, esp, image, cmdline, slot_cfg):
 
 def main():
     args = sys.argv[1:]
+    secure_boot = "--secure-boot" in args   # installed with Secure Boot on (needs sbverify, package sbsigntool)
+    args = [arg for arg in args if arg != "--secure-boot"]
     required = None
     if args[:1] == ["--layout"]:
         required, args = "".join(args[1:2]), args[2:]
@@ -241,10 +243,25 @@ def main():
     variant = check_variant(root, storage, esp, image, cmdline, slot_cfg)
     variant += check_titles(root, storage, image, slot_cfg)
 
-    loader = f"{root}/usr/lib/vintner/payloads/uefi/systemd-bootx64.efi"
-    for path in ("EFI/vintner/systemd-bootx64.efi", "EFI/BOOT/BOOTX64.EFI"):
-        if not os.path.isfile(f"{esp}/{path}") or not filecmp.cmp(f"{esp}/{path}", loader, shallow=False):
-            fail(f"the ESP's {path} is not Vintner's loader")
+    payloads = f"{root}/usr/lib/vintner/payloads/uefi"
+    if secure_boot:
+        # tier B: the firmware starts Debian's shim, and shim starts our loader, signed on the machine, under GRUB's name
+        for path, payload in (("EFI/vintner/shimx64.efi", "shimx64.efi"), ("EFI/BOOT/BOOTX64.EFI", "shimx64.efi"),
+                              ("EFI/vintner/mmx64.efi", "mmx64.efi"), ("EFI/BOOT/mmx64.efi", "mmx64.efi")):
+            if not os.path.isfile(f"{esp}/{path}") or not filecmp.cmp(f"{esp}/{path}", f"{payloads}/{payload}", shallow=False):
+                fail(f"the ESP's {path} is not Vintner's {payload}")
+        for path in ("EFI/vintner/grubx64.efi", "EFI/BOOT/grubx64.efi"):
+            verify = subprocess.run(["sbverify", "--cert", f"{root}/etc/vintner/secureboot/cert.pem", f"{esp}/{path}"],
+                                    capture_output=True, text=True)
+            if verify.returncode:
+                fail(f"the ESP's {path} is not signed with the machine's key: {(verify.stdout + verify.stderr).strip()}")
+        key = os.stat(f"{root}/etc/vintner/secureboot/key.pem")
+        if key.st_uid or key.st_mode & 0o077:
+            fail(f"the machine's signing key can be read by others: uid {key.st_uid}, mode {key.st_mode & 0o7777:o}")
+    else:
+        for path in ("EFI/vintner/systemd-bootx64.efi", "EFI/BOOT/BOOTX64.EFI"):
+            if not os.path.isfile(f"{esp}/{path}") or not filecmp.cmp(f"{esp}/{path}", f"{payloads}/systemd-bootx64.efi", shallow=False):
+                fail(f"the ESP's {path} is not Vintner's loader")
     if os.path.exists(f"{esp}/EFI/debian"):
         fail("the ESP still has Debian's loader directory")
 

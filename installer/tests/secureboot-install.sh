@@ -15,6 +15,8 @@ PREFIX=${2:-wex-secureboot}
 [[ "$PREFIX" =~ ^[a-zA-Z0-9_-]+$ ]] || { echo "Invalid test VM prefix"; exit 2; }
 [ -f "$ISO" ] || { echo "ISO not found: $ISO"; exit 2; }
 
+command -v sbverify >/dev/null || { echo "sbverify is missing (package sbsigntool)"; exit 2; }
+
 HERE=$(cd "$(dirname "$0")" && pwd)
 REPO=$(cd "$HERE/../.." && pwd)
 V=(python3 "$REPO/scripts/vmtest.py")
@@ -161,7 +163,7 @@ python3 "$HERE/check-disk-layout.py" "$NBD" "$ROOT" >/dev/null || fail "installe
 grep -q '[[:space:]]/boot/efi[[:space:]]' "$ROOT/etc/fstab" || fail "UEFI install does not mount /boot/efi"
 mount -o ro "${NBD}p2" "$STATE/check-esp"
 mount -o ro "${NBD}p3" "$STATE/check-bootstorage"
-python3 "$HERE/check-vintner.py" --layout profiles "$ROOT" "$STATE/check-bootstorage" "$STATE/check-esp" \
+python3 "$HERE/check-vintner.py" --secure-boot --layout profiles "$ROOT" "$STATE/check-bootstorage" "$STATE/check-esp" \
     || fail "Vintner Boot checks failed"
 cp "$ROOT/var/log/vintner-install.log" "$STATE/" 2>/dev/null || true
 if [ -f "$ROOT/var/log/vintner-install.log" ] && grep -qF -f "$MOK_PW_FILE" "$ROOT/var/log/vintner-install.log"; then
