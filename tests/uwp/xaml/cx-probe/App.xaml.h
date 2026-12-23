@@ -17,6 +17,7 @@ namespace XamlProbe
     bool RunFocusSession();             /* FocusProbe.cpp: the same */
     bool RunGroupsSession();            /* GroupsPage.xaml.cpp: the same */
     bool RunStickySession();            /* StickyProbe.cpp: the same */
+    bool RunLooksSession();             /* LooksProbe.cpp: the same */
     bool RunBoundSession();             /* BoundPage.xaml.cpp: the same */
     bool RunListSession();              /* ListProbe.cpp: the same */
     bool RunTitleBarSession();          /* TitleBarProbe.cpp: whether it ran instead of the pages */
