@@ -40,6 +40,21 @@ curl
 wget
 nano
 
+# Sound and printing (hook 0510-sound-printers). cups is the whole package: its parts alone cannot convert PostScript for a printer
+# without a driver of its own. avahi finds printers on the network, ipp-usb makes USB printers look like those.
+pipewire
+pipewire-pulse
+pipewire-alsa
+wireplumber
+rtkit
+alsa-utils
+alsa-ucm-conf
+cups
+cups-client
+avahi-daemon
+libnss-mdns
+ipp-usb
+
 # Virtualization Guest Drivers & Daemons
 spice-vdagent
 qemu-guest-agent

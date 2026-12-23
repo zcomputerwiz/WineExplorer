@@ -1,0 +1,34 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright 2026 WineExplorer contributors
+# Printing (docs/CONTROL_PANEL.md, "Printers"): CUPS answers this computer's programs on its socket and nobody else. No TCP port, no
+# web pages, nothing shared. An administrator of the computer (group sudo, as AccountsService sets it) manages the printers, like
+# root and lpadmin; everybody prints and manages their own jobs.
+set -e
+
+CONF=/etc/cups/cupsd.conf
+FILES=/etc/cups/cups-files.conf
+[ -f "$CONF" ] && [ -f "$FILES" ] || { echo "0510-sound-printers: no CUPS configuration in the image" >&2; exit 1; }
+
+sed -i -E '/^[[:space:]]*(Listen[[:space:]]+(localhost|\*|[0-9.:]*[0-9]):?[0-9]*|Port[[:space:]].*|Browsing[[:space:]].*|WebInterface[[:space:]].*)[[:space:]]*$/d' "$CONF"
+printf '\n# WineExplorer: this computer only\nBrowsing No\nWebInterface No\n' >> "$CONF"
+if grep -q '^SystemGroup' "$FILES"; then sed -i 's/^SystemGroup.*/SystemGroup lpadmin sudo root/' "$FILES"
+else echo 'SystemGroup lpadmin sudo root' >> "$FILES"; fi
+
+grep -q '^Listen /run/cups/cups.sock' "$CONF" || { echo "0510-sound-printers: CUPS has no socket in $CONF" >&2; exit 1; }
+if grep -E '^[[:space:]]*(Port|Listen)[[:space:]]' "$CONF" | grep -v '/run/cups/cups.sock'; then
+    echo "0510-sound-printers: CUPS would still listen on the network" >&2; exit 1
+fi
+cupsd -t || { echo "0510-sound-printers: CUPS does not accept its configuration" >&2; exit 1; }
+# it starts when a program asks for a printer; in this order, since disabling the service disables its socket as well
+systemctl disable cups.service cups-browsed.service 2>/dev/null || true
+systemctl enable cups.socket cups.path 2>/dev/null
+for unit in cups.socket cups.path; do
+    [ "$(systemctl is-enabled "$unit" 2>/dev/null)" = enabled ] || { echo "0510-sound-printers: $unit is not enabled" >&2; exit 1; }
+done
+
+# Sound: PipeWire as each user's own service, with the PulseAudio protocol that Wine and Volume Control speak
+for unit in pipewire.socket pipewire-pulse.socket wireplumber.service; do
+    [ -e "/usr/lib/systemd/user/$unit" ] || { echo "0510-sound-printers: no $unit in the image" >&2; exit 1; }
+done
+systemctl --global enable pipewire.socket pipewire-pulse.socket wireplumber.service 2>/dev/null
