@@ -776,6 +776,15 @@ static void test_automatic(void)
     ok( has_key( first ) && has_key( third ) && opens_without_password( first ) && opens_without_password( third ),
         "the older record is not kept too" );
     ok( !opens_without_password( second ), "a closed record is kept" );
+    /* switched off: the older record's goes too, and it still opens by its link; on again, both are back */
+    ctx.automatic = PROTECT_AUTOMATIC_NO;
+    logon( "beta" );
+    ok( !opens_without_password( first ) && !opens_without_password( third ), "switched off, a record opens without the password" );
+    logon( "beta" );
+    ok( has_key( first ) && has_key( third ), "switched off, the older record is lost" );
+    ctx.automatic = PROTECT_AUTOMATIC_YES;
+    logon( "beta" );
+    ok( opens_without_password( first ) && opens_without_password( third ), "switched on again" );
 
     /* reset again: both that were kept close, and the link of the older one leads nowhere now */
     shadow( "$y$five" );
@@ -853,6 +862,8 @@ static void test_automatic(void)
     memcpy( first, file.records[0].id, 16 );
     shadow( "$y$three" );
     change( "temporary", "new" );
+    ok( count( 0, WEXPROT_PASSWORD, 0 ) == 1 && count( 0, WEXPROT_PASSWORD, 1 ) == 1 && !strstr( last_log, "reset" ),
+        "a new account's change is refused" );
     logon( "new" );
     ok( file.count == 1 && has_key( first ), "a new account's change lost its secret" );
 

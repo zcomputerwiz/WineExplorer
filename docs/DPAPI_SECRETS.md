@@ -983,7 +983,9 @@ still opens the record's values, later ones too.
 
 **Limits.** While lightdm's settings cannot be read as a whole (a file with a bad line, say), the answer stays "unknown", and a kept protector stays
 also after automatic logon was switched off: the safe side for the data, not for its secrecy, which is why it is logged. An administrator who clears the password leaves an empty field: no digest, no signal, and the kept protector goes on opening the old
-values at the automatic logon, where Windows would close them. Root can read them anyway. Domain accounts are not in this (4.9): their kept protector
+values at the automatic logon, where Windows would close them. Root can read them anyway. A change by the user at which the module failed (it was
+stopped at its deadline, or the file could not be written) looks like a reset afterwards: the data is closed until the old password is set back. That
+was always so; a kept protector does not help there either. Domain accounts are not in this (4.9): their kept protector
 would need an `active` backup record first. Safe Mode refuses the automatic logon in PAM and leaves lightdm's files alone; a password logon there
 still finds "yes".
 
