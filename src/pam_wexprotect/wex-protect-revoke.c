@@ -110,7 +110,7 @@ int main( int argc, char **argv )
     }
     if ((count = keyring_remove_all()) < 0)
     {
-        syslog( LOG_WARNING, "the user keyring of uid %u cannot be read (error %d)", (unsigned int)getuid(), errno );
+        syslog( LOG_WARNING, "the user keyring of uid %u cannot be read or emptied (error %d)", (unsigned int)getuid(), errno );
         return 1;
     }
     if (count) syslog( LOG_INFO, "%d keys of uid %u taken out of its keyring", count, (unsigned int)getuid() );

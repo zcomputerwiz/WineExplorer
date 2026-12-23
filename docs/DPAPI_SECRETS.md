@@ -783,6 +783,9 @@ Step 1's server side (`keyring_secret` in `server/wex_protect.c`) and what step 
   (the shadow entry cannot be read, or has not changed), and not at the user's own change. A removal that fails is logged and the logon goes on.
   - **Two logons at once after a reset.** The slower one can have read the file before the faster one wrote it, and would take the new key out.
     Its own write is then refused (the file has changed), and it starts once more with the file as it is now, which opens the new record.
+    **The limit:** this covers the rotation only. A slower logon without time, or an automatic one, that had read the file before the faster one
+    wrote it also takes the new key out, and nothing adds it again: both sessions are without the current key until the next logon. That needs a
+    second logon in the same second after a reset; nothing is lost.
   - **Different from Windows, on purpose.** There a running session keeps its keys after an administrator's reset, and only the new logon is without
     them. Our keyring belongs to the account, not to the logon, so from the first logon after the reset the older data is closed in all of the user's
     sessions. It would be closed at their next logon anyway, and the old password opens it again.
@@ -1001,7 +1004,7 @@ still opens the record's values, later ones too.
 **Limits.** While lightdm's settings cannot be read as a whole (a file with a bad line, say), the answer stays "unknown", and a kept protector stays
 also after automatic logon was switched off: the safe side for the data, not for its secrecy, which is why it is logged. An administrator who clears the password leaves an empty field: no digest, no signal, and the kept protector goes on opening the old
 values at the automatic logon, where Windows would close them. Root can read them anyway. A change by the user at which the module failed (it was
-stopped at its deadline, or the file could not be written) looks like a reset afterwards: the data is closed until the old password is set back. That
+stopped at its deadline, or the file could not be written) looks like a reset afterwards: the data is closed until the old password is set back, from the next logon on also for programs that are open. That
 was always so; a kept protector does not help there either. Domain accounts are not in this (4.9): their kept protector
 would need an `active` backup record first. Safe Mode refuses the automatic logon in PAM and leaves lightdm's files alone; a password logon there
 still finds "yes".
@@ -1237,7 +1240,7 @@ file; a tampered byte anywhere from info0 to the ciphertext fails the MAC; the s
   module's exit status with it), and an account without a readable shadow entry gets a log message of its own (4.8.3).
 - Session 0 reviewer, 2026-12-23: a reset within ten seconds of the logoff left the older data open. Decided: at a reset the module takes all of the
   account's keys out of the keyring first, whatever sessions run, and adds what opens afterwards (4.10.3); the difference from Windows for a
-  running session is meant.
+  running session is meant. WE a6df4d16: GO as code, the second pass included; its limit and the closed programs of 4.11's missed change noted.
 
 ## Sources
 
