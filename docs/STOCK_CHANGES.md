@@ -12163,3 +12163,9 @@ without the host, as before.
   `WINE_GGO_METRICS_ONLY`, nothing is rendered) instead of always the hinted outline, so a font's embedded bitmaps count
   where text is drawn with them. The metrics are cached per mode. Printers and grayscale text are unchanged.
 - `dlls/gdi32/tests/font.c`: `test_text_width_matches_drawn`.
+
+### A primary display without a mode (2026-12-23, B321)
+
+- `dlls/win32u/sysparams.c` (`set_default_primary_mode`, `source_has_size`): an attached primary source whose stored or reported
+  mode has no size counts as 1024x768; other sources without a size are not scaled (`monitor_get_dpi`,
+  `source_virt_to_raw_ratio`).
