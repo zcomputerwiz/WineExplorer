@@ -12057,3 +12057,11 @@ servers do not understand each other, so session 0's server, every user's server
   windows are left out: `UpdateLayeredWindow` sets the alpha mask later, and their transparent parts would flash at each resize. It takes the surface's mutex under the window data lock, as `sync_empty_window_shape` does.
 - Not changed: a surface with a shape (region, color key, alpha mask) reports it with its first flush, as before.
 - Test: `scripts/wexbuild-root/x11-fullscreen-shape.sh` (64 and 32 bit), 2026-12-22.
+
+## server: COM's endpoints are no names of a service in session 0 (BXSRV-35, Wine branch `claude/bxsrv-35`, 2026-12-23)
+
+- `server/named_pipe.c` (`is_lrpc_pipe_name`): the exceptions of B17 and B284 (COM's `\pipe\OLE_<oxid>`, `epmapper`, `irpcss`, `irot`, `lsasspirpc`,
+  `LRPC<pid>`) now also hold for an endpoint written `\pipe\NAME`. The prefix `lrpc\` had used up the backslash that the rule looked for, so such names
+  went into session 0's remembered set and over the pipe bridge. Names already in a set are not looked up any more; they go
+  when the set is full, with those whose image is gone (`evict_gone`, `server/session0_xpipe.c`; `is_lrpc_pipe_name` is in `session0.h` for it).
+- Test: `bxsrv35_com_endpoints_stay_out_of_the_set` (`s0_reverse`); fails on batch 1264's server.
