@@ -116,11 +116,6 @@ static void update_preview(void)
     fit_size( source.right - source.left, source.bottom - source.top, band_w, band_h, TRUE, &w, &h );
     x = DIALOG_MARGIN + (band_w - w) / 2;
     y = DIALOG_MARGIN + (band_h - h) / 2;
-    /* the destination rectangle is relative to the switcher's window, which has a border */
-    GetWindowRect( switch_hwnd, &source );
-    MapWindowPoints( NULL, switch_hwnd, (POINT *)&source, 1 );
-    x -= source.left;
-    y -= source.top;
     props.dwFlags = DWM_TNP_RECTDESTINATION | DWM_TNP_VISIBLE;
     SetRect( &props.rcDestination, x, y, x + w, y + h );
     props.fVisible = TRUE;

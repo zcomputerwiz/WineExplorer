@@ -709,5 +709,8 @@ int __cdecl wmain( int argc, WCHAR **argv )
     while (!generation) if (!RtlGenRandom( &generation, sizeof(generation) )) generation = GetTickCount64();
     InitializeCriticalSection( &state_cs );
     wex_pipe_grant_appcontainers();
+    /* The first use of the desktop window loads the graphics driver, which sends a message to that window. Done in a
+     * request of the shell's own thread (its Alt+Tab preview), that thread waits for us and we for it, until the timeout. */
+    GetDesktopWindow();
     return serve( name, sddl, parent );
 }
