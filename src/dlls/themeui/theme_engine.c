@@ -397,13 +397,15 @@ static void apply_registry_sections(const WCHAR *path)
 static void apply_dwm_settings(const WCHAR *path)
 {
     WCHAR value[64];
-    DWORD frame_style = 0;
+    DWORD frame_style = 3;
     HKEY key;
 
-    /* [WineExplorer] FrameStyle: "aero"/"1" = Vista/7 glass; "flat8"/"2" = opaque accent; else modern. */
+    /* [WineExplorer] FrameStyle: "aero"/"1" = Vista/7 glass; "flat8"/"2" = opaque accent; "modern"/"0" = Windows 10/11.
+     * A theme without one keeps the frames of its visual style, or Classic's, as XP's themes do. */
     GetPrivateProfileStringW(L"WineExplorer", L"FrameStyle", L"", value, sizeof(value)/sizeof(WCHAR), path);
     if (!wcsicmp(value, L"aero") || !wcscmp(value, L"1")) frame_style = 1;
     else if (!wcsicmp(value, L"flat8") || !wcscmp(value, L"2")) frame_style = 2;
+    else if (!wcsicmp(value, L"modern") || !wcscmp(value, L"0")) frame_style = 0;
     if (!RegCreateKeyExW(HKEY_CURRENT_USER, L"Software\\WineExplorer\\Shell", 0, NULL, 0, KEY_SET_VALUE, NULL, &key, NULL))
     {
         RegSetValueExW(key, L"DwmFrameStyle", 0, REG_DWORD, (const BYTE *)&frame_style, sizeof(frame_style));

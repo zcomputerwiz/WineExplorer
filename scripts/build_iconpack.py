@@ -460,6 +460,9 @@ def main():
         elif "IconPack=" not in theme:
             theme = theme.replace("[WineExplorer]\n", f"[WineExplorer]\nIconPack=%ResourceDir%\\Themes\\{name}\\Icons\n")
 
+        if "frame_style" in pack:   # the frames of windows, DwmFrameStyle (src/dlls/themeui/theme_engine.c)
+            theme = theme.replace("[WineExplorer]\n", f"[WineExplorer]\nFrameStyle={pack['frame_style']}\n")
+
         open(os.path.join(dest, f"{name}.theme"), "w").write(theme)
 
     # 6. Licences

@@ -1,7 +1,9 @@
 /*
  * Windows for x11-dwm-frame.sh: a plain one that prints where its caption buttons are, and stays for a while; or with
  * "round", "square" or "small" (corners) two with a glass frame over white, the first one inactive, and a popup of a class
- * with a shadow; "plain": the two as any program has them, nothing asked of DWM; "max": so, and
+ * with a shadow; "plain": the two as any program has them, nothing asked of DWM; "dark": so, with dark
+ * titles; "large": the
+ * first with a visible frame of 1000x700; "max": so, and
  * the first maximized; "own": the first has a frame of its own, WM_NCCALCSIZE leaves all to the client. "metrics" alone
  * writes the sizes of frames. With a third argument they come from other places, and the other one was active before
  *
@@ -50,6 +52,15 @@ int wmain( int argc, WCHAR **argv )
             }
             printf( "\n" );
         }
+        /* what the program itself sees: frame and padding, border and padding of the nonclient metrics, a dialog */
+        {
+            NONCLIENTMETRICSW ncm = { .cbSize = sizeof(ncm) };
+            SystemParametersInfoW( SPI_GETNONCLIENTMETRICS, sizeof(ncm), &ncm, 0 );
+            SetRectEmpty( &r );
+            AdjustWindowRectEx( &r, WS_CAPTION | WS_SYSMENU, FALSE, 0 );
+            printf( "own: %d %d %d %d %ld,%ld\n", GetSystemMetrics( SM_CXSIZEFRAME ), GetSystemMetrics( SM_CXPADDEDBORDER ),
+                    ncm.iBorderWidth, ncm.iPaddedBorderWidth, r.right, -r.top );
+        }
         return 0;
     }
     wc.hCursor = LoadCursorW( 0, (WCHAR *)IDC_ARROW );
@@ -68,7 +79,13 @@ int wmain( int argc, WCHAR **argv )
         wc.lpszClassName = L"dwm-frame-probe";
         other = CreateWindowW( wc.lpszClassName, L"Inactive", WS_OVERLAPPEDWINDOW, 100, 450, 500, 200, 0, 0, 0, 0 );
         hwnd = CreateWindowW( wc.lpszClassName, L"Frame", WS_OVERLAPPEDWINDOW, 300, 100, 600, 250, 0, 0, 0, 0 );
+        if (argv[2][0] == 'l') SetWindowPos( hwnd, 0, 100, 30, 1014, 707, SWP_NOZORDER | SWP_NOACTIVATE );
         if (argv[2][0] == 'o') own_frame = hwnd;
+        if (argv[2][0] == 'f')
+        {
+            SetWindowLongW( hwnd, GWL_STYLE, WS_CAPTION | WS_SYSMENU );
+            SetWindowPos( hwnd, 0, 0, 0, 0, 0, SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER );
+        }
         if (own_frame) SetWindowPos( hwnd, 0, 0, 0, 0, 0, SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER );
         if (wcschr( L"rs", argv[2][0] ))
         {
@@ -76,6 +93,17 @@ int wmain( int argc, WCHAR **argv )
             DwmExtendFrameIntoClientArea( hwnd, &margins );
             DwmSetWindowAttribute( other, 33 /* DWMWA_WINDOW_CORNER_PREFERENCE */, &corner, sizeof(corner) );
             DwmSetWindowAttribute( hwnd, 33, &corner, sizeof(corner) );
+        }
+        if (argc > 3 && wcschr( L"po", argv[2][0] ))
+        {
+            DWORD color = wcstoul( argv[3], NULL, 16 );
+            DwmSetWindowAttribute( hwnd, 34 /* DWMWA_BORDER_COLOR */, &color, sizeof(color) );
+        }
+        if (argv[2][0] == 'd')
+        {
+            BOOL dark = TRUE;
+            DwmSetWindowAttribute( other, 20 /* DWMWA_USE_IMMERSIVE_DARK_MODE */, &dark, sizeof(dark) );
+            DwmSetWindowAttribute( hwnd, 20, &dark, sizeof(dark) );
         }
         ShowWindow( other, SW_SHOW );
         ShowWindow( hwnd, argv[2][0] == 'm' ? SW_MAXIMIZE : SW_SHOW );

@@ -153,6 +153,8 @@ static int x_error;
 static struct client clients[MAX_CLIENTS];
 static unsigned int client_count;
 static Window active_window;
+static Window focus_window;   /* the one x11_wm_focus chose last */
+static BOOL focus_lost;       /* it is gone */
 static Window drag_window;   /* moved or sized for its program (_NET_WM_MOVERESIZE) */
 static Cursor drag_cursor;
 static KeyCode grab_codes[16];   /* the keycodes of shell_key_grabs (shellkeys.c), 0 where there is none */
@@ -801,6 +803,16 @@ static void handle_event( XEvent *event )
     struct client *client;
 
     compose_event( event );
+    if (event->type == DestroyNotify && focus_window && event->xdestroywindow.window == focus_window)
+    {
+        focus_window = 0;
+        focus_lost = TRUE;
+    }
+    else if (event->type == MapNotify && focus_lost)
+    {
+        focus_lost = FALSE;
+        push_simple( WEX_WM_REFOCUS, 0, 0 );
+    }
     if (sync_event_base && event->type == sync_event_base + XSyncAlarmNotify)
     {
         sync_answer( (XSyncAlarmNotifyEvent *)event );
@@ -1296,6 +1308,8 @@ NTSTATUS x11_wm_focus( void *args )
     if (!begin_call( &params->err )) return STATUS_SUCCESS;
     params->err = ERROR_SUCCESS;
     compose_active( params->window );
+    focus_window = params->window;
+    focus_lost = FALSE;
     client = find_client( params->window );
     if (!client) client = find_client_by_parent( params->window );
     if (!pXGetWindowAttributes( display, params->window, &attrs ) || attrs.map_state != IsViewable)

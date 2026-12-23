@@ -2,11 +2,12 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Copyright 2026 WineExplorer contributors
 # x11-dwm-frame.sh: frames of plain windows with all DWM settings on in the X11 session, without a VM (visual audit of
-# 2026-12-22, rows 2, 14, 15, 16, 21, 25, 27, 28 and 31): the sizes of frames are
-# those of Windows, also maximized and for a window with a frame of its own; Aero's caption buttons grow with the DPI, a theme without a colour of its own does not keep
-# Aero's, the flat frame's border runs above its buttons, and shadows and round
-# corners are those measured on Windows. W: the Wine build under test. OUT, WINEPREFIX (made new,
-# removed at the end). Pictures: OUT/*.png. The last line is PASS or FAIL.
+# 2026-12-22, rows 2, 14, 15, 16, 21, 25, 27, 28 and 31): the sizes of frames are those of Windows, also maximized and
+# for a window with a frame of its own; Aero's caption buttons grow with the DPI; a theme without a colour of its own does
+# not keep Aero's; border, shadows and round corners are those measured on Windows, light and dark; a theme that does not
+# ask for the modern frame keeps its own; and a window made again for another visual keeps the keyboard.
+# W: the Wine build under test. PROBE_CC: i686-w64-mingw32-gcc for the 32-bit program. OUT, WINEPREFIX (made new,
+# removed at the end). Pictures: OUT/*.png. The last line is PASS or FAIL. About six minutes.
 [ -n "$W" ] || { echo "refusing to run: W is not set (the build under test)"; exit 2; }
 OUT=${OUT:-/root/x11dwmframe-out}
 export WINEPREFIX=${WINEPREFIX:-/root/x11dwmframe-pfx}
@@ -15,9 +16,14 @@ TOOLS=${TOOLS:-$OUT/tools}
 [ ! -e "$WINEPREFIX" ] || { echo "refusing to run: $WINEPREFIX exists (it is made new and removed)"; exit 2; }
 . "$SELF_DIR/lib-lab-tools.sh"
 own_x11_dir "$@"
-need_tools Xvfb import convert python3 rsvg-convert x86_64-w64-mingw32-gcc
+PROBE_CC=${PROBE_CC:-x86_64-w64-mingw32-gcc}
+need_tools Xvfb import convert python3 rsvg-convert "$PROBE_CC"
 mkdir -p "$OUT"; rm -f "$OUT/display" "$OUT"/*.png "$OUT"/*.txt
-x86_64-w64-mingw32-gcc -municode -o "$OUT/dwm-frame-probe.exe" "$SELF_DIR/../dwm-frame-probe.c" -lgdi32 -luser32 -ldwmapi || exit 2
+# frames depend on the subsystem version: also as a program for a Windows before Vista
+for v in "6 0 dwm-frame-probe" "5 2 dwm-frame-old"; do set -- $v
+    "$PROBE_CC" -municode -Wl,--major-subsystem-version=$1,--minor-subsystem-version=$2 -o "$OUT/$3.exe" \
+        "$SELF_DIR/../dwm-frame-probe.c" -lgdi32 -luser32 -ldwmapi || exit 2
+done
 export WINEDEBUG=${WINEDEBUG:--all} WINEDLLOVERRIDES="mscoree,mshtml=;winemenubuilder.exe=d" WINE_X11_RETAIN_DESKTOP=1
 unset WAYLAND_DISPLAY DISPLAY
 cd "$W" || exit 2
@@ -44,6 +50,8 @@ python3 "$SELF_DIR/../build_msstyles.py" "$themes/aero-open" "$dir/AeroOpen/Aero
     { echo "FAIL the Aero style does not build"; exit 1; }
 sed 's/Themes.Aero.Aero.msstyles/Themes\\AeroOpen\\Aero.msstyles/' "$themes/AeroOpen.theme" >"$dir/AeroOpen.theme"
 cp "$themes/Classic.theme" "$dir/WexClassic.theme"
+# as scripts/build_iconpack.py makes Fluent's
+(cat "$themes/Classic.theme"; printf '\n[WineExplorer]\nFrameStyle=modern\n') >"$dir/WexModern.theme"
 RC=0
 ok() { echo "PASS $*"; }
 bad() { RC=1; echo "FAIL $*"; }
@@ -58,18 +66,13 @@ session; theme AeroOpen; shot aero-96
 same "Aero at 96 dpi" "$(get dpi)" 96
 c=$(get close) b=$(get button) h=$(get height)
 [ "$c" -ge 16 ] && [ "$b" -ge 16 ] && [ "$h" -ge 12 ] && ok "its buttons ($c, $b, $h high)" || bad "no Aero buttons ($c, $b, $h)"
-theme WexClassic; shot flat
+theme WexModern; shot flat
 # the flat frame's title is F3F3F3 when no colour is chosen
 same "a theme without a colour does not keep Aero's: the title" "$(pixel 600 212)" '#F3F3F3'
 # without any colour, whatever the check above found: border and title would be the same
 ./wine reg delete 'HKCU\Software\Microsoft\Windows\DWM' /v ColorizationColor /f >/dev/null 2>&1; shot border
 same "without a colour: the title" "$(pixel 600 212)" '#F3F3F3'
-border=$(pixel 600 200)
 same "its buttons" "$(get close) $(get button)" "46 46"
-[ "$border" != '#F3F3F3' ] && ok "the flat frame has a border ($border)" || bad "no border"
-# the visible frame is 307 to 893: beside it are the invisible resize bands
-for x in 760 800 850 870 880; do same "the border above the buttons, at $x" "$(pixel $x 200)" "$border"; done
-for y in 212 220 230; do same "the border beside the buttons, at $y" "$(pixel 892 $y)" "$border"; done
 # measured on Windows 11: sizing frame, padding, caption, smallest size, and what a window, a dialog and popups add
 timeout 60 ./wine "$OUT/dwm-frame-probe.exe" metrics 2>/dev/null | tr -d '\r' >"$OUT/metrics.txt"
 while read -r dpi want; do same "sizes at $dpi" "$(sed -n "s/^$dpi //p" "$OUT/metrics.txt")" "$want"; done <<'END'
@@ -78,12 +81,19 @@ while read -r dpi want; do same "sizes at $dpi" "$(sed -n "s/^$dpi //p" "$OUT/me
 144: 5 6 34 198 56 11,45 11,45 3,3 10,10
 192: 5 8 45 258 71 13,58 13,58 3,3 12,12
 END
+same "what a program sees itself" "$(sed -n 's/^own: //p' "$OUT/metrics.txt")" "4 4 1 4 8,31"
+same "what a program before Vista sees itself" "$(timeout 60 ./wine "$OUT/dwm-frame-old.exe" metrics 2>/dev/null | tr -d '\r' | sed -n 's/^own: //p')" "8 0 5 0 3,26"
 # shadows and corners, over white
-two() { tag=$1; (timeout 60 ./wine "$OUT/dwm-frame-probe.exe" 6 $2 $3 >"$OUT/$tag.txt" 2>/dev/null &)
+two() { tag=$1; (timeout 60 ./wine "$OUT/${PROBE:-dwm-frame-probe}.exe" 6 $2 $3 >"$OUT/$tag.txt" 2>/dev/null &)
     till 60 'grep -q height "$OUT/$tag.txt"' || bad "$tag: no window"; sleep 1; import -window root "$OUT/$tag.png"; sleep 7; }
-two round round; two square square; two small small; two moved round moved; two plain plain; two max max; two own own
+two round round; two square square; two small small; two moved round moved; two plain plain; two large large; two dark dark; two max max; two own own; two fixed fixed; PROBE=dwm-frame-old; two fixed-old fixed; PROBE=
+two plain-red plain 2020C0; two own-red own 2020C0; two plain-none plain FFFFFFFE; two own-none own FFFFFFFE
 tag=plain; same "plain: the bounds of its frame" "$(get bounds)" "307 100 893 343"
-same "plain: the bounds of its buttons" "$(get buttons)" "446 1 592 31"
+same "plain: the bounds of its buttons" "$(get buttons)" "447 0 593 30"
+tag=fixed; same "fixed: the bounds of its frame" "$(get bounds)" "307 100 893 343"
+same "fixed: the bounds of its buttons" "$(get buttons)" "544 0 593 30"
+tag=fixed-old; same "fixed, a program before Vista: the bounds of its frame" "$(get bounds)" "302 100 898 348"
+same "fixed, a program before Vista: the bounds of its buttons" "$(get buttons)" "549 0 598 25"
 tag=own; same "own: its bounds are the window" "$(get bounds)" "300 100 900 350"
 tag=max; same "maximized: the window reaches over the screen by its frame" "$(get window | cut -d' ' -f1-3)" "-8 -8 1288"
 same "maximized: the title reaches the top" "$(pixel 600 0)" '#F3F3F3'
@@ -118,11 +128,45 @@ for file, name, box, first, reach in ((f, *rest) for f in ("round", "plain", "ow
     check(f"{file}, {name}: the reach", all(abs(e - w) <= 5 for e, w in zip(ends, reach)), ends)
 def levels(l, t, n): return len({im.getpixel((l + x, t + y))[1] for x in range(n) for y in range(n)})
 l, t, r, b = ACTIVE
+# the border, measured: #757575 at 40 % over the shadow; also above and beside the buttons, which are at 747 to 885
+im = Image.open(sys.argv[1] + "/own.png").convert("RGB")
+got = [im.getpixel(p)[1] for p in ((600, 100), (300, 225), (899, 225), (600, 349))]
+check("own: the border", near(got, [0xb7, 0xae, 0xae, 0x99], 5), got)
+im = Image.open(sys.argv[1] + "/plain.png").convert("RGB")
+got = [im.getpixel(p)[1] for p in ((600, 100), (307, 220), (892, 220), (600, 342))]
+check("plain, active: the border", near(got, [0xb7, 0xae, 0xae, 0x99], 5), got)
+got = [im.getpixel(p)[1] for p in ((350, 450), (107, 546), (592, 546), (350, 642))]
+check("plain, inactive: the border", near(got, [0xbd, 0xb5, 0xb5, 0xa5], 5), got)
+got = [im.getpixel((x, 100))[1] for x in (760, 800, 850, 870, 880)] + [im.getpixel((892, y))[1] for y in (112, 120, 130)]
+check("plain: the border runs above and beside the buttons", all(0xae <= v <= 0xc8 for v in got), got)
+# without a sizing frame: the same border and shadow, for a program before Vista around another rectangle
+for name, box in (("fixed", ACTIVE), ("fixed-old", (302, 100, 898, 348))):
+    im = Image.open(f"{sys.argv[1]}/{name}.png").convert("RGB"); got = [s[0] for s in sides(*box, 1)]
+    check(f"{name}: the shadow", near(got, [42, 28, 42, 78], 5), got)
+    got = [im.getpixel(p)[1] for p in ((600, 100), (box[0], 220), (box[2] - 1, 220), (600, box[3] - 1))]
+    check(f"{name}: the border", near(got, [0xb7, 0xae, 0xae, 0x99], 5), got)
+# a chosen colour is opaque; without a border only the shadow is there, and a caption reaches the top
+for name, x, y in (("plain", 307, 100), ("own", 300, 100)):
+    at = ((600, y), (x, 220), (1199 - x, 220), (600, 342 if x == 307 else 349))
+    im = Image.open(f"{sys.argv[1]}/{name}-red.png").convert("RGB"); got = [im.getpixel(p) for p in at]
+    check(f"{name}: a border of a chosen colour", got == [(0xc0, 0x20, 0x20)] * 4, got)
+    im = Image.open(f"{sys.argv[1]}/{name}-none.png").convert("RGB"); got = [255 - im.getpixel(p)[1] for p in at]
+    check(f"{name}: no border, only the shadow", near(got[1:], [44, 44, 78], 5) and (x == 300 or got[0] == 12), got)
+# stretched along a side: beside a window of 1000x700, the first pixel at these distances from the frame's corner
+im = Image.open(sys.argv[1] + "/large.png").convert("RGB")
+ll, lt = 107, 30
+# (on the right, where the other window's shadow does not reach, and not behind the popup)
+got = [dark(ll + 1000, lt + y) for y in (0, 13, 65, 117, 169, 221, 350, 635, 686)]
+check("large: along the right side", near(got, [14, 24, 27, 30, 33, 36, 42, 48, 48], 6), got)
+got = [dark(ll + x, lt + 700) for x in (0, 24, 96, 192, 288, 360, 500, 640, 808, 904, 976, 998)]
+check("large: along the bottom", near(got, [45, 63, 67, 72, 74, 76, 78, 76, 71, 66, 63, 47], 6), got)
 # not the same along a side: measured on Windows 11 beside a window of 386x233, at the same distance from the corners
 im = Image.open(sys.argv[1] + "/plain.png").convert("RGB")
 got = [dark(l - 1, t + 13), dark(l + 24, t - 1), dark(r - 25, t - 1), dark(l + 24, b), dark(l - 1, b - 12)]
 check("plain: weaker above, stronger below, softer at the corners", near(got, [25, 22, 22, 65, 48], 7), got)
 got = [dark(r + i, b + i) for i in range(0, 32, 4)]
+im2 = [dark(l - 46, y) for y in range(t, b + 40, 20)] + [dark(x, t - 36) for x in range(l, r, 40)]
+check("plain: nothing beyond the shadow's reach", max(im2) <= 1, max(im2))
 check("plain: the diagonal", near(got, [42, 32, 25, 18, 13, 8, 5, 3], 5), got)
 title = im.getpixel((600, 110)); check("plain: the title is opaque", title == (243, 243, 243), title)
 im = Image.open(sys.argv[1] + "/round.png").convert("RGB")
@@ -130,6 +174,36 @@ diagonal = [im.getpixel((l + i, t + i))[1] for i in range(8)]
 check("round: the corner is smooth, and no hole is left beside the shadow", diagonal[0] < 253 and levels(l, t, 8) > 12, diagonal)
 check("round: the border follows the corner", min(diagonal[1:5]) < 215 and diagonal[6] == 255, diagonal)
 moved = Image.open(sys.argv[1] + "/moved.png").convert("RGB")
+# the sides, measured on Windows 11 with a light and with a dark title
+im = Image.open(sys.argv[1] + "/plain.png").convert("RGB"); got = sides(*ACTIVE, 24)
+want = "42 40 38 37 34 32 30 28 26 25 23 21 20 18 17 15 15 13 12 11 10 9 8 8"
+check("plain, active: left", near(got[0], [int(v) for v in want.split()], 4), got[0])
+want = "28 25 24 22 20 18 17 16 14 12 11 10 9 9 8 6 5 5 4 4 3 3 2 2"
+check("plain, active: top", near(got[1], [int(v) for v in want.split()], 4), got[1])
+want = "78 76 75 74 73 70 70 68 66 65 63 62 60 59 57 55 54 52 51 50 48 47 45 44"
+check("plain, active: below", near(got[3], [int(v) for v in want.split()], 4), got[3])
+im = Image.open(sys.argv[1] + "/plain.png").convert("RGB"); got = sides(*INACTIVE, 24)
+want = "29 26 24 22 20 19 16 15 13 12 10 9 9 7 7 6 5 5 5 4 4 4 4 3"
+check("plain, inactive: left", near(got[0], [int(v) for v in want.split()], 4), got[0])
+want = "17 14 12 11 9 7 6 5 4 3 3 2 2 0 0 0 0 0 0 0 0 0 0 0"
+check("plain, inactive: top", near(got[1], [int(v) for v in want.split()], 4), got[1])
+want = "56 54 52 51 48 46 45 44 42 40 39 37 37 36 35 34 33 32 31 30 30 29 28 28"
+check("plain, inactive: below", near(got[3], [int(v) for v in want.split()], 4), got[3])
+im = Image.open(sys.argv[1] + "/dark.png").convert("RGB"); got = sides(*ACTIVE, 24)
+want = "92 88 83 79 75 71 66 63 58 54 50 47 43 39 37 34 30 28 26 24 22 20 17 16"
+check("dark, active: left", near(got[0], [int(v) for v in want.split()], 4), got[0])
+want = "64 60 56 52 48 44 41 38 35 30 28 25 23 20 18 15 14 12 10 9 8 7 6 5"
+check("dark, active: top", near(got[1], [int(v) for v in want.split()], 4), got[1])
+want = "151 149 147 144 141 139 136 134 131 128 125 122 119 117 114 110 108 105 102 99 96 94 90 87"
+check("dark, active: below", near(got[3], [int(v) for v in want.split()], 4), got[3])
+im = Image.open(sys.argv[1] + "/dark.png").convert("RGB"); got = sides(*INACTIVE, 24)
+want = "64 59 53 48 43 38 34 30 26 23 20 19 17 14 13 12 11 10 9 8 8 7 7 6"
+check("dark, inactive: left", near(got[0], [int(v) for v in want.split()], 4), got[0])
+want = "39 34 29 25 20 17 14 11 8 7 5 3 3 2 2 1 0 0 0 0 0 0 0 0"
+check("dark, inactive: top", near(got[1], [int(v) for v in want.split()], 4), got[1])
+want = "111 108 104 99 96 92 88 85 81 78 76 74 70 69 68 66 64 62 61 59 58 57 55 54"
+check("dark, inactive: below", near(got[3], [int(v) for v in want.split()], 4), got[3])
+im = Image.open(sys.argv[1] + "/round.png").convert("RGB")
 trail = sum(im.getpixel((x, y)) != moved.getpixel((x, y)) for x in range(1280) for y in range(760))
 check("moved and activated: the picture is the same, no trail", trail == 0, f"{trail} other pixels")
 im = Image.open(sys.argv[1] + "/small.png").convert("RGB")
@@ -146,5 +220,28 @@ for d in 144 192; do
         same "$1 of its buttons" "$(get $1)" $((($2 * d + 48) / 96))
     done
 done
+# the name of the X window with the keyboard
+focus() { python3 - <<'PY'
+import ctypes
+x = ctypes.CDLL("libX11.so.6"); x.XOpenDisplay.restype = ctypes.c_void_p
+d, w, n = ctypes.c_void_p(x.XOpenDisplay(None)), ctypes.c_ulong(), ctypes.c_char_p()
+x.XGetInputFocus(d, ctypes.byref(w), ctypes.byref(ctypes.c_int()))
+if w.value > 1: x.XFetchName(d, w, ctypes.byref(n))
+print((n.value or b"none").decode())
+PY
+}
+# a theme without FrameStyle keeps its own frames, also those of a window that lived with others
+./wine reg add 'HKCU\Control Panel\Desktop' /v LogPixels /t REG_DWORD /d 96 /f >/dev/null 2>&1
+timeout 30 ./server/wineserver -k; timeout 30 ./server/wineserver -w; sleep 1
+session; theme WexModern
+(timeout 90 ./wine "$OUT/dwm-frame-probe.exe" 45 >/dev/null 2>&1 &); sleep 6; tag=before; import -window root "$OUT/$tag.png"
+[ "$(pixel 600 212)" = '#F3F3F3' ] && ok "a modern theme: the modern frame" || bad "no modern frame ($(pixel 600 212))"
+theme WexClassic; sleep 3; tag=classic; import -window root "$OUT/$tag.png"
+case $(pixel 500 212) in '#F3F3F3'|'#FFFFFF') bad "Classic: not its own frame ($(pixel 500 212))" ;; *) ok "Classic: its own frame ($(pixel 500 212))" ;; esac
+same "Classic: a sizing frame of 4 pixels" "$(pixel 304 300) $(pixel 303 300)" '#FFFFFF #D4D0C8'
+same "Classic: the window has a new X window, and that has the keyboard" "$(focus)" Frame
+theme WexModern; sleep 3; tag=after; import -window root "$OUT/$tag.png"
+same "and back: the same picture" "$(compare -metric AE -extract 700x400+250+150 "$OUT/before.png" "$OUT/after.png" null: 2>&1 | cut -d' ' -f1)" 0
+same "and the keyboard" "$(focus)" Frame
 [ $RC = 0 ] && echo "PASS x11 dwm-frame" || echo "FAIL x11 dwm-frame"
 exit $RC
