@@ -12165,3 +12165,27 @@ without the host, as before.
   of the virtual screen; X windows are placed again even when their Win32 position is the same (virtual desktop only: else
   the window manager does it).
 - Test: `scripts/wexbuild-root/x11-two-monitors.sh`, `CASE=unplug-windows` of `wayland-placement-cases.sh`.
+
+## win32u/uxtheme/dwmapi/winex11: Windows 10/11 frames for every window (package C) (2026-12-23)
+
+All of it only with `DwmFrameEffects` on and `DwmFrameStyle` 0; the sizes were measured on Windows 11
+(`docs/probe-results/WINDOWS11_SHADOW.md`).
+
+- `dlls/win32u/sysparams.c`: 4 pixels of padding at 96 DPI (`SM_CXPADDEDBORDER`, `iPaddedBorderWidth`), a caption of at least 22, and
+  Windows' smallest window width (136 at 96 DPI). None of it is written to the registry, so another theme does not inherit it;
+  `SPI_SETNONCLIENTMETRICS` leaves out a height that only came from the frame style. `SM_CXMINTRACK` and the other sizes that follow from the
+  frame count the padding.
+- `dlls/win32u/defwnd.c`, `window.c`: every window with a caption has a frame as wide as a sizing frame. A program whose subsystem version is
+  before Vista (5.x) finds no padding: it is part of its sizing frame, and a caption alone does not widen its windows, as on Windows.
+- `DwmFrameStyle` 3 (new, `win32u`, `uxtheme`, `dwmapi`): the theme's own frames, as with `DwmFrameEffects` off. The shell sets it for a theme that
+  names no `FrameStyle`.
+- `dlls/uxtheme/window.c`: a captioned top-level window gets a composed frame when its caption is painted first, as Aero's did. The caption is
+  opaque unless the program extends the frame or chooses a material; the border is translucent over the shadow; a window that draws its own frame
+  gets the shadow only. Titles of composed frames are read without `WM_GETTEXT`, as DWM does.
+- `dlls/dwmapi/dwmapi_main.c`: `DWMWA_CAPTION_BUTTON_BOUNDS` and `DWMWA_EXTENDED_FRAME_BOUNDS` as measured; dark mode and `DWMWA_BORDER_COLOR` are passed to
+  the compositor (`__wine_dwm_dark`, `__wine_dwm_border`). The first frame of a window is set with `WM_WINE_UPDATEWINDOWSTATE`, so the program gets
+  no `WM_WINDOWPOSCHANGING` for it.
+- `dlls/winex11.drv/window.c`: passes those two on to the X11 compositor.
+- Wine's tests with these settings on: `user32:sysparams` has 7 more failures, all from tests that calculate XP's sizes; `user32:msg` 117 instead of 115.
+  With the settings off nothing changes.
+- Test: `scripts/wexbuild-root/x11-dwm-frame.sh`, `uxtheme:ncframe`.
