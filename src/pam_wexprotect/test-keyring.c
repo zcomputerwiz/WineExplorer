@@ -59,7 +59,8 @@ int main( int argc, char **argv )
             printf( " %s%s", file.records[i].protectors[j].type == WEXPROT_PASSWORD ? "password" :
                     file.records[i].protectors[j].type == WEXPROT_FILE ? "file" :
                     file.records[i].protectors[j].type == WEXPROT_LINK ? "link" : "other",
-                    file.records[i].protectors[j].state == WEXPROT_PENDING ? "(pending)" : "" );
+                    file.records[i].protectors[j].state == WEXPROT_PENDING ? "(pending)" :
+                    file.records[i].protectors[j].state == WEXPROT_KEPT ? "(kept)" : "" );
         printf( "\n" );
         explicit_bzero( got, sizeof(got) );
     }

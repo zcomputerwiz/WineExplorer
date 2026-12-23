@@ -22,7 +22,8 @@
 
 /* auth      keeps the password that PAM accepted, in locked memory, and nothing else
  * session   a child that is the user opens the secrets with it and puts them into the user's kernel keyring, where the
- *           user's wineserver reads them; the password is wiped whatever the outcome
+ *           user's wineserver reads them; the password is wiped whatever the outcome. At an automatic logon there is no
+ *           password: the child only closes what an administrator's reset has to close (4.11)
  * password  the user's own change, both passwords known: the same kind of child adds a protector for the new one
  *
  * Every entry point returns PAM_IGNORE, always: this module can neither refuse nor hold up a logon beyond its deadline.
@@ -57,6 +58,7 @@
 
 #include "account.h"
 #include "keyring.h"
+#include "lightdm.h"
 #include "protect.h"
 
 /* the rest of the module is hidden: it shares its process with every other module */
@@ -64,10 +66,14 @@
 
 #define DEADLINE_MS  8000   /* the parent ends the child then */
 #define BUDGET_MS    6000   /* the child's own limit for key derivations */
+#define ASK_MS       1000   /* for lightdm's answer; out of the two above */
+#ifndef LIGHTDM
+#define LIGHTDM      "/usr/sbin/lightdm"
+#endif
 #define FIRST_UID    1000   /* accounts of people; root and the system's have no keys of this kind */
 #define STASH        "wexprotect_password"
 
-enum { ACT_LOGON = 1, ACT_PASSWORD = 2 };
+enum { ACT_LOGON = 1, ACT_PASSWORD = 2, ACT_AUTOMATIC = 4 };
 
 /* The module's own allowlist (N2): common-auth and common-session are also read by sudo, su and the lockers */
 static int allowed( pam_handle_t *pamh, int act )
@@ -76,6 +82,7 @@ static int allowed( pam_handle_t *pamh, int act )
     {
         { "lightdm", ACT_LOGON | ACT_PASSWORD }, { "login", ACT_LOGON | ACT_PASSWORD },
         { "sshd", ACT_LOGON | ACT_PASSWORD }, { "passwd", ACT_PASSWORD },
+        { "lightdm-autologin", ACT_AUTOMATIC },
     };
     const void *service = NULL;
     size_t i;
@@ -112,12 +119,14 @@ static char *lock_away( const char *str )
 
 struct job
 {
-    const char    *password;      /* the old one for a change */
+    const char    *password;      /* the old one for a change; NULL for an automatic logon */
     const char    *new_password;  /* NULL for a logon */
     struct passwd  pw;
     struct account account;
     uint8_t        digest[PROTECT_DIGEST_SIZE];
     int            have_digest;
+    enum protect_automatic automatic;
+    unsigned int   used_ms;       /* of the deadline and the budget, before the child */
 };
 
 /* ---- the child, which is the user ---- */
@@ -149,7 +158,8 @@ static void __attribute__((noreturn)) run_child( const struct job *job, pid_t pa
     struct protect ctx =
     {
         .sid = job->account.sid, .sid_len = job->account.sid_len, .name = job->account.sid_name,
-        .digest = job->have_digest ? job->digest : NULL, .budget_ms = BUDGET_MS,
+        .digest = job->have_digest ? job->digest : NULL, .budget_ms = BUDGET_MS - job->used_ms,
+        .automatic = job->automatic,
         .add_key = child_add_key, .log = child_log, .arg = (void *)job,
     };
     int home_fd, dir_fd;
@@ -162,9 +172,18 @@ static void __attribute__((noreturn)) run_child( const struct job *job, pid_t pa
     prctl( PR_SET_PDEATHSIG, SIGKILL );
     if (getppid() != parent) _exit( 1 );
     umask( 077 );
-    if (keyring_prepare()) syslog( LOG_AUTHPRIV | LOG_WARNING, "pam_wexprotect: no user keyring (error %d)", errno );
+    if (job->password && keyring_prepare())
+        syslog( LOG_AUTHPRIV | LOG_WARNING, "pam_wexprotect: no user keyring (error %d)", errno );
 
     if ((home_fd = open( job->pw.pw_dir, O_RDONLY | O_DIRECTORY | O_CLOEXEC )) == -1) _exit( 1 );  /* no home yet */
+    if (!job->password)
+    {
+        /* nothing is made here: no folder either */
+        if ((dir_fd = protect_open_folder( home_fd, 0 )) != -1 && protect_automatic_logon( &ctx, dir_fd ))
+            syslog( LOG_AUTHPRIV | LOG_WARNING, "pam_wexprotect: automatic logon of %s: this account's protected data (saved "
+                    "passwords, private keys) is closed; log on once with the password", job->pw.pw_name );
+        _exit( 0 );
+    }
     if ((dir_fd = protect_open_folder( home_fd, 1 )) != -1)
     {
         if (job->new_password) protect_change( &ctx, dir_fd, job->password, job->new_password );
@@ -207,7 +226,7 @@ static void run_job( pam_handle_t *pamh, const struct job *job )
         pfd.events = POLLIN;
         do
         {
-            used = now_ms() - start;
+            used = now_ms() - start + job->used_ms;
             got = fd == -1 ? 0 : poll( &pfd, 1, used < DEADLINE_MS ? DEADLINE_MS - used : 0 );
         } while (got == -1 && errno == EINTR);
         if (got <= 0)
@@ -233,11 +252,8 @@ static int prepare_job( const char *user, struct job *job, char *buf, size_t siz
     if (account_lookup( job->pw.pw_name, job->pw.pw_uid, &job->account ) || job->account.domain) return 0;
     if ((shadow_buf = malloc( 16384 )))
     {
-        if (!getspnam_r( user, &sp, shadow_buf, 16384, &entry ) && entry && entry->sp_pwdp && *entry->sp_pwdp)
-        {
-            protect_shadow_digest( entry->sp_pwdp, job->digest );
-            job->have_digest = 1;
-        }
+        if (!getspnam_r( user, &sp, shadow_buf, 16384, &entry ) && entry)
+            job->have_digest = protect_shadow_digest( entry->sp_pwdp, job->digest );
         explicit_bzero( shadow_buf, 16384 );
         free( shadow_buf );
     }
@@ -281,14 +297,29 @@ EXPORT int pam_sm_open_session( pam_handle_t *pamh, int flags, int argc, const c
     const void *password = NULL;
     const char *user;
     char buf[4096];
+    const char *why;
+    unsigned int asked;
 
     (void)flags; (void)argc; (void)argv;
+    if (allowed( pamh, ACT_AUTOMATIC ))
+    {
+        if ((user = get_item( pamh, PAM_USER )) && !protect_init() && prepare_job( user, &job, buf, sizeof(buf) ))
+            run_job( pamh, &job );
+        explicit_bzero( &job, sizeof(job) );
+        return PAM_IGNORE;
+    }
     if (!allowed( pamh, ACT_LOGON )) return PAM_IGNORE;
     /* nothing kept: a logon with a key, or auth ran in another process (N3) */
     if (pam_get_data( pamh, STASH, &password ) != PAM_SUCCESS || !password) return PAM_IGNORE;
     if ((user = get_item( pamh, PAM_USER )) && prepare_job( user, &job, buf, sizeof(buf) ))
     {
         job.password = password;
+        asked = now_ms();
+        if ((job.automatic = lightdm_ask( LIGHTDM, job.pw.pw_name, ASK_MS, &why )) == PROTECT_AUTOMATIC_UNKNOWN)
+            pam_syslog( pamh, LOG_WARNING, "lightdm's settings do not say whether %s is logged on automatically: %s. "
+                        "Nothing is changed for automatic logon", job.pw.pw_name, why );
+        job.used_ms = now_ms() - asked;
+        if (job.used_ms > 2 * ASK_MS) job.used_ms = 2 * ASK_MS;
         run_job( pamh, &job );
     }
     explicit_bzero( &job, sizeof(job) );

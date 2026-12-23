@@ -59,8 +59,9 @@ struct protect
 /* sodium_init, once per process before anything else; 0 on success */
 int protect_init(void);
 
-/* what the root parent hands to the child instead of the shadow entry's password field */
-void protect_shadow_digest( const char *sp_pwdp, uint8_t out[PROTECT_DIGEST_SIZE] );
+/* What the root parent hands to the child instead of the shadow entry's password field; 1 when there is one. There is none
+ * for an empty field, nor for a locked account ("!" or "*" in front): it would look like a reset one (4.11, 2) */
+int protect_shadow_digest( const char *sp_pwdp, uint8_t out[PROTECT_DIGEST_SIZE] );
 
 /* the check value that Wine's server compares too */
 void protect_kcv( const uint8_t secret[WEXPROT_SECRET_SIZE], uint8_t kcv[WEXPROT_KCV_SIZE] );
@@ -75,8 +76,9 @@ void protect_logon( const struct protect *ctx, int dir_fd, const char *password 
 /* The user's own password change, the old password known. An empty new password gives a "file" protector. */
 void protect_change( const struct protect *ctx, int dir_fd, const char *old_password, const char *new_password );
 
-/* An automatic logon: there is no password, and nothing is opened, made or given out. After an administrator's reset the
- * kept protectors go, so that the older secrets are closed (4.11, 6) */
-void protect_automatic_logon( const struct protect *ctx, int dir_fd );
+/* An automatic logon: there is no password, and nothing is made or given out. After an administrator's reset the kept
+ * protectors go, so that the older secrets are closed (4.11, 6). 1 when the current record cannot be opened without the
+ * password, so that the user's programs will find it closed */
+int protect_automatic_logon( const struct protect *ctx, int dir_fd );
 
 #endif /* PROTECT_H */

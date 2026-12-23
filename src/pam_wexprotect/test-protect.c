@@ -96,7 +96,7 @@ static struct protect ctx =
 };
 
 /* the account's shadow entry is now this one */
-static void shadow( const char *entry ) { protect_shadow_digest( entry, digest ); }
+static void shadow( const char *entry ) { ctx.digest = protect_shadow_digest( entry, digest ) ? digest : NULL; }
 
 static void logon( const char *password )
 {
@@ -677,13 +677,17 @@ static void test_folder(void)
 
 /* ---- automatic logon (4.11) ---- */
 
+static int opens_without_password( const uint8_t id[16] );
 static void automatic_logon(void)
 {
+    int i;
+
     key_count = 0;
     last_log[0] = 0;
-    protect_automatic_logon( &ctx, dir_fd );
+    i = protect_automatic_logon( &ctx, dir_fd );
     ok( !key_count, "an automatic logon gave out a key" );
     load();
+    ok( i == (file.count && !opens_without_password( file.records[0].id )), "closed: %d", i );
 }
 
 /* what Wine's server can open without a password: the records with a "file" protector */
@@ -747,10 +751,11 @@ static void test_automatic(void)
     ok( KEPT( 0 ) == 1 && has_key( first ) && !count( 0, WEXPROT_PASSWORD, 1 ), "logon after the change" );
 
     /* locked and unlocked: no digest meanwhile, and the same entry again */
-    ctx.digest = NULL;
+    shadow( "!$y$two" );
+    ok( !ctx.digest, "a locked account has a digest" );
     automatic_logon();
     ok( opens_without_password( first ), "a locked account looked like a reset" );
-    ctx.digest = digest;
+    shadow( "$y$two" );
     automatic_logon();
     ok( opens_without_password( first ), "unlocked, it looked like a reset" );
 
@@ -811,10 +816,13 @@ static void test_automatic(void)
     memcpy( first, file.records[0].id, 16 );
     change( "alpha", "" );
     ok( count( 0, WEXPROT_FILE, 0 ) == 1 && !KEPT( 0 ), "blank: not an ordinary file protector" );
-    ctx.digest = NULL;      /* an empty field */
+    shadow( "" );
+    ok( !ctx.digest, "a blank account has a digest" );
     automatic_logon();
     ok( opens_without_password( first ), "a blank account's automatic logon" );
-    ctx.digest = digest;
+    shadow( "!" );          /* and disabled */
+    automatic_logon();
+    ok( !ctx.digest && opens_without_password( first ), "a disabled blank account" );
     shadow( "$y$two" );     /* pam_unix asks no old password: the module saw nothing */
     automatic_logon();
     ok( opens_without_password( first ), "a password after a blank one looked like a reset" );

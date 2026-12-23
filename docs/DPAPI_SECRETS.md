@@ -802,14 +802,13 @@ needed only once. From then on the record also holds its secret sealed with the 
 **Where nobody follows the links** (the module does nothing without a password, and Wine's server does not read them):
 - **A blank password:** `protect_change` follows the links once more and gives every record it opens a `file` protector
   of its own. They go again at a later logon with a password, once the link has opened the record.
-- **Automatic logon:** the setting must do the same with "kept" `file` protectors, for the older records too.
+- **Automatic logon:** the same with "kept" `file` protectors, for the older records too (4.11).
 
 A try that ran out of time is not repeated: the older records are tried with a changed password at its first logon only.
 Only a very slow machine gets there.
 
 **The state 2, "kept"**, marks a `file` protector that stays beside a password on purpose (automatic logon, 4.8.5).
-Wine's server and the module read it and keep it. Nothing writes it yet: the automatic logon setting must do so before
-the PAM lines reach a machine that logs on automatically.
+Wine's server and the module read it and keep it; the module writes and removes it as 4.11 says.
 
 Step 1's parser already skips type 1. The module has its own reader and writer of the format, and the tests
 cross-check both ways: files the module writes are read by the server, and files the server writes are read by the
@@ -907,7 +906,7 @@ rsaenh follow it. dssenh and schannel need the same look.
 Office and licensing prefixes, the U1 guests) and which need a rebuild, so a refused blob there is not taken for a
 regression. The list is not made yet. The ISO's template is built fresh each time and is not affected.
 
-### 4.11 Automatic logon: the second protector (reviewed 2026-12-22: GO to build; not built)
+### 4.11 Automatic logon: the second protector (reviewed 2026-12-22: GO to build; built 2026-12-23, code review next)
 
 **The problem.** Nobody types a password at an automatic logon. The keys then open only through a `file` protector, and the module drops
 that one at the second password logon (D3). An account with a password that is logged on automatically after that finds its keys closed:
@@ -934,7 +933,8 @@ each file or folder that it cannot read. The answer is one of three:
   names lightdm's settings as the cause.
 
 The answer decides point 3 and whether the new record of point 5 gets a kept protector, nothing else: "unknown" makes and removes nothing in point 3 and
-gives the new record none. The change of point 4 and the removals of points 5 and 6 do not depend on it.
+gives the new record none. An ordinary ("active") `file` protector still goes by D3 with "unknown", as before: a machine without lightdm, where only
+`sshd` and `login` log people on, always gets this answer, and its accounts would never be bound to their passwords otherwise. The change of point 4 and the removals of points 5 and 6 do not depend on it.
 
 **How it is started.** Only at a password logon that has a job, after the account was accepted; not for a password change and not in `lightdm-autologin`.
 The process closes every descriptor above 2 (the caller may be lightdm's session child or sshd's monitor), has `/dev/null` for input and one pipe

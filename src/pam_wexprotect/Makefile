@@ -6,14 +6,14 @@ CC ?= gcc
 CFLAGS ?= -std=gnu11 -Wall -Wextra -O2
 CFLAGS += -D_GNU_SOURCE
 
-TESTS = test-wexprot test-protect
+TESTS = test-wexprot test-protect test-lightdm
 CORE = protect.c wexprot.c
-HEADERS = account.h keyring.h protect.h wexprot.h
+HEADERS = account.h keyring.h lightdm.h protect.h wexprot.h
 
 all: pam_wexprotect.so wex-protect-revoke
 
-pam_wexprotect.so: pam_wexprotect.c account.c keyring.c $(CORE) $(HEADERS)
-	$(CC) $(CFLAGS) $(LAB) -fPIC -shared -fvisibility=hidden -Wl,-z,relro,-z,now,-z,defs pam_wexprotect.c account.c keyring.c $(CORE) \
+pam_wexprotect.so: pam_wexprotect.c account.c keyring.c lightdm.c $(CORE) $(HEADERS)
+	$(CC) $(CFLAGS) $(LAB) -fPIC -shared -fvisibility=hidden -Wl,-z,relro,-z,now,-z,defs pam_wexprotect.c account.c keyring.c lightdm.c $(CORE) \
 	    -lpam -lsodium -o $@
 
 wex-protect-revoke: wex-protect-revoke.c keyring.c keyring.h
@@ -26,12 +26,16 @@ test-wexprot: test-wexprot.c wexprot.c wexprot.h
 test-protect: test-protect.c $(CORE) $(HEADERS)
 	$(CC) $(CFLAGS) -DPROTECT_TEST_HOOKS test-protect.c $(CORE) -lsodium -o $@
 
+test-lightdm: test-lightdm.c lightdm.c lightdm.h protect.h
+	$(CC) $(CFLAGS) test-lightdm.c lightdm.c -o $@
+
 test-keyring: test-keyring.c $(CORE) $(HEADERS)
 	$(CC) $(CFLAGS) test-keyring.c $(CORE) -lsodium -o $@
 
 check: $(TESTS)
 	./test-wexprot
 	./test-protect
+	./test-lightdm
 
 clean:
 	rm -f $(TESTS) test-keyring pam_wexprotect.so wex-protect-revoke

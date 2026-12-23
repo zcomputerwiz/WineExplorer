@@ -119,16 +119,18 @@ int protect_init(void)
     return sodium_init() < 0 ? -1 : 0;
 }
 
-void protect_shadow_digest( const char *sp_pwdp, uint8_t out[PROTECT_DIGEST_SIZE] )
+int protect_shadow_digest( const char *sp_pwdp, uint8_t out[PROTECT_DIGEST_SIZE] )
 {
     static const char label[] = "wex-pwstamp";
     crypto_hash_sha256_state state;
 
+    if (!sp_pwdp || !*sp_pwdp || *sp_pwdp == '!' || *sp_pwdp == '*') return 0;
     crypto_hash_sha256_init( &state );
     crypto_hash_sha256_update( &state, (const uint8_t *)label, sizeof(label) - 1 );
     crypto_hash_sha256_update( &state, (const uint8_t *)sp_pwdp, strlen( sp_pwdp ) );
     crypto_hash_sha256_final( &state, out );
     sodium_memzero( &state, sizeof(state) );
+    return 1;
 }
 
 static void hmac16( const uint8_t *key, size_t key_len, const void *data, size_t len, uint8_t out[16] )
@@ -890,12 +892,18 @@ done:
     finish( &w );
 }
 
-void protect_automatic_logon( const struct protect *ctx, int dir_fd )
+int protect_automatic_logon( const struct protect *ctx, int dir_fd )
 {
+    uint8_t secret[WEXPROT_SECRET_SIZE];
     struct work w;
+    int closed;
 
-    if (!ctx->digest || start( &w, ctx, dir_fd )) return;
+    if (start( &w, ctx, dir_fd )) return 0;
+    /* (without a digest, for a blank or a locked account, no stamp differs) */
     if (w.file.count && password_was_reset( &w ) && remove_kept( &w, 0 ) && !commit( &w ))
         report( ctx, "the password was reset: the protected data of before stays closed until it is set back" );
+    closed = w.file.count && open_from_file( &w.file.records[0], secret );
+    sodium_memzero( secret, sizeof(secret) );
     finish( &w );
+    return closed;
 }

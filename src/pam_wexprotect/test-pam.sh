@@ -19,9 +19,14 @@ clean() { pkill -9 -u "$U" 2>/dev/null; userdel -r "$U" >/dev/null 2>&1; rm -rf 
 trap clean EXIT
 clean 2>/dev/null; mkdir -p "$W"; chmod 755 "$W"
 
-# the module, looking for its map here
+# lightdm's settings: automatic logon of NAME (or of nobody); the module runs it as nobody. $2: a line ahead of them
+settings() { printf '#!/bin/sh\n[ "$1" = --show-config ] && [ "$(id -u)" = 65534 ] || exit 1\ncat <<E\n%s   [Seat:*]\nD  autologin-user=%s\n\nSources:\nD  /etc/lightdm/lightdm.conf\nE\n' "${2:-}" "$1" > "$W/lightdm.new"
+    chmod 755 "$W/lightdm.new"; mv "$W/lightdm.new" "$W/lightdm"; }
+settings ""
+
+# the module, looking for its map and for lightdm here
 cp "$HERE"/*.c "$HERE"/*.h "$HERE"/Makefile "$W/" && cd "$W" || exit 2
-make -s pam_wexprotect.so test-keyring LAB="-DACCOUNTS_MAP='\"$W/accounts.map\"'" || exit 2
+make -s pam_wexprotect.so test-keyring LAB="-DACCOUNTS_MAP='\"$W/accounts.map\"' -DLIGHTDM='\"$W/lightdm\"'" || exit 2
 chmod 755 test-keyring
 
 useradd -m -s /bin/sh "$U" || exit 2
@@ -40,6 +45,7 @@ for s in login sshd sudo su lightdm; do
     printf '@include common-auth\naccount required pam_unix.so\n@include common-session\n@include common-password\n' > "pam.d/$s"
 done
 printf '@include common-password\n' > pam.d/passwd
+printf 'auth required pam_permit.so\naccount required pam_permit.so\n@include common-session\n' > pam.d/lightdm-autologin
 mount --bind "$W/pam.d" /etc/pam.d || exit 2
 
 setpw() { printf '%s:%s\n' "$U" "$1" | chpasswd -c YESCRYPT 2>/dev/null || printf '%s:%s\n' "$U" "$1" | chpasswd; }
@@ -158,6 +164,31 @@ setpw "$A"; T=$(date +%s%N); logon login "$A"; R=$?; T=$((($(date +%s%N) - T) / 
 wait; drop
 logon login "$A"; keys | grep -q '^record=0 open=yes' && pass the_next_logon_catches_up || bad the_next_logon_catches_up "$(keys | tr '\n' '|')"
 drop
+
+# automatic logon (4.11): the second protector comes with the setting and goes with it, and with a reset
+automatic() { pamtester lightdm-autologin "$U" authenticate open_session >"$W/out" 2>&1 || bad automatic_logon "$(tail -1 "$W/out")"; }
+rm -rf "$H/.local"; setpw "$A"; settings "$U"
+automatic; [ ! -e "$H/.local" ] && pass automatic_logon_makes_nothing || bad automatic_logon_makes_nothing
+logon login "$A"; want automatic_first_logon $'records=1\nrecord=0 open=yes password file'
+drop; logon login "$A"; want automatic_kept_beside_the_password $'records=1\nrecord=0 open=yes password file(kept)'
+drop; automatic; want automatic_logon_gives_out_no_key $'records=1\nrecord=0 open=no password file(kept)'
+usermod -L "$U"; automatic; want automatic_locked_is_no_reset $'records=1\nrecord=0 open=no password file(kept)'; usermod -U "$U"
+settings "$U" $'Failed to load configuration from 98-x.conf: Permission denied\n'
+logon login "$A"; want automatic_unknown_changes_nothing $'records=1\nrecord=0 open=yes password file(kept)'
+drop; settings ""; logon login "$A"; want automatic_switched_off $'records=1\nrecord=0 open=yes password'
+drop; settings "$U"; logon login "$A"; want automatic_switched_on_again $'records=1\nrecord=0 open=yes password file(kept)'
+drop; setpw "$B"; automatic; want automatic_logon_after_a_reset_closes_it $'records=1\nrecord=0 open=no password'
+logon login "$B"; want automatic_the_new_password $'records=2\nrecord=0 open=yes password file(kept)\nrecord=1 open=no password'
+drop; rm "$W/lightdm"; logon login "$B"; want automatic_without_lightdm $'records=2\nrecord=0 open=yes password file(kept)\nrecord=1 open=no password'
+# a program that does not answer costs a second, not the logon
+printf '#!/bin/sh\nsleep 30\n' > "$W/lightdm"; chmod 755 "$W/lightdm"; drop
+T=$(date +%s%N); logon login "$B"; R=$?; T=$((($(date +%s%N) - T) / 1000000)); [ $R = 0 ] && [ $T -lt 3500 ] && pass "automatic_a_late_lightdm (${T} ms)" || bad automatic_a_late_lightdm "rc=$R ${T} ms"
+want automatic_and_the_keys_open_all_the_same $'records=2\nrecord=0 open=yes password file(kept)\nrecord=1 open=no password'
+drop; settings ""
+# a blank account sets a password: pam_unix asks for no old one, so the module sees no change (4.11, 4)
+passwd -d "$U" >/dev/null; printf '%s\n%s\n%s\n' "$C" "$C" "$C" > "$W/in"
+"$W/chg" "$U" "$ID" < "$W/in" > "$W/out" 2>&1 && pass blank_account_is_asked_for_no_old_password || bad blank_account_is_asked_for_no_old_password "$(tail -1 "$W/out")"
+rm -rf "$H/.local"; setpw "$A"
 
 # not in the map, and a domain account: nothing is made, the logon works
 rm -rf "$H/.local"; printf 'WEXACCOUNTS 1 1 1 2 3 9999\n' > accounts.map
