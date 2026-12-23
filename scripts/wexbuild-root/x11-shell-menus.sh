@@ -5,6 +5,7 @@
 # - desktop Arrange Icons By Name and By Size, and that the order persists after shell restart
 # - desktop context menu Paste of a copied file and a cut file (clipboard emptied after cut)
 # - taskbar Cascade, Tile Horizontally, and Undo with two windows
+# - a special icon hidden in the registry and a file made by another program: the desktop follows without F5
 # - grayed entries in Classic Start menu (no broken programs launched)
 # W: the Wine build under test. OUT, WINEPREFIX (made new, removed at the end). The last line is PASS or FAIL.
 [ -n "$W" ] || { echo "refusing to run: W is not set (the build under test)"; exit 2; }
@@ -94,8 +95,10 @@ r1=$(region "$C1"); r2=$(region "$C2"); r3=$(region "$C3")
 
 # 4. Paste with empty clipboard (grayed)
 ./wine "$(winpath "$TOOLS/clip-files.exe")" clear >/dev/null 2>&1
+before=$(ls "$D")
 away; xdotool click 3; sleep 0.5; import -window root "$OUT/menu-empty-clip.png"; xdotool key p; sleep 0.5; xdotool key Escape; sleep 0.5
-ok "empty clipboard menu opened without error"
+[ "$(ls "$D")" = "$before" ] && ok "Paste with an empty clipboard makes nothing (gray: see menu-empty-clip.png)" \
+    || bad "Paste with an empty clipboard changed the desktop"
 
 # 5. Paste a copied file
 rm -f "$OUT/ready"
@@ -121,6 +124,20 @@ till 30 '[ -e "$D/src-cut.txt" ] && [ ! -e "$OUT/src/src-cut.txt" ]' \
     && bad "clipboard was not emptied after cut paste" \
     || ok "clipboard emptied after cut paste"
 kill $CPID 2>/dev/null; wait $CPID 2>/dev/null; CPID=
+
+# 6b. Changes from outside: the Recycle Bin (fourth cell) hidden as Display Properties does it, then a new file
+away; bin=$(region "81x81+0+243")
+for k in NewStartPanel ClassicStartMenu; do
+    ./wine reg add "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\HideDesktopIcons\\$k" \
+        /v "{645FF040-5081-101B-9F08-00AA002F954E}" /t REG_DWORD /d 1 /f >/dev/null 2>&1
+done
+sleep 2; import -window root "$OUT/bin-hidden.png"
+[ "$(region "81x81+0+243")" != "$bin" ] && ok "the hidden Recycle Bin left the desktop by itself" \
+    || bad "the hidden Recycle Bin is still shown"
+free=$(region "81x81+0+243"); echo new >"$D/new-file.txt"
+sleep 2; import -window root "$OUT/new-file.png"
+[ "$(region "81x81+0+243")" != "$free" ] && ok "a file made by another program shows by itself in the free cell" \
+    || bad "a file made by another program is not shown"
 
 # 7. Taskbar Cascade, Tile Horizontally, and Undo with two windows
 ./wine notepad.exe >/dev/null 2>&1 &

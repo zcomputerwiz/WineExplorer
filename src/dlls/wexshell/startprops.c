@@ -270,12 +270,15 @@ static void fill_client_combo(HWND combo, const WCHAR *category, START_CLIENT *l
 
 static void save_client_combo(HWND combo, const WCHAR *category, const START_CLIENT *list, int count)
 {
+    WCHAR def[128];
     LRESULT sel;
 
     if (count <= 0) return;
     sel = SendMessageW(combo, CB_GETCURSEL, 0, 0);
-    if (sel >= 0 && sel < count)
-        startclients_set_default(category, list[sel].key);
+    if (sel < 0 || sel >= count) return;
+    /* what the user has not changed stays the computer's choice */
+    if (startclients_get_default(category, def, ARRAY_SIZE(def)) ? !wcsicmp(list[sel].key, def) : !sel) return;
+    startclients_set_default(category, list[sel].key);
 }
 
 static INT_PTR CALLBACK general_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)

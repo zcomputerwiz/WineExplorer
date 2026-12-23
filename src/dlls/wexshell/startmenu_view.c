@@ -1161,18 +1161,58 @@ static void close_start_menu(void)
 static BOOL g_classic_menu_tracking;
 static START_SETTINGS g_start;
 
-/* Respect HoverOpen for TrackPopupMenu popups without writing the registry. */
-static UINT track_popup_menu_hover(HMENU menu, UINT flags, int x, int y, HWND hwnd)
+static HHOOK g_menu_hook;
+static BOOL g_menu_mouse_move;   /* the menu is handling a movement of the mouse */
+static HMENU g_held_menu;        /* the cascade that movement has selected, kept closed */
+static UINT g_held_pos;
+
+static void panel_menu_mouse_move(const MSG *msg);
+
+static void release_held_cascade(void)
 {
-    UINT old_delay = 400, cmd;
+    if (g_held_menu) EnableMenuItem(g_held_menu, g_held_pos, MF_BYPOSITION | MF_ENABLED);
+    g_held_menu = NULL;
+}
 
-    if (g_start.hover_open)
-        return TrackPopupMenu(menu, flags, x, y, 0, hwnd, NULL);
+/* sees every message of the menu loop before the menu does */
+static LRESULT CALLBACK menu_filter_proc(int code, WPARAM wparam, LPARAM lparam)
+{
+    if (code == MSGF_MENU)
+    {
+        const MSG *msg = (const MSG *)lparam;
 
-    SystemParametersInfoW(SPI_GETMENUSHOWDELAY, 0, &old_delay, 0);
-    SystemParametersInfoW(SPI_SETMENUSHOWDELAY, 600000, NULL, 0);
+        release_held_cascade();
+        g_menu_mouse_move = msg->message == WM_MOUSEMOVE;
+        if (g_menu_mouse_move) panel_menu_mouse_move(msg);
+    }
+    return CallNextHookEx(g_menu_hook, code, wparam, lparam);
+}
+
+/* "Open submenus when I pause on them with my mouse" switched off: a click or a key opens them. The menus of win32u
+ * open a cascade as soon as the mouse selects it (MenuShowDelay is not looked at), but not one that is disabled: so
+ * it is, from its WM_MENUSELECT to the next message. That concerns this menu alone, no setting of the system. */
+void startmenu_view_menu_select(WPARAM wparam, LPARAM lparam)
+{
+    UINT flags = HIWORD(wparam);
+
+    if (!g_menu_hook || g_start.hover_open || !g_menu_mouse_move || flags == 0xffff || !lparam) return;
+    if (!(flags & MF_POPUP) || (flags & (MF_GRAYED | MF_DISABLED | MF_MOUSESELECT))) return;
+    g_held_menu = (HMENU)lparam;
+    g_held_pos = LOWORD(wparam);
+    EnableMenuItem(g_held_menu, g_held_pos, MF_BYPOSITION | MF_DISABLED);
+}
+
+/* a menu of the Start menu, with the hover setting */
+static UINT track_start_popup(HMENU menu, UINT flags, int x, int y, HWND hwnd)
+{
+    UINT cmd;
+
+    g_menu_mouse_move = FALSE;
+    g_menu_hook = SetWindowsHookExW(WH_MSGFILTER, menu_filter_proc, NULL, GetCurrentThreadId());
     cmd = TrackPopupMenu(menu, flags, x, y, 0, hwnd, NULL);
-    SystemParametersInfoW(SPI_SETMENUSHOWDELAY, old_delay, NULL, 0);
+    if (g_menu_hook) UnhookWindowsHookEx(g_menu_hook);
+    g_menu_hook = NULL;
+    release_held_cascade();
     return cmd;
 }
 
@@ -1320,8 +1360,8 @@ static void show_classic_start_menu(HWND tray_hwnd, const RECT *btn_rect)
     take_foreground(tray_hwnd);
     SetTimer(tray_hwnd, 9999, 15, NULL);
     g_classic_menu_tracking = TRUE;
-    cmd = track_popup_menu_hover(hMenu, TPM_LEFTALIGN | TPM_BOTTOMALIGN | TPM_RETURNCMD,
-                                 btn_rect->left + banner_w - banner_overlap, btn_rect->top, tray_hwnd);
+    cmd = track_start_popup(hMenu, TPM_LEFTALIGN | TPM_BOTTOMALIGN | TPM_RETURNCMD,
+                            btn_rect->left + banner_w - banner_overlap, btn_rect->top, tray_hwnd);
     g_classic_menu_tracking = FALSE;
     KillTimer(tray_hwnd, 9999);
     /* closed by a click elsewhere: what was clicked gets the front */
@@ -1374,6 +1414,7 @@ typedef struct _PANEL_ITEM
     UINT cmd;
     BOOL bold;
     BOOL sep;
+    BOOL gray;
 } PANEL_ITEM;
 
 typedef struct _LEFT_ITEM
@@ -1484,7 +1525,7 @@ static WCHAR g_email_exe[MAX_PATH];
 
 static BOOL right_item_visible(UINT cmd)
 {
-    if (!command_allowed(cmd) || command_unavailable(cmd)) return FALSE;
+    if (!command_allowed(cmd)) return FALSE;
     switch (cmd)
     {
     case STARTMENU_CMD_MYDOCS:       return g_start.my_docs != START_HIDE;
@@ -1685,6 +1726,7 @@ static void panel_layout(void)
             it->icon_idx = g_right_items[i].icon_idx;
             if (it->cmd == STARTMENU_CMD_PROGACCESS) it->exe = L"setprogramaccess.exe";
             it->bold = g_right_items[i].is_bold;
+            it->gray = command_unavailable(it->cmd);
             any_before = TRUE;
             y += ih;
         }
@@ -1715,12 +1757,17 @@ static void panel_layout(void)
     ReleaseDC(NULL, hdc);
 }
 
+static BOOL panel_selectable(int i)
+{
+    return !g_panel[i].sep && !g_panel[i].gray;
+}
+
 static int panel_hit_test(int x, int y)
 {
     POINT pt = { x, y };
     int i;
     for (i = 0; i < g_panel_n; i++)
-        if (!g_panel[i].sep && PtInRect(&g_panel[i].rc, pt)) return i;
+        if (panel_selectable(i) && PtInRect(&g_panel[i].rc, pt)) return i;
     return -1;
 }
 
@@ -2078,6 +2125,7 @@ static void panel_paint(HDC hdc)
             text = item_set->text_color[0];
             sub = item_set->text_color[0];
         }
+        if (item->gray) text = GetSysColor(COLOR_GRAYTEXT);
 
         if (item->zone == ZONE_MORE)
         {
@@ -2169,10 +2217,7 @@ static void show_programs_popup_menu(HWND parent, int x, int y)
         populate_programs_menu(hPrograms, common_programs);
     populate_linux_programs(hPrograms);
 
-    g_panel_menu_open = TRUE;
-    cmd = track_popup_menu_hover(hPrograms, TPM_LEFTALIGN | TPM_BOTTOMALIGN | TPM_RETURNCMD,
-                                 x, y, parent);
-    g_panel_menu_open = FALSE;
+    cmd = track_start_popup(hPrograms, TPM_LEFTALIGN | TPM_BOTTOMALIGN | TPM_RETURNCMD, x, y, parent);
 
     DestroyMenu(hPrograms);
     free_menu_bitmaps();
@@ -2251,7 +2296,7 @@ static void show_panel_flyout(HWND parent, UINT cmd, const RECT *item_rc)
     }
 
     g_panel_menu_open = TRUE;
-    id = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_LEFTALIGN, pt.x, pt.y, 0, parent, NULL);
+    id = track_start_popup(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_LEFTALIGN, pt.x, pt.y, parent);
     g_panel_menu_open = FALSE;
     DestroyMenu(menu);
     free_menu_bitmaps();
@@ -2417,15 +2462,15 @@ static void panel_key_move(HWND hwnd, WPARAM key)
 
     if (cur < 0)
     {
-        for (i = 0; i < n; i++) if (!g_panel[i].sep && g_panel[i].zone == ZONE_PROG) { next = i; break; }
+        for (i = 0; i < n; i++) if (panel_selectable(i) && g_panel[i].zone == ZONE_PROG) { next = i; break; }
     }
     else if (key == VK_DOWN || key == VK_UP || key == VK_TAB)
     {
         int step = (key == VK_UP || (key == VK_TAB && (GetKeyState(VK_SHIFT) & 0x8000))) ? -1 : 1;
         for (i = cur + step; i >= 0 && i < n; i += step)
-            if (!g_panel[i].sep && (key == VK_TAB || (g_panel[i].zone == zone || (zone == ZONE_PROG && g_panel[i].zone == ZONE_MORE)) || zone == ZONE_LOGOFF)) { next = i; break; }
+            if (panel_selectable(i) && (key == VK_TAB || (g_panel[i].zone == zone || (zone == ZONE_PROG && g_panel[i].zone == ZONE_MORE)) || zone == ZONE_LOGOFF)) { next = i; break; }
         if (next == cur && key == VK_TAB)
-            for (i = step > 0 ? 0 : n - 1; i >= 0 && i < n; i += step) if (!g_panel[i].sep) { next = i; break; }
+            for (i = step > 0 ? 0 : n - 1; i >= 0 && i < n; i += step) if (panel_selectable(i)) { next = i; break; }
     }
     else
     {
@@ -2443,7 +2488,7 @@ static void panel_key_move(HWND hwnd, WPARAM key)
             for (i = 0; i < n; i++)
             {
                 int d = abs((g_panel[i].rc.top + g_panel[i].rc.bottom) / 2 - y);
-                if (!g_panel[i].sep && g_panel[i].zone == target_zone && d < dist) { dist = d; best = i; }
+                if (panel_selectable(i) && g_panel[i].zone == target_zone && d < dist) { dist = d; best = i; }
             }
             if (best >= 0) next = best;
         }
@@ -2499,6 +2544,19 @@ static void panel_tip_create(HWND hwnd)
 
 #define TIMER_HOVER_SUBMENU 201
 
+static int g_panel_sub = -1;   /* the item whose submenu is open */
+
+/* the time the mouse has to rest on an item before its submenu opens, or the open one closes */
+static void start_hover_timer(HWND hwnd)
+{
+    UINT delay = 400;
+
+    SystemParametersInfoW(SPI_GETMENUSHOWDELAY, 0, &delay, 0);
+    if (delay < 50) delay = 50;
+    if (delay > 2000) delay = 2000;
+    SetTimer(hwnd, TIMER_HOVER_SUBMENU, delay, NULL);
+}
+
 static BOOL is_panel_submenu_item(const PANEL_ITEM *item)
 {
     return item->cmd == CMD_ALL_PROGRAMS ||
@@ -2506,8 +2564,30 @@ static BOOL is_panel_submenu_item(const PANEL_ITEM *item)
            (item->cmd == STARTMENU_CMD_CONNECT_TO && g_start.connect_to == START_MENU);
 }
 
+/* An open menu takes the mouse, but the panel beside it goes on following it: resting on another item closes the
+ * submenu, which could otherwise only be clicked away. */
+static void panel_menu_mouse_move(const MSG *msg)
+{
+    POINT pt = { (short)LOWORD(msg->lParam), (short)HIWORD(msg->lParam) };   /* of the screen, as the menu takes them */
+    int hit = -1;
+
+    if (g_panel_sub < 0 || !g_startmenu_open || !g_start.hover_open) return;
+    if (WindowFromPoint(pt) == g_startmenu_wnd)
+    {
+        ScreenToClient(g_startmenu_wnd, &pt);
+        hit = panel_hit_test(pt.x, pt.y);
+    }
+    if (hit < 0) hit = g_panel_sub;
+    if (hit == g_panel_hot) return;
+    g_panel_hot = hit;
+    InvalidateRect(g_startmenu_wnd, NULL, FALSE);
+    if (hit == g_panel_sub) KillTimer(g_startmenu_wnd, TIMER_HOVER_SUBMENU);
+    else start_hover_timer(g_startmenu_wnd);
+}
+
 static void open_panel_submenu(HWND hwnd, int idx)
 {
+    g_panel_sub = idx;
     if (g_panel[idx].cmd == CMD_ALL_PROGRAMS)
     {
         RECT wnd_rc;
@@ -2519,6 +2599,11 @@ static void open_panel_submenu(HWND hwnd, int idx)
     {
         show_panel_flyout(hwnd, g_panel[idx].cmd, &g_panel[idx].rc);
     }
+    g_panel_sub = -1;
+    KillTimer(hwnd, TIMER_HOVER_SUBMENU);
+    /* closed because the mouse rests on another one */
+    if (g_startmenu_open && g_start.hover_open && g_panel_hot >= 0 && g_panel_hot != idx &&
+        is_panel_submenu_item(&g_panel[g_panel_hot])) SetTimer(hwnd, TIMER_HOVER_SUBMENU, 10, NULL);
 }
 
 /* Two-column Start panel window procedure */
@@ -2569,14 +2654,7 @@ static LRESULT CALLBACK two_column_startmenu_proc(HWND hwnd, UINT msg, WPARAM wp
             g_panel_hot = hot;
             SendMessageW(g_panel_tip, TTM_POP, 0, 0);
             InvalidateRect(hwnd, NULL, FALSE);
-            if (g_start.hover_open && hot >= 0 && is_panel_submenu_item(&g_panel[hot]))
-            {
-                UINT delay = 400;
-                SystemParametersInfoW(SPI_GETMENUSHOWDELAY, 0, &delay, 0);
-                if (delay < 50) delay = 50;
-                if (delay > 2000) delay = 2000;
-                SetTimer(hwnd, TIMER_HOVER_SUBMENU, delay, NULL);
-            }
+            if (g_start.hover_open && hot >= 0 && is_panel_submenu_item(&g_panel[hot])) start_hover_timer(hwnd);
         }
         TrackMouseEvent(&tme);
         return 0;
@@ -2586,14 +2664,23 @@ static LRESULT CALLBACK two_column_startmenu_proc(HWND hwnd, UINT msg, WPARAM wp
         if (wparam == TIMER_HOVER_SUBMENU)
         {
             KillTimer(hwnd, TIMER_HOVER_SUBMENU);
-            if (g_startmenu_open && !g_panel_menu_open && g_panel_hot >= 0 &&
+            if (g_panel_sub >= 0)
+            {
+                if (g_panel_hot != g_panel_sub) EndMenu();
+            }
+            else if (g_startmenu_open && !g_panel_menu_open && g_panel_hot >= 0 &&
                 is_panel_submenu_item(&g_panel[g_panel_hot]))
                 open_panel_submenu(hwnd, g_panel_hot);
             return 0;
         }
         break;
 
+    case WM_MENUSELECT:
+        startmenu_view_menu_select(wparam, lparam);
+        return 0;
+
     case WM_MOUSELEAVE:
+        if (g_panel_sub >= 0) return 0;   /* the submenu has taken the mouse */
         KillTimer(hwnd, TIMER_HOVER_SUBMENU);
         g_panel_hot = -1;
         InvalidateRect(hwnd, NULL, FALSE);
@@ -2653,6 +2740,7 @@ static LRESULT CALLBACK two_column_startmenu_proc(HWND hwnd, UINT msg, WPARAM wp
         break;
 
     case WM_KEYDOWN:
+        KillTimer(hwnd, TIMER_HOVER_SUBMENU);   /* the keyboard moves the selection now */
         if (wparam == VK_ESCAPE)
         {
             close_start_menu();
@@ -2667,15 +2755,8 @@ static LRESULT CALLBACK two_column_startmenu_proc(HWND hwnd, UINT msg, WPARAM wp
         {
             if (g_panel_hot >= 0)
             {
-                if (g_panel[g_panel_hot].cmd == CMD_ALL_PROGRAMS)
-                {
-                    RECT wnd_rc;
-                    GetWindowRect(hwnd, &wnd_rc);
-                    show_programs_popup_menu(hwnd, wnd_rc.left + g_zone[ZONE_MORE].right, wnd_rc.top + g_zone[ZONE_MORE].bottom);
-                }
-                else if (g_panel[g_panel_hot].cmd == STARTMENU_CMD_RECENT_DOCS ||
-                         (g_panel[g_panel_hot].cmd == STARTMENU_CMD_CONNECT_TO && g_start.connect_to == START_MENU))
-                    show_panel_flyout(hwnd, g_panel[g_panel_hot].cmd, &g_panel[g_panel_hot].rc);
+                if (is_panel_submenu_item(&g_panel[g_panel_hot]))
+                    open_panel_submenu(hwnd, g_panel_hot);
                 else
                     execute_startmenu_command(g_panel[g_panel_hot].cmd);
             }

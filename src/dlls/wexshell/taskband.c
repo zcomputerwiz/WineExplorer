@@ -63,19 +63,6 @@ BOOL taskband_is_task_window(HWND hwnd)
     return is_window_taskbar_candidate(hwnd);
 }
 
-int taskband_get_windows(HWND *out, int max)
-{
-    TASK_ITEM *curr;
-    int n = 0;
-
-    for (curr = g_taskband.tasks; curr && n < max; curr = curr->next)
-    {
-        if (curr->target_hwnd && IsWindow(curr->target_hwnd))
-            out[n++] = curr->target_hwnd;
-    }
-    return n;
-}
-
 static BOOL is_window_taskbar_candidate(HWND hwnd)
 {
     DWORD style, exstyle;

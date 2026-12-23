@@ -36,6 +36,8 @@
 #define IDS_UNDO_MINIMIZE_ALL 125
 #define IDS_DEFAULT_BROWSER   126
 #define IDS_DEFAULT_EMAIL     127
+#define IDS_PASTE_FAILED      128
+#define IDS_PASTE_TITLE       129
 
 /* Dialogs */
 #define IDD_TASKBARPROP       101

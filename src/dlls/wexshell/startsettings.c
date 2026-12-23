@@ -343,22 +343,25 @@ void startprograms_clear_list(void)
 
 /* ---- registered Internet / E-mail clients (Software\Clients\<category>) ---- */
 
-static void enum_clients_root(HKEY root, const WCHAR *category, START_CLIENT *out, int *count, int max)
+static void enum_clients_root(HKEY root, const WCHAR *clients, const WCHAR *category, START_CLIENT *out, int *count, int max)
 {
     WCHAR base[256];
     HKEY key;
     DWORD i;
 
-    swprintf(base, ARRAY_SIZE(base), L"Software\\Clients\\%s", category);
+    swprintf(base, ARRAY_SIZE(base), L"%s\\%s", clients, category);
     if (RegOpenKeyExW(root, base, 0, KEY_READ, &key)) return;
 
     for (i = 0; *count < max; i++)
     {
         WCHAR sub[128], path[384], cmd_path[420], name[128], cmd[MAX_PATH * 2];
         DWORD sub_len = ARRAY_SIZE(sub), size;
+        LSTATUS err;
         int j;
 
-        if (RegEnumKeyExW(key, i, sub, &sub_len, NULL, NULL, NULL, NULL)) break;
+        err = RegEnumKeyExW(key, i, sub, &sub_len, NULL, NULL, NULL, NULL);
+        if (err == ERROR_MORE_DATA) continue;   /* a longer name than any program uses */
+        if (err) break;
         for (j = 0; j < *count; j++)
             if (!wcsicmp(out[j].key, sub)) break;
         if (j < *count) continue;
@@ -367,16 +370,17 @@ static void enum_clients_root(HKEY root, const WCHAR *category, START_CLIENT *ou
         lstrcpynW(out[*count].key, sub, ARRAY_SIZE(out[*count].key));
 
         swprintf(path, ARRAY_SIZE(path), L"%s\\%s", base, sub);
+        /* RRF_RT_REG_SZ takes an expandable string too, expanded; asking for that type as well is an error */
         name[0] = 0;
         size = sizeof(name);
-        if (RegGetValueW(root, path, NULL, RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ, NULL, name, &size) || !name[0])
+        if (RegGetValueW(root, path, NULL, RRF_RT_REG_SZ, NULL, name, &size) || !name[0])
             lstrcpynW(name, sub, ARRAY_SIZE(name));
         lstrcpynW(out[*count].name, name, ARRAY_SIZE(out[*count].name));
 
         swprintf(cmd_path, ARRAY_SIZE(cmd_path), L"%s\\shell\\open\\command", path);
         cmd[0] = 0;
         size = sizeof(cmd);
-        if (!RegGetValueW(root, cmd_path, NULL, RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ, NULL, cmd, &size))
+        if (!RegGetValueW(root, cmd_path, NULL, RRF_RT_REG_SZ, NULL, cmd, &size))
             lstrcpynW(out[*count].cmd, cmd, ARRAY_SIZE(out[*count].cmd));
 
         (*count)++;
@@ -388,8 +392,10 @@ int startclients_enum(const WCHAR *category, START_CLIENT *out, int max)
 {
     int count = 0;
 
-    enum_clients_root(HKEY_CURRENT_USER, category, out, &count, max);
-    enum_clients_root(HKEY_LOCAL_MACHINE, category, out, &count, max);
+    enum_clients_root(HKEY_CURRENT_USER, L"Software\\Clients", category, out, &count, max);
+    enum_clients_root(HKEY_LOCAL_MACHINE, L"Software\\Clients", category, out, &count, max);
+    /* where a 32-bit program's setup registers it */
+    enum_clients_root(HKEY_LOCAL_MACHINE, L"Software\\Wow6432Node\\Clients", category, out, &count, max);
     return count;
 }
 
@@ -406,6 +412,7 @@ BOOL startclients_get_default(const WCHAR *category, WCHAR *key, int len)
     size = len * sizeof(WCHAR);
     if (!RegGetValueW(HKEY_LOCAL_MACHINE, path, NULL, RRF_RT_REG_SZ, NULL, key, &size) && key[0])
         return TRUE;
+    key[0] = 0;
     return FALSE;
 }
 
@@ -456,7 +463,19 @@ void startclients_split_cmd(const WCHAR *cmd, WCHAR *exe, int exe_len, WCHAR *ar
     }
     else
     {
-        while (*p && *p != ' ' && *p != '\t' && i < exe_len - 1) exe[i++] = *p++;
+        int first = 0;   /* the end of the first word */
+        const WCHAR *rest = NULL;
+
+        /* a path with spaces and no quotes: the first part that is a file, as CreateProcess looks for it */
+        for (; *p && i < exe_len - 1; exe[i++] = *p++)
+        {
+            if (*p != ' ' && *p != '\t') continue;
+            exe[i] = 0;
+            if (!rest) { rest = p; first = i; }
+            if (PathFileExistsW(exe) && !PathIsDirectoryW(exe)) break;
+        }
+        exe[i] = 0;
+        if (rest && !PathFileExistsW(exe)) { p = rest; i = first; }
     }
     exe[i] = 0;
     while (*p == ' ' || *p == '\t') p++;

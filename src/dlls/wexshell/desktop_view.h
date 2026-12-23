@@ -55,6 +55,7 @@ typedef struct _DESKTOP_ITEM
     int   grid_x;               /* the cell on its monitor */
     int   grid_y;
     POINT base;                 /* the origin of its monitor, in screen coordinates as pos and bounds */
+    BOOL  displaced;            /* its own place cannot be seen (the monitor is gone) and stays stored */
 } DESKTOP_ITEM;
 
 typedef struct _DESKTOP_VIEW

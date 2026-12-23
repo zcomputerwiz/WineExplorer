@@ -64,6 +64,7 @@ BOOL startmenu_view_is_open(void);
 void startmenu_view_tray_deactivated(void);
 void startmenu_on_enter_menu_loop(void);
 BOOL startmenu_view_menu_icon(UINT msg, LPARAM lp);
+void startmenu_view_menu_select(WPARAM wparam, LPARAM lparam);   /* the owner's WM_MENUSELECT */
 
 /* Start Button API */
 HWND startbutton_create(HWND parent_tray, int x, int y, int width, int height);

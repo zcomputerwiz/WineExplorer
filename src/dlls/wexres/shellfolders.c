@@ -21,6 +21,8 @@
 #define COBJMACROS
 
 #include <stdio.h>
+#include <stdlib.h>
+#include <wchar.h>
 #include <windows.h>
 #include <shlobj.h>
 #include <shellapi.h>
@@ -117,31 +119,54 @@ BOOL shellfolder_name(int csidl, WCHAR *name, int len)
     return name[0] != 0;
 }
 
+/* A DefaultIcon value, "file,index" or a file alone, expanded */
+static BOOL read_icon_location(HKEY root, const WCHAR *prefix, const WCHAR *clsid, const WCHAR *state,
+                               WCHAR *path, int *index)
+{
+    WCHAR key[160], spec[MAX_PATH + 16], full[MAX_PATH + 16], *comma, *end;
+    DWORD len = sizeof(spec);
+
+    swprintf(key, ARRAY_SIZE(key), L"%s\\%s\\DefaultIcon", prefix, clsid);
+    if (RegGetValueW(root, key, state, RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ | RRF_NOEXPAND, NULL, spec, &len) ||
+        !spec[0]) return FALSE;
+    len = ExpandEnvironmentStringsW(spec, full, ARRAY_SIZE(full));
+    if (!len || len > ARRAY_SIZE(full)) return FALSE;
+    *index = 0;
+    /* a comma can belong to the name of a file without an index */
+    if ((comma = wcsrchr(full, ',')))
+    {
+        int value = wcstol(comma + 1, &end, 10);
+        if (end != comma + 1 && !*end)
+        {
+            *index = value;
+            *comma = 0;
+        }
+    }
+    if (lstrlenW(full) >= MAX_PATH) return FALSE;
+    lstrcpyW(path, full);
+    return path[0] != 0;
+}
+
 HICON shellfolder_icon(int csidl, const WCHAR *state, int size)
 {
-    WCHAR key[160], spec[MAX_PATH + 16], path[MAX_PATH], *comma;
+    static const WCHAR classes[] = L"Software\\Classes\\CLSID";
+    WCHAR path[MAX_PATH];
     int i = folder_index(csidl), index = 0;
     HICON icon = NULL;
-    DWORD len;
 
     if (i < 0) return NULL;
-    swprintf(key, ARRAY_SIZE(key), L"Software\\Classes\\CLSID\\%s\\DefaultIcon", folders[i].clsid);
-    len = sizeof(spec);
-    if (RegGetValueW(HKEY_CURRENT_USER, key, state, RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ | RRF_NOEXPAND, NULL, spec, &len))
+    /* the icon the user has chosen (Desktop Items in Display Properties), from whatever file: its index was picked
+     * from the very file that is installed here */
+    if (read_icon_location(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\CLSID",
+                           folders[i].clsid, state, path, &index))
+        PrivateExtractIconsW(path, index, size, size, &icon, NULL, 1, 0);
+    if (!icon && (read_icon_location(HKEY_CURRENT_USER, classes, folders[i].clsid, state, path, &index) ||
+                  read_icon_location(HKEY_LOCAL_MACHINE, classes, folders[i].clsid, state, path, &index)))
     {
-        len = sizeof(spec);
-        if (RegGetValueW(HKEY_LOCAL_MACHINE, key, state, RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ | RRF_NOEXPAND, NULL, spec, &len))
-            spec[0] = 0;
-    }
-    if (spec[0])
-    {
-        const WCHAR *file;
+        const WCHAR *file = PathFindFileNameW(path);
 
-        ExpandEnvironmentStringsW(spec, path, MAX_PATH);
-        if ((comma = wcsrchr(path, ','))) { index = _wtoi(comma + 1); *comma = 0; }
-        file = PathFindFileNameW(path);
         /* Windows themes name icons by position in Windows' own shell32.dll; our shell32 is laid out differently,
-         * so only icons from other files are taken from the registry */
+         * so only icons from other files are taken from the class */
         if (wcsicmp(file, L"shell32.dll") && wcsicmp(file, L"explorer.exe") && wcsicmp(file, L"mydocs.dll"))
             PrivateExtractIconsW(path, index, size, size, &icon, NULL, 1, 0);
     }

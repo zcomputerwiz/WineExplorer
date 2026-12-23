@@ -1899,81 +1899,199 @@ done:
 
 #define WM_TRAY_CLOCKMENU (WM_APP + 31)
 
-/* the positions of the windows before Cascade, Tile or Minimize All, for the Undo item */
+/* the windows as they were before Cascade, Tile or Minimize All, for the Undo item, the topmost first */
+struct undo_window
+{
+    HWND  hwnd;
+    DWORD pid;
+    RECT  rect;       /* when it is neither maximized nor minimized, in screen coordinates */
+    BOOL  maximized;
+};
+
 static struct
 {
-    HWND hwnd[64];
-    WINDOWPLACEMENT place[64];
-    int count;
+    struct undo_window windows[64];
+    int  count;
     UINT label_id;
     BOOL is_minimize_all;
 } undo_state;
 
-static int collect_tileable_windows( HMONITOR mon, HWND *out, int max )
+struct window_list
 {
-    HWND all[64];
-    int total, i, n = 0;
+    HMONITOR monitor;
+    HWND *windows;
+    int count, max;
+};
 
-    taskband_sync_windows();
-    total = taskband_get_windows( all, ARRAY_SIZE(all) );
-    for (i = 0; i < total && n < max; i++)
-    {
-        HWND hwnd = all[i];
-        if (!IsWindowVisible( hwnd ) || IsIconic( hwnd ) || !IsWindowEnabled( hwnd )) continue;
-        if (GetWindowLongW( hwnd, GWL_EXSTYLE ) & WS_EX_TOOLWINDOW) continue;
-        if (mon && MonitorFromWindow( hwnd, MONITOR_DEFAULTTONEAREST ) != mon) continue;
-        out[n++] = hwnd;
-    }
-    return n;
+static BOOL CALLBACK collect_window( HWND hwnd, LPARAM lparam )
+{
+    struct window_list *list = (struct window_list *)lparam;
+    DWORD style = GetWindowLongW( hwnd, GWL_STYLE );
+
+    if (list->count == list->max) return FALSE;
+    if ((style & WS_MINIMIZE) || !taskband_is_task_window( hwnd )) return TRUE;
+    if (GetWindowLongW( hwnd, GWL_EXSTYLE ) & WS_EX_TOOLWINDOW) return TRUE;
+    if (list->monitor && ((style & WS_DISABLED) || (style & WS_CAPTION) != WS_CAPTION ||
+                          MonitorFromWindow( hwnd, MONITOR_DEFAULTTONEAREST ) != list->monitor)) return TRUE;
+    list->windows[list->count++] = hwnd;
+    return TRUE;
 }
 
-static void get_monitor_work_area( HMONITOR mon, RECT *work )
+/* The programs' windows that are not minimized, the topmost first; with a monitor those on it that can be arranged */
+static int collect_windows( HMONITOR monitor, HWND *windows, int max )
 {
-    MONITORINFO mi = { sizeof(mi) };
+    struct window_list list = { monitor, windows, 0, max };
 
-    if (mon && GetMonitorInfoW( mon, &mi ))
-    {
-        *work = mi.rcWork;
-        return;
-    }
-    SystemParametersInfoW( SPI_GETWORKAREA, 0, work, 0 );
+    EnumWindows( collect_window, (LPARAM)&list );
+    return list.count;
 }
 
-static void undo_save_windows( UINT label_id, const HWND *wins, int count, BOOL is_minimize_all )
+/* Asynchronous, so that a program that does not answer does not stop the taskbar */
+static void place_window( HWND hwnd, const RECT *rect )
+{
+    UINT flags = SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS;
+
+    if (IsZoomed( hwnd ) || IsIconic( hwnd )) ShowWindowAsync( hwnd, SW_SHOWNOACTIVATE );
+    if (!(GetWindowLongW( hwnd, GWL_STYLE ) & WS_THICKFRAME)) flags |= SWP_NOSIZE;
+    SetWindowPos( hwnd, NULL, rect->left, rect->top, rect->right - rect->left, rect->bottom - rect->top, flags );
+}
+
+/* Not CascadeWindows and TileWindows: Wine's wait for every program, leave maximized windows maximized, and
+ * CascadeWindows takes the size from the right and bottom edge, which is wrong on a second monitor. */
+static void cascade_windows( const RECT *work, const HWND *windows, int count )
+{
+    int step = GetSystemMetrics( SM_CYCAPTION ) + GetSystemMetrics( SM_CYSIZEFRAME );
+    int width = (work->right - work->left) * 3 / 4, height = (work->bottom - work->top) * 3 / 4;
+    int x = work->left, y = work->top;
+    RECT rect;
+
+    /* the bottommost window first, so that every title can be seen */
+    while (count--)
+    {
+        SetRect( &rect, x, y, x + width, y + height );
+        place_window( windows[count], &rect );
+        x += step;
+        y += step;
+        if (x + width > work->right) x = work->left;
+        if (y + height > work->bottom) y = work->top;
+    }
+}
+
+static void tile_windows( const RECT *work, const HWND *windows, int count, BOOL horizontal )
+{
+    int root = 1, columns, rows, col, row, width, height;
+    RECT rect;
+
+    while ((root + 1) * (root + 1) <= count) root++;
+    columns = horizontal ? root : count / root;
+    width = (work->right - work->left) / columns;
+    for (col = 0; col < columns; col++)
+    {
+        /* what does not divide evenly goes to the last columns */
+        rows = count / columns + (col >= columns - count % columns);
+        height = (work->bottom - work->top) / rows;
+        for (row = 0; row < rows; row++)
+        {
+            SetRect( &rect, 0, 0, width, height );
+            OffsetRect( &rect, work->left + col * width, work->top + row * height );
+            place_window( *windows++, &rect );
+        }
+    }
+}
+
+static void undo_save( UINT label_id, const HWND *windows, int count, BOOL is_minimize_all )
 {
     int i;
 
-    if (count <= 0) return;
-    undo_state.count = 0;
+    if (!count) return;
+    for (i = 0; i < count && i < ARRAY_SIZE(undo_state.windows); i++)
+    {
+        struct undo_window *win = &undo_state.windows[i];
+        WINDOWPLACEMENT place = { sizeof(place) };
+        MONITORINFO info = { sizeof(info) };
+
+        win->hwnd = windows[i];
+        win->pid = 0;
+        GetWindowThreadProcessId( windows[i], &win->pid );
+        win->maximized = IsZoomed( windows[i] );
+        GetWindowRect( windows[i], &win->rect );
+        /* Wine counts the placement from the work area's corner */
+        if (win->maximized && GetWindowPlacement( windows[i], &place ) &&
+            GetMonitorInfoW( MonitorFromWindow( windows[i], MONITOR_DEFAULTTONEAREST ), &info ))
+        {
+            win->rect = place.rcNormalPosition;
+            OffsetRect( &win->rect, info.rcWork.left, info.rcWork.top );
+        }
+    }
+    undo_state.count = i;
     undo_state.label_id = label_id;
     undo_state.is_minimize_all = is_minimize_all;
-    for (i = 0; i < count && undo_state.count < 64; i++)
-    {
-        if (!wins[i] || !IsWindow( wins[i] )) continue;
-        undo_state.hwnd[undo_state.count] = wins[i];
-        undo_state.place[undo_state.count].length = sizeof(WINDOWPLACEMENT);
-        GetWindowPlacement( wins[i], &undo_state.place[undo_state.count] );
-        undo_state.count++;
-    }
 }
 
-static void undo_save_minimize_all(void)
+/* the window is still there, and its handle is not that of a newer one */
+static BOOL undo_window_exists( const struct undo_window *win )
 {
-    HWND wins[64];
-    int count = collect_tileable_windows( NULL, wins, ARRAY_SIZE(wins) );
+    DWORD pid = 0;
 
-    undo_save_windows( IDS_UNDO_MINIMIZE_ALL, wins, count, TRUE );
+    return GetWindowThreadProcessId( win->hwnd, &pid ) && pid == win->pid;
 }
 
+static BOOL undo_available(void)
+{
+    int i;
+
+    /* the windows have been shown again some other way */
+    if (undo_state.is_minimize_all && !toolbars_desktop_shown()) return FALSE;
+    for (i = 0; i < undo_state.count; i++) if (undo_window_exists( &undo_state.windows[i] )) return TRUE;
+    return FALSE;
+}
+
+/* SetWindowPlacement does nothing for the window of another process in Wine */
 static void undo_apply(void)
 {
     int i;
 
-    for (i = 0; i < undo_state.count; i++)
-        if (IsWindow( undo_state.hwnd[i] )) SetWindowPlacement( undo_state.hwnd[i], &undo_state.place[i] );
+    if (!undo_available()) return;
+    /* the topmost window last, which keeps their order */
+    for (i = undo_state.count - 1; i >= 0; i--)
+    {
+        const struct undo_window *win = &undo_state.windows[i];
+
+        if (!undo_window_exists( win )) continue;
+        if (undo_state.is_minimize_all)
+        {
+            if (IsIconic( win->hwnd )) ShowWindowAsync( win->hwnd, SW_RESTORE );
+            continue;
+        }
+        place_window( win->hwnd, &win->rect );
+        if (win->maximized) ShowWindowAsync( win->hwnd, SW_MAXIMIZE );
+    }
     if (undo_state.is_minimize_all) toolbars_clear_desktop_shown();
     undo_state.count = 0;
-    undo_state.is_minimize_all = FALSE;
+}
+
+/* Show the Desktop and Minimize All, or the windows again */
+static void toggle_desktop(void)
+{
+    HWND windows[64];
+
+    if (!toolbars_desktop_shown())
+        undo_save( IDS_UNDO_MINIMIZE_ALL, windows, collect_windows( NULL, windows, ARRAY_SIZE(windows) ), TRUE );
+    else if (undo_state.is_minimize_all) undo_state.count = 0;
+    show_desktop_toggle();
+}
+
+/* the windows and the monitor are looked at when the command is chosen, not when the menu opened */
+static void arrange_windows( UINT cmd, HMONITOR monitor )
+{
+    MONITORINFO info = { sizeof(info) };
+    HWND windows[64];
+    int count = collect_windows( monitor, windows, ARRAY_SIZE(windows) );
+
+    if (!count || !GetMonitorInfoW( monitor, &info )) return;
+    undo_save( cmd == IDM_TASKBAR_CASCADE ? IDS_UNDO_CASCADE : IDS_UNDO_TILE, windows, count, FALSE );
+    if (cmd == IDM_TASKBAR_CASCADE) cascade_windows( &info.rcWork, windows, count );
+    else tile_windows( &info.rcWork, windows, count, cmd == IDM_TASKBAR_TILE_H );
 }
 
 /* The taskbar's own menu (MENU_TRAYCONTEXT of the Windows shell); the notification area adds the clock items */
@@ -1982,12 +2100,10 @@ static void track_tray_menu( POINT pt, BOOL include_time )
     HMENU hMenu = CreatePopupMenu();
     HMENU hToolbars = NULL;
     HMONITOR mon = MonitorFromPoint( pt, MONITOR_DEFAULTTONEAREST );
-    HWND wins[64];
-    int count = collect_tileable_windows( mon, wins, ARRAY_SIZE(wins) );
+    HWND first;
     TASKBAR_SETTINGS *settings = taskbar_settings_get();
-    UINT gray = count > 0 ? 0 : MF_GRAYED;
+    UINT gray = collect_windows( mon, &first, 1 ) ? 0 : MF_GRAYED;
     UINT cmd;
-    RECT work;
 
     if (include_time)
     {
@@ -2020,7 +2136,7 @@ static void track_tray_menu( POINT pt, BOOL include_time )
     AppendMenuW( hMenu, MF_STRING | gray, IDM_TASKBAR_TILE_H, L"Tile Windows &Horizontally" );
     AppendMenuW( hMenu, MF_STRING | gray, IDM_TASKBAR_TILE_V, L"Tile Windows V&ertically" );
     AppendMenuW( hMenu, MF_STRING, IDM_TASKBAR_SHOWDESKTOP, toolbars_desktop_shown() ? L"&Show Open Windows" : L"&Show the Desktop" );
-    if (undo_state.count)
+    if (undo_available())
     {
         WCHAR fmt[64], action[64], text[128];
 
@@ -2041,7 +2157,6 @@ static void track_tray_menu( POINT pt, BOOL include_time )
     cmd = TrackPopupMenu( hMenu, TPM_LEFTALIGN | TPM_BOTTOMALIGN | TPM_RETURNCMD | TPM_RIGHTBUTTON, pt.x, pt.y, 0, tray_window, NULL );
     DestroyMenu( hMenu );
 
-    get_monitor_work_area( mon, &work );
     switch (cmd)
     {
     case IDM_TASKBAR_SETTIME:
@@ -2051,33 +2166,12 @@ static void track_tray_menu( POINT pt, BOOL include_time )
         notifyprops_show( tray_window );
         break;
     case IDM_TASKBAR_CASCADE:
-        count = collect_tileable_windows( mon, wins, ARRAY_SIZE(wins) );
-        if (count > 0)
-        {
-            undo_save_windows( IDS_UNDO_CASCADE, wins, count, FALSE );
-            CascadeWindows( NULL, MDITILE_SKIPDISABLED, &work, count, wins );
-        }
-        break;
     case IDM_TASKBAR_TILE_H:
-        count = collect_tileable_windows( mon, wins, ARRAY_SIZE(wins) );
-        if (count > 0)
-        {
-            undo_save_windows( IDS_UNDO_TILE, wins, count, FALSE );
-            TileWindows( NULL, MDITILE_HORIZONTAL | MDITILE_SKIPDISABLED, &work, count, wins );
-        }
-        break;
     case IDM_TASKBAR_TILE_V:
-        count = collect_tileable_windows( mon, wins, ARRAY_SIZE(wins) );
-        if (count > 0)
-        {
-            undo_save_windows( IDS_UNDO_TILE, wins, count, FALSE );
-            TileWindows( NULL, MDITILE_VERTICAL | MDITILE_SKIPDISABLED, &work, count, wins );
-        }
+        arrange_windows( cmd, mon );
         break;
     case IDM_TASKBAR_SHOWDESKTOP:
-        if (!toolbars_desktop_shown()) undo_save_minimize_all();
-        else { undo_state.count = 0; undo_state.is_minimize_all = FALSE; }
-        show_desktop_toggle();
+        toggle_desktop();
         break;
     case IDM_TASKBAR_UNDO:
         undo_apply();
@@ -2433,9 +2527,7 @@ static LRESULT WINAPI shell_traywnd_proc( HWND hwnd, UINT msg, WPARAM wparam, LP
         {
             if (LOWORD(wparam) == TRAY_MINIMIZE_ALL || LOWORD(wparam) == TRAY_MINIMIZE_ALL_UNDO)
             {
-                if (!toolbars_desktop_shown()) undo_save_minimize_all();
-                else { undo_state.count = 0; undo_state.is_minimize_all = FALSE; }
-                show_desktop_toggle();
+                toggle_desktop();
                 break;
             }
         }
@@ -2462,14 +2554,12 @@ static LRESULT WINAPI shell_traywnd_proc( HWND hwnd, UINT msg, WPARAM wparam, LP
         case IDHK_FIND: startmenu_run( STARTMENU_CMD_SEARCH, hwnd ); break;
         case IDHK_EXPLORE: shellfolder_open( CSIDL_DRIVES, TRUE ); break;
         case IDHK_SYS_PROPERTIES: ShellExecuteW( NULL, L"open", L"control.exe", L"sysdm.cpl", NULL, SW_SHOWNORMAL ); break;
-        case IDHK_RESTORE_ALL: undo_apply(); break;
+        case IDHK_RESTORE_ALL: if (undo_state.is_minimize_all) undo_apply(); break;
         case IDHK_LOCK: power_mgmt_execute_action( POWER_ACTION_LOCK ); break;
         case IDHK_MINIMIZE_ALL:
         case IDHK_DESKTOP:
             if (wparam == IDHK_MINIMIZE_ALL && toolbars_desktop_shown()) break;
-            if (!toolbars_desktop_shown()) undo_save_minimize_all();
-            else { undo_state.count = 0; undo_state.is_minimize_all = FALSE; }
-            show_desktop_toggle();
+            toggle_desktop();
             break;
         }
         return 0;
@@ -2482,6 +2572,10 @@ static LRESULT WINAPI shell_traywnd_proc( HWND hwnd, UINT msg, WPARAM wparam, LP
         return menu_wndproc(hwnd, msg, wparam, lparam);
     case WM_MENUCOMMAND:
         return menu_wndproc(hwnd, msg, wparam, lparam);
+
+    case WM_MENUSELECT:
+        startmenu_view_menu_select( wparam, lparam );
+        break;
 
     case WM_ENTERMENULOOP:
         startmenu_on_enter_menu_loop();

@@ -47,6 +47,8 @@ STRINGTABLE
     IDS_UNDO_MINIMIZE_ALL "Minimize All"
     IDS_DEFAULT_BROWSER "Internet Explorer"
     IDS_DEFAULT_EMAIL   "Outlook Express"
+    IDS_PASTE_FAILED    "Not everything could be pasted. Make sure that the files still exist, that the disk is not full and that you may write to the folder."
+    IDS_PASTE_TITLE     "Error Copying File or Folder"
 }
 
 /* Taskbar Property Page (DLG_TRAY_OPTIONS of the Windows shell) */
