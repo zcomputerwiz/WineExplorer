@@ -11838,3 +11838,10 @@ request `get_next_active_window` (window, reason). `can_activate_window`, `is_to
   full-screen program on a scaled monitor told no FULLSCREENEXIT before. `user32:win` checks that only when it runs with a system
   DPI other than 96 (`LogPixels` 144). Test: `user32:win` `test_shell_hook_notifications`: a terminated full-screen process, and one
   with nine windows, where each listed one is told once and those hidden or destroyed before are not told again.
+
+## dwmapi: effects set before the broker is there (BINT-72, Wine branch `claude/dwm-early-effects`, 2026-12-22)
+
+* `dwm_client.c`: a `DWM_OP_SET_ATTR` or `DWM_OP_THUMB_SET` that finds no broker arms a thread pool timer, which hands over the whole
+  state (`dwm_resend_state`): 100 ms apart for 2 s, then each second for 30 s. Only with `DwmService` on. The module is pinned then.
+* `dwmapi_main.c`, `dwm_resend_state`: it can now run beside the program's own calls, so a value or thumbnail that changed since the
+  copy was taken is sent again, and an unregistered thumbnail is deleted.

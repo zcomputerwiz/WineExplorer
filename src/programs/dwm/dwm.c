@@ -571,6 +571,15 @@ static BOOL make_sddl( WCHAR *sddl, DWORD size )
     return ret;
 }
 
+/* The first use of the desktop window loads the graphics driver, which sends a message to that window. In a request of the
+ * shell's own thread (its first Alt+Tab preview) that thread would wait for us and we for it, until the timeout. So it is
+ * done at the start, while the shell's thread handles messages, and beside the pipe, which opens at once. */
+static DWORD WINAPI load_driver_thread( void *arg )
+{
+    GetDesktopWindow();
+    return 0;
+}
+
 static int serve( const WCHAR *name, const WCHAR *sddl, HANDLE parent )
 {
     OVERLAPPED ov = { 0 };
@@ -679,7 +688,7 @@ static int serve( const WCHAR *name, const WCHAR *sddl, HANDLE parent )
 int __cdecl wmain( int argc, WCHAR **argv )
 {
     WCHAR name[MAX_PATH * 2 + 64], sddl[512];
-    HANDLE parent = NULL;
+    HANDLE parent = NULL, thread;
     int i;
 
     /* A system process, as services.exe is: it does not count as a user of the desktop it serves. Otherwise a desktop
@@ -709,8 +718,6 @@ int __cdecl wmain( int argc, WCHAR **argv )
     while (!generation) if (!RtlGenRandom( &generation, sizeof(generation) )) generation = GetTickCount64();
     InitializeCriticalSection( &state_cs );
     wex_pipe_grant_appcontainers();
-    /* The first use of the desktop window loads the graphics driver, which sends a message to that window. Done in a
-     * request of the shell's own thread (its Alt+Tab preview), that thread waits for us and we for it, until the timeout. */
-    GetDesktopWindow();
+    if ((thread = CreateThread( NULL, 0, load_driver_thread, NULL, 0, NULL ))) CloseHandle( thread );
     return serve( name, sddl, parent );
 }
