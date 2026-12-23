@@ -779,6 +779,88 @@ static bool screen_system_partitions_notice(const PartitionEntry *entries, int n
     }
 }
 
+/* B326: a BIOS computer starts one loader from a disk: the one its boot sector names, which lies in the BIOS boot
+ * partition. When that partition holds something and Setup did not make it (a disk Setup prepared has boot storage as
+ * well), it is another system's GRUB. A partition that cannot be read counts as used. */
+static bool partition_holds_data(const char *dev)
+{
+    unsigned char buf[4096];
+    bool data = true;
+    int fd = open(dev, O_RDONLY | O_CLOEXEC);
+
+    if (fd < 0) return true;
+    if (read(fd, buf, sizeof(buf)) == (ssize_t)sizeof(buf)) {
+        size_t i = 0;
+        while (i < sizeof(buf) && !buf[i]) ++i;
+        data = i < sizeof(buf);
+    }
+    close(fd);
+    return data;
+}
+
+static bool other_system_starts_from(const PartitionEntry *entries, int n)
+{
+    if (disk_has_system_part(entries, n, SYS_BOOT_STORAGE)) return false;
+    for (int i = 0; i < n; ++i) {
+        if (!entries[i].is_free_space && entries[i].sys_kind == SYS_BIOS_BOOT && partition_holds_data(entries[i].device))
+            return true;
+    }
+    return false;
+}
+
+/* Vintner Boot needs one BIOS boot partition of at least 1 MB (its rule L6); shown before the disk is changed. */
+static bool bios_boot_usable(const PartitionEntry *entries, int n)
+{
+    int count = 0;
+    bool large_enough = true;
+    for (int i = 0; i < n; ++i) {
+        if (entries[i].is_free_space || entries[i].sys_kind != SYS_BIOS_BOOT) continue;
+        count++;
+        if (entries[i].size_mb < 1) large_enough = false;
+    }
+    return count <= 1 && large_enough;
+}
+
+static void screen_bios_boot_unusable(void)
+{
+    static const char *const lines[] = {
+        "Setup cannot install on this disk as it is: this computer starts through",
+        "its BIOS, and the disk's BIOS boot partition is too small, or there is",
+        "more than one.",
+        "",
+        "Choose another disk, or delete the partitions of this one.",
+        "No disk has been changed.",
+        "",
+        "Press ENTER to return to the list of partitions.",
+    };
+    screen_setup_message(lines, sizeof(lines) / sizeof(lines[0]));
+}
+
+/* true: go on all the same */
+static bool screen_other_system_stops(void)
+{
+    ui_clear_screen();
+    ui_draw_header("Debian GNU/Linux with WineExplorer Setup");
+    int base_y = (LINES > 25) ? (LINES - 25) / 3 + 3 : 5;
+    int margin_x = (COLS > 80) ? (COLS - 80) / 4 + 6 : 6;
+
+    attron(COLOR_PAIR(PAIR_NORMAL));
+    mvprintw(base_y, margin_x, "Another operating system starts from this disk. This computer can start only");
+    mvprintw(base_y + 1, margin_x, "one system from a disk, so if you continue, THE OTHER SYSTEM WILL NO LONGER");
+    mvprintw(base_y + 2, margin_x, "START. Its files are not deleted.");
+    mvprintw(base_y + 4, margin_x, "To keep both, install WineExplorer on another hard disk.");
+    mvprintw(base_y + 6, margin_x + 2, "- To return to the previous screen without changing the disk, press ESC.");
+    mvprintw(base_y + 7, margin_x + 2, "- To continue, press C.");
+    attroff(COLOR_PAIR(PAIR_NORMAL));
+    ui_draw_status("C=Continue  ESC=Cancel");
+
+    while (1) {
+        int ch = ui_getch();
+        if (ch == 'c' || ch == 'C') return true;
+        if (ch == 27) return false;
+    }
+}
+
 /* max_mb is the free space left once any missing system partitions are taken out of it. */
 static bool screen_create_partition(DiskDevice *disk, uint64_t max_mb, uint64_t *out_size_mb)
 {
@@ -1243,6 +1325,16 @@ SetupStage screen_partition(SetupState *state)
                     continue;
                 }
 
+                /* On a UEFI computer the other system's partition is left alone and only UEFI is set up (below). */
+                bool other_system = other_system_starts_from(entries[d], num_entries[d]);
+                if (!state->is_uefi) {
+                    if (!bios_boot_usable(entries[d], num_entries[d])) {
+                        screen_bios_boot_unusable();
+                        continue;
+                    }
+                    if (other_system && !screen_other_system_stops()) continue;
+                }
+
                 /* Missing system partitions go at the start of the chosen free space, or, when an existing
                  * partition is chosen, into the largest free space on the disk. */
                 uint64_t sys_mb = missing_system_mb(entries[d], num_entries[d]);
@@ -1297,6 +1389,8 @@ SetupStage screen_partition(SetupState *state)
 
                 snprintf(state->target_disk, sizeof(state->target_disk), "%s", disk->device);
                 record_target_layout(state, entries[d], num_entries[d]);
+                if (state->is_uefi && (other_system || !bios_boot_usable(entries[d], num_entries[d])))
+                    state->bios_boot_part[0] = '\0';   /* install-vintner.sh then takes --firmware uefi */
                 state->format_esp = made_esp;
                 state->format_boot_storage = made_boot_storage;
                 state->wipe_bios_boot = made_bios_boot;
