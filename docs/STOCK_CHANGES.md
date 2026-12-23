@@ -11922,6 +11922,7 @@ System log for each host and each refusal). The host has the service's environme
 without impersonation as SYSTEM in session 0 with a deferred action's view, an impersonated one as the elevated user,
 the folder removed, the gate's refusals of a limited administrator and of a per-user request); `scripts/msisys_probe.c`.
 
-## winedbg: no message box on a window station that is not shown (B312, 2026-12-23)
+## winedbg: no dialog in session 0 (B312, 2026-12-23)
 
-- `programs/winedbg/crashdlg.c`: `msgbox_res_id` asks `is_visible()` as `display_crash_dialog` does, and says "cancel" where nobody could answer.
+- `programs/winedbg/crashdlg.c`: `is_visible()` says no in session 0, whatever the window station says; `msgbox_res_id` asks it too, as
+  `display_crash_dialog` does, and says "cancel" where nobody could answer.
