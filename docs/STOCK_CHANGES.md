@@ -12170,5 +12170,7 @@ without the host, as before.
 
 - `dlls/winewayland.drv/window.c` (`wayland_configure_window`): the work area a maximized window is put into is that of the
   monitor its rectangle is on, not `SPI_GETWORKAREA`, which is the primary one's. A correction of e3be0174be ("maximized
-  work-area borders"); no other file.
+  work-area borders").
+- The same place, and `wayland_surface.c` (`wayland_surface_get_rect_in_monitor`): the monitor is looked up in raw coordinates, as the
+  rectangles are, whatever the thread's DPI awareness; the frame's width is taken in raw pixels.
 - Test: `CASE=max-monitor` of `scripts/wexbuild-root/wayland-placement-cases.sh`.
