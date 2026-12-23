@@ -265,6 +265,8 @@
 #define IDS_EVT_TOO_MANY        2041
 #define IDS_EVT_ABOUT           2042
 #define IDS_EVT_ELEVATE         2043
+#define IDS_EVT_FILE_DAMAGED    2044
+#define IDS_EVT_DATA_TRUNCATED  2045
 #define IDS_EVT_TYPE            2048   /* in the order of enum evt_type */
 #define IDS_EVT_COL             2064   /* in the order of enum evt_column */
 #define IDS_EVT_COL_TYPE        2080   /* the columns of the list of the logs */

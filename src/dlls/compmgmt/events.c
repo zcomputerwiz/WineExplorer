@@ -72,6 +72,13 @@ struct block
     DWORD last;
 };
 
+/* a row of the list, with the text of the column it is sorted by cached when sorting by text */
+struct row_entry
+{
+    const EVENTLOGRECORD *rec;
+    WCHAR *key;
+};
+
 static struct
 {
     HWND hwnd, header, list, text, button, find;
@@ -93,8 +100,8 @@ static struct
     size_t block_count, block_size;
     const EVENTLOGRECORD **records;             /* all of the log, the oldest first */
     size_t record_count, record_size;
-    const EVENTLOGRECORD **rows;                /* the ones the view shows */
-    size_t row_count, row_size;
+    struct row_entry *rows;                     /* the ones the view shows */
+    size_t row_count, row_size, sorted_count;
     int sort;                                   /* the column the rows are sorted by, or -1: as in the log */
     BOOL backwards;                             /* the last row is shown first */
 
@@ -268,7 +275,7 @@ static BOOL grow( void *array, size_t count, size_t *size, size_t element )
 static const EVENTLOGRECORD *row( int index )
 {
     if (index < 0 || (size_t)index >= ev.row_count) return NULL;
-    return ev.rows[ev.backwards ? ev.row_count - 1 - index : index];
+    return ev.rows[ev.backwards ? ev.row_count - 1 - index : index].rec;
 }
 
 static int selected_row( void )
@@ -338,6 +345,41 @@ static void show_rows( DWORD keep )
     show_header();
 }
 
+static WCHAR *dup_text( const WCHAR *s )
+{
+    size_t bytes = (lstrlenW( s ) + 1) * sizeof(WCHAR);
+    WCHAR *copy = malloc( bytes );
+
+    if (copy) memcpy( copy, s, bytes );
+    return copy;
+}
+
+static BOOL sort_column_uses_text( int column )
+{
+    return column >= 0 && column != EVT_COL_DATE && column != EVT_COL_TIME && column != EVT_COL_EVENT;
+}
+
+static void fill_row_key( struct row_entry *entry )
+{
+    WCHAR text[EVT_NAME_MAX];
+
+    if (entry->key || !sort_column_uses_text( ev.sort )) return;
+    evt_column_text( log_name(), entry->rec, ev.sort, text, ARRAY_SIZE(text) );
+    entry->key = dup_text( text );
+}
+
+static void free_row_keys( void )
+{
+    size_t i;
+
+    for (i = 0; i < ev.row_count; i++)
+    {
+        free( ev.rows[i].key );
+        ev.rows[i].key = NULL;
+    }
+    ev.sorted_count = 0;
+}
+
 static int compare_numbers( DWORD a, DWORD b )
 {
     return a < b ? -1 : a > b;
@@ -345,26 +387,37 @@ static int compare_numbers( DWORD a, DWORD b )
 
 static int __cdecl compare_rows( const void *a, const void *b )
 {
-    const EVENTLOGRECORD *x = *(const EVENTLOGRECORD *const *)a, *y = *(const EVENTLOGRECORD *const *)b;
-    WCHAR text_x[EVT_NAME_MAX], text_y[EVT_NAME_MAX];
+    const struct row_entry *x = a, *y = b;
+    WCHAR buf_x[EVT_NAME_MAX], buf_y[EVT_NAME_MAX];
+    const WCHAR *text_x, *text_y;
     int ret;
 
     switch (ev.sort)
     {
     case EVT_COL_DATE:
     case EVT_COL_TIME:
-        ret = compare_numbers( x->TimeGenerated, y->TimeGenerated );
+        ret = compare_numbers( x->rec->TimeGenerated, y->rec->TimeGenerated );
         break;
     case EVT_COL_EVENT:
-        ret = compare_numbers( x->EventID & 0xffff, y->EventID & 0xffff );
+        ret = compare_numbers( x->rec->EventID & 0xffff, y->rec->EventID & 0xffff );
         break;
     default:
-        evt_column_text( log_name(), x, ev.sort, text_x, ARRAY_SIZE(text_x) );
-        evt_column_text( log_name(), y, ev.sort, text_y, ARRAY_SIZE(text_y) );
+        text_x = x->key;
+        text_y = y->key;
+        if (!text_x)
+        {
+            evt_column_text( log_name(), x->rec, ev.sort, buf_x, ARRAY_SIZE(buf_x) );
+            text_x = buf_x;
+        }
+        if (!text_y)
+        {
+            evt_column_text( log_name(), y->rec, ev.sort, buf_y, ARRAY_SIZE(buf_y) );
+            text_y = buf_y;
+        }
         ret = lstrcmpiW( text_x, text_y );
         break;
     }
-    return ret ? ret : compare_numbers( x->RecordNumber, y->RecordNumber );
+    return ret ? ret : compare_numbers( x->rec->RecordNumber, y->rec->RecordNumber );
 }
 
 /* the records from first on that the view shows become rows; from 0 all rows are made again */
@@ -373,18 +426,47 @@ static void add_rows( size_t first )
     const struct evt_view *v = view();
     size_t i;
 
-    if (!first) ev.row_count = 0;
+    if (!first)
+    {
+        free_row_keys();
+        ev.row_count = 0;
+    }
     for (i = first; i < ev.record_count; i++)
     {
         if (v->filtered && !evt_match( log_name(), ev.records[i], &v->filter )) continue;
         if (!grow( &ev.rows, ev.row_count, &ev.row_size, sizeof(*ev.rows) )) break;
-        ev.rows[ev.row_count++] = ev.records[i];
+        ev.rows[ev.row_count].rec = ev.records[i];
+        ev.rows[ev.row_count].key = NULL;
+        ev.row_count++;
     }
 }
 
+/* sorts only rows added since the last sort and merges them into the sorted prefix */
 static void sort_rows( void )
 {
-    if (ev.sort >= 0) qsort( ev.rows, ev.row_count, sizeof(*ev.rows), compare_rows );
+    size_t i, new_count;
+    struct row_entry *tmp;
+
+    if (ev.sort < 0 || ev.sorted_count >= ev.row_count) return;
+    new_count = ev.row_count - ev.sorted_count;
+    if (sort_column_uses_text( ev.sort ))
+        for (i = ev.sorted_count; i < ev.row_count; i++) fill_row_key( &ev.rows[i] );
+    qsort( ev.rows + ev.sorted_count, new_count, sizeof(*ev.rows), compare_rows );
+    if (ev.sorted_count && (tmp = malloc( new_count * sizeof(*ev.rows) )))
+    {
+        size_t a = ev.sorted_count, b = new_count, k = ev.row_count;
+
+        memcpy( tmp, ev.rows + ev.sorted_count, new_count * sizeof(*ev.rows) );
+        while (b > 0)
+        {
+            if (a > 0 && compare_rows( &ev.rows[a - 1], &tmp[b - 1] ) > 0) ev.rows[--k] = ev.rows[--a];
+            else ev.rows[--k] = tmp[--b];
+        }
+        free( tmp );
+    }
+    else if (ev.sorted_count)
+        qsort( ev.rows, ev.row_count, sizeof(*ev.rows), compare_rows );
+    ev.sorted_count = ev.row_count;
 }
 
 /* keep: selected_number() from before anything of the view was changed */
@@ -400,6 +482,7 @@ static void rebuild_rows( DWORD keep )
 
 static void free_records( void )
 {
+    free_row_keys();
     while (ev.block_count) free( ev.blocks[--ev.block_count].data );
     ev.record_count = ev.row_count = 0;
 }
@@ -411,8 +494,19 @@ static void add_block( BYTE *data, DWORD size )
     const EVENTLOGRECORD *rec;
     DWORD pos = 0;
 
-    if (!data || !grow( &ev.blocks, ev.block_count, &ev.block_size, sizeof(*ev.blocks) ))
+    if (!data)
     {
+        if (size)
+        {
+            ev.complete = FALSE;
+            if (!ev.status) ev.status = ERROR_NOT_ENOUGH_MEMORY;
+        }
+        return;
+    }
+    if (!grow( &ev.blocks, ev.block_count, &ev.block_size, sizeof(*ev.blocks) ))
+    {
+        ev.complete = FALSE;
+        if (!ev.status) ev.status = ERROR_NOT_ENOUGH_MEMORY;
         free( data );
         return;
     }
@@ -421,10 +515,15 @@ static void add_block( BYTE *data, DWORD size )
         if (!grow( &ev.records, ev.record_count, &ev.record_size, sizeof(*ev.records) ))
         {
             ev.complete = FALSE;
-            ev.status = ERROR_NOT_ENOUGH_MEMORY;
+            if (!ev.status) ev.status = ERROR_NOT_ENOUGH_MEMORY;
             break;
         }
         ev.records[ev.record_count++] = rec;
+    }
+    if (pos != size)
+    {
+        ev.complete = FALSE;
+        if (!ev.status) ev.status = ERROR_INVALID_DATA;
     }
     if (ev.record_count == first)
     {
@@ -445,7 +544,23 @@ static BOOL drop_records( const struct wex_evtlog_information *info )
     if (!gone) return FALSE;
     ev.record_count -= gone;
     memmove( ev.records, ev.records + gone, ev.record_count * sizeof(*ev.records) );
-    add_rows( 0 );   /* before the memory of the old rows goes */
+    if (ev.sort >= 0)
+    {
+        size_t old_sorted = ev.sorted_count, kept = 0, kept_sorted = 0, i;
+
+        for (i = 0; i < ev.row_count; i++)
+        {
+            if (!info->count || ev.rows[i].rec->RecordNumber < info->oldest) free( ev.rows[i].key );
+            else
+            {
+                ev.rows[kept++] = ev.rows[i];
+                if (i < old_sorted) kept_sorted++;
+            }
+        }
+        ev.row_count = kept;
+        ev.sorted_count = kept_sorted;
+    }
+    else add_rows( 0 );   /* before the memory of the old rows goes */
     while (blocks < ev.block_count && (!info->count || ev.blocks[blocks].last < info->oldest)) free( ev.blocks[blocks++].data );
     ev.block_count -= blocks;
     memmove( ev.blocks, ev.blocks + blocks, ev.block_count * sizeof(*ev.blocks) );
@@ -558,6 +673,7 @@ static void on_news( struct evt_news *news )
         {
             free_records();
             ev.complete = FALSE;
+            ev.status = 0;
         }
         else drop_records( &ev.info );
         ev.reading = TRUE;
@@ -567,6 +683,7 @@ static void on_news( struct evt_news *news )
             ev.status = 0;
             show_body();
         }
+        else if (news->again) show_body();
         show_rows( keep );
         break;
     case EVT_NEWS_RECORDS:
@@ -579,6 +696,14 @@ static void on_news( struct evt_news *news )
         if (!ev.status) ev.complete = TRUE;
         sort_rows();
         show_rows( keep );
+        if (news->damaged)
+        {
+            WCHAR text[1500];
+
+            swprintf( text, ARRAY_SIZE(text), cm_string( IDS_EVT_FILE_DAMAGED ), view()->target.path,
+                      number_text( ev.record_count ) );
+            MessageBoxW( GetParent( ev.hwnd ), text, cm_string( IDS_EVT_TITLE ), MB_OK | MB_ICONWARNING );
+        }
         break;
     case EVT_NEWS_FAILED:
         ev.reading = ev.loaded = FALSE;
@@ -629,6 +754,7 @@ static void restart( void )
 
 void evt_show( int index )
 {
+    if (index != ev.current) evt_free_text_caches();
     ev.current = index;
     ev.sort = -1;
     ev.backwards = index >= 0 && !view()->oldest_first;
@@ -712,6 +838,11 @@ static void save( HWND owner, BOOL rows_only )
 
     if (!ask_path( owner, TRUE, rows_only ? IDS_EVT_LIST_FILTER : IDS_EVT_SAVE_FILTER, path, &format )) return;
     if (ev.current < 0) return;
+    if (!ev.loaded || !ev.complete)
+    {
+        message( owner, IDS_EVT_SAVE_ERROR, path, ev.status ? ev.status : ERROR_NOT_READY );
+        return;
+    }
     if (rows_only && format == EVT_FORMAT_EVT) format = EVT_FORMAT_TEXT;   /* a list is not a log */
     cursor = SetCursor( LoadCursorW( NULL, (LPCWSTR)IDC_WAIT ) );
     evt_writer_open( &writer, path, format, log_name() );
@@ -847,7 +978,7 @@ static void copy_event( HWND dlg )
         }
         free( value );
     }
-    if (text.s && (memory = GlobalAlloc( GMEM_MOVEABLE, (text.len + 1) * sizeof(WCHAR) )))
+    if (text.s && !text.failed && (memory = GlobalAlloc( GMEM_MOVEABLE, (text.len + 1) * sizeof(WCHAR) )))
     {
         void *dst = GlobalLock( memory );
         if (dst)
@@ -1810,9 +1941,18 @@ static LRESULT on_notify( NMHDR *hdr )
         DWORD keep = selected_number();
 
         if (ev.current < 0 || nm->iSubItem < 0 || nm->iSubItem >= ev.column_count) break;
-        ev.backwards = ev.sort == (int)ev.columns[nm->iSubItem] ? !ev.backwards : FALSE;
-        ev.sort = ev.columns[nm->iSubItem];
-        rebuild_rows( keep );
+        if (ev.sort == (int)ev.columns[nm->iSubItem])
+        {
+            ev.backwards = !ev.backwards;
+            sort_rows();
+            show_rows( keep );
+        }
+        else
+        {
+            ev.backwards = FALSE;
+            ev.sort = ev.columns[nm->iSubItem];
+            rebuild_rows( keep );
+        }
         break;
     }
     }

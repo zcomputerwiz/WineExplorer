@@ -138,6 +138,14 @@ head -c 300 /dev/urandom > "$C/broken.evt"
 drive command $OPEN; dialog Open; drive file Open 'C:\broken.evt'; gone Open; sleep 1
 has "a file that is no log says so" "$(drive reason)" "is not an event log"
 drive command $DELETE; sleep 0.5
+cp "$C/saved.evt" "$C/damaged.evt"
+printf '\0\0\0\0\0\0\0\0\0\0' >> "$C/damaged.evt"
+drive command $OPEN; dialog Open; drive file Open 'C:\damaged.evt'; gone Open
+dialog "Event Viewer"
+has "a damaged file warns how many events could be read" "$(drive text "Event Viewer" 65535)" "4 event(s)"
+drive answer "Event Viewer" $OK; gone "Event Viewer"
+wait_rows "and shows its good beginning" 4
+drive command $DELETE; sleep 0.5
 
 N=$(drive names | grep -nx WexDenied | cut -d: -f1); drive tree $((N - 1)); sleep 1.5; shot denied
 has "a log that may not be read says why" "$(drive reason)" "You do not have permission to read the log WexDenied."
@@ -161,12 +169,23 @@ probe report WexCheck 4 1 after >/dev/null; wait_rows "the next event after the 
 till 40 'drive reason | grep -q "service is not running"' && pass "the service stops: the window says so" || bad "the service is stopped: $(drive reason)"
 ./wine sc start EventLog >/dev/null 2>&1
 till 80 '[ "$(rows)" = 1 ] && ! drive reason >/dev/null' && pass "it starts again: the events are back" || bad "the service runs again: $(drive reason) $(rows) rows"
+BIDI_RLO=$(printf '\xe2\x80\xae')
+ESC=$(printf '\033')
+probe report WexCheck 4 201 "${ESC}[31mred${BIDI_RLO}clean ${ESC}[1234567890123456789012345678901mkeep" >/dev/null
+wait_rows "an event with escape and bidi characters" 2
+drive command $NEWEST; sleep 0.5
+drive select 0; drive command $EVENT; dialog "Event Properties"
+TEXT=$(drive text "Event Properties" $DESCRIPTION)
+has "valid CSI is stripped" "$TEXT" "  redclean"
+case "$TEXT" in *"$BIDI_RLO"*) bad "bidi mark stayed: $TEXT" ;; *) pass "bidi mark is dropped" ;; esac
+has "malformed CSI drops only ESC" "$TEXT" " [1234567890123456789012345678901mkeep"
+drive answer "Event Properties" $CANCEL; gone "Event Properties"
 ./wine taskkill /f /im mmc.exe >/dev/null 2>&1; till 40 '! drive window "Event Viewer"'
 
 (timeout 600 ./wine mmc.exe 'C:\windows\system32\compmgmt.msc' >"$OUT/compmgmt.log" 2>&1 &)
 till 240 'drive window "Computer Management"' || quit "no Computer Management"
 sleep 2; has "Event Viewer is a node of Computer Management" "$(drive names 0 | head -1)" "Event Viewer"
-drive tree 0 0 0; wait_rows "its Application log" 1; shot compmgmt
+drive tree 0 0 0; wait_rows "its Application log" 2; shot compmgmt
 
 [ "$FAIL" = 0 ] && { echo "PASS eventvwr-check"; exit 0; }
 echo "FAIL eventvwr-check"; exit 1

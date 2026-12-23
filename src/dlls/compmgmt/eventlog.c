@@ -351,8 +351,8 @@ static ULONGLONG filetime( const FILETIME *time )
 }
 
 /* moves the records of a file's contents together to the start of data; FALSE when it is no log file. As the service does
- * when it loads its logs, this ends at the first record that is not whole. */
-static BOOL gather_records( BYTE **data, DWORD size, DWORD *records, DWORD *err )
+ * when it loads its logs, this ends at the first record that is not whole, and *damaged tells whether bytes remained. */
+static BOOL gather_records( BYTE **data, DWORD size, DWORD *records, BOOL *damaged, DWORD *err )
 {
     const struct wex_file_header *wex = (const struct wex_file_header *)*data;
     const struct nt_file_header *nt = (const struct nt_file_header *)*data;
@@ -362,6 +362,7 @@ static BOOL gather_records( BYTE **data, DWORD size, DWORD *records, DWORD *err 
     BOOL ours;
     BYTE *ring;
 
+    *damaged = FALSE;
     *err = ERROR_EVENTLOG_FILE_CORRUPT;
     if (size < sizeof(*nt)) return FALSE;
     ours = !memcmp( wex->magic, WEX_FILE_MAGIC, sizeof(wex->magic) ) && wex->version == 1;
@@ -390,6 +391,7 @@ static BOOL gather_records( BYTE **data, DWORD size, DWORD *records, DWORD *err 
             size = size - start + end - sizeof(*nt);
             pos = 0;
         }
+        else size = end;
     }
     for (;;)
     {
@@ -410,11 +412,12 @@ static BOOL gather_records( BYTE **data, DWORD size, DWORD *records, DWORD *err 
         pos = ours ? after + sizeof(trailer) : after;
     }
     *records = used;
+    *damaged = pos != size;
     *err = 0;
     return TRUE;
 }
 
-static DWORD read_file( const WCHAR *path, BYTE **data, DWORD *size, struct wex_evtlog_information *info )
+static DWORD read_file( const WCHAR *path, BYTE **data, DWORD *size, struct wex_evtlog_information *info, BOOL *damaged )
 {
     HANDLE file = CreateFileW( path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL );
     FILETIME created, accessed, written;
@@ -422,12 +425,13 @@ static DWORD read_file( const WCHAR *path, BYTE **data, DWORD *size, struct wex_
     DWORD err = 0, done;
 
     *data = NULL;
+    *damaged = FALSE;
     if (file == INVALID_HANDLE_VALUE) return GetLastError();
     if (!GetFileSizeEx( file, &length )) err = GetLastError();
     else if (length.QuadPart < 0 || length.QuadPart > FILE_MAX) err = ERROR_FILE_TOO_LARGE;
     else if (!(*data = malloc( length.LowPart + 1 ))) err = ERROR_NOT_ENOUGH_MEMORY;
     else if (!ReadFile( file, *data, length.LowPart, &done, NULL )) err = GetLastError();
-    else gather_records( data, done, size, &err );
+    else gather_records( data, done, size, damaged, &err );
     if (!err)
     {
         info->file_size = length.QuadPart;
@@ -716,7 +720,8 @@ static DWORD CALLBACK read_file_thread( void *arg )
 {
     struct evt_reader *r = arg;
     struct wex_evtlog_information info;
-    struct evt_news *news = new_news( r, EVT_NEWS_RECORDS );
+    struct evt_news *news = new_news( r, EVT_NEWS_RECORDS ), *done;
+    BOOL damaged = FALSE;
     DWORD err;
 
     if (!news)
@@ -725,15 +730,23 @@ static DWORD CALLBACK read_file_thread( void *arg )
         return 0;
     }
     memset( &info, 0, sizeof(info) );
-    if ((err = read_file( r->targets[0].path, &news->data, &news->size, &info )))
+    if ((err = read_file( r->targets[0].path, &news->data, &news->size, &info, &damaged )))
     {
         evt_free_news( news );
         post_failed( r, err );
         return 0;
     }
-    post_info( r, &info, TRUE );
-    post_news( r, news );
-    post_news( r, new_news( r, EVT_NEWS_DONE ) );
+    if (!post_info( r, &info, TRUE ))
+    {
+        evt_free_news( news );
+        return 0;
+    }
+    if (!post_news( r, news )) return 0;
+    if ((done = new_news( r, EVT_NEWS_DONE )))
+    {
+        done->damaged = damaged;
+        post_news( r, done );
+    }
     return 0;
 }
 

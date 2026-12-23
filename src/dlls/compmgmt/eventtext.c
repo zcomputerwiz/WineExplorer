@@ -47,12 +47,21 @@ static void add_chars( struct evt_text *text, const WCHAR *s, size_t len )
 {
     WCHAR *grown;
 
-    if (len > SIZE_MAX / sizeof(WCHAR) / 2 || text->len + 1 > SIZE_MAX / sizeof(WCHAR) / 2 - len) return;
+    if (text->failed) return;
+    if (len > SIZE_MAX / sizeof(WCHAR) / 2 || text->len + 1 > SIZE_MAX / sizeof(WCHAR) / 2 - len)
+    {
+        text->failed = TRUE;
+        return;
+    }
     if (text->len + len + 1 > text->size)
     {
         size_t size = (text->len + len + 1) * 2;
 
-        if (!(grown = realloc( text->s, size * sizeof(WCHAR) ))) return;
+        if (!(grown = realloc( text->s, size * sizeof(WCHAR) )))
+        {
+            text->failed = TRUE;
+            return;
+        }
         text->s = grown;
         text->size = size;
     }
@@ -66,17 +75,26 @@ void evt_add( struct evt_text *text, const WCHAR *s )
     add_chars( text, s, lstrlenW( s ) );
 }
 
-/* Length of an ANSI escape sequence starting at s[0] == 0x1b (CSI ESC '[' ... @..~, or ESC + one char). */
+#define MAX_CSI_PARAMS 30
+
+/* Length of an ANSI escape sequence starting at s[0] == 0x1b: CSI (ESC '[' + up to 30 bytes in 0x20..0x3f + one final
+ * byte in 0x40..0x7e), or ESC + one non-'[' char; a malformed CSI drops only the ESC itself. */
 static size_t ansi_escape_len( const WCHAR *s )
 {
     size_t i = 1;
 
     if (s[i] == '[')
     {
+        size_t n = 0;
+
         i++;
-        while (s[i] && !(s[i] >= 0x40 && s[i] <= 0x7e)) i++;
-        if (s[i]) i++;
-        return i;
+        while (n < MAX_CSI_PARAMS && s[i] >= 0x20 && s[i] <= 0x3f)
+        {
+            i++;
+            n++;
+        }
+        if (s[i] >= 0x40 && s[i] <= 0x7e) return i + 1;
+        return 1;
     }
     return s[i] ? 2 : 1;
 }
@@ -84,6 +102,11 @@ static size_t ansi_escape_len( const WCHAR *s )
 static BOOL is_control_char( WCHAR ch )
 {
     return ch < 0x20 || ch == 0x7f || (ch >= 0x80 && ch <= 0x9f);
+}
+
+static BOOL is_bidi_char( WCHAR ch )
+{
+    return (ch >= 0x202a && ch <= 0x202e) || (ch >= 0x2066 && ch <= 0x2069);
 }
 
 /* Replace unpaired UTF-16 surrogates so later UTF-8 conversion cannot emit invalid sequences. */
@@ -111,8 +134,8 @@ static size_t sanitize_surrogate( const WCHAR *s, WCHAR *out )
     return 1;
 }
 
-/* Copy untrusted text into a single-line fixed buffer: strip ANSI escapes, replace control characters with spaces, and
- * replace unpaired UTF-16 surrogates with U+FFFD. */
+/* Copy untrusted text into a single-line fixed buffer: strip ANSI escapes, drop bidi direction marks, replace control
+ * characters with spaces, and replace unpaired UTF-16 surrogates with U+FFFD. */
 static void sanitize_copy( WCHAR *dst, int size, const WCHAR *src )
 {
     int out = 0;
@@ -124,6 +147,11 @@ static void sanitize_copy( WCHAR *dst, int size, const WCHAR *src )
         {
             src += ansi_escape_len( src );
             dst[out++] = ' ';
+            continue;
+        }
+        if (is_bidi_char( *src ))
+        {
+            src++;
             continue;
         }
         if (is_control_char( *src ))
@@ -166,6 +194,11 @@ static void add_lines( struct evt_text *text, const WCHAR *s )
             add_chars( text, start, s - start );
             add_chars( text, L" ", 1 );
             s += ansi_escape_len( s ) - 1;
+            start = s + 1;
+        }
+        else if (is_bidi_char( *s ))
+        {
+            add_chars( text, start, s - start );
             start = s + 1;
         }
         else if (*s != '\t' && is_control_char( *s ))
@@ -533,6 +566,12 @@ WCHAR *evt_description( const WCHAR *log, const EVENTLOGRECORD *rec )
             if (i) evt_add( &strings, L", " );
             evt_add( &strings, args[i] );
         }
+        if (strings.failed)
+        {
+            free( strings.s );
+            free( args );
+            return NULL;
+        }
         format_len = 1024 + lstrlenW( src_name ) + strings.len + 20;
         if ((format = malloc( format_len * sizeof(WCHAR) )))
         {
@@ -541,22 +580,31 @@ WCHAR *evt_description( const WCHAR *log, const EVENTLOGRECORD *rec )
             add_lines( &text, format );
             free( format );
         }
+        else text.failed = TRUE;
         free( strings.s );
     }
     free( args );
+    if (text.failed)
+    {
+        free( text.s );
+        return NULL;
+    }
     return text.s;
 }
+
+#define MAX_DATA_TEXT (64 * 1024)
 
 WCHAR *evt_data_text( const EVENTLOGRECORD *rec, BOOL words )
 {
     const BYTE *data = rec->DataLength ? (const BYTE *)rec + rec->DataOffset : NULL;
+    DWORD shown = rec->DataLength > MAX_DATA_TEXT ? MAX_DATA_TEXT : rec->DataLength;
     DWORD per_line = words ? 16 : 8, i, j, n, word;
     struct evt_text text = { NULL };
-    WCHAR line[128], *p;
+    WCHAR line[128], note[256], *p;
 
-    for (i = 0; i < rec->DataLength; i += per_line)
+    for (i = 0; i < shown; i += per_line)
     {
-        n = rec->DataLength - i < per_line ? rec->DataLength - i : per_line;
+        n = shown - i < per_line ? shown - i : per_line;
         p = line + swprintf( line, ARRAY_SIZE(line), L"%04lx:", i );
         if (words)
             for (j = 0; j < n; j += sizeof(word))
@@ -577,6 +625,17 @@ WCHAR *evt_data_text( const EVENTLOGRECORD *rec, BOOL words )
         }
         evt_add( &text, line );
         evt_add( &text, L"\r\n" );
+    }
+    if (rec->DataLength > shown)
+    {
+        swprintf( note, ARRAY_SIZE(note), cm_string( IDS_EVT_DATA_TRUNCATED ), (unsigned long)rec->DataLength );
+        evt_add( &text, note );
+        evt_add( &text, L"\r\n" );
+    }
+    if (text.failed)
+    {
+        free( text.s );
+        return NULL;
     }
     return text.s;
 }
@@ -610,6 +669,7 @@ WCHAR *evt_line( const WCHAR *log, const EVENTLOGRECORD *rec, BOOL csv )
     struct evt_text text = { NULL };
     unsigned int i;
 
+    if (!description) return NULL;
     for (i = 0; i < ARRAY_SIZE(order); i++)
     {
         if (order[i] == EVT_COL_USER) evt_user_text( rec, TRUE, buffer, ARRAY_SIZE(buffer) );
@@ -617,9 +677,14 @@ WCHAR *evt_line( const WCHAR *log, const EVENTLOGRECORD *rec, BOOL csv )
         add_field( &text, buffer, csv );
         evt_add( &text, separator );
     }
-    if (description) add_field( &text, description, csv );
+    add_field( &text, description, csv );
     evt_add( &text, L"\r\n" );
     free( description );
+    if (text.failed || !text.s)
+    {
+        free( text.s );
+        return NULL;
+    }
     return text.s;
 }
 

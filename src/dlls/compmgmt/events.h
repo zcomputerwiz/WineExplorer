@@ -55,6 +55,7 @@ struct evt_news
     DWORD  reader;
     DWORD  status;
     BOOL   again;
+    BOOL   damaged;
     int    index;
     struct wex_evtlog_information info;
     BYTE  *data;
@@ -122,11 +123,12 @@ struct evt_criteria
 };
 #define EVT_ALL_TYPES ((1 << EVT_TYPE_COUNT) - 1)
 
-/* text of any length; s is NULL while nothing was added, or when memory ran out */
+/* text of any length; s is NULL while nothing was added, or when memory ran out; failed remembers an allocation error */
 struct evt_text
 {
     WCHAR *s;
     size_t len, size;
+    BOOL   failed;
 };
 void evt_add( struct evt_text *text, const WCHAR *s );
 
@@ -137,7 +139,7 @@ void evt_column_text( const WCHAR *log, const EVENTLOGRECORD *rec, enum evt_colu
 void evt_user_text( const EVENTLOGRECORD *rec, BOOL domain, WCHAR *buffer, int size );
 WCHAR *evt_description( const WCHAR *log, const EVENTLOGRECORD *rec );          /* free() it; NULL without memory */
 WCHAR *evt_data_text( const EVENTLOGRECORD *rec, BOOL words );                  /* free() it; NULL without data */
-WCHAR *evt_line( const WCHAR *log, const EVENTLOGRECORD *rec, BOOL csv );       /* a line of a list; free() it */
+WCHAR *evt_line( const WCHAR *log, const EVENTLOGRECORD *rec, BOOL csv );       /* a line of a list; free() it; NULL on failure */
 BOOL evt_match( const WCHAR *log, const EVENTLOGRECORD *rec, const struct evt_criteria *c );
 void evt_local_time( DWORD time, SYSTEMTIME *local );
 DWORD evt_unix_time( const SYSTEMTIME *local );
