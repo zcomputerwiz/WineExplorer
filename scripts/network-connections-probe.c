@@ -5,7 +5,7 @@
  * Tests the Network Connections backend through wexhost against scripts/net-fake-bus.py
  * (or against an empty private bus to verify the no-NetworkManager path).
  *
- * Usage: network-connections-probe.exe [online|deny|bad|no-reapply|offline|no-resolved]
+ * Usage: network-connections-probe.exe [online|deny|bad|no-reapply|timeout-wifi|scan-only|offline|no-resolved]
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -47,6 +47,7 @@ static int load_wexhost(void)
     LOAD(WexNetScanWifi);
     LOAD(WexDnsFlush);
 #undef LOAD
+    check(GetProcAddress(mod, "WexNetConnectWifi") == NULL, "WexNetConnectWifi export removed");
     return 1;
 }
 
@@ -121,6 +122,34 @@ static int find_ap(const WEX_WIFI_AP *aps, DWORD count, const char *ssid)
     for (i = 0; i < count; i++)
         if (!strcmp(aps[i].ssid, ssid)) return (int)i;
     return -1;
+}
+
+static void run_scan_only(void)
+{
+    WEX_WIFI_AP aps[16];
+    DWORD count = 0, err;
+    int home, eap, ap_mode, keyring;
+
+    err = pWexNetScanWifi(aps, 16, &count);
+    home = find_ap(aps, count, "HomeWifi");
+    eap = find_ap(aps, count, "CorpEAP");
+    ap_mode = find_ap(aps, count, "APSameName");
+    keyring = find_ap(aps, count, "KeyringWifi");
+    check(err == ERROR_SUCCESS && count >= 6, "WexNetScanWifi returns all APs");
+    check(home >= 0 && !aps[home].saved, "HomeWifi is not saved before first join");
+    check(eap >= 0 && aps[eap].saved, "CorpEAP client profile is marked saved");
+    check(ap_mode >= 0 && !aps[ap_mode].saved, "APSameName mode=ap profile is not treated as saved");
+    check(keyring >= 0 && aps[keyring].saved, "KeyringWifi client profile is marked saved");
+}
+
+static void run_timeout_wifi(void)
+{
+    char msg[512];
+    DWORD err, reason = 0;
+
+    err = pWexNetJoinWifi(NULL, "KeyringWifi", "wrongpass", FALSE, &reason, msg, sizeof(msg));
+    check(err == ERROR_TIMEOUT && reason == WEX_NET_FAIL_OTHER,
+          "KeyringWifi join fails with ERROR_TIMEOUT when NM does not reply");
 }
 
 static void run_online(void)
@@ -217,12 +246,36 @@ static void run_online(void)
     check(err == ERROR_CONNECTION_ABORTED && reason == WEX_NET_FAIL_KEY,
           "WexNetJoinWifi reports refused key on saved profile");
 
+    /* W5: after the refused key on HomeWifi, the old valid key must be restored! */
     err = pWexNetJoinWifi(NULL, "HomeWifi", "", FALSE, &reason, msg, sizeof(msg));
-    check(err == ERROR_CONNECTION_ABORTED && reason == WEX_NET_FAIL_KEY,
-          "WexNetJoinWifi reports refused saved key without a new key");
+    check(err == ERROR_SUCCESS,
+          "WexNetJoinWifi keeps old valid key after refused key update");
 
     err = pWexNetJoinWifi(NULL, "HomeWifi", "correctpass", FALSE, &reason, msg, sizeof(msg));
     check(err == ERROR_SUCCESS, "WexNetJoinWifi updates saved profile with right key");
+
+    /* W1: 802.1X profile must refuse a new plain key with ERROR_NOT_SUPPORTED */
+    msg[0] = 0;
+    err = pWexNetJoinWifi(NULL, "CorpEAP", "wrongpass", FALSE, &reason, msg, sizeof(msg));
+    check(err == ERROR_NOT_SUPPORTED && strstr(msg, "key management") != NULL,
+          "W1: CorpEAP 802.1X profile refuses a new plain key");
+
+    /* W1: mode=ap profile with same SSID must not be reused or updated */
+    err = pWexNetJoinWifi(NULL, "APSameName", "correctpass", FALSE, &reason, msg, sizeof(msg));
+    check(err == ERROR_SUCCESS, "W1: APSameName creates a client profile instead of modifying mode=ap");
+
+    /* W1 + W5: KeyringWifi (psk-flags=1) sets psk-flags=0 on update, restores old key and psk-flags=1 on failure */
+    err = pWexNetJoinWifi(NULL, "KeyringWifi", "wrongpass", FALSE, &reason, msg, sizeof(msg));
+    check(err == ERROR_CONNECTION_ABORTED && reason == WEX_NET_FAIL_KEY,
+          "W1/W5: KeyringWifi reports refused key");
+    err = pWexNetJoinWifi(NULL, "KeyringWifi", "", FALSE, &reason, msg, sizeof(msg));
+    check(err == ERROR_SUCCESS,
+          "W5: KeyringWifi old key works again after refused key");
+
+    /* W5: profile with no key before gets no key written back after failure */
+    err = pWexNetJoinWifi(NULL, "NoKeyWifi", "wrongpass", FALSE, &reason, msg, sizeof(msg));
+    check(err == ERROR_CONNECTION_ABORTED && reason == WEX_NET_FAIL_KEY,
+          "W5: NoKeyWifi reports refused key");
 
     err = pWexDnsFlush();
     check(err == ERROR_SUCCESS, "WexDnsFlush succeeds when systemd-resolved is present");
@@ -243,6 +296,8 @@ int main(int argc, char **argv)
         else if (!strcmp(mode, "deny")) run_deny();
         else if (!strcmp(mode, "bad")) run_bad();
         else if (!strcmp(mode, "no-reapply")) run_no_reapply();
+        else if (!strcmp(mode, "timeout-wifi")) run_timeout_wifi();
+        else if (!strcmp(mode, "scan-only")) run_scan_only();
         else run_online();
     }
     printf("COMPLETE: %d failures\n", failures);

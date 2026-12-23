@@ -174,7 +174,6 @@ typedef struct
 
 DWORD WINAPI WexNetGetStatus( WEX_NET_STATUS *status );
 DWORD WINAPI WexNetScanWifi( WEX_WIFI_AP *aps, DWORD max, DWORD *count );
-DWORD WINAPI WexNetConnectWifi( const char *ssid, const char *passphrase, BOOL sae );
 DWORD WINAPI WexNetDisconnect( void );
 DWORD WINAPI WexNetEnable( void );
 

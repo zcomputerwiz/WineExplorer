@@ -15,7 +15,7 @@
 @ cdecl net_backend_init()
 @ cdecl net_backend_get_status(ptr)
 @ cdecl net_backend_scan_wireless(ptr long)
-@ cdecl net_backend_connect_wireless(ptr wstr wstr ptr long)
+@ cdecl net_backend_connect_wireless(ptr wstr wstr ptr ptr long)
 @ cdecl net_backend_disconnect(ptr ptr long)
 @ cdecl net_props_show(ptr)
 @ cdecl wlan_status_show(ptr)

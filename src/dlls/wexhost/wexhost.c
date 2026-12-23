@@ -679,22 +679,6 @@ DWORD WINAPI WexNetScanWifi( WEX_WIFI_AP *aps, DWORD max, DWORD *count )
     return params.err;
 }
 
-DWORD WINAPI WexNetConnectWifi( const char *ssid, const char *passphrase, BOOL sae )
-{
-    struct net_connect_wifi_params params;
-    DWORD ret;
-
-    if (!unix_ready || !ssid) return ERROR_NOT_SUPPORTED;
-    memset( &params, 0, sizeof(params) );
-    lstrcpynA( params.ssid, ssid, sizeof(params.ssid) );
-    if (passphrase) lstrcpynA( params.passphrase, passphrase, sizeof(params.passphrase) );
-    params.sae = sae;
-    WEXHOST_CALL( net_connect_wifi, &params );
-    ret = params.err;
-    SecureZeroMemory( &params, sizeof(params) );
-    return ret;
-}
-
 DWORD WINAPI WexNetDisconnect( void )
 {
     struct net_disconnect_params params;

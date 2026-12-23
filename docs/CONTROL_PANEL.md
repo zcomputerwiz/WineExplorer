@@ -42,7 +42,7 @@ window, `::{20D04FE0-3AEA-1069-A2D8-08002B30309D}\::{21EC2020-3AEA-1069-A2DD-080
 | System (`sysdm.cpl`) | ours | done |
 | Taskbar and Start Menu | in Explorer | Control Panel item opening the taskbar properties |
 | User Accounts (`nusrmgr.cpl`) | ours | XP's task pages, section "User Accounts" below; no password hints, no Passport |
-| Wireless Network Setup Wizard | - | left out: Network Connections handles wireless |
+| Wireless Network Setup Wizard | - | left out: Network Connections handles wireless (saved client profiles are reused without re-asking for the key unless a join fails, in which case the key fields are shown with empty keeping the saved key) |
 
 ## Validation (2026-10-09)
 
@@ -110,7 +110,7 @@ made of ordinary controls in a dialog, so Tab, Enter and Esc work and there is n
 | the list | the logon screen's (`WexUsersList`) without the accounts it hides (`SpecialAccounts\UserList`, the built-in Administrator: `wex_account_hidden` in `wexlogon.h`, which logonui uses too), so both show the same people |
 | create, name, type, another user's password, delete and keep the files | netapi32, as Computer Management: the accounts service of session 0 decides (`LOCAL_USERS_DESIGN.md`). Needs an elevated administrator: the first such task opens the window again through the elevation prompt, at that task |
 | the picture | AccountsService `SetIconFile` (`WexAccountSetPicture`): the own one without a question, another user's after polkit's password dialog. Twelve pictures drawn from shell32's icons, or any file. The Welcome screen and the Start menu show it |
-| delete with the files | AccountsService `DeleteUser` with its files (`WexAccountDelete`), after polkit's password dialog; the accounts helper never removes files. Kept files stay in the account's home folder (XP copies the desktop and My Documents to the administrator's desktop) |
+| delete with the files | `netapi32`'s private `WexNetUserDel(..., TRUE)` through the accounts service and `wex-accountsd` (same rules as keeping files, `LOCAL_USERS_DESIGN.md`). Because removing a home folder with its Wine prefix can take minutes, the helper runs `DeleteUser(id, true)` asynchronously and waits about 8 s; if it is still running it returns `WEXA_DELETE_PENDING` (`ERROR_IO_PENDING`) and User Accounts says the deletion is in progress and refreshes the list. Kept files stay in the account's home folder (XP copies the desktop and My Documents to the administrator's desktop) |
 | the own password | the old password is asked, `passwd` changes it (`WexPasswordChange`; the reasons are in `LOCAL_USERS_DESIGN.md`, "The own password") |
 | no password | an administrator's; the own one is asked for first. A blank password works at the logon screen only (`BLANK_PASSWORDS.md`); a computer that refuses it asks for a password when an account is created |
 | Change the way users log on or off | Winlogon's `LogonType` and `AllowMultipleTSSessions`: the logon screen, Ctrl+Alt+Delete and the Log Off dialog read them |

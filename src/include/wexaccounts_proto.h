@@ -20,7 +20,11 @@
  *                       hash: a crypt(3) $6$ hash, or the empty string for a blank password (docs/BLANK_PASSWORDS.md);
  *                       locked: 1 makes the account disabled in the same operation (absent: enabled)
  *   WEXA_DELETE_USER    (name[, u32 remove_files])     -> ()
- *                       remove_files: 1 deletes the home folder too (absent: keep files)
+ *                       remove_files: 1 deletes the home folder too (absent: keep files). With remove_files=1, the
+ *                       helper sends DeleteUser asynchronously and waits about 8 s; if it has not answered yet, it
+ *                       replies WEXA_DELETE_PENDING and keeps serving requests while awaiting the reply, logging any
+ *                       error and starting the account map sync when it completes. A second delete of the same account
+ *                       while it is pending returns WEXA_BUSY.
  *   WEXA_RENAME_USER    (name, new name)                 -> ()
  *   WEXA_SET_FULLNAME   (name, full name)                -> ()
  *   WEXA_SET_LOCKED     (name, u32 locked)               -> ()
@@ -63,7 +67,9 @@ enum wexa_status
     /* made by the Windows-side service, never by the helper: the change was made, and the account map had not shown it
      * after the wait (about 10 s). The client treats it as success with a warning. */
     WEXA_SYNC_PENDING,
-    WEXA_BLANK_REFUSED   /* a blank password is refused on this machine: PAM still accepts empty passwords outside the greeter */
+    WEXA_BLANK_REFUSED,   /* a blank password is refused on this machine: PAM still accepts empty passwords outside the greeter */
+    /* DeleteUser with remove_files=1 was sent and had not answered after about 8 s; it continues on the bus */
+    WEXA_DELETE_PENDING
 };
 
 struct wexa_request

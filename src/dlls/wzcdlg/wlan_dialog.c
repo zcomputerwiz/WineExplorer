@@ -31,6 +31,7 @@
 
 #include "wine/debug.h"
 #include "resource.h"
+#include "wexhost.h"
 #include "wexnet.h"
 #include "wexwlan.h"
 
@@ -53,6 +54,8 @@ WINE_DEFAULT_DEBUG_CHANNEL(explorer);
 static WLAN_NETWORK_ENTRY g_scan_entries[MAX_NETWORKS];
 static int g_scan_count = 0;
 static int g_selected_idx = -1;
+static int g_retry_saved_idx = -1;
+static DWORD g_retry_saved_reason = 0;
 static HIMAGELIST g_hImageList = NULL;
 
 static void clear_key_fields(HWND hwnd)
@@ -101,6 +104,8 @@ static void update_security_pane(HWND hwnd, int selected_idx)
         clear_key_fields(hwnd);
         CheckDlgButton(hwnd, IDC_WZCQCFG_CHK_NOWK, BST_UNCHECKED);
         g_selected_idx = selected_idx;
+        g_retry_saved_idx = -1;
+        g_retry_saved_reason = 0;
     }
 
     if (selected_idx >= 0 && selected_idx < g_scan_count)
@@ -162,9 +167,9 @@ static void update_security_pane(HWND hwnd, int selected_idx)
         /* Connect button enabled only if unsecure checkbox is checked */
         EnableWindow(hConnectBtn, SendMessageW(hUnsecureChk, BM_GETCHECK, 0, 0) == BST_CHECKED);
     }
-    else if (g_scan_entries[selected_idx].is_saved)
+    else if (g_scan_entries[selected_idx].is_saved && g_retry_saved_idx != selected_idx)
     {
-        /* Saved profile: ask for the key only if the saved one is refused */
+        /* Saved profile: ask for the key only after a failed attempt */
         SetWindowTextW(hConnectBtn, L"&Connect");
         EnableWindow(hConnectBtn, TRUE);
 
@@ -179,6 +184,26 @@ static void update_security_pane(HWND hwnd, int selected_idx)
         ShowWindow(hKey2Lbl, SW_HIDE);
         ShowWindow(hKey2Edit, SW_HIDE);
         ShowWindow(hShowPwdChk, SW_HIDE);
+    }
+    else if (g_scan_entries[selected_idx].is_saved)
+    {
+        /* Saved profile after any failure: offer the key fields, with empty keeping the saved key */
+        SetWindowTextW(hConnectBtn, L"&Connect");
+        EnableWindow(hConnectBtn, TRUE);
+
+        ShowWindow(hWarningIco, SW_HIDE);
+        ShowWindow(hWarningLbl, SW_HIDE);
+        ShowWindow(hUnsecureChk, SW_HIDE);
+
+        SetWindowTextW(hKeyInfoLbl, g_retry_saved_reason == WEX_NET_FAIL_KEY ?
+                       L"The network key was not accepted. Type a new key, or leave these boxes empty to try the saved key again." :
+                       L"Could not connect to this saved network. Leave these boxes empty to use the saved key, or type a new key to replace it.");
+        ShowWindow(hKeyInfoLbl, SW_SHOW);
+        ShowWindow(hKeyLbl, SW_SHOW);
+        ShowWindow(hKeyEdit, SW_SHOW);
+        ShowWindow(hKey2Lbl, SW_SHOW);
+        ShowWindow(hKey2Edit, SW_SHOW);
+        ShowWindow(hShowPwdChk, SW_SHOW);
     }
     else
     {
@@ -207,6 +232,8 @@ static void refresh_network_list(HWND hwnd)
 
     SendMessageW(hList, LVM_DELETEALLITEMS, 0, 0);
     g_selected_idx = -1;
+    g_retry_saved_idx = -1;
+    g_retry_saved_reason = 0;
     clear_key_fields(hwnd);
     CheckDlgButton(hwnd, IDC_WZCQCFG_CHK_NOWK, BST_UNCHECKED);
     g_scan_count = net_backend_scan_wireless(g_scan_entries, MAX_NETWORKS);
@@ -262,8 +289,9 @@ static void refresh_network_list(HWND hwnd)
 static BOOL connect_or_disconnect(HWND hwnd, WLAN_NETWORK_ENTRY *entry, int idx)
 {
     WCHAR key[128] = {0}, again[128] = {0}, info[200], error[700], text[900];
+    DWORD reason = WEX_NET_FAIL_OTHER;
     HCURSOR old;
-    BOOL ok, need_key = entry->is_secure && !entry->is_saved;
+    BOOL ok, show_keys = entry->is_secure && (!entry->is_saved || idx == g_retry_saved_idx);
 
     if (entry->is_connected)
     {
@@ -275,27 +303,30 @@ static BOOL connect_or_disconnect(HWND hwnd, WLAN_NETWORK_ENTRY *entry, int idx)
         return FALSE;
     }
 
-    if (need_key)
+    if (show_keys)
     {
         GetDlgItemTextW(hwnd, IDC_WZCQCFG_WEPK, key, ARRAY_SIZE(key));
         GetDlgItemTextW(hwnd, IDC_WZCQCFG_WEPK2, again, ARRAY_SIZE(again));
         ok = !wcscmp(key, again);
         SecureZeroMemory(again, sizeof(again));
-        if (!valid_key(entry, key))
+        if (!entry->is_saved || key[0] || !ok)
         {
-            SecureZeroMemory(key, sizeof(key));
-            MessageBoxW(hwnd, L"The network key needs to have 8 to 63 characters, or 64 characters using only 0-9 and A-F.",
-                        L"Wireless Configuration", MB_OK | MB_ICONEXCLAMATION);
-            SetFocus(GetDlgItem(hwnd, IDC_WZCQCFG_WEPK));
-            return FALSE;
-        }
-        if (!ok)
-        {
-            SecureZeroMemory(key, sizeof(key));
-            MessageBoxW(hwnd, L"The network keys you typed do not match. Please reenter the network key in the confirmation text box.",
-                        L"Wireless Configuration", MB_OK | MB_ICONEXCLAMATION);
-            SetFocus(GetDlgItem(hwnd, IDC_WZCQCFG_WEPK2));
-            return FALSE;
+            if ((!entry->is_saved || key[0]) && !valid_key(entry, key))
+            {
+                SecureZeroMemory(key, sizeof(key));
+                MessageBoxW(hwnd, L"The network key needs to have 8 to 63 characters, or 64 characters using only 0-9 and A-F.",
+                            L"Wireless Configuration", MB_OK | MB_ICONEXCLAMATION);
+                SetFocus(GetDlgItem(hwnd, IDC_WZCQCFG_WEPK));
+                return FALSE;
+            }
+            if (!ok)
+            {
+                SecureZeroMemory(key, sizeof(key));
+                MessageBoxW(hwnd, L"The network keys you typed do not match. Please reenter the network key in the confirmation text box.",
+                            L"Wireless Configuration", MB_OK | MB_ICONEXCLAMATION);
+                SetFocus(GetDlgItem(hwnd, IDC_WZCQCFG_WEPK2));
+                return FALSE;
+            }
         }
     }
 
@@ -304,24 +335,25 @@ static BOOL connect_or_disconnect(HWND hwnd, WLAN_NETWORK_ENTRY *entry, int idx)
     SetDlgItemTextW(hwnd, IDC_WZCQCFG_LBL_INFO, text);
     UpdateWindow(hwnd);
     old = SetCursor(LoadCursorW(NULL, (const WCHAR *)IDC_WAIT));
-    ok = net_backend_connect_wireless(hwnd, entry->ssid, key, error, ARRAY_SIZE(error));
+    ok = net_backend_connect_wireless(hwnd, entry->ssid, key, &reason, error, ARRAY_SIZE(error));
     SetCursor(old);
     SecureZeroMemory(key, sizeof(key));
     SetDlgItemTextW(hwnd, IDC_WZCQCFG_LBL_INFO, info);
     if (ok)
     {
         clear_key_fields(hwnd);
+        g_retry_saved_idx = -1;
+        g_retry_saved_reason = 0;
         return TRUE;
     }
     swprintf(text, ARRAY_SIZE(text), L"Windows was unable to connect to the network \"%ls\".\n\n%ls", entry->ssid, error);
     MessageBoxW(hwnd, text, L"Wireless Network Connection", MB_OK | MB_ICONERROR);
     if (entry->is_secure)
     {
-        if (entry->is_saved && wcsstr(error, L"network key or password"))
+        if (entry->is_saved)
         {
-            entry->is_saved = FALSE;
-            if (idx >= 0 && idx < g_scan_count && !wcscmp(g_scan_entries[idx].ssid, entry->ssid))
-                g_scan_entries[idx].is_saved = FALSE;
+            g_retry_saved_idx = idx;
+            g_retry_saved_reason = reason;
             update_security_pane(hwnd, idx);
         }
         if (IsWindowVisible(GetDlgItem(hwnd, IDC_WZCQCFG_WEPK)))
@@ -452,6 +484,8 @@ static INT_PTR CALLBACK WlanSelectDlgProc(HWND hwnd, UINT msg, WPARAM wparam, LP
     case WM_DESTROY:
         clear_key_fields(hwnd);
         g_selected_idx = -1;
+        g_retry_saved_idx = -1;
+        g_retry_saved_reason = 0;
         if (g_hImageList)
         {
             ImageList_Destroy(g_hImageList);

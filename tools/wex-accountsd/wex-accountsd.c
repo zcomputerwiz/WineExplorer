@@ -30,8 +30,10 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <grp.h>
+#include <limits.h>
 #include <poll.h>
 #include <pwd.h>
+#include <signal.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -88,9 +90,68 @@ static const char *group_path = "/etc/group", *passwd_path = "/etc/passwd", *com
 #define test_login_defs ((const char *)NULL)
 #define test_admin_members ((const char *)NULL)
 #endif
-#define BUS_TIMEOUT_USEC (10 * 1000000ULL)   /* below the server's read timeout (15 s), so that 1722 never hides a change that completes */
+#define BUS_TIMEOUT_USEC (10 * 1000000ULL)          /* below the server's read timeout (15 s), so that 1722 never hides a change that completes */
+#define DELETE_WAIT_USEC (8 * 1000000ULL)           /* how long DeleteUser(remove_files=1) waits before answering WEXA_DELETE_PENDING */
+#define DELETE_FILES_TIMEOUT_USEC (30ULL * 60 * 1000000ULL) /* explicit bound for an asynchronous DeleteUser(remove_files=1) call */
+#define CONN_IDLE_USEC (5 * 1000000ULL)             /* matches SO_RCVTIMEO on an idle client connection */
+
+struct pending_delete
+{
+    struct pending_delete *next;
+    sd_bus_slot *slot;
+    uint32_t uid;
+    char logname[64];
+    char err_name[128];
+    int waiting;
+    int done;
+    int status;
+};
+
 static sd_bus *bus;
+static struct pending_delete *pending_deletes;
+static volatile sig_atomic_t stop_requested;
 static unsigned int uid_min = 1000, uid_max = 60000;
+
+static void on_stop_signal( int sig )
+{
+    (void)sig;
+    stop_requested = 1;
+}
+
+static uint64_t monotonic_usec( void )
+{
+    struct timespec ts;
+
+    if (clock_gettime( CLOCK_MONOTONIC, &ts ) != 0) return 0;
+    return (uint64_t)ts.tv_sec * 1000000ULL + (uint64_t)(ts.tv_nsec / 1000);
+}
+
+static int bus_poll_timeout_ms( uint64_t deadline_a, int has_a, uint64_t deadline_b, int has_b )
+{
+    uint64_t target = UINT64_MAX, now, diff_ms;
+
+    if (has_a && deadline_a < target) target = deadline_a;
+    if (has_b && deadline_b < target) target = deadline_b;
+    if (target == UINT64_MAX) return -1;
+    now = monotonic_usec();
+    if (target <= now) return 0;
+    diff_ms = (target - now + 999ULL) / 1000ULL;
+    return diff_ms > (uint64_t)INT_MAX ? INT_MAX : (int)diff_ms;
+}
+
+static void sanitize_err_name( char *out, size_t size, const char *in )
+{
+    size_t i = 0;
+
+    if (!size) return;
+    if (!in || !in[0]) in = "error";
+    for (; in[i] && i + 1 < size; i++)
+    {
+        unsigned char c = (unsigned char)in[i];
+        out[i] = (c >= 0x20 && c < 0x7f) ? (char)c : '?';
+    }
+    out[i] = 0;
+}
 
 static void logf_(const char *fmt, ...)
 {
@@ -290,8 +351,25 @@ static int open_bus( void )
     return 1;
 }
 
+static void abort_pending_deletes( const char *why )
+{
+    struct pending_delete *pd = pending_deletes;
+
+    pending_deletes = NULL;
+    while (pd)
+    {
+        struct pending_delete *next = pd->next;
+
+        if (pd->slot) sd_bus_slot_unref( pd->slot );
+        logf_( "deferred delete of user '%s' (uid %u) no longer tracked: %s", pd->logname, pd->uid, why );
+        free( pd );
+        pd = next;
+    }
+}
+
 static void drop_bus( void )
 {
+    abort_pending_deletes( "bus closed" );
     if (bus) sd_bus_flush_close_unref( bus );
     bus = NULL;
 }
@@ -780,6 +858,165 @@ static void set_logname( char *out, const char *name )
     memcpy( out, name, n + 1 );
 }
 
+static struct pending_delete *find_pending_delete( uint32_t uid )
+{
+    struct pending_delete *pd;
+
+    for (pd = pending_deletes; pd; pd = pd->next)
+        if (pd->uid == uid) return pd;
+    return NULL;
+}
+
+static int delete_user_cb( sd_bus_message *m, void *userdata, sd_bus_error *ret_error )
+{
+    struct pending_delete *pd = userdata;
+    const sd_bus_error *err = sd_bus_message_get_error( m );
+
+    (void)ret_error;
+    if (err)
+    {
+        pd->status = map_error( 0, err );
+        sanitize_err_name( pd->err_name, sizeof(pd->err_name), err->name );
+    }
+    else
+    {
+        pd->status = WEXA_OK;
+        pd->err_name[0] = 0;
+    }
+    pd->done = 1;
+    return 0;
+}
+
+/* Reap deferred DeleteUser calls whose reply arrived; sync_after_change runs outside sd_bus_process. */
+static void reap_pending_deletes( void )
+{
+    struct pending_delete **pp = &pending_deletes, *done_list = NULL, *pd;
+
+    while (*pp)
+    {
+        pd = *pp;
+        if (!pd->done || pd->waiting) { pp = &pd->next; continue; }
+        *pp = pd->next;
+        pd->next = done_list;
+        done_list = pd;
+    }
+    while (done_list)
+    {
+        pd = done_list;
+        done_list = pd->next;
+        if (pd->slot) sd_bus_slot_unref( pd->slot );
+        if (pd->status != WEXA_OK)
+            logf_( "deferred delete of user '%s' (uid %u) failed: status %d (%s)",
+                   pd->logname, pd->uid, pd->status, pd->err_name );
+        else
+            logf_( "deferred delete of user '%s' (uid %u) completed", pd->logname, pd->uid );
+        free( pd );
+        if (bus) sync_after_change();
+    }
+}
+
+static void drain_bus( void )
+{
+    int r;
+
+    if (!bus) return;
+    while ((r = sd_bus_process( bus, NULL )) > 0) {}
+    if (r < 0)
+    {
+        logf_( "bus processing failed (%d)", r );
+        drop_bus();
+        return;
+    }
+    reap_pending_deletes();
+}
+
+static void unlink_pending_delete( struct pending_delete *target )
+{
+    struct pending_delete **pp = &pending_deletes;
+
+    while (*pp)
+    {
+        if (*pp == target) { *pp = target->next; return; }
+        pp = &(*pp)->next;
+    }
+}
+
+/* DeleteUser with remove_files=1 may take minutes (userdel removes the home folder and Wine prefix).
+ * Send it asynchronously with an explicit long timeout, wait up to DELETE_WAIT_USEC (~8 s), and if it
+ * has not answered yet return WEXA_DELETE_PENDING while the event loop continues serving requests. */
+static int op_delete_user_files( const struct user_info *u, const char *logname )
+{
+    struct pending_delete *pd;
+    sd_bus_message *m = NULL;
+    uint64_t deadline, bus_to;
+    int r = 0, status;
+
+    if (!(pd = calloc( 1, sizeof(*pd) ))) return WEXA_BUSY;
+    pd->uid = u->uid;
+    pd->waiting = 1;
+    set_logname( pd->logname, logname );
+
+    r = sd_bus_message_new_method_call( bus, &m, ACC_DEST, ACC_PATH, ACC_IFACE, "DeleteUser" );
+    if (r >= 0) r = sd_bus_message_append( m, "xb", (int64_t)u->uid, 1 );
+    if (r < 0) { if (m) sd_bus_message_unref( m ); free( pd ); return WEXA_BUSY; }
+
+    r = sd_bus_call_async( bus, &pd->slot, m, delete_user_cb, pd, DELETE_FILES_TIMEOUT_USEC );
+    sd_bus_message_unref( m );
+    if (r < 0) { free( pd ); return map_error( r, NULL ); }
+
+    pd->next = pending_deletes;
+    pending_deletes = pd;
+
+    deadline = monotonic_usec() + DELETE_WAIT_USEC;
+    while (!pd->done && !stop_requested)
+    {
+        struct pollfd pfd;
+        int fd, events, pr;
+
+        while ((r = sd_bus_process( bus, NULL )) > 0)
+            if (pd->done) break;
+        if (r < 0 || pd->done) break;
+        if (monotonic_usec() >= deadline) break;
+        fd = sd_bus_get_fd( bus );
+        events = sd_bus_get_events( bus );
+        if (fd < 0 || events < 0) { r = -EIO; break; }
+        bus_to = UINT64_MAX;
+        if (sd_bus_get_timeout( bus, &bus_to ) < 0) bus_to = UINT64_MAX;
+        pfd.fd = fd;
+        pfd.events = (short)events;
+        pfd.revents = 0;
+        pr = poll( &pfd, 1, bus_poll_timeout_ms( bus_to, bus_to != UINT64_MAX, deadline, 1 ) );
+        if (pr < 0 && errno != EINTR) { r = -errno; break; }
+    }
+
+    pd->waiting = 0;
+    if (pd->done)
+    {
+        status = pd->status;
+        unlink_pending_delete( pd );
+        if (pd->slot) sd_bus_slot_unref( pd->slot );
+        free( pd );
+        reap_pending_deletes();
+        if (status == WEXA_OK && bus) sync_after_change();
+        return status;
+    }
+    if (r < 0)
+    {
+        unlink_pending_delete( pd );
+        if (pd->slot) sd_bus_slot_unref( pd->slot );
+        free( pd );
+        drop_bus();
+        return map_error( r, NULL );
+    }
+    if (stop_requested)
+        logf_( "deferred delete of user '%s' (uid %u) interrupted by shutdown", pd->logname, pd->uid );
+    else
+        logf_( "deferred delete of user '%s' (uid %u) still running after %llu s",
+               pd->logname, pd->uid, (unsigned long long)(DELETE_WAIT_USEC / 1000000ULL) );
+    reap_pending_deletes();
+    return WEXA_DELETE_PENDING;
+}
+
 /* F2: a user that was made and then could not be finished is deleted again (files are never removed) */
 static void rollback_create( uint32_t uid )
 {
@@ -999,10 +1236,12 @@ static int handle_op( const struct wexa_request *req, const uint8_t *body, struc
         if (u.uid == req->caller_uid) return WEXA_DENIED;
         if (is_admin_name( name ) && !other_active_admins( name )) return WEXA_LAST_ADMIN;
         if (is_logged_in( u.uid )) return WEXA_LOGGED_IN;
+        if (find_pending_delete( u.uid )) return WEXA_BUSY;
+        if (value) return op_delete_user_files( &u, logname );
         {
             sd_bus_error err = SD_BUS_ERROR_NULL;
             int rr = sd_bus_call_method( bus, ACC_DEST, ACC_PATH, ACC_IFACE, "DeleteUser", &err, NULL, "xb",
-                                         (int64_t)u.uid, value ? 1 : 0 );
+                                         (int64_t)u.uid, 0 );
 
             if (rr < 0) { rr = map_error( rr, &err ); sd_bus_error_free( &err ); return rr; }
         }
@@ -1114,7 +1353,7 @@ static int serve_datagram( int fd, uint8_t *buf )
     rep.status = (uint16_t)handle( &req, buf + sizeof(req), &w, logname );
     explicit_bzero( buf, (size_t)n );   /* the request may hold a hash: it does not stay in the receive buffer (F4) */
     if (rep.status != WEXA_OK) w.used = 0;
-    if (rep.status == WEXA_UNAVAILABLE) drop_bus();
+    if (rep.status == WEXA_UNAVAILABLE && (!pending_deletes || !bus || sd_bus_is_open( bus ) <= 0)) drop_bus();
     rep.body_len = (uint32_t)w.used;
     memcpy( out, &rep, sizeof(rep) );
     /* a line per request: the operation, the kind of verdict, the account named and the result; never the hash */
@@ -1130,6 +1369,7 @@ static void serve_connection( int fd )
 {
     static uint8_t buf[WEXA_MAX_FRAME + 1];
     struct timeval tv = { 5, 0 };
+    uint64_t idle_deadline;
 
     /* the peer check first, before anything is read (it asks systemd over the bus: no answer, no accept) */
     open_bus();
@@ -1142,7 +1382,51 @@ static void serve_connection( int fd )
         blank_checked = 1;
         if (start_blank_reconcile() != WEXA_OK) logf_( "the blank-password reconcile could not be started" );
     }
-    while (serve_datagram( fd, buf )) {}
+    idle_deadline = monotonic_usec() + CONN_IDLE_USEC;
+
+    while (!stop_requested)
+    {
+        struct pollfd pfds[2];
+        nfds_t nfds = 1;
+        uint64_t bus_to = UINT64_MAX;
+        int bus_idx = -1, r;
+
+        drain_bus();
+        if (stop_requested) break;
+        pfds[0].fd = fd;
+        pfds[0].events = POLLIN;
+        pfds[0].revents = 0;
+        if (bus && pending_deletes)
+        {
+            int bfd = sd_bus_get_fd( bus ), bev = sd_bus_get_events( bus );
+            if (bfd >= 0 && bev >= 0)
+            {
+                bus_idx = (int)nfds;
+                pfds[nfds].fd = bfd;
+                pfds[nfds].events = (short)bev;
+                pfds[nfds].revents = 0;
+                nfds++;
+                if (sd_bus_get_timeout( bus, &bus_to ) < 0) bus_to = UINT64_MAX;
+            }
+        }
+        r = poll( pfds, nfds, bus_poll_timeout_ms( idle_deadline, 1, bus_to, bus_to != UINT64_MAX ) );
+        if (r < 0)
+        {
+            if (errno == EINTR) continue;
+            break;
+        }
+        if (bus_idx >= 0 && pfds[bus_idx].revents)
+            drain_bus();
+        else if (r == 0 && bus_idx >= 0 && bus_to != UINT64_MAX && monotonic_usec() >= bus_to)
+            drain_bus();
+        if (pfds[0].revents & (POLLIN | POLLHUP | POLLERR))
+        {
+            if (!serve_datagram( fd, buf )) break;
+            idle_deadline = monotonic_usec() + CONN_IDLE_USEC;
+        }
+        else if (monotonic_usec() >= idle_deadline)
+            break;
+    }
 }
 
 #ifdef WEX_ACCOUNTSD_LAB_TEST
@@ -1199,15 +1483,63 @@ int main( int argc, char **argv )
     if (sd_listen_fds( 0 ) == 1) listener = SD_LISTEN_FDS_START;
     else { logf_( "no socket from systemd" ); return 1; }
     if (listener < 0) { logf_( "cannot listen: %s", strerror( errno ) ); return 1; }
-    for (;;)
     {
-        struct pollfd pfd = { listener, POLLIN, 0 };
-        int fd, r = poll( &pfd, 1, (test_mode || no_idle_exit) ? -1 : 60000 );
+        struct sigaction sa;
 
-        if (r == 0) return 0;   /* idle: socket activation starts us again */
-        if (r < 0) { if (errno == EINTR) continue; return 1; }
-        if ((fd = accept4( listener, NULL, NULL, SOCK_CLOEXEC )) < 0) continue;
-        serve_connection( fd );
-        close( fd );
+        memset( &sa, 0, sizeof(sa) );
+        sa.sa_handler = on_stop_signal;
+        sigemptyset( &sa.sa_mask );
+        sigaction( SIGTERM, &sa, NULL );
+        sigaction( SIGINT, &sa, NULL );
     }
+    while (!stop_requested)
+    {
+        struct pollfd pfds[2];
+        nfds_t nfds = 1;
+        uint64_t bus_to = UINT64_MAX, idle_to = UINT64_MAX;
+        int has_idle = 0, bus_idx = -1, fd, r;
+
+        drain_bus();
+        if (stop_requested) break;
+        pfds[0].fd = listener;
+        pfds[0].events = POLLIN;
+        pfds[0].revents = 0;
+        if (bus && pending_deletes)
+        {
+            int bfd = sd_bus_get_fd( bus ), bev = sd_bus_get_events( bus );
+            if (bfd >= 0 && bev >= 0)
+            {
+                bus_idx = (int)nfds;
+                pfds[nfds].fd = bfd;
+                pfds[nfds].events = (short)bev;
+                pfds[nfds].revents = 0;
+                nfds++;
+                if (sd_bus_get_timeout( bus, &bus_to ) < 0) bus_to = UINT64_MAX;
+            }
+        }
+        else if (!test_mode && !no_idle_exit)
+        {
+            idle_to = monotonic_usec() + 60000ULL * 1000ULL;
+            has_idle = 1;
+        }
+        r = poll( pfds, nfds, bus_poll_timeout_ms( idle_to, has_idle, bus_to, bus_to != UINT64_MAX ) );
+        if (r == 0)
+        {
+            if (bus_idx >= 0) { drain_bus(); continue; }
+            break;   /* idle: socket activation starts us again */
+        }
+        if (r < 0) { if (errno == EINTR) continue; close( listener ); abort_pending_deletes( "poll error" ); drop_bus(); return 1; }
+        if (bus_idx >= 0 && pfds[bus_idx].revents) drain_bus();
+        if (pfds[0].revents & POLLIN)
+        {
+            if ((fd = accept4( listener, NULL, NULL, SOCK_CLOEXEC )) < 0) continue;
+            serve_connection( fd );
+            close( fd );
+        }
+    }
+    close( listener );
+    if (bus && pending_deletes) drain_bus();
+    if (pending_deletes) abort_pending_deletes( "service stopping; AccountsService continues the deletion" );
+    drop_bus();
+    return 0;
 }

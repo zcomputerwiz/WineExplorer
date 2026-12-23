@@ -27,6 +27,7 @@ failures = 0
 WEXA_MAGIC = 0x41584557
 (LIST, GET, ADMINS, CREATE, DELETE, RENAME, FULLNAME, LOCKED, TYPE, PASSWORD, SYNC) = range(1, 12)
 (OK, DENIED, NOT_FOUND, EXISTS, BAD_ARG, LOGGED_IN, BUSY, UNAVAILABLE, LAST_ADMIN, BAD_REQUEST) = range(10)
+DELETE_PENDING = 12
 NONE, USER, ELEVATED = 0, 1, 2
 HASH = '$6$saltsalt$' + 'A' * 86
 HASH2 = '$6$rounds=5000$pepper$' + 'B' * 86
@@ -614,6 +615,108 @@ def tests_blank(binary, tmp):
         rig.close()
 
 
+def tests_async_delete(binary, tmp):
+    """C2: DeleteUser with remove_files=1 waits ~8 s, returns WEXA_DELETE_PENDING if still running,
+    serves other requests meanwhile, refuses a duplicate delete, logs late errors, syncs on late reply,
+    and exits cleanly if stopped while one is pending."""
+    d = os.path.join(tmp, 'async_del')
+    os.makedirs(d)
+    os.chmod(d, 0o755)
+    rig = Rig(binary, d)
+    try:
+        rig.start_helper()
+        c = rig.connect()
+        check(c.req(frame(CREATE, s('slow1') + s('Slow One') + u(0) + s(HASH)))[0] == OK,
+              'C2: created slow1 for delayed delete with files')
+        open(rig.log + '.slowdel', 'w').close()
+
+        # 1. delayed success (~12 s fake, helper returns DELETE_PENDING after ~8 s)
+        syncs_before = sum(1 for x in rig.calls() if x['op'] == 'StartUnit' and x['unit'] == 'wex-accounts-sync.service')
+        t0 = time.time()
+        r = c.req(frame(DELETE, s('slow1') + u(1)))
+        took = time.time() - t0
+        check(r is not None and r[0] == DELETE_PENDING and 6.5 <= took <= 10.5,
+              'C2: delete with files returns DELETE_PENDING after ~8 s (%.1f s, status %s)' % (took, r and r[0]))
+
+        # 2. another request served right away while the delete runs
+        t1 = time.time()
+        r_list = c.req(frame(LIST, verdict=USER))
+        list_took = time.time() - t1
+        check(r_list is not None and r_list[0] == OK and list_took < 2.0,
+              'C2: LIST served promptly while delete is pending (%.2f s)' % list_took)
+
+        # 3. second deletion of the same account refused with BUSY (both with and without files)
+        r_dup = c.req(frame(DELETE, s('slow1') + u(1)))
+        check(r_dup is not None and r_dup[0] == BUSY,
+              'C2: second delete with files of same account refused (status %s)' % (r_dup and r_dup[0]))
+        r_dup0 = c.req(frame(DELETE, s('slow1')))
+        check(r_dup0 is not None and r_dup0[0] == BUSY,
+              'C2: second delete without files of same account refused while pending (status %s)' % (r_dup0 and r_dup0[0]))
+
+        # 4. wait for the 12 s delete to finish, verify late success and sync_after_change
+        deadline = time.time() + 10
+        while time.time() < deadline:
+            if any(x['op'] == 'DeleteUserDone' and x['ok'] is True for x in rig.calls()):
+                break
+            time.sleep(0.25)
+        time.sleep(1.5)
+        check(c.req(frame(GET, s('slow1'), verdict=USER))[0] == NOT_FOUND,
+              'C2: slow1 is gone after late success')
+        syncs_after = sum(1 for x in rig.calls() if x['op'] == 'StartUnit' and x['unit'] == 'wex-accounts-sync.service')
+        check(syncs_after == syncs_before + 1,
+              'C2: sync_after_change ran after late success (%d -> %d)' % (syncs_before, syncs_after))
+
+        # 5. delayed error is logged to the journal and sync_after_change still runs
+        check(c.req(frame(CREATE, s('slow2') + s('Slow Two') + u(0) + s(HASH)))[0] == OK,
+              'C2: created slow2 for delayed failing delete')
+        open(rig.log + '.faildel', 'w').close()
+        syncs_before = sum(1 for x in rig.calls() if x['op'] == 'StartUnit' and x['unit'] == 'wex-accounts-sync.service')
+        done_before = sum(1 for x in rig.calls() if x['op'] == 'DeleteUserDone')
+        r = c.req(frame(DELETE, s('slow2') + u(1)))
+        check(r is not None and r[0] == DELETE_PENDING,
+              'C2: slow2 delete returns DELETE_PENDING (status %s)' % (r and r[0]))
+        deadline = time.time() + 10
+        while time.time() < deadline:
+            if sum(1 for x in rig.calls() if x['op'] == 'DeleteUserDone') > done_before:
+                break
+            time.sleep(0.25)
+        time.sleep(1.5)
+        # issue a read to ensure drain_bus runs before checking log/sync
+        c.req(frame(GET, s('alice'), verdict=USER))
+        syncs_after = sum(1 for x in rig.calls() if x['op'] == 'StartUnit' and x['unit'] == 'wex-accounts-sync.service')
+        check(syncs_after == syncs_before + 1,
+              'C2: sync_after_change ran after late error (%d -> %d)' % (syncs_before, syncs_after))
+        c.close()
+        rig.stop_helper()
+        with open(rig.helper_log, errors='replace') as f:
+            log_text = f.read()
+        check("deferred delete of user 'slow2'" in log_text and 'failed' in log_text,
+              'C2: late delete error is written to the helper log')
+
+        # 6. clean service stop while a deferred delete is running
+        os.unlink(rig.log + '.faildel')
+        rig.start_helper()
+        c = rig.connect()
+        check(c.req(frame(CREATE, s('slow3') + s('Slow Three') + u(0) + s(HASH)))[0] == OK,
+              'C2: created slow3 for stop-while-pending')
+        r = c.req(frame(DELETE, s('slow3') + u(1)))
+        check(r is not None and r[0] == DELETE_PENDING,
+              'C2: slow3 delete returns DELETE_PENDING before stop')
+        c.close()
+        rig.helper.terminate()
+        rc = rig.helper.wait(timeout=5)
+        rig.helper = None
+        if os.path.exists(rig.sock):
+            os.unlink(rig.sock)
+        with open(rig.helper_log, errors='replace') as f:
+            log_text = f.read()
+        check(rc == 0 and 'service stopping' in log_text,
+              'C2: helper exits cleanly (rc=%d) while delete is pending' % rc)
+        os.unlink(rig.log + '.slowdel')
+    finally:
+        rig.close()
+
+
 def main():
     binary = sys.argv[1] if len(sys.argv) > 1 else None
     tmp = tempfile.mkdtemp(prefix='accountsd-')
@@ -635,6 +738,7 @@ def main():
         tests_peer(rig, binary)
         tests_findings(binary, tmp)
         tests_blank(binary, tmp)
+        tests_async_delete(binary, tmp)
     finally:
         rig.close()
     print('%d failure(s)' % failures if failures else 'accountsd=PASS')

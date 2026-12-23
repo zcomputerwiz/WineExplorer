@@ -165,6 +165,7 @@ STRINGTABLE
     IDS_MSG_NOT_A_PICTURE "%s cannot be read as a picture."
     IDS_MSG_FAILED "The change could not be made.\n\n%s"
     IDS_MSG_NO_ACCOUNTS "The accounts of this computer cannot be shown.\n\n%s"
+    IDS_MSG_DEL_PENDING "%s's account is being deleted. Removing its files can take a while."
 
     IDS_ERR_EXISTS "An account or a group with this logon name already exists. Type a different one."
     IDS_ERR_BAD_NAME "The name cannot be used. A name has no colon and no comma; a logon name has small letters, digits, - and _ only, and is not one that the system uses itself."

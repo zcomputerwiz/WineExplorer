@@ -434,6 +434,11 @@ void netcon_error_text(DWORD err, DWORD reason, const char *message, WCHAR *text
         lstrcpynW(text, L"Changing network connections needs the permission of an administrator, and it was not given.", count);
         return;
     case ERROR_NOT_SUPPORTED:
+        if (message && message[0])
+        {
+            from_utf8(message, text, count);
+            return;
+        }
         lstrcpynW(text, L"NetworkManager, the service that looks after the network, does not run on this computer.", count);
         return;
     case ERROR_NOT_FOUND:
@@ -639,15 +644,17 @@ int net_backend_scan_wireless(WLAN_NETWORK_ENTRY *entries, int max_entries)
     return n;
 }
 
-/* Joins a network and waits for the result; error gets the reason in plain words when it fails. */
-BOOL net_backend_connect_wireless(HWND owner, const WCHAR *ssid, const WCHAR *passphrase, WCHAR *error, int count)
+/* Joins a network and waits for the result; error gets the reason in plain words when it fails,
+ * and reason (may be NULL) receives WEX_NET_FAIL_*. */
+BOOL net_backend_connect_wireless(HWND owner, const WCHAR *ssid, const WCHAR *passphrase, DWORD *reason, WCHAR *error, int count)
 {
     char a_ssid[MAX_SSID_LEN * 4] = "", a_pwd[256] = "", message[512];
+    DWORD err, join_reason = WEX_NET_FAIL_OTHER;
     BOOL sae = FALSE;
-    DWORD err, reason;
     int i;
 
     error[0] = 0;
+    if (reason) *reason = WEX_NET_FAIL_OTHER;
     if (!WideCharToMultiByte(CP_UTF8, 0, ssid, -1, a_ssid, sizeof(a_ssid), NULL, NULL))
     {
         lstrcpynW(error, L"The wireless network name is too long.", count);
@@ -661,10 +668,11 @@ BOOL net_backend_connect_wireless(HWND owner, const WCHAR *ssid, const WCHAR *pa
     }
     for (i = 0; i < g_sae_count; i++) if (!strcmp(g_sae_only[i], a_ssid)) sae = TRUE;
 
-    err = WexNetJoinWifi(owner, a_ssid, a_pwd, sae, &reason, message, sizeof(message));
+    err = WexNetJoinWifi(owner, a_ssid, a_pwd, sae, &join_reason, message, sizeof(message));
     SecureZeroMemory(a_pwd, sizeof(a_pwd));
     TRACE("Connecting to Wi-Fi SSID %s: %lu\n", debugstr_a(a_ssid), err);
-    if (err) netcon_error_text(err, reason, message, error, count);
+    if (reason) *reason = err ? join_reason : 0;
+    if (err) netcon_error_text(err, join_reason, message, error, count);
     return !err;
 }
 

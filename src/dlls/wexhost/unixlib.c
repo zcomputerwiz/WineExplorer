@@ -1671,12 +1671,17 @@ static BOOL nm_first_wifi( char *path, size_t size )
     return FALSE;
 }
 
+struct saved_ssid { unsigned char bytes[64]; int len; };
+static void collect_wifi_ssids( struct saved_ssid **list_out, DWORD *count_out );
+static BOOL has_saved_ssid( const struct saved_ssid *list, DWORD count, const char *ssid, size_t slen );
 static BOOL find_wifi_profile( const char *ssid, char *out, size_t size );
 
 static NTSTATUS net_scan_wifi( void *args )
 {
     struct net_scan_wifi_params *params = args;
     WEX_WIFI_AP *out = (WEX_WIFI_AP *)(ULONG_PTR)params->buffer;
+    struct saved_ssid *saved_list = NULL;
+    DWORD saved_count = 0;
     char dev[128], active[128] = "";
     DBusMessage *msg, *reply;
     DBusMessageIter it, arr, opts;
@@ -1704,6 +1709,8 @@ static NTSTATUS net_scan_wifi( void *args )
     params->err = call_system( msg, &reply );
     p_dbus_message_unref( msg );
     if (params->err) return STATUS_SUCCESS;
+
+    collect_wifi_ssids( &saved_list, &saved_count );
 
     if (p_dbus_message_iter_init( reply, &it ) && p_dbus_message_iter_get_arg_type( &it ) == DBUS_TYPE_ARRAY)
     {
@@ -1738,13 +1745,11 @@ static NTSTATUS net_scan_wifi( void *args )
             out[n].secured = out[n].security[0] != 0;
             out[n].sae_only = (rsn & SEC_SAE) && !(rsn & SEC_PSK);
             out[n].connected = !strcmp( path, active );
-            {
-                char saved[128];
-                out[n].saved = find_wifi_profile( ssid, saved, sizeof(saved) );
-            }
+            out[n].saved = has_saved_ssid( saved_list, saved_count, ssid, strlen( ssid ) );
             n++;
         }
     }
+    free( saved_list );
     p_dbus_message_unref( reply );
     params->count = n;
     return STATUS_SUCCESS;
@@ -1852,34 +1857,6 @@ static BOOL valid_wifi_credentials( const char *ssid, const char *passphrase, BO
         return FALSE;
     }
     return TRUE;
-}
-
-/* Connect to a network without waiting for the result (net_join_wifi waits). */
-static NTSTATUS net_connect_wifi( void *args )
-{
-    struct net_connect_wifi_params *params = args;
-    char dev[128];
-    DBusMessage *msg;
-
-    params->ssid[sizeof(params->ssid) - 1] = 0;
-    params->passphrase[sizeof(params->passphrase) - 1] = 0;
-    if (!load_dbus() || !nm_first_wifi( dev, sizeof(dev) ))
-        params->err = ERROR_NOT_SUPPORTED;
-    else if (!valid_utf8( params->ssid ) || !valid_utf8( params->passphrase ) ||
-             !valid_wifi_credentials( params->ssid, params->passphrase, params->sae, NULL, 0 ))
-        params->err = ERROR_INVALID_PARAMETER;
-    else
-    {
-        msg = wifi_message( dev, params->ssid, params->passphrase, params->sae );
-        if (!msg) params->err = ERROR_NOT_ENOUGH_MEMORY;
-        else
-        {
-            params->err = call_system( msg, NULL );
-            p_dbus_message_unref( msg );
-        }
-    }
-    explicit_bzero( params->passphrase, sizeof(params->passphrase) );
-    return STATUS_SUCCESS;
 }
 
 static BOOL nm_primary_path( char *path, size_t size )
@@ -2247,11 +2224,83 @@ static DWORD profile_type( DBusMessage *settings, const char *path )
     return flags & NM_FLAGS_NOT_A_PERSONS ? 0 : WEX_NET_BRIDGE;
 }
 
+/* Reads the SSID bytes of a client (non-AP) 802-11-wireless profile. */
+static BOOL match_wifi_profile_ssid( DBusMessage *settings, const unsigned char **ssid_out, int *len_out )
+{
+    DBusMessageIter value, bytes;
+    char type[64], mode[32];
+
+    if (!setting_string( settings, "connection", "type", type, sizeof(type) ) || strcmp( type, "802-11-wireless" ))
+        return FALSE;
+    if (setting_string( settings, "802-11-wireless", "mode", mode, sizeof(mode) ) && !strcmp( mode, "ap" ))
+        return FALSE;
+    if (!setting_find( settings, "802-11-wireless", "ssid", &value ) ||
+        p_dbus_message_iter_get_arg_type( &value ) != DBUS_TYPE_ARRAY)
+        return FALSE;
+    p_dbus_message_iter_recurse( &value, &bytes );
+    if (p_dbus_message_iter_get_arg_type( &bytes ) != DBUS_TYPE_BYTE) return FALSE;
+    *ssid_out = NULL;
+    *len_out = 0;
+    p_dbus_message_iter_get_fixed_array( &bytes, ssid_out, len_out );
+    return *len_out > 0;
+}
+
+static BOOL has_saved_ssid( const struct saved_ssid *list, DWORD count, const char *ssid, size_t slen )
+{
+    DWORD i;
+
+    for (i = 0; i < count; i++)
+        if ((size_t)list[i].len == slen && !memcmp( list[i].bytes, ssid, slen )) return TRUE;
+    return FALSE;
+}
+
+static void collect_wifi_ssids( struct saved_ssid **list_out, DWORD *count_out )
+{
+    struct saved_ssid *items = NULL;
+    DWORD count = 0, cap = 0;
+    DBusMessage *list, *settings;
+    DBusMessageIter it, arr;
+
+    *list_out = NULL;
+    *count_out = 0;
+    if (!(list = nm_reply( NM_SETTINGS_PATH, NM_SETTINGS, "ListConnections" ))) return;
+    if (p_dbus_message_iter_init( list, &it ) && p_dbus_message_iter_get_arg_type( &it ) == DBUS_TYPE_ARRAY)
+        for (p_dbus_message_iter_recurse( &it, &arr ); p_dbus_message_iter_get_arg_type( &arr ) == DBUS_TYPE_OBJECT_PATH;
+             p_dbus_message_iter_next( &arr ))
+        {
+            const unsigned char *b = NULL;
+            const char *path;
+            int n = 0;
+
+            p_dbus_message_iter_get_basic( &arr, &path );
+            if (!(settings = nm_reply( path, NM_CONN, "GetSettings" ))) continue;
+            if (match_wifi_profile_ssid( settings, &b, &n ) && n <= (int)sizeof(items[0].bytes) &&
+                !has_saved_ssid( items, count, (const char *)b, (size_t)n ) && count < 4096)
+            {
+                if (count == cap)
+                {
+                    DWORD next_cap = cap ? cap * 2 : 16;
+                    struct saved_ssid *grown = realloc( items, next_cap * sizeof(*items) );
+                    if (!grown) { p_dbus_message_unref( settings ); break; }
+                    items = grown;
+                    cap = next_cap;
+                }
+                memcpy( items[count].bytes, b, (size_t)n );
+                items[count].len = n;
+                count++;
+            }
+            p_dbus_message_unref( settings );
+        }
+    p_dbus_message_unref( list );
+    *list_out = items;
+    *count_out = count;
+}
+
 static BOOL find_wifi_profile( const char *ssid, char *out, size_t size )
 {
     size_t slen = strlen( ssid );
     DBusMessage *list, *settings;
-    DBusMessageIter it, arr, value, bytes;
+    DBusMessageIter it, arr, value;
     dbus_uint64_t best = 0, stamp;
 
     out[0] = 0;
@@ -2262,32 +2311,20 @@ static BOOL find_wifi_profile( const char *ssid, char *out, size_t size )
         {
             const unsigned char *b = NULL;
             const char *path;
-            char type[64];
             int n = 0;
 
             p_dbus_message_iter_get_basic( &arr, &path );
             if (!(settings = nm_reply( path, NM_CONN, "GetSettings" ))) continue;
-            if (setting_string( settings, "connection", "type", type, sizeof(type) ) &&
-                !strcmp( type, "802-11-wireless" ) &&
-                setting_find( settings, "802-11-wireless", "ssid", &value ) &&
-                p_dbus_message_iter_get_arg_type( &value ) == DBUS_TYPE_ARRAY)
+            if (match_wifi_profile_ssid( settings, &b, &n ) && (size_t)n == slen && !memcmp( b, ssid, slen ))
             {
-                p_dbus_message_iter_recurse( &value, &bytes );
-                if (p_dbus_message_iter_get_arg_type( &bytes ) == DBUS_TYPE_BYTE)
+                stamp = 0;
+                if (setting_find( settings, "connection", "timestamp", &value ) &&
+                    p_dbus_message_iter_get_arg_type( &value ) == DBUS_TYPE_UINT64)
+                    p_dbus_message_iter_get_basic( &value, &stamp );
+                if (!out[0] || stamp > best)
                 {
-                    p_dbus_message_iter_get_fixed_array( &bytes, &b, &n );
-                    if ((size_t)n == slen && !memcmp( b, ssid, slen ))
-                    {
-                        stamp = 0;
-                        if (setting_find( settings, "connection", "timestamp", &value ) &&
-                            p_dbus_message_iter_get_arg_type( &value ) == DBUS_TYPE_UINT64)
-                            p_dbus_message_iter_get_basic( &value, &stamp );
-                        if (!out[0] || stamp > best)
-                        {
-                            snprintf( out, size, "%s", path );
-                            best = stamp;
-                        }
-                    }
+                    snprintf( out, size, "%s", path );
+                    best = stamp;
                 }
             }
             p_dbus_message_unref( settings );
@@ -2881,8 +2918,9 @@ struct nm_change
 {
     const WEX_NET_IP *ip4, *ip6;
     const char *id;
-    const char *psk;
-    BOOL sae;
+    const char *psk;                /* non-NULL: replace 802-11-wireless-security key fields */
+    const char *key_mgmt;           /* when psk != NULL: value to write, or NULL to omit */
+    const dbus_uint32_t *psk_flags; /* when psk != NULL: value to write, or NULL to omit */
 };
 
 /* Is this key given anew? NetworkManager's settings have the addresses and routes twice, in an old and a new form, and
@@ -2897,7 +2935,7 @@ static BOOL is_replaced( const struct nm_change *change, const char *section, co
 
     if (change->id && !strcmp( section, "connection" )) return !strcmp( key, "id" );
     if (change->psk && !strcmp( section, "802-11-wireless-security" ))
-        return !strcmp( key, "key-mgmt" ) || !strcmp( key, "psk" );
+        return !strcmp( key, "key-mgmt" ) || !strcmp( key, "psk" ) || !strcmp( key, "psk-flags" );
     if (!ip4 && !ip6) return FALSE;
     for (i = 0; i < ARRAYSIZE(ip_keys); i++) if (!strcmp( key, ip_keys[i] )) return TRUE;
     if (ip4 && !strcmp( key, "route-metric" )) return change->ip4->gateways[0] != 0 || change->ip4->method == WEX_NET_IP_DISABLED;
@@ -2926,8 +2964,9 @@ static void append_section( DBusMessageIter *conn, const char *name, DBusMessage
     if (change->id && !strcmp( name, "connection" )) append_str_var( &dict, "id", change->id );
     if (change->psk && !strcmp( name, "802-11-wireless-security" ))
     {
-        append_str_var( &dict, "key-mgmt", change->sae ? "sae" : "wpa-psk" );
+        if (change->key_mgmt) append_str_var( &dict, "key-mgmt", change->key_mgmt );
         append_str_var( &dict, "psk", change->psk );
+        if (change->psk_flags) append_basic_var( &dict, "psk-flags", DBUS_TYPE_UINT32, "u", change->psk_flags );
     }
     if (change->ip4 && !strcmp( name, "ipv4" )) append_ip4( &dict, change->ip4, old );
     if (change->ip6 && !strcmp( name, "ipv6" )) append_ip6( &dict, change->ip6 );
@@ -3436,12 +3475,85 @@ static NTSTATUS net_rename( void *args )
     return STATUS_SUCCESS;
 }
 
+struct wifi_sec_backup
+{
+    BOOL has_key_mgmt;
+    char key_mgmt[64];
+    BOOL has_psk_flags;
+    dbus_uint32_t psk_flags;
+    BOOL has_psk;
+    char psk[128];
+};
+
+/* Checks that a saved profile may receive a plain PSK/SAE key (key-mgmt is wpa-psk, sae, or missing)
+ * and reads its current key via GetSecrets so it can be restored in memory on any failed join. */
+static DWORD check_and_backup_wifi_sec( const char *path, struct wifi_sec_backup *backup, char *message, size_t size )
+{
+    DBusMessage *settings, *msg, *secrets = NULL;
+    DBusMessageIter value;
+    const char *sec_name = "802-11-wireless-security";
+
+    memset( backup, 0, sizeof(*backup) );
+    if (!(settings = nm_reply( path, NM_CONN, "GetSettings" ))) return ERROR_NOT_FOUND;
+    if (setting_find( settings, sec_name, "key-mgmt", &value ) &&
+        p_dbus_message_iter_get_arg_type( &value ) == DBUS_TYPE_STRING)
+    {
+        const char *km = NULL;
+        p_dbus_message_iter_get_basic( &value, &km );
+        if (km && km[0])
+        {
+            if (strcmp( km, "wpa-psk" ) && strcmp( km, "sae" ))
+            {
+                snprintf( message, size, "This saved wireless profile does not use a network key (key management: %s).", km );
+                p_dbus_message_unref( settings );
+                return ERROR_NOT_SUPPORTED;
+            }
+            snprintf( backup->key_mgmt, sizeof(backup->key_mgmt), "%s", km );
+            backup->has_key_mgmt = TRUE;
+        }
+    }
+    if (setting_find( settings, sec_name, "psk-flags", &value ) &&
+        p_dbus_message_iter_get_arg_type( &value ) == DBUS_TYPE_UINT32)
+    {
+        p_dbus_message_iter_get_basic( &value, &backup->psk_flags );
+        backup->has_psk_flags = TRUE;
+    }
+    p_dbus_message_unref( settings );
+
+    if ((msg = p_dbus_message_new_method_call( NM_DEST, path, NM_CONN, "GetSecrets" )))
+    {
+        p_dbus_message_append_args( msg, DBUS_TYPE_STRING, &sec_name, DBUS_TYPE_INVALID );
+        if (call_system( msg, &secrets )) secrets = NULL;
+        p_dbus_message_unref( msg );
+    }
+    if (secrets)
+    {
+        if (setting_find( secrets, sec_name, "psk", &value ) &&
+            p_dbus_message_iter_get_arg_type( &value ) == DBUS_TYPE_STRING)
+        {
+            const char *s = NULL;
+            size_t slen;
+            p_dbus_message_iter_get_basic( &value, &s );
+            if (s && s[0] && (slen = strlen( s )) < sizeof(backup->psk))
+            {
+                memcpy( backup->psk, s, slen + 1 );
+                backup->has_psk = TRUE;
+            }
+        }
+        p_dbus_message_unref( secrets );
+    }
+    return ERROR_SUCCESS;
+}
+
 static NTSTATUS net_join_wifi( void *args )
 {
     struct net_join_wifi_params *params = args;
+    struct wifi_sec_backup backup;
     char dev[128], saved[128] = "", profile[128] = "";
+    BOOL updated = FALSE;
     DBusMessage *msg;
 
+    memset( &backup, 0, sizeof(backup) );
     params->ssid[sizeof(params->ssid) - 1] = 0;
     params->passphrase[sizeof(params->passphrase) - 1] = 0;
     params->message[0] = 0;
@@ -3456,8 +3568,15 @@ static NTSTATUS net_join_wifi( void *args )
         params->err = ERROR_SUCCESS;
         if (params->passphrase[0])
         {
-            struct nm_change change = { NULL, NULL, NULL, params->passphrase, params->sae };
-            params->err = update_profile( saved, &change, params->message, sizeof(params->message) );
+            params->err = check_and_backup_wifi_sec( saved, &backup, params->message, sizeof(params->message) );
+            if (!params->err)
+            {
+                dbus_uint32_t psk_flags = 0;
+                struct nm_change change = { NULL, NULL, NULL, params->passphrase,
+                                            params->sae ? "sae" : "wpa-psk", &psk_flags };
+                params->err = update_profile( saved, &change, params->message, sizeof(params->message) );
+                updated = !params->err;
+            }
         }
         if (!params->err)
         {
@@ -3471,6 +3590,18 @@ static NTSTATUS net_join_wifi( void *args )
                                             DBUS_TYPE_OBJECT_PATH, &none, DBUS_TYPE_INVALID );
                 params->err = activate_and_wait( msg, dev, NULL, 0, &params->reason, params->message, sizeof(params->message) );
                 p_dbus_message_unref( msg );
+            }
+            if (params->err && updated && backup.has_psk)
+            {
+                struct nm_change restore = {
+                    NULL, NULL, NULL,
+                    backup.psk,
+                    backup.has_key_mgmt ? backup.key_mgmt : NULL,
+                    backup.has_psk_flags ? &backup.psk_flags : NULL
+                };
+                char restore_msg[512];
+                DWORD restore_err = update_profile( saved, &restore, restore_msg, sizeof(restore_msg) );
+                if (restore_err) WARN( "could not restore previous Wi-Fi key: %lu\n", restore_err );
             }
         }
     }
@@ -3486,6 +3617,7 @@ static NTSTATUS net_join_wifi( void *args )
             if (params->err && profile[0]) nm_call_path( profile, NM_CONN, "Delete" );
         }
     }
+    explicit_bzero( &backup, sizeof(backup) );
     explicit_bzero( params->passphrase, sizeof(params->passphrase) );
     return STATUS_SUCCESS;
 }
@@ -4088,7 +4220,6 @@ STUB( appsvc_start, struct appsvc_start_params )
 STUB( user_get, struct user_get_params )
 STUB( net_get_status, struct net_get_status_params )
 STUB( net_scan_wifi, struct net_scan_wifi_params )
-STUB( net_connect_wifi, struct net_connect_wifi_params )
 STUB( net_disconnect, struct net_disconnect_params )
 STUB( net_enable, struct net_enable_params )
 STUB( net_list, struct net_list_params )
