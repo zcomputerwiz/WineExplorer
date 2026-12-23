@@ -224,6 +224,18 @@ ensure_machine_prefix_links()
 
 ensure_common_shell_dirs()
 {
+    # Every user may add to ProgramData (BWO-2). The folders in it that everybody trusts are made below, once; but an
+    # administrator may have deleted one, and then the next user could take its name.
+    local d
+    for d in ProgramData ProgramData/Microsoft ProgramData/WineExplorer; do
+        d="$MACHINE_ROOT/drive_c/$d"
+        [ ! -L "$d" ] || die "$d is a symbolic link; every program trusts what is in it. Remove it and run the setup again"
+        [ -d "$d" ] && [ -n "$(find "$MACHINE_ROOT/drive_c/ProgramData" -maxdepth 0 -perm -002)" ] || continue
+        case "$(stat -c %U -- "$d")" in
+            root|"${WEX_ADMINS_USER:-wexadmins}"|"$S0_WINE_ACCOUNT") ;;
+            *) die "$d belongs to $(stat -c %U -- "$d"), and every program trusts what is in it. Look at it, move it away and run the setup again" ;;
+        esac
+    done
     mkdir -p "$MACHINE_ROOT/drive_c/ProgramData/Microsoft/Windows/Start Menu/Programs/StartUp"
     mkdir -p "$MACHINE_ROOT/drive_c/ProgramData/Microsoft/Windows/Start Menu/Programs/Administrative Tools"
     mkdir -p "$MACHINE_ROOT/drive_c/ProgramData/Microsoft/Windows/Templates"
@@ -515,10 +527,17 @@ fi
 # only warns.
 # The shared document folders (Shared Documents, Music, Video and Pictures of Windows XP) are every user's to
 # write, and a user's files there are that user's to delete: world-writable with the sticky bit, like /tmp.
+# C:\ProgramData is open in the same way, as on Windows (BWO-2): every user's programs may add files and folders, and
+# only their maker or an elevated program removes them. The server makes an elevated program's folders in it alike, unless
+# they get a descriptor. So what everybody trusts there lies in a folder that is made here, before any user can take
+# its name, and that is closed: Microsoft and WineExplorer (ensure_common_shell_dirs).
 # C:\users\Public itself and the common desktop and favourites stay machine state, as on XP, where only
 # administrators change what every user sees. The folders' XP names are set here (desktop.ini, created only where none
 # exists, never through a link), because a user's shell cannot be relied on to write them at first logon (they are
 # shell32 strings; the shell looks for the same value and leaves an existing one alone).
+# Below drive_c everything belongs to admins_user, the account of what elevated programs make (BXSRV-25): so an elevated
+# program may set the times of what setup made, and clean the shared folders. What it made itself, or locked, keeps its
+# mode; what a user made in a folder open to users stays that user's.
 # user.reg is session 0's own HKCU (the system account's settings, such as its Windows version): session 0 runs as
 # the system group and saves it like the machine hives. Read-only, the server dropped every change at the next
 # save (B19).
@@ -530,24 +549,49 @@ fi
 # then trust what somebody else wrote and knows (the key of its stored descriptors; readable, it is refused).
 [ "$(cat /proc/sys/fs/protected_hardlinks 2>/dev/null || echo 1)" = 1 ] ||
     echo "Warning: fs.protected_hardlinks is off; users can plant links to any file in the shared folders" >&2
+ADMINS_USER=
+if [ "${WEX_SYSRUN_ENABLE:-1}" != 0 ]; then
+    # The account of what elevated programs make in the machine root. Nobody logs on as it and it is in no group
+    # but its own; it must be in /etc/passwd itself (the launcher and the servers read no other source).
+    ADMINS_USER="${WEX_ADMINS_USER:-wexadmins}"
+    case "$ADMINS_USER" in ''|root|*[!A-Za-z0-9_.-]*|-*) die "invalid account name for elevated programs' files: $ADMINS_USER" ;; esac
+    if ! grep -q "^${ADMINS_USER//./\\.}:" /etc/passwd; then
+        echo "Creating system account $ADMINS_USER..."
+        useradd --system --user-group --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin "$ADMINS_USER"
+    fi
+    admins_uid="$(awk -F: -v name="$ADMINS_USER" '$1 == name { print $3; exit }' /etc/passwd)"
+    [ -n "$admins_uid" ] && [ "$admins_uid" != 0 ] || die "the account $ADMINS_USER is not usable"
+    # an account of that name that was there before may be a person's
+    case "$(awk -F: -v name="$ADMINS_USER" '$1 == name { print $7; exit }' /etc/passwd)" in
+        */nologin|*/false) ;;
+        *) die "the account $ADMINS_USER has a login shell: it is somebody's account, not the system's" ;;
+    esac
+    uid_min="$(awk '$1 == "UID_MIN" { print $2; exit }' /etc/login.defs 2>/dev/null)"
+    [ "$admins_uid" -lt "${uid_min:-1000}" ] || die "the account $ADMINS_USER ($admins_uid) is not a system account"
+    [ "$(awk -F: -v uid="$admins_uid" '$3 == uid' /etc/passwd | wc -l)" = 1 ] ||
+        die "another account has the user id of $ADMINS_USER ($admins_uid)"
+fi
 echo "Applying permissions and default ACLs to machine root (root:$MACHINE_GROUP, mode 2775, default ACL g:$MACHINE_GROUP:rwX)..."
-python3 -I - "$MACHINE_ROOT" "$MACHINE_GROUP" "${WEX_SESSION0_USER:-wexsys}" <<'FIXPERMS' || die "the permissions of the machine root were not set"
+python3 -I - "$MACHINE_ROOT" "$MACHINE_GROUP" "${WEX_SESSION0_USER:-wexsys}" "$ADMINS_USER" <<'FIXPERMS' || die "the permissions of the machine root were not set"
 import ctypes, errno, grp, os, pwd, stat, struct, sys
 
-root, group, session0 = sys.argv[1], sys.argv[2], sys.argv[3]
+root, group, session0, admins = sys.argv[1:5]
 GID = grp.getgrnam(group).gr_gid
 try:
     S0UID = pwd.getpwnam(session0).pw_uid
 except KeyError:
     S0UID = 0       # the first setup: the account comes later, and there are no such files yet
+ADMINS = pwd.getpwnam(admins).pw_uid if admins else 0
 HIVES = ('system.reg', 'userdef.reg', 'user.reg')
 TREES = ('drive_c', 'pe_section_cache')
 SHARED = {'drive_c/users/Public/' + name: rid for name, rid in
           (('Documents', 21785), ('Music', 29059), ('Videos', 29060), ('Pictures', 29061))}
+OPEN = set(SHARED) | {'drive_c/ProgramData'}     # every user adds, only an entry's owner removes: 1777
 ACCESS, DEFAULT = 'system.posix_acl_access', 'system.posix_acl_default'
 UNDEFINED = 0xFFFFFFFF
 acl_ok = True
 inside = {}
+outside = set()     # files that had a name outside before anything was changed: every name inside goes, not only the first
 libc = ctypes.CDLL(None, use_errno=True)
 
 
@@ -598,6 +642,25 @@ def set_acl(path, data, name=ACCESS):
         print('Warning: the file system of the machine root has no POSIX ACLs', file=sys.stderr)
 
 
+def in_tree(st, dirfd, name, rel):
+    """What the pass does with a thing below drive_c (docs/ELEVATED_FILE_OWNERSHIP.md, C7): None: nothing, it stays its
+    owner's; False: it gets the tree's owner and keeps its mode; True: the owner, and the mode and ACL of the tree."""
+    private = not st.st_mode & 0o004
+    if st.st_uid == ADMINS and ADMINS:
+        return False                    # an elevated program's, or an earlier pass's: the mode is what somebody chose
+    if S0UID and st.st_uid == S0UID and (private or (rel + '/').startswith('drive_c/windows/system32/config/')):
+        return None                     # session 0's own, with its stored descriptor
+    if S0UID and st.st_uid == S0UID and stat.S_ISDIR(st.st_mode) and st.st_mode & 0o002:
+        return False                    # a folder that a service opened to users stays open
+    if st.st_uid == 0:
+        return True                     # setup's own, whatever root's umask was
+    if st.st_uid not in (0, S0UID):     # a desktop user's
+        parent = os.stat('..' if name == '.' else '.', dir_fd=dirfd)
+        if parent.st_mode & 0o002:
+            return None                 # in a folder open to users what somebody made stays theirs (BXSRV-27)
+    return not private and not (stat.S_ISREG(st.st_mode) and st.st_mode & 0o002)
+
+
 def fix(dirfd, name, rel, kind):
     """kind: root, hive, dir, file, private (owner, mode, ACL), chown (owner only) or top (the same, but not what is
     session 0's account's)."""
@@ -605,15 +668,25 @@ def fix(dirfd, name, rel, kind):
     try:
         st = os.fstat(fd)
         if stat.S_ISLNK(st.st_mode):
-            # the link itself (as chown -h did; never its target): fchownat(fd, "", AT_EMPTY_PATH)
-            if kind != 'hive' and libc.fchownat(fd, b'', 0, GID, 0x1000) != 0:
+            # the link itself (as chown -h did; never its target): fchownat(fd, "", AT_EMPTY_PATH). In a folder open to
+            # users a user's link stays its maker's, and one of ours belongs to the folder's owner: with
+            # fs.protected_symlinks nobody else's is followed in a sticky folder
+            link_owner = 0
+            if ADMINS and rel.startswith('drive_c/') and os.stat('.', dir_fd=dirfd).st_mode & 0o002:
+                if st.st_uid not in (0, ADMINS, S0UID):
+                    return
+                link_owner = ADMINS
+            if kind != 'hive' and libc.fchownat(fd, b'', link_owner, GID, 0x1000) != 0:
                 error = ctypes.get_errno()
                 raise OSError(error, os.strerror(error), show(rel))
             return
         # The descriptor's magic link: chown, chmod and the xattr calls act on the opened inode, whatever the name is now.
         path = '/proc/self/fd/%d' % fd
         regular, directory = stat.S_ISREG(st.st_mode), stat.S_ISDIR(st.st_mode)
-        if regular and st.st_nlink > 1 and inside.get((st.st_dev, st.st_ino), 0) < st.st_nlink:
+        if regular and kind == 'file' and rel not in OPEN and in_tree(st, dirfd, name, rel) is None:
+            return                      # nothing is changed on it, so its other names do not matter
+        key = (st.st_dev, st.st_ino)
+        if regular and st.st_nlink > 1 and (key in outside or inside.get(key, 0) < st.st_nlink):
             if kind == 'hive' or rel.split('/')[0] not in TREES:
                 die(show(rel) + ' has a name outside the machine root')
             os.unlink(name, dir_fd=dirfd)
@@ -629,8 +702,22 @@ def fix(dirfd, name, rel, kind):
         if kind in ('chown', 'top') or not (regular or directory):
             os.chown(path, 0, GID)
             return
+        owner = 0
+        if kind in ('dir', 'file'):
+            standard = True if rel in OPEN else in_tree(st, dirfd, name, rel)
+            if standard is None:
+                return
+            owner = ADMINS
+            if not standard:
+                if st.st_uid != owner or st.st_gid != GID:
+                    os.chown(path, owner, GID)
+                if regular and st.st_mode & 0o6000:
+                    os.chmod(path, stat.S_IMODE(st.st_mode) & 0o777)
+                return
+        elif kind == 'private' and S0UID and st.st_uid == S0UID:
+            owner = S0UID
         if directory:
-            mode = 0o1777 if rel in SHARED else 0o2775
+            mode = 0o1777 if rel in OPEN else 0o2775
             named = 7
         elif kind == 'hive':
             # no access for others: a user reads the machine's registry through the servers, which check it
@@ -643,7 +730,7 @@ def fix(dirfd, name, rel, kind):
             mode = 0o775 if name.lower().endswith(('.exe', '.dll')) else 0o664
             named = 7 if mode & 0o111 else 6
         strip(path, directory)
-        os.chown(path, 0, GID)
+        os.chown(path, owner, GID)
         os.chmod(path, mode)
         set_acl(path, access_acl(mode, named))
         if directory:
@@ -681,6 +768,8 @@ for dirpath, dirnames, filenames, dirfd in os.fwalk('.', dir_fd=rootfd):
             inside[key] = inside.get(key, 0) + 1
             multiple.append((os.path.normpath(os.path.join(dirpath, name)), key, st.st_nlink))
 for rel, key, links in multiple:
+    if inside[key] < links:
+        outside.add(key)
     if inside[key] < links and (rel.split('/')[0] not in TREES or '/' not in rel):
         die(show(rel) + ' has a name outside the machine root')
 for hive in HIVES:
@@ -706,6 +795,9 @@ for name in sorted(os.listdir(rootfd)):
         for dirpath, dirnames, filenames, dirfd in os.fwalk(name, dir_fd=rootfd):
             rel = os.path.normpath(dirpath)
             fix(dirfd, '.', rel, 'dir' if full else 'chown')
+            if full and rel not in OPEN and os.fstat(dirfd).st_uid not in (0, ADMINS, S0UID):
+                dirnames[:] = []    # a user's own folder in an open one: not entered
+                continue
             if full and rel in SHARED:
                 desktop_ini(dirfd, rel)
             for entry in dirnames:
@@ -720,16 +812,32 @@ for name in sorted(os.listdir(rootfd)):
             fix(rootfd, name, name, 'top')
         except FileNotFoundError:   # as above
             pass
+# Nothing may remain that a desktop user owns (an owner can always write), but for what is in a folder open to users, and
+# nothing else may have another group. Outside the two trees session 0's account may own things.
+for dirpath, dirnames, filenames, dirfd in os.fwalk('.', dir_fd=rootfd):
+    rel = os.path.normpath(dirpath)
+    here = os.fstat(dirfd)
+    for entry in list(dirnames) + filenames:
+        path = os.path.normpath(os.path.join(rel, entry))
+        try:
+            st = os.stat(entry, dir_fd=dirfd, follow_symlinks=False)
+        except FileNotFoundError:
+            continue
+        if stat.S_ISLNK(st.st_mode):
+            continue
+        tree = path.split('/')[0]
+        if tree == 'drive_c' and here.st_mode & 0o002 and st.st_uid not in (0, ADMINS, S0UID):
+            if stat.S_ISDIR(st.st_mode):
+                dirnames.remove(entry)
+            continue
+        allowed = (0, S0UID, ADMINS) if tree == 'drive_c' else (0,) if tree in TREES else (0, S0UID)
+        if st.st_uid not in allowed or st.st_gid != GID:
+            die('migration incomplete: %s belongs to %d:%d, not to root:%s' % (show(path), st.st_uid, st.st_gid, group))
 FIXPERMS
-# Nothing may remain that a desktop user owns (an owner can always write), and nothing may have another group. Outside the
-# two trees session 0's account may own things (see above).
-S0_OWNS=(-false)
-! id "${WEX_SESSION0_USER:-wexsys}" >/dev/null 2>&1 || S0_OWNS=(-user "${WEX_SESSION0_USER:-wexsys}")
-LEFTOVER="$(find "$MACHINE_ROOT" ! -type l \( ! -group "$MACHINE_GROUP" -o ! -user root \
-    ! \( "${S0_OWNS[@]}" ! -path "$MACHINE_ROOT/drive_c/*" ! -path "$MACHINE_ROOT/pe_section_cache/*" \) \) -print -quit)"
-[ -z "$LEFTOVER" ] || die "migration incomplete: $LEFTOVER is not root:$MACHINE_GROUP"
 
-# 2b. Install the launcher wex-sysrun (tools/wex-sysrun) root:$MACHINE_GROUP, mode 2755, in a root-owned
+# 2b. Install the launcher wex-sysrun (tools/wex-sysrun) root:$MACHINE_GROUP, mode 2755, with the file capability
+# cap_setuid (it gives the user's server the account that owns what elevated programs make here,
+# docs/ELEVATED_FILE_OWNERSHIP.md), in a root-owned
 # directory, with its root-owned configuration of fixed paths. ON BY DEFAULT: the constraints of
 # ELEVATION_SYSTEM_ROLE_WORKORDER.md (phase C) are met and validated (ELEVATION_LOCAL_VALIDATION_WORKORDER.md).
 # WEX_SYSRUN_ENABLE=0 opts out. WEX_SYSRUN_BIN installs a prebuilt binary instead of building from the source next
@@ -751,6 +859,7 @@ if [ "${WEX_SYSRUN_ENABLE:-1}" != "0" ]; then
     fi
     if [ -f "$SYSRUN_TMP/wex-sysrun" ]; then
         echo "Installing wex-sysrun to $SYSRUN_DIR (root:$MACHINE_GROUP, mode 2755), configuration $SYSRUN_CONF..."
+        command -v setcap >/dev/null 2>&1 || die "setcap (package libcap2-bin) is needed to install wex-sysrun"
         install -d -m 0755 -o root -g root -- "$SYSRUN_DIR" "$(dirname -- "$SYSRUN_CONF")"
         # Install the unprivileged policy reader before preserving any old configuration.
         IS_ADMIN_SOURCE="$(dirname -- "$(readlink -f -- "$0")")/../tools/wex-is-admin/wex-is-admin.c"
@@ -785,6 +894,8 @@ if [ "${WEX_SYSRUN_ENABLE:-1}" != "0" ]; then
         # A coarse check here; wex-accounts and the server apply the exact account-name grammar.
         case "$BUILTIN_ADMIN" in *[!A-Za-z0-9_.\$-]*|-*) die "invalid built-in Administrator account name: $BUILTIN_ADMIN" ;; esac
         install -m 2755 -o root -g "$MACHINE_GROUP" -- "$SYSRUN_TMP/wex-sysrun" "$SYSRUN_DIR/wex-sysrun"
+        # after owner and mode: a chown takes the capability away
+        setcap cap_setuid=ep "$SYSRUN_DIR/wex-sysrun" || die "cannot give wex-sysrun its capability"
         if [ "$SESSION0_ENABLE" = "1" ] && ! getent passwd wexsys >/dev/null 2>&1; then
             echo "Creating system account wexsys..."
             useradd --system --gid "$MACHINE_GROUP" --no-create-home --home-dir "$MACHINE_ROOT" --shell /usr/sbin/nologin wexsys
@@ -798,6 +909,7 @@ ntdll=${WEX_NTDLL:-/usr/local/lib/wine/x86_64-unix/ntdll.so}
 wineserver=$WINESERVER_BIN
 machine_root=$MACHINE_ROOT
 admin_group=$ADMIN_GROUP
+admins_user=$ADMINS_USER
 EOF
         [ -z "$BUILTIN_ADMIN" ] || printf 'builtin_administrator=%s\n' "$BUILTIN_ADMIN" >> "$SYSRUN_TMP/sysrun.conf"
         if [ "$SESSION0_ENABLE" = "1" ]; then

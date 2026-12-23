@@ -1479,6 +1479,14 @@ static bool copy_file_in_process(const char *src, const char *dst)
 
     fchown(dfd, st.st_uid, st.st_gid);
     fchmod(dfd, st.st_mode);
+    /* a program's file capabilities, after the owner: a chown takes them away. Lost, the program would run without
+     * them on the installed machine and nothing would say so. */
+    {
+        char caps[64];   /* struct vfs_ns_cap_data is 24 bytes */
+        ssize_t len = fgetxattr(sfd, "security.capability", caps, sizeof(caps));
+
+        if (len > 0 && fsetxattr(dfd, "security.capability", caps, len, 0)) ok = false;
+    }
 
     struct timespec times[2];
     times[0] = st.st_atim;

@@ -39,6 +39,7 @@
  *   steal NAME                     CreateFile, WaitNamedPipe, then a second thread on a privilege-less copy of the
  *                                  token opens, then the first opens again (rpcrt4's loop, 5 tries):
  *                                  "steal first=E wait=E other=E own=E"
+ *   open-key KEY [FILE]            opens KEY of HKLM for reading: "key=ERROR names=N" (to FILE: for an elevated process)
  * serve-pipe reports "serving=NAME at=MS" (wall-clock milliseconds, as watch's).
  */
 
@@ -708,9 +709,27 @@ static int serve_rpc_filtered( const char *name, const char *secs )
     return 0;
 }
 
+/* the error itself: reg.exe says "not found" for every one */
+static int open_key( const char *name, const char *file )
+{
+    DWORD err, names = 0;
+    HKEY key;
+
+    if (file && !freopen( file, "w", stdout )) return 1;
+    if (!(err = RegOpenKeyExA( HKEY_LOCAL_MACHINE, name, 0, KEY_READ, &key )))
+    {
+        err = RegQueryInfoKeyA( key, NULL, NULL, NULL, NULL, NULL, NULL, &names, NULL, NULL, NULL, NULL );
+        RegCloseKey( key );
+    }
+    say( "key=%lu names=%lu", err, names );
+    return 0;
+}
+
 int main( int argc, char **argv )
 {
     const char *cmd = argc > 1 ? argv[1] : "";
+
+    if (!strcmp( cmd, "open-key" ) && argc > 2) return open_key( argv[2], argc > 3 ? argv[3] : NULL );
 
     if (!strcmp( cmd, "flood" ) && argc > 3) return flood( argv[2], atoi( argv[3] ) );
     if (!strcmp( cmd, "watch" ) && argc > 3) return watch_pipe( argv[2], atoi( argv[3] ) );

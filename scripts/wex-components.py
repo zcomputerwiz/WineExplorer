@@ -3157,9 +3157,23 @@ STAGE_AREA_NAME = '.uwp-stage'
 MAX_MACHINE_FILE_BYTES = 1024 * 1024
 
 
+def machine_tree_owner():
+    """The account that owns what is below the machine root's drive_c (sysrun.conf's admins_user,
+    docs/ELEVATED_FILE_OWNERSHIP.md), looked up in /etc/passwd itself as the servers do; None when there is none."""
+    name = sysrun_value('admins_user')
+    if not name or os.getuid() != 0:
+        return None
+    for line in Path('/etc/passwd').read_text(encoding='utf-8', errors='surrogateescape').splitlines():
+        fields = line.split(':')
+        if len(fields) > 2 and fields[0] == name and fields[2].isdigit():
+            return int(fields[2]) or None
+    return None
+
+
 def machine_open_dir(parent_fd, name, admin_gid, create=False):
     """A directory of the machine root as a descriptor, opened from its parent without following a link and checked: root
-    owns it, others cannot write it, and group write is the machine group's alone. CREATE makes it (2775, machine group)."""
+    or the account of the tree owns it, others cannot write it (or it is sticky: they add to it, and cannot replace what
+    is there), and group write is the machine group's alone. CREATE makes it (2775, machine group)."""
     try:
         fd = os.open(name, DIR_OPEN_FLAGS, dir_fd=parent_fd)
     except FileNotFoundError:
@@ -3178,7 +3192,9 @@ def machine_open_dir(parent_fd, name, admin_gid, create=False):
     try:
         info = os.fstat(fd)
         group_ok = not info.st_mode & 0o020 or info.st_gid == admin_gid
-        if info.st_uid != UWP_XAML_OWNER or info.st_mode & 0o002 or not group_ok:
+        others = info.st_mode & 0o002 and not info.st_mode & stat.S_ISVTX
+        owner_ok = info.st_uid == UWP_XAML_OWNER or info.st_uid == machine_tree_owner()
+        if not owner_ok or others or not group_ok:
             raise ValueError(f'Untrusted directory: {name}')
     except BaseException:
         os.close(fd)

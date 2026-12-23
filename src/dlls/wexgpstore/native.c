@@ -35,6 +35,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include "wine/wex_sysrun_conf.h"
 #include "native.h"
 
 /* the requests the system group may leave, by kind; the caller never names a path */
@@ -112,6 +113,17 @@ static int directory_ok( int fd, mode_t forbidden, int check_group )
     return !(st.st_mode & forbidden);
 }
 
+/* admins_user of the configuration (docs/ELEVATED_FILE_OWNERSHIP.md), root's uid when there is none */
+static uid_t admins_uid(void)
+{
+    struct wex_sysrun_conf conf;
+    uid_t uid;
+
+    wex_sysrun_conf_load( "/etc/wineexplorer/sysrun.conf", &conf );
+    uid = wex_sysrun_conf_admins_uid( &conf );
+    return uid == (uid_t)-1 ? 0 : uid;
+}
+
 int gps_open( const char *prefix, struct gps_store *store )
 {
     static const char *const path[] = { "drive_c", "windows", "system32", "GroupPolicy" };
@@ -136,12 +148,12 @@ int gps_open( const char *prefix, struct gps_store *store )
         }
         fd = next;
     }
-    /* system32 is root's (setup-machine-root.sh) and its group may write it (the system group, the machine root's default
-     * ACL): it is a directory of root or of this user and not writable by others. Nothing below it is trusted without
+    /* system32 is the account's of elevated programs' files, or root's (setup-machine-root.sh), and its group may write it (the system group, the machine root's default
+     * ACL): it is a directory of root, of that account or of this user and not writable by others. Nothing below it is trusted without
      * the checks of every directory (owner this user, no write for group or others), and nothing is followed, so a
      * GroupPolicyUsers that someone else put there is refused. */
     if (!directory_ok( fd, S_IWGRP | S_IWOTH, 1 ) || fstat( sys, &st ) || !S_ISDIR( st.st_mode ) ||
-        (st.st_uid != geteuid() && st.st_uid != 0) || (st.st_mode & S_IWOTH))
+        (st.st_uid != geteuid() && st.st_uid != 0 && st.st_uid != admins_uid()) || (st.st_mode & S_IWOTH))
     {
         close( fd );
         close( sys );

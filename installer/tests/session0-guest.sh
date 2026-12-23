@@ -86,6 +86,23 @@ else
     notok configuration "$(grep -E '^session0_(socket|user)=' "$CONF" 2>/dev/null | tr '\n' ' ')"
 fi
 
+# 4b. the launcher as setup installs it, its file capability included (Setup, or a copy, can lose that; then no server of
+#     the system role starts), and the user's server with admins_user as its saved uid (BXSRV-25)
+LAUNCHER=/usr/local/libexec/wineexplorer/wex-sysrun
+ADMINS_UID=$(awk -F: -v n="$(sed -n 's/^admins_user=//p' "$CONF" 2>/dev/null)" '$1 == n { print $3; exit }' /etc/passwd)
+if [ "$(stat -c '%a %U:%G' "$LAUNCHER" 2>/dev/null)" = "2755 root:wexsys" ] &&
+   [ "$(/usr/sbin/getcap "$LAUNCHER" 2>/dev/null)" = "$LAUNCHER cap_setuid=ep" ]; then
+    ok launcher_rights
+else
+    notok launcher_rights "$(stat -c '%a %U:%G' "$LAUNCHER" 2>&1) $(/usr/sbin/getcap "$LAUNCHER" 2>&1)"
+fi
+S_IDS=$(awk '/^Uid:/ { print $2, $3, $4, $5 }' "/proc/$(pgrep -u "$INSTALLED_USER" -x wineserver | head -1)/status" 2>/dev/null)
+if [ -n "$ADMINS_UID" ] && [ "$S_IDS" = "$UID_I $UID_I $ADMINS_UID $UID_I" ]; then
+    ok server_saved_uid
+else
+    notok server_saved_uid "uids '$S_IDS', want $UID_I $UID_I ${ADMINS_UID:-(no admins_user)} $UID_I"
+fi
+
 # 5. the installed user has a running wineserver, and session 0's journal has a link line for its uid
 if ! pgrep -u "$INSTALLED_USER" -x wineserver >/dev/null 2>&1; then
     notok user_linked "no wineserver for $INSTALLED_USER"

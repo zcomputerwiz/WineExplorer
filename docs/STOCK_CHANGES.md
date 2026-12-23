@@ -10887,7 +10887,9 @@ header; a lab that swaps only the wineserver must swap `wex-s0-run` too (found i
   (C2: one accept path), and a stand-in is never bridged on to a third server.
 - `server/mapping.c`, `server/file.h`: `get_process_image_fd`, the main exe's file (R1 records the image's Unix path).
 - `server/registry.c`: the remembered set's key `HKLM\System\WineExplorer\Session0LrpcNames` (SYSTEM and
-  Administrators only), its find/add/remove helpers, a save within a second of a change.
+  Administrators only), its find/add/remove helpers, a save within a second of a change. A key there without a stored
+  descriptor gets the same one by default (`key_in_lrpc_names` in `key_get_sd`, BXSRV-33), in session 0 and in a user's server,
+  and has it stored at the next name.
 - `server/session0_xpipe.c` (new), `server/Makefile.in`: session 0's side (the set, the queries with their 1 s cache,
   the opens held 5 s for the opener's next open, which takes the held end only with the same access, quality of
   service and token description, byte for byte, as the reviewer's R1 asks; the 5 s reply timeout) and a user's server's side (`x_pipe_serve`:
@@ -11838,3 +11840,84 @@ request `get_next_active_window` (window, reason). `can_activate_window`, `is_to
   full-screen program on a scaled monitor told no FULLSCREENEXIT before. `user32:win` checks that only when it runs with a system
   DPI other than 96 (`LogPixels` 144). Test: `user32:win` `test_shell_hook_notifications`: a terminated full-screen process, and one
   with nine windows, where each listed one is told once and those hidden or destroyed before are not told again.
+
+# Elevated programs' files belong to Administrators (BXSRV-25, 2026-12-22)
+
+Design: `docs/ELEVATED_FILE_OWNERSHIP.md`. No file of stock Wine changes in step 2; all of these are WineExplorer's own.
+
+- Step 2, the account: the launcher `wex-sysrun` gives the user's server a second user id, the account `admins_user` of
+  `sysrun.conf` (`wexadmins`), as its saved uid. Nothing uses it yet: no file changes its owner before step 3.
+  - `include/wine/wex_sysrun_conf.h`: `wex_sysrun_conf_admins_uid`, the account's number from `/etc/passwd` itself.
+  - `include/wine/wex_sysrun_peer.h`: the peer test asks for that saved uid; users `server/session0.c` (`peer_trusted`)
+    and `dlls/ntdll/unix/sysrun.c` (`sysrun_server_ok`).
+  - `server/sysrun.c` (`sysrun_init`): makes the user the effective uid first thing; a server with the system group but
+    without the account, or with a second uid that the launcher did not give, ends with a message.
+- Step 3, the files. Everything below happens only for a client of the system role in a folder of the machine root;
+  without the launcher nothing changes.
+  - `server/sysrun.c`, `sysrun.h`: `sysrun_open`, `sysrun_mkdir` make what is new with the file system uid of `admins_user`;
+    what is there is opened without `O_CREAT`. A file that only that owner may open is opened again as it. `sysrun_unlink`,
+    `sysrun_rmdir`, `sysrun_rename` and a delete on close (`server/fd.c`, `unlink_closed_fd`) work in sticky folders.
+  - `server/file.c`: `sysrun_fchmod` acts as the owner and never sets a setuid bit, nor a setgid bit on a file; `create_file`
+    gives a new entry the whole mode of its descriptor, which the parent's default ACL had cut; `sd_system_group_mode`: ACEs for
+    Users, Authenticated Users, Interactive and Everyone give the others' bits; `sd_set_inherited_users`: what is made
+    later in such a folder, through its default ACL (also from `dir_set_sd_mode` in `server/change.c`).
+  - `server/file.c` (`sd_machine_folder_bits`), also from `server/change.c`: a folder where Users may add but not remove is sticky.
+  - `server/fd.c` (`set_reparse_point`, `delete_reparse_point`): the link's data is written with the system group and as the owner.
+  - `server/file.c` (`create_file`), Q1 and BWO-2: a folder that an elevated program makes without a descriptor in a
+    sticky folder of the machine root that every user may write (`C:\ProgramData`) becomes such a folder too. A descriptor given at
+    the creation counts in such folders as in the others. `sysrun_open`: another user's file there opens for reading with
+    `OPEN_ALWAYS`, which `fs.protected_regular` refuses.
+  - `server/protocol.def`, `set_owned_file_info` (new), and `dlls/ntdll/unix/file.c` (`NtSetInformationFile`,
+    `FileBasicInformation`): times and attributes of such a file, asked of the server after `EPERM`, for elevated programs only.
+  - `dlls/ntdll/unix/file.c` (`check_cow_break_symlink`, `create_cow_file`): the copy that replaces a linked DLL of Wine's is
+    made by the server for an elevated program.
+  - `server/token.c` (`security_unix_uid_to_sid`): that account is Administrators.
+  - `server/fd.c` (`set_fd_name`): a file of the user's own that an elevated program moves or links there is named in the log.
+
+## msi: deferred custom actions without impersonation run as SYSTEM in session 0 (B108, 2026-11-26)
+
+Wine `claude/msi-system-host-r2` (ten commits on batch 1258's Wine 5a46445f; first built on d4f070ee as
+`claude/msi-noimpersonate-system` 20f95d63). Design: `MSI_NOIMPERSONATE_SYSTEM.md`, option B with
+the draft 4 corrections. A deferred action with `msidbCustomActionTypeNoImpersonate` of an elevated
+administrator's per-machine install (a full token or an unfiltered administrator's; `package->Context` is the machine)
+runs as SYSTEM in session 0 when the session 0 service
+`wexmsiserver` is there. Only without session 0 (a plain prefix, development mode) does it run as the installing user, as
+before (the WARN stays for that case); a stopped service, a refusal or a dead host fails the action. A rollback gets one
+new host per architecture after its host died. An install that is SYSTEM already runs its actions itself.
+
+- `dlls/msi/syshost.c` (new): the client (connect to `\\.\pipe\WexSession0\wexmsiserver`, send the action's binary,
+  relay the action's ncalrpc channels to this process's own msi endpoint, filtered: a bind to the msi interface only;
+  requests GetProperty, ProcessMessage, GetMode, GetLanguage, FormatRecord, CloseHandle on a restricted handle and
+  GetActionInfo of an action of the host; anything else gets a fault with `ERROR_ACCESS_DENIED`) and the host
+  (`__wine_msi_syshost`: a random local ncalrpc endpoint with a SYSTEM-only DACL, the binaries written into a folder
+  of its own under `C:\windows\Installer\WexSys*` with SYSTEM and Administrators only, removed at the end; EXE actions
+  started from there, from `C:\`).
+- `dlls/msi/custom.c`: types 1 (DLL in the Binary table) and 2 (EXE in the Binary table) go to the host when
+  `msi_syshost_wanted`; `__wine_msi_call_dll_function` became `custom_call_dll_function` (an endpoint name and the
+  host's own copy of the DLL); `s_remote_GetActionInfo` gives a host's action a restricted handle; other action types
+  without impersonation keep running as the user with a FIXME naming the action (script actions run in the client in
+  Wine).
+  A SYSTEM action's binary is sent from the package's own stream and never written on this side; an elevated install's
+  other binaries, nested packages, patches and shared assemblies (`msi_create_program_file`, also in `files.c` and
+  `action.c`) are made in `C:\windows\Installer`, as Windows' `MSI*.tmp`, not in the user's temporary folder. They
+  belong to Administrators there (BXSRV-25); msi also keeps a binary open against changes until the install ends and compares it with
+  the package; `package.c` checks the package copy's hash again once the database holds it (BXSRV-24).
+  The cached package in `C:\windows\Installer`, whose actions run at a repair or an uninstall, belongs to Administrators as well: this
+  host needs BXSRV-25 (`ELEVATED_FILE_OWNERSHIP.md`) and must not ship without it.
+- `dlls/msi/handle.c`: a restricted flag on a handle (`alloc_msihandle_restricted`, `msi_handle_is_restricted`).
+- `dlls/msi/package.c`: `s_remote_GetProperty` on a restricted handle answers only `CustomActionData`, `ProductCode`
+  and `UserSID` (others are empty, as for a deferred action on Windows); `s_remote_FormatRecord` formats without the
+  package's properties; the package's end stops its hosts.
+- `dlls/msi/msipriv.h`, `msi.spec` (`__wine_msi_syshost`), `Makefile.in`.
+- `programs/msiexec/msiexec.c`: `-WexSysHost <handle>` runs the host on the inherited connection.
+- `server/named_pipe.c`, `pipe_bridge_allowed`: `wexmsiserver` (needs a session link, like `eventlog`).
+- `loader/wine.inf.in`: the service `wexmsiserver` (LocalSystem, auto start, `WexStartInSession0Only`).
+- `include/wine/wex_msisys.h` (new, in `include/Makefile.in`): the request and the frames.
+
+WineExplorer side: `src/programs/wexmsiserver` (the service: the gate is the server's caller class
+`WEX_CALLER_ELEVATED_ADMIN` on the bridged connection, and the request's per-machine flag;
+it starts `msiexec -WexSysHost` as its child and hands it the connection as the only inherited handle; an event in the
+System log for each host and each refusal). The host has the service's environment, with the session 0 service logs its
+`WINEDEBUGLOG` too, so what an action prints goes into the service's log. Tests: suite section `c7_msi` (the EXE and the 32- and 64-bit DLL actions
+without impersonation as SYSTEM in session 0 with a deferred action's view, an impersonated one as the elevated user,
+the folder removed, the gate's refusals of a limited administrator and of a per-user request); `scripts/msisys_probe.c`.

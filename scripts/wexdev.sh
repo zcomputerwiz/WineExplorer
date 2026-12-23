@@ -229,6 +229,7 @@ sysrole()
                 [[ ! -f $ROOT/created-$user ]] || userdel -r "$user"
             done
             [[ ! -f $ROOT/created-group ]] || groupdel "$GRP"
+            [[ ! -f $ROOT/created-admins ]] || ! id "$ADMINS_USER" >/dev/null 2>&1 || userdel "$ADMINS_USER"
             [[ ! -e $CONF ]] || rm -- "$CONF"
             [[ ! -e $SYSRUN ]] || {
                 rm -- "$SYSRUN"
@@ -251,10 +252,11 @@ sysrole()
                     ! id "$user" >/dev/null 2>&1 || fail "user $user already exists; refusing to reuse"
                 done
                 ! getent group "$GRP" >/dev/null || fail "group $GRP already exists"
+                ! id "$ADMINS_USER" >/dev/null 2>&1 || fail "user $ADMINS_USER already exists; refusing to reuse"
                 display
                 install -d -m 0755 "$ROOT" "$ROOT/bin" "$ROOT/probes"
                 printf '%s\n' "$BUILD" > "$ROOT/owner"
-                groupadd --system "$GRP"; touch "$ROOT/created-group"
+                groupadd --system "$GRP"; touch "$ROOT/created-group" "$ROOT/created-admins"
                 ACTIVE_PREFIX=$M
                 wex_fixture_machine timeout --kill-after=5 "$TIMEOUT" || fail "machine setup failed; see $ROOT/setup.log; reset owned partial fixture"
                 stop_prefix || fail "machine bootstrap cleanup failed"
