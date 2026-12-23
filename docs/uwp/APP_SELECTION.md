@@ -8,8 +8,7 @@ Packages that are installed on the Windows 11 host or the Windows 10 lab VM, cho
 minute, close, start again and uninstall on a **fresh installation of the shipped image, without lab switches**. The packages are copied into
 the lab only: never into a repository, CI or a release. Nothing around licence checks or encrypted packages; no signing in.
 
-**State: list of 2026-12-23, from the manifests on both machines; nothing below has been run for this list.** The version is the host's unless it
-says VM.
+**State: list of 2026-12-23, from the manifests on both machines; four of the 20 have been run.** The version is the host's unless it says VM.
 
 | # | Application | Package, version (host) | Kind | Frameworks | Why it is here |
 | --- | --- | --- | --- | --- | --- |
@@ -47,4 +46,10 @@ for x86 and runs, but it is not a real application.
 
 | # | Installs | Starts | Usable for a minute | Closes, starts again | Uninstalls | Where it stops |
 | --- | --- | --- | --- | --- | --- | --- |
-| | | | | | | nothing run yet |
+| 1 | yes | yes | yes | yes | yes | Works with a fault: the second start has a window of 1200x900 (BXAML-87) |
+| 3 | **no** | | | | | Needs the framework package Microsoft.WindowsAppRuntime.1.8, which our components do not offer |
+| 4 | yes | **no** | | | yes | No window. Reads its pages and styles, then a type initializer fails (0x80131534); not looked into yet |
+| 14 | yes | **no** | | | yes | No window. Ends some seconds after its application resources are read; not looked into yet |
+
+These are lab runs of 2026-12-23 (`app7.sh` on wexgpo3: batch 1263's Wine, a fresh prefix, XamlShim lab builds after 0.3.33), not the shipped image yet.
+XamlShim up to 0.3.33 offers 272 classes; the lab build of numbers 4 and 14 offers every `Windows.UI.Xaml` class that Uno implements (693).
