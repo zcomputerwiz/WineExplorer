@@ -83,7 +83,14 @@ typedef struct _DESKTOP_VIEW
     /* Dragging item */
     BOOL  drag_active;
     POINT drag_offset;
+    POINT drag_start;
     int   dragged_index;
+
+    /* Folder Options click/underline state */
+    BOOL  single_click;
+    int   underline_mode;   /* 0 = always, 2 = hover only */
+    int   hover_index;
+    BOOL  tracking_leave;
 
     /* Wallpaper image */
     HBITMAP hbm_wallpaper;

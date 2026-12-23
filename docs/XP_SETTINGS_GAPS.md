@@ -165,8 +165,8 @@ The Control Panel **Category View** ("Pick a category") is not implemented eithe
 
 | XP item | Here | Class |
 |---|---|---|
-| **Folder Options** (General, View with Advanced list, File Types, Offline Files) | missing; Tools > Folder Options is `MF_GRAYED` with no reason (`wexbrowse/browser_ui.c:491`); no `Options_RunDLL` in our shell32 | C (ReactOS port planned, `CONTROL_PANEL.md:26`); Offline Files B (no client-side caching) |
-| Hidden files, file extensions | read from the registry (`Hidden`, `HideFileExt`); no UI | C |
+| **Folder Options** (General, View with Advanced list, File Types, Offline Files) | implemented in `wine/dlls/shell32/folder_options.c` (General, View, File Types; Offline Files omitted — no client-side caching), Tools > Folder Options enabled in `wexbrowse/browser_ui.c` (hidden under `NoFolderOptions`), Control Panel CLSID registered in `shell32.rgs`, `Options_RunDLL` 0/2/7 (not built/run yet). File Types New/Delete/Advanced and 10 Advanced tree options remain grayed (see below). | A (pending build/test); Offline Files B stated |
+| Hidden files, system files, file extensions, single-click, tasks pane, new-window browsing, full path in title/address bar | wired via `SHGetSetSettings` (`shellord.c`), `enumidlist.c`, `shlview.c`, `ebrowser.c`, `comdlg32`, `wexbrowse`, `wexshell/desktop_view.c` with `WM_SETTINGCHANGE` broadcast (not built/run yet) | A (pending build/test) |
 | View menu: Toolbars, Status Bar, Explorer Bar > Folders, views, Go To, Refresh | works | A |
 | View menu: Arrange Icons By, Choose Details, Customize This Folder, Explorer Bar Search/Favorites/History | absent | C |
 | Details columns | fixed five (`shell32/shfldr_fs.c:178-182`); no chooser, no Author/Title/dimensions | A, C |
@@ -180,7 +180,7 @@ The Control Panel **Category View** ("Pick a category") is not implemented eithe
 | Drive and My Computer Properties (General, Tools, Sharing, Quota) | missing; My Computer opens `sysdm.cpl` | C |
 | Send To | works (Desktop, My Documents, `SendTo`); no Mail Recipient, Compressed Folder | A, C |
 | Open With | works, hidden under the `NoFileAssociate` policy | A |
-| **Recycle Bin Properties** | `rundll32 shell32.dll,Options_RunDLL 7` does not exist; no capacity slider, no "do not move to Recycle Bin", no delete-confirmation box | D; small C |
+| **Recycle Bin Properties** | global page implemented in `wine/dlls/shell32/folder_options.c` (desktop icon via `SHObjectProperties` and Recycle Bin folder background menu; `Options_RunDLL 6` not bound because ReactOS uses `6` for Vista+ taskbar toolbars): `NukeOnDelete` and delete-confirmation (`SSF_NOCONFIRMRECYCLE`) wired in `shlfileop.c`; maximum size grayed (freedesktop Trash in `recyclebin.c` has no size limit). Not built/run yet. | A (pending build/test); max size B stated |
 | New menu | Folder, Shortcut; no Briefcase, Compressed Folder | A, C |
 | Task pane: Publish to the Web, E-mail, order prints | grayed ("not available on Wine") | B stated |
 
@@ -225,15 +225,14 @@ The Control Panel **Category View** ("Pick a category") is not implemented eithe
 
 ## Highest-value C items
 
-1. Folder Options and `Options_RunDLL` (also fixes the Recycle Bin dialog and the grayed Tools item).
-2. Internet Time tab (backend exists), Environment Variables handlers, the Customize Desktop module-handle fix: three
+1. Internet Time tab (backend exists), Environment Variables handlers, the Customize Desktop module-handle fix: three
    small items.
-3. Network Connections folder and TCP/IP properties over NetworkManager; honest Repair and Connect results.
-4. Persistence for Pointers, Sounds and Power Options (registry keys already read elsewhere); Power through wexhost.
-5. Screen Saver tab; Appearance Effects and Advanced; Themes Save As and Delete.
-6. User Accounts and Users and Passwords over AccountsService; Windows Security dialog.
-7. Computer Management with Services, Event Viewer and Local Users and Groups snap-ins.
-8. Printers and Faxes over `EnumPrinters`; Scheduled Tasks folder; Fonts folder; XP names for Add or Remove Programs and
+2. Network Connections folder and TCP/IP properties over NetworkManager; honest Repair and Connect results.
+3. Persistence for Pointers, Sounds and Power Options (registry keys already read elsewhere); Power through wexhost.
+4. Screen Saver tab; Appearance Effects and Advanced; Themes Save As and Delete.
+5. User Accounts and Users and Passwords over AccountsService; Windows Security dialog.
+6. Computer Management with Services, Event Viewer and Local Users and Groups snap-ins.
+7. Printers and Faxes over `EnumPrinters`; Scheduled Tasks folder; Fonts folder; XP names for Add or Remove Programs and
    Internet Options.
 
 ## Silent grays (give each a reason or an implementation)
@@ -241,7 +240,7 @@ The Control Panel **Category View** ("Pick a category") is not implemented eithe
 Hardware Profiles (and its false message), Driver Signing, Error Reporting, Remote, Display Settings colour quality and
 Advanced, the Start-menu "Display as a menu" items and the classic menu options, Regional Options Advanced controls,
 the Network Advanced tab's reasons, the Sharing and Previous Versions pages of file Properties, "Computers and people"
-in the Search Companion, and the Tools > Folder Options menu item.
+in the Search Companion. (Folder Options and Recycle Bin Properties were wired in 2026-12-23, pending build/test; remaining grayed items inside them are File Types New/Delete/Advanced, Recycle Bin maximum size, and 10 Advanced tree checkboxes marked `Grayed=1` in `wine.inf.in`.)
 
 ## Documentation to correct
 

@@ -161,6 +161,13 @@ static void populate_directory_items(const WCHAR *folder_path, int *cur_row, int
     WIN32_FIND_DATAW fd;
     HANDLE hFind;
     WCHAR search_path[MAX_PATH];
+    SHELLSTATE ss;
+    BOOL show_hidden, show_super_hidden;
+
+    memset(&ss, 0, sizeof(ss));
+    SHGetSetSettings(&ss, SSF_SHOWALLOBJECTS | SSF_SHOWSUPERHIDDEN, FALSE);
+    show_hidden = ss.fShowAllObjects != 0;
+    show_super_hidden = show_hidden && ss.fShowSuperHidden && !shell_restricted(L"DontShowSuperHidden");
 
     swprintf(search_path, MAX_PATH, L"%s\\*", folder_path);
     hFind = FindFirstFileW(search_path, &fd);
@@ -171,8 +178,14 @@ static void populate_directory_items(const WCHAR *folder_path, int *cur_row, int
         WCHAR full_path[MAX_PATH];
         SHFILEINFOW sfi;
         DESKTOP_ITEM_TYPE itype;
+        BOOL is_hidden = (fd.dwFileAttributes & FILE_ATTRIBUTE_HIDDEN) != 0;
+        BOOL is_super_hidden = is_hidden && (fd.dwFileAttributes & FILE_ATTRIBUTE_SYSTEM) != 0;
 
         if (!wcscmp(fd.cFileName, L".") || !wcscmp(fd.cFileName, L"..") || !wcscmp(fd.cFileName, L"desktop.ini"))
+            continue;
+        if (is_super_hidden && !show_super_hidden)
+            continue;
+        if (is_hidden && !show_hidden)
             continue;
 
         swprintf(full_path, MAX_PATH, L"%s\\%s", folder_path, fd.cFileName);
@@ -221,6 +234,19 @@ static void update_recycle_bin_icon(void)
     if (g_desktop_view.hwnd) InvalidateRect(g_desktop_view.hwnd, NULL, FALSE);
 }
 
+static void desktop_load_click_settings(void)
+{
+    SHELLSTATE ss;
+    DWORD val = 3, size = sizeof(val);
+
+    memset(&ss, 0, sizeof(ss));
+    SHGetSetSettings(&ss, SSF_DOUBLECLICKINWEBVIEW, FALSE);
+    g_desktop_view.single_click = !ss.fDoubleClickInWebView;
+    RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer",
+                 L"IconUnderline", RRF_RT_REG_DWORD, NULL, &val, &size);
+    g_desktop_view.underline_mode = (val == 2) ? 2 : 0;
+}
+
 void desktop_view_refresh(void)
 {
     int row = 0, col = 0;
@@ -233,6 +259,8 @@ void desktop_view_refresh(void)
      * view exists. Its grid dimensions are not initialized until creation. */
     if (!g_desktop_view.hwnd || !g_desktop_view.grid_cy) return;
 
+    desktop_load_click_settings();
+    g_desktop_view.hover_index = -1;
     user_desktop[0] = 0;
     free_all_items();
     g_rb_full = -1;
@@ -612,12 +640,14 @@ static void draw_icon_tinted(HDC hdc, HICON icon, int x, int y, int size, COLORR
     if (info.hbmMask) DeleteObject(info.hbmMask);
 }
 
-static void draw_desktop_item(HDC hdc, DESKTOP_ITEM *item, HFONT font)
+static void draw_desktop_item(HDC hdc, DESKTOP_ITEM *item, HFONT font, HFONT underline_font, BOOL hovered)
 {
     RECT icon_rc, label_rc, text_rc;
     /* the selection is blue while no other window is active, gray otherwise */
     HWND fg = GetForegroundWindow();
     BOOL focus = !fg || GetAncestor(fg, GA_ROOT) == GetAncestor(g_desktop_view.hwnd, GA_ROOT);
+    BOOL underline = g_desktop_view.single_click && underline_font &&
+                     (g_desktop_view.underline_mode == 0 || hovered);
     HFONT old_font;
 
     item_layout(hdc, item, font, item->selected, &icon_rc, &label_rc);
@@ -632,7 +662,7 @@ static void draw_desktop_item(HDC hdc, DESKTOP_ITEM *item, HFONT font)
                        0, NULL, DI_NORMAL);
     }
 
-    old_font = SelectObject(hdc, font);
+    old_font = SelectObject(hdc, underline ? underline_font : font);
     SetBkMode(hdc, TRANSPARENT);
     text_rc = label_rc;
 
@@ -710,13 +740,25 @@ void desktop_view_paint(HDC hdc, const RECT *clip_rect)
     /* 2. Paint desktop icons */
     if (g_desktop_view.show_desktop_icons && !icons_held)
     {
+        HFONT underline_font = NULL;
+
+        if (g_desktop_view.single_click)
+        {
+            LOGFONTW lf;
+            if (GetObjectW(font, sizeof(lf), &lf))
+            {
+                lf.lfUnderline = TRUE;
+                underline_font = CreateFontIndirectW(&lf);
+            }
+        }
         for (i = 0; i < g_desktop_view.item_count; i++)
         {
             DESKTOP_ITEM *item = g_desktop_view.items[i];
             RECT intersect;
             if (IntersectRect(&intersect, clip_rect, &item->bounds))
-                draw_desktop_item(mem_dc, item, font);
+                draw_desktop_item(mem_dc, item, font, underline_font, i == g_desktop_view.hover_index);
         }
+        if (underline_font) DeleteObject(underline_font);
     }
 
     /* 3. Draw selection marquee */
@@ -895,7 +937,7 @@ static void show_item_context_menu(HWND hwnd, DESKTOP_ITEM *item, POINT pt)
         else if (is_my_network)
             ShellExecuteW(NULL, L"open", L"control.exe", L"ncpa.cpl", NULL, SW_SHOWNORMAL);
         else if (is_recycle_bin)
-            ShellExecuteW(NULL, L"open", L"rundll32.exe", L"shell32.dll,Options_RunDLL 7", NULL, SW_SHOWNORMAL);
+            SHObjectProperties(hwnd, SHOP_FILEPATH, L"::{645FF040-5081-101B-9F08-00AA002F954E}", NULL);
         else
             ShellExecuteW(NULL, L"properties", item->target_path, NULL, NULL, SW_SHOWNORMAL);
         break;
@@ -957,7 +999,11 @@ static LRESULT CALLBACK desktop_view_proc(HWND hwnd, UINT msg, WPARAM wparam, LP
     }
 
     case WM_SETTINGCHANGE:
-        if (wparam == SPI_SETDESKWALLPAPER) desktop_view_refresh();
+        if (wparam == SPI_SETDESKWALLPAPER ||
+            (wparam == 0 && (!lparam ||
+             !wcsicmp((const WCHAR *)lparam, L"ShellState") ||
+             !wcsicmp((const WCHAR *)lparam, L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\IconUnderline"))))
+            desktop_view_refresh();
         return 0;
 
     case WM_DISPLAYCHANGE:
@@ -1037,6 +1083,7 @@ static LRESULT CALLBACK desktop_view_proc(HWND hwnd, UINT msg, WPARAM wparam, LP
 
             g_desktop_view.drag_active = TRUE;
             g_desktop_view.dragged_index = hit_idx;
+            g_desktop_view.drag_start = pt;
             g_desktop_view.drag_offset.x = pt.x - g_desktop_view.items[hit_idx]->pos.x;
             g_desktop_view.drag_offset.y = pt.y - g_desktop_view.items[hit_idx]->pos.y;
         }
@@ -1059,6 +1106,12 @@ static LRESULT CALLBACK desktop_view_proc(HWND hwnd, UINT msg, WPARAM wparam, LP
     case WM_MOUSEMOVE:
     {
         POINT pt = { (short)LOWORD(lparam), (short)HIWORD(lparam) };
+
+        if (!g_desktop_view.tracking_leave)
+        {
+            TRACKMOUSEEVENT tme = { sizeof(tme), TME_LEAVE, hwnd, 0 };
+            g_desktop_view.tracking_leave = TrackMouseEvent(&tme);
+        }
 
         if (g_desktop_view.drag_active && g_desktop_view.dragged_index >= 0)
         {
@@ -1089,8 +1142,26 @@ static LRESULT CALLBACK desktop_view_proc(HWND hwnd, UINT msg, WPARAM wparam, LP
             InvalidateRect(hwnd, &old_rc, FALSE);
             InvalidateRect(hwnd, &g_desktop_view.marquee_rect, FALSE);
         }
+        else if (g_desktop_view.single_click)
+        {
+            int hit = item_at(hwnd, pt);
+            if (hit != g_desktop_view.hover_index)
+            {
+                g_desktop_view.hover_index = hit;
+                InvalidateRect(hwnd, NULL, FALSE);
+            }
+        }
         return 0;
     }
+
+    case WM_MOUSELEAVE:
+        g_desktop_view.tracking_leave = FALSE;
+        if (g_desktop_view.hover_index != -1)
+        {
+            g_desktop_view.hover_index = -1;
+            InvalidateRect(hwnd, NULL, FALSE);
+        }
+        return 0;
 
     case WM_RECYCLE_BIN_CHANGED:
     {
@@ -1120,13 +1191,36 @@ static LRESULT CALLBACK desktop_view_proc(HWND hwnd, UINT msg, WPARAM wparam, LP
 
     case WM_LBUTTONUP:
     {
+        POINT pt = { (short)LOWORD(lparam), (short)HIWORD(lparam) };
+        int clicked_idx = -1;
+
         ReleaseCapture();
 
         if (g_desktop_view.drag_active)
         {
+            DESKTOP_ITEM *clicked = NULL;
+
+            clicked_idx = g_desktop_view.dragged_index;
             g_desktop_view.drag_active = FALSE;
+            if (g_desktop_view.single_click && !(wparam & (MK_CONTROL | MK_SHIFT)) &&
+                clicked_idx >= 0 && clicked_idx < g_desktop_view.item_count &&
+                abs(pt.x - g_desktop_view.drag_start.x) < GetSystemMetrics(SM_CXDRAG) &&
+                abs(pt.y - g_desktop_view.drag_start.y) < GetSystemMetrics(SM_CYDRAG))
+            {
+                /* a click, not a drag: the icon stays where it was */
+                clicked = g_desktop_view.items[clicked_idx];
+                clicked->pos.x = g_desktop_view.drag_start.x - g_desktop_view.drag_offset.x;
+                clicked->pos.y = g_desktop_view.drag_start.y - g_desktop_view.drag_offset.y;
+                update_item_bounds(clicked, g_desktop_view.grid_cx, g_desktop_view.grid_cy);
+                InvalidateRect(hwnd, NULL, FALSE);
+            }
             if (g_desktop_view.align_to_grid)
                 desktop_view_align_to_grid();
+            if (clicked)
+            {
+                execute_item(clicked);
+                return 0;
+            }
         }
 
         if (g_desktop_view.marquee_active)
@@ -1143,6 +1237,7 @@ static LRESULT CALLBACK desktop_view_proc(HWND hwnd, UINT msg, WPARAM wparam, LP
         POINT pt = { (short)LOWORD(lparam), (short)HIWORD(lparam) };
         int i;
 
+        if (g_desktop_view.single_click) return 0;
         i = item_at(hwnd, pt);
         if (i >= 0) execute_item(g_desktop_view.items[i]);
         return 0;

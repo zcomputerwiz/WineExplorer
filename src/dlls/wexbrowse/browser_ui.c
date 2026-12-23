@@ -117,6 +117,8 @@ static void apply_view_mode(explorer_info *info, UINT mode)
     IFolderView_SetCurrentViewMode(fv, mode);
     IFolderView_Release(fv);
     info->view_mode = mode;
+    if (info->main_window)
+        SetPropW(info->main_window, L"WineExplorerViewMode", (HANDLE)(ULONG_PTR)mode);
 }
 
 /* the view the user chose: kept for the folder */
@@ -162,8 +164,12 @@ static UINT default_view_mode(explorer_info *info)
 {
     WCHAR path[MAX_PATH], pictures[MAX_PATH];
     LPITEMIDLIST controls;
+    DWORD value, size = sizeof(value);
     UINT mode = FVM_TILE, len;
 
+    if (!RegGetValueW(HKEY_CURRENT_USER, folder_views_key, L"DefaultViewMode", RRF_RT_REG_DWORD, NULL, &value, &size) &&
+        value >= FVM_ICON && value <= FVM_THUMBSTRIP)
+        return value;
     if (view_folder_path(info, path) &&
         SUCCEEDED(SHGetFolderPathW(NULL, CSIDL_MYPICTURES, NULL, SHGFP_TYPE_CURRENT, pictures)) &&
         !wcsnicmp(path, pictures, (len = wcslen(pictures))) && (!path[len] || path[len] == '\\'))
@@ -488,7 +494,7 @@ HMENU browser_create_menu(void)
     AppendMenuW(view, MF_POPUP, (UINT_PTR)goto_menu, L"&Go To");
     AppendMenuW(view, MF_STRING, IDM_VIEW_REFRESH, L"&Refresh\tF5");
 
-    AppendMenuW(tools, MF_STRING | MF_GRAYED, IDM_TOOLS_FOLDEROPTIONS, L"&Folder Options...");
+    AppendMenuW(tools, MF_STRING, IDM_TOOLS_FOLDEROPTIONS, L"&Folder Options...");
     AppendMenuW(help, MF_STRING, IDM_HELP_ABOUT, L"&About Windows");
 
     AppendMenuW(bar, MF_POPUP, (UINT_PTR)file, L"&File");
@@ -894,30 +900,39 @@ void browser_layout(explorer_info *info, int width, int height)
         }
     }
     SetRect(&rect, 0, info->rebar_height, width, max(info->rebar_height, height - status_h));
-    if (info->search)
     {
-        /* the Search Companion takes the place of the task pane, the results that of the folder */
-        BOOL results;
-        if (info->taskpane) ShowWindow(info->taskpane, search_ui_pane_visible(info->search) ? SW_HIDE : SW_SHOWNA);
-        if (!search_ui_pane_visible(info->search) && info->taskpane && !info->show_folders && !search_ui_results_visible(info->search))
+        SHELLSTATE ss;
+        BOOL use_tasks;
+
+        memset(&ss, 0, sizeof(ss));
+        SHGetSetSettings(&ss, SSF_WEBVIEW, FALSE);
+        use_tasks = ss.fWebView != 0;
+
+        if (info->search)
         {
-            SetWindowPos(info->taskpane, NULL, 0, rect.top, TASKPANE_WIDTH, rect.bottom - rect.top, SWP_NOZORDER | SWP_NOACTIVATE);
-            rect.left = TASKPANE_WIDTH;
+            /* the Search Companion takes the place of the task pane, the results that of the folder */
+            BOOL results;
+            BOOL pane = use_tasks && !search_ui_pane_visible(info->search) && !info->show_folders && !search_ui_results_visible(info->search);
+            if (info->taskpane) ShowWindow(info->taskpane, pane ? SW_SHOWNA : SW_HIDE);
+            if (pane && info->taskpane)
+            {
+                SetWindowPos(info->taskpane, NULL, 0, rect.top, TASKPANE_WIDTH, rect.bottom - rect.top, SWP_NOZORDER | SWP_NOACTIVATE);
+                rect.left = TASKPANE_WIDTH;
+            }
+            results = search_ui_layout(info->search, &rect);
+            if (results) SetRect(&rect, 0, 0, 0, 0);
+            IExplorerBrowser_SetRect(info->browser, NULL, rect);
+            return;
         }
-        else if (info->taskpane && !search_ui_pane_visible(info->search)) ShowWindow(info->taskpane, SW_HIDE);
-        results = search_ui_layout(info->search, &rect);
-        if (results) SetRect(&rect, 0, 0, 0, 0);
-        IExplorerBrowser_SetRect(info->browser, NULL, rect);
-        return;
-    }
-    if (info->taskpane)
-    {
-        BOOL pane = !info->show_folders;
-        ShowWindow(info->taskpane, pane ? SW_SHOWNA : SW_HIDE);
-        if (pane)
+        if (info->taskpane)
         {
-            SetWindowPos(info->taskpane, NULL, 0, rect.top, TASKPANE_WIDTH, rect.bottom - rect.top, SWP_NOZORDER | SWP_NOACTIVATE);
-            rect.left = TASKPANE_WIDTH;
+            BOOL pane = use_tasks && !info->show_folders;
+            ShowWindow(info->taskpane, pane ? SW_SHOWNA : SW_HIDE);
+            if (pane)
+            {
+                SetWindowPos(info->taskpane, NULL, 0, rect.top, TASKPANE_WIDTH, rect.bottom - rect.top, SWP_NOZORDER | SWP_NOACTIVATE);
+                rect.left = TASKPANE_WIDTH;
+            }
         }
     }
     IExplorerBrowser_SetRect(info->browser, NULL, rect);
@@ -1113,6 +1128,10 @@ void browser_command(explorer_info *info, UINT id)
         if (sv) { IShellView_Refresh(sv); IShellView_Release(sv); }
         break;
     }
+    case IDM_TOOLS_FOLDEROPTIONS:
+        if (!wex_shell_restricted(L"NoFolderOptions"))
+            ShellExecuteW(info->main_window, L"open", L"rundll32.exe", L"shell32.dll,Options_RunDLL 0", NULL, SW_SHOWNORMAL);
+        break;
     case IDM_HELP_ABOUT:
         ShellExecuteW(info->main_window, L"open", L"winver.exe", NULL, NULL, SW_SHOWNORMAL);
         break;

@@ -298,7 +298,23 @@ static void update_path_box(explorer_info *info)
         IEnumIDList_Release(ids);
     }
     else WARN( "Could not enumerate the desktop\n" );
-    SendMessageW(info->path_box,CBEM_SETITEMW,0,(LPARAM)&main_item);
+    {
+        DWORD full_addr = 1, size = sizeof(full_addr);
+        WCHAR full_path[MAX_PATH];
+
+        RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\CabinetState",
+                     L"FullPathAddress", RRF_RT_REG_DWORD, NULL, &full_addr, &size);
+        if (full_addr && info->pidl && SHGetPathFromIDListW(info->pidl, full_path) && full_path[0])
+        {
+            COMBOBOXEXITEMW addr_item = main_item;
+            addr_item.pszText = full_path;
+            SendMessageW(info->path_box, CBEM_SETITEMW, 0, (LPARAM)&addr_item);
+        }
+        else
+        {
+            SendMessageW(info->path_box, CBEM_SETITEMW, 0, (LPARAM)&main_item);
+        }
+    }
     CoTaskMemFree(main_item.pszText);
 }
 
@@ -361,6 +377,18 @@ static void show_folder_title(explorer_info *info)
     if (!info->pidl) return;
     update_path_box(info);
     set_folder_icons(info->main_window, info->pidl);
+    {
+        DWORD full_title = 0, size = sizeof(full_title);
+        WCHAR full_path[MAX_PATH];
+
+        RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\CabinetState",
+                     L"FullPath", RRF_RT_REG_DWORD, NULL, &full_title, &size);
+        if (full_title && SHGetPathFromIDListW(info->pidl, full_path) && full_path[0])
+        {
+            SetWindowTextW(info->main_window, full_path);
+            return;
+        }
+    }
     if (SUCCEEDED(SHBindToParent(info->pidl, &IID_IShellFolder, (void **)&parent, &child_pidl)))
     {
         if (SUCCEEDED(IShellFolder_GetDisplayNameOf(parent, child_pidl, SHGDN_FORADDRESSBAR, &strret)) &&
@@ -949,6 +977,19 @@ static LRESULT CALLBACK explorer_wnd_proc(HWND hwnd, UINT uMsg, WPARAM wParam, L
         break;
     case WM_SIZE:
         if (info) update_window_size(info,HIWORD(lParam),LOWORD(lParam));
+        break;
+    case WM_SETTINGCHANGE:
+        /* a folder option or a policy; the view tells them from the many other settings the same way */
+        if (info && !wParam && (!lParam || !wcsicmp((const WCHAR *)lParam, L"ShellState") || !wcsicmp((const WCHAR *)lParam, L"Policy") ||
+            !wcsicmp((const WCHAR *)lParam, L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\IconUnderline")))
+        {
+            show_folder_title(info);
+            browser_apply_folder_view(info);
+            relayout_window(info);
+            if (info->view_window)
+                SendMessageW(info->view_window, WM_SETTINGCHANGE, wParam, lParam);
+            browser_queue_update(info);
+        }
         break;
     case WM_THEMECHANGED:
         /* a new theme can bring other shell icons (Shell Icons key): reload them in place and show them */
