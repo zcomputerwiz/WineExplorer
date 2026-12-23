@@ -21,6 +21,7 @@
 #include <windows.h>
 #include <commctrl.h>
 #include <commdlg.h>
+#include <shlobj.h>
 #include <shlwapi.h>
 #include <stdio.h>
 
@@ -39,25 +40,275 @@ static const WCHAR *position_names[] = {
     L"Fill"
 };
 
+static const WCHAR hide_new_key[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\HideDesktopIcons\\NewStartPanel";
+static const WCHAR hide_classic_key[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\HideDesktopIcons\\ClassicStartMenu";
+static const WCHAR explorer_clsid_key[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\CLSID";
+
+static const struct
+{
+    int ctrl_id;
+    const WCHAR *clsid;
+} g_desktop_toggles[] = {
+    { IDC_CUST_MYDOCS, L"{450D8FBA-AD25-11D0-98A8-0800361B1103}" },
+    { IDC_CUST_MYCOMP, L"{20D04FE0-3AEA-1069-A2D8-08002B30309D}" },
+    { IDC_CUST_MYNET,  L"{208D2C60-3AEA-1069-A2D7-08002B30309D}" },
+    { IDC_CUST_IE,     L"{871C5380-42A0-1069-A2EA-08002B30309D}" },
+};
+
+typedef struct
+{
+    UINT name_id;
+    const WCHAR *clsid;
+    const WCHAR *value_name;
+    int default_index;
+    WCHAR path[MAX_PATH];
+    int icon_index;
+    BOOL modified;
+    BOOL restore_default;
+} CUST_ICON_ITEM;
+
+static CUST_ICON_ITEM g_cust_icons[5];
+static HIMAGELIST g_cust_imagelist;
+
+static void init_cust_icon_defaults(void)
+{
+    static const struct
+    {
+        UINT name_id;
+        const WCHAR *clsid;
+        const WCHAR *value_name;
+        int default_index;
+    } defs[5] = {
+        { IDS_CUST_MYDOCS,   L"{450D8FBA-AD25-11D0-98A8-0800361B1103}", NULL,     235 },
+        { IDS_CUST_MYCOMP,   L"{20D04FE0-3AEA-1069-A2D8-08002B30309D}", NULL,     16 },
+        { IDS_CUST_MYNET,    L"{208D2C60-3AEA-1069-A2D7-08002B30309D}", NULL,     18 },
+        { IDS_CUST_RB_FULL,  L"{645FF040-5081-101B-9F08-00AA002F954E}", L"full",  33 },
+        { IDS_CUST_RB_EMPTY, L"{645FF040-5081-101B-9F08-00AA002F954E}", L"empty", 32 },
+    };
+    int i;
+
+    for (i = 0; i < 5; i++)
+    {
+        WCHAR subkey[256], spec[MAX_PATH + 16];
+        DWORD size = sizeof(spec);
+
+        memset(&g_cust_icons[i], 0, sizeof(g_cust_icons[i]));
+        g_cust_icons[i].name_id = defs[i].name_id;
+        g_cust_icons[i].clsid = defs[i].clsid;
+        g_cust_icons[i].value_name = defs[i].value_name;
+        g_cust_icons[i].default_index = defs[i].default_index;
+        lstrcpyW(g_cust_icons[i].path, L"%SystemRoot%\\system32\\shell32.dll");
+        g_cust_icons[i].icon_index = defs[i].default_index;
+
+        swprintf(subkey, ARRAY_SIZE(subkey), L"%s\\%s\\DefaultIcon", explorer_clsid_key, defs[i].clsid);
+        if (!RegGetValueW(HKEY_CURRENT_USER, subkey, defs[i].value_name,
+                          RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ | RRF_NOEXPAND, NULL, spec, &size) && spec[0])
+        {
+            WCHAR *comma = wcsrchr(spec, L',');
+            if (comma)
+            {
+                g_cust_icons[i].icon_index = _wtoi(comma + 1);
+                *comma = 0;
+            }
+            else
+                g_cust_icons[i].icon_index = 0;
+            lstrcpynW(g_cust_icons[i].path, spec, ARRAY_SIZE(g_cust_icons[i].path));
+        }
+    }
+}
+
+static HICON load_cust_icon(const WCHAR *raw_path, int index)
+{
+    WCHAR path[MAX_PATH];
+    HICON hicon = NULL;
+
+    ExpandEnvironmentStringsW(raw_path, path, ARRAY_SIZE(path));
+    ExtractIconExW(path, index, &hicon, NULL, 1);
+    if (!hicon)
+        hicon = CopyIcon(LoadIconW(NULL, (LPCWSTR)IDI_APPLICATION));
+    return hicon;
+}
+
+static BOOL read_desktop_icon_shown(const WCHAR *clsid)
+{
+    DWORD hidden = 0, size = sizeof(hidden);
+
+    if (!RegGetValueW(HKEY_CURRENT_USER, hide_new_key, clsid, RRF_RT_REG_DWORD, NULL, &hidden, &size))
+        return !hidden;
+    size = sizeof(hidden);
+    if (!RegGetValueW(HKEY_CURRENT_USER, hide_classic_key, clsid, RRF_RT_REG_DWORD, NULL, &hidden, &size))
+        return !hidden;
+    return TRUE;
+}
+
+static void save_desktop_icon_shown(const WCHAR *clsid, BOOL show)
+{
+    DWORD hidden = show ? 0 : 1;
+    HKEY key;
+
+    if (!RegCreateKeyExW(HKEY_CURRENT_USER, hide_new_key, 0, NULL, 0, KEY_SET_VALUE, NULL, &key, NULL))
+    {
+        RegSetValueExW(key, clsid, 0, REG_DWORD, (const BYTE *)&hidden, sizeof(hidden));
+        RegCloseKey(key);
+    }
+    if (!RegCreateKeyExW(HKEY_CURRENT_USER, hide_classic_key, 0, NULL, 0, KEY_SET_VALUE, NULL, &key, NULL))
+    {
+        RegSetValueExW(key, clsid, 0, REG_DWORD, (const BYTE *)&hidden, sizeof(hidden));
+        RegCloseKey(key);
+    }
+}
+
 static INT_PTR CALLBACK custdesktop_dlg_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
 {
     switch (msg)
     {
     case WM_INITDIALOG:
     {
-        /* Check current desktop icon settings */
-        CheckDlgButton(hwnd, IDC_CUST_MYDOCS, BST_CHECKED);
-        CheckDlgButton(hwnd, IDC_CUST_MYCOMP, BST_CHECKED);
-        CheckDlgButton(hwnd, IDC_CUST_MYNET, BST_CHECKED);
-        CheckDlgButton(hwnd, IDC_CUST_RECYCLE, BST_CHECKED);
+        HINSTANCE hinst = (HINSTANCE)GetWindowLongPtrW(hwnd, GWLP_HINSTANCE);
+        HWND hlist = GetDlgItem(hwnd, IDC_CUST_ICONLIST);
+        int i;
+
+        for (i = 0; i < ARRAY_SIZE(g_desktop_toggles); i++)
+        {
+            BOOL shown = read_desktop_icon_shown(g_desktop_toggles[i].clsid);
+            CheckDlgButton(hwnd, g_desktop_toggles[i].ctrl_id, shown ? BST_CHECKED : BST_UNCHECKED);
+        }
+
+        init_cust_icon_defaults();
+        g_cust_imagelist = ImageList_Create(32, 32, ILC_COLOR32 | ILC_MASK, 5, 1);
+        ListView_SetImageList(hlist, g_cust_imagelist, LVSIL_NORMAL);
+
+        for (i = 0; i < ARRAY_SIZE(g_cust_icons); i++)
+        {
+            HICON hicon = load_cust_icon(g_cust_icons[i].path, g_cust_icons[i].icon_index);
+            WCHAR label[64];
+            LVITEMW item;
+            int img;
+
+            img = ImageList_AddIcon(g_cust_imagelist, hicon);
+            DestroyIcon(hicon);
+            LoadStringW(hinst, g_cust_icons[i].name_id, label, ARRAY_SIZE(label));
+            memset(&item, 0, sizeof(item));
+            item.mask = LVIF_TEXT | LVIF_IMAGE;
+            item.iItem = i;
+            item.pszText = label;
+            item.iImage = img;
+            ListView_InsertItem(hlist, &item);
+        }
+        ListView_SetItemState(hlist, 0, LVIS_SELECTED | LVIS_FOCUSED, LVIS_SELECTED | LVIS_FOCUSED);
         return TRUE;
     }
 
     case WM_COMMAND:
-        if (LOWORD(wparam) == IDOK || LOWORD(wparam) == IDCANCEL)
+        switch (LOWORD(wparam))
         {
-            EndDialog(hwnd, LOWORD(wparam));
+        case IDC_CUST_CHANGEICON:
+        {
+            HWND hlist = GetDlgItem(hwnd, IDC_CUST_ICONLIST);
+            int sel = ListView_GetNextItem(hlist, -1, LVNI_SELECTED);
+
+            if (sel >= 0 && sel < ARRAY_SIZE(g_cust_icons))
+            {
+                WCHAR path[MAX_PATH];
+                int index = g_cust_icons[sel].icon_index;
+
+                ExpandEnvironmentStringsW(g_cust_icons[sel].path, path, ARRAY_SIZE(path));
+                if (PickIconDlg(hwnd, path, ARRAY_SIZE(path), &index))
+                {
+                    HICON hicon;
+                    lstrcpynW(g_cust_icons[sel].path, path, ARRAY_SIZE(g_cust_icons[sel].path));
+                    g_cust_icons[sel].icon_index = index;
+                    g_cust_icons[sel].modified = TRUE;
+                    g_cust_icons[sel].restore_default = FALSE;
+                    hicon = load_cust_icon(path, index);
+                    ImageList_ReplaceIcon(g_cust_imagelist, sel, hicon);
+                    DestroyIcon(hicon);
+                    ListView_RedrawItems(hlist, sel, sel);
+                }
+            }
             return TRUE;
+        }
+
+        case IDC_CUST_DEFAULTICON:
+        {
+            HWND hlist = GetDlgItem(hwnd, IDC_CUST_ICONLIST);
+            int sel = ListView_GetNextItem(hlist, -1, LVNI_SELECTED);
+
+            if (sel >= 0 && sel < ARRAY_SIZE(g_cust_icons))
+            {
+                HICON hicon;
+                lstrcpyW(g_cust_icons[sel].path, L"%SystemRoot%\\system32\\shell32.dll");
+                g_cust_icons[sel].icon_index = g_cust_icons[sel].default_index;
+                g_cust_icons[sel].modified = TRUE;
+                g_cust_icons[sel].restore_default = TRUE;
+                hicon = load_cust_icon(g_cust_icons[sel].path, g_cust_icons[sel].icon_index);
+                ImageList_ReplaceIcon(g_cust_imagelist, sel, hicon);
+                DestroyIcon(hicon);
+                ListView_RedrawItems(hlist, sel, sel);
+            }
+            return TRUE;
+        }
+
+        case IDOK:
+        {
+            LPITEMIDLIST pidl = NULL;
+            int i;
+
+            for (i = 0; i < ARRAY_SIZE(g_desktop_toggles); i++)
+            {
+                BOOL show = (IsDlgButtonChecked(hwnd, g_desktop_toggles[i].ctrl_id) == BST_CHECKED);
+                save_desktop_icon_shown(g_desktop_toggles[i].clsid, show);
+            }
+
+            for (i = 0; i < ARRAY_SIZE(g_cust_icons); i++)
+            {
+                WCHAR subkey[256], value[MAX_PATH + 16];
+                HKEY key;
+
+                if (!g_cust_icons[i].modified) continue;
+                swprintf(subkey, ARRAY_SIZE(subkey), L"%s\\%s\\DefaultIcon", explorer_clsid_key, g_cust_icons[i].clsid);
+                if (g_cust_icons[i].restore_default)
+                {
+                    if (!RegOpenKeyExW(HKEY_CURRENT_USER, subkey, 0, KEY_SET_VALUE, &key))
+                    {
+                        RegDeleteValueW(key, g_cust_icons[i].value_name);
+                        RegCloseKey(key);
+                    }
+                }
+                else
+                {
+                    if (!RegCreateKeyExW(HKEY_CURRENT_USER, subkey, 0, NULL, 0, KEY_SET_VALUE, NULL, &key, NULL))
+                    {
+                        swprintf(value, ARRAY_SIZE(value), L"%s,%d", g_cust_icons[i].path, g_cust_icons[i].icon_index);
+                        RegSetValueExW(key, g_cust_icons[i].value_name, 0, REG_EXPAND_SZ,
+                                       (const BYTE *)value, (lstrlenW(value) + 1) * sizeof(WCHAR));
+                        RegCloseKey(key);
+                    }
+                }
+            }
+
+            /* Notify Explorer as Windows XP does when desktop icons or visibility change */
+            SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, NULL, NULL);
+            if (SUCCEEDED(SHGetSpecialFolderLocation(NULL, CSIDL_DESKTOP, &pidl)))
+            {
+                SHChangeNotify(SHCNE_UPDATEDIR, SHCNF_IDLIST, pidl, NULL);
+                ILFree(pidl);
+            }
+            EndDialog(hwnd, IDOK);
+            return TRUE;
+        }
+
+        case IDCANCEL:
+            EndDialog(hwnd, IDCANCEL);
+            return TRUE;
+        }
+        break;
+
+    case WM_DESTROY:
+        if (g_cust_imagelist)
+        {
+            ImageList_Destroy(g_cust_imagelist);
+            g_cust_imagelist = NULL;
         }
         break;
     }

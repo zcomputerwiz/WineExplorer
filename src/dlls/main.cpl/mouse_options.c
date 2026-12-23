@@ -26,8 +26,6 @@ typedef struct _MOTION_STATE
     BOOL enhance_precision;
     BOOL snap_to_def;
     UINT mouse_trails;      /* 0 (disabled), 2 to 8 */
-    BOOL mouse_vanish;
-    BOOL mouse_sonar;
 } MOTION_STATE;
 
 static MOTION_STATE g_state;
@@ -35,14 +33,11 @@ static MOTION_STATE g_state;
 static void read_motion_settings(MOTION_STATE *st)
 {
     int accel[3] = { 6, 10, 1 };
-    HKEY hkey;
 
     st->mouse_speed = 10;
     st->enhance_precision = TRUE;
     st->snap_to_def = FALSE;
     st->mouse_trails = 0;
-    st->mouse_vanish = TRUE;
-    st->mouse_sonar = FALSE;
 
     SystemParametersInfoW(SPI_GETMOUSESPEED, 0, &st->mouse_speed, 0);
     SystemParametersInfoW(SPI_GETMOUSE, 0, accel, 0);
@@ -50,37 +45,6 @@ static void read_motion_settings(MOTION_STATE *st)
 
     SystemParametersInfoW(SPI_GETSNAPTODEFBUTTON, 0, &st->snap_to_def, 0);
     SystemParametersInfoW(SPI_GETMOUSETRAILS, 0, &st->mouse_trails, 0);
-
-    if (RegOpenKeyExW(HKEY_CURRENT_USER, L"Control Panel\\Mouse", 0, KEY_READ, &hkey) == ERROR_SUCCESS)
-    {
-        WCHAR buf[32];
-        DWORD len = sizeof(buf);
-        if (RegQueryValueExW(hkey, L"MouseVanish", NULL, NULL, (LPBYTE)buf, &len) == ERROR_SUCCESS)
-            st->mouse_vanish = (_wtoi(buf) != 0);
-
-        len = sizeof(buf);
-        if (RegQueryValueExW(hkey, L"MouseSonar", NULL, NULL, (LPBYTE)buf, &len) == ERROR_SUCCESS)
-            st->mouse_sonar = (_wtoi(buf) != 0);
-
-        RegCloseKey(hkey);
-    }
-}
-
-static void save_motion_settings(const MOTION_STATE *st)
-{
-    HKEY hkey;
-    if (RegCreateKeyExW(HKEY_CURRENT_USER, L"Control Panel\\Mouse", 0, NULL,
-                        REG_OPTION_NON_VOLATILE, KEY_WRITE, NULL, &hkey, NULL) == ERROR_SUCCESS)
-    {
-        WCHAR buf[32];
-        swprintf(buf, 32, L"%d", st->mouse_vanish ? 1 : 0);
-        RegSetValueExW(hkey, L"MouseVanish", 0, REG_SZ, (const BYTE *)buf, (lstrlenW(buf) + 1) * sizeof(WCHAR));
-
-        swprintf(buf, 32, L"%d", st->mouse_sonar ? 1 : 0);
-        RegSetValueExW(hkey, L"MouseSonar", 0, REG_SZ, (const BYTE *)buf, (lstrlenW(buf) + 1) * sizeof(WCHAR));
-
-        RegCloseKey(hkey);
-    }
 }
 
 INT_PTR CALLBACK motion_page_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
@@ -107,8 +71,9 @@ INT_PTR CALLBACK motion_page_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lpa
         CheckDlgButton(hwnd, MOUSE_TRAILS, g_state.mouse_trails > 0 ? BST_CHECKED : BST_UNCHECKED);
         EnableWindow(hTrails, g_state.mouse_trails > 0);
 
-        CheckDlgButton(hwnd, MOUSE_VANISH, g_state.mouse_vanish ? BST_CHECKED : BST_UNCHECKED);
-        CheckDlgButton(hwnd, MOUSE_SONAR, g_state.mouse_sonar ? BST_CHECKED : BST_UNCHECKED);
+        /* MOUSE_VANISH and MOUSE_SONAR are disabled in the resource (need a display-server hook) */
+        CheckDlgButton(hwnd, MOUSE_VANISH, BST_UNCHECKED);
+        CheckDlgButton(hwnd, MOUSE_SONAR, BST_UNCHECKED);
 
         return TRUE;
     }
@@ -159,16 +124,6 @@ INT_PTR CALLBACK motion_page_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lpa
             SendMessageW(GetParent(hwnd), PSM_CHANGED, (WPARAM)hwnd, 0);
             break;
         }
-
-        case MOUSE_VANISH:
-            g_state.mouse_vanish = (IsDlgButtonChecked(hwnd, MOUSE_VANISH) == BST_CHECKED);
-            SendMessageW(GetParent(hwnd), PSM_CHANGED, (WPARAM)hwnd, 0);
-            break;
-
-        case MOUSE_SONAR:
-            g_state.mouse_sonar = (IsDlgButtonChecked(hwnd, MOUSE_SONAR) == BST_CHECKED);
-            SendMessageW(GetParent(hwnd), PSM_CHANGED, (WPARAM)hwnd, 0);
-            break;
         }
         break;
 
@@ -189,7 +144,6 @@ INT_PTR CALLBACK motion_page_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lpa
                                   SPIF_UPDATEINIFILE | SPIF_SENDCHANGE);
             SystemParametersInfoW(SPI_SETMOUSETRAILS, g_state.mouse_trails, 0,
                                   SPIF_UPDATEINIFILE | SPIF_SENDCHANGE);
-            save_motion_settings(&g_state);
             return TRUE;
         }
         break;

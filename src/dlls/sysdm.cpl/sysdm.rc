@@ -255,7 +255,8 @@ BEGIN
 
     GROUPBOX        "Hardware Profiles", -1, 6, 78, 244, 60
     LTEXT           "Hardware profiles provide a way for you to set up and store different hardware configurations.", -1, 14, 90, 160, 36
-    PUSHBUTTON      "&Hardware Profiles", IDC_HW_PROFILES_BTN, 178, 96, 66, 14
+    /* Disabled: Linux/udev detects hardware dynamically; there are no switchable hardware profiles */
+    PUSHBUTTON      "&Hardware Profiles", IDC_HW_PROFILES_BTN, 178, 96, 66, 14, WS_DISABLED
 END
 
 /* Advanced Page */
@@ -272,7 +273,8 @@ BEGIN
 
     GROUPBOX        "User Profiles", -1, 6, 68, 244, 46
     LTEXT           "Desktop settings related to your logon.", -1, 14, 80, 160, 24
-    PUSHBUTTON      "S&ettings...", IDC_ADV_PROFILE_BTN, 178, 86, 66, 14
+    /* Disabled: user profile management is not implemented for host Linux accounts */
+    PUSHBUTTON      "S&ettings...", IDC_ADV_PROFILE_BTN, 178, 86, 66, 14, WS_DISABLED
 
     GROUPBOX        "Startup and Recovery", -1, 6, 118, 244, 46
     LTEXT           "System startup, system failure, and debugging information.", -1, 14, 130, 160, 24

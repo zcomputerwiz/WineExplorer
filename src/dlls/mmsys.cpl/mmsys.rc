@@ -42,8 +42,13 @@ IDB_STOP      BITMAP "stop.bmp"
 
 STRINGTABLE
 BEGIN
-    IDS_CPL_NAME "Sounds and Audio Devices"
-    IDS_CPL_INFO "Changes the computer sounds, and configures settings for speakers and recording devices."
+    IDS_CPL_NAME           "Sounds and Audio Devices"
+    IDS_CPL_INFO           "Changes the computer sounds, and configures settings for speakers and recording devices."
+    IDS_SND_NONE           "(None)"
+    IDS_SND_DEFAULT_SCHEME "Windows Default"
+    IDS_SND_NO_SOUNDS      "No Sounds"
+    IDS_SND_SCHEME_EMPTY   "Please enter a name for the sound scheme."
+    IDS_SND_SCHEME_BUILTIN "That name is reserved for a built-in sound scheme."
 END
 
 /* Volume Property Page */
@@ -64,7 +69,8 @@ BEGIN
     GROUPBOX        "Speaker settings", -1, 6, 114, 240, 96
     LTEXT           "Select speaker volume and advanced settings for your sound hardware.", -1, 14, 126, 224, 18
     LTEXT           "Speaker setup:", -1, 14, 148, 60, 8
-    COMBOBOX        IDC_VOL_SPKR_SETUP, 80, 146, 158, 70, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    /* Disabled: PipeWire/PulseAudio manages the speaker channel layout */
+    COMBOBOX        IDC_VOL_SPKR_SETUP, 80, 146, 158, 70, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP | WS_DISABLED
     PUSHBUTTON      "Speaker &Volume...", IDC_VOL_SPKR_VOL, 80, 172, 74, 14
     PUSHBUTTON      "&Advanced...", IDC_VOL_SPKR_ADV, 164, 172, 74, 14
 END
@@ -89,10 +95,22 @@ BEGIN
                     6, 102, 240, 64
 
     LTEXT           "&Sounds:", -1, 6, 172, 40, 8
-    EDITTEXT        IDC_SND_FILE, 6, 182, 140, 14, ES_AUTOHSCROLL
+    COMBOBOX        IDC_SND_FILE, 6, 182, 140, 120, CBS_DROPDOWN | CBS_AUTOHSCROLL | WS_VSCROLL | WS_TABSTOP
     PUSHBUTTON      "&Browse...", IDC_SND_BROWSE, 150, 182, 44, 14
     PUSHBUTTON      "Play", IDC_SND_PLAY, 198, 182, 22, 14
     PUSHBUTTON      "Stop", IDC_SND_STOP, 224, 182, 22, 14
+END
+
+/* Save Sound Scheme Dialog */
+IDD_SND_SAVESCHEME DIALOGEX 0, 0, 227, 60
+STYLE DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "Save Scheme As"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    LTEXT           "Save this sound scheme as:", -1, 7, 7, 212, 9
+    EDITTEXT        IDC_SND_SCHEMENAME, 7, 18, 212, 14, ES_AUTOHSCROLL
+    DEFPUSHBUTTON   "OK", IDOK, 116, 39, 50, 14
+    PUSHBUTTON      "Cancel", IDCANCEL, 169, 39, 50, 14
 END
 
 /* Audio Property Page */
@@ -103,19 +121,25 @@ FONT 8, "MS Shell Dlg"
 BEGIN
     GROUPBOX        "Sound playback", -1, 6, 6, 240, 64
     LTEXT           "Default device:", -1, 14, 18, 60, 8
-    COMBOBOX        IDC_AUD_PLAYBACK, 14, 28, 224, 60, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    /* Disabled: no wexhost/helper exists to switch the host default sink */
+    COMBOBOX        IDC_AUD_PLAYBACK, 14, 28, 224, 60, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP | WS_DISABLED
     PUSHBUTTON      "&Volume...", IDC_AUD_VOL_PLAY, 128, 48, 52, 14
-    PUSHBUTTON      "A&dvanced...", -1, 186, 48, 52, 14
+    /* Disabled: DirectSound hardware acceleration/SRC dialogs do not apply to PipeWire/Wine */
+    PUSHBUTTON      "A&dvanced...", -1, 186, 48, 52, 14, WS_DISABLED
 
     GROUPBOX        "Sound recording", -1, 6, 76, 240, 64
     LTEXT           "Default device:", -1, 14, 88, 60, 8
-    COMBOBOX        IDC_AUD_RECORD, 14, 98, 224, 60, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    /* Disabled: no wexhost/helper exists to switch the host default source */
+    COMBOBOX        IDC_AUD_RECORD, 14, 98, 224, 60, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP | WS_DISABLED
     PUSHBUTTON      "V&olume...", IDC_AUD_VOL_REC, 128, 118, 52, 14
-    PUSHBUTTON      "Ad&vanced...", -1, 186, 118, 52, 14
+    /* Disabled: DirectSound capture hardware acceleration dialogs do not apply to PipeWire/Wine */
+    PUSHBUTTON      "Ad&vanced...", -1, 186, 118, 52, 14, WS_DISABLED
 
     GROUPBOX        "MIDI music playback", -1, 6, 146, 240, 62
     LTEXT           "Default device:", -1, 14, 158, 60, 8
-    COMBOBOX        IDC_AUD_MIDI, 14, 168, 224, 60, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
-    PUSHBUTTON      "Volu&me...", -1, 128, 188, 52, 14
-    PUSHBUTTON      "Abou&t...", -1, 186, 188, 52, 14
+    /* Disabled: no MIDI mapper backend exists in WineExplorer */
+    COMBOBOX        IDC_AUD_MIDI, 14, 168, 224, 60, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP | WS_DISABLED
+    /* Disabled: separate MIDI driver volume and about dialogs do not apply to PipeWire/Wine */
+    PUSHBUTTON      "Volu&me...", -1, 128, 188, 52, 14, WS_DISABLED
+    PUSHBUTTON      "Abou&t...", -1, 186, 188, 52, 14, WS_DISABLED
 END

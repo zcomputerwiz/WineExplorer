@@ -23,6 +23,11 @@
 
 #define IDS_CPL_NAME             1
 #define IDS_CPL_INFO             2
+#define IDS_SND_NONE             10
+#define IDS_SND_DEFAULT_SCHEME   11
+#define IDS_SND_NO_SOUNDS        12
+#define IDS_SND_SCHEME_EMPTY     13
+#define IDS_SND_SCHEME_BUILTIN   14
 
 #define IDI_CPL_MMSYS            100
 #define IDI_SYSSOUND             101
@@ -35,6 +40,7 @@
 #define IDD_PAGE_VOLUME          301
 #define IDD_PAGE_SOUNDS          302
 #define IDD_PAGE_AUDIO           303
+#define IDD_SND_SAVESCHEME       304
 
 /* Volume Page Controls */
 #define IDC_VOL_DEVICENAME       1001
@@ -55,6 +61,7 @@
 #define IDC_SND_BROWSE           1106
 #define IDC_SND_PLAY             1107
 #define IDC_SND_STOP             1108
+#define IDC_SND_SCHEMENAME       1109
 
 /* Audio Page Controls */
 #define IDC_AUD_PLAYBACK         1201

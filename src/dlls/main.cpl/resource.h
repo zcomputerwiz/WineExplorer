@@ -87,6 +87,7 @@
 #define IDS_CURSOR_SIZEALL              222
 #define IDS_CURSOR_UPARROW              223
 #define IDS_CURSOR_HAND                 224
+#define IDS_SCHEME_NAME_EMPTY           225
 
 /* Dialog IDs */
 #define DLG_MOUSE_BUTTONS               100
