@@ -48,6 +48,8 @@
 
 #define NOBODY 65534
 
+const char lightdm_missing[] = "there is no lightdm";
+
 static int starts( const char *line, size_t len, const char *start )
 {
     return len >= strlen( start ) && !memcmp( line, start, strlen( start ) );
@@ -166,6 +168,8 @@ enum protect_automatic lightdm_ask( const char *program, const char *user, unsig
     ssize_t n;
     char *buf;
 
+    *why = lightdm_missing;
+    if (access( program, F_OK ) && errno == ENOENT) return ret;
     *why = "it cannot be started";
     if (!(buf = malloc( LIGHTDM_OUTPUT_MAX + 1 ))) return ret;
     if (pipe2( fds, O_CLOEXEC ))
@@ -188,7 +192,7 @@ enum protect_automatic lightdm_ask( const char *program, const char *user, unsig
             if (got <= 0) break;
             if ((n = read( fds[0], buf + len, LIGHTDM_OUTPUT_MAX + 1 - len )) == -1 && errno == EINTR) continue;
             if (n > 0) len += n;
-            else done = 1;
+            done = !n;
             if (n == -1 || len > LIGHTDM_OUTPUT_MAX)
             {
                 *why = "its output is too long, or cannot be read";
@@ -212,7 +216,7 @@ enum protect_automatic lightdm_ask( const char *program, const char *user, unsig
         if (ended && n == pid)
         {
             if (WIFEXITED( status ) && !WEXITSTATUS( status )) ret = lightdm_parse( buf, len, user, why );
-            else *why = "it is not there, or it failed";
+            else *why = "it failed";
         }
     }
     sigaction( SIGCHLD, &old, NULL );

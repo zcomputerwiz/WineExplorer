@@ -316,7 +316,7 @@ EXPORT int pam_sm_open_session( pam_handle_t *pamh, int flags, int argc, const c
         job.password = password;
         asked = now_ms();
         if ((job.automatic = lightdm_ask( LIGHTDM, job.pw.pw_name, ASK_MS, &why )) == PROTECT_AUTOMATIC_UNKNOWN)
-            pam_syslog( pamh, LOG_WARNING, "lightdm's settings do not say whether %s is logged on automatically: %s. "
+            pam_syslog( pamh, why == lightdm_missing ? LOG_DEBUG : LOG_WARNING, "lightdm's settings do not say whether %s is logged on automatically: %s. "
                         "Nothing is changed for automatic logon", job.pw.pw_name, why );
         job.used_ms = now_ms() - asked;
         if (job.used_ms > 2 * ASK_MS) job.used_ms = 2 * ASK_MS;

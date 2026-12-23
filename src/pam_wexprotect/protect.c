@@ -758,7 +758,7 @@ void protect_logon( const struct protect *ctx, int dir_fd, const char *password 
 {
     uint8_t secret[WEXPROT_SECRET_SIZE], payload[PASSWORD_PAYLOAD_SIZE];
     struct wexprot_record *rec;
-    int index, skipped = 0, changed = 0, new_password = 0, kept_reset, active = 0;
+    int index, skipped = 0, changed = 0, new_password = 0, active = 0;
     struct work w;
     uint32_t i;
 
@@ -784,7 +784,7 @@ void protect_logon( const struct protect *ctx, int dir_fd, const char *password 
         changed = new_password = tidy_current( &w, index );
     }
     /* a kept protector is no net for a password set twice, as a new account's is: a reset closes the record (4.11, 5) */
-    else if (!(kept_reset = !skipped && has_kept( rec ) && password_was_reset( &w )) && !open_from_file( rec, secret ))
+    else if (!(has_kept( rec ) && password_was_reset( &w )) && !open_from_file( rec, secret ))
     {
         ctx->add_key( ctx->arg, rec->id, secret );
         memcpy( w.opened[0].secret, secret, sizeof(secret) );
@@ -800,7 +800,11 @@ void protect_logon( const struct protect *ctx, int dir_fd, const char *password 
         }
     }
     else if (skipped)
+    {
         report( ctx, "no time to try all protectors of the current record" );
+        /* the stamps alone say it is a reset: closed, as at an automatic logon. The next logon with time makes a new one */
+        if (password_was_reset( &w ) && remove_kept( &w, 0 )) commit( &w );
+    }
     else if (!ctx->digest)
         report( ctx, "the password does not open the current record, and the shadow entry cannot be read, so a reset does not "
                 "show: nothing is changed (the earlier password opens it again)" );
@@ -852,6 +856,13 @@ void protect_change( const struct protect *ctx, int dir_fd, const char *old_pass
     rec = &w.file.records[0];
 
     if (old_password && *old_password) index = open_with_password( &w, rec, old_password, secret, &skipped );
+    /* a temporary password after an administrator's reset opens no password protector; the kept one would carry the old secret
+     * over to the new password. The next logon makes a new record (4.11, 5) */
+    if (index < 0 && has_kept( rec ) && password_was_reset( &w ))
+    {
+        report( ctx, "the password was reset before this change: nothing is changed, the next logon makes a new record" );
+        goto done;
+    }
     if (index < 0 && open_from_file( rec, secret ))
     {
         report( ctx, "the old password does not open the current record: nothing is changed" );

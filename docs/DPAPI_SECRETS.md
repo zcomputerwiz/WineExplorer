@@ -962,6 +962,9 @@ protector or a `pending` one opened it.
 reset too, and not a record to go on with. A new record is made; **the kept protectors of all older records go in the same write, before the
 older records are tried (C3)**, or the locked values would be linked to the new password. The new record gets a kept protector at once
 when the answer is yes: its password protector has today's stamp. The old password back opens the older records again, as in 4.8.3.
+The same holds for **a change that follows a reset** (a temporary password that the user has to change in the greeter, or changes with `passwd`): it does
+not carry the kept secret over to the new password, but changes nothing, and the logon after it makes the new record. When a very slow machine
+has no time to try every password protector or to make the new record, the kept protectors go all the same.
 
 **6. An automatic logon after a reset,** before any password logon: the server would still open the keys by the kept protector. So the module has
 an entry point of its own, without a password, for the session phase of the service `lightdm-autologin` only. It acts only with a digest, and

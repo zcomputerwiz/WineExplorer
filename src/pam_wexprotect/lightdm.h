@@ -32,6 +32,9 @@
  * PROTECT_AUTOMATIC_UNKNOWN, else NULL */
 enum protect_automatic lightdm_parse( const char *output, size_t len, const char *user, const char **why );
 
+/* *why when the program is not on this machine at all */
+extern const char lightdm_missing[];
+
 /* Runs PROGRAM --show-config as nobody, with nothing of this process but one pipe, for at most DEADLINE_MS. Root only */
 enum protect_automatic lightdm_ask( const char *program, const char *user, unsigned int deadline_ms, const char **why );
 

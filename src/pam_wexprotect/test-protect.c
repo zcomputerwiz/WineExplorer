@@ -831,6 +831,49 @@ static void test_automatic(void)
     logon( "beta" );
     ok( has_key( first ) && KEPT( 0 ) == 1 && count( 0, WEXPROT_FILE, 0 ) == 0, "and it is kept again" );
 
+    /* a reset to a temporary password that the user has to change before the logon: the change must not carry the old
+     * secret over to the new password */
+    fresh();
+    shadow( "$y$one" );
+    ctx.automatic = PROTECT_AUTOMATIC_YES;
+    logon( "alpha" ); logon( "alpha" );
+    memcpy( first, file.records[0].id, 16 );
+    shadow( "$y$three" );   /* (the module runs after pam_unix wrote the changed one) */
+    change( "temporary", "new" );
+    ok( strstr( last_log, "reset" ) && count( 0, WEXPROT_PASSWORD, 0 ) == 1 && !count( 0, WEXPROT_PASSWORD, 1 ), "the change after a reset" );
+    logon( "new" );
+    ok( file.count == 2 && !has_key( first ) && !opens_without_password( first ) && !count( 1, WEXPROT_LINK, 0 ),
+        "a reset and a change opened the old record" );
+    logon( "new" );
+    ok( key_count == 1 && !has_key( first ), "and linked it" );
+    /* without a kept protector: a new account's first password, changed before its first logon with it */
+    fresh();
+    shadow( "$y$one" );
+    logon( "alpha" );
+    memcpy( first, file.records[0].id, 16 );
+    shadow( "$y$three" );
+    change( "temporary", "new" );
+    logon( "new" );
+    ok( file.count == 1 && has_key( first ), "a new account's change lost its secret" );
+
+    /* a reset on a machine so slow that not all password protectors can be tried */
+    fresh();
+    shadow( "$y$one" );
+    ctx.automatic = PROTECT_AUTOMATIC_YES;
+    ctx.memlimit = 65536;
+    logon( "alpha" ); logon( "alpha" );
+    change( "alpha", "beta" );
+    memcpy( first, file.records[0].id, 16 );
+    ok( KEPT( 0 ) == 1 && count( 0, WEXPROT_PASSWORD, 1 ) == 1, "setup of the slow machine" );
+    shadow( "$y$three" );
+    ctx.budget_ms = 1;
+    logon( "gamma" );
+    ok( !key_count && !opens_without_password( first ) && file.count == 1, "a reset without time opened the old record" );
+    ctx.budget_ms = 0;
+    logon( "gamma" );
+    ok( file.count == 2 && key_count == 1 && !has_key( first ), "with time it rotates" );
+    ctx.memlimit = 8;
+
     /* no file, and nothing to remove: nothing is made */
     fresh();
     automatic_logon();

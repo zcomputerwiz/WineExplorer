@@ -185,6 +185,13 @@ printf '#!/bin/sh\nsleep 30\n' > "$W/lightdm"; chmod 755 "$W/lightdm"; drop
 T=$(date +%s%N); logon login "$B"; R=$?; T=$((($(date +%s%N) - T) / 1000000)); [ $R = 0 ] && [ $T -lt 3500 ] && pass "automatic_a_late_lightdm (${T} ms)" || bad automatic_a_late_lightdm "rc=$R ${T} ms"
 want automatic_and_the_keys_open_all_the_same $'records=2\nrecord=0 open=yes password file(kept)\nrecord=1 open=no password'
 drop; settings ""
+# an administrator's temporary password that the user has to change in the greeter: the old data stays closed
+rm -rf "$H/.local"; setpw "$A"; settings "$U"; logon login "$A"; logon login "$A"; want automatic_before_the_temporary_password $'records=1\nrecord=0 open=yes password file(kept)'
+drop; setpw "$B"; chage -d 0 "$U"
+printf '%s\n%s\n%s\n%s\n' "$B" "$B" "$C" "$C" | ./flow "$U" > "$W/out" 2>&1; grep -q '^expired=1 session=0' "$W/out" && pass automatic_temporary_password_is_changed || bad automatic_temporary_password_is_changed "$(tail -2 "$W/out")"
+want automatic_and_the_old_data_stays_closed $'records=2\nrecord=0 open=yes password file(kept)\nrecord=1 open=no password'
+drop; logon login "$C"; want automatic_also_at_the_next_logon $'records=2\nrecord=0 open=yes password file(kept)\nrecord=1 open=no password'
+drop; settings ""
 # a blank account sets a password: pam_unix asks for no old one, so the module sees no change (4.11, 4)
 passwd -d "$U" >/dev/null; printf '%s\n%s\n%s\n' "$C" "$C" "$C" > "$W/in"
 "$W/chg" "$U" "$ID" < "$W/in" > "$W/out" 2>&1 && pass blank_account_is_asked_for_no_old_password || bad blank_account_is_asked_for_no_old_password "$(tail -1 "$W/out")"

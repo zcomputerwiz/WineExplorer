@@ -100,7 +100,8 @@ static void test_program(void)
     ok( lightdm_ask( program, "alice", 2000, &why ) == U && why, "a failure" );
     script( SETTINGS "\nkill -9 $$" );
     ok( lightdm_ask( program, "alice", 2000, &why ) == U && why, "a signal" );
-    ok( lightdm_ask( "/nonexistent/lightdm", "alice", 2000, &why ) == U && why, "no program" );
+    ok( lightdm_ask( "/nonexistent/lightdm", "alice", 2000, &why ) == U && why == lightdm_missing, "no program" );
+    ok( lightdm_ask( "/etc/passwd", "alice", 2000, &why ) == U && why && why != lightdm_missing, "no program that can run" );
 
     /* what it has: nobody, no groups, no new privileges, no descriptor of ours, no environment, the folder /, our stdin not.
      * What is wrong goes into the file "found" (the shell's own descriptor of the listed folder is gone by then) */
