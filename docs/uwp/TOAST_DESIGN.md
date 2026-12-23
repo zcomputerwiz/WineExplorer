@@ -4,7 +4,7 @@ Copyright 2026 WineExplorer contributors
 -->
 # Showing notifications (design note, 2026-12-23)
 
-Status: a proposal, nothing is built. For the Session 0 reviewer (identity, what a click may start) and Integration (the look).
+Status: a proposal, nothing is built. Reviewed by the Session 0 reviewer (C1 to C4, S1 to S8 are in this text) and by Integration (the look).
 
 ## Why
 
@@ -24,9 +24,9 @@ a toast (a toast that has them is shown without them).
 |---|---|
 | Balloon tips of the notification area (`src/dlls/wexshell/systray.c`) | title (63 characters), text (255), icon, a queue with timers, a click message to the icon's owner |
 | The shell's service on the session bus (`src/dlls/wexhost/tray.c`) | owns `org.kde.StatusNotifierWatcher` when nobody else does, hands copied records to the shell's thread |
-| Pipes that know their caller (`include/wine/wex_pipe.h`) | message-mode, started on demand; the server gives the caller's process and token (`NtQueryWexPipeCallerBinding`); used by the DWM, token, elevation and app service brokers |
+| Pipes that know their caller (`include/wine/wex_pipe.h`) | message-mode, started on demand. `NtQueryWexPipeCallerBinding` answers session 0's system role only (B256), so not the shell. The app service broker, a user's process like the shell, takes the token recorded at the open by impersonation (B147, B254, B257) and compares it with the client process's own token |
 | Package identity of a process | asked from the Wine server (`GetPackageFullName`, `GetApplicationUserModelId` of a process handle), not from the program |
-| Starting an application (`IApplicationActivationManager`) | by AUMID, with the package's token; only `ActivationKind_Launch` |
+| Starting an application (`IApplicationActivationManager`) | by AUMID, with the package's token; only `ActivationKind_Launch`, and the arguments go through the command line (`activate_application`, `launch_arguments`). The app service broker has a better way: the process is started with a marker and fetches its activation from the broker |
 | `Windows.UI.Notifications` (`dlls/wpnapps`) | notifier, empty schedule; no `ToastNotification`, no templates |
 
 ## 1. Who shows them: the shell
@@ -42,51 +42,79 @@ Without a shell (it is restarted, or a session has none) `Show` succeeds, as wit
 
 1. **Windows programs:** `wpnapps.dll` sends a message to a pipe of the shell, one per session. The connection carries no name, no
    AUMID and no path that the shell would believe (section 2).
+   * **Rights:** the app service broker's descriptor: the user and ALL APPLICATION PACKAGES may read and write, without
+     FILE_CREATE_PIPE_INSTANCE, and OWNER RIGHTS has the same mask. "The user only" would shut out the containers this is for.
+   * **The client checks the server** before it sends anything: `wex_pipe_server_is` knows system32 and syswow64 only, and the shell's
+     `explorer.exe` is in the Windows directory; step 1 says which file is the shell and extends the check for exactly that one. So that
+     a container can make the check, the shell calls `wex_pipe_grant_appcontainers`; step 1's description lists what that opens on
+     the shell's process.
+   * **A thread of its own** in the shell, a fixed number of connections and a time limit for each: a program that connects and says
+     nothing holds neither the taskbar nor another program. In the program, `Show` hands the message to a worker and returns: a
+     hanging shell does not block its window.
 2. **Linux programs:** `wexhost` owns `org.freedesktop.Notifications` on the session bus, as it does for the tray: only when nobody
-   has the name, never taking it from somebody (another desktop's service keeps working). It must have the name before the first
-   program asks, or D-Bus starts `notification-daemon`; if that one is already there, it stays for the session and a line is logged.
+   has the name, never taking it from somebody (another desktop's service keeps working). D-Bus starts `notification-daemon` when a
+   program asks before that, and autostart programs do: a race that being quick does not solve. Either the package leaves the image,
+   or a service file of ours stands in its place (asked of the Orchestrator). `Notify` returns a real id, and `NotificationClosed`
+   comes with its reason.
 
 Both become the same record for the shell: source (kind, identity, display name, icon), title, text, picture, a number, a time limit.
 
 ## 2. Whose it is
 
-The shell shows the program's name and icon with every notification, so a program must not be able to speak for another one.
+Only a package's identity can be proven. The design says so to the user instead of hiding it.
 
-* **Packaged application:** the shell takes the caller's process from the pipe binding and asks the server for its AUMID. Name and
-  icon come from the installed package's manifest. An AUMID in the message is ignored.
-* **Desktop program with an id of its own** (`CreateToastNotifierWithId`): shown with the name registered for that id
-  (`HKCU\Software\Classes\AppUserModelId\<id>`, or a Start menu shortcut with that id) **and** only if the id is not one of an installed
-  package. Not registered: the notifier's setting is "not found", as on Windows 11 (0x80070490), and `Show` fails.
-* **Linux program:** D-Bus knows the sender's process, but the name and the icon are the program's own claim, as everywhere on Linux.
-  They are shown under the claimed name, never with the icon or name of an installed package.
-* A process of another user cannot connect to the pipe (its security descriptor: the session's user only); an elevated program of the
-  same user is the same user here.
+* **Who calls:** as in the app service broker: the shell impersonates the client, takes the token recorded at the open, and requires that
+  the client process's own token agrees in user, session, package and application. The AUMID comes from that token. The function moves
+  from the broker into one shared place; there is no second copy.
+* **Packaged application:** name and icon from the installed package's manifest. An AUMID in the message is ignored.
+* **Desktop program with an id of its own** (`CreateToastNotifierWithId`): only for a caller without a package and outside a container
+  (its own AUMID as the id may be allowed for a packaged one). Otherwise a container would speak as a desktop program. Not registered
+  (`HKCU\Software\Classes\AppUserModelId\<id>`, or a Start menu shortcut with that id): the setting is "not found", as on Windows 11
+  (0x80070490), and `Show` fails. The id's name is in the user's own registry: a claim, not a proof.
+* **Linux program:** the name is a claim too.
+
+Two programs can claim the name "Microsoft Store", and comparing strings does not prevent it. So the source is shown differently: for a
+package its name and icon from the manifest; for all others the name of the program's file or the D-Bus sender's process next to the
+claimed one, and never an icon of the package kind. This holds for the balloon as well, which has a line for the source: without it
+an application could title its toast "Windows Security".
 
 ## 3. What a click may start
 
 | Source | A click does |
 |---|---|
-| Packaged application, `activationType="foreground"` (the default) | activates **that** application by the AUMID the server gave when the toast was shown, with the toast's `launch` text as the argument. Running: it gets `Activated` with `ActivationKind.ToastNotification`; not running: it is started with it |
-| `activationType="protocol"` | `http` and `https` only, opened as a link a user clicked. Everything else is not started in the first version, and logged |
+| Packaged application, `activationType="foreground"` (the default) | activates **that** application: the AUMID of the token at `Show`. At the click the shell looks it up again and requires the same package family to be still installed; if it is gone, nothing starts |
+| `activationType="protocol"` | the address is parsed, `http` and `https` only, and the parsed form is opened, not the text. Everything else is not started in the first version, and logged |
 | `activationType="background"` | nothing in the first version, logged |
-| Desktop program | raises `Activated` in the process that showed it, if it still runs. Starting it again through its registered COM class: later, and only for a class registered in HKLM or by an installer the user ran elevated: to be decided |
+| Desktop program | raises `Activated` in the process that showed it. If that has ended, nothing happens (a row in KNOWN_BUGS; what Windows does without an activator is measured) |
 | Linux program | the signal `ActionInvoked("default")` to the sender. Nothing is started |
 
-The shell never puts a path or a command line from a toast into anything it starts. The `launch` text is an argument of the
-activation event, not of a command line, and at most 5 KB (the size of a whole toast on Windows).
+**The `launch` text never touches a command line.** Today's `activate_application` would put it there, so toasts take the broker's way: the
+process is started with a marker only and fetches its activation from the broker, which knows the process it started. The broker gets
+a new kind (toast) with the text, for a running application as well, and takes such a request only from an ordinary token without a
+package and outside a container. The text has at most 5 KB, as a whole toast on Windows.
 
-A click counts only as real input on the notification's window (as for the consent prompt), so that a program cannot click its own.
+**Real input:** the consent prompt's rule does not carry over; that one has its own desktop. Here a click counts by the origin the
+server marks (`IMO_HARDWARE`, not `IMO_INJECTED`), posted messages do not, and clicks in the first half second are ignored, so that nobody
+hits a notification that appears under the pointer. There is a way by keyboard.
+
+**COM activators** of desktop programs: not in the first version. Later in both hives: the shell has the user's ordinary token, so a class
+in HKCU starts nothing the user's programs could not start themselves. Conditions: the class comes from the id's registration, never
+from the message; never when the shell itself runs elevated; and never for a caller with a package.
 
 ## 4. What is taken from the message
 
 * The XML of a toast is read in the program (`wpnapps`); the shell gets plain fields with length limits: title 128, text 1024
-  characters, control characters removed. No markup reaches the shell.
+  characters. Control characters and the direction overrides (U+202A to U+202E, U+2066 to U+2069) are removed. No markup reaches the
+  shell.
 * `org.freedesktop.Notifications`: the capabilities say `body`, `actions` and `icon-static`, not `body-markup`; tags are shown as text.
 * Pictures: for a package only files inside it or its own data (`ms-appx:`, `ms-appdata:`), read **by the program** and sent as
   pixels, at most 256x256. Never a web address. For Linux programs the pixels of `image-data` with the same limit, or a named icon.
-* Limits, counted apart for Windows and for Linux programs: 20 waiting notifications each, 5 for one source; more replace that
-  source's oldest. Apart, because a Linux program's name is only its claim: under many names it could push out an alarm. A `Tag`/`Group` or
-  `replaces_id` replaces the earlier one.
+  Width, height, row length and the size of the message are checked against each other before any pixel is used, in the shell and in
+  `wexhost`, with tests that send wrong numbers.
+* Limits: separate totals for Windows and Linux programs, 20 waiting each. They count what a program cannot choose: the package family,
+  the process of a desktop program, the D-Bus connection of a Linux one; never the id or the claimed name. 5 for one source; when a
+  total is full, the source with the most entries loses its oldest. Besides that a rate limit for each source.
+* A `Tag`/`Group` or `replaces_id` replaces an earlier one of the same source only.
 
 ## 5. Settings
 
@@ -94,8 +122,8 @@ As on Windows, per user: `HKCU\Software\Microsoft\Windows\CurrentVersion\PushNot
 `...\Notifications\Settings\<AUMID>`, `Enabled`. `ToastNotifier.Setting` tells the truth: `Enabled`, `DisabledForUser` or
 `DisabledForApplication`. XP's `EnableBalloonTips` = 0 turns them off as well. No page in the Control Panel in the first version.
 
-Nothing is shown while the session is locked or the screen saver runs, nor over a full-screen program; it waits, and what is older
-than its time limit is dropped.
+While the session is locked, the screen saver runs or a program fills the screen, nothing is shown; it waits, and what is older than its
+time limit is dropped. Alarms are the exception (section 7).
 
 ## 6. The look
 
@@ -121,28 +149,36 @@ compositor adds the effects around it:
 Wayland: no layer surface, our driver has none. The shell's windows are toplevels that the compositor places by role, and a topmost
 popup gets the topmost layer by itself; if that is not enough, the taskbar's role (`WEX_WAYLAND_ROLE_PROP`). X11 comes first.
 
-## 7. Alarms
+## 7. Sound and alarms
 
-`ScheduledToastNotification` is what Clock needs. The shell keeps a user's schedule in `HKCU` (bounded: 4096 a program, as
-documented for Windows) and shows an entry when its time comes, with the same rules. While no shell runs, nothing rings; what was
-missed by less than 15 minutes is shown when the shell starts. Waking the computer is not part of this.
+* **Sound:** the toast's `audio` element: `ms-winsoundevent:` names, `loop`, `silent`. The names are mapped to the sounds of the user's
+  scheme; no file of the program is played in the first version.
+* **`scenario="alarm"`** (and `incomingCall`, `reminder` as far as they do the same): stays and rings until it is dismissed, is not pushed
+  out by others, not dropped by the time limit, and does not count into the total of 20. One source can have two of them.
+* **Locked:** an alarm rings then too. What the lock screen shows is a decision of its own; until it is made: that an alarm rings, and no
+  text of it. What Windows does is measured in a VM.
+* **Schedule** (`ScheduledToastNotification`, which Clock needs): the shell keeps a user's schedule in a key under `HKCU` that containers
+  cannot write; the owner of an entry is written by the shell, from the token of section 2. At most 4096 entries and 1 MiB for one
+  program. While no shell runs, nothing rings; what was missed by less than 15 minutes is shown when the shell starts. Waking the
+  computer is not part of this.
 
 ## Steps
 
-1. The queue and the record in the shell with the balloon tip; the pipe; `ToastNotification`, templates, `Show`, `Hide`, `Dismissed`,
-   `Failed`; settings. Test: a package of our own and a desktop program, each trying to speak for the other.
-2. Clicks: `ActivationKind.ToastNotification`, running and not running.
+1. The queue and the record in the shell with the balloon tip and its line for the source; the pipe with the shared identity function;
+   `ToastNotification`, templates, `Show`, `Hide`, `Dismissed`, `Failed`; settings. Tests: a package and a desktop program that try to
+   speak for each other, a caller in a container, a client that connects and says nothing, an impostor that owns the pipe's name first,
+   pictures with wrong numbers.
+2. Clicks: the broker's new kind, `ActivationKind.ToastNotification`, running and not running; injected and posted clicks.
 3. `org.freedesktop.Notifications` in `wexhost`; `notify-send` in both themes; a session where another service has the name.
-4. Schedules, with Clock's timer and alarm as the test.
+4. Sound, `scenario="alarm"`, schedules, with Clock's timer and alarm as the test.
 5. The Fluent card.
 
 Each step is a branch of its own with tests; behaviour that is not documented is measured first (a VM for everything that shows
 notifications or changes settings, never the host).
 
-## Questions
+## Open
 
-1. **Reviewer:** is the session user's pipe with the caller's binding enough for section 2, or should the activation in section 3 ask
-   the server again whether the AUMID still belongs to an installed package? (I would do both.)
-2. **Reviewer:** desktop programs and COM activators: leave them out for good, or allow machine-wide registered ones?
-
-Answered by Integration: the look and who draws it (section 6), and limits of their own for both kinds of programs (section 4).
+* Orchestrator: may `notification-daemon` leave the image, or does our own service file replace its (section 1)?
+* To measure in a VM: an alarm while locked; a click on a desktop program's toast after the program has ended; what `Show` returns while
+  notifications are off.
+* The user's: what the lock screen may show of an alarm.
