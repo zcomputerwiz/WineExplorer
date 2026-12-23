@@ -14,6 +14,8 @@
 #     in front that takes keys (lib-shell-kill.sh; ROUNDS, default 5, and PROGRAM_ROUNDS, default 3).
 #   CASE=fs-monitor: the taskbar when a full-screen window covers another monitor, or the same one in another size (BINT-37).
 #     OUTPUTS=1: the display mode changes and the window follows; OUTPUTS=2: the window moves to the other monitor and back.
+#   CASE=unplug-windows STATE=normal|max|full (OUTPUTS=2, needs WEX_LAB_OUTPUT_HOTPLUG=1): a window on HEADLESS-2 whose output goes:
+#             it is on the one that is left, at the same place there (or fills it), and stays there when the output returns (BINT-65).
 #   CASE=min  (minimize and restore on HEADLESS-1): minimize, restore: as at the start; maximize, minimize, restore: still
 #             maximized; restore: as at the start.
 #   CASE=dpimove: scripts/dpimove.c under Wine (DM), four awareness variants: completes, and the window is where it was put on monitor 2.

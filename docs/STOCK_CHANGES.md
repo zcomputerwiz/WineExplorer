@@ -12041,7 +12041,7 @@ everything is as before, and with one monitor on the host as well.
   `WINE_DISPLAY_DEVICE_MULTIPLE`, a private state bit; the driver's function table is unchanged, so is its version).
 - `dlls/win32u/sysparams.c` (`move_windows_with_monitors`), `defwnd.c`, `window.c`: when the monitors change, the desktop's
   process moves the windows: with their monitor, or to the primary one when it is gone, at the same place on it; maximized
-  and full-screen ones fill it; a restored window's saved place is brought back in the same way. The Wayland session has the
+  and full-screen ones fill it; a restored window's saved place is brought back in the same way. They stay there when the monitor returns, as up to Windows 10; the exact place, the maximized and the minimized case are assumed (BINT-65). The Wayland session has the
   same rule: wexshell sets the flag on its root desktop (`desktop_follows_monitors` asks for the flag only), because the
   compositor leaves Wine's windows alone.
 - `dlls/win32u/sysparams.c` (`display_mode_changed`): on such a desktop all windows get `WM_DISPLAYCHANGE` when the host's

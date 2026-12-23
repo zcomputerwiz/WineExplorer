@@ -247,7 +247,7 @@ if [[ " $PARTS " = *" settings "* ]]; then
     dask() { rm -f "$C/answer.txt"; tell settings-report; till 20 'grep -q "^end" "$C/answer.txt" 2>/dev/null' || bad "no answer"
         tr -d '\r' <"$C/answer.txt" >"$OUT/answer-$tag.txt"; }
     question() { till 40 'dask; [ "$(get question)" = '$1' ]' || bad "$tag: the question is $(get question), expected $1"; }
-    layout 0x0 big2 1280x0; tag=settings
+    layout 0x0 big2 1280x0; ox=0; oy=0; tag=settings
     tell move 1340 60 300 200
     (timeout 600 ./wine rundll32 shell32.dll,Control_RunDLL desk.cpl desk,@Settings /open >/dev/null 2>&1 &)
     till 40 'dask; [ -n "$(get list)" ]' || { bad "$tag: the Settings page does not open"; picture; exit 1; }
@@ -256,6 +256,11 @@ if [[ " $PARTS " = *" settings "* ]]; then
     same "$tag: monitors in it" "$(get count)" 2
     same "$tag: the primary one is chosen" "$(get chosen),$(get resolution)" "1,1280 by 800 pixels"
     same "$tag: nothing to apply" "$(get apply)" 0
+    # the picture: the second monitor is in its right part, the primary in the left one
+    pick() { local r; IFS=, read -ra r <<<"$(get picture)"
+        xdotool mousemove $((r[0] + (r[2] - r[0]) * $1 / 100 - ox)) $(((r[1] + r[3]) / 2 - oy)) click 1; sleep 1; dask; }
+    tag=settings-click; dask; pick 80; same "$tag: a click on the second one chooses it" "$(get chosen),$(get resolution)" "2,1024 by 768 pixels"
+    pick 25; same "$tag: and on the primary one that" "$(get chosen),$(get resolution)" "1,1280 by 800 pixels"
     tell settings-monitor 2; tag=settings-second; dask; picture
     same "$tag: chosen" "$(get chosen),$(get resolution)" "2,1024 by 768 pixels"
     same "$tag: still nothing to apply" "$(get apply)" 0

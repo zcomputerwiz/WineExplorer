@@ -102,6 +102,8 @@ static void report_settings( const WCHAR *path )
         fprintf( f, "resolution %ls\napply %d\n", text, IsWindowEnabled( GetDlgItem( GetParent( page ), ID_APPLY_NOW )));
         GetWindowRect( GetParent( page ), &rect );
         put_rect( f, "dialog", &rect );
+        GetWindowRect( GetDlgItem( page, 2400 /* IDC_SET_MONITOR_IMG */ ), &rect );
+        put_rect( f, "picture", &rect );
     }
     fprintf( f, "question %d\nend\n", FindWindowW( L"#32770", L"Monitor Settings" ) != NULL );
     fclose( f );
