@@ -12,7 +12,7 @@ export WINEPREFIX=${WINEPREFIX:-/tmp/net-check-pfx}
 [ ! -e "$WINEPREFIX" ] || { echo "refusing to run: $WINEPREFIX exists (it is made new and removed)"; exit 2; }
 SELF_DIR=$(cd "$(dirname "$0")" && pwd)
 mkdir -p "$OUT"
-rm -f "$OUT/bus.log" "$OUT/bus.log.deny" "$OUT/bus.log.bad" "$OUT/bus.log.no_reapply" "$OUT/bus.log.timeout_wifi" "$OUT/probe.exe"
+rm -f "$OUT/bus.log" "$OUT/bus.log.deny" "$OUT/bus.log.bad" "$OUT/bus.log.no_reapply" "$OUT/bus.log.timeout_wifi" "$OUT/bus.log.deny_restore" "$OUT/bus.log.deny_restore_armed" "$OUT/probe.exe"
 
 for tool in dbus-daemon python3 x86_64-w64-mingw32-gcc; do
     command -v "$tool" >/dev/null 2>&1 || { echo "missing tool: $tool"; exit 2; }
@@ -78,8 +78,8 @@ python3 - "$OUT/bus.log" <<'PY' && pass "W3: GetSettings called once per connect
 import json, sys
 rows = [json.loads(l) for l in open(sys.argv[1]) if l.strip()]
 gs = [r for r in rows if r.get('op') == 'GetSettings']
-# 8 initial connections in net-fake-bus.py; scan-only sees 6 APs.
-assert len(gs) == 8, 'expected 8 GetSettings calls (1 per connection), got %d' % len(gs)
+# 9 initial connections in net-fake-bus.py; scan-only sees 7 APs.
+assert len(gs) == 9, 'expected 9 GetSettings calls (1 per connection), got %d' % len(gs)
 PY
 ./wine "$OUT/probe.exe" online >"$OUT/online.txt" 2>"$OUT/online.log"
 cat "$OUT/online.txt"
@@ -114,9 +114,16 @@ assert kr[1]['op'] == 'Update2' and kr[1].get('psk_flags') == 0 and kr[1].get('p
 assert kr[2]['op'] == 'Update2' and kr[2].get('psk_flags') == 1 and kr[2].get('psk_matches_accepted') is True, \
     'expected restore Update2 to set psk-flags=1 and old key: %r' % kr[2]
 
-# W5: NoKeyWifi had GetSecrets return empty, so only 1 Update2 (no key restored)
+# W5: NoKeyWifi (psk-flags missing) had GetSecrets empty and failed with WEX_NET_FAIL_KEY -> second Update2 without psk
 nk = [r for r in rows if r.get('ssid') == 'NoKeyWifi' and r.get('op') in ('GetSecrets', 'Update2')]
-assert [r['op'] for r in nk] == ['GetSecrets', 'Update2'], 'expected no restore Update2 for NoKeyWifi: %r' % nk
+assert [r['op'] for r in nk] == ['GetSecrets', 'Update2', 'Update2'], 'expected clear-psk Update2 for NoKeyWifi: %r' % nk
+assert nk[1].get('has_psk_in_request') is True and nk[2].get('has_psk_in_request') is False, nk
+
+# W5: KeyringNoSecWifi (psk-flags=1, unreadable secret) -> second Update2 restores psk-flags=1 without psk
+kns = [r for r in rows if r.get('ssid') == 'KeyringNoSecWifi' and r.get('op') in ('GetSecrets', 'Update2')]
+assert [r['op'] for r in kns] == ['GetSecrets', 'Update2', 'Update2'], 'expected clear-psk Update2 for KeyringNoSecWifi: %r' % kns
+assert kns[1].get('psk_flags') == 0 and kns[1].get('has_psk_in_request') is True, kns[1]
+assert kns[2].get('psk_flags') == 1 and kns[2].get('has_psk_in_request') is False, kns[2]
 PY
 grep -q 'wrongpass\|correctpass\|hotspotsecret' "$OUT/bus.log" "$OUT/online.log" "$OUT/scan.log" && bad "Wi-Fi passphrase appeared in a log" || pass "Wi-Fi passphrase absent from logs"
 grep -q '"op": "Update2"' "$OUT/bus.log" && pass "Update2 called" || bad "Update2 not called"
@@ -130,14 +137,30 @@ touch "$OUT/bus.log.timeout_wifi"
 cat "$OUT/timeout.txt"
 grep -q "^COMPLETE: 0 failures" "$OUT/timeout.txt" && pass "timeout-wifi probe" || bad "timeout-wifi probe"
 rm -f "$OUT/bus.log.timeout_wifi"
-python3 - "$OUT/bus.log" "$BEFORE_TO" <<'PY' && pass "W5: timed-out join restored old key and psk-flags=1" || bad "W5: timed-out join did not restore old key"
+python3 - "$OUT/bus.log" "$BEFORE_TO" <<'PY' && pass "W5: timeout restore rules verified" || bad "W5: timeout restore rules failed"
 import json, sys
 rows = [json.loads(l) for i, l in enumerate(open(sys.argv[1])) if i >= int(sys.argv[2]) and l.strip()]
 kr = [r for r in rows if r.get('ssid') == 'KeyringWifi' and r.get('op') in ('GetSecrets', 'Update2')]
 assert [r['op'] for r in kr] == ['GetSecrets', 'Update2', 'Update2'], 'unexpected KeyringWifi sequence on timeout: %r' % kr
 assert kr[1].get('psk_flags') == 0 and kr[1].get('psk_matches_accepted') is False, kr[1]
 assert kr[2].get('psk_flags') == 1 and kr[2].get('psk_matches_accepted') is True, kr[2]
+
+kns = [r for r in rows if r.get('ssid') == 'KeyringNoSecWifi' and r.get('op') in ('GetSecrets', 'Update2')]
+assert [r['op'] for r in kns] == ['GetSecrets', 'Update2', 'Update2'], 'unexpected KeyringNoSecWifi sequence on timeout: %r' % kns
+assert kns[1].get('psk_flags') == 0 and kns[1].get('has_psk_in_request') is True, kns[1]
+assert kns[2].get('psk_flags') == 1 and kns[2].get('has_psk_in_request') is False, kns[2]
+
+nk = [r for r in rows if r.get('ssid') == 'NoKeyWifi' and r.get('op') in ('GetSecrets', 'Update2')]
+assert [r['op'] for r in nk] == ['GetSecrets', 'Update2'], 'NoKeyWifi should keep new key on non-KEY failure: %r' % nk
 PY
+
+# 1a2. W6: refused restore Update2 reports WEX_NET_FAIL_RESTORE_FAILED
+touch "$OUT/bus.log.deny_restore"
+./wine "$OUT/probe.exe" deny-restore >"$OUT/denyrestore.txt" 2>"$OUT/denyrestore.log"
+cat "$OUT/denyrestore.txt"
+grep -q "^COMPLETE: 0 failures" "$OUT/denyrestore.txt" && pass "deny-restore probe" || bad "deny-restore probe"
+grep -q '"op": "Update2Denied"' "$OUT/bus.log" && pass "W6: restore Update2 was refused" || bad "W6: restore Update2 was not attempted/refused"
+rm -f "$OUT/bus.log.deny_restore" "$OUT/bus.log.deny_restore_armed"
 
 # 1b. PermissionDenied, InvalidProperty, and Reapply fallback
 touch "$OUT/bus.log.deny"

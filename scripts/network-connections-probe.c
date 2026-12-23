@@ -150,6 +150,27 @@ static void run_timeout_wifi(void)
     err = pWexNetJoinWifi(NULL, "KeyringWifi", "wrongpass", FALSE, &reason, msg, sizeof(msg));
     check(err == ERROR_TIMEOUT && reason == WEX_NET_FAIL_OTHER,
           "KeyringWifi join fails with ERROR_TIMEOUT when NM does not reply");
+
+    /* W5: psk-flags=1 with unreadable secret clears psk on ANY failure (including timeout) */
+    err = pWexNetJoinWifi(NULL, "KeyringNoSecWifi", "wrongpass", FALSE, &reason, msg, sizeof(msg));
+    check(err == ERROR_TIMEOUT && reason == WEX_NET_FAIL_OTHER,
+          "W5: KeyringNoSecWifi join fails with ERROR_TIMEOUT");
+
+    /* W5: psk-flags missing/0 with unreadable secret leaves new key in on non-KEY failure */
+    err = pWexNetJoinWifi(NULL, "NoKeyWifi", "wrongpass", FALSE, &reason, msg, sizeof(msg));
+    check(err == ERROR_TIMEOUT && reason == WEX_NET_FAIL_OTHER,
+          "W5: NoKeyWifi join fails with ERROR_TIMEOUT");
+}
+
+static void run_deny_restore(void)
+{
+    char msg[512];
+    DWORD err, reason = 0;
+
+    err = pWexNetJoinWifi(NULL, "KeyringWifi", "wrongpass", FALSE, &reason, msg, sizeof(msg));
+    check(err == ERROR_CONNECTION_ABORTED && (reason & WEX_NET_FAIL_KEY) &&
+          (reason & WEX_NET_FAIL_RESTORE_FAILED),
+          "W6: refused restore sets WEX_NET_FAIL_RESTORE_FAILED");
 }
 
 static void run_online(void)
@@ -272,10 +293,15 @@ static void run_online(void)
     check(err == ERROR_SUCCESS,
           "W5: KeyringWifi old key works again after refused key");
 
-    /* W5: profile with no key before gets no key written back after failure */
+    /* W5: profile with no key and psk-flags missing/0 clears psk on WEX_NET_FAIL_KEY */
     err = pWexNetJoinWifi(NULL, "NoKeyWifi", "wrongpass", FALSE, &reason, msg, sizeof(msg));
     check(err == ERROR_CONNECTION_ABORTED && reason == WEX_NET_FAIL_KEY,
           "W5: NoKeyWifi reports refused key");
+
+    /* W5: profile with psk-flags=1 and unreadable secret clears psk and restores psk-flags=1 */
+    err = pWexNetJoinWifi(NULL, "KeyringNoSecWifi", "wrongpass", FALSE, &reason, msg, sizeof(msg));
+    check(err == ERROR_CONNECTION_ABORTED && reason == WEX_NET_FAIL_KEY,
+          "W5: KeyringNoSecWifi reports refused key");
 
     err = pWexDnsFlush();
     check(err == ERROR_SUCCESS, "WexDnsFlush succeeds when systemd-resolved is present");
@@ -297,6 +323,7 @@ int main(int argc, char **argv)
         else if (!strcmp(mode, "bad")) run_bad();
         else if (!strcmp(mode, "no-reapply")) run_no_reapply();
         else if (!strcmp(mode, "timeout-wifi")) run_timeout_wifi();
+        else if (!strcmp(mode, "deny-restore")) run_deny_restore();
         else if (!strcmp(mode, "scan-only")) run_scan_only();
         else run_online();
     }

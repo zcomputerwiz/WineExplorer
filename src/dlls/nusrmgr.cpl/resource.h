@@ -154,5 +154,6 @@
 #define IDS_ERR_LOGGED_ON       155
 #define IDS_ERR_DENIED          156
 #define IDS_ERR_UNREACHABLE     157
+#define IDS_ERR_BUSY            158
 
 #endif /* __NUSRMGR_RESOURCE_H */

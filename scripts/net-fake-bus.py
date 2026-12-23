@@ -250,14 +250,25 @@ class Connection(dbus.service.Object):
             updated.setdefault('802-11-wireless-security', {})['psk'] = old_psk
         extra = {}
         ssid = wifi_ssid_of(updated)
+        if ssid is not None and flag_file('.deny_restore'):
+            # Refuse the second (restore) Update2 and consume the flag so only the restore fails.
+            armed = logfile + '.deny_restore_armed'
+            if os.path.exists(armed):
+                os.unlink(armed)
+                log(op='Update2Denied', uuid=self.uuid(), ssid=ssid)
+                raise dbus.exceptions.DBusException(
+                    'Restore denied.',
+                    name='org.freedesktop.NetworkManager.Settings.Connection.PermissionDenied')
+            open(armed, 'w').close()
         if ssid is not None:
             extra['ssid'] = ssid
             extra['wifi_profiles'] = wifi_profile_count(ssid)
+            extra['has_psk_in_request'] = (new_psk is not None)
+            extra['has_psk_flags'] = 'psk-flags' in plain.get('802-11-wireless-security', {})
+            if extra['has_psk_flags']:
+                extra['psk_flags'] = plain['802-11-wireless-security']['psk-flags']
             if new_psk is not None:
                 extra['psk_matches_accepted'] = (str(new_psk) == accepted_key)
-                extra['has_psk_flags'] = 'psk-flags' in plain.get('802-11-wireless-security', {})
-                if extra['has_psk_flags']:
-                    extra['psk_flags'] = plain['802-11-wireless-security']['psk-flags']
         log(op='Update2', uuid=self.uuid(), flags=int(flags), settings=plain, **extra)
         self.settings = updated
         self.Updated()
@@ -656,8 +667,16 @@ c_nokey = Connection('/org/freedesktop/NetworkManager/Settings/8', {
     '802-11-wireless': {'ssid': dbus.Array([dbus.Byte(b) for b in b'NoKeyWifi'], signature='y')},
     '802-11-wireless-security': {'key-mgmt': dbus.String('wpa-psk', variant_level=1)},
 })
+c_kr_nosec = Connection('/org/freedesktop/NetworkManager/Settings/9', {
+    'connection': {'id': dbus.String('KeyringNoSecWifi', variant_level=1),
+                   'uuid': dbus.String('88888888-8888-8888-8888-888888888888', variant_level=1),
+                   'type': dbus.String('802-11-wireless', variant_level=1)},
+    '802-11-wireless': {'ssid': dbus.Array([dbus.Byte(b) for b in b'KeyringNoSecWifi'], signature='y')},
+    '802-11-wireless-security': {'key-mgmt': dbus.String('wpa-psk', variant_level=1),
+                                 'psk-flags': dbus.UInt32(1, variant_level=1)},
+})
 
-for c in (c_eth, c_vpn, c_br, c_docker, c_eap, c_ap, c_keyring, c_nokey):
+for c in (c_eth, c_vpn, c_br, c_docker, c_eap, c_ap, c_keyring, c_nokey, c_kr_nosec):
     connections[c.path] = c
 
 ap1 = AccessPoint('/org/freedesktop/NetworkManager/AccessPoint/1', 'HomeWifi', 82, 1, 0, 0x100)
@@ -666,6 +685,7 @@ ap3 = AccessPoint('/org/freedesktop/NetworkManager/AccessPoint/3', 'CorpEAP', 60
 ap4 = AccessPoint('/org/freedesktop/NetworkManager/AccessPoint/4', 'APSameName', 70, 1, 0, 0x100)
 ap5 = AccessPoint('/org/freedesktop/NetworkManager/AccessPoint/5', 'KeyringWifi', 75, 1, 0, 0x100)
 ap6 = AccessPoint('/org/freedesktop/NetworkManager/AccessPoint/6', 'NoKeyWifi', 65, 1, 0, 0x100)
+ap7 = AccessPoint('/org/freedesktop/NetworkManager/AccessPoint/7', 'KeyringNoSecWifi', 68, 1, 0, 0x100)
 
 ac_eth = ActiveConnection('/org/freedesktop/NetworkManager/ActiveConnection/1',
                           c_eth.uuid(), c_eth.path, ['/org/freedesktop/NetworkManager/Devices/1'],
@@ -682,7 +702,7 @@ devices['/org/freedesktop/NetworkManager/Devices/1'] = Device(
 devices['/org/freedesktop/NetworkManager/Devices/2'] = Device(
     '/org/freedesktop/NetworkManager/Devices/2', 'wlan0', 'iwlwifi', 2, 30, '52:54:00:AB:CD:EF',
     carrier=False, speed=300, active='/',
-    aps=[ap1.path, ap2.path, ap3.path, ap4.path, ap5.path, ap6.path], active_ap='/')
+    aps=[ap1.path, ap2.path, ap3.path, ap4.path, ap5.path, ap6.path, ap7.path], active_ap='/')
 
 nm_name = dbus.service.BusName(NM_DEST, bus)
 nm_obj = NetworkManager()

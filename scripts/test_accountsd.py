@@ -616,102 +616,148 @@ def tests_blank(binary, tmp):
 
 
 def tests_async_delete(binary, tmp):
-    """C2: DeleteUser with remove_files=1 waits ~8 s, returns WEXA_DELETE_PENDING if still running,
-    serves other requests meanwhile, refuses a duplicate delete, logs late errors, syncs on late reply,
-    and exits cleanly if stopped while one is pending."""
+    """C1/C2: DeleteUser with remove_files=1 blocks AccountsService (time.sleep in fake bus).
+    While pending: reads come from the snapshot (without the deleted account), every mutating op
+    and SYNC returns BUSY without touching the bus, late errors are logged and sync runs afterwards,
+    and SIGTERM ends the helper cleanly by default signal disposition."""
     d = os.path.join(tmp, 'async_del')
     os.makedirs(d)
     os.chmod(d, 0o755)
     rig = Rig(binary, d)
     try:
-        rig.start_helper()
+        rig.start_helper(admins='alice,bob,adm2')
         c = rig.connect()
-        check(c.req(frame(CREATE, s('slow1') + s('Slow One') + u(0) + s(HASH)))[0] == OK,
-              'C2: created slow1 for delayed delete with files')
+        check(c.req(frame(CREATE, s('adm2') + s('Admin Two') + u(1) + s(HASH)))[0] == OK,
+              'C1: created second active admin adm2')
         open(rig.log + '.slowdel', 'w').close()
 
-        # 1. delayed success (~12 s fake, helper returns DELETE_PENDING after ~8 s)
+        # 1. delayed success (fake blocks for 12 s; helper returns DELETE_PENDING after ~8 s)
         syncs_before = sum(1 for x in rig.calls() if x['op'] == 'StartUnit' and x['unit'] == 'wex-accounts-sync.service')
         t0 = time.time()
-        r = c.req(frame(DELETE, s('slow1') + u(1)))
+        r = c.req(frame(DELETE, s('adm2') + u(1)))
         took = time.time() - t0
         check(r is not None and r[0] == DELETE_PENDING and 6.5 <= took <= 10.5,
-              'C2: delete with files returns DELETE_PENDING after ~8 s (%.1f s, status %s)' % (took, r and r[0]))
+              'C1: delete with files returns DELETE_PENDING after ~8 s (%.1f s, status %s)' % (took, r and r[0]))
 
-        # 2. another request served right away while the delete runs
+        # 2. LIST served immediately from snapshot, without adm2
         t1 = time.time()
         r_list = c.req(frame(LIST, verdict=USER))
         list_took = time.time() - t1
-        check(r_list is not None and r_list[0] == OK and list_took < 2.0,
-              'C2: LIST served promptly while delete is pending (%.2f s)' % list_took)
+        names = [x['name'] for x in parse_records(r_list[1])] if r_list and r_list[0] == OK else []
+        check(r_list is not None and r_list[0] == OK and list_took < 1.5 and 'adm2' not in names and 'alice' in names,
+              'C1: LIST served promptly from snapshot without adm2 (%.2f s, %s)' % (list_took, names))
 
-        # 3. second deletion of the same account refused with BUSY (both with and without files)
-        r_dup = c.req(frame(DELETE, s('slow1') + u(1)))
-        check(r_dup is not None and r_dup[0] == BUSY,
-              'C2: second delete with files of same account refused (status %s)' % (r_dup and r_dup[0]))
-        r_dup0 = c.req(frame(DELETE, s('slow1')))
-        check(r_dup0 is not None and r_dup0[0] == BUSY,
-              'C2: second delete without files of same account refused while pending (status %s)' % (r_dup0 and r_dup0[0]))
+        # 3. GET of deleted account is NOT_FOUND, GET of another account is right, both immediately
+        t1 = time.time()
+        r_get_del = c.req(frame(GET, s('adm2'), verdict=USER))
+        get_del_took = time.time() - t1
+        check(r_get_del is not None and r_get_del[0] == NOT_FOUND and get_del_took < 1.5,
+              'C1: GET of deleted account returns NOT_FOUND promptly (%.2f s)' % get_del_took)
+        t1 = time.time()
+        r_get_alice = c.req(frame(GET, s('alice'), verdict=USER))
+        get_alice_took = time.time() - t1
+        alice_rec = parse_record(r_get_alice[1], 0)[0] if r_get_alice and r_get_alice[0] == OK else None
+        check(alice_rec is not None and alice_rec['name'] == 'alice' and alice_rec['uid'] == 50001 and get_alice_took < 1.5,
+              'C1: GET of alice served promptly from snapshot (%.2f s)' % get_alice_took)
 
-        # 4. wait for the 12 s delete to finish, verify late success and sync_after_change
+        # 4. every mutating op and SYNC returns BUSY promptly and never reaches the bus
+        calls_during_start = len(rig.calls())
+        for label, req_frame in (
+            ('CREATE', frame(CREATE, s('ghost') + s('Ghost') + u(0) + s(HASH))),
+            ('DELETE adm2 remove=1', frame(DELETE, s('adm2') + u(1))),
+            ('DELETE adm2 remove=0', frame(DELETE, s('adm2'))),
+            ('DELETE carol', frame(DELETE, s('carol'))),
+            ('RENAME', frame(RENAME, s('carol') + s('carolx'))),
+            ('FULLNAME', frame(FULLNAME, s('carol') + s('Nope'))),
+            ('LOCKED', frame(LOCKED, s('carol') + u(1))),
+            ('TYPE alice->standard', frame(TYPE, s('alice') + u(0), caller=50001)),
+            ('PASSWORD', frame(PASSWORD, s('carol') + s(HASH2))),
+            ('SYNC', frame(SYNC)),
+        ):
+            t1 = time.time()
+            rr = c.req(req_frame)
+            dt = time.time() - t1
+            check(rr is not None and rr[0] == BUSY and dt < 1.5,
+                  'C1: %s returns BUSY promptly while delete is pending (%.2f s, status %s)' % (label, dt, rr and rr[0]))
+
+        # 5. wait for the 12 s blocking delete to finish, verify nothing queued ran on the bus and sync ran once
         deadline = time.time() + 10
         while time.time() < deadline:
             if any(x['op'] == 'DeleteUserDone' and x['ok'] is True for x in rig.calls()):
                 break
             time.sleep(0.25)
         time.sleep(1.5)
-        check(c.req(frame(GET, s('slow1'), verdict=USER))[0] == NOT_FOUND,
-              'C2: slow1 is gone after late success')
-        syncs_after = sum(1 for x in rig.calls() if x['op'] == 'StartUnit' and x['unit'] == 'wex-accounts-sync.service')
+        all_calls = rig.calls()
+        after_calls = all_calls[calls_during_start:]
+        check(not any(x.get('user') == 'ghost' or x.get('value') == 'Nope' or x.get('value') == 'carolx' for x in after_calls),
+              'C1: refused changes never reached AccountsService during or after the deletion')
+        check(c.req(frame(GET, s('adm2'), verdict=USER))[0] == NOT_FOUND,
+              'C1: adm2 is gone after late success')
+        syncs_after = sum(1 for x in all_calls if x['op'] == 'StartUnit' and x['unit'] == 'wex-accounts-sync.service')
         check(syncs_after == syncs_before + 1,
-              'C2: sync_after_change ran after late success (%d -> %d)' % (syncs_before, syncs_after))
+              'C1: sync_after_change ran after late success (%d -> %d)' % (syncs_before, syncs_after))
+        # now adm2 is gone, so alice is the last active admin and cannot demote herself; ordinary changes work again
+        check(c.req(frame(TYPE, s('alice') + u(0), caller=50001))[0] == LAST_ADMIN,
+              'C1: alice demotion refused as LAST_ADMIN once adm2 deletion finished')
+        check(c.req(frame(FULLNAME, s('carol') + s('Carol After')))[0] == OK,
+              'C1: normal changes work again after deletion finished')
 
-        # 5. delayed error is logged to the journal and sync_after_change still runs
+        # 6. delayed error is logged to the journal and sync_after_change still runs
         check(c.req(frame(CREATE, s('slow2') + s('Slow Two') + u(0) + s(HASH)))[0] == OK,
-              'C2: created slow2 for delayed failing delete')
+              'C1: created slow2 for delayed failing delete')
         open(rig.log + '.faildel', 'w').close()
         syncs_before = sum(1 for x in rig.calls() if x['op'] == 'StartUnit' and x['unit'] == 'wex-accounts-sync.service')
         done_before = sum(1 for x in rig.calls() if x['op'] == 'DeleteUserDone')
         r = c.req(frame(DELETE, s('slow2') + u(1)))
         check(r is not None and r[0] == DELETE_PENDING,
-              'C2: slow2 delete returns DELETE_PENDING (status %s)' % (r and r[0]))
+              'C1: slow2 delete returns DELETE_PENDING (status %s)' % (r and r[0]))
         deadline = time.time() + 10
         while time.time() < deadline:
             if sum(1 for x in rig.calls() if x['op'] == 'DeleteUserDone') > done_before:
                 break
             time.sleep(0.25)
         time.sleep(1.5)
-        # issue a read to ensure drain_bus runs before checking log/sync
         c.req(frame(GET, s('alice'), verdict=USER))
         syncs_after = sum(1 for x in rig.calls() if x['op'] == 'StartUnit' and x['unit'] == 'wex-accounts-sync.service')
         check(syncs_after == syncs_before + 1,
-              'C2: sync_after_change ran after late error (%d -> %d)' % (syncs_before, syncs_after))
+              'C1: sync_after_change ran after late error (%d -> %d)' % (syncs_before, syncs_after))
         c.close()
         rig.stop_helper()
         with open(rig.helper_log, errors='replace') as f:
             log_text = f.read()
         check("deferred delete of user 'slow2'" in log_text and 'failed' in log_text,
-              'C2: late delete error is written to the helper log')
+              'C1: late delete error is written to the helper log')
 
-        # 6. clean service stop while a deferred delete is running
+        # 7. find_user timeout never becomes NOT_FOUND
         os.unlink(rig.log + '.faildel')
+        os.unlink(rig.log + '.slowdel')
+        rig.start_helper()
+        c = rig.connect()
+        open(rig.log + '.slowfind', 'w').close()
+        r_to = c.req(frame(GET, s('carol'), verdict=USER))
+        os.unlink(rig.log + '.slowfind')
+        check(r_to is not None and r_to[0] in (BUSY, UNAVAILABLE),
+              'C1: FindUserByName timeout does not become NOT_FOUND (status %s)' % (r_to and r_to[0]))
+        c.close()
+        time.sleep(3)
+
+        # 8. C2: default SIGTERM ends the helper immediately while a deletion is running
+        open(rig.log + '.slowdel', 'w').close()
         rig.start_helper()
         c = rig.connect()
         check(c.req(frame(CREATE, s('slow3') + s('Slow Three') + u(0) + s(HASH)))[0] == OK,
-              'C2: created slow3 for stop-while-pending')
+              'C2: created slow3 for SIGTERM-while-pending')
         r = c.req(frame(DELETE, s('slow3') + u(1)))
         check(r is not None and r[0] == DELETE_PENDING,
-              'C2: slow3 delete returns DELETE_PENDING before stop')
+              'C2: slow3 delete returns DELETE_PENDING before SIGTERM')
         c.close()
         rig.helper.terminate()
         rc = rig.helper.wait(timeout=5)
         rig.helper = None
         if os.path.exists(rig.sock):
             os.unlink(rig.sock)
-        with open(rig.helper_log, errors='replace') as f:
-            log_text = f.read()
-        check(rc == 0 and 'service stopping' in log_text,
-              'C2: helper exits cleanly (rc=%d) while delete is pending' % rc)
+        check(rc == -signal.SIGTERM,
+              'C2: helper exits immediately by default SIGTERM (rc=%d)' % rc)
         os.unlink(rig.log + '.slowdel')
     finally:
         rig.close()
