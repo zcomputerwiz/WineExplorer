@@ -270,6 +270,9 @@ static INT_PTR CALLBACK security_proc( HWND dlg, UINT msg, WPARAM wparam, LPARAM
     case WM_SEC_FILL:
         UpdateWindow( dlg );
         fill_security( dlg );
+        /* a button that is grayed while it has the focus leaves the dialog without one: no key works then, not even Esc */
+        if (GetForegroundWindow() == dlg && !GetFocus())
+            SendMessageW( dlg, WM_NEXTDLGCTL, (WPARAM)GetNextDlgTabItem( dlg, NULL, FALSE ), TRUE );
         return TRUE;
 
     case WM_DRAWITEM:
