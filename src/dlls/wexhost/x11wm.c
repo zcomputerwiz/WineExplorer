@@ -154,7 +154,7 @@ static struct client clients[MAX_CLIENTS];
 static unsigned int client_count;
 static Window active_window;
 static Window focus_window;   /* the one x11_wm_focus chose last */
-static BOOL focus_lost;       /* it is gone */
+static BOOL focus_lost;       /* it is gone, or was not on the screen yet */
 static Window drag_window;   /* moved or sized for its program (_NET_WM_MOVERESIZE) */
 static Cursor drag_cursor;
 static KeyCode grab_codes[16];   /* the keycodes of shell_key_grabs (shellkeys.c), 0 where there is none */
@@ -973,6 +973,8 @@ NTSTATUS x11_wm_start( void *args )
     pthread_mutex_lock( &x_mutex );
     root = DefaultRootWindow( display );
     desktop_window = params->desktop;
+    focus_window = 0;
+    focus_lost = FALSE;
     previous_handler = pXSetErrorHandler( error_handler );
     /* only one client may redirect the root window's children: fails while another window manager runs */
     x_error = 0;
@@ -1314,7 +1316,10 @@ NTSTATUS x11_wm_focus( void *args )
     client = find_client( params->window );
     if (!client) client = find_client_by_parent( params->window );
     if (!pXGetWindowAttributes( display, params->window, &attrs ) || attrs.map_state != IsViewable)
+    {
         params->err = ERROR_INVALID_WINDOW_HANDLE;
+        focus_lost = TRUE;   /* not there yet: again when something is mapped, which can be another window than this one */
+    }
     else if (client) focus_client( client );
     else pXSetInputFocus( display, params->window, RevertToParent, CurrentTime );
     end_call();
