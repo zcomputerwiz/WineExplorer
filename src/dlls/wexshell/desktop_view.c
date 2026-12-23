@@ -1447,7 +1447,8 @@ HWND desktop_view_create(HWND parent_desktop, int width, int height)
 
     memset(&g_desktop_view, 0, sizeof(g_desktop_view));
     g_desktop_view.host_monitors = GetUserObjectInformationW(GetThreadDesktop(GetCurrentThreadId()), UOI_FLAGS, &uof,
-                                                             sizeof(uof), NULL) && (uof.dwFlags & DF_WINE_HOST_MONITORS);
+                                                             sizeof(uof), NULL) && (uof.dwFlags & DF_WINE_HOST_MONITORS) &&
+                                   (uof.dwFlags & DF_WINE_VIRTUAL_DESKTOP); /* on Wayland the view stays on the primary output */
     get_view_rect(&view, width, height);
     g_desktop_view.origin.x = view.left;
     g_desktop_view.origin.y = view.top;

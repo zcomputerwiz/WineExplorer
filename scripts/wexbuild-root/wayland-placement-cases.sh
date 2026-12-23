@@ -602,6 +602,35 @@ elif [ "$CASE" = unplug-saved ]; then
     if ctl settings | grep -a -q 'current 1 at 0,0 1024x768'; then echo "PASS a reset to the saved mode gives 1024x768 at the new place"
     else RC=1; echo "FAIL a reset to the saved mode: $(ctl settings | tr '\n' '|' | cut -c1-200)"; fi
     fi
+elif [ "$CASE" = unplug-windows ]; then
+    # BINT-65: a plain Wine window whose output goes comes to the one that is left, with its place there; the same rule as in
+    # the X11 session (x11-two-monitors.sh). STATE: normal (default), max, full. OUTPUTS=2.
+    FSETTLE=${FSETTLE:-3}; t=$(title plain); STATE=${STATE:-normal}
+    rect() { ctl "$t" state | awk '{print $2, $3, $4, $5}'; }
+    inside() {   # inside TEXT: mostly on the first monitor of a fresh process
+        set -- "$1" $(rect) $(ctl monitors | head -1)
+        if [ $((($2 + $4) / 2)) -ge $6 ] && [ $((($2 + $4) / 2)) -lt $8 ] && [ $((($3 + $5) / 2)) -ge $7 ] && [ $((($3 + $5) / 2)) -lt $9 ]; then
+            echo "PASS $1: $2 $3 $4 $5 on $6 $7 $8 $9"; else RC=1; echo "FAIL $1: $2 $3 $4 $5 is not on $6 $7 $8 $9"; fi
+    }
+    second=$(ctl monitors | sed -n 2p | awk '{print $1}')
+    ctl "$t" move $((second + 100)) 100 >/dev/null; sleep $FSETTLE
+    [ $STATE = normal ] || ctl "$t" $STATE >/dev/null; sleep $FSETTLE
+    echo "PASS-info before: $(ctl "$t" state) monitors $(ctl monitors | tr '\n' '|')"
+    kill -USR2 $CPID; sleep $((FSETTLE * 2))
+    n=$(ctl monitors | grep -c .); [ "$n" = 1 ] && echo "PASS one monitor is left" || { RC=1; echo "FAIL $n monitors after the unplug"; }
+    echo "PASS-info after: $(ctl "$t" state)"
+    if [ $STATE = max ]; then
+        set -- $(rect);
+        [ $((($1 + $3) - 1280)) = 0 ] && [ $(($4 + $2)) = 770 ] && echo "PASS max: it fills the work area above the taskbar: $*" ||
+            { RC=1; echo "FAIL max: $* does not fill the work area 0 0 1280 770"; }
+    fi
+    inside "$STATE: the window is on the monitor that is left"
+    WAYLAND_DISPLAY=wex-shell-0 grim "$OUT/$STATE-unplugged.png" 2>/dev/null
+    [ $STATE != max ] || ctl "$t" restore >/dev/null; [ $STATE != full ] || ctl "$t" unfull >/dev/null; sleep $FSETTLE
+    [ $STATE = full ] || inside "$STATE: and when it is a normal window again"   # after full the program (wex-winctl) puts it where it was
+    kill -USR2 $CPID; sleep $((FSETTLE * 2))
+    echo "PASS-info plugged again: $(ctl "$t" state) monitors $(ctl monitors | tr '\n' '|')"
+    [ $STATE = full ] || inside "$STATE: it stays there when a monitor comes"
 elif [ "$CASE" = unplug ]; then
     # BINT-31 T1 (BINT-33): an output goes away, then a new one is plugged, while the taskbar is lowered (not topmost on its
     # output). Needs OUTPUTS=2 and WEX_LAB_OUTPUT_HOTPLUG=1 in the environment (the compositor's test-only SIGUSR2). The compositor
