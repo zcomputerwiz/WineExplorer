@@ -1,5 +1,5 @@
 MODULE    = sndvol32.exe
-IMPORTS   = user32 gdi32 comctl32 shell32 winmm advapi32
+IMPORTS   = user32 gdi32 comctl32 shell32 advapi32 wexhost
 
 EXTRADLLFLAGS = -mwindows -municode
 

@@ -55,16 +55,17 @@ BEGIN
     PUSHBUTTON      "&Delete", IDC_SCHEME_DELETE, 188, 60, 50, 14
 
     GROUPBOX        "Settings for selected power scheme", -1, 6, 84, 240, 126
-    RTEXT           "Plugged in", -1, 118, 96, 54, 8
-    RTEXT           "Running on batteries", -1, 174, 96, 66, 8
+    RTEXT           "Plugged in", IDC_LABEL_AC, 118, 96, 54, 8
+    RTEXT           "Running on batteries", IDC_LABEL_DC, 174, 96, 66, 8
 
     LTEXT           "Turn off &monitor:", -1, 14, 110, 80, 8
     COMBOBOX        IDC_MONITOR_AC, 114, 108, 60, 80, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
     COMBOBOX        IDC_MONITOR_DC, 180, 108, 60, 80, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
 
-    LTEXT           "Turn off hard &disks:", -1, 14, 132, 80, 8
-    COMBOBOX        IDC_DISK_AC, 114, 130, 60, 80, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
-    COMBOBOX        IDC_DISK_DC, 180, 130, 60, 80, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    /* disabled: Linux and the disks themselves decide when they stop, no service sets it for a user */
+    LTEXT           "Turn off hard d&isks:", -1, 14, 132, 80, 8, WS_DISABLED
+    COMBOBOX        IDC_DISK_AC, 114, 130, 60, 80, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP | WS_DISABLED
+    COMBOBOX        IDC_DISK_DC, 180, 130, 60, 80, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP | WS_DISABLED
 
     LTEXT           "System &standby:", -1, 14, 154, 80, 8
     COMBOBOX        IDC_STANDBY_AC, 114, 152, 60, 80, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
@@ -73,6 +74,20 @@ BEGIN
     LTEXT           "System &hibernates:", -1, 14, 176, 80, 8
     COMBOBOX        IDC_HIBERNATE_AC, 114, 174, 60, 80, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
     COMBOBOX        IDC_HIBERNATE_DC, 180, 174, 60, 80, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    LTEXT           "Settings shown in gray are managed by the Linux system or not available on this computer.",
+                    -1, 14, 192, 226, 16
+END
+
+/* Save As */
+IDD_SAVE_SCHEME DIALOGEX 0, 0, 200, 62
+STYLE DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "Save Scheme"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    LTEXT           "&Save this power scheme as:", -1, 7, 7, 186, 8
+    EDITTEXT        IDC_SAVE_NAME, 7, 18, 186, 14, ES_AUTOHSCROLL
+    DEFPUSHBUTTON   "OK", IDOK, 89, 41, 50, 14
+    PUSHBUTTON      "Cancel", IDCANCEL, 143, 41, 50, 14
 END
 
 /* Power Meter Property Page */
@@ -91,11 +106,11 @@ BEGIN
 
     GROUPBOX        "#1 Battery", -1, 14, 70, 224, 130
     LTEXT           "Status:", -1, 24, 86, 60, 8
-    LTEXT           "Online (Fully Charged)", IDC_METER_DETAILS, 90, 86, 140, 8
-    LTEXT           "Remaining capacity:", -1, 24, 102, 70, 8
-    LTEXT           "100%", -1, 90, 102, 100, 8
-    LTEXT           "Power state:", -1, 24, 118, 60, 8
-    LTEXT           "AC Line Online", -1, 90, 118, 100, 8
+    LTEXT           "", IDC_METER_DETAILS, 104, 86, 126, 8
+    LTEXT           "Remaining capacity:", -1, 24, 102, 78, 8
+    LTEXT           "", IDC_METER_CAPACITY, 104, 102, 100, 8
+    LTEXT           "Time remaining:", IDC_METER_TIME_LABEL, 24, 118, 78, 8
+    LTEXT           "", IDC_METER_TIME, 104, 118, 100, 8
 END
 
 /* Advanced Property Page */
@@ -109,11 +124,14 @@ BEGIN
     AUTOCHECKBOX    "&Prompt for password when computer resumes from standby", IDC_ADV_PASSWORD, 14, 38, 220, 10
 
     GROUPBOX        "Power buttons", -1, 6, 86, 240, 124
-    LTEXT           "When I press the power button on my computer:", -1, 14, 100, 220, 8
-    COMBOBOX        IDC_ADV_PWRBTN, 14, 112, 224, 60, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    /* disabled: systemd-logind does this for the whole computer, and only its administrator can change it */
+    LTEXT           "When I press the power button on my computer:", -1, 14, 100, 220, 8, WS_DISABLED
+    COMBOBOX        IDC_ADV_PWRBTN, 14, 112, 224, 60, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP | WS_DISABLED
 
-    LTEXT           "When I close the lid of my portable computer:", -1, 14, 136, 220, 8
-    COMBOBOX        IDC_ADV_LID, 14, 148, 224, 60, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    LTEXT           "When I close the lid of my portable computer:", IDC_ADV_LID_LABEL, 14, 136, 220, 8, WS_DISABLED
+    COMBOBOX        IDC_ADV_LID, 14, 148, 224, 60, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP | WS_DISABLED
+    LTEXT           "The administrator of this computer chooses this in the Linux file /etc/systemd/logind.conf.",
+                    IDC_ADV_NOTE, 14, 172, 224, 24
 END
 
 /* Hibernate Property Page */
@@ -126,7 +144,9 @@ BEGIN
     LTEXT           "When your computer hibernates, it stores whatever it has in memory on your hard disk and then shuts down. When your computer comes out of hibernation, it returns to its previous state.",
                     -1, 44, 14, 200, 36
     GROUPBOX        "Hibernate", -1, 6, 56, 240, 48
-    AUTOCHECKBOX    "&Enable hibernation", IDC_HIB_ENABLE, 14, 72, 220, 10
+    /* disabled: it shows whether the Linux system can hibernate; the swap space for it is the administrator's */
+    AUTOCHECKBOX    "&Enable hibernation", IDC_HIB_ENABLE, 14, 68, 220, 10, WS_TABSTOP | WS_DISABLED
+    LTEXT           "Hibernation is on when the Linux system has enough swap space for it.", -1, 14, 84, 224, 16
 
     GROUPBOX        "Disk space for hibernate", -1, 6, 110, 240, 68
     LTEXT           "Disk space required to hibernate:", -1, 14, 126, 130, 8

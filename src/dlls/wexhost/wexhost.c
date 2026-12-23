@@ -1755,3 +1755,100 @@ DWORD WINAPI WexOobeReviewCancel( const char *op_id, char *err_buf, DWORD err_si
     if (err_buf && err_size) lstrcpynA( err_buf, params.err_buf, err_size );
     return params.err;
 }
+
+/* ---- sound (audio.c) ---- */
+
+DWORD WINAPI WexAudioList( DWORD kind, WEX_AUDIO_ITEM *items, DWORD max, DWORD *count )
+{
+    struct audio_list_params params = { (ULONG_PTR)items, kind, max };
+
+    if (!count || (!items && max)) return ERROR_INVALID_PARAMETER;
+    *count = 0;
+    if (!unix_ready) return ERROR_NOT_SUPPORTED;
+    WEXHOST_CALL( audio_list, &params );
+    *count = params.count;
+    return params.err;
+}
+
+static DWORD audio_change( DWORD kind, DWORD index, DWORD what, DWORD value, INT balance )
+{
+    struct audio_set_params params = { kind, index, what, value, balance };
+
+    if (!unix_ready) return ERROR_NOT_SUPPORTED;
+    WEXHOST_CALL( audio_set, &params );
+    return params.err;
+}
+
+DWORD WINAPI WexAudioSetVolume( DWORD kind, DWORD index, DWORD volume, INT balance )
+{
+    return audio_change( kind, index, WEX_AUDIO_SET_VOLUME, volume, balance );
+}
+
+DWORD WINAPI WexAudioSetMute( DWORD kind, DWORD index, BOOL mute )
+{
+    return audio_change( kind, index, WEX_AUDIO_SET_MUTE, mute, 0 );
+}
+
+DWORD WINAPI WexAudioSetDefault( DWORD kind, DWORD index )
+{
+    if (index == WEX_AUDIO_DEFAULT) return ERROR_INVALID_PARAMETER;
+    return audio_change( kind, index, WEX_AUDIO_SET_DEFAULT, 0, 0 );
+}
+
+/* ---- power schemes (idle.c, unixlib.c) ---- */
+
+DWORD WINAPI WexIdleGet( DWORD *idle, BOOL *monitor_off )
+{
+    struct idle_get_params params = {0};
+
+    if (idle) *idle = 0;
+    if (monitor_off) *monitor_off = FALSE;
+    if (!unix_ready) return ERROR_NOT_SUPPORTED;
+    WEXHOST_CALL( idle_get, &params );
+    if (idle) *idle = params.idle;
+    if (monitor_off) *monitor_off = params.monitor_off;
+    return params.err;
+}
+
+DWORD WINAPI WexMonitorTimeoutSet( DWORD seconds )
+{
+    struct monitor_timeout_params params = { seconds };
+
+    if (!unix_ready) return ERROR_NOT_SUPPORTED;
+    WEXHOST_CALL( monitor_timeout_set, &params );
+    return params.err;
+}
+
+DWORD WINAPI WexPowerInfoGet( WEX_POWER_INFO *info )
+{
+    struct power_info_get_params params;
+
+    if (!info) return ERROR_INVALID_PARAMETER;
+    memset( info, 0, sizeof(*info) );
+    if (!unix_ready) return ERROR_NOT_SUPPORTED;
+    WEXHOST_CALL( power_info_get, &params );
+    if (!params.err) *info = params.info;
+    return params.err;
+}
+
+DWORD WINAPI WexPowerProfileSet( const char *profile )
+{
+    struct power_profile_set_params params = {0};
+
+    if (!profile || !*profile) return ERROR_INVALID_PARAMETER;
+    if (!unix_ready) return ERROR_NOT_SUPPORTED;
+    lstrcpynA( params.profile, profile, sizeof(params.profile) );
+    WEXHOST_CALL( power_profile_set, &params );
+    return params.err;
+}
+
+DWORD WINAPI WexSleepDelay( BOOL hold, BOOL *pending )
+{
+    struct sleep_delay_params params = { hold };
+
+    if (pending) *pending = FALSE;
+    if (!unix_ready) return ERROR_NOT_SUPPORTED;
+    WEXHOST_CALL( sleep_delay, &params );
+    if (pending) *pending = params.pending;
+    return params.err;
+}

@@ -91,3 +91,14 @@
 @ stdcall WexTimeSyncSetServers(long str)
 @ stdcall WexTimeSyncNow(long)
 @ stdcall WexAppServiceStartBroker()
+# Volume Control and the default sound devices
+@ stdcall WexAudioList(long ptr long ptr)
+@ stdcall WexAudioSetVolume(long long long long)
+@ stdcall WexAudioSetMute(long long long)
+@ stdcall WexAudioSetDefault(long long)
+# power schemes
+@ stdcall WexIdleGet(ptr ptr)
+@ stdcall WexMonitorTimeoutSet(long)
+@ stdcall WexPowerInfoGet(ptr)
+@ stdcall WexPowerProfileSet(str)
+@ stdcall WexSleepDelay(long ptr)

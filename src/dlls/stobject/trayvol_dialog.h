@@ -39,6 +39,9 @@ void trayvol_dismiss(void);
 /* Check if dialog is currently visible */
 BOOL trayvol_is_visible(void);
 
+/* Show the present volume, which another program changed */
+void trayvol_refresh(void);
+
 #ifdef __cplusplus
 }
 #endif

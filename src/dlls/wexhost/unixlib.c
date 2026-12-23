@@ -211,6 +211,8 @@ static int call_timeout( DBusMessage *msg )
     BOOL read = member && (!strncmp( member, "Get", 3 ) || !strncmp( member, "List", 4 ) || !strncmp( member, "Can", 3 ));
 
     if (ours) return read ? 150000 : DBUS_TIMEOUT_INFINITE;
+    /* a property (the power profile) and logind's Inhibit are answered without a question to the user */
+    if (member && (!strcmp( member, "Set" ) || !strcmp( member, "Inhibit" ))) return 5000;
     if (read || (destination && !strcmp( destination, "org.freedesktop.NetworkManager" ))) return 5000;
     return 120000;
 }
@@ -253,6 +255,7 @@ static DWORD call_system( DBusMessage *msg, DBusMessage **reply_out )
  * both trays. Only the PE watch thread reads it. Stop wakes its eventfd; close
  * runs after that thread has joined, so poll never sees recycled descriptors. */
 static DBusConnection *change_bus;
+static BOOL sleep_pending;   /* between logind's two PrepareForSleep signals; the watch thread writes it */
 static BOOL change_connect( void )
 {
     static const char *const matches[] =
@@ -261,7 +264,8 @@ static BOOL change_connect( void )
         "type='signal',sender='org.freedesktop.UPower',interface='org.freedesktop.DBus.Properties',member='PropertiesChanged',path='/org/freedesktop/UPower'",
         "type='signal',sender='org.freedesktop.UPower',interface='org.freedesktop.DBus.Properties',member='PropertiesChanged',path='/org/freedesktop/UPower/devices/DisplayDevice'",
         "type='signal',sender='org.freedesktop.DBus',interface='org.freedesktop.DBus',member='NameOwnerChanged',arg0='org.freedesktop.NetworkManager'",
-        "type='signal',sender='org.freedesktop.DBus',interface='org.freedesktop.DBus',member='NameOwnerChanged',arg0='org.freedesktop.UPower'"
+        "type='signal',sender='org.freedesktop.DBus',interface='org.freedesktop.DBus',member='NameOwnerChanged',arg0='org.freedesktop.UPower'",
+        "type='signal',sender='org.freedesktop.login1',interface='org.freedesktop.login1.Manager',member='PrepareForSleep'"
     };
     DBusError error;
     unsigned int i;
@@ -310,6 +314,14 @@ static DWORD change_message( DBusMessage *msg )
         p_dbus_message_iter_get_basic( &it, &name );
         if (!strcmp( name, "org.freedesktop.NetworkManager" )) return WEX_HOST_CHANGE_NETWORK;
         if (!strcmp( name, "org.freedesktop.UPower" )) return WEX_HOST_CHANGE_POWER;
+    }
+    if (!strcmp( iface, "org.freedesktop.login1.Manager" ) && !strcmp( member, "PrepareForSleep" ) &&
+        p_dbus_message_iter_init( msg, &it ) && p_dbus_message_iter_get_arg_type( &it ) == DBUS_TYPE_BOOLEAN)
+    {
+        dbus_bool_t starts;
+        p_dbus_message_iter_get_basic( &it, &starts );
+        __atomic_store_n( &sleep_pending, !!starts, __ATOMIC_RELEASE );
+        return WEX_HOST_CHANGE_SLEEP;
     }
     if ((!strcmp( member, "PropertiesChanged" ) || !strcmp( member, "StateChanged" ) ||
          !strcmp( member, "DeviceAdded" ) || !strcmp( member, "DeviceRemoved" )) &&
@@ -670,6 +682,139 @@ static NTSTATUS battery_get( void *args )
     params->info.state = state;        /* 1 charging, 2 discharging, 3 empty, 4 fully charged, 5/6 pending */
     params->info.seconds_to_empty = (to_empty > 0) ? (int)to_empty : -1;
     params->info.seconds_to_full = (to_full > 0) ? (int)to_full : -1;
+    return STATUS_SUCCESS;
+}
+
+/* ------------------------------------------------------------------ power schemes: logind, the processor's profile */
+
+/* TRUE when a colon separated list has the word */
+static BOOL list_has( const char *list, const char *word )
+{
+    size_t len = strlen( word );
+    const char *p = list;
+
+    for (;;)
+    {
+        if (!strncmp( p, word, len ) && (!p[len] || p[len] == ':')) return TRUE;
+        if (!(p = strchr( p, ':' ))) return FALSE;
+        p++;
+    }
+}
+
+/* power-profiles-daemon's names: the present one, and the one before version 0.20 */
+static const struct { const char *dest, *path; } profile_services[] =
+{
+    { "org.freedesktop.UPower.PowerProfiles", "/org/freedesktop/UPower/PowerProfiles" },
+    { "net.hadess.PowerProfiles", "/net/hadess/PowerProfiles" },
+};
+
+static NTSTATUS power_info_get( void *args )
+{
+    struct power_info_get_params *params = args;
+    int active = 0, lid = 0;
+    char blocked[256] = "";
+    struct prop manager[] = {
+        { "HandlePowerKey", DBUS_TYPE_STRING, params->info.power_key, sizeof(params->info.power_key) },
+        { "HandleLidSwitch", DBUS_TYPE_STRING, params->info.lid_switch, sizeof(params->info.lid_switch) },
+        { "BlockInhibited", DBUS_TYPE_STRING, blocked, sizeof(blocked) } };
+    struct prop session[] = { { "Active", DBUS_TYPE_BOOLEAN, &active, 0 } };
+    struct prop upower[] = { { "LidIsPresent", DBUS_TYPE_BOOLEAN, &lid, 0 } };
+    struct prop profile[] = { { "ActiveProfile", DBUS_TYPE_STRING, params->info.profile, sizeof(params->info.profile) } };
+    unsigned int i;
+
+    memset( &params->info, 0, sizeof(params->info) );
+    params->err = get_properties( LOGIN_DEST, LOGIN_PATH, LOGIN_IFACE, manager, ARRAYSIZE(manager) );
+    if (params->err) return STATUS_SUCCESS;
+    /* "auto": the caller's session, or the one of the user's screen for a process outside of it */
+    get_properties( LOGIN_DEST, "/org/freedesktop/login1/session/auto", "org.freedesktop.login1.Session",
+                    session, ARRAYSIZE(session) );
+    get_properties( "org.freedesktop.UPower", "/org/freedesktop/UPower", "org.freedesktop.UPower", upower, ARRAYSIZE(upower) );
+    for (i = 0; i < ARRAYSIZE(profile_services) && !params->info.profile[0]; i++)
+        get_properties( profile_services[i].dest, profile_services[i].path, profile_services[i].dest,
+                        profile, ARRAYSIZE(profile) );
+    params->info.session_active = active;
+    params->info.sleep_blocked = list_has( blocked, "sleep" ) || list_has( blocked, "idle" );
+    params->info.has_lid = lid;
+    return STATUS_SUCCESS;
+}
+
+static DWORD set_profile( unsigned int service, const char *profile )
+{
+    const char *iface = profile_services[service].dest, *name = "ActiveProfile";
+    DBusMessageIter it, var;
+    DBusMessage *msg;
+    DWORD err;
+
+    msg = p_dbus_message_new_method_call( profile_services[service].dest, profile_services[service].path,
+                                          "org.freedesktop.DBus.Properties", "Set" );
+    if (!msg) return ERROR_NOT_ENOUGH_MEMORY;
+    p_dbus_message_iter_init_append( msg, &it );
+    p_dbus_message_iter_append_basic( &it, DBUS_TYPE_STRING, &iface );
+    p_dbus_message_iter_append_basic( &it, DBUS_TYPE_STRING, &name );
+    p_dbus_message_iter_open_container( &it, DBUS_TYPE_VARIANT, "s", &var );
+    p_dbus_message_iter_append_basic( &var, DBUS_TYPE_STRING, &profile );
+    p_dbus_message_iter_close_container( &it, &var );
+    err = call_system( msg, NULL );
+    p_dbus_message_unref( msg );
+    return err;
+}
+
+static NTSTATUS power_profile_set( void *args )
+{
+    struct power_profile_set_params *params = args;
+    unsigned int i;
+
+    params->profile[sizeof(params->profile) - 1] = 0;
+    params->err = ERROR_NOT_SUPPORTED;
+    if (!load_dbus()) return STATUS_SUCCESS;
+    for (i = 0; i < ARRAYSIZE(profile_services) && params->err == ERROR_NOT_SUPPORTED; i++)
+    {
+        params->err = set_profile( i, params->profile );
+        /* not every processor has "performance" */
+        if (params->err && params->err != ERROR_NOT_SUPPORTED && !strcmp( params->profile, "performance" ))
+            params->err = set_profile( i, "balanced" );
+    }
+    return STATUS_SUCCESS;
+}
+
+/* logind's "delay" inhibitor: a file descriptor, and the lock lasts until it is closed */
+static NTSTATUS sleep_delay( void *args )
+{
+    static pthread_mutex_t mutex = PTHREAD_MUTEX_INITIALIZER;
+    static int lock_fd = -1;
+    static const char *const what[] = { "sleep", "WineExplorer", "The session is locked first", "delay" };
+    struct sleep_delay_params *params = args;
+    DBusMessage *msg, *reply;
+    DBusMessageIter it;
+    unsigned int i;
+
+    params->err = ERROR_SUCCESS;
+    params->pending = __atomic_load_n( &sleep_pending, __ATOMIC_ACQUIRE );
+    pthread_mutex_lock( &mutex );
+    if (!params->hold)
+    {
+        if (lock_fd >= 0) close( lock_fd );
+        lock_fd = -1;
+    }
+    else if (lock_fd < 0)
+    {
+        msg = load_dbus() ? p_dbus_message_new_method_call( LOGIN_DEST, LOGIN_PATH, LOGIN_IFACE, "Inhibit" ) : NULL;
+        if (msg)
+        {
+            p_dbus_message_iter_init_append( msg, &it );
+            for (i = 0; i < ARRAYSIZE(what); i++) p_dbus_message_iter_append_basic( &it, DBUS_TYPE_STRING, &what[i] );
+        }
+        params->err = call_system( msg, &reply );
+        if (msg) p_dbus_message_unref( msg );
+        if (!params->err)
+        {
+            if (p_dbus_message_iter_init( reply, &it ) && p_dbus_message_iter_get_arg_type( &it ) == DBUS_TYPE_UNIX_FD)
+                p_dbus_message_iter_get_basic( &it, &lock_fd );   /* a duplicate, ours to close; close on exec */
+            else params->err = ERROR_GEN_FAILURE;
+            p_dbus_message_unref( reply );
+        }
+    }
+    pthread_mutex_unlock( &mutex );
     return STATUS_SUCCESS;
 }
 
@@ -2122,6 +2267,9 @@ STUB( root_pass_set, struct root_pass_set_params )
 STUB( user_create, struct user_create_params )
 STUB( user_set_session, struct user_set_session_params )
 STUB( console_session, struct console_session_params )
+STUB( power_info_get, struct power_info_get_params )
+STUB( power_profile_set, struct power_profile_set_params )
+STUB( sleep_delay, struct sleep_delay_params )
 
 #endif
 

@@ -376,6 +376,26 @@ C_ASSERT( sizeof(struct monotonic_ns_params) == 16 );
 C_ASSERT( FIELD_OFFSET(struct monotonic_ns_params, err) == 8 );
 extern NTSTATUS monotonic_ns(void *args);
 
+/* audio.c: Volume Control and the default sound devices */
+#define WEX_AUDIO_SET_VOLUME  0   /* value 0..100, balance */
+#define WEX_AUDIO_SET_MUTE    1
+#define WEX_AUDIO_SET_DEFAULT 2
+struct audio_list_params { UINT64 items; DWORD kind, max, count, err; };
+struct audio_set_params { DWORD kind, index, what, value; INT balance; DWORD err; };
+extern NTSTATUS audio_list(void *args);
+extern NTSTATUS audio_set(void *args);
+extern NTSTATUS audio_watch_next(void *args);   /* struct host_watch_params */
+extern NTSTATUS audio_watch_stop(void *args);   /* struct init_params */
+
+/* idle.c and unixlib.c: power schemes */
+struct idle_get_params { DWORD idle; BOOL monitor_off; DWORD err; };
+struct monitor_timeout_params { DWORD seconds, err; };
+struct power_info_get_params { WEX_POWER_INFO info; DWORD err; };
+struct power_profile_set_params { char profile[32]; DWORD err; };
+struct sleep_delay_params { BOOL hold, pending; DWORD err; };
+extern NTSTATUS idle_get(void *args);
+extern NTSTATUS monitor_timeout_set(void *args);
+
 #define WEXHOST_CALL( func, params ) WINE_UNIX_CALL( unix_ ## func, params )
 
 #endif
