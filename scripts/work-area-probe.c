@@ -11,6 +11,8 @@ int wmain(void)
 {
     RECT tray = {0}, work, window;
     HWND hwnd;
+    HKEY key;
+    LONG err;
     BOOL ok;
     int i;
 
@@ -22,8 +24,11 @@ int wmain(void)
     ShowWindow( hwnd, SW_MAXIMIZE );
     GetClientRect( hwnd, &window );
     MapWindowPoints( hwnd, 0, (POINT *)&window, 2 );
+    /* a limited user, as on an installed system, has no right to make keys there */
+    err = RegCreateKeyExW( HKEY_LOCAL_MACHINE, L"Software\\Wine\\WorkAreaProbe", 0, NULL, REG_OPTION_VOLATILE, KEY_WRITE, NULL, &key, NULL );
     ok = tray.top > 0 && work.bottom == tray.top && window.bottom <= tray.top;
-    printf( "%s %d bit: taskbar at %ld, work area to %ld, a maximized window's inside to %ld\n", ok ? "PASS" : "FAIL",
-            (int)sizeof(void *) * 8, tray.top, work.bottom, window.bottom );
+    printf( "%s %d bit: taskbar at %ld, work area to %ld, a maximized window's inside to %ld (keys below HKLM\\Software\\Wine: %s)\n", ok ? "PASS" : "FAIL",
+            (int)sizeof(void *) * 8, tray.top, work.bottom, window.bottom,
+            err ? "not writable" : "writable" );
     return !ok;
 }
