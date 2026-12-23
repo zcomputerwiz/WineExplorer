@@ -2011,7 +2011,8 @@ static LRESULT CALLBACK pane_proc( HWND hwnd, UINT msg, WPARAM wparam, LPARAM lp
         free( ev.records );
         free( ev.rows );
         ev.blocks = NULL;
-        ev.records = ev.rows = NULL;
+        ev.records = NULL;
+        ev.rows = NULL;
         ev.block_size = ev.record_size = ev.row_size = 0;
         evt_free_text_caches();
         ImageList_Destroy( ev.images );   /* the list has LVS_SHAREIMAGELISTS */
