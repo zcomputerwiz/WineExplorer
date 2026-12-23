@@ -197,6 +197,19 @@ passwd -d "$U" >/dev/null; printf '%s\n%s\n%s\n' "$C" "$C" "$C" > "$W/in"
 "$W/chg" "$U" "$ID" < "$W/in" > "$W/out" 2>&1 && pass blank_account_is_asked_for_no_old_password || bad blank_account_is_asked_for_no_old_password "$(tail -1 "$W/out")"
 rm -rf "$H/.local"; setpw "$A"
 
+# the password taken away by an administrator, who does not give the old one (4.8.5): the next logon makes a record that opens without a password
+blank() { pamtester lightdm "$U" authenticate open_session </dev/null >"$W/out" 2>&1 || bad blank_logon "$(tail -1 "$W/out")"; }
+logon login "$A"; logon login "$A"; want blank_before $'records=1\nrecord=0 open=yes password'
+usermod -L "$U"; blank_out="$(keys)"; automatic; [ "$(keys)" = "$blank_out" ] && pass blank_a_locked_account_is_not_one || bad blank_a_locked_account_is_not_one "$(keys | tr '\n' '|')"; usermod -U "$U"
+passwd -d "$U" >/dev/null; blank; want blank_by_an_administrator $'records=2\nrecord=0 open=no file\nrecord=1 open=no password'
+blank; want blank_again_changes_nothing $'records=2\nrecord=0 open=no file\nrecord=1 open=no password'
+setpw "$C"; logon login "$C"; want blank_then_a_password $'records=2\nrecord=0 open=yes file password\nrecord=1 open=no password'
+drop; setpw "$A"; logon login "$A"; keys | grep -q '^record=[0-9]* open=yes password link' && pass blank_the_old_password_back || bad blank_the_old_password_back "$(keys | tr '\n' '|')"
+drop; rm -rf "$H/.local"; passwd -d "$U" >/dev/null; blank; [ ! -e "$H/.local" ] && pass blank_makes_nothing_for_an_account_without_a_record || bad blank_makes_nothing_for_an_account_without_a_record
+# an automatic logon of such an account
+setpw "$A"; logon login "$A"; logon login "$A"; drop; passwd -d "$U" >/dev/null; automatic; want blank_at_an_automatic_logon $'records=2\nrecord=0 open=no file\nrecord=1 open=no password'
+rm -rf "$H/.local"; setpw "$A"
+
 # not in the map, and a domain account: nothing is made, the logon works
 rm -rf "$H/.local"; printf 'WEXACCOUNTS 1 1 1 2 3 9999\n' > accounts.map
 logon login "$A" && [ ! -e "$FILE" ] && pass unknown_account_is_left_alone || bad unknown_account_is_left_alone

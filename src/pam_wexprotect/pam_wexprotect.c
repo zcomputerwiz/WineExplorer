@@ -23,7 +23,8 @@
 /* auth      keeps the password that PAM accepted, in locked memory, and nothing else
  * session   a child that is the user opens the secrets with it and puts them into the user's kernel keyring, where the
  *           user's wineserver reads them; the password is wiped whatever the outcome. At an automatic logon there is no
- *           password: the child only closes what an administrator's reset has to close (4.11)
+ *           password: the child only closes what an administrator's reset has to close (4.11). An account without a
+ *           password gets a new record when somebody took its password away without giving it (4.8.5)
  * password  the user's own change, both passwords known: the same kind of child adds a protector for the new one
  *
  * Every entry point returns PAM_IGNORE, always: this module can neither refuse nor hold up a logon beyond its deadline.
@@ -125,6 +126,7 @@ struct job
     struct account account;
     uint8_t        digest[PROTECT_DIGEST_SIZE];
     int            have_digest;
+    int            blank;         /* the account has no password: the shadow field is there and empty */
     enum protect_automatic automatic;
     unsigned int   used_ms;       /* of the deadline and the budget, before the child */
 };
@@ -182,6 +184,12 @@ static void __attribute__((noreturn)) run_child( const struct job *job, pid_t pa
         syslog( LOG_AUTHPRIV | LOG_WARNING, "pam_wexprotect: no user keyring (error %d)", errno );
 
     if ((home_fd = open( job->pw.pw_dir, O_RDONLY | O_DIRECTORY | O_CLOEXEC )) == -1) _exit( 1 );  /* no home yet */
+    if (!job->password && job->blank)
+    {
+        /* (no folder: nothing was protected yet, and Wine's server makes it) */
+        if ((dir_fd = protect_open_folder( home_fd, 0 )) != -1) protect_blank_logon( &ctx, dir_fd );
+        _exit( 0 );
+    }
     if (!job->password)
     {
         /* nothing is made here: no folder either */
@@ -259,7 +267,10 @@ static int prepare_job( const char *user, struct job *job, char *buf, size_t siz
     if ((shadow_buf = malloc( 16384 )))
     {
         if (!getspnam_r( user, &sp, shadow_buf, 16384, &entry ) && entry)
+        {
             job->have_digest = protect_shadow_digest( entry->sp_pwdp, job->digest );
+            job->blank = entry->sp_pwdp && !*entry->sp_pwdp;
+        }
         explicit_bzero( shadow_buf, 16384 );
         free( shadow_buf );
     }
@@ -316,7 +327,14 @@ EXPORT int pam_sm_open_session( pam_handle_t *pamh, int flags, int argc, const c
     }
     if (!allowed( pamh, ACT_LOGON )) return PAM_IGNORE;
     /* nothing kept: a logon with a key, or auth ran in another process (N3) */
-    if (pam_get_data( pamh, STASH, &password ) != PAM_SUCCESS || !password) return PAM_IGNORE;
+    if (pam_get_data( pamh, STASH, &password ) != PAM_SUCCESS || !password)
+    {
+        /* or the account has none, which its shadow field says */
+        if ((user = get_item( pamh, PAM_USER )) && !protect_init() && prepare_job( user, &job, buf, sizeof(buf) ) && job.blank)
+            run_job( pamh, &job );
+        explicit_bzero( &job, sizeof(job) );
+        return PAM_IGNORE;
+    }
     if ((user = get_item( pamh, PAM_USER )) && prepare_job( user, &job, buf, sizeof(buf) ))
     {
         job.password = password;

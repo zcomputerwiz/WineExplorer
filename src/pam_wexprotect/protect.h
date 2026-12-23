@@ -83,4 +83,9 @@ void protect_change( const struct protect *ctx, int dir_fd, const char *old_pass
  * password, so that the user's programs will find it closed */
 int protect_automatic_logon( const struct protect *ctx, int dir_fd );
 
+/* A logon without a password because the account has none: its shadow field is empty (not locked, and not an automatic logon with a
+ * password). When the current record does not open without one, somebody took the password away without giving it: that is a reset, and
+ * a new record is made that opens without a password */
+void protect_blank_logon( const struct protect *ctx, int dir_fd );
+
 #endif /* PROTECT_H */

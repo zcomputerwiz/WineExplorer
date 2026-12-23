@@ -9185,7 +9185,7 @@ pl_logon() { printf '%s\n' "$1" | unshare -m sh -c 'mount --bind "$0/pam.d" /etc
 pl_logoff() { "$PWD_DIR/wex-protect-revoke" "$STD_ID" || plfail "s0_dpapi_logon: the logoff step"; }
 pl_file() { setpriv --reuid "$STD_ID" --regid "$(id -g "$STD")" --clear-groups "$PWD_DIR/test-keyring" "$STD_SID" "$DPH/$STD_SID" 2>&1; }
 dpl_user() { wine_as "$STD" "$DPD/dpapi64.exe" "$@" 2>/dev/null | tr -d '\r'; }
-dp_s0() { s0_wine "$DPD/dpapi64.exe" "$@" | tr -d '\r'; }   # (as in s0_dpapi, which need not have run)
+dpl_s0() { s0_wine "$DPD/dpapi64.exe" "$@" | tr -d '\r'; }   # (s0_dpapi has the same as dp_s0, but need not have run)
 dp_blob() { sed -n 's/^prot=0x0 blob=\([0-9a-f]*\)$/\1/p' <<<"$1"; }
 pl_is() { grep -Eq "$2" <<<"$3" || { echo "$3" >&2; pl_file >&2; plfail "$1"; }; ok "$1"; }
 kill_servers; rm -rf "$DPH"; "$PWD_DIR/wex-protect-revoke" "$STD_ID"
@@ -9218,7 +9218,7 @@ pl_is dpl_a_closed_dss_key_is_not_replaced '^acquire=0x8009000b$' "$(dpl_user ds
 pl_is dpl_a_closed_key_sets_name_is_taken '^acquire=0x8009000f$' "$(dpl_user userkeyset make)"
 pl_is dpl_a_closed_dss_key_sets_name_is_taken '^acquire=0x8009000f$' "$(dpl_user dsskeyset make)"
 # crypt32 does not take the machine's key set of the same name instead, although the user may read it
-dp_s0 keyset del >/dev/null 2>&1; KM="$(dp_s0 keyset make | sed -n 's/.* pub=//p')"; dp_s0 grant >/dev/null
+dpl_s0 keyset del >/dev/null 2>&1; KM="$(dpl_s0 keyset make | sed -n 's/.* pub=//p')"; dpl_s0 grant >/dev/null
 [ -n "$KM" ] && [ "$(dpl_user keyset show | sed -n 's/^acquire=0x0 get=0x0 pub=//p')" = "$KM" ] || plfail "s0_dpapi_logon: the user cannot read the machine key set"
 pl_is dpl_the_machines_key_is_not_taken_for_a_closed_one '^certkey=0x8009200b$' "$(dpl_user certkey "$TLS")"
 dpl_user newkeyset del >/dev/null
@@ -9232,7 +9232,7 @@ ok dpl_the_user_key_is_still_there
 [ "$(dpl_user dsskeyset show | sed -n 's/.* pub=//p')" = "$KD" ] || plfail dpl_the_dss_key_is_still_there
 ok dpl_the_dss_key_is_still_there
 pl_is dpl_an_open_key_is_found_for_a_certificate '^certkey=0x0$' "$(dpl_user certkey "$TLS")"
-dp_s0 keyset del >/dev/null 2>&1
+dpl_s0 keyset del >/dev/null 2>&1
 pl_is dpl_and_no_key_that_was_not_stored '^acquire=0x0 get=0x8009000d$' "$(dpl_user newkeyset show)"
 dpl_user newkeyset del >/dev/null
 pl_is dpl_schannel_works_again '^credentials=0x0$' "$(dpl_user credentials "$TLS")"

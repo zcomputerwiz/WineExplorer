@@ -794,6 +794,92 @@ static void test_keyring_after_a_reset(void)
     ok( i == 40, "logons at once" );
 }
 
+static int opens_without_password( const uint8_t id[16] );
+
+/* the password taken away by an administrator, who does not know it: the shadow field is empty (4.8.5) */
+static void test_blank_by_an_administrator(void)
+{
+    uint8_t first[16], second[16];
+    int i, status;
+    pid_t pids[4];
+
+    /* no file: nothing is made, Wine's server does that */
+    fresh();
+    shadow( "" );
+    protect_blank_logon( &ctx, dir_fd );
+    load();
+    ok( !file.count && !ring->count, "a file for an account that has protected nothing" );
+
+    shadow( "$y$one" );
+    logon( "alpha" ); logon( "alpha" );
+    memcpy( first, file.records[0].id, 16 );
+    shadow( "" );
+    ok( !ctx.digest, "an empty field has a digest" );
+    protect_blank_logon( &ctx, dir_fd );
+    load();
+    memcpy( second, file.records[0].id, 16 );
+    ok( file.count == 2 && !memcmp( file.records[1].id, first, 16 ), "%u records", file.count );
+    ok( opens_without_password( second ) && count( 0, WEXPROT_FILE, 0 ) == 1 && !count( 0, WEXPROT_PASSWORD, 0 ), "the new record" );
+    ok( !opens_without_password( first ) && count( 1, WEXPROT_PASSWORD, 0 ) == 1, "the old record" );
+    ok( !ring->count, "%d older keys left", ring->count );
+    /* again: nothing changes */
+    protect_blank_logon( &ctx, dir_fd );
+    load();
+    ok( file.count == 2 && !memcmp( file.records[0].id, second, 16 ), "a second logon made another record" );
+
+    /* a password again: the data of the time without one stays open, the older one is closed until its password is back */
+    shadow( "$y$two" );
+    logon( "beta" ); logon( "beta" );
+    ok( in_ring( second ) && !in_ring( first ) && count( 0, WEXPROT_PASSWORD, 0 ) == 1 && !count( 0, WEXPROT_FILE, 0 ), "a new password" );
+    shadow( "$y$three" );
+    logon( "alpha" );
+    ok( in_ring( first ), "the old password back" );
+
+    /* the user's own change to a blank one is no reset */
+    fresh();
+    shadow( "$y$one" );
+    logon( "alpha" ); logon( "alpha" );
+    memcpy( first, file.records[0].id, 16 );
+    change( "alpha", "" );
+    shadow( "" );
+    protect_blank_logon( &ctx, dir_fd );
+    load();
+    ok( file.count == 1 && opens_without_password( first ) && ring->count == 1, "the user's own change looked like a reset" );
+
+    /* the new record cannot be written: closed, and the file is as it was */
+    fresh();
+    shadow( "$y$one" );
+    logon( "alpha" ); logon( "alpha" );
+    memcpy( first, file.records[0].id, 16 );
+    shadow( "" );
+    setenv( "WEX_TEST_NO_WRITE", "1", 1 );
+    protect_blank_logon( &ctx, dir_fd );
+    unsetenv( "WEX_TEST_NO_WRITE" );
+    load();
+    ok( file.count == 1 && !memcmp( file.records[0].id, first, 16 ) && !ring->count, "a failed write" );
+
+    /* logons at once make one record */
+    for (i = 0; i < 20 * 4; i++)
+    {
+        if (!(i % 4))
+        {
+            fresh();
+            shadow( "$y$one" );
+            logon( "alpha" ); logon( "alpha" );
+            shadow( "" );
+            fflush( stdout );
+        }
+        if (!(pids[i % 4] = fork())) { protect_blank_logon( &ctx, dir_fd ); _exit( 0 ); }
+        if (i % 4 != 3) continue;
+        for (status = 0; status < 4; status++) waitpid( pids[status], NULL, 0 );
+        load();
+        if (file.count == 2 && opens_without_password( file.records[0].id )) continue;
+        ok( 0, "round %d of blank logons at once: %u records", i / 4, file.count );
+        break;
+    }
+    ok( i == 80, "blank logons at once" );
+}
+
 static void test_time(void)
 {
     /* a real derivation takes far longer than 1 ms, so nothing but the first is made */
@@ -838,7 +924,6 @@ static void test_folder(void)
 
 /* ---- automatic logon (4.11) ---- */
 
-static int opens_without_password( const uint8_t id[16] );
 static void automatic_logon(void)
 {
     int i;
@@ -1105,6 +1190,7 @@ int main( int argc, char **argv )
     test_two_logons();
     test_killed();
     test_keyring_after_a_reset();
+    test_blank_by_an_administrator();
     test_time();
     fresh();
     wexprot_free( &file );

@@ -481,6 +481,18 @@ static int add_new_secret( struct work *w, const char *password, uint8_t secret[
     return 0;
 }
 
+/* the same for an account without a password: only a "file" protector, never a key from an empty string */
+static int add_new_blank_secret( struct work *w, uint8_t secret[WEXPROT_SECRET_SIZE] )
+{
+    uint8_t id[WEXPROT_ID_SIZE], kcv[WEXPROT_KCV_SIZE];
+
+    randombytes_buf( secret, WEXPROT_SECRET_SIZE );
+    randombytes_buf( id, sizeof(id) );
+    protect_kcv( secret, kcv );
+    if (wexprot_add_record( &w->file, id, time( NULL ), kcv )) return -1;
+    return wexprot_add_protector( &w->file.records[0], WEXPROT_FILE, WEXPROT_ACTIVE, secret, WEXPROT_SECRET_SIZE ) ? -1 : 0;
+}
+
 /* ---- kept protectors (automatic logon, 4.11) ---- */
 
 static int is_kept( const struct wexprot_protector *prot )
@@ -931,6 +943,35 @@ done:
     sodium_memzero( secret, sizeof(secret) );
     sodium_memzero( payload, sizeof(payload) );
     finish( &w );
+}
+
+/* 1 when another logon was faster, as logon_once */
+static int blank_logon_once( const struct protect *ctx, int dir_fd )
+{
+    uint8_t secret[WEXPROT_SECRET_SIZE];
+    struct work w;
+    int again = 0;
+
+    if (start( &w, ctx, dir_fd )) return 0;
+    /* without a file Wine's server makes one that opens without a password, at the first use. The user's own change has made the "file"
+     * protector already (protect_change) */
+    if (w.file.count && open_from_file( &w.file.records[0], secret ))
+    {
+        take_keys_back( &w );
+        if (!add_new_blank_secret( &w, secret ))
+        {
+            if (!commit( &w )) report( ctx, "the password was taken away: a new record is made, the older ones are kept for the old password" );
+            else again = w.raced;
+        }
+    }
+    sodium_memzero( secret, sizeof(secret) );
+    finish( &w );
+    return again;
+}
+
+void protect_blank_logon( const struct protect *ctx, int dir_fd )
+{
+    if (blank_logon_once( ctx, dir_fd )) blank_logon_once( ctx, dir_fd );
 }
 
 int protect_automatic_logon( const struct protect *ctx, int dir_fd )

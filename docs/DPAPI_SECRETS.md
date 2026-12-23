@@ -338,6 +338,19 @@ a move to another domain and a changed backup key: 4.9.5.
 None of these makes a logon fail: the module only ever returns `PAM_IGNORE`, and no program fails at start where
 Windows works (a missing key fails only the DPAPI call, as on Windows).
 
+**A password taken away without the old one** (an administrator, `passwd -d`; found at the logon tests, 2026-12-23). The account then logs on without a password, so nothing opens the current record, whose only
+protector is the old password's. Until this was found the module did nothing there, and the account could not even protect **new** data (`ERROR_ACCESS_DENIED`); on Windows it can (measurement 10). An empty shadow field
+is a fact, as a changed one is, so it counts as a reset: at the logon the module takes the loaded keys back (4.10.3) and makes a new record with a `file` protector (`protect_blank_logon`). The old record stays in the history with its
+`password` protector: that password opens it again when it is set back. Not touched: a locked field (`!`, `*`), an automatic logon of an account that has a password, and an account whose user has made the change itself (its record has
+the `file` protector from `chauthtok`).
+
+**Open: the own password removed in User Accounts.** The dialog checks the old password and then has an empty one set by the accounts helper, without PAM's password stack: for the module that is the case above, and the older data
+is closed although its password was known. Planned (Session 0 reviewer, 2026-12-23), after this step and together with User Accounts:
+- A mode of the module's helper that runs as the user, reads the old password from stdin and calls `protect_change` with an empty new one. No setuid bit, not as root, not dumpable while it holds the password; it answers yes or no.
+- One call in `wexhost` for the dialog: check the password, change the protector, set the empty password, and take the `file` protector back if that fails (only when the old password opens the record).
+- If the dialog ends in between, the `file` protector stays beside a valid password until the module removes it at a later password logon: the data can be read without the password meanwhile, by whoever can read the user's own closed folder.
+- Until then the dialog warns that saved passwords and keys can be lost.
+
 #### 4.8.6 Machine scope and SYSTEM
 
 Unchanged: the machine secret and session 0's service secrets have no password (4.1); Windows does the same with
@@ -1027,7 +1040,14 @@ restart with automatic logon, the value opens; then the reset, a restart, and it
 - `lightdm --show-config` as `nobody`: 29 to 47 ms with the kernel's caches dropped, 2 to 4 ms warm. Not measured: a disk that is itself cold.
 - Console logons (service `login`), 35 checks with real values: the list of 4.10.6 as far as it needs no greeter, the resets within ten seconds, and
   a program that runs across a reset (it loses the older value and has the new one) and across the user's own change (it loses nothing).
-- Still owed: the greeter's own dialog for an expired password with the setting on.
+
+**Logons at the real screens, 2026-12-23** (the same machine; the Welcome screen driven with mouse and keyboard, the values read by a program on the user's own desktop). 90 checks, no failure:
+- A password logon; a wrong password, then the right one in the same box; the user's own change beside the desktop; a reset right after the logoff; the old password back; lock and unlock, also with a wrong password in between.
+- Two users beside each other (Switch User): each opens only their own value, and the logoff of one takes only that one's keys. One after the other.
+- A blank password (a click on the tile), and then a first password that the user sets: the values stay open.
+- The classic dialog: a wrong password opens nothing, the right one opens the value.
+- An expired password, changed at the Welcome screen: the value opens afterwards and at the next logon. With automatic logon switched on for the account: the automatic logon with the expired password ends at the Welcome screen;
+  after the change there the value opens, and at the next automatic logon too. (What the screens show meanwhile is B324.)
 
 ## 5. Smallest change to stock Wine
 
