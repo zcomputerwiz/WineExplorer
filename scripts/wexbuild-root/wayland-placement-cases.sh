@@ -98,9 +98,13 @@ export WINEPREFIX=${WINEPREFIX:-/root/pc-pfx} WINEDLLOVERRIDES="mscoree,mshtml=;
 L=$OUT/wine.log; rm -f "$L"
 cd "$W"
 if [ ! -d "$WINEPREFIX/drive_c" ]; then
+    # a run that ends in here must not leave a prefix that the next one takes for finished; one that was there keeps the rest
+    MADE=$WINEPREFIX; [ ! -e "$WINEPREFIX" ] || MADE=$WINEPREFIX/drive_c
+    trap 'kill $CPID 2>/dev/null; ./server/wineserver -k; timeout 30 ./server/wineserver -w; rm -rf "${MADE:?}"' EXIT
     WAYLAND_DISPLAY=wex-shell-0 lab_step boot ./wine wineboot -i
     WAYLAND_DISPLAY=wex-shell-0 lab_step reg-wayland ./wine reg add 'HKCU\Software\Wine\Drivers' /v Graphics /t REG_SZ /d wayland /f
     timeout 30 ./server/wineserver -w
+    trap 'kill $CPID 2>/dev/null' EXIT
 fi
 rm -f "$WINEPREFIX/drive_c/scale.stop"
 (WAYLAND_DISPLAY=wex-shell-0 WEX_WAYLAND_NATIVE_WINDOWS=1 timeout 900 ./wine explorer.exe /shell >>"$L" 2>&1 &)
@@ -195,6 +199,9 @@ for name in $NAMES; do
     echo "$name at the start: bbox $first; $(ctl "$(title $name)" state)"
 done
 
+# fs-twowin answers in the file that asks, so it takes its own answer for the next question and writes it again: the
+# file is gone for moments. Read until there is a number.
+cnt() { local i v; for i in $(seq 1 100); do v=$(tr -d '\r\n' < "$1/stats" 2>/dev/null); [ -n "$v" ] && break; sleep 0.05; done; echo "$v"; }
 if [ "$CASE" = shell-kill ]; then
     . "$SELF_DIR/lib-shell-kill.sh"
     sk_wine() { WAYLAND_DISPLAY=wayland-0 ./wine "$@"; }
@@ -732,12 +739,12 @@ elif [ "$CASE" = alttab ]; then
     env WAYLAND_DISPLAY=wex-shell-0 ./wine "Z:$TWOWIN" "Z:$TW" >/dev/null 2>&1 &
     sleep 6
     touch $TW/second; sleep 1; touch $TW/stats; sleep 2
-    a0=$(tr -d '\r\n' < $TW/stats 2>/dev/null)
+    a0=$(cnt $TW)
     if [ -z "$a0" ]; then RC=1; echo "FAIL alt+tab: no activation count from the program"; touch $TW/quit; sleep 1
     else
         for i in $(seq 1 20); do touch $TW/full; sleep 1; touch $TW/second; sleep 1; done
         touch $TW/stats; sleep 2
-        a1=$(tr -d '\r\n' < $TW/stats 2>/dev/null)
+        a1=$(cnt $TW)
         da=$((a1 - a0))
         echo "activations over 20 cycles of 2 switches: +$da (40 expected)"
         if [ "$da" -ge 39 ] && [ "$da" -le 41 ]; then echo "PASS focus events: one activation per switch, no ping-pong"
@@ -757,9 +764,6 @@ elif [ "$CASE" = alttab-real ]; then
     vkey d56 xx 2>/dev/null; [ $? = 2 ] && echo "PASS a bad token ends vkey-client with 2 before any key" || { RC=1; echo "FAIL vkey-client accepted a bad token"; }
     WAYLAND_DISPLAY=wayland-0 $TOOLS/vkey-client d56 ma s30000 & vp=$!; sleep 2; kill -TERM $vp; wait $vp; vrc=$?
     [ $vrc = 0 ] && echo "PASS vkey-client killed while Alt is down releases it and exits cleanly" || { RC=1; echo "FAIL vkey-client killed while Alt is down exited $vrc"; }
-    # fs-twowin answers in the file that asks, so it takes its own answer for the next question and writes it again: the
-    # file is gone for moments. Read until there is a number.
-    cnt() { local i v; for i in $(seq 1 100); do v=$(tr -d '\r\n' < "$1/stats" 2>/dev/null); [ -n "$v" ] && break; sleep 0.05; done; echo "$v"; }
     env WAYLAND_DISPLAY=wex-shell-0 ./wine "Z:$TWOWIN" "Z:$TW2" other >/dev/null 2>&1 &
     sleep 4
     env WAYLAND_DISPLAY=wex-shell-0 ./wine "Z:$TWOWIN" "Z:$TW" >/dev/null 2>&1 &

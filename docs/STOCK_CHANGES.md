@@ -11708,6 +11708,23 @@ Measured on Windows 10 with `scripts/probes/minimize-probe.c` (8fba9f89 and 6c1f
   the owned window's `WM_SHOWWINDOW` and the owner's `WM_SIZE`); `test_ShowWindow` row 46 (`SW_RESTORE` after a minimize) loses the
   `todo` of its EVENT_SYSTEM_FOREGROUND and row 42 (`SW_SHOWMAXIMIZED` after a minimize) now requires that event: Windows 10 sends it
   right after `HCBT_ACTIVATE` for both, with nothing or another program behind (`minimize-probe.exe --from-minimized`, run m6).
+- A thread that is not the foreground one (another window is in front) hides or destroys its active window, or ends its active dialog.
+  Measured on Windows 10 in runs m5 and m8, with another thread or another program in front; the foreground never changes:
+  - `SW_HIDE` (`show_window`): the hidden window stays the thread's active window, the focus becomes 0, no activation message.
+  - `DestroyWindow` (`activate_other_window`): the thread's next window becomes active and gets the focus, with `WM_NCACTIVATE` 0
+    and `WM_ACTIVATE` 1. The thread's own tool window is not taken. With no window left nothing is activated and nothing sent.
+  - `EndDialog` of a dialog without an owner (`NtUserCallHwnd_ActivateOtherWindow`): no window is active, nothing is sent
+    (`clear_active_window` in `input.c`).
+  Before, Wine tried to activate the next window on the screen, whoever had it; that failed, and the thread had no active window.
+  The search is in the server (`NEXT_WINDOW_BACKGROUND`, `is_background_thread`), which also says in the reply of
+  `get_next_active_window` (`background`) that it searched for a background thread, so that both sides go by the same moment.
+  Not measured on Windows: which of several windows is taken (Wine: the next one below, then from the top), a popup's owner (Wine
+  takes it when it is of the same thread), a hidden window whose child has the focus (Wine leaves the focus there), and attached
+  threads (`AttachThreadInput`, a child window of another thread): Wine takes only windows of the thread that destroys its window,
+  before it could be one of the other thread.
+- `activate_other_window`: when the foreground cannot be given to the next window, that window is activated, and none only when that
+  fails too. The test was the wrong way round; it is now as in wine-6.0's `WINPOS_ActivateOtherWindow`.
+- Test: `user32:win` `test_background_thread_window`, five cases, 8 failures without the change.
 - Remaining differences: BINT-39 and BINT-40 in `KNOWN_BUGS.md`.
 - Checked: 96b10144's win32u on Wine 8a4efed1 with batch 1260's Alt+Tab, Start menu, socket and compositor changes: the 40 rows of `--tool` end as on Windows 10; a program destroys its front
   window, 200 of 200; minimize gives the front and the keyboard to the program behind, 24 of 24 on Wayland (0 of 24 before) and

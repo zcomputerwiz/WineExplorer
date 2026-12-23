@@ -31,25 +31,31 @@ sk_server() {
     done
 }
 sk_keystats() {   # the keys the program with directory $1 has seen so far, "none" when it does not answer
-    local f=$1/keystats i
-    rm -f "$f"; touch "$f"   # the program takes the empty file away and writes a new one
-    for i in $(seq 100); do
-        [ -s "$f" ] && { sleep 0.1; echo "stats $(tr -d '\r' <"$f")"; rm -f "$f"; return; }
-        sleep 0.1
+    # The program takes the file away and writes a new one, and does that again with its own answer every 50 ms until the file is
+    # removed. So the file is missing for moments, and that must not read as "no keys": an answer ends with a newline (BINT-58).
+    local f=$1/keystats i v
+    rm -f "$f"; touch "$f"
+    for i in $(seq 200); do
+        v=$(tr -d '\r' 2>/dev/null <"$f"; echo .)
+        case $v in *$'\n'.) rm -f "$f"; v=${v%$'\n'.}; echo "stats $v"; return;; esac
+        sleep 0.05
     done
     rm -f "$f"; echo none
 }
 sk_keys_arrive() {   # sk_keys_arrive DIR [COMMAND]: the program with directory DIR gets a typed key; COMMAND goes before each try
     # three tries: the window is in front a moment before the display server gives it the keyboard, and a new shell may still
     # be opening its windows. Later tries are printed and counted in the last line: after "both" and "hung" one is a finding.
-    local a b n
+    # A key that is not there after 0.8 s may only be slow: when the program has it before the next try, the line says so (BINT-58).
+    local a b n last="" fate=""
     for n in 1 2 3; do
         [ -z "$2" ] || { $2; sleep 1; }
-        a=$(sk_keystats "$1"); sk_key; sleep 0.8; b=$(sk_keystats "$1")
+        a=$(sk_keystats "$1")
+        [ -z "$last" ] || [ "$last" = none ] || [ "$a" = none ] || if [ "$a" = "$last" ]; then fate="$fate, key $((n - 1)) was lost"; else fate="$fate, key $((n - 1)) came late"; fi
+        sk_key; sleep 0.8; b=$(sk_keystats "$1"); last=$b
         [ "$a" != none ] && [ "$b" != none ] && [ "$a" != "$b" ] && {
-            [ $n = 1 ] || { SK_LATE=$((SK_LATE + 1)); echo "NOTE $SK_ROUND: keys arrived at try $n, in front before the first: $SK_WAS"; }
+            [ $n = 1 ] || { SK_LATE=$((SK_LATE + 1)); echo "NOTE $SK_ROUND: keys arrived at try $n, in front before the first: $SK_WAS$fate"; }
             return 0; }
-        echo "INFO try $n: before '$a' after '$b', in front $(sk_front)"
+        echo "INFO try $n: before '$a' after '$b', in front $(sk_front)$fate"
         sleep 1
     done
     return 1
