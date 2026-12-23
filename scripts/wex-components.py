@@ -5520,6 +5520,8 @@ def main():
     parser.add_argument('verbs', nargs='*')
     args = parser.parse_args()
     if args.check_terms:
+        if any(value for name, value in vars(args).items() if name != 'check_terms'):
+            parser.error('--check-terms goes alone')
         sys.exit(check_vendor_terms())
     privileged_actions = sum(bool(value) for value in (args.install, args.prepare_terms, args.review_download,
                              args.oobe_coordinator, args.apply_user_defaults, args.reconcile_operation,
