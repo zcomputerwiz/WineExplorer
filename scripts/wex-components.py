@@ -83,7 +83,10 @@ COMPONENTS_METADATA = {
         'reboot': False,
         'disabled': False,
         'disabled_reason': '',
-        'terms_url': 'https://visualstudio.microsoft.com/wp-content/uploads/2021/09/Visual-C-Runtime-2015-2022-License-1.docx',
+        # moved by Microsoft in 2026, the same bytes; terms_page is Microsoft's page that links the document
+        'terms_url': 'https://visualstudio.microsoft.com/wp-content/uploads/2026/07/'
+                     'Visual-C-Runtime-2015-2022-License-1-2-1.docx',
+        'terms_page': 'https://visualstudio.microsoft.com/license-terms/vs2022-cruntime/',
         'terms_sha256': 'f1e3d56ceb2ad68aae0711b910375009e651ac5530fa0760f0dea6e81e54fae1',
         'terms_text_sha256': '993abe4df09446971c7a72f0b5c6cd1f0f69e57d574a2c9729582438708f3df0',
         'release': '14.44.35211.0',
@@ -289,11 +292,12 @@ COMPONENTS_METADATA = {
         'reboot': False,
         'disabled': False,
         'disabled_reason': '',
-        'terms_url': 'https://www.microsoft.com/en-us/microsoft-copilot/for-individuals/termsofuse',
+        'terms_url': 'https://www.microsoft.com/en-us/copilot/termsofuse',
         'terms_format': 'html',
-        'terms_start': 'Microsoft Copilot Supplemental Terms of Use',
-        'terms_sha256': '4ff50cf1129b8db34fc1162383c10904f73d1d60dd655b6e2dcd19ff7f636cb5',
-        'terms_text_sha256': '4ff50cf1129b8db34fc1162383c10904f73d1d60dd655b6e2dcd19ff7f636cb5',
+        # the page of 2026-12: the text pinned before, with headings in normal letters and this paragraph moved to the top
+        'terms_start': 'If you live in (or your principal place of business is in) the United States',
+        'terms_sha256': 'c3ee22d59b19307729eba3dbcfe5eb77bebaaec171faab05bdb85ad0f1994f81',
+        'terms_text_sha256': 'c3ee22d59b19307729eba3dbcfe5eb77bebaaec171faab05bdb85ad0f1994f81',
         'release': '158.0.4370.33',
         'execution_policy': 'edgeupdate-msi-machine-v1',
         'payloads': [
@@ -402,10 +406,12 @@ COMPONENTS_METADATA = {
              'url': 'https://raw.githubusercontent.com/Microsoft/dotnet/master/releases/UWP/LICENSE.TXT',
              'sha256': 'ac3997606b407ffb3843dab93b62cc20976841932159cb062684b840dd2c2a5e'},
             {'title': 'Microsoft Visual C++ runtime (Microsoft.VCLibs.140.00 and .UWPDesktop)', 'format': 'docx',
-             'url': 'https://visualstudio.microsoft.com/wp-content/uploads/2021/09/Visual-C-Runtime-2015-2022-License-1.docx',
+             'url': 'https://visualstudio.microsoft.com/wp-content/uploads/2026/07/'
+                    'Visual-C-Runtime-2015-2022-License-1-2-1.docx',
+             'page': 'https://visualstudio.microsoft.com/license-terms/vs2022-cruntime/',
              'sha256': 'f1e3d56ceb2ad68aae0711b910375009e651ac5530fa0760f0dea6e81e54fae1'},
         ],
-        'terms_sha256': '9dab9215fb4673cf9c785c379ea74c33cb7ae66927ecee21281e541425072bfb',     # the document set
+        'terms_sha256': 'ae76d0198a84c7363ceb3f08386b9da640a74c2116cdb0f602ababf393f92336',     # the document set
         'terms_text_sha256': '0a57dd992785db77dbd9b6924ebd8294859d25cc6890bb1397da9615e4dedd3c',
         'release': 'calculator-11.2607',
         'execution_policy': 'uwp-frameworks-extract-register-v1',
@@ -1522,7 +1528,7 @@ def extract_html_terms(data, start):
     text = html_text(data.decode('utf-8'), main_only=True)
     index = text.find('\n' + start)
     if not start or (index < 0 and not text.startswith(start)):
-        raise ValueError('Terms page does not contain the reviewed agreement')
+        raise VendorTermsChanged('Terms page does not contain the reviewed agreement')
     text = text[index + 1:] if index >= 0 else text
     if len(text.strip()) < 500:
         raise ValueError('Incomplete extracted terms')
@@ -1582,8 +1588,35 @@ class _RangeReader(io.RawIOBase):
         return len(data)
 
 
+class VendorTermsChanged(ValueError):
+    """The vendor's licence page or document is gone or is not the reviewed one: nothing may be installed."""
+
+
+def _moved_terms_document(document):
+    """The pinned document at a new address: a .docx linked from the vendor's own licence page (document['page'], both on
+    TERMS_DOCUMENT_HOSTS) whose bytes are the pinned ones. None when there is none: other bytes are never taken."""
+    page = document.get('page', '')
+    if not page.startswith(TERMS_DOCUMENT_HOSTS):
+        return None
+    try:
+        data, _ = _terms_download(page, {'User-Agent': 'WineExplorer-components/1.0'}, TERMS_DOCUMENT_HOSTS)
+    except (OSError, ValueError):
+        return None
+    links = re.findall(r'href="(https://[^"]+\.docx)"', data[:MAX_TERMS_BYTES].decode('utf-8', 'replace'))
+    for link in list(dict.fromkeys(links))[:5]:
+        if link == document['url'] or not link.startswith(TERMS_DOCUMENT_HOSTS):
+            continue
+        try:
+            data, _ = _terms_download(link, approved_hosts=TERMS_DOCUMENT_HOSTS)
+        except (OSError, ValueError):
+            continue
+        if len(data) <= MAX_TERMS_BYTES and hashlib.sha256(data).hexdigest() == document['sha256']:
+            return data
+    return None
+
+
 def terms_document_text(verb, document, approved_hosts=None):
-    """The text of one pinned terms document: {url, sha256, format: txt | docx | zip-member [, member, size]}."""
+    """The text of one pinned terms document: {url, sha256, format: txt | docx | zip-member [, member, size] [, page]}."""
     url = document['url']
     if approved_hosts is not None and not url.startswith(approved_hosts):
         raise ValueError('Unapproved vendor document location')
@@ -1599,8 +1632,14 @@ def terms_document_text(verb, document, approved_hosts=None):
             # Microsoft's web servers refuse Wget's name; this one is honest about what fetches the page
             data, _ = _terms_download(url, {'User-Agent': 'WineExplorer-components/1.0'}, approved_hosts)
         else:
-            data, _ = _terms_download(url, approved_hosts=approved_hosts)
+            try:
+                data, _ = _terms_download(url, approved_hosts=approved_hosts)
+            except urllib.error.HTTPError as err:
+                if err.code not in (404, 410) or (data := _moved_terms_document(document)) is None:
+                    raise
     except urllib.error.URLError as err:
+        if isinstance(err, urllib.error.HTTPError) and err.code in (404, 410):
+            raise VendorTermsChanged(f'the document is gone ({err.code}): {url}')
         raise ConnectionError(f'Failed to retrieve vendor terms for {verb} from {url}: {err.reason}')
     if len(data) > MAX_TERMS_BYTES:
         raise ValueError('Vendor document exceeded its size limit; review required')
@@ -1608,10 +1647,10 @@ def terms_document_text(verb, document, approved_hosts=None):
         # the page's markup changes with every site build: the extracted agreement is what is pinned
         text = extract_html_terms(data, document.get('start', ''))
         if hashlib.sha256(text.encode()).hexdigest() != document['sha256']:
-            raise ValueError('Vendor terms changed; review required')
+            raise VendorTermsChanged('Vendor terms changed; review required')
         return text
     if hashlib.sha256(data).hexdigest() != document['sha256']:
-        raise ValueError('Vendor document changed or exceeded its size limit; review required')
+        raise VendorTermsChanged('Vendor document changed or exceeded its size limit; review required')
     if document['format'] == 'webview2-json':
         return extract_webview2_terms(data)
     if document['format'] == 'docx':
@@ -1620,6 +1659,72 @@ def terms_document_text(verb, document, approved_hosts=None):
         # a plain UTF-8 licence document; its bytes are pinned above, the text of the whole set by the caller
         return data.decode('utf-8-sig', errors='strict')
     raise ValueError('Unreviewed vendor document format')
+
+
+def vendor_terms_text(verb):
+    """The vendor's terms for VERB from the network, exactly the reviewed text, or an exception. Reads only."""
+    meta = COMPONENTS_METADATA[verb]
+    try:
+        return _vendor_terms_text(verb, meta)
+    except VendorTermsChanged as error:
+        raise VendorTermsChanged(
+            f'{meta["publisher"]} has moved or changed its licence page for {meta["title"]}. WineExplorer cannot show you '
+            'the terms it was reviewed with, so nothing was installed. This needs an update of WineExplorer. '
+            f'({error})') from error
+
+
+def _vendor_terms_text(verb, meta):
+    if meta.get('terms_documents'):
+        # several vendor documents, each pinned by its bytes, shown one after the other under their titles
+        if not meta.get('terms_sha256') or meta['terms_sha256'] != terms_documents_identity(meta['terms_documents']):
+            raise ValueError('No reviewed document set for ' + verb)
+        text = '\n\n'.join(f'{document["title"]}\n{"=" * len(document["title"])}\n\n'
+                           f'{terms_document_text(verb, document, TERMS_DOCUMENT_HOSTS).strip()}'
+                           for document in meta['terms_documents']) + '\n'
+    else:
+        terms_url = meta.get('terms_url')
+        if not terms_url:
+            raise FileNotFoundError(f'Authentic vendor terms for {verb} must be provisioned in {TERMS}/{verb}.txt')
+        if not terms_url.startswith('https://') or not meta.get('terms_sha256') or not meta.get('terms_text_sha256'):
+            raise ValueError('No reviewed document and extraction identity for ' + verb)
+        text = terms_document_text(verb, {'url': terms_url, 'sha256': meta['terms_sha256'],
+                                          'start': meta.get('terms_start', ''), 'page': meta.get('terms_page', ''),
+                                          'format': meta['terms_format'] if meta.get('terms_format') in
+                                          ('webview2-json', 'html') else
+                                          'docx' if terms_url.endswith('.docx') else
+                                          'txt' if terms_url.endswith('.txt') and
+                                          meta.get('execution_policy') == UWP_XAML_POLICY else 'unreviewed'})
+    if not meta.get('terms_text_sha256'):
+        raise ValueError('No reviewed extraction identity for ' + verb)
+    if hashlib.sha256(text.encode()).hexdigest() != meta['terms_text_sha256']:
+        raise ValueError('Terms extraction changed; full document review required')
+
+    if len(text.strip()) < 500:
+        raise ValueError(f'Retrieved terms for {verb} too short ({len(text.strip())} chars); full vendor terms required')
+
+    return text
+
+
+def check_vendor_terms():
+    """--check-terms: every component whose terms are on the vendor's site, fetched and compared with the reviewed text.
+    Installs and stores nothing. 1 when a text is gone or changed, 2 when one could not be reached, else 0."""
+    result = 0
+    for verb, meta in COMPONENTS_METADATA.items():
+        if meta.get('disabled'):
+            print(f'skipped  {verb}: disabled')
+        elif not (meta.get('terms_url') or meta.get('terms_documents')):
+            print(f'skipped  {verb}: its terms are inside the package')
+        else:
+            try:
+                vendor_terms_text(verb)
+                print(f'ok       {verb}')
+            except OSError as error:
+                print(f'NO REPLY {verb}: {error}')
+                result = result or 2
+            except ValueError as error:
+                print(f'CHANGED  {verb}: {error}')
+                result = 1
+    return result
 
 
 def fetch_vendor_terms(verb, directory=None):
@@ -1643,34 +1748,7 @@ def fetch_vendor_terms(verb, directory=None):
             # Insecure ownership/paths still fail above, never taking this path.
             pass
 
-    if meta.get('terms_documents'):
-        # several vendor documents, each pinned by its bytes, shown one after the other under their titles
-        if not meta.get('terms_sha256') or meta['terms_sha256'] != terms_documents_identity(meta['terms_documents']):
-            raise ValueError('No reviewed document set for ' + verb)
-        text = '\n\n'.join(f'{document["title"]}\n{"=" * len(document["title"])}\n\n'
-                           f'{terms_document_text(verb, document, TERMS_DOCUMENT_HOSTS).strip()}'
-                           for document in meta['terms_documents']) + '\n'
-    else:
-        terms_url = meta.get('terms_url')
-        if not terms_url:
-            raise FileNotFoundError(f'Authentic vendor terms for {verb} must be provisioned in {directory}/{verb}.txt')
-        if not terms_url.startswith('https://') or not meta.get('terms_sha256') or not meta.get('terms_text_sha256'):
-            raise ValueError('No reviewed document and extraction identity for ' + verb)
-        text = terms_document_text(verb, {'url': terms_url, 'sha256': meta['terms_sha256'],
-                                          'start': meta.get('terms_start', ''),
-                                          'format': meta['terms_format'] if meta.get('terms_format') in
-                                          ('webview2-json', 'html') else
-                                          'docx' if terms_url.endswith('.docx') else
-                                          'txt' if terms_url.endswith('.txt') and
-                                          meta.get('execution_policy') == UWP_XAML_POLICY else 'unreviewed'})
-    if not meta.get('terms_text_sha256'):
-        raise ValueError('No reviewed extraction identity for ' + verb)
-    if hashlib.sha256(text.encode()).hexdigest() != meta['terms_text_sha256']:
-        raise ValueError('Terms extraction changed; full document review required')
-
-    if len(text.strip()) < 500:
-        raise ValueError(f'Retrieved terms for {verb} too short ({len(text.strip())} chars); full vendor terms required')
-
+    text = vendor_terms_text(verb)
     # If running as root, cache into directory securely
     if os.getuid() == 0:
         directory.mkdir(parents=True, exist_ok=True)
@@ -5428,6 +5506,8 @@ def main():
     parser.add_argument('--install', nargs=2, metavar=('VERB', 'ACCEPTED_SHA256'), help=argparse.SUPPRESS)
     parser.add_argument('--prepare-terms', metavar='VERB', help=argparse.SUPPRESS)
     parser.add_argument('--review-download', metavar='VERB', help=argparse.SUPPRESS)
+    parser.add_argument('--check-terms', action='store_true',
+                        help='Fetch the terms of every component and compare them with the reviewed ones; installs nothing')
     parser.add_argument('--uninstall', metavar='VERB', help='Remove a component that supports it (uwp-xaml), as root')
     parser.add_argument('--refresh-uwp-frameworks', action='store_true',
                         help='Update-time repair, as root: add the class lines to the records of installed UWP frameworks')
@@ -5439,6 +5519,8 @@ def main():
     parser.add_argument('action', nargs='?', choices=['install', 'list', 'review'])
     parser.add_argument('verbs', nargs='*')
     args = parser.parse_args()
+    if args.check_terms:
+        sys.exit(check_vendor_terms())
     privileged_actions = sum(bool(value) for value in (args.install, args.prepare_terms, args.review_download,
                              args.oobe_coordinator, args.apply_user_defaults, args.reconcile_operation,
                              args.uninstall, args.refresh_uwp_frameworks))
