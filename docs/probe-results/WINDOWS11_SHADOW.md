@@ -17,6 +17,42 @@ What follows from them:
 - **A window with a frame of its own** (`WM_NCCALCSIZE` leaves nothing, margins 0,0,1,0) has the border as the outermost pixel inside its rectangle, in place of
   its own picture there, and the same shadow.
 
+## Programs marked for a Windows before 6.0 (the subsystem version in the PE header)
+
+96 DPI, the same source built with 5.02 and 6.00 (`x-metrics` and `f-fixed` of the probe; "HIDDEN" windows were never shown). **The probe of the audit of 2026-12-22 and of
+every list in this file was a 5.02 program** (MinGW's default), so the audit's numbers of windows without a sizing frame hold for such programs only.
+
+- A sizable window is the same in both: frame 8, caption with frame 31, visible bounds 7 px inside left, right and below; maximized too (-8,-8 and 8 px beyond the work area).
+- A window without `WS_THICKFRAME` (fixed, dialog): 5.02 has a frame of 3 and 26 px at the top, the visible bounds are 2 px inside; 6.00 has the sizable window's 8 and 31, and 7 px.
+- The caption's band is 25 px under the border line for 5.02 and 30 for 6.00; the caption buttons' area is 49x25 at the client's right edge + 1 and 49x30.
+- Border, corners and shadow are the same number for number, measured from the visible bounds, active and inactive.
+- `SM_CXFRAME` 8, `SM_CXPADDEDBORDER` 0, `iBorderWidth` 5 for 5.02; 4, 4 and 1 for 6.00. The caption height, minimum size, `SM_CXMAXIMIZED` and `SM_CXFULLSCREEN` are the same.
+
+```
+METRICS subsystem 5.02 frame 8,8 padded 0 dlgframe 3,3 border 1,1 caption 23 smcaption 23 min 136,39 size 36,22 maximized 1936,1048 full 1920,1009; ncm border 5 padded 0 caption 22
+HIDDEN overlapped win=180,130,580,330 client=188,161,572,322 frame l8 t31 r8 b8 adjust -8,-31,8,8
+HIDDEN overlapped maximized win=-8,-8,1928,1040 client=0,23,1920,1032 frame l8 t31 r8 b8 adjust -8,-31,8,8
+HIDDEN fixed win=180,130,580,330 client=183,156,577,327 frame l3 t26 r3 b3 adjust -3,-26,3,3
+HIDDEN dialog win=180,130,580,330 client=183,156,577,327 frame l3 t26 r3 b3 adjust -3,-26,3,3
+HIDDEN tool win=180,130,580,330 client=188,161,572,322 frame l8 t31 r8 b8 adjust -8,-31,8,8
+HIDDEN tool maximized win=-8,-8,1928,1088 client=0,23,1920,1080 frame l8 t31 r8 b8 adjust -8,-31,8,8
+HIDDEN popupthick win=180,130,580,330 client=187,137,573,323 frame l7 t7 r7 b7 adjust -7,-7,7,7
+HIDDEN popupthick maximized win=-7,-7,1927,1087 client=0,0,1920,1080 frame l7 t7 r7 b7 adjust -7,-7,7,7
+HIDDEN popupwindow win=180,130,580,330 client=181,131,579,329 frame l1 t1 r1 b1 adjust -1,-1,1,1
+WIN f-fixed win=180,130,580,370 client=183,156,577,367 efb=00000000:182,130,578,368 btn=00000000:349,0,398,25 fg=0 dpi=96
+METRICS subsystem 6.00 frame 4,4 padded 4 dlgframe 3,3 border 1,1 caption 23 smcaption 23 min 136,39 size 36,22 maximized 1936,1048 full 1920,1009; ncm border 1 padded 4 caption 22
+HIDDEN overlapped win=180,130,580,330 client=188,161,572,322 frame l8 t31 r8 b8 adjust -8,-31,8,8
+HIDDEN overlapped maximized win=-8,-8,1928,1040 client=0,23,1920,1032 frame l8 t31 r8 b8 adjust -8,-31,8,8
+HIDDEN fixed win=180,130,580,330 client=188,161,572,322 frame l8 t31 r8 b8 adjust -8,-31,8,8
+HIDDEN dialog win=180,130,580,330 client=188,161,572,322 frame l8 t31 r8 b8 adjust -8,-31,8,8
+HIDDEN tool win=180,130,580,330 client=188,161,572,322 frame l8 t31 r8 b8 adjust -8,-31,8,8
+HIDDEN tool maximized win=-8,-8,1928,1088 client=0,23,1920,1080 frame l8 t31 r8 b8 adjust -8,-31,8,8
+HIDDEN popupthick win=180,130,580,330 client=187,137,573,323 frame l7 t7 r7 b7 adjust -7,-7,7,7
+HIDDEN popupthick maximized win=-7,-7,1927,1087 client=0,0,1920,1080 frame l7 t7 r7 b7 adjust -7,-7,7,7
+HIDDEN popupwindow win=180,130,580,330 client=181,131,579,329 frame l1 t1 r1 b1 adjust -1,-1,1,1
+WIN f-fixed win=180,130,580,370 client=188,161,572,362 efb=00000000:187,130,573,363 btn=00000000:344,0,393,30 fg=0 dpi=96
+```
+
 ## Light title, 1000x700
 
 ```

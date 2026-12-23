@@ -32,7 +32,8 @@
  *   -win W H     the size of the f-... windows, with their invisible borders (default 400 240)
  *   -settle MS   wait before a picture (default 700)
  * Every window belongs to an opaque, topmost backdrop of this program, and every picture is cropped to that backdrop.
- * The program changes no setting. Two pictures over white and black give each pixel's colour and opacity.
+ * Windows gives a program marked for a version before 6.0 other frames (-Wl,--major-subsystem-version=5,--minor-subsystem-version=2):
+ * x-metrics logs the program's own version. The program changes no setting. Two pictures over white and black give each pixel's colour and opacity.
  * Build: x86_64-w64-mingw32-windres visual-audit-probe.rc -O coff -o r.o
  *        x86_64-w64-mingw32-gcc -municode -O2 -o visual-audit-probe.exe visual-audit-probe.c r.o -lgdi32 -luser32
  *        -lcomctl32 -luxtheme -ldwmapi -lole32 */
@@ -297,6 +298,7 @@ static const struct frame_scene frames[] =
     { L"f-dialog", WS_POPUP | WS_CAPTION | WS_SYSMENU | DS_MODALFRAME, WS_EX_DLGMODALFRAME },
     { L"f-nosysmenu", WS_POPUP | WS_CAPTION, 0 },
     { L"f-tool", WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_THICKFRAME, WS_EX_TOOLWINDOW },
+    { L"f-fixed", WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU, 0 },
     { L"f-popupwindow", WS_POPUPWINDOW, 0 },
     { L"f-popup", WS_POPUP, 0 },
     { L"f-popupthick", WS_POPUP | WS_THICKFRAME, 0 },
@@ -332,6 +334,39 @@ static HMENU test_menu(BOOL bar)
     AppendMenuW(top, MF_STRING, 30, L"&Edit");
     AppendMenuW(top, MF_STRING | MF_GRAYED, 31, L"&View");
     return top;
+}
+
+/* metrics and rectangles without a visible window: they depend on the subsystem version of this program (below 6.0 or not) */
+static void run_metrics(int argc, WCHAR **argv)
+{
+    static const struct { const char *name; DWORD style, ex; } s[] =
+        {{ "overlapped", OV, 0 }, { "fixed", WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU, 0 }, { "dialog", WS_POPUP | WS_CAPTION | WS_SYSMENU | DS_MODALFRAME, WS_EX_DLGMODALFRAME },
+         { "tool", WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_THICKFRAME, WS_EX_TOOLWINDOW }, { "popupthick", WS_POPUP | WS_THICKFRAME, 0 }, { "popupwindow", WS_POPUPWINDOW, 0 }};
+    IMAGE_NT_HEADERS *nt = (IMAGE_NT_HEADERS *)((char *)GetModuleHandleW(NULL) + ((IMAGE_DOS_HEADER *)GetModuleHandleW(NULL))->e_lfanew);
+    NONCLIENTMETRICSW ncm = { sizeof(ncm) };
+    int i, max;
+
+    if (!wanted(L"x-metrics", argc, argv)) return;
+    SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, sizeof(ncm), &ncm, 0);
+    log_line("METRICS subsystem %u.%02u frame %d,%d padded %d dlgframe %d,%d border %d,%d caption %d smcaption %d min %d,%d size %d,%d maximized %d,%d full %d,%d; ncm border %d padded %d caption %d",
+             nt->OptionalHeader.MajorSubsystemVersion, nt->OptionalHeader.MinorSubsystemVersion, GetSystemMetrics(SM_CXFRAME), GetSystemMetrics(SM_CYFRAME),
+             GetSystemMetrics(SM_CXPADDEDBORDER), GetSystemMetrics(SM_CXDLGFRAME), GetSystemMetrics(SM_CYDLGFRAME), GetSystemMetrics(SM_CXBORDER), GetSystemMetrics(SM_CYBORDER),
+             GetSystemMetrics(SM_CYCAPTION), GetSystemMetrics(SM_CYSMCAPTION), GetSystemMetrics(SM_CXMIN), GetSystemMetrics(SM_CYMIN), GetSystemMetrics(SM_CXSIZE), GetSystemMetrics(SM_CYSIZE),
+             GetSystemMetrics(SM_CXMAXIMIZED), GetSystemMetrics(SM_CYMAXIMIZED), GetSystemMetrics(SM_CXFULLSCREEN), GetSystemMetrics(SM_CYFULLSCREEN), ncm.iBorderWidth, ncm.iPaddedBorderWidth, ncm.iCaptionHeight);
+    for (i = 0; i < ARRAYSIZE(s); i++)
+        for (max = 0; max < 2; max++)
+        {
+            RECT w, c, a = { 0, 0, 0, 0 };
+            HWND hwnd;
+
+            if (max && !(s[i].style & WS_THICKFRAME) && i) continue;
+            hwnd = CreateWindowExW(s[i].ex | WS_EX_NOACTIVATE, L"WexVisualProbe", L"metrics", s[i].style | (max ? WS_MAXIMIZE : 0), 180, 130, 400, 200, NULL, NULL, inst, NULL);
+            GetWindowRect(hwnd, &w); GetClientRect(hwnd, &c); MapWindowPoints(hwnd, NULL, (POINT *)&c, 2);
+            AdjustWindowRectEx(&a, s[i].style, FALSE, s[i].ex);
+            log_line("HIDDEN %s%s win=%ld,%ld,%ld,%ld client=%ld,%ld,%ld,%ld frame l%ld t%ld r%ld b%ld adjust %ld,%ld,%ld,%ld", s[i].name, max ? " maximized" : "", w.left, w.top, w.right, w.bottom,
+                     c.left, c.top, c.right, c.bottom, c.left - w.left, c.top - w.top, w.right - c.right, w.bottom - c.bottom, a.left, a.top, a.right, a.bottom);
+            DestroyWindow(hwnd);
+        }
 }
 
 static void run_frames(int argc, WCHAR **argv)
@@ -1270,6 +1305,7 @@ int wmain(int argc, WCHAR **argv)
         backdrop = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | (opt_host ? WS_EX_NOACTIVATE : 0), L"WexVisualBackdrop", L"backdrop", WS_POPUP, bx, by, bw, bh, NULL, NULL, inst, NULL);
         if (!opt_host) { ShowWindow(backdrop, SW_SHOWNOACTIVATE); UpdateWindow(backdrop); pump(300); }
     }
+    if (!listing) run_metrics(argc - i, argv + i);
     run_frames(argc - i, argv + i);
     run_max(argc - i, argv + i);
     run_attrs(argc - i, argv + i);
