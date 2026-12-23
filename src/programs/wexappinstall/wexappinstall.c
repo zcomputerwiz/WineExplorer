@@ -287,8 +287,8 @@ static LRESULT CALLBACK window_proc( HWND hwnd, UINT msg, WPARAM wp, LPARAM lp )
         message = CreateWindowW( L"STATIC", L"", WS_CHILD | WS_VISIBLE | WS_BORDER | SS_LEFT, 24, 150, 572, 100, hwnd, NULL, instance, NULL );
         install_button = CreateWindowW( L"BUTTON", L"Install", WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_DEFPUSHBUTTON, 396, 276, 96, 28, hwnd, (HMENU)ID_INSTALL, instance, NULL );
         cancel_button = CreateWindowW( L"BUTTON", L"Cancel", WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON, 500, 276, 96, 28, hwnd, (HMENU)ID_CANCEL, instance, NULL );
-        font = CreateFontW( -15, 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Segoe UI" );
-        heading_font = CreateFontW( -26, 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Segoe UI" );
+        font = CreateFontW( -15, 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, 0, 0, DEFAULT_QUALITY, 0, L"Segoe UI" );
+        heading_font = CreateFontW( -26, 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, 0, 0, DEFAULT_QUALITY, 0, L"Segoe UI" );
         SendMessageW( heading, WM_SETFONT, (WPARAM)heading_font, TRUE );
         SendMessageW( details, WM_SETFONT, (WPARAM)font, TRUE );
         SendMessageW( source, WM_SETFONT, (WPARAM)font, TRUE );

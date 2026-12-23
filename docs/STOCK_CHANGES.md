@@ -12164,8 +12164,18 @@ without the host, as before.
   where text is drawn with them. The metrics are cached per mode. Printers and grayscale text are unchanged.
 - `dlls/gdi32/tests/font.c`: `test_text_width_matches_drawn`.
 
+### The font smoothing setting decides how text is drawn (2026-12-23, B320)
+
+- `dlls/win32u/font.c` (`font_SelectFont`), `sysparams.c` (`get_font_smoothing`), `defwnd.c`, `freetype.c`: the quality of the
+  LOGFONT and `SPI_SETFONTSMOOTHING`, `SPI_SETFONTSMOOTHINGTYPE`, `SPI_SETFONTSMOOTHINGORIENTATION` count, in running programs too
+  (read again after `WM_SETTINGCHANGE`), before fontconfig's answer. fontconfig gives the order of the subpixels where the user has
+  not chosen one.
+- `dlls/gdi32/tests/font.c`: `test_font_smoothing`.
+
 ### A primary display without a mode (2026-12-23, B321)
 
-- `dlls/win32u/sysparams.c` (`set_default_primary_mode`, `source_has_size`): an attached primary source whose stored or reported
-  mode has no size counts as 1024x768; other sources without a size are not scaled (`monitor_get_dpi`,
-  `source_virt_to_raw_ratio`).
+- `dlls/win32u/sysparams.c` (`set_default_screen`, `source_has_size`): when no attached source has a size after the state of the
+  displays is read from the registry, the primary one, or else the first, gets its physical mode or 1024x768, and its monitor that
+  work area. Sources without a size are not scaled. `update_virtual_source_mode` forgets the stored mode also when the host had no
+  size before (a session started with its only monitor off).
+- Test: `scripts/wexbuild-root/x11-two-monitors.sh`, part `dark`.
