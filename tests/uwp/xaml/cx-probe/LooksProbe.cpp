@@ -104,6 +104,52 @@ static void Popups(String^ what)
         }
 }
 
+static String^ Names(Windows::Foundation::Collections::IVectorView<Popup^>^ popups)
+{
+    String^ names = popups->Size.ToString() + L":";
+    for (unsigned int i = 0; i < popups->Size; i++) names += L" " + popups->GetAt(i)->Name;
+    return names;
+}
+
+static void Lists(String^ when)
+{
+    Log(L"looks order " + when + L" by window " + Names(VisualTreeHelper::GetOpenPopups(Window::Current)));
+    try { Log(L"looks order " + when + L" by root " + Names(VisualTreeHelper::GetOpenPopupsForXamlRoot(root->XamlRoot))); }
+    catch (Exception^ e) { Log(L"looks order " + when + L" by root failed " + e->HResult.ToString()); }
+}
+
+/* two popups at once, made in code and put nowhere, the second one over the first: the order of the lists, both ways to
+ * ask, at once and 1 s later, and a null window */
+static Popup^ two[2];
+
+static void Order()
+{
+    Say(L"order");
+    for (int i = 0; i < 2; i++)
+    {
+        auto b = ref new Border();
+        b->Width = 60;
+        b->Height = 40;
+        b->Background = ref new SolidColorBrush(Argb(i ? 0xff00ff00 : 0xffffff00));
+        two[i] = ref new Popup();
+        two[i]->Name = i ? L"second" : L"first";
+        two[i]->Child = b;
+        two[i]->HorizontalOffset = 700 + 20 * i;
+        two[i]->VerticalOffset = 500 + 10 * i;
+        two[i]->IsOpen = true;
+    }
+    Lists(L"at once");
+    try { Log(L"looks order without a window " + Names(VisualTreeHelper::GetOpenPopups(nullptr))); }
+    catch (Exception^ e) { Log(L"looks order without a window failed " + e->HResult.ToString()); }
+}
+
+static void OrderEnd()
+{
+    Lists(L"later");
+    for (auto p : two) p->IsOpen = false;
+    Say(L"order end");
+}
+
 static void Open(int which)
 {
     switch (which)
@@ -134,7 +180,7 @@ static String^ names[] = { L"flyout", L"menu", L"combo", L"tooltip", L"dialog" }
  * everything twice, the second time with what the first one loaded */
 static void Tick()
 {
-    int t = ticks++, first = 8, each = 7, rounds = 2;
+    int t = ticks++, first = 14, each = 7, rounds = 2;
     if (t == 0)
     {
         for (unsigned int i = 0; i < root->Children->Size; i++)
@@ -148,7 +194,9 @@ static void Tick()
             L", bounds " + Window::Current->Bounds.X.ToString() + L"," + Window::Current->Bounds.Y.ToString() + L" " +
             Window::Current->Bounds.Width.ToString() + L"x" + Window::Current->Bounds.Height.ToString());
     }
-    if (t == first - 2) Say(L"ready");
+    if (t == 6) Say(L"ready");
+    if (t == 8) Order();
+    if (t == 10) OrderEnd();
     int k = t - first;
     if (k >= 0 && k < each * 5 * rounds)
     {
