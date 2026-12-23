@@ -110,12 +110,13 @@ $mok_ready || fail "MokManager did not appear within 1200s"
 "${V[@]}" shot "$VM_ON" "$STATE/mok-confirm.png" >/dev/null
 
 "${V[@]}" key "$VM_ON" down ret >/dev/null
-"${V[@]}" wait "$VM_ON" "Password" --timeout 30 || fail "MokManager password prompt did not appear"
+# "Password:" stands over what is left of the menu and is not always read: a moment, a picture, and the outcome decides
+sleep 4
 "${V[@]}" shot "$VM_ON" "$STATE/mok-password.png" >/dev/null
 
 "${V[@]}" type "$VM_ON" "$(cat "$MOK_PW_FILE")"
 "${V[@]}" key "$VM_ON" ret >/dev/null
-"${V[@]}" wait "$VM_ON" "Reboot" --timeout 30 || fail "MokManager did not return to menu with Reboot"
+"${V[@]}" wait "$VM_ON" "Perform MOK" --timeout 30 || fail "MokManager did not return to its menu: the password was not taken"
 "${V[@]}" shot "$VM_ON" "$STATE/mok-reboot.png" >/dev/null
 "${V[@]}" key "$VM_ON" ret >/dev/null
 
