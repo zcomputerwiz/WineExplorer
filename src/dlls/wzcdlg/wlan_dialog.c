@@ -282,7 +282,7 @@ static BOOL connect_or_disconnect(HWND hwnd, const WLAN_NETWORK_ENTRY *entry)
     }
 
     GetDlgItemTextW(hwnd, IDC_WZCQCFG_LBL_INFO, info, ARRAY_SIZE(info));
-    swprintf(text, ARRAY_SIZE(text), L"Please wait while Windows connects to the network \"%s\"...", entry->ssid);
+    swprintf(text, ARRAY_SIZE(text), L"Please wait while Windows connects to the network \"%ls\"...", entry->ssid);
     SetDlgItemTextW(hwnd, IDC_WZCQCFG_LBL_INFO, text);
     UpdateWindow(hwnd);
     old = SetCursor(LoadCursorW(NULL, (const WCHAR *)IDC_WAIT));
@@ -295,7 +295,7 @@ static BOOL connect_or_disconnect(HWND hwnd, const WLAN_NETWORK_ENTRY *entry)
         clear_key_fields(hwnd);
         return TRUE;
     }
-    swprintf(text, ARRAY_SIZE(text), L"Windows was unable to connect to the network \"%s\".\n\n%s", entry->ssid, error);
+    swprintf(text, ARRAY_SIZE(text), L"Windows was unable to connect to the network \"%ls\".\n\n%ls", entry->ssid, error);
     MessageBoxW(hwnd, text, L"Wireless Network Connection", MB_OK | MB_ICONERROR);
     if (entry->is_secure) SetFocus(GetDlgItem(hwnd, IDC_WZCQCFG_WEPK));
     return FALSE;

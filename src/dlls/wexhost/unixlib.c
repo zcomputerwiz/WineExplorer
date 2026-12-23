@@ -1339,6 +1339,7 @@ static NTSTATUS net_get_status( void *args )
 
 static const char *security_name( dbus_uint32_t flags, dbus_uint32_t wpa, dbus_uint32_t rsn )
 {
+    if ((rsn & SEC_SAE) && (rsn & SEC_PSK)) return "WPA2/WPA3-PSK";
     if (rsn & SEC_SAE) return "WPA3";
     if (rsn & SEC_8021X) return "WPA2-Enterprise";
     if (rsn & SEC_PSK) return "WPA2-PSK";
@@ -1369,6 +1370,7 @@ static NTSTATUS net_scan_wifi( void *args )
     DWORD n = 0;
 
     params->count = 0;
+    if (!out && params->max) { params->err = ERROR_INVALID_PARAMETER; return STATUS_SUCCESS; }
     if (!load_dbus() || !nm_first_wifi( dev, sizeof(dev) )) { params->err = ERROR_NOT_SUPPORTED; return STATUS_SUCCESS; }
 
     /* ask for a fresh scan; the results below are whatever NetworkManager already knows */
@@ -1503,6 +1505,34 @@ static DBusMessage *wifi_message( const char *dev, const char *ssid, const char 
     return msg;
 }
 
+/* Validate IEEE 802.11 SSID and passphrase before sending them to NetworkManager. */
+static BOOL valid_wifi_credentials( const char *ssid, const char *passphrase, BOOL sae, char *message, size_t size )
+{
+    size_t slen = strlen( ssid ), plen = strlen( passphrase ), i;
+
+    if (!slen || slen > 32)
+    {
+        if (message && size) snprintf( message, size, "The wireless network name must be 1 to 32 bytes long." );
+        return FALSE;
+    }
+    if (!plen) return TRUE;
+    for (i = 0; i < plen; i++)
+    {
+        unsigned char c = (unsigned char)passphrase[i];
+        if (c < 0x20 || c == 0x7f)
+        {
+            if (message && size) snprintf( message, size, "The wireless network key contains invalid control characters." );
+            return FALSE;
+        }
+    }
+    if (!sae && !((plen >= 8 && plen <= 63) || (plen == 64 && strspn( passphrase, "0123456789abcdefABCDEF" ) == 64)))
+    {
+        if (message && size) snprintf( message, size, "The network key needs 8 to 63 characters, or 64 hexadecimal digits." );
+        return FALSE;
+    }
+    return TRUE;
+}
+
 /* Connect to a network without waiting for the result (net_join_wifi waits). */
 static NTSTATUS net_connect_wifi( void *args )
 {
@@ -1512,14 +1542,19 @@ static NTSTATUS net_connect_wifi( void *args )
 
     params->ssid[sizeof(params->ssid) - 1] = 0;
     params->passphrase[sizeof(params->passphrase) - 1] = 0;
-    if (!load_dbus() || !nm_first_wifi( dev, sizeof(dev) )) { params->err = ERROR_NOT_SUPPORTED; return STATUS_SUCCESS; }
-
-    msg = wifi_message( dev, params->ssid, params->passphrase, params->sae );
-    if (!msg) params->err = ERROR_NOT_ENOUGH_MEMORY;
+    if (!valid_wifi_credentials( params->ssid, params->passphrase, params->sae, NULL, 0 ))
+        params->err = ERROR_INVALID_PARAMETER;
+    else if (!load_dbus() || !nm_first_wifi( dev, sizeof(dev) ))
+        params->err = ERROR_NOT_SUPPORTED;
     else
     {
-        params->err = call_system( msg, NULL );
-        p_dbus_message_unref( msg );
+        msg = wifi_message( dev, params->ssid, params->passphrase, params->sae );
+        if (!msg) params->err = ERROR_NOT_ENOUGH_MEMORY;
+        else
+        {
+            params->err = call_system( msg, NULL );
+            p_dbus_message_unref( msg );
+        }
     }
     explicit_bzero( params->passphrase, sizeof(params->passphrase) );
     return STATUS_SUCCESS;
@@ -1899,6 +1934,7 @@ static BOOL find_target( const char *key, struct nm_target *target )
     const char *path;
 
     memset( target, 0, sizeof(*target) );
+    if (!key || !key[0]) return FALSE;
     for (i = 0; i < count; i++)
     {
         if (strcmp( devs[i].name, key )) continue;
@@ -2092,8 +2128,8 @@ static DWORD address_age( const char *ifname )
     request.hdr.nlmsg_type = RTM_GETADDR;
     request.hdr.nlmsg_flags = NLM_F_REQUEST | NLM_F_DUMP;
     request.msg.ifa_family = AF_INET;
-    if (send( fd, &request, sizeof(request), 0 ) != sizeof(request)) done = TRUE;
-    clock_gettime( CLOCK_MONOTONIC, &now );
+    if (send( fd, &request, sizeof(request), 0 ) != sizeof(request) || clock_gettime( CLOCK_MONOTONIC, &now ) != 0)
+        done = TRUE;
     while (!done && (len = recv( fd, data, sizeof(data), 0 )) > 0)
         for (hdr = (struct nlmsghdr *)data; NLMSG_OK( hdr, len ); hdr = NLMSG_NEXT( hdr, len ))
         {
@@ -2102,7 +2138,8 @@ static DWORD address_age( const char *ifname )
             int left;
 
             if (hdr->nlmsg_type == NLMSG_DONE || hdr->nlmsg_type == NLMSG_ERROR) { done = TRUE; break; }
-            if (hdr->nlmsg_type != RTM_NEWADDR || msg->ifa_index != index) continue;
+            if (hdr->nlmsg_type != RTM_NEWADDR || hdr->nlmsg_len < NLMSG_LENGTH( sizeof(struct ifaddrmsg) ) ||
+                msg->ifa_index != index) continue;
             left = IFA_PAYLOAD( hdr );
             for (attr = IFA_RTA( msg ); RTA_OK( attr, left ); attr = RTA_NEXT( attr, left ))
             {
@@ -2635,7 +2672,7 @@ static DWORD activate_and_wait( DBusMessage *msg, const char *device, char *prof
 
             p_dbus_message_iter_get_basic( &it, &path );
             if (!i && profile) snprintf( profile, profile_size, "%s", path );
-            snprintf( active, sizeof(active), "%s", path );
+            if (!profile || i >= 1) snprintf( active, sizeof(active), "%s", path );
         }
     p_dbus_message_unref( reply );
     if (!active[0]) { ret = ERROR_GEN_FAILURE; goto done; }
@@ -2745,6 +2782,134 @@ static DWORD nm_set_switch( const char *name, BOOL on, char *message, size_t siz
     return err;
 }
 
+/* Validate IPv4/IPv6 fields in WEX_NET_IP before sending them to NetworkManager. */
+static BOOL valid_ip_word_list( const char *list, int family, BOOL need_prefix, BOOL need_one, BOOL allow_metric )
+{
+    const char *p = list;
+    char word[128];
+    unsigned char addr[16];
+    dbus_uint32_t max_num = allow_metric ? 65535 : (family == AF_INET ? 32 : 128);
+    int count = 0;
+
+    while (next_word( &p, word, sizeof(word), NULL ))
+    {
+        char *slash = strchr( word, '/' );
+        if (slash)
+        {
+            char *end = NULL;
+            unsigned long num;
+            if (!need_prefix && !allow_metric) return FALSE;
+            *slash = 0;
+            if (!slash[1]) return FALSE;
+            num = strtoul( slash + 1, &end, 10 );
+            if (*end || num > max_num || (need_prefix && num == 0)) return FALSE;
+        }
+        else if (need_prefix) return FALSE;
+        if (inet_pton( family, word, addr ) != 1) return FALSE;
+        count++;
+    }
+    return !need_one || count > 0;
+}
+
+static BOOL valid_search_list( const char *list )
+{
+    const char *p = list;
+    char word[128];
+
+    while (next_word( &p, word, sizeof(word), NULL ))
+    {
+        size_t i;
+        if (!word[0] || word[0] == '.' || strstr( word, ".." )) return FALSE;
+        for (i = 0; word[i]; i++)
+        {
+            unsigned char c = (unsigned char)word[i];
+            if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
+                  c == '-' || c == '.' || c == '_'))
+                return FALSE;
+        }
+    }
+    return TRUE;
+}
+
+static BOOL valid_net_ip( WEX_NET_IP *ip, DWORD which, char *message, size_t size )
+{
+    ip->addresses[sizeof(ip->addresses) - 1] = 0;
+    ip->gateways[sizeof(ip->gateways) - 1] = 0;
+    ip->dns[sizeof(ip->dns) - 1] = 0;
+    ip->search[sizeof(ip->search) - 1] = 0;
+    ip->addresses6[sizeof(ip->addresses6) - 1] = 0;
+    ip->gateway6[sizeof(ip->gateway6) - 1] = 0;
+    ip->dns6[sizeof(ip->dns6) - 1] = 0;
+
+    if (!(which & (WEX_NET_SET_IP4 | WEX_NET_SET_IP6)))
+    {
+        snprintf( message, size, "No IP settings were selected to change." );
+        return FALSE;
+    }
+    if (which & WEX_NET_SET_IP4)
+    {
+        if (ip->method > WEX_NET_IP_DISABLED)
+        {
+            snprintf( message, size, "The IPv4 method cannot be changed from here." );
+            return FALSE;
+        }
+        if (ip->method != WEX_NET_IP_DISABLED)
+        {
+            if (!valid_ip_word_list( ip->addresses, AF_INET, TRUE, ip->method == WEX_NET_IP_MANUAL, FALSE ))
+            {
+                snprintf( message, size, "The IPv4 address list is not valid." );
+                return FALSE;
+            }
+            if (!valid_ip_word_list( ip->gateways, AF_INET, FALSE, FALSE, TRUE ))
+            {
+                snprintf( message, size, "The IPv4 gateway list is not valid." );
+                return FALSE;
+            }
+            if (!valid_ip_word_list( ip->dns, AF_INET, FALSE, FALSE, FALSE ))
+            {
+                snprintf( message, size, "The IPv4 DNS server list is not valid." );
+                return FALSE;
+            }
+            if (!valid_search_list( ip->search ))
+            {
+                snprintf( message, size, "The DNS suffix list is not valid." );
+                return FALSE;
+            }
+        }
+    }
+    if (which & WEX_NET_SET_IP6)
+    {
+        if (ip->method6 > WEX_NET_IP_DISABLED)
+        {
+            snprintf( message, size, "The IPv6 method cannot be changed from here." );
+            return FALSE;
+        }
+        if (ip->method6 != WEX_NET_IP_DISABLED)
+        {
+            if (!valid_ip_word_list( ip->addresses6, AF_INET6, TRUE, ip->method6 == WEX_NET_IP_MANUAL, FALSE ))
+            {
+                snprintf( message, size, "The IPv6 address list is not valid." );
+                return FALSE;
+            }
+            if (ip->gateway6[0])
+            {
+                unsigned char addr6[16];
+                if (inet_pton( AF_INET6, ip->gateway6, addr6 ) != 1)
+                {
+                    snprintf( message, size, "The IPv6 gateway address is not valid." );
+                    return FALSE;
+                }
+            }
+            if (!valid_ip_word_list( ip->dns6, AF_INET6, FALSE, FALSE, FALSE ))
+            {
+                snprintf( message, size, "The IPv6 DNS server list is not valid." );
+                return FALSE;
+            }
+        }
+    }
+    return TRUE;
+}
+
 static NTSTATUS net_set_ip( void *args )
 {
     struct net_set_ip_params *params = args;
@@ -2758,6 +2923,11 @@ static NTSTATUS net_set_ip( void *args )
 
     params->key[sizeof(params->key) - 1] = 0;
     params->message[0] = 0;
+    if (!valid_net_ip( &params->ip, params->which, params->message, sizeof(params->message) ))
+    {
+        params->err = ERROR_INVALID_PARAMETER;
+        return STATUS_SUCCESS;
+    }
     if (!load_dbus()) { params->err = ERROR_NOT_SUPPORTED; return STATUS_SUCCESS; }
     if (!find_target( params->key, &target ) || !target.profile[0]) { params->err = ERROR_NOT_FOUND; return STATUS_SUCCESS; }
     if (params->which & WEX_NET_SET_IP4) change.ip4 = &params->ip;
@@ -2834,8 +3004,9 @@ static NTSTATUS net_action( void *args )
         if (adapter) msg = p_dbus_message_new_method_call( NM_DEST, target.dev.path, NM_DEV, "Disconnect" );
         else if ((msg = p_dbus_message_new_method_call( NM_DEST, NM_PATH, NM_IFACE, "DeactivateConnection" )))
             p_dbus_message_append_args( msg, DBUS_TYPE_OBJECT_PATH, &active, DBUS_TYPE_INVALID );
+        if (!msg) { params->err = ERROR_NOT_ENOUGH_MEMORY; break; }
         params->err = call_bus( msg, NULL, message, size );
-        if (msg) p_dbus_message_unref( msg );
+        p_dbus_message_unref( msg );
         break;
     }
     case WEX_NET_ACTION_ENABLE:
@@ -2852,6 +3023,17 @@ static NTSTATUS net_action( void *args )
     return STATUS_SUCCESS;
 }
 
+static BOOL valid_connection_name_utf8( const char *name )
+{
+    static const char invalid[] = "\\/:*?\"<>|";
+    const unsigned char *p;
+
+    if (!name[0]) return FALSE;
+    for (p = (const unsigned char *)name; *p; p++)
+        if (*p < 0x20 || *p == 0x7f || strchr( invalid, (char)*p )) return FALSE;
+    return TRUE;
+}
+
 static NTSTATUS net_rename( void *args )
 {
     struct net_rename_params *params = args;
@@ -2860,7 +3042,8 @@ static NTSTATUS net_rename( void *args )
 
     params->key[sizeof(params->key) - 1] = params->name[sizeof(params->name) - 1] = 0;
     params->message[0] = 0;
-    if (!load_dbus()) params->err = ERROR_NOT_SUPPORTED;
+    if (!valid_connection_name_utf8( params->name )) params->err = ERROR_INVALID_PARAMETER;
+    else if (!load_dbus()) params->err = ERROR_NOT_SUPPORTED;
     else if (!find_target( params->key, &target ) || !target.profile[0]) params->err = ERROR_NOT_FOUND;
     else params->err = update_profile( target.profile, &change, params->message, sizeof(params->message) );
     return STATUS_SUCCESS;
@@ -2876,7 +3059,9 @@ static NTSTATUS net_join_wifi( void *args )
     params->passphrase[sizeof(params->passphrase) - 1] = 0;
     params->message[0] = 0;
     params->reason = WEX_NET_FAIL_OTHER;
-    if (!load_dbus() || !nm_first_wifi( dev, sizeof(dev) )) params->err = ERROR_NOT_SUPPORTED;
+    if (!valid_wifi_credentials( params->ssid, params->passphrase, params->sae, params->message, sizeof(params->message) ))
+        params->err = ERROR_INVALID_PARAMETER;
+    else if (!load_dbus() || !nm_first_wifi( dev, sizeof(dev) )) params->err = ERROR_NOT_SUPPORTED;
     else
     {
         msg = wifi_message( dev, params->ssid, params->passphrase, params->sae );

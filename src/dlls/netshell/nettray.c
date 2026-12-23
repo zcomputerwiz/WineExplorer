@@ -181,16 +181,16 @@ static void update_icon(struct tray_icon *icon)
     else picture = IDI_NET_BLANK;
 
     if (con->type == WEX_NET_WIFI && connected)
-        swprintf(tip, ARRAY_SIZE(tip), L"%.40s (%s)\nSignal Strength: %s\nStatus: %s", con->name, con->ssid,
+        swprintf(tip, ARRAY_SIZE(tip), L"%.40ls (%ls)\nSignal Strength: %ls\nStatus: %ls", con->name, con->ssid,
                  get_signal_strength_str(bars), netcon_status_text(con));
     else if (connected && con->speed_mbps)
     {
         netcon_speed_text(con->speed_mbps, speed);
-        swprintf(tip, ARRAY_SIZE(tip), L"%.60s\nSpeed: %s\nStatus: %s", con->name, speed, netcon_status_text(con));
+        swprintf(tip, ARRAY_SIZE(tip), L"%.60ls\nSpeed: %ls\nStatus: %ls", con->name, speed, netcon_status_text(con));
     }
     else if (con->type == WEX_NET_WIFI && con->state == WEX_NET_STATE_DISCONNECTED)
-        swprintf(tip, ARRAY_SIZE(tip), L"%.60s\nNot connected. Click here to view the available networks.", con->name);
-    else swprintf(tip, ARRAY_SIZE(tip), L"%.60s\nStatus: %s", con->name, netcon_status_text(con));
+        swprintf(tip, ARRAY_SIZE(tip), L"%.60ls\nNot connected. Click here to view the available networks.", con->name);
+    else swprintf(tip, ARRAY_SIZE(tip), L"%.60ls\nStatus: %ls", con->name, netcon_status_text(con));
     tip[ARRAY_SIZE(icon->tip) - 1] = 0;
 
     if (!icon->shown || picture != icon->picture || wcscmp(tip, icon->tip))

@@ -234,9 +234,12 @@ void WINAPI NetConnections_RunDLLW(HWND hwnd, HINSTANCE inst, WCHAR *command, in
 {
     WNDCLASSW wc = { .lpfnWndProc = DefWindowProcW, .hInstance = g_hinst };
     WCHAR what[16], class_name[96], *key;
-    size_t len = wcscspn(command, L" ");
+    size_t len;
     NETCON con;
     HWND stub;
+
+    if (!command) return;
+    len = wcscspn(command, L" ");
 
     lstrcpynW(what, command, min(len + 1, ARRAY_SIZE(what)));
     key = command + len + wcsspn(command + len, L" ");
@@ -249,7 +252,7 @@ void WINAPI NetConnections_RunDLLW(HWND hwnd, HINSTANCE inst, WCHAR *command, in
         return;
     }
     /* the owner of the dialog, which has no taskbar button then, as on Windows; its class names the dialog */
-    swprintf(class_name, ARRAY_SIZE(class_name), L"WexNetDialog %s %.64s", what, key);
+    swprintf(class_name, ARRAY_SIZE(class_name), L"WexNetDialog %ls %.64ls", what, key);
     if ((stub = FindWindowW(class_name, NULL)))
     {
         SetForegroundWindow(GetLastActivePopup(stub));

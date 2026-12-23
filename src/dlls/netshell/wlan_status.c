@@ -160,7 +160,7 @@ static void update_activity(HWND hwnd, struct status *s)
     if (s->con.state == WEX_NET_STATE_CONNECTED && s->start)
     {
         seconds = (GetTickCount64() - s->start) / 1000;
-        if (seconds >= 86400) swprintf(text, ARRAY_SIZE(text), L"%u day%s ", (unsigned int)(seconds / 86400), seconds >= 172800 ? L"s" : L"");
+        if (seconds >= 86400) swprintf(text, ARRAY_SIZE(text), L"%u day%ls ", (unsigned int)(seconds / 86400), seconds >= 172800 ? L"s" : L"");
         swprintf(number, ARRAY_SIZE(number), L"%02u:%02u:%02u", (unsigned int)(seconds / 3600 % 24),
                  (unsigned int)(seconds / 60 % 60), (unsigned int)(seconds % 60));
         lstrcatW(text, number);
@@ -212,7 +212,7 @@ static BOOL read_connection(HWND hwnd, struct status *s)
     else if (s->details.duration) s->start = GetTickCount64() - (ULONGLONG)s->details.duration * 1000;
     else if (!s->start) s->start = GetTickCount64();
 
-    swprintf(text, ARRAY_SIZE(text), L"%s Status", s->con.name);
+    swprintf(text, ARRAY_SIZE(text), L"%ls Status", s->con.name);
     SetWindowTextW(hwnd, text);
     SetDlgItemTextW(hwnd, IDC_TXT_SM_STATUS, netcon_status_text(&s->con));
     SetDlgItemTextW(hwnd, IDC_TXT_SM_SSID, s->con.ssid);

@@ -87,6 +87,9 @@ static const WCHAR *item_description(const struct props *p, int item)
             L"Transmission Control Protocol/Internet Protocol. NetworkManager has no settings for this connection.";
         return L"Transmission Control Protocol/Internet Protocol. The default wide area network protocol that provides communication across diverse interconnected networks.";
     default:
+        if (!p->has_ip) return p->con.type == WEX_NET_WIFI ?
+            L"TCP/IP version 6. Its settings belong to the wireless network: connect to one to change them." :
+            L"TCP/IP version 6. NetworkManager has no settings for this connection.";
         return L"TCP/IP version 6. The latest version of the Internet protocol, which provides communication across diverse interconnected networks.";
     }
 }
@@ -158,7 +161,7 @@ static void init_dialog(HWND hwnd, struct props *p)
     RECT rect;
     int i;
 
-    swprintf(text, ARRAY_SIZE(text), L"%s Properties", p->con.name);
+    swprintf(text, ARRAY_SIZE(text), L"%ls Properties", p->con.name);
     SetWindowTextW(hwnd, text);
     SendMessageW(hwnd, WM_SETICON, ICON_BIG, (LPARAM)icon);
     SendMessageW(hwnd, WM_SETICON, ICON_SMALL, (LPARAM)icon);
@@ -230,7 +233,7 @@ static BOOL apply(HWND hwnd, struct props *p)
         if (err)
         {
             netcon_error_text(err, 0, message, why, ARRAY_SIZE(why));
-            swprintf(text, ARRAY_SIZE(text), L"The settings of %s could not be changed.\n\n%s", p->con.name, why);
+            swprintf(text, ARRAY_SIZE(text), L"The settings of %ls could not be changed.\n\n%ls", p->con.name, why);
             MessageBoxW(hwnd, text, L"Network Connections", MB_OK | MB_ICONERROR);
             return FALSE;
         }
@@ -280,8 +283,17 @@ static INT_PTR CALLBACK properties_proc(HWND hwnd, UINT msg, WPARAM wparam, LPAR
         else if (hdr->idFrom == IDC_NETPROP_COMPLIST && hdr->code == LVN_ITEMCHANGED && p && p->ready &&
                  change->iItem >= 0 && change->iItem < p->count)
         {
-            if (((change->uNewState ^ change->uOldState) & LVIS_STATEIMAGEMASK) && can_change(p, p->items[change->iItem]))
-                switch_protocol(p, p->items[change->iItem], (change->uNewState & LVIS_STATEIMAGEMASK) == INDEXTOSTATEIMAGEMASK(2));
+            if ((change->uNewState ^ change->uOldState) & LVIS_STATEIMAGEMASK)
+            {
+                if (can_change(p, p->items[change->iItem]))
+                    switch_protocol(p, p->items[change->iItem], (change->uNewState & LVIS_STATEIMAGEMASK) == INDEXTOSTATEIMAGEMASK(2));
+                else if (change->uNewState & LVIS_STATEIMAGEMASK)
+                {
+                    p->ready = FALSE;
+                    show_check(hdr->hwndFrom, change->iItem, p);
+                    p->ready = TRUE;
+                }
+            }
             update_buttons(hwnd, p);
         }
         break;

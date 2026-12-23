@@ -527,7 +527,7 @@ static HRESULT WINAPI menu_QueryContextMenu(IContextMenu *iface, HMENU hmenu, UI
     };
     unsigned int i;
 
-    if (first + CMD_COUNT > last + 1) return E_FAIL;
+    if (last < first || last - first + 1 < CMD_COUNT) return E_FAIL;
     for (i = 0; i < ARRAY_SIZE(lines); i++)
     {
         MENUITEMINFOW info = { sizeof(info), MIIM_FTYPE | MIIM_ID | MIIM_STATE };
@@ -571,6 +571,7 @@ static HRESULT WINAPI menu_InvokeCommand(IContextMenu *iface, CMINVOKECOMMANDINF
     enum command command;
     WCHAR verb[32];
 
+    if (!info || !info->lpVerb) return E_INVALIDARG;
     if (IS_INTRESOURCE(info->lpVerb))
     {
         command = LOWORD(info->lpVerb);
@@ -592,7 +593,7 @@ static HRESULT WINAPI menu_GetCommandString(IContextMenu *iface, UINT_PTR id, UI
 {
     const WCHAR *verb;
 
-    if (!IS_INTRESOURCE(id) || id >= CMD_COUNT || !count) return E_INVALIDARG;
+    if (!IS_INTRESOURCE(id) || id >= CMD_COUNT || !name || !count) return E_INVALIDARG;
     verb = command_verb(&impl_from_IContextMenu(iface)->con, id);
     if (type == GCS_VERBW) lstrcpynW((WCHAR *)name, verb, count);
     else if (type == GCS_VERBA) WideCharToMultiByte(CP_ACP, 0, verb, -1, name, count, NULL, NULL);
@@ -695,10 +696,11 @@ static HRESULT WINAPI folder_ParseDisplayName(IShellFolder2 *iface, HWND hwnd, I
 
 static HRESULT WINAPI folder_EnumObjects(IShellFolder2 *iface, HWND hwnd, DWORD flags, IEnumIDList **out)
 {
-    struct item_enum *items = calloc(1, sizeof(*items));
+    struct item_enum *items;
 
+    if (!out) return E_POINTER;
     *out = NULL;
-    if (!items) return E_OUTOFMEMORY;
+    if (!(items = calloc(1, sizeof(*items)))) return E_OUTOFMEMORY;
     items->IEnumIDList_iface.lpVtbl = &enum_vtbl;
     items->refs = 1;
     if (flags & SHCONTF_NONFOLDERS) items->count = netcon_list(items->list, ARRAY_SIZE(items->list));
@@ -756,6 +758,7 @@ static HRESULT WINAPI folder_CreateViewObject(IShellFolder2 *iface, HWND hwnd, R
     IShellView *view;
     HRESULT hr;
 
+    if (!out) return E_POINTER;
     *out = NULL;
     if (!IsEqualGUID(iid, &IID_IShellView)) return E_NOINTERFACE;
     if (FAILED(hr = SHCreateShellFolderView(&create, &view))) return hr;
@@ -784,8 +787,9 @@ static HRESULT WINAPI folder_GetUIObjectOf(IShellFolder2 *iface, HWND hwnd, UINT
     struct folder *folder = impl_from_IShellFolder2(iface);
     NETCON con;
 
+    if (!out) return E_POINTER;
     *out = NULL;
-    if (!count || !get_item(items[0], &con)) return E_INVALIDARG;
+    if (!count || !items || !get_item(items[0], &con)) return E_INVALIDARG;
     if (IsEqualGUID(iid, &IID_IContextMenu)) return menu_create(&con, count, iid, out);
     if (IsEqualGUID(iid, &IID_IExtractIconW) && count == 1) return icon_create(&con, iid, out);
     if (IsEqualGUID(iid, &IID_IDataObject) && folder->pidl)
@@ -810,7 +814,7 @@ static HRESULT WINAPI folder_GetDisplayNameOf(IShellFolder2 *iface, LPCITEMIDLIS
     if (!get_item(pidl, &con)) return E_INVALIDARG;
     if (!(flags & SHGDN_FORPARSING)) return set_strret(str, con.name);
     if (flags & SHGDN_INFOLDER) return set_strret(str, con.key);
-    swprintf(text, ARRAY_SIZE(text), L"::{7007ACC7-3202-11D1-AAD2-00805FC1270E}\\%s", con.key);
+    swprintf(text, ARRAY_SIZE(text), L"::{7007ACC7-3202-11D1-AAD2-00805FC1270E}\\%ls", con.key);
     return set_strret(str, text);
 }
 
@@ -823,7 +827,7 @@ static HRESULT WINAPI folder_SetNameOf(IShellFolder2 *iface, HWND hwnd, LPCITEMI
     size_t len;
 
     if (out) *out = NULL;
-    if (!get_item(pidl, &con)) return E_INVALIDARG;
+    if (!name || !get_item(pidl, &con)) return E_INVALIDARG;
     while (*name == ' ') name++;
     lstrcpynW(text, name, ARRAY_SIZE(text));
     for (len = wcslen(text); len && text[len - 1] == ' '; ) text[--len] = 0;
@@ -964,7 +968,7 @@ static HRESULT WINAPI execute_Execute(IShellExecuteHookW *iface, SHELLEXECUTEINF
 
     if (!info || !info->lpIDList || !get_item(ILFindLastID(info->lpIDList), &con)) return S_FALSE;
     command = default_command(&con);
-    if (info->lpVerb && info->lpVerb[0] && wcsicmp(info->lpVerb, L"open"))
+    if (info->lpVerb && !IS_INTRESOURCE(info->lpVerb) && info->lpVerb[0] && wcsicmp(info->lpVerb, L"open"))
     {
         for (command = 0; command < CMD_COUNT; command++) if (!wcsicmp(info->lpVerb, command_verb(&con, command))) break;
         if (command == CMD_COUNT || command == CMD_RENAME) return S_FALSE;

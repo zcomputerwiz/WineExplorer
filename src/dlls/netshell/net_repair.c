@@ -80,7 +80,7 @@ static INT_PTR CALLBACK repair_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM l
         repair = (struct repair *)lparam;
         repair->dialog = hwnd;
         SetWindowLongPtrW(hwnd, DWLP_USER, lparam);
-        swprintf(text, ARRAY_SIZE(text), L"Repair %s", repair->con.name);
+        swprintf(text, ARRAY_SIZE(text), L"Repair %ls", repair->con.name);
         SetWindowTextW(hwnd, text);
         SendDlgItemMessageW(hwnd, IDC_REPAIR_ICON, STM_SETICON,
                             (WPARAM)LoadIconW(WexResIconModule(), MAKEINTRESOURCEW(repair->con.type == WEX_NET_WIFI ?
@@ -96,7 +96,7 @@ static INT_PTR CALLBACK repair_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM l
 
     case WM_REPAIR_DONE:
         if (repair->failed)
-            swprintf(text, ARRAY_SIZE(text), L"The repair of the connection could not be finished.\n%s\n\nFor assistance, "
+            swprintf(text, ARRAY_SIZE(text), L"The repair of the connection could not be finished.\n%ls\n\nFor assistance, "
                      L"contact the person who manages your network.", repair->why);
         else lstrcpyW(text, L"The repair of the connection is finished. If problems persist, contact the person who manages your network.");
         SetDlgItemTextW(hwnd, IDC_REPAIR_TEXT, text);

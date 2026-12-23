@@ -93,8 +93,8 @@ static BOOL check_host(HWND hwnd, DWORD address)
 
     if (first >= 1 && first <= 223 && first != 127) return TRUE;
     address_text(address, number);
-    if (first == 127) swprintf(text, ARRAY_SIZE(text), L"%s is not a valid address: addresses that begin with 127 belong to the computer itself. Type a first number between 1 and 223 other than 127.", number);
-    else swprintf(text, ARRAY_SIZE(text), L"%s is not a valid address. Type a first number between 1 and 223.", number);
+    if (first == 127) swprintf(text, ARRAY_SIZE(text), L"%ls is not a valid address: addresses that begin with 127 belong to the computer itself. Type a first number between 1 and 223 other than 127.", number);
+    else swprintf(text, ARRAY_SIZE(text), L"%ls is not a valid address. Type a first number between 1 and 223.", number);
     return say(hwnd, text);
 }
 
@@ -201,7 +201,7 @@ static BOOL read_ask(HWND hwnd, struct ask *ask)
         GetDlgItemTextW(hwnd, IDC_ASK_TEXT, ask->text, ARRAY_SIZE(ask->text));
         for (p = ask->text; *p; p++)
             if (!iswalnum(*p) && *p != '-' && *p != '.' && *p != '_') break;
-        if (*p || !ask->text[0] || ask->text[0] == '.')
+        if (*p || !ask->text[0] || ask->text[0] == '.' || wcsstr(ask->text, L".."))
             return say(hwnd, L"This is not a valid domain suffix. It consists of letters, numbers, hyphens and periods, as in example.com.");
         return TRUE;
     }
@@ -406,7 +406,7 @@ static void read_ip_page(HWND hwnd, WEX_NET_IP *ip)
         get_cell(list, i, 0, first, ARRAY_SIZE(first));
         get_cell(list, i, 1, second, ARRAY_SIZE(second));
         parse_address(second, &mask);
-        swprintf(word, ARRAY_SIZE(word), L"%s/%u", first, mask_prefix(mask));
+        swprintf(word, ARRAY_SIZE(word), L"%ls/%u", first, mask_prefix(mask));
         list_add(ip->addresses, sizeof(ip->addresses), word);
     }
     list = GetDlgItem(hwnd, IDC_ADV_GATEWAYS);
@@ -415,7 +415,7 @@ static void read_ip_page(HWND hwnd, WEX_NET_IP *ip)
     {
         get_cell(list, i, 0, first, ARRAY_SIZE(first));
         get_cell(list, i, 1, second, ARRAY_SIZE(second));
-        swprintf(word, ARRAY_SIZE(word), L"%s/%u", first, (unsigned int)wcstoul(second, NULL, 10));
+        swprintf(word, ARRAY_SIZE(word), L"%ls/%u", first, (unsigned int)wcstoul(second, NULL, 10));
         list_add(ip->gateways, sizeof(ip->gateways), word);
     }
 }
@@ -566,7 +566,10 @@ static BOOL words_command(HWND hwnd, const struct words *words, int id)
     }
     else if (id == words->buttons[3] || id == words->buttons[4])
     {
-        if (selected < 0) return TRUE;
+        int count = SendMessageW(list, LB_GETCOUNT, 0, 0);
+        if (selected < 0 || !text[0]) return TRUE;
+        if (id == words->buttons[3] && selected == 0) return TRUE;
+        if (id == words->buttons[4] && selected >= count - 1) return TRUE;
         SendMessageW(list, LB_DELETESTRING, selected, 0);
         put_word(list, id == words->buttons[3] ? selected - 1 : selected + 1, text);
     }
@@ -748,7 +751,7 @@ static BOOL read_general(HWND hwnd, WEX_NET_IP *ip, BOOL check)
         if (state == FIELD_FULL)
         {
             address_text(address, first);
-            swprintf(word, ARRAY_SIZE(word), L"%s/%u", first, mask_prefix(mask));
+            swprintf(word, ARRAY_SIZE(word), L"%ls/%u", first, mask_prefix(mask));
         }
         replace_words(new.addresses, sizeof(new.addresses), 1, word, NULL);
 
@@ -769,7 +772,7 @@ static BOOL read_general(HWND hwnd, WEX_NET_IP *ip, BOOL check)
             address_text(gateway, first);
             /* the metric stays with the gateway it was given for */
             if (!list_word(new.gateways, 0, old, ARRAY_SIZE(old), &metric) || wcscmp(old, first)) metric = 0;
-            swprintf(word, ARRAY_SIZE(word), L"%s/%u", first, metric);
+            swprintf(word, ARRAY_SIZE(word), L"%ls/%u", first, metric);
         }
         replace_words(new.gateways, sizeof(new.gateways), 1, word, NULL);
         new.method = WEX_NET_IP_MANUAL;
@@ -896,9 +899,15 @@ static void fill_general6(HWND hwnd, const WEX_NET_IP *ip)
 /* An IPv6 address in the usual form; empty is allowed when it is not needed. */
 static BOOL get_address6(HWND hwnd, int id, BOOL needed, BOOL allow_loopback, WCHAR *text)
 {
+    WCHAR raw[64], *p;
     IN6_ADDR address;
+    size_t len;
 
-    GetDlgItemTextW(hwnd, id, text, 64);
+    GetDlgItemTextW(hwnd, id, raw, ARRAY_SIZE(raw));
+    p = raw;
+    while (*p == ' ' || *p == '\t') p++;
+    lstrcpynW(text, p, 64);
+    for (len = wcslen(text); len && (text[len - 1] == ' ' || text[len - 1] == '\t'); ) text[--len] = 0;
     if (!text[0] && !needed) return TRUE;
     if (InetPtonW(AF_INET6, text, &address) == 1 && !IN6_IS_ADDR_UNSPECIFIED(&address) &&
         !IN6_IS_ADDR_MULTICAST(&address) && (allow_loopback || !IN6_IS_ADDR_LOOPBACK(&address)))
@@ -932,7 +941,7 @@ static BOOL read_general6(HWND hwnd, WEX_NET_IP *ip)
             SetFocus(GetDlgItem(hwnd, IDC_TCP_MASK));
             return say(hwnd, L"Type a subnet prefix length between 1 and 128.");
         }
-        swprintf(word, ARRAY_SIZE(word), L"%s/%u", first, prefix);
+        swprintf(word, ARRAY_SIZE(word), L"%ls/%u", first, prefix);
         replace_words(new.addresses6, sizeof(new.addresses6), 1, word, NULL);
         if (!get_address6(hwnd, IDC_TCP_GATEWAY, FALSE, FALSE, first)) return FALSE;
         new.gateway6[0] = 0;

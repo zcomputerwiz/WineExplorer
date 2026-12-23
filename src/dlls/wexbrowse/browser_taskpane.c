@@ -81,7 +81,7 @@ typedef struct
     BOOL tracking;
     int scroll;          /* pixels the groups are scrolled up, when they do not fit */
     const void *scroll_pidl;   /* the folder the scroll position is for */
-    WCHAR signature[512];
+    WCHAR signature[768];
 } TASKPANE;
 
 static TASKPANE g_pane;
@@ -285,7 +285,7 @@ static void rebuild(explorer_info *info)
         selected_column(list, L"Date Modified", date, ARRAY_SIZE(date));
         selected_column(list, L"Size", size, ARRAY_SIZE(size));
     }
-    swprintf(signature, ARRAY_SIZE(signature), L"%p|%d|%d|%d|%.160s|%.80s|%.60s|%.60s|%.80s|%.80s",
+    swprintf(signature, ARRAY_SIZE(signature), L"%p|%d|%d|%d|%.160ls|%.80ls|%.60ls|%.60ls|%.80ls|%.80ls",
              info->pidl, selected, computer, network, name, type, date, size, status, device);
     if (!wcscmp(signature, g_pane.signature)) return;
     lstrcpynW(g_pane.signature, signature, ARRAY_SIZE(g_pane.signature));

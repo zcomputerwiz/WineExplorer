@@ -197,10 +197,10 @@ static void adapter_name(NETCON *con, unsigned int number)
     DWORD size = sizeof(con->name);
     WCHAR path[200];
 
-    swprintf(path, ARRAY_SIZE(path), L"%s\\%s", options_key, con->key);
+    swprintf(path, ARRAY_SIZE(path), L"%ls\\%ls", options_key, con->key);
     if (!RegGetValueW(HKEY_CURRENT_USER, path, L"Name", RRF_RT_REG_SZ, NULL, con->name, &size) && con->name[0]) return;
     if (number == 1) lstrcpyW(con->name, name);
-    else swprintf(con->name, ARRAY_SIZE(con->name), L"%s %u", name, number);
+    else swprintf(con->name, ARRAY_SIZE(con->name), L"%ls %u", name, number);
 }
 
 /* Without NetworkManager: the adapter the kernel shows, which cannot be changed from here */
@@ -426,6 +426,7 @@ void netcon_error_text(DWORD err, DWORD reason, const char *message, WCHAR *text
     };
     WCHAR detail[512];
 
+    if (count <= 0) return;
     switch (err)
     {
     case ERROR_ACCESS_DENIED:
@@ -441,6 +442,9 @@ void netcon_error_text(DWORD err, DWORD reason, const char *message, WCHAR *text
     case ERROR_NOT_READY:
         lstrcpynW(text, L"The switch for wireless networks on this computer is off.", count);
         return;
+    case ERROR_FILENAME_EXCED_RANGE:
+        lstrcpynW(text, L"The name is too long. Type a shorter name.", count);
+        return;
     case ERROR_TIMEOUT:
     case ERROR_CONNECTION_ABORTED:
         lstrcpynW(text, reasons[reason < ARRAY_SIZE(reasons) ? reason : 0], count);
@@ -449,10 +453,11 @@ void netcon_error_text(DWORD err, DWORD reason, const char *message, WCHAR *text
     lstrcpynW(text, L"NetworkManager did not accept the change.", count);
     if (!message || !message[0]) return;
     from_utf8(message, detail, ARRAY_SIZE(detail));
-    if (lstrlenW(text) + lstrlenW(detail) + 3 < count)
+    if (lstrlenW(text) + 3 < count)
     {
+        int avail = count - lstrlenW(text) - 3;
         lstrcatW(text, L"\n\n");
-        lstrcatW(text, detail);
+        lstrcpynW(text + lstrlenW(text), detail, avail + 1);
     }
 }
 
@@ -468,7 +473,7 @@ BOOL netcon_enable(HWND owner, const NETCON *con, BOOL enable)
     SetCursor(old);
     if (!err) return TRUE;
     netcon_error_text(err, reason, message, why, ARRAY_SIZE(why));
-    swprintf(text, ARRAY_SIZE(text), L"%s could not be %s.\n\n%s", con->name,
+    swprintf(text, ARRAY_SIZE(text), L"%ls could not be %ls.\n\n%ls", con->name,
              con->type == WEX_NET_VPN ? (enable ? L"connected" : L"disconnected") : (enable ? L"enabled" : L"disabled"), why);
     MessageBoxW(owner, text, L"Network Connections", MB_OK | MB_ICONERROR);
     return FALSE;
@@ -487,22 +492,22 @@ BOOL netcon_rename(HWND owner, const NETCON *con, const WCHAR *name)
     free(list);
     if (used || wcslen(name) >= ARRAY_SIZE(con->name))
     {
-        swprintf(text, ARRAY_SIZE(text), used ? L"There is already a connection with the name \"%.200s\". Type another name." :
-                 L"The name \"%.200s...\" is too long. Type another name.", name);
+        swprintf(text, ARRAY_SIZE(text), used ? L"There is already a connection with the name \"%.200ls\". Type another name." :
+                 L"The name \"%.200ls...\" is too long. Type another name.", name);
         MessageBoxW(owner, text, L"Network Connections", MB_OK | MB_ICONERROR);
         return FALSE;
     }
     if (con->type == WEX_NET_ETHERNET || con->type == WEX_NET_WIFI)
     {
         /* an adapter has no name in NetworkManager: this one is the user's own */
-        swprintf(path, ARRAY_SIZE(path), L"%s\\%s", options_key, con->key);
+        swprintf(path, ARRAY_SIZE(path), L"%ls\\%ls", options_key, con->key);
         err = RegSetKeyValueW(HKEY_CURRENT_USER, path, L"Name", REG_SZ, name, (wcslen(name) + 1) * sizeof(WCHAR));
         if (!err)
         {
             netcon_changed();
             return TRUE;
         }
-        swprintf(text, ARRAY_SIZE(text), L"%s could not be renamed.\n\nThe new name could not be saved.", con->name);
+        swprintf(text, ARRAY_SIZE(text), L"%ls could not be renamed.\n\nThe new name could not be saved.", con->name);
         MessageBoxW(owner, text, L"Network Connections", MB_OK | MB_ICONERROR);
         return FALSE;
     }
@@ -511,7 +516,7 @@ BOOL netcon_rename(HWND owner, const NETCON *con, const WCHAR *name)
     else err = WexNetRename(owner, key, utf8, message, sizeof(message));
     if (!err) return TRUE;
     netcon_error_text(err, 0, message, why, ARRAY_SIZE(why));
-    swprintf(text, ARRAY_SIZE(text), L"%s could not be renamed.\n\n%s", con->name, why);
+    swprintf(text, ARRAY_SIZE(text), L"%ls could not be renamed.\n\n%ls", con->name, why);
     MessageBoxW(owner, text, L"Network Connections", MB_OK | MB_ICONERROR);
     return FALSE;
 }
@@ -521,7 +526,7 @@ BOOL netcon_get_option(const WCHAR *key, const WCHAR *option)
     WCHAR path[200];
     DWORD value, size = sizeof(value);
 
-    swprintf(path, ARRAY_SIZE(path), L"%s\\%s", options_key, key);
+    swprintf(path, ARRAY_SIZE(path), L"%ls\\%ls", options_key, key);
     if (!RegGetValueW(HKEY_CURRENT_USER, path, option, RRF_RT_REG_DWORD, NULL, &value, &size)) return value != 0;
     /* one setting for all connections, as it was before there were several */
     size = sizeof(value);
@@ -534,7 +539,7 @@ void netcon_set_option(const WCHAR *key, const WCHAR *option, BOOL on)
     DWORD value = on != 0;
     WCHAR path[200];
 
-    swprintf(path, ARRAY_SIZE(path), L"%s\\%s", options_key, key);
+    swprintf(path, ARRAY_SIZE(path), L"%ls\\%ls", options_key, key);
     RegSetKeyValueW(HKEY_CURRENT_USER, path, option, REG_DWORD, &value, sizeof(value));
 }
 
@@ -553,7 +558,7 @@ void netcon_open(HWND owner, const WCHAR *what, const WCHAR *key)
 {
     WCHAR param[160];
 
-    swprintf(param, ARRAY_SIZE(param), L"netshell.dll,NetConnections_RunDLLW %s %s", what, key);
+    swprintf(param, ARRAY_SIZE(param), L"netshell.dll,NetConnections_RunDLLW %ls %ls", what, key);
     ShellExecuteW(owner, L"open", L"rundll32.exe", param, NULL, SW_SHOWNORMAL);
 }
 
@@ -642,9 +647,17 @@ BOOL net_backend_connect_wireless(HWND owner, const WCHAR *ssid, const WCHAR *pa
     int i;
 
     error[0] = 0;
-    WideCharToMultiByte(CP_UTF8, 0, ssid, -1, a_ssid, sizeof(a_ssid), NULL, NULL);
-    if (passphrase && passphrase[0])
-        WideCharToMultiByte(CP_UTF8, 0, passphrase, -1, a_pwd, sizeof(a_pwd), NULL, NULL);
+    if (!WideCharToMultiByte(CP_UTF8, 0, ssid, -1, a_ssid, sizeof(a_ssid), NULL, NULL))
+    {
+        lstrcpynW(error, L"The wireless network name is too long.", count);
+        return FALSE;
+    }
+    if (passphrase && passphrase[0] && !WideCharToMultiByte(CP_UTF8, 0, passphrase, -1, a_pwd, sizeof(a_pwd), NULL, NULL))
+    {
+        SecureZeroMemory(a_pwd, sizeof(a_pwd));
+        lstrcpynW(error, L"The network key is too long.", count);
+        return FALSE;
+    }
     for (i = 0; i < g_sae_count; i++) if (!strcmp(g_sae_only[i], a_ssid)) sae = TRUE;
 
     err = WexNetJoinWifi(owner, a_ssid, a_pwd, sae, &reason, message, sizeof(message));
@@ -658,7 +671,7 @@ BOOL net_backend_connect_wireless(HWND owner, const WCHAR *ssid, const WCHAR *pa
 BOOL net_backend_disconnect(HWND owner, WCHAR *error, int count)
 {
     NETCON *list = calloc(NETCON_MAX, sizeof(*list));
-    int n = list ? netcon_list(list, NETCON_MAX) : 0, i;
+    int n = list ? netcon_list(list, NETCON_MAX) : 0, i, pick = -1;
     DWORD err = ERROR_NOT_FOUND, reason = 0;
     char key[64], message[512] = "";
 
@@ -666,9 +679,13 @@ BOOL net_backend_disconnect(HWND owner, WCHAR *error, int count)
     for (i = 0; i < n; i++)
     {
         if (list[i].type != WEX_NET_WIFI) continue;
-        netcon_key(&list[i], key);
+        if (list[i].state == WEX_NET_STATE_CONNECTED) { pick = i; break; }
+        if (pick < 0) pick = i;
+    }
+    if (pick >= 0)
+    {
+        netcon_key(&list[pick], key);
         err = WexNetAction(owner, key, WEX_NET_ACTION_LEAVE, &reason, message, sizeof(message));
-        break;
     }
     free(list);
     if (err) netcon_error_text(err, reason, message, error, count);
