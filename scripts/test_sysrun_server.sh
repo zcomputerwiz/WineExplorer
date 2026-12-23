@@ -9713,6 +9713,12 @@ rv_expect b284_t2_dynamic_endpoints_made '^endpoints=5000 status=0' "$(rv_s0 end
 sleep 2
 [ "$(rv_names)" = "$N0" ] || { s0_wine reg query "$RVKEY" | head >&2; fail b284_t2_dynamic_endpoints_stay_out_of_the_set; }
 ok b284_t2_dynamic_endpoints_stay_out_of_the_set
+# BXSRV-35: nor do COM's, whose endpoints are \pipe\OLE_<oxid>, or the ones each session has of its own
+for n in 'pipe\OLE_0000074c00000750' OLE_0000074c00000751 'pipe\epmapper' LRPC00000123.00000001; do rv_s0 create "lrpc\\$n" 1 >/dev/null; done
+sleep 2
+RVCOM="$(s0_wine reg query "$RVKEY" 2>/dev/null | tr -d '\r' | grep -iE 'OLE_|epmapper|LRPC0' || true)"
+[ -z "$RVCOM" ] || { echo "$RVCOM" >&2; fail bxsrv35_com_endpoints_stay_out_of_the_set; }
+ok bxsrv35_com_endpoints_stay_out_of_the_set
 # an administrator deleting the value frees the name
 s0_wine reg delete "$RVKEY" /v 'lrpc\WexB284S' /f >/dev/null || fail "s0_reverse: cannot delete the value"
 rv_expect b284_t2_deleted_value_frees_the_name '^open=0 ' "$(rv_s0 call-pipe 'lrpc\WexB284S')"
