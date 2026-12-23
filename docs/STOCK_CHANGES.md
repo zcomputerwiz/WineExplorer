@@ -12038,3 +12038,10 @@ servers do not understand each other, so session 0's server, every user's server
 * `uxtheme/window.c`, `draw_glass_nc_frame`: the scroll bars' area starts with the face colour, not with nothing: the corners of the
   thumb and the edge of the size box were black.
 * X11 only; the Wayland session did not have the fault.
+
+## dwmapi: effects set before the broker is there (BINT-72, Wine branch `claude/dwm-early-effects`, 2026-12-22)
+
+* `dwm_client.c`: a `DWM_OP_SET_ATTR` or `DWM_OP_THUMB_SET` that finds no broker arms a thread pool timer, which hands over the whole
+  state (`dwm_resend_state`): 100 ms apart for 2 s, then each second for 30 s. Only with `DwmService` on. The module is pinned then.
+* `dwmapi_main.c`, `dwm_resend_state`: it can now run beside the program's own calls, so a value or thumbnail that changed since the
+  copy was taken is sent again, and an unregistered thumbnail is deleted.

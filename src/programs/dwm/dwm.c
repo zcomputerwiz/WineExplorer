@@ -709,5 +709,11 @@ int __cdecl wmain( int argc, WCHAR **argv )
     while (!generation) if (!RtlGenRandom( &generation, sizeof(generation) )) generation = GetTickCount64();
     InitializeCriticalSection( &state_cs );
     wex_pipe_grant_appcontainers();
+    /* The first use of the desktop window loads the graphics driver, which sends a message to that window. Done in a
+     * request of the shell's own thread (its first Alt+Tab preview), that thread waits for us and we for it, until the
+     * timeout (BINT-69). So it is done before there is a pipe, and not beside it in a thread: win32u's load_driver has no
+     * lock, a request that comes meanwhile would load the driver itself. The later pipe does no harm: without one a call
+     * fails at once, and dwmapi hands over what failed when the pipe is there (BINT-72). */
+    GetDesktopWindow();
     return serve( name, sddl, parent );
 }
