@@ -151,4 +151,123 @@
 
 #define IDI_COMPMGMT            1
 
+/* Event Viewer (events.c, events.rc). Its strings are a table of their own: a block of 16 ids may be in one .rc only. */
+#define IDM_EVT_OPEN            1050
+#define IDM_EVT_SAVEAS          1051
+#define IDM_EVT_NEWVIEW         1052
+#define IDM_EVT_CLEAR           1053
+#define IDM_EVT_DELETE          1054
+#define IDM_EVT_CONNECT         1055
+#define IDM_EVT_COLUMNS         1056
+#define IDM_EVT_ALL             1057
+#define IDM_EVT_FILTER          1058
+#define IDM_EVT_NEWEST          1059
+#define IDM_EVT_OLDEST          1060
+#define IDM_EVT_FIND            1061
+#define IDM_EVT_EVENT           1062
+#define IDM_EVT_LOG             1063
+#define IDM_EVT_ELEVATE         1064
+
+#define IDD_EVT_EVENT           220
+#define IDD_EVT_GENERAL         221
+#define IDD_EVT_FILTER          222
+#define IDD_EVT_FIND            223
+#define IDD_EVT_COLUMNS         224
+
+/* the five types are in the order of enum evt_type */
+#define IDC_EVT_TYPE            400
+#define IDC_EVT_SOURCE          405
+#define IDC_EVT_CATEGORY        406
+#define IDC_EVT_ID              407
+#define IDC_EVT_USER            408
+#define IDC_EVT_COMPUTER        409
+#define IDC_EVT_FROM            410
+#define IDC_EVT_FROM_DATE       411
+#define IDC_EVT_FROM_TIME       412
+#define IDC_EVT_TO              413
+#define IDC_EVT_TO_DATE         414
+#define IDC_EVT_TO_TIME         415
+#define IDC_EVT_DEFAULTS        416
+#define IDC_EVT_DESCRIPTION     417
+#define IDC_EVT_FIND_UP         418
+#define IDC_EVT_FIND_DOWN       419
+#define IDC_EVT_DATE            420
+#define IDC_EVT_TIME            421
+#define IDC_EVT_TYPE_NAME       422
+#define IDC_EVT_PREVIOUS        423
+#define IDC_EVT_NEXT            424
+#define IDC_EVT_COPY            425
+#define IDC_EVT_BYTES           426
+#define IDC_EVT_WORDS           427
+#define IDC_EVT_DATA            428
+#define IDC_EVT_DISPLAY         430
+#define IDC_EVT_FILE            431
+#define IDC_EVT_SIZE            432
+#define IDC_EVT_CREATED         433
+#define IDC_EVT_MODIFIED        434
+#define IDC_EVT_ACCESSED        435
+#define IDC_EVT_MAXSIZE         436
+#define IDC_EVT_MAXSIZE_SPIN    437
+#define IDC_EVT_AS_NEEDED       438
+#define IDC_EVT_OLDER           439
+#define IDC_EVT_DAYS            440
+#define IDC_EVT_DAYS_SPIN       441
+#define IDC_EVT_NEVER           442
+#define IDC_EVT_CLEAR           443
+#define IDC_EVT_HIDDEN          444
+#define IDC_EVT_SHOWN           445
+#define IDC_EVT_ADD             446
+#define IDC_EVT_REMOVE          447
+#define IDC_EVT_MOVE_UP         448
+#define IDC_EVT_MOVE_DOWN       449
+
+#define IDS_EVT_TITLE           2000
+#define IDS_EVT_ROOT            2001
+#define IDS_EVT_NONE            2002
+#define IDS_EVT_NO_USER         2003
+#define IDS_EVT_ALL             2004
+#define IDS_EVT_COUNT           2005
+#define IDS_EVT_COUNT_FILTERED  2006
+#define IDS_EVT_READING         2007
+#define IDS_EVT_NO_DESCRIPTION  2008
+#define IDS_EVT_COPY            2009
+#define IDS_EVT_DENIED          2010
+#define IDS_EVT_NO_SERVICE      2011
+#define IDS_EVT_CANNOT_READ     2012
+#define IDS_EVT_BAD_FILE        2013
+#define IDS_EVT_OPEN_FILTER     2014
+#define IDS_EVT_SAVE_FILTER     2015
+#define IDS_EVT_LIST_FILTER     2016
+#define IDS_EVT_CLEAR_ASK       2017
+#define IDS_EVT_CLEAR_ERROR     2018
+#define IDS_EVT_SAVE_ERROR      2019
+#define IDS_EVT_PROPS_ERROR     2020
+#define IDS_EVT_EVENT_TITLE     2021
+#define IDS_EVT_LOG_TITLE       2022
+#define IDS_EVT_SIZE            2023
+#define IDS_EVT_SIZE_RANGE      2024
+#define IDS_EVT_DAYS_RANGE      2025
+#define IDS_EVT_FIRST_EVENT     2026
+#define IDS_EVT_LAST_EVENT      2027
+#define IDS_EVT_EVENTS_ON       2028
+#define IDS_EVT_FIND_TITLE      2029
+#define IDS_EVT_FIND_WRAP       2030
+#define IDS_EVT_FIND_NOTHING    2031
+#define IDS_EVT_KIND_LOG        2032
+#define IDS_EVT_KIND_FILE       2033
+#define IDS_EVT_DESC_APP        2034
+#define IDS_EVT_DESC_SYSTEM     2035
+#define IDS_EVT_DESC_SECURITY   2036
+#define IDS_EVT_DESC_LINUX      2037
+#define IDS_EVT_DESC_CUSTOM     2038
+#define IDS_EVT_DESC_FILE       2039
+#define IDS_EVT_COPY_VIEW       2040
+#define IDS_EVT_TOO_MANY        2041
+#define IDS_EVT_ABOUT           2042
+#define IDS_EVT_ELEVATE         2043
+#define IDS_EVT_TYPE            2048   /* in the order of enum evt_type */
+#define IDS_EVT_COL             2064   /* in the order of enum evt_column */
+#define IDS_EVT_COL_TYPE        2080   /* the columns of the list of the logs */
+#define IDS_EVT_COL_SIZE        2081
+
 #endif

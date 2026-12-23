@@ -223,7 +223,7 @@ STRINGTABLE
     IDS_STARTUP_DISABLED "Disabled"
     IDS_STARTUP_BOOT "Boot"
     IDS_STARTUP_SYSTEM "System"
-    IDS_ASK_ELEVATE "Changing a service needs the rights of an administrator.\n\nOpen Computer Management again as an administrator?"
+    IDS_ASK_ELEVATE "This needs the rights of an administrator.\n\nOpen %s again as an administrator?"
     IDS_ELEVATE_TITLE "Administrator rights"
     IDS_SVC_PROPS_TITLE "%s Properties (Local Computer)"
     IDS_SVC_ERROR "The service %s could not be changed.\n\n%s"
@@ -284,7 +284,6 @@ STRINGTABLE
     IDS_DESC_BASE + 15 "Manage the user accounts of this computer"
     IDS_DESC_BASE + 16 "Manage the groups of this computer"
 
-    IDS_REASON_BASE + 2 "Event Viewer is not available yet. This system has no event log service."
     IDS_REASON_BASE + 3 "Shared Folders is not available. File sharing is handled by the host system."
     IDS_REASON_BASE + 5 "Performance Logs and Alerts is not available. This system keeps no performance logs."
     IDS_REASON_BASE + 8 "Removable Storage is not available. The host system manages removable media."

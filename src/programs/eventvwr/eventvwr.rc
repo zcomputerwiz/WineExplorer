@@ -1,0 +1,37 @@
+/*
+ * Event Viewer's launcher - resources
+ *
+ * Copyright 2026 WineExplorer contributors
+ *
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 2 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program; if not, see <https://www.gnu.org/licenses/>.
+ */
+
+#include "resource.h"
+
+#pragma makedep po
+
+LANGUAGE LANG_ENGLISH, SUBLANG_DEFAULT
+
+STRINGTABLE
+{
+    IDS_TITLE "Event Viewer"
+    IDS_REMOTE "Event Viewer shows the logs of this computer only. The logs of %s cannot be opened."
+    IDS_CANNOT_OPEN "Event Viewer could not be started."
+}
+
+LANGUAGE LANG_NEUTRAL, SUBLANG_NEUTRAL
+
+/* ReactOS art: the same picture as programs/mmc/mmc.ico (assets/open_assets.json) */
+/* @makedep: eventvwr.ico */
+IDI_EVENTVWR ICON eventvwr.ico

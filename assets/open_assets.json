@@ -229,6 +229,11 @@
   "source": "reactos/dll/cpl/timedate/resources/world.bmp"
  },
  {
+  "path": "src/programs/eventvwr/eventvwr.ico",
+  "kind": "copy",
+  "source": "wine/programs/mmc/mmc.ico"
+ },
+ {
   "path": "src/dlls/wexres/batt.ico",
   "kind": "copy",
   "source": "reactos/dll/shellext/stobject/resources/battery/5.ico"

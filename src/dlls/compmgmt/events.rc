@@ -1,0 +1,249 @@
+/*
+ * Event Viewer - resources
+ *
+ * Copyright 2026 WineExplorer contributors
+ *
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 2 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program; if not, see <https://www.gnu.org/licenses/>.
+ */
+
+#include <windef.h>
+#include <winuser.h>
+#include <winnls.h>
+#include <commctrl.h>
+
+#include "resource.h"
+
+#pragma makedep po
+
+LANGUAGE LANG_ENGLISH, SUBLANG_DEFAULT
+
+IDD_EVT_EVENT DIALOGEX 0, 0, 252, 250
+STYLE DS_SHELLFONT | WS_CHILD | WS_DISABLED | WS_CAPTION
+CAPTION "Event"
+FONT 8, "MS Shell Dlg"
+{
+    LTEXT        "Date:", -1, 10, 10, 34, 8
+    LTEXT        "", IDC_EVT_DATE, 46, 10, 62, 8, SS_NOPREFIX | SS_ENDELLIPSIS
+    LTEXT        "Source:", -1, 112, 10, 36, 8
+    LTEXT        "", IDC_EVT_SOURCE, 150, 10, 68, 8, SS_NOPREFIX | SS_ENDELLIPSIS
+    LTEXT        "Time:", -1, 10, 22, 34, 8
+    LTEXT        "", IDC_EVT_TIME, 46, 22, 62, 8, SS_NOPREFIX | SS_ENDELLIPSIS
+    LTEXT        "Category:", -1, 112, 22, 36, 8
+    LTEXT        "", IDC_EVT_CATEGORY, 150, 22, 68, 8, SS_NOPREFIX | SS_ENDELLIPSIS
+    LTEXT        "Type:", -1, 10, 34, 34, 8
+    LTEXT        "", IDC_EVT_TYPE_NAME, 46, 34, 62, 8, SS_NOPREFIX | SS_ENDELLIPSIS
+    LTEXT        "Event ID:", -1, 112, 34, 36, 8
+    LTEXT        "", IDC_EVT_ID, 150, 34, 68, 8, SS_NOPREFIX | SS_ENDELLIPSIS
+    LTEXT        "User:", -1, 10, 46, 34, 8
+    LTEXT        "", IDC_EVT_USER, 46, 46, 172, 8, SS_NOPREFIX | SS_ENDELLIPSIS
+    LTEXT        "Computer:", -1, 10, 58, 36, 8
+    LTEXT        "", IDC_EVT_COMPUTER, 46, 58, 172, 8, SS_NOPREFIX | SS_ENDELLIPSIS
+    /* the arrows of Marlett, the font of the scroll bars (events.c) */
+    PUSHBUTTON   "5", IDC_EVT_PREVIOUS, 224, 8, 18, 14
+    PUSHBUTTON   "6", IDC_EVT_NEXT, 224, 25, 18, 14
+    PUSHBUTTON   "Copy", IDC_EVT_COPY, 224, 45, 18, 16, BS_ICON
+    LTEXT        "D&escription:", -1, 10, 74, 100, 8
+    EDITTEXT     IDC_EVT_DESCRIPTION, 10, 84, 232, 78, ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL | WS_VSCROLL
+    LTEXT        "Da&ta:", -1, 10, 169, 24, 8
+    AUTORADIOBUTTON "&Bytes", IDC_EVT_BYTES, 38, 168, 40, 10, WS_GROUP | WS_TABSTOP
+    AUTORADIOBUTTON "&Words", IDC_EVT_WORDS, 82, 168, 40, 10
+    EDITTEXT     IDC_EVT_DATA, 10, 182, 232, 60, ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL | WS_VSCROLL | WS_GROUP
+}
+
+IDD_EVT_GENERAL DIALOGEX 0, 0, 252, 250
+STYLE DS_SHELLFONT | WS_CHILD | WS_DISABLED | WS_CAPTION
+CAPTION "General"
+FONT 8, "MS Shell Dlg"
+{
+    LTEXT        "&Display name:", -1, 10, 12, 54, 8
+    EDITTEXT     IDC_EVT_DISPLAY, 68, 10, 174, 12, ES_AUTOHSCROLL | ES_READONLY
+    LTEXT        "&Log name:", -1, 10, 28, 54, 8
+    EDITTEXT     IDC_EVT_FILE, 68, 26, 174, 12, ES_AUTOHSCROLL | ES_READONLY
+    LTEXT        "Size:", -1, 10, 46, 54, 8
+    LTEXT        "", IDC_EVT_SIZE, 68, 46, 174, 8
+    LTEXT        "Created:", -1, 10, 58, 54, 8
+    LTEXT        "", IDC_EVT_CREATED, 68, 58, 174, 8
+    LTEXT        "Modified:", -1, 10, 70, 54, 8
+    LTEXT        "", IDC_EVT_MODIFIED, 68, 70, 174, 8
+    LTEXT        "Accessed:", -1, 10, 82, 54, 8
+    LTEXT        "", IDC_EVT_ACCESSED, 68, 82, 174, 8
+    GROUPBOX     "Log size", -1, 10, 98, 232, 108
+    LTEXT        "&Maximum log size:", -1, 18, 113, 62, 8
+    EDITTEXT     IDC_EVT_MAXSIZE, 82, 111, 50, 12, ES_AUTOHSCROLL | ES_NUMBER
+    CONTROL      "", IDC_EVT_MAXSIZE_SPIN, "msctls_updown32", UDS_SETBUDDYINT | UDS_ALIGNRIGHT | UDS_AUTOBUDDY | UDS_ARROWKEYS | UDS_NOTHOUSANDS, 132, 111, 11, 12
+    LTEXT        "KB", -1, 138, 113, 20, 8
+    LTEXT        "When maximum log size is reached:", -1, 18, 130, 200, 8
+    AUTORADIOBUTTON "&Overwrite events as needed", IDC_EVT_AS_NEEDED, 24, 142, 200, 10, WS_GROUP | WS_TABSTOP
+    AUTORADIOBUTTON "Overwrite events older &than", IDC_EVT_OLDER, 24, 156, 110, 10
+    EDITTEXT     IDC_EVT_DAYS, 136, 155, 32, 12, ES_AUTOHSCROLL | ES_NUMBER
+    CONTROL      "", IDC_EVT_DAYS_SPIN, "msctls_updown32", UDS_SETBUDDYINT | UDS_ALIGNRIGHT | UDS_AUTOBUDDY | UDS_ARROWKEYS | UDS_NOTHOUSANDS, 168, 155, 11, 12
+    LTEXT        "days", -1, 174, 157, 30, 8
+    AUTORADIOBUTTON "Do &not overwrite events (clear log manually)", IDC_EVT_NEVER, 24, 170, 200, 10
+    PUSHBUTTON   "&Restore Defaults", IDC_EVT_DEFAULTS, 160, 186, 74, 14, WS_GROUP
+    /* there is no remote computer to be reached over a slow line */
+    AUTOCHECKBOX "&Using a low-speed connection", -1, 10, 215, 130, 10, WS_DISABLED
+    PUSHBUTTON   "&Clear Log", IDC_EVT_CLEAR, 192, 213, 50, 14
+}
+
+IDD_EVT_FILTER DIALOGEX 0, 0, 252, 250
+STYLE DS_SHELLFONT | WS_CHILD | WS_DISABLED | WS_CAPTION
+CAPTION "Filter"
+FONT 8, "MS Shell Dlg"
+{
+    GROUPBOX     "Event types", -1, 10, 8, 232, 46
+    AUTOCHECKBOX "&Information", IDC_EVT_TYPE + 0, 18, 20, 90, 10
+    AUTOCHECKBOX "&Warning", IDC_EVT_TYPE + 1, 18, 34, 90, 10
+    AUTOCHECKBOX "Erro&r", IDC_EVT_TYPE + 2, 112, 20, 50, 10
+    AUTOCHECKBOX "&Success audit", IDC_EVT_TYPE + 3, 164, 20, 72, 10
+    AUTOCHECKBOX "Failur&e audit", IDC_EVT_TYPE + 4, 164, 34, 72, 10
+    LTEXT        "E&vent source:", -1, 10, 64, 56, 8
+    COMBOBOX     IDC_EVT_SOURCE, 70, 62, 172, 120, CBS_DROPDOWNLIST | CBS_SORT | WS_VSCROLL | WS_TABSTOP
+    LTEXT        "Ca&tegory:", -1, 10, 81, 56, 8
+    COMBOBOX     IDC_EVT_CATEGORY, 70, 79, 172, 120, CBS_DROPDOWNLIST | CBS_SORT | WS_VSCROLL | WS_TABSTOP
+    LTEXT        "Event I&D:", -1, 10, 98, 56, 8
+    EDITTEXT     IDC_EVT_ID, 70, 96, 60, 12, ES_AUTOHSCROLL | ES_NUMBER
+    LTEXT        "&User:", -1, 10, 114, 56, 8
+    EDITTEXT     IDC_EVT_USER, 70, 112, 172, 12, ES_AUTOHSCROLL
+    LTEXT        "Com&puter:", -1, 10, 130, 56, 8
+    EDITTEXT     IDC_EVT_COMPUTER, 70, 128, 172, 12, ES_AUTOHSCROLL
+    LTEXT        "&From:", -1, 10, 154, 30, 8
+    COMBOBOX     IDC_EVT_FROM, 42, 152, 60, 60, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    CONTROL      "", IDC_EVT_FROM_DATE, "SysDateTimePick32", DTS_SHORTDATEFORMAT | WS_TABSTOP, 106, 152, 66, 13
+    CONTROL      "", IDC_EVT_FROM_TIME, "SysDateTimePick32", DTS_TIMEFORMAT | WS_TABSTOP, 176, 152, 66, 13
+    LTEXT        "T&o:", -1, 10, 172, 30, 8
+    COMBOBOX     IDC_EVT_TO, 42, 170, 60, 60, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    CONTROL      "", IDC_EVT_TO_DATE, "SysDateTimePick32", DTS_SHORTDATEFORMAT | WS_TABSTOP, 106, 170, 66, 13
+    CONTROL      "", IDC_EVT_TO_TIME, "SysDateTimePick32", DTS_TIMEFORMAT | WS_TABSTOP, 176, 170, 66, 13
+    PUSHBUTTON   "Restore Defau&lts", IDC_EVT_DEFAULTS, 168, 226, 74, 14
+}
+
+IDD_EVT_FIND DIALOGEX 0, 0, 316, 190
+STYLE DS_SHELLFONT | DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "Find"
+FONT 8, "MS Shell Dlg"
+{
+    GROUPBOX     "Event types", -1, 8, 6, 232, 46
+    AUTOCHECKBOX "&Information", IDC_EVT_TYPE + 0, 16, 18, 90, 10
+    AUTOCHECKBOX "&Warning", IDC_EVT_TYPE + 1, 16, 32, 90, 10
+    AUTOCHECKBOX "Erro&r", IDC_EVT_TYPE + 2, 110, 18, 50, 10
+    AUTOCHECKBOX "&Success audit", IDC_EVT_TYPE + 3, 162, 18, 72, 10
+    AUTOCHECKBOX "F&ailure audit", IDC_EVT_TYPE + 4, 162, 32, 72, 10
+    LTEXT        "E&vent source:", -1, 8, 62, 56, 8
+    COMBOBOX     IDC_EVT_SOURCE, 68, 60, 172, 120, CBS_DROPDOWNLIST | CBS_SORT | WS_VSCROLL | WS_TABSTOP
+    LTEXT        "Ca&tegory:", -1, 8, 79, 56, 8
+    COMBOBOX     IDC_EVT_CATEGORY, 68, 77, 172, 120, CBS_DROPDOWNLIST | CBS_SORT | WS_VSCROLL | WS_TABSTOP
+    LTEXT        "&Event ID:", -1, 8, 96, 56, 8
+    EDITTEXT     IDC_EVT_ID, 68, 94, 60, 12, ES_AUTOHSCROLL | ES_NUMBER
+    LTEXT        "&User:", -1, 8, 112, 56, 8
+    EDITTEXT     IDC_EVT_USER, 68, 110, 172, 12, ES_AUTOHSCROLL
+    LTEXT        "Com&puter:", -1, 8, 128, 56, 8
+    EDITTEXT     IDC_EVT_COMPUTER, 68, 126, 172, 12, ES_AUTOHSCROLL
+    LTEXT        "Descripti&on:", -1, 8, 144, 56, 8
+    EDITTEXT     IDC_EVT_DESCRIPTION, 68, 142, 172, 12, ES_AUTOHSCROLL
+    GROUPBOX     "Search direction", -1, 8, 160, 232, 24
+    AUTORADIOBUTTON "Up", IDC_EVT_FIND_UP, 68, 170, 50, 10, WS_GROUP | WS_TABSTOP
+    AUTORADIOBUTTON "Down", IDC_EVT_FIND_DOWN, 122, 170, 50, 10
+    DEFPUSHBUTTON "&Find Next", IDOK, 248, 8, 62, 14, WS_GROUP
+    PUSHBUTTON   "Restore &Defaults", IDC_EVT_DEFAULTS, 248, 26, 62, 14
+    PUSHBUTTON   "&Close", IDCANCEL, 248, 44, 62, 14
+}
+
+IDD_EVT_COLUMNS DIALOGEX 0, 0, 336, 152
+STYLE DS_SHELLFONT | DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "Add/Remove Columns"
+FONT 8, "MS Shell Dlg"
+{
+    LTEXT        "A&vailable columns:", -1, 8, 8, 90, 8
+    LISTBOX      IDC_EVT_HIDDEN, 8, 20, 90, 102, LBS_NOTIFY | WS_VSCROLL | WS_BORDER | WS_TABSTOP
+    PUSHBUTTON   "&Add ->", IDC_EVT_ADD, 104, 42, 50, 14
+    PUSHBUTTON   "<- &Remove", IDC_EVT_REMOVE, 104, 62, 50, 14
+    LTEXT        "&Displayed columns:", -1, 160, 8, 90, 8
+    LISTBOX      IDC_EVT_SHOWN, 160, 20, 90, 102, LBS_NOTIFY | WS_VSCROLL | WS_BORDER | WS_TABSTOP
+    PUSHBUTTON   "Move &Up", IDC_EVT_MOVE_UP, 258, 42, 70, 14
+    PUSHBUTTON   "Move D&own", IDC_EVT_MOVE_DOWN, 258, 62, 70, 14
+    PUSHBUTTON   "Restore Defau&lts", IDC_EVT_DEFAULTS, 258, 90, 70, 14
+    DEFPUSHBUTTON "OK", IDOK, 224, 132, 50, 14
+    PUSHBUTTON   "Cancel", IDCANCEL, 278, 132, 50, 14
+}
+
+STRINGTABLE
+{
+    IDS_EVT_TITLE "Event Viewer"
+    IDS_EVT_ROOT "Event Viewer (Local)"
+    IDS_EVT_NONE "None"
+    IDS_EVT_NO_USER "N/A"
+    IDS_EVT_ALL "(All)"
+    IDS_EVT_COUNT "%s event(s)"
+    IDS_EVT_COUNT_FILTERED "Filtered view showing %s of %s event(s)"
+    IDS_EVT_READING "Reading the log..."
+    IDS_EVT_NO_DESCRIPTION "The description for Event ID ( %lu ) in Source ( %s ) cannot be found. The local computer may not have the necessary registry information or message DLL files to display messages from this source. The following information is part of the event: %s."
+    IDS_EVT_COPY "Event Type:\t|Event Source:\t|Event Category:\t|Event ID:\t|Date:\t\t|Time:\t\t|User:\t\t|Computer:\t|Description:\r\n|Data:\r\n"
+    IDS_EVT_DENIED "You do not have permission to read the log %s.\n\nThis log is for administrators."
+    IDS_EVT_NO_SERVICE "The Event Log service is not running, so no events can be shown.\n\nThey appear here as soon as the service runs."
+    IDS_EVT_CANNOT_READ "The log %s cannot be read.\n\n%s"
+    IDS_EVT_BAD_FILE "The file %s is not an event log, or it is damaged."
+    IDS_EVT_OPEN_FILTER "Event Log (*.evt)|*.evt|All Files (*.*)|*.*"
+    IDS_EVT_SAVE_FILTER "Event Log (*.evt)|*.evt|Text (Tab delimited) (*.txt)|*.txt|CSV (Comma delimited) (*.csv)|*.csv"
+    IDS_EVT_LIST_FILTER "Text (Tab delimited) (*.txt)|*.txt|CSV (Comma delimited) (*.csv)|*.csv"
+    IDS_EVT_CLEAR_ASK "Do you want to save ""%s"" before clearing it?"
+    IDS_EVT_CLEAR_ERROR "The log %s could not be cleared.\n\n%s"
+    IDS_EVT_SAVE_ERROR "The file %s could not be saved.\n\n%s"
+    IDS_EVT_PROPS_ERROR "The settings of the log %s could not be changed.\n\n%s"
+    IDS_EVT_EVENT_TITLE "Event Properties"
+    IDS_EVT_LOG_TITLE "%s Properties"
+    IDS_EVT_SIZE "%s (%s bytes)"
+    IDS_EVT_SIZE_RANGE "Type a maximum log size from 64 to 4194240 KB. Sizes go in steps of 64 KB."
+    IDS_EVT_DAYS_RANGE "Type a number of days from 1 to 365."
+    IDS_EVT_FIRST_EVENT "First Event"
+    IDS_EVT_LAST_EVENT "Last Event"
+    IDS_EVT_EVENTS_ON "Events On"
+    IDS_EVT_FIND_TITLE "Find in %s"
+    IDS_EVT_FIND_WRAP "The search has reached the end of the list.\n\nDo you want to continue from the other end?"
+    IDS_EVT_FIND_NOTHING "No other event matches what you are looking for."
+    IDS_EVT_KIND_LOG "Log"
+    IDS_EVT_KIND_FILE "Saved log"
+    IDS_EVT_DESC_APP "Application Error Records"
+    IDS_EVT_DESC_SYSTEM "System Error Records"
+    IDS_EVT_DESC_SECURITY "Security Audit Records"
+    IDS_EVT_DESC_LINUX "Records from the journal of the Linux system"
+    IDS_EVT_DESC_CUSTOM "Custom Log Error Records"
+    IDS_EVT_DESC_FILE "Archived Log File"
+    IDS_EVT_COPY_VIEW "%s (%d)"
+    IDS_EVT_TOO_MANY "No more logs can be shown. Delete one of the views you have added first."
+    IDS_EVT_ABOUT "&About Event Viewer"
+    IDS_EVT_ELEVATE "Open as an administrator..."
+}
+
+STRINGTABLE
+{
+    IDS_EVT_TYPE + 0 "Information"
+    IDS_EVT_TYPE + 1 "Warning"
+    IDS_EVT_TYPE + 2 "Error"
+    IDS_EVT_TYPE + 3 "Success Audit"
+    IDS_EVT_TYPE + 4 "Failure Audit"
+}
+
+STRINGTABLE
+{
+    IDS_EVT_COL + 0 "Type"
+    IDS_EVT_COL + 1 "Date"
+    IDS_EVT_COL + 2 "Time"
+    IDS_EVT_COL + 3 "Source"
+    IDS_EVT_COL + 4 "Category"
+    IDS_EVT_COL + 5 "Event"
+    IDS_EVT_COL + 6 "User"
+    IDS_EVT_COL + 7 "Computer"
+    IDS_EVT_COL_TYPE "Type"
+    IDS_EVT_COL_SIZE "Size"
+}

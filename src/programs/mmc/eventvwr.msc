@@ -1,0 +1,14 @@
+<?xml version="1.0"?>
+<MMC_ConsoleFile ConsoleVersion="2.0" ProgramMode="UserSDI">
+  <!-- Wine's mmc.exe reads only the snap-in of a console -->
+  <SnapIns>
+    <SnapIn CLSID="{975797FC-4E2A-11D0-B702-00C04FD8DBF7}"/>
+  </SnapIns>
+  <StringTables>
+    <StringTable>
+      <Strings>
+        <String ID="1">Event Viewer</String>
+      </Strings>
+    </StringTable>
+  </StringTables>
+</MMC_ConsoleFile>

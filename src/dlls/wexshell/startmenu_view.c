@@ -609,6 +609,7 @@ static void ensure_default_shortcuts(void)
     create_shortcut(sys_dir, L"Registry Editor", L"regedit.exe");
 
     /* Administrative Tools items */
+    create_shortcut(adm_dir, L"Event Viewer", L"eventvwr.exe");
     create_shortcut(adm_dir, L"Wine Configuration", L"winecfg.exe");
 
     /* Games items */
