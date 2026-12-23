@@ -346,6 +346,38 @@ Rules for sessions: never run `make -jN` directly on the test machine; never bui
 tree (the ISO build's `/root/WineExplorer` included); stop lab VMs that are no longer needed (each holds 4-8 GB and a
 share of the CPU). A queue that keeps ready builds per commit for all sessions is the next step (not yet).
 
+## Which checks when, until the project is feature complete (2026-12-22)
+
+The owner left the amount of testing to the Orchestrator: there is no production release and no user yet, and only lab machines
+are affected. This replaces "the full suite and the image before every merge" in the two sections below; their commands still hold.
+
+1. **Each change: the targeted run** (`wex-test.sh`, "Targeted runs" below), by its author, with a new test for what it fixes. A second
+   session reviews changes to the server, session 0, permissions, protocols, the installer and booting.
+2. **Merging a batch: the landing check, about an hour,** on the merged tree. It answers one question: does the result build,
+   install, log on and draw, and do the areas the batch touches still work?
+
+   ```
+   WEX_HARNESS_STEPS="mode0 static modules" WEX_HARNESS_M0_FWS=uefi \
+   WEX_HARNESS_M0_STAGES="rundialog shellkeys wayland waylandrestart" \
+   WEX_BATCH_SUITE=normal WEX_SUITE_ONLY=SECTIONS scripts/lab/wex-harness.sh REV TAG BASE
+   ```
+
+   (`normal` builds first; `normalsuite` expects the batch's build and refuses another.) SECTIONS are the suite sections of the
+   touched areas. Add `bint`, `x11fx` and `wexcomp` to the steps when the batch changes
+   windows, drawing or the compositor; add BIOS and the stages `defaults startrec` when it changes booting, Setup or the packages; add
+   the package update when it changes setup scripts or packages. A failure is explained before the merge, as always.
+3. **Once a night: the whole harness** on what master holds by then, composition on reduced (full about once a week, or after a
+   change to the composition code). It does not hold a merge that has passed its landing check. A failure is the first work of the
+   next day, and nothing more is merged into that area until it is understood.
+4. **Full before the merge, still,** for what can lose data or lock people out on a machine that takes the update: how session 0
+   stores accounts, keys, permissions or hives, encryption of stored secrets, and Setup's partitioning.
+5. **At the feature-complete milestone and for every release from then on:** everything, both composition modes in full, on both
+   firmwares, with updates from the release before it, real installers and the Windows comparisons, and no unexplained failure.
+
+Why: the faults that mattered in batches 1258 to 1263 were found by targeted runs on the merged tree, by review and by updating
+installed disks; the four-hour runs mostly found faults of tests and of the test machine. They stay useful for what nobody thought
+of, and a night costs nobody a day.
+
 ## Added 2026-11-18: Which checks when (owner's rule)
 
 - **While iterating:** the quickest check that covers the change: a module's own Wine tests (both architectures),
