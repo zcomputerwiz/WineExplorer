@@ -28,6 +28,14 @@
 #define IDS_EXIT_LABEL 5
 #define IDS_EXIT_PROMPT 6
 #define IDS_DESKTOP_TITLE 7
+#define IDS_SHORTCUT_TO       120
+#define IDS_SHORTCUT_TO_N     121
+#define IDS_UNDO_FORMAT       122
+#define IDS_UNDO_CASCADE      123
+#define IDS_UNDO_TILE         124
+#define IDS_UNDO_MINIMIZE_ALL 125
+#define IDS_DEFAULT_BROWSER   126
+#define IDS_DEFAULT_EMAIL     127
 
 /* Dialogs */
 #define IDD_TASKBARPROP       101

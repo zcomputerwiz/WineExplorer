@@ -34,6 +34,7 @@
 #include "desktop_view.h"
 #include "shellfolders.h"
 #include "resource.h"
+#include "wexres.h"
 #include "wexhost.h"
 #include "wexwayland.h"
 #include "linux_windows.h"
@@ -120,17 +121,6 @@ static BOOL native_tray_init_menu(HMENU menu);
 static DWORD native_menu_token;
 
 static struct list icon_list = LIST_INIT( icon_list );
-
-struct taskbar_button
-{
-    struct list entry;
-    HWND        hwnd;
-    HWND        button;
-    BOOL        active;
-    BOOL        visible;
-};
-
-static struct list taskbar_buttons = LIST_INIT( taskbar_buttons );
 
 static HWND tray_window;
 
@@ -1907,145 +1897,6 @@ done:
     return ret;
 }
 
-static void add_taskbar_button( HWND hwnd )
-{
-    struct taskbar_button *win;
-
-    if (!enable_taskbar) return;
-
-    /* ignore our own windows */
-    if (hwnd)
-    {
-        DWORD process;
-        if (!GetWindowThreadProcessId( hwnd, &process ) || process == GetCurrentProcessId()) return;
-    }
-
-    if (!(win = malloc( sizeof(*win) ))) return;
-    win->hwnd = hwnd;
-    win->button = CreateWindowW( WC_BUTTONW, NULL, WS_CHILD | BS_OWNERDRAW,
-                                 0, 0, 0, 0, tray_window, (HMENU)hwnd, 0, 0 );
-    list_add_tail( &taskbar_buttons, &win->entry );
-}
-
-static struct taskbar_button *find_taskbar_button( HWND hwnd )
-{
-    struct taskbar_button *win;
-
-    LIST_FOR_EACH_ENTRY( win, &taskbar_buttons, struct taskbar_button, entry )
-        if (win->hwnd == hwnd) return win;
-
-    return NULL;
-}
-
-static void remove_taskbar_button( HWND hwnd )
-{
-    struct taskbar_button *win = find_taskbar_button( hwnd );
-
-    if (!win) return;
-    list_remove( &win->entry );
-    DestroyWindow( win->button );
-    free( win );
-}
-
-static void paint_taskbar_button( const DRAWITEMSTRUCT *dis )
-{
-    RECT rect;
-    UINT flags = DC_TEXT;
-    struct taskbar_button *win = NULL, *it;
-
-    LIST_FOR_EACH_ENTRY( it, &taskbar_buttons, struct taskbar_button, entry )
-    {
-        if (it->button == dis->hwndItem) { win = it; break; }
-    }
-    if (!win) return;
-
-    GetClientRect( dis->hwndItem, &rect );
-    DrawFrameControl( dis->hDC, &rect, DFC_BUTTON, DFCS_BUTTONPUSH | DFCS_ADJUSTRECT |
-                      (((dis->itemState & ODS_SELECTED) || win->active) ? DFCS_PUSHED : 0 ));
-    if (win->hwnd)
-    {
-        flags |= win->active ? DC_ACTIVE : DC_INBUTTON;
-        DrawCaptionTempW( win->hwnd, dis->hDC, &rect, 0, 0, NULL, flags );
-    }
-    else  /* start button */
-        DrawCaptionTempW( 0, dis->hDC, &rect, 0, 0, start_label, flags | DC_INBUTTON | DC_ICON );
-}
-
-static void click_taskbar_button( HWND button )
-{
-    struct taskbar_button *win = NULL, *it;
-    HWND hwnd;
-
-    LIST_FOR_EACH_ENTRY( it, &taskbar_buttons, struct taskbar_button, entry )
-    {
-        if (it->button == button || (button && it->hwnd == (HWND)GetWindowLongPtrW(button, GWLP_ID)))
-        {
-            win = it;
-            break;
-        }
-    }
-    if (!win)
-    {
-        POINT pt;
-        GetCursorPos( &pt );
-        LIST_FOR_EACH_ENTRY( it, &taskbar_buttons, struct taskbar_button, entry )
-        {
-            RECT rc;
-            if (it->button && it->visible)
-            {
-                GetWindowRect( it->button, &rc );
-                if (PtInRect( &rc, pt )) { win = it; break; }
-            }
-        }
-    }
-    if (!win) return;
-    hwnd = win->hwnd;
-
-    if (!hwnd)  /* start button */
-    {
-        do_startmenu( tray_window );
-        return;
-    }
-
-    if (IsIconic( hwnd ))
-    {
-        ShowWindow( hwnd, SW_RESTORE );
-        SetForegroundWindow( hwnd );
-        win->active = TRUE;
-        sync_taskbar_buttons();
-        return;
-    }
-
-    if (IsWindowEnabled( hwnd ))
-    {
-        HWND fg = GetAncestor( GetForegroundWindow(), GA_ROOTOWNER );
-        if (hwnd == fg || win->active)
-        {
-            ShowWindow( hwnd, SW_MINIMIZE );
-            win->active = FALSE;
-            sync_taskbar_buttons();
-            return;
-        }
-    }
-    else  /* look for an enabled window owned by this one */
-    {
-        HWND owned = GetWindow( GetDesktopWindow(), GW_CHILD );
-        while (owned && owned != hwnd)
-        {
-            if (IsWindowVisible( owned ) &&
-                IsWindowEnabled( owned ) &&
-                (GetWindow( owned, GW_OWNER ) == hwnd))
-                break;
-            owned = GetWindow( owned, GW_HWNDNEXT );
-        }
-        if (owned) hwnd = owned;
-    }
-    ShowWindow( hwnd, SW_SHOWNORMAL );
-    SetForegroundWindow( hwnd );
-    win->active = TRUE;
-    sync_taskbar_buttons();
-}
-
 #define WM_TRAY_CLOCKMENU (WM_APP + 31)
 
 /* the positions of the windows before Cascade, Tile or Minimize All, for the Undo item */
@@ -2054,23 +1905,64 @@ static struct
     HWND hwnd[64];
     WINDOWPLACEMENT place[64];
     int count;
-    const WCHAR *label;
+    UINT label_id;
+    BOOL is_minimize_all;
 } undo_state;
 
-static void undo_save( const WCHAR *label )
+static int collect_tileable_windows( HMONITOR mon, HWND *out, int max )
 {
-    struct taskbar_button *it;
+    HWND all[64];
+    int total, i, n = 0;
 
-    undo_state.count = 0;
-    undo_state.label = label;
-    LIST_FOR_EACH_ENTRY( it, &taskbar_buttons, struct taskbar_button, entry )
+    taskband_sync_windows();
+    total = taskband_get_windows( all, ARRAY_SIZE(all) );
+    for (i = 0; i < total && n < max; i++)
     {
-        if (!it->hwnd || !IsWindow( it->hwnd ) || undo_state.count >= 64) continue;
-        undo_state.hwnd[undo_state.count] = it->hwnd;
+        HWND hwnd = all[i];
+        if (!IsWindowVisible( hwnd ) || IsIconic( hwnd ) || !IsWindowEnabled( hwnd )) continue;
+        if (GetWindowLongW( hwnd, GWL_EXSTYLE ) & WS_EX_TOOLWINDOW) continue;
+        if (mon && MonitorFromWindow( hwnd, MONITOR_DEFAULTTONEAREST ) != mon) continue;
+        out[n++] = hwnd;
+    }
+    return n;
+}
+
+static void get_monitor_work_area( HMONITOR mon, RECT *work )
+{
+    MONITORINFO mi = { sizeof(mi) };
+
+    if (mon && GetMonitorInfoW( mon, &mi ))
+    {
+        *work = mi.rcWork;
+        return;
+    }
+    SystemParametersInfoW( SPI_GETWORKAREA, 0, work, 0 );
+}
+
+static void undo_save_windows( UINT label_id, const HWND *wins, int count, BOOL is_minimize_all )
+{
+    int i;
+
+    if (count <= 0) return;
+    undo_state.count = 0;
+    undo_state.label_id = label_id;
+    undo_state.is_minimize_all = is_minimize_all;
+    for (i = 0; i < count && undo_state.count < 64; i++)
+    {
+        if (!wins[i] || !IsWindow( wins[i] )) continue;
+        undo_state.hwnd[undo_state.count] = wins[i];
         undo_state.place[undo_state.count].length = sizeof(WINDOWPLACEMENT);
-        GetWindowPlacement( it->hwnd, &undo_state.place[undo_state.count] );
+        GetWindowPlacement( wins[i], &undo_state.place[undo_state.count] );
         undo_state.count++;
     }
+}
+
+static void undo_save_minimize_all(void)
+{
+    HWND wins[64];
+    int count = collect_tileable_windows( NULL, wins, ARRAY_SIZE(wins) );
+
+    undo_save_windows( IDS_UNDO_MINIMIZE_ALL, wins, count, TRUE );
 }
 
 static void undo_apply(void)
@@ -2079,27 +1971,23 @@ static void undo_apply(void)
 
     for (i = 0; i < undo_state.count; i++)
         if (IsWindow( undo_state.hwnd[i] )) SetWindowPlacement( undo_state.hwnd[i], &undo_state.place[i] );
+    if (undo_state.is_minimize_all) toolbars_clear_desktop_shown();
     undo_state.count = 0;
-}
-
-static int count_tileable_windows(void)
-{
-    struct taskbar_button *it;
-    int n = 0;
-
-    LIST_FOR_EACH_ENTRY( it, &taskbar_buttons, struct taskbar_button, entry )
-        if (it->hwnd && IsWindowVisible( it->hwnd ) && !IsIconic( it->hwnd )) n++;
-    return n;
+    undo_state.is_minimize_all = FALSE;
 }
 
 /* The taskbar's own menu (MENU_TRAYCONTEXT of the Windows shell); the notification area adds the clock items */
 static void track_tray_menu( POINT pt, BOOL include_time )
 {
     HMENU hMenu = CreatePopupMenu();
-    HMENU hToolbars = CreatePopupMenu();
+    HMENU hToolbars = NULL;
+    HMONITOR mon = MonitorFromPoint( pt, MONITOR_DEFAULTTONEAREST );
+    HWND wins[64];
+    int count = collect_tileable_windows( mon, wins, ARRAY_SIZE(wins) );
     TASKBAR_SETTINGS *settings = taskbar_settings_get();
-    UINT gray = count_tileable_windows() > 0 ? 0 : MF_GRAYED;
+    UINT gray = count > 0 ? 0 : MF_GRAYED;
     UINT cmd;
+    RECT work;
 
     if (include_time)
     {
@@ -2110,6 +1998,7 @@ static void track_tray_menu( POINT pt, BOOL include_time )
     }
     else
     {
+        hToolbars = CreatePopupMenu();
         AppendMenuW( hToolbars, MF_STRING | (toolbars_is_visible( TOOLBAR_ADDRESS ) ? MF_CHECKED : 0), 3001, L"&Address" );
         AppendMenuW( hToolbars, MF_STRING | (toolbars_is_visible( TOOLBAR_LINKS ) ? MF_CHECKED : 0), 3002, L"&Links" );
         AppendMenuW( hToolbars, MF_STRING | (toolbars_is_visible( TOOLBAR_DESKTOP ) ? MF_CHECKED : 0), 3003, L"&Desktop" );
@@ -2133,8 +2022,13 @@ static void track_tray_menu( POINT pt, BOOL include_time )
     AppendMenuW( hMenu, MF_STRING, IDM_TASKBAR_SHOWDESKTOP, toolbars_desktop_shown() ? L"&Show Open Windows" : L"&Show the Desktop" );
     if (undo_state.count)
     {
-        WCHAR text[64];
-        swprintf( text, ARRAY_SIZE(text), L"&Undo %s", undo_state.label );
+        WCHAR fmt[64], action[64], text[128];
+
+        if (!LoadStringW( WexResModule(), IDS_UNDO_FORMAT, fmt, ARRAY_SIZE(fmt) ))
+            lstrcpyW( fmt, L"&Undo %s" );
+        if (!LoadStringW( WexResModule(), undo_state.label_id, action, ARRAY_SIZE(action) ))
+            action[0] = 0;
+        swprintf( text, ARRAY_SIZE(text), fmt, action );
         AppendMenuW( hMenu, MF_STRING, IDM_TASKBAR_UNDO, text );
     }
     AppendMenuW( hMenu, MF_SEPARATOR, 0, NULL );
@@ -2147,28 +2041,42 @@ static void track_tray_menu( POINT pt, BOOL include_time )
     cmd = TrackPopupMenu( hMenu, TPM_LEFTALIGN | TPM_BOTTOMALIGN | TPM_RETURNCMD | TPM_RIGHTBUTTON, pt.x, pt.y, 0, tray_window, NULL );
     DestroyMenu( hMenu );
 
+    get_monitor_work_area( mon, &work );
     switch (cmd)
     {
     case IDM_TASKBAR_SETTIME:
         ShellExecuteW( NULL, L"open", L"control.exe", L"timedate.cpl", NULL, SW_SHOWNORMAL );
         break;
     case IDM_TASKBAR_NOTIFYCUST:
-        taskbar_props_show( tray_window );
+        notifyprops_show( tray_window );
         break;
     case IDM_TASKBAR_CASCADE:
-        undo_save( L"Cascade" );
-        CascadeWindows( NULL, MDITILE_SKIPDISABLED, NULL, 0, NULL );
+        count = collect_tileable_windows( mon, wins, ARRAY_SIZE(wins) );
+        if (count > 0)
+        {
+            undo_save_windows( IDS_UNDO_CASCADE, wins, count, FALSE );
+            CascadeWindows( NULL, MDITILE_SKIPDISABLED, &work, count, wins );
+        }
         break;
     case IDM_TASKBAR_TILE_H:
-        undo_save( L"Tile" );
-        TileWindows( NULL, MDITILE_HORIZONTAL | MDITILE_SKIPDISABLED, NULL, 0, NULL );
+        count = collect_tileable_windows( mon, wins, ARRAY_SIZE(wins) );
+        if (count > 0)
+        {
+            undo_save_windows( IDS_UNDO_TILE, wins, count, FALSE );
+            TileWindows( NULL, MDITILE_HORIZONTAL | MDITILE_SKIPDISABLED, &work, count, wins );
+        }
         break;
     case IDM_TASKBAR_TILE_V:
-        undo_save( L"Tile" );
-        TileWindows( NULL, MDITILE_VERTICAL | MDITILE_SKIPDISABLED, NULL, 0, NULL );
+        count = collect_tileable_windows( mon, wins, ARRAY_SIZE(wins) );
+        if (count > 0)
+        {
+            undo_save_windows( IDS_UNDO_TILE, wins, count, FALSE );
+            TileWindows( NULL, MDITILE_VERTICAL | MDITILE_SKIPDISABLED, &work, count, wins );
+        }
         break;
     case IDM_TASKBAR_SHOWDESKTOP:
-        if (!toolbars_desktop_shown()) undo_save( L"Minimize All" );
+        if (!toolbars_desktop_shown()) undo_save_minimize_all();
+        else { undo_state.count = 0; undo_state.is_minimize_all = FALSE; }
         show_desktop_toggle();
         break;
     case IDM_TASKBAR_UNDO:
@@ -2194,88 +2102,6 @@ static void track_tray_menu( POINT pt, BOOL include_time )
     case 3006: toolbars_set_visible( tray_window, TOOLBAR_SEARCH, !toolbars_is_visible( TOOLBAR_SEARCH ) ); break;
     case 3010: case 3011: case 3012: case 3013: toolbars_set_visible( tray_window, TOOLBAR_CUSTOM + cmd - 3010, FALSE ); break;
     }
-}
-
-static void show_taskbar_contextmenu( HWND button, LPARAM lparam )
-{
-    struct taskbar_button *win = NULL, *it;
-    POINT pt = { (short)LOWORD(lparam), (short)HIWORD(lparam) };
-
-    LIST_FOR_EACH_ENTRY( it, &taskbar_buttons, struct taskbar_button, entry )
-    {
-        if (it->button == button || (button && it->hwnd == (HWND)GetWindowLongPtrW(button, GWLP_ID)))
-        {
-            win = it;
-            break;
-        }
-    }
-    if (!win)
-    {
-        LIST_FOR_EACH_ENTRY( it, &taskbar_buttons, struct taskbar_button, entry )
-        {
-            RECT rc;
-            if (it->button && it->visible)
-            {
-                GetWindowRect( it->button, &rc );
-                if (PtInRect( &rc, pt )) { win = it; break; }
-            }
-        }
-    }
-
-    if (win && win->hwnd)
-    {
-        HMENU hMenu = CreatePopupMenu();
-        BOOL iconic = IsIconic( win->hwnd );
-        BOOL zoomed = IsZoomed( win->hwnd );
-        DWORD style = GetWindowLongW( win->hwnd, GWL_STYLE );
-        UINT cmd;
-
-        AppendMenuW( hMenu, (iconic || zoomed) ? MF_STRING : (MF_STRING | MF_GRAYED),
-                    1, L"&Restore" );
-        AppendMenuW( hMenu, (!iconic) ? MF_STRING : (MF_STRING | MF_GRAYED),
-                    2, L"&Move" );
-        AppendMenuW( hMenu, (!iconic && !zoomed && (style & WS_THICKFRAME)) ? MF_STRING : (MF_STRING | MF_GRAYED),
-                    3, L"&Size" );
-        AppendMenuW( hMenu, (!iconic) ? MF_STRING : (MF_STRING | MF_GRAYED),
-                    4, L"Mi&nimize" );
-        AppendMenuW( hMenu, (!zoomed && (style & WS_MAXIMIZEBOX)) ? MF_STRING : (MF_STRING | MF_GRAYED),
-                    5, L"Ma&ximize" );
-        AppendMenuW( hMenu, MF_SEPARATOR, 0, NULL );
-        AppendMenuW( hMenu, MF_STRING, 6, L"&Close\tAlt+F4" );
-
-        SetForegroundWindow( tray_window );
-        cmd = TrackPopupMenu( hMenu, TPM_LEFTALIGN | TPM_BOTTOMALIGN | TPM_RETURNCMD | TPM_RIGHTBUTTON,
-                             pt.x, pt.y, 0, tray_window, NULL );
-        DestroyMenu( hMenu );
-
-        switch (cmd)
-        {
-        case 1:
-            ShowWindow( win->hwnd, SW_RESTORE );
-            SetForegroundWindow( win->hwnd );
-            break;
-        case 2:
-            PostMessageW( win->hwnd, WM_SYSCOMMAND, SC_MOVE, 0 );
-            break;
-        case 3:
-            PostMessageW( win->hwnd, WM_SYSCOMMAND, SC_SIZE, 0 );
-            break;
-        case 4:
-            ShowWindow( win->hwnd, SW_MINIMIZE );
-            break;
-        case 5:
-            ShowWindow( win->hwnd, SW_MAXIMIZE );
-            SetForegroundWindow( win->hwnd );
-            break;
-        case 6:
-            PostMessageW( win->hwnd, WM_SYSCOMMAND, SC_CLOSE, 0 );
-            break;
-        }
-        sync_taskbar_buttons();
-        return;
-    }
-
-    track_tray_menu( pt, FALSE );
 }
 
 static void do_hide_systray(void)
@@ -2530,7 +2356,6 @@ static LRESULT WINAPI shell_traywnd_proc( HWND hwnd, UINT msg, WPARAM wparam, LP
         if (startmenu_view_menu_icon(msg, lparam)) return TRUE;
         if (((MEASUREITEMSTRUCT*)lparam)->CtlType == ODT_MENU)
             return menu_wndproc(hwnd, msg, wparam, lparam);
-        paint_taskbar_button( (const DRAWITEMSTRUCT *)lparam );
         break;
 
     case WM_MEASUREITEM:
@@ -2608,10 +2433,11 @@ static LRESULT WINAPI shell_traywnd_proc( HWND hwnd, UINT msg, WPARAM wparam, LP
         {
             if (LOWORD(wparam) == TRAY_MINIMIZE_ALL || LOWORD(wparam) == TRAY_MINIMIZE_ALL_UNDO)
             {
+                if (!toolbars_desktop_shown()) undo_save_minimize_all();
+                else { undo_state.count = 0; undo_state.is_minimize_all = FALSE; }
                 show_desktop_toggle();
                 break;
             }
-            click_taskbar_button( (HWND)lparam );
         }
         break;
 
@@ -2623,8 +2449,11 @@ static LRESULT WINAPI shell_traywnd_proc( HWND hwnd, UINT msg, WPARAM wparam, LP
     }
 
     case WM_CONTEXTMENU:
-        show_taskbar_contextmenu( (HWND)wparam, lparam );
+    {
+        POINT pt = { (short)LOWORD(lparam), (short)HIWORD(lparam) };
+        track_tray_menu( pt, FALSE );
         break;
+    }
 
     case WM_HOTKEY:
         switch (wparam)
@@ -2638,7 +2467,8 @@ static LRESULT WINAPI shell_traywnd_proc( HWND hwnd, UINT msg, WPARAM wparam, LP
         case IDHK_MINIMIZE_ALL:
         case IDHK_DESKTOP:
             if (wparam == IDHK_MINIMIZE_ALL && toolbars_desktop_shown()) break;
-            if (!toolbars_desktop_shown()) undo_save( L"Minimize All" );
+            if (!toolbars_desktop_shown()) undo_save_minimize_all();
+            else { undo_state.count = 0; undo_state.is_minimize_all = FALSE; }
             show_desktop_toggle();
             break;
         }
@@ -2848,11 +2678,9 @@ void handle_parent_notify( HWND hwnd, WPARAM wp )
     {
     case WM_CREATE:
         if (enable_taskbar) taskband_sync_windows();
-        else add_taskbar_button( hwnd );
         break;
     case WM_DESTROY:
         if (enable_taskbar) taskband_sync_windows();
-        else remove_taskbar_button( hwnd );
         cleanup_systray_window( hwnd );
         break;
     }
@@ -2933,8 +2761,6 @@ void initialize_systray( BOOL arg_using_root, BOOL arg_enable_shell, BOOL arg_sh
     if (wex_dpi_switch()) refresh_tray_dpi_metrics( GetDpiForWindow( tray_window ) );
 
     LoadStringW( NULL, IDS_START_LABEL, start_label, ARRAY_SIZE( start_label ));
-
-    if (!enable_taskbar) add_taskbar_button( 0 );
 
     if (enable_taskbar)
     {

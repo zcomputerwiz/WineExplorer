@@ -86,6 +86,7 @@ void taskband_flash_window(HWND hwnd);
 void taskband_sync_windows(void);
 HICON taskband_copy_window_icon(HWND hwnd, BOOL large);   /* never NULL while memory lasts; the caller destroys it */
 BOOL taskband_is_task_window(HWND hwnd);   /* the windows with a taskbar button (also Alt+Tab's list) */
+int  taskband_get_windows(HWND *out, int max);
 
 void taskband_relayout(void);
 LRESULT taskband_handle_shell_hook(WPARAM wparam, LPARAM lparam);

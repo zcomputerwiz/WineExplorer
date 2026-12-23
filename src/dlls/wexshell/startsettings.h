@@ -78,4 +78,18 @@ void startprograms_clear_list(void);
 /* a readable name for a program: shortcut name, else the file description, else the file name */
 void startprograms_title(const WCHAR *path, WCHAR *title, int len);
 
+/* Default Internet / E-mail clients registered under Software\Clients\<category> */
+typedef struct _START_CLIENT
+{
+    WCHAR key[128];
+    WCHAR name[128];
+    WCHAR cmd[MAX_PATH * 2];
+} START_CLIENT;
+
+int  startclients_enum(const WCHAR *category, START_CLIENT *out, int max);
+BOOL startclients_get_default(const WCHAR *category, WCHAR *key, int len);
+void startclients_set_default(const WCHAR *category, const WCHAR *key);
+BOOL startclients_resolve(const WCHAR *category, START_CLIENT *out);
+void startclients_split_cmd(const WCHAR *cmd, WCHAR *exe, int exe_len, WCHAR *args, int args_len);
+
 #endif

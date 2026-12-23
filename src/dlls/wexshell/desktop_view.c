@@ -50,6 +50,7 @@
 #include "shellfolders.h"
 #include "shellres.h"
 #include "wexwlan.h"
+#include "wexres.h"
 
 #include "module.h"
 
@@ -83,6 +84,151 @@ WINE_DEFAULT_DEBUG_CHANNEL(explorer);
 static DESKTOP_VIEW g_desktop_view;
 static WCHAR type_prefix[MAX_PATH];
 static DWORD type_tick;
+
+static const WCHAR desktop_advanced_key[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced";
+static const WCHAR desktop_bag_key[] = L"Software\\Microsoft\\Windows\\Shell\\Bags\\1\\Desktop";
+static const WCHAR desktop_pos_key[] = L"Software\\WineExplorer\\Desktop\\ItemPositions";
+
+enum { ARRANGE_NAME = 0, ARRANGE_SIZE, ARRANGE_TYPE, ARRANGE_MODIFIED };
+
+typedef struct _SORT_ENTRY
+{
+    DESKTOP_ITEM *item;
+    int rank;
+    ULONGLONG size;
+    FILETIME mtime;
+    WCHAR type_name[80];
+    int orig;
+} SORT_ENTRY;
+
+static int g_sort_mode;
+
+static int namespace_rank(int csidl)
+{
+    switch (csidl)
+    {
+    case CSIDL_PERSONAL:  return 0;
+    case CSIDL_DRIVES:    return 1;
+    case CSIDL_NETWORK:   return 2;
+    case CSIDL_BITBUCKET: return 3;
+    case CSIDL_INTERNET:  return 4;
+    default:              return 5;
+    }
+}
+
+static int compare_sort_entries(const void *pa, const void *pb)
+{
+    const SORT_ENTRY *a = pa;
+    const SORT_ENTRY *b = pb;
+    int cmp = 0;
+
+    if (a->rank != b->rank) return a->rank - b->rank;
+    if (a->rank >= 10)
+    {
+        switch (g_sort_mode)
+        {
+        case ARRANGE_SIZE:
+            if (a->size != b->size) return a->size < b->size ? -1 : 1;
+            break;
+        case ARRANGE_TYPE:
+            cmp = lstrcmpiW(a->type_name, b->type_name);
+            break;
+        case ARRANGE_MODIFIED:
+            cmp = CompareFileTime(&a->mtime, &b->mtime);
+            break;
+        case ARRANGE_NAME:
+        default:
+            break;
+        }
+    }
+    if (!cmp) cmp = StrCmpLogicalW(a->item->display_name, b->item->display_name);
+    if (!cmp) cmp = a->orig - b->orig;
+    return cmp;
+}
+
+static void desktop_load_settings(void)
+{
+    DWORD val, size;
+
+    size = sizeof(val);
+    if (RegGetValueW(HKEY_CURRENT_USER, desktop_advanced_key, L"HideIcons",
+                     RRF_RT_REG_DWORD, NULL, &val, &size) == ERROR_SUCCESS)
+        g_desktop_view.show_desktop_icons = (val == 0);
+
+    size = sizeof(val);
+    if (RegGetValueW(HKEY_CURRENT_USER, desktop_bag_key, L"FFlags",
+                     RRF_RT_REG_DWORD, NULL, &val, &size) == ERROR_SUCCESS)
+    {
+        g_desktop_view.auto_arrange = (val & FWF_AUTOARRANGE) != 0;
+        g_desktop_view.align_to_grid = (val & FWF_SNAPTOGRID) != 0;
+    }
+}
+
+static void desktop_save_settings(void)
+{
+    DWORD hide = g_desktop_view.show_desktop_icons ? 0 : 1;
+    DWORD fflags = 0, size = sizeof(fflags);
+    HKEY key;
+
+    RegSetKeyValueW(HKEY_CURRENT_USER, desktop_advanced_key, L"HideIcons",
+                    REG_DWORD, &hide, sizeof(hide));
+
+    /* Preserve any other FFlags bits written by shell32. */
+    RegGetValueW(HKEY_CURRENT_USER, desktop_bag_key, L"FFlags",
+                 RRF_RT_REG_DWORD, NULL, &fflags, &size);
+    fflags &= ~(FWF_AUTOARRANGE | FWF_SNAPTOGRID);
+    if (g_desktop_view.auto_arrange) fflags |= FWF_AUTOARRANGE;
+    if (g_desktop_view.align_to_grid) fflags |= FWF_SNAPTOGRID;
+
+    if (!RegCreateKeyExW(HKEY_CURRENT_USER, desktop_bag_key, 0, NULL, 0, KEY_WRITE, NULL, &key, NULL))
+    {
+        RegSetValueExW(key, L"FFlags", 0, REG_DWORD, (BYTE *)&fflags, sizeof(fflags));
+        RegCloseKey(key);
+    }
+}
+
+static void item_pos_value_name(const DESKTOP_ITEM *item, WCHAR *out, int len)
+{
+    lstrcpynW(out, item->target_path, len);
+    if (item->type != DESKTOP_ITEM_NAMESPACE) CharLowerW(out);
+}
+
+static void save_positions(void)
+{
+    HKEY key;
+    int i;
+
+    if (RegCreateKeyExW(HKEY_CURRENT_USER, desktop_pos_key, 0, NULL, 0, KEY_WRITE, NULL, &key, NULL))
+        return;
+    for (i = 0; i < g_desktop_view.item_count; i++)
+    {
+        const DESKTOP_ITEM *item = g_desktop_view.items[i];
+        WCHAR name[MAX_PATH], data[64];
+
+        if (!item->target_path[0]) continue;
+        item_pos_value_name(item, name, ARRAY_SIZE(name));
+        swprintf(data, ARRAY_SIZE(data), L"%d,%d", item->pos.x, item->pos.y);
+        RegSetValueExW(key, name, 0, REG_SZ, (BYTE *)data, (lstrlenW(data) + 1) * sizeof(WCHAR));
+    }
+    RegCloseKey(key);
+}
+
+static BOOL load_saved_pos(const DESKTOP_ITEM *item, POINT *pt)
+{
+    WCHAR name[MAX_PATH], data[64];
+    DWORD size = sizeof(data);
+    int x, y;
+
+    if (!item->target_path[0]) return FALSE;
+    item_pos_value_name(item, name, ARRAY_SIZE(name));
+    if (RegGetValueW(HKEY_CURRENT_USER, desktop_pos_key, name,
+                     RRF_RT_REG_SZ, NULL, data, &size) != ERROR_SUCCESS)
+        return FALSE;
+    if (swscanf(data, L"%d,%d", &x, &y) != 2) return FALSE;
+    pt->x = x;
+    pt->y = y;
+    return TRUE;
+}
 
 /* The part of the screen that the view covers: the primary monitor, or all of them on a desktop with the monitors of the
  * host. Items and mouse points are kept in screen coordinates; only the client area starts at the view's origin. */
@@ -320,29 +466,11 @@ static BOOL position_is_visible(const DESKTOP_ITEM *item)
     return PtInRect(&info.rcMonitor, middle);
 }
 
-/* After a refresh the icons are where the user has put them, and still selected; new ones take the first free places. */
-static void restore_positions(DESKTOP_ITEM **old, int old_count)
+/* Place items without saved positions into the first free cells. */
+static void place_remaining_items(BOOL *placed)
 {
     int i, j, row = 0, col = 0;
-    BOOL *placed = calloc(g_desktop_view.item_count + 1, sizeof(*placed));
 
-    if (!placed) return;
-    for (i = 0; i < g_desktop_view.item_count; i++)
-    {
-        DESKTOP_ITEM *item = g_desktop_view.items[i];
-
-        for (j = 0; j < old_count && !same_item(item, old[j]); j++) {}
-        if (j == old_count) continue;
-        item->selected = old[j]->selected;
-        item->focused = old[j]->focused;
-        if (!position_is_visible(old[j])) continue;
-        item->pos = old[j]->pos;
-        item->base = old[j]->base;
-        item->grid_x = old[j]->grid_x;
-        item->grid_y = old[j]->grid_y;
-        update_item_bounds(item, g_desktop_view.grid_cx, g_desktop_view.grid_cy);
-        placed[i] = TRUE;
-    }
     for (i = 0; i < g_desktop_view.item_count; i++)
     {
         DESKTOP_ITEM *item = g_desktop_view.items[i];
@@ -365,6 +493,155 @@ static void restore_positions(DESKTOP_ITEM **old, int old_count)
         update_item_bounds(item, g_desktop_view.grid_cx, g_desktop_view.grid_cy);
         placed[i] = TRUE;
     }
+}
+
+typedef struct _POS_ORDER
+{
+    DESKTOP_ITEM *item;
+    BOOL has_pos;
+    int col;
+    int row;
+    int orig;
+} POS_ORDER;
+
+static int compare_pos_order(const void *pa, const void *pb)
+{
+    const POS_ORDER *a = pa;
+    const POS_ORDER *b = pb;
+
+    if (a->has_pos != b->has_pos) return a->has_pos ? -1 : 1;
+    if (a->has_pos)
+    {
+        if (a->col != b->col) return a->col - b->col;
+        if (a->row != b->row) return a->row - b->row;
+    }
+    return a->orig - b->orig;
+}
+
+static void apply_saved_positions(void)
+{
+    int i, any = 0;
+    POINT pt;
+
+    if (g_desktop_view.item_count <= 0) return;
+
+    if (g_desktop_view.auto_arrange)
+    {
+        POS_ORDER *order = calloc(g_desktop_view.item_count, sizeof(*order));
+        if (!order) return;
+        for (i = 0; i < g_desktop_view.item_count; i++)
+        {
+            order[i].item = g_desktop_view.items[i];
+            order[i].orig = i;
+            if (load_saved_pos(order[i].item, &pt))
+            {
+                order[i].has_pos = TRUE;
+                order[i].col = pt.x / max(1, g_desktop_view.grid_cx);
+                order[i].row = pt.y / max(1, g_desktop_view.grid_cy);
+                any = 1;
+            }
+        }
+        if (any)
+        {
+            qsort(order, g_desktop_view.item_count, sizeof(*order), compare_pos_order);
+            for (i = 0; i < g_desktop_view.item_count; i++)
+                g_desktop_view.items[i] = order[i].item;
+        }
+        free(order);
+        desktop_view_auto_arrange();
+        return;
+    }
+
+    {
+        BOOL *placed = calloc(g_desktop_view.item_count + 1, sizeof(*placed));
+        if (!placed) return;
+        for (i = 0; i < g_desktop_view.item_count; i++)
+        {
+            DESKTOP_ITEM *item = g_desktop_view.items[i];
+            POINT saved = item->pos;
+            POINT base = item->base;
+            RECT bounds = item->bounds;
+
+            if (!load_saved_pos(item, &pt)) continue;
+            item->pos = pt;
+            item->base.x = item->base.y = 0;
+            update_item_bounds(item, g_desktop_view.grid_cx, g_desktop_view.grid_cy);
+            if (!position_is_visible(item))
+            {
+                item->pos = saved;
+                item->base = base;
+                item->bounds = bounds;
+                continue;
+            }
+            item->grid_x = pt.x / max(1, g_desktop_view.grid_cx);
+            item->grid_y = pt.y / max(1, g_desktop_view.grid_cy);
+            placed[i] = TRUE;
+            any = 1;
+        }
+        if (any) place_remaining_items(placed);
+        free(placed);
+    }
+}
+
+/* Keep existing items in their previous order and append new ones at the end. */
+static void preserve_auto_order(DESKTOP_ITEM **old, int old_count)
+{
+    int i, j, k = 0;
+    DESKTOP_ITEM **ordered;
+    BOOL *used;
+
+    if (g_desktop_view.item_count <= 0) return;
+    ordered = calloc(g_desktop_view.item_count, sizeof(*ordered));
+    used = calloc(g_desktop_view.item_count, sizeof(*used));
+    if (!ordered || !used) { free(ordered); free(used); return; }
+
+    for (j = 0; j < old_count; j++)
+    {
+        for (i = 0; i < g_desktop_view.item_count; i++)
+        {
+            if (!used[i] && same_item(g_desktop_view.items[i], old[j]))
+            {
+                g_desktop_view.items[i]->selected = old[j]->selected;
+                g_desktop_view.items[i]->focused = old[j]->focused;
+                ordered[k++] = g_desktop_view.items[i];
+                used[i] = TRUE;
+                break;
+            }
+        }
+    }
+    for (i = 0; i < g_desktop_view.item_count; i++)
+        if (!used[i]) ordered[k++] = g_desktop_view.items[i];
+
+    memcpy(g_desktop_view.items, ordered, g_desktop_view.item_count * sizeof(*ordered));
+    free(ordered);
+    free(used);
+    desktop_view_auto_arrange();
+}
+
+/* After a refresh the icons are where the user has put them, and still selected; new ones take the first free places. */
+static void restore_positions(DESKTOP_ITEM **old, int old_count)
+{
+    int i, j;
+    BOOL *placed = calloc(g_desktop_view.item_count + 1, sizeof(*placed));
+
+    if (!placed) return;
+    for (i = 0; i < g_desktop_view.item_count; i++)
+    {
+        DESKTOP_ITEM *item = g_desktop_view.items[i];
+
+        for (j = 0; j < old_count && !same_item(item, old[j]); j++) {}
+        if (j == old_count) continue;
+        item->selected = old[j]->selected;
+        item->focused = old[j]->focused;
+        if (!position_is_visible(old[j])) continue;
+        item->pos = old[j]->pos;
+        item->base = old[j]->base;
+        item->grid_x = old[j]->grid_x;
+        item->grid_y = old[j]->grid_y;
+        update_item_bounds(item, g_desktop_view.grid_cx, g_desktop_view.grid_cy);
+        placed[i] = TRUE;
+    }
+    place_remaining_items(placed);
     free(placed);
 }
 
@@ -382,6 +659,7 @@ void desktop_view_refresh(void)
     if (!g_desktop_view.hwnd || !g_desktop_view.grid_cy) return;
 
     desktop_load_click_settings();
+    desktop_load_settings();
     g_desktop_view.hover_index = -1;
     user_desktop[0] = 0;
     /* the items are made anew: a press or a drag of one of them ends here */
@@ -426,8 +704,12 @@ void desktop_view_refresh(void)
             populate_directory_items(common_desktop, &row, &col);
     }
 
-    if (old_count && !g_desktop_view.auto_arrange && g_desktop_view.placed_cx == g_desktop_view.grid_cx && g_desktop_view.placed_cy == g_desktop_view.grid_cy)
+    if (old_count && g_desktop_view.auto_arrange)
+        preserve_auto_order(old_items, old_count);
+    else if (old_count && g_desktop_view.placed_cx == g_desktop_view.grid_cx && g_desktop_view.placed_cy == g_desktop_view.grid_cy)
         restore_positions(old_items, old_count);
+    else if (!old_count)
+        apply_saved_positions();
     g_desktop_view.placed_cx = g_desktop_view.grid_cx;
     g_desktop_view.placed_cy = g_desktop_view.grid_cy;
     for (i = 0; i < old_count; i++)
@@ -452,17 +734,20 @@ void desktop_view_refresh(void)
 
 void desktop_view_auto_arrange(void)
 {
+    RECT work;
     int i, row = 0, col = 0;
     int max_rows = rows_per_column();
 
+    SystemParametersInfoW(SPI_GETWORKAREA, 0, &work, 0);
     for (i = 0; i < g_desktop_view.item_count; i++)
     {
         DESKTOP_ITEM *item = g_desktop_view.items[i];
         item->grid_x = col;
         item->grid_y = row;
-        item->base.x = item->base.y = 0;
-        item->pos.x = col * g_desktop_view.grid_cx;
-        item->pos.y = row * g_desktop_view.grid_cy;
+        item->base.x = work.left;
+        item->base.y = work.top;
+        item->pos.x = work.left + col * g_desktop_view.grid_cx;
+        item->pos.y = work.top + row * g_desktop_view.grid_cy;
         update_item_bounds(item, g_desktop_view.grid_cx, g_desktop_view.grid_cy);
 
         row++;
@@ -475,6 +760,62 @@ void desktop_view_auto_arrange(void)
 
     if (g_desktop_view.hwnd)
         InvalidateRect(g_desktop_view.hwnd, NULL, TRUE);
+}
+
+static void arrange_items(int mode)
+{
+    SORT_ENTRY *entries;
+    int i, n = g_desktop_view.item_count;
+
+    if (n <= 0) return;
+    entries = calloc(n, sizeof(*entries));
+    if (!entries) return;
+
+    for (i = 0; i < n; i++)
+    {
+        DESKTOP_ITEM *item = g_desktop_view.items[i];
+        WIN32_FILE_ATTRIBUTE_DATA fad;
+
+        entries[i].item = item;
+        entries[i].orig = i;
+        if (item->type == DESKTOP_ITEM_NAMESPACE)
+            entries[i].rank = namespace_rank(item->csidl);
+        else if (item->type == DESKTOP_ITEM_FOLDER)
+            entries[i].rank = 10;
+        else
+            entries[i].rank = 20;
+
+        if (item->type != DESKTOP_ITEM_NAMESPACE && item->target_path[0])
+        {
+            if (mode == ARRANGE_SIZE || mode == ARRANGE_MODIFIED)
+            {
+                if (GetFileAttributesExW(item->target_path, GetFileExInfoStandard, &fad))
+                {
+                    if (!(fad.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY))
+                        entries[i].size = ((ULONGLONG)fad.nFileSizeHigh << 32) | fad.nFileSizeLow;
+                    entries[i].mtime = fad.ftLastWriteTime;
+                }
+            }
+            if (mode == ARRANGE_TYPE)
+            {
+                SHFILEINFOW sfi;
+                DWORD attrs = item->type == DESKTOP_ITEM_FOLDER ? FILE_ATTRIBUTE_DIRECTORY : 0;
+
+                ZeroMemory(&sfi, sizeof(sfi));
+                if (SHGetFileInfoW(item->target_path, attrs, &sfi, sizeof(sfi), SHGFI_TYPENAME))
+                    lstrcpynW(entries[i].type_name, sfi.szTypeName, ARRAY_SIZE(entries[i].type_name));
+            }
+        }
+    }
+
+    g_sort_mode = mode;
+    qsort(entries, n, sizeof(*entries), compare_sort_entries);
+    for (i = 0; i < n; i++)
+        g_desktop_view.items[i] = entries[i].item;
+    free(entries);
+
+    desktop_view_auto_arrange();
+    save_positions();
 }
 
 void desktop_view_align_to_grid(void)
@@ -1053,11 +1394,255 @@ static void execute_item(DESKTOP_ITEM *item)
                   NULL, SW_SHOWNORMAL);
 }
 
+static BOOL clipboard_can_paste(void)
+{
+    static UINT cf_shellidlist;
+
+    if (!cf_shellidlist)
+        cf_shellidlist = RegisterClipboardFormatW(CFSTR_SHELLIDLIST);
+    return IsClipboardFormatAvailable(CF_HDROP) ||
+           (cf_shellidlist && IsClipboardFormatAvailable(cf_shellidlist));
+}
+
+static WCHAR *clipboard_get_paths(HWND hwnd, int *out_count)
+{
+    static UINT cf_shellidlist;
+    WCHAR *buf = NULL;
+    size_t cap = 0, len = 0;
+    int count = 0;
+
+    *out_count = 0;
+    if (!cf_shellidlist)
+        cf_shellidlist = RegisterClipboardFormatW(CFSTR_SHELLIDLIST);
+    if (!OpenClipboard(hwnd)) return NULL;
+
+    if (IsClipboardFormatAvailable(CF_HDROP))
+    {
+        HDROP hdrop = (HDROP)GetClipboardData(CF_HDROP);
+        if (hdrop)
+        {
+            UINT i, n = DragQueryFileW(hdrop, 0xffffffff, NULL, 0);
+            for (i = 0; i < n; i++)
+            {
+                UINT plen = DragQueryFileW(hdrop, i, NULL, 0);
+                if (!plen) continue;
+                if (len + plen + 2 > cap)
+                {
+                    size_t ncap = max(cap * 2, len + plen + 256);
+                    WCHAR *nbuf = realloc(buf, ncap * sizeof(WCHAR));
+                    if (!nbuf) break;
+                    buf = nbuf;
+                    cap = ncap;
+                }
+                if (DragQueryFileW(hdrop, i, buf + len, plen + 1))
+                {
+                    len += plen + 1;
+                    count++;
+                }
+            }
+        }
+    }
+    else if (cf_shellidlist && IsClipboardFormatAvailable(cf_shellidlist))
+    {
+        HGLOBAL hmem = (HGLOBAL)GetClipboardData(cf_shellidlist);
+        if (hmem)
+        {
+            SIZE_T size = GlobalSize(hmem);
+            const CIDA *cida = (const CIDA *)GlobalLock(hmem);
+            if (cida && size >= sizeof(CIDA) &&
+                cida->cidl <= (size - sizeof(CIDA)) / sizeof(UINT))
+            {
+                LPCITEMIDLIST parent = (LPCITEMIDLIST)((const BYTE *)cida + cida->aoffset[0]);
+                UINT i;
+                for (i = 0; i < cida->cidl; i++)
+                {
+                    LPITEMIDLIST abs;
+                    WCHAR path[MAX_PATH];
+                    size_t plen;
+
+                    if (cida->aoffset[i + 1] >= size) continue;
+                    abs = ILCombine(parent, (LPCITEMIDLIST)((const BYTE *)cida + cida->aoffset[i + 1]));
+                    if (!abs) continue;
+                    if (SHGetPathFromIDListW(abs, path) && path[0])
+                    {
+                        plen = lstrlenW(path);
+                        if (len + plen + 2 > cap)
+                        {
+                            size_t ncap = max(cap * 2, len + plen + 256);
+                            WCHAR *nbuf = realloc(buf, ncap * sizeof(WCHAR));
+                            if (!nbuf) { ILFree(abs); break; }
+                            buf = nbuf;
+                            cap = ncap;
+                        }
+                        memcpy(buf + len, path, (plen + 1) * sizeof(WCHAR));
+                        len += plen + 1;
+                        count++;
+                    }
+                    ILFree(abs);
+                }
+            }
+            if (cida) GlobalUnlock(hmem);
+        }
+    }
+    CloseClipboard();
+
+    if (buf && count > 0)
+    {
+        buf[len] = 0;
+        *out_count = count;
+        return buf;
+    }
+    free(buf);
+    return NULL;
+}
+
+static DWORD clipboard_drop_effect(HWND hwnd)
+{
+    static UINT cf_effect;
+    DWORD effect = DROPEFFECT_COPY;
+    HGLOBAL hmem;
+    const DWORD *ptr;
+
+    if (!cf_effect)
+        cf_effect = RegisterClipboardFormatW(CFSTR_PREFERREDDROPEFFECT);
+    if (!cf_effect || !OpenClipboard(hwnd)) return effect;
+    hmem = (HGLOBAL)GetClipboardData(cf_effect);
+    if (hmem && GlobalSize(hmem) >= sizeof(DWORD) && (ptr = GlobalLock(hmem)))
+    {
+        effect = *ptr;
+        GlobalUnlock(hmem);
+    }
+    CloseClipboard();
+    return effect;
+}
+
+static BOOL all_in_folder(const WCHAR *paths, const WCHAR *folder)
+{
+    const WCHAR *p;
+
+    for (p = paths; *p; p += lstrlenW(p) + 1)
+    {
+        WCHAR parent[MAX_PATH];
+        lstrcpynW(parent, p, ARRAY_SIZE(parent));
+        PathRemoveFileSpecW(parent);
+        if (wcsicmp(parent, folder) != 0) return FALSE;
+    }
+    return TRUE;
+}
+
+static void create_desktop_shortcut(const WCHAR *desktop_dir, const WCHAR *src)
+{
+    WCHAR fmt[64], fmt_n[64], base[MAX_PATH], name[MAX_PATH], lnk_path[MAX_PATH];
+    WCHAR work_dir[MAX_PATH];
+    SHFILEINFOW sfi;
+    IShellLinkW *link = NULL;
+    IPersistFile *file = NULL;
+    DWORD attrs;
+    int idx = 1;
+
+    if (!LoadStringW(WexResModule(), IDS_SHORTCUT_TO, fmt, ARRAY_SIZE(fmt)))
+        lstrcpyW(fmt, L"Shortcut to %s");
+    if (!LoadStringW(WexResModule(), IDS_SHORTCUT_TO_N, fmt_n, ARRAY_SIZE(fmt_n)))
+        lstrcpyW(fmt_n, L"Shortcut (%d) to %s");
+
+    ZeroMemory(&sfi, sizeof(sfi));
+    if (SHGetFileInfoW(src, 0, &sfi, sizeof(sfi), SHGFI_DISPLAYNAME) && sfi.szDisplayName[0])
+        lstrcpynW(base, sfi.szDisplayName, ARRAY_SIZE(base));
+    else
+        lstrcpynW(base, PathFindFileNameW(src), ARRAY_SIZE(base));
+
+    {
+        WCHAR *ext = PathFindExtensionW(base);
+        if (ext && !wcsicmp(ext, L".lnk")) *ext = 0;
+    }
+
+    swprintf(name, ARRAY_SIZE(name), fmt, base);
+    swprintf(lnk_path, ARRAY_SIZE(lnk_path), L"%s\\%s.lnk", desktop_dir, name);
+    while (GetFileAttributesW(lnk_path) != INVALID_FILE_ATTRIBUTES)
+    {
+        idx++;
+        swprintf(name, ARRAY_SIZE(name), fmt_n, idx, base);
+        swprintf(lnk_path, ARRAY_SIZE(lnk_path), L"%s\\%s.lnk", desktop_dir, name);
+    }
+
+    if (FAILED(CoCreateInstance(&CLSID_ShellLink, NULL, CLSCTX_INPROC_SERVER,
+                                &IID_IShellLinkW, (void **)&link)))
+        return;
+    IShellLinkW_SetPath(link, src);
+    attrs = GetFileAttributesW(src);
+    if (attrs != INVALID_FILE_ATTRIBUTES && !(attrs & FILE_ATTRIBUTE_DIRECTORY))
+    {
+        lstrcpynW(work_dir, src, ARRAY_SIZE(work_dir));
+        PathRemoveFileSpecW(work_dir);
+        IShellLinkW_SetWorkingDirectory(link, work_dir);
+    }
+    if (SUCCEEDED(IShellLinkW_QueryInterface(link, &IID_IPersistFile, (void **)&file)))
+    {
+        if (SUCCEEDED(IPersistFile_Save(file, lnk_path, TRUE)))
+            SHChangeNotify(SHCNE_CREATE, SHCNF_PATHW, lnk_path, NULL);
+        IPersistFile_Release(file);
+    }
+    IShellLinkW_Release(link);
+}
+
+static void paste_from_clipboard(HWND hwnd, BOOL shortcut)
+{
+    WCHAR desktop_dir[MAX_PATH + 2];
+    WCHAR *paths;
+    int count = 0;
+
+    if (FAILED(SHGetFolderPathW(NULL, CSIDL_DESKTOPDIRECTORY, NULL, 0, desktop_dir)))
+        return;
+    desktop_dir[lstrlenW(desktop_dir) + 1] = 0;
+
+    paths = clipboard_get_paths(hwnd, &count);
+    if (!paths || !count)
+    {
+        free(paths);
+        return;
+    }
+
+    if (shortcut)
+    {
+        const WCHAR *p;
+        for (p = paths; *p; p += lstrlenW(p) + 1)
+            create_desktop_shortcut(desktop_dir, p);
+    }
+    else
+    {
+        DWORD effect = clipboard_drop_effect(hwnd);
+        BOOL is_move = (effect & DROPEFFECT_MOVE) && !(effect & DROPEFFECT_COPY);
+        SHFILEOPSTRUCTW op;
+        int ret;
+
+        /* Moving items onto the folder they are already in is a no-op. */
+        if (!(is_move && all_in_folder(paths, desktop_dir)))
+        {
+            memset(&op, 0, sizeof(op));
+            op.hwnd = hwnd;
+            op.wFunc = is_move ? FO_MOVE : FO_COPY;
+            op.pFrom = paths;
+            op.pTo = desktop_dir;
+            op.fFlags = FOF_ALLOWUNDO | (is_move ? 0 : FOF_RENAMEONCOLLISION);
+            ret = SHFileOperationW(&op);
+            if (is_move && ret == 0 && !op.fAnyOperationsAborted && OpenClipboard(hwnd))
+            {
+                EmptyClipboard();
+                CloseClipboard();
+            }
+        }
+    }
+
+    free(paths);
+    desktop_view_refresh();
+}
+
 static void show_desktop_context_menu(HWND hwnd, POINT pt)
 {
     HMENU hMenu = CreatePopupMenu();
     HMENU hSubArrange = CreatePopupMenu();
     HMENU hSubNew = CreatePopupMenu();
+    UINT paste_flags = clipboard_can_paste() ? MF_STRING : (MF_STRING | MF_GRAYED);
 
     AppendMenuW(hSubArrange, MF_STRING, IDM_ARRANGE_NAME, L"by &Name");
     AppendMenuW(hSubArrange, MF_STRING, IDM_ARRANGE_SIZE, L"by &Size");
@@ -1081,8 +1666,8 @@ static void show_desktop_context_menu(HWND hwnd, POINT pt)
     AppendMenuW(hMenu, MF_STRING, IDM_LINE_UP, L"&Line Up Icons");
     AppendMenuW(hMenu, MF_STRING, IDM_REFRESH, L"&Refresh");
     AppendMenuW(hMenu, MF_SEPARATOR, 0, NULL);
-    AppendMenuW(hMenu, MF_STRING, IDM_PASTE, L"&Paste");
-    AppendMenuW(hMenu, MF_STRING, IDM_PASTE_SHORTCUT, L"Paste &Shortcut");
+    AppendMenuW(hMenu, paste_flags, IDM_PASTE, L"&Paste");
+    AppendMenuW(hMenu, paste_flags, IDM_PASTE_SHORTCUT, L"Paste &Shortcut");
     AppendMenuW(hMenu, MF_SEPARATOR, 0, NULL);
     AppendMenuW(hMenu, MF_POPUP, (UINT_PTR)hSubNew, L"&New");
     AppendMenuW(hMenu, MF_SEPARATOR, 0, NULL);
@@ -1506,6 +2091,8 @@ static LRESULT CALLBACK desktop_view_proc(HWND hwnd, UINT msg, WPARAM wparam, LP
             }
             if (g_desktop_view.align_to_grid)
                 desktop_view_align_to_grid();
+            if (g_desktop_view.drag_moved)
+                save_positions();
             if (clicked)
             {
                 DESKTOP_ITEM copy = *clicked;
@@ -1574,20 +2161,50 @@ static LRESULT CALLBACK desktop_view_proc(HWND hwnd, UINT msg, WPARAM wparam, LP
         case IDM_REFRESH:
             desktop_view_refresh();
             break;
+        case IDM_ARRANGE_NAME:
+            arrange_items(ARRANGE_NAME);
+            break;
+        case IDM_ARRANGE_SIZE:
+            arrange_items(ARRANGE_SIZE);
+            break;
+        case IDM_ARRANGE_TYPE:
+            arrange_items(ARRANGE_TYPE);
+            break;
+        case IDM_ARRANGE_MODIFIED:
+            arrange_items(ARRANGE_MODIFIED);
+            break;
         case IDM_ARRANGE_AUTO:
             g_desktop_view.auto_arrange = !g_desktop_view.auto_arrange;
-            if (g_desktop_view.auto_arrange) desktop_view_auto_arrange();
+            desktop_save_settings();
+            if (g_desktop_view.auto_arrange)
+            {
+                desktop_view_auto_arrange();
+                save_positions();
+            }
             break;
         case IDM_ALIGN_TO_GRID:
             g_desktop_view.align_to_grid = !g_desktop_view.align_to_grid;
-            if (g_desktop_view.align_to_grid) desktop_view_align_to_grid();
+            desktop_save_settings();
+            if (g_desktop_view.align_to_grid)
+            {
+                desktop_view_align_to_grid();
+                save_positions();
+            }
             break;
         case IDM_SHOW_ICONS:
             g_desktop_view.show_desktop_icons = !g_desktop_view.show_desktop_icons;
+            desktop_save_settings();
             InvalidateRect(hwnd, NULL, TRUE);
             break;
         case IDM_LINE_UP:
             desktop_view_align_to_grid();
+            save_positions();
+            break;
+        case IDM_PASTE:
+            if (clipboard_can_paste()) paste_from_clipboard(hwnd, FALSE);
+            break;
+        case IDM_PASTE_SHORTCUT:
+            if (clipboard_can_paste()) paste_from_clipboard(hwnd, TRUE);
             break;
         case IDM_NEW_FOLDER:
         {
@@ -1628,8 +2245,15 @@ static LRESULT CALLBACK desktop_view_proc(HWND hwnd, UINT msg, WPARAM wparam, LP
             break;
         }
         case IDM_NEW_SHORTCUT:
-            ShellExecuteW(NULL, L"open", L"rundll32.exe", L"appwiz.cpl,NewLinkHere_RunDLL", NULL, SW_SHOWNORMAL);
+        {
+            WCHAR desktop_dir[MAX_PATH], param[MAX_PATH + 40];
+            if (SHGetFolderPathW(NULL, CSIDL_DESKTOPDIRECTORY, NULL, 0, desktop_dir) == S_OK)
+            {
+                swprintf(param, ARRAY_SIZE(param), L"appwiz.cpl,NewLinkHere %s", desktop_dir);
+                ShellExecuteW(NULL, L"open", L"rundll32.exe", param, NULL, SW_SHOWNORMAL);
+            }
             break;
+        }
         case IDM_PROPERTIES:
             ShellExecuteW(NULL, L"open", L"control.exe", L"desk.cpl", NULL, SW_SHOWNORMAL);
             break;
@@ -1640,7 +2264,9 @@ static LRESULT CALLBACK desktop_view_proc(HWND hwnd, UINT msg, WPARAM wparam, LP
     {
         int i;
         /* icons that are not shown are not opened or deleted either */
-        if (!icons_shown() && wparam != VK_F3 && wparam != VK_F5) return DefWindowProcW(hwnd, msg, wparam, lparam);
+        if (!icons_shown() && wparam != VK_F3 && wparam != VK_F5 &&
+            !(wparam == 'V' && (GetKeyState(VK_CONTROL) & 0x8000)))
+            return DefWindowProcW(hwnd, msg, wparam, lparam);
         switch (wparam)
         {
         case VK_F3:
@@ -1673,6 +2299,14 @@ static LRESULT CALLBACK desktop_view_proc(HWND hwnd, UINT msg, WPARAM wparam, LP
                 for (i = 0; i < g_desktop_view.item_count; i++)
                     g_desktop_view.items[i]->selected = TRUE;
                 InvalidateRect(hwnd, NULL, FALSE);
+                return 0;
+            }
+            break;
+
+        case 'V':
+            if (GetKeyState(VK_CONTROL) & 0x8000)
+            {
+                if (clipboard_can_paste()) paste_from_clipboard(hwnd, FALSE);
                 return 0;
             }
             break;

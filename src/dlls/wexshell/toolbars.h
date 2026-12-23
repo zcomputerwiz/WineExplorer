@@ -58,5 +58,6 @@ void show_desktop_toggle(void);
 BOOL toolbars_search_available(void);
 void toolbars_search_type(WCHAR ch);
 BOOL toolbars_desktop_shown(void);
+void toolbars_clear_desktop_shown(void);
 
 #endif /* __WINE_EXPLORER_TOOLBARS_H */

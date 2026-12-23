@@ -236,10 +236,46 @@ static BOOL tree_notify(HWND tree, NMHDR *nm, LRESULT *ret)
 
 /* ---- Customize Start Menu: General ---- */
 
-static void fill_combo(HWND combo, const WCHAR *text)
+static START_CLIENT g_internet_clients[32];
+static int g_internet_count;
+static START_CLIENT g_email_clients[32];
+static int g_email_count;
+
+static void fill_client_combo(HWND combo, const WCHAR *category, START_CLIENT *list, int max,
+                              int *out_count, UINT fallback_id)
 {
-    SendMessageW(combo, CB_ADDSTRING, 0, (LPARAM)text);
-    SendMessageW(combo, CB_SETCURSEL, 0, 0);
+    WCHAR def[128], fallback[128];
+    int n, i, sel = 0;
+
+    SendMessageW(combo, CB_RESETCONTENT, 0, 0);
+    n = startclients_enum(category, list, max);
+    *out_count = n;
+    if (n <= 0)
+    {
+        if (!LoadStringW(WexResModule(), fallback_id, fallback, ARRAY_SIZE(fallback)))
+            fallback[0] = 0;
+        SendMessageW(combo, CB_ADDSTRING, 0, (LPARAM)fallback);
+        SendMessageW(combo, CB_SETCURSEL, 0, 0);
+        return;
+    }
+
+    startclients_get_default(category, def, ARRAY_SIZE(def));
+    for (i = 0; i < n; i++)
+    {
+        SendMessageW(combo, CB_ADDSTRING, 0, (LPARAM)list[i].name);
+        if (def[0] && !wcsicmp(list[i].key, def)) sel = i;
+    }
+    SendMessageW(combo, CB_SETCURSEL, sel, 0);
+}
+
+static void save_client_combo(HWND combo, const WCHAR *category, const START_CLIENT *list, int count)
+{
+    LRESULT sel;
+
+    if (count <= 0) return;
+    sel = SendMessageW(combo, CB_GETCURSEL, 0, 0);
+    if (sel >= 0 && sel < count)
+        startclients_set_default(category, list[sel].key);
 }
 
 static INT_PTR CALLBACK general_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
@@ -252,10 +288,14 @@ static INT_PTR CALLBACK general_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM 
         SendDlgItemMessageW(hwnd, IDC_SPCUST_MINPROGS_ARROW, UDM_SETPOS32, 0, g_edit.min_mfu);
         CheckDlgButton(hwnd, IDC_SPCUST_INTERNET, g_edit.show_internet ? BST_CHECKED : BST_UNCHECKED);
         CheckDlgButton(hwnd, IDC_SPCUST_EMAIL, g_edit.show_email ? BST_CHECKED : BST_UNCHECKED);
-        fill_combo(GetDlgItem(hwnd, IDC_SPCUST_INTERNETCB), L"Internet Explorer");
-        fill_combo(GetDlgItem(hwnd, IDC_SPCUST_EMAILCB), L"Outlook Express");
-        EnableWindow(GetDlgItem(hwnd, IDC_SPCUST_INTERNETCB), g_edit.show_internet);
-        EnableWindow(GetDlgItem(hwnd, IDC_SPCUST_EMAILCB), g_edit.show_email);
+        fill_client_combo(GetDlgItem(hwnd, IDC_SPCUST_INTERNETCB), L"StartMenuInternet",
+                          g_internet_clients, ARRAY_SIZE(g_internet_clients), &g_internet_count,
+                          IDS_DEFAULT_BROWSER);
+        fill_client_combo(GetDlgItem(hwnd, IDC_SPCUST_EMAILCB), L"Mail",
+                          g_email_clients, ARRAY_SIZE(g_email_clients), &g_email_count,
+                          IDS_DEFAULT_EMAIL);
+        EnableWindow(GetDlgItem(hwnd, IDC_SPCUST_INTERNETCB), g_edit.show_internet && g_internet_count > 1);
+        EnableWindow(GetDlgItem(hwnd, IDC_SPCUST_EMAILCB), g_edit.show_email && g_email_count > 1);
         return TRUE;
 
     case WM_COMMAND:
@@ -271,13 +311,18 @@ static INT_PTR CALLBACK general_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM 
             break;
         case IDC_SPCUST_INTERNET:
             g_edit.show_internet = IsDlgButtonChecked(hwnd, IDC_SPCUST_INTERNET) == BST_CHECKED;
-            EnableWindow(GetDlgItem(hwnd, IDC_SPCUST_INTERNETCB), g_edit.show_internet);
+            EnableWindow(GetDlgItem(hwnd, IDC_SPCUST_INTERNETCB), g_edit.show_internet && g_internet_count > 1);
             SendMessageW(GetParent(hwnd), PSM_CHANGED, (WPARAM)hwnd, 0);
             break;
         case IDC_SPCUST_EMAIL:
             g_edit.show_email = IsDlgButtonChecked(hwnd, IDC_SPCUST_EMAIL) == BST_CHECKED;
-            EnableWindow(GetDlgItem(hwnd, IDC_SPCUST_EMAILCB), g_edit.show_email);
+            EnableWindow(GetDlgItem(hwnd, IDC_SPCUST_EMAILCB), g_edit.show_email && g_email_count > 1);
             SendMessageW(GetParent(hwnd), PSM_CHANGED, (WPARAM)hwnd, 0);
+            break;
+        case IDC_SPCUST_INTERNETCB:
+        case IDC_SPCUST_EMAILCB:
+            if (HIWORD(wparam) == CBN_SELCHANGE)
+                SendMessageW(GetParent(hwnd), PSM_CHANGED, (WPARAM)hwnd, 0);
             break;
         case IDB_SPCUST_CLEARPROG:
             startprograms_clear_list();
@@ -293,6 +338,10 @@ static INT_PTR CALLBACK general_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM 
 
             if (ok) g_edit.min_mfu = n > 30 ? 30 : n;
             startsettings_save(&g_edit);
+            save_client_combo(GetDlgItem(hwnd, IDC_SPCUST_INTERNETCB), L"StartMenuInternet",
+                              g_internet_clients, g_internet_count);
+            save_client_combo(GetDlgItem(hwnd, IDC_SPCUST_EMAILCB), L"Mail",
+                              g_email_clients, g_email_count);
             SetWindowLongPtrW(hwnd, DWLP_MSGRESULT, PSNRET_NOERROR);
             return TRUE;
         }
@@ -303,6 +352,22 @@ static INT_PTR CALLBACK general_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM 
 
 /* ---- Customize Start Menu: Advanced ---- */
 
+static void clear_recent_documents(void)
+{
+    WCHAR dir[MAX_PATH + 8];
+    SHFILEOPSTRUCTW op = { 0 };
+
+    memset(dir, 0, sizeof(dir));
+    if (SHGetFolderPathW(NULL, CSIDL_RECENT, NULL, 0, dir) == S_OK && lstrlenW(dir) < MAX_PATH)
+    {
+        lstrcatW(dir, L"\\*.lnk");
+        op.wFunc = FO_DELETE;
+        op.pFrom = dir;
+        op.fFlags = FOF_SILENT | FOF_NOCONFIRMATION | FOF_NOERRORUI;
+        SHFileOperationW(&op);
+    }
+}
+
 static INT_PTR CALLBACK advanced_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
 {
     switch (msg)
@@ -310,7 +375,9 @@ static INT_PTR CALLBACK advanced_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM
     case WM_INITDIALOG:
         fill_tree(GetDlgItem(hwnd, IDC_STARTMENUSETTINGS));
         CheckDlgButton(hwnd, IDC_SPCUST_HOVEROPEN, g_edit.hover_open ? BST_CHECKED : BST_UNCHECKED);
-        CheckDlgButton(hwnd, IDC_SPCUST_NOTIFYNEW, g_edit.notify_new_apps ? BST_CHECKED : BST_UNCHECKED);
+        /* Newly installed shortcut tracking and owner-drawn menu highlighting are not implemented yet. */
+        CheckDlgButton(hwnd, IDC_SPCUST_NOTIFYNEW, BST_UNCHECKED);
+        EnableWindow(GetDlgItem(hwnd, IDC_SPCUST_NOTIFYNEW), FALSE);
         CheckDlgButton(hwnd, IDC_SPCUST_RECENT, g_edit.recent_docs ? BST_CHECKED : BST_UNCHECKED);
         return TRUE;
 
@@ -321,30 +388,13 @@ static INT_PTR CALLBACK advanced_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM
             g_edit.hover_open = IsDlgButtonChecked(hwnd, IDC_SPCUST_HOVEROPEN) == BST_CHECKED;
             SendMessageW(GetParent(hwnd), PSM_CHANGED, (WPARAM)hwnd, 0);
             break;
-        case IDC_SPCUST_NOTIFYNEW:
-            g_edit.notify_new_apps = IsDlgButtonChecked(hwnd, IDC_SPCUST_NOTIFYNEW) == BST_CHECKED;
-            SendMessageW(GetParent(hwnd), PSM_CHANGED, (WPARAM)hwnd, 0);
-            break;
         case IDC_SPCUST_RECENT:
             g_edit.recent_docs = IsDlgButtonChecked(hwnd, IDC_SPCUST_RECENT) == BST_CHECKED;
             SendMessageW(GetParent(hwnd), PSM_CHANGED, (WPARAM)hwnd, 0);
             break;
         case IDB_SPCUST_CLEARDOCS:
-        {
-            WCHAR dir[MAX_PATH];
-            SHFILEOPSTRUCTW op = { 0 };
-
-            if (SHGetFolderPathW(NULL, CSIDL_RECENT, NULL, 0, dir) == S_OK)
-            {
-                lstrcatW(dir, L"\\*.lnk");
-                dir[lstrlenW(dir) + 1] = 0;
-                op.wFunc = FO_DELETE;
-                op.pFrom = dir;
-                op.fFlags = FOF_SILENT | FOF_NOCONFIRMATION | FOF_NOERRORUI;
-                SHFileOperationW(&op);
-            }
+            clear_recent_documents();
             break;
-        }
         }
         return TRUE;
 
@@ -501,7 +551,10 @@ static INT_PTR CALLBACK classic_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM 
             open_start_folder(FALSE);
             return TRUE;
         case IDC_KILLDOCUMENTS:
+            clear_recent_documents();
             startprograms_clear_list();
+            RegDeleteTreeW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\RunMRU");
+            RegDeleteTreeW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Internet Explorer\\TypedURLs");
             return TRUE;
         case IDOK:
         case IDCANCEL:

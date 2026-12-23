@@ -39,6 +39,14 @@ STRINGTABLE
     IDS_EXIT_LABEL      "E&xit desktop"
     IDS_EXIT_PROMPT     "Are you sure you want to close all programs and exit the virtual desktop?"
     IDS_DESKTOP_TITLE   "Wine Desktop"
+    IDS_SHORTCUT_TO     "Shortcut to %s"
+    IDS_SHORTCUT_TO_N   "Shortcut (%d) to %s"
+    IDS_UNDO_FORMAT     "&Undo %s"
+    IDS_UNDO_CASCADE    "Cascade"
+    IDS_UNDO_TILE       "Tile"
+    IDS_UNDO_MINIMIZE_ALL "Minimize All"
+    IDS_DEFAULT_BROWSER "Internet Explorer"
+    IDS_DEFAULT_EMAIL   "Outlook Express"
 }
 
 /* Taskbar Property Page (DLG_TRAY_OPTIONS of the Windows shell) */

@@ -401,6 +401,12 @@ static void append_menu_item_icon(HMENU hMenu, UINT uFlags, UINT_PTR uIDNewItem,
         mii.hSubMenu = (HMENU)uIDNewItem;
     }
 
+    if (uFlags & (MF_GRAYED | MF_DISABLED))
+    {
+        mii.fMask |= MIIM_STATE;
+        mii.fState = MFS_GRAYED;
+    }
+
     if (hbm)
     {
         mii.fMask |= MIIM_BITMAP | MIIM_DATA;
@@ -1005,11 +1011,29 @@ static const WCHAR *command_restriction(UINT cmd)
     case STARTMENU_CMD_SEARCH:
     case STARTMENU_CMD_SEARCH_COMPUTERS: return L"NoFind";
     case STARTMENU_CMD_HELP:         return L"NoSMHelp";
+    case STARTMENU_CMD_PROGACCESS:   return L"NoSMConfigurePrograms";
+    case STARTMENU_CMD_UPDATE:       return L"NoWindowsUpdate";
     case STARTMENU_CMD_MYDOCS:       return L"NoSMMyDocs";
     case STARTMENU_CMD_RECENT_DOCS:  return L"NoRecentDocsMenu";
     case STARTMENU_CMD_MYNET:        return L"NoNetHood";
     }
     return NULL;
+}
+
+/* Commands whose target does not exist on Wine/Linux yet (kept with their IDs for later work). */
+static BOOL command_unavailable(UINT cmd)
+{
+    switch (cmd)
+    {
+    case STARTMENU_CMD_HELP:
+    case STARTMENU_CMD_PROGACCESS:
+    case STARTMENU_CMD_UPDATE:
+    case STARTMENU_CMD_CATALOG:
+    case STARTMENU_CMD_SEARCH_COMPUTERS:
+        return TRUE;
+    default:
+        return FALSE;
+    }
 }
 
 static BOOL command_allowed(UINT cmd)
@@ -1024,7 +1048,8 @@ static BOOL command_allowed(UINT cmd)
 /* a command of the Classic menu, unless a restriction removes it */
 static void append_allowed(HMENU menu, UINT_PTR cmd, const WCHAR *label, HBITMAP bitmap)
 {
-    if (command_allowed((UINT)cmd)) append_menu_item_icon(menu, MF_STRING, cmd, label, bitmap);
+    UINT flags = MF_STRING | (command_unavailable((UINT)cmd) ? MF_GRAYED : 0);
+    if (command_allowed((UINT)cmd)) append_menu_item_icon(menu, flags, cmd, label, bitmap);
 }
 
 /* a cascade, left out when every item of it is */
@@ -1034,14 +1059,28 @@ static void append_cascade(HMENU menu, HMENU sub, const WCHAR *label, HBITMAP bi
     else DestroyMenu(sub);
 }
 
+static void launch_start_client(const WCHAR *category, const WCHAR *fallback_file, const WCHAR *fallback_params)
+{
+    START_CLIENT client;
+
+    if (startclients_resolve(category, &client) && client.cmd[0])
+    {
+        WCHAR exe[MAX_PATH], args[MAX_PATH * 2];
+        startclients_split_cmd(client.cmd, exe, ARRAY_SIZE(exe), args, ARRAY_SIZE(args));
+        if (exe[0])
+        {
+            ShellExecuteW(NULL, L"open", exe, args[0] ? args : NULL, NULL, SW_SHOWNORMAL);
+            return;
+        }
+    }
+    ShellExecuteW(NULL, L"open", fallback_file, fallback_params, NULL, SW_SHOWNORMAL);
+}
+
 /* What a command of either Start menu (Classic or Windows XP style) does */
 static void run_start_command(UINT cmd, HWND tray)
 {
-    if (!command_allowed(cmd)) return;
     static const struct { UINT cmd; const WCHAR *file, *params; } programs[] =
     {
-        { STARTMENU_CMD_INTERNET,     L"iexplore.exe", NULL },
-        { STARTMENU_CMD_EMAIL,        L"mailto:", NULL },
         { 3001,                       L"wmplayer.exe", NULL },
         { 3002,                       L"notepad.exe", NULL },
         { 3003,                       L"calc.exe", NULL },
@@ -1058,6 +1097,18 @@ static void run_start_command(UINT cmd, HWND tray)
         { STARTMENU_CMD_SEARCH_COMPUTERS, L"explorer.exe", L"::{e17d4fc0-5564-11d1-83f2-00a0c90dc849}" },
     };
     int i, csidl = command_csidl(cmd);
+
+    if (!command_allowed(cmd) || command_unavailable(cmd)) return;
+    if (cmd == STARTMENU_CMD_INTERNET)
+    {
+        launch_start_client(L"StartMenuInternet", L"iexplore.exe", NULL);
+        return;
+    }
+    if (cmd == STARTMENU_CMD_EMAIL)
+    {
+        launch_start_client(L"Mail", L"mailto:", NULL);
+        return;
+    }
 
     if (csidl >= 0)
     {
@@ -1108,6 +1159,22 @@ static void close_start_menu(void)
 }
 
 static BOOL g_classic_menu_tracking;
+static START_SETTINGS g_start;
+
+/* Respect HoverOpen for TrackPopupMenu popups without writing the registry. */
+static UINT track_popup_menu_hover(HMENU menu, UINT flags, int x, int y, HWND hwnd)
+{
+    UINT old_delay = 400, cmd;
+
+    if (g_start.hover_open)
+        return TrackPopupMenu(menu, flags, x, y, 0, hwnd, NULL);
+
+    SystemParametersInfoW(SPI_GETMENUSHOWDELAY, 0, &old_delay, 0);
+    SystemParametersInfoW(SPI_SETMENUSHOWDELAY, 600000, NULL, 0);
+    cmd = TrackPopupMenu(menu, flags, x, y, 0, hwnd, NULL);
+    SystemParametersInfoW(SPI_SETMENUSHOWDELAY, old_delay, NULL, 0);
+    return cmd;
+}
 
 /* The taskbar is not the active window any more. The classic menu ends then, like the two-column one: on Wayland its menu loop never
  * sees a click on a window of another program (BINT-56). */
@@ -1157,6 +1224,7 @@ static void show_classic_start_menu(HWND tray_hwnd, const RECT *btn_rect)
     HBITMAP bm_shut;
 
     g_program_count = 0;
+    startsettings_load(&g_start);
 
     /* Current username */
     get_display_user_name(username, ARRAY_SIZE(username));
@@ -1205,10 +1273,10 @@ static void show_classic_start_menu(HWND tray_hwnd, const RECT *btn_rect)
         SetMenuInfo(hMenu, &mi);
     }
     /* Top Pinned Items */
-    append_menu_item_icon(hMenu, MF_STRING, STARTMENU_CMD_PROGACCESS, L"Set Pr&ogram Access and Defaults", bm_progacc);
-    append_menu_item_icon(hMenu, MF_STRING, STARTMENU_CMD_CATALOG, L"Windows &Catalog", bm_catalog);
-    append_menu_item_icon(hMenu, MF_STRING, STARTMENU_CMD_UPDATE, L"Windows &Update", bm_update);
-    AppendMenuW(hMenu, MF_SEPARATOR, 0, NULL);
+    append_allowed(hMenu, STARTMENU_CMD_PROGACCESS, L"Set Pr&ogram Access and Defaults", bm_progacc);
+    append_allowed(hMenu, STARTMENU_CMD_CATALOG, L"Windows &Catalog", bm_catalog);
+    append_allowed(hMenu, STARTMENU_CMD_UPDATE, L"Windows &Update", bm_update);
+    if (GetMenuItemCount(hMenu) > 0) AppendMenuW(hMenu, MF_SEPARATOR, 0, NULL);
 
     /* Cascading and Single Standard Items */
     append_menu_item_icon(hMenu, MF_POPUP, (UINT_PTR)hPrograms, L"&Programs", bm_prog);
@@ -1252,8 +1320,8 @@ static void show_classic_start_menu(HWND tray_hwnd, const RECT *btn_rect)
     take_foreground(tray_hwnd);
     SetTimer(tray_hwnd, 9999, 15, NULL);
     g_classic_menu_tracking = TRUE;
-    cmd = TrackPopupMenu(hMenu, TPM_LEFTALIGN | TPM_BOTTOMALIGN | TPM_RETURNCMD,
-                         btn_rect->left + banner_w - banner_overlap, btn_rect->top, 0, tray_hwnd, NULL);
+    cmd = track_popup_menu_hover(hMenu, TPM_LEFTALIGN | TPM_BOTTOMALIGN | TPM_RETURNCMD,
+                                 btn_rect->left + banner_w - banner_overlap, btn_rect->top, tray_hwnd);
     g_classic_menu_tracking = FALSE;
     KillTimer(tray_hwnd, 9999);
     /* closed by a click elsewhere: what was clicked gets the front */
@@ -1407,13 +1475,16 @@ static PANEL_ITEM *panel_add(int zone, const RECT *rc, UINT cmd)
     return item;
 }
 
-static START_SETTINGS g_start;
 static START_PROGRAM g_dyn[48];
 static int g_dyn_n;
+static WCHAR g_internet_name[128];
+static WCHAR g_internet_exe[MAX_PATH];
+static WCHAR g_email_name[128];
+static WCHAR g_email_exe[MAX_PATH];
 
 static BOOL right_item_visible(UINT cmd)
 {
-    if (!command_allowed(cmd)) return FALSE;
+    if (!command_allowed(cmd) || command_unavailable(cmd)) return FALSE;
     switch (cmd)
     {
     case STARTMENU_CMD_MYDOCS:       return g_start.my_docs != START_HIDE;
@@ -1512,14 +1583,44 @@ static void panel_layout(void)
     g_dyn_n = 0;
     if (g_start.show_internet)
     {
+        START_CLIENT client;
+        WCHAR args[MAX_PATH * 2];
+
+        lstrcpyW(g_internet_name, L"Web Browser");
+        lstrcpyW(g_internet_exe, L"iexplore.exe");
+        if (startclients_resolve(L"StartMenuInternet", &client))
+        {
+            if (client.name[0]) lstrcpynW(g_internet_name, client.name, ARRAY_SIZE(g_internet_name));
+            if (client.cmd[0])
+            {
+                WCHAR exe[MAX_PATH];
+                startclients_split_cmd(client.cmd, exe, ARRAY_SIZE(exe), args, ARRAY_SIZE(args));
+                if (exe[0]) lstrcpynW(g_internet_exe, exe, ARRAY_SIZE(g_internet_exe));
+            }
+        }
         SetRect(&r, c.left, y, c.right, y + PANEL_PINNED_H);
-        { PANEL_ITEM *it = panel_add(ZONE_PROG, &r, STARTMENU_CMD_INTERNET); it->title = L"Internet"; it->subtitle = L"Web Browser"; it->exe = L"iexplore.exe"; it->icon_idx = -178; it->bold = TRUE; }
+        { PANEL_ITEM *it = panel_add(ZONE_PROG, &r, STARTMENU_CMD_INTERNET); it->title = L"Internet"; it->subtitle = g_internet_name; it->exe = g_internet_exe; it->icon_idx = -178; it->bold = TRUE; }
         y += PANEL_PINNED_H;
     }
     if (g_start.show_email)
     {
+        START_CLIENT client;
+        WCHAR args[MAX_PATH * 2];
+
+        lstrcpyW(g_email_name, L"Mail Client");
+        lstrcpyW(g_email_exe, L"winebrowser.exe");
+        if (startclients_resolve(L"Mail", &client))
+        {
+            if (client.name[0]) lstrcpynW(g_email_name, client.name, ARRAY_SIZE(g_email_name));
+            if (client.cmd[0])
+            {
+                WCHAR exe[MAX_PATH];
+                startclients_split_cmd(client.cmd, exe, ARRAY_SIZE(exe), args, ARRAY_SIZE(args));
+                if (exe[0]) lstrcpynW(g_email_exe, exe, ARRAY_SIZE(g_email_exe));
+            }
+        }
         SetRect(&r, c.left, y, c.right, y + PANEL_PINNED_H);
-        { PANEL_ITEM *it = panel_add(ZONE_PROG, &r, STARTMENU_CMD_EMAIL); it->title = L"E-mail"; it->subtitle = L"Mail Client"; it->exe = L"winebrowser.exe"; it->icon_idx = -178; it->bold = TRUE; }
+        { PANEL_ITEM *it = panel_add(ZONE_PROG, &r, STARTMENU_CMD_EMAIL); it->title = L"E-mail"; it->subtitle = g_email_name; it->exe = g_email_exe; it->icon_idx = -178; it->bold = TRUE; }
         y += PANEL_PINNED_H;
     }
     {
@@ -2050,6 +2151,9 @@ static void panel_paint(HDC hdc)
     if (theme) CloseThemeData(theme);
 }
 
+static BOOL g_panel_menu_open;
+static int g_panel_press = -1;
+
 static void show_programs_popup_menu(HWND parent, int x, int y)
 {
     HMENU hPrograms = CreatePopupMenu();
@@ -2065,8 +2169,10 @@ static void show_programs_popup_menu(HWND parent, int x, int y)
         populate_programs_menu(hPrograms, common_programs);
     populate_linux_programs(hPrograms);
 
-    cmd = TrackPopupMenu(hPrograms, TPM_LEFTALIGN | TPM_BOTTOMALIGN | TPM_RETURNCMD,
-                         x, y, 0, parent, NULL);
+    g_panel_menu_open = TRUE;
+    cmd = track_popup_menu_hover(hPrograms, TPM_LEFTALIGN | TPM_BOTTOMALIGN | TPM_RETURNCMD,
+                                 x, y, parent);
+    g_panel_menu_open = FALSE;
 
     DestroyMenu(hPrograms);
     free_menu_bitmaps();
@@ -2082,9 +2188,6 @@ static void show_programs_popup_menu(HWND parent, int x, int y)
     }
     else if (launch_linux_program(cmd, parent)) startmenu_view_hide();
 }
-
-static BOOL g_panel_menu_open;
-static int g_panel_press = -1;
 
 typedef struct { WCHAR path[MAX_PATH]; FILETIME time; } RECENT_ENTRY;
 
@@ -2394,6 +2497,30 @@ static void panel_tip_create(HWND hwnd)
     SendMessageW(g_panel_tip, TTM_ADDTOOLW, 0, (LPARAM)&ti);
 }
 
+#define TIMER_HOVER_SUBMENU 201
+
+static BOOL is_panel_submenu_item(const PANEL_ITEM *item)
+{
+    return item->cmd == CMD_ALL_PROGRAMS ||
+           item->cmd == STARTMENU_CMD_RECENT_DOCS ||
+           (item->cmd == STARTMENU_CMD_CONNECT_TO && g_start.connect_to == START_MENU);
+}
+
+static void open_panel_submenu(HWND hwnd, int idx)
+{
+    if (g_panel[idx].cmd == CMD_ALL_PROGRAMS)
+    {
+        RECT wnd_rc;
+        GetWindowRect(hwnd, &wnd_rc);
+        show_programs_popup_menu(hwnd, wnd_rc.left + g_zone[ZONE_MORE].right, wnd_rc.top + g_zone[ZONE_MORE].bottom);
+    }
+    else if (g_panel[idx].cmd == STARTMENU_CMD_RECENT_DOCS ||
+             (g_panel[idx].cmd == STARTMENU_CMD_CONNECT_TO && g_start.connect_to == START_MENU))
+    {
+        show_panel_flyout(hwnd, g_panel[idx].cmd, &g_panel[idx].rc);
+    }
+}
+
 /* Two-column Start panel window procedure */
 static LRESULT CALLBACK two_column_startmenu_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
 {
@@ -2438,15 +2565,36 @@ static LRESULT CALLBACK two_column_startmenu_proc(HWND hwnd, UINT msg, WPARAM wp
         panel_tip_create(hwnd);
         if (hot != g_panel_hot)
         {
+            KillTimer(hwnd, TIMER_HOVER_SUBMENU);
             g_panel_hot = hot;
             SendMessageW(g_panel_tip, TTM_POP, 0, 0);
             InvalidateRect(hwnd, NULL, FALSE);
+            if (g_start.hover_open && hot >= 0 && is_panel_submenu_item(&g_panel[hot]))
+            {
+                UINT delay = 400;
+                SystemParametersInfoW(SPI_GETMENUSHOWDELAY, 0, &delay, 0);
+                if (delay < 50) delay = 50;
+                if (delay > 2000) delay = 2000;
+                SetTimer(hwnd, TIMER_HOVER_SUBMENU, delay, NULL);
+            }
         }
         TrackMouseEvent(&tme);
         return 0;
     }
 
+    case WM_TIMER:
+        if (wparam == TIMER_HOVER_SUBMENU)
+        {
+            KillTimer(hwnd, TIMER_HOVER_SUBMENU);
+            if (g_startmenu_open && !g_panel_menu_open && g_panel_hot >= 0 &&
+                is_panel_submenu_item(&g_panel[g_panel_hot]))
+                open_panel_submenu(hwnd, g_panel_hot);
+            return 0;
+        }
+        break;
+
     case WM_MOUSELEAVE:
+        KillTimer(hwnd, TIMER_HOVER_SUBMENU);
         g_panel_hot = -1;
         InvalidateRect(hwnd, NULL, FALSE);
         return 0;
@@ -2458,17 +2606,12 @@ static LRESULT CALLBACK two_column_startmenu_proc(HWND hwnd, UINT msg, WPARAM wp
     {
         int hit;
 
+        KillTimer(hwnd, TIMER_HOVER_SUBMENU);
         if (!g_startmenu_open) return 0;
         hit = panel_hit_test((short)LOWORD(lparam), (short)HIWORD(lparam));
         if (hit < 0) return 0;
-        if (g_panel[hit].cmd == CMD_ALL_PROGRAMS)
-        {
-            RECT wnd_rc;
-            GetWindowRect(hwnd, &wnd_rc);
-            show_programs_popup_menu(hwnd, wnd_rc.left + g_zone[ZONE_MORE].right, wnd_rc.top + g_zone[ZONE_MORE].bottom);
-        }
-        else if (g_panel[hit].cmd == STARTMENU_CMD_RECENT_DOCS || (g_panel[hit].cmd == STARTMENU_CMD_CONNECT_TO && g_start.connect_to == START_MENU))
-            show_panel_flyout(hwnd, g_panel[hit].cmd, &g_panel[hit].rc);
+        if (is_panel_submenu_item(&g_panel[hit]))
+            open_panel_submenu(hwnd, hit);
         else
             g_panel_press = hit;   /* the item runs when the button is released over it */
         return 0;
@@ -2488,6 +2631,7 @@ static LRESULT CALLBACK two_column_startmenu_proc(HWND hwnd, UINT msg, WPARAM wp
         int hit;
         POINT pt = { (short)LOWORD(lparam), (short)HIWORD(lparam) };
 
+        KillTimer(hwnd, TIMER_HOVER_SUBMENU);
         if (!g_startmenu_open) return 0;
         hit = panel_hit_test(pt.x, pt.y);
         if (hit >= 0)
@@ -2671,6 +2815,7 @@ void startmenu_view_hide(void)
     }
     if (g_startmenu_wnd && IsWindowVisible(g_startmenu_wnd))
     {
+        KillTimer(g_startmenu_wnd, TIMER_HOVER_SUBMENU);
         ShowWindow(g_startmenu_wnd, SW_HIDE);
     }
     g_startmenu_open = FALSE;

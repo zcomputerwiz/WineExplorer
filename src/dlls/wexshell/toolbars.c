@@ -155,6 +155,11 @@ BOOL toolbars_desktop_shown(void)
     return g_all_minimized;
 }
 
+void toolbars_clear_desktop_shown(void)
+{
+    g_all_minimized = FALSE;
+}
+
 void show_desktop_toggle(void)
 {
     MINIMIZE_ENUM_DATA data = {0};
