@@ -8807,7 +8807,8 @@ ok bxsrv23_cancel_pending_write_ends_flush
 # Always SIGCONT the user's wineserver even if a check below fails.
 BX23STOPPED=""
 bx23_cont() { [ -n "$BX23STOPPED" ] && kill -CONT "$BX23STOPPED" 2>/dev/null || true; BX23STOPPED=""; }
-trap bx23_cont EXIT
+# (before the section's own exit trap, with the section's status: without that trap the suite does not get its results)
+trap 'BX23RC=$?; set +e; bx23_cont; (exit $BX23RC); section_dump' EXIT
 el_up "$STD"
 bx23_stop()   # PID: stopped, and really so before the test goes on
 {
