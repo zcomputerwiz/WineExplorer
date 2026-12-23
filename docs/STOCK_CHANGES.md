@@ -11714,9 +11714,12 @@ Measured on Windows 10 with `scripts/probes/minimize-probe.c` (8fba9f89 and 6c1f
   - `EndDialog` of a dialog without an owner (`NtUserCallHwnd_ActivateOtherWindow`): no window is active, nothing is sent
     (`clear_active_window` in `input.c`).
   Before, Wine tried to activate the next window on the screen, whoever had it; that failed, and the thread had no active window.
-  The search is in the server (`NEXT_WINDOW_BACKGROUND`, `is_background_thread`); the protocol is unchanged.
+  The search is in the server (`NEXT_WINDOW_BACKGROUND`, `is_background_thread`), which also says in the reply of
+  `get_next_active_window` (`background`) that it searched for a background thread, so that both sides go by the same moment.
   Not measured on Windows: which of several windows is taken (Wine: the next one below, then from the top), a popup's owner (Wine
-  takes it when it is of the same thread), and a hidden window whose child has the focus (Wine leaves the focus there).
+  takes it when it is of the same thread), a hidden window whose child has the focus (Wine leaves the focus there), and attached
+  threads (`AttachThreadInput`, a child window of another thread): Wine takes only windows of the thread that destroys its window,
+  before it could be one of the other thread.
 - `activate_other_window`: when the foreground cannot be given to the next window, that window is activated, and none only when that
   fails too. The test was the wrong way round; it is now as in wine-6.0's `WINPOS_ActivateOtherWindow`.
 - Test: `user32:win` `test_background_thread_window`, five cases, 8 failures without the change.
