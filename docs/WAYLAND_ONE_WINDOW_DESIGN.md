@@ -158,7 +158,7 @@ the shell's memory or set a keyboard hook, as on XP.
 and the same with the variable on a backend that isn't headless (`run.sh` runs it, too). `tests/wex/run.sh`, shell keys: a second caller changes nothing,
 and after the first disconnects the next caller gets the keys. In the lab, three rounds each: a full-screen Windows program on either
 socket and a full-screen Linux program on `wayland-0` in front, and the shell killed with -9 and started again with a Linux program
-in front: Alt+Tab and the Windows key work. Not run: Win+L in a VM.
+in front: Alt+Tab and the Windows key work. Win+L in a VM: run 2026-12-22 on batch 1261's installed images (`shellkeys`, `waylandshellkeys`), passes.
 
 **Size:** wexcomp only, about 60 lines and the tests. No change to the protocol, Wine or the shell.
 
