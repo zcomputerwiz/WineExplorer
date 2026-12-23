@@ -666,6 +666,121 @@ DWORD WINAPI WexNetEnable( void )
     return params.err;
 }
 
+DWORD WINAPI WexNetList( WEX_NET_CONNECTION *list, DWORD max, DWORD *count )
+{
+    struct net_list_params params = {0};
+
+    if (count) *count = 0;
+    if (!list || !count) return ERROR_INVALID_PARAMETER;
+    if (!unix_ready) return ERROR_NOT_SUPPORTED;
+    params.buffer = (ULONG_PTR)list;
+    params.max = max;
+    WEXHOST_CALL( net_list, &params );
+    *count = params.count;
+    return params.err;
+}
+
+DWORD WINAPI WexNetGetDetails( const char *key, WEX_NET_DETAILS *details )
+{
+    struct net_get_details_params params = {0};
+
+    if (!key || !details) return ERROR_INVALID_PARAMETER;
+    if (!unix_ready) return ERROR_NOT_SUPPORTED;
+    lstrcpynA( params.key, key, sizeof(params.key) );
+    WEXHOST_CALL( net_get_details, &params );
+    if (!params.err) *details = params.details;
+    return params.err;
+}
+
+DWORD WINAPI WexNetGetIp( const char *key, WEX_NET_IP *ip )
+{
+    struct net_get_ip_params params = {0};
+
+    if (!key || !ip) return ERROR_INVALID_PARAMETER;
+    if (!unix_ready) return ERROR_NOT_SUPPORTED;
+    lstrcpynA( params.key, key, sizeof(params.key) );
+    WEXHOST_CALL( net_get_ip, &params );
+    if (!params.err) *ip = params.ip;
+    return params.err;
+}
+
+DWORD WINAPI WexNetSetIp( HWND owner, const char *key, const WEX_NET_IP *ip, DWORD which, char *message, DWORD message_size )
+{
+    struct net_set_ip_params params = {0};
+
+    if (message && message_size) message[0] = 0;
+    if (!key || !ip) return ERROR_INVALID_PARAMETER;
+    if (!unix_ready) return ERROR_NOT_SUPPORTED;
+    lstrcpynA( params.key, key, sizeof(params.key) );
+    params.ip = *ip;
+    params.which = which;
+    run_pumped( owner, unix_net_set_ip, &params );
+    if (message && message_size) lstrcpynA( message, params.message, message_size );
+    return params.err;
+}
+
+DWORD WINAPI WexNetAction( HWND owner, const char *key, DWORD action, DWORD *reason, char *message, DWORD message_size )
+{
+    struct net_action_params params = {0};
+
+    if (reason) *reason = WEX_NET_FAIL_OTHER;
+    if (message && message_size) message[0] = 0;
+    if (!key) return ERROR_INVALID_PARAMETER;
+    if (!unix_ready) return ERROR_NOT_SUPPORTED;
+    lstrcpynA( params.key, key, sizeof(params.key) );
+    params.action = action;
+    run_pumped( owner, unix_net_action, &params );
+    if (reason) *reason = params.reason;
+    if (message && message_size) lstrcpynA( message, params.message, message_size );
+    return params.err;
+}
+
+DWORD WINAPI WexNetRename( HWND owner, const char *key, const char *name, char *message, DWORD message_size )
+{
+    struct net_rename_params params = {0};
+
+    if (message && message_size) message[0] = 0;
+    if (!key || !name || !name[0]) return ERROR_INVALID_PARAMETER;
+    if (strlen( name ) >= sizeof(params.name)) return ERROR_FILENAME_EXCED_RANGE;
+    if (!unix_ready) return ERROR_NOT_SUPPORTED;
+    lstrcpynA( params.key, key, sizeof(params.key) );
+    strcpy( params.name, name );
+    run_pumped( owner, unix_net_rename, &params );
+    if (message && message_size) lstrcpynA( message, params.message, message_size );
+    return params.err;
+}
+
+DWORD WINAPI WexNetJoinWifi( HWND owner, const char *ssid, const char *passphrase, BOOL sae, DWORD *reason,
+                             char *message, DWORD message_size )
+{
+    struct net_join_wifi_params params = {0};
+    DWORD err;
+
+    if (reason) *reason = WEX_NET_FAIL_OTHER;
+    if (message && message_size) message[0] = 0;
+    if (!ssid || !ssid[0] || strlen( ssid ) >= sizeof(params.ssid)) return ERROR_INVALID_PARAMETER;
+    if (passphrase && strlen( passphrase ) >= sizeof(params.passphrase)) return ERROR_INVALID_PARAMETER;
+    if (!unix_ready) return ERROR_NOT_SUPPORTED;
+    strcpy( params.ssid, ssid );
+    if (passphrase) strcpy( params.passphrase, passphrase );
+    params.sae = sae;
+    run_pumped( owner, unix_net_join_wifi, &params );
+    if (reason) *reason = params.reason;
+    if (message && message_size) lstrcpynA( message, params.message, message_size );
+    err = params.err;
+    SecureZeroMemory( &params, sizeof(params) );
+    return err;
+}
+
+DWORD WINAPI WexDnsFlush( void )
+{
+    struct dns_flush_params params = {0};
+
+    if (!unix_ready) return ERROR_NOT_SUPPORTED;
+    WEXHOST_CALL( dns_flush, &params );
+    return params.err;
+}
+
 DWORD WINAPI WexTimedateGet( WEX_TIMEDATE *info )
 {
     struct timedate_get_params params;

@@ -78,6 +78,54 @@ static IExplorerBrowserEventsImpl *impl_from_IExplorerBrowserEvents(IExplorerBro
     return CONTAINING_RECORD(iface, IExplorerBrowserEventsImpl, IExplorerBrowserEvents_iface);
 }
 
+/* Network Connections beside its items: the shell's menu for this is one of files (New, Paste, Properties), of which nothing
+ * works here. FALSE: the pointer is at an item, which has a menu of its own. */
+static BOOL network_background_menu(explorer_info *info, LPARAM pos)
+{
+    HWND list = FindWindowExW(info->view_window, NULL, L"SysListView32", NULL);
+    HMENU menu;
+    UINT command;
+    POINT pt = { (short)LOWORD(pos), (short)HIWORD(pos) };
+
+    if (!list || SendMessageW(list, LVM_GETSELECTEDCOUNT, 0, 0)) return FALSE;
+    menu = CreatePopupMenu();
+    AppendMenuW(menu, MF_STRING, IDM_VIEW_REFRESH, L"R&efresh");
+    AppendMenuW(menu, MF_SEPARATOR, 0, NULL);
+    AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, L"&New Connection...");   /* no wizard: see StartNCW in netshell.dll */
+    if (pos == -1) GetCursorPos(&pt);
+    command = TrackPopupMenu(menu, TPM_RETURNCMD, pt.x, pt.y, 0, info->main_window, NULL);
+    DestroyMenu(menu);
+    if (command) browser_command(info, command);
+    return TRUE;
+}
+
+struct connection_order { IShellFolder *folder; int column; BOOL down; };
+
+static int CALLBACK compare_connections(LPARAM a, LPARAM b, LPARAM data)
+{
+    const struct connection_order *sort = (const struct connection_order *)data;
+    int order = (short)HRESULT_CODE(IShellFolder_CompareIDs(sort->folder, sort->column, (LPCITEMIDLIST)a, (LPCITEMIDLIST)b));
+
+    return sort->down ? -order : order;
+}
+
+/* A click on a column's title: the shell view sorts by a file's type, size and date, which connections do not have. */
+static void sort_connections(explorer_info *info, HWND list, int column)
+{
+    struct connection_order sort = { NULL, column };
+    IFolderView *view;
+
+    sort.down = info->network_sort == column + 1;
+    info->network_sort = sort.down ? 0 : column + 1;
+    if (FAILED(IExplorerBrowser_GetCurrentView(info->browser, &IID_IFolderView, (void **)&view))) return;
+    if (SUCCEEDED(IFolderView_GetFolder(view, &IID_IShellFolder, (void **)&sort.folder)))
+    {
+        SendMessageW(list, LVM_SORTITEMS, (WPARAM)&sort, (LPARAM)compare_connections);
+        IShellFolder_Release(sort.folder);
+    }
+    IFolderView_Release(view);
+}
+
 /* The shell view owns the list and consumes its notifications. Observe them
  * without changing how the view handles selection, enumeration or refresh. */
 static LRESULT CALLBACK view_notify_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam,
@@ -88,6 +136,7 @@ static LRESULT CALLBACK view_notify_proc(HWND hwnd, UINT msg, WPARAM wparam, LPA
     /* Group Policy "Remove the shortcut menu of folders": the view shows none, by the mouse or by the keyboard. It
      * is read when the menu is asked for, so that a refresh that applies the policy counts at once. */
     if (msg == WM_CONTEXTMENU && wex_shell_restricted(L"NoViewContextMenu")) return 0;
+    if (msg == WM_CONTEXTMENU && is_network_connections(info->pidl) && network_background_menu(info, lparam)) return 0;
     if (msg == WM_COMMAND)
     {
         LRESULT ret = DefSubclassProc(hwnd, msg, wparam, lparam);
@@ -107,6 +156,10 @@ static LRESULT CALLBACK view_notify_proc(HWND hwnd, UINT msg, WPARAM wparam, LPA
         case LVN_DELETEALLITEMS:
             browser_queue_update(info);
             break;
+        case LVN_COLUMNCLICK:
+            if (!is_network_connections(info->pidl)) break;
+            sort_connections(info, nm->hwndFrom, ((NMLISTVIEW *)nm)->iSubItem);
+            return 0;
         }
     }
     else if (msg == WM_NCDESTROY)
@@ -543,6 +596,35 @@ static IExplorerBrowserEvents *make_explorer_events(explorer_info *info)
     return &ret->IExplorerBrowserEvents_iface;
 }
 
+/* The folder a path names. Network Connections is in Control Panel, whose folder does not take names apart: given alone or
+ * with the way to it, as Windows XP writes it, its item is put behind Control Panel's, so that Up leads there. */
+static ITEMIDLIST *folder_from_path(const WCHAR *path)
+{
+    static const WCHAR name[] = NETWORK_CONNECTIONS_PATH;
+    size_t len = wcslen(path), name_len = ARRAY_SIZE(name) - 1;
+    ITEMIDLIST *item, *controls, *full = NULL;
+
+    if (path[0] != ':' || len < name_len || wcsicmp(path + len - name_len, name)) return ILCreateFromPathW(path);
+    if (!(item = ILCreateFromPathW(name))) return NULL;
+    if (SUCCEEDED(SHGetSpecialFolderLocation(NULL, CSIDL_CONTROLS, &controls)))
+    {
+        full = ILCombine(controls, item);
+        ILFree(controls);
+    }
+    ILFree(item);
+    return full;
+}
+
+BOOL is_network_connections(const ITEMIDLIST *pidl)
+{
+    static const GUID clsid = { 0x7007acc7, 0x3202, 0x11d1, { 0xaa, 0xd2, 0x00, 0x80, 0x5f, 0xc1, 0x27, 0x0e } };
+    const ITEMIDLIST *last = pidl ? ILFindLastID(pidl) : NULL;
+
+    /* an item of a class: a type, an unused byte and the CLSID */
+    return last && last->mkid.cb >= 4 + sizeof(clsid) && last->mkid.abID[0] == 0x1f &&
+           !memcmp((const BYTE *)last + 4, &clsid, sizeof(clsid));
+}
+
 static IShellFolder *get_starting_shell_folder(WCHAR *path)
 {
     IShellFolder* desktop,*folder;
@@ -554,8 +636,7 @@ static IShellFolder *get_starting_shell_folder(WCHAR *path)
     if (!path)
         return desktop;
 
-    hres = IShellFolder_ParseDisplayName(desktop, NULL, NULL, path, NULL, &root_pidl, NULL);
-    if(FAILED(hres))
+    if (!(root_pidl = folder_from_path(path)))
     {
         return desktop;
     }
@@ -623,7 +704,7 @@ static void make_explorer_window(parameters_struct *params)
 
     if (sw && path)
     {
-        if (!(pidl = ILCreateFromPathW(path)))
+        if (!(pidl = folder_from_path(path)))
         {
             ERR("Failed to create PIDL for %s.\n", debugstr_w(path));
             IShellWindows_Release(sw);

@@ -10,9 +10,13 @@
 #include <docobj.h>
 #include <shlguid.h>
 #include "nettray.h"
+#include "netcon.h"
 static const CLSID clsid_connection_tray =
     {0x7007accf,0x3202,0x11d1,{0xaa,0xd2,0x00,0x80,0x5f,0xc1,0x27,0x0e}};
-static LONG objects, locks, users, factory_refs;
+static const CLSID clsid_network_connections =
+    {0x7007acc7,0x3202,0x11d1,{0xaa,0xd2,0x00,0x80,0x5f,0xc1,0x27,0x0e}};
+LONG module_objects;   /* objects and threads of all of the module */
+static LONG locks, users, factory_refs;
 static DWORD service_thread;
 
 struct network_service
@@ -61,7 +65,7 @@ static ULONG WINAPI service_release(IOleCommandTarget *iface)
     {
         stop_service(service);
         free(service);
-        InterlockedDecrement(&objects);
+        InterlockedDecrement(&module_objects);
     }
     return refs;
 }
@@ -103,6 +107,7 @@ static const IOleCommandTargetVtbl service_vtbl =
     service_query, service_addref, service_release, service_status, service_exec
 };
 
+/* both classes have one of these: the tray's service object and the folder (netfolder.c) */
 static HRESULT WINAPI factory_query(IClassFactory *iface, REFIID iid, void **out)
 {
     if (!out) return E_POINTER;
@@ -124,7 +129,7 @@ static HRESULT WINAPI factory_create(IClassFactory *iface, IUnknown *outer, REFI
     if (!(service = calloc(1, sizeof(*service)))) return E_OUTOFMEMORY;
     service->IOleCommandTarget_iface.lpVtbl = &service_vtbl;
     service->refs = 1;
-    InterlockedIncrement(&objects);
+    InterlockedIncrement(&module_objects);
     hr = IOleCommandTarget_QueryInterface(&service->IOleCommandTarget_iface, iid, out);
     IOleCommandTarget_Release(&service->IOleCommandTarget_iface);
     return hr;
@@ -141,14 +146,27 @@ static const IClassFactoryVtbl factory_vtbl =
 };
 static IClassFactory factory = {&factory_vtbl};
 
+static HRESULT WINAPI folder_factory_create(IClassFactory *iface, IUnknown *outer, REFIID iid, void **out)
+{
+    if (!out) return E_POINTER;
+    *out = NULL;
+    return outer ? CLASS_E_NOAGGREGATION : netfolder_create(iid, out);
+}
+static const IClassFactoryVtbl folder_factory_vtbl =
+{
+    factory_query, factory_addref, factory_release, folder_factory_create, factory_lock
+};
+static IClassFactory folder_factory = {&folder_factory_vtbl};
+
 HRESULT WINAPI DllGetClassObject(REFCLSID clsid, REFIID iid, void **out)
 {
     if (!out) return E_POINTER;
     *out = NULL;
+    if (IsEqualGUID(clsid, &clsid_network_connections)) return IClassFactory_QueryInterface(&folder_factory, iid, out);
     if (!IsEqualGUID(clsid, &clsid_connection_tray)) return CLASS_E_CLASSNOTAVAILABLE;
     return IClassFactory_QueryInterface(&factory, iid, out);
 }
 HRESULT WINAPI DllCanUnloadNow(void)
 {
-    return objects || locks || factory_refs || users ? S_FALSE : S_OK;
+    return module_objects || locks || factory_refs || users ? S_FALSE : S_OK;
 }

@@ -35,60 +35,64 @@
 #include "resource.h"
 #include "wexnet.h"
 #include "wexwlan.h"
-#include "wlan_status.h"
-#include "net_props.h"
 #include "nettray.h"
 
 #include "module.h"
 #include "wexres.h"
+#include "netcon.h"
 
 WINE_DEFAULT_DEBUG_CHANNEL(explorer);
 
 #define WM_NETTRAY_NOTIFY  (WM_APP + 200)
-#define WM_NETTRAY_CHANGED (WM_APP + 201)
+/* WM_NETCON_CHANGED is WM_APP + 201 */
 #define WM_NETTRAY_STATE   (WM_APP + 202)
 #define IDT_NETTRAY_TIMER  101
-#define NETTRAY_CLASS_NAME L"Connections Tray"
+#define LIMITED_DELAY      10000   /* a connection may be limited for a moment while it comes up */
 
-#define IDM_NET_DISABLE          2001
+#define IDM_NET_SWITCH           2001
 #define IDM_NET_STATUS           2002
 #define IDM_NET_REPAIR           2003
 #define IDM_NET_VIEW_WIRELESS    2004
 #define IDM_NET_OPEN_CONNECTIONS 2005
 #define IDM_NET_PROPERTIES       2006
 
+/* one icon for each connection, as on Windows XP; the id of the icon is its place here, counted from 1 */
+struct tray_icon
+{
+    NETCON con;                 /* key empty: the place is free */
+    BOOL shown;
+    int picture;
+    HICON icon;
+    WCHAR tip[128];
+    struct net_counters last;
+    BOOL counted;
+    ULONGLONG limited_since;    /* 0: it is not limited */
+    BOOL told;                  /* the balloon was shown */
+};
+
 static HWND g_hwnd_nettray = NULL;
-static NOTIFYICONDATAW g_nid = {0};
-static NET_STATUS_INFO g_status;
-static int g_current_icon_id = 0;
-static BOOL g_tray_visible = FALSE;
-static ULONGLONG g_last_packets_sent = 0;
-static ULONGLONG g_last_packets_recv = 0;
-static BOOL g_activity_baseline;
-static WCHAR g_activity_device[128];
+static struct tray_icon g_icons[NETCON_MAX];
 static HANDLE g_refresh, g_stop, g_worker;
 static SRWLOCK g_snapshot_lock = SRWLOCK_INIT;
-static NET_STATUS_INFO g_snapshot;
+static NETCON g_snapshot[NETCON_MAX];
+static int g_snapshot_count;
 
 static DWORD WINAPI net_snapshot_thread(void *unused)
 {
+    static NETCON list[NETCON_MAX];
     HANDLE events[2] = {g_stop, g_refresh};
-    NET_STATUS_INFO status;
+    int count;
 
     while (WaitForMultipleObjects(2, events, FALSE, INFINITE) == WAIT_OBJECT_0 + 1)
     {
-        net_backend_get_status(&status);
+        count = netcon_list(list, ARRAY_SIZE(list));
         AcquireSRWLockExclusive(&g_snapshot_lock);
-        g_snapshot = status;
+        memcpy(g_snapshot, list, sizeof(list));
+        g_snapshot_count = count;
         ReleaseSRWLockExclusive(&g_snapshot_lock);
         PostMessageW(g_hwnd_nettray, WM_NETTRAY_STATE, 0, 0);
     }
     return 0;
-}
-
-static void refresh_tray(void)
-{
-    if (g_refresh) SetEvent(g_refresh);
 }
 
 static const WCHAR *get_signal_strength_str(int bars)
@@ -104,114 +108,207 @@ static const WCHAR *get_signal_strength_str(int bars)
     }
 }
 
-static int ethernet_activity_icon(const NET_STATUS_INFO *status)
+static void tray_message(DWORD message, struct tray_icon *icon, const WCHAR *balloon)
 {
-    BOOL valid = g_activity_baseline && !wcscmp(g_activity_device, status->active_device) &&
-                 status->packets_sent >= g_last_packets_sent &&
-                 status->packets_received >= g_last_packets_recv;
-    BOOL xmit = valid && status->packets_sent > g_last_packets_sent;
-    BOOL recv = valid && status->packets_received > g_last_packets_recv;
-    g_activity_baseline = TRUE;
-    lstrcpynW(g_activity_device, status->active_device, ARRAY_SIZE(g_activity_device));
-    g_last_packets_sent = status->packets_sent;
-    g_last_packets_recv = status->packets_received;
+    NOTIFYICONDATAW nid = { sizeof(nid) };
 
-    if (xmit && recv)
-        return IDI_NET_XMITRECV;
-    else if (xmit)
-        return IDI_NET_XMIT;
-    else if (recv)
-        return IDI_NET_RECV;
-    else
-        return IDI_NET_BLANK;
+    nid.hWnd = g_hwnd_nettray;
+    nid.uID = icon - g_icons + 1;
+    nid.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
+    nid.uCallbackMessage = WM_NETTRAY_NOTIFY;
+    nid.hIcon = icon->icon;
+    lstrcpynW(nid.szTip, icon->tip, ARRAY_SIZE(nid.szTip));
+    if (balloon)
+    {
+        nid.uFlags |= NIF_INFO;
+        nid.dwInfoFlags = NIIF_WARNING;
+        lstrcpynW(nid.szInfoTitle, icon->con.name, ARRAY_SIZE(nid.szInfoTitle));
+        lstrcpynW(nid.szInfo, balloon, ARRAY_SIZE(nid.szInfo));
+    }
+    Shell_NotifyIconW(message, &nid);
 }
 
-static void update_tray_icon_and_tooltip(HWND hwnd)
+static void hide_icon(struct tray_icon *icon)
 {
-    int new_icon_id = 0;
-    WCHAR new_tip[128] = {0};
-    BOOL should_show = net_backend_get_show_tray_icon();
+    if (icon->shown) tray_message(NIM_DELETE, icon, NULL);
+    if (icon->icon) DestroyIcon(icon->icon);
+    icon->icon = NULL;
+    icon->shown = FALSE;
+    icon->picture = 0;
+    icon->counted = FALSE;
+}
 
-    if (!g_status.has_adapter) should_show = FALSE;   /* nothing to monitor */
-    /* This timer reads traffic only; it never calls NetworkManager. */
-    if (should_show && g_status.is_connected)
-        SetTimer(hwnd, IDT_NETTRAY_TIMER, 2000, NULL);
-    else
-        KillTimer(hwnd, IDT_NETTRAY_TIMER);
+/* the lights of the two computers: packets sent and received since the last look */
+static int activity_picture(struct tray_icon *icon)
+{
+    struct net_counters now;
+    BOOL sent, received;
 
-    if (!should_show || !g_status.is_connected || g_status.conn_type == NET_TYPE_WIRELESS)
-        g_activity_baseline = FALSE;
+    if (!netcon_counters(&icon->con, &now)) return IDI_NET_BLANK;
+    sent = icon->counted && now.packets_sent > icon->last.packets_sent;
+    received = icon->counted && now.packets_received > icon->last.packets_received;
+    icon->last = now;
+    icon->counted = TRUE;
+    return sent && received ? IDI_NET_XMITRECV : sent ? IDI_NET_XMIT : received ? IDI_NET_RECV : IDI_NET_BLANK;
+}
 
-    if (!should_show)
+static void update_icon(struct tray_icon *icon)
+{
+    const NETCON *con = &icon->con;
+    BOOL adapter = con->type == WEX_NET_ETHERNET || con->type == WEX_NET_WIFI, connected = con->state == WEX_NET_STATE_CONNECTED;
+    BOOL notify = con->limited && netcon_get_option(con->key, NETCON_NOTIFY_LIMITED);
+    int picture, bars = signal_to_bars(con->signal);
+    WCHAR tip[300], speed[32];
+
+    if (!con->limited)
     {
-        if (g_tray_visible)
-        {
-            Shell_NotifyIconW(NIM_DELETE, &g_nid);
-            g_tray_visible = FALSE;
-            if (g_nid.hIcon)
-            {
-                DestroyIcon(g_nid.hIcon);
-                g_nid.hIcon = NULL;
-            }
-            g_current_icon_id = 0;
-        }
+        icon->limited_since = 0;
+        icon->told = FALSE;
+    }
+    else if (!icon->limited_since) icon->limited_since = GetTickCount64();
+
+    /* as on Windows XP a disabled connection has no icon, and a limited one is shown when it is to be told of */
+    if (con->state == WEX_NET_STATE_DISABLED ||
+        (!notify && (!netcon_get_option(con->key, NETCON_SHOW_ICON) || (!adapter && !connected))))
+    {
+        hide_icon(icon);
         return;
     }
 
-    if (!g_status.is_connected)
+    if (con->limited || con->state == WEX_NET_STATE_UNPLUGGED || con->state == WEX_NET_STATE_DISCONNECTED) picture = IDI_NET_DISCONNECT;
+    else if (con->type == WEX_NET_WIFI) picture = IDI_NET_SIG0 + bars;
+    else if (connected) picture = activity_picture(icon);
+    else picture = IDI_NET_BLANK;
+
+    if (con->type == WEX_NET_WIFI && connected)
+        swprintf(tip, ARRAY_SIZE(tip), L"%.40s (%s)\nSignal Strength: %s\nStatus: %s", con->name, con->ssid,
+                 get_signal_strength_str(bars), netcon_status_text(con));
+    else if (connected && con->speed_mbps)
     {
-        new_icon_id = IDI_NET_DISCONNECT;
-        if (g_status.conn_type == NET_TYPE_WIRELESS)
+        netcon_speed_text(con->speed_mbps, speed);
+        swprintf(tip, ARRAY_SIZE(tip), L"%.60s\nSpeed: %s\nStatus: %s", con->name, speed, netcon_status_text(con));
+    }
+    else if (con->type == WEX_NET_WIFI && con->state == WEX_NET_STATE_DISCONNECTED)
+        swprintf(tip, ARRAY_SIZE(tip), L"%.60s\nNot connected. Click here to view the available networks.", con->name);
+    else swprintf(tip, ARRAY_SIZE(tip), L"%.60s\nStatus: %s", con->name, netcon_status_text(con));
+    tip[ARRAY_SIZE(icon->tip) - 1] = 0;
+
+    if (!icon->shown || picture != icon->picture || wcscmp(tip, icon->tip))
+    {
+        HICON old = icon->icon;
+
+        icon->icon = CopyIcon(LoadIconW(WexResIconModule(), MAKEINTRESOURCEW(picture)));
+        icon->picture = picture;
+        lstrcpyW(icon->tip, tip);
+        tray_message(icon->shown ? NIM_MODIFY : NIM_ADD, icon, NULL);
+        icon->shown = TRUE;
+        if (old) DestroyIcon(old);
+    }
+    if (notify && !icon->told && GetTickCount64() - icon->limited_since >= LIMITED_DELAY)
+    {
+        icon->told = TRUE;
+        tray_message(NIM_MODIFY, icon, L"This connection has limited or no connectivity. You might not be able to reach the Internet or some network resources. For more information, click this message.");
+    }
+}
+
+static void update_icons(HWND hwnd)
+{
+    BOOL follow = FALSE;
+    unsigned int i;
+
+    for (i = 0; i < ARRAY_SIZE(g_icons); i++)
+    {
+        if (!g_icons[i].con.key[0]) continue;
+        update_icon(&g_icons[i]);
+        if (g_icons[i].shown && (g_icons[i].con.state == WEX_NET_STATE_CONNECTED || (g_icons[i].limited_since && !g_icons[i].told))) follow = TRUE;
+    }
+    /* This timer reads traffic only; it never calls NetworkManager. */
+    if (follow) SetTimer(hwnd, IDT_NETTRAY_TIMER, 2000, NULL);
+    else KillTimer(hwnd, IDT_NETTRAY_TIMER);
+}
+
+/* the connections as the worker read them: each keeps its place */
+static void take_snapshot(void)
+{
+    unsigned int i;
+    int j;
+
+    AcquireSRWLockShared(&g_snapshot_lock);
+    for (i = 0; i < ARRAY_SIZE(g_icons); i++)
+    {
+        if (!g_icons[i].con.key[0]) continue;
+        for (j = 0; j < g_snapshot_count; j++) if (!wcscmp(g_snapshot[j].key, g_icons[i].con.key)) break;
+        if (j < g_snapshot_count) continue;
+        hide_icon(&g_icons[i]);
+        memset(&g_icons[i], 0, sizeof(g_icons[i]));
+    }
+    for (j = 0; j < g_snapshot_count; j++)
+    {
+        struct tray_icon *free_place = NULL;
+
+        for (i = 0; i < ARRAY_SIZE(g_icons); i++)
         {
-            lstrcpyW(new_tip, L"Wireless Network Connection\nOne or more wireless networks are available.\nClick here to view.");
+            if (!wcscmp(g_snapshot[j].key, g_icons[i].con.key)) break;
+            if (!free_place && !g_icons[i].con.key[0]) free_place = &g_icons[i];
         }
-        else
-        {
-            lstrcpyW(new_tip, L"Local Area Connection\nA network cable is unplugged.");
-        }
+        if (i < ARRAY_SIZE(g_icons)) g_icons[i].con = g_snapshot[j];
+        else if (free_place) free_place->con = g_snapshot[j];
     }
-    else if (g_status.conn_type == NET_TYPE_WIRELESS)
-    {
-        int bars = max(0, min(5, g_status.signal_bars));
-        new_icon_id = IDI_NET_SIG0 + bars;
+    ReleaseSRWLockShared(&g_snapshot_lock);
+}
 
-        wsprintfW(new_tip, L"Wireless Network Connection (%s)\nSignal Strength: %s\nStatus: Connected",
-                  g_status.active_ssid[0] ? g_status.active_ssid : L"Connected",
-                  get_signal_strength_str(bars));
+static struct tray_icon *find_icon(UINT id)
+{
+    unsigned int i;
+
+    if (id >= 1 && id <= ARRAY_SIZE(g_icons) && g_icons[id - 1].con.key[0]) return &g_icons[id - 1];
+    for (i = 0; i < ARRAY_SIZE(g_icons); i++) if (g_icons[i].con.key[0]) return &g_icons[i];
+    return NULL;
+}
+
+static void show_menu(HWND hwnd, const NETCON *shown)
+{
+    NETCON con = *shown;   /* the icons can change while the menu is open */
+    BOOL on = netcon_is_on(&con);
+    HMENU menu = CreatePopupMenu();
+    UINT command;
+    POINT pt;
+
+    AppendMenuW(menu, netcon_can_switch(&con) ? MF_STRING : MF_STRING | MF_GRAYED, IDM_NET_SWITCH,
+                con.type == WEX_NET_VPN ? L"Disc&onnect" : on ? L"&Disable" : L"&Enable");
+    AppendMenuW(menu, MF_STRING, IDM_NET_STATUS, L"&Status");
+    AppendMenuW(menu, con.managed && con.has_profile ? MF_STRING : MF_STRING | MF_GRAYED, IDM_NET_REPAIR, L"Re&pair");
+    AppendMenuW(menu, MF_SEPARATOR, 0, NULL);
+    if (con.type == WEX_NET_WIFI)
+    {
+        AppendMenuW(menu, MF_STRING, IDM_NET_VIEW_WIRELESS, L"&View Available Wireless Networks");
+        AppendMenuW(menu, MF_SEPARATOR, 0, NULL);
     }
-    else
-    {
-        /* Ethernet: authentic Windows XP packet activity blinking */
-        new_icon_id = ethernet_activity_icon(&g_status);
+    AppendMenuW(menu, MF_STRING, IDM_NET_OPEN_CONNECTIONS, L"&Open Network Connections");
+    AppendMenuW(menu, MF_SEPARATOR, 0, NULL);
+    AppendMenuW(menu, MF_STRING, IDM_NET_PROPERTIES, L"P&roperties");
+    SetMenuDefaultItem(menu, IDM_NET_STATUS, FALSE);
 
-        if (g_status.speed_mbps)
-            wsprintfW(new_tip, L"Local Area Connection\nSpeed: %u Mbps\nStatus: Connected", g_status.speed_mbps);
-        else
-            lstrcpyW(new_tip, L"Local Area Connection\nStatus: Connected");
-    }
-
-    if (!g_tray_visible)
+    GetCursorPos(&pt);
+    SetForegroundWindow(hwnd);
+    command = TrackPopupMenu(menu, TPM_RIGHTBUTTON | TPM_RETURNCMD, pt.x, pt.y, 0, hwnd, NULL);
+    DestroyMenu(menu);
+    switch (command)
     {
-        g_current_icon_id = new_icon_id;
-        if (g_nid.hIcon) DestroyIcon(g_nid.hIcon);
-        g_nid.hIcon = CopyIcon(LoadIconW(WexResIconModule(), MAKEINTRESOURCEW(new_icon_id)));
-        lstrcpynW(g_nid.szTip, new_tip, 128);
-        Shell_NotifyIconW(NIM_ADD, &g_nid);
-        g_tray_visible = TRUE;
-    }
-    else if (new_icon_id != g_current_icon_id || wcscmp(new_tip, g_nid.szTip) != 0)
-    {
-        g_current_icon_id = new_icon_id;
-        if (g_nid.hIcon) DestroyIcon(g_nid.hIcon);
-        g_nid.hIcon = CopyIcon(LoadIconW(WexResIconModule(), MAKEINTRESOURCEW(new_icon_id)));
-        lstrcpynW(g_nid.szTip, new_tip, 128);
-
-        Shell_NotifyIconW(NIM_MODIFY, &g_nid);
+    /* in a process of its own: it waits for polkit and NetworkManager, the shell does not */
+    case IDM_NET_SWITCH:           netcon_open(NULL, on ? L"disable" : L"enable", con.key); break;
+    case IDM_NET_STATUS:           netcon_open(NULL, L"status", con.key); break;
+    case IDM_NET_REPAIR:           netcon_open(NULL, L"repair", con.key); break;
+    case IDM_NET_PROPERTIES:       netcon_open(NULL, L"properties", con.key); break;
+    case IDM_NET_VIEW_WIRELESS:    wlan_dialog_show(hwnd); break;
+    case IDM_NET_OPEN_CONNECTIONS: ShellExecuteW(NULL, L"open", L"control.exe", L"ncpa.cpl", NULL, SW_SHOWNORMAL); break;
     }
 }
 
 static LRESULT CALLBACK NetTrayWndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
 {
+    unsigned int i;
+
     switch (msg)
     {
     case WM_CREATE:
@@ -225,16 +322,8 @@ static LRESULT CALLBACK NetTrayWndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARA
         if (!g_worker) goto create_failed;
         /* Subscribe first. A change during the snapshot leaves the auto-reset
          * refresh event signaled for another pass through the worker. */
-        if (WexHostSubscribe(hwnd, WM_NETTRAY_CHANGED, WEX_HOST_CHANGE_NETWORK)) goto create_failed;
-
-        memset(&g_nid, 0, sizeof(g_nid));
-        g_nid.cbSize = sizeof(g_nid);
-        g_nid.hWnd = hwnd;
-        g_nid.uID = 1;
-        g_nid.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
-        g_nid.uCallbackMessage = WM_NETTRAY_NOTIFY;
-
-        refresh_tray();
+        if (WexHostSubscribe(hwnd, WM_NETCON_CHANGED, WEX_HOST_CHANGE_NETWORK)) goto create_failed;
+        SetEvent(g_refresh);
         return 0;
 create_failed:
         if (g_stop) SetEvent(g_stop);
@@ -246,114 +335,47 @@ create_failed:
         return -1;
     }
 
-    case WM_NETTRAY_CHANGED:
-        refresh_tray();
+    /* NetworkManager told of a change, or a dialog changed a name or an option (netcon_changed) */
+    case WM_NETCON_CHANGED:
+        SetEvent(g_refresh);
         return 0;
 
     case WM_NETTRAY_STATE:
-        AcquireSRWLockShared(&g_snapshot_lock);
-        g_status = g_snapshot;
-        ReleaseSRWLockShared(&g_snapshot_lock);
-        update_tray_icon_and_tooltip(hwnd);
+        take_snapshot();
+        update_icons(hwnd);
         return 0;
 
     case WM_TIMER:
-        if (wparam == IDT_NETTRAY_TIMER)
-        {
-            net_backend_get_traffic(&g_status);
-            update_tray_icon_and_tooltip(hwnd);
-        }
+        if (wparam == IDT_NETTRAY_TIMER) update_icons(hwnd);
         return 0;
 
     case WM_NETTRAY_NOTIFY:
     {
+        const struct tray_icon *icon = find_icon(wparam);
+
+        if (!icon) return 0;
         switch (LOWORD(lparam))
         {
-        case WM_LBUTTONUP:
         case NIN_BALLOONUSERCLICK:
+            netcon_open(NULL, L"status", icon->con.key);
+            break;
+
+        case WM_LBUTTONUP:
             /* Single click: wireless opens available networks list */
-            if (g_status.conn_type == NET_TYPE_WIRELESS)
-            {
-                wlan_dialog_show(hwnd);
-                update_tray_icon_and_tooltip(hwnd);
-            }
+            if (icon->con.type == WEX_NET_WIFI) wlan_dialog_show(hwnd);
             break;
 
         case WM_LBUTTONDBLCLK:
-            /* Double click: open Connection Status */
-            wlan_status_show(hwnd);
-            update_tray_icon_and_tooltip(hwnd);
+            if (icon->con.type != WEX_NET_WIFI) netcon_open(NULL, L"status", icon->con.key);
             break;
 
         case WM_RBUTTONUP:
         case WM_CONTEXTMENU:
-        {
-            HMENU hMenu = CreatePopupMenu();
-            POINT pt;
-
-            AppendMenuW(hMenu, MF_STRING, IDM_NET_DISABLE, L"&Disable");
-            AppendMenuW(hMenu, MF_STRING, IDM_NET_STATUS, L"&Status");
-            AppendMenuW(hMenu, MF_STRING, IDM_NET_REPAIR, L"Re&pair");
-            AppendMenuW(hMenu, MF_SEPARATOR, 0, NULL);
-            if (g_status.conn_type == NET_TYPE_WIRELESS)
-            {
-                AppendMenuW(hMenu, MF_STRING, IDM_NET_VIEW_WIRELESS, L"&View Available Wireless Networks");
-                AppendMenuW(hMenu, MF_SEPARATOR, 0, NULL);
-            }
-            AppendMenuW(hMenu, MF_STRING, IDM_NET_OPEN_CONNECTIONS, L"&Open Network Connections");
-            AppendMenuW(hMenu, MF_SEPARATOR, 0, NULL);
-            AppendMenuW(hMenu, MF_STRING, IDM_NET_PROPERTIES, L"P&roperties");
-
-            /* Default double-click action is Status */
-            SetMenuDefaultItem(hMenu, IDM_NET_STATUS, FALSE);
-
-            GetCursorPos(&pt);
-            SetForegroundWindow(hwnd);
-            TrackPopupMenu(hMenu, TPM_RIGHTBUTTON, pt.x, pt.y, 0, hwnd, NULL);
-            DestroyMenu(hMenu);
+            show_menu(hwnd, &icon->con);
             break;
-        }
         }
         return 0;
     }
-
-    case WM_COMMAND:
-        switch (LOWORD(wparam))
-        {
-        case IDM_NET_DISABLE:
-            net_backend_set_enabled(FALSE);
-            update_tray_icon_and_tooltip(hwnd);
-            break;
-
-        case IDM_NET_STATUS:
-            wlan_status_show(hwnd);
-            update_tray_icon_and_tooltip(hwnd);
-            break;
-
-        case IDM_NET_REPAIR:
-            SetCursor(LoadCursorW(NULL, (const WCHAR *)IDC_WAIT));
-            net_backend_repair();
-            SetCursor(LoadCursorW(NULL, (const WCHAR *)IDC_ARROW));
-            update_tray_icon_and_tooltip(hwnd);
-            MessageBoxW(hwnd, L"Windows has finished repairing the connection.",
-                        L"Repair", MB_OK | MB_ICONINFORMATION);
-            break;
-
-        case IDM_NET_VIEW_WIRELESS:
-            wlan_dialog_show(hwnd);
-            update_tray_icon_and_tooltip(hwnd);
-            break;
-
-        case IDM_NET_OPEN_CONNECTIONS:
-            ShellExecuteW(NULL, L"open", L"control.exe", L"ncpa.cpl", NULL, SW_SHOWNORMAL);
-            break;
-
-        case IDM_NET_PROPERTIES:
-            net_props_show(hwnd);
-            update_tray_icon_and_tooltip(hwnd);
-            break;
-        }
-        return 0;
 
     case WM_DESTROY:
         WexHostUnsubscribe(hwnd);
@@ -364,16 +386,8 @@ create_failed:
         CloseHandle(g_refresh);
         g_worker = g_stop = g_refresh = NULL;
         KillTimer(hwnd, IDT_NETTRAY_TIMER);
-        if (g_tray_visible)
-        {
-            Shell_NotifyIconW(NIM_DELETE, &g_nid);
-            g_tray_visible = FALSE;
-        }
-        if (g_nid.hIcon)
-        {
-            DestroyIcon(g_nid.hIcon);
-            g_nid.hIcon = NULL;
-        }
+        for (i = 0; i < ARRAY_SIZE(g_icons); i++) hide_icon(&g_icons[i]);
+        memset(g_icons, 0, sizeof(g_icons));
         return 0;
     }
 
@@ -409,22 +423,5 @@ void nettray_shutdown(void)
         DestroyWindow(g_hwnd_nettray);
         g_hwnd_nettray = NULL;
         UnregisterClassW(NETTRAY_CLASS_NAME, netshell_module());
-    }
-}
-
-void nettray_update(void)
-{
-    if (g_hwnd_nettray)
-    {
-        refresh_tray();
-        update_tray_icon_and_tooltip(g_hwnd_nettray);
-    }
-}
-
-void nettray_update_visibility(void)
-{
-    if (g_hwnd_nettray)
-    {
-        update_tray_icon_and_tooltip(g_hwnd_nettray);
     }
 }

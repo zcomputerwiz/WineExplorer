@@ -32,304 +32,302 @@
 #include "wine/debug.h"
 #include "resource.h"
 #include "wexnet.h"
-#include "nettray.h"
 #include "net_props.h"
 
 #include "module.h"
 #include "wexres.h"
+#include "netcon.h"
 
 WINE_DEFAULT_DEBUG_CHANNEL(explorer);
 
-static int g_current_prop_tab = 0;
-static NET_STATUS_INFO g_prop_status;
+/* the items of the list, as Windows XP orders them */
+enum item { ITEM_CLIENT, ITEM_SERVER, ITEM_IP4, ITEM_IP6, ITEM_COUNT };
 
-/* Only components the host really has are listed: IPv4 always, IPv6 when the kernel exposes it. */
-static const WCHAR *comp_names[2];
-static int comp_count;
-
-static void init_components(void)
+struct props
 {
-    comp_count = 0;
-    comp_names[comp_count++] = L"Internet Protocol (TCP/IP)";
-    if (GetFileAttributesA("/proc/net/if_inet6") != INVALID_FILE_ATTRIBUTES)
-        comp_names[comp_count++] = L"Internet Protocol Version 6 (TCP/IPv6)";
+    NETCON con;
+    WEX_NET_IP ip, old;      /* what the dialogs changed, and what NetworkManager has */
+    BOOL has_ip;
+    DWORD before4, before6;  /* the methods a check mark brings back (0: WEX_NET_IP_AUTO) */
+    int items[ITEM_COUNT];   /* the item of each line, IPv6 is missing when the kernel has none */
+    int count;
+    BOOL ready;              /* the list is filled: a changed check mark is the user's */
+};
+
+static const WCHAR *item_name(int item)
+{
+    switch (item)
+    {
+    case ITEM_CLIENT: return L"Client for Microsoft Networks";
+    case ITEM_SERVER: return L"File and Printer Sharing for Microsoft Networks";
+    case ITEM_IP4:    return L"Internet Protocol (TCP/IP)";
+    default:          return L"Internet Protocol Version 6 (TCP/IPv6)";
+    }
 }
 
-static const WCHAR *get_component_desc(int index)
+/* The first two are Samba, a service of the whole computer and not of one connection: they have no check box, and their
+ * description says what is there. */
+static const WCHAR *item_description(const struct props *p, int item)
 {
-    switch (index)
+    switch (item)
     {
-    case 0:
+    case ITEM_CLIENT:
+        return GetFileAttributesA("/usr/bin/smbclient") != INVALID_FILE_ATTRIBUTES ?
+               L"Allows your computer to access resources on a Microsoft network. Samba's client is installed." :
+               L"Allows your computer to access resources on a Microsoft network. Samba's client is not installed.";
+    case ITEM_SERVER:
+        if (GetFileAttributesA("/run/samba/smbd.pid") != INVALID_FILE_ATTRIBUTES)
+            return L"Allows other computers to access resources on your computer using a Microsoft network. Samba's server is running, for all connections.";
+        return GetFileAttributesA("/usr/sbin/smbd") != INVALID_FILE_ATTRIBUTES ?
+               L"Allows other computers to access resources on your computer using a Microsoft network. Samba's server is not running." :
+               L"Allows other computers to access resources on your computer using a Microsoft network. Samba's server is not installed.";
+    case ITEM_IP4:
+        if (!p->has_ip) return p->con.type == WEX_NET_WIFI ?
+            L"Transmission Control Protocol/Internet Protocol. Its settings belong to the wireless network: connect to one to change them." :
+            L"Transmission Control Protocol/Internet Protocol. NetworkManager has no settings for this connection.";
         return L"Transmission Control Protocol/Internet Protocol. The default wide area network protocol that provides communication across diverse interconnected networks.";
-    case 1:
-        return L"Version 6 of the Internet Protocol (IPv6), provided by the host operating system.";
     default:
-        return L"";
+        return L"TCP/IP version 6. The latest version of the Internet protocol, which provides communication across diverse interconnected networks.";
     }
 }
 
-static void set_listview_check(HWND hList, int item, BOOL check)
+/* Can the protocol be turned on and off, and does it have settings to show? Shared and link-local connections are left alone. */
+static BOOL can_change(const struct props *p, int item)
 {
-    LVITEMW lvi;
-    memset(&lvi, 0, sizeof(lvi));
-    lvi.state = INDEXTOSTATEIMAGEMASK(check ? 2 : 1);
-    lvi.stateMask = LVIS_STATEIMAGEMASK;
-    SendMessageW(hList, LVM_SETITEMSTATE, (WPARAM)item, (LPARAM)&lvi);
+    if (!p->has_ip) return FALSE;
+    if (item == ITEM_IP4) return p->old.method != WEX_NET_IP_OTHER;
+    return item == ITEM_IP6 && p->old.method6 != WEX_NET_IP_OTHER;
 }
 
-static void set_listview_item_selected(HWND hList, int item)
+static int selected_item(HWND hwnd, const struct props *p)
 {
-    LVITEMW lvi;
-    memset(&lvi, 0, sizeof(lvi));
-    lvi.state = LVIS_SELECTED | LVIS_FOCUSED;
-    lvi.stateMask = LVIS_SELECTED | LVIS_FOCUSED;
-    SendMessageW(hList, LVM_SETITEMSTATE, (WPARAM)item, (LPARAM)&lvi);
+    int line = SendDlgItemMessageW(hwnd, IDC_NETPROP_COMPLIST, LVM_GETNEXTITEM, -1, LVNI_SELECTED);
+
+    return line >= 0 && line < p->count ? p->items[line] : -1;
 }
 
-static void update_prop_tab_visibility(HWND hwnd, int tab)
+static void show_check(HWND list, int line, const struct props *p)
 {
-    BOOL is_general = (tab == 0);
+    BOOL on = p->items[line] == ITEM_IP4 ? p->ip.method != WEX_NET_IP_DISABLED : p->ip.method6 != WEX_NET_IP_DISABLED;
+    LVITEMW item = { .stateMask = LVIS_STATEIMAGEMASK };
 
-    /* General Tab controls */
-    int general_ids[] = {
-        IDC_NETPROP_ADAPTER_ICO, IDC_NETPROP_ADAPTER_NAME, IDC_NETPROP_CONFIGURE,
+    /* state image 0: no box */
+    item.state = can_change(p, p->items[line]) ? INDEXTOSTATEIMAGEMASK(on ? 2 : 1) : 0;
+    SendMessageW(list, LVM_SETITEMSTATE, line, (LPARAM)&item);
+}
+
+static void update_buttons(HWND hwnd, const struct props *p)
+{
+    int item = selected_item(hwnd, p);
+    BOOL on = item == ITEM_IP4 ? p->ip.method != WEX_NET_IP_DISABLED : p->ip.method6 != WEX_NET_IP_DISABLED;
+
+    SetDlgItemTextW(hwnd, IDC_NETPROP_DESC, item >= 0 ? item_description(p, item) : L"");
+    EnableWindow(GetDlgItem(hwnd, IDC_NETPROP_PROPERTIES), item >= 0 && can_change(p, item) && on);
+}
+
+static void show_tab(HWND hwnd, int tab)
+{
+    static const int general_ids[] =
+    {
+        IDC_NETPROP_LBL_USING, IDC_NETPROP_ADAPTER_ICO, IDC_NETPROP_ADAPTER_NAME, IDC_NETPROP_CONFIGURE, IDC_NETPROP_LBL_ITEMS,
         IDC_NETPROP_COMPLIST, IDC_NETPROP_INSTALL, IDC_NETPROP_UNINSTALL, IDC_NETPROP_PROPERTIES,
-        IDC_NETPROP_DESCGROUP, IDC_NETPROP_DESC, IDC_NETPROP_SHOWICON, IDC_NETPROP_NOTIFY, 0
+        IDC_NETPROP_DESCGROUP, IDC_NETPROP_DESC, IDC_NETPROP_SHOWICON, IDC_NETPROP_NOTIFY
     };
-
-    /* Advanced Tab controls */
-    int advanced_ids[] = {
+    static const int advanced_ids[] =
+    {
         IDC_NETPROP_FW_GROUP, IDC_NETPROP_FIREWALL, IDC_NETPROP_FW_LINK,
-        IDC_NETPROP_ICS_GROUP, IDC_NETPROP_ICS_SHARE, IDC_NETPROP_ICS_BEACON, IDC_NETPROP_SETTINGS, 0
+        IDC_NETPROP_ICS_GROUP, IDC_NETPROP_ICS_SHARE, IDC_NETPROP_ICS_BEACON, IDC_NETPROP_SETTINGS
     };
+    unsigned int i;
 
-    int i = 0;
-    while (general_ids[i])
-    {
-        HWND hCtrl = GetDlgItem(hwnd, general_ids[i]);
-        if (hCtrl) ShowWindow(hCtrl, is_general ? SW_SHOW : SW_HIDE);
-        i++;
-    }
-
-    i = 0;
-    while (advanced_ids[i])
-    {
-        HWND hCtrl = GetDlgItem(hwnd, advanced_ids[i]);
-        if (hCtrl) ShowWindow(hCtrl, is_general ? SW_HIDE : SW_SHOW);
-        i++;
-    }
-
+    for (i = 0; i < ARRAY_SIZE(general_ids); i++) ShowWindow(GetDlgItem(hwnd, general_ids[i]), tab ? SW_HIDE : SW_SHOW);
+    for (i = 0; i < ARRAY_SIZE(advanced_ids); i++) ShowWindow(GetDlgItem(hwnd, advanced_ids[i]), tab ? SW_SHOW : SW_HIDE);
     InvalidateRect(hwnd, NULL, TRUE);
 }
 
-static INT_PTR CALLBACK LanPropertiesDlgProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
+static void init_dialog(HWND hwnd, struct props *p)
 {
+    HWND tab = GetDlgItem(hwnd, IDC_NETPROP_TAB), list = GetDlgItem(hwnd, IDC_NETPROP_COMPLIST);
+    BOOL wifi = p->con.type == WEX_NET_WIFI;
+    HICON icon = LoadIconW(WexResIconModule(), MAKEINTRESOURCEW(wifi ? IDI_NET_WIRELESS : IDI_NET_LAN));
+    static const int icons[] = { IDI_NET_CLIENT, IDI_NET_SERVICE, IDI_NET_PROTOCOL };
+    LVCOLUMNW column = { LVCF_WIDTH };
+    TCITEMW page = { TCIF_TEXT };
+    HIMAGELIST images;
+    WCHAR text[200];
+    RECT rect;
+    int i;
+
+    swprintf(text, ARRAY_SIZE(text), L"%s Properties", p->con.name);
+    SetWindowTextW(hwnd, text);
+    SendMessageW(hwnd, WM_SETICON, ICON_BIG, (LPARAM)icon);
+    SendMessageW(hwnd, WM_SETICON, ICON_SMALL, (LPARAM)icon);
+    SendDlgItemMessageW(hwnd, IDC_NETPROP_ADAPTER_ICO, STM_SETICON,
+                        (WPARAM)LoadIconW(WexResIconModule(), MAKEINTRESOURCEW(IDI_NET_ADAPTER)), 0);
+    SetDlgItemTextW(hwnd, IDC_NETPROP_ADAPTER_NAME, p->con.device);
+    page.pszText = (WCHAR *)L"General";
+    SendMessageW(tab, TCM_INSERTITEMW, 0, (LPARAM)&page);
+    page.pszText = (WCHAR *)L"Advanced";
+    SendMessageW(tab, TCM_INSERTITEMW, 1, (LPARAM)&page);
+
+    SendMessageW(list, LVM_SETEXTENDEDLISTVIEWSTYLE, 0, LVS_EX_CHECKBOXES | LVS_EX_FULLROWSELECT);
+    images = ImageList_Create(16, 16, ILC_COLOR32 | ILC_MASK, ARRAY_SIZE(icons), 1);
+    for (i = 0; i < (int)ARRAY_SIZE(icons); i++)
+        ImageList_AddIcon(images, LoadIconW(WexResIconModule(), MAKEINTRESOURCEW(icons[i])));
+    SendMessageW(list, LVM_SETIMAGELIST, LVSIL_SMALL, (LPARAM)images);
+    GetClientRect(list, &rect);
+    column.cx = rect.right - GetSystemMetrics(SM_CXVSCROLL) - 4;
+    SendMessageW(list, LVM_INSERTCOLUMNW, 0, (LPARAM)&column);
+
+    for (i = 0; i < ITEM_COUNT; i++)
+    {
+        LVITEMW item = { LVIF_TEXT | LVIF_IMAGE };
+
+        if (i == ITEM_IP6 && GetFileAttributesA("/proc/net/if_inet6") == INVALID_FILE_ATTRIBUTES) continue;
+        item.iItem = p->count;
+        item.iImage = min(i, ITEM_IP4);
+        item.pszText = (WCHAR *)item_name(i);
+        SendMessageW(list, LVM_INSERTITEMW, 0, (LPARAM)&item);
+        p->items[p->count] = i;
+        show_check(list, p->count++, p);
+    }
+    p->ready = TRUE;
+    {
+        LVITEMW item = { .state = LVIS_SELECTED | LVIS_FOCUSED, .stateMask = LVIS_SELECTED | LVIS_FOCUSED };
+
+        SendMessageW(list, LVM_SETITEMSTATE, ITEM_IP4, (LPARAM)&item);
+        SendMessageW(list, LVM_ENSUREVISIBLE, ITEM_IP4, FALSE);
+    }
+
+    CheckDlgButton(hwnd, IDC_NETPROP_SHOWICON, netcon_get_option(p->con.key, NETCON_SHOW_ICON) ? BST_CHECKED : BST_UNCHECKED);
+    CheckDlgButton(hwnd, IDC_NETPROP_NOTIFY, netcon_get_option(p->con.key, NETCON_NOTIFY_LIMITED) ? BST_CHECKED : BST_UNCHECKED);
+    show_tab(hwnd, 0);
+    update_buttons(hwnd, p);
+}
+
+/* OK: FALSE when NetworkManager refused, the dialog stays open then */
+static BOOL apply(HWND hwnd, struct props *p)
+{
+    char key[64], message[512];
+    WCHAR why[700], text[900];
+    DWORD which = 0, err;
+    WEX_NET_IP old = p->old;
+
+    /* the IPv4 half ends where the IPv6 one begins, apart from the two methods */
+    if (p->ip.method != old.method || strcmp(p->ip.addresses, old.addresses) || strcmp(p->ip.gateways, old.gateways) ||
+        strcmp(p->ip.dns, old.dns) || strcmp(p->ip.search, old.search)) which |= WEX_NET_SET_IP4;
+    if (p->ip.method6 != old.method6 || strcmp(p->ip.addresses6, old.addresses6) || strcmp(p->ip.gateway6, old.gateway6) ||
+        strcmp(p->ip.dns6, old.dns6)) which |= WEX_NET_SET_IP6;
+    if (p->has_ip && which)
+    {
+        HCURSOR cursor = SetCursor(LoadCursorW(NULL, (const WCHAR *)IDC_WAIT));
+
+        netcon_key(&p->con, key);
+        err = WexNetSetIp(hwnd, key, &p->ip, which, message, sizeof(message));
+        SetCursor(cursor);
+        if (err)
+        {
+            netcon_error_text(err, 0, message, why, ARRAY_SIZE(why));
+            swprintf(text, ARRAY_SIZE(text), L"The settings of %s could not be changed.\n\n%s", p->con.name, why);
+            MessageBoxW(hwnd, text, L"Network Connections", MB_OK | MB_ICONERROR);
+            return FALSE;
+        }
+    }
+    netcon_set_option(p->con.key, NETCON_SHOW_ICON, IsDlgButtonChecked(hwnd, IDC_NETPROP_SHOWICON) == BST_CHECKED);
+    netcon_set_option(p->con.key, NETCON_NOTIFY_LIMITED, IsDlgButtonChecked(hwnd, IDC_NETPROP_NOTIFY) == BST_CHECKED);
+    netcon_changed();
+    return TRUE;
+}
+
+/* a check mark was changed: the protocol is turned on or off with OK */
+static void switch_protocol(struct props *p, int item, BOOL on)
+{
+    DWORD *method = item == ITEM_IP4 ? &p->ip.method : &p->ip.method6, *before = item == ITEM_IP4 ? &p->before4 : &p->before6;
+
+    if (on) *method = *before;   /* what it was when it was turned off here, else automatic */
+    else if (*method != WEX_NET_IP_DISABLED)
+    {
+        *before = *method;
+        *method = WEX_NET_IP_DISABLED;
+    }
+}
+
+static INT_PTR CALLBACK properties_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
+{
+    struct props *p = (struct props *)GetWindowLongPtrW(hwnd, DWLP_USER);
+
     switch (msg)
     {
     case WM_INITDIALOG:
-    {
-        HINSTANCE hInst = netshell_module();
-        HWND hTab = GetDlgItem(hwnd, IDC_NETPROP_TAB);
-        HWND hList = GetDlgItem(hwnd, IDC_NETPROP_COMPLIST);
-        TCITEMW ti = {0};
-        HICON hIconWin, hIconAdapter, hIconProtocol;
-        HIMAGELIST himl;
-        LVCOLUMNW col = {0};
-        LVITEMW item = {0};
-        RECT rcList;
-        BOOL show_icon;
-        int i;
-        init_components();
-
-        /* Set Dialog Window Icon (network cable/NIC) */
-        hIconWin = LoadIconW(WexResModule(), MAKEINTRESOURCEW(IDI_NET_LAN));
-        SendMessageW(hwnd, WM_SETICON, ICON_BIG, (LPARAM)hIconWin);
-        SendMessageW(hwnd, WM_SETICON, ICON_SMALL, (LPARAM)hIconWin);
-
-        /* Set Adapter Icon */
-        hIconAdapter = LoadIconW(WexResModule(), MAKEINTRESOURCEW(IDI_NET_ADAPTER));
-        SendDlgItemMessageW(hwnd, IDC_NETPROP_ADAPTER_ICO, STM_SETICON, (WPARAM)hIconAdapter, 0);
-
-        /* Query Adapter Status and Name */
-        net_backend_get_status(&g_prop_status);
-        SetDlgItemTextW(hwnd, IDC_NETPROP_ADAPTER_NAME,
-                        g_prop_status.adapter_name);
-
-        /* Initialize Tabs */
-        ti.mask = TCIF_TEXT;
-        ti.pszText = (LPWSTR)L"General";
-        TabCtrl_InsertItemW(hTab, 0, &ti);
-
-        ti.pszText = (LPWSTR)L"Advanced";
-        TabCtrl_InsertItemW(hTab, 1, &ti);
-
-        /* Initialize Component ListView */
-        SendMessageW(hList, LVM_SETEXTENDEDLISTVIEWSTYLE, 0,
-                     (LPARAM)(LVS_EX_CHECKBOXES | LVS_EX_FULLROWSELECT | LVS_EX_SUBITEMIMAGES));
-
-        himl = ImageList_Create(16, 16, ILC_COLOR32 | ILC_MASK, 1, 1);
-        hIconProtocol = LoadIconW(WexResModule(), MAKEINTRESOURCEW(IDI_NET_PROTOCOL));
-        ImageList_AddIcon(himl, hIconProtocol);
-        SendMessageW(hList, LVM_SETIMAGELIST, (WPARAM)LVSIL_SMALL, (LPARAM)himl);
-
-        GetClientRect(hList, &rcList);
-        col.mask = LVCF_WIDTH;
-        col.cx = rcList.right - GetSystemMetrics(SM_CXVSCROLL) - 4;
-        SendMessageW(hList, LVM_INSERTCOLUMNW, 0, (LPARAM)&col);
-
-        /* Insert Network Components */
-
-        for (i = 0; i < comp_count; i++)
-        {
-            memset(&item, 0, sizeof(item));
-            item.mask = LVIF_TEXT | LVIF_IMAGE;
-            item.iItem = i;
-            item.pszText = (LPWSTR)comp_names[i];
-            item.iImage = 0;
-            SendMessageW(hList, LVM_INSERTITEMW, 0, (LPARAM)&item);
-            set_listview_check(hList, i, TRUE);
-        }
-
-        /* Select first item */
-        set_listview_item_selected(hList, 0);
-        SetDlgItemTextW(hwnd, IDC_NETPROP_DESC, get_component_desc(0));
-
-        /* Initialize Show Icon Checkbox from registry */
-        show_icon = net_backend_get_show_tray_icon();
-        CheckDlgButton(hwnd, IDC_NETPROP_SHOWICON, show_icon ? BST_CHECKED : BST_UNCHECKED);
-        CheckDlgButton(hwnd, IDC_NETPROP_NOTIFY, BST_CHECKED);  /* ponytail: not persisted or acted on yet */
-
-        /* Firewall / connection sharing are Windows services; the host handles them, so show them inert */
-        {
-            static const int inert[] = { IDC_NETPROP_FIREWALL, IDC_NETPROP_ICS_SHARE, IDC_NETPROP_ICS_BEACON,
-                                         IDC_NETPROP_FW_LINK, IDC_NETPROP_SETTINGS };
-            for (i = 0; i < (int)ARRAY_SIZE(inert); i++)
-            {
-                EnableWindow(GetDlgItem(hwnd, inert[i]), FALSE);
-                if (i < 3) CheckDlgButton(hwnd, inert[i], BST_UNCHECKED);
-            }
-        }
-
-        g_current_prop_tab = 0;
-        update_prop_tab_visibility(hwnd, 0);
-
+        SetWindowLongPtrW(hwnd, DWLP_USER, lparam);
+        init_dialog(hwnd, (struct props *)lparam);
         return TRUE;
-    }
 
     case WM_NOTIFY:
     {
-        NMHDR *hdr = (NMHDR*)lparam;
+        const NMHDR *hdr = (const NMHDR *)lparam;
+        const NMLISTVIEW *change = (const NMLISTVIEW *)lparam;
+
         if (hdr->idFrom == IDC_NETPROP_TAB && hdr->code == TCN_SELCHANGE)
+            show_tab(hwnd, (int)SendMessageW(hdr->hwndFrom, TCM_GETCURSEL, 0, 0));
+        else if (hdr->idFrom == IDC_NETPROP_COMPLIST && hdr->code == NM_DBLCLK)
         {
-            g_current_prop_tab = ((int)SendMessageW(hdr->hwndFrom, TCM_GETCURSEL, 0, 0));
-            update_prop_tab_visibility(hwnd, g_current_prop_tab);
-        }
-        else if (hdr->idFrom == IDC_NETPROP_COMPLIST)
-        {
-            if (hdr->code == LVN_ITEMCHANGED)
-            {
-                NMLISTVIEW *nmlv = (NMLISTVIEW*)lparam;
-                if (nmlv->uNewState & LVIS_SELECTED)
-                {
-                    SetDlgItemTextW(hwnd, IDC_NETPROP_DESC, get_component_desc(nmlv->iItem));
-                }
-            }
-            else if (hdr->code == NM_DBLCLK)
-            {
+            if (IsWindowEnabled(GetDlgItem(hwnd, IDC_NETPROP_PROPERTIES)))
                 PostMessageW(hwnd, WM_COMMAND, MAKEWPARAM(IDC_NETPROP_PROPERTIES, BN_CLICKED), 0);
-            }
+        }
+        else if (hdr->idFrom == IDC_NETPROP_COMPLIST && hdr->code == LVN_ITEMCHANGED && p && p->ready &&
+                 change->iItem >= 0 && change->iItem < p->count)
+        {
+            if (((change->uNewState ^ change->uOldState) & LVIS_STATEIMAGEMASK) && can_change(p, p->items[change->iItem]))
+                switch_protocol(p, p->items[change->iItem], (change->uNewState & LVIS_STATEIMAGEMASK) == INDEXTOSTATEIMAGEMASK(2));
+            update_buttons(hwnd, p);
         }
         break;
     }
 
     case WM_COMMAND:
-    {
-        WORD cmd = LOWORD(wparam);
-        switch (cmd)
+        switch (LOWORD(wparam))
         {
         case IDOK:
-        {
-            BOOL show = (IsDlgButtonChecked(hwnd, IDC_NETPROP_SHOWICON) == BST_CHECKED);
-            net_backend_set_show_tray_icon(show);
-            nettray_update_visibility();
-            EndDialog(hwnd, IDOK);
+            if (apply(hwnd, p)) EndDialog(hwnd, IDOK);
             return TRUE;
-        }
-
         case IDCANCEL:
             EndDialog(hwnd, IDCANCEL);
             return TRUE;
-
-        case IDC_NETPROP_CONFIGURE:
-        {
-            WCHAR msg_buf[256];
-            wsprintfW(msg_buf, L"%s\n\nDevice Status: This device is working properly.",
-                      g_prop_status.adapter_name,
-                      g_prop_status.is_connected ? L"The network link is up." : L"The network link is down.");
-            MessageBoxW(hwnd, msg_buf, L"Device Properties", MB_OK | MB_ICONINFORMATION);
-            return TRUE;
-        }
-
-        case IDC_NETPROP_INSTALL:
-            MessageBoxW(hwnd, L"Cannot install additional network components: Wine Desktop operates with host system network protocols.",
-                        L"Install Component", MB_OK | MB_ICONINFORMATION);
-            return TRUE;
-
-        case IDC_NETPROP_UNINSTALL:
-            MessageBoxW(hwnd, L"The selected component cannot be uninstalled because it is required by the operating system.",
-                        L"Uninstall Component", MB_OK | MB_ICONWARNING);
-            return TRUE;
-
         case IDC_NETPROP_PROPERTIES:
-        {
-            HWND hList = GetDlgItem(hwnd, IDC_NETPROP_COMPLIST);
-            int sel = (int)SendMessageW(hList, LVM_GETNEXTITEM, (WPARAM)-1, MAKELPARAM(LVNI_SELECTED, 0));
-            if (sel == 0)
-            {
-                WCHAR tcp_info[512];
-                wsprintfW(tcp_info,
-                          L"Internet Protocol (TCP/IP) Properties\n\n"
-                          L"IP Address:\t\t%s\n"
-                          L"Subnet Mask:\t\t%s\n"
-                          L"Default Gateway:\t%s\n\n"
-                          L"Addresses are managed by the host operating system.",
-                          g_prop_status.ip_address, g_prop_status.subnet_mask, g_prop_status.default_gateway);
-                MessageBoxW(hwnd, tcp_info, L"Internet Protocol (TCP/IP) Properties", MB_OK | MB_ICONINFORMATION);
-            }
-            else
-            {
-                MessageBoxW(hwnd, L"No additional properties are configurable for this component.",
-                            L"Properties", MB_OK | MB_ICONINFORMATION);
-            }
-            return TRUE;
-        }
-
-        case IDC_NETPROP_FW_LINK:
-        case IDC_NETPROP_SETTINGS:
-            MessageBoxW(hwnd, L"Internet Connection Firewall and Sharing settings are configured and protected by the host Linux environment.",
-                        L"Advanced Settings", MB_OK | MB_ICONINFORMATION);
+            /* the values are kept until OK, as on Windows XP */
+            if (selected_item(hwnd, p) == ITEM_IP4) tcpip_dialog(hwnd, &p->ip);
+            else if (selected_item(hwnd, p) == ITEM_IP6) tcpip6_dialog(hwnd, &p->ip);
             return TRUE;
         }
         break;
-    }
 
     case WM_DESTROY:
-    {
-        HWND hList = GetDlgItem(hwnd, IDC_NETPROP_COMPLIST);
-        HIMAGELIST himl = (HIMAGELIST)SendMessageW(hList, LVM_GETIMAGELIST, (WPARAM)LVSIL_SMALL, 0);
-        if (himl) ImageList_Destroy(himl);
+        ImageList_Destroy((HIMAGELIST)SendDlgItemMessageW(hwnd, IDC_NETPROP_COMPLIST, LVM_GETIMAGELIST, LVSIL_SMALL, 0));
         break;
     }
-    }
-
     return FALSE;
+}
+
+void netcon_properties_dialog(HWND parent, const WCHAR *key)
+{
+    INITCOMMONCONTROLSEX init = { sizeof(init), ICC_TAB_CLASSES | ICC_LISTVIEW_CLASSES };
+    struct props *p = calloc(1, sizeof(*p));
+    char id[64];
+
+    if (!p) return;
+    InitCommonControlsEx(&init);
+    if (netcon_find(key, &p->con))
+    {
+        netcon_key(&p->con, id);
+        p->has_ip = p->con.has_profile && !WexNetGetIp(id, &p->old);
+        p->ip = p->old;
+        DialogBoxParamW(netshell_module(), MAKEINTRESOURCEW(IDD_LAN_PROPERTIES), parent, properties_proc, (LPARAM)p);
+    }
+    free(p);
 }
 
 void net_props_show(HWND parent)
 {
-    INITCOMMONCONTROLSEX icex;
-    icex.dwSize = sizeof(icex);
-    icex.dwICC = ICC_TAB_CLASSES | ICC_LISTVIEW_CLASSES;
-    InitCommonControlsEx(&icex);
-    DialogBoxParamW(netshell_module(), MAKEINTRESOURCEW(IDD_LAN_PROPERTIES), parent, LanPropertiesDlgProc, 0);
+    netcon_properties_dialog(parent, NULL);
 }

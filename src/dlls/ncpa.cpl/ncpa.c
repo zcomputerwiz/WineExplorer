@@ -30,20 +30,16 @@
 
 #include "wine/debug.h"
 #include "resource.h"
-#include "wexnet.h"
 
 WINE_DEFAULT_DEBUG_CHANNEL(ncpa);
 
 static HINSTANCE g_hinst = NULL;
 
+/* the folder of netshell.dll, in Explorer's window */
 static void open_network_connections(HWND hwnd)
 {
-    HMODULE module = LoadLibraryW(L"netshell.dll");
-    HRESULT (WINAPI *show)(HWND, DWORD, void *) = module ?
-        (void *)GetProcAddress(module, "StartNCW") : NULL;
     TRACE("Opening Network Connections\n");
-    if (show) show(hwnd, 0, NULL);
-    if (module) FreeLibrary(module);
+    ShellExecuteW(hwnd, L"open", L"explorer.exe", L"::{7007ACC7-3202-11D1-AAD2-00805FC1270E}", NULL, SW_SHOWNORMAL);
 }
 
 LONG CALLBACK CPlApplet(HWND hwnd, UINT msg, LPARAM lparam1, LPARAM lparam2)
@@ -56,7 +52,10 @@ LONG CALLBACK CPlApplet(HWND hwnd, UINT msg, LPARAM lparam1, LPARAM lparam2)
         return TRUE;
 
     case CPL_GETCOUNT:
-        return 1;
+        /* The Control Panel folder shows Network Connections as a folder already (netshell.dll). Windows keeps this applet
+         * out of it by a registry value our shell32 does not know; the folder loads applets without a window, and who
+         * starts one has a window. */
+        return hwnd ? 1 : 0;
 
     case CPL_INQUIRE:
     {
