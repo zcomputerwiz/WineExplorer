@@ -12047,9 +12047,9 @@ without the host, as before.
   compositor leaves Wine's windows alone.
 - `dlls/win32u/sysparams.c` (`display_mode_changed`): on such a desktop all windows get `WM_DISPLAYCHANGE` when the host's
   monitors changed, as on Windows; stock Wine tells the desktop window only. Once per change, without waiting for answers.
-- `dlls/win32u/sysparams.c` (`add_virtual_source`): with one monitor left, or when its size changes on the host, such a desktop
+- `dlls/win32u/sysparams.c` (`update_virtual_source_mode`): with one monitor left, or when its size changes on the host, such a desktop
   takes the host's size: the stored one can be another monitor's (a laptop that is docked and closed). A mode set by a
-  program stays while the host's is the same.
+  program stays while the host's is the same. While the only monitor is off the host has no size: the last one is kept.
 - `dlls/winex11.drv/display.c`: changing the mode of one monitor keeps the others.
 - `dlls/winex11.drv/xrandr.c` (`xrandr14_get_gpus`): the kept current modes are dropped when the devices are listed anew. Only
   the desktop's process hears of a change by the host; another process passed on the modes from before it.

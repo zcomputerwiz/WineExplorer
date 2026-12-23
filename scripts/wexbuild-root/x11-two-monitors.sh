@@ -319,6 +319,18 @@ if [[ " $PARTS " = *" one "* ]]; then
         same "$tag: a program changes the mode" "$(get change),$(get monitors),$(get primary)" "0,1,0,0,$1,$2"
         same "$tag: the desktop and the taskbar follow" "$(get view) $(get tray | cut -d, -f3,4)" "0,0,$1,$2 $1,$2"
     done
+    # the only monitor off for a while: nothing moves, and the screen has a size all the time
+    for x in normal max mode; do
+        tell normal; tell move 100 100 300 200
+        case $x in max) tell max ;; mode) tell mode 800 600; sleep 2 ;; esac
+        tag=one-$x-before; ask; before="$(get window) $(get primary) $(get view)"
+        for i in "off --off" "on --mode 1280x800 --pos 0x0 --primary"; do set -- $i; tag=one-$x-$1; shift
+            xrandr --output DUMMY0 "$@"; xrandr -q >/dev/null; sleep 3; ask
+            same "$tag" "$(get window) $(get primary) $(get view)" "$before"
+        done
+        [ $x != mode ] || { tell mode 1280 800; sleep 2; }
+    done
+    tell normal
     tag=one-settings
     (timeout 600 ./wine rundll32 shell32.dll,Control_RunDLL desk.cpl desk,@Settings /open >/dev/null 2>&1 &)
     till 40 'dask; [ -n "$(get list)" ]' || bad "$tag: the Settings page does not open"
@@ -345,6 +357,10 @@ if [[ " $PARTS " = *" dock "* ]]; then
         same "$tag: the first one alone" "$(get monitors) $(get primary) $(get view)" "1 0,0,1280,800 0,0,1280,800"
         layout 0x0 big2 1280x0
     done
+    # two, both off, the first one on again
+    tell move 100 100 300 200; xrandr --output DUMMY0 --off --output DUMMY1 --off; xrandr -q >/dev/null; sleep 3
+    tag=dock-all-off; ask; same "$tag" "$(get monitors) $(get primary) $(get window)" "1 0,0,1280,800 100,100,400,300"
+    layout 0x0 off; tag=dock-one-on; ask; same "$tag" "$(get monitors) $(get primary) $(get window)" "1 0,0,1280,800 100,100,400,300"
 fi
 [ "$RC" = 0 ] && echo "PASS x11 two monitors" || echo "FAIL x11 two monitors"
 exit $RC

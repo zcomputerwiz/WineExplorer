@@ -64,7 +64,7 @@ if { [ "$WEXMODE" != normal ] || [ "$WEXOPTION" = vga ]; } && [ -z "$WIDTH" ] &&
     wex_low_resolution
 fi
 DISPLAY_PROFILE="${XDG_CONFIG_HOME:-$HOME/.config}/wineexplorer/display"
-# With several monitors: the arrangement kept by Display Properties, "output x y rate(mHz) primary mode" for each, and only
+# With several monitors: the arrangement kept by Display Properties, "output x y rate(mHz) primary rotation mode" for each, and only
 # when exactly these outputs are active. The mode of a single monitor (the profile above) is not for this case: it could
 # make the primary monitor overlap its neighbour.
 DISPLAY_LAYOUT="$DISPLAY_PROFILE-layout"
