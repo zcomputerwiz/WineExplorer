@@ -2461,10 +2461,14 @@ class TestUnitsAndLoader(unittest.TestCase):
         self.assertNotIn("configfile /boot/grub/grub.cfg", iso_menu)
         # installed for Secure Boot the disk has the shim instead; asked for first. The loader's own device is $root
         # (B315): no device in the path
-        self.assertIn("--set=root /EFI/vintner/shimx64.efi", iso_menu)
-        self.assertIn("--set=root /EFI/vintner/systemd-bootx64.efi", iso_menu)
-        self.assertLess(iso_menu.index("chainloader /EFI/vintner/shimx64.efi"),
-                        iso_menu.index("chainloader /EFI/vintner/systemd-bootx64.efi"))
+        # and on the disk with the unfinished Setup first
+        self.assertIn("--set=root --hint=$wexhd, /EFI/vintner/shimx64.efi", iso_menu)
+        self.assertIn("--set=root --hint=$wexhd, /EFI/vintner/systemd-bootx64.efi", iso_menu)
+        self.assertLess(iso_menu.index("set wexloader=/EFI/vintner/shimx64.efi"),
+                        iso_menu.index("set wexloader=/EFI/vintner/systemd-bootx64.efi"))
+        # a loader that does not start: the other entries find the medium again
+        self.assertLess(iso_menu.index("set wexcd=$root"), iso_menu.index("--set=root"))
+        self.assertLess(iso_menu.index("if chainloader $wexloader; then"), iso_menu.index("set root=$wexcd"))
         self.assertNotIn("chainloader (", iso_menu)
         self.assertNotIn("desktop-base", (installer / "live-build" / "config" / "hooks" / "normal" /
                                           "0500-enable-services.hook.chroot").read_text(encoding="utf-8"))
