@@ -13,7 +13,7 @@
 #        inter   WINETEST_INTERACTIVE=1
 #
 # Known failures (the rows with a number other than 0):
-#   user32:msg 188, user32:win 2, dxgi:dxgi 67   the Xvfb display (no mode switch, no window manager)
+#   user32:msg 184, user32:win 2, dxgi:dxgi 67   the Xvfb display (no mode switch, no window manager)
 #   dwrite:layout 2                              the lab's fonts (no font for U+3058)
 #   advapi32:security 4                          run as root
 #   kernel32:sync 1                              "Test succeeded inside todo block" (sync.c:340)
@@ -80,7 +80,7 @@ twinapi.appcore:viewmode         0    0
 twinapi.appcore:visibility       0    0
 user32:clipboard                 0    0   core serial inter
 user32:input                     0    0   core serial
-user32:msg                       188  188 core serial
+user32:msg                       184  184 core serial
 user32:win                       2    2   core serial
 userenv:userenv                  0    0   core
 win32u:win32u                    0    0   core serial
