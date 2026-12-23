@@ -30,10 +30,11 @@
 #define WEX_SECUREBOOT_EFIVAR "/sys/firmware/efi/efivars/SecureBoot-8be4df61-93ca-11d2-aa0d-00e098032b8c"
 
 /* Generated one-time MOK password: 8 lowercase letters/digits without l, o, i, 0, 1, and without the letters that a German or French
- * keyboard has in another place than the US layout that MokManager assumes (a, m, q, w, y, z): 25 characters, about 37 bits. */
+ * keyboard has in another place than the US layout that MokManager assumes (a, m, q, w, y, z), and
+ * without u and v, which look alike in Setup's font: 23 characters, about 36 bits. */
 #define WEX_MOK_PASSWORD_LEN 8
 #define WEX_MOK_PASSWORD_MAX_LEN 256
-#define WEX_MOK_PASSWORD_ALPHABET "bcdefghjknprstuvx23456789"
+#define WEX_MOK_PASSWORD_ALPHABET "bcdefghjknprstx23456789"
 
 /* Zero memory without the compiler optimising the wipe away. */
 void wex_secure_zero(void *buf, size_t len);

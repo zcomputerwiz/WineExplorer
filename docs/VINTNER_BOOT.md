@@ -107,7 +107,8 @@ the live image) in the target, calls `vintner install --secure-boot B --mok-pass
 the password with the MokManager steps before restarting (waiting for `ENTER` unless supplied unattended). With
 Secure Boot off, nothing changes. Tier C (Debian-signed) remains unimplemented. **Important:** turning Secure Boot
 **on** later, on a system installed with Secure Boot off, stops it from starting. Tested in a VM on 2026-12-23 with
-OVMF's Microsoft certificates (`installer/tests/secureboot-install.sh`: Secure Boot on and off); not yet on a real PC.
+OVMF's Microsoft certificates (`installer/tests/secureboot-install.sh`: Secure Boot on and off; by hand with the
+password that Setup makes and shows); not yet on a real PC.
 
 **V8. Open Vintner bugs that would affect WineExplorer.**
 

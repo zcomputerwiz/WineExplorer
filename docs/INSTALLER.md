@@ -288,8 +288,8 @@ key enrolled once as a Machine Owner Key through MokManager):
   treats Secure Boot as off and behaves unchanged; on UEFI it says so in `/var/log/vintner-install.log`.
 - **Notice and one-time password**: When Secure Boot is on, Setup shows an early notice page (before anything is
   written to disk) explaining the one-time MokManager step. At the end of Stage 1, Setup generates an 8-character
-  password from `/dev/urandom` (no modulo bias) out of 25 lowercase letters and digits: without `l`, `o`, `i`, `0`, `1`, and
-  without the letters that a German or French keyboard has elsewhere (`a m q w y z`), because MokManager assumes a US
+  password from `/dev/urandom` (no modulo bias) out of 23 lowercase letters and digits: without `l`, `o`, `i`, `0`, `1`, `u`,
+  `v` (easily confused), and without the letters that a German or French keyboard has elsewhere (`a m q w y z`), because MokManager assumes a US
   keyboard; shows it spaced out clearly with the MokManager steps (**Enroll MOK**, **Continue**, **Yes**, password,
   **Reboot**), and waits for **ENTER** with no countdown. If enrollment fails, turning Secure Boot off in firmware
   settings lets the installed system start with nothing lost.

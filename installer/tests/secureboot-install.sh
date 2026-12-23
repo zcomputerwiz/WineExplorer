@@ -48,7 +48,7 @@ fail() {
 }
 
 gen_pw() {
-    python3 -c 'import secrets; a="bcdefghjknprstuvx23456789"; print("".join(secrets.choice(a) for _ in range(8)))'
+    python3 -c 'import secrets; a="bcdefghjknprstx23456789"; print("".join(secrets.choice(a) for _ in range(8)))'
 }
 
 # Build per-run unattended answer files (never written into the repository).
