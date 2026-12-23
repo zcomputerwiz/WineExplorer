@@ -52,6 +52,8 @@ struct protect
     unsigned int   budget_ms;      /* the time for key derivations; 0: no limit */
     /* takes an opened secret (the user keyring in the module); 0 on success */
     int          (*add_key)( void *arg, const uint8_t id[WEXPROT_ID_SIZE], const uint8_t secret[WEXPROT_SECRET_SIZE] );
+    /* takes every secret given out so far, at this logon or another, back out of the keyring; 0 on success */
+    int          (*remove_keys)( void *arg );
     void         (*log)( void *arg, const char *msg );  /* never key material */
     void          *arg;
 };

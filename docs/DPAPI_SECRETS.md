@@ -299,6 +299,9 @@ the folder (P3):
   **The limit:** where root cannot read the shadow entry, no reset ever shows, so nothing rotates: after a reset such an
   account's keys stay closed, also for new blobs, until the old password is set again. The log says so in a message of its own.
   No local account of ours is like that, and domain accounts go through 4.9.
+  **The keys that are already loaded go first.** As soon as a logon sees the reset, it takes every `wex:protect:` key of the account out of the
+  user keyring, and then adds what its password opens (4.10.3). Without that a reset had no effect for a user who logged on again within
+  ten seconds of the last logoff, beside another session of theirs, or with linger on.
 - **Old password back** (the administrator sets it again): the next logon tries the history records too; any record
   that opens is loaded, so the older blobs open again, and the one made after the reset does not, as on Windows
   (measurement 9). The current record (the reset's) does not open and the shadow entry has changed, so the logon
@@ -772,6 +775,17 @@ Step 1's server side (`keyring_secret` in `server/wex_protect.c`) and what step 
     real `user@.service` stop.
   - **Linger.** A user with logind's linger on never stops `user@.service`, so the keys stay until the machine
     restarts (4.8.7).
+- **A reset does not wait for the logoff step** (found at the first logons on an installed machine, 2026-12-23). logind keeps `user@.service`
+  for `UserStopDelaySec` (10 s) after the last session, and with linger for ever, so the older keys can still be there at the logon after a
+  reset. The module therefore removes all of the account's keys itself, once, as soon as it has decided that there was a reset and before it
+  makes or opens anything: a module that is ended at its deadline, or a file that cannot be written, leaves the data closed. This holds in the
+  rotation, in the two cases without time, and at an automatic logon, with a kept protector or without. Not where nothing shows a reset
+  (the shadow entry cannot be read, or has not changed), and not at the user's own change. A removal that fails is logged and the logon goes on.
+  - **Two logons at once after a reset.** The slower one can have read the file before the faster one wrote it, and would take the new key out.
+    Its own write is then refused (the file has changed), and it starts once more with the file as it is now, which opens the new record.
+  - **Different from Windows, on purpose.** There a running session keeps its keys after an administrator's reset, and only the new logon is without
+    them. Our keyring belongs to the account, not to the logon, so from the first logon after the reset the older data is closed in all of the user's
+    sessions. It would be closed at their next logon anyway, and the old password opens it again.
 
 #### 4.10.4 The `password` protector (type 1)
 
@@ -861,6 +875,9 @@ inside the test jobs and are never printed.
 - **A file with limits above the caps:** that protector is skipped.
 - **Revocation in a real user manager stop** (the last session logs off, `user@.service` stops): the keys are gone.
   A logoff followed at once by a new password logon keeps them (F3).
+- **A reset with the older keys still loaded:** a logon within ten seconds of the logoff; beside a running session (closed in both, a value made
+  afterwards opens in both); with linger on; the old password back within ten seconds; an automatic logon with a kept protector and with only a
+  password one; the module ended right after the removal; a write that fails; two logons at once. The user's own change removes nothing.
 - A blank password gives a `file` protector (measurement 10).
 - A logon with 5 records holds the lock for under 50 ms. The module logs how long it held the lock at debug level,
   and the test reads that line.
@@ -1218,6 +1235,9 @@ file; a tampered byte anywhere from info0 to the ciphertext fails the MAC; the s
 - Session 0 reviewer, 2026-12-22 (WE 14adbf6e, Wine 10a8d117): GO for storing only the key that was made, and for the warning. Decided: no
   reset marker. The stamp shows every reset of a local account, also after a logon that ran out of time, so its reader is removed (the
   module's exit status with it), and an account without a readable shadow entry gets a log message of its own (4.8.3).
+- Session 0 reviewer, 2026-12-23: a reset within ten seconds of the logoff left the older data open. Decided: at a reset the module takes all of the
+  account's keys out of the keyring first, whatever sessions run, and adds what opens afterwards (4.10.3); the difference from Windows for a
+  running session is meant.
 
 ## Sources
 

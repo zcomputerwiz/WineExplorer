@@ -75,7 +75,7 @@ int keyring_remove_all(void)
     int32_t *keys = NULL;
     long size = 0, got;
     char desc[256], *p;
-    int i, removed = 0;
+    int i, removed = 0, err = 0;
 
     while ((got = keyctl( KEYCTL_READ, KEY_SPEC_USER_KEYRING, (unsigned long)keys, size, 0 )) > size)
     {
@@ -98,7 +98,9 @@ int keyring_remove_all(void)
             continue;
         /* unlinked, not revoked: that needs only the keyring's write permission, which the uid has (F3) */
         if (keyctl( KEYCTL_UNLINK, keys[i], KEY_SPEC_USER_KEYRING, 0, 0 ) != -1) removed++;
+        else if (errno != ENOENT) err = errno;  /* (another process of ours was faster) */
     }
     free( keys );
-    return removed;
+    if (err) errno = err;
+    return err ? -1 : removed;
 }

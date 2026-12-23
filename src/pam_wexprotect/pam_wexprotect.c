@@ -147,6 +147,12 @@ static int child_add_key( void *arg, const uint8_t id[WEXPROT_ID_SIZE], const ui
     return -1;
 }
 
+static int child_remove_keys( void *arg )
+{
+    (void)arg;
+    return keyring_remove_all() == -1 ? -1 : 0;
+}
+
 static int become_user( const struct passwd *pw )
 {
     return !setresgid( pw->pw_gid, pw->pw_gid, pw->pw_gid ) && !setresuid( pw->pw_uid, pw->pw_uid, pw->pw_uid ) &&
@@ -160,7 +166,7 @@ static void __attribute__((noreturn)) run_child( const struct job *job, pid_t pa
         .sid = job->account.sid, .sid_len = job->account.sid_len, .name = job->account.sid_name,
         .digest = job->have_digest ? job->digest : NULL, .budget_ms = BUDGET_MS - job->used_ms,
         .automatic = job->automatic,
-        .add_key = child_add_key, .log = child_log, .arg = (void *)job,
+        .add_key = child_add_key, .remove_keys = child_remove_keys, .log = child_log, .arg = (void *)job,
     };
     int home_fd, dir_fd;
 

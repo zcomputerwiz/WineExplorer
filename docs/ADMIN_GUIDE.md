@@ -197,6 +197,7 @@ password. As on Windows, this means: **whoever can start the computer, or read i
   data, also what was saved later.
 - When you reset the password (Computer Management, `passwd NAME` as root), the data from before stays closed, also at an automatic logon, until the old
   password is set again. To clear the password instead does not close it.
+- The reset takes effect at the user's next logon, and then for all of their sessions: programs that are still open lose the data from before too.
 - The setting is read from lightdm itself. While one of its files has a bad line or cannot be read, the second key is neither made nor
   removed; the journal has a warning at each logon.
 

@@ -27,6 +27,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/file.h>
+#include <sched.h>
+#include <sys/mman.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -49,6 +51,32 @@ static int home_fd, dir_fd;
 static struct { uint8_t id[16], secret[32]; } keys[16];
 static int key_count, bad_key;
 static char last_log[1024];
+
+/* the account's keyring, which outlives a logon and is shared by all of them (in shared memory: other processes too) */
+static struct ring { int lock, count, removals; uint8_t ids[256][16]; } *ring;
+
+static void ring_lock(void) { while (__atomic_exchange_n( &ring->lock, 1, __ATOMIC_ACQUIRE )) sched_yield(); }
+static void ring_unlock(void) { __atomic_store_n( &ring->lock, 0, __ATOMIC_RELEASE ); }
+
+static int in_ring( const uint8_t id[16] )
+{
+    int i, ret = 0;
+
+    ring_lock();
+    for (i = 0; i < ring->count; i++) ret |= !memcmp( ring->ids[i], id, 16 );
+    ring_unlock();
+    return ret;
+}
+
+static int remove_keys( void *arg )
+{
+    (void)arg;
+    ring_lock();
+    ring->count = 0;
+    ring->removals++;
+    ring_unlock();
+    return 0;
+}
 
 static struct wexprot file;   /* as it is on the disk now */
 
@@ -78,6 +106,12 @@ static int add_key( void *arg, const uint8_t id[16], const uint8_t secret[32] )
     if (i == file.count || memcmp( file.records[i].kcv, kcv, 16 )) bad_key++;
     memcpy( keys[key_count].id, id, 16 );
     memcpy( keys[key_count++].secret, secret, 32 );
+    if (!in_ring( id ))
+    {
+        ring_lock();
+        if (ring->count < 256) memcpy( ring->ids[ring->count++], id, 16 );
+        ring_unlock();
+    }
     return 0;
 }
 
@@ -92,7 +126,7 @@ static uint8_t digest[PROTECT_DIGEST_SIZE];
 static struct protect ctx =
 {
     .sid = sid, .sid_len = sizeof(sid), .name = name, .digest = digest, .opslimit = 1, .memlimit = 8,
-    .add_key = add_key, .log = log_msg,
+    .add_key = add_key, .remove_keys = remove_keys, .log = log_msg,
 };
 
 /* the account's shadow entry is now this one */
@@ -144,6 +178,7 @@ static void fresh(void)
     ctx.digest = digest;
     ctx.budget_ms = 0;
     ctx.automatic = PROTECT_AUTOMATIC_UNKNOWN;
+    ring->count = ring->removals = 0;
     load();
 }
 
@@ -633,6 +668,132 @@ static void test_killed(void)
     ok( !leftovers(), "the killed writer's file, which can hold a secret, is still there" );
 }
 
+/* the keys that an earlier session left in the keyring, and a reset */
+static void test_keyring_after_a_reset(void)
+{
+    uint8_t first[16], second[16];
+    int status, i;
+    pid_t pid;
+
+    fresh();
+    shadow( "$y$one" );
+    logon( "alpha" ); logon( "alpha" );
+    memcpy( first, file.records[0].id, 16 );
+    ok( in_ring( first ) && !ring->removals, "setup" );
+    /* the user's own change, and logons without a sign of a reset, leave a running session's keys alone */
+    change( "alpha", "beta" );
+    shadow( "$y$two" );
+    logon( "beta" );
+    logon( "wrong" );
+    ctx.digest = NULL;
+    logon( "wrong" );
+    protect_automatic_logon( &ctx, dir_fd );
+    ok( in_ring( first ) && !ring->removals, "keys went without a reset" );
+
+    shadow( "$y$three" );
+    logon( "gamma" );
+    memcpy( second, file.records[0].id, 16 );
+    ok( !in_ring( first ) && in_ring( second ) && ring->count == 1, "a reset left the old key in the keyring" );
+    shadow( "$y$four" );
+    logon( "beta" );
+    ok( in_ring( first ) && !in_ring( second ) && in_ring( file.records[0].id ), "the old password back" );
+
+    /* ended right after the removal, or the new record is not written: closed */
+    logon( "beta" );
+    shadow( "$y$five" );
+    fflush( stdout );
+    if (!(pid = fork()))
+    {
+        setenv( "WEX_TEST_DIE_BEFORE_RENAME", "1", 1 );
+        protect_logon( &ctx, dir_fd, "delta" );
+        _exit( 0 );
+    }
+    waitpid( pid, &status, 0 );
+    ok( WIFEXITED( status ) && WEXITSTATUS( status ) == 77 && !ring->count, "a killed logon left %d keys", ring->count );
+    shadow( "$y$four" );
+    logon( "beta" );
+    ok( in_ring( first ), "setup of the failed write" );
+    shadow( "$y$five" );
+    setenv( "WEX_TEST_NO_WRITE", "1", 1 );
+    logon( "delta" );
+    unsetenv( "WEX_TEST_NO_WRITE" );
+    ok( !ring->count && !key_count, "a failed write left %d keys", ring->count );
+
+    /* no time: for a new record, and for all protectors; with and without a kept one */
+    for (i = 0; i < 4; i++)
+    {
+        fresh();
+        shadow( "$y$one" );
+        ctx.memlimit = 65536;
+        if (i & 1) ctx.automatic = PROTECT_AUTOMATIC_YES;
+        logon( "alpha" ); logon( "alpha" );
+        if (i & 2) change( "alpha", "beta" );   /* a pending protector beside the active one */
+        ok( ring->count == 1, "setup of the slow machine %d", i );
+        shadow( "$y$three" );
+        ctx.budget_ms = 1;
+        logon( "gamma" );
+        ok( !ring->count && strstr( last_log, "no time" ), "no time (%d) left %d keys", i, ring->count );
+        ctx.budget_ms = 0;
+        ctx.memlimit = 8;
+    }
+
+    /* an automatic logon: with a kept protector and without, and when the write fails */
+    for (i = 0; i < 3; i++)
+    {
+        fresh();
+        shadow( "$y$one" );
+        if (i) ctx.automatic = PROTECT_AUTOMATIC_YES;
+        logon( "alpha" ); logon( "alpha" );
+        protect_automatic_logon( &ctx, dir_fd );
+        ok( ring->count == 1, "an automatic logon without a reset took the key" );
+        shadow( "$y$three" );
+        if (i == 2) setenv( "WEX_TEST_NO_WRITE", "1", 1 );
+        protect_automatic_logon( &ctx, dir_fd );
+        unsetenv( "WEX_TEST_NO_WRITE" );
+        ok( !ring->count, "an automatic logon after a reset (%d) left %d keys", i, ring->count );
+    }
+
+    /* two logons at once: the slower one, which has read the file before the other wrote it, must not take the new key and leave none */
+    fresh();
+    shadow( "$y$one" );
+    logon( "alpha" ); logon( "alpha" );
+    memcpy( first, file.records[0].id, 16 );
+    shadow( "$y$two" );
+    fflush( stdout );
+    if (!(pid = fork()))
+    {
+        setenv( "WEX_TEST_SLOW_RESET", "1", 1 );
+        protect_logon( &ctx, dir_fd, "beta" );
+        _exit( 0 );
+    }
+    usleep( 200000 );
+    logon( "beta" );
+    ok( file.count == 2 && in_ring( file.records[0].id ), "the faster logon" );
+    waitpid( pid, &status, 0 );
+    load();
+    ok( file.count == 2 && in_ring( file.records[0].id ) && !in_ring( first ) && ring->removals == 2, "the slower logon took the new key (%d removals)",
+        ring->removals );
+    for (i = 0; i < 40; i++)
+    {
+        pid_t pids[4];
+        int j;
+
+        fresh();
+        shadow( "$y$one" );
+        logon( "alpha" ); logon( "alpha" );
+        memcpy( first, file.records[0].id, 16 );
+        shadow( "$y$two" );
+        fflush( stdout );
+        for (j = 0; j < 4; j++) if (!(pids[j] = fork())) { protect_logon( &ctx, dir_fd, "beta" ); _exit( 0 ); }
+        for (j = 0; j < 4; j++) waitpid( pids[j], &status, 0 );
+        load();
+        if (file.count == 2 && in_ring( file.records[0].id ) && !in_ring( first )) continue;
+        ok( 0, "round %d of logons at once: %u records, new key %d, old key %d", i, file.count, in_ring( file.records[0].id ), in_ring( first ) );
+        break;
+    }
+    ok( i == 40, "logons at once" );
+}
+
 static void test_time(void)
 {
     /* a real derivation takes far longer than 1 ms, so nothing but the first is made */
@@ -924,7 +1085,8 @@ int main( int argc, char **argv )
 
     (void)argv;
     verbose = argc > 1;
-    if (protect_init() || !mkdtemp( home ) || (home_fd = open( home, O_RDONLY | O_DIRECTORY )) == -1) return 2;
+    ring = mmap( NULL, sizeof(*ring), PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0 );
+    if (ring == MAP_FAILED || protect_init() || !mkdtemp( home ) || (home_fd = open( home, O_RDONLY | O_DIRECTORY )) == -1) return 2;
     ok( protect_open_folder( home_fd, 0 ) == -1, "a folder that is not there" );
     if ((dir_fd = protect_open_folder( home_fd, 1 )) == -1) { perror( "folder" ); return 2; }
     test_folder();
@@ -942,6 +1104,7 @@ int main( int argc, char **argv )
     test_moved_protector();
     test_two_logons();
     test_killed();
+    test_keyring_after_a_reset();
     test_time();
     fresh();
     wexprot_free( &file );

@@ -202,7 +202,7 @@ STRINGTABLE
     IDS_USR_UNAVAILABLE "The accounts of this computer cannot be shown.\n\n%s"
     IDS_USR_PROPS_TITLE "%s Properties"
     IDS_USR_PW_TITLE "Set Password for %s"
-    IDS_USR_PW_WARN "Changing the password lets the user log on with the new one. What the old password protects, such as stored passwords and the private keys of certificates, can then no longer be opened, unless the old password is set again."
+    IDS_USR_PW_WARN "Changing the password lets the user log on with the new one. What the old password protects, such as stored passwords and the private keys of certificates, can then no longer be opened, unless the old password is set again. From the user's next logon on, this also holds for programs that the user has open."
     IDS_ERR_EXISTS "The user account already exists."
     IDS_ERR_PWD_SHORT "The password is shorter than the computer requires."
     IDS_ERR_NOT_FOUND "The user name could not be found."

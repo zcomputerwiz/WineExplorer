@@ -32,7 +32,7 @@ int keyring_prepare(void);
 /* the description is the one Wine's server searches for (server/wex_protect.c, keyring_secret) */
 int keyring_add( const char *sid_name, const uint8_t id[16], const uint8_t secret[32] );
 
-/* take every key of ours out of this uid's user keyring; how many, or -1 */
+/* take every key of ours out of this uid's user keyring; how many, or -1 when it cannot be read or a key is left */
 int keyring_remove_all(void);
 
 #endif /* KEYRING_H */

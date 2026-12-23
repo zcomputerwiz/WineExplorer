@@ -95,6 +95,20 @@ for D in 0 0.1 0.3 0.6 1 2 5 9.5 10 10.3; do
     is_open "$OUT" || { MISS=$((MISS+1)); echo "  after $D s: [$(tr '\n' '|' <<<"$OUT")]"; }
 done
 [ $MISS = 0 ] && pass off_and_on_again_keeps_the_key || bad off_and_on_again_keeps_the_key "$MISS of 10"
+
+# an administrator's reset with the older key still in the keyring. record=0 is the newest one, record=1 the one from before it
+reset() { (umask 077; head -c 18 /dev/urandom | base64 > pw); printf '%s:%s\n' "$U" "$(cat pw)" | chpasswd; }
+new_only() { grep -q '^record=0 open=yes' <<<"$1" && grep -q '^record=1 open=no' <<<"$1"; }
+by_password true; by_password true; manager_gone; by_password true; reset
+OUT="$(by_password "$SEE")"; new_only "$OUT" && pass a_reset_right_after_the_logoff || bad a_reset_right_after_the_logoff "[$OUT]"
+manager_gone; by_password true
+by_password "sleep 9; $SEE" > running & P=$!; sleep 3; reset
+OUT="$(by_password "$SEE")"; new_only "$OUT" && pass a_reset_beside_a_running_session || bad a_reset_beside_a_running_session "[$OUT]"
+wait $P; OUT="$(cat running)"; new_only "$OUT" && pass the_running_session_has_only_the_new_key || bad the_running_session_has_only_the_new_key "[$OUT]"
+loginctl enable-linger "$U"; manager_gone && echo "note: linger does not keep the manager"
+OUT="$(outside)"; is_open "$OUT" && pass linger_keeps_the_key || bad linger_keeps_the_key "[$OUT]"
+reset; OUT="$(by_password "$SEE")"; new_only "$OUT" && pass a_reset_with_linger || bad a_reset_with_linger "[$OUT]"
+loginctl disable-linger "$U"
 kill $KEEP
 echo "session: $N checks, $F failures"
 [ $F = 0 ]

@@ -82,6 +82,7 @@ struct work
     unsigned int          slowest;    /* the slowest derivation so far, ms */
     struct opened        *opened;     /* one per record of the file, in its order */
     int                   derived;    /* how many */
+    int                   raced;      /* someone else had changed the file before it was written */
 };
 
 static void __attribute__((format(printf, 2, 3))) report( const struct protect *ctx, const char *format, ... )
@@ -364,6 +365,7 @@ static int write_file( const struct protect *ctx, int dir_fd, const uint8_t *dat
     close( fd );
 #ifdef PROTECT_TEST_HOOKS
     if (getenv( "WEX_TEST_DIE_BEFORE_RENAME" )) _exit( 77 );
+    if (getenv( "WEX_TEST_NO_WRITE" )) ok = 0;
 #endif
     if (ok) ok = create ? !linkat( dir_fd, tmp, dir_fd, ctx->name, 0 ) : !renameat( dir_fd, tmp, dir_fd, ctx->name );
     if (!ok || create) unlinkat( dir_fd, tmp, 0 );
@@ -412,7 +414,10 @@ static int commit( struct work *w )
     remove_leftovers( w->dir_fd );
     got = read_file( w->ctx, w->dir_fd, &now, &now_size );
     if (got < 0 || now_size != w->size || (now_size && memcmp( now, w->data, now_size )))
+    {
         report( w->ctx, "the protector file was changed by someone else: this change is dropped" );
+        w->raced = 1;
+    }
     else if (!(ret = write_file( w->ctx, w->dir_fd, out, out_size, !w->size )))
         report( w->ctx, "the protector file is written; the folder was locked for %u ms", now_ms() - start );
     else
@@ -586,6 +591,17 @@ static int password_was_reset( const struct work *w )
     return count != 0;
 }
 
+/* A reset is seen: what other logons of this account have put into the keyring goes, all of it and first, so that a process that is
+ * ended after this leaves the data closed. What opens is given out again afterwards. The logoff step cannot do it: the user's
+ * manager stays for ten seconds after the last session, or for ever with linger (4.10.3) */
+static void take_keys_back( const struct work *w )
+{
+#ifdef PROTECT_TEST_HOOKS
+    if (getenv( "WEX_TEST_SLOW_RESET" )) { unsetenv( "WEX_TEST_SLOW_RESET" ); usleep( 500000 ); }
+#endif
+    if (w->ctx->remove_keys( w->ctx->arg )) report( w->ctx, "the older keys cannot be taken out of the keyring (error %d)", errno );
+}
+
 /* ---- the older records (F1) ----
  * The password that opens one is needed once: from then on it is sealed with the current record's secret too, so every
  * later logon opens it with the current one, whatever the password is by then. A reset breaks that where it must: the
@@ -754,16 +770,17 @@ static int open_history( struct work *w, const char *password, int with_password
     return changed;
 }
 
-void protect_logon( const struct protect *ctx, int dir_fd, const char *password )
+/* 1 when a reset was seen but another logon was faster in making the new record: its key went with the older ones, so the
+ * caller tries again with the file as it is now */
+static int logon_once( const struct protect *ctx, int dir_fd, const char *password )
 {
     uint8_t secret[WEXPROT_SECRET_SIZE], payload[PASSWORD_PAYLOAD_SIZE];
     struct wexprot_record *rec;
-    int index, skipped = 0, changed = 0, new_password = 0, active = 0;
+    int index, skipped = 0, changed = 0, new_password = 0, active = 0, again = 0;
     struct work w;
     uint32_t i;
 
-    if (!password || !*password) return;  /* never a key from an empty string */
-    if (start( &w, ctx, dir_fd )) return;
+    if (start( &w, ctx, dir_fd )) return 0;
 
     if (!w.file.count)
     {
@@ -803,7 +820,11 @@ void protect_logon( const struct protect *ctx, int dir_fd, const char *password 
     {
         report( ctx, "no time to try all protectors of the current record" );
         /* the stamps alone say it is a reset: closed, as at an automatic logon. The next logon with time makes a new one */
-        if (password_was_reset( &w ) && remove_kept( &w, 0 )) commit( &w );
+        if (password_was_reset( &w ))
+        {
+            take_keys_back( &w );
+            if (remove_kept( &w, 0 )) commit( &w );
+        }
     }
     else if (!ctx->digest)
         report( ctx, "the password does not open the current record, and the shadow entry cannot be read, so a reset does not "
@@ -814,9 +835,10 @@ void protect_logon( const struct protect *ctx, int dir_fd, const char *password 
     else if (!have_time( &w ))
     {
         report( ctx, "no time to make a new record at this logon" );
+        take_keys_back( &w );
         if (remove_kept( &w, 0 )) commit( &w );  /* the older secrets are closed all the same */
     }
-    else if (!add_new_secret( &w, password, secret, 0 ))
+    else if (take_keys_back( &w ), !add_new_secret( &w, password, secret, 0 ))
     {
         w.opened[1].tried = 1;  /* the records moved on by one, and the old current one is known not to open */
         /* in this write, before the older records are tried: one opened by a kept protector would be linked to the new one */
@@ -829,6 +851,7 @@ void protect_logon( const struct protect *ctx, int dir_fd, const char *password 
             memcpy( w.opened[0].secret, secret, sizeof(secret) );
             w.opened[0].yes = new_password = 1;
         }
+        else if ((again = w.raced)) goto done;
     }
 
     /* without an open current record its password is tried on the older ones all the same, as Windows opens what it can */
@@ -839,6 +862,13 @@ done:
     sodium_memzero( secret, sizeof(secret) );
     sodium_memzero( payload, sizeof(payload) );
     finish( &w );
+    return again;
+}
+
+void protect_logon( const struct protect *ctx, int dir_fd, const char *password )
+{
+    if (!password || !*password) return;  /* never a key from an empty string */
+    if (logon_once( ctx, dir_fd, password )) logon_once( ctx, dir_fd, password );
 }
 
 void protect_change( const struct protect *ctx, int dir_fd, const char *old_password, const char *new_password )
@@ -911,8 +941,12 @@ int protect_automatic_logon( const struct protect *ctx, int dir_fd )
 
     if (start( &w, ctx, dir_fd )) return 0;
     /* (without a digest, for a blank or a locked account, no stamp differs) */
-    if (w.file.count && password_was_reset( &w ) && remove_kept( &w, 0 ) && !commit( &w ))
-        report( ctx, "the password was reset: the protected data of before stays closed until it is set back" );
+    if (w.file.count && password_was_reset( &w ))
+    {
+        take_keys_back( &w );
+        if (remove_kept( &w, 0 ) && !commit( &w ))
+            report( ctx, "the password was reset: the protected data of before stays closed until it is set back" );
+    }
     closed = w.file.count && open_from_file( &w.file.records[0], secret );
     sodium_memzero( secret, sizeof(secret) );
     finish( &w );
