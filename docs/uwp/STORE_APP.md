@@ -161,13 +161,19 @@ stopped where it did on 2026-12-15 (t1). What was in the way, in the order it ca
 | Some pages did not decode: an enum constant above 0x7FFFFFFF overflowed in XbfKit | XamlShim, XbfKit's source (MIT) carried | fixed there |
 | A setting set to null (`FirstLaunchTime`) was refused. Windows 10 takes the entry away and answers S_OK | Wine `windows.storage.applicationdata` | fixed on `claude/store-start` |
 | `Windows.UI.Xaml.DependencyObjectCollection` did not exist (the behaviours' collection derives from it) | XamlShim | there on the branch; `VectorChanged` is accepted but not raised |
-| `Windows.Web.Http.HttpClient.DefaultRequestHeaders` answers E_NOTIMPL: the class is an empty shell | Wine `twinapi.appcore` | **open: the Store ends here** |
+| `Windows.Web.Http.HttpClient.DefaultRequestHeaders` answers E_NOTIMPL: the class is an empty shell | Wine; a module of its own is being written (`claude/web-http`) | open; passed with a stand-in that exists in the lab only |
+| `Windows.UI.Composition.CompositionEffectSourceParameter` does not exist; the last class asked for before the end | XamlShim or Wine, to decide | **open: the Store ends here** (that this class is the cause is likely, not shown) |
 
 It gets through its `App` constructor, `OnLaunched` returns S_OK, its 402 pages are read and its styles built, and it makes its navigation view
-model; then the web client ends it with an unhandled `NotImplementedException`. No window content yet.
+model. With the stand-in for the web client (run t11) it registers WinUI's `ProgressRing`, so it is making its first page, and then ends with an
+unhandled `NotImplementedException`. No window content yet.
 
-Seen on the way and open: `Windows.UI.Xaml.Media.XamlLight` and `Windows.ApplicationModel.Store.Preview.InstallControl.AppInstallManager` do not
-exist (neither ends it so far); boxed `Thickness`; setters of some of the Store's own classes answer "not implemented" (`ResponsiveListBreakpoint`,
+**What it asked of the web client until there** (public calls seen on our side, all on the view thread, in this order): `HttpClient` made with a filter
+(`IHttpClientFactory.Create`); `DefaultRequestHeaders`; the header collection queried for `IMap<String, String>`; `HasKey("Referer")`; `Insert("Referer", ...)`.
+No request was sent, no other header set through the typed properties, and `HttpRequestMessage` was not asked for.
+
+Seen on the way and open: `Windows.UI.Xaml.Media.XamlLight`, `Windows.ApplicationModel.Store.Preview.InstallControl.AppInstallManager`,
+`Windows.UI.Notifications.BadgeUpdateManager` and `Windows.ApplicationModel.PackageCatalog` do not exist (none ends it so far); boxed `Thickness`; setters of some of the Store's own classes answer "not implemented" (`ResponsiveListBreakpoint`,
 `VisibilityConverter`); Win2D's `CanvasAnimatedControl` and `EqualPanel` are not found by the page reader.
 
 ## Where missing pieces come from
