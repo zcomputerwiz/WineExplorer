@@ -444,6 +444,24 @@ class FrameworkTests(unittest.TestCase):
                 c.install('uwp-frameworks', 'digest')
         self.assertFalse((self.cache / 'uwp-frameworks').exists())
 
+    def test_installer_window_names_the_components(self):
+        """The list in wexappinstall.c (which component brings a missing framework) agrees with the components."""
+        source = (Path(__file__).resolve().parent.parent / 'src/programs/wexappinstall/wexappinstall.c').read_text(encoding='utf-8')
+        titles = re.findall(r'L"([^"]+)"', re.search(r'component_titles\[\] = \{(.*?)\};', source, re.S).group(1))
+        offered = [(name, int(number)) for name, number in
+                   re.findall(r'\{ L"([^"]+)", (\d+) \}', re.search(r'\} offered\[\] =\n\{(.*?)\n\};', source, re.S).group(1))]
+        verbs = [verb for verb, meta in c.COMPONENTS_METADATA.items() if meta.get('execution_policy') == c.UWP_FRAMEWORKS_POLICY]
+        self.assertEqual(len(titles), len(verbs))
+        for number, verb in enumerate(verbs):
+            self.assertTrue(c.COMPONENTS_METADATA[verb]['title'].startswith(titles[number]), verb)
+            packages = {package['name'] for _, package in c.uwp_frameworks_packages(verb)}
+            names = [name for name, component in offered if component == number]
+            covers = lambda name, package: package == name or package.startswith(name + '.')
+            for package in packages:
+                self.assertTrue(any(covers(name, package) for name in names), package)
+            for name in names:
+                self.assertTrue(any(covers(name, package) for package in packages), name)
+
     def serve(self, documents):
         """_terms_download over a dict url -> bytes, honouring Range like the real servers."""
         requests = []
