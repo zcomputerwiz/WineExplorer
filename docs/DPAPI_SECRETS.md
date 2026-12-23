@@ -1017,6 +1017,18 @@ cases measured above, as `nobody` and with files it cannot read, a new key, too 
 descriptor of the caller reaches it. `test-pam` with a service `lightdm-autologin`. On the machine: password logon,
 restart with automatic logon, the value opens; then the reset, a restart, and it does not. The time of the command at the first logon after a cold start.
 
+**Measured on an installed machine, 2026-12-23** (Wine 5e6efae2, WE a6df4d16; lightdm logs the account on, programs run beside its desktop):
+- Before any password logon a value can be saved (`file` protector). After two password logons the record has `password` and a kept `file`; after a
+  restart the value opens.
+- After a reset it is closed at the automatic logon at once and after a restart. A value made with the new password opens after a
+  restart; the old password back opens the older one. Automatic logon off: the kept one goes at the next password logon.
+- An automatic logon after a reset with the older key still in the keyring (linger, looked at before and after): no key is left, with a kept
+  protector and with only a password one. The reset alone takes nothing.
+- `lightdm --show-config` as `nobody`: 29 to 47 ms with the kernel's caches dropped, 2 to 4 ms warm. Not measured: a disk that is itself cold.
+- Console logons (service `login`), 35 checks with real values: the list of 4.10.6 as far as it needs no greeter, the resets within ten seconds, and
+  a program that runs across a reset (it loses the older value and has the new one) and across the user's own change (it loses nothing).
+- Still owed: the greeter's own dialog for an expired password with the setting on.
+
 ## 5. Smallest change to stock Wine
 
 - `server/protocol.def`: `get_protect_key` (protocol +1). `server/protect.c` (new, WE-only file): the files, the
