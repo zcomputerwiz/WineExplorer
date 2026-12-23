@@ -47,13 +47,28 @@ typedef struct {
 void preview_expand_path(const WCHAR *src, WCHAR *dst)
 {
     WCHAR base[MAX_PATH], expanded[MAX_PATH];
+    DWORD len;
     if (!wcsnicmp(src, L"%ResourceDir%", 13))
     {
         GetWindowsDirectoryW(base, MAX_PATH);
         swprintf(expanded, MAX_PATH, L"%s\\Resources%s", base, src + 13);
-        ExpandEnvironmentStringsW(expanded, dst, MAX_PATH);
+        src = expanded;
     }
-    else ExpandEnvironmentStringsW(src, dst, MAX_PATH);
+    len = ExpandEnvironmentStringsW(src, dst, MAX_PATH);
+    if (!len || len > MAX_PATH) dst[0] = 0;   /* longer than any path: what is in the buffer is no string */
+}
+
+/* A file dialog's filter: the named kind with its pattern, then all files.  FILTER holds at least 256 characters. */
+void preview_file_filter(HINSTANCE instance, UINT name_id, const WCHAR *pattern, WCHAR *filter)
+{
+    int len;
+
+    memset(filter, 0, 256 * sizeof(WCHAR));
+    len = LoadStringW(instance, name_id, filter, 80) + 1;
+    lstrcpynW(filter + len, pattern, 64);
+    len += lstrlenW(filter + len) + 1;
+    len += LoadStringW(instance, IDS_ALL_FILES, filter + len, 80) + 1;
+    lstrcpyW(filter + len, L"*.*");
 }
 
 void preview_init_data(PREVIEW_DATA *pd)

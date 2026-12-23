@@ -43,6 +43,8 @@ WINE_DEFAULT_DEBUG_CHANNEL(explorer);
 #define WM_VOLUMETRAY_NOTIFY (WM_APP + 210)
 #define IDT_VOLUMETRAY_TIMER 102
 #define VOLUMETRAY_CLASS_NAME L"Volume Tray Window"
+/* bits of Applets\SysTray "Services" as on Windows: 1 power, 2 unplug or eject hardware, 4 volume */
+#define STSERVICE_VOLUME 0x00000004
 
 static HWND g_hwnd_volumetray = NULL;
 static NOTIFYICONDATAW g_vol_nid = {0};
@@ -50,10 +52,31 @@ static AUDIO_STATUS_INFO g_audio_status;
 static int g_current_vol_icon = 0;
 static BOOL g_vol_icon_shown = FALSE;
 
+static BOOL is_volume_icon_enabled(void)
+{
+    DWORD services = STSERVICE_VOLUME;
+    DWORD size = sizeof(services);
+
+    if (RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Applets\\SysTray",
+                     L"Services", RRF_RT_REG_DWORD, NULL, &services, &size))
+        return TRUE;
+    return (services & STSERVICE_VOLUME) != 0;
+}
+
 static void update_vol_tray_icon_and_tooltip(HWND hwnd)
 {
     int new_icon_id;
     WCHAR new_tip[128] = {0};
+
+    if (!is_volume_icon_enabled())
+    {
+        if (g_vol_icon_shown)
+        {
+            Shell_NotifyIconW(NIM_DELETE, &g_vol_nid);
+            g_vol_icon_shown = FALSE;
+        }
+        return;
+    }
 
     audio_backend_get_status(&g_audio_status);
 
@@ -143,6 +166,12 @@ static LRESULT CALLBACK VolumeTrayWndProc(HWND hwnd, UINT msg, WPARAM wparam, LP
         {
             update_vol_tray_icon_and_tooltip(hwnd);
         }
+        return 0;
+
+    case WM_SETTINGCHANGE:
+        /* Follow mmsys.cpl "Place volume icon in the taskbar" changes immediately */
+        if (!lparam || !wcsicmp((const WCHAR *)lparam, L"Applets\\SysTray"))
+            update_vol_tray_icon_and_tooltip(hwnd);
         return 0;
 
     case WM_VOLUMETRAY_NOTIFY:

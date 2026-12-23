@@ -399,14 +399,6 @@ INT_PTR CALLBACK settings_page_proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp)
     case WM_COMMAND:
         if(LOWORD(wp)==IDC_SET_DISPLAY_COMBO && HIWORD(wp)==CBN_SELCHANGE)
         { select_screen(hwnd,SendMessageW((HWND)lp,CB_GETCURSEL,0,0)); return TRUE; }
-        if(LOWORD(wp)==IDC_SET_ADVANCED)
-        {
-            MessageBoxW(hwnd,L"The adapter, monitor, color management and troubleshooting settings do not apply here: the "
-                        L"graphics driver and the compositor of this system decide them. The color quality is the one the "
-                        L"system uses, and only the screen resolution can be changed.",
-                        L"Display Properties",MB_OK|MB_ICONINFORMATION);
-            return TRUE;
-        }
         break;
     case WM_HSCROLL:
         if((HWND)lp==GetDlgItem(hwnd,IDC_SET_RES_SLIDER))

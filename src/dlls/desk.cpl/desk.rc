@@ -30,6 +30,41 @@ STRINGTABLE
 BEGIN
     IDS_CPL_NAME        "Display Properties"
     IDS_CPL_INFO        "Customizes your desktop display, themes, screen colors, and resolution."
+    IDS_EFF_FADE        "Fade effect"
+    IDS_EFF_SCROLL      "Scroll effect"
+    IDS_EFF_STANDARD    "Standard"
+    IDS_EFF_CLEARTYPE   "ClearType"
+    IDS_THEME_FILTER    "Theme Files (*.theme)"
+    IDS_THEME_SAVE_FAIL "The theme could not be saved."
+    IDS_THEME_DEL_FAIL  "The theme could not be deleted."
+    IDS_ALL_FILES       "All Files (*.*)"
+    IDS_ICON_FILTER     "Icon Files (*.ico;*.icl;*.exe;*.dll)"
+    IDS_ICON_NONE       "There are no icons in this file."
+    IDS_ICON_UNUSABLE   "The desktop does not take icons from this system file. Choose another file."
+    IDS_CUST_MYDOCS     "My Documents"
+    IDS_CUST_MYCOMP     "My Computer"
+    IDS_CUST_MYNET      "My Network Places"
+    IDS_CUST_RB_FULL    "Recycle Bin (full)"
+    IDS_CUST_RB_EMPTY   "Recycle Bin (empty)"
+    IDS_ADV_STYLE_NOTE  "The visual style in use overrides most of these settings; programs that draw without it follow them."
+    IDS_ADV_DESKTOP     "Desktop"
+    IDS_ADV_3DOBJECTS   "3D Objects"
+    IDS_ADV_ACTIVETITLE "Active Title Bar"
+    IDS_ADV_ACTIVEBDR   "Active Window Border"
+    IDS_ADV_APPWS       "Application Background"
+    IDS_ADV_CAPBTNS     "Caption Buttons"
+    IDS_ADV_ICON        "Icon"
+    IDS_ADV_ICON_H      "Icon Spacing (Horizontal)"
+    IDS_ADV_ICON_V      "Icon Spacing (Vertical)"
+    IDS_ADV_INACTTITLE  "Inactive Title Bar"
+    IDS_ADV_INACTBDR    "Inactive Window Border"
+    IDS_ADV_MENU        "Menu"
+    IDS_ADV_MSGBOX      "Message Box"
+    IDS_ADV_PALETTE     "Palette Title"
+    IDS_ADV_SCROLLBAR   "Scrollbar"
+    IDS_ADV_SELECTED    "Selected Items"
+    IDS_ADV_TOOLTIP     "ToolTip"
+    IDS_ADV_WINDOW      "Window"
 END
 
 /* @makedep: monitor.bmp */
@@ -97,8 +132,10 @@ BEGIN
     CONTROL         "", IDC_SET_RES_SLIDER, "msctls_trackbar32", WS_TABSTOP | TBS_HORZ | TBS_AUTOTICKS, 15, 161, 98, 20
     CTEXT           "", IDC_SET_RES_TEXT, 12, 187, 105, 12
     GROUPBOX        "Color quality", IDC_STATIC, 130, 147, 115, 57
-    COMBOBOX        IDC_SET_BPP_COMBO, 138, 168, 98, 50, CBS_DROPDOWNLIST | WS_TABSTOP
-    PUSHBUTTON      "Ad&vanced", IDC_SET_ADVANCED, 185, 205, 60, 14
+    /* Disabled: the host compositor/graphics driver decides the color depth */
+    COMBOBOX        IDC_SET_BPP_COMBO, 138, 168, 98, 50, CBS_DROPDOWNLIST | WS_TABSTOP | WS_DISABLED
+    /* Disabled: adapter, monitor, color management and troubleshoot belong to the host driver/compositor */
+    PUSHBUTTON      "Ad&vanced", IDC_SET_ADVANCED, 185, 205, 60, 14, WS_DISABLED
 END
 
 /* Virtual Desktop Page (Legacy Wine Settings) */
@@ -120,15 +157,78 @@ STYLE DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
 CAPTION "Desktop Items"
 FONT 8, "MS Shell Dlg"
 BEGIN
-    GROUPBOX        "Desktop icons", IDC_STATIC, 7, 7, 216, 75
-    AUTOCHECKBOX    "My &Documents", IDC_CUST_MYDOCS, 18, 22, 80, 10
-    AUTOCHECKBOX    "My &Computer", IDC_CUST_MYCOMP, 18, 36, 80, 10
-    AUTOCHECKBOX    "My &Network Places", IDC_CUST_MYNET, 18, 50, 90, 10
-    AUTOCHECKBOX    "&Recycle Bin", IDC_CUST_RECYCLE, 18, 64, 80, 10
-    PUSHBUTTON      "&Change Icon...", IDC_CUST_CHANGEICON, 140, 30, 75, 14
-    PUSHBUTTON      "&Restore Default", IDC_CUST_DEFAULTICON, 140, 50, 75, 14
+    GROUPBOX        "Desktop icons", IDC_STATIC, 7, 7, 216, 144
+    AUTOCHECKBOX    "My &Documents", IDC_CUST_MYDOCS, 14, 20, 96, 10
+    AUTOCHECKBOX    "My &Computer", IDC_CUST_MYCOMP, 116, 20, 96, 10
+    AUTOCHECKBOX    "My &Network Places", IDC_CUST_MYNET, 14, 34, 96, 10
+    AUTOCHECKBOX    "&Internet Explorer", IDC_CUST_IE, 116, 34, 96, 10
+    CONTROL         "", IDC_CUST_ICONLIST, "SysListView32", LVS_ICON | LVS_SINGLESEL | LVS_SHOWSELALWAYS | WS_BORDER | WS_TABSTOP, 14, 52, 202, 72
+    PUSHBUTTON      "C&hange Icon...", IDC_CUST_CHANGEICON, 14, 130, 72, 14
+    PUSHBUTTON      "&Restore Default", IDC_CUST_DEFAULTICON, 92, 130, 72, 14
     DEFPUSHBUTTON   "OK", IDOK, 115, 158, 50, 14
     PUSHBUTTON      "Cancel", IDCANCEL, 172, 158, 50, 14
+END
+
+/* Change Icon Dialog */
+IDD_PICKICON DIALOGEX 0, 0, 200, 152
+STYLE DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "Change Icon"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    LTEXT           "Look for icons in this &file:", IDC_STATIC, 7, 7, 186, 8
+    EDITTEXT        IDC_PICK_FILE, 7, 17, 130, 13, ES_AUTOHSCROLL | ES_READONLY
+    PUSHBUTTON      "&Browse...", IDC_PICK_BROWSE, 143, 16, 50, 14
+    LTEXT           "&Select an icon from the list below:", IDC_STATIC, 7, 38, 186, 8
+    LISTBOX         IDC_PICK_LIST, 7, 48, 186, 76, LBS_NOTIFY | LBS_OWNERDRAWFIXED | LBS_MULTICOLUMN | LBS_NOINTEGRALHEIGHT | WS_HSCROLL | WS_BORDER | WS_TABSTOP
+    DEFPUSHBUTTON   "OK", IDOK, 88, 131, 50, 14
+    PUSHBUTTON      "Cancel", IDCANCEL, 143, 131, 50, 14
+END
+
+/* Effects Dialog */
+IDD_EFFECTS DIALOGEX 0, 0, 252, 195
+STYLE DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "Effects"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    AUTOCHECKBOX    "Use the following &transition effect for menus and tool tips:", IDC_EFF_TRANSITION, 7, 7, 238, 12
+    COMBOBOX        IDC_EFF_TRANSITION_COMBO, 20, 21, 140, 60, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    AUTOCHECKBOX    "&Use the following method to smooth edges of screen fonts:", IDC_EFF_FONTSMOOTH, 7, 42, 238, 12
+    COMBOBOX        IDC_EFF_FONTSMOOTH_COMBO, 20, 56, 140, 60, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    AUTOCHECKBOX    "Use &large icons", IDC_EFF_LARGEICONS, 7, 80, 238, 12
+    AUTOCHECKBOX    "&Show shadows under menus", IDC_EFF_MENUSHADOWS, 7, 96, 238, 12
+    AUTOCHECKBOX    "Show &window contents while dragging", IDC_EFF_DRAGFULL, 7, 112, 238, 12
+    AUTOCHECKBOX    "&Hide underlined letters for keyboard navigation until I press the Alt key", IDC_EFF_HIDECUES, 7, 128, 238, 20, BS_MULTILINE | BS_TOP
+    DEFPUSHBUTTON   "OK", IDOK, 140, 174, 50, 14
+    PUSHBUTTON      "Cancel", IDCANCEL, 195, 174, 50, 14
+END
+
+/* Advanced Appearance Dialog */
+IDD_ADVAPPEARANCE DIALOGEX 0, 0, 252, 238
+STYLE DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "Advanced Appearance"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    CONTROL         "", IDC_ADV_PREVIEW, "DeskCplPreview", WS_CHILD | WS_VISIBLE | WS_BORDER, 7, 7, 238, 108
+    LTEXT           "&Item:", IDC_STATIC, 7, 121, 40, 8
+    COMBOBOX        IDC_ADV_ELEMENT, 7, 131, 120, 110, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    LTEXT           "&Size:", IDC_ADV_SIZE_LBL, 134, 121, 32, 8
+    EDITTEXT        IDC_ADV_SIZE, 134, 131, 34, 13, ES_NUMBER | WS_TABSTOP
+    CONTROL         "", IDC_ADV_SIZE_SPIN, "msctls_updown32", UDS_SETBUDDYINT | UDS_ALIGNRIGHT | UDS_AUTOBUDDY | UDS_ARROWKEYS | UDS_NOTHOUSANDS, 160, 131, 11, 13
+    LTEXT           "Color &1:", IDC_ADV_COLOR1_LBL, 175, 121, 33, 8
+    PUSHBUTTON      "", IDC_ADV_COLOR1, 175, 131, 33, 14, BS_OWNERDRAW | WS_TABSTOP
+    LTEXT           "Color &2:", IDC_ADV_COLOR2_LBL, 212, 121, 33, 8
+    PUSHBUTTON      "", IDC_ADV_COLOR2, 212, 131, 33, 14, BS_OWNERDRAW | WS_TABSTOP
+    LTEXT           "&Font:", IDC_ADV_FONT_LBL, 7, 151, 40, 8
+    COMBOBOX        IDC_ADV_FONT, 7, 161, 120, 110, CBS_DROPDOWNLIST | CBS_SORT | WS_VSCROLL | WS_TABSTOP
+    LTEXT           "Si&ze:", IDC_ADV_FONTSIZE_LBL, 134, 151, 32, 8
+    COMBOBOX        IDC_ADV_FONTSIZE, 134, 161, 34, 80, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    LTEXT           "Co&lor:", IDC_ADV_FONTCOLOR_LBL, 175, 151, 33, 8
+    PUSHBUTTON      "", IDC_ADV_FONTCOLOR, 175, 161, 33, 14, BS_OWNERDRAW | WS_TABSTOP
+    AUTOCHECKBOX    "B", IDC_ADV_FONTBOLD, 212, 161, 15, 14, BS_PUSHLIKE | WS_TABSTOP
+    AUTOCHECKBOX    "I", IDC_ADV_FONTITALIC, 230, 161, 15, 14, BS_PUSHLIKE | WS_TABSTOP
+    LTEXT           "", IDC_ADV_STYLE_NOTE, 7, 182, 238, 22
+    DEFPUSHBUTTON   "OK", IDOK, 140, 217, 50, 14
+    PUSHBUTTON      "Cancel", IDCANCEL, 195, 217, 50, 14
 END
 
 /* Display Change Confirmation Dialog */
