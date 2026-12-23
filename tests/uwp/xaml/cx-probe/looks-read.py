@@ -3,7 +3,7 @@
 # Copyright 2026 WineExplorer contributors
 """Reads a recording of looks-rec.c together with cx-probe's log of the looks session and prints numbers.
 
-usage: looks-read.py RECORDING[.xz] LOG [PICTUREDIR]
+usage: looks-read.py RECORDING[.xz|.zip] LOG [PICTUREDIR]
 
 For each opening and closing: the time from the call to the first and to the last changed picture, how many pictures
 differ, and where. For the shadow: how far around the popup's own rectangle the settled picture differs from the one
@@ -14,12 +14,16 @@ import lzma
 import re
 import struct
 import sys
+import zipfile
 
 import numpy as np
 
 
 def pictures(path):
-    data = (lzma.open if path.endswith('.xz') else open)(path, 'rb').read()
+    if path.endswith('.zip'):
+        data = zipfile.ZipFile(path).read('looks.bin')
+    else:
+        data = (lzma.open if path.endswith('.xz') else open)(path, 'rb').read()
     assert data[:8] == b'LOOKSREC'
     at, last = 8, None
     while at < len(data):
@@ -100,7 +104,7 @@ for i, (t, what) in enumerate(events):
         line += ', area %s' % (tuple(v - o for v, o in zip(where, (ox, oy, ox, oy))),)
     print(line)
     if m.group(2) == 'open' and where and m.group(1) in places:
-        kind, x, y, pw, ph, more = places[m.group(1)][0]
+        kind, x, y, pw, ph, more = places[m.group(1)][-1]   # the combo box itself has the same name, and comes first
         x0, y0, x1, y1 = (int(round(v)) for v in (x + ox, y + oy, x + ox + pw, y + oy + ph))
         out = diff.copy()
         out[max(y0, 0):y1, max(x0, 0):x1] = 0
