@@ -9573,8 +9573,8 @@ rv_expect b284_t4_elevated_admins_server_gets_impersonation '^rpclevel=2 system=
 wait "$RVEP" || true
 
 # The set's key when it came without a descriptor (written into system.reg here): the default is as closed as the one
-# the server makes. An elevated administrator reads it, a limited program does not; the same in the user's own server,
-# which loaded the machine's registry itself and answers when session 0 is gone
+# the server makes. An elevated administrator reads it, a limited program does not. (Session 0 is the one that answers:
+# without it a program gets an error, never its own server's copy of the machine's registry, s0_connect in ntdll)
 rv_bare() { { echo; echo '[System\\WineExplorer\\Session0LrpcNames] 0'; echo '"lrpc\\WexB284Bare"="/bin/sh"'; } >> "$M/system.reg"; }
 s0_wine reg delete "$RVKEY" /f >/dev/null 2>&1 || true
 hive_edit rv_bare
@@ -9586,10 +9586,6 @@ bprobe "$ADM" 64 runcmd "$(winpath "$EL/b284probe.exe")" "open-key $RVK $(winpat
 rv_expect b284_bare_key_elevated_admin_reads_it '^key=0 names=1$' "$(tr -d '\r' < "$EL/b284-key.txt" 2>/dev/null || cat "$ROOT/b284-elev-run.out")"
 el_down "$ADM"; kill_servers; el_up "$STD"
 rv_expect b284_bare_key_standard_user_is_denied '^key=5 ' "$(rv_user "$STD" open-key "$RVK")"
-s0_stop
-RVOUT="$(rv_user "$STD" open-key "$RVK")"
-s0_start
-rv_expect b284_bare_key_denied_without_session0 '^key=5 ' "$RVOUT"
 s0_wine reg delete "$RVKEY" /f >/dev/null 2>&1 || true
 el_down "$STD"; el_up "$ADM"
 pkill -u "$S0U" -f b284probe 2>/dev/null || true
